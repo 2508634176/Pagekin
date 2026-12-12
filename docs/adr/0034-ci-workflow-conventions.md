@@ -27,7 +27,8 @@
 4. 超时 45 分钟：该 runner 上全量 vitest 约 446 秒（实测一次），再加安装与 helper 编译，45 分钟留足余量。
 5. 下载 Electron 二进制重试只包这一次下载，免得每天出假红。
 6. `/var` 是 `/private/var` 的别名，安全文件层按真实路径比对，所以测试临时目录要先解析为真实路径。
-7. 测试未通过时，仅当本次尝试的 jobs API 显示 `macOS node tests` 的 `runner_id` 为 0（未分到 arm64 runner），`report` 才只发警告。其余未通过的情况一律将工作流标为失败。job 级 `continue-on-error` 可能掩盖失败，因此 `report` 用 `passed` 输出判断测试是否通过，不读取 `needs.node-tests.result`。GitHub 是否对从未分到 runner 的 job 套用 job 级 `continue-on-error` 未实测：首次出现 runner_id 为 0 的日测时核对该 run 的结论，仍是失败就说明这条前提不成立，要改做法（Refs #843）。
+7. `report` 对每个测试作业各判一次。测试未通过时，仅当本次尝试的 jobs API 显示该作业的 `runner_id` 为 0（未分到 arm64 runner），`report` 才只发警告。其余未通过的情况一律将工作流标为失败。job 级 `continue-on-error` 可能掩盖失败，因此 `report` 用 `passed` 输出判断测试是否通过，不读取 `needs.*.result`。GitHub 是否对从未分到 runner 的 job 套用 job 级 `continue-on-error` 未实测：首次出现 runner_id 为 0 的日测时核对该 run 的结论，仍是失败就说明这条前提不成立，要改做法（Refs #843）。
+8. 浏览器测试是独立作业 `macOS browser tests`，命令和 30 分钟时限与 `macos-arm64-cloud-build.yml` 一致，让 macOS 特有的浏览器测试失败在发版前暴露（#1231）。发版前置检查只看 `macOS node tests`，所以两者不合并，该作业名也不改。
 
 ### 三、dsh 插件 CI
 

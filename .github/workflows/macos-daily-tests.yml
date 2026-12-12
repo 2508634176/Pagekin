@@ -87,9 +87,57 @@ jobs:
           if-no-files-found: ignore
           path: ${{ env.UNIT_REPORT }}
 
+  browser-tests:
+    name: macOS browser tests
+    runs-on: macos-15
+    timeout-minutes: 45
+    continue-on-error: true
+    outputs:
+      passed: ${{ steps.passed.outputs.value }}
+    env:
+      CI: 'true'
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda
+        with:
+          version: 11.11.0
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.1
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Install Playwright Chromium
+        run: pnpm exec playwright install chromium
+
+      - name: Run renderer browser tests
+        timeout-minutes: 30
+        run: pnpm run test:browser
+
+      - name: Mark tests passed
+        id: passed
+        run: echo "value=true" >> "$GITHUB_OUTPUT"
+
   report:
-    needs: node-tests
+    name: report (${{ matrix.name }})
+    needs: [node-tests, browser-tests]
     if: always()
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - id: node-tests
+            name: macOS node tests
+          - id: browser-tests
+            name: macOS browser tests
     permissions:
       actions: read
     runs-on: ubuntu-24.04
@@ -98,15 +146,16 @@ jobs:
       - name: Report macOS test result
         env:
           GH_TOKEN: ${{ github.token }}
-          PASSED: ${{ needs.node-tests.outputs.passed }}
+          JOB_NAME: ${{ matrix.name }}
+          PASSED: ${{ needs[matrix.id].outputs.passed }}
         run: |
           if [ "$PASSED" = "true" ]; then
             exit 0
           fi
           runner_id=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
-            --jq '.jobs[] | select(.name == "macOS node tests") | .runner_id')
+            --jq '.jobs[] | select(.name == env.JOB_NAME) | .runner_id')
           if [ "$runner_id" = "0" ]; then
-            echo "::warning::未分到 macOS runner，本次未运行测试。"
+            echo "::warning::${JOB_NAME} 未分到 macOS runner，本次未运行测试。"
             exit 0
           fi
           exit 1
