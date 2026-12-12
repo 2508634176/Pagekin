@@ -6,7 +6,7 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 
 const workflowPath = path.resolve(import.meta.dirname, '../../.github/workflows/macos-daily-tests.yml')
 const workflow = readFileSync(workflowPath, 'utf8').replaceAll('\r\n', '\n')
-const [nodeTests, report] = workflow.split('\n  node-tests:\n')[1].split('\n  report:\n')
+const [, nodeTests, browserTests, report] = workflow.split(/\n {2}(?:node-tests|browser-tests|report):\n/)
 
 function namedStep(job: string, name: string) {
   const start = job.indexOf(`- name: ${name}`)
@@ -15,25 +15,34 @@ function namedStep(job: string, name: string) {
 }
 
 describe('macOS daily tests workflow', () => {
-  it('records success after the test suite', () => {
-    expect(nodeTests).toMatch(/^ {4}continue-on-error: true$/m)
-    expect(nodeTests).toContain('passed: ${{ steps.passed.outputs.value }}')
+  it.each([
+    { name: 'macOS node tests', job: nodeTests, suite: 'Run node test suite', command: 'pnpm test ' },
+    { name: 'macOS browser tests', job: browserTests, suite: 'Run renderer browser tests', command: 'pnpm run test:browser' },
+  ])('$name records success after its test suite', ({ name, job, suite, command }) => {
+    expect(job).toMatch(new RegExp(`^ {4}name: ${name}$`, 'm'))
+    expect(job).toMatch(/^ {4}continue-on-error: true$/m)
+    expect(job).toContain('passed: ${{ steps.passed.outputs.value }}')
+    expect(namedStep(job, suite)).toContain(`run: ${command}`)
 
-    const passed = namedStep(nodeTests, 'Mark tests passed')
+    const passed = namedStep(job, 'Mark tests passed')
     expect(passed).toContain('id: passed')
     expect(passed).toContain('run: echo "value=true" >> "$GITHUB_OUTPUT"')
     expect(passed).not.toContain('if:')
-    expect(nodeTests.indexOf(passed)).toBeGreaterThan(nodeTests.indexOf(namedStep(nodeTests, 'Run node test suite')))
+    expect(job.indexOf(passed)).toBeGreaterThan(job.indexOf(namedStep(job, suite)))
   })
 
-  it('always reports with the passed output and read access to workflow jobs', () => {
-    expect(report).toMatch(/^ {4}needs: node-tests$/m)
+  it('always reports each job with its passed output and read access to workflow jobs', () => {
+    expect(report).toMatch(/^ {4}needs: \[node-tests, browser-tests\]$/m)
+    expect(report).toMatch(/^ {6}fail-fast: false$/m)
+    expect(report).toContain('- id: node-tests\n            name: macOS node tests\n')
+    expect(report).toContain('- id: browser-tests\n            name: macOS browser tests\n')
     expect(report).toMatch(/^ {4}if: always\(\)$/m)
     expect(report).toMatch(/^ {4}permissions:\n {6}actions: read$/m)
     const step = namedStep(report, 'Report macOS test result')
     expect(step).toContain('GH_TOKEN: ${{ github.token }}')
-    expect(step).toContain('PASSED: ${{ needs.node-tests.outputs.passed }}')
-    expect(report).not.toContain('needs.node-tests.result')
+    expect(step).toContain('JOB_NAME: ${{ matrix.name }}')
+    expect(step).toContain('PASSED: ${{ needs[matrix.id].outputs.passed }}')
+    expect(report).not.toContain('.result')
   })
 
   it.each([
@@ -76,7 +85,7 @@ describe('macOS daily tests workflow', () => {
     } else {
       expect(readFileSync(argsPath, 'utf8').trimEnd().split('\n')).toEqual([
         'api', 'repos/owner/repo/actions/runs/123/attempts/2/jobs', '--jq',
-        expect.stringMatching(/macOS node tests.*runner_id/),
+        expect.stringMatching(/env\.JOB_NAME.*runner_id/),
       ])
     }
   })
