@@ -176,6 +176,39 @@ await new Promise((resolvePromise, rejectPromise) => {
   }, { once: true })
 })
 
+let requestId = 0
+function evaluate(params, timeoutMilliseconds, timeoutMessage) {
+  const id = ++requestId
+  return new Promise((resolvePromise, rejectPromise) => {
+    const onMessage = event => {
+      const message = JSON.parse(String(event.data))
+      if (message.id !== id) return
+      clearTimeout(timer)
+      socket.removeEventListener('message', onMessage)
+      resolvePromise(message)
+    }
+    const timer = setTimeout(() => rejectPromise(new Error(timeoutMessage)), timeoutMilliseconds)
+    socket.addEventListener('message', onMessage)
+    socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params }))
+  })
+}
+
+const rendererStateExpression = `({
+  url: location.href,
+  applicationPage: location.pathname.endsWith('/index.html'),
+  loaded: document.readyState === 'complete',
+  preloadApi: typeof window.velaAPI?.invoke === 'function',
+})`
+let rendererState
+const notReadyMessage = () => `Legacy renderer did not finish loading the application page: ${JSON.stringify(rendererState)}`
+while (!(rendererState?.applicationPage && rendererState.loaded && rendererState.preloadApi)) {
+  if (rendererState) await new Promise(resolvePromise => setTimeout(resolvePromise, 100))
+  const remaining = deadline - Date.now()
+  if (remaining <= 0) throw new Error(notReadyMessage())
+  const { error, result } = await evaluate({ expression: rendererStateExpression, returnByValue: true }, remaining, notReadyMessage())
+  rendererState = error ?? result.result.value
+}
+
 const draftContent = writeProof ? `A11_OLD_WRITER_${randomUUID()}` : null
 const globalProof = process.env.AI_NOVEL_V110_GLOBAL_PROOF === '1'
 const globalRead = globalProof ? `
@@ -438,9 +471,6 @@ const completeRead = completeReadProof ? `
   return { ...rosterEvidence, completeSource }
 ` : ''
 const expression = `(async () => {
-  if (!window.velaAPI || typeof window.velaAPI.invoke !== 'function') {
-    throw new Error('legacy preload API is unavailable')
-  }
   ${completeReader}
   ${globalRead}
   ${rosterCreate}
@@ -468,25 +498,7 @@ const expression = `(async () => {
   return { projectPath: result.project.path, projectName: result.project.name${globalProof ? ', globalSeedRead: true' : ''} }
 })()`
 
-const response = await new Promise((resolvePromise, rejectPromise) => {
-  const requestId = 1
-  const timer = setTimeout(() => rejectPromise(new Error('Legacy project:open IPC timed out')), 20_000)
-  socket.addEventListener('message', event => {
-    const message = JSON.parse(String(event.data))
-    if (message.id !== requestId) return
-    clearTimeout(timer)
-    resolvePromise(message)
-  })
-  socket.send(JSON.stringify({
-    id: requestId,
-    method: 'Runtime.evaluate',
-    params: {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    },
-  }))
-})
+const response = await evaluate({ expression, awaitPromise: true, returnByValue: true }, 20_000, 'Legacy project:open IPC timed out')
 socket.close()
 
 if (response.error) throw new Error(response.error.message || 'Legacy renderer evaluation failed')
