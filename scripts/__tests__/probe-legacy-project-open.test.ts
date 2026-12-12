@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { createServer } from 'node:http'
+import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -11,11 +11,12 @@ import { describe, expect, it, onTestFinished } from 'vitest'
 const probe = path.resolve(import.meta.dirname, '../probe-legacy-project-open.mjs')
 const applicationUrl = 'file:///C:/legacy/resources/app.asar/dist/index.html'
 
-interface PageState { url: string, readyState: string, preload: boolean }
+interface PageState { url: string, readyState: string, preload: boolean, interrupted?: boolean }
 
 const blank: PageState = { url: 'about:blank', readyState: 'complete', preload: true }
 const loading: PageState = { url: applicationUrl, readyState: 'interactive', preload: true }
 const withoutPreload: PageState = { url: applicationUrl, readyState: 'complete', preload: false }
+const interrupted: PageState = { ...blank, interrupted: true }
 const ready: PageState = { url: applicationUrl, readyState: 'complete', preload: true }
 
 function decodeFrame(buffer: Buffer) {
@@ -39,6 +40,15 @@ function encodeFrame(text: string) {
   return Buffer.concat([header, payload])
 }
 
+async function listen(server: Server) {
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+  onTestFinished(() => new Promise<void>(resolve => {
+    server.close(() => resolve())
+    server.closeAllConnections()
+  }))
+  return (server.address() as AddressInfo).port
+}
+
 async function startLegacyRenderer(pages: PageState[]) {
   const invocations: { url: string, channel: string }[] = []
   let current = 0
@@ -59,7 +69,7 @@ async function startLegacyRenderer(pages: PageState[]) {
     }))
     if (index === pages.length - 1) return { result: { result: { value: await value } } }
     current = index + 1
-    return typeof value?.then === 'function'
+    return page.interrupted || typeof value?.then === 'function'
       ? { error: { code: -32000, message: 'Execution context was destroyed.' } }
       : { result: { result: { value } } }
   }
@@ -83,12 +93,7 @@ async function startLegacyRenderer(pages: PageState[]) {
       }
     })
   })
-  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
-  onTestFinished(() => new Promise<void>(resolve => {
-    server.close(() => resolve())
-    server.closeAllConnections()
-  }))
-  return { port: (server.address() as AddressInfo).port, invocations }
+  return { port: await listen(server), invocations }
 }
 
 async function runProbe(port: number, nodeArguments: string[] = []) {
@@ -123,24 +128,43 @@ describe('legacy project open probe', () => {
     })
   })
 
-  it('reports the last page state without opening the project when the application page never loads', async () => {
-    const renderer = await startLegacyRenderer(Array.from({ length: 1000 }, () => blank))
-    const expireDeadlineAfterFirstReply = `data:text/javascript,${encodeURIComponent(`
+  it.each([
+    { scenario: 'the page stays blank', pages: [blank, blank], replies: 1, reported: ['about:blank'] },
+    { scenario: 'navigation interrupts the last check', pages: [blank, interrupted, ready], replies: 2, reported: ['about:blank', 'Execution context was destroyed.'] },
+  ])('reports the last page state without opening the project when $scenario until the deadline', async ({ pages, replies, reported }) => {
+    const renderer = await startLegacyRenderer(pages)
+    const result = await runProbe(renderer.port, ['--import', `data:text/javascript,${encodeURIComponent(`
       const now = Date.now
-      let skipped = 0
-      Date.now = () => now() + skipped
+      let replies = 0
+      Date.now = () => now() + (replies >= ${replies} ? 60_000 : 0)
       globalThis.WebSocket = class extends WebSocket {
         constructor(url) {
           super(url)
-          this.addEventListener('message', () => { skipped = 60_000 })
+          this.addEventListener('message', () => { replies += 1 })
         }
       }
-    `)}`
-    const result = await runProbe(renderer.port, ['--import', expireDeadlineAfterFirstReply])
+    `)}`])
 
     expect(result.status).not.toBe(0)
-    expect(result.stderr).toContain('about:blank')
+    for (const text of reported) expect(result.stderr).toContain(text)
     expect(renderer.invocations).toEqual([])
+    expect(existsSync(result.markerPath)).toBe(false)
+  })
+
+  it('gives up at the deadline when the DevTools endpoint never answers', async () => {
+    const port = await listen(createServer(() => {}))
+    const result = await runProbe(port, ['--import', `data:text/javascript,${encodeURIComponent(`
+      const now = Date.now
+      let skipped = 0
+      Date.now = () => {
+        const value = now() + skipped
+        skipped = 19_000
+        return value
+      }
+    `)}`])
+
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('did not expose a renderer page')
     expect(existsSync(result.markerPath)).toBe(false)
   })
 })

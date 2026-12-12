@@ -45,48 +45,59 @@ describe('macOS daily tests workflow', () => {
     expect(report).not.toContain('.result')
   })
 
-  it.each([
-    { scenario: 'passed tests', passed: 'true', runnerId: '', ghStatus: 0, status: 0, warning: false },
-    { scenario: 'unassigned runner', passed: '', runnerId: '0', ghStatus: 0, status: 0, warning: true },
-    { scenario: 'assigned runner without a pass', passed: '', runnerId: '1000013847', ghStatus: 0, status: 1, warning: false },
-    { scenario: 'gh failure', passed: '', runnerId: '0', ghStatus: 1, status: 1, warning: false },
-    { scenario: 'missing job', passed: '', runnerId: '', ghStatus: 0, status: 1, warning: false },
-  ])('reports $scenario', ({ passed, runnerId, ghStatus, status, warning }) => {
-    const dir = mkdtempSync(path.join(tmpdir(), 'macos-daily-tests-'))
-    onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
-    writeFileSync(path.join(dir, 'gh'), [
-      '#!/usr/bin/env bash',
-      'printf "%s\\n" "$@" > gh-args',
-      'echo "$RUNNER_ID"',
-      'exit "$GH_STATUS"',
-    ].join('\n'), { mode: 0o755 })
+  describe.each([
+    { name: 'macOS node tests', other: 'macOS browser tests' },
+    { name: 'macOS browser tests', other: 'macOS node tests' },
+  ])('report for $name', ({ name, other }) => {
+    it.each([
+      { scenario: 'passed tests', passed: 'true', runnerId: 1000013847, ghStatus: 0, status: 0, warning: false },
+      { scenario: 'unassigned runner', passed: '', runnerId: 0, ghStatus: 0, status: 0, warning: true },
+      { scenario: 'assigned runner without a pass', passed: '', runnerId: 1000013847, ghStatus: 0, status: 1, warning: false },
+      { scenario: 'gh failure', passed: '', runnerId: 0, ghStatus: 1, status: 1, warning: false },
+      { scenario: 'missing job', passed: '', runnerId: undefined, ghStatus: 0, status: 1, warning: false },
+    ])('handles $scenario', ({ passed, runnerId, ghStatus, status, warning }) => {
+      const dir = mkdtempSync(path.join(tmpdir(), 'macos-daily-tests-'))
+      onTestFinished(() => rmSync(dir, { recursive: true, force: true }))
+      writeFileSync(path.join(dir, 'jobs.json'), JSON.stringify({
+        jobs: [
+          { name: other, runner_id: runnerId === 0 ? 1000013848 : 0 },
+          ...runnerId === undefined ? [] : [{ name, runner_id: runnerId }],
+        ],
+      }))
+      writeFileSync(path.join(dir, 'gh'), [
+        '#!/usr/bin/env bash',
+        'printf "%s\\n" "$1" "$2" "$3" > gh-args',
+        '[ "$GH_STATUS" = 0 ] || exit "$GH_STATUS"',
+        'jq -r "$4" jobs.json | tr -d "\\r"',
+      ].join('\n'), { mode: 0o755 })
 
-    const step = namedStep(report, 'Report macOS test result')
-    const script = step.split('        run: |\n')[1].replace(/^ {10}/gm, '')
-    const result = spawnSync('bash', ['-e', '-s'], {
-      cwd: dir,
-      input: `export PATH="$PWD:$PATH"\n${script}`,
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        PASSED: passed,
-        RUNNER_ID: runnerId,
-        GH_STATUS: String(ghStatus),
-        GITHUB_REPOSITORY: 'owner/repo',
-        GITHUB_RUN_ID: '123',
-        GITHUB_RUN_ATTEMPT: '2',
-      },
+      const step = namedStep(report, 'Report macOS test result')
+      const script = step.split('        run: |\n')[1].replace(/^ {10}/gm, '')
+      const result = spawnSync('bash', ['-e', '-s'], {
+        cwd: dir,
+        input: `export PATH="$PWD:$PATH"\n${script}`,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          JOB_NAME: name,
+          PASSED: passed,
+          GH_STATUS: String(ghStatus),
+          GITHUB_REPOSITORY: 'owner/repo',
+          GITHUB_RUN_ID: '123',
+          GITHUB_RUN_ATTEMPT: '2',
+        },
+      })
+      expect(result.status, result.error?.message ?? result.stderr).toBe(status)
+      expect(result.stderr).toBe('')
+      expect(result.stdout.includes(`::warning::${name}`)).toBe(warning)
+      const argsPath = path.join(dir, 'gh-args')
+      if (passed === 'true') {
+        expect(existsSync(argsPath)).toBe(false)
+      } else {
+        expect(readFileSync(argsPath, 'utf8').trimEnd().split('\n')).toEqual([
+          'api', 'repos/owner/repo/actions/runs/123/attempts/2/jobs', '--jq',
+        ])
+      }
     })
-    expect(result.status, result.error?.message ?? result.stderr).toBe(status)
-    expect(result.stdout.includes('::warning::')).toBe(warning)
-    const argsPath = path.join(dir, 'gh-args')
-    if (passed === 'true') {
-      expect(existsSync(argsPath)).toBe(false)
-    } else {
-      expect(readFileSync(argsPath, 'utf8').trimEnd().split('\n')).toEqual([
-        'api', 'repos/owner/repo/actions/runs/123/attempts/2/jobs', '--jq',
-        expect.stringMatching(/env\.JOB_NAME.*runner_id/),
-      ])
-    }
   })
 })
