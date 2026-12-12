@@ -39,7 +39,7 @@ On your own computer: the book folder plus a local SQLite database. Operations t
 
 ### Does Pagekin collect usage data?
 
-Yes, only in the Chinese interface, to learn which features people use. Since 1.5.6, a notice explains this the first time you open the app. Collection starts only after you select "知道了" (Got it) or turn on the switch yourself under "设置 → 关于与更新 → 匿名使用统计" (Settings → About & updates). Until then, nothing is recorded or sent.
+Yes, only in the Chinese interface, to learn which features people use. Since 1.5.6, a notice explains this when you open the app, and it appears again at the next launch until you choose. Collection starts only after you select "知道了" (Got it) or turn on the switch yourself under "设置 → 关于与更新 → 匿名使用统计" (Settings → About & updates). Until then, nothing is recorded or sent.
 
 | What is sent | Contents |
 | --- | --- |

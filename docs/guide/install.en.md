@@ -41,9 +41,9 @@ ai-novel-writer-mac-x64-<version>-installer.dmg
 
 ### How do I upgrade to 1.5.x?
 
-If you have 1.1.0 or later installed, you get an in-app update notice (on macOS, download the new installer by hand). For a project from 1.1.0 or earlier, choose "Import" in the library and then "Import an old project copy". Importing creates a new copy and leaves the original project untouched.
+If you have 1.1.0 or later installed, you get an in-app update notice (on macOS, download the new installer by hand). For a project from 1.1.0 or earlier, choose "Import" in the library and then "Import an old project copy". Importing creates a new copy and leaves the original project untouched. Some very old projects cannot be imported. Keep using the original version to open them.
 
-**Before you upgrade to 1.5.6, back up important books.** If you are upgrading from 1.2.0 or later, open each book in your current version, go to "Settings → Project backup", and select "Export local archive". When 1.5.6 opens a project, it upgrades the project data. After that, 1.5.5 and earlier cannot open the project, and they cannot restore archives exported from 1.5.6. If you write the same book on more than one computer, upgrade all of them to 1.5.6.
+**Before you upgrade to 1.5.6, back up important books.** If you are upgrading from 1.2.x or later, open each book in your current version, go to "Settings → Project backup", and select "Export local archive". When 1.5.6 opens a project, it upgrades the project data. After that, 1.5.5 and earlier cannot open the project, and they cannot restore archives exported from 1.5.6. If you write the same book on more than one computer, upgrade all of them to 1.5.6.
 
 1.5.0 and 1.5.3 also upgraded the project data. After 1.5.0 opens a project, 1.4.x and earlier cannot open it or restore archives exported from 1.5.0. After 1.5.3 opens a project, 1.5.0 and earlier cannot open it or restore archives exported from 1.5.3.
 
