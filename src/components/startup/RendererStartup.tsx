@@ -5,6 +5,8 @@ import { ipc } from '../../services/ipc-client'
 import { systemColorTheme, useAppearanceStore, type AppearanceBootstrapDependencies } from '../../stores/appearance-bootstrap'
 import type { StartupMigrationNotice, StartupBlockedCode } from '../../shared/startup-contract'
 import { Button } from '../ui/Button'
+import { useUsageStats } from '../usage-stats/usage-stats-store'
+import { usePromptLedger } from '../star-prompt/prompt-ledger'
 
 const desktopStartup: AppearanceBootstrapDependencies = {
   waitForMainReady: () => ipc.invoke('startup:get-state'),
@@ -30,6 +32,7 @@ export default function RendererStartup({
   const [noticeDismissed, setNoticeDismissed] = useState(false)
   const startupDependencies = useMemo(() => ({ ...dependencies, waitForMainReady: async () => {
     const state = await dependencies.waitForMainReady()
+    if (state.launchId) usePromptLedger.setState({ launchId: state.launchId })
     const nextNotice = state.state === 'ready' && state.migrationNotice
       ? { ...state.migrationNotice, globalGeneration: state.globalGeneration } : undefined
     setMigrationNotice(nextNotice)
@@ -41,6 +44,7 @@ export default function RendererStartup({
     return state
   } }), [dependencies])
   const phase = useAppearanceStore(state => state.phase)
+  const usageNoticeFirst = useUsageStats(state => state.asking)
   const notice = useAppearanceStore(state => state.notice)
   const theme = useAppearanceStore(state => state.profile?.colorTheme) ?? (dependencies.systemTheme ?? systemColorTheme)()
   useEffect(() => {
@@ -54,7 +58,7 @@ export default function RendererStartup({
     let disposed = false
     void useAppearanceStore.getState().bootstrap(startupDependencies).then(async ready => {
       if (!ready || disposed) return
-      const module = await loadWorkspace()
+      const [module] = await Promise.all([loadWorkspace(), useUsageStats.getState().ask()])
       if (!disposed) setWorkspace(() => module.default)
     }).catch(() => { if (!disposed) setLoadFailed(true) })
     return () => { disposed = true }
@@ -62,7 +66,7 @@ export default function RendererStartup({
   if (Workspace) return <>
     <Workspace />
     {phase === 'blocked' && <div role="alert" className="fixed inset-x-0 top-10 z-50 bg-[var(--color-panel)] px-4 py-2 text-center text-[var(--color-warning-text)]">{notice}</div>}
-    {phase !== 'blocked' && !noticeDismissed && migrationNotice && (migrationNotice.legacySourceIgnored || migrationNotice.preservedUnknownCount > 0) &&
+    {phase !== 'blocked' && !usageNoticeFirst && !noticeDismissed && migrationNotice && (migrationNotice.legacySourceIgnored || migrationNotice.preservedUnknownCount > 0) &&
       <div className="paper-ink pi-overlay-host" data-theme={theme}><div role="status" className="startup-migration-notice fixed inset-x-0 top-10 z-50 [-webkit-app-region:no-drag] flex items-center justify-center gap-4 border-b border-[var(--rule-strong)] bg-[var(--surface)] px-4 py-2 text-[var(--ink)]">
         <span>{migrationNotice.legacySourceIgnored ? text('旧来源已保留，后续修改需明确导入，当前不会自动回灌。', 'The legacy source is preserved. Later changes require an explicit import and will not sync automatically. ', '旧データは元の場所に残っています。今後の変更は自動で反映されないため、手動で取り込んでください。') : ''}{migrationNotice.preservedUnknownCount > 0 ? text('未导入的内容已保留在原处。', 'Content that was not imported remains in its original location.', '取り込まなかった内容は元の場所に残っています。') : ''}</span>
         <Button variant="secondary" size="sm" onClick={() => {

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Plus, RotateCcw } from 'lucide-react'
 import type { useReviewChecklist, EditableReviewItem } from '../../editor/review-checklist'
-import { includedCount, normalizeSeverity, severityCopy } from '../../editor/review-checklist'
+import { includedCount, itemFinding, normalizeSeverity, severityCopy, shownFindingStatus } from '../../editor/review-checklist'
 import { pluralEn } from '../../../shared/plural-en'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { Button } from '../../ui/Button'
@@ -14,10 +14,7 @@ type Checklist = ReturnType<typeof useReviewChecklist>
 
 function FindingStatus({ item, checklist }: { item: EditableReviewItem; checklist: Checklist }) {
   const text = useLocaleStore(s => s.text)
-  const finding = checklist.cycle?.findings.find(candidate => item.findingId
-    ? candidate.findingId === item.findingId
-    : candidate.reviewItemIndex === item.reviewItemIndex)
-  const status = item.decision === 'waive' ? 'author-waived' : finding?.status ?? item.findingStatus
+  const status = shownFindingStatus(item, itemFinding(item, checklist.cycle))
   const label = status === 'resolved' ? text('复验：已解决', 'Recheck: resolved', '再検証：解決済み')
     : status === 'unresolved' ? text('复验：未解决', 'Recheck: unresolved', '再検証：未解決')
       : status === 'unknown' ? text('复验：待核实', 'Recheck: unknown', '再検証：要確認')
@@ -38,9 +35,7 @@ function IssueCard({ item, checklist, onEdit }: {
   const isPass = item.severity === 'pass'
   const readOnly = isPass || checklist.cycle?.restoredHistory === true
   const showFields = editing && !readOnly
-  const finding = checklist.cycle?.findings.find(candidate => item.findingId
-    ? candidate.findingId === item.findingId
-    : candidate.reviewItemIndex === item.reviewItemIndex)
+  const finding = itemFinding(item, checklist.cycle)
   const canWaive = item.origin === 'ai' && Boolean(item.findingId ?? finding?.findingId) && finding?.status !== 'resolved'
   const tag = `${copy.label} · ${item.category}`
   const body = (

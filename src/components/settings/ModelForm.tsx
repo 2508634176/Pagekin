@@ -19,6 +19,8 @@ import { ModelReasoningOverrideSettings, ModelCapabilitySources, ProjectCreative
 import { openModelProviderResource } from './model-provider-resource'
 import { ModelNameField } from './ModelNameField'
 import { SETTINGS_FIELD } from './settings-field'
+import { usePromptLedger } from '../star-prompt/prompt-ledger'
+import StarPromptStrip from '../star-prompt/StarPromptStrip'
 
 const AUTO_DISCOVERY_DELAY_MS = 500
 
@@ -107,6 +109,8 @@ export function ModelForm({
 
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ success: boolean, failure?: Failure } | null>(null)
+  const [connected, setConnected] = useState(false)
+  const starWanted = usePromptLedger(s => !s.starDismissed && !s.starClicked)
   const testFailure = testResult && !testResult.success ? failureText(currentInterfaceLocale(), resultFailure(testResult)) : ''
   const testConnection = useLLMStore(s => s.testConnection)
   const discoverModels = useLLMStore(s => s.discoverModels)
@@ -315,8 +319,10 @@ export function ModelForm({
   const handleTest = async () => {
     setTesting(true)
     setTestResult(null)
+    setConnected(false)
     const result = await testConnection(model)
     setTestResult(result)
+    setConnected(result.success)
     setTesting(false)
     setTimeout(() => setTestResult(null), 3000)
   }
@@ -665,6 +671,7 @@ export function ModelForm({
             : text(`连接失败：${testFailure}`, `Connection failed: ${testFailure}`, `接続できませんでした：${testFailure}`)}
         </div>
       )}
+      {connected && starWanted && <StarPromptStrip />}
     </div>
   )
 }

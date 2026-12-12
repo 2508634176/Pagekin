@@ -2193,7 +2193,7 @@ test('isolated production commands persist the selected phase operations', async
           const usageRow = db.prepare('SELECT usage_receipt_json FROM generation_attempts WHERE attempt_id=?')
             .get(recheckAttempt?.binding?.actual?.attemptId)
           const effect = usageRow ? JSON.parse(usageRow.usage_receipt_json).reviewCycleRecheck : null
-          assert.ok((effect?.version === 1 || effect?.version === 2) && Array.isArray(effect.findings), 'RECHECK_EFFECT_RECEIPT_MISSING')
+          assert.ok([1, 2, 3].includes(effect?.version) && Array.isArray(effect.findings), 'RECHECK_EFFECT_RECEIPT_MISSING')
           reviewState.recheck = { reviewId: stored.id, contentHash: sha(stored.content), cycleId: cycle.cycle_id,
             recheckCount: cycle.recheck_count, disposition: cycle.recheck_count === 1 ? 'completed' : 'required', statuses,
             effect: { version: effect.version, findingMappings: effect.findings.length } }

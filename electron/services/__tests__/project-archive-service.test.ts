@@ -250,7 +250,7 @@ function seedProject(f: Fixture, secret = 'token-绝不外带'): { body: string;
 }
 
 function seedMergedCycle(f: Fixture, config: Record<string, unknown> = {}, recheckReceipt?: Record<string, unknown>,
-  reportOptions: { longReport?: boolean; reportVersion?: 2; recheckReportVersion?: 1 | 2;
+  reportOptions: { longReport?: boolean; reportVersion?: 2; recheckReportVersion?: 1 | 2; recheckReceiptVersion?: 3;
     diagnostics?: GenerationTransportDiagnostics } = {}): {
   cycleId: string; body: string; mergedHash: string; reviewBody: string; recheckBody?: string
 } {
@@ -324,7 +324,7 @@ function seedMergedCycle(f: Fixture, config: Record<string, unknown> = {}, reche
       JSON.stringify({ artifactIdentity: { artifactId, epoch: 'epoch', fingerprint }, result: { usage: null, finishReason: 'stop',
         ...(reportOptions.diagnostics ? { diagnostics: reportOptions.diagnostics } : {}) },
         reviewRevisionEffect: effect, ...(kind === 'review' && (recheck || recheckReceipt)
-          ? { reviewCycleRecheck: recheck ?? recheckReceipt } : {}),
+          ? { reviewCycleRecheck: recheck ? { ...recheck, version: reportOptions.recheckReceiptVersion ?? recheck.version } : recheckReceipt } : {}),
         ...(kind === 'revision' ? { visibleComposition: { algorithm: 'visible-append-v1',
           textHash: hash(content), artifactIds: [artifactId], sources: [artifactRef] } } : {}) }), `nonce-${label}`)
     db.prepare('INSERT INTO generation_artifacts(artifact_id,attempt_id,run_id,artifact_json,revision,status) VALUES(?,?,?,?,1,?)')
@@ -1274,6 +1274,26 @@ describe('portable project export service', () => {
     const restored = new Database(path.join(restoredRoot, '.ai-novel', 'project.db'), { readonly: true })
     try { expect(restored.prepare('SELECT source_reference FROM character_avatar_unresolved').pluck().get()).toMatch(new RegExp(`^${provenance}:`)) }
     finally { restored.close() }
+  })
+
+  it('导出再导入带第 3 版复验收据的项目，收据版本和保存结果不变（#1192 第 3 项）', async () => {
+    const f = fixture(), seeded = seedMergedCycle(f, {}, undefined, { recheckReportVersion: 2, recheckReceiptVersion: 3 })
+    await exportPortableProject(input(f))
+    const targetRoot = path.join(f.base, 'restored-recheck-v3')
+    await restorePortableProject({ archivePath: f.target, targetProjectRoot: targetRoot })
+    const restored = new Database(path.join(targetRoot, '.ai-novel', 'project.db'), { readonly: true })
+    try {
+      const usage = JSON.parse(restored.prepare("SELECT usage_receipt_json FROM generation_attempts WHERE attempt_id='attempt-recheck'")
+        .pluck().get() as string)
+      expect(usage.reviewCycleRecheck.version).toBe(3)
+      expect(verifyM03ReviewCycle(restored)).toBe(true)
+      const runs = new GenerationRunRepository(() => restored), run = runs.get('run-recheck')
+      const scope = { projectId: run.binding.projectId, epoch: run.binding.epoch }
+      const saved = new ReviewRevisionGeneration(restored, runs, scope, () => {}).commitReview({ contextId: 'saved-replay',
+        handle: { ...scope, rootActionId: run.rootActionId, runId: run.runId }, artifact: usage.reviewRevisionEffect.artifact },
+      () => { throw new Error('SAVED_REPLAY_MUST_NOT_RESUME') })
+      expect(saved.content).toBe(seeded.recheckBody)
+    } finally { restored.close() }
   })
 
   it.each([1, 2] as const)('roundtrips a wrapped recheck with report derivation v%i and unchanged saved ACK', async version => {

@@ -35,7 +35,10 @@ export interface StructuredBatchContract<TInput, TOutput> {
   outputKey(output: TOutput): StructuredItemKey
   decode(content: string): readonly TOutput[]
   validateItem(output: TOutput): string | undefined
-  syntaxRepairContract?(input: { items: readonly TInput[] }): string
+  syntaxRepairContract?(input: {
+    items: readonly TInput[]
+    validatedPrefix: readonly TOutput[]
+  }): string
 }
 
 export type StructuredGenerationFailureReason =
@@ -327,7 +330,7 @@ export function createStructuredBatchExecutor<TInput, TOutput>(dependencies: {
             .join('\n\n')
           let repairContract: string
           try {
-            repairContract = contract.syntaxRepairContract?.({ items: [...items] }) ?? originalContract
+            repairContract = contract.syntaxRepairContract?.({ items: [...items], validatedPrefix: [...validated] }) ?? originalContract
           } catch {
             throw new ExecutionFailure({
               code: 'invalid_output',

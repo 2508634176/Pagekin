@@ -12,7 +12,7 @@ import { requireIpcSuccess } from '../../services/ipc-result'
 import { availableGenerationModelId } from '../../services/chapter-write-launch'
 import type { ExpectedDraftSource } from '../../shared/ipc-channels'
 import { parseChapterGoalReview, type ChapterGoalReview } from '../../shared/chapter-goal-review'
-import type { ReviewCycleProjection, ReviewFindingStatus } from '../../shared/review-cycle'
+import type { ReviewCycleFindingProjection, ReviewCycleProjection, ReviewFindingStatus } from '../../shared/review-cycle'
 import {
   confirmationSourceReviewId,
   createHumanConfirmedReviewSnapshot,
@@ -742,6 +742,16 @@ export function severityCopy(
         countLabel: text('通过', 'passed', '合格'),
       }
   }
+}
+
+export function itemFinding(item: EditableReviewItem, cycle: ReviewCycleProjection | null | undefined): ReviewCycleFindingProjection | undefined {
+  return cycle?.findings.find(candidate => item.findingId
+    ? candidate.findingId === item.findingId
+    : candidate.reviewItemIndex === item.reviewItemIndex)
+}
+
+export function shownFindingStatus(item: EditableReviewItem | undefined, finding: ReviewCycleFindingProjection | undefined): ReviewFindingStatus | undefined {
+  return item?.decision === 'waive' ? 'author-waived' : finding?.status ?? item?.findingStatus
 }
 
 export function includedCount(items: readonly EditableReviewItem[]): number {

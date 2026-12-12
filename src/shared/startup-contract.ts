@@ -13,6 +13,7 @@ export type StartupState = MainReady & {
   code?: StartupBlockedCode
   migrationNotice?: StartupMigrationNotice
   appearanceRevisionFloor?: number
+  launchId?: string
 }
 export interface StartupChannels {
   'startup:get-state': { args: []; return: StartupState }

@@ -153,6 +153,7 @@ export default function StageWorkspace({ library, focus }: { library: boolean; f
             activeTabId={activeTab?.id ?? null}
             onSelect={tabId => useEditorStore.getState().setActiveTab(tabId)}
             onClose={requestCloseTab}
+            onMove={(tabId, index) => useEditorStore.getState().moveTab(tabId, index)}
             tabDomId={tabDomId}
             panelId={STAGE_CONTENT_ID}
           />

@@ -156,6 +156,7 @@ export interface ReviewRevisionRecovery {
   latestArtifact?: MainGenerationSnapshot
   latestArtifactFinishReason?: string | null
   attemptedPurposes: string[]
+  boundPrompt?: { hash: string; dispatched: boolean }
 }
 export interface ReviewRevisionGenerationInvokeChannels {
   'review-revision:prepare': { args: [request: PrepareReviewRevisionRequest]; return: PreparedReviewRevisionContext }

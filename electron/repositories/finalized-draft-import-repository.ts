@@ -154,8 +154,10 @@ function sequenceFromRows(rows: AuthorityRow[]): AuthoritativeChapterSequence {
   }
 }
 
+export const IMPORTED_FINALIZATION_PREFIX = 'import-'
+
 function finalizationId(operationId: string, chapterNumber: number): string {
-  return `import-${sha256(`${operationId}:${chapterNumber}`).slice(0, 32)}`
+  return `${IMPORTED_FINALIZATION_PREFIX}${sha256(`${operationId}:${chapterNumber}`).slice(0, 32)}`
 }
 
 function parseStoredReceipt(row: ImportOperationRow): FinalizedDraftImportReceipt {

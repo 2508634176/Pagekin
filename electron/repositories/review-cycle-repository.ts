@@ -4,7 +4,7 @@ import { LIVE_PARENT } from './draft-source-guard'
 import { canonicalM03FindingSetHash, verifyM03ReviewCycleById, type M03FindingDescriptor } from '../migrations/m03-review-cycle'
 import { parseHumanConfirmedReviewSnapshot, type HumanConfirmedReviewSnapshot } from '../../src/shared/human-confirmed-review'
 import { chapterGoalEvidenceFits, parseChapterGoalReview } from '../../src/shared/chapter-goal-review'
-import { classifyFindingEvidenceChange, unshownMustShowRecheckFindings, type ReviewCycleRecheckContext,
+import { classifyFindingEvidenceChange, isReviewCycleRecheckVersion, unshownMustShowRecheckFindings, type ReviewCycleRecheckContext,
   type ReviewCycleRecheckFinding, type ReviewCycleProjection } from '../../src/shared/review-cycle'
 
 const HASH = /^[a-f0-9]{64}$/u
@@ -502,7 +502,7 @@ function recheckContext(cycle: RecheckCycleRow, db: Database.Database): ReviewCy
     problemText: row.problem_text, expectedText: row.expected_text,
   }))).filter(finding => classifyFindingEvidenceChange(cycle.source_content!, cycle.merged_body, finding) === 'changed')
   findings.push(...unshown)
-  return { version: 2, cycleId: cycle.cycle_id, comparisonVersion: cycle.comparison_version,
+  return { version: 3, cycleId: cycle.cycle_id, comparisonVersion: cycle.comparison_version,
     mergedHash: cycle.merged_hash!, findingSetHash: cycle.finding_set_hash,
     ...(unshown.length ? { sourceContent: cycle.source_content! } : {}), findings }
 }
@@ -762,7 +762,7 @@ export class ReviewCycleRepository {
       try { usage = record(attempt && JSON.parse(attempt.usage_receipt_json)) } catch { invalid() }
       const receipt = record(usage?.reviewCycleRecheck)
       if (!attempt || attempt.root_action_id !== plan.rootActionId || !receipt
-        || (receipt.version !== 1 && receipt.version !== 2)
+        || !isReviewCycleRecheckVersion(receipt.version)
         || receipt.cycleId !== cycleId || receipt.comparisonVersion !== plan.context.comparisonVersion
         || receipt.mergedHash !== plan.context.mergedHash || receipt.findingSetHash !== plan.context.findingSetHash
         || !Array.isArray(receipt.findings)) conflict()

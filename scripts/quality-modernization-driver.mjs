@@ -2496,7 +2496,7 @@ export function validateEarlyReviewChain(result, arm) {
       || lifecycle.review.cycleId !== lifecycle.merge.cycleId || lifecycle.review.cycleId !== lifecycle.recheck.cycleId
       || lifecycle.merge.disposition !== 'required' || lifecycle.recheck.recheckCount !== 1
       || lifecycle.recheck.disposition !== 'completed'
-      || lifecycle.recheck.effect?.version !== 2 || lifecycle.recheck.effect.findingMappings !== 0
+      || lifecycle.recheck.effect?.version !== 3 || lifecycle.recheck.effect.findingMappings !== 0
       || !lifecycle.recheck.statuses || Object.values(lifecycle.recheck.statuses)
         .some(value => !Number.isSafeInteger(value) || value < 0)
       || (lifecycle.recheck.statuses.resolved ?? 0) !== 0

@@ -11,6 +11,7 @@ import { useAppearanceStore, type AppearanceBootstrapDependencies } from '../../
 import { APPEARANCE_STORAGE_KEY, INITIAL_APPEARANCE, serializeAppearanceProfile } from '../../../shared/appearance-profile'
 import { registerStartupController, type StartupEvent } from '../../../../electron/controllers/startup-controller'
 import { ipc } from '../../../services/ipc-client'
+import { usePromptLedger } from '../../star-prompt/prompt-ledger'
 
 let host: HTMLDivElement
 let root: Root
@@ -48,6 +49,14 @@ it('主进程确认前不写偏好、不导入工作台；确认后才加载', a
   await act(async () => { release(); await main })
   await vi.waitFor(() => expect(host.textContent).toContain('合成工作台'))
   expect(load).toHaveBeenCalledTimes(1)
+})
+
+it('工作台加载前，提示台账已换成主进程给的启动编号', async () => {
+  let seen: string | undefined
+  const Workspace = () => { seen ??= usePromptLedger.getState().launchId; return <p>合成工作台</p> }
+  await act(async () => root.render(<RendererStartup loadWorkspace={async () => ({ default: Workspace })}
+    dependencies={dependencies({ waitForMainReady: async () => ({ state: 'ready', globalGeneration: '启动世代', launchId: '主进程编号' }) })} />))
+  await vi.waitFor(() => expect(seen).toBe('主进程编号'))
 })
 
 it('写入后 main 拒绝确认也不加载工作台或删除写入值', async () => {

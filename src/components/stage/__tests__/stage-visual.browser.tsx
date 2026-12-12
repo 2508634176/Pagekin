@@ -85,7 +85,7 @@ describe('新外壳的外观细节', () => {
       tab({ id: 'draft', type: 'chapter', name: '第 3 章 · 雾钟' }),
       tab({ id: 'recovery', type: 'chapter-card', name: '蓝图恢复草稿', planningRecovery: {} as EditorTab['planningRecovery'] }),
     ]
-    const container = await mount(<StageTabs tabs={tabs} activeTabId="draft" onSelect={() => undefined} onClose={() => undefined}
+    const container = await mount(<StageTabs tabs={tabs} activeTabId="draft" onSelect={() => undefined} onClose={() => undefined} onMove={() => undefined}
       tabDomId={id => `tab-${id}`} panelId="panel" />)
     expect([...container.querySelectorAll('[role="tab"]')].map(node => node.textContent))
       .toEqual(['设定', '架构', '蓝图', '剧情与伏笔', '第 3 章 · 雾钟', '蓝图恢复草稿'])
@@ -123,7 +123,7 @@ describe('新外壳的外观细节', () => {
 
   it('Tab 到激活标签时焦点环套住整个标签（含关闭按钮），画在标签内侧，离开底边接缝；鼠标点标签不出环', async () => {
     const tabs = [tab({ id: 'a', type: 'chapter', name: '第 1 章' }), tab({ id: 'b', type: 'chapter', name: '第 2 章' })]
-    const container = await mount(<StageTabs tabs={tabs} activeTabId="b" onSelect={() => undefined} onClose={() => undefined} tabDomId={id => `tab-${id}`} panelId="panel" />)
+    const container = await mount(<StageTabs tabs={tabs} activeTabId="b" onSelect={() => undefined} onClose={() => undefined} onMove={() => undefined} tabDomId={id => `tab-${id}`} panelId="panel" />)
     await userEvent.tab()
     const label = container.querySelector<HTMLElement>('#tab-b')!
     const whole = label.parentElement!
@@ -259,7 +259,7 @@ describe('新外壳的外观细节', () => {
 
   it('激活标签在标签条可视区外时滚进来', async () => {
     const tabs = Array.from({ length: 24 }, (_, index) => tab({ id: `t${index}`, type: 'chapter', name: `第 ${index + 1} 章 · 很长很长的章节名` }))
-    const props = { tabs, onSelect: () => undefined, onClose: () => undefined, tabDomId: (id: string) => `tab-${id}`, panelId: 'panel' }
+    const props = { tabs, onSelect: () => undefined, onClose: () => undefined, onMove: () => undefined, tabDomId: (id: string) => `tab-${id}`, panelId: 'panel' }
     const container = await mount(<div style={{ width: 640 }}><StageTabs {...props} activeTabId="t0" /></div>)
     const strip = container.querySelector<HTMLElement>('.stage-tabs')!
     const visible = (id: string) => {

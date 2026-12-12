@@ -2,9 +2,9 @@ import type Database from 'better-sqlite3'
 import { isDeepStrictEqual } from 'node:util'
 import type { ExpectedDraftSource, NovelConfig } from '../../src/shared/ipc-channels'
 import { reviewRevisionContextV2, type PrepareReviewRevisionRequest, type ReviewMaterialIdentity, type ReviewRevisionContextV2,
-  type ReviewRevisionMaterials } from '../../src/shared/review-revision-generation'
+  type ReviewRevisionContext, type ReviewRevisionMaterials } from '../../src/shared/review-revision-generation'
 import { parseHumanConfirmedReviewSnapshot, serializeHumanConfirmedReviewSnapshot } from '../../src/shared/human-confirmed-review'
-import { freezeChapterGoals, withChapterAvoidGoals, withChapterThreadGoals } from '../../src/shared/chapter-goal-review'
+import { freezeChapterGoals, withChapterAvoidGoals, withChapterThreadGoals, withFrozenThreadCoverage } from '../../src/shared/chapter-goal-review'
 import { writtenChapterThreadTasks, type ChapterThreadTask } from '../../src/shared/narrative-thread'
 import { findBlueprintContinuityRisks } from '../../src/shared/consistency-preflight'
 import { CHARACTER_STATE_TEXT_FIELDS } from '../../src/shared/character-roster'
@@ -45,7 +45,7 @@ export function reviewRevisionRequest(context: Pick<ReviewRevisionMaterials, 'op
 }
 
 export function captureReviewRevisionContext(db: Database.Database, request: PrepareReviewRevisionRequest,
-  projectId: string): { frozen: ReviewRevisionContextV2; materials: ReviewRevisionMaterials } {
+  projectId: string, persisted?: Pick<ReviewRevisionContext, 'frozenGoals' | 'recheck'>): { frozen: ReviewRevisionContextV2; materials: ReviewRevisionMaterials } {
   if (!request || Object.keys(request).some(key => !['operation', 'draftId', 'expectedDraft', 'reviewSourceId', 'confirmedReviewContent', 'reviewCycleId', 'expectedMergedHash', 'authorInputs', 'uiLocale'].includes(key))
     || !REVIEW_REVISION_OPERATIONS.includes(request.operation) || !Number.isSafeInteger(request.draftId) || request.draftId < 1
     || !['zh-CN', 'en-US'].includes(request.uiLocale) || !request.expectedDraft
@@ -71,7 +71,7 @@ export function captureReviewRevisionContext(db: Database.Database, request: Pre
       const plan = ReviewCycleRepository.planRecheck(request.reviewCycleId!, db)
       if (plan.disposition !== 'required' || !plan.context || plan.context.mergedHash !== request.expectedMergedHash
         || textHash(source.content) !== plan.context.mergedHash) throw new Error('GENERATION_REVIEW_RECHECK_NOT_REQUIRED')
-      recheck = plan.context
+      recheck = persisted?.recheck?.version === 2 ? { ...plan.context, version: 2 } : plan.context
     }
     const core = ProjectCoreRepository.get(db)
     if (!core) throw new Error('GENERATION_REVIEW_CONTEXT_INVALID')
@@ -152,9 +152,9 @@ export function captureReviewRevisionContext(db: Database.Database, request: Pre
       writingLanguage: core.writingLanguage, uiLocale: request.uiLocale, authorInputs: structuredClone(request.authorInputs),
       characterStates: stateLines.join('\n') || (core.writingLanguage === 'en-US' ? '(none)' : '（暂无）'),
       worldbuilding: core.worldbuilding, history, blueprints, ...(predecessor ? { predecessor } : {}),
-      frozenGoals: withChapterAvoidGoals(withChapterThreadGoals(freezeChapterGoals(source.chapterNumber, currentBlueprint?.keyEvents,
+      frozenGoals: withFrozenThreadCoverage(withChapterAvoidGoals(withChapterThreadGoals(freezeChapterGoals(source.chapterNumber, currentBlueprint?.keyEvents,
         [core.worldSetting, ...authorCards.map(card => card.notes)]), draftThreadTasks(db, source.id, source.chapterNumber), core.writingLanguage),
-        currentBlueprint?.mustAvoid, core.writingLanguage),
+        currentBlueprint?.mustAvoid, core.writingLanguage), persisted?.frozenGoals),
       preflightFindings: currentBlueprint ? findBlueprintContinuityRisks(history.flatMap(item => item.projection ? [item.projection] : []), currentBlueprint, ConsistencyExemptionRepository.list(db)) : [],
       ...(confirmation ? { confirmation } : {}), ...(recheck ? { recheck } : {}) }
   })()

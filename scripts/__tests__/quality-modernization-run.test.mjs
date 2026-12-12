@@ -4286,7 +4286,7 @@ function earlyReviewChain(arm) {
       merge: { mergedHash: '4'.repeat(64), ...(arm === 'candidate' ? { cycleId, disposition: 'required' } : {}) },
       recheck: { contentHash: '5'.repeat(64), ...(arm === 'candidate'
         ? { cycleId, recheckCount: 1, disposition: 'completed', statuses: { unknown: 1, unverified: 1 },
-            effect: { version: 2, findingMappings: 0 } } : {}) },
+            effect: { version: 3, findingMappings: 0 } } : {}) },
     },
   }
   if (arm === 'candidate') {
@@ -4351,6 +4351,9 @@ test('early-review 闭环要求同 root 与逐层 hash', () => {
   const forgedResolved = earlyReviewChain('candidate')
   forgedResolved.reviewLifecycle.recheck.statuses = { resolved: 1, unverified: 1 }
   assert.deepEqual(validateEarlyReviewChain(forgedResolved, 'candidate'), { valid: false, pairFailure: 'REVIEW_CYCLE_RECEIPT_INVALID' })
+  const staleReceipt = earlyReviewChain('candidate')
+  staleReceipt.reviewLifecycle.recheck.effect.version = 2
+  assert.deepEqual(validateEarlyReviewChain(staleReceipt, 'candidate'), { valid: false, pairFailure: 'REVIEW_CYCLE_RECEIPT_INVALID' })
   const forgedMaterialHash = earlyReviewChain('candidate')
   forgedMaterialHash.attempts[0].optionalMaterialEvidence.materialDecision.included[0].contentHash = '9'.repeat(64)
   assert.deepEqual(validateEarlyReviewChain(forgedMaterialHash, 'candidate'), { valid: false, pairFailure: 'REVIEW_MATERIAL_DECISION_MISMATCH' })

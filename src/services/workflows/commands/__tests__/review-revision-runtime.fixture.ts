@@ -14,7 +14,7 @@ import { redactVisibleCompletionText } from '../../bounded-completion'
 import { useProjectStore } from '../../../../stores/project-store'
 import type { ExpectedDraftSource } from '../../../../shared/ipc-channels'
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, materialBudgetFrom, type MaterialAdmission, type MaterialDecisionReceipt } from '../../../../shared/generation-owner-contract'
-import { buildReviewCycleRecheckReport, recheckCommitPolicy } from '../../../../shared/review-cycle'
+import { buildReviewCycleRecheckReport, recheckCommitPolicy, type ReviewCycleRecheckContext } from '../../../../shared/review-cycle'
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 type Backend = (channel: string, ...args: unknown[]) => Promise<unknown>
@@ -30,6 +30,7 @@ export class ReviewRevisionRuntimeFixture {
   recovery?: ReviewRevisionRecovery
   selections: unknown[] = []
   materialDecisions: MaterialDecisionReceipt[] = []
+  recheckVersion: ReviewCycleRecheckContext['version'] = 1
   calls: Array<{ channel: string; args: unknown[] }> = []
   artifacts = new Map<string, MainGenerationSnapshot>()
   receiptFailure?: Pick<GenerationAttemptReceipt, 'failureCode' | 'diagnostics'>
@@ -100,7 +101,7 @@ export class ReviewRevisionRuntimeFixture {
         frozen.confirmation = { reviewSourceId: row.id, content: row.content, originalReviewContentHash: 'a'.repeat(64), snapshot }
       }
       if (request.reviewCycleId && request.expectedMergedHash) {
-        frozen.recheck = { version: 1, cycleId: request.reviewCycleId, comparisonVersion: 1,
+        frozen.recheck = { version: this.recheckVersion, cycleId: request.reviewCycleId, comparisonVersion: 1,
           mergedHash: request.expectedMergedHash, findingSetHash: 'b'.repeat(64), findings: [{ findingId: 'finding-1',
             targetId: 'target-1', category: 'continuity', kind: 'objective',
             problem: '门闩仍然敞开', expected: '门闩必须保持关闭',

@@ -17,7 +17,7 @@ export function registerConfigController() {
     let undoProxy: (() => void) | undefined
     try {
       undoProxy = config.proxy && applyNetworkProxy(config.proxy)
-      if (updateGlobalConfig(existing => ({ ...existing, ...config, stageModelIds: existing.stageModelIds }))) return { success: true }
+      if (updateGlobalConfig(existing => ({ ...existing, ...config, stageModelIds: existing.stageModelIds, usageStats: existing.usageStats }))) return { success: true }
       undoProxy?.()
       return { success: false, failure: { code: 'CONFIG_FILE_DAMAGED' } }
     } catch (error) {

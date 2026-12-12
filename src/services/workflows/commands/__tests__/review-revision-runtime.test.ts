@@ -271,6 +271,22 @@ describe('review/revision consumers using the main contract (synthetic transport
       vi.restoreAllMocks()
     }
   })
+  it.each([[2, false, 'zh-CN'], [3, true, 'zh-CN'], [2, false, 'en-US'], [3, true, 'en-US']] as const)('冻结为第 %i 版的复验，提示词带「本章不要写」例外：%s，%s（升级前绑定的提示词哈希不变）', async (version, exempt, language) => {
+    const project = useProjectStore.getState().currentProject!
+    useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, writingLanguage: language } } })
+    const f = setup([{ content: review, finishReason: 'stop' }])
+    f.args.context.writingLanguage = language
+    f.fixture.recheckVersion = version
+    const selected = { draftPath: 'ai-novel://draft/1', draftContent: source.content, chapterNumber: 1,
+      sourceDraft: { id: 1, chapterNumber: 1, version: 1, status: 'draft' as const, contentRevision: 1 } }
+    f.fixture.selected = selected
+    await new ReviewChapterCommand({ ...selected, reviewCycleId: 'cycle-1', expectedMergedHash: hash(source.content) }, f.dependencies).execute(f.args)
+    const prompt = f.provider.mock.calls[0]![0].find(message => message.role === 'user')!.content
+    const zh = language === 'zh-CN'
+    expect(prompt).toContain(zh ? '【需复核的原始证据锚点】' : '[Original evidence anchors to recheck]')
+    expect(prompt.includes(zh ? '【「本章不要写」例外】' : '[Exception for "do not write" findings]')).toBe(exempt)
+    expect(prompt.includes(zh ? '「本章不要写」finding 见下方例外' : 'see the exception below for "do not write" findings')).toBe(exempt)
+  })
   it('修稿把历史渲染成两份时，两份都算进额度', async () => {
     const f = setup([{ content: revised, finishReason: 'stop' }])
     const materialBudget = materialBudgetFrom({ contextWindowTokens: 9_000, contextWindowSource: 'manual', reservedOutputTokens: 0, safetyMarginTokens: 0 })

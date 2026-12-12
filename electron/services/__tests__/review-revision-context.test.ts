@@ -2,7 +2,7 @@ import { FinalizationRepository } from '../../repositories/finalization-reposito
 import { SummaryRepository } from '../../repositories/summary-repository'
 import { createRequire } from 'node:module'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { reviewRevisionAuthorMaterial, type PrepareReviewRevisionRequest } from '../../../src/shared/review-revision-generation'
+import { reviewRevisionAuthorMaterial, reviewRevisionContextV2, type PrepareReviewRevisionRequest } from '../../../src/shared/review-revision-generation'
 import { serializeHumanConfirmedReviewSnapshot } from '../../../src/shared/human-confirmed-review'
 import { initializeLegacyBaselineSchema } from '../../migrations/baseline-schema'
 import { CURRENT_DESKTOP_SCHEMA_VERSION, getDesktopMigrationRegistry } from '../../migrations/desktop-registry'
@@ -211,13 +211,29 @@ describe('写稿时冻结的线索任务进本章审稿目标', () => {
         JSON.stringify({ purpose: 'chapter-draft', draftCommit: { success: true, id: draftId, version: 1, content: '原稿', contentHash: textHash('原稿'), chapterNumber } }), `随机-${draftId}`)
   }
 
-  it('从写出这份草稿的运行记录读冻结任务，覆盖率不因线索目标改变', () => {
+  it('从写出这份草稿的运行记录读冻结任务，只配线索的章覆盖记为完整', () => {
     const f = fixture()
     f.db.prepare('INSERT INTO blueprints(chapter_number,title,key_events) VALUES(2,?,?)').run('第二章', '')
     writtenBy(f.db, { chapterNumber: 2, title: '第二章', threadTasks: [task] })
     const goals = f.capture().frozenGoals
-    expect(goals.coverage).toBe('not_configured')
+    expect(goals.coverage).toBe('complete')
     expect(goals.items).toEqual([{ id: 'ch2:thread:4', text: expect.stringContaining('青铜钥匙') }])
+  })
+
+  it('升级前冻结的只配线索上下文（覆盖记为未配置），续跑重新捕获仍与原上下文相等；作者补了关键事件就不相等', () => {
+    const f = fixture()
+    f.db.prepare('INSERT INTO blueprints(chapter_number,title,key_events) VALUES(2,?,?)').run('第二章', '')
+    writtenBy(f.db, { chapterNumber: 2, title: '第二章', threadTasks: [task] })
+    const { materials } = captureReviewRevisionContext(f.db, f.request, PROJECT_ID)
+    const legacyMaterials = { ...materials, frozenGoals: { ...materials.frozenGoals, coverage: 'not_configured' as const } }
+    const legacy = reviewRevisionContextV2(legacyMaterials, textHash(JSON.stringify(legacyMaterials)))
+    const recaptured = captureReviewRevisionContext(f.db, reviewRevisionRequest(legacy), PROJECT_ID, legacy)
+    expect(recaptured.frozen).toEqual(legacy)
+    expect(recaptured.materials.frozenGoals.coverage).toBe('not_configured')
+    const current = captureReviewRevisionContext(f.db, f.request, PROJECT_ID).frozen
+    expect(captureReviewRevisionContext(f.db, reviewRevisionRequest(current), PROJECT_ID, current).frozen).toEqual(current)
+    f.db.prepare('UPDATE blueprints SET key_events=? WHERE chapter_number=2').run('交还钥匙')
+    expect(captureReviewRevisionContext(f.db, reviewRevisionRequest(legacy), PROJECT_ID, legacy).frozen).not.toEqual(legacy)
   })
 
   it('开写后作者改了线索计划或标为已回收，审稿目标仍按冻结值', () => {

@@ -159,9 +159,10 @@ describe('伏笔线索任务的审稿目标', () => {
   ] as const
   const prose = '她用青铜钥匙打开了父亲的木匣，匣底刻着外祖父的名字。窗外雨声渐密。'
 
-  it('每条线索任务一个目标，覆盖率仍只看作者配置的目标', () => {
+  it('每条线索任务一个目标，只配线索的章也算配置了目标；关键事件来源读不到时仍是待核实', () => {
     const frozen = withChapterThreadGoals(freezeChapterGoals(6, ''), tasks, 'zh-CN')
-    expect(frozen.coverage).toBe('not_configured')
+    expect(frozen.coverage).toBe('complete')
+    expect(withChapterThreadGoals(freezeChapterGoals(6, undefined), tasks, 'zh-CN').coverage).toBe('unknown')
     expect(frozen.items.map(item => item.id)).toEqual(['ch6:thread:7', 'ch6:thread:9'])
     expect(frozen.items[0]!.text).toContain('青铜钥匙')
     expect(withChapterThreadGoals(freezeChapterGoals(6, '交还钥匙'), tasks, 'zh-CN').coverage).toBe('complete')
@@ -186,7 +187,7 @@ describe('伏笔线索任务的审稿目标', () => {
       { id: 'ch6:thread:7', status: 'resolved', description: '木匣揭开了钥匙来历。', evidence: [{ quote: '匣底刻着外祖父的名字' }] },
       { id: 'ch6:thread:9', status: 'unaddressed', description: '正文没有写到来信。', evidence: [] },
     ], frozen, prose, 'zh-CN')
-    expect(review.coverage).toBe('not_configured')
+    expect(review.coverage).toBe('complete')
     expect(review.items.map(item => [item.status, item.threadOutcome])).toEqual([['completed', 'resolved'], ['unknown', 'unaddressed']])
     expect(review.items[0]!.evidence[0]!.quote).toBe('匣底刻着外祖父的名字')
     expect(review.items[0]!.description).toMatch(/^结论：已回收/u)
@@ -197,7 +198,7 @@ describe('伏笔线索任务的审稿目标', () => {
       { id: 'ch6:thread:9', status: 'advanced', description: '没有引文。', evidence: [] },
     ], frozen, prose, 'zh-CN')
     expect(advanced.items.map(item => [item.status, item.threadOutcome])).toEqual([['completed', 'advanced'], ['unknown', undefined]])
-    expect(advanced.coverage).toBe('not_configured')
+    expect(advanced.coverage).toBe('complete')
   })
 
   it('未处理的结论不能带引文，带了按无效判断处理，存档也不接受', () => {
@@ -207,7 +208,7 @@ describe('伏笔线索任务的审稿目标', () => {
       { id: 'ch6:thread:9', status: 'unaddressed', description: '正文没有写到来信。', evidence: [] },
     ], frozen, prose, 'zh-CN')
     expect(review.items.map(item => [item.status, item.threadOutcome, item.evidence.length])).toEqual([['unknown', undefined, 0], ['unknown', 'unaddressed', 0]])
-    expect(review.coverage).toBe('not_configured')
+    expect(review.coverage).toBe('complete')
     const stored = { ...review, items: [{ ...review.items[1]!, evidence: [{ quote: '窗外雨声渐密', start: 26, end: 32 }] }] }
     expect(parseChapterGoalReview(stored)).toBeNull()
   })
@@ -226,6 +227,77 @@ describe('伏笔线索任务的审稿目标', () => {
     ], frozen, prose, 'zh-CN')
     expect(parseChapterGoalReview({ ...valid, items: [{ ...valid.items[0], threadOutcome: 'resolved' }, valid.items[1]] })).toBeNull()
     expect(parseChapterGoalReview({ ...valid, items: [valid.items[0], { ...valid.items[1], threadOutcome: 'finished' }] })).toBeNull()
+  })
+})
+
+describe('只配线索目标的章的覆盖口径', () => {
+  const tasks = [
+    { planId: 7, title: '青铜钥匙', authorIntent: '交代钥匙来历。', schedule: { kind: 'due' } },
+    { planId: 9, title: '雨夜来信', authorIntent: '揭开寄信人。', schedule: { kind: 'due' } },
+  ] as const
+  const prose = '她用青铜钥匙打开了父亲的木匣，匣底刻着外祖父的名字。窗外雨声渐密。'
+  const threadOnly = withChapterThreadGoals(freezeChapterGoals(6, ''), tasks, 'zh-CN')
+  const unaddressed = [
+    { id: 'ch6:thread:7', status: 'unaddressed', description: '没写钥匙。', evidence: [] },
+    { id: 'ch6:thread:9', status: 'unaddressed', description: '没写来信。', evidence: [] },
+  ]
+  const allInvalid = [
+    { id: 'ch6:thread:7', status: 'resolved', description: '没有引文。', evidence: [] },
+    { id: 'ch6:thread:9', status: 'finished', description: '不是合法结论。', evidence: [] },
+  ]
+  const goalNotes = (review: ReturnType<typeof normalizeChapterGoalReview>) => chapterGoalReviewItems(review, 'zh-CN')
+    .filter(item => !item.goalId).map(item => item.description)
+
+  it('线索判断有效时覆盖完整，审稿条目里不再出现未配置', () => {
+    const review = normalizeChapterGoalReview([
+      { id: 'ch6:thread:7', status: 'resolved', description: '木匣揭开了钥匙来历。', evidence: [{ quote: '匣底刻着外祖父的名字' }] },
+      unaddressed[1],
+    ], threadOnly, prose, 'zh-CN')
+    expect(review.coverage).toBe('complete')
+    expect(goalNotes(review)).toEqual([])
+    expect(normalizeChapterGoalReview(unaddressed, threadOnly, prose, 'zh-CN').coverage).toBe('complete')
+  })
+
+  it('只要有一条线索判断有效，其余无效也不降覆盖', () => {
+    const review = normalizeChapterGoalReview([allInvalid[0], unaddressed[1]], threadOnly, prose, 'zh-CN')
+    expect(review.items.map(item => item.threadOutcome)).toEqual([undefined, 'unaddressed'])
+    expect(review.coverage).toBe('complete')
+  })
+
+  it.each([
+    ['模型没给逐项判断', undefined],
+    ['逐项判断是空数组', []],
+    ['每条线索判断都无效', allInvalid],
+  ])('线索判断全部无效时覆盖为待核实：%s', (_case, raw) => {
+    const review = normalizeChapterGoalReview(raw, threadOnly, prose, 'zh-CN')
+    expect(review.items.map(item => item.status)).toEqual(['unknown', 'unknown'])
+    expect(review.coverage).toBe('unknown')
+    expect(goalNotes(review)).toEqual(['本章目标来源或逐项核对不完整，请人工核实。'])
+  })
+
+  it('已存报告里写成数组的线索结论，重放时仍按原来的解析结果', () => {
+    const review = normalizeChapterGoalReview([{ id: 'ch6:thread:7', status: ['advanced'], description: '有推进。', evidence: [{ quote: '匣底刻着外祖父的名字' }] }],
+      withChapterThreadGoals(freezeChapterGoals(6, '打开木匣'), tasks.slice(0, 1), 'zh-CN'), prose, 'zh-CN')
+    expect(review.items.map(item => item.status)).toEqual(['unknown', 'completed'])
+  })
+
+  it('有关键事件的章仍按 #623：线索判断全部无效不影响覆盖', () => {
+    const frozen = withChapterThreadGoals(freezeChapterGoals(6, '打开木匣'), tasks, 'zh-CN')
+    const review = normalizeChapterGoalReview([
+      { id: 'ch6:keyEvents:1', status: 'completed', description: '打开了。', evidence: [{ quote: '她用青铜钥匙打开了父亲的木匣' }] },
+      ...allInvalid,
+    ], frozen, prose, 'zh-CN')
+    expect(review.items.map(item => item.status)).toEqual(['completed', 'unknown', 'unknown'])
+    expect(review.coverage).toBe('complete')
+  })
+
+  it('旧报告冻结的只配线索目标（未配置）重放时结果不变', () => {
+    const legacy = { chapterNumber: 6, coverage: 'not_configured' as const, items: threadOnly.items }
+    for (const raw of [undefined, allInvalid, unaddressed]) {
+      const review = normalizeChapterGoalReview(raw, legacy, prose, 'zh-CN')
+      expect(review.coverage).toBe('not_configured')
+      expect(goalNotes(review)).toEqual(['本章未配置可核对的关键事件，未完成目标验收。'])
+    }
   })
 })
 

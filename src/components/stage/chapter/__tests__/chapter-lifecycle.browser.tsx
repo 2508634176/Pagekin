@@ -426,13 +426,54 @@ describe('单章视图的主按钮随五种状态变化', () => {
     backend.addRecheck(draft, review, ['resolved', 'unresolved', 'resolved'])
     await mount()
     await openDraft(draft.id)
-    await expect.element(page.getByText('复验完成：2 / 3 项意见已解决')).toBeVisible()
+    await expect.element(page.getByText('复验完成：2 项已解决，1 项未解决')).toBeVisible()
     await click('更多操作')
     await act(async () => page.getByRole('menuitem', { name: '审稿报告' }).click())
     const sheet = page.getByRole('complementary', { name: /审稿/ })
     await expect.element(sheet.getByText('第 2 章写明母亲在他出生前离开。').first()).toBeVisible()
     expect(sheet.getByText('复验：已解决').elements()).toHaveLength(2)
     expect(sheet.getByText('复验：未解决').elements()).toHaveLength(1)
+  })
+
+  it.each([
+    { locale: 'zh-CN', statuses: ['unknown'], hint: '复验完成：1 项待核实' },
+    { locale: 'en-US', statuses: ['unknown'], hint: 'Recheck: 1 unknown' },
+    { locale: 'ja-JP', statuses: ['unknown'], hint: '再検証：要確認1件' },
+    { locale: 'zh-CN', statuses: ['unknown', 'unverified', 'unresolved', 'author-waived', 'unknown'], hint: '复验完成：1 项未解决，2 项待核实，1 项未验证，1 项不修改' },
+    { locale: 'en-US', statuses: ['unknown', 'unverified', 'unresolved', 'author-waived', 'unknown'], hint: 'Recheck: 1 unresolved, 2 unknown, 1 unverified, 1 waived' },
+    { locale: 'ja-JP', statuses: ['unknown', 'unverified', 'unresolved', 'author-waived', 'unknown'], hint: '再検証：未解決1件、要確認2件、未検証1件、修正なし1件' },
+  ] as const)('复验提示按状态分开计数，1280 宽和按钮同一行：$hint', async ({ locale, statuses, hint }) => {
+    const draft = backend.addDraft({ status: 'revised' })
+    const review = backend.addReview(draft)
+    backend.addRecheck(draft, review, [...statuses])
+    useLocaleStore.setState({ interfaceLocale: locale, locale: locale === 'zh-CN' ? 'zh-CN' : 'en-US' })
+    await mount()
+    await openDraft(draft.id)
+    await expect.element(page.getByText(hint, { exact: true })).toBeVisible()
+    const line = document.querySelector('.stage-ch-hint')!.getBoundingClientRect()
+    const button = document.querySelector('.stage-ch-actions .pi-btn--primary')!.getBoundingClientRect()
+    expect({ oneLine: line.height < 24, sameRow: line.top > button.top && line.bottom < button.bottom }).toEqual({ oneLine: true, sameRow: true })
+  })
+
+  it('复验后点「不修改此项」再点「重新选择」：提示跟着审稿报告变，作者自己加的意见不计入', async () => {
+    const draft = backend.addDraft({ status: 'revised' })
+    const review = backend.addReview(draft)
+    backend.addRecheck(draft, review, ['unresolved', 'unknown'])
+    await mount()
+    await openDraft(draft.id)
+    const hint = () => expect.element(page.getByText(/^复验完成：/))
+    await hint().toHaveTextContent('复验完成：1 项未解决，1 项待核实')
+    await click('更多操作')
+    await act(async () => page.getByRole('menuitem', { name: '审稿报告' }).click())
+    const sheet = page.getByRole('complementary', { name: /审稿/ })
+    await act(async () => sheet.getByRole('button', { name: '不修改此项' }).first().click())
+    await expect.element(sheet.getByText('作者选择不修改')).toBeVisible()
+    await hint().toHaveTextContent('复验完成：1 项待核实，1 项不修改')
+    await act(async () => sheet.getByRole('button', { name: '添加我的意见' }).click())
+    await hint().toHaveTextContent('复验完成：1 项待核实，1 项不修改')
+    await act(async () => sheet.getByRole('button', { name: '重新选择' }).click())
+    await expect.element(sheet.getByText('复验：未解决')).toBeVisible()
+    await hint().toHaveTextContent('复验完成：1 项未解决，1 项待核实')
   })
 
   it('已修稿：主按钮是定稿，确认后以当前正文（含未保存修改）提交定稿', async () => {
@@ -1261,7 +1302,7 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
       return 'recheck-run'
     })
     await click('重试合并后复验')
-    await expect.element(page.getByText('复验完成：1 / 2 项意见已解决')).toBeVisible()
+    await expect.element(page.getByText('复验完成：1 项已解决，1 项未解决')).toBeVisible()
     expect(page.getByText('合并后复验还没完成，可在审稿报告里重试').elements()).toEqual([])
   })
 

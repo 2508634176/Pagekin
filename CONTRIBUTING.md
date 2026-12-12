@@ -20,6 +20,19 @@
 3. **核验改动**：使用 Node.js 22.15+ 和仓库指定的 pnpm 版本。至少运行与改动相关的检查，并保留实际命令、人工步骤和结果。常用命令见 `package.json`，包括 `pnpm run typecheck`、`pnpm test`、`pnpm run lint` 和 `pnpm run check:i18n`。
 4. **如实填写 PR**：说明用户可见变化、实现范围、测试证据和未运行检查的原因。只有在 PR 确实会关闭 Issue 时才使用 `Closes #123`。
 
+## 从源码构建
+
+需要 Node.js 22.15 以上和仓库指定版本的 pnpm。
+
+```sh
+git clone https://github.com/EthanYoQ/Pagekin.git
+cd Pagekin
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+正式安装包由 GitHub Actions 云端构建。Windows x64、macOS Apple Silicon 和 macOS Intel 三个安装包各自通过资格检查后，才进入同一个 GitHub Release。文档权威层级、ADR 和开发规则见 [`docs/README.md`](docs/README.md)。Logo、配色和设计稿见[品牌包](docs/brand/README.md)。
+
 ## AI / Agent 辅助贡献
 
 允许使用 AI 或 Agent 辅助开发，但提交者仍对全部内容负责。提交前必须逐项审阅、理解并核验代码、测试、文档和生成文件，能够解释实现与风险。未经人工核验的生成内容不应提交。

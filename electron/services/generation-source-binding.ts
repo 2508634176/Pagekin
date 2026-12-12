@@ -331,7 +331,7 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
         fail('GENERATION_ASSET_ID_INVALID');
     const dataVersion = deps.db.pragma('data_version', { simple: true }), changes = deps.db.prepare('SELECT total_changes()').pluck().get();
     const frozenReview = input.reviewRevisionContext;
-    const reviewMaterials = frozenReview && captureReviewRevisionContext(deps.db, reviewRevisionRequest(frozenReview), input.projectId);
+    const reviewMaterials = frozenReview && captureReviewRevisionContext(deps.db, reviewRevisionRequest(frozenReview), input.projectId, frozenReview);
     if (reviewMaterials && !isDeepStrictEqual(frozenReview, reviewMaterials.frozen)) fail('GENERATION_REVIEW_CONTEXT_CHANGED');
     const modelReceipt = modelProjection(input.modelReceipt, verbatimModelName);
     const materialDecision = input.materialDecision === undefined ? undefined : freezeMaterialDecision(input.materialDecision);

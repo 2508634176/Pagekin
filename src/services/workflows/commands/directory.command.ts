@@ -392,9 +392,9 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         context.interfaceLocale,
       ).map(item => withSettledBridge(item, settled.get(item.chapterNumber))),
       validateItem: validateBlueprintSemanticItem,
-      syntaxRepairContract: ({ items }) => (
+      syntaxRepairContract: ({ items, validatedPrefix }) => (
         `${blueprintSemanticGenerationContract(writingLanguage)}\n`
-        + `${bridgeContract([], items)}\n`
+        + `${bridgeContract(validatedPrefix, items)}\n`
         + promptLanguageText(
           writingLanguage,
           `本次必须且只能完整返回以下 chapterNumber：${items.join('、')}。`,

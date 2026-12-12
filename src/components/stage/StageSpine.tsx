@@ -7,6 +7,7 @@ import type { ChapterRow, StageLocation, StageProgress, StageStatus } from '../.
 import { ProgressRing } from './ProgressRing'
 import { CHAPTER_PHASE_TEXT, CHAPTER_RUNNING_TEXT, RESOURCE_NAMES, STAGE_NAMES } from './stage-text'
 import { pluralEn } from '../../shared/plural-en'
+import SpinePrompt from '../star-prompt/SpinePrompt'
 
 import type { LocalizedText as Text } from '../../i18n/core'
 
@@ -64,11 +65,26 @@ export default function StageSpine({ stages, chapters, location: activeLocation,
   const currentStage = location?.kind === 'stage' ? location.stage : null
   const currentChapter = location?.kind === 'stage' ? location.chapter : undefined
   const currentRow = useRef<HTMLButtonElement>(null)
+  const chapterList = useRef<HTMLOListElement>(null)
   const chapterListShown = currentStage === 'manuscript' && chapters.length > 0
 
   useEffect(() => {
     currentRow.current?.scrollIntoView({ block: 'nearest' })
   }, [currentChapter, chapterListShown])
+
+  useEffect(() => {
+    const list = chapterList.current
+    if (!list) return
+    let height = list.getBoundingClientRect().height
+    const observer = new ResizeObserver(() => {
+      const view = list.getBoundingClientRect()
+      const rowBottom = (currentRow.current?.getBoundingClientRect().bottom ?? view.top) - view.top
+      if (rowBottom <= height + 1 && rowBottom > view.height) currentRow.current?.scrollIntoView({ block: 'nearest' })
+      height = view.height
+    })
+    observer.observe(list)
+    return () => observer.disconnect()
+  }, [chapterListShown])
 
   const row = (key: string, current: boolean, onClick: () => void, children: ReactNode, attributes: Record<string, string> = {}) => (
     <li key={key}>
@@ -90,7 +106,7 @@ export default function StageSpine({ stages, chapters, location: activeLocation,
       </ol>
 
       {chapterListShown && (
-        <ol className="stage-chapters" aria-label={text('章节', 'Chapters', '章')}>
+        <ol ref={chapterList} className="stage-chapters" aria-label={text('章节', 'Chapters', '章')}>
           {chapters.map(chapter => {
             const current = chapter.number === currentChapter
             return (
@@ -134,6 +150,7 @@ export default function StageSpine({ stages, chapters, location: activeLocation,
       </ul>
 
       <div className="stage-spine-foot">
+        <SpinePrompt stages={stages} />
         <button type="button" className="stage-row" aria-current={settingsOpen ? 'page' : undefined} onClick={onSettings}>
           <Settings className="stage-row-icon" size={16} strokeWidth={1.75} aria-hidden="true" />
           <span className="stage-row-label">{text('设置', 'Settings', '設定')}</span>

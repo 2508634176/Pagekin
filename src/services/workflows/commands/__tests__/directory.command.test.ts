@@ -765,6 +765,37 @@ describe('GenerateDirectoryCommand', () => {
     expect(prompts[0]).toContain(JSON.stringify([{ chapterNumber: 6, startState: '作者：第6章从渡口开场' }]))
   })
 
+  it('后一批进语法修复时，修复提示词带着本次运行前一批刚生成的上一章终点', async () => {
+    stubIpcInvoke(successfulCommitHandler())
+    const repairPrompts: string[] = []
+    let batches = 0
+    const generated = (from: number, to: number) => JSON.stringify({ blueprints: Array.from({ length: to - from + 1 }, (_, index) => ({
+      ...modelBlueprint(from + index),
+      endState: `本次运行：第${from + index}章停在渡口`,
+    })) })
+    const session = generationSession(async task => {
+      const user = task.messages.find(message => message.role === 'user')?.content ?? ''
+      if (task.purpose === 'chapter-blueprint-directory:structured-syntax-repair') {
+        repairPrompts.push(user)
+        return directoryOutcome(generated(6, 7), batches, 'stop', task.purpose)
+      }
+      batches += 1
+      const [from, to] = taskRange(task)
+      const content = generated(from, to)
+      return directoryOutcome(from === 6 ? content.slice(0, -2) : content, batches, 'stop', task.purpose)
+    })
+    const command = new GenerateDirectoryCommand(
+      { mode: 'full', count: 7 },
+      { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 7 } },
+      { createRuntime: vi.fn(async () => testRuntime(session)) },
+    )
+
+    await command.execute({ step: {}, context: workflowContext(), callbacks: stepCallbacks() })
+
+    expect(repairPrompts).toHaveLength(1)
+    expect(repairPrompts[0]).toContain(JSON.stringify({ chapterNumber: 5, endState: '本次运行：第5章停在渡口' }))
+  })
+
   it('生成第 1–5 章时把用到起点的第 6 章也交给运行作为生成来源', async () => {
     stubIpcInvoke(successfulCommitHandler({ stored: [blueprint(6, { startState: '作者：第6章从渡口开场' })] }))
     const session = generationSession(async task => {

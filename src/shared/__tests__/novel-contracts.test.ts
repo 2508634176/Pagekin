@@ -43,6 +43,63 @@ describe('recheck report envelopes', () => {
   )
 })
 
+describe('复验合同第 3 版：「本章不要写」删段后判已解决可不附引文（#1192 第 3 项）', () => {
+  const merged = '林岚把纸条夹进父亲的地图。守塔人始终没有开口。'
+  const context = (version: ReviewCycleRecheckContext['version']): ReviewCycleRecheckContext => ({ version,
+    cycleId: 'cycle', comparisonVersion: 1, mergedHash: h, findingSetHash: h, findings: [
+      { findingId: 'avoid', targetId: 'ch3:avoid:2', category: '本章不要写', kind: 'objective', problem: '写出了沉船的船名' },
+      { findingId: 'event', targetId: 'ch3:keyEvents:1', category: '本章目标', kind: 'objective', problem: '纸条没有夹进地图' },
+    ] })
+  const output = (avoid: { resolved: boolean; evidenceQuote: string },
+    event = { resolved: false, evidenceQuote: '林岚把纸条夹进父亲的地图' }) => JSON.stringify({ summary: '复核完成',
+    items: [{ findingId: 'avoid', targetId: 'ch3:avoid:2', ...avoid, reason: '写出船名的句子已删去。' },
+      { findingId: 'event', targetId: 'ch3:keyEvents:1', ...event, reason: '只写了拿出纸条。' }] })
+  const statuses = (report: ReturnType<typeof buildReviewCycleRecheckReport>) =>
+    Object.fromEntries(report.decisions.map(decision => [decision.findingId, decision.status]))
+
+  it('avoid 判已解决、引文为空：这一条待核实，同一次复验的其他条目照常判定', () => {
+    const report = buildReviewCycleRecheckReport(output({ resolved: true, evidenceQuote: '' }), merged, context(3), 'zh-CN')
+    expect(report.validModelOutput).toBe(true)
+    expect(report.summary).toBe('复核完成')
+    expect(statuses(report)).toEqual({ avoid: 'unknown', event: 'unresolved' })
+    expect(report.items[0]).toMatchObject({ severity: 'unknown', findingId: 'avoid', resolved: false,
+      description: expect.stringContaining('写出船名的句子已删去。') })
+    expect(report.items[0]).not.toHaveProperty('quote')
+    const en = buildReviewCycleRecheckReport(output({ resolved: true, evidenceQuote: '' }), merged, context(3), 'en-US')
+    expect(en.items[0]).toMatchObject({ severity: 'unknown', description: expect.stringContaining('写出船名的句子已删去。') })
+  })
+
+  it('第 3 版沿用第 2 版：模型判已解决且引文可定位，仍待作者核实', () => {
+    const report = buildReviewCycleRecheckReport(output({ resolved: true, evidenceQuote: '守塔人始终没有开口' }),
+      merged, context(3), 'zh-CN')
+    expect(statuses(report)).toEqual({ avoid: 'unknown', event: 'unresolved' })
+    expect(report.items[0]).toMatchObject({ severity: 'unknown', resolved: false })
+  })
+
+  it.each([
+    ['avoid 判未解决', output({ resolved: false, evidenceQuote: '' })],
+    ['非 avoid 条目判已解决', output({ resolved: true, evidenceQuote: '守塔人始终没有开口' }, { resolved: true, evidenceQuote: '' })],
+    ['非 avoid 条目自报 avoid 形状的 targetId', JSON.stringify({ summary: '复核完成', items: [
+      { findingId: 'avoid', targetId: 'ch3:avoid:2', resolved: true, evidenceQuote: '', reason: '写出船名的句子已删去。' },
+      { findingId: 'event', targetId: 'ch3:avoid:9', resolved: true, evidenceQuote: '', reason: '纸条已夹进地图。' }] })],
+  ])('其他空引文照旧让整份输出无效：%s', (_name, content) => {
+    const report = buildReviewCycleRecheckReport(content, merged, context(3), 'zh-CN')
+    expect(report.validModelOutput).toBe(false)
+    expect(statuses(report)).toEqual({ avoid: 'unknown', event: 'unknown' })
+  })
+
+  it.each([1, 2] as const)('第 %i 版的空引文输出按旧规则整份无效，结果逐字节不变', version => {
+    const report = buildReviewCycleRecheckReport(output({ resolved: true, evidenceQuote: '' }), merged, context(version), 'zh-CN')
+    expect(JSON.stringify(report)).toBe(JSON.stringify({ summary: '复核输出无效；受影响项目保持待核实。', items: [
+      { category: '本章不要写', severity: 'unknown', findingId: 'avoid', targetId: 'ch3:avoid:2', description: '复核未提供唯一且可验证的新证据。' },
+      { category: '本章目标', severity: 'unknown', findingId: 'event', targetId: 'ch3:keyEvents:1', description: '复核未提供唯一且可验证的新证据。' },
+    ], decisions: [
+      { findingId: 'avoid', targetId: 'ch3:avoid:2', status: 'unknown', reviewItemIndex: 0 },
+      { findingId: 'event', targetId: 'ch3:keyEvents:1', status: 'unknown', reviewItemIndex: 1 },
+    ], validModelOutput: false }))
+  })
+})
+
 describe('S01共享契约（纯合成，不是生产持久化资格）', () => {
   it('原文UTF8哈希不规范化，UTF16范围不会误用码点长度', async () => {
     const text = '甲𠀀乙'

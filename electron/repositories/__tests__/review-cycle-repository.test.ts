@@ -48,7 +48,7 @@ function mergedFindingCycle(db: import('better-sqlite3').Database, key: string, 
 }
 
 function seedRecheckAttempt(db: import('better-sqlite3').Database, item: ReturnType<typeof mergedFindingCycle>,
-  context: ReviewCycleRecheckContext, input: { key: string; rootActionId?: string; mappings: Array<{
+  context: ReviewCycleRecheckContext, input: { key: string; rootActionId?: string; receiptVersion?: number; mappings: Array<{
     findingId: string; targetId: string; reviewItemIndex: number; resolved: boolean; evidenceHash?: string
   }> }): { attemptId: string; reviewId: number } {
   const { key } = input
@@ -96,7 +96,7 @@ function seedRecheckAttempt(db: import('better-sqlite3').Database, item: ReturnT
   const artifactRef = { artifactId, revision: 1, textHash: artifact.textHash }
   const usage = { artifactIdentity: { artifactId, epoch: 'epoch', fingerprint }, result: { usage: null, finishReason: 'stop' },
     reviewRevisionEffect: { kind: 'review', id: reviewId, index: reviewIndex, contentHash: hash(reviewBody),
-      contextHash, artifact: artifactRef }, reviewCycleRecheck: { ...context, findings: receiptFindings } }
+      contextHash, artifact: artifactRef }, reviewCycleRecheck: { ...context, version: input.receiptVersion ?? context.version, findings: receiptFindings } }
   db.prepare(`INSERT INTO generation_attempts(attempt_id,reservation_id,run_id,root_action_id,attempt_json,
     usage_receipt_json,invocation_nonce) VALUES(?,?,?,?,?,?,?)`).run(attemptId, `reservation-${attemptId}`, runId, rootActionId,
     JSON.stringify({ attemptId, reservationId: `reservation-${attemptId}`, rootActionId, status: 'settled', reservedTokens: 100,
@@ -1070,7 +1070,7 @@ describe('ReviewCycleRepository recheck state', () => {
       const item = mergedFindingCycle(db, 'plan-required', '开场时门闩已修好，主角继续前进。')
       const plan = ReviewCycleRepository.planRecheck(item.cycle.cycleId, db)
       expect(plan.disposition).toBe('required')
-      expect(plan.context).toMatchObject({ version: 2, cycleId: item.cycle.cycleId, mergedHash: item.mergedHash,
+      expect(plan.context).toMatchObject({ version: 3, cycleId: item.cycle.cycleId, mergedHash: item.mergedHash,
         findingSetHash: item.cycle.findingSetHash,
         findings: [{ targetId: 'fact:door-latch', kind: 'objective', category: '确定性一致性预检',
           problem: expect.stringContaining('事实冲突') }] })
@@ -1112,13 +1112,33 @@ describe('ReviewCycleRepository recheck state', () => {
     } finally { db.close() }
   })
 
-  it('rejects a v2 model-positive mapping instead of persisting a false resolved state', () => {
+  it('升级前计划为第 2 版的复验，升级后按第 3 版收据提交，M03 重放通过（#1192 第 3 项）', () => {
+    const db = fixture()
+    try {
+      const item = mergedFindingCycle(db, 'commit-v3-receipt', '开场时门闩已修好，主角继续前进。')
+      const planned = ReviewCycleRepository.planRecheck(item.cycle.cycleId, db).context!
+      expect(planned.version).toBe(3)
+      const context = { ...planned, version: 2 as const }
+      const finding = context.findings[0]!
+      const attempt = seedRecheckAttempt(db, item, context, { key: 'commit-v3-receipt', receiptVersion: 3,
+        mappings: [{ findingId: finding.findingId, targetId: finding.targetId, reviewItemIndex: 0, resolved: false }] })
+      expect(db.transaction(() => ReviewCycleRepository.commitRecheck(item.cycle.cycleId, attempt.attemptId, db))())
+        .toEqual({ cycleId: item.cycle.cycleId, attemptId: attempt.attemptId, recheckCount: 1, idempotent: false })
+      expect(db.prepare('SELECT status FROM review_findings WHERE finding_id=?').pluck().get(finding.findingId)).toBe('unresolved')
+      expect(verifyM03ReviewCycle(db)).toBe(true)
+      db.prepare("UPDATE generation_attempts SET usage_receipt_json=json_set(usage_receipt_json,'$.reviewCycleRecheck.version',4) WHERE attempt_id=?")
+        .run(attempt.attemptId)
+      expect(verifyM03ReviewCycle(db)).toBe(false)
+    } finally { db.close() }
+  })
+
+  it.each([2, 3] as const)('rejects a v%i model-positive mapping instead of persisting a false resolved state', version => {
     const db = fixture()
     try {
       const item = mergedFindingCycle(db, 'commit-model-positive', '开场时门闩已修好，主角继续前进。')
-      const context = ReviewCycleRepository.planRecheck(item.cycle.cycleId, db).context!
+      const context = { ...ReviewCycleRepository.planRecheck(item.cycle.cycleId, db).context!, version }
       const finding = context.findings[0]!
-      const attempt = seedRecheckAttempt(db, item, context, { key: 'commit-model-positive',
+      const attempt = seedRecheckAttempt(db, item, context, { key: 'commit-model-positive', receiptVersion: version,
         mappings: [{ findingId: finding.findingId, targetId: finding.targetId, reviewItemIndex: 0, resolved: true }] })
       expect(() => db.transaction(() => ReviewCycleRepository.commitRecheck(item.cycle.cycleId, attempt.attemptId, db))())
         .toThrow('REVIEW_CYCLE_CONFLICT')

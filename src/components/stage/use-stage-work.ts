@@ -118,6 +118,11 @@ function runningKey(runs: readonly WorkflowRun[], projectPath: string | undefine
   return [...runningChapters(runs.filter(run => sameProjectPathKey(run.projectPath, projectPath)))].sort((a, b) => a - b).join(',')
 }
 
+export function useChapterGenerating(): boolean {
+  const projectPath = useProjectStore(s => s.currentProject?.path)
+  return useWorkflowStore(s => runningKey(s.activeRuns, projectPath) !== '')
+}
+
 function useActiveLocation(projectPath: string | undefined): StageLocation | null {
   const type = useEditorStore(s => s.tabs.find(tab => tab.id === s.activeTabId)?.type)
   const chapterNumber = useEditorStore(s => s.tabs.find(tab => tab.id === s.activeTabId)?.chapterNumber)

@@ -47,6 +47,7 @@ import { SchemaMigrationError } from '../migrations/registry'
 import { admitWholeLedgerOfOpenProject } from '../database'
 import type { DamagedReviewCycle } from '../../src/shared/damaged-review-cycle'
 import { readReviewProof, reviewProofFields, sealReviewContext } from '../../src/shared/review-proof'
+import { isReviewCycleRecheckVersion } from '../../src/shared/review-cycle'
 import { BLUEPRINT_BRIDGE_FIELDS } from '../../src/shared/blueprint-bridge-fields'
 import {
   PORTABLE_TRANSFER_AUTHORITY_PATH,
@@ -485,7 +486,7 @@ function reviewSource(value: unknown): Record<string, unknown> {
 
 function reviewRecheck(value: unknown): void {
   const recheck = object(value, ['version', 'cycleId', 'comparisonVersion', 'mergedHash', 'findingSetHash', 'findings', 'sourceContent'])
-  if (recheck.version !== 1 && recheck.version !== 2) fail('PORTABLE_UNSAFE_PROJECTION')
+  if (!isReviewCycleRecheckVersion(recheck.version)) fail('PORTABLE_UNSAFE_PROJECTION')
   reviewTextFields(recheck, ['sourceContent'])
   safeId(recheck.cycleId)
   safeInteger(recheck.comparisonVersion, 1)
@@ -693,7 +694,7 @@ function projectReviewArtifactRef(value: unknown): Record<string, unknown> {
 
 function projectReviewRecheckReceipt(value: unknown): Record<string, unknown> {
   const receipt = object(value, ['version', 'cycleId', 'comparisonVersion', 'mergedHash', 'findingSetHash', 'findings'])
-  if (Object.keys(receipt).length !== 6 || (receipt.version !== 1 && receipt.version !== 2)) fail('PORTABLE_UNSAFE_PROJECTION')
+  if (Object.keys(receipt).length !== 6 || !isReviewCycleRecheckVersion(receipt.version)) fail('PORTABLE_UNSAFE_PROJECTION')
   return { version: receipt.version, cycleId: safeId(receipt.cycleId),
     comparisonVersion: safeInteger(receipt.comparisonVersion, 1), mergedHash: contentHash(receipt.mergedHash),
     findingSetHash: contentHash(receipt.findingSetHash), findings: reviewArray(receipt.findings).map(value => {

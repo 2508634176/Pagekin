@@ -29,7 +29,7 @@ export async function dismissCompletionToasts(page) {
 }
 
 export function firstInteractiveControl(page) {
-  return page.getByRole('button', { name: '新建作品', exact: true })
+  return page.getByRole('button', { name: '新建作品', exact: true }).or(page.getByRole('dialog').getByRole('button', { name: '知道了', exact: true }))
 }
 
 export async function requestWindowClose(app) {

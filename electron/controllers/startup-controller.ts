@@ -27,6 +27,7 @@ export function isTrustedStartupSender(event: StartupEvent, sender: StartupSende
 }
 
 export function registerStartupController(options: StartupControllerOptions): void {
+  const launchId = crypto.randomUUID()
   const acknowledgedRevisions = new Map<number, number>()
   const generation = () => {
     const value = options.getGlobalGeneration()
@@ -41,7 +42,7 @@ export function registerStartupController(options: StartupControllerOptions): vo
     if (!globalGeneration) return { state: 'pending' }
     const notice = options.getMigrationNotice?.()
     const appearanceRevisionFloor = acknowledgedRevisions.get(event.sender.id)
-    return { state: 'ready', globalGeneration,
+    return { state: 'ready', globalGeneration, launchId,
       ...(appearanceRevisionFloor !== undefined ? { appearanceRevisionFloor } : {}),
       ...(notice ? { migrationNotice: { legacySourceIgnored: notice.legacySourceIgnored, preservedUnknownCount: notice.preservedUnknownCount } } : {}) }
   })

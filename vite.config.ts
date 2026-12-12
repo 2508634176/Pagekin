@@ -13,6 +13,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 // 从 package.json 读取版本号，构建时注入到前端
 const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8'));
+const buildDate = { __BUILD_DATE__: JSON.stringify(new Date().toISOString().slice(0, 10)) };
 
 // https://vitejs.dev/config/
 export default defineConfig({
@@ -29,6 +30,7 @@ export default defineConfig({
         'project-sqlite-worker': 'electron/services/project-sqlite-worker.ts',
       },
       vite: {
+        define: buildDate,
         build: {
           // 强制输出 CommonJS，保证 better-sqlite3 等 native 模块能正常加载
           rollupOptions: {
@@ -57,7 +59,8 @@ export default defineConfig({
   },
   define: {
     // 构建时将 package.json 版本注入为全局常量，避免 StatusBar 硬编码版本号
-    __APP_VERSION__: JSON.stringify(pkg.version)
+    __APP_VERSION__: JSON.stringify(pkg.version),
+    ...buildDate
   },
   optimizeDeps: {
     entries: ['index.html', 'src/**/*.{ts,tsx}']

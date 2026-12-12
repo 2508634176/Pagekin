@@ -867,6 +867,24 @@ describe('知识库', () => {
     expect(document.body.textContent).not.toContain('没有找到相关的资料。')
   })
 
+  it('查到了才记一次知识库搜索，回报失败的不记', async () => {
+    vi.spyOn(toast, 'error').mockImplementation(() => undefined)
+    const marked = () => invoke.mock.calls.filter(([channel]) => channel === 'usage-stats:mark-used').map(([, feature]) => feature)
+    const base = invoke.getMockImplementation()!
+    let failing = true
+    invoke.mockImplementation(async (channel, ...args) => channel === 'kb:search' && failing
+      ? { success: false, failure: { code: 'KNOWLEDGE_SEARCH_FAILED' } } : base(channel, ...args))
+    await renderPage()
+    await type(document.querySelector<HTMLInputElement>('form[role="search"] input')!, '三号站台')
+    const submit = () => act(async () => document.querySelector<HTMLFormElement>('form[role="search"]')!.requestSubmit())
+    await submit()
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(marked()).toEqual([])
+    failing = false
+    await submit()
+    await vi.waitFor(() => expect(marked()).toEqual(['usedKnowledgeSearch']))
+  })
+
   it('读资料的项目副本失败：提示后不停在正在读取，再点同一份会重读', async () => {
     const error = vi.spyOn(toast, 'error').mockImplementation(() => undefined)
     const base = invoke.getMockImplementation()!

@@ -9,6 +9,7 @@
 }
 
 .stage-tabs {
+  position: relative;
   height: 39px;
   flex: 1 1 auto;
   min-width: 0;
@@ -38,6 +39,7 @@
   align-items: center;
   border-radius: 9px 9px 0 0;
   color: var(--ink-3);
+  transition: transform var(--dur-fast) var(--ease);
 }
 
 .stage-tab:hover {
@@ -52,6 +54,11 @@
   box-shadow: 0 0 0 1px var(--rule);
   clip-path: inset(-1px -1px 0 -1px);
   color: var(--ink);
+}
+
+.stage-tab[data-dragging] {
+  z-index: 2;
+  transition: none;
 }
 
 .stage-tab-label {

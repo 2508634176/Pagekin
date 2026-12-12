@@ -98,7 +98,7 @@ async function waitRunDone(page, startedBefore) {
   await page.waitForFunction(({ before, selector }) => window.__rdRunsStarted.count > before && !document.querySelector(selector), { before: startedBefore, selector: running }, { timeout: 90_000 })
 }
 
-async function writeChapter3(page) {
+export async function writeChapter3(page) {
   await chapterView.open(page, 3)
   const started = await runsStarted(page)
   await chapterView.view(page).getByRole('button', { name: '写作此章', exact: true }).click()
@@ -117,7 +117,7 @@ async function reviewAndRevise(page) {
   await waitRunDone(page, revising)
 }
 
-async function reviewReviseMergeFinalize(page) {
+export async function reviewReviseMergeFinalize(page) {
   await reviewAndRevise(page)
   await chapterView.merge(page).getByRole('button', { name: '全部用修稿' }).click()
   await chapterView.merge(page).getByRole('button', { name: '完成合并' }).click()

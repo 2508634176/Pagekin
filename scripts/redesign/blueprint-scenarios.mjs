@@ -480,6 +480,82 @@ export const BLUEPRINT_SCENARIOS = {
     }
   } },
 
+  'blueprint-recover-kept': { model: true, setup: context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
+    const current = await invoke(page, 'db:blueprint-get', 1, path, session)
+    assert.equal((await invoke(page, 'db:blueprint-upsert', { ...current, endState: '守塔人把值班日志锁进铁箱', povCharacter: '林岚' }, path, session)).success, true)
+  } }), run: async ({ page, shoot }) => {
+    await blueprint.open(page)
+    await blueprint.openGenerate(page)
+    const dialog = blueprint.generateDialog(page)
+    await dialog.getByLabel('本次蓝图章数').fill('2')
+    await dialog.getByRole('button', { name: '覆盖' }).click()
+    await dialog.getByRole('button', { name: '开始生成' }).click()
+    await blueprint.confirmDialog(page, '覆盖已有蓝图？').getByRole('button', { name: '覆盖并生成' }).click()
+    await blueprint.continuePastArchitectureWarning(page)
+    await runSheet.waitUntilOpen(page)
+    const notice = page.getByRole('status').filter({ hasText: '有一份蓝图恢复稿' })
+    await notice.waitFor({ state: 'visible', timeout: 60_000 })
+    await notice.getByRole('button', { name: '编辑恢复稿' }).click()
+    await stage.tab(page, '蓝图恢复稿').waitFor({ state: 'visible' })
+    const recovery = page.getByLabel('蓝图恢复')
+    await recovery.locator('.cm-content').click()
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.insertText(JSON.stringify([{ chapterNumber: 1, title: STAGE_SAMPLE.titles[0], role: '发展', purpose: '推进灯塔线索',
+      keyEvents: '林岚沿着潮汐表继续追查沉船的来历', characters: ['林岚'], relationships: [], suspenseHook: '雾钟又在深夜响起',
+      startState: '林岚在码头等潮水退去', endState: '恢复稿里改写的终点' }]))
+    await recovery.getByRole('button', { name: '保存恢复蓝图' }).click()
+    const kept = recovery.getByRole('status').filter({ hasText: '这些衔接项保留了原先定好的内容' })
+    await kept.waitFor({ state: 'visible' })
+    const observed = await kept.innerText()
+    await shoot('blueprint-recover-kept')
+    assert.match(observed, /本章终点：第 1 章；视角人物：第 1 章。要改请到章节蓝图的「前后衔接与视角」里改。/u)
+    assert.doesNotMatch(observed, /本章起点/u, '作者新写、库里原本没有的起点照常写入，不算保留')
+    return { notice: observed }
+  } },
+
+  'blueprint-recover-kept-long': { model: true, setup: context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
+    for (let chapterNumber = 1; chapterNumber <= 10; chapterNumber++) {
+      const current = await invoke(page, 'db:blueprint-get', chapterNumber, path, session)
+      assert.equal((await invoke(page, 'db:blueprint-upsert', { ...current, startState: `第${chapterNumber}章库里的起点`, endState: `第${chapterNumber}章库里的终点`,
+        mustAvoid: `第${chapterNumber}章库里的禁写`, povCharacter: '林岚' }, path, session)).success, true)
+    }
+  } }), run: async ({ page, shoot }) => {
+    await page.setViewportSize({ width: 1024, height: 640 })
+    await blueprint.open(page)
+    await blueprint.openGenerate(page)
+    const dialog = blueprint.generateDialog(page)
+    await dialog.getByLabel('本次蓝图章数').fill('10')
+    await dialog.getByRole('button', { name: '覆盖' }).click()
+    await dialog.getByRole('button', { name: '开始生成' }).click()
+    await blueprint.confirmDialog(page, '覆盖已有蓝图？').getByRole('button', { name: '覆盖并生成' }).click()
+    await blueprint.continuePastArchitectureWarning(page)
+    await runSheet.waitUntilOpen(page)
+    const notice = page.getByRole('status').filter({ hasText: '有一份蓝图恢复稿' })
+    await notice.waitFor({ state: 'visible', timeout: 60_000 })
+    await notice.getByRole('button', { name: '编辑恢复稿' }).click()
+    await stage.tab(page, '蓝图恢复稿').waitFor({ state: 'visible' })
+    await runSheet.sheet(page).getByRole('button', { name: '收起运行侧页' }).first().click()
+    await runSheet.sheet(page).waitFor({ state: 'hidden' })
+    const recovery = page.getByLabel('蓝图恢复')
+    await recovery.locator('.cm-content').click()
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.insertText(JSON.stringify(Array.from({ length: 10 }, (_, index) => ({ chapterNumber: index + 1, title: STAGE_SAMPLE.titles[index],
+      role: '发展', purpose: '推进灯塔线索', keyEvents: '林岚沿着潮汐表继续追查沉船的来历', characters: ['林岚'], relationships: [], suspenseHook: '雾钟又在深夜响起',
+      startState: '恢复稿里的起点', endState: '恢复稿里的终点', mustAvoid: '恢复稿里的禁写' }))))
+    await page.getByLabel('保存到第几章').fill('10')
+    await recovery.getByRole('button', { name: '保存恢复蓝图' }).click()
+    const kept = recovery.getByRole('status').filter({ hasText: '这些衔接项保留了原先定好的内容' })
+    await kept.waitFor({ state: 'visible' })
+    const observed = await kept.innerText()
+    const editorBox = await recovery.locator('.cm-editor').boundingBox()
+    await shoot('blueprint-recover-kept-long')
+    assert.match(observed, /本章起点：第 1、2、3、4、5、6、7、8、9、10 章；本章终点：第 1、2、3、4、5、6、7、8、9、10 章；本章不要写：第 1、2、3、4、5、6、7、8、9、10 章；视角人物：第 1、2、3、4、5、6、7、8、9、10 章。/u)
+    const noticeBox = await kept.boundingBox()
+    assert.ok(noticeBox && noticeBox.y + noticeBox.height <= 640, '最小窗口里提示完整可见')
+    assert.ok(editorBox && editorBox.height >= 80, `最小窗口、十章四项都保留时编辑器仍可见：${editorBox?.height}`)
+    return { notice: observed, noticeHeight: noticeBox?.height, editorHeight: editorBox?.height }
+  } },
+
   'blueprint-recover-error-en': { model: true, setup: context => seedStageSample(context, { totalChapters: 16 }), run: async ({ page, shoot }) => {
     await blueprint.open(page)
     await blueprint.generateRange(page, 13, 16)

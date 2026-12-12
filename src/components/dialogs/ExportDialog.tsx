@@ -19,6 +19,7 @@ import {
 } from '../project-session-gate'
 import type { ExternalDirectoryGrant, ProjectSessionContext } from '../../shared/ipc-channels'
 import { resolveWritingLanguage } from '../../shared/writing-language'
+import { markUsed } from '../usage-stats/usage-stats-store'
 
 interface Props {
   isOpen: boolean
@@ -82,6 +83,7 @@ export default function ExportDialog({ isOpen, onClose }: Props) {
       })
       return
     }
+    if (res.success) markUsed('usedExport')
     if (!isProjectSessionCurrent(projectSession)) return
     setTaskState({
       session: projectSession,

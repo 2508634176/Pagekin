@@ -3,13 +3,13 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { ignoreFailureSync, parseJsonOrUndefined } from '../../src/shared/ignore-failure'
 import type { MainGenerationRunHandle, MainGenerationSnapshot } from '../../src/services/generation/generation-runtime'
-import type { BeginGenerationRequest } from '../../src/shared/generation-owner-contract'
+import type { BeginGenerationRequest, MaterialDecisionReceipt } from '../../src/shared/generation-owner-contract'
 import type { PrepareReviewRevisionRequest, PreparedReviewRevisionContext, ReviewGenerationCommitRequest,
   RevisionGenerationCommitRequest, ReviewRevisionCommitReceipt, ReviewRevisionContext, ReviewRevisionMaterials, ReviewRevisionRecovery } from '../../src/shared/review-revision-generation'
 import { reviewWordsPerChapter } from '../../src/shared/review-revision-generation'
 import { buildReviewGenerationReport, type ReviewReportVersion } from '../../src/shared/review-generation-report'
 import { readReviewProof } from '../../src/shared/review-proof'
-import { buildReviewCycleRecheckReport, isNoopRevision, recheckCommitPolicy } from '../../src/shared/review-cycle'
+import { buildReviewCycleRecheckReport, isNoopRevision, isReviewCycleRecheckVersion, recheckCommitPolicy } from '../../src/shared/review-cycle'
 import { countDraftUnits } from '../../src/shared/draft-units'
 import { assertMateriallyCompleteRevision } from '../../src/services/workflows/commands/refinement-completeness'
 import { GenerationRunRepository, textHash, type DurableGenerationRun } from '../repositories/generation-run-repository'
@@ -44,7 +44,7 @@ export class ReviewRevisionGeneration {
     return structuredClone(prepared)
   }
   private recapture(context: ReviewRevisionContext): ReviewRevisionMaterials {
-    const current = captureReviewRevisionContext(this.db, reviewRevisionRequest(context), this.scope.projectId)
+    const current = captureReviewRevisionContext(this.db, reviewRevisionRequest(context), this.scope.projectId, context)
     if (!isDeepStrictEqual(context, current.frozen)) throw new Error('GENERATION_REVIEW_CONTEXT_CHANGED')
     return current.materials
   }
@@ -90,8 +90,7 @@ export class ReviewRevisionGeneration {
       const receipt = attempt && parseJsonOrUndefined(attempt.usage_receipt_json,
         `Failed to parse review recheck receipt for run ${run.runId}, using current policy`) as { reviewCycleRecheck?: { version?: unknown } } | undefined
       const version = receipt?.reviewCycleRecheck?.version
-      const persistedVersion: 1 | 2 | undefined = version === 1 || version === 2 ? version : undefined
-      const policy = persistedVersion ? { ...context.recheck, version: persistedVersion } : recheckCommitPolicy(context.recheck)
+      const policy = isReviewCycleRecheckVersion(version) ? { ...context.recheck, version } : recheckCommitPolicy(context.recheck)
       const built = buildReviewCycleRecheckReport(artifact.text, context.source.content, policy, context.uiLocale, reportVersion)
       return JSON.stringify({ summary: built.summary, items: built.items }, null, 2)
     }
@@ -301,6 +300,7 @@ export class ReviewRevisionGeneration {
     }
     const lastCompositionFinishReason = finish(last), latestArtifactFinishReason = finish(latestArtifact?.artifactId)
     const attemptedPurposes = this.attempts(run.runId).map(row => JSON.parse(row.usage_receipt_json).purpose ?? 'unknown')
+    const materialDecision = run.binding.sourceManifest.materialDecision as MaterialDecisionReceipt | undefined
     let canResume = current
     if (!saved && context.operation === 'review-chapter' && latestArtifactFinishReason === 'length'
       && attemptedPurposes.filter(purpose => purpose === 'review-chapter').length >= 2
@@ -314,7 +314,8 @@ export class ReviewRevisionGeneration {
     return { handle: handleOf(run), context: structuredClone(context), modelId: (run.binding.sourceManifest.modelReceipt as { modelId: string }).modelId,
       sourceStatus: current ? 'current' : 'conflict', canResume, ...(saved ? { saved } : {}),
       ...(canResume && !saved ? this.resumable(context) : {}), ...(composition ? { composition } : {}),
-      lastCompositionFinishReason, ...(latestArtifact ? { latestArtifact, latestArtifactFinishReason } : {}), attemptedPurposes }
+      lastCompositionFinishReason, ...(latestArtifact ? { latestArtifact, latestArtifactFinishReason } : {}), attemptedPurposes,
+      ...(materialDecision ? { boundPrompt: { hash: materialDecision.promptHash, dispatched: this.runs.hasNonCancelledAttempt(run.runId) } } : {}) }
   }
   private resumable(context: ReviewRevisionContext): Pick<ReviewRevisionRecovery, 'contextId' | 'materials'> {
     const materials = this.recapture(context)

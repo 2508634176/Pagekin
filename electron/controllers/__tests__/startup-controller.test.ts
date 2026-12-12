@@ -8,21 +8,22 @@ let event: StartupEvent
 let generation: string | null
 let blocked: 'GLOBAL_DATA_BLOCKED' | undefined
 const ack = (profileRevision = 1) => ({ storageKey: APPEARANCE_STORAGE_KEY, profileRevision, globalGeneration: '世代甲' })
+const register = () => registerStartupController({ ipc: { handle: (channel, handler) => { handlers.set(channel, handler) } },
+    getTrustedSender: () => sender, rendererUrl: 'file:///isolated/index.html',
+    getGlobalGeneration: () => generation, getBlockedCode: () => blocked })
 beforeEach(() => {
   handlers = new Map()
   sender = { id: 1, mainFrame: { url: 'file:///isolated/index.html' }, isDestroyed: () => false }
   event = { sender, senderFrame: sender.mainFrame }
   generation = '世代甲'
   blocked = undefined
-  registerStartupController({ ipc: { handle: (channel, handler) => { handlers.set(channel, handler) } },
-    getTrustedSender: () => sender, rendererUrl: 'file:///isolated/index.html',
-    getGlobalGeneration: () => generation, getBlockedCode: () => blocked })
+  register()
 })
 const invoke = (channel: string, input?: unknown, from = event) => handlers.get(channel)!(from, input)
 
 describe('真实启动来源与外观确认边界', () => {
-  it('全局数据就绪才发布 ready，ready 里只有全局世代', () => {
-    expect(invoke('startup:get-state')).toEqual({ state: 'ready', globalGeneration: '世代甲' })
+  it('全局数据就绪才发布 ready，ready 里只有全局世代和启动编号', () => {
+    expect(invoke('startup:get-state')).toEqual({ state: 'ready', globalGeneration: '世代甲', launchId: expect.any(String) })
     generation = null
     expect(invoke('startup:get-state')).toEqual({ state: 'pending' })
     expect(invoke('startup:appearance-ack', ack())).toBe(false)
@@ -31,9 +32,18 @@ describe('真实启动来源与外观确认边界', () => {
   })
   it('窗口确认过外观后，ready 带上这个窗口已确认的修订号，供重载后的重置写得更大', () => {
     expect(invoke('startup:appearance-ack', ack(9))).toBe(true)
-    expect(invoke('startup:get-state')).toEqual({ state: 'ready', globalGeneration: '世代甲', appearanceRevisionFloor: 9 })
+    expect(invoke('startup:get-state')).toEqual({ state: 'ready', globalGeneration: '世代甲', launchId: expect.any(String), appearanceRevisionFloor: 9 })
     expect(invoke('startup:appearance-ack', ack(1))).toBe(false)
     expect(invoke('startup:appearance-ack', ack(10))).toBe(true)
+  })
+  it('同一次运行里重开窗口，启动编号不变；重新启动才换', () => {
+    const launchId = () => (invoke('startup:get-state') as { launchId: string }).launchId
+    const first = launchId()
+    sender = { ...sender, id: 2 }
+    event = { sender, senderFrame: sender.mainFrame }
+    expect(launchId()).toBe(first)
+    register()
+    expect(launchId()).not.toBe(first)
   })
   it('不再提供皮肤快照通道', () => {
     expect([...handlers.keys()].sort()).toEqual(['startup:appearance-ack', 'startup:get-state'])
@@ -58,7 +68,7 @@ describe('真实启动来源与外观确认边界', () => {
     expect(invoke('startup:appearance-ack', ack())).toBe(false)
   })
   it('全局世代在读取后变化时拒绝旧确认', () => {
-    expect(invoke('startup:get-state')).toEqual({ state: 'ready', globalGeneration: '世代甲' })
+    expect(invoke('startup:get-state')).toEqual({ state: 'ready', globalGeneration: '世代甲', launchId: expect.any(String) })
     generation = '世代乙'
     expect(invoke('startup:appearance-ack', ack())).toBe(false)
   })

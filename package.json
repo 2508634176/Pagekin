@@ -1,6 +1,6 @@
 {
   "name": "ai-novel-writer",
-  "version": "1.5.5",
+  "version": "1.5.6",
   "description": "AI Novel Writer - a local-first production workspace for long-form fiction",
   "author": "AI Novel Writer Maintainers",
   "private": true,
@@ -21,6 +21,7 @@
     "test:guards": "vitest run --config vitest.guards.config.ts",
     "verify:drive": "node scripts/redesign/drive.mjs",
     "build": "node scripts/build-windows-safe-file-system.mjs && tsc && vite build",
+    "build:usage-stats-worker": "node scripts/build-usage-stats-worker.mjs",
     "build:win": "pnpm run release:win:verify",
     "build:win:artifacts": "node scripts/require-release-gate.mjs && node scripts/build-windows-safe-file-system.mjs && tsc && vite build && electron-builder --win --x64 --publish never",
     "release:win:verify": "node scripts/release-win-verify.mjs",

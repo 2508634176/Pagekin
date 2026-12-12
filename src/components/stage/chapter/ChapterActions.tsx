@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { BadgeCheck, MoreHorizontal, PencilLine, Search, Sparkles } from 'lucide-react'
-import type { ReviewCycleProjection } from '../../../shared/review-cycle'
+import type { ReviewCycleProjection, ReviewFindingStatus } from '../../../shared/review-cycle'
 import type { RevisionMeta } from '../../../../electron/repositories/revision-repository'
 import { reopenFinalizedChapter } from '../../../services/chapter-reopen'
 import type { HumanConfirmedReviewSnapshot } from '../../../shared/human-confirmed-review'
@@ -21,7 +21,7 @@ import { useStageStore } from '../../../stores/navigation/stage-store'
 import { deriveChapters, type ChapterFacts } from '../../../stores/navigation/stage-progress'
 import { fetchChapterDrafts, useDraftStore } from '../../../stores/draft-store'
 import { useProjectStore } from '../../../stores/project-store'
-import { includedCount, useReviewChecklist } from '../../editor/review-checklist'
+import { includedCount, itemFinding, shownFindingStatus, useReviewChecklist } from '../../editor/review-checklist'
 import type { AnnotationRevision } from '../../editor/CodeMirrorEditor'
 import { reviewDimensions, type useDraftActions } from '../../editor/use-draft-actions'
 import { deleteDraftVersion } from '../../panels/sidebar/draft-deletion'
@@ -45,7 +45,7 @@ import PostProcessSteps from './PostProcessSteps'
 import { ReplacementImpactPreview } from './ReplacementImpactNotices'
 import ReviewSheet from './ReviewSheet'
 import { useReplacementImpactPreview } from './use-replacement-impacts'
-import { pluralEn } from '../../../shared/plural-en'
+import type { LocalizedText } from '../../../i18n/core'
 import { useDraftUnits } from '../../../hooks/useDraftUnits'
 
 type DraftActions = ReturnType<typeof useDraftActions>
@@ -58,6 +58,19 @@ interface LatestReview {
 }
 
 type Ask = 'refine' | 'finalize' | 'delete' | 'discard' | 'reopen' | null
+
+function recheckSummary(statuses: Array<ReviewFindingStatus | undefined>, text: LocalizedText): string {
+  const count = (status: ReviewFindingStatus) => statuses.filter(candidate => candidate === status).length
+  const labels: Record<ReviewFindingStatus, (n: number) => string> = {
+    resolved: n => text(`${n} 项已解决`, `${n} resolved`, `解決済み${n}件`),
+    unresolved: n => text(`${n} 项未解决`, `${n} unresolved`, `未解決${n}件`),
+    unknown: n => text(`${n} 项待核实`, `${n} unknown`, `要確認${n}件`),
+    unverified: n => text(`${n} 项未验证`, `${n} unverified`, `未検証${n}件`),
+    'author-waived': n => text(`${n} 项不修改`, `${n} waived`, `修正なし${n}件`),
+  }
+  const counts = (Object.keys(labels) as ReviewFindingStatus[]).filter(count).map(status => labels[status](count(status)))
+  return text(`复验完成：${counts.join('，')}`, `Recheck: ${counts.join(', ')}`, `再検証：${counts.join('、')}`)
+}
 
 export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, title, draft, facts, review, focus, annotation, switching, whileSwitching }: {
   sheetSlot: HTMLDivElement | null
@@ -279,9 +292,8 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
   const nextRow = chapters.find(row => row.number > chapterNumber)
 
   const recheck = checklist.cycle?.revisionStatus === 'merge-committed' ? checklist.cycle : null
-  const resolved = recheck?.findings.filter(finding => finding.status === 'resolved').length ?? 0
   const revisedHint = recheck?.recheckDisposition === 'completed'
-    ? text(`复验完成：${resolved} / ${recheck.findings.length} 项意见已解决`, `Recheck done: ${resolved} of ${recheck.findings.length} ${pluralEn(recheck.findings.length, 'note')} resolved`, `再検証が完了し、指摘のうち${resolved} / ${recheck.findings.length}件が解決しました。`)
+    ? recheckSummary(recheck.findings.map(finding => shownFindingStatus(checklist.items.find(item => itemFinding(item, recheck) === finding), finding)), text)
     : recheck?.recheckDisposition === 'required'
       ? restored ? restoredHint : text('合并后复验还没完成，可在审稿报告里重试', 'The post-merge recheck is incomplete; retry it in the review report', 'マージ後の再検証は未完了です。「レビューレポート」で再試行できます。')
       : text('修稿已合并，可以定稿', 'The revision is merged and ready to finalize', '改稿をマージしました。定稿できます。')

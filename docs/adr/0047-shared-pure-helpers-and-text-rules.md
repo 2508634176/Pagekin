@@ -21,9 +21,10 @@
 - `threadOutcome`：只出现在线索目标上，且只在模型给出有效结论时出现。
 - `coverage`：coverage 只描述清单覆盖，绝不是允许定稿的许可（原文：Coverage describes the checklist, never permission to finalize a chapter.）
 - `freezeChapterGoals`：只切分显式的当前章列表边界，不在语义上改写正文（原文：Only explicit current-chapter list boundaries are split; prose is not semantically rewritten.）
-- `withChapterThreadGoals`：写稿时冻结的线索任务追加成目标；覆盖率只描述作者配置的目标，不随它变化。
+- `withChapterThreadGoals`：写稿时冻结的线索任务追加成目标。只配线索、没有其他目标的章，覆盖由未配置提为完整（#1192 第 6 项）；有关键事件的章，线索判断无效不影响覆盖。
+- `withFrozenThreadCoverage`：续跑重新捕获时，已存上下文是只配线索、覆盖记为未配置的旧形状，就沿用未配置，旧运行按旧口径跑完。
 - `locateGoalEvidence`：只允许多一层外层引号，绝不改写标点或空白（原文：Permit only an extra enclosing quotation pair, never punctuation or whitespace rewriting.）
-- `normalizeChapterGoalReview`：只做机械的覆盖与证据校验，语义判断仍归模型（原文：Mechanical coverage/evidence validation; the model still owns the semantic judgment.）
+- `normalizeChapterGoalReview`：只做机械的覆盖与证据校验，语义判断仍归模型（原文：Mechanical coverage/evidence validation; the model still owns the semantic judgment.）；只配线索的章，线索判断全部无效时覆盖为待核实。
 - `validThreadOutcome`：存档的目标条目上线索结论是否成立；审稿记录和项目归档共用这一条规则。没有结论时成立。
 - `parseChapterGoalReview`：读取持久化的规范报告，含没有这个可选字段的历史报告（原文：Read persisted canonical reports, including historical reports without this optional field.）
 - `chapterGoalReviewItems`：确定性的展示投影，不是另一个可编辑的目标事实源（原文：A deterministic presentation projection, not another editable source of goal truth.）

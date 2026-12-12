@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type Database from 'better-sqlite3'
 import { buildReviewGenerationReport } from '../../src/shared/review-generation-report'
-import { buildReviewCycleRecheckReport, classifyFindingEvidenceChange, unshownMustShowRecheckFindings,
+import { buildReviewCycleRecheckReport, classifyFindingEvidenceChange, isReviewCycleRecheckVersion,
+  recheckAuthorVerifiesResolved, unshownMustShowRecheckFindings,
   type ReviewCycleRecheckContext, type ReviewCycleRecheckFinding } from '../../src/shared/review-cycle'
 import { parseHumanConfirmedReviewSnapshot, type HumanConfirmedReviewSnapshot } from '../../src/shared/human-confirmed-review'
 import { composeVisibleContinuation } from '../../src/shared/visible-continuation'
@@ -187,9 +188,8 @@ function proveEffect(db: Database.Database, row: AttemptRow, expected: {
   const source = context.source as Record<string, unknown> | undefined
   const confirmation = context.confirmation as Record<string, unknown> | undefined
   const recheck = context.recheck as Record<string, unknown> | undefined
-  const validRecheckVersionPair = !expected.recheck || recheck?.version === 1
-    && (expected.recheck.version === 1 || expected.recheck.version === 2)
-    || recheck?.version === 2 && expected.recheck.version === 2
+  const validRecheckVersionPair = !expected.recheck
+    || isReviewCycleRecheckVersion(recheck?.version) && recheck.version <= expected.recheck.version
   const frozenRecheck = validRecheckVersionPair && expected.recheck && recheck
     ? { ...expected.recheck, version: recheck.version } : expected.recheck
   if (context.operation !== (expected.kind === 'review' ? 'review-chapter' : 'refine-from-review')
@@ -537,7 +537,7 @@ function verifyCycle(db: Database.Database, { mergeTable, draftRows }: CycleTabl
       }
       const usage = JSON.parse(recheck.usage_receipt_json!) as Record<string, unknown>
       const receipt = usage.reviewCycleRecheck as Record<string, unknown> | undefined
-      if (!receipt || (receipt.version !== 1 && receipt.version !== 2)) return false
+      if (!receipt || !isReviewCycleRecheckVersion(receipt.version)) return false
       const expectedRecheck: ReviewCycleRecheckContext = { version: receipt.version, cycleId: cycle.cycle_id,
         comparisonVersion: cycle.comparison_version, mergedHash: cycle.merged_hash,
         findingSetHash: cycle.finding_set_hash,
@@ -561,7 +561,7 @@ function verifyCycle(db: Database.Database, { mergeTable, draftRows }: CycleTabl
         const reportItem = integer(item?.reviewItemIndex) ? record(report.items[item.reviewItemIndex as number]) : null
         if (!item || !nonempty(item.findingId) || !nonempty(item.targetId) || !integer(item.reviewItemIndex)
           || item.reviewItemIndex >= report.items.length || typeof item.resolved !== 'boolean'
-          || receipt.version === 2 && item.resolved === true
+          || recheckAuthorVerifiesResolved(receipt.version) && item.resolved === true
           || recheckTargets.get(item.findingId) !== item.targetId || reportItem?.resolved !== item.resolved
           || !HASH.test(String(item.evidenceHash)) || seenReviewItems.has(item.reviewItemIndex)
           || recheckEvidence.has(item.findingId)) return false

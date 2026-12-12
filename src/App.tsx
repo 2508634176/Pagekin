@@ -15,6 +15,7 @@ import ExportDialog from './components/dialogs/ExportDialog'
 import { leaveSettingsThen, openProjectFolder } from './components/settings/unsaved-settings'
 import StageRoot from './components/stage/StageRoot'
 import StageShell from './components/stage/StageShell'
+import UsageStatsNotice from './components/usage-stats/UsageStatsNotice'
 import { actionToast } from './components/ui/ActionToast'
 import { UpdateNotifier } from './components/updates/UpdateNotifier'
 import { globalEventBus } from './shared/event-bus'
@@ -175,6 +176,7 @@ export default function App() {
     <>
       <StageRoot theme={resolvedTheme} exitGuard={exitGuard}>
         <StageShell theme={resolvedTheme} />
+        <UsageStatsNotice />
       </StageRoot>
       <UpdateNotifier />
       {globalDialogs}

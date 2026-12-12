@@ -102,11 +102,11 @@
 - `problem`：来自原保存审稿的不可变人类可读问题陈述（原文：Immutable human-readable problem statement from the original saved review.）
 - `expected`：合并稿必须真正满足的可选原目标语义（原文：Optional original goal semantics that the merged draft must actually satisfy.）
 - `mustShow`：作者应用的显式目标，没有旧稿引文，原行保持未验证（原文：Author-applied explicit goal with no old-draft quote; the original row remains unverified.）
-- `version`：v1 在引文锚定后信任模型的肯定语义判断，v2 让它保持待作者核实（原文：v1 trusted a model's positive semantic judgment after quote anchoring; v2 keeps it pending author verification.）
+- `version`：v1 在引文锚定后信任模型的肯定语义判断，v2 让它保持待作者核实（原文：v1 trusted a model's positive semantic judgment after quote anchoring; v2 keeps it pending author verification.）。v3 沿用 v2，另允许「本章不要写」（`chN:avoid:M`）判已解决时引文为空：删段后没有可引的新句子，这一条落待作者核实并保留模型理由，同一次复核的其他条目照常判定；v1、v2 仍要求每条都有引文（#1192 第 3 项）。各版规则在 `RECHECK_CONTRACTS` 一张表里。
 - `sourceContent`：仅用于未展示的 mustShow 目标，拒绝原稿里已有的证据（原文：Present only for unshown mustShow goals, to reject evidence already in the original draft.）
 - `unshownMustShowRecheckFindings`：来自原保存目标与作者确认的窄投影，绝不伪造旧引文（原文：A narrow projection from the original saved goal and author confirmation, never a fabricated old quote.）
 - `classifyFindingEvidenceChange`：只做确定性准入：未改动或有歧义的证据绝不花模型请求（原文：Deterministic admission only: unchanged or ambiguous evidence never spends a model request.）
-- `recheckCommitPolicy`：新提交的复核一律按第 2 版语义判定，冻结在旧任务里的第 1 版也不例外：模型判为已解决的仍待作者核实。 保存路径与恢复卡摘要共用这一口径，摘要才不会比保存结果更乐观。
+- `recheckCommitPolicy`：新提交的复核一律按最新一版（现为第 3 版）判定，冻结在旧任务里的旧版本也不例外：模型判为已解决的仍待作者核实。M03 只认冻结版本不高于收据版本的配对。计划时冻结的版本决定提示词带不带「本章不要写」例外：升级前冻结为第 2 版的复核续跑时沿用第 2 版和旧提示词，已绑定的提示词哈希不变。 保存路径与恢复卡摘要共用这一口径，摘要才不会比保存结果更乐观。
 - `buildReviewCycleRecheckReport`：按 reportVersion 保存解析，context.version 独立决定语义解决（原文：Preserves saved parsing by reportVersion; context.version independently governs semantic resolution.）
 
 ### `src/shared/review-generation-report.ts`
@@ -346,6 +346,13 @@
 ### `src/services/workflows/commands/__tests__/review-revision-runtime.test.ts`
 
 - 修稿材料以落库的人工确认行为权威来源，不能回指原始 AI 审稿行。（原文：The material authority is the persisted human-confirmation row (10), not its original AI review (9).）
+
+### `src/services/workflows/commands/refine-draft.command.ts`
+
+- 发给模型的章节信息不带作品在本机的路径（#1218）。v1.5.5 及更早版本开跑的修稿，材料裁决里冻结的提示词哈希是带路径算出来的。续跑时先按现在的写法算哈希，和冻结的对不上才用带路径的旧写法重建，再交主进程照原样核对。旧写法也对不上的仍被拒。
+- 旧写法只用来核对，不发出去。发出过请求的旧运行，续跑用不带路径的提示词，材料仍是原来选定的那些。
+- 绑定了材料、一次请求都没发出过的修稿，续跑时用 `generation:restart` 重开一次并取消原来那次。主进程要求首个请求与冻结的哈希一致，接着跑旧运行就只能发带路径的旧提示词。它还没有生成任何内容，重开不会丢东西。
+- 删除条件：不再支持续跑 v1.5.5 及更早版本开跑的修稿时，一并删掉：`render` 和 `compose` 的 `legacyInfo` 参数；`generateAndCommit` 里用旧写法重建的分支；`ReviewRevisionCommand` 里改用 `restartHandle` 的判断；恢复信息里的 `boundPrompt`；`refine-prompt-local-path.test.ts` 里 v1.5.5 的用例。
 
 ### `src/services/workflows/commands/refinement-completeness.ts`
 

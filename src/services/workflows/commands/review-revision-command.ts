@@ -87,6 +87,7 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
       params.context.generationModelId = prepared.modelId
     }
     const finalized = prepared.context.source.status === 'finalized'
+    const restart = this.operation === 'refine-draft' && !this.openedHandle && this.recovery?.boundPrompt?.dispatched === false
     return this.executeWithGenerationRuntime('text', params, async () => {
       const receipt = await this.generateAndCommit(prepared, params)
       return this.openReceipt(receipt, prepared.context, params)
@@ -102,7 +103,7 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
       selectedBlueprintChapterNumbers: prepared.materials.blueprints.map(blueprint => blueprint.chapterNumber),
       authorInputs: [{ id: 'review-revision-context', text: JSON.stringify(prepared.context) }],
       ...(prepared.parentRootActionId ? { parentRootActionId: prepared.parentRootActionId } : {}),
-      ...(this.recovery ? { resumeHandle: this.recovery.handle } : {}),
+      ...(this.recovery ? restart ? { restartHandle: this.recovery.handle } : { resumeHandle: this.recovery.handle } : {}),
       onRunOpened: async handle => { this.openedHandle = handle },
     })
   }
@@ -114,12 +115,16 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
       messages: [{ role: 'user', content: prompt }] }, params.context, this.operation === 'review-chapter' ? 'review' : 'refinement').task.messages[0]!.content
   }
 
+  protected promptHash(params: CommandExecuteParams, prompt: string): Promise<string> {
+    return hashAuthorText(this.promptWithSkill(params, prompt))
+  }
+
   protected async bindMaterialDecision(params: CommandExecuteParams, decision: MaterialDecisionDraft, prompt: string): Promise<void> {
     const handle = params.context.mainGenerationRunHandle
     if (!handle) throw new Error('GENERATION_REVIEW_REVISION_HANDLE_REQUIRED')
     await ipc.invokeWithProjectSession(requireWorkflowProjectSession(params.context), 'generation:bind-material-decision', {
       handle,
-      materialDecision: { ...decision, promptHash: await hashAuthorText(this.promptWithSkill(params, prompt)) },
+      materialDecision: { ...decision, promptHash: await this.promptHash(params, prompt) },
     })
   }
 

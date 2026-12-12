@@ -5,6 +5,7 @@ import type { CommandExecuteParams, WorkflowGenerationRuntimeDependencies } from
 import type { PreparedReviewRevisionContext, ReviewRevisionRecovery } from '../../../shared/review-revision-generation'
 import { ReviewRevisionCommand, type ReviewRevisionCommandSource } from './review-revision-command'
 import { parseReviewGenerationResult } from '../../../shared/review-generation-report'
+import { recheckResolvedAvoidMayOmitQuote } from '../../../shared/review-cycle'
 import { buildChapterGoalReviewPrompt } from '../../../shared/chapter-goal-review'
 import { resolvePromptTemplate } from '../../prompt-templates'
 import { ReviewPromptBuilder } from '../../prompts/prompt-builder'
@@ -75,6 +76,7 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
           '[Pass evidence] Briefly state the actual subject, source checked and comparison result for a pass; do not expand the historical timing of each problem-free detail. Never copy the format example or substitute unsupported stock conclusions for checking.'),
         buildChapterGoalReviewPrompt(frozen.frozenGoals, language),
       ].join('\n\n')
+      const avoidExempt = Boolean(frozen.recheck && recheckResolvedAvoidMayOmitQuote(frozen.recheck.version))
       const baseReviewPrompt = frozen.recheck ? [
         promptLanguageText(language,
           '【一次性定向复核】只复核下列 finding，不得新增、删除、合并或改写 findingId/targetId。',
@@ -88,14 +90,17 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
         promptLanguageText(language, '【需复核的原始证据锚点】', '[Original evidence anchors to recheck]'),
         JSON.stringify(frozen.recheck.findings, null, 2),
         promptLanguageText(language,
-          '判断 resolved 时必须同时核对每项 problem 与 expected（如有）；正文只是改变、移除原句或换一种错误说法，不代表问题已解决。若 finding 要求当章动作或结果，新增动作或结果本身必须满足目标语义；计划、决定、承诺、保证、签字认责或简单否定翻转都不能证明结果已经实现。对于代价或损失，证据必须写出已经失去、消耗或承受的具体后果，并且后文不得保留相反状态。仅当合并后正文中的唯一新证据确实满足原始问题语义与预期时，才可令 resolved=true。',
-          'When deciding resolved, check each finding\'s problem and expected semantics (when present). Merely changing or removing the old sentence, or restating the same error, does not resolve the finding. If a finding requires a current-chapter action or result, the added action or result must itself satisfy the target meaning; a plan, decision, promise, commitment, signature accepting responsibility, or simple negation flip is not evidence that the result was achieved. For a cost or loss, evidence must show the concrete consequence already lost, spent, or endured, and later prose must not preserve a contradictory state. Set resolved=true only when unique new evidence in the merged draft actually satisfies the original problem and expectation.'),
+          '判断 resolved 时必须同时核对每项 problem 与 expected（如有）；正文只是改变、移除原句或换一种错误说法，不代表问题已解决。若 finding 要求当章动作或结果，新增动作或结果本身必须满足目标语义；计划、决定、承诺、保证、签字认责或简单否定翻转都不能证明结果已经实现。对于代价或损失，证据必须写出已经失去、消耗或承受的具体后果，并且后文不得保留相反状态。仅当合并后正文中的唯一新证据确实满足原始问题语义与预期时，才可令 resolved=true' + (avoidExempt ? '；「本章不要写」finding 见下方例外。' : '。'),
+          'When deciding resolved, check each finding\'s problem and expected semantics (when present). Merely changing or removing the old sentence, or restating the same error, does not resolve the finding. If a finding requires a current-chapter action or result, the added action or result must itself satisfy the target meaning; a plan, decision, promise, commitment, signature accepting responsibility, or simple negation flip is not evidence that the result was achieved. For a cost or loss, evidence must show the concrete consequence already lost, spent, or endured, and later prose must not preserve a contradictory state. Set resolved=true only when unique new evidence in the merged draft actually satisfies the original problem and expectation' + (avoidExempt ? '; see the exception below for "do not write" findings.' : '.')),
         promptLanguageText(language,
           '核对改法是否与上述作者事实、前驱及本章目标冲突；冲突或依据不足时不能标已解决。只裁决原 finding，全章末审仍负责发现新问题。',
           'Check whether the remedy conflicts with author facts, the predecessor or chapter goals above. A conflict or insufficient support cannot be marked resolved. Adjudicate only the original findings; the final whole-chapter review still checks new issues.'),
         promptLanguageText(language,
           '【硬性 JSON 合同】只输出 {"summary":"...","items":[...]}。items 必须对上述每个 finding 恰好一项，字段仅为 findingId、targetId、resolved、evidenceQuote、reason。evidenceQuote 必须逐字来自合并后正文且只能出现一次；无法确认时仍返回该 finding，并令 resolved=false，说明证据不足。不得输出 Markdown、解释或思考过程。',
           '[Strict JSON contract] Output only {"summary":"...","items":[...]}. Include exactly one item for every finding above, with only findingId, targetId, resolved, evidenceQuote, and reason. evidenceQuote must be verbatim from the merged draft and occur exactly once. If uncertain, still return the finding with resolved=false and explain the lack of evidence. No Markdown, explanation, or reasoning.'),
+        ...avoidExempt ? [promptLanguageText(language,
+          '【「本章不要写」例外】targetId 形如 chN:avoid:M 的 finding 要求不写某内容。违规内容已从合并后正文删去、正文没有可引用的新句子时，删去本身就是解决：可令 resolved=true 且 evidenceQuote 为空字符串，这一条交作者核实。其余 finding，以及判 resolved=false 时，evidenceQuote 仍须逐字引用。',
+          '[Exception for "do not write" findings] A finding whose targetId looks like chN:avoid:M asks that something not be written. When the violating content has been removed from the merged draft and no new sentence can be quoted, the removal itself resolves it: set resolved=true with an empty evidenceQuote, and the author will verify it. For every other finding, and whenever resolved=false, evidenceQuote must still be verbatim.')] : [],
       ].join('\n\n') : ordinaryReviewPrompt
       const lengthGuidance = promptLanguageText(language,
         '【篇幅提示】单纯超出约定字数只作非阻断提示，不属于必须修复的内容缺陷，不得仅因此要求修稿或记为 error/warning。完整性和作者事实优先；真实冗余复述、事实冲突和缺失事件仍须按原规则举证并报告。',

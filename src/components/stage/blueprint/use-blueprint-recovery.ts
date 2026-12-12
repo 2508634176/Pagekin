@@ -14,6 +14,23 @@ import { currentInterfaceLocale } from '../../../stores/locale-store'
 import { useProjectStore } from '../../../stores/project-store'
 import { currentProjectSessionForPath, isCurrentProjectSession } from '../../editor/use-chapter-blueprints'
 import { useDraftUnits } from '../../../hooks/useDraftUnits'
+import { BLUEPRINT_BRIDGE_FIELDS, recoveryBridgeOrigins, type BlueprintBridge } from '../../../shared/blueprint-bridge-fields'
+import { candidateBlueprintsByChapter } from '../../../shared/blueprint-semantic-contract'
+
+type ChapterBridge = { chapterNumber: number } & BlueprintBridge
+
+function keptSettledBridges(submitted: readonly ChapterBridge[], persisted: readonly ChapterBridge[], draft: string): PlanningRecoverySaveSnapshot['keptBridges'] {
+  const model = candidateBlueprintsByChapter(draft)
+  const saved = new Map(persisted.map(item => [item.chapterNumber, item] as const))
+  return submitted.flatMap(item => {
+    const origins = recoveryBridgeOrigins(item, model.get(item.chapterNumber))
+    const fields = BLUEPRINT_BRIDGE_FIELDS.flatMap(({ key }) => {
+      const kept = saved.get(item.chapterNumber)?.[key]?.trim() ?? '', mine = item[key]?.trim() ?? ''
+      return kept && kept !== mine && (mine || origins[key] !== 'model') ? [key] : []
+    })
+    return fields.length ? [{ chapterNumber: item.chapterNumber, fields }] : []
+  })
+}
 
 export function useBlueprintRecovery(tab: EditorTab, projectKey: string) {
   const draftUnits = useDraftUnits()
@@ -80,7 +97,8 @@ export function useBlueprintRecovery(tab: EditorTab, projectKey: string) {
       if (!result.success && !pending && isCurrentProjectSession(session)) useEditorStore.getState().setPlanningSaveSnapshot(tab.id, undefined)
       if (!result.success) throw workflowMainProcessError(currentInterfaceLocale(), specificWriteFailure(result), '保存恢复蓝图失败', 'Could not save the recovered blueprints.', '復元したブループリントを保存できませんでした。')
       if (!isCurrentProjectSession(session)) return
-      useEditorStore.getState().setPlanningSaveSnapshot(tab.id, { ...submission, status: 'saved' })
+      useEditorStore.getState().setPlanningSaveSnapshot(tab.id, { ...submission, status: 'saved',
+        keptBridges: keptSettledBridges(submission.request.blueprints, result.receipt?.snapshot ?? [], candidate.draft) })
       useEditorStore.getState().settleTabSave(tab.id, submission)
       setError('')
       await refresh()

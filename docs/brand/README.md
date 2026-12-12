@@ -44,7 +44,7 @@
 
 ### README 主视觉
 
-README 当前的主视觉是 [`pagekin-hero-zh.webp`](../assets/readme/pagekin-hero-zh.webp) 和 [`pagekin-hero-en.webp`](../assets/readme/pagekin-hero-en.webp)。它们由 [`product-proof-split-v1.html`](../readme-visuals/product-proof-split-v1.html) 按 [`hero-data.js`](../readme-visuals/hero-data.js) 合成，截图清单见 [`visual-manifest.json`](../readme-visuals/visual-manifest.json)。
+中文[功能指南](../guide/features.zh.md)和英文 README 首屏的主视觉是 [`pagekin-hero-zh.webp`](../assets/readme/pagekin-hero-zh.webp) 和 [`pagekin-hero-en.webp`](../assets/readme/pagekin-hero-en.webp)。它们由 [`product-proof-split-v1.html`](../readme-visuals/product-proof-split-v1.html) 按 [`hero-data.js`](../readme-visuals/hero-data.js) 合成，截图清单见 [`visual-manifest.json`](../readme-visuals/visual-manifest.json)。
 
 ### 改名前的旧素材
 
