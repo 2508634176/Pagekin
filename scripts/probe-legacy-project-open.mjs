@@ -149,7 +149,8 @@ const deadline = Date.now() + 20_000
 let page, lastListError
 while (Date.now() < deadline) {
   try {
-    const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then(response => response.json())
+    const targets = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(Math.max(deadline - Date.now(), 0)) })
+      .then(response => response.json())
     page = targets.find(target => target.type === 'page' && target.webSocketDebuggerUrl)
     if (page) break
   } catch (error) {
@@ -165,7 +166,7 @@ if (rosterProof) {
 
 const socket = new WebSocket(page.webSocketDebuggerUrl)
 await new Promise((resolvePromise, rejectPromise) => {
-  const timer = setTimeout(() => rejectPromise(new Error('Timed out connecting to legacy renderer')), 10_000)
+  const timer = setTimeout(() => rejectPromise(new Error('Timed out connecting to legacy renderer')), Math.max(deadline - Date.now(), 0))
   socket.addEventListener('open', () => {
     clearTimeout(timer)
     resolvePromise()
@@ -199,14 +200,15 @@ const rendererStateExpression = `({
   loaded: document.readyState === 'complete',
   preloadApi: typeof window.velaAPI?.invoke === 'function',
 })`
-let rendererState
-const notReadyMessage = () => `Legacy renderer did not finish loading the application page: ${JSON.stringify(rendererState)}`
+let rendererState, rendererError
+const notReadyMessage = () => `Legacy renderer did not finish loading the application page: ${JSON.stringify({ lastState: rendererState, lastError: rendererError?.message })}`
 while (!(rendererState?.applicationPage && rendererState.loaded && rendererState.preloadApi)) {
-  if (rendererState) await new Promise(resolvePromise => setTimeout(resolvePromise, 100))
+  if (rendererState || rendererError) await new Promise(resolvePromise => setTimeout(resolvePromise, 100))
   const remaining = deadline - Date.now()
   if (remaining <= 0) throw new Error(notReadyMessage())
   const { error, result } = await evaluate({ expression: rendererStateExpression, returnByValue: true }, remaining, notReadyMessage())
-  rendererState = error ?? result.result.value
+  rendererError = error
+  rendererState = result?.result.value ?? rendererState
 }
 
 const draftContent = writeProof ? `A11_OLD_WRITER_${randomUUID()}` : null
