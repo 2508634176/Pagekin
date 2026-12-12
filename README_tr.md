@@ -264,7 +264,7 @@ ai-novel-writer-mac-x64-<version>-installer.dmg
 
 Önceki sürümler ayarları `~/.vela` içinde tutuyordu. Geçerli sürüm bunları başlangıçta yukarıdaki klasöre kopyalar ve orijinaline dokunmaz.
 
-Uygulama model hesapları, bulut üretimi veya tanıtım mesajları sağlamaz. Güncelleme kontrolleri herkese açık GitHub Releases'ı okur. Çince arayüz önce anonim kullanım istatistiklerini açıklar ve yalnızca "知道了" (Anladım) düğmesine bastıktan sonra gönderir: haftada bir rapor ve yeni kullanıcılar için birkaç tek seferlik ilerleme raporu. Raporlarda yazdıklarınızın içeriği yer almaz. Bunu istediğiniz zaman ayarlardan kapatabilirsiniz. Ayrıntılar: [veri ve gizlilik (İngilizce)](docs/guide/faq.en.md#does-pagekin-collect-usage-data).
+Uygulama model hesapları, bulut üretimi veya tanıtım mesajları sağlamaz. Güncelleme kontrolleri herkese açık GitHub Releases'ı okur. Çince arayüz önce anonim kullanım istatistiklerini açıklar ve yalnızca "知道了" (Anladım) düğmesine bastıktan veya ayarlardan kendiniz açtıktan sonra gönderir: haftada bir rapor ve yeni kullanıcılar için birkaç tek seferlik ilerleme raporu. Raporlarda yazdıklarınızın içeriği yer almaz. Bunu istediğiniz zaman ayarlardan kapatabilirsiniz. Ayrıntılar: [veri ve gizlilik (İngilizce)](docs/guide/faq.en.md#does-pagekin-collect-usage-data).
 
 ## SSS
 
@@ -302,7 +302,7 @@ Bir kitabın yazım dili Çince veya İngilizce olabilir. Japonca yazım henüz 
 
 ### 1.5.x sürümüne nasıl yükseltirim?
 
-1.1.0, 1.2.x, 1.3.x veya 1.4.x yüklüyse uygulama içi bir güncelleme bildirimi alırsınız (macOS'ta yeni yükleyiciyi elle indirin). 1.5.0 bir projeyi açtığında proje verilerini yükseltir. Bundan sonra 1.4.x ve öncesi projeyi açamaz veya 1.5.0'dan dışa aktarılan arşivleri geri yükleyemez, bu yüzden önemli kitapları önce yedekleyin. Eski bir sürümden bir proje için kütüphanede "Import" ve ardından "Import an old project copy" seçin. İçe aktarma yeni bir kopya oluşturur ve orijinal projeye dokunmaz. 1.5.3 bir projeyi açtığında proje verilerini de yükseltir. Bundan sonra 1.5.0 ve öncesi projeyi açamaz ve 1.5.3'ten dışa aktarılan arşivleri geri yükleyemez.
+1.1.0 veya sonraki bir sürüm yüklüyse uygulama içi bir güncelleme bildirimi alırsınız (macOS'ta yeni yükleyiciyi elle indirin). 1.5.6'ya yükseltmeden önce önemli kitapları yedekleyin. Kitabı mevcut sürümünüzde açın, "Settings" içindeki "Project backup" sayfasına gidin ve "Export local archive" düğmesine tıklayın. 1.5.6 bir projeyi açtığında proje verilerini yükseltir. Bundan sonra 1.5.5 ve öncesi projeyi açamaz ve 1.5.6'dan dışa aktarılan arşivleri geri yükleyemez. 1.5.0 bir projeyi açtığında proje verilerini yükseltir. Bundan sonra 1.4.x ve öncesi projeyi açamaz veya 1.5.0'dan dışa aktarılan arşivleri geri yükleyemez, bu yüzden önemli kitapları önce yedekleyin. Eski bir sürümden bir proje için kütüphanede "Import" ve ardından "Import an old project copy" seçin. İçe aktarma yeni bir kopya oluşturur ve orijinal projeye dokunmaz. 1.5.3 bir projeyi açtığında proje verilerini de yükseltir. Bundan sonra 1.5.0 ve öncesi projeyi açamaz ve 1.5.3'ten dışa aktarılan arşivleri geri yükleyemez.
 
 ### Yapay zeka tonunu kaldıranlar gibi becerileri içe aktarabilir miyim?
 
