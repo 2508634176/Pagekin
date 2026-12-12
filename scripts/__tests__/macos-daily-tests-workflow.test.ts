@@ -64,12 +64,17 @@ describe('macOS daily tests workflow', () => {
           ...runnerId === undefined ? [] : [{ name, runner_id: runnerId }],
         ],
       }))
-      writeFileSync(path.join(dir, 'gh'), [
-        '#!/usr/bin/env bash',
-        'printf "%s\\n" "$1" "$2" "$3" > gh-args',
-        '[ "$GH_STATUS" = 0 ] || exit "$GH_STATUS"',
-        'jq -r "$4" jobs.json | tr -d "\\r"',
-      ].join('\n'), { mode: 0o755 })
+      writeFileSync(path.join(dir, 'gh'), `#!/usr/bin/env node
+        const fs = require('node:fs')
+        const [command, endpoint, flag, filter] = process.argv.slice(2)
+        fs.writeFileSync('gh-args', [command, endpoint, flag].join('\\n'))
+        if (process.env.GH_STATUS !== '0') process.exit(Number(process.env.GH_STATUS))
+        const [, variable, literal] = filter.match(/^\\.jobs\\[\\] \\| select\\(\\.name == (?:env\\.(\\w+)|"([^"]*)")\\) \\| \\.runner_id$/)
+        const selected = variable ? process.env[variable] : literal
+        for (const job of JSON.parse(fs.readFileSync('jobs.json', 'utf8')).jobs) {
+          if (job.name === selected) console.log(job.runner_id)
+        }
+      `, { mode: 0o755 })
 
       const step = namedStep(report, 'Report macOS test result')
       const script = step.split('        run: |\n')[1].replace(/^ {10}/gm, '')
@@ -94,7 +99,7 @@ describe('macOS daily tests workflow', () => {
       if (passed === 'true') {
         expect(existsSync(argsPath)).toBe(false)
       } else {
-        expect(readFileSync(argsPath, 'utf8').trimEnd().split('\n')).toEqual([
+        expect(readFileSync(argsPath, 'utf8').split('\n')).toEqual([
           'api', 'repos/owner/repo/actions/runs/123/attempts/2/jobs', '--jq',
         ])
       }
