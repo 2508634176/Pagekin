@@ -16,7 +16,7 @@
 | Cloud model requests | Prompts and context go to the provider you choose. |
 | Knowledge-base import and search | With an embedding model (including the default model as a fallback), passages from final chapters and from reference novels imported for breakdown and imitation, and search queries (when drafting, taken from the chapter blueprint and any search terms you enter), go to that model. Rebuilding the vector index sends it every passage in the knowledge base. With a reranking model, queries and the retrieved passages go to the reranking model. Without either, search stays local. |
 | Model settings and API keys | Stored in the `ai-novel-writer-data` folder of your app data directory (`%APPDATA%\ai-novel-writer-data` on Windows, `~/Library/Application Support/ai-novel-writer-data` on macOS, `~/.config/ai-novel-writer-data` on Linux). Protect your OS account and do not share this folder. |
-| Unsaved edits | While you edit, a copy is kept in `unsaved-edits` in the same folder and returned to you when you reopen the book after a power cut or crash. It is deleted once you save or discard. |
+| Unsaved edits | While you edit, a copy is kept in `unsaved-edits` in the same folder and returned to you when you reopen the book after a power cut or crash. The file is deleted once nothing is left unsaved. |
 | App preferences | Stored in the same folder as the model settings. |
 | Software Improvement Program | After you join, unsent records are kept in `usage-stats.json` in the same folder and sent to a receiver that runs on Cloudflare. |
 

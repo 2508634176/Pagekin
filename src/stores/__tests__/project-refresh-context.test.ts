@@ -86,6 +86,7 @@ describe('project refresh context', () => {
       useStageStore.setState({ sheet: null, focus: false })
       before()
       invoke.mockImplementation((channel: string, targetPath: string, requestToken: string) => {
+        if (channel === 'unsaved-edits:read') return Promise.resolve(null)
         if (channel === 'project:open') return Promise.resolve({
           success: true, project: project('B'), requestToken, activeProjectPath: targetPath, databaseRestored: true, dbReady: true,
         })
@@ -137,6 +138,7 @@ describe('project refresh context', () => {
     const openARequested = deferred<void>()
     const openBRequested = deferred<void>()
     invoke.mockImplementation((channel: string, ...args: unknown[]) => {
+      if (channel === 'unsaved-edits:read') return Promise.resolve(null)
       if (channel === 'project:open') {
         const [projectPath, requestToken] = args as [string, string]
         requestTokens.set(projectPath, requestToken)
@@ -213,6 +215,7 @@ describe('project refresh context', () => {
     const recentARequested = deferred<void>()
     let recentListCalls = 0
     invoke.mockImplementation((channel: string, ...args: unknown[]) => {
+      if (channel === 'unsaved-edits:read') return Promise.resolve(null)
       if (channel === 'project:open') {
         const [projectPath, requestToken] = args as [string, string]
         return Promise.resolve({

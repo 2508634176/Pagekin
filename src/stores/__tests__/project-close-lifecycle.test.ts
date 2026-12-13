@@ -1,3 +1,6 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type { ProjectData } from '../../shared/ipc-channels'
@@ -8,9 +11,11 @@ import {
 import { translate } from '../../i18n/core'
 import { useLocaleStore } from '../locale-store'
 import { useProjectStore } from '../project-store'
-import { stopUnsavedEditsMirror } from '../unsaved-edits-mirror'
+import { flushUnsavedEdits, stopUnsavedEditsMirror } from '../unsaved-edits-mirror'
 import { useWorkflowStore } from '../workflow-store'
 import { confirmLeaveSettings } from '../../components/settings/unsaved-settings'
+import { installGlobalDataLocator } from '../../../electron/services/app-data-locator'
+import { readUnsavedEdits, writeUnsavedEdits } from '../../../electron/services/unsaved-edits-store'
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -229,6 +234,41 @@ describe('project close lifecycle', () => {
       expect(mocks.alertError).toHaveBeenCalledWith(expect.stringContaining('请随时保存'), expect.objectContaining({ title: LOAD_ERROR_TITLE }))
       logged.mockRestore()
     })
+  })
+
+  it('放弃未保存的正文和设定后重开同一部作品，放弃的内容不回来，留存也删掉', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-novel-discard-reopen-'))
+    onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }))
+    installGlobalDataLocator(root, 'test', path.join(root, 'legacy'))
+    const book = { ...project('B'), id: '0d4ad7a6-6f0c-4a53-9d8b-0a4f4b8c1e11' }
+    const kept = path.join(root, 'unsaved-edits', `${book.id}.json`)
+    const renderer = {} as Parameters<typeof readUnsavedEdits>[0]
+    mocks.readUnsavedEdits.mockImplementation(async (projectId: string) => readUnsavedEdits(renderer, projectId))
+    mocks.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'project:open') return {
+        success: true, project: book, requestToken: args[1], activeProjectPath: book.path, databaseRestored: true, dbReady: true,
+      }
+      if (channel === 'project:recent-list') return []
+      if (channel === 'unsaved-edits:write') return { success: writeUnsavedEdits(renderer, args[0] as string, args[1] as Parameters<typeof writeUnsavedEdits>[2]) }
+      if (channel === 'db:draft-get-full') return { id: 3, chapterNumber: 3, status: 'draft', content: '原文' }
+      throw new Error(`Unexpected channel ${channel}`)
+    })
+    const open = () => useProjectStore.getState().openProject(book.path)
+    await expect(open()).resolves.toBe(true)
+    useProjectStore.getState().updateNovelConfig({ coreOutline: '要放弃的大纲' })
+    useEditorStore.getState().openFile({
+      id: 'draft-3', name: '第 3 章', type: 'chapter', filePath: 'ai-novel://draft/3', draftId: 3, chapterNumber: 3,
+      content: '要放弃的正文', savedContent: '原文', dirty: true, projectKey: book.path,
+    })
+    await flushUnsavedEdits()
+    expect(fs.readFileSync(kept, 'utf8')).toMatch(/要放弃的正文[^]*要放弃的大纲/)
+
+    mocks.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    await expect(open()).resolves.toBe(true)
+    await flushUnsavedEdits()
+    expect(useProjectStore.getState().currentProject?.novelConfig.coreOutline).toBe('')
+    expect(useEditorStore.getState().tabs.filter(tab => tab.projectKey === book.path)).toEqual([])
+    expect(fs.existsSync(kept)).toBe(false)
   })
 
   it('imports a recognized shelf project through its source grant and opens only the new copy', async () => {
