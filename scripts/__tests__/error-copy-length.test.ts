@@ -50,6 +50,7 @@ describe('中文报错不超过 30 字', () => {
     ['写成表达式的 role', `<p role={'alert'}>{text('${copyOf(31)}', 'Long.', '長い。')}</p>`],
     ['按状态切换的 role', `<p role={failed ? 'alert' : 'status'}>{text('${copyOf(31)}', 'Long.', '長い。')}</p>`],
     ['警示框', `<Notice tone="warn">{text('${copyOf(31)}', 'Long.', '長い。')}</Notice>`],
+    ['直接传给提示的字符串', `<button onClick={() => toast.error(en ? 'Long.' : '${copyOf(31)}')} />`],
     ['只写 data-tone 的警示', `<span data-tone="warn">{text('${copyOf(31)}', 'Long.', '長い。')}</span>`],
     ['先存进变量的报错', `{ const saveError = text('${copyOf(31)}', 'Long.', '長い。'); return saveError }`],
   ])('组件里内联写的%s也算', (_, expression) => {

@@ -108,6 +108,9 @@ function collectInlineCopy(root) {
     const visit = node => {
       if (ts.isCallExpression(node)) {
         const callee = node.expression.getText(sourceFile)
+        if (errorCalls.has(callee) && node.arguments[0]) {
+          for (const copy of copiesIn(node.arguments[0])) if (han.test(copy)) found.push({ file, line: lineOf(sourceFile, node), copy })
+        }
         const name = callee.endsWith('.text') ? 'text' : callee
         if (chineseArguments.has(name) && (alwaysErrorCopy.has(name) || insideErrorDisplay(node))) {
           const chinese = chineseArguments.get(name).map(index => node.arguments[index]).filter(Boolean).map(copiesIn)
