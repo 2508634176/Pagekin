@@ -521,11 +521,31 @@ async function readLinuxFile(target: string, limit: number): Promise<Buffer> {
   }
 }
 
+function isLinuxNameUsable(name: string): boolean {
+  if (name.includes('\\')) return false
+  try {
+    assertSafeSegment(name)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function renameLinuxFileWithoutReplacing(source: string, destination: string): Promise<void> {
+  const placeholder = await fsp.open(destination, 'wx', 0o600)
+  await placeholder.close()
+  try {
+    await fsp.rename(source, destination)
+  } catch (error) {
+    await fsp.rm(destination, { force: true })
+    throw error
+  }
+}
+
 async function listLinuxDirectory(target: string): Promise<SecureDirectoryEntry[]> {
   const entries: SecureDirectoryEntry[] = []
   for await (const entry of await fsp.opendir(target)) {
-    if (entry.name.includes('\\')) throw secureError('SECURE_FS_INVALID_PATH')
-    assertSafeSegment(entry.name)
+    if (!isLinuxNameUsable(entry.name)) continue
     if (entries.length >= MAX_DIRECTORY_ENTRIES) throw secureError('SECURE_FS_DIRECTORY_TOO_LARGE')
     entries.push({ name: entry.name, isDirectory: entry.isDirectory() })
   }
@@ -550,7 +570,6 @@ async function writeLinuxFileAtomically(
     const staged = await fsp.open(temporary, 'wx', 0o600)
     try {
       await staged.writeFile(content)
-      await staged.chmod(mode)
       await staged.sync()
     } finally {
       await staged.close()
@@ -561,6 +580,7 @@ async function writeLinuxFileAtomically(
       beforeReplaceError = error
       throw error
     }
+    await fsp.chmod(temporary, mode)
     await fsp.rename(temporary, target)
   } catch (error) {
     if (temporary) await fsp.rm(temporary, { force: true }).catch(() => undefined)
@@ -592,8 +612,7 @@ async function runLinuxOperation(request: HelperRequest): Promise<HelperResponse
       await fsp.mkdir(target, { recursive: true })
       return { ok: true }
     case 'rename':
-      await fsp.link(target, await resolveLinuxTarget(root, request.targetRelativePath ?? ''))
-      await fsp.unlink(target)
+      await renameLinuxFileWithoutReplacing(target, await resolveLinuxTarget(root, request.targetRelativePath ?? ''))
       return { ok: true }
     case 'write':
       throw secureError('SECURE_FS_INVALID_OPERATION')
