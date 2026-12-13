@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 
 import type { ProjectData } from '../../shared/ipc-channels'
 import { installGlobalDataLocator } from '../../../electron/services/app-data-locator'
+import { writeJsonFile } from '../../../electron/utils/config-utils'
 import { registerUnsavedEditsController } from '../../../electron/controllers/unsaved-edits-controller'
 import { listTemporaryDirectory } from '../../../test/helpers/temporary-directory'
 import { useEditorStore } from '../editor-store'
@@ -33,7 +34,7 @@ const DRAFT = 'ai-novel://draft/3'
 const KEPT = `${BOOK.id}.json`
 const DAMAGED = '上次没保存的内容已损坏，没能恢复。之后的修改会照常留底。'
 const UNREADABLE = '上次没保存的内容暂时取不回。请随时保存，重新打开会再试。'
-const NEWER = '这份未保存内容来自新版书童，请更新后再打开。'
+const NEWER = '上次没保存的内容来自新版书童。请随时保存，更新后再打开。'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-novel-damaged-edits-'))
 const storage = path.join(root, 'unsaved-edits')
@@ -118,6 +119,7 @@ describe('留存文件坏了以后，崩溃保护照常', () => {
     ['缺少内容', '{"version":1}'],
     ['设定的内容是空的', withLedger({ key: 'config', entry: { baseValue: null, draftValue: null } })],
     ['不认识的一类内容', withLedger({ key: 'other', entry: {} })],
+    ['不认识的一类内容，里面是空的', withLedger({ key: 'other', entry: { dirtyChapterNumbers: [], savedBlueprints: [], blueprints: [] } })],
     ['标签没有名字', JSON.stringify({ version: 1, tabs: [{ kind: 'copy', content: '一段' }], ledgers: [] })],
     ['原来的蓝图是对象', blueprints({})],
     ['原来的蓝图是字符串', blueprints('x')],
@@ -217,11 +219,15 @@ describe('留存没有坏，不改名', () => {
 
 it('接管时清掉本作品写到一半的残留，别的文件不动', async () => {
   const uuid = '7c1be7a5-3f52-4a0e-8d4b-5f0f6f2b9c22'
-  const stale = `.${KEPT}.4321.${uuid}.tmp`
+  fs.mkdirSync(storage, { recursive: true })
+  const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw new Error('强行结束') })
+  const unlink = vi.spyOn(fs, 'unlinkSync').mockImplementation(() => undefined)
+  expect(() => writeJsonFile(keptPath, { version: 1 })).toThrow('强行结束')
+  rename.mockRestore()
+  unlink.mockRestore()
+  expect(files()).toEqual([expect.stringMatching(/\.tmp$/)])
   const others = [`.${uuid}.json.4321.${uuid}.tmp`, `.${KEPT}.说明.tmp`, `${KEPT}.tmp`]
-  store('')
-  fs.rmSync(keptPath)
-  for (const name of [stale, ...others]) fs.writeFileSync(path.join(storage, name), '一段正文')
+  for (const name of others) fs.writeFileSync(path.join(storage, name), '一段正文')
   expect(await open()).toEqual([])
   await flushUnsavedEdits()
   expect(files().sort()).toEqual(others.sort())
