@@ -121,12 +121,15 @@ describe('重新打开时怎么处理留存', () => {
     ['设定：本次已有未保存的设定', config, saved({ config: { genre: '悬疑' }, openLedgers: new Set(['config']) }), 'copy'],
     ['角色：修订号没变', roster, rosterAt(7), 'reconnect'],
     ['角色：修订号变了', roster, rosterAt(8), 'copy'],
+    ['角色：修订号相同但名单不是原来那份', roster, rosterAt(7, [{ name: '沈砺' }]), 'copy'],
+    ['角色：名单读不出来', roster, saved(), 'copy'],
     ['角色：留存里没有修订号', { ...roster, revisions: { rosterRevision: null, identityRevision: null } }, rosterAt(7), 'copy'],
     ['角色：已经存进去了', roster, rosterAt(8, [{ name: '林岚' }]), 'drop'],
     ['蓝图：只看改过的章，别的章变了不影响', cards('新题'), saved({ blueprints: [{ chapterNumber: 1, title: '后台改过' }, { chapterNumber: 2, title: '旧题' }] as never }), 'reconnect'],
     ['蓝图：改过的章在别处变了', cards('新题'), saved({ blueprints: [{ chapterNumber: 2, title: '又一题' }] as never }), 'copy'],
     ['蓝图：已经存进去了', cards('新题'), saved({ blueprints: [{ chapterNumber: 2, title: '新题' }] as never }), 'drop'],
     ['蓝图：新增的章现在仍没有', cards('新题', false), saved({ blueprints: [] }), 'reconnect'],
+    ['蓝图：读不出来', cards('新题', false), saved(), 'copy'],
     ['蓝图：新增的章后来有了', cards('新题', false), saved({ blueprints: [{ chapterNumber: 2, title: '别处写的' }] as never }), 'copy'],
   ] as [string, UnsavedLedger, SavedWork, string][])('%s', (_name, ledger, work, outcome) => {
     const plan = planRestore(edits({ ledgers: [ledger] }), work)

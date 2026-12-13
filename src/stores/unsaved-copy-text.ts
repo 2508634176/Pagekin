@@ -2,7 +2,7 @@ import { STATE_FIELD_LABELS } from '../components/characters/use-pending-state-c
 import { POV_OPTIONS, STRUCTURE_OPTIONS } from '../components/stage/setup/setup-fields'
 import { BLUEPRINT_BRIDGE_FIELDS } from '../shared/blueprint-bridge-fields'
 import { sameSavedValue, type UnsavedLedger } from '../shared/unsaved-edits'
-import { formatRelationshipsForEditor } from '../shared/relationship-presentation'
+import { formatRelationshipsForEditor, parseStructuredRelationships } from '../shared/relationship-presentation'
 import { getCharacterRoleLabels } from '../shared/character-role'
 import { chapterLabel } from '../shared/chapter-label'
 import type { LocalizedText } from '../i18n/core'
@@ -59,28 +59,35 @@ const LABELS: Readonly<Record<UnsavedLedger['key'], Readonly<Record<string, Labe
   },
 }
 
-const CONFIG_CHOICES: readonly (readonly [string, Label])[] = [
-  ...POV_OPTIONS,
-  ...STRUCTURE_OPTIONS,
-  ['auto', ['自动', 'Auto', '自動']],
-  ['fluent-drafting', ['流畅起草', 'Fluent drafting', 'テンポよく起草']],
-  ['consistency-first', ['一致性优先', 'Consistency first', '一貫性を優先']],
-  ['deep-planning', ['深度规划', 'Deep planning', '綿密に計画']],
-  ['zh-CN', ['简体中文', 'Simplified Chinese', '中国語（簡体字）']],
-  ['en-US', ['English', 'English', 'English']],
-]
+const CONFIG_CHOICES: Readonly<Record<string, readonly (readonly [string, Label])[]>> = {
+  narrativePOV: POV_OPTIONS,
+  plotStructure: STRUCTURE_OPTIONS,
+  creativeStrategy: [
+    ['auto', ['自动', 'Auto', '自動']],
+    ['fluent-drafting', ['流畅起草', 'Fluent drafting', 'テンポよく起草']],
+    ['consistency-first', ['一致性优先', 'Consistency first', '一貫性を優先']],
+    ['deep-planning', ['深度规划', 'Deep planning', '綿密に計画']],
+  ],
+  writingLanguage: [
+    ['zh-CN', ['简体中文', 'Simplified Chinese', '中国語（簡体字）']],
+    ['en-US', ['English', 'English', 'English']],
+  ],
+}
 
 function valueText(key: string, field: string, value: unknown, text: LocalizedText, locale: Locale): string {
   if (Array.isArray(value)) return value.join(text('、', ', ', '、'))
   if (key === 'config') {
-    const choice = CONFIG_CHOICES.find(([option]) => option === value)?.[1]
+    const choice = CONFIG_CHOICES[field]?.find(([option]) => option === value)?.[1]
     if (choice) return text(...choice)
   }
   if (key === 'character-editor-drafts' && field === 'role') {
     const { zhCN, enUS, jaJP } = getCharacterRoleLabels(value)
     return text(zhCN, enUS, jaJP)
   }
-  if (key === 'character-editor-drafts' && field === 'relationships') return formatRelationshipsForEditor(String(value ?? ''), { locale })
+  if (key === 'character-editor-drafts' && field === 'relationships') {
+    const relationships = String(value ?? '')
+    return parseStructuredRelationships(relationships) ? formatRelationshipsForEditor(relationships, { locale }) : relationships
+  }
   return String(value ?? '')
 }
 
@@ -103,8 +110,10 @@ export function ledgerCopyText(ledger: UnsavedLedger, text: LocalizedText, local
   if (key === 'config') return changedLines(key, entry.draftValue as Fields, entry.baseValue as Fields, text, locale).join('\n')
   if (key === 'character-editor-drafts') {
     const base = new Map((entry.baseValue as Fields[]).map(card => [card.characterId ?? card.name, withState(card)]))
-    return (entry.draftValue as Fields[])
-      .flatMap(card => section(String(card.name), withState(card), base.get(card.characterId ?? card.name)))
+    const kept = new Set((entry.draftValue as Fields[]).map(card => card.characterId ?? card.name))
+    const removed = [...base].filter(([id]) => !kept.has(id)).map(([, card]) => `${card.name}\n${text('已删除', 'Deleted', '削除済み')}`)
+    return [...(entry.draftValue as Fields[])
+      .flatMap(card => section(String(card.name), withState(card), base.get(card.characterId ?? card.name))), ...removed]
       .join('\n\n')
   }
   const dirty = new Set(entry.dirtyChapterNumbers as number[])

@@ -120,12 +120,12 @@ function ledgerState(ledger: UnsavedLedger, saved: SavedWork): { alreadySaved: b
     case 'config':
       return { alreadySaved: sameSavedValue(saved.config, entry.draftValue), baseUnchanged: sameSavedValue(saved.config, entry.baseValue) }
     case 'character-editor-drafts':
-      return { alreadySaved: sameSavedValue(saved.roster?.cards, entry.draftValue), baseUnchanged: sameSavedValue(saved.roster?.revisions, ledger.revisions) }
+      return { alreadySaved: sameSavedValue(saved.roster?.cards, entry.draftValue), baseUnchanged: sameSavedValue(saved.roster?.revisions, ledger.revisions) && sameSavedValue(saved.roster?.cards, entry.baseValue) }
     case 'chapter-card-editor': {
       const current = chaptersOf(saved.blueprints, entry.dirtyChapterNumbers)
       return {
         alreadySaved: sameSavedValue(current, chaptersOf(entry.blueprints, entry.dirtyChapterNumbers)),
-        baseUnchanged: sameSavedValue(current, chaptersOf(entry.savedBlueprints, entry.dirtyChapterNumbers)),
+        baseUnchanged: saved.blueprints !== undefined && sameSavedValue(current, chaptersOf(entry.savedBlueprints, entry.dirtyChapterNumbers)),
       }
     }
   }

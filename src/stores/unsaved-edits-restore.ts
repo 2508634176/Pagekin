@@ -36,17 +36,23 @@ async function readSavedResource(uri: string, session: ProjectSessionContext): P
   }
 }
 
+function orCopy<T>(reading: Promise<T>): Promise<T | undefined> {
+  return reading.catch(error => {
+    console.error('[UnsavedEdits] 已保存的内容读不出，这一处没保存的内容改给副本:', error)
+    return undefined
+  })
+}
+
 export async function readUnsavedEditsToRestore(project: ProjectData, session: ProjectSessionContext): Promise<UnsavedEditsToRestore> {
   const edits = await ipc.invoke('unsaved-edits:read', session.projectId) ?? { version: 1, tabs: [], ledgers: [] }
-  const resources = new Map<string, SavedResource>()
-  for (const tab of edits.tabs) {
-    if (tab.kind !== 'resource' || resources.has(tab.uri)) continue
-    const resource = await readSavedResource(tab.uri, session)
-    if (resource) resources.set(tab.uri, resource)
-  }
+  const uris = [...new Set(edits.tabs.flatMap(tab => tab.kind === 'resource' ? [tab.uri] : []))]
+  const resources = new Map((await Promise.all(uris.map(async uri => {
+    const resource = await orCopy(readSavedResource(uri, session))
+    return resource ? [[uri, resource] as const] : []
+  }))).flat())
   const has = (key: LedgerKey) => edits.ledgers.some(ledger => ledger.key === key)
   const roster = has('character-editor-drafts')
-    ? await ipc.invokeWithProjectSession(session, 'db:character-roster-read', session.projectPath)
+    ? await orCopy(ipc.invokeWithProjectSession(session, 'db:character-roster-read', session.projectPath))
     : undefined
   return {
     session,
@@ -58,7 +64,7 @@ export async function readUnsavedEditsToRestore(project: ProjectData, session: P
         cards: roster.entries.map(characterCardFromRosterEntry),
         revisions: { rosterRevision: roster.revision, identityRevision: roster.identityRevision ?? null },
       },
-      blueprints: has('chapter-card-editor') ? await loadDirectoryBlueprints(session.projectPath, session) : undefined,
+      blueprints: has('chapter-card-editor') ? await orCopy(loadDirectoryBlueprints(session.projectPath, session)) : undefined,
     },
   }
 }

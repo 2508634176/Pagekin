@@ -580,6 +580,23 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
     let rendererProjectPath = rendererProject?.path ?? null
     let mainOpenWasAccepted = false
     let preparedTransition: PreparedProjectTransition | null = null
+    const stopForNewEdits = async () => {
+      await detachProjectBindings({
+        projectPath: rendererProjectPath,
+        detachRenderer: () => set({ currentProject: null }),
+        message: projectNotice(
+          '项目打开期间检测到新的编辑。主进程已切换项目，当前界面已停用以避免使用旧会话继续写入。',
+          'New edits were detected while the project was opening. The main process switched projects, so the editor was disabled to prevent writes through the old session.',
+          '作品を開く間に新たな編集がありました。メインプロセスはすでに切り替わっているため、旧セッションで書き込まないようこの画面を無効にしました。',
+        ),
+        title: projectNotice(
+          '项目切换期间内容发生变化，已停用项目',
+          'Project content changed during the transition; the project was disabled',
+          '切り替え中に内容が変わったため、プロジェクトを無効にしました',
+        ),
+        shouldNotify: isLatestRequest,
+      })
+    }
     set({ loading: true, opening: true })
     try {
       if (closeProjectInFlight) {
@@ -665,21 +682,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         && preparedTransition
         && !isPreparedProjectTransitionCurrent(rendererProject, preparedTransition)
       ) {
-        await detachProjectBindings({
-          projectPath: rendererProjectPath,
-          detachRenderer: () => set({ currentProject: null }),
-          message: projectNotice(
-            '项目打开期间检测到新的编辑。主进程已切换项目，当前界面已停用以避免使用旧会话继续写入。',
-            'New edits were detected while the project was opening. The main process switched projects, so the editor was disabled to prevent writes through the old session.',
-            '作品を開く間に新たな編集がありました。メインプロセスはすでに切り替わっているため、旧セッションで書き込まないようこの画面を無効にしました。',
-          ),
-          title: projectNotice(
-            '项目切换期间内容发生变化，已停用项目',
-            'Project content changed during the transition; the project was disabled',
-            '切り替え中に内容が変わったため、プロジェクトを無効にしました',
-          ),
-          shouldNotify: isLatestRequest,
-        })
+        await stopForNewEdits()
         return false
       }
       if (result.success && result.project) {
@@ -698,6 +701,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         if (getProjectEditorDraft(draftLedger, result.project.path)) {
           persistConfigDraftLedger(restored.ledger)
         }
+        const openingTransition = preparedTransition && capturePreparedProjectTransition(preparedTransition.decision)
         await callProjectOpening(openedProjectSession)
         if (!isLatestRequest()) {
           await reconcileStaleProjectResponse({
@@ -711,12 +715,22 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         const { land } = await import('./navigation/stage-navigation')
         const { claimUnsavedEdits } = await import('./unsaved-edits-mirror')
         const { readUnsavedEditsToRestore, restoreUnsavedEdits } = await import('./unsaved-edits-restore')
+        const partialLoadWarnings: string[] = []
         const keepForNextOpen = (error: unknown) => {
           console.error('[UnsavedEdits] 上次没保存的内容放不回编辑器，留存保留到下次打开:', error)
+          partialLoadWarnings.push(projectText(
+            '上次没保存的内容没能取回，这次也不会自动留底。请随时保存；重新打开作品会再试。',
+            'Last time’s unsaved work could not be restored, and new edits are not being backed up. Save often; reopening the book tries again.',
+            '前回の未保存の内容を復元できず、今回の編集も自動では控えられません。こまめに保存してください。作品を開き直すと再試行します。',
+          ))
           return null
         }
         const unsaved = await readUnsavedEditsToRestore(result.project, openedProjectSession).catch(keepForNextOpen)
         if (!isLatestRequest() || !sameRendererProject(rendererProject, get().currentProject)) return false
+        if (rendererProject && openingTransition && !isPreparedProjectTransitionCurrent(rendererProject, openingTransition)) {
+          await stopForNewEdits()
+          return false
+        }
         if (rendererProjectPath) {
           useEditorStore.getState().clearProjectTabs(rendererProjectPath)
         }
@@ -735,7 +749,6 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         restoredEdits?.openTabs()
         if (restoredEdits) claimUnsavedEdits(openedProjectSession, restoredEdits.rosterRevisions)
         land()
-        const partialLoadWarnings: string[] = []
         try {
           await get().loadRecentProjects()
         } catch (recentError) {

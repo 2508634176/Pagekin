@@ -6,6 +6,7 @@ import { navigate } from '../../stores/navigation/navigation-intents'
 import { ipc } from '../../services/ipc-client'
 import { clearProjectData } from '../../services/project-clear-service'
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
+import { withFilledBlueprintBridge } from '../../shared/blueprint-bridge-fields'
 import { pluralEn } from '../../shared/plural-en'
 import {
   projectSessionContextFromProject,
@@ -286,8 +287,8 @@ export function useChapterBlueprints({
         loadRemote: () => loadDirectoryBlueprints(projectKey, projectSession),
         readLedger: readDraftLedgerFromFixedTab,
         isProjectCurrent: isLatestProjectRequest,
-        commit: (state, restoredDraft, remoteBlueprints) => {
-          savedBlueprintsRef.current = new Map(remoteBlueprints.map(blueprint => [blueprint.chapterNumber, blueprint]))
+        commit: (state, restoredDraft, savedBlueprints) => {
+          savedBlueprintsRef.current = new Map(savedBlueprints.map(blueprint => [blueprint.chapterNumber, blueprint]))
           dataProjectSessionRef.current = projectSession
           setDataProjectSession(projectSession)
           if (restoredDraft) {
@@ -417,7 +418,7 @@ export function useChapterBlueprints({
     try {
       await saveChapterBlueprint(selected, projectKey, projectSession, currentInterfaceLocale())
       if (!isCurrentProjectSession(projectSession)) return
-      savedBlueprintsRef.current.set(selected.chapterNumber, selected)
+      savedBlueprintsRef.current.set(selected.chapterNumber, withFilledBlueprintBridge(selected))
       const current = currentWorkingState(projectKey, projectSession)
       const nextDirty = reconcileSavedBlueprintSnapshots(
         current.blueprints,
@@ -456,7 +457,7 @@ export function useChapterBlueprints({
     try {
       await saveAllBlueprints(saveInput, projectKey, projectSession, currentInterfaceLocale())
       if (!isCurrentProjectSession(projectSession)) return
-      for (const blueprint of saveInput) savedBlueprintsRef.current.set(blueprint.chapterNumber, blueprint)
+      for (const blueprint of saveInput) savedBlueprintsRef.current.set(blueprint.chapterNumber, withFilledBlueprintBridge(blueprint))
       const current = currentWorkingState(projectKey, projectSession)
       const nextDirty = reconcileSavedBlueprintSnapshots(
         current.blueprints,

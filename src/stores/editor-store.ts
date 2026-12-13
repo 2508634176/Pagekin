@@ -9,7 +9,7 @@ import type { GenerationRecoveryContext } from '../shared/generation-owner-contr
 import type { AllInvokeChannels } from '../shared/ipc-channels'
 import type { BlueprintBridgeField } from '../shared/blueprint-bridge-fields'
 import { authorError } from '../i18n/app-errors'
-import { authorOwned, note } from '../shared/failure'
+import { authorOwned, note, type AuthorNote } from '../shared/failure'
 
 export interface EditorTabSaveSnapshot {
   content: string
@@ -142,6 +142,11 @@ const BACKGROUND_LEDGER_BY_EDITOR_TYPE: Partial<Record<EditorTab['type'], string
   character: 'character-editor-drafts',
   config: 'config',
   'chapter-card': 'chapter-card-editor',
+}
+const OPEN_PAGE_TO_SAVE: Partial<Record<EditorTab['type'], AuthorNote>> = {
+  character: note('角色名单有未保存的修改。请取消退出，打开角色名单保存。', 'The cast has unsaved changes. Cancel exiting, then open the cast and save.', '登場人物一覧に未保存の変更があります。終了をキャンセルし、一覧を開いて保存してください。'),
+  config: note('设定有未保存的修改。请取消退出，打开设定保存。', 'Setup has unsaved changes. Cancel exiting, then open Setup and save.', '作品設定に未保存の変更があります。終了をキャンセルし、作品設定を開いて保存してください。'),
+  'chapter-card': note('蓝图有未保存的修改。请取消退出，打开蓝图保存。', 'The blueprint has unsaved changes. Cancel exiting, then open Blueprint and save.', 'ブループリントに未保存の変更があります。終了をキャンセルし、ブループリントを開いて保存してください。'),
 }
 const PROJECT_SCOPED_BUILTIN_TYPES = new Set<EditorTab['type']>([
   'character',
@@ -518,7 +523,7 @@ export async function saveDirtyEditorChangesForExit(
         throw authorError(currentInterfaceLocale(), { note: note('另一个项目仍有未保存内容，请切回该项目后再保存或取消退出', 'Another book has unsaved changes. Switch back to it to save them, or cancel exiting.', '別のプロジェクトに未保存の変更があります。そのプロジェクトに戻って保存するか、終了をキャンセルしてください。') })
       }
       const handler = exitSaveHandlers.get(exitSaveTypeKey(type, project.projectKey))
-      if (!handler) throw authorError(currentInterfaceLocale(), { note: note('当前编辑内容无法安全保存，请取消退出并在对应编辑器中保存', 'These edits cannot be saved safely right now. Cancel exiting and save them in their editor.', '現在の編集内容を安全に保存できません。終了をキャンセルし、該当するエディターで保存してください。') })
+      if (!handler) throw authorError(currentInterfaceLocale(), { note: OPEN_PAGE_TO_SAVE[type] ?? note('当前编辑内容无法安全保存，请取消退出并在对应编辑器中保存', 'These edits cannot be saved safely right now. Cancel exiting and save them in their editor.', '現在の編集内容を安全に保存できません。終了をキャンセルし、該当するエディターで保存してください。') })
       handlers.add(handler)
     }
   }

@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   alertError: vi.fn(),
   confirm: vi.fn(async () => true),
   openInkPrompt: vi.fn<(options: { message: string; title?: string; signal?: AbortSignal }) => Promise<boolean>>(async () => true),
+  readUnsavedEdits: vi.fn(),
   onProjectOpening: vi.fn(),
   onProjectOpened: vi.fn(async (): Promise<{ warnings: string[] } | undefined> => undefined),
   disableProjectBindingsPreservingDrafts: vi.fn(),
@@ -29,7 +30,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../services/ipc-client', () => ({
   ipc: {
-    invoke: mocks.invoke,
+    invoke: (channel: string, ...args: unknown[]) => channel === 'unsaved-edits:read' ? mocks.readUnsavedEdits(...args) : mocks.invoke(channel, ...args),
     invokeWithProjectSession: (_context: unknown, channel: string, ...args: unknown[]) => (
       channel === 'fs:check-exists' ? Promise.resolve(false) : mocks.invoke(channel, ...args)
     ),
@@ -133,6 +134,7 @@ const SEALED_TITLE = '有 AI 生成记录读不出'
 beforeEach(() => {
   stopUnsavedEditsMirror()
   vi.clearAllMocks()
+  mocks.readUnsavedEdits.mockResolvedValue(null)
   useEditorStore.getState().clearTabs()
   useLocaleStore.setState({ locale: 'zh-CN' })
   useProjectStore.setState({
@@ -169,13 +171,13 @@ describe('project close lifecycle', () => {
     const config = { baseValue: project('B').novelConfig, draftValue: { ...project('B').novelConfig, genre: '悬疑' } }
 
     function openWith(read: () => unknown) {
+      mocks.readUnsavedEdits.mockImplementation(async () => read())
       mocks.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
         if (channel === 'project:open') return {
           success: true, project: project('B'), requestToken: args[1], activeProjectPath: project('B').path,
           databaseRestored: true, dbReady: true,
         }
         if (channel === 'project:recent-list') return []
-        if (channel === 'unsaved-edits:read') return read()
         if (channel === 'unsaved-edits:write') return { success: true }
         if (channel === 'db:draft-get-full') return draft
         throw new Error(`Unexpected channel ${channel}`)
@@ -187,6 +189,19 @@ describe('project close lifecycle', () => {
     it('没有留存时照常打开并接管', async () => {
       await expect(openWith(() => null)).resolves.toBe(true)
       await vi.waitFor(() => expect(writes()).toEqual([['unsaved-edits:write', 'B', null]]))
+    })
+
+    it('读留存期间又在原来的作品里打了字，字不会丢，走停用路径', async () => {
+      const read = deferred<null>()
+      const opening = openWith(() => read.promise)
+      await vi.waitFor(() => expect(mocks.readUnsavedEdits).toHaveBeenCalledWith('B'))
+      useEditorStore.getState().openFile({ id: 'a-draft', name: '第 1 章', type: 'chapter', content: '切换时打的字', savedContent: '', dirty: true, projectKey: project('A').path })
+      read.resolve(null)
+      await expect(opening).resolves.toBe(false)
+      expect(useEditorStore.getState().tabs).toContainEqual(expect.objectContaining({ content: '切换时打的字', dirty: true }))
+      expect(useProjectStore.getState().currentProject).toBeNull()
+      expect(mocks.alertError).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ title: '项目切换期间内容发生变化，已停用项目' }))
+      expect(writes()).toEqual([])
     })
 
     it('正文和设定接回后仍标未保存，恢复完才接管，留存不会先被清空', async () => {
@@ -211,6 +226,7 @@ describe('project close lifecycle', () => {
       await new Promise(resolve => setTimeout(resolve, 0))
       expect(writes()).toEqual([])
       expect(logged).toHaveBeenCalled()
+      expect(mocks.alertError).toHaveBeenCalledWith(expect.stringContaining('请随时保存'), expect.objectContaining({ title: LOAD_ERROR_TITLE }))
       logged.mockRestore()
     })
   })

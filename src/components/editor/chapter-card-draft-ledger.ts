@@ -38,7 +38,7 @@ export interface RefreshChapterCardDraftOptions {
   loadRemote(): Promise<ChapterBlueprint[]>
   readLedger(): ChapterCardDraftLedger
   isProjectCurrent(): boolean
-  commit(state: DraftState, restoredDraft: boolean, remoteBlueprints: readonly ChapterBlueprint[]): void
+  commit(state: DraftState, restoredDraft: boolean, savedBlueprints: readonly ChapterBlueprint[]): void
 }
 
 export function createEmptyChapterCardDraftLedger(): ChapterCardDraftLedger {
@@ -148,7 +148,10 @@ export async function refreshChapterCardDraftFromRemote({
   const restored = projectDraft
     ? mergeChapterCardDraftWithRemote(projectDraft, remoteBlueprints)
     : { blueprints: remoteBlueprints, dirtyChapterNumbers: new Set<number>() }
-  commit(restored, Boolean(projectDraft), remoteBlueprints)
+  commit(restored, Boolean(projectDraft), [
+    ...remoteBlueprints.filter(({ chapterNumber }) => !restored.dirtyChapterNumbers.has(chapterNumber)),
+    ...(projectDraft?.savedBlueprints ?? []),
+  ])
   return restored
 }
 

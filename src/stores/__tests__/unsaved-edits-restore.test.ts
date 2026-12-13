@@ -68,6 +68,18 @@ describe('把留存放回编辑器', () => {
     })
   })
 
+  it.each([
+    ['config', '设定', { baseValue: CONFIG, draftValue: { ...CONFIG, genre: '奇幻' } }],
+    ['character-editor-drafts', '角色名单', { baseValue: [], draftValue: [{ name: '林岚' }] }],
+    ['chapter-card-editor', '蓝图', { blueprints: [{ chapterNumber: 2, title: '新增的章' }], dirtyChapterNumbers: [2] }],
+  ] as const)('接回后还没打开那一页就保存并退出，说清去哪一页保存：%s', async (key, name, entry) => {
+    const revisions = { rosterRevision: 7, identityRevision: 2 }
+    saved['db:character-roster-read'] = { revision: 7, identityRevision: 2, status: 'ready', entries: [] }
+    saved['db:blueprint-get-all'] = []
+    await restore({ ledgers: [{ key, entry, revisions } as never] })
+    await expect(saveDirtyEditorChangesForExit(SESSION.projectPath)).rejects.toMatchObject({ message: expect.stringContaining(`打开${name}保存`) })
+  })
+
   it('设定和角色接回账本，不动别的作品，修订号一并带回', async () => {
     const other = { projectKey: 'D:\\别的', baseValue: 1, draftValue: 2 }
     useEditorStore.setState({ draftLedgers: { config: JSON.stringify({ version: 1, projects: [other] }) } })
@@ -87,8 +99,8 @@ describe('把留存放回编辑器', () => {
     saved['db:character-roster-read'] = { revision: 9, identityRevision: 2, status: 'ready', entries: [] }
     saved['db:blueprint-get-all'] = [{ chapterNumber: 2, title: '别处改的' }]
     await restore({ ledgers: [
-      { key: 'config', entry: { baseValue: { ...CONFIG, genre: '武侠' }, draftValue: { ...CONFIG, genre: '奇幻', narrativePOV: 'multi_pov', creativeStrategy: 'deep-planning' } } },
-      { key: 'character-editor-drafts', entry: { baseValue: [card], draftValue: [{ ...card, age: '21', currentState: { location: '灯室' } }, { name: '新来的', age: '9' }] }, revisions: { rosterRevision: 7, identityRevision: 2 } },
+      { key: 'config', entry: { baseValue: { ...CONFIG, genre: '武侠' }, draftValue: { ...CONFIG, genre: '奇幻', narrativePOV: 'multi_pov', creativeStrategy: 'deep-planning', coreOutline: 'auto' } } },
+      { key: 'character-editor-drafts', entry: { baseValue: [card, { characterId: 'b', name: '沈砺' }], draftValue: [{ ...card, age: '21', currentState: { location: '灯室' } }, { name: '新来的', age: '9', relationships: '{"师父":"沈砺"}' }] }, revisions: { rosterRevision: 7, identityRevision: 2 } },
       { key: 'chapter-card-editor', entry: {
         blueprints: [{ chapterNumber: 1, title: '没动过' }, { chapterNumber: 2, title: '我的题', characters: ['林岚', '沈砺'], startState: '门外' }], dirtyChapterNumbers: [2],
         savedBlueprints: [{ chapterNumber: 2, title: '旧题', characters: ['林岚'] }],
@@ -96,10 +108,32 @@ describe('把留存放回编辑器', () => {
     ] })
     expect(useEditorStore.getState().draftLedgers).toEqual({})
     expect(useEditorStore.getState().tabs.map(({ name, content }) => [name, content])).toEqual([
-      ['设定 · 未保存副本', '类型：奇幻\n叙事视角：多视角轮换\n创作策略：深度规划'],
-      ['角色名单 · 未保存副本', '林岚\n年龄：21\n位置：灯室\n\n新来的\n姓名：新来的\n年龄：9'],
+      ['设定 · 未保存副本', '类型：奇幻\n叙事视角：多视角轮换\n核心大纲：auto\n创作策略：深度规划'],
+      ['角色名单 · 未保存副本', '林岚\n年龄：21\n位置：灯室\n\n新来的\n姓名：新来的\n年龄：9\n关系网：{"师父":"沈砺"}\n\n沈砺\n已删除'],
       ['蓝图 · 未保存副本', '第 2 章\n章节标题：我的题\n出场人物：林岚、沈砺\n本章起点：门外'],
     ])
+  })
+
+  it('一处读不出来只有那一处给副本，其他照常接回', async () => {
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    delete saved['db:draft-get-full']
+    await restore({
+      tabs: [
+        { kind: 'resource', uri: 'ai-novel://draft/3', name: '第 3 章', content: '没存的', savedContent: '旧' },
+        { kind: 'resource', uri: 'ai-novel://core/premise', name: '故事前提', content: '新前提', savedContent: '旧前提' },
+      ],
+      ledgers: [
+        { key: 'config', entry: { baseValue: CONFIG, draftValue: { ...CONFIG, genre: '奇幻' } } },
+        { key: 'character-editor-drafts', entry: { baseValue: [], draftValue: [{ name: '林岚' }] }, revisions: { rosterRevision: 7, identityRevision: 2 } },
+        { key: 'chapter-card-editor', entry: { blueprints: [{ chapterNumber: 2, title: '新增的章' }], dirtyChapterNumbers: [2] } },
+      ],
+    })
+    expect(useEditorStore.getState().tabs.map(({ name, unsavedCopy }) => [name, unsavedCopy === true])).toEqual([
+      ['第 3 章 · 未保存副本', true], ['故事前提', false], ['角色名单 · 未保存副本', true], ['蓝图 · 未保存副本', true],
+    ])
+    expect(ledger('config')).toHaveLength(1)
+    expect(logged).toHaveBeenCalledTimes(3)
+    logged.mockRestore()
   })
 
   it('稿子已经定稿，留存给副本，不接回可编辑的标签', async () => {
