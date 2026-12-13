@@ -109,7 +109,7 @@ export const USAGE_STATS_SCENARIOS = {
     assert.equal(await statsRow(context.page).getByRole('switch').isChecked(), false)
     await shoot('usage-stats-setting-1024')
     await statsRow(context.page).getByRole('button', { name: '查看详细内容' }).click()
-    await statsRow(context.page).getByText('参与后会发的原文').scrollIntoViewIfNeeded()
+    await statsRow(context.page).getByText('发送内容示例').scrollIntoViewIfNeeded()
     await shoot('usage-stats-contents-1024')
     assert.deepEqual(contrast, [], '文字对比度不足')
   } },
@@ -167,7 +167,7 @@ export const USAGE_STATS_SCENARIOS = {
   } },
 
   'usage-stats-newcomer': { model: true, setup: seedStageSample, run: async context => {
-    const { fake, invoke } = context
+    const { fake, invoke, shoot } = context
     const received = receive(fake)
     assert.equal((await invoke(context.page, 'llm:delete-model', FAKE_MODEL.id)).success, true)
     for (const book of await invoke(context.page, 'project:recent-list')) await invoke(context.page, 'project:recent-remove', book.path)
@@ -181,11 +181,14 @@ export const USAGE_STATS_SCENARIOS = {
     await notice(context.page).waitFor({ state: 'detached' })
     const refused = await invoke(context.page, 'llm:test-connection', { ...FAKE_MODEL, baseUrl: `http://127.0.0.1:${fake.port}/v1`, apiKey: 'sk-drive-secret' })
     assert.equal(refused.success, false)
+    for (let attempt = 0; attempt < 2; attempt++) {
+      assert.deepEqual(await invoke(context.page, 'llm:test-connection', { ...FAKE_MODEL, protocol: 'openai-responses' }), { success: true })
+    }
     assert.equal((await invoke(context.page, 'llm:save-model', FAKE_MODEL)).success, true)
-    await arrived(received, 3)
+    await arrived(received, 4)
     const reports = received.map(entry => JSON.parse(entry.body))
-    assert.deepEqual(reports.map(({ kind, fields }) => fields.step ?? `${kind}:${fields.failure}`), ['stats_enabled', 'first_connection_failure:credential', 'model_configured'])
-    assert.equal(new Set(reports.map(report => report.id)).size, 3, '每份的随机号都不同')
+    assert.deepEqual(reports.map(({ kind, fields }) => fields.step ?? `${kind}:${fields.failure}`), ['stats_enabled', 'first_connection_failure:credential', 'model_connected', 'model_configured'])
+    assert.equal(new Set(reports.map(report => report.id)).size, 4, '每份的随机号都不同')
     for (const entry of received) {
       assertClean(entry)
       assert.ok(!entry.body.includes('sk-drive-secret'))
@@ -194,7 +197,13 @@ export const USAGE_STATS_SCENARIOS = {
     assert.deepEqual(chromium.filter(url => url.includes('/report')), [], '发送不经过 Chromium 的网络栈')
     await openRow(context.page)
     await statsRow(context.page).getByRole('button', { name: '查看详细内容' }).click()
-    await statsRow(context.page).getByText('已经发过的新用户进度').scrollIntoViewIfNeeded()
+    const sent = statsRow(context.page).locator('.usage-stats-field code').filter({ hasText: '"step": "model_connected"' })
+    assert.equal(await sent.count(), 1, '测通两次只发一份')
+    await assertWording(statsRow(context.page))
+    await statsRow(context.page).locator('.usage-stats-newcomer').first().scrollIntoViewIfNeeded()
+    await shoot('usage-stats-newcomer-items')
+    await sent.scrollIntoViewIfNeeded()
+    await shoot('usage-stats-newcomer-sent')
     return { headers: received[0].headers, reports }
   } },
 

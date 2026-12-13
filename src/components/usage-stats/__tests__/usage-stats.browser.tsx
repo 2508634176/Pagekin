@@ -5,6 +5,7 @@ import { page, userEvent } from 'vitest/browser'
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { copyLocale } from '../../../i18n/core'
 import { APPEARANCE_STORAGE_KEY } from '../../../shared/appearance-profile'
 import type { UsageReport } from '../../../shared/usage-report'
 import type { UsageStatsView } from '../../../shared/usage-stats'
@@ -224,7 +225,30 @@ describe('设置里的开关', () => {
     await mount(<UsageStatsRow />)
     await click('查看详细内容')
     const shown = [...host.querySelectorAll('.usage-stats-newcomer')].map(section => section.textContent).join('')
-    for (const item of ['参与', '存好第一个生成模型', '写出第一章草稿', '第一次定稿', '密钥问题', '超时', '连不上', '代理问题', '模型服务商出错', '其他']) expect(shown).toContain(item)
+    for (const item of ['参与', '存好第一个生成模型', '第一次测通生成模型', '写出第一章草稿', '第一次定稿', '密钥问题', '超时', '连不上', '代理问题', '模型服务商出错', '其他']) expect(shown).toContain(item)
+  })
+
+  it.each([
+    ['zh-CN', '查看详细内容', '发送内容示例', '第一次测通生成模型', '首次连接失败的类别、首次测通生成模型，各最多一次'],
+    ['en-US', 'View details', 'Example of what is sent', 'First successful generation model test', 'the kind of first connection failure and the first successful generation model test are also sent, each at most once'],
+    ['ja-JP', '詳しい内容を見る', '送信内容の例', '生成モデルの接続テストに初めて成功した', '最初の接続失敗の種類、生成モデルの接続テストに初めて成功したことも、それぞれ最大1回送ります'],
+  ] as const)('%s：没参与时预览标成示例，参与后才说是原文；连接失败和测通分开写明', async (interfaceLocale, reveal, example, connected, testReports) => {
+    useLocaleStore.setState({ interfaceLocale, locale: copyLocale(interfaceLocale) })
+    const headings = () => [...host.querySelectorAll('.usage-stats-heading')].map(heading => heading.textContent)
+    for (const state of ['unasked', 'off'] as const) {
+      view = seen(state)
+      useUsageStats.setState(useUsageStats.getInitialState(), true)
+      await mount(<UsageStatsRow key={state} />)
+      await click(reveal)
+      expect(headings()[0]).toContain(example)
+      expect(host.textContent).toContain(connected)
+      expect(host.textContent).toContain(testReports)
+    }
+    view = seen('on')
+    useUsageStats.setState(useUsageStats.getInitialState(), true)
+    await mount(<UsageStatsRow key="on" />)
+    await click(reveal)
+    expect(headings()[0]).not.toContain(example)
   })
 
   it('「GitHub」打开固定的仓库主页，打不开时说明', async () => {

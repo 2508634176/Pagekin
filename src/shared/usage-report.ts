@@ -50,7 +50,7 @@ const FORMAT_1 = {
   newcomer_step: {
     appVersion,
     platform,
-    step: ['stats_enabled', 'model_configured', 'first_draft', 'first_finalized'],
+    step: ['stats_enabled', 'model_configured', 'model_connected', 'first_draft', 'first_finalized'],
   },
   first_connection_failure: {
     appVersion,
