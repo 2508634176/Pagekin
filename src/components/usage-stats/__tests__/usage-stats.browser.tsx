@@ -77,23 +77,24 @@ async function showNotice() {
 }
 
 describe('说明弹窗', () => {
-  it('写明收什么、不收什么；两个按钮一样重，640 高放得下', async () => {
+  it('写明目的、发什么、不发什么；两个按钮一样重，640 高放得下', async () => {
     await showNotice()
-    expect(dialog()!.textContent).toContain('书童想知道哪些功能有用')
-    expect(dialog()!.textContent).toContain('不发送作品内容、书名、提示词、文件路径和 API Key。随时可以在设置里关闭。')
-    const [off, on] = [button('关闭统计'), button('知道了')]
+    expect(dialog()!.textContent).toContain('参与软件改进计划')
+    expect(dialog()!.textContent).toContain('参与后，每周匿名发送一次功能使用情况。')
+    expect(dialog()!.textContent).toContain('不发送写作内容、书名、提示词、文件路径和 API Key。随时可以在设置里退出。')
+    const [off, on] = [button('不参与'), button('参与')]
     expect(off.className).toBe(on.className)
     expect(off.offsetWidth).toBe(on.offsetWidth)
-    await click('查看会发送什么')
+    await click('查看详细内容')
     expect(dialog()!.textContent).toContain('"usedReview": true')
     const { top, bottom } = dialog()!.getBoundingClientRect()
     expect(top).toBeGreaterThanOrEqual(0)
     expect(bottom).toBeLessThanOrEqual(640)
-    expect(button('知道了').getBoundingClientRect().bottom).toBeLessThanOrEqual(640)
+    expect(button('参与').getBoundingClientRect().bottom).toBeLessThanOrEqual(640)
     expect(choices()).toEqual([])
   })
 
-  it.each([['知道了', true], ['关闭统计', false]])('点「%s」存下选择并收起', async (name, enabled) => {
+  it.each([['参与', true], ['不参与', false]])('点「%s」存下选择并收起', async (name, enabled) => {
     await showNotice()
     await click(name)
     expect(choices()).toEqual([enabled])
@@ -115,10 +116,10 @@ describe('说明弹窗', () => {
     invoke.mockImplementation(async (channel: string, ...args: unknown[]) =>
       channel === 'usage-stats:choose' ? new Promise(resolve => { settle = resolve }) : base(channel, ...args))
     await showNotice()
-    await click('关闭统计')
+    await click('不参与')
     await act(async () => userEvent.keyboard('{Escape}'))
     await act(async () => useUsageStats.getState().load())
-    expect(button('关闭统计').disabled).toBe(true)
+    expect(button('不参与').disabled).toBe(true)
     await act(async () => settle({ success: false, failure: { code: 'CONFIG_WRITE_FAILED' } }))
     expect(dialog()!.querySelector('[role="alert"]')!.textContent).not.toBe('')
   })
@@ -126,10 +127,10 @@ describe('说明弹窗', () => {
   it('没存成时留在弹窗里说明原因，可以再点', async () => {
     saved = { success: false, failure: { code: 'CONFIG_WRITE_FAILED' } }
     await showNotice()
-    await click('关闭统计')
+    await click('不参与')
     expect(dialog()!.querySelector('[role="alert"]')!.textContent).not.toBe('')
     saved = { success: true }
-    await click('关闭统计')
+    await click('不参与')
     expect(dialog()).toBeNull()
   })
 
@@ -149,12 +150,12 @@ describe('不和别的提示叠在一起', () => {
   }
   const migration = () => document.querySelector('.startup-migration-notice')
 
-  it('先问统计，答完才出迁移提示', async () => {
+  it('先问要不要参与，答完才出迁移提示', async () => {
     const loadWorkspace = async () => ({ default: UsageStatsNotice })
     await mount(<RendererStartup dependencies={dependencies} loadWorkspace={loadWorkspace} />)
     await vi.waitFor(() => expect(dialog()).not.toBeNull())
     expect(migration()).toBeNull()
-    await click('知道了')
+    await click('参与')
     expect(migration()).not.toBeNull()
   })
 
@@ -166,7 +167,7 @@ describe('不和别的提示叠在一起', () => {
     await mount(<><SpinePrompt stages={stages} /><UsageStatsNotice /></>)
     expect(dialog()).not.toBeNull()
     expect(star()).toBeNull()
-    await click('知道了')
+    await click('参与')
     expect(star()).not.toBeNull()
   })
 })
@@ -190,40 +191,62 @@ describe('设置里的开关', () => {
     await act(async () => toggle().click())
     expect(toggle()).toMatchObject({ checked: false, disabled: false })
     expect(host.querySelector('[role="alert"]')!.textContent).toContain('书童会自动再删')
-    await click('查看内容')
+    await click('查看详细内容')
     expect(host.querySelector('[role="alert"]')!.textContent).toContain('书童会自动再删')
   })
 
-  it('停在这一页时报告发出去了，展开「查看内容」看到的是最新的', async () => {
+  it('停在这一页时报告发出去了，展开「查看详细内容」看到的是最新的', async () => {
     view = seen('on')
     await mount(<UsageStatsRow />)
     view = seen('on', { upcoming: [{ ...weekly, fields: { ...weekly.fields, week: '2026-W52' } }], lastSentAt: '2026-12-21T02:00:00.000Z' })
-    await click('查看内容')
+    await click('查看详细内容')
     expect(host.textContent).toContain('"week": "2026-W52"')
     expect(host.textContent).toContain('上次发送：')
   })
 
-  it('「查看内容」显示下一份原文、上次发送时间和已发过的新用户进度', async () => {
+  it('「查看详细内容」显示下一份原文、上次发送时间和已发过的新用户进度', async () => {
     view = seen('on', { lastSentAt: '2026-12-14T02:00:00.000Z', sentNewcomerReports: [
       { kind: 'newcomer_step', fields: { appVersion: '1.5.6', platform: 'windows', step: 'first_draft' }, sentAt: '2026-12-14T02:00:00.000Z' } as never] })
     await mount(<UsageStatsRow />)
-    await click('查看内容')
+    await click('查看详细内容')
     const shown = host.querySelector('.usage-stats-contents')!.textContent!
     for (const [name, value] of [...Object.entries(weekly.fields), ['formatVersion', 1], ['kind', 'weekly'], ['id', weekly.id]]) {
       expect(shown).toContain(`${JSON.stringify(name)}: ${JSON.stringify(value)}`)
     }
     expect(shown).toContain('"step": "first_draft"')
     expect(shown).toContain('上次发送：')
-    expect(shown).toContain('关闭统计会立刻删除本机已记的数')
-    expect(shown).toContain('只接收，不能查看或下载')
+    expect(shown).toContain('退出后立刻删除本机记录')
+    expect(shown).toContain('约 30 天含 IP 的连接记录')
   })
 
-  it('停止收集后说明情况，开关不能再动', async () => {
+  it('还没参与时也能看到新用户另发的每一种内容', async () => {
+    view = seen('off')
+    await mount(<UsageStatsRow />)
+    await click('查看详细内容')
+    const shown = [...host.querySelectorAll('.usage-stats-newcomer')].map(section => section.textContent).join('')
+    for (const item of ['参与', '存好第一个生成模型', '写出第一章草稿', '第一次定稿', '密钥问题', '超时', '连不上', '代理问题', '模型服务商出错', '其他']) expect(shown).toContain(item)
+  })
+
+  it('「GitHub」打开固定的仓库主页，打不开时说明', async () => {
+    const base = invoke.getMockImplementation()!
+    let opened = true
+    invoke.mockImplementation(async (channel, ...args) => channel === 'official-homepage:open' ? { success: opened } : base(channel, ...args))
+    await mount(<UsageStatsRow />)
+    await click('查看详细内容')
+    await click('GitHub')
+    expect(invoke).toHaveBeenCalledWith('official-homepage:open')
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+    opened = false
+    await click('GitHub')
+    expect(host.querySelector('[role="alert"]')!.textContent).not.toBe('')
+  })
+
+  it('计划结束后说明情况，开关不能再动', async () => {
     view = seen('stopped', { upcoming: [] })
     await mount(<UsageStatsRow />)
-    expect(host.textContent).toContain('统计已经停止收集')
-    await click('查看内容')
-    expect(host.textContent).not.toContain('关闭统计会')
+    expect(host.textContent).toContain('软件改进计划已经结束')
+    await click('查看详细内容')
+    expect(host.textContent).not.toContain('退出后')
     expect(toggle()).toMatchObject({ checked: false, disabled: true })
   })
 
@@ -231,5 +254,25 @@ describe('设置里的开关', () => {
     view = { state: 'unavailable' }
     await mount(<UsageStatsRow />)
     expect(host.textContent).toBe('')
+  })
+})
+
+describe('界面用词', () => {
+  const states: [string, UsageStatsView][] = [
+    ['没问过', seen('unasked')],
+    ['已参与', seen('on', { lastSentAt: '2026-12-14T02:00:00.000Z', sentNewcomerReports: [{ fields: weekly.fields, sentAt: '2026-12-14T02:00:00.000Z' }] })],
+    ['没参与', seen('off')],
+    ['计划结束', seen('stopped', { upcoming: [] })],
+  ]
+  it.each(states)('%s：不出现「收集」「统计」，也不出现接收地址', async (_case, current) => {
+    view = current
+    saved = { success: false, failure: { code: 'USAGE_STATS_NOT_ERASED' } }
+    await useUsageStats.getState().ask()
+    await mount(<><UsageStatsRow /><UsageStatsNotice /></>)
+    if (current.state !== 'stopped') await act(async () => host.querySelector<HTMLInputElement>('[role="switch"]')!.click())
+    await act(async () => { for (const reveal of document.querySelectorAll<HTMLButtonElement>('button[aria-expanded="false"]')) reveal.click() })
+    const shown = document.body.textContent!
+    expect(shown).toContain('参与软件改进计划')
+    expect(shown).not.toMatch(/收集|统计|orz\.md/)
   })
 })
