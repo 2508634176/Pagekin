@@ -312,7 +312,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         ...(nextStart ? [{ chapterNumber: after, startState: nextStart }] : []),
       ])
     }
-    const chapterListOf = (validatedPrefix: readonly ChapterBlueprint[]) => [...existingBlueprints, ...validatedPrefix].slice(-100)
+    const chapterListOf = (validatedPrefix: readonly ChapterBlueprint[], limit: number) => [...existingBlueprints, ...validatedPrefix].slice(-limit)
       .map(chapter => promptLanguageText(
         writingLanguage,
         `第${chapter.chapterNumber}章 ${chapter.title}：${chapter.keyEvents}`,
@@ -340,7 +340,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         titleRules: template.content.includes(titleRules) ? titleRules : '',
         creativeGuidance: renderPromptTaskGuidance(template, {
           novel_architecture: architecture,
-          chapter_list: chapterListOf(validatedPrefix),
+          chapter_list: chapterListOf(validatedPrefix, COMPACT_RECENT_BLUEPRINTS),
           number_of_chapters: String(totalChapters),
           n: String(item),
           m: String(item),
@@ -369,7 +369,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         ))
         const prompt = new DirectoryPromptBuilder(template, writingLanguage)
           .withNovelArchitecture(architecture)
-          .withChapterList(chapterListOf(validatedPrefix))
+          .withChapterList(chapterListOf(validatedPrefix, 100))
           .withNumberOfChapters(totalChapters)
           .withN(batchStart)
           .withM(batchEnd)

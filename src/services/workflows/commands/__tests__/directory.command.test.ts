@@ -337,22 +337,24 @@ afterEach(() => {
   useProjectStore.setState({ currentProject: null })
 })
 
-async function requestsFor(writingLanguage: 'zh-CN' | 'en-US') {
+async function requestsFor(writingLanguage: 'zh-CN' | 'en-US', existing: readonly Blueprint[] = []) {
+  const chapter = existing.length + 1
+  const base = workflowContext()
   const tasks: GenerationTask[] = []
   const session = generationSession(async task => {
     tasks.push(task)
     return task.purpose.includes(':compact-single:')
-      ? directoryOutcome(blueprintJson([1]), tasks.length, 'stop', task.purpose)
+      ? directoryOutcome(blueprintJson([chapter]), tasks.length, 'stop', task.purpose)
       : directoryOutcome('{"blueprints":[', tasks.length, 'length', task.purpose)
   })
   await new GenerateDirectoryCommand(
-    { mode: 'full', count: 1 },
-    { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 1 } },
+    { mode: 'append', startChapter: chapter, count: 1 },
+    { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: chapter } },
     { createRuntime: vi.fn(async () => testRuntime(session)) },
-  ).execute({ step: {}, context: { ...workflowContext(), writingLanguage }, callbacks: stepCallbacks() })
+  ).execute({ step: {}, context: { ...base, writingLanguage, data: { ...base.data, existingBlueprints: existing } }, callbacks: stepCallbacks() })
   expect(tasks.map(task => task.purpose)).toEqual([
     'chapter-blueprint-directory',
-    'chapter-blueprint-directory:compact-single:chapter-1',
+    `chapter-blueprint-directory:compact-single:chapter-${chapter}`,
   ])
   return tasks.map(task => task.messages.map(message => message.content).join('\n'))
 }
@@ -1137,6 +1139,20 @@ describe('GenerateDirectoryCommand', () => {
       for (const request of await requestsFor(writingLanguage)) expect(request).toContain(rendered)
     } finally {
       await promptCatalog.commit({ action: 'delete', scope: 'global', key: template.key, writingLanguage })
+    }
+  })
+
+  it('创作指导引用前面各章时，成批请求给全部前章，单章兜底请求只给最近三章', async () => {
+    stubIpcInvoke(successfulCommitHandler())
+    const template = { ...getBuiltinPromptTemplate('chapter_blueprint_chunk', 'zh-CN')!, taskGuidance: '前面的章名：{{chapter_list}}' }
+    await promptCatalog.commit({ action: 'save', scope: 'global', template })
+    try {
+      const [batch, compact] = await requestsFor('zh-CN', [1, 2, 3, 4, 5].map(number => blueprint(number, { title: `前章${number}号` })))
+      expect(batch).toContain('前章1号')
+      expect(compact).not.toContain('前章2号')
+      for (const title of ['前章3号', '前章4号', '前章5号']) expect(compact.split('前面的章名：')[1]).toContain(title)
+    } finally {
+      await promptCatalog.commit({ action: 'delete', scope: 'global', key: template.key, writingLanguage: 'zh-CN' })
     }
   })
 
