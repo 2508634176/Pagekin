@@ -32,7 +32,7 @@ const COPY = {
     thinking: '接続できました。これは思考モデルで、テストの応答が思考で埋まりました。執筆には影響しません。' },
 }
 
-async function replyWith(app, status, body) {
+export async function replyWith(app, status, body) {
   await app.evaluate((_, { host, status, body }) => {
     globalThis.__connectionAdviceFetch ??= globalThis.fetch
     const guarded = globalThis.__connectionAdviceFetch
@@ -96,11 +96,15 @@ export const CONNECTION_ADVICE_SCENARIOS = {
     await stage.stageButton(page, '设定').click()
     const notice = stage.root(page).getByRole('status').filter({ hasText: '还没有选默认的 AI 模型' })
     await notice.waitFor({ state: 'visible' })
+    const shown = await notice.innerText()
     await shoot('connection-advice-no-default-setup')
     await notice.getByRole('button', { name: '去设置', exact: true }).click()
     await page.getByText('备用模型', { exact: true }).first().waitFor({ state: 'visible' })
     await shoot('connection-advice-no-default-settings')
-    return { notice: '还没有选默认的 AI 模型' }
+    const row = stage.root(page).locator('.stage-set-model')
+    const measured = { notice: shown, row: await row.getByRole('button').allInnerTexts(), form: await page.getByText('新建模型配置', { exact: true }).count() }
+    assert.deepEqual([measured.row.includes('设为默认'), measured.form], [true, 0], JSON.stringify(measured))
+    return measured
   } },
   'connection-advice-no-model': { model: false, setup: context => seedStageSample(context, { beforeReload: async ({ page, invoke }) => {
     assert.equal((await invoke(page, 'llm:delete-model', FAKE_MODEL.id)).success, true)

@@ -41,6 +41,8 @@ import {
   settleProjectEditorSave,
 } from './project-editor-draft-ledger'
 import { note } from '../shared/failure'
+import type { MessageKey } from '../i18n/core'
+import type { UnsavedEditsProblem } from '../shared/unsaved-edits'
 
 let openProjectRequestSequence = 0
 const recentProjectsReads = new LatestRequestGate()
@@ -65,6 +67,12 @@ type LocalizedProjectCopy = Readonly<{
   enUSText: string
   jaJPText: string
 }>
+
+const UNSAVED_EDITS_NOTICES = {
+  damaged: 'error.unsavedEditsDamaged',
+  newer: 'error.unsavedEditsNewer',
+  unreadable: 'error.unsavedEditsUnreadable',
+} as const satisfies Record<UnsavedEditsProblem, MessageKey>
 
 function projectText(zhCNText: string, enUSText: string, jaJPText: string): string {
   return useLocaleStore.getState().text(zhCNText, enUSText, jaJPText)
@@ -713,19 +721,9 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         }
         if (!sameRendererProject(rendererProject, get().currentProject)) return false
         const { land } = await import('./navigation/stage-navigation')
-        const { claimUnsavedEdits } = await import('./unsaved-edits-mirror')
-        const { readUnsavedEditsToRestore, restoreUnsavedEdits } = await import('./unsaved-edits-restore')
+        const { claimRestoredEdits, readUnsavedEditsToRestore, restoreUnsavedEdits } = await import('./unsaved-edits-restore')
         const partialLoadWarnings: string[] = []
-        const keepForNextOpen = (error: unknown) => {
-          console.error('[UnsavedEdits] 上次没保存的内容放不回编辑器，留存保留到下次打开:', error)
-          partialLoadWarnings.push(projectText(
-            '上次没保存的内容没能取回，这次也不会自动留底。请随时保存；重新打开作品会再试。',
-            'Last time’s unsaved work could not be restored, and new edits are not being backed up. Save often; reopening the book tries again.',
-            '前回の未保存の内容を復元できず、今回の編集も自動では控えられません。こまめに保存してください。作品を開き直すと再試行します。',
-          ))
-          return null
-        }
-        const unsaved = await readUnsavedEditsToRestore(result.project, openedProjectSession).catch(keepForNextOpen)
+        const unsaved = await readUnsavedEditsToRestore(result.project, openedProjectSession)
         if (!isLatestRequest() || !sameRendererProject(rendererProject, get().currentProject)) return false
         if (rendererProject && openingTransition && !isPreparedProjectTransitionCurrent(rendererProject, openingTransition)) {
           await stopForNewEdits()
@@ -734,21 +732,18 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         if (rendererProjectPath) {
           useEditorStore.getState().clearProjectTabs(rendererProjectPath)
         }
-        let restoredEdits: ReturnType<typeof restoreUnsavedEdits> | null = null
-        try {
-          restoredEdits = unsaved && restoreUnsavedEdits(unsaved)
-        } catch (error) {
-          keepForNextOpen(error)
-        }
+        const restoredEdits = restoreUnsavedEdits(unsaved)
         set((state) => ({
-          currentProject: { ...result.project!, novelConfig: restoredEdits?.config ?? (preparedTransition?.decision === 'discard'
+          currentProject: { ...result.project!, novelConfig: restoredEdits.config ?? (preparedTransition?.decision === 'discard'
             && rendererProjectPath && sameProjectPathKey(rendererProjectPath, result.project!.path)
             ? result.project!.novelConfig : restored.value) },
           projectSessionEpoch: state.projectSessionEpoch + 1,
         }))
-        restoredEdits?.openTabs()
-        if (restoredEdits) claimUnsavedEdits(openedProjectSession, restoredEdits.rosterRevisions)
+        restoredEdits.openTabs()
+        const claiming = claimRestoredEdits(openedProjectSession, restoredEdits)
         land()
+        const problem = await claiming
+        if (problem) partialLoadWarnings.push(useLocaleStore.getState().t(UNSAVED_EDITS_NOTICES[problem]))
         try {
           await get().loadRecentProjects()
         } catch (recentError) {

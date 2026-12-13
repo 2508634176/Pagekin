@@ -13,7 +13,7 @@ const ledger = (overrides: Partial<SpinePromptInput['ledger']> = {}): SpinePromp
   starDismissed: false, starClicked: false, surveyOpened: false, spine: FRESH, launchId: 'now', ...overrides,
 })
 const pick = (finalized: number, overrides: Partial<SpinePromptInput['ledger']> = {}, rest: Partial<SpinePromptInput> = {}) =>
-  spinePrompt({ finalized, running: false, locale: 'zh-CN', ledger: ledger(overrides), ...rest })
+  spinePrompt({ finalized, running: false, settingsOpen: false, locale: 'zh-CN', ledger: ledger(overrides), ...rest })
 
 describe('左栏底部显示哪一条', () => {
   it('定稿满 3 章出 Star 条，三种语言都出', () => {
@@ -41,6 +41,11 @@ describe('左栏底部显示哪一条', () => {
     expect([9, 10, 30].map(finalized => pick(finalized, { spine: starOver }))).toEqual([null, 'survey-ch10', 'survey-ch10'])
     const firstSurveyOver = { ...starOver, 'survey-ch10': DONE }
     expect([29, 30].map(finalized => pick(finalized, { spine: firstSurveyOver }))).toEqual([null, 'survey-ch30'])
+  })
+
+  it('设置开着时该出 Star 条就什么都不出，不换成后面的问卷；问卷不受设置影响', () => {
+    expect(pick(30, {}, { settingsOpen: true })).toBeNull()
+    expect(pick(30, { spine: { ...FRESH, 'star-ch3': DONE } }, { settingsOpen: true })).toBe('survey-ch10')
   })
 
   it('本次启动出过一条之后，它结束了也不出别的', () => {

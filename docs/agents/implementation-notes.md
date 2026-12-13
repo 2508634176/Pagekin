@@ -258,10 +258,12 @@
   - 保存用测试结束那一刻的 `latestModel`，不用点保存时的。测试期间后台可能刚填好上下文窗口，用旧值会把它冲掉。作者自己改字段则走 `clearTest`，这次保存作废，不自动重测：Key 只发往点保存时表单里的那个地址。
   - 「放弃未保存的修改？」开着时测通过也不存，作者可能正要放弃。
 - `addModelRequested`（`src/stores/layout-store.ts`）只用一次：`use-model-section.ts` 初次渲染按它建草稿，挂载后清掉。不清的话，下次进设置页又会弹出新建表单。
-- 列表上的 Star 条跟着「刚保存过」走，「已连通」只在测通过时写。设置页开着时左栏的 `star-ch3` 让位，也不计次数，免得同一屏两条。
+- 列表上的 Star 条跟着「刚保存过」走，「已连通」只在测通过时写。设置页开着时左栏的 `star-ch3` 让位，也不计次数，免得同一屏两条。这时也不换成排在后面的问卷。
 - 「仍然保存」不再问一次「这个模型正在生成」：同一次保存开头已经问过。
+- 列表请求和连接测试因同一个原因失败时，只显示测试那一处（`SAME_CAUSE_IN_TEST`）。比的是说明的键，没有说明时比错误码；列表那句只是看不见，读屏在模型名称输入框上照样读得到。
+- 检索模型标「必需」只是标签，不拦写作。没配时，默认模型标了向量用途就顶替，否则知识库按字词查找（`kb-controller.ts` 的 `getEmbeddingConfig`）。
 - 加一个服务商的 Key 页面要改两处：`src/shared/model-provider-resources.ts` 加地址，照官方文档里的链接写；`ModelForm.tsx` 的 `KEY_PAGES` 把服务商对上。NovelAI、Ollama、自定义没有入口，不显示链接。
-- 「改一下再试」按失败说明的键决定光标去哪（`ModelForm.tsx` 的 `FIELD_BEHIND_FAILURE`）。失败说明有两个来源：`connection-advice.ts` 按服务商的回应给，`electron/controllers/llm-controller.ts` 给空回复、超时、Ollama 地址和检索、重排模型的说明。在哪边加了新说明，这里都要看一遍该不该对上，没对上的按状态码猜。检索和重排模型的结果不带请求信息，状态码从说明的 `status` 参数里取；重排的说明没有这个参数，所以 `error.rerankTestHttpError` 直接写在表里。
+- 「改一下再试」按失败说明的键决定光标去哪（`ModelForm.tsx` 的 `NEXT_STEP_BY_NOTE` 和 `nextStep`）。余额不足、429、407 和 5xx 时表单没填错，改给「再试一次」，直接重测。失败说明有两个来源：`connection-advice.ts` 按服务商的回应给，`electron/controllers/llm-controller.ts` 给空回复、超时、Ollama 地址和检索、重排模型的说明。在哪边加了新说明，这里都要看一遍该不该对上，没对上的按状态码猜。检索和重排模型的结果不带请求信息，状态码从说明的 `status` 参数里取；重排的说明没有这个参数，所以 `error.rerankTestHttpError` 直接写在表里。
 
 ## 主进程
 
