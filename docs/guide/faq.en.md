@@ -11,10 +11,10 @@
 | Books, characters, blueprints, drafts, and final chapters | Your book folder and a local SQLite database. |
 | Finalized chapters deleted with "Delete manuscript…" | The current book's trash. You can restore them until you delete them permanently. |
 | Recovery cards from failed runs | Only in the current book's local database. They never become drafts or final chapters on their own. |
-| Imported reference material | Stored in the local book. Material imported on the knowledge-base page gets a local full-text index only and is not sent to an embedding model. When a reference novel is imported for breakdown and imitation, its passages go to the embedding model if one is available (including the default model as a fallback). |
+| Imported reference material | Stored in the local book. Material imported on the knowledge-base page gets only a local full-text index at import. When a reference novel is imported for breakdown and imitation, its passages go to the embedding model if one is available (including the default model as a fallback). If you select "Check and rebuild vector index" under Settings → Retrieval model and the index needs a rebuild, every passage in the knowledge base goes to the embedding model. |
 | Local model requests | Sent to the local or LAN inference service you configure. |
 | Cloud model requests | Prompts and context go to the provider you choose. |
-| Knowledge-base import and search | With an embedding model (including the default model as a fallback), passages from final chapters and from reference novels imported for breakdown and imitation, and search queries, go to that model. Material imported on the knowledge-base page gets a local full-text index only. With a reranking model, queries and the retrieved passages go to the reranking model. Without either, search stays local. |
+| Knowledge-base import and search | With an embedding model (including the default model as a fallback), passages from final chapters and from reference novels imported for breakdown and imitation, and search queries, go to that model. Rebuilding the vector index sends it every passage in the knowledge base. With a reranking model, queries and the retrieved passages go to the reranking model. Without either, search stays local. |
 | Model settings and API keys | Stored in the `ai-novel-writer-data` folder of your app data directory (`%APPDATA%\ai-novel-writer-data` on Windows, `~/Library/Application Support/ai-novel-writer-data` on macOS). Protect your OS account and do not share this folder. |
 | App preferences | Stored in the same folder as the model settings. |
 | Anonymous usage statistics | Unsent records are kept in `usage-stats.json` in the same folder and sent to `https://stats.orz.md/report`. This address only receives and cannot be viewed or downloaded. |
@@ -35,7 +35,7 @@ Any model behind an OpenAI-compatible Chat Completions API works, such as DeepSe
 
 ### Where is my data stored? Is it uploaded?
 
-On your own computer: the book folder plus a local SQLite database. Operations that use a model, such as drafting, review, and the breakdown and post-processing after a novel import, send the relevant text, setup, and context to the model service you configured. With an embedding model (including the default model as a fallback), final chapters added to the knowledge base and reference novels imported for breakdown and imitation send their passages to it, and search sends the query. Material imported on the knowledge-base page gets a local full-text index only and is not sent to it. With a reranking model, search sends the query and the retrieved passages to it. To keep private material local, before you import, switch every model the import uses to a local one: the default model, any models under Models by stage, and the retrieval and reranking models. If no retrieval model is set, the default model fills in only if it supports embeddings; otherwise search is local full-text search. WebDAV backup uploads only after you connect WebDAV and start a backup.
+On your own computer: the book folder plus a local SQLite database. Operations that use a model, such as drafting, review, and the breakdown and post-processing after a novel import, send the relevant text, setup, and context to the model service you configured. With an embedding model (including the default model as a fallback), final chapters added to the knowledge base and reference novels imported for breakdown and imitation send their passages to it, and search sends the query. Material imported on the knowledge-base page gets only a local full-text index and is sent to it only when you select "Check and rebuild vector index". With a reranking model, search sends the query and the retrieved passages to it. To keep private material local, before you import, switch every model the import uses to a local one: the default model, any models under Models by stage, and the retrieval and reranking models. If no retrieval model is set, the default model fills in only if it supports embeddings; otherwise search is local full-text search. WebDAV backup uploads only after you connect WebDAV and start a backup.
 
 ### Does Pagekin collect usage data?
 
@@ -54,11 +54,11 @@ You can turn it off at any time under "设置 → 关于与更新 → 匿名使�
 
 ### Can I write offline?
 
-Yes, if every model you use is on your computer or LAN, including the default model, any models under Models by stage, and the retrieval and reranking models. With no retrieval or reranking model, the knowledge base uses local full-text search, which needs no embedding model or network. Update checks, anonymous usage statistics, importing skills from GitHub, WebDAV backup, and cloud models need a network connection.
+Yes, if every model you use is on your computer or LAN, including the default model, any models under Models by stage, and the retrieval and reranking models. If you set no retrieval or reranking model and the default model does not support embeddings, the knowledge base uses local full-text search, which needs no network. Update checks, anonymous usage statistics, importing skills from GitHub, WebDAV backup, and cloud models need a network connection.
 
 ### How long can a novel be? Will it stay consistent?
 
-You set the total number of chapters, with no fixed limit. For each chapter, AI receives the chapter's blueprint, the related characters, the worldbuilding, summaries of earlier chapters, the full previous chapter, and the threads it should handle, so the whole book never has to fit in one conversation. Character states follow the chapter, and the blueprint AI check compares blueprints with the character timeline. Batch write handles up to 10 chapters per run, and you can keep going run after run.
+You set the total number of chapters, with no fixed limit. For each chapter, AI receives the chapter's blueprint, the related characters, the worldbuilding, summaries of earlier chapters, the full previous chapter, the threads it should handle, and related passages found in the knowledge base, so the whole book never has to fit in one conversation. Character states follow the chapter, and the blueprint AI check compares blueprints with the character timeline. Batch write handles up to 10 chapters per run, and you can keep going run after run.
 
 ### Can I edit a finalized chapter? What if I delete the wrong chapter?
 
@@ -70,7 +70,7 @@ Yes. In the library, open "Novel breakdown & imitation", import a .txt, .md, or 
 
 ### Does it support writing in English or Japanese?
 
-A book's writing language can be Chinese or English. Japanese writing is not supported yet. The interface is available in Chinese, English, and Japanese, and the Japanese interface is in phase 1.
+A book's writing language can be Chinese or English. Japanese writing is not supported yet. The interface is available in Chinese, English, and Japanese. In the Japanese interface, run logs and some generation diagnostics are still in English.
 
 ### Can I import skills, such as one that removes the AI tone?
 
@@ -83,7 +83,7 @@ The interface introduced in 1.3.0 hides the assistant chat entry for now. It wil
 ## Current limits
 
 - A URL and key alone do not guarantee that any third-party API works. Only the four implemented protocols and the presets are supported.
-- The writing language is Chinese or English. The Japanese interface translates only the interface frame and error messages.
+- The writing language is Chinese or English. In the Japanese interface, run logs and some generation diagnostics are still in English.
 - The app does not replace your creative judgment, fact checking, or copyright decisions. Review everything AI writes.
 - It does not offer online publishing, a reading community, or cloud model accounts.
 
