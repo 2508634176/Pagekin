@@ -100,6 +100,7 @@ it.each(['saved', 'newer', 'newer-dark', 'corrupt', 'removed'])('已确认高版
     getTrustedSender: () => sender, rendererUrl: sender.mainFrame.url,
     getGlobalGeneration: () => '启动世代',
     getBlockedCode: () => undefined,
+    getMissingFileHelper: () => undefined, openFileHelperGuide: async () => {},
   })
   const acknowledgeReadback = vi.fn<AppearanceBootstrapDependencies['acknowledgeReadback']>(async ack =>
     handlers.get('startup:appearance-ack')!(event, ack) === true)
@@ -137,6 +138,7 @@ it.each([
     getTrustedSender: () => sender, rendererUrl: sender.mainFrame.url,
     getGlobalGeneration: () => '启动世代',
     getBlockedCode: () => undefined,
+    getMissingFileHelper: () => undefined, openFileHelperGuide: async () => {},
   })
   const dep = dependencies({ acknowledgeReadback: async ack => handlers.get('startup:appearance-ack')!(event, ack) === true })
   const load = vi.fn(async () => ({ default: () => <p>重置后的工作台</p> }))
@@ -175,6 +177,7 @@ it.each([
     getTrustedSender: () => sender, rendererUrl: sender.mainFrame.url,
     getGlobalGeneration: () => '启动世代',
     getBlockedCode: () => undefined,
+    getMissingFileHelper: () => undefined, openFileHelperGuide: async () => {},
   })
   const acknowledgements: { revision: number; accepted: boolean }[] = []
   let failReset = false
@@ -345,6 +348,58 @@ it('migration notice excludes its titlebar overlap from native dragging and dism
   expect(host.querySelector('textarea')).toBe(editor)
   expect(editor.value).toBe('保留作者正文')
   expect(load).toHaveBeenCalledOnce()
+})
+
+const helperMissing = (missingFileHelper: 'win32' | 'darwin') => dependencies({ waitForMainReady: async () => ({
+  state: 'ready', globalGeneration: '启动世代', missingFileHelper }) })
+const helperApi = (overrides: Record<string, unknown> = {}) => {
+  const invoke = vi.fn(async (channel: string) => channel in overrides ? overrides[channel] : { success: true })
+  window.aiNovelAPI = { invoke, on: () => () => {}, setZoomFactor: () => {} } as unknown as NonNullable<Window['aiNovelAPI']>
+  return invoke
+}
+
+it('Windows 上文件助手不见了：启动页说清原因和办法，能打开指南，也能先进书房', async () => {
+  const invoke = helperApi({ 'config:get': { locale: 'zh-CN' }, 'startup:open-file-helper-guide': true })
+  await act(async () => root.render(<RendererStartup dependencies={helperMissing('win32')} loadWorkspace={async () => ({ default: () => <p>合成工作台</p> })} />))
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent)
+    .toBe('书童的文件助手不见了，多半是被杀毒软件隔离了。请在杀毒软件的隔离区恢复它并设为信任，或重新安装书童。'))
+  expect(host.textContent).not.toContain('合成工作台')
+  expect(host.textContent).not.toContain('重置外观偏好')
+  await act(async () => page.getByRole('button', { name: '查看解决办法', exact: true }).click())
+  expect(invoke).toHaveBeenCalledWith('startup:open-file-helper-guide', 'zh-CN')
+  await act(async () => page.getByRole('button', { name: '先进书房', exact: true }).click())
+  await vi.waitFor(() => expect(host.textContent).toContain('合成工作台'))
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+})
+
+it.each([
+  ['zh-CN', '书童的文件助手不见了。请重新安装书童。'],
+  ['en-US', 'Pagekin’s file helper is missing. Reinstall Pagekin.'],
+  ['ja-JP', 'Pagekin のファイル補助プログラムが見つかりません。Pagekin を再インストールしてください。'],
+])('macOS 上文件助手不见了：按保存的界面语言 %s 说，不提杀毒软件', async (locale, copy) => {
+  helperApi({ 'config:get': { locale } })
+  await act(async () => root.render(<RendererStartup dependencies={helperMissing('darwin')} loadWorkspace={async () => ({ default: () => <p>合成工作台</p> })} />))
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe(copy))
+  expect(host.textContent).not.toMatch(/杀毒|隔离|antivirus|quarantine|ウイルス|隔離/iu)
+})
+
+it('指南打不开时在启动页说出来', async () => {
+  helperApi({ 'config:get': { locale: 'zh-CN' }, 'startup:open-file-helper-guide': false })
+  await act(async () => root.render(<RendererStartup dependencies={helperMissing('win32')} loadWorkspace={async () => ({ default: () => <p>合成工作台</p> })} />))
+  await act(async () => page.getByRole('button', { name: '查看解决办法', exact: true }).click())
+  await vi.waitFor(() => expect(host.querySelector('[role="status"]')?.textContent).toContain('没能打开浏览器'))
+})
+
+it('停在文件助手提示页时，窗口关闭请求照常放行', async () => {
+  const listeners = new Set<(value: { requestId: string }) => void>()
+  const invoke = vi.fn(async () => ({ success: true }))
+  window.aiNovelAPI = { invoke, setZoomFactor: () => {},
+    on: (_channel: string, callback: (value: { requestId: string }) => void) => { listeners.add(callback); return () => listeners.delete(callback) },
+  } as unknown as NonNullable<Window['aiNovelAPI']>
+  await act(async () => root.render(<RendererStartup dependencies={helperMissing('win32')} loadWorkspace={async () => ({ default: () => <p>合成工作台</p> })} />))
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull())
+  listeners.forEach(callback => callback({ requestId: 'helper-page' }))
+  expect(invoke).toHaveBeenLastCalledWith('window:resolve-close', 'helper-page', 'proceed')
 })
 
 const luminance = (color: string) => {

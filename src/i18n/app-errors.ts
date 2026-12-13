@@ -5,6 +5,7 @@ import {
   AuthorError, AuthorNote, authorOwned, catalogKeyNote, codeOf, failureCode, failureOf, note, PROMPT_FILE_NAME,
   type Failure, type FailureCode, type NoteParams, type WireFailure, type WireNote, type WireNoteKey,
 } from '../shared/failure'
+import { FILE_HELPER_FAILURE_KEYS } from '../shared/file-helper'
 
 const ARCHIVE_FAILURE_KEYS = {
   export: {
@@ -58,6 +59,7 @@ const ERROR_KEYS = {
   ...ARCHIVE_FAILURE_KEYS.restore,
   ...ARCHIVE_FAILURE_KEYS.export,
   ...UNEXPLAINED_FAILURE_KEYS,
+  ...FILE_HELPER_FAILURE_KEYS,
   PROJECT_DELETE_BINDING_NOT_CLEARED: 'error.projectDeleteBindingNotCleared',
   PROJECT_DELETE_RECENT_LIST_FAILED: 'error.projectDeleteRecentListFailed',
   PROJECT_DELETE_BINDING_AND_RECENT_LIST_FAILED: 'error.projectDeleteBindingAndRecentListFailed',

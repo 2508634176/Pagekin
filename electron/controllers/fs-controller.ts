@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { wireNote } from '../../src/i18n/app-errors'
 import { failureCode, type FailureCode, type WireFailure } from '../../src/shared/failure'
+import { fileHelperFailure } from '../../src/shared/file-helper'
 import { FileNode, type FileWriteCommitState, type ProjectSessionContext } from '../../src/shared/ipc-channels'
 import { isProjectSessionContext } from '../../src/shared/project-session-context'
 import { CANONICAL_PROJECT_DIRECTORY } from '../../src/shared/project-format'
@@ -69,6 +70,8 @@ const ACCESS_CODES: ReadonlySet<FailureCode> = new Set([
 ])
 
 function accessFailure(error: unknown): WireFailure | undefined {
+  const helper = fileHelperFailure(error)
+  if (helper) return helper
   const code = error instanceof Error ? failureCode(error.message) : undefined
   return code && ACCESS_CODES.has(code) ? { code } : undefined
 }
@@ -270,8 +273,8 @@ export function registerFSController(
         assertProjectFileOperation(context, dirPath, expectedProjectPath, 'existing')
         return { success: true }
       })
-    } catch {
-      return { success: false, failure: failed('PROJECT_DIRECTORY_CREATE_FAILED', 'error.projectDirectoryCreateFailed') }
+    } catch (error) {
+      return { success: false, failure: fileHelperFailure(error) ?? failed('PROJECT_DIRECTORY_CREATE_FAILED', 'error.projectDirectoryCreateFailed') }
     }
   })
 
@@ -334,8 +337,8 @@ export function registerFSController(
           assertProjectFileOperation(context, filePath, expectedProjectPath, 'existing')
           return { success: true, data: JSON.parse(content) }
         })
-    } catch {
-      return { success: false, data: null, failure: failed('PROJECT_DATA_READ_FAILED', 'error.projectDataReadFailed') }
+    } catch (error) {
+      return { success: false, data: null, failure: fileHelperFailure(error) ?? failed('PROJECT_DATA_READ_FAILED', 'error.projectDataReadFailed') }
     }
   })
 
@@ -358,8 +361,8 @@ export function registerFSController(
           assertProjectFileOperation(context, filePath, expectedProjectPath, 'existing')
           return { success: true }
         })
-    } catch {
-      return { success: false, failure: failed('PROJECT_DATA_WRITE_FAILED', 'error.projectDataWriteFailed') }
+    } catch (error) {
+      return { success: false, failure: fileHelperFailure(error) ?? failed('PROJECT_DATA_WRITE_FAILED', 'error.projectDataWriteFailed') }
     }
   })
 
