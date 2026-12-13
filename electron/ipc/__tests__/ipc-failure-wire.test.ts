@@ -78,7 +78,7 @@ describe('过 IPC 的失败形状（#844 PR-B）', () => {
 
     const result = await received(returned)
 
-    expect(failureText(zh, result.failure)).toContain('路径不超过 120 个字符')
+    expect(failureText(zh, result.failure)).toContain('路径超过 120 字符')
     expect(failureText(shown('en-US'), result.failure)).toContain('at most 120 characters')
     expect(console.error).not.toHaveBeenCalled()
   })

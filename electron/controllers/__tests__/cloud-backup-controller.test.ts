@@ -742,7 +742,7 @@ describe('registerCloudBackupController', () => {
 
     expect(result).toMatchObject({ success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_AVATAR_DAMAGED', failure: { code: 'CLOUD_BACKUP_AVATAR_DAMAGED' } })
     expect(displayedErrorMessage(shown('zh-CN'), new Error(result.errorCode)))
-      .toBe('没有上传，有角色头像坏了。请到人物页重新选择头像。')
+      .toBe('没有上传，有角色头像坏了。请到角色名单重新选择头像。')
     expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
   })
 

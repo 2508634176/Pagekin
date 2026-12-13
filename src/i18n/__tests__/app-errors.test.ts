@@ -33,8 +33,8 @@ describe('localized application errors', () => {
 
   it('导出时头像文件坏了：说明作品没动、哪类资料坏了、在哪个按钮修，不说资料被改（#744）', () => {
     const code = 'PORTABLE_EXPORT_AVATAR_DAMAGED'
-    expect(displayedErrorMessage(shown('zh-CN'), new Error(code))).toBe('没有导出，有角色头像坏了。请到人物页重新选择头像。')
-    expect(displayedErrorMessage(shown('en-US'), new Error(code))).toBe('Nothing was exported: a character’s avatar is damaged. Choose it again on the Characters page.')
+    expect(displayedErrorMessage(shown('zh-CN'), new Error(code))).toBe('没有导出，有角色头像坏了。请到角色名单重新选择头像。')
+    expect(displayedErrorMessage(shown('en-US'), new Error(code))).toBe('Nothing was exported: a character’s avatar is damaged. Choose it again on the Cast page.')
     expect(displayedErrorMessage(shown('ja-JP'), new Error(code))).not.toContain(code)
   })
 

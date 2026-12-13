@@ -417,7 +417,7 @@ describe('ProjectBackupPanel', () => {
     [{ errorCode: 'PORTABLE_UNSAFE_PROJECTION', error: 'PORTABLE_UNSAFE_PROJECTION', failure: { code: 'PORTABLE_UNSAFE_PROJECTION' } },
       '没有导出，有项数据放不进存档。请反馈给我们。'],
     [{ errorCode: 'PORTABLE_EXPORT_AVATAR_DAMAGED', error: 'PORTABLE_EXPORT_AVATAR_DAMAGED' },
-      '没有导出，有角色头像坏了。请到人物页重新选择头像。'],
+      '没有导出，有角色头像坏了。请到角色名单重新选择头像。'],
     [{ errorCode: 'PORTABLE_EXPORT_UNRESOLVED_AVATAR_DAMAGED', error: 'PORTABLE_EXPORT_UNRESOLVED_AVATAR_DAMAGED' },
       '没有导出，有张旧头像坏了。请反馈给我们。'],
     [{ error: 'PORTABLE_PATH_UNSAFE' },
