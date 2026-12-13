@@ -1692,10 +1692,10 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
       if (from === 1) {
         if (!interrupted && coveredTo > 0 && to < coveredTo) {
           throw authorError(context.interfaceLocale, { note: coveredTo >= totalChapters ? note(
-            '这样会丢掉第 {firstDiscarded}–{coveredTo} 章大纲。请改成生成到第 {fullTo} 章。',
-            'This would drop the outline for chapters {firstDiscarded}–{coveredTo}. Generate through chapter {fullTo} instead.',
-            'これでは第{firstDiscarded}–{coveredTo}章のアウトラインが消えます。第{fullTo}章まで生成してください。',
-            { firstDiscarded: to + 1, coveredTo, fullTo: coveredTo },
+            '会丢掉第 {firstDiscarded}–{coveredTo} 章大纲。要全部重写，请选 1–{coveredTo} 章。',
+            'This would drop the outline for chapters {firstDiscarded}–{coveredTo}. To rewrite all of it, choose chapters 1–{coveredTo}.',
+            'これでは第{firstDiscarded}–{coveredTo}章のアウトラインが消えます。すべて書き直すなら、1–{coveredTo} 章を選んでください。',
+            { firstDiscarded: to + 1, coveredTo },
           ) : note(
             '会丢第 {firstDiscarded}–{coveredTo} 章大纲。从第 {continueFrom} 章写，或选 1–{coveredTo} 重写。',
             'This would drop the outline for chapters {firstDiscarded}–{coveredTo}. Start from chapter {continueFrom}, or choose 1–{coveredTo} to rewrite.',
@@ -1711,9 +1711,9 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
         if (coveredTo <= 0 || from !== coveredTo + 1) {
           const chapters = { from, coveredTo, continueFrom: coveredTo + 1 }
           throw authorError(context.interfaceLocale, { note: coveredTo >= totalChapters
-            ? note('大纲已写满，不能从第 {from} 章写。请从第 1 章重新生成。',
-              'The outline is complete, so you can’t start at chapter {from}. Generate again from chapter 1.',
-              'アウトラインは全章分あるため、第{from}章からは書けません。第 1 章から生成し直してください。', chapters)
+            ? note('大纲已写满，只能从第 1 章重来。会盖掉原来的，请先复制。',
+              'The outline is complete, so you can only start again from chapter 1. That replaces it, so copy it first.',
+              'アウトラインは全章分あるため、第 1 章からしかやり直せません。今の内容は置き換わるので、先にコピーしてください。', chapters)
             : coveredTo > 0 && from <= coveredTo
             ? note('第 {from} 章已有大纲，请从第 {continueFrom} 章接着生成。',
               'Chapter {from} already has an outline. Continue from chapter {continueFrom}.',
