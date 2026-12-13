@@ -1,6 +1,6 @@
 ## perf702-scenarios.mjs 的场景（原记在「坏审修循环不挡导出，留在存档外并指明章节（#702）」）
 
-场景在 `scripts/redesign/perf702-scenarios.mjs`，环境变量的完整说明在它的文件头。书是「盐湖」：每章约 3000 字，默认 200 章蓝图（`PERF702_BLUEPRINTS`）、12 位角色。计时场景每个操作记耗时、主进程账本与模型请求数（设 `PERF702_LOG` 时逐行写进 JSON），只记不判，失败只来自正确性断言。轮数取 `PERF702_ROUNDS`（打开计时默认 3，导出默认 1）。
+场景在 `scripts/redesign/perf702-scenarios.mjs`，环境变量的完整说明在 `docs/agents/implementation-notes.md` 的「定稿与大部头计时」。书是「盐湖」：每章约 3000 字，默认 200 章蓝图（`PERF702_BLUEPRINTS`）、12 位角色。计时场景每个操作记耗时、主进程账本与模型请求数（设 `PERF702_LOG` 时逐行写进 JSON），只记不判，失败只来自正确性断言。轮数取 `PERF702_ROUNDS`（打开计时默认 3，导出默认 1）。
 
 | 名称 | 检查 | 截图停在 | 对应 |
 |---|---|---|---|
