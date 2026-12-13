@@ -136,6 +136,10 @@ jobs:
         if: ${{ matrix.shard == 1 }}
         run: pnpm run lint
 
+      - name: Check that code has no explanatory comments
+        if: ${{ matrix.shard == 1 }}
+        run: node scripts/check-comments.mjs
+
       - name: Check translation coverage
         if: ${{ matrix.shard == 1 }}
         run: pnpm run check:i18n
