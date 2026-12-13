@@ -37,7 +37,7 @@ vi.mock('../../utils/config-utils', () => ({
 
 vi.mock('../../llm/llm-factory', () => ({
   LLMFactory: {
-    getProvider: vi.fn(() => ({ generate: mocks.generate })),
+    getProvider: vi.fn(() => ({ generate: mocks.generate, requestUrl: () => 'https://api.deepseek.com/v1/chat/completions' })),
   },
 }))
 
@@ -376,19 +376,19 @@ describe('retrieval model connection test', () => {
 
 describe('generation model connection test failures', () => {
   it.each([
-    ['en-US', 'Model request failed (HTTP 401)', /\p{Script=Han}|LLM_/u],
-    ['zh-CN', '模型请求失败（HTTP 401）', /LLM_/u],
-  ])('explains an HTTP failure in %s with the service response', async (locale, expected, forbidden) => {
+    ['en-US', 'The provider rejected this API key', /\p{Script=Han}|LLM_/u],
+    ['zh-CN', '服务商拒绝了这个 API Key', /LLM_/u],
+  ])('explains an HTTP failure in %s and hands over the service response beside it', async (locale, expected, forbidden) => {
     mocks.locale = locale
     mocks.generate.mockResolvedValueOnce({
       success: false, content: '', finishReason: 'error', error: 'LLM_REQUEST_FAILED',
       httpFailure: { status: 401, body: '{"error":"invalid api key"}' },
     })
     const result = await connectionHandler()({}, deepSeekModel) as { success: boolean; error: string }
-    expect(result.success).toBe(false)
+    expect(result).toMatchObject({ success: false, request: { url: 'https://api.deepseek.com/v1/chat/completions', status: 401, body: '{"error":"invalid api key"}' } })
     expect(result.error).toContain(expected)
-    expect(result.error).toContain('invalid api key')
-    expect(result.error.replace('{"error":"invalid api key"}', '')).not.toMatch(forbidden)
+    expect(result.error).not.toContain('invalid api key')
+    expect(result.error).not.toMatch(forbidden)
   })
 
   it('names the finish reason when the probe reply was cut short', async () => {
@@ -526,9 +526,8 @@ describe('connection test failures when the language setting cannot be read', ()
       httpFailure: { status: 401, body: 'invalid api key' },
     })
     const result = await connectionHandler()({}, deepSeekModel) as { success: boolean; error: string }
-    expect(result.success).toBe(false)
-    expect(result.error).toContain('Model request failed (HTTP 401)')
-    expect(result.error).toContain('invalid api key')
+    expect(result).toMatchObject({ success: false, request: { status: 401, body: 'invalid api key' } })
+    expect(result.error).toContain('The provider rejected this API key')
   })
 
   it('still says the probe timed out', async () => {
@@ -542,15 +541,15 @@ describe('connection test failures when the language setting cannot be read', ()
   })
 })
 
-describe('generation model connection test with an empty error body', () => {
-  it('ends the explanation without a dangling service response', async () => {
+describe('generation model connection test with a status that has no advice of its own', () => {
+  it('falls back to the general explanation', async () => {
     mocks.locale = 'en-US'
     mocks.generate.mockResolvedValueOnce({
-      success: false, content: '', finishReason: 'error', error: 'LLM_REQUEST_FAILED', httpFailure: { status: 403, body: '' },
+      success: false, content: '', finishReason: 'error', error: 'LLM_REQUEST_FAILED', httpFailure: { status: 407, body: '' },
     })
     await expect(connectionHandler()({}, deepSeekModel)).resolves.toMatchObject({
       success: false,
-      error: 'Model request failed (HTTP 403). Check the Base URL, API key, and model name.',
+      error: 'Model request failed (HTTP 407). Check the Base URL, API key, and model name.',
     })
   })
 })

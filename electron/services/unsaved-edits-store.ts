@@ -35,12 +35,9 @@ export function readUnsavedEdits(renderer: WebContents, projectId: string): Unsa
   const filePath = editsPath(projectId)
   if (claimsOf(renderer).projectIds.has(projectId)) return null
   const stored = tryReadJsonFile<UnsavedEdits | null>(filePath)
-  if (stored.status === 'ok') return stored.value?.version === 1 ? stored.value : null
-  if (stored.status === 'error') {
-    if (!(stored.error instanceof SyntaxError)) throw stored.error
-    console.warn('[UnsavedEdits] 未保存内容的留存无法解析，按没有留存处理。')
-  }
-  return null
+  if (stored.status === 'missing') return null
+  if (stored.status === 'ok' && stored.value?.version === 1) return stored.value
+  throw new Error('UNSAVED_EDITS_UNREADABLE')
 }
 
 export function writeUnsavedEdits(renderer: WebContents, projectId: string, edits: UnsavedEdits | null): boolean {

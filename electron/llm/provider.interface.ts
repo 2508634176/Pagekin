@@ -41,6 +41,8 @@ export interface ProviderUsageEvidence {
 }
 
 export interface ILLMProvider {
+  requestUrl(model: ModelProfile): string
+
   generate(
     model: ModelProfile,
     messages: Array<{ role: string; content: string }>,

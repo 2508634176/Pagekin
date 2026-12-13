@@ -274,6 +274,7 @@ describe('explicit editor dirty integration', () => {
         expect(args).toEqual([projectB().path])
         return [character('项目 B 角色')]
       }
+      if (channel === 'unsaved-edits:read') return null
       if (channel === 'db:blueprint-get-all') return []
       throw new Error(`unexpected IPC ${channel}`)
     })

@@ -123,13 +123,17 @@ export class OpenAIProvider implements ILLMProvider {
     return headers
   }
 
+  requestUrl(model: ModelProfile): string {
+    return resolveOpenAIChatCompletionsUrl(model.baseUrl, model.provider)
+  }
+
   private async postChatCompletion(
     model: ModelProfile,
     messages: Array<{ role: string; content: string }>,
     opts: LLMGenerateOptions,
     stream: boolean,
   ): Promise<Response> {
-    const url = resolveOpenAIChatCompletionsUrl(model.baseUrl, model.provider)
+    const url = this.requestUrl(model)
     const headers = this.buildRequestHeaders(model, opts.conversationId)
     const post = (outputTokenField: OutputTokenField) => modelFetch(url, {
       method: 'POST',
@@ -155,18 +159,19 @@ export class OpenAIProvider implements ILLMProvider {
   }
 
   async generate(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMGenerateOptions): Promise<LLMResponse> {
-    const read = await readProviderJson(await this.postChatCompletion(model, messages, opts, false), model.apiKey)
+    const read = await readProviderJson(await this.postChatCompletion(model, messages, opts, false), model)
     if (!read.ok) return read.failure
 
     const data = read.data as {
       choices: Array<{
-        message: { content: string; reasoning_content?: string }
+        message: { content: string; reasoning_content?: string; reasoning?: string }
         finish_reason?: string | null
       }>
-      usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
+      usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number; completion_tokens_details?: { reasoning_tokens?: number } | null }
     }
 
-    const finalContent = this.stripThinking(data.choices?.[0]?.message?.content ?? '')
+    const message = data.choices?.[0]?.message
+    const finalContent = this.stripThinking(message?.content ?? '')
     const finishReason = this.normalizeFinishReason(data.choices?.[0]?.finish_reason)
     const usage = data.usage ? {
       promptTokens: data.usage.prompt_tokens,
@@ -174,22 +179,9 @@ export class OpenAIProvider implements ILLMProvider {
       totalTokens: data.usage.total_tokens,
     } : undefined
 
-    if (finishReason === 'stop') {
-      return {
-        success: true,
-        content: finalContent,
-        finishReason,
-        usage,
-      }
-    }
-
-    return {
-      success: false,
-      content: finalContent,
-      finishReason,
-      error: 'LLM_RESPONSE_INCOMPLETE',
-      usage,
-    }
+    const thinking = Boolean(message?.reasoning_content || message?.reasoning || data.usage?.completion_tokens_details?.reasoning_tokens)
+      || /<think>/iu.test(message?.content ?? '')
+    return read.settle({ content: finalContent, finishReason, usage, thinking })
   }
 
   async generateStream(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMStreamOptions): Promise<void> {

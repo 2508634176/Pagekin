@@ -140,13 +140,17 @@ export class OpenAIResponsesProvider implements ILLMProvider {
     return body
   }
 
+  requestUrl(model: ModelProfile): string {
+    return resolveOpenAIResponsesUrl(model.baseUrl)
+  }
+
   private async postResponses(
     model: ModelProfile,
     messages: Array<{ role: string; content: string }>,
     opts: LLMGenerateOptions,
     stream: boolean,
   ): Promise<Response> {
-    const url = resolveOpenAIResponsesUrl(model.baseUrl)
+    const url = this.requestUrl(model)
     const endpointModel = `${url} ${model.modelName} ${opts.reasoning?.adapter === 'openai-reasoning-effort' ? opts.reasoning.reasoningEffort : ''}`
     const post = (sendTemperature: boolean) => modelFetch(url, {
       method: 'POST',
@@ -172,16 +176,17 @@ export class OpenAIResponsesProvider implements ILLMProvider {
   async generate(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMGenerateOptions): Promise<LLMResponse> {
     const res = await this.postResponses(model, messages, opts, false)
 
-    const read = await readProviderJson(res, model.apiKey)
+    const read = await readProviderJson(res, model)
     if (!read.ok) return read.failure
     const response = read.data
-    const content = this.stripThinking(outputText(response))
+    const visibleText = outputText(response)
     const finishReason = finishReasonOf(response, response.status, false)
-    const usage = completeUsage(readUsage(response.usage))
+    if (finishReason === 'error') return requestFailed(res.status, JSON.stringify(response), model)
 
-    if (finishReason === 'stop') return { success: true, content, finishReason, usage }
-    if (finishReason === 'error') return requestFailed(res.status, JSON.stringify(response), model.apiKey)
-    return { success: false, content, finishReason, error: 'LLM_RESPONSE_INCOMPLETE', usage }
+    const usage = readUsage(response.usage)
+    const thinking = Boolean(usage?.reasoningTokens) || /<think>/iu.test(visibleText)
+      || (Array.isArray(response.output) && response.output.some(item => isRecord(item) && item.type === 'reasoning'))
+    return read.settle({ content: this.stripThinking(visibleText), finishReason, usage: completeUsage(usage), thinking })
   }
 
   async generateStream(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMStreamOptions): Promise<void> {

@@ -40,7 +40,7 @@ function relationshipEdgeFromRecord(value: UnknownRecord): RelationshipEdge | nu
   return target && relation ? { target, relation, ...(typeof value.targetCharacterId === 'string' ? { targetCharacterId: value.targetCharacterId } : {}) } : null
 }
 
-function parseStructuredRelationships(value: string): RelationshipEdge[] | null {
+export function parseStructuredRelationships(value: string): RelationshipEdge[] | null {
   const text = value.trim()
   if (!text) return []
 

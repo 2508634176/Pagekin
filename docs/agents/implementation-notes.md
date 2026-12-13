@@ -260,6 +260,19 @@
 - `electron/services/webdav-backup-service.ts` 删临时文件失败时不抛：在 `finally` 里抛会盖掉原来的报错。
 - `electron/security/windows-safe-file-system.cs` 的空 `catch (IOException)`：父进程先关了 stdout，写不回去。父进程自己会报告缺少响应，这里再报就是重复。
 
+### 连接测试的失败说明（#1250 F1）
+
+- `electron/llm/connection-advice.ts` 的 `RULES` 从上到下取第一条命中的，顺序有意义：
+  - 明说没钱、明说没有这个模型的返回体排在状态码前面。有的服务商用 403 报余额不足，用 400 报模型不存在，按状态码会让人去查 Key。
+  - 429 只含 quota 算太频繁，含 insufficient、balance、余额才算余额。
+  - 429 以外，只含 `insufficient` 不算余额。它也出现在 `insufficient permissions`（权限）和 `insufficient capacity`（服务商容量）里。
+  - 返回体是网页时不看文字规则，网页样式里常有 `text-wrap: balance`。5xx 的网页是网关报错页，不说「填成了官网首页」。
+  - 407 排最前，一律用通用说明。代理的认证页也是网页，跟 Base URL 无关。
+  - `balance` 前后不能再接字母，免得把 `load balancer` 当成余额。`model` 落在以 `/` 开头的一段里不算，那是服务把请求路径抄了回来。
+- 说明都带 `status` 参数，模板里没用到也要带：`electron/services/usage-stats/events.ts` 的 `connectionFailureOf` 靠它分类。
+- `electron/llm/provider-http-failure.ts` 的 `configuredSecrets`：有人把 Key 写在 Base URL 的查询串或账号密码里，服务又会把请求地址抄进报错，所以返回体也要按这些值脱敏。只认名字像 Key 的参数，`api-version` 这类照原样留。
+- `src/components/settings/ModelForm.tsx`：只有用户改字段才清掉测试结果。后台读到上下文窗口时走 `applyChange`，不清，否则刚出来的失败会被自动填表冲掉。
+
 ## 构建、打包与仓库配置
 
 ### `vite.config.ts`

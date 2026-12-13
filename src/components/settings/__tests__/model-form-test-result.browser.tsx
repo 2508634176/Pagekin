@@ -1,12 +1,13 @@
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 
 import { catalogNote } from '../../../i18n/app-errors'
-import type { Locale } from '../../../i18n/types'
+import { copyLocale } from '../../../i18n/core'
+import type { InterfaceLocale, Locale } from '../../../i18n/types'
 import type { Failure } from '../../../shared/failure'
-import type { ModelProfile } from '../../../shared/ipc-channels'
+import type { ConnectionTestResult, ModelProfile } from '../../../shared/ipc-channels'
 import { BUILTIN_PRESETS } from '../../../shared/provider-presets'
 import { useLLMStore } from '../../../stores/llm-store'
 import { useLocaleStore } from '../../../stores/locale-store'
@@ -38,8 +39,8 @@ const model: ModelProfile = {
 
 const renderFailedTest = (locale: Locale, failure: Failure) => renderTest(locale, async () => ({ success: false, failure }))
 
-async function renderForm(locale: Locale, testConnection: () => Promise<{ success: boolean; failure?: Failure }>) {
-  useLocaleStore.setState({ locale })
+async function renderForm(locale: InterfaceLocale, testConnection: () => Promise<ConnectionTestResult>) {
+  useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) })
   useLLMStore.setState({ testConnection: vi.fn(testConnection) })
   container = document.createElement('div')
   document.body.append(container)
@@ -57,7 +58,7 @@ async function renderForm(locale: Locale, testConnection: () => Promise<{ succes
   ))
 }
 
-async function renderTest(locale: Locale, testConnection: () => Promise<{ success: boolean; failure?: Failure }>) {
+async function renderTest(locale: Locale, testConnection: () => Promise<ConnectionTestResult>) {
   await renderForm(locale, testConnection)
   await act(async () => page.getByRole('button', { name: locale === 'en-US' ? 'Test connection' : '测试连接' }).click())
 }
@@ -97,6 +98,104 @@ describe('model connection test result (#484)', () => {
   })
 })
 
+describe('连接测试结果留在屏幕上（#1250 F1）', () => {
+  const FAILED: ConnectionTestResult = {
+    success: false,
+    failure: { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote('error.connectionTestNoBalance', { status: 402 }) },
+    request: { url: 'https://api.deepseek.com/v1/chat/completions', status: 402, body: '{"error":{"message":"Insufficient Balance"}}' },
+  }
+  const FAILED_TEXT = '连接失败：账户余额不足或额度已用完。请到服务商后台充值，或换一个 Key。'
+  const shown = (text: string) => container!.textContent!.includes(text)
+  const button = (name: string) => page.elementLocator(container!).getByRole('button', { name, exact: true })
+  const advance = (ms: number) => act(async () => vi.advanceTimersByTime(ms))
+
+  function EditableForm() {
+    const [edited, setEdited] = useState(model)
+    return <ModelForm model={edited} onChange={setEdited} onSave={vi.fn()} onCancel={vi.fn()} saving={false} purposeOptions={['generation']} presets={BUILTIN_PRESETS} />
+  }
+
+  async function renderEditable(testConnection: () => Promise<ConnectionTestResult>, discoverLocalContextWindow: () => Promise<number | null> = async () => null) {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    useLocaleStore.setState({ locale: 'zh-CN' })
+    useLLMStore.setState({ testConnection, discoverLocalContextWindow, discoverModels: async () => ({ success: false, reason: 'network' }) })
+    container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    await act(async () => root?.render(<EditableForm />))
+  }
+  const clickTest = () => act(async () => button('测试连接').click())
+  const rename = () => act(async () => page.elementLocator(container!).getByPlaceholder('如：DeepSeek 主力 / GPT-4o 备用').fill('改过的名字'))
+
+  it('失败一直留着，改了字段才清掉', async () => {
+    await renderEditable(async () => FAILED)
+    await clickTest()
+    await advance(60_000)
+    expect(shown(FAILED_TEXT)).toBe(true)
+    await rename()
+    expect(shown('连接失败')).toBe(false)
+  })
+
+  it('再测一次时清掉上次的失败；上次成功的定时器不会清掉新的失败', async () => {
+    const results = [FAILED, { success: true } as const, FAILED]
+    await renderEditable(async () => results.shift()!)
+    await clickTest()
+    await clickTest()
+    expect(shown('连接失败')).toBe(false)
+    expect(shown('连接成功')).toBe(true)
+    await advance(2_000)
+    await clickTest()
+    await advance(2_000)
+    expect(shown(FAILED_TEXT)).toBe(true)
+  })
+
+  it('测试途中改了字段，回来的旧结果不显示，按钮马上能再点', async () => {
+    let finish: (result: ConnectionTestResult) => void = () => undefined
+    await renderEditable(() => new Promise(resolve => { finish = resolve }))
+    await clickTest()
+    expect(shown('测试中')).toBe(true)
+    await rename()
+    expect(shown('测试中')).toBe(false)
+    await act(async () => finish(FAILED))
+    expect(shown('连接失败')).toBe(false)
+  })
+
+  it('后台读到上下文窗口、自动填表时，失败还在', async () => {
+    let settle: (tokens: number) => void = () => undefined
+    await renderEditable(async () => FAILED, () => new Promise(resolve => { settle = resolve }))
+    await act(async () => page.elementLocator(container!).getByRole('combobox').nth(2).fill('local-model'))
+    await advance(1_000)
+    await clickTest()
+    await act(async () => settle(65_536))
+    const contextWindow = page.elementLocator(container!).getByRole('spinbutton', { name: '上下文窗口' }).element() as HTMLInputElement
+    expect(contextWindow.value).toBe('65536')
+    expect(shown(FAILED_TEXT)).toBe(true)
+  })
+
+  it('请求地址和服务返回默认收起，展开后能看到', async () => {
+    await renderForm('zh-CN', async () => FAILED)
+    await clickTest()
+    const url = page.getByText('https://api.deepseek.com/v1/chat/completions', { exact: true })
+    await expect.element(url).not.toBeVisible()
+    await act(async () => page.getByText('查看请求地址和服务返回').click())
+    await expect.element(url).toBeVisible()
+    await expect.element(page.getByText('服务返回（HTTP 402）')).toBeVisible()
+    await expect.element(page.getByText('{"error":{"message":"Insufficient Balance"}}')).toBeVisible()
+  })
+
+  it.each([
+    ['zh-CN', '测试连接', '已连通。这是思考模型，测试回复被思考占满，写作时不受影响。'],
+    ['en-US', 'Test connection', 'Connected. This is a reasoning model, and its thinking used up the test reply. Writing is not affected.'],
+    ['ja-JP', '接続をテスト', '接続できました。これは思考モデルで、テストの応答が思考で埋まりました。執筆には影響しません。'],
+  ] as const)('%s：思考占满回复算连通，说明留着，Star 条照常在', async (locale, name, expected) => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    await renderForm(locale, async () => ({ success: true, thinkingOnly: true }))
+    await act(async () => button(name).click())
+    await advance(60_000)
+    expect(shown(expected)).toBe(true)
+    expect(container!.querySelectorAll('.star-strip')).toHaveLength(1)
+  })
+})
+
 describe('模型表单里的 Star 条（#1220、#1248）', () => {
   const PROMPT = '如果书童帮到了你，请在 GitHub 点个 Star，这对我们意义重大'
   const strip = () => container!.querySelector<HTMLElement>('.star-strip')
@@ -109,7 +208,7 @@ describe('模型表单里的 Star 条（#1220、#1248）', () => {
 
   it('没测试、测试中、失败、成功时都有一条，排在表单最后；结果夹在按钮和它之间，按钮不动', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    let finish: (result: { success: boolean; failure?: Failure }) => void = () => undefined
+    let finish: (result: ConnectionTestResult) => void = () => undefined
     await renderForm('zh-CN', () => new Promise(resolve => { finish = resolve }))
     const buttonTops = () => ['测试', '保存配置'].map(name => page.getByRole('button', { name }).element().getBoundingClientRect().top)
     const tops = buttonTops()
@@ -132,13 +231,13 @@ describe('模型表单里的 Star 条（#1220、#1248）', () => {
       await act(async () => finish(result))
       expectStrip(shown)
       await act(async () => vi.advanceTimersByTime(3000))
-      expectStrip(null)
+      expectStrip(result.success ? null : shown)
     }
   })
 
   it.each(['关闭', '去点 Star'])('还没测试就点「%s」，之后测试失败、成功都不再出现', async name => {
     const invoke = mockInvoke(true)
-    const testConnection = vi.fn<() => Promise<{ success: boolean; failure?: Failure }>>()
+    const testConnection = vi.fn<() => Promise<ConnectionTestResult>>()
       .mockResolvedValueOnce({ success: false, failure: { code: 'MODEL_OUTPUT_LIMIT_INVALID' } })
       .mockResolvedValueOnce({ success: true })
     await renderForm('zh-CN', testConnection)

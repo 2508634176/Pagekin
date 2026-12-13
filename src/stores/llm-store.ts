@@ -3,9 +3,10 @@ import { ipc } from '../services/ipc-client'
 import { requireIpcSuccess } from '../services/ipc-result'
 import { alertError } from '../components/ui/AlertDialog'
 import { authorError, caughtFailure, failureText, resultFailure, titledFallback } from '../i18n/app-errors'
-import { note, type Failure } from '../shared/failure'
+import { note } from '../shared/failure'
 import { currentInterfaceLocale, useLocaleStore } from './locale-store'
 import type {
+  ConnectionTestResult,
   LocalContextWindowRequest,
   ModelDiscoveryResult,
   ModelDiscoveryRequest,
@@ -30,7 +31,7 @@ interface LLMState {
   setDefaultEmbeddingModel: (modelId: string) => Promise<boolean>
   setDefaultRerankModel: (modelId: string) => Promise<boolean>
   setStageModel: (stage: ModelStage, modelId: string | null) => Promise<boolean>
-  testConnection: (model: ModelProfile) => Promise<{ success: boolean; failure?: Failure }>
+  testConnection: (model: ModelProfile) => Promise<ConnectionTestResult>
   discoverModels: (request: ModelDiscoveryRequest) => Promise<ModelDiscoveryResult>
   discoverLocalContextWindow: (request: LocalContextWindowRequest) => Promise<number | null>
 }
