@@ -2,14 +2,14 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 import { USAGE_STATS_ENDPOINT } from '../../electron/services/usage-stats/setup'
+import { markdownAnchors } from '../../test/helpers/markdown-anchors'
 import { repoSourceFiles } from '../../test/helpers/repo-source-files'
 
 const DOCS = ['README.md', 'README_en.md', 'README_ja.md', ...repoSourceFiles('docs/guide')]
 const INTERFACE = repoSourceFiles('src').filter(file => /\.tsx?$/.test(file) && !file.includes('/__tests__/'))
 const read = (file: string) => readFileSync(file, 'utf8')
 
-const anchors = (file: string) => [...read(file).matchAll(/^#{2,6} (.+)$/gmu)]
-  .map(([, heading]) => heading!.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, '').replace(/\s/gu, '-'))
+const anchors = (file: string) => markdownAnchors(read(file))
 
 describe('软件改进计划的公开说明', () => {
   it('界面和用户文档不写接收地址', () => {

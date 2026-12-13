@@ -7,16 +7,21 @@ let sender: StartupSender
 let event: StartupEvent
 let generation: string | null
 let blocked: 'GLOBAL_DATA_BLOCKED' | undefined
+let missingFileHelper: 'win32' | 'darwin' | undefined
+let openFileHelperGuide: (locale: unknown) => Promise<void>
 const ack = (profileRevision = 1) => ({ storageKey: APPEARANCE_STORAGE_KEY, profileRevision, globalGeneration: '世代甲' })
 const register = () => registerStartupController({ ipc: { handle: (channel, handler) => { handlers.set(channel, handler) } },
     getTrustedSender: () => sender, rendererUrl: 'file:///isolated/index.html',
-    getGlobalGeneration: () => generation, getBlockedCode: () => blocked })
+    getGlobalGeneration: () => generation, getBlockedCode: () => blocked,
+    getMissingFileHelper: () => missingFileHelper, openFileHelperGuide: locale => openFileHelperGuide(locale) })
 beforeEach(() => {
   handlers = new Map()
   sender = { id: 1, mainFrame: { url: 'file:///isolated/index.html' }, isDestroyed: () => false }
   event = { sender, senderFrame: sender.mainFrame }
   generation = '世代甲'
   blocked = undefined
+  missingFileHelper = undefined
+  openFileHelperGuide = async () => {}
   register()
 })
 const invoke = (channel: string, input?: unknown, from = event) => handlers.get(channel)!(from, input)
@@ -45,8 +50,23 @@ describe('真实启动来源与外观确认边界', () => {
     register()
     expect(launchId()).not.toBe(first)
   })
+  it('文件助手不见了照样就绪，每次询问都重新看文件在不在', () => {
+    missingFileHelper = 'win32'
+    expect(invoke('startup:get-state')).toMatchObject({ state: 'ready', missingFileHelper: 'win32' })
+    missingFileHelper = undefined
+    expect(invoke('startup:get-state')).not.toHaveProperty('missingFileHelper')
+  })
+  it('打开安装指南：带上界面语言，打不开时返回 false，其他来源不理会', async () => {
+    const opened: unknown[] = []
+    openFileHelperGuide = async locale => { opened.push(locale) }
+    await expect(invoke('startup:open-file-helper-guide', 'ja-JP')).resolves.toBe(true)
+    await expect(invoke('startup:open-file-helper-guide', 'ja-JP', { sender: { ...sender }, senderFrame: sender.mainFrame })).resolves.toBe(false)
+    expect(opened).toEqual(['ja-JP'])
+    openFileHelperGuide = async () => { throw new Error('no browser') }
+    await expect(invoke('startup:open-file-helper-guide', 'ja-JP')).resolves.toBe(false)
+  })
   it('不再提供皮肤快照通道', () => {
-    expect([...handlers.keys()].sort()).toEqual(['startup:appearance-ack', 'startup:get-state'])
+    expect([...handlers.keys()].sort()).toEqual(['startup:appearance-ack', 'startup:get-state', 'startup:open-file-helper-guide'])
   })
   it('拒绝其他窗口、子框架、外部导航和已销毁窗口', () => {
     for (const untrusted of [{ sender: { ...sender }, senderFrame: sender.mainFrame }, { sender, senderFrame: { ...sender.mainFrame } }, { sender }]) {

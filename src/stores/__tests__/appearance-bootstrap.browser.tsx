@@ -91,7 +91,8 @@ describe('appearance bootstrap in real browser storage', () => {
     const event = { sender, senderFrame: sender.mainFrame }
     registerStartupController({ ipc: { handle: (channel, handler) => { handlers.set(channel, handler) } },
       getTrustedSender: () => sender, rendererUrl: 'file:///app/index.html',
-      getGlobalGeneration: () => 'synthetic-main-generation', getBlockedCode: () => undefined })
+      getGlobalGeneration: () => 'synthetic-main-generation', getBlockedCode: () => undefined,
+      getMissingFileHelper: () => undefined, openFileHelperGuide: async () => {} })
     const main: AppearanceBootstrapDependencies = {
       waitForMainReady: async () => handlers.get('startup:get-state')!(event) as StartupState,
       acknowledgeReadback: async (ack: AppearanceReadbackAck) => handlers.get('startup:appearance-ack')!(event, ack) as boolean,

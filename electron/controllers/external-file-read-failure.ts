@@ -1,10 +1,12 @@
 import { wireNote } from '../../src/i18n/app-errors'
 import type { WireFailure } from '../../src/shared/failure'
+import { FILE_HELPER_FAILURE_KEYS } from '../../src/shared/file-helper'
 import { MAX_TEXT_BYTES } from '../security/windows-safe-file-system'
 
 const MAX_TEXT_MB = MAX_TEXT_BYTES / (1024 * 1024)
 
 const READ_FAILURES = {
+  ...FILE_HELPER_FAILURE_KEYS,
   SECURE_FS_INVALID_TEXT: 'error.externalFileNotUtf8',
   SECURE_FS_FILE_TOO_LARGE: 'error.externalFileTooLarge',
   SECURE_FS_OPEN_FAILED: 'error.externalFileOpenFailed',

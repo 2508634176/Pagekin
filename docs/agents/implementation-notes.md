@@ -212,6 +212,7 @@
 - `ChapterView.tsx`：审稿报告原文读不出时按空报告处理，动作条照常出现，作者可以重新审稿。
 - `src/stores/editor-unsaved.ts`：账本损坏时保留一个阻断项。当成「没有未保存内容」会放行更新，丢稿。
 - `src/stores/locale-store.ts`：抛 `AuthorError` 而不是字符串，界面回退语言之后才能按新语言说明原因。
+- `src/services/project-service.ts` 的 `onProjectOpened`：读提示词出错一般不提示，用到时才说。只有文件助手出错例外，它让所有作品文件都读写不了，打开时就要说。
 - `src/stores/project-store.ts`：`project-service` 交回的警告已经按界面语言写好，原样显示。
 - `src/shared/failure.ts`：`WireNoteKey` 只有 `wireNote()` 造得出。`PROMPT_FILE_NAME` 只认提示词文件的命名，别的后缀不当作文件名，以免异常原文混进说明。
 - `src/shared/finalization-step-error.ts` 的 `POST_PROCESS_STEP_FAILED`：步骤失败但报错没有码时，库里只写这个标记。它不在步骤表里，重试规则与任意未知失败相同。
@@ -251,6 +252,8 @@
 
 - 空 `catch` 里不写说明。`.eslintrc.cjs` 的 `no-empty` 打开了 `allowEmptyCatch`，`anthropic-provider.ts`、`webdav-backup-service.ts` 因为有空的 `if` 块，单独关掉这条规则。新代码不要照抄：失败该往上抛，或用 `src/shared/ignore-failure.ts` 的 `ignoreFailure` 记一行日志。
 - `electron/controllers/fs-controller.ts` 的 `withFileMutex`：前一个任务失败不挡后一个。它的错误由它自己的调用方处理，在这里抛出，排在后面的写入会跟着失败。
+- `electron/security/windows-safe-file-system.ts`：文件助手的说明和码在 `src/shared/file-helper.ts`。macOS 缺助手单独用一个码，因为从 `fs:check-exists` 这类通道抛出的错误只带得了码，带不了说明，共用一个码就会让 Mac 用户看到杀毒软件的提示。`SECURE_FS_HELPER_UNAVAILABLE` 也包括文件在、但系统不让启动，所以文案说「用不了」；启动页查过文件，才说「不见了」。
+- `missingFileHelper`：只看文件在不在，每次询问都重查。安全文件层也是每次调用才找助手，文件恢复后不用重启。
 - `electron/llm/anthropic-provider.ts` 的 `resolveAnthropicMessagesUrl`：地址已经是完整请求路径时原样保留，空分支是有意的。
 - `electron/repositories/generation-run-repository.ts` 的 `plotOutlineFrom`：来源无效时 `confirmedPrefix` 留空，照样读出进度，不让整次读取失败。
 - `electron/services/ipc-slow-call-log.ts`：日志写不出去，也不能改变这次 IPC 的结果。

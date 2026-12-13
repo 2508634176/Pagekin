@@ -62,6 +62,20 @@ describe('ProjectService REFRESH_RESOURCE project identity', () => {
     expect(list).toHaveBeenCalledWith(session)
   })
 
+  it.each([
+    ['SECURE_FS_HELPER_UNAVAILABLE', /文件助手.*隔离区/u],
+    ['SECURE_FS_HELPER_TIMEOUT', /文件助手.*没有回应/u],
+  ])('文件助手出错（%s）时，打开作品给出专门的提示', async (code, expected) => {
+    vi.spyOn(useCharacterStore.getState(), 'load').mockResolvedValue()
+    vi.spyOn(useDraftStore.getState(), 'loadAllDrafts').mockResolvedValue()
+    mocks.invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'fs:check-exists') throw new Error(`Error invoking remote method 'fs:check-exists': Error: ${code}`)
+      return { templates: [], diagnostics: [] }
+    })
+    const { warnings } = await onProjectOpened({ projectId: 'B', leaseId: 'lease-B', projectPath: projectBPath })
+    expect(warnings).toEqual([expect.stringMatching(expected)])
+  })
+
   it('ignores a delayed same-path refresh after the project lease was replaced', async () => {
     const characterLoad = vi.spyOn(useCharacterStore.getState(), 'load')
       .mockResolvedValue()
