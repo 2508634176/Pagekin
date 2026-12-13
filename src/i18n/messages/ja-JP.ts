@@ -380,7 +380,7 @@ export const jaJP = {
   'error.blueprintGenerationFailedNothingKept': '既存のブループリントは変更されていません。生成に失敗しました。「AIでブループリントを生成」からもう一度お試しください。',
   'error.projectCoreWriteFailed': '物語の設定と構成は変更されていません。この変更はプロジェクトに保存できませんでした。もう一度お試しください。',
   'error.projectClearFailed': 'プロジェクトの内容は何も消去されていません。消去が完了しませんでした。もう一度お試しください。',
-  'error.projectClearRestoreFailed': '作品は消去されていませんが、章ファイルの一部が .ai-novel/trash に残っています。作品フォルダーに戻してください。',
+  'error.projectClearRestoreFailed': `作品は消去されていませんが、章ファイルの一部が ${CANONICAL_PROJECT_DIRECTORY}/trash に残っています。作品フォルダーに戻してください。`,
   'error.connectionTestTimeout': 'テストがタイムアウトしました。ネットワークかプロキシを確認するか、ローカルモデルの起動を待ってください。',
   'error.proxyUnreachable': 'プロキシに接続できません。プロキシアプリを起動するか、「設定 → ネットワークプロキシ」でオフにしてください。',
   'error.networkProxyInvalid': 'ホストアドレスが正しくありません。IP アドレスかドメイン名だけを入力してください。',
