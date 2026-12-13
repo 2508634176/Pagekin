@@ -31,6 +31,7 @@ import {
 } from '../shared/project-session-context'
 import { useProjectStore } from './project-store'
 import { currentInterfaceLocale, useLocaleStore } from './locale-store'
+import { fileHelperFailure } from '../shared/file-helper'
 import { navigate } from './navigation/navigation-intents'
 import {
   normalizeWorkflowResourceKeys,
@@ -507,6 +508,11 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
       ), uiLocale)
     }
 
+    const sessionIsCurrent = () => sameProjectSessionContext(
+      projectSession,
+      projectSessionContextFromProject(useProjectStore.getState().currentProject),
+    )
+
     try {
       context.writingSkills = definition.withoutWritingSkills ? {} : await freezeWritingSkillsSnapshot(projectSession, writingLanguage)
     } catch (error) {
@@ -514,18 +520,16 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
         await cancelBeforeFirstStep()
         return runId
       }
-      const failure: Failure = {
+      const failure: Failure = fileHelperFailure(error) ?? {
         note: note('写作 Skill 快照加载失败，工作流未启动', 'Writing skill snapshot could not be loaded, so the workflow was not started.', '執筆スキルのスナップショットを読み込めず、ワークフローを開始できませんでした。'),
         because: caughtFailure(error),
       }
       await endBeforeFirstStep('failed', failure)
       get().addLog('error', failureText(context.interfaceLocale, failure), uiLocale)
+      if (sessionIsCurrent()) navigate({ kind: 'run', facet: 'output' })
       return runId
     }
-    if (!sameProjectSessionContext(
-      projectSession,
-      projectSessionContextFromProject(useProjectStore.getState().currentProject),
-    )) {
+    if (!sessionIsCurrent()) {
       if (isCancellationPending(context)) {
         await cancelBeforeFirstStep()
         return runId

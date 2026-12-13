@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { authorError, catalogNote, failureText } from '../../i18n/app-errors'
 import { shown } from '../../i18n/__tests__/shown-locale'
 import { useLocaleStore } from '../locale-store'
+import { useStageStore } from '../navigation/stage-store'
 import { useProjectStore } from '../project-store'
 import { useWorkflowStore, type WorkflowRun } from '../workflow-store'
 
@@ -85,6 +86,23 @@ describe('写作 Skill 快照加载失败', () => {
     expect(run.status).toBe('failed')
     expect(failureText(shown('zh-CN'), run.failure)).toBe('写作 Skill 快照加载失败，工作流未启动')
     expect(failureText(shown('en-US'), run.failure)).toBe('Writing skill snapshot could not be loaded, so the workflow was not started.')
+  })
+
+  it('打开运行侧页，缺文件助手时只说助手的事', async () => {
+    useStageStore.setState({ sheet: null })
+    const run = await snapshotFailedRun(() => { throw Object.assign(new Error('SECURE_FS_HELPER_UNAVAILABLE'), { code: 'SECURE_FS_HELPER_UNAVAILABLE' }) })
+    expect(useStageStore.getState().sheet).toMatchObject({ kind: 'run', tab: 'active' })
+    expect(failureText(shown('zh-CN'), run.failure)).toMatch(/^作品还在.*AI 写作/)
+  })
+
+  it('失败前已换到别的作品，不打开运行侧页', async () => {
+    useStageStore.setState({ sheet: null })
+    const run = await snapshotFailedRun(() => {
+      useProjectStore.setState({ currentProject: null })
+      throw new Error('PROJECT_NOT_OPEN')
+    })
+    expect(run.status).toBe('failed')
+    expect(useStageStore.getState().sheet).toBeNull()
   })
 
   it('原来能看到的具体说明逐字保留：绑定文件损坏', async () => {
