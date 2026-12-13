@@ -150,6 +150,6 @@ it('Agent 写稿留下的恢复稿在别章蓝图改过后保存不了，作者�
  expect(failure).toHaveProperty('message','GENERATION_AGENT_SOURCE_CHANGED')
  const zh=displayedErrorMessage(shown('zh-CN'),failure),en=displayedErrorMessage(shown('en-US'),failure)
  expect(zh).not.toContain('旧版');expect(en).not.toMatch(/\bold\b/i)
- expect(zh).toContain('蓝图或设定改过');expect(zh).toContain('「不再恢复」')
- expect(en).toContain('blueprints or settings changed');expect(en).toContain('“Dismiss”')
+ expect(zh).toContain('蓝图或设定改过');expect(zh).toContain('请先复制')
+ expect(en).toContain('blueprint or setup has changed');expect(en).toContain('Copy anything you need first')
 })

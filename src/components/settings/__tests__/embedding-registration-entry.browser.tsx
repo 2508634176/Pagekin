@@ -85,6 +85,15 @@ describe('embedding registration entry', () => {
     await renderEmbeddingSettings(models)
 
     await expect.element(page.getByRole('button', { name: /^去 SiliconFlow (免费)?注册$/ })).toBeVisible()
+    const notice = [...container!.querySelectorAll('.pi-notice')].find(item => item.textContent?.includes(models.length > 0 ? '还没有选默认的检索模型' : '还没有配置检索模型'))!
+    expect(notice.textContent).toContain('现在知识库只按字词查找')
+    expect(notice.textContent!.includes('点下面的「设为默认」就能用')).toBe(models.length > 0)
+
+    const standIn = { ...configuredEmbedding, id: 'stand-in', purposes: ['generation', 'embedding'] as typeof configuredEmbedding.purposes }
+    await act(async () => useLLMStore.setState({ models: [...models, standIn], defaultModelId: standIn.id }))
+    expect(container!.textContent).not.toContain('现在知识库只按字词查找')
+    await act(async () => useLLMStore.setState({ models: [...models, { ...standIn, protocol: 'anthropic' }] }))
+    expect(container!.textContent).toContain('现在知识库只按字词查找')
   })
 
   it('opens the fixed SiliconFlow registration resource through IPC', async () => {
@@ -128,6 +137,6 @@ describe('embedding registration entry', () => {
 
     await expect.element(page.getByText('向量化高级参数', { exact: true })).toBeVisible()
     expect(document.body.textContent).not.toContain('免费的检索模型')
-    expect(document.body.textContent).not.toContain('还没有配置检索模型')
+    expect(document.body.textContent).not.toMatch(/还没有(配置|选默认的)检索模型/u)
   })
 })

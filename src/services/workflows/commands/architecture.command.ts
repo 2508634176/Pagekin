@@ -30,7 +30,6 @@ import {
   workflowUiLocale,
   workflowUiText,
   workflowWritingLanguage,
-  workflowMainProcessError,
 } from '../workflow-project-session'
 import { characterArchitecturePrompts, promptLanguageText } from '../../prompt-language'
 import { stripThinkingTags } from '../workflow-utils'
@@ -50,7 +49,7 @@ import {
   isGeneratedGlobalGuidanceValid,
   mergeExpandedNovelConfig,
 } from '../novel-config-expansion'
-import { authorError, catalogNote, errorCodeOf, failureText, reasonOf, writtenNote } from '../../../i18n/app-errors'
+import { authorError, catalogNote, errorCodeOf, failureText, reasonOf, writtenNote, titledFallback } from '../../../i18n/app-errors'
 import { AuthorError, authorOwned, failureCode, note, type AuthorNote, type Failure, type FailureCode } from '../../../shared/failure'
 import type { ErrorDisplayLocale } from '../../../i18n/types'
 import { pluralEn } from '../../../shared/plural-en'
@@ -220,33 +219,15 @@ interface PlotOutlineTitleRange {
   headingLineEnd: number
 }
 
-function sourceChangedMidBatch(model: boolean, stoppedAt: number, from: number): AuthorNote {
-  const chapters = { stoppedAt, from, lastKept: stoppedAt - 1 }
-  if (stoppedAt - 1 < from) {
+function sourceChangedMidBatch(model: boolean, kept: boolean, from: number): AuthorNote {
+  if (!kept) {
     return model
-      ? note('生成途中模型设置被修改，这批大纲已在第 {stoppedAt} 章停止，没有再发送请求。正式大纲未被改动。请到「架构」页重新生成情节大纲，从第 {from} 章开始。',
-        'The model settings were changed during generation, so this outline batch stopped at chapter {stoppedAt} without sending another request. The saved outline was not changed. Open Architecture and generate the plot outline again from chapter {from}.',
-        'モデル設定が変わり、第{stoppedAt}章で生成を停止しましたが、保存済みのアウトラインは元のままです。「物語の構成」で第{from}章から生成し直してください。', chapters)
-      : note('生成途中作品设定、提示词模板或写作 Skill 被修改，这批大纲已在第 {stoppedAt} 章停止，没有再发送请求。正式大纲未被改动。请到「架构」页重新生成情节大纲，从第 {from} 章开始。',
-        'The book settings, a prompt template or a writing skill changed during generation, so this outline batch stopped at chapter {stoppedAt} without sending another request. The saved outline was not changed. Open Architecture and generate the plot outline again from chapter {from}.',
-        '作品設定、プロンプトテンプレート、執筆スキルのいずれかが変わり、第{stoppedAt}章で生成を停止しましたが、保存済みのアウトラインは元のままです。「物語の構成」で第{from}章から生成し直してください。', chapters)
-  }
-  if (stoppedAt - 1 === from) {
-    return model
-      ? note('生成途中模型设置被修改，这批大纲已在第 {stoppedAt} 章停止，没有再发送请求。本批已生成的第 {from} 章保留在「大纲恢复稿」中，只能查看或复制，不能覆盖正式内容。正式大纲未被改动。请到「架构」页重新生成情节大纲，从第 {from} 章开始。',
-        'The model settings were changed during generation, so this outline batch stopped at chapter {stoppedAt} without sending another request. Chapter {from}, already generated in this batch, is kept in the outline recovery draft, which can be viewed or copied but cannot replace saved content. The saved outline was not changed. Open Architecture and generate the plot outline again from chapter {from}.',
-        'モデル設定が変わり、第{stoppedAt}章で生成を停止しましたが、保存済みのアウトラインは元のままです。第{from}章はアウトラインの復元稿で閲覧・コピーのみできるため、「物語の構成」で第{from}章から生成し直してください。', chapters)
-      : note('生成途中作品设定、提示词模板或写作 Skill 被修改，这批大纲已在第 {stoppedAt} 章停止，没有再发送请求。本批已生成的第 {from} 章保留在「大纲恢复稿」中，只能查看或复制，不能覆盖正式内容。正式大纲未被改动。请到「架构」页重新生成情节大纲，从第 {from} 章开始。',
-        'The book settings, a prompt template or a writing skill changed during generation, so this outline batch stopped at chapter {stoppedAt} without sending another request. Chapter {from}, already generated in this batch, is kept in the outline recovery draft, which can be viewed or copied but cannot replace saved content. The saved outline was not changed. Open Architecture and generate the plot outline again from chapter {from}.',
-        '作品設定、プロンプトテンプレート、執筆スキルのいずれかが変わり、第{stoppedAt}章で生成を停止しましたが、保存済みのアウトラインは元のままです。第{from}章はアウトラインの復元稿で閲覧・コピーのみできるため、「物語の構成」で第{from}章から生成し直してください。', chapters)
+      ? note('模型改过，已停下，原大纲没变。请从第 {from} 章重新生成。', 'The model changed, so generation stopped. Your saved outline is unchanged. Generate again from chapter {from}.', 'モデルが変わったため停止しました。保存済みのアウトラインは元のままです。第{from}章から生成し直してください。', { from })
+      : note('设定改过，已停下，原大纲没变。请从第 {from} 章重新生成。', 'The settings changed, so generation stopped. Your saved outline is unchanged. Generate again from chapter {from}.', '設定が変わったため停止しました。保存済みのアウトラインは元のままです。第{from}章から生成し直してください。', { from })
   }
   return model
-    ? note('生成途中模型设置被修改，这批大纲已在第 {stoppedAt} 章停止，没有再发送请求。本批已生成的第 {from}–{lastKept} 章保留在「大纲恢复稿」中，只能查看或复制，不能覆盖正式内容。正式大纲未被改动。请到「架构」页重新生成情节大纲，从第 {from} 章开始。',
-      'The model settings were changed during generation, so this outline batch stopped at chapter {stoppedAt} without sending another request. Chapters {from}–{lastKept}, already generated in this batch, are kept in the outline recovery draft, which can be viewed or copied but cannot replace saved content. The saved outline was not changed. Open Architecture and generate the plot outline again from chapter {from}.',
-      'モデル設定が変わり、第{stoppedAt}章で生成を停止しましたが、保存済みのアウトラインは元のままです。第{from}–{lastKept}章はアウトラインの復元稿で閲覧・コピーのみできるため、「物語の構成」で第{from}章から生成し直してください。', chapters)
-    : note('生成途中作品设定、提示词模板或写作 Skill 被修改，这批大纲已在第 {stoppedAt} 章停止，没有再发送请求。本批已生成的第 {from}–{lastKept} 章保留在「大纲恢复稿」中，只能查看或复制，不能覆盖正式内容。正式大纲未被改动。请到「架构」页重新生成情节大纲，从第 {from} 章开始。',
-      'The book settings, a prompt template or a writing skill changed during generation, so this outline batch stopped at chapter {stoppedAt} without sending another request. Chapters {from}–{lastKept}, already generated in this batch, are kept in the outline recovery draft, which can be viewed or copied but cannot replace saved content. The saved outline was not changed. Open Architecture and generate the plot outline again from chapter {from}.',
-      '作品設定、プロンプトテンプレート、執筆スキルのいずれかが変わり、第{stoppedAt}章で生成を停止しましたが、保存済みのアウトラインは元のままです。第{from}–{lastKept}章はアウトラインの復元稿で閲覧・コピーのみできるため、「物語の構成」で第{from}章から生成し直してください。', chapters)
+    ? note('模型改过，原大纲没变。写好的在恢复稿，请从第 {from} 章重来。', 'The model changed; your saved outline is unchanged. Finished chapters are in the recovery draft. Generate again from chapter {from}.', 'モデルが変わりました。保存済みのアウトラインは元のままで、書けた章は復元稿にあります。第{from}章から生成し直してください。', { from })
+    : note('设定改过，原大纲没变。写好的在恢复稿，请从第 {from} 章重来。', 'The settings changed; your saved outline is unchanged. Finished chapters are in the recovery draft. Generate again from chapter {from}.', '設定が変わりました。保存済みのアウトラインは元のままで、書けた章は復元稿にあります。第{from}章から生成し直してください。', { from })
 }
 
 class NonRecoverablePlotOutlineError extends AuthorError {
@@ -361,16 +342,16 @@ function assertPlotOutlineTitleCoverage(
     const counts = { from, to, missingCount: missing.length, invalidCount: invalid.length }
     if (invalid.length > 0) {
       throw new NonRecoverablePlotOutlineError(locale, note(
-        '大纲正文未按顺序提供本批第 {from}–{to} 章的非空条目（缺失 {missingCount} 章，空白、重复、乱序或越界 {invalidCount} 处），结果未按完成保存。 完整模型输出仍保留在 AI 输出中，但这种结构错误不能自动续写；请修正范围后重新生成。',
-        'The outline body does not provide non-empty entries in order for batch chapters {from}-{to} ({missingCount} missing; {invalidCount} empty, duplicate, out of order, or out of range), so the result was not saved as complete. The complete model output remains visible in AI output, but this structural error cannot be continued automatically; correct the range and regenerate.',
-        '第 {from}–{to} 章のアウトラインに抜けが {missingCount} 章、空欄・重複・順序違い・範囲外の項目が {invalidCount} 件あり、完成版として保存しませんでした。自動では続行できませんが、全文は AI 出力で確認できますので、範囲を修正して生成し直してください。',
+        '大纲缺章或顺序乱了，没有保存。请从第 {from} 章重新生成。',
+        'The outline has missing or misordered chapters and was not saved. Generate again from chapter {from}.',
+        'アウトラインに章の抜けか順序の乱れがあり、保存していません。第 {from} 章から生成し直してください。',
         counts,
       ))
     }
     throw authorError(locale, { note: note(
-      '大纲正文未按顺序提供本批第 {from}–{to} 章的非空条目（缺失 {missingCount} 章，空白、重复、乱序或越界 {invalidCount} 处），结果未按完成保存。',
-      'The outline body does not provide non-empty entries in order for batch chapters {from}-{to} ({missingCount} missing; {invalidCount} empty, duplicate, out of order, or out of range), so the result was not saved as complete.',
-      '第 {from}–{to} 章のアウトラインに抜けが {missingCount} 章、空欄・重複・順序違い・範囲外の項目が {invalidCount} 件あり、完成版として保存しませんでした。',
+      '第 {from}–{to} 章的大纲没写全。请再试一次。',
+      'The outline for chapters {from}–{to} is incomplete. Try again.',
+      '第 {from}–{to} 章のアウトラインが揃っていません。もう一度お試しください。',
       counts,
     ) })
   }
@@ -456,10 +437,9 @@ function assertPlotOutlineBatchComplete(
     || mark.totalChapters !== totalChapters
   ) {
     throw authorError(locale, { note: note(
-      '大纲输出包含无效的批次完成标记（需要与本批范围完全一致：第 {from}–{to} 章、全书 {totalChapters} 章），批次范围可能错位，结果未按完成保存。',
-      'The outline output contains an invalid batch-completion marker (expected chapters {from}-{to} of {totalChapters}); its range may be incorrect, so it was not saved as complete.',
-      'アウトラインの完了マークが対象範囲（全 {totalChapters} 章のうち第 {from}–{to} 章）と一致しないため、完成版として保存しませんでした。',
-      { from, to, totalChapters },
+      '大纲的章节范围对不上。请再试一次。',
+      'The outline’s chapter range doesn’t match. Try again.',
+      'アウトラインの章の範囲が合いません。もう一度お試しください。',
     ) })
   }
 }
@@ -661,7 +641,7 @@ async function writeArchToDb(
     ? await ipc.invokeWithProjectSession(projectSession, 'db:project-core-commit-generated', { data: { [key]: cleanContent }, generationRunHandle }, expectedProjectPath)
     : await ipc.invokeWithProjectSession(projectSession, 'db:project-core-update', { [key]: cleanContent }, expectedProjectPath)
   if (!result.success) {
-    throw workflowMainProcessError(context.interfaceLocale, specificWriteFailure(result), '故事架构写入数据库失败', 'Failed to write story architecture to the database.', '物語の構成をデータベースに保存できませんでした。')
+    throw authorError(context.interfaceLocale, titledFallback(note('架构没保存', 'The architecture was not saved.', '物語の構成は保存されていません。'), specificWriteFailure(result)))
   }
 
   const { globalEventBus } = await import('../../../shared/event-bus')
@@ -813,7 +793,7 @@ export class GenerateConfigCommand extends BaseWorkflowCommand<string> {
       )
       const replacementGuidance = this.stripThinkingTags(replacement).trim()
       if (!isGeneratedGlobalGuidanceValid(replacementGuidance)) {
-        throw authorError(context.interfaceLocale, { note: note('全局写作要求仍不符合 {GENERATED_GLOBAL_GUIDANCE_MIN_RULES}–{GENERATED_GLOBAL_GUIDANCE_MAX_RULES} 条且不超过 {GENERATED_GLOBAL_GUIDANCE_MAX_CHARS} 字符的合同，配置未应用。', 'The global guidance still does not satisfy the {GENERATED_GLOBAL_GUIDANCE_MIN_RULES}–{GENERATED_GLOBAL_GUIDANCE_MAX_RULES}-rule, {GENERATED_GLOBAL_GUIDANCE_MAX_CHARS}-character contract, so the configuration was not applied.', '全体の執筆指針が条件を満たさないため、設定を適用しませんでした。指針は {GENERATED_GLOBAL_GUIDANCE_MIN_RULES}–{GENERATED_GLOBAL_GUIDANCE_MAX_RULES} 項目、全体で {GENERATED_GLOBAL_GUIDANCE_MAX_CHARS} 文字以内にしてください。', { GENERATED_GLOBAL_GUIDANCE_MIN_RULES, GENERATED_GLOBAL_GUIDANCE_MAX_RULES, GENERATED_GLOBAL_GUIDANCE_MAX_CHARS }) })
+        throw authorError(context.interfaceLocale, { note: note('AI 写的全局写作要求不合格，没有保存。请重试。', 'The AI’s global guidance didn’t meet the rules, so it was not saved. Try again.', 'AI の全体の執筆指針が条件に合わず、保存していません。もう一度お試しください。') })
       }
       parsed = { ...parsed, globalGuidance: replacementGuidance }
     }
@@ -1063,7 +1043,7 @@ export class GenerateCharactersCommand extends BaseWorkflowCommand<string> {
     ).catch((error: unknown) => {
       const attempts = this.artifactReferences.filter(reference => reference.purpose === 'character-architecture-manifest')
       if (attempts.length > MANIFEST_LENGTH_REPLACEMENTS && attempts.every(reference => reference.finishReason === 'length')) {
-        throw authorError(context.interfaceLocale, { note: note('已有角色没有变动。人物太多，模型一次写不下：到「设置」里模型的「高级设置」调大「最大输出 Tokens」再生成，或在角色名单用「粘贴 / 导入角色卡」补上。', 'Your existing characters are unchanged. The cast is too long for one model reply: raise Max output tokens in the model’s Advanced settings and generate again, or add people with Paste or import cards on the Cast page.', '登場人物が多く、一度に生成できなかったため、既存の登場人物は元のままです。設定でモデルの「詳細設定」を開き、「最大出力 token 数」を増やして生成し直すか、登場人物一覧の「貼り付け／インポート」で追加してください。') })
+        throw authorError(context.interfaceLocale, { note: note('角色太多写不下，原角色没变。请到设置调大最大输出。', 'Too many characters to write at once; yours are unchanged. Raise the max output in Settings.', '登場人物が多すぎて書ききれません。既存の人物は元のままです。設定で最大出力を増やしてください。') })
       }
       throw error
     })
@@ -1177,7 +1157,7 @@ export class GenerateCharactersCommand extends BaseWorkflowCommand<string> {
     if (!detailExecution.ok) {
       if (detailExecution.failure.terminal) throw detailExecution.failure.terminal
       if (detailExecution.failure.reason === 'root_budget') {
-        throw authorError(context.interfaceLocale, { note: note('已有角色没有变动。人物太多，这次生成的额度（请求次数与时长）用完了：到「设置」里模型的「高级设置」调大「最大输出 Tokens」再生成，或在角色名单用「粘贴 / 导入角色卡」补上。', 'Your existing characters are unchanged. The cast used up this run’s request and time budget: raise Max output tokens in the model’s Advanced settings and generate again, or add people with Paste or import cards on the Cast page.', '登場人物が多く、生成のリクエスト数または実行時間の上限に達したため、既存の登場人物は元のままです。設定でモデルの「詳細設定」を開き、「最大出力 token 数」を増やして生成し直すか、登場人物一覧の「貼り付け／インポート」で追加してください。') })
+        throw authorError(context.interfaceLocale, { note: note('角色太多没写完，原角色没变。请到角色名单粘贴角色卡。', 'Too many characters to finish; yours are unchanged. Paste cards on the Cast page instead.', '登場人物が多く、書き終えられませんでした。既存の人物は元のままです。登場人物一覧でカードを貼り付けてください。') })
       }
       const diagnostic = detailExecution.failure.diagnostic
       const attempts = detailExecution.receipt.attempts.length > 0
@@ -1319,7 +1299,7 @@ export class GenerateWorldBuildingCommand extends BaseWorkflowCommand<string> {
       stepGuidance = partial.world_building_step_guidance
       expectedDbHash = partial.world_building_db_hash
       if (synopsisFactsFingerprint([core?.worldbuilding || '']) !== expectedDbHash) {
-        throw authorError(context.interfaceLocale, { note: note('正式世界观自候选保存后已变化，旧候选不能自动覆盖新内容；候选仍可查看或复制。', 'The formal worldbuilding changed after the candidate was saved, so the old candidate cannot overwrite it. The candidate remains available to view or copy.', '候補の保存後に世界観が編集されたため、以前の候補で上書きできません。候補は閲覧・コピーできます。') })
+        throw authorError(context.interfaceLocale, { note: note('世界观后来改过，旧候选不能接着写，但还能看。', 'The worldbuilding has changed, so the old candidate can’t be continued. You can still view it.', '世界観が変更されたため、以前の候補の続きは書けません。閲覧はできます。') })
       }
     }
 
@@ -1331,7 +1311,7 @@ export class GenerateWorldBuildingCommand extends BaseWorkflowCommand<string> {
       JSON.stringify(template),
     ])
     if (resumeRequested && partial.world_building_facts_fingerprint !== factsFingerprint) {
-      throw authorError(context.interfaceLocale, { note: note('故事前提、小说配置、角色图谱或世界观模板在候选保存后变了，旧候选不能接着生成，仍可查看或复制。', 'The premise, novel configuration, character map, or worldbuilding template changed after the candidate was saved, so it cannot be continued. You can still view or copy it.', '候補の保存後に物語の前提、小説設定、人物相関図、世界観テンプレートのいずれかが変わったため、続きを生成できません。候補は閲覧・コピーできます。') })
+      throw authorError(context.interfaceLocale, { note: note('前提或设定改过，旧候选不能接着写，但还能看。', 'The premise or settings changed, so the old candidate can’t be continued. You can still view it.', '前提か設定が変わったため、以前の候補の続きは書けません。閲覧はできます。') })
     }
 
     if (this.requireGenerationExecution().mainOwned && !resumeRequested) {
@@ -1428,8 +1408,8 @@ export class GenerateWorldBuildingCommand extends BaseWorkflowCommand<string> {
           stepGuidance,
         )
         throw new WorldBuildingResumeAvailableError(context.interfaceLocale, explained(context.interfaceLocale,
-          note('世界观未能完整生成，已保存未完成候选且未覆盖正式世界观。可查看、复制或稍后续写。原因', 'Worldbuilding did not complete. The incomplete candidate was saved without overwriting the formal worldbuilding; you can view, copy, or resume it later. Reason:', '世界観の生成が途中で止まったため、保存済みの世界観を上書きせず、未完成の候補を保存しました。候補は閲覧・コピーでき、後から続きを生成できます。'),
-          note('世界观未能完整生成，已保存未完成候选且未覆盖正式世界观。可查看、复制或稍后续写。', 'Worldbuilding did not complete. The incomplete candidate was saved without overwriting the formal worldbuilding; you can view, copy, or resume it later.', '世界観の生成が途中で止まったため、保存済みの世界観を上書きせず、未完成の候補を保存しました。候補は閲覧・コピーでき、後から続きを生成できます。'),
+          note('世界观没写完，原来的没变。写好的部分可以接着写。原因', 'The worldbuilding is unfinished; your saved one is unchanged. You can continue from here. Reason:', '世界観は途中までです。保存済みの内容は元のままで、続きから書けます。'),
+          note('世界观没写完，原来的没变。写好的部分可以接着写。', 'The worldbuilding is unfinished; your saved one is unchanged. You can continue from here.', '世界観は途中までです。保存済みの内容は元のままで、続きから書けます。'),
           reasonOf(error)))
       }
       throw error
@@ -1473,8 +1453,8 @@ export class GenerateWorldBuildingCommand extends BaseWorkflowCommand<string> {
       )
       throw new WorldBuildingResumeAvailableError(context.interfaceLocale, {
         note: sourceFactsChanged
-          ? note('生成期间故事前提、小说配置、角色图谱或模板变了，本次结果已保留为候选，没写入正式世界观，可查看或复制。', 'The premise, novel configuration, character map, or template changed during generation. This result was kept as a candidate and not written to worldbuilding; you can view or copy it.', '生成中に物語の前提、小説設定、人物相関図、テンプレートのいずれかが変わったため、保存済みの世界観は元のままです。生成結果は候補として閲覧・コピーできます。')
-          : note('世界观生成期间正式内容已被修改，本次结果已保留为候选且未覆盖作者修改；可查看或复制候选。', 'The formal worldbuilding changed while generation was running. This result was kept as a candidate and did not overwrite the author edit; you can view or copy it.', '生成中に世界観が編集されたため、作者の変更を残しました。生成結果は候補として閲覧・コピーできます。'),
+          ? note('中途改过设定，世界观没有替换。结果存成了候选。', 'The settings changed partway, so your worldbuilding was not replaced. The result is kept as a candidate.', '途中で設定が変わったため、世界観は置き換えていません。結果は候補に残しました。')
+          : note('你中途改过世界观，没有覆盖。结果存成了候选。', 'You edited the worldbuilding partway, so it was not overwritten. The result is kept as a candidate.', '途中で世界観が編集されたため、上書きしていません。結果は候補に残しました。'),
       })
     }
     const heading = promptLanguageText(writingLanguage, '世界观', 'Worldbuilding')
@@ -1652,12 +1632,12 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
         throw authorError(context.interfaceLocale, { note: note('没有可续写的情节大纲。请从「AI 生成故事架构」重新生成。', 'There is no interrupted plot outline to resume. Regenerate from “Generate story architecture”.', '続きを生成できるプロットのアウトラインがありません。「AIで物語の構成を生成」からもう一度生成してください。') })
       }
       if (!partial.synopsis_range) {
-        throw authorError(context.interfaceLocale, { note: note('上次中断的进度不完整，无法续写。请从「AI 生成故事架构」重新生成。', 'The saved progress is incomplete and cannot be resumed. Regenerate from “Generate story architecture”.', '中断時の進捗が不完全なため、続きを生成できません。「AIで物語の構成を生成」からもう一度生成してください。') })
+        throw authorError(context.interfaceLocale, { note: note('上次的进度不完整，不能接着写。请重新生成。', 'The last run’s progress is incomplete and can’t be continued. Generate it again.', '前回の進捗が不完全なため、続きを書けません。もう一度生成してください。') })
       }
       from = partial.synopsis_range.from
       to = partial.synopsis_range.to
       if (partial.synopsis_step_guidance === undefined) {
-        throw authorError(context.interfaceLocale, { note: note('这份旧版情节大纲缺少生成时的输入记录，不能接着生成。已有内容都已保留，请从第 1 章重新生成。', 'This older plot outline lacks its generation inputs, so it cannot be continued. Everything is kept; regenerate from chapter 1.', 'この旧版のアウトラインには生成時の入力記録がなく、続きを生成できません。既存の内容はすべて残っていますので、第 1 章から生成し直してください。') })
+        throw authorError(context.interfaceLocale, { note: note('旧版大纲不能接着写，内容都在。请从第 1 章重新生成。', 'This older outline can’t be continued; its text is kept. Generate again from chapter 1.', '旧版のアウトラインは続きを書けません。内容は残っています。第 1 章から生成し直してください。') })
       }
       if (this.requireGenerationExecution().mainOwned && typeof (context.data.stepGuidance as Record<string, unknown> | undefined)?.synopsis === 'string'
         && requestedStepGuidance !== partial.synopsis_step_guidance) throw authorError(context.interfaceLocale, { note: note('作者步骤指导已变化，旧候选不能自动续写。', 'The author step guidance changed; the old candidate cannot be resumed automatically.', 'この手順への作者の指示が変わったため、以前の候補から自動で続きを生成できません。') })
@@ -1669,7 +1649,7 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
         template,
       )
       if (checkpointFingerprint !== expectedCheckpointFingerprint) {
-        throw authorError(context.interfaceLocale, { note: note('故事前提、角色、世界观或总章数等在中断后变了，不能接着生成。请从「AI 生成故事架构」重新生成情节大纲。', 'The premise, characters, worldbuilding, chapter count, or similar inputs changed after the interruption, so it cannot be continued. Regenerate the plot outline from “Generate story architecture”.', '中断後に物語の前提、登場人物、世界観、総章数などが変わったため、続きを生成できません。「AIで物語の構成を生成」からプロットのアウトラインを生成し直してください。') })
+        throw authorError(context.interfaceLocale, { note: note('设定或角色改过，大纲不能接着写。请重新生成。', 'The settings or characters changed, so the outline can’t be continued. Generate it again.', '設定か登場人物が変わったため、アウトラインの続きを書けません。もう一度生成してください。') })
       }
       if (this.requireGenerationExecution().mainOwned) {
         if (partial.synopsis_db_hash !== synopsisFactsFingerprint([sourceExpected.synopsis])) throw authorError(context.interfaceLocale, { note: note('正式大纲已变化，不能采用旧候选。', 'The formal outline changed; the old candidate cannot be adopted.', '保存済みのアウトラインが変わったため、以前の候補を採用できません。') })
@@ -1696,7 +1676,7 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
       )
       }
       if (composeVisibleContinuation(confirmedPrefix, seedText).length < MIN_SYNOPSIS_PARTIAL_PERSIST_CHARS) {
-        throw authorError(context.interfaceLocale, { note: note('上次中断时保存的内容太短，无法续写。请从「AI 生成故事架构」重新生成。', 'Too little was saved before the interruption to resume. Regenerate from “Generate story architecture”.', '中断時に保存した内容が短すぎるため、続きを生成できません。「AIで物語の構成を生成」からもう一度生成してください。') })
+        throw authorError(context.interfaceLocale, { note: note('上次存的内容太短，不能接着写。请重新生成。', 'Too little was saved last time to continue. Generate it again.', '前回保存した内容が短すぎて続きを書けません。もう一度生成してください。') })
       }
       mode = 'resume'
     } else {
@@ -1711,33 +1691,42 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
       to = requested?.to ?? totalChapters
       if (from === 1) {
         if (!interrupted && coveredTo > 0 && to < coveredTo) {
-          throw authorError(context.interfaceLocale, { note: note(
-            '本批只生成到第 {to} 章，将丢弃已确认的第 {firstDiscarded}–{coveredTo} 章大纲。若只需补充，请从第 {continueFrom} 章发起续批；若确定重写，请生成 1–{fullTo} 章全量覆盖。',
-            'This batch stops at chapter {to} and would discard the confirmed outline for chapters {firstDiscarded}-{coveredTo}. To extend, continue from chapter {continueFrom}; to rewrite, regenerate the full range 1-{fullTo}.',
-            '今回は第 {to} 章までなので、確定済みの第 {firstDiscarded}–{coveredTo} 章のアウトラインが失われます。追記するには第 {continueFrom} 章から続け、書き直すには第 1–{fullTo} 章をすべて上書きしてください。',
-            { to, firstDiscarded: to + 1, coveredTo, continueFrom: coveredTo + 1, fullTo: Math.max(coveredTo, totalChapters) },
+          throw authorError(context.interfaceLocale, { note: coveredTo >= totalChapters ? note(
+            '会丢掉第 {firstDiscarded}–{coveredTo} 章大纲。要全部重写，请选 1–{coveredTo} 章。',
+            'This would drop the outline for chapters {firstDiscarded}–{coveredTo}. To rewrite all of it, choose chapters 1–{coveredTo}.',
+            'これでは第{firstDiscarded}–{coveredTo}章のアウトラインが消えます。すべて書き直すなら、1–{coveredTo} 章を選んでください。',
+            { firstDiscarded: to + 1, coveredTo },
+          ) : note(
+            '会丢第 {firstDiscarded}–{coveredTo} 章大纲。从第 {continueFrom} 章写，或选 1–{coveredTo} 重写。',
+            'This would drop the outline for chapters {firstDiscarded}–{coveredTo}. Start from chapter {continueFrom}, or choose 1–{coveredTo} to rewrite.',
+            'これでは第{firstDiscarded}–{coveredTo}章のアウトラインが消えます。第{continueFrom}章から書くか、1–{coveredTo} を選んで書き直してください。',
+            { firstDiscarded: to + 1, coveredTo, continueFrom: coveredTo + 1 },
           ) })
         }
         mode = 'fresh'
       } else {
         if (interrupted) {
-          throw authorError(context.interfaceLocale, { note: note('当前存在未完成的批次（可断点续写）。请先完成该批次，再发起下一批生成。', 'A batch is still incomplete (it can be resumed). Finish that batch before starting the next one.', '途中から再開できる未完了のバッチがあります。先にこのバッチを完了してから、次のバッチを生成してください。') })
+          throw authorError(context.interfaceLocale, { note: note('上一批大纲还没写完，请先接着写完。', 'The last outline batch is unfinished. Continue it first.', '前回のアウトラインが途中です。先に続きを書き終えてください。') })
         }
         if (coveredTo <= 0 || from !== coveredTo + 1) {
           const chapters = { from, coveredTo, continueFrom: coveredTo + 1 }
-          throw authorError(context.interfaceLocale, { note: coveredTo > 0 && from <= coveredTo
-            ? note('第 {from} 章已包含在已确认大纲中。请从第 {continueFrom} 章继续，或从第 1 章显式选择覆盖重写。',
-              'Chapter {from} is already inside the confirmed outline. Continue from chapter {continueFrom}, or explicitly rewrite from chapter 1.',
-              '第 {from} 章はすでに確定済みのアウトラインに含まれています。第 {continueFrom} 章から続けるか、第 1 章からの上書きを選んでください。', chapters)
-            : note('大纲必须连续生成：当前已覆盖至第 {coveredTo} 章，本批应从第 {continueFrom} 章开始。',
-              'The outline must grow contiguously: chapters up to {coveredTo} are confirmed, so this batch must start at chapter {continueFrom}.',
-              'アウトラインは第 {coveredTo} 章まで生成済みです。章が連続するように、第 {continueFrom} 章から始めてください。', chapters) })
+          throw authorError(context.interfaceLocale, { note: coveredTo >= totalChapters
+            ? note('大纲已写满，只能从第 1 章重来。会盖掉原来的，请先复制。',
+              'The outline is complete, so you can only start again from chapter 1. That replaces it, so copy it first.',
+              'アウトラインは全章分あるため、第 1 章からしかやり直せません。今の内容は置き換わるので、先にコピーしてください。', chapters)
+            : coveredTo > 0 && from <= coveredTo
+            ? note('第 {from} 章已有大纲，请从第 {continueFrom} 章接着生成。',
+              'Chapter {from} already has an outline. Continue from chapter {continueFrom}.',
+              '第{from}章のアウトラインは作成済みです。第{continueFrom}章から続けてください。', chapters)
+            : note('大纲只到第 {coveredTo} 章，请从第 {continueFrom} 章开始。',
+              'The outline ends at chapter {coveredTo}. Start from chapter {continueFrom}.',
+              'アウトラインは第{coveredTo}章までです。第{continueFrom}章から始めてください。', chapters) })
         }
         if (!partial.synopsis_range) {
           throw authorError(context.interfaceLocale, { note: note('上一批的进度不完整，无法接着生成。请从第 1 章重新生成。', 'The previous batch’s progress is incomplete, so generation cannot continue. Regenerate from chapter 1.', '前回の進捗が不完全なため、続きを生成できません。第 1 章から生成し直してください。') })
         }
         if (partial.synopsis_step_guidance === undefined) {
-          throw authorError(context.interfaceLocale, { note: note('这份旧版情节大纲缺少生成时的输入记录，不能接着生成。已有内容都已保留，请从第 1 章重新生成。', 'This older plot outline lacks its generation inputs, so it cannot be continued. Everything is kept; regenerate from chapter 1.', 'この旧版のアウトラインには生成時の入力記録がなく、続きを生成できません。既存の内容はすべて残っていますので、第 1 章から生成し直してください。') })
+          throw authorError(context.interfaceLocale, { note: note('旧版大纲不能接着写，内容都在。请从第 1 章重新生成。', 'This older outline can’t be continued; its text is kept. Generate again from chapter 1.', '旧版のアウトラインは続きを書けません。内容は残っています。第 1 章から生成し直してください。') })
         }
         const checkpointStepGuidance = partial.synopsis_step_guidance
         const expectedCheckpointFingerprint = synopsisInputsFingerprint(
@@ -1747,7 +1736,7 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
           template,
         )
         if (checkpointFingerprint !== expectedCheckpointFingerprint) {
-          throw authorError(context.interfaceLocale, { note: note('故事前提、角色、世界观或总章数等在上次生成后变了，已有大纲接不上。请在「AI 生成故事架构」里从第 1 章重新生成。', 'The premise, characters, worldbuilding, chapter count, or similar inputs changed since the last generation, so the existing outline cannot be extended. Regenerate from chapter 1 in “Generate story architecture”.', '前回の生成後に物語の前提、登場人物、世界観、総章数などが変わったため、既存のアウトラインの続きを生成できません。「AIで物語の構成を生成」で第1章から生成し直してください。') })
+          throw authorError(context.interfaceLocale, { note: note('设定或角色改过，旧大纲接不上。请从第 1 章重新生成。', 'The settings or characters changed, so the old outline can’t be continued. Generate again from chapter 1.', '設定か登場人物が変わり、以前のアウトラインにつなげません。第 1 章から生成し直してください。') })
         }
         seedText = assertCheckpointDbMirrorCurrent(
           partial,
@@ -1881,8 +1870,8 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
       ))
       const params = { from, to }
       throw new PlotOutlineResumeAvailableError(context.interfaceLocale, explained(context.interfaceLocale,
-        note('情节大纲没生成完就中断了，已完成的部分已保存。\n点「继续生成情节大纲」接着写第 {from}–{to} 章；本批太大就先在「AI 生成架构」调小每批章数。\n中断原因', 'Plot-outline generation stopped early. The finished part was saved.\nClick “Continue plot outline” to finish chapters {from}-{to}; if the batch is too large, first choose a smaller per-batch range in “Generate story architecture”.\nReason:', 'アウトラインの生成は中断しましたが、書き終えた部分は保存しました。範囲が広すぎる場合は「AIで物語の構成を生成」で一度に生成する章数を減らし、「プロットアウトラインの生成を続ける」で第{from}–{to}章の続きを生成してください。', params),
-        note('情节大纲没生成完就中断了，已完成的部分已保存。\n点「继续生成情节大纲」接着写第 {from}–{to} 章；本批太大就先在「AI 生成架构」调小每批章数。', 'Plot-outline generation stopped early. The finished part was saved.\nClick “Continue plot outline” to finish chapters {from}-{to}; if the batch is too large, first choose a smaller per-batch range in “Generate story architecture”.', 'アウトラインの生成は中断しましたが、書き終えた部分は保存しました。範囲が広すぎる場合は「AIで物語の構成を生成」で一度に生成する章数を減らし、「プロットアウトラインの生成を続ける」で第{from}–{to}章の続きを生成してください。', params),
+        note('大纲没写完，写好的已保存。点「继续生成情节大纲」。\n中断原因', 'The outline is unfinished; the finished part is saved. Click “Continue plot outline”.\nReason:', 'アウトラインは途中までです。書き終えた部分は保存済みです。「プロットアウトラインの生成を続ける」をクリックしてください。', params),
+        note('大纲没写完，写好的已保存。请点「继续生成情节大纲」。', 'The outline is unfinished; the finished part is saved. Click “Continue plot outline”.', 'アウトラインは途中までです。書き終えた部分は保存済みです。「プロットアウトラインの生成を続ける」をクリックしてください。', params),
         reasonOf(cause)))
     }
 
@@ -2067,15 +2056,15 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
       if (cursor.reason === 'source-invalid') return authorError(context.interfaceLocale, { note: writtenNote(plotOutlineSourceInvalidText(sourceExpected.synopsis, workflowUiLocale(context))) })
       const n = { n: cursor.chapterNumber }
       return authorError(context.interfaceLocale, { note: {
-        'attempts-exhausted': note('恢复稿里有已写好的章节，第 {n} 章最后一次的回复在「原始候选」里，正式大纲没动。第 {n} 章两次都没写成完整的单章大纲，自动生成停在这里。到「架构」页点「编辑恢复稿」接着生成。',
-          'The recovery draft has the finished chapters; the last reply for chapter {n} is under Original candidate; the saved outline is unchanged. Chapter {n} failed twice to come back as one complete chapter outline, so generation stopped there. Open Architecture and choose Edit recovery draft to keep going.',
-          '第{n}章は 2 回とも 1 章分のアウトラインが揃わず停止しましたが、完成した章は復元稿にあり、保存済みのアウトラインは元のままです。第{n}章の最後の応答は「元の候補」で確認でき、「物語の構成」の「復元稿を編集」から再開できます。', n),
-        'unknown-completion': note('恢复稿里有已写好的章节，正式大纲没动。第 {n} 章的回复没有正常结束，自动生成停在这里。到「架构」页点「编辑恢复稿」接着生成。',
-          'The recovery draft has the finished chapters; the saved outline is unchanged. The reply for chapter {n} did not finish normally, so generation stopped there. Open Architecture and choose Edit recovery draft to keep going.',
-          '第{n}章の応答が正常に終了せず停止しましたが、完成した章は復元稿にあり、保存済みのアウトラインは元のままです。「物語の構成」の「復元稿を編集」から再開してください。', n),
-        'in-flight': note('恢复稿里有已写好的章节，正式大纲没动。第 {n} 章上一次请求还没有结果，自动生成停在这里。到「架构」页点「编辑恢复稿」接着生成。',
-          'The recovery draft has the finished chapters; the saved outline is unchanged. The previous request for chapter {n} has no result yet, so generation stopped there. Open Architecture and choose Edit recovery draft to keep going.',
-          '第{n}章の前回のリクエストにまだ結果がなく停止しましたが、完成した章は復元稿にあり、保存済みのアウトラインは元のままです。「物語の構成」の「復元稿を編集」から再開してください。', n),
+        'attempts-exhausted': note('第 {n} 章两次没写好，原大纲没变。请到恢复稿接着生成。',
+          'Chapter {n} failed twice; your saved outline is unchanged. Continue from the recovery draft.',
+          '第{n}章は 2 回とも失敗しました。保存済みのアウトラインは元のままです。復元稿から続けてください。', n),
+        'unknown-completion': note('第 {n} 章没写完，原大纲没变。请到恢复稿接着生成。',
+          'Chapter {n} is unfinished; your saved outline is unchanged. Continue from the recovery draft.',
+          '第{n}章は途中で止まりました。保存済みのアウトラインは元のままです。復元稿から続けてください。', n),
+        'in-flight': note('第 {n} 章还没有结果，原大纲没变。请到恢复稿接着生成。',
+          'Chapter {n} has no result yet; your saved outline is unchanged. Continue from the recovery draft.',
+          '第{n}章の結果がまだありません。保存済みのアウトラインは元のままです。復元稿から続けてください。', n),
       }[cursor.reason] })
     }
     const requestCallbacks = { ...callbacks, setProgress: () => {} }
@@ -2108,7 +2097,7 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
           const code = failureCode(errorCodeOf(error))
           if (!code || !PLOT_OUTLINE_SOURCE_CHANGED_CODES.has(code)) throw error
           throw new PlotOutlineSourceChangedError(context.interfaceLocale, code,
-            sourceChangedMidBatch(code === 'GENERATION_SOURCE_CHANGED_MODEL', cursor.chapterNumber, outline.range.from), { cause: error })
+            sourceChangedMidBatch(code === 'GENERATION_SOURCE_CHANGED_MODEL', cursor.chapterNumber > outline.range.from, outline.range.from), { cause: error })
         }
       }
       const current = await ipc.invokeWithProjectSession(session, 'generation:read', handle)
@@ -2126,14 +2115,8 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
     } catch (error) {
       const code = failureCode(errorCodeOf(error))
       if (!code || !PLOT_OUTLINE_SOURCE_CHANGED_CODES.has(code)) throw error
-      const range = outline.range
-      throw new PlotOutlineSourceChangedError(context.interfaceLocale, code, range.from === range.to
-        ? note('本批第 {from} 章大纲已生成完，但保存前模型设置、作品设定、提示词模板或写作 Skill 改过，正式保存被拒绝。这批大纲保留在「大纲恢复稿」中，只能查看或复制，不能覆盖正式内容。正式大纲未被改动。请到「架构」页重新生成情节大纲，从第 {from} 章开始。',
-          'The outline for chapter {from} finished, but the model settings, book settings, a prompt template, or a writing skill changed before saving, so saving was refused. The batch is kept in the outline recovery draft, which can be viewed or copied but cannot replace saved content. The saved outline was not changed. Open Architecture and generate the plot outline again from chapter {from}.',
-          'モデル設定、作品設定、プロンプトテンプレート、執筆スキルのいずれかが変わり、第{from}章の生成結果は復元稿での閲覧・コピーのみ可能です。保存済みのアウトラインは元のままですので、「物語の構成」で第{from}章からアウトラインを生成し直してください。', range)
-        : note('本批第 {from}–{to} 章大纲已生成完，但保存前模型设置、作品设定、提示词模板或写作 Skill 改过，正式保存被拒绝。这批大纲保留在「大纲恢复稿」中，只能查看或复制，不能覆盖正式内容。正式大纲未被改动。请到「架构」页重新生成情节大纲，从第 {from} 章开始。',
-          'The outline for chapters {from}–{to} finished, but the model settings, book settings, a prompt template, or a writing skill changed before saving, so saving was refused. The batch is kept in the outline recovery draft, which can be viewed or copied but cannot replace saved content. The saved outline was not changed. Open Architecture and generate the plot outline again from chapter {from}.',
-          'モデル設定、作品設定、プロンプトテンプレート、執筆スキルのいずれかが変わり、第{from}–{to}章の生成結果は復元稿での閲覧・コピーのみ可能です。保存済みのアウトラインは元のままですので、「物語の構成」で第{from}章からアウトラインを生成し直してください。', range), { cause: error })
+      throw new PlotOutlineSourceChangedError(context.interfaceLocale, code,
+        note('设定或模型改过，没保存。写好的在恢复稿，请从第 {from} 章重来。', 'The settings or model changed, so nothing was saved. Finished chapters are in the recovery draft. Generate again from chapter {from}.', '設定かモデルが変わったため、保存していません。書けた章は復元稿にあります。第{from}章から生成し直してください。', { from: outline.range.from }), { cause: error })
     }
     await saveNavigation(outline, true)
     const { globalEventBus } = await import('../../../shared/event-bus')

@@ -47,7 +47,7 @@ import {
 } from '../workflow-project-session'
 import { writingLanguageText } from '../../../shared/writing-language'
 import { errorLocaleForRun, localize } from '../../../i18n/core'
-import { authorError } from '../../../i18n/app-errors'
+import { authorError, titledFallback } from '../../../i18n/app-errors'
 import { authorOwned, note } from '../../../shared/failure'
 import { currentInterfaceLocale } from '../../../stores/locale-store'
 import type { Locale } from '../../../i18n/types'
@@ -481,7 +481,7 @@ export class FinalizeChapterCommand extends BaseWorkflowCommand<PostProcessStatu
     this.assertNotCancelled(context)
     const commit = await commitFinalizationSnapshot(snapshot)
     if (!commit.committed || !commit.finalizationId || !commit.contentHash || commit.draftId === undefined) {
-      throw workflowMainProcessError(context.interfaceLocale, commit.failure, '定稿事务未提交', 'The finalization transaction was not committed.', '定稿を確定できませんでした。')
+      throw authorError(context.interfaceLocale, titledFallback(note('没有定稿', 'The chapter was not finalized.', '定稿されていません。'), commit.failure))
     }
 
     const { globalEventBus } = await import('../../../shared/event-bus')
@@ -503,9 +503,9 @@ export class FinalizeChapterCommand extends BaseWorkflowCommand<PostProcessStatu
       const publicationError = workflowMainProcessError(
         context.interfaceLocale,
         commit.failure,
-        '定稿已提交、实体稿待发布',
-        'Finalization was committed, but manuscript publication is still pending.',
-        '定稿は確定しましたが、原稿ファイルへの反映は保留中です。',
+        '已定稿，正文文件待确认',
+        'Finalized, but the manuscript file is unconfirmed.',
+        '定稿は保存済みですが、本文ファイルは未確認です。',
       )
       callbacks.log(publicationError.message)
       throw publicationError

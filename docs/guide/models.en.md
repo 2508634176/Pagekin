@@ -33,7 +33,7 @@ Settings include presets for these providers:
 - **Model list**: after you enter the address and API key, Pagekin fetches the endpoint's model list. You can also type any model name, including a local model file path (for example with llama.cpp).
 - **Context window**: when you select a model, the context window fills in with its source (from provider, built-in data, default, set by you, or measured). When you write a single chapter and the provider rejects it as too long, Pagekin writes it again once if it can read the real window from the error. It saves that window and trims reference material first.
 - **Models by stage**: under Settings → Advanced → Models by stage, assign a model to planning, drafting, review, revision, and post-processing. Stages without one use the default model.
-- **Retrieval model**: semantic search in the knowledge base needs a model that supports embeddings. You can set one under "Retrieval model" in settings. Without one, a default model marked for embeddings is used instead. A reranking model is optional.
+- **Retrieval model**: semantic search in the knowledge base needs a model that supports embeddings. You can set one under "Retrieval model" in settings. Without one, a default model marked for embeddings is used instead. If there is none either, the knowledge base searches by words. You can still write, but details from earlier chapters of a long novel are easier to miss, so setting one up is recommended. A reranking model is optional.
 
 ### Run a local model with Ollama
 

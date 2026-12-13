@@ -4,6 +4,7 @@ import type { KBDocument } from '../../../services/knowledge-service'
 import type { ModelProfile } from '../../../shared/ipc-channels'
 import { countDraftUnits } from '../../../shared/draft-units'
 import { registerEditorExitSaveHandler, useEditorStore, type KnowledgeDraft } from '../../../stores/editor-store'
+import { useLLMStore } from '../../../stores/llm-store'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { navigate } from '../../../stores/navigation/navigation-intents'
 import { useProjectStore } from '../../../stores/project-store'
@@ -63,6 +64,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
   const selectedImported = selected !== null && isImportedDocument(selected)
   const pendingName = documents.find(document => document.id === pendingDocId)
   const hasMeaningSearch = stats.vectorDimension > 0
+  const suggestRetrievalModel = useLLMStore(s => s.defaultModelId !== null) && !hasMeaningSearch && index.status?.embeddingConfigured === false
   const vectorless = index.status?.embeddingConfigured ? index.status.vectorlessCount : 0
   const loadError = kb.loadError || index.statusError
   const documentsKnown = kb.documentsLoaded && !kb.loadError
@@ -189,8 +191,8 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                         actions={<Button variant="secondary" size="sm" disabled={documentBusy} onClick={() => void kb.reindexDocument()}>{text('更新检索', 'Update search', '検索インデックスを更新')}</Button>}
                       >
                         {documentCopy.edited
-                          ? text('这份副本以前改过，旧内容已不再参与检索和写作；更新后写作时就能查到上面的内容。', 'This copy was edited earlier, so its old text is no longer used for search or writing. Update to make the text above available.', 'このコピーは以前編集されたため、古い内容は検索や執筆に使われません。更新すると上の内容を執筆時に検索できます。')
-                          : text('这一章的原文还没进入检索，写作时查不到；更新后就能查到上面的内容。', 'This chapter’s text is not in search yet, so writing cannot find it. Update to make the text above available.', 'この章の原文は検索に未反映のため、執筆時に参照できません。更新すると上の内容を検索できます。')}
+                          ? text('更新检索后，写作时才能查到这些改动。', 'Update search so writing can find these changes.', '検索インデックスを更新すると、執筆時にこの変更を参照できます。')
+                          : text('更新检索后，写作时才能查到这一章。', 'Update search so writing can find this chapter.', '検索インデックスを更新すると、執筆時にこの章を参照できます。')}
                       </Notice>
                     )}
                   </>
@@ -242,10 +244,10 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
             <Button type="submit" variant="secondary" size="sm" disabled={kb.searching || !kb.searchQuery.trim()}>{text('查找', 'Find', '検索')}</Button>
           </form>
           <p className="stage-kb-help">
-            {hasMeaningSearch
-              ? text('可以按意思和字词查找。', 'Search by meaning and by words.', '意味や語句で検索できます。')
-              : <>{text('可以按字词查找。配置检索模型后，还能按意思查找。', 'Search by words. Set up a retrieval model to also search by meaning.', '語句で検索できます。検索モデルを設定すると、意味でも検索できます。')}{' '}
-                <Button variant="text" size="sm" onClick={openSettings}>{text('去设置', 'Open settings', '設定を開く')}</Button></>}
+            {hasMeaningSearch && text('可以按意思和字词查找。', 'Search by meaning and by words.', '意味や語句で検索できます。')}
+            {!hasMeaningSearch && !suggestRetrievalModel && text('可以按字词查找。', 'Search by words.', '語句で検索できます。')}
+            {suggestRetrievalModel && <>{text('可以按字词查找。配置检索模型后，还能按意思查找。', 'Search by words. Set up a retrieval model to also search by meaning.', '語句で検索できます。検索モデルを設定すると、意味でも検索できます。')}{' '}
+              <Button variant="text" size="sm" onClick={openSettings}>{text('去设置', 'Open settings', '設定を開く')}</Button></>}
           </p>
           {vectorless > 0 && (
             <Notice

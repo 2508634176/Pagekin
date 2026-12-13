@@ -377,7 +377,7 @@ describe('workflow mutation failure boundaries', () => {
       step: {},
       context: context(),
       callbacks: callbacks(),
-    })).rejects.toThrow('定稿已提交、实体稿待发布：正文文件夹里已有这一章的文件且内容不同')
+    })).rejects.toThrow('已定稿，正文文件待确认：正文文件夹里已有这一章的文件且内容不同')
     expect(finalizationClient.commitFinalizationSnapshot).toHaveBeenCalledWith(
       expect.objectContaining({ content: '编辑器冻结正文', contentRevision: 8 }),
     )
@@ -446,7 +446,7 @@ describe('workflow mutation failure boundaries', () => {
       step: {},
       context: context(),
       callbacks: stepCallbacks,
-    })).rejects.toThrow('定稿事务未提交')
+    })).rejects.toThrow('没有定稿')
     expect(finalizationClient.commitFinalizationSnapshot).toHaveBeenCalledWith(
       expect.objectContaining({ content: '编辑器冻结正文', contentRevision: 8 }),
     )
@@ -810,7 +810,7 @@ describe('workflow mutation failure boundaries', () => {
       streamCallbacks.onDone?.('{"updates":[', undefined, 'length'); return 'request-1'
     }) })
     const step = testFrozenCharacterSteps('正文', testPostProcessGeneration()).find(step => step.key === 'character_cards')!
-    await expect(step.executor(callbacks(), context())).rejects.toThrow('AI 输出达到本次请求长度限制')
+    await expect(step.executor(callbacks(), context())).rejects.toThrow('内容太长没写完')
   })
 
   it.each([
@@ -1320,7 +1320,7 @@ describe('workflow mutation failure boundaries', () => {
       step: {},
       context: { ...context(), uiLocale: 'en-US', interfaceLocale: shown('en-US'), writingLanguage: 'en-US' },
       callbacks: callbacks(),
-    })).rejects.toThrow('The AI review response was invalid twice')
+    })).rejects.toThrow('Both AI review results were unusable')
 
     expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:review-create')
     expect(useEditorStore.getState().tabs).toEqual([])
@@ -1333,7 +1333,7 @@ describe('workflow mutation failure boundaries', () => {
       writingLanguage: 'zh-CN' as const,
       response: 'not-json',
       expectedLog: 'The review result failed validation (the output does not match the review-report contract (missing, oversized, or extra fields)); requesting one complete replacement...',
-      expectedError: 'The AI review response was invalid twice (the replacement output still does not match the review-report contract)',
+      expectedError: 'Both AI review results were unusable',
       expectedPrompt: '上一轮审稿输出未通过合同校验',
     },
     {
@@ -1342,7 +1342,7 @@ describe('workflow mutation failure boundaries', () => {
       writingLanguage: 'en-US' as const,
       response: '{}',
       expectedLog: '审稿结果未通过校验（输出不符合审稿报告合同（字段缺失、越界或多余）），正在请求一次完整替代输出...',
-      expectedError: 'AI 返回的审稿结果两次均无效（替代输出仍不符合审稿报告合同）',
+      expectedError: 'AI 两次给的审稿结果都不能用',
       expectedPrompt: 'The previous review output failed contract validation',
     },
   ])('keeps $name diagnostics in the UI language while rebuilding in the writing language', async ({
@@ -1527,7 +1527,7 @@ describe('workflow mutation failure boundaries', () => {
       step: {},
       context: { ...context(), uiLocale: 'en-US', interfaceLocale: shown('en-US') },
       callbacks: callbacks(),
-    })).rejects.toThrow('Automatic continuation ran 1 time, but the output is not yet complete')
+    })).rejects.toThrow('Still unfinished after 1 continuation.')
 
     expect(generateStream).toHaveBeenCalledTimes(2)
     expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:review-create')

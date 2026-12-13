@@ -7,8 +7,8 @@ import '../../../index.css'
 import { catalogNote } from '../../../i18n/app-errors'
 import { copyLocale } from '../../../i18n/core'
 import type { InterfaceLocale, Locale } from '../../../i18n/types'
-import type { Failure } from '../../../shared/failure'
-import type { ConnectionTestResult, ModelProfile } from '../../../shared/ipc-channels'
+import { failureCode, type Failure } from '../../../shared/failure'
+import type { ConnectionTestResult, ModelDiscoveryErrorCode, ModelProfile } from '../../../shared/ipc-channels'
 import { BUILTIN_PRESETS } from '../../../shared/provider-presets'
 import { useLLMStore } from '../../../stores/llm-store'
 import { useLocaleStore } from '../../../stores/locale-store'
@@ -214,7 +214,7 @@ describe('同一个原因在表单里只报一次（#1271）', () => {
     const before = top()
     await click('测试连接')
     expect(occurrences(KEY_REJECTED)).toBe(1)
-    expect(container!.querySelector('.border-red-500\\/20')?.textContent).toContain(KEY_REJECTED)
+    expect(container!.querySelector('[data-connection-test="failed"]')?.textContent).toContain(KEY_REJECTED)
     expect(top()).toBe(before)
   })
 
@@ -234,6 +234,33 @@ describe('同一个原因在表单里只报一次（#1271）', () => {
     await click('测试连接')
     expect(occurrences(KEY_REJECTED)).toBe(1)
     expect(occurrences('没有这个模型，请换一个模型名称。')).toBe(1)
+  })
+
+  it('那句收起后，模型名称输入框照样带着它的说明；测试失败的原因会读出来', async () => {
+    useLLMStore.setState({ discoverModels: async () => ({ success: false, reason: 'auth' }) })
+    await renderForm('zh-CN', rejected)
+    await click('获取模型列表')
+    await click('测试连接')
+    await expect.element(page.getByRole('combobox', { name: 'model（模型名称）' })).toHaveAccessibleDescription(KEY_REJECTED)
+    await expect.element(page.getByRole('alert')).toHaveTextContent(KEY_REJECTED)
+  })
+
+  it.each<[string, ModelDiscoveryErrorCode, Failure]>([
+    ...['CONNECTION_REFUSED', 'CONNECTION_HOST_NOT_FOUND', 'CONNECTION_TIMED_OUT', 'CONNECTION_INTERRUPTED', 'CONNECTION_CERTIFICATE_INVALID']
+      .map((code): [string, ModelDiscoveryErrorCode, Failure] => [code, 'network', { code: failureCode(code)! }]),
+    ['测试超时', 'network', { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote('error.connectionTestTimeout', { seconds: 30 }) }],
+    ['请求太频繁', 'network', { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote('error.connectionTestRateLimited', { status: 429 }) }],
+    ['服务商出错', 'network', { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote('error.modelRequestHttp', { status: 503 }) }],
+    ['代理没开', 'proxy', { code: 'PROXY_UNREACHABLE' }],
+  ])('%s：列表和测试是同一个原因，只显示测试那一处', async (_name, reason, failure) => {
+    useLLMStore.setState({ discoverModels: async () => ({ success: false, reason }) })
+    await renderForm('zh-CN', async () => ({ success: false, failure }))
+    await click('获取模型列表')
+    const listed = reason === 'proxy' ? '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。' : '取不到模型列表，请检查网络，或直接填写模型名称。'
+    expect(occurrences(listed)).toBe(1)
+    await click('测试连接')
+    expect(occurrences(listed)).toBe(reason === 'proxy' ? 1 : 0)
+    expect(container!.querySelectorAll('[data-connection-test="failed"]')).toHaveLength(1)
   })
 
   it('测试失败后再取一次列表，新的失败照样显示', async () => {

@@ -8,7 +8,7 @@ const note = n => `> 本大纲已覆盖至第 ${n} 章（全书 24 章），其�
 const chapters = (...numbers) => numbers.map(n => `## 第${n}章：AI${n}\nAI写的第${n}章，林岚追查第${n}条线索。`).join('\n\n')
 const RENAMED = `# 我的大纲\n\n${chapters(1, 2, 3)}\n\n${note(3)}`
 const BARE_LAST = `# 情节大纲\n\n${chapters(1, 2, 3)}\n\n${note(3)}\n\n## 第4章：作者4\n作者写的第4章。\n\n## 第5章：作者5`
-const SPLITS_ENTRY = '这个范围会切开已有的章节条目，或大纲里的分批说明和正文对不上。请换起止章；说明对不上时，补齐缺的章，有章只有标题时先补上内容，再从最后一章起选。'
+const SPLITS_ENTRY = '选的范围和大纲对不上。请换起止章，或补齐缺的内容。'
 
 export const TITLE_1159_SCENARIOS = {
   'outline-1159-title': { model: true, setup: seedArch({ clear: ['synopsis'], totalChapters: 24, core: { synopsis: RENAMED } }), run: async context => {

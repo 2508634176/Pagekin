@@ -85,7 +85,7 @@ describe('legacy character roster repair public workflow seam', () => {
     installVela(invoke)
 
     await expect(migrateLegacyCharacterRoster(projectPath)).rejects
-      .toThrow('A legacy cast repair run already exists. View or resume it explicitly; starting over is a separate choice.')
+      .toThrow('There is a record of an earlier cast repair. View it first.')
   })
 
   it('英文界面下修复确认后旧版角色名单换了修复方式：报英文说明，不报内部错误码（#408）', async () => {
@@ -102,6 +102,6 @@ describe('legacy character roster repair public workflow seam', () => {
 
     const failure = await migrateLegacyCharacterRoster(projectPath).then(() => null, (error: unknown) => error as Error)
     expect(failure?.message).not.toMatch(/LEGACY_ROSTER_|\p{Script=Han}/u)
-    expect(failure?.message).toMatch(/legacy cast/)
+    expect(failure?.message).toMatch(/cast just changed/)
   })
 })
