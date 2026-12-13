@@ -411,9 +411,9 @@ describe('ProjectBackupPanel', () => {
     [{ errorCode: 'PORTABLE_CONTEXT_INVALID', error: 'PORTABLE_CONTEXT_INVALID' },
       '没有导出，中途换了作品。请重新打开作品再导出。'],
     [{ errorCode: 'PORTABLE_ASSET_UNSAFE', error: 'PORTABLE_ASSET_UNSAFE' },
-      '作品文件夹里有认不出的文件。请反馈给我们。'],
+      '作品文件夹里有链接或认不出的文件。请反馈给我们。'],
     [{ errorCode: 'PORTABLE_ARCHIVE_SOURCE_UNSAFE', error: 'PORTABLE_ARCHIVE_SOURCE_UNSAFE' },
-      '作品文件夹里有认不出的文件。请反馈给我们。'],
+      '作品文件夹里有链接或认不出的文件。请反馈给我们。'],
     [{ errorCode: 'PORTABLE_UNSAFE_PROJECTION', error: 'PORTABLE_UNSAFE_PROJECTION', failure: { code: 'PORTABLE_UNSAFE_PROJECTION' } },
       '没有导出，有项数据放不进存档。请反馈给我们。'],
     [{ errorCode: 'PORTABLE_EXPORT_AVATAR_DAMAGED', error: 'PORTABLE_EXPORT_AVATAR_DAMAGED' },
@@ -497,7 +497,7 @@ describe('ProjectBackupPanel', () => {
     ['CLOUD_BACKUP_CANCELLED', '已取消，作品没有改动。'],
     ['CLOUD_BACKUP_RESTORE_FAILED', '恢复没完成。所选位置若有没恢复完的副本，可以删掉。'],
     ['CLOUD_BACKUP_FAILED', '云备份出错，作品没有改动。请再试一次。'],
-    ['CLOUD_BACKUP_ENDPOINT_INVALID', '地址要以 https:// 开头，不能带 ?、# 或密码。'],
+    ['CLOUD_BACKUP_ENDPOINT_INVALID', '地址要以 https:// 开头，不带 ?、# 和账号密码。'],
     ['CLOUD_BACKUP_BOOK_ID_INVALID', '云书标识只能用英文、数字和 ._:@+-，开头不能是符号。'],
   ])('云备份操作失败（%s）：说出原因，不露原码（#702）', async (errorCode, expected) => {
     invoke.mockImplementation(async (channel: string) => {
@@ -791,7 +791,7 @@ describe('ProjectBackupPanel', () => {
     await act(async () => button('清除本机凭据').click())
     await act(async () => button('确认清除本机凭据').click())
 
-    expect(container.textContent).toContain('登录信息已清除')
+    expect(container.textContent).toContain('本机凭据已清除')
     expect(container.textContent).not.toContain('CLOUD_BACKUP_')
   })
 

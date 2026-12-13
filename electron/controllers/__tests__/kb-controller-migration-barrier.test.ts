@@ -58,8 +58,8 @@ beforeEach(() => {
 
 describe('knowledge-base controller migration barrier', () => {
   it.each([
-    ['zh-CN', '旧知识库数据坏了，请修好 vectors.json 再试。'],
-    ['en-US', 'The old knowledge base data is damaged. Repair vectors.json, then try again.'],
+    ['zh-CN', '旧知识库数据要修复。请修好 vectors.json 再试。'],
+    ['en-US', 'The old knowledge base data must be repaired first. Fix vectors.json, then try again.'],
   ])('maps blocked search to a localized success:false result for %s', async (locale, expectedError) => {
     mocks.locale = locale
     mocks.run.mockImplementation(async (operation: (kb: { searchKnowledgeFTS: () => Promise<never> }) => unknown) => (
@@ -92,7 +92,7 @@ describe('knowledge-base controller migration barrier', () => {
       success: false,
       errorCode: LEGACY_VECTOR_MIGRATION_BLOCKED,
       failure: { code: LEGACY_VECTOR_MIGRATION_BLOCKED },
-      error: 'The old knowledge base data is damaged. Repair vectors.json, then try again.',
+      error: 'The old knowledge base data must be repaired first. Fix vectors.json, then try again.',
     })
   })
 

@@ -346,7 +346,7 @@ async function main() {
       dialog = await openAuthorDialog()
       await dialog.getByTestId('import-source-choose').click()
       const invalidPickerEvidence = chooseNativeFile(invalidFile)
-      await dialog.getByText(/只有章节标题，没有可导入的正文/).waitFor({ state: 'visible', timeout: 30_000 })
+      await dialog.getByText(/有文件只有标题，没有正文/).waitFor({ state: 'visible', timeout: 30_000 })
       assert.deepEqual(dbFacts(aDbPath), beforeA)
       assert.deepEqual(dbFacts(bDbPath), beforeB)
       assert.equal(hash(invalidFile), invalidSha)

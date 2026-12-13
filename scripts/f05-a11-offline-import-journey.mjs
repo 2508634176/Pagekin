@@ -650,7 +650,7 @@ async function verify(source) {
     const target = path.join(targetParent, 's-新版副本')
     if (legacyV025) {
       const code = 'LEGACY_IMPORT_ROSTER_UNAVAILABLE'
-      await session.page.locator('[role="status"]').filter({ hasText: '导入时出了问题' })
+      await session.page.locator('[role="status"]').filter({ hasText: '导入出错' })
         .waitFor({ state: 'visible', timeout: 30_000 })
       assert.deepEqual(await session.app.evaluate(() => globalThis.__a11ImportResults), [{ state: 'blocked', code }],
         'Import was refused because the roster is unavailable, not for another reason')

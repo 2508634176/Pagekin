@@ -135,7 +135,7 @@ async function stopBeforeSend(context) {
   const stepError = await failedStepError(page)
   await page.waitForTimeout(400)
   await shoot('f537-stop-before-send-card')
-  assert.match(stepError, /请求到上限，已导入的都在。/u, stepError)
+  assert.match(stepError, /次数或时长用完，已导入的都在。/u, stepError)
   assert.match(stepError, /请到「小说拆解与仿写」继续导入。/u, stepError)
   assert.doesNotMatch(stepError, /[A-Z]{3,}_[A-Z]/u, '运行卡片的说明不露错误码')
   return { stepError }

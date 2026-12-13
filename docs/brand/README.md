@@ -66,7 +66,7 @@
 - 改了 `tokens.css` 后，运行 `node scripts/brand/paper-ink-tokens.mjs --write` 重新生成，`DESIGN.md` 顶部的数值也一起更新。
 - 运行 `node scripts/brand/paper-ink-tokens.mjs --check` 核对本表和 `DESIGN.md` 的数值与源码一致、两页的链接都能解析。不一致时退出码为 1。`pnpm lint` 会运行它。
 
-用途取自 [`design-system.md`](../design/2026-10-11-frontend-redesign/design-system.md) 的「令牌」表，取值规则见[实现说明](../agents/implementation-notes.md#纸墨令牌与原语)。`primitives.css` 里的 `--pi-*` 是组件内部变量，不是令牌，不列在表里。
+「用途」一列写在 `paper-ink-tokens.mjs` 的 `CATEGORIES` 里，取值规则见[实现说明](../agents/implementation-notes.md#纸墨令牌与原语)。`primitives.css` 里的 `--pi-*` 是组件内部变量，不是令牌，不列在表里。
 
 <!-- paper-ink-tokens:start -->
 

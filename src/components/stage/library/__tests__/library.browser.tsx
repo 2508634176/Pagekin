@@ -371,13 +371,12 @@ describe('导入旧项目副本被拒时的提示', () => {
     })
   }
 
-  it('选的不是旧项目：说明原因和原文件没动，指向界面上真实存在的入口，不露错误码', async () => {
+  it('选的不是旧项目：说明原因，指向界面上真实存在的入口，不露错误码', async () => {
     answerImport(() => ({ state: 'blocked', code: 'LEGACY_IMPORT_NOT_LEGACY_PROJECT' }))
     const shown = await importAndReadNotice('导入旧项目副本')
     expect(shown).not.toContain('LEGACY_IMPORT')
-    expect(shown).toContain('没导入，旧项目没动。')
     expect(shown).toContain('这不是旧项目')
-    for (const entry of ['打开作品']) {
+    for (const entry of ['小说拆解与仿写', '打开作品']) {
       expect(shown).toContain(`「${entry}」`)
       expect(button(entry), `界面上有「${entry}」按钮`).toBeTruthy()
     }
@@ -388,9 +387,8 @@ describe('导入旧项目副本被拒时的提示', () => {
     answerImport(() => ({ state: 'blocked', code: 'LEGACY_IMPORT_NOT_LEGACY_PROJECT' }))
     const shown = await importAndReadNotice('Import an old project copy')
     expect(shown).not.toContain('LEGACY_IMPORT')
-    expect(shown).toContain('Nothing was imported. The old project is unchanged.')
     expect(shown).toContain('This is not an old project')
-    for (const entry of ['Open a book']) {
+    for (const entry of ['Novel breakdown & imitation', 'Open a book']) {
       expect(shown).toContain(entry)
       expect(button(entry), `the "${entry}" button exists`).toBeTruthy()
     }
