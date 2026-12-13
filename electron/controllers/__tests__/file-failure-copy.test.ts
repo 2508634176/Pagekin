@@ -155,8 +155,8 @@ describe('文件助手用不了时说清原因和办法', () => {
     (error: unknown) => failureText(locale, reasonOf(error)),
   )
   const cases = [
-    ['SECURE_FS_HELPER_UNAVAILABLE', '作品还在，手写照常保存。书童的文件助手用不了，多半是被杀毒软件拦截了，所以 AI 写作、导入文件和导出小说用不了。请在杀毒软件的隔离区恢复它并设为信任，或重新安装书童。'],
-    ['SECURE_FS_HELPER_UNAVAILABLE_MACOS', '作品还在，手写照常保存。书童的文件助手用不了，所以 AI 写作、导入文件和导出小说用不了。请重新安装书童。'],
+    ['SECURE_FS_HELPER_UNAVAILABLE', '作品还在，手写的设定和正文照常保存。书童的文件助手用不了，多半是被杀毒软件拦截了，所以 AI 写作、导入文件和导出小说用不了。请在杀毒软件的隔离区恢复它并设为信任，或重新安装书童。'],
+    ['SECURE_FS_HELPER_UNAVAILABLE_MACOS', '作品还在，手写的设定和正文照常保存。书童的文件助手用不了，所以 AI 写作、导入文件和导出小说用不了。请重新安装书童。'],
     ['SECURE_FS_HELPER_TIMEOUT', '作品还在，但书童的文件助手太久没有回应，这次操作可能没完成。请稍后再试，还不行就重启书童。'],
   ] as const
 
