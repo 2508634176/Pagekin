@@ -82,6 +82,7 @@ jobs:
           test "$CONFIRMATION" = "PROMOTE_QUALIFIED_DESKTOP_RELEASE"
           test "$(node --version)" = "v22.23.1"
           test -f "$PROFILE_PATH"
+          [[ "$RELEASE_NOTES_PATH" =~ ^\.release/notes/[A-Za-z0-9._-]+\.md$ ]]
           test -f "$RELEASE_NOTES_PATH"
           test -s .release/release-notes-footer.md
           { cat "$RELEASE_NOTES_PATH"; printf '\n\n'; cat .release/release-notes-footer.md; } > release-notes-with-footer.md

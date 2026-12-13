@@ -74,10 +74,12 @@ describe('cross-platform runtime artifact promotion workflow contract', () => {
 
     expect(footer).toContain('star Pagekin at the top right of this page')
     expect(footer).toContain('点页面右上角的 ⭐ Star')
+    const guard = verify.indexOf('[[ "$RELEASE_NOTES_PATH" =~ ^\\.release/notes/[A-Za-z0-9._-]+\\.md$ ]]')
     const append = verify.indexOf('cat .release/release-notes-footer.md; } > release-notes-with-footer.md')
     const reassign = verify.indexOf('RELEASE_NOTES_PATH=release-notes-with-footer.md')
     const use = verify.indexOf('--release-notes "$RELEASE_NOTES_PATH"')
-    expect(append).toBeGreaterThan(0)
+    expect(guard).toBeGreaterThan(0)
+    expect(append).toBeGreaterThan(guard)
     expect(reassign).toBeGreaterThan(append)
     expect(use).toBeGreaterThan(reassign)
   })
