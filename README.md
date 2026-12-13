@@ -1,6 +1,6 @@
 <div align="center">
 
-[English](README_en.md) | **中文** | [日本語](README_ja.md) | [Türkçe](README_tr.md)
+[English](README_en.md) | **中文** | [日本語](README_ja.md)
 
 <img src="docs/assets/brand/pagekin-icon-256.png" width="96" height="96" alt="书童 Pagekin Logo：一张卷起页角的纸，两只圆眼睛" />
 
