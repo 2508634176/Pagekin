@@ -278,7 +278,7 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
       assertPlanningActionRange({ from: start, to: end })
       if (end > total || (rangeMode === 'range' && start < frozenAppendStart)) throw new Error('range')
     } catch {
-      setLaunchError(text(`请选择有效的连续 1–${PLANNING_ACTION_CHAPTER_LIMIT} 章。全量范围过大时请改选数量或范围。`, `Select 1-${PLANNING_ACTION_CHAPTER_LIMIT} valid consecutive chapters. If the full range is larger, choose a quantity or range.`, `連続する1–${PLANNING_ACTION_CHAPTER_LIMIT}章を選んでください。全章では上限を超える場合は、章数か範囲を指定してください。`))
+      setLaunchError(text(`请选连续的 1–${PLANNING_ACTION_CHAPTER_LIMIT} 章。`, `Select 1–${PLANNING_ACTION_CHAPTER_LIMIT} consecutive chapters.`, `連続する1–${PLANNING_ACTION_CHAPTER_LIMIT}章を選んでください。`))
       return
     }
     let target: number

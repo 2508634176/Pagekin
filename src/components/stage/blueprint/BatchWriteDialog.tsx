@@ -148,9 +148,9 @@ function BatchWriteDialogSession(props: BatchChapterProps) {
             ? text(`即将自动定稿第 ${start}～${end} 章`, `About to auto-finalize chapters ${start}–${end}`, `第${start}–${end}章を自動定稿します`)
             : text('自动定稿跳过逐章审稿', 'Auto-finalize skips chapter-by-chapter review', '自動定稿では章ごとのレビューを省略します')}
           >
-            {text('章节会提交为只读正文，同时发布实体稿并运行角色与连续性后处理；任一后处理最终失败时任务立即停止。',
-              'Chapters are committed as read-only manuscript, published, and run through character and continuity post-processing. The task stops as soon as any step ultimately fails.',
-              '各章を読み取り専用の本文として確定し、原稿ファイルの公開と、人物・連続性の後処理を行います。後処理のいずれかが最終的に失敗すると、タスクは直ちに停止します。')}
+            {text('定稿后正文只读。后处理有一步失败就会停下。',
+              'Finalized chapters are read-only. The task stops if any step after finalization fails.',
+              '定稿した章は読み取り専用です。定稿後の処理が失敗すると停止します。')}
           </Notice>
         )}
 

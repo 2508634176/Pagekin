@@ -421,7 +421,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
     const shownFailure = runFailure(run, shown('zh-CN'))
     expect([shownFailure.canResumeOutline, shownFailure.canRestartOutline]).toEqual([true, false])
     expect(shownFailure.presentation.reason).toBe((thrown as Error).message)
-    expect(shownFailure.presentation.reason).toContain('点「继续生成情节大纲」接着写第 1–100 章')
+    expect(shownFailure.presentation.reason).toContain('点「继续生成情节大纲」')
   })
 
   it.each(['zh-CN', 'en-US'] as const)('情节大纲请求中途失败仍可续写，码是中断原因（%s）', async locale => {
@@ -442,7 +442,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
     expect([shownFailure.canResumeOutline, shownFailure.canRestartOutline]).toEqual([true, false])
     expect(shownFailure.presentation.reason).toBe((thrown as Error).message)
     if (locale === 'zh-CN') expect((thrown as Error).message).toMatch(/中断原因：AI 模型出错了，请到「设置 → AI 模型」测试连接。$/u)
-    else expect((thrown as Error).message).toMatch(/“Generate story architecture”\.\nReason: The AI model failed\. Test its connection in Settings > AI models\.$/u)
+    else expect((thrown as Error).message).toMatch(/“Continue plot outline”\.\nReason: The AI model failed\. Test its connection in Settings > AI models\.$/u)
   })
 
   it('uses writing language, not UI locale, for the visible incomplete note', async () => {
@@ -527,7 +527,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
     const command = makeCommand({ resumeSynopsis: true })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('在中断后变了，不能接着生成')
+      .rejects.toThrow('大纲不能接着写')
     expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
   })
 
@@ -560,7 +560,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
       ? makeCommand({ resumeSynopsis: true })
       : makeCommand({ synopsisRange: requestedRange })
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('缺少生成时的输入记录')
+      .rejects.toThrow('旧版大纲不能接着写')
 
     expect(generateStream).not.toHaveBeenCalled()
     expect(harness.partialWrites).toHaveLength(0)
@@ -661,7 +661,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
     const harness = harnessWith(prior, dbOutline)
     mainOwnedResponses(harness, `第20章：重复旧章\n${'此标题越界，不应覆盖已确认前缀。'.repeat(6)}\n\n${progressLine(21, 100, 100)}`)
 
-    await expect(makeCommand({ synopsisRange: { from: 21, to: 100 } }, true).execute({ step: {}, context, callbacks })).rejects.toThrow('越界')
+    await expect(makeCommand({ synopsisRange: { from: 21, to: 100 } }, true).execute({ step: {}, context, callbacks })).rejects.toThrow('大纲缺章或顺序乱了')
 
     expect(harness.partialWrites.at(-1)).toMatchObject(prior)
     expect(harness.synopsisCommits).toHaveLength(0)
@@ -693,7 +693,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
     const harness = harnessWith({ synopsis_result: prefixBody, synopsis_covered_to: 20, synopsis_range: { from: 1, to: 20 }, synopsis_facts_fingerprint: '旧源指纹', synopsis_db_hash: dbHashOf(dbOutline), synopsis_step_guidance: '' }, dbOutline)
     const generation = mainOwnedResponses(harness, '不会发送')
 
-    await expect(makeCommand({ synopsisRange: { from: 21, to: 100 } }, true).execute({ step: {}, context, callbacks })).rejects.toThrow('在上次生成后变了，已有大纲接不上')
+    await expect(makeCommand({ synopsisRange: { from: 21, to: 100 } }, true).execute({ step: {}, context, callbacks })).rejects.toThrow('旧大纲接不上')
 
     expect(generation.execute).not.toHaveBeenCalled()
     expect(harness.synopsisCommits).toHaveLength(0)
@@ -776,7 +776,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
     const command = makeCommand({ synopsisRange: { from: 10, to: 30 } })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('已包含在已确认大纲中')
+      .rejects.toThrow('已有大纲')
     expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
   })
 
@@ -794,7 +794,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
     const command = makeCommand({ synopsisRange: { from: 41, to: 60 } })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('先完成该批次')
+      .rejects.toThrow('请先接着写完')
     expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
   })
 
@@ -825,7 +825,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
     expect(prompt).toContain('不得使用“第N章”或“第N–M章”标题')
   })
 
-  it('P1：续批时 DB 大纲已被手动修改 → 拒绝续批（不覆盖用户修改）', async () => {
+  it('P1：续批时 DB 大纲手动改过 → 拒绝续批（不覆盖用户修改）', async () => {
     const prefixBody = '## 第一卷\n\n第一章至第二十章已确认大纲内容（长度足够的已确认前缀）。'.repeat(3)
     const dbOutline = `# 情节大纲\n\n${prefixBody}\n\n> 本大纲已覆盖至第 20 章（全书 100 章），其余章节将在后续批次继续生成。\n`
     const editedDbOutline = dbOutline.replace('第一章', '第一章（手动修订后的新表述）')
@@ -842,7 +842,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
     const command = makeCommand({ synopsisRange: { from: 21, to: 100 } })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('已被手动修改')
+      .rejects.toThrow('手动改过')
     expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
     expect(harness.coreUpdates).toHaveLength(0)
   })
@@ -879,7 +879,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
 
     expect(failure).toBeInstanceOf(Error)
     expect(failure).not.toBeInstanceOf(PlotOutlineResumeAvailableError)
-    expect(String((failure as Error).message)).toContain('不能自动续写')
+    expect(String((failure as Error).message)).toContain('大纲缺章或顺序乱了，没有保存')
     expect(harness.partialWrites).toHaveLength(0)
     expect(harness.synopsisCommits).toHaveLength(0)
   })
@@ -902,7 +902,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
       expect(harness.coreUpdates.at(-1)?.synopsis).toContain('本大纲未完成')
     } else {
       expect(failure).not.toBeInstanceOf(PlotOutlineResumeAvailableError)
-      expect(String((failure as Error).message)).toContain('不能自动续写')
+      expect(String((failure as Error).message)).toContain('大纲缺章或顺序乱了，没有保存')
       expect(harness.partialWrites).toHaveLength(0)
       expect(harness.coreUpdates).toHaveLength(0)
     }
@@ -918,7 +918,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
 
     expect(failure).toBeInstanceOf(Error)
     expect(failure).not.toBeInstanceOf(PlotOutlineResumeAvailableError)
-    expect(String((failure as Error).message)).toContain('不能自动续写')
+    expect(String((failure as Error).message)).toContain('大纲缺章或顺序乱了，没有保存')
     expect(harness.partialWrites).toHaveLength(0)
     expect(harness.coreUpdates).toHaveLength(0)
   })
@@ -1080,7 +1080,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
 
     expect(failure).toBeInstanceOf(Error)
     expect(failure).not.toBeInstanceOf(PlotOutlineResumeAvailableError)
-    expect(String((failure as Error).message)).toContain('不能自动续写')
+    expect(String((failure as Error).message)).toContain('大纲缺章或顺序乱了，没有保存')
     expect(harness.partialWrites).toHaveLength(0)
     expect(harness.synopsisCommits).toHaveLength(0)
   })

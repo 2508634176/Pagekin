@@ -74,7 +74,7 @@ export async function resolveDirectoryContinuation(params: DirectoryWorkflowPara
   const pacing = terminal.authorInputs?.find(item => item.id === 'directory:pacing-guidance')
   const config = terminal.authorInputs?.find(item => item.id === 'directory:author-config')
   if (!pacing || !config) {
-    throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('旧目录进度缺少冻结作者输入，不能自动继续；已保存蓝图保持不变。', 'This older blueprint progress has no frozen author input, so it cannot continue automatically. The saved blueprints are unchanged.', '以前の生成時に作者の入力が記録されていないため、自動で再開できません。保存済みのブループリントはそのまま残っています。') })
+    throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('旧的蓝图进度不能接着生成，已存的没变。请重新生成。', 'The old blueprint run can’t be continued; saved blueprints are unchanged. Generate again.', '以前のブループリント生成は続けられません。保存済みの内容は元のままです。もう一度生成してください。') })
   }
   const authorConfig: DirectoryWorkflowProjectSnapshot['novelConfig'] = JSON.parse(config.text)
   if (!authorConfig || !Number.isSafeInteger(authorConfig.totalChapters) || authorConfig.totalChapters < terminal.remainingRange.endChapter) throw new Error('DIRECTORY_FROZEN_CONFIG_INVALID')

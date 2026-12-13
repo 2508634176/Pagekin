@@ -612,16 +612,16 @@ describe('directory workflow project context', () => {
 
     it('候选已进恢复稿：写明原有蓝图未改动、内容在恢复稿里，并带上稳定错误码', async () => {
       const { failure } = await failGeneration('zh-CN', { draft: '{"blueprints":[{"chapterNumber":13' })
-      expect(failure.message).toBe('原有蓝图未改动，已生成的内容存入了恢复稿。蓝图生成失败，可点「编辑恢复稿」或重新生成。')
+      expect(failure.message).toBe('蓝图没生成完，原蓝图没变。已写的在恢复稿里。')
       expect(failure.message).not.toContain('provider-secret')
       expect(failure.code).toBe('GENERATION_STORAGE_FAILED')
     })
 
     it('英文、日文界面同样写明内容在恢复稿里', async () => {
       expect((await failGeneration('en-US', { draft: 'candidate' })).failure.message)
-        .toBe('Your existing blueprints are unchanged, and the generated text is in the recovery draft. Generation failed. Click Edit recovery draft, or generate again.')
+        .toBe('The blueprint was not finished and the original is unchanged. What was written is in the recovery draft.')
       expect((await failGeneration('ja-JP', { draft: 'candidate' })).failure.message)
-        .toBe('既存のブループリントは変更されていません。生成した内容は復元稿にあります。生成に失敗したため、「復元稿を編集」で編集するか、もう一度生成してください。')
+        .toBe('ブループリントは最後まで生成されませんでした。元の内容はそのままで、書けた分は復元稿にあります。')
     })
 
     it('恢复稿里没有内容：只写原有蓝图未改动、可重试，不提恢复稿', async () => {
@@ -658,7 +658,7 @@ describe('directory workflow project context', () => {
       stubIpcInvoke(null)
       const directoryCommand = await import('../commands/directory.command')
       const partial = new directoryCommand.DirectoryPartialCommitError({ startChapter: 13, endChapter: 14 } as never, { startChapter: 15, endChapter: 16 },
-        {} as never, { code: 'DIRECTORY_PARTIAL_COMMIT' }, '已保存第 13–14 章完整蓝图；第 15–16 章未完成。原运行的候选与失败原因已保留。')
+        {} as never, { code: 'DIRECTORY_PARTIAL_COMMIT' }, '已存到第 14 章，第 15–16 章没写完。请接着生成。')
       vi.spyOn(directoryCommand.GenerateDirectoryCommand.prototype, 'execute').mockRejectedValue(partial)
       const workflow = createDirectoryWorkflow({ mode: 'full' }, projectA.path, projectSession, 'zh-CN')
       await expect(workflow.steps[1].executor(workflowStep('生成蓝图'), { runId: '903-partial', projectPath: projectA.path, projectSession, writingLanguage: 'zh-CN',
@@ -817,6 +817,6 @@ describe('durable directory continuation selection', () => {
   it('英文界面下旧进度缺少冻结作者输入：说明是英文（#471）', async () => {
     arrange([{ ...base, authorInputs: [] }])
     await expect(resolveDirectoryContinuation({ mode: 'full', continueDirectoryOperationId: base.operationId }, session, 'en-US'))
-      .rejects.toThrow(/^This older blueprint progress has no frozen author input/u)
+      .rejects.toThrow(/^The old blueprint run can’t be continued/u)
   })
 })

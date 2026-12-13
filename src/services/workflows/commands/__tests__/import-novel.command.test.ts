@@ -860,7 +860,7 @@ describe('InferGlobalSettingsCommand', () => {
     useFakeModelStream.setState({ generateStream })
 
     await expect(new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks }))
-      .rejects.toThrow(/本次请求长度限制/)
+      .rejects.toThrow(/内容太长没写完/)
     expect(generateStream).toHaveBeenCalledTimes(2)
     expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([
       'kb:search', 'kb:search', 'kb:search', 'kb:search',

@@ -458,13 +458,13 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
             )}
           >
             {staleReasons.has('edited') && text('修稿生成之后正文又改过，合并会覆盖这些修改。', 'The text changed after the revision was generated, so merging would overwrite those edits. ', '改稿後に本文が変更されたため、マージするとその変更が失われます。')}
-            {staleReasons.has('unsourced') && text('较早的修稿没有记下生成时依据的正文，无法确认合并会不会覆盖之后的修改。', 'An older revision did not record the text it was generated from, so there is no way to tell whether merging would overwrite later edits. ', '古い改稿には元の本文の記録がなく、マージするとその後の変更が失われるか確認できません。')}
+            {staleReasons.has('unsourced') && text('旧修稿没记下原文，合并可能盖掉你后来的修改。', 'An older revision has no record of its source text; merging could overwrite later edits. ', '古い改稿には元の本文の記録がなく、マージすると後の変更が消えるおそれがあります。')}
             {text('可以查看修稿手动摘取，或丢弃后重新修稿。', 'View it to copy parts by hand, or discard it and revise again.', '改稿を開いて必要な箇所をコピーするか、破棄してもう一度改稿できます。')}
           </Notice>
         )}
         {draft.finalizationConflict && (
           <Notice tone="warn" title={text('已保留后续编辑', 'Later edits kept', '定稿後の編集は保持されています。')}>
-            {text('定稿完成事件没有覆盖这次编辑；请先处理本地后续修改与已定稿版本的差异。', 'Finalization did not overwrite this edit. Resolve the difference between your later local changes and the finalized version first.', '定稿しても、その後の編集内容は上書きされていません。先に手元の変更と定稿の差分を確認して反映してください。')}
+            {text('你在定稿后又改过正文。请先对比两版，再决定留哪版。', 'You edited the text after finalizing. Compare the two versions and decide which to keep.', '定稿後に本文が編集されました。2 つの版を比べて、残す方を決めてください。')}
           </Notice>
         )}
       </div>

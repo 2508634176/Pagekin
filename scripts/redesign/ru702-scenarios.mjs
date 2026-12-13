@@ -70,7 +70,7 @@ export const RU702_SCENARIOS = {
   'ru702-blueprint-continue': { model: true, setup: context => seedStageSample(context, { landOnChapter3: false, beforeReload: deleteChapter3Drafts }),
     run: async context => {
       const measured = await blocked(ZH, false)(context)
-      assert.equal(measured.shown, '这份恢复稿没法继续，作品没有改动。它生成之后，所依据的蓝图、设定、前文或模型设置等有了变化。需要的内容先复制，再点「不再恢复」。')
+      assert.equal(measured.shown, '不能继续，蓝图或设定等改过了。要用的内容请先复制。')
       return measured
     } },
   'ru702-blueprint-continue-en': { model: true, setup: context => seedStageSample(context, { landOnChapter3: false, beforeReload: deleteChapter3Drafts }),

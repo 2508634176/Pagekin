@@ -120,13 +120,13 @@ describe('角色、审稿修订与定稿通道失败时作者看不到主进程�
 
 const VERBATIM: ReadonlyArray<readonly [string, () => Promise<string>, string]> = [
   ['角色提议依据的设定变了', () => { ownerFails('approveCharacterProposal', new Error('CHARACTER_PROPOSAL_SOURCE_CHANGED')); return thrownText(invoke('character-proposal:approve', {}), 'zh-CN') },
-    '生成期间，它依据的设定、蓝图或前文有了变化，结果没有保存。请重新生成。'],
+    '没有保存，期间设定、蓝图或前文改过。请重新生成。'],
   ['角色状态在建议后被改过', () => { ownerFails('decideFinalizedCharacterStateCandidate', new Error('FINALIZED_CHARACTER_STATE_FIELD_CONFLICT')); return thrownText(invoke('finalized-character:decide-state-candidate', {}), 'zh-CN') },
-    '这个角色的这项状态在建议生成后被改过，本次没有采用。刷新后重新判断。'],
+    '没有采用，这项状态后来被改过。请刷新再看。'],
   ['审稿期间原稿被改', () => { ownerFails('commitReview', new Error('SOURCE_DRAFT_CHANGED')); return thrownText(invoke('review-revision:commit-review', {}), 'zh-CN', displayedErrorMessage) },
-    '原稿在 AI 处理期间被改动，结果没有保存。请重新打开当前稿后再试。'],
+    '没有保存，原稿中途被改过。请打开当前稿再试。'],
   ['沿用旧角色卡时来源变了', () => { ownerFails('adoptLegacyCards', new Error('LEGACY_ROSTER_ADOPTION_SOURCE_CHANGED')); return thrownText(invoke('legacy-roster:adopt-existing', {}), 'zh-CN', displayedErrorMessage) },
-    '生成期间，它依据的设定、蓝图或前文有了变化，结果没有保存。请重新生成。'],
+    '没有保存，期间设定、蓝图或前文改过。请重新生成。'],
   ['生成请求没有码的失败', () => { ownerFails('approveCharacterProposal', new RangeError('Invalid array length')); return thrownText(invoke('character-proposal:approve', {}), 'zh-CN') },
     '生成出错，结果没有保存。请重试。'],
   ['这一稿已用不同内容定稿', () => {

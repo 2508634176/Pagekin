@@ -35,18 +35,16 @@ export default function GapNotice({ gap, blueprint, unsaved, trashed, onWrite, o
   const addLabel = text(`补上第 ${head} 章蓝图`, `Add chapter ${head} blueprint`, `第${head}章のブループリントを追加`)
 
   const order = many
-    ? text(`要从第 ${head} 章起逐章写，前一章定稿后才能写下一章。`,
-        `Write them one at a time from Chapter ${head}; each opens once the one before it is finalized. `,
-        `第${head}章から順に執筆します。前の章を定稿すると次の章を執筆できます。`)
+    ? text(`请从第 ${head} 章起逐章写。`, `Write them one at a time from chapter ${head}. `, `第${head}章から順に執筆してください。`)
     : ''
   const nextStep = order + (blueprint && unsaved
     ? text(`先保存第 ${head} 章蓝图，再写这一章。`, `Save the chapter ${head} blueprint first, then write it.`, `先に第${head}章のブループリントを保存してから、この章を執筆してください。`)
     : blueprint
-    ? text(`点「${writeLabel}」在原位置重写。`, `Choose “${writeLabel}” to rewrite it in place.`, `「${writeLabel}」を選び、元の位置で書き直してください。`)
+    ? text(`点「${writeLabel}」补上。`, `Choose “${writeLabel}” to fill the gap.`, `「${writeLabel}」で補ってください。`)
     : text(
-        `第 ${head} 章的蓝图也没有了，先点「${addLabel}」填好并保存，再写这一章。`,
-        `Chapter ${head}’s blueprint is gone too. Choose “${addLabel}”, fill it in and save, then write it.`,
-        `第${head}章のブループリントもないため、「${addLabel}」で入力・保存してから、この章を執筆してください。`,
+        `蓝图也没了，请先点「${addLabel}」。`,
+        `Its blueprint is gone too. Choose “${addLabel}” first.`,
+        `ブループリントもありません。先に「${addLabel}」を選んでください。`,
       ))
 
   const restore = () => {
@@ -77,12 +75,12 @@ export default function GapNotice({ gap, blueprint, unsaved, trashed, onWrite, o
     return (
       <Notice tone="info" title={text(zhTitle, enTitle, jaTitle)} actions={actions}>
         {canRewrite
-          ? text(`后面的章节照常可写。点「恢复」放回这一章，或者重写它。${order}`,
-              `Later chapters stay writable. Choose “Restore” to put this chapter back, or rewrite it. ${order}`,
-              `後続の章は引き続き執筆できます。「復元」でこの章を戻すか、書き直してください。${order}`)
-          : text(`后面的章节照常可写。点「恢复」放回这一章。${order}`,
-              `Later chapters stay writable. Choose “Restore” to put this chapter back. ${order}`,
-              `後続の章は引き続き執筆できます。「復元」でこの章を戻してください。${order}`)}
+          ? text(`点「恢复」放回这一章，或者重写。${order}`,
+              `Choose “Restore” to put it back, or rewrite it. ${order}`,
+              `「復元」でこの章を戻すか、書き直してください。${order}`)
+          : text(`点「恢复」放回这一章。${order}`,
+              `Choose “Restore” to put it back. ${order}`,
+              `「復元」でこの章を戻してください。${order}`)}
       </Notice>
     )
   }
@@ -91,18 +89,18 @@ export default function GapNotice({ gap, blueprint, unsaved, trashed, onWrite, o
     return (
       <Notice tone="info" title={text(`${zhRange}的正文已删除`, `${enRange} ${many ? 'were' : 'was'} deleted`, `${jaRange}の本文は削除済み`)} actions={actions}>
         {trashed === 'unknown'
-          ? text(`后面的章节都还在，照常可写。${nextStep}`, `Later chapters are untouched and stay writable. ${nextStep}`, `後続の章はすべて残っており、引き続き執筆できます。${nextStep}`)
-          : text(`后面的章节都还在，照常可写。删掉的正文找不回来，${nextStep}`,
-              `Later chapters are untouched and stay writable. The deleted text cannot be recovered. ${nextStep}`,
-              `後続の章はすべて残っており、引き続き執筆できますが、削除した本文は復元できません。${nextStep}`)}
+          ? nextStep
+          : text(`删掉的正文找不回来。${nextStep}`,
+              `The deleted text can’t be recovered. ${nextStep}`,
+              `削除した本文は復元できません。${nextStep}`)}
       </Notice>
     )
   }
   return (
     <Notice tone="warn" title={text(`${zhRange}还没写，后面却已有正文`, `${enRange} ${many ? 'are' : 'is'} unwritten, but later chapters have text`, `${jaRange}は未執筆ですが、後続の章には本文があります`)} actions={actions}>
-      {text(`后面的正文都还在，照常可写。没有删除记录，可能是旧版「小说拆解与仿写」误导入的原文。只是缺${many ? '这几章' : '这一章'}时，${nextStep}确认后面的正文是误导入时才用「清除误导入正文…」，它会清掉全书所有草稿和定稿。`,
-        `Later text is untouched and stays writable. With no deletion record, this may be text the old “Novel breakdown & imitation” imported by mistake. If only ${many ? 'these chapters are' : 'this chapter is'} missing: ${nextStep} Use “Clear imported text…” only if the later text was imported by mistake; it clears every draft and finalized chapter in the book.`,
-        `後続の本文はそのまま残っており、引き続き執筆できます。削除記録がないため、旧版の「小説の分析と模倣」が誤って取り込んだ原文かもしれません。${many ? 'これらの章' : 'この章'}が抜けているだけなら、${nextStep}「誤って取り込んだ本文を消去…」は、後続の本文が誤取り込みだと確認できた場合だけ使ってください。全章の草稿と定稿が消えます。`)}
+      {text(`${nextStep}后面若是误导入的，用「清除误导入正文…」。`,
+        `${nextStep} If the later text was imported by mistake, use “Clear imported text…”.`,
+        `${nextStep}後続の本文が誤取り込みなら、「誤って取り込んだ本文を消去…」を使ってください。`)}
     </Notice>
   )
 }

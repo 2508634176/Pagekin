@@ -727,8 +727,8 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     const received = new Error(`Error invoking remote method 'generation:begin': ${String(rejected)}`)
     const { displayedErrorMessage, failureText, reasonOf } = await import('../../../src/i18n/app-errors')
     expect(displayedErrorMessage('zh-CN' as never, received)).toContain('「first_chapter_draft.json」')
-    expect(failureText('zh-CN' as never, reasonOf(received))).toBe('提示词文件「first_chapter_draft.json」读不出来或格式不对，这次没有生成。请到设置的「提示词模板」里重新保存或删掉这个提示词。')
-    expect(failureText('en-US' as never, reasonOf(received))).toBe('The prompt file "first_chapter_draft.json" cannot be read or is malformed, so nothing was generated. Resave or delete this prompt in Settings > Prompt templates.')
+    expect(failureText('zh-CN' as never, reasonOf(received))).toBe('没有生成，请到「设置 → 提示词模板」修好「first_chapter_draft.json」。')
+    expect(failureText('en-US' as never, reasonOf(received))).toBe('Nothing was generated. Fix “first_chapter_draft.json” in Settings > Prompt templates.')
   })
   it('logs an uncoded failure without request arguments before returning the generic code', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -909,7 +909,7 @@ describe('chapter outline command through registered main IPC and formal CAS', (
 
   it('saves an author recovery prefix under the current lease without model calls or changing the old responsibility', async () => {
     const f = outlineFixture({ chapters: 3, compact: 'fails' })
-    await expect(f.execute()).rejects.toThrow('第 1 章两次都没写成完整的单章大纲')
+    await expect(f.execute()).rejects.toThrow('第 1 章两次没写好，原大纲没变')
     const handle = f.navigation().synopsis_generation_handle
     const attempts = getProjectDb()!.prepare('SELECT attempt_json FROM generation_attempts ORDER BY rowid').all()
     f.reopen()
@@ -990,8 +990,7 @@ describe('chapter outline command through registered main IPC and formal CAS', (
   it('keeps both failed whole-chapter candidates and the formal original after double LENGTH', async () => {
     const f = outlineFixture({ compact: 'fails' }), commit = vi.spyOn(ProjectCoreRepository, 'commitSynopsis')
     const failure: Error = await f.execute().catch(error => error)
-    expect(failure.message).toBe('恢复稿里有已写好的章节，第 1 章最后一次的回复在「原始候选」里，正式大纲没动。第 1 章两次都没写成完整的单章大纲，自动生成停在这里。'
-      + '到「架构」页点「编辑恢复稿」接着生成。')
+    expect(failure.message).toBe('第 1 章两次没写好，原大纲没变。请到恢复稿接着生成。')
     expect(ProjectCoreRepository.get()?.synopsis).toBe('旧正式大纲')
     expect(commit).not.toHaveBeenCalled()
     const handle = f.navigation().synopsis_generation_handle

@@ -158,7 +158,7 @@ describe('运行侧页', () => {
   })
 
   it('大纲保存被来源检查拒绝：失败卡说明原因并只给「打开架构页」，不露错误码', async () => {
-    const reason = '本批第 6 章大纲已生成完，但保存前模型设置、作品设定、提示词模板或写作 Skill 改过，正式保存被拒绝。请到「架构」页重新生成情节大纲，从第 6 章开始。'
+    const reason = '设定或模型改过，没保存。写好的在恢复稿，请从第 6 章重来。'
     const failure: Failure = { code: 'GENERATION_SOURCE_CHANGED', note: note(reason, 'The source changed before saving.', '保存前に元のデータが変更されました。'), recovery: 'restart-plot-outline' }
     useWorkflowStore.setState({ activeRuns: [run('大纲', 'failed', { type: 'architecture_generation', title: '生成故事架构', failure,
       steps: [{ id: 'synopsis', name: { key: 'architecture.synopsis' }, status: 'failed', progress: 0, logs: [], failure }] })] })

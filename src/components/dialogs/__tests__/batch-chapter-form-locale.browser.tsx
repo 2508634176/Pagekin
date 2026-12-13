@@ -75,7 +75,7 @@ it('日文界面下写作前置条件没满足：报出守卫给的具体原因�
 
   await act(async () => host!.querySelector('button')!.click())
 
-  await expect.poll(() => host!.querySelector('p')!.textContent).toBe('章のブループリントがまだありません。\n\n「章のブループリント」で「AIでブループリントを生成」を選んでから、執筆に戻ってください。')
+  await expect.poll(() => host!.querySelector('p')!.textContent).toBe('ブループリントがまだありません。先に「ブループリント」で生成してください。')
 })
 
 it.each([

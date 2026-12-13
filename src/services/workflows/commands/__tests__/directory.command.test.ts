@@ -892,7 +892,7 @@ describe('GenerateDirectoryCommand', () => {
       step: {},
       context: workflowContext(),
       callbacks: stepCallbacks(),
-    })).rejects.toThrow(/已保存第 1–5 章完整蓝图/u)
+    })).rejects.toThrow(/已存到第 5 章/u)
 
     expect(invoke.mock.calls.filter(([channel]) => channel === 'db:blueprint-commit-range')).toHaveLength(1)
     expect(invoke.mock.calls.find(([channel]) => channel === 'db:blueprint-commit-range')?.[1]).toMatchObject({ mode: 'replace-range', startChapter: 1, endChapter: 5 })
@@ -942,7 +942,7 @@ describe('GenerateDirectoryCommand', () => {
       step: {},
       context: workflowContext(),
       callbacks: stepCallbacks(),
-    })).rejects.toThrow(/^原有蓝图未改动。所选章节超出了可生成的范围，请改选章节范围后重试。$/u)
+    })).rejects.toThrow(/^选的章节超出范围，原蓝图没变。请重选章节。$/u)
 
     expect(createRuntime).not.toHaveBeenCalled()
     expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:blueprint-commit-range')
@@ -956,7 +956,7 @@ describe('GenerateDirectoryCommand', () => {
       step: {},
       context: { ...workflowContext(), interfaceLocale: shown('ja-JP') },
       callbacks: stepCallbacks(),
-    })).rejects.toMatchObject({ message: '既存のブループリントは変更していません。選んだ章は生成できる範囲外です。範囲を選び直して、もう一度お試しください。' })
+    })).rejects.toMatchObject({ message: '選んだ章は範囲外です。ブループリントは元のままです。章を選び直してください。' })
   })
 
   it('splits a five-chapter length outcome into ordered 2+3 batches and commits once', async () => {
@@ -1177,7 +1177,7 @@ describe('GenerateDirectoryCommand', () => {
     }).then(() => null, error => error as Error)
 
     expect(failure?.message).not.toMatch(/[\u3400-\u9fff]/u)
-    expect(failure?.message).toBe("Blueprint generation failed. A single item exceeded the model's output limit. Raise Max output tokens in the model's Advanced settings or switch to a model with a larger output limit, then try again.")
+    expect(failure?.message).toBe("Blueprint generation failed. Too long for the model. Raise its max output, or use another model.")
     expect(attempt).toBe(2)
     expect(callbacks.log).toHaveBeenCalledWith(expect.stringContaining(
       'purpose=chapter-blueprint-directory:compact-single:chapter-1 finishReason=length requestedTokens=4096',
@@ -1198,8 +1198,8 @@ describe('GenerateDirectoryCommand', () => {
 
     const english = await run('en-US')
     expect(english?.message).not.toMatch(/code=|reason=|finishReason|[㐀-鿿]/u)
-    expect(english?.message).toBe("Blueprint generation failed. A single item exceeded the model's output limit. Raise Max output tokens in the model's Advanced settings or switch to a model with a larger output limit, then try again.")
-    expect((await run('zh-CN'))?.message).toBe('蓝图生成失败：一项内容就超出了模型输出上限。请在模型的「高级设置」调大「最大输出 Tokens」或换输出上限更大的模型后重试。')
+    expect(english?.message).toBe("Blueprint generation failed. Too long for the model. Raise its max output, or use another model.")
+    expect((await run('zh-CN'))?.message).toBe('蓝图生成失败：内容太长写不下。请调大模型的最大输出，或换个模型。')
     expect(callbacks.log).toHaveBeenCalledWith(expect.stringMatching(/^Blueprint generation failure receipt: attempt=1 .*finishReason=length/u))
   })
 
@@ -1218,12 +1218,12 @@ describe('GenerateDirectoryCommand', () => {
   })
 
   it.each([
-    ['zh-CN', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', '已保存第 1–2 章完整蓝图。第 3–5 章的请求超出了模型能接受的长度，这几章没有生成。请换用上下文更长的模型、调低最大输出 Tokens 或精简要求，再生成这几章。'],
-    ['en-US', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', 'Saved complete blueprints for chapters 1–2. The request for chapters 3–5 was longer than the model accepts, so those chapters were not generated. Switch to a model with a longer context, lower Max output tokens, or shorten the request, then generate them again.'],
-    ['zh-CN', 'GENERATION_PROVIDER_AUTH_FAILED', '已保存第 1–2 章完整蓝图。第 3–5 章没有生成：模型服务拒绝了 API Key，可能填错、过期、没有权限或账户余额不足。请到「设置」的「AI 模型」里检查 API Key，再生成这几章。'],
-    ['en-US', 'GENERATION_PROVIDER_AUTH_FAILED', 'Saved complete blueprints for chapters 1–2. Chapters 3–5 were not generated because the model service rejected the API key. The key may be wrong, expired, or lack permission, or the account balance may be too low. Check the API key in Settings > AI models, then generate them again.'],
-    ['zh-CN', 'PROVIDER_REQUEST_FAILED', '已保存第 1–2 章完整蓝图；第 3–5 章未完成。原运行的候选与失败原因已保留。'],
-    ['en-US', 'PROVIDER_REQUEST_FAILED', 'Saved complete blueprints for chapters 1–2; chapters 3–5 remain incomplete. The original run retains its candidates and failure reason.'],
+    ['zh-CN', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', '已存到第 2 章。后面内容太长，请换模型或精简要求。'],
+    ['en-US', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', 'Saved through chapter 2. The rest is too long; change the model or shorten your guidance.'],
+    ['zh-CN', 'GENERATION_PROVIDER_AUTH_FAILED', '已存到第 2 章。API Key 不可用，请到设置检查。'],
+    ['en-US', 'GENERATION_PROVIDER_AUTH_FAILED', 'Saved through chapter 2. The API key doesn’t work; check it in Settings.'],
+    ['zh-CN', 'PROVIDER_REQUEST_FAILED', '已存到第 2 章，第 3–5 章没写完。请接着生成。'],
+    ['en-US', 'PROVIDER_REQUEST_FAILED', 'Saved through chapter 2; chapters 3–5 are unfinished. Generate them next.'],
   ] as const)('蓝图部分保存后的失败说明保住了什么和缺哪几章（%s，%s）', async (uiLocale, cause, expected) => {
     stubIpcInvoke(successfulCommitHandler())
     let attempt = 0
@@ -1309,8 +1309,8 @@ describe('GenerateDirectoryCommand', () => {
   })
 
   it.each([
-    ['zh-CN', '已保存第 1–2 章完整蓝图。第 3–5 章的请求超出了模型能接受的长度，这几章没有生成。'],
-    ['en-US', 'Saved complete blueprints for chapters 1–2. The request for chapters 3–5 was longer than the model accepts, so those chapters were not generated.'],
+    ['zh-CN', '已存到第 2 章。后面内容太长，请换模型或精简要求。'],
+    ['en-US', 'Saved through chapter 2. The rest is too long; change the model or shorten your guidance.'],
   ] as const)('says which chapters were saved and which were not generated when a later split is rejected as too long (%s)', async (uiLocale, expected) => {
     stubIpcInvoke(successfulCommitHandler())
     let attempt = 0
@@ -1355,7 +1355,7 @@ describe('GenerateDirectoryCommand', () => {
       step: {},
       context: workflowContext(),
       callbacks: stepCallbacks(),
-    })).rejects.toThrow(/已保存第 1–2 章完整蓝图/u)
+    })).rejects.toThrow(/已存到第 2 章/u)
 
     expect(invoke.mock.calls.filter(([channel]) => channel === 'db:blueprint-commit-range')).toHaveLength(1)
     expect(invoke.mock.calls.find(([channel]) => channel === 'db:blueprint-commit-range')?.[1]).toMatchObject({ mode: 'replace-range', startChapter: 1, endChapter: 2 })

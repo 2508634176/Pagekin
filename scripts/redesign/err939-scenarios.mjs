@@ -60,7 +60,7 @@ export const ERR939_SCENARIOS = {
     await page.waitForTimeout(400)
     await shoot('err939-arch-range-ja')
 
-    assert.equal(observed.characters, '章のブループリントがすでにあるため、人物カードを再生成できません。再生成すると、既存のブループリントと執筆済みの章が使えなくなります。\n\n人物を変えるには、人物カードを直接編集してください。')
+    assert.equal(observed.characters, 'ブループリントがあるため、人物カードは再生成できません。カードを直接編集してください。')
     assert.equal(observed.range, `プロットのアウトラインの範囲が無効です。第1–${STAGE_SAMPLE.totalChapters}章の中から、連続する1–10章を選んでください。`)
     return observed
   } },

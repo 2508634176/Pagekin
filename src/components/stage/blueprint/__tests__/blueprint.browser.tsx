@@ -273,7 +273,7 @@ describe('蓝图阶段', () => {
 
     await expect.element(page.getByRole('button', { name: '写第 3 章' })).toBeVisible()
     const notice = page.getByText('第 1 章的正文已删除').element().closest('.pi-notice')
-    expect(notice?.textContent).toContain('后面的章节都还在，照常可写')
+    expect(notice?.textContent).toContain('点「写第 1 章」补上')
     await vi.waitFor(() => expect(page.getByText('第 1 章的正文已删除').element().closest('.pi-notice')?.textContent).toContain('删掉的正文找不回来'))
     await expect.element(page.getByRole('button', { name: '写第 1 章' })).toBeVisible()
     expect(page.getByRole('button', { name: '清除误导入正文…' }).query()).toBeNull()
@@ -297,7 +297,7 @@ describe('蓝图阶段', () => {
     await expect.element(notice).toBeVisible()
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     const body = notice.element().closest('.pi-notice')?.textContent
-    expect(body).toContain('后面的章节都还在，照常可写')
+    expect(body).toContain('点「写第 1 章」补上')
     expect(body).not.toContain('找不回来')
     await expect.element(page.getByRole('button', { name: '写第 1 章' })).toBeVisible()
 
@@ -480,7 +480,7 @@ describe('蓝图阶段', () => {
     await renderPage()
 
     const notice = page.getByText('第 1～2 章还没写，后面却已有正文').element().closest('.pi-notice')
-    expect(notice?.textContent).toContain('只是缺这几章时，要从第 1 章起逐章写，前一章定稿后才能写下一章。点「写第 1 章」在原位置重写。')
+    expect(notice?.textContent).toContain('只是缺这几章时，请从第 1 章起逐章写。点「写第 1 章」补上。')
     expect(notice?.textContent).not.toContain('这一章')
     await expect.element(page.getByRole('button', { name: '写第 1 章' })).toBeVisible()
     expect(page.getByRole('button', { name: '写第 2 章' }).query()).toBeNull()
@@ -1667,7 +1667,7 @@ describe('AI 检查（蓝图正文对照时间线）', () => {
     read = { ...checked([]), result: { ...checked([]).result, droppedFindings: 2 } }
     await renderPage(2)
     await check()
-    await expect.element(page.getByText('蓝图没有改动。有 2 条结论的依据不成立，没有显示，再点一次“AI 检查”。')).toBeVisible()
+    await expect.element(page.getByText('有 2 条结论没有依据，没有显示。请再检查一次。')).toBeVisible()
     expect(document.body.textContent).not.toContain('没发现和时间线矛盾的地方')
   })
 
@@ -2084,7 +2084,7 @@ describe('AI 检查（蓝图正文对照时间线）', () => {
     it('说明待检查章还没有生效的时间线，按钮仍可点，不发检查请求', async () => {
       await renderPage(2)
       await check()
-      await expect.element(page.getByText('蓝图没有改动。待检查的章节还没有生效的人物时间线，暂时没有可对照的。')).toBeVisible()
+      await expect.element(page.getByText('没有可对照的人物时间线。请先定稿一章再检查。')).toBeVisible()
       await expect.element(page.getByText('先定稿一章，才有可对照的人物时间线')).not.toBeInTheDocument()
       await expect.element(page.getByRole('button', { name: 'AI 检查', exact: true })).toBeEnabled()
       expect(calls('graph-generation:execute')).toHaveLength(0)
@@ -2094,7 +2094,7 @@ describe('AI 检查（蓝图正文对照时间线）', () => {
       await renderPage(2)
       await act(async () => useLocaleStore.setState({ locale: 'en-US' }))
       await act(async () => page.getByRole('button', { name: 'AI check', exact: true }).click())
-      await expect.element(page.getByText('Your blueprints are unchanged. No character timeline applies to the chapters to check yet, so there is nothing to compare.')).toBeVisible()
+      await expect.element(page.getByText('There is no character timeline to check against yet. Finalize a chapter first.')).toBeVisible()
       await expect.element(page.getByRole('button', { name: 'AI check', exact: true })).toBeEnabled()
     })
   })

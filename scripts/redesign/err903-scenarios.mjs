@@ -33,7 +33,7 @@ export const ERR903_SCENARIOS = {
     const cardShown = await recoveryCard(page)
     await shoot('err903-blueprint-failure-recovery-kept-card')
     assert.equal(cardShown, true, '模型回了不合格的蓝图：蓝图页有恢复稿卡片')
-    assert.equal(notice, '原有蓝图未改动，已生成的内容存入了恢复稿。蓝图生成失败，可点「编辑恢复稿」或重新生成。')
+    assert.equal(notice, '蓝图没生成完，原蓝图没变。已写的在恢复稿里。')
     return { notice, cardShown }
   } },
   'err903-blueprint-failure-nothing-kept': { model: true, setup: context => seedStageSample(context, { totalChapters: 16 }), run: async ({ page, fake, shoot }) => {

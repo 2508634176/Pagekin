@@ -798,7 +798,7 @@ describe('流程脊与单章视图同一个阶段', () => {
     await mountWithSpine()
     await openDraft(draft.id)
     await expect.element(page.getByText('有 1 份修稿不能再合并')).toBeVisible()
-    await expect.element(page.getByText('较早的修稿没有记下生成时依据的正文，无法确认合并会不会覆盖之后的修改。可以查看修稿手动摘取，或丢弃后重新修稿。')).toBeVisible()
+    await expect.element(page.getByText('旧修稿没记下原文，合并可能盖掉你后来的修改。可以查看修稿手动摘取，或丢弃后重新修稿。')).toBeVisible()
     await expect.element(page.getByRole('button', { name: '完成合并' })).not.toBeInTheDocument()
   })
 
@@ -1121,7 +1121,7 @@ describe('长章节读到底，章节动作条仍在眼前', () => {
 })
 
 describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => {
-  const RESTORED = '审稿内容都还在，但它是作品从备份恢复前做的，不能接着按它修稿或复验。点「重新审稿」，再按新意见修稿。'
+  const RESTORED = '这份审稿是恢复备份前做的，修稿前请重新审稿。'
   const restoredReview = (draft: ReturnType<typeof backend.addDraft>, patch: Partial<ReviewCycleProjection> = {}) => {
     const review = backend.addReview(draft)
     backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, restoredHistory: true, ...patch })

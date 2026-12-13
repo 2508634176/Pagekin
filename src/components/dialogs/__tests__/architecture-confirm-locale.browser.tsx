@@ -117,9 +117,9 @@ describe('架构确认表单的前置说明按界面语言显示（#939）', () 
   })
 
   it.each([
-    ['zh-CN', '这个范围会切开已有的章节条目，或大纲里的分批说明和正文对不上。请换起止章；说明对不上时，补齐缺的章，有章只有标题时先补上内容，再从最后一章起选。'],
-    ['en-US', 'This range splits an existing chapter entry, or the outline’s batch notes no longer match its text. Choose other chapters; for the notes, fill any missing chapter and any chapter that has only a title, then start from the last chapter.'],
-    ['ja-JP', 'この範囲は既存の章の項目を分断するか、アウトラインの分割メモが本文と一致しません。別の章を選ぶか、メモが原因なら欠けた章を補い、見出しだけの章には内容を書き足してから最後の章から選んでください。'],
+    ['zh-CN', '这个范围会切开已有条目，请从最后一章起选，或先补齐缺章。'],
+    ['en-US', 'This range would split an existing entry. Start from the last chapter, or add missing chapters first.'],
+    ['ja-JP', 'この範囲は既存の項目を分割します。最後の章から選ぶか、先に足りない章を補ってください。'],
   ] as const)('手写章只有标题时接着第 6 章写，提示先补上内容（%s）', async (locale, expected) => {
     useInterface(locale)
     const chapters = [1, 2, 3].map(n => `## 第${n}章：AI${n}\nAI写的第${n}章。`).join('\n\n')
@@ -143,9 +143,9 @@ describe('架构确认表单的前置说明按界面语言显示（#939）', () 
   })
 
   it.each([
-    ['zh-CN', '已有章节蓝图，不能重新生成角色卡，否则现有蓝图和已写章节都会失效。\n\n要改角色，请直接编辑角色卡。'],
-    ['en-US', 'Character cards cannot be regenerated while chapter blueprints exist, because that would invalidate existing blueprints and drafted chapters.\n\nEdit the character cards directly instead.'],
-    ['ja-JP', '章のブループリントがすでにあるため、人物カードを再生成できません。再生成すると、既存のブループリントと執筆済みの章が使えなくなります。\n\n人物を変えるには、人物カードを直接編集してください。'],
+    ['zh-CN', '已有蓝图，不能重新生成角色卡。请直接改角色卡。'],
+    ['en-US', 'Blueprints exist, so character cards can’t be regenerated. Edit the cards directly.'],
+    ['ja-JP', 'ブループリントがあるため、人物カードは再生成できません。カードを直接編集してください。'],
   ] as const)('已有蓝图时重新生成角色卡（%s）', async (locale, expected) => {
     useInterface(locale)
     blueprintChapterNumbers = [1]

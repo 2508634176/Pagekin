@@ -50,7 +50,7 @@ export class RepairLegacyCharacterRosterCommand extends BaseWorkflowCommand<stri
     const source = this.input.recoveryHandle ? undefined : await ipc.invokeWithProjectSession(session, 'legacy-roster:read-source')
     assertLegacyRepairSessionCurrent(session)
     this.assertNotCancelled(context)
-    if (source && this.input.expectedMode && (source.snapshot.migrationState === 'legacy_cards_preserved' ? 'existing' : 'model') !== this.input.expectedMode) throw authorError(context.interfaceLocale, { note: note('确认修复后旧版角色名单发生了变化，本次修复已停止，未改动任何角色数据。请重新发起修复。', 'The legacy cast changed after you confirmed the repair, so this repair stopped. No character data was changed. Start the repair again.', '修復の確認後に旧版の登場人物一覧が変わったため、人物データを変更せずに停止しました。修復をやり直してください。') })
+    if (source && this.input.expectedMode && (source.snapshot.migrationState === 'legacy_cards_preserved' ? 'existing' : 'model') !== this.input.expectedMode) throw authorError(context.interfaceLocale, { note: note('名单刚改过，没有修复，数据没变。请重新修复。', 'The cast just changed, so nothing was repaired and your data is unchanged. Start the repair again.', '登場人物一覧が変更されたため修復していません。データは元のままです。もう一度修復してください。') })
     if (source && source.snapshot.migrationState === 'legacy_cards_preserved') {
       const result = await ipc.invokeWithProjectSession(session, 'legacy-roster:adopt-existing', {
         operationId: `legacy-cards:${context.runId}`, expectedRevision: source.snapshot.revision,
@@ -68,7 +68,7 @@ export class RepairLegacyCharacterRosterCommand extends BaseWorkflowCommand<stri
       this.assertNotCancelled(context)
       assertLegacyRepairSessionCurrent(session)
       handle = runs.find(run => run.operation === 'legacy-character-roster-repair')?.handle
-      if (handle) throw authorError(context.interfaceLocale, { note: note('已有旧版角色名单修复运行，请明确查看或恢复；重新开始须单独选择。', 'A legacy cast repair run already exists. View or resume it explicitly; starting over is a separate choice.', '旧版の登場人物一覧には修復の実行記録があります。記録を確認して再開するか、最初からやり直す操作を選んでください。') })
+      if (handle) throw authorError(context.interfaceLocale, { note: note('上次的名单修复还没做完，请先查看或继续它。', 'The last cast repair is unfinished. View or continue it first.', '前回の登場人物一覧の修復が途中です。先に確認するか、続けてください。') })
     }
     const client = createLegacyRosterGeneration(session, () => { this.assertNotCancelled(context); assertLegacyRepairSessionCurrent(session) })
     const timer = setInterval(() => {

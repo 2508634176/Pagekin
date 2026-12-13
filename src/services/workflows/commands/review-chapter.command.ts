@@ -120,7 +120,7 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
         : error.decision.remainingRequired.join('、')
       params.callbacks.log(text(`  必需材料超出上下文容量（${error.decision.decision}）：${blocked}`,
         `  Required material exceeds the context capacity (${error.decision.decision}): ${blocked}`))
-      throw authorError(params.context.interfaceLocale, { note: note('本章审稿的必需材料超出上下文容量，已停止审稿。请精简相关作者材料或前驱后重试。', 'The required material for this review exceeds the context capacity, so the review stopped. Trim the required author material or predecessor and try again.', 'この章のレビューに必要な資料がモデルの入力上限を超えたため、レビューを停止しました。作者の資料や参照する前の本文を短くしてから、もう一度お試しください。') })
+      throw authorError(params.context.interfaceLocale, { note: note('内容太长，没有审稿。请精简设定或前文后再试。', 'Too long to review. Shorten the settings or earlier chapters, then try again.', '長すぎてレビューできません。設定か前の章を短くしてからお試しください。') })
     }
     const { builder, reviewPrompt } = render(admission.admitted)
     await this.bindMaterialDecision(params, admission.decision, reviewPrompt)
@@ -165,8 +165,8 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
         promptLanguageText(language, '【原始审稿任务】', '[Original review task]'), reviewPrompt, contract].join('\n\n'))
       try { parseReviewGenerationResult(raw) } catch (error) {
         throw authorError(params.context.interfaceLocale, { note: error instanceof SyntaxError
-          ? note('AI 返回的审稿结果两次均无效（替代输出仍不是完整 JSON），因此未保存报告。', 'The AI review response was invalid twice (the replacement output is still not complete JSON), so no report was saved.', 'AI のレビュー結果が 2 回とも無効で、再出力でも完全な JSON が得られなかったため、レポートを保存しませんでした。')
-          : note('AI 返回的审稿结果两次均无效（替代输出仍不符合审稿报告合同），因此未保存报告。', 'The AI review response was invalid twice (the replacement output still does not match the review-report contract), so no report was saved.', 'AI のレビュー結果が 2 回とも無効で、再出力でも所定のレポート形式を満たさなかったため、レポートを保存しませんでした。') })
+          ? note('AI 两次给的审稿结果都不能用，没有保存。请重试。', 'Both AI review results were unusable, so no report was saved. Try again.', 'AI のレビュー結果が 2 回とも使えず、保存していません。もう一度お試しください。')
+          : note('AI 两次给的审稿结果都不能用，没有保存。请重试。', 'Both AI review results were unusable, so no report was saved. Try again.', 'AI のレビュー結果が 2 回とも使えず、保存していません。もう一度お試しください。') })
       }
     }
     return this.commitReview(prepared, params)

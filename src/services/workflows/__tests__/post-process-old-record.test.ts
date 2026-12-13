@@ -47,5 +47,5 @@ describe('旧记录里的 step.error 不显示给作者，读旧记录不报错'
 
 it('日文界面显示中断步骤的原因和对应按钮名', () => {
   expect(finalizationStepErrorMessage(shown('ja-JP'), 'POST_PROCESS_INTERRUPTED', (zh, en, ja) => localize('ja-JP', zh, en, ja)))
-    .toBe('後処理が中断し、このステップは未完了です。「再試行」で続けてください。')
+    .toBe('このステップは途中で止まりました。再試行してください。')
 })

@@ -39,7 +39,7 @@ const SPLIT_BATCH = outline(chapters('AI', 1, 2, 3), note(3), chapters('作者',
 const EDITED_NOTE = outline(chapters('AI', 1, 2, 3), '> 本大纲已覆盖至第 3 章（全书 24 章）。', chapters('作者', 4, 5))
 const FULL_WITH_OLD_NOTE = outline(chapters('AI', 1, 2, 3), note(3), chapters('作者', ...range(4, 24)))
 const FULL_WITH_BARE_CHAPTER = outline(chapters('AI', 1, 2, 3), note(3), chapters('作者', ...range(4, 9)), '## 第10章：作者10', chapters('作者', ...range(11, 24)))
-const UNRESUMABLE_HINT = '点「选章节范围生成…」，从最后一章起选，就能接着写（最后一章会重写）。章号有缺、重复或顺序不对时先在大纲里改好，有章只有标题时先补上内容。'
+const UNRESUMABLE_HINT = '先改好大纲里的章号和空白章，再从最后一章起重新生成。'
 
 const unresumableNotice = synopsis => ({ model: false, setup: seedArch({ clear: ['synopsis'], totalChapters: 24, core: { synopsis } }), run: async ({ page }) => {
   await arch.waitReady(page)

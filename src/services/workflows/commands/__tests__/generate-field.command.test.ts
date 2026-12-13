@@ -273,7 +273,7 @@ describe('GenerateFieldCommand project identity', () => {
     ).mockResolvedValue('规'.repeat(601))
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('600')
+      .rejects.toThrow('条数或字数不对')
 
     expect(updateNovelConfig).not.toHaveBeenCalled()
     expect(saveProject).not.toHaveBeenCalled()

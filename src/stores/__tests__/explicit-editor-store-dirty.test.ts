@@ -650,7 +650,7 @@ describe('explicit editor dirty integration', () => {
     useCharacterStore.getState().renameCharacter('id:旧名', '冲突名')
     invoke.mockResolvedValueOnce({ success: false, failure: { code: 'CHARACTER_ID_REVISION_CONFLICT' } })
 
-    await expect(useCharacterStore.getState().saveAll(project().path)).rejects.toThrow(/角色名单在这期间被改动了/)
+    await expect(useCharacterStore.getState().saveAll(project().path)).rejects.toThrow(/角色名单刚被改过/)
 
     const ledger = parseProjectEditorDraftLedger<CharacterCard[]>(
       draftLedgerContent(CHARACTER_DRAFT_TAB.id),

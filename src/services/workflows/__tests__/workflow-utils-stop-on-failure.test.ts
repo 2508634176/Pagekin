@@ -80,7 +80,7 @@ describe('runPostProcessPipeline stopOnFailure', () => {
     expect(await stopReason(authorError(shown('en-US'), { code: 'PROJECT_NOT_OPEN' })))
       .toBe('Post-processing step failed: First step — ' + failureText(shown('en-US'), { code: 'PROJECT_NOT_OPEN' }))
     expect(await stopReason(new Error('FINALIZATION_GENERATION_INCOMPLETE')))
-      .toBe('Post-processing step failed: First step — The model did not return a complete result (the connection dropped or the output was cut off). Select Retry to generate this step again.')
+      .toBe('Post-processing step failed: First step — This step did not finish generating. Try again.')
   })
 
   it('persists the failed step and stops before any later post-processing step runs', async () => {
@@ -260,7 +260,7 @@ describe('runPostProcessPipeline stopOnFailure', () => {
       { key: 'chapter_notes', label: 'Chapter notes', critical: false, executor: async () => { throw new Error('FINALIZATION_GENERATION_INCOMPLETE') } },
     ], callbacks, { retryCount: 1, stopOnFailure: true, cancellation: englishContext(), projectSession })
 
-    await expect(failure).rejects.toThrow('Post-processing step failed: Chapter notes — The model did not return a complete result')
+    await expect(failure).rejects.toThrow('Post-processing step failed: Chapter notes — This step did not finish generating')
     await expect(failure).rejects.not.toThrow(/FINALIZATION_/u)
   })
 
@@ -296,7 +296,7 @@ describe('runPostProcessPipeline stopOnFailure', () => {
     ], callbacks, { retryCount: 0, cancellation: englishContext(), projectSession })
 
     const logs = vi.mocked(callbacks.log).mock.calls.flat().join('\n')
-    expect(logs).toContain('Failed: Chapter plot notes — The model did not return a complete result')
+    expect(logs).toContain('Failed: Chapter plot notes — This step did not finish generating')
     expect(logs).not.toMatch(/FINALIZATION_/u)
   })
 })

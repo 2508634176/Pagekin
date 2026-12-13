@@ -3,7 +3,7 @@ import { localize } from '../../../i18n/core'
 import { assertMechanicallyCompleteVisibleText } from '../../../shared/visible-text-integrity'
 import { AuthorError, note } from '../../../shared/failure'
 
-const MATERIALLY_SHORT = note('修稿结果明显短于原稿，可能仍不完整，结果未被保存。请重试或缩短本次修稿范围。', 'The revision is materially shorter than the source and may be incomplete. Nothing was saved; retry or narrow the revision scope.', '改稿が元の原稿より大幅に短く、未完成の可能性があるため、保存しませんでした。もう一度試すか、改稿の範囲を狭めてください。')
+const MATERIALLY_SHORT = note('修稿比原稿短太多，没有保存。请重试或缩小范围。', 'The revision is much shorter than the original, so it was not saved. Try again or narrow the range.', '改稿が元の原稿より短すぎるため、保存していません。再試行するか範囲を狭めてください。')
 
 const MIN_REFINEMENT_COMPLETION_RATIO = 0.6
 const MIN_REFINEMENT_UNITS = 200
