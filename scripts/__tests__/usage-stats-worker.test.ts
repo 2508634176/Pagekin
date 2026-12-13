@@ -87,6 +87,13 @@ describe.each([['源码', sourceWorker], ['打包后的单文件', bundledWorker
     }])
   })
 
+  it('收下 Linux 发来的报告', async () => {
+    const report = weekly({ platform: 'linux' })
+
+    expect((await send(report)).status).toBe(204)
+    expect(rows()).toMatchObject([{ id: report.id, fields: JSON.stringify(report.fields) }])
+  })
+
   it('不读请求头和来源信息，不发出任何请求，也不打印', async () => {
     const outbound = vi.fn()
     vi.stubGlobal('fetch', outbound)
@@ -111,7 +118,7 @@ describe.each([['源码', sourceWorker], ['打包后的单文件', bundledWorker
 
   it.each([
     ['多余字段', () => weekly({ title: '某书' })],
-    ['未知选项', () => weekly({ platform: 'linux' })],
+    ['未知选项', () => weekly({ platform: 'freebsd' })],
     ['没见过的格式版本', () => ({ ...weekly(), formatVersion: 99 })],
     ['不是 JSON', () => '{'],
     ['空内容', () => ''],

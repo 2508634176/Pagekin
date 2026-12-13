@@ -127,6 +127,10 @@
 
 - `rejectedAfterIpc`：Electron 只把 message 带过 IPC，渲染端看到的是这个外壳。
 
+### `electron/application-menu.ts`
+
+- `installApplicationMenu`：只藏菜单栏不够，Electron 默认菜单的快捷键照样生效。重新载入、强制重新载入绕过关窗前的未保存提醒，直接丢稿；开发者工具打开后也能重载。所以换掉默认菜单，只少这三项，其余照旧（#1245）。开发模式（有 VITE_DEV_SERVER_URL）保留默认菜单。macOS 的编辑菜单和退出不能去掉：Cmd+C、Cmd+V、Cmd+Q 靠它们。
+
 ### `electron/ipc/handle.ts`
 
 - `handle`：注册 IPC 处理器的唯一入口。没登记的失败，原文和堆栈只写主进程日志，渲染端拿到 IPC_HANDLER_FAILED。 每次调用时才取 ipcMain.handle：main.ts 启动时用慢调用日志和 guardIpcRegistration 替换了它。

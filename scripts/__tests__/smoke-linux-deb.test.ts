@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { describe, expect, it, onTestFinished } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { fileHashes, sandboxProblems } from '../smoke-linux-deb.mjs'
+import { fileHashes, leftBehind, sandboxProblems, useThenClose } from '../smoke-linux-deb.mjs'
 
 const apparmor = 'ai-novel-writer (unconfined)'
 const main = { pid: 1, args: ['/usr/bin/ai-novel-writer'], seccomp: 0, apparmor }
@@ -33,6 +33,44 @@ it('不在云端构建里就拒绝运行，什么都不装', () => {
   const result = spawnSync(process.execPath, [resolve('scripts/smoke-linux-deb.mjs'), '--deb', 'a.deb'], { env, encoding: 'utf8' })
   expect(result.status).not.toBe(0)
   expect(result.stderr).toContain('只能在 GitHub Actions 里运行')
+})
+
+describe('用完后关闭应用', () => {
+  const runningApp = (close: () => Promise<void>) => {
+    const kill = vi.fn()
+    return { app: { close, process: () => ({ kill }) }, kill }
+  }
+  const neverCloses = () => new Promise<void>(() => {})
+
+  it('正常关闭时交回结果，不强行结束', async () => {
+    const { app, kill } = runningApp(async () => {})
+    await expect(useThenClose(app, async () => '写好了', 50)).resolves.toBe('写好了')
+    expect(kill).not.toHaveBeenCalled()
+  })
+
+  it('一直关不掉时强行结束，并报出来', async () => {
+    const { app, kill } = runningApp(neverCloses)
+    await expect(useThenClose(app, async () => '写好了', 50)).rejects.toThrow('没有关闭')
+    expect(kill).toHaveBeenCalledWith('SIGKILL')
+  })
+
+  it('生成失败又关不掉时，报的仍是生成失败', async () => {
+    const { app, kill } = runningApp(neverCloses)
+    await expect(useThenClose(app, async () => { throw new Error('生成超时') }, 50)).rejects.toThrow('生成超时')
+    expect(kill).toHaveBeenCalledWith('SIGKILL')
+  })
+})
+
+it('卸载后的检查认得目标已经不在的链接', () => {
+  const root = mkdtempSync(join(tmpdir(), 'linux-deb-smoke-'))
+  onTestFinished(() => rmSync(root, { recursive: true, force: true }))
+  const target = join(root, 'target')
+  const link = join(root, 'link')
+  mkdirSync(target)
+  symlinkSync(target, link, 'junction')
+  rmSync(target, { recursive: true })
+
+  expect(leftBehind([target, link])).toEqual([link])
 })
 
 describe('卸载前后的用户文件比对', () => {
