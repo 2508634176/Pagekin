@@ -1,0 +1,75 @@
+import { BaseWorkflowCommand, type CommandExecuteParams, type WorkflowGenerationRuntimeDependencies } from './base-command'
+import { requireWorkflowProjectSession, workflowWritingLanguage } from '../workflow-project-session'
+import { ipc } from '../../ipc-client'
+import { composePromptSystemRole, renderPrompt, resolvePromptTemplate } from '../../prompt-templates'
+import { promptLanguageText } from '../../prompt-language'
+import { usableChapterTitles } from '../../chapter-retitle-rules'
+import { authorError } from '../../../i18n/app-errors'
+import { note } from '../../../shared/failure'
+
+const NEIGHBOR_CHAPTERS = 3
+
+export interface RetitleChapterParams {
+  chapterNumber: number
+  draftId: number
+  body: string
+  globalGuidance: string
+}
+
+export interface ChapterTitleCandidates {
+  currentTitle: string
+  titles: string[]
+}
+
+export class RetitleChapterCommand extends BaseWorkflowCommand<ChapterTitleCandidates> {
+  constructor(
+    private params: RetitleChapterParams,
+    generationDependencies?: WorkflowGenerationRuntimeDependencies,
+  ) {
+    super(generationDependencies)
+  }
+
+  async execute(params: CommandExecuteParams): Promise<ChapterTitleCandidates> {
+    const { context, callbacks } = params
+    const { chapterNumber, draftId, body, globalGuidance } = this.params
+    const projectSession = requireWorkflowProjectSession(context)
+    const writingLanguage = workflowWritingLanguage(context)
+    const blueprints = await ipc.invokeWithProjectSession(projectSession, 'db:blueprint-get-all', projectSession.projectPath)
+    const chapter = blueprints.find(blueprint => blueprint.chapterNumber === chapterNumber)
+    if (!chapter) throw authorError(context.interfaceLocale, { note: note('这一章的蓝图已经不在了。', 'This chapter no longer has a blueprint.', 'この章のブループリントが見つかりません。') })
+    const template = await resolvePromptTemplate('retitle_chapter', projectSession, writingLanguage)
+    if (!template) throw new Error('GENERATION_BUILTIN_PROMPT_MISSING')
+
+    const none = promptLanguageText(writingLanguage, '（无）', '(none)')
+    const variables = {
+      current_title: chapter.title || none,
+      neighbor_titles: blueprints
+        .filter(blueprint => blueprint.title && blueprint.chapterNumber !== chapterNumber && Math.abs(blueprint.chapterNumber - chapterNumber) <= NEIGHBOR_CHAPTERS)
+        .sort((left, right) => left.chapterNumber - right.chapterNumber)
+        .map(blueprint => `- ${blueprint.title}`)
+        .join('\n') || none,
+      global_guidance: globalGuidance.trim() || none,
+      user_guidance: chapter.userGuidance?.trim() || none,
+    }
+
+    return this.executeWithGenerationRuntime('structured', params, async () => {
+      const response = await this.callLLM(
+        renderPrompt(template, { ...variables, chapter_content: body }, writingLanguage),
+        composePromptSystemRole(template, writingLanguage),
+        callbacks,
+        { purpose: 'retitle-chapter', reasoningStage: 'review', responseFormat: { type: 'json_object' } },
+        context,
+      )
+      this.assertNotCancelled(context)
+      const parsed = this.parseJSON<{ titles?: unknown } | null>(response, context.uiLocale ?? 'zh-CN')
+      return { currentTitle: chapter.title, titles: usableChapterTitles(parsed?.titles, chapter.title) }
+    }, {
+      operation: 'retitle-chapter',
+      promptKeys: ['retitle_chapter'],
+      skillStages: [],
+      selectedDraftIds: [draftId],
+      authorInputs: [{ id: 'retitle:context', text: JSON.stringify(variables) }],
+      output: 'structured-data',
+    })
+  }
+}
