@@ -13,6 +13,7 @@
 1. 晋升引擎整份取自 github-desktop-release 技能（`github-desktop-promotion.mjs`、`validate-release-profile.mjs` 逐字复制到 `.release/scripts/`，文件名不变），不自写项目专属晋升引擎；项目只提供发布档案和资格验收适配器。工作流里固定的验证器运行时不是应用工具链。
 2. pnpm lockfile 哈希只规范行尾：Windows 资格作业与 Linux 晋升作业可能以不同工作区行尾检出同一个 Git blob，规范化只动行尾字节、其余逐字保留，所以不会掩盖依赖或 lockfile 内容的变化。
 3. Windows 安全文件 helper 用 .NET Framework 4.x 编译器构建，它随每个受支持的 Windows 出厂，构建不需要 SDK。
+4. 每版 Release 说明末尾的固定文案（请求 Star）放在 `.release/release-notes-footer.md`，由晋升工作流在校验前接到说明文件之后。`.release/notes/` 里不重复写；晋升引擎保持与技能逐字一致，不在里面加文案。
 
 ### 二、发布后校验
 
