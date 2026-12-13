@@ -4,7 +4,7 @@ exports[`作品、归档、更新与云备份失败的说明与 master 逐字相
 {
   "exportDamagedCycle": "Nothing was exported: Chapter 2 "沉船" has a damaged review record. Please report this to us.",
   "exportSqlite": "The export failed and no archive was made. Your book is unchanged. Try again.",
-  "exportStale": "Nothing was done: the book was switched. Try again in the current book.",
+  "exportStale": "The book was switched or reopened. Try again in the current book.",
   "exportUnverified": "Nothing was exported: some data can’t go into the archive. Please report this to us.",
   "exportUnwritable": "Can’t write here, so nothing was exported. Choose another location.",
   "restoreGrantInvalid": "Nothing was restored: your selection expired. Choose the archive and folder again.",
@@ -19,7 +19,7 @@ exports[`作品、归档、更新与云备份失败的说明与 master 逐字相
 {
   "exportDamagedCycle": "没有导出，第 2 章「沉船」有条审稿记录坏了。请反馈给我们。",
   "exportSqlite": "导出出错，没有生成存档，作品没变。请再试一次。",
-  "exportStale": "没有执行，作品已切换。请在当前作品里再操作一次。",
+  "exportStale": "作品切换过或重新打开过，请在当前作品里再操作一次。",
   "exportUnverified": "没有导出，有项数据放不进存档。请反馈给我们。",
   "exportUnwritable": "这里写不进去，没有导出。请换个位置。",
   "restoreGrantInvalid": "没有恢复，选择已失效。请重新选择存档和文件夹。",

@@ -89,8 +89,8 @@ describe('project open and create refusals from the main process (#474 B4)', () 
     const open = () => useProjectStore.getState().openProject('C:\\novels\\A')
 
     expect(await shownError('en-US', open)).toBe(
-      'Nothing was done: the book was switched. Try again in the current book.',
+      'The book was switched or reopened. Try again in the current book.',
     )
-    expect(await shownError('zh-CN', open)).toBe('没有执行，作品已切换。请在当前作品里再操作一次。')
+    expect(await shownError('zh-CN', open)).toBe('作品切换过或重新打开过，请在当前作品里再操作一次。')
   })
 })

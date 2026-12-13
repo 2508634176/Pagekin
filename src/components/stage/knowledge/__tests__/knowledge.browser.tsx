@@ -236,7 +236,7 @@ describe('知识库', () => {
 
     it.each([
       [{ success: false, processed: 0, failed: 0, error: 'EMBEDDING_SPACE_REGISTRY_INVALID' }, '检索索引记录已损坏', 'search index records of this book are damaged'],
-      [{ success: false, errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED', error: '旧知识库数据坏了，请修好 vectors.json 再试。' }, '旧知识库数据坏了', 'The old knowledge base data is damaged'],
+      [{ success: false, errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED', error: '旧知识库数据要修复。请修好 vectors.json 再试。' }, '旧知识库数据要修复', 'The old knowledge base data must be repaired'],
     ])(`${locale} 下检查并重建被拒时按界面语言说明原因 %#`, async (result, zh, en) => {
       useLocaleStore.setState({ locale })
       const plain = invoke.getMockImplementation()!
@@ -826,8 +826,8 @@ describe('知识库', () => {
   })
 
   it.each([
-    ['zh-CN', '清空知识库…', '清空知识库', '作品已切换', '清空知识库失败：出了意外问题，暂时说不清原因。请再试一次。'],
-    ['en-US', 'Clear knowledge base…', 'Clear knowledge base', 'the book was switched', 'Could not clear the knowledge base. Something unexpected went wrong. Try again.'],
+    ['zh-CN', '清空知识库…', '清空知识库', '作品切换过', '清空知识库失败：出了意外问题，暂时说不清原因。请再试一次。'],
+    ['en-US', 'Clear knowledge base…', 'Clear knowledge base', 'The book was switched', 'Could not clear the knowledge base. Something unexpected went wrong. Try again.'],
   ] as const)('%s 界面：清空被主进程拒绝时，登记的码显示说明，未登记的码和没有原因时都用兜底', async (locale, open, confirmLabel, stale, fallback) => {
     useLocaleStore.setState({ locale })
     const error = vi.spyOn(toast, 'error').mockImplementation(() => undefined)

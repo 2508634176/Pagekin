@@ -359,7 +359,7 @@ it('主进程只回登记过的码时，读取被拒照码说明，不误报提�
     useLocaleStore.setState({ interfaceLocale: 'en-US', locale: 'en-US' })
     const catalog = new PromptCatalog([builtin], persistence({ loadProject: ipcPromptPersistence.loadProject }), () => session)
     const shown = await catalog.resolve(builtin.key, session).then(() => '', (error: Error) => error.message)
-    expect(shown).toBe('Nothing was done: the book was switched. Try again in the current book.')
+    expect(shown).toBe('The book was switched or reopened. Try again in the current book.')
     expect(shown).not.toContain('malformed')
   } finally {
     spy.mockRestore()
@@ -381,7 +381,7 @@ it('项目提示词读取被拒时，登记的会话说明能按界面语言显�
     useLocaleStore.setState({ interfaceLocale: 'en-US', locale: 'en-US' })
     const catalog = new PromptCatalog([builtin], persistence({ loadProject: ipcPromptPersistence.loadProject }), () => session)
     const shown = await catalog.resolve(builtin.key, session).then(() => '', (error: Error) => error.message)
-    expect(shown).toBe('Nothing was done: the book was switched. Try again in the current book.')
+    expect(shown).toBe('The book was switched or reopened. Try again in the current book.')
   } finally {
     spy.mockRestore()
     useLocaleStore.setState(original, true)
@@ -446,7 +446,7 @@ it('解析到项目外的提示词文件与改坏的文件一起列出；会话�
     expect(await shownWhenFirstFails({ code: 'PROJECT_FILE_OUTSIDE_PROJECT' }))
       .toBe('Nothing was generated. Fix “first_chapter_draft.json, consistency_check.json” in Settings > Prompt templates.')
     expect(await shownWhenFirstFails({ code: 'PROJECT_SESSION_STALE' }))
-      .toBe('Nothing was done: the book was switched. Try again in the current book.')
+      .toBe('The book was switched or reopened. Try again in the current book.')
   } finally {
     warn.mockRestore()
     useLocaleStore.setState(original, true)

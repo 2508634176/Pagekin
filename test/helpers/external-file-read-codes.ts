@@ -11,7 +11,7 @@ function codesIn(files: string[], pattern: RegExp): string[] {
 
 export function secureFileSystemCodes(files: readonly string[]): string[] {
   const sources = files.filter(file => path.posix.dirname(file) === 'electron/security' && /\.(ts|m|cs|ps1)$/.test(file))
-  return codesIn(sources.map(file => path.resolve(file)), /SECURE_FS_[A-Z0-9_]+/g)
+  return codesIn([...sources, 'src/shared/file-helper.ts'].map(file => path.resolve(file)), /SECURE_FS_[A-Z0-9_]+/g)
 }
 
 export function externalFileGrantCodes(): string[] {
@@ -19,7 +19,7 @@ export function externalFileGrantCodes(): string[] {
 }
 
 export const READ_FAILURE_TEXT = {
-  SECURE_FS_INVALID_TEXT: '文件编码不对，请用记事本另存为 UTF-8 再导入。',
+  SECURE_FS_INVALID_TEXT: '文件编码不对，请用文本编辑器另存为 UTF-8 再导入。',
   SECURE_FS_FILE_TOO_LARGE: '文件超过 64 MB，请拆小后重新导入。',
   SECURE_FS_OPEN_FAILED: '系统不让打开这个文件，请复制到桌面再导入。',
   SECURE_FS_FILE_IN_USE: '这个文件正被别的程序占用。请关掉打开它的程序，再重新导入。',

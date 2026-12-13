@@ -21,7 +21,7 @@ const render = (busy: boolean) => act(async () => root!.render(
 ))
 
 const KB_UNAVAILABLE = '知识库用不了，书童缺少组件。请重新安装书童。'
-const SESSION_STALE = '没有执行，作品已切换。请在当前作品里再操作一次。'
+const SESSION_STALE = '作品切换过或重新打开过，请在当前作品里再操作一次。'
 const failedWith = (errorMsg: string) => ({ steps: [
   { stepKey: 'chapter_notes', label: '章节剧情要点', ok: true },
   { stepKey: 'character_cards', label: '角色状态更新', ok: false, attemptCount: 1, errorMsg },

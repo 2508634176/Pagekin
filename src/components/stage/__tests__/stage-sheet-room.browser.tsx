@@ -103,6 +103,21 @@ describe('运行侧页的诊断分页开着时，内容区不被挤窄', () => {
     expect(sheet.right).toBeLessThanOrEqual(body.right + 1)
     expect(lineCount(title!)).toBe(1)
   })
+
+  it('刚好放得下内容区最小宽度和默认宽的侧页时并排，再窄 1px 就浮起', async () => {
+    await renderAt(1400)
+    const slot = host!.querySelector<HTMLElement>('.stage-sheet-slot')!
+    const token = (name: string) => Number.parseFloat(getComputedStyle(host!).getPropertyValue(name))
+    const room = token('--content-min-w') + token('--sheet-w')
+    const outside = 1400 - slot.parentElement!.clientWidth
+    const positionAt = (width: number) => {
+      host!.style.width = `${width + outside}px`
+      expect(slot.parentElement!.clientWidth).toBe(width)
+      return getComputedStyle(slot).position
+    }
+    expect(positionAt(room)).toBe('static')
+    expect(positionAt(room - 1)).toBe('absolute')
+  })
 })
 
 const coveredBy = (sheet: DOMRect) => (element: Element) => {

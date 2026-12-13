@@ -235,7 +235,7 @@ describe('registerCloudBackupController', () => {
       const result = await f.invoke('cloud-backup:connect', { endpoint, username: 'writer', secret: 'top-secret' }) as CloudBackupFailure
 
       expect(displayedErrorMessage(shown('zh-CN'), new Error(result.errorCode)))
-        .toBe('地址要以 https:// 开头，不能带 ?、# 或密码。')
+        .toBe('地址要以 https:// 开头，不带 ?、# 和账号密码。')
       expect(fetchImpl).not.toHaveBeenCalled()
       expect(f.deps.credentialStore.save).not.toHaveBeenCalled()
     })
@@ -1067,7 +1067,7 @@ describe('云备份报错说出真正的原因（#702）', () => {
 
     const result = await backup(f)
 
-    expect(zh(result)).toBe('书童的数据文件夹写不进去，请检查磁盘空间再试。')
+    expect(zh(result)).toBe('书童的数据文件夹写不进去，请检查磁盘空间和权限再试。')
     expect(f.deps.exportPortableProject).not.toHaveBeenCalled()
   })
 
