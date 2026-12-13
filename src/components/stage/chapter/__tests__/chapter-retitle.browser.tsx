@@ -35,6 +35,7 @@ type Reply = (params: RetitleChapterParams) => Promise<string[]>
 const original = {
   editor: useEditorStore.getState(), project: useProjectStore.getState(), drafts: useDraftStore.getState(),
   stage: useStageStore.getState(), llm: useLLMStore.getState(), workflow: useWorkflowStore.getState(),
+  layout: useLayoutStore.getState(),
 }
 
 let root: Root | undefined
@@ -126,6 +127,7 @@ afterEach(async () => {
   useProjectStore.setState(original.project, true)
   useDraftStore.setState(original.drafts, true)
   useStageStore.setState(original.stage, true)
+  useLayoutStore.setState(original.layout, true)
   useLLMStore.setState(original.llm, true)
   useWorkflowStore.setState(original.workflow, true)
 })
@@ -399,8 +401,11 @@ describe('定稿确认框里的章名', () => {
     expect(vi.mocked(chapterWorkflow.createFinalizeWorkflow).mock.calls[0][0].snapshot?.chapterTitle).toBe('末班车不停')
   })
 
-  it('打开时没读到蓝图章名、确认时读到的不一样：先换成蓝图章名再确认，定下来的就是框里写的', async () => {
-    const draft = backend.addDraft({ status: 'draft', chapterTitle: '草稿里的旧章名' })
+  it.each([
+    ['没改过：确认一次，定下来的就是框里写的', BLUEPRINT.title],
+    ['期间在别处改过：框里换成新章名再确认一次', '末班车不停'],
+  ])('章头没读到蓝图，%s', async (_case, latest) => {
+    const draft = backend.addDraft({ status: 'draft' })
     const api = window.aiNovelAPI!
     const invoke = api.invoke as (...all: unknown[]) => unknown
     let unreadable = true
@@ -409,13 +414,18 @@ describe('定稿确认框里的章名', () => {
     await openDraft(draft.id)
     await chooseMore('定稿…')
     const confirm = page.getByRole('dialog', { name: '定稿第 3 章？' })
-    await expect.element(confirm.getByText('章名：《草稿里的旧章名》')).toBeVisible()
-    unreadable = false
-    await act(async () => confirm.getByRole('button', { name: '确认定稿', exact: true }).click())
+    const confirmOnce = () => act(async () => confirm.getByRole('button', { name: '确认定稿', exact: true }).click())
     await expect.element(confirm.getByText(`章名：《${BLUEPRINT.title}》`)).toBeVisible()
-    expect(chapterWorkflow.createFinalizeWorkflow).not.toHaveBeenCalled()
-    await act(async () => confirm.getByRole('button', { name: '确认定稿', exact: true }).click())
+    unreadable = false
+    backend.state.blueprint = { ...BLUEPRINT, title: latest }
+    await confirmOnce()
+    if (latest !== BLUEPRINT.title) {
+      await expect.element(confirm.getByText(`章名：《${latest}》`)).toBeVisible()
+      expect(chapterWorkflow.createFinalizeWorkflow).not.toHaveBeenCalled()
+      await confirmOnce()
+    }
     await vi.waitFor(() => expect(chapterWorkflow.createFinalizeWorkflow).toHaveBeenCalledOnce())
+    expect(vi.mocked(chapterWorkflow.createFinalizeWorkflow).mock.calls[0][0].snapshot?.chapterTitle).toBe(latest)
     expect(asked()).toEqual([])
   })
 
