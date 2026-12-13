@@ -1,25 +1,26 @@
 import { spawnSync } from 'node:child_process'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { projectLegacyQualificationBundle } from '../../.release/scripts/project-legacy-qualification.mjs'
 import { canonicalPnpmLockfileSha256 } from '../canonical-pnpm-lockfile-hash.mjs'
 import { ACCEPTANCE_PROFILES, finalizeReleaseEvidence, initializeReleaseEvidence, QUALIFICATION_WORKFLOWS, verifyQualificationBundle } from '../release-evidence-v2.mjs'
+import { repoSourceFiles } from '../../test/helpers/repo-source-files'
+import { listTemporaryDirectory } from '../../test/helpers/temporary-directory'
 import { recordQualificationCommands, windowsAcceptanceReceipt } from './release-evidence-v2-fixtures'
 
 const repositoryRoot = path.resolve(import.meta.dirname, '..', '..')
-const workflowRoot = path.join(repositoryRoot, '.github', 'workflows')
-const windowsWorkflow = 'windows-cloud-build-test.yml'
+const windowsWorkflow = '.github/workflows/windows-cloud-build-test.yml'
 const version = (JSON.parse(readFileSync(path.join(repositoryRoot, 'package.json'), 'utf8')) as { version: string }).version
 const installer = `ai-novel-writer-setup-${version}.exe`
 const windowsIt = process.platform === 'win32' ? it : it.skip
 const roots: string[] = []
 
-interface WorkflowStep { workflow: string, name: string, condition: string, pwsh: boolean, run: string }
+interface WorkflowStep { name: string, condition: string, pwsh: boolean, run: string }
 
 function workflowSteps(workflow: string): WorkflowStep[] {
-  const source = readFileSync(path.join(workflowRoot, workflow), 'utf8').replaceAll('\r\n', '\n')
+  const source = readFileSync(path.join(repositoryRoot, workflow), 'utf8').replaceAll('\r\n', '\n')
   return source.split(/^ {2}(?=[\w-]+:\n)/mu).flatMap(job => {
     const [header, ...steps] = job.split(/^ {6}- /mu)
     const defaultShell = /^ {4}defaults:\n {6}run:\n {8}shell: (\S+)$/mu.exec(header)?.[1]
@@ -28,7 +29,6 @@ function workflowSteps(workflow: string): WorkflowStep[] {
       const field = (name: string) => new RegExp(`^(?: {8})?${name}: (.*)$`, 'mu').exec(step)?.[1] ?? ''
       const block = /^ {8}run: \|\n((?: {10}.*\n|\n)*)/mu.exec(`${step}\n`)?.[1]
       return {
-        workflow,
         name: field('name'),
         condition: field('if'),
         pwsh: (field('shell') || defaultShell) === 'pwsh',
@@ -140,7 +140,7 @@ describe('Windows qualification steps', () => {
       platform: 'windows',
       releaseFiles: [installer, `${installer}.blockmap`, 'latest.yml'],
     })
-    expect(readdirSync(path.join(built.commonRoot, 'release-bundle')).sort())
+    expect(listTemporaryDirectory(path.join(built.commonRoot, 'release-bundle')).map(entry => entry.name).sort())
       .toEqual([installer, `${installer}.blockmap`, 'latest.yml'].sort())
   }, 120_000)
 
@@ -207,7 +207,7 @@ describe('Windows qualification steps', () => {
   it('stops every multi-command pwsh step at its first failing command', () => {
     const nativeCall = /(?:^|[;|({=])\s*(?:&\s*)?(?:node|pnpm|npm|npx|git|gh|powershell\.exe|cmd(?:\.exe)?)\s/gmu
     const stopOnFailure = '$PSNativeCommandUseErrorActionPreference = $true'
-    const multiCommand = readdirSync(workflowRoot)
+    const multiCommand = repoSourceFiles('.github/workflows')
       .flatMap(workflowSteps)
       .filter(step => step.pwsh && step.condition !== '${{ failure() }}' && [...step.run.matchAll(nativeCall)].length > 1)
 

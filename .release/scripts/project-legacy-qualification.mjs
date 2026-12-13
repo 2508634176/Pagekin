@@ -4,12 +4,16 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const scriptPath = fileURLToPath(import.meta.url)
-const MACOS_QUALIFICATION_ENTITIES = new Set(['macos-arm64', 'macos-x64'])
-const packagedMacosEvidence = [
+const packagedEvidence = [
   'qualification/packaged-vector-smoke.json',
   'qualification/packaged-official-homepage-smoke.json',
-  'qualification/macos-dmg-smoke.json',
 ]
+const packagedMacosEvidence = [...packagedEvidence, 'qualification/macos-dmg-smoke.json']
+const PACKAGED_EVIDENCE = new Map([
+  ['windows', packagedEvidence],
+  ['macos-arm64', packagedMacosEvidence],
+  ['macos-x64', packagedMacosEvidence],
+])
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -60,7 +64,7 @@ function copyExact(sourceRoot, destinationRoot, relativePath) {
 }
 
 export function projectLegacyQualificationBundle({ platform, version, sourceRoot, outputRoot, profilePath }) {
-  assert(MACOS_QUALIFICATION_ENTITIES.has(platform), 'legacy qualification projection requires a specific macOS architecture entity')
+  assert(PACKAGED_EVIDENCE.has(platform), 'legacy qualification projection requires a supported qualification entity')
   assert(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version), 'version is invalid')
   const resolvedSourceRoot = path.resolve(sourceRoot)
   const resolvedOutputRoot = path.resolve(outputRoot)
@@ -70,7 +74,7 @@ export function projectLegacyQualificationBundle({ platform, version, sourceRoot
     .filter(asset => asset.platform === platform)
     .map(asset => asset.name.replaceAll('{version}', version))
   const acceptance = profile.platforms[platform].acceptanceReceipts.map(relativePath => `qualification/${safeRelativePath(relativePath, 'Acceptance receipt')}`)
-  const evidence = ['qualification/release-contract.json', 'qualification/run-ledger.json', ...acceptance, ...packagedMacosEvidence]
+  const evidence = ['qualification/release-contract.json', 'qualification/run-ledger.json', ...acceptance, ...PACKAGED_EVIDENCE.get(platform)]
   const manifestFile = regularSource(resolvedSourceRoot, 'manifest.json')
   const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'))
   const expectedArchitecture = profile.platforms[platform]?.architectures?.[0]
