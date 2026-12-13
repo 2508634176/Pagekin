@@ -15,7 +15,7 @@ const scriptPath = fileURLToPath(import.meta.url)
 const repositoryRoot = path.resolve(path.dirname(scriptPath), '..')
 const defaultRepository = Object.freeze({
   owner: 'EthanYoQ',
-  repo: 'AI-Novel-Writer',
+  repo: 'Pagekin',
 })
 const defaultApiBaseUrl = 'https://api.github.com'
 

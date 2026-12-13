@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 
 import {
-  GITHUB_LATEST_RELEASE_API,
+  GITHUB_LATEST_RELEASE_PAGE,
   createGitHubReleaseUpdateBackend,
 } from '../github-release-update-backend'
 
@@ -28,8 +28,12 @@ describe('GitHub latest release update backend', () => {
         releaseDate: '2026-09-03T00:00:00.000Z',
       },
     })
-    expect(fetcher).toHaveBeenCalledWith(GITHUB_LATEST_RELEASE_API, expect.objectContaining({
+    expect(fetcher).toHaveBeenCalledWith('https://api.github.com/repos/EthanYoQ/Pagekin/releases/latest', expect.objectContaining({
       headers: expect.objectContaining({ Accept: 'application/vnd.github+json' }),
     }))
+  })
+
+  it('opens the download page of the current repository', () => {
+    expect(GITHUB_LATEST_RELEASE_PAGE).toBe('https://github.com/EthanYoQ/Pagekin/releases/latest')
   })
 })
