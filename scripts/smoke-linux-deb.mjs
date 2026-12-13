@@ -187,6 +187,7 @@ async function run({ deb, evidence, expectedVersion }) {
     const userDirectories = [profile, `${profile}-data`, books].filter(existing => fs.existsSync(existing))
     assert.ok(userDirectories.includes(profile) && userDirectories.includes(books), '默认位置没有写入用户数据')
     const before = fileHashes(userDirectories)
+    assert.ok(Object.keys(before).some(file => path.basename(file) === 'models.json'), '卸载前后的比对里没有模型设置')
     sudo('apt-get', 'remove', '-y', PACKAGE)
     assert.deepEqual(fileHashes(userDirectories), before, '卸载改动了用户数据')
     for (const removed of [COMMAND, INSTALL_DIRECTORY, APPARMOR_PROFILE]) assert.equal(fs.existsSync(removed), false, `卸载后还在：${removed}`)

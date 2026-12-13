@@ -20,7 +20,9 @@ export function useWindowCloseGuard() {
   const [exitBusy, setExitBusy] = useState(false)
   const [exitError, setExitError] = useState<string | null>(null)
 
-  const unsaved = useEditorStore(s => countUnsavedEditorItems(s.tabs, s.draftLedgers) > 0)
+  const hasDirtyTab = useEditorStore(s => s.tabs.some(tab => tab.dirty))
+  const draftLedgers = useEditorStore(s => s.draftLedgers)
+  const unsaved = hasDirtyTab || countUnsavedEditorItems([], draftLedgers) > 0
   const unsavedReason = useLocaleStore(s => s.text('有未保存的修改', 'You have unsaved changes', '未保存の変更があります'))
   useEffect(() => {
     if (!unsaved) return
