@@ -45,7 +45,7 @@ it('日文界面在缺少生成模型时说明如何配置', async () => {
     session, form: chapterWriteFormFromPrefill({}, 2000), generationModelId: null,
     wordsPerChapter: 2000, ignoreFindingsOnce: false, locale: 'en-US',
   })
-  expect(result).toEqual({ kind: 'blocked', message: '使えるAIモデルがありません。「設定 → AIモデル」で設定してください。' })
+  expect(result).toEqual({ kind: 'blocked', message: '使えるAIモデルがありません。「設定 → AIモデル」で追加するか、デフォルトに設定してください。' })
 })
 
 it('从蓝图打开的写章弹层把悬念钩子带进表单', async () => {
