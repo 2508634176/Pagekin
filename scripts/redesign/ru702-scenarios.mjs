@@ -76,7 +76,7 @@ export const RU702_SCENARIOS = {
   'ru702-blueprint-continue-en': { model: true, setup: context => seedStageSample(context, { landOnChapter3: false, beforeReload: deleteChapter3Drafts }),
     run: async context => {
       const measured = await blocked(EN, true)(context)
-      assert.match(measured.shown, /^Can’t continue; nothing was added to the book\. The blueprint or similar has changed\. Copy anything you need first\.$/u)
+      assert.match(measured.shown, /^Can’t continue; nothing was added to the book\. The blueprint, setup, or similar has changed\. Copy anything you need first\.$/u)
       assert.doesNotMatch(measured.shown, /\p{Script=Han}|GENERATION_/u)
       return measured
     } },
