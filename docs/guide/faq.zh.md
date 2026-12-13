@@ -33,6 +33,7 @@
 - Windows 提示「Windows 已保护你的电脑」：看[怎么继续安装](install.zh.md#windows-已保护你的电脑)。
 - Windows 上启动时看到「书童少了一个文件」，或提示「书童的文件助手用不了」，或杀毒软件报告了书童的文件：可能是杀毒软件删了书童的一个文件，看[杀毒软件拦截或删掉了文件](install.zh.md#杀毒软件拦截或删掉了文件)。
 - macOS 提示无法打开或无法验证：看 [macOS 15 及以后](install.zh.md#macos-15-及以后怎么打开)或 [macOS 14 及更早](install.zh.md#macos-14-及更早怎么打开)的步骤。
+- macOS 上看到「书童少了一个文件」，或提示「书童的文件助手用不了」：作品还在，重新安装书童就行，步骤看 [macOS 安装](install.zh.md#macosapple-silicon-与-intel)。
 - macOS 提示「已损坏，无法打开」：看[提示书童已损坏](install.zh.md#提示书童已损坏)。
 
 都不是的话，到 [GitHub 提 issue](https://github.com/EthanYoQ/Pagekin/issues)，写明系统版本、书童版本和提示原文。

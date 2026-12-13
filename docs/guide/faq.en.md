@@ -33,6 +33,7 @@ Find the message you see, and follow the steps in the installation guide:
 - Windows says "Windows protected your PC": see [how to continue the installation](install.en.md#windows-protected-your-pc).
 - On Windows, you see "Pagekin is missing a file" or "Pagekin’s file helper won’t run", or your antivirus software reports a Pagekin file: the antivirus software may have deleted a file that Pagekin needs. See [Antivirus software blocked or deleted a file](install.en.md#antivirus-software-blocked-or-deleted-a-file).
 - macOS says that the app can't be opened or verified: see the steps for [macOS 15 and later](install.en.md#open-pagekin-on-macos-15-and-later) or [macOS 14 and earlier](install.en.md#open-pagekin-on-macos-14-and-earlier).
+- On macOS, you see "Pagekin is missing a file" or "Pagekin’s file helper won’t run": your books are safe. Reinstall Pagekin by following the [macOS steps](install.en.md#macos-apple-silicon-and-intel).
 - macOS says that the app is damaged: see [macOS says the app is damaged](install.en.md#macos-says-the-app-is-damaged).
 
 If you see something else, [open an issue on GitHub](https://github.com/EthanYoQ/Pagekin/issues) with your system version, your Pagekin version, and the exact message.
