@@ -1,8 +1,10 @@
+import { useLLMStore } from '../../../../stores/llm-store'
 import { vi } from 'vitest'
 import type { ReplacementImpact } from '../../../../shared/chapter-reopen'
 import type { ContinuitySuggestionList } from '../../../../shared/blueprint-continuity-suggest'
 import type { DraftSourceDependency } from '../../../../shared/draft-source-dependency'
 import type { ModelProfile, ProjectData } from '../../../../shared/ipc-channels'
+import type { RecoveryCandidate } from '../../../../shared/recovery-candidate'
 import type { ReviewCycleProjection, ReviewFindingStatus } from '../../../../shared/review-cycle'
 import type { ChapterBlueprint } from '../../../../services/workflows/directory-workflow'
 
@@ -50,7 +52,7 @@ type Status = 'draft' | 'revised' | 'finalized' | 'superseded' | 'archived'
 
 interface Draft {
   id: number; chapterNumber: number; version: number; status: Status; content: string; createdAt: string; updatedAt: string
-  sourceDependencies?: DraftSourceDependency[]; dependenciesStale?: boolean
+  sourceDependencies?: DraftSourceDependency[]; dependenciesStale?: boolean; chapterTitle?: string
 }
 interface Review { id: number; baseDraftId: number; reviewIndex: number; content: string; source: Draft; createdAt: string }
 interface Revision {
@@ -77,6 +79,10 @@ export function createChapterBackend() {
     clock: 0,
     suggestions: null as ContinuitySuggestionList | null,
     staleOnAccept: new Set<string>(),
+    blueprint: { ...BLUEPRINT } as ChapterBlueprint | null,
+    laterBlueprints: [] as ChapterBlueprint[],
+    batchChapters: new Set<number>(),
+    recoveryCandidates: [] as Pick<RecoveryCandidate, 'chapterNumber'>[],
   }
   const now = () => {
     state.clock += 1
@@ -85,7 +91,7 @@ export function createChapterBackend() {
   const meta = (draft: Draft) => ({
     id: draft.id, chapterNumber: draft.chapterNumber, version: draft.version, status: draft.status, source: 'write',
     wordCount: draft.content.length, createdAt: draft.createdAt, updatedAt: draft.updatedAt,
-    sourceDependencies: draft.sourceDependencies ?? [], dependenciesStale: draft.dependenciesStale ?? false,
+    sourceDependencies: draft.sourceDependencies ?? [], dependenciesStale: draft.dependenciesStale ?? false, ...(draft.chapterTitle ? { chapterTitle: draft.chapterTitle } : {}),
   })
   const source = (draft: Draft) => ({ id: draft.id, chapterNumber: draft.chapterNumber, version: draft.version, status: draft.status, content: draft.content })
   const revisionMeta = (revision: Revision) => ({ id: revision.id, baseDraftId: revision.baseDraftId, revisionIndex: revision.revisionIndex, revisionType: revision.revisionType,
@@ -96,8 +102,17 @@ export function createChapterBackend() {
   const invoke = vi.fn(async (channel: string, ...args: unknown[]): Promise<unknown> => {
     state.calls.push({ channel, args })
     switch (channel) {
-      case 'db:blueprint-get-all': return [BLUEPRINT]
-      case 'db:blueprint-get': return Number(args[0]) === BLUEPRINT.chapterNumber ? BLUEPRINT : null
+      case 'db:blueprint-get-all': return [state.blueprint, ...state.laterBlueprints].filter(Boolean)
+      case 'db:blueprint-get': return [state.blueprint, ...state.laterBlueprints].find(blueprint => blueprint?.chapterNumber === Number(args[0])) ?? null
+      case 'db:blueprint-set-title': {
+        const { chapterNumber, expectedTitle, title } = args[0] as { chapterNumber: number; expectedTitle: string; title: string }
+        if (state.batchChapters.has(chapterNumber)) return { success: true, status: 'batch' }
+        if (state.recoveryCandidates.some(candidate => candidate.chapterNumber === chapterNumber)) return { success: true, status: 'recovery' }
+        if (state.blueprint?.chapterNumber !== chapterNumber || state.blueprint.title !== expectedTitle) return { success: true, status: 'changed' }
+        state.blueprint = { ...state.blueprint, title }
+        return { success: true, status: 'updated' }
+      }
+      case 'db:recovery-candidate-list': return state.recoveryCandidates
       case 'db:draft-get-meta': { const draft = byId(args[0]); return draft ? meta(draft) : null }
       case 'db:draft-list': return state.drafts.filter(draft => draft.chapterNumber === Number(args[0])).map(meta)
       case 'db:draft-list-all': return state.drafts.map(meta)
@@ -192,6 +207,7 @@ export function createChapterBackend() {
         return { success: true, impact }
       }
       case 'db:character-get-all': return [{ id: 1 }]
+      case 'llm:list-models': return useLLMStore.getState().models
       case 'db:draft-authority-sequence': return { status: 'continuous', lastChapterNumber: 2, nextChapterNumber: 3, gaps: [], duplicateChapterNumbers: [], authorityFingerprint: 'e'.repeat(64) }
       case 'db:draft-get-finalized': return { chapterNumber: Number(args[0]) }
       case 'db:draft-get-max-finalized-chapter': return Math.max(0, ...state.drafts.filter(draft => draft.status === 'finalized').map(draft => draft.chapterNumber))

@@ -788,6 +788,14 @@ export class BlueprintRepository {
         tx()
     }
 
+    static updateTitle(chapterNumber: number, expectedTitle: string, title: string, db = requireProjectDb()): boolean {
+        return db.prepare(`
+      UPDATE blueprints
+      SET title = ?, updated_at = datetime('now')
+      WHERE chapter_number = ? AND title = ?
+    `).run(title, chapterNumber, expectedTitle).changes > 0
+    }
+
     static updateNotes(chapterNumber: number, notes: string, db = requireProjectDb()): boolean {
 
         const result = db.prepare(`
