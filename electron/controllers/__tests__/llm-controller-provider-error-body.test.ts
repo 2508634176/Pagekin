@@ -251,18 +251,16 @@ describe('the connection test never shows an API key the service echoes back', (
     expect(result.error).toContain('is not valid for this relay')
   })
 
-  it('short credential parameters hide only themselves, long ones hide wherever they are echoed', async () => {
-    respondWith(401, '{"error":"1 of 10 checks failed for /v1?auth=1, token relay-param-4c1b"}')
-    const handler = mocks.handlers.get('llm:test-connection')!
-    const shownBody = async (query: string) =>
-      (await handler({}, { ...modelFor('openai', 'k-unused-value'), baseUrl: `https://relay.example.com/v1?${query}` }) as { request: { body: string } }).request.body
+  it.each([
+    ['auth=1', '1 of 10 checks failed for /v1?auth=1', '1 of 10 checks failed for /v1?auth=1'],
+    ['key=', 'key= is empty', 'key= is empty'],
+    ['token=a%2Bb1', '/v1?token=a%2Bb1 {"token":"a+b1"} {"token" : "a+b1"}', '/v1?token=*** {"token":"***"} {"token" : "***"}'],
+    ['token=relay-param-4c1b', 'token relay-param-4c1b was refused', 'token *** was refused'],
+  ])('credential parameter %s hides its value everywhere unless it is too short to be a key', async (query, echoed, shown) => {
+    respondWith(401, echoed)
+    const result = await mocks.handlers.get('llm:test-connection')!({}, { ...modelFor('openai', 'k-unused-value'), baseUrl: `https://relay.example.com/v1?${query}` }) as { request: { body: string } }
 
-    expect(await shownBody('auth=1')).toBe('{"error":"1 of 10 checks failed for /v1?***, token relay-param-4c1b"}')
-    expect(await shownBody('token=relay-param-4c1b')).toBe('{"error":"1 of 10 checks failed for /v1?auth=1, token ***"}')
-    respondWith(401, '{"error":"1 of a+b: /v1?token=a%2Bb","token":"a+b","count":"1"}')
-    expect(await shownBody('token=a%2Bb')).toBe('{"error":"1 of a+b: /v1?***",***,"count":"1"}')
-    expect(await shownBody('auth=1')).toBe('{"error":"1 of a+b: /v1?token=a%2Bb","token":"a+b","count":"1"}')
-    expect(await shownBody('key=')).toBe('{"error":"1 of a+b: /v1?token=a%2Bb","token":"a+b","count":"1"}')
+    expect(result.request.body).toBe(shown)
   })
 
   it.each(PROTOCOLS)('%s: the profile key inside a long upstream error is hidden', async protocol => {
