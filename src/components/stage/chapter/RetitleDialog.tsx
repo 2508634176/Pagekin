@@ -1,5 +1,7 @@
 import { useId } from 'react'
-import { chapterTitleByteLimit, chapterTitleFitsFileName } from '../../../shared/chapter-title-limit'
+import { chapterTitleFitsFileName } from '../../../shared/chapter-title-limit'
+import { isGenerationModel } from '../../../shared/model-stage-routing'
+import { useLLMStore } from '../../../stores/llm-store'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { navigate } from '../../../stores/navigation/navigation-intents'
 import { Button } from '../../ui/Button'
@@ -14,6 +16,7 @@ interface ChoosingProps {
   onChoose: (choice: TitleChoice) => void
   onWrite: (title: string) => void
   onApply: () => void
+  onLeave: () => void
 }
 
 const usable = (state: ChoosingTitle, chapterNumber: number) => {
@@ -21,14 +24,12 @@ const usable = (state: ChoosingTitle, chapterNumber: number) => {
   return !state.saving && title !== '' && title !== state.currentTitle && chapterTitleFitsFileName(chapterNumber, title)
 }
 
-function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onApply }: ChoosingProps & { state: ChoosingTitle }) {
+function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onApply, onLeave }: ChoosingProps & { state: ChoosingTitle }) {
   const text = useLocaleStore(s => s.text)
   const name = useId()
   const tooLongId = useId()
   const { currentTitle, suggestions, choice, own, notice, saving } = state
-  const tooLong = !chapterTitleFitsFileName(chapterNumber, own.trim())
-  const limit = chapterTitleByteLimit(chapterNumber)
-  const characters = Math.floor(limit / 3)
+  const tooLong = choice === 'own' && !chapterTitleFitsFileName(chapterNumber, own.trim())
   const option = (title: string, checked: boolean, value: TitleChoice, hint?: string) => (
     <label key={title} className="stage-ch-titleoption">
       <input type="radio" name={name} checked={checked} disabled={saving} onChange={() => onChoose(value)} />
@@ -36,20 +37,21 @@ function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onAp
       {hint && <small>{hint}</small>}
     </label>
   )
-  const noModel = text('还没配生成模型，可以自己写。', 'No generation model set. Write your own.', '生成モデルが未設定です。自分で付けられます。')
-  const status = (message: string, retry = false) => (
+  const status = (message: string, action?: 'retry' | 'settings') => (
     <div className="stage-ch-titlestatus" role="status">
       <span>{message}</span>
-      {retry && <Button variant="text" size="sm" disabled={saving} onClick={onSuggest}>{text('重试', 'Retry', '再試行')}</Button>}
+      {action === 'retry' && <Button variant="text" size="sm" disabled={saving} onClick={onSuggest}>{text('重试', 'Retry', '再試行')}</Button>}
+      {action === 'settings' && <Button variant="text" size="sm" disabled={saving} onClick={() => { onLeave(); navigate({ kind: 'settings', section: 'llm', addModel: !useLLMStore.getState().models.some(isGenerationModel) }) }}>{text('去设置', 'Open Settings', '設定を開く')}</Button>}
     </div>
   )
+  const noModel = () => status(text('还没配置 AI 模型，请到「设置 → AI 模型」添加。', 'No AI model yet. Add one in Settings → AI models.', 'AIモデルが未設定です。「設定」→「AIモデル」で追加してください。'), 'settings')
   const failed = (code?: string) => {
     switch (code) {
-      case 'GENERATION_PROVIDER_AUTH_FAILED': return text('API Key 不可用或余额不足，请到设置检查。', 'API key rejected or out of credit. Check Settings.', 'API Keyが使えないか残高不足です。設定を確認してください。')
-      case 'GENERATION_CONTEXT_LENGTH_EXCEEDED': return text('这一章超出模型长度上限，可以自己写。', 'This chapter is too long for the model. Write your own.', 'この章はモデルの上限を超えています。自分で付けられます。')
-      case 'NETWORK_ERROR': return text('连不上模型服务，可以重试或自己写。', 'Can’t reach the model. Retry or write your own.', 'モデルに接続できません。再試行するか、自分で付けてください。')
-      case 'GENERATION_MODEL_MISSING': return noModel
-      default: return text('AI 没拟成，可以重试或自己写。', 'AI couldn’t suggest titles. Retry or write your own.', '候補を出せませんでした。再試行するか、自分で付けてください。')
+      case 'GENERATION_PROVIDER_AUTH_FAILED': return status(text('API Key 不可用或余额不足，请到「设置 → AI 模型」检查。', 'API key rejected or out of credit. Check Settings → AI models.', 'API Keyが使えないか残高不足です。「設定」→「AIモデル」で確認してください。'), 'settings')
+      case 'GENERATION_CONTEXT_LENGTH_EXCEEDED': return status(text('这一章超出模型长度上限，请到「设置 → AI 模型」换一个。', 'This chapter is too long for the model. Switch in Settings → AI models.', 'この章はモデルの上限を超えています。「設定」→「AIモデル」で変更してください。'), 'settings')
+      case 'GENERATION_MODEL_MISSING': return noModel()
+      case 'NETWORK_ERROR': return status(text('连不上模型服务，请检查网络后重试。', 'Can’t reach the model service. Check your network and retry.', 'モデルサービスに接続できません。ネットワークを確認して再試行してください。'), 'retry')
+      default: return status(text('AI 没拟成，请重试。', 'AI couldn’t suggest titles. Please retry.', '候補を出せませんでした。再試行してください。'), 'retry')
     }
   }
   const suggested = () => {
@@ -57,10 +59,10 @@ function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onAp
       case 'reading': return status(text('正在按正文拟章名…', 'Suggesting titles from the text…', '本文から章タイトルを考えています…'))
       case 'ready': return suggestions.titles.filter(title => title !== currentTitle)
         .map(title => option(title, typeof choice === 'object' && choice.candidate === title, { candidate: title }))
-      case 'none': return status(text('这次没拟出能用的章名。', 'No usable titles this time.', '使える候補が出ませんでした。'), true)
-      case 'failed': return status(failed(suggestions.code), true)
-      case 'no-model': return status(noModel)
-      case 'empty-body': return status(text('正文还是空的，可以自己写。', 'The chapter is empty. Write your own.', '本文が空です。自分で付けられます。'))
+      case 'none': return status(text('这次没拟出能用的章名。', 'No usable titles this time.', '使える候補が出ませんでした。'), 'retry')
+      case 'failed': return failed(suggestions.code)
+      case 'no-model': return noModel()
+      case 'empty-body': return status(text('正文还是空的，先写正文。', 'The chapter is empty. Write it first.', '本文が空です。先に本文を書いてください。'))
     }
   }
 
@@ -90,16 +92,15 @@ function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onAp
             }}
           />
         </div>
-        {tooLong && <p id={tooLongId} className="stage-ch-titletoolong" role="status">{text(`太长了，最多约 ${characters} 个汉字。`, `Too long. Use at most ${limit} letters.`, `長すぎます。全角で${characters}文字以内にしてください。`)}</p>}
+        {tooLong && <p id={tooLongId} className="stage-ch-titletoolong" role="status">{text('章名太长，请改短一点。', 'Title too long. Please shorten it.', '章タイトルが長すぎます。短くしてください。')}</p>}
       </div>
     </>
   )
 }
 
-export default function RetitleDialog({ state, onClose, onLeave, ...choosing }: ChoosingProps & {
+export default function RetitleDialog({ state, onClose, ...choosing }: ChoosingProps & {
   state: ChapterRetitleState
   onClose: () => void
-  onLeave: () => void
 }) {
   const text = useLocaleStore(s => s.text)
   const saving = state.kind === 'choosing' && state.saving
@@ -120,7 +121,7 @@ export default function RetitleDialog({ state, onClose, onLeave, ...choosing }: 
       ) : (
         <>
           {closeButton}
-          <Button variant="primary" onClick={() => { onLeave(); navigate({ kind: 'stage', stage: 'blueprint' }) }}>{text('去蓝图页', 'Go to blueprint', 'ブループリントへ')}</Button>
+          <Button variant="primary" onClick={() => { choosing.onLeave(); navigate({ kind: 'stage', stage: 'blueprint' }) }}>{text('去蓝图页', 'Go to blueprint', 'ブループリントへ')}</Button>
         </>
       )}
     >

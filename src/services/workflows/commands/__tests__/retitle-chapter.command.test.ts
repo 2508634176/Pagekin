@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { shown } from '../../../../i18n/__tests__/shown-locale'
+import { failureOf } from '../../../../shared/failure'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import type { WritingLanguage } from '../../../../shared/writing-language'
 import { useLLMStore } from '../../../../stores/llm-store'
@@ -88,6 +89,13 @@ describe('RetitleChapterCommand', () => {
   it('返回的候选都不能用时给出空列表', async () => {
     modelReturns('{"titles":["","第5章 雨夜","章名5号"]}')
     await expect(run().result()).resolves.toEqual([])
+  })
+
+  it('连不上模型时，把这个原因交给界面', async () => {
+    const call = vi.spyOn(RetitleChapterCommand.prototype as unknown as { callLLMResult: () => Promise<unknown> }, 'callLLMResult')
+      .mockResolvedValue({ content: '', finishReason: 'error', receipt: { failureCode: 'NETWORK_ERROR' } })
+    onTestFinished(() => call.mockRestore())
+    expect(failureOf(await run().result().catch(error => error))).toEqual({ code: 'NETWORK_ERROR' })
   })
 
   it('取消后不返回候选', async () => {

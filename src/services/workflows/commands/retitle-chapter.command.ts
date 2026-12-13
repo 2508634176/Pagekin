@@ -48,7 +48,7 @@ export class RetitleChapterCommand extends BaseWorkflowCommand<string[]> {
     }
 
     return this.executeWithGenerationRuntime('structured', params, async () => {
-      const response = await this.callLLM(
+      const { content, finishReason, receipt } = await this.callLLMResult(
         renderPrompt(template, { ...variables, chapter_content: body }, writingLanguage),
         composePromptSystemRole(template, writingLanguage),
         callbacks,
@@ -56,7 +56,9 @@ export class RetitleChapterCommand extends BaseWorkflowCommand<string[]> {
         context,
       )
       this.assertNotCancelled(context)
-      const parsed = this.parseJSON<{ titles?: unknown } | null>(response, context.uiLocale ?? 'zh-CN')
+      if (receipt.failureCode === 'NETWORK_ERROR') throw new Error(receipt.failureCode)
+      if (finishReason !== 'stop') throw this.createIncompleteCompletionError(context, finishReason, receipt)
+      const parsed = this.parseJSON<{ titles?: unknown } | null>(content, context.uiLocale ?? 'zh-CN')
       return usableChapterTitles(parsed?.titles, chapter.title, chapterNumber)
     }, {
       operation: 'retitle-chapter',

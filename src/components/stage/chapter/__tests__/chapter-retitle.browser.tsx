@@ -7,6 +7,7 @@ import { globalEventBus } from '../../../../shared/event-bus'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import { useDraftStore } from '../../../../stores/draft-store'
 import { useEditorStore } from '../../../../stores/editor-store'
+import { useLayoutStore } from '../../../../stores/layout-store'
 import { useLLMStore } from '../../../../stores/llm-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { useStageStore } from '../../../../stores/navigation/stage-store'
@@ -211,7 +212,10 @@ describe('改章名', () => {
       await expect.element(inDialog('用这个章名')).toBeDisabled()
       await enter()
     }
-    await expect.element(dialog().getByText('太长了，最多约 60 个汉字。')).toBeVisible()
+    await expect.element(dialog().getByText('章名太长，请改短一点。')).toBeVisible()
+    await act(async () => dialog().getByText(TITLES[0]).click())
+    expect(dialog().getByText('章名太长，请改短一点。').elements()).toHaveLength(0)
+    await expect.element(inDialog('用这个章名')).toBeEnabled()
     await write('长'.repeat(60))
     await expect.element(inDialog('用这个章名')).toBeEnabled()
     expect(backend.writes('db:blueprint-set-title')).toEqual([])
@@ -237,11 +241,8 @@ describe('改章名', () => {
   })
 
   it.each([
-    ['说不清原因', noReply, 'AI 没拟成，可以重试或自己写。'],
-    ['API Key 被拒', () => new Error('GENERATION_PROVIDER_AUTH_FAILED'), 'API Key 不可用或余额不足，请到设置检查。'],
-    ['正文超出模型上限', () => new Error('GENERATION_CONTEXT_LENGTH_EXCEEDED'), '这一章超出模型长度上限，可以自己写。'],
-    ['连不上', () => new Error('NETWORK_ERROR'), '连不上模型服务，可以重试或自己写。'],
-    ['模型刚被删掉', () => new Error('GENERATION_MODEL_MISSING'), '还没配生成模型，可以自己写。'],
+    ['说不清原因', noReply, 'AI 没拟成，请重试。'],
+    ['连不上', () => new Error('NETWORK_ERROR'), '连不上模型服务，请检查网络后重试。'],
   ])('AI 失败（%s）时只用一句话说明，自己写的照样能用；重试不清掉写的字', async (_label, failure, message) => {
     modelReplies(async () => { throw failure() })
     await openRetitle()
@@ -255,6 +256,22 @@ describe('改章名', () => {
     await vi.waitFor(() => expect(titleInLibrary()).toBe('我自己的章名'))
   })
 
+  it.each([
+    ['没配模型', null, '还没配置 AI 模型，请到「设置 → AI 模型」添加。', true],
+    ['API Key 被拒', 'GENERATION_PROVIDER_AUTH_FAILED', 'API Key 不可用或余额不足，请到「设置 → AI 模型」检查。', false],
+    ['正文超出模型上限', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', '这一章超出模型长度上限，请到「设置 → AI 模型」换一个。', false],
+    ['模型刚被删掉', 'GENERATION_MODEL_MISSING', '还没配置 AI 模型，请到「设置 → AI 模型」添加。', false],
+  ])('%s：写明去哪里改，「去设置」关掉窗口并打开 AI 模型页，不给重试', async (_label, code, message, addModel) => {
+    if (code) modelReplies(async () => { throw new Error(code) })
+    else useLLMStore.setState({ models: [], defaultModelId: null })
+    await openRetitle()
+    await expect.element(dialog().getByText(message, { exact: true })).toBeVisible()
+    expect(dialog().getByRole('button', { name: '重试' }).query()).toBeNull()
+    await press('去设置')
+    expect(dialog().query()).toBeNull()
+    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: addModel })
+  })
+
   it('没有能用的候选时给重试', async () => {
     modelReplies(async () => [])
     await openRetitle()
@@ -263,8 +280,8 @@ describe('改章名', () => {
   })
 
   it.each([
-    ['没配模型', '还没配生成模型，可以自己写。', () => useLLMStore.setState({ models: [], defaultModelId: null }), '正文。'],
-    ['正文为空', '正文还是空的，可以自己写。', () => {}, ' '],
+    ['没配模型', '还没配置 AI 模型，请到「设置 → AI 模型」添加。', () => useLLMStore.setState({ models: [], defaultModelId: null }), '正文。'],
+    ['正文为空', '正文还是空的，先写正文。', () => {}, ' '],
   ])('%s时不调模型，自己写的照样能用', async (_label, message, prepare, content) => {
     prepare()
     await openRetitle({ status: 'draft', content })
@@ -382,7 +399,7 @@ describe('定稿确认框里的章名', () => {
     expect(vi.mocked(chapterWorkflow.createFinalizeWorkflow).mock.calls[0][0].snapshot?.chapterTitle).toBe('末班车不停')
   })
 
-  it('不碰章名时，读不到蓝图章名也只确认一次', async () => {
+  it('打开时没读到蓝图章名、确认时读到的不一样：先换成蓝图章名再确认，定下来的就是框里写的', async () => {
     const draft = backend.addDraft({ status: 'draft', chapterTitle: '草稿里的旧章名' })
     const api = window.aiNovelAPI!
     const invoke = api.invoke as (...all: unknown[]) => unknown
@@ -391,8 +408,13 @@ describe('定稿确认框里的章名', () => {
     await mount()
     await openDraft(draft.id)
     await chooseMore('定稿…')
+    const confirm = page.getByRole('dialog', { name: '定稿第 3 章？' })
+    await expect.element(confirm.getByText('章名：《草稿里的旧章名》')).toBeVisible()
     unreadable = false
-    await act(async () => page.getByRole('dialog').getByRole('button', { name: '确认定稿', exact: true }).click())
+    await act(async () => confirm.getByRole('button', { name: '确认定稿', exact: true }).click())
+    await expect.element(confirm.getByText(`章名：《${BLUEPRINT.title}》`)).toBeVisible()
+    expect(chapterWorkflow.createFinalizeWorkflow).not.toHaveBeenCalled()
+    await act(async () => confirm.getByRole('button', { name: '确认定稿', exact: true }).click())
     await vi.waitFor(() => expect(chapterWorkflow.createFinalizeWorkflow).toHaveBeenCalledOnce())
     expect(asked()).toEqual([])
   })

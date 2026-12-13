@@ -439,7 +439,7 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
     openConfirm()
   }
 
-  const finalize = async (confirmedTitle: string | undefined): Promise<string | undefined> => {
+  const finalize = async (confirmedTitle: string): Promise<string | undefined> => {
     const projectSession = captureProjectSession(currentProject)
     if (!canFinalize || !currentProject || !meta || !projectSession || !isProjectSessionPath(projectSession, projectKey)) return
     try {
@@ -449,7 +449,7 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
       ])
       if (!isProjectSessionCurrent(projectSession)) return
       const latestTitle = blueprint?.title || meta.chapterTitle || ''
-      if (confirmedTitle !== undefined && latestTitle !== confirmedTitle) return latestTitle
+      if (latestTitle !== confirmedTitle) return latestTitle
       const chapterTitle = latestTitle || '未知标题'
       const targetTab = useEditorStore.getState().tabs.find(
         tab => tab.id === tabId && tab.projectKey === projectKey,

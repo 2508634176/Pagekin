@@ -86,7 +86,7 @@ export function useChapterRetitle({ chapterNumber, projectKey, body, draft }: {
     cancel()
     const project = useProjectStore.getState().currentProject
     const projectSession = captureProjectSession(project)
-    if (!project || !projectSession || !draft.meta) return
+    if (!project || !projectSession || !draft.meta) return close()
     const show = (suggestions: TitleSuggestions) => update(() => ({ suggestions }))
     const { loaded, models } = useLLMStore.getState()
     if (!body.trim()) return show({ kind: 'empty-body' })
@@ -107,7 +107,7 @@ export function useChapterRetitle({ chapterNumber, projectKey, body, draft }: {
     try {
       const source = await draft.freezeDraftSourceForAI(projectSession)
       if (!live()) return
-      if (!source) return show({ kind: 'none' })
+      if (!source) return close()
       const { RetitleChapterCommand } = await import('../../../services/workflows/commands/retitle-chapter.command')
       if (!live()) return
       const titles = await new RetitleChapterCommand({

@@ -18,6 +18,7 @@ const COPY = {
   'ja-JP': { more: 'その他の操作', item: '章タイトルを変更…', dialog: '章タイトルを変更', own: '自分で付ける章タイトル', sample: '三度目の鐘', finalizeItem: '定稿…', finalizeDialog: '第4章を定稿しますか？', openBook: stage.openFromLibraryJa },
 }
 const ZH = COPY['zh-CN']
+const NO_MODEL = '还没配置 AI 模型，请到「设置 → AI 模型」添加。'
 
 const setup = async context => {
   await trackOpenedSession(context.app)
@@ -34,6 +35,18 @@ const manuscripts = (projectPath, chapterNumber) => fs.readdirSync(projectPath).
 async function titleInLibrary({ app, page, invoke }, chapterNumber) {
   const session = await uiSession(app)
   return (await invoke(page, 'db:blueprint-get', chapterNumber, session.projectPath, session)).title
+}
+
+async function leaveForSettings(page, { newModel }) {
+  assert.equal(await dialog(page).getByRole('button', { name: ZH.retry, exact: true }).count(), 0, '重试没有用时不放重试')
+  await press(page, '去设置')
+  await stage.settingsNav(page).waitFor({ state: 'visible' })
+  assert.match(await stage.currentSettingsPage(page), /^AI 模型/u)
+  assert.equal(await stage.root(page).getByRole('heading', { name: '新建模型配置', exact: true }).count(), newModel ? 1 : 0)
+  assert.equal(await page.locator('[role="dialog"], .pi-scrim').count(), 0, '离开后没有留下窗口或遮罩')
+  await stage.closeSettings(page)
+  await chapterView.view(page).waitFor({ state: 'visible' })
+  assert.equal(await page.locator('[role="dialog"]').count(), 0, '返回后不自己弹窗')
 }
 
 async function menuItems(page, copy = ZH) {
@@ -78,7 +91,8 @@ export const I1260_SCENARIOS = {
 
     const request = retitleRequests(fake)[0].messages.map(message => message.content).join('\n')
     for (const paragraph of STAGE_SAMPLE.drafts[3].text.split('\n\n')) assert.ok(request.includes(paragraph), `请求里有正文：${paragraph.slice(0, 12)}`)
-    assert.ok(request.includes(stageChapterTitle(3)) && request.includes(stageChapterTitle(4)), '请求里有现名和相邻章名')
+    assert.ok(request.includes(`【现在的章名】\n${stageChapterTitle(3)}`), '请求里有现名')
+    assert.match(request.split('【相邻章名】')[1], new RegExp(`^[^【]*${stageChapterTitle(4)}`, 'u'), '请求里有相邻章名')
     for (const planned of ['推进灯塔与沉船的线索', '林岚在灯塔里找到新的线索']) assert.ok(!request.includes(planned), `请求里没有蓝图计划：${planned}`)
 
     await choose(page, FIXTURE_RETITLES[0])
@@ -118,18 +132,55 @@ export const I1260_SCENARIOS = {
     const { page, fake } = context
     fake.rejectContextLength()
     await chapterView.more(page, ZH.item)
-    await dialog(page).getByText('这一章超出模型长度上限，可以自己写。').waitFor({ state: 'visible', timeout: 60_000 })
+    await dialog(page).getByText('这一章超出模型长度上限，请到「设置 → AI 模型」换一个。').waitFor({ state: 'visible', timeout: 60_000 })
     await context.shoot('i1260-failed-notice')
     assert.equal(await titleInLibrary(context, 3), stageChapterTitle(3))
     await ownTitle(page).fill('作者自己写的章名')
     await context.shoot('i1260-failed-own')
     fake.rejectContextLength(false)
-    await press(page, ZH.retry)
-    await option(page, FIXTURE_RETITLES[0]).waitFor({ state: 'visible', timeout: 60_000 })
-    assert.equal(await ownTitle(page).inputValue(), '作者自己写的章名', '重试不清掉作者写的字')
     await ownTitle(page).press('Enter')
     await dialog(page).waitFor({ state: 'hidden' })
     assert.equal(await titleInLibrary(context, 3), '作者自己写的章名')
+    return {}
+  } },
+  'i1260-retry': { model: true, setup, run: async context => {
+    const { page, fake } = context
+    for (const [name, message, answer] of [
+      ['unreachable', '连不上模型服务，请检查网络后重试。', request => request.socket.destroy()],
+      ['server-error', 'AI 没拟成，请重试。', (_request, response) => response.writeHead(500, { 'Content-Type': 'application/json' }).end('{"error":{"message":"busy"}}')],
+    ]) {
+      fake.setScenarioRequestHandler((request, response) => {
+        if (request.url !== '/v1/chat/completions') return false
+        answer(request, response)
+        return true
+      })
+      await chapterView.more(page, ZH.item)
+      await dialog(page).getByText(message, { exact: true }).waitFor({ state: 'visible', timeout: 120_000 })
+      await context.shoot(`i1260-${name}`)
+      assert.equal(await dialog(page).getByRole('button', { name: '去设置', exact: true }).count(), 0)
+      await ownTitle(page).fill('作者自己写的章名')
+      fake.setScenarioRequestHandler(null)
+      await press(page, ZH.retry)
+      await option(page, FIXTURE_RETITLES[0]).waitFor({ state: 'visible', timeout: 60_000 })
+      assert.equal(await ownTitle(page).inputValue(), '作者自己写的章名', '重试不清掉作者写的字')
+      await press(page, '关闭')
+    }
+    assert.equal(await titleInLibrary(context, 3), stageChapterTitle(3))
+    return {}
+  } },
+  'i1260-key-rejected': { model: true, setup, run: async context => {
+    const { page, invoke } = context
+    const model = (await invoke(page, 'llm:list-models')).find(item => item.id === FAKE_MODEL.id)
+    const save = async apiKey => assert.equal((await invoke(page, 'llm:save-model', { ...model, apiKey })).success, true)
+    await save('sk-wrong')
+    await chapterView.more(page, ZH.item)
+    await dialog(page).getByText('API Key 不可用或余额不足，请到「设置 → AI 模型」检查。').waitFor({ state: 'visible', timeout: 60_000 })
+    await context.shoot('i1260-key-rejected')
+    await leaveForSettings(page, { newModel: false })
+    await save(FAKE_MODEL.apiKey)
+    await chapterView.more(page, ZH.item)
+    await option(page, FIXTURE_RETITLES[0]).waitFor({ state: 'visible', timeout: 60_000 })
+    assert.equal(await titleInLibrary(context, 3), stageChapterTitle(3))
     return {}
   } },
   'i1260-finalized-no-entry': { model: true, setup, run: async context => {
@@ -187,9 +238,16 @@ export const I1260_SCENARIOS = {
     await chapterView.more(page, ZH.finalizeItem)
     const confirm = chapterView.finalizeDialog(page, 3)
     await confirm.getByRole('button', { name: '改章名', exact: true }).click()
-    await dialog(page).getByText('还没配生成模型，可以自己写。').waitFor({ state: 'visible' })
-    await ownTitle(page).fill('作者自己写的章名')
+    await dialog(page).getByText(NO_MODEL).waitFor({ state: 'visible' })
     await context.shoot('i1260-no-model')
+    await leaveForSettings(page, { newModel: true })
+    await chapterView.more(page, ZH.item)
+    await dialog(page).getByText(NO_MODEL).waitFor({ state: 'visible' })
+    await leaveForSettings(page, { newModel: true })
+    await chapterView.more(page, ZH.finalizeItem)
+    await confirm.getByRole('button', { name: '改章名', exact: true }).click()
+    await dialog(page).getByText(NO_MODEL).waitFor({ state: 'visible' })
+    await ownTitle(page).fill('作者自己写的章名')
     await ownTitle(page).press('Enter')
     await confirm.getByText('章名：《作者自己写的章名》').waitFor({ state: 'visible' })
     assert.equal(await titleInLibrary(context, 3), '作者自己写的章名')
@@ -235,7 +293,7 @@ export const I1260_SCENARIOS = {
     const { page } = context
     await openChapter(page, 3)
     await chapterView.more(page, ZH.item)
-    await dialog(page).getByRole('radio').nth(1).waitFor({ state: 'visible', timeout: 300_000 })
+    await dialog(page).locator('.stage-ch-titleoption > span').nth(1).waitFor({ state: 'visible', timeout: 300_000 })
     const titles = await dialog(page).locator('.stage-ch-titleoption > span').allInnerTexts()
     assert.ok(titles.length > 1, '至少一个候选')
     for (const title of titles.slice(1)) assert.ok([...title].length <= 15, `候选不超过 15 个字：${title}`)

@@ -166,7 +166,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
   const askFinalize = () => draft.requestFinalize(() => { setCheckedTitle(null); setAsk('finalize') })
   const confirmFinalize = async () => {
     setAsk(null)
-    const changedTitle = await draft.finalize(checkedTitle || blueprintTitle !== undefined ? titleToFinalize : undefined)
+    const changedTitle = await draft.finalize(titleToFinalize)
     if (changedTitle === undefined) return
     setCheckedTitle({ title: changedTitle, changed: true })
     setAsk('finalize')
