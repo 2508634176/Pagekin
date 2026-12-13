@@ -103,6 +103,11 @@ async function typeInto(input: HTMLInputElement | HTMLSelectElement, value: stri
   })
 }
 
+async function addOpenAIModel(name = '添加模型') {
+  await act(async () => { await page.getByRole('button', { name, exact: true }).click() })
+  await typeInto(document.querySelector<HTMLSelectElement>('select:has(option[value="deepseek"])')!, 'openai')
+}
+
 let root: Root | undefined
 let container: HTMLDivElement | undefined
 
@@ -123,6 +128,7 @@ async function renderSettings(
     defaultModelId: model.id,
     saveModel,
     setDefaultModel,
+    testConnection: async () => ({ success: true }),
     discoverModels,
   })
   ;(window as unknown as { aiNovelAPI: TestVelaApi }).aiNovelAPI = {
@@ -594,7 +600,7 @@ describe('model discovery settings flow', () => {
         function Form() {
           const [model, setModel] = useState(savedProfile(START[start]))
           return (
-            <ModelForm model={model} onChange={next => { onChange(next); setModel(next) }} onSave={() => {}} onCancel={() => {}}
+            <ModelForm model={model} onChange={next => { onChange(next); setModel(next) }} confirmSave={async () => true} onSave={() => {}} onCancel={() => {}}
               saving={false} purposeOptions={['generation']} presets={BUILTIN_PRESETS} />
           )
         }
@@ -879,9 +885,7 @@ describe('model discovery settings flow', () => {
       models: [{ id: 'fresh-model', name: 'Fresh model', value: 'fresh-model' }],
     }))
     await renderSettings(model, discoverModels, 'zh-CN', [], false)
-    await act(async () => {
-      await page.getByRole('button', { name: '添加模型', exact: true }).click()
-    })
+    await addOpenAIModel()
 
     const editedBaseUrl = 'https://edited-provider.invalid/v1'
     const editedApiKey = `edited-${crypto.randomUUID()}`
@@ -1232,7 +1236,7 @@ describe('model discovery settings flow', () => {
   ])('offers no suggestions and asks for the base_url and key in $locale before they are filled', async ({ locale, add, hint }) => {
     const discoverModels = listed('gpt-5.5-mini')
     await renderSettings(savedProfile(), discoverModels, locale, [], false)
-    await act(async () => { await page.getByRole('button', { name: add, exact: true }).click() })
+    await addOpenAIModel(add)
     expect(statusText()).toBe(hint)
     await openSuggestions(locale)
     expect(suggestionOptions()).toHaveLength(0)
@@ -1246,7 +1250,7 @@ describe('model discovery settings flow', () => {
 
   it('starts a new configuration with an empty model name and says what is missing before saving', async () => {
     await renderSettings(savedProfile(), vi.fn(), 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
+    await addOpenAIModel()
     expect(modelNameInput().value).toBe('')
     const save = page.getByRole('button', { name: '保存配置', exact: true })
     await expect.element(save).toBeDisabled()
@@ -1260,7 +1264,7 @@ describe('model discovery settings flow', () => {
   it('asks for the endpoint and key before the model name, and fetches once the key is filled without opening the list', async () => {
     const discoverModels = listed('gpt-5.5-mini')
     await renderSettings(savedProfile(), discoverModels, 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
+    await addOpenAIModel()
     const form = modelNameInput().closest('div:has(> h3)')
     const labels = Array.from(form?.querySelectorAll('label') ?? []).map(label => label.textContent?.trim())
     const order = ['服务商', '调用协议', 'base_url', 'API Key', 'model（模型名称）'].map(label => labels.indexOf(label))
@@ -1282,7 +1286,7 @@ describe('model discovery settings flow', () => {
     const discoverModels = vi.fn(async ({ apiKey }: { apiKey: string }) => ({ success: true as const,
       models: endpointModels(apiKey === 'sk-second' ? 'second-key-model' : 'first-key-model') }))
     await renderSettings(savedProfile(), discoverModels, 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
+    await addOpenAIModel()
     await typeInto(apiKeyInput(), 'sk-first')
     await vi.waitFor(() => expect(statusText()).toBe('已从端点获取 1 个模型。'))
     await typeInto(apiKeyInput(), 'sk-second')
@@ -1297,7 +1301,7 @@ describe('model discovery settings flow', () => {
   it('fetches, tests and saves a generation model on a local address without a key', async () => {
     const discoverModels = listed('local-model')
     const { saveModel } = await renderSettings(savedProfile(), discoverModels, 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
+    await addOpenAIModel()
     await typeInto(baseUrlInput('https://api.openai.com'), 'http://127.0.0.1:1234/v1')
     await vi.waitFor(() => expect(discoverModels).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '' })))
     await typeInto(modelNameInput(), 'local-model')
@@ -1330,7 +1334,7 @@ describe('model discovery settings flow', () => {
 
   it('keeps the connection test off until a model name is filled', async () => {
     await renderSettings(savedProfile(), vi.fn(), 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
+    await addOpenAIModel()
     await typeInto(apiKeyInput(), 'sk-new-key')
     const test = page.getByRole('button', { name: '测试连接', exact: true })
     await expect.element(test).toBeDisabled()
@@ -1341,7 +1345,7 @@ describe('model discovery settings flow', () => {
   it('saves a typed model name on a new configuration whose endpoint has no model list', async () => {
     const discoverModels = vi.fn(async () => ({ success: false as const, reason: 'unsupported' as const }))
     const { saveModel } = await renderSettings(savedProfile(), discoverModels, 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
+    await addOpenAIModel()
     await typeInto(baseUrlInput('https://api.openai.com'), 'https://gateway.invalid/v1')
     await typeInto(apiKeyInput(), 'sk-gateway')
     await expect.element(page.getByText('该端点不支持标准模型列表接口。请继续手工填写模型 ID。', { exact: true })).toBeVisible()
@@ -1409,7 +1413,7 @@ describe('model discovery settings flow', () => {
   it('does not fetch while the base_url is not yet an http address', async () => {
     const discoverModels = listed('gpt-5.5-mini')
     await renderSettings(savedProfile(), discoverModels, 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
+    await addOpenAIModel()
     await typeInto(apiKeyInput(), 'sk-new-key')
     await typeInto(baseUrlInput('https://api.openai.com'), 'api.example')
     await new Promise(resolve => setTimeout(resolve, AUTO_DISCOVERY_WAIT_MS))
@@ -1453,7 +1457,7 @@ describe('model discovery settings flow', () => {
   it('keeps the base_url and key hint instead of requesting when refresh is pressed too early', async () => {
     const discoverModels = listed('gpt-5.5-mini')
     await renderSettings(savedProfile(), discoverModels, 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
+    await addOpenAIModel()
     await act(async () => { await page.getByRole('button', { name: '获取模型列表', exact: true }).click() })
     expect(discoverModels).not.toHaveBeenCalled()
     expect(statusText()).toBe('填写 base_url 和 API Key 后获取模型列表。')

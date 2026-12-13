@@ -69,7 +69,7 @@
 - `applyModelProfileSelection`：唯一的显式模型选择接缝，刷新列表从不调用它（原文：One explicit model selection seam; refreshing a list never calls it.）
 - `preset`：运行限制与目录的服务商最大值分开持久化，新模型不能覆盖作者设的更小输出上限（原文：Persist operational limits separately from the catalog's provider maxima. In particular, a new model cannot overwrite a smaller author output limit.）
 - `CreateModelProfileDraftOptions`：创建新模型配置时的输入；不会读取或修改已保存的配置。
-- `createModelProfileDraft`：为设置界面创建完整的新模型草稿。 生成模型从 OpenAI 端点起步，模型名留空，等作者从端点拉到的列表里选； 向量模型默认使用 SiliconFlow 的免费 BAAI/bge-m3，检索模型页的引导文案按「填上密钥就能用」写；重排模型同样从 SiliconFlow 起步。
+- `createModelProfileDraft`：为设置界面创建完整的新模型草稿。 生成模型的起点跟界面语言走：中文是 DeepSeek，预填 `deepseek-v4-flash`；英文、日文是 OpenAI，模型名留空，等作者从端点拉到的列表里选（#1250）。 向量模型默认使用 SiliconFlow 的免费 BAAI/bge-m3，检索模型页的引导文案按「填上密钥就能用」写；重排模型同样从 SiliconFlow 起步。
 
 ### `src/shared/model-provider-resources.ts`
 
