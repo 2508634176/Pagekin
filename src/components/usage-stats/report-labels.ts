@@ -3,6 +3,8 @@ import type { UsageReport, UsageReportFields, UsageReportKind } from '../../shar
 type Label = readonly [zh: string, en: string, ja: string]
 type FieldName = { [Kind in UsageReportKind]: keyof UsageReportFields<Kind> }[UsageReportKind]
 
+export const PROGRAM_TITLE: Label = ['参与软件改进计划', 'Join the Software Improvement Program', 'ソフトウェア改善プログラムに参加']
+
 export const REPORT_TITLES: Record<UsageReportKind, Label> = {
   weekly: ['每周一份', 'Weekly report', '週に1回'],
   newcomer_step: ['新用户进度', 'New user progress', '新規ユーザーの進み具合'],
@@ -19,7 +21,7 @@ export const FIELD_LABELS: Record<FieldName, Label> = {
   week: ['哪一周', 'Which week', '対象の週'],
   appVersion: ['书童版本', 'Pagekin version', '書童のバージョン'],
   platform: ['系统', 'System', 'OS'],
-  statsAge: ['开启统计多久', 'How long statistics have been on', '統計を有効にしてからの期間'],
+  statsAge: ['参与多久了', 'How long you have taken part', '参加してからの期間'],
   daysOpened: ['这一周打开了几天', 'Days opened this week', 'この週に開いた日数'],
   longestWorkChapters: ['定稿最多的作品有几章', 'Finalized chapters in your longest book', '定稿が最も多い作品の章数'],
   modelEndpoint: ['模型地址在云端还是本机', 'Cloud or local model address', 'モデルの接続先（クラウドかローカルか）'],
@@ -44,4 +46,20 @@ export const FIELD_LABELS: Record<FieldName, Label> = {
   hasWritingSkills: ['设置了写作 Skills', 'Uses writing Skills', '執筆スキルを設定している'],
   step: ['走到哪一步', 'Step reached', '到達した段階'],
   failure: ['失败的类别', 'Kind of failure', '失敗の種類'],
+}
+
+export const NEWCOMER_STEP_LABELS: Record<UsageReportFields<'newcomer_step'>['step'], Label> = {
+  stats_enabled: ['参与', 'Joined', '参加した'],
+  model_configured: ['存好第一个生成模型', 'Saved the first generation model', '最初の生成モデルを保存した'],
+  first_draft: ['写出第一章草稿', 'Wrote the first chapter draft', '最初の章の下書きを書いた'],
+  first_finalized: ['第一次定稿', 'Finalized the first chapter', '最初の定稿をした'],
+}
+
+export const CONNECTION_FAILURE_LABELS: Record<UsageReportFields<'first_connection_failure'>['failure'], Label> = {
+  credential: ['密钥问题', 'API key problem', 'APIキーの問題'],
+  timeout: ['超时', 'Timeout', 'タイムアウト'],
+  unreachable: ['连不上', 'Unreachable', '接続できない'],
+  proxy: ['代理问题', 'Proxy problem', 'プロキシの問題'],
+  provider: ['模型服务商出错', 'Model provider error', 'モデルの提供元のエラー'],
+  other: ['其他', 'Other', 'その他'],
 }

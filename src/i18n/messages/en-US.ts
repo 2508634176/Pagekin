@@ -378,7 +378,7 @@ export const enUS = {
   'error.networkProxyInvalid': 'The host is not valid. Enter only an IP address or domain name, such as 127.0.0.1.',
   'error.configFileDamaged': 'The global config file is damaged, so it was not overwritten. Repair or delete config.json in the app data folder, then try again.',
   'error.configWriteFailed': 'The setting could not be written to the config file. Make sure the disk has space and the app data folder is writable, then try again.',
-  'error.usageStatsNotErased': 'Statistics are off, and nothing more is recorded or sent. The local record file could not be deleted yet. Pagekin will delete it automatically.',
+  'error.usageStatsNotErased': 'You are not in the Software Improvement Program, and nothing is recorded or sent. The local record file could not be deleted yet. Pagekin will delete it automatically.',
   'error.projectDeleteBindingNotCleared': 'The project folder was deleted, but its local cloud backup binding was not cleaned up yet',
   'error.projectDeleteRecentListFailed': 'The project folder was deleted, but the recent project list could not be updated',
   'error.projectDeleteBindingAndRecentListFailed': 'The project folder was deleted, but its local cloud backup binding was not cleaned up yet, and the recent project list could not be updated',
