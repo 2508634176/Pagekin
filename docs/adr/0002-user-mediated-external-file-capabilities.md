@@ -2,6 +2,20 @@
 
 渲染进程不得持有任意外部文件系统权限。导入、导出和选择目录由主进程统一发放短期、操作受限、范围受限且绑定调用方的外部文件授权；调用方只能以授权标识执行被允许的操作。应用自身配置、日志、缓存和项目内部文件由主进程拥有的目录服务处理，不再通过泛化的 `external` 原始路径接口访问。迁移旧调用点带来的成本换取了可验证、不可绕过的最小权限边界。
 
+## Linux 文件层（2026-12-13，#1222）
+
+Windows 和 macOS 由随包的原生助手执行文件操作。Linux 没有原生助手，由主进程直接用 Node `fs/promises` 执行。没有它，Linux 上读写作品会报 `SECURE_FS_UNSUPPORTED_PLATFORM`。
+
+- 能力、根目录身份和路径组成的校验三个平台共用。Linux 再从根目录起逐级检查，任何一级是符号链接就拒绝。
+- 写入先在目标所在目录写临时文件并落盘，复验租约后再改名替换。替换之后目录落盘失败，提交状态报 `unknown`，不报「未写入」。
+- 改名先建硬链接，再删原名。目标已存在时硬链接会失败，所以不会覆盖已有文件。
+- Linux 的文件操作不设超时：Node 的文件操作取消不了，超时后报失败，底层仍可能写成功。
+
+已知限制：
+
+- Linux 按路径打开文件，检查和打开之间有空档。能利用它的程序必须本来就能改作品目录，所以目前接受。macOS 和 Windows 从目录句柄逐级打开，没有这个空档。
+- exFAT 和 FAT 没有硬链接，改名会失败。唯一用到改名的是旧提示词文件规整：新文件已写好，旧文件留在原处，内容不丢。
+
 ## 测试口径
 
 `test/helpers/external-file-read-codes.ts`（注释清理 M30 第 2 个 PR 迁入）：
@@ -101,7 +115,7 @@
 ### `electron/security/windows-safe-file-system.ts`
 
 - `SecureRootIdentity`：Windows 根目录句柄的卷序号和 64 位文件索引在授权时捕获，执行 I/O 时不能重新采样。（原文：Windows exposes these as the volume serial number and 64-bit file index of the root directory handle. The values are captured when authority is issued, never re-sampled when the helper performs I/O.）
-- `SecureFileCapability`：能力保持根相对，平台助手逐级从目录句柄打开，调用方不得还原为宿主路径自行读写。（原文：A path capability is intentionally root-relative. Callers must never turn it back into a host path for I/O: the platform helper opens every component from a root directory handle without following symlinks or reparse points.）
+- `SecureFileCapability`：能力保持根相对，平台助手逐级从目录句柄打开，调用方不得还原为宿主路径自行读写。Linux 的打开方式见上文「Linux 文件层」。（原文：A path capability is intentionally root-relative. Callers must never turn it back into a host path for I/O: the platform helper opens every component from a root directory handle without following symlinks or reparse points.）
 - `captureSecureRootIdentity`：授权时冻结 Windows 根句柄身份，同路径后来解析到其他目录也不能继承原授权。（原文：Snapshot the resolved root directory's Windows identity at the authorization boundary. A later junction substitution can resolve the same rootPath to a different directory, but cannot forge this handle identity.）
 - `normalizeSecureRelativePath`：助手的 JSON 输入也是权限边界，因此须再次校验路径组成。（原文：Keeps the lexical component of the capability deliberately boring. The helper repeats this validation because its JSON input is a security boundary.）
 - `sourcePath`：开发及测试环境允许从源码树定位平台助手。（原文：Development and tests may execute directly from the source tree.）
@@ -109,7 +123,7 @@
 - 助手 stderr 可能带宿主路径或服务商诊断，不得交给渲染端。（原文：stderr is intentionally not surfaced: it may contain host paths or provider-specific diagnostics that must not travel back to the renderer.）
 - 整段收完再解码，跨块的多字节字符才不会被拆坏。
 - `invokeBundledAtomicWrite`：替换前回调期间助手保持临时文件及两个目录句柄打开，允许复验租约而不按路径重开。（原文：The helper keeps the temporary file and both directory handles open while this callback runs. That preserves the project-lease revalidation point immediately before replacement without reopening a path by name.）
-- `windowsSafeFileSystem`：生产文件 I/O 只走平台助手，禁止退回 Node 路径操作。（原文：The only production implementation. There is intentionally no Node fs fallback.）
+- `windowsSafeFileSystem`：生产文件 I/O 只走平台助手，Windows 和 macOS 禁止退回 Node 路径操作，Linux 见上文「Linux 文件层」。（原文：The only production implementation. There is intentionally no Node fs fallback.）
 
 ### `electron/services/__tests__/external-file-grant-service.test.ts`
 
