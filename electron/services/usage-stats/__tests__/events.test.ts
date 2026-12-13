@@ -56,6 +56,18 @@ it('新用户的每一步', async () => {
   expect(await eventsFrom('finalization:commit', [{}], { success: false, committed: false })).toEqual([])
 })
 
+it.each<[string, unknown, unknown, UsageEvent[]]>([
+  ['生成模型', { purposes: ['generation'] }, { success: true }, [{ kind: 'reached', step: 'model_connected' }]],
+  ['设置页存的生成模型', { purposes: ['generation', 'refinement', 'summary'] }, { success: true }, [{ kind: 'reached', step: 'model_connected' }]],
+  ['生成模型只回了思考内容', { purposes: ['generation'] }, { success: true, thinkingOnly: true }, [{ kind: 'reached', step: 'model_connected' }]],
+  ['检索模型', { purposes: ['embedding'] }, { success: true }, []],
+  ['重排模型', { purposes: ['rerank'] }, { success: true }, []],
+  ['兼作检索的生成模型只测了检索', { purposes: ['generation', 'embedding'] }, { success: true }, []],
+  ['失败照旧只报类别', { purposes: ['generation'] }, { success: false, failure: { code: 'CONNECTION_TIMED_OUT' } }, [{ kind: 'connection-failed', failure: 'timeout' }]],
+])('连接测试：%s', async (_case, model, result, events) => {
+  expect(await eventsFrom('llm:test-connection', [model], result)).toEqual(events)
+})
+
 it.each(['project:create', 'project:open', 'fs:write-file'])('%s 成功后才去看作品现状', async channel => {
   expect(await eventsFrom(channel, [{}], { success: true })).toEqual([{ kind: 'work-changed' }])
   expect(await eventsFrom(channel, [{}], { success: false })).toEqual([])

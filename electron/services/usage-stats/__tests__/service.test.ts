@@ -87,6 +87,7 @@ describe('不该发的时候一个请求也没有', () => {
     const service = launch()
     service.used('usedExport')
     service.reached('first_draft')
+    service.reached('model_connected')
     service.connectionFailed('timeout')
     service.sawWork(['hasBlueprint'], 12)
     await settled()
@@ -126,14 +127,51 @@ describe('新用户进度', () => {
     expect(JSON.stringify((view as { sentNewcomerReports: unknown }).sentNewcomerReports)).not.toContain(received[0]!.report.id)
   })
 
+  it.each([
+    ['先测通再保存', ['model_connected', 'model_configured']],
+    ['先保存再测通', ['model_configured', 'model_connected']],
+  ] as const)('先失败后测通，%s：失败和测通各发一份，再测通不发', async (_case, steps) => {
+    const service = await enabled()
+    service.connectionFailed('credential')
+    for (const step of steps) service.reached(step)
+    service.reached('model_connected')
+    await settled()
+    launch().reached('model_connected')
+    await settled()
+
+    expect(reports().map(({ kind, fields }) => 'step' in fields ? fields.step : kind)).toEqual(['stats_enabled', 'first_connection_failure', ...steps])
+    expect(reports().map(report => acceptUsageReport(report))).toEqual(reports())
+  })
+
+  it('1.5.6 留下的记录照常读，没走完的新用户升级后测通才补上这一步', async () => {
+    choice = 'on'
+    fs.writeFileSync(statePath, JSON.stringify({
+      enabledMonday: '2026-12-14', newcomer: true, reached: ['stats_enabled', 'first_connection_failure', 'model_configured'], longestWorkChapters: 0,
+      week: { monday: '2026-12-14', id: '3f0c1f2e-8a4b-4c5d-9e6f-0123456789ab', days: ['2026-12-14'], used: ['usedReview'], has: [], profile },
+      outbox: [], sentNewcomerReports: [{ fields: { appVersion: '1.5.6', platform: 'windows', step: 'model_configured' }, sentAt: '2026-12-14T02:00:00.000Z' }],
+      lastSentAt: '2026-12-14T02:00:00.000Z',
+    }))
+    const service = launch()
+    service.reached('model_connected')
+    await settled()
+
+    expect(reports().map(report => report.fields)).toEqual([{ appVersion: '1.5.6', platform: 'windows', step: 'model_connected' }])
+    expect(service.view()).toMatchObject({
+      upcoming: [{ id: '3f0c1f2e-8a4b-4c5d-9e6f-0123456789ab', fields: { usedReview: true } }],
+      sentNewcomerReports: [{ fields: { step: 'model_configured' } }, { fields: { step: 'model_connected' } }],
+    })
+  })
+
   it('老用户不发进度；关掉再开的人也不从头算新用户', async () => {
     newcomer = false
     await enabled()
     newcomer = true
     const service = launch()
+    service.reached('model_connected')
     service.choose(false)
     service.choose(true)
     service.reached('first_draft')
+    service.reached('model_connected')
     await settled()
     expect(received).toEqual([])
   })
