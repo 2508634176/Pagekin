@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { authorErrorOr, caughtFailure, failureText, resultFailure } from '../../../i18n/app-errors'
-import { isGenerationModel } from '../../../services/chapter-write-launch'
 import { ipc } from '../../../services/ipc-client'
+import { routeModelId } from '../../../services/model-routing'
 import { chapterTabName } from '../../../shared/chapter-label'
 import { codeOf, note, type FailureCode } from '../../../shared/failure'
 import { globalEventBus } from '../../../shared/event-bus'
@@ -88,9 +88,9 @@ export function useChapterRetitle({ chapterNumber, projectKey, body, draft }: {
     const projectSession = captureProjectSession(project)
     if (!project || !projectSession || !draft.meta) return close()
     const show = (suggestions: TitleSuggestions) => update(() => ({ suggestions }))
-    const { loaded, models } = useLLMStore.getState()
+    const { loaded } = useLLMStore.getState()
     if (!body.trim()) return show({ kind: 'empty-body' })
-    if (loaded && !models.some(isGenerationModel)) return show({ kind: 'no-model' })
+    if (loaded && !routeModelId('retitle-chapter')) return show({ kind: 'no-model' })
     const context: WorkflowContext = {
       runId: `retitle-chapter:${crypto.randomUUID()}`,
       projectPath: projectSession.projectPath,

@@ -1,3 +1,4 @@
+import { useLLMStore } from '../../../../stores/llm-store'
 import { vi } from 'vitest'
 import type { ReplacementImpact } from '../../../../shared/chapter-reopen'
 import type { ContinuitySuggestionList } from '../../../../shared/blueprint-continuity-suggest'
@@ -206,6 +207,7 @@ export function createChapterBackend() {
         return { success: true, impact }
       }
       case 'db:character-get-all': return [{ id: 1 }]
+      case 'llm:list-models': return useLLMStore.getState().models
       case 'db:draft-authority-sequence': return { status: 'continuous', lastChapterNumber: 2, nextChapterNumber: 3, gaps: [], duplicateChapterNumbers: [], authorityFingerprint: 'e'.repeat(64) }
       case 'db:draft-get-finalized': return { chapterNumber: Number(args[0]) }
       case 'db:draft-get-max-finalized-chapter': return Math.max(0, ...state.drafts.filter(draft => draft.status === 'finalized').map(draft => draft.chapterNumber))

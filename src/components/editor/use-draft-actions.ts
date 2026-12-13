@@ -448,9 +448,9 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
         ipc.invokeWithProjectSession(projectSession, 'db:blueprint-get', meta.chapterNumber, projectSession.projectPath),
       ])
       if (!isProjectSessionCurrent(projectSession)) return
-      const latestTitle = blueprint?.title || meta.chapterTitle || ''
-      if (latestTitle !== confirmedTitle) return latestTitle
-      const chapterTitle = latestTitle || '未知标题'
+      const latestTitle = blueprint?.title ?? meta.chapterTitle
+      if ((latestTitle ?? '') !== confirmedTitle) return latestTitle ?? ''
+      const chapterTitle = latestTitle ?? '未知标题'
       const targetTab = useEditorStore.getState().tabs.find(
         tab => tab.id === tabId && tab.projectKey === projectKey,
       )

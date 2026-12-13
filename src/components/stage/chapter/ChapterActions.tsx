@@ -163,7 +163,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
   const [finalizeAfterRetitle, setFinalizeAfterRetitle] = useState(false)
   const [checkedTitle, setCheckedTitle] = useState<{ title: string; changed: boolean } | null>(null)
   const titleToFinalize = checkedTitle?.title ?? title
-  const askFinalize = () => draft.requestFinalize(() => { setCheckedTitle(null); setAsk('finalize') })
+  const askFinalize = () => draft.requestFinalize(() => { setCheckedTitle({ title, changed: false }); setAsk('finalize') })
   const confirmFinalize = async () => {
     setAsk(null)
     const changedTitle = await draft.finalize(titleToFinalize)
@@ -560,12 +560,10 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
         )}
       >
         {checkedTitle?.changed && <Notice tone="warn" title={text('章名刚才改过了，请再确认一次。', 'The title was just changed. Please check it again.', '章タイトルが変更されました。もう一度確認してください。')} />}
-        {titleToFinalize && (
-          <div className="stage-ch-finaltitle">
-            <span>{text(`章名：《${titleToFinalize}》`, `Title: “${titleToFinalize}”`, `章タイトル：「${titleToFinalize}」`)}</span>
-            {canRetitle && <Button variant="text" size="sm" disabled={retitleLocked} onClick={() => openRetitle(true)}>{text('改章名', 'Rename chapter', '章タイトルを変更')}</Button>}
-          </div>
-        )}
+        <div className="stage-ch-finaltitle">
+          <span>{titleToFinalize ? text(`章名：《${titleToFinalize}》`, `Title: “${titleToFinalize}”`, `章タイトル：「${titleToFinalize}」`) : text('还没有章名', 'No title yet', '章タイトル未設定')}</span>
+          {canRetitle && <Button variant="text" size="sm" disabled={retitleLocked} onClick={() => openRetitle(true)}>{text('改章名', 'Rename chapter', '章タイトルを変更')}</Button>}
+        </div>
         <ul className="stage-ch-commit">
           {reopening
             ? <li><b>{text('替换正文。', 'Replaces the manuscript.', '本文を差し替えます。')}</b>{text(`这 ${units}成为第 ${chapterNumber} 章正文，同时保存为正文文件；原定稿留在版本历史里。`, `This draft (${units}) becomes chapter ${chapterNumber} and is saved as the manuscript file. The previous final stays in version history.`, `この${units}が第${chapterNumber}章の本文となり、本文ファイルにも保存されます。元の定稿はバージョン履歴に残ります。`)}</li>

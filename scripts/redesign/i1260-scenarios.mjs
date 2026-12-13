@@ -18,7 +18,7 @@ const COPY = {
   'ja-JP': { more: 'その他の操作', item: '章タイトルを変更…', dialog: '章タイトルを変更', own: '自分で付ける章タイトル', sample: '三度目の鐘', finalizeItem: '定稿…', finalizeDialog: '第4章を定稿しますか？', openBook: stage.openFromLibraryJa },
 }
 const ZH = COPY['zh-CN']
-const NO_MODEL = '还没配置 AI 模型，请到「设置 → AI 模型」添加。'
+const NO_MODEL = '没有可用模型，请到「设置 → AI 模型」添加或设为默认。'
 
 const setup = async context => {
   await trackOpenedSession(context.app)
@@ -92,7 +92,7 @@ export const I1260_SCENARIOS = {
     const request = retitleRequests(fake)[0].messages.map(message => message.content).join('\n')
     for (const paragraph of STAGE_SAMPLE.drafts[3].text.split('\n\n')) assert.ok(request.includes(paragraph), `请求里有正文：${paragraph.slice(0, 12)}`)
     assert.ok(request.includes(`【现在的章名】\n${stageChapterTitle(3)}`), '请求里有现名')
-    assert.match(request.split('【相邻章名】\n')[1], new RegExp(`^[^【]*${stageChapterTitle(4)}`, 'u'), '请求里有相邻章名')
+    assert.ok(request.includes(`\n- ${stageChapterTitle(4)}`), '请求里有相邻章名')
     for (const planned of ['推进灯塔与沉船的线索', '林岚在灯塔里找到新的线索']) assert.ok(!request.includes(planned), `请求里没有蓝图计划：${planned}`)
 
     await choose(page, FIXTURE_RETITLES[0])
@@ -168,13 +168,32 @@ export const I1260_SCENARIOS = {
     assert.equal(await titleInLibrary(context, 3), stageChapterTitle(3))
     return {}
   } },
+  'i1260-model-gone': { model: true, setup, run: async context => {
+    const { page, invoke, reload } = context
+    const models = await invoke(page, 'llm:list-models')
+    assert.equal((await invoke(page, 'llm:delete-model', FAKE_MODEL.id)).success, true)
+    await chapterView.more(page, ZH.item)
+    await dialog(page).getByText('所选 AI 模型不能用了，请重新选择。').waitFor({ state: 'visible', timeout: 60_000 })
+    await context.shoot('i1260-model-deleted')
+    await leaveForSettings(page, { newModel: false })
+    assert.equal((await invoke(page, 'llm:save-model', models.find(item => item.id === FAKE_MODEL.id))).success, true)
+    assert.equal((await invoke(page, 'llm:set-default-model', null)).success, true)
+    await reload()
+    await stage.openFromLibrary(page, STAGE_SAMPLE.name)
+    await openChapter(page, 3)
+    await chapterView.more(page, ZH.item)
+    await dialog(page).getByText(NO_MODEL).waitFor({ state: 'visible' })
+    await context.shoot('i1260-no-default')
+    await leaveForSettings(page, { newModel: false })
+    return {}
+  } },
   'i1260-key-rejected': { model: true, setup, run: async context => {
     const { page, invoke } = context
     const model = (await invoke(page, 'llm:list-models')).find(item => item.id === FAKE_MODEL.id)
     const save = async apiKey => assert.equal((await invoke(page, 'llm:save-model', { ...model, apiKey })).success, true)
     await save('sk-wrong')
     await chapterView.more(page, ZH.item)
-    await dialog(page).getByText('API Key 无效或没余额，请到「设置 → AI 模型」检查。').waitFor({ state: 'visible', timeout: 60_000 })
+    await dialog(page).getByText('API Key 无效或没余额，请查「设置 → AI 模型」。').waitFor({ state: 'visible', timeout: 60_000 })
     await context.shoot('i1260-key-rejected-dialog')
     await leaveForSettings(page, { newModel: false })
     await save(FAKE_MODEL.apiKey)

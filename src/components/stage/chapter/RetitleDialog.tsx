@@ -44,12 +44,14 @@ function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onAp
       {action === 'settings' && <Button variant="text" size="sm" disabled={saving} onClick={() => { onLeave(); navigate({ kind: 'settings', section: 'llm', addModel: !useLLMStore.getState().models.some(isGenerationModel) }) }}>{text('去设置', 'Open Settings', '設定を開く')}</Button>}
     </div>
   )
-  const noModel = () => status(text('还没配置 AI 模型，请到「设置 → AI 模型」添加。', 'No AI model yet. Add one in Settings → AI models.', 'AIモデルが未設定です。「設定」→「AIモデル」で追加してください。'), 'settings')
+  const noModel = () => status(text('没有可用模型，请到「设置 → AI 模型」添加或设为默认。', 'No model ready. Add one or set a default in Settings > AI models.', '使えるモデルがありません。「設定 → AIモデル」で追加するか既定にしてください。'), 'settings')
   const failed = (code?: string) => {
     switch (code) {
-      case 'GENERATION_PROVIDER_AUTH_FAILED': return status(text('API Key 无效或没余额，请到「设置 → AI 模型」检查。', 'API key rejected or out of credit. Check Settings → AI models.', 'API Keyが使えないか残高不足です。「設定」→「AIモデル」で確認してください。'), 'settings')
-      case 'GENERATION_CONTEXT_LENGTH_EXCEEDED': return status(text('正文超出模型上限，请到「设置 → AI 模型」换一个。', 'This chapter is too long for the model. Switch in Settings → AI models.', 'この章はモデルの上限を超えています。「設定」→「AIモデル」で変更してください。'), 'settings')
-      case 'GENERATION_MODEL_MISSING': return noModel()
+      case 'GENERATION_PROVIDER_AUTH_FAILED': return status(text('API Key 无效或没余额，请查「设置 → AI 模型」。', 'API key rejected or out of credit. Check Settings > AI models.', 'API Keyが使えないか残高不足です。「設定 → AIモデル」で確認してください。'), 'settings')
+      case 'GENERATION_CONTEXT_LENGTH_EXCEEDED': return status(text('正文超出模型上限，请到「设置 → AI 模型」换一个。', 'This chapter is too long for the model. Switch in Settings > AI models.', 'この章はモデルの上限を超えています。「設定 → AIモデル」で変更してください。'), 'settings')
+      case 'GENERATION_MODEL_REQUIRED': return noModel()
+      case 'MODEL_NOT_FOUND':
+      case 'GENERATION_MODEL_MISSING': return status(text('所选 AI 模型不能用了，请重新选择。', 'The selected AI model is unavailable. Choose another.', '選択したAIモデルは使えません。選び直してください。'), 'settings')
       case 'NETWORK_ERROR': return status(text('连不上模型服务，请检查网络后重试。', 'Can’t reach the model service. Check your network and retry.', 'モデルサービスに接続できません。ネットワークを確認して再試行してください。'), 'retry')
       default: return status(text('AI 没拟成，请重试。', 'AI couldn’t suggest titles. Please retry.', '候補を出せませんでした。再試行してください。'), 'retry')
     }
@@ -70,7 +72,7 @@ function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onAp
     <>
       {notice && <Notice tone="warn" title={notice} />}
       <div className="stage-ch-titles" role="radiogroup" aria-label={text('章名', 'Chapter title', '章タイトル')}>
-        {option(currentTitle, choice === 'current', 'current', text('保持现名', 'Keep current', '今のまま'))}
+        {option(currentTitle || text('还没有章名', 'No title yet', '章タイトル未設定'), choice === 'current', 'current', text('保持现名', 'Keep current', '今のまま'))}
         {suggested()}
         <div className="stage-ch-titleoption">
           <input type="radio" name={name} checked={choice === 'own'} disabled={saving} aria-label={text('用自拟的', 'Use my own', '自分で付けたもの')} onChange={() => onChoose('own')} />

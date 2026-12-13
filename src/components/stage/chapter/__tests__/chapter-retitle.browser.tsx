@@ -259,12 +259,14 @@ describe('改章名', () => {
   })
 
   it.each([
-    ['没配模型', null, '还没配置 AI 模型，请到「设置 → AI 模型」添加。', true],
-    ['API Key 被拒', 'GENERATION_PROVIDER_AUTH_FAILED', 'API Key 无效或没余额，请到「设置 → AI 模型」检查。', false],
+    ['没配模型', null, '没有可用模型，请到「设置 → AI 模型」添加或设为默认。', true],
+    ['API Key 被拒', 'GENERATION_PROVIDER_AUTH_FAILED', 'API Key 无效或没余额，请查「设置 → AI 模型」。', false],
     ['正文超出模型上限', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', '正文超出模型上限，请到「设置 → AI 模型」换一个。', false],
-    ['模型刚被删掉', 'GENERATION_MODEL_MISSING', '还没配置 AI 模型，请到「设置 → AI 模型」添加。', false],
+    ['没设默认模型', 'no-default', '没有可用模型，请到「设置 → AI 模型」添加或设为默认。', false],
+    ['要用的模型刚被删掉', 'MODEL_NOT_FOUND', '所选 AI 模型不能用了，请重新选择。', false],
   ])('%s：写明去哪里改，「去设置」关掉窗口并打开 AI 模型页，不给重试', async (_label, code, message, addModel) => {
-    if (code) modelReplies(async () => { throw new Error(code) })
+    if (code === 'no-default') useLLMStore.setState({ defaultModelId: null })
+    else if (code) modelReplies(async () => { throw new Error(code) })
     else useLLMStore.setState({ models: [], defaultModelId: null })
     await openRetitle()
     await expect.element(dialog().getByText(message, { exact: true })).toBeVisible()
@@ -282,7 +284,7 @@ describe('改章名', () => {
   })
 
   it.each([
-    ['没配模型', '还没配置 AI 模型，请到「设置 → AI 模型」添加。', () => useLLMStore.setState({ models: [], defaultModelId: null }), '正文。'],
+    ['没配模型', '没有可用模型，请到「设置 → AI 模型」添加或设为默认。', () => useLLMStore.setState({ models: [], defaultModelId: null }), '正文。'],
     ['正文为空', '正文还是空的，先写正文。', () => {}, ' '],
   ])('%s时不调模型，自己写的照样能用', async (_label, message, prepare, content) => {
     prepare()
@@ -381,6 +383,39 @@ describe('定稿确认框里的章名', () => {
     await finalize()
     await vi.waitFor(() => expect(chapterWorkflow.createFinalizeWorkflow).toHaveBeenCalledOnce())
     expect(vi.mocked(chapterWorkflow.createFinalizeWorkflow).mock.calls[0][0].snapshot?.chapterTitle).toBe('别处改的章名')
+  })
+
+  it('确认框开着时章名在别处改了，页面也已经换成新名：照样提醒再确认', async () => {
+    const draft = backend.addDraft({ status: 'draft' })
+    await mount()
+    await openDraft(draft.id)
+    await chooseMore('定稿…')
+    const confirm = page.getByRole('dialog', { name: '定稿第 3 章？' })
+    await renameElsewhere('别处改的章名')
+    await vi.waitFor(() => expect(document.querySelector('.stage-ch h1')?.textContent).toBe('别处改的章名'))
+    const finalize = () => act(async () => confirm.getByRole('button', { name: '确认定稿', exact: true }).click())
+    await finalize()
+    await expect.element(confirm.getByText('章名刚才改过了，请再确认一次。')).toBeVisible()
+    await expect.element(confirm.getByText('章名：《别处改的章名》')).toBeVisible()
+    expect(chapterWorkflow.createFinalizeWorkflow).not.toHaveBeenCalled()
+    await finalize()
+    await vi.waitFor(() => expect(chapterWorkflow.createFinalizeWorkflow).toHaveBeenCalledOnce())
+  })
+
+  it('还没有章名时也写出来、也能改；不改就照旧按空章名定稿', async () => {
+    backend.state.blueprint = { ...BLUEPRINT, title: '' }
+    const draft = backend.addDraft({ status: 'draft' })
+    await mount()
+    await openDraft(draft.id)
+    await chooseMore('定稿…')
+    const confirm = page.getByRole('dialog', { name: '定稿第 3 章？' })
+    await expect.element(confirm.getByText('还没有章名')).toBeVisible()
+    await act(async () => confirm.getByRole('button', { name: '改章名', exact: true }).click())
+    await expect.element(option('还没有章名')).toBeChecked()
+    await press('关闭')
+    await act(async () => confirm.getByRole('button', { name: '确认定稿', exact: true }).click())
+    await vi.waitFor(() => expect(chapterWorkflow.createFinalizeWorkflow).toHaveBeenCalledOnce())
+    expect(vi.mocked(chapterWorkflow.createFinalizeWorkflow).mock.calls[0][0].snapshot?.chapterTitle).toBe('')
   })
 
   it('写出将定下来的章名，从这里改名后回到确认框，显示新章名；蓝图还没刷新也一样', async () => {

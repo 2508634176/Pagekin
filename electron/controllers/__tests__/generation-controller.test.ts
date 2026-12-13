@@ -745,6 +745,14 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     expect(stack).not.toContain('第二行正文')
     expect(stack.split('\n').every(line => /^\s+at /u.test(line))).toBe(true)
   })
+  it('要用的模型已删掉时把原因带给界面', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const leases = new ModelExecutionLeaseRegistry({ loadModel: () => null })
+    let failure: unknown
+    try { leases.begin('deleted') } catch (caught) { failure = caught }
+    expect(generationIpcErrorCode('generation:begin', failure)).toBe('MODEL_NOT_FOUND')
+    expect(error).not.toHaveBeenCalled()
+  })
   it('rejects missing, stale, foreign-root and forged handle authority before touching an owner', async () => {
     const fetch = stream()
     await expect(mocks.handlers.get('generation:begin')!({ sender }, request)).rejects.toThrow('GENERATION_PROJECT_SESSION_REQUIRED')
