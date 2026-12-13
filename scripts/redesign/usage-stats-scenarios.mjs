@@ -182,7 +182,7 @@ export const USAGE_STATS_SCENARIOS = {
     const refused = await invoke(context.page, 'llm:test-connection', { ...FAKE_MODEL, baseUrl: `http://127.0.0.1:${fake.port}/v1`, apiKey: 'sk-drive-secret' })
     assert.equal(refused.success, false)
     for (let attempt = 0; attempt < 2; attempt++) {
-      assert.deepEqual(await invoke(context.page, 'llm:test-connection', FAKE_MODEL), { success: true })
+      assert.deepEqual(await invoke(context.page, 'llm:test-connection', { ...FAKE_MODEL, protocol: 'openai-responses' }), { success: true })
     }
     assert.equal((await invoke(context.page, 'llm:save-model', FAKE_MODEL)).success, true)
     await arrived(received, 4)
