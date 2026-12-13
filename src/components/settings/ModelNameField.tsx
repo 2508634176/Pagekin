@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { Check, ChevronDown, RefreshCw } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
@@ -19,7 +19,7 @@ function matches(model: DiscoveredModel, query: string): boolean {
 }
 
 export function ModelNameField({
-  value, placeholder, candidates, refreshing, status, onInput, onSelect, onOpen, onRefresh,
+  value, placeholder, candidates, refreshing, status, onInput, onSelect, onOpen, onRefresh, inputRef,
 }: {
   value: string
   placeholder: string
@@ -30,6 +30,7 @@ export function ModelNameField({
   onSelect: (candidate: DiscoveredModel) => void
   onOpen: () => void
   onRefresh: () => void
+  inputRef: RefObject<HTMLInputElement | null>
 }) {
   const text = useLocaleStore(s => s.text)
   const inputId = useId()
@@ -121,6 +122,7 @@ export function ModelNameField({
       <div className="flex items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <Input
+            ref={inputRef}
             id={inputId}
             role="combobox"
             aria-expanded={listShown}

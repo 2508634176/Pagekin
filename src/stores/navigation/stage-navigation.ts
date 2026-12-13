@@ -127,7 +127,7 @@ async function openManuscript(): Promise<void> {
 
 export function stageNavigate(intent: NavigationIntent): void {
   if (intent.kind === 'settings') {
-    const open = () => useLayoutStore.setState({ settingsOpen: true, settingsSection: intent.section })
+    const open = () => useLayoutStore.setState({ settingsOpen: true, settingsSection: intent.section, addModelRequested: intent.addModel ?? false })
     const { settingsOpen, settingsSection } = useLayoutStore.getState()
     if (settingsOpen && settingsSection !== intent.section) leaveSettings(open)
     else open()

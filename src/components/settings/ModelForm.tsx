@@ -1,5 +1,8 @@
 import { useCallback, useState, useEffect, useEffectEvent, useId, useLayoutEffect, useRef } from 'react'
-import { Save, Settings2, Zap, Eye, EyeOff, ChevronDown, RotateCcw } from 'lucide-react'
+import { ExternalLink, Save, Settings2, Zap, Eye, EyeOff, ChevronDown, RotateCcw } from 'lucide-react'
+import { caughtFailure } from '../../i18n/app-errors'
+import type { MessageKey } from '../../i18n/messages/en-US'
+import type { ModelProviderResourceId } from '../../shared/model-provider-resources'
 import { useLLMStore } from '../../stores/llm-store'
 import type { ConnectionTestResult, DiscoveredModel, ModelDiscoveryErrorCode, ModelProfile } from '../../shared/ipc-channels'
 import { LOW_VRAM_EMBEDDING_OPTIONS, normalizeEmbeddingOptions } from '../../shared/embedding-options'
@@ -18,8 +21,36 @@ import { openModelProviderResource } from './model-provider-resource'
 import { ModelNameField } from './ModelNameField'
 import { ModelTestResult } from './ModelTestResult'
 import { SETTINGS_FIELD } from './settings-field'
+import { useSettingsLeave } from './unsaved-settings'
 import { usePromptLedger } from '../star-prompt/prompt-ledger'
 import StarPromptStrip from '../star-prompt/StarPromptStrip'
+
+const KEY_PAGES: Partial<Record<ModelProfile['provider'], ModelProviderResourceId>> = {
+  deepseek: 'deepseek-keys',
+  siliconflow: 'siliconflow-keys',
+  bigmodel: 'bigmodel-keys',
+  'bigmodel-anthropic': 'bigmodel-keys',
+  openai: 'openai-keys',
+  gemini: 'gemini-keys',
+  xai: 'xai-keys',
+}
+
+type FixableField = 'baseUrl' | 'apiKey' | 'modelName'
+
+const FIELD_BEHIND_FAILURE: Partial<Record<string, FixableField>> = {
+  'error.connectionTestModelNotFound': 'modelName',
+  'error.connectionTestEmptyReply': 'modelName',
+  'error.connectionTestAddressNotFound': 'baseUrl',
+  'error.connectionTestWebPage': 'baseUrl',
+  'error.rerankTestHttpError': 'apiKey',
+} satisfies Partial<Record<MessageKey, FixableField>>
+
+function fieldToFix({ failure, request }: Extract<ConnectionTestResult, { success: false }>): FixableField {
+  const known = FIELD_BEHIND_FAILURE[failure?.note?.key ?? '']
+  if (known) return known
+  if (request) return request.status === undefined ? 'baseUrl' : 'apiKey'
+  return [401, 403].includes(Number(failure?.note?.params?.status)) ? 'apiKey' : 'baseUrl'
+}
 
 const AUTO_DISCOVERY_DELAY_MS = 500
 const SUCCESS_SHOWN_MS = 3000
@@ -92,11 +123,12 @@ function shownModels(state: ModelDiscoveryState): DiscoveredModel[] {
 }
 
 export function ModelForm({
-  model, onChange: applyChange, onSave, onCancel, saving, presets,
+  model, onChange: applyChange, confirmSave, onSave, onCancel, saving, presets,
 }: {
   model: ModelProfile
   onChange: (m: ModelProfile) => void
-  onSave: () => void
+  confirmSave: (model: ModelProfile) => Promise<boolean>
+  onSave: (model: ModelProfile, connected: boolean) => void
   onCancel: () => void
   saving: boolean
   purposeOptions: ModelProfile['purposes']
@@ -108,7 +140,13 @@ export function ModelForm({
   const saveHintId = useId()
 
   const [test, setTest] = useState<'running' | ConnectionTestResult | null>(null)
+  const [saveStep, setSaveStep] = useState<'testing' | 'blocked' | null>(null)
   const testRun = useRef(0)
+  const testFlight = useRef<Promise<ConnectionTestResult | null> | null>(null)
+  const testPassed = useRef(false)
+  const baseUrlInput = useRef<HTMLInputElement>(null)
+  const apiKeyInput = useRef<HTMLInputElement>(null)
+  const modelNameInput = useRef<HTMLInputElement>(null)
   const successTimer = useRef<number | undefined>(undefined)
   const starWanted = usePromptLedger(s => !s.starDismissed && !s.starClicked)
   const testConnection = useLLMStore(s => s.testConnection)
@@ -147,14 +185,18 @@ export function ModelForm({
   const autoDiscoveryTimer = useRef<number | undefined>(undefined)
   useEffect(() => () => {
     discoveryRevision.current += 1
+    testRun.current += 1
     window.clearTimeout(autoDiscoveryTimer.current)
     window.clearTimeout(successTimer.current)
   }, [])
 
   const clearTest = () => {
     testRun.current += 1
+    testFlight.current = null
+    testPassed.current = false
     window.clearTimeout(successTimer.current)
     setTest(null)
+    setSaveStep(null)
   }
 
   const onChange = (next: ModelProfile) => {
@@ -180,6 +222,9 @@ export function ModelForm({
   const embeddingOptions = normalizeEmbeddingOptions(model.embeddingOptions)
   const presetMap = new Map(presets.map((p) => [p.provider, p]))
   const preset = presetMap.get(model.provider)
+  const providerNames = PROVIDER_OPTIONS.find(({ provider }) => provider === model.provider)?.label
+  const providerLabel = providerNames && text(...providerNames)
+  const keyPage = KEY_PAGES[model.provider]
   const providerOptions = PROVIDER_OPTIONS.filter(({ provider }) => usage === 'rerank'
     ? provider === 'custom' || Boolean(presetMap.get(provider)?.rerankModels?.length)
     : usage === 'generation' || provider !== 'bigmodel-anthropic')
@@ -327,14 +372,42 @@ export function ModelForm({
     if (declared === undefined) requestWindowLookup(model)
   }
 
-  const handleTest = async () => {
+  const runTest = () => {
     clearTest()
     const run = testRun.current
     setTest('running')
-    const result = await testConnection(model)
-    if (testRun.current !== run) return
-    setTest(result)
-    if (result.success && !result.thinkingOnly) successTimer.current = window.setTimeout(clearTest, SUCCESS_SHOWN_MS)
+    const flight = testConnection(model)
+      .catch((error: unknown): ConnectionTestResult => ({ success: false, failure: caughtFailure(error) }))
+      .then(result => {
+        if (testRun.current !== run) return null
+        testFlight.current = null
+        testPassed.current = result.success
+        setTest(result)
+        if (result.success && !result.thinkingOnly) successTimer.current = window.setTimeout(() => setTest(null), SUCCESS_SHOWN_MS)
+        return result
+      })
+    testFlight.current = flight
+    return flight
+  }
+
+  const focusField = (field: FixableField) =>
+    ({ baseUrl: baseUrlInput, apiKey: apiKeyInput, modelName: modelNameInput })[field].current?.focus()
+
+  const handleSave = async () => {
+    if (!await confirmSave(model)) return
+    if (!testPassed.current) {
+      const flight = testFlight.current ?? runTest()
+      setSaveStep('testing')
+      const result = await flight
+      if (!result) return
+      if (!result.success) {
+        setSaveStep('blocked')
+        return
+      }
+    }
+    setSaveStep(null)
+    const tested = latestModel.current
+    if (tested && !useSettingsLeave.getState().pending) onSave(tested, true)
   }
 
   const handleDiscoverModels = async () => {
@@ -388,6 +461,10 @@ export function ModelForm({
 
   const contextWindow = isGeneration ? resolveContextWindow(model) : null
   const keyMissing = !hasRequiredApiKey(model)
+  let saveLabel = text('保存配置', 'Save configuration', '設定を保存')
+  if (saving) saveLabel = text('保存中...', 'Saving...', '保存中…')
+  else if (saveStep === 'testing') saveLabel = text('先测连接，通过后保存…', 'Testing, then saving…', '接続をテスト中。成功後に保存…')
+
   const missingForSave = [
     !model.baseUrl.trim() && 'base_url',
     keyMissing && 'API Key',
@@ -441,13 +518,14 @@ export function ModelForm({
       <div>
         <Label>{text('base_url', 'base_url', 'base_url')}</Label>
         <Input className={SETTINGS_FIELD}
+          ref={baseUrlInput}
           value={model.baseUrl}
           onChange={(e) => up('baseUrl', e.target.value)}
           placeholder="https://api.openai.com"
         />
-        {model.provider !== 'custom' && (
+        {providerLabel && model.provider !== 'custom' && (
           <p className="text-xs mt-1" style={{ color: 'var(--ink-3)' }}>
-            {text(`已自动填入 ${model.provider} 官方地址，如使用中转地址可手动修改`, `The official ${model.provider} URL was filled automatically. Edit it when using a gateway.`, `${model.provider} の公式アドレスを自動入力しました。中継先を使う場合は変更できます。`)}
+            {text(`已自动填入 ${providerLabel} 官方地址，如使用中转地址可手动修改`, `The official ${providerLabel} URL was filled automatically. Edit it when using a gateway.`, `${providerLabel} の公式アドレスを自動入力しました。中継先を使う場合は変更できます。`)}
           </p>
         )}
       </div>
@@ -456,6 +534,7 @@ export function ModelForm({
         <Label>{text('API Key', 'API Key', 'API Key')}</Label>
         <div className="relative">
           <Input
+            ref={apiKeyInput}
             type={showKey ? 'text' : 'password'}
             value={model.apiKey}
             onChange={(e) => up('apiKey', e.target.value)}
@@ -470,9 +549,16 @@ export function ModelForm({
             {showKey ? <EyeOff size={14} /> : <Eye size={14} />}
           </button>
         </div>
+        {keyPage && (
+          <button type="button" onClick={() => void openModelProviderResource(keyPage, text)} className="mt-1 inline-flex items-center gap-1 text-xs text-[var(--accent)] hover:underline">
+            {text(`去 ${providerLabel} 获取 API Key`, `Get an API key from ${providerLabel}`, `${providerLabel} で API Key を取得`)}
+            <ExternalLink size={12} aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       <ModelNameField
+        inputRef={modelNameInput}
         value={model.modelName}
         placeholder={text('从列表选择，或直接输入模型名称', 'Pick from the list or type a model name', '一覧から選択するか、モデル名を入力')}
         candidates={shownModels(discovery)}
@@ -655,7 +741,7 @@ export function ModelForm({
         <Button
           variant="secondary"
           size="sm"
-          onClick={handleTest}
+          onClick={() => void runTest()}
           disabled={test === 'running' || missingForSave.length > 0}
         >
           <Zap size={13} />
@@ -665,16 +751,26 @@ export function ModelForm({
           variant="primary"
           size="sm"
           className="flex-1"
-          onClick={onSave}
-          disabled={saving || missingForSave.length > 0}
+          onClick={() => void handleSave()}
+          disabled={saving || saveStep === 'testing' || missingForSave.length > 0}
           aria-describedby={missingForSave.length > 0 ? saveHintId : undefined}
         >
           <Save size={13} />
-          {saving ? text('保存中...', 'Saving...', '保存中…') : text('保存配置', 'Save configuration', '設定を保存')}
+          {saveLabel}
         </Button>
         <Button variant="text" size="sm" onClick={onCancel}>{text('取消', 'Cancel', 'キャンセル')}</Button>
       </div>
-      {test && test !== 'running' && <ModelTestResult result={test} />}
+      {test && test !== 'running' && (
+        <ModelTestResult
+          result={test}
+          actions={saveStep === 'blocked' && !test.success && (
+            <>
+              <Button variant="secondary" size="sm" onClick={() => focusField(fieldToFix(test))}>{text('改一下再试', 'Edit and try again', '修正して再試行')}</Button>
+              <Button variant="text" size="sm" disabled={saving} onClick={() => onSave(model, false)}>{text('仍然保存', 'Save anyway', 'このまま保存')}</Button>
+            </>
+          )}
+        />
+      )}
       {starWanted && usage !== 'rerank' && <StarPromptStrip />}
     </div>
   )

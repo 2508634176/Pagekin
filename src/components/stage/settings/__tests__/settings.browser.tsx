@@ -86,7 +86,7 @@ beforeEach(() => {
       : channel === 'llm:list-models' ? useLLMStore.getState().models : undefined,
     on: () => () => undefined,
   }
-  useLLMStore.setState({ loaded: true, models: [MODEL, LOCAL], defaultModelId: 'flash', defaultEmbeddingModelId: null, deleteModel: vi.fn(async () => true) })
+  useLLMStore.setState({ loaded: true, models: [MODEL, LOCAL], defaultModelId: 'flash', defaultEmbeddingModelId: null, deleteModel: vi.fn(async () => true), testConnection: async () => ({ success: true }) })
   useLayoutStore.setState({ settingsOpen: true, settingsSection: 'llm' })
 })
 
@@ -339,7 +339,8 @@ describe('设置页', () => {
 
   it('有生成正在用这个模型时，保存前先提示：等它结束再保存就不保存、表单留着；仍然保存才保存；没在用的模型直接保存', async () => {
     const saveModel = vi.fn(async () => true)
-    useLLMStore.setState({ saveModel })
+    const testConnection = vi.fn(async () => ({ success: true as const }))
+    useLLMStore.setState({ saveModel, testConnection })
     useWorkflowStore.setState({ activeRuns: [{ id: '运行', title: '生成故事架构', type: 'architecture_generation', status: 'running' } as never] })
     await mount()
     await click(byName('编辑「DeepSeek V4 Flash」'))
@@ -350,6 +351,7 @@ describe('设置页', () => {
     await click([...prompt()!.querySelectorAll('button')].find(button => button.textContent === '等生成结束再保存'))
     await expect.poll(() => prompt()).toBeNull()
     expect(saveModel).not.toHaveBeenCalled()
+    expect(testConnection, '没确认之前不发测试请求').not.toHaveBeenCalled()
     expect(byName('保存配置')?.disabled).toBe(false)
 
     await click(byName('保存配置'))
