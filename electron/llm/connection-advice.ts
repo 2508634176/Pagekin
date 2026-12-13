@@ -8,8 +8,8 @@ interface AdviceRule {
 
 const WEB_PAGE = /^\s*<(?:!doctype|html)\b/iu
 const NO_FUNDS = /(?<![a-z])balance(?![a-z])|insufficient[_ ](?:\w+[_ ])?(?:quota|credits?|funds)|余额|额度不足|欠费/iu
-const NO_SUCH_MODEL = /model(?:[_ ]not[_ ](?:found|exist)|\b.{0,80}\bdoes not exist)/iu
 const MENTIONS_MODEL = /(?<!\/[^\s"]*)model/iu
+const NO_SUCH_MODEL = new RegExp(String.raw`${MENTIONS_MODEL.source}(?:[_ ]not[_ ](?:found|exist)|\b.{0,80}\bdoes not exist)`, 'iu')
 const notServerFault = (status: number) => status < 500
 const is = (...statuses: number[]) => (status: number) => statuses.includes(status)
 

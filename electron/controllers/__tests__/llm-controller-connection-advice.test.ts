@@ -100,6 +100,8 @@ describe('连接测试失败时按原因说明（#1250 F1）', () => {
     ['503 说容量不足，不算余额', 503, '{"error":"insufficient capacity"}', general(503)],
     ['400 说权限不足，不算余额', 400, '{"error":"insufficient permissions"}', general(400)],
     ['404 的请求路径里模型名含 model，仍是地址', 404, '{"error":"Cannot POST /v1/v1beta/models/my-model:generateContent"}', ADDRESS_NOT_FOUND],
+    ['404 说请求路径 does not exist，仍是地址', 404, '{"error":"Route /v1/v1beta/models/my-model:generateContent does not exist"}', ADDRESS_NOT_FOUND],
+    ['模型名带斜杠时说 does not exist', 404, '{"message":"The model `deepseek-ai/DeepSeek-V4` does not exist"}', MODEL_NOT_FOUND],
     ['500 明说 insufficient_quota，仍算额度', 500, '{"error":{"code":"insufficient_quota"}}', NO_BALANCE],
     ['400 说模型 does not exist', 400, '{"message":"The model `deepseek-v4.1` does not exist"}', MODEL_NOT_FOUND],
     ['400 说别的东西 does not exist', 400, '{"message":"Project does not exist"}', general(400)],
