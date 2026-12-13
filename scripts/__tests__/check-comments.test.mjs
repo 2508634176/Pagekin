@@ -160,6 +160,7 @@ test('命令行有注释时列出位置并退出 1，没有时退出 0', () => {
   const dirty = run('dirty.ts')
   assert.equal(dirty.status, 1)
   assert.match(dirty.stderr, /^dirty\.ts:2: \/\/ 说明$/mu)
+  assert.match(dirty.stderr, /docs\/agents\/implementation-notes\.md/u)
   const clean = run('clean.ts')
   assert.equal(clean.status, 0)
   assert.match(clean.stdout, /扫描 1 个文件，说明性注释 0 处/u)

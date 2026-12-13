@@ -26,9 +26,6 @@ using System.Threading;
 namespace AiNovelReleaseGate {
   public enum CommandLineState { Captured, ExitedBeforeRead, UnreadableWhileAlive }
 
-  // A process-start event is either Retained, with the kernel identity
-  // (key, start time, image, parent PID) complete, or Unretained with the
-  // stage that failed. There is no partially identified member.
   public sealed class JobProcessEvent {
     public string Kind { get; private set; }
     public int ProcessId { get; private set; }
@@ -145,9 +142,6 @@ namespace AiNovelReleaseGate {
     }
   }
 
-  // Reads a process through a handle the caller already holds. Start time,
-  // parent PID, and the NT image name (class 27) stay readable after the
-  // process exits; the command line does not, so it is read first.
   public static class ProcessReader {
     private const int ProcessBasicInformationClass = 0;
     private const int ProcessImageFileNameClass = 27;
@@ -220,8 +214,6 @@ namespace AiNovelReleaseGate {
       string commandLine;
       int status = ReadCommandLine(process, out commandLine);
       int retries = 0;
-      // Thread.Yield hands the core to a ready Normal-priority process that is
-      // still filling its PEB; Sleep(1) would stall the Highest pump a timer tick.
       while (String.IsNullOrEmpty(commandLine) && status != StatusProcessIsTerminating && retries < MaxCommandLineRetries) {
         Thread.Yield();
         retries++;
@@ -335,10 +327,6 @@ namespace AiNovelReleaseGate {
     }
   }
 
-  // The monitor's TEMP root uses the long profile name, while a captured image
-  // path can preserve an 8.3 alias such as C:\\Users\\RUNNER~1. Keep that
-  // translation narrowly available to the PowerShell classifier; a failed
-  // lookup deliberately leaves the classifier fail-closed.
   public static class WindowsPath {
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetLongPathName(
@@ -422,8 +410,6 @@ namespace AiNovelReleaseGate {
     private static extern bool CloseHandle(IntPtr handle);
 
     private readonly ConcurrentQueue<JobProcessEvent> events = new ConcurrentQueue<JobProcessEvent>();
-    // Only the pump thread reads or writes the member table, and it closes
-    // every retained handle when it stops.
     private readonly Dictionary<int, Member> members = new Dictionary<int, Member>();
     private readonly ConcurrentDictionary<int, bool> assignedRoots = new ConcurrentDictionary<int, bool>();
     private readonly Thread worker;
@@ -457,8 +443,6 @@ namespace AiNovelReleaseGate {
       }
       worker = new Thread(new ThreadStart(Pump));
       worker.IsBackground = true;
-      // A starved pump opens short-lived NSIS probe members only after they
-      // have exited; Highest keeps it ahead of the processes it observes.
       worker.Priority = ThreadPriority.Highest;
       worker.Name = "AI Novel release-gate process monitor";
       worker.Start();
@@ -551,9 +535,6 @@ namespace AiNovelReleaseGate {
       string parentProcessStartTimeTicks = null;
       string parentImagePath = null;
       Member parent;
-      // A retained parent's PID cannot be reused while its handle is held, and
-      // its NEW_PROCESS was dequeued before any child it created. A parent that
-      // started after this child is a reused PID and stays unbound.
       if (members.TryGetValue(snapshot.ParentProcessId.Value, out parent)) {
         if (parent.StartTicks <= snapshot.StartTicks) {
           parentProcessStartTimeTicks = parent.StartTicks.ToString(CultureInfo.InvariantCulture);
@@ -566,8 +547,6 @@ namespace AiNovelReleaseGate {
       Member stale;
       if (members.TryGetValue(processId, out stale)) CloseHandle(stale.Handle);
       members[processId] = new Member(process, key, snapshot.StartTicks, snapshot.ImagePath);
-      // An assigned root was created before the job existed, so its creation
-      // time says nothing about how fast the pump retains new members.
       events.Enqueue(JobProcessEvent.Started(
         processId,
         message,
@@ -626,8 +605,6 @@ namespace AiNovelReleaseGate {
             }
           }
           catch (Exception exception) {
-            // An exception on this background thread would end the PowerShell
-            // host without a failed status; report it as a lost stream instead.
             events.Enqueue(JobProcessEvent.MonitorError(exception.HResult));
           }
         }
@@ -914,9 +891,6 @@ function Write-AiNovelGateStatus {
   $lastWriteError = $null
   for ($attempt = 0; $attempt -lt 20; $attempt++) {
     try {
-      # Node's status reader can briefly hold a Windows share lock. Retrying
-      # status publication is transport hygiene only; it does not participate
-      # in process/error observation or widen the atomic monitoring boundary.
       [System.IO.File]::WriteAllText($StatusPath, $payload, $encoding)
       return
     }
@@ -942,7 +916,6 @@ function Get-AiNovelGateControl {
     }
   }
   catch {
-    # The Node orchestrator may be appending the next control record.
   }
   return $null
 }
@@ -971,7 +944,6 @@ function Get-AiNovelAliveProcessIds {
       $process.Dispose()
     }
     catch {
-      # A missing process has exited.
     }
   }
   return @($alive)
@@ -994,7 +966,6 @@ function Stop-AiNovelGateProcesses {
         Stop-Process -Id $processId -Force -ErrorAction SilentlyContinue
       }
       catch {
-        # Best-effort cleanup; the preserved evidence remains authoritative.
       }
     }
   }
@@ -1058,11 +1029,6 @@ function Get-AiNovelGateArmedRootIdentity {
     [Parameter(Mandatory = $true)][long]$RootProcessStartTimeTicks
   )
 
-  # Capture the gate root once, while it is deliberately held before release.
-  # Child lifecycle records can later be consumed after that root has exited,
-  # so the uninstaller exception must retain this immutable PID/start/path
-  # identity instead of accepting a same-named helper chain from elsewhere in
-  # the Job Object.
   if ($RootProcessStartTimeTicks -le 0) {
     return $null
   }
@@ -1211,8 +1177,6 @@ function Stop-AiNovelGateAtomicJob {
     $AtomicMonitor.Job.Terminate(1)
   }
   catch {
-    # The job can already be empty or closed after a monitor failure. The
-    # ordinary PID cleanup below remains a secondary best effort.
   }
 }
 
@@ -1233,10 +1197,6 @@ function Complete-AiNovelGateAtomicMonitor {
 function Get-AiNovelGateProcessIdentity {
   param([Parameter(Mandatory = $true)]$Event)
 
-  # The C# completion-port worker captures these fields while it still owns a
-  # native process handle. Do not make a slow CIM call in this PowerShell loop:
-  # that would delay draining the next short-lived child event and lose the
-  # very command-line evidence this record is meant to preserve.
   return [pscustomobject][ordered]@{
     processId = [int]$Event.ProcessId
     startTimeTicks = if ($null -ne $Event.ProcessStartTimeTicks) { [string]$Event.ProcessStartTimeTicks } else { $null }
@@ -1259,9 +1219,6 @@ function Test-AiNovelGateSystemPowerShellImage {
     return $false
   }
   try {
-    # The monitor captures an absolute image path. Reject a
-    # relative lookalike before normalization so the exception remains limited
-    # to the two Windows PowerShell binaries the NSIS stub can invoke.
     if ($ImagePath -notmatch '^[A-Za-z]:\\') {
       return $false
     }
@@ -1314,9 +1271,6 @@ function Test-AiNovelGateKnownNsisPowerShellProbeCommand {
   ) {
     return $false
   }
-  # nsExec may remove the source template's argv[0] quotes when it launches a
-  # path without spaces. Bind either runtime form to the captured full image
-  # path; the switch, whitespace, and payload remain byte-for-byte literals.
   $arguments = Get-AiNovelGateBoundCommandArguments `
     -CommandLine $CommandLine `
     -ImagePath $PowerShellImagePath
@@ -1386,11 +1340,6 @@ function Resolve-AiNovelGateCanonicalExistingPath {
   }
   try {
     $fullPath = [System.IO.Path]::GetFullPath($Path)
-    # Do not accept a path merely because its textual 8.3 spelling happens to
-    # resemble TEMP. When the file still exists (as the NSIS helper does while
-    # its probes run), expand the alias through kernel32. If expansion fails,
-    # retain the absolute spelling and let the strict TEMP containment test
-    # reject any unproven alias.
     $longPath = [AiNovelReleaseGate.WindowsPath]::TryGetLongPathName($fullPath)
     if (-not [string]::IsNullOrWhiteSpace($longPath)) {
       return [System.IO.Path]::GetFullPath($longPath)
@@ -1438,7 +1387,6 @@ function Test-AiNovelGateProductExecutableInRoot {
     [Parameter(Mandatory = $true)][string]$InstallRoot
   )
 
-  # 升级测试里的旧版本与新版本 exe 名不同（ADR-0022），安装目录下的任一产品 exe 都算。
   return @(Get-AiNovelProductExecutableNames | Where-Object {
     Test-AiNovelGateSameAbsolutePath -Left $ExecutablePath -Right ([System.IO.Path]::Combine($InstallRoot, $_))
   }).Count -eq 1
@@ -1461,7 +1409,6 @@ function Test-AiNovelGateNsisUninstallerImage {
   }
   try {
     $imageName = [System.IO.Path]::GetFileName([System.IO.Path]::GetFullPath($ImagePath))
-    # 升级时新安装程序会调起旧版本的卸载程序，新旧产品名都要认（ADR-0022）。
     return @(Get-AiNovelProductUninstallerNames | Where-Object {
       [string]::Equals($imageName, $_, [System.StringComparison]::OrdinalIgnoreCase)
     }).Count -eq 1
@@ -1504,10 +1451,6 @@ function Test-AiNovelGateSameBoundSystemExecutablePath {
     [AllowEmptyString()][string]$Right
   )
 
-  # The command line must normally bind argv[0] to the exact image path
-  # captured from the process. A 32-bit NSIS stub is the narrow exception:
-  # $SYSDIR can be recorded as System32 while the captured image is the
-  # redirected SysWOW64 one. Do not turn this into a basename match.
   if (Test-AiNovelGateSameAbsolutePath -Left $Left -Right $Right) {
     return $true
   }
@@ -1619,11 +1562,6 @@ function Test-AiNovelGateSystemUtilityImage {
 }
 
 function Get-AiNovelGateNsisCmdProcessCheckVariants {
-  # The per-user FIND_PROCESS fallback of electron-builder's NSIS template
-  # (perMachine is false). Older templates pipe tasklist into find.exe; 26.15
-  # adds /NH and pipes into an anchored findstr.exe. FilterArguments is the
-  # child command line exactly as cmd.exe rebuilds it after argv[0].
-  # 升级时新安装程序查新 exe 名，它调起的旧卸载程序查旧 exe 名（ADR-0022），两种都是预期命令。
   return @(foreach ($exeName in Get-AiNovelProductExecutableNames) {
     [pscustomobject]@{
       FilterFileName = 'find.exe'
@@ -1671,7 +1609,6 @@ function Get-AiNovelGateNsisCmdProcessCheckVariant {
       if (Test-AiNovelGateSameBoundSystemExecutablePath `
         -Left $filterPath `
         -Right (Join-Path $cmdDirectory $variant.FilterFileName)) {
-        # A new object: the variant table is shared by every caller.
         return [pscustomobject]@{
           FilterFileName = $variant.FilterFileName
           FilterArguments = $variant.FilterArguments
@@ -1804,11 +1741,6 @@ function Test-AiNovelGateIdentityAncestryToArmedRoot {
     [ValidateRange(1, 64)][int]$MaxDepth = 16
   )
 
-  # The release launcher can add shell wrappers before it starts the NSIS
-  # uninstaller. Walk the captured parent identities rather than assuming that
-  # the named uninstaller is a direct child of the armed Node root. Every edge
-  # remains bound to PID, creation time, and absolute image path; a missing
-  # record, PID reuse, cycle, or excessive ancestry depth fails closed.
   if (
     $null -eq $StartIdentity -or
     $null -eq $TrackedProcessIdentities -or
@@ -1862,19 +1794,12 @@ function Test-AiNovelGateCapturedNsisUninstallerHelperParent {
     [AllowNull()]$TrackedProcessIdentities
   )
 
-  # electron-builder's NSIS uninstaller first copies itself into the current
-  # TEMP root (~nsu*.tmp\Un_*.exe), then runs its process-exit checks from that
-  # helper. This is intentionally a fixed product chain, not a basename-based
-  # exemption for arbitrary temporary executables.
   return (
     (Test-AiNovelGateNsisUninstallerHelperImage -ImagePath ([string]$HelperIdentity.executablePath)) -and
     (Test-AiNovelGateCapturedParentIdentity `
       -ChildIdentity $HelperIdentity `
       -ParentIdentity $UninstallerIdentity) -and
     (Test-AiNovelGateNsisUninstallerImage -ImagePath ([string]$UninstallerIdentity.executablePath)) -and
-    # The named uninstaller is not itself the armed Node release-gate root.
-    # Its complete captured ancestry must terminate at that exact root so an
-    # unrelated same-named NSIS chain inside the Job Object cannot qualify.
     (Test-AiNovelGateIdentityAncestryToArmedRoot `
       -StartIdentity $UninstallerIdentity `
       -TrackedProcessIdentities $TrackedProcessIdentities `
@@ -1893,10 +1818,6 @@ function Test-AiNovelGateCapturedNsisProbeParent {
     [AllowNull()]$TrackedProcessIdentities
   )
 
-  # Keep the original direct-installer check intact. Additional branches are
-  # complete, product-specific uninstaller chains whose every edge is bound by
-  # PID, creation time, and absolute image path. The direct installer branch
-  # deliberately retains its original classification semantics.
   return (
     (Test-AiNovelGateCapturedInstallerParent `
       -ChildIdentity $ChildIdentity `
@@ -1929,9 +1850,6 @@ function Test-AiNovelGateCapturedNsisProbeParent {
 function Get-AiNovelGateProcessIdentityKey {
   param([AllowNull()]$ProcessIdentity)
 
-  # A PID by itself can be reused. Keep the immutable creation time and
-  # canonical image path in the correlation key so a verified find.exe child
-  # cannot authorize a different cmd.exe instance.
   if (
     $null -eq $ProcessIdentity -or
     -not [bool]$ProcessIdentity.identityCaptured -or
@@ -1968,10 +1886,6 @@ function Test-AiNovelGateExpectedNsisPowerShellProbeExit {
     [AllowNull()]$TrackedProcessIdentities
   )
 
-  # electron-builder's NSIS template deliberately treats exit 1 from these
-  # three probe commands as a normal branch: PowerShell availability,
-  # execution-policy availability, and "no process in INSTDIR". This exception
-  # applies only to installer smoke steps, not to a general PowerShell process.
   if (-not (Test-AiNovelGateExpectedExitOne -Step $Step -Event $Event)) {
     return $false
   }
@@ -2101,8 +2015,6 @@ function Add-AiNovelGatePendingNsisCmdExitFailure {
     return $false
   }
   if (-not $PendingNsisCmdExitFailures.ContainsKey($ProcessIdentityKey)) {
-    # The failure text comes from the durable Job Object event and contains
-    # only step, PID, and exit code. Do not retain the command line here.
     $PendingNsisCmdExitFailures[$ProcessIdentityKey] = $Failure
   }
   return $true
@@ -2182,9 +2094,6 @@ function Promote-AiNovelGatePendingNsisCmdExitFailure {
   ) {
     return $false
   }
-  # The terminal Job Object notification may precede the child find.exe
-  # completion record. Preserve the exact cmd.exe identity so only that
-  # process's verified find.exe child can revoke this deferred failure.
   $State.failure = [string]$PendingEntry.failure
   $State.source = 'nsis-cmd-awaiting-verified-find'
   $State.processIdentityKey = [string]$PendingEntry.processIdentityKey
@@ -2225,9 +2134,6 @@ function Test-AiNovelGateDeferredNsisCmdExitFailureReady {
   if ($null -eq $State.failure) {
     return $false
   }
-  # A malformed special state must never silently permit a release. The valid
-  # state, however, always waits through one later Drain() plus its short
-  # correlation grace so the next batch can deliver the matching find.exe.
   if (
     $State.source -ne 'nsis-cmd-awaiting-verified-find' -or
     [string]::IsNullOrWhiteSpace([string]$State.processIdentityKey) -or
@@ -2269,9 +2175,6 @@ function Get-AiNovelGateNsisFilterNoMatchVerdict {
   $cmdVariant = Get-AiNovelGateNsisCmdProcessCheckVariant `
     -CommandLine ([string]$ParentIdentity.commandLine) `
     -CmdImagePath ([string]$ParentIdentity.executablePath)
-  # The filter child must be the executable its own cmd.exe parent named, so a
-  # find.exe child never borrows a findstr.exe template or the reverse, nor
-  # another product executable name.
   if (
     $null -eq $cmdVariant -or
     -not (Test-AiNovelGateSystemUtilityImage `
@@ -2298,8 +2201,6 @@ function Get-AiNovelGateNsisFilterNoMatchVerdict {
     return $null
   }
   if (-not [bool]$ProcessIdentity.commandLineCaptured) {
-    # cmd.exe rebuilds the filter command line from its own verified one; only
-    # a filter that exits within milliseconds loses its own copy first.
     return New-AiNovelGateExitVerdict -Kind expected -Classification $cmdVariant.Classification -Basis 'parent-command-line'
   }
   $filterVariant = Get-AiNovelGateNsisFilterNoMatchVariant `
@@ -2363,8 +2264,6 @@ function New-AiNovelGateExitVerdict {
     [string]$Failure = ''
   )
 
-  # Contradicting evidence is a failure; missing evidence is unobservable.
-  # Both block the step, and the label tells the next investigator which.
   $blocks = $Kind -in @('failure', 'unobservable')
   return [pscustomobject][ordered]@{
     Kind = $Kind
@@ -2408,9 +2307,6 @@ function Get-AiNovelGateUnobservableNsisProcessCheckReason {
     [AllowNull()]$TrackedProcessIdentities
   )
 
-  # An exit 1 from a cmd.exe that a verified NSIS probe parent started, whose
-  # own command line was never read, is indistinguishable from the expected
-  # process-check pipeline. So is its find or findstr child.
   if (
     -not [bool]$Event.ExitCodeCaptured -or
     [uint32]$Event.JobMessage -ne 7 -or
@@ -2474,9 +2370,6 @@ function Get-AiNovelGateExitVerdict {
   $exitFailure = Get-AiNovelGateProcessExitFailure -Step $Step -Event $Event
   $processIdentityKey = Get-AiNovelGateProcessIdentityKey -ProcessIdentity $ProcessIdentity
   $armedRootIdentityKey = Get-AiNovelGateProcessIdentityKey -ProcessIdentity $ArmedRootIdentity
-  # The armed root and its durable result own final success for selected
-  # build/installer/upgrade steps. Their identified descendants remain evidence;
-  # other steps still fail closed on every abnormal descendant exit.
   $isCapturedNonzeroDescendantExit = (
     $null -ne $processIdentityKey -and
     $null -ne $armedRootIdentityKey -and
@@ -2583,12 +2476,8 @@ function Get-AiNovelGateExitVerdict {
     -LegacyBridge $LegacyBridge `
     -ArmedRootIdentity $ArmedRootIdentity `
     -TrackedProcessIdentities $TrackedProcessIdentities) {
-    # A cmd.exe exit can reach the completion port before its find.exe child.
-    # The caller defers the decision until a matching, validated filter exit.
     return New-AiNovelGateExitVerdict -Kind pending -Classification 'pending-nsis-cmd-process-check' -Failure $exitFailure
   }
-  # An unproven NSIS process-check member must not fall into the result-owned
-  # exemption below: its exit 1 has no identity the root's result can own.
   $unobservableReason = Get-AiNovelGateUnobservableNsisProcessCheckReason `
     -Step $Step `
     -Event $Event `
@@ -2620,9 +2509,6 @@ function ConvertTo-AiNovelGateProcessEvidenceIdentity {
   if ($null -eq $ProcessIdentity) {
     return $null
   }
-  # The full command line is retained only in memory for the exact NSIS probe
-  # classifier. Diagnostics are downloadable artifacts, so persist only the
-  # fact that capture succeeded and never the argument payload itself.
   return [pscustomobject][ordered]@{
     processId = $ProcessIdentity.processId
     startTimeTicks = $ProcessIdentity.startTimeTicks
@@ -2742,7 +2628,6 @@ function Write-AiNovelGateCaptureSummaryEvidence {
     [AllowNull()][hashtable]$Summary
   )
 
-  # One summary per step, whichever terminal path or step transition comes first.
   if ($null -eq $Summary -or $Summary.Written -or [string]::IsNullOrWhiteSpace([string]$Summary.Step)) {
     return
   }
@@ -3161,10 +3046,6 @@ function Test-AiNovelGateNativeUpdaterPendingInstallerIdentity {
     [AllowNull()]$OldApplicationIdentity
   )
 
-  # Native updater handoff has no legacy control record. Bind it to the one
-  # expected final NSIS artifact underneath the updater-owned pending root and
-  # to the exact captured old-app parent; do not infer authorization from a
-  # basename or a merely similar LOCALAPPDATA path.
   if (
     $null -eq $InstallerIdentity -or
     $null -eq $OldApplicationIdentity -or
@@ -3206,10 +3087,6 @@ function Test-AiNovelGateNativeUpdaterOldApplicationExit {
     [AllowNull()]$TrackedProcessIdentities
   )
 
-  # Electron can surface STATUS_BREAKPOINT after native autoUpdater has handed
-  # its exact updater-owned pending installer to the old application. This is
-  # deliberately independent of the legacy bridge and rejects every partial,
-  # reused, drifted, or ambiguous process chain.
   if (
     $Step -ne 'windows-in-app-update-e2e' -or
     $null -ne $LegacyBridge -or
@@ -3259,10 +3136,6 @@ function Test-AiNovelGateLegacyBridgeOldApplicationExit {
     [AllowNull()]$ProcessIdentity
   )
 
-  # Historical Electron can report STATUS_BREAKPOINT while quitting after its
-  # already-bound updater handoff. Keep this exception tied to the exact old
-  # app and exact direct-child official installer identity; no other process,
-  # exit code, or pre-authorization state is accepted.
   if (
     $Step -ne 'windows-in-app-update-e2e' -or
     $null -eq $LegacyBridge -or
@@ -3415,11 +3288,6 @@ function Test-AiNovelGateCapturedNativeUpdaterOldUninstallerProbeParent {
     [AllowNull()]$TrackedProcessIdentities
   )
 
-  # Native updater has no control record. The only valid old-uninstaller probe
-  # chain is the captured E2E old app -> updater-owned pending installer ->
-  # TEMP\ns<ASCII-alnum>.tmp\old-uninstaller.exe sequence. Keep each process
-  # record identity-bound so a reused PID or similarly named temporary helper
-  # cannot inherit this exception.
   if (
     $Step -ne 'windows-in-app-update-e2e' -or
     $null -ne $LegacyBridge -or
@@ -3505,11 +3373,6 @@ function Test-AiNovelGateExpectedLegacyBridgeOldUninstallerPowerShellProbeExit {
     [AllowNull()]$TrackedProcessIdentities
   )
 
-  # The historical NSIS upgrade copies the installed uninstaller to
-  # TEMP\ns<ASCII-alnum>.tmp\old-uninstaller.exe. Its fixed PowerShell probes use exit 1
-  # as a normal negative result. This branch is intentionally limited to the
-  # same-byte legacy bridge's private staging installer after the official
-  # handoff has been terminated, with every ancestry edge identity-bound.
   if (
     $Step -ne 'windows-in-app-update-e2e' -or
     -not (Test-AiNovelGateExpectedExitOne -Step $Step -Event $Event) -or
@@ -3577,9 +3440,6 @@ function Test-AiNovelGateLegacyBridgeTransientWindow {
     [AllowNull()]$Window
   )
 
-  # A bound historical NSIS process can briefly publish an untitled dialog
-  # while the runner completes its exact-identity termination handshake. This
-  # is not evidence that the interactive Setup wizard was observed.
   if (
     $null -eq $LegacyBridge -or
     $LegacyBridge.State -notin @('observed', 'authorized', 'termination-armed') -or
@@ -3603,9 +3463,6 @@ function Test-AiNovelGateLegacyBridgeTerminationArmedCleanupWindow {
     [Parameter(Mandatory = $true)][DateTime]$NowUtc
   )
 
-  # Stop-Process can make the exact bound installer cease being live before
-  # its durable Job Object exit event is consumed. Bound this destruction gap
-  # from the accepted termination control, without trusting a reused PID.
   if (
     $null -eq $LegacyBridge -or
     $LegacyBridge.State -ne 'termination-armed' -or
@@ -3732,10 +3589,6 @@ $drainSequence = 0
 
 New-Item -ItemType Directory -Path $EvidencePath -Force | Out-Null
 try {
-  # Both durable channels must exist before the orchestrator is allowed to
-  # release a gated target: the Job Object owns the full descendant set and
-  # its completion port retains lifecycle events; WinEventHook retains a
-  # short-lived error window that a desktop polling snapshot could miss.
   $atomicMonitor = New-AiNovelGateAtomicMonitor
   $script:AiNovelGateMonitorStartedAt = [DateTime]::UtcNow.ToString('o')
 }
@@ -3756,8 +3609,6 @@ $startupBlockingWindows = @(Get-AiNovelStartupBlockingErrorWindows `
   -CurrentWindows $baselineWindows `
   -ProductNames ([string[]]@($trackedNames)))
 $baselineWindowIdentities = New-AiNovelWindowIdentitySet -Windows $baselineWindows
-# Events raised by windows that already existed before the baseline belong to
-# the baseline epoch, not to the first release step.
 [void]$atomicMonitor.Windows.Drain()
 
 if ($startupBlockingWindows.Count -gt 0) {
@@ -3826,9 +3677,6 @@ try {
           throw "Release gate could not capture the immutable PID/start/path identity for root process $($control.rootProcessId) in step '$activeStep'."
         }
         try {
-          # The launcher is deliberately held at its gate. Assigning it to the
-          # Job Object before publishing `monitoring` makes every real command
-          # and descendant it later creates part of a durable lifecycle stream.
           $atomicMonitor.Job.AssignProcess([int]$control.rootProcessId)
         }
         catch {
@@ -3978,7 +3826,6 @@ try {
           }
         }
         catch {
-          # The event's durable Job Object record is still retained below.
         }
         Write-AiNovelGateProcessEventEvidence `
           -Path $EvidencePath `
@@ -4054,8 +3901,6 @@ try {
         }
       }
       elseif ([string]$processEvent.Kind -eq 'job-empty') {
-        # Delay resolution until the whole Drain() batch is processed: a
-        # completion port can surface cmd.exe before its find.exe child.
         $jobBecameEmpty = $true
         $exitClassification = 'job-empty'
       }
@@ -4147,15 +3992,11 @@ try {
           $descendant.Dispose()
         }
         catch {
-          # The process may exit while its identity is being recorded.
         }
       }
     }
 
     $lastWindowSnapshot = @(Get-AiNovelTopLevelWindowSnapshot)
-    # A hooked event is preserved even if the dialog vanished before this
-    # ordinary desktop snapshot. The current snapshot remains useful for
-    # windows whose accessibility event was unavailable or delayed.
     $windowCandidates = @($lastWindowSnapshot) + @($windowEventSnapshots)
     if (-not [string]::IsNullOrWhiteSpace($activeStep)) {
       $targetNameSnapshot = [string[]]@($trackedNames | Where-Object {
@@ -4262,9 +4103,6 @@ try {
         -PostExitQuietDeadline $completionQuietDeadline
       $completionQuietDeadline = $completionDecision.PostExitQuietDeadline
       if ($completionDecision.State -eq 'complete') {
-        # If the Job Object did not deliver its terminal notification, keep
-        # draining through the normal post-exit quiet period and fail closed
-        # immediately before this step could otherwise be marked complete.
         $pendingNsisCmdFailure = Get-AiNovelGatePendingNsisCmdExitFailureEntry `
           -PendingNsisCmdExitFailures $pendingNsisCmdExitFailures
         if (Promote-AiNovelGatePendingNsisCmdExitFailure `
@@ -4279,8 +4117,6 @@ try {
             -ProcessStartTimeTicks $trackedProcessStartTimeTicks `
             -Reason 'nsis-cmd-awaiting-verified-find'
         } else {
-        # Keep the full historical PID + start-time set until error-window
-        # detection has run continuously for five seconds after process exit.
         Write-AiNovelGateProcessTreeEvidence `
           -Path $EvidencePath `
           -Step $activeStep `
@@ -4323,10 +4159,6 @@ try {
         ([DateTime]::UtcNow -ge [DateTime]$deferredProcessFailureDeadline)
       )
     ) {
-      # A formal launch gate emits step-complete only after it has read the
-      # result sidecar. If a malformed launcher never does so, the bounded
-      # drain keeps this path fail-closed instead of allowing a failed child to
-      # run indefinitely.
       $failure = [string]$deferredProcessFailure
       Save-AiNovelSmokeFailureEvidence `
         -Path $EvidencePath `
@@ -4356,9 +4188,6 @@ try {
         -NowUtc ([DateTime]::UtcNow) `
         -CurrentDrain $drainSequence)
     ) {
-      # The narrow NSIS exception is fail-closed: after a whole later Drain()
-      # and a bounded correlation grace, a cmd.exe no-process exit without its
-      # exact, identity-bound find.exe child remains a real installer failure.
       $failure = [string]$deferredNsisCmdExitFailure.failure
       Save-AiNovelSmokeFailureEvidence `
         -Path $EvidencePath `
@@ -4387,8 +4216,6 @@ try {
         -NowUtc ([DateTime]::UtcNow) `
         -QuietDeadline $quietDeadline)
     ) {
-      # Error-window detection above has run continuously for the full quiet
-      # interval, including this final desktop snapshot.
       Write-AiNovelGateProcessTreeEvidence `
         -Path $EvidencePath `
         -Step $activeStep `

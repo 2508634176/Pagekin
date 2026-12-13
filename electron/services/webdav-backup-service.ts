@@ -448,9 +448,7 @@ export class WebDavBackupService {
         archiveSha256: manifest.archive.sha256, archiveByteSize: manifest.archive.byteSize }
     } finally {
       if (handle) await releaseWebDavResource(handle)
-      try { fs.unlinkSync(temporary) } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { }
-      }
+      try { fs.unlinkSync(temporary) } catch { }
     }
   }
 
