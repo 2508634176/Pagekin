@@ -4,14 +4,13 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { listTemporaryDirectory } from '../../../test/helpers/temporary-directory'
 import {
+  atomicWriteFailureCommitState,
   captureSecureRootIdentity,
   createSecureFileSystem,
   createSecureFileCapability,
 } from '../windows-safe-file-system'
 
-const linuxOnly = process.platform === 'linux' ? describe : describe.skip
-
-linuxOnly('Linux 安全文件层', () => {
+describe.runIf(process.platform === 'linux')('Linux 安全文件层', () => {
   let root: string
 
   beforeEach(() => {
@@ -118,5 +117,46 @@ linuxOnly('Linux 安全文件层', () => {
     await expect(system().writeTextAtomically(capability('big.txt'), oversized, undefined))
       .rejects.toThrow(/^SECURE_FS_FILE_TOO_LARGE$/)
     expect(fs.existsSync(path.join(root, 'big.txt'))).toBe(false)
+  })
+
+  it('建目录、写入、列出、读回和改名', async () => {
+    await system().mkdir(capability('正文/第一卷'))
+    await system().writeTextAtomically(capability('正文/第一卷/第1章.md'), '雾钟响了三次。')
+    await system().writeTextAtomically(capability('正文/第一卷/第1章.md'), '雾钟响了四次。')
+    expect(await system().listDirectory(capability('正文/第一卷'))).toEqual([{ name: '第1章.md', isDirectory: false }])
+    expect(await system().readText(capability('正文/第一卷/第1章.md'))).toBe('雾钟响了四次。')
+
+    await system().renameWithoutReplacing(capability('正文/第一卷/第1章.md'), '正文/旧稿.md')
+    expect(await system().exists(capability('正文/第一卷/第1章.md'))).toBe(false)
+    expect(await system().readText(capability('正文/旧稿.md'))).toBe('雾钟响了四次。')
+  })
+
+  it('换上新内容后目录落盘失败，报告提交状态未知', async () => {
+    const directory = path.join(root, 'nested')
+    fs.writeFileSync(path.join(directory, 'chapter.txt'), 'old', 'utf8')
+    fs.chmodSync(directory, 0o300)
+    try {
+      const error = await system().writeTextAtomically(capability('nested/chapter.txt'), 'new').catch((reason: unknown) => reason)
+      expect(error).toEqual(new Error('SECURE_FS_WRITE_FAILED'))
+      expect(atomicWriteFailureCommitState(error)).toBe('unknown')
+      expect(fs.readFileSync(path.join(directory, 'chapter.txt'), 'utf8')).toBe('new')
+    } finally {
+      fs.chmodSync(directory, 0o700)
+    }
+  })
+
+  it('没有权限打开的文件报打开失败', async () => {
+    fs.chmodSync(path.join(root, 'secret.txt'), 0o000)
+    await expect(system().readText(capability('secret.txt'))).rejects.toThrow(/^SECURE_FS_OPEN_FAILED$/)
+  })
+
+  it('根目录不在了，写入报找不到且不带路径', async () => {
+    const gone = capability('chapter.txt')
+    fs.rmSync(root, { recursive: true, force: true })
+    await expect(system().writeTextAtomically(gone, 'x')).rejects.toThrow(/^SECURE_FS_NOT_FOUND$/)
+  })
+
+  it('不能把根目录本身当文件写', async () => {
+    await expect(system().writeTextAtomically(capability(''), 'x')).rejects.toThrow(/^SECURE_FS_INVALID_PATH$/)
   })
 })
