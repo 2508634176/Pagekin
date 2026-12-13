@@ -141,6 +141,22 @@ describe('未保存内容随编辑写到本机', () => {
     expect(stored.book?.ledgers[0]).toMatchObject({ revisions: { rosterRevision: 7, identityRevision: 2 } })
   })
 
+  it('改完角色不到 3 秒就离开作品，留存的仍是改动时的名单修订号', async () => {
+    await claim()
+    const edit = (name: string) => useEditorStore.getState().setDraftLedger('character-editor-drafts', JSON.stringify({ version: 1, projects: [{ projectKey: BOOK.projectPath, baseValue: [], draftValue: [{ name }] }] }))
+    useCharacterStore.setState({ dataProjectKey: BOOK.projectPath, rosterRevision: 7, identityRevision: 2 })
+    edit('林岚')
+    useCharacterStore.getState().reset()
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(stored.book?.ledgers[0]).toMatchObject({ revisions: { rosterRevision: 7, identityRevision: 2 } })
+
+    useCharacterStore.setState({ dataProjectKey: BOOK.projectPath, rosterRevision: 8, identityRevision: 2 })
+    edit('沈砺')
+    useCharacterStore.getState().reset()
+    await vi.advanceTimersByTimeAsync(3_000)
+    expect(stored.book?.ledgers[0]).toMatchObject({ revisions: { rosterRevision: 8, identityRevision: 2 } })
+  })
+
   it('写正文时不重复解析没变的账本', async () => {
     await claim()
     const tab = openDraft()
