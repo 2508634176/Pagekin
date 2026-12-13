@@ -95,6 +95,15 @@ describe('写作 Skill 快照加载失败', () => {
     expect(failureText(shown('zh-CN'), run.failure)).toMatch(/^作品还在.*AI 写作/)
   })
 
+  it('另一章正在跑时，运行侧页指到失败的这一次', async () => {
+    const other = await failedRun(new Error(''))
+    useWorkflowStore.setState({ activeRuns: [{ ...other, status: 'running' }], history: [] })
+    useStageStore.setState({ sheet: null })
+    const run = await snapshotFailedRun(() => { throw new Error('') })
+    expect(useWorkflowStore.getState().activeRuns).toHaveLength(1)
+    expect(useStageStore.getState().sheet).toMatchObject({ kind: 'run', runId: run.id })
+  })
+
   it('失败前已换到别的作品，不打开运行侧页', async () => {
     useStageStore.setState({ sheet: null })
     const run = await snapshotFailedRun(() => {

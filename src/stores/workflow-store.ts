@@ -526,7 +526,7 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
       }
       await endBeforeFirstStep('failed', failure)
       get().addLog('error', failureText(context.interfaceLocale, failure), uiLocale)
-      if (sessionIsCurrent()) navigate({ kind: 'run', facet: 'output' })
+      if (sessionIsCurrent()) navigate({ kind: 'run', facet: 'output', runId: run.id })
       return runId
     }
     if (!sessionIsCurrent()) {
