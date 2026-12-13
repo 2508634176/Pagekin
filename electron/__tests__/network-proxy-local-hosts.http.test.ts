@@ -14,6 +14,7 @@ vi.mock('../utils/config-utils', () => ({ GLOBAL_CONFIG_PATH: 'config.json', DEF
 
 import { applyNetworkProxy } from '../network-proxy'
 
+const REDIRECTS: Record<string, string> = { '/to-public': 'http://api.example.com:8080/', '/to-lan': 'http://192.168.1.20:8080/' }
 const PROXY_OFF = { enabled: false, type: 'http' as const, host: '', port: 0 }
 let direct: string[], proxied: string[]
 let agents: Agent[]
@@ -23,7 +24,7 @@ beforeEach(async () => {
   direct = []
   proxied = []
   const port = await listen((req, res) => {
-    const target = new URL(req.url!, 'http://host').searchParams.get('to')
+    const target = REDIRECTS[req.url!]
     if (target) res.writeHead(307, { Location: target })
     res.end('ok')
   })
@@ -53,10 +54,10 @@ it.each(['api.example.com', '8.8.8.8', '172.32.0.9', '10.example.com'])('开着�
 })
 
 it.each([
-  ['局域网跳到公网', '192.168.1.20', 'api.example.com', { direct: ['192.168.1.20'], proxied: ['api.example.com'] }],
-  ['公网跳到局域网', 'api.example.com', '192.168.1.20', { direct: ['192.168.1.20'], proxied: ['api.example.com'] }],
-] as const)('%s：每一跳按自己的主机决定走不走代理', async (_name, from, to, routes) => {
-  expect(await get(`http://${from}:8080/?to=${encodeURIComponent(`http://${to}:8080/`)}`)).toBe('ok')
+  ['局域网跳到公网', 'http://192.168.1.20:8080/to-public', { direct: ['192.168.1.20'], proxied: ['api.example.com'] }],
+  ['公网跳到局域网', 'http://api.example.com:8080/to-lan', { direct: ['192.168.1.20'], proxied: ['api.example.com'] }],
+] as const)('%s：每一跳按自己的主机决定走不走代理', async (_name, url, routes) => {
+  expect(await get(url)).toBe('ok')
   expect({ direct, proxied }).toEqual(routes)
 })
 

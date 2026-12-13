@@ -184,6 +184,18 @@ describe('llm connection test', () => {
       vi.restoreAllMocks()
     })
 
+    it.each([
+      ['http://192.168.1.20:8000/v1', 120_000],
+      ['https://rerank.example/v1', 30_000],
+    ])('the reranking test at %s waits %i ms', async (baseUrl, waited) => {
+      const deadline = vi.spyOn(AbortSignal, 'timeout')
+      fetchMock.mockResolvedValue(new Response(JSON.stringify({ results: [{ index: 0, relevance_score: 1 }] })))
+
+      await connectionHandler()({}, { ...rerankModel, baseUrl })
+
+      expect(deadline).toHaveBeenCalledWith(waited)
+    })
+
     it('probes the rerank endpoint with the profile key instead of the chat endpoint', async () => {
       fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
         const { documents } = JSON.parse(String(init.body)) as { documents: string[] }

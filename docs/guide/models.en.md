@@ -66,7 +66,7 @@ First let that computer accept connections from your network. By default it only
 
 Other devices on the same network can then reach it too, so only do this on a network you trust.
 
-In Pagekin, choose the matching provider ("Ollama (local)" or "LM Studio (local)") and replace `127.0.0.1` in the Base URL with that computer's network address, for example `http://192.168.1.20:11434/v1`. Pagekin treats IP addresses starting with `10.`, `172.16.` to `172.31.`, or `192.168.`, and host names ending in `.local`, as local services: the API key can stay blank, the connection test waits up to 120 seconds, and the connection skips your network proxy.
+In Pagekin, choose the matching provider ("Ollama (local)" or "LM Studio (local)") and replace `localhost` or `127.0.0.1` in the Base URL with that computer's network address, for example `http://192.168.1.20:11434/v1`. Pagekin treats IP addresses starting with `10.`, `172.16.` to `172.31.`, or `192.168.`, and host names ending in `.local`, as local services: the API key can stay blank unless you turned on authentication, the connection test waits up to 120 seconds, and the connection skips your network proxy.
 
 ### When a local model is slow or forgets earlier text
 

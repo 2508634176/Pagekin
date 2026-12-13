@@ -1,6 +1,13 @@
-export function geminiModelUrl(baseUrl: string, modelName: string, method: string, query: Record<string, string> = {}): string {
+export function geminiModelsUrl(baseUrl: string): URL {
   const endpoint = new URL(baseUrl.trim())
-  endpoint.pathname = `${endpoint.pathname.replace(/\/$/u, '')}/v1beta/models/${modelName}:${method}`
+  const root = endpoint.pathname.replace(/\/+$/u, '').replace(/\/v1beta(?:\/models)?$/u, '')
+  endpoint.pathname = `${root}/v1beta/models`
+  return endpoint
+}
+
+export function geminiModelUrl(baseUrl: string, modelName: string, method: string, query: Record<string, string> = {}): string {
+  const endpoint = geminiModelsUrl(baseUrl)
+  endpoint.pathname = `${endpoint.pathname}/${modelName}:${method}`
   for (const [name, value] of Object.entries(query)) endpoint.searchParams.set(name, value)
   return endpoint.toString()
 }

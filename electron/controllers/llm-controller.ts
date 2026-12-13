@@ -54,9 +54,10 @@ function settingsFailure(error: unknown) {
   return { success: false as const, failure: { code: code ?? IPC_HANDLER_FAILED } satisfies WireFailure }
 }
 
-async function testRerankConnection({ baseUrl, apiKey, modelName }: ModelProfile) {
+async function testRerankConnection(model: ModelProfile) {
+  const { baseUrl, apiKey, modelName } = model
   try {
-    await requestOrder('hello', ['hello', 'world'], { baseUrl, apiKey, modelName }, 2)
+    await requestOrder('hello', ['hello', 'world'], { baseUrl, apiKey, modelName }, 2, connectionTestTimeoutMs(model))
     return { success: true as const }
   } catch (error) {
     if (!(error instanceof RerankError)) throw error

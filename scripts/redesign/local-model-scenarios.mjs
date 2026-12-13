@@ -105,6 +105,8 @@ const connect = locale => ({ model: true, setup: context => seedStageSample(cont
   const sent = await requests()
   assert.deepEqual([LM_STUDIO, LAN].map(({ origin }) => sent.filter(({ url }) => url === `${origin}/v1/chat/completions`).length), [1, 1], JSON.stringify(sent))
 
+  assert.deepEqual(sent.filter(({ authorization }) => !/^(?:Bearer)?$/u.test(authorization ?? '')), [], '没填 Key 时不带 Key')
+
   await link(page, copy.retrieval).click()
   await page.locator('[data-rerank-section] button[aria-expanded]').click()
   await button(page, copy.editRerank).click()

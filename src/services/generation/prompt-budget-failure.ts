@@ -133,7 +133,7 @@ export function terminalProviderFailureText(error: unknown, locale: ErrorDisplay
   return knownAppErrorMessage(locale, message)
 }
 
-function refusedBeforeSendingNote(diagnostics: GenerationTransportDiagnostics | undefined): AuthorNote | undefined {
+function proxyOrRedirectNote(diagnostics: GenerationTransportDiagnostics | undefined): AuthorNote | undefined {
   if (diagnostics?.errorCode === 'PROXY_UNREACHABLE') return catalogNote('error.proxyUnreachable')
   if (diagnostics?.errorCode === 'CONNECTION_REDIRECTED') return catalogNote('error.connectionRedirected')
   return undefined
@@ -144,7 +144,7 @@ export function networkFailureNote(
 ): AuthorNote | undefined {
   if (receipt?.failureCode !== 'NETWORK_ERROR') return undefined
   const diagnostics = receipt.diagnostics
-  const refused = refusedBeforeSendingNote(diagnostics)
+  const refused = proxyOrRedirectNote(diagnostics)
   if (refused) return refused
   if (!diagnostics) return catalogNote('error.generationNetworkFailed')
   return catalogNote(diagnostics.phase === 'request' ? 'error.generationUnreachable' : 'error.generationConnectionInterrupted')
@@ -154,7 +154,7 @@ const TIMED_OUT = new Set(['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_CONNECT_TIMEOUT',
 const INTERRUPTED = new Set(['UND_ERR_SOCKET', 'ECONNRESET', 'ERR_STREAM_PREMATURE_CLOSE', 'STREAM_INCOMPLETE'])
 
 export function timeoutNote(diagnostics: GenerationTransportDiagnostics | undefined): AuthorNote | undefined {
-  if (refusedBeforeSendingNote(diagnostics)) return undefined
+  if (proxyOrRedirectNote(diagnostics)) return undefined
   const code = diagnostics?.causeCode ?? diagnostics?.errorCode ?? ''
   if (code === 'UND_ERR_BODY_TIMEOUT') return note('AI 模型中途停住了，请检查网络后重试。', 'The AI model stalled midway. Check your network, then try again.', 'AIモデルの応答が途中で止まりました。ネットワークを確認して、もう一度お試しください。')
   if (TIMED_OUT.has(code)) return note('AI 模型没有回应，请检查网络或「设置 → 网络代理」。', 'The AI model did not respond. Check your network or Settings > Network proxy.', 'AIモデルが応答しません。ネットワークか「設定 → ネットワークプロキシ」を確認してください。')
@@ -163,8 +163,8 @@ export function timeoutNote(diagnostics: GenerationTransportDiagnostics | undefi
 
 export function reviewTransportNote(diagnostics: GenerationTransportDiagnostics | undefined): AuthorNote | undefined {
   if (diagnostics?.endReason !== 'failed') return undefined
-  const unsentOrLate = refusedBeforeSendingNote(diagnostics) ?? timeoutNote(diagnostics)
-  if (unsentOrLate) return unsentOrLate
+  const knownCause = proxyOrRedirectNote(diagnostics) ?? timeoutNote(diagnostics)
+  if (knownCause) return knownCause
   if (INTERRUPTED.has(diagnostics.causeCode ?? diagnostics.errorCode ?? '')) return catalogNote('error.generationConnectionInterrupted')
   const status = diagnostics.httpStatus ?? 0
   if (status === 429 || status >= 500) return catalogNote('error.generationProviderBusy', { status })

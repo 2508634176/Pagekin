@@ -32,7 +32,7 @@ it.each([
   expect(await embed(['第一段'], model(port))).toEqual([[0.5]])
 }, 20_000)
 
-it('最多等 30 分钟，服务一直不回应也会结束', async () => {
+it('30 分钟没有动静才断，服务死掉时也会结束', async () => {
   const transport = impatient()
   const waits: unknown[] = []
   cleanups.unshift(replaceGlobalDispatcher({ dispatch: (options, handler) => {

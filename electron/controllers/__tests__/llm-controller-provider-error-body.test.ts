@@ -259,7 +259,10 @@ describe('the connection test never shows an API key the service echoes back', (
 
     expect(await shownBody('auth=1')).toBe('{"error":"1 of 10 checks failed for /v1?***, token relay-param-4c1b"}')
     expect(await shownBody('token=relay-param-4c1b')).toBe('{"error":"1 of 10 checks failed for /v1?auth=1, token ***"}')
-    expect(await shownBody('key=')).toBe('{"error":"1 of 10 checks failed for /v1?auth=1, token relay-param-4c1b"}')
+    respondWith(401, '{"error":"1 of a+b: /v1?token=a%2Bb","token":"a+b","count":"1"}')
+    expect(await shownBody('token=a%2Bb')).toBe('{"error":"1 of a+b: /v1?***",***,"count":"1"}')
+    expect(await shownBody('auth=1')).toBe('{"error":"1 of a+b: /v1?token=a%2Bb","token":"a+b","count":"1"}')
+    expect(await shownBody('key=')).toBe('{"error":"1 of a+b: /v1?token=a%2Bb","token":"a+b","count":"1"}')
   })
 
   it.each(PROTOCOLS)('%s: the profile key inside a long upstream error is hidden', async protocol => {
