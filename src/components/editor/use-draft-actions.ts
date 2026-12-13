@@ -8,7 +8,7 @@ import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-stor
 import { navigate } from '../../stores/navigation/navigation-intents'
 import { toast } from '../ui/Toast'
 import { actionToast, type ActionToastAction } from '../ui/ActionToast'
-import { chapterLabel } from '../../shared/chapter-label'
+import { chapterLabel, chapterTitleOf } from '../../shared/chapter-label'
 import { authorError, caughtFailure, failureText, reasonOf, resultFailure, titledFailure, titledFallback } from '../../i18n/app-errors'
 import { draftWriteFailure } from '../../services/draft-write-failure'
 import { note, type Failure } from '../../shared/failure'
@@ -448,9 +448,8 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
         ipc.invokeWithProjectSession(projectSession, 'db:blueprint-get', meta.chapterNumber, projectSession.projectPath),
       ])
       if (!isProjectSessionCurrent(projectSession)) return
-      const latestTitle = blueprint?.title ?? meta.chapterTitle
-      if ((latestTitle ?? '') !== confirmedTitle) return latestTitle ?? ''
-      const chapterTitle = latestTitle ?? '未知标题'
+      const chapterTitle = chapterTitleOf(blueprint, meta.chapterTitle)
+      if (chapterTitle !== confirmedTitle) return chapterTitle
       const targetTab = useEditorStore.getState().tabs.find(
         tab => tab.id === tabId && tab.projectKey === projectKey,
       )

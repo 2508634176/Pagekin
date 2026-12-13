@@ -9,6 +9,7 @@ import { useProjectStore } from '../../../stores/project-store'
 import CodeMirrorEditor from '../../editor/CodeMirrorEditor'
 import { composite, contrast } from '../../ui/__tests__/color-contrast'
 import BlueprintCard from '../blueprint/BlueprintCard'
+import RetitleDialog from '../chapter/RetitleDialog'
 import CharacterRoster from '../characters/CharacterRoster'
 import StageSetup from '../setup/StageSetup'
 import StagePalette from '../StagePalette'
@@ -76,6 +77,8 @@ const SURFACES: ReadonlyArray<[name: string, node: () => ReactNode, count: numbe
   ['设定', () => <StageSetup projectKey={PATH} />, 10],
   ['蓝图', () => <BlueprintCard blueprint={BLANK_CHAPTER} previous={undefined} row={undefined} saving={false} onField={noop} onSave={noop} onDelete={noop} />, 6],
   ['命令面板', () => <StagePalette mode="commands" items={[]} container={host!} onClose={noop} />, 1],
+  ['改章名', () => <RetitleDialog state={{ kind: 'choosing', currentTitle: '雾钟', suggestions: { kind: 'none' }, choice: 'current', own: '', notice: null, saving: false }}
+    chapterNumber={3} onClose={noop} onSuggest={noop} onChoose={noop} onWrite={noop} onApply={noop} onLeave={noop} />, 1],
   ['角色搜索', () => <CharacterRoster projectKey={PATH} />, 1],
   ['架构编辑器', () => <CodeMirrorEditor content="" mode="document" placeholder="还没有内容" />, 1],
   ['没套样式的输入框', () => <input placeholder="搜索人物" style={{ background: 'none' }} />, 1],
