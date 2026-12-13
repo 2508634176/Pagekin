@@ -463,6 +463,8 @@ export const BUILTIN_PRESETS: ProviderPreset[] = createProviderCatalog()
 
 const LOCAL_PROVIDERS = new Set(['ollama', 'lmstudio'])
 
+export const isLocalProvider = (provider: string): boolean => LOCAL_PROVIDERS.has(provider)
+
 export function parseHttpEndpoint(baseUrl: string): URL | null {
   const trimmed = baseUrl.trim()
   if (!URL.canParse(trimmed)) return null
@@ -475,11 +477,11 @@ interface ModelEndpoint { provider: string, baseUrl: string }
 const modelHost = (baseUrl: string) => localHostOf(parseHttpEndpoint(baseUrl)?.hostname ?? '')
 
 export function isLocalModelEndpoint({ provider, baseUrl }: ModelEndpoint): boolean {
-  return LOCAL_PROVIDERS.has(provider) || modelHost(baseUrl) !== null
+  return isLocalProvider(provider) || modelHost(baseUrl) !== null
 }
 
 export function defaultsToLocalWindow({ provider, baseUrl }: ModelEndpoint): boolean {
-  return LOCAL_PROVIDERS.has(provider) || modelHost(baseUrl) === 'this-machine'
+  return isLocalProvider(provider) || modelHost(baseUrl) === 'this-machine'
 }
 
 export function hasRequiredApiKey(model: { provider: string, baseUrl: string, apiKey: string }): boolean {
