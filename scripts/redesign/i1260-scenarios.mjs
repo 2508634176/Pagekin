@@ -112,7 +112,8 @@ export const I1260_SCENARIOS = {
     const { page, fake } = context
     fake.rejectContextLength()
     await chapterView.more(page, ZH.item)
-    await dialog(page).getByText('章名没动。').waitFor({ state: 'visible', timeout: 60_000 })
+    await dialog(page).getByText('作品内容没有变动。').waitFor({ state: 'visible', timeout: 60_000 })
+    assert.equal(await dialog(page).getByText('章名没动。').count(), 0, '说明里已经写了作品没变，不重复说章名没动')
     await context.shoot('i1260-failed-notice')
     assert.equal(await titleInLibrary(context, 3), stageChapterTitle(3))
     fake.rejectContextLength(false)

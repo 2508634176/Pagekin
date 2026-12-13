@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { authorErrorOr, catalogNote, displayedErrorMessage, resultFailure } from '../../../i18n/app-errors'
+import { authorErrorOr, catalogNote, caughtFailure, failureText, resultFailure } from '../../../i18n/app-errors'
 import { ipc } from '../../../services/ipc-client'
 import { chapterTabName } from '../../../shared/chapter-label'
+import type { Failure } from '../../../shared/failure'
 import { globalEventBus } from '../../../shared/event-bus'
 import { sameProjectPathKey } from '../../../shared/project-session-context'
 import { resolveWritingLanguage } from '../../../shared/writing-language'
@@ -20,7 +21,16 @@ export type ChapterRetitleState =
   | { kind: 'reading' }
   | { kind: 'choosing'; currentTitle: string; titles: string[]; picked: string; notice: string | null; saving: boolean }
   | { kind: 'no-candidates' }
-  | { kind: 'failed'; reason: string }
+  | { kind: 'failed'; reason: string; saysUnchanged: boolean }
+
+const CODES_SAYING_UNCHANGED = ['GENERATION_CONTEXT_LENGTH_EXCEEDED', 'GENERATION_MATERIAL_DECISION_INVALID']
+
+function failedState(error: unknown): ChapterRetitleState {
+  const failure = caughtFailure(error)
+  const saysUnchanged = (reason: Failure | undefined): boolean => Boolean(reason)
+    && (CODES_SAYING_UNCHANGED.includes(reason?.code ?? '') || saysUnchanged(reason?.because))
+  return { kind: 'failed', reason: failureText(currentInterfaceLocale(), failure), saysUnchanged: saysUnchanged(failure) }
+}
 
 const choices = (currentTitle: string, titles: string[], notice: string | null = null): ChapterRetitleState => titles.length
   ? { kind: 'choosing', currentTitle, titles, picked: currentTitle, notice, saving: false }
@@ -98,7 +108,7 @@ export function useChapterRetitle({ chapterNumber, projectKey, draft }: {
       })
       if (live()) setState(choices(currentTitle, titles))
     } catch (error) {
-      if (live()) setState({ kind: 'failed', reason: displayedErrorMessage(currentInterfaceLocale(), error) })
+      if (live()) setState(failedState(error))
     } finally {
       if (active.current === context) active.current = null
     }
@@ -136,7 +146,7 @@ export function useChapterRetitle({ chapterNumber, projectKey, draft }: {
       setState(null)
       return true
     } catch (error) {
-      if (isProjectSessionCurrent(projectSession)) setState({ kind: 'failed', reason: displayedErrorMessage(currentInterfaceLocale(), error) })
+      if (isProjectSessionCurrent(projectSession)) setState(failedState(error))
       return false
     }
   }

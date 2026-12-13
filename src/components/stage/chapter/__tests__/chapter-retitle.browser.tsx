@@ -207,6 +207,13 @@ describe('按正文重拟章名', () => {
     await expect.element(option('末班车不停')).toBeVisible()
   })
 
+  it('错误说明已经写了作品没变时，不再重复说章名没动', async () => {
+    modelReplies(async () => { throw authorError(shown('zh-CN'), { code: 'GENERATION_CONTEXT_LENGTH_EXCEEDED' }) })
+    await openRetitle()
+    await expect.element(dialog().getByText(/^作品内容没有变动。提示词超出了模型能接受的长度/u)).toBeVisible()
+    expect(dialog().getByText('章名没动。').query()).toBeNull()
+  })
+
   it('没有能用的候选时说明章名没动', async () => {
     modelReplies(async () => ({ currentTitle: BLUEPRINT.title, titles: [] }))
     await openRetitle()

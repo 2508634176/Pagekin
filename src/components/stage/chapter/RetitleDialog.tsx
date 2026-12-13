@@ -17,7 +17,6 @@ export default function RetitleDialog({ state, onRead, onPick, onApply, onClose,
   const text = useLocaleStore(s => s.text)
   const name = useId()
   const saving = state.kind === 'choosing' && state.saving
-  const unchanged = text('章名没动。', 'The title is unchanged.', '章タイトルは変わっていません。')
   const closeButton = <Button variant="secondary" disabled={saving} onClick={onClose}>{text('关闭', 'Close', '閉じる')}</Button>
   const retry = <Button variant="primary" onClick={onRead}>{text('重试', 'Retry', '再試行')}</Button>
 
@@ -56,7 +55,7 @@ export default function RetitleDialog({ state, onRead, onPick, onApply, onClose,
       case 'no-candidates':
         return [<Notice tone="warn" title={text('这次没拟出能用的章名，章名没动。', 'No usable titles this time. The title is unchanged.', '使える候補が出ませんでした。章タイトルは変わっていません。')} />, <>{closeButton}{retry}</>]
       case 'failed':
-        return [<Notice tone="warn" title={state.reason}>{unchanged}</Notice>, <>{closeButton}{retry}</>]
+        return [<Notice tone="warn" title={state.reason}>{!state.saysUnchanged && text('章名没动。', 'The title is unchanged.', '章タイトルは変わっていません。')}</Notice>, <>{closeButton}{retry}</>]
     }
   })()
 
