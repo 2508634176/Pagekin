@@ -138,7 +138,7 @@ const VERBATIM: ReadonlyArray<readonly [string, () => Promise<string>, string]> 
   ['重试时定稿记录已不在', () => {
     mocks.retry.mockResolvedValue({ success: false, committed: false, finalizationId: 'f-3', error: 'FINALIZATION_COMMIT_NOT_FOUND' })
     return finalizationText(invoke('finalization:retry', 'f-3'), 'zh-CN', NOT_REPUBLISHED)
-  }, '正文文件没有重新写出：这一章的定稿记录已经不在了（可能已被删除），请刷新后再看。'],
+  }, '正文文件没有重新写出：这一章的定稿记录不在了，可能已删除。请刷新再看。'],
   ['英文界面定稿失败说不清原因时接重试句', () => {
     mocks.finalize.mockRejectedValue(sqliteFailure())
     return finalizationText(invoke('finalization:commit', snapshot), 'en-US', NOT_COMMITTED)

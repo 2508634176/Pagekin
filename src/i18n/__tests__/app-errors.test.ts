@@ -459,7 +459,7 @@ describe('archiveFailureMessage', () => {
 
   it.each([
     ['export', 'PORTABLE_TARGET_INSIDE_SOURCE', '存档不能放进作品文件夹，请换个位置。'],
-    ['export', 'PORTABLE_ASSET_MISSING', '没有导出，作品文件不见了。现在用不了备份，请重新打开作品再试。'],
+    ['export', 'PORTABLE_ASSET_MISSING', '没有导出，作品文件不见了。请重新打开作品再试。'],
     ['export', 'PORTABLE_ARCHIVE_PUBLISH_UNSUPPORTED', '这个位置存不了，请先导出到本机，再复制过去。'],
     ['export', 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE', '这里写不进去，没有导出。请换个位置。'],
     ['export', 'PORTABLE_EXPORT_FAILED', '导出出错，没有生成存档，作品没变。请再试一次。'],

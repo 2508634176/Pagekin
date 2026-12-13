@@ -508,8 +508,8 @@ describe('batch chapter workflow completion mode', () => {
   })
 
   it.each([
-    ['zh-CN', '这一章的定稿记录已经不在了（可能已被删除），请刷新后再看。'],
-    ['en-US', 'The finalization record for this chapter no longer exists (it may have been deleted). Refresh to see the current state.'],
+    ['zh-CN', '这一章的定稿记录不在了，可能已删除。请刷新再看。'],
+    ['en-US', 'This chapter’s finalization record is gone and may have been deleted. Refresh to check.'],
   ] as const)('重试发布时定稿记录已不在，不说定稿已提交（%s，#474）', async (locale, error) => {
     const root = { projectId: 'test-project', epoch: '原会话', rootActionId: '原预算根', runId: '原批次' }
     doubles.batch = { batchId: '原批次', modelId: '原模型', rootHandle: root, mode: 'auto_finalize', range: { startChapter: 1, endChapter: 1 },
