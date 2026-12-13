@@ -44,7 +44,7 @@ const chapters = (finalized: number): ChapterRow[] => Array.from({ length: 40 },
   number: index + 1, title: `第 ${index + 1} 章`, phase: index < finalized ? 'final' : 'todo', running: false, draft: null, hasFinal: index < finalized,
 }))
 
-async function show(finalized: number, { running = false, about = false, rows = chapters(finalized), chapter = 1, trash = 0, derive = stages } = {}) {
+async function show(finalized: number, { running = false, about = false, rows = chapters(finalized), chapter = 1, trash = 0, derive = stages, settingsOpen = false } = {}) {
   writing(running ? finalized + 1 : null)
   if (!root) {
     host = document.createElement('div')
@@ -55,7 +55,7 @@ async function show(finalized: number, { running = false, about = false, rows = 
   }
   await act(async () => root!.render(<>
     <StageSpine stages={derive(finalized)} chapters={rows} location={{ kind: 'stage', stage: 'manuscript', chapter }}
-      onStage={() => undefined} onChapter={() => undefined} onResource={() => undefined} onSettings={() => undefined} trashCount={trash} onTrash={() => undefined} />
+      onStage={() => undefined} onChapter={() => undefined} onResource={() => undefined} onSettings={() => undefined} settingsOpen={settingsOpen} trashCount={trash} onTrash={() => undefined} />
     {about && <AboutSection />}
   </>))
 }
@@ -117,6 +117,20 @@ describe('左栏底部的 Star 条', () => {
     expect(slot()).toEqual([])
     await act(async () => writing(null))
     expect(slot()).toEqual([STAR])
+  })
+
+  it('设置页开着时让位给设置页里的那一条，不算出现过；关掉设置再显示。问卷不受影响', async () => {
+    await show(3, { settingsOpen: true })
+    expect(slot()).toEqual([])
+    expect(localStorage.getItem('pagekin:spinePrompt:star-ch3')).toBeNull()
+    await show(3)
+    expect(slot()).toEqual([STAR])
+    await close()
+    relaunch()
+    localStorage.setItem('pagekin:spinePrompt:star-ch3', '{"done":true}')
+    relaunch()
+    await show(10, { settingsOpen: true })
+    expect(slot()).toEqual([Q10])
   })
 
   it('在 3 次不同的启动里出现过之后不再出现；同一次启动里重开只算一次', async () => {
