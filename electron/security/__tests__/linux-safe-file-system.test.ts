@@ -205,6 +205,7 @@ describe.runIf(process.platform === 'linux')('Linux 安全文件层', () => {
 
   it('列目录时略过名字用不了的文件，其余照常列出', async () => {
     fs.writeFileSync(path.join(root, 'nested', 'notes: draft.md'), '')
+    fs.writeFileSync(Buffer.concat([Buffer.from(`${root}/nested/`), Buffer.from([0xb5, 0xda, 0x31]), Buffer.from('.json')]), '')
     fs.writeFileSync(path.join(root, 'nested', '第1章.md'), '')
     expect(await system().listDirectory(capability('nested'))).toEqual([{ name: '第1章.md', isDirectory: false }])
   })
