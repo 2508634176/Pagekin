@@ -509,9 +509,9 @@ describe('#702：网络失败时说明真正的原因', () => {
     originalPrompt: '写第 3 章', writingLanguage: 'zh-CN', requestContinuation: vi.fn() })
 
   it.each([
-    ['没拿到响应头', transport('request'), '没连上模型服务。请检查网络或「网络代理」设置后重试。'],
-    ['响应开始后断开', transport('stream'), '与模型服务的连接中途断了。请检查网络或「网络代理」设置后重试。'],
-    ['连不上设置的代理', transport('request', 'PROXY_UNREACHABLE'), '连不上「网络代理」里设置的代理。请检查「主机地址」和「端口」，打开代理软件，或关掉「启用代理」。'],
+    ['没拿到响应头', transport('request'), '连不上 AI 模型，请检查网络或「设置 → 网络代理」。'],
+    ['响应开始后断开', transport('stream'), 'AI 模型中途断开，请检查网络或「设置 → 网络代理」。'],
+    ['连不上设置的代理', transport('request', 'PROXY_UNREACHABLE'), '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。'],
   ])('%s', async (_case, diagnostics, expected) => {
     await expect(failed({ failureCode: 'NETWORK_ERROR', diagnostics })).rejects.toThrow(expected)
   })
@@ -521,7 +521,7 @@ describe('#702：网络失败时说明真正的原因', () => {
       initial: { content: '雾散开一层。', finishReason: 'length' }, mode: 'append-visible-text', maxContinuations: 2,
       originalPrompt: '写第 3 章', writingLanguage: 'en-US', uiLocale: 'en-US',
       requestContinuation: async () => ({ content: '', finishReason: 'error', receipt: { failureCode: 'NETWORK_ERROR', diagnostics: transport('stream') } }),
-    })).rejects.toThrow('The connection to the model service broke off midway. Check your network or the Network proxy settings, then try again.')
+    })).rejects.toThrow('The AI model disconnected midway. Check your network or Settings > Network proxy.')
   })
 
   it('日文界面看日文说明', async () => {
@@ -529,7 +529,7 @@ describe('#702：网络失败时说明真正的原因', () => {
       initial: { content: '', finishReason: 'error', receipt: { failureCode: 'NETWORK_ERROR', diagnostics: transport('stream') } },
       mode: 'append-visible-text', maxContinuations: 1, originalPrompt: '写第 3 章', writingLanguage: 'en-US', uiLocale: 'en-US',
       interfaceLocale: shown('ja-JP'), requestContinuation: vi.fn(),
-    })).rejects.toThrow('モデルサービスとの接続が途中で切れました。ネットワークまたは「ネットワークプロキシ」の設定を確認してから、もう一度お試しください。')
+    })).rejects.toThrow('AIモデルとの接続が途中で切れました。ネットワークか「設定 → ネットワークプロキシ」を確認してください。')
   })
 
   it.each([

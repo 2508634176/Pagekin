@@ -72,7 +72,7 @@ export function CharacterCardImportButton(props: Props) {
 }
 
 function SessionImportButton({ session, disabled }: Props & { session: ProjectSessionContext }) {
-  const { locale, text } = useLocaleStore()
+  const { locale, t, text } = useLocaleStore()
   const sessionKey = importSessionKey(session)
   const draft = useSyncExternalStore(
     subscribeImportDraft,
@@ -112,7 +112,7 @@ function SessionImportButton({ session, disabled }: Props & { session: ProjectSe
     const modelId = routeModelId('planning-material-character-extraction')
     const model = useLLMStore.getState().models.find(candidate => candidate.id === modelId)
     if (!model) {
-      toast.warning(text('请先到设置 → AI 模型，添加并选择默认生成模型；输入内容已保留。', 'Add and select a default generation model in Settings → AI models first. Your input has been kept.', '「設定」→「AIモデル」でモデルを追加し、既定の生成モデルに設定してください。入力内容は残っています。'))
+      toast.warning(t('error.generationModelMissing'))
       return null
     }
     return { submittedDraft, materials, model }

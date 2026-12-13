@@ -37,11 +37,11 @@ describe('model settings refusals from the main process (#474 B6)', () => {
     ))
 
     const english = await shownError('en-US', () => useLLMStore.getState()[action]('model-1'))
-    expect(english).toContain('The model settings file is damaged')
+    expect(english).toContain('config.json is damaged')
     expect(english).not.toMatch(/LLM_|\p{Script=Han}/u)
 
     const chinese = await shownError('zh-CN', () => useLLMStore.getState()[action]('model-1'))
-    expect(chinese).toContain('模型设置文件已损坏')
+    expect(chinese).toContain('config.json 坏了')
     expect(chinese).not.toContain('LLM_')
   })
 
@@ -51,8 +51,8 @@ describe('model settings refusals from the main process (#474 B6)', () => {
   })
 
   it.each([
-    ['LLM_DEFAULT_MODEL_ROLLBACK_FAILED', 'The model was not deleted', '模型没有删除'],
-    ['LLM_MODEL_CONFIG_CORRUPT', 'The model settings file is damaged', '模型设置文件已损坏'],
+    ['LLM_DEFAULT_MODEL_ROLLBACK_FAILED', 'The model was not deleted', '模型没删掉'],
+    ['LLM_MODEL_CONFIG_CORRUPT', 'models.json is damaged', 'models.json 坏了'],
   ])('explains a refused model deletion (%s) in the interface language', async (code, english, chinese) => {
     invoke.mockImplementation(async (called: string) => (called === 'llm:delete-model' ? { success: false, failure: { code } } : undefined))
 

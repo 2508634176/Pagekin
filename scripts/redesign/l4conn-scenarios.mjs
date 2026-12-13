@@ -8,7 +8,7 @@ const UNKNOWN_HOST = 'nosuchhostzz9'
 
 async function testConnection(page) {
   await page.getByRole('button', { name: '测试连接', exact: true }).click()
-  const result = page.getByText(/^连接失败/u)
+  const result = stage.connectionFailure(page)
   await result.waitFor({ state: 'visible', timeout: 60_000 })
   const shown = (await result.innerText()).trim()
   assert.doesNotMatch(shown, /fetch failed|E[A-Z]{3,}|UND_ERR/u, '连接失败的说明不露英文原文和错误码')
@@ -48,9 +48,9 @@ async function proxyHostTypoConnection({ app, page, shoot }, locale) {
   await page.locator('.stage-set-saved').filter({ hasText: en ? 'Saved' : '已保存' }).waitFor({ state: 'visible' })
   await nav.getByRole('button', { name: en ? 'AI models' : 'AI 模型', exact: true }).click()
   await page.getByRole('button', { name: en ? `Edit “${FAKE_MODEL.name}”` : `编辑「${FAKE_MODEL.name}」`, exact: true }).click()
-  await page.getByText('base_url', { exact: true }).locator('xpath=..').getByRole('textbox').fill(`https://${REMOTE_HOST}/v1`)
+  await page.getByText('Base URL', { exact: true }).locator('xpath=..').getByRole('textbox').fill(`https://${REMOTE_HOST}/v1`)
   await page.getByRole('button', { name: en ? 'Test connection' : '测试连接', exact: true }).click()
-  const result = page.getByText(en ? /^Connection failed/u : /^连接失败/u)
+  const result = stage.connectionFailure(page)
   await result.waitFor({ state: 'visible', timeout: 60_000 })
   const shown = (await result.innerText()).trim()
   await shoot(en ? 'l4conn-proxy-host-typo-en' : 'l4conn-proxy-host-typo')
@@ -60,19 +60,19 @@ async function proxyHostTypoConnection({ app, page, shoot }, locale) {
 export const L4CONN_SCENARIOS = {
   'l4conn-proxy-host-typo': { model: true, setup: seedStageSample, run: async context => {
     const observed = await proxyHostTypoConnection(context, 'zh-CN')
-    assert.equal(observed.shown, '连接失败：连不上「网络代理」里设置的代理。请检查「主机地址」和「端口」，打开代理软件，或关掉「启用代理」。')
+    assert.equal(observed.shown, '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。')
     return observed
   } },
   'l4conn-proxy-host-typo-en': { model: true, setup: seedStageSample, run: async context => {
     const observed = await proxyHostTypoConnection(context, 'en-US')
-    assert.equal(observed.shown, 'Connection failed: Could not reach the proxy set in Network proxy. Check the Host and Port, start your proxy app, or turn off Use a proxy.')
+    assert.equal(observed.shown, 'Cannot reach the proxy. Start your proxy app, or turn it off in Settings > Network proxy.')
     return observed
   } },
   'l4conn-refused': { model: true, setup: seedStageSample, run: async ({ page, fake, shoot }) => {
     await editFixtureModel(page)
     await fake.close()
     const shown = await testConnection(page)
-    assert.match(shown, /没有服务在响应/u)
+    assert.match(shown, /连不上模型服务/u)
     await shoot('l4conn-refused')
     return { shown }
   } },
@@ -88,7 +88,7 @@ export const L4CONN_SCENARIOS = {
       }
     }, UNKNOWN_HOST)
     await editFixtureModel(page)
-    const baseUrl = page.getByText('base_url', { exact: true }).locator('xpath=..').getByRole('textbox')
+    const baseUrl = page.getByText('Base URL', { exact: true }).locator('xpath=..').getByRole('textbox')
     await baseUrl.fill(`http://${UNKNOWN_HOST}/v1`)
     const shown = await testConnection(page)
     assert.match(shown, /找不到/u)

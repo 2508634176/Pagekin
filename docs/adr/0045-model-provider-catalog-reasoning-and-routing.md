@@ -342,7 +342,7 @@
 
 ### `src/components/settings/ModelForm.tsx`
 
-- `AUTO_DISCOVERY_DELAY_MS`：停止输入 base_url 或 API Key 这么久之后自动获取模型列表。
+- `AUTO_DISCOVERY_DELAY_MS`：停止输入 Base URL 或 API Key 这么久之后自动获取模型列表。
 - `presets`：服务商预设（来自 BUILTIN_PRESETS 常量）
 - `invalidateDiscovery`：端点配置一改，旧列表作废；停止输入后用新配置自动再取一次。
 - `handleProviderChange`：切换服务商：从预设填 baseUrl 与协议；模型名与 Key 清空，旧服务商的 Key 不会被自动拉取发给新端点。

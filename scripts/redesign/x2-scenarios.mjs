@@ -308,12 +308,12 @@ export const X2_SCENARIOS = {
     measured.unclassified['zh-CN'] = await rebuildFailure(await openIndex(ZH), 'unclassified-zh')
     assert.deepEqual(measured, {
       refused: {
-        'zh-CN': '重建检索失败：base_url 上没有服务在响应。请确认模型服务已启动，端口填写正确。',
-        'en-US': 'Could not rebuild search. Nothing is answering at the base_url. Make sure the model service is running and the port is correct.',
+        'zh-CN': '重建检索失败：连不上模型服务，请确认它已启动、端口没填错。',
+        'en-US': 'Could not rebuild search. Cannot reach the model service. Make sure it is running and the port is right.',
       },
       unclassified: {
-        'en-US': 'Could not rebuild search. The retrieval model could not be reached, so the search index was not changed. Check its Base URL, network, or proxy on the Retrieval model page in Settings, then try again.',
-        'zh-CN': '重建检索失败：连不上检索模型，检索索引没有改动。请在设置的「检索模型」页检查 Base URL、网络或代理后重试。',
+        'en-US': 'Could not rebuild search. Cannot reach the retrieval model. The index is unchanged. Check Settings > Retrieval model.',
+        'zh-CN': '重建检索失败：连不上检索模型，索引没变。请到「设置 → 检索模型」检查。',
       },
     }, JSON.stringify(measured))
     return measured

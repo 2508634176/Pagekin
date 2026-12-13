@@ -106,13 +106,13 @@ const AVATAR_FAILURES: ReadonlyArray<readonly [string, () => unknown, string]> =
 
 const CONFIG_FAILURES: ReadonlyArray<readonly [string, () => unknown, string]> = [
   ['配置文件已损坏', () => { mocks.writeConfig.mockReturnValue(false); return invoke('config:set', {}, { locale: 'en-US' }) },
-    '全局配置文件已损坏，已拒绝覆盖。请修复或删除应用数据目录里的 config.json 后重试。'],
+    'config.json 坏了，没有保存。请到数据目录移走它。'],
   ['写盘失败', () => {
     mocks.writeConfig.mockImplementation(() => { throw Object.assign(new Error("EPERM: operation not permitted, open 'C:\\config.json'"), { code: 'EPERM' }) })
     return invoke('config:set', {}, { locale: 'en-US' })
-  }, '设置没能写进配置文件。请确认磁盘还有空间、应用数据目录可写，再重试。'],
+  }, '设置没有保存，请检查磁盘空间和写入权限。'],
   ['代理主机填错', () => invoke('config:set', {}, { proxy: { enabled: true, type: 'http', host: 'bad host', port: 7890 } }),
-    '主机地址填得不对。只填 IP 或域名，例如 127.0.0.1。'],
+    '主机地址填错了，只能填 IP 或域名。'],
 ]
 
 beforeAll(() => {

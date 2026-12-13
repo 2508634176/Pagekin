@@ -358,9 +358,9 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
       const model = useLLMStore.getState().models.find(candidate => candidate.id === modelId)
       if (!model) {
         toast.success(text(
-          '创作资料已仅导入本地知识库；配置生成模型后可提取角色卡',
-          'Planning material was imported only into the local knowledge base. Configure a generation model to extract character cards.',
-          '創作資料はローカルのナレッジベースにのみインポートしました。生成モデルを設定すると人物カードを抽出できます。',
+          '资料已导入。要提取角色卡，先到「设置 → AI 模型」配置。',
+          'Material imported. To extract character cards, set up a model in Settings > AI models.',
+          '資料をインポートしました。人物カードを抽出するには「設定 → AIモデル」で設定してください。',
         ))
         return
       }

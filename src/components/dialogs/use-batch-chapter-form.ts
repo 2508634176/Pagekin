@@ -30,6 +30,7 @@ import {
   preferredGenerationModelId,
 } from '../../services/chapter-write-launch'
 import { failureText, displayedErrorMessage } from '../../i18n/app-errors'
+import { translate } from '../../i18n/core'
 
 export interface BatchChapterProps {
   isOpen: boolean
@@ -70,7 +71,7 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
   const fallbackGenerationModelId = preferredGenerationModelId(models, draftingModelId)
   const selectedGenerationModelId = generationModelId ?? fallbackGenerationModelId
   const selectedGenerationModel = generationModels.find(model => model.id === selectedGenerationModelId)
-  const modelSelectionError = generationModelError(models, selectedGenerationModelId, text)
+  const modelSelectionError = generationModelError(models, selectedGenerationModelId)
 
   useEffect(() => {
     if (!isOpen) return
@@ -207,11 +208,7 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
         frozenSelectedGenerationModelId,
       )
       if (!frozenGenerationModelId) {
-        setError(text(
-          '所选创作模型已不可用。请选择一项可用于文本生成的模型后再试。',
-          'The selected writing model is no longer available. Select a compatible generation model and try again.',
-          '選んだ執筆モデルは利用できなくなりました。テキスト生成に使えるモデルを選んで再試行してください。',
-        ))
+        setError(translate(currentInterfaceLocale(), 'error.generationModelUnavailable'))
         return
       }
       const workflow = createBatchChapterWorkflow({
