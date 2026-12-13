@@ -498,6 +498,6 @@ export const jaJP = {
   'error.updateMetadataInvalid': '更新のメタデータが無効です。「ダウンロードページを開く」から正式なインストーラーを手動でダウンロードしてください。',
   'error.updateAssetMissing': '更新のインストーラーが不完全か、見つかりません。「ダウンロードページを開く」から正式なインストーラーを手動でダウンロードしてください。',
   'error.unsavedEditsDamaged': '前回の未保存の内容は壊れていて復元できませんでした。今後の編集は通常どおり控えます。',
-  'error.unsavedEditsNewer': 'この未保存の内容は新しいバージョンの書童で作られました。更新してから開き直してください。',
+  'error.unsavedEditsNewer': '前回の未保存の内容は新しいバージョンの書童のものです。こまめに保存し、更新してから開き直してください。',
   'error.unsavedEditsUnreadable': '前回の未保存の内容を今は読み込めません。こまめに保存してください。開き直すと再試行します。',
 } satisfies Record<MessageKey, string>

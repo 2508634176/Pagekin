@@ -65,7 +65,8 @@ async function editCharacterAge(page, age) {
   return input
 }
 
-const storedFiles = roots => editsDirectories(roots).flatMap(directory => fs.readdirSync(directory).map(name => path.join(directory, name)))
+const storedFiles = (roots, suffix) => editsDirectories(roots).flatMap(directory => fs.readdirSync(directory)
+  .filter(name => name.endsWith(suffix)).map(name => path.join(directory, name)))
 
 async function reopenWithNotice(context, text, shot) {
   await stage.cover(context.page, BOOK).click()
@@ -250,10 +251,10 @@ export const AUTOSAVE_SCENARIOS = {
     await typeAtEnd(context.page, '断电前写的一句。')
     await waitStored(roots, '断电前写的一句。')
     await context.restart({ killed: true })
-    const [file] = storedFiles(roots)
+    const [file] = storedFiles(roots, '.json')
     const newer = JSON.stringify({ version: 2, 内容: '断电前写的一句。' })
     fs.writeFileSync(file, newer)
-    await reopenWithNotice(context, '这份未保存内容来自新版书童，请更新后再打开。', 'autosave-unreadable-notice')
+    await reopenWithNotice(context, '上次没保存的内容来自新版书童。请随时保存，更新后再打开。', 'autosave-unreadable-notice')
     await stage.openChapter(context.page, 4)
     await typeAtEnd(context.page, '重开后写的。')
     await context.page.waitForTimeout(4_000)
@@ -267,11 +268,11 @@ export const AUTOSAVE_SCENARIOS = {
     await typeAtEnd(context.page, '损坏前写的一句。')
     await waitStored(roots, '损坏前写的一句。')
     await context.restart({ killed: true })
-    const [file] = storedFiles(roots)
+    const [file] = storedFiles(roots, '.json')
     const damaged = fs.readFileSync(file, 'utf8').slice(0, -40)
     fs.writeFileSync(file, damaged)
     await reopenWithNotice(context, '上次没保存的内容已损坏，没能恢复。之后的修改会照常留底。', 'autosave-damaged-notice')
-    const setAside = () => storedFiles(roots).filter(name => name.endsWith('.bad')).map(name => fs.readFileSync(name, 'utf8'))
+    const setAside = () => storedFiles(roots, '.bad').map(name => fs.readFileSync(name, 'utf8'))
     assert.deepEqual(setAside(), [damaged])
     await stage.openChapter(context.page, 4)
     assert.ok(!(await proseText(context.page)).includes('损坏前写的一句。'))
@@ -281,7 +282,11 @@ export const AUTOSAVE_SCENARIOS = {
     await reopen(context.page)
     await unsaved(context.page).waitFor({ state: 'visible' })
     assert.ok((await proseText(context.page)).endsWith('损坏后写的一句。'))
+    await stage.openSettings(context.page)
+    await stage.showSettingsPage(context.page, '项目备份')
+    await stage.settingsBody(context.page).locator('fieldset:enabled').waitFor({ state: 'attached' })
     assert.equal(await context.page.getByText('上次没保存的内容已损坏').count(), 0)
+    await stage.closeSettings(context.page)
     assert.deepEqual(setAside(), [damaged])
   } },
   'autosave-every-page': { model: false, setup: seedStageSample, run: async context => {

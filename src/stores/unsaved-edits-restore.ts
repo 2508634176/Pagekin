@@ -52,6 +52,7 @@ function unreadable(error: unknown): 'unreadable' {
 function restoreProblem(edits: UnsavedEdits, error: unknown): UnsavedEditsProblem {
   const { text } = useLocaleStore.getState()
   try {
+    planRestore(edits, { resources: new Map(), openLedgers: new Set() })
     edits.tabs.forEach(tab => unsavedCopyName(tab.name, text))
     edits.ledgers.forEach(ledger => ledgerCopyText(ledger, text))
   } catch (damage) {

@@ -496,7 +496,7 @@ export const enUS = {
   'error.updateMetadataInvalid': 'Update metadata is invalid. Open Releases to download the formal installer manually.',
   'error.updateAssetMissing': 'The update installer is incomplete or missing. Open Releases to download the formal installer manually.',
   'error.unsavedEditsDamaged': 'Last time’s unsaved work was damaged and could not be restored. New edits are backed up as usual.',
-  'error.unsavedEditsNewer': 'This unsaved work came from a newer Pagekin. Update the app, then open the book again.',
+  'error.unsavedEditsNewer': 'Last time’s unsaved work came from a newer Pagekin. Save often, then update and reopen the book.',
   'error.unsavedEditsUnreadable': 'Last time’s unsaved work can’t be read right now. Save often; reopening the book tries again.',
 } as const
 
