@@ -45,12 +45,29 @@ export function readJsonFile<T>(filePath: string, fallback: T): T {
   return fallback
 }
 
+const INTERRUPTED_WRITE = /^\d+\.[0-9a-f-]{36}\.tmp$/
+
+function temporaryPrefix(filePath: string): string {
+  return `.${path.basename(filePath)}.`
+}
+
+export function removeInterruptedJsonWrites(filePath: string): void {
+  assertGlobalPathAccess(filePath)
+  const directory = path.dirname(filePath)
+  const prefix = temporaryPrefix(filePath)
+  if (!fs.existsSync(directory)) return
+  for (const name of fs.readdirSync(directory)) {
+    if (!name.startsWith(prefix) || !INTERRUPTED_WRITE.test(name.slice(prefix.length))) continue
+    retryWhileWindowsFileBusy(() => fs.rmSync(path.join(directory, name), { force: true }))
+  }
+}
+
 export function writeJsonFile(filePath: string, data: unknown) {
   assertGlobalPathAccess(filePath)
   const directory = path.dirname(filePath)
   const temporaryPath = path.join(
     directory,
-    `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`,
+    `${temporaryPrefix(filePath)}${process.pid}.${randomUUID()}.tmp`,
   )
   let temporaryFile: number | undefined
 

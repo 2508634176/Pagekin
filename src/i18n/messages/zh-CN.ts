@@ -497,4 +497,7 @@ export const zhCN = {
   'error.updateRateLimited': '更新服务请求过于频繁。请稍后重试。',
   'error.updateMetadataInvalid': '更新元数据无效。请打开Release手动下载正式安装包。',
   'error.updateAssetMissing': '更新安装包不完整或缺失。请打开Release手动下载正式安装包。',
+  'error.unsavedEditsDamaged': '上次没保存的内容已损坏，没能恢复。之后的修改会照常留底。',
+  'error.unsavedEditsNewer': '这份未保存内容来自新版书童，请更新后再打开。',
+  'error.unsavedEditsUnreadable': '上次没保存的内容暂时取不回。请随时保存，重新打开会再试。',
 } satisfies Record<MessageKey, string>

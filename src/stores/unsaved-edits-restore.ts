@@ -7,10 +7,11 @@ import { readCoreContent } from '../services/resource-protocol'
 import { loadDirectoryBlueprints } from '../services/workflows/directory-workflow'
 import { DRAFT_STATUS_INFO, type DraftStatus } from '../shared/draft-status'
 import { parseResourceUri, resourceWriteAllowed } from '../shared/project-paths'
-import { LEDGER_KEYS, ledgerEntries, planRestore, type LedgerKey, type RosterRevisions, type SavedWork, type UnsavedEdits, type UnsavedTab } from '../shared/unsaved-edits'
+import { LEDGER_KEYS, ledgerEntries, planRestore, type LedgerKey, type RosterRevisions, type SavedWork, type UnsavedEdits, type UnsavedEditsProblem, type UnsavedTab } from '../shared/unsaved-edits'
 import { useEditorStore, type EditorTab } from './editor-store'
 import { useLocaleStore } from './locale-store'
 import { ledgerCopyText, unsavedCopyName } from './unsaved-copy-text'
+import { claimUnsavedEdits } from './unsaved-edits-mirror'
 
 interface SavedResource {
   content: string
@@ -43,8 +44,31 @@ function orCopy<T>(reading: Promise<T>): Promise<T | undefined> {
   })
 }
 
-export async function readUnsavedEditsToRestore(project: ProjectData, session: ProjectSessionContext): Promise<UnsavedEditsToRestore> {
-  const edits = await ipc.invoke('unsaved-edits:read', session.projectId) ?? { version: 1, tabs: [], ledgers: [] }
+function unreadable(error: unknown): 'unreadable' {
+  console.error('[UnsavedEdits] 上次没保存的内容取不回，留存不动，下次打开再试:', error)
+  return 'unreadable'
+}
+
+function restoreProblem(edits: UnsavedEdits, error: unknown): UnsavedEditsProblem {
+  const { text } = useLocaleStore.getState()
+  try {
+    edits.tabs.forEach(tab => unsavedCopyName(tab.name, text))
+    edits.ledgers.forEach(ledger => ledgerCopyText(ledger, text))
+  } catch (damage) {
+    console.error('[UnsavedEdits] 留存的内容不完整，改名保留:', damage)
+    return 'damaged'
+  }
+  return unreadable(error)
+}
+
+export async function readUnsavedEditsToRestore(project: ProjectData, session: ProjectSessionContext): Promise<UnsavedEditsToRestore | UnsavedEditsProblem> {
+  const stored = await ipc.invoke('unsaved-edits:read', session.projectId).catch(unreadable)
+  if (typeof stored === 'string') return stored
+  const edits = stored ?? { version: 1, tabs: [], ledgers: [] }
+  return readSavedWork(edits, project, session).catch(error => restoreProblem(edits, error))
+}
+
+async function readSavedWork(edits: UnsavedEdits, project: ProjectData, session: ProjectSessionContext): Promise<UnsavedEditsToRestore> {
   const uris = [...new Set(edits.tabs.flatMap(tab => tab.kind === 'resource' ? [tab.uri] : []))]
   const resources = new Map((await Promise.all(uris.map(async uri => {
     const resource = await orCopy(readSavedResource(uri, session))
@@ -96,12 +120,30 @@ const LEDGER_PAGES: Readonly<Record<LedgerKey, (text: ReturnType<typeof useLocal
 }
 
 export interface RestoredEdits {
+  problem?: UnsavedEditsProblem
   config?: NovelConfig
   rosterRevisions?: RosterRevisions
   openTabs: () => void
 }
 
-export function restoreUnsavedEdits(pending: UnsavedEditsToRestore): RestoredEdits {
+export function restoreUnsavedEdits(pending: UnsavedEditsToRestore | UnsavedEditsProblem): RestoredEdits {
+  if (typeof pending === 'string') return { problem: pending, openTabs: () => undefined }
+  try {
+    return putBack(pending)
+  } catch (error) {
+    return { problem: restoreProblem(pending.edits, error), openTabs: () => undefined }
+  }
+}
+
+export async function claimRestoredEdits(session: ProjectSessionContext, { problem, rosterRevisions }: RestoredEdits): Promise<UnsavedEditsProblem | undefined> {
+  const left = problem === 'damaged'
+    ? await ipc.invoke('unsaved-edits:set-aside', session.projectId).then(() => problem, unreadable)
+    : problem
+  if (left === undefined || left === 'damaged') claimUnsavedEdits(session, rosterRevisions)
+  return left
+}
+
+function putBack(pending: UnsavedEditsToRestore): RestoredEdits {
   const projectKey = pending.session.projectPath
   const editor = useEditorStore.getState()
   const open = new Set(editor.tabs.filter(tab => tab.projectKey === projectKey).map(tab => tab.filePath))
