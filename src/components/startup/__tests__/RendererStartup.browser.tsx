@@ -362,7 +362,7 @@ it('Windows 上文件助手不见了：启动页说清原因和办法，能打�
   const invoke = helperApi({ 'config:get': { locale: 'zh-CN' }, 'startup:open-file-helper-guide': true })
   await act(async () => root.render(<RendererStartup dependencies={helperMissing('win32')} loadWorkspace={async () => ({ default: () => <p>合成工作台</p> })} />))
   await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent)
-    .toBe('书童的文件助手不见了，多半是被杀毒软件隔离了。请在杀毒软件的隔离区恢复它并设为信任，或重新安装书童。'))
+    .toBe('文件助手可能被杀毒软件隔离了。请恢复它，或重装书童。'))
   expect(host.textContent).not.toContain('合成工作台')
   expect(host.textContent).not.toContain('重置外观偏好')
   await act(async () => page.getByRole('button', { name: '查看解决办法', exact: true }).click())

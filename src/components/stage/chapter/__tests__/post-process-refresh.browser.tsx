@@ -20,7 +20,7 @@ const render = (busy: boolean) => act(async () => root!.render(
   <PostProcessSteps chapterNumber={3} publication={undefined} busy={busy} onRetryStep={vi.fn()} onRetryFailed={vi.fn()} onRetryPublication={vi.fn()} />,
 ))
 
-const KB_UNAVAILABLE = '知识库不可用：Windows 原生组件加载失败。请重新安装或下载完整发布包。'
+const KB_UNAVAILABLE = '知识库用不了，书童缺少组件。请重新安装书童。'
 const SESSION_STALE = '没有执行，作品已切换。请在当前作品里再操作一次。'
 const failedWith = (errorMsg: string) => ({ steps: [
   { stepKey: 'chapter_notes', label: '章节剧情要点', ok: true },

@@ -132,7 +132,7 @@ const VERBATIM: ReadonlyArray<readonly [string, () => Promise<string>, string]> 
   ['这一稿已用不同内容定稿', () => {
     mocks.finalize.mockResolvedValue({ success: false, committed: false, error: 'FINALIZATION_COMMIT_CONFLICT' })
     return finalizationText(invoke('finalization:commit', snapshot), 'zh-CN', NOT_COMMITTED)
-  }, '定稿事务未提交：这一稿已经用不同的内容定稿过，已拒绝覆盖。请刷新后查看已定稿的正文。'],
+  }, '定稿事务未提交：这一稿已定稿，没有覆盖。请刷新看已定稿的正文。'],
   ['重试时定稿记录已不在', () => {
     mocks.retry.mockResolvedValue({ success: false, committed: false, finalizationId: 'f-3', error: 'FINALIZATION_COMMIT_NOT_FOUND' })
     return finalizationText(invoke('finalization:retry', 'f-3'), 'zh-CN', NOT_REPUBLISHED)

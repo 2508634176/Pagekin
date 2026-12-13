@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
-import { errorCopyViolations, ERROR_COPY_LIMIT, writeErrorCopyBaseline } from './lib/error-copy-length.mjs'
+import { errorCopyViolations, ERROR_COPY_LIMIT } from './lib/error-copy-length.mjs'
 
 const han = /\p{Script=Han}/u
 const latinWord = /[A-Za-z]{2,}/
@@ -891,12 +891,6 @@ export function updateMainErrorBaseline(root = process.cwd()) {
   return 0
 }
 
-export function updateBaselines(root = process.cwd()) {
-  const growing = writeErrorCopyBaseline(root)
-  if (growing.length > 0) console.error(`报错文案名单只减不增：\n${growing.join('\n')}`)
-  return Math.max(updateMainErrorBaseline(root), growing.length > 0 ? 1 : 0)
-}
-
 export function runI18nCoverageCheck(root = process.cwd()) {
   const violations = collectI18nCoverageViolations(root)
   const errorCopy = errorCopyViolations(root)
@@ -905,7 +899,7 @@ export function runI18nCoverageCheck(root = process.cwd()) {
     if (violations.some(violation => violation.includes('[english-plural]'))) console.error(pluralHint)
   }
   if (errorCopy.length > 0) {
-    console.error(`报错文案的中文不超过 ${ERROR_COPY_LIMIT} 字，只写「什么不对，怎么办」。too-long 请改短，stale 请跑 --update-baseline：\n${errorCopy.join('\n')}`)
+    console.error(`报错文案的中文不超过 ${ERROR_COPY_LIMIT} 字，只写「什么不对，怎么办」。请改短：\n${errorCopy.join('\n')}`)
   }
   if (violations.length + errorCopy.length > 0) return 1
   console.log('i18n coverage check passed: no unlocalized renderer or main-boundary copy')
@@ -920,7 +914,7 @@ export function listMainErrorSites(root = process.cwd()) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  if (process.argv.includes('--update-baseline')) process.exitCode = updateBaselines()
+  if (process.argv.includes('--update-baseline')) process.exitCode = updateMainErrorBaseline()
   else if (process.argv.includes('--list-main-errors')) process.exitCode = listMainErrorSites()
   else process.exitCode = runI18nCoverageCheck()
 }

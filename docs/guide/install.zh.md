@@ -44,7 +44,7 @@ winget install --id EthanYoQ.Pagekin --exact --source winget
 
 ### 杀毒软件拦截或删掉了文件
 
-书童靠安装目录里的 `resources\security\windows-safe-file-system.exe`（文件助手）读写文件。Microsoft Defender、火绒、360 等杀毒软件可能误删它，或拦着不让它运行。启动时看到「书童少了一个文件」，或用的时候提示「书童的文件助手用不了」，多半就是这个原因。作品还在，手写的设定和正文照常保存。把这个文件恢复，或设为信任，AI 写作、导入文件和导出小说就能用了。
+书童靠安装目录里的 `resources\security\windows-safe-file-system.exe`（文件助手）读写文件。Microsoft Defender、火绒、360 等杀毒软件可能误删它，或拦着不让它运行。启动时看到「书童少了一个文件」，或用的时候提示「文件助手用不了」，多半就是这个原因。作品还在，手写的设定和正文照常保存。把这个文件恢复，或设为信任，AI 写作、导入文件和导出小说就能用了。
 
 先看文件在不在：右键点桌面上的「书童 Pagekin」图标，选「打开文件所在的位置」，再进 `resources\security` 文件夹。文件还在，可能是杀毒软件不让它运行：在杀毒软件里把它设为信任，再重新打开书童。还不行，就到 [GitHub 提 issue](https://github.com/EthanYoQ/Pagekin/issues)。
 

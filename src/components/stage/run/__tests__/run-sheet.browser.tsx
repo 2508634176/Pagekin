@@ -177,7 +177,7 @@ describe('运行侧页', () => {
     await render()
     const row = host!.querySelector<HTMLButtonElement>('.run-step-row')!
     if (row.getAttribute('aria-expanded') !== 'true') await act(async () => row.click())
-    expect(host!.querySelector('.run-step-error')?.textContent).toBe('这次操作没有完成，出了意外问题。请再试一次；还不行，请把这条提示反馈给我们。')
+    expect(host!.querySelector('.run-step-error')?.textContent).toBe('没有完成，出了意外问题。请再试一次。')
     expect(host!.querySelector('article')!.textContent).not.toContain('IPC_HANDLER_FAILED')
   })
 

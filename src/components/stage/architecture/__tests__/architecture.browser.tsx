@@ -860,7 +860,7 @@ describe('架构页打开大纲恢复稿时读取失败（#608）', () => {
     })
     await act(async () => edit.click())
     await vi.waitFor(() => expect([...document.querySelectorAll('.pi-toast')].map(toast => toast.textContent))
-      .toContain('恢复稿还在，但没能打开读取时出错。请再点一次「编辑恢复稿」。'))
+      .toContain('恢复稿还在，没能打开请再点一次「编辑恢复稿」。'))
     expect(useEditorStore.getState().tabs.filter(tab => tab.planningRecovery)).toEqual([])
   })
 })

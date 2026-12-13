@@ -90,9 +90,9 @@ export default function InlineAnnotationReview({ before, after, annotations, onC
       setError(code === 'SOURCE_DRAFT_CHANGED'
         ? text('正文或来源已变化，这次修改不能保存。取消后可重新统一修改。', 'The chapter or its sources changed, so these edits cannot be saved. Cancel and run the revision again.', '本文または参照元が変わったため、変更を保存できません。「キャンセル」してから、もう一度「一括修正」を選んでください。')
         : code === 'DRAFT_NOT_EDITABLE'
-          ? text('修改还在，但正文现在不能编辑，没有保存。等本章任务结束再点「接受全部」，或点「取消」放弃。', 'Your edits are still here, but the chapter cannot be edited right now, so nothing was saved. Click Accept all once the chapter task finishes, or Cancel to drop them.', '変更は残っていますが、本文を編集できず、保存されていません。この章のタスクが終わったら「すべて採用」を選ぶか、「キャンセル」で変更を破棄してください。')
+          ? text('正文现在不能改，还没保存。等任务结束再点「接受全部」。', 'The chapter can’t be edited right now, so nothing is saved yet. Click Accept all after the task finishes.', '今は本文を編集できず、まだ保存していません。タスクが終わってから「すべて採用」を選んでください。')
           : code === 'DRAFT_NOT_WRITABLE'
-            ? text('这一稿已定稿或有了新版本，修改没有保存。点「取消」后到当前版本里改。', 'This draft was finalized or replaced by a newer version, so nothing was saved. Click Cancel and edit the current version.', 'この原稿は定稿済みか、新しいバージョンがあるため、変更は保存されていません。「キャンセル」を選び、現在のバージョンで編集してください。')
+            ? text('这一稿已不是最新，没有保存。请点「取消」，到当前稿里改。', 'This draft is no longer current, so nothing was saved. Click Cancel and edit the current one.', 'この草稿は最新ではないため、保存していません。「キャンセル」を選び、現在の草稿で編集してください。')
             : text('保存版本失败，修改仍在当前页面，请重试。', 'Could not save the version. Your edits are still here; try again.', 'バージョンを保存できませんでした。変更はこの画面に残っているので、再試行してください。'))
       commitGuard.current = false
     }

@@ -3,7 +3,6 @@ import path from 'node:path'
 import ts from 'typescript'
 
 export const ERROR_COPY_LIMIT = 30
-export const ERROR_COPY_BASELINE_PATH = 'scripts/error-copy-length-baseline.json'
 const CATALOG_PATH = 'src/i18n/messages/zh-CN.ts'
 
 const chineseArguments = new Map([
@@ -129,44 +128,7 @@ export function collectLongErrorCopy(root) {
     .filter(site => site.length > ERROR_COPY_LIMIT)
 }
 
-function summarize(sites) {
-  const catalog = {}
-  const inline = {}
-  for (const { key, file, length } of sites) {
-    if (key) catalog[key] = Math.max(catalog[key] ?? 0, length)
-    else inline[file] = (inline[file] ?? 0) + 1
-  }
-  return { catalog, inline }
-}
-
-function readBaseline(root) {
-  const file = path.join(root, ERROR_COPY_BASELINE_PATH)
-  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { catalog: {}, inline: {} }
-}
-
-export function errorCopyViolations(root, sites = collectLongErrorCopy(root)) {
-  const current = summarize(sites)
-  const allowed = readBaseline(root)
-  const tooLong = sites.filter(({ key, file, length }) => key ? length > (allowed.catalog[key] ?? 0) : current.inline[file] > (allowed.inline[file] ?? 0))
-    .map(({ key, file, line, length, copy }) => `${file}:${line} [error-copy-too-long] ${key ? `${key} ` : ''}${length} 字：${copy.replace(/\s+/gu, ' ')}`)
-  const stale = ['catalog', 'inline'].flatMap(kind => Object.entries(allowed[kind])
-    .filter(([name, count]) => (current[kind][name] ?? 0) < count)
-    .map(([name, count]) => `${ERROR_COPY_BASELINE_PATH} [error-copy-baseline-stale] ${name}（${count} → ${current[kind][name] ?? 0}）`))
-  return [...tooLong, ...stale]
-}
-
-export function writeErrorCopyBaseline(root) {
-  const sites = collectLongErrorCopy(root)
-  const growing = errorCopyViolations(root, sites).filter(violation => violation.includes('[error-copy-too-long]'))
-  const target = path.join(root, ERROR_COPY_BASELINE_PATH)
-  if (growing.length > 0 && fs.existsSync(target)) return growing
-  const { catalog, inline } = summarize(sites)
-  const sorted = counts => Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a < b ? -1 : 1))
-  fs.mkdirSync(path.dirname(target), { recursive: true })
-  fs.writeFileSync(target, `${JSON.stringify({
-    description: `中文超过 ${ERROR_COPY_LIMIT} 字的现有报错（#1271）。catalog 按键记字数，inline 按文件记条数，只减不增；改短后跑 node scripts/check-i18n-coverage.mjs --update-baseline。`,
-    catalog: sorted(catalog),
-    inline: sorted(inline),
-  }, null, 2)}\n`)
-  return []
+export function errorCopyViolations(root) {
+  return collectLongErrorCopy(root).map(({ key, file, line, length, copy }) =>
+    `${file}:${line} [error-copy-too-long] ${key ? `${key} ` : ''}${length} 字：${copy.replace(/\s+/gu, ' ')}`)
 }

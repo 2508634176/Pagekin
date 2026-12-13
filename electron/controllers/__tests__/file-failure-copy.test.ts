@@ -91,7 +91,7 @@ describe('文件读写失败的说明与 master 逐字相同', () => {
   it('读不到的项目文件提示改用 read_architecture', async () => {
     registerFSController(failing(Object.assign(new Error('ENOENT'), { code: 'ENOENT' })))
     await expect(shown(project('fs:read-file', file, projectPath))).resolves
-      .toBe('项目文件不存在。请检查文件路径；故事架构保存在项目数据中，请使用 read_architecture 工具读取。')
+      .toBe('文件不存在。架构用 read_architecture 读。')
   })
 
   it.each([
@@ -155,9 +155,9 @@ describe('文件助手用不了时说清原因和办法', () => {
     (error: unknown) => failureText(locale, reasonOf(error)),
   )
   const cases = [
-    ['SECURE_FS_HELPER_UNAVAILABLE', '作品还在，手写的设定和正文照常保存。书童的文件助手用不了，多半是被杀毒软件拦截了，所以 AI 写作、导入文件和导出小说用不了。请在杀毒软件的隔离区恢复它并设为信任，或重新安装书童。'],
-    ['SECURE_FS_HELPER_UNAVAILABLE_MACOS', '作品还在，手写的设定和正文照常保存。书童的文件助手用不了，所以 AI 写作、导入文件和导出小说用不了。请重新安装书童。'],
-    ['SECURE_FS_HELPER_TIMEOUT', '作品还在，但书童的文件助手太久没有回应，这次操作可能没完成。请稍后再试，还不行就重启书童。'],
+    ['SECURE_FS_HELPER_UNAVAILABLE', '作品还在。文件助手用不了，请在杀毒软件里恢复它，或重装书童。'],
+    ['SECURE_FS_HELPER_UNAVAILABLE_MACOS', '作品还在。书童的文件助手用不了，请重新安装书童。'],
+    ['SECURE_FS_HELPER_TIMEOUT', '文件助手没回应，操作可能没完成。作品还在，请重启书童。'],
   ] as const
 
   it.each(cases)('%s：读写作品文件', async (code, expected) => {

@@ -404,7 +404,7 @@ describe('ProjectBackupPanel', () => {
 
     await act(async () => button('导出本地存档').click())
     expect(container.querySelector('[role="alert"]')?.textContent)
-      .toBe(`作品没有改动。${chapter}有条审稿记录损坏，存档没生成。请把这条提示反馈给我们。`)
+      .toBe(`没有导出，${chapter}有条审稿记录坏了。请反馈给我们。`)
   })
 
   it.each([
@@ -551,7 +551,7 @@ describe('ProjectBackupPanel', () => {
     await act(async () => disclosure.click())
     await act(async () => button('Back up now').click())
     expect(container.querySelector('[role="alert"]')?.textContent)
-      .toBe('Your book is unchanged. A review record in Chapter 2 is damaged, so no archive was made. Please report this message to us.')
+      .toBe('Nothing was exported: Chapter 2 has a damaged review record. Please report this to us.')
   })
 
   it.each([

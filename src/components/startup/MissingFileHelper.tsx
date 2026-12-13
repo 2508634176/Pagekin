@@ -17,9 +17,9 @@ export function MissingFileHelper({ platform, theme, onEnter }: { platform: File
     <main className="paper-ink flex h-screen flex-col items-center justify-center gap-4 px-8" data-theme={theme}>
       <h1 className="text-xl font-semibold">{text('书童少了一个文件', 'Pagekin is missing a file', 'Pagekin のファイルが足りません')}</h1>
       <p role="alert" className="max-w-xl text-balance text-center text-base">{platform === 'win32'
-        ? text('书童的文件助手不见了，多半是被杀毒软件隔离了。请在杀毒软件的隔离区恢复它并设为信任，或重新安装书童。', 'Pagekin’s file helper is missing. Antivirus software probably quarantined it. Restore it from quarantine and mark it as trusted, or reinstall Pagekin.', 'Pagekin のファイル補助プログラムが見つかりません。ウイルス対策ソフトに隔離された可能性があります。隔離されたファイルを復元して信頼済みにするか、Pagekin を再インストールしてください。')
+        ? text('文件助手可能被杀毒软件隔离了。请恢复它，或重装书童。', 'Antivirus software may have quarantined the file helper. Restore it, or reinstall Pagekin.', 'ファイル補助プログラムがウイルス対策ソフトに隔離された可能性があります。復元するか、Pagekin を再インストールしてください。')
         : text('书童的文件助手不见了。请重新安装书童。', 'Pagekin’s file helper is missing. Reinstall Pagekin.', 'Pagekin のファイル補助プログラムが見つかりません。Pagekin を再インストールしてください。')}</p>
-      <p className="max-w-xl text-balance text-center text-sm text-[var(--ink-2)]">{text('作品还在，手写的设定和正文照常保存。文件助手恢复之前，AI 写作、导入文件和导出小说用不了。', 'Your books are safe, and the setup and chapters you write yourself still save. AI writing, importing files, and exporting novels won’t work until the file helper is back.', '作品は残っていて、自分で書いた設定や本文も保存できます。補助プログラムが戻るまで、AI 執筆、ファイルの取り込み、小説の書き出しは使えません。')}</p>
+      <p className="max-w-xl text-balance text-center text-sm text-[var(--ink-2)]">{text('作品还在，自己写的照常保存。AI 写作、导入和导出暂时用不了。', 'Your books are safe and what you write still saves. AI writing, import, and export won’t work for now.', '作品は残っていて、自分で書いた内容は保存できます。AI 執筆、取り込み、書き出しは今は使えません。')}</p>
       <div className="flex flex-wrap items-center justify-center gap-3">
         <Button variant="primary" onClick={() => { void openGuide() }}>{text('查看解决办法', 'See how to fix it', '対処方法を見る')}</Button>
         <Button variant="secondary" onClick={onEnter}>{text('先进书房', 'Go to library anyway', 'このまま本棚へ')}</Button>

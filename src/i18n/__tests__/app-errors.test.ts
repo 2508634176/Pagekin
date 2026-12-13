@@ -6,7 +6,7 @@ import { translate } from '../core'
 describe('localized application errors', () => {
   it('maps stable error codes to localized messages', () => {
     expect(appErrorMessage(shown('en-US'), { code: 'KNOWLEDGE_BASE_NATIVE_UNAVAILABLE' }))
-      .toContain('Windows native component')
+      .toContain('a component is missing')
     expect(appErrorMessage(shown('zh-CN'), { code: 'PROJECT_NOT_OPEN' }))
       .toBe('请先打开项目。')
     expect(appErrorMessage(shown('en-US'), { errorCode: 'PROJECT_NOT_OPEN' }))
@@ -269,10 +269,10 @@ describe('cast, blueprint and draft errors from the main process (#474 B2)', () 
 
 describe('knowledge base and search index errors from the main process (#474 B3)', () => {
   it.each([
-    ['KNOWLEDGE_BASE_COPY_CHANGED', 'Reopen the material', '请重新打开这份资料'],
+    ['KNOWLEDGE_BASE_COPY_CHANGED', 'Reopen it, then edit', '请重新打开再改'],
     ['EMBEDDING_RESPONSE_INVALID', 'result is unusable', '结果不能用'],
-    ["Error invoking remote method 'kb:search': Error: EMBEDDING_SPACE_REGISTRY_INVALID", 'search index records of this book are damaged', '检索索引记录已损坏'],
-    ['Error: EMBEDDING_SPACE_UNREGISTERED_DATA', 'search index records of this book are damaged', '检索索引记录已损坏'],
+    ["Error invoking remote method 'kb:search': Error: EMBEDDING_SPACE_REGISTRY_INVALID", 'search index is damaged', '检索索引坏了'],
+    ['Error: EMBEDDING_SPACE_UNREGISTERED_DATA', 'search index is damaged', '检索索引坏了'],
   ])('explains %s in the interface language without the code', (raw, english, chinese) => {
     expect(appErrorMessage(shown('en-US'), raw)).toContain(english)
     expect(appErrorMessage(shown('en-US'), raw)).not.toMatch(/[A-Z]{3,}_|\p{Script=Han}/u)
@@ -298,9 +298,9 @@ describe('model, model settings and MCP errors from the main process (#474 B6)',
     ['Error: LLM_STAGE_MODEL_REQUEST_INVALID', 'stage setting was not saved', '分工设置没有保存'],
     ['ModelExecutionLeaseError: MODEL_ENDPOINT_INVALID', 'Base URL is wrong', 'Base URL 填错了'],
     ['GENERATION_KIMI_TEMPERATURE_INVALID', 'temperature from 0 to 1', '温度只能填 0 到 1'],
-    ['MCP_CONFIG_INVALID', 'MCP configuration file is damaged', 'MCP 配置文件损坏'],
-    ['MCP_CONNECT_FAILED', 'Could not connect to the MCP server', 'MCP 服务器连接失败'],
-    ['Error: MCP_REQUEST_TIMEOUT', 'did not respond in time', '没有及时响应'],
+    ['MCP_CONFIG_INVALID', 'MCP configuration file is damaged', 'MCP 配置文件坏了'],
+    ['MCP_CONNECT_FAILED', 'Can’t connect to the MCP server', '连不上 MCP 服务器'],
+    ['Error: MCP_REQUEST_TIMEOUT', 'is not responding', '没有回应'],
   ])('explains %s in the interface language without the code', (raw, english, chinese) => {
     expect(appErrorMessage(shown('en-US'), raw)).toContain(english)
     expect(appErrorMessage(shown('en-US'), raw)).not.toMatch(/[A-Z]{3,}_|\p{Script=Han}/u)
@@ -437,9 +437,9 @@ describe('日文界面的已登记错误', () => {
 
 describe('damagedReviewCycleMessage', () => {
   it.each([
-    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: false }, '作品没有改动。第 2 章「沉船」有条审稿记录损坏，存档没生成。请把这条提示反馈给我们。'],
-    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: true }, '作品没有改动。回收站里第 2 章「沉船」有条审稿记录损坏，存档没生成。请把这条提示反馈给我们。'],
-    ['en-US', { chapterNumber: 2, chapterTitle: '', inTrash: false }, 'Your book is unchanged. A review record in Chapter 2 is damaged, so no archive was made. Please report this message to us.'],
+    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: false }, '没有导出，第 2 章「沉船」有条审稿记录坏了。请反馈给我们。'],
+    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: true }, '没有导出，回收站里第 2 章「沉船」有条审稿记录坏了。请反馈给我们。'],
+    ['en-US', { chapterNumber: 2, chapterTitle: '', inTrash: false }, 'Nothing was exported: Chapter 2 has a damaged review record. Please report this to us.'],
     ['zh-CN', { chapterNumber: null, chapterTitle: '', inTrash: false }, '没有导出，有项数据放不进存档。请反馈给我们。'],
   ] as const)('%s：只写章号、章名和是否在回收站，不写稿的版本和删除时间（#702）', (locale, damaged, expected) => {
     expect(damagedReviewCycleMessage(shown(locale), damaged)).toBe(expected)

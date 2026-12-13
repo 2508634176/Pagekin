@@ -63,8 +63,8 @@ describe('ProjectService REFRESH_RESOURCE project identity', () => {
   })
 
   it.each([
-    ['SECURE_FS_HELPER_UNAVAILABLE', /文件助手.*隔离区/u],
-    ['SECURE_FS_HELPER_TIMEOUT', /文件助手.*没有回应/u],
+    ['SECURE_FS_HELPER_UNAVAILABLE', /文件助手用不了/u],
+    ['SECURE_FS_HELPER_TIMEOUT', /文件助手没回应/u],
   ])('文件助手出错（%s）时，打开作品给出专门的提示', async (code, expected) => {
     vi.spyOn(useCharacterStore.getState(), 'load').mockResolvedValue()
     vi.spyOn(useDraftStore.getState(), 'loadAllDrafts').mockResolvedValue()

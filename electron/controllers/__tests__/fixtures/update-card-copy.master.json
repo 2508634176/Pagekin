@@ -7,15 +7,15 @@
     "card": {
       "zh-CN": {
         "title": "无法完成更新操作",
-        "description": "测试/解压包缺少更新配置，请使用正式安装版或打开Release。"
+        "description": "这个版本不能自动更新，请打开 Release 手动下载。"
       },
       "en-US": {
         "title": "Could not complete update action",
-        "description": "This test or unpacked build lacks update configuration. Install the formal package or open Releases."
+        "description": "This build can’t update itself. Open Release and download it yourself."
       },
       "ja-JP": {
         "title": "更新操作を完了できませんでした",
-        "description": "このテスト版または展開版のビルドには更新の設定がありません。正式なインストーラーをインストールするか、「ダウンロードページを開く」から入手してください。"
+        "description": "この版は自動更新できません。Release を開いて手動でダウンロードしてください。"
       }
     }
   },
@@ -27,15 +27,15 @@
     "card": {
       "zh-CN": {
         "title": "无法完成更新操作",
-        "description": "更新安装包不完整或缺失。请打开Release手动下载正式安装包。"
+        "description": "更新安装包不完整，请打开 Release 手动下载。"
       },
       "en-US": {
         "title": "Could not complete update action",
-        "description": "The update installer is incomplete or missing. Open Releases to download the formal installer manually."
+        "description": "The update package is incomplete. Open Release and download it yourself."
       },
       "ja-JP": {
         "title": "更新操作を完了できませんでした",
-        "description": "更新のインストーラーが不完全か、見つかりません。「ダウンロードページを開く」から正式なインストーラーを手動でダウンロードしてください。"
+        "description": "更新パッケージが不完全です。Release を開いて手動でダウンロードしてください。"
       }
     }
   },
@@ -67,15 +67,15 @@
     "card": {
       "zh-CN": {
         "title": "无法完成更新操作",
-        "description": "没有权限访问更新发布信息。请打开Release手动下载正式安装包。"
+        "description": "没有权限查看更新，请打开 Release 手动下载。"
       },
       "en-US": {
         "title": "Could not complete update action",
-        "description": "Access to update release information was denied. Open Releases to download the formal installer manually."
+        "description": "No permission to check for updates. Open Release and download it yourself."
       },
       "ja-JP": {
         "title": "更新操作を完了できませんでした",
-        "description": "更新のリリース情報へのアクセスが拒否されました。「ダウンロードページを開く」から正式なインストーラーを手動でダウンロードしてください。"
+        "description": "更新を確認する権限がありません。Release を開いて手動でダウンロードしてください。"
       }
     }
   },
@@ -207,15 +207,15 @@
     "card": {
       "zh-CN": {
         "title": "无法完成更新操作",
-        "description": "更新安装包不完整或缺失。请打开Release手动下载正式安装包。"
+        "description": "更新安装包不完整，请打开 Release 手动下载。"
       },
       "en-US": {
         "title": "Could not complete update action",
-        "description": "The update installer is incomplete or missing. Open Releases to download the formal installer manually."
+        "description": "The update package is incomplete. Open Release and download it yourself."
       },
       "ja-JP": {
         "title": "更新操作を完了できませんでした",
-        "description": "更新のインストーラーが不完全か、見つかりません。「ダウンロードページを開く」から正式なインストーラーを手動でダウンロードしてください。"
+        "description": "更新パッケージが不完全です。Release を開いて手動でダウンロードしてください。"
       }
     }
   },
@@ -247,15 +247,15 @@
     "card": {
       "zh-CN": {
         "title": "无法完成更新操作",
-        "description": "没有权限访问更新发布信息。请打开Release手动下载正式安装包。"
+        "description": "没有权限查看更新，请打开 Release 手动下载。"
       },
       "en-US": {
         "title": "Could not complete update action",
-        "description": "Access to update release information was denied. Open Releases to download the formal installer manually."
+        "description": "No permission to check for updates. Open Release and download it yourself."
       },
       "ja-JP": {
         "title": "更新操作を完了できませんでした",
-        "description": "更新のリリース情報へのアクセスが拒否されました。「ダウンロードページを開く」から正式なインストーラーを手動でダウンロードしてください。"
+        "description": "更新を確認する権限がありません。Release を開いて手動でダウンロードしてください。"
       }
     }
   },
@@ -447,15 +447,15 @@
     "card": {
       "zh-CN": {
         "title": "无法完成更新操作",
-        "description": "更新检查仅在已安装的 Windows 或 macOS 应用中可用。"
+        "description": "只有安装版才能检查更新。"
       },
       "en-US": {
         "title": "Could not complete update action",
-        "description": "Update checks are available in the installed Windows or macOS app only."
+        "description": "Only the installed app can check for updates."
       },
       "ja-JP": {
         "title": "更新操作を完了できませんでした",
-        "description": "更新の確認は、インストール済みの Windows 版または macOS 版アプリでのみ利用できます。"
+        "description": "更新を確認できるのはインストール版だけです。"
       }
     }
   },

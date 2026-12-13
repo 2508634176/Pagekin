@@ -97,7 +97,7 @@ describe('叙事线写入失败时作者看不到主进程原文', () => {
     const result = await received(channel, args)
     expect(result.success).toBe(false)
     expect(JSON.stringify(result)).not.toMatch(RAW)
-    expect(zhText(result)).toBe('已有的线索和剧情树都还在。这次修改没能写进作品，请刷新后再试一次。')
+    expect(zhText(result)).toBe('没有保存，已有线索都在。请刷新再试一次。')
   })
 
   it.each(READS)('%s 遇到 SQLite 原文', async (channel, args, repository) => {
@@ -142,7 +142,7 @@ describe('叙事线与情节树失败的说明与 master 逐字相同', () => {
 
 const REPOSITORY_CODES = [...new Set([...readFileSync(new URL('../../repositories/narrative-thread-repository.ts', import.meta.url), 'utf8')
   .matchAll(/new Error\('([A-Z][A-Z0-9_]+)'\)/gu)].map(match => match[1]!))]
-const WRITE_FAILED = '已有的线索和剧情树都还在。这次修改没能写进作品，请刷新后再试一次。'
+const WRITE_FAILED = '没有保存，已有线索都在。请刷新再试一次。'
 const ENTRY_FALLBACK = '保存叙事线索失败'
 const CODE_SHAPE = /[A-Z][A-Z0-9]*_[A-Z0-9_]+/u
 
@@ -171,14 +171,14 @@ describe('叙事线仓储拒绝写入时说明具体原因（#909）', () => {
 
   it.each([
     ['NARRATIVE_THREAD_PLAN_INVALID', {
-      'zh-CN': '这条线索没有保存。名称、类型和「你的打算」都要填，名称最多 120 字，类型最多 60 字，「你的打算」最多 1000 字。',
-      'en-US': 'This thread was not saved. Fill in the name, kind and intent. The name can be up to 120 characters, the kind up to 60, and the intent up to 1000.',
-      'ja-JP': 'この伏線は保存されませんでした。名前・種類・意図をすべて入力してください。名前は 120 字、種類は 60 字、意図は 1000 字までです。',
+      'zh-CN': '都要填。名称限 120 字、类型 60、打算 1000。',
+      'en-US': 'Fill in all three: name (up to 120 characters), type (60), and plan (1,000).',
+      'ja-JP': 'すべて入力してください。名前は 120 字、種類は 60 字、意図は 1000 字までです。',
     }],
     ['NARRATIVE_THREAD_RANGE_INVALID', {
-      'zh-CN': '章节号不对，这次修改没有保存。章节号要是从 1 开始的整数，回收章不能早于埋设章。',
-      'en-US': 'A chapter number is not valid, so this change was not saved. Use whole numbers from 1, and the payoff chapter cannot come before the planted chapter.',
-      'ja-JP': '章番号が正しくないため、この変更は保存されませんでした。章番号は 1 以上の整数にし、回収章を設置章より前にしないでください。',
+      'zh-CN': '没有保存。章号从 1 开始，回收章不能早于埋设章。',
+      'en-US': 'Not saved. Chapter numbers start at 1, and the payoff can’t come before the setup.',
+      'ja-JP': '保存されていません。章番号は 1 からで、回収章は設置章より前にできません。',
     }],
   ] as const)('%s 说明哪里不对、怎么改', async (code, expected) => {
     for (const locale of ['zh-CN', 'en-US', 'ja-JP'] as const) {

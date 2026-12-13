@@ -1534,7 +1534,7 @@ describe('蓝图页打开蓝图恢复稿时读取失败（#608）', () => {
     findFails = true
     await act(async () => page.getByRole('button', { name: '编辑恢复稿' }).click())
     await vi.waitFor(() => expect([...document.querySelectorAll('.pi-toast')].map(toast => toast.textContent))
-      .toContain('恢复稿还在，但没能打开读取时出错。请再点一次「编辑恢复稿」。'))
+      .toContain('恢复稿还在，没能打开请再点一次「编辑恢复稿」。'))
     expect(useEditorStore.getState().tabs.filter(tab => tab.planningRecovery)).toEqual([])
   })
 })

@@ -44,8 +44,8 @@ describe('handle() 抛错', () => {
 
     expect(shown.message).toBe("Error invoking remote method 'demo:throw': Error: IPC_HANDLER_FAILED")
     expect(shown.message).not.toContain('SQLITE')
-    expect(appErrorMessage(shownLocale('zh-CN'), shown)).toBe('这次操作没有完成，出了意外问题。请再试一次；还不行，请把这条提示反馈给我们。')
-    expect(appErrorMessage(shownLocale('en-US'), shown)).toBe('That action did not finish because something unexpected went wrong. Try again; if it keeps happening, send us this message.')
+    expect(appErrorMessage(shownLocale('zh-CN'), shown)).toBe('没有完成，出了意外问题。请再试一次。')
+    expect(appErrorMessage(shownLocale('en-US'), shown)).toBe('Something unexpected went wrong. Try again.')
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining('demo:throw'), raw)
     expect(raw.stack).toBeTruthy()
   })

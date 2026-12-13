@@ -169,7 +169,7 @@ export const CCH_SCENARIOS = {
     await stage.openAfterRestart(page, BOOK)
     await stage.openSettings(page)
     const zh = await exportOnce(context, path.join(roots.projects, 'cch-fail-zh.ainovel'), ZH, 'alert',
-      /^作品没有改动。第 2 章「远航之2」有条审稿记录损坏，存档没生成。请把这条提示反馈给我们。$/u)
+      /^没有导出，第 2 章「远航之2」有条审稿记录坏了。请反馈给我们。$/u)
     await shoot('cch-7-still-fails')
     return { zh }
   } },

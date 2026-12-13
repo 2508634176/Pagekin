@@ -108,15 +108,15 @@ const VERBATIM: ReadonlyArray<readonly [string, () => unknown, string]> = [
   ['作品已切换', () => { mocks.accessError = new Error('PROJECT_SESSION_STALE'); return invoke('chapter:delete-finalized', { draftId: 7, chapterNumber: 3 }) },
     '没有执行，作品已切换。请在当前作品里再操作一次。'],
   ['删除记录已不在', () => thrownBy('retry', 'chapter:retry-deletion', 'operation-1')(new Error('CHAPTER_DELETE_OPERATION_NOT_FOUND')),
-    '这次删除的记录已经不在了（可能已经完成或被清理），请刷新后再看。'],
+    '这次删除的记录已经不在了，请刷新再看。'],
   ['旧项目的删除记录', () => thrownBy('confirmLegacyKnowledgeAbsent', 'chapter:confirm-legacy-knowledge-absent', 'operation-1')(new Error('CHAPTER_DELETE_LEGACY_CONFIRMATION_CONSUMED')),
-    '这次删除的人工核对已经确认过，不能再确认一次。请刷新后查看删除进度。'],
+    '这次删除已经确认过，请刷新看进度。'],
   ['知识库组件不可用', () => thrownBy('delete', 'chapter:delete-finalized', { draftId: 7, chapterNumber: 3 })(new Error('KNOWLEDGE_BASE_NATIVE_UNAVAILABLE')),
-    '知识库不可用：Windows 原生组件加载失败。请重新安装或下载完整发布包。'],
+    '知识库用不了，书童缺少组件。请重新安装书童。'],
   ['重开稿已经开着', () => reopenThrows(new Error('CHAPTER_REOPEN_ALREADY_OPEN')),
-    '这一章已有一份正在修改的重开稿。请先定稿或放弃它，再回退到别的版本。'],
+    '这一章已有重开稿，请先定稿或放弃它。'],
   ['批量写作没写完', () => reopenThrows(new Error('CHAPTER_REOPEN_BATCH_UNFINISHED')),
-    '这一章属于一次还没写完的批量写作，现在重开会让它无法继续。请先在运行侧页写完批量写作，再重开。'],
+    '批量写作还没写完，写完才能重开这一章。'],
 ]
 
 describe('章节生命周期失败的说明与 master 逐字相同', () => {

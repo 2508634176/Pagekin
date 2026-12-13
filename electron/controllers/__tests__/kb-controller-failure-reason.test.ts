@@ -66,7 +66,7 @@ describe('knowledge-base channels that throw', () => {
 
     const shown = await shownAfterIpc(invoke('kb:search', '潮位', 5, 'C:/projects/A'))
 
-    expect(shown).toBe('知识库这次操作出了意外问题。请再试一次，还不行请把这条提示反馈给我们。')
+    expect(shown).toBe('知识库操作没完成，请再试一次。')
     expect(console.error).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ code: 'GenericFailure' }))
   })
 
@@ -109,7 +109,7 @@ describe('knowledge-base channels that return a failure', () => {
     const result = await invoke('kb:import-text', '正文', '第1章.txt', 'C:/projects/A') as { error: string }
 
     expect(result).toEqual({ success: false, error: 'IPC_HANDLER_FAILED' })
-    expect(appErrorMessage(shownLocale('zh-CN'), result.error)).toBe('这次操作没有完成，出了意外问题。请再试一次；还不行，请把这条提示反馈给我们。')
+    expect(appErrorMessage(shownLocale('zh-CN'), result.error)).toBe('没有完成，出了意外问题。请再试一次。')
     expect(console.error).toHaveBeenCalledWith(expect.stringContaining('kb:import-text'), raw)
   })
 
@@ -127,6 +127,6 @@ describe('knowledge-base channels that return a failure', () => {
     const result = await invoke('kb:clear-all', 'C:/projects/A') as { error: string }
 
     expect(result).toEqual({ success: false, error: 'KNOWLEDGE_BASE_CLEAR_FAILED' })
-    expect(appErrorMessage(shownLocale('zh-CN'), result.error)).toBe('知识库没能清空。请再点「清空知识库…」；还不行，请把这条提示反馈给我们。')
+    expect(appErrorMessage(shownLocale('zh-CN'), result.error)).toBe('知识库没能清空，请再试一次。')
   })
 })
