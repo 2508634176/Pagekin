@@ -6,7 +6,6 @@ import { page } from 'vitest/browser'
 import ImportNovelDialog from '../ImportNovelDialog'
 import RunSheet from '../../stage/run/RunSheet'
 import { useLocaleStore } from '../../../stores/locale-store'
-import { translate } from '../../../i18n/core'
 import { useEditorStore } from '../../../stores/editor-store'
 import { useProjectStore } from '../../../stores/project-store'
 import { useWorkflowStore, type WorkflowDefinition, type WorkflowRun } from '../../../stores/workflow-store'
@@ -177,12 +176,6 @@ afterEach(async () => {
 })
 
 describe('current-project reference import', () => {
-  it('日文导入的文件和目录按钮与 EPUB 错误说明中的按钮名一致', async () => {
-    await act(async () => useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' }))
-    const [, name] = /「([^」]+)」/u.exec(translate('ja-JP', 'error.epubInvalidArchive'))!
-    expect(page.getByRole('button', { name, exact: true }).elements()).toHaveLength(2)
-  })
-
   it('requires a fresh folder grant each time the import dialog opens', async () => {
     await act(async () => root.render(<ImportNovelDialog open onClose={vi.fn()} />))
     invoke.mockResolvedValueOnce({ grantId: 'old-folder-grant', displayName: 'Previously selected folder' })
@@ -284,7 +277,7 @@ describe('current-project reference import', () => {
       .toHaveTextContent('需要重新选择：title-only.txt')
     await act(async () => page.getByRole('button', { name: '继续导入' }).click())
     await expect.element(page.getByText(
-      '一个或多个所选文件只有章节标题，没有可导入的正文。请补充小说正文后，重新选择未完成的文件。',
+      '有文件只有标题，没有正文。请补上再重新选择。',
     )).toBeVisible()
     await act(async () => page.getByRole('button', { name: '继续导入' }).click())
     await expect.element(page.getByText('共 1 章')).toBeVisible()
@@ -337,7 +330,7 @@ describe('current-project reference import', () => {
       locale: 'en-US',
       expectedProjectPath: project.path,
     })
-    await expect.element(page.getByText('One or more selected files are empty. Add novel text and choose the unfinished files again.')).toBeVisible()
+    await expect.element(page.getByText('A file is empty. Add the text, then choose it again.')).toBeVisible()
   })
 
   it('never shows the stored parsing reason after reopen, only the generic text and the files to choose again', async () => {

@@ -564,6 +564,7 @@ export function legacyImportFailureMessage(locale: ErrorDisplayLocale, error: un
   const reason = copyTargetTooDeep
     ? translate(locale, 'error.legacyImportTargetTooDeep')
     : knownAppErrorMessage(locale, error) ?? translate(locale, 'error.legacyImportFailed')
+  if (errorCodeOf(error) === 'LEGACY_IMPORT_NOT_LEGACY_PROJECT') return reason
   const kept = translate(locale, 'error.legacyImportNothingChanged')
   return joinSentences(locale, kept, reason)
 }
@@ -584,7 +585,7 @@ export function projectDeleteFailureMessage(locale: ErrorDisplayLocale, failure:
   if (!DELETE_LEFTOVER_CODES.has((failure && codeOf(failure)) ?? '')) return message
   const next = closedTitle === undefined
     ? translate(locale, 'error.projectDeleteStillOpen')
-    : translate(locale, 'error.projectDeleteClosed', { title: closedTitle })
+    : translate(locale, 'error.projectDeleteClosed')
   return joinSentences(locale, message, next)
 }
 

@@ -1,11 +1,12 @@
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import type { WebContents } from 'electron'
-import { ignoreFailureSync } from '../../src/shared/ignore-failure'
-import type { UnsavedEdits } from '../../src/shared/unsaved-edits'
-import { tryReadJsonFile, writeJsonFile } from '../utils/config-utils'
+import { ignoreFailureSync, parseJsonOrUndefined } from '../../src/shared/ignore-failure'
+import type { UnsavedEdits, UnsavedEditsChannels } from '../../src/shared/unsaved-edits'
+import { removeInterruptedJsonWrites, writeJsonFile } from '../utils/config-utils'
 import { retryWhileWindowsFileBusy } from '../utils/windows-file-busy-retry'
-import { getGlobalDataRoot } from './app-data-locator'
+import { assertGlobalPathAccess, getGlobalDataRoot } from './app-data-locator'
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i
 
@@ -31,20 +32,40 @@ function removeEdits(projectId: string): void {
   retryWhileWindowsFileBusy(() => fs.rmSync(editsPath(projectId), { force: true }))
 }
 
-export function readUnsavedEdits(renderer: WebContents, projectId: string): UnsavedEdits | null {
+function readIfExists(filePath: string): string | null {
+  assertGlobalPathAccess(filePath)
+  try {
+    return fs.readFileSync(filePath, 'utf-8')
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw error
+  }
+}
+
+export function readUnsavedEdits(renderer: WebContents, projectId: string): UnsavedEditsChannels['unsaved-edits:read']['return'] {
   const filePath = editsPath(projectId)
   if (claimsOf(renderer).projectIds.has(projectId)) return null
-  const stored = tryReadJsonFile<UnsavedEdits | null>(filePath)
-  if (stored.status === 'missing') return null
-  if (stored.status === 'ok' && stored.value?.version === 1) return stored.value
-  throw new Error('UNSAVED_EDITS_UNREADABLE')
+  const content = readIfExists(filePath)
+  if (content === null) return null
+  const stored = parseJsonOrUndefined(content, '未保存内容的留存不是完整的 JSON') as { version?: unknown } | null | undefined
+  if (stored?.version === 1) return stored as UnsavedEdits
+  return Number(stored?.version) > 1 ? 'newer' : 'damaged'
+}
+
+export function setAsideUnsavedEdits(projectId: string): void {
+  const filePath = editsPath(projectId)
+  assertGlobalPathAccess(filePath)
+  retryWhileWindowsFileBusy(() => fs.renameSync(filePath, `${filePath}.${randomUUID()}.bad`))
 }
 
 export function writeUnsavedEdits(renderer: WebContents, projectId: string, edits: UnsavedEdits | null): boolean {
   const filePath = editsPath(projectId)
   const claims = claimsOf(renderer)
   if (claims.closing) return false
-  claims.projectIds.add(projectId)
+  if (!claims.projectIds.has(projectId)) {
+    ignoreFailureSync('没能清掉写到一半的留存', () => removeInterruptedJsonWrites(filePath))
+    claims.projectIds.add(projectId)
+  }
   if (edits) writeJsonFile(filePath, edits)
   else removeEdits(projectId)
   return true

@@ -154,9 +154,9 @@ export default function ImportNovelDialog({ open, onClose }: ImportNovelDialogPr
           ))
         } else if (preview.conflictChapterNumbers.length > 0) {
           setSplitError(text(
-            `以下章节与现有权威正文内容冲突：${preview.conflictChapterNumbers.join(', ')}。请修改编号或内容后重新选择。`,
-            `These chapters conflict with authoritative manuscript text: ${preview.conflictChapterNumbers.join(', ')}. Change their numbers or content, then choose the files again.`,
-            `次の章は正式な本文と内容が異なります：${preview.conflictChapterNumbers.join(', ')}。章番号か内容を直して選び直してください。`,
+            `第 ${preview.conflictChapterNumbers.join(', ')} 章已有定稿。请改章号或内容再选。`,
+            `Already finalized with different text: ${pluralEn(preview.conflictChapterNumbers.length, 'chapter')} ${preview.conflictChapterNumbers.join(', ')}. Change the number or text, then choose the files again.`,
+            `第 ${preview.conflictChapterNumbers.join(', ')} 章は別の内容で定稿済みです。章番号か内容を直して選び直してください。`,
           ))
         } else {
           setSplitError(text(

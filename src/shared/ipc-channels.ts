@@ -72,6 +72,7 @@ import type {
 } from './chapter-deletion'
 import type { FinalizationRepairOnOpen } from './finalization-repair'
 import type { ReopenChapterRequest, ReopenChapterResult, ReplacementImpact } from './chapter-reopen'
+import type { SetChapterTitleRequest, SetChapterTitleResult } from './chapter-retitle'
 import type { UsageStatsChannels } from './usage-stats'
 import type { UnsavedEditsChannels } from './unsaved-edits'
 import type { WritingStatsSnapshot } from './writing-stats'
@@ -977,6 +978,7 @@ export interface DatabaseChannels {
   'db:blueprint-get-all': { args: [expectedProjectPath: string]; return: BlueprintData[] }
   'db:blueprint-get': { args: [chapterNumber: number, expectedProjectPath: string]; return: BlueprintData | null }
   'db:blueprint-upsert': { args: [data: BlueprintData, expectedProjectPath: string]; return: { success: boolean; failure?: Failure } }
+  'db:blueprint-set-title': { args: [request: SetChapterTitleRequest, expectedProjectPath: string]; return: SetChapterTitleResult }
   'db:blueprint-upsert-many': { args: [items: BlueprintData[], expectedProjectPath: string]; return: { success: boolean; failure?: Failure } }
   'db:blueprint-commit-range': {
     args: [request: BlueprintRangeCommitRequest, expectedProjectPath: string]

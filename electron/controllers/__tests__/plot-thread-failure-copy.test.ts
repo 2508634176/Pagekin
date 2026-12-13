@@ -80,7 +80,7 @@ async function received(channel: string, args: readonly unknown[]): Promise<Rece
 }
 
 const zhText = (result: Received) => failureText(shown('zh-CN'), resultFailure(result))
-const STALE = '项目已切换或重新打开，这次操作属于之前打开的项目，已拒绝执行。请在当前打开的项目里重新操作。'
+const STALE = '作品切换过或重新打开过，请在当前作品里再操作一次。'
 
 beforeAll(() => registerDatabaseController())
 

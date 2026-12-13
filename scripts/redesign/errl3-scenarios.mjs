@@ -123,12 +123,12 @@ const LABELS = {
   'zh-CN': {
     settings: '设置分组', page: '项目备份', endpoint: 'WebDAV 地址', username: '用户名', secret: '密码或应用密钥', book: '云书标识',
     connect: '连接并绑定', refresh: '刷新云端世代', restore: '恢复所选云端世代为副本',
-    expected: '没有新建副本。这个云端世代来自更新版本的书童。请先升级书童，再点「恢复所选云端世代为副本」。',
+    expected: '没有恢复，这份存档来自新版书童。请先升级。',
   },
   'en-US': {
     settings: 'Settings sections', page: 'Project backup', endpoint: 'WebDAV endpoint', username: 'Username', secret: 'Password or app secret', book: 'Cloud book ID',
     connect: 'Connect and bind', refresh: 'Refresh cloud generations', restore: 'Restore selected cloud generation as a copy',
-    expected: 'No copy was created. This cloud generation was made by a newer version of Pagekin. Update Pagekin, then click Restore selected cloud generation as a copy again.',
+    expected: 'Nothing was restored: this archive is from a newer Pagekin. Update first.',
   },
 }
 

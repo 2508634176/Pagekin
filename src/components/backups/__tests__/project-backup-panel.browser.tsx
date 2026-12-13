@@ -331,7 +331,7 @@ describe('ProjectBackupPanel', () => {
     expect(container.textContent).toContain('旧凭据未能清理')
   })
 
-  const CONFLICT_SHOWN = '作品没有改动，也没有上传。云备份绑定刚被改过。请关闭并重新打开设置，再试一次。'
+  const CONFLICT_SHOWN = '没有上传，云备份绑定刚改过。请重新打开设置再试。'
   const NOT_CLEARED = { success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_LOCAL_STATE_NOT_SAVED' }
   it.each([
     ['清掉了', 'os-backed', { success: true, state: 'unconfigured', affectedBindings: 0 }, CONFLICT_SHOWN],
@@ -409,21 +409,21 @@ describe('ProjectBackupPanel', () => {
 
   it.each([
     [{ errorCode: 'PORTABLE_CONTEXT_INVALID', error: 'PORTABLE_CONTEXT_INVALID' },
-      '作品没有改动。导出途中作品被关掉或换掉了，存档没有生成。请重新打开这部作品，再点「导出本地存档」。'],
+      '没有导出，中途换了作品。请重新打开作品再导出。'],
     [{ errorCode: 'PORTABLE_ASSET_UNSAFE', error: 'PORTABLE_ASSET_UNSAFE' },
-      '作品没有改动。作品文件夹里有不认识的文件或链接，存档没有生成。请把这条提示反馈给我们。'],
+      '作品文件夹里有链接或认不出的文件。请反馈给我们。'],
     [{ errorCode: 'PORTABLE_ARCHIVE_SOURCE_UNSAFE', error: 'PORTABLE_ARCHIVE_SOURCE_UNSAFE' },
-      '作品没有改动。作品文件夹里有不认识的文件或链接，存档没有生成。请把这条提示反馈给我们。'],
+      '作品文件夹里有链接或认不出的文件。请反馈给我们。'],
     [{ errorCode: 'PORTABLE_UNSAFE_PROJECTION', error: 'PORTABLE_UNSAFE_PROJECTION', failure: { code: 'PORTABLE_UNSAFE_PROJECTION' } },
-      '作品没有改动。有一项数据无法安全打包，存档没有生成。请把这条提示反馈给我们。'],
+      '没有导出，有项数据放不进存档。请反馈给我们。'],
     [{ errorCode: 'PORTABLE_EXPORT_AVATAR_DAMAGED', error: 'PORTABLE_EXPORT_AVATAR_DAMAGED' },
-      '作品没有改动。有个角色头像文件坏了或不见了，存档没有生成。请在人物页给头像没显示的角色「选择头像」，再点「导出本地存档」。'],
+      '没有导出，有角色头像坏了。请到角色名单重新选择头像。'],
     [{ errorCode: 'PORTABLE_EXPORT_UNRESOLVED_AVATAR_DAMAGED', error: 'PORTABLE_EXPORT_UNRESOLVED_AVATAR_DAMAGED' },
-      '作品没有改动。一张没归到任何角色名下的旧头像文件坏了或不见了，存档没有生成。请把这条提示反馈给我们。'],
+      '没有导出，有张旧头像坏了。请反馈给我们。'],
     [{ error: 'PORTABLE_PATH_UNSAFE' },
-      '作品没有改动。有个文件的名字或位置放不进存档（提示词、技能、头像或定稿稿件），存档没有生成。请把这条提示反馈给我们。'],
+      '没有导出，有个文件名放不进存档。请反馈给我们。'],
     [{ error: 'PORTABLE_KNOWLEDGE_INVALID' },
-      '作品没有改动。知识库里有份资料的记录不完整或已损坏，存档没有生成。请把这条提示反馈给我们。'],
+      '没有导出，知识库里有资料坏了。请反馈给我们。'],
   ])('导出存档失败时说出原因，不露原码：%o（#702）', async (failure, expected) => {
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'cloud-backup:view') return { success: true, state: 'unconfigured', binding: null, account: null }
@@ -449,7 +449,7 @@ describe('ProjectBackupPanel', () => {
 
     await act(async () => button('从本地存档恢复副本').click())
     expect(container.querySelector('[role="alert"]')?.textContent)
-      .toBe('没有新建副本。恢复途中存档文件被改动或移走了。请确认存档还在原处，再点「从本地存档恢复副本」。')
+      .toBe('没有恢复，存档被改动或移走了。请重新选择存档。')
   })
 
   it('恢复失败带着坏审稿循环的位置：仍说恢复的原因，不说「存档没生成」', async () => {
@@ -467,13 +467,13 @@ describe('ProjectBackupPanel', () => {
 
     await act(async () => button('从本地存档恢复副本').click())
     expect(container.querySelector('[role="alert"]')?.textContent)
-      .toBe('没有新建副本。所选文件不是完整的书童存档，可能坏了或没下载完。请换一个存档，再点「从本地存档恢复副本」。')
+      .toBe('没有恢复，存档坏了或没下载完。请换一个存档。')
   })
 
   it.each([
-    ['PORTABLE_ARCHIVE_INVALID', '没有新建副本。所选文件不是完整的书童存档，可能坏了或没下载完。请换一个存档，再点「从本地存档恢复副本」。'],
-    ['PORTABLE_SCHEMA_UNSUPPORTED', '没有新建副本。这个存档来自更新版本的书童。请先升级书童，再点「从本地存档恢复副本」。'],
-    ['PORTABLE_ARCHIVE_TARGET_UNWRITABLE', '所选文件夹写不进去，可能没有权限或磁盘满了，里面可能留下没恢复完的副本文件夹，可以删掉。请换一个文件夹，再点「从本地存档恢复副本」。'],
+    ['PORTABLE_ARCHIVE_INVALID', '没有恢复，存档坏了或没下载完。请换一个存档。'],
+    ['PORTABLE_SCHEMA_UNSUPPORTED', '没有恢复，这份存档来自新版书童。请先升级。'],
+    ['PORTABLE_ARCHIVE_TARGET_UNWRITABLE', '这里写不进去，请换个文件夹。没恢复完的副本可以删掉。'],
   ])('从本地存档恢复失败（%s）：说出原因，不露原码（#702）', async (errorCode, expected) => {
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'cloud-backup:view') return { success: true, state: 'unconfigured', binding: null, account: null }
@@ -489,16 +489,16 @@ describe('ProjectBackupPanel', () => {
   })
 
   it.each([
-    ['CLOUD_BACKUP_AUTH_FAILED', '作品没有改动。WebDAV 没接受这组用户名和密码。请核对后重新填写，再点「连接并绑定」。'],
-    ['CLOUD_BACKUP_NETWORK_FAILED', '作品没有改动。连不上 WebDAV 服务器。请检查网络和 WebDAV 地址，再试一次。'],
-    ['CLOUD_BACKUP_PROXY_UNREACHABLE', '作品没有改动。连不上「网络代理」里设置的代理。请检查「主机地址」和「端口」，打开代理软件，或关掉「启用代理」，再试一次。'],
-    ['CLOUD_BACKUP_REMOTE_INVALID', '作品没有改动。这个地址上的服务器没有按 WebDAV 回应。请核对 WebDAV 地址，再试一次。'],
-    ['CLOUD_BACKUP_CREDENTIAL_UNAVAILABLE', '作品没有改动。本机没存这个 WebDAV 账号的密码。请重新填写密码，再点「连接并绑定」。'],
+    ['CLOUD_BACKUP_AUTH_FAILED', 'WebDAV 用户名或密码不对，请重新填写。'],
+    ['CLOUD_BACKUP_NETWORK_FAILED', '连不上 WebDAV 服务器，请检查地址和网络。'],
+    ['CLOUD_BACKUP_PROXY_UNREACHABLE', '连不上代理，请到「设置 → 网络代理」检查或关闭。'],
+    ['CLOUD_BACKUP_REMOTE_INVALID', '这个地址不是 WebDAV 服务，请检查地址。'],
+    ['CLOUD_BACKUP_CREDENTIAL_UNAVAILABLE', '没有这个 WebDAV 账号的密码，请重新填写。'],
     ['CLOUD_BACKUP_CANCELLED', '已取消，作品没有改动。'],
-    ['CLOUD_BACKUP_RESTORE_FAILED', '云端存档已下载，但没能恢复成副本，所选文件夹里可能留下没恢复完的副本文件夹，可以删掉。请把这条提示反馈给我们。'],
-    ['CLOUD_BACKUP_FAILED', '作品没有改动。云备份出了意外错误。请再试一次；还不行，请把这条提示反馈给我们。'],
-    ['CLOUD_BACKUP_ENDPOINT_INVALID', '没有连接。WebDAV 地址要是 https:// 开头的完整网址，不能带 ?、# 或用户名密码。请改好地址，再点「连接并绑定」。'],
-    ['CLOUD_BACKUP_BOOK_ID_INVALID', '作品没有改动。云书标识只能用英文字母、数字和 . _ : @ + -，且以字母或数字开头。请改好云书标识再试。'],
+    ['CLOUD_BACKUP_RESTORE_FAILED', '恢复没完成。所选位置若有没恢复完的副本，可以删掉。'],
+    ['CLOUD_BACKUP_FAILED', '云备份出错，作品没有改动。请再试一次。'],
+    ['CLOUD_BACKUP_ENDPOINT_INVALID', '地址要以 https:// 开头，不带 ?、# 和账号密码。'],
+    ['CLOUD_BACKUP_BOOK_ID_INVALID', '云书标识只能用英文、数字和 ._:@+-，开头不能是符号。'],
   ])('云备份操作失败（%s）：说出原因，不露原码（#702）', async (errorCode, expected) => {
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'cloud-backup:view') return { success: true, state: 'configured', binding: BINDING, account: ACCOUNT }
@@ -519,7 +519,7 @@ describe('ProjectBackupPanel', () => {
     await renderPanel()
 
     expect(container.querySelector('[role="alert"]')?.textContent)
-      .toBe('作品没有改动。云备份出了意外错误。请再试一次；还不行，请把这条提示反馈给我们。')
+      .toBe('云备份出错，作品没有改动。请再试一次。')
   })
 
   it('云备份打包失败、指不出原因：说明没上传，并指向能看到具体原因的本地导出（#702）', async () => {
@@ -534,7 +534,7 @@ describe('ProjectBackupPanel', () => {
     await act(async () => disclosure.click())
     await act(async () => button('立即云备份').click())
     expect(container.querySelector('[role="alert"]')?.textContent)
-      .toBe('作品没有改动。打包这部作品时出了错，没有上传。点「导出本地存档」能看到具体原因。')
+      .toBe('没有上传，打包作品时出错。可点「导出本地存档」看原因。')
   })
 
   it('云备份遇到坏审修循环：英文界面指明章号并请作者反馈，不给删除办法（#702）', async () => {
@@ -660,7 +660,7 @@ describe('ProjectBackupPanel', () => {
       operationId: expect.any(String), localEndpointAccountId: 'account-1', cloudBookId: 'cloud-book',
       generationId: 'generation-1', targetGrantId: 'cloud-target-grant',
     })
-    expect(container.textContent).toContain('没能恢复成副本')
+    expect(container.textContent).toContain('恢复没完成')
     expect(useProjectStore.getState().currentProject).toBe(PROJECT)
   })
 
@@ -791,7 +791,7 @@ describe('ProjectBackupPanel', () => {
     await act(async () => button('清除本机凭据').click())
     await act(async () => button('确认清除本机凭据').click())
 
-    expect(container.textContent).toContain('绑定状态刷新失败')
+    expect(container.textContent).toContain('本机凭据已清除')
     expect(container.textContent).not.toContain('CLOUD_BACKUP_')
   })
 

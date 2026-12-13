@@ -22,8 +22,11 @@ export interface UnsavedEdits {
   ledgers: UnsavedLedger[]
 }
 
+export type UnsavedEditsProblem = 'damaged' | 'newer' | 'unreadable'
+
 export interface UnsavedEditsChannels {
-  'unsaved-edits:read': { args: [projectId: string]; return: UnsavedEdits | null }
+  'unsaved-edits:read': { args: [projectId: string]; return: UnsavedEdits | Exclude<UnsavedEditsProblem, 'unreadable'> | null }
+  'unsaved-edits:set-aside': { args: [projectId: string]; return: void }
   'unsaved-edits:write': { args: [projectId: string, edits: UnsavedEdits | null]; return: { success: boolean } }
 }
 

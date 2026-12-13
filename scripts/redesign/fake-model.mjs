@@ -58,6 +58,9 @@ export function fixturePlotTree(facts) {
   ] }
 }
 
+export const FIXTURE_RETITLES = Object.freeze(['第七十三级台阶', '没上锁的灯室', '窗外的航标灯'])
+export const FIXTURE_RETITLES_EN = Object.freeze(['The Seventy-Third Step', 'An Unlocked Lamp Room', 'Harbour Lights'])
+
 const IMPORT_CARD = { gender: '未知', age: '30', appearance: '风衣', personality: '谨慎', background: '旧港居民', abilities: '观察',
   motivation: '查明灯塔的秘密', relationships: [], arc: '从旁观到行动', notes: '导入推演',
   currentState: { location: '旧港', powerLevel: '普通', physicalState: '正常', mentalState: '警觉', keyItems: '地图', recentEvents: '找到旧信', updatedAtChapter: 0 } }
@@ -100,6 +103,8 @@ function responseFor(prompt, { extraction, plotTree, review, characterState, imp
   if (prompt.includes('不可变小说配置 JSON 合同') || prompt.includes('Immutable novel-configuration JSON contract')) {
     return { kind: 'config', content: JSON.stringify(FIXTURE_CONFIG) }
   }
+  if (prompt.includes('【按正文起名的补充】')) return { kind: 'retitle', content: JSON.stringify({ titles: FIXTURE_RETITLES }) }
+  if (prompt.includes('[Naming from the finished text]')) return { kind: 'retitle', content: JSON.stringify({ titles: FIXTURE_RETITLES_EN }) }
   if (typeof review === 'function') {
     const custom = review(prompt)
     if (custom !== null && custom !== undefined && typeof custom !== 'string') throw new Error('replyReview 的函数只能返回文本或空值')
