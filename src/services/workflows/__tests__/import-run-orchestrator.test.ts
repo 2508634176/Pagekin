@@ -1019,22 +1019,27 @@ describe('ImportRunOrchestrator failure copy follows the import run locale', () 
       .executeStage('run-1', 'author-postprocess', 'test-runner', { cancelled: false }, callbacks)
       .catch((error: Error) => error)
 
-    expect((failure as Error).message).toContain('missing Chapter 2')
+    expect((failure as Error).message).toContain('Chapter 2 is missing')
     expect((failure as Error).message).not.toMatch(han)
     expect(storedText(getRun(), 'en-US')).toBe((failure as Error).message)
   })
 
-  it('导入记录报错在三种界面语言里都接上继续或重新导入的办法', () => {
-    const keys = Object.keys(enUS).filter((key): key is ImportRecordKey => key.startsWith('error.importRecord'))
+  it('导入记录报错在三种界面语言里都接上继续导入的办法', () => {
+    const keys = Object.keys(enUS).filter((key): key is ImportRecordKey => key.startsWith('error.importRecord') && key !== 'error.importRecordBatchMissing')
     expect(keys.length).toBeGreaterThan(0)
     for (const key of keys) {
       expect(importRecordError(shown('zh-CN'), key, { number: 2 }).message, key)
-        .toMatch(/^[^{}]+。请在导入对话框里继续这次导入；如果仍然出现，请重新导入并把这段说明反馈给我们。$/u)
+        .toMatch(/^[^{}]+。请到「小说拆解与仿写」继续导入。$/u)
       expect(importRecordError(shown('en-US'), key, { number: 2 }).message, key)
-        .toMatch(/^[^{}]+. Resume the import from the import dialog; if this keeps happening, start the import again and send us this message.$/u)
+        .toMatch(/^[^{}]+\. Continue the import in Novel breakdown & imitation\.$/u)
       expect(importRecordError(shown('ja-JP'), key, { number: 2 }).message, key)
-        .toMatch(/^[^{}]+。取り込みダイアログからこの取り込みを再開してください。/u)
+        .toMatch(/^[^{}]+。「小説の分析と模倣」で取り込みを再開してください。$/u)
     }
+  })
+
+  it('整批记录缺失时继续导入会再次失败，只说重新导入', () => {
+    expect(importRecordError(shown('zh-CN'), 'error.importRecordBatchMissing').message).toBe('已导入的记录缺了，没法继续。请重新导入，并反馈给我们。')
+    expect(importRecordError(shown('en-US'), 'error.importRecordBatchMissing').message).toMatch(/can’t continue\. Import again/u)
   })
 
   it('英文运行在日文界面续跑：收据缺章的说明与停止说明一样用日文目录，存下的记录按英文说明与英文界面逐字相同', async () => {
@@ -1046,8 +1051,8 @@ describe('ImportRunOrchestrator failure copy follows the import run locale', () 
       return { message: (failure as Error).message, stored: storedText(getRun(), 'en-US') }
     }))
 
-    const expected = 'The saved author-manuscript record is missing Chapter 2. Resume the import from the import dialog; if this keeps happening, start the import again and send us this message.'
-    const japanese = '保存済みの作者原稿の記録に第2章がありません。取り込みダイアログからこの取り込みを再開してください。繰り返し発生する場合は、取り込みをやり直して、このメッセージをお送りください。'
+    const expected = 'Chapter 2 is missing from the import record. Continue the import in Novel breakdown & imitation.'
+    const japanese = '記録に第 2 章がありません。「小説の分析と模倣」で取り込みを再開してください。'
     expect(outcomes).toEqual([{ message: expected, stored: expected }, { message: japanese, stored: expected }])
   })
 
@@ -1194,6 +1199,6 @@ describe('ImportRunOrchestrator failure copy follows the import run locale', () 
       .executeStage('run-1', 'global', 'test-runner', { cancelled: false }, callbacks)
       .catch((error: Error) => error)
 
-    expect((failure as Error).message).toBe('这次导入已由别的窗口接手，或长时间没有响应已暂停，这个窗口不能再写入。请在导入对话框里继续。')
+    expect((failure as Error).message).toBe('这个窗口的导入已停。请到「小说拆解与仿写」继续导入。')
   })
 })

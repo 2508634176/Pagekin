@@ -69,8 +69,8 @@ const invoke = (channel: string, ...args: unknown[]) => mocks.handlers.get(chann
 const sqliteFailure = () => Object.assign(new Error('database disk image is malformed'), { name: 'SqliteError', code: 'SQLITE_CORRUPT' })
 const RAW = /SqliteError|malformed|SQLITE_/u
 const CHECK_FAILED = {
-  'zh-CN': '已经导入的内容没有受影响。导入没能继续：校验没有通过。请重试；如果仍然出现，请把这段说明反馈给我们。',
-  'en-US': 'Content already imported is unaffected. The import could not continue because a check failed. Try again; if it keeps happening, send us this message.',
+  'zh-CN': '导入没能继续，已导入的都在。请重试。',
+  'en-US': 'The import could not continue. What was imported is kept. Try again.',
 }
 
 const WRITES = [
@@ -144,10 +144,10 @@ describe('导入运行失败的说明与 master 逐字相同且随导入运行�
     mocks.runs.restart.mockImplementation(() => { throw new Error('IMPORT_RUN_AUTHOR_RESTART_FORBIDDEN') })
     mocks.runs.get.mockReturnValue({ locale: 'en-US' })
     expect(shownFor(await received('db:import-run-restart', ['run', 'next-run', PATH]), 'en-US'))
-      .toBe('An author-manuscript import cannot be restarted. Resume the original import to finish publishing and post-processing.')
+      .toBe('A manuscript import can’t be restarted. Click Continue import.')
     mocks.runs.get.mockReturnValue({ locale: 'zh-CN' })
     expect(shownFor(await received('db:import-run-restart', ['run', 'next-run', PATH]), 'zh-CN'))
-      .toBe('作者原稿导入不能重新开始。请继续原来的这次导入，完成发布和后处理。')
+      .toBe('原稿导入不能重来，请点「继续导入」。')
   })
 
   it('文件检查过期', async () => {
@@ -161,7 +161,7 @@ describe('导入运行失败的说明与 master 逐字相同且随导入运行�
     mocks.runs.get.mockReturnValue({ locale: 'en-US' })
     for (const [channel, args, repository] of WRITES) {
       expect(shownFor(await received(channel, args), 'en-US'), channel)
-        .toBe('The project was switched or reopened, and this action belonged to the earlier session, so it was rejected. Repeat it in the project that is open now.')
+        .toBe('The book was switched or reopened. Try again in the current book.')
       expect(repository, channel).not.toHaveBeenCalled()
     }
   })

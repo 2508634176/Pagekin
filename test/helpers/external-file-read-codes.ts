@@ -11,7 +11,7 @@ function codesIn(files: string[], pattern: RegExp): string[] {
 
 export function secureFileSystemCodes(files: readonly string[]): string[] {
   const sources = files.filter(file => path.posix.dirname(file) === 'electron/security' && /\.(ts|m|cs|ps1)$/.test(file))
-  return codesIn(sources.map(file => path.resolve(file)), /SECURE_FS_[A-Z0-9_]+/g)
+  return codesIn([...sources, 'src/shared/file-helper.ts'].map(file => path.resolve(file)), /SECURE_FS_[A-Z0-9_]+/g)
 }
 
 export function externalFileGrantCodes(): string[] {
@@ -19,9 +19,9 @@ export function externalFileGrantCodes(): string[] {
 }
 
 export const READ_FAILURE_TEXT = {
-  SECURE_FS_INVALID_TEXT: '这个文件不是 UTF-8 编码的文本。请用文本编辑器另存为 UTF-8 后重新导入。',
-  SECURE_FS_FILE_TOO_LARGE: '这个文件超过 64 MB，读不进来。请拆成几个小文件后重新导入。',
-  SECURE_FS_OPEN_FAILED: '系统不让打开这个文件。请把它复制到桌面等普通文件夹，再重新导入。',
+  SECURE_FS_INVALID_TEXT: '文件编码不对，请用文本编辑器另存为 UTF-8 再导入。',
+  SECURE_FS_FILE_TOO_LARGE: '文件超过 64 MB，请拆小后重新导入。',
+  SECURE_FS_OPEN_FAILED: '系统不让打开这个文件，请复制到桌面再导入。',
   SECURE_FS_FILE_IN_USE: '这个文件正被别的程序占用。请关掉打开它的程序，再重新导入。',
   SECURE_FS_HELPER_UNAVAILABLE: '作品还在，手写的设定和正文照常保存。书童的文件助手用不了，多半是被杀毒软件拦截了，所以 AI 写作、导入文件和导出小说用不了。请在杀毒软件的隔离区恢复它并设为信任，或重新安装书童。',
   SECURE_FS_HELPER_UNAVAILABLE_MACOS: '作品还在，手写的设定和正文照常保存。书童的文件助手用不了，所以 AI 写作、导入文件和导出小说用不了。请重新安装书童。',

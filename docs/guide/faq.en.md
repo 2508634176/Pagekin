@@ -31,6 +31,7 @@ The app does not provide model accounts, cloud generation, or promotional messag
 Find the message you see, and follow the steps in the installation guide:
 
 - Windows says "Windows protected your PC": see [how to continue the installation](install.en.md#windows-protected-your-pc).
+- Windows 11 says that Smart App Control blocked Pagekin: see [Smart App Control](install.en.md#smart-app-control-on-windows-11-blocked-pagekin).
 - On Windows, you see "Pagekin is missing a file" or "Pagekin’s file helper won’t run", or your antivirus software reports a Pagekin file: the antivirus software may have blocked or deleted a file that Pagekin needs. See [Antivirus software blocked or deleted a file](install.en.md#antivirus-software-blocked-or-deleted-a-file).
 - macOS says that the app can't be opened or verified: see the steps for [macOS 15 and later](install.en.md#open-pagekin-on-macos-15-and-later) or [macOS 14 and earlier](install.en.md#open-pagekin-on-macos-14-and-earlier).
 - On macOS, you see "Pagekin is missing a file" or "Pagekin’s file helper won’t run": your books are safe. Reinstall Pagekin by following the [macOS steps](install.en.md#macos-apple-silicon-and-intel).

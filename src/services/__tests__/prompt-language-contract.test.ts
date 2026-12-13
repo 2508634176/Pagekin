@@ -38,6 +38,7 @@ const REQUIRED_CORE_KEYS = [
   'extract_initial_characters',
   'infer_novel_config_with_vectors',
   'infer_single_chapter_blueprint',
+  'retitle_chapter',
 ] as const
 
 function placeholders(value: string): string[] {

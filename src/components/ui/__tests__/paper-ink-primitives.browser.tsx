@@ -133,6 +133,13 @@ describe('Button 纸墨六种', () => {
     expect(tokens.color).toBe(value('--ink'))
   })
 
+  it('侧页、弹层、遮罩、对话框、命令式弹窗、提示栈一层高过一层', async () => {
+    const tokens = getComputedStyle(await mount(<p>正文</p>))
+    const layers = ['--z-sheet', '--z-popover', '--z-scrim', '--z-dialog', '--z-prompt', '--z-toast'].map((name) => Number(tokens.getPropertyValue(name)))
+    expect(layers[0]).toBeGreaterThan(0)
+    for (const [index, layer] of layers.entries()) if (index > 0) expect(layer).toBeGreaterThan(layers[index - 1])
+  })
+
   it.each(['light', 'dark'] as const)('%s 主题禁用按钮是没上墨的平面：不透明、墨色薄雾底、撤掉受光', async (theme) => {
     const container = await mount(
       <div style={{ display: 'flex', gap: 12 }}>

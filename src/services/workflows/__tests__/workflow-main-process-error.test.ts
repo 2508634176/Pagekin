@@ -16,8 +16,8 @@ describe('workflow failures carrying a main-process error (#466)', () => {
 
   it('带名字的错误类转来的会话失效码同样按界面语言解释（#474）', () => {
     const stale = failureOf('ProjectSessionStaleError: PROJECT_SESSION_STALE')
-    expect(fail('en-US', stale).message).toBe('The finalization transaction was not committed. The project was switched or reopened, and this action belonged to the earlier session, so it was rejected. Repeat it in the project that is open now.')
-    expect(fail('zh-CN', stale).message).toBe('定稿事务未提交：项目已切换或重新打开，这次操作属于之前打开的项目，已拒绝执行。请在当前打开的项目里重新操作。')
+    expect(fail('en-US', stale).message).toBe('The finalization transaction was not committed. The book was switched or reopened. Try again in the current book.')
+    expect(fail('zh-CN', stale).message).toBe('定稿事务未提交：作品切换过或重新打开过，请在当前作品里再操作一次。')
   })
 
   it('未登记的错误码不进说明，保留在 code 上（#787）', () => {

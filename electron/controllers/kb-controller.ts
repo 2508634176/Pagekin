@@ -16,7 +16,7 @@ import { rankPassages, rerankRecallCount } from '../rerank'
 import type { ImportRunExecutionAuthority } from '../../src/shared/import-run'
 import { knowledgeBaseLoader } from '../services/knowledge-base-loader'
 import { knowledgeFailureCode } from '../services/knowledge-base-failure'
-import { mainText } from '../i18n'
+import { mainT, mainText } from '../i18n'
 import { getCurrentProjectPath } from '../database'
 import { projectAccess } from '../services/project-access'
 import { assertRequiredExpectedProjectPath } from '../utils/project-context'
@@ -71,11 +71,7 @@ function legacyMigrationBlockedFailure() {
     success: false as const,
     errorCode: LEGACY_VECTOR_MIGRATION_BLOCKED,
     failure: { code: LEGACY_VECTOR_MIGRATION_BLOCKED },
-    error: text(
-      '旧版知识库数据需要先修复后才能继续。请修正项目中的 vectors.json，然后重试。',
-      'Legacy knowledge-base data must be repaired before continuing. Fix vectors.json in the project, then try again.',
-      '旧版のナレッジベースを修復する必要があります。プロジェクトのvectors.jsonを修正してから再試行してください。',
-    ),
+    error: mainT(app.getLocale(), 'error.legacyVectorMigrationBlocked'),
   }
 }
 

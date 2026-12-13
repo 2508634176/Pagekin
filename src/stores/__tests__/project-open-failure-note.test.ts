@@ -35,9 +35,9 @@ beforeEach(() => {
 
 describe('打开作品被路径限制拦下时显示主进程给的具体说明（#899）', () => {
   it.each([
-    ['zh-CN', '打不开项目数据库'],
-    ['en-US', 'too deep to open the project database'],
-    ['ja-JP', 'プロジェクトのデータベースを開けません'],
+    ['zh-CN', '路径超过 85 字符'],
+    ['en-US', 'over 85 characters'],
+    ['ja-JP', '85 文字を超えています'],
   ] as const)('%s', async (locale: InterfaceLocale, specific) => {
     useLocaleStore.setState({ locale: locale === 'ja-JP' ? 'en-US' : locale, interfaceLocale: locale, initialized: true })
     invoke.mockImplementation(async (channel: string, _target: unknown, requestToken: string) => (
