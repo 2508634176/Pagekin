@@ -112,5 +112,5 @@
 
 - 蓝图的章节标题要求只有 `src/services/chapter-title-rules.ts` 一份，中英文各一段，放在内置 `chapter_blueprint_chunk` 的 `content` 里。不放 `systemSuffix`：那一段会追加给作者的自定义模板，等于强加给作者。
 - 作者保存自定义提示词时，`content` 是保存当时内置内容的快照。更早保存的快照里没有这段要求，以作者的为准，不补。
-- 单章兜底请求不用模板的 `content`，所以解析出的模板带着这段要求时，兜底请求才附上同一段。
+- 单章兜底请求不用模板的 `content`，所以解析出的模板带着这段要求时，兜底请求才附上同一段。作者写的创作指导（`taskGuidance`）在兜底请求里也要带上，否则默认要求会盖过作者的。
 - `planningTargetInstruction` 的「辅助字段可简写」在蓝图里不包括 title。主进程按原文核对这句，只改这一个函数。

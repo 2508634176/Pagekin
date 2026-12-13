@@ -337,6 +337,26 @@ afterEach(() => {
   useProjectStore.setState({ currentProject: null })
 })
 
+async function requestsFor(writingLanguage: 'zh-CN' | 'en-US') {
+  const tasks: GenerationTask[] = []
+  const session = generationSession(async task => {
+    tasks.push(task)
+    return task.purpose.includes(':compact-single:')
+      ? directoryOutcome(blueprintJson([1]), tasks.length, 'stop', task.purpose)
+      : directoryOutcome('{"blueprints":[', tasks.length, 'length', task.purpose)
+  })
+  await new GenerateDirectoryCommand(
+    { mode: 'full', count: 1 },
+    { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 1 } },
+    { createRuntime: vi.fn(async () => testRuntime(session)) },
+  ).execute({ step: {}, context: { ...workflowContext(), writingLanguage }, callbacks: stepCallbacks() })
+  expect(tasks.map(task => task.purpose)).toEqual([
+    'chapter-blueprint-directory',
+    'chapter-blueprint-directory:compact-single:chapter-1',
+  ])
+  return tasks.map(task => task.messages.map(message => message.content).join('\n'))
+}
+
 describe('GenerateDirectoryCommand', () => {
   it('uses finalized authority as the default append start when no explicit range is supplied', async () => {
     authoritySequenceResult = {
@@ -1075,26 +1095,6 @@ describe('GenerateDirectoryCommand', () => {
   describe('章节标题要求', () => {
     const rulesHeading = { 'zh-CN': '【章节标题要求】', 'en-US': '[Chapter title requirements]' } as const
 
-    async function requestsFor(writingLanguage: 'zh-CN' | 'en-US') {
-      const tasks: GenerationTask[] = []
-      const session = generationSession(async task => {
-        tasks.push(task)
-        return task.purpose.includes(':compact-single:')
-          ? directoryOutcome(blueprintJson([1]), tasks.length, 'stop', task.purpose)
-          : directoryOutcome('{"blueprints":[', tasks.length, 'length', task.purpose)
-      })
-      await new GenerateDirectoryCommand(
-        { mode: 'full', count: 1 },
-        { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 1 } },
-        { createRuntime: vi.fn(async () => testRuntime(session)) },
-      ).execute({ step: {}, context: { ...workflowContext(), writingLanguage }, callbacks: stepCallbacks() })
-      expect(tasks.map(task => task.purpose)).toEqual([
-        'chapter-blueprint-directory',
-        'chapter-blueprint-directory:compact-single:chapter-1',
-      ])
-      return tasks.map(task => task.messages.map(message => message.content).join('\n'))
-    }
-
     it.each(['zh-CN', 'en-US'] as const)('%s 的成批请求和单章兜底请求都只带一份标题要求，不再要求短标题', async writingLanguage => {
       stubIpcInvoke(successfulCommitHandler())
       for (const request of await requestsFor(writingLanguage)) {
@@ -1124,6 +1124,20 @@ describe('GenerateDirectoryCommand', () => {
         await promptCatalog.commit({ action: 'delete', ...owner, key: template.key, writingLanguage })
       }
     })
+  })
+
+  it.each([
+    ['zh-CN', '章名一律两个字，只写到第{{m}}章', '章名一律两个字，只写到第1章'],
+    ['en-US', 'Two-word titles only, up to chapter {{m}}', 'Two-word titles only, up to chapter 1'],
+  ] as const)('%s 作者写的创作指导在成批请求和单章兜底请求里都有', async (writingLanguage, taskGuidance, rendered) => {
+    stubIpcInvoke(successfulCommitHandler())
+    const template = { ...getBuiltinPromptTemplate('chapter_blueprint_chunk', writingLanguage)!, taskGuidance }
+    await promptCatalog.commit({ action: 'save', scope: 'global', template })
+    try {
+      for (const request of await requestsFor(writingLanguage)) expect(request).toContain(rendered)
+    } finally {
+      await promptCatalog.commit({ action: 'delete', scope: 'global', key: template.key, writingLanguage })
+    }
   })
 
   it('commits no directory facts when the single-item replacement is also length-truncated', async () => {

@@ -26,8 +26,8 @@ export const I1216_SCENARIOS = {
     for (const [chapterNumber, placeholder] of Object.entries(OUTLINE_TITLES)) {
       const title = after[chapterNumber]
       assert.ok(title && !title.includes(placeholder), `第 ${chapterNumber} 章没有照抄大纲章名：${title}`)
-      assert.ok([...title].length <= 15 && !/^第.+章/u.test(title), `第 ${chapterNumber} 章章名不超过 15 个字、不带章号：${title}`)
-      await blueprint.plan(page).getByText(title, { exact: true }).waitFor({ state: 'visible' })
+      assert.ok([...title].length <= 15 && !/^第[0-9零〇一二两三四五六七八九十百]+章/u.test(title), `第 ${chapterNumber} 章章名不超过 15 个字、不带章号：${title}`)
+      await blueprint.planItem(page, chapterNumber).getByText(title, { exact: true }).waitFor({ state: 'visible' })
     }
     await shoot('real-1216-blueprint-titles')
     return { before, after }

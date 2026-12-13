@@ -9,7 +9,7 @@ import {
   type WorkflowGenerationRuntimeDependencies,
 } from './base-command'
 import type { BlueprintRangeCommitReceipt } from '../../../../electron/repositories/blueprint-repository'
-import { composePromptSystemRole, resolvePromptTemplate } from '../../prompt-templates'
+import { composePromptSystemRole, renderPromptTaskGuidance, resolvePromptTemplate } from '../../prompt-templates'
 import { CHAPTER_TITLE_RULES_EN, CHAPTER_TITLE_RULES_ZH } from '../../chapter-title-rules'
 import { DirectoryPromptBuilder } from '../../prompts/prompt-builder'
 import { type GenerationTask } from '../../generation/generation-harness'
@@ -162,6 +162,7 @@ function buildCompactBlueprintTask(input: {
   writingLanguage: NonNullable<CommandExecuteParams['context']['writingLanguage']>
   bridgeContract: string
   titleRules: string
+  creativeGuidance: string
   diagnostic?: { code: string; path: string; field: string }
 }): GenerationTask {
   const facts = {
@@ -186,7 +187,7 @@ function buildCompactBlueprintTask(input: {
     promptLanguageText(input.writingLanguage, '【输出合同】', '[Output contract]'),
     blueprintSemanticGenerationContract(input.writingLanguage),
     input.bridgeContract,
-    ...(input.titleRules ? [input.titleRules] : []),
+    ...[input.titleRules, input.creativeGuidance].filter(Boolean),
     promptLanguageText(
       input.writingLanguage,
       `【精确 JSON 形状】{"blueprints":[{"chapterNumber":${input.chapterNumber},"title":"章名","role":"简短结构标签","purpose":"一句简洁陈述","keyEvents":"简洁事件摘要","characters":["完整姓名"],"relationships":[],"suspenseHook":"一句简洁陈述"}]}`,
@@ -311,6 +312,13 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         ...(nextStart ? [{ chapterNumber: after, startState: nextStart }] : []),
       ])
     }
+    const chapterListOf = (validatedPrefix: readonly ChapterBlueprint[]) => [...existingBlueprints, ...validatedPrefix].slice(-100)
+      .map(chapter => promptLanguageText(
+        writingLanguage,
+        `第${chapter.chapterNumber}章 ${chapter.title}：${chapter.keyEvents}`,
+        `Chapter ${chapter.chapterNumber} — ${chapter.title}: ${chapter.keyEvents}`,
+      ))
+      .join('\n') || promptLanguageText(writingLanguage, '（首批生成，尚无前置章节）', '(first batch; no preceding chapters)')
     const compactTaskFor = (
       item: number,
       validatedPrefix: readonly ChapterBlueprint[],
@@ -330,6 +338,16 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         writingLanguage,
         bridgeContract: bridgeContract(validatedPrefix, [item]),
         titleRules: template.content.includes(titleRules) ? titleRules : '',
+        creativeGuidance: renderPromptTaskGuidance(template, {
+          novel_architecture: architecture,
+          chapter_list: chapterListOf(validatedPrefix),
+          number_of_chapters: String(totalChapters),
+          n: String(item),
+          m: String(item),
+          global_guidance: novelConfig.globalGuidance || '',
+          genre: modelFacts.genre,
+          pacing_guidance: (context.data.pacingGuidance as string) || '',
+        }, writingLanguage),
         diagnostic,
       })
     )
@@ -349,17 +367,9 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         callbacks.setProgress(Math.round(
           ((batchStart - startChapter) / chapterNumbers.length) * 90,
         ))
-        const previous = [...existingBlueprints, ...validatedPrefix]
-        const chapterList = previous.slice(-100)
-          .map(chapter => promptLanguageText(
-            writingLanguage,
-            `第${chapter.chapterNumber}章 ${chapter.title}：${chapter.keyEvents}`,
-            `Chapter ${chapter.chapterNumber} — ${chapter.title}: ${chapter.keyEvents}`,
-          ))
-          .join('\n')
         const prompt = new DirectoryPromptBuilder(template, writingLanguage)
           .withNovelArchitecture(architecture)
-          .withChapterList(chapterList || promptLanguageText(writingLanguage, '（首批生成，尚无前置章节）', '(first batch; no preceding chapters)'))
+          .withChapterList(chapterListOf(validatedPrefix))
           .withNumberOfChapters(totalChapters)
           .withN(batchStart)
           .withM(batchEnd)
