@@ -28,10 +28,12 @@ const ARCHITECTURE = ['premise', 'worldbuilding']
 
 export function sandboxProblems(processes) {
   const renderers = processes.filter(({ args }) => args.includes('--type=renderer'))
+  const mains = processes.filter(({ args }) => !args.some(arg => arg.startsWith('--type=')))
   return [
     ...(renderers.length === 0 ? ['没有找到渲染进程'] : []),
     ...renderers.filter(({ seccomp }) => seccomp !== 2).map(({ pid, seccomp }) => `渲染进程 ${pid} 的 Seccomp 是 ${seccomp}，应为 2`),
-    ...processes.filter(({ args, apparmor }) => !args.some(arg => arg.startsWith('--type=')) && !apparmor.startsWith(PACKAGE))
+    ...(mains.length === 0 ? ['没有找到主进程'] : []),
+    ...mains.filter(({ apparmor }) => !apparmor.startsWith(PACKAGE))
       .map(({ pid, apparmor }) => `主进程 ${pid} 没有套用 AppArmor 配置：${apparmor}`),
     ...processes.filter(({ args }) => args.some(arg => /^--(no-sandbox|disable-setuid-sandbox|disable-namespace-sandbox|disable-seccomp-filter-sandbox)$/.test(arg)))
       .map(({ pid, args }) => `进程 ${pid} 关掉了沙箱：${args.join(' ')}`),
