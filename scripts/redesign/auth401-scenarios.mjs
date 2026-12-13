@@ -26,7 +26,7 @@ async function writeAndReadFailure(page) {
 }
 
 function assertKeyCopy(shown) {
-  assert.match(shown, /Key 失效或余额不足/u, '说明是密钥或余额问题')
+  assert.match(shown, /API Key 无效或没余额/u, '说明是密钥或余额问题')
   assert.match(shown, /「设置 → AI 模型」/u, '指向设置里改密钥')
   assert.doesNotMatch(shown, /没有返回完整结果|模型未返回可见内容|AI 未正常完成生成|Invalid token|balance|20015|30001/u, '不再显示笼统原因，也不露响应正文')
 }

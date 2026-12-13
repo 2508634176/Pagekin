@@ -67,7 +67,7 @@ export default function ModelsSection({ purposes, header }: { purposes: ModelPro
             title={text('还没有配置检索模型', 'No retrieval model yet', '検索モデルが未設定です')}
             actions={<Button variant="secondary" onClick={signUp}><ExternalLink size={14} aria-hidden="true" />{text('去 SiliconFlow 免费注册', 'Sign up free at SiliconFlow', 'SiliconFlow に無料登録')}</Button>}
           >
-            <p>{text('找回伏笔和前文要用它。免费注册，填入 API Key 即可。', 'Recalling foreshadowing and earlier chapters needs it. Sign up free and add your API key.', '伏線や前の章を探すのに必要です。無料登録して API Key を入力すれば使えます。')}</p>
+            <p>{text('找回前文要用它。可在 SiliconFlow 免费注册。', 'It recalls earlier chapters. Sign up free at SiliconFlow.', '前の章を探すのに必要です。SiliconFlow で無料登録できます。')}</p>
             {section.models.length > 0 && <p>{text('已经添加过的话，在下面的「更多」菜单里把它设为默认。', 'If you already added one, make it the default from its “More” menu below.', '追加済みの場合は、下の「その他の操作」メニューからデフォルトに設定してください。')}</p>}
           </Notice>
         )

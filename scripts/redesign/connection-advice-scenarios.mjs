@@ -16,7 +16,7 @@ const CASES = [
   ['402', 402, '{"error":{"message":"Insufficient Balance"}}', '余额或额度不足，请充值或换一个 API Key。'],
   ['403', 403, '{"error":{"message":"Forbidden"}}', 'API Key 不可用，请检查或换一个。'],
   ['404-model', 404, '{"error":{"code":"model_not_found","message":"The model does not exist"}}', '没有这个模型，请换一个模型名称。'],
-  ['404-address', 404, '{"error":"Not Found"}', 'Base URL 不对，请照服务商的文档填写。'],
+  ['404-address', 404, '{"error":"Not Found"}', 'Base URL 不对。多数以 /v1 结尾，请照文档改。'],
   ['429', 429, '', '请求太频繁或额度用完，请等一分钟再试，或查看额度。'],
   ['html', 200, PAGE, '这个 Base URL 打开的是网页，请照服务商的文档填写。'],
   ['empty', 200, finished({ content: '' }, 'stop'), '模型没有回复，请换一个模型。'],

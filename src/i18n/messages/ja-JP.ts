@@ -415,7 +415,7 @@ export const jaJP = {
   'error.connectionTestKeyRejected': 'この API Key は使えません。確認するか、別のものを入力してください。',
   'error.connectionTestNoBalance': '残高または利用枠が足りません。チャージするか、別の API Key を使ってください。',
   'error.connectionTestModelNotFound': 'このモデルは見つかりません。別のモデル名にしてください。',
-  'error.connectionTestAddressNotFound': 'Base URL が違います。プロバイダーのドキュメントにあるものを入力してください。',
+  'error.connectionTestAddressNotFound': 'Base URL が違います。多くは /v1 で終わります。プロバイダーのドキュメントを確認してください。',
   'error.connectionTestRateLimited': 'リクエストが多すぎるか、利用枠を使い切りました。1分待つか、利用枠を確認してください。',
   'error.connectionTestWebPage': 'この Base URL は Web ページのものです。プロバイダーのドキュメントにあるものを入力してください。',
   'error.connectionTestEmptyReply': 'モデルから応答がありません。別のモデルにしてください。',

@@ -413,7 +413,7 @@ export const enUS = {
   'error.connectionTestKeyRejected': 'This API key does not work. Check it or use another one.',
   'error.connectionTestNoBalance': 'Not enough balance or quota. Top up or use another API key.',
   'error.connectionTestModelNotFound': 'This model does not exist. Choose another model name.',
-  'error.connectionTestAddressNotFound': 'The Base URL is wrong. Copy it from the provider’s docs.',
+  'error.connectionTestAddressNotFound': 'The Base URL is wrong. Most end in /v1. Check the provider’s docs.',
   'error.connectionTestRateLimited': 'Too many requests, or the quota is used up. Wait a minute, or check your quota.',
   'error.connectionTestWebPage': 'This Base URL opens a web page. Copy the right one from the provider’s docs.',
   'error.connectionTestEmptyReply': 'The model sent no reply. Try another model.',
