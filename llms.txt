@@ -1,13 +1,13 @@
 # Pagekin (书童), formerly AI Novel Writer (AI 小说作家)
 
-> Pagekin (书童, formerly AI Novel Writer) is a free, open-source (GPL-3.0) desktop application for Windows and macOS for writing long novels and serialized web fiction with AI. It guides a book through setup, story architecture, chapter blueprints, drafting, review, revision, and finalization. Books are stored locally, and authors connect their own model. Supported protocols include OpenAI-compatible Chat Completions, OpenAI Responses, Anthropic Messages, and native Google Gemini. Local models can run through Ollama.
+> Pagekin (书童, formerly AI Novel Writer) is a free, open-source (GPL-3.0) desktop application for Windows, macOS, and Linux (preview) for writing long novels and serialized web fiction with AI. It guides a book through setup, story architecture, chapter blueprints, drafting, review, revision, and finalization. Books are stored locally, and authors connect their own model. Supported protocols include OpenAI-compatible Chat Completions, OpenAI Responses, Anthropic Messages, and native Google Gemini. Local models can run through Ollama.
 
 Key facts:
 
-- Platforms: Windows x64, macOS Apple Silicon (arm64), macOS Intel (x64). Installers are published on GitHub Releases. The Windows installer is not code-signed; the macOS installers are ad-hoc signed and not notarized.
+- Platforms: Windows x64, macOS Apple Silicon (arm64), macOS Intel (x64), and Ubuntu 24.04 Desktop x64 (preview). Installers are published on GitHub Releases. The Windows installer is not code-signed; the macOS installers are ad-hoc signed and not notarized; the Linux deb is unsigned and has no in-app updates.
 - Interface languages: Chinese, English, and partial Japanese (interface frame and error messages). Books can be written in Chinese or English.
 - Model presets: DeepSeek, SiliconFlow, BigModel (Zhipu), OpenAI, xAI (Grok), Google Gemini, Ollama (local), NovelAI, and custom OpenAI-compatible endpoints. The app does not provide or host models.
-- Data: books live in the user's book folder and a local SQLite database. Model settings and API keys are stored in the app data directory on the user's computer (`%APPDATA%\ai-novel-writer-data` on Windows, `~/Library/Application Support/ai-novel-writer-data` on macOS).
+- Data: books live in the user's book folder and a local SQLite database. Model settings and API keys are stored in the app data directory on the user's computer (`%APPDATA%\ai-novel-writer-data` on Windows, `~/Library/Application Support/ai-novel-writer-data` on macOS, `~/.config/ai-novel-writer-data` on Linux).
 - Workflow: library, setup, architecture (premise, cast, worldbuilding, plot outline), chapter blueprints, single-chapter drafting with AI review and diff-based revision, finalization, run sheet for generation runs, plot threads, knowledge base, version history, export to Markdown or plain text, local and WebDAV backups.
 - Novel breakdown and imitation: import a reference novel (.txt, .md, .epub); AI breaks down its structure, extracts its style, infers chapter blueprints, and produces imitation constraints.
 - Continuation: import an existing manuscript as finalized chapters and continue writing from it; in the prose editor, selected text can be continued, refined, expanded, or rewritten as dialogue.
@@ -37,7 +37,7 @@ Detailed user guides, each also available in Chinese (`.zh.md`):
 
 ## Downloads
 
-- [Latest release](https://github.com/EthanYoQ/Pagekin/releases/latest): Windows and macOS installers
+- [Latest release](https://github.com/EthanYoQ/Pagekin/releases/latest): Windows and macOS installers, and a Linux preview package when one is available
 - [1.3.0 release notes](https://github.com/EthanYoQ/Pagekin/releases/tag/v1.3.0): changes in the Paper and Ink interface release
 - [All releases](https://github.com/EthanYoQ/Pagekin/releases): release history
 

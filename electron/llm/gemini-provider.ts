@@ -86,10 +86,12 @@ export class GeminiProvider implements ILLMProvider {
     }
     return { contents, systemInstruction }
   }
-  async generate(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMGenerateOptions): Promise<LLMResponse> {
-    const baseUrl = model.baseUrl.replace(/\/$/, '')
-    const url = `${baseUrl}/v1beta/models/${model.modelName}:generateContent`
 
+  requestUrl(model: ModelProfile): string {
+    return `${model.baseUrl.replace(/\/$/, '')}/v1beta/models/${model.modelName}:generateContent`
+  }
+
+  async generate(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMGenerateOptions): Promise<LLMResponse> {
     const { contents, systemInstruction } = this.toGeminiContents(messages)
 
     const generationConfig: Record<string, unknown> = {
@@ -111,7 +113,7 @@ export class GeminiProvider implements ILLMProvider {
       body.systemInstruction = { parts: [{ text: systemInstruction }] }
     }
 
-    const res = await modelFetch(url, {
+    const res = await modelFetch(this.requestUrl(model), {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -121,37 +123,24 @@ export class GeminiProvider implements ILLMProvider {
       signal: opts.signal,
     })
 
-    const read = await readProviderJson(res, model.apiKey)
+    const read = await readProviderJson(res, model)
     if (!read.ok) return read.failure
 
     const data = read.data as {
       candidates?: Array<{
-        content?: { parts?: Array<{ text?: string }> }
+        content?: { parts?: Array<{ text?: string; thought?: boolean }> }
         finishReason?: string | null
       }>
       usageMetadata?: GeminiUsageMetadata
     }
 
-    const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? ''
+    const parts = data.candidates?.[0]?.content?.parts ?? []
+    const text = parts.filter(part => !part.thought).map(part => part.text ?? '').join('')
     const finishReason = this.normalizeFinishReason(data.candidates?.[0]?.finishReason)
     const usage = data.usageMetadata ? geminiTokenUsage(data.usageMetadata) : undefined
 
-    if (finishReason === 'stop') {
-      return {
-        success: true,
-        content: text,
-        usage,
-        finishReason,
-      }
-    }
-
-    return {
-      success: false,
-      content: text,
-      usage,
-      finishReason,
-      error: 'LLM_RESPONSE_INCOMPLETE',
-    }
+    const thinking = parts.some(part => part.thought) || Boolean(data.usageMetadata?.thoughtsTokenCount)
+    return read.settle({ content: text, finishReason, usage, thinking })
   }
 
   async generateStream(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMStreamOptions): Promise<void> {

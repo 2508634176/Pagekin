@@ -653,7 +653,7 @@ export interface LLMChannels {
   }
   'llm:test-connection': {
     args: [model: ModelProfile, creativeStrategy?: CreativeStrategy]
-    return: { success: boolean; failure?: Failure }
+    return: ConnectionTestResult
   }
 }
 
@@ -809,8 +809,19 @@ export type LLMResponse =
   | (LLMResponseBase & { success: true; finishReason: 'stop' })
   | (LLMResponseBase & {
       success: false
-      finishReason: Exclude<LLMFinishReason, 'stop'>
+      finishReason: LLMFinishReason
+      thinking?: boolean
     })
+
+export interface ConnectionTestRequest {
+  url: string
+  status?: number
+  body?: string
+}
+
+export type ConnectionTestResult =
+  | { success: true; thinkingOnly?: boolean }
+  | { success: false; failure?: Failure; request?: ConnectionTestRequest }
 
 export type LLMFinishReason =
   | 'stop'

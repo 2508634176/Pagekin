@@ -22,4 +22,4 @@
 
 写完一章可以先核对三件事。出场人物在当时的状态是否合理。本章到期的伏笔有没有交代。上一章改过的物件或线索是否还和本章接得上。
 
-书童是免费开源的 [AI 小说写作软件](../README.md)，支持 Windows 和 macOS。作品存在本机，模型由作者配置。使用云端模型时，相关文字会发送给所选服务商，调用可能收费。[下载 Pagekin](https://github.com/EthanYoQ/Pagekin/releases/latest)
+书童是免费开源的 [AI 小说写作软件](../README.md)，支持 Windows 和 macOS，另有 Linux 预览版。作品存在本机，模型由作者配置。使用云端模型时，相关文字会发送给所选服务商，调用可能收费。[下载 Pagekin](https://github.com/EthanYoQ/Pagekin/releases/latest)
