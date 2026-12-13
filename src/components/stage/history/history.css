@@ -1,4 +1,3 @@
-/* ================= 版本历史：章节 / 版本时间线 / 只读对比 ================= */
 .stage-hist-frame {
   container-type: inline-size;
   min-height: 0;
@@ -82,7 +81,6 @@
   font-weight: 600;
 }
 
-/* 还没有稿的章淡一级；章名与正文同字号，用二级墨色仍够 4.5:1 */
 .stage-hist-chapter[data-empty] {
   color: var(--ink-2);
 }
@@ -110,7 +108,6 @@
   color: var(--ink-3);
 }
 
-/* 选中行的底色比面板深，序号与说明是小字，提一级墨色才够 4.5:1 */
 .stage-hist-chapter[aria-current='true'] .stage-hist-no,
 .stage-hist-chapter[aria-current='true'] small {
   color: var(--ink-2);
@@ -326,7 +323,6 @@
   text-decoration-color: var(--danger);
 }
 
-/* 运行侧页展开后内容区变窄：章节与版本两列收窄，对比仍有可读的宽度 */
 @container (max-width: 1040px) {
   .stage-hist {
     grid-template-columns: 180px 240px minmax(0, 1fr);
@@ -341,7 +337,6 @@
   }
 }
 
-/* 运行侧页开着时（1440 宽内容区约 770px，1280 宽约 610px）改两栏：章节一栏，各稿在上、对比在下。放在文件末尾，覆盖上面的基础样式 */
 @container (max-width: 880px) {
   .stage-hist {
     grid-template-columns: 168px minmax(0, 1fr);

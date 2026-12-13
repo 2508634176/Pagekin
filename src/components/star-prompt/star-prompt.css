@@ -69,7 +69,7 @@
   line-height: 1.6;
 }
 
-.survey-prompt-link {
+:is(.survey-prompt-link, .usage-stats-link) {
   padding: 0;
   border: 0;
   border-radius: var(--radius-sm);
@@ -82,7 +82,7 @@
   cursor: pointer;
 }
 
-.survey-prompt-link:hover {
+:is(.survey-prompt-link, .usage-stats-link):hover {
   color: var(--accent-hover);
 }
 

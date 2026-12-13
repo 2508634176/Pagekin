@@ -31,7 +31,6 @@ export const M33CHAP_SCENARIOS = {
     const chapters = spine.getByRole('list', { name: 'Chapters' })
     if (!await chapters.isVisible()) await spine.locator('[data-stage="manuscript"]').click()
     await chapters.getByRole('button', { name: /^2\D/u }).click()
-    // 打开作品时会核对库结构，触发器要等作品打开后再加。
     withBook(context.samplePath, database => database.exec(`CREATE TRIGGER m33chap_fail BEFORE INSERT ON drafts_all
       BEGIN SELECT RAISE(ABORT, 'database disk image is malformed'); END;`))
     const view = stage.root(page).locator('.stage-ch')

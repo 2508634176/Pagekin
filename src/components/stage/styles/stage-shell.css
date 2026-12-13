@@ -1,4 +1,3 @@
-/* ================= 外壳根、兜底与通用重置 ================= */
 .stage-root {
   width: 100%;
   height: 100%;
@@ -19,12 +18,10 @@
   overflow: hidden;
 }
 
-/* 只重置外壳自己的按钮；纸墨按钮与内容区里旧按钮的字号、字重各由自己的样式决定 */
 :where(.stage-row, .stage-chapter, .stage-tab-label, .stage-tab-close, .stage-window-controls button) {
   font: inherit;
 }
 
-/* 纸墨按钮自己把焦点环与材质合成到 box-shadow，这里只管外壳自己的按钮 */
 .stage-shell :where(button:not(.pi-btn, .pi-menu-item), [role='option'], .stage-search):focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
@@ -58,7 +55,6 @@
   white-space: nowrap;
 }
 
-/* ================= 对话框 ================= */
 .stage-dialog-error {
   margin: 0;
   color: var(--danger);

@@ -24,9 +24,7 @@ const diagnosticsFailure = (diagnostics: readonly PromptLoadDiagnostic[]): Failu
   const names = diagnostics.map(item => item.path.split(/[\\/]/u).at(-1)!)
   return { code: failureCode(diagnostics[0]!.error) ?? PROMPT_FILE_UNREADABLE, note: damagedFilesNote(names) }
 }
-/** 单个文件读不出的码，与内容损坏一样列进文件名。 */
 const FILE_READ_CODES: ReadonlySet<string> = new Set([IPC_HANDLER_FAILED, 'PROJECT_FILE_READ_FAILED', 'PROJECT_FILE_NOT_FOUND', 'PROJECT_FILE_OUTSIDE_PROJECT'])
-/** 只有对所有文件都成立的读取层原因（会话已换、租约过期）才留它的说明。 */
 const diagnosticOf = (failure: Failure | undefined): Pick<PromptLoadDiagnostic, 'error' | 'failure'> => {
   const code = failure && codeOf(failure)
   return { error: code ?? PROMPT_FILE_UNREADABLE, ...(failure && !(code && FILE_READ_CODES.has(code)) && (failure.note || isRegisteredErrorCode(code)) ? { failure } : {}) }

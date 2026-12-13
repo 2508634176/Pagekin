@@ -15,6 +15,16 @@ For a new issue, use the [bug or feature form](https://github.com/EthanYoQ/Pagek
 
 Describe what changed for users. Record manual verification steps and their results. If a relevant check was skipped, explain why. If you use AI assistance, read the proposed changes and verify them yourself before submitting. Use `Closes #number` if merging the pull request will resolve the whole issue.
 
+## AI-assisted contributions
+
+If you used AI or an agent on a pull request, its description must state:
+
+- **Model**: name and version.
+- **Model provider**: the service you actually called.
+- **Harness**: the tool that ran the model, such as Claude Code, Codex CLI or Cursor.
+
+If you used more than one, list each of them.
+
 ## Build from source
 
 You need Node.js 22.15 or later and the pnpm version pinned in the repository.

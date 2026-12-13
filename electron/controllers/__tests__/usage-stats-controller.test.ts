@@ -6,9 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { text } from 'node:stream/consumers'
 import { ipcMain } from 'electron'
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test, vi } from 'vitest'
-
-const it = test.skipIf(process.platform === 'linux')
+import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 
 type IpcHandler = (event: unknown, ...args: unknown[]) => Promise<unknown>
 const electron = vi.hoisted(() => ({

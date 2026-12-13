@@ -25,7 +25,7 @@ function nativeStage(stage: NativeStage): void {
   try {
     fs.writeSync(2, '[vector-native-stage] ' + JSON.stringify({ stage, caseIndex: diagnosticCase,
       pid: process.pid, monotonicNs: process.hrtime.bigint().toString() }) + '\n')
-  } catch { /* Diagnostic sink failures must not change the test. */ }
+  } catch { }
 }
 
 function nativeCase<T>(operation: (value: T) => Promise<void>): (value: T) => Promise<void> {

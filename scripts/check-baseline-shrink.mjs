@@ -1,11 +1,9 @@
 #!/usr/bin/env node
-// 名单只减不增：对比基准提交上的同一文件；拿不到基准提交就失败，不放行。
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 
 const listAdditions = (current, previous) => current.filter(entry => !previous.includes(entry))
 
-// 按每个文件的合计比较，种类互换不算新增。
 const legacySum = counts => Object.entries(counts ?? {}).reduce((sum, [kind, n]) => kind === 'authorOwned' ? sum : sum + n, 0)
 const countAdditions = (current, previous) => Object.entries(current)
   .filter(([path, counts]) => legacySum(counts) > legacySum(previous[path]))

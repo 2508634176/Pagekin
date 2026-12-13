@@ -1,4 +1,3 @@
-/* ================= 顶栏 ================= */
 .stage-topbar {
   height: 46px;
   flex: none;
@@ -28,7 +27,6 @@
   background: var(--ink);
 }
 
-/* 书页精灵：单色剪影，眼睛是镂空，透出底色；颜色跟令牌走，深浅主题自动反转 */
 .stage-brand::before {
   content: "";
   width: 15px;
@@ -52,7 +50,6 @@
   align-items: center;
 }
 
-/* 作品名很长时收成省略号，不把右侧的窗口按钮挤出无边框窗口 */
 .stage-topbar > .pi-anchor {
   min-width: 0;
   max-width: 320px;

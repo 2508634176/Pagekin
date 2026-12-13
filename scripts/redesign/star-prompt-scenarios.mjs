@@ -30,11 +30,29 @@ export async function starMotion(page) {
   return { normal, reduced: await name() }
 }
 
-export async function contrastRatios(page, selectors) {
-  const ratios = await contrastFailures(page, selectors.map(selector => [selector, 22]), '[data-shell-presentation="stage"] ')
+export async function contrastRatios(page, selectors, scope = '[data-shell-presentation="stage"] ') {
+  const ratios = await contrastFailures(page, selectors.map(selector => [selector, 22]), scope)
   for (const selector of selectors) assert.ok(ratios.some(entry => entry.selector === selector), `量到 ${selector}`)
   for (const entry of ratios) assert.ok(entry.ratio >= 4.5, `${entry.selector} 对比度 ${entry.ratio} 不到 4.5`)
   return ratios.map(({ selector, text, ratio }) => ({ selector, text, ratio }))
+}
+
+async function rejectApiKey(app) {
+  await app.evaluate(() => {
+    const accepted = globalThis.fetch
+    globalThis.fetch = async () => new Response('', { status: 401 })
+    globalThis.__driveAcceptKey = () => { globalThis.fetch = accepted }
+  })
+  return () => app.evaluate(() => globalThis.__driveAcceptKey())
+}
+
+const testButton = page => page.getByRole('button', { name: '测试连接', exact: true })
+const modelResult = (page, text) => page.getByText(text, { exact: true })
+
+async function modelFormLayout(page, result) {
+  const [test, save, strip, shown] = await Promise.all([testButton(page), page.getByRole('button', { name: '保存配置', exact: true }),
+    starStrip(stage.root(page)), ...result ? [modelResult(page, result)] : []].map(locator => locator.boundingBox()))
+  return { test, save, strip, result: shown }
 }
 
 const seedFinalized = (finalized, done = []) => context => seedStageSample(context, { totalChapters: 40, landOnChapter3: false,
@@ -79,27 +97,68 @@ const surveyScenario = (name, finalized, done) => ({ model: false, setup: seedFi
 export const STAR_PROMPT_SCENARIOS = {
   'star-model-test': { model: true, setup: seedStageSample, run: async ({ app, page, shoot }) => {
     const opened = await recordOpenedUrls(app)
+    const acceptKey = await rejectApiKey(app)
     await stage.openSettings(page)
     await page.getByRole('button', { name: `编辑「${FAKE_MODEL.name}」`, exact: true }).click()
     await page.locator('select:has(option[value="openai-responses"])').selectOption('openai-responses')
     const root = stage.root(page)
-    assert.equal(await starStrip(root).count(), 0, '还没测试时没有 Star 条')
-    const test = page.getByRole('button', { name: '测试连接', exact: true })
-    await test.click()
-    await page.getByText('连接成功', { exact: true }).waitFor({ state: 'visible', timeout: 60_000 })
+    await page.getByText(/^鉴权失败/u).waitFor({ state: 'visible' })
+    const { width, height } = page.viewportSize()
+    const failed = {}
+    for (const viewport of [{ width, height }, { width: 1024, height: 640 }]) {
+      await page.setViewportSize(viewport)
+      await starStrip(root).scrollIntoViewIfNeeded()
+      assert.deepEqual(await starStrip(root).locator('.star-strip-text').allTextContents(), [STAR_TEXT], '还没测试时就有一条')
+      const before = await modelFormLayout(page)
+      assert.ok(before.strip.y >= before.test.y + before.test.height, '还没测试时在按钮下面')
+      if (viewport.width === width) await shoot('star-model-test-untested')
+      await testButton(page).click()
+      await modelResult(page, /^连接失败/u).waitFor({ state: 'visible', timeout: 60_000 })
+      const after = await modelFormLayout(page, /^连接失败/u)
+      await shoot(viewport.width === width ? 'star-model-test-failed' : 'star-model-test-failed-1024x640')
+      assert.deepEqual([after.test, after.save], [before.test, before.save], '报错出现时按钮不动')
+      assert.ok(after.result.y >= after.test.y + after.test.height && after.result.y + after.result.height <= after.strip.y, '报错夹在按钮和 Star 条之间')
+      assert.ok(after.result.y + after.result.height <= viewport.height, '不用滚动就看得到报错')
+      assert.equal(await starStrip(root).count(), 1)
+      failed[`${viewport.width}x${viewport.height}`] = await modelResult(page, /^连接失败/u).innerText()
+      await modelResult(page, /^连接失败/u).waitFor({ state: 'detached' })
+      assert.deepEqual(await modelFormLayout(page), before, '报错收起后 Star 条回到原处')
+    }
+    await page.setViewportSize({ width, height })
+    await acceptKey()
+    await page.getByRole('button', { name: '获取模型列表', exact: true }).click()
+    await page.getByText(/^已从端点获取/u).waitFor({ state: 'visible' })
+    await testButton(page).click()
+    await modelResult(page, '连接成功').waitFor({ state: 'visible', timeout: 60_000 })
     await starStrip(root).scrollIntoViewIfNeeded()
-    assert.equal(await starStrip(root).locator('.star-strip-text').textContent(), STAR_TEXT)
-    const contrast = await contrastRatios(page, ['.star-strip-text', '.star-strip-go'])
     await shoot('star-model-test-shown')
+    assert.equal(await starStrip(root).count(), 1)
+    const contrast = await contrastRatios(page, ['.star-strip-text', '.star-strip-go'])
     assert.deepEqual(await starMotion(page), { normal: 'star-strip-spin', reduced: 'none' })
-    await page.getByText('连接成功', { exact: true }).waitFor({ state: 'detached' })
+    await modelResult(page, '连接成功').waitFor({ state: 'detached' })
     await starStrip(root).getByRole('button', { name: '去点 Star' }).click()
     await starStrip(root).waitFor({ state: 'detached' })
     assert.deepEqual(await opened(), [GITHUB])
-    await test.click()
-    await page.getByText('连接成功', { exact: true }).waitFor({ state: 'visible', timeout: 60_000 })
+    await testButton(page).click()
+    await modelResult(page, '连接成功').waitFor({ state: 'visible', timeout: 60_000 })
     assert.equal(await starStrip(root).count(), 0, '点过之后再测试成功也不出现')
-    return { contrast, opened: [GITHUB] }
+    return { contrast, failed, opened: [GITHUB] }
+  } },
+  'star-model-test-failed-en': { model: true, setup: seedStageSample, run: async ({ app, page, shoot }) => {
+    await rejectApiKey(app)
+    await stage.openSettings(page)
+    await stage.showSettingsPage(page, '外观')
+    await page.getByLabel('界面语言').selectOption('en-US')
+    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'AI models', exact: true }).click()
+    await page.getByRole('button', { name: `Edit “${FAKE_MODEL.name}”`, exact: true }).click()
+    await starStrip(stage.root(page)).scrollIntoViewIfNeeded()
+    await page.getByRole('button', { name: 'Test connection', exact: true }).click()
+    await modelResult(page, /^Connection failed/u).waitFor({ state: 'visible', timeout: 60_000 })
+    await shoot('star-model-test-failed-en')
+    const result = await modelResult(page, /^Connection failed/u).boundingBox()
+    const strip = await starStrip(stage.root(page)).boundingBox()
+    assert.ok(result.y + result.height <= strip.y, '报错在 Star 条上面')
+    return { failed: await modelResult(page, /^Connection failed/u).innerText() }
   } },
   'star-spine': { model: false, setup: seedFinalized(3), run: async context => {
     const { page, shoot } = context

@@ -1,9 +1,7 @@
-// @see - https://www.electron.build/configuration/configuration
 {
   "$schema": "https://raw.githubusercontent.com/electron-userland/electron-builder/master/packages/app-builder-lib/scheme.json",
   "appId": "com.ai-novel-writer.app",
   "asar": true,
-  // better-sqlite3 13 从 prebuilds/ 加载 Node-API 二进制；默认的 @electron/rebuild 仍会按 binding.gyp 再编一遍，编出的 build/Release 不会被加载。
   "npmRebuild": false,
   "asarUnpack": [
     "node_modules/apache-arrow/**/*",
@@ -14,7 +12,6 @@
     "node_modules/@lancedb/lancedb-win32-*/**/*",
     "node_modules/@lancedb/lancedb-win32-x64-msvc/**/*"
   ],
-  // exe、.app、卸载程序与任务管理器里显示的名字。安装目录、注册表键、设置目录与更新缓存都不随它变（ADR-0022）。
   "productName": "书童",
   "directories": {
     "output": "release/${version}"
@@ -67,9 +64,6 @@
     "oneClick": false,
     "perMachine": false,
     "allowToChangeInstallationDirectory": true,
-    // 快捷方式与「应用和功能」里显示中英双名（按 app-builder-lib 26.15.3 的 NSIS 模板核实，见 ADR-0022）。
-    // 从 AI小说作家.exe 升级时新 exe 尚不存在，不走保留快捷方式的改名分支：旧卸载程序按注册表里的旧 ShortcutName
-    // 删掉旧快捷方式，新安装程序再按新名字建，不会多出一份。「应用和功能」的条目按 appId 定位，只改显示名。
     "shortcutName": "书童 Pagekin",
     "uninstallDisplayName": "书童 Pagekin ${version}",
     "deleteAppDataOnUninstall": false
@@ -79,11 +73,16 @@
     "artifactName": "ai-novel-writer-linux-x64-${version}.${ext}",
     "maintainer": "EthanYoQ <257484394+EthanYoQ@users.noreply.github.com>",
     "category": "Office",
+    "synopsis": "书童 Pagekin：AI 长篇写作软件",
+    "description": "作者主导的开源 AI 长篇写作软件。作品存在本机，接你自己的模型。",
     "desktop": {
       "entry": {
         "Name": "书童 Pagekin",
         "StartupWMClass": "ai-novel-writer"
       }
     }
+  },
+  "deb": {
+    "fpm": ["--license=GPL-3.0"]
   }
 }

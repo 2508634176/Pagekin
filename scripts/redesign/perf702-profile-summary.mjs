@@ -1,5 +1,3 @@
-// 把 .cpuprofile 归约成按函数的自耗时与含子调用耗时表，供 #702 诊断比较 10、50、112 章。
-// 用法：node scripts/redesign/perf702-profile-summary.mjs <a.cpuprofile> [更多文件] [--top 25]
 import fs from 'node:fs'
 import path from 'node:path'
 

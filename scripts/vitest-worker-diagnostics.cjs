@@ -10,7 +10,6 @@ function writeStderr(line) {
   try {
     fs.writeSync(2, line)
   } catch {
-    // 不经 process.stderr 再报：断管时它异步抛出无人接的 EPIPE，vitest 会以 1 退出
   }
 }
 async function ignoreFailure(reason, run) {

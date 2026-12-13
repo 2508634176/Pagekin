@@ -1,5 +1,3 @@
-/* ================= 书房 ================= */
-/* 视觉基准 claude-design/Library.dc.html：左侧开始与书架，右侧作品概览与更新提示。 */
 .stage-shell {
   --stage-card-drop: 0 0 0 1px var(--rule), 0 18px 40px -28px color-mix(in srgb, var(--ink) 35%, transparent);
   --stage-cover-drop: 0 18px 30px -22px color-mix(in srgb, var(--ink) 45%, transparent);
@@ -52,7 +50,6 @@
   gap: var(--s-3);
 }
 
-/* ---------- 开始 ---------- */
 .stage-starts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
@@ -85,14 +82,12 @@
     background-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
 }
 
-/* 导入卡是菜单触发的纸墨文字按钮，悬停、按下、展开都要在这里写全，才与另两张原生按钮的卡一个样子 */
 .stage-library .stage-start:hover:not(:active, [aria-expanded='true'], :focus-visible) {
   background: var(--paper);
   border-color: color-mix(in srgb, var(--ink) 22%, transparent);
   box-shadow: var(--shadow-button);
 }
 
-/* 按下：纸片压进桌面，与次按钮同一个按下色 */
 .stage-library .stage-start:active,
 .stage-library .stage-start[aria-expanded='true'] {
   background: var(--paper-press);
@@ -104,11 +99,9 @@
 .stage-library .stage-start:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
-  /* 键盘焦点环要立即出现，与纸墨按钮一样：聚焦期间 box-shadow 不参与过渡 */
   transition-property: border-color, background-color, transform;
 }
 
-/* 悬停规则排除了聚焦，导入卡这时会落到纸墨文字按钮的灰色悬停底上；聚焦未按下时三张卡一样是纸色 */
 .stage-library .stage-start:focus-visible:not(:active, [aria-expanded='true']) {
   background: var(--paper);
 }
@@ -139,7 +132,6 @@
   color: var(--ink-3);
 }
 
-/* ---------- 书架 ---------- */
 .stage-shelf-head {
   display: flex;
   align-items: baseline;
@@ -174,14 +166,12 @@
   min-width: 0;
 }
 
-/* 封面色从令牌调出：深蓝、沙、灰绿、赭石与素纸，深色主题下随令牌一起翻转。 */
 .stage-book[data-tone='navy'] { --cover: color-mix(in srgb, var(--accent) 45%, var(--ink)); --cover-ink: var(--frame); }
 .stage-book[data-tone='sand'] { --cover: color-mix(in srgb, var(--warn) 8%, var(--surface-2)); --cover-ink: color-mix(in srgb, var(--warn) 18%, var(--ink)); }
 .stage-book[data-tone='sage'] { --cover: color-mix(in srgb, var(--ok) 13%, var(--frame)); --cover-ink: color-mix(in srgb, var(--ok) 30%, var(--ink)); }
 .stage-book[data-tone='umber'] { --cover: color-mix(in srgb, var(--warn) 11%, var(--ink)); --cover-ink: var(--frame); }
 .stage-book[data-tone='paper'] { --cover: var(--paper); --cover-ink: var(--ink); }
 
-/* 深色主题下封面仍是深色的布面，只带一点色相，文字用墨色。 */
 .stage-shell[data-theme='dark'] .stage-book { --cover-ink: var(--ink); }
 .stage-shell[data-theme='dark'] .stage-book[data-tone='navy'] { --cover: color-mix(in srgb, var(--accent) 20%, var(--paper)); }
 .stage-shell[data-theme='dark'] .stage-book[data-tone='sand'] { --cover: color-mix(in srgb, var(--warn) 13%, var(--paper)); }
@@ -216,7 +206,6 @@
   transform: translateY(-3px);
 }
 
-/* 按下：从悬停的抬起落回大半，像把书按回书架 */
 .stage-book-cover:active {
   transform: translateY(-1px);
   transition-duration: var(--dur-fast);
@@ -230,7 +219,6 @@
     var(--stage-cover-drop);
 }
 
-/* 选中的书本身就是一圈强调色，聚焦时在外面再套一圈，键盘停在哪本书上看得出来 */
 .stage-book[data-selected] .stage-book-cover:focus-visible {
   outline: none;
   box-shadow:
@@ -320,7 +308,6 @@
   color: var(--ink-3);
 }
 
-/* ---------- 概览 ---------- */
 .stage-ov {
   display: flex;
   flex-direction: column;
@@ -455,7 +442,6 @@
   font-size: var(--fs-20);
 }
 
-/* ---------- 空书房 ---------- */
 .stage-library-empty {
   width: 100%;
   max-width: 560px;
@@ -496,7 +482,6 @@
   text-align: left;
 }
 
-/* ================= 应用更新 ================= */
 .stage-update {
   display: flex;
   align-items: flex-start;
@@ -584,7 +569,6 @@
   to { transform: rotate(360deg); }
 }
 
-/* ================= 对话框里的字段 ================= */
 .stage-field-row {
   display: flex;
   gap: var(--s-2);
@@ -601,10 +585,6 @@
   color: var(--ink-3);
 }
 
-/*
- * 减少动态效果：书封不抬起不落下，悬停改成投影加深、按下改成内凹，仍看得出指着哪本、按下了没有。
- * 选中的书保留强调色圈，键盘按下保留焦点环，内凹叠在它们里面。
- */
 @media (prefers-reduced-motion: reduce) {
   .stage-library .stage-start:is(:active, [aria-expanded='true']) { transform: none; }
   .stage-book-cover:hover, .stage-book-cover:active { transform: none; }

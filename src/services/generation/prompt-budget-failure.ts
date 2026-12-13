@@ -72,7 +72,6 @@ export type GenerationFailureCategory =
 
 const CAPACITY_FAILURES = new Set([
   'PROMPT_BUDGET_EXHAUSTED',
-  // ADR-0023 之前的版本写下的失败，读回旧记录时仍归到容量预检。
   'GENERATION_INPUT_CAPACITY_EXCEEDED',
 ])
 const BUDGET_FAILURES = new Set([
@@ -108,10 +107,6 @@ export function classifyGenerationFailure(
   const finish = finishReason?.trim().toLowerCase() ?? ''
   if (finish === 'length' || finish === 'max_tokens' || finish === 'max_output_tokens') return 'provider-length'
   if (finish === 'cancelled' || CANCELLED_FAILURES.has(code)) return 'cancelled'
-  // IPC may wrap a stable code in an invocation prefix, and the budget owner
-  // appends a non-sensitive reason after a colon. Both remain preflight facts.
-  // The main preflight emits `TASK_BUDGET_SCOPE_SPLIT_REQUIRED`; the batch
-  // executor consumes that exact spelling, so accept both here.
   if (
     code.includes('TASK_BUDGET_CAPACITY_CONFLICT')
     || code.includes('TASK_BUDGET_SPLIT_REQUIRED')
@@ -138,7 +133,6 @@ export function terminalProviderFailureText(error: unknown, locale: ErrorDisplay
   return knownAppErrorMessage(locale, message)
 }
 
-/** 主进程把没连上和读流中断都记成 NETWORK_ERROR，只能靠 diagnostics.phase 分辨。无诊断的旧记录用合并说明，非网络失败返回 undefined。 */
 export function networkFailureNote(
   receipt: Pick<GenerationAttemptReceipt, 'failureCode' | 'diagnostics'> | undefined,
 ): AuthorNote | undefined {
@@ -216,7 +210,6 @@ function failureCategoryLabel(category: GenerationFailureCategory, locale: Local
   return locale === 'zh-CN' ? labels[category][0] : labels[category][1]
 }
 
-/** Formats only safe accounting fields. Prompt text, endpoint details and keys are absent by type. */
 export function formatGenerationBudgetDiagnostic(
   diagnostic: GenerationBudgetDiagnostic,
   locale: Locale,
@@ -279,7 +272,6 @@ export function formatGenerationBudgetDiagnostic(
     : `${categoryText}; ${output}, total reserved allowance ${reserved}; actual total usage ${total} (${parts}). ${reasonSuffix}`.trim()
 }
 
-/** Formats only the safe byte report; prompt fragments never cross this boundary. */
 export function formatPromptBudgetFailure(report: PromptBudgetReport, locale: Locale): string {
   const contributors = [...report.sections]
     .sort((left, right) => right.utf8Bytes - left.utf8Bytes)
