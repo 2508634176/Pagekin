@@ -709,6 +709,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         }
         if (!sameRendererProject(rendererProject, get().currentProject)) return false
         const { land } = await import('./navigation/stage-navigation')
+        const { claimUnsavedEdits } = await import('./unsaved-edits-mirror')
         if (!isLatestRequest() || !sameRendererProject(rendererProject, get().currentProject)) return false
         if (rendererProjectPath) {
           useEditorStore.getState().clearProjectTabs(rendererProjectPath)
@@ -719,6 +720,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
             ? result.project!.novelConfig : restored.value },
           projectSessionEpoch: state.projectSessionEpoch + 1,
         }))
+        claimUnsavedEdits(openedProjectSession)
         land()
         const partialLoadWarnings: string[] = []
         try {
