@@ -778,3 +778,45 @@ describe('BlueprintRepository chapter bridge fields', () => {
     }
   })
 })
+
+describe('updateTitle', () => {
+  const rows = (db: BetterSqlite3.Database) => db.prepare('SELECT * FROM blueprints ORDER BY chapter_number').all() as Record<string, unknown>[]
+  const seeded = () => {
+    const db = createBlueprintDb()
+    vi.mocked(getProjectDb).mockReturnValue(db)
+    BlueprintRepository.upsertMany([
+      { ...blueprintFor(1), userGuidance: '前半章只写声音。', startState: '城外', endState: '城内', mustAvoid: '反派不露面', povCharacter: '主角' },
+      blueprintFor(2),
+    ])
+    BlueprintRepository.updateNotes(1, '定稿后的要点')
+    db.prepare("UPDATE blueprints SET updated_at = '2020-01-01 00:00:00', notes_updated_at = '2020-01-01 00:00:00'").run()
+    return db
+  }
+
+  it('只改这一章的 title，其他列和别的章都不变', () => {
+    const db = seeded()
+    try {
+      const before = rows(db)
+      expect(BlueprintRepository.updateTitle(1, '第1章', '末班车不停')).toBe(true)
+      const after = rows(db)
+      expect(after[0].updated_at).not.toBe(before[0].updated_at)
+      expect(after).toEqual([{ ...before[0], title: '末班车不停', updated_at: after[0].updated_at }, before[1]])
+    } finally {
+      db.close()
+    }
+  })
+
+  it.each([
+    ['章名已经不是读到的那个', 1, '旧章名'],
+    ['这一章不存在', 9, '第9章'],
+  ] as const)('%s时一行都不改', (_label, chapterNumber, expectedTitle) => {
+    const db = seeded()
+    try {
+      const before = rows(db)
+      expect(BlueprintRepository.updateTitle(chapterNumber, expectedTitle, '末班车不停')).toBe(false)
+      expect(rows(db)).toEqual(before)
+    } finally {
+      db.close()
+    }
+  })
+})
