@@ -28,6 +28,7 @@ export const MODEL_STAGE_BY_OPERATION = {
   'review-chapter': 'review',
   'refine-draft': 'refinement',
   'refine-from-review': 'refinement',
+  'retitle-chapter': 'refinement',
   'finalized-chapter-notes': 'finalization',
   'finalized-character-state': 'finalization',
 } as const satisfies Record<string, ModelStage>

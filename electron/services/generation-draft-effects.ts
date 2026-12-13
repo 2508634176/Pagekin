@@ -62,17 +62,19 @@ export class GenerationDraftEffects {
     })
   }
   unfinishedBatchChapters(projectId: string, settledChapter?: number): ReadonlySet<number> {
+    return new Set(this.unfinishedBatches(projectId, settledChapter).flatMap(batch => batch.completedChapters.map(chapter => chapter.chapterNumber)))
+  }
+  unfinishedBatches(projectId: string, settledChapter?: number): GenerationBatchHistory[] {
     const commits = this.batchCommits()
-    const chapters = new Set<number>()
-    for (const batchId of this.resumableBatchIds(projectId)) {
+    return this.resumableBatchIds(projectId).flatMap(batchId => {
       try {
         const history = this.readBatchHistory(batchId, projectId, commits, settledChapter)
-        if (history.sourceCurrent && history.nextChapterNumber !== null) for (const chapter of history.completedChapters) chapters.add(chapter.chapterNumber)
+        return history.sourceCurrent && history.nextChapterNumber !== null ? [history] : []
       } catch (error) {
         if (!(error instanceof Error && error.message.startsWith('GENERATION_'))) throw error
+        return []
       }
-    }
-    return chapters
+    })
   }
   finalizationSettled(finalizationId: string): boolean {
     return this.db.prepare("SELECT 1 FROM finalization_outbox_all WHERE finalization_id=? AND publication_status='published'").get(finalizationId) !== undefined
