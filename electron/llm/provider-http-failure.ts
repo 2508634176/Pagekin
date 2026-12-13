@@ -41,12 +41,15 @@ function* literalRanges(text: string, literal: string): Generator<Range> {
 
 type Credentials = Pick<ModelProfile, 'apiKey' | 'baseUrl'>
 
+const SHORTEST_STANDALONE_SECRET = 8
+
 const SECRET_PARAMETER = /key|token|secret|sig|auth|pass|pwd/iu
 
 function configuredSecrets({ apiKey, baseUrl }: Credentials): string[] {
   const endpoint = URL.canParse(baseUrl.trim()) ? new URL(baseUrl.trim()) : null
   if (!endpoint) return [apiKey]
-  const parameters = [...endpoint.searchParams].filter(([name]) => SECRET_PARAMETER.test(name)).map(([, value]) => value)
+  const parameters = [...endpoint.searchParams].filter(([name, value]) => value && SECRET_PARAMETER.test(name))
+    .map(([name, value]) => value.length < SHORTEST_STANDALONE_SECRET ? `${name}=${value}` : value)
   return [apiKey, endpoint.password, ...parameters]
 }
 
