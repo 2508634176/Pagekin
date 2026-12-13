@@ -23,6 +23,12 @@ describe('Linux deb 构建工作流', () => {
     for (const action of uses) expect(action).toMatch(/@[0-9a-f]{40}$/)
   })
 
+  it('重跑失败的作业时，上传不会和上一次重名', () => {
+    const names = [...workflow.matchAll(/name: (\S+-\$\{\{ github\.sha \}\}\S*)$/gm)].map(match => match[1])
+    expect(names).toHaveLength(2)
+    for (const name of names) expect(name).toMatch(/-\$\{\{ github\.run_attempt \}\}$/)
+  })
+
   it('安装、启动、写作、卸载都验过之后才上传 deb', () => {
     expect(position('Install, start, write, and uninstall')).toBeGreaterThan(position('Collect the deb and its checksum'))
     expect(position('Upload the verified deb')).toBeGreaterThan(position('Install, start, write, and uninstall'))

@@ -1,12 +1,14 @@
+import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
 
 import { fileHashes, sandboxProblems } from '../smoke-linux-deb.mjs'
 
-const main = { pid: 1, args: ['/usr/bin/ai-novel-writer'], seccomp: 0 }
-const renderer = { pid: 2, args: ['/opt/书童/ai-novel-writer', '--type=renderer'], seccomp: 2 }
+const apparmor = 'ai-novel-writer (unconfined)'
+const main = { pid: 1, args: ['/usr/bin/ai-novel-writer'], seccomp: 0, apparmor }
+const renderer = { pid: 2, args: ['/opt/书童/ai-novel-writer', '--type=renderer'], seccomp: 2, apparmor }
 
 describe('安装后的沙箱检查', () => {
   it('渲染进程在沙箱里时没有问题', () => {
@@ -16,11 +18,20 @@ describe('安装后的沙箱检查', () => {
   it.each([
     ['没有渲染进程', [main]],
     ['渲染进程没有 seccomp 过滤', [main, { ...renderer, seccomp: 0 }]],
+    ['AppArmor 配置没有套用到主进程', [{ ...main, apparmor: 'unconfined' }, renderer]],
     ['主进程带了 --no-sandbox', [{ ...main, args: [...main.args, '--no-sandbox'] }, renderer]],
     ['关掉了命名空间沙箱', [main, { ...renderer, args: [...renderer.args, '--disable-namespace-sandbox'] }]],
   ])('%s时报出问题', (_name, processes) => {
     expect(sandboxProblems(processes)).toHaveLength(1)
   })
+})
+
+it('不在云端构建里就拒绝运行，什么都不装', () => {
+  const env = { ...process.env }
+  delete env.GITHUB_ACTIONS
+  const result = spawnSync(process.execPath, [resolve('scripts/smoke-linux-deb.mjs'), '--deb', 'a.deb'], { env, encoding: 'utf8' })
+  expect(result.status).not.toBe(0)
+  expect(result.stderr).toContain('只能在 GitHub Actions 里运行')
 })
 
 describe('卸载前后的用户文件比对', () => {

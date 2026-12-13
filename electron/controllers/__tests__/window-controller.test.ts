@@ -187,13 +187,13 @@ describe('native window close guard', () => {
     expect(win.destroyed).toBe(true)
   })
 
-  it('页面重载后撤回未保存提醒：重载前的内容已经不在了', async () => {
+  it.each([['页面重载', 'did-navigate'], ['页面崩溃', 'render-process-gone']])('%s后撤回未保存提醒：之前的内容已经不在了', async (_name, event) => {
     const win = new FakeWindow()
     installWindowCloseGuard(win as never)
     await handler('window:hold-session-end')({ sender: { owner: win } }, '有未保存的修改')
     expect(holdSessionEnd).toHaveBeenLastCalledWith('有未保存的修改')
 
-    win.contentsListeners.get('did-navigate')?.()
+    win.contentsListeners.get(event)?.()
     expect(holdSessionEnd).toHaveBeenLastCalledWith(null)
   })
 

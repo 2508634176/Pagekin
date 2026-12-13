@@ -56,6 +56,19 @@ describe('有未保存内容时让系统的注销、关机框提醒作者', () =
     expect(() => hold(null)).not.toThrow()
   })
 
+  it('助手没登记成就退出时记一条日志，主动撤回不记', async () => {
+    const hold = await load('linux')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    hold('有未保存的修改')
+    hold(null)
+    children[0].emit('exit', 0)
+    expect(warn).not.toHaveBeenCalled()
+
+    hold('有未保存的修改')
+    children[1].emit('exit', 1)
+    expect(warn).toHaveBeenCalledOnce()
+  })
+
   it.each(['win32', 'darwin'] as const)('%s 上什么都不启动', async platform => {
     const hold = await load(platform)
     hold('有未保存的修改')
