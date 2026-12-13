@@ -6,8 +6,11 @@ export const ERROR_COPY_LIMIT = 30
 export const ERROR_COPY_BASELINE_PATH = 'scripts/error-copy-length-baseline.json'
 const CATALOG_PATH = 'src/i18n/messages/zh-CN.ts'
 
-const copyCalls = new Set(['note', 't', 'text', 'projectText', 'uiText', 'localize', 'mainText', 'selectCopy', 'workflowUiText',
-  'localeText', 'textForLocale', 'workflowMainProcessError'])
+const chineseArguments = new Map([
+  ['note', [0]], ['t', [0]], ['text', [0]], ['projectText', [0]], ['uiText', [0, 1]],
+  ['localize', [1]], ['mainText', [1]], ['selectCopy', [1]], ['workflowUiText', [1]], ['localeText', [1]], ['textForLocale', [1]],
+  ['workflowMainProcessError', [2]],
+])
 const alwaysErrorCopy = new Set(['note', 'workflowMainProcessError'])
 const errorCalls = new Set(['alertError', 'toast.error', 'toast.warning'])
 const errorSetter = /^set\w*(?:Error|Warning|Failure|Reason)$/u
@@ -107,8 +110,9 @@ function collectInlineCopy(root) {
       if (ts.isCallExpression(node)) {
         const callee = node.expression.getText(sourceFile)
         const name = callee.endsWith('.text') ? 'text' : callee
-        if (copyCalls.has(name) && (alwaysErrorCopy.has(name) || insideErrorDisplay(node))) {
-          const chinese = node.arguments.map(copiesIn).find(copies => copies.some(copy => han.test(copy))) ?? []
+        if (chineseArguments.has(name) && (alwaysErrorCopy.has(name) || insideErrorDisplay(node))) {
+          const chinese = chineseArguments.get(name).map(index => node.arguments[index]).filter(Boolean).map(copiesIn)
+            .find(copies => copies.some(copy => han.test(copy))) ?? []
           for (const copy of chinese) if (han.test(copy)) found.push({ file, line: lineOf(sourceFile, node), copy })
         }
       }

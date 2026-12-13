@@ -56,6 +56,15 @@ describe('中文报错不超过 30 字', () => {
     expect(check()).toMatchObject({ status: 1, output: expect.stringContaining(`${COMPONENT}:1 [error-copy-too-long]`) })
   })
 
+  it.each([
+    ['text', "text('HTTP 401', 'HTTP 401', "],
+    ['语言参数在后的 uiText', "uiText('HTTP 401', 'HTTP 401', "],
+    ['note', "note('HTTP 401', 'HTTP 401', "],
+  ])('%s 的中文里没有汉字时，不拿日文去量', (_, call) => {
+    write(COMPONENT, `export const sample = () => alertError(${call}'認証に失敗しました。モデル設定で API キーを確認してからもう一度お試しください。'))\n`)
+    expect(check().output).not.toContain('[error-copy-too-long]')
+  })
+
   it('普通说明和确认框不管', () => {
     write(COMPONENT, `export const sample = () => [<p>{text('${copyOf(60)}', 'Long.', '長い。')}</p>, confirm(text('${copyOf(60)}', 'Long.', '長い。'))]\n`)
     expect(check().output).not.toContain('[error-copy-too-long]')
