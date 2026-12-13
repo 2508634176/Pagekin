@@ -3,8 +3,10 @@ import { useEffect, useMemo, useState, type ComponentType } from 'react'
 import { useLocaleStore } from '../../stores/locale-store'
 import { ipc } from '../../services/ipc-client'
 import { systemColorTheme, useAppearanceStore, type AppearanceBootstrapDependencies } from '../../stores/appearance-bootstrap'
+import type { FileHelperPlatform } from '../../shared/file-helper'
 import type { StartupMigrationNotice, StartupBlockedCode } from '../../shared/startup-contract'
 import { Button } from '../ui/Button'
+import { MissingFileHelper } from './MissingFileHelper'
 import { useUsageStats } from '../usage-stats/usage-stats-store'
 import { usePromptLedger } from '../star-prompt/prompt-ledger'
 
@@ -28,6 +30,8 @@ export default function RendererStartup({
   const [loadFailed, setLoadFailed] = useState(false)
   const [migrationNotice, setMigrationNotice] = useState<StartupMigrationNotice & { globalGeneration: string }>()
   const [blockedCode, setBlockedCode] = useState<StartupBlockedCode>()
+  const [missingFileHelper, setMissingFileHelper] = useState<FileHelperPlatform>()
+  const [readyAttempt, setReadyAttempt] = useState<number>()
   const [mainReady, setMainReady] = useState(false)
   const [noticeDismissed, setNoticeDismissed] = useState(false)
   const startupDependencies = useMemo(() => ({ ...dependencies, waitForMainReady: async () => {
@@ -40,6 +44,8 @@ export default function RendererStartup({
       (dependencies.storage ?? (() => window.localStorage))().getItem(MIGRATION_NOTICE_STORAGE_KEY) === nextNotice.globalGeneration)
     setNoticeDismissed(dismissed ?? false)
     setBlockedCode(state.code)
+    setMissingFileHelper(state.missingFileHelper)
+    if (state.missingFileHelper) await ignoreFailure('interface language unavailable', () => useLocaleStore.getState().init())
     setMainReady(state.state === 'ready')
     return state
   } }), [dependencies])
@@ -56,13 +62,20 @@ export default function RendererStartup({
   }, [Workspace])
   useEffect(() => {
     let disposed = false
-    void useAppearanceStore.getState().bootstrap(startupDependencies).then(async ready => {
-      if (!ready || disposed) return
+    void useAppearanceStore.getState().bootstrap(startupDependencies)
+      .then(ready => { if (ready && !disposed) setReadyAttempt(attempt) })
+      .catch(() => { if (!disposed) setLoadFailed(true) })
+    return () => { disposed = true }
+  }, [attempt, startupDependencies])
+  useEffect(() => {
+    if (readyAttempt !== attempt || missingFileHelper) return
+    let disposed = false
+    void (async () => {
       const [module] = await Promise.all([loadWorkspace(), useUsageStats.getState().ask()])
       if (!disposed) setWorkspace(() => module.default)
-    }).catch(() => { if (!disposed) setLoadFailed(true) })
+    })().catch(() => { if (!disposed) setLoadFailed(true) })
     return () => { disposed = true }
-  }, [attempt, startupDependencies, loadWorkspace])
+  }, [attempt, readyAttempt, missingFileHelper, loadWorkspace])
   if (Workspace) return <>
     <Workspace />
     {phase === 'blocked' && <div role="alert" className="fixed inset-x-0 top-10 z-50 bg-[var(--color-panel)] px-4 py-2 text-center text-[var(--color-warning-text)]">{notice}</div>}
@@ -77,6 +90,7 @@ export default function RendererStartup({
         }}>{text('知道了', 'Dismiss', '了解')}</Button>
       </div></div>}
   </>
+  if (readyAttempt === attempt && missingFileHelper) return <MissingFileHelper platform={missingFileHelper} theme={theme} onEnter={() => setMissingFileHelper(undefined)} />
   const blocked = phase === 'blocked' || loadFailed
   const generalBlock = text('工作台暂时无法加载。现有配置已保留，请重新启动应用。', 'The workspace could not be loaded. Your settings are preserved. Please restart the app.', '設定は保持されていますが、ワークスペースを読み込めませんでした。アプリを再起動してください。')
   const mainBlockedMessage: Record<StartupBlockedCode, string> = {

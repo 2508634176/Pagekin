@@ -22,14 +22,14 @@ import StageKnowledge from './knowledge/StageKnowledge'
 import StagePlot from './plot/StagePlot'
 import StageTabMenu, { CloseTabsConfirm } from './StageTabMenu'
 import StageTabs from './StageTabs'
-import { commandLabel, isComposing, isModalOpen } from './shortcut-keys'
+import { isComposing, isModalOpen } from './shortcut-keys'
 import BlueprintRecovery from './blueprint/BlueprintRecovery'
 import StageBlueprint from './blueprint/StageBlueprint'
 import ChapterView from './chapter/ChapterView'
 import ProseDocument from './chapter/ProseDocument'
 import { installChapterTabRouting, isChapterViewTab, isProseDocumentTab } from './chapter/chapter-tab-routing'
 import { stageTabName } from './stage-text'
-import { cancelCloseTab, closeCleanTabs, confirmCloseTab, requestCloseTab, STAGE_CONTENT_ID } from './tab-close'
+import { cancelCloseTab, closeCleanTabs, confirmCloseTab, discardAdvice, requestCloseTab, STAGE_CONTENT_ID } from './tab-close'
 
 function TabContent({ tab, project }: { tab: EditorTab; project: ProjectData }) {
   const text = useLocaleStore(s => s.text)
@@ -197,9 +197,8 @@ export default function StageWorkspace({ library, focus }: { library: boolean; f
         onOpenChange={open => { if (!open) cancelCloseTab() }}
         title={text('放弃未保存的修改？', 'Discard unsaved changes?', '未保存の変更を破棄しますか？')}
         consequence={text(`「${pendingName}」有未保存的修改，关闭后这些修改会丢失。`, `“${pendingName}” has unsaved changes. Closing it discards them.`, `「${pendingName}」には未保存の変更があり、閉じると失われます。`)}
-        recoverability={text(`丢弃后无法恢复。想保留就选「继续编辑」，再按 ${commandLabel('s')} 保存。`, `This cannot be undone. Choose “Keep editing” and press ${commandLabel('s')} to keep them.`, `破棄した変更は復元できません。残すには「編集を続ける」を選び、${commandLabel('s')}で保存してください。`)}
+        {...discardAdvice(pending ? [pending] : [], text)}
         confirmLabel={text('放弃并关闭', 'Discard and close', '変更を破棄して閉じる')}
-        cancelLabel={text('继续编辑', 'Keep editing', '編集を続ける')}
         onConfirm={confirmCloseTab}
       />
       <CloseTabsConfirm pending={closingMany} onSettled={() => setClosingMany(null)} />

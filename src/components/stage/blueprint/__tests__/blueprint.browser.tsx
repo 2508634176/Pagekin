@@ -558,6 +558,57 @@ describe('蓝图阶段', () => {
     expect((saved as ChapterBlueprint[]).find(item => item.chapterNumber === 2)).toMatchObject({ title: '北堤夜雨', userGuidance: '节奏放慢，只写声音。' })
   })
 
+  it('账本记着改动前已保存的蓝图，存过之后以存进去的那份为准', async () => {
+    const savedTitles = () => (JSON.parse(useEditorStore.getState().draftLedgers['chapter-card-editor']).projects[0]?.savedBlueprints as ChapterBlueprint[] | undefined)?.map(item => item.title)
+    const retitle = (title: string) => act(async () => page.getByRole('textbox', { name: '章节标题' }).fill(title))
+    await renderPage()
+    await act(async () => page.getByRole('button', { name: /^2\D/ }).click())
+    await retitle('北堤夜雨')
+    await retitle('北堤夜雨二')
+    expect(savedTitles()).toEqual(['北堤'])
+    await act(async () => page.getByRole('button', { name: '保存此章' }).click())
+    await vi.waitFor(() => expect(savedTitles()).toBeUndefined())
+    await retitle('北堤夜雨三')
+    expect(savedTitles()).toEqual(['北堤夜雨二'])
+    await act(async () => { await editorSaveHandler({ id: 'chapter-card-editor', type: 'chapter-card', projectKey: PROJECT_PATH })!() })
+    await retitle('北堤夜雨四')
+    expect(savedTitles()).toEqual(['北堤夜雨三'])
+  })
+
+  it('生成途中改了标题，生成完刷新后账本里仍是改动前的原值；别处删掉这章也一样', async () => {
+    const savedTitles = () => (JSON.parse(useEditorStore.getState().draftLedgers['chapter-card-editor']).projects[0].savedBlueprints as ChapterBlueprint[]).map(item => item.title)
+    await renderPage()
+    await act(async () => page.getByRole('button', { name: /^2\D/ }).click())
+    await act(async () => page.getByRole('textbox', { name: '章节标题' }).fill('我改的'))
+    stored = stored.map(item => item.chapterNumber === 2 ? blueprint(2, '生成出来的') : item)
+    const before = calls('db:blueprint-get-all').length
+    await act(async () => globalEventBus.emit('WORKFLOW_COMPLETE', { type: 'directory', projectSession: SESSION } as never))
+    await vi.waitFor(() => expect(calls('db:draft-authority-sequence').length).toBeGreaterThan(before))
+    expect(savedTitles()).toEqual(['北堤'])
+    stored = stored.filter(item => item.chapterNumber !== 2)
+    await refreshBlueprints()
+    expect(savedTitles()).toEqual(['北堤'])
+    await act(async () => page.getByRole('textbox', { name: '章节标题' }).fill('我又改的'))
+    expect(savedTitles()).toEqual(['北堤'])
+  })
+
+  it('衔接字段只写了空白，存过之后记下的原值和库里一样不带它', async () => {
+    await renderPage()
+    await act(async () => page.getByRole('button', { name: /^2\D/ }).click())
+    await act(async () => document.querySelector<HTMLDetailsElement>('.stage-bp-bridge')!.querySelector('summary')!.click())
+    for (const save of ['保存此章', '全部']) {
+      await act(async () => page.getByRole('textbox', { name: /^本章起点/ }).fill('  '))
+      await act(async () => page.getByRole('textbox', { name: '章节标题' }).fill(`${save.slice(-1)}前`))
+      if (save === '保存此章') await act(async () => page.getByRole('button', { name: save }).click())
+      else await act(async () => { await editorSaveHandler({ id: 'chapter-card-editor', type: 'chapter-card', projectKey: PROJECT_PATH })!() })
+      await vi.waitFor(() => expect(JSON.parse(useEditorStore.getState().draftLedgers['chapter-card-editor']).projects).toEqual([]))
+      await act(async () => page.getByRole('textbox', { name: '章节标题' }).fill(`${save.slice(-1)}后`))
+      const [draft] = JSON.parse(useEditorStore.getState().draftLedgers['chapter-card-editor']).projects
+      expect(draft.savedBlueprints).toEqual([expect.objectContaining({ title: `${save.slice(-1)}前` })])
+      expect(draft.savedBlueprints[0]).not.toHaveProperty('startState')
+    }
+  })
+
   describe('前后衔接与视角', () => {
     const group = () => document.querySelector<HTMLDetailsElement>('.stage-bp-bridge')!
     const toggle = () => act(async () => group().querySelector('summary')!.click())
