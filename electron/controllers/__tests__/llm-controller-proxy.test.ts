@@ -105,7 +105,7 @@ describe('代理也连不上，但这次失败另有原因：照原样说明', (
 
   it('服务回了 HTTP 401', async () => {
     fetchMock.mockImplementation(async () => new Response('{"error":"bad key"}', { status: 401 }))
-    expect((await testConnection()).error).toContain('HTTP 401')
+    expect((await testConnection()).error).toContain('服务商拒绝了这个 API Key')
   })
 
   it('请求经代理 A 失败，此时作者已换成代理 B', async () => {

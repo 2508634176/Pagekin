@@ -1,0 +1,34 @@
+import type { MessageKey } from '../../src/i18n/messages/en-US'
+
+interface AdviceRule {
+  advice: MessageKey
+  status?: (status: number) => boolean
+  reply?: 'web-page' | RegExp
+}
+
+const WEB_PAGE = /^\s*<(?:!doctype|html)\b/iu
+const NO_FUNDS = /(?<![a-z])balance(?![a-z])|insufficient[_ ](?:\w+[_ ])?(?:quota|credits?|funds)|余额|额度不足|欠费/iu
+const NO_SUCH_MODEL = /model[_ ]not[_ ](?:found|exist)/iu
+const MENTIONS_MODEL = /(?<!\/)model/iu
+const is = (...statuses: number[]) => (status: number) => statuses.includes(status)
+
+const RULES: readonly AdviceRule[] = [
+  { advice: 'error.connectionTestNoBalance', status: is(402) },
+  { advice: 'error.connectionTestNoBalance', reply: NO_FUNDS },
+  { advice: 'error.connectionTestModelNotFound', reply: NO_SUCH_MODEL },
+  { advice: 'error.connectionTestNoBalance', status: is(429), reply: /insufficient/iu },
+  { advice: 'error.connectionTestRateLimited', status: is(429) },
+  { advice: 'error.connectionTestKeyRejected', status: is(401) },
+  { advice: 'error.connectionTestWebPage', status: status => status < 500, reply: 'web-page' },
+  { advice: 'error.connectionTestKeyRejected', status: is(403) },
+  { advice: 'error.connectionTestNoBalance', reply: /insufficient|quota/iu },
+  { advice: 'error.connectionTestModelNotFound', status: is(404), reply: MENTIONS_MODEL },
+  { advice: 'error.connectionTestAddressNotFound', status: is(404) },
+]
+
+export function connectionAdvice({ status, body }: { status: number; body: string }): MessageKey {
+  const webPage = WEB_PAGE.test(body)
+  const matches = ({ status: statusFits, reply }: AdviceRule) => (statusFits?.(status) ?? true)
+    && (reply === undefined || (reply === 'web-page' ? webPage : !webPage && reply.test(body)))
+  return RULES.find(matches)?.advice ?? 'error.modelRequestHttp'
+}
