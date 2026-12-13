@@ -193,7 +193,7 @@ describe('运行侧页', () => {
     await render()
     const row = host!.querySelector<HTMLButtonElement>('.run-step-row')!
     if (row.getAttribute('aria-expanded') !== 'true') await act(async () => row.click())
-    expect(host!.querySelector('.run-step-error')?.textContent).toBe('没有完成，出了意外问题。请再试一次。')
+    expect(host!.querySelector('.run-step-error')?.textContent).toBe('没有完成，出了意外问题。请再试，还不行请反馈给我们。')
     expect(host!.querySelector('article')!.textContent).not.toContain('IPC_HANDLER_FAILED')
   })
 
@@ -671,7 +671,7 @@ describe('运行侧页', () => {
     await click('放弃')
     await act(async () => useLocaleStore.setState({ locale: 'en-US' }))
     await act(async () => finish({ success: false }))
-    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('Recovery candidate action failed. Something unexpected went wrong. Try again.'))
+    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('Recovery candidate action failed. Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.'))
   })
 
   it('恢复候选：放弃时作品库没写进去，提示用目录说明', async () => {

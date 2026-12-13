@@ -106,7 +106,7 @@ describe('章节生命周期失败时作者看不到主进程原文', () => {
 
 const VERBATIM: ReadonlyArray<readonly [string, () => unknown, string]> = [
   ['作品已切换', () => { mocks.accessError = new Error('PROJECT_SESSION_STALE'); return invoke('chapter:delete-finalized', { draftId: 7, chapterNumber: 3 }) },
-    '作品切换过或重新打开过，请在当前作品里再操作一次。'],
+    '没有执行，作品切换或重新打开过。请在当前作品里再试。'],
   ['删除记录已不在', () => thrownBy('retry', 'chapter:retry-deletion', 'operation-1')(new Error('CHAPTER_DELETE_OPERATION_NOT_FOUND')),
     '这次删除的记录已经不在了，请刷新再看。'],
   ['旧项目的删除记录', () => thrownBy('confirmLegacyKnowledgeAbsent', 'chapter:confirm-legacy-knowledge-absent', 'operation-1')(new Error('CHAPTER_DELETE_LEGACY_CONFIRMATION_CONSUMED')),

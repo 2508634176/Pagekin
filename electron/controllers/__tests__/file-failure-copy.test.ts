@@ -88,17 +88,17 @@ describe('文件读写失败的说明与 master 逐字相同', () => {
     await expect(shown(project(channel, ...args))).resolves.toBe(expected)
   })
 
-  it('读不到的项目文件提示改用 read_architecture', async () => {
+  it('读不到的项目文件说明可能已移走或改名', async () => {
     registerFSController(failing(Object.assign(new Error('ENOENT'), { code: 'ENOENT' })))
     await expect(shown(project('fs:read-file', file, projectPath))).resolves
-      .toBe('文件不存在。架构用 read_architecture 读。')
+      .toBe('文件不存在，可能已移走或改名。')
   })
 
   it.each([
-    ['PROJECT_SESSION_STALE', '作品切换过或重新打开过，请在当前作品里再操作一次。'],
+    ['PROJECT_SESSION_STALE', '没有执行，作品切换或重新打开过。请在当前作品里再试。'],
     ['PROJECT_SESSION_REQUIRED', '没有执行，请重新打开作品再试。'],
     ['PROJECT_FILE_OUTSIDE_PROJECT', '目标文件不在当前项目文件夹里，已拒绝访问。'],
-    ['PROJECT_CONTEXT_CHANGED', '作品切换过或重新打开过，请在当前作品里再操作一次。'],
+    ['PROJECT_CONTEXT_CHANGED', '没有执行，作品切换或重新打开过。请在当前作品里再试。'],
   ])('项目会话拒绝 %s', async (code, expected) => {
     registerFSController(nodeTestSecureFileSystem)
     mocks.accessError = new Error(code)

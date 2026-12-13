@@ -278,7 +278,9 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
       assertPlanningActionRange({ from: start, to: end })
       if (end > total || (rangeMode === 'range' && start < frozenAppendStart)) throw new Error('range')
     } catch {
-      setLaunchError(text(`请选连续的 1–${PLANNING_ACTION_CHAPTER_LIMIT} 章。`, `Select 1–${PLANNING_ACTION_CHAPTER_LIMIT} consecutive chapters.`, `連続する1–${PLANNING_ACTION_CHAPTER_LIMIT}章を選んでください。`))
+      setLaunchError(end - start + 1 > PLANNING_ACTION_CHAPTER_LIMIT
+        ? text(`一次最多 ${PLANNING_ACTION_CHAPTER_LIMIT} 章。请改「接着生成」的章数，或填起止章。`, `Generate up to ${PLANNING_ACTION_CHAPTER_LIMIT} chapters at a time. Set a number under Next, or enter a first and last chapter.`, `一度に生成できるのは${PLANNING_ACTION_CHAPTER_LIMIT}章までです。「続きから生成」の章数か、開始章と終了章を指定してください。`)
+        : text(`请选连续的 1–${PLANNING_ACTION_CHAPTER_LIMIT} 章。`, `Select 1–${PLANNING_ACTION_CHAPTER_LIMIT} consecutive chapters.`, `連続する1–${PLANNING_ACTION_CHAPTER_LIMIT}章を選んでください。`))
       return
     }
     let target: number

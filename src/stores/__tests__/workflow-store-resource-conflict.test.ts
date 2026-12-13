@@ -67,10 +67,10 @@ beforeEach(() => {
 describe('workflow logical resource single-flight', () => {
   it('provides the conflict explanation in both interface languages', () => {
     expect(workflowResourceConflictMessage('zh-CN', '第 1 章')).toBe(
-      '「第 1 章」正在生成同样的内容，请等它结束。',
+      '「第 1 章」在生成同样的内容，请等它完成，或先取消它。',
     )
     expect(workflowResourceConflictMessage('en-US', 'Chapter 1')).toBe(
-      '“Chapter 1” is already generating this. Wait for it to finish.',
+      '“Chapter 1” is already generating this. Wait for it to finish, or cancel it.',
     )
   })
 
@@ -96,7 +96,7 @@ describe('workflow logical resource single-flight', () => {
       status: 'failed',
     })
     expect(failureText(shown('en-US'), useWorkflowStore.getState().history[0]?.failure))
-      .toBe('“Chapter 1 first” is already generating this. Wait for it to finish.')
+      .toBe('“Chapter 1 first” is already generating this. Wait for it to finish, or cancel it.')
 
     releaseFirst()
     await firstCompletion

@@ -244,7 +244,7 @@ describe('planning recovery editors', () => {
       expect(found).toBeTruthy()
       return found!
     })
-    expect(alert).toBe('The recovered blueprints were not saved. Something unexpected went wrong. Try again.')
+    expect(alert).toBe('The recovered blueprints were not saved. Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.')
     expect(useEditorStore.getState().tabs[0].dirty).toBe(true)
     noModel()
   })

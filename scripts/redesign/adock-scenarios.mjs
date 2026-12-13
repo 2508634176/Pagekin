@@ -146,7 +146,7 @@ export const ADOCK_SCENARIOS = {
     await review.getByRole('button', { name: '接受全部' }).click()
     const alert = review.getByRole('alert')
     measured.alert = await alert.innerText()
-    assert.equal(measured.alert, '正文现在不能改，还没保存。等任务结束再点「接受全部」。')
+    assert.equal(measured.alert, '修改还在，没有保存。等任务结束再点「接受全部」。')
     measured.alertInViewport = await alert.evaluate(node => { const box = node.getBoundingClientRect(); return box.top >= 0 && box.bottom <= window.innerHeight })
     assert.equal(measured.alertInViewport, true, '点「接受全部」后提示就在眼前，不在长正文的末尾')
     await shoot('adock-4-readonly')

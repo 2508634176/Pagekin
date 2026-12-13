@@ -280,7 +280,7 @@ describe('project-scoped filesystem boundary', () => {
 
     expect(result).toMatchObject({ success: false, content: '' })
     const error = (result as { error?: string }).error ?? ''
-    expect(error).toContain('read_architecture')
+    expect(error).not.toContain('read_architecture')
     expect(error).toMatch(/文件不存在/)
     expect(error).not.toContain(missingPath)
     expect(fs.existsSync(missingPath)).toBe(false)

@@ -278,7 +278,7 @@ async function runOneBatchChapter(
       if (!publication.success) {
         throw publication.committed
           ? workflowMainProcessError(context.interfaceLocale, publication.failure, '已定稿，正文文件待确认', 'Finalized, but the manuscript file is unconfirmed.', '定稿は保存済みですが、本文ファイルは未確認です。')
-          : authorError(context.interfaceLocale, titledFallback(note('正文文件没有重新写出', 'The manuscript file was not written again.', '本文ファイルを書き直せませんでした。'), publication.failure))
+          : authorError(context.interfaceLocale, titledFallback(note('正文文件没有重新写出', 'The manuscript file was not written again.', '本文ファイルを再出力できませんでした。'), publication.failure))
       }
     }
     if (!saved?.postProcessComplete) {

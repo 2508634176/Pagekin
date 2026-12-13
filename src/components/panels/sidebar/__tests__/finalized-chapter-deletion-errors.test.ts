@@ -73,7 +73,7 @@ describe('删除定稿章之后的提示用作者看得懂的话', () => {
     await deleteFinalizedChapter({ ...input, surface })
     const [message] = mocks.toast.warning.mock.calls[0] as [string]
     expect(message).toContain(retry)
-    expect(message).toMatch(/已移到回收站，但没清理完|Moved to the trash, but cleanup is unfinished/u)
+    expect(message).toMatch(/已进回收站，正文文件或知识库没清完|Moved to the trash, but the manuscript file or knowledge base is not fully cleaned up/u)
     expect(message).not.toMatch(JARGON)
   })
 

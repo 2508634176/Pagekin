@@ -20,7 +20,7 @@ describe('localized application errors', () => {
   })
 
   it('explains an archive that stopped on an unsafe projection instead of showing the raw code', () => {
-    expect(appErrorMessage(shown('zh-CN'), { errorCode: 'PORTABLE_UNSAFE_PROJECTION' })).toBe('没有完成，有项数据放不进存档。请反馈给我们。')
+    expect(appErrorMessage(shown('zh-CN'), { errorCode: 'PORTABLE_UNSAFE_PROJECTION' })).toBe('没有完成，作品没变。有项数据放不进存档，请反馈给我们。')
     expect(displayedErrorMessage(shown('en-US'), new Error('PORTABLE_UNSAFE_PROJECTION'))).toContain('Not completed')
   })
 
@@ -33,8 +33,8 @@ describe('localized application errors', () => {
 
   it('导出时头像文件坏了：说明作品没动、哪类资料坏了、在哪个按钮修，不说资料被改（#744）', () => {
     const code = 'PORTABLE_EXPORT_AVATAR_DAMAGED'
-    expect(displayedErrorMessage(shown('zh-CN'), new Error(code))).toBe('没有导出，有角色头像坏了。请到角色名单重新选择头像。')
-    expect(displayedErrorMessage(shown('en-US'), new Error(code))).toBe('Nothing was exported: a character’s avatar is damaged. Choose it again on the Cast page.')
+    expect(displayedErrorMessage(shown('zh-CN'), new Error(code))).toBe('没有导出，作品没变。有角色头像坏了，请到角色名单重选。')
+    expect(displayedErrorMessage(shown('en-US'), new Error(code))).toBe('Nothing was exported, and your book is unchanged. A character’s avatar is damaged. Choose it again on the Cast page.')
     expect(displayedErrorMessage(shown('ja-JP'), new Error(code))).not.toContain(code)
   })
 
@@ -443,7 +443,7 @@ describe('damagedReviewCycleMessage', () => {
     ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: false }, '没有完成，第 2 章「沉船」有条审稿记录坏了。请反馈给我们。'],
     ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: true }, '没有完成，回收站里第 2 章「沉船」有条审稿记录坏了。请反馈给我们。'],
     ['en-US', { chapterNumber: 2, chapterTitle: '', inTrash: false }, 'Not completed: Chapter 2 has a damaged review record. Please report this to us.'],
-    ['zh-CN', { chapterNumber: null, chapterTitle: '', inTrash: false }, '没有完成，有项数据放不进存档。请反馈给我们。'],
+    ['zh-CN', { chapterNumber: null, chapterTitle: '', inTrash: false }, '没有完成，作品没变。有项数据放不进存档，请反馈给我们。'],
   ] as const)('%s：只写章号、章名和是否在回收站，不写稿的版本和删除时间（#702）', (locale, damaged, expected) => {
     expect(damagedReviewCycleMessage(shown(locale), damaged)).toBe(expected)
   })
@@ -451,18 +451,18 @@ describe('damagedReviewCycleMessage', () => {
 
 describe('archiveFailureMessage', () => {
   it.each([
-    ['PORTABLE_PATH_UNSAFE', 'Nothing was exported: a file name can’t go into the archive. Please report this to us.'],
-    ['PORTABLE_KNOWLEDGE_INVALID', 'Nothing was exported: a knowledge base entry is damaged. Please report this to us.'],
+    ['PORTABLE_PATH_UNSAFE', 'Nothing was exported, and your book is unchanged. A file name can’t go into the archive. Please report this to us.'],
+    ['PORTABLE_KNOWLEDGE_INVALID', 'Nothing was exported, and your book is unchanged. A knowledge base entry is damaged. Please report this to us.'],
   ])('英文界面导出报 %s：说出是哪类内容，不露原码（#723）', (code, expected) => {
     expect(archiveFailureMessage(shown('en-US'), 'export', code)).toBe(expected)
   })
 
   it.each([
-    ['export', 'PORTABLE_TARGET_INSIDE_SOURCE', '存档不能放进作品文件夹，请换个位置。'],
+    ['export', 'PORTABLE_TARGET_INSIDE_SOURCE', '没有导出，存档不能放进作品文件夹。请换个位置。'],
     ['export', 'PORTABLE_ASSET_MISSING', '没有导出，作品文件不见了。请重新打开作品再试。'],
-    ['export', 'PORTABLE_ARCHIVE_PUBLISH_UNSUPPORTED', '这个位置存不了，请先导出到本机，再复制过去。'],
+    ['export', 'PORTABLE_ARCHIVE_PUBLISH_UNSUPPORTED', '没有导出，这个位置存不了。请先导出到本机，再复制过去。'],
     ['export', 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE', '这里写不进去，没有导出。请换个位置。'],
-    ['export', 'PORTABLE_EXPORT_FAILED', '导出出错，没有生成存档，作品没变。请再试一次。'],
+    ['export', 'PORTABLE_EXPORT_FAILED', '没有导出，作品没变。请再试，还不行请反馈给我们。'],
     ['restore', 'PORTABLE_RESTORE_INVALID', '没有恢复，存档坏了或没下载完。请换一个存档。'],
     ['restore', 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE', '这里写不进去，请换个文件夹。没恢复完的副本可以删掉。'],
     ['restore', 'PORTABLE_RESTORE_UNSAFE_TARGET', '这里不能安全写入，请换个文件夹。没恢复完的副本可以删。'],
@@ -470,20 +470,20 @@ describe('archiveFailureMessage', () => {
     ['restore', 'PORTABLE_RESTORE_ARCHIVE_MISSING', '没有恢复，找不到这个存档。请重新选择。'],
     ['restore', 'PORTABLE_RESTORE_ARCHIVE_UNREADABLE', '没有恢复，存档读不了或正被占用。请换一个存档。'],
     ['export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE', '没有导出，作品文件读不了。请稍后再试，或检查文件权限。'],
-    ['restore', 'PORTABLE_RESTORE_FAILED', '恢复出错，请再试一次。没恢复完的副本可以删掉。'],
+    ['restore', 'PORTABLE_RESTORE_FAILED', '恢复出错，请再试，还不行请反馈。没恢复完的副本可以删掉。'],
   ] as const)('中文界面%s报 %s：说清原因和下一步，不露原码（#702）', (operation, code, expected) => {
     expect(archiveFailureMessage(shown('zh-CN'), operation, code)).toBe(expected)
   })
 
   it.each([
-    ['export', 'PORTABLE_TARGET_INSIDE_SOURCE', "The archive can’t go inside the book folder. Choose another location."],
+    ['export', 'PORTABLE_TARGET_INSIDE_SOURCE', "Nothing was exported: the archive can’t go inside the book folder. Choose another location."],
     ['restore', 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE', 'Can’t write here. Choose another folder. You can delete any unfinished copy.'],
     ['restore', 'PORTABLE_RESTORE_UNSAFE_TARGET', 'This folder is not safe to write to. Choose another one. You can delete any unfinished copy.'],
     ['restore', 'PORTABLE_GRANT_INVALID', 'Nothing was restored: your selection expired. Choose the archive and folder again.'],
     ['restore', 'PORTABLE_RESTORE_ARCHIVE_MISSING', 'Nothing was restored: the archive can’t be found. Choose it again.'],
     ['restore', 'PORTABLE_RESTORE_ARCHIVE_UNREADABLE', 'Nothing was restored: the archive can’t be read or is in use. Choose another one.'],
     ['export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE', 'Nothing was exported: the book files can’t be read. Try again later, or check file permissions.'],
-    ['restore', 'PORTABLE_RESTORE_FAILED', 'The restore failed. Try again. You can delete any unfinished copy.'],
+    ['restore', 'PORTABLE_RESTORE_FAILED', 'The restore failed. Try again; if it keeps happening, please report this to us. You can delete any unfinished copy.'],
   ] as const)('英文界面%s报 %s：说清原因和下一步，不露原码（#702）', (operation, code, expected) => {
     expect(archiveFailureMessage(shown('en-US'), operation, code)).toBe(expected)
   })
@@ -494,7 +494,7 @@ describe('archiveFailureMessage', () => {
     ['PORTABLE_RESTORE_ARCHIVE_UNREADABLE', '復元されていません。アーカイブを読めないか、使用中です。別のものを選んでください。'],
     ['PORTABLE_ARCHIVE_TARGET_UNWRITABLE', 'ここには書き込めません。別のフォルダーを選んでください。途中のコピーは削除してかまいません。'],
     ['PORTABLE_RESTORE_UNSAFE_TARGET', 'ここには安全に書き込めません。別のフォルダーを選んでください。途中のコピーは削除してかまいません。'],
-    ['PORTABLE_RESTORE_FAILED', '復元に失敗しました。もう一度お試しください。途中のコピーは削除してかまいません。'],
+    ['PORTABLE_RESTORE_FAILED', '復元に失敗しました。もう一度試し、直らなければご報告ください。途中のコピーは削除してかまいません。'],
   ] as const)('日文界面恢复报 %s：说清原因和下一步，不露原码（#702）', (code, expected) => {
     expect(archiveFailureMessage(shown('ja-JP'), 'restore', code)).toBe(expected)
   })

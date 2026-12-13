@@ -69,8 +69,8 @@ const invoke = (channel: string, ...args: unknown[]) => mocks.handlers.get(chann
 const sqliteFailure = () => Object.assign(new Error('database disk image is malformed'), { name: 'SqliteError', code: 'SQLITE_CORRUPT' })
 const RAW = /SqliteError|malformed|SQLITE_/u
 const CHECK_FAILED = {
-  'zh-CN': '导入没能继续，已导入的都在。请重试。',
-  'en-US': 'The import could not continue. What was imported is kept. Try again.',
+  'zh-CN': '导入没能继续，已导入的都在。请重试，还不行请反馈。',
+  'en-US': 'The import could not continue. What was imported is kept. Try again; if it keeps happening, please report this to us.',
 }
 
 const WRITES = [
@@ -161,7 +161,7 @@ describe('导入运行失败的说明与 master 逐字相同且随导入运行�
     mocks.runs.get.mockReturnValue({ locale: 'en-US' })
     for (const [channel, args, repository] of WRITES) {
       expect(shownFor(await received(channel, args), 'en-US'), channel)
-        .toBe('The book was switched or reopened. Try again in the current book.')
+        .toBe('Nothing was done: the book was switched or reopened. Try again in the current book.')
       expect(repository, channel).not.toHaveBeenCalled()
     }
   })

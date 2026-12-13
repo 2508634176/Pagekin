@@ -312,7 +312,7 @@ describe('打开作品时的读取警告（#474）', () => {
       const stale = await onProjectOpened(session)
       expect(stale.warnings).toHaveLength(1)
       expect(stale.warnings[0]).toMatch(/^Could not load the draft list\. The book was switched or reopened/u)
-      await expect(onProjectOpened(session)).resolves.toEqual({ warnings: ['Could not load the draft list. Something unexpected went wrong. Try again.'] })
+      await expect(onProjectOpened(session)).resolves.toEqual({ warnings: ['Could not load the draft list. Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.'] })
     } finally {
       useLocaleStore.setState({ locale: previous })
     }

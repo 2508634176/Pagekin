@@ -543,8 +543,19 @@ it('rejects a new 200-chapter action while retaining the entered value', async (
   await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
   await act(async () => page.getByRole('button', { name: '开始生成' }).click())
   expect(onConfirm).not.toHaveBeenCalled()
-  await expect.element(page.getByText(/请选连续的 1–10 章/)).toBeVisible()
+  await expect.element(page.getByText(/一次最多 10 章。请改「接着生成」的章数，或填起止章。/)).toBeVisible()
   await expect.element(page.getByRole('spinbutton', { name: '本次蓝图章数' })).toHaveValue(200)
+})
+
+it('选「全部 200 章」时说明一次最多几章、去哪里改', async () => {
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 200 } } as never })
+  const onConfirm = vi.fn(async () => true)
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={0} onConfirm={onConfirm} />))
+  await act(async () => page.getByRole('radio', { name: '全部 200 章' }).click())
+  await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  expect(onConfirm).not.toHaveBeenCalled()
+  await expect.element(page.getByText('一次最多 10 章。请改「接着生成」的章数，或填起止章。')).toBeVisible()
 })
 
 it.each(['outline', 'blueprint'] as const)('persists the %s target independently and accepts ten chapters with target 1000', async kind => {

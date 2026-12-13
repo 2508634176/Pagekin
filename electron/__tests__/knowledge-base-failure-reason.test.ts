@@ -58,13 +58,13 @@ describe('importing material when the book folder cannot be written', () => {
     expect(displayedErrorMessage(shown('zh-CN'), result.error)).toBe('磁盘空间不足，知识库写不进去。清理磁盘后再试一次。')
   })
 
-  it('tells the author the folder is read-only or locked instead of showing EPERM', async () => {
-    failKnowledgeCopyWrite(errnoError('EPERM', `EPERM: operation not permitted, open '${projectPath}\\knowledge-copies\\x.tmp'`))
+  it.each(['EPERM', 'EROFS'])('tells the author the folder is read-only or locked instead of showing %s', async code => {
+    failKnowledgeCopyWrite(errnoError(code, `${code}: operation not permitted, open '${projectPath}\\knowledge-copies\\x.tmp'`))
 
     const result = await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model(), { mode: 'fts-only' })
 
-    expect(displayedErrorMessage(shown('zh-CN'), result.error)).toBe('作品文件夹写不进去，请关掉同步盘等程序再试。')
-    expect(displayedErrorMessage(shown('en-US'), result.error)).toBe('Can’t write to the book folder. Close sync tools and similar programs, then try again.')
+    expect(displayedErrorMessage(shown('zh-CN'), result.error)).toBe('写不进作品文件夹。请检查是否只读、没权限，或关掉同步盘再试。')
+    expect(displayedErrorMessage(shown('en-US'), result.error)).toBe('Can’t write to the book folder. Check that it isn’t read-only and you have permission, or close sync tools, then try again.')
   })
 
   it('still offers Retry for a finalized chapter whose knowledge-base import hit a full disk', async () => {
@@ -91,7 +91,7 @@ describe('rebuilding search over a damaged index', () => {
 
     expect(result.success).toBe(false)
     const shown = rebuildShown(result)
-    expect(shown).toBe('重建检索失败：知识库操作没完成，请再试一次。')
+    expect(shown).toBe('重建检索失败：知识库操作没完成。请再试，还不行请反馈给我们。')
     expect(console.error).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ message: expect.stringMatching(/lance/iu) }))
   })
 

@@ -46,9 +46,9 @@ import type { WritingSkillStage } from '../shared/writing-skills'
 import { runStepName, type RunStepName } from '../shared/run-step-names'
 
 const PROMPT_BUDGET_EXCEEDED = note(
-  '内容太长，没有发出。请缩短设定或生成范围。',
-  'Too long, so nothing was sent. Shorten the settings or the range.',
-  '長すぎるため、送信していません。設定か生成範囲を短くしてください。',
+  '内容太长，没有发出。请缩短设定、步骤指导或生成范围。',
+  'Too long, so nothing was sent. Shorten the settings, step guidance, or range.',
+  '長すぎるため、送信していません。設定・ステップの指示・生成範囲を短くしてください。',
 )
 
 export type StepStatus = 'pending' | 'running' | 'completed' | 'failed' | 'skipped' | 'cancelled'
@@ -219,9 +219,9 @@ export function workflowResourceKey(
 
 export function workflowResourceConflict(activeTitle: string): Failure {
   return { note: note(
-    '「{activeTitle}」正在生成同样的内容，请等它结束。',
-    '“{activeTitle}” is already generating this. Wait for it to finish.',
-    '「{activeTitle}」が同じ内容を生成中です。終わるまでお待ちください。',
+    '「{activeTitle}」在生成同样的内容，请等它完成，或先取消它。',
+    '“{activeTitle}” is already generating this. Wait for it to finish, or cancel it.',
+    '「{activeTitle}」が同じ内容を生成中です。終わるまで待つか、キャンセルしてください。',
     { activeTitle: authorOwned(activeTitle) },
   ) }
 }

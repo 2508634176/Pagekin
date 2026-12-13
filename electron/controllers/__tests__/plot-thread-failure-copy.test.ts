@@ -80,7 +80,7 @@ async function received(channel: string, args: readonly unknown[]): Promise<Rece
 }
 
 const zhText = (result: Received) => failureText(shown('zh-CN'), resultFailure(result))
-const STALE = '作品切换过或重新打开过，请在当前作品里再操作一次。'
+const STALE = '没有执行，作品切换或重新打开过。请在当前作品里再试。'
 
 beforeAll(() => registerDatabaseController())
 
@@ -171,14 +171,14 @@ describe('叙事线仓储拒绝写入时说明具体原因（#909）', () => {
 
   it.each([
     ['NARRATIVE_THREAD_PLAN_INVALID', {
-      'zh-CN': '都要填。名称限 120 字、类型 60、打算 1000。',
-      'en-US': 'Fill in all three: name (up to 120 characters), type (60), and plan (1,000).',
-      'ja-JP': 'すべて入力してください。名前は 120 字、種類は 60 字、意図は 1000 字までです。',
+      'zh-CN': '没保存，太长了。名称限 120、类型 60、打算 1000。',
+      'en-US': 'Not saved: too long. Limits: name 120 characters, kind 60, intent 1,000.',
+      'ja-JP': '長すぎるため保存していません。上限は名前 120 字、種類 60 字、意図 1000 字です。',
     }],
     ['NARRATIVE_THREAD_RANGE_INVALID', {
-      'zh-CN': '没有保存。章号从 1 开始，回收章不能早于埋设章。',
-      'en-US': 'Not saved. Chapter numbers start at 1, and the payoff can’t come before the setup.',
-      'ja-JP': '保存されていません。章番号は 1 からで、回収章は設置章より前にできません。',
+      'zh-CN': '没有保存。章号填整数，从 1 开始，回收章不能早于埋设章。',
+      'en-US': 'Not saved. Chapter numbers are whole numbers starting at 1, and the payoff can’t come before the setup.',
+      'ja-JP': '保存されていません。章番号は 1 以上の整数で、回収章は設置章より前にできません。',
     }],
   ] as const)('%s 说明哪里不对、怎么改', async (code, expected) => {
     for (const locale of ['zh-CN', 'en-US', 'ja-JP'] as const) {

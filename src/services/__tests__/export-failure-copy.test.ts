@@ -29,7 +29,7 @@ beforeEach(() => {
 describe('导出失败的说明', () => {
   it('导出失败不显示异常原文', async () => {
     snapshotChannel(() => { throw new Error("Error invoking remote method 'db:draft-export-snapshot': SqliteError: database disk image is malformed") })
-    for (const [locale, expected] of [['en-US', 'Something unexpected went wrong. Try again.'], ['zh-CN', '出了意外问题，暂时说不清原因。请再试一次。'], ['ja-JP', '予期しない問題が発生しました。もう一度お試しください。']] as const) {
+    for (const [locale, expected] of [['en-US', 'Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.'], ['zh-CN', '出了意外问题，暂时说不清原因。请再试一次。'], ['ja-JP', '完了していません。予期しない問題が発生しました。もう一度試し、直らなければご報告ください。']] as const) {
       useLocaleStore.setState({ locale: copyLocale(locale), interfaceLocale: locale })
       const result = await run()
       expect(result.success).toBe(false)

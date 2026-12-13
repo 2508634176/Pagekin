@@ -62,6 +62,7 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
   const generationModels = models.filter(isGenerationModel)
   const selectedModelId = modelId ?? preferredGenerationModelId(models, draftingModelId)
   const modelError = generationModelError(models, selectedModelId)
+  if (modelError && message?.text === modelError) setMessage(null)
   const userGuidance = guidance ?? blueprint.userGuidance
 
   useEffect(() => {
@@ -257,7 +258,7 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
             onRevoke={exemption => void revokeArrangement(exemption)}
           />
         )}
-        {message && message.text !== modelError && (message.pending
+        {message && (message.pending
           ? <p className="stage-write-thread-note" role="status">{message.text}</p>
           : <p className="stage-write-error" role="alert">{message.text}</p>)}
         <p className="stage-write-foot">{text(`这些选项只用于本次写作，点「${label}」开始。`, `These options apply to this run only. Choose “${label}” to start.`, `設定は今回の執筆にのみ適用されます。「${label}」で開始してください。`)}</p>

@@ -387,12 +387,12 @@ export const X2_SCENARIOS = {
         'en-US': 'Could not rebuild search. The disk is full, so the knowledge base could not be written. Free up space, then try again.',
       },
       unwritable: {
-        'zh-CN': '重建检索失败：作品文件夹写不进去，请关掉同步盘等程序再试。',
-        'en-US': 'Could not rebuild search. Can’t write to the book folder. Close sync tools and similar programs, then try again.',
+        'zh-CN': '重建检索失败：写不进作品文件夹。请检查是否只读、没权限，或关掉同步盘再试。',
+        'en-US': 'Could not rebuild search. Can’t write to the book folder. Check that it isn’t read-only and you have permission, or close sync tools, then try again.',
       },
       damaged: {
-        'zh-CN': '知识库操作没完成，请再试一次。',
-        'en-US': 'The knowledge base operation did not finish. Try again.',
+        'zh-CN': '知识库操作没完成。请再试，还不行请反馈给我们。',
+        'en-US': 'The knowledge base operation did not finish. Try again; if it keeps happening, please report this to us.',
       },
     }, JSON.stringify(measured))
     return measured

@@ -2,10 +2,10 @@
 
 exports[`作品、归档、更新与云备份失败的说明与 master 逐字相同 > en-US 1`] = `
 {
-  "backupWithoutDisclosure": "Something unexpected went wrong. Try again.",
-  "cancelInputInvalid": "Something unexpected went wrong. Try again.",
+  "backupWithoutDisclosure": "Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.",
+  "cancelInputInvalid": "Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.",
   "connectAuth": "The WebDAV username or password is wrong. Enter them again.",
-  "connectInputInvalid": "Something unexpected went wrong. Try again.",
+  "connectInputInvalid": "Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.",
   "listCredentialUnavailable": "No password is saved for this WebDAV account. Enter it again.",
 }
 `;

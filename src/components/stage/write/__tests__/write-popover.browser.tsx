@@ -317,6 +317,15 @@ it.each([
   expect(await deleteModelWhileStarting(remaining, () => release(CONTINUOUS_AUTHORITY))).toHaveLength(1)
 })
 
+it('等待期间模型全被删，加回模型后旧提示不再出现', async () => {
+  let release: (value: typeof CONTINUOUS_AUTHORITY) => void = () => {}
+  authority = new Promise<typeof CONTINUOUS_AUTHORITY>(resolve => { release = resolve })
+  expect(await deleteModelWhileStarting([], () => release(CONTINUOUS_AUTHORITY))).toHaveLength(1)
+
+  await act(async () => useLLMStore.setState({ models: [model('glm')], defaultModelId: 'glm' }))
+  expect(page.getByRole('dialog', { name: '本次写作选项' }).element().querySelector('[role="alert"]')).toBeNull()
+})
+
 it('等待期间模型被删，又读不到章节：两个原因都显示', async () => {
   let fail: (error: Error) => void = () => {}
   authority = new Promise((_, reject) => { fail = reject })
@@ -950,7 +959,7 @@ describe('写作此章弹层', () => {
     await act(async () => page.getByRole('button', { name: 'Write chapter 5' }).click())
     const popover = page.getByRole('dialog', { name: 'Options for this run' })
     await act(async () => popover.getByRole('button', { name: 'This is intentional' }).click())
-    await expect.element(popover.getByRole('alert')).toHaveTextContent(/^Could not save the consistency arrangement. Something unexpected went wrong. Try again.$/)
+    await expect.element(popover.getByRole('alert')).toHaveTextContent(/^Could not save the consistency arrangement. Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.$/)
     expect(startWorkflow).not.toHaveBeenCalled()
   })
 

@@ -156,8 +156,8 @@ export const F512_SCENARIOS = {
       assert.doesNotMatch(card.detail, /Error invoking|FINALIZED_CHARACTER|GENERATION_/u, '不显示原始错误码')
       assert.deepEqual({ rowRetry: card.rowRetry, cardRetry: card.cardRetry }, { rowRetry: 0, cardRetry: 0 }, '重试也过不去，不摆重试')
     }
-    assert.match(zh.detail, /有的后来被删除了.*重新定稿本章/u, JSON.stringify(zh))
-    assert.match(en.detail, /has since been deleted.*Finalize this chapter again/u, JSON.stringify(en))
+    assert.match(zh.detail, /有角色被删了.*重新定稿本章/u, JSON.stringify(zh))
+    assert.match(en.detail, /was deleted.*Finalize this chapter again/u, JSON.stringify(en))
     assert.doesNotMatch(en.detail, /\p{Script=Han}/u, '英文说明不带汉字')
     return { zh, en, requests: fake.requests }
   } },

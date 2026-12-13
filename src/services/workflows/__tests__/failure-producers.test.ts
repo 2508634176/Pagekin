@@ -89,14 +89,14 @@ describe('三条已证伪路径的产生点（#844）', () => {
         GENERATION_PROVIDER_FAILED: 'AI 模型出错了，请到「设置 → AI 模型」测试连接。',
         NETWORK_ERROR: 'AI 模型连接失败，请检查网络或「设置 → 网络代理」。',
         ROOT_BUDGET_EXHAUSTED: '这项生成已停止或用完额度。需要时请重新生成。',
-        GENERATION_STORAGE_FAILED: '生成的内容没存下来，请检查磁盘空间再试。',
+        GENERATION_STORAGE_FAILED: '生成的内容没存下来，请检查磁盘空间和文件夹权限再试。',
         GENERATION_CONTEXT_LENGTH_EXCEEDED: '内容太长，到「设置 → AI 模型」换模型或调低最大输出。',
       },
       'en-US': {
         GENERATION_PROVIDER_FAILED: 'The AI model failed. Test its connection in Settings > AI models.',
         NETWORK_ERROR: 'The connection to the AI model failed. Check your network or Settings > Network proxy.',
         ROOT_BUDGET_EXHAUSTED: 'This generation stopped or used up its allowance. Generate again if you need it.',
-        GENERATION_STORAGE_FAILED: 'The generated text was not saved. Check disk space, then try again.',
+        GENERATION_STORAGE_FAILED: 'The generated text was not saved. Check disk space and folder permissions, then try again.',
         GENERATION_CONTEXT_LENGTH_EXCEEDED: 'The text is too long. In Settings > AI models, switch models or lower the maximum output.',
       },
     } as const

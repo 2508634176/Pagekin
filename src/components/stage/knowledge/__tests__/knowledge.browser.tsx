@@ -260,7 +260,7 @@ describe('知识库', () => {
       await vi.waitFor(() => expect(document.querySelector('section button')).toBeTruthy())
       await act(async () => document.querySelector<HTMLButtonElement>('section button')!.click())
       await vi.waitFor(() => expect(words.toasts).toHaveLength(1))
-      expect(words.toasts[0]).toBe(say('重建检索失败：出了意外问题，暂时说不清原因。请再试一次。', 'Could not rebuild search. Something unexpected went wrong. Try again.'))
+      expect(words.toasts[0]).toBe(say('重建检索失败：出了意外问题，暂时说不清原因。请再试一次。', 'Could not rebuild search. Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.'))
     })
   }
 
@@ -827,7 +827,7 @@ describe('知识库', () => {
 
   it.each([
     ['zh-CN', '清空知识库…', '清空知识库', '作品切换过', '清空知识库失败：出了意外问题，暂时说不清原因。请再试一次。'],
-    ['en-US', 'Clear knowledge base…', 'Clear knowledge base', 'The book was switched', 'Could not clear the knowledge base. Something unexpected went wrong. Try again.'],
+    ['en-US', 'Clear knowledge base…', 'Clear knowledge base', 'The book was switched', 'Could not clear the knowledge base. Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.'],
   ] as const)('%s 界面：清空被主进程拒绝时，登记的码显示说明，未登记的码和没有原因时都用兜底', async (locale, open, confirmLabel, stale, fallback) => {
     useLocaleStore.setState({ locale })
     const error = vi.spyOn(toast, 'error').mockImplementation(() => undefined)

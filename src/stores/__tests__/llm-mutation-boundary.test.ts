@@ -100,7 +100,7 @@ describe('模型设置失败时给作者看的说明', () => {
 
   it.each([
     ['zh-CN', '作品切换过', '模型删除失败', '删除模型失败：出了意外问题，暂时说不清原因。请再试一次。'],
-    ['en-US', 'The book was switched', 'Could not delete the model', 'Could not delete the model. Something unexpected went wrong. Try again.'],
+    ['en-US', 'The book was switched', 'Could not delete the model', 'Could not delete the model. Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.'],
   ] as const)('%s 界面：删除模型被会话守卫拒绝时显示登记的说明，未登记的码和没有原因时都用这里的兜底', async (locale, stale, title, fallback) => {
     useLocaleStore.setState({ locale })
     for (const [error, shown] of [

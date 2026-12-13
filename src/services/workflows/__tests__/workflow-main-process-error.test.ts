@@ -16,8 +16,8 @@ describe('workflow failures carrying a main-process error (#466)', () => {
 
   it('带名字的错误类转来的会话失效码同样按界面语言解释（#474）', () => {
     const stale = failureOf('ProjectSessionStaleError: PROJECT_SESSION_STALE')
-    expect(fail('en-US', stale).message).toBe('The finalization transaction was not committed. The book was switched or reopened. Try again in the current book.')
-    expect(fail('zh-CN', stale).message).toBe('定稿事务未提交：作品切换过或重新打开过，请在当前作品里再操作一次。')
+    expect(fail('en-US', stale).message).toBe('The finalization transaction was not committed. Nothing was done: the book was switched or reopened. Try again in the current book.')
+    expect(fail('zh-CN', stale).message).toBe('定稿事务未提交：没有执行，作品切换或重新打开过。请在当前作品里再试。')
   })
 
   it('未登记的错误码不进说明，保留在 code 上（#787）', () => {
@@ -25,7 +25,7 @@ describe('workflow failures carrying a main-process error (#466)', () => {
     try {
       for (const locale of ['zh-CN', 'en-US'] as const) {
         const failure = fail(locale, failureOf('PortableProjectArchiveError: WORKFLOW_UNREGISTERED_TEST_CODE'))
-        expect(failure.message).toBe(locale === 'zh-CN' ? '定稿事务未提交：出了意外问题，暂时说不清原因。请再试一次。' : 'The finalization transaction was not committed. Something unexpected went wrong. Try again.')
+        expect(failure.message).toBe(locale === 'zh-CN' ? '定稿事务未提交：出了意外问题，暂时说不清原因。请再试一次。' : 'The finalization transaction was not committed. Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.')
         expect(failure).toHaveProperty('code', 'WORKFLOW_UNREGISTERED_TEST_CODE')
       }
     } finally {
@@ -44,7 +44,7 @@ describe('workflow failures carrying a main-process error (#466)', () => {
   })
 
   it('主进程没给原因时在说明后给出重试提示', () => {
-    expect(fail('en-US', undefined).message).toBe('The finalization transaction was not committed. Something unexpected went wrong. Try again.')
+    expect(fail('en-US', undefined).message).toBe('The finalization transaction was not committed. Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.')
     expect(fail('zh-CN', undefined).message).toBe('定稿事务未提交：出了意外问题，暂时说不清原因。请再试一次。')
   })
 })

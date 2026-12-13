@@ -324,7 +324,7 @@ async function main() {
     await refs.historyChapters(session.page).getByRole('button', { name: /来源追踪/ }).click()
     const staleBadge = refs.versionButton(session.page, '草稿 v1').getByText('来源已过期', { exact: true })
     await staleBadge.waitFor({ state: 'visible' })
-    assert.match(await staleBadge.getAttribute('title'), /草稿会保留.*连续性需要复核/u)
+    assert.match(await staleBadge.getAttribute('title'), /这一稿可能接不上。请核对前后文/u)
     await session.page.screenshot({ path: path.join(receiptDir, 'writer-version-history-stale.png') })
     addPass('writer-history-stale-reopen', 'U15.A01',
       'A visible Writer V3 history entry reopened the project and showed the persisted dependency-stale draft without discarding it.',

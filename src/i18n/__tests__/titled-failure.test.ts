@@ -11,7 +11,7 @@ const ipcFailure = { code: 'IPC_HANDLER_FAILED' } as const
 describe('只有标题的失败提示', () => {
   it.each([
     [zh, '保存失败：出了意外问题，暂时说不清原因。请再试一次。'],
-    [shown('en-US'), 'Save failed. Something unexpected went wrong. Try again.'],
+    [shown('en-US'), 'Save failed. Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.'],
   ] as const)('说不清原因时在标题后给出重试提示（%s）', (locale, expected) => {
     expect(failureText(locale, titledFailure(title, ipcFailure))).toBe(expected)
   })
@@ -48,7 +48,7 @@ describe('只有标题的失败提示', () => {
 describe('只有标题的兜底提示', () => {
   it.each([
     [zh, ipcFailure, '保存失败：出了意外问题，暂时说不清原因。请再试一次。'],
-    [shown('en-US'), ipcFailure, 'Save failed. Something unexpected went wrong. Try again.'],
+    [shown('en-US'), ipcFailure, 'Save failed. Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.'],
     [zh, { code: 'PROJECT_NOT_OPEN' }, '请先打开项目。'],
     [zh, undefined, '保存失败：出了意外问题，暂时说不清原因。请再试一次。'],
   ] as const)('按失败原因显示文案（%s，%o）', (locale, failure, expected) => {

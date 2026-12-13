@@ -133,7 +133,7 @@ describe('定稿后处理步骤错误', () => {
       expect(plan.card).toEqual(['chapter_notes', 'character_cards'])
       const zhText = describeFinalizationStepError('GENERATION_FINALIZATION_NOTES_CHANGED', zh)
       const enText = describeFinalizationStepError('GENERATION_FINALIZATION_NOTES_CHANGED', en)
-      expect(zhText).toBe('章节要点你改过，已保留。重试会换成新的，请先复制。')
+      expect(zhText).toBe('章节要点中途变过，已保留。重试会换成新的，请先复制。')
       expect(enText).toContain('Retrying replaces them, so copy them first')
       expect(zhText).not.toContain('请重试')
       expect(enText).not.toMatch(/Try again\.$/u)

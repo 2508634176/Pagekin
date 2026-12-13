@@ -29,7 +29,7 @@ const card = (cell: Cell) => {
 }
 
 const cells: [string, Cell, { guide: string; primary: 'save' | 'continue' | null; remaining: boolean }][] = [
-  ['未保存、来源变了', { saved: false, write: 'source-changed', continuation: 'source-changed' }, { guide: '请从第 1 章重新生成', primary: null, remaining: false }],
+  ['未保存、来源变了', { saved: false, write: 'source-changed', continuation: 'source-changed' }, { guide: '请从第 1 章重来', primary: null, remaining: false }],
   ['未保存、来源无效', { saved: false, write: 'source-invalid', continuation: 'source-invalid' }, { guide: '', primary: null, remaining: false }],
   ['已保存后来源变了', { saved: true, write: 'source-changed', continuation: 'source-changed' }, { guide: '请从第 3 章重新生成', primary: null, remaining: false }],
   ['未保存、已续写过', { saved: false, write: 'source-changed', continuation: 'continued' }, { guide: '回到那一次生成', primary: 'continue', remaining: true }],
@@ -49,7 +49,7 @@ describe('大纲恢复稿：恢复稿页与运行侧页恢复卡按同一张表�
     expect(view.notice.lines.some(line => line.includes('待完成第'))).toBe(expected.remaining)
     expect(entry.meta.includes('缺第 3–5 章')).toBe(expected.remaining)
     if (guide.includes('「继续生成缺少的章节」')) expect(view.primary).toBe('continue')
-    if (`${view.notice.title}${guide}`.includes('不能继续') || guide.includes('重新生成')) expect(view.primary).toBeNull()
+    if (`${view.notice.title}${guide}`.includes('不能继续') || /重新生成|重来/u.test(guide)) expect(view.primary).toBeNull()
   })
 
   it.each([

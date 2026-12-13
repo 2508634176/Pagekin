@@ -545,8 +545,8 @@ describe('单章视图的主按钮随五种状态变化', () => {
   })
 
   it.each([
-    ['zh-CN', '角色状态你改过，没有覆盖', 'Retry'],
-    ['en-US', 'You edited this character’s state, so it was kept', '重试'],
+    ['zh-CN', '角色状态中途变过，没有覆盖', 'Retry'],
+    ['en-US', 'This character’s state changed in the meantime, so it was kept', '重试'],
   ] as const)('#484 角色状态提交时字段已被改动：步骤详情用 %s 说明原因和作者能做什么，不显示错误码', async (locale, hint, otherLanguage) => {
     const draft = backend.addDraft({ status: 'finalized' })
     backend.state.postProcess = { steps: [

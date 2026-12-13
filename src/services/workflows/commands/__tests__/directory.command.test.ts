@@ -1205,7 +1205,7 @@ describe('GenerateDirectoryCommand', () => {
 
   it.each([
     ['zh-CN', '蓝图生成失败：出了意外问题，暂时说不清原因。请再试一次。'],
-    ['en-US', 'Blueprint generation failed. Something unexpected went wrong. Try again.'],
+    ['en-US', 'Blueprint generation failed. Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.'],
   ] as const)('蓝图生成失败说不清原因时接重试句（%s）', async (uiLocale, expected) => {
     stubIpcInvoke(successfulCommitHandler())
     const session = generationSession(async () => { throw Object.assign(new Error('handler crashed'), { code: 'IPC_HANDLER_FAILED' }) })

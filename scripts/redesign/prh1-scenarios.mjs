@@ -70,7 +70,7 @@ export const PRH1_SCENARIOS = {
     const shown = context.page
     await flow(shown).getByRole('button', { name: /^4\D/u }).first().click()
     await shown.getByRole('button', { name: 'AI review', exact: true }).click()
-    const reason = shown.getByText(/The prompt file "consistency_check\.zh-CN\.json" cannot be read or is malformed/u).first()
+    const reason = shown.getByText(/Fix “consistency_check\.zh-CN\.json” in Settings > Prompt templates/u).first()
     await reason.waitFor({ state: 'visible', timeout: 90_000 })
     await shown.waitForTimeout(400)
     const notice = await reason.innerText()
@@ -89,7 +89,7 @@ export const PRH1_SCENARIOS = {
     const shown = context.page
     await flow(shown).getByRole('button', { name: /^4\D/u }).first().click()
     await shown.getByRole('button', { name: 'AI review', exact: true }).click()
-    const reason = shown.getByText(/The prompt file "consistency_check\.json" cannot be read or is malformed/u).first()
+    const reason = shown.getByText(/Fix “consistency_check\.json” in Settings > Prompt templates/u).first()
     await reason.waitFor({ state: 'visible', timeout: 90_000 })
     await shown.waitForTimeout(400)
     const notice = await reason.innerText()

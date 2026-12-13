@@ -66,9 +66,9 @@ function deletionSurfaceConfig(
     `「${displayName}」をゴミ箱に移しました。いつでも復元できます。`,
   )
   const partialFailure = text(
-    `已移到回收站，但没清理完。请到这一章点「重试清理」。`,
-    `Moved to the trash, but cleanup is unfinished. Click “Retry cleanup” on this chapter’s page.`,
-    `ゴミ箱に移しましたが、片付けが終わっていません。この章のページで「片付けを再試行」をクリックしてください。`,
+    `已进回收站，正文文件或知识库没清完。到这一章点「重试清理」。`,
+    `Moved to the trash, but the manuscript file or knowledge base is not fully cleaned up. Click “Retry cleanup” on this chapter’s page.`,
+    `ゴミ箱に移しましたが、本文ファイルかナレッジベースの片付けが終わっていません。この章のページで「片付けを再試行」をクリックしてください。`,
   )
   const configs: Record<DeletionSurface, DeletionSurfaceConfig> = {
     draft: {
