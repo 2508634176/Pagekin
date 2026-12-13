@@ -1,5 +1,4 @@
 // Adapted from PR #309 by SIRIUS (skywolf123), GPL-3.0; see repository LICENSE.
-// Stored roles are free text. Select options preserve them without rewriting.
 
 export const CHAPTER_ROLES = [
   '建置',

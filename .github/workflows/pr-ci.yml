@@ -51,7 +51,6 @@ jobs:
           fi
           echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
 
-      # 同上，PR 不能用自己改过的检查脚本判自己；只有引入脚本的那个 PR，基准上还没有它。
       - name: Check that baselines only shrink
         if: ${{ github.event_name == 'pull_request' }}
         run: |
@@ -78,7 +77,6 @@ jobs:
     env:
       CI: 'true'
       TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
-      # D: 为 ReFS 时原生 realpath 把硬链接解析回 store，tsc 找不到相邻依赖，故用 copy（#1009）。
       pnpm_config_package_import_method: copy
 
     steps:

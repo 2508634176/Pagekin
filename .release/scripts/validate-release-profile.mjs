@@ -3,9 +3,6 @@ import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-// A platform key is a qualification entity, not merely an operating-system
-// family. macOS architectures must remain independently qualified so their
-// run identities, artifacts, and signing receipts cannot be interchanged.
 const PLATFORM_NAMES = new Set(['windows', 'macos-arm64', 'macos-x64']);
 const REQUIRED_PLATFORM_ARCHITECTURES = new Map([
   ['windows', 'x64'],

@@ -5,8 +5,6 @@ import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
 import { seedStageSample } from './scenarios.mjs'
 
-// 中文界面建的蓝图运行，切到英文、日文界面后，运行侧页里的步骤名跟着当前界面语言显示（#914）。
-
 const paletteInput = page => page.getByRole('dialog', { name: /^(搜索与跳转|Search and jump|検索と移動)$/ }).getByRole('combobox')
 const PALETTE_TERMS = { 'zh-CN': { settings: '设置', run: '运行侧页' }, 'en-US': { settings: 'Settings', run: 'Run sheet' }, 'ja-JP': { settings: '設定', run: '実行パネル' } }
 const paletteTerm = async (page, key) => PALETTE_TERMS[await page.evaluate(() => document.documentElement.lang)][key]

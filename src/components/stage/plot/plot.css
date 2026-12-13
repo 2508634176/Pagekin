@@ -1,5 +1,3 @@
-/* ================= 剧情与伏笔 ================= */
-/* 容器查询只作用于后代：查询容器放在外框上，页面本身的页边距才能随内容区宽度收窄 */
 .stage-plot-frame {
   container-type: inline-size;
   overflow: auto;
@@ -138,7 +136,6 @@
   color: var(--ink-3);
 }
 
-/* 模型、生成与更多操作是一组，窄宽度下整组换到下一行，不把「更多」单独挤下去 */
 .stage-plot-actions {
   display: flex;
   align-items: center;
@@ -192,7 +189,6 @@
   width: 120px;
 }
 
-/* 表格按固定列宽排：章节一多就比容器宽，横向滚动 */
 .stage-plot-chapter {
   width: 150px;
   border-left: 1px solid var(--rule);
@@ -245,7 +241,6 @@
   vertical-align: middle;
 }
 
-/* 轨道起止章之间画一条线：主线实线，支线虚线 */
 .stage-plot-cell[data-inside]::before {
   content: '';
   position: absolute;
@@ -357,7 +352,6 @@ tr[data-role='subplot'] .stage-plot-cell[data-inside]::before {
   gap: var(--s-2);
 }
 
-/* 把收起按钮推到标题行右端 */
 .stage-plot-gap {
   flex: 1;
 }
@@ -372,7 +366,6 @@ tr[data-role='subplot'] .stage-plot-cell[data-inside]::before {
   margin: 0 0 var(--s-1);
 }
 
-/* ================= 伏笔线索 ================= */
 .stage-threads {
   display: grid;
   grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
@@ -380,7 +373,6 @@ tr[data-role='subplot'] .stage-plot-cell[data-inside]::before {
   align-items: start;
 }
 
-/* 运行侧页开着时内容区变窄：线索列表占满一行，定稿变化与 AI 建议排到下面 */
 @container (max-width: 880px) {
   .stage-threads {
     grid-template-columns: minmax(0, 1fr);

@@ -7,7 +7,6 @@ export type UpdateState = UpdateChannels['update:get-state']['return']
 export type UpdateErrorCode = NonNullable<UpdateState['error']>['code']
 export type UpdateError = NonNullable<UpdateState['error']>
 
-/** failure 决定说明文案，retryable 决定是否出重试按钮。 */
 export interface UpdateProblem {
   readonly failure: Failure
   readonly retryable: boolean

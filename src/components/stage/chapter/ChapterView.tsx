@@ -43,7 +43,6 @@ function useShownReview(reviews: readonly ReviewMeta[], projectKey: string, refr
     void (async () => {
       let shown: Omit<ShownReview, 'key'> | null = null
       for (const entry of [...reviews].reverse()) {
-        // 读不出原文时按空报告处理：动作条照常出现，侧页里没有可勾选的意见，作者可以重新审稿。
         const content = await readResourceContent(formatResourceUri({ kind: 'review', id: entry.id }), session).catch(() => '')
         if (!live()) return
         const cycleReviewId = confirmationSourceReviewId(parseHumanConfirmedReviewSnapshot(content), entry.id)

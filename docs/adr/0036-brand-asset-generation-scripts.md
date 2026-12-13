@@ -4,7 +4,7 @@
 
 ## 背景
 
-`scripts/brand/build-app-icons.mjs`、`scripts/brand/paper-ink-tokens.mjs` 与 `scripts/check-color-literals.mjs` 负责生成应用图标、生成文档里的纸墨令牌表、拦截颜色字面量。它们的实现里有一批渲染与校验细节的取舍，本 ADR 记录下来。脚本的用法与参数写在各脚本头部。
+`scripts/brand/build-app-icons.mjs`、`scripts/brand/paper-ink-tokens.mjs` 与 `scripts/check-color-literals.mjs` 负责生成应用图标、生成文档里的纸墨令牌表、拦截颜色字面量。它们的实现里有一批渲染与校验细节的取舍，本 ADR 记录下来。脚本的用法与参数见[实现说明「脚本用法」](../agents/implementation-notes.md#脚本用法)。
 
 ## 决定
 
@@ -19,7 +19,7 @@
 ### 二、纸墨令牌表
 
 1. `tokens.css` 只接受固定写法，其余一律报错不放行。CSS 只把五个字符（空格、制表、换行、回车、换页）当空白，JS 的 `\s` 还包括不换行空格等，会让选择器校验放行改过的类名，所以正则显式列出这五个字符。
-2. 令牌分类与用途取自设计系统文档与 `tokens.css` 的注释；每个令牌必须恰好落进一类，新增令牌没有归类时脚本报错，提醒补上用途。
+2. 令牌分类与用途取自设计系统文档；每个令牌必须恰好落进一类，新增令牌没有归类时脚本报错，提醒补上用途。
 
 ### 三、颜色字面量
 

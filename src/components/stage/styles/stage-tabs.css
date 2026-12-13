@@ -1,5 +1,3 @@
-/* ================= 标签条 ================= */
-/* 分两格：左边是横向滚动的标签，右边是标签菜单。菜单不随标签滚动，标签多到要滚动时也不会被滚到它底下；底线与底色画在整条上 */
 .stage-tabbar {
   flex: none;
   display: flex;
@@ -17,13 +15,11 @@
   align-items: flex-end;
   gap: 2px;
   padding: 0 4px 0 12px;
-  /* 激活标签滚进来时两端也留出与平时一样的空 */
   scroll-padding-inline: 12px 4px;
   overflow-x: auto;
   scrollbar-width: none;
 }
 
-/* 与标签同高，按钮比它高出的 1px 压在底线上，与原先绝对定位时的位置一样 */
 .stage-tab-menu {
   flex: none;
   height: 39px;
@@ -79,7 +75,6 @@
   font-weight: 500;
 }
 
-/* 焦点在文字按钮上，环套住整个标签（含关闭按钮）。激活标签的 clip-path 会裁掉外圈，所以画在内侧，底边离开接缝 */
 .stage-shell .stage-tab-label:focus-visible {
   outline: none;
   box-shadow: none;

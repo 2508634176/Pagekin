@@ -1,6 +1,3 @@
-// README 截图：中文与英文界面各走一遍书房、正文单章、蓝图写作选项、架构、角色名单、运行侧页，每一步拍一张。
-// 预置用公开 IPC，模型走本机假服务；作品内容按界面语言各写一份，英文界面配英文作品。
-// 重拍：node scripts/redesign/drive.mjs --scenario readme-<zh|en> | readme-hero-<zh|en> | readme-<timeline|check|annotate|trash>-<zh|en> [--theme dark] --out <目录>
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 

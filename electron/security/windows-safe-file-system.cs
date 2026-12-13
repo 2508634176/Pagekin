@@ -923,7 +923,6 @@ namespace AiNovelSecureFs {
         try {
           Respond(output, new Dictionary<string, object> { { "ok", false }, { "code", code } });
         } catch (Exception) {
-          // The parent already closed stdout; it reports a missing response on its own.
         }
       }
       return 0;

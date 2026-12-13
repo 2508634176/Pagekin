@@ -16,7 +16,6 @@ export interface ImportFillPlan<Field extends ImportFillField> {
 
 type FillKind = 'text' | 'count'
 
-/** projectDefault 是建库时 project_core 的列默认值：项目里仍是它，就当作者没设过。 */
 const FILL_RULES: Record<ImportFillField, { kind: FillKind; suggest: boolean; projectDefault?: string | number }> = {
   genre: { kind: 'text', suggest: true },
   subGenre: { kind: 'text', suggest: true },

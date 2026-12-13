@@ -84,7 +84,6 @@ export function createLocaleState(dependencies: LocaleDependencies): StateCreato
         dependencies.setDocumentLanguage(locale)
         try {
           const result = await dependencies.saveLocale(locale)
-          // 抛 AuthorError 而不是字符串：回退语言后再按回退后的界面语言说明原因。
           if (!result.success) throw authorErrorOr(activeInterfaceLocale(get()), resultFailure(result), note('界面语言没能保存，请再试一次。', 'The interface language was not saved. Try again.', '表示言語を保存できませんでした。もう一度お試しください。'))
           ledger.succeeded(save, locale)
         } catch (error) {

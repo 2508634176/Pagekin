@@ -4,7 +4,6 @@ import { FINALIZE_POST_PROCESS_STEP_NAMES, type FinalizePostProcessStepKey } fro
 
 export type StepCopy = readonly [zhCN: string, enUS: string, jaJP: string]
 
-/** 运行步骤名的唯一来源：运行只存键和参数，显示时按当前界面语言取文案。 */
 const RUN_STEP_NAMES = {
   'architecture.premise': ['故事前提', 'Story premise', '物語の前提'],
   'architecture.characters': ['角色名单', 'Cast', '登場人物'],
@@ -46,7 +45,6 @@ export const RUN_STEP_KEYS = Object.keys(RUN_STEP_NAMES) as readonly RunStepKey[
 
 type Placeholders<T extends string> = T extends `${string}{${infer P}}${infer Rest}` ? P | Placeholders<Rest> : never
 
-/** 文案带占位符的键必须给齐同名参数，不带的键不收参数，漏传或写错名在编译期报错。 */
 export type RunStepName = { readonly [K in RunStepKey]: [Placeholders<(typeof RUN_STEP_NAMES)[K][0]>] extends [never]
   ? { readonly key: K; readonly params?: undefined }
   : { readonly key: K; readonly params: Readonly<Record<Placeholders<(typeof RUN_STEP_NAMES)[K][0]>, number>> } }[RunStepKey]
@@ -60,7 +58,6 @@ export function runStepName(locale: InterfaceLocale, name: RunStepName): string 
   return selectCopy(locale, zhCN, enUS, jaJP, name.params)
 }
 
-/** 落库后处理步骤的唯一显示入口；旧版本落库、现已不存在的键，显示存下的原文。 */
 export function postProcessStepName(locale: InterfaceLocale, key: string, step: { readonly storedLabel: string }): string {
   return Object.hasOwn(FINALIZE_POST_PROCESS_STEP_NAMES, key) ? selectCopy(locale, ...FINALIZE_POST_PROCESS_STEP_NAMES[key as FinalizePostProcessStepKey]) : step.storedLabel
 }
