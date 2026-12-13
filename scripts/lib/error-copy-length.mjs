@@ -49,7 +49,7 @@ function possibleValues(value) {
 function showsError(element) {
   return possibleValues(attribute(element, 'role')).includes('alert')
     || /var\(--danger\)|\bstage-set-error\b/u.test(attribute(element, 'className')?.getText() ?? '')
-    || possibleValues(attribute(element, 'tone')).some(tone => errorTones.has(tone))
+    || ['tone', 'data-tone'].flatMap(name => possibleValues(attribute(element, name))).some(tone => errorTones.has(tone))
 }
 
 function insideErrorDisplay(node) {
@@ -62,7 +62,7 @@ function insideErrorDisplay(node) {
       if (errorCalls.has(name) || errorSetter.test(name)) return true
       if ((name === 'addLog' || name.endsWith('.addLog')) && parent.arguments[0]?.getText().replace(/["']/gu, '') === 'error') return true
     }
-    if (ts.isPropertyAssignment(parent) && parent.initializer === child && errorProperty.test(parent.name.getText())) return true
+    if ((ts.isPropertyAssignment(parent) || ts.isVariableDeclaration(parent)) && parent.initializer === child && errorProperty.test(parent.name.getText())) return true
     if (ts.isObjectLiteralExpression(parent) && parent.properties.some(property => ts.isPropertyAssignment(property)
       && ['type', 'tone'].includes(property.name.getText()) && errorTones.has(property.initializer.getText().replace(/["']/gu, '')))) return true
     if (ts.isFunctionLike(parent) && !ts.isArrowFunction(parent)) return false

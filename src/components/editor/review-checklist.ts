@@ -510,16 +510,16 @@ export function useReviewChecklist({
   const startConfirmedRevision = async (generationModelId: string, checklist: ConfirmedChecklist | null = editingChecklist ? null : confirmed): Promise<string | null> => {
     if (!checklist) {
       return text(
-        '请先确认审稿清单后再启动修稿。',
+        '请先确认审稿清单，再修稿。',
         'Confirm the review checklist before starting a revision.',
         'レビューのチェックリストを確定してから改稿を開始してください。',
       )
     }
     if (!hasIncludedReviewItems(checklist.snapshot)) {
       const error = text(
-        '未纳入任何审稿项，无法启动修稿。请恢复至少一项错误或建议后重新确认。',
-        'No review item is included. Restore at least one issue or suggestion, then confirm again before revising.',
-        '対象の指摘がないため、改稿を開始できません。問題か改善案を1件以上戻して、再度確定してください。',
+        '没有要改的意见，不能修稿。请恢复至少一条再确认。',
+        'There is nothing to revise. Restore at least one item, then confirm again.',
+        '対象の指摘がなく、改稿できません。1件以上戻して、もう一度確定してください。',
       )
       setChecklistError(error)
       return error
