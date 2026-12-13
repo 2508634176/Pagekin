@@ -38,7 +38,7 @@ async function readSavedResource(uri: string, session: ProjectSessionContext): P
 
 function orCopy<T>(reading: Promise<T>): Promise<T | undefined> {
   return reading.catch(error => {
-    console.error('[UnsavedEdits] 已保存的内容读不出，这一处没保存的内容改给副本:', error)
+    console.error('[UnsavedEdits] 已保存的内容读不出，这一处没保存的内容改为副本:', error)
     return undefined
   })
 }
@@ -51,9 +51,10 @@ export async function readUnsavedEditsToRestore(project: ProjectData, session: P
     return resource ? [[uri, resource] as const] : []
   }))).flat())
   const has = (key: LedgerKey) => edits.ledgers.some(ledger => ledger.key === key)
-  const roster = has('character-editor-drafts')
-    ? await orCopy(ipc.invokeWithProjectSession(session, 'db:character-roster-read', session.projectPath))
-    : undefined
+  const [roster, blueprints] = await Promise.all([
+    has('character-editor-drafts') ? orCopy(ipc.invokeWithProjectSession(session, 'db:character-roster-read', session.projectPath)) : undefined,
+    has('chapter-card-editor') ? orCopy(loadDirectoryBlueprints(session.projectPath, session)) : undefined,
+  ])
   return {
     session,
     edits,
@@ -64,7 +65,7 @@ export async function readUnsavedEditsToRestore(project: ProjectData, session: P
         cards: roster.entries.map(characterCardFromRosterEntry),
         revisions: { rosterRevision: roster.revision, identityRevision: roster.identityRevision ?? null },
       },
-      blueprints: has('chapter-card-editor') ? await orCopy(loadDirectoryBlueprints(session.projectPath, session)) : undefined,
+      blueprints,
     },
   }
 }
@@ -110,9 +111,9 @@ export function restoreUnsavedEdits(pending: UnsavedEditsToRestore): RestoredEdi
     resources: new Map([...pending.resources].map(([uri, resource]) => [uri, { ...resource, editable: resource.editable && !open.has(uri) }])),
     openLedgers: new Set(LEDGER_KEYS.filter(key => entries(key).some(entry => entry.projectKey === projectKey))),
   })
-  const { text, locale } = useLocaleStore.getState()
+  const { text } = useLocaleStore.getState()
   const copies = plan.changedLedgers.flatMap((ledger): UnsavedTab[] => {
-    const content = ledgerCopyText(ledger, text, locale)
+    const content = ledgerCopyText(ledger, text)
     return content ? [{ kind: 'copy', name: LEDGER_PAGES[ledger.key](text), content }] : []
   })
   const tabs = [...plan.tabs, ...copies].map(tab => restoredTab(tab, pending))

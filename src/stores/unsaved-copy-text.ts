@@ -2,11 +2,10 @@ import { STATE_FIELD_LABELS } from '../components/characters/use-pending-state-c
 import { POV_OPTIONS, STRUCTURE_OPTIONS } from '../components/stage/setup/setup-fields'
 import { BLUEPRINT_BRIDGE_FIELDS } from '../shared/blueprint-bridge-fields'
 import { sameSavedValue, type UnsavedLedger } from '../shared/unsaved-edits'
-import { formatRelationshipsForEditor, parseStructuredRelationships } from '../shared/relationship-presentation'
+import { parseStructuredRelationships } from '../shared/relationship-presentation'
 import { getCharacterRoleLabels } from '../shared/character-role'
 import { chapterLabel } from '../shared/chapter-label'
 import type { LocalizedText } from '../i18n/core'
-import type { Locale } from '../i18n/types'
 
 type Label = readonly [zh: string, en: string, ja: string]
 type Fields = Readonly<Record<string, unknown>>
@@ -74,7 +73,7 @@ const CONFIG_CHOICES: Readonly<Record<string, readonly (readonly [string, Label]
   ],
 }
 
-function valueText(key: string, field: string, value: unknown, text: LocalizedText, locale: Locale): string {
+function valueText(key: string, field: string, value: unknown, text: LocalizedText): string {
   if (Array.isArray(value)) return value.join(text('、', ', ', '、'))
   if (key === 'config') {
     const choice = CONFIG_CHOICES[field]?.find(([option]) => option === value)?.[1]
@@ -86,28 +85,28 @@ function valueText(key: string, field: string, value: unknown, text: LocalizedTe
   }
   if (key === 'character-editor-drafts' && field === 'relationships') {
     const relationships = String(value ?? '')
-    return parseStructuredRelationships(relationships) ? formatRelationshipsForEditor(relationships, { locale }) : relationships
+    return parseStructuredRelationships(relationships)?.map(({ target, relation }) => `${target}${text('：', ': ', '：')}${relation}`).join('\n') ?? relationships
   }
   return String(value ?? '')
 }
 
-function changedLines(key: UnsavedLedger['key'], value: Fields, base: Fields | undefined, text: LocalizedText, locale: Locale): string[] {
+function changedLines(key: UnsavedLedger['key'], value: Fields, base: Fields | undefined, text: LocalizedText): string[] {
   return Object.entries(LABELS[key])
     .filter(([field]) => !sameSavedValue({ value: value[field] }, { value: base?.[field] }))
-    .map(([field, label]) => `${text(...label)}${text('：', ': ', '：')}${valueText(key, field, value[field], text, locale)}`)
+    .map(([field, label]) => `${text(...label)}${text('：', ': ', '：')}${valueText(key, field, value[field], text)}`)
 }
 
 function withState(card: Fields): Fields {
   return { ...card, ...(card.currentState as Fields | undefined) }
 }
 
-export function ledgerCopyText(ledger: UnsavedLedger, text: LocalizedText, locale: Locale): string {
+export function ledgerCopyText(ledger: UnsavedLedger, text: LocalizedText): string {
   const { key, entry } = ledger
   const section = (heading: string, value: Fields, base: Fields | undefined) => {
-    const lines = changedLines(key, value, base, text, locale)
+    const lines = changedLines(key, value, base, text)
     return lines.length > 0 ? [[heading, ...lines].join('\n')] : []
   }
-  if (key === 'config') return changedLines(key, entry.draftValue as Fields, entry.baseValue as Fields, text, locale).join('\n')
+  if (key === 'config') return changedLines(key, entry.draftValue as Fields, entry.baseValue as Fields, text).join('\n')
   if (key === 'character-editor-drafts') {
     const base = new Map((entry.baseValue as Fields[]).map(card => [card.characterId ?? card.name, withState(card)]))
     const kept = new Set((entry.draftValue as Fields[]).map(card => card.characterId ?? card.name))
