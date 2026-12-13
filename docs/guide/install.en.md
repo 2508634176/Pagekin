@@ -6,13 +6,24 @@
 
 Download official installers only from [GitHub Releases](https://github.com/EthanYoQ/Pagekin/releases/latest).
 
-System requirements: Windows x64, or macOS (separate installers for Apple Silicon and Intel). You also need a model service: a cloud API key, or a local inference service such as Ollama.
+System requirements: Windows x64, macOS (separate installers for Apple silicon and Intel), or Ubuntu 24.04 Desktop x64 (preview). You also need a model service: a cloud API key, or a local inference service such as Ollama.
 
-### Windows x64
+## Which file to download
 
-```text
-ai-novel-writer-setup-<version>.exe
-```
+On the download page, choose one file under Assets for your computer:
+
+| Your computer | Download this file |
+| --- | --- |
+| Windows x64 | `ai-novel-writer-setup-<version>.exe` |
+| Mac with Apple silicon (M1, M2, and so on) | `ai-novel-writer-mac-arm64-<version>-installer.dmg` |
+| Mac with an Intel processor | `ai-novel-writer-mac-x64-<version>-installer.dmg` |
+| Ubuntu 24.04 Desktop x64 (preview) | `ai-novel-writer-linux-x64-<version>.deb` |
+
+If you don't know which Mac you have, open the Apple menu in the top-left corner and choose "About This Mac". A Mac with Apple silicon shows a "Chip" line. A Mac with an Intel processor shows a "Processor" line that names Intel.
+
+You don't need the other files. `.blockmap` and `latest.yml` are for automatic updates, `.sha256` is for checking the installer, and Source code is the source code.
+
+## Windows x64
 
 1. Run the installer. An upgrade updates only the application and does not delete books, character cards, or settings. Back up important work first anyway.
 2. After installation, check for updates under "Settings → About & updates". A new version is announced first. It downloads only after you choose "Download update", and when it finishes you choose to restart now or later.
@@ -24,26 +35,66 @@ You can also install with Windows Package Manager (WinGet), which downloads the 
 winget install --id EthanYoQ.Pagekin --exact --source winget
 ```
 
-The installer is not code-signed at present. Windows may show an unknown-publisher warning. Continue only after confirming that the download page is this repository's official GitHub Release.
+### Windows protected your PC
 
-### macOS (Apple Silicon and Intel)
+The installer is not code-signed, so Windows may show "Windows protected your PC". First confirm that the installer came from this repository's official GitHub Release. Then continue:
 
-```text
-ai-novel-writer-mac-arm64-<version>-installer.dmg
-ai-novel-writer-mac-x64-<version>-installer.dmg
+1. Select "More info".
+2. Select "Run anyway".
+
+### Antivirus software blocked or deleted a file
+
+Pagekin reads and writes your books through `resources\security\windows-safe-file-system.exe` in its installation folder. Antivirus software, such as Microsoft Defender, Huorong, or 360, may delete this file by mistake. Without it, opening a book fails with "Could not read the project file." Your books are still there. You only need to get this file back.
+
+First confirm that the installer came from this repository's official GitHub Release. Then restore the file:
+
+1. Find `windows-safe-file-system.exe` in your antivirus software's quarantine, restore it, and mark it as trusted. In Microsoft Defender, open "Windows Security → Virus & threat protection → Protection history", expand the item, and choose "Restore" under "Actions". If Defender reports the file again, choose "Allow on device".
+2. Open Pagekin again.
+
+If the file is not in quarantine, reinstall Pagekin:
+
+1. Find the installation folder: right-click the "书童 Pagekin" icon on the desktop and choose "Open file location".
+2. Add this folder to your antivirus software's exclusions. In Microsoft Defender, open "Virus & threat protection", select "Manage settings", go to "Exclusions", select "Add or remove exclusions", and add the folder. The antivirus software then stops checking this folder.
+3. Run the installer again and install to the same folder. Your books and settings are kept.
+
+## macOS (Apple Silicon and Intel)
+
+The app is named "书童" in Finder and in macOS messages. It is the Chinese name of Pagekin.
+
+1. Open the DMG, drag "书童" to Applications, and open it from there.
+2. The app announces new versions but does not download or replace itself on macOS. Updating opens the official Release page so you can download the installer for your architecture.
+
+Both installers are ad-hoc signed, have no Developer ID signature, and are not notarized by Apple, so macOS blocks the app the first time you open it. First confirm that the installer came from this repository's official GitHub Release. Then follow the steps for your macOS version. To see the version, choose "About This Mac" in the Apple menu.
+
+### Open Pagekin on macOS 15 and later
+
+1. Double-click "书童". When macOS says that it can't be opened, close the message. Don't move the app to the Trash.
+2. Open "System Settings → Privacy & Security", scroll down to "Security", and select "Open Anyway". This button appears only for about an hour after you double-click the app. If you don't see it, double-click the app again.
+3. Confirm that you want to open the app, and enter your Mac login password.
+
+After that, double-click the app to open it.
+
+### Open Pagekin on macOS 14 and earlier
+
+1. In Finder, open the Applications folder. Don't use Launchpad, because it doesn't have the menu you need.
+2. Control-click "书童" and choose "Open".
+3. In the message that appears, select "Open" again.
+
+After that, double-click the app to open it.
+
+### macOS says the app is damaged
+
+If macOS says that the app is damaged and can't be opened, delete the app and the installer. Then download the installer again from the official GitHub Release and reinstall. If you still see the message, open Terminal and run:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/书童.app
 ```
 
-1. `arm64` is for Apple Silicon Macs (M1, M2, M3, M4, and later). `x64` is for Intel Macs.
-2. Drag the app from the DMG to Applications and launch it. The app announces new versions but does not download or replace itself on macOS. Updating opens the official Release page so you can download the installer for your architecture.
-3. Both installers are ad-hoc signed, have no Developer ID signature, and are not notarized. If Gatekeeper blocks the app, confirm that it came from this repository's official GitHub Release, then Control-click the app in Finder and choose "Open", or allow it in "System Settings → Privacy & Security".
+Then double-click "书童" again. This command only removes the mark that macOS adds to downloaded files. It doesn't change the app itself. macOS no longer blocks the app after that, so do this only for an installer from the official GitHub Release.
 
-### Ubuntu (preview, x64)
+## Ubuntu (preview, x64)
 
-```text
-ai-novel-writer-linux-x64-<version>.deb
-```
-
-The Linux build is a preview. No package is on Releases yet. When one is published, it will be on the download page above. It has been tested only on Ubuntu 24.04 Desktop, and there is no AppImage.
+The Linux build is a preview. Since 1.5.6, you can download it from the page above. It has been tested only on Ubuntu 24.04 Desktop, and there is no AppImage.
 
 1. Install: open a terminal in the download folder and run the command below with the name of the file you downloaded. Keep the `./`. Dependencies are installed automatically. Then open "书童 Pagekin" from the app list.
 
@@ -69,6 +120,6 @@ If you have 1.1.0 or later installed, you get an in-app update notice (on macOS,
 
 ### Windows or macOS says the installer is unsafe. What should I do?
 
-The Windows installer is unsigned, and the Mac installers are only ad-hoc signed and not notarized by Apple, so the system warns you. After confirming the installer came from this repository's official GitHub Release, follow the steps under "Download and install" to allow it.
+The Windows installer is unsigned, and the Mac installers are only ad-hoc signed and not notarized by Apple, so the system warns you. After confirming the installer came from this repository's official GitHub Release, follow the steps above for [Windows](#windows-protected-your-pc), [macOS 15 and later](#open-pagekin-on-macos-15-and-later), or [macOS 14 and earlier](#open-pagekin-on-macos-14-and-earlier).
 
 If Pagekin helps, star it on [the repository page](https://github.com/EthanYoQ/Pagekin).

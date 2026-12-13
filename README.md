@@ -8,9 +8,9 @@
 
 **作者主导的开源 AI 长篇写作软件：你主笔，书童打下手。**
 
-免费 · Windows / macOS · 作品存在本机 · 接你自己的模型（DeepSeek、OpenAI、Gemini，或 Ollama 本地模型）
+免费 · Windows / macOS / Linux（预览） · 作品存在本机 · 接你自己的模型（DeepSeek、OpenAI、Gemini，或 Ollama 本地模型）
 
-<a href="https://github.com/EthanYoQ/Pagekin/releases/latest"><img src="https://img.shields.io/badge/%E5%85%8D%E8%B4%B9%E4%B8%8B%E8%BD%BD-Windows%20%7C%20macOS-2b4c8c?style=for-the-badge" alt="免费下载 Windows 与 macOS 安装包" /></a>
+<a href="https://github.com/EthanYoQ/Pagekin/releases/latest"><img src="https://img.shields.io/badge/%E5%85%8D%E8%B4%B9%E4%B8%8B%E8%BD%BD-Windows%20%7C%20macOS%20%7C%20Linux%EF%BC%88%E9%A2%84%E8%A7%88%EF%BC%89-2b4c8c?style=for-the-badge" alt="免费下载 Windows、macOS 与 Linux（预览）安装包" /></a>
 <a href="https://github.com/EthanYoQ/Pagekin"><img src="https://img.shields.io/github/stars/EthanYoQ/Pagekin?style=for-the-badge&logo=github&label=Star&color=e3a008" alt="在 GitHub 上 Star 书童 Pagekin" /></a>
 
 <sub>原名「AI 小说作家 / AI Novel Writer」</sub>
@@ -40,7 +40,7 @@
 
 ## 三步开始
 
-1. 从 [Releases](https://github.com/EthanYoQ/Pagekin/releases/latest) 下载对应系统的安装包（Windows 也可以 `winget install --id EthanYoQ.Pagekin --exact --source winget`）。
+1. 从 [Releases](https://github.com/EthanYoQ/Pagekin/releases/latest) 下载对应系统的安装包（Windows 也可以 `winget install --id EthanYoQ.Pagekin --exact --source winget`）。打不开时看[安装指南](docs/guide/install.zh.md)。
 2. 在设置里添加一个模型：填服务商、模型名和 API Key，或填本机 Ollama 地址。
 3. 新建作品，按「设定 → 架构 → 蓝图 → 正文」往下写。
 
@@ -52,8 +52,9 @@
 | Windows x64 | `ai-novel-writer-setup-<版本号>.exe` |
 | macOS Apple Silicon（M1 到 M4 等） | `ai-novel-writer-mac-arm64-<版本号>-installer.dmg` |
 | macOS Intel | `ai-novel-writer-mac-x64-<版本号>-installer.dmg` |
+| Ubuntu 24.04（预览，x64） | `ai-novel-writer-linux-x64-<版本号>.deb` |
 
-Windows 安装程序未进行代码签名，可能提示未知发布者。Mac 安装包为 ad-hoc 签名，未使用 Developer ID 签名或公证，Gatekeeper 可能阻止打开。请确认安装包来自本项目的官方 GitHub Release 后再允许打开，步骤见[下载与安装](docs/guide/install.zh.md)。
+Windows 安装程序未进行代码签名，可能提示未知发布者。Mac 安装包为 ad-hoc 签名，未使用 Developer ID 签名或公证，Gatekeeper 可能阻止打开。请确认安装包来自本项目的官方 GitHub Release 后再允许打开，步骤见[下载与安装](docs/guide/install.zh.md)。Linux 的 deb 也未签名，没有应用内更新。
 
 </details>
 
