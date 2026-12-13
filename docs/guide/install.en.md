@@ -53,7 +53,8 @@ The Linux build is a preview. No package is on Releases yet. When one is publish
 
 2. Update: the Linux build has no in-app updates. Download the new deb, quit Pagekin, and run the same command to install over the old version. Your books and settings are kept.
 3. Uninstall: run `sudo apt remove ai-novel-writer`. Your books and settings are not deleted.
-4. Secrets: model API keys are stored in plain text in a configuration file under your home folder, readable only by your system account. The cloud backup password is encrypted with the system keyring. If the keyring is unavailable, for example with automatic login, the password lasts only until you quit and you enter it again next time.
+4. Save (Ctrl+S) before you log out, restart, or shut down. If you have unsaved changes, the Ubuntu confirmation dialog tells you so. If you continue, or the 60-second countdown ends, unsaved changes are lost.
+5. Secrets: model API keys are stored in plain text in a configuration file under your home folder, readable only by your system account. The cloud backup password is encrypted with the system keyring. With automatic login, the system asks you to unlock the keyring first. If you don't, the password lasts only until you quit and you enter it again next time.
 
 ## FAQ
 

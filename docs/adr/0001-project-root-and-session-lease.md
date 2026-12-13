@@ -64,6 +64,13 @@
 - 数据库状态未知且 renderer 已无项目身份时，不能保留任何可编辑 Tab。
 - `disableProjectBindingsPreservingDrafts`：数据库身份异常时解除可写数据绑定，但保留用户尚未保存的标签页和后台草稿。 项目身份被清空后，这些标签页不会进入编辑器；恢复项目后仍可由用户处理。
 
+### `electron/services/session-end-hold.ts`（2026-12-13，#1241）
+
+- Linux 上注销、重启、关机时，Electron 不触发窗口的 `close`，关窗确认不会出现，未保存的内容直接丢。有未保存内容期间，主进程运行 `gnome-session-inhibit`，GNOME 的确认框会写明「书童有未保存的修改」。
+- 这只是提醒：作者点继续，或 60 秒倒计时走完，系统照样执行，内容仍会丢。要彻底不丢，得把未保存的内容写进磁盘，不在本决定范围内。
+- 助手进程跑的是 `cat`，读主进程握着的管道。主进程保存后关掉管道，或者崩溃、被强杀，`cat` 都会结束，登记随之解除。
+- 没有这个命令的桌面（例如 KDE）不登记，写作不受影响。
+
 ### `src/services/prompt-templates.ts`
 
 - `promptCatalog`：项目覆盖按 lease 缓存。每次打开项目都发新 lease，读取时用 `isCurrent` 与缓存 owner 比对，绝不沿用旧 lease 的覆盖；关闭项目不需要另行清缓存（#883）。
