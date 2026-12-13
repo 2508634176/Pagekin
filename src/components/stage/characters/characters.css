@@ -1,7 +1,3 @@
-/*
- * 角色名单。Claude Design 没有角色专属画板，结构取 prototype/characters.html，外观按 design-system.md 与外壳已有的做法外推。
- * 只引用纸墨令牌。
- */
 .cast-page {
   flex: 1;
   min-height: 0;
@@ -10,7 +6,6 @@
   container-type: inline-size;
 }
 
-/* ================= 角色建议提示条 ================= */
 .cast-suggestions {
   flex: none;
   display: flex;
@@ -88,7 +83,6 @@
   white-space: normal;
 }
 
-/* ================= 名单与档案 ================= */
 .cast-body {
   flex: 1;
   min-height: 0;
@@ -122,7 +116,6 @@
   color: var(--ink-3);
 }
 
-/* 与 .pi-input 相同的焦点环：描边转强调色，外加柔和光圈。 */
 .cast-search:has(.cast-search-input:focus-visible) {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px var(--accent-soft);
@@ -148,7 +141,6 @@
   gap: var(--s-2);
 }
 
-/* 中文两个按钮并排；英文放不下时换到下一行。窄档名单栏内容只有 200px，英文文案要在一行内放下（#465）。 */
 .cast-roster-actions .pi-btn {
   flex: 1 1 auto;
   justify-content: center;
@@ -188,7 +180,6 @@
   color: var(--ink);
 }
 
-/* 选中行的黛蓝薄底比面板深，--ink-3 在上面不到 4.5:1，身份换成 --ink-2（与版本历史选中项的说明一致） */
 .cast-row[aria-pressed='true'] .cast-row-role {
   color: var(--ink-2);
 }
@@ -256,10 +247,6 @@
   overflow: auto;
 }
 
-/*
- * 按内容换行（同设置页标题，#440）：标题的弹性基准是名字那一行的完整宽度，一行放得下头像、名字与操作区就一行；
- * 放不下（名字会被截断）时操作区换到下一行靠右，名字那一行再放不下才省略。
- */
 .cast-profile-head {
   --cast-avatar-size: 72px;
   display: flex;
@@ -317,12 +304,10 @@
   font: 500 var(--fs-11)/1.5 var(--font-ui);
 }
 
-/* 名字再长也和头像留在第一行：换行判断按的宽度不超过头像旁边的余量，超出的部分在这一行里省略。没有头像的空档案头不扣。 */
 .cast-profile-avatar + .cast-profile-heading {
   max-width: calc(100% - var(--cast-avatar-size) - var(--s-5));
 }
 
-/* 名字下面的说明、头像操作与报错不撑宽标题：它们的固有宽度记为 0，换行判断只看名字那一行。 */
 .cast-profile-heading > :not(.cast-profile-titleline) {
   contain: inline-size;
 }
@@ -360,7 +345,6 @@
   font-size: var(--fs-12);
 }
 
-/* 没有保存状态时不占位，连同它后面的间距一起收掉；留在无障碍树里，状态出现时照常播报。 */
 .cast-save-state:empty {
   margin-right: calc(-1 * var(--s-2));
 }
@@ -414,12 +398,10 @@
 .cast-row-fields {
   grid-column: 1 / -1;
   display: grid;
-  /* 原生下拉框按选中项截断：定位一栏至少按最长的选项取宽（英文 Supporting character），不够时由其余三栏让出（#465）。 */
   grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(max-content, 1.4fr);
   gap: var(--s-4);
 }
 
-/* 一行放不下四栏时（窄窗口、开着运行侧页）姓名与定位各占一行，性别、年龄并排，每栏都留得出写字的地方（#465）。 */
 @container cast-fields (width < 520px) {
   .cast-row-fields {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -633,7 +615,6 @@
   white-space: pre-line;
 }
 
-/* ================= 窄宽度（按角色页自身的宽度，运行侧页并排时也成立） ================= */
 @container (width < 760px) {
   .cast-body {
     grid-template-columns: 224px minmax(0, 1fr);
@@ -652,7 +633,6 @@
   }
 }
 
-/* 名单与档案上下排：名单在上、限高滚动 */
 @container (width < 560px) {
   .cast-body {
     grid-template-columns: minmax(0, 1fr);

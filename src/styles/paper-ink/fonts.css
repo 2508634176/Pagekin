@@ -1,8 +1,3 @@
-/*
- * 随安装包内置的全部字体声明，不联网加载。
- * 界面用 Noto Sans SC，标题与正文用 Noto Serif SC；数字字体只含拉丁子集。
- * Inter 与霞鹜文楷供外观设置里的界面字体与写作字体选择。
- */
 @font-face {
   font-family: 'Inter';
   src: url('/fonts/Inter-VariableFont_opsz,wght.ttf') format('truetype');
@@ -67,7 +62,6 @@
   font-display: swap;
 }
 
-/* Noto SC 的弯引号码位默认全角，用 pwid 换成比例字形，unicode-range 只覆盖这四个码位。 */
 @font-face {
   font-family: 'Noto Sans SC Latin Quotes';
   src: url('/fonts/NotoSansSC-VariableFont_wght.ttf') format('truetype');
@@ -88,7 +82,6 @@
   unicode-range: U+2018-2019, U+201C-201D;
 }
 
-/* Noto SC 的 … · • 是全角且没有比例变体，英文界面改用拉丁字体的这三个字形。 */
 @font-face {
   font-family: 'Inter Latin Punctuation';
   src: url('/fonts/Inter-VariableFont_opsz,wght.ttf') format('truetype');

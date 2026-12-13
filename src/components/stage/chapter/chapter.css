@@ -1,9 +1,3 @@
-/*
- * 正文单章视图。视觉基准为 claude-design/Main.dc.html 的纸面与审稿侧页、Focus.dc.html 的沉浸写作与选区工具条；
- * 待写、合并、定稿确认与定稿视图的结构按 prototype/chapter-*.html。只引用纸墨令牌。
- * 审稿侧页与运行侧页同一时间只开一个，审稿侧页总是与纸面并排、从不覆盖正文（运行侧页在面板放不下时浮起，见 stage-panel.css）；
- * page 容器查询按纸面可用宽度收紧版心。
- */
 .stage-ch {
   position: relative;
   display: flex;
@@ -20,7 +14,6 @@
   scroll-padding-top: var(--stage-ch-sticky-top, 0px);
 }
 
-/* 纸面宽度取版心加左右留白，1280 宽时正文一行正好 34 字 */
 .stage-ch-page {
   max-width: calc(34 * var(--prose-size) + 144px);
   margin: 28px auto 0;
@@ -34,7 +27,6 @@
   opacity: .6;
 }
 
-/* ================= 章节头 ================= */
 .stage-ch-kicker {
   display: flex;
   align-items: baseline;
@@ -119,7 +111,6 @@
   color: var(--accent);
 }
 
-/* ================= 章节动作条 ================= */
 .stage-ch-actions {
   display: flex;
   flex-wrap: wrap;
@@ -130,7 +121,6 @@
   border-bottom: 1px solid var(--rule);
 }
 
-/* 外边距挪 12px 进内边距，吸住时按钮不贴视区顶边 */
 .stage-ch-actions-sticky {
   position: sticky;
   top: 0;
@@ -140,17 +130,14 @@
   background: var(--focus-paper, var(--paper));
 }
 
-/* 条在吸顶时本来就露在外层 scroll-padding 让出的那一段里；不抵消，Tab 聚焦条里的按钮会把纸面滚回去 */
 .stage-ch-actions-sticky * {
   scroll-margin-top: calc(-1 * var(--stage-ch-sticky-top, 0px));
 }
 
-/* 合并卡片的描边比动作条宽，滚到条下时会从两侧露出来，左右各补一条纸色 */
 .stage-ch-merge .stage-ch-actions-sticky {
   box-shadow: -4px 0 var(--focus-paper, var(--paper)), 4px 0 var(--focus-paper, var(--paper));
 }
 
-/* 正文随外层一起滚，搜索面板要吸住才不会留在正文顶上；盖过 index.css 的 static */
 .stage-ch-prose .cm-editor .cm-panels-top:has(.cm-search) {
   position: sticky !important;
   top: var(--stage-ch-sticky-top, 0px) !important;
@@ -223,7 +210,6 @@
   display: none;
 }
 
-/* ================= 纸面正文：编辑器随内容长高，由纸面滚动 ================= */
 .stage-ch .stage-ch-prose .cm-editor {
   font-size: var(--prose-size);
   background: transparent;
@@ -241,7 +227,6 @@
   color: var(--ink);
 }
 
-/* 段落首行缩进两字（design-system「字体」）；只缩以文字开头的行，见 paragraph-indent */
 .stage-ch .stage-ch-prose .cm-indent {
   text-indent: 2em;
 }
@@ -250,7 +235,6 @@
   cursor: default;
 }
 
-/* 画板的纸面正文没有首字下沉，首字与正文同样大小同色 */
 .stage-ch .stage-ch-prose .cm-lp-dropcap-char {
   font-size: inherit;
   font-weight: inherit;
@@ -258,7 +242,6 @@
   color: inherit;
 }
 
-/* ================= 待写：本章蓝图 ================= */
 .stage-ch-plan {
   padding: var(--s-4) 18px;
   border-radius: 12px;
@@ -334,7 +317,6 @@
   color: var(--ink);
 }
 
-/* ================= 定稿后处理 ================= */
 .stage-ch-post {
   margin-bottom: 28px;
   padding: 14px var(--s-4);
@@ -390,7 +372,6 @@
   overflow-wrap: anywhere;
 }
 
-/* ================= 修稿合并 ================= */
 .stage-ch-merge-legend {
   display: flex;
   gap: var(--s-4);
@@ -485,7 +466,6 @@
   line-height: 1.7;
 }
 
-/* ================= 审稿侧页 ================= */
 .stage-ch-sheet-slot {
   flex: none;
   display: flex;
@@ -698,7 +678,6 @@
   white-space: pre-wrap;
 }
 
-/* ================= 沉浸写作：只留正文与章节动作条，纸面全出血（Focus.dc.html） ================= */
 .stage-shell[data-focus] .stage-panel:has(.stage-ch) {
   --focus-paper: var(--paper);
   margin: 0;
@@ -707,7 +686,6 @@
   background: radial-gradient(1100px 520px at 50% -160px, var(--accent-soft), transparent 70%), var(--focus-paper);
 }
 
-/* 深色下全出血的纸面就是应用底色，与画板一致 */
 .stage-shell[data-focus][data-theme="dark"] .stage-panel:has(.stage-ch) {
   --focus-paper: var(--frame);
 }
@@ -760,7 +738,6 @@
   background: var(--accent);
 }
 
-/* ================= 窄宽度 ================= */
 @container page (max-width: 760px) {
   .stage-ch-page {
     padding: 36px 32px 64px;
@@ -785,7 +762,6 @@
   }
 }
 
-/* ================= 选区工具条（架构文档页的编辑器也用它，自带纸墨作用域） ================= */
 .paper-ink.cm-selbar {
   position: fixed;
   z-index: 50;
@@ -993,7 +969,6 @@
   white-space: pre-wrap;
 }
 
-/* ================= 恢复候选与只读修稿 ================= */
 .stage-doc-title {
   font-size: 28px;
 }
@@ -1010,7 +985,6 @@
   font-family: var(--font-writing);
   font-size: var(--prose-size);
   line-height: var(--prose-lh);
-  /* each-line：预排文本里每个换行后的行首都缩进，与编辑器一致 */
   text-indent: 2em each-line;
 }
 .inline-annotation-change { white-space: pre; }
@@ -1030,7 +1004,6 @@
 .annotation-revision-history ins { color: var(--ok); background: var(--ok-soft); text-decoration: none; }
 .annotation-revision-history del { color: var(--danger); }
 
-/* ================= 替换定稿后：后续蓝图的修改建议，每章一张卡，按字段对比 ================= */
 .stage-ch-suggest {
   display: flex;
   flex-direction: column;
