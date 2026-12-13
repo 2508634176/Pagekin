@@ -87,7 +87,7 @@ describe('把留存放回编辑器', () => {
     saved['db:character-roster-read'] = { revision: 9, identityRevision: 2, status: 'ready', entries: [] }
     saved['db:blueprint-get-all'] = [{ chapterNumber: 2, title: '别处改的' }]
     await restore({ ledgers: [
-      { key: 'config', entry: { baseValue: { ...CONFIG, genre: '武侠' }, draftValue: { ...CONFIG, genre: '奇幻', narrativePOV: 'multi_pov' } } },
+      { key: 'config', entry: { baseValue: { ...CONFIG, genre: '武侠' }, draftValue: { ...CONFIG, genre: '奇幻', narrativePOV: 'multi_pov', creativeStrategy: 'deep-planning' } } },
       { key: 'character-editor-drafts', entry: { baseValue: [card], draftValue: [{ ...card, age: '21', currentState: { location: '灯室' } }, { name: '新来的', age: '9' }] }, revisions: { rosterRevision: 7, identityRevision: 2 } },
       { key: 'chapter-card-editor', entry: {
         blueprints: [{ chapterNumber: 1, title: '没动过' }, { chapterNumber: 2, title: '我的题', characters: ['林岚', '沈砺'], startState: '门外' }], dirtyChapterNumbers: [2],
@@ -96,7 +96,7 @@ describe('把留存放回编辑器', () => {
     ] })
     expect(useEditorStore.getState().draftLedgers).toEqual({})
     expect(useEditorStore.getState().tabs.map(({ name, content }) => [name, content])).toEqual([
-      ['设定 · 未保存副本', '类型：奇幻\n叙事视角：多视角轮换'],
+      ['设定 · 未保存副本', '类型：奇幻\n叙事视角：多视角轮换\n创作策略：深度规划'],
       ['角色名单 · 未保存副本', '林岚\n年龄：21\n位置：灯室\n\n新来的\n姓名：新来的\n年龄：9'],
       ['蓝图 · 未保存副本', '第 2 章\n章节标题：我的题\n出场人物：林岚、沈砺\n本章起点：门外'],
     ])

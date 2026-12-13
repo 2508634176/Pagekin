@@ -163,7 +163,7 @@ describe('恢复候选与只读修稿', () => {
     await act(async () => root!.render(<StageWorkspace library={false} focus={false} />))
     await vi.waitFor(() => expect(host!.querySelector('.cm-content')?.getAttribute('contenteditable')).toBe('false'))
     expect(host!.textContent).toContain('断电前写的一段。')
-    expect(host!.textContent).toContain('未保存副本：原文已变，只能复制')
+    expect(host!.textContent).toContain('未保存副本：接不回原处，只能复制')
     expect(button('保存候选')).toBeUndefined()
     await act(async () => { saveKey(host!.querySelector<HTMLElement>('.cm-content')!) })
     expect(writes()).toEqual([])

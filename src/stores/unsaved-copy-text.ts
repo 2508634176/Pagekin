@@ -28,6 +28,7 @@ const LABELS: Readonly<Record<UnsavedLedger['key'], Readonly<Record<string, Labe
     protagonistProfile: ['主角人设', 'Protagonist', '主人公の設定'],
     writingStyle: ['文风', 'Writing style', '文体'],
     referenceWorks: ['参考作品', 'Reference works', '参考作品'],
+    creativeStrategy: ['创作策略', 'Creative strategy', '執筆方針'],
     narrativeThreadDormantChapterThreshold: ['伏笔沉寂提醒（章）', 'Dormant thread reminder (chapters)', '伏線の停滞通知（章数）'],
   },
   'character-editor-drafts': {
@@ -58,7 +59,16 @@ const LABELS: Readonly<Record<UnsavedLedger['key'], Readonly<Record<string, Labe
   },
 }
 
-const CONFIG_CHOICES: readonly (readonly [string, Label])[] = [...POV_OPTIONS, ...STRUCTURE_OPTIONS]
+const CONFIG_CHOICES: readonly (readonly [string, Label])[] = [
+  ...POV_OPTIONS,
+  ...STRUCTURE_OPTIONS,
+  ['auto', ['自动', 'Auto', '自動']],
+  ['fluent-drafting', ['流畅起草', 'Fluent drafting', 'テンポよく起草']],
+  ['consistency-first', ['一致性优先', 'Consistency first', '一貫性を優先']],
+  ['deep-planning', ['深度规划', 'Deep planning', '綿密に計画']],
+  ['zh-CN', ['简体中文', 'Simplified Chinese', '中国語（簡体字）']],
+  ['en-US', ['English', 'English', 'English']],
+]
 
 function valueText(key: string, field: string, value: unknown, text: LocalizedText, locale: Locale): string {
   if (Array.isArray(value)) return value.join(text('、', ', ', '、'))

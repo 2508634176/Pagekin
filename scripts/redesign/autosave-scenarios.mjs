@@ -199,7 +199,7 @@ export const AUTOSAVE_SCENARIOS = {
     assert.equal(committed.success, true, JSON.stringify(committed.failure ?? committed.error))
     await context.reload()
     await reopen(context.page)
-    const notice = stage.root(context.page).getByText('未保存副本：原文已变，只能复制')
+    const notice = stage.root(context.page).getByText('未保存副本：接不回原处，只能复制')
     await notice.waitFor({ state: 'visible' })
     assert.ok((await proseText(context.page)).endsWith('断电前写的一句。'))
     await context.shoot('autosave-changed-elsewhere-copy')
@@ -208,14 +208,39 @@ export const AUTOSAVE_SCENARIOS = {
     await context.shoot('autosave-changed-elsewhere-cast')
     await stage.openChapter(context.page, 4)
     assert.equal(await proseText(context.page), changed)
+    for (const name of ['第 4 章 · 守塔人 · 未保存副本', '角色名单 · 未保存副本']) {
+      await stage.closeTabButton(context.page, name).click()
+      await context.page.getByRole('dialog', { name: '放弃未保存的修改？' }).getByRole('button', { name: /放弃/ }).click()
+      await stage.tab(context.page, name).waitFor({ state: 'detached' })
+    }
+    await until(() => stored(roots).length === 0, '关掉副本后留存删除')
+    await context.restart({ killed: true })
+    await reopen(context.page)
+    await stage.openChapter(context.page, 4)
+    assert.equal(await unsaved(context.page).count(), 0)
   } },
   'autosave-every-page': { model: false, setup: seedStageSample, run: async context => {
     const { roots } = context
     const { page } = context
-    await editCharacterAge(page, '二十七')
+    const saveAll = async () => {
+      await page.keyboard.press('ControlOrMeta+S')
+      await unsaved(page).waitFor({ state: 'detached' })
+    }
+    const age = await editCharacterAge(page, '二十六')
+    await saveAll()
+    await age.fill('二十七')
     await stage.stageButton(page, '蓝图').click()
-    await page.getByRole('textbox', { name: '章节标题' }).fill('改过的章名')
+    const heading = page.getByRole('textbox', { name: '章节标题' })
+    const keyEvents = page.getByRole('textbox', { name: /^冲突与转折/ })
+    await heading.fill('先存一次的章名')
+    await page.getByRole('button', { name: '保存此章' }).click()
+    await until(() => !storedText(roots).includes('先存一次的章名'), '蓝图存进去后留存不再有它')
+    await heading.fill('改过的章名')
+    await keyEvents.fill('')
     await stage.stageButton(page, '设定').click()
+    await stage.dirtySetup(page, '设定里先存的。')
+    await page.keyboard.press('ControlOrMeta+S')
+    await until(() => !storedText(roots).includes('设定里先存的。'), '设定存进去后留存不再有它')
     await stage.dirtySetup(page, '设定里没存的。')
     await stage.stageButton(page, '架构').click()
     await stage.root(page).getByRole('button', { name: '编辑', exact: true }).first().click()
@@ -235,8 +260,8 @@ export const AUTOSAVE_SCENARIOS = {
     assert.equal(await title.inputValue(), '改过的章名')
     await stage.stageButton(context.page, '架构').click()
     await stage.root(context.page).getByRole('button', { name: '打开角色名单' }).click()
-    const age = stage.root(context.page).getByRole('textbox', { name: '年龄' })
-    await until(async () => await age.inputValue() === '二十七', '角色年龄接回')
+    const restoredAge = stage.root(context.page).getByRole('textbox', { name: '年龄' })
+    await until(async () => await restoredAge.inputValue() === '二十七', '角色年龄接回')
     await unsaved(context.page).waitFor({ state: 'visible' })
     assert.equal(await stage.tab(context.page, /未保存副本/).count(), 0)
   } },
@@ -244,7 +269,7 @@ export const AUTOSAVE_SCENARIOS = {
     const { app, page, roots } = context
     await stage.openChapter(page, 4)
     await typeAtEnd(page, '灯塔外起了雾，潮声一阵紧过一阵。'.repeat(1_250))
-    await waitStored(roots, '潮声一阵紧过一阵。')
+    await stage.saveProse(page)
     await app.evaluate(() => {
       const files = process.getBuiltinModule('fs')
       const { openSync, renameSync } = files
@@ -265,6 +290,6 @@ export const AUTOSAVE_SCENARIOS = {
     }
     const costs = (await app.evaluate(() => globalThis.__unsavedWriteCosts)).sort((left, right) => left - right)
     assert.ok(costs.length >= 5, `只量到 ${costs.length} 次写入`)
-    return { writes: costs.length, medianMs: costs[Math.floor(costs.length / 2)], maxMs: costs.at(-1), fileBytes: storedText(roots).length }
+    return { writes: costs.length, medianMs: costs[Math.floor(costs.length / 2)], maxMs: costs.at(-1), fileBytes: Buffer.byteLength(storedText(roots)) }
   } },
 }

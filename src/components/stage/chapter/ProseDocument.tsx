@@ -86,7 +86,7 @@ export default function ProseDocument({ tab, project }: { tab: EditorTab; projec
                 </Notice>
               )
               : tab.unsavedCopy
-                ? <Notice title={text('未保存副本：原文已变，只能复制', 'Unsaved copy. The original changed, so this is copy-only.', '未保存のコピーです。元の内容が変わったため、コピーのみ可能です。')} />
+                ? <Notice title={text('未保存副本：接不回原处，只能复制', 'Unsaved copy. It cannot go back where it was, so this is copy-only.', '未保存のコピーです。元の場所に戻せないため、コピーのみ可能です。')} />
               : projectFile
                 ? (
                   <Notice title={text('作品目录里的文件，这里只能查看', 'A file in the book folder; read-only here', '作品フォルダー内のファイルです。ここでは閲覧のみ可能です。')}>
