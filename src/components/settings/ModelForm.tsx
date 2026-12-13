@@ -2,6 +2,7 @@ import { useCallback, useState, useEffect, useEffectEvent, useId, useLayoutEffec
 import { ExternalLink, Save, Settings2, Zap, Eye, EyeOff, ChevronDown, RotateCcw } from 'lucide-react'
 import { caughtFailure } from '../../i18n/app-errors'
 import type { MessageKey } from '../../i18n/messages/en-US'
+import type { FailureCode } from '../../shared/failure'
 import type { ModelProviderResourceId } from '../../shared/model-provider-resources'
 import { useLLMStore } from '../../stores/llm-store'
 import type { ConnectionTestResult, DiscoveredModel, ModelDiscoveryErrorCode, ModelProfile } from '../../shared/ipc-channels'
@@ -70,7 +71,7 @@ const DISCOVERY_NOTICES: Record<ModelDiscoveryErrorCode, MessageKey> = {
   no_models: 'error.modelListUnavailable',
   no_suitable_models: 'error.modelListNoSuitable',
 }
-const SAME_CAUSE_IN_TEST: Partial<Record<ModelDiscoveryErrorCode, readonly string[]>> = {
+const SAME_CAUSE_IN_TEST: Partial<Record<ModelDiscoveryErrorCode, readonly (MessageKey | FailureCode)[]>> = {
   auth: ['error.connectionTestKeyRejected'],
   network: [
     'CONNECTION_REFUSED', 'CONNECTION_HOST_NOT_FOUND', 'CONNECTION_TIMED_OUT', 'CONNECTION_INTERRUPTED', 'CONNECTION_CERTIFICATE_INVALID',
@@ -467,7 +468,7 @@ export function ModelForm({
     if (discovery.status === 'loading') return { tone: 'muted', text: text('正在获取模型列表…', 'Fetching the model list…', 'モデル一覧を取得中…') }
     if (discovery.status === 'failed') {
       const tested = failedBecause(test)
-      const shownByTest = discovery.fetchedAfter !== test && tested !== undefined && SAME_CAUSE_IN_TEST[discovery.errorCode]?.includes(tested)
+      const shownByTest = discovery.fetchedAfter !== test && SAME_CAUSE_IN_TEST[discovery.errorCode]?.some(cause => cause === tested)
       return { tone: 'error', text: t(DISCOVERY_NOTICES[discovery.errorCode]), shownByTest }
     }
     if (discovery.status === 'loaded') {
