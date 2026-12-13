@@ -78,7 +78,7 @@ async function heldShmOpen(context, { releaseAfterClickMs = null, locale = null 
     await context.shoot(`odio-held-shm-failed${locale ? `-${locale}` : ''}`)
     assert.equal(held.opened, false, '映射段一直不放时不应打开')
     assert.doesNotMatch(held.shown ?? '', /SqliteError|disk I\/O/u, '界面不应露出英文原文')
-    assert.match(held.shown ?? '', locale ? new RegExp(`「『${name}』を開く」`, 'u') : new RegExp(`已保存的内容没有受影响.*打开《${name}》`, 'su'))
+    assert.match(held.shown ?? '', locale ? new RegExp(`『${name}』をもう一度開いて`, 'u') : new RegExp(`内容都在.*打开《${name}》`, 'su'))
     assert.deepEqual(afterHeldOpen, afterKill, '打开失败不应改动作品文件')
     release()
     if (holder.exitCode === null) await new Promise(resolve => holder.once('exit', resolve))

@@ -316,7 +316,7 @@ Object.assign(CCH_SCENARIOS, {
     await stage.openAfterRestart(page, BOOK)
     await stage.openSettings(page)
     const zh = await restoreOnce(context, archive, parent, 'alert',
-      /^没有新建副本。所选文件不是完整的书童存档，可能坏了或没下载完。请换一个存档，再点「从本地存档恢复副本」。$/u)
+      /^没有恢复，存档坏了或没下载完。请换一个存档。$/u)
     assert.deepEqual(fs.readdirSync(parent), [], '没有留下副本或暂存')
     await shoot('ec-4-restore-not-archive')
     return { zh }
@@ -334,7 +334,7 @@ Object.assign(CCH_SCENARIOS, {
     await panel.getByLabel('密码或应用密钥').fill('app-secret')
     await panel.getByLabel('云书标识').fill('my-book')
     await panel.getByRole('button', { name: '连接并绑定', exact: true }).click()
-    const shown = notice(page, 'alert').filter({ hasText: /^没有连接。WebDAV 地址要是 https:\/\/ 开头的完整网址，不能带 \?、# 或用户名密码。请改好地址，再点「连接并绑定」。$/u })
+    const shown = notice(page, 'alert').filter({ hasText: /^地址要以 https:\/\/ 开头，不能带 \?、# 或密码。$/u })
     await shown.waitFor({ state: 'visible', timeout: 30_000 })
     await shoot('ec-6-cloud-endpoint')
     return { zh: (await shown.innerText()).trim() }

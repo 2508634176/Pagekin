@@ -105,7 +105,7 @@ export const ERRL2_SCENARIOS = {
     try {
       await exportTo(context, ZH, blocked)
       const zh = await notice(page, 'alert')
-      assert.equal(zh, '作品没有改动。作品文件读不了，可能正被同步盘或杀毒软件占用。请稍后再点「导出本地存档」。')
+      assert.equal(zh, '没有导出，文件被同步盘等占用。请过几分钟再试。')
       await mainLogged(diagnostics, logged, /export failed[\s\S]*EPERM/u)
       await shoot('errl2-5-export-source-unreadable-zh')
     } finally { allow() }
@@ -114,7 +114,7 @@ export const ERRL2_SCENARIOS = {
     allow = denyRead(manifest, '(R)')
     try {
       await exportTo(context, ZH, blocked)
-      assert.equal(await notice(page, 'alert'), '作品没有改动。作品文件读不了，可能正被同步盘或杀毒软件占用。请稍后再点「导出本地存档」。')
+      assert.equal(await notice(page, 'alert'), '没有导出，文件被同步盘等占用。请过几分钟再试。')
     } finally { allow() }
     assert.equal(fs.existsSync(blocked), false, '没有写出存档')
 
@@ -128,7 +128,7 @@ export const ERRL2_SCENARIOS = {
       }, [archive, target])
       await stage.root(page).getByRole('button', { name: ZH.restore, exact: true }).click()
       const restore = await notice(page, 'alert')
-      assert.equal(restore, '没有新建副本。所选存档读不了，可能没有权限或正被占用。请换一个存档，再点「从本地存档恢复副本」。')
+      assert.equal(restore, '没有恢复，存档读不了或正被占用。请换一个存档。')
       await shoot('errl2-6-restore-archive-unreadable-zh')
     } finally { allow() }
     assert.deepEqual(fs.readdirSync(target), [], '恢复位置没有建出副本')
@@ -138,7 +138,7 @@ export const ERRL2_SCENARIOS = {
     try {
       await exportTo(context, EN, blocked)
       const en = await notice(page, 'alert')
-      assert.equal(en, 'Your book is unchanged. Some book files cannot be read; a sync or antivirus app may be using them. Wait a moment, then click Export local archive again.')
+      assert.equal(en, 'Nothing was exported: a sync tool or another program is using the files. Try again in a few minutes.')
       await shoot('errl2-7-export-source-unreadable-en')
     } finally { allow() }
     assert.equal(fs.existsSync(blocked), false, '没有写出存档')
@@ -152,13 +152,13 @@ export const ERRL2_SCENARIOS = {
     const inside = path.join(roots.projects, BOOK, '备份.ainovel')
     await exportTo(context, ZH, inside)
     const zh = await notice(page, 'alert')
-    assert.equal(zh, '作品没有改动。存档不能放进作品自己的文件夹，没有生成。请再点「导出本地存档」，换到作品文件夹以外的位置。')
+    assert.equal(zh, '存档不能放进作品文件夹，请换个位置。')
     await shoot('errl2-1-export-inside-zh')
 
     await switchToEnglish(page)
     await exportTo(context, EN, inside)
     const en = await notice(page, 'alert')
-    assert.equal(en, "Your book is unchanged. An archive cannot go inside the book's own folder, so none was created. Click Export local archive again and choose a location outside the book folder.")
+    assert.equal(en, "The archive can’t go inside the book folder. Choose another location.")
     await shoot('errl2-2-export-inside-en')
     assert.equal(fs.existsSync(inside), false, '作品文件夹里没有写出存档')
     return { zh, en }
@@ -175,12 +175,12 @@ export const ERRL2_SCENARIOS = {
     assert.match(await notice(page, 'status'), /^本地存档已导出：/u)
 
     const zh = await restoreAfterArchiveMoved(context, ZH, archive, target)
-    assert.equal(zh, '没有新建副本。找不到所选存档。请再点「从本地存档恢复副本」重新选一次。')
+    assert.equal(zh, '没有恢复，找不到这个存档。请重新选择。')
     await shoot('errl2-3-restore-moved-zh')
 
     await switchToEnglish(page)
     const en = await restoreAfterArchiveMoved(context, EN, archive, target)
-    assert.equal(en, 'No copy was created. The chosen archive could not be found. Click Restore a copy from local archive and choose it again.')
+    assert.equal(en, 'Nothing was restored: the archive can’t be found. Choose it again.')
     await shoot('errl2-4-restore-moved-en')
     assert.deepEqual(fs.readdirSync(target), [], '恢复位置没有建出副本')
     return { zh, en }
@@ -198,23 +198,23 @@ export const ERRL2_SCENARIOS = {
     const leftovers = () => fs.readdirSync(parent).filter(name => !name.startsWith('.')).length
 
     const unwritable = await restoreFailingAt(context, ZH, archive, parent, ['project.json', 'ENOSPC'])
-    assert.equal(unwritable, '所选文件夹写不进去，可能没有权限或磁盘满了，里面可能留下没恢复完的副本文件夹，可以删掉。请换一个文件夹，再点「从本地存档恢复副本」。')
+    assert.equal(unwritable, '这里写不进去，请换个文件夹。没恢复完的副本可以删掉。')
     assert.equal(leftovers(), 1, '装到一半的副本文件夹留在所选位置')
     await shoot('errl2-8-restore-mid-install-unwritable-zh')
 
     const unsafe = await restoreFailingAt(context, ZH, archive, parent, ['.portable-restore-reservation.json', 'EPERM'])
-    assert.equal(unsafe, '所选文件夹没法安全写入，里面可能留下没恢复完的副本文件夹，可以删掉。请换一个文件夹，再点「从本地存档恢复副本」。')
+    assert.equal(unsafe, '这里不能安全写入，请换个文件夹。没恢复完的副本可以删。')
     assert.equal(leftovers(), 2, '建好的副本文件夹留在所选位置')
     await shoot('errl2-9-restore-mid-install-unsafe-zh')
 
     const unexpected = await restoreFailingAt(context, ZH, archive, parent, ['project.db', 'EBUSY'])
-    assert.equal(unexpected, '恢复时出了意外错误，所选文件夹里可能留下没恢复完的副本文件夹，可以删掉。请再点「从本地存档恢复副本」；还不行，请把这条提示反馈给我们。')
+    assert.equal(unexpected, '恢复出错，请再试一次。没恢复完的副本可以删掉。')
     assert.equal(leftovers(), 3, '装到一半的副本文件夹留在所选位置')
     await shoot('errl2-10-restore-mid-install-failed-zh')
 
     await switchToEnglish(page)
     const en = await restoreFailingAt(context, EN, archive, parent, ['project.json', 'ENOSPC'])
-    assert.equal(en, 'The chosen folder cannot be written to; you may lack permission or the disk may be full. An unfinished copy folder may be left in it; you can delete it. Choose another folder, then click Restore a copy from local archive again.')
+    assert.equal(en, 'Can’t write here. Choose another folder. You can delete any unfinished copy.')
     await shoot('errl2-11-restore-mid-install-unwritable-en')
     return { leftovers: leftovers() }
   } },

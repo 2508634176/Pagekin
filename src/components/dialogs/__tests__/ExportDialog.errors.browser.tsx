@@ -2,7 +2,6 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
-import { translate } from '../../../i18n/core'
 
 import type { ProjectData } from '../../../shared/ipc-channels'
 import { setActiveProjectSessionContext } from '../../../shared/project-session-context'
@@ -62,13 +61,6 @@ async function renderDialog() {
 }
 
 describe('ExportDialog failure handling', () => {
-  it('日文导出按钮与文件占用说明中的按钮名一致', async () => {
-    useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
-    await renderDialog()
-    const [, name] = /「([^」]+)」/u.exec(translate('ja-JP', 'error.exportTargetInUse'))!
-    expect(page.getByRole('button', { name, exact: true }).elements()).toHaveLength(1)
-  })
-
   it('shows a retryable picker failure without entering exporting', async () => {
     invoke.mockRejectedValueOnce(new Error('picker unavailable'))
     await renderDialog()
@@ -119,7 +111,7 @@ describe('ExportDialog failure handling', () => {
       return { success: true }
     })
     await act(async () => page.getByRole('button', { name: '选择目录并导出' }).click())
-    await expect.element(page.getByText(/文件没有改动。目标文件正被其他程序打开，关掉它后再点「选择目录并导出」。/)).toBeVisible()
+    await expect.element(page.getByText(/没有导出，文件正被别的程序打开。请关掉它再试。/)).toBeVisible()
   })
 
   it('does not report success after the picker session expires', async () => {

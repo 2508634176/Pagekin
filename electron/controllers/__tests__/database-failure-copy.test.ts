@@ -102,7 +102,7 @@ describe('数据库读写失败的说明与 master 逐字相同', () => {
     mocks.accessError = new Error('PROJECT_SESSION_STALE')
     for (const [channel, args] of WRITES) {
       expect(zhText(await received(channel, args)), channel)
-        .toBe('项目已切换或重新打开，这次操作属于之前打开的项目，已拒绝执行。请在当前打开的项目里重新操作。')
+        .toBe('没有执行，作品已切换。请在当前作品里再操作一次。')
     }
   })
 
@@ -110,7 +110,7 @@ describe('数据库读写失败的说明与 master 逐字相同', () => {
     mocks.projectPath = 'C:/projects/B'
     for (const [channel, args] of WRITES) {
       expect(zhText(await received(channel, args)), channel)
-        .toBe('项目已切换或重新打开，这次操作属于之前打开的项目，已拒绝执行。请在当前打开的项目里重新操作。')
+        .toBe('没有执行，作品已切换。请在当前作品里再操作一次。')
     }
   })
 })

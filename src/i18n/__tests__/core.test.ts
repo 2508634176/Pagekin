@@ -39,12 +39,12 @@ describe('i18n core', () => {
 
   it('translates catalog messages into Japanese', () => {
     expect(translate('ja-JP', 'error.projectNotOpen')).toBe('先にプロジェクトを開いてください。')
-    expect(translate('ja-JP', 'error.projectOpenRetryBook', { title: '<b>Book</b>' })).toBe('数秒待ってから、もう一度「『<b>Book</b>』を開く」をクリックしてください。')
+    expect(translate('ja-JP', 'error.projectOpenRetryBook', { title: '<b>Book</b>' })).toBe('数秒後に『<b>Book</b>』をもう一度開いてください。')
   })
 
   it('translates and interpolates values as plain text', () => {
     expect(translate('en-US', 'error.projectOpenRetryBook', { title: '<b>Book</b>' }))
-      .toBe('Wait a few seconds, then click Open “<b>Book</b>” again.')
+      .toBe('Open “<b>Book</b>” again in a few seconds.')
   })
 
   it('falls back to English and then the key', () => {

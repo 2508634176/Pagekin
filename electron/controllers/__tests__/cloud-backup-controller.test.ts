@@ -235,7 +235,7 @@ describe('registerCloudBackupController', () => {
       const result = await f.invoke('cloud-backup:connect', { endpoint, username: 'writer', secret: 'top-secret' }) as CloudBackupFailure
 
       expect(displayedErrorMessage(shown('zh-CN'), new Error(result.errorCode)))
-        .toBe('没有连接。WebDAV 地址要是 https:// 开头的完整网址，不能带 ?、# 或用户名密码。请改好地址，再点「连接并绑定」。')
+        .toBe('地址要以 https:// 开头，不能带 ?、# 或密码。')
       expect(fetchImpl).not.toHaveBeenCalled()
       expect(f.deps.credentialStore.save).not.toHaveBeenCalled()
     })
@@ -247,7 +247,7 @@ describe('registerCloudBackupController', () => {
     const result = await f.invoke('cloud-backup:connect', { endpoint: 'https://dav.example.test/root/', username: 'writer', secret: 'top-secret	' }) as CloudBackupFailure
 
     expect(displayedErrorMessage(shown('zh-CN'), new Error(result.errorCode)))
-      .toBe('没有连接。用户名或密码里带了看不见的字符（比如复制时带进来的制表符）。请重新输入，再点「连接并绑定」。')
+      .toBe('用户名或密码里有看不见的字符，请手动输入。')
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
@@ -256,7 +256,7 @@ describe('registerCloudBackupController', () => {
     const storeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-binding-store-'))
     roots.push(storeRoot)
     const f = fixture({ webDav: new WebDavBackupService({ fetchImpl }), bindingStore: new CloudProjectBindingStore(storeRoot) })
-    const expected = '作品没有改动。云书标识只能用英文字母、数字和 . _ : @ + -，且以字母或数字开头。请改好云书标识再试。'
+    const expected = '云书标识只能用英文、数字和 ._:@+-，开头不能是符号。'
 
     const bound = await f.invoke('cloud-backup:confirm-binding', {
       projectSession: session, localEndpointAccountId: ACCOUNT, cloudBookId: '我的书', lastSelectedParentGenerationIds: [], expectedRevision: null,
@@ -516,7 +516,7 @@ describe('registerCloudBackupController', () => {
 
       expect(result).toMatchObject({ success: false, errorCode: 'CLOUD_BACKUP_ARCHIVE_FAILED', failure: { code: 'CLOUD_BACKUP_ARCHIVE_FAILED' } })
       expect(result.damagedReviewCycle && damagedReviewCycleMessage(shown('zh-CN'), result.damagedReviewCycle))
-        .toBe('作品没有改动。有一项数据无法安全打包，存档没有生成。请把这条提示反馈给我们。')
+        .toBe('没有导出，有项数据放不进存档。请反馈给我们。')
       expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
     } finally { closeProjectDatabase(); project.dispose() }
   })
@@ -542,7 +542,7 @@ describe('registerCloudBackupController', () => {
 
       expect(result).toMatchObject({ success: false, errorCode: 'CLOUD_BACKUP_ARCHIVE_FAILED', failure: { code: 'CLOUD_BACKUP_ARCHIVE_FAILED' } })
       expect(result.damagedReviewCycle && damagedReviewCycleMessage(shown('zh-CN'), result.damagedReviewCycle))
-        .toBe('作品没有改动。有一项数据无法安全打包，存档没有生成。请把这条提示反馈给我们。')
+        .toBe('没有导出，有项数据放不进存档。请反馈给我们。')
       expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
     } finally { closeProjectDatabase(); project.dispose() }
   })
@@ -728,7 +728,7 @@ describe('registerCloudBackupController', () => {
 
     expect(result).toMatchObject({ success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_SOURCE_CHANGED', failure: { code: 'CLOUD_BACKUP_SOURCE_CHANGED' } })
     expect(displayedErrorMessage(shown('zh-CN'), new Error(result.errorCode)))
-      .toBe('作品没有改动。备份时资料被改了，没有上传。请再点「立即云备份」。')
+      .toBe('没有上传，备份时资料被改了。请再备份一次。')
     expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
   })
 
@@ -742,7 +742,7 @@ describe('registerCloudBackupController', () => {
 
     expect(result).toMatchObject({ success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_AVATAR_DAMAGED', failure: { code: 'CLOUD_BACKUP_AVATAR_DAMAGED' } })
     expect(displayedErrorMessage(shown('zh-CN'), new Error(result.errorCode)))
-      .toBe('作品没有改动。有个角色头像文件坏了或不见了，没有上传。请在人物页给头像没显示的角色「选择头像」，再点「立即云备份」。')
+      .toBe('没有上传，有角色头像坏了。请到人物页重新选择头像。')
     expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
   })
 
@@ -780,7 +780,7 @@ describe('registerCloudBackupController', () => {
     }) as CloudBackupFailure
 
     expect(displayedErrorMessage(shown('zh-CN'), new Error(result.errorCode)))
-      .toBe('没有新建副本。所选云端世代的存档文件坏了。请选另一个云端世代，再点「恢复所选云端世代为副本」。')
+      .toBe('没有恢复，这份云端存档坏了。请选另一份。')
     expect(f.deps.restorePortableProject).not.toHaveBeenCalled()
   })
 
@@ -1067,7 +1067,7 @@ describe('云备份报错说出真正的原因（#702）', () => {
 
     const result = await backup(f)
 
-    expect(zh(result)).toBe('作品没有改动。书童的数据文件夹写不进去，可能磁盘满了或没有权限。请腾出磁盘空间，再试一次。')
+    expect(zh(result)).toBe('书童的数据文件夹写不进去，请检查磁盘空间再试。')
     expect(f.deps.exportPortableProject).not.toHaveBeenCalled()
   })
 
@@ -1129,7 +1129,7 @@ describe('云备份报错说出真正的原因（#702）', () => {
 
     const result = await restoreCopy(f)
 
-    expect(zh(result)).toBe('没有新建副本。这个云端世代来自更新版本的书童。请先升级书童，再点「恢复所选云端世代为副本」。')
+    expect(zh(result)).toBe('没有恢复，这份存档来自新版书童。请先升级。')
   })
 
   it.each([
@@ -1141,7 +1141,7 @@ describe('云备份报错说出真正的原因（#702）', () => {
 
     const result = await restoreCopy(f)
 
-    expect(zh(result)).toBe('所选文件夹写不进去，可能没有权限或磁盘满了，里面可能留下没恢复完的副本文件夹，可以删掉。请换一个文件夹，再点「恢复所选云端世代为副本」。')
+    expect(zh(result)).toBe('这里写不进去，请换个文件夹。没恢复完的副本可以删掉。')
   })
 
   it.each([
@@ -1156,7 +1156,7 @@ describe('云备份报错说出真正的原因（#702）', () => {
     const result = await restoreCopy(f)
 
     expect(result).toMatchObject({ errorCode: 'CLOUD_BACKUP_RESTORE_FAILED', failure: { code: 'CLOUD_BACKUP_RESTORE_FAILED' } })
-    expect(zh(result)).toContain('没恢复完的副本文件夹')
+    expect(zh(result)).toContain('没恢复完的副本')
   })
 
   it('云操作刚结束时点取消：回报已无法取消，不当成失败', async () => {
@@ -1172,7 +1172,7 @@ describe('云备份报错说出真正的原因（#702）', () => {
 
     const result = await backup(f)
 
-    expect(zh(result)).toBe('作品没有改动，也没有上传。这本书的云备份还没绑定好。请关闭并重新打开设置，再点「连接并绑定」。')
+    expect(zh(result)).toBe('没有上传，云备份还没绑定。请点「连接并绑定」。')
   })
 
   it('绑定刚被别处改过：说没有上传，请重新打开设置', async () => {
@@ -1184,7 +1184,7 @@ describe('云备份报错说出真正的原因（#702）', () => {
       lastSelectedParentGenerationIds: [], expectedRevision: 7,
     })
 
-    expect(zh(result)).toBe('作品没有改动，也没有上传。云备份绑定刚被改过。请关闭并重新打开设置，再试一次。')
+    expect(zh(result)).toBe('没有上传，云备份绑定刚改过。请重新打开设置再试。')
   })
 
   it('连上了但本机存不下凭据：说数据文件夹写不进', async () => {

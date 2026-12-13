@@ -12,36 +12,36 @@ describe('localized application errors', () => {
     expect(appErrorMessage(shown('en-US'), { errorCode: 'PROJECT_NOT_OPEN' }))
       .toBe('Open a project first.')
     expect(appErrorMessage(shown('zh-CN'), { errorCode: 'PROJECT_ROOT_REQUIRED' }))
-      .toContain('project.json 的小说文件夹')
+      .toContain('.ai-novel 文件夹的作品文件夹')
     expect(appErrorMessage(shown('en-US'), { errorCode: 'PROJECT_ROOT_REQUIRED' }))
-      .toContain('Select the novel folder')
+      .toContain('Choose the book folder')
     expect(appErrorMessage(shown('zh-CN'), new Error('SOURCE_CHANGED_SINCE_PROBE')))
-      .toContain('打开期间作品文件被其他程序改动')
+      .toContain('作品文件正被改动')
   })
 
   it('explains an archive that stopped on an unsafe projection instead of showing the raw code', () => {
-    expect(appErrorMessage(shown('zh-CN'), { errorCode: 'PORTABLE_UNSAFE_PROJECTION' })).toBe('作品没有改动。有一项数据无法安全打包，存档没有生成。请把这条提示反馈给我们。')
-    expect(displayedErrorMessage(shown('en-US'), new Error('PORTABLE_UNSAFE_PROJECTION'))).toContain('Your book is unchanged.')
+    expect(appErrorMessage(shown('zh-CN'), { errorCode: 'PORTABLE_UNSAFE_PROJECTION' })).toBe('没有导出，有项数据放不进存档。请反馈给我们。')
+    expect(displayedErrorMessage(shown('en-US'), new Error('PORTABLE_UNSAFE_PROJECTION'))).toContain('Nothing was exported')
   })
 
   it('导出重来一次资料仍被改：说明作品没动、资料被改了、再点哪个按钮，不露原码（#744）', () => {
     const code = 'PORTABLE_EXPORT_SOURCE_CHANGED'
-    expect(displayedErrorMessage(shown('zh-CN'), new Error(code))).toBe('作品没有改动。导出时资料被改了，存档没有生成。请再点「导出本地存档」。')
-    expect(displayedErrorMessage(shown('en-US'), new Error(code))).toBe('Your book is unchanged. Files changed during export, so no archive was created. Click Export local archive again.')
+    expect(displayedErrorMessage(shown('zh-CN'), new Error(code))).toBe('没有导出，途中资料被改了。请再导出一次。')
+    expect(displayedErrorMessage(shown('en-US'), new Error(code))).toBe('Nothing was exported: the book changed partway. Export again.')
     expect(displayedErrorMessage(shown('ja-JP'), new Error(code))).not.toContain(code)
   })
 
   it('导出时头像文件坏了：说明作品没动、哪类资料坏了、在哪个按钮修，不说资料被改（#744）', () => {
     const code = 'PORTABLE_EXPORT_AVATAR_DAMAGED'
-    expect(displayedErrorMessage(shown('zh-CN'), new Error(code))).toBe('作品没有改动。有个角色头像文件坏了或不见了，存档没有生成。请在人物页给头像没显示的角色「选择头像」，再点「导出本地存档」。')
-    expect(displayedErrorMessage(shown('en-US'), new Error(code))).toBe('Your book is unchanged. A character avatar file is damaged or missing, so no archive was created. On the character page, click Choose avatar for the character whose avatar is missing, then Export local archive again.')
+    expect(displayedErrorMessage(shown('zh-CN'), new Error(code))).toBe('没有导出，有角色头像坏了。请到人物页重新选择头像。')
+    expect(displayedErrorMessage(shown('en-US'), new Error(code))).toBe('Nothing was exported: a character’s avatar is damaged. Choose it again on the Characters page.')
     expect(displayedErrorMessage(shown('ja-JP'), new Error(code))).not.toContain(code)
   })
 
   it('导出中途意外停止：说明作品没动、所选位置可能已有存档、换名再导，不露原码（#702）', () => {
     const code = 'PORTABLE_EXPORT_INTERRUPTED'
-    expect(displayedErrorMessage(shown('zh-CN'), new Error(code))).toBe('作品没有改动。导出中途意外停止，所选位置可能留下了存档文件。请换个文件名，再点「导出本地存档」。')
-    expect(displayedErrorMessage(shown('en-US'), new Error(code))).toBe('Your book is unchanged. Export stopped unexpectedly, and an archive file may remain at the chosen location. Click Export local archive again and choose a new file name.')
+    expect(displayedErrorMessage(shown('zh-CN'), new Error(code))).toBe('导出中断，可能留下存档文件。请换个文件名再导出。')
+    expect(displayedErrorMessage(shown('en-US'), new Error(code))).toBe('The export was interrupted and may have left an archive file. Export again with a new name.')
     expect(displayedErrorMessage(shown('ja-JP'), new Error(code))).not.toContain(code)
     expect(displayedErrorMessage(shown('ja-JP'), new Error(code))).not.toContain('作成されませんでした')
   })
@@ -178,10 +178,10 @@ it.each(['CHARACTER_ID_REVISION_CONFLICT', 'CHARACTER_ID_UNKNOWN'])('explains %s
 
 describe('project session and external file errors from the main process (#474 B4)', () => {
   it.each([
-    ["Error invoking remote method 'db:draft-list': ProjectSessionStaleError: PROJECT_SESSION_DATABASE_MISMATCH", 'The project was switched or reopened'],
-    ['ProjectSessionStaleError: PROJECT_SESSION_STALE', 'The project was switched or reopened'],
-    ["Error invoking remote method 'kb:stats': Error: PROJECT_SESSION_REQUIRED", 'did not carry the session of the open project'],
-    ['Error: PROJECT_CONTEXT_CHANGED', 'The project was switched or reopened'],
+    ["Error invoking remote method 'db:draft-list': ProjectSessionStaleError: PROJECT_SESSION_DATABASE_MISMATCH", 'the book was switched'],
+    ['ProjectSessionStaleError: PROJECT_SESSION_STALE', 'the book was switched'],
+    ["Error invoking remote method 'kb:stats': Error: PROJECT_SESSION_REQUIRED", 'Reopen the book'],
+    ['Error: PROJECT_CONTEXT_CHANGED', 'the book was switched'],
     ["Error invoking remote method 'project:create': Error: EXTERNAL_FILE_GRANT_EXPIRED", 'Choose it again'],
   ])('explains %s in English without the wrapper or the code', (raw, english) => {
     expect(appErrorMessage(shown('en-US'), raw)).toContain(english)
@@ -285,9 +285,9 @@ describe('knowledge base and search index errors from the main process (#474 B3)
     const blocked = {
       success: false,
       errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED',
-      error: '旧版知识库数据需要先修复后才能继续。请修正项目中的 vectors.json，然后重试。',
+      error: '旧知识库数据坏了，请修好 vectors.json 再试。',
     }
-    expect(knownAppErrorMessage(shown('en-US'), blocked)).toContain('Legacy knowledge-base data must be repaired')
+    expect(knownAppErrorMessage(shown('en-US'), blocked)).toContain('The old knowledge base data is damaged')
   })
 })
 
@@ -321,7 +321,7 @@ describe('import generation stops (#537)', () => {
     expect(errorCodeOf(Object.assign(new Error('open failed'), { code: 'ENOENT' }))).toBeUndefined()
   })
 
-  const nextStep = { 'zh-CN': /在导入对话框里点「继续导入」.*已提交的批次不会重做/u, 'en-US': /choose Continue import in the import dialog.*batches already committed are not redone/u } as const
+  const nextStep = { 'zh-CN': /「小说拆解与仿写」继续导入。$/u, 'en-US': /[Cc]ontinue the import in Novel breakdown & imitation\.$/u } as const
   const blocked = ['GENERATION_DISPATCH_BLOCKED', 'GENERATION_PARENT_INVALID'] as const
 
   it.each(['zh-CN', 'en-US'] as const)('tells a request limit, an active-time stop and a blocked generation apart in %s, without codes, and names the only way to finish', locale => {
@@ -344,15 +344,15 @@ describe('import generation stops (#537)', () => {
   })
 
   it('does not claim the request count ran out when a stop before sending may be the running time', () => {
-    expect(failureText(shown('zh-CN'), importStopFailure('ROOT_BUDGET_EXHAUSTED'))).toMatch(/^这次导入的请求次数或运行时长已到上限/u)
-    expect(failureText(shown('en-US'), importStopFailure('ROOT_BUDGET_EXHAUSTED'))).toMatch(/^This import reached its limit on model requests or running time/u)
+    expect(failureText(shown('zh-CN'), importStopFailure('ROOT_BUDGET_EXHAUSTED'))).toMatch(/^请求到上限/u)
+    expect(failureText(shown('en-US'), importStopFailure('ROOT_BUDGET_EXHAUSTED'))).toMatch(/^The import reached its request limit/u)
   })
 
   it.each(['zh-CN', 'en-US'] as const)('tells an author-manuscript inference stop in %s what is saved and that Continue import resumes it, without Start over', locale => {
     const stops: [string, boolean][] = [['ROOT_BUDGET_EXHAUSTED', false], ['ROOT_BUDGET_EXHAUSTED', true], ['GENERATION_DISPATCH_BLOCKED', false],
       ['GENERATION_STORAGE_FAILED', true], ['GENERATION_IMPORT_PREVIOUS_ATTEMPT_INCOMPLETE', false]]
-    const saved = { 'zh-CN': /^原稿正文已保存，/u, 'en-US': /^Your manuscript text is saved, /u }[locale]
-    const resume = { 'zh-CN': /点「继续导入」.*或在设定页和蓝图页手动补齐。$/u, 'en-US': /Continue import in the import dialog.*or fill in the Setup and Blueprint pages yourself\.$/u }[locale]
+    const saved = { 'zh-CN': /^原稿(?:已保存|在)，/u, 'en-US': /^The manuscript is saved/u }[locale]
+    const resume = { 'zh-CN': /「小说拆解与仿写」继续(?:导入)?。$/u, 'en-US': /[Cc]ontinue (?:the import )?in Novel breakdown & imitation\.$/u }[locale]
     const startOver = { 'zh-CN': /重新开始/u, 'en-US': /Start over/u }[locale]
     for (const [code, inFlight] of stops) {
       const author = failureText(shown(locale), importStopFailure(code, inFlight, 'author-manuscript'))
@@ -384,23 +384,23 @@ describe('import generation stops (#537)', () => {
 })
 
 describe('导入旧项目副本的拒绝原因', () => {
-  const FALLBACK = '导入时出了问题'
+  const FALLBACK = '导入出错'
   it.each([
-    ['LEGACY_IMPORT_NOT_LEGACY_PROJECT', '不是旧版项目'],
+    ['LEGACY_IMPORT_NOT_LEGACY_PROJECT', '不是旧项目'],
     ['LEGACY_IMPORT_PATH_INVALID', '选择已失效'],
     ['LEGACY_IMPORT_TARGET_EXISTS', '同名文件夹'],
-    ['LEGACY_IMPORT_PATH_OVERLAP', '互相包含'],
-    ['PROJECT_STORAGE_PATH_UNSUPPORTED', '路径太深'],
-    ['LEGACY_IMPORT_UNSUPPORTED_SOURCE', '不支持旧项目导入'],
-    ['LEGACY_IMPORT_UNMAPPED_ASSET', '资料不完整'],
-    ['LEGACY_IMPORT_INVALID_MANIFEST', '资料不完整'],
-    ['LEGACY_IMPORT_UNSAFE_PATH', '符号链接'],
+    ['LEGACY_IMPORT_PATH_OVERLAP', '不能放在旧项目里'],
+    ['PROJECT_STORAGE_PATH_UNSUPPORTED', '位置太深'],
+    ['LEGACY_IMPORT_UNSUPPORTED_SOURCE', '导不进来'],
+    ['LEGACY_IMPORT_UNMAPPED_ASSET', '缺了或多了'],
+    ['LEGACY_IMPORT_INVALID_MANIFEST', '缺了或多了'],
+    ['LEGACY_IMPORT_UNSAFE_PATH', '链接文件'],
     ['LEGACY_IMPORT_TARGET_UNSAFE_PATH', '副本位置'],
-    ['LEGACY_IMPORT_SOURCE_CHANGED', '别的程序占用'],
-    ['LEGACY_IMPORT_COPY_CHANGED', '别的程序占用'],
+    ['LEGACY_IMPORT_SOURCE_CHANGED', '正被占用'],
+    ['LEGACY_IMPORT_COPY_CHANGED', '正被占用'],
     ['LEGACY_IMPORT_KNOWLEDGE_ORIGINAL_UNAVAILABLE', '知识库'],
     ['LEGACY_IMPORT_KNOWLEDGE_ORIGINAL_INVALID', '知识库'],
-    ['LEGACY_IMPORT_IO_FAILED', '写入权限'],
+    ['LEGACY_IMPORT_IO_FAILED', '磁盘空间和权限'],
     ['LEGACY_IMPORT_SQLITE_CONTENT_CHANGED', FALLBACK],
     ['LEGACY_IMPORT_SQLITE_VERIFICATION_FAILED', FALLBACK],
     ['LEGACY_IMPORT_AVATAR_UNRESOLVED', FALLBACK],
@@ -414,21 +414,21 @@ describe('导入旧项目副本的拒绝原因', () => {
     ['VECTOR_MIGRATION_NOT_REGISTERED_ANYWHERE', FALLBACK],
   ])('%s 的说明先讲原文件没动，再讲原因，不露码', (code, reason) => {
     const message = legacyImportFailureMessage(shown('zh-CN'), code)
-    expect(message.startsWith('没有导入，原文件没有改动。')).toBe(true)
+    expect(message.startsWith('没导入，旧项目没动。')).toBe(true)
     expect(message).toContain(reason)
     expect(message).not.toContain(code)
   })
 
   it('英文也给完整说明', () => {
     expect(legacyImportFailureMessage(shown('en-US'), 'LEGACY_IMPORT_IO_FAILED'))
-      .toMatch(/^Nothing was imported\. Your original files were not changed\. .*write access/u)
+      .toMatch(/^Nothing was imported\. The old project is unchanged\. .*permissions/u)
   })
 })
 
 describe('日文界面的已登记错误', () => {
   it('按日文目录说明，句子之间不加空格；没有内容时用日文的通用说明', () => {
     expect(legacyImportFailureMessage(shown('ja-JP'), 'LEGACY_IMPORT_IO_FAILED'))
-      .toMatch(/^何も取り込まれませんでした。元のファイルは変更されていません。[^ ]/u)
+      .toMatch(/^取り込まれていません。旧プロジェクトは変更されていません。[^ ]/u)
     expect(failureText(shown('ja-JP'), importStopFailure('GENERATION_STORAGE_FAILED', false, 'author-manuscript')))
       .toMatch(/保存できませんでした。ディスク/u)
     expect(displayedErrorMessage(shown('ja-JP'), 'PROJECT_NOT_OPEN')).toBe('先にプロジェクトを開いてください。')
@@ -441,7 +441,7 @@ describe('damagedReviewCycleMessage', () => {
     ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: false }, '作品没有改动。第 2 章「沉船」有条审稿记录损坏，存档没生成。请把这条提示反馈给我们。'],
     ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: true }, '作品没有改动。回收站里第 2 章「沉船」有条审稿记录损坏，存档没生成。请把这条提示反馈给我们。'],
     ['en-US', { chapterNumber: 2, chapterTitle: '', inTrash: false }, 'Your book is unchanged. A review record in Chapter 2 is damaged, so no archive was made. Please report this message to us.'],
-    ['zh-CN', { chapterNumber: null, chapterTitle: '', inTrash: false }, '作品没有改动。有一项数据无法安全打包，存档没有生成。请把这条提示反馈给我们。'],
+    ['zh-CN', { chapterNumber: null, chapterTitle: '', inTrash: false }, '没有导出，有项数据放不进存档。请反馈给我们。'],
   ] as const)('%s：只写章号、章名和是否在回收站，不写稿的版本和删除时间（#702）', (locale, damaged, expected) => {
     expect(damagedReviewCycleMessage(shown(locale), damaged)).toBe(expected)
   })
@@ -449,63 +449,63 @@ describe('damagedReviewCycleMessage', () => {
 
 describe('archiveFailureMessage', () => {
   it.each([
-    ['PORTABLE_PATH_UNSAFE', 'Your book is unchanged. The name or location of a file (a prompt, skill, avatar or finalized manuscript) cannot go into an archive, so no archive was created. Please report this message to us.'],
-    ['PORTABLE_KNOWLEDGE_INVALID', 'Your book is unchanged. A document record in the knowledge base is incomplete or damaged, so no archive was created. Please report this message to us.'],
+    ['PORTABLE_PATH_UNSAFE', 'Nothing was exported: a file name can’t go into the archive. Please report this to us.'],
+    ['PORTABLE_KNOWLEDGE_INVALID', 'Nothing was exported: a knowledge base entry is damaged. Please report this to us.'],
   ])('英文界面导出报 %s：说出是哪类内容，不露原码（#723）', (code, expected) => {
     expect(archiveFailureMessage(shown('en-US'), 'export', code)).toBe(expected)
   })
 
   it.each([
-    ['export', 'PORTABLE_TARGET_INSIDE_SOURCE', '作品没有改动。存档不能放进作品自己的文件夹，没有生成。请再点「导出本地存档」，换到作品文件夹以外的位置。'],
-    ['export', 'PORTABLE_ASSET_MISSING', '作品没有改动。作品文件夹里的数据文件找不到了，存档没有生成。请重新打开这部作品，再点「导出本地存档」。'],
-    ['export', 'PORTABLE_ARCHIVE_PUBLISH_UNSUPPORTED', '作品没有改动。所选位置（常见于 U 盘、网络盘）存不了存档。请再点「导出本地存档」存到本机文件夹，再复制过去。'],
-    ['export', 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE', '作品没有改动。所选位置写不进去，可能没有权限或磁盘满了。请再点「导出本地存档」，换一个位置。'],
-    ['export', 'PORTABLE_EXPORT_FAILED', '作品没有改动。导出时出了意外错误，存档没有生成。请再点「导出本地存档」；还不行，请把这条提示反馈给我们。'],
-    ['restore', 'PORTABLE_RESTORE_INVALID', '没有新建副本。所选文件不是完整的书童存档，可能坏了或没下载完。请换一个存档，再点「从本地存档恢复副本」。'],
-    ['restore', 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE', '所选文件夹写不进去，可能没有权限或磁盘满了，里面可能留下没恢复完的副本文件夹，可以删掉。请换一个文件夹，再点「从本地存档恢复副本」。'],
-    ['restore', 'PORTABLE_RESTORE_UNSAFE_TARGET', '所选文件夹没法安全写入，里面可能留下没恢复完的副本文件夹，可以删掉。请换一个文件夹，再点「从本地存档恢复副本」。'],
-    ['restore', 'PORTABLE_GRANT_INVALID', '没有新建副本。选好的存档或文件夹已失效。请再点「从本地存档恢复副本」重新选。'],
-    ['restore', 'PORTABLE_RESTORE_ARCHIVE_MISSING', '没有新建副本。找不到所选存档。请再点「从本地存档恢复副本」重新选一次。'],
-    ['restore', 'PORTABLE_RESTORE_ARCHIVE_UNREADABLE', '没有新建副本。所选存档读不了，可能没有权限或正被占用。请换一个存档，再点「从本地存档恢复副本」。'],
-    ['export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE', '作品没有改动。作品文件读不了，可能正被同步盘或杀毒软件占用。请稍后再点「导出本地存档」。'],
-    ['restore', 'PORTABLE_RESTORE_FAILED', '恢复时出了意外错误，所选文件夹里可能留下没恢复完的副本文件夹，可以删掉。请再点「从本地存档恢复副本」；还不行，请把这条提示反馈给我们。'],
+    ['export', 'PORTABLE_TARGET_INSIDE_SOURCE', '存档不能放进作品文件夹，请换个位置。'],
+    ['export', 'PORTABLE_ASSET_MISSING', '没有导出，作品文件不见了。请重新打开作品再试。'],
+    ['export', 'PORTABLE_ARCHIVE_PUBLISH_UNSUPPORTED', '这个位置存不了，请先导出到本机，再复制过去。'],
+    ['export', 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE', '这里写不进去，没有导出。请换个位置。'],
+    ['export', 'PORTABLE_EXPORT_FAILED', '导出出错，没有生成存档，作品没变。请再试一次。'],
+    ['restore', 'PORTABLE_RESTORE_INVALID', '没有恢复，存档坏了或没下载完。请换一个存档。'],
+    ['restore', 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE', '这里写不进去，请换个文件夹。没恢复完的副本可以删掉。'],
+    ['restore', 'PORTABLE_RESTORE_UNSAFE_TARGET', '这里不能安全写入，请换个文件夹。没恢复完的副本可以删。'],
+    ['restore', 'PORTABLE_GRANT_INVALID', '没有恢复，选择已失效。请重新选择存档和文件夹。'],
+    ['restore', 'PORTABLE_RESTORE_ARCHIVE_MISSING', '没有恢复，找不到这个存档。请重新选择。'],
+    ['restore', 'PORTABLE_RESTORE_ARCHIVE_UNREADABLE', '没有恢复，存档读不了或正被占用。请换一个存档。'],
+    ['export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE', '没有导出，文件被同步盘等占用。请过几分钟再试。'],
+    ['restore', 'PORTABLE_RESTORE_FAILED', '恢复出错，请再试一次。没恢复完的副本可以删掉。'],
   ] as const)('中文界面%s报 %s：说清原因和下一步，不露原码（#702）', (operation, code, expected) => {
     expect(archiveFailureMessage(shown('zh-CN'), operation, code)).toBe(expected)
   })
 
   it.each([
-    ['export', 'PORTABLE_TARGET_INSIDE_SOURCE', "Your book is unchanged. An archive cannot go inside the book's own folder, so none was created. Click Export local archive again and choose a location outside the book folder."],
-    ['restore', 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE', 'The chosen folder cannot be written to; you may lack permission or the disk may be full. An unfinished copy folder may be left in it; you can delete it. Choose another folder, then click Restore a copy from local archive again.'],
-    ['restore', 'PORTABLE_RESTORE_UNSAFE_TARGET', 'The chosen folder cannot be written to safely. An unfinished copy folder may be left in it; you can delete it. Choose another folder, then click Restore a copy from local archive again.'],
-    ['restore', 'PORTABLE_GRANT_INVALID', 'No copy was created. The archive or folder you chose is no longer valid. Click Restore a copy from local archive and choose again.'],
-    ['restore', 'PORTABLE_RESTORE_ARCHIVE_MISSING', 'No copy was created. The chosen archive could not be found. Click Restore a copy from local archive and choose it again.'],
-    ['restore', 'PORTABLE_RESTORE_ARCHIVE_UNREADABLE', 'No copy was created. The chosen archive cannot be read; you may lack permission or another program may be using it. Choose another archive, then click Restore a copy from local archive again.'],
-    ['export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE', 'Your book is unchanged. Some book files cannot be read; a sync or antivirus app may be using them. Wait a moment, then click Export local archive again.'],
-    ['restore', 'PORTABLE_RESTORE_FAILED', 'Something unexpected went wrong during restore. An unfinished copy folder may be left in the chosen folder; you can delete it. Click Restore a copy from local archive again. If it still fails, please report this message to us.'],
+    ['export', 'PORTABLE_TARGET_INSIDE_SOURCE', "The archive can’t go inside the book folder. Choose another location."],
+    ['restore', 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE', 'Can’t write here. Choose another folder. You can delete any unfinished copy.'],
+    ['restore', 'PORTABLE_RESTORE_UNSAFE_TARGET', 'This folder is not safe to write to. Choose another one. You can delete any unfinished copy.'],
+    ['restore', 'PORTABLE_GRANT_INVALID', 'Nothing was restored: your selection expired. Choose the archive and folder again.'],
+    ['restore', 'PORTABLE_RESTORE_ARCHIVE_MISSING', 'Nothing was restored: the archive can’t be found. Choose it again.'],
+    ['restore', 'PORTABLE_RESTORE_ARCHIVE_UNREADABLE', 'Nothing was restored: the archive can’t be read or is in use. Choose another one.'],
+    ['export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE', 'Nothing was exported: a sync tool or another program is using the files. Try again in a few minutes.'],
+    ['restore', 'PORTABLE_RESTORE_FAILED', 'The restore failed. Try again. You can delete any unfinished copy.'],
   ] as const)('英文界面%s报 %s：说清原因和下一步，不露原码（#702）', (operation, code, expected) => {
     expect(archiveFailureMessage(shown('en-US'), operation, code)).toBe(expected)
   })
 
   it.each([
-    ['PORTABLE_GRANT_INVALID', 'コピーは作成されていません。選んだアーカイブまたはフォルダーは無効になりました。もう一度「ローカルアーカイブからコピーを復元」をクリックして選び直してください。'],
-    ['PORTABLE_RESTORE_ARCHIVE_MISSING', 'コピーは作成されていません。選んだアーカイブが見つかりません。もう一度「ローカルアーカイブからコピーを復元」をクリックして選び直してください。'],
-    ['PORTABLE_RESTORE_ARCHIVE_UNREADABLE', 'コピーは作成されていません。選んだアーカイブを読み込めません。権限がないか、ほかのプログラムが使用中の可能性があります。別のアーカイブを選んでから、もう一度「ローカルアーカイブからコピーを復元」をクリックしてください。'],
-    ['PORTABLE_ARCHIVE_TARGET_UNWRITABLE', '選んだフォルダーに書き込めません。権限がないか、ディスクがいっぱいの可能性があります。途中までのコピーのフォルダーが残っていれば削除してかまいません。別のフォルダーを選んでから、もう一度「ローカルアーカイブからコピーを復元」をクリックしてください。'],
-    ['PORTABLE_RESTORE_UNSAFE_TARGET', '選んだフォルダーには安全に書き込めません。途中までのコピーのフォルダーが残っていれば削除してかまいません。別のフォルダーを選んでから、もう一度「ローカルアーカイブからコピーを復元」をクリックしてください。'],
-    ['PORTABLE_RESTORE_FAILED', '復元中に予期しない問題が発生しました。選んだフォルダーに途中までのコピーのフォルダーが残っていれば削除してかまいません。もう一度「ローカルアーカイブからコピーを復元」をクリックしてください。それでも失敗する場合は、このメッセージをご報告ください。'],
+    ['PORTABLE_GRANT_INVALID', '復元されていません。選択が無効になりました。アーカイブとフォルダーを選び直してください。'],
+    ['PORTABLE_RESTORE_ARCHIVE_MISSING', '復元されていません。アーカイブが見つかりません。選び直してください。'],
+    ['PORTABLE_RESTORE_ARCHIVE_UNREADABLE', '復元されていません。アーカイブを読めないか、使用中です。別のものを選んでください。'],
+    ['PORTABLE_ARCHIVE_TARGET_UNWRITABLE', 'ここには書き込めません。別のフォルダーを選んでください。途中のコピーは削除してかまいません。'],
+    ['PORTABLE_RESTORE_UNSAFE_TARGET', 'ここには安全に書き込めません。別のフォルダーを選んでください。途中のコピーは削除してかまいません。'],
+    ['PORTABLE_RESTORE_FAILED', '復元に失敗しました。もう一度お試しください。途中のコピーは削除してかまいません。'],
   ] as const)('日文界面恢复报 %s：说清原因和下一步，不露原码（#702）', (code, expected) => {
     expect(archiveFailureMessage(shown('ja-JP'), 'restore', code)).toBe(expected)
   })
 
   it('日文界面导出时作品文件读不了：说是作品文件被占用，不叫作者换位置（#702）', () => {
-    expect(archiveFailureMessage(shown('ja-JP'), 'export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE')).toBe('作品は変更されていません。作品のファイルを読み込めません。同期アプリやウイルス対策ソフトが使用中の可能性があります。少し待ってから、もう一度「ローカルアーカイブをエクスポート」をクリックしてください。')
+    expect(archiveFailureMessage(shown('ja-JP'), 'export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE')).toBe('書き出されていません。同期ツールなどがファイルを使用中です。数分後にお試しください。')
   })
 })
 
-describe('恢复报错只在确定还没建副本文件夹时才说没有新建副本（#702）', () => {
+describe('恢复报错只在确定还没建副本文件夹时才说没有恢复（#702）', () => {
   const locales = ['zh-CN', 'en-US', 'ja-JP'] as const
-  const noCopy = { 'zh-CN': '没有新建副本', 'en-US': 'No copy was created', 'ja-JP': 'コピーは作成されていません' }
-  const unfinished = { 'zh-CN': '没恢复完的副本文件夹', 'en-US': 'unfinished copy folder', 'ja-JP': '途中までのコピーのフォルダー' }
+  const noCopy = { 'zh-CN': '没有恢复', 'en-US': 'Nothing was restored', 'ja-JP': '復元されていません' }
+  const unfinished = { 'zh-CN': '没恢复完的副本', 'en-US': 'unfinished copy', 'ja-JP': '途中のコピー' }
   const beforeInstall = [
     'PORTABLE_ARCHIVE_SOURCE_CHANGED', 'PORTABLE_ARCHIVE_SOURCE_UNSAFE', 'PORTABLE_ARCHIVE_INVALID', 'PORTABLE_RESTORE_INVALID',
     'PORTABLE_SCHEMA_UNSUPPORTED', 'PORTABLE_GRANT_INVALID', 'PORTABLE_RESTORE_ARCHIVE_MISSING', 'PORTABLE_RESTORE_ARCHIVE_UNREADABLE',
@@ -543,9 +543,9 @@ describe('恢复报错只在确定还没建副本文件夹时才说没有新建�
 
 describe('云备份已有的说明不变（#702）', () => {
   it.each([
-    ['zh-CN', '作品没有改动。连不上「网络代理」里设置的代理。请检查「主机地址」和「端口」，打开代理软件，或关掉「启用代理」，再试一次。'],
-    ['en-US', 'Your book is unchanged. Could not reach the proxy set in Network proxy. Check the Host and Port, start your proxy app, or turn off Use a proxy, then try again.'],
-    ['ja-JP', '作品は変更されていません。「ネットワークプロキシ」で設定したプロキシに接続できません。「ホストアドレス」と「ポート」を確認するか、プロキシアプリを起動するか、「プロキシを有効にする」をオフにしてから、もう一度お試しください。'],
+    ['zh-CN', '连不上代理，请到「设置 → 网络代理」检查或关闭。'],
+    ['en-US', 'Can’t reach the proxy. Check it or turn it off in Settings > Network proxy.'],
+    ['ja-JP', 'プロキシに接続できません。「設定 → ネットワークプロキシ」で確認するか、オフにしてください。'],
   ] as const)('%s 界面代理连不上', (locale, expected) => {
     expect(displayedErrorMessage(shown(locale), 'CLOUD_BACKUP_PROXY_UNREACHABLE')).toBe(expected)
   })
@@ -584,9 +584,9 @@ describe('omittedReviewCyclesMessage', () => {
 describe('打开作品时文件暂时读不了（#702）', () => {
   it('三种界面语言都指向作者要再点的那个按钮，书名填进去', () => {
     expect(projectOpenFailureMessage(shown('en-US'), { code: 'PROJECT_OPEN_FILES_BUSY' }, 'Lighthouse'))
-      .toBe('Your saved content is not affected. The book’s files are in use right now, so it could not be opened. Wait a few seconds, then click Open “Lighthouse” again.')
+      .toBe('Can’t open: the files are in use. Your work is safe. Open “Lighthouse” again in a few seconds.')
     expect(projectOpenFailureMessage(shown('ja-JP'), { code: 'PROJECT_OPEN_IO_FAILED' }, '灯塔'))
-      .toBe('作品のファイルを今回は読み込めませんでした。数秒待ってから、もう一度「『灯塔』を開く」をクリックしてください。')
+      .toBe('作品のファイルを今回は読み込めませんでした。数秒後に『灯塔』をもう一度開いてください。')
   })
 
   it('其他打开失败照旧说明，不接「再点打开」', () => {
@@ -598,7 +598,7 @@ describe('打开、删除作品失败带着说明时照说明显示（#899）', 
   it('打开：说明照显示，文件被占用时仍接「再点打开」', () => {
     expect(projectOpenFailureMessage(shown('en-US'), { code: 'PROJECT_STORAGE_PATH_UNSUPPORTED', note: catalogNote('error.projectPathTooDeepForDatabase', { max: 85 }) }))
       .toBe(translate('en-US', 'error.projectPathTooDeepForDatabase', { max: 85 }))
-    expect(projectOpenFailureMessage(shown('zh-CN'), { code: 'PROJECT_OPEN_FILES_BUSY' }, '灯塔')).toMatch(/作品文件[\s\S]*打开《灯塔》/u)
+    expect(projectOpenFailureMessage(shown('zh-CN'), { code: 'PROJECT_OPEN_FILES_BUSY' }, '灯塔')).toMatch(/被占用[\s\S]*打开《灯塔》/u)
   })
 
   it('删除：说明照显示，没删完时仍接作品现在的状态', () => {

@@ -30,8 +30,9 @@ vi.mock('../../utils/config-utils', () => ({
   MODELS_CONFIG_PATH: 'models.json',
 }))
 vi.mock('../../services/knowledge-base-loader', () => ({ knowledgeBaseLoader: { run: mocks.run } }))
-vi.mock('../../i18n', () => ({
+vi.mock('../../i18n', async () => ({
   mainText: (locale: string, zh: string, en: string) => locale === 'en-US' ? en : zh,
+  mainT: (await import('../../../src/i18n/core')).translate,
 }))
 
 import { registerKBController } from '../kb-controller'
@@ -57,8 +58,8 @@ beforeEach(() => {
 
 describe('knowledge-base controller migration barrier', () => {
   it.each([
-    ['zh-CN', '旧版知识库数据需要先修复后才能继续。请修正项目中的 vectors.json，然后重试。'],
-    ['en-US', 'Legacy knowledge-base data must be repaired before continuing. Fix vectors.json in the project, then try again.'],
+    ['zh-CN', '旧知识库数据坏了，请修好 vectors.json 再试。'],
+    ['en-US', 'The old knowledge base data is damaged. Repair vectors.json, then try again.'],
   ])('maps blocked search to a localized success:false result for %s', async (locale, expectedError) => {
     mocks.locale = locale
     mocks.run.mockImplementation(async (operation: (kb: { searchKnowledgeFTS: () => Promise<never> }) => unknown) => (
@@ -91,7 +92,7 @@ describe('knowledge-base controller migration barrier', () => {
       success: false,
       errorCode: LEGACY_VECTOR_MIGRATION_BLOCKED,
       failure: { code: LEGACY_VECTOR_MIGRATION_BLOCKED },
-      error: 'Legacy knowledge-base data must be repaired before continuing. Fix vectors.json in the project, then try again.',
+      error: 'The old knowledge base data is damaged. Repair vectors.json, then try again.',
     })
   })
 

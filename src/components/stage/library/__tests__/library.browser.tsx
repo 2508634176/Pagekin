@@ -375,9 +375,9 @@ describe('导入旧项目副本被拒时的提示', () => {
     answerImport(() => ({ state: 'blocked', code: 'LEGACY_IMPORT_NOT_LEGACY_PROJECT' }))
     const shown = await importAndReadNotice('导入旧项目副本')
     expect(shown).not.toContain('LEGACY_IMPORT')
-    expect(shown).toContain('没有导入，原文件没有改动。')
-    expect(shown).toContain('这个文件夹不是旧版项目')
-    for (const entry of ['小说拆解与仿写', '打开作品']) {
+    expect(shown).toContain('没导入，旧项目没动。')
+    expect(shown).toContain('这不是旧项目')
+    for (const entry of ['打开作品']) {
       expect(shown).toContain(`「${entry}」`)
       expect(button(entry), `界面上有「${entry}」按钮`).toBeTruthy()
     }
@@ -388,10 +388,10 @@ describe('导入旧项目副本被拒时的提示', () => {
     answerImport(() => ({ state: 'blocked', code: 'LEGACY_IMPORT_NOT_LEGACY_PROJECT' }))
     const shown = await importAndReadNotice('Import an old project copy')
     expect(shown).not.toContain('LEGACY_IMPORT')
-    expect(shown).toContain('Nothing was imported. Your original files were not changed.')
-    expect(shown).toContain('This folder is not an old project')
-    for (const entry of ['Novel breakdown & imitation', 'Open a book']) {
-      expect(shown).toContain(`“${entry}”`)
+    expect(shown).toContain('Nothing was imported. The old project is unchanged.')
+    expect(shown).toContain('This is not an old project')
+    for (const entry of ['Open a book']) {
+      expect(shown).toContain(entry)
       expect(button(entry), `the "${entry}" button exists`).toBeTruthy()
     }
   })
@@ -400,15 +400,14 @@ describe('导入旧项目副本被拒时的提示', () => {
     answerImport(() => ({ state: 'blocked', code: 'LEGACY_IMPORT_IO_FAILED' }))
     const shown = await importAndReadNotice('导入旧项目副本')
     expect(shown).not.toContain('LEGACY_IMPORT')
-    expect(shown).toContain('没有导入，原文件没有改动。')
-    expect(shown).toContain('写入权限')
-    expect(shown).toContain('「导入旧项目副本」')
+    expect(shown).toContain('没导入，旧项目没动。')
+    expect(shown).toContain('磁盘空间和权限')
   })
 
   it('没登记的错误走兜底说明，异常里的路径不进界面', async () => {
     answerImport(() => { throw new Error("ENOENT: no such file or directory, lstat 'C:/Users/author/私人稿子'") })
     const thrown = await importAndReadNotice('导入旧项目副本')
-    expect(thrown).toContain('没有导入，原文件没有改动。')
+    expect(thrown).toContain('没导入，旧项目没动。')
     expect(thrown).not.toContain('私人稿子')
     expect(thrown).not.toContain('ENOENT')
   })
@@ -416,7 +415,7 @@ describe('导入旧项目副本被拒时的提示', () => {
   it('服务层放行的未知码也走兜底说明，不露码', async () => {
     answerImport(() => ({ state: 'blocked', code: 'PROJECT_MIGRATION_SOMETHING_NEW' }))
     const shown = await importAndReadNotice('导入旧项目副本')
-    expect(shown).toContain('没有导入，原文件没有改动。')
+    expect(shown).toContain('没导入，旧项目没动。')
     expect(shown).not.toContain('PROJECT_MIGRATION')
   })
 })

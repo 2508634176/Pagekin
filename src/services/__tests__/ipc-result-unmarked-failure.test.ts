@@ -51,7 +51,7 @@ it('原来能看到的具体说明逐字保留', () => {
   useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
   const cases: Array<[string, unknown, string]> = [
     ['export-service 写入导出文件（fs:grant-write-file）', { success: false, failure: { code: 'SECURE_FS_TARGET_IN_USE', note: wireNote('error.exportTargetInUse') } },
-      '文件没有改动。目标文件正被其他程序打开，关掉它后再点「选择目录并导出」。'],
+      '没有导出，文件正被别的程序打开。请关掉它再试。'],
     ['export-service 创建导出目录（fs:grant-mkdir）', { success: false, failure: { code: 'PROJECT_DIRECTORY_CREATE_FAILED', note: wireNote('error.projectDirectoryCreateFailed') } },
       '无法创建项目目录。'],
     ['savePartialData（fs:write-json）', { success: false, failure: { code: 'PROJECT_DATA_WRITE_FAILED', note: wireNote('error.projectDataWriteFailed') } },

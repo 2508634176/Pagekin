@@ -95,10 +95,10 @@ describe('文件读写失败的说明与 master 逐字相同', () => {
   })
 
   it.each([
-    ['PROJECT_SESSION_STALE', '项目已切换或重新打开，这次操作属于之前打开的项目，已拒绝执行。请在当前打开的项目里重新操作。'],
-    ['PROJECT_SESSION_REQUIRED', '这次操作没有带上当前项目的会话，已拒绝执行。请重新打开项目后再试。'],
+    ['PROJECT_SESSION_STALE', '没有执行，作品已切换。请在当前作品里再操作一次。'],
+    ['PROJECT_SESSION_REQUIRED', '没有执行，请重新打开作品再试。'],
     ['PROJECT_FILE_OUTSIDE_PROJECT', '目标文件不在当前项目文件夹里，已拒绝访问。'],
-    ['PROJECT_CONTEXT_CHANGED', '项目已切换或重新打开，这次操作属于之前打开的项目，已拒绝执行。请在当前打开的项目里重新操作。'],
+    ['PROJECT_CONTEXT_CHANGED', '没有执行，作品已切换。请在当前作品里再操作一次。'],
   ])('项目会话拒绝 %s', async (code, expected) => {
     registerFSController(nodeTestSecureFileSystem)
     mocks.accessError = new Error(code)
@@ -133,9 +133,9 @@ describe('文件读写失败的说明与 master 逐字相同', () => {
   })
 
   it.each([
-    ['SECURE_FS_INVALID_TEXT', '这个文件不是 UTF-8 编码的文本。请用文本编辑器另存为 UTF-8 后重新导入。'],
-    ['SECURE_FS_FILE_TOO_LARGE', '这个文件超过 64 MB，读不进来。请拆成几个小文件后重新导入。'],
-    ['SECURE_FS_OPEN_FAILED', '系统不让打开这个文件。请把它复制到桌面等普通文件夹，再重新导入。'],
+    ['SECURE_FS_INVALID_TEXT', '文件编码不对，请用记事本另存为 UTF-8 再导入。'],
+    ['SECURE_FS_FILE_TOO_LARGE', '文件超过 64 MB，请拆小后重新导入。'],
+    ['SECURE_FS_OPEN_FAILED', '系统不让打开这个文件，请复制到桌面再导入。'],
     ['SECURE_FS_FILE_IN_USE', '这个文件正被别的程序占用。请关掉打开它的程序，再重新导入。'],
     ['EACCES C:\\Users\\writer\\notes.txt', '无法读取所选文件；请重新选择后再试。'],
   ])('读外部文件遇到 %s', async (code, expected) => {
@@ -186,7 +186,7 @@ describe('目标文件被占用时显示目录说明', () => {
     registerExternalFileGrantController(grantsForTargetInUse(), failing(new Error('SECURE_FS_TARGET_IN_USE')))
     const result = await mocks.handlers.get('fs:grant-write-file')!({ sender: { id: 17, once: () => undefined } }, 'grant', 'book.md', 'new')
     await expect(shown(Promise.resolve(result))).resolves
-      .toBe('文件没有改动。目标文件正被其他程序打开，关掉它后再点「选择目录并导出」。')
+      .toBe('没有导出，文件正被别的程序打开。请关掉它再试。')
     expect(result).toMatchObject({ success: false, commitState: 'not_committed' })
   })
 

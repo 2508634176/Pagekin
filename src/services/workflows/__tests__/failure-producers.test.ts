@@ -50,7 +50,7 @@ describe('三条已证伪路径的产生点（#844）', () => {
   it('知识库操作失败的 toast 按界面语言显示概述和原因', () => {
     const results: Array<{ error?: string; errorCode?: string }> = [
       { error: 'EMBEDDING_SPACE_REGISTRY_INVALID' },
-      { errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED', error: '旧版知识库数据需要先修复后才能继续。请修正项目中的 vectors.json，然后重试。' },
+      { errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED', error: '旧知识库数据坏了，请修好 vectors.json 再试。' },
       { error: 'EMBEDDING_SPACE_VERIFY_FAILED' },
       { error: '知识库写入失败：磁盘已满' },
       {},

@@ -882,7 +882,7 @@ async function exportHeldTarget(context) {
   } finally {
     fs.closeSync(holder)
   }
-  assert.equal(heldText, '文件没有改动。目标文件正被其他程序打开，关掉它后再点「选择目录并导出」。')
+  assert.equal(heldText, '没有导出，文件正被别的程序打开。请关掉它再试。')
   assert.equal(fs.readFileSync(exported, 'utf8'), '上一次导出的内容', '被占用时原文件不变')
   assert.deepEqual(fs.readdirSync(target), [`${BOOK}.md`], '没有留下临时文件')
   await dialog.getByRole('button', { name: '选择目录并导出', exact: true }).click()

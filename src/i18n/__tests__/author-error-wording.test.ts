@@ -30,12 +30,12 @@ describe('作者看到的报错不露码、不用内部用词', () => {
   it('日文导入报错沿用作者原稿、取り込み、登場人物一覧和人物の提案', () => {
     expect.soft(Object.values(jaJP).join('\n')).not.toContain('著者原稿')
     expect.soft(jaJP['error.blueprintClearImportRunning']).toBe('取り込みがまだブループリントを推定しています。止まってから消去してください。')
-    expect.soft(jaJP['error.importRosterUnsafe']).toBe('登場人物一覧を安全に取り込めません。先に旧プロジェクトの修復を終えるか、データの不整合を解消してください。')
-    expect(jaJP['error.importBlueprintSyncFailed']).toBe('第 {start}–{end} 章の取り込みブループリントは確定しましたが、人物の提案の同期に失敗しました。同期の記録を使って安全にやり直せます。ブループリントを作り直す必要はありません。')
+    expect.soft(jaJP['error.importRosterUnsafe']).toBe('キャラクターは取り込まれていません。現在の名簿に問題があります。先に修復してください。')
+    expect(jaJP['error.importBlueprintSyncFailed']).toBe('第 {start}–{end} 章のブループリントは保存されましたが、キャラクターが同期されていません。もう一度お試しください。')
   })
 
   it.each([
-    ['zh-CN', '项目目录已删除'], ['en-US', 'The project folder was deleted'], ['ja-JP', 'プロジェクトのフォルダーは削除しました'],
+    ['zh-CN', '已删除'], ['en-US', 'is deleted'], ['ja-JP', '削除されました'],
   ] as const)('%s 的绑定清理与最近项目列表更新都失败时，删除结果只说明一次', (locale, deleted) => {
     const message = failureText(shown(locale), { code: 'PROJECT_DELETE_BINDING_AND_RECENT_LIST_FAILED' })
     expect(message.split(deleted)).toHaveLength(2)

@@ -136,9 +136,9 @@ afterEach(() => {
 
 describe('导入停下的原因随导入运行语言', () => {
   it.each([
-    ['zh-CN', 'en-US', '这次导入的请求次数或运行时长已到上限，这一批没有发送。在导入对话框里点「继续导入」，已提交的批次不会重做。'],
-    ['en-US', 'zh-CN', 'This import reached its limit on model requests or running time, so this batch was not sent. To finish, choose Continue import in the import dialog; batches already committed are not redone.'],
-    ['en-US', 'ja-JP', 'この取り込みはモデルへのリクエスト数または実行時間の上限に達したため、このバッチは送信されませんでした。完了するには、取り込みダイアログで「取り込みを再開」を選んでください。コミット済みのバッチはやり直されません。'],
+    ['zh-CN', 'en-US', '请求到上限，已导入的都在。请到「小说拆解与仿写」继续导入。'],
+    ['en-US', 'zh-CN', 'The import reached its request limit. What was imported is kept. Continue the import in Novel breakdown & imitation.'],
+    ['en-US', 'ja-JP', 'リクエストの上限に達しました。取り込み済みの内容は残っています。「小説の分析と模倣」で取り込みを再開してください。'],
   ] as const)('运行 %s、界面 %s：运行卡片是这句，存下的失败按同一语言说明也是这句', async (runLocale, interfaceLocale, expected) => {
     const { ended, failed } = await importStopsAtGenerationBegin('ROOT_BUDGET_EXHAUSTED', { runLocale, interfaceLocale })
 
@@ -148,8 +148,8 @@ describe('导入停下的原因随导入运行语言', () => {
   })
 
   it.each([
-    ['zh-CN', 'en-US', '原稿正文已保存，AI 反推的请求次数或运行时长到了上限。在导入对话框里点「继续导入」接着反推，或在设定页和蓝图页手动补齐。'],
-    ['en-US', 'zh-CN', 'Your manuscript text is saved, but AI inference reached its limit on requests or running time. Choose Continue import in the import dialog to resume it, or fill in the Setup and Blueprint pages yourself.'],
+    ['zh-CN', 'en-US', '原稿已保存，反推到上限。请到「小说拆解与仿写」继续导入。'],
+    ['en-US', 'zh-CN', 'The manuscript is saved. AI analysis reached its request limit. Continue the import in Novel breakdown & imitation.'],
   ] as const)('作者原稿反推的蓝图批次停下（运行 %s、界面 %s）', async (runLocale, interfaceLocale, expected) => {
     const context = blueprintContext(runLocale, interfaceLocale)
     context.data.importRunPurpose = 'author-manuscript'
@@ -162,14 +162,14 @@ describe('导入停下的原因随导入运行语言', () => {
 
 const BLUEPRINT_NOT_INFERRED = {
   'author-manuscript': {
-    'zh-CN': '原稿正文和已反推的内容都已保存，剩下章节的蓝图这次没能反推出来。在导入对话框里点「继续导入」接着反推，或在蓝图页手动补齐。',
-    'en-US': 'Your manuscript text and everything inferred so far are saved, but blueprints for the remaining chapters could not be inferred this time. Choose Continue import in the import dialog to resume, or fill in the Blueprint page yourself.',
-    'ja-JP': '原稿の本文とここまでの推定結果は保存済みですが、残りの章のブループリントは今回推定できませんでした。取り込みダイアログの「取り込みを再開」で続けるか、「ブループリント」のページで手動で補ってください。',
+    'zh-CN': '原稿已保存，还差蓝图。请到「小说拆解与仿写」继续导入。',
+    'en-US': 'The manuscript is saved. Some blueprints are still missing. Continue the import in Novel breakdown & imitation.',
+    'ja-JP': '原稿は保存済みです。ブループリントが一部未作成です。「小説の分析と模倣」で取り込みを再開してください。',
   },
   reference: {
-    'zh-CN': '已导入的内容都已保存，剩下章节的蓝图这次没能推演出来。在导入对话框里点「继续导入」接着推演。',
-    'en-US': 'Everything imported so far is saved, but blueprints for the remaining chapters could not be inferred this time. Choose Continue import in the import dialog to resume.',
-    'ja-JP': 'ここまで取り込んだ内容は保存済みですが、残りの章のブループリントは今回推定できませんでした。取り込みダイアログの「取り込みを再開」で続けてください。',
+    'zh-CN': '已导入的都在，还差蓝图。请到「小说拆解与仿写」继续导入。',
+    'en-US': 'What was imported is kept. Some blueprints are still missing. Continue the import in Novel breakdown & imitation.',
+    'ja-JP': '取り込み済みの内容は残っています。ブループリントが一部未作成です。「小説の分析と模倣」で取り込みを再開してください。',
   },
 } as const
 
@@ -222,7 +222,7 @@ describe('导入取消判定不变', () => {
 
     expect(ended.status).toBe('failed')
     expect(channels).not.toContain('db:import-run-cancel-at-boundary')
-    expect(failed.map(record => failureText(shown('zh-CN'), wireFailure(record)))).toEqual(['这次导入的请求次数或运行时长已到上限，这一批没有发送。在导入对话框里点「继续导入」，已提交的批次不会重做。'])
+    expect(failed.map(record => failureText(shown('zh-CN'), wireFailure(record)))).toEqual(['请求到上限，已导入的都在。请到「小说拆解与仿写」继续导入。'])
   })
 
   it.each([

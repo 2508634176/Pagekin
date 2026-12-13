@@ -110,8 +110,8 @@ export async function stopOnActiveTime(context, shots = 'f537-stop-time', chapte
   await page.waitForTimeout(400)
   await shoot(`${shots}-diagnostics`)
   assert.equal(root.blocked_code, 'ROOT_BUDGET_EXHAUSTED')
-  assert.match(stepError, /模型请求累计时长已到上限/u, stepError)
-  assert.match(stepError, /在导入对话框里点「继续导入」，已提交的批次不会重做/u, stepError)
+  assert.match(stepError, /导入超时，已导入的都在。/u, stepError)
+  assert.match(stepError, /请到「小说拆解与仿写」继续导入。/u, stepError)
   assert.doesNotMatch(stepError, /[A-Z]{3,}_[A-Z]/u, '运行卡片的说明不露错误码')
   const diagnostic = await logLine.innerText()
   return { stepError, diagnostic, blockedCode: root.blocked_code }
@@ -135,8 +135,8 @@ async function stopBeforeSend(context) {
   const stepError = await failedStepError(page)
   await page.waitForTimeout(400)
   await shoot('f537-stop-before-send-card')
-  assert.match(stepError, /这次导入的请求次数或运行时长已到上限，这一批没有发送/u, stepError)
-  assert.match(stepError, /在导入对话框里点「继续导入」，已提交的批次不会重做/u, stepError)
+  assert.match(stepError, /请求到上限，已导入的都在。/u, stepError)
+  assert.match(stepError, /请到「小说拆解与仿写」继续导入。/u, stepError)
   assert.doesNotMatch(stepError, /[A-Z]{3,}_[A-Z]/u, '运行卡片的说明不露错误码')
   return { stepError }
 }
@@ -164,8 +164,8 @@ async function stopAuthorInference(context) {
   const stepError = await failedStepError(page)
   await page.waitForTimeout(400)
   await shoot('f537-author-stop-card')
-  assert.match(stepError, /原稿正文已保存，AI 反推的请求次数或运行时长到了上限/u, stepError)
-  assert.match(stepError, /点「继续导入」接着反推，或在设定页和蓝图页手动补齐/u, stepError)
+  assert.match(stepError, /原稿已保存，反推到上限。/u, stepError)
+  assert.match(stepError, /请到「小说拆解与仿写」继续导入。/u, stepError)
   assert.doesNotMatch(stepError, /重新开始/u, '作者原稿不指向重新开始')
   assert.doesNotMatch(stepError, /[A-Z]{3,}_[A-Z]/u, '运行卡片的说明不露错误码')
   return { stepError }

@@ -37,8 +37,8 @@ afterEach(() => { useLocaleStore.setState({ locale: originalLocale }) })
 
 describe('删除定稿失败时的说明', () => {
   it.each([
-    ['zh-CN', '删除失败', '项目已切换或重新打开'],
-    ['en-US', 'Delete failed', 'The project was switched or reopened'],
+    ['zh-CN', '删除失败', '没有执行，作品已切换'],
+    ['en-US', 'Delete failed', 'Nothing was done: the book was switched'],
   ] as const)('%s 界面：会话失效码显示登记的说明，未登记的码和没有原因时用通用说明', async (locale, heading, stale) => {
     useLocaleStore.setState({ locale })
     for (const [error, detail] of [
