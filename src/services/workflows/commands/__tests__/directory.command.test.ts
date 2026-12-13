@@ -1177,7 +1177,7 @@ describe('GenerateDirectoryCommand', () => {
     }).then(() => null, error => error as Error)
 
     expect(failure?.message).not.toMatch(/[\u3400-\u9fff]/u)
-    expect(failure?.message).toBe("Blueprint generation failed. Too long for the model. Raise its max output, or use another model.")
+    expect(failure?.message).toBe("Blueprint generation failed. Too long for the model. In Settings, raise its max output or use another model.")
     expect(attempt).toBe(2)
     expect(callbacks.log).toHaveBeenCalledWith(expect.stringContaining(
       'purpose=chapter-blueprint-directory:compact-single:chapter-1 finishReason=length requestedTokens=4096',
@@ -1198,8 +1198,8 @@ describe('GenerateDirectoryCommand', () => {
 
     const english = await run('en-US')
     expect(english?.message).not.toMatch(/code=|reason=|finishReason|[㐀-鿿]/u)
-    expect(english?.message).toBe("Blueprint generation failed. Too long for the model. Raise its max output, or use another model.")
-    expect((await run('zh-CN'))?.message).toBe('蓝图生成失败：内容太长写不下。请调大模型的最大输出，或换个模型。')
+    expect(english?.message).toBe("Blueprint generation failed. Too long for the model. In Settings, raise its max output or use another model.")
+    expect((await run('zh-CN'))?.message).toBe('蓝图生成失败：内容太长写不下。请到设置调大最大输出，或换个模型。')
     expect(callbacks.log).toHaveBeenCalledWith(expect.stringMatching(/^Blueprint generation failure receipt: attempt=1 .*finishReason=length/u))
   })
 
@@ -1220,8 +1220,8 @@ describe('GenerateDirectoryCommand', () => {
   it.each([
     ['zh-CN', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', '已存到第 2 章。后面内容太长，请换模型或精简要求。'],
     ['en-US', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', 'Saved through chapter 2. The rest is too long; change the model or shorten your guidance.'],
-    ['zh-CN', 'GENERATION_PROVIDER_AUTH_FAILED', '已存到第 2 章。API Key 不可用，请到设置检查。'],
-    ['en-US', 'GENERATION_PROVIDER_AUTH_FAILED', 'Saved through chapter 2. The API key doesn’t work; check it in Settings.'],
+    ['zh-CN', 'GENERATION_PROVIDER_AUTH_FAILED', '已存到第 2 章。API Key 无效或没余额，请查设置。'],
+    ['en-US', 'GENERATION_PROVIDER_AUTH_FAILED', 'Saved through chapter 2. The API key is invalid or the account is out of credit. Check Settings.'],
     ['zh-CN', 'PROVIDER_REQUEST_FAILED', '已存到第 2 章，第 3–5 章没写完。请接着生成。'],
     ['en-US', 'PROVIDER_REQUEST_FAILED', 'Saved through chapter 2; chapters 3–5 are unfinished. Generate them next.'],
   ] as const)('蓝图部分保存后的失败说明保住了什么和缺哪几章（%s，%s）', async (uiLocale, cause, expected) => {

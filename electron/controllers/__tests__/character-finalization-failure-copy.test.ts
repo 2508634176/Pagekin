@@ -68,7 +68,7 @@ async function finalizationText(pending: Promise<unknown>, locale: InterfaceLoca
 }
 
 const NOT_COMMITTED = ['没有定稿', 'The chapter was not finalized.', '定稿されていません。'] as const
-const PUBLICATION_PENDING = ['已定稿，正文文件没写出', 'Finalized, but the manuscript file was not written.', '定稿は確定しましたが、原稿ファイルへの反映は保留中です。'] as const
+const PUBLICATION_PENDING = ['已定稿，正文文件待确认', 'Finalized, but the manuscript file is unconfirmed.', '定稿は保存済みですが、本文ファイルは未確認です。'] as const
 const NOT_REPUBLISHED = ['正文文件没有重新写出', 'The manuscript file was not written again.', '原稿ファイルは再公開されませんでした。'] as const
 
 const ownerFails = (method: string, error: Error) => { mocks.owner[method] = vi.fn(() => { throw error }) }

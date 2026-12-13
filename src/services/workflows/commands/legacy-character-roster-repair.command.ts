@@ -68,7 +68,7 @@ export class RepairLegacyCharacterRosterCommand extends BaseWorkflowCommand<stri
       this.assertNotCancelled(context)
       assertLegacyRepairSessionCurrent(session)
       handle = runs.find(run => run.operation === 'legacy-character-roster-repair')?.handle
-      if (handle) throw authorError(context.interfaceLocale, { note: note('上次的名单修复还没做完，请先查看或继续它。', 'The last cast repair is unfinished. View or continue it first.', '前回の登場人物一覧の修復が途中です。先に確認するか、続けてください。') })
+      if (handle) throw authorError(context.interfaceLocale, { note: note('还有上次的名单修复记录，请先查看它。', 'There is a record of an earlier cast repair. View it first.', '前回の登場人物一覧の修復記録が残っています。先に確認してください。') })
     }
     const client = createLegacyRosterGeneration(session, () => { this.assertNotCancelled(context); assertLegacyRepairSessionCurrent(session) })
     const timer = setInterval(() => {

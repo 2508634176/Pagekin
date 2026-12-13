@@ -31,7 +31,7 @@ it('说不出原因时三种界面语言都写出动作名，且按显示时的�
 it('explains a registered main-process code in Japanese under a Japanese interface (#722)', () => {
   useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
   expect(() => requireIpcSuccess({ success: false, error: 'Error: GENERATION_PROJECT_SESSION_STALE' }, SAVE_DRAFT))
-    .toThrow(/作品が切り替わった/u)
+    .toThrow(/作品を切り替えたか開き直した/u)
 })
 
 it('keeps a registered main-process code on the thrown error so a frozen caller can explain it in its own language (#722)', () => {

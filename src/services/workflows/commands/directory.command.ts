@@ -462,9 +462,9 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
           } catch { throw new DirectoryPostCommitSyncError(receipt) }
           const chapters = { start: startChapter, end: prefixEnd, from: prefixEnd + 1, to: endChapter }
           const partial: Failure = { code: 'DIRECTORY_PARTIAL_COMMIT', note: batchResult.failure.reason === 'authentication'
-            ? note('已存到第 {end} 章。API Key 不可用，请到设置检查。',
-              'Saved through chapter {end}. The API key doesn’t work; check it in Settings.',
-              '第 {end} 章まで保存しました。API キーが使えません。設定で確認してください。', chapters)
+            ? note('已存到第 {end} 章。API Key 无效或没余额，请查设置。',
+              'Saved through chapter {end}. The API key is invalid or the account is out of credit. Check Settings.',
+              '第 {end} 章まで保存しました。API Key が無効か、残高が足りません。設定で確認してください。', chapters)
             : batchResult.failure.reason === 'context_length'
             ? note('已存到第 {end} 章。后面内容太长，请换模型或精简要求。',
               'Saved through chapter {end}. The rest is too long; change the model or shorten your guidance.',

@@ -1667,7 +1667,7 @@ describe('AI 检查（蓝图正文对照时间线）', () => {
     read = { ...checked([]), result: { ...checked([]).result, droppedFindings: 2 } }
     await renderPage(2)
     await check()
-    await expect.element(page.getByText('有 2 条结论没有依据，没有显示。请再检查一次。')).toBeVisible()
+    await expect.element(page.getByText('蓝图没有改动。有 2 条结论没依据，未显示。请再检查一次。')).toBeVisible()
     expect(document.body.textContent).not.toContain('没发现和时间线矛盾的地方')
   })
 

@@ -98,9 +98,9 @@ export default function GapNotice({ gap, blueprint, unsaved, trashed, onWrite, o
   }
   return (
     <Notice tone="warn" title={text(`${zhRange}还没写，后面却已有正文`, `${enRange} ${many ? 'are' : 'is'} unwritten, but later chapters have text`, `${jaRange}は未執筆ですが、後続の章には本文があります`)} actions={actions}>
-      {text(`${nextStep}后面若是误导入的，用「清除误导入正文…」。`,
-        `${nextStep} If the later text was imported by mistake, use “Clear imported text…”.`,
-        `${nextStep}後続の本文が誤取り込みなら、「誤って取り込んだ本文を消去…」を使ってください。`)}
+      {text(`${nextStep}「清除误导入正文…」会清空全书，只在全是误导入时用。`,
+        `${nextStep} “Clear imported text…” clears the whole book. Use it only if all the text was imported by mistake.`,
+        `${nextStep}「誤って取り込んだ本文を消去…」は全章の本文を消します。すべて誤取り込みの場合だけ使ってください。`)}
     </Notice>
   )
 }

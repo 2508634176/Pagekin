@@ -59,7 +59,7 @@ it('原来能看到的具体说明逐字保留', () => {
     ['prompt-catalog 与架构清理检查点（fs:write-file）', { success: false, failure: { code: 'PROJECT_FILE_WRITE_FAILED', note: wireNote('error.projectFileWriteFailed') } },
       '无法写入项目文件。'],
     ['已登记码不带说明', { success: false, error: 'Error: GENERATION_PROJECT_SESSION_STALE' },
-      '作品已切换，这次结果用不了。请在当前作品里重做。'],
+      '作品切换或重新打开过，这次结果用不了。请在当前作品里重做。'],
   ]
   for (const [name, value, expected] of cases) {
     const thrown = thrownBy(() => requireIpcSuccess(overIpc(value), note('调用点兜底说明。', 'Fallback at the call site.', '呼び出し元の説明です。')))

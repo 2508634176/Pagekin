@@ -117,9 +117,9 @@ describe('架构确认表单的前置说明按界面语言显示（#939）', () 
   })
 
   it.each([
-    ['zh-CN', '这个范围会切开已有条目，请从最后一章起选，或先补齐缺章。'],
-    ['en-US', 'This range would split an existing entry. Start from the last chapter, or add missing chapters first.'],
-    ['ja-JP', 'この範囲は既存の項目を分割します。最後の章から選ぶか、先に足りない章を補ってください。'],
+    ['zh-CN', '范围切开了条目，或缺章、缺内容。请换起止章，或补齐。'],
+    ['en-US', 'This range splits an entry, or a chapter is missing or empty. Change the range, or fill it in.'],
+    ['ja-JP', '範囲が項目を分割しているか、章や内容が足りません。範囲を変えるか、補ってください。'],
   ] as const)('手写章只有标题时接着第 6 章写，提示先补上内容（%s）', async (locale, expected) => {
     useInterface(locale)
     const chapters = [1, 2, 3].map(n => `## 第${n}章：AI${n}\nAI写的第${n}章。`).join('\n\n')

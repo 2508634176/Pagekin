@@ -392,13 +392,13 @@ function draftTooShortError(
 ): Error {
   return authorError(context.interfaceLocale, { note: workflowWritingLanguage(context) === 'en-US'
     ? note(
-      '只写了 {units}/{targetUnits} 词，没有保存。请调大最大输出或换模型。',
-      'Only {units} of {targetUnits} words were written, so nothing was saved. Raise the max output or change the model.',
-      '{targetUnits}語のうち{units}語しか書けず、保存していません。最大出力を増やすか、モデルを替えてください。', { units, targetUnits })
+      '只写了 {units}/{targetUnits} 词，没有保存。请到设置调大最大输出或换模型。',
+      'Only {units} of {targetUnits} words were written, so nothing was saved. In Settings, raise the max output or change the model.',
+      '{targetUnits}語のうち{units}語しか書けず、保存していません。設定で最大出力を増やすか、モデルを替えてください。', { units, targetUnits })
     : note(
-      '只写了 {units}/{targetUnits} 字，没有保存。请调大最大输出或换模型。',
-      'Only {units} of {targetUnits} characters were written, so nothing was saved. Raise the max output or change the model.',
-      '{targetUnits}字のうち{units}字しか書けず、保存していません。最大出力を増やすか、モデルを替えてください。', { units, targetUnits }) })
+      '只写了 {units}/{targetUnits} 字，没有保存。请到设置调大最大输出或换模型。',
+      'Only {units} of {targetUnits} characters were written, so nothing was saved. In Settings, raise the max output or change the model.',
+      '{targetUnits}字のうち{units}字しか書けず、保存していません。設定で最大出力を増やすか、モデルを替えてください。', { units, targetUnits }) })
 }
 
 function chapterLengthContractText(writingLanguage: WritingLanguage, targetUnits: number): string {
@@ -1449,9 +1449,9 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       && countDraftUnits(draft) < 100
     ) {
       throw authorError(params.context.interfaceLocale, { note: note(
-        '思考用光了输出额度。请关掉模型思考，或调大最大输出。',
-        'Thinking used up the output limit. Turn off thinking, or raise the max output.',
-        '思考で出力の上限を使い切りました。思考をオフにするか、最大出力を増やしてください。',
+        '思考用光了输出额度。请到设置关掉思考，或调大最大输出。',
+        'Thinking used up the output limit. In Settings, turn off thinking or raise the max output.',
+        '思考で出力の上限を使い切りました。設定で思考をオフにするか、最大出力を増やしてください。',
       ) })
     }
 

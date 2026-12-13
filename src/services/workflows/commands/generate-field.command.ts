@@ -162,7 +162,7 @@ export class GenerateFieldCommand extends BaseWorkflowCommand<string> {
       this.assertNotCancelled(context)
       cleanResult = this.stripThinkingTags(result).trim()
       if (!isGeneratedGlobalGuidanceValid(cleanResult)) {
-        throw authorError(context.interfaceLocale, { note: note('全局写作要求的条数或字数不对，没有保存。请重试。', 'The global guidance has the wrong number of rules or is too long, so it was not saved. Try again.', '全体の執筆指針の項目数か文字数が合わず、保存していません。もう一度お試しください。', { GENERATED_GLOBAL_GUIDANCE_MIN_RULES, GENERATED_GLOBAL_GUIDANCE_MAX_RULES, GENERATED_GLOBAL_GUIDANCE_MAX_CHARS }) })
+        throw authorError(context.interfaceLocale, { note: note('AI 写的全局写作要求不合格，没有保存。请重试。', 'The AI’s global guidance didn’t meet the rules, so it was not saved. Try again.', 'AI の全体の執筆指針が条件に合わず、保存していません。もう一度お試しください。') })
       }
     }
 

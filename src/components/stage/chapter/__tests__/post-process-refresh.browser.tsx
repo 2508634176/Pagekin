@@ -78,7 +78,7 @@ it('#702 步骤表外、已登记的码：落库的裸码和带 IPC 包装的码
 it('两张表都有的码仍按后处理步骤说明，英文界面同样', async () => {
   backend.state.postProcess = failedWith('KNOWLEDGE_BASE_VOLUME_UNSUPPORTED')
   await render(false)
-  await expect.element(page.getByText(/这个磁盘不支持知识库/u)).toBeVisible()
+  await expect.element(page.getByText(/磁盘不支持知识库/u)).toBeVisible()
 
   useLocaleStore.setState({ locale: 'en-US' })
   backend.state.postProcess = failedWith('FINALIZATION_GENERATION_INCOMPLETE')

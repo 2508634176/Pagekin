@@ -292,6 +292,23 @@ it('没有模型时点过写作，配好模型后提示消失', async () => {
   expect(popover.element().querySelector('[role="alert"]')).toBeNull()
 })
 
+it('等待期间选中的模型被删，只提示一次', async () => {
+  let release: (value: typeof CONTINUOUS_AUTHORITY) => void = () => {}
+  authority = new Promise<typeof CONTINUOUS_AUTHORITY>(resolve => { release = resolve })
+  useLLMStore.setState({ models: [model('grok'), model('glm')], defaultModelId: 'grok' })
+  await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+  await act(async () => page.getByRole('button', { name: '本次写作选项' }).click())
+  const popover = page.getByRole('dialog', { name: '本次写作选项' })
+  await act(async () => popover.getByLabelText(/本次模型/).selectOptions('glm'))
+  const start = page.getByRole('button', { name: '写第 5 章' })
+  await act(async () => start.click())
+  await act(async () => useLLMStore.setState({ models: [model('grok')], defaultModelId: 'grok' }))
+  await act(async () => release(CONTINUOUS_AUTHORITY))
+  await vi.waitFor(() => expect(start.element()).toBeEnabled())
+  expect(popover.element().querySelectorAll('[role="alert"]')).toHaveLength(1)
+  expect(startWorkflow).not.toHaveBeenCalled()
+})
+
 describe('写前的线索：延后与指定本章推进', () => {
   const popover = page.getByRole('dialog', { name: '本次写作选项' })
   const hint = (count: number) => page.getByRole('button', { name: `本章要处理 ${count} 条线索` })

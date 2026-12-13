@@ -138,7 +138,7 @@
     "authorOwned": 1
   },
   "src/services/workflow-guards.ts": {
-    "authorOwned": 3
+    "authorOwned": 2
   },
   "src/services/workflows/chapter-workflow.ts": {
     "authorOwned": 1
@@ -150,7 +150,6 @@
     "authorOwned": 2
   },
   "src/services/workflows/commands/base-command.ts": {
-    "authorOwned": 1,
     "displayedErrorMessage": 1
   },
   "src/services/workflows/commands/finalize-chapter.command.ts": {
