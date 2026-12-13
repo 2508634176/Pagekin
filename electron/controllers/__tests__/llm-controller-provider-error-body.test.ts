@@ -1,6 +1,6 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import type { ModelProfile } from '../../../src/shared/ipc-channels'
+import type { ConnectionTestResult, ModelProfile } from '../../../src/shared/ipc-channels'
 import type { ModelProtocol } from '../../../src/shared/model-protocols'
 
 type IpcHandler = (...args: unknown[]) => Promise<unknown>
@@ -24,7 +24,6 @@ vi.mock('../../utils/config-utils', () => ({
 }))
 
 import { registerLLMController } from '../llm-controller'
-import { rendered } from './rendered-failure'
 
 const API_KEY = 'sk-live-secret-key-1141'
 const SHOWN_LIMIT = 2_000
@@ -66,12 +65,16 @@ function respondWith(status: number, body: string) {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status, headers: { 'content-type': 'text/html' } })))
 }
 
+function withDetails(result: ConnectionTestResult): { success: boolean; error?: string } {
+  return result.success ? result : { success: false, error: `HTTP ${result.request?.status} ${result.request?.body}` }
+}
+
 async function testConnection(protocol: ModelProtocol, apiKey = API_KEY): Promise<{ success: boolean; error?: string }> {
   const handler = mocks.handlers.get('llm:test-connection')
   if (!handler) throw new Error('Missing llm:test-connection handler')
   const result = await handler({}, modelFor(protocol, apiKey))
   expect(JSON.stringify(result)).not.toContain(apiKey)
-  return rendered(result as { success: boolean; error?: string }, 'zh-CN')
+  return withDetails(result as ConnectionTestResult)
 }
 
 beforeAll(() => {
@@ -82,7 +85,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('connection test shows the provider reply without flooding the message', () => {
+describe('connection test details show the provider reply without flooding the form', () => {
   it.each(PROTOCOLS)('%s: a long non-2xx reply is cut to the shared limit', async protocol => {
     respondWith(502, HTML_PAGE)
 
@@ -290,7 +293,7 @@ describe('the connection test never shows an API key the service echoes back', (
     const handler = mocks.handlers.get('llm:test-connection')!
     respondWith(404, '{"error":"model qwen not found, try ollama pull qwen"}')
 
-    const result = rendered(await handler({}, modelFor(protocol, apiKey)) as { success: boolean; error?: string }, 'zh-CN')
+    const result = withDetails(await handler({}, modelFor(protocol, apiKey)) as ConnectionTestResult)
 
     expect(result.error).toContain('{"error":"model qwen not found, try ollama pull qwen"}')
   })
@@ -420,7 +423,7 @@ describe('the connection test never shows an API key the service echoes back', (
 ${keys[0]}	${keys[1]}x7k9` }))
 
     const handler = mocks.handlers.get('llm:test-connection')!
-    const result = rendered(await handler({}, modelFor(protocol, 'x7k9')) as { success: boolean; error?: string }, 'zh-CN')
+    const result = withDetails(await handler({}, modelFor(protocol, 'x7k9')) as ConnectionTestResult)
 
     expect(result.error).toContain('bad key')
     for (const key of keys) expect(result.error).not.toContain(key.slice(-10))

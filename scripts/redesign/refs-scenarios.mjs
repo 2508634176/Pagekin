@@ -349,7 +349,7 @@ export const REFS_SCENARIOS = {
     const observed = { result: await result.innerText(), lang: await page.evaluate(() => document.documentElement.lang) }
     await shoot('models-test-connection-en')
     assert.equal(observed.lang, 'en-US')
-    assert.equal(observed.result, 'Connection failed: Model request failed (HTTP 403). Check the Base URL, API key, and model name.')
+    assert.equal(observed.result, 'Connection failed: The provider rejected this API key. Make sure you copied the whole key with no extra spaces, and that it belongs to this provider.')
     assert.doesNotMatch(observed.result, /[A-Z]{3,}_|\p{Script=Han}/u)
     assert.equal(fake.requests.length, before, '假服务在鉴权前就回 403，不算一次模型请求')
     return observed
