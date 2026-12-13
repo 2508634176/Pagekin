@@ -13,17 +13,8 @@ export const MAX_STREAM_EVENT_CHARS = 4_000_000
 
 export function resolveAnthropicMessagesUrl(baseUrl: string): string {
   const endpoint = new URL(baseUrl.trim())
-  let configuredPath = endpoint.pathname.replace(/\/+$/u, '')
-
-  if (configuredPath.endsWith('/v1/messages')) {
-  } else if (configuredPath.endsWith('/messages')) {
-    configuredPath = `${configuredPath.slice(0, -'/messages'.length)}/v1/messages`
-  } else if (configuredPath.endsWith('/v1')) {
-    configuredPath = `${configuredPath}/messages`
-  } else {
-    configuredPath = `${configuredPath || ''}/v1/messages`
-  }
-  endpoint.pathname = configuredPath || '/v1/messages'
+  const prefix = endpoint.pathname.replace(/\/+$/u, '').replace(/\/v1\/messages$|\/messages$|\/v1$/u, '')
+  endpoint.pathname = `${prefix}/v1/messages`
   endpoint.search = ''
   endpoint.hash = ''
   endpoint.username = ''

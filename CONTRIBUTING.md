@@ -2,7 +2,7 @@
 
 [Read the English contribution guide](CONTRIBUTING_en.md).
 
-感谢你帮助改进 AI Novel Writer。Bug、功能建议、规格和实施任务统一由 GitHub Issues 承载；Pull Request（PR）用于提交已经明确的问题解决方案，不作为需求分流入口。
+感谢你帮助改进书童（Pagekin）。Bug、功能建议、规格和实施任务统一由 GitHub Issues 承载；Pull Request（PR）用于提交已经明确的问题解决方案，不作为需求分流入口。
 
 ## 提交 Issue
 
@@ -18,7 +18,8 @@
 1. **Issue-first**：PR 必须链接一个已有 Issue。非琐碎功能、架构调整或大范围重构应先在 Issue 中说明问题、使用场景和验收方式。
 2. **保持单一**：一个 PR 只解决一个问题。不要混入无关重构、依赖升级、格式化或生成文件。
 3. **核验改动**：使用 Node.js 22.15+ 和仓库指定的 pnpm 版本。至少运行与改动相关的检查，并保留实际命令、人工步骤和结果。常用命令见 `package.json`，包括 `pnpm run typecheck`、`pnpm test`、`pnpm run lint` 和 `pnpm run check:i18n`。
-4. **如实填写 PR**：说明用户可见变化、实现范围、测试证据和未运行检查的原因。只有在 PR 确实会关闭 Issue 时才使用 `Closes #123`。
+4. **代码里不写说明性注释**：脚本、样式、工作流和配置文件也一样。工具要读的指令（如 `eslint-disable`、`@ts-expect-error`、`i18n-exempt`）和许可证头保留。原因写进 `docs/agents/implementation-notes.md`，不可逆的设计决定写进 `docs/adr/`。PR 检查会跑 `node scripts/check-comments.mjs`。
+5. **如实填写 PR**：说明用户可见变化、实现范围、测试证据和未运行检查的原因。只有在 PR 确实会关闭 Issue 时才使用 `Closes #123`。
 
 ## 从源码构建
 
@@ -31,7 +32,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-正式安装包由 GitHub Actions 云端构建。Windows x64、macOS Apple Silicon 和 macOS Intel 三个安装包各自通过资格检查后，才进入同一个 GitHub Release。文档权威层级、ADR 和开发规则见 [`docs/README.md`](docs/README.md)。Logo、配色和设计稿见[品牌包](docs/brand/README.md)。
+正式安装包由 GitHub Actions 云端构建。Windows x64、macOS Apple Silicon 和 macOS Intel 三个安装包各自通过资格检查后，才进入同一个 GitHub Release。文档权威层级、ADR 和开发规则见 [`docs/README.md`](docs/README.md)。改界面、样式、文案或动效要遵守 [`DESIGN.md`](DESIGN.md)。Logo、完整令牌表和设计稿见[品牌包](docs/brand/README.md)。
 
 ## AI / Agent 辅助贡献
 

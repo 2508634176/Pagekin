@@ -136,6 +136,10 @@ jobs:
         if: ${{ matrix.shard == 1 }}
         run: pnpm run lint
 
+      - name: Check that code has no explanatory comments
+        if: ${{ matrix.shard == 1 }}
+        run: node scripts/check-comments.mjs
+
       - name: Check translation coverage
         if: ${{ matrix.shard == 1 }}
         run: pnpm run check:i18n
@@ -253,6 +257,9 @@ jobs:
 
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Check design values and links
+        run: node scripts/brand/paper-ink-tokens.mjs --check
 
       - name: Run README content tests
         run: node node_modules/vitest/vitest.mjs run scripts/__tests__/release-version.test.ts scripts/__tests__/readme-localization.test.ts src/components/settings/__tests__/settings-branding.test.ts

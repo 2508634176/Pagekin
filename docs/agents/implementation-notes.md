@@ -2,7 +2,7 @@
 
 代码里不写说明性注释。读代码看不出来的原因记在这里：为什么这么写，改了会出什么事。
 不可逆的设计决定在 [`docs/adr/`](../adr/)，这里只放实现层面的原因。改一处代码前，先按文件名在本文和 ADR 里搜一下。
-`node scripts/check-comments.mjs` 列出仓库里残留的说明性注释，有一处就退出 1。扫 `.ps1` 要用 PowerShell 7（`pwsh`），没装会报错，不会当作没有注释。`scripts/monitor-win-release-gate.ps1` 不扫：它的整份字节按 sha256 钉住（ADR-0039），注释单独清。
+`node scripts/check-comments.mjs` 列出仓库里残留的说明性注释，有一处就退出 1。扫 `.ps1` 要用 PowerShell 7（`pwsh`），没装会报错，不会当作没有注释。PR 检查里也跑这一步。
 
 新写的原因按子系统放进对应一节，写文件名和符号名，不写行号。
 
@@ -250,11 +250,10 @@
 
 ## 主进程
 
-- 空 `catch` 里不写说明。`.eslintrc.cjs` 的 `no-empty` 打开了 `allowEmptyCatch`，`anthropic-provider.ts`、`webdav-backup-service.ts` 因为有空的 `if` 块，单独关掉这条规则。新代码不要照抄：失败该往上抛，或用 `src/shared/ignore-failure.ts` 的 `ignoreFailure` 记一行日志。
+- `no-empty` 用默认设置，新写的空代码块过不了 lint。`.eslintrc.cjs` 的 `EMPTY_CATCH_ALLOWED_FILES` 只放行已有空 `catch` 的文件，不往里加：失败该往上抛，或用 `src/shared/ignore-failure.ts` 的 `ignoreFailure` 记一行日志。
 - `electron/controllers/fs-controller.ts` 的 `withFileMutex`：前一个任务失败不挡后一个。它的错误由它自己的调用方处理，在这里抛出，排在后面的写入会跟着失败。
 - `electron/security/windows-safe-file-system.ts`：文件助手的说明和码在 `src/shared/file-helper.ts`。macOS 缺助手单独用一个码，因为从 `fs:check-exists` 这类通道抛出的错误只带得了码，带不了说明，共用一个码就会让 Mac 用户看到杀毒软件的提示。`SECURE_FS_HELPER_UNAVAILABLE` 也包括文件在、但系统不让启动，所以文案说「用不了」；启动页查过文件，才说「不见了」。
 - `missingFileHelper`：只看文件在不在，每次询问都重查。安全文件层也是每次调用才找助手，文件恢复后不用重启。
-- `electron/llm/anthropic-provider.ts` 的 `resolveAnthropicMessagesUrl`：地址已经是完整请求路径时原样保留，空分支是有意的。
 - `electron/repositories/generation-run-repository.ts` 的 `plotOutlineFrom`：来源无效时 `confirmedPrefix` 留空，照样读出进度，不让整次读取失败。
 - `electron/services/ipc-slow-call-log.ts`：日志写不出去，也不能改变这次 IPC 的结果。
 - `electron/services/webdav-backup-service.ts` 删临时文件失败时不抛：在 `finally` 里抛会盖掉原来的报错。
@@ -336,6 +335,21 @@
 - 升级验证时旧根目录仍要被 `project:open` 拒绝，只能导入成新副本（[ADR-0020](../adr/0020-legacy-project-copy-import.md)）。
 - 卸载时从产品名推出卸载程序与 exe：安装没完成时，留下的可能是升级前的旧版本，文件还是旧名。
 - `scripts/windows-in-app-update-e2e.ps1` 由 `windows-in-app-update-e2e.mjs` 启动。后者先开 `monitor-win-release-gate.ps1`，再放行这个进程，安装助手的判定才保持「查不清就失败」。单独运行 ps1 没有这层保护。
+- `scripts/monitor-win-release-gate.ps1` 的判定原则见 [ADR-0039](../adr/0039-windows-release-gate-process-monitor.md)，下面只记实现：
+  - 改一个字节就要同步改 `electron/__tests__/package-contract.test.ts` 里的 sha256（换行归一后算）。它由 Windows PowerShell 5.1 运行，文件要留着 BOM。
+  - `JobProcessEvent`：启动事件要么 `Retained`（键、启动时间、镜像、父 PID 齐全），要么 `Unretained` 并写明失败在哪一步，没有只认出一半的。
+  - `ProcessReader.Read` 先读命令行：进程退出后，启动时间、父 PID、镜像名还能从句柄读到，命令行读不到。重试用 `Thread.Yield`，把核让给还在填 PEB 的普通优先级进程。换成 `Sleep(1)`，最高优先级的泵线程会停一个时钟周期。
+  - 泵线程用 `ThreadPriority.Highest`：抢不到 CPU，短命的 NSIS 探测进程要到退出后才被打开。`members` 只有泵线程读写，它停下时关掉全部句柄。
+  - 泵线程里的异常转成 `MonitorError` 事件：从后台线程抛出去会直接结束 PowerShell 宿主，留不下失败状态。
+  - 绑定父进程：留着句柄的父进程，PID 不会被复用，它的启动事件也先于子进程出队。启动时间晚于子进程的「父进程」是复用的 PID，不绑定。
+  - 根进程的 `RetainLatencyMicroseconds` 留空：它在 Job 之前就启动了，算出来的延迟没有意义。
+  - `Get-AiNovelGateControl` 读失败就返回空：Node 可能正写到一半，下一轮再读。
+  - `Stop-AiNovelGateAtomicJob` 失败不报：监视器出错后 Job 可能已空或已关，后面还会按 PID 清理一次。
+  - 升级时新旧两个产品名都要认（[ADR-0022](../adr/0022-product-name-shutong-keeps-legacy-identity.md)）：新安装程序会调起旧卸载程序，两者各查自己的 exe 名。
+  - `Get-AiNovelGateNsisCmdProcessCheckVariant` 返回新对象：变体表由所有调用方共用，不能改。
+  - `Get-AiNovelGateNsisFilterNoMatchVerdict`：过滤进程没读到自己的命令行时，按父 `cmd.exe` 已验证的命令行判。它的命令行本来就由 `cmd.exe` 重建，只有几毫秒就退出的才会漏读。
+  - `Get-AiNovelGateUnobservableNsisProcessCheckReason`：探测进程起的 `cmd.exe` 以 1 退出、命令行又没读到时，和正常的否定分不开，所以算「不可观测」并阻断。它的 `find`、`findstr` 子进程同理。
+  - 延后的进程失败有期限：启动器读过结果才发 `step-complete`，坏掉的启动器可能一直不发，到期就判失败。
 
 ### 检查脚本
 
@@ -358,7 +372,7 @@
 做法见 [ADR-0036](../adr/0036-brand-asset-generation-scripts.md)。
 
 - `npx electron scripts/brand/build-app-icons.mjs`：从 `docs/assets/brand/pagekin-icon.svg` 生成 `build/` 下的 `icon.ico`、`icon.icns`、`icon.png`。失败时退出 1，一个图标也不写。
-- `node scripts/brand/paper-ink-tokens.mjs [--write|--check]`：不带参数打印令牌表；`--write` 写进 `docs/brand/README.md` 的标记之间；`--check` 在表与源码不一致或相对链接失效时退出 1。`tokens.css` 只接受浅色、深色两条规则加自定义属性声明，文档链接只接受行内链接与 HTML 的 `src`、`href`，其余写法都报错。
+- `node scripts/brand/paper-ink-tokens.mjs [--write|--check]`：不带参数打印令牌表；`--write` 写进 `docs/brand/README.md` 和根目录 `DESIGN.md` 的标记之间；`--check` 在任一处与源码不一致、链接或 `@` 引用失效、`DESIGN.md` 引用了不存在的令牌时退出 1，`pnpm lint` 和纯文档 PR 的检查都会跑它。`tokens.css` 只接受浅色、可选的英文 `:lang(en)`、深色三条规则，按这个顺序写；文档链接只接受行内链接与 HTML 的 `src`、`href`，其余写法都报错。
 
 ### 知识库检索评估
 

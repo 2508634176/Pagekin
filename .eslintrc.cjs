@@ -6,6 +6,15 @@ const EMPTY_CATCH_SYNTAX = {
   selector: 'CatchClause[body.body.length=0]',
   message: '空 catch 会吞掉失败：让错误传到上层，或改用 src/shared/ignore-failure.ts 的 ignoreFailure 记一行日志。',
 }
+const EMPTY_CATCH_ALLOWED_FILES = [
+  'electron/controllers/fs-controller.ts',
+  'electron/repositories/generation-run-repository.ts',
+  'electron/services/__tests__/import-generation-fixture.ts',
+  'electron/services/__tests__/main-generation-owner.test.ts',
+  'electron/services/__tests__/vector-migration-snapshot.test.ts',
+  'electron/services/ipc-slow-call-log.ts',
+  'electron/services/webdav-backup-service.ts',
+]
 const EMPTY_CATCH_FREE_FILES = [
   'src/services/agent/skill-registry.ts',
   'src/services/agent/tools/read-project-state.tool.ts',
@@ -63,7 +72,6 @@ module.exports = {
   parser: '@typescript-eslint/parser',
   plugins: ['react-refresh'],
   rules: {
-    'no-empty': ['error', { allowEmptyCatch: true }],
     'react-refresh/only-export-components': [
       'warn',
       { allowConstantExport: true },
@@ -71,9 +79,9 @@ module.exports = {
   },
   overrides: [
     {
-      files: ['electron/llm/anthropic-provider.ts', 'electron/services/webdav-backup-service.ts'],
+      files: EMPTY_CATCH_ALLOWED_FILES,
       rules: {
-        'no-empty': 'off',
+        'no-empty': ['error', { allowEmptyCatch: true }],
       },
     },
     {
