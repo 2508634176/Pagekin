@@ -9,7 +9,6 @@ const EXCLUDED = [
   /(?:^|\/)__snapshots__\//u,
   /(?:^|\/)legacy-[^/]+\.sql$/u,
   /^pnpm-lock\.yaml$/u,
-  /^scripts\/monitor-win-release-gate\.ps1$/u,
 ]
 
 const KEPT = [

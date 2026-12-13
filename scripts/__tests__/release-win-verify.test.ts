@@ -1052,18 +1052,23 @@ describe('Windows release verification orchestration', () => {
       'scripts/monitor-win-release-gate.ps1',
       'utf8',
     )
-    const errorWindowCheck = monitor.indexOf('Get-AiNovelNewErrorWindows')
-    const quietCompletion = monitor.indexOf(
-      "Write-AiNovelGateStatus -State 'step-completed' -Step $activeStep",
-      errorWindowCheck,
-    )
+    const monitoringLoop = monitor.slice(monitor.lastIndexOf('while ($true) {'))
+    const finalIteration = [
+      '$lastWindowSnapshot = @(Get-AiNovelTopLevelWindowSnapshot)',
+      '$newErrorWindows = @(Get-AiNovelNewErrorWindows `',
+      "-FailureKind 'error-window'",
+      '(Test-AiNovelGateQuietPeriodComplete `',
+      "-Reason 'final-quiet-period-completed'",
+    ].map(source => monitoringLoop.indexOf(source))
 
     expect(monitor).toContain("elseif ([string]$control.state -eq 'quiet')")
     expect(monitor).toContain('$quietDeadline = New-AiNovelGateQuietDeadline')
     expect(monitor).toContain('-QuietSeconds ([int]$control.quietSeconds)')
-    expect(monitor).toContain('Test-AiNovelGateQuietPeriodComplete')
-    expect(quietCompletion).toBeGreaterThan(errorWindowCheck)
-    expect(monitor).toContain('including this final desktop snapshot')
+    expect(finalIteration).not.toContain(-1)
+    expect(finalIteration).toEqual([...finalIteration].sort((left, right) => left - right))
+    expect(monitoringLoop.slice(finalIteration.at(-1))).toContain(
+      "Write-AiNovelGateStatus -State 'step-completed' -Step $activeStep",
+    )
   })
 
   it('keeps each completed step historical identities through a five-second post-exit quiet period', () => {
