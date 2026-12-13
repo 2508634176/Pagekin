@@ -42,7 +42,7 @@ export const ERRNET_SCENARIOS = {
       await runSheet.waitUntilOpen(page)
       const shown = await failureNotice(page)
       await shoot('errnet-unreachable')
-      assert.match(shown, /没连上模型服务/u, '连不上时说明是没连上')
+      assert.match(shown, /连不上 AI 模型/u, '连不上时说明是没连上')
       assert.doesNotMatch(shown, /AI 未正常完成生成|fetch failed|NETWORK_ERROR|UND_ERR/u, '不再只写笼统原因，也不露原码')
       return { shown }
     } },
@@ -59,7 +59,7 @@ export const ERRNET_SCENARIOS = {
     await runSheet.openFromPalette(page)
     const shown = await failureNotice(page)
     await shoot('errnet-interrupted')
-    assert.match(shown, /中途断了/u, '回复中途断开时说明是连接中断')
+    assert.match(shown, /中途断开/u, '回复中途断开时说明是连接中断')
     assert.doesNotMatch(shown, /AI 未正常完成生成|NETWORK_ERROR|UND_ERR/u, '不再只写笼统原因，也不露原码')
     return { shown }
   } },

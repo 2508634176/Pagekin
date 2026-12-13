@@ -128,6 +128,6 @@ describe('embedding registration entry', () => {
 
     await expect.element(page.getByText('向量化高级参数', { exact: true })).toBeVisible()
     expect(document.body.textContent).not.toContain('免费的检索模型')
-    expect(document.body.textContent).not.toContain('检索模型是必需配置')
+    expect(document.body.textContent).not.toContain('还没有配置检索模型')
   })
 })

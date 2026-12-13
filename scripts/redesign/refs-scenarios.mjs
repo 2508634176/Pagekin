@@ -22,7 +22,7 @@ async function openFixtureModelSuggestions({ page, fake }, locale) {
   }
   await page.getByRole('button', { name: english ? `Edit “${FAKE_MODEL.name}”` : `编辑「${FAKE_MODEL.name}」`, exact: true }).click()
   await page.getByRole('button', { name: english ? 'Show model suggestions' : '展开候选模型', exact: true }).click()
-  const status = page.getByText(english ? /^Fetched \d+ models from the endpoint\.$/u : /^已从端点获取 \d+ 个模型。$/u)
+  const status = page.getByText(english ? /^Fetched \d+ models\.$/u : /^已获取 \d+ 个模型。$/u)
   await status.waitFor({ state: 'visible', timeout: 15_000 })
   const listbox = page.getByRole('listbox', { name: english ? 'Model suggestions' : '候选模型' })
   await listbox.evaluate(element => element.scrollIntoView({ block: 'center' }))
@@ -345,12 +345,12 @@ export const REFS_SCENARIOS = {
     await page.getByPlaceholder('sk-...').fill('wrong-key-for-connection-test')
     const before = fake.requests.length
     await page.getByRole('button', { name: 'Test connection', exact: true }).click()
-    const result = page.getByText(/^Connection failed: /u)
+    const result = stage.connectionFailure(page)
     await result.waitFor({ state: 'visible', timeout: 15_000 })
     const observed = { result: await result.innerText(), lang: await page.evaluate(() => document.documentElement.lang) }
     await shoot('models-test-connection-en')
     assert.equal(observed.lang, 'en-US')
-    assert.equal(observed.result, 'Connection failed: The provider rejected this API key. Make sure you copied the whole key with no extra spaces, and that it belongs to this provider.')
+    assert.equal(observed.result, 'This API key does not work. Check it or use another one.')
     assert.doesNotMatch(observed.result, /[A-Z]{3,}_|\p{Script=Han}/u)
     assert.equal(fake.requests.length, before, '假服务在鉴权前就回 403，不算一次模型请求')
     return observed
@@ -361,12 +361,12 @@ export const REFS_SCENARIOS = {
     const fieldOrder = await combobox.evaluate(input => {
       const form = input.closest('div:has(> h3)')
       return Array.from(form?.querySelectorAll('label') ?? []).map(label => label.textContent?.trim())
-        .filter(label => ['服务商', '调用协议', 'base_url', 'API Key', 'model（模型名称）'].includes(label))
+        .filter(label => ['服务商', '调用协议', 'Base URL', 'API Key', 'model（模型名称）'].includes(label))
     })
     await combobox.evaluate(element => element.closest('div:has(> h3)')?.scrollIntoView({ block: 'start' }))
     const draft = { modelName: await combobox.inputValue(), saveHint: await page.getByText(/^保存前还需填写：/u).innerText() }
     await shoot('models-name-new')
-    assert.deepEqual(fieldOrder, ['服务商', '调用协议', 'base_url', 'API Key', 'model（模型名称）'])
+    assert.deepEqual(fieldOrder, ['服务商', '调用协议', 'Base URL', 'API Key', 'model（模型名称）'])
     assert.equal(draft.modelName, '', '新建配置的模型名留空')
     assert.equal(draft.saveHint, '保存前还需填写：API Key、模型名称。')
     await page.getByRole('button', { name: '展开候选模型', exact: true }).click()
@@ -379,13 +379,13 @@ export const REFS_SCENARIOS = {
     await shoot('models-name-empty')
     assert.equal(observed.requests, 0, '没填 API Key 不请求端点模型列表')
     assert.equal(observed.options, 0, '没拉取前没有任何候选')
-    assert.equal(observed.status, '填写 base_url 和 API Key 后获取模型列表。')
+    assert.equal(observed.status, '填写 Base URL 和 API Key 后获取模型列表。')
     return observed
   } },
   'models-name-auto': { model: true, setup: seedStageSample, run: async ({ page, fake, shoot }) => {
     await openNewModelForm(page)
     await page.getByPlaceholder('sk-...').fill(FAKE_MODEL.apiKey)
-    const status = page.getByText(/^已从端点获取 \d+ 个模型。$/u)
+    const status = page.getByText(/^已获取 \d+ 个模型。$/u)
     await status.waitFor({ state: 'visible', timeout: 15_000 })
     const combobox = page.locator('input[role="combobox"]')
     const beforeOpen = { expanded: await combobox.getAttribute('aria-expanded'), requests: fake.requests.filter(kind => kind === 'models').length }
@@ -399,13 +399,13 @@ export const REFS_SCENARIOS = {
     assert.deepEqual(beforeOpen, { expanded: 'false', requests: 1 }, '填好 Key 就自动获取一次，不需要展开')
     assert.equal(observed.requests, 1, '展开不重复获取')
     assert.deepEqual(observed.options.map(text => text.trim()), [...FIXTURE_ENDPOINT_MODELS], '候选只来自端点，按端点顺序')
-    assert.equal(observed.status, `已从端点获取 ${FIXTURE_ENDPOINT_MODELS.length} 个模型。`)
+    assert.equal(observed.status, `已获取 ${FIXTURE_ENDPOINT_MODELS.length} 个模型。`)
     return observed
   } },
   'models-name-failed': { model: true, setup: seedStageSample, run: async ({ page, shoot }) => {
     await openNewModelForm(page)
     await page.getByPlaceholder('sk-...').fill('wrong-key-for-model-list')
-    const status = page.getByText('鉴权失败：请检查 API Key。手工模型 ID 仍可使用。', { exact: true })
+    const status = page.getByText('API Key 不可用，请检查或换一个。', { exact: true })
     await status.waitFor({ state: 'visible', timeout: 15_000 })
     await page.getByRole('button', { name: '展开候选模型', exact: true }).click()
     await page.locator('input[role="combobox"]').evaluate(element => element.closest('div:has(> h3)')?.scrollIntoView({ block: 'start' }))
@@ -423,7 +423,7 @@ export const REFS_SCENARIOS = {
     assert.equal(observed.options[0].trim(), FIXTURE_ENDPOINT_MODELS[0], JSON.stringify(observed))
     assert.ok(observed.options.some(text => text.startsWith('gateway/novel-writer-pro')), JSON.stringify(observed))
     assert.ok(observed.options.every(text => !/推荐/u.test(text)), JSON.stringify(observed))
-    assert.equal(observed.status, `已从端点获取 ${FIXTURE_ENDPOINT_MODELS.length} 个模型。`)
+    assert.equal(observed.status, `已获取 ${FIXTURE_ENDPOINT_MODELS.length} 个模型。`)
     await context.page.getByRole('button', { name: '收起候选模型', exact: true }).click()
     await context.page.getByRole('button', { name: '展开候选模型', exact: true }).click()
     await context.page.getByRole('listbox', { name: '候选模型' }).getByRole('option').first().waitFor({ state: 'visible' })
@@ -435,7 +435,7 @@ export const REFS_SCENARIOS = {
     await context.shoot('models-name-en')
     assert.equal(observed.options[0].trim(), FIXTURE_ENDPOINT_MODELS[0], JSON.stringify(observed))
     assert.ok(observed.options.every(text => !/Recommended/u.test(text)), JSON.stringify(observed))
-    assert.equal(observed.status, `Fetched ${FIXTURE_ENDPOINT_MODELS.length} models from the endpoint.`)
+    assert.equal(observed.status, `Fetched ${FIXTURE_ENDPOINT_MODELS.length} models.`)
     return observed
   } },
   'models-name-narrow': { model: true, setup: seedStageSample, run: async context => {
@@ -498,11 +498,11 @@ export const REFS_SCENARIOS = {
     await page.getByRole('button', { name: `编辑「${FAKE_MODEL.name}」`, exact: true }).click()
     const started = Date.now()
     await page.getByRole('button', { name: '测试连接', exact: true }).click()
-    const result = page.getByText(/^连接失败：/u)
+    const result = page.getByText(/^测试超时/u)
     await result.waitFor({ state: 'visible', timeout: 60_000 })
     const observed = { result: await result.innerText(), elapsedMs: Date.now() - started, waiting: fake.gate.waiting }
     await shoot('models-test-connection-timeout')
-    assert.equal(observed.result, '连接失败：连接测试 30 秒内没有完成，已停止等待。请检查网络或代理设置后重试。')
+    assert.equal(observed.result, '测试超时。请检查网络或代理，本地模型等启动完再试。')
     assert.ok(observed.elapsedMs >= 29_000 && observed.elapsedMs < 45_000, JSON.stringify(observed))
     return observed
   }, after: async ({ fake }) => { fake.gate.release() } },

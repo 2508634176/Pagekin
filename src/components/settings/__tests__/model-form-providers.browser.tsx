@@ -85,7 +85,7 @@ it.each([
   ['zh-CN', '已自动填入 BigModel（智谱） 官方地址'],
   ['en-US', 'The official BigModel (Zhipu) URL was filled automatically.'],
   ['ja-JP', 'BigModel（智譜） の公式アドレスを自動入力しました。'],
-] as const)('%s：base_url 提示写服务商的名字，不写内部 id', async (locale, expected) => {
+] as const)('%s：Base URL 提示写服务商的名字，不写内部 id', async (locale, expected) => {
   await renderForm(['generation'], 'bigmodel', locale)
   expect(container!.textContent).toContain(expected)
   expect(container!.textContent).not.toContain('bigmodel 官方')

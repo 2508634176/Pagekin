@@ -32,7 +32,7 @@ import { applyNetworkProxy } from '../../network-proxy'
 import { registerLLMController } from '../llm-controller'
 import { rendered } from './rendered-failure'
 
-const PROXY_DOWN = '连不上「网络代理」里设置的代理'
+const PROXY_DOWN = '连不上代理'
 
 async function closedPort() {
   const server = net.createServer()
@@ -92,7 +92,7 @@ describe('请求连不上代理：说明是代理', () => {
     applyNetworkProxy({ enabled: true, type: 'http', host: 'badproxyhost', port: proxyPort })
     fetchMock.mockImplementation(async () => { throw hostNotFound('badproxyhost') })
     expect((await testConnection()).error)
-      .toBe('连不上「网络代理」里设置的代理。请检查「主机地址」和「端口」，打开代理软件，或关掉「启用代理」。')
+      .toBe('连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。')
   })
 })
 
@@ -105,7 +105,7 @@ describe('代理也连不上，但这次失败另有原因：照原样说明', (
 
   it('服务回了 HTTP 401', async () => {
     fetchMock.mockImplementation(async () => new Response('{"error":"bad key"}', { status: 401 }))
-    expect((await testConnection()).error).toContain('服务商拒绝了这个 API Key')
+    expect((await testConnection()).error).toContain('API Key 不可用')
   })
 
   it('请求经代理 A 失败，此时作者已换成代理 B', async () => {
@@ -120,7 +120,7 @@ describe('代理也连不上，但这次失败另有原因：照原样说明', (
   it('解析不出的是模型地址，不是代理主机', async () => {
     applyNetworkProxy({ enabled: true, type: 'http', host: 'badproxyhost', port: proxyPort })
     fetchMock.mockImplementation(async () => { throw hostNotFound('api.example.com') })
-    expect((await testConnection()).error).toMatch(/^找不到 base_url 里的服务器/)
+    expect((await testConnection()).error).toMatch(/^找不到服务器/)
   })
 
   it('拉模型列表时服务回 503', async () => {
@@ -134,6 +134,6 @@ describe('代理也连不上，但这次失败另有原因：照原样说明', (
 
   it('Kimi 官方接口温度超范围，没发请求', async () => {
     expect((await testConnection({ modelName: 'moonshot-v1-8k', baseUrl: 'https://api.moonshot.cn/v1', temperature: 1.5 })).error)
-      .toContain('温度必须在 0 到 1 之间')
+      .toContain('温度只能填 0 到 1')
   })
 })

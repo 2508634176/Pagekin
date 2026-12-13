@@ -127,16 +127,16 @@ describe('分工模型设置页', () => {
     await choose('review', 'flash')
     expect(select('review').value).toBe('glm')
     expect(document.body.textContent).toContain('分工设置没有保存')
-    expect(document.body.textContent).toContain('这个模型已删除或不能用于文本生成，这个环节保留原来的模型。请在「分工模型」里另选一个。')
+    expect(document.body.textContent).toContain('这个模型不能用了，仍用原来的。请另选一个。')
     await act(async () => button('确定')?.click())
   })
 
   it('指定的模型已删除或不再是生成模型时提示按默认运行，可以一键改回跟随默认', async () => {
     useLLMStore.setState({ stageModelIds: { review: 'gone', planning: 'bge' } })
     await mount()
-    expect(row('review').textContent).toContain('现按默认模型运行')
-    expect(row('planning').textContent).toContain('现按默认模型运行')
-    expect(row('drafting').textContent).not.toContain('现按默认模型运行')
+    expect(row('review').textContent).toContain('现在改用默认模型')
+    expect(row('planning').textContent).toContain('现在改用默认模型')
+    expect(row('drafting').textContent).not.toContain('现在改用默认模型')
     expect(select('review').value).toBe('')
     await act(async () => row('review').querySelector<HTMLButtonElement>('.stage-set-stale button')!.click())
     expect(invoke).toHaveBeenCalledWith('llm:set-stage-model', { stage: 'review', modelId: null })
@@ -145,8 +145,8 @@ describe('分工模型设置页', () => {
   it('指定失效且默认模型也不可用时，不说按默认运行', async () => {
     useLLMStore.setState({ defaultModelId: 'bge', stageModelIds: { review: 'gone' } })
     await mount()
-    expect(row('review').textContent).not.toContain('现按默认模型运行')
-    expect(row('review').textContent).toContain('默认模型也不可用')
+    expect(row('review').textContent).not.toContain('现在改用默认模型')
+    expect(row('review').textContent).toContain('所选模型和默认模型都不能用了')
     expect(row('review').querySelector('[role="status"] button')).toBeNull()
   })
 
@@ -154,16 +154,16 @@ describe('分工模型设置页', () => {
     useLLMStore.setState({ models: [BGE], defaultModelId: null })
     await mount()
     expect(host!.querySelector('[data-stage]')).toBeNull()
-    expect(host!.textContent).toContain('还没有生成模型')
+    expect(host!.textContent).toContain('还没有 AI 模型')
     await act(async () => button('去添加模型')!.click())
     expect(useLayoutStore.getState().settingsSection).toBe('llm')
     expect(host!.querySelector('h3')?.textContent).toBe('新建模型配置')
   })
 
-  it('只有一个生成模型时说明各环节都用它，下拉不可选', async () => {
+  it('只有一个 AI 模型时说明各环节都用它，下拉不可选', async () => {
     useLLMStore.setState({ models: [FLASH, BGE] })
     await mount()
-    expect(host!.textContent).toContain('只有一个生成模型时，各环节都用它')
+    expect(host!.textContent).toContain('只有一个 AI 模型时，各环节都用它')
     expect([...host!.querySelectorAll<HTMLSelectElement>('[data-stage] select')].every(element => element.disabled)).toBe(true)
     expect(getComputedStyle(select('review')).cursor).toBe('not-allowed')
   })
@@ -171,7 +171,7 @@ describe('分工模型设置页', () => {
   it('唯一的生成模型不是默认模型时下拉仍可选，作者能把它指定给环节', async () => {
     useLLMStore.setState({ models: [FLASH, BGE], defaultModelId: null })
     await mount()
-    expect(host!.textContent).not.toContain('只有一个生成模型时，各环节都用它')
+    expect(host!.textContent).not.toContain('只有一个 AI 模型时，各环节都用它')
     expect([...host!.querySelectorAll<HTMLSelectElement>('[data-stage] select')].some(element => element.disabled)).toBe(false)
     await choose('review', 'flash')
     expect(invoke).toHaveBeenCalledWith('llm:set-stage-model', { stage: 'review', modelId: 'flash' })

@@ -3143,13 +3143,13 @@ ${headingPrefix}第3章：潮门
 
     it('首稿请求连不上：说明没连上模型服务', async () => {
       const f = setup({ runtime: fakeOutcomes(networkFailure('', 'request')), wordsTarget: 500 })
-      expect((await failure(f)).message).toBe('没连上模型服务。请检查网络或「网络代理」设置后重试。')
+      expect((await failure(f)).message).toBe('连不上 AI 模型，请检查网络或「设置 → 网络代理」。')
     })
 
     it('自动续写时回复中途断开：说明连接中途断了，原码照旧', async () => {
       const f = setup({ runtime: fakeOutcomes(outcome('初'.repeat(100), 'length'), networkFailure('', 'stream', 2)), wordsTarget: 500 })
       const error = await failure(f)
-      expect(error.message).toBe('与模型服务的连接中途断了。请检查网络或「网络代理」设置后重试。')
+      expect(error.message).toBe('AI 模型中途断开，请检查网络或「设置 → 网络代理」。')
       expect((error as { code?: unknown }).code).toBe('NETWORK_ERROR')
     })
 
@@ -3157,17 +3157,17 @@ ${headingPrefix}第3章：潮门
       const runtime = fakeOutcomes(outcome('正文'.repeat(250), 'stop'))
       runtime.outline.mockResolvedValue(networkFailure('', 'request'))
       const f = setup({ runtime, wordsTarget: 500 })
-      expect((await failure(f)).message).toBe('没连上模型服务。请检查网络或「网络代理」设置后重试。')
+      expect((await failure(f)).message).toBe('连不上 AI 模型，请检查网络或「设置 → 网络代理」。')
       expect(runtime.complete).not.toHaveBeenCalled()
     })
 
     it('日文界面：首稿与短细纲都按日文说明', async () => {
       const draft = setup({ runtime: fakeOutcomes(networkFailure('', 'request')), wordsTarget: 500, uiLocale: 'en-US', interfaceLocale: 'ja-JP' })
-      expect((await failure(draft)).message).toBe('モデルサービスに接続できませんでした。ネットワークまたは「ネットワークプロキシ」の設定を確認してから、もう一度お試しください。')
+      expect((await failure(draft)).message).toBe('AIモデルに接続できません。ネットワークか「設定 → ネットワークプロキシ」を確認してください。')
       const runtime = fakeOutcomes(outcome('正文'.repeat(250), 'stop'))
       runtime.outline.mockResolvedValue(networkFailure('', 'request'))
       const outline = setup({ runtime, wordsTarget: 500, uiLocale: 'en-US', interfaceLocale: 'ja-JP' })
-      expect((await failure(outline)).message).toBe('モデルサービスに接続できませんでした。ネットワークまたは「ネットワークプロキシ」の設定を確認してから、もう一度お試しください。')
+      expect((await failure(outline)).message).toBe('AIモデルに接続できません。ネットワークか「設定 → ネットワークプロキシ」を確認してください。')
     })
 
     it.each([

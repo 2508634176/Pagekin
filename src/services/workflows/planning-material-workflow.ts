@@ -9,7 +9,7 @@ import { workflowResourceKey, type WorkflowDefinition } from '../../stores/workf
 import { importPlanningMaterial, type PlanningMaterial } from '../knowledge-service'
 import { workflowMainProcessError } from './workflow-project-session'
 import { authorOwned, note } from '../../shared/failure'
-import { resultFailure, authorError } from '../../i18n/app-errors'
+import { resultFailure, authorError, catalogNote } from '../../i18n/app-errors'
 
 export interface PlanningMaterialWorkflowParams {
   projectSession: ProjectSessionContext
@@ -83,7 +83,7 @@ export function createPlanningMaterialCharacterExtractionWorkflow(
     projectSessionContextFromProject(useProjectStore.getState().currentProject),
   )) throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('当前项目已切换，无法提取角色卡', 'The project changed, so character cards cannot be extracted.', 'プロジェクトが切り替わったため、キャラクターカードを抽出できませんでした。') })
   const generationModelId = params.generationModelId.trim()
-  if (!generationModelId) throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('缺少已确认的生成模型', 'No confirmed generation model is available.', '使用する生成モデルが確定していません。') })
+  if (!generationModelId) throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: catalogNote('error.generationModelMissing') })
   const projectSession = Object.freeze({ ...params.projectSession })
   const materials = params.materials.map(material => Object.freeze({ ...material }))
 

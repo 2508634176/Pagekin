@@ -141,6 +141,7 @@ export function usePlotThreads(projectKey: string, {
 }: PlotThreadsOptions = {}) {
   const currentProject = useProjectStore(s => s.currentProject)
   const text = useLocaleStore(s => s.text)
+  const t = useLocaleStore(s => s.t)
   const models = useLLMStore(s => s.models)
   const planningModelId = useLLMStore(s => routeStageModel('planning', s).modelId)
   const loadedModels = useLLMStore(s => s.loaded)
@@ -189,17 +190,9 @@ export function usePlotThreads(projectKey: string, {
   const selectedPlotModelId = plotModelId ?? fallbackModelId
   const selectedPlotModel = generationModels.find(model => model.id === selectedPlotModelId)
   const modelSelectionError = generationModels.length === 0
-    ? text(
-        '没有已配置且可用于文本生成的模型。请先在设置中添加生成模型。',
-        'No configured model can generate text. Add a generation model in Settings first.',
-        'テキスト生成に使えるモデルが設定されていません。設定で生成モデルを追加してください。',
-      )
+    ? t('error.generationModelMissing')
     : !selectedModel
-      ? text(
-          '所选识别模型已不可用，请重新选择。',
-          'The selected analysis model is unavailable. Select another model.',
-          '選んだ識別モデルは使えなくなりました。モデルを選び直してください。',
-        )
+      ? t('error.generationModelUnavailable')
       : ''
   const plotModelSelectionError = generationModels.length === 0
     ? modelSelectionError
