@@ -128,6 +128,15 @@ describe('legacy qualification bundle projection', () => {
     expect(sha256(path.join(fixturePaths.outputRoot, dmg))).toBe(sha256(path.join(fixturePaths.sourceRoot, dmg)))
   })
 
+  it('refuses an output directory that already exists without touching its files', () => {
+    const fixturePaths = fixture()
+    const ancestor = path.dirname(fixturePaths.sourceRoot)
+    const before = relativeFiles(ancestor)
+
+    expect(() => projectLegacyQualificationBundle({ platform: 'macos-arm64', version, ...fixturePaths, outputRoot: ancestor })).toThrow('EEXIST')
+    expect(relativeFiles(ancestor)).toEqual(before)
+  })
+
   it('removes the projected directory when a copied file does not match the checksum table', () => {
     const fixturePaths = fixture()
     write(path.join(fixturePaths.sourceRoot, dmg), 'changed after the checksum table was written')

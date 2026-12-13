@@ -88,9 +88,8 @@ export function projectLegacyQualificationBundle({ platform, version, sourceRoot
   assert(JSON.stringify([...manifestEvidence].sort()) === JSON.stringify([...evidence].sort()), 'legacy manifest evidence set does not match release profile')
 
   const files = [...releaseAssets, ...evidence, 'manifest.json', 'SHA256SUMS.txt']
-  rmSync(resolvedOutputRoot, { recursive: true, force: true })
+  mkdirSync(resolvedOutputRoot)
   try {
-    mkdirSync(resolvedOutputRoot, { recursive: false })
     for (const relativePath of files) copyExact(resolvedSourceRoot, resolvedOutputRoot, relativePath)
     const checksumLines = readFileSync(path.join(resolvedOutputRoot, 'SHA256SUMS.txt'), 'utf8').trimEnd().split(/\r?\n/)
     const checksums = new Map(checksumLines.map(line => {
