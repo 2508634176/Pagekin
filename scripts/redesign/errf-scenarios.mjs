@@ -75,8 +75,8 @@ export const ERRF_SCENARIOS = {
     const stepError = await stopOnActiveTime(context, 'zh')
     await context.page.waitForTimeout(400)
     await context.shoot('errf-stop-zh-card')
-    assert.match(stepError, /模型请求累计时长已到上限/u, stepError)
-    assert.match(stepError, /在导入对话框里点「继续导入」，已提交的批次不会重做/u, stepError)
+    assert.match(stepError, /导入超时，已导入的都在。/u, stepError)
+    assert.match(stepError, /请到「小说拆解与仿写」继续导入。/u, stepError)
     return { stepError }
   } },
   'errf-stop-en': { model: true, setup: seedStageSample, run: async context => {
@@ -84,7 +84,7 @@ export const ERRF_SCENARIOS = {
     const stepError = await stopOnActiveTime(context, 'en')
     await page.waitForTimeout(400)
     await shoot('errf-stop-en-card')
-    assert.match(stepError, /This import used up its time allowance for model requests/u, stepError)
+    assert.match(stepError, /The import ran out of time/u, stepError)
     assert.doesNotMatch(stepError, /\p{Script=Han}/u, '英文运行的说明不含中文')
 
     await setInterfaceLocale(page, 'zh-CN')

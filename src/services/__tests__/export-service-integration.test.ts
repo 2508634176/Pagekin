@@ -238,7 +238,7 @@ describe('authoritative finalized export integration', () => {
 
     expect(result).toEqual({
       success: false,
-      error: '文件没有改动。目标文件正被其他程序打开，关掉它后再点「选择目录并导出」。',
+      error: '没有导出，文件正被别的程序打开。请关掉它再试。',
     })
     expect(fs.readFileSync(targetPath, 'utf8')).toBe('earlier export')
     expect(fs.readdirSync(exportPath)).toEqual(['Held Novel.md'])

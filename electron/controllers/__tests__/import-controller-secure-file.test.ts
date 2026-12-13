@@ -184,7 +184,7 @@ describe('novel import external-file capability', () => {
     {
       fileName: 'damaged.epub',
       archive: Buffer.from('not a zip archive'),
-      error: '没有导入。这个 EPUB 文件坏了或格式不标准，读不出正文。请点「选择」换一个文件，或先把它另存为 .txt 再导入。',
+      error: '没有导入，EPUB 读不出正文。请换文件或转成 .txt。',
     },
     {
       fileName: 'protected.epub',
@@ -201,7 +201,7 @@ describe('novel import external-file capability', () => {
           </manifest><spine><itemref idref="chapter"/></spine></package>`,
         'chapter.xhtml': '<html><body><p>Encrypted placeholder</p></body></html>',
       }),
-      error: '该 EPUB 受 DRM 或加密保护，无法导入。请使用无 DRM 的 EPUB 或文本文件。',
+      error: '这个 EPUB 有加密保护，请换没加密的或用文本文件。',
     },
   ])('shows a safe actionable error for $fileName', async ({ fileName, archive, error }) => {
     const selected = path.join(temporaryRoot, fileName)
@@ -311,7 +311,7 @@ describe('novel import external-file capability', () => {
 
     expect(result).toEqual({
       success: false,
-      error: '所选文件一共超过 10 字节，读不进来。请拆成几个小文件，分几次导入。',
+      error: '文件一共超过 10 字节，请分几次导入。',
     })
     expect(readText).not.toHaveBeenCalled()
     expect(grants.activeCount()).toBe(0)
@@ -340,7 +340,7 @@ describe('novel import external-file capability', () => {
 
     expect(result).toEqual({
       success: false,
-      error: '所选文件一共超过 10 字节，读不进来。请拆成几个小文件，分几次导入。',
+      error: '文件一共超过 10 字节，请分几次导入。',
     })
     expect(readText.mock.calls.map(([capability, maxBytes]) => ({
       relativePath: capability.relativePath,
@@ -453,7 +453,7 @@ describe('拆书导入读不了文件时说出原因（#763）', () => {
     fs.truncateSync(file, 128 * 1024 * 1024 + 1)
     await expect(importFailure(file, nodeTestSecureFileSystem)).resolves.toEqual({
       success: false,
-      error: '所选文件一共超过 128 MB，读不进来。请拆成几个小文件，分几次导入。',
+      error: '文件一共超过 128 MB，请分几次导入。',
     })
   })
 

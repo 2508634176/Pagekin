@@ -13,15 +13,15 @@ const RAW = /SqliteError|malformed|EBUSY|EPERM|EACCES|SQLITE_|PROJECT_|resource 
 const COPY = {
   zh: {
     title: '打开作品失败',
-    damaged: '作品文件已损坏，打不开。导出过存档的，可以在设置的「项目备份」里点「从本地存档恢复副本」。',
-    locked: `作品文件正被别的程序占用，这次没能打开。稍等几秒，再点「打开《${name}》」。`,
-    denied: '没有权限读取作品文件，打不开。请检查作品文件夹的权限，或把文件夹移到有权限的位置再打开。',
+    damaged: '作品文件坏了。有存档可到「设置 → 项目备份」恢复。',
+    locked: `打不开，文件正被别的程序占用。请过几秒再打开《${name}》。`,
+    denied: '没有权限读作品文件，请检查文件夹权限。',
   },
   en: {
     title: 'Couldn’t open the book',
-    damaged: 'The book’s files are damaged, so it can’t be opened. If you exported an archive, go to Settings > Project backup and click Restore a copy from local archive.',
-    locked: `Another program is using the book’s files, so it could not be opened this time. Wait a few seconds, then click Open “${name}” again.`,
-    denied: 'There is no permission to read the book’s files, so it can’t be opened. Check the book folder’s permissions, or move the folder to a location you can access and open it again.',
+    damaged: 'The book’s files are damaged. If you have an archive, restore it in Settings > Project backup.',
+    locked: `Can’t open: another program is using the files. Open “${name}” again in a few seconds.`,
+    denied: 'No permission to read the book’s files. Check the folder permissions.',
   },
 }
 

@@ -99,8 +99,8 @@ describe('模型设置失败时给作者看的说明', () => {
   afterEach(() => { useLocaleStore.setState({ locale: originalLocale }) })
 
   it.each([
-    ['zh-CN', '项目已切换或重新打开', '模型删除失败', '删除模型失败：出了意外问题，暂时说不清原因。请再试一次。'],
-    ['en-US', 'The project was switched or reopened', 'Could not delete the model', 'Could not delete the model. Something unexpected went wrong. Try again.'],
+    ['zh-CN', '作品切换过', '模型删除失败', '删除模型失败：出了意外问题，暂时说不清原因。请再试一次。'],
+    ['en-US', 'The book was switched', 'Could not delete the model', 'Could not delete the model. Something unexpected went wrong. Try again.'],
   ] as const)('%s 界面：删除模型被会话守卫拒绝时显示登记的说明，未登记的码和没有原因时都用这里的兜底', async (locale, stale, title, fallback) => {
     useLocaleStore.setState({ locale })
     for (const [error, shown] of [
@@ -121,7 +121,7 @@ describe('模型设置失败时给作者看的说明', () => {
     mocks.invoke.mockResolvedValue({ success: false, failure: { code: 'PROJECT_SESSION_STALE' } })
     await expect(useLLMStore.getState().setDefaultModel('new-model')).resolves.toBe(false)
     const [message, options] = mocks.alertError.mock.calls[0]
-    expect(message).toMatch(/^The project was switched or reopened/u)
+    expect(message).toMatch(/^The book was switched or reopened/u)
     expect(options).toEqual({ title: 'Model settings could not be saved' })
   })
 })

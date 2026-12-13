@@ -511,8 +511,8 @@ describe('reference import failures', () => {
     expect(mocks.commitReferenceImportReceipt).not.toHaveBeenCalled()
   })
   it.each([
-    ['en-US', 'KNOWLEDGE_BASE_REFERENCE_RECEIPT_CONFLICT', 'could not be added to the knowledge base'],
-    ['zh-CN', 'KNOWLEDGE_BASE_REFERENCE_VERIFY_FAILED', '没能写进知识库'],
+    ['en-US', 'KNOWLEDGE_BASE_REFERENCE_RECEIPT_CONFLICT', 'This chapter was not imported'],
+    ['zh-CN', 'KNOWLEDGE_BASE_REFERENCE_VERIFY_FAILED', '这一章没导入'],
   ])('summarizes %s %s in the run language without showing the code', async (locale, code, expected) => {
     mocks.getRun.mockReturnValue({ locale })
     mocks.run.mockImplementation(async (operation: (kb: { importReferenceText: () => Promise<unknown> }) => unknown) =>
@@ -534,7 +534,7 @@ describe('reference import failures', () => {
       success: false,
       errorCode: 'IMPORT_RUN_EXECUTION_STALE',
       failure: { code: 'IMPORT_RUN_EXECUTION_STALE' },
-      error: 'This import was taken over by another window, or it paused after going unresponsive, so this window can no longer write to it. Resume the import from the import dialog.',
+      error: 'The import stopped in this window. Continue the import in Novel breakdown & imitation.',
     })
     expect(mocks.run).not.toHaveBeenCalled()
   })

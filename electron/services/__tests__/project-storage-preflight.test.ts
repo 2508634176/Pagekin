@@ -26,17 +26,17 @@ describe('project storage preflight failure seam', () => {
     })
   })
 
-  it('路径过深的说明过 IPC 后按界面语言显示，旧 error 字段与 master 相同', () => {
+  it('路径过深的说明过 IPC 后按界面语言显示，旧 error 字段用同一句', () => {
     for (const [storage, zh] of [
-      ['project', '项目路径过深，打不开项目数据库。请把项目文件夹移到靠近磁盘根目录处（例如 D:\\Novels），路径不超过 120 个字符。'],
-      ['knowledge-base', '项目路径过深，知识库不可用，项目内容仍可打开和导出。请把项目文件夹移到靠近磁盘根目录处（例如 D:\\Novels），路径不超过 120 个字符。'],
+      ['project', '路径超过 120 字符，请把作品移到 D:\\Novels 下。'],
+      ['knowledge-base', '路径超过 120 字符，知识库不可用。请移到短路径。'],
     ] as const) {
       const shown = projectStoragePreflightFailure(new ProjectStoragePreflightError(250, 120, storage))!
       expect(shown.error).toBe(zh)
       const received = wireFailure(publicWireFailure(JSON.parse(JSON.stringify(shown.failure))))!
       expect(failureText('zh-CN' as ErrorDisplayLocale, received)).toBe(zh)
-      expect(failureText('en-US' as ErrorDisplayLocale, received)).toMatch(/^The project path is too deep.* at most 120 characters\.$/u)
-      expect(failureText('ja-JP' as ErrorDisplayLocale, received)).toContain('120 文字以内')
+      expect(failureText('en-US' as ErrorDisplayLocale, received)).toContain('over 120 characters')
+      expect(failureText('ja-JP' as ErrorDisplayLocale, received)).toContain('120 文字を超えて')
     }
   })
 

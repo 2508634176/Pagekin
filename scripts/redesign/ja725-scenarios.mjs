@@ -68,7 +68,7 @@ export const JA725_SCENARIOS = {
       { lang: observed.lang, selected: observed.selected, saved: observed.saved, langAfterReload: observed.langAfterReload },
       { lang: 'ja-JP', selected: '日本語', saved: 'ja-JP', langAfterReload: 'ja-JP' },
     )
-    assert.match(observed.missing, /プロジェクトフォルダーが見つかりません/u, '已登记错误码按日文目录说明')
+    assert.match(observed.missing, /作品フォルダーが見つかりません/u, '已登记错误码按日文目录说明')
     assert.doesNotMatch(observed.missing, /[A-Z]{3,}_[A-Z]/u, '报错不露错误码')
     assert.deepEqual(observed.back, { lang: 'zh-CN', saved: 'zh-CN' })
     return observed

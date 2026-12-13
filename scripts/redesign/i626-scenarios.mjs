@@ -27,8 +27,7 @@ export const I626_SCENARIOS = {
     const shown = (await notice.innerText()).trim()
 
     assert.doesNotMatch(shown, /LEGACY_IMPORT/u, `提示不露原码，实际：${shown}`)
-    assert.match(shown, /不是旧版项目/u, `提示说明这个文件夹不是旧版项目，实际：${shown}`)
-    assert.match(shown, /原文件没有改动/u, `提示说明原文件没动，实际：${shown}`)
+    assert.match(shown, /不是旧项目/u, `提示说明这个文件夹不是旧项目，实际：${shown}`)
     assert.ok(!shown.includes(folder), `提示不带路径，实际：${shown}`)
     for (const button of ['小说拆解与仿写', '打开作品']) {
       assert.match(shown, new RegExp(`「${button}」`, 'u'), `提示点名入口「${button}」，实际：${shown}`)

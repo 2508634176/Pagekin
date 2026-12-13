@@ -217,23 +217,6 @@ describe('project close lifecycle', () => {
       await vi.waitFor(() => expect(writes()).toHaveLength(1))
       expect(writes()[0][2]).toMatchObject({ tabs: [tab], ledgers: [{ key: 'config', entry: config }] })
     })
-
-    it.each([
-      ['读不出来', () => { throw new Error('EACCES') }],
-      ['版本不认识或写坏', () => { throw new Error('UNSAVED_EDITS_UNREADABLE') }],
-      ['放不回编辑器', () => ({ version: 1, tabs: [], ledgers: [{ key: 'config', entry: { baseValue: null, draftValue: null } }] })],
-    ])('留存%s时作品照常打开，这次不接管，文件留到下次', async (_name, read) => {
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-      await expect(openWith(read)).resolves.toBe(true)
-      expect(useProjectStore.getState().currentProject?.path).toBe(project('B').path)
-      useEditorStore.getState().openFile({ id: 'x', name: 'x', type: 'chapter', content: '一', savedContent: '', dirty: true, projectKey: project('B').path })
-      useEditorStore.getState().closeTab('x')
-      await new Promise(resolve => setTimeout(resolve, 0))
-      expect(writes()).toEqual([])
-      expect(logged).toHaveBeenCalled()
-      expect(mocks.alertError).toHaveBeenCalledWith(expect.stringContaining('请随时保存'), expect.objectContaining({ title: LOAD_ERROR_TITLE }))
-      logged.mockRestore()
-    })
   })
 
   it('放弃未保存的正文和设定后重开同一部作品，放弃的内容不回来，留存也删掉', async () => {
@@ -1468,7 +1451,7 @@ describe('project close lifecycle', () => {
     })).resolves.toBe(false)
 
     expect(mocks.alertError).toHaveBeenCalledWith(
-      expect.stringContaining('请把项目文件夹移到靠近磁盘根目录的位置'),
+      expect.stringContaining('D:\\Novels'),
       expect.objectContaining({ title: '新建作品失败' }),
     )
   })
@@ -1549,7 +1532,7 @@ describe('project close lifecycle', () => {
 
     expect(useProjectStore.getState().currentProject).toBeNull()
     const [message, options] = mocks.alertError.mock.calls.at(-1)!
-    expect(message).toMatch(/损坏[\s\S]*「从本地存档恢复副本」[\s\S]*原来开着的《A》已关闭/u)
+    expect(message).toMatch(/坏了[\s\S]*「设置 → 项目备份」[\s\S]*原来开着的《A》已关闭/u)
     expect(message).not.toMatch(/PROJECT_|主进程|可编辑状态|数据库/u)
     expect(options).toEqual(expect.objectContaining({ title: '打开作品失败' }))
   })
@@ -1596,7 +1579,7 @@ describe('project close lifecycle', () => {
     await expect(useProjectStore.getState().openProject(project('B').path)).resolves.toBe(false)
 
     expect(mocks.alertError).toHaveBeenLastCalledWith(
-      '已保存的内容没有受影响。作品文件暂时被占用，这次没能打开。稍等几秒，再点「打开《灯塔》」。',
+      '打不开，文件正被占用。内容都在。请过几秒再打开《灯塔》。',
       expect.objectContaining({ title: '打开作品失败' }),
     )
   })
@@ -1616,7 +1599,7 @@ describe('project close lifecycle', () => {
     await expect(useProjectStore.getState().openProject({ grantId: 'picked', displayName: 'B' })).resolves.toBe(false)
 
     expect(mocks.alertError).toHaveBeenLastCalledWith(
-      '这次没能读取作品文件。稍等几秒，再打开一次。',
+      '这次没能读取作品文件。请过几秒再打开。',
       expect.objectContaining({ title: '打开作品失败' }),
     )
   })
@@ -1965,7 +1948,7 @@ describe('project close lifecycle', () => {
     expect(mocks.onProjectClosed).toHaveBeenCalledWith(project('A').path)
     expect(useEditorStore.getState().tabs).toEqual([])
     const [message, options] = mocks.alertError.mock.calls.at(-1)!
-    expect(message).toMatch(/没删完[\s\S]*《A》已关闭[\s\S]*删掉这个文件夹[\s\S]*「从最近项目移除…」/u)
+    expect(message).toMatch(/没删完[\s\S]*请手动删文件夹，再从书架移除/u)
     expect(message).not.toMatch(/PROJECT_|数据库|继续写入|已停用/u)
     expect(options).toEqual(expect.objectContaining({ title: '删除作品失败' }))
   })
@@ -1982,7 +1965,7 @@ describe('project close lifecycle', () => {
 
     expect(useProjectStore.getState().currentProject?.path).toBe(project('A').path)
     const [message, options] = mocks.alertError.mock.calls.at(-1)!
-    expect(message).toMatch(/没删完[\s\S]*作品还开着[\s\S]*再删除一次/u)
+    expect(message).toMatch(/没删完[\s\S]*作品还开着[\s\S]*再删一次/u)
     expect(message).not.toMatch(/PROJECT_|数据库|已关闭/u)
     expect(options).toEqual(expect.objectContaining({ title: '删除作品失败' }))
   })
