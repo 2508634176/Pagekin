@@ -6,8 +6,6 @@ import { holdBlueprintDispatch, importRoot, readDb, referenceNovel, writeDb } fr
 import { seedStageSample } from './scenarios.mjs'
 import { STAGE_SAMPLE } from './stage-sample.mjs'
 
-// 845 PR-F：导入停下的说明按运行开始时的界面语言写，停下后切换界面语言不改变已有说明。
-
 const LABELS = {
   zh: { menu: `《${STAGE_SAMPLE.name}》作品菜单`, item: '小说拆解与仿写…', dialog: '小说拆解与仿写', choose: '选择', start: chapters => `导入当前项目（${chapters} 章）` },
   en: { menu: `“${STAGE_SAMPLE.name}” menu`, item: 'Novel breakdown & imitation…', dialog: 'Novel analysis and style study', choose: 'Choose', start: chapters => `Import into current project (${chapters} chapters)` },

@@ -390,7 +390,7 @@ describe('Windows official in-app update E2E contract', () => {
     expect(workflow).toContain('v0.6.0')
 
     expect(powershell).toContain('smoke-win-installer.ps1')
-    expect(powershell).toContain('monitor-win-release-gate.ps1')
+    expect(orchestration).toContain('monitor-win-release-gate.ps1')
     expect(powershell).toContain('AI_NOVEL_VELA_HOME')
     expect(powershell).toContain('Get-FileHash')
     expect(powershell).toContain('--remote-debugging-port')

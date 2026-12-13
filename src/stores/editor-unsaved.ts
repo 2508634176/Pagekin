@@ -34,7 +34,6 @@ export function countUnsavedEditorItems(
         }
       }
     } catch {
-      // 损坏账本不能被当作可安全更新；保留一个阻断项。
       dirtyItems.add(`ledger:${ledgerKey}`)
     }
   }

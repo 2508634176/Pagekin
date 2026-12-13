@@ -84,7 +84,6 @@ const promptAndExit = ({ promptFirst }) => ({ model: false, setup: seedStageSamp
   if (promptFirst) {
     await app.evaluate(() => globalThis.__rdx3ClearGate.release())
     await prompt.waitFor({ state: 'visible' })
-    // 失败说明只有一句，撑高说明区，让提示的上下沿露在退出确认外面
     await prompt.locator('.pi-dialog-message').evaluate(element => { element.style.minHeight = '420px' })
     await shell.requestWindowClose(app)
     await exit.waitFor({ state: 'visible' })

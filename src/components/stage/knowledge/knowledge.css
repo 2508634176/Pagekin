@@ -1,4 +1,3 @@
-/* ================= 知识库：资料 / 原文 / 查找 ================= */
 .stage-kb-frame {
   container-type: inline-size;
   min-height: 0;
@@ -42,7 +41,6 @@
   color: var(--ink-3);
 }
 
-/* 文字居中、两边留白收窄，240px 的资料栏里英文文案还能排一行；窄到 200px 放不下时折成两行，不伸出按钮 */
 .stage-kb-docs .stage-kb-import {
   width: 100%;
   height: auto;
@@ -54,7 +52,6 @@
   white-space: normal;
 }
 
-/* 窄资料栏放不下两项时（英文文案、上千章的计数）各占一行，文案和计数都不截断 */
 .stage-kb-docs .pi-seg {
   display: flex;
   flex-wrap: wrap;
@@ -136,7 +133,6 @@
   margin: 0;
 }
 
-/* 同上：清空按钮的英文文案在窄资料栏里折行，不伸出危险区的框 */
 .stage-kb-danger .pi-btn {
   height: auto;
   min-height: 28px;
@@ -327,7 +323,6 @@
   text-underline-offset: 3px;
 }
 
-/* 运行侧页展开后内容区变窄：查找挪到原文下方，原文保持可读的宽度 */
 @container (max-width: 1040px) {
   .stage-kb {
     grid-template-columns: 240px minmax(0, 1fr);
@@ -346,7 +341,6 @@
   }
 }
 
-/* 1280 宽且运行侧页开着时内容区约 610px：资料列与原文的边距都收一些，原文仍有可读的宽度 */
 @container (max-width: 680px) {
   .stage-kb {
     grid-template-columns: 200px minmax(0, 1fr);

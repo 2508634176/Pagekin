@@ -15,7 +15,7 @@ const week: Grammar<WeekLabel> = { grammar: /^20\d{2}-W(?:0[1-9]|[1-4]\d|5[0-3])
 const appVersion: Grammar<AppVersion> = { grammar: /^\d{1,3}\.\d{1,3}\.\d{1,3}(?:-Preview)?$/ }
 const reportId = /^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/
 
-const platform = ['windows', 'macos'] as const
+const platform = ['windows', 'macos', 'linux'] as const
 const yesOrNo = [true, false] as const
 
 const FORMAT_1 = {

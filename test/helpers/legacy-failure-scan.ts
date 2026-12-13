@@ -6,9 +6,7 @@ import { REPO_ROOT, repoSourceFiles } from './repo-source-files.ts'
 export const LEGACY_FAILURE_CALLS = ['displayedErrorMessage', 'appErrorMessage', 'knownAppErrorMessage', 'authorOwned'] as const
 export type LegacyFailureKind = typeof LEGACY_FAILURE_CALLS[number]
 
-/** 已删掉的旧失败约定（#845 PR-H2）：生产代码里再出现这些名字即红。 */
 export const REMOVED_FAILURE_NAMES = ['englishWithReason', 'LegacyReason', 'legacyReasonText', 'unregisteredCodeMessage', 'WIRE_EXCLUDED_KEYS', 'DIRECT_CHANNELS'] as const
-/** 已删掉的目录键与名单文件：字符串里再出现即红。 */
 export const REMOVED_FAILURE_STRINGS = ['error.unknown', 'direct-channels'] as const
 export type LegacyFailureCounts = Record<string, Partial<Record<LegacyFailureKind, number>>>
 
@@ -42,7 +40,6 @@ export function legacyFailureCounts(file: string, text: string): Partial<Record<
   return counts
 }
 
-/** 旧失败约定的入口：删掉的名字、目录键、名单文件，以及只装原文的 { legacy } 对象。 */
 export function removedFailureEntries(file: string, text: string): string[] {
   const found: string[] = []
   walk(file, text, (node, source) => {
@@ -59,7 +56,6 @@ const propertyName = (name: ts.PropertyName) => ts.isIdentifier(name) || ts.isSt
 const isLegacyKey = (property: ts.ObjectLiteralElementLike) =>
   (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) && propertyName(property.name) === 'legacy'
 
-/** 带 legacy 键的对象字面量写在哪都算；只豁免还带别的具名键的对照表（如来源标签表）。 */
 const isLegacyReason = (node: ts.Node) => ts.isObjectLiteralExpression(node) && node.properties.some(isLegacyKey)
   && node.properties.every(property => isLegacyKey(property) || ts.isSpreadAssignment(property))
 
@@ -106,7 +102,6 @@ function isCaughtValue(expression: ts.Expression): boolean {
   return false
 }
 
-/** 参数原样进作者看到的说明的调用：作者数据，或本应用写好的整句。 */
 const OWNED_TEXT_CALLS = new Set(['authorOwned', 'writtenNote'])
 
 export function rawTextInNoteArguments(file: string, text: string): string[] {
@@ -142,7 +137,6 @@ export function currentLegacyFailureCounts(): LegacyFailureCounts {
 const REWRITTEN_FIELDS = new Set(['code', 'errorCode', 'message'])
 const fieldName = (name: ts.Node | undefined) => name && (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) ? name.text : undefined
 
-/** 造完错误之后再改 code、errorCode 或 message 的写法（this 除外）。 */
 export function failureRewrites(file: string, text: string): string[] {
   if (!file.startsWith('src/')) return []
   const found: string[] = []

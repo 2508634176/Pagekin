@@ -10,7 +10,6 @@ import { STAGE_SAMPLE } from './stage-sample.mjs'
 
 const CHAPTERS = 15
 
-// 导入当前项目只补没有蓝图的章（#855），预置蓝图会让这些章被跳过。
 const seedWithoutBlueprints = context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
   assert.equal((await invoke(page, 'db:blueprint-clear-all', path, session)).success, true)
 } })

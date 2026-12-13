@@ -8,13 +8,14 @@ describe('usageStatsSetup', () => {
   it('正式安装包发往接收地址，启动两分钟后检查', () => {
     expect(usageStatsSetup(installed)).toEqual({ endpoint: 'https://stats.orz.md/report', startDelayMs: 120_000, platform: 'windows' })
     expect(usageStatsSetup({ ...installed, platform: 'darwin' })?.platform).toBe('macos')
+    expect(usageStatsSetup({ ...installed, platform: 'linux' })?.platform).toBe('linux')
   })
 
   it.each([
     ['开发运行', { ...installed, packaged: false }],
     ['隔离数据目录', { ...installed, env: { AI_NOVEL_APP_DATA_HOME: 'C:/isolated' } }],
     ['换了用户数据目录', { ...installed, userDataOverridden: true }],
-    ['没有安装包的平台', { ...installed, platform: 'linux' }],
+    ['没有安装包的平台', { ...installed, platform: 'freebsd' }],
   ])('%s不启用', (_case, input) => {
     expect(usageStatsSetup(input)).toBeNull()
   })

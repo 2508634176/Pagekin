@@ -1,7 +1,3 @@
-/*
- * 写作此章的拆分主按钮与小弹层。视觉基准是 claude-design/Blueprint.dc.html 的「写第 N 章」按钮组，
- * 弹层内容按 prototype/chapter-todo.html：本次模型、作者微操指导、折叠的更多，以及一致性预检。只引用纸墨令牌。
- */
 .stage-write-pop {
   width: 360px;
   gap: var(--s-4);
@@ -141,7 +137,6 @@
   color: var(--ink-3);
 }
 
-/* ================= 一致性预检 ================= */
 .stage-preflight {
   display: flex;
   flex-direction: column;

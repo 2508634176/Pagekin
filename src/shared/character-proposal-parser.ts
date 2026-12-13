@@ -13,7 +13,6 @@ function uniqueKeys(keys: readonly string[]): void {
   if (keys.some(key => !key.trim()) || new Set(keys).size !== keys.length) throw new Error('CHARACTER_PROPOSAL_KEYS_INVALID')
 }
 
-/** The caller proves ledger ownership/currentness. This parser proves source-local coverage only. */
 export function parseArchitectureCharacterProposal(input: {
   manifest: CharacterProposalArtifact; details: readonly CharacterProposalArtifact[]
 }, version: ArchitectureDerivationVersion = 2): ParsedProposal[] {
@@ -124,7 +123,6 @@ function findCompleteJsonObjectEnd(source: string, start: number): number | unde
   return undefined
 }
 
-/** Review generation skips whole arrays instead of selecting their inner objects; character defaults stay unchanged. */
 // i18n-exempt: 调用方 catch 后改走重建或给出按语言的说明，不显示这条原文
 export function extractSingleCompleteJsonObject(content: string, excludeArrayRoots = false): string {
   const source = stripThinkingTags(content).trim()
@@ -369,8 +367,6 @@ export function decodeCharacterDetails(content: string, version: ArchitectureDer
         ...candidate.currentState,
         keyItems: normalizeDetailStringList(candidate.currentState.keyItems, '、'),
         recentEvents: normalizeDetailStringList(candidate.currentState.recentEvents, '；'),
-        // Architecture generation describes the pre-chapter baseline. A
-        // model-supplied future chapter must never become persisted fact.
         updatedAtChapter: 0,
       }
       for (const field of CHARACTER_STATE_TEXT_FIELDS) {

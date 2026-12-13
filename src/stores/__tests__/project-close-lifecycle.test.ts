@@ -161,7 +161,6 @@ beforeEach(() => {
   })
 })
 
-/** 没标记的失败显示的通用说明；原文只进日志。 */
 const GENERIC = '出了意外问题，暂时说不清原因。请再试一次。'
 
 describe('project close lifecycle', () => {

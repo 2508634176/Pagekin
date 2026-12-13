@@ -1,5 +1,3 @@
-/* ================= 表单控件（设定页、设置页共用） ================= */
-/* 画板 Setup.dc.html 的 .ctl：40px 高、10px 圆角的纸面控件。 */
 .stage-shell .stage-select,
 .stage-shell .stage-setup .pi-input,
 .stage-shell .stage-settings .pi-input {

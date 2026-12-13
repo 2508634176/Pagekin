@@ -47,6 +47,11 @@ describe('acceptUsageReport', () => {
     expect(acceptUsageReport(report)).toEqual(report)
   })
 
+  it.each(['windows', 'macos', 'linux'])('收下来自 %s 的报告', platform => {
+    const report = withField('platform', platform)
+    expect(acceptUsageReport(report)).toEqual(report)
+  })
+
   it('任何一个字段填入作品文字都拒收', () => {
     for (const report of [weekly, step, failure]) {
       for (const name of Object.keys(report.fields)) {
@@ -61,7 +66,7 @@ describe('acceptUsageReport', () => {
     ['字段里多一项', withField('title', '某书')],
     ['少一个字段', withoutField('usedExport')],
     ['信封里多一项', { ...weekly, deviceId: id }],
-    ['未知选项', withField('platform', 'linux')],
+    ['未知选项', withField('platform', 'freebsd')],
     ['用数字代替是否', withField('usedExport', 1)],
     ['不存在的周', withField('week', '2027-W54')],
     ['版本号带附加文字', withField('appVersion', '1.5.6-secret')],

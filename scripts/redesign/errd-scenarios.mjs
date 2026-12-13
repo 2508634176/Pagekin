@@ -10,7 +10,6 @@ import { untilGateHolds } from './scenarios.mjs'
 const settle = page => page.waitForTimeout(400)
 
 export const ERRD_SCENARIOS = {
-  // 英文界面下情节大纲途中改模型设置：失败卡给出「去架构页重新生成」，说明全英文、不露码。
   'errd-outline-model-change-en': { model: true, setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async ({ page, invoke, fake, shoot }) => {
     await arch.open(page)
     await arch.primary(page).click()

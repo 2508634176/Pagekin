@@ -449,7 +449,7 @@ export class WebDavBackupService {
     } finally {
       if (handle) await releaseWebDavResource(handle)
       try { fs.unlinkSync(temporary) } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { /* Preserve the operation error. */ }
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { }
       }
     }
   }

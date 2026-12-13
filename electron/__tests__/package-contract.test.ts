@@ -60,6 +60,9 @@ describe('release dependency contract', () => {
     expect(linux).toContain('"target": [{ "target": "deb", "arch": ["x64"] }]')
     expect(linux).toContain('"artifactName": "ai-novel-writer-linux-x64-${version}.${ext}"')
     expect(linux.match(/[\w.+-]+@[\w.-]+/g)).toEqual(['257484394+EthanYoQ@users.noreply.github.com'])
+    expect(linux).toContain('"synopsis": "书童 Pagekin')
+    expect(linux).toContain('"fpm": ["--license=GPL-3.0"]')
+    expect(linux).not.toContain('AI Novel Writer')
     expect(linux).toContain(`"StartupWMClass": "${(pkg as { name?: string }).name}"`)
   })
 

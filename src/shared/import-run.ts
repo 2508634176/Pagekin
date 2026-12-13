@@ -305,7 +305,6 @@ export interface ImportRunSnapshot {
   stage: ImportRunStage
   status: ImportRunStatus
   completedBatches: Partial<Record<ImportRunStage, string[]>>
-  /** 上次失败的码与目录键（#942）。没有失败、旧记录存的是句子时都没有这一项。 */
   lastFailure?: WireFailure
   resumable: boolean
   cancelRequested: boolean

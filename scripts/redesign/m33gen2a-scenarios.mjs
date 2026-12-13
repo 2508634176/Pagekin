@@ -10,7 +10,6 @@ export const M33GEN2A_SCENARIOS = {
     assert.equal((await invoke(page, 'config:set', { locale: 'en-US' })).success, true)
     await reload()
     await stage.openFromLibraryEn(page, STAGE_SAMPLE.name)
-    // 只伪造入参，让主进程 owner 真实拒绝，失败仍走 handle()。
     assert.ok(await app.evaluate(({ ipcMain }) => {
       const handlers = ipcMain._invokeHandlers
       const original = handlers.get('generation:execute')
@@ -34,7 +33,6 @@ export const M33GEN2A_SCENARIOS = {
     assert.match(shown, /something unexpected went wrong/u)
     return { shown }
   }, after: async ({ app }) => {
-    // 还原 generation:execute，同一轮后面的场景照常生成。
     await app.evaluate(({ ipcMain }) => {
       ipcMain._invokeHandlers.set('generation:execute', globalThis.__m33gen2aExecute)
       delete globalThis.__m33gen2aExecute

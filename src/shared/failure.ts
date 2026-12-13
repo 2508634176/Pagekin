@@ -50,7 +50,6 @@ export type Failure =
   | ({ readonly code?: undefined; readonly note: AuthorNote } & FailureExtras)
 
 declare const wireKeyBrand: unique symbol
-/** 只有 wireNote() 造得出。 */
 export type WireNoteKey = string & { readonly [wireKeyBrand]: true }
 export interface WireNote { readonly key: WireNoteKey; readonly params?: NoteParams }
 export interface WireFailure { readonly code: FailureCode; readonly note?: WireNote }
@@ -76,7 +75,6 @@ export function codeOf(failure: Failure): FailureCode | undefined {
 
 const CODE_ONLY = /^(?:Error invoking remote method '[^']+': )?(?:[A-Za-z]*Error: )?([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)$/u
 
-/** 码后面的文件名只认提示词文件的命名，别的后缀不当作文件名。 */
 export const PROMPT_FILE_NAME = /^[a-z0-9_]+(?:\.(?:zh-CN|en-US))?\.json$/u
 const DAMAGED_PROMPT = /^(?:Error invoking remote method '[^']+': )?(?:[A-Za-z]*Error: )?GENERATION_PROMPT_INVALID:(\S+)$/u
 

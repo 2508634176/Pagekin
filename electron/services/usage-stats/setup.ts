@@ -6,7 +6,7 @@ export const USAGE_STATS_TEST_ENDPOINT_VARIABLE = 'AI_NOVEL_USAGE_STATS_TEST_END
 
 const START_DELAY_MS = 2 * 60_000
 const TEST_START_DELAY_MS = 500
-const PLATFORMS: Readonly<Record<string, UsageProfile['platform']>> = { win32: 'windows', darwin: 'macos' }
+const PLATFORMS: Readonly<Record<string, UsageProfile['platform']>> = { win32: 'windows', darwin: 'macos', linux: 'linux' }
 
 export interface UsageStatsSetup {
   readonly endpoint: string
