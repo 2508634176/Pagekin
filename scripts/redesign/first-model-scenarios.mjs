@@ -58,7 +58,7 @@ const button = (page, name) => stage.root(page).getByRole('button', { name, exac
 async function failOnce(page, copy) {
   await keyField(page).fill('sk-wrong')
   await button(page, copy.save).click()
-  await page.getByText(copy.failed, { exact: true }).waitFor({ state: 'visible', timeout: 30_000 })
+  await stage.connectionFailure(page).filter({ hasText: copy.failed }).waitFor({ state: 'visible', timeout: 30_000 })
   await button(page, copy.anyway).scrollIntoViewIfNeeded()
   assert.equal(await starStrip(stage.root(page)).count(), 1, '表单里只有一条 Star 条')
 }

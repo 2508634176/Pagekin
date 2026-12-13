@@ -345,7 +345,7 @@ export const REFS_SCENARIOS = {
     await page.getByPlaceholder('sk-...').fill('wrong-key-for-connection-test')
     const before = fake.requests.length
     await page.getByRole('button', { name: 'Test connection', exact: true }).click()
-    const result = page.getByText(/^This API key does not work/u)
+    const result = stage.connectionFailure(page)
     await result.waitFor({ state: 'visible', timeout: 15_000 })
     const observed = { result: await result.innerText(), lang: await page.evaluate(() => document.documentElement.lang) }
     await shoot('models-test-connection-en')

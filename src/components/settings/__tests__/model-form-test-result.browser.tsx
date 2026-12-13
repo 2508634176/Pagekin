@@ -226,6 +226,23 @@ describe('同一个原因在表单里只报一次（#1271）', () => {
     expect(occurrences(LIST_UNAVAILABLE)).toBe(1)
     expect(occurrences(KEY_REJECTED)).toBe(1)
   })
+
+  it('列表说 Key 不可用、测试说没有这个模型：原因不同，两句都显示', async () => {
+    useLLMStore.setState({ discoverModels: async () => ({ success: false, reason: 'auth' }) })
+    await renderForm('zh-CN', async () => ({ success: false, failure: { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote('error.connectionTestModelNotFound', { status: 404 }) } }))
+    await click('获取模型列表')
+    await click('测试连接')
+    expect(occurrences(KEY_REJECTED)).toBe(1)
+    expect(occurrences('没有这个模型，请换一个模型名称。')).toBe(1)
+  })
+
+  it('测试失败后再取一次列表，新的失败照样显示', async () => {
+    useLLMStore.setState({ discoverModels: async () => ({ success: false, reason: 'auth' }) })
+    await renderForm('zh-CN', rejected)
+    await click('测试连接')
+    await click('获取模型列表')
+    expect(occurrences(KEY_REJECTED)).toBe(2)
+  })
 })
 
 describe('模型表单里的 Star 条（#1220、#1248）', () => {

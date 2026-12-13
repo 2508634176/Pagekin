@@ -270,7 +270,7 @@ it('没有模型时点写作：提示只出现一次，「去设置」打开添�
     await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
     const popover = page.getByRole('dialog', { name: '本次写作选项' })
     await expect.element(popover).toBeVisible()
-    expect([...popover.element().querySelectorAll('[role="alert"]')].map(node => node.textContent)).toEqual(['还没有可用的 AI 模型，请到「设置 → AI 模型」配置。'])
+    expect([...popover.element().querySelectorAll('[role="alert"]')].map(node => node.textContent)).toEqual(['没有可用模型，请到「设置 → AI 模型」添加或设为默认。'])
     expect(startWorkflow).not.toHaveBeenCalled()
 
     await act(async () => popover.getByRole('button', { name: '去设置' }).click())

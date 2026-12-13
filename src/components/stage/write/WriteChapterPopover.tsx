@@ -61,7 +61,7 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
 
   const generationModels = models.filter(isGenerationModel)
   const selectedModelId = modelId ?? preferredGenerationModelId(models, draftingModelId)
-  const modelError = generationModelError(models, selectedModelId, text)
+  const modelError = generationModelError(models, selectedModelId)
   const userGuidance = guidance ?? blueprint.userGuidance
 
   useEffect(() => {

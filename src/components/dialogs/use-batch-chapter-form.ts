@@ -30,6 +30,7 @@ import {
   preferredGenerationModelId,
 } from '../../services/chapter-write-launch'
 import { failureText, displayedErrorMessage } from '../../i18n/app-errors'
+import { translate } from '../../i18n/core'
 
 export interface BatchChapterProps {
   isOpen: boolean
@@ -70,7 +71,7 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
   const fallbackGenerationModelId = preferredGenerationModelId(models, draftingModelId)
   const selectedGenerationModelId = generationModelId ?? fallbackGenerationModelId
   const selectedGenerationModel = generationModels.find(model => model.id === selectedGenerationModelId)
-  const modelSelectionError = generationModelError(models, selectedGenerationModelId, text)
+  const modelSelectionError = generationModelError(models, selectedGenerationModelId)
 
   useEffect(() => {
     if (!isOpen) return
@@ -207,11 +208,7 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
         frozenSelectedGenerationModelId,
       )
       if (!frozenGenerationModelId) {
-        setError(text(
-          '所选 AI 模型不能用了，请重新选择。',
-          'The selected model is unavailable. Choose another one.',
-          '選択したAIモデルは使えません。選び直してください。',
-        ))
+        setError(translate(currentInterfaceLocale(), 'error.generationModelUnavailable'))
         return
       }
       const workflow = createBatchChapterWorkflow({

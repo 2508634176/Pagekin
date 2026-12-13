@@ -151,6 +151,15 @@ describe('角色卡导入入口', () => {
     expect(start).not.toHaveBeenCalled()
   })
 
+  it('有模型但没选默认时，也说清可以设为默认', async () => {
+    const warning = vi.spyOn(toast, 'warning').mockImplementation(() => {})
+    useLLMStore.setState({ models: [model], defaultModelId: null, stageModelIds: {} })
+    await paste('姓名：林舟')
+    await click('AI 提取并预览')
+    expect(warning).toHaveBeenCalledWith('没有可用模型，请到「设置 → AI 模型」添加或设为默认。')
+    expect(start).not.toHaveBeenCalled()
+  })
+
   it('确认外发时导航离开，回来后仍恢复粘贴内容和已选文件', async () => {
     invoke.mockImplementation((channel: string) => Promise.resolve(channel === 'dialog:select-knowledge-files'
       ? [{ grantId: 'grant', displayName: '角色.txt' }]

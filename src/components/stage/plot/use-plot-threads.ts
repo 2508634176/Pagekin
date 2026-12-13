@@ -192,11 +192,7 @@ export function usePlotThreads(projectKey: string, {
   const modelSelectionError = generationModels.length === 0
     ? t('error.generationModelMissing')
     : !selectedModel
-      ? text(
-          '所选 AI 模型不能用了，请重新选择。',
-          'The selected model is unavailable. Choose another one.',
-          '選んだ識別モデルは使えなくなりました。モデルを選び直してください。',
-        )
+      ? t('error.generationModelUnavailable')
       : ''
   const plotModelSelectionError = generationModels.length === 0
     ? modelSelectionError

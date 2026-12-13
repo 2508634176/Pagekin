@@ -131,7 +131,9 @@ describe('generation error codes on the run card', () => {
     expect(presentWorkflowFailure(undefined, "Error invoking remote method 'character-proposal:approve': Error: CHARACTER_PROPOSAL_SOURCE_CHANGED", shown('en-US'), false).reason)
       .toBe('The settings, blueprint, or earlier text this generation relied on changed while it ran, so the result was not saved. Generate it again.')
     expect(presentWorkflowFailure(undefined, 'NO_DEFAULT_MODEL', shown('en-US'), false).reason)
-      .toBe('No AI model is ready to use. Set one up in Settings > AI models.')
+      .toBe('No usable AI model. Add one or set a default in Settings > AI models.')
+    expect(presentWorkflowFailure(undefined, 'GENERATION_MODEL_MISSING', shown('en-US'), false).reason)
+      .toBe('The chosen AI model is unavailable. Choose another.')
   })
 
   it('keeps an uncoded reason as written', () => {

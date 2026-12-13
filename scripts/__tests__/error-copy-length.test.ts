@@ -42,13 +42,17 @@ describe('中文报错不超过 30 字', () => {
   it.each([
     ['报错说明', `note('${copyOf(31)}', 'Long.', '長い。')`],
     ['错误弹窗', `alertError(text('${copyOf(31)}', 'Long.', '長い。'))`],
+    ['语言参数在前的 uiText', `alertError(uiText(locale, '${copyOf(31)}', 'Long.'))`],
+    ['语言参数在后的 uiText', `alertError(uiText('${copyOf(31)}', 'Long.', '長い。'))`],
     ['错误弹窗的标题', `alertError(reason, { title: text('${copyOf(31)}', 'Long.', '長い。') })`],
     ['带变量的错误状态', `setSaveError(text(\`${copyOf(30)}\${reason}\`, \`Long \${reason}\`, \`長い\${reason}\`))`],
     ['二选一的错误状态', `setError(failed ? text('短', 'Short.', '短い。') : text('${copyOf(31)}', 'Long.', '長い。'))`],
     ['页面上的错误段落', `<p role="alert">{text('${copyOf(31)}', 'Long.', '長い。')}</p>`],
+    ['写成表达式的 role', `<p role={'alert'}>{text('${copyOf(31)}', 'Long.', '長い。')}</p>`],
+    ['按状态切换的 role', `<p role={failed ? 'alert' : 'status'}>{text('${copyOf(31)}', 'Long.', '長い。')}</p>`],
     ['警示框', `<Notice tone="warn">{text('${copyOf(31)}', 'Long.', '長い。')}</Notice>`],
   ])('组件里内联写的%s也算', (_, expression) => {
-    write(COMPONENT, `export const sample = (reason: string, failed: boolean) => ${expression}\n`)
+    write(COMPONENT, `export const sample = (reason: string, failed: boolean, locale: string) => ${expression}\n`)
     expect(check()).toMatchObject({ status: 1, output: expect.stringContaining(`${COMPONENT}:1 [error-copy-too-long]`) })
   })
 

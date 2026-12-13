@@ -1,6 +1,6 @@
 import { useCallback, useState, useEffect, useEffectEvent, useId, useLayoutEffect, useRef } from 'react'
 import { ExternalLink, Save, Settings2, Zap, Eye, EyeOff, ChevronDown, RotateCcw } from 'lucide-react'
-import { caughtFailure } from '../../i18n/app-errors'
+import { caughtFailure, failureText, resultFailure } from '../../i18n/app-errors'
 import type { MessageKey } from '../../i18n/messages/en-US'
 import type { ModelProviderResourceId } from '../../shared/model-provider-resources'
 import { useLLMStore } from '../../stores/llm-store'
@@ -15,7 +15,7 @@ import { Input } from '../ui/Input'
 import { Label } from '../ui/Label'
 import { NativeSelect } from '../ui/NativeSelect'
 import { cn } from '../../lib/utils'
-import { useLocaleStore } from '../../stores/locale-store'
+import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import { ModelReasoningOverrideSettings, ModelCapabilitySources, ProjectCreativeStrategySettings } from './ReasoningPolicySettings'
 import { openModelProviderResource } from './model-provider-resource'
 import { ModelNameField, type ModelNameStatus } from './ModelNameField'
@@ -64,13 +64,21 @@ const DISCOVERY_NOTICES: Record<ModelDiscoveryErrorCode, MessageKey> = {
   no_models: 'error.modelListUnavailable',
   no_suitable_models: 'error.modelListNoSuitable',
 }
-const CAUSES_TEST_REPORTS: ReadonlySet<ModelDiscoveryErrorCode> = new Set(['auth', 'network', 'proxy'])
+const UNREACHABLE: readonly MessageKey[] = [
+  'error.connectionRefused', 'error.connectionHostNotFound', 'error.connectionTimedOut', 'error.connectionInterrupted',
+  'error.connectionCertificate', 'error.connectionTestTimeout', 'error.connectionTestRateLimited', 'error.modelRequestHttp',
+]
+const SAME_CAUSE_IN_TEST: Partial<Record<ModelDiscoveryErrorCode, readonly MessageKey[]>> = {
+  auth: ['error.connectionTestKeyRejected'],
+  network: UNREACHABLE,
+  proxy: ['error.proxyUnreachable'],
+}
 
 type ModelDiscoveryState =
   | { status: 'idle' }
   | { status: 'loading', previous: DiscoveredModel[] }
   | { status: 'loaded', models: DiscoveredModel[] }
-  | { status: 'failed', errorCode: ModelDiscoveryErrorCode }
+  | { status: 'failed', errorCode: ModelDiscoveryErrorCode, fetchedAfter: 'running' | ConnectionTestResult | null }
 
 const PROVIDER_OPTIONS: ReadonlyArray<{ provider: ModelProfile['provider'], label: readonly [string, string, string] }> = [
   { provider: 'openai', label: ['OpenAI', 'OpenAI', 'OpenAI'] },
@@ -439,9 +447,9 @@ export function ModelForm({
       if (result.success) recordListedModels(requestRevision, result.models)
       setDiscovery(result.success
         ? { status: 'loaded', models: result.models }
-        : { status: 'failed', errorCode: result.reason })
+        : { status: 'failed', errorCode: result.reason, fetchedAfter: test })
     } catch {
-      if (isCurrentRequest()) setDiscovery({ status: 'failed', errorCode: 'network' })
+      if (isCurrentRequest()) setDiscovery({ status: 'failed', errorCode: 'network', fetchedAfter: test })
     }
   }
 
@@ -452,7 +460,8 @@ export function ModelForm({
   const modelNameStatus = (): ModelNameStatus | null => {
     if (discovery.status === 'loading') return { tone: 'muted', text: text('正在获取模型列表…', 'Fetching the model list…', 'モデル一覧を取得中…') }
     if (discovery.status === 'failed') {
-      const reportedByTest = test !== null && test !== 'running' && !test.success && CAUSES_TEST_REPORTS.has(discovery.errorCode)
+      const tested = test !== null && test !== 'running' && !test.success ? failureText(currentInterfaceLocale(), resultFailure(test)) : undefined
+      const reportedByTest = discovery.fetchedAfter !== test && SAME_CAUSE_IN_TEST[discovery.errorCode]?.some(key => t(key) === tested)
       return { tone: 'error', text: t(DISCOVERY_NOTICES[discovery.errorCode]), reportedByTest }
     }
     if (discovery.status === 'loaded') {

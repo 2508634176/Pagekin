@@ -1,4 +1,4 @@
-import { translate, type LocalizedText } from '../i18n/core'
+import { translate } from '../i18n/core'
 import type { ModelProfile, ProjectSessionContext } from '../shared/ipc-channels'
 import type { Locale } from '../i18n/types'
 import { isProjectSessionCurrent } from '../components/project-session-gate'
@@ -92,17 +92,13 @@ export function chapterWriteFormFromPrefill(prefill: Partial<ChapterWritePrefill
   }
 }
 
-export function generationModelError(models: ModelProfile[], selectedModelId: string | null, text: LocalizedText): string | null {
+export function generationModelError(models: ModelProfile[], selectedModelId: string | null): string | null {
   if (!models.some(isGenerationModel)) {
     return translate(currentInterfaceLocale(), 'error.generationModelMissing')
   }
   return availableGenerationModelId(models, selectedModelId)
     ? null
-    : text(
-      '所选 AI 模型不能用了，请重新选择。',
-      'The selected model is unavailable. Choose another one.',
-      '選択したAIモデルは使えません。選び直してください。',
-    )
+    : translate(currentInterfaceLocale(), 'error.generationModelUnavailable')
 }
 
 export interface ChapterWriteLaunch {
@@ -128,16 +124,12 @@ export async function launchChapterWrite({
   const text = useLocaleStore.getState().text
   const addLog = useWorkflowStore.getState().addLog
   const projectPath = session.projectPath
-  const modelError = generationModelError(useLLMStore.getState().models, generationModelId, text)
+  const modelError = generationModelError(useLLMStore.getState().models, generationModelId)
   if (modelError) {
     addLog('error', modelError)
     return { kind: 'blocked', message: modelError }
   }
-  const unavailableModel = text(
-    '所选 AI 模型不能用了，请重新选择。',
-    'The selected model is unavailable. Choose another one.',
-    '選択したAIモデルは使えません。選び直してください。',
-  )
+  const unavailableModel = translate(currentInterfaceLocale(), 'error.generationModelUnavailable')
 
   const targetChapter = Number(form.chapterNumber) || 1
   let chapters: WritableChapters

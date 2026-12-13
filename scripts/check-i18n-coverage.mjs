@@ -905,7 +905,7 @@ export function runI18nCoverageCheck(root = process.cwd()) {
     if (violations.some(violation => violation.includes('[english-plural]'))) console.error(pluralHint)
   }
   if (errorCopy.length > 0) {
-    console.error(`报错文案的中文不超过 ${ERROR_COPY_LIMIT} 字，只写「什么不对，怎么办」：\n${errorCopy.join('\n')}`)
+    console.error(`报错文案的中文不超过 ${ERROR_COPY_LIMIT} 字，只写「什么不对，怎么办」。too-long 请改短，stale 请跑 --update-baseline：\n${errorCopy.join('\n')}`)
   }
   if (violations.length + errorCopy.length > 0) return 1
   console.log('i18n coverage check passed: no unlocalized renderer or main-boundary copy')

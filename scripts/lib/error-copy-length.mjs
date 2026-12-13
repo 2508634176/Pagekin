@@ -6,11 +6,8 @@ export const ERROR_COPY_LIMIT = 30
 export const ERROR_COPY_BASELINE_PATH = 'scripts/error-copy-length-baseline.json'
 const CATALOG_PATH = 'src/i18n/messages/zh-CN.ts'
 
-const chineseArgument = new Map([
-  ['note', 0], ['text', 0], ['projectText', 0], ['uiText', 0],
-  ['localize', 1], ['mainText', 1], ['selectCopy', 1], ['workflowUiText', 1], ['localeText', 1], ['textForLocale', 1],
-  ['workflowMainProcessError', 2],
-])
+const copyCalls = new Set(['note', 't', 'text', 'projectText', 'uiText', 'localize', 'mainText', 'selectCopy', 'workflowUiText',
+  'localeText', 'textForLocale', 'workflowMainProcessError'])
 const alwaysErrorCopy = new Set(['note', 'workflowMainProcessError'])
 const errorCalls = new Set(['alertError', 'toast.error', 'toast.warning'])
 const errorSetter = /^set\w*(?:Error|Warning|Failure|Reason)$/u
@@ -39,14 +36,18 @@ function copiesIn(node) {
 }
 
 function attribute(element, name) {
-  const found = element.attributes.properties.find(property => ts.isJsxAttribute(property) && property.name.getText() === name)
-  return found?.initializer?.getText() ?? ''
+  return element.attributes.properties.find(property => ts.isJsxAttribute(property) && property.name.getText() === name)?.initializer
+}
+
+function possibleValues(value) {
+  if (!value) return []
+  return copiesIn(ts.isJsxExpression(value) && value.expression ? value.expression : value)
 }
 
 function showsError(element) {
-  return /^["']alert["']$/u.test(attribute(element, 'role'))
-    || /var\(--danger\)|\bstage-set-error\b/u.test(attribute(element, 'className'))
-    || errorTones.has(attribute(element, 'tone').replace(/["']/gu, ''))
+  return possibleValues(attribute(element, 'role')).includes('alert')
+    || /var\(--danger\)|\bstage-set-error\b/u.test(attribute(element, 'className')?.getText() ?? '')
+    || possibleValues(attribute(element, 'tone')).some(tone => errorTones.has(tone))
 }
 
 function insideErrorDisplay(node) {
@@ -106,9 +107,9 @@ function collectInlineCopy(root) {
       if (ts.isCallExpression(node)) {
         const callee = node.expression.getText(sourceFile)
         const name = callee.endsWith('.text') ? 'text' : callee
-        const chinese = node.arguments[chineseArgument.get(name) ?? -1]
-        if (chinese && (alwaysErrorCopy.has(name) || insideErrorDisplay(node))) {
-          for (const copy of copiesIn(chinese)) if (han.test(copy)) found.push({ file, line: lineOf(sourceFile, node), copy })
+        if (copyCalls.has(name) && (alwaysErrorCopy.has(name) || insideErrorDisplay(node))) {
+          const chinese = node.arguments.map(copiesIn).find(copies => copies.some(copy => han.test(copy))) ?? []
+          for (const copy of chinese) if (han.test(copy)) found.push({ file, line: lineOf(sourceFile, node), copy })
         }
       }
       ts.forEachChild(node, visit)
@@ -139,8 +140,7 @@ function readBaseline(root) {
   return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { catalog: {}, inline: {} }
 }
 
-export function errorCopyViolations(root) {
-  const sites = collectLongErrorCopy(root)
+export function errorCopyViolations(root, sites = collectLongErrorCopy(root)) {
   const current = summarize(sites)
   const allowed = readBaseline(root)
   const tooLong = sites.filter(({ key, file, length }) => key ? length > (allowed.catalog[key] ?? 0) : current.inline[file] > (allowed.inline[file] ?? 0))
@@ -152,10 +152,11 @@ export function errorCopyViolations(root) {
 }
 
 export function writeErrorCopyBaseline(root) {
-  const growing = errorCopyViolations(root).filter(violation => violation.includes('[error-copy-too-long]'))
+  const sites = collectLongErrorCopy(root)
+  const growing = errorCopyViolations(root, sites).filter(violation => violation.includes('[error-copy-too-long]'))
   const target = path.join(root, ERROR_COPY_BASELINE_PATH)
   if (growing.length > 0 && fs.existsSync(target)) return growing
-  const { catalog, inline } = summarize(collectLongErrorCopy(root))
+  const { catalog, inline } = summarize(sites)
   const sorted = counts => Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a < b ? -1 : 1))
   fs.mkdirSync(path.dirname(target), { recursive: true })
   fs.writeFileSync(target, `${JSON.stringify({

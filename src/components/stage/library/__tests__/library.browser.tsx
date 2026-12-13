@@ -132,10 +132,10 @@ describe('书房', () => {
     expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: true })
   })
 
-  it('有生成模型但没选默认时，「添加模型」去列表，好把现成的设为默认', async () => {
+  it('有生成模型但没选默认时，「去设置」打开列表，好把现成的设为默认', async () => {
     useLLMStore.setState({ loaded: true, defaultModelId: null, models: [{ id: 'flash', purposes: ['generation'] } as never] })
     await mount()
-    await click(button('添加模型'))
+    await click(button('去设置'))
     expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: false })
   })
 

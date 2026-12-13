@@ -86,9 +86,22 @@ const translated = locale => ({ model: true, setup: seedStageSample, run: async 
   return failed
 } })
 
-const MISSING = '还没有可用的 AI 模型，请到「设置 → AI 模型」配置。'
+const MISSING = '没有可用模型，请到「设置 → AI 模型」添加或设为默认。'
 
 export const CONNECTION_ADVICE_SCENARIOS = {
+  'connection-advice-no-default': { model: false, setup: context => seedStageSample(context, { beforeReload: async ({ page, invoke }) => {
+    assert.equal((await invoke(page, 'llm:save-model', { ...FAKE_MODEL, id: 'advice-spare', name: '备用模型' })).success, true)
+    assert.equal((await invoke(page, 'llm:delete-model', FAKE_MODEL.id)).success, true)
+  } }), run: async ({ page, shoot }) => {
+    await stage.stageButton(page, '设定').click()
+    const notice = stage.root(page).getByRole('status').filter({ hasText: '还没有选默认的 AI 模型' })
+    await notice.waitFor({ state: 'visible' })
+    await shoot('connection-advice-no-default-setup')
+    await notice.getByRole('button', { name: '去设置', exact: true }).click()
+    await page.getByText('备用模型', { exact: true }).first().waitFor({ state: 'visible' })
+    await shoot('connection-advice-no-default-settings')
+    return { notice: '还没有选默认的 AI 模型' }
+  } },
   'connection-advice-no-model': { model: false, setup: context => seedStageSample(context, { beforeReload: async ({ page, invoke }) => {
     assert.equal((await invoke(page, 'llm:delete-model', FAKE_MODEL.id)).success, true)
   } }), run: async ({ page, shoot }) => {
