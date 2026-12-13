@@ -92,7 +92,7 @@ export const I1260_SCENARIOS = {
     const request = retitleRequests(fake)[0].messages.map(message => message.content).join('\n')
     for (const paragraph of STAGE_SAMPLE.drafts[3].text.split('\n\n')) assert.ok(request.includes(paragraph), `请求里有正文：${paragraph.slice(0, 12)}`)
     assert.ok(request.includes(`【现在的章名】\n${stageChapterTitle(3)}`), '请求里有现名')
-    assert.match(request.split('【相邻章名】')[1], new RegExp(`^[^【]*${stageChapterTitle(4)}`, 'u'), '请求里有相邻章名')
+    assert.match(request.split('【相邻章名】\n')[1], new RegExp(`^[^【]*${stageChapterTitle(4)}`, 'u'), '请求里有相邻章名')
     for (const planned of ['推进灯塔与沉船的线索', '林岚在灯塔里找到新的线索']) assert.ok(!request.includes(planned), `请求里没有蓝图计划：${planned}`)
 
     await choose(page, FIXTURE_RETITLES[0])
@@ -132,7 +132,7 @@ export const I1260_SCENARIOS = {
     const { page, fake } = context
     fake.rejectContextLength()
     await chapterView.more(page, ZH.item)
-    await dialog(page).getByText('这一章超出模型长度上限，请到「设置 → AI 模型」换一个。').waitFor({ state: 'visible', timeout: 60_000 })
+    await dialog(page).getByText('正文超出模型上限，请到「设置 → AI 模型」换一个。').waitFor({ state: 'visible', timeout: 60_000 })
     await context.shoot('i1260-failed-notice')
     assert.equal(await titleInLibrary(context, 3), stageChapterTitle(3))
     await ownTitle(page).fill('作者自己写的章名')
@@ -174,8 +174,8 @@ export const I1260_SCENARIOS = {
     const save = async apiKey => assert.equal((await invoke(page, 'llm:save-model', { ...model, apiKey })).success, true)
     await save('sk-wrong')
     await chapterView.more(page, ZH.item)
-    await dialog(page).getByText('API Key 不可用或余额不足，请到「设置 → AI 模型」检查。').waitFor({ state: 'visible', timeout: 60_000 })
-    await context.shoot('i1260-key-rejected')
+    await dialog(page).getByText('API Key 无效或没余额，请到「设置 → AI 模型」检查。').waitFor({ state: 'visible', timeout: 60_000 })
+    await context.shoot('i1260-key-rejected-dialog')
     await leaveForSettings(page, { newModel: false })
     await save(FAKE_MODEL.apiKey)
     await chapterView.more(page, ZH.item)

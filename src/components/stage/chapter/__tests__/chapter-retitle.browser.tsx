@@ -260,8 +260,8 @@ describe('改章名', () => {
 
   it.each([
     ['没配模型', null, '还没配置 AI 模型，请到「设置 → AI 模型」添加。', true],
-    ['API Key 被拒', 'GENERATION_PROVIDER_AUTH_FAILED', 'API Key 不可用或余额不足，请到「设置 → AI 模型」检查。', false],
-    ['正文超出模型上限', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', '这一章超出模型长度上限，请到「设置 → AI 模型」换一个。', false],
+    ['API Key 被拒', 'GENERATION_PROVIDER_AUTH_FAILED', 'API Key 无效或没余额，请到「设置 → AI 模型」检查。', false],
+    ['正文超出模型上限', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', '正文超出模型上限，请到「设置 → AI 模型」换一个。', false],
     ['模型刚被删掉', 'GENERATION_MODEL_MISSING', '还没配置 AI 模型，请到「设置 → AI 模型」添加。', false],
   ])('%s：写明去哪里改，「去设置」关掉窗口并打开 AI 模型页，不给重试', async (_label, code, message, addModel) => {
     if (code) modelReplies(async () => { throw new Error(code) })
