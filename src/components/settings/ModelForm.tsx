@@ -394,11 +394,7 @@ export function ModelForm({
     ({ baseUrl: baseUrlInput, apiKey: apiKeyInput, modelName: modelNameInput })[field].current?.focus()
 
   const handleSave = async () => {
-    setSaveStep('testing')
-    if (!await confirmSave(model)) {
-      setSaveStep(saveStep)
-      return
-    }
+    if (!await confirmSave(model)) return
     if (!testPassed.current) {
       const flight = testFlight.current ?? runTest()
       setSaveStep('testing')
