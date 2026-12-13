@@ -1,0 +1,82 @@
+name: Linux x64 deb build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-x64-cloud-build-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-smoke:
+    name: Build and smoke-test the deb
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda
+        with:
+          version: 11.11.0
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.1
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Download Electron binary
+        timeout-minutes: 5
+        run: |
+          for wait in 10 20 40 0; do
+            node node_modules/electron/install.js && exit 0
+            sleep "$wait"
+          done
+          exit 1
+
+      - name: Compile renderer and Electron sources
+        run: pnpm run build
+
+      - name: Build the deb
+        run: pnpm exec electron-builder --linux deb --x64 --publish never
+
+      - name: Collect the deb and its checksum
+        id: package
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          deb="ai-novel-writer-linux-x64-$version.deb"
+          mkdir package
+          cp "release/$version/$deb" package/
+          (cd package && sha256sum "$deb" > "$deb.sha256" && cat "$deb.sha256" && stat -c '%n %s bytes' "$deb")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "deb=package/$deb" >> "$GITHUB_OUTPUT"
+
+      - name: Install, start, write, and uninstall
+        env:
+          DEB: ${{ steps.package.outputs.deb }}
+          VERSION: ${{ steps.package.outputs.version }}
+        run: xvfb-run -a -s '-screen 0 1600x1000x24' node scripts/smoke-linux-deb.mjs --deb "$DEB" --expected-version "$VERSION" --evidence smoke
+
+      - name: Upload smoke evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: linux-x64-smoke-${{ github.sha }}-${{ github.run_attempt }}
+          path: smoke
+          if-no-files-found: warn
+
+      - name: Upload the verified deb
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ai-novel-writer-linux-x64-${{ steps.package.outputs.version }}-${{ github.sha }}-${{ github.run_attempt }}
+          path: package
+          if-no-files-found: error

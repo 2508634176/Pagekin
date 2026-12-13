@@ -35,6 +35,16 @@
 
 测试步骤不重新构建：前一步已经构建并验证了同一份字节。
 
+### 四、Linux deb 构建（2026-12-13，#1241）
+
+1. `linux-x64-cloud-build.yml` 只能手动触发，只有读权限，产物只留在 Actions 里。它不属于 `.release/` 的三平台发版流程，不写资格凭据，也不能用来证明可以发布。
+2. 只打 deb，不打 AppImage。Ubuntu 24.04 默认没有 `libfuse2t64`，双击 AppImage 没有反应；补装后，启动脚本因为系统限制非特权用户命名空间，会自动加 `--no-sandbox`。deb 的安装脚本会装上 AppArmor 配置，沙箱能正常启用。
+3. 冒烟先核对 runner 的 `apparmor_restrict_unprivileged_userns` 是 1，不是就失败，不去改它。这一项关着时，不装 AppArmor 配置沙箱也能启动，验不出问题。
+4. 沙箱用「不带任何参数启动安装后的程序」来验，渲染进程的 Seccomp 必须是 2，主进程必须套上包里的 AppArmor 配置。Playwright 在 Linux 上启动 Electron 时默认加 `--no-sandbox`，所以走流程的那次启动要写 `chromiumSandbox: true`。
+5. 冒烟用默认的用户目录，不用隔离目录，否则「卸载后数据还在」永远成立。因此脚本只在 GitHub Actions 的一次性机器上运行，在别处直接拒绝；机器上已有书童数据时也拒绝。
+6. 先冒烟再上传 deb：能下载到的 deb 都验过。产物名带 `run_attempt`，重跑失败的作业时不会和上一次重名。
+7. 打包用 `pnpm exec electron-builder`。直接调 `node_modules/.bin/electron-builder` 会漏掉 LanceDB 的 Linux 组件，包能打出来，但知识库不能用。
+
 ## 测试与实现注记
 
 以下是注释清理（M30）时从脚本、测试与工作流里迁入的注释，按文件归并。

@@ -258,6 +258,7 @@ app.whenReady().then(async () => {
     : 'available'
   startUpdateRuntime({
     updateRuntimeEnabled,
+    manualDownload: process.platform === 'linux' && app.isPackaged,
     updateConfiguration,
     currentVersion: app.getVersion(),
     updateAction: windowsUpdateEnabled ? 'download' : 'open-release',

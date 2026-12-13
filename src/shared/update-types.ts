@@ -87,6 +87,7 @@ export interface UpdateDownloadProgress {
 
 export interface UpdateState {
   status: UpdateStatus
+  manualDownload?: boolean
   currentVersion: string
   availableVersion?: string
   updateAction?: UpdateAction

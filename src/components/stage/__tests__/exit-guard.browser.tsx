@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { page } from 'vitest/browser'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { useLocaleStore } from '../../../stores/locale-store'
 import { useProjectStore } from '../../../stores/project-store'
@@ -91,6 +91,39 @@ describe('关窗时的退出确认', () => {
     await expect.element(page.getByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('有未保存内容时告诉主进程，保存后撤回', async () => {
+    await act(async () => root.render(<GuardedExit />))
+    expect(invoke).not.toHaveBeenCalled()
+
+    await act(async () => useEditorStore.setState({
+      tabs: [{ id: 'draft-a', name: '第一章', type: 'chapter', projectKey: PROJECT, content: 'AB', contentRevision: 2, dirty: true }],
+    }))
+    expect(invoke).toHaveBeenLastCalledWith('window:hold-session-end', '有未保存的修改')
+
+    const reported = invoke.mock.calls.length
+    await act(async () => useEditorStore.getState().updateTabContent('draft-a', 'ABC'))
+    expect(invoke).toHaveBeenCalledTimes(reported)
+
+    await act(async () => useEditorStore.setState({ tabs: [] }))
+    expect(invoke).toHaveBeenLastCalledWith('window:hold-session-end', null)
+  })
+
+  it('继续打字时不重新解析其他编辑器的草稿账本', async () => {
+    useEditorStore.setState({
+      tabs: [{ id: 'draft-a', name: '第一章', type: 'chapter', projectKey: PROJECT, content: 'AB', contentRevision: 2, dirty: true }],
+      draftLedgers: { config: JSON.stringify({ version: 1, projects: [{ projectKey: PROJECT }] }) },
+    })
+    await act(async () => root.render(<GuardedExit />))
+    const parse = vi.spyOn(JSON, 'parse')
+    onTestFinished(() => { parse.mockRestore() })
+
+    await act(async () => useEditorStore.getState().updateTabContent('draft-a', 'ABC'))
+    expect(parse.mock.calls.filter(([text]) => text === useEditorStore.getState().draftLedgers.config)).toEqual([])
+
+    await act(async () => useEditorStore.setState({ tabs: [] }))
+    expect(invoke).not.toHaveBeenCalledWith('window:hold-session-end', null)
+  })
+
   it('supports cancel, save, and discard without losing a failed or newly edited draft', async () => {
     useEditorStore.setState({
       tabs: [{
@@ -156,8 +189,8 @@ describe('关窗时的退出确认', () => {
         dirty: true,
       }],
     })
-    invoke.mockImplementationOnce(failure)
     await act(async () => root.render(<GuardedExit />))
+    invoke.mockImplementationOnce(failure)
 
     await act(async () => closeRequested?.({ requestId: 'close-rejected' }))
     await act(async () => page.getByRole('button', { name: '放弃并退出' }).click())
@@ -174,8 +207,8 @@ describe('关窗时的退出确认', () => {
     useEditorStore.setState({
       tabs: [{ id: 'draft-a', name: '第一章', type: 'chapter', projectKey: PROJECT, content: '未保存正文', dirty: true }],
     })
-    invoke.mockImplementationOnce(() => Promise.resolve({ success: false }))
     await act(async () => root.render(<GuardedExit />))
+    invoke.mockImplementationOnce(() => Promise.resolve({ success: false }))
 
     await act(async () => closeRequested?.({ requestId: 'close-rejected-ja' }))
     await act(async () => page.getByRole('button', { name: '変更を破棄して終了' }).click())
@@ -189,8 +222,8 @@ describe('关窗时的退出确认', () => {
       tabs: [{ id: 'draft-a', name: '第一章', type: 'chapter', projectKey: PROJECT, dirty: true }],
     })
     const cancellation = deferred<{ success: boolean }>()
-    invoke.mockReturnValueOnce(cancellation.promise)
     await act(async () => root.render(<GuardedExit />))
+    invoke.mockReturnValueOnce(cancellation.promise)
     await act(async () => closeRequested?.({ requestId: 'close-busy' }))
 
     await act(async () => page.getByRole('button', { name: '取消' }).click())

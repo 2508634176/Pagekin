@@ -7,6 +7,7 @@ import {
 
 export interface UpdateStartupDependencies {
   updateRuntimeEnabled: boolean
+  manualDownload?: boolean
   updateConfiguration?: UpdateServiceOptions['updateConfiguration']
   updateAction?: UpdateServiceOptions['updateAction']
   openRelease?: UpdateServiceOptions['openRelease']
@@ -49,6 +50,7 @@ export function startUpdateRuntime(dependencies: UpdateStartupDependencies): voi
       currentVersion: dependencies.currentVersion,
       isPackaged: isPackagedRuntime,
       updateConfiguration,
+      manualDownload: dependencies.manualDownload,
       preferences: dependencies.createPreferences(),
       ...(dependencies.updateAction ? { updateAction: dependencies.updateAction } : {}),
       ...(dependencies.openRelease ? { openRelease: dependencies.openRelease } : {}),

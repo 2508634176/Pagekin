@@ -52,6 +52,7 @@ export interface UpdateServiceOptions {
   updater: UpdateBackend
   currentVersion: string
   isPackaged: boolean
+  manualDownload?: boolean
   updateConfiguration?: 'available' | 'missing'
   updateAction?: UpdateAction
   openRelease?(): Promise<void>
@@ -200,6 +201,7 @@ export class UpdateService {
     this.state = {
       status: options.isPackaged ? (availableUpdate ? 'available' : 'idle') : 'disabled',
       currentVersion: options.currentVersion,
+      ...(options.manualDownload ? { manualDownload: true } : {}),
       ...(availableUpdate ? {
         availableVersion: availableUpdate.version,
         updateAction: options.updateAction ?? 'download',

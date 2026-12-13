@@ -75,8 +75,15 @@
     "deleteAppDataOnUninstall": false
   },
   "linux": {
-    "target": ["AppImage"],
-    "artifactName": "${productName}-Linux-${version}.${ext}",
-    "category": "Office"
+    "target": [{ "target": "deb", "arch": ["x64"] }],
+    "artifactName": "ai-novel-writer-linux-x64-${version}.${ext}",
+    "maintainer": "EthanYoQ <257484394+EthanYoQ@users.noreply.github.com>",
+    "category": "Office",
+    "desktop": {
+      "entry": {
+        "Name": "书童 Pagekin",
+        "StartupWMClass": "ai-novel-writer"
+      }
+    }
   }
 }
