@@ -25,3 +25,17 @@ it('#571 导入知识库因磁盘不支持失败：登记码原样记进步骤�
     .rejects.toThrow(/^KNOWLEDGE_BASE_VOLUME_UNSUPPORTED$/u)
   expect(invoke).toHaveBeenCalledTimes(1)
 })
+
+it.each([
+  ['zh-CN', '雾钟', '第3章 雾钟.txt'],
+  ['zh-CN', '', '第3章.txt'],
+  ['en-US', 'Fog Bell', 'Chapter 3 Fog Bell.txt'],
+  ['en-US', '', 'Chapter 3.txt'],
+] as const)('%s 作品、章名「%s」，知识库里的名字是 %s', async (writingLanguage, title, fileName) => {
+  const invoke = vi.fn(async () => ({ success: true, docId: 'kb-3', chunkCount: 1 }))
+  vi.stubGlobal('window', { aiNovelAPI: { invoke } })
+  const [kbImport] = buildFinalizePostProcessSteps({ path: PROJECT_PATH }, 3, title, '正文', generation)
+
+  await kbImport!.executor({ log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }, { ...context(), writingLanguage })
+  expect(invoke).toHaveBeenCalledWith('kb:import-text', '正文', fileName, PROJECT_PATH, SESSION)
+})

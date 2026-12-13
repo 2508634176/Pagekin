@@ -2,10 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { authorErrorOr, caughtFailure, failureText, resultFailure } from '../../../i18n/app-errors'
 import { ipc } from '../../../services/ipc-client'
 import { routeModelId } from '../../../services/model-routing'
-import { chapterTabName } from '../../../shared/chapter-label'
-import { codeOf, note, type FailureCode } from '../../../shared/failure'
+import { note, type Failure } from '../../../shared/failure'
 import { globalEventBus } from '../../../shared/event-bus'
-import { sameProjectPathKey } from '../../../shared/project-session-context'
 import { resolveWritingLanguage } from '../../../shared/writing-language'
 import { useEditorStore } from '../../../stores/editor-store'
 import { useLLMStore } from '../../../stores/llm-store'
@@ -16,7 +14,7 @@ import { CHAPTER_CARD_TAB_ID, getChapterCardProjectDraft, parseChapterCardDraftL
 import type { useDraftActions } from '../../editor/use-draft-actions'
 import { captureProjectSession, isProjectSessionCurrent } from '../../project-session-gate'
 import { toast } from '../../ui/Toast'
-import { isChapterViewTab } from './chapter-tab-routing'
+import { renameChapterTabs } from './chapter-tab-routing'
 
 const RENAME_FAILED = note('章名没改成，请再试一次。', 'Title not changed. Try again.', '変更できませんでした。もう一度お試しください。')
 
@@ -26,7 +24,7 @@ export type TitleSuggestions =
   | { kind: 'reading' }
   | { kind: 'ready'; titles: string[] }
   | { kind: 'none' }
-  | { kind: 'failed'; code?: FailureCode }
+  | { kind: 'failed'; failure?: Failure }
   | { kind: 'no-model' }
   | { kind: 'empty-body' }
 
@@ -50,14 +48,6 @@ export function chosenTitle({ choice, own, currentTitle }: ChoosingTitle): strin
 function blueprintUnsaved(chapterNumber: number, projectKey: string): boolean {
   const ledger = parseChapterCardDraftLedger(useEditorStore.getState().draftLedgers[CHAPTER_CARD_TAB_ID])
   return getChapterCardProjectDraft(ledger, projectKey)?.dirtyChapterNumbers.includes(chapterNumber) ?? false
-}
-
-function renameChapterTabs(chapterNumber: number, projectKey: string, name: string): void {
-  useEditorStore.setState(state => ({
-    tabs: state.tabs.map(tab => tab.chapterNumber === chapterNumber && tab.projectKey && sameProjectPathKey(tab.projectKey, projectKey) && isChapterViewTab(tab)
-      ? { ...tab, name }
-      : tab),
-  }))
 }
 
 export function useChapterRetitle({ chapterNumber, projectKey, body, draft }: {
@@ -119,8 +109,7 @@ export function useChapterRetitle({ chapterNumber, projectKey, body, draft }: {
       })
       if (live()) show(titles.length ? { kind: 'ready', titles } : { kind: 'none' })
     } catch (error) {
-      const failure = caughtFailure(error)
-      if (live()) show({ kind: 'failed', code: failure && codeOf(failure) })
+      if (live()) show({ kind: 'failed', failure: caughtFailure(error) })
     } finally {
       if (active.current === context) active.current = null
     }
@@ -161,19 +150,17 @@ export function useChapterRetitle({ chapterNumber, projectKey, body, draft }: {
         case 'changed': {
           const latest = await ipc.invokeWithProjectSession(projectSession, 'db:blueprint-get', chapterNumber, projectSession.projectPath)
           if (!isProjectSessionCurrent(projectSession)) return
-          update(({ currentTitle, choice }) => {
-            const latestTitle = latest?.title ?? currentTitle
-            return {
-              currentTitle: latestTitle,
-              choice: typeof choice === 'object' && choice.candidate === latestTitle ? 'current' : choice,
-              saving: false,
-              notice: text('章名刚才改过了，没有替换。', 'The title just changed elsewhere. Not replaced.', '別の場所で変更されたため、置き換えていません。'),
-            }
-          })
+          if (!latest) return void refuse(text('这一章的蓝图已经不在了。', 'This chapter no longer has a blueprint.', 'この章のブループリントが見つかりません。'))
+          update(({ choice }) => ({
+            currentTitle: latest.title,
+            choice: typeof choice === 'object' && choice.candidate === latest.title ? 'current' : choice,
+            saving: false,
+            notice: text('章名刚才改过了，没有替换。', 'The title just changed elsewhere. Not replaced.', '別の場所で変更されたため、置き換えていません。'),
+          }))
           return
         }
       }
-      renameChapterTabs(chapterNumber, projectKey, chapterTabName(chapterNumber, title, text))
+      renameChapterTabs(projectKey, new Map([[chapterNumber, title]]))
       globalEventBus.emit('REFRESH_RESOURCE', { resources: ['blueprints'], projectPath: projectSession.projectPath, projectSession })
       draft.reload()
       toast.success(text(`章名已改为《${title}》`, `Title changed to “${title}”`, `章タイトルを「${title}」に変更しました`))

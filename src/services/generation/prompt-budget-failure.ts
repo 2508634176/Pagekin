@@ -153,14 +153,19 @@ export function networkFailureNote(
 const TIMED_OUT = new Set(['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_CONNECT_TIMEOUT', 'ETIMEDOUT'])
 const INTERRUPTED = new Set(['UND_ERR_SOCKET', 'ECONNRESET', 'ERR_STREAM_PREMATURE_CLOSE', 'STREAM_INCOMPLETE'])
 
-export function reviewTransportNote(diagnostics: GenerationTransportDiagnostics | undefined): AuthorNote | undefined {
-  if (diagnostics?.endReason !== 'failed') return undefined
-  const refused = refusedBeforeSendingNote(diagnostics)
-  if (refused) return refused
-  const code = diagnostics.causeCode ?? diagnostics.errorCode ?? ''
+export function timeoutNote(diagnostics: GenerationTransportDiagnostics | undefined): AuthorNote | undefined {
+  if (refusedBeforeSendingNote(diagnostics)) return undefined
+  const code = diagnostics?.causeCode ?? diagnostics?.errorCode ?? ''
   if (code === 'UND_ERR_BODY_TIMEOUT') return note('AI 模型中途停住了，请检查网络后重试。', 'The AI model stalled midway. Check your network, then try again.', 'AIモデルの応答が途中で止まりました。ネットワークを確認して、もう一度お試しください。')
   if (TIMED_OUT.has(code)) return note('AI 模型没有回应，请检查网络或「设置 → 网络代理」。', 'The AI model did not respond. Check your network or Settings > Network proxy.', 'AIモデルが応答しません。ネットワークか「設定 → ネットワークプロキシ」を確認してください。')
-  if (INTERRUPTED.has(code)) return catalogNote('error.generationConnectionInterrupted')
+  return undefined
+}
+
+export function reviewTransportNote(diagnostics: GenerationTransportDiagnostics | undefined): AuthorNote | undefined {
+  if (diagnostics?.endReason !== 'failed') return undefined
+  const unsentOrLate = refusedBeforeSendingNote(diagnostics) ?? timeoutNote(diagnostics)
+  if (unsentOrLate) return unsentOrLate
+  if (INTERRUPTED.has(diagnostics.causeCode ?? diagnostics.errorCode ?? '')) return catalogNote('error.generationConnectionInterrupted')
   const status = diagnostics.httpStatus ?? 0
   if (status === 429 || status >= 500) return catalogNote('error.generationProviderBusy', { status })
   if (status >= 400) return catalogNote('error.generationProviderHttp', { status })

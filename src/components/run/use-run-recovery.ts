@@ -232,6 +232,7 @@ export function useRunRecovery(): RunRecovery {
           if (!stillCurrent()) return
           if (!result.success) return failCandidateResult(result)
           dropCandidate(entry.key)
+          globalEventBus.emit('CHAPTER_RECOVERY_DISCARDED', { projectSession: session })
         }, failCandidate)
     },
     openPlanning: entry => void act(async current => {

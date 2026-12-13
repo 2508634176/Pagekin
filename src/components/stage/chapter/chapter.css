@@ -250,27 +250,23 @@
   outline: none;
 }
 
-.stage-ch-titleoption span {
+.stage-ch-titleoption span,
+.stage-ch-owntitle {
   flex: 1;
   min-width: 0;
   font: 500 var(--fs-14)/1.6 var(--font-display);
   color: var(--ink);
+}
+
+.stage-ch-titleoption span {
   overflow-wrap: anywhere;
 }
 
 .stage-ch-owntitle {
-  flex: 1;
-  min-width: 0;
   padding: 0;
   border: 0;
   background: transparent;
-  font: 500 var(--fs-14)/1.6 var(--font-display);
-  color: var(--ink);
   outline: none;
-}
-
-.stage-ch-owntitle::placeholder {
-  color: var(--ink-3);
 }
 
 .stage-ch-titlestatus {

@@ -22,6 +22,7 @@ import { useWorkflowStore, type WorkflowRun } from '../../stores/workflow-store'
 import { shouldRefreshBlueprints } from '../editor/blueprint-refresh'
 import { captureProjectSession, isProjectSessionCurrent } from '../project-session-gate'
 import { toast } from '../ui/Toast'
+import { renameChapterTabs } from './chapter/chapter-tab-routing'
 
 const stageWorkReads = new LatestRequestGate()
 
@@ -43,9 +44,10 @@ export async function refreshStageWork(text: LocalizedText): Promise<void> {
     ])
     if (!current()) return
     const chapters = blueprints.map(({ chapterNumber, title }) => ({ chapterNumber, title }))
-    const working = deriveChapters({ blueprints: chapters, drafts: useDraftStore.getState().draftsByChapter, runningChapters: new Set() })
-      .flatMap(row => row.draft && row.draft.status !== 'finalized' ? [row.draft] : [])
+    const rows = deriveChapters({ blueprints: chapters, drafts: useDraftStore.getState().draftsByChapter, runningChapters: new Set() })
+    const working = rows.flatMap(row => row.draft && row.draft.status !== 'finalized' ? [row.draft] : [])
     useStageStore.setState({ work: { session, architecture, blueprints: chapters } })
+    renameChapterTabs(session.projectPath, new Map(rows.map(row => [row.number, row.title])))
     await new Promise(resolve => setTimeout(resolve, 0))
     if (!current()) return
     await refreshChapterFacts(working, session)
@@ -92,7 +94,9 @@ export function useStageWorkRefresh(): void {
       if (isProjectSessionCurrent(projectSession)) schedule.current()
     })
     const offResource = globalEventBus.on('REFRESH_RESOURCE', ({ projectSession, resources }) => {
-      if (isProjectSessionCurrent(projectSession) && shouldRefreshBlueprints(resources)) schedule.current()
+      if (!isProjectSessionCurrent(projectSession) || !shouldRefreshBlueprints(resources)) return
+      stageWorkReads.begin()
+      schedule.current()
     })
     const offPlanningRecovery = globalEventBus.on('PLANNING_RECOVERY_CHANGED', ({ projectSession }) => {
       if (isProjectSessionCurrent(projectSession)) schedule.current()

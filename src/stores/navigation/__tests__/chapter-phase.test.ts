@@ -177,3 +177,18 @@ describe('打开作品的落点不等审稿与修稿记录：落到哪个阶段�
     expect(open({ 1: [draft(15, 1, 'draft')], 2: emptyAfterFinal.map(meta => ({ ...meta, chapterNumber: 2 })) }).focus).toBe(2)
   })
 })
+
+describe('章列表的章名', () => {
+  const final: DraftMeta = {
+    id: 31, chapterNumber: 3, version: 1, status: 'finalized', contentId: 31, wordCount: 1,
+    sourceDependencies: [], dependenciesStale: false, finalizationId: 'f3', chapterTitle: '旧港',
+    createdAt: '2026-10-13 20:00:00', updatedAt: '2026-10-13 20:00:00', source: 'write',
+  }
+  it.each([
+    ['蓝图有章名，用蓝图的', [{ chapterNumber: 3, title: '雾钟' }], '雾钟'],
+    ['蓝图的章名清空了，不拿定稿时的旧名顶上', [{ chapterNumber: 3, title: '' }], ''],
+    ['没有蓝图，用定稿时的章名', [], '旧港'],
+  ])('%s', (_label, blueprints, title) => {
+    expect(deriveChapters({ blueprints, drafts: { 3: [final] }, runningChapters: new Set() })[0].title).toBe(title)
+  })
+})

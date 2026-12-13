@@ -119,13 +119,8 @@ export function buildFinalizePostProcessSteps(
       if (context.cancelled) throw new WorkflowCancelledError(workflowUiText(context, '工作流已取消', 'Workflow was cancelled.'))
       const projectSession = requireWorkflowProjectSession(context)
       const writingLanguage = workflowWritingLanguage(context)
-      const contentFileName = chapterTitle
-        ? writingLanguageText(
-            writingLanguage,
-            `第${chapterNumber}章 ${chapterTitle}.txt`,
-            `Chapter ${chapterNumber} ${chapterTitle}.txt`,
-          )
-        : `chapter_${chapterNumber}.txt`
+      const label = writingLanguageText(writingLanguage, `第${chapterNumber}章`, `Chapter ${chapterNumber}`)
+      const contentFileName = chapterTitle ? `${label} ${chapterTitle}.txt` : `${label}.txt`
       const result = await ipc.invokeWithProjectSession(
         projectSession,
         'kb:import-text',
