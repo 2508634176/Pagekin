@@ -133,12 +133,17 @@ describe('未保存内容随编辑写到本机', () => {
     expect(stored.book?.ledgers[0]).toMatchObject({ revisions: { rosterRevision: 7, identityRevision: 2 } })
   })
 
-  it('打字时不解析账本', async () => {
+  it('写正文时不重复解析没变的账本', async () => {
     await claim()
     const tab = openDraft()
     useEditorStore.getState().setDraftLedger('chapter-card-editor', JSON.stringify({ version: 1, projects: [{ projectKey: BOOK.projectPath, blueprints: [], dirtyChapterNumbers: [1] }] }))
+    await vi.advanceTimersByTimeAsync(3_000)
     const parse = vi.spyOn(JSON, 'parse')
-    for (let typed = 1; typed <= 20; typed += 1) useEditorStore.getState().updateTabContent(tab, '字'.repeat(typed))
+    for (let typed = 1; typed <= 3; typed += 1) {
+      useEditorStore.getState().updateTabContent(tab, '字'.repeat(typed))
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(contents()).toEqual(['字'.repeat(typed)])
+    }
     expect(parse).not.toHaveBeenCalled()
     parse.mockRestore()
   })

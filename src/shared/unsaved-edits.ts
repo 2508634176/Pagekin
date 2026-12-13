@@ -10,7 +10,7 @@ export interface RosterRevisions {
   identityRevision: number | null
 }
 
-type LedgerEntry = Readonly<Record<string, unknown>>
+export type LedgerEntry = Readonly<Record<string, unknown>>
 
 export type UnsavedLedger =
   | { key: 'character-editor-drafts'; entry: LedgerEntry; revisions: RosterRevisions }
@@ -39,7 +39,8 @@ export interface EditorTabSource {
   knowledgeDraft?: { content: string }
 }
 
-const LEDGER_KEYS = ['character-editor-drafts', 'config', 'chapter-card-editor'] as const
+export const LEDGER_KEYS = ['character-editor-drafts', 'config', 'chapter-card-editor'] as const
+export type LedgerKey = typeof LEDGER_KEYS[number]
 const LEDGER_TAB_TYPES: ReadonlySet<string> = new Set(['character', 'config', 'chapter-card'])
 
 function unsavedTab(tab: EditorTabSource): UnsavedTab | null {
@@ -56,25 +57,25 @@ function changesNothing({ baseValue, draftValue }: LedgerEntry): boolean {
   return baseValue !== undefined && JSON.stringify(baseValue) === JSON.stringify(draftValue)
 }
 
+export function ledgerEntries(key: LedgerKey, content: string): readonly LedgerEntry[] {
+  const ledger = parseJsonOrUndefined(content, `unreadable draft ledger: ${key}`) as { projects?: LedgerEntry[] } | undefined
+  return ledger?.projects ?? []
+}
+
 export function buildUnsavedEdits(source: {
   projectKeys: ReadonlySet<string>
   tabs: readonly EditorTabSource[]
-  draftLedgers: Readonly<Record<string, string>>
+  ledgers: Readonly<Partial<Record<LedgerKey, readonly LedgerEntry[]>>>
   rosterRevisions: ReadonlyMap<string, RosterRevisions>
 }): UnsavedEdits | null {
   const tabs = source.tabs.flatMap(tab => (
     tab.projectKey !== undefined && source.projectKeys.has(tab.projectKey) ? unsavedTab(tab) ?? [] : []
   ))
-  const ledgers = LEDGER_KEYS.flatMap((key): UnsavedLedger[] => {
-    const content = source.draftLedgers[key]
-    const ledger = content ? parseJsonOrUndefined(content, `unreadable draft ledger: ${key}`) : undefined
-    const projects = (ledger as { projects?: LedgerEntry[] } | undefined)?.projects ?? []
-    return projects.flatMap(({ projectKey, ...entry }): UnsavedLedger[] => {
-      if (typeof projectKey !== 'string' || !source.projectKeys.has(projectKey) || changesNothing(entry)) return []
-      return key === 'character-editor-drafts'
-        ? [{ key, entry, revisions: source.rosterRevisions.get(projectKey) ?? { rosterRevision: null, identityRevision: null } }]
-        : [{ key, entry }]
-    })
-  })
+  const ledgers = LEDGER_KEYS.flatMap(key => (source.ledgers[key] ?? []).flatMap(({ projectKey, ...entry }): UnsavedLedger[] => {
+    if (typeof projectKey !== 'string' || !source.projectKeys.has(projectKey) || changesNothing(entry)) return []
+    return key === 'character-editor-drafts'
+      ? [{ key, entry, revisions: source.rosterRevisions.get(projectKey) ?? { rosterRevision: null, identityRevision: null } }]
+      : [{ key, entry }]
+  }))
   return tabs.length + ledgers.length > 0 ? { version: 1, tabs, ledgers } : null
 }

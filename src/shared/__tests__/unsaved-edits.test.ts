@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildUnsavedEdits, type EditorTabSource } from '../unsaved-edits'
+import { buildUnsavedEdits, LEDGER_KEYS, ledgerEntries, type EditorTabSource } from '../unsaved-edits'
 
 const BOOK = 'C:\\novels\\灯塔'
 const prose: EditorTabSource = {
@@ -14,7 +14,8 @@ function build({ tabs = [], draftLedgers = {}, keys = [BOOK], rosterRevisions = 
   keys?: string[]
   rosterRevisions?: Parameters<typeof buildUnsavedEdits>[0]['rosterRevisions']
 }) {
-  return buildUnsavedEdits({ projectKeys: new Set(keys), tabs, draftLedgers, rosterRevisions })
+  const ledgers = Object.fromEntries(LEDGER_KEYS.map(key => [key, draftLedgers[key] ? ledgerEntries(key, draftLedgers[key]) : []]))
+  return buildUnsavedEdits({ projectKeys: new Set(keys), tabs, ledgers, rosterRevisions })
 }
 
 describe('未保存内容的留存范围', () => {

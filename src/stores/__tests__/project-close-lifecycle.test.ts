@@ -163,7 +163,7 @@ beforeEach(() => {
 const GENERIC = '出了意外问题，暂时说不清原因。请再试一次。'
 
 describe('project close lifecycle', () => {
-  it('作品打开后，没保存的修改会写进本机留存', async () => {
+  it('作品打开后由未保存内容的留存接管', async () => {
     mocks.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
       if (channel === 'project:open') return {
         success: true, project: project('B'), requestToken: args[1], activeProjectPath: project('B').path,
@@ -174,12 +174,7 @@ describe('project close lifecycle', () => {
       throw new Error(`Unexpected channel ${channel}`)
     })
     await expect(useProjectStore.getState().openProject(project('B').path)).resolves.toBe(true)
-    const filePath = 'ai-novel://draft/3'
-    useEditorStore.getState().openFile({ id: filePath, name: '第 3 章', type: 'chapter', filePath, content: '原文', savedContent: '原文', projectKey: project('B').path })
-    useEditorStore.getState().updateTabContent(useEditorStore.getState().activeTabId!, '没保存的段落')
-    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('unsaved-edits:write', 'B', expect.objectContaining({
-      tabs: [expect.objectContaining({ uri: filePath, content: '没保存的段落' })],
-    })), { timeout: 4_500 })
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith('unsaved-edits:write', 'B', null))
   })
 
   it('imports a recognized shelf project through its source grant and opens only the new copy', async () => {
