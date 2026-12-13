@@ -136,11 +136,12 @@ describe('未保存内容的本机留存', () => {
     expect(fs.existsSync(storage)).toBe(false)
   })
 
-  it.each([['写坏的文件', '{"version":1,"tabs":[{"content":"秘密'], ['新版本写的文件', '{"version":2}']])('%s当作没有留存，日志里不带内容', async (_name, stored) => {
+  it.each([['写坏的文件', '{"version":1,"tabs":[{"content":"秘密'], ['新版本写的文件', '{"version":2}']])('%s读取时报错，文件留着，日志和错误里不带内容', async (_name, stored) => {
     const logged = (['log', 'warn', 'error'] as const).map(level => vi.spyOn(console, level).mockImplementation(() => undefined))
     fs.mkdirSync(storage, { recursive: true })
     fs.writeFileSync(storedPath(BOOK), stored)
-    expect(await openWindow().read(BOOK)).toBeNull()
+    await expect(openWindow().read(BOOK)).rejects.toThrow(/^IPC_HANDLER_FAILED$/)
+    expect(fs.readFileSync(storedPath(BOOK), 'utf8')).toBe(stored)
     expect(logged.flatMap(spy => spy.mock.calls.map(String)).join()).not.toContain('秘密')
   })
 

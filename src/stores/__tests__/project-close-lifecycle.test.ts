@@ -215,6 +215,7 @@ describe('project close lifecycle', () => {
 
     it.each([
       ['读不出来', () => { throw new Error('EACCES') }],
+      ['版本不认识或写坏', () => { throw new Error('UNSAVED_EDITS_UNREADABLE') }],
       ['放不回编辑器', () => ({ version: 1, tabs: [], ledgers: [{ key: 'config', entry: { baseValue: null, draftValue: null } }] })],
     ])('留存%s时作品照常打开，这次不接管，文件留到下次', async (_name, read) => {
       const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
