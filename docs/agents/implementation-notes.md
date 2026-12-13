@@ -264,6 +264,8 @@
   - 429 只含 quota 算太频繁，含 insufficient、balance、余额才算余额。
   - 401、403 排在宽松的 `insufficient` 前面。`insufficient permissions` 是 Key 的权限问题，不是没钱。
   - 返回体是网页时不看文字规则，网页样式里常有 `text-wrap: balance`。5xx 的网页是网关报错页，不说「填成了官网首页」。
+  - 407 排最前，一律用通用说明。代理的认证页也是网页，跟 Base URL 无关。
+  - 5xx 只含 `insufficient` 时不算余额，`insufficient capacity` 是服务商容量不够。
   - `balance` 前后不能再接字母，免得把 `load balancer` 当成余额。`model` 前面是 `/` 时不算，那是服务把请求路径抄了回来。
 - 说明都带 `status` 参数，模板里没用到也要带：`electron/services/usage-stats/events.ts` 的 `connectionFailureOf` 靠它分类。
 - `electron/llm/provider-http-failure.ts` 的 `configuredSecrets`：有人把 Key 写在 Base URL 的查询串或账号密码里，服务又会把请求地址抄进报错，所以返回体也要按这些值脱敏。只认名字像 Key 的参数，`api-version` 这类照原样留。

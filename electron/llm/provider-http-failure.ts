@@ -118,6 +118,9 @@ interface ProviderReply {
 
 export async function readProviderJson(res: Response, model: Credentials): Promise<ProviderReply | { ok: false; failure: LLMResponse }> {
   const body = await res.text()
+  if (res.ok && !body.trim()) {
+    return { ok: false, failure: { success: false, content: '', finishReason: 'error', error: 'LLM_RESPONSE_EMPTY', httpFailure: httpReply(res.status, body, model) } }
+  }
   const data = parsedJson(body)
   const error = isRecord(data) ? data.error : undefined
   const detail = errorDetail(error)

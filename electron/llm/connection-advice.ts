@@ -8,20 +8,22 @@ interface AdviceRule {
 
 const WEB_PAGE = /^\s*<(?:!doctype|html)\b/iu
 const NO_FUNDS = /(?<![a-z])balance(?![a-z])|insufficient[_ ](?:\w+[_ ])?(?:quota|credits?|funds)|余额|额度不足|欠费/iu
-const NO_SUCH_MODEL = /model[_ ]not[_ ](?:found|exist)/iu
+const NO_SUCH_MODEL = /model(?:[_ ]not[_ ](?:found|exist)|\b.{0,80}\bdoes not exist)/iu
 const MENTIONS_MODEL = /(?<!\/)model/iu
+const notServerFault = (status: number) => status < 500
 const is = (...statuses: number[]) => (status: number) => statuses.includes(status)
 
 const RULES: readonly AdviceRule[] = [
+  { advice: 'error.modelRequestHttp', status: is(407) },
   { advice: 'error.connectionTestNoBalance', status: is(402) },
   { advice: 'error.connectionTestNoBalance', reply: NO_FUNDS },
   { advice: 'error.connectionTestModelNotFound', reply: NO_SUCH_MODEL },
   { advice: 'error.connectionTestNoBalance', status: is(429), reply: /insufficient/iu },
   { advice: 'error.connectionTestRateLimited', status: is(429) },
   { advice: 'error.connectionTestKeyRejected', status: is(401) },
-  { advice: 'error.connectionTestWebPage', status: status => status < 500, reply: 'web-page' },
+  { advice: 'error.connectionTestWebPage', status: notServerFault, reply: 'web-page' },
   { advice: 'error.connectionTestKeyRejected', status: is(403) },
-  { advice: 'error.connectionTestNoBalance', reply: /insufficient|quota/iu },
+  { advice: 'error.connectionTestNoBalance', status: notServerFault, reply: /insufficient|quota/iu },
   { advice: 'error.connectionTestModelNotFound', status: is(404), reply: MENTIONS_MODEL },
   { advice: 'error.connectionTestAddressNotFound', status: is(404) },
 ]

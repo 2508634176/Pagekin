@@ -96,6 +96,11 @@ describe('连接测试失败时按原因说明（#1250 F1）', () => {
     ['502 网页是网关故障，不说填了官网', 502, PAGE, general(502)],
     ['503 说 load balancer，不算余额', 503, '{"error":"upstream load balancer unavailable"}', general(503)],
     ['407 用通用说明', 407, '', general(407)],
+    ['407 代理认证页，不说填了官网', 407, PAGE, general(407)],
+    ['503 说容量不足，不算余额', 503, '{"error":"insufficient capacity"}', general(503)],
+    ['500 明说 insufficient_quota，仍算额度', 500, '{"error":{"code":"insufficient_quota"}}', NO_BALANCE],
+    ['400 说模型 does not exist', 400, '{"message":"The model `deepseek-v4.1` does not exist"}', MODEL_NOT_FOUND],
+    ['400 说别的东西 does not exist', 400, '{"message":"Project does not exist"}', general(400)],
   ])('%s', async (_label, status, body, expected) => {
     respondWith(status, body)
     expect((await testConnection(profile('openai'))).shown).toBe(expected)
@@ -116,6 +121,21 @@ describe('模型回了 200 但没有正文', () => {
     expect(shown).toBe(EMPTY_REPLY)
     expect(request).toMatchObject({ status: 200, body: JSON.stringify(reply) })
     expect(connectionFailureOf((raw as unknown as { failure: WireFailure }).failure)).toBe('provider')
+  })
+
+  it.each(['', ' \n\t '])('200 的正文是 %j：四种协议都说明模型回了空内容', async body => {
+    for (const protocol of PROTOCOLS) {
+      respondWith(200, body)
+      const { raw, shown, request } = await testConnection(profile(protocol))
+      expect(shown).toBe(EMPTY_REPLY)
+      expect(request).toMatchObject({ status: 200 })
+      expect(connectionFailureOf((raw as unknown as { failure: WireFailure }).failure)).toBe('provider')
+    }
+  })
+
+  it('非 2xx 的空正文仍按状态码说明', async () => {
+    respondWith(500, '')
+    expect((await testConnection(profile('openai'))).shown).toBe(general(500))
   })
 
   it('gemini 把正文放在思考后面的分块里，算连通', async () => {
@@ -182,7 +202,7 @@ describe('请求地址和服务返回里没有 Key', () => {
     return fetchMock
   }
 
-  it.each(PROTOCOLS)('%s：地址查询串里的 Key 不露，服务原样返回地址也不露', async protocol => {
+  it.each(PROTOCOLS)('%s：Key 误写进 Base URL 查询串，请求不通时说明里也不露', async protocol => {
     echoUrl()
     const { raw, request } = await testConnection(profile(protocol, { baseUrl: `https://relay.example.com/v1?key=${encoded}` }))
     expect(request?.url).toMatch(/^https:\/\/relay\.example\.com\/[^?]*$/u)

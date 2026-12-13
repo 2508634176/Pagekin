@@ -204,6 +204,6 @@
     "knownAppErrorMessage": 1
   },
   "electron/controllers/llm-controller.ts": {
-    "authorOwned": 3
+    "authorOwned": 2
   }
 }
