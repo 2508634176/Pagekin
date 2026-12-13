@@ -60,9 +60,6 @@
   "src/components/panels/sidebar/sidebar-file-openers.ts": {
     "displayedErrorMessage": 1
   },
-  "src/components/run/run-failure.ts": {
-    "displayedErrorMessage": 1
-  },
   "src/components/run/use-run-recovery.ts": {
     "displayedErrorMessage": 6
   },
