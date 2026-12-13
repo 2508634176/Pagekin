@@ -129,6 +129,7 @@
 - `isLocalModelEndpoint`：Ollama、LM Studio，以及本机、局域网地址上的模型服务：不需要 API Key，连接测试也按本机放宽超时。
 - `localHostOf`（`src/shared/local-host.ts`）：一个主机算不算本机或局域网只在这里判断，Key、测试超时、默认窗口、Ollama 地址提示和绕过代理都调它。收的是 `URL.hostname`，`0x0a.1` 这类写法到这里已经是点分十进制。没收 IPv6 私有地址、169.254、100.64 和解析到私网的普通域名。云备份允不允许明文 HTTP 是另一条规则，仍只放行回环地址。
 - 绕过代理不写进 `NO_PROXY`：Electron 44 的 undici 不认网段、区间和 `10.*`（实测仍走代理），只认域名后缀。`network-proxy.ts` 在全局 dispatcher 外包一层，每次连接按主机选直连或代理，跳转后的地址也重新判断。两个全局槽位都要换，内置 `fetch` 读的是 `undici.globalDispatcher.1`。
+- 检索请求最多等 30 分钟，不像生成那样不设上限：知识库的几处调用没有取消入口，服务死掉时要能自己结束。
 - `hasRequiredApiKey`：设置页保存、拉取列表和知识库嵌入共用的 Key 规则：填了 Key，或者是不需要 Key 的本地服务（`isLocalModelEndpoint`）。
 - `resolveModelProfileBudgetCapabilities`：解析预算规划用的容量证据，不对推理、结构化输出、用量上报等请求特性作任何声明（原文：Resolve capacity evidence for budget planning without making claims about reasoning, structured output, usage reporting, or other request features.）
 - Qwen 证据只限定在发布的国内端点，不适用于 V4 别名（原文：Qwen evidence is scoped to the published CN endpoint, not the V4 alias.）

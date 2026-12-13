@@ -1,7 +1,9 @@
 import { normalizeEmbeddingOptions } from '../src/shared/embedding-options'
 import { localHostOf } from '../src/shared/local-host'
+import { modelFetch } from './llm/model-fetch'
 import { EmbeddingResponseValidationError } from './services/embedding-response-error'
 
+const EMBEDDING_SILENCE_LIMIT_MS = 30 * 60_000
 const RELEASE_SMOKE_BASE_URL_PREFIX = 'vela-release-smoke://'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -229,7 +231,7 @@ export async function embedOpenAI(
   }
   const embeddingModel = model.modelName || 'text-embedding-3-small'
   const url = buildOpenAIEmbeddingUrl(model.baseUrl)
-  const res = await fetch(url, {
+  const res = await modelFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -240,7 +242,7 @@ export async function embedOpenAI(
       input: texts,
     }),
     signal,
-  })
+  }, EMBEDDING_SILENCE_LIMIT_MS)
 
   if (!res.ok) {
     embeddingHttpError('OpenAI', res.status)
@@ -265,7 +267,7 @@ export async function embedGemini(
     taskType: 'RETRIEVAL_DOCUMENT',
   }))
 
-  const res = await fetch(url, {
+  const res = await modelFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -273,7 +275,7 @@ export async function embedGemini(
     },
     body: JSON.stringify({ requests }),
     signal,
-  })
+  }, EMBEDDING_SILENCE_LIMIT_MS)
 
   if (!res.ok) {
     embeddingHttpError('Gemini', res.status)
