@@ -102,11 +102,15 @@ linuxOnly('Linux 安全文件层', () => {
 
   it('根目录身份变化时拒绝操作', async () => {
     const stale = createSecureFileCapability(root, path.join(root, 'secret.txt'))
-    fs.rmSync(root, { recursive: true, force: true })
+    const moved = `${root}-old`
+    fs.renameSync(root, moved)
     fs.mkdirSync(root)
-    // 新目录身份不同；仍使用旧 capability
-    expect(captureSecureRootIdentity(root)).not.toEqual(stale.rootIdentity)
-    await expect(system().readText(stale)).rejects.toThrow(/^SECURE_FS_ROOT_CHANGED$/)
+    try {
+      expect(captureSecureRootIdentity(root)).not.toEqual(stale.rootIdentity)
+      await expect(system().readText(stale)).rejects.toThrow(/^SECURE_FS_ROOT_CHANGED$/)
+    } finally {
+      fs.rmSync(moved, { recursive: true, force: true })
+    }
   })
 
   it('超过 MAX_TEXT_BYTES 的写入被拒绝', async () => {
