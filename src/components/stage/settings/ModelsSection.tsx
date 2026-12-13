@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { ExternalLink, Plus } from 'lucide-react'
 import type { ModelProfile } from '../../../shared/ipc-channels'
+import { modelProtocolTraits } from '../../../shared/model-protocols'
 import { MODEL_STAGES, routeStageModel } from '../../../shared/model-stage-routing'
 import { BUILTIN_PRESETS } from '../../../shared/provider-presets'
 import { useLayoutStore } from '../../../stores/layout-store'
@@ -27,7 +28,9 @@ export default function ModelsSection({ purposes, header }: { purposes: ModelPro
   const retrieval = section.isEmbeddingSection
   const kind = retrieval ? text('检索模型', 'retrieval model', '検索モデル') : text('模型', 'model', 'モデル')
   const wantsStar = usePromptLedger(starWanted)
-  const embeddingMissing = useLLMStore(s => retrieval && s.loaded && !s.defaultEmbeddingModelId)
+  const embeddingMissing = useLLMStore(s => s.loaded) && retrieval && !section.models.some(model => model.id === section.defaultId)
+  const searchesByWords = useLLMStore(s => !s.models.some(model => model.id === s.defaultModelId
+    && model.purposes.includes('embedding') && modelProtocolTraits(model.protocol).embedding))
   const stagesAssigned = useLLMStore(s => !retrieval && MODEL_STAGES.some(stage => {
     const route = routeStageModel(stage, s)
     return route.source === 'stage' && route.modelId !== s.defaultModelId
@@ -69,7 +72,7 @@ export default function ModelsSection({ purposes, header }: { purposes: ModelPro
               : text('还没有配置检索模型', 'No retrieval model yet', '検索モデルが未設定です')}
             actions={<Button variant="secondary" onClick={signUp}><ExternalLink size={14} aria-hidden="true" />{text('去 SiliconFlow 免费注册', 'Sign up free at SiliconFlow', 'SiliconFlow に無料登録')}</Button>}
           >
-            <p>{text('现在知识库只按字词查找，容易漏掉前文细节。', 'For now the knowledge base searches by words only and can miss details from earlier chapters.', '今はナレッジベースを語句だけで検索するため、前の章の細部を見落としやすくなります。')}</p>
+            {searchesByWords && <p>{text('现在知识库只按字词查找，容易漏掉前文细节。', 'For now the knowledge base searches by words only and can miss details from earlier chapters.', '今はナレッジベースを語句だけで検索するため、前の章の細部を見落としやすくなります。')}</p>}
             {section.models.length > 0 && <p>{text('已经添加的，点下面的「设为默认」就能用。', 'Already added one? Select “Make default” below to use it.', '追加済みのモデルは、下の「デフォルトに設定」を押すと使えます。')}</p>}
           </Notice>
         )

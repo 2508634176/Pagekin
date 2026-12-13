@@ -277,7 +277,7 @@ export function registerLLMController() {
 
   handle('llm:get-default-model', async () => {
     const config = readJsonFile<GlobalConfig>(GLOBAL_CONFIG_PATH, DEFAULT_GLOBAL_CONFIG)
-    return config.defaultModelId
+    return config.defaultModelId ?? null
   })
 
   handle('llm:set-default-embedding-model', async (_event, modelId: string | null) => {

@@ -28,8 +28,9 @@ const NOT_SET: Pair = ['未配置', 'Not set', '未設定']
 
 export function requiredMark({ required }: SettingsPageSpec, settings: ModelSettings): Pair | null {
   if (!required) return null
-  if (!settings.loaded || required.defaultId(settings)) return REQUIRED
-  return settings.models.some(required.fits) ? NOT_PICKED : NOT_SET
+  const candidates = settings.models.filter(required.fits)
+  if (!settings.loaded || candidates.some(model => model.id === required.defaultId(settings))) return REQUIRED
+  return candidates.length > 0 ? NOT_PICKED : NOT_SET
 }
 
 export const SETTINGS_GROUPS: readonly { id: string; name: Pair; pages: readonly SettingsPageSpec[] }[] = [

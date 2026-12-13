@@ -194,6 +194,7 @@ describe('保存前先测连接（#1250 F2）', () => {
 
   it.each([
     ['模型名不对', failed('error.connectionTestModelNotFound', 404), modelNameInput],
+    ['服务商用 503 说没有这个模型', failed('error.connectionTestModelNotFound', 503), modelNameInput],
     ['地址不对', failed('error.connectionTestAddressNotFound', 404), baseUrlInput],
     ['没连上', { success: false } as ConnectionTestResult, baseUrlInput],
   ])('%s时，「改一下再试」把光标放进对应的输入框', async (_name, result, field) => {

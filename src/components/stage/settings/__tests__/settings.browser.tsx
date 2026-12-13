@@ -1,6 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { page } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import type { StoreApi } from 'zustand'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -191,6 +191,10 @@ describe('设置页', () => {
     expect(marks()).toEqual(['未选默认（警告）', '未选默认（警告）', null])
     expect(head()).toBe('未选默认（警告）')
 
+    await act(async () => useLLMStore.setState({ defaultModelId: '已经不在的模型' }))
+    expect(marks()).toEqual(['未选默认（警告）', '未选默认（警告）', null])
+    expect(byName('将「DeepSeek V4 Flash」设为默认')).toBeTruthy()
+
     await act(async () => useLLMStore.setState({ models: [], defaultModelId: null }))
     expect(marks()).toEqual(['未配置（警告）', '未配置（警告）', null])
 
@@ -222,6 +226,24 @@ describe('设置页', () => {
     expect(host!.querySelector('.stage-set-model[data-default] .stage-set-model-name')?.textContent).toBe('本机 Ollama默认')
     expect(host!.querySelector('.stage-set-head .stage-set-required')?.textContent).toBe('必需')
     expect(await menuOf('DeepSeek V4 Flash')).toEqual(['设为默认', '删除模型…'])
+  })
+
+  it.each([
+    ['留在按钮上', undefined, '编辑「本机 Ollama」'],
+    ['已经移到别处', '添加模型', '添加模型'],
+  ])('用键盘点「设为默认」，按钮消失时焦点%s', async (_name, moveTo, expected) => {
+    const invoke = win.aiNovelAPI!.invoke
+    let saved = () => {}
+    win.aiNovelAPI!.invoke = (channel, ...args) => channel === 'llm:set-default-model'
+      ? new Promise(resolve => { saved = () => resolve({ success: true }) }) : invoke(channel, ...args)
+    useLLMStore.setState({ defaultModelId: null })
+    await mount()
+    byName('将「本机 Ollama」设为默认')!.focus()
+    await act(async () => { await userEvent.keyboard('{Enter}') })
+    if (moveTo) byName(moveTo)!.focus()
+    await act(async () => saved())
+    expect(byName('将「本机 Ollama」设为默认')).toBeUndefined()
+    expect(document.activeElement).toBe(byName(expected))
   })
 
   it('检索模型页带当前作品的检索索引检查与重建', async () => {

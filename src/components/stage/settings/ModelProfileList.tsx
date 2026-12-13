@@ -10,6 +10,13 @@ function providerName(model: ModelProfile): string {
   return preset?.displayName ?? model.provider
 }
 
+function passFocusOnRemoval(button: HTMLButtonElement | null) {
+  const next = button?.nextElementSibling
+  return () => {
+    if (button === document.activeElement && next instanceof HTMLElement) next.focus()
+  }
+}
+
 export default function ModelProfileList({ models, defaultId, label, onEdit, onSetDefault, onDelete }: {
   models: ModelProfile[]
   defaultId: string | null
@@ -19,7 +26,7 @@ export default function ModelProfileList({ models, defaultId, label, onEdit, onS
   onDelete: (model: ModelProfile) => void
 }) {
   const text = useLocaleStore(s => s.text)
-  const unpicked = defaultId === null
+  const unpicked = !models.some(model => model.id === defaultId)
   return (
     <ul className="stage-set-models" aria-label={label}>
       {models.map(model => {
@@ -35,7 +42,7 @@ export default function ModelProfileList({ models, defaultId, label, onEdit, onS
               </div>
               <p className="stage-set-model-meta">{providerName(model)} · {model.modelName}</p>
             </div>
-            {unpicked && <Button variant="secondary" size="sm" onClick={() => onSetDefault(model.id)} aria-label={text(`将「${name}」设为默认`, `Make default: “${name}”`, `「${name}」をデフォルトに設定`)}>{text('设为默认', 'Make default', 'デフォルトに設定')}</Button>}
+            {unpicked && <Button ref={passFocusOnRemoval} variant="secondary" size="sm" onClick={() => onSetDefault(model.id)} aria-label={text(`将「${name}」设为默认`, `Make default: “${name}”`, `「${name}」をデフォルトに設定`)}>{text('设为默认', 'Make default', 'デフォルトに設定')}</Button>}
             <Button variant="text" size="sm" onClick={() => onEdit(model)} aria-label={text(`编辑「${name}」`, `Edit “${name}”`, `「${name}」を編集`)}>{text('编辑', 'Edit', '編集')}</Button>
             <Menu
               label={text(`「${name}」更多操作`, `More for “${name}”`, `「${name}」のその他の操作`)}
