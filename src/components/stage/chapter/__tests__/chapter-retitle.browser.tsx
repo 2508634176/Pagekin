@@ -176,7 +176,7 @@ describe('改章名', () => {
   it('蓝图里这一章有没保存的修改时只提示，不调模型', async () => {
     useEditorStore.setState({ draftLedgers: { [CHAPTER_CARD_TAB_ID]: JSON.stringify({ version: 1, projects: [{ projectKey: SESSION.projectPath, blueprints: [BLUEPRINT], dirtyChapterNumbers: [3] }] }) } })
     await openRetitle()
-    await expect.element(dialog().getByText('蓝图里这一章有没保存的修改，先保存或放弃。')).toBeVisible()
+    await expect.element(dialog().getByText('蓝图有没保存的修改，先保存或放弃。')).toBeVisible()
     await expect.element(inDialog('去蓝图页')).toBeVisible()
     expect(asked()).toEqual([])
   })
@@ -236,10 +236,16 @@ describe('改章名', () => {
     await vi.waitFor(() => expect(titleInLibrary()).toBe('末班车不停'))
   })
 
-  it('AI 失败时说明原因，自己写的照样能用；重试不清掉写的字', async () => {
-    modelReplies(async () => { throw noReply() })
+  it.each([
+    ['说不清原因', noReply, 'AI 没拟成，可以重试或自己写。'],
+    ['API Key 被拒', () => new Error('GENERATION_PROVIDER_AUTH_FAILED'), 'API Key 不可用或余额不足，请到设置检查。'],
+    ['正文超出模型上限', () => new Error('GENERATION_CONTEXT_LENGTH_EXCEEDED'), '这一章超出模型长度上限，可以自己写。'],
+    ['连不上', () => new Error('NETWORK_ERROR'), '连不上模型服务，可以重试或自己写。'],
+    ['模型刚被删掉', () => new Error('GENERATION_MODEL_MISSING'), '还没配生成模型，可以自己写。'],
+  ])('AI 失败（%s）时只用一句话说明，自己写的照样能用；重试不清掉写的字', async (_label, failure, message) => {
+    modelReplies(async () => { throw failure() })
     await openRetitle()
-    await expect.element(dialog().getByText('模型没有回应。')).toBeVisible()
+    await expect.element(dialog().getByText(message, { exact: true })).toBeVisible()
     await write('我自己的章名')
     modelReplies()
     await press('重试')
@@ -257,8 +263,8 @@ describe('改章名', () => {
   })
 
   it.each([
-    ['没配模型', '还没有生成模型，AI 拟不了章名。', () => useLLMStore.setState({ models: [], defaultModelId: null }), '正文。'],
-    ['正文为空', '正文还是空的，AI 拟不了章名。', () => {}, ' '],
+    ['没配模型', '还没配生成模型，可以自己写。', () => useLLMStore.setState({ models: [], defaultModelId: null }), '正文。'],
+    ['正文为空', '正文还是空的，可以自己写。', () => {}, ' '],
   ])('%s时不调模型，自己写的照样能用', async (_label, message, prepare, content) => {
     prepare()
     await openRetitle({ status: 'draft', content })
@@ -290,7 +296,7 @@ describe('改章名', () => {
 
   it.each([
     ['本章在没写完的批量里', '这一章还在批量写作里，写完再改。', () => backend.state.batchChapters.add(3)],
-    ['对话框开着时才出现恢复稿', '这一章有恢复稿还没处理，先处理它再改。', () => { backend.state.recoveryCandidates = [{ chapterNumber: 3 }] }],
+    ['对话框开着时才出现恢复稿', '有恢复稿没处理，处理完再改。', () => { backend.state.recoveryCandidates = [{ chapterNumber: 3 }] }],
   ])('%s：不改名，说明原因', async (_label, message, arrive) => {
     await openRetitle()
     arrive()

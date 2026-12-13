@@ -36,21 +36,31 @@ function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onAp
       {hint && <small>{hint}</small>}
     </label>
   )
+  const noModel = text('还没配生成模型，可以自己写。', 'No generation model set. Write your own.', '生成モデルが未設定です。自分で付けられます。')
   const status = (message: string, retry = false) => (
     <div className="stage-ch-titlestatus" role="status">
       <span>{message}</span>
       {retry && <Button variant="text" size="sm" disabled={saving} onClick={onSuggest}>{text('重试', 'Retry', '再試行')}</Button>}
     </div>
   )
+  const failed = (code?: string) => {
+    switch (code) {
+      case 'GENERATION_PROVIDER_AUTH_FAILED': return text('API Key 不可用或余额不足，请到设置检查。', 'API key rejected or out of credit. Check Settings.', 'API Keyが使えないか残高不足です。設定を確認してください。')
+      case 'GENERATION_CONTEXT_LENGTH_EXCEEDED': return text('这一章超出模型长度上限，可以自己写。', 'This chapter is too long for the model. Write your own.', 'この章はモデルの上限を超えています。自分で付けられます。')
+      case 'NETWORK_ERROR': return text('连不上模型服务，可以重试或自己写。', 'Can’t reach the model. Retry or write your own.', 'モデルに接続できません。再試行するか、自分で付けてください。')
+      case 'GENERATION_MODEL_MISSING': return noModel
+      default: return text('AI 没拟成，可以重试或自己写。', 'AI couldn’t suggest titles. Retry or write your own.', '候補を出せませんでした。再試行するか、自分で付けてください。')
+    }
+  }
   const suggested = () => {
     switch (suggestions.kind) {
       case 'reading': return status(text('正在按正文拟章名…', 'Suggesting titles from the text…', '本文から章タイトルを考えています…'))
       case 'ready': return suggestions.titles.filter(title => title !== currentTitle)
         .map(title => option(title, typeof choice === 'object' && choice.candidate === title, { candidate: title }))
       case 'none': return status(text('这次没拟出能用的章名。', 'No usable titles this time.', '使える候補が出ませんでした。'), true)
-      case 'failed': return status(suggestions.reason, true)
-      case 'no-model': return status(text('还没有生成模型，AI 拟不了章名。', 'No generation model yet, so AI cannot suggest titles.', '生成モデルがないため、AIの候補は出せません。'))
-      case 'empty-body': return status(text('正文还是空的，AI 拟不了章名。', 'The chapter is empty, so AI cannot suggest titles.', '本文が空のため、AIの候補は出せません。'))
+      case 'failed': return status(failed(suggestions.code), true)
+      case 'no-model': return status(noModel)
+      case 'empty-body': return status(text('正文还是空的，可以自己写。', 'The chapter is empty. Write your own.', '本文が空です。自分で付けられます。'))
     }
   }
 
@@ -116,7 +126,7 @@ export default function RetitleDialog({ state, onClose, onLeave, ...choosing }: 
     >
       {state.kind === 'choosing'
         ? <TitleChoices state={state} {...choosing} />
-        : <Notice tone="warn" title={text('蓝图里这一章有没保存的修改，先保存或放弃。', 'This chapter’s blueprint has unsaved changes. Save or discard them first.', 'この章のブループリントに未保存の変更があります。先に保存するか破棄してください。')} />}
+        : <Notice tone="warn" title={text('蓝图有没保存的修改，先保存或放弃。', 'Save or discard the blueprint changes first.', '先にブループリントの変更を保存または破棄してください。')} />}
     </InkDialog>
   )
 }

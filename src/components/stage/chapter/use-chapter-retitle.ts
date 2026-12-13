@@ -3,7 +3,7 @@ import { authorErrorOr, caughtFailure, failureText, resultFailure } from '../../
 import { isGenerationModel } from '../../../services/chapter-write-launch'
 import { ipc } from '../../../services/ipc-client'
 import { chapterTabName } from '../../../shared/chapter-label'
-import { note } from '../../../shared/failure'
+import { codeOf, note, type FailureCode } from '../../../shared/failure'
 import { globalEventBus } from '../../../shared/event-bus'
 import { sameProjectPathKey } from '../../../shared/project-session-context'
 import { resolveWritingLanguage } from '../../../shared/writing-language'
@@ -18,7 +18,7 @@ import { captureProjectSession, isProjectSessionCurrent } from '../../project-se
 import { toast } from '../../ui/Toast'
 import { isChapterViewTab } from './chapter-tab-routing'
 
-const RENAME_FAILED = note('章名没有改成，请再试一次。', 'The title was not changed. Please try again.', '章タイトルを変更できませんでした。もう一度お試しください。')
+const RENAME_FAILED = note('章名没改成，请再试一次。', 'Title not changed. Try again.', '変更できませんでした。もう一度お試しください。')
 
 export type TitleChoice = 'current' | 'own' | { candidate: string }
 
@@ -26,7 +26,7 @@ export type TitleSuggestions =
   | { kind: 'reading' }
   | { kind: 'ready'; titles: string[] }
   | { kind: 'none' }
-  | { kind: 'failed'; reason: string }
+  | { kind: 'failed'; code?: FailureCode }
   | { kind: 'no-model' }
   | { kind: 'empty-body' }
 
@@ -119,7 +119,8 @@ export function useChapterRetitle({ chapterNumber, projectKey, body, draft }: {
       })
       if (live()) show(titles.length ? { kind: 'ready', titles } : { kind: 'none' })
     } catch (error) {
-      if (live()) show({ kind: 'failed', reason: failureText(currentInterfaceLocale(), caughtFailure(error)) })
+      const failure = caughtFailure(error)
+      if (live()) show({ kind: 'failed', code: failure && codeOf(failure) })
     } finally {
       if (active.current === context) active.current = null
     }
@@ -152,11 +153,11 @@ export function useChapterRetitle({ chapterNumber, projectKey, body, draft }: {
       if (!result.success) throw authorErrorOr(currentInterfaceLocale(), resultFailure(result), RENAME_FAILED)
       switch (result.status) {
         case 'batch':
-          return void refuse(text('这一章还在批量写作里，写完再改。', 'This chapter is still part of a batch run. Rename it when the run finishes.', 'この章は一括執筆の途中です。完了してから変更してください。'))
+          return void refuse(text('这一章还在批量写作里，写完再改。', 'This chapter is in a batch run. Rename it afterwards.', '一括執筆の途中です。完了後に変更してください。'))
         case 'recovery':
-          return void refuse(text('这一章有恢复稿还没处理，先处理它再改。', 'This chapter has a recovery draft waiting. Resolve it first, then rename.', 'この章には未処理の復元稿があります。先に処理してから変更してください。'))
+          return void refuse(text('有恢复稿没处理，处理完再改。', 'Resolve the recovery draft first, then rename.', '先に復元稿を処理してから変更してください。'))
         case 'too-long':
-          return void refuse(text('章名太长，没有改。', 'The title is too long, so it was not changed.', '章タイトルが長すぎるため、変更しませんでした。'))
+          return void refuse(text('章名太长，没有改。', 'Title too long. Not changed.', '長すぎるため、変更していません。'))
         case 'changed': {
           const latest = await ipc.invokeWithProjectSession(projectSession, 'db:blueprint-get', chapterNumber, projectSession.projectPath)
           if (!isProjectSessionCurrent(projectSession)) return
@@ -166,7 +167,7 @@ export function useChapterRetitle({ chapterNumber, projectKey, body, draft }: {
               currentTitle: latestTitle,
               choice: typeof choice === 'object' && choice.candidate === latestTitle ? 'current' : choice,
               saving: false,
-              notice: text('章名刚才改过了，没有替换。', 'The title was just changed elsewhere, so it was not replaced.', '章タイトルが別の場所で変更されたため、置き換えませんでした。'),
+              notice: text('章名刚才改过了，没有替换。', 'The title just changed elsewhere. Not replaced.', '別の場所で変更されたため、置き換えていません。'),
             }
           })
           return
