@@ -105,7 +105,7 @@ export const STAR_PROMPT_SCENARIOS = {
     await page.getByText(/^鉴权失败/u).waitFor({ state: 'visible' })
     const { width, height } = page.viewportSize()
     const failed = {}
-    for (const viewport of [{ width: 1024, height: 640 }, { width, height }]) {
+    for (const viewport of [{ width, height }, { width: 1024, height: 640 }]) {
       await page.setViewportSize(viewport)
       await starStrip(root).scrollIntoViewIfNeeded()
       assert.deepEqual(await starStrip(root).locator('.star-strip-text').allTextContents(), [STAR_TEXT], '还没测试时就有一条')
@@ -124,6 +124,7 @@ export const STAR_PROMPT_SCENARIOS = {
       await modelResult(page, /^连接失败/u).waitFor({ state: 'detached' })
       assert.deepEqual(await modelFormLayout(page), before, '报错收起后 Star 条回到原处')
     }
+    await page.setViewportSize({ width, height })
     await acceptKey()
     await page.getByRole('button', { name: '获取模型列表', exact: true }).click()
     await page.getByText(/^已从端点获取/u).waitFor({ state: 'visible' })
