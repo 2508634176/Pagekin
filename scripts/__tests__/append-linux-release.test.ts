@@ -42,7 +42,8 @@ function fakeGitHub() {
       case 'GET /actions/runs/71/attempts/1': return reply(state.run)
       case 'GET /actions/artifacts/72': return reply(state.artifact)
       case `GET /compare/${SOURCE_SHA}...master`: return reply({ status: state.comparison })
-      case 'GET /git/ref/tags/v1.5.6': return reply({ object: { type: 'commit', sha: state.tagSha } })
+      case 'GET /git/ref/tags/v1.5.6': return reply({ object: { type: 'tag', sha: 'f'.repeat(40) } })
+      case 'GET /commits/tags/v1.5.6': return reply({ sha: state.tagSha })
       case 'GET /releases/latest': return reply({ tag_name: state.latest })
       case 'GET /releases/tags/v1.5.6': return reply(state.release)
       case 'POST /releases/9/assets': {
@@ -88,7 +89,8 @@ describe('核对', () => {
     const plan = await verify()
     expect(plan.uploads).toEqual([DEB, `${DEB}.sha256`])
     expect(plan.body.startsWith(ORIGINAL_BODY)).toBe(true)
-    expect(plan.body).toContain(SOURCE_SHA)
+    expect(plan.body).toContain(`Linux source: ${SOURCE_SHA}`)
+    expect(plan.body).toContain(`v1.5.6 tag: ${TAG_SHA}`)
     expect(plan.body).toContain(digest('deb'))
     expect(github.writes).toEqual([])
   })
@@ -148,6 +150,33 @@ describe('写入', () => {
     await publish()
     expect(github.writes).toEqual(['edit body'])
     expect(github.state.release.body.split('## Linux 预览版')).toHaveLength(2)
+  })
+
+  it('上传期间发布说明被改过时，改动保留', async () => {
+    await verify()
+    const { fetcher } = github
+    github.fetcher = async (input, init) => {
+      if (init?.method === 'POST') github.state.release.body = `${ORIGINAL_BODY}\n\n刚补的一句`
+      return fetcher(input, init)
+    }
+    await publish()
+    expect(github.state.release.body).toContain('刚补的一句\n\n---\n\n## Linux 预览版')
+  })
+
+  it('Linux 说明后面又补写了内容时，再跑什么都不写', async () => {
+    await verify()
+    await publish()
+    github.state.release.body += '\n\n后来补写的内容'
+    github.writes.length = 0
+    await publish()
+    expect(github.writes).toEqual([])
+  })
+
+  it('已有另一段不同的 Linux 说明时拒绝', async () => {
+    await verify()
+    github.state.release.body += '\n\n## Linux 预览版（Ubuntu 24.04 桌面版，x64）\n\n别的安装包'
+    await expect(publish()).rejects.toThrow('已有另一段 Linux 说明')
+    expect(github.writes).toEqual([])
   })
 
   it('核对之后包被换掉时，不上传', async () => {

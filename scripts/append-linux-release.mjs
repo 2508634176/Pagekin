@@ -29,10 +29,10 @@ function connect({ repository, token, fetcher = fetch }) {
 }
 
 async function readRelease({ repo }, tag) {
-  const [release, latest, ref] = await Promise.all([repo(`/releases/tags/${tag}`), repo('/releases/latest'), repo(`/git/ref/tags/${tag}`)])
+  const [release, latest, commit] = await Promise.all([repo(`/releases/tags/${tag}`), repo('/releases/latest'), repo(`/commits/tags/${tag}`)])
   assert.equal(latest.tag_name, tag, '只能追加到最新正式版')
   assert.equal(release.draft || release.prerelease, false, '目标不是已发布的正式版')
-  return { release, tagSha: ref.object.sha }
+  return { release, tagSha: commit.sha }
 }
 
 function linuxSection({ tag, tagSha, sourceSha, runUrl, files }) {
@@ -43,9 +43,10 @@ Linux 版还在预览。下载 ${deb.name}，按[安装指南](https://github.co
 
 The Linux build is a preview for Ubuntu 24.04 Desktop (x64). Download ${deb.name} and follow the [installation guide](https://github.com/EthanYoQ/Pagekin/blob/master/docs/guide/install.en.md). The package is unsigned. There are no in-app updates on Linux. Download new versions from this page and install them over the old one.
 
-Linux source: ${sourceSha}
+The Linux package is built from its own commit, which can differ from the commit of the ${tag} tag.
 
-This commit is newer than the ${tag} tag (${tagSha}), which has no Linux support.
+- Linux source: ${sourceSha}
+- ${tag} tag: ${tagSha}
 
 Linux qualification run: ${runUrl}
 
@@ -61,7 +62,7 @@ function planAppend(release, record) {
     return false
   })
   const section = linuxSection(record)
-  if (release.body.endsWith(section)) return { uploads, body: release.body }
+  if (release.body.includes(section)) return { uploads, body: release.body }
   assert.equal(release.body.includes(SECTION_HEADING), false, '发布说明里已有另一段 Linux 说明')
   return { uploads, body: `${release.body}\n\n---\n\n${section}` }
 }
@@ -106,13 +107,15 @@ export async function publishLinuxPackage({ repository, token, fetcher, packageD
 
   const before = await readRelease(github, record.tag)
   assert.equal(before.tagSha, record.tagSha, '标签在核对后变了')
-  const { uploads, body } = planAppend(before.release, record)
+  const { uploads } = planAppend(before.release, record)
   for (const { name } of uploads) {
     const url = new URL(before.release.upload_url.replace(/\{.*$/, ''))
     url.searchParams.set('name', name)
     await github.request(url, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: fs.readFileSync(path.join(packageDirectory, name)) })
   }
-  if (body !== before.release.body) await github.repo(`/releases/${before.release.id}`, { method: 'PATCH', body: JSON.stringify({ body }) })
+  const uploaded = await readRelease(github, record.tag)
+  const { body } = planAppend(uploaded.release, record)
+  if (body !== uploaded.release.body) await github.repo(`/releases/${before.release.id}`, { method: 'PATCH', body: JSON.stringify({ body }) })
 
   const after = await readRelease(github, record.tag)
   const original = ({ release }) => release.assets.filter(({ name }) => !isOurs(record, name)).map(({ id, name, size, digest }) => ({ id, name, size, digest }))
