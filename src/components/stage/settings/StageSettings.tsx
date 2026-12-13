@@ -19,7 +19,7 @@ import ModelsSection from './ModelsSection'
 import RerankSection from './RerankSection'
 import ProxySection from './ProxySection'
 import StageModelsSection from './StageModelsSection'
-import { SETTINGS_GROUPS, SETTINGS_PAGES, type SettingsPageSpec } from './settings-pages'
+import { REQUIRED, requiredMark, SETTINGS_GROUPS, SETTINGS_PAGES, type SettingsPageSpec } from './settings-pages'
 
 interface RequiredState {
   missing: boolean
@@ -28,9 +28,8 @@ interface RequiredState {
 
 function useRequiredState(spec: SettingsPageSpec): RequiredState | null {
   const text = useLocaleStore(s => s.text)
-  const missing = useLLMStore(s => s.loaded && spec.required !== undefined && spec.required.missing(s))
-  if (!spec.required) return null
-  return { missing, label: missing ? text('未配置', 'Not set', '未設定') : text('必需', 'Required', '必須') }
+  const mark = useLLMStore(s => requiredMark(spec, s))
+  return mark && { missing: mark !== REQUIRED, label: text(...mark) }
 }
 
 function RequiredMark({ state, decorative }: { state: RequiredState; decorative?: boolean }) {

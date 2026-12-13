@@ -118,6 +118,11 @@ describe('model configuration corruption boundary', () => {
     expect(fs.readFileSync(configPath)).toEqual(originalBytes)
   })
 
+  it.each(['llm:get-default-model', 'llm:get-default-embedding-model', 'llm:get-default-rerank-model'])('%s：旧配置里没有这一项时返回 null', async channel => {
+    fs.writeFileSync(path.join(velaHome, 'config.json'), '{}')
+    await expect(handler(channel)({})).resolves.toBeNull()
+  })
+
   it('creates missing model and defaults files through the same public handlers', async () => {
     await expect(handler('llm:save-model')({}, {
       id: 'model-1',

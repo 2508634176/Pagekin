@@ -11,7 +11,7 @@ export function ModelTestResult({ result, actions }: { result: ConnectionTestRes
   const text = useLocaleStore(s => s.text)
   if (result.success) {
     return (
-      <div className={`${BOX} bg-green-500/10 text-[var(--ok)] border border-green-500/20`}>
+      <div data-connection-test="passed" className={`${BOX} bg-green-500/10 text-[var(--ok)] border border-green-500/20`}>
         {result.thinkingOnly
           ? text('已连通。这是思考模型，测试回复被思考占满，写作时不受影响。', 'Connected. This is a reasoning model, and its thinking used up the test reply. Writing is not affected.', '接続できました。これは思考モデルで、テストの応答が思考で埋まりました。執筆には影響しません。')
           : text('连接成功', 'Connection succeeded', '接続に成功しました。')}
@@ -20,8 +20,8 @@ export function ModelTestResult({ result, actions }: { result: ConnectionTestRes
   }
   const reason = failureText(currentInterfaceLocale(), resultFailure(result))
   return (
-    <div className={`${BOX} bg-red-500/10 text-[var(--danger)] border border-red-500/20`}>
-      <p>{reason}</p>
+    <div data-connection-test="failed" className={`${BOX} bg-red-500/10 text-[var(--danger)] border border-red-500/20`}>
+      <p role="alert">{reason}</p>
       {result.request && <RequestDetails request={result.request} />}
       {actions && <div ref={revealActions} className="mt-2 flex flex-wrap gap-2">{actions}</div>}
     </div>

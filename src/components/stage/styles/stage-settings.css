@@ -371,9 +371,11 @@
 
 .stage-set-model-name > span:first-child {
   min-width: 0;
+  display: -webkit-box;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 
 .stage-set-model-meta {

@@ -1605,8 +1605,7 @@ describe('model discovery settings flow', () => {
 
   it('links the model name to a status line between the input and the list that also reads out empty results', async () => {
     await renderFetched(OLLAMA_MODELS, { provider: 'ollama', baseUrl: 'http://localhost:11434/v1', modelName: 'qwen2.5', apiKey: '' })
-    const status = () => document.getElementById(modelNameInput().getAttribute('aria-describedby') ?? '')
-    expect(status()?.getAttribute('role')).toBe('status')
+    const status = () => modelNameInput().getAttribute('aria-describedby')!.split(' ').map(id => document.getElementById(id)!.closest('[role="status"]')!).at(0)
     expect(status()?.textContent).toBe(`已获取 ${OLLAMA_MODELS.length} 个模型。`)
 
     const listbox = document.querySelector('[role="listbox"]')!

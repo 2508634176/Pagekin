@@ -498,7 +498,7 @@ export const REFS_SCENARIOS = {
     await page.getByRole('button', { name: `编辑「${FAKE_MODEL.name}」`, exact: true }).click()
     const started = Date.now()
     await page.getByRole('button', { name: '测试连接', exact: true }).click()
-    const result = page.getByText(/^测试超时/u)
+    const result = stage.connectionFailure(page)
     await result.waitFor({ state: 'visible', timeout: 60_000 })
     const observed = { result: await result.innerText(), elapsedMs: Date.now() - started, waiting: fake.gate.waiting }
     await shoot('models-test-connection-timeout')

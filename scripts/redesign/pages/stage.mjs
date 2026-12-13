@@ -215,7 +215,7 @@ export function primaryButtons(page) {
 }
 
 export const providerSelect = page => root(page).locator('select:has(option[value="deepseek"])')
-export const connectionFailure = page => root(page).locator('.border-red-500\\/20 > p')
+export const connectionFailure = page => root(page).locator('[data-connection-test="failed"] > p')
 export const modelMissingNotice = page => root(page).getByRole('status').filter({ hasText: '还没有配置 AI 模型' })
 
 export function overviewBars(page, name) {
