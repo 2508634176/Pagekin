@@ -6,7 +6,7 @@ import { countUnsavedEditorItems } from '../../stores/editor-unsaved'
 import { discardAllEditorChanges } from '../../stores/editor-discard'
 import { sameProjectPathKey } from '../../shared/project-session-context'
 import { ipc } from '../../services/ipc-client'
-import { currentInterfaceLocale } from '../../stores/locale-store'
+import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import { displayedErrorMessage, authorError } from '../../i18n/app-errors'
 import { note } from '../../shared/failure'
 
@@ -19,6 +19,16 @@ export function useWindowCloseGuard() {
   const [exitRequest, setExitRequest] = useState<ExitRequest | null>(null)
   const [exitBusy, setExitBusy] = useState(false)
   const [exitError, setExitError] = useState<string | null>(null)
+
+  const unsaved = useEditorStore(s => countUnsavedEditorItems(s.tabs, s.draftLedgers) > 0)
+  const unsavedReason = useLocaleStore(s => s.text('有未保存的修改', 'You have unsaved changes', '未保存の変更があります'))
+  useEffect(() => {
+    if (!unsaved) return
+    const hold = (reason: string | null) => void ipc.invoke('window:hold-session-end', reason)
+      .catch(error => console.error('[WindowCloseGuard] 登记未保存提醒失败:', error))
+    hold(unsavedReason)
+    return () => hold(null)
+  }, [unsaved, unsavedReason])
 
   useEffect(() => ipc.on('window:close-requested', ({ requestId }) => {
     const projectPath = useProjectStore.getState().currentProject?.path

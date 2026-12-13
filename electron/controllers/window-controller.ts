@@ -1,5 +1,6 @@
 import { app, BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { handle } from '../ipc/handle'
+import { holdSessionEnd } from '../services/session-end-hold'
 
 interface WindowCloseGuardState {
   approved: boolean
@@ -62,6 +63,11 @@ export function registerWindowController() {
     const win = getSenderWindow(event)
     win?.close()
     return { success: !!win }
+  })
+
+  handle('window:hold-session-end', async (_event, reason: string | null) => {
+    holdSessionEnd(reason)
+    return { success: true }
   })
 
   handle('window:resolve-close', async (event, requestId: unknown, decision: unknown) => {

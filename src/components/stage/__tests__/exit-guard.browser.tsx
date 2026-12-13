@@ -93,7 +93,7 @@ describe('关窗时的退出确认', () => {
 
   it('有未保存内容时告诉主进程，保存后撤回', async () => {
     await act(async () => root.render(<GuardedExit />))
-    expect(invoke).toHaveBeenLastCalledWith('window:hold-session-end', null)
+    expect(invoke).not.toHaveBeenCalled()
 
     await act(async () => useEditorStore.setState({
       tabs: [{ id: 'draft-a', name: '第一章', type: 'chapter', projectKey: PROJECT, content: 'AB', contentRevision: 2, dirty: true }],
@@ -173,8 +173,8 @@ describe('关窗时的退出确认', () => {
         dirty: true,
       }],
     })
-    invoke.mockImplementationOnce(failure)
     await act(async () => root.render(<GuardedExit />))
+    invoke.mockImplementationOnce(failure)
 
     await act(async () => closeRequested?.({ requestId: 'close-rejected' }))
     await act(async () => page.getByRole('button', { name: '放弃并退出' }).click())
@@ -191,8 +191,8 @@ describe('关窗时的退出确认', () => {
     useEditorStore.setState({
       tabs: [{ id: 'draft-a', name: '第一章', type: 'chapter', projectKey: PROJECT, content: '未保存正文', dirty: true }],
     })
-    invoke.mockImplementationOnce(() => Promise.resolve({ success: false }))
     await act(async () => root.render(<GuardedExit />))
+    invoke.mockImplementationOnce(() => Promise.resolve({ success: false }))
 
     await act(async () => closeRequested?.({ requestId: 'close-rejected-ja' }))
     await act(async () => page.getByRole('button', { name: '変更を破棄して終了' }).click())
@@ -206,8 +206,8 @@ describe('关窗时的退出确认', () => {
       tabs: [{ id: 'draft-a', name: '第一章', type: 'chapter', projectKey: PROJECT, dirty: true }],
     })
     const cancellation = deferred<{ success: boolean }>()
-    invoke.mockReturnValueOnce(cancellation.promise)
     await act(async () => root.render(<GuardedExit />))
+    invoke.mockReturnValueOnce(cancellation.promise)
     await act(async () => closeRequested?.({ requestId: 'close-busy' }))
 
     await act(async () => page.getByRole('button', { name: '取消' }).click())
