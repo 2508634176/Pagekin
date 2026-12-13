@@ -11,9 +11,9 @@ const THEME_RULES = /^[ \t\n\r\f]*\.paper-ink[ \t\n\r\f]*\{([^{}]*)\}[ \t\n\r\f]
 
 const CATEGORIES = [
   { title: '表面', tokens: { frame: '应用底（外框）', sunken: '凹陷输入', surface: '悬浮面板', 'surface-2': '悬停与选中', paper: '正文纸面' } },
-  { title: '墨色', tokens: { ink: '正文与标题', 'ink-2': '次要文字', 'ink-3': '说明文字', 'ink-4': '禁用与占位，只用于占位符、分隔与装饰' } },
-  { title: '线', tokens: { rule: '分隔线', 'rule-strong': '控件边框', track: '进度轨道' } },
-  { title: '强调（黛蓝）', purpose: '主操作、当前位置、键盘焦点', match: /^accent(-(hover|ink|soft|line|track))?$/ },
+  { title: '墨色', tokens: { ink: '正文与标题', 'ink-2': '次要文字', 'ink-3': '说明文字与禁用', 'ink-4': '占位图标、分隔与装饰，不用来写字' } },
+  { title: '线', tokens: { rule: '分隔线', 'rule-strong': '卡片与选项的边框', track: '进度轨道' } },
+  { title: '强调（黛蓝）', purpose: '主操作、当前位置或选中项、键盘焦点', match: /^accent(-(hover|ink|soft|line|track))?$/ },
   { title: '语义', purpose: '完成、提醒、危险，与强调色色相不同', match: /^(ok|warn|danger)(-(soft|ink|line))?$/ },
   { title: '焦点环、阴影与遮罩', purpose: '焦点环、按钮与面板投影、模态遮罩', match: /^(focus-ring|shadow-(button|panel|pop|seg)|scrim)$/ },
   { title: '浮层', purpose: '菜单、弹层、通知、对话框共用的浮笺', match: /^(layer|shadow-dialog)$/ },

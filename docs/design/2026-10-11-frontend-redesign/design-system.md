@@ -46,8 +46,8 @@
 |---|---|---|
 | 表面 | `--frame` `--sunken` `--surface` `--surface-2` `--paper` | 应用底、凹陷输入、面板、悬停与选中、正文纸面 |
 | 墨色 | `--ink` `--ink-2` `--ink-3` `--ink-4` | 正文与标题、次要文字、说明与禁用、占位图标与装饰 |
-| 线 | `--rule` `--rule-strong` `--track` | 分隔线、控件边框、进度轨道（如章节生命周期的未开始段） |
-| 强调 | `--accent` `--accent-hover` `--accent-ink` `--accent-soft` `--accent-line` | 主操作、当前位置、焦点 |
+| 线 | `--rule` `--rule-strong` `--track` | 分隔线、卡片与选项的边框、进度轨道（如章节生命周期的未开始段） |
+| 强调 | `--accent` `--accent-hover` `--accent-ink` `--accent-soft` `--accent-line` | 主操作、当前位置或选中项、焦点 |
 | 语义 | `--danger` `--ok` `--warn` 及各自 `-soft` | 危险、完成、提醒。与强调色色相不同 |
 | 字体 | `--font-ui` `--font-display` `--font-prose` `--font-num` `--font-mono` | 界面无衬线、标题衬线、正文衬线、旧式数字、诊断等宽 |
 | 字号 | `--fs-11` 至 `--fs-36`，正文 `--prose-size` 18px / 行高 2.05 | 9 级阶梯 |
