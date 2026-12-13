@@ -380,7 +380,7 @@ export const zhCN = {
   'error.blueprintGenerationFailedNothingKept': '原有蓝图未改动。蓝图生成失败，请点「AI 生成蓝图」重试。',
   'error.projectCoreWriteFailed': '故事设定与架构没有改动。这次修改没能写进作品，请再试一次。',
   'error.projectClearFailed': '作品内容没有被清除。这次清除没能完成，请再试一次。',
-  'error.projectClearRestoreFailed': '没清除，有章节留在 .ai-novel/trash，请移回。',
+  'error.projectClearRestoreFailed': `没清除，有章节留在 ${CANONICAL_PROJECT_DIRECTORY}/trash，请移回。`,
   'error.connectionTestTimeout': '测试超时。请检查网络或代理，本地模型等启动完再试。',
   'error.proxyUnreachable': '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。',
   'error.networkProxyInvalid': '主机地址填错了，只能填 IP 或域名。',

@@ -378,7 +378,7 @@ export const enUS = {
   'error.blueprintGenerationFailedNothingKept': 'Your existing blueprints are unchanged. Generation failed. Click Generate blueprints to try again.',
   'error.projectCoreWriteFailed': 'Your story settings and architecture were not changed. This change could not be saved to the project. Try again.',
   'error.projectClearFailed': 'Nothing in the project was cleared. Clearing did not finish. Try again.',
-  'error.projectClearRestoreFailed': 'The book was not cleared, but some chapter files are in .ai-novel/trash. Move them back to the book folder.',
+  'error.projectClearRestoreFailed': `The book was not cleared, but some chapter files are in ${CANONICAL_PROJECT_DIRECTORY}/trash. Move them back to the book folder.`,
   'error.connectionTestTimeout': 'The test timed out. Check your network or proxy, or wait for a local model to finish loading.',
   'error.proxyUnreachable': 'Cannot reach the proxy. Start your proxy app, or turn it off in Settings > Network proxy.',
   'error.networkProxyInvalid': 'The host is wrong. Enter only an IP address or domain name.',
