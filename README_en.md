@@ -1,6 +1,6 @@
 <div align="center">
 
-**English** | [中文](README.md) | [日本語](README_ja.md) | [Türkçe](README_tr.md)
+**English** | [中文](README.md) | [日本語](README_ja.md)
 
 <img src="docs/assets/brand/pagekin-icon-256.png" width="96" height="96" alt="Pagekin logo: a sheet of paper with a curled corner and two round eyes" />
 
