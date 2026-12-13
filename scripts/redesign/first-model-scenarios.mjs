@@ -114,7 +114,7 @@ export const FIRST_MODEL_SCENARIOS = {
     await failOnce(page, copy)
     await button(page, copy.anyway).click()
     assert.equal(await savedList(page, copy), 0, '没测通过就不写已连通')
-    await shoot('first-model-save-anyway')
+    await shoot('first-model-save-anyway-list')
     assert.deepEqual(await tests(), [false], '仍然保存不再测')
   } },
   'first-model-one-star': { model: true, setup: seedFinalized(3), run: async ({ page, fake, shoot }) => {
@@ -132,7 +132,7 @@ export const FIRST_MODEL_SCENARIOS = {
     assert.equal(await strips(), 1, '保存后整页一条')
     assert.equal(fake.chats.length - before, 1, '保存只测一次')
     await page.mouse.move(0, 0)
-    await shoot('first-model-one-star')
+    await shoot('first-model-one-star-list')
     await stage.closeSettings(page)
     await spineStrip.waitFor({ state: 'visible' })
     assert.equal(await strips(), 1, '关掉设置后左栏那条回来')
