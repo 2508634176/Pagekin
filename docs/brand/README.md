@@ -1,6 +1,6 @@
 # 书童品牌包
 
-本页是书童品牌元素的唯一入口：名称、Logo、配色、字体、设计稿和使用约束。素材都在仓库里，本页只做索引，不另存副本。克隆仓库或在 GitHub 上下载源码压缩包，就能取回全部文件。
+本页列出书童的品牌素材：名称、Logo、图标文件、完整的令牌表和设计稿。界面该怎么设计，看仓库根目录的 [`DESIGN.md`](../../DESIGN.md)。素材都在仓库里，本页只做索引，不另存副本。克隆仓库或在 GitHub 上下载源码压缩包，就能取回全部文件。
 
 ## 名称
 
@@ -63,8 +63,8 @@
 
 以源码为准。源文件是 [`src/styles/paper-ink/tokens.css`](../../src/styles/paper-ink/tokens.css)，它是渲染进程里唯一允许写颜色值的文件。下表由 [`paper-ink-tokens.mjs`](../../scripts/brand/paper-ink-tokens.mjs) 从源文件生成，不要手改。
 
-- 改了 `tokens.css` 后，运行 `node scripts/brand/paper-ink-tokens.mjs --write` 重新生成。
-- 运行 `node scripts/brand/paper-ink-tokens.mjs --check` 核对本表与源码一致、本页的相对链接都能解析。不一致时退出码为 1。
+- 改了 `tokens.css` 后，运行 `node scripts/brand/paper-ink-tokens.mjs --write` 重新生成，`DESIGN.md` 顶部的数值也一起更新。
+- 运行 `node scripts/brand/paper-ink-tokens.mjs --check` 核对本表和 `DESIGN.md` 的数值与源码一致、两页的链接都能解析。不一致时退出码为 1。`pnpm lint` 会运行它。
 
 用途取自 [`design-system.md`](../design/2026-10-11-frontend-redesign/design-system.md) 的「令牌」表，取值规则见[实现说明](../agents/implementation-notes.md#纸墨令牌与原语)。`primitives.css` 里的 `--pi-*` 是组件内部变量，不是令牌，不列在表里。
 
@@ -270,6 +270,15 @@
 | `--z-prompt` | `10012` | 同浅色 |
 | `--z-toast` | `10020` | 同浅色 |
 
+### 英文界面
+
+界面语言是英文时，下列令牌改用这里的值，深浅两套主题相同。
+
+| 令牌 | 英文界面 |
+| --- | --- |
+| `--font-ui` | `"Inter Latin Punctuation", "Noto Sans SC Latin Quotes", "Noto Sans SC", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif` |
+| `--font-display` | `"Instrument Serif Latin Punctuation", "Noto Serif SC Latin Quotes", "Noto Serif SC", "Songti SC", "SimSun", serif` |
+
 <!-- paper-ink-tokens:end -->
 
 ## 字体与排版
@@ -305,14 +314,7 @@
 
 ## 使用约束
 
-下面几条在项目里已有规定，这里只做汇总。
-
-| 约束 | 来源 |
-| --- | --- |
-| 颜色只用纸墨令牌。组件只引用令牌，不自己定义颜色 | `design-system.md`「令牌」一节；[实现说明「纸墨令牌与原语」](../agents/implementation-notes.md#纸墨令牌与原语) |
-| `src/components` 和纸墨样式目录里不写十六进制、rgb、hsl 颜色字面量 | `design-system.md` 验收规则第 6 条；[`check-color-literals.mjs`](../../scripts/check-color-literals.mjs)，`pnpm lint` 会运行它 |
-| 黛蓝是唯一的强调色，只标记主操作、当前位置和键盘焦点 | `design-system.md`「设计理念」一节 |
-| 图标用 lucide，不用 emoji 或文字符号充当图标 | [`package.json`](../../package.json) 依赖 `lucide-react`；[整合合同](../plans/novel-quality-program-v3-2026-09-13/05-INTEGRATION-CONTRACT.md)「图标沿用lucide，不新增Emoji/手写SVG图标」；[原型说明](../design/2026-10-11-frontend-redesign/prototype/BRIEF.md) |
+颜色、图标、字体怎么用，哪些不能做，写在仓库根目录的 [`DESIGN.md`](../../DESIGN.md)。
 
 ## 缺失的源文件
 
