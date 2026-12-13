@@ -229,10 +229,10 @@ describe('设置里的开关', () => {
   })
 
   it.each([
-    ['zh-CN', '查看详细内容', '发送内容示例', '第一次测通生成模型', '首次连接测试的结果'],
-    ['en-US', 'View details', 'Example of what is sent', 'First successful generation model test', 'the result of the first connection test'],
-    ['ja-JP', '詳しい内容を見る', '送信内容の例', '生成モデルの接続テストに初めて成功した', '最初の接続テストの結果'],
-  ] as const)('%s：没参与时预览标成示例，参与后才说是原文', async (interfaceLocale, reveal, example, connected, result) => {
+    ['zh-CN', '查看详细内容', '发送内容示例', '第一次测通生成模型', '首次连接失败的类别、首次测通生成模型，各最多一次'],
+    ['en-US', 'View details', 'Example of what is sent', 'First successful generation model test', 'the kind of first connection failure and the first successful generation model test are also sent, each at most once'],
+    ['ja-JP', '詳しい内容を見る', '送信内容の例', '生成モデルの接続テストに初めて成功した', '最初の接続失敗の種類、生成モデルの接続テストに初めて成功したことも、それぞれ最大1回送ります'],
+  ] as const)('%s：没参与时预览标成示例，参与后才说是原文；连接失败和测通分开写明', async (interfaceLocale, reveal, example, connected, testReports) => {
     useLocaleStore.setState({ interfaceLocale, locale: copyLocale(interfaceLocale) })
     const headings = () => [...host.querySelectorAll('.usage-stats-heading')].map(heading => heading.textContent)
     for (const state of ['unasked', 'off'] as const) {
@@ -242,7 +242,7 @@ describe('设置里的开关', () => {
       await click(reveal)
       expect(headings()[0]).toContain(example)
       expect(host.textContent).toContain(connected)
-      expect(host.textContent).toContain(result)
+      expect(host.textContent).toContain(testReports)
     }
     view = seen('on')
     useUsageStats.setState(useUsageStats.getInitialState(), true)

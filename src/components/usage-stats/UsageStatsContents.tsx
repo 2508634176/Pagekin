@@ -69,9 +69,9 @@ export default function UsageStatsContents({ view }: { view: AvailableView }) {
   return (
     <div className="usage-stats-contents">
       {view.state !== 'stopped' && <p>{text(
-        '除了功能用没用过，还有书童版本、系统、章数区间等少量概况。新用户另发首次配置和写作的进度，以及首次连接测试的结果。每一项都列在下面。',
-        'Besides whether each feature was used, a few general facts are sent, such as the Pagekin version, your system and a chapter-count range. For new users, progress through setup and first writing and the result of the first connection test are also sent. Every item is listed below.',
-        '各機能を使ったかどうかのほか、書童のバージョン、OS、章数の範囲などの概要を少し送ります。新規ユーザーの場合は、最初の設定と執筆の進み具合、最初の接続テストの結果も送ります。すべての項目を下に示します。',
+        '除了功能用没用过，还有书童版本、系统、章数区间等少量概况。新用户另发首次配置和写作的进度、首次连接失败的类别、首次测通生成模型，各最多一次。每一项都列在下面。',
+        'Besides whether each feature was used, a few general facts are sent, such as the Pagekin version, your system and a chapter-count range. For new users, progress through setup and first writing, the kind of first connection failure and the first successful generation model test are also sent, each at most once. Every item is listed below.',
+        '各機能を使ったかどうかのほか、書童のバージョン、OS、章数の範囲などの概要を少し送ります。新規ユーザーの場合は、最初の設定と執筆の進み具合、最初の接続失敗の種類、生成モデルの接続テストに初めて成功したことも、それぞれ最大1回送ります。すべての項目を下に示します。',
       )}</p>}
       <p>{text(
         '不带设备编号。书童的接收程序不读取也不保存 IP。接收服务 Cloudflare 在境外，会自己保留约 30 天含 IP 的连接记录。',
