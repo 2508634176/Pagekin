@@ -8,9 +8,9 @@
 
 **Open-source AI software for long novels, where the author stays in charge: you write, Pagekin assists.**
 
-Free · Windows / macOS · Your books stay on your computer · Bring your own model (DeepSeek, OpenAI, Gemini, or a local model with Ollama)
+Free · Windows / macOS / Linux (preview) · Your books stay on your computer · Bring your own model (DeepSeek, OpenAI, Gemini, or a local model with Ollama)
 
-<a href="https://github.com/EthanYoQ/Pagekin/releases/latest"><img src="https://img.shields.io/badge/Free%20download-Windows%20%7C%20macOS-2b4c8c?style=for-the-badge" alt="Free download for Windows and macOS" /></a>
+<a href="https://github.com/EthanYoQ/Pagekin/releases/latest"><img src="https://img.shields.io/badge/Free%20download-Windows%20%7C%20macOS%20%7C%20Linux%20(preview)-2b4c8c?style=for-the-badge" alt="Free download for Windows, macOS, and Linux (preview)" /></a>
 <a href="https://github.com/EthanYoQ/Pagekin"><img src="https://img.shields.io/github/stars/EthanYoQ/Pagekin?style=for-the-badge&logo=github&label=Star&color=e3a008" alt="Star Pagekin on GitHub" /></a>
 
 <sub>Formerly “AI Novel Writer”. Chinese name: 书童, “the scholar’s page”.</sub>
@@ -40,7 +40,7 @@ Free · Windows / macOS · Your books stay on your computer · Bring your own mo
 
 ## Get started in three steps
 
-1. Download the installer for your system from [Releases](https://github.com/EthanYoQ/Pagekin/releases/latest) (on Windows you can also run `winget install --id EthanYoQ.Pagekin --exact --source winget`).
+1. Download the installer for your system from [Releases](https://github.com/EthanYoQ/Pagekin/releases/latest) (on Windows you can also run `winget install --id EthanYoQ.Pagekin --exact --source winget`). If the app won't open, see the [installation guide](docs/guide/install.en.md).
 2. In Settings, add a model: provider, model name, and API key, or your local Ollama address.
 3. Start a book and work through Setup → Architecture → Blueprint → Manuscript.
 
@@ -52,8 +52,9 @@ Free · Windows / macOS · Your books stay on your computer · Bring your own mo
 | Windows x64 | `ai-novel-writer-setup-<version>.exe` |
 | macOS Apple Silicon (M1 to M4 and later) | `ai-novel-writer-mac-arm64-<version>-installer.dmg` |
 | macOS Intel | `ai-novel-writer-mac-x64-<version>-installer.dmg` |
+| Ubuntu 24.04 (preview, x64) | `ai-novel-writer-linux-x64-<version>.deb` |
 
-The Windows installer is not code-signed, so Windows may warn about an unknown publisher. Mac installers are ad-hoc signed, with no Developer ID signature, and not notarized, so Gatekeeper may block them. Check that the installer came from this project's official GitHub Release before you allow it. Steps are in [Download and install](docs/guide/install.en.md).
+The Windows installer is not code-signed, so Windows may warn about an unknown publisher. Mac installers are ad-hoc signed, with no Developer ID signature, and not notarized, so Gatekeeper may block them. Check that the installer came from this project's official GitHub Release before you allow it. Steps are in [Download and install](docs/guide/install.en.md). The Linux deb is also unsigned and has no in-app updates.
 
 </details>
 

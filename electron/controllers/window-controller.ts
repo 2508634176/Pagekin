@@ -1,6 +1,7 @@
 import { app, BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { handle } from '../ipc/handle'
 import { holdSessionEnd } from '../services/session-end-hold'
+import { forgetUnsavedEditsClaims, settleUnsavedEditsOnClose } from '../services/unsaved-edits-store'
 
 interface WindowCloseGuardState {
   approved: boolean
@@ -26,8 +27,12 @@ export function installWindowCloseGuard(win: BrowserWindow): void {
   const noteQuitRequest = () => { state.quitRequested = true }
   app.on('before-quit', noteQuitRequest)
   win.on('closed', () => app.off('before-quit', noteQuitRequest))
-  win.webContents.on('did-navigate', () => holdSessionEnd(null))
-  win.webContents.on('render-process-gone', () => holdSessionEnd(null))
+  const forgetRenderer = () => {
+    holdSessionEnd(null)
+    forgetUnsavedEditsClaims(win.webContents)
+  }
+  win.webContents.on('did-navigate', forgetRenderer)
+  win.webContents.on('render-process-gone', forgetRenderer)
   win.on('close', (event) => {
     if (
       state.approved
@@ -90,6 +95,7 @@ export function registerWindowController() {
     }
 
     state.approved = true
+    settleUnsavedEditsOnClose(win.webContents)
     if (state.quitRequested) app.quit()
     else win.close()
     return { success: true }

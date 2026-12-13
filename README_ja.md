@@ -8,9 +8,9 @@
 
 **作者が主導する、オープンソースの AI 長編小説執筆ソフト。書くのはあなた、Pagekin は手伝い役です。**
 
-無料 · Windows / macOS · 作品は自分のパソコンに保存 · モデルは自分で選んで接続（DeepSeek、OpenAI、Gemini、または Ollama のローカルモデル）
+無料 · Windows / macOS / Linux（プレビュー） · 作品は自分のパソコンに保存 · モデルは自分で選んで接続（DeepSeek、OpenAI、Gemini、または Ollama のローカルモデル）
 
-<a href="https://github.com/EthanYoQ/Pagekin/releases/latest"><img src="https://img.shields.io/badge/%E7%84%A1%E6%96%99%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89-Windows%20%7C%20macOS-2b4c8c?style=for-the-badge" alt="Windows 版と macOS 版のインストーラーを無料ダウンロード" /></a>
+<a href="https://github.com/EthanYoQ/Pagekin/releases/latest"><img src="https://img.shields.io/badge/%E7%84%A1%E6%96%99%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89-Windows%20%7C%20macOS%20%7C%20Linux%EF%BC%88%E3%83%97%E3%83%AC%E3%83%93%E3%83%A5%E3%83%BC%EF%BC%89-2b4c8c?style=for-the-badge" alt="Windows 版、macOS 版、Linux 版（プレビュー）のインストーラーを無料ダウンロード" /></a>
 <a href="https://github.com/EthanYoQ/Pagekin"><img src="https://img.shields.io/github/stars/EthanYoQ/Pagekin?style=for-the-badge&logo=github&label=Star&color=e3a008" alt="GitHub で Pagekin に Star を付ける" /></a>
 
 <sub>旧名は「AI 小说作家 / AI Novel Writer」。中国語名は「书童」で、昔の書生に付き添った少年の世話係を指します。</sub>
@@ -40,7 +40,7 @@
 
 ## 3 ステップで始める
 
-1. [Releases](https://github.com/EthanYoQ/Pagekin/releases/latest) から、お使いの OS 用のインストーラーをダウンロードします（Windows では `winget install --id EthanYoQ.Pagekin --exact --source winget` でもインストールできます）。
+1. [Releases](https://github.com/EthanYoQ/Pagekin/releases/latest) から、お使いの OS 用のインストーラーをダウンロードします（Windows では `winget install --id EthanYoQ.Pagekin --exact --source winget` でもインストールできます）。開けないときは[インストールガイド（英語）](docs/guide/install.en.md)をご覧ください。
 2. 「設定」でモデルを 1 つ追加します。プロバイダー、モデル名、API キーを入力するか、パソコン上の Ollama のアドレスを入力します。
 3. 作品を新規作成し、「作品設定 → 物語の構成 → ブループリント → 本文」の順に進めます。
 
@@ -52,8 +52,9 @@
 | Windows x64 | `ai-novel-writer-setup-<バージョン>.exe` |
 | macOS Apple Silicon（M1～M4 など） | `ai-novel-writer-mac-arm64-<バージョン>-installer.dmg` |
 | macOS Intel | `ai-novel-writer-mac-x64-<バージョン>-installer.dmg` |
+| Ubuntu 24.04（プレビュー、x64） | `ai-novel-writer-linux-x64-<バージョン>.deb` |
 
-Windows 版のインストーラーはコード署名されていないため、発行元不明の警告が表示されることがあります。Mac 版のインストーラーは ad-hoc 署名のみで、Developer ID による署名も公証も受けていないため、Gatekeeper にブロックされることがあります。このプロジェクトの公式 GitHub Release から入手したものであることを確認してから、開くことを許可してください。手順は[ダウンロードとインストール（英語）](docs/guide/install.en.md)にあります。
+Windows 版のインストーラーはコード署名されていないため、発行元不明の警告が表示されることがあります。Mac 版のインストーラーは ad-hoc 署名のみで、Developer ID による署名も公証も受けていないため、Gatekeeper にブロックされることがあります。このプロジェクトの公式 GitHub Release から入手したものであることを確認してから、開くことを許可してください。手順は[ダウンロードとインストール（英語）](docs/guide/install.en.md)にあります。Linux 版の deb も署名されておらず、アプリ内更新はありません。
 
 </details>
 
