@@ -62,7 +62,7 @@ async function testRerankConnection({ baseUrl, apiKey, modelName }: ModelProfile
     if (!(error instanceof RerankError)) throw error
     if (error.reply) {
       const advice = connectionAdvice(error.reply)
-      return testFailure(wireNote(advice === 'error.modelRequestHttp' ? 'error.rerankTestHttpError' : advice, { status: error.reply.status }))
+      return testFailure(wireNote(advice === 'error.modelRequestHttp' ? RERANK_TEST_NOTES['http-error'] : advice, { status: error.reply.status }))
     }
     return failedAtProxy(error.cause)
       ? { success: false as const, failure: { code: 'PROXY_UNREACHABLE' } satisfies WireFailure }

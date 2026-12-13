@@ -180,9 +180,9 @@ describe('模型设置失败时给出登记过的说明', () => {
     ...([
       ['timeout', '重排服务超时，请过几分钟再试。', 'The reranking service timed out. Try again in a few minutes.'],
       ['request-failed', '连不上重排服务，请检查 Base URL 和网络。', 'Cannot reach the reranking service. Check the Base URL and your network.'],
-      ['http-error', '重排服务报错，请检查 API Key 和模型名称。', 'The reranking service returned an error. Check the API key and model name.'],
+      ['http-error', '重排服务报错（HTTP 500），请检查各栏或过几分钟再试。', 'The reranking service returned an error (HTTP 500). Check each field or try again in a few minutes.'],
       ['invalid-response', '没有返回重排结果，请换一个重排模型。', 'No reranking results came back. Choose another reranking model.'],
-    ] as const).map(([reason, zh, en]) => [`重排 ${reason}`, () => { mocks.rerank.mockRejectedValue(new RerankError(reason)); return testConnection(rerankModel) }, zh, en] as const),
+    ] as const).map(([reason, zh, en]) => [`重排 ${reason}`, () => { mocks.rerank.mockRejectedValue(new RerankError(reason, undefined, reason === 'http-error' ? { status: 500, body: '{}' } : undefined)); return testConnection(rerankModel) }, zh, en] as const),
     ['模型 HTTP 401', () => { providerFails({ error: 'LLM_REQUEST_FAILED', httpFailure: { status: 401, body: ' {"error":"invalid key"} ' } }); return testConnection(chatModel) },
       'API Key 不可用，请检查或换一个。',
       'This API key does not work. Check it or use another one.'],
