@@ -142,7 +142,7 @@ describe('writing skill settings', () => {
       failure: { code: 'WRITING_SKILL_REJECTED', note: { key: 'error.writingSkillWriteFailed' } },
     }))
 
-    expect(page.getByRole('alert').element()).toHaveTextContent('Not installed: the files could not be written. Check disk space and try again.')
+    expect(page.getByRole('alert').element()).toHaveTextContent('Not installed: the files could not be written. Check disk space, then inspect the skill again.')
     expect(page.getByRole('group', { name: 'Skill to install' }).query()).toBeNull()
     const leave = vi.fn()
     leaveSettings(leave)

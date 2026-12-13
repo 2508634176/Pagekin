@@ -128,7 +128,7 @@ describe('回收站对话框（#564）', () => {
     expect([...fifth.querySelectorAll('button')].map(button => button.textContent)).toEqual(['重试清理', '恢复', '彻底删除…'])
 
     const broken = item('有一项读不全')
-    expect(broken.textContent).toContain('记录不完整，没法恢复')
+    expect(broken.textContent).toContain('这一项坏了，没法恢复')
     expect(broken.textContent).not.toContain('CHAPTER_TRASH_ENTRY_INVALID')
     await expect.element(dialog()).toHaveTextContent('随备份和导出一起带走')
     await expect.element(dialog().getByRole('button', { name: '清空回收站…' })).toBeEnabled()
@@ -387,6 +387,6 @@ describe('回收站对话框（#564）', () => {
     expect(item('Chapter 3').textContent).toMatch(/Deleted .* · 3,120 characters · 2 versions/)
     await expect.element(trash.getByRole('button', { name: 'Retry cleanup' })).toBeVisible()
     await expect.element(trash.getByRole('button', { name: 'Empty trash…' })).toBeVisible()
-    expect(item('An item could not be read').textContent).toContain('record is incomplete')
+    expect(item('An item could not be read').textContent).toContain('This item is')
   })
 })

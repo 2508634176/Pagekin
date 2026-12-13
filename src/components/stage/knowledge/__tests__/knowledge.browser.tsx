@@ -231,11 +231,11 @@ describe('知识库', () => {
       await type(await editorArea(), `${copies.station}站台已封闭。`)
       await click(say('保存副本', 'Save copy'))
       await vi.waitFor(() => expect(words.toasts).toHaveLength(2))
-      expectExplained(words.toasts[1], '请重新打开这份资料', 'Reopen the material')
+      expectExplained(words.toasts[1], '请重新打开再改', 'Reopen it, then edit.')
     })
 
     it.each([
-      [{ success: false, processed: 0, failed: 0, error: 'EMBEDDING_SPACE_REGISTRY_INVALID' }, '检索索引记录已损坏', 'search index records of this book are damaged'],
+      [{ success: false, processed: 0, failed: 0, error: 'EMBEDDING_SPACE_REGISTRY_INVALID' }, '检索索引坏了', 'The search index is damaged'],
       [{ success: false, errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED', error: '旧知识库数据要修复。请修好 vectors.json 再试。' }, '旧知识库数据要修复', 'The old knowledge base data must be repaired'],
     ])(`${locale} 下检查并重建被拒时按界面语言说明原因 %#`, async (result, zh, en) => {
       useLocaleStore.setState({ locale })
