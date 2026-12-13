@@ -406,6 +406,7 @@ export const zhCN = {
   'error.connectionTimedOut': '连接模型服务超时，请检查网络或代理。',
   'error.connectionCertificate': '服务器的安全证书无效，请检查 Base URL。',
   'error.connectionInterrupted': '连接中断，请检查 Base URL、网络和代理。',
+  'error.connectionRedirected': 'Base URL 会跳转到别处，请到「设置」照文档改。',
   'error.connectionFailed': '测试没有完成，请检查各栏和网络。',
   'error.rerankTestTimeout': '重排服务超时，请过几分钟再试。',
   'error.rerankTestRequestFailed': '连不上重排服务，请检查 Base URL 和网络。',

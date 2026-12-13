@@ -74,7 +74,7 @@ const DISCOVERY_NOTICES: Record<ModelDiscoveryErrorCode, MessageKey> = {
 const SAME_CAUSE_IN_TEST: Partial<Record<ModelDiscoveryErrorCode, readonly (MessageKey | FailureCode)[]>> = {
   auth: ['error.connectionTestKeyRejected'],
   network: [
-    'CONNECTION_REFUSED', 'CONNECTION_HOST_NOT_FOUND', 'CONNECTION_TIMED_OUT', 'CONNECTION_INTERRUPTED', 'CONNECTION_CERTIFICATE_INVALID',
+    'CONNECTION_REFUSED', 'CONNECTION_HOST_NOT_FOUND', 'CONNECTION_TIMED_OUT', 'CONNECTION_INTERRUPTED', 'CONNECTION_CERTIFICATE_INVALID', 'CONNECTION_REDIRECTED',
     'error.connectionTestTimeout', 'error.connectionTestRateLimited', 'error.modelRequestHttp',
   ],
   proxy: ['PROXY_UNREACHABLE'],

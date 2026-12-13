@@ -406,6 +406,7 @@ export const jaJP = {
   'error.connectionTimedOut': 'モデルサービスへの接続がタイムアウトしました。ネットワークかプロキシを確認してください。',
   'error.connectionCertificate': 'サーバーの証明書が無効です。Base URL を確認してください。',
   'error.connectionInterrupted': '接続が切れました。Base URL、ネットワーク、プロキシを確認してください。',
+  'error.connectionRedirected': 'Base URL が別の場所へ転送されます。「設定」で公式ドキュメントどおりに直してください。',
   'error.connectionFailed': 'テストを完了できませんでした。各欄とネットワークを確認してください。',
   'error.rerankTestTimeout': 'リランクサービスがタイムアウトしました。数分後にもう一度お試しください。',
   'error.rerankTestRequestFailed': 'リランクサービスに接続できません。Base URL とネットワークを確認してください。',

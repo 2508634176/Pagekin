@@ -1,5 +1,6 @@
 import { normalizeEmbeddingOptions } from '../src/shared/embedding-options'
 import { localHostOf } from '../src/shared/local-host'
+import { geminiModelUrl } from './llm/gemini-endpoint'
 import { modelFetch } from './llm/model-fetch'
 import { EmbeddingResponseValidationError } from './services/embedding-response-error'
 
@@ -258,9 +259,7 @@ export async function embedGemini(
   signal?: AbortSignal,
 ): Promise<number[][]> {
   const embeddingModel = model.modelName || 'gemini-embedding-001'
-  const baseUrl = model.baseUrl.replace(/\/$/, '')
-
-  const url = `${baseUrl}/v1beta/models/${embeddingModel}:batchEmbedContents`
+  const url = geminiModelUrl(model.baseUrl, embeddingModel, 'batchEmbedContents')
   const requests = texts.map((text) => ({
     model: `models/${embeddingModel}`,
     content: { parts: [{ text }] },
@@ -274,6 +273,7 @@ export async function embedGemini(
       'x-goog-api-key': model.apiKey,
     },
     body: JSON.stringify({ requests }),
+    redirect: 'error',
     signal,
   }, EMBEDDING_SILENCE_LIMIT_MS)
 

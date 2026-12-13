@@ -133,12 +133,19 @@ export function terminalProviderFailureText(error: unknown, locale: ErrorDisplay
   return knownAppErrorMessage(locale, message)
 }
 
+function refusedBeforeSendingNote(diagnostics: GenerationTransportDiagnostics | undefined): AuthorNote | undefined {
+  if (diagnostics?.errorCode === 'PROXY_UNREACHABLE') return catalogNote('error.proxyUnreachable')
+  if (diagnostics?.errorCode === 'CONNECTION_REDIRECTED') return catalogNote('error.connectionRedirected')
+  return undefined
+}
+
 export function networkFailureNote(
   receipt: Pick<GenerationAttemptReceipt, 'failureCode' | 'diagnostics'> | undefined,
 ): AuthorNote | undefined {
   if (receipt?.failureCode !== 'NETWORK_ERROR') return undefined
   const diagnostics = receipt.diagnostics
-  if (diagnostics?.errorCode === 'PROXY_UNREACHABLE') return catalogNote('error.proxyUnreachable')
+  const refused = refusedBeforeSendingNote(diagnostics)
+  if (refused) return refused
   if (!diagnostics) return catalogNote('error.generationNetworkFailed')
   return catalogNote(diagnostics.phase === 'request' ? 'error.generationUnreachable' : 'error.generationConnectionInterrupted')
 }
@@ -148,7 +155,8 @@ const INTERRUPTED = new Set(['UND_ERR_SOCKET', 'ECONNRESET', 'ERR_STREAM_PREMATU
 
 export function reviewTransportNote(diagnostics: GenerationTransportDiagnostics | undefined): AuthorNote | undefined {
   if (diagnostics?.endReason !== 'failed') return undefined
-  if (diagnostics.errorCode === 'PROXY_UNREACHABLE') return catalogNote('error.proxyUnreachable')
+  const refused = refusedBeforeSendingNote(diagnostics)
+  if (refused) return refused
   const code = diagnostics.causeCode ?? diagnostics.errorCode ?? ''
   if (code === 'UND_ERR_BODY_TIMEOUT') return note('AI 模型中途停住了，请检查网络后重试。', 'The AI model stalled midway. Check your network, then try again.', 'AIモデルの応答が途中で止まりました。ネットワークを確認して、もう一度お試しください。')
   if (TIMED_OUT.has(code)) return note('AI 模型没有回应，请检查网络或「设置 → 网络代理」。', 'The AI model did not respond. Check your network or Settings > Network proxy.', 'AIモデルが応答しません。ネットワークか「設定 → ネットワークプロキシ」を確認してください。')

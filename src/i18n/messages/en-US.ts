@@ -404,6 +404,7 @@ export const enUS = {
   'error.connectionTimedOut': 'Connecting to the model service timed out. Check your network or proxy.',
   'error.connectionCertificate': 'The server’s security certificate is not valid. Check the Base URL.',
   'error.connectionInterrupted': 'The connection was cut off. Check the Base URL, network, and proxy.',
+  'error.connectionRedirected': 'The Base URL redirects elsewhere. Correct it in Settings, following the provider docs.',
   'error.connectionFailed': 'The test did not finish. Check each field and your network.',
   'error.rerankTestTimeout': 'The reranking service timed out. Try again in a few minutes.',
   'error.rerankTestRequestFailed': 'Cannot reach the reranking service. Check the Base URL and your network.',
