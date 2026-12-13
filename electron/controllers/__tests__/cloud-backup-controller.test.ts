@@ -516,7 +516,7 @@ describe('registerCloudBackupController', () => {
 
       expect(result).toMatchObject({ success: false, errorCode: 'CLOUD_BACKUP_ARCHIVE_FAILED', failure: { code: 'CLOUD_BACKUP_ARCHIVE_FAILED' } })
       expect(result.damagedReviewCycle && damagedReviewCycleMessage(shown('zh-CN'), result.damagedReviewCycle))
-        .toBe('没有导出，有项数据放不进存档。请反馈给我们。')
+        .toBe('没有完成，有项数据放不进存档。请反馈给我们。')
       expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
     } finally { closeProjectDatabase(); project.dispose() }
   })
@@ -542,7 +542,7 @@ describe('registerCloudBackupController', () => {
 
       expect(result).toMatchObject({ success: false, errorCode: 'CLOUD_BACKUP_ARCHIVE_FAILED', failure: { code: 'CLOUD_BACKUP_ARCHIVE_FAILED' } })
       expect(result.damagedReviewCycle && damagedReviewCycleMessage(shown('zh-CN'), result.damagedReviewCycle))
-        .toBe('没有导出，有项数据放不进存档。请反馈给我们。')
+        .toBe('没有完成，有项数据放不进存档。请反馈给我们。')
       expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
     } finally { closeProjectDatabase(); project.dispose() }
   })

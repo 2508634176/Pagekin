@@ -20,8 +20,8 @@ describe('localized application errors', () => {
   })
 
   it('explains an archive that stopped on an unsafe projection instead of showing the raw code', () => {
-    expect(appErrorMessage(shown('zh-CN'), { errorCode: 'PORTABLE_UNSAFE_PROJECTION' })).toBe('没有导出，有项数据放不进存档。请反馈给我们。')
-    expect(displayedErrorMessage(shown('en-US'), new Error('PORTABLE_UNSAFE_PROJECTION'))).toContain('Nothing was exported')
+    expect(appErrorMessage(shown('zh-CN'), { errorCode: 'PORTABLE_UNSAFE_PROJECTION' })).toBe('没有完成，有项数据放不进存档。请反馈给我们。')
+    expect(displayedErrorMessage(shown('en-US'), new Error('PORTABLE_UNSAFE_PROJECTION'))).toContain('Not completed')
   })
 
   it('导出重来一次资料仍被改：说明作品没动、资料被改了、再点哪个按钮，不露原码（#744）', () => {
@@ -440,10 +440,10 @@ describe('日文界面的已登记错误', () => {
 
 describe('damagedReviewCycleMessage', () => {
   it.each([
-    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: false }, '没有导出，第 2 章「沉船」有条审稿记录坏了。请反馈给我们。'],
-    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: true }, '没有导出，回收站里第 2 章「沉船」有条审稿记录坏了。请反馈给我们。'],
-    ['en-US', { chapterNumber: 2, chapterTitle: '', inTrash: false }, 'Nothing was exported: Chapter 2 has a damaged review record. Please report this to us.'],
-    ['zh-CN', { chapterNumber: null, chapterTitle: '', inTrash: false }, '没有导出，有项数据放不进存档。请反馈给我们。'],
+    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: false }, '没有完成，第 2 章「沉船」有条审稿记录坏了。请反馈给我们。'],
+    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: true }, '没有完成，回收站里第 2 章「沉船」有条审稿记录坏了。请反馈给我们。'],
+    ['en-US', { chapterNumber: 2, chapterTitle: '', inTrash: false }, 'Not completed: Chapter 2 has a damaged review record. Please report this to us.'],
+    ['zh-CN', { chapterNumber: null, chapterTitle: '', inTrash: false }, '没有完成，有项数据放不进存档。请反馈给我们。'],
   ] as const)('%s：只写章号、章名和是否在回收站，不写稿的版本和删除时间（#702）', (locale, damaged, expected) => {
     expect(damagedReviewCycleMessage(shown(locale), damaged)).toBe(expected)
   })

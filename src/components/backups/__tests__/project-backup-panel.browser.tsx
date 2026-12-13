@@ -404,7 +404,7 @@ describe('ProjectBackupPanel', () => {
 
     await act(async () => button('导出本地存档').click())
     expect(container.querySelector('[role="alert"]')?.textContent)
-      .toBe(`没有导出，${chapter}有条审稿记录坏了。请反馈给我们。`)
+      .toBe(`没有完成，${chapter}有条审稿记录坏了。请反馈给我们。`)
   })
 
   it.each([
@@ -415,7 +415,7 @@ describe('ProjectBackupPanel', () => {
     [{ errorCode: 'PORTABLE_ARCHIVE_SOURCE_UNSAFE', error: 'PORTABLE_ARCHIVE_SOURCE_UNSAFE' },
       '没有完成，作品文件夹里有链接或陌生文件。请反馈给我们。'],
     [{ errorCode: 'PORTABLE_UNSAFE_PROJECTION', error: 'PORTABLE_UNSAFE_PROJECTION', failure: { code: 'PORTABLE_UNSAFE_PROJECTION' } },
-      '没有导出，有项数据放不进存档。请反馈给我们。'],
+      '没有完成，有项数据放不进存档。请反馈给我们。'],
     [{ errorCode: 'PORTABLE_EXPORT_AVATAR_DAMAGED', error: 'PORTABLE_EXPORT_AVATAR_DAMAGED' },
       '没有导出，有角色头像坏了。请到角色名单重新选择头像。'],
     [{ errorCode: 'PORTABLE_EXPORT_UNRESOLVED_AVATAR_DAMAGED', error: 'PORTABLE_EXPORT_UNRESOLVED_AVATAR_DAMAGED' },
@@ -551,7 +551,7 @@ describe('ProjectBackupPanel', () => {
     await act(async () => disclosure.click())
     await act(async () => button('Back up now').click())
     expect(container.querySelector('[role="alert"]')?.textContent)
-      .toBe('Nothing was exported: Chapter 2 has a damaged review record. Please report this to us.')
+      .toBe('Not completed: Chapter 2 has a damaged review record. Please report this to us.')
   })
 
   it.each([
