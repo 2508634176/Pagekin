@@ -55,7 +55,7 @@ async function modelFormLayout(page, result) {
   return { test, save, strip, result: shown }
 }
 
-const seedFinalized = (finalized, done = []) => context => seedStageSample(context, { totalChapters: 40, landOnChapter3: false,
+export const seedFinalized = (finalized, done = []) => context => seedStageSample(context, { totalChapters: 40, landOnChapter3: false,
   beforeReload: async ({ page, invoke, path, session }) => {
     const content = STAGE_SAMPLE.finalized[2]
     const numbers = Array.from({ length: finalized - 2 }, (_, index) => index + 3)

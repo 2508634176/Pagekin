@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 
+import { FAKE_MODEL } from './fake-model.mjs'
 import * as stage from './pages/stage.mjs'
-import { contrastRatios, recordOpenedUrls, starStrip } from './star-prompt-scenarios.mjs'
+import { contrastRatios, recordOpenedUrls, seedFinalized, starStrip } from './star-prompt-scenarios.mjs'
 
 const KEY = 'sk-first-model-fixture'
 const HOSTS = { deepseek: 'api.deepseek.com', openai: 'api.openai.com' }
@@ -115,5 +116,25 @@ export const FIRST_MODEL_SCENARIOS = {
     assert.equal(await savedList(page, copy), 0, '没测通过就不写已连通')
     await shoot('first-model-save-anyway')
     assert.deepEqual(await tests(), [false], '仍然保存不再测')
+  } },
+  'first-model-one-star': { model: true, setup: seedFinalized(3), run: async ({ page, fake, shoot }) => {
+    const copy = COPY['zh-CN']
+    const strips = () => page.locator('.star-strip').count()
+    const spineStrip = starStrip(stage.spine(page))
+    await spineStrip.waitFor({ state: 'visible' })
+    await stage.openSettings(page)
+    await spineStrip.waitFor({ state: 'detached' })
+    await button(page, `编辑「${FAKE_MODEL.name}」`).click()
+    assert.equal(await strips(), 1, '编辑表单开着时整页一条')
+    const before = fake.chats.length
+    await button(page, copy.save).click()
+    await page.getByText(`「${FAKE_MODEL.name}」已连通`, { exact: true }).waitFor({ state: 'visible', timeout: 30_000 })
+    assert.equal(await strips(), 1, '保存后整页一条')
+    assert.equal(fake.chats.length - before, 1, '保存只测一次')
+    await page.mouse.move(0, 0)
+    await shoot('first-model-one-star')
+    await stage.closeSettings(page)
+    await spineStrip.waitFor({ state: 'visible' })
+    assert.equal(await strips(), 1, '关掉设置后左栏那条回来')
   } },
 }

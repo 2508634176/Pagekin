@@ -55,7 +55,7 @@ async function show(finalized: number, { running = false, about = false, rows = 
   }
   await act(async () => root!.render(<>
     <StageSpine stages={derive(finalized)} chapters={rows} location={{ kind: 'stage', stage: 'manuscript', chapter }}
-      onStage={() => undefined} onChapter={() => undefined} onResource={() => undefined} onSettings={() => undefined} settingsOpen={settingsOpen} trashCount={trash} onTrash={() => undefined} />
+      onStage={() => undefined} onChapter={() => undefined} onResource={() => undefined} onSettings={() => undefined} settingsOpen={settingsOpen || about} trashCount={trash} onTrash={() => undefined} />
     {about && <AboutSection />}
   </>))
 }
@@ -162,13 +162,15 @@ describe('左栏底部的 Star 条', () => {
     expect(slot()).toEqual([])
   })
 
-  it('在左栏或关于页任何一处点 ×，同时开着的两处一起更新', async () => {
-    for (const where of ['.stage-spine-foot', '.stage-set-rows']) {
+  it('在左栏或关于页任何一处点 ×，另一处也不再出现；关于页开着时只有它那一条', async () => {
+    for (const about of [false, true]) {
       resetPromptLedger()
+      await show(3, { about })
+      expect(host!.querySelectorAll('.star-strip')).toHaveLength(1)
+      await click('关闭', host!)
+      await show(3, { about: !about })
+      expect(host!.querySelectorAll('.star-strip')).toHaveLength(0)
       await show(3, { about: true })
-      expect(host!.querySelectorAll('.star-strip')).toHaveLength(2)
-      await click('关闭', host!.querySelector(where)!)
-      expect(host!.querySelectorAll('.star-strip'), where).toHaveLength(0)
       expect(host!.querySelector('.stage-set-rows')!.textContent).toContain('在 GitHub 上支持书童')
       await close()
     }
@@ -285,7 +287,7 @@ describe('连续点击', () => {
   ] as const)('%s：上一次还没打开时再点不重复打开；打不开后能再点', async (_, name, where, channel, finalized) => {
     if (finalized === 10) localStorage.setItem('pagekin:spinePrompt:star-ch3', '{"done":true}')
     relaunch()
-    await show(finalized, { about: true })
+    await show(finalized, { about: where === '.stage-set-rows' })
     const opened = () => invoke.mock.calls.filter(([called]) => called === channel).length
     let finish!: (result: { success: boolean }) => void
     invoke.mockImplementation(() => new Promise(resolve => { finish = resolve }))
@@ -298,18 +300,15 @@ describe('连续点击', () => {
     await act(async () => finish({ success: false }))
   })
 
-  it.each([
-    ['Star', 'official-homepage:open', 3, '.star-strip-go', '.star-strip-go'],
-    ['问卷', 'user-survey:open', 10, '.survey-prompt-link', '.stage-set-row button'],
-  ] as const)('%s：关于页还没打开时点左栏，只打开一次，结果两处都收到', async (_, channel, finalized, spineButton, aboutButton) => {
-    if (finalized === 10) localStorage.setItem('pagekin:spinePrompt:star-ch3', '{"done":true}')
+  it('关于页的问卷还没打开时点左栏，只打开一次，结果两处都收到', async () => {
+    localStorage.setItem('pagekin:spinePrompt:star-ch3', '{"done":true}')
     relaunch()
-    await show(finalized, { about: true })
-    const opened = () => invoke.mock.calls.filter(([called]) => called === channel).length
+    await show(10, { about: true })
+    const opened = () => invoke.mock.calls.filter(([called]) => called === 'user-survey:open').length
     const press = (selector: string) => act(async () => host!.querySelector<HTMLButtonElement>(selector)!.click())
     const pressBoth = async () => {
-      await press(`.stage-set-rows ${aboutButton}`)
-      await press(`.stage-spine-foot ${spineButton}`)
+      await press('.stage-set-rows .stage-set-row button')
+      await press('.stage-spine-foot .survey-prompt-link')
     }
     let finish!: (result: { success: boolean }) => void
     invoke.mockImplementation(() => new Promise(resolve => { finish = resolve }))
@@ -324,7 +323,7 @@ describe('连续点击', () => {
     expect(slot()).toEqual([])
     await close()
     relaunch()
-    await show(finalized)
+    await show(10)
     expect(slot()).toEqual([])
   })
 })
@@ -368,9 +367,11 @@ describe('左栏底部的问卷', () => {
   })
 
   it('左栏出着 Star 条时在关于页关掉，问卷也等到下次启动', async () => {
-    await show(10, { about: true })
+    await show(10)
     expect(slot()).toEqual([STAR])
+    await show(10, { about: true })
     await click('关闭', host!.querySelector('.stage-set-rows')!)
+    await show(10)
     expect(slot()).toEqual([])
     await nextLaunch(10)
     expect(slot()).toEqual([Q10])
@@ -440,9 +441,10 @@ describe('Star 条的星', () => {
 
   it('关于页的星 6 秒转一圈，左栏的不转；开了「减少动态效果」都不转', async () => {
     await reduceMotion('no-preference')
+    await show(3)
+    expect(starAnimation('.stage-spine-foot')).toBe('none')
     await show(3, { about: true })
     expect(starAnimation('.stage-set-rows')).toBe('star-strip-spin 6s')
-    expect(starAnimation('.stage-spine-foot')).toBe('none')
     await reduceMotion('reduce')
     expect(starAnimation('.stage-set-rows')).toBe('none')
   })
