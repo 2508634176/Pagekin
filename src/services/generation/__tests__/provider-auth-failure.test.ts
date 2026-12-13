@@ -57,7 +57,7 @@ describe('#1197 模型服务拒绝 API Key', () => {
 
   it.each([
     ['zh-CN', ['API Key 无效或没余额', '「设置 → AI 模型」']],
-    ['en-US', ['API key is invalid or out of balance', 'Settings > AI models']],
+    ['en-US', ['API key is invalid or the account is out of credit', 'Settings > AI models']],
     ['ja-JP', ['API Key が無効か、残高が足りません', '「設定 → AIモデル」']],
   ] as const)('%s 文案说明是密钥问题并指向设置，不再说没有返回完整结果', (locale, phrases) => {
     const message = knownAppErrorMessage(shown(locale), new Error(CODE))!

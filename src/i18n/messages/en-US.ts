@@ -214,7 +214,7 @@ export const enUS = {
   'error.generationProviderFailed': 'The AI model failed. Test its connection in Settings > AI models.',
   'error.generationProviderHttp': 'The AI model returned an error (HTTP {status}). Test the connection in Settings.',
   'error.generationProviderBusy': 'The AI model returned an error (HTTP {status}). Try again in a few minutes.',
-  'error.generationProviderAuthFailed': 'The API key is invalid or out of balance. Check it in Settings > AI models.',
+  'error.generationProviderAuthFailed': 'The API key is invalid or the account is out of credit. Check Settings > AI models.',
   'error.generationNetworkFailed': 'The connection to the AI model failed. Check your network or Settings > Network proxy.',
   'error.generationUnreachable': 'Cannot reach the AI model. Check your network or Settings > Network proxy.',
   'error.generationConnectionInterrupted': 'The AI model disconnected midway. Check your network or Settings > Network proxy.',
