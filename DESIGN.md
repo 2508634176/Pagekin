@@ -165,7 +165,7 @@ motion:
 | `@docs/brand/README.md` | 名称、Logo、图标文件、完整的令牌表 |
 | `@docs/design/2026-10-11-frontend-redesign/design-system.md` | 各组件的细则和验收条目 |
 
-页首数值的键名就是去掉 `--` 的令牌名，例如 `{colors.light.accent}` 就是浅色的 `--accent`。`primary` 是 `--accent` 的别名，规范要求有这个名字，代码里没有。改了 `tokens.css` 后，运行 `node scripts/brand/paper-ink-tokens.mjs --write` 重新生成。
+页首的颜色、圆角和间距，键名就是去掉 `--` 的令牌名，例如 `{colors.light.accent}` 就是浅色的 `--accent`。`typography` 和 `motion` 的键名是用途，由几个令牌合成，例如 `headline-lg` 是 `--font-display` 加 `--fs-36`，代码里没有同名令牌。`primary` 是 `--accent` 的别名，规范要求有这个名字，代码里也没有。改了 `tokens.css` 后，运行 `node scripts/brand/paper-ink-tokens.mjs --write` 重新生成。
 
 ## Overview
 
@@ -182,20 +182,20 @@ motion:
 浅色与深色是同一套令牌名，深色只改值。下文只写令牌名，两套主题都按各自的值取。
 
 - **纸。** 由远到近是外框 `--frame`、面板 `--surface`、纸面 `--paper`。外框铺满窗口，面板浮在外框上，正文和浮层用纸面。`--surface-2` 是悬停与选中的底，`--sunken` 是输入框这类凹槽的底。
-- **墨。** `--ink` 写正文与标题，`--ink-2` 写次要文字，`--ink-3` 写说明、时间和字段注释。`--ink-4` 对比度不够，只用于占位图标、分隔与装饰，不用来写字。
-- **黛蓝 `--accent`。** 只标记三件事：主操作、当前位置、键盘焦点。`--accent-soft` 是选中项的淡底，落在它上面的说明文字改用 `--ink-2`。
+- **墨。** `--ink` 写正文与标题，`--ink-2` 写次要文字，`--ink-3` 写说明、时间和字段注释。`--ink-4` 对比度不够，只用于占位图标、分隔与装饰，不用来写字。输入框的占位提示用 `--ink-3`；设定、蓝图和命令面板的占位提示现在还用 `--ink-4`，低于下面的对比度要求，新界面不要照抄。
+- **黛蓝 `--accent`。** 只标记三件事：主操作、当前位置或选中项、键盘焦点。`--accent-soft` 是选中项的淡底，落在它上面的说明文字改用 `--ink-2`。
 - **语义色。** `--ok` 完成，`--warn` 提醒，`--danger` 危险或失败。三者与黛蓝色相不同，同时配不同形状的图标，不单靠颜色区分。
 - **线。** `--rule` 是分隔线，`--rule-strong` 是卡片和选项的边框，`--edge` 是按钮与输入框的边线。
 
-普通字号的文字与背景对比度不低于 4.5:1。24px 以上的大字、图标和边线不低于 3:1。两套主题都要核对。
+普通字号的文字与背景对比度不低于 4.5:1。24px 以上的大字、表达含义的图标和控件边线不低于 3:1。占位图标、分隔线这类装饰不受此限。两套主题都要核对。
 
-按钮的受光色 `--accent-top`、`--accent-hover-top`、`--paper-top`、`--paper-foot` 用 oklab 混色得出，规范的检查工具不认这种写法，所以页首没有列。它们只给按钮用，取值见 `@src/styles/paper-ink/tokens.css`。
+按钮的受光色 `--accent-top`、`--accent-hover-top`、`--paper-top`、`--paper-foot` 从上面的颜色派生，只给按钮用。其中用到 oklab 混色，`designmd` 0.5.0 会判为错误，所以页首没有列。取值见 `@src/styles/paper-ink/tokens.css`。
 
 ## Typography
 
 标题和正文用衬线，像书；控件用无衬线，像工具；章节号和统计数字用斜体旧式数字。
 
-- **标题。** Noto Serif SC，字重 600。页面标题用 `{typography.headline-lg}` 或 `{typography.headline-md}`，页内大标题用 `{typography.headline-sm}`。
+- **标题。** Noto Serif SC，字重 600。页面标题用 `{typography.headline-lg}` 或 `{typography.headline-md}`，页内大标题用 `{typography.headline-sm}`。蓝图、设置和书架的页面标题现在不在字号阶梯上，新界面不要照抄。
 - **正文。** `{typography.prose}`，首行缩进两字，每行不宽于 `{spacing.prose-measure}`。缩进由样式完成，不改作者的正文。
 - **界面。** Noto Sans SC，以 `{typography.ui}` 为基准。说明文字用 `{typography.ui-sm}`，最小到 `{typography.ui-xs}`。
 - **数字。** Instrument Serif 斜体，用于章节号与统计数字，见 `{typography.stat}`。
@@ -210,7 +210,9 @@ motion:
 窗口左侧是流程脊，直接放在外框上。右侧内容区是一块圆角悬浮面板。两者靠底色和投影分开，不画分隔线。
 
 - 间距只取 4px 的倍数，即 `--s-1` 到 `--s-16`。并排的按钮隔 `{spacing.s-2}`，侧页里的各块隔 `{spacing.s-3}`，对话框里的各块隔 `{spacing.s-4}`。
-- 侧页从右侧滑入，宽 `{spacing.sheet-w}`，内容多时宽 `{spacing.sheet-w-wide}`。侧页打开时，内容区至少留 `{spacing.content-min-w}`。
+- 侧页从右侧滑入，默认宽 `{spacing.sheet-w}`。
+- 运行侧页的诊断页会加宽：先给内容区留够 `{spacing.content-min-w}`，余下的宽度才给侧页，最宽 `{spacing.sheet-w-wide}`。放不下默认宽的侧页和 `{spacing.content-min-w}` 的内容时，运行侧页盖在内容上，不再挤窄内容。
+- 单章的批注栏同宽，但不超过单章宽度的四成。
 - 窄宽度用容器查询处理，按页面自己的宽度换版式，不按窗口宽度。侧页打开会让页面变窄，窗口宽度看不出来。
 - 多个页面同时打开时才出现标签条。
 
@@ -221,7 +223,8 @@ motion:
 | 层 | 底色 | 投影 |
 | --- | --- | --- |
 | 外框 | `--frame` | 无 |
-| 内容区、侧页 | `--surface` | `--shadow-panel` |
+| 内容区、审稿侧页 | `--surface` | `--shadow-panel` |
+| 运行侧页 | `--surface` 与 `--paper` 的混色 | 无；盖在内容上时用 `--shadow-pop` |
 | 菜单、弹层、通知 | `--layer` | `--shadow-pop` |
 | 对话框 | `--layer` | `--shadow-dialog`，背后垫 `--scrim` |
 
@@ -232,10 +235,11 @@ motion:
 ## Shapes
 
 - 按钮与输入框用 `{rounded.radius-control}`，小按钮用 `{rounded.radius}`，大按钮用 `{rounded.radius-lg}`。
-- 面板、侧页、弹层和对话框用 `{rounded.radius-panel}`。卡片和通知用 `{rounded.radius-lg}`。
+- 面板、审稿侧页、弹层和对话框用 `{rounded.radius-panel}`。卡片和通知用 `{rounded.radius-lg}`。
+- 运行侧页嵌在内容区里，没有圆角，左边用一条 `--rule` 与内容分开。
 - 危险按钮用 `{rounded.radius-sm}`，近似方角。外形与主按钮不同，去掉颜色也认得出。
 - 流程脊的阶段标记是圆形：完成是实心勾选圆，进行中是按比例填充的进度环，未开始是虚线圆。
-- 图标用 lucide 的线描图标，线宽 1.75，颜色跟随文字。
+- 图标用 lucide 的线描图标，颜色跟随文字。按钮、通知和对话框标记的线宽是 1.75，其余多用 lucide 的默认线宽。
 
 ## Motion & Micro-interaction
 
@@ -243,8 +247,8 @@ motion:
 
 - 悬停、按下、展开用 `{motion.state-change}`。按钮按下时下沉 1px，图标按钮略微缩小。
 - 侧页滑入、对话框与通知出现用 `{motion.surface-enter}`，通知和命令式弹窗收起用 `{motion.surface-exit}`。弹层离按钮很近，出现时也用 `{motion.state-change}`。菜单直接出现，不做进场。
-- 全部使用同一条曲线 `--ease`，起步快，收尾慢。
-- 循环动画只用来表示「还在进行」，例如加载图标和忙碌按钮底沿的墨线。
+- 纸墨组件的状态变化和进出场都用同一条曲线 `--ease`，起步快，收尾慢。加载图标匀速旋转。
+- 循环动画只用来表示「还在进行」，例如加载图标和忙碌按钮底沿的墨线。设置里点星提示的星会一直慢转，是现有的唯一例外，新界面不要照做。
 - 系统开启「减少动态效果」时，去掉动画、过渡和按下的位移，只留颜色变化。
 
 ## Voice & Content Strategy
@@ -267,6 +271,12 @@ motion:
 ## Components
 
 每种组件只用一个实现。下面的值按浅色写，深色把 `light` 换成 `dark`。高度、边线和投影写在 `@src/styles/paper-ink/primitives.css`，这里只列颜色、圆角、内边距和字体。
+
+`padding` 只能写一个值，读的时候按下面理解：
+
+- 按钮和输入框只有左右内边距，上下是 0，高度由控件高度定。小按钮用 `{spacing.s-3}`，大按钮用 `{spacing.s-5}`，图标按钮没有内边距。
+- 对话框写的是左右内边距，标题、正文、底栏的上下各不相同。
+- 侧页写的是正文四边。通知的右边是 `{spacing.s-2}`，其余三边是所列的值。选项卡片四边相同。
 
 ```yaml
 components:
@@ -345,9 +355,7 @@ components:
     textColor: '{colors.light.ink}'
     rounded: '{rounded.radius-panel}'
   sheet:
-    backgroundColor: '{colors.light.surface}'
     textColor: '{colors.light.ink}'
-    rounded: '{rounded.radius-panel}'
     padding: '{spacing.s-4}'
     width: '{spacing.sheet-w}'
   dialog:
@@ -396,16 +404,16 @@ components:
 
 **按钮**，`@src/components/ui/Button.tsx`。六种外观：主按钮、次按钮、文字按钮、图标按钮、危险描边、危险实心。三种大小，默认中号。
 
-- 危险实心只放在危险确认里，别处用危险描边。
+- 危险实心用在确认这一步：危险确认对话框，以及备份页的「确认清除本机凭据」。备份页的「取消当前云操作」没有确认步骤，也直接用它。别处用危险描边，包括就地确认 `@src/components/ui/InlineConfirm.tsx`。
 - 禁用时撤掉受光和投影，只剩一块淡墨底，不用透明度。
 - 加载时禁用并加 `aria-busy`，外观不变，底沿画一道墨线。
 - 图标按钮必须写 `aria-label`。
 
 **输入框**，`.pi-input`。灰色凹槽，聚焦时边线变黛蓝。标签写在框上方，用 `.pi-field`。`@src/components/ui/Input.tsx` 是沿用的旧组件，设置和导入还在用，新界面不要用。
 
-**面板与侧页**，`@src/components/ui/Sheet.tsx`。标题衬线，底栏放动作，主要动作在最右。
+**面板与侧页**，`@src/components/ui/Sheet.tsx`。标题衬线。运行侧页和审稿侧页的底色、圆角、投影不同，见 Elevation & Depth 与 Shapes。
 
-**对话框**，`@src/components/ui/Dialog.tsx` 与 `@src/components/ui/DangerConfirm.tsx`。标题衬线、墨色。危险确认写清后果，并单独用一句朱色衬线字说明能否恢复。删除整部作品还要输入作品名。
+**对话框**，`@src/components/ui/Dialog.tsx` 与 `@src/components/ui/DangerConfirm.tsx`。标题衬线、墨色。底栏放动作，确认在最右。`DangerConfirm` 写清后果，并单独用一句朱色衬线字说明能否恢复。删除整部作品还要输入作品名。代码里用 `confirm({ danger: true })` 弹出的确认没有单独那一句，焦点先落在取消上。
 
 **通知与提示条**。`@src/components/ui/Toast.tsx` 在右下角弹出，到时自动消失，鼠标停在上面时暂停计时。出错和带动作的通知不会被后来的挤掉。`@src/components/ui/Notice.tsx` 写在页面里，没有底色和边框，只有一枚图标、一句衬线标题和可选的动作。圆 i 是信息，圆勾是完成，三角是提醒，八角是危险或失败。
 
@@ -425,5 +433,5 @@ components:
 - **不要** 加彩色渐变、光泽、毛玻璃、水印数字、彩带或分区色条。按钮的轻微受光只给主按钮和次按钮，沉浸写作纸面顶端的淡黛蓝是登记过的例外。
 - **不要** 在一个交互层里放两个主按钮。
 - **不要** 把语义色用在整段正文上。允许的几处见 `@docs/design/2026-10-11-frontend-redesign/design-system.md`。
-- **不要** 用透明度表示禁用，也不要加装饰性的循环动画。
+- **不要** 用透明度表示禁用，也不要再加装饰性的循环动画。
 - **不要** 用元素位置、工具类名或界面文字当样式选择器。

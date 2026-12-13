@@ -4,11 +4,13 @@
 
 | 文件 | 内容 |
 | --- | --- |
-| [`spec.md`](spec.md) | 规范全文，原样复制，不改 |
-| [`LICENSE`](LICENSE) | 规范的许可证，Apache-2.0，原样复制 |
+| [`spec.md`](spec.md) | 规范全文，原样复制，不改。文件头的 `bun run spec:gen` 是上游仓库的命令，这里用不到 |
+| [`LICENSE`](LICENSE) | 规范的许可证，Apache-2.0，原样复制。只管本目录的 `spec.md`，不改变书童自己的许可证 |
 
 - 来源：<https://github.com/google-labs-code/design.md>，文件是 `docs/spec.md` 和 `LICENSE`。
 - 提交：`326ec860e51fce0241ce4d750df0fe880a374759`。
+- `spec.md` 的 SHA-256：`8cb9671805be22b27ab12e4613312682716115fd40d6b17b5152dc11e9c99f7a`。
+- `LICENSE` 的 SHA-256：`1bdd03995456d191707e379eb06ceac20cf30d520bec90c97c2b6d220906c66e`。
 - 规范版本 alpha，对应 npm 包 `@google/design.md` 0.5.0。
 
 ## 检查 DESIGN.md
@@ -30,6 +32,6 @@ node scripts/brand/paper-ink-tokens.mjs --check
 
 ## 更新规范
 
-1. 选定上游的一个提交，用它的 `docs/spec.md` 和 `LICENSE` 覆盖本目录的同名文件。
-2. 改上面的提交号、规范版本和 npm 包版本，并把检查命令里的版本号改成一样。
+1. 选定上游的一个提交，用它的 `docs/spec.md` 和 `LICENSE` 覆盖本目录的同名文件。上游若新增 `NOTICE`，一并复制。
+2. 改上面的提交号、两个 SHA-256、规范版本和 npm 包版本，并把检查命令里的版本号改成一样。
 3. 跑一遍检查命令，按新规范改 `DESIGN.md`。

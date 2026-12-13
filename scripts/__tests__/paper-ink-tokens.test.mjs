@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { test } from 'vitest'
+import { markdownAnchors } from '../../test/helpers/markdown-anchors'
 import { docProblems, linkProblems, parseTokens } from '../brand/paper-ink-tokens.mjs'
 
 const read = file => fs.readFileSync(path.resolve(import.meta.dirname, '../..', file), 'utf8')
@@ -114,4 +115,21 @@ test('DESIGN.md 的 @ 引用指向不存在的文件时报它，代码片段里�
 test('DESIGN.md 引用了没有生成的令牌时报它', () => {
   const doc = read('DESIGN.md')
   assert.deepEqual(docProblems(read(TOKENS), 'DESIGN.md', `${doc}\n{colors.light.gone} {spacing.s-4}\n`), ['DESIGN.md 引用了不存在的令牌：{colors.light.gone}'])
+})
+
+for (const reference of ['{spacing.s-4.length}', '{colors.light.toString}', '{colors.light}', '{colours.light.ink}']) {
+  test(`DESIGN.md 引用 ${reference} 这种不是令牌的路径时报它`, () => {
+    const doc = read('DESIGN.md')
+    assert.deepEqual(docProblems(read(TOKENS), 'DESIGN.md', `${doc}\n${reference} {typography.ui} {motion.state-change}\n`), [`DESIGN.md 引用了不存在的令牌：${reference}`])
+  })
+}
+
+test('品牌页和 DESIGN.md 里带 # 的链接都指到现有标题', () => {
+  const links = DOCS.flatMap(file => [...read(file).matchAll(/\]\((?!https?:)([^\s)#]*)#([^\s)]+)\)|`@([^\s`#]+)#([^\s`]+)`/g)]
+    .map(([, link, anchor, reference, referenceAnchor]) => ({
+      target: reference ?? (link ? path.posix.join(path.posix.dirname(file), link) : file),
+      anchor: anchor ?? referenceAnchor,
+    })))
+  assert.ok(links.length > 0)
+  assert.deepEqual(links.filter(({ target, anchor }) => !markdownAnchors(read(target)).includes(anchor)), [])
 })

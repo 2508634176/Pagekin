@@ -167,12 +167,18 @@ function regenerate(tokens, file, doc) {
   return doc.slice(0, from + start.length) + render(tokens) + doc.slice(to)
 }
 
-const pathExists = (tree, keys) => keys.reduce((node, key) => node?.[key], tree) !== undefined
+const COMPOSITE_GROUPS = ['typography', 'motion']
+
+function isToken(tree, reference) {
+  const keys = reference.split('.')
+  const value = keys.reduce((node, key) => typeof node === 'object' && Object.hasOwn(node, key) ? node[key] : undefined, tree)
+  return typeof value === 'string' || (value !== undefined && COMPOSITE_GROUPS.includes(keys[0]))
+}
 
 function referenceProblems(tokens, doc) {
   const tree = designTokens(tokens)
-  return [...doc.matchAll(/\{((?:colors|typography|rounded|spacing|motion)\.[\w.-]+)\}/g)]
-    .filter(([, reference]) => !pathExists(tree, reference.split('.')))
+  return [...doc.matchAll(/\{([\w-]+(?:\.[\w-]+)+)\}/g)]
+    .filter(([, reference]) => !isToken(tree, reference))
     .map(([whole]) => `引用了不存在的令牌：${whole}`)
 }
 
