@@ -31,7 +31,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-正式安装包由 GitHub Actions 云端构建。Windows x64、macOS Apple Silicon 和 macOS Intel 三个安装包各自通过资格检查后，才进入同一个 GitHub Release。文档权威层级、ADR 和开发规则见 [`docs/README.md`](docs/README.md)。Logo、配色和设计稿见[品牌包](docs/brand/README.md)。
+正式安装包由 GitHub Actions 云端构建。Windows x64、macOS Apple Silicon 和 macOS Intel 三个安装包各自通过资格检查后，才进入同一个 GitHub Release。文档权威层级、ADR 和开发规则见 [`docs/README.md`](docs/README.md)。改界面、样式、文案或动效要遵守 [`DESIGN.md`](DESIGN.md)。Logo、完整令牌表和设计稿见[品牌包](docs/brand/README.md)。
 
 ## AI / Agent 辅助贡献
 
