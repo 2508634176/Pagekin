@@ -49,6 +49,7 @@ async function renderForm(locale: InterfaceLocale, testConnection: () => Promise
     <ModelForm
       model={model}
       onChange={vi.fn()}
+      confirmSave={async () => true}
       onSave={vi.fn()}
       onCancel={vi.fn()}
       saving={false}
@@ -111,7 +112,7 @@ describe('连接测试结果留在屏幕上（#1250 F1）', () => {
 
   function EditableForm() {
     const [edited, setEdited] = useState(model)
-    return <ModelForm model={edited} onChange={setEdited} onSave={vi.fn()} onCancel={vi.fn()} saving={false} purposeOptions={['generation']} presets={BUILTIN_PRESETS} />
+    return <ModelForm model={edited} onChange={setEdited} confirmSave={async () => true} onSave={vi.fn()} onCancel={vi.fn()} saving={false} purposeOptions={['generation']} presets={BUILTIN_PRESETS} />
   }
 
   async function renderEditable(testConnection: () => Promise<ConnectionTestResult>, discoverLocalContextWindow: () => Promise<number | null> = async () => null) {

@@ -49,7 +49,8 @@ export default function RerankSection() {
                 key={section.editingModel.id}
                 model={section.editingModel}
                 onChange={section.setEditingModel}
-                onSave={() => void section.save()}
+                confirmSave={section.confirmSave}
+                onSave={(model, connected) => void section.save(model, connected)}
                 onCancel={section.cancelEdit}
                 saving={section.saving}
                 purposeOptions={RERANK_PURPOSES}

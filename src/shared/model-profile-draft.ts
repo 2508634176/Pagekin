@@ -1,4 +1,5 @@
 import { DEFAULT_EMBEDDING_OPTIONS } from './embedding-options'
+import type { InterfaceLocale } from '../i18n/types'
 import { DEFAULT_CONTEXT_WINDOW_TOKENS } from './generation-owner-contract'
 import type { ModelProfile } from './ipc-channels'
 import { createProviderCatalog, isLocalModelEndpoint, resolveModelProfileBudgetCapabilities, resolveModelProfileCapabilities, resolveModelProfileReasoningMapping } from './provider-presets'
@@ -99,22 +100,31 @@ export function applyModelProfileSelection(model: ModelProfile,
 export interface CreateModelProfileDraftOptions {
   id: string
   purposes: ModelProfile['purposes']
+  locale: InterfaceLocale
+}
+
+const FIRST_GENERATION_MODEL: Record<InterfaceLocale, Pick<ModelProfile, 'provider' | 'modelName'>> = {
+  'zh-CN': { provider: 'deepseek', modelName: 'deepseek-v4-flash' },
+  'en-US': { provider: 'openai', modelName: '' },
+  'ja-JP': { provider: 'openai', modelName: '' },
 }
 
 export function createModelProfileDraft({
   id,
   purposes,
+  locale,
 }: CreateModelProfileDraftOptions): ModelProfile {
   const isEmbedding = purposes.includes('embedding')
   const isRerank = purposes.includes('rerank')
-  const provider = isEmbedding || isRerank ? 'siliconflow' : 'openai'
+  const first = FIRST_GENERATION_MODEL[locale]
+  const provider = isEmbedding || isRerank ? 'siliconflow' : first.provider
   const preset = createProviderCatalog().find((candidate) => candidate.provider === provider)
   if (!preset) throw new Error(`Missing built-in provider preset: ${provider}`)
 
   const modelName = isEmbedding ? (preset.embeddingModels[0] ?? '') : isRerank ? (preset.rerankModels?.[0] ?? '') : ''
   const capabilities = isEmbedding ? preset.embeddingModelCapabilities?.[modelName] : undefined
 
-  return {
+  const draft: ModelProfile = {
     id,
     name: isEmbedding || isRerank ? `${preset.displayName ?? preset.provider} ${modelName}` : '',
     provider,
@@ -128,4 +138,5 @@ export function createModelProfileDraft({
     purposes: [...purposes],
     ...(isEmbedding ? { embeddingOptions: { ...DEFAULT_EMBEDDING_OPTIONS } } : {}),
   }
+  return isEmbedding || isRerank || !first.modelName ? draft : applyModelProfileSelection(draft, { modelName: first.modelName })
 }

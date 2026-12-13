@@ -270,6 +270,16 @@
 - `electron/llm/provider-http-failure.ts` 的 `configuredSecrets`：有人把 Key 写在 Base URL 的查询串或账号密码里，服务又会把请求地址抄进报错，所以返回体也要按这些值脱敏。只认名字像 Key 的参数，`api-version` 这类照原样留。
 - `src/components/settings/ModelForm.tsx`：只有用户改字段才清掉测试结果。后台读到上下文窗口时走 `applyChange`，不清，否则刚出来的失败会被自动填表冲掉。
 
+### 第一次加模型（#1250 F2）
+
+- `src/components/settings/ModelForm.tsx` 的 `handleSave`：
+  - 先问「这个模型正在生成」，再测连接。反过来的话，本机模型正忙着生成，测试请求会一直排队，作者看不到那句提示。
+  - 保存用测试结束那一刻的 `latestModel`，不用点保存时的。测试期间后台可能刚填好上下文窗口，用旧值会把它冲掉。作者自己改字段则走 `clearTest`，这次保存作废，不自动重测：Key 只发往点保存时表单里的那个地址。
+  - 「放弃未保存的修改？」开着时测通过也不存，作者可能正要放弃。
+- `addModelRequested`（`src/stores/layout-store.ts`）只用一次：`use-model-section.ts` 初次渲染按它建草稿，挂载后清掉。不清的话，下次进设置页又会弹出新建表单。
+- 列表上的 Star 条跟着「刚保存过」走，「已连通」只在测通过时写。设置页开着时左栏的 `star-ch3` 让位，也不计次数，免得同一屏两条。
+- `src/shared/model-provider-resources.ts` 里各服务商的 Key 页面照官方文档里的链接写，改之前先核对文档。
+
 ## 构建、打包与仓库配置
 
 ### `vite.config.ts`

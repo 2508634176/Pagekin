@@ -14,6 +14,8 @@ import { Button } from '../../ui/Button'
 import { DangerConfirm } from '../../ui/DangerConfirm'
 import { EmptyState } from '../../ui/EmptyState'
 import { Notice } from '../../ui/Notice'
+import { usePromptLedger } from '../../star-prompt/prompt-ledger'
+import StarPromptStrip from '../../star-prompt/StarPromptStrip'
 import ModelProfileList from './ModelProfileList'
 
 export default function ModelsSection({ purposes, header }: { purposes: ModelProfile['purposes']; header: (action: ReactNode) => ReactNode }) {
@@ -23,6 +25,8 @@ export default function ModelsSection({ purposes, header }: { purposes: ModelPro
   const [deleting, setDeleting] = useState<ModelProfile | null>(null)
   const retrieval = section.isEmbeddingSection
   const kind = retrieval ? text('检索模型', 'retrieval model', '検索モデル') : text('模型', 'model', 'モデル')
+  const starWanted = usePromptLedger(s => !s.starDismissed && !s.starClicked)
+  const savedModel = section.models.find(model => model.id === section.saved?.modelId)
   const embeddingMissing = useLLMStore(s => retrieval && s.loaded && !s.defaultEmbeddingModelId)
   const stagesAssigned = useLLMStore(s => !retrieval && MODEL_STAGES.some(stage => {
     const route = routeStageModel(stage, s)
@@ -39,7 +43,8 @@ export default function ModelsSection({ purposes, header }: { purposes: ModelPro
           key={section.editingModel.id}
           model={section.editingModel}
           onChange={section.setEditingModel}
-          onSave={() => void section.save()}
+          confirmSave={section.confirmSave}
+          onSave={(model, connected) => void section.save(model, connected)}
           onCancel={section.cancelEdit}
           saving={section.saving}
           purposeOptions={purposes}
@@ -53,6 +58,10 @@ export default function ModelsSection({ purposes, header }: { purposes: ModelPro
   return (
     <>
       {header(section.models.length > 0 ? add : null)}
+      {savedModel && section.saved?.connected && (
+        <Notice tone="ok" title={text(`「${savedModel.name || savedModel.modelName}」已连通`, `“${savedModel.name || savedModel.modelName}” is connected`, `「${savedModel.name || savedModel.modelName}」に接続できました`)} />
+      )}
+      {savedModel && starWanted && <StarPromptStrip />}
       {retrieval && (embeddingMissing
         ? (
           <Notice

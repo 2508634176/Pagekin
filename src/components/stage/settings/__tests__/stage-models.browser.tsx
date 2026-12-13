@@ -157,6 +157,7 @@ describe('分工模型设置页', () => {
     expect(host!.textContent).toContain('还没有生成模型')
     await act(async () => button('去添加模型')!.click())
     expect(useLayoutStore.getState().settingsSection).toBe('llm')
+    expect(host!.querySelector('h3')?.textContent).toBe('新建模型配置')
   })
 
   it('只有一个生成模型时说明各环节都用它，下拉不可选', async () => {

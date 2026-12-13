@@ -38,7 +38,7 @@ const STAGE_COPY: Record<ModelStage, { name: Pair; scope: Pair }> = {
   },
 }
 
-const openModels = () => leaveSettings(() => useLayoutStore.setState({ settingsSection: 'llm' }))
+const openModels = (addModelRequested: boolean) => leaveSettings(() => useLayoutStore.setState({ settingsSection: 'llm', addModelRequested }))
 
 export default function StageModelsSection() {
   const text = useLocaleStore(s => s.text)
@@ -54,7 +54,7 @@ export default function StageModelsSection() {
     const model = generationModels.find(candidate => candidate.id === modelId)
     return model ? model.name || model.modelName : null
   }
-  const toModels = <Button variant="secondary" size="sm" onClick={openModels}>{text('去 AI 模型', 'Go to AI models', '「AIモデル」を開く')}<ArrowRight size={14} aria-hidden="true" /></Button>
+  const toModels = <Button variant="secondary" size="sm" onClick={() => openModels(false)}>{text('去 AI 模型', 'Go to AI models', '「AIモデル」を開く')}<ArrowRight size={14} aria-hidden="true" /></Button>
 
   if (generationModels.length === 0) {
     return (
@@ -62,7 +62,7 @@ export default function StageModelsSection() {
         <EmptyState
           heading={text('还没有生成模型', 'No generation models yet', '生成モデルがまだありません。')}
           description={text('先在「AI 模型」里添加，再回来给各环节分工。', 'Add one in AI models first, then come back to assign stages.', '先に「AIモデル」でモデルを追加してから、ここで各工程に割り当ててください。')}
-          action={<Button variant="primary" onClick={openModels}><Plus size={14} aria-hidden="true" />{text('去添加模型', 'Add a model', 'モデルを追加')}</Button>}
+          action={<Button variant="primary" onClick={() => openModels(true)}><Plus size={14} aria-hidden="true" />{text('去添加模型', 'Add a model', 'モデルを追加')}</Button>}
         />
       </div>
     )
@@ -125,7 +125,7 @@ export default function StageModelsSection() {
       </div>
       <p className="stage-set-foot">
         {text('默认模型在「AI 模型」里设置。', 'The default model is set in AI models.', 'デフォルトモデルは「AIモデル」で設定できます。')}
-        <Button variant="text" size="sm" onClick={openModels}>{text('去 AI 模型', 'Go to AI models', '「AIモデル」を開く')}</Button>
+        <Button variant="text" size="sm" onClick={() => openModels(false)}>{text('去 AI 模型', 'Go to AI models', '「AIモデル」を開く')}</Button>
       </p>
     </>
   )

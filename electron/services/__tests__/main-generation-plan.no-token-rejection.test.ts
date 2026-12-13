@@ -11,7 +11,7 @@ import { DRAFT_CONDENSE_PURPOSE } from '../../../src/shared/draft-visible-text'
 import { assertReservation, type PhysicalAttempt } from '../../../src/shared/generation-contract'
 
 function deepseek(context: 'preset' | number | null, maxOutput?: number): ModelProfile {
-  const draft = { ...createModelProfileDraft({ id: 'deepseek', purposes: ['generation'] }), name: 'DeepSeek', apiKey: 'sk-synthetic' }
+  const draft = { ...createModelProfileDraft({ id: 'deepseek', purposes: ['generation'], locale: 'en-US' }), name: 'DeepSeek', apiKey: 'sk-synthetic' }
   const selected = applyModelProfileSelection(draft, { provider: 'deepseek', protocol: 'openai',
     baseUrl: 'https://api.deepseek.com', modelName: 'deepseek-v4-flash' })
   if (context === 'preset' && maxOutput === undefined) return selected
@@ -79,7 +79,7 @@ describe('讨论区 #77：发给服务商的输出上限只来自模型或作者
     }
   })
 
-  const custom = (): ModelProfile => ({ ...createModelProfileDraft({ id: 'custom', purposes: ['generation'] }), apiKey: 'sk-synthetic',
+  const custom = (): ModelProfile => ({ ...createModelProfileDraft({ id: 'custom', purposes: ['generation'], locale: 'en-US' }), apiKey: 'sk-synthetic',
     provider: 'custom', protocol: 'openai', baseUrl: 'https://compatible.example/v1', modelName: 'hand-entered', maxTokens: 12_000,
     capabilities: { contextWindowTokens: 32_768, maxOutputTokens: 12_000, reasoning: false, structuredOutput: false, usage: false } })
   const unsplit = TASKS.filter(([name]) => name !== '蓝图')
@@ -100,7 +100,7 @@ describe('讨论区 #77：发给服务商的输出上限只来自模型或作者
 describe('输出上限按可信窗口自动收紧（ADR-0028）', () => {
   const task: GenerationTask = TASKS.find(([name]) => name === '大纲')![1](SMALL)
   const capabilities = (contextWindowTokens: number | null, maxOutputTokens: number) => ({ contextWindowTokens, maxOutputTokens, reasoning: false, structuredOutput: false, usage: false })
-  const custom = (overrides: Partial<ModelProfile>): ModelProfile => ({ ...createModelProfileDraft({ id: 'custom', purposes: ['generation'] }), apiKey: 'sk-synthetic',
+  const custom = (overrides: Partial<ModelProfile>): ModelProfile => ({ ...createModelProfileDraft({ id: 'custom', purposes: ['generation'], locale: 'en-US' }), apiKey: 'sk-synthetic',
     provider: 'custom', protocol: 'openai', baseUrl: 'https://compatible.example/v1', modelName: 'future', maxTokens: 65_536,
     capabilities: capabilities(null, 65_536), ...overrides })
   const windowed = (source: 'manual' | 'endpoint') => custom({ capabilities: capabilities(32_768, 65_536), capabilitySources: { contextWindowTokens: source } })

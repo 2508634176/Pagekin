@@ -3,31 +3,35 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 
+import { copyLocale } from '../../../i18n/core'
+import type { InterfaceLocale } from '../../../i18n/types'
 import type { ModelProfile } from '../../../shared/ipc-channels'
+import { MODEL_PROVIDER_RESOURCE_URLS, type ModelProviderResourceId } from '../../../shared/model-provider-resources'
 import { BUILTIN_PRESETS } from '../../../shared/provider-presets'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { ModelForm } from '../ModelForm'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+const win = window as unknown as { aiNovelAPI?: { invoke: (channel: string, ...args: unknown[]) => Promise<unknown>; on: () => () => void } }
 const originalLocaleState = useLocaleStore.getState()
 let root: Root | undefined
 let container: HTMLDivElement | undefined
 
 const ALL_PROVIDERS = ['openai', 'novelai', 'deepseek', 'gemini', 'xai', 'siliconflow', 'ollama', 'bigmodel', 'bigmodel-anthropic', 'custom']
 
-async function renderForm(purposes: ModelProfile['purposes']) {
-  useLocaleStore.setState({ locale: 'zh-CN' })
+async function renderForm(purposes: ModelProfile['purposes'], provider: ModelProfile['provider'] = 'openai', locale: InterfaceLocale = 'zh-CN') {
+  useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) })
   const onChange = vi.fn()
   const model: ModelProfile = {
-    id: 'form-model', name: 'Form model', provider: 'openai', protocol: 'openai', modelName: 'm',
+    id: 'form-model', name: 'Form model', provider, protocol: 'openai', modelName: 'm',
     apiKey: '', baseUrl: 'http://127.0.0.1:9/v1', temperature: 0.7, maxTokens: 4000, purposes,
   }
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
   await act(async () => root?.render(
-    <ModelForm model={model} onChange={onChange} onSave={vi.fn()} onCancel={vi.fn()} saving={false} purposeOptions={purposes} presets={BUILTIN_PRESETS} />,
+    <ModelForm model={model} onChange={onChange} confirmSave={async () => true} onSave={vi.fn()} onCancel={vi.fn()} saving={false} purposeOptions={purposes} presets={BUILTIN_PRESETS} />,
   ))
   const providerSelect = container.querySelector('select')!
   return { onChange, providerSelect, values: [...providerSelect.options].map(option => option.value) }
@@ -39,6 +43,7 @@ afterEach(async () => {
   root = undefined
   container = undefined
   useLocaleStore.setState(originalLocaleState, true)
+  delete win.aiNovelAPI
 })
 
 it('生成模型表单列出全部服务商，作者能选到 xAI', async () => {
@@ -52,4 +57,36 @@ it('生成模型表单列出全部服务商，作者能选到 xAI', async () => 
 it('向量模型表单除智谱 Anthropic 协议外列出全部服务商', async () => {
   const { values } = await renderForm(['embedding'])
   expect(values).toEqual(ALL_PROVIDERS.filter(provider => provider !== 'bigmodel-anthropic'))
+})
+
+it.each([
+  ['deepseek', 'DeepSeek', 'https://platform.deepseek.com/api_keys'],
+  ['siliconflow', 'SiliconFlow', 'https://cloud.siliconflow.cn/account/ak'],
+  ['bigmodel', 'BigModel（智谱）', 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys'],
+  ['bigmodel-anthropic', 'BigModel（智谱 Anthropic）', 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys'],
+  ['openai', 'OpenAI', 'https://platform.openai.com/api-keys'],
+  ['gemini', 'Google Gemini', 'https://aistudio.google.com/apikey'],
+  ['xai', 'xAI(Grok)', 'https://console.x.ai/team/default/api-keys'],
+] as const)('%s：API Key 下面的链接打开它的 Key 页面', async (provider, name, url) => {
+  const invoke = vi.fn<(channel: string, ...args: unknown[]) => Promise<unknown>>(async () => ({ success: true }))
+  win.aiNovelAPI = { invoke, on: () => () => undefined }
+  await renderForm(['generation'], provider)
+  await act(async () => { await page.getByRole('button', { name: `去 ${name} 获取 API Key`, exact: true }).click() })
+  expect(invoke.mock.calls.map(([channel, id]) => [channel, MODEL_PROVIDER_RESOURCE_URLS[id as ModelProviderResourceId]]))
+    .toEqual([['model-provider-resource:open', url]])
+})
+
+it.each(['novelai', 'ollama', 'custom'] as const)('%s 没有 Key 页面链接', async provider => {
+  await renderForm(['generation'], provider)
+  expect(container!.textContent).not.toContain('获取 API Key')
+})
+
+it.each([
+  ['zh-CN', '已自动填入 BigModel（智谱） 官方地址'],
+  ['en-US', 'The official BigModel (Zhipu) URL was filled automatically.'],
+  ['ja-JP', 'BigModel（智譜） の公式アドレスを自動入力しました。'],
+] as const)('%s：base_url 提示写服务商的名字，不写内部 id', async (locale, expected) => {
+  await renderForm(['generation'], 'bigmodel', locale)
+  expect(container!.textContent).toContain(expected)
+  expect(container!.textContent).not.toContain('bigmodel 官方')
 })

@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useLayoutStore } from '../../stores/layout-store'
 import { useLLMStore } from '../../stores/llm-store'
 import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import { displayedErrorMessage } from '../../i18n/app-errors'
@@ -38,9 +39,13 @@ export function useModelSection(purposes: ModelProfile['purposes']) {
   const setDefaultModel = useLLMStore(s => s.setDefaultModel)
   const setDefaultEmbeddingModel = useLLMStore(s => s.setDefaultEmbeddingModel)
   const setDefaultRerankModel = useLLMStore(s => s.setDefaultRerankModel)
-  const [editingModel, setEditingModel] = useState<ModelProfile | null>(null)
-  const [editingOriginal, setEditingOriginal] = useState('')
+  const createDraft = () => createModelProfileDraft({ id: randomUUID(), purposes: [...purposes], locale: currentInterfaceLocale() })
+  const [editingModel, setEditingModel] = useState(() => useLayoutStore.getState().addModelRequested ? createDraft() : null)
+  const [editingOriginal, setEditingOriginal] = useState(() => JSON.stringify(editingModel))
   const [saving, setSaving] = useState(false)
+  const saveInFlight = useRef(false)
+  const [saved, setSaved] = useState<{ modelId: string; connected: boolean } | null>(null)
+  useEffect(() => useLayoutStore.setState({ addModelRequested: false }), [])
   useEffect(() => {
     const refresh = () => void loadModels()
     refresh()
@@ -57,28 +62,25 @@ export function useModelSection(purposes: ModelProfile['purposes']) {
       : [defaultModelId, setDefaultModel] as const
 
   const startEditing = (model: ModelProfile) => {
+    setSaved(null)
     setEditingModel(model)
     setEditingOriginal(JSON.stringify(model))
   }
-  const add = () => {
-    startEditing(createModelProfileDraft({
-      id: randomUUID(),
-      purposes: [...purposes],
-    }))
-  }
 
-  const save = async () => {
-    if (!editingModel) return
-    if (!await confirmSaveWhileGenerating(editingModel.id, defaultModelId)) return
+  const save = async (model: ModelProfile, connected: boolean) => {
+    if (saveInFlight.current) return
+    saveInFlight.current = true
     setSaving(true)
     try {
-      if (!await saveModel(editingModel)) return
-      if (filtered.length === 0 && !await setDefault(editingModel.id)) return
+      if (!await saveModel(model)) return
+      if (filtered.length === 0 && !await setDefault(model.id)) return
       setEditingModel(null)
+      setSaved({ modelId: model.id, connected })
     } catch (error) {
       const { text } = useLocaleStore.getState()
       void alertError(displayedErrorMessage(currentInterfaceLocale(), error), { title: text('模型设置保存失败', 'Model settings could not be saved', 'モデル設定を保存できませんでした。') })
     } finally {
+      saveInFlight.current = false
       setSaving(false)
     }
   }
@@ -91,7 +93,9 @@ export function useModelSection(purposes: ModelProfile['purposes']) {
     editingDirty: editingModel !== null && JSON.stringify(editingModel) !== editingOriginal,
     setEditingModel,
     saving,
-    add,
+    confirmSave: (model: ModelProfile) => confirmSaveWhileGenerating(model.id, defaultModelId),
+    saved,
+    add: () => startEditing(createDraft()),
     edit: (model: ModelProfile) => startEditing({ ...model }),
     cancelEdit: () => setEditingModel(null),
     save,
