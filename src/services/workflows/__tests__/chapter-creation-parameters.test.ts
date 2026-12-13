@@ -38,6 +38,13 @@ describe('chapter creation parameters', () => {
     })
   })
 
+  it('蓝图没有章名时传空，不拿「第N章」当章名', () => {
+    expect(createChapterInfoFromDialogInput({
+      projectPath: 'C:/novels/untitled', chapterNumber: 2, title: '', role: '发展', purpose: '', keyEvents: '',
+      characters: '', userGuidance: '', knowledgeQueryHint: '', wordsTarget: 2000, defaultWordsTarget: 2000,
+    }).title).toBe('')
+  })
+
   it('carries the blueprint hook from the write popover into the chapter, and leaves it out when empty', () => {
     const base = {
       projectPath: 'C:/novels/hook', chapterNumber: 2, title: '第二章', role: '发展', purpose: '', keyEvents: '',

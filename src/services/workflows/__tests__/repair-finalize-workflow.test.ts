@@ -251,6 +251,24 @@ describe('createRepairFinalizeWorkflow', () => {
     }
   })
 
+  it.each([
+    ['蓝图的章名清空了，传空', { title: '', characters: [] }, ''],
+    ['没有蓝图，用定稿时的章名', null, '定稿标题'],
+  ])('%s，不拿「第3章」当章名', async (_label, blueprint, chapterTitle) => {
+    useProjectStore.setState({ currentProject: { id: PROJECT_SESSION.projectId, name: 'Repair finalize', path: PROJECT_PATH, sessionLease: PROJECT_SESSION.leaseId } as never })
+    vi.stubGlobal('window', { aiNovelAPI: { invoke: vi.fn(async (channel: string) => {
+      switch (channel) {
+        case 'db:draft-get-finalized': return { id: 17 }
+        case 'db:draft-get-full': return { content: '已定稿正文' }
+        case 'db:continuity-read-source': return finalizedSource('已定稿正文')
+        case 'db:blueprint-get': return blueprint
+        default: return failedCharacterRun(channel)
+      }
+    }) } })
+    await createRepairFinalizeWorkflow(3, PROJECT_PATH, PROJECT_SESSION).steps[0].executor({} as never, context(), callbacks())
+    expect(postProcess.params[0]).toMatchObject({ chapterTitle })
+  })
+
   describe('#502 retry failed steps reruns only the steps a retry can change', () => {
     type Row = { stepKey: string; ok: boolean; errorMsg?: string }
     const statusOf = (rows: Row[]): PostProcessStatus => ({

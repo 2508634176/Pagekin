@@ -12,6 +12,7 @@ import { useDraftStore } from '../../../stores/draft-store'
 import { useEditorStore, type EditorTab } from '../../../stores/editor-store'
 import { useStageStore } from '../../../stores/navigation/stage-store'
 import { useProjectStore } from '../../../stores/project-store'
+import { renameChapterTabs } from '../chapter/chapter-tab-routing'
 import StageSpine from '../StageSpine'
 import { refreshStageWork, useStageView, useStageWorkRefresh } from '../use-stage-work'
 
@@ -123,6 +124,7 @@ describe('蓝图章名改了之后的标签名', () => {
       tab('正文', { filePath: 'ai-novel://draft/7' }),
       tab('计划'),
       tab('没有章名的章', { chapterNumber: 2 }),
+      tab('定稿后清空章名的章', { chapterNumber: 3 }),
       tab('恢复稿', { filePath: 'ai-novel://recovery/a' }),
       tab('别的作品', { projectKey: 'C:\\novels\\other' }),
       tab('蓝图里没有的章', { chapterNumber: 9 }),
@@ -130,16 +132,48 @@ describe('蓝图章名改了之后的标签名', () => {
     const api = window.aiNovelAPI as unknown as { invoke: (channel: string, ...args: unknown[]) => Promise<unknown> }
     const answer = api.invoke
     Object.defineProperty(window, 'aiNovelAPI', { configurable: true, value: { ...api, invoke: async (channel: string, ...args: unknown[]) =>
-      channel === 'db:blueprint-get-all' ? [{ chapterNumber: 1, title: '第一盏灯' }, { chapterNumber: 2, title: '' }] : answer(channel, ...args) } })
+      channel === 'db:blueprint-get-all' ? [{ chapterNumber: 1, title: '第一盏灯' }, { chapterNumber: 2, title: '' }, { chapterNumber: 3, title: '' }]
+        : channel === 'db:draft-list-all' ? [{ id: 31, chapterNumber: 3, version: 1, status: 'finalized', chapterTitle: '旧港' }]
+          : answer(channel, ...args) } })
 
     await act(async () => globalEventBus.emit('REFRESH_RESOURCE', { resources: ['blueprints'], projectPath: PATH, projectSession: CURRENT }))
 
     await vi.waitFor(async () => {
       await elapse(20)
       expect(Object.fromEntries(useEditorStore.getState().tabs.map(({ id, name }) => [id, name]))).toEqual({
-        正文: '第 1 章 · 第一盏灯', 计划: '第 1 章 · 第一盏灯', 没有章名的章: '第 2 章', 恢复稿: '旧名', 别的作品: '旧名', 蓝图里没有的章: '旧名',
+        正文: '第 1 章 · 第一盏灯', 计划: '第 1 章 · 第一盏灯', 没有章名的章: '第 2 章', 定稿后清空章名的章: '第 3 章', 恢复稿: '旧名', 别的作品: '旧名', 蓝图里没有的章: '旧名',
       })
     })
+  })
+})
+
+describe('改章名时，更早的一次刷新还没读完', () => {
+  it('晚回来的旧蓝图不把标签改回旧名，接着那次刷新失败也一样', async () => {
+    useEditorStore.setState({ tabs: [{ id: '正文', name: '第 1 章 · 旧名', type: 'chapter', chapterNumber: 1, projectKey: PATH, filePath: 'ai-novel://draft/7' }] })
+    const api = window.aiNovelAPI as unknown as { invoke: (channel: string, ...args: unknown[]) => Promise<unknown> }
+    const answer = api.invoke
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    let reads = 0
+    Object.defineProperty(window, 'aiNovelAPI', { configurable: true, value: { ...api, invoke: async (channel: string, ...args: unknown[]) => {
+      if (channel !== 'db:blueprint-get-all') return answer(channel, ...args)
+      reads += 1
+      if (reads > 1) throw new Error('读不出来')
+      await held
+      return [{ chapterNumber: 1, title: '旧名' }]
+    } } })
+    const older = refreshStageWork((zh: string) => zh)
+    renameChapterTabs(PATH, new Map([[1, '新名']]))
+    await act(async () => globalEventBus.emit('REFRESH_RESOURCE', { resources: ['blueprints'], projectPath: PATH, projectSession: CURRENT }))
+    await act(async () => {
+      release()
+      await older
+    })
+    await vi.waitFor(async () => {
+      await elapse(20)
+      expect(reads).toBe(2)
+    })
+    expect(useEditorStore.getState().tabs[0].name).toBe('第 1 章 · 新名')
   })
 })
 

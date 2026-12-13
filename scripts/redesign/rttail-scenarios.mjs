@@ -74,9 +74,7 @@ export const RTTAIL_SCENARIOS = {
   'rttail-written-then-renamed': { model: true, setup: finalizedFirst, run: async context => {
     const { page, shoot } = context
     await blueprint.open(page)
-    await stage.stageButton(page, '正文').click()
-    await chapterView.open(page, 5)
-    await chapterView.view(page).getByRole('button', { name: '写作此章', exact: true }).click()
+    await blueprint.writeNext(page)
     await chapterView.prose(page).getByText(firstLine(FIXTURE_PROSE)).first().waitFor({ state: 'visible', timeout: 90_000 })
     await stage.tab(page, `第 5 章 · ${stageChapterTitle(5)}`).first().waitFor({ state: 'visible' })
     const before = await tabNames(page)
