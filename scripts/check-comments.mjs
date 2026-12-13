@@ -9,7 +9,6 @@ const EXCLUDED = [
   /(?:^|\/)__snapshots__\//u,
   /(?:^|\/)legacy-[^/]+\.sql$/u,
   /^pnpm-lock\.yaml$/u,
-  /^scripts\/monitor-win-release-gate\.ps1$/u,
 ]
 
 const KEPT = [
@@ -187,7 +186,10 @@ function main() {
     .map(([name, entries]) => `${name} ${entries.length}`)
   for (const { file, line, text } of violations) console.error(`${file}:${line}: ${text.split(/\r?\n/u)[0].slice(0, 120)}`)
   console.log(`扫描 ${fileCount} 个文件，说明性注释 ${violations.length} 处。保留：${counts.join('，') || '无'}。`)
-  if (violations.length > 0) process.exitCode = 1
+  if (violations.length === 0) return
+  console.error('删掉上面列出的注释。值得留的原因写进 docs/agents/implementation-notes.md，不可逆的设计决定写进 docs/adr/。')
+  console.error('Delete the comments listed above. Record reasons worth keeping in docs/agents/implementation-notes.md, or in docs/adr/ for irreversible design decisions.')
+  process.exitCode = 1
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) main()

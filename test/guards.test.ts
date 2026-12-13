@@ -324,3 +324,21 @@ describe('失败的码与说明（#844）', () => {
     expect(failureTypeAssertions('src/shared/failure.ts', 'value as FailureCode')).toEqual([])
   })
 })
+
+describe('新写的空代码块过不了 lint', () => {
+  const emptyBlocks = async (filePath: string, code: string) => {
+    const [result] = await eslint.lintText(code, { filePath: join(REPO_ROOT, filePath) })
+    return result!.messages.filter(message => message.ruleId === 'no-empty')
+  }
+
+  it.each([
+    'src/services/empty-probe.ts',
+    'electron/services/empty-probe.ts',
+    'electron/services/__tests__/empty-probe.test.ts',
+    'scripts/empty-probe.mjs',
+  ])('%s', async file => {
+    expect(await emptyBlocks(file, 'try { run() } catch { }')).toHaveLength(1)
+    expect(await emptyBlocks(file, 'if (ready) { }')).toHaveLength(1)
+    expect(await emptyBlocks(file, 'try { run() } catch (error) { report(error) }')).toEqual([])
+  })
+})

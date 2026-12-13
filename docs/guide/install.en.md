@@ -44,9 +44,9 @@ The installer is not code-signed, so Windows may show "Windows protected your PC
 
 ### Antivirus software blocked or deleted a file
 
-Pagekin reads and writes your books through `resources\security\windows-safe-file-system.exe` in its installation folder. Antivirus software, such as Microsoft Defender, Huorong, or 360, may delete this file by mistake. If opening a book fails with "Could not read the project file.", this may be the cause. Your books are still there. You only need to get this file back.
+Pagekin reads and writes files through its file helper, `resources\security\windows-safe-file-system.exe` in the installation folder. Antivirus software, such as Microsoft Defender, Huorong, or 360, may delete this file by mistake or block it from running. If you see "Pagekin is missing a file" at startup, or "Pagekin’s file helper won’t run" later, this is probably the cause. Your books are safe, and the setup and chapters you write yourself still save. Restore this file, or mark it as trusted, to use AI writing, import files, and export novels again.
 
-First check whether the file is there. Right-click the "书童 Pagekin" icon on the desktop, choose "Open file location", and open the `resources\security` folder. If the file is still there, the cause is something else. [Open an issue on GitHub](https://github.com/EthanYoQ/Pagekin/issues).
+First check whether the file is there. Right-click the "书童 Pagekin" icon on the desktop, choose "Open file location", and open the `resources\security` folder. If the file is still there, your antivirus software may be blocking it from running. Mark the file as trusted, and then open Pagekin again. If that doesn't help, [open an issue on GitHub](https://github.com/EthanYoQ/Pagekin/issues).
 
 If the file is missing, confirm that the installer came from this repository's official GitHub Release. Then restore the file:
 
