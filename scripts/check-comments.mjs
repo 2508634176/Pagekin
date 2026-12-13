@@ -20,23 +20,22 @@ const KEPT = [
   ['vite-ignore', /^\/\*\s*@vite-ignore\s*\*\/$/u],
   ['vitest-environment', /^(?:\/\/|\/\*\*?)\s*@vitest-environment\s/u],
   ['i18n-exempt', /^\/\/\s*i18n-exempt:\s*\S/u],
-  ['license', /\b(?:SPDX-License-Identifier|Copyright|GPL-3\.0)\b/u],
 ]
+
+const LICENSE = /\b(?:SPDX-License-Identifier|Copyright|GPL-3\.0)\b/u
 
 const SCRIPT_KINDS = {
   '.ts': ts.ScriptKind.TS, '.mts': ts.ScriptKind.TS, '.cts': ts.ScriptKind.TS, '.tsx': ts.ScriptKind.TSX,
-  '.js': ts.ScriptKind.JS, '.mjs': ts.ScriptKind.JS, '.cjs': ts.ScriptKind.JS,
+  '.js': ts.ScriptKind.JS, '.jsx': ts.ScriptKind.JSX, '.mjs': ts.ScriptKind.JS, '.cjs': ts.ScriptKind.JS,
   '.json5': ts.ScriptKind.JSON, '.jsonc': ts.ScriptKind.JSON,
 }
-
-const LINTED_EXTENSIONS = new Set(['.ts', '.tsx', '.mjs'])
 
 const PATTERNS = {
   css: /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|url\(\s*[^"'\s)][^)]*\)|(?<comment>\/\*[\s\S]*?\*\/)/gu,
   csharp: /@"(?:[^"]|"")*"|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+'|(?<comment>\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)/gu,
   objc: /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])+'|(?<comment>\/\/[^\r\n]*|\/\*[\s\S]*?\*\/)/gu,
   sql: /'(?:[^']|'')*'|"(?:[^"]|"")*"|(?<comment>--[^\r\n]*|\/\*[\s\S]*?\*\/)/gu,
-  markup: /(?<comment><!--[\s\S]*?-->)/gu,
+  markup: /<(?<tag>script|style)\b[^>]*>(?<body>[\s\S]*?)<\/\k<tag>>|(?<comment><!--[\s\S]*?-->)/giu,
   shell: /\\[\s\S]|<<-?\s*(['"]?)(\w+)\1[\s\S]*?\n[ \t]*\2(?=\s|$)|'[^']*'|"(?:\\[\s\S]|[^"\\])*"|(?<=^|[\s;&|()])(?<comment>#[^\r\n]*)/gu,
   hashLine: /^(?<comment>#[^\r\n]*)/gmu,
   npmrc: /^(?<comment>[#;][^\r\n]*)/gmu,
@@ -53,15 +52,13 @@ const matchComments = (pattern, text, offset = 0) => [...text.matchAll(PATTERNS[
   .filter(match => match.groups.comment !== undefined)
   .map(match => ({ start: offset + match.index, end: offset + match.index + match[0].length }))
 
-function scriptComments(text, scriptKind, linted = false) {
+function scriptComments(text, scriptKind) {
   const source = ts.createSourceFile('source', text, ts.ScriptTarget.Latest, true, scriptKind)
   const found = new Map()
   const shebang = ts.getShebang(text)
   if (shebang) found.set(0, { start: 0, end: shebang.length })
   const jsxText = []
-  const emptyBlocks = []
   const visit = node => {
-    if (linted && ts.isBlock(node) && node.statements.length === 0 && !ts.isFunctionLike(node.parent)) emptyBlocks.push([node.pos, node.end])
     if (ts.isJsxText(node)) {
       jsxText.push([node.pos, node.end])
       return
@@ -76,9 +73,17 @@ function scriptComments(text, scriptKind, linted = false) {
     }
   }
   visit(source)
-  const within = (ranges, { start }) => ranges.some(([from, to]) => start >= from && start < to)
-  return [...found.values()].filter(range => !within(jsxText, range))
-    .map(range => ({ ...range, inEmptyBlock: within(emptyBlocks, range) }))
+  return [...found.values()].filter(({ start }) => !jsxText.some(([from, to]) => start >= from && start < to))
+}
+
+function markupComments(text) {
+  return [...text.matchAll(PATTERNS.markup)].flatMap(({ 0: whole, index, groups: { tag, body, comment } }) => {
+    if (comment !== undefined) return [{ start: index, end: index + whole.length }]
+    const offset = index + whole.indexOf('>') + 1
+    return tag.toLowerCase() === 'style'
+      ? matchComments('css', body, offset)
+      : scriptComments(body, ts.ScriptKind.JS).map(({ start, end }) => ({ start: offset + start, end: offset + end }))
+  })
 }
 
 function yamlComments(text) {
@@ -136,14 +141,16 @@ function powershellComments(root, files, texts) {
 function textComments(file, text) {
   const extension = path.extname(file)
   const name = path.basename(file)
-  if (extension in SCRIPT_KINDS) return scriptComments(text, SCRIPT_KINDS[extension], LINTED_EXTENSIONS.has(extension))
+  if (extension in SCRIPT_KINDS) return scriptComments(text, SCRIPT_KINDS[extension])
   if (/^tsconfig.*\.json$/u.test(name)) return scriptComments(text, ts.ScriptKind.JSON)
   if (YAML.has(extension)) return yamlComments(text)
   const pattern = PATTERN_BY_NAME[name] ?? PATTERN_BY_EXTENSION[extension]
+  if (pattern === 'markup') return markupComments(text)
   return pattern ? matchComments(pattern, text) : undefined
 }
 
-const keptAs = text => KEPT.find(([, pattern]) => pattern.test(text))?.[0]
+const keptAs = (text, start) => KEPT.find(([, pattern]) => pattern.test(text))?.[0]
+  ?? (start === 0 && LICENSE.test(text) ? 'license' : undefined)
 
 export function scanFiles(root, files) {
   const scanned = []
@@ -159,10 +166,9 @@ export function scanFiles(root, files) {
   }
   const ranges = powershellComments(root, powershell.map(({ file }) => file), powershell.map(({ text }) => text))
   powershell.forEach((entry, index) => scanned.push({ ...entry, ranges: ranges[index] }))
-  const comments = scanned.flatMap(({ file, text, ranges: found }) => found.map(({ start, end, inEmptyBlock }) => {
+  const comments = scanned.flatMap(({ file, text, ranges: found }) => found.map(({ start, end }) => {
     const body = text.slice(start, end)
-    const kept = keptAs(body) ?? (inEmptyBlock ? 'no-empty' : undefined)
-    return { file, line: text.slice(0, start).split('\n').length, start, end, text: body, kept }
+    return { file, line: text.slice(0, start).split('\n').length, start, end, text: body, kept: keptAs(body, start) }
   }))
   return { fileCount: scanned.length, comments }
 }

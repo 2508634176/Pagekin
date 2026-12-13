@@ -2,7 +2,7 @@
 
 代码里不写说明性注释。读代码看不出来的原因记在这里：为什么这么写，改了会出什么事。
 不可逆的设计决定在 [`docs/adr/`](../adr/)，这里只放实现层面的原因。改一处代码前，先按文件名在本文和 ADR 里搜一下。
-`node scripts/check-comments.mjs` 列出仓库里残留的说明性注释，有一处就退出 1。
+`node scripts/check-comments.mjs` 列出仓库里残留的说明性注释，有一处就退出 1。扫 `.ps1` 要用 PowerShell 7（`pwsh`），没装会报错，不会当作没有注释。`scripts/monitor-win-release-gate.ps1` 不扫：它的整份字节按 sha256 钉住（ADR-0039），注释单独清。
 
 新写的原因按子系统放进对应一节，写文件名和符号名，不写行号。
 
@@ -249,6 +249,12 @@
 
 ## 主进程
 
+- 空 `catch` 里不写说明。`.eslintrc.cjs` 的 `no-empty` 打开了 `allowEmptyCatch`，`anthropic-provider.ts`、`webdav-backup-service.ts` 因为有空的 `if` 块，单独关掉这条规则。新代码不要照抄：失败该往上抛，或用 `src/shared/ignore-failure.ts` 的 `ignoreFailure` 记一行日志。
+- `electron/controllers/fs-controller.ts` 的 `withFileMutex`：前一个任务失败不挡后一个。它的错误由它自己的调用方处理，在这里抛出，排在后面的写入会跟着失败。
+- `electron/llm/anthropic-provider.ts` 的 `resolveAnthropicMessagesUrl`：地址已经是完整请求路径时原样保留，空分支是有意的。
+- `electron/repositories/generation-run-repository.ts` 的 `plotOutlineFrom`：来源无效时 `confirmedPrefix` 留空，照样读出进度，不让整次读取失败。
+- `electron/services/ipc-slow-call-log.ts`：日志写不出去，也不能改变这次 IPC 的结果。
+- `electron/services/webdav-backup-service.ts` 删临时文件失败时不抛：在 `finally` 里抛会盖掉原来的报错。
 - `electron/security/windows-safe-file-system.cs` 的空 `catch (IOException)`：父进程先关了 stdout，写不回去。父进程自己会报告缺少响应，这里再报就是重复。
 
 ## 构建、打包与仓库配置
@@ -280,7 +286,7 @@
 - `.gitattributes`：源码和发布契约在各平台逐字节一致，只有 Windows 命令脚本用 CRLF。`docs/plans/` 下几个冻结的规划包带逐字节清单，保留原换行，规范化会让审计失效。
 - `.gitignore`：内部代理指令、本地审查输出、编译状态不发布；浏览器测试失败时的截图不入库。
 - `.coderabbit.yaml` 只排除纯文档路径。代理指令（`.claude`、`.agents`、`SKILL.md`）与 `.release/**` 照常审查。
-- `index.html` 的内联脚本同步读取主题，挪到打包后的模块里，加载页和主界面的背景色会闪跳。
+- `index.html` 的内联脚本在样式加载前给 `html` 加主题 class，并写入 `--loader-bg` 给启动加载器用，全局变量才立刻生效。它同步读取主题，挪到打包后的模块里，加载页和主界面的背景色会闪跳。
 
 ### `.github/workflows/pr-ci.yml`
 
@@ -338,8 +344,8 @@
 - 它的环境变量：
   `PERF702_PROFILE_DIR` 是 CPU profile 的目录，`PERF702_PROFILE` 是标签的正则，只录匹配的操作，报出的耗时只取不录 profile 的会话；
   `PERF702_LOG` 每个操作追加一行 JSON；
-  `PERF702_SAVE` 在 `PERF702_CHECKPOINTS`（默认 10,50,112）章处退出应用并存下作品；
-  `PERF702_FIXTURE` 是 `perf702-reuse` 复制的作品，`PERF702_FINALIZED` 是它的定稿章数（默认 112）；
+  `PERF702_SAVE` 在 `PERF702_CHECKPOINTS`（默认 10,50,112）章处退出应用，把作品存到 `<SAVE>/<章数>/projects/盐湖`；
+  `PERF702_FIXTURE` 是夹具的上层目录，`perf702-reuse` 从 `<FIXTURE>/projects/盐湖` 复制作品，所以要用上面存下的一份就填 `<SAVE>/112`，不要填作品目录本身；`PERF702_FINALIZED` 是它的定稿章数（默认 112）；
   `PERF702_BLUEPRINTS` 是新造作品的蓝图条数；
   `PERF702_SQL=0` 不包 SQL 账本，用来量账本本身的开销。
 - `node scripts/redesign/perf702-aggregate.mjs <timing.jsonl> …`：按「章数-操作」给出中位数、范围、次数和主进程账本的中位数。分组键去掉轮次和争用记录末尾的序号，批次的章号范围是不同的操作，不去。
@@ -370,6 +376,7 @@
 - `src/i18n/__tests__/ja-copied-english.test.ts` 的 `PROPER_NOUNS`：日文界面本来就照写英文的品牌名、文件格式、模型参数名。普通句子不要加进来。
 - `src/services/__tests__/export-failure-copy.test.ts`：`db:draft-export-snapshot` 的读通道原样重抛主进程的异常，所以用带通道前缀的原文造失败。
 - `context-length-failure.test.ts` 的 `failedDraft` 照 `workflow-store` 造运行：失败后只存认得出的码。
+- 夹具里故意吞掉的失败：`import-generation-fixture.ts` 里已模拟崩溃的 owner 不再收尾；`main-generation-owner.test.ts` 注入的磁盘错误会留下没写完的尾巴；`vector-migration-snapshot.test.ts` 的诊断输出写不出去，不能改变测试结果。
 - `src/stores/__tests__/workflow-store-pause.test.ts` 显式提供桌面桥接，未知调用仍拒绝。给默认返回值会掩盖漏接的 IPC。
 - 同文件：作者取消时，停下的那一步和整次运行都记已取消，不记失败。批量创作、写作、审稿、修稿、定稿走同一个步骤循环，执行器照常返回或抛出「已取消」都要覆盖。
 - 同文件的卡点：`holdSkillSnapshot` 卡在运行已出现、上下文未就绪的时刻；`heldCancellationRequest` 由测试决定取消何时落盘；`projectSwitchWait` 等活动列表清空，它每 50ms 轮询一次，过几轮还没返回就是还在等（`afterSeveralPolls`）。

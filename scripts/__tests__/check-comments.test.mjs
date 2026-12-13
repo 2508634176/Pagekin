@@ -33,12 +33,13 @@ test('各种文件里的说明性注释都报出来', () => {
   assert.deepEqual(found({
     'a.ts': 'const a = 1 // 尾注\n/** 说明 */\nexport { a }\n',
     'b.tsx': 'export const B = () => <p>{/* 子节点注释 */}</p>\n',
+    'b.jsx': 'export const B = () => <p>{/* 子节点注释 */}</p>\n',
     'c.cjs': 'try { run() } catch { /* 忽略 */ }\n',
     'd.css': '/* 分组 */\n.a { color: var(--ink); }\n',
     'e.cs': 'class A { } // 说明\n',
     'f.m': '// 说明\nint main(void) { return 0; }\n',
     'g.sql': '-- 说明\nSELECT 1;\n',
-    'h.html': '<!-- 说明 --><p></p>\n',
+    'h.html': '<!-- 说明 --><script>\nrun() // 内联脚本\n</script>\n<style>\n/* 内联样式 */\n</style>\n',
     'i.sh': 'echo 1 # 说明\n',
     'j.yml': 'jobs:\n  a:\n    run: |\n      # 步骤说明\n      echo 1\n',
     'k.json5': '{\n  // 说明\n  a: 1,\n}\n',
@@ -49,12 +50,15 @@ test('各种文件里的说明性注释都报出来', () => {
     'a.ts:1:说明:// 尾注',
     'a.ts:2:说明:/** 说明 */',
     'b.tsx:1:说明:/* 子节点注释 */',
+    'b.jsx:1:说明:/* 子节点注释 */',
     'c.cjs:1:说明:/* 忽略 */',
     'd.css:1:说明:/* 分组 */',
     'e.cs:1:说明:// 说明',
     'f.m:1:说明:// 说明',
     'g.sql:1:说明:-- 说明',
     'h.html:1:说明:<!-- 说明 -->',
+    'h.html:2:说明:// 内联脚本',
+    'h.html:5:说明:/* 内联样式 */',
     'i.sh:1:说明:# 说明',
     'j.yml:4:说明:# 步骤说明',
     'k.json5:2:说明:// 说明',
@@ -84,11 +88,14 @@ test('字符串、正则、模板和正文里像注释的内容不算', () => {
     'f.sh': "echo '# 正文' \"# 正文\" a#b ${#list}\ncat <<'EOF'\n# 正文\nEOF\n",
     'g.yml': "a: 'x # y'\nb: \"# 正文\"\nc: a#b\nd: |\n  # 多行文本\n",
     'h.json5': '{ a: "http://example.com" }\n',
+    'i.html': '<script>const url = "http://example.com/<!-- 正文 -->"</script><p>// 正文</p>\n',
     '.gitignore': '\\#file\n',
   }), [])
 })
 
-test('PowerShell 与内嵌的 C# 按语法识别', () => {
+const hasPowerShell = spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0']).status === 0
+
+test.skipIf(!hasPowerShell)('PowerShell 与内嵌的 C# 按语法识别', () => {
   assert.deepEqual(found({
     'a.ps1': [
       '<# 块注释 #>',
@@ -111,13 +118,13 @@ test('PowerShell 与内嵌的 C# 按语法识别', () => {
   ])
 }, 120_000)
 
-test('有功能的指令、许可证和 lint 要求的空块说明保留', () => {
+test('有功能的指令和文件开头的许可证保留', () => {
   const comments = found({
-    'a.mjs': '#!/usr/bin/env node\ntry { run() } catch { /* 忽略 */ }\n',
+    'a.mjs': '#!/usr/bin/env node\nexport {}\n',
+    'c.ts': '// SPDX-License-Identifier: GPL-3.0-only\nexport {}\n',
     'b.ts': [
       '/// <reference types="vite/client" />',
       `// @${'vitest'}-environment jsdom`,
-      '// SPDX-License-Identifier: GPL-3.0-only',
       '// eslint-disable-next-line no-console',
       'console.log(1)',
       '// @ts-expect-error 断言写法必须报错',
@@ -128,14 +135,14 @@ test('有功能的指令、许可证和 lint 要求的空块说明保留', () =>
     ].join('\n'),
   })
   assert.deepEqual(comments.map(entry => entry.split(':')[2]), [
-    'shebang', 'no-empty', 'reference', 'vitest-environment', 'license', 'eslint', 'ts-expect-error', 'i18n-exempt', 'vite-ignore',
+    'shebang', 'license', 'reference', 'vitest-environment', 'eslint', 'ts-expect-error', 'i18n-exempt', 'vite-ignore',
   ])
 })
 
 test('长得像指令的说明照样报', () => {
   assert.deepEqual(found({
-    'a.ts': '// 参见 eslint-disable 的用法\n// i18n-exempt:\nfunction a() { /* 空函数 */ }\nexport { a }\n',
-  }).map(entry => entry.split(':')[2]), ['说明', '说明', '说明'])
+    'a.ts': '// 参见 eslint-disable 的用法\n// i18n-exempt:\n// 换语言后刷新 Copyright 对话框\ntry { run() } catch { /* 忽略 */ }\nexport {}\n',
+  }).map(entry => entry.split(':')[2]), ['说明', '说明', '说明', '说明'])
 })
 
 test('排除归档、插件、快照和历史夹具', () => {

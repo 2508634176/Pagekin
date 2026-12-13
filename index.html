@@ -16,12 +16,10 @@
 
         var bg = theme === 'dark' ? '#1E1E1E' : '#F7F3E8';
 
-        // 提前给 html 注入主题 class，确保所有全局 CSS 变量立即生效
         document.documentElement.classList.remove('light', 'dark', 'galaxy', 'paper');
         document.documentElement.classList.add(theme);
         
         document.body.style.backgroundColor = bg;
-        /* 将背景色注入 CSS 变量供启动加载器引用 */
         document.documentElement.style.setProperty('--loader-bg', bg);
       })();
     </script>

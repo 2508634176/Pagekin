@@ -101,7 +101,7 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], silico
     })
   }
   const owners = [makeOwner()]
-  cleanups.push(() => { for (const owner of owners) { try { owner.suspendForProjectClose() } catch { /* injected disk error retains tail */ } }
+  cleanups.push(() => { for (const owner of owners) { try { owner.suspendForProjectClose() } catch { } }
     if (db.open) db.close(); fs.rmSync(root, { recursive: true, force: true }) })
   const begin: BeginGenerationRequest = { operation: 'chapter-draft', uiActionNonce: 'click', modelId: model.id, chapterNumber: 1,
     selectedDraftIds: [], selectedFinalizedDraftIds: [], promptKeys: ['first_chapter_draft'], skillStages: [], output: 'visible-text' }

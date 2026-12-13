@@ -16,7 +16,6 @@ export function resolveAnthropicMessagesUrl(baseUrl: string): string {
   let configuredPath = endpoint.pathname.replace(/\/+$/u, '')
 
   if (configuredPath.endsWith('/v1/messages')) {
-    // 已是完整请求路径，保持原样
   } else if (configuredPath.endsWith('/messages')) {
     configuredPath = `${configuredPath.slice(0, -'/messages'.length)}/v1/messages`
   } else if (configuredPath.endsWith('/v1')) {
