@@ -51,6 +51,7 @@ function openWindow() {
   const call = (channel: string, ...args: unknown[]) => handlers.get(channel)!({ sender: window.webContents }, ...args)
   return {
     read: (projectId: string) => call('unsaved-edits:read', projectId),
+    setAside: (projectId: string) => call('unsaved-edits:set-aside', projectId),
     write: (projectId: string, value: UnsavedEdits | null) => call('unsaved-edits:write', projectId, value),
     lose: (event: 'did-navigate' | 'render-process-gone') => contentsListeners.get(event)!(),
     answerClose: (decision: 'proceed' | 'cancel') => {
@@ -133,14 +134,18 @@ describe('未保存内容的本机留存', () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined)
     await expect(openWindow().read(projectId)).rejects.toThrow()
     await expect(openWindow().write(projectId, edits('一段'))).rejects.toThrow()
+    await expect(openWindow().setAside(projectId)).rejects.toThrow()
     expect(fs.existsSync(storage)).toBe(false)
   })
 
-  it.each([['写坏的文件', '{"version":1,"tabs":[{"content":"秘密'], ['新版本写的文件', '{"version":2}']])('%s读取时报错，文件留着，日志和错误里不带内容', async (_name, stored) => {
+  it.each([
+    ['写坏的文件', '{"version":1,"tabs":[{"content":"秘密', 'damaged'],
+    ['新版本写的文件', '{"version":2}', 'newer'],
+  ])('%s只说明情况，读取不动文件，日志里不带内容', async (_name, stored, problem) => {
     const logged = (['log', 'warn', 'error'] as const).map(level => vi.spyOn(console, level).mockImplementation(() => undefined))
     fs.mkdirSync(storage, { recursive: true })
     fs.writeFileSync(storedPath(BOOK), stored)
-    await expect(openWindow().read(BOOK)).rejects.toThrow(/^IPC_HANDLER_FAILED$/)
+    expect(await openWindow().read(BOOK)).toBe(problem)
     expect(fs.readFileSync(storedPath(BOOK), 'utf8')).toBe(stored)
     expect(logged.flatMap(spy => spy.mock.calls.map(String)).join()).not.toContain('秘密')
   })

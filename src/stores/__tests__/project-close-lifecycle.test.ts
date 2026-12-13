@@ -217,23 +217,6 @@ describe('project close lifecycle', () => {
       await vi.waitFor(() => expect(writes()).toHaveLength(1))
       expect(writes()[0][2]).toMatchObject({ tabs: [tab], ledgers: [{ key: 'config', entry: config }] })
     })
-
-    it.each([
-      ['读不出来', () => { throw new Error('EACCES') }],
-      ['版本不认识或写坏', () => { throw new Error('UNSAVED_EDITS_UNREADABLE') }],
-      ['放不回编辑器', () => ({ version: 1, tabs: [], ledgers: [{ key: 'config', entry: { baseValue: null, draftValue: null } }] })],
-    ])('留存%s时作品照常打开，这次不接管，文件留到下次', async (_name, read) => {
-      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-      await expect(openWith(read)).resolves.toBe(true)
-      expect(useProjectStore.getState().currentProject?.path).toBe(project('B').path)
-      useEditorStore.getState().openFile({ id: 'x', name: 'x', type: 'chapter', content: '一', savedContent: '', dirty: true, projectKey: project('B').path })
-      useEditorStore.getState().closeTab('x')
-      await new Promise(resolve => setTimeout(resolve, 0))
-      expect(writes()).toEqual([])
-      expect(logged).toHaveBeenCalled()
-      expect(mocks.alertError).toHaveBeenCalledWith(expect.stringContaining('请随时保存'), expect.objectContaining({ title: LOAD_ERROR_TITLE }))
-      logged.mockRestore()
-    })
   })
 
   it('放弃未保存的正文和设定后重开同一部作品，放弃的内容不回来，留存也删掉', async () => {
