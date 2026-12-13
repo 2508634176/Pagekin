@@ -213,7 +213,11 @@ describe('llm connection test', () => {
     it.each([
       ['timeout', () => Promise.reject(new DOMException('timed out', 'TimeoutError')), 'timed out'],
       ['request-failed', () => Promise.reject(new TypeError('fetch failed')), 'Cannot reach the reranking service'],
-      ['http-error', async () => new Response('{}', { status: 401 }), 'Check the API key and model name'],
+      ['401', async () => new Response('{}', { status: 401 }), 'This API key does not work'],
+      ['402', async () => new Response('{}', { status: 402 }), 'Not enough balance'],
+      ['404', async () => new Response('404 page not found', { status: 404 }), 'The Base URL is wrong'],
+      ['404 naming the model', async () => new Response('{"error":"model not found"}', { status: 404 }), 'This model does not exist'],
+      ['500', async () => new Response('{}', { status: 500 }), 'returned an error (HTTP 500)'],
       ['invalid-response', async () => new Response('{}'), 'Choose another reranking model'],
     ] as const)('explains a %s probe failure with its own advice', async (_reason, respond, advice) => {
       fetchMock.mockImplementation(respond)

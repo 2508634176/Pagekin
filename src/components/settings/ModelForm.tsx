@@ -47,7 +47,6 @@ const NEXT_STEP_BY_NOTE: Partial<Record<string, NextStep>> = {
   'error.connectionTestWebPage': 'baseUrl',
   'error.connectionTestNoBalance': 'retry',
   'error.connectionTestRateLimited': 'retry',
-  'error.rerankTestHttpError': 'apiKey',
 } satisfies Partial<Record<MessageKey, NextStep>>
 
 function nextStep({ failure, request }: Extract<ConnectionTestResult, { success: false }>): NextStep {

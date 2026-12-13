@@ -263,7 +263,7 @@
 - 列表请求和连接测试因同一个原因失败时，只显示测试那一处（`SAME_CAUSE_IN_TEST`）。比的是说明的键，没有说明时比错误码；列表那句只是看不见，读屏在模型名称输入框上照样读得到。
 - 检索模型标「必需」只是标签，不拦写作。没配时，默认模型标了向量用途就顶替，否则知识库按字词查找（`kb-controller.ts` 的 `getEmbeddingConfig`）。
 - 加一个服务商的 Key 页面要改两处：`src/shared/model-provider-resources.ts` 加地址，照官方文档里的链接写；`ModelForm.tsx` 的 `KEY_PAGES` 把服务商对上。NovelAI、Ollama、LM Studio、自定义没有入口，不显示链接。
-- 「改一下再试」按失败说明的键决定光标去哪（`ModelForm.tsx` 的 `NEXT_STEP_BY_NOTE` 和 `nextStep`）。余额不足、429、407 和 5xx 时表单没填错，改给「再试一次」，直接重测。失败说明有两个来源：`connection-advice.ts` 按服务商的回应给，`electron/controllers/llm-controller.ts` 给空回复、超时、Ollama 地址和检索、重排模型的说明。在哪边加了新说明，这里都要看一遍该不该对上，没对上的按状态码猜。检索和重排模型的结果不带请求信息，状态码从说明的 `status` 参数里取；重排的说明没有这个参数，所以 `error.rerankTestHttpError` 直接写在表里。
+- 「改一下再试」按失败说明的键决定光标去哪（`ModelForm.tsx` 的 `NEXT_STEP_BY_NOTE` 和 `nextStep`）。余额不足、429、407 和 5xx 时表单没填错，改给「再试一次」，直接重测。失败说明有两个来源：`connection-advice.ts` 按服务商的回应给，`electron/controllers/llm-controller.ts` 给空回复、超时、Ollama 地址和检索、重排模型的说明。在哪边加了新说明，这里都要看一遍该不该对上，没对上的按状态码猜。检索和重排模型的结果不带请求信息，状态码从说明的 `status` 参数里取。重排模型报 HTTP 错误时也走 `connection-advice.ts`，没有专门说明的状态码才用 `error.rerankTestHttpError`。
 
 ## 主进程
 

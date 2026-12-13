@@ -410,7 +410,7 @@ export const jaJP = {
   'error.connectionFailed': 'テストを完了できませんでした。各欄とネットワークを確認してください。',
   'error.rerankTestTimeout': 'リランクサービスがタイムアウトしました。数分後にもう一度お試しください。',
   'error.rerankTestRequestFailed': 'リランクサービスに接続できません。Base URL とネットワークを確認してください。',
-  'error.rerankTestHttpError': 'リランクサービスがエラーを返しました。API Key とモデル名を確認してください。',
+  'error.rerankTestHttpError': 'リランクサービスがエラーを返しました（HTTP {status}）。各欄を確認するか、数分後にもう一度お試しください。',
   'error.rerankTestInvalidResponse': 'リランク結果が返りませんでした。別のリランクモデルにしてください。',
   'error.connectionTestEmbeddingUnsupported': 'Anthropic プロトコルは検索に使えません。別の通信プロトコルを選んでください。',
   'error.connectionTestEmbeddingHttp': '検索モデルがエラーを返しました（HTTP {status}）。各欄を確認するか、数分後にもう一度お試しください。',

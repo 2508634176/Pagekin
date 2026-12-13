@@ -408,7 +408,7 @@ export const enUS = {
   'error.connectionFailed': 'The test did not finish. Check each field and your network.',
   'error.rerankTestTimeout': 'The reranking service timed out. Try again in a few minutes.',
   'error.rerankTestRequestFailed': 'Cannot reach the reranking service. Check the Base URL and your network.',
-  'error.rerankTestHttpError': 'The reranking service returned an error. Check the API key and model name.',
+  'error.rerankTestHttpError': 'The reranking service returned an error (HTTP {status}). Check each field or try again in a few minutes.',
   'error.rerankTestInvalidResponse': 'No reranking results came back. Choose another reranking model.',
   'error.connectionTestEmbeddingUnsupported': 'The Anthropic protocol cannot be used for retrieval. Choose another protocol.',
   'error.connectionTestEmbeddingHttp': 'The retrieval model returned an error (HTTP {status}). Check each field or try again in a few minutes.',

@@ -4,7 +4,7 @@ import type { RerankConfig, RerankEndpoint } from '../src/shared/rerank-config'
 const RERANK_TIMEOUT_MS = 10_000
 
 export class RerankError extends Error {
-  constructor(readonly reason: RerankFailure, options?: ErrorOptions) {
+  constructor(readonly reason: RerankFailure, options?: ErrorOptions, readonly reply?: { status: number; body: string }) {
     super(`RERANK_${reason}`, options)
   }
 }
@@ -40,7 +40,10 @@ export async function requestOrder(query: string, documents: string[], endpoint:
       redirect: 'error',
       signal: AbortSignal.timeout(RERANK_TIMEOUT_MS),
     })
-    if (!response.ok) throw new RerankError('http-error')
+    if (!response.ok) {
+      const status = response.status
+      throw new RerankError('http-error', undefined, { status, body: await response.text().catch(() => '') })
+    }
     body = await response.json().catch((error: unknown) => { throw isTimeout(error) ? error : new RerankError('invalid-response') })
   } catch (error) {
     if (error instanceof RerankError) throw error
