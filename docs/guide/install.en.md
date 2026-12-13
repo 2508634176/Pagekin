@@ -44,18 +44,16 @@ The installer is not code-signed, so Windows may show "Windows protected your PC
 
 ### Antivirus software blocked or deleted a file
 
-Pagekin reads and writes your books through `resources\security\windows-safe-file-system.exe` in its installation folder. Antivirus software, such as Microsoft Defender, Huorong, or 360, may delete this file by mistake. Without it, opening a book fails with "Could not read the project file." Your books are still there. You only need to get this file back.
+Pagekin reads and writes your books through `resources\security\windows-safe-file-system.exe` in its installation folder. Antivirus software, such as Microsoft Defender, Huorong, or 360, may delete this file by mistake. If opening a book fails with "Could not read the project file.", this may be the cause. Your books are still there. You only need to get this file back.
 
-First confirm that the installer came from this repository's official GitHub Release. Then restore the file:
+First check whether the file is there. Right-click the "书童 Pagekin" icon on the desktop, choose "Open file location", and open the `resources\security` folder. If the file is still there, the cause is something else. [Open an issue on GitHub](https://github.com/EthanYoQ/Pagekin/issues).
+
+If the file is missing, confirm that the installer came from this repository's official GitHub Release. Then restore the file:
 
 1. Find `windows-safe-file-system.exe` in your antivirus software's quarantine, restore it, and mark it as trusted. In Microsoft Defender, open "Windows Security → Virus & threat protection → Protection history", expand the item, and choose "Restore" under "Actions". If Defender reports the file again, choose "Allow on device".
 2. Open Pagekin again.
 
-If the file is not in quarantine, reinstall Pagekin:
-
-1. Find the installation folder: right-click the "书童 Pagekin" icon on the desktop and choose "Open file location".
-2. Add this folder to your antivirus software's exclusions. In Microsoft Defender, open "Virus & threat protection", select "Manage settings", go to "Exclusions", select "Add or remove exclusions", and add the folder. The antivirus software then stops checking this folder.
-3. Run the installer again and install to the same folder. Your books and settings are kept.
+If the file is not in quarantine, run the installer again and install to the same folder. Your books and settings are kept. If the file is blocked again, it is now in quarantine, so go back to step 1 and restore it. If that doesn't help, [open an issue on GitHub](https://github.com/EthanYoQ/Pagekin/issues).
 
 ## macOS (Apple Silicon and Intel)
 
@@ -94,7 +92,7 @@ Then double-click "书童" again. This command only removes the mark that macOS 
 
 ## Ubuntu (preview, x64)
 
-The Linux build is a preview. Since 1.5.6, you can download it from the page above. It has been tested only on Ubuntu 24.04 Desktop, and there is no AppImage.
+The Linux build is a preview. Since 1.5.6, you can download it from the page above. If the latest version has no deb yet, open [all releases](https://github.com/EthanYoQ/Pagekin/releases) and find the most recent version that has one. It has been tested only on Ubuntu 24.04 Desktop, and there is no AppImage.
 
 1. Install: open a terminal in the download folder and run the command below with the name of the file you downloaded. Keep the `./`. Dependencies are installed automatically. Then open "书童 Pagekin" from the app list.
 

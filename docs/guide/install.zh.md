@@ -44,18 +44,16 @@ winget install --id EthanYoQ.Pagekin --exact --source winget
 
 ### 杀毒软件拦截或删掉了文件
 
-书童靠安装目录里的 `resources\security\windows-safe-file-system.exe` 读写作品。Windows 自带的 Microsoft Defender、火绒、360 等杀毒软件可能误删它。少了它，打开作品时会提示「无法读取项目文件」。作品还在，把这个文件找回来就行。
+书童靠安装目录里的 `resources\security\windows-safe-file-system.exe` 读写作品。Microsoft Defender、火绒、360 等杀毒软件可能误删它。打开作品时提示「无法读取项目文件」，可能就是这个原因。作品还在，把这个文件找回来就行。
 
-先确认安装包来自本项目的官方 GitHub Release，再恢复文件：
+先看文件在不在：右键点桌面上的「书童 Pagekin」图标，选「打开文件所在的位置」，再进 `resources\security` 文件夹。文件还在，就是别的原因，请到 [GitHub 提 issue](https://github.com/EthanYoQ/Pagekin/issues)。
+
+文件不在时，先确认安装包来自本项目的官方 GitHub Release，再这样恢复：
 
 1. 在杀毒软件的隔离区里找到 `windows-safe-file-system.exe`，恢复它并设为信任。用 Microsoft Defender 时，打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，展开这一项，在「操作」里选「还原」。如果它再次被报告，选「在设备上允许」。
 2. 重新打开书童。
 
-隔离区里没有这个文件时，重装一次：
-
-1. 找到安装目录：右键点桌面上的「书童 Pagekin」图标，选「打开文件所在的位置」。
-2. 把这个文件夹加进杀毒软件的白名单。用 Microsoft Defender 时，在「病毒和威胁防护」里点「管理设置」，再到「排除项」里点「添加或删除排除项」，添加这个文件夹。加进去以后，杀毒软件不再检查这个文件夹。
-3. 重新运行安装程序，装到原来的文件夹。作品和设置会保留。
+隔离区里没有这个文件时，重新运行安装程序，装到原来的文件夹。作品和设置会保留。如果文件又被拦，这时隔离区里会有它，回到上面第 1 步恢复。还不行，就到 [GitHub 提 issue](https://github.com/EthanYoQ/Pagekin/issues)。
 
 ## macOS（Apple Silicon 与 Intel）
 
@@ -92,7 +90,7 @@ xattr -dr com.apple.quarantine /Applications/书童.app
 
 ## Ubuntu（预览，x64）
 
-Linux 版还在预览，从 1.5.6 起可以在上面的下载页下载。只在 Ubuntu 24.04 桌面版上测过，没有 AppImage。
+Linux 版还在预览，从 1.5.6 起可以在上面的下载页下载。最新版还没有 deb 时，到[全部版本页](https://github.com/EthanYoQ/Pagekin/releases)找最近一个带 deb 的版本。只在 Ubuntu 24.04 桌面版上测过，没有 AppImage。
 
 1. 安装：在下载目录打开终端，运行下面的命令，文件名换成你下载的那个。`./` 不能省，依赖会自动装好。装好后在应用列表里打开「书童 Pagekin」。
 
