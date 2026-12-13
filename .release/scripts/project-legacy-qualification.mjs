@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { cpSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { cpSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -88,23 +88,20 @@ export function projectLegacyQualificationBundle({ platform, version, sourceRoot
   assert(JSON.stringify([...manifestEvidence].sort()) === JSON.stringify([...evidence].sort()), 'legacy manifest evidence set does not match release profile')
 
   const files = [...releaseAssets, ...evidence, 'manifest.json', 'SHA256SUMS.txt']
-  const stageRoot = path.join(path.dirname(resolvedOutputRoot), `.${path.basename(resolvedOutputRoot)}-${process.pid}-${Date.now()}`)
-  rmSync(stageRoot, { recursive: true, force: true })
+  rmSync(resolvedOutputRoot, { recursive: true, force: true })
   try {
-    mkdirSync(stageRoot, { recursive: false })
-    for (const relativePath of files) copyExact(resolvedSourceRoot, stageRoot, relativePath)
-    const checksumLines = readFileSync(path.join(stageRoot, 'SHA256SUMS.txt'), 'utf8').trimEnd().split(/\r?\n/)
+    mkdirSync(resolvedOutputRoot, { recursive: false })
+    for (const relativePath of files) copyExact(resolvedSourceRoot, resolvedOutputRoot, relativePath)
+    const checksumLines = readFileSync(path.join(resolvedOutputRoot, 'SHA256SUMS.txt'), 'utf8').trimEnd().split(/\r?\n/)
     const checksums = new Map(checksumLines.map(line => {
       const match = /^([a-f0-9]{64}) \*([^\r\n]+)$/.exec(line)
       assert(match, 'legacy checksum table is invalid')
       return [match[2], match[1]]
     }))
     assert(JSON.stringify([...checksums.keys()].sort()) === JSON.stringify([...files.filter(file => file !== 'SHA256SUMS.txt')].sort()), 'legacy checksum set does not match projected files')
-    for (const [relativePath, digest] of checksums) assert(sha256(within(stageRoot, relativePath, 'Projected checksum file')) === digest, `Projected checksum mismatch: ${relativePath}`)
-    rmSync(resolvedOutputRoot, { recursive: true, force: true })
-    renameSync(stageRoot, resolvedOutputRoot)
+    for (const [relativePath, digest] of checksums) assert(sha256(within(resolvedOutputRoot, relativePath, 'Projected checksum file')) === digest, `Projected checksum mismatch: ${relativePath}`)
   } catch (error) {
-    rmSync(stageRoot, { recursive: true, force: true })
+    rmSync(resolvedOutputRoot, { recursive: true, force: true })
     throw error
   }
 }
