@@ -215,6 +215,7 @@
 
 .stage-ch-finaltitle > button {
   flex: none;
+  margin-right: calc(-1 * var(--s-3));
 }
 
 .stage-ch-titles {

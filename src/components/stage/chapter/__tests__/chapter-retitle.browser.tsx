@@ -95,6 +95,7 @@ beforeEach(async () => {
   backend = createChapterBackend()
   backend.install()
   vi.mocked(RetitleChapterCommand).mockReset()
+  vi.mocked(chapterWorkflow.createFinalizeWorkflow).mockClear()
   modelReplies()
   useLocaleStore.setState({ locale: 'zh-CN' })
   useProjectStore.setState({ currentProject: chapterProject() })
