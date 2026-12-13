@@ -105,7 +105,7 @@ function BatchWriteDialogSession(props: BatchChapterProps) {
             disabled={starting || form.generationModels.length === 0}
             onChange={event => { form.setGenerationModelId(event.target.value || null); changed(); form.setError(null) }}
           >
-            <option value="" disabled>{text('请选择可用生成模型', 'Select a generation model', '利用可能な生成モデルを選んでください。')}</option>
+            <option value="" disabled>{text('请选择 AI 模型', 'Select an AI model', 'AIモデルを選択')}</option>
             {form.generationModels.map(model => (
               <option key={model.id} value={model.id}>
                 {model.name || model.modelName}{model.id === defaultModelId ? text('（默认）', ' (default)', '（デフォルト）') : ''}

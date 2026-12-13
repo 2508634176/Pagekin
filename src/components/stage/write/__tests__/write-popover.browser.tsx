@@ -9,6 +9,7 @@ import type { NarrativeThreadAssignmentInput, NarrativeThreadView } from '../../
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import { blueprintWritePrefill } from '../../../../services/chapter-write-launch'
 import type { ChapterBlueprint } from '../../../../services/workflows/directory-workflow'
+import { useLayoutStore } from '../../../../stores/layout-store'
 import { useLLMStore } from '../../../../stores/llm-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { useProjectStore } from '../../../../stores/project-store'
@@ -260,6 +261,25 @@ function expectedLaunch(changes: { generationModelId: string; userGuidance: stri
     projectFileCalls: [],
   }
 }
+
+it('没有模型时点写作：提示只出现一次，「去设置」打开添加模型', async () => {
+  const layout = useLayoutStore.getState()
+  try {
+    useLLMStore.setState({ models: [], defaultModelId: null })
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
+    const popover = page.getByRole('dialog', { name: '本次写作选项' })
+    await expect.element(popover).toBeVisible()
+    expect([...popover.element().querySelectorAll('[role="alert"]')].map(node => node.textContent)).toEqual(['还没有可用的 AI 模型，请到「设置 → AI 模型」配置。'])
+    expect(startWorkflow).not.toHaveBeenCalled()
+
+    await act(async () => popover.getByRole('button', { name: '去设置' }).click())
+    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: true })
+    expect(popover.query()).toBeNull()
+  } finally {
+    useLayoutStore.setState(layout, true)
+  }
+})
 
 describe('写前的线索：延后与指定本章推进', () => {
   const popover = page.getByRole('dialog', { name: '本次写作选项' })

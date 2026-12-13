@@ -95,9 +95,9 @@ describe('AI output failure presentation', () => {
 
 
 it.each([
-  ['UND_ERR_BODY_TIMEOUT', '读取响应流超时'],
-  ['UND_ERR_SOCKET', '响应连接中断'],
-  [undefined, '具体原因未知'],
+  ['UND_ERR_BODY_TIMEOUT', 'AI 模型中途停住了'],
+  ['UND_ERR_SOCKET', 'AI 模型中途断开'],
+  [undefined, 'AI 模型出错了'],
 ] as const)('explains safe review transport diagnostics without inferring the upstream cause: %s', (causeCode, reason) => {
   const presentation = presentWorkflowFailure(undefined, 'generic provider failure', shown('zh-CN'), false, undefined, {
     operation: 'review-chapter', diagnostics: { startedAt: 0, elapsedMs: 478000, firstResponseMs: 3000, lastResponseMs: 171000,
@@ -131,7 +131,7 @@ describe('generation error codes on the run card', () => {
     expect(presentWorkflowFailure(undefined, "Error invoking remote method 'character-proposal:approve': Error: CHARACTER_PROPOSAL_SOURCE_CHANGED", shown('en-US'), false).reason)
       .toBe('The settings, blueprint, or earlier text this generation relied on changed while it ran, so the result was not saved. Generate it again.')
     expect(presentWorkflowFailure(undefined, 'NO_DEFAULT_MODEL', shown('en-US'), false).reason)
-      .toBe('The model for this generation could not be found. Select or add a model in Settings, then try again.')
+      .toBe('No AI model is ready to use. Set one up in Settings > AI models.')
   })
 
   it('keeps an uncoded reason as written', () => {

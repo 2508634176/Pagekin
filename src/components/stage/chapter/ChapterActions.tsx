@@ -173,7 +173,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
 
   const revise = async () => {
     if (!selectedReviseModel) {
-      checklist.setChecklistError(text('没有可用于文本生成的模型。请在设置中添加或启用一项生成模型。', 'No model can generate text. Add or enable a generation model in Settings.', '文章を生成できるモデルがありません。設定で生成モデルを追加するか、有効にしてください。'))
+      checklist.setChecklistError(t('error.generationModelMissing'))
       setSheet(true)
       return
     }
@@ -344,7 +344,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
               <label className="pi-field">
                 <span>{text('本次修稿模型', 'Model for this revision', '今回の改稿に使うモデル')} <em>{text('只用于这一次', 'This run only', '今回のみ')}</em></span>
                 <select className="pi-input" value={selectedReviseModel ?? ''} disabled={generationModels.length === 0} onChange={event => setReviseModelId(event.target.value || null)}>
-                  <option value="" disabled>{text('请选择可用生成模型', 'Select a generation model', '利用できる生成モデルを選択してください。')}</option>
+                  <option value="" disabled>{text('请选择 AI 模型', 'Select an AI model', 'AIモデルを選択')}</option>
                   {generationModels.map(model => <option key={model.id} value={model.id}>{model.name || model.modelName}{model.id === defaultModelId ? text('（默认）', ' (default)', '（デフォルト）') : ''}</option>)}
                 </select>
               </label>

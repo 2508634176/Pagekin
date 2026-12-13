@@ -124,7 +124,7 @@ describe('书房', () => {
     await mount()
     expect(host!.querySelector('h1')?.textContent).toBe('书架还是空的')
     expect([...host!.querySelectorAll('.pi-btn--primary')].map(element => element.textContent)).toEqual(['新建作品'])
-    expect(host!.textContent).toContain('还没有连接 AI 模型')
+    expect(host!.textContent).toContain('还没有配置 AI 模型')
 
     await click(button('新建作品'))
     expect(useLayoutStore.getState().newProjectOpen).toBe(true)

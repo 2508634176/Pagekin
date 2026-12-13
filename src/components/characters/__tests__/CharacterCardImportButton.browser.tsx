@@ -138,8 +138,8 @@ describe('角色卡导入入口', () => {
 
   it.each([
     { interfaceLocale: 'zh-CN', locale: 'zh-CN', extract: 'AI 提取并预览', path: (settings: string, models: string) => `${settings} → ${models}` },
-    { interfaceLocale: 'en-US', locale: 'en-US', extract: 'Extract and preview with AI', path: (settings: string, models: string) => `${settings} → ${models}` },
-    { interfaceLocale: 'ja-JP', locale: 'en-US', extract: 'AIで抽出・プレビュー', path: (settings: string, models: string) => `「${settings}」→「${models}」` },
+    { interfaceLocale: 'en-US', locale: 'en-US', extract: 'Extract and preview with AI', path: (settings: string, models: string) => `${settings} > ${models}` },
+    { interfaceLocale: 'ja-JP', locale: 'en-US', extract: 'AIで抽出・プレビュー', path: (settings: string, models: string) => `「${settings} → ${models}」` },
   ] as const)('界面 $interfaceLocale 没有模型时，指引用设置里实际显示的入口名', async ({ interfaceLocale, locale, extract, path }) => {
     const warning = vi.spyOn(toast, 'warning').mockImplementation(() => {})
     useLLMStore.setState({ models: [], defaultModelId: null })

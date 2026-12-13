@@ -64,10 +64,10 @@ export default function ModelsSection({ purposes, header }: { purposes: ModelPro
         ? (
           <Notice
             tone="warn"
-            title={text('检索模型是必需配置', 'A retrieval model is required', '検索モデルの設定が必要です。')}
+            title={text('还没有配置检索模型', 'No retrieval model yet', '検索モデルが未設定です')}
             actions={<Button variant="secondary" onClick={signUp}><ExternalLink size={14} aria-hidden="true" />{text('去 SiliconFlow 免费注册', 'Sign up free at SiliconFlow', 'SiliconFlow に無料登録')}</Button>}
           >
-            <p>{text('知识库靠它按意思找回伏笔、人物和前文。不配就借用生成模型，多数生成模型做不了。SiliconFlow 免费提供 BAAI/bge-m3，注册后填入密钥就能用。', 'The knowledge base uses it to recall foreshadowing, characters and earlier chapters by meaning. Without one, it borrows the generation model, and most cannot do this. SiliconFlow offers BAAI/bge-m3 for free: sign up and add your key.', 'ナレッジベースで伏線や人物、前の章の文章を意味で探すには検索モデルが必要です。未設定のときに代用する生成モデルの多くは検索に対応しませんが、SiliconFlow に登録し、API Key を入力すれば無料の BAAI/bge-m3 を使えます。')}</p>
+            <p>{text('找回伏笔和前文要用它。免费注册，填入 API Key 即可。', 'Recalling foreshadowing and earlier chapters needs it. Sign up free and add your API key.', '伏線や前の章を探すのに必要です。無料登録して API Key を入力すれば使えます。')}</p>
             {section.models.length > 0 && <p>{text('已经添加过的话，在下面的「更多」菜单里把它设为默认。', 'If you already added one, make it the default from its “More” menu below.', '追加済みの場合は、下の「その他の操作」メニューからデフォルトに設定してください。')}</p>}
           </Notice>
         )

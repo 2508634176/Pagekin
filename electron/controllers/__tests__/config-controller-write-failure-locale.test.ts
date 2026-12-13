@@ -37,7 +37,7 @@ describe('全局设置写盘失败时的说明（#702）', () => {
   }
 
   it('中文界面：说中文，不露系统原文', async () => {
-    expect(await shownText('zh-CN')).toBe('设置没能写进配置文件。请确认磁盘还有空间、应用数据目录可写，再重试。')
+    expect(await shownText('zh-CN')).toBe('设置没有保存，请检查磁盘空间和写入权限。')
   })
 
   it('英文界面：说英文', async () => {

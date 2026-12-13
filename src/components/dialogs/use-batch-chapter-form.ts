@@ -208,9 +208,9 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
       )
       if (!frozenGenerationModelId) {
         setError(text(
-          '所选创作模型已不可用。请选择一项可用于文本生成的模型后再试。',
-          'The selected writing model is no longer available. Select a compatible generation model and try again.',
-          '選んだ執筆モデルは利用できなくなりました。テキスト生成に使えるモデルを選んで再試行してください。',
+          '所选 AI 模型不能用了，请重新选择。',
+          'The selected model is unavailable. Choose another one.',
+          '選択したAIモデルは使えません。選び直してください。',
         ))
         return
       }

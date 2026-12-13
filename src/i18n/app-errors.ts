@@ -438,7 +438,7 @@ const ERROR_KEYS = {
   KNOWLEDGE_BASE_REFERENCE_RECEIPT_CONFLICT: 'error.knowledgeReferenceCheckFailed',
   KNOWLEDGE_BASE_REFERENCE_VERIFY_FAILED: 'error.knowledgeReferenceCheckFailed',
   LLM_MODEL_CONFIG_CORRUPT: 'error.modelSettingsFileDamaged',
-  LLM_GLOBAL_CONFIG_CORRUPT: 'error.modelSettingsFileDamaged',
+  LLM_GLOBAL_CONFIG_CORRUPT: 'error.configFileDamaged',
   LLM_DEFAULT_MODEL_ROLLBACK_FAILED: 'error.defaultModelRollbackFailed',
   LLM_STAGE_MODEL_UNAVAILABLE: 'error.stageModelUnavailable',
   LLM_STAGE_MODEL_REQUEST_INVALID: 'error.stageModelRequestInvalid',

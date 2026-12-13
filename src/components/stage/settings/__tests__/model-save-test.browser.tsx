@@ -37,7 +37,7 @@ const failed = (key: MessageKey, status: number): ConnectionTestResult => ({
   request: { url: 'https://api.deepseek.com/v1/chat/completions', status, body: '' },
 })
 const KEY_REJECTED = failed('error.connectionTestKeyRejected', 401)
-const KEY_REJECTED_TEXT = '服务商拒绝了这个 API Key。'
+const KEY_REJECTED_TEXT = 'API Key 不可用，请检查或换一个。'
 
 let root: Root | undefined
 let host: HTMLDivElement | undefined
@@ -326,10 +326,10 @@ describe('保存前先测连接（#1250 F2）', () => {
     testConnection.mockRejectedValue(new Error('llm:test-connection 不可用'))
     await editSaved()
     await click('测试连接')
-    expect(host!.textContent).toContain('连接失败：出了意外问题，暂时说不清原因。请再试一次。')
+    expect(host!.textContent).toContain('出了意外问题，暂时说不清原因。请再试一次。')
     expect(button('测试连接')!.disabled).toBe(false)
     await click('保存配置')
-    expect(host!.textContent).toContain('连接失败：出了意外问题，暂时说不清原因。请再试一次。')
+    expect(host!.textContent).toContain('出了意外问题，暂时说不清原因。请再试一次。')
     expect(host!.textContent).not.toContain('llm:test-connection 不可用')
     expect(saves).toEqual([])
     await click('仍然保存')

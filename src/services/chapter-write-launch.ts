@@ -1,4 +1,4 @@
-import type { LocalizedText } from '../i18n/core'
+import { translate, type LocalizedText } from '../i18n/core'
 import type { ModelProfile, ProjectSessionContext } from '../shared/ipc-channels'
 import type { Locale } from '../i18n/types'
 import { isProjectSessionCurrent } from '../components/project-session-gate'
@@ -94,18 +94,14 @@ export function chapterWriteFormFromPrefill(prefill: Partial<ChapterWritePrefill
 
 export function generationModelError(models: ModelProfile[], selectedModelId: string | null, text: LocalizedText): string | null {
   if (!models.some(isGenerationModel)) {
-    return text(
-      '没有已配置且可用于文本生成的模型。请在设置中添加或启用一项生成模型。',
-      'No configured model can generate text. Add or enable a generation model in Settings.',
-      '文章を生成できるモデルがありません。設定で生成モデルを追加するか、有効にしてください。',
-    )
+    return translate(currentInterfaceLocale(), 'error.generationModelMissing')
   }
   return availableGenerationModelId(models, selectedModelId)
     ? null
     : text(
-      '所选创作模型已不可用。请选择一项可用于文本生成的模型后再试。',
-      'The selected writing model is no longer available. Select a compatible generation model and try again.',
-      '選択した執筆モデルは使えません。文章を生成できるモデルを選び直してください。',
+      '所选 AI 模型不能用了，请重新选择。',
+      'The selected model is unavailable. Choose another one.',
+      '選択したAIモデルは使えません。選び直してください。',
     )
 }
 
@@ -138,9 +134,9 @@ export async function launchChapterWrite({
     return { kind: 'blocked', message: modelError }
   }
   const unavailableModel = text(
-    '所选创作模型已不可用。请选择一项可用于文本生成的模型后再试。',
-    'The selected writing model is no longer available. Select a compatible generation model and try again.',
-    '選択した執筆モデルは使えません。文章を生成できるモデルを選び直してください。',
+    '所选 AI 模型不能用了，请重新选择。',
+    'The selected model is unavailable. Choose another one.',
+    '選択したAIモデルは使えません。選び直してください。',
   )
 
   const targetChapter = Number(form.chapterNumber) || 1

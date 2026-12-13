@@ -25,31 +25,33 @@ const failed = (phase: GenerationTransportDiagnostics['phase'], fields: Partial<
   ({ ...timing, phase, endReason: 'failed', ...fields })
 
 const PROXY_UNREACHABLE = failed('request', { errorName: 'TypeError', errorCode: 'PROXY_UNREACHABLE', causeCode: 'ECONNREFUSED' })
-const PROXY_TEXT = { 'zh-CN': '连不上「网络代理」里设置的代理。请检查「主机地址」和「端口」，打开代理软件，或关掉「启用代理」。', 'en-US': 'Could not reach the proxy set in Network proxy. Check the Host and Port, start your proxy app, or turn off Use a proxy.' }
+const PROXY_TEXT = { 'zh-CN': '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。', 'en-US': 'Cannot reach the proxy. Start your proxy app, or turn it off in Settings > Network proxy.' }
 
-const TIMED_OUT_TEXT = { 'zh-CN': '等模型服务回应超时。请确认服务正在运行，检查网络或「网络代理」设置后重试。', 'en-US': 'Timed out waiting for the model service. Make sure it is running, check your network or the Network proxy settings, then try again.' }
+const TIMED_OUT_TEXT = { 'zh-CN': 'AI 模型没有回应，请检查网络或「设置 → 网络代理」。', 'en-US': 'The AI model did not respond. Check your network or Settings > Network proxy.' }
+const INTERRUPTED_TEXT = { 'zh-CN': 'AI 模型中途断开，请检查网络或「设置 → 网络代理」。', 'en-US': 'The AI model disconnected midway. Check your network or Settings > Network proxy.' }
+const FAILED_TEXT = { 'zh-CN': 'AI 模型出错了，请到「设置 → AI 模型」测试连接。', 'en-US': 'The AI model failed. Test its connection in Settings > AI models.' }
 
 const BY_DIAGNOSTICS: Array<[string, GenerationTransportDiagnostics, Record<Locale, string>]> = [
-  ['读响应流超时', failed('stream', { causeCode: 'UND_ERR_BODY_TIMEOUT' }), { 'zh-CN': '读取响应流超时。上游为何停止响应尚未确认。', 'en-US': 'Reading the response stream timed out. Why the upstream stopped responding is not confirmed.' }],
+  ['读响应流超时', failed('stream', { causeCode: 'UND_ERR_BODY_TIMEOUT' }), { 'zh-CN': 'AI 模型中途停住了，请检查网络后重试。', 'en-US': 'The AI model stalled midway. Check your network, then try again.' }],
   ['等响应头超时', failed('response', { causeCode: 'UND_ERR_HEADERS_TIMEOUT' }), TIMED_OUT_TEXT],
   ['连接超时', failed('request', { causeCode: 'UND_ERR_CONNECT_TIMEOUT' }), TIMED_OUT_TEXT],
   ['ETIMEDOUT', failed('request', { errorCode: 'ETIMEDOUT' }), TIMED_OUT_TEXT],
-  ['流未完整', failed('stream', { errorCode: 'STREAM_INCOMPLETE' }), { 'zh-CN': '响应流在完整报告返回前结束。具体原因尚未确认。', 'en-US': 'The response stream ended before a complete report arrived. The underlying cause is not confirmed.' }],
-  ['流无效', failed('stream', { errorCode: 'STREAM_INVALID' }), { 'zh-CN': '服务响应缺少有效的生成数据。', 'en-US': 'The service response did not contain valid generation data.' }],
-  ['响应体缺失', failed('response', { errorCode: 'RESPONSE_BODY_MISSING' }), { 'zh-CN': '服务响应缺少有效的生成数据。', 'en-US': 'The service response did not contain valid generation data.' }],
-  ['套接字断开', failed('stream', { causeCode: 'UND_ERR_SOCKET' }), { 'zh-CN': '响应连接中断。具体原因尚未确认。', 'en-US': 'The response connection was interrupted. The underlying cause is not confirmed.' }],
-  ['ECONNRESET', failed('stream', { errorCode: 'ECONNRESET' }), { 'zh-CN': '响应连接中断。具体原因尚未确认。', 'en-US': 'The response connection was interrupted. The underlying cause is not confirmed.' }],
-  ['流提前关闭', failed('stream', { causeCode: 'ERR_STREAM_PREMATURE_CLOSE' }), { 'zh-CN': '响应连接中断。具体原因尚未确认。', 'en-US': 'The response connection was interrupted. The underlying cause is not confirmed.' }],
+  ['流未完整', failed('stream', { errorCode: 'STREAM_INCOMPLETE' }), INTERRUPTED_TEXT],
+  ['流无效', failed('stream', { errorCode: 'STREAM_INVALID' }), FAILED_TEXT],
+  ['响应体缺失', failed('response', { errorCode: 'RESPONSE_BODY_MISSING' }), FAILED_TEXT],
+  ['套接字断开', failed('stream', { causeCode: 'UND_ERR_SOCKET' }), INTERRUPTED_TEXT],
+  ['ECONNRESET', failed('stream', { errorCode: 'ECONNRESET' }), INTERRUPTED_TEXT],
+  ['流提前关闭', failed('stream', { causeCode: 'ERR_STREAM_PREMATURE_CLOSE' }), INTERRUPTED_TEXT],
   ['代理不可达', PROXY_UNREACHABLE, PROXY_TEXT],
-  ['HTTP 502', failed('response', { httpStatus: 502 }), { 'zh-CN': '服务返回 HTTP 502，请求未完成。', 'en-US': 'The service returned HTTP 502; the request did not complete.' }],
-  ['失败但无码', failed('stream', {}), { 'zh-CN': '审稿请求未完成，具体原因未知。', 'en-US': 'The review request did not complete; the specific cause is unknown.' }],
+  ['HTTP 502', failed('response', { httpStatus: 502 }), FAILED_TEXT],
+  ['失败但无码', failed('stream', {}), FAILED_TEXT],
 ]
 
 const GENERIC = { 'zh-CN': 'AI 未正常完成生成，结果未被保存。', 'en-US': 'AI generation did not complete normally, so the result was not saved.' }
 const NOT_FAILED: Array<[string, GenerationTransportDiagnostics | undefined, Record<Locale, string>]> = [
-  ['流已结束', { ...timing, phase: 'stream', endReason: 'completed' }, { 'zh-CN': '与模型服务的连接中途断了。请检查网络或「网络代理」设置后重试。', 'en-US': 'The connection to the model service broke off midway. Check your network or the Network proxy settings, then try again.' }],
-  ['请求阶段未结束', { ...timing, phase: 'request' }, { 'zh-CN': '没连上模型服务。请检查网络或「网络代理」设置后重试。', 'en-US': 'Could not reach the model service. Check your network or the Network proxy settings, then try again.' }],
-  ['没有诊断', undefined, { 'zh-CN': '没连上模型服务，或回复中途断了。请检查网络或代理后重试。', 'en-US': 'Could not reach the model service, or the reply broke off midway. Check your network or proxy, then try again.' }],
+  ['流已结束', { ...timing, phase: 'stream', endReason: 'completed' }, { 'zh-CN': 'AI 模型中途断开，请检查网络或「设置 → 网络代理」。', 'en-US': 'The AI model disconnected midway. Check your network or Settings > Network proxy.' }],
+  ['请求阶段未结束', { ...timing, phase: 'request' }, { 'zh-CN': '连不上 AI 模型，请检查网络或「设置 → 网络代理」。', 'en-US': 'Cannot reach the AI model. Check your network or Settings > Network proxy.' }],
+  ['没有诊断', undefined, { 'zh-CN': 'AI 模型连接失败，请检查网络或「设置 → 网络代理」。', 'en-US': 'The connection to the AI model failed. Check your network or Settings > Network proxy.' }],
 ]
 
 const CASES = CODES.flatMap(code => (['zh-CN', 'en-US'] as const).flatMap(locale => [

@@ -231,7 +231,7 @@ async function main() {
     await form.locator('select').first().selectOption('custom')
     await form.locator('input[type="password"]').fill('f05-u03-offline-only')
     await form.getByPlaceholder('https://api.openai.com').fill(endpoint)
-    await form.getByText('已从端点获取 1 个模型。', { exact: true }).waitFor({ timeout: 5000 })
+    await form.getByText('已获取 1 个模型。', { exact: true }).waitFor({ timeout: 5000 })
     await form.getByRole('button', { name: '展开候选模型' }).click()
     const discoveredOption = form.getByRole('listbox', { name: '候选模型' }).getByRole('option').filter({ hasText: discoveredModelName })
     await discoveredOption.waitFor({ timeout: 5000 })

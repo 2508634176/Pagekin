@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { page } from 'vitest/browser'
 
+import '../../../index.css'
 import { catalogNote } from '../../../i18n/app-errors'
 import { copyLocale } from '../../../i18n/core'
 import type { InterfaceLocale, Locale } from '../../../i18n/types'
@@ -79,8 +80,8 @@ afterEach(async () => {
 
 describe('model connection test result (#484)', () => {
   it.each([
-    ['zh-CN', '连接失败：模型的最大输出 Tokens 无效。请在设置里为这个模型填一个正整数后重试。'],
-    ['en-US', 'Connection failed: The model’s max output tokens setting is invalid. Enter a positive whole number for this model in Settings, then try again.'],
+    ['zh-CN', '请到「设置 → AI 模型」重填最大输出 Tokens。'],
+    ['en-US', 'Max output tokens is wrong. Re-enter it in Settings > AI models.'],
   ] as const)('explains a registered failure code in %s instead of showing the bare code', async (locale, expected) => {
     await renderFailedTest(locale, { code: 'MODEL_OUTPUT_LIMIT_INVALID' })
 
@@ -89,8 +90,8 @@ describe('model connection test result (#484)', () => {
   })
 
   it.each([
-    ['zh-CN', '连接失败：模型请求失败（HTTP 401）。请检查 Base URL、API Key 与模型名。'],
-    ['en-US', 'Connection failed: Model request failed (HTTP 401). Check the Base URL, API key, and model name.'],
+    ['zh-CN', '服务商报错，请检查各栏，填对了就过几分钟再试。'],
+    ['en-US', 'The provider returned an error. Check each field. If they are right, try again in a few minutes.'],
   ] as const)('writes the main-process note in %s without Chinese leaking into English', async (locale, expected) => {
     await renderFailedTest(locale, { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote('error.modelRequestHttp', { status: 401 }) })
 
@@ -105,7 +106,7 @@ describe('连接测试结果留在屏幕上（#1250 F1）', () => {
     failure: { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote('error.connectionTestNoBalance', { status: 402 }) },
     request: { url: 'https://api.deepseek.com/v1/chat/completions', status: 402, body: '{"error":{"message":"Insufficient Balance"}}' },
   }
-  const FAILED_TEXT = '连接失败：账户余额不足或额度已用完。请到服务商后台充值，或换一个 Key。'
+  const FAILED_TEXT = '余额或额度不足，请充值或换一个 API Key。'
   const shown = (text: string) => container!.textContent!.includes(text)
   const button = (name: string) => page.elementLocator(container!).getByRole('button', { name, exact: true })
   const advance = (ms: number) => act(async () => vi.advanceTimersByTime(ms))
@@ -133,7 +134,7 @@ describe('连接测试结果留在屏幕上（#1250 F1）', () => {
     await advance(60_000)
     expect(shown(FAILED_TEXT)).toBe(true)
     await rename()
-    expect(shown('连接失败')).toBe(false)
+    expect(shown(FAILED_TEXT)).toBe(false)
   })
 
   it('再测一次时清掉上次的失败；上次成功的定时器不会清掉新的失败', async () => {
@@ -141,7 +142,7 @@ describe('连接测试结果留在屏幕上（#1250 F1）', () => {
     await renderEditable(async () => results.shift()!)
     await clickTest()
     await clickTest()
-    expect(shown('连接失败')).toBe(false)
+    expect(shown(FAILED_TEXT)).toBe(false)
     expect(shown('连接成功')).toBe(true)
     await advance(2_000)
     await clickTest()
@@ -157,7 +158,7 @@ describe('连接测试结果留在屏幕上（#1250 F1）', () => {
     await rename()
     expect(shown('测试中')).toBe(false)
     await act(async () => finish(FAILED))
-    expect(shown('连接失败')).toBe(false)
+    expect(shown(FAILED_TEXT)).toBe(false)
   })
 
   it('后台读到上下文窗口、自动填表时，失败还在', async () => {
@@ -197,6 +198,36 @@ describe('连接测试结果留在屏幕上（#1250 F1）', () => {
   })
 })
 
+describe('同一个原因在表单里只报一次（#1271）', () => {
+  const KEY_REJECTED = 'API Key 不可用，请检查或换一个。'
+  const LIST_UNAVAILABLE = '取不到模型列表，请直接填写模型名称。'
+  const rejected = async (): Promise<ConnectionTestResult> => ({ success: false, failure: { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote('error.connectionTestKeyRejected', { status: 401 }) } })
+  const occurrences = (text: string) => [...container!.querySelectorAll('p, span')].filter(element => element.childElementCount === 0 && element.textContent === text && element.checkVisibility({ visibilityProperty: true })).length
+  const click = (name: string) => act(async () => page.elementLocator(container!).getByRole('button', { name, exact: true }).click())
+
+  it('列表和测试都因 Key 失败：测试出结果后，模型名称下的那句收起', async () => {
+    useLLMStore.setState({ discoverModels: async () => ({ success: false, reason: 'auth' }) })
+    await renderForm('zh-CN', rejected)
+    await click('获取模型列表')
+    expect(occurrences(KEY_REJECTED)).toBe(1)
+    const top = () => page.getByRole('button', { name: '测试连接', exact: true }).element().getBoundingClientRect().top - container!.getBoundingClientRect().top
+    const before = top()
+    await click('测试连接')
+    expect(occurrences(KEY_REJECTED)).toBe(1)
+    expect(container!.querySelector('.border-red-500\\/20')?.textContent).toContain(KEY_REJECTED)
+    expect(top()).toBe(before)
+  })
+
+  it('取不到列表是另一个原因时，测试失败后照样留着', async () => {
+    useLLMStore.setState({ discoverModels: async () => ({ success: false, reason: 'unsupported' }) })
+    await renderForm('zh-CN', rejected)
+    await click('获取模型列表')
+    await click('测试连接')
+    expect(occurrences(LIST_UNAVAILABLE)).toBe(1)
+    expect(occurrences(KEY_REJECTED)).toBe(1)
+  })
+})
+
 describe('模型表单里的 Star 条（#1220、#1248）', () => {
   const PROMPT = '如果书童帮到了你，请在 GitHub 点个 Star，这对我们意义重大'
   const strip = () => container!.querySelector<HTMLElement>('.star-strip')
@@ -224,7 +255,7 @@ describe('模型表单里的 Star 条（#1220、#1248）', () => {
     }
     expectStrip(null)
     for (const [result, shown] of [
-      [{ success: false, failure: { code: 'MODEL_OUTPUT_LIMIT_INVALID' } }, /^连接失败：/u],
+      [{ success: false, failure: { code: 'MODEL_OUTPUT_LIMIT_INVALID' } }, /重填最大输出 Tokens。$/u],
       [{ success: true }, /^连接成功$/u],
     ] as const) {
       await click('测试连接')
@@ -245,7 +276,7 @@ describe('模型表单里的 Star 条（#1220、#1248）', () => {
     await click(name)
     expect(strip()).toBeNull()
     expect(invoke.mock.calls).toEqual(name === '关闭' ? [] : [['official-homepage:open']])
-    for (const shown of ['连接失败', '连接成功']) {
+    for (const shown of ['重填最大输出 Tokens', '连接成功']) {
       await click('测试连接')
       expect(container!.textContent).toContain(shown)
       expect(strip()).toBeNull()

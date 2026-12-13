@@ -21,7 +21,7 @@ export function ModelTestResult({ result, actions }: { result: ConnectionTestRes
   const reason = failureText(currentInterfaceLocale(), resultFailure(result))
   return (
     <div className={`${BOX} bg-red-500/10 text-[var(--danger)] border border-red-500/20`}>
-      <p>{text(`连接失败：${reason}`, `Connection failed: ${reason}`, `接続できませんでした：${reason}`)}</p>
+      <p>{reason}</p>
       {result.request && <RequestDetails request={result.request} />}
       {actions && <div ref={revealActions} className="mt-2 flex flex-wrap gap-2">{actions}</div>}
     </div>

@@ -21,6 +21,7 @@ import { displayedErrorMessage, failureText, resultFailure, titledFallback } fro
 import { note, type AuthorNote, type Failure } from '../../../shared/failure'
 import { pluralEn } from '../../../shared/plural-en'
 import { useStageStore } from '../../../stores/navigation/stage-store'
+import { navigate } from '../../../stores/navigation/navigation-intents'
 import { useProjectStore } from '../../../stores/project-store'
 import { captureProjectSession, isProjectSessionCurrent } from '../../project-session-gate'
 import { Button } from '../../ui/Button'
@@ -195,14 +196,23 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
             disabled={generationModels.length === 0}
             onChange={event => { setModelId(event.target.value || null); setMessage(null) }}
           >
-            <option value="" disabled>{text('请选择可用生成模型', 'Select a generation model', '利用可能な生成モデルを選んでください')}</option>
+            <option value="" disabled>{text('请选择 AI 模型', 'Select an AI model', 'AIモデルを選択')}</option>
             {generationModels.map(model => (
               <option key={model.id} value={model.id}>
                 {model.name || model.modelName}{model.id === defaultModelId ? text('（默认）', ' (default)', '（デフォルト）') : ''}
               </option>
             ))}
           </select>
-          {modelError && <p className="stage-write-error" role="alert">{modelError}</p>}
+          {modelError && (
+            <div className="flex items-center justify-between gap-2">
+              <p className="stage-write-error" role="alert">{modelError}</p>
+              {generationModels.length === 0 && (
+                <Button variant="secondary" size="sm" onClick={() => { close(false); navigate({ kind: 'settings', section: 'llm', addModel: true }) }}>
+                  {text('去设置', 'Open settings', '設定を開く')}
+                </Button>
+              )}
+            </div>
+          )}
         </div>
         <div className="pi-field">
           <label htmlFor={guidanceFieldId}>{text('作者微操指导', 'Author guidance', '作者の詳細な指示')} <em>{text('可选', 'Optional', '任意')}</em></label>
@@ -242,7 +252,7 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
             onRevoke={exemption => void revokeArrangement(exemption)}
           />
         )}
-        {message && (message.pending
+        {message && message.text !== modelError && (message.pending
           ? <p className="stage-write-thread-note" role="status">{message.text}</p>
           : <p className="stage-write-error" role="alert">{message.text}</p>)}
         <p className="stage-write-foot">{text(`这些选项只用于本次写作，点「${label}」开始。`, `These options apply to this run only. Choose “${label}” to start.`, `設定は今回の執筆にのみ適用されます。「${label}」で開始してください。`)}</p>

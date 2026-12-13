@@ -680,7 +680,7 @@ export const STAGE_SCENARIOS = {
     assert.equal(await stage.settingsLink(page, '检索模型').getAttribute('aria-description'), '未配置', '读屏能听到未配置')
     await shoot('settings-llm-required')
     await stage.showSettingsPage(page, '检索模型')
-    await stage.root(page).getByText('检索模型是必需配置', { exact: true }).waitFor({ state: 'visible' })
+    await stage.root(page).getByText('还没有配置检索模型', { exact: true }).waitFor({ state: 'visible' })
     assert.deepEqual(await stage.primaryButtons(page), ['添加检索模型'], '没有检索模型时唯一的主按钮是添加')
     assert.equal(await stage.root(page).getByRole('button', { name: '去 SiliconFlow 免费注册' }).isVisible(), true, '去注册是一枚完整按钮')
     assert.deepEqual(await chromeContrastFailures(page), [], '检索模型页文字对比度不足')

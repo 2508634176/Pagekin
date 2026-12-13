@@ -29,14 +29,14 @@ import { rendered } from './rendered-failure'
 const PROFILE_KEY = 'relay-token-7f3a9c2e'
 const PROTOCOLS: ModelProtocol[] = ['openai', 'anthropic', 'gemini', 'openai-responses']
 
-const KEY_REJECTED = '服务商拒绝了这个 API Key。请确认 Key 复制完整、没有多余空格，并且是这个服务商的 Key。'
-const NO_BALANCE = '账户余额不足或额度已用完。请到服务商后台充值，或换一个 Key。'
-const MODEL_NOT_FOUND = '服务商找不到这个模型名。请从模型名列表里重新选择，或核对拼写。'
-const ADDRESS_NOT_FOUND = '这个地址上没有模型接口。请核对 Base URL，多数服务商的地址以 /v1 结尾。'
-const RATE_LIMITED = '请求太频繁，或额度暂时用完。稍等一分钟再测，或检查套餐额度。'
-const WEB_PAGE = '这个地址返回的是网页，不是模型接口。Base URL 要填服务商 API 文档里的地址，不是官网首页。'
-const EMPTY_REPLY = '模型回了空内容。请换一个模型名，或确认中转站支持这个模型。'
-const general = (status: number) => `模型请求失败（HTTP ${status}）。请检查 Base URL、API Key 与模型名。`
+const KEY_REJECTED = 'API Key 不可用，请检查或换一个。'
+const NO_BALANCE = '余额或额度不足，请充值或换一个 API Key。'
+const MODEL_NOT_FOUND = '没有这个模型，请换一个模型名称。'
+const ADDRESS_NOT_FOUND = 'Base URL 不对，请照服务商的文档填写。'
+const RATE_LIMITED = '请求太频繁或额度用完，请等一分钟再试，或查看额度。'
+const WEB_PAGE = '这个 Base URL 打开的是网页，请照服务商的文档填写。'
+const EMPTY_REPLY = '模型没有回复，请换一个模型。'
+const PROVIDER_ERROR = '服务商报错，请检查各栏，填对了就过几分钟再试。'
 
 const profile = (protocol: ModelProtocol, changes: Partial<ModelProfile> = {}): ModelProfile => ({
   id: `m-${protocol}`, name: protocol, provider: 'custom', protocol, modelName: 'relay-model', apiKey: PROFILE_KEY,
@@ -93,18 +93,18 @@ describe('连接测试失败时按原因说明（#1250 F1）', () => {
     ['404 网页', 404, PAGE, WEB_PAGE],
     ['403 网页', 403, PAGE, WEB_PAGE],
     ['401 网页，仍是 Key', 401, PAGE, KEY_REJECTED],
-    ['502 网页是网关故障，不说填了官网', 502, PAGE, general(502)],
-    ['503 说 load balancer，不算余额', 503, '{"error":"upstream load balancer unavailable"}', general(503)],
-    ['407 用通用说明', 407, '', general(407)],
-    ['407 代理认证页，不说填了官网', 407, PAGE, general(407)],
-    ['503 说容量不足，不算余额', 503, '{"error":"insufficient capacity"}', general(503)],
-    ['400 说权限不足，不算余额', 400, '{"error":"insufficient permissions"}', general(400)],
+    ['502 网页是网关故障，不说填了官网', 502, PAGE, PROVIDER_ERROR],
+    ['503 说 load balancer，不算余额', 503, '{"error":"upstream load balancer unavailable"}', PROVIDER_ERROR],
+    ['407 用通用说明', 407, '', PROVIDER_ERROR],
+    ['407 代理认证页，不说填了官网', 407, PAGE, PROVIDER_ERROR],
+    ['503 说容量不足，不算余额', 503, '{"error":"insufficient capacity"}', PROVIDER_ERROR],
+    ['400 说权限不足，不算余额', 400, '{"error":"insufficient permissions"}', PROVIDER_ERROR],
     ['404 的请求路径里模型名含 model，仍是地址', 404, '{"error":"Cannot POST /v1/v1beta/models/my-model:generateContent"}', ADDRESS_NOT_FOUND],
     ['404 说请求路径 does not exist，仍是地址', 404, '{"error":"Route /v1/v1beta/models/my-model:generateContent does not exist"}', ADDRESS_NOT_FOUND],
     ['模型名带斜杠时说 does not exist', 404, '{"message":"The model `deepseek-ai/DeepSeek-V4` does not exist"}', MODEL_NOT_FOUND],
     ['500 明说 insufficient_quota，仍算额度', 500, '{"error":{"code":"insufficient_quota"}}', NO_BALANCE],
     ['400 说模型 does not exist', 400, '{"message":"The model `deepseek-v4.1` does not exist"}', MODEL_NOT_FOUND],
-    ['400 说别的东西 does not exist', 400, '{"message":"Project does not exist"}', general(400)],
+    ['400 说别的东西 does not exist', 400, '{"message":"Project does not exist"}', PROVIDER_ERROR],
   ])('%s', async (_label, status, body, expected) => {
     respondWith(status, body)
     expect((await testConnection(profile('openai'))).shown).toBe(expected)
@@ -139,7 +139,7 @@ describe('模型回了 200 但没有正文', () => {
 
   it('非 2xx 的空正文仍按状态码说明', async () => {
     respondWith(500, '')
-    expect((await testConnection(profile('openai'))).shown).toBe(general(500))
+    expect((await testConnection(profile('openai'))).shown).toBe(PROVIDER_ERROR)
   })
 
   it('gemini 把正文放在思考后面的分块里，算连通', async () => {
@@ -169,7 +169,7 @@ describe('思考占满测试回复', () => {
     ['openai-responses', { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [] }],
   ])('%s：没有思考内容的 length 仍算失败', async (protocol, reply) => {
     respondWith(200, JSON.stringify(reply))
-    expect((await testConnection(profile(protocol))).shown).toBe('模型没有正常完成回复（结束原因：length）。')
+    expect((await testConnection(profile(protocol))).shown).toBe('模型没说完就停了（length），请换一个模型。')
   })
 })
 

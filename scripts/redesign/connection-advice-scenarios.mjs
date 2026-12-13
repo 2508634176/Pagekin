@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 
+import * as blueprint from './pages/blueprint.mjs'
 import * as stage from './pages/stage.mjs'
 import { FAKE_MODEL } from './fake-model.mjs'
 import { seedStageSample } from './scenarios.mjs'
@@ -11,23 +12,23 @@ const PAGE = '<!DOCTYPE html><html><head><title>DeepSeek</title></head><body>Wel
 const finished = (message, finish_reason) => JSON.stringify({ choices: [{ message, finish_reason }] })
 
 const CASES = [
-  ['401', 401, '{"error":{"message":"Authentication Fails"}}', '服务商拒绝了这个 API Key。请确认 Key 复制完整、没有多余空格，并且是这个服务商的 Key。'],
-  ['402', 402, '{"error":{"message":"Insufficient Balance"}}', '账户余额不足或额度已用完。请到服务商后台充值，或换一个 Key。'],
-  ['403', 403, '{"error":{"message":"Forbidden"}}', '服务商拒绝了这个 API Key。请确认 Key 复制完整、没有多余空格，并且是这个服务商的 Key。'],
-  ['404-model', 404, '{"error":{"code":"model_not_found","message":"The model does not exist"}}', '服务商找不到这个模型名。请从模型名列表里重新选择，或核对拼写。'],
-  ['404-address', 404, '{"error":"Not Found"}', '这个地址上没有模型接口。请核对 Base URL，多数服务商的地址以 /v1 结尾。'],
-  ['429', 429, '', '请求太频繁，或额度暂时用完。稍等一分钟再测，或检查套餐额度。'],
-  ['html', 200, PAGE, '这个地址返回的是网页，不是模型接口。Base URL 要填服务商 API 文档里的地址，不是官网首页。'],
-  ['empty', 200, finished({ content: '' }, 'stop'), '模型回了空内容。请换一个模型名，或确认中转站支持这个模型。'],
+  ['401', 401, '{"error":{"message":"Authentication Fails"}}', 'API Key 不可用，请检查或换一个。'],
+  ['402', 402, '{"error":{"message":"Insufficient Balance"}}', '余额或额度不足，请充值或换一个 API Key。'],
+  ['403', 403, '{"error":{"message":"Forbidden"}}', 'API Key 不可用，请检查或换一个。'],
+  ['404-model', 404, '{"error":{"code":"model_not_found","message":"The model does not exist"}}', '没有这个模型，请换一个模型名称。'],
+  ['404-address', 404, '{"error":"Not Found"}', 'Base URL 不对，请照服务商的文档填写。'],
+  ['429', 429, '', '请求太频繁或额度用完，请等一分钟再试，或查看额度。'],
+  ['html', 200, PAGE, '这个 Base URL 打开的是网页，请照服务商的文档填写。'],
+  ['empty', 200, finished({ content: '' }, 'stop'), '模型没有回复，请换一个模型。'],
 ]
 const THINKING = [200, finished({ content: '', reasoning_content: 'The user wants hello.' }, 'length')]
 
 const COPY = {
-  'zh-CN': { models: 'AI 模型', edit: `编辑「${FAKE_MODEL.name}」`, test: '测试连接', details: '查看请求地址和服务返回', failed: /^连接失败：/u,
+  'zh-CN': { models: 'AI 模型', edit: `编辑「${FAKE_MODEL.name}」`, test: '测试连接', details: '查看请求地址和服务返回',
     thinking: '已连通。这是思考模型，测试回复被思考占满，写作时不受影响。' },
-  'en-US': { models: 'AI models', edit: `Edit “${FAKE_MODEL.name}”`, test: 'Test connection', details: 'Show request URL and response', failed: /^Connection failed: /u,
+  'en-US': { models: 'AI models', edit: `Edit “${FAKE_MODEL.name}”`, test: 'Test connection', details: 'Show request URL and response',
     thinking: 'Connected. This is a reasoning model, and its thinking used up the test reply. Writing is not affected.' },
-  'ja-JP': { models: 'AIモデル', edit: `「${FAKE_MODEL.name}」を編集`, test: '接続をテスト', details: 'リクエスト先とサービスの応答を表示', failed: /^接続できませんでした：/u,
+  'ja-JP': { models: 'AIモデル', edit: `「${FAKE_MODEL.name}」を編集`, test: '接続をテスト', details: 'リクエスト先とサービスの応答を表示',
     thinking: '接続できました。これは思考モデルで、テストの応答が思考で埋まりました。執筆には影響しません。' },
 }
 
@@ -49,13 +50,13 @@ async function openForm(page, locale) {
     await page.getByRole('navigation').getByRole('button', { name: copy.models, exact: true }).click()
   }
   await page.getByRole('button', { name: copy.edit, exact: true }).click()
-  await page.getByText('base_url', { exact: true }).locator('xpath=..').getByRole('textbox').fill(`https://${HOST}/v1?key=${URL_KEY}`)
+  await page.getByText('Base URL', { exact: true }).locator('xpath=..').getByRole('textbox').fill(`https://${HOST}/v1?key=${URL_KEY}`)
   return copy
 }
 
 async function testAndOpenDetails(page, copy) {
   await page.getByRole('button', { name: copy.test, exact: true }).click()
-  const result = page.getByText(copy.failed)
+  const result = stage.connectionFailure(page)
   await result.waitFor({ state: 'visible', timeout: 30_000 })
   await page.getByText(copy.details, { exact: true }).click()
   const box = result.locator('xpath=..')
@@ -85,7 +86,22 @@ const translated = locale => ({ model: true, setup: seedStageSample, run: async 
   return failed
 } })
 
+const MISSING = '还没有可用的 AI 模型，请到「设置 → AI 模型」配置。'
+
 export const CONNECTION_ADVICE_SCENARIOS = {
+  'connection-advice-no-model': { model: false, setup: context => seedStageSample(context, { beforeReload: async ({ page, invoke }) => {
+    assert.equal((await invoke(page, 'llm:delete-model', FAKE_MODEL.id)).success, true)
+  } }), run: async ({ page, shoot }) => {
+    await stage.stageButton(page, '设定').click()
+    await stage.modelMissingNotice(page).waitFor({ state: 'visible' })
+    await shoot('connection-advice-no-model-setup')
+    await blueprint.open(page)
+    await blueprint.writeNext(page)
+    const message = page.getByText(MISSING, { exact: true }).first()
+    await message.waitFor({ state: 'visible', timeout: 30_000 })
+    await shoot('connection-advice-no-model-write')
+    return { shown: await message.innerText() }
+  } },
   'connection-advice': { model: true, setup: seedStageSample, run: async ({ app, page, shoot }) => {
     await replyWith(app, ...CASES[0].slice(1, 3))
     const copy = await openForm(page, 'zh-CN')
@@ -93,10 +109,10 @@ export const CONNECTION_ADVICE_SCENARIOS = {
     for (const [name, status, body, expected] of CASES) {
       await replyWith(app, status, body)
       const { shown, details } = await testAndOpenDetails(page, copy)
-      assert.equal(shown, `连接失败：${expected}`)
+      assert.equal(shown, expected)
       assert.ok(details.includes(`服务返回（HTTP ${status}）`), details)
       await page.waitForTimeout(3_500)
-      assert.equal(await page.getByText(copy.failed).count(), 1, `${name}：失败不自动消失`)
+      assert.equal(await stage.connectionFailure(page).count(), 1, `${name}：失败不自动消失`)
       await shoot(`connection-advice-${name}`)
       observed[name] = shown
     }

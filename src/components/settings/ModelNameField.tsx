@@ -18,6 +18,8 @@ function matches(model: DiscoveredModel, query: string): boolean {
   return !needle || model.value.toLowerCase().includes(needle) || Boolean(displayName(model)?.toLowerCase().includes(needle))
 }
 
+export interface ModelNameStatus { text: string; tone: 'muted' | 'error'; reportedByTest?: boolean }
+
 export function ModelNameField({
   value, placeholder, candidates, refreshing, status, onInput, onSelect, onOpen, onRefresh, inputRef,
 }: {
@@ -25,7 +27,7 @@ export function ModelNameField({
   placeholder: string
   candidates: readonly DiscoveredModel[]
   refreshing: boolean
-  status: { text: string, tone: 'muted' | 'error' } | null
+  status: ModelNameStatus | null
   onInput: (value: string) => void
   onSelect: (candidate: DiscoveredModel) => void
   onOpen: () => void
@@ -129,7 +131,7 @@ export function ModelNameField({
             aria-controls={listShown ? listId : undefined}
             aria-autocomplete="list"
             aria-activedescendant={open && activeIndex >= 0 && visible[activeIndex] ? optionId(activeIndex) : undefined}
-            aria-describedby={status || emptyHint ? statusId : undefined}
+            aria-describedby={(status && !status.reportedByTest) || emptyHint ? statusId : undefined}
             autoComplete="off"
             spellCheck={false}
             value={value}
@@ -179,7 +181,7 @@ export function ModelNameField({
       </div>
       {(status || emptyHint) && (
         <p id={statusId} role="status" className="mt-1 text-xs text-[var(--ink-3)]">
-          {status && <span className={cn('block', status.tone === 'error' && 'text-[var(--danger)]')}>{status.text}</span>}
+          {status && <span className={cn('block', status.tone === 'error' && 'text-[var(--danger)]', status.reportedByTest && 'invisible')}>{status.text}</span>}
           {emptyHint && <span className="block">{emptyHint}</span>}
         </p>
       )}
