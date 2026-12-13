@@ -1,21 +1,20 @@
-import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { REPO_ROOT, repoSourceFiles } from '../../test/helpers/repo-source-files'
 
 const FORMER_REPOSITORY_ADDRESS = /(?:EthanYoQ\/|\brepo["']?\s*(?::|=|-eq)\s*["']?)AI-Novel-Writer\b/i
 
 function releaseFiles() {
-  return execFileSync('git', [
-    'ls-files', '-z', '--',
-    'electron-builder.json5', 'package.json', '.release', '.github', 'scripts', 'electron', 'src',
-    ':(exclude).release/notes', ':(exclude,glob)**/__tests__/**',
-  ], { encoding: 'utf8' }).split('\0').filter(Boolean)
+  return ['electron-builder.json5', 'package.json', ...['.release', '.github', 'scripts', 'electron', 'src'].flatMap(repoSourceFiles)]
+    .filter(file => !file.startsWith('.release/notes/') && !file.includes('/__tests__/'))
 }
 
 describe('repository address used by releases and update checks', () => {
   it.each([
     '"repo": "AI-Novel-Writer",',
     "repo: 'AI-Novel-Writer',",
+    "repo:\n  'AI-Novel-Writer',",
     "$plan.officialRepository.repo -eq 'AI-Novel-Writer'",
     'https://api.github.com/repos/EthanYoQ/AI-Novel-Writer/releases/latest',
   ])('recognizes the former address in %s', (source) => {
@@ -38,8 +37,7 @@ describe('repository address used by releases and update checks', () => {
       'scripts/windows-in-app-update-e2e.ps1',
       '.github/workflows/windows-in-app-update-e2e.yml',
     ]))
-    const offenders = files.flatMap(file => readFileSync(file, 'utf8').split('\n')
-      .flatMap((line, index) => FORMER_REPOSITORY_ADDRESS.test(line) ? [`${file}:${index + 1}`] : []))
+    const offenders = files.filter(file => FORMER_REPOSITORY_ADDRESS.test(readFileSync(join(REPO_ROOT, file), 'utf8')))
     expect(offenders).toEqual([])
   })
 })
