@@ -4,7 +4,7 @@
 
 ## 背景
 
-`scripts/brand/build-app-icons.mjs`、`scripts/brand/paper-ink-tokens.mjs` 与 `scripts/check-color-literals.mjs` 负责生成应用图标、生成文档里的纸墨令牌表、拦截颜色字面量。它们的实现里有一批渲染与校验细节的取舍，本 ADR 记录下来。脚本的用法与参数见[实现说明「脚本用法」](../agents/implementation-notes.md#脚本用法)。
+`scripts/brand/build-app-icons.mjs`、`scripts/brand/paper-ink-tokens.mjs` 与 `scripts/check-color-literals.mjs` 负责生成应用图标、生成品牌页的纸墨令牌表和 `DESIGN.md` 顶部的数值、拦截颜色字面量。它们的实现里有一批渲染与校验细节的取舍，本 ADR 记录下来。脚本的用法与参数见[实现说明「脚本用法」](../agents/implementation-notes.md#脚本用法)。
 
 ## 决定
 
@@ -20,6 +20,9 @@
 
 1. `tokens.css` 只接受固定写法，其余一律报错不放行。CSS 只把五个字符（空格、制表、换行、回车、换页）当空白，JS 的 `\s` 还包括不换行空格等，会让选择器校验放行改过的类名，所以正则显式列出这五个字符。
 2. 令牌分类与用途取自设计系统文档；每个令牌必须恰好落进一类，新增令牌没有归类时脚本报错，提醒补上用途。
+3. `tokens.css` 的固定写法是三条规则：浅色 `.paper-ink`、可选的英文 `.paper-ink:lang(en)`、深色，顺序固定。英文和深色都只能改写浅色里已有的令牌。2026-11-22 加英文规则时脚本没有跟着改，核对一直报错却没人发现，因为当时没有任何检查会跑它（#1272）。
+4. 根目录 `DESIGN.md` 顶部的数值由同一个脚本生成（2026-12-13，#1272）。它只收做设计时直接用得到的颜色，完整清单仍在品牌页。`var(--x)` 换成实际值；`color-mix(in oklab, …)` 的四个按钮受光色不收，`@google/design.md` 0.5.0 会把它们判为无效颜色。
+5. `--check` 接进 `pnpm lint`，并在只改文档的 PR 里单独跑，因为那类 PR 不跑 lint。规范自己的检查工具 `designmd lint` 不接进来，避免为它增加依赖，改 `DESIGN.md` 时手工跑。
 
 ### 三、颜色字面量
 
