@@ -66,7 +66,7 @@ export default function ProseDocument({ tab, project }: { tab: EditorTab; projec
         <article className="stage-ch-page">
           <header className="stage-ch-head">
             <div className="stage-ch-kicker">
-              <span className="stage-ch-eyebrow">{recovery ? text('正文 · 恢复候选', 'Manuscript · Recovery candidate', '本文 · 復元候補') : projectFile ? text('作品目录 · 文件', 'Book folder · File', '作品フォルダー · ファイル') : text('正文 · 修稿', 'Manuscript · Revision', '本文 · 改稿')}</span>
+              <span className="stage-ch-eyebrow">{recovery ? text('正文 · 恢复候选', 'Manuscript · Recovery candidate', '本文 · 復元候補') : tab.unsavedCopy ? text('未保存副本', 'Unsaved copy', '未保存のコピー') : projectFile ? text('作品目录 · 文件', 'Book folder · File', '作品フォルダー · ファイル') : text('正文 · 修稿', 'Manuscript · Revision', '本文 · 改稿')}</span>
             </div>
             <div className="stage-ch-titlerow">
               <h1 className="stage-ch-title stage-doc-title">{tab.name}</h1>
@@ -85,6 +85,8 @@ export default function ProseDocument({ tab, project }: { tab: EditorTab; projec
                   {text('保存只更新这份候选。确认内容后，到这一章里另起一稿。', 'Saving only updates this candidate. When it reads right, start a new draft from the chapter.', '保存すると、この復元候補だけが更新されます。内容を確認してから、この章で新しい原稿を作成してください。')}
                 </Notice>
               )
+              : tab.unsavedCopy
+                ? <Notice title={text('未保存副本：接不回原处，只能复制', 'Unsaved copy. It cannot go back where it was, so this is copy-only.', '未保存のコピーです。元の場所に戻せないため、コピーのみ可能です。')} />
               : projectFile
                 ? (
                   <Notice title={text('作品目录里的文件，这里只能查看', 'A file in the book folder; read-only here', '作品フォルダー内のファイルです。ここでは閲覧のみ可能です。')}>

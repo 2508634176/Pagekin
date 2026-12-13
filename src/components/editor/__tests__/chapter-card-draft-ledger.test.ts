@@ -129,6 +129,34 @@ describe('chapter-card draft ledger', () => {
     expect([...remaining]).toEqual([1])
   })
 
+  it('脏章带着改动前已保存的原值；新增的章没有原值，重新读出来也不丢', () => {
+    const saved = new Map([[1, blueprint(1, '已保存')], [3, blueprint(3, '没改过')]])
+    const ledger = updateChapterCardProjectDraft(
+      createEmptyChapterCardDraftLedger(), 'project-a',
+      [blueprint(1, '改过'), blueprint(2, '新增'), blueprint(3, '没改过')], new Set([1, 2]), saved,
+    )
+    const reread = parseChapterCardDraftLedger(JSON.stringify(ledger))
+    expect(getChapterCardProjectDraft(reread, 'project-a')?.savedBlueprints).toEqual([blueprint(1, '已保存')])
+  })
+
+  it('刷新时没保存的章留着原来记下的原值，包括本来没有；别的章换成最新值', async () => {
+    const ledger = updateChapterCardProjectDraft(
+      createEmptyChapterCardDraftLedger(), 'project-a',
+      [blueprint(1, '我改的'), blueprint(2, '我改的二'), blueprint(3, '我新增的')], new Set([1, 2, 3]),
+      new Map([[1, blueprint(1, '原值')], [2, blueprint(2, '原值二')]]),
+    )
+    const commit = vi.fn()
+    await refreshChapterCardDraftFromRemote({
+      projectKey: 'project-a',
+      loadRemote: async () => [blueprint(1, '别处改的'), blueprint(3, '别处也新增了'), blueprint(4, '最新')],
+      readLedger: () => ledger,
+      isProjectCurrent: () => true,
+      commit,
+    })
+    const savedBlueprints = commit.mock.calls[0][2] as ReturnType<typeof blueprint>[]
+    expect(savedBlueprints.map(item => [item.chapterNumber, item.title]).sort()).toEqual([[1, '原值'], [2, '原值二'], [4, '最新']])
+  })
+
   it('save-all clears matching chapters but preserves edits made after its snapshot', () => {
     const saveInput = [blueprint(1, '第一章'), blueprint(2, '第二章')]
     const current = [saveInput[0], blueprint(2, '第二章继续修改')]

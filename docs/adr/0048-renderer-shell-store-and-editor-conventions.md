@@ -49,7 +49,7 @@
 - `narrativeThreadViewRequest`：重复打开同一叙事线 Tab 时递增，确保本次视图请求生效。
 - `chapterSelectRequest`：章节蓝图页按 chapterNumber 选中一章的请求次数；只有带章号打开时才递增，重复打开同一章也会重新选中。
 - `knowledgeDraft`：知识库标签的所选资料与未保存的改动；页面随标签切换卸载后靠它留住。
-- `draftLedgers`：编辑器后台草稿账本。 账本是技术状态，不是用户文件，不能混入可关闭的 tabs。
+- `draftLedgers`：编辑器后台草稿账本。 账本是技术状态，不是用户文件，不能混入可关闭的 tabs。它和未保存的标签一起留存在本机（[ADR-0062](0062-keep-unsaved-edits-on-disk.md)）。
 - `updateTabContent`：更新 Tab 内容（标记 dirty） 仅在「用户修改」时调用，会亮起未保存指示灯。
 - `syncTabContent`：静默同步 Tab 内容（不标记 dirty，也不清除 dirty） 用于「AI 生成完成后刷新」、「打开文件刷新」等非用户编辑场景。
 - `markTabSaved`：标记 Tab 已保存（清除 dirty 标记） 在保存成功后调用，使警示灯、Tab 圆点消失。

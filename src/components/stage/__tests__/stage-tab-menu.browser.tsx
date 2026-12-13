@@ -79,6 +79,26 @@ describe('标签菜单', () => {
     expect(openTabs()).toEqual(['甲'])
   })
 
+  it('未保存副本存不了：单个和批量关闭都说先复制，有别的未保存标签时再说怎么保存', async () => {
+    const copy = { ...page('副本', true), unsavedCopy: true }
+    const dialogText = () => document.querySelector('[role="dialog"]')?.textContent
+    await render([copy, page('乙', true), page('丙')], '副本')
+    await choose('关闭当前标签')
+    expect(dialogText()).toContain('副本不能保存，想保留就先复制。')
+    await act(async () => dialogButton('返回')!.click())
+    await choose('关闭全部标签')
+    expect(dialogText()).toContain('副本先复制，其他的按')
+    await act(async () => dialogButton('继续编辑')!.click())
+    await choose('关闭右侧标签')
+    expect(dialogText()).not.toContain('副本')
+    await act(async () => dialogButton('继续编辑')!.click())
+    await render([copy, { ...copy, id: '副本二' }], '副本')
+    await choose('关闭全部标签')
+    expect(dialogText()).toContain('副本不能保存，想保留就先复制。')
+    await act(async () => dialogButton('放弃并关闭')!.click())
+    expect(openTabs()).toEqual([])
+  })
+
   it('关闭右侧标签只关当前标签右边的', async () => {
     await render([page('甲'), page('乙'), page('丙'), page('丁')], '乙')
     await choose('关闭右侧标签')
