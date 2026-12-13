@@ -161,7 +161,7 @@ describe('导入运行失败的说明与 master 逐字相同且随导入运行�
     mocks.runs.get.mockReturnValue({ locale: 'en-US' })
     for (const [channel, args, repository] of WRITES) {
       expect(shownFor(await received(channel, args), 'en-US'), channel)
-        .toBe('Nothing was done: the book was switched. Try again in the current book.')
+        .toBe('The book was switched or reopened. Try again in the current book.')
       expect(repository, channel).not.toHaveBeenCalled()
     }
   })

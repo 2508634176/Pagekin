@@ -19,7 +19,7 @@ export function externalFileGrantCodes(): string[] {
 }
 
 export const READ_FAILURE_TEXT = {
-  SECURE_FS_INVALID_TEXT: '文件编码不对，请用记事本另存为 UTF-8 再导入。',
+  SECURE_FS_INVALID_TEXT: '文件编码不对，请用文本编辑器另存为 UTF-8 再导入。',
   SECURE_FS_FILE_TOO_LARGE: '文件超过 64 MB，请拆小后重新导入。',
   SECURE_FS_OPEN_FAILED: '系统不让打开这个文件，请复制到桌面再导入。',
   SECURE_FS_FILE_IN_USE: '这个文件正被别的程序占用。请关掉打开它的程序，再重新导入。',

@@ -178,10 +178,10 @@ it.each(['CHARACTER_ID_REVISION_CONFLICT', 'CHARACTER_ID_UNKNOWN'])('explains %s
 
 describe('project session and external file errors from the main process (#474 B4)', () => {
   it.each([
-    ["Error invoking remote method 'db:draft-list': ProjectSessionStaleError: PROJECT_SESSION_DATABASE_MISMATCH", 'the book was switched'],
-    ['ProjectSessionStaleError: PROJECT_SESSION_STALE', 'the book was switched'],
+    ["Error invoking remote method 'db:draft-list': ProjectSessionStaleError: PROJECT_SESSION_DATABASE_MISMATCH", 'The book was switched'],
+    ['ProjectSessionStaleError: PROJECT_SESSION_STALE', 'The book was switched'],
     ["Error invoking remote method 'kb:stats': Error: PROJECT_SESSION_REQUIRED", 'Reopen the book'],
-    ['Error: PROJECT_CONTEXT_CHANGED', 'the book was switched'],
+    ['Error: PROJECT_CONTEXT_CHANGED', 'The book was switched'],
     ["Error invoking remote method 'project:create': Error: EXTERNAL_FILE_GRANT_EXPIRED", 'Choose it again'],
   ])('explains %s in English without the wrapper or the code', (raw, english) => {
     expect(appErrorMessage(shown('en-US'), raw)).toContain(english)
@@ -285,9 +285,9 @@ describe('knowledge base and search index errors from the main process (#474 B3)
     const blocked = {
       success: false,
       errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED',
-      error: '旧知识库数据坏了，请修好 vectors.json 再试。',
+      error: '旧知识库数据要修复。请修好 vectors.json 再试。',
     }
-    expect(knownAppErrorMessage(shown('en-US'), blocked)).toContain('The old knowledge base data is damaged')
+    expect(knownAppErrorMessage(shown('en-US'), blocked)).toContain('The old knowledge base data must be repaired')
   })
 })
 
@@ -344,8 +344,8 @@ describe('import generation stops (#537)', () => {
   })
 
   it('does not claim the request count ran out when a stop before sending may be the running time', () => {
-    expect(failureText(shown('zh-CN'), importStopFailure('ROOT_BUDGET_EXHAUSTED'))).toMatch(/^请求到上限/u)
-    expect(failureText(shown('en-US'), importStopFailure('ROOT_BUDGET_EXHAUSTED'))).toMatch(/^The import reached its request limit/u)
+    expect(failureText(shown('zh-CN'), importStopFailure('ROOT_BUDGET_EXHAUSTED'))).toMatch(/^次数或时长用完/u)
+    expect(failureText(shown('en-US'), importStopFailure('ROOT_BUDGET_EXHAUSTED'))).toMatch(/^The import reached its request or time limit/u)
   })
 
   it.each(['zh-CN', 'en-US'] as const)('tells an author-manuscript inference stop in %s what is saved and that Continue import resumes it, without Start over', locale => {
@@ -386,7 +386,6 @@ describe('import generation stops (#537)', () => {
 describe('导入旧项目副本的拒绝原因', () => {
   const FALLBACK = '导入出错'
   it.each([
-    ['LEGACY_IMPORT_NOT_LEGACY_PROJECT', '不是旧项目'],
     ['LEGACY_IMPORT_PATH_INVALID', '选择已失效'],
     ['LEGACY_IMPORT_TARGET_EXISTS', '同名文件夹'],
     ['LEGACY_IMPORT_PATH_OVERLAP', '不能放在旧项目里'],
@@ -417,6 +416,10 @@ describe('导入旧项目副本的拒绝原因', () => {
     expect(message.startsWith('没导入，旧项目没动。')).toBe(true)
     expect(message).toContain(reason)
     expect(message).not.toContain(code)
+  })
+
+  it('选的不是旧项目：只说用哪个入口', () => {
+    expect(legacyImportFailureMessage(shown('zh-CN'), 'LEGACY_IMPORT_NOT_LEGACY_PROJECT')).toBe('这不是旧项目。原稿用「小说拆解与仿写」，作品用「打开作品」。')
   })
 
   it('英文也给完整说明', () => {
@@ -467,7 +470,7 @@ describe('archiveFailureMessage', () => {
     ['restore', 'PORTABLE_GRANT_INVALID', '没有恢复，选择已失效。请重新选择存档和文件夹。'],
     ['restore', 'PORTABLE_RESTORE_ARCHIVE_MISSING', '没有恢复，找不到这个存档。请重新选择。'],
     ['restore', 'PORTABLE_RESTORE_ARCHIVE_UNREADABLE', '没有恢复，存档读不了或正被占用。请换一个存档。'],
-    ['export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE', '没有导出，文件被同步盘等占用。请过几分钟再试。'],
+    ['export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE', '没有导出，作品文件读不了。请稍后再试，或检查文件权限。'],
     ['restore', 'PORTABLE_RESTORE_FAILED', '恢复出错，请再试一次。没恢复完的副本可以删掉。'],
   ] as const)('中文界面%s报 %s：说清原因和下一步，不露原码（#702）', (operation, code, expected) => {
     expect(archiveFailureMessage(shown('zh-CN'), operation, code)).toBe(expected)
@@ -480,7 +483,7 @@ describe('archiveFailureMessage', () => {
     ['restore', 'PORTABLE_GRANT_INVALID', 'Nothing was restored: your selection expired. Choose the archive and folder again.'],
     ['restore', 'PORTABLE_RESTORE_ARCHIVE_MISSING', 'Nothing was restored: the archive can’t be found. Choose it again.'],
     ['restore', 'PORTABLE_RESTORE_ARCHIVE_UNREADABLE', 'Nothing was restored: the archive can’t be read or is in use. Choose another one.'],
-    ['export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE', 'Nothing was exported: a sync tool or another program is using the files. Try again in a few minutes.'],
+    ['export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE', 'Nothing was exported: the book files can’t be read. Try again later, or check file permissions.'],
     ['restore', 'PORTABLE_RESTORE_FAILED', 'The restore failed. Try again. You can delete any unfinished copy.'],
   ] as const)('英文界面%s报 %s：说清原因和下一步，不露原码（#702）', (operation, code, expected) => {
     expect(archiveFailureMessage(shown('en-US'), operation, code)).toBe(expected)
@@ -498,7 +501,7 @@ describe('archiveFailureMessage', () => {
   })
 
   it('日文界面导出时作品文件读不了：说是作品文件被占用，不叫作者换位置（#702）', () => {
-    expect(archiveFailureMessage(shown('ja-JP'), 'export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE')).toBe('書き出されていません。同期ツールなどがファイルを使用中です。数分後にお試しください。')
+    expect(archiveFailureMessage(shown('ja-JP'), 'export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE')).toBe('書き出されていません。作品のファイルを読み込めません。少し待つか、ファイルの権限を確認してください。')
   })
 })
 

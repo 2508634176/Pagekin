@@ -155,7 +155,7 @@ export default function ImportNovelDialog({ open, onClose }: ImportNovelDialogPr
         } else if (preview.conflictChapterNumbers.length > 0) {
           setSplitError(text(
             `第 ${preview.conflictChapterNumbers.join(', ')} 章已有定稿。请改章号或内容再选。`,
-            `Already finalized with different text: chapter ${preview.conflictChapterNumbers.join(', ')}. Change the number or text, then choose the files again.`,
+            `Already finalized with different text: ${pluralEn(preview.conflictChapterNumbers.length, 'chapter')} ${preview.conflictChapterNumbers.join(', ')}. Change the number or text, then choose the files again.`,
             `第 ${preview.conflictChapterNumbers.join(', ')} 章は別の内容で定稿済みです。章番号か内容を直して選び直してください。`,
           ))
         } else {

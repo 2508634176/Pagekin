@@ -105,7 +105,7 @@ export const ERRL2_SCENARIOS = {
     try {
       await exportTo(context, ZH, blocked)
       const zh = await notice(page, 'alert')
-      assert.equal(zh, '没有导出，文件被同步盘等占用。请过几分钟再试。')
+      assert.equal(zh, '没有导出，作品文件读不了。请稍后再试，或检查文件权限。')
       await mainLogged(diagnostics, logged, /export failed[\s\S]*EPERM/u)
       await shoot('errl2-5-export-source-unreadable-zh')
     } finally { allow() }
@@ -114,7 +114,7 @@ export const ERRL2_SCENARIOS = {
     allow = denyRead(manifest, '(R)')
     try {
       await exportTo(context, ZH, blocked)
-      assert.equal(await notice(page, 'alert'), '没有导出，文件被同步盘等占用。请过几分钟再试。')
+      assert.equal(await notice(page, 'alert'), '没有导出，作品文件读不了。请稍后再试，或检查文件权限。')
     } finally { allow() }
     assert.equal(fs.existsSync(blocked), false, '没有写出存档')
 
@@ -138,7 +138,7 @@ export const ERRL2_SCENARIOS = {
     try {
       await exportTo(context, EN, blocked)
       const en = await notice(page, 'alert')
-      assert.equal(en, 'Nothing was exported: a sync tool or another program is using the files. Try again in a few minutes.')
+      assert.equal(en, 'Nothing was exported: the book files can’t be read. Try again later, or check file permissions.')
       await shoot('errl2-7-export-source-unreadable-en')
     } finally { allow() }
     assert.equal(fs.existsSync(blocked), false, '没有写出存档')

@@ -13,4 +13,4 @@
 | `export-skip-leftovers` | 建 1 章定稿的书，冷重启前往 `.ai-novel` 里放 `desktop.ini`、`Thumbs.db`、`.DS_Store`，再插一张没归到任何角色、文件和库里哈希对不上的旧头像；导出成功，提示是「本地存档已导出：<哈希>」（`export-skip-1-exported`）；用这份存档恢复副本，提示「已恢复新副本 …」，副本的 `.ai-novel` 里没有这三个文件和这张头像，副本能打开。修复前导出失败，红字分别是「作品文件夹里有不认识的文件或链接」和「一张没归到任何角色名下的旧头像文件坏了或不见了」 | 项目备份（中文） | #702 |
 | `fw723-fullwidth-title` | 建书，导入一章标题为「为什么？真相：开始」的定稿，再按定稿后处理的写法把正文导入知识库，文档名「第1章 为什么？真相：开始.txt」；冷重启后导出本地存档，提示「本地存档已导出：<哈希>」（`fw723-1-exported`）；用这份存档恢复副本，提示「已恢复新副本 …」（`fw723-2-restored`），副本的定稿稿件名和知识库文档名与原作品一致，副本能打开。修复前导出失败，红字是原码 PORTABLE_KNOWLEDGE_INVALID 或 PORTABLE_PATH_UNSAFE | 项目备份（中文） | #723 |
 | `ec-restore-not-archive` | 建 1 章定稿的书，在项目备份点「从本地存档恢复副本」，选一个没下载完的 `.ainovel`（不是完整 zip）；红字是「没有恢复，存档坏了或没下载完。请换一个存档。」，所选文件夹里什么都没留下（`ec-4-restore-not-archive`）。修复前红字是原码 PORTABLE_ARCHIVE_INVALID | 项目备份（中文） | #702 |
-| `ec-cloud-endpoint` | 同上造书，WebDAV 地址填 `http://` 开头的地址，点「连接并绑定」；红字是「地址要以 https:// 开头，不能带 ?、# 或密码。」，不发网络请求（`ec-6-cloud-endpoint`）。修复前红字是原码 CLOUD_BACKUP_FAILED | 项目备份（中文） | #702 |
+| `ec-cloud-endpoint` | 同上造书，WebDAV 地址填 `http://` 开头的地址，点「连接并绑定」；红字是「地址要以 https:// 开头，不带 ?、# 和账号密码。」，不发网络请求（`ec-6-cloud-endpoint`）。修复前红字是原码 CLOUD_BACKUP_FAILED | 项目备份（中文） | #702 |

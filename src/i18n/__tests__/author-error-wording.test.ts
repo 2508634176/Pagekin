@@ -31,7 +31,7 @@ describe('作者看到的报错不露码、不用内部用词', () => {
     expect.soft(Object.values(jaJP).join('\n')).not.toContain('著者原稿')
     expect.soft(jaJP['error.blueprintClearImportRunning']).toBe('取り込みがまだブループリントを推定しています。止まってから消去してください。')
     expect.soft(jaJP['error.importRosterUnsafe']).toBe('キャラクターは取り込まれていません。現在の名簿に問題があります。先に修復してください。')
-    expect(jaJP['error.importBlueprintSyncFailed']).toBe('第 {start}–{end} 章のブループリントは保存されましたが、キャラクターが同期されていません。もう一度お試しください。')
+    expect(jaJP['error.importBlueprintSyncFailed']).toBe('第 {start}–{end} 章のブループリントは保存されましたが、キャラクターが同期されていません。やり直してもブループリントは作り直されません。')
   })
 
   it.each([

@@ -802,8 +802,8 @@ export const STAGE_SCENARIOS = {
       await input.waitFor({ state: 'hidden' })
     }
     for (const [locale, knowledge, open, confirm, expected] of [
-      ['zh-CN', '知识库', '清空知识库…', '清空知识库', '作品已切换'],
-      ['en-US', 'Knowledge base', 'Clear knowledge base…', 'Clear knowledge base', 'the book was switched'],
+      ['zh-CN', '知识库', '清空知识库…', '清空知识库', '作品切换过'],
+      ['en-US', 'Knowledge base', 'Clear knowledge base…', 'Clear knowledge base', 'The book was switched'],
     ]) {
       if (locale === 'en-US') {
         assert.equal((await invoke(page, 'config:set', { locale })).success, true)

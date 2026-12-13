@@ -136,9 +136,9 @@ afterEach(() => {
 
 describe('导入停下的原因随导入运行语言', () => {
   it.each([
-    ['zh-CN', 'en-US', '请求到上限，已导入的都在。请到「小说拆解与仿写」继续导入。'],
-    ['en-US', 'zh-CN', 'The import reached its request limit. What was imported is kept. Continue the import in Novel breakdown & imitation.'],
-    ['en-US', 'ja-JP', 'リクエストの上限に達しました。取り込み済みの内容は残っています。「小説の分析と模倣」で取り込みを再開してください。'],
+    ['zh-CN', 'en-US', '次数或时长用完，已导入的都在。到「小说拆解与仿写」继续导入。'],
+    ['en-US', 'zh-CN', 'The import reached its request or time limit. What was imported is kept. Continue the import in Novel breakdown & imitation.'],
+    ['en-US', 'ja-JP', 'リクエスト数か時間の上限に達しました。取り込み済みの内容は残っています。「小説の分析と模倣」で取り込みを再開してください。'],
   ] as const)('运行 %s、界面 %s：运行卡片是这句，存下的失败按同一语言说明也是这句', async (runLocale, interfaceLocale, expected) => {
     const { ended, failed } = await importStopsAtGenerationBegin('ROOT_BUDGET_EXHAUSTED', { runLocale, interfaceLocale })
 
@@ -149,7 +149,7 @@ describe('导入停下的原因随导入运行语言', () => {
 
   it.each([
     ['zh-CN', 'en-US', '原稿已保存，反推到上限。请到「小说拆解与仿写」继续导入。'],
-    ['en-US', 'zh-CN', 'The manuscript is saved. AI analysis reached its request limit. Continue the import in Novel breakdown & imitation.'],
+    ['en-US', 'zh-CN', 'The manuscript is saved. AI analysis reached its request or time limit. Continue the import in Novel breakdown & imitation.'],
   ] as const)('作者原稿反推的蓝图批次停下（运行 %s、界面 %s）', async (runLocale, interfaceLocale, expected) => {
     const context = blueprintContext(runLocale, interfaceLocale)
     context.data.importRunPurpose = 'author-manuscript'
@@ -222,7 +222,7 @@ describe('导入取消判定不变', () => {
 
     expect(ended.status).toBe('failed')
     expect(channels).not.toContain('db:import-run-cancel-at-boundary')
-    expect(failed.map(record => failureText(shown('zh-CN'), wireFailure(record)))).toEqual(['请求到上限，已导入的都在。请到「小说拆解与仿写」继续导入。'])
+    expect(failed.map(record => failureText(shown('zh-CN'), wireFailure(record)))).toEqual(['次数或时长用完，已导入的都在。到「小说拆解与仿写」继续导入。'])
   })
 
   it.each([

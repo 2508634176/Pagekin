@@ -81,7 +81,7 @@ const win32 = { requires: { platform: 'win32' } }
 export const E763_SCENARIOS = {
   'e763-gbk': { model: false, setup: seedStageSample, run: async context => expectShown(
     await chooseReference(context, writeFixture(context.roots, 'gbk-novel.txt', GBK_CHAPTER), 'e763-gbk'),
-    '文件编码不对，请用记事本另存为 UTF-8 再导入。',
+    '文件编码不对，请用文本编辑器另存为 UTF-8 再导入。',
   ) },
   'e763-too-large': { model: false, setup: seedStageSample, run: async context => expectShown(
     await chooseReference(context, oversized(context.roots), 'e763-too-large'),
