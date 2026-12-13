@@ -10,7 +10,7 @@
 
 ### `src/styles/paper-ink/tokens.css`
 
-- `.paper-ink`：令牌挂在这个作用域，不挂 `:root`。深浅两套跟着作用域的 `data-theme` 切换；`src/index.css` 的 `:root` 还有同名的 `--radius-sm`、`--radius-lg`、`--font-mono` 给沿用的旧组件用，上移会互相覆盖。色值取自 design-system.md「视觉基准」与 `claude-design/Language.dc.html`。除它以外，组件与纸墨样式里不许有颜色字面量，`scripts/check-color-literals.mjs` 会拦。
+- `.paper-ink`：令牌挂在这个作用域，不挂 `:root`。深浅两套跟着作用域的 `data-theme` 切换；`src/index.css` 的 `:root` 还有同名的 `--radius-sm`、`--radius-lg`、`--font-mono` 给沿用的旧组件用，上移会互相覆盖。色值最初取自 `claude-design/Language.dc.html`，后来的调整见 design-system.md「视觉基准」。除它以外，组件与纸墨样式里不许有颜色字面量，`scripts/check-color-literals.mjs` 会拦。
 - `--content-min-w`：侧页与内容区并排时，内容区至少留这么宽。`stage-panel.css` 的容器查询写死了 980px，即 `--content-min-w`（600）加 `--sheet-w`（380）。容器查询读不到变量，改其中一个要同步改那个数，否则侧页在不该浮起的宽度浮起。
 - `--z-scrim`、`--z-dialog` 远高于外壳内容：沿用的旧对话框开着时关窗，退出确认必须看得见、点得到。弹层与菜单只需高过外壳内容，所以 `--z-popover` 很低。
 - `--z-prompt`：退出确认与 `alertError()`、`confirm()` 再高一级，旧对话框盖不住它们。每一层的遮罩和对话框包在一个 `.pi-prompt-layer` 层叠上下文里，后挂载的整层压住先挂载的，与 Radix 把焦点交给最新一层一致。拆掉这个上下文，上层遮罩会盖不住下层对话框。
