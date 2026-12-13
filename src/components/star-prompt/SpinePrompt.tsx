@@ -23,8 +23,7 @@ export default function SpinePrompt({ stages, settingsOpen = false }: { stages: 
   const waiting = useUsageStats(state => state.asking)
   const { recordSpineShown } = ledger
   const finalized = stages.flatMap(status => status.stage === 'manuscript' ? [status.finalized] : [])[0] ?? 0
-  const due = roomy && !waiting ? spinePrompt({ finalized, running, locale, ledger }) : null
-  const id = due === 'star-ch3' && settingsOpen ? null : due
+  const id = roomy && !waiting ? spinePrompt({ finalized, running, settingsOpen, locale, ledger }) : null
 
   useEffect(() => {
     if (id) recordSpineShown(id)
