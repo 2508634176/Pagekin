@@ -14,6 +14,8 @@
 2. pnpm lockfile 哈希只规范行尾：Windows 资格作业与 Linux 晋升作业可能以不同工作区行尾检出同一个 Git blob，规范化只动行尾字节、其余逐字保留，所以不会掩盖依赖或 lockfile 内容的变化。
 3. Windows 安全文件 helper 用 .NET Framework 4.x 编译器构建，它随每个受支持的 Windows 出厂，构建不需要 SDK。
 4. 每版 Release 说明末尾的固定文案（请求 Star）放在 `.release/release-notes-footer.md`，由晋升工作流在校验前接到说明文件之后。`.release/notes/` 里不重复写；晋升引擎保持与技能逐字一致，不在里面加文案。
+5. 三个平台的资格作业都先用 `project-legacy-qualification.mjs` 把资产和证据挑到干净目录，再跑 `verify-bundle`。打包目录里有 electron-builder 的中间产物，直接查它不可能满足「文件必须完全一致」（#1277）。
+6. 一个 pwsh 步骤里有多条外部命令时，第一行写 `$PSNativeCommandUseErrorActionPreference = $true`。Actions 只看最后一条外部命令的退出码，不写这一行，前面的失败会被吞掉（#1277）。失败后才跑的诊断步骤不受此限。`windows-qualification-steps.test.ts` 检查全部工作流。
 
 ### 二、发布后校验
 

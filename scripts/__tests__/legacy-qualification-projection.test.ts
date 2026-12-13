@@ -2,8 +2,21 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { projectLegacyQualificationBundle } from '../../.release/scripts/project-legacy-qualification.mjs'
+
+const copiedFileHandles = vi.hoisted(() => ({ hold: false, open: [] as number[] }))
+
+vi.mock('node:fs', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:fs')>()
+  return {
+    ...actual,
+    cpSync: (...args: Parameters<typeof actual.cpSync>) => {
+      actual.cpSync(...args)
+      if (copiedFileHandles.hold) copiedFileHandles.open.push(actual.openSync(args[1], 'r'))
+    },
+  }
+})
 
 const roots: string[] = []
 const repositoryRoot = path.resolve(import.meta.dirname, '..', '..')
@@ -82,6 +95,8 @@ function relativeFiles(root: string): string[] {
 }
 
 afterEach(() => {
+  copiedFileHandles.hold = false
+  for (const handle of copiedFileHandles.open.splice(0)) fs.closeSync(handle)
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true })
 })
 
@@ -102,6 +117,33 @@ describe('legacy qualification bundle projection', () => {
     expect(fs.existsSync(path.join(fixturePaths.outputRoot, 'mac-arm64'))).toBe(false)
     expect(fs.existsSync(path.join(fixturePaths.sourceRoot, 'latest-mac.yml'))).toBe(true)
     expect(fs.existsSync(path.join(fixturePaths.sourceRoot, 'mac-arm64'))).toBe(true)
+  })
+
+  it('completes while another reader still holds the copied files open', () => {
+    const fixturePaths = fixture()
+    copiedFileHandles.hold = true
+    projectLegacyQualificationBundle({ platform: 'macos-arm64', version, ...fixturePaths })
+
+    expect(copiedFileHandles.open).toHaveLength(evidence.length + 4)
+    expect(sha256(path.join(fixturePaths.outputRoot, dmg))).toBe(sha256(path.join(fixturePaths.sourceRoot, dmg)))
+  })
+
+  it('refuses an output directory that already exists without touching its files', () => {
+    const fixturePaths = fixture()
+    const ancestor = path.dirname(fixturePaths.sourceRoot)
+    const before = relativeFiles(ancestor)
+
+    expect(() => projectLegacyQualificationBundle({ platform: 'macos-arm64', version, ...fixturePaths, outputRoot: ancestor })).toThrow('EEXIST')
+    expect(relativeFiles(ancestor)).toEqual(before)
+  })
+
+  it('removes the projected directory when a copied file does not match the checksum table', () => {
+    const fixturePaths = fixture()
+    write(path.join(fixturePaths.sourceRoot, dmg), 'changed after the checksum table was written')
+
+    expect(() => projectLegacyQualificationBundle({ platform: 'macos-arm64', version, ...fixturePaths }))
+      .toThrow(`Projected checksum mismatch: ${dmg}`)
+    expect(fs.existsSync(fixturePaths.outputRoot)).toBe(false)
   })
 
   it('fails closed when a profile release asset is missing instead of projecting partial evidence', () => {
