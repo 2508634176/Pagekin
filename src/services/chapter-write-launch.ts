@@ -184,8 +184,8 @@ export async function launchChapterWrite({
   }
 
   const wordsTarget = normalizeChapterWordsTarget(form.wordsTarget, wordsPerChapter)
-  const frozenGenerationModelId = availableGenerationModelId(useLLMStore.getState().models, generationModelId)
-  if (!frozenGenerationModelId) return { kind: 'blocked', message: liveModelError() ?? '' }
+  const lateModelError = liveModelError()
+  if (lateModelError) return { kind: 'blocked', message: lateModelError }
 
   const workflow = createChapterWorkflow(createChapterInfoFromDialogInput({
     ...form,
@@ -193,7 +193,7 @@ export async function launchChapterWrite({
     knowledgeQueryHint: form.knowledgeHint,
     wordsTarget,
     defaultWordsTarget: wordsPerChapter ?? DEFAULT_CHAPTER_WORDS_TARGET,
-  }), session, { generationModelId: frozenGenerationModelId })
+  }), session, { generationModelId: generationModelId ?? undefined })
 
   if (!isProjectSessionCurrent(session)) return { kind: 'stale' }
   const resourceConflict = useWorkflowStore.getState().getResourceConflict(workflow)

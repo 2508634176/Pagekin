@@ -116,6 +116,7 @@ export interface StructuredBatchExecutor<TInput, TOutput> {
 }
 
 const CANCELLED = note('生成已取消', 'Generation was cancelled.', '生成をキャンセルしました。')
+const OUTPUT_TOO_LONG = note('内容太长写不下。请到设置调大最大输出，或换个模型。', 'Too long for the model. In Settings, raise its max output or use another model.', '長すぎて書ききれません。設定で最大出力を増やすか、別のモデルを使ってください。')
 const ITEM_INVALID = note('模型返回的内容格式不对', 'The model returned content in the wrong format.', '生成した項目が所定の形式に合っていません。')
 const GENERATION_FAILED = note('模型请求失败，请重试。', 'The model request failed. Try again.', 'モデルへのリクエストが失敗しました。もう一度お試しください。')
 const DEADLINE = note('生成超过了时限，请重试。', 'Generation ran past its time limit. Try again.', '生成の制限時間を超えました。もう一度お試しください。')
@@ -311,7 +312,7 @@ export function createStructuredBatchExecutor<TInput, TOutput>(dependencies: {
             throw new ExecutionFailure({
               code: 'limit_exceeded',
               reason: 'output_limit',
-              failure: { note: note('内容太长写不下。请到设置调大最大输出，或换个模型。', 'Too long for the model. In Settings, raise its max output or use another model.', '長すぎて書ききれません。設定で最大出力を増やすか、別のモデルを使ってください。') },
+              failure: { note: OUTPUT_TOO_LONG },
             })
           }
           const midpoint = Math.floor(items.length / 2)
@@ -386,7 +387,7 @@ export function createStructuredBatchExecutor<TInput, TOutput>(dependencies: {
                 throw new ExecutionFailure({
                   code: 'limit_exceeded',
                   reason: 'output_limit',
-                  failure: { note: note('内容太长写不下。请到设置调大最大输出，或换个模型。', 'Too long for the model. In Settings, raise its max output or use another model.', '長すぎて書ききれません。設定で最大出力を増やすか、別のモデルを使ってください。') },
+                  failure: { note: OUTPUT_TOO_LONG },
                 })
               }
               const repairReason: StructuredGenerationFailureReason = repaired.finishReason === 'content_filter'
