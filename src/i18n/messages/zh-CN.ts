@@ -230,7 +230,7 @@ export const zhCN = {
   'error.importBudgetReached': '次数或时长用完，已导入的都在。到「小说拆解与仿写」继续导入。',
   'error.importActiveTimeExhausted': '导入超时，已导入的都在。请到「小说拆解与仿写」继续导入。',
   'error.importGenerationBlocked': '导入停了，已导入的都在。请到「小说拆解与仿写」继续导入。',
-  'error.importStorageFailed': '只有这批没存。请查磁盘空间，再到「小说拆解与仿写」继续。',
+  'error.importStorageFailed': '只有这批没存。请查磁盘空间，到「小说拆解与仿写」继续导入。',
   'error.authorInferenceBudgetReached': '原稿已保存，反推到上限。请到「小说拆解与仿写」继续导入。',
   'error.authorInferenceActiveTimeExhausted': '原稿已保存，反推超时。请到「小说拆解与仿写」继续导入。',
   'error.authorInferenceBlocked': '原稿已保存，反推停了。请到「小说拆解与仿写」继续导入。',

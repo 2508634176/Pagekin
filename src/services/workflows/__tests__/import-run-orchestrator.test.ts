@@ -1025,7 +1025,7 @@ describe('ImportRunOrchestrator failure copy follows the import run locale', () 
   })
 
   it('导入记录报错在三种界面语言里都接上继续导入的办法', () => {
-    const keys = Object.keys(enUS).filter((key): key is ImportRecordKey => key.startsWith('error.importRecord'))
+    const keys = Object.keys(enUS).filter((key): key is ImportRecordKey => key.startsWith('error.importRecord') && key !== 'error.importRecordBatchMissing')
     expect(keys.length).toBeGreaterThan(0)
     for (const key of keys) {
       expect(importRecordError(shown('zh-CN'), key, { number: 2 }).message, key)
@@ -1035,6 +1035,11 @@ describe('ImportRunOrchestrator failure copy follows the import run locale', () 
       expect(importRecordError(shown('ja-JP'), key, { number: 2 }).message, key)
         .toMatch(/^[^{}]+。「小説の分析と模倣」で取り込みを再開してください。$/u)
     }
+  })
+
+  it('整批记录缺失时继续导入会再次失败，只说重新导入', () => {
+    expect(importRecordError(shown('zh-CN'), 'error.importRecordBatchMissing').message).toBe('已导入的记录缺了，没法继续。请重新导入，并反馈给我们。')
+    expect(importRecordError(shown('en-US'), 'error.importRecordBatchMissing').message).toMatch(/can’t continue\. Import again/u)
   })
 
   it('英文运行在日文界面续跑：收据缺章的说明与停止说明一样用日文目录，存下的记录按英文说明与英文界面逐字相同', async () => {

@@ -388,7 +388,7 @@ describe('导入旧项目副本的拒绝原因', () => {
   it.each([
     ['LEGACY_IMPORT_PATH_INVALID', '选择已失效'],
     ['LEGACY_IMPORT_TARGET_EXISTS', '同名文件夹'],
-    ['LEGACY_IMPORT_PATH_OVERLAP', '不能放在旧项目里'],
+    ['LEGACY_IMPORT_PATH_OVERLAP', '不能互相包含'],
     ['PROJECT_STORAGE_PATH_UNSUPPORTED', '位置太深'],
     ['LEGACY_IMPORT_UNSUPPORTED_SOURCE', '导不进来'],
     ['LEGACY_IMPORT_UNMAPPED_ASSET', '缺了或多了'],

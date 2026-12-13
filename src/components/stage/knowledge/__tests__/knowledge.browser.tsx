@@ -236,7 +236,7 @@ describe('知识库', () => {
 
     it.each([
       [{ success: false, processed: 0, failed: 0, error: 'EMBEDDING_SPACE_REGISTRY_INVALID' }, '检索索引记录已损坏', 'search index records of this book are damaged'],
-      [{ success: false, errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED', error: '旧知识库数据要修复。请修好 vectors.json 再试。' }, '旧知识库数据坏了', 'The old knowledge base data is damaged'],
+      [{ success: false, errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED', error: '旧知识库数据要修复。请修好 vectors.json 再试。' }, '旧知识库数据要修复', 'The old knowledge base data must be repaired'],
     ])(`${locale} 下检查并重建被拒时按界面语言说明原因 %#`, async (result, zh, en) => {
       useLocaleStore.setState({ locale })
       const plain = invoke.getMockImplementation()!
