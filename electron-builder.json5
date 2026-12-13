@@ -79,8 +79,8 @@
     "artifactName": "ai-novel-writer-linux-x64-${version}.${ext}",
     "maintainer": "EthanYoQ <257484394+EthanYoQ@users.noreply.github.com>",
     "category": "Office",
-    "synopsis": "书童 Pagekin：作者主导的开源 AI 长篇写作软件",
-    "description": "作品存在本机，接你自己的模型。",
+    "synopsis": "书童 Pagekin：AI 长篇写作软件",
+    "description": "作者主导的开源 AI 长篇写作软件。作品存在本机，接你自己的模型。",
     "desktop": {
       "entry": {
         "Name": "书童 Pagekin",
