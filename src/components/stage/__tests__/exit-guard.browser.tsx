@@ -91,6 +91,23 @@ describe('关窗时的退出确认', () => {
     await expect.element(page.getByRole('dialog')).not.toBeInTheDocument()
   })
 
+  it('有未保存内容时告诉主进程，保存后撤回', async () => {
+    await act(async () => root.render(<GuardedExit />))
+    expect(invoke).toHaveBeenLastCalledWith('window:hold-session-end', null)
+
+    await act(async () => useEditorStore.setState({
+      tabs: [{ id: 'draft-a', name: '第一章', type: 'chapter', projectKey: PROJECT, content: 'AB', contentRevision: 2, dirty: true }],
+    }))
+    expect(invoke).toHaveBeenLastCalledWith('window:hold-session-end', '有未保存的修改')
+
+    const reported = invoke.mock.calls.length
+    await act(async () => useEditorStore.getState().updateTabContent('draft-a', 'ABC'))
+    expect(invoke).toHaveBeenCalledTimes(reported)
+
+    await act(async () => useEditorStore.setState({ tabs: [] }))
+    expect(invoke).toHaveBeenLastCalledWith('window:hold-session-end', null)
+  })
+
   it('supports cancel, save, and discard without losing a failed or newly edited draft', async () => {
     useEditorStore.setState({
       tabs: [{
