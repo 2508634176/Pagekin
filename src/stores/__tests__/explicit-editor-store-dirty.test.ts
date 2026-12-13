@@ -5,6 +5,7 @@ import { aiSourceOf, recordAiSources } from '../../shared/novel-config-ai-source
 import { useCharacterStore, type CharacterCard } from '../character-store'
 import { useEditorStore } from '../editor-store'
 import { useProjectStore } from '../project-store'
+import { stopUnsavedEditsMirror } from '../unsaved-edits-mirror'
 import {
   CHARACTER_DRAFT_TAB,
   CONFIG_DRAFT_TAB,
@@ -138,6 +139,7 @@ function visibleEditor(type: 'character' | 'config') {
 }
 
 beforeEach(() => {
+  stopUnsavedEditsMirror()
   alertError.mockReset()
   invoke.mockReset()
   useEditorStore.setState({
