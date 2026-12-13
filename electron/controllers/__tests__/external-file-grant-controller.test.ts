@@ -375,7 +375,7 @@ describe('授权通过后读文件失败，说读文件的原因而不是授权�
 
   it('安全文件层的每个码在读文件阶段都落到读文件说明，不落到授权文案', async () => {
     const codes = secureFileSystemCodes(repoSourceFiles('electron/security'))
-    expect(codes).toEqual(expect.arrayContaining(['SECURE_FS_INVALID_TEXT', 'SECURE_FS_ROOT_CHANGED', 'SECURE_FS_HELPER_FAILED']))
+    expect(codes).toEqual(expect.arrayContaining(['SECURE_FS_INVALID_TEXT', 'SECURE_FS_ROOT_CHANGED', 'SECURE_FS_HELPER_FAILED', 'SECURE_FS_HELPER_UNAVAILABLE', 'SECURE_FS_HELPER_UNAVAILABLE_MACOS']))
     for (const code of codes) {
       const result = await readFailingWith(code)
       expect({ code, error: result.error }).toEqual({ code, error: expectedReadFailureText(code) })

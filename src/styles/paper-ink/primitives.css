@@ -151,7 +151,7 @@
   box-shadow: inset 0 1px 2px -1px var(--sink);
   transition: border-color var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
 }
-.pi-input::placeholder { color: var(--ink-3); }
+.paper-ink ::placeholder { color: var(--ink-3); }
 .pi-input:hover:not(:focus-visible, :disabled) { border-color: var(--edge-strong); }
 .pi-input:focus-visible {
   outline: none; border-color: var(--accent);

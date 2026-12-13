@@ -100,12 +100,6 @@
   font: 400 var(--fs-20)/1.9 var(--font-prose);
 }
 
-.stage-setup-outline-input::placeholder,
-.stage-setup-row-input::placeholder,
-.stage-shell .stage-setup .pi-input::placeholder {
-  color: var(--ink-4);
-}
-
 .stage-setup-outline-foot {
   display: flex;
   align-items: center;

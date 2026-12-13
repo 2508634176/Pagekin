@@ -131,10 +131,6 @@
   font: 400 var(--fs-13)/1 var(--font-ui);
 }
 
-.cast-search-input::placeholder {
-  color: var(--ink-3);
-}
-
 .cast-roster-actions {
   display: flex;
   flex-wrap: wrap;
