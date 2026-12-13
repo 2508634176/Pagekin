@@ -77,6 +77,7 @@ export function claimUnsavedEdits({ projectPath, projectId }: ProjectSessionCont
   projectIdByKey.set(projectPath, projectId)
   unsubscribe ??= useEditorStore.subscribe((current, previous) => {
     if (current.tabs === previous.tabs && current.draftLedgers === previous.draftLedgers) return
+    rememberRosterRevisions()
     if (savedOrDiscarded(current, previous)) void flushUnsavedEdits()
     else nextWrite ??= setTimeout(() => void flushUnsavedEdits(), WRITE_INTERVAL_MS)
   })
