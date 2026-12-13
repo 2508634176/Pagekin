@@ -42,6 +42,12 @@ The installer is not code-signed, so Windows may show "Windows protected your PC
 1. Select "More info".
 2. Select "Run anyway".
 
+### Smart App Control on Windows 11 blocked Pagekin
+
+Some Windows 11 PCs have Smart App Control turned on. It blocks unsigned apps and offers no "Run anyway" option. Pagekin is not code-signed, so on these PCs it may not install or open. Microsoft states that [individual apps can't be allowed at this time](https://support.microsoft.com/en-us/windows/smart-app-control-frequently-asked-questions-285ea03d-fa88-4d56-882e-6698afdb7003).
+
+To check, open "Windows Security → App & browser control" and see whether Smart App Control is "On". It protects the whole PC, so we don't recommend turning it off just to install Pagekin. Use a PC where it isn't on instead.
+
 ### Antivirus software blocked or deleted a file
 
 Pagekin reads and writes files through its file helper, `resources\security\windows-safe-file-system.exe` in the installation folder. Antivirus software, such as Microsoft Defender, Huorong, or 360, may delete this file by mistake or block it from running. If you see "Pagekin is missing a file" at startup, or "Pagekin’s file helper won’t run" later, this is probably the cause. Your books are safe, and the setup and chapters you write yourself still save. Restore this file, or mark it as trusted, to use AI writing, import files, and export novels again.
@@ -102,7 +108,7 @@ The Linux build is a preview. Since 1.5.6, you can download it from the page abo
 
 2. Update: the Linux build has no in-app updates. Download the new deb, quit Pagekin, and run the same command with the new file. It installs over the old version. Your books and settings are kept.
 3. Uninstall: run `sudo apt remove ai-novel-writer`. Your books and settings are not deleted.
-4. Save (Ctrl+S) before you log out, restart, or shut down. If you have unsaved changes, Ubuntu's default GNOME desktop tells you so in its confirmation dialog. Other desktops don't. If you continue, or the 60-second countdown ends, unsaved changes are lost.
+4. Save (Ctrl+S) before you log out, restart, or shut down. If you have unsaved changes, Ubuntu's default GNOME desktop tells you so in its confirmation dialog. Other desktops don't. If you continue, or the 60-second countdown ends, the changes are not saved to the book. Pagekin returns them when you reopen the book, but the last few seconds of typing may be lost.
 5. Chinese input: the built-in ibus works. With fcitx5, a word you are still composing is lost if you type punctuation right away. Press Space to commit the word first, or start Pagekin from a terminal with `ai-novel-writer --ozone-platform=x11`.
 6. Secrets: model API keys are stored in plain text in a configuration file under your home folder, readable only by your system account. The cloud backup password is encrypted with the system keyring. With automatic login, the system asks you to unlock the keyring first. If you don't, a saved password can't be used and you enter it again. A newly entered password lasts only until you quit.
 
