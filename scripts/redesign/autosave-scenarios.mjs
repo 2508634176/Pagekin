@@ -14,8 +14,9 @@ const WRITTEN = '\u3000\u3000灯塔外起了雾。'
 
 const editsDirectories = roots => fs.readdirSync(roots.root, { recursive: true, withFileTypes: true })
   .filter(entry => entry.isDirectory() && entry.name === 'unsaved-edits').map(entry => path.join(entry.parentPath, entry.name))
-const stored = roots => editsDirectories(roots).flatMap(directory => fs.readdirSync(directory)
-  .filter(name => name.endsWith('.json')).map(name => JSON.parse(fs.readFileSync(path.join(directory, name), 'utf8'))))
+const storedFiles = (roots, suffix) => editsDirectories(roots).flatMap(directory => fs.readdirSync(directory)
+  .filter(name => name.endsWith(suffix)).map(name => path.join(directory, name)))
+const stored = roots => storedFiles(roots, '.json').map(file => JSON.parse(fs.readFileSync(file, 'utf8')))
 const storedText = roots => JSON.stringify(stored(roots))
 
 async function until(check, label, limit = 8_000) {
@@ -64,9 +65,6 @@ async function editCharacterAge(page, age) {
   await input.fill(age)
   return input
 }
-
-const storedFiles = (roots, suffix) => editsDirectories(roots).flatMap(directory => fs.readdirSync(directory)
-  .filter(name => name.endsWith(suffix)).map(name => path.join(directory, name)))
 
 async function reopenWithNotice(context, text, shot) {
   await stage.cover(context.page, BOOK).click()
