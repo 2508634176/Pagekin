@@ -7,6 +7,7 @@ import { FAKE_MODEL } from './fake-model.mjs'
 import * as stage from './pages/stage.mjs'
 import { chromeContrastFailures, seedStageSample } from './scenarios.mjs'
 import { STAGE_SAMPLE } from './stage-sample.mjs'
+import { contrastRatios } from './star-prompt-scenarios.mjs'
 
 const ENDPOINT_VARIABLE = 'AI_NOVEL_USAGE_STATS_TEST_ENDPOINT'
 const CHINESE = /\p{Script=Han}/u
@@ -15,6 +16,7 @@ const REQUEST_HEADERS = ['accept', 'accept-encoding', 'accept-language', 'connec
 const notice = page => page.getByRole('dialog', { name: '参与软件改进计划' })
 const statsRow = page => stage.root(page).locator('.stage-set-row').filter({ hasText: '参与软件改进计划' })
 const assertWording = async shown => assert.doesNotMatch(await shown.innerText(), /数据收集|收集|统计|orz\.md/u, '界面里没有容易误会的字眼和接收地址')
+const CONTENTS_TEXT = ['.usage-stats-contents p', '.usage-stats-contents h3', '.usage-stats-field', '.usage-stats-field code', '.usage-stats-link']
 const pause = ms => new Promise(resolve => { setTimeout(resolve, ms) })
 
 async function arrived(received, count) {
@@ -85,7 +87,7 @@ export const USAGE_STATS_SCENARIOS = {
     await assertWording(notice(context.page))
     await shoot('usage-stats-notice-contents')
     await notice(context.page).locator('.usage-stats-newcomer').last().scrollIntoViewIfNeeded()
-    const contentsContrast = await chromeContrastFailures(context.page)
+    await contrastRatios(context.page, ['.pi-dialog-text', ...CONTENTS_TEXT], '.stage-dialog ')
     await shoot('usage-stats-notice-contents-end')
     assert.deepEqual(received, [], '没点「参与」之前一个请求也没发')
     assert.equal(globalFile(roots.canonical, 'usage-stats.json'), undefined, '没点「参与」之前什么都没记')
@@ -109,7 +111,7 @@ export const USAGE_STATS_SCENARIOS = {
     await statsRow(context.page).getByRole('button', { name: '查看详细内容' }).click()
     await statsRow(context.page).getByText('参与后会发的原文').scrollIntoViewIfNeeded()
     await shoot('usage-stats-contents-1024')
-    assert.deepEqual([...contrast, ...contentsContrast], [], '文字对比度不足')
+    assert.deepEqual(contrast, [], '文字对比度不足')
   } },
 
   'usage-stats-report': { model: true, setup: context => seedStageSample(context, { landOnChapter3: false, beforeReload: async ({ page, invoke, path: projectPath, session }) => {
@@ -134,7 +136,7 @@ export const USAGE_STATS_SCENARIOS = {
     await assertWording(statsRow(context.page))
     const shown = (await statsRow(context.page).locator('.usage-stats-field code').allTextContents()).map(line => JSON.parse(`{${line}}`))
     await statsRow(context.page).locator('.usage-stats-contents').scrollIntoViewIfNeeded()
-    assert.deepEqual(await chromeContrastFailures(context.page), [], '「查看详细内容」文字对比度不足')
+    await contrastRatios(context.page, CONTENTS_TEXT)
     await shoot('usage-stats-contents')
     assert.deepEqual(received, [], '已有模型和作品的人不发新用户进度，这一周的也还没发')
 
@@ -206,7 +208,7 @@ export const USAGE_STATS_SCENARIOS = {
       assert.equal((await invoke(context.page, 'config:set', { locale })).success, true)
       await reload()
       await pause(1_500)
-      assert.equal(await context.page.getByRole('dialog').count(), 0, `${locale} 启动后没有弹窗`)
+      assert.equal(await context.page.getByRole('dialog').count(), 0, `${locale} 重新载入后没有弹窗`)
       await stage.root(context.page).getByRole('banner').getByRole('button', { name: locale === 'en-US' ? 'Settings' : '設定', exact: true }).click()
       await context.page.getByRole('navigation', { name: sections }).getByRole('button', { name: about, exact: true }).click()
       const titles = await stage.root(context.page).locator('.stage-set-row-title').allInnerTexts()
