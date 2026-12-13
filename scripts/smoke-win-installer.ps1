@@ -152,7 +152,6 @@ function New-AiNovelOfficialJourneyScratch {
   $ownerBase64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(($owner | ConvertTo-Json -Compress)))
   New-Item -ItemType Directory -Path $parent -Force | Out-Null
   $node = (Get-Command node -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-  # Non-recursive mkdir is exclusive: an existing task directory is never reused or overwritten.
   & $node -e "const fs = require('node:fs'); fs.mkdirSync(process.argv[1]); fs.writeFileSync(require('node:path').join(process.argv[1], '.vibe-owner.json'), Buffer.from(process.argv[2], 'base64'), { flag: 'wx' });" $scratch $ownerBase64
   if ($LASTEXITCODE -ne 0) { throw "Cannot exclusively create owned official A11 scratch: $scratch" }
   return $scratch
@@ -341,10 +340,6 @@ function Get-AiNovelUtf8NonEmptyLines {
     return @()
   }
 
-  # Windows PowerShell 5.1 treats UTF-8 without a BOM as the active ANSI code
-  # page when Get-Content has no explicit encoding. Electron writes UTF-8 JSON
-  # without a BOM, so decode its bytes ourselves and explicitly strip an
-  # optional UTF-8 BOM before ConvertFrom-Json sees the evidence.
   [byte[]]$bytes = [System.IO.File]::ReadAllBytes($Path)
   $offset = if (
     $bytes.Length -ge 3 -and
@@ -515,10 +510,6 @@ function Invoke-AiNovelMonitoredExecutable {
     $startParameters.WindowStyle = 'Hidden'
   }
   $process = Start-Process @startParameters
-  # Windows PowerShell can discard the native process handle after an
-  # unobserved child exits, leaving ExitCode empty even after WaitForExit().
-  # Materialize the handle while the child is alive so finalization below can
-  # read the actual exit status.
   [void]$process.Handle
   $operationProcessIds = [System.Collections.Generic.HashSet[int]]::new()
   $operationProcessStartTimeTicks = @{}
@@ -569,7 +560,6 @@ function Invoke-AiNovelMonitoredExecutable {
       Start-Sleep -Milliseconds 100
     }
 
-    # Take one final desktop snapshot after the complete quiet period before accepting the exit.
     Assert-NoNewInstallerErrorWindow `
       -TargetProcessIds $operationProcessIds `
       -TargetProcessStartTimeTicks $operationProcessStartTimeTicks `
@@ -602,9 +592,6 @@ function Invoke-AiNovelMonitoredExecutable {
 function Invoke-AiNovelPackagedVectorSmoke {
   param([Parameter(Mandatory = $true)][string]$Path)
 
-  # This is a package-only bridge, not a general application command: the
-  # installed executable receives no paths, only a freshly generated one-time
-  # token that must also be present in its inherited environment.
   $token = [guid]::NewGuid().ToString('N')
   $stdoutPath = Join-Path $smokeRoot 'packaged-vector-smoke.stdout'
   $stderrPath = Join-Path $smokeRoot 'packaged-vector-smoke.stderr'
@@ -696,9 +683,6 @@ function Invoke-AiNovelPackagedVectorSmoke {
 function Invoke-AiNovelPackagedOfficialHomepageSmoke {
   param([Parameter(Mandatory = $true)][string]$Path)
 
-  # The installed executable receives only a fresh one-time token. The
-  # packaged main process substitutes its shell.openExternal dependency, so the
-  # probe cannot launch a browser or depend on network availability.
   $token = [guid]::NewGuid().ToString('N')
   $stdoutPath = Join-Path $smokeRoot 'packaged-official-homepage-smoke.stdout'
   $stderrPath = Join-Path $smokeRoot 'packaged-official-homepage-smoke.stderr'
@@ -997,8 +981,6 @@ try {
       Invoke-AiNovelV110Fixture -Mode seed | Out-Null
     }
     else {
-      # Keep the v0.2.5 fixture and its receipt meaning unchanged:
-      # {project}\.vela\vela.db with all 11 v0.2.5 tables and representative records.
       Invoke-AiNovelUpgradeDataFixture -Mode seed -ProjectRoot $upgradeFixtureRoot -SettingsPath $globalConfig | Out-Null
       Invoke-AiNovelUpgradeDataFixture -Mode validate-legacy -ProjectRoot $upgradeFixtureRoot -SettingsPath $globalConfig | Out-Null
       $upgradeFixtureSeeded = $true
@@ -1124,7 +1106,6 @@ $currentInstallCompleted = $true
     AcceptanceDirectory = $script:aiNovelAcceptanceDirectory
     ExpectedVersion = [string]$packageJson.version
   }
-  # ADR 0020 requires a new imported copy; project:open must still reject the old root.
   if ($V110InstalledUpgrade) { $appSmokeParameters.UserDataPath = $sharedUserData }
   & (Join-Path $PSScriptRoot 'smoke-win-app.ps1') @appSmokeParameters
 
@@ -1248,8 +1229,6 @@ catch {
     -ObservedProcessIds @($observedProcessIds)
 }
 finally {
-  # 本次安装没完成时，留下的可能是升级前的旧版本，它的卸载程序与 exe 还是旧名。
-  # 卸载程序与 exe 从同一个产品名推出，不靠拆文件名。
   $installedProduct = Get-AiNovelProductNames |
     ForEach-Object { [pscustomobject]@{
       Uninstaller = Join-Path $installRoot "Uninstall $_.exe"

@@ -294,8 +294,6 @@ test('isolated production commands persist the selected phase operations', async
     assert.ok(Array.isArray(contextSelection.optionalPredecessors) && contextSelection.optionalPredecessors.length > 0,
       'OPTIONAL_PREDECESSORS_NOT_REGISTERED')
   }
-  // 长设定只在预注册语义源里存在的场景携带；它作为作者资料进入受预算的必需材料。
-  // 场景 revision 登记的附加行（如 post-UI 的【第1章必现】）只追加到作者世界设定，其余 revision 字节不变。
   const authorSetting = planningRun ? planningSource.rows.core.world_setting : scenarioAuthorSetting(scene, request.scenarioRevision)
   if (reviewedRun) assert.ok(scenarioAuthorSettingLines(scene, request.scenarioRevision).length, 'REVIEWED_SCENARIO_AUTHOR_LINE_MISSING')
   const load = relative => import(/* @vite-ignore */ pathToFileURL(path.join(target.repositoryRoot, relative)).href)
@@ -837,7 +835,6 @@ test('isolated production commands persist the selected phase operations', async
         version: record.version, content: full.content, ...(fullRun && aiReviewRun ? { status: full.status } : {}), marker: record.marker, required: record.required,
         materialContentHash: record.materialContentHash })
     }
-    // Accepted is an experiment endpoint, not a finalized chapter. Re-read the real row before each consumer.
     const readAcceptedPredecessor = async () => {
       if (!fullRun || !aiReviewRun || request.chapterNumber === 1) return null
       const previous = await invoke('db:draft-get-full', request.predecessor.draftId, project.rootPath, session)
@@ -1561,7 +1558,6 @@ test('isolated production commands persist the selected phase operations', async
             issues.forEach((item, index) => { text = text.replace(`清晨，林澄核对第${index + 1}行登记，发现日期异常。`, item.quote) })
           }
         }
-        // Development transport exercises the existing product recovery branches; real/frozen requests never enter here.
         if (request.development && request.mode === 'synthetic') {
           const purpose = (actual ?? observedIpc).purpose
           if (planningRun && request.syntheticPlanning) {
@@ -1801,7 +1797,6 @@ test('isolated production commands persist the selected phase operations', async
       let command
       if (continuityRun && ['chapter_notes', 'character_cards'].includes(operationKind)) {
         const predecessor = predecessorReadbacks.find(item => item.required)
-        // 恢复案只在副本内重新定稿后才登记后处理：否则只会读回恢复前已冻结的旧效果。
         if (restorationKind) assert.ok(receipt.restoration?.sourceReplacement, 'RESTORED_POST_PROCESS_WITHOUT_REFINALIZE')
         const readback = await invoke('db:continuity-read-source', predecessor.draftId, project.rootPath, session)
         assert.equal(readback.status, 'valid', 'FINALIZATION_SOURCE_NOT_CURRENT')

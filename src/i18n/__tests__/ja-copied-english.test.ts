@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest'
 import { enUS } from '../messages/en-US'
 import { jaJP } from '../messages/ja-JP'
 
-/** 日文界面里本来就照写英文的值：品牌名、文件格式、模型参数名这类专有名词。 */
 const PROPER_NOUNS: ReadonlySet<string> = new Set([
   'app.windowTitle',
 ])

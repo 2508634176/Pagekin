@@ -38,7 +38,6 @@ export async function readConsistencyPreflight(
   const exemptions = await ipc.invokeWithProjectSession(
     session, 'db:consistency-exemption-list', session.projectPath,
   )
-  // 回执和关系节点读不出来时只少一类提示，不影响其他提示，也不影响写作。
   const hints = await ipc.invokeWithProjectSession(
     session, 'db:blueprint-relationship-hints', [...blueprints], session.projectPath,
   ).catch((): Record<number, unknown> => ({}))

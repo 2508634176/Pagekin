@@ -49,7 +49,6 @@ function isProjectScopedChannel(channel: string): boolean {
     || channel === 'project:overview-current'
 }
 
-/** finalization-client 另走定稿通道，不经此处。 */
 async function invokeWithSession<C extends InvokeChannel>(
   channel: C,
   args: AllInvokeChannels[C]['args'],

@@ -104,7 +104,6 @@ export interface ConfigChannels {
   }
 }
 
-/** 更新失败过 IPC 只带码和目录说明；能否重试由主进程判定，和码分开带。 */
 export type UpdateIpcResult<T> = Omit<T, 'error'> & { failure?: Failure; retryable?: boolean }
 
 export interface UpdateChannels {
@@ -1229,7 +1228,6 @@ export interface ImportChannels {
       inspection?: ImportInspectionSummary
       preparation?: ImportRunPreparationResult
       failure?: Failure
-      /** 失败说明所用语言；续上未完成的导入时沿用原运行的语言。 */
       locale?: ImportRunLocale
     } | null
   }

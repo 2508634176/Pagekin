@@ -550,7 +550,7 @@ export class GenerationRunRepository {
         if (composition === undefined) composition = this.compositionFrom(read);
         const sourceExpected = plotOutlineExpected(run.binding.sourceManifest.plotOutlineSource);
         let confirmedPrefix: string | null = null;
-        try { confirmedPrefix = plotOutlineConfirmedPrefix(sourceExpected, policy.range); } catch { /* source-invalid */ }
+        try { confirmedPrefix = plotOutlineConfirmedPrefix(sourceExpected, policy.range); } catch { }
         const acceptedCount = composition?.chapters?.length ?? 0;
         const chapter = policy.range.from + acceptedCount;
         const rows = this.db().prepare("SELECT attempt_id,json_extract(usage_receipt_json,'$.purpose') AS purpose FROM generation_attempts WHERE run_id=? AND json_extract(usage_receipt_json,'$.purpose') IN (?,?) ORDER BY rowid")

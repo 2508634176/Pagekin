@@ -16,7 +16,6 @@ export const M33GEN2B_SCENARIOS = {
       await reload()
       await stage.openFromLibraryEn(page, STAGE_SAMPLE.name)
       fake.replyReview(checkReply)
-      // 只伪造入参，让主进程 owner 真实拒绝，失败仍走 handle()。
       assert.ok(await app.evaluate(({ ipcMain }) => {
         const handlers = ipcMain._invokeHandlers
         const original = handlers.get('graph-generation:execute')

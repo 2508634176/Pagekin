@@ -1,5 +1,3 @@
-/* ================= 设置页 ================= */
-/* 结构见 prototype/settings*.html：左侧按常用、高级、其他分组，右侧一页；视觉用纸墨令牌。 */
 .stage-settings {
   flex: 1;
   min-width: 0;
@@ -70,7 +68,6 @@
   text-overflow: ellipsis;
 }
 
-/* 必需页的小签：平时是一枚淡墨签，没配好时换成提醒色，导航里一眼看出还差哪一步 */
 .stage-set-required {
   flex: none;
   display: inline-flex;
@@ -88,7 +85,6 @@
 .stage-set-required[data-missing] {
   background: var(--warn-soft);
   box-shadow: none;
-  /* 11px 小字压在提醒底色上，纯提醒色只有 4.4:1；掺一点墨色把对比拉过 4.5 */
   color: color-mix(in srgb, var(--warn) 80%, var(--ink));
 }
 
@@ -143,7 +139,6 @@
   gap: var(--s-4) var(--s-6);
 }
 
-/* 中文的最小内容宽度只有一个字：不给底线时，窄窗口下标题会被右侧按钮挤成一字一行；放不下就让按钮换到下一行 */
 .stage-set-head-text {
   flex: 1 1 16em;
   min-width: 0;
@@ -162,7 +157,6 @@
   color: var(--ink-2);
 }
 
-/* ---------- 设置行 ---------- */
 .stage-set-rows {
   display: flex;
   flex-direction: column;
@@ -324,7 +318,6 @@
   color: var(--ink);
 }
 
-/* ---------- 模型列表 ---------- */
 .stage-set-models {
   list-style: none;
   margin: 0;
@@ -474,7 +467,6 @@
   color: var(--ink-3);
 }
 
-/* ---------- 网络代理 ---------- */
 .stage-set-form {
   display: grid;
   grid-template-columns: 160px minmax(0, 1fr) 120px;
@@ -514,7 +506,6 @@
   color: var(--ok);
 }
 
-/* ---------- 关于与更新 ---------- */
 .stage-set-about {
   display: flex;
   align-items: center;
