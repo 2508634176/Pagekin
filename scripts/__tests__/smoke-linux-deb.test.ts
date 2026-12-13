@@ -17,6 +17,7 @@ describe('安装后的沙箱检查', () => {
 
   it.each([
     ['没有渲染进程', [main]],
+    ['没有主进程', [renderer]],
     ['渲染进程没有 seccomp 过滤', [main, { ...renderer, seccomp: 0 }]],
     ['AppArmor 配置没有套用到主进程', [{ ...main, apparmor: 'unconfined' }, renderer]],
     ['主进程带了 --no-sandbox', [{ ...main, args: [...main.args, '--no-sandbox'] }, renderer]],

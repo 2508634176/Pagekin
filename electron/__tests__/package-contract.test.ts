@@ -54,10 +54,10 @@ describe('release dependency contract', () => {
     expect(safeFileSystem).toContain('electron.app.isPackaged === true')
   })
 
-  it('builds the Linux package only as a deb with an English file name and a noreply maintainer', () => {
+  it('builds the Linux package only as an x64 deb with an English file name and a noreply maintainer', () => {
     const builder = readFileSync('electron-builder.json5', 'utf8')
     const linux = builder.slice(builder.indexOf('"linux":'))
-    expect(linux).toContain('"target": ["deb"]')
+    expect(linux).toContain('"target": [{ "target": "deb", "arch": ["x64"] }]')
     expect(linux).toContain('"artifactName": "ai-novel-writer-linux-x64-${version}.${ext}"')
     expect(linux.match(/[\w.+-]+@[\w.-]+/g)).toEqual(['257484394+EthanYoQ@users.noreply.github.com'])
     expect(linux).toContain(`"StartupWMClass": "${(pkg as { name?: string }).name}"`)
