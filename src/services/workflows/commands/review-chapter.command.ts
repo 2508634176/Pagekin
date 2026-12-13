@@ -163,10 +163,8 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
         '[Hard requirement] Output one complete review JSON with root fields summary, items and goalReviews: summary within 120 characters; items 1–10 entries in category, quote, description, severity order (error|warning|pass), with evidence and explanation before severity; description within 200 characters; quote is optional only for pass and required (≤160 characters) for error/warning. Use error/warning only when description identifies a specific objective defect in the current draft. If the conclusion is reasonable, meets requirements, or no issue found, use pass or omit the item. If the whole draft has no specific issue, keep one pass item. Still report genuine objective problems as error/warning according to their severity. goalReviews must cover the original frozen checklist above with id, status, description and evidence, without the general items count limit; use only the original draft for evidence. No fields outside these contracts, Markdown, explanation, or reasoning.')
       raw = await generate('review-chapter-rebuild', [instruction,
         promptLanguageText(language, '【原始审稿任务】', '[Original review task]'), reviewPrompt, contract].join('\n\n'))
-      try { parseReviewGenerationResult(raw) } catch (error) {
-        throw authorError(params.context.interfaceLocale, { note: error instanceof SyntaxError
-          ? note('AI 两次给的审稿结果都不能用，没有保存。请重试。', 'Both AI review results were unusable, so no report was saved. Try again.', 'AI のレビュー結果が 2 回とも使えず、保存していません。もう一度お試しください。')
-          : note('AI 两次给的审稿结果都不能用，没有保存。请重试。', 'Both AI review results were unusable, so no report was saved. Try again.', 'AI のレビュー結果が 2 回とも使えず、保存していません。もう一度お試しください。') })
+      try { parseReviewGenerationResult(raw) } catch {
+        throw authorError(params.context.interfaceLocale, { note: note('AI 两次给的审稿结果都不能用，没有保存。请重试。', 'Both AI review results were unusable, so no report was saved. Try again.', 'AI のレビュー結果が 2 回とも使えず、保存していません。もう一度お試しください。') })
       }
     }
     return this.commitReview(prepared, params)

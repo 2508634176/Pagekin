@@ -706,7 +706,7 @@ describe('写作此章弹层', () => {
     await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
     await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
     const alert = page.getByRole('dialog', { name: '本次写作选项' }).getByRole('alert')
-    await expect.element(alert).toHaveTextContent('处理「定稿后处理」里失败的步骤')
+    await expect.element(alert).toHaveTextContent('处理没完成的步骤')
     expect(textColor(alert.element())).toBe(dangerColor())
     expect(startWorkflow).not.toHaveBeenCalled()
   })

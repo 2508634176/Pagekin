@@ -94,7 +94,7 @@ export const OUTLINE_FIX_SCENARIOS = {
     await arch.startGenerate(page)
     await untilRunEnds(page, before, '生成情节大纲')
     await runSheet.openFromPalette(page)
-    assert.equal(await runSheet.sheet(page).getByText('第 4 章两次都没写成完整的单章大纲', { exact: false }).count(), 0, '第 4 章两次都被拒，停在重试用尽')
+    assert.equal(await runSheet.sheet(page).getByText('第 4 章两次没写好', { exact: false }).count(), 0, '第 4 章两次都被拒，停在重试用尽')
     const synopsis = await readSynopsis(context)
     assert.ok(chapterAt(synopsis, 4) && chapterAt(synopsis, 4) !== entry(4, '作者'), '第 4 章换成了新生成的内容')
     assert.equal(chapterAt(synopsis, 5), entry(5, '作者'), '第 5 章没有被改动')

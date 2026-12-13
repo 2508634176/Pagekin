@@ -30,7 +30,6 @@ import {
   workflowUiLocale,
   workflowUiText,
   workflowWritingLanguage,
-  workflowMainProcessError,
 } from '../workflow-project-session'
 import { characterArchitecturePrompts, promptLanguageText } from '../../prompt-language'
 import { stripThinkingTags } from '../workflow-utils'
@@ -50,7 +49,7 @@ import {
   isGeneratedGlobalGuidanceValid,
   mergeExpandedNovelConfig,
 } from '../novel-config-expansion'
-import { authorError, catalogNote, errorCodeOf, failureText, reasonOf, writtenNote } from '../../../i18n/app-errors'
+import { authorError, catalogNote, errorCodeOf, failureText, reasonOf, writtenNote, titledFallback } from '../../../i18n/app-errors'
 import { AuthorError, authorOwned, failureCode, note, type AuthorNote, type Failure, type FailureCode } from '../../../shared/failure'
 import type { ErrorDisplayLocale } from '../../../i18n/types'
 import { pluralEn } from '../../../shared/plural-en'
@@ -643,7 +642,7 @@ async function writeArchToDb(
     ? await ipc.invokeWithProjectSession(projectSession, 'db:project-core-commit-generated', { data: { [key]: cleanContent }, generationRunHandle }, expectedProjectPath)
     : await ipc.invokeWithProjectSession(projectSession, 'db:project-core-update', { [key]: cleanContent }, expectedProjectPath)
   if (!result.success) {
-    throw workflowMainProcessError(context.interfaceLocale, specificWriteFailure(result), '故事架构写入数据库失败', 'Failed to write story architecture to the database.', '物語の構成をデータベースに保存できませんでした。')
+    throw authorError(context.interfaceLocale, titledFallback(note('架构没保存', 'The architecture was not saved.', '物語の構成は保存されていません。'), specificWriteFailure(result)))
   }
 
   const { globalEventBus } = await import('../../../shared/event-bus')

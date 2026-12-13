@@ -480,7 +480,7 @@ describe('蓝图阶段', () => {
     await renderPage()
 
     const notice = page.getByText('第 1～2 章还没写，后面却已有正文').element().closest('.pi-notice')
-    expect(notice?.textContent).toContain('只是缺这几章时，请从第 1 章起逐章写。点「写第 1 章」补上。')
+    expect(notice?.textContent).toContain('请从第 1 章起逐章写。点「写第 1 章」补上。')
     expect(notice?.textContent).not.toContain('这一章')
     await expect.element(page.getByRole('button', { name: '写第 1 章' })).toBeVisible()
     expect(page.getByRole('button', { name: '写第 2 章' }).query()).toBeNull()
@@ -496,8 +496,8 @@ describe('蓝图阶段', () => {
     await act(async () => useLocaleStore.setState({ locale: 'en-US' }))
 
     const notice = page.getByText('Chapters 1–2 were deleted').element().closest('.pi-notice')
-    expect(notice?.textContent).toContain('Write them one at a time from Chapter 1; each opens once the one before it is finalized.')
-    expect(notice?.textContent).toContain('Chapter 1’s blueprint is gone too. Choose “Add chapter 1 blueprint”')
+    expect(notice?.textContent).toContain('Write them one at a time from chapter 1.')
+    expect(notice?.textContent).toContain('Its blueprint is gone too. Choose “Add chapter 1 blueprint”')
     expect(notice?.textContent).not.toContain('Its blueprint')
     await expect.element(page.getByRole('button', { name: 'Add chapter 1 blueprint' })).toBeVisible()
   })
@@ -1269,7 +1269,7 @@ describe('蓝图阶段', () => {
     await act(async () => dialog.getByLabelText('蓝图起始章').fill('5'))
     await act(async () => dialog.getByLabelText('蓝图结束章').fill('7'))
     await act(async () => dialog.getByRole('button', { name: '开始生成' }).click())
-    await expect.element(dialog.getByRole('alert')).toHaveTextContent('还没有「故事前提」')
+    await expect.element(dialog.getByRole('alert')).toHaveTextContent('请先到「架构」生成故事前提')
     await expect.element(dialog.getByLabelText('蓝图起始章')).toHaveValue(5)
     await expect.element(dialog.getByLabelText('蓝图结束章')).toHaveValue(7)
   })

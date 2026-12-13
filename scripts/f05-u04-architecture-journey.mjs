@@ -517,7 +517,7 @@ async function main() {
     await showRunHistory(page)
     const latestRun = historyRows(page).first()
     if (await latestRun.locator('.run-history-row').getAttribute('aria-expanded') !== 'true') await latestRun.locator('.run-history-row').click()
-    await latestRun.getByText('本次结果已保留为候选，没写入正式世界观', { exact: false }).first()
+    await latestRun.getByText('中途改过设定，世界观没有替换', { exact: false }).first()
       .waitFor({ state: 'visible' })
     pass('U04.A08-source-change', 'U04.A08', 'Changing premise while the worldbuilding run was streaming rejected the stale formal write and retained a candidate',
       { changedSource: 'coreOutline', formalUnchanged: true })

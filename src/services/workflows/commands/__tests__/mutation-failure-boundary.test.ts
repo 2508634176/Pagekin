@@ -377,7 +377,7 @@ describe('workflow mutation failure boundaries', () => {
       step: {},
       context: context(),
       callbacks: callbacks(),
-    })).rejects.toThrow('定稿已提交、实体稿待发布：正文文件夹里已有这一章的文件且内容不同')
+    })).rejects.toThrow('已定稿，正文文件没写出：正文文件夹里已有这一章的文件且内容不同')
     expect(finalizationClient.commitFinalizationSnapshot).toHaveBeenCalledWith(
       expect.objectContaining({ content: '编辑器冻结正文', contentRevision: 8 }),
     )
@@ -446,7 +446,7 @@ describe('workflow mutation failure boundaries', () => {
       step: {},
       context: context(),
       callbacks: stepCallbacks,
-    })).rejects.toThrow('定稿事务未提交')
+    })).rejects.toThrow('没有定稿')
     expect(finalizationClient.commitFinalizationSnapshot).toHaveBeenCalledWith(
       expect.objectContaining({ content: '编辑器冻结正文', contentRevision: 8 }),
     )

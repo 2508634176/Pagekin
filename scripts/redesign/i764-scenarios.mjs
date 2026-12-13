@@ -63,7 +63,7 @@ export const I764_SCENARIOS = {
     await arch.selectOnly(page, ['synopsis'])
     await arch.startGenerate(page)
     await runSheet.openFromPalette(page)
-    await runSheet.lastRun(page).getByText('第 3 章两次都没写成完整的单章大纲', { exact: false }).waitFor({ timeout: 90_000 })
+    await runSheet.lastRun(page).getByText('第 3 章两次没写好', { exact: false }).waitFor({ timeout: 90_000 })
     const shown = await runSheet.sheet(page).innerText()
     assert.match(shown, /第 3 章两次没写好，原大纲没变。请到恢复稿接着生成。/u)
     assert.match(shown, /缺第 3–5 章/u)

@@ -340,7 +340,7 @@ describe('架构阶段', () => {
 
     await range(20, 24)
     expect(mark('synopsis')).toBe('范围无效')
-    expect(issue()).toContain('请从第 17 章续写')
+    expect(issue()).toContain('请从第 17 章或更早开始')
     expect(submit().disabled).toBe(true)
     await act(async () => submit().click())
     expect(started).not.toHaveBeenCalled()

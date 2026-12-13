@@ -39,9 +39,9 @@ vi.mock('../kb-controller', () => ({ getEmbeddingConfig: () => null, getRerankCo
 import { registerGenerationController } from '../generation-controller'
 import { registerFinalizationController } from '../finalization-controller'
 import { ModelExecutionLeaseRegistry } from '../../services/model-execution-lease'
-import { appErrorMessage, displayedErrorMessage, receivedIpcResult } from '../../../src/i18n/app-errors'
+import { appErrorMessage, authorError, displayedErrorMessage, receivedIpcResult, titledFallback } from '../../../src/i18n/app-errors'
 import { workflowMainProcessError } from '../../../src/services/workflows/workflow-project-session'
-import type { Failure } from '../../../src/shared/failure'
+import { note, type Failure } from '../../../src/shared/failure'
 import type { InterfaceLocale } from '../../../src/i18n/types'
 import { shown } from '../../../src/i18n/__tests__/shown-locale'
 
@@ -62,12 +62,14 @@ async function thrownText(pending: Promise<unknown>, locale: InterfaceLocale, sh
 async function finalizationText(pending: Promise<unknown>, locale: InterfaceLocale, summary: typeof NOT_COMMITTED | typeof PUBLICATION_PENDING | typeof NOT_REPUBLISHED): Promise<string> {
   const result = receivedIpcResult(await pending) as { success: boolean; failure?: Failure }
   expect(result.success).toBe(false)
-  return workflowMainProcessError(shown(locale), result.failure, summary[0], summary[1], summary[2]).message
+  return summary === NOT_COMMITTED
+    ? authorError(shown(locale), titledFallback(note(NOT_COMMITTED[0], NOT_COMMITTED[1], NOT_COMMITTED[2]), result.failure)).message
+    : workflowMainProcessError(shown(locale), result.failure, summary[0], summary[1], summary[2]).message
 }
 
-const NOT_COMMITTED = ['定稿事务未提交', 'The finalization transaction was not committed.', '定稿を確定できませんでした。'] as const
-const PUBLICATION_PENDING = ['定稿已提交、实体稿待发布', 'Finalization was committed, but manuscript publication is still pending.', '定稿は確定しましたが、原稿ファイルへの反映は保留中です。'] as const
-const NOT_REPUBLISHED = ['实体稿没有重新发布', 'The manuscript was not published again.', '原稿ファイルは再公開されませんでした。'] as const
+const NOT_COMMITTED = ['没有定稿', 'The chapter was not finalized.', '定稿されていません。'] as const
+const PUBLICATION_PENDING = ['已定稿，正文文件没写出', 'Finalized, but the manuscript file was not written.', '定稿は確定しましたが、原稿ファイルへの反映は保留中です。'] as const
+const NOT_REPUBLISHED = ['正文文件没有重新写出', 'The manuscript file was not written again.', '原稿ファイルは再公開されませんでした。'] as const
 
 const ownerFails = (method: string, error: Error) => { mocks.owner[method] = vi.fn(() => { throw error }) }
 
@@ -132,15 +134,15 @@ const VERBATIM: ReadonlyArray<readonly [string, () => Promise<string>, string]> 
   ['这一稿已用不同内容定稿', () => {
     mocks.finalize.mockResolvedValue({ success: false, committed: false, error: 'FINALIZATION_COMMIT_CONFLICT' })
     return finalizationText(invoke('finalization:commit', snapshot), 'zh-CN', NOT_COMMITTED)
-  }, '定稿事务未提交：这一稿已经用不同的内容定稿过，已拒绝覆盖。请刷新后查看已定稿的正文。'],
+  }, '这一稿已经用不同的内容定稿过，已拒绝覆盖。请刷新后查看已定稿的正文。'],
   ['重试时定稿记录已不在', () => {
     mocks.retry.mockResolvedValue({ success: false, committed: false, finalizationId: 'f-3', error: 'FINALIZATION_COMMIT_NOT_FOUND' })
     return finalizationText(invoke('finalization:retry', 'f-3'), 'zh-CN', NOT_REPUBLISHED)
-  }, '实体稿没有重新发布：这一章的定稿记录已经不在了（可能已被删除），请刷新后再看。'],
+  }, '正文文件没有重新写出：这一章的定稿记录已经不在了（可能已被删除），请刷新后再看。'],
   ['英文界面定稿失败说不清原因时接重试句', () => {
     mocks.finalize.mockRejectedValue(sqliteFailure())
     return finalizationText(invoke('finalization:commit', snapshot), 'en-US', NOT_COMMITTED)
-  }, 'The finalization transaction was not committed. Something unexpected went wrong. Try again.'],
+  }, 'The chapter was not finalized. Something unexpected went wrong. Try again.'],
 ]
 
 describe('角色提议、定稿角色与审稿修订失败的说明与 master 逐字相同', () => {

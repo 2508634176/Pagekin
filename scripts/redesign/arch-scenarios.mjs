@@ -622,7 +622,7 @@ export const ARCH_SCENARIOS = {
     assert.equal((await invoke(page, 'llm:save-model', { ...FAKE_MODEL, modelName: 'gpt-4.1-mini' })).success, true)
     await recovery.getByRole('button', { name: '重新读取恢复状态' }).click()
     await recovery.getByText('不能保存，也不能继续生成').waitFor({ timeout: 20_000 })
-    assert.match(await recovery.innerText(), /请从第 1 章重新生成情节大纲/)
+    assert.match(await recovery.innerText(), /请从第 1 章重新生成/)
     assert.equal(await recovery.getByRole('button', { name: '保存恢复大纲' }).isEnabled(), false)
     assert.equal(await recovery.getByRole('button', { name: '继续生成缺少的章节' }).isEnabled(), false)
     assert.equal(await recovery.locator('.pi-btn--primary').count(), 0)
@@ -631,7 +631,7 @@ export const ARCH_SCENARIOS = {
     const card = runSheet.recovery(page).getByRole('article').filter({ hasText: /大纲恢复稿 · 第 1–5 章/ })
     await card.waitFor({ state: 'visible', timeout: 10_000 })
     const cardText = await card.innerText()
-    assert.match(cardText, /请从第 1 章重新生成情节大纲/)
+    assert.match(cardText, /请从第 1 章重新生成/)
     assert.doesNotMatch(cardText, /缺第/, '恢复卡不再同时写「缺第 3–5 章」')
     await context.shoot('orui-outline-recovery-blocked-sheet')
     return { cardText }
