@@ -56,11 +56,11 @@ ${files.map(({ name, digest }) => `- ${name}: ${digest}`).join('\n')}
 
 ### 参与软件改进计划
 
-书童有一个自愿参加的软件改进计划，只在中文界面询问，点「参与」后才开始。参与后每周匿名发送一次功能使用情况，用来决定增强哪些功能、去掉哪些功能。另含版本、系统、章数区间等少量概况，以及新用户的首次配置和写作进度。不发送写作内容、书名、提示词、文件路径和 API Key。完整清单和退出方法见[常见问题](${GUIDE}/faq.zh.md#参与软件改进计划会发送什么)，源码公开，可以自己核对。Windows 和 macOS 的 1.5.6 里，这一项叫「匿名使用统计」。
+书童有一个自愿参加的软件改进计划，只在中文界面询问，点「参与」或自己在设置里打开后才开始。参与后每周匿名发送一次功能使用情况，用来决定增强哪些功能、去掉哪些功能。另含版本、系统、章数区间等少量概况，以及新用户的首次配置和写作进度。不发送写作内容、书名、提示词、文件路径和 API Key。完整清单和退出方法见[常见问题](${GUIDE}/faq.zh.md#参与软件改进计划会发送什么)，源码公开，可以自己核对。Windows 和 macOS 的 1.5.6 里，这一项叫「匿名使用统计」。
 
 ### Software Improvement Program
 
-Pagekin has a voluntary Software Improvement Program. Only the Chinese interface asks, and it starts only after you select "参与" (Join). After you join, Pagekin sends your feature usage anonymously once a week, to help decide which features to improve and which to remove. It also sends a few general facts, such as the version, the system, and a chapter-count range, plus progress through setup and first writing for new users. It does not send your writing, book titles, prompts, file paths, or API keys. The [FAQ](${GUIDE}/faq.en.md#what-does-the-software-improvement-program-send) has the full list and how to leave. The source code is public, so you can check it yourself. In 1.5.6 for Windows and macOS, this item is called "匿名使用统计" (Anonymous usage statistics).`
+Pagekin has a voluntary Software Improvement Program. Only the Chinese interface asks, and it starts only after you select "参与" (Join) or turn it on yourself in Settings. After you join, Pagekin sends your feature usage anonymously once a week, to help decide which features to improve and which to remove. It also sends a few general facts, such as the version, the system, and a chapter-count range, plus progress through setup and first writing for new users. It does not send your writing, book titles, prompts, file paths, or API keys. The [FAQ](${GUIDE}/faq.en.md#what-does-the-software-improvement-program-send) has the full list and how to leave. The source code is public, so you can check it yourself. In 1.5.6 for Windows and macOS, this item is called "匿名使用统计" (Anonymous usage statistics).`
 }
 
 function planAppend(release, record) {
