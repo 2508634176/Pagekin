@@ -29,9 +29,9 @@ import type {
   BlueprintRangeCommitReceipt,
 } from '../../../electron/repositories/blueprint-repository'
 import { stripThinkingTags } from './workflow-utils'
-import { requireWorkflowProjectSession, workflowMainProcessError } from './workflow-project-session'
+import { requireWorkflowProjectSession } from './workflow-project-session'
 import { specificWriteFailure } from '../specific-write-failure'
-import { authorError, authorErrorOr, catalogNote, caughtFailure, errorCodeOf, failureText, resultFailure } from '../../i18n/app-errors'
+import { authorError, authorErrorOr, catalogNote, caughtFailure, errorCodeOf, failureText, resultFailure, titledFallback } from '../../i18n/app-errors'
 import { AuthorError, failureCode, note, type AuthorNote } from '../../shared/failure'
 import { planningRecoverable } from '../../shared/planning-recovery'
 import { isWorkflowCancellation, WorkflowCancelledError } from './workflow-cancellation'
@@ -226,7 +226,7 @@ export async function commitDirectoryBlueprintRange(
     expectedProjectPath,
   )
   if (!result.success || !result.receipt) {
-    throw workflowMainProcessError(interfaceLocale, specificWriteFailure(result), '提交章节蓝图失败', 'Could not commit the chapter blueprints.', '章のブループリントを保存できませんでした。')
+    throw authorError(interfaceLocale, titledFallback(note('蓝图没保存', 'The blueprints were not saved.', 'ブループリントは保存されていません。'), specificWriteFailure(result)))
   }
   globalEventBus.emit('REFRESH_RESOURCE', {
     resources: ['blueprints'],

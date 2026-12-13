@@ -277,8 +277,8 @@ async function runOneBatchChapter(
       const publication = await retryFinalizationPublication(existingFinalizationId, projectSession)
       if (!publication.success) {
         throw publication.committed
-          ? workflowMainProcessError(context.interfaceLocale, publication.failure, '定稿已提交、实体稿待发布', 'Finalization was committed, but manuscript publication is still pending.', '定稿は確定しましたが、原稿ファイルへの反映は保留中です。')
-          : workflowMainProcessError(context.interfaceLocale, publication.failure, '实体稿没有重新发布', 'The manuscript was not published again.', '原稿ファイルは再公開されませんでした。')
+          ? workflowMainProcessError(context.interfaceLocale, publication.failure, '已定稿，正文文件没写出', 'Finalized, but the manuscript file was not written.', '定稿は確定しましたが、原稿ファイルへの反映は保留中です。')
+          : workflowMainProcessError(context.interfaceLocale, publication.failure, '正文文件没有重新写出', 'The manuscript file was not written again.', '原稿ファイルは再公開されませんでした。')
       }
     }
     if (!saved?.postProcessComplete) {

@@ -393,7 +393,7 @@ describe('blueprint persistence helpers', () => {
       'directory-run-1',
       session,
       shown('en-US'),
-    )).rejects.toThrow(/^Could not commit the chapter blueprints\. Something unexpected went wrong\. Try again\.$/u)
+    )).rejects.toThrow(/^The blueprints were not saved\. Something unexpected went wrong\. Try again\.$/u)
   })
 })
 

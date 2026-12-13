@@ -244,7 +244,7 @@ Object.assign(CCH_SCENARIOS, {
     await stage.openFromLibrary(page, BOOK)
     await chapterView.open(page, 4)
     await chapterView.view(page).getByRole('button', { name: 'AI 审稿', exact: true }).click()
-    const shown = page.getByText('本章正文连同你填的要求太长', { exact: false }).first()
+    const shown = page.getByText('正文加要求太长', { exact: false }).first()
     await shown.waitFor({ state: 'visible', timeout: 120_000 })
     await shoot('ec-2-review-overflow')
     return { text: (await shown.innerText()).trim() }

@@ -45,9 +45,6 @@ function deletionSurfaceConfig(
   displayName: string,
   text: LocalizedText,
 ): DeletionSurfaceConfig {
-  const retryWhere = '在这一章的页面里'
-  const retryWhereEn = 'on this chapter’s page'
-  const retryWhereJa = 'この章のページで'
   const consequence = [
     '正文和全部版本会移到回收站，可以随时恢复。',
     '后面的章节如果用到了这一章的情节，可能要跟着改。',
@@ -69,9 +66,9 @@ function deletionSurfaceConfig(
     `「${displayName}」をゴミ箱に移しました。いつでも復元できます。`,
   )
   const partialFailure = text(
-    `已移到回收站，但没清理完。请${retryWhere}点「重试清理」。`,
-    `Moved to the trash, but cleanup is unfinished. Click “Retry cleanup” ${retryWhereEn}.`,
-    `ゴミ箱に移しましたが、片付けが終わっていません。${retryWhereJa}「片付けを再試行」をクリックしてください。`,
+    `已移到回收站，但没清理完。请到这一章点「重试清理」。`,
+    `Moved to the trash, but cleanup is unfinished. Click “Retry cleanup” on this chapter’s page.`,
+    `ゴミ箱に移しましたが、片付けが終わっていません。この章のページで「片付けを再試行」をクリックしてください。`,
   )
   const configs: Record<DeletionSurface, DeletionSurfaceConfig> = {
     draft: {

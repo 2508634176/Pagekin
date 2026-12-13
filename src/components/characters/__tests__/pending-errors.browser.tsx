@@ -68,7 +68,7 @@ it('explains a rejected proposal approval in English without the raw main-proces
   await act(async () => { await latest.proposals.decide('approve') })
   await settle()
 
-  expect(latest.proposals.error).toMatch(/cast changed/iu)
+  expect(latest.proposals.error).toMatch(/cast just changed/iu)
   expect(latest.proposals.error).not.toMatch(rawCode)
   expect(latest.proposals.error).not.toMatch(han)
 })
@@ -80,7 +80,7 @@ it('explains a rejected state suggestion in English without the raw main-process
   await act(async () => { await latest.states.decide('accept') })
   await settle()
 
-  expect(latest.states.error).toMatch(/changed after this suggestion/iu)
+  expect(latest.states.error).toMatch(/Not applied: this state was changed/iu)
   expect(latest.states.error).not.toMatch(rawCode)
   expect(latest.states.error).not.toMatch(han)
 })
@@ -93,6 +93,6 @@ it('keeps a list failure readable in English when the code has no dedicated copy
   await act(async () => root.render(<Pending />))
   await settle()
 
-  expect(latest.proposals.error).toMatch(/switched or reopened/iu)
+  expect(latest.proposals.error).toMatch(/book was switched/iu)
   expect(latest.proposals.error).not.toMatch(/Error invoking remote method/u)
 })

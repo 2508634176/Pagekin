@@ -1,6 +1,6 @@
 import { chapterTimeContinuity } from '../../../shared/chapter-time-continuity'
 import { ignoreFailure } from '../../../shared/ignore-failure'
-import { authorError, displayedErrorMessage, resultFailure } from '../../../i18n/app-errors'
+import { authorError, displayedErrorMessage, resultFailure, titledFallback } from '../../../i18n/app-errors'
 import { authorOwned, failureCode, note } from '../../../shared/failure'
 import { sanitizeDraftText, composeDraftVisibleContinuation, DRAFT_CONDENSE_PURPOSE, DRAFT_VISIBLE_TEXT_VERSION, isDraftVisibleTextVersion, type DraftVisibleTextVersion } from '../../../shared/draft-visible-text'
 import { DRAFT_RECONCILE_PURPOSE, draftReconciliationBlock } from '../../../shared/draft-reconciliation'
@@ -32,7 +32,6 @@ import {
   requireWorkflowProjectSession,
   workflowUiText,
   workflowWritingLanguage,
-  workflowMainProcessError,
 } from '../workflow-project-session'
 import {
   DIR_PROMPTS
@@ -1277,7 +1276,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       })()
       const nextVersion = createResult.version
       if (!createResult.success || !createResult.id) {
-        throw workflowMainProcessError(context.interfaceLocale, 'failure' in createResult ? draftWriteFailure(createResult) : undefined, '章节草稿保存失败', 'Failed to save the chapter draft.', '章の草稿を保存できませんでした。')
+        throw authorError(context.interfaceLocale, titledFallback(note('草稿没保存', 'The draft was not saved.', '草稿は保存されていません。'), 'failure' in createResult ? draftWriteFailure(createResult) : undefined))
       }
       this.assertNotCancelled(context)
       draftPersisted = true
@@ -1306,7 +1305,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
             expectedProjectPath,
           )
           if (!result.success || !result.candidate) {
-            throw workflowMainProcessError(context.interfaceLocale, resultFailure(result), '存储层拒绝写入', 'Storage rejected the write.', 'データの書き込みが拒否されました。')
+            throw authorError(context.interfaceLocale, titledFallback(note('草稿没保存', 'The draft was not saved.', '草稿は保存されていません。'), resultFailure(result)))
           }
           callbacks.log(uiText(
             '生成未能安全完成；已收到的可见正文已保存为项目恢复候选，未进入草稿库。',

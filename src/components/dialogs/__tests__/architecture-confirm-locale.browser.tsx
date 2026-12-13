@@ -89,9 +89,9 @@ describe('架构确认表单的前置说明按界面语言显示（#939）', () 
   })
 
   it.each([
-    ['zh-CN', '请先填写「小说配置」中的核心大纲或主角人设，AI 才能据此生成故事架构。\n\n当前类型：奇幻'],
-    ['en-US', 'Fill in the core outline or protagonist profile in Novel Configuration before generating the story architecture.\n\nCurrent genre: 奇幻'],
-    ['ja-JP', '物語の構成を生成する前に、「作品設定」でコアアウトラインか主人公の設定を入力してください。\n\n現在のジャンル：奇幻'],
+    ['zh-CN', '请先在「设定」里填核心大纲或主角人设。'],
+    ['en-US', 'Fill in the core outline or the main character in Setup first.'],
+    ['ja-JP', '先に「作品設定」でコアアウトラインか主人公の設定を入力してください。'],
   ] as const)('小说配置没填（%s）', async (locale, expected) => {
     useInterface(locale)
     openProject({ coreOutline: '' })
