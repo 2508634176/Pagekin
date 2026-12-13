@@ -203,7 +203,11 @@ export class ExternalFileGrantService {
   }
 
   resolve(request: ExternalFileGrantRequest): ResolvedExternalFileGrant {
-    return this.resolveRequest(request, true)
+    const target = this.resolveRequest(request, true)
+    if (target.scope === 'file' && target.relativePath.includes('\\')) {
+      throw new Error('EXTERNAL_FILE_GRANT_PATH_INVALID')
+    }
+    return target
   }
 
   revalidate(request: ExternalFileGrantRequest): ResolvedExternalFileGrant {
@@ -214,7 +218,7 @@ export class ExternalFileGrantService {
     if (this.revalidate(request).scope !== 'file') {
       throw new Error('EXTERNAL_FILE_GRANT_SCOPE_MISMATCH')
     }
-    const target = this.resolve(request)
+    const target = this.resolveRequest(request, true)
     const current = captureSecureRootIdentity(target.rootPath)
     if (
       current.volumeSerialNumber !== target.rootIdentity.volumeSerialNumber

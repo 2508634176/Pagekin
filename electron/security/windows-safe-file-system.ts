@@ -532,14 +532,14 @@ function isLinuxNameUsable(name: string): boolean {
 }
 
 async function renameLinuxFileWithoutReplacing(source: string, destination: string): Promise<void> {
-  const placeholder = await fsp.open(destination, 'wx', 0o600)
-  await placeholder.close()
-  try {
-    await fsp.rename(source, destination)
-  } catch (error) {
-    await fsp.rm(destination, { force: true })
-    throw error
-  }
+  await fsp.link(source, destination)
+  const moved = path.join(path.dirname(source), `.pagekin-${randomUUID()}.tmp`)
+  await fsp.rename(source, moved)
+  const { ino } = await fsp.lstat(moved, { bigint: true })
+  const unchanged = await fsp.lstat(destination, { bigint: true }).then(backup => backup.ino === ino, () => false)
+  if (!unchanged) await fsp.link(moved, source)
+  await fsp.rm(moved)
+  if (!unchanged) throw secureError('SECURE_FS_WRITE_FAILED')
 }
 
 async function listLinuxDirectory(target: string): Promise<SecureDirectoryEntry[]> {
