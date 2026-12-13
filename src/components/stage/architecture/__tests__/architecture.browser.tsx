@@ -245,7 +245,7 @@ describe('架构阶段', () => {
     await render()
     const outline = host!.querySelector('[data-section="synopsis"]')!
     expect(outline.textContent).not.toContain('续写从停下的地方')
-    expect(outline.textContent).toContain('只能查看或复制。请从第 6 章重新生成')
+    expect(outline.textContent).toContain('只能复制。请从第 6 章重新生成')
     const restart = [...outline.querySelectorAll('button')].find(item => item.textContent === '从第 6 章重新生成')
     expect(restart?.className).toContain('pi-btn--secondary')
     expect([...outline.querySelectorAll('button')].find(item => item.textContent === '查看恢复稿')?.className).toContain('pi-btn--text')

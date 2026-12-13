@@ -1455,7 +1455,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     const { invoke, context, callbacks, command } = setup({ runtime, wordsTarget: 500 })
 
     await expect(command.execute({ step: { id: 'draft-step' }, context, callbacks }))
-      .rejects.toThrow(/没有保存。请调大最大输出/u)
+      .rejects.toThrow(/没有保存。请到设置调大最大输出/u)
 
     expect(invoke).toHaveBeenCalledWith(
       'db:recovery-candidate-record',
@@ -4994,8 +4994,8 @@ ${headingPrefix}第3章：潮门
   it('正文过短、内容拦截、长度截断三种失败的说明不变', async () => {
     const cases = [
       ['正文过短', () => fakeRuntime(() => outcome('正文太短。', 'stop')),
-        '只写了 8/500 字，没有保存。请调大最大输出或换模型。',
-        'Only 8 of 500 characters were written, so nothing was saved. Raise the max output or change the model.'],
+        '只写了 8/500 字，没有保存。请到设置调大最大输出或换模型。',
+        'Only 8 of 500 characters were written, so nothing was saved. In Settings, raise the max output or change the model.'],
       ['内容拦截', () => fakeOutcomes(outcome(`${'正文'.repeat(2500)}。`, 'content_filter')),
         'AI 输出因内容限制而未完成，结果未被保存。',
         'AI output was stopped by content restrictions, so the result was not saved.'],
@@ -5056,7 +5056,7 @@ ${headingPrefix}第3章：潮门
     )
     const { invoke, context, callbacks, command } = setup({ runtime })
 
-    await expect(command.execute({ step: {}, context, callbacks })).rejects.toThrow('没有保存。请调大最大输出')
+    await expect(command.execute({ step: {}, context, callbacks })).rejects.toThrow('没有保存。请到设置调大最大输出')
     expectNoDraftPersistence(invoke)
   })
 

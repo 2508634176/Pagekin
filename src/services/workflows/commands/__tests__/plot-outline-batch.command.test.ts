@@ -780,6 +780,25 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
     expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
   })
 
+  it.each([
+    ['写满后从中间写', 100, { from: 10, to: 30 }, '大纲已写满，不能从第 10 章写。请从第 1 章重新生成。'],
+    ['写满后只重写前几章', 100, { from: 1, to: 5 }, '这样会丢掉第 6–100 章大纲。请改成生成到第 100 章。'],
+    ['没写满时只重写前几章', 20, { from: 1, to: 5 }, '会丢第 6–20 章大纲。从第 21 章写，或选 1–20 重写。'],
+  ] as const)('%s：给的章号在全书范围内', async (_, coveredTo, synopsisRange, message) => {
+    useLLMStore.setState({ defaultModelId: 'model-1' })
+    useFakeModelStream.setState({ generateStream: responseStream(['never']) })
+    harnessWith({
+      synopsis_result: 'already confirmed prefix content that is long enough for the checkpoint'.repeat(2),
+      synopsis_covered_to: coveredTo,
+      synopsis_range: { from: 1, to: coveredTo },
+      synopsis_facts_fingerprint: currentFingerprint({ from: 1, to: coveredTo }),
+      synopsis_step_guidance: '',
+    })
+
+    await expect(makeCommand({ synopsisRange }).execute({ step: {}, context, callbacks })).rejects.toThrow(message)
+    expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
+  })
+
   it('存在未完成批次时不允许再发起新批次（先断点续写）', async () => {
     useLLMStore.setState({ defaultModelId: 'model-1' })
     useFakeModelStream.setState({ generateStream: responseStream(['never']) })

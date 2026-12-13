@@ -52,7 +52,7 @@ export function guardArchitectureGeneration(
   }
 
   const { project } = captured
-  const { coreOutline, protagonistProfile, worldSetting, genre } = project.novelConfig
+  const { coreOutline, protagonistProfile, worldSetting } = project.novelConfig
 
   const hasConfig = !!(
     coreOutline?.trim() ||
@@ -63,9 +63,7 @@ export function guardArchitectureGeneration(
   if (!hasConfig) {
     return {
       ok: false,
-      note: genre
-        ? catalogNote('error.architectureConfigMissing', { genre: authorOwned(genre) })
-        : catalogNote('error.architectureConfigMissingNoGenre'),
+      note: catalogNote('error.architectureConfigMissing'),
       action: 'open-config',
     }
   }

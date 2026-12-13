@@ -93,16 +93,16 @@ export function assertCheckpointDbMirrorCurrent(
   const recordedHash = partial.synopsis_db_hash
   if (recordedHash === undefined) {
     throw fail(note(
-      '大纲可能手动改过，不能接着写。请从第 1 章重新生成。',
-      'The outline may have been edited by hand, so it can’t be continued. Generate again from chapter 1.',
-      'アウトラインが手動で変更された可能性があり、続きを書けません。第 1 章から生成し直してください。',
+      '大纲可能改过，不能接着写。从第 1 章重来会盖掉，请先复制。',
+      'The outline may have been edited, so it can’t be continued. Starting from chapter 1 replaces it, so copy it first.',
+      'アウトラインが変更された可能性があり、続きを書けません。第 1 章からやり直すと置き換わるので、先にコピーしてください。',
     ))
   }
   if (recordedHash !== dbOutlineHash) {
     throw fail(note(
-      '大纲手动改过，不能接着写。请撤销修改，或从第 1 章重来。',
-      'The outline was edited by hand, so it can’t be continued. Undo the edits, or start again from chapter 1.',
-      'アウトラインが手動で変更されたため、続きを書けません。変更を元に戻すか、第 1 章からやり直してください。',
+      '大纲手动改过，不能接着写。从第 1 章重来会盖掉，请先复制。',
+      'The outline was edited by hand, so it can’t be continued. Starting from chapter 1 replaces your edits, so copy them first.',
+      'アウトラインが手動で変更されたため、続きを書けません。第 1 章からやり直すと置き換わるので、先にコピーしてください。',
     ))
   }
   if (renderSynopsisDbText(checkpointBody, writingLanguage, totalChapters, partial) !== dbOutlineText

@@ -1293,7 +1293,7 @@ describe('GenerateCharactersCommand structured roster seam', () => {
       novelConfig: { genre: '历史', totalChapters: 120, wordsPerChapter: 3000 } as never })
 
     await expect(command.execute({ step: {}, context: { ...context, data: {}, cancelled: false }, callbacks }))
-      .rejects.toThrow('角色太多写不下，原角色没变。请调大模型的最大输出。')
+      .rejects.toThrow('角色太多写不下，原角色没变。请到设置调大最大输出。')
     expect(generateStream).toHaveBeenCalledTimes(3)
   })
 
@@ -1322,7 +1322,7 @@ describe('GenerateCharactersCommand structured roster seam', () => {
 
     const failure = await command.execute({ step: {}, context: { ...context, data: {}, cancelled: false }, callbacks }).catch((error: Error) => error)
     expect(failure).toBeInstanceOf(Error)
-    expect((failure as Error).message).toBe('角色太多，额度用完了，原角色没变。请调大模型的最大输出。')
+    expect((failure as Error).message).toBe('角色太多没写完，原角色没变。请到角色名单粘贴角色卡。')
   })
 
   it('rejects a manifest without a protagonist before generating details or committing', async () => {

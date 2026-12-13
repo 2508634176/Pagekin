@@ -377,7 +377,7 @@ describe('workflow mutation failure boundaries', () => {
       step: {},
       context: context(),
       callbacks: callbacks(),
-    })).rejects.toThrow('已定稿，正文文件没写出：没有覆盖，正文文件夹里已有不同的同名文件')
+    })).rejects.toThrow('已定稿，正文文件待确认：没有覆盖，正文文件夹里已有不同的同名文件')
     expect(finalizationClient.commitFinalizationSnapshot).toHaveBeenCalledWith(
       expect.objectContaining({ content: '编辑器冻结正文', contentRevision: 8 }),
     )

@@ -776,12 +776,12 @@ export const CHAPTER_SCENARIOS = {
     const deleted = await invoke(page, 'db:draft-delete', held.draftId, held.session.projectPath, held.session)
     assert.equal(deleted.success, true, deleted.failure?.code)
     await app.evaluate(() => globalThis.__driveFinalizeGate.release())
-    const failure = page.getByText('The finalization transaction was not committed.', { exact: false }).first()
+    const failure = page.getByText('This draft no longer exists', { exact: false }).first()
     await failure.waitFor({ state: 'visible', timeout: 30_000 })
     const observed = { failure: await failure.innerText(), lang: await page.evaluate(() => document.documentElement.lang) }
     await shoot('chapter-finalize-gone-en')
     assert.equal(observed.lang, 'en-US')
-    assert.match(observed.failure, /The finalization transaction was not committed\. This draft no longer exists \(it may have been deleted\), so the change was not saved\./u)
+    assert.match(observed.failure, /This draft no longer exists \(it may have been deleted\), so the change was not saved\./u)
     assert.doesNotMatch(observed.failure, /\p{Script=Han}|DRAFT_NOT_FOUND/u, '失败说明不带汉字与错误码')
     return observed
   } },

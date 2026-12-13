@@ -349,9 +349,9 @@ function assertPlotOutlineTitleCoverage(
       ))
     }
     throw authorError(locale, { note: note(
-      '第 {from}–{to} 章的大纲还没写全。请接着生成。',
-      'The outline for chapters {from}–{to} is incomplete. Continue generating.',
-      '第 {from}–{to} 章のアウトラインがまだ揃っていません。続きを生成してください。',
+      '第 {from}–{to} 章的大纲没写全。请再试一次。',
+      'The outline for chapters {from}–{to} is incomplete. Try again.',
+      '第 {from}–{to} 章のアウトラインが揃っていません。もう一度お試しください。',
       counts,
     ) })
   }
@@ -437,10 +437,9 @@ function assertPlotOutlineBatchComplete(
     || mark.totalChapters !== totalChapters
   ) {
     throw authorError(locale, { note: note(
-      '大纲的章节范围对不上，没有保存。请重新生成。',
-      'The outline’s chapter range doesn’t match, so it was not saved. Generate it again.',
-      'アウトラインの章の範囲が合わず、保存していません。もう一度生成してください。',
-      { from, to, totalChapters },
+      '大纲的章节范围对不上。请再试一次。',
+      'The outline’s chapter range doesn’t match. Try again.',
+      'アウトラインの章の範囲が合いません。もう一度お試しください。',
     ) })
   }
 }
@@ -794,7 +793,7 @@ export class GenerateConfigCommand extends BaseWorkflowCommand<string> {
       )
       const replacementGuidance = this.stripThinkingTags(replacement).trim()
       if (!isGeneratedGlobalGuidanceValid(replacementGuidance)) {
-        throw authorError(context.interfaceLocale, { note: note('全局写作要求的条数或字数不对，没有保存。请重试。', 'The global guidance has the wrong number of rules or is too long, so it was not saved. Try again.', '全体の執筆指針の項目数か文字数が合わず、保存していません。もう一度お試しください。', { GENERATED_GLOBAL_GUIDANCE_MIN_RULES, GENERATED_GLOBAL_GUIDANCE_MAX_RULES, GENERATED_GLOBAL_GUIDANCE_MAX_CHARS }) })
+        throw authorError(context.interfaceLocale, { note: note('AI 写的全局写作要求不合格，没有保存。请重试。', 'The AI’s global guidance didn’t meet the rules, so it was not saved. Try again.', 'AI の全体の執筆指針が条件に合わず、保存していません。もう一度お試しください。') })
       }
       parsed = { ...parsed, globalGuidance: replacementGuidance }
     }
@@ -1044,7 +1043,7 @@ export class GenerateCharactersCommand extends BaseWorkflowCommand<string> {
     ).catch((error: unknown) => {
       const attempts = this.artifactReferences.filter(reference => reference.purpose === 'character-architecture-manifest')
       if (attempts.length > MANIFEST_LENGTH_REPLACEMENTS && attempts.every(reference => reference.finishReason === 'length')) {
-        throw authorError(context.interfaceLocale, { note: note('角色太多写不下，原角色没变。请调大模型的最大输出。', 'Too many characters to write at once; yours are unchanged. Raise the model’s max output.', '登場人物が多すぎて書ききれません。既存の人物は元のままです。モデルの最大出力を増やしてください。') })
+        throw authorError(context.interfaceLocale, { note: note('角色太多写不下，原角色没变。请到设置调大最大输出。', 'Too many characters to write at once; yours are unchanged. Raise the max output in Settings.', '登場人物が多すぎて書ききれません。既存の人物は元のままです。設定で最大出力を増やしてください。') })
       }
       throw error
     })
@@ -1158,7 +1157,7 @@ export class GenerateCharactersCommand extends BaseWorkflowCommand<string> {
     if (!detailExecution.ok) {
       if (detailExecution.failure.terminal) throw detailExecution.failure.terminal
       if (detailExecution.failure.reason === 'root_budget') {
-        throw authorError(context.interfaceLocale, { note: note('角色太多，额度用完了，原角色没变。请调大模型的最大输出。', 'Too many characters for this run’s limit; yours are unchanged. Raise the model’s max output.', '登場人物が多く、上限に達しました。既存の人物は元のままです。モデルの最大出力を増やしてください。') })
+        throw authorError(context.interfaceLocale, { note: note('角色太多没写完，原角色没变。请到角色名单粘贴角色卡。', 'Too many characters to finish; yours are unchanged. Paste cards on the Cast page instead.', '登場人物が多く、書き終えられませんでした。既存の人物は元のままです。登場人物一覧でカードを貼り付けてください。') })
       }
       const diagnostic = detailExecution.failure.diagnostic
       const attempts = detailExecution.receipt.attempts.length > 0
@@ -1692,11 +1691,16 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
       to = requested?.to ?? totalChapters
       if (from === 1) {
         if (!interrupted && coveredTo > 0 && to < coveredTo) {
-          throw authorError(context.interfaceLocale, { note: note(
-            '这样会丢掉第 {firstDiscarded}–{coveredTo} 章大纲。请从第 {continueFrom} 章生成。',
-            'This would drop the outline for chapters {firstDiscarded}–{coveredTo}. Start from chapter {continueFrom}.',
-            'これでは第{firstDiscarded}–{coveredTo}章のアウトラインが消えます。第{continueFrom}章から生成してください。',
-            { to, firstDiscarded: to + 1, coveredTo, continueFrom: coveredTo + 1, fullTo: Math.max(coveredTo, totalChapters) },
+          throw authorError(context.interfaceLocale, { note: coveredTo >= totalChapters ? note(
+            '这样会丢掉第 {firstDiscarded}–{coveredTo} 章大纲。请改成生成到第 {fullTo} 章。',
+            'This would drop the outline for chapters {firstDiscarded}–{coveredTo}. Generate through chapter {fullTo} instead.',
+            'これでは第{firstDiscarded}–{coveredTo}章のアウトラインが消えます。第{fullTo}章まで生成してください。',
+            { firstDiscarded: to + 1, coveredTo, fullTo: coveredTo },
+          ) : note(
+            '会丢第 {firstDiscarded}–{coveredTo} 章大纲。从第 {continueFrom} 章写，或选 1–{coveredTo} 重写。',
+            'This would drop the outline for chapters {firstDiscarded}–{coveredTo}. Start from chapter {continueFrom}, or choose 1–{coveredTo} to rewrite.',
+            'これでは第{firstDiscarded}–{coveredTo}章のアウトラインが消えます。第{continueFrom}章から書くか、1–{coveredTo} を選んで書き直してください。',
+            { firstDiscarded: to + 1, coveredTo, continueFrom: coveredTo + 1 },
           ) })
         }
         mode = 'fresh'
@@ -1706,7 +1710,11 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
         }
         if (coveredTo <= 0 || from !== coveredTo + 1) {
           const chapters = { from, coveredTo, continueFrom: coveredTo + 1 }
-          throw authorError(context.interfaceLocale, { note: coveredTo > 0 && from <= coveredTo
+          throw authorError(context.interfaceLocale, { note: coveredTo >= totalChapters
+            ? note('大纲已写满，不能从第 {from} 章写。请从第 1 章重新生成。',
+              'The outline is complete, so you can’t start at chapter {from}. Generate again from chapter 1.',
+              'アウトラインは全章分あるため、第{from}章からは書けません。第 1 章から生成し直してください。', chapters)
+            : coveredTo > 0 && from <= coveredTo
             ? note('第 {from} 章已有大纲，请从第 {continueFrom} 章接着生成。',
               'Chapter {from} already has an outline. Continue from chapter {continueFrom}.',
               '第{from}章のアウトラインは作成済みです。第{continueFrom}章から続けてください。', chapters)

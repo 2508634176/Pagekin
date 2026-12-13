@@ -108,7 +108,7 @@ describe('#1197 模型服务拒绝 API Key', () => {
     })
     vi.stubGlobal('window', { aiNovelAPI: { invoke, on: () => () => {} } })
     await expect(runFinalizationGeneration({ session: project, slot, modelId: () => '模型', cancelled: () => false })).rejects.toThrow(CODE)
-    expect(describeFinalizationStepError(CODE, zh => zh)).toContain('API Key 不可用，请到设置检查后重试')
+    expect(describeFinalizationStepError(CODE, zh => zh)).toContain('API Key 无效或没余额，请查设置再重试')
     expect([...planFinalizationRetry({ chapter_notes: { ok: false, error: CODE } }).rows.keys()]).toEqual(['chapter_notes'])
   })
 

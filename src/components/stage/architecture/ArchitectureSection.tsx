@@ -107,7 +107,7 @@ function OutlineNotice({ overview, onGenerate }: { overview: ArchitectureOvervie
     return (
       <Notice tone="warn" title={text('大纲里的分批说明和正文对不上，续写用不了。', 'The outline’s batch notes no longer match its text, so Continue is unavailable.', 'アウトラインの分割生成メモが本文と一致しないため、続きを生成できません。')}
         actions={<Button variant="secondary" size="sm" onClick={onGenerate}><Sparkles size={14} aria-hidden />{text('选章节范围生成…', 'Choose chapters…', '章の範囲を選んで生成…')}</Button>}>
-        {text('先改好大纲里的章号和空白章，再从最后一章起重新生成。', 'Fix the chapter numbers and empty chapters in the outline, then generate again from the last chapter.', 'アウトラインの章番号と空の章を直してから、最後の章から生成し直してください。')}
+        {text('先改好章号和空白章，再从最后一章起重新生成（会重写它）。', 'Fix the chapter numbers and empty chapters in the outline, then generate again from the last chapter (it will be rewritten).', 'アウトラインの章番号と空の章を直してから、最後の章から生成し直してください（その章は書き直されます）。')}
       </Notice>
     )
   }

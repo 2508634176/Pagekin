@@ -311,7 +311,7 @@ export function createStructuredBatchExecutor<TInput, TOutput>(dependencies: {
             throw new ExecutionFailure({
               code: 'limit_exceeded',
               reason: 'output_limit',
-              failure: { note: note('内容太长写不下。请调大模型的最大输出，或换个模型。', 'Too long for the model. Raise its max output, or use another model.', '長すぎて書ききれません。モデルの最大出力を増やすか、別のモデルを使ってください。') },
+              failure: { note: note('内容太长写不下。请到设置调大最大输出，或换个模型。', 'Too long for the model. In Settings, raise its max output or use another model.', '長すぎて書ききれません。設定で最大出力を増やすか、別のモデルを使ってください。') },
             })
           }
           const midpoint = Math.floor(items.length / 2)
@@ -386,7 +386,7 @@ export function createStructuredBatchExecutor<TInput, TOutput>(dependencies: {
                 throw new ExecutionFailure({
                   code: 'limit_exceeded',
                   reason: 'output_limit',
-                  failure: { note: note('内容太长写不下。请调大模型的最大输出，或换个模型。', 'Too long for the model. Raise its max output, or use another model.', '長すぎて書ききれません。モデルの最大出力を増やすか、別のモデルを使ってください。') },
+                  failure: { note: note('内容太长写不下。请到设置调大最大输出，或换个模型。', 'Too long for the model. In Settings, raise its max output or use another model.', '長すぎて書ききれません。設定で最大出力を増やすか、別のモデルを使ってください。') },
                 })
               }
               const repairReason: StructuredGenerationFailureReason = repaired.finishReason === 'content_filter'

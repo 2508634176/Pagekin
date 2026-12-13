@@ -85,7 +85,7 @@ describe('legacy character roster repair public workflow seam', () => {
     installVela(invoke)
 
     await expect(migrateLegacyCharacterRoster(projectPath)).rejects
-      .toThrow('The last cast repair is unfinished. View or continue it first.')
+      .toThrow('There is a record of an earlier cast repair. View it first.')
   })
 
   it('英文界面下修复确认后旧版角色名单换了修复方式：报英文说明，不报内部错误码（#408）', async () => {

@@ -508,9 +508,9 @@ export class FinalizeChapterCommand extends BaseWorkflowCommand<PostProcessStatu
       const publicationError = workflowMainProcessError(
         context.interfaceLocale,
         commit.failure,
-        '已定稿，正文文件没写出',
-        'Finalized, but the manuscript file was not written.',
-        '定稿は確定しましたが、原稿ファイルへの反映は保留中です。',
+        '已定稿，正文文件待确认',
+        'Finalized, but the manuscript file is unconfirmed.',
+        '定稿は保存済みですが、本文ファイルは未確認です。',
       )
       callbacks.log(publicationError.message)
       throw publicationError

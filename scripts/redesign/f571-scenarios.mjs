@@ -93,14 +93,14 @@ export const F571_SCENARIOS = {
     assert.equal(probesAfterFinalize > 0, true, '定稿后处理在主进程里跑了硬链接探测')
     for (const card of [failed, retriedOnSameVolume]) {
       assert.equal(card.state, 'failed', JSON.stringify(card))
-      assert.match(card.detail, /^定稿已保存，但这个磁盘不支持知识库。请把作品移到本机磁盘。$/u, JSON.stringify(card))
+      assert.match(card.detail, /^已定稿，磁盘不支持知识库。退出后换 NTFS\/APFS 盘。$/u, JSON.stringify(card))
       assert.doesNotMatch(card.detail, RAW, '不显示原始错误')
       assert.deepEqual({ rowRetry: card.rowRetry, cardRetry: card.cardRetry }, { rowRetry: 1, cardRetry: 1 }, '换盘后还要能重试')
     }
     assert.equal(retriedOnSameVolume.detail, failed.detail, '在同一块盘上重试，说明不变')
     assert.equal(english.state, 'failed')
     assert.deepEqual({ rowRetry: english.rowRetry, cardRetry: english.cardRetry }, { rowRetry: 1, cardRetry: 1 }, '英文界面同样能重试')
-    assert.match(english.detail, /^The chapter is final, but this drive can’t hold the knowledge base\. Move the book to an internal drive\.$/u, JSON.stringify(english))
+    assert.match(english.detail, /^The chapter is final, but this drive can’t hold the knowledge base\. Quit Pagekin, then move the book to an NTFS or APFS drive\.$/u, JSON.stringify(english))
     assert.doesNotMatch(english.detail, RAW)
     assert.doesNotMatch(english.detail, /\p{Script=Han}/u, '英文说明不带汉字')
     assert.equal(movedToSupportedVolume.state, 'success', JSON.stringify(movedToSupportedVolume))
