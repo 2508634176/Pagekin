@@ -2903,6 +2903,12 @@ ${headingPrefix}第3章：潮门
     expect(continuationTask!.messages[1]!.content).toContain(continuationContext)
   })
 
+  it('写完打开的正文标签带章号，名字和从章节列表打开的一样，之后改章名才找得到它', async () => {
+    const f = setup({ runtime: fakeOutcomes(outcome('潮'.repeat(900), 'stop')), wordsTarget: 900 })
+    await f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })
+    expect(useEditorStore.getState().tabs).toMatchObject([{ name: '第 1 章 · 第一章', chapterNumber: 1 }])
+  })
+
   describe('automatic short outline', () => {
     it.each([
       ['resume', 'stop'], ['resume', 'length'], ['resume', 'empty'], ['resume', 'cancelled'],
