@@ -30,6 +30,19 @@ export function isChapterViewTab(tab: EditorTab): boolean {
   return kind === 'draft' || kind === 'manuscript'
 }
 
+export function renameChapterTabs(projectKey: string, titles: ReadonlyMap<number, string>): void {
+  const { text } = useLocaleStore.getState()
+  useEditorStore.setState(state => {
+    const tabs = state.tabs.map(tab => {
+      const title = tab.chapterNumber !== undefined && tab.projectKey && sameProjectPathKey(tab.projectKey, projectKey) && isChapterViewTab(tab)
+        ? titles.get(tab.chapterNumber) : undefined
+      const name = title === undefined ? tab.name : chapterTabName(tab.chapterNumber!, title, text)
+      return name === tab.name ? tab : { ...tab, name }
+    })
+    return tabs.some((tab, index) => tab !== state.tabs[index]) ? { tabs } : state
+  })
+}
+
 export async function swapChapterTab(tabId: string, open: () => Promise<boolean> | boolean, before?: string): Promise<void> {
   const tabs = useEditorStore.getState().tabs
   const index = tabs.findIndex(tab => tab.id === tabId)

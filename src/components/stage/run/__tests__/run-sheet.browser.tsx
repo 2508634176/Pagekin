@@ -353,7 +353,7 @@ describe('运行侧页', () => {
     expect(invoke.mock.calls.some(([channel]) => channel === 'db:recovery-candidate-resolve')).toBe(false)
 
     const discarded = vi.fn()
-    onTestFinished(globalEventBus.on('RECOVERY_CANDIDATE_DISCARDED' as never, discarded))
+    onTestFinished(globalEventBus.on('CHAPTER_RECOVERY_DISCARDED', discarded))
     await click('放弃…')
     await click('放弃')
     await vi.waitFor(() => expect(host!.textContent).not.toContain('原始候选 · 第3章 雾钟'))

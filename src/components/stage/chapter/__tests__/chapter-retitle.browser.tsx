@@ -483,7 +483,7 @@ describe('改章名', () => {
     expect(await moreItems()).not.toContain(RETITLE)
     await userEvent.keyboard('{Escape}')
     backend.state.recoveryCandidates = []
-    await act(async () => globalEventBus.emit('RECOVERY_CANDIDATE_DISCARDED' as never, { projectSession: SESSION } as never))
+    await act(async () => globalEventBus.emit('CHAPTER_RECOVERY_DISCARDED', { projectSession: SESSION }))
     await chooseMore(RETITLE)
     await expect.element(dialog()).toBeVisible()
   })

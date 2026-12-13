@@ -11,6 +11,7 @@ export type GlobalEventType =
   | 'CHAPTER_DELETION_UPDATED'
   | 'PLANNING_RECOVERY_CHANGED'
   | 'EDITOR_RECOVERY_DELIVERED'
+  | 'CHAPTER_RECOVERY_DISCARDED'
   | 'PROJECT_CHANGED'
   | 'SYSTEM_NOTICE'
 
@@ -70,6 +71,9 @@ export interface EventPayloadMap {
     projectSession: ProjectSessionContext
   }
   'EDITOR_RECOVERY_DELIVERED': {
+    projectSession: ProjectSessionContext
+  }
+  'CHAPTER_RECOVERY_DISCARDED': {
     projectSession: ProjectSessionContext
   }
   'PROJECT_CHANGED': {
