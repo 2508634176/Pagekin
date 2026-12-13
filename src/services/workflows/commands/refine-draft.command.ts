@@ -80,7 +80,7 @@ export class RefineDraftCommand extends ReviewRevisionCommand {
         params.callbacks.log(workflowUiText(params.context,
           `  必需材料超出上下文容量（${error.decision.decision}）：${blocked}`,
           `  Required material exceeds the context capacity (${error.decision.decision}): ${blocked}`))
-        throw authorError(params.context.interfaceLocale, { note: note('本章修稿的必需材料超出上下文容量，已停止修稿。请精简相关作者材料或前驱后重试。', 'The required material for this revision exceeds the context capacity, so the revision stopped. Trim the required author material or predecessor and try again.', 'この章の改稿に必要な資料がモデルの入力上限を超えたため、改稿を停止しました。作者の資料や参照する前の本文を短くしてから、もう一度お試しください。') })
+        throw authorError(params.context.interfaceLocale, { note: note('内容太长，没有修稿。请精简设定或前文后再试。', 'Too long to revise. Shorten the settings or earlier chapters, then try again.', '長すぎて改稿できません。設定か前の章を短くしてからお試しください。') })
       }
       return { ...admission, ...render(admission.admitted, legacyInfo) }
     }

@@ -518,7 +518,7 @@ describe('review/revision consumers using the main contract (synthetic transport
       }
       return result
     })
-    await expect(f.command('refine-from-review').execute(f.args)).rejects.toThrow('必需材料超出上下文容量')
+    await expect(f.command('refine-from-review').execute(f.args)).rejects.toThrow('内容太长，没有修稿')
     expect(f.provider).not.toHaveBeenCalled()
   })
   it.each(['review-chapter', 'refine-draft', 'refine-from-review'] as const)(
@@ -654,7 +654,7 @@ describe('review/revision consumers using the main contract (synthetic transport
 
   it('treats a terminal invalid stop candidate as copy-only without reopening the runtime', async () => {
     const f = setup([{ content: '太短', finishReason: 'stop' }])
-    await expect(f.command('refine-from-review').execute(f.args)).rejects.toThrow('修稿结果明显短于原稿')
+    await expect(f.command('refine-from-review').execute(f.args)).rejects.toThrow('修稿比原稿短太多')
     const handle = f.fixture.recovery!.handle
     f.fixture.recovery!.canResume = false
     delete f.fixture.recovery!.contextId

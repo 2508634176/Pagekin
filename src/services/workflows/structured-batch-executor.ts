@@ -311,7 +311,7 @@ export function createStructuredBatchExecutor<TInput, TOutput>(dependencies: {
             throw new ExecutionFailure({
               code: 'limit_exceeded',
               reason: 'output_limit',
-              failure: { note: note('一项内容就超出了模型输出上限。请在模型的「高级设置」调大「最大输出 Tokens」或换输出上限更大的模型后重试。', "A single item exceeded the model's output limit. Raise Max output tokens in the model's Advanced settings or switch to a model with a larger output limit, then try again.", '1 項目だけでモデルの出力上限を超えました。モデルの「詳細設定」で「最大出力 token 数」を増やすか、出力上限の大きいモデルに替えてから再試行してください。') },
+              failure: { note: note('内容太长写不下。请到设置调大最大输出，或换个模型。', 'Too long for the model. In Settings, raise its max output or use another model.', '長すぎて書ききれません。設定で最大出力を増やすか、別のモデルを使ってください。') },
             })
           }
           const midpoint = Math.floor(items.length / 2)
@@ -386,7 +386,7 @@ export function createStructuredBatchExecutor<TInput, TOutput>(dependencies: {
                 throw new ExecutionFailure({
                   code: 'limit_exceeded',
                   reason: 'output_limit',
-                  failure: { note: note('修正格式时超出了模型输出上限。请在模型的「高级设置」调大「最大输出 Tokens」或换输出上限更大的模型后重试。', "Fixing the format exceeded the model's output limit. Raise Max output tokens in the model's Advanced settings or switch to a model with a larger output limit, then try again.", '形式の修正中にモデルの出力上限を超えました。モデルの「詳細設定」で「最大出力 token 数」を増やすか、出力上限の大きいモデルに替えてから再試行してください。') },
+                  failure: { note: note('内容太长写不下。请到设置调大最大输出，或换个模型。', 'Too long for the model. In Settings, raise its max output or use another model.', '長すぎて書ききれません。設定で最大出力を増やすか、別のモデルを使ってください。') },
                 })
               }
               const repairReason: StructuredGenerationFailureReason = repaired.finishReason === 'content_filter'

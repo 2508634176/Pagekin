@@ -93,8 +93,8 @@ export const F484_SCENARIOS = {
     await context.shoot('f484-field-conflict-en')
     const enButtons = await postButtons(page, 'Post-finalization steps')
 
-    assert.match(zh, /^正文定稿已保存，但角色卡没有自动更新：生成期间/u, '中文说明字段在生成期间被改动')
-    assert.match(en, /^The finalized chapter text is saved, but the character card was not updated: this character's current state changed while this step was running/u, '英文说明')
+    assert.match(zh, /^定稿已保存。角色状态你改过，没有覆盖/u, '中文说明角色状态被作者改过')
+    assert.match(en, /^The chapter is final\. You edited this character’s state, so it was kept\./u, '英文说明')
     for (const text of [zh, en]) assert.doesNotMatch(text, /Error invoking|FINALIZED_CHARACTER/u, '不显示原始错误码')
     assert.doesNotMatch(en, /\p{Script=Han}/u, '英文说明不带汉字')
     assert.deepEqual({ zhButtons, enButtons }, { zhButtons: 0, enButtons: 0 }, '两种语言下都不摆「重试」和「重试失败步骤」')

@@ -46,7 +46,7 @@ it('explains an unreadable recovery run in English without the raw main-process 
 
   const alert = host.querySelector('[role="alert"]')?.textContent ?? ''
   expect(alert).toMatch(/could not be read/iu)
-  expect(alert).toMatch(/switched or reopened/iu)
+  expect(alert).toMatch(/book was switched/iu)
   expect(alert).not.toMatch(rawCode)
   expect(alert).not.toMatch(han)
 })

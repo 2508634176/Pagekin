@@ -7,7 +7,7 @@ import { documentEndKey } from './keys.mjs'
 import { trackOpenedSession, uiSession } from './opened-session.mjs'
 import { seedStageSample } from './scenarios.mjs'
 
-const RESTORED_HISTORY = '审稿内容都还在，但它是作品从备份恢复前做的，不能接着按它修稿或复验。点「重新审稿」，再按新意见修稿。'
+const RESTORED_HISTORY = '这份审稿是恢复备份前做的，修稿前请重新审稿。'
 
 async function runOnce(page, action) {
   await page.evaluate(() => {

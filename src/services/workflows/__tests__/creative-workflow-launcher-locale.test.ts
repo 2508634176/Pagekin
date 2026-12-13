@@ -39,7 +39,7 @@ describe('创作工作流启动失败的说明按界面语言显示（#471）', 
     })
 
     await expect(launchCreativeWorkflow({ workflow: 'refine', chapterNumber: 1 }, session))
-      .rejects.toThrow(/^refine needs an explicit draft ID and a fixed snapshot of its text\./u)
+      .rejects.toThrow(/^Open the draft first, then start refine from the editor\./u)
   })
 })
 

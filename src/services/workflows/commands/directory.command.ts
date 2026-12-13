@@ -277,7 +277,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
       || startChapter > totalChapters
       || endChapter < startChapter
     ) {
-      throw authorError(context.interfaceLocale, { note: note('原有蓝图未改动。所选章节超出了可生成的范围，请改选章节范围后重试。', 'Your blueprints are unchanged. The selected chapters are outside the range you can generate; choose another range and try again.', '既存のブループリントは変更していません。選んだ章は生成できる範囲外です。範囲を選び直して、もう一度お試しください。') })
+      throw authorError(context.interfaceLocale, { note: note('选的章节超出范围，原蓝图没变。请重选章节。', 'Those chapters are out of range; your blueprints are unchanged. Choose other chapters.', '選んだ章は範囲外です。ブループリントは元のままです。章を選び直してください。') })
     }
 
     if (!context.data.directoryResumeHandle) assertPlanningActionRange({ from: startChapter, to: endChapter })
@@ -294,7 +294,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
       (_, index) => startChapter + index,
     )
     const template = await resolvePromptTemplate('chapter_blueprint_chunk', projectSession, writingLanguage)
-    if (!template) throw authorError(context.interfaceLocale, { note: note('原有蓝图未改动。找不到章节蓝图的提示词，请到设置的「提示词模板」里恢复默认后重试。', 'Your blueprints are unchanged. The chapter blueprint prompt is missing; restore its default in Settings > Prompt templates and try again.', '既存のブループリントは変更していません。章のブループリント用のプロンプトが見つかりません。設定の「プロンプトテンプレート」で既定に戻してから、もう一度お試しください。') })
+    if (!template) throw authorError(context.interfaceLocale, { note: note('缺蓝图提示词，原蓝图没变。请到设置的「提示词模板」恢复。', 'The blueprint prompt is missing; your blueprints are unchanged. Restore it in Settings > Prompt templates.', 'ブループリントのプロンプトがありません。ブループリントは元のままです。設定の「プロンプトテンプレート」で復元してください。') })
 
     const titleRules = promptLanguageText(writingLanguage, CHAPTER_TITLE_RULES_ZH, CHAPTER_TITLE_RULES_EN)
     let activeRange = { startChapter, endChapter }
@@ -462,16 +462,16 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
           } catch { throw new DirectoryPostCommitSyncError(receipt) }
           const chapters = { start: startChapter, end: prefixEnd, from: prefixEnd + 1, to: endChapter }
           const partial: Failure = { code: 'DIRECTORY_PARTIAL_COMMIT', note: batchResult.failure.reason === 'authentication'
-            ? note('已保存第 {start}–{end} 章完整蓝图。第 {from}–{to} 章没有生成：模型服务拒绝了 API Key，可能填错、过期、没有权限或账户余额不足。请到「设置」的「AI 模型」里检查 API Key，再生成这几章。',
-              'Saved complete blueprints for chapters {start}–{end}. Chapters {from}–{to} were not generated because the model service rejected the API key. The key may be wrong, expired, or lack permission, or the account balance may be too low. Check the API key in Settings > AI models, then generate them again.',
-              '第 {start}–{end} 章のブループリントは保存済みですが、モデルサービスが API Key を拒否したため、第 {from}–{to} 章は生成できませんでした。誤り、期限切れ、権限不足、またはアカウント残高不足の可能性があります。「設定」の「AIモデル」で API Key を確認してから、未生成の章をもう一度生成してください。', chapters)
+            ? note('已存到第 {end} 章。API Key 无效或没余额，请查设置。',
+              'Saved through chapter {end}. The API key is invalid or the account is out of credit. Check Settings.',
+              '第 {end} 章まで保存しました。API Key が無効か、残高が足りません。設定で確認してください。', chapters)
             : batchResult.failure.reason === 'context_length'
-            ? note('已保存第 {start}–{end} 章完整蓝图。第 {from}–{to} 章的请求超出了模型能接受的长度，这几章没有生成。请换用上下文更长的模型、调低最大输出 Tokens 或精简要求，再生成这几章。',
-              'Saved complete blueprints for chapters {start}–{end}. The request for chapters {from}–{to} was longer than the model accepts, so those chapters were not generated. Switch to a model with a longer context, lower Max output tokens, or shorten the request, then generate them again.',
-              '第 {start}–{end} 章のブループリントは保存済みですが、第 {from}–{to} 章はリクエストがモデルの入力上限を超えたため生成できませんでした。入力上限の大きいモデルに替えるか、「最大出力 token 数」を減らすか、指示を短くして、未生成の章をもう一度生成してください。', chapters)
-            : note('已保存第 {start}–{end} 章完整蓝图；第 {from}–{to} 章未完成。原运行的候选与失败原因已保留。',
-              'Saved complete blueprints for chapters {start}–{end}; chapters {from}–{to} remain incomplete. The original run retains its candidates and failure reason.',
-              '第 {start}–{end} 章のブループリントは保存済みですが、第 {from}–{to} 章は未完成です。元の実行の候補と失敗理由は残っています。', chapters) }
+            ? note('已存到第 {end} 章。后面内容太长，请换模型或精简要求。',
+              'Saved through chapter {end}. The rest is too long; change the model or shorten your guidance.',
+              '第 {end} 章まで保存しました。続きは長すぎます。モデルを替えるか、要望を短くしてください。', chapters)
+            : note('已存到第 {end} 章，第 {from}–{to} 章没写完。请接着生成。',
+              'Saved through chapter {end}; chapters {from}–{to} are unfinished. Generate them next.',
+              '第 {end} 章まで保存しました。第 {from}–{to} 章は未完成です。続けて生成してください。', chapters) }
           throw new DirectoryPartialCommitError(receipt, { startChapter: prefixEnd + 1, endChapter }, batchResult.failure, partial, failureText(context.interfaceLocale, partial))
         }
         const generationSummary = directoryGenerationFailureSummary(batchResult.receipt.attempts)

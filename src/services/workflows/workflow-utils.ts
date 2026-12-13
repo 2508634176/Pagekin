@@ -2,12 +2,11 @@ import type { StepCallbacks, WorkflowContext } from '../../stores/workflow-store
 import type { AllInvokeChannels, InvokeChannel, ProjectSessionContext } from '../../shared/ipc-channels'
 import { ipc } from '../ipc-client'
 import { copyLocale, errorLocaleForRun, localize } from '../../i18n/core'
-import { authorError, displayedErrorMessage, errorCodeOf, failureText, reasonOf, resultFailure } from '../../i18n/app-errors'
+import { authorError, displayedErrorMessage, errorCodeOf, failureText, reasonOf, resultFailure, titledFallback } from '../../i18n/app-errors'
 import { authorOwned, note, type Failure } from '../../shared/failure'
 import type { ErrorDisplayLocale, InterfaceLocale } from '../../i18n/types'
 import { currentInterfaceLocale } from '../../stores/locale-store'
 import { isWorkflowCancellation, WorkflowCancelledError } from './workflow-cancellation'
-import { workflowMainProcessError } from './workflow-project-session'
 import { describeFinalizationStepError, finalizationStepErrorCode, POST_PROCESS_INTERRUPTED, POST_PROCESS_STEP_FAILED } from '../../shared/finalization-step-error'
 import { postProcessStepName } from '../../shared/run-step-names'
 
@@ -228,7 +227,7 @@ export async function runPostProcessPipeline(
       ...(options?.finalizedSource ? { finalizedSource: options.finalizedSource } : {})
     }, projectPath)
     if (!createRes.success || !createRes.id) {
-      throw workflowMainProcessError(interfaceLocale, resultFailure(createRes), '创建跑批失败', 'Failed to create the post-processing run.', '後処理の一括実行を開始できませんでした。')
+      throw authorError(interfaceLocale, titledFallback(note('定稿后处理没开始', 'The steps after finalization did not start.', '定稿後処理は始まっていません。'), resultFailure(createRes)))
     }
     const createdAt = new Date().toISOString()
     run = {
@@ -273,7 +272,7 @@ export async function runPostProcessPipeline(
         assertNotCancelled()
         const markResult = await invokeForProjectSession(projectSession, 'db:post-process-mark-step-ok', runId, step.key, projectPath)
         if (!markResult.success) {
-          throw workflowMainProcessError(interfaceLocale, resultFailure(markResult), '记录后处理成功状态失败', 'Failed to record the successful post-processing state.', '後処理が成功したことを記録できませんでした。')
+          throw authorError(interfaceLocale, titledFallback(note('后处理进度没记下', 'The progress after finalization was not recorded.', '定稿後処理の進み具合を記録できませんでした。'), resultFailure(markResult)))
         }
       } else {
         const stepError = result.error || POST_PROCESS_STEP_FAILED
@@ -286,7 +285,7 @@ export async function runPostProcessPipeline(
           projectPath,
         )
         if (!markResult.success) {
-          throw workflowMainProcessError(interfaceLocale, resultFailure(markResult), '记录后处理失败状态失败', 'Failed to record the failed post-processing state.', '後処理が失敗したことを記録できませんでした。')
+          throw authorError(interfaceLocale, titledFallback(note('后处理进度没记下', 'The progress after finalization was not recorded.', '定稿後処理の進み具合を記録できませんでした。'), resultFailure(markResult)))
         }
         if (stopOnFailure) {
           const reason = describeFinalizationStepError(stepError, text) ?? failureText(interfaceLocale, result.failure)

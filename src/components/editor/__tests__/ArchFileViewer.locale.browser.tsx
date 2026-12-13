@@ -170,7 +170,7 @@ describe('ArchFileViewer locale', () => {
     expect(submit().disabled).toBe(false)
     await setRange(19, 23)
     expect(pill()).toBe('范围无效')
-    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain('请从第 17 章续写')
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain('请从第 17 章或更早开始')
     expect(submit().disabled).toBe(true)
   })
 

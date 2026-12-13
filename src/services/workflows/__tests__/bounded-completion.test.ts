@@ -153,7 +153,7 @@ describe('bounded completion', () => {
     })
 
     await expect(completion).rejects.toThrow(
-      'AI 输出连续达到本次请求长度限制，已自动续写 2 次，尚未完整生成。',
+      '续写 2 次还没写完。',
     )
     await expect(completion).rejects.not.toThrow(/模型最大长度|结果未被保存/)
 
@@ -165,7 +165,7 @@ describe('bounded completion', () => {
 
     expect(error).toMatchObject({
       failureCode: 'length',
-      message: 'AI 输出达到本次请求长度限制，尚未完整生成。请缩短本次任务或拆分为更小批次后重试。',
+      message: '内容太长没写完。请改短一些，或分几次生成。',
     })
     expect(error.message).not.toMatch(/模型最大长度|结果未被保存/)
   })
@@ -185,7 +185,7 @@ describe('bounded completion', () => {
       uiLocale: 'en-US',
       requestContinuation,
     })).rejects.toThrow(
-      'Automatic continuation ran 1 time, but the output is not yet complete',
+      'Still unfinished after 1 continuation.',
     )
 
     expect(requestContinuation).toHaveBeenCalledOnce()
@@ -286,7 +286,7 @@ describe('bounded completion', () => {
         content: continuationContent,
         finishReason: 'stop',
       }),
-    })).rejects.toThrow('续写未增加新的可见正文')
+    })).rejects.toThrow('续写没有写出新内容')
   })
 
   it.each([
@@ -296,7 +296,7 @@ describe('bounded completion', () => {
     ...['以下是修订后的完整正文：', '以下是修订后的完整章节正文：', 'Here is the revised chapter:', 'Below is the complete text:', 'As requested, here is the revised chapter:']
       .map(opening => ['explicit output introduction', `${opening}\n\n${'完整正文。'.repeat(40)}`, '首段元话术']),
     ['a truncation marker', `${'完整正文。'.repeat(40)}\n\n…[内容已按上下文预算截断]…`, '截断标记'],
-    ['an orphan think fragment', `${'完整正文。'.repeat(40)}\n\n</think`, 'think 标签残片'],
+    ['an orphan think fragment', `${'完整正文。'.repeat(40)}\n\n</think`, 'AI 返回的内容不完整'],
     ['an obvious repeated paragraph', `${'重复段落内容。'.repeat(20)}\n\n${'重复段落内容。'.repeat(20)}`, '重复段落'],
     ['an obvious repeated single-line block', `${'重复段落内容。'.repeat(20)}\n${'重复段落内容。'.repeat(20)}`, '重复段落'],
   ])('fails closed when completed visible text contains %s', async (_label, content, message) => {
@@ -337,7 +337,7 @@ describe('bounded completion', () => {
         originalPrompt: '写一段正文',
         writingLanguage: 'zh-CN',
         requestContinuation,
-      })).rejects.toThrow('自动续写次数必须是 0 到 7 的整数')
+      })).rejects.toThrow('自动续写次数只能是 0 到 7 的整数')
 
       expect(requestContinuation).not.toHaveBeenCalled()
     },
@@ -356,7 +356,7 @@ describe('bounded completion', () => {
       originalPrompt: '写一段正文',
       writingLanguage: 'zh-CN',
       requestContinuation,
-    })).rejects.toThrow(`当前输出类型最多自动续写 ${expectedLimit} 次`)
+    })).rejects.toThrow(`这类内容最多自动续写 ${expectedLimit} 次`)
 
     expect(requestContinuation).not.toHaveBeenCalled()
   })

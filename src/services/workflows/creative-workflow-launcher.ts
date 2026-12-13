@@ -133,7 +133,7 @@ async function definitionFor(
     )
     currentProjectFor(projectSession, uiLocale)
     if (!blueprint) {
-      throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note(`第 {chapterNumber} 章蓝图不存在；请先运行 generate_blueprint 工作流`, `Chapter {chapterNumber} has no blueprint. Run the generate_blueprint workflow first.`, `第 {chapterNumber} 章のブループリントがありません。先に generate_blueprint ワークフローを実行してください。`, { chapterNumber: intent.chapterNumber }) })
+      throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('第 {chapterNumber} 章没有蓝图，请先生成蓝图。', 'Chapter {chapterNumber} has no blueprint. Generate its blueprint first.', '第 {chapterNumber} 章のブループリントがありません。先にブループリントを生成してください。', { chapterNumber: intent.chapterNumber }) })
     }
     return createChapterWorkflow({
       projectPath: project.path,
@@ -150,7 +150,7 @@ async function definitionFor(
     }, projectSession, { generationModelId, uiLocale })
   }
 
-  throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note(`{workflow} 需要明确的草稿 ID 和不可变正文快照；请先打开目标草稿后从编辑器启动`, `{workflow} needs an explicit draft ID and a fixed snapshot of its text. Open the target draft and start it from the editor.`, `{workflow} には草稿 ID とその時点の本文が必要です。対象の草稿を開き、エディターから開始してください。`, { workflow: authorOwned(intent.workflow) }) })
+  throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('请先打开要处理的草稿，再从编辑器启动 {workflow}。', 'Open the draft first, then start {workflow} from the editor.', '先に対象の草稿を開き、エディターから {workflow} を開始してください。', { workflow: authorOwned(intent.workflow) }) })
 }
 
 export async function launchCreativeWorkflow(

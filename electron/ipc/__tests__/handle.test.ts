@@ -80,14 +80,14 @@ describe('handle() 抛错', () => {
 
     const split = await rejectedAfterIpc('demo:split', invoke('demo:split'))
     expect(split.message).toBe("Error invoking remote method 'demo:split': Error: TASK_BUDGET_SCOPE_SPLIT_REQUIRED:7")
-    expect(appErrorMessage(shownLocale('en-US'), split)).toBe('The settings, earlier text, or prose for this request are too large to give to the model, so nothing was generated. Shorten them, then try again.')
+    expect(appErrorMessage(shownLocale('en-US'), split)).toBe('Nothing was generated: there is too much text for the AI. Shorten it and try again.')
     await expect(invoke('demo:suffixed')).rejects.toThrow(/^IPC_HANDLER_FAILED$/u)
   })
 
   it('改坏的提示词文件名随码过 IPC，作者看到文件名；不像提示词文件名的后缀不放行', async () => {
     handle('demo:prompt', () => { throw new Error('GENERATION_PROMPT_INVALID:consistency_check.zh-CN.json') })
     const prompt = await rejectedAfterIpc('demo:prompt', invoke('demo:prompt'))
-    expect(appErrorMessage(shownLocale('en-US'), prompt)).toBe('The prompt file "consistency_check.zh-CN.json" cannot be read or is malformed, so nothing was generated. Resave or delete this prompt in Settings > Prompt templates.')
+    expect(appErrorMessage(shownLocale('en-US'), prompt)).toBe('Nothing was generated. Fix “consistency_check.zh-CN.json” in Settings > Prompt templates.')
 
     for (const suffix of ['../../secret.json', 'C:\\Users\\writer\\a.json', 'prompt.txt', '7']) {
       handle('demo:bad-suffix', () => { throw new Error(`GENERATION_PROMPT_INVALID:${suffix}`) })

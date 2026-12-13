@@ -66,11 +66,11 @@ describe('generation error codes from the main process', () => {
     ["Error invoking remote method 'generation:commit-draft': Error: GENERATION_DRAFT_DEPENDENCY_STALE", '前一章'],
     ["Error invoking remote method 'generation:begin': Error: GENERATION_DRAFT_NOT_CURRENT", '当前稿'],
     ["Error invoking remote method 'review-revision:prepare': Error: GENERATION_REVIEW_LINEAGE_UNPROVEN", '重新审稿'],
-    ["Error invoking remote method 'character-proposal:list-pending-finalized': Error: GENERATION_PROJECT_SESSION_STALE", '重新打开'],
+    ["Error invoking remote method 'character-proposal:list-pending-finalized': Error: GENERATION_PROJECT_SESSION_STALE", '当前作品里重做'],
     ['Error: GENERATION_REQUEST_FAILED', '重试'],
-    ["Error invoking remote method 'finalization-generation:commit': Error: FINALIZED_CHARACTER_SOURCE_CONFLICT", '当前状态'],
-    ["Error invoking remote method 'finalization-generation:commit': Error: FINALIZED_CHARACTER_FIELD_CONFLICT", '生成期间'],
-    ["Error invoking remote method 'review-revision:prepare': Error: GENERATION_REVIEW_RESTORED_HISTORY", '恢复前'],
+    ["Error invoking remote method 'finalization-generation:commit': Error: FINALIZED_CHARACTER_SOURCE_CONFLICT", '定稿已保存，角色状态没更新。请重试，不行就到角色名单改。'],
+    ["Error invoking remote method 'finalization-generation:commit': Error: FINALIZED_CHARACTER_FIELD_CONFLICT", '没有覆盖'],
+    ["Error invoking remote method 'review-revision:prepare': Error: GENERATION_REVIEW_RESTORED_HISTORY", '恢复备份前'],
   ])('turns %s into a full sentence without the IPC wrapper', (raw, hint) => {
     for (const error of [raw, new Error(raw)]) {
       const zh = knownAppErrorMessage(shown('zh-CN'), error)
@@ -83,7 +83,7 @@ describe('generation error codes from the main process', () => {
   it('tells the author a pre-restore review cannot drive a revision or recheck, and names the Review again button (#702)', () => {
     const error = new Error("Error invoking remote method 'review-revision:prepare': Error: GENERATION_REVIEW_RESTORED_HISTORY")
     const generic = new Error('GENERATION_REVIEW_LINEAGE_UNPROVEN')
-    for (const [locale, restored, button] of [['zh-CN', '恢复', '「重新审稿」'], ['en-US', 'restore', '“Review again”'], ['ja-JP', '復元', '「もう一度レビュー」']] as const) {
+    for (const [locale, restored, button] of [['zh-CN', '恢复', '重新审稿'], ['en-US', 'restore', 'Review again'], ['ja-JP', '復元', 'もう一度レビュー']] as const) {
       const message = knownAppErrorMessage(shown(locale), error)
       expect(message).toContain(restored)
       expect(message).toContain(button)
@@ -91,24 +91,23 @@ describe('generation error codes from the main process', () => {
     }
   })
 
-  it('审稿或修稿交给 AI 的内容超过上限：前文、设定、蓝图已不计入，叫作者缩短本章正文或自己填的要求，缩了仍超限时有反馈出路（#702）', () => {
+  it('审稿或修稿交给 AI 的内容超过上限：前文、设定、蓝图已不计入，叫作者缩短本章正文或自己填的要求（#702）', () => {
     const error = new Error("Error invoking remote method 'generation:begin': Error: GENERATION_REVIEW_CONTEXT_TOO_LARGE")
-    for (const [locale, notCounted, shorten, fallback] of [
-      ['zh-CN', /前文|设定|蓝图/u, /缩短本章正文或你填的要求/u, /反馈给我们/u],
-      ['en-US', /earlier chapters|settings|blueprint/iu, /Shorten this chapter or your guidance/u, /report this message to us/u],
-      ['ja-JP', /前の章|設定|ブループリント/u, /この章の本文か指示を短く/u, /このメッセージをご報告ください/u],
+    for (const [locale, notCounted, shorten] of [
+      ['zh-CN', /前文|设定|蓝图/u, /正文加要求太长。请缩短/u],
+      ['en-US', /earlier chapters|settings|blueprint/iu, /the chapter and your request are too long\. Shorten them/u],
+      ['ja-JP', /前の章|設定|ブループリント/u, /本文と要望が長すぎます。短くして/u],
     ] as const) {
       const message = knownAppErrorMessage(shown(locale), error)!
       expect(message).not.toMatch(notCounted)
       expect(message).toMatch(shorten)
-      expect(message).toMatch(fallback)
       expect(message).not.toContain('GENERATION_REVIEW_CONTEXT_TOO_LARGE')
     }
   })
 
   it('写作材料没能核对上（定稿回执、来源上限或旧审稿都会报）：不猜是审稿，也不叫作者再点「AI 审稿」（#702）', () => {
     const error = new Error("Error invoking remote method 'generation:resume': Error: GENERATION_MATERIAL_DECISION_INVALID")
-    for (const [locale, kept, review] of [['zh-CN', '作品内容没有变动', /审稿/u], ['en-US', 'Your book is unchanged', /review/iu], ['ja-JP', '作品の内容は変更されていません', /レビュー|review/iu]] as const) {
+    for (const [locale, kept, review] of [['zh-CN', '作品没变', /审稿/u], ['en-US', 'Your book is unchanged', /review/iu], ['ja-JP', '作品はそのまま', /レビュー|review/iu]] as const) {
       const message = knownAppErrorMessage(shown(locale), error)!
       expect(message).toContain(kept)
       expect(message).not.toMatch(review)
@@ -125,7 +124,7 @@ describe('generation error codes from the main process', () => {
 it('does not promise that a stale-session action never ran', () => {
   const raw = "Error invoking remote method 'generation:begin': Error: GENERATION_PROJECT_SESSION_STALE"
   const zh = knownAppErrorMessage(shown('zh-CN'), raw)!, en = knownAppErrorMessage(shown('en-US'), raw)!
-  expect(zh).toContain('结果不可用')
+  expect(zh).toContain('结果用不了')
   expect(zh).not.toMatch(/没有执行|未执行/u)
   expect(en).toContain('result')
   expect(en).not.toMatch(/did not run|was not run/iu)
@@ -138,7 +137,7 @@ it.each(['GENERATION_MODEL_CHANGED', 'GENERATION_IMPORT_MODEL_CHANGED', 'GENERAT
 })
 
 it.each([
-  ['GENERATION_SKILL_BUNDLE_DAMAGED', '重新导入', 'import'],
+  ['GENERATION_SKILL_BUNDLE_DAMAGED', '重新导入', 'Import it again'],
   ['GENERATION_FINALIZATION_RECOVERY_UNAVAILABLE', '生成记录已变化', 'generation record changed'],
 ])('explains %s instead of falling back to the raw code', (code, zh, en) => {
   const wrapped = `Error invoking remote method 'generation:execute': Error: ${code}`
@@ -257,9 +256,9 @@ describe('显示处统一的报错说明（#474 渲染层消费处）', () => {
 describe('cast, blueprint and draft errors from the main process (#474 B2)', () => {
   it.each([
     ['Error: DRAFT_FINALIZED_READ_ONLY', 'This chapter is finalized', '这一章已经定稿'],
-    ['Error: CHARACTER_ROSTER_REVISION_STALE', 'The cast changed in the meantime', '角色名单在这期间被改动了'],
-    ['Error: CHARACTER_ROSTER_RELATIONSHIP_TARGET_UNKNOWN', 'must be another character in the cast', '对象须是名单里的其他角色'],
-    ["Error invoking remote method 'db:blueprint-character-sync-complete': Error: BLUEPRINT_CHARACTER_SYNC_ROSTER_NOT_READY", 'The cast needs repair first', '角色名单需要先修复'],
+    ['Error: CHARACTER_ROSTER_REVISION_STALE', 'the cast just changed', '角色名单刚被改过'],
+    ['Error: CHARACTER_ROSTER_RELATIONSHIP_TARGET_UNKNOWN', 'Choose a character in the cast', '请选名单里的角色'],
+    ["Error invoking remote method 'db:blueprint-character-sync-complete': Error: BLUEPRINT_CHARACTER_SYNC_ROSTER_NOT_READY", 'Repair the old character data first', '请先按角色名单的提示修复'],
   ])('explains %s in the interface language without the code', (raw, english, chinese) => {
     expect(displayedErrorMessage(shown('en-US'), new Error(raw))).toContain(english)
     expect(displayedErrorMessage(shown('en-US'), new Error(raw))).not.toMatch(/[A-Z]{3,}_|\p{Script=Han}/u)
@@ -379,7 +378,7 @@ describe('import generation stops (#537)', () => {
   })
 
   it.each(['ROOT_BUDGET_EXHAUSTED', 'GENERATION_DISPATCH_BLOCKED', 'GENERATION_DIRECTORY_CONTINUATION_BLOCKED'])('keeps the shared explanation of %s for other generation paths', code => {
-    expect(knownAppErrorMessage(shown('zh-CN'), code)).toBe('这项生成已停止、暂停或用完了额度，不能再向模型发请求。需要时请重新生成。')
+    expect(knownAppErrorMessage(shown('zh-CN'), code)).toBe('这项生成已停止或用完额度。需要时请重新生成。')
   })
 })
 

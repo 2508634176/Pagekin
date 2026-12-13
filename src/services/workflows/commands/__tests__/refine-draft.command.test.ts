@@ -476,7 +476,7 @@ describe('RefineDraftCommand bounded visible completion', () => {
       step: {},
       context: workflowContext(),
       callbacks: callbacks(),
-    })).rejects.toThrow('续写未增加新的可见正文')
+    })).rejects.toThrow('续写没有写出新内容')
 
     expect(completeWithLease).toHaveBeenCalledTimes(2)
     expect(invoke.mock.calls.filter(([channel]) => /(?:create|replacePending|update-content)$/.test(String(channel)))).toEqual([])
@@ -539,7 +539,7 @@ describe('RefineDraftCommand bounded visible completion', () => {
       step: {},
       context: workflowContext(),
       callbacks: callbacks(),
-    })).rejects.toThrow('已自动续写 3 次，尚未完整生成')
+    })).rejects.toThrow('续写 3 次还没写完')
 
     expect(completeWithLease).toHaveBeenCalledTimes(4)
     expect(invoke.mock.calls.filter(([channel]) => /(?:create|replacePending|update-content)$/.test(String(channel)))).toEqual([])
@@ -649,7 +649,7 @@ describe('RefineDraftCommand bounded visible completion', () => {
       step: {},
       context: workflowContext(),
       callbacks: callbacks(),
-    })).rejects.toThrow('修稿结果明显短于原稿')
+    })).rejects.toThrow('修稿比原稿短太多')
 
     expect(invoke.mock.calls.filter(([channel]) => /(?:create|replacePending|update-content)$/.test(String(channel)))).toEqual([])
     expect(useEditorStore.getState().tabs).toEqual([])
@@ -1065,7 +1065,7 @@ describe('RefineFromReviewCommand bounded visible completion', () => {
       step: {},
       context: workflowContext(),
       callbacks: callbacks(),
-    })).rejects.toThrow('续写未增加新的可见正文')
+    })).rejects.toThrow('续写没有写出新内容')
 
     expect(completeWithLease).toHaveBeenCalledTimes(2)
     expect(invoke.mock.calls.filter(([channel]) => channel === 'RevisionRepository.replacePending')).toHaveLength(0)
@@ -1511,7 +1511,7 @@ describe('审稿/审稿修稿走同一条准入（S10B-2）', () => {
 
     await expect(chapterReviewCommand(completeWithLease, '顾舟检查码头的潮汐钟。', 2).execute({
       step: {}, context: workflowContext(), callbacks: callbacks(),
-    })).rejects.toThrow('审稿的必需材料超出上下文容量')
+    })).rejects.toThrow('内容太长，没有审稿')
 
     expect(completeWithLease).not.toHaveBeenCalled()
   })
@@ -1550,7 +1550,7 @@ describe('审稿/审稿修稿走同一条准入（S10B-2）', () => {
     await expect(reviewCommand(completeWithLease, CONFIRMED_SOURCE_DRAFT.content, {
       confirmedReviewContent: confirmationContent,
     }).execute({ step: {}, context: workflowContext(), callbacks: callbacks() }))
-      .rejects.toThrow('审稿修稿必需材料超出上下文容量')
+      .rejects.toThrow('内容太长，没有修稿')
 
     expect(completeWithLease).not.toHaveBeenCalled()
   })
@@ -1625,7 +1625,7 @@ describe('修稿路径不再整段拼接（S10B-2）', () => {
 
     await expect(refineCommand(completeWithLease, 3).execute({
       step: {}, context: workflowContext(), callbacks: callbacks(),
-    })).rejects.toThrow('修稿的必需材料超出上下文容量')
+    })).rejects.toThrow('内容太长，没有修稿')
 
     expect(completeWithLease).not.toHaveBeenCalled()
   })

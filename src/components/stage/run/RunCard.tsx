@@ -288,8 +288,8 @@ function RunFailureNotice({ run, primary }: { run: WorkflowRun; primary: boolean
       {presentation.persistence && <p>{presentation.persistence}</p>}
       {presentation.guidance && <p>{presentation.guidance}</p>}
       {canResumeOutline && (
-        <p>{text('已完成的部分已保存为不完整大纲，不会被覆盖；续写会让模型接着上次的末尾写。',
-          'The completed part is saved as an incomplete outline and will not be lost; continuing picks up where it stopped.', '書き終えた部分は未完成のアウトラインとして保存されています。続けると、その末尾から生成します。')}</p>
+        <p>{text('写好的部分已保存，可以接着写。',
+          'The finished part is saved. You can continue from there.', '書き終えた部分は保存済みです。続きから書けます。')}</p>
       )}
       {(openConfig || canResumeOutline || canRestartOutline) && (
         <div className="run-notice-actions">

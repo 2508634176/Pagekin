@@ -68,7 +68,7 @@ describe('architecture workflow guard locale', () => {
 
     expect(result).toMatchObject({
       ok: false,
-      message: expect.stringContaining('Fill in the core outline or protagonist profile'),
+      message: expect.stringContaining('Fill in the core outline or the main character'),
     })
     expect(result.message).not.toMatch(/[\u4e00-\u9fff]/u)
   })
@@ -97,7 +97,7 @@ describe('directory workflow guard', () => {
   it('hard-blocks an empty character roster before optional architecture warnings', async () => {
     expect(displayed(await guardDirectoryGeneration(projectPath, projectSession))).toMatchObject({
       ok: false,
-      message: expect.stringContaining('角色卡不存在'),
+      message: expect.stringContaining('还没有角色'),
     })
     expect(vi.mocked(ipc.invokeWithProjectSession).mock.calls.map(([, channel]) => channel))
       .toEqual(['db:project-core-get', 'db:character-get-all'])
@@ -107,7 +107,7 @@ describe('directory workflow guard', () => {
     {
       label: 'story premise',
       core: null,
-      expected: 'There is no story premise yet',
+      expected: 'Generate the story premise',
     },
     {
       label: 'character roster',
@@ -117,7 +117,7 @@ describe('directory workflow guard', () => {
         worldbuilding: 'w'.repeat(60),
         synopsis: 's'.repeat(60),
       },
-      expected: 'No character cards exist',
+      expected: 'There are no characters yet',
     },
   ])('returns a missing-$label guard in English', async ({ core, expected }) => {
     useLocaleStore.setState({ locale: 'en-US' })
@@ -163,7 +163,7 @@ describe('chapter workflow guard locale', () => {
 
     expect(displayed(await guardChapterWriting(1, projectPath, projectSession))).toMatchObject({
       ok: false,
-      message: expect.stringContaining('No chapter blueprints have been generated'),
+      message: expect.stringContaining('There are no blueprints yet'),
     })
   })
 })
@@ -183,7 +183,7 @@ describe('character regeneration guard locale', () => {
 
     expect(blocked).toMatchObject({
       ok: false,
-      message: expect.stringContaining('Character cards cannot be regenerated while chapter blueprints exist'),
+      message: expect.stringContaining('Blueprints exist, so character cards can’t be regenerated'),
     })
     expect(blocked.message).not.toMatch(/[\u4e00-\u9fff]/u)
   })
@@ -199,7 +199,7 @@ describe('character regeneration guard locale', () => {
 
     expect(displayed(await pending)).toMatchObject({
       ok: false,
-      message: expect.stringContaining('Character cards cannot be regenerated while chapter blueprints exist'),
+      message: expect.stringContaining('Blueprints exist, so character cards can’t be regenerated'),
     })
   })
 })
@@ -273,9 +273,9 @@ describe('写第 3 章前第 2 章没准备好时，提示指向现在能点到�
     const result = displayed(await guardChapterWriting(3, projectPath, projectSession))
 
     expect(result.ok).toBe(false)
-    expect(result.message).toContain('「正文」打开第 2 章')
+    expect(result.message).toMatch(/「正文」(?:打开|定稿)第 2 章/u)
     expect(result.message).not.toContain('草稿箱')
-    if (state === 'post-process-failed') expect(result.message).toContain('「定稿后处理」')
+    if (state === 'post-process-failed') expect(result.message).toContain('处理没完成的步骤')
   })
 
   it('日文界面：提示与失败的后处理步骤名均为日文', async () => {
@@ -283,7 +283,7 @@ describe('写第 3 章前第 2 章没准备好时，提示指向现在能点到�
     useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'ja-JP' })
     const result = displayed(await guardChapterWriting(3, projectPath, projectSession))
 
-    expect(result.message).toBe('第2章は定稿済みですが、次の処理が完了していません。\n• 章のプロット要点\n\n「本文」で第2章を開き、「定稿後処理」で失敗したステップを確認してください。')
+    expect(result.message).toBe('先に「本文」で第2章を開き、終わっていない処理を済ませてください。\n• 章のプロット要点')
   })
 
   it('批量运行占着第 2 章、第 2 章关键步骤已记失败：照旧说失败，不说还在整理', async () => {
@@ -293,7 +293,7 @@ describe('写第 3 章前第 2 章没准备好时，提示指向现在能点到�
     try {
       const result = displayed(await guardChapterWriting(3, projectPath, projectSession))
 
-      expect(result.message).toContain('「定稿后处理」')
+      expect(result.message).toContain('处理没完成的步骤')
       expect(result.message).not.toContain('后台还在整理')
       expect(result.pending).toBeUndefined()
     } finally {
@@ -307,8 +307,8 @@ describe('写第 3 章前第 2 章没准备好时，提示指向现在能点到�
     const result = displayed(await guardChapterWriting(3, projectPath, projectSession))
 
     expect(result.ok).toBe(false)
-    expect(result.message).toContain('Open Chapter 2 in Manuscript')
+    expect(result.message).toMatch(/(?:Open|Finalize) chapter 2 in Manuscript/u)
     expect(result.message).not.toMatch(/\bDrafts\b/u)
-    if (state === 'post-process-failed') expect(result.message).toContain('After finalization')
+    if (state === 'post-process-failed') expect(result.message).toContain('fix these unfinished steps')
   })
 })

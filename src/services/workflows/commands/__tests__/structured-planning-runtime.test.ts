@@ -184,7 +184,7 @@ it.each([false, true])('world first length composes its artifact before continua
   const snapshot = { expectedProjectPath: projectSession.projectPath, novelConfig: {} } as never
   const operation = new GenerateWorldBuildingCommand(snapshot).execute({ step: {}, ...f })
   if (composeFails) await expect(operation).rejects.toThrow('合成拒绝')
-  else await expect(operation).rejects.toThrow('世界观未能完整生成')
+  else await expect(operation).rejects.toThrow('世界观没写完，原来的没变')
   expect(requests).toBe(composeFails ? 1 : 2)
   expect((composition as { text: string } | null)?.text).toBe(composeFails ? undefined : composeVisibleContinuation(first, second))
   if (!composeFails) {
@@ -225,7 +225,7 @@ it('world first stop keeps an inspectable main candidate when its source changes
     return original(channel, ...args)
   })
   const snapshot = { expectedProjectPath: projectSession.projectPath, novelConfig: {} } as never
-  await expect(new GenerateWorldBuildingCommand(snapshot).execute({ step: {}, ...f })).rejects.toThrow('本次结果已保留为候选')
+  await expect(new GenerateWorldBuildingCommand(snapshot).execute({ step: {}, ...f })).rejects.toThrow('结果存成了候选')
   expect(f.invoke.mock.calls.filter(([channel]) => channel === 'generation:begin')).toHaveLength(1)
   expect(f.invoke.mock.calls.filter(([channel]) => channel === 'generation:execute')).toHaveLength(1)
   expect(formalWrites).toEqual([])
@@ -278,7 +278,7 @@ it.each([false, true])('synopsis restart uses only acknowledged composition (ava
     await expect(operation).resolves.toBe(composeVisibleContinuation(durableCandidate, addition))
     expect(formalWrites).toHaveLength(1)
   } else {
-    await expect(operation).rejects.toThrow('上次中断时保存的内容太短')
+    await expect(operation).rejects.toThrow('上次存的内容太短')
     expect(f.invoke.mock.calls.filter(([channel]) => channel === 'generation:execute')).toHaveLength(requestCount)
     expect(formalWrites).toEqual([])
   }

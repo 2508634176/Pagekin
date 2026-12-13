@@ -18,6 +18,7 @@ import { useStageStore, type StageSheet } from '../../../../stores/navigation/st
 import { useProjectStore } from '../../../../stores/project-store'
 import { useWorkflowStore, type WorkflowRun } from '../../../../stores/workflow-store'
 import RunSheet from '../RunSheet'
+import { toast } from '../../../ui/Toast'
 import { createProjectArchTabId } from '../../../editor/arch-file-refresh-policy'
 import { globalEventBus } from '../../../../shared/event-bus'
 import { failureOf, note, type Failure } from '../../../../shared/failure'
@@ -132,6 +133,21 @@ describe('运行侧页', () => {
     expect(page.getByRole('button', { name, exact: true }).elements()).toHaveLength(1)
   })
 
+  it('日文界面里续写没开始，提示也用日文', async () => {
+    useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
+    const shown = vi.spyOn(toast, 'error').mockImplementation(() => {})
+    const outline = run('outline', 'failed', {
+      type: 'architecture_generation', uiLocale: 'en-US',
+      failure: { recovery: 'resume-plot-outline', note: note('点「继续生成情节大纲」。', 'Click “Continue plot outline”.', '「プロットアウトラインの生成を続ける」を押してください。') },
+    })
+    useWorkflowStore.setState({ history: [outline], startWorkflow: async () => { throw new Error('') } })
+    await render({ kind: 'run', tab: 'history', runId: outline.id })
+    await act(async () => button('プロットアウトラインの生成を続ける')!.click())
+    await vi.waitFor(() => expect(shown).toHaveBeenCalledOnce())
+    expect(shown.mock.calls[0][0]).toMatch(/[ぁ-ん]/u)
+    expect(shown.mock.calls[0][0]).not.toContain('Failed to start')
+  })
+
   it('三个分页：进行中看运行，历史列出结束的运行并展开看步骤，诊断是宽版', async () => {
     useWorkflowStore.setState({ activeRuns: [run('4', 'running')], history: [run('3', 'completed', { completedAt: '2026-10-12T08:00:00.000Z' })] })
     await render()
@@ -158,7 +174,7 @@ describe('运行侧页', () => {
   })
 
   it('大纲保存被来源检查拒绝：失败卡说明原因并只给「打开架构页」，不露错误码', async () => {
-    const reason = '本批第 6 章大纲已生成完，但保存前模型设置、作品设定、提示词模板或写作 Skill 改过，正式保存被拒绝。请到「架构」页重新生成情节大纲，从第 6 章开始。'
+    const reason = '设定或模型改过，没保存。写好的在恢复稿，请从第 6 章重来。'
     const failure: Failure = { code: 'GENERATION_SOURCE_CHANGED', note: note(reason, 'The source changed before saving.', '保存前に元のデータが変更されました。'), recovery: 'restart-plot-outline' }
     useWorkflowStore.setState({ activeRuns: [run('大纲', 'failed', { type: 'architecture_generation', title: '生成故事架构', failure,
       steps: [{ id: 'synopsis', name: { key: 'architecture.synopsis' }, status: 'failed', progress: 0, logs: [], failure }] })] })

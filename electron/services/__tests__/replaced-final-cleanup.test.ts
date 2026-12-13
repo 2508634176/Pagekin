@@ -121,7 +121,7 @@ describe('替换后删除旧版本的正文文件', () => {
     const message = await failure(removeReplacedManuscripts(projectRoot, current))
 
     expect(message).toBe('FINALIZATION_REPLACED_MANUSCRIPT_BUSY:["第1章 雾钟.txt"]')
-    expect(describeFinalizationStepError(message, zh)).toContain('被其他程序占用或只读')
+    expect(describeFinalizationStepError(message, zh)).toContain('被占用或只读')
     expect(fs.existsSync(file('第1章 雾钟.txt'))).toBe(true)
     held.mockRestore()
     await removeReplacedManuscripts(projectRoot, current)

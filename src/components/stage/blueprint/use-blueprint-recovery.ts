@@ -2,9 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ipc } from '../../../services/ipc-client'
 import { launchCreativeWorkflow } from '../../../services/workflows/creative-workflow-launcher'
 import { parseTextBlueprintsStrict } from '../../../services/workflows/directory-workflow'
-import { workflowMainProcessError } from '../../../services/workflows/workflow-project-session'
 import { specificWriteFailure } from '../../../services/specific-write-failure'
-import { authorError, displayedErrorMessage } from '../../../i18n/app-errors'
+import { authorError, displayedErrorMessage, titledFallback } from '../../../i18n/app-errors'
 import { note } from '../../../shared/failure'
 import { copyLocale } from '../../../i18n/core'
 import { structuredContractDiagnostic, structuredContractDiagnosticText } from '../../../shared/structured-contract-diagnostic'
@@ -95,7 +94,7 @@ export function useBlueprintRecovery(tab: EditorTab, projectKey: string) {
         ...submission.request, authorRecovery: { ...submission.request.authorRecovery, leaseEpoch: candidate.leaseEpoch },
       }, projectKey)
       if (!result.success && !pending && isCurrentProjectSession(session)) useEditorStore.getState().setPlanningSaveSnapshot(tab.id, undefined)
-      if (!result.success) throw workflowMainProcessError(currentInterfaceLocale(), specificWriteFailure(result), '保存恢复蓝图失败', 'Could not save the recovered blueprints.', '復元したブループリントを保存できませんでした。')
+      if (!result.success) throw authorError(currentInterfaceLocale(), titledFallback(note('恢复的蓝图没保存', 'The recovered blueprints were not saved.', '復元したブループリントは保存されていません。'), specificWriteFailure(result)))
       if (!isCurrentProjectSession(session)) return
       useEditorStore.getState().setPlanningSaveSnapshot(tab.id, { ...submission, status: 'saved',
         keptBridges: keptSettledBridges(submission.request.blueprints, result.receipt?.snapshot ?? [], candidate.draft) })

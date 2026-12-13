@@ -98,7 +98,7 @@ export class RefineFromReviewCommand extends ReviewRevisionCommand {
         this.nonMaterialUnits(params, bare.prompt, bare.systemRole))
     } catch (error) {
       if (!(error instanceof ChapterMaterialCapacityError)) throw error
-      throw authorError(params.context.interfaceLocale, { note: note('审稿修稿必需材料超出上下文容量，已停止修稿。请精简必需材料后重试。', 'The confirmed review checklist exceeds the context capacity, so the revision stopped. Trim the review items and try again.', 'レビューに基づく改稿に必要な資料がモデルの入力上限を超えたため、改稿を停止しました。必要な資料を短くしてから、もう一度お試しください。') })
+      throw authorError(params.context.interfaceLocale, { note: note('内容太长，没有修稿。请精简设定或前文后再试。', 'Too long to revise. Shorten the settings or earlier chapters, then try again.', '長すぎて改稿できません。設定か前の章を短くしてからお試しください。') })
     }
     const { prompt, systemRole } = render(admission.admitted)
     await this.bindMaterialDecision(params, admission.decision, prompt)

@@ -1,4 +1,4 @@
-import { authorError, catalogNote, failureText, importStopFailure, resultFailure, titledFailure } from '../../../i18n/app-errors'
+import { authorError, catalogNote, failureText, importStopFailure, resultFailure, titledFailure, titledFallback } from '../../../i18n/app-errors'
 import type { ErrorDisplayLocale } from '../../../i18n/types'
 import { AuthorError, codeOf, note, type Failure } from '../../../shared/failure'
 import { specificWriteFailure } from '../../specific-write-failure'
@@ -26,7 +26,6 @@ import {
   requireWorkflowProjectSession,
   workflowUiText,
   workflowWritingLanguage,
-  workflowMainProcessError,
 } from '../workflow-project-session'
 import { promptLanguageText } from '../../prompt-language'
 import { withoutBlueprintBridge } from '../../../shared/blueprint-bridge-fields'
@@ -566,13 +565,7 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
         commitRequest,
         context.projectPath,
       )
-      if (!commitResult.success) throw workflowMainProcessError(
-        context.interfaceLocale,
-        resultFailure(commitResult),
-        '导入全局事实原子提交失败',
-        'The imported global facts could not be committed atomically.',
-        '取り込んだ全体設定をまとめて保存できませんでした。',
-      )
+      if (!commitResult.success) throw authorError(context.interfaceLocale, titledFallback(note('导入的设定没保存', 'The imported settings were not saved.', '取り込んだ設定は保存されていません。'), resultFailure(commitResult)))
       rawCommitReceipt = commitResult.receipt
     }
     const commitReceipt = requireImportGlobalFactsReceipt(
@@ -819,13 +812,7 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
         context.projectPath,
       )
       if (!commit.success || !commit.receipt) {
-        throw workflowMainProcessError(
-          context.interfaceLocale,
-          specificWriteFailure(commit),
-          '导入蓝图未能作为完整范围一次提交并回读。',
-          'The imported blueprints could not be committed and read back as one complete range.',
-          '取り込んだブループリントを全範囲まとめて保存し、読み戻すことができませんでした。',
-        )
+        throw authorError(context.interfaceLocale, titledFallback(note('导入的蓝图没保存', 'The imported blueprints were not saved.', '取り込んだブループリントは保存されていません。'), specificWriteFailure(commit)))
       }
       commitReceipt = commit.receipt
     }

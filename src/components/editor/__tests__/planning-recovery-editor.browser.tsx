@@ -244,7 +244,7 @@ describe('planning recovery editors', () => {
       expect(found).toBeTruthy()
       return found!
     })
-    expect(alert).toBe('Could not save the recovered blueprints. Something unexpected went wrong. Try again.')
+    expect(alert).toBe('The recovered blueprints were not saved. Something unexpected went wrong. Try again.')
     expect(useEditorStore.getState().tabs[0].dirty).toBe(true)
     noModel()
   })
@@ -276,7 +276,7 @@ describe('planning recovery editors', () => {
       expect(found).toBeTruthy()
       return found!
     })
-    expect(alert).toMatch(/^Could not save the recovered blueprints/u)
+    expect(alert).toMatch(/^The recovered blueprints were not saved/u)
     expect(alert).not.toMatch(/\p{Script=Han}/u)
   })
   it('英文界面下读恢复上下文被主进程以错误码拒绝时，不露 Electron 通道前缀与原码（#474）', async () => {
@@ -290,7 +290,7 @@ describe('planning recovery editors', () => {
     })
     const tab = useEditorStore.getState().tabs[0]
     await act(async () => root.render(<BlueprintRecovery tab={tab} projectKey={session.projectPath} />))
-    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/switched or reopened/iu))
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toMatch(/book was switched/iu))
     expect(container.querySelector('[role="alert"]')?.textContent).not.toMatch(/Error invoking|GENERATION_/u)
   })
 
@@ -671,8 +671,8 @@ describe('planning recovery editors', () => {
       await act(async () => button(kind === 'outline' ? '保存恢复大纲' : '保存恢复蓝图').click())
       expect(useEditorStore.getState().tabs[0].dirty).toBe(true)
       const first = savedPayload
-      await act(async () => { await expect(saveDirtyEditorChangesForExit(session.projectPath)).rejects.toThrow('有了变化') })
-      expect(savedPayload).toEqual(first); expect(container.textContent).toContain('有了变化'); noModel()
+      await act(async () => { await expect(saveDirtyEditorChangesForExit(session.projectPath)).rejects.toThrow('期间设定、蓝图或前文改过') })
+      expect(savedPayload).toEqual(first); expect(container.textContent).toContain('期间设定、蓝图或前文改过'); noModel()
     })
     it(`${kind} exit-save keeps later input dirty while the snapshot saves`, async () => {
       context = fixture(kind); await render(kind); await edit(validText())
@@ -958,7 +958,7 @@ describe('大纲恢复稿页面（#702）', () => {
     await render('outline')
     const notice = page().querySelector('[role="status"]')!
     expect(notice.textContent).toContain('本次恢复已保存')
-    expect(notice.textContent).toContain('请从第 3 章重新生成情节大纲')
+    expect(notice.textContent).toContain('请从第 3 章重新生成')
     expect(notice.textContent).not.toContain('不能保存')
     expect(notice.textContent).not.toContain('待完成第 3 至 5 章')
     expect(button('继续生成缺少的章节').disabled).toBe(true)
@@ -988,7 +988,7 @@ describe('大纲恢复稿页面（#702）', () => {
     const notice = page().querySelector('[role="status"]')!
     expect(notice.getAttribute('data-tone')).toBe('warn')
     expect(notice.textContent).toContain('不能保存，也不能继续生成')
-    expect(notice.textContent).toContain('请从第 1 章重新生成情节大纲')
+    expect(notice.textContent).toContain('请从第 1 章重新生成')
     expect(notice.textContent).not.toContain('待完成第 3 至 5 章')
     expect(button('保存恢复大纲').disabled).toBe(true)
     expect(button('继续生成缺少的章节').disabled).toBe(true)

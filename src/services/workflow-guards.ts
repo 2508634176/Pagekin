@@ -52,7 +52,7 @@ export function guardArchitectureGeneration(
   }
 
   const { project } = captured
-  const { coreOutline, protagonistProfile, worldSetting, genre } = project.novelConfig
+  const { coreOutline, protagonistProfile, worldSetting } = project.novelConfig
 
   const hasConfig = !!(
     coreOutline?.trim() ||
@@ -63,9 +63,7 @@ export function guardArchitectureGeneration(
   if (!hasConfig) {
     return {
       ok: false,
-      note: genre
-        ? catalogNote('error.architectureConfigMissing', { genre: authorOwned(genre) })
-        : catalogNote('error.architectureConfigMissingNoGenre'),
+      note: catalogNote('error.architectureConfigMissing'),
       action: 'open-config',
     }
   }
@@ -100,9 +98,9 @@ export async function guardDirectoryGeneration(
     return {
       ok: false,
       note: note(
-        '还没有「故事前提」，章节蓝图要靠它。\n\n请先在「故事架构」点「AI 生成架构」生成故事前提。',
-        'There is no story premise yet, and chapter blueprints depend on it.\n\nGenerate it in Story Architecture first.',
-        '章のブループリントには物語の前提が必要です。\n\n「物語の構成」で「AIで物語の構成を生成」を選び、前提を生成してください。',
+        '请先到「架构」生成故事前提。',
+        'Generate the story premise in Architecture first.',
+        '先に「物語の構成」で前提を生成してください。',
       ),
       action: 'open-world-building',
     }
@@ -113,9 +111,9 @@ export async function guardDirectoryGeneration(
     return {
       ok: false,
       note: note(
-        '角色卡不存在。\n\n请先在架构里生成角色名单，或手动添加角色。',
-        'No character cards exist.\n\nGenerate the cast in the architecture, or add characters manually.',
-        '人物カードがありません。\n\n「物語の構成」で登場人物一覧を生成するか、人物を手動で追加してください。',
+        '还没有角色，请先到「架构」生成或手动添加。',
+        'There are no characters yet. Generate them in Architecture or add them by hand.',
+        '登場人物がまだいません。先に「物語の構成」で生成するか、手動で追加してください。',
       ),
     }
   }
@@ -125,9 +123,9 @@ export async function guardDirectoryGeneration(
     return {
       ok: true,
       note: note(
-        `注意：以下架构信息尚未生成，蓝图质量可能受影响：\n{zhLabels}\n\n建议先生成完整架构，或继续使用现有内容。`,
-        `The following architecture sections have not been generated, which may affect blueprint quality:\n{enLabels}\n\nGenerate the complete architecture first, or continue with the available content.`,
-        '次の構成項目が未生成のため、ブループリントの品質に影響する可能性があります。\n{jaLabels}\n\n先に構成全体を生成するか、今ある内容で続けてください。',
+        '架构还缺这些，蓝图可能写不好：\n{zhLabels}',
+        'These architecture sections are missing, so the blueprints may suffer:\n{enLabels}',
+        '次の構成項目がないため、ブループリントの質が下がることがあります。\n{jaLabels}',
         { zhLabels: labels(0), enLabels: labels(1), jaLabels: labels(2) },
       ),
     }
@@ -155,9 +153,9 @@ export async function guardChapterWriting(
     return {
       ok: false,
       note: note(
-        '还没有章节蓝图。\n\n请先在「章节蓝图」点「AI 生成蓝图」，再回来写稿。',
-        'No chapter blueprints have been generated.\n\nGenerate chapter blueprints first, then return to draft the chapter.',
-        '章のブループリントがまだありません。\n\n「章のブループリント」で「AIでブループリントを生成」を選んでから、執筆に戻ってください。',
+        '还没有蓝图，请先到「蓝图」生成。',
+        'There are no blueprints yet. Generate them in Blueprint first.',
+        'ブループリントがまだありません。先に「ブループリント」で生成してください。',
       ),
       action: 'open-blueprint',
     }
@@ -168,9 +166,9 @@ export async function guardChapterWriting(
     return {
       ok: false,
       note: note(
-        '角色卡不存在，AI 写稿要用角色状态。\n\n请先在架构里生成角色名单，或手动添加角色。',
-        'No character cards exist, and AI drafting needs character state.\n\nGenerate the cast in the architecture, or add characters manually.',
-        'AIの執筆に必要な人物カードがありません。\n\n「物語の構成」で登場人物一覧を生成するか、人物を手動で追加してください。',
+        '还没有角色，请先到「架构」生成或手动添加。',
+        'There are no characters yet. Generate them in Architecture or add them by hand.',
+        '登場人物がまだいません。先に「物語の構成」で生成するか、手動で追加してください。',
       ),
     }
   }
@@ -182,9 +180,9 @@ export async function guardChapterWriting(
       return {
         ok: false,
         note: note(
-          `第 {prevChapter} 章尚未定稿，AI 读不到它的结尾和要点。\n\n请在「正文」打开第 {prevChapter} 章定稿，再写这一章。`,
-          `Chapter {prevChapter} isn't finalized, so AI can't read its ending and notes.\n\nOpen Chapter {prevChapter} in Manuscript and finalize it, then write this chapter.`,
-          '第{prevChapter}章が未定稿のため、AIは結末と要点を参照できません。\n\n「本文」で第{prevChapter}章を開いて定稿してから、この章を執筆してください。',
+          '请先到「正文」定稿第 {prevChapter} 章，再写这一章。',
+          'Finalize chapter {prevChapter} in Manuscript first, then write this one.',
+          '先に「本文」で第{prevChapter}章を定稿してから、この章を書いてください。',
           { prevChapter },
         ),
       }
@@ -213,9 +211,9 @@ export async function guardChapterWriting(
       return {
         ok: false,
         note: note(
-          `第 {prevChapter} 章定稿后处理未完成：\n{zhLabels}\n\n请在「正文」打开第 {prevChapter} 章，处理「定稿后处理」里失败的步骤。`,
-          `Chapter {prevChapter} is finalized, but some steps after finalization failed:\n{enLabels}\n\nOpen Chapter {prevChapter} in Manuscript and fix the failed steps under After finalization.`,
-          '第{prevChapter}章は定稿済みですが、次の処理が完了していません。\n{jaLabels}\n\n「本文」で第{prevChapter}章を開き、「定稿後処理」で失敗したステップを確認してください。',
+          '请先到「正文」打开第 {prevChapter} 章，处理没完成的步骤：\n{zhLabels}',
+          'Open chapter {prevChapter} in Manuscript first and fix these unfinished steps:\n{enLabels}',
+          '先に「本文」で第{prevChapter}章を開き、終わっていない処理を済ませてください。\n{jaLabels}',
           { prevChapter, zhLabels: labels('zh-CN'), enLabels: labels('en-US'), jaLabels: labels('ja-JP') },
         ),
       }

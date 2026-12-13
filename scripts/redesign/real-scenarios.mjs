@@ -391,7 +391,7 @@ export const REAL_SCENARIOS = {
     await gap.waitFor({ state: 'visible' })
     await blueprint.planItem(page, 2).click()
     await blueprint.titleInput(page).fill(`${stageChapterTitle(2)}（重写）`)
-    await gap.getByText('后面的章节照常可写。点「恢复」放回这一章。', { exact: true }).waitFor({ state: 'visible' })
+    await gap.getByText('点「恢复」放回这一章。', { exact: true }).waitFor({ state: 'visible' })
     measured.unsavedNotice = await gap.innerText()
     assert.equal(await gap.getByRole('button', { name: '重写第 2 章', exact: true }).count(), 0, '蓝图未保存时缺口提示里没有写作入口')
     await shoot('real-gap-unsaved-blueprint')
