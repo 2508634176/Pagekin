@@ -83,6 +83,9 @@ jobs:
           test "$(node --version)" = "v22.23.1"
           test -f "$PROFILE_PATH"
           test -f "$RELEASE_NOTES_PATH"
+          test -s .release/release-notes-footer.md
+          { cat "$RELEASE_NOTES_PATH"; printf '\n\n'; cat .release/release-notes-footer.md; } > release-notes-with-footer.md
+          RELEASE_NOTES_PATH=release-notes-with-footer.md
           test -f .release/scripts/github-desktop-promotion.mjs
           test -f .release/scripts/validate-release-profile.mjs
           node .release/scripts/github-desktop-promotion.mjs verify \
