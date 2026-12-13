@@ -60,7 +60,7 @@ export default function StageModelsSection() {
     return (
       <div className="stage-set-card">
         <EmptyState
-          heading={text('还没有生成模型', 'No generation models yet', '生成モデルがまだありません。')}
+          heading={text('还没有 AI 模型', 'No AI models yet', 'AIモデルがまだありません。')}
           description={text('先在「AI 模型」里添加，再回来给各环节分工。', 'Add one in AI models first, then come back to assign stages.', '先に「AIモデル」でモデルを追加してから、ここで各工程に割り当ててください。')}
           action={<Button variant="primary" onClick={() => openModels(true)}><Plus size={14} aria-hidden="true" />{text('去添加模型', 'Add a model', 'モデルを追加')}</Button>}
         />
@@ -86,7 +86,7 @@ export default function StageModelsSection() {
   return (
     <>
       {single && (
-        <Notice tone="info" title={text('只有一个生成模型时，各环节都用它', 'With one generation model, every stage uses it', '生成モデルが1つのときはすべての工程で使います。')} actions={toModels}>
+        <Notice tone="info" title={text('只有一个 AI 模型时，各环节都用它', 'With one AI model, every stage uses it', 'AIモデルが1つのときはすべての工程で使います。')} actions={toModels}>
           {text('在「AI 模型」里再添加一个，就能给环节分工。', 'Add another in AI models to split the work.', '「AIモデル」で別のモデルを追加すると、工程ごとに割り当てられます。')}
         </Notice>
       )}
@@ -113,8 +113,8 @@ export default function StageModelsSection() {
                 <div className="stage-set-row-extra">
                   <p className="stage-set-stale">
                     <span role="status">{route.source === 'none'
-                      ? text('所选模型已删除或不能用于文本生成，默认模型也不可用，这个环节现在无法运行。', 'The selected model was deleted or can no longer generate text, and there is no usable default, so this stage cannot run.', '選んだモデルは削除されたか、テキストを生成できなくなりました。デフォルトモデルも使えないため、この工程は実行できません。')
-                      : text('所选模型已删除或不能用于文本生成，现按默认模型运行。', 'The selected model was deleted or can no longer generate text, so the default is used.', '選んだモデルは削除されたか、テキストを生成できなくなったため、デフォルトモデルを使います。')}</span>
+                      ? text('所选模型和默认模型都不能用了，请重新选择。', 'Neither the chosen model nor the default works. Choose another.', '選んだモデルもデフォルトモデルも使えません。選び直してください。')
+                      : text('所选模型不能用了，现在改用默认模型。', 'The chosen model is unavailable, so the default is used.', '選んだモデルが使えないため、デフォルトモデルを使います。')}</span>
                     <Button variant="text" size="sm" onClick={() => void choose(stage, null)}>{text('改回跟随默认', 'Use the default', 'デフォルトに戻す')}</Button>
                   </p>
                 </div>

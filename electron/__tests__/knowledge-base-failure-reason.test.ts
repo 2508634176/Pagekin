@@ -101,7 +101,7 @@ describe('rebuilding search over a damaged index', () => {
 
     const result = await backfillVectors(projectPath, 'openai', model())
 
-    expect(rebuildShown(result)).toBe('重建检索失败：检索模型请求失败。请检查检索模型的 Base URL、网关与 API Key。')
+    expect(rebuildShown(result)).toBe('重建检索失败：检索模型报错，请到「设置 → 检索模型」测试连接。')
   })
 
   it('keeps pointing at the Ollama OpenAI-compatible address', async () => {

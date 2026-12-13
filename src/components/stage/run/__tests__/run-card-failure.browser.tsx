@@ -74,7 +74,7 @@ it('认不出的失败显示时仍有通用说明', async () => {
 describe('未迁移的产生点在运行卡片上：登记码照常说明，没标记的句子只显示通用说明（#845 PR-H2）', () => {
   const proxy = '代理 127.0.0.1:7890 连不上，请在设置里检查代理。'
   const GENERIC = '出了意外问题，暂时说不清原因。请再试一次。'
-  const NETWORK = '没连上模型服务，或回复中途断了。请检查网络或代理后重试。'
+  const NETWORK = 'AI 模型连接失败，请检查网络或「设置 → 网络代理」。'
   it.each([
     ['整条是已登记码', new Error('PROJECT_NOT_OPEN'), '请先打开项目。', '请先打开项目。'],
     ['IPC 包着的已登记码', new Error("Error invoking remote method 'db:save': Error: PROJECT_NOT_OPEN"), '请先打开项目。', '请先打开项目。'],

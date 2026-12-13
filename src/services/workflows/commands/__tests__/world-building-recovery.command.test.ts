@@ -314,7 +314,7 @@ describe('GenerateWorldBuildingCommand 截断恢复', () => {
 
     await expect(new GenerateWorldBuildingCommand(snapshot, createWorkflowRuntimeDependencies())
       .execute({ step: {}, context: context(), callbacks: callbacks() }))
-      .rejects.toThrow('原因：模型服务没有返回完整结果。')
+      .rejects.toThrow('原因：AI 模型出错了')
 
     expect(requestStartWrites).toEqual([0, 1])
     expect(recoverableWorldBuildingCandidate(partialFile)).toBe('已收到的世界观首段。')
@@ -332,7 +332,7 @@ describe('GenerateWorldBuildingCommand 截断恢复', () => {
       .catch((error: unknown) => error)
 
     expect(failure).toBeInstanceOf(WorldBuildingResumeAvailableError)
-    expect((failure as Error).message).toBe('Worldbuilding did not complete. The incomplete candidate was saved without overwriting the formal worldbuilding; you can view, copy, or resume it later. Reason: The model service did not return a complete result. Check your network and model settings, then try again.')
+    expect((failure as Error).message).toBe('Worldbuilding did not complete. The incomplete candidate was saved without overwriting the formal worldbuilding; you can view, copy, or resume it later. Reason: The AI model failed. Test its connection in Settings > AI models.')
     expect((failure as WorldBuildingResumeAvailableError).code).toBe('PROVIDER_REQUEST_FAILED')
   })
 

@@ -212,9 +212,9 @@ describe('llm connection test', () => {
 
     it.each([
       ['timeout', () => Promise.reject(new DOMException('timed out', 'TimeoutError')), 'timed out'],
-      ['request-failed', () => Promise.reject(new TypeError('fetch failed')), 'Check the base_url'],
+      ['request-failed', () => Promise.reject(new TypeError('fetch failed')), 'Cannot reach the reranking service'],
       ['http-error', async () => new Response('{}', { status: 401 }), 'Check the API key and model name'],
-      ['invalid-response', async () => new Response('{}'), 'supports reranking'],
+      ['invalid-response', async () => new Response('{}'), 'Choose another reranking model'],
     ] as const)('explains a %s probe failure with its own advice', async (_reason, respond, advice) => {
       fetchMock.mockImplementation(respond)
 
@@ -272,8 +272,8 @@ describe('retrieval model connection test', () => {
   const retrievalModel: ModelProfile = { ...deepSeekModel, id: 'bge', modelName: 'bge-m3', baseUrl: 'https://embedding.example/v1', purposes: ['embedding'] }
 
   it.each([
-    ['en-US', 'Retrieval model request failed (HTTP 401)'],
-    ['zh-CN', '检索模型请求失败（HTTP 401）'],
+    ['en-US', 'The retrieval model returned an error (HTTP 401)'],
+    ['zh-CN', '检索模型报错（HTTP 401）'],
   ])('explains an HTTP failure in %s', async (locale, expected) => {
     mocks.locale = locale
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('denied', { status: 401 })))
@@ -288,8 +288,8 @@ describe('retrieval model connection test', () => {
   })
 
   it.each([
-    ['en-US', 'returned an unusable result', /\p{Script=Han}|EMBEDDING_|Error:/u],
-    ['zh-CN', '检索模型返回的结果不对', /EMBEDDING_|Error:/u],
+    ['en-US', 'result is unusable', /\p{Script=Han}|EMBEDDING_|Error:/u],
+    ['zh-CN', '检索模型的结果不能用', /EMBEDDING_|Error:/u],
   ])('explains an unusable embedding response in %s', async (locale, expected, forbidden) => {
     mocks.locale = locale
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: [] }), { status: 200 })))
@@ -327,7 +327,7 @@ describe('retrieval model connection test', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: [] }), { status: 200 })))
     try {
       const result = await connectionHandler()({}, retrievalModel) as { success: boolean; error: string }
-      expect(result.error).toContain('検索モデルが使えない結果')
+      expect(result.error).toContain('検索モデルの結果が使えない')
     } finally {
       vi.unstubAllGlobals()
     }
@@ -376,8 +376,8 @@ describe('retrieval model connection test', () => {
 
 describe('generation model connection test failures', () => {
   it.each([
-    ['en-US', 'The provider rejected this API key', /\p{Script=Han}|LLM_/u],
-    ['zh-CN', '服务商拒绝了这个 API Key', /LLM_/u],
+    ['en-US', 'This API key does not work', /\p{Script=Han}|LLM_/u],
+    ['zh-CN', 'API Key 不可用', /LLM_/u],
   ])('explains an HTTP failure in %s and hands over the service response beside it', async (locale, expected, forbidden) => {
     mocks.locale = locale
     mocks.generate.mockResolvedValueOnce({
@@ -396,13 +396,13 @@ describe('generation model connection test failures', () => {
     mocks.generate.mockResolvedValueOnce({ success: false, content: '', finishReason: 'length', error: 'LLM_RESPONSE_INCOMPLETE' })
     await expect(connectionHandler()({}, deepSeekModel)).resolves.toMatchObject({
       success: false,
-      error: 'The model did not finish its reply (finish reason: length).',
+      error: 'The model stopped before finishing (length). Try another model.',
     })
   })
 
   it.each([
     ['en-US', 'only accepts a temperature from 0 to 1'],
-    ['zh-CN', '温度必须在 0 到 1 之间'],
+    ['zh-CN', '温度只能填 0 到 1'],
   ])('explains an out-of-range Kimi temperature in %s before any request', async (locale, expected) => {
     mocks.locale = locale
     const result = await connectionHandler()({}, { ...fixedTemperatureKimiModel, modelName: 'kimi-future-preview', temperature: 1.1 }) as { success: boolean; error: string }
@@ -425,8 +425,8 @@ describe('connection test timeout', () => {
   })
 
   it.each([
-    ['en-US', 'did not finish within 30 seconds', /\p{Script=Han}|LLM_|AbortError/u],
-    ['zh-CN', '连接测试 30 秒内没有完成', /LLM_|AbortError/u],
+    ['en-US', 'The test timed out', /\p{Script=Han}|LLM_|AbortError/u],
+    ['zh-CN', '测试超时', /LLM_|AbortError/u],
   ])('cancels a hanging generation probe after 30 seconds and explains it in %s', async (locale, expected, forbidden) => {
     mocks.locale = locale
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -471,7 +471,7 @@ describe('connection test timeout', () => {
 
     const result = await pending
     expect(signal?.aborted).toBe(true)
-    expect(result).toMatchObject({ success: false, error: '连接测试 120 秒内没有完成，已停止等待。请检查网络或代理设置后重试。' })
+    expect(result).toMatchObject({ success: false, error: '测试超时。请检查网络或代理，本地模型等启动完再试。' })
   })
 
   it('cancels a hanging retrieval probe request after 30 seconds', async () => {
@@ -488,7 +488,7 @@ describe('connection test timeout', () => {
     const result = await pending
     expect(requestSignal?.aborted).toBe(true)
     expect(result).toMatchObject({ success: false })
-    expect(result.error).toContain('did not finish within 30 seconds')
+    expect(result.error).toContain('The test timed out')
   })
 
 })
@@ -511,7 +511,7 @@ describe('connection test failures when the language setting cannot be read', ()
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('denied', { status: 401 })))
     const result = await connectionHandler()({}, retrievalModel) as { success: boolean; error: string }
     expect(result.success).toBe(false)
-    expect(result.error).toContain('Retrieval model request failed (HTTP 401)')
+    expect(result.error).toContain('The retrieval model returned an error (HTTP 401)')
   })
 
   it('keeps the suggested OpenAI-compatible Ollama address', async () => {
@@ -527,7 +527,7 @@ describe('connection test failures when the language setting cannot be read', ()
     })
     const result = await connectionHandler()({}, deepSeekModel) as { success: boolean; error: string }
     expect(result).toMatchObject({ success: false, request: { status: 401, body: 'invalid api key' } })
-    expect(result.error).toContain('The provider rejected this API key')
+    expect(result.error).toContain('This API key does not work')
   })
 
   it('still says the probe timed out', async () => {
@@ -549,7 +549,7 @@ describe('generation model connection test with a status that has no advice of i
     })
     await expect(connectionHandler()({}, deepSeekModel)).resolves.toMatchObject({
       success: false,
-      error: 'Model request failed (HTTP 407). Check the Base URL, API key, and model name.',
+      error: 'The provider returned an error. Check each field. If they are right, try again in a few minutes.',
     })
   })
 })

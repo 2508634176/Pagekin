@@ -133,7 +133,7 @@ it('does not promise that a stale-session action never ran', () => {
 
 it.each(['GENERATION_MODEL_CHANGED', 'GENERATION_IMPORT_MODEL_CHANGED', 'GENERATION_SOURCE_CHANGED_MODEL'])('explains %s mid-generation instead of falling back to the raw code', code => {
   const wrapped = `Error invoking remote method 'generation:execute': Error: ${code}`
-  expect(knownAppErrorMessage(shown('zh-CN'), wrapped)).toContain('模型设置被修改')
+  expect(knownAppErrorMessage(shown('zh-CN'), wrapped)).toContain('模型设置中途改过')
   expect(knownAppErrorMessage(shown('en-US'), wrapped)).toContain('model settings changed')
 })
 
@@ -271,7 +271,7 @@ describe('cast, blueprint and draft errors from the main process (#474 B2)', () 
 describe('knowledge base and search index errors from the main process (#474 B3)', () => {
   it.each([
     ['KNOWLEDGE_BASE_COPY_CHANGED', 'Reopen the material', '请重新打开这份资料'],
-    ['EMBEDDING_RESPONSE_INVALID', 'returned an unusable result', '返回的结果不对'],
+    ['EMBEDDING_RESPONSE_INVALID', 'result is unusable', '结果不能用'],
     ["Error invoking remote method 'kb:search': Error: EMBEDDING_SPACE_REGISTRY_INVALID", 'search index records of this book are damaged', '检索索引记录已损坏'],
     ['Error: EMBEDDING_SPACE_UNREGISTERED_DATA', 'search index records of this book are damaged', '检索索引记录已损坏'],
   ])('explains %s in the interface language without the code', (raw, english, chinese) => {
@@ -293,12 +293,12 @@ describe('knowledge base and search index errors from the main process (#474 B3)
 
 describe('model, model settings and MCP errors from the main process (#474 B6)', () => {
   it.each([
-    ['Error: LLM_GLOBAL_CONFIG_CORRUPT', 'model settings file is damaged', '模型设置文件已损坏'],
-    ['Error: LLM_DEFAULT_MODEL_ROLLBACK_FAILED', 'model was not deleted', '模型没有删除'],
-    ['Error: LLM_STAGE_MODEL_UNAVAILABLE', 'no longer available for writing', '不能用于文本生成'],
+    ['Error: LLM_GLOBAL_CONFIG_CORRUPT', 'config.json is damaged', 'config.json 坏了'],
+    ['Error: LLM_DEFAULT_MODEL_ROLLBACK_FAILED', 'model was not deleted', '模型没删掉'],
+    ['Error: LLM_STAGE_MODEL_UNAVAILABLE', 'no longer available', '不能用了'],
     ['Error: LLM_STAGE_MODEL_REQUEST_INVALID', 'stage setting was not saved', '分工设置没有保存'],
-    ['ModelExecutionLeaseError: MODEL_ENDPOINT_INVALID', 'Base URL is invalid', 'Base URL 无效'],
-    ['GENERATION_KIMI_TEMPERATURE_INVALID', 'temperature from 0 to 1', '温度必须在 0 到 1 之间'],
+    ['ModelExecutionLeaseError: MODEL_ENDPOINT_INVALID', 'Base URL is wrong', 'Base URL 填错了'],
+    ['GENERATION_KIMI_TEMPERATURE_INVALID', 'temperature from 0 to 1', '温度只能填 0 到 1'],
     ['MCP_CONFIG_INVALID', 'MCP configuration file is damaged', 'MCP 配置文件损坏'],
     ['MCP_CONNECT_FAILED', 'Could not connect to the MCP server', 'MCP 服务器连接失败'],
     ['Error: MCP_REQUEST_TIMEOUT', 'did not respond in time', '没有及时响应'],
@@ -312,7 +312,7 @@ describe('model, model settings and MCP errors from the main process (#474 B6)',
 
 it('names the output limit setting by its field label when that setting is invalid', () => {
   expect(appErrorMessage(shown('zh-CN'), { errorCode: 'MODEL_OUTPUT_LIMIT_INVALID' })).toContain('最大输出 Tokens')
-  expect(appErrorMessage(shown('en-US'), { errorCode: 'MODEL_OUTPUT_LIMIT_INVALID' })).toContain('max output tokens')
+  expect(appErrorMessage(shown('en-US'), { errorCode: 'MODEL_OUTPUT_LIMIT_INVALID' })).toContain('Max output tokens')
 })
 
 describe('import generation stops (#537)', () => {

@@ -265,8 +265,8 @@ describe('设定页', () => {
     project({ coreOutline: '雾钟提前一刻响起。' })
     await mount()
     const reason = (button: HTMLButtonElement | undefined) => document.getElementById(button!.getAttribute('aria-describedby') ?? '')?.textContent
-    expect(reason(byName('AI 补全其余设定'))).toBe('先在设置里添加 AI 模型')
-    expect(reason(byName('AI 生成「核心大纲」'))).toBe('先在设置里添加 AI 模型')
+    expect(reason(byName('AI 补全其余设定'))).toBe('先到「设置 → AI 模型」配置')
+    expect(reason(byName('AI 生成「核心大纲」'))).toBe('先到「设置 → AI 模型」配置')
     await act(async () => root!.unmount())
     host!.remove()
 
@@ -282,7 +282,7 @@ describe('设定页', () => {
     useLLMStore.setState({ loaded: true, models: [{ id: 'model', purposes: ['refinement'] }] as never, defaultModelId: 'model', stageModelIds: {} })
     project({ coreOutline: '雾钟提前一刻响起。' })
     await mount()
-    expect(reason(byName('AI 生成「核心大纲」'))).toBe('先在设置里添加 AI 模型')
+    expect(reason(byName('AI 生成「核心大纲」'))).toBe('先到「设置 → AI 模型」配置')
     await act(async () => root!.unmount())
     host!.remove()
 
@@ -387,9 +387,21 @@ describe('设定页', () => {
     await mount()
     expect(byName('AI 补全其余设定')?.disabled).toBe(true)
     expect(byName('AI 生成「核心大纲」')?.disabled).toBe(true)
-    expect(host!.textContent).toContain('还没有连接 AI 模型')
+    expect(host!.textContent).toContain('还没有配置 AI 模型')
     await click(byName('添加模型'))
     expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: true })
+  })
+
+  it('有模型但没选默认时，提示去选默认，「去设置」不打开添加表单', async () => {
+    const models = useLLMStore.getState().models
+    expect(models.length).toBeGreaterThan(0)
+    useLLMStore.setState({ loaded: true, models, defaultModelId: null })
+    project({ coreOutline: '雾钟提前一刻响起。' })
+    await mount()
+    expect(host!.textContent).toContain('还没有选默认的 AI 模型')
+    expect(host!.textContent).not.toContain('还没有配置 AI 模型')
+    await click(byName('去设置'))
+    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: false })
   })
 
   it('基本设定八项不用点开就能改；叙事视角、故事结构恒有值，不标「未填」', async () => {

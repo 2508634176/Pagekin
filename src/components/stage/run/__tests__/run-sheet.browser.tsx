@@ -183,7 +183,7 @@ describe('运行侧页', () => {
 
   it('写正文时代理连不上：失败带 NETWORK_ERROR 码，步骤报错和失败提示都保留代理说明', async () => {
     const failure: Failure = { code: 'NETWORK_ERROR', note: catalogNote('error.proxyUnreachable') }
-    const error = '连不上「网络代理」里设置的代理。请检查「主机地址」和「端口」，打开代理软件，或关掉「启用代理」。'
+    const error = '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。'
     useWorkflowStore.setState({ activeRuns: [run('5', 'failed', { failure,
       steps: [{ id: '5-write', name: { key: 'chapter.draft' }, status: 'failed', progress: 0, logs: [], failure }] })] })
     await render()
@@ -405,13 +405,13 @@ describe('运行侧页', () => {
     await render()
     const continueButton = await vi.waitFor(() => { const found = button('继续原选区任务'); expect(found).toBeTruthy(); return found! })
     await act(async () => continueButton.click())
-    await vi.waitFor(() => expect(host!.textContent).toContain('提示词超出了模型能接受的长度'))
+    await vi.waitFor(() => expect(host!.textContent).toContain('内容太长'))
     const lists = () => invoke.mock.calls.filter(([channel]) => channel === 'generation:list-recovery').length
     const before = lists()
     await act(async () => useWorkflowStore.setState({ history: [run('9', 'completed', { completedAt: '2026-10-12T09:00:00.000Z' })] }))
     await vi.waitFor(() => expect(lists()).toBeGreaterThan(before))
     await act(async () => {})
-    expect(host!.textContent).toContain('提示词超出了模型能接受的长度')
+    expect(host!.textContent).toContain('内容太长')
   })
 
   it('审稿候选：卡片显示审稿结论与要点而不是原始 JSON，复制拿到原文', async () => {

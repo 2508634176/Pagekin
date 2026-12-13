@@ -39,6 +39,7 @@ export function useNovelConfigForm(projectKey: string) {
   const [saveOutcome, setSaveOutcome] = useState<SaveOutcome>('idle')
   const [showGenerateConfig, setShowGenerateConfig] = useState(false)
   const text = useLocaleStore(s => s.text)
+  const t = useLocaleStore(s => s.t)
   const [generateSession, setGenerateSession] = useState<ReturnType<typeof captureProjectSession>>(null)
   const [generatingField, setGeneratingField] = useState<GeneratableField | null>(null)
   const [generateError, setGenerateError] = useState<{ field: GeneratableField; message: string } | null>(null)
@@ -102,7 +103,7 @@ export function useNovelConfigForm(projectKey: string) {
     const projectSession = captureProjectSession(currentProject)
     if (!projectSession || !isProjectSessionPath(projectSession, projectKey)) return
     if (!routeModelId('generate-global-config')) {
-      addLog('error', text('请先在设置中配置 AI 模型', 'Configure an AI model in Settings first.', '先に設定でAIモデルを指定してください。'))
+      addLog('error', t('error.generationModelMissing'))
       return
     }
     setGenerateSession(projectSession)
@@ -113,7 +114,7 @@ export function useNovelConfigForm(projectKey: string) {
     const projectSession = captureProjectSession(currentProject)
     if (!projectSession || !isProjectSessionPath(projectSession, projectKey)) return
     if (!routeModelId(`generate-field:${fieldKey}`)) {
-      addLog('error', text('请先在设置中配置 AI 模型', 'Configure an AI model in Settings first.', '先に設定でAIモデルを指定してください。'))
+      addLog('error', t('error.generationModelMissing'))
       return
     }
     if (generatingField) return

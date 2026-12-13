@@ -206,7 +206,7 @@ it('ignores zero output limits and preserves unknown capability provenance on re
   await act(async () => page.getByRole('button', { name: '高级设置', exact: true }).click())
   await act(async () => page.getByLabelText('最大输出 Tokens').fill('0'))
   expect(container?.querySelector('[data-effective-output-limit="0"]')).toBeNull()
-  await expect.element(page.getByText(/还没有有效输出额度/)).toBeVisible()
+  await expect.element(page.getByText(/请填写最大输出 Tokens/)).toBeVisible()
   expect(container?.textContent).not.toContain('有效输出额度为 未设置')
   await act(async () => page.getByRole('button', { name: '恢复默认值', exact: true }).click())
   await act(async () => page.getByRole('button', { name: '保存配置', exact: true }).click())

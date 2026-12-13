@@ -56,9 +56,9 @@ describe('#1197 模型服务拒绝 API Key', () => {
   })
 
   it.each([
-    ['zh-CN', ['拒绝了 API Key', '账户余额不足', '「设置」', '「AI 模型」']],
-    ['en-US', ['rejected the API key', 'account balance', 'Settings > AI models']],
-    ['ja-JP', ['API Key を拒否', '残高不足', '「AIモデル」']],
+    ['zh-CN', ['API Key 无效或没余额', '「设置 → AI 模型」']],
+    ['en-US', ['API key is invalid or out of balance', 'Settings > AI models']],
+    ['ja-JP', ['API Key が無効か、残高が足りません', '「設定 → AIモデル」']],
   ] as const)('%s 文案说明是密钥问题并指向设置，不再说没有返回完整结果', (locale, phrases) => {
     const message = knownAppErrorMessage(shown(locale), new Error(CODE))!
     for (const phrase of phrases) expect(message).toContain(phrase)
@@ -68,19 +68,19 @@ describe('#1197 模型服务拒绝 API Key', () => {
 
   it('写稿卡片显示密钥说明', () => {
     const { presentation } = runFailure(failedDraft(`Error invoking remote method 'generation:execute': Error: ${CODE}`), shown('zh-CN'))
-    expect(presentation.reason).toContain('拒绝了 API Key')
+    expect(presentation.reason).toContain('API Key 无效或没余额')
     expect(presentation.reason).not.toContain('没有返回完整结果')
   })
 
   it('审稿卡片显示密钥说明，不被 HTTP 401 诊断覆盖', () => {
     const presentation = presentWorkflowFailure(undefined, `Error invoking remote method 'generation:execute': Error: ${CODE}`, shown('zh-CN'), false, undefined,
       { operation: 'review-chapter', diagnostics: { startedAt: 1, elapsedMs: 20, httpStatus: 401, phase: 'response', endReason: 'failed', errorCode: 'HTTP_ERROR', visibleEvents: 0, reasoningEvents: 0, firstResponseMs: 20, lastResponseMs: 20, lastOutputMs: null } })
-    expect(presentation.reason).toContain('拒绝了 API Key')
+    expect(presentation.reason).toContain('API Key 无效或没余额')
     expect(presentation.reason).not.toContain('HTTP 401')
   })
 
   it('剧情线等直接显示服务商拒绝说明的入口也认得密钥被拒', () => {
-    expect(terminalProviderFailureText(new Error(CODE), shown('zh-CN'))).toContain('拒绝了 API Key')
+    expect(terminalProviderFailureText(new Error(CODE), shown('zh-CN'))).toContain('API Key 无效或没余额')
     expect(terminalProviderFailureText(new Error('GENERATION_PROVIDER_FAILED'), shown('zh-CN'))).toBeUndefined()
     expect(classifyGenerationFailure(CODE, 'error')).toBe('provider-auth')
   })

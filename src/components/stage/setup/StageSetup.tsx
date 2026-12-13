@@ -221,7 +221,7 @@ function SetupSession({ projectKey }: { projectKey: string }) {
   const outline = configText(config.coreOutline)
   const writingLanguage = resolveWritingLanguage(config.writingLanguage)
   const unit = draftUnitName(writingLanguage, interfaceLocale)
-  const aiReason = modelMissing ? text('先在设置里添加 AI 模型', 'Add an AI model in Settings first', '先に設定でAIモデルを追加してください。') : null
+  const aiReason = modelMissing ? text('先到「设置 → AI 模型」配置', 'Set one up in Settings > AI models first', '先に「設定 → AIモデル」で設定してください。') : null
   const fillReason = aiReason ?? (outline.trim() ? null : text('先写核心大纲，AI 按它补全其余设定', 'Write the core outline first; AI fills in the rest from it', '先にコアアウトラインを書くと、AIがそれをもとに残りの設定を補います。'))
   const marks = SHEET_FIELDS.map(field => sheetMark(config, aiSources, field.id))
   const markCount = (mark: SheetMark) => marks.filter(item => item === mark).length
