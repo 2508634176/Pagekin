@@ -116,7 +116,7 @@ const VERBATIM: ReadonlyArray<readonly [string, () => unknown, string]> = [
   ['重开稿已经开着', () => reopenThrows(new Error('CHAPTER_REOPEN_ALREADY_OPEN')),
     '这一章已有重开稿，请先定稿或放弃它。'],
   ['批量写作没写完', () => reopenThrows(new Error('CHAPTER_REOPEN_BATCH_UNFINISHED')),
-    '批量写作还没写完，写完才能重开这一章。'],
+    '批量创作还没写完，写完才能重开这一章。'],
 ]
 
 describe('章节生命周期失败的说明与 master 逐字相同', () => {
