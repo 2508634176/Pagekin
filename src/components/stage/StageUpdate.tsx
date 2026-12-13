@@ -154,7 +154,9 @@ export function UpdateSettings() {
         <div>
           <p className="stage-set-row-title">{text('检查更新', 'Check for updates', '更新を確認')}</p>
           <p className="stage-set-row-desc">{presentation.kind === 'disabled'
-            ? text('更新检查只在已安装的 Windows 或 macOS 应用中可用。', 'Update checks are available in the installed Windows or macOS app only.', '更新を確認できるのは、インストール済みのWindows版またはmacOS版アプリです。')
+            ? model.state.manualDownload
+              ? text('Linux 版请到 GitHub 下载页下载新版，直接覆盖安装。', 'On Linux, download the new version from GitHub Releases and install it over this one.', 'Linux版は、GitHubのダウンロードページから新しい版を入手し、上書きインストールしてください。')
+              : text('更新检查只在已安装的 Windows 或 macOS 应用中可用。', 'Update checks are available in the installed Windows or macOS app only.', '更新を確認できるのは、インストール済みのWindows版またはmacOS版アプリです。')
             : text('从 GitHub Release 检查新的正式版。', 'Check GitHub Releases for new stable versions.', 'GitHub Releaseで新しい正式版を確認します。')}</p>
         </div>
         <div className="stage-set-row-ctl">

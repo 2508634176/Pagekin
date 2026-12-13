@@ -253,7 +253,7 @@ describe('设置里的关于与更新', () => {
     ['en-US', 'On Linux, download the new version from GitHub Releases and install it over this one.'],
     ['ja-JP', 'Linux版は、GitHubのダウンロードページから新しい版を入手し、上書きインストールしてください。'],
   ] as const)('Linux 安装版（%s）：说明到下载页手动更新', async (locale, copy) => {
-    useLocaleStore.setState({ locale })
+    useLocaleStore.setState({ interfaceLocale: locale, locale: locale === 'ja-JP' ? 'en-US' : locale })
     state = { status: 'disabled', manualDownload: true, currentVersion: '1.5.6', isReminderDeferred: false }
     await mount(<UpdateSettings />)
     await vi.waitFor(() => expect(host!.querySelector('.stage-set-row-desc')?.textContent).toBe(copy))
