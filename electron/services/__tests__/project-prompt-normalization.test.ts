@@ -136,7 +136,7 @@ describe('作品提示词规整（主进程打开时）', () => {
     })
   })
 
-  it.runIf(process.platform === 'win32' || process.platform === 'darwin')('旧文件离开原位前一刻的外部编辑不会被清掉', async () => {
+  it('旧文件离开原位前一刻的外部编辑不会被清掉', async () => {
     seed({ 'draft.json': original, 'draft.zh-CN.json': edited })
     const externalEdit = '{"key":"draft","content":"外部编辑"}'
     const editDraft = (capability: { relativePath: string }) => {

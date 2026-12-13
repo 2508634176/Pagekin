@@ -199,6 +199,38 @@ jobs:
         if: ${{ matrix.shard == 1 }}
         run: pnpm run build
 
+  linux-tests:
+    name: Linux tests
+    needs: changes
+    if: ${{ github.event_name != 'push' && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda
+        with:
+          version: 11.11.0
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.1
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run file layer and controller tests
+        env:
+          LINUX_REPORT: ${{ runner.temp }}/linux-results.json
+        run: |
+          node node_modules/vitest/vitest.mjs run electron/security/ electron/controllers/ electron/services/__tests__/project-prompt-normalization.test.ts --reporter=default --reporter=json --outputFile.json="$LINUX_REPORT"
+          jq -e '[.testResults[] | select(.name | endswith("/linux-safe-file-system.test.ts")) | .assertionResults[].status] | length > 0 and all(. == "passed")' "$LINUX_REPORT"
+
   docs-tests:
     name: Docs content tests
     needs: changes
@@ -230,19 +262,20 @@ jobs:
   desktop:
     name: Desktop PR CI (Windows)
     if: ${{ always() && github.event_name != 'push' }}
-    needs: [changes, desktop-tests, docs-tests]
+    needs: [changes, desktop-tests, linux-tests, docs-tests]
     runs-on: ubuntu-latest
     steps:
-      - name: Require every Windows shard to pass unless the PR only changes docs
+      - name: Require the Windows shards and Linux tests to pass unless the PR only changes docs
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           SHARD_RESULT: ${{ needs.desktop-tests.result }}
+          LINUX_RESULT: ${{ needs.linux-tests.result }}
           DOCS_TESTS_RESULT: ${{ needs.docs-tests.result }}
         run: |
-          echo "changes=$CHANGES_RESULT docs_only=$DOCS_ONLY shards=$SHARD_RESULT docs_tests=$DOCS_TESTS_RESULT"
-          test "$SHARD_RESULT" = success && exit 0
-          test "$CHANGES_RESULT" = success && test "$DOCS_ONLY" = true && test "$SHARD_RESULT" = skipped && test "$DOCS_TESTS_RESULT" = success
+          echo "changes=$CHANGES_RESULT docs_only=$DOCS_ONLY shards=$SHARD_RESULT linux=$LINUX_RESULT docs_tests=$DOCS_TESTS_RESULT"
+          test "$SHARD_RESULT" = success && test "$LINUX_RESULT" = success && exit 0
+          test "$CHANGES_RESULT" = success && test "$DOCS_ONLY" = true && test "$SHARD_RESULT" = skipped && test "$LINUX_RESULT" = skipped && test "$DOCS_TESTS_RESULT" = success
 
   master-guards:
     name: Master guard tests
