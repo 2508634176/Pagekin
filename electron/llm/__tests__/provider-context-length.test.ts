@@ -45,6 +45,10 @@ describe('服务商返回上下文超长时，流式请求报 LLM_CONTEXT_LENGTH
     expect(await streamError(gemini, status, body)).toBe('LLM_REQUEST_FAILED')
   })
 
+  it.each([401, 402, 403])('HTTP %i 是 Key 无效或没余额，报 LLM_AUTH_FAILED', async status => {
+    for (const model of [openai, gemini]) expect(await streamError(model, status, '{"error":{"message":"denied"}}')).toBe('LLM_AUTH_FAILED')
+  })
+
   it.each([
     ['读得出窗口', SILICONFLOW_400, [32_768]],
     ['不是超长', UNRELATED_400, undefined],
