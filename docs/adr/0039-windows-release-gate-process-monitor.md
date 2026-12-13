@@ -4,7 +4,7 @@
 
 ## 背景
 
-`scripts/monitor-win-release-gate.ps1`（约 4400 行）与 `smoke-win-app.ps1` 监控发布闸里每一个子进程的生命周期：异常退出与错误窗口都会让发布步骤失败。electron-builder 的 NSIS 安装与卸载程序却会故意让探测命令以退出码 1 结束，这类「正常的否定」必须能与真失败区分。这些判定原则原先写在脚本里约 60 处注释中，本 ADR 收拢它们。`monitor-win-release-gate.ps1` 的整份字节（换行归一后）按 sha256 钉在 `electron/__tests__/package-contract.test.ts` 里，改一个字节该测试就变红，须同步改哈希并重跑 Windows 资格构建。脚本里已不留说明，实现层面的原因见 `docs/agents/implementation-notes.md`「发版」。产品改名带来的新旧名并存见 ADR-0022。
+`scripts/monitor-win-release-gate.ps1`（约 4300 行）与 `smoke-win-app.ps1` 监控发布闸里每一个子进程的生命周期：异常退出与错误窗口都会让发布步骤失败。electron-builder 的 NSIS 安装与卸载程序却会故意让探测命令以退出码 1 结束，这类「正常的否定」必须能与真失败区分。这些判定原则原先写在脚本里约 60 处注释中，本 ADR 收拢它们。`monitor-win-release-gate.ps1` 的整份字节（换行归一后）按 sha256 钉在 `electron/__tests__/package-contract.test.ts` 里，除换行形式外，改一个字节该测试就变红，须同步改哈希并重跑 Windows 资格构建。脚本里已不留说明，实现层面的原因见 `docs/agents/implementation-notes.md`「发版」。产品改名带来的新旧名并存见 ADR-0022。
 
 ## 决定
 
