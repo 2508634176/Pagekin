@@ -59,7 +59,8 @@ describe('应用启动时的整套 IPC 注册经过守卫', () => {
     expect(fake.registrations).toEqual([])
 
     registerStartupController({ ipc: { handle }, getTrustedSender: () => null, rendererUrl: '',
-      getGlobalGeneration: () => null, getBlockedCode: () => undefined })
+      getGlobalGeneration: () => null, getBlockedCode: () => undefined,
+      getMissingFileHelper: () => undefined, openFileHelperGuide: async () => {} })
     registerIPCHandlers()
     registerMCPHandlers()
     registerUpdateController({ subscribe: () => () => undefined } as never, { ipc: { handle }, publish: () => undefined })

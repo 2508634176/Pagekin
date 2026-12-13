@@ -1,4 +1,7 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { storedInterfaceLocale } from '../src/i18n/core'
+import { fileHelperGuideUrl } from '../src/shared/file-helper'
+import { missingFileHelper } from './security/windows-safe-file-system'
 import { registerIPCHandlers } from './ipc-handlers'
 import { registerMCPHandlers } from './mcp/mcp-ipc-bridge'
 import { mainT } from './i18n'
@@ -241,6 +244,11 @@ app.whenReady().then(async () => {
     getGlobalGeneration: () => startupGeneration,
     getBlockedCode: () => startupBlockedCode,
     getMigrationNotice: () => startupMigrationNotice,
+    getMissingFileHelper: () => missingFileHelper(),
+    openFileHelperGuide: locale => shell.openExternal(fileHelperGuideUrl(
+      process.platform === 'darwin' ? 'darwin' : 'win32',
+      storedInterfaceLocale(locale) ?? 'en-US',
+    )),
   })
   if (!prepareGlobalRuntime()) {
     startupHasSettled = true

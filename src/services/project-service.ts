@@ -8,6 +8,7 @@ import { useWorkflowStore } from '../stores/workflow-store'
 import { currentInterfaceLocale, useLocaleStore } from '../stores/locale-store'
 import { failureText, reasonOf, titledFailure } from '../i18n/app-errors'
 import { note, type AuthorNote } from '../shared/failure'
+import { fileHelperFailure } from '../shared/file-helper'
 import { promptCatalog } from './prompt-templates'
 import {
   projectSessionContextFromProject,
@@ -191,6 +192,9 @@ export async function onProjectOpened(
   if (results[1].status === 'rejected') {
     warnings.push(loadWarning(note('草稿列表读取失败', 'Could not load the draft list.', '草稿の一覧を読み込めませんでした。'), results[1].reason))
   }
+
+  const helperError = results[2].status === 'fulfilled' ? fileHelperFailure(results[2].value.projectError) : undefined
+  if (helperError) warnings.push(failureText(currentInterfaceLocale(), helperError))
 
   globalEventBus.emit('PROJECT_CHANGED', {
     projectPath: projectSession.projectPath,

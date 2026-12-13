@@ -4,6 +4,7 @@ import * as fsp from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import * as electron from 'electron'
+import { FILE_HELPER_UNAVAILABLE, type FileHelperPlatform } from '../../src/shared/file-helper'
 
 export interface SecureRootIdentity {
   readonly volumeSerialNumber: string
@@ -227,16 +228,16 @@ function validateCapability(capability: SecureFileCapability): SecureFileCapabil
   }
 }
 
-type SecureFileSystemPlatform = Extract<NodeJS.Platform, 'win32' | 'darwin'>
+const helperUnavailable = (platform: FileHelperPlatform): Error => secureError(FILE_HELPER_UNAVAILABLE[platform])
 
-function helperFileName(platform: SecureFileSystemPlatform): string {
+function helperFileName(platform: FileHelperPlatform): string {
   return platform === 'win32'
     ? 'windows-safe-file-system.exe'
     : 'darwin-safe-file-system'
 }
 
 function defaultHelperPath(options: {
-  platform: SecureFileSystemPlatform
+  platform: FileHelperPlatform
   isPackaged: boolean
   resourcesPath: string | undefined
   cwd: string
@@ -245,11 +246,11 @@ function defaultHelperPath(options: {
     ? path.join(options.resourcesPath, 'security', helperFileName(options.platform))
     : null
   if (packagedPath && existsSync(packagedPath)) return packagedPath
-  if (options.isPackaged) throw secureError('SECURE_FS_HELPER_UNAVAILABLE')
+  if (options.isPackaged) throw helperUnavailable(options.platform)
 
   const sourcePath = path.resolve(options.cwd, 'electron', 'security', helperFileName(options.platform))
   if (existsSync(sourcePath)) return sourcePath
-  throw secureError('SECURE_FS_HELPER_UNAVAILABLE')
+  throw helperUnavailable(options.platform)
 }
 
 function electronAppIsPackaged(): boolean {
@@ -258,6 +259,15 @@ function electronAppIsPackaged(): boolean {
   } catch {
     return false
   }
+}
+
+export function missingFileHelper({
+  platform = process.platform,
+  isPackaged = electronAppIsPackaged(),
+  resourcesPath = process.resourcesPath,
+}: { platform?: NodeJS.Platform; isPackaged?: boolean; resourcesPath?: string } = {}): FileHelperPlatform | undefined {
+  if (!isPackaged || (platform !== 'win32' && platform !== 'darwin')) return undefined
+  return existsSync(path.join(resourcesPath, 'security', helperFileName(platform))) ? undefined : platform
 }
 
 function parseResponse(raw: string): HelperResponse {
@@ -276,7 +286,7 @@ function parseResponse(raw: string): HelperResponse {
   return parsed as HelperResponse
 }
 
-function spawnPlatformHelper(platform: SecureFileSystemPlatform, helperPath: string) {
+function spawnPlatformHelper(platform: FileHelperPlatform, helperPath: string) {
   return spawn(helperPath, [], {
     windowsHide: platform === 'win32',
     shell: false,
@@ -286,7 +296,7 @@ function spawnPlatformHelper(platform: SecureFileSystemPlatform, helperPath: str
 
 async function invokeBundledHelper(
   request: HelperRequest,
-  platform: SecureFileSystemPlatform,
+  platform: FileHelperPlatform,
   helperPath: string,
   timeoutMs: number,
 ): Promise<HelperResponse> {
@@ -311,7 +321,7 @@ async function invokeBundledHelper(
       finish(() => reject(secureError('SECURE_FS_HELPER_TIMEOUT')))
     }, timeoutMs)
 
-    child.once('error', () => finish(() => reject(secureError('SECURE_FS_HELPER_UNAVAILABLE'))))
+    child.once('error', () => finish(() => reject(helperUnavailable(platform))))
     child.stdout.on('data', (chunk: Buffer) => {
       if (settled) return
       chunks.push(chunk)
@@ -335,7 +345,7 @@ async function invokeBundledHelper(
 
 async function invokeBundledAtomicWrite(
   request: HelperRequest,
-  platform: SecureFileSystemPlatform,
+  platform: FileHelperPlatform,
   helperPath: string,
   timeoutMs: number,
   beforeReplace: (() => void | Promise<void>) | undefined,
@@ -395,7 +405,7 @@ async function invokeBundledAtomicWrite(
     }
 
     child.once('error', () => finish(() => reject(atomicWriteError(
-      secureError('SECURE_FS_HELPER_UNAVAILABLE'),
+      helperUnavailable(platform),
       commitSent ? 'unknown' : 'not_committed',
     ))))
     child.stdout.on('data', (chunk: Buffer) => {
@@ -639,7 +649,7 @@ export function createSecureFileSystem(
   const cwd = options.cwd ?? process.cwd()
   const usingTestInvoke = options.invoke !== undefined
   const usingLinuxFiles = !usingTestInvoke && platform === 'linux'
-  const securePlatform = (): SecureFileSystemPlatform => {
+  const securePlatform = (): FileHelperPlatform => {
     if (platform === 'win32' || platform === 'darwin') return platform
     throw secureError('SECURE_FS_UNSUPPORTED_PLATFORM')
   }
@@ -662,11 +672,11 @@ export function createSecureFileSystem(
         )
         || !existsSync(packagedPath)
       ) {
-        throw secureError('SECURE_FS_HELPER_UNAVAILABLE')
+        throw helperUnavailable(supportedPlatform)
       }
       return packagedPath
     }
-    if (!existsSync(helperPath)) throw secureError('SECURE_FS_HELPER_UNAVAILABLE')
+    if (!existsSync(helperPath)) throw helperUnavailable(supportedPlatform)
     return helperPath
   }
   const invoke = options.invoke ?? (usingLinuxFiles ? invokeLinux : (request: HelperRequest) => {

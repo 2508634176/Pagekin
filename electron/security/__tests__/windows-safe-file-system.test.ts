@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import {
   createSecureFileCapability,
   createWindowsSafeFileSystem,
+  missingFileHelper,
   type SecureFileCapability,
 } from '../windows-safe-file-system'
 
@@ -130,7 +131,28 @@ describe('Darwin handle-bound secure file system', () => {
     })
 
     await expect(safeFileSystem.exists(capability(selectedRoot, 'chapter.txt')))
-      .rejects.toThrow('SECURE_FS_HELPER_UNAVAILABLE')
+      .rejects.toThrow(/^SECURE_FS_HELPER_UNAVAILABLE_MACOS$/u)
+  })
+})
+
+describe('打包版有没有带上文件助手', () => {
+  const packaged = (platform: NodeJS.Platform, resourcesPath: string) => ({ platform, isPackaged: true, resourcesPath })
+
+  it.each([
+    ['win32', 'windows-safe-file-system.exe'],
+    ['darwin', 'darwin-safe-file-system'],
+  ] as const)('%s 缺文件时报告平台，放回去就不再报告', (platform, name) => {
+    const resources = fixtureRoot()
+    expect(missingFileHelper(packaged(platform, resources))).toBe(platform)
+    fs.mkdirSync(path.join(resources, 'security'))
+    fs.writeFileSync(path.join(resources, 'security', name), '')
+    expect(missingFileHelper(packaged(platform, resources))).toBeUndefined()
+  })
+
+  it('Linux 不用文件助手，开发版不检查', () => {
+    const resources = fixtureRoot()
+    expect(missingFileHelper(packaged('linux', resources))).toBeUndefined()
+    expect(missingFileHelper({ platform: 'win32', isPackaged: false, resourcesPath: resources })).toBeUndefined()
   })
 })
 

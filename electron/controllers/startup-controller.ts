@@ -1,4 +1,5 @@
 import { APPEARANCE_STORAGE_KEY } from '../../src/shared/appearance-profile'
+import type { FileHelperPlatform } from '../../src/shared/file-helper'
 import type { StartupState, StartupMigrationNotice, StartupBlockedCode } from '../../src/shared/startup-contract'
 
 export interface StartupSender {
@@ -13,6 +14,8 @@ interface StartupControllerOptions {
   rendererUrl: string
   getGlobalGeneration(): string | null
   getBlockedCode(): StartupBlockedCode | undefined
+  getMissingFileHelper(): FileHelperPlatform | undefined
+  openFileHelperGuide(locale: unknown): Promise<void>
   getMigrationNotice?(): StartupMigrationNotice | undefined
 }
 
@@ -41,10 +44,22 @@ export function registerStartupController(options: StartupControllerOptions): vo
     const globalGeneration = generation()
     if (!globalGeneration) return { state: 'pending' }
     const notice = options.getMigrationNotice?.()
+    const missingFileHelper = options.getMissingFileHelper()
     const appearanceRevisionFloor = acknowledgedRevisions.get(event.sender.id)
     return { state: 'ready', globalGeneration, launchId,
       ...(appearanceRevisionFloor !== undefined ? { appearanceRevisionFloor } : {}),
+      ...(missingFileHelper ? { missingFileHelper } : {}),
       ...(notice ? { migrationNotice: { legacySourceIgnored: notice.legacySourceIgnored, preservedUnknownCount: notice.preservedUnknownCount } } : {}) }
+  })
+  options.ipc.handle('startup:open-file-helper-guide', async (event, locale) => {
+    if (!trusted(event)) return false
+    try {
+      await options.openFileHelperGuide(locale)
+      return true
+    } catch (error) {
+      console.warn('[AI Novel Writer] Unable to open the file helper guide.', error)
+      return false
+    }
   })
   options.ipc.handle('startup:appearance-ack', (event, input) => {
     if (!trusted(event) || options.getBlockedCode() || !input || typeof input !== 'object' || Array.isArray(input)) return false
