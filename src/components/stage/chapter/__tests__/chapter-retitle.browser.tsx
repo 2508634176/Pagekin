@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { page } from 'vitest/browser'
+import { page, userEvent } from 'vitest/browser'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
@@ -145,6 +145,45 @@ describe('定稿用的章名', () => {
     const [params] = vi.mocked(chapterWorkflow.createFinalizeWorkflow).mock.calls[0]
     expect({ chapter: params.chapterTitle, receipt: params.snapshot?.chapterTitle }).toEqual({ chapter: '末班车不停', receipt: '末班车不停' })
   })
+
+  it.each([
+    ['正文页开着时蓝图章名被清空', () => renameElsewhere('')],
+    ['正文页开着时这一章的蓝图被删掉', async () => {
+      await act(async () => {
+        backend.state.blueprint = null
+        globalEventBus.emit('REFRESH_RESOURCE', { resources: ['blueprints'], projectPath: SESSION.projectPath, projectSession: SESSION })
+      })
+    }],
+  ])('%s：章头和确认框写的就是定下来的章名，确认一次就定稿', async (_label, change) => {
+    const draft = backend.addDraft({ status: 'draft' })
+    await mount()
+    await openDraft(draft.id)
+    await change()
+    await chooseMore('定稿…')
+    const confirm = page.getByRole('dialog', { name: '定稿第 3 章？' })
+    const head = document.querySelector('.stage-ch h1')!.textContent!
+    const shownTitle = confirm.element().querySelector('.stage-ch-finaltitle > span')!.textContent!
+    await act(async () => confirm.getByRole('button', { name: '确认定稿', exact: true }).click())
+    await vi.waitFor(() => expect(chapterWorkflow.createFinalizeWorkflow).toHaveBeenCalledOnce())
+    const finalized = vi.mocked(chapterWorkflow.createFinalizeWorkflow).mock.calls[0][0].snapshot!.chapterTitle
+    expect({ head, shownTitle }).toEqual(finalized
+      ? { head: finalized, shownTitle: `章名：《${finalized}》` }
+      : { head: '第 3 章', shownTitle: '还没有章名' })
+  })
+
+  it('打开正文时这一章就没有蓝图：确认框写还没有章名，定稿也不编一个', async () => {
+    backend.state.blueprint = null
+    const draft = backend.addDraft({ status: 'draft' })
+    await mount()
+    await openDraft(draft.id)
+    await chooseMore('定稿…')
+    const confirm = page.getByRole('dialog', { name: '定稿第 3 章？' })
+    await expect.element(confirm.getByText('还没有章名')).toBeVisible()
+    await act(async () => confirm.getByRole('button', { name: '确认定稿', exact: true }).click())
+    await vi.waitFor(() => expect(chapterWorkflow.createFinalizeWorkflow).toHaveBeenCalledOnce())
+    const [params] = vi.mocked(chapterWorkflow.createFinalizeWorkflow).mock.calls[0]
+    expect([params.chapterTitle, params.snapshot?.chapterTitle]).toEqual(['', ''])
+  })
 })
 
 describe('改章名', () => {
@@ -224,6 +263,35 @@ describe('改章名', () => {
     expect(backend.writes('db:blueprint-set-title')).toEqual([])
   })
 
+  it('点自拟那一行的空白处就选中自拟，光标进输入框', async () => {
+    await openRetitle()
+    const row = own().element().parentElement!
+    expect(getComputedStyle(row).cursor).toBe('pointer')
+    await userEvent.click(row, { position: { x: 4, y: 4 } })
+    await expect.element(ownRadio()).toBeChecked()
+    expect(document.activeElement).toBe(own().element())
+  })
+
+  it('连按回车只改一次，存的时候按钮也点不了，不误报刚才改过', async () => {
+    await openRetitle()
+    const api = window.aiNovelAPI!
+    const invoke = api.invoke as (...all: unknown[]) => Promise<unknown>
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    api.invoke = (async (channel: string, ...args: unknown[]) => {
+      const reply = await invoke(channel, ...args)
+      if (channel === 'db:blueprint-set-title') await held
+      return reply
+    }) as never
+    await userEvent.fill(own(), '我自己的章名')
+    await userEvent.keyboard('{Enter}{Enter}')
+    await expect.element(inDialog('用这个章名')).toBeDisabled()
+    await act(async () => release())
+    await expect.element(dialog()).not.toBeInTheDocument()
+    expect(backend.writes('db:blueprint-set-title')).toHaveLength(1)
+    expect(titleInLibrary()).toBe('我自己的章名')
+  })
+
   it('候选晚到时，写的字、选中项和焦点都不变；点候选不改写的字', async () => {
     let answer!: (titles: string[]) => void
     modelReplies(() => new Promise(resolve => { answer = resolve }))
@@ -244,12 +312,14 @@ describe('改章名', () => {
   })
 
   it.each([
-    ['说不清原因', noReply, 'AI 没拟成，请重试。'],
-    ['连不上', () => new Error('NETWORK_ERROR'), '连不上模型服务，请检查网络后重试。'],
-  ])('AI 失败（%s）时只用一句话说明，自己写的照样能用；重试不清掉写的字', async (_label, failure, message) => {
+    ['说不清原因', () => new Error('socket hang up'), 'AI 没拟成，请重试。'],
+    ['有说明', noReply, '模型没有回应。'],
+    ['连不上', () => new Error('NETWORK_ERROR'), 'AI 模型连接失败，请检查网络或「设置 → 网络代理」。'],
+  ])('AI 失败（%s）时只用一句话说明真正的原因，自己写的照样能用；重试不清掉写的字', async (_label, failure, message) => {
     modelReplies(async () => { throw failure() })
     await openRetitle()
     await expect.element(dialog().getByText(message, { exact: true })).toBeVisible()
+    expect(dialog().getByRole('status').element().textContent).toBe(message)
     await write('我自己的章名')
     modelReplies()
     await press('重试')
@@ -343,6 +413,17 @@ describe('改章名', () => {
     await expect.element(own()).toHaveValue('我自己的章名')
   })
 
+  it.each(['改名', '拟章名'])('对话框开着时这一章的蓝图没了，%s都说明蓝图不在，不说刚才改过', async action => {
+    if (action === '拟章名') modelReplies(async () => { throw authorError(shown('zh-CN'), { note: note('这一章的蓝图已经不在了。', 'This chapter no longer has a blueprint.', 'この章のブループリントが見つかりません。') }) })
+    await openRetitle()
+    await write('我自己的章名')
+    backend.state.blueprint = null
+    if (action === '改名') await press('用这个章名')
+    await expect.element(dialog().getByText('这一章的蓝图已经不在了。')).toBeVisible()
+    expect(dialog().getByText('章名刚才改过了，没有替换。').query()).toBeNull()
+    await expect.element(own()).toHaveValue('我自己的章名')
+  })
+
   it('AI 还在拟时关闭，晚到的候选不再弹出', async () => {
     let answer!: (titles: string[]) => void
     modelReplies(() => new Promise(resolve => { answer = resolve }))
@@ -366,18 +447,45 @@ describe('改章名', () => {
     expect(items).not.toContain(RETITLE)
   })
 
-  it.each([
-    ['还没查完', () => new Promise(() => {})],
-    ['查询失败', () => Promise.reject(new Error('读不了'))],
-  ])('有没有恢复稿%s时，这一项置灰', async (_label, reply) => {
-    const draft = backend.addDraft({ status: 'draft' })
+  const recoveryList = (reply: () => Promise<unknown>) => {
     const api = window.aiNovelAPI!
     const invoke = api.invoke
     api.invoke = ((channel: string, ...args: unknown[]) => channel === 'db:recovery-candidate-list' ? reply() : (invoke as (...all: unknown[]) => unknown)(channel, ...args)) as never
+  }
+
+  it('还没查完有没有恢复稿时，这一项置灰', async () => {
+    const draft = backend.addDraft({ status: 'draft' })
+    recoveryList(() => new Promise(() => {}))
     await mount()
     await openDraft(draft.id)
     await click('更多操作')
     await expect.element(page.getByRole('menuitem', { name: RETITLE })).toBeDisabled()
+  })
+
+  it('查不到有没有恢复稿时入口不锁死；真有恢复稿，改名时照样拦下', async () => {
+    const draft = backend.addDraft({ status: 'draft' })
+    backend.state.recoveryCandidates = [{ chapterNumber: 3 }]
+    recoveryList(() => Promise.reject(new Error('读不了')))
+    await mount()
+    await openDraft(draft.id)
+    await chooseMore(RETITLE)
+    await write('我自己的章名')
+    await press('用这个章名')
+    await expect.element(dialog().getByText('有恢复稿没处理，处理完再改。')).toBeVisible()
+    expect(titleInLibrary()).toBe(BLUEPRINT.title)
+  })
+
+  it('恢复稿放弃后入口马上回来', async () => {
+    const draft = backend.addDraft({ status: 'draft' })
+    backend.state.recoveryCandidates = [{ chapterNumber: 3 }]
+    await mount()
+    await openDraft(draft.id)
+    expect(await moreItems()).not.toContain(RETITLE)
+    await userEvent.keyboard('{Escape}')
+    backend.state.recoveryCandidates = []
+    await act(async () => globalEventBus.emit('RECOVERY_CANDIDATE_DISCARDED' as never, { projectSession: SESSION } as never))
+    await chooseMore(RETITLE)
+    await expect.element(dialog()).toBeVisible()
   })
 })
 

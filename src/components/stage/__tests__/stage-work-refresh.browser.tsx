@@ -9,6 +9,7 @@ import type { NovelConfig, ProjectData, ProjectSessionContext } from '../../../s
 import { PLOT_OUTLINE_PROTOCOL, renderPlotOutlineSynopsis } from '../../../shared/plot-outline-contract'
 import { setActiveProjectSessionContext } from '../../../shared/project-session-context'
 import { useDraftStore } from '../../../stores/draft-store'
+import { useEditorStore, type EditorTab } from '../../../stores/editor-store'
 import { useStageStore } from '../../../stores/navigation/stage-store'
 import { useProjectStore } from '../../../stores/project-store'
 import StageSpine from '../StageSpine'
@@ -32,7 +33,7 @@ function snapshot<T>(store: StoreApi<T>): () => void {
   const state = store.getState()
   return () => store.setState(state, true)
 }
-const restores = [snapshot(useDraftStore), snapshot(useStageStore), snapshot(useProjectStore)]
+const restores = [snapshot(useDraftStore), snapshot(useEditorStore), snapshot(useStageStore), snapshot(useProjectStore)]
 
 let root: Root | undefined
 let host: HTMLDivElement | undefined
@@ -111,6 +112,34 @@ describe('放弃大纲恢复稿后流程脊的架构状态（#608）', () => {
 
     await announce(CURRENT)
     await expectArchitectureState('done')
+  })
+})
+
+describe('蓝图章名改了之后的标签名', () => {
+  const tab = (id: string, fields: Partial<EditorTab> = {}): EditorTab => ({ id, name: '旧名', type: 'chapter', chapterNumber: 1, projectKey: PATH, ...fields })
+
+  it('已打开的正文和章节计划标签换成蓝图里的新名，恢复稿、别的作品和蓝图里没有的章不动', async () => {
+    useEditorStore.setState({ tabs: [
+      tab('正文', { filePath: 'ai-novel://draft/7' }),
+      tab('计划'),
+      tab('没有章名的章', { chapterNumber: 2 }),
+      tab('恢复稿', { filePath: 'ai-novel://recovery/a' }),
+      tab('别的作品', { projectKey: 'C:\\novels\\other' }),
+      tab('蓝图里没有的章', { chapterNumber: 9 }),
+    ] })
+    const api = window.aiNovelAPI as unknown as { invoke: (channel: string, ...args: unknown[]) => Promise<unknown> }
+    const answer = api.invoke
+    Object.defineProperty(window, 'aiNovelAPI', { configurable: true, value: { ...api, invoke: async (channel: string, ...args: unknown[]) =>
+      channel === 'db:blueprint-get-all' ? [{ chapterNumber: 1, title: '第一盏灯' }, { chapterNumber: 2, title: '' }] : answer(channel, ...args) } })
+
+    await act(async () => globalEventBus.emit('REFRESH_RESOURCE', { resources: ['blueprints'], projectPath: PATH, projectSession: CURRENT }))
+
+    await vi.waitFor(async () => {
+      await elapse(20)
+      expect(Object.fromEntries(useEditorStore.getState().tabs.map(({ id, name }) => [id, name]))).toEqual({
+        正文: '第 1 章 · 第一盏灯', 计划: '第 1 章 · 第一盏灯', 没有章名的章: '第 2 章', 恢复稿: '旧名', 别的作品: '旧名', 蓝图里没有的章: '旧名',
+      })
+    })
   })
 })
 
