@@ -54,7 +54,7 @@ The Linux build is a preview. No package is on Releases yet. When one is publish
 2. Update: the Linux build has no in-app updates. Download the new deb, quit Pagekin, and run the same command with the new file. It installs over the old version. Your books and settings are kept.
 3. Uninstall: run `sudo apt remove ai-novel-writer`. Your books and settings are not deleted.
 4. Save (Ctrl+S) before you log out, restart, or shut down. If you have unsaved changes, Ubuntu's default GNOME desktop tells you so in its confirmation dialog. Other desktops don't. If you continue, or the 60-second countdown ends, unsaved changes are lost.
-5. Chinese input: the built-in ibus and fcitx5 both work. With fcitx5, press Space to commit a word before you type punctuation. If you type punctuation while composing, the word is lost. The same happens in Firefox.
+5. Chinese input: the built-in ibus works. With fcitx5, a word you are still composing is lost if you type punctuation right away. Press Space to commit the word first, or start Pagekin from a terminal with `ai-novel-writer --ozone-platform=x11`.
 6. Secrets: model API keys are stored in plain text in a configuration file under your home folder, readable only by your system account. The cloud backup password is encrypted with the system keyring. With automatic login, the system asks you to unlock the keyring first. If you don't, a saved password can't be used and you enter it again. A newly entered password lasts only until you quit.
 
 ## FAQ
