@@ -25,7 +25,7 @@
 - `.pi-btn` 的 `box-shadow` 由 `--pi-ring`（键盘焦点）和 `--pi-shadow`（材质）合成，所以任何状态都不会盖掉焦点环。`.pi-focusable` 的通用焦点环因此不管按钮和菜单项。
 - `--pi-top`、`--pi-foot` 用 `@property` 注册成颜色：`background-image` 不能插值，只有换两端颜色，受光渐变才能和底色、投影一起过渡。
 - `:lang(en) .pi-btn`：按钮默认字距是给汉字留的气口，拉丁字母这么排会散，英文单独收窄。
-- `.paper-ink ::placeholder`：占位提示只在这里定色，各页不要再写自己的。写在作用域上，没套 `.pi-input` 的输入框也跟着走，不会落到浏览器或 Tailwind 的默认灰。正文编辑器的占位是 CodeMirror 自己的元素，颜色在 `CodeMirrorEditor.tsx` 的 `cmTheme` 里。
+- `.paper-ink ::placeholder`：占位提示只在这里定色，各页不要再写自己的。写在作用域上，没套 `.pi-input` 的输入框也跟着走，不会落到浏览器或 Tailwind 的默认灰。正文编辑器的占位是 CodeMirror 自己的元素，颜色在 `CodeMirrorEditor.tsx` 的 `cmTheme` 里；下拉框没选时的提示不是 `::placeholder`，颜色在 `stage-forms.css` 的 `.stage-select[data-placeholder]`，删了会像已经选好。
 - 带图标的按钮在图标一侧少 2px，图标加文字看起来才居中。
 - `.pi-btn:focus-visible`：聚焦期间 `box-shadow` 不参与过渡，键盘焦点环才会立即出现。书房的 `.stage-start` 同理。
 - 次按钮的选中态：强调色边线加淡底，`aria-pressed` 的再带对勾，标签页在底边加一道线，都不只靠颜色区分。不下沉，免得与同组按钮错开一像素。对勾顶替功能图标，两个图标不挤在一起。
