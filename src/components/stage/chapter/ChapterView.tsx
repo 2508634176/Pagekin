@@ -179,6 +179,7 @@ function DraftChapter({ tab, filePath, projectKey }: { tab: EditorTab; filePath:
               stage={stage}
               chapterNumber={chapterNumber}
               title={title}
+              hasBlueprint={Boolean(blueprint)}
               draft={draft}
               facts={facts}
               review={latest ? { report: latest.content, reviewId: latest.id, snapshot: review.snapshot, cycle: latest.cycle } : null}

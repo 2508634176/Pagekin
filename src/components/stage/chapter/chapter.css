@@ -199,6 +199,70 @@
   color: var(--ink);
 }
 
+.stage-ch-finaltitle {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-3);
+  color: var(--ink);
+}
+
+.stage-ch-finaltitle > span {
+  min-width: 0;
+  font: 600 var(--fs-14)/1.6 var(--font-display);
+  overflow-wrap: anywhere;
+}
+
+.stage-ch-finaltitle > button {
+  flex: none;
+}
+
+.stage-ch-titles {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.stage-ch-titleoption {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  padding: 10px var(--s-3);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 0 0 1px var(--rule-strong);
+  cursor: pointer;
+}
+
+.stage-ch-titleoption:has(input:checked) {
+  box-shadow: 0 0 0 1.5px var(--accent);
+  background: var(--accent-soft);
+}
+
+.stage-ch-titleoption:has(input:focus-visible) {
+  box-shadow: var(--focus-ring);
+}
+
+.stage-ch-titleoption input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
+  outline: none;
+}
+
+.stage-ch-titleoption span {
+  flex: 1;
+  min-width: 0;
+  font: 500 var(--fs-14)/1.6 var(--font-display);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.stage-ch-titleoption small {
+  flex: none;
+  font-size: var(--fs-12);
+  color: var(--ink-2);
+}
+
 .stage-ch-notices {
   display: flex;
   flex-direction: column;

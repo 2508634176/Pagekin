@@ -443,8 +443,12 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
     const projectSession = captureProjectSession(currentProject)
     if (!canFinalize || !currentProject || !meta || !projectSession || !isProjectSessionPath(projectSession, projectKey)) return
     try {
-      const { createFinalizeWorkflow } = await import('../../services/workflows/chapter-workflow')
+      const [{ createFinalizeWorkflow }, blueprint] = await Promise.all([
+        import('../../services/workflows/chapter-workflow'),
+        ipc.invokeWithProjectSession(projectSession, 'db:blueprint-get', meta.chapterNumber, projectSession.projectPath),
+      ])
       if (!isProjectSessionCurrent(projectSession)) return
+      const chapterTitle = blueprint?.title ?? meta.chapterTitle ?? '未知标题'
       const targetTab = useEditorStore.getState().tabs.find(
         tab => tab.id === tabId && tab.projectKey === projectKey,
       )
@@ -459,13 +463,13 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
           content: targetTab.content ?? currentBodyRef.current,
         },
         projectSession,
-        chapterTitle: meta.chapterTitle ?? '未知标题',
+        chapterTitle,
       })
       if (!isProjectSessionCurrent(projectSession)) return
       const definition = createFinalizeWorkflow({
         projectPath: projectSession.projectPath,
         chapterNumber: meta.chapterNumber,
-        chapterTitle: meta.chapterTitle ?? '未知标题',
+        chapterTitle,
         draftPath: filePath,
         draftContent: snapshot.content,
         snapshot,
@@ -698,7 +702,7 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
     meta, status, isReadonly, isChapterBusy, isDirty, finalizationPublication, finalizationPending, finalizationConflict,
     pendingRevisions, reviews, loaded, reload,
     saving, saveOutcome, currentBodyRef, onBodyChange, save, commitAnnotations,
-    refine, review, canFinalize, requestFinalize, finalize, retryManuscriptPublication, repairFinalize,
+    freezeDraftSourceForAI, refine, review, canFinalize, requestFinalize, finalize, retryManuscriptPublication, repairFinalize,
     mergeData, closeMerge, openPendingRevision, completeMerge, discardRevisions,
   }
 }

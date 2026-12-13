@@ -42,8 +42,11 @@ import { openDraftInChapterView, swapChapterTab } from './chapter-tab-routing'
 import type { ChapterStage } from './chapter-lifecycle'
 import MergeView from './MergeView'
 import PostProcessSteps from './PostProcessSteps'
+import RetitleDialog from './RetitleDialog'
 import { ReplacementImpactPreview } from './ReplacementImpactNotices'
 import ReviewSheet from './ReviewSheet'
+import { useChapterRetitle } from './use-chapter-retitle'
+import { useHasRecoveryCandidate } from './use-recovery-candidate'
 import { useReplacementImpactPreview } from './use-replacement-impacts'
 import type { LocalizedText } from '../../../i18n/core'
 import { useDraftUnits } from '../../../hooks/useDraftUnits'
@@ -72,12 +75,13 @@ function recheckSummary(statuses: Array<ReviewFindingStatus | undefined>, text: 
   return text(`复验完成：${counts.join('，')}`, `Recheck: ${counts.join(', ')}`, `再検証：${counts.join('、')}`)
 }
 
-export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, title, draft, facts, review, focus, annotation, switching, whileSwitching }: {
+export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, title, hasBlueprint, draft, facts, review, focus, annotation, switching, whileSwitching }: {
   sheetSlot: HTMLDivElement | null
   tab: EditorTab
   stage: ChapterStage
   chapterNumber: number
   title: string
+  hasBlueprint: boolean
   draft: DraftActions
   facts: ChapterFacts | undefined
   review: LatestReview | null
@@ -152,6 +156,17 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
   const openReopenDraft = useDraftStore(s => stage === 'final' ? s.draftsByChapter[chapterNumber]?.find(isOpenReopenDraft) : undefined)
   const olderDraft = useDraftStore(s => editable && !reopening && (s.draftsByChapter[chapterNumber]?.some(candidate => candidate.status === 'finalized') ?? false))
   const finalizeLocked = !draft.canFinalize || olderDraft || switching
+  const retitle = useChapterRetitle({ chapterNumber, projectKey, draft })
+  const recoveryPending = useHasRecoveryCandidate(chapterNumber, projectKey)
+  const canRetitle = editable && !olderDraft && hasBlueprint && !recoveryPending
+  const retitleLocked = reviseLocked || !(tab.content ?? '').trim()
+  const [finalizeAfterRetitle, setFinalizeAfterRetitle] = useState(false)
+  const openRetitle = (fromFinalize: boolean) => {
+    setFinalizeAfterRetitle(fromFinalize)
+    setAsk(null)
+    void retitle.read()
+  }
+  const finalTitle = useDraftStore(s => s.draftsByChapter[chapterNumber]?.find(candidate => candidate.status === 'finalized')?.chapterTitle)
   const finalizeHint = olderDraft ? text('先以这一稿重新打开本章', 'Reopen the chapter with this draft first', '先にこの原稿で章を開き直してください。') : null
 
   const { mergeData, openPendingRevision } = draft
@@ -279,6 +294,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
     { id: 'chapter', items: [
       ...(editable ? [{ id: 'refine', label: text('直接修稿…', 'Revise directly…', '直接改稿…'), disabled: reviseLocked, onSelect: () => { setRefinePrompt(''); setAsk('refine') } }] : []),
       ...(editable && stage !== 'revised' && !(stage === 'reviewed' && nothingToRevise && !restored) ? [{ id: 'finalize', label: text('定稿…', 'Finalize…', '定稿…'), disabled: finalizeLocked, onSelect: () => draft.requestFinalize(() => setAsk('finalize')) }] : []),
+      ...(canRetitle ? [{ id: 'retitle', label: text('按正文重拟章名…', 'Retitle from the text…', '本文から章タイトルを付け直す…'), disabled: retitleLocked, onSelect: () => openRetitle(false) }] : []),
       ...(review && !sheetOpen && !focus ? [{ id: 'report', label: text('审稿报告', 'Review report', 'レビューレポート'), onSelect: () => setSheet(true) }] : []),
       { id: 'history', label: text('版本历史', 'Version history', 'バージョン履歴'), onSelect: () => navigate({ kind: 'resource', page: 'history' }) },
       { id: 'copy', label: text('复制本章正文', 'Copy chapter text', 'この章の本文をコピー'), onSelect: copyBody },
@@ -533,6 +549,12 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
           </>
         )}
       >
+        {title && (
+          <div className="stage-ch-finaltitle">
+            <span>{text(`章名：《${title}》`, `Title: “${title}”`, `章タイトル：「${title}」`)}</span>
+            {canRetitle && <Button variant="text" size="sm" disabled={retitleLocked} onClick={() => openRetitle(true)}>{text('按正文重拟', 'Retitle from the text', '本文から付け直す')}</Button>}
+          </div>
+        )}
         <ul className="stage-ch-commit">
           {reopening
             ? <li><b>{text('替换正文。', 'Replaces the manuscript.', '本文を差し替えます。')}</b>{text(`这 ${units}成为第 ${chapterNumber} 章正文，同时保存为正文文件；原定稿留在版本历史里。`, `This draft (${units}) becomes chapter ${chapterNumber} and is saved as the manuscript file. The previous final stays in version history.`, `この${units}が第${chapterNumber}章の本文となり、本文ファイルにも保存されます。元の定稿はバージョン履歴に残ります。`)}</li>
@@ -543,6 +565,16 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
         {reopening && <ReplacementImpactPreview impact={preview.impact} />}
         {tab.dirty && <Notice tone="info" title={text('还没保存的修改会一并定稿', 'Unsaved edits are included', '未保存の変更も含めて定稿します。')}>{text('定稿以你现在看到的正文为准。', 'Finalization uses the text exactly as you see it now.', '今表示されている本文が定稿になります。')}</Notice>}
       </InkDialog>
+      {retitle.state && (
+        <RetitleDialog
+          state={retitle.state}
+          onRead={() => void retitle.read()}
+          onPick={retitle.pick}
+          onApply={() => void retitle.apply().then(applied => { if (applied && finalizeAfterRetitle) setAsk('finalize') })}
+          onClose={() => { retitle.close(); if (finalizeAfterRetitle) setAsk('finalize') }}
+          onLeave={retitle.close}
+        />
+      )}
       <DangerConfirm
         open={ask === 'discard'}
         onOpenChange={open => { if (!open) setAsk(null) }}
@@ -561,6 +593,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
           : text(`删除${chapterLabel(chapterNumber, text)} v${meta.version}？`, `Delete ${chapterLabel(chapterNumber, text)} v${meta.version}?`, `${chapterLabel(chapterNumber, text)} v${meta.version}を削除しますか？`)}
         consequence={reopening
           ? text(`这份重开稿和它的审稿、修稿记录都会被删除，${chapterLabel(chapterNumber, text)}回到原定稿。`, `This reopened draft and its review and revision records are deleted. ${chapterLabel(chapterNumber, text)} goes back to its final.`, `開き直した原稿とそのレビュー・改稿の記録が削除され、${chapterLabel(chapterNumber, text)}は元の定稿に戻ります。`)
+            + (finalTitle && title && finalTitle !== title ? text(`章名保持《${title}》，已定稿的文件里仍是《${finalTitle}》。`, ` The title stays “${title}”; the finalized file still says “${finalTitle}”.`, `章タイトルは「${title}」のままですが、定稿済みのファイルでは「${finalTitle}」のままです。`) : '')
           : text('这一稿的正文以及它的审稿、修稿记录都会被删除。', 'This draft’s text and its review and revision records are deleted.', 'この原稿の本文と、そのレビュー・改稿の記録が削除されます。')}
         recoverability={reopening
           ? text('放弃后这些修改无法恢复；原定稿不受影响。', 'These changes cannot be recovered. The final is not affected.', '破棄した変更は復元できません。元の定稿はそのままです。')
