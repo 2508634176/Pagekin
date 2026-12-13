@@ -522,7 +522,7 @@ async function readLinuxFile(target: string, limit: number): Promise<Buffer> {
 }
 
 function isLinuxNameUsable(name: string): boolean {
-  if (name.includes('\\')) return false
+  if (/[\\\uFFFD]/.test(name)) return false
   try {
     assertSafeSegment(name)
     return true
