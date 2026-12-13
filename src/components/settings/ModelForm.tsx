@@ -668,7 +668,7 @@ export function ModelForm({
             : text(`连接失败：${testFailure}`, `Connection failed: ${testFailure}`, `接続できませんでした：${testFailure}`)}
         </div>
       )}
-      {starWanted && <StarPromptStrip />}
+      {starWanted && usage !== 'rerank' && <StarPromptStrip />}
     </div>
   )
 }
