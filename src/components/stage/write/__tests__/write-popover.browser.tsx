@@ -292,7 +292,7 @@ it('没有模型时点过写作，配好模型后提示消失', async () => {
   expect(popover.element().querySelector('[role="alert"]')).toBeNull()
 })
 
-async function deleteModelWhileStarting(remaining: ModelProfile[], resume: () => void) {
+async function deleteModelWhileStarting(remaining: ModelProfile[], resume: () => void, switchTo?: string) {
   useLLMStore.setState({ models: [model('grok'), model('glm')], defaultModelId: 'grok' })
   await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
   await act(async () => page.getByRole('button', { name: '本次写作选项' }).click())
@@ -300,6 +300,7 @@ async function deleteModelWhileStarting(remaining: ModelProfile[], resume: () =>
   await act(async () => popover.getByLabelText(/本次模型/).selectOptions('glm'))
   const start = page.getByRole('button', { name: '写第 5 章' })
   await act(async () => start.click())
+  if (switchTo) await act(async () => popover.getByLabelText(/本次模型/).selectOptions(switchTo))
   await act(async () => useLLMStore.setState({ models: remaining, defaultModelId: remaining[0]?.id ?? null }))
   await act(async () => resume())
   await vi.waitFor(() => expect(start.element()).toBeEnabled())
@@ -320,6 +321,12 @@ it('等待期间模型被删，又读不到章节：两个原因都显示', asyn
   let fail: (error: Error) => void = () => {}
   authority = new Promise((_, reject) => { fail = reject })
   expect(await deleteModelWhileStarting([model('grok')], () => fail(new Error('offline')))).toHaveLength(2)
+})
+
+it('等待期间换了模型、原来的模型又被删：仍说明为什么没开始', async () => {
+  let release: (value: typeof CONTINUOUS_AUTHORITY) => void = () => {}
+  authority = new Promise<typeof CONTINUOUS_AUTHORITY>(resolve => { release = resolve })
+  expect(await deleteModelWhileStarting([model('grok')], () => release(CONTINUOUS_AUTHORITY), 'grok')).toHaveLength(1)
 })
 
 describe('写前的线索：延后与指定本章推进', () => {

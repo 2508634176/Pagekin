@@ -82,15 +82,15 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
       }))
   }, [open])
 
-  const shownModelError = () => {
-    const live = useLLMStore.getState().models
-    return generationModelError(live, modelId ?? preferredGenerationModelId(live, draftingModelId))
-  }
-
   const start = async (ignoreFindingsOnce: boolean, expected?: ProjectSessionContext) => {
     const project = useProjectStore.getState().currentProject
     const session = captureProjectSession(project)
     if (!session || busy || (expected && !isProjectSessionCurrent(expected))) return
+    if (modelError) {
+      setMessage(null)
+      show()
+      return
+    }
     setBusy(true)
     setStarting(true)
     try {
@@ -127,7 +127,7 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
           return
         default:
           // i18n-exempt: 启动结果的 message 是 chapter-write-launch 按文案语言写好的句子
-          setMessage(outcome.message === shownModelError() ? null : { text: outcome.message })
+          setMessage({ text: outcome.message })
           show()
       }
     } finally {
@@ -257,7 +257,7 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
             onRevoke={exemption => void revokeArrangement(exemption)}
           />
         )}
-        {message && (message.pending
+        {message && message.text !== modelError && (message.pending
           ? <p className="stage-write-thread-note" role="status">{message.text}</p>
           : <p className="stage-write-error" role="alert">{message.text}</p>)}
         <p className="stage-write-foot">{text(`这些选项只用于本次写作，点「${label}」开始。`, `These options apply to this run only. Choose “${label}” to start.`, `設定は今回の執筆にのみ適用されます。「${label}」で開始してください。`)}</p>
