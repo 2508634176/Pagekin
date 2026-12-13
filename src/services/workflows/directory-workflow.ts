@@ -29,9 +29,9 @@ import type {
   BlueprintRangeCommitReceipt,
 } from '../../../electron/repositories/blueprint-repository'
 import { stripThinkingTags } from './workflow-utils'
-import { requireWorkflowProjectSession, workflowMainProcessError } from './workflow-project-session'
+import { requireWorkflowProjectSession } from './workflow-project-session'
 import { specificWriteFailure } from '../specific-write-failure'
-import { authorError, authorErrorOr, catalogNote, caughtFailure, errorCodeOf, failureText, resultFailure } from '../../i18n/app-errors'
+import { authorError, authorErrorOr, catalogNote, caughtFailure, errorCodeOf, failureText, resultFailure, titledFallback } from '../../i18n/app-errors'
 import { AuthorError, failureCode, note, type AuthorNote } from '../../shared/failure'
 import { planningRecoverable } from '../../shared/planning-recovery'
 import { isWorkflowCancellation, WorkflowCancelledError } from './workflow-cancellation'
@@ -74,7 +74,7 @@ export async function resolveDirectoryContinuation(params: DirectoryWorkflowPara
   const pacing = terminal.authorInputs?.find(item => item.id === 'directory:pacing-guidance')
   const config = terminal.authorInputs?.find(item => item.id === 'directory:author-config')
   if (!pacing || !config) {
-    throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('旧目录进度缺少冻结作者输入，不能自动继续；已保存蓝图保持不变。', 'This older blueprint progress has no frozen author input, so it cannot continue automatically. The saved blueprints are unchanged.', '以前の生成時に作者の入力が記録されていないため、自動で再開できません。保存済みのブループリントはそのまま残っています。') })
+    throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('旧的蓝图进度不能接着生成，已存的没变。请重新生成。', 'The old blueprint run can’t be continued; saved blueprints are unchanged. Generate again.', '以前のブループリント生成は続けられません。保存済みの内容は元のままです。もう一度生成してください。') })
   }
   const authorConfig: DirectoryWorkflowProjectSnapshot['novelConfig'] = JSON.parse(config.text)
   if (!authorConfig || !Number.isSafeInteger(authorConfig.totalChapters) || authorConfig.totalChapters < terminal.remainingRange.endChapter) throw new Error('DIRECTORY_FROZEN_CONFIG_INVALID')
@@ -226,7 +226,7 @@ export async function commitDirectoryBlueprintRange(
     expectedProjectPath,
   )
   if (!result.success || !result.receipt) {
-    throw workflowMainProcessError(interfaceLocale, specificWriteFailure(result), '提交章节蓝图失败', 'Could not commit the chapter blueprints.', '章のブループリントを保存できませんでした。')
+    throw authorError(interfaceLocale, titledFallback(note('蓝图没保存', 'The blueprints were not saved.', 'ブループリントは保存されていません。'), specificWriteFailure(result)))
   }
   globalEventBus.emit('REFRESH_RESOURCE', {
     resources: ['blueprints'],

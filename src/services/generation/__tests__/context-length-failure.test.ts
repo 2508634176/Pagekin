@@ -104,7 +104,7 @@ describe('讨论区 #77：上下文超长码在每条消费路径上都保留', 
     vi.unstubAllGlobals()
   })
 
-  it('定稿后处理以登记码失败，说明换模型或调低最大输出，且不再提供重试', async () => {
+  it('定稿后处理以登记码失败，说明换模型，且不再提供重试', async () => {
     const source = { finalizationId: '定稿', draftId: 1, chapterNumber: 1, contentHash: 'a'.repeat(64) }
     const slot = { source, stepKey: 'chapter_notes' as const }
     const stored = { view: { handle, artifacts: [], status: 'running', ledger: { physicalRequests: 0 } }, attemptCount: 0, modelId: '模型', context: { slot }, sourceStatus: 'current' }
@@ -117,7 +117,7 @@ describe('讨论区 #77：上下文超长码在每条消费路径上都保留', 
     vi.stubGlobal('window', { aiNovelAPI: { invoke, on: () => () => {} } })
     await expect(runFinalizationGeneration({ session: project, slot, modelId: () => '模型', cancelled: () => false })).rejects.toThrow(CODE)
     vi.unstubAllGlobals()
-    expect(describeFinalizationStepError(CODE, zh => zh)).toContain('调低最大输出 Tokens')
+    expect(describeFinalizationStepError(CODE, zh => zh)).toContain('请换个 AI 模型')
     expect(planFinalizationRetry({ chapter_notes: { ok: false, error: CODE } }).rows.size).toBe(0)
   })
 

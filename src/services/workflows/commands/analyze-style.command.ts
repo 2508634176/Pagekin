@@ -5,18 +5,18 @@ import { useProjectStore } from '../../../stores/project-store'
 import { composePromptSystemRole, resolvePromptTemplate } from '../../prompt-templates'
 import { BasePromptBuilder } from '../../prompts/prompt-builder'
 import { ipc } from '../../ipc-client'
+import { note } from '../../../shared/failure'
 import { specificWriteFailure } from '../../specific-write-failure'
 import { projectSessionContextFromProject, sameProjectSessionContext } from '../../../shared/project-session-context'
 import {
   requireWorkflowProjectSession,
   workflowUiText,
   workflowWritingLanguage,
-  workflowMainProcessError,
 } from '../workflow-project-session'
 import type { ImportedChapter } from './import-novel.command'
 import { promptLanguageText } from '../../prompt-language'
 import type { WritingLanguage } from '../../../shared/writing-language'
-import { authorError, catalogNote } from '../../../i18n/app-errors'
+import { authorError, catalogNote, titledFallback } from '../../../i18n/app-errors'
 
 export interface AnalyzeWritingStyleOptions {
   sampleText?: string
@@ -150,7 +150,7 @@ export class AnalyzeWritingStyleCommand extends BaseWorkflowCommand<string> {
       } else {
         const saveResult = await ipc.invokeWithProjectSession(projectSession, 'db:project-core-update',
           { writingStyle: cleanResult }, context.projectPath)
-        if (!saveResult.success) throw workflowMainProcessError(context.interfaceLocale, specificWriteFailure(saveResult), '文风特征保存失败', 'Failed to save the writing-style profile.', '文体の特徴を保存できませんでした。')
+        if (!saveResult.success) throw authorError(context.interfaceLocale, titledFallback(note('文风没保存', 'The writing style was not saved.', '文体は保存されていません。'), specificWriteFailure(saveResult)))
       }
       if (!sameProjectSessionContext(
         projectSession,

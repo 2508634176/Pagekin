@@ -47,7 +47,7 @@ export function createChapterInfoFromDialogInput(input: ChapterCreationDialogInp
   return {
     projectPath: input.projectPath,
     chapterNumber,
-    title: input.title || `第${chapterNumber}章`,
+    title: input.title,
     role: input.role,
     purpose: input.purpose,
     characters: input.characters.split(/[、,，]/).map(s => s.trim()).filter(Boolean),

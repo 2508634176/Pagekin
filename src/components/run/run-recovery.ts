@@ -200,8 +200,8 @@ export function outlineRecoveryGuide(recovery: OutlineRecoverySource, snapshot: 
     const remaining = candidate.saved?.remainingRange
     if (saved && remaining) {
       return guide('regenerate', 'warn', t('本次恢复已保存，但不能接着生成', 'This recovery is saved, but generation cannot continue'),
-        t(`保存后正式大纲、模型设置、作品设定、提示词模板或写作 Skill 有改动。请从第 ${remaining.from} 章重新生成情节大纲。`,
-          `The outline, model settings, book settings, a prompt template, or a writing skill changed after saving. Generate the plot outline again from chapter ${remaining.from}.`),
+        t(`大纲、设定或模型改过。请从第 ${remaining.from} 章重新生成。`,
+          `The outline, settings, or model changed. Generate again from chapter ${remaining.from}.`),
         remaining)
     }
     if (!saved) {
@@ -260,15 +260,15 @@ export function outlineSourceChangedNote(recovery: Pick<GenerationRecoveryContex
   if (!outlineSourceChangedBlocked(recovery)) return null
   const t = lang(locale), outline = recovery.plotOutline
   if (recovery.plotOutlineRecovery?.inFormalOutline) {
-    return t('这批大纲已经生成完毕，但模型设置、作品设定、提示词模板或写作 Skill 变了，恢复稿只能查看或复制。',
-      'This outline batch finished, but the model settings, book settings, a prompt template, or a writing skill changed, so the recovery draft can only be viewed or copied.')
+    return t('设定或模型改过，恢复稿只能查看或复制。',
+      'The settings or model changed, so the recovery draft can only be viewed or copied.')
   }
   const from = outline?.range.from
   return from
-    ? t(`模型设置、作品设定、提示词模板或写作 Skill 变了，恢复稿只能查看或复制。请从第 ${from} 章重新生成情节大纲。`,
-      `The model settings, book settings, a prompt template, or a writing skill changed, so the recovery draft can only be viewed or copied. Generate the plot outline again from chapter ${from}.`)
-    : t('模型设置、作品设定、提示词模板或写作 Skill 变了，恢复稿只能查看或复制。请重新生成情节大纲。',
-      'The model settings, book settings, a prompt template, or a writing skill changed, so the recovery draft can only be viewed or copied. Generate the plot outline again.')
+    ? t(`设定或模型改过，恢复稿只能复制。请从第 ${from} 章重新生成。`,
+      `The settings or model changed, so the recovery draft can only be copied. Generate again from chapter ${from}.`)
+    : t('设定或模型改过，恢复稿只能查看或复制。请重新生成情节大纲。',
+      'The settings or model changed, so the recovery draft can only be viewed or copied. Generate the plot outline again.')
 }
 
 function planningEntry(recovery: GenerationRecoveryContext, locale: Locale, earlier: PlanningEntry[] = []): PlanningEntry {

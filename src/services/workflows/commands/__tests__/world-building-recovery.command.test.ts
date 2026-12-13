@@ -248,7 +248,7 @@ describe('GenerateWorldBuildingCommand 截断恢复', () => {
       createWorkflowRuntimeDependencies(),
       { resumeWorldBuilding: true, resumeHandle: { projectId: projectSession.projectId, epoch: projectSession.leaseId, rootActionId: '合成恢复根', runId: '合成恢复运行' } },
     ).execute({ step: {}, context: { ...context(), data: {} }, callbacks: callbacks() }))
-      .rejects.toThrow('旧候选不能接着生成')
+      .rejects.toThrow('旧候选不能接着写')
 
     expect(resumeCalls).not.toHaveBeenCalled()
     expect(recoverableWorldBuildingCandidate(partialFile)).toBe(savedCandidate)
@@ -332,7 +332,7 @@ describe('GenerateWorldBuildingCommand 截断恢复', () => {
       .catch((error: unknown) => error)
 
     expect(failure).toBeInstanceOf(WorldBuildingResumeAvailableError)
-    expect((failure as Error).message).toBe('Worldbuilding did not complete. The incomplete candidate was saved without overwriting the formal worldbuilding; you can view, copy, or resume it later. Reason: The AI model failed. Test its connection in Settings > AI models.')
+    expect((failure as Error).message).toBe('The worldbuilding is unfinished; your saved one is unchanged. You can continue from here. Reason: The AI model failed. Test its connection in Settings > AI models.')
     expect((failure as WorldBuildingResumeAvailableError).code).toBe('PROVIDER_REQUEST_FAILED')
   })
 
@@ -403,7 +403,7 @@ describe('GenerateWorldBuildingCommand 截断恢复', () => {
 
     await expect(new GenerateWorldBuildingCommand(snapshot, createWorkflowRuntimeDependencies())
       .execute({ step: {}, context: context(), callbacks: callbacks() }))
-      .rejects.toThrow('故事前提、小说配置、角色图谱或模板变了')
+      .rejects.toThrow('中途改过设定，世界观没有替换')
 
     expect(formalWorldbuilding).toBe(original)
     expect(formalWrites).toHaveLength(0)
@@ -430,7 +430,7 @@ describe('GenerateWorldBuildingCommand 截断恢复', () => {
       createWorkflowRuntimeDependencies(),
       { resumeWorldBuilding: true, resumeHandle: { projectId: projectSession.projectId, epoch: projectSession.leaseId, rootActionId: '合成恢复根', runId: '合成恢复运行' } },
     ).execute({ step: {}, context: { ...context(), data: {} }, callbacks: callbacks() }))
-      .rejects.toThrow('旧候选不能接着生成')
+      .rejects.toThrow('旧候选不能接着写')
 
     expect(resumeCalls).not.toHaveBeenCalled()
     expect(recoverableWorldBuildingCandidate(partialFile)).toBe(savedCandidate)

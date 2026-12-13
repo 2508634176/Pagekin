@@ -281,6 +281,47 @@ it('没有模型时点写作：提示只出现一次，「去设置」打开添�
   }
 })
 
+it('没有模型时点过写作，配好模型后提示消失', async () => {
+  useLLMStore.setState({ models: [], defaultModelId: null })
+  await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+  await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
+  const popover = page.getByRole('dialog', { name: '本次写作选项' })
+  await expect.element(popover.getByRole('alert')).toBeVisible()
+
+  await act(async () => useLLMStore.setState({ models: [model('grok')], defaultModelId: 'grok' }))
+  expect(popover.element().querySelector('[role="alert"]')).toBeNull()
+})
+
+async function deleteModelWhileStarting(remaining: ModelProfile[], resume: () => void) {
+  useLLMStore.setState({ models: [model('grok'), model('glm')], defaultModelId: 'grok' })
+  await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+  await act(async () => page.getByRole('button', { name: '本次写作选项' }).click())
+  const popover = page.getByRole('dialog', { name: '本次写作选项' })
+  await act(async () => popover.getByLabelText(/本次模型/).selectOptions('glm'))
+  const start = page.getByRole('button', { name: '写第 5 章' })
+  await act(async () => start.click())
+  await act(async () => useLLMStore.setState({ models: remaining, defaultModelId: remaining[0]?.id ?? null }))
+  await act(async () => resume())
+  await vi.waitFor(() => expect(start.element()).toBeEnabled())
+  expect(startWorkflow).not.toHaveBeenCalled()
+  return [...popover.element().querySelectorAll('[role="alert"]')].map(node => node.textContent)
+}
+
+it.each([
+  ['还有别的模型', [model('grok')]],
+  ['一个不剩', []],
+])('等待期间选中的模型被删，%s：只提示一次', async (_, remaining) => {
+  let release: (value: typeof CONTINUOUS_AUTHORITY) => void = () => {}
+  authority = new Promise<typeof CONTINUOUS_AUTHORITY>(resolve => { release = resolve })
+  expect(await deleteModelWhileStarting(remaining, () => release(CONTINUOUS_AUTHORITY))).toHaveLength(1)
+})
+
+it('等待期间模型被删，又读不到章节：两个原因都显示', async () => {
+  let fail: (error: Error) => void = () => {}
+  authority = new Promise((_, reject) => { fail = reject })
+  expect(await deleteModelWhileStarting([model('grok')], () => fail(new Error('offline')))).toHaveLength(2)
+})
+
 describe('写前的线索：延后与指定本章推进', () => {
   const popover = page.getByRole('dialog', { name: '本次写作选项' })
   const hint = (count: number) => page.getByRole('button', { name: `本章要处理 ${count} 条线索` })
@@ -706,7 +747,7 @@ describe('写作此章弹层', () => {
     await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
     await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
     const alert = page.getByRole('dialog', { name: '本次写作选项' }).getByRole('alert')
-    await expect.element(alert).toHaveTextContent('处理「定稿后处理」里失败的步骤')
+    await expect.element(alert).toHaveTextContent('处理没完成的步骤')
     expect(textColor(alert.element())).toBe(dangerColor())
     expect(startWorkflow).not.toHaveBeenCalled()
   })

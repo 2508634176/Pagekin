@@ -93,6 +93,6 @@ export function parseLegacyRosterJson(text: string): unknown {
     }
     return JSON.parse(cleanText)
   } catch {
-    throw new Error(`AI 返回的数据格式乱码，无法解析为有效层级结构。尝试解析内容末端: ${text.slice(-100)}`)
+    throw new Error('AI 返回的内容格式不对。请重试，或换个 AI 模型。')
   }
 }

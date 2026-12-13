@@ -245,7 +245,7 @@ describe('架构阶段', () => {
     await render()
     const outline = host!.querySelector('[data-section="synopsis"]')!
     expect(outline.textContent).not.toContain('续写从停下的地方')
-    expect(outline.textContent).toContain('只能查看或复制。请从第 6 章重新生成情节大纲')
+    expect(outline.textContent).toContain('只能复制。请从第 6 章重新生成')
     const restart = [...outline.querySelectorAll('button')].find(item => item.textContent === '从第 6 章重新生成')
     expect(restart?.className).toContain('pi-btn--secondary')
     expect([...outline.querySelectorAll('button')].find(item => item.textContent === '查看恢复稿')?.className).toContain('pi-btn--text')
@@ -340,7 +340,7 @@ describe('架构阶段', () => {
 
     await range(20, 24)
     expect(mark('synopsis')).toBe('范围无效')
-    expect(issue()).toContain('请从第 17 章续写')
+    expect(issue()).toContain('请从第 17 章或更早开始')
     expect(submit().disabled).toBe(true)
     await act(async () => submit().click())
     expect(started).not.toHaveBeenCalled()
@@ -405,7 +405,7 @@ describe('架构阶段', () => {
     await openOutlineRegenerate()
     await range(3, 5)
     expect(mark('synopsis')).toBe('范围无效')
-    expect(issue()).toBe('已有大纲的章节没按章号排列，按范围重写会打乱其他章。请先把章节按章号排好。')
+    expect(issue()).toBe('大纲的章节顺序不对，请先按章号排好。')
     expect(effect()).toBeNull()
     expect(submit().disabled).toBe(true)
   })
@@ -417,7 +417,7 @@ describe('架构阶段', () => {
     await openOutlineRegenerate()
     await range(4, 5)
     expect(mark('synopsis')).toBe('范围无效')
-    expect(issue()).toBe('已有大纲里第 2 章出现了不止一次，按范围重写会打乱其他章。请先删掉或改正重复的那一章。')
+    expect(issue()).toBe('大纲里第 2 章重复了，请先删掉多余的。')
     expect(submit().disabled).toBe(true)
   })
 
@@ -446,8 +446,8 @@ describe('架构阶段', () => {
   })
 
   it.each([
-    ['第 0 章出现两次（0、1、2、0）', [0, 1, 2, 0], '已有大纲里第 0 章出现了不止一次，按范围重写会打乱其他章。请先删掉或改正重复的那一章。'],
-    ['第 0 章不在最前（1、0、2）', [1, 0, 2], '已有大纲的章节没按章号排列，按范围重写会打乱其他章。请先把章节按章号排好。'],
+    ['第 0 章出现两次（0、1、2、0）', [0, 1, 2, 0], '大纲里第 0 章重复了，请先删掉多余的。'],
+    ['第 0 章不在最前（1、0、2）', [1, 0, 2], '大纲的章节顺序不对，请先按章号排好。'],
   ])('%s选第 3–4 章：判无效并说明原因', async (_, order, expected) => {
     const body = order.map(n => n === 0 ? PROLOGUE : outlineBody(n, n)).join('\n\n')
     core = { ...core, synopsis: renderPlotOutlineSynopsis(body, 2, OUTLINE_SOURCE) }
@@ -696,7 +696,7 @@ ${LONG_PROLOGUE}` }
       expect(effect()).toBe('接在序章之后写第 1–5 章，序章不动。')
       await range(2, 3)
       expect(mark('synopsis')).toBe('范围无效')
-      expect(issue()).toBe('已有大纲只有序章，不能跳到第 2 章开始。请从第 1 章起生成，序章会原样保留。')
+      expect(issue()).toBe('大纲只有序章，请从第 1 章生成。序章会保留。')
       expect(issue()).not.toContain('1–0')
       expect(submit().disabled).toBe(true)
     })

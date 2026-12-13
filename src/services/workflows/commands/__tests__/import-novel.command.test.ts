@@ -256,7 +256,7 @@ describe('InferBlueprintsPerChapterCommand', () => {
       step: {},
       context,
       callbacks,
-    })).rejects.toThrow('导入蓝图未能作为完整范围一次提交并回读')
+    })).rejects.toThrow('导入的蓝图没保存')
 
     expect(observed).toHaveLength(2)
     expect(observed[0]?.[0]?.content).toContain('professional fiction-structure analyst')
@@ -312,7 +312,7 @@ describe('InferBlueprintsPerChapterCommand', () => {
       }) })
     const command = new InferBlueprintsPerChapterCommand()
 
-    await expect(command.execute({ step: {}, context: createContext(), callbacks })).rejects.toThrow('导入蓝图未能作为完整范围一次提交并回读')
+    await expect(command.execute({ step: {}, context: createContext(), callbacks })).rejects.toThrow('导入的蓝图没保存')
     expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:blueprint-upsert')
   })
 
@@ -860,7 +860,7 @@ describe('InferGlobalSettingsCommand', () => {
     useFakeModelStream.setState({ generateStream })
 
     await expect(new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks }))
-      .rejects.toThrow(/本次请求长度限制/)
+      .rejects.toThrow(/内容太长没写完/)
     expect(generateStream).toHaveBeenCalledTimes(2)
     expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([
       'kb:search', 'kb:search', 'kb:search', 'kb:search',
@@ -1040,7 +1040,7 @@ describe('InferGlobalSettingsCommand', () => {
       step: {},
       context: createContext(),
       callbacks,
-    })).rejects.toThrow('导入全局事实原子提交失败：导入没能继续，已导入的都在。请重试。')
+    })).rejects.toThrow('导入没能继续，已导入的都在。请重试。')
     expect(useProjectStore.getState().currentProject?.novelConfig.genre).toBe('玄幻')
   })
 
@@ -1062,7 +1062,7 @@ describe('InferGlobalSettingsCommand', () => {
     const failure = await new InferGlobalSettingsCommand().execute({ step: {}, context, callbacks }).catch((error: unknown) => error)
 
     expect(failure).toBeInstanceOf(Error)
-    expect((failure as Error).message).toContain('取り込んだ全体設定をまとめて保存できませんでした。')
+    expect((failure as Error).message).toContain('取り込み済みの内容は残っています。')
     expect((failure as Error).message).not.toMatch(/[A-Za-z]{4}/u)
   })
 })
@@ -1318,7 +1318,7 @@ describe('导入 slot 的输出没通过校验', () => {
     const { runtime, discarded, context } = mainOwnedImport(JSON.stringify({ blueprints: [blueprint] }),
       channel => channel === 'db:blueprint-commit-range' ? { success: false, failure: { code: 'BLUEPRINT_WRITE_FAILED', note: { key: 'error.blueprintWriteFailed' } } } : { success: true })
     await expect(new RuntimeInferBlueprintsPerChapterCommand({ createRuntime: async () => runtime } as never)
-      .execute({ step: {}, context, callbacks })).rejects.toThrow('导入蓝图未能作为完整范围一次提交并回读')
+      .execute({ step: {}, context, callbacks })).rejects.toThrow('导入的蓝图没保存')
     expect(discarded()).toEqual([])
   })
 })

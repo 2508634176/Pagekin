@@ -152,8 +152,8 @@ export const I1260_SCENARIOS = {
   'i1260-retry': { model: true, setup, run: async context => {
     const { page, fake } = context
     for (const [name, message, answer] of [
-      ['unreachable', '连不上模型服务，请检查网络后重试。', request => request.socket.destroy()],
-      ['server-error', 'AI 没拟成，请重试。', (_request, response) => response.writeHead(500, { 'Content-Type': 'application/json' }).end('{"error":{"message":"busy"}}')],
+      ['unreachable', '连不上 AI 模型，请检查网络或「设置 → 网络代理」。', request => request.socket.destroy()],
+      ['server-error', 'AI 模型报错（HTTP 500），请过几分钟重试。', (_request, response) => response.writeHead(500, { 'Content-Type': 'application/json' }).end('{"error":{"message":"busy"}}')],
     ]) {
       fake.setScenarioRequestHandler((request, response) => {
         if (request.url !== '/v1/chat/completions') return false

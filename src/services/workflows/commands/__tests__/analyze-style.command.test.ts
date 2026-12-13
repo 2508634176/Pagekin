@@ -185,7 +185,7 @@ describe('AnalyzeWritingStyleCommand with imported samples', () => {
       '节奏偏快，动作描写密集，对话短促有压迫感。',
     )
 
-    await expect(command.execute({ step: {}, context, callbacks })).rejects.toThrow(/^文风特征保存失败：出了意外问题，暂时说不清原因。请再试一次。$/u)
+    await expect(command.execute({ step: {}, context, callbacks })).rejects.toThrow(/^文风没保存：出了意外问题，暂时说不清原因。请再试一次。$/u)
     expect(useProjectStore.getState().currentProject?.novelConfig.writingStyle).toBe('')
   })
 
@@ -195,7 +195,7 @@ describe('AnalyzeWritingStyleCommand with imported samples', () => {
     modelReply(command).mockResolvedValue('Tight pacing.')
 
     await expect(command.execute({ step: {}, context: { ...context, uiLocale: 'en-US', interfaceLocale: shown('en-US') }, callbacks }))
-      .rejects.toThrow(/^Failed to save the writing-style profile\. Something unexpected went wrong\. Try again\.$/u)
+      .rejects.toThrow(/^The writing style was not saved\. Something unexpected went wrong\. Try again\.$/u)
   })
 
   it('does not apply the persisted result to a newly switched project', async () => {

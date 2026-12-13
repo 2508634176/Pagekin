@@ -89,7 +89,7 @@ describe('数据库读写失败时作者看不到主进程原文', () => {
 describe('数据库读写失败的说明与 master 逐字相同', () => {
   it.each([
     ['RECOVERY_CANDIDATE_NOT_PENDING', '这份恢复稿已经处理过（已采用或已丢弃），请刷新后再看。'],
-    ['RECOVERY_CANDIDATE_SOURCE_CHANGED', '这一章的蓝图或草稿在恢复稿生成后有了变化，已拒绝使用这份恢复稿。请重新生成这一章。'],
+    ['RECOVERY_CANDIDATE_SOURCE_CHANGED', '恢复稿用不了，蓝图或草稿改过。请重新生成这一章。'],
     ['RECOVERY_CANDIDATE_TEXT_EMPTY', '恢复稿没有可见正文，没有保存。请写入正文后再保存。'],
   ])('仓储拒绝 %s', async (code, expected) => {
     for (const [channel, args, repository] of WRITES) {

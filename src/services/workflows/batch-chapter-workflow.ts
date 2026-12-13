@@ -20,7 +20,7 @@ import { FINALIZATION_SHARED_WRITE_RESOURCE_KINDS } from '../../shared/workflow-
 import { requireWorkflowProjectSession, workflowMainProcessError } from './workflow-project-session'
 import { normalizeChapterWordsTarget } from './chapter-creation-parameters'
 import { WorkflowCancelledError } from './workflow-cancellation'
-import { authorError } from '../../i18n/app-errors'
+import { authorError, titledFallback } from '../../i18n/app-errors'
 import { note } from '../../shared/failure'
 import { errorLocaleForRun } from '../../i18n/core'
 import { currentInterfaceLocale } from '../../stores/locale-store'
@@ -74,7 +74,7 @@ function toChapterInfo(
   return {
     projectPath,
     chapterNumber: blueprint.chapterNumber,
-    title: blueprint.title || `第${blueprint.chapterNumber}章`,
+    title: blueprint.title,
     role: blueprint.role ?? '发展',
     purpose: blueprint.purpose || '',
     characters: Array.isArray(blueprint.characters) ? blueprint.characters : [],
@@ -277,8 +277,8 @@ async function runOneBatchChapter(
       const publication = await retryFinalizationPublication(existingFinalizationId, projectSession)
       if (!publication.success) {
         throw publication.committed
-          ? workflowMainProcessError(context.interfaceLocale, publication.failure, '定稿已提交、实体稿待发布', 'Finalization was committed, but manuscript publication is still pending.', '定稿は確定しましたが、原稿ファイルへの反映は保留中です。')
-          : workflowMainProcessError(context.interfaceLocale, publication.failure, '实体稿没有重新发布', 'The manuscript was not published again.', '原稿ファイルは再公開されませんでした。')
+          ? workflowMainProcessError(context.interfaceLocale, publication.failure, '已定稿，正文文件待确认', 'Finalized, but the manuscript file is unconfirmed.', '定稿は保存済みですが、本文ファイルは未確認です。')
+          : authorError(context.interfaceLocale, titledFallback(note('正文文件没有重新写出', 'The manuscript file was not written again.', '本文ファイルを書き直せませんでした。'), publication.failure))
       }
     }
     if (!saved?.postProcessComplete) {

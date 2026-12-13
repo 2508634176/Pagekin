@@ -66,30 +66,23 @@ async function failure(run: () => Promise<unknown>) {
   return error as Error & { code?: string }
 }
 
-it('途中改了模型设置：说清楚停在第 7 章、第 6 章还在恢复稿、正式大纲没动，并给出去架构页重新生成的入口', async () => {
+it('途中改了模型设置：说清原大纲没变、写好的在恢复稿，并给出去架构页重新生成的入口', async () => {
   const journey = arrangeOutlineRejectedAtChapter7('GENERATION_SOURCE_CHANGED_MODEL')
   const error = await failure(journey.run)
   expect(journey.execute).toHaveBeenCalledTimes(1)
   expect(error).toBeInstanceOf(PlotOutlineSourceChangedError)
   expect(error.code).toBe('GENERATION_SOURCE_CHANGED_MODEL')
   expect(error.message).not.toContain('GENERATION_SOURCE_CHANGED')
-  expect(error.message).toContain('模型设置')
-  expect(error.message).toContain('第 7 章')
-  expect(error.message).toContain('第 6 章')
-  expect(error.message).toContain('不能覆盖正式内容')
-  expect(error.message).toContain('正式大纲未被改动')
-  expect(error.message).toContain('从第 6 章')
+  expect(error.message).toBe('模型改过，原大纲没变。写好的在恢复稿，请从第 6 章重来。')
 })
 
-it('途中改了作品设定：同样可读，并说是作品设定或模板变了而不是模型', async () => {
+it('途中改了作品设定：同样可读，并说是设定变了而不是模型', async () => {
   const journey = arrangeOutlineRejectedAtChapter7('GENERATION_SOURCE_CHANGED')
   const error = await failure(journey.run)
   expect(error).toBeInstanceOf(PlotOutlineSourceChangedError)
   expect(error.code).toBe('GENERATION_SOURCE_CHANGED')
   expect(error.message).not.toContain('GENERATION_SOURCE_CHANGED')
-  expect(error.message).not.toContain('模型设置')
-  expect(error.message).toContain('作品设定')
-  expect(error.message).toContain('第 7 章')
+  expect(error.message).toBe('设定改过，原大纲没变。写好的在恢复稿，请从第 6 章重来。')
 })
 
 it('与来源无关的失败照原样抛出，不被误报成来源变化', async () => {
@@ -106,7 +99,7 @@ it('前缀更长的其他错误码（定稿生成的来源变化）照原样抛�
   expect(error.message).toContain('FINALIZATION_GENERATION_SOURCE_CHANGED')
 })
 
-it('最后一章生成完、正式保存时被来源检查拒绝：不出原始错误码，说清这批没写入正式大纲，从第 6 章重新生成', async () => {
+it('最后一章生成完、正式保存时被来源检查拒绝：不出原始错误码，说清没保存、写好的在恢复稿，从第 6 章重来', async () => {
   const journey = arrangeOutlineRejectedAtChapter7('GENERATION_SOURCE_CHANGED', true)
   const error = await failure(journey.run)
   expect(journey.execute).not.toHaveBeenCalled()
@@ -114,10 +107,7 @@ it('最后一章生成完、正式保存时被来源检查拒绝：不出原始�
   expect(error).toBeInstanceOf(PlotOutlineSourceChangedError)
   expect(error.code).toBe('GENERATION_SOURCE_CHANGED')
   expect(error.message).not.toContain('GENERATION_SOURCE_CHANGED')
-  expect(error.message).toContain('第 6–10 章')
-  expect(error.message).toContain('不能覆盖正式内容')
-  expect(error.message).toContain('正式大纲未被改动')
-  expect(error.message).toContain('从第 6 章')
+  expect(error.message).toBe('设定或模型改过，没保存。写好的在恢复稿，请从第 6 章重来。')
 })
 
 async function failedRunFrom(thrown: unknown) {
@@ -139,29 +129,29 @@ it.each([
   const shownFailure = runFailure(run, shown('zh-CN'))
   expect([shownFailure.canRestartOutline, shownFailure.canResumeOutline]).toEqual([true, false])
   expect(shownFailure.presentation.reason).toBe(error.message)
-  expect(shownFailure.presentation.reason).toContain('请到「架构」页重新生成情节大纲，从第 6 章开始。')
+  expect(shownFailure.presentation.reason).toMatch(/请从第 6 章(?:重新生成|重来)。$/u)
   expect(shownFailure.presentation.reason).not.toMatch(/[A-Z]+_[A-Z_]+|architecture-synopsis/u)
   expectFailedWith(run, upstream)
 })
 
 it.each([
-  ['GENERATION_SOURCE_CHANGED_MODEL', false, 'zh-CN', 6, 
-    '生成途中模型设置被修改，这批大纲已在第 6 章停止，没有再发送请求。正式大纲未被改动。请到「架构」页重新生成情节大纲，从第 6 章开始。'],
-  ['GENERATION_SOURCE_CHANGED_MODEL', false, 'zh-CN', 7, 
-    '生成途中模型设置被修改，这批大纲已在第 7 章停止，没有再发送请求。本批已生成的第 6 章保留在「大纲恢复稿」中，只能查看或复制，不能覆盖正式内容。正式大纲未被改动。请到「架构」页重新生成情节大纲，从第 6 章开始。'],
-  ['GENERATION_SOURCE_CHANGED', false, 'zh-CN', 9, 
-    '生成途中作品设定、提示词模板或写作 Skill 被修改，这批大纲已在第 9 章停止，没有再发送请求。本批已生成的第 6–8 章保留在「大纲恢复稿」中，只能查看或复制，不能覆盖正式内容。正式大纲未被改动。请到「架构」页重新生成情节大纲，从第 6 章开始。'],
-  ['GENERATION_SOURCE_CHANGED', false, 'en-US', 6, 
-    'The book settings, a prompt template or a writing skill changed during generation, so this outline batch stopped at chapter 6 without sending another request. The saved outline was not changed. Open Architecture and generate the plot outline again from chapter 6.'],
-  ['GENERATION_SOURCE_CHANGED_MODEL', false, 'en-US', 7, 
-    'The model settings were changed during generation, so this outline batch stopped at chapter 7 without sending another request. Chapter 6, already generated in this batch, is kept in the outline recovery draft, which can be viewed or copied but cannot replace saved content. The saved outline was not changed. Open Architecture and generate the plot outline again from chapter 6.'],
-  ['GENERATION_SOURCE_CHANGED_MODEL', false, 'en-US', 9, 
-    'The model settings were changed during generation, so this outline batch stopped at chapter 9 without sending another request. Chapters 6–8, already generated in this batch, are kept in the outline recovery draft, which can be viewed or copied but cannot replace saved content. The saved outline was not changed. Open Architecture and generate the plot outline again from chapter 6.'],
-  ['GENERATION_SOURCE_CHANGED', true, 'zh-CN', 7, 
-    '本批第 6–10 章大纲已生成完，但保存前模型设置、作品设定、提示词模板或写作 Skill 改过，正式保存被拒绝。这批大纲保留在「大纲恢复稿」中，只能查看或复制，不能覆盖正式内容。正式大纲未被改动。请到「架构」页重新生成情节大纲，从第 6 章开始。'],
-  ['GENERATION_SOURCE_CHANGED', true, 'en-US', 7, 
-    'The outline for chapters 6–10 finished, but the model settings, book settings, a prompt template, or a writing skill changed before saving, so saving was refused. The batch is kept in the outline recovery draft, which can be viewed or copied but cannot replace saved content. The saved outline was not changed. Open Architecture and generate the plot outline again from chapter 6.'],
-] as const)('来源改动的说明与 master 逐字相同（%s，保存时 %s，%s，第 %s 章）', async (upstream, lastChapterDone, locale, stoppedAt, expected) => {
+  ['GENERATION_SOURCE_CHANGED_MODEL', false, 'zh-CN', 6,
+    '模型改过，已停下，原大纲没变。请从第 6 章重新生成。'],
+  ['GENERATION_SOURCE_CHANGED_MODEL', false, 'zh-CN', 7,
+    '模型改过，原大纲没变。写好的在恢复稿，请从第 6 章重来。'],
+  ['GENERATION_SOURCE_CHANGED', false, 'zh-CN', 9,
+    '设定改过，原大纲没变。写好的在恢复稿，请从第 6 章重来。'],
+  ['GENERATION_SOURCE_CHANGED', false, 'en-US', 6,
+    'The settings changed, so generation stopped. Your saved outline is unchanged. Generate again from chapter 6.'],
+  ['GENERATION_SOURCE_CHANGED_MODEL', false, 'en-US', 7,
+    'The model changed; your saved outline is unchanged. Finished chapters are in the recovery draft. Generate again from chapter 6.'],
+  ['GENERATION_SOURCE_CHANGED_MODEL', false, 'en-US', 9,
+    'The model changed; your saved outline is unchanged. Finished chapters are in the recovery draft. Generate again from chapter 6.'],
+  ['GENERATION_SOURCE_CHANGED', true, 'zh-CN', 7,
+    '设定或模型改过，没保存。写好的在恢复稿，请从第 6 章重来。'],
+  ['GENERATION_SOURCE_CHANGED', true, 'en-US', 7,
+    'The settings or model changed, so nothing was saved. Finished chapters are in the recovery draft. Generate again from chapter 6.'],
+] as const)('来源改动的说明写清原大纲和已写章节的去处（%s，保存时 %s，%s，第 %s 章）', async (upstream, lastChapterDone, locale, stoppedAt, expected) => {
   const error = await failure(arrangeOutlineRejectedAtChapter7(upstream, lastChapterDone, { locale, stoppedAt }).run)
   expect(error.message).toBe(expected)
 })

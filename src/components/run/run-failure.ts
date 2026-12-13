@@ -1,17 +1,19 @@
 import { useState } from 'react'
-import { displayedErrorMessage, failureText } from '../../i18n/app-errors'
+import { caughtFailure, failureText, titledFallback } from '../../i18n/app-errors'
 import { launchCreativeWorkflow } from '../../services/workflows/creative-workflow-launcher'
 import { projectSessionContextFromProject, sameProjectPathKey, sameProjectSessionContext } from '../../shared/project-session-context'
 import { navigate } from '../../stores/navigation/navigation-intents'
 import { currentInterfaceLocale } from '../../stores/locale-store'
 import { copyLocale, errorLocaleForRun } from '../../i18n/core'
 import type { ErrorDisplayLocale } from '../../i18n/types'
-import { codeOf, type Failure } from '../../shared/failure'
+import { codeOf, note, type Failure } from '../../shared/failure'
 import { useProjectStore } from '../../stores/project-store'
 import type { WorkflowRun } from '../../stores/workflow-store'
 import { toast } from '../ui/Toast'
 import { presentWorkflowFailure, type WorkflowFailurePresentation } from '../panels/ai-output-failure-presentation'
 import { formatPromptBudgetFailure, PROMPT_BUDGET_FAILURE_CODE } from '../../services/generation/prompt-budget-failure'
+
+const RESUME_NOT_STARTED = note('续写没开始', 'The continuation did not start.', '続きの執筆を開始できませんでした。')
 
 export interface RunFailure {
   title: string
@@ -71,8 +73,7 @@ export function useResumePlotOutline(run: WorkflowRun) {
     try {
       await launchCreativeWorkflow({ workflow: 'generate_architecture', selectedSteps: ['synopsis'], resumeSynopsis: true }, run.projectSession)
     } catch (error) {
-      const detail = displayedErrorMessage(errorLocaleForRun(run.uiLocale, currentInterfaceLocale()), error)
-      toast.error(run.uiLocale === 'en-US' ? `Failed to start the continuation: ${detail}` : `续写启动失败：${detail}`)
+      toast.error(failureText(errorLocaleForRun(run.uiLocale, currentInterfaceLocale()), titledFallback(RESUME_NOT_STARTED, caughtFailure(error))))
     } finally {
       setResuming(false)
     }

@@ -1,14 +1,18 @@
 import { useId } from 'react'
+import { failureText } from '../../../i18n/app-errors'
 import { chapterTitleFitsFileName } from '../../../shared/chapter-title-limit'
+import { codeOf, note, type Failure } from '../../../shared/failure'
 import { isGenerationModel } from '../../../shared/model-stage-routing'
 import { useLLMStore } from '../../../stores/llm-store'
-import { useLocaleStore } from '../../../stores/locale-store'
+import { currentInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
 import { navigate } from '../../../stores/navigation/navigation-intents'
 import { Button } from '../../ui/Button'
 import { Notice } from '../../ui/Notice'
 import { InkDialog } from '../InkDialog'
 import { isComposing } from '../shortcut-keys'
 import { chosenTitle, type ChapterRetitleState, type ChoosingTitle, type TitleChoice } from './use-chapter-retitle'
+
+const SUGGEST_FAILED = note('AI 没拟成，请重试。', 'AI couldn’t suggest titles. Please retry.', '候補を出せませんでした。再試行してください。')
 
 interface ChoosingProps {
   chapterNumber: number
@@ -29,6 +33,7 @@ function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onAp
   const t = useLocaleStore(s => s.t)
   const name = useId()
   const tooLongId = useId()
+  const ownId = useId()
   const { currentTitle, suggestions, choice, own, notice, saving } = state
   const tooLong = choice === 'own' && !chapterTitleFitsFileName(chapterNumber, own.trim())
   const option = (title: string, checked: boolean, value: TitleChoice, hint?: string) => (
@@ -39,22 +44,21 @@ function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onAp
     </label>
   )
   const status = (message: string, action?: 'retry' | 'settings') => (
-    <div className="stage-ch-titlestatus" role="status">
-      <span>{message}</span>
+    <div className="stage-ch-titlestatus">
+      <span role="status">{message}</span>
       {action === 'retry' && <Button variant="text" size="sm" disabled={saving} onClick={onSuggest}>{text('重试', 'Retry', '再試行')}</Button>}
       {action === 'settings' && <Button variant="text" size="sm" disabled={saving} onClick={() => { onLeave(); navigate({ kind: 'settings', section: 'llm', addModel: !useLLMStore.getState().models.some(isGenerationModel) }) }}>{text('去设置', 'Open Settings', '設定を開く')}</Button>}
     </div>
   )
   const noModel = () => status(t('error.generationModelMissing'), 'settings')
-  const failed = (code?: string) => {
-    switch (code) {
+  const failed = (failure?: Failure) => {
+    switch (failure && codeOf(failure)) {
       case 'GENERATION_PROVIDER_AUTH_FAILED': return status(t('error.generationProviderAuthFailed'), 'settings')
       case 'GENERATION_CONTEXT_LENGTH_EXCEEDED': return status(text('正文超出模型上限，请到「设置 → AI 模型」换一个。', 'This chapter is too long for the model. Switch in Settings > AI models.', 'この章はモデルの上限を超えています。「設定 → AIモデル」で変更してください。'), 'settings')
       case 'GENERATION_MODEL_REQUIRED': return noModel()
       case 'MODEL_NOT_FOUND':
       case 'GENERATION_MODEL_MISSING': return status(t('error.generationModelUnavailable'), 'settings')
-      case 'NETWORK_ERROR': return status(text('连不上模型服务，请检查网络后重试。', 'Can’t reach the model service. Check your network and retry.', 'モデルサービスに接続できません。ネットワークを確認して再試行してください。'), 'retry')
-      default: return status(text('AI 没拟成，请重试。', 'AI couldn’t suggest titles. Please retry.', '候補を出せませんでした。再試行してください。'), 'retry')
+      default: return status(failureText(currentInterfaceLocale(), failure, { fallback: SUGGEST_FAILED }), 'retry')
     }
   }
   const suggested = () => {
@@ -63,7 +67,7 @@ function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onAp
       case 'ready': return suggestions.titles.filter(title => title !== currentTitle)
         .map(title => option(title, typeof choice === 'object' && choice.candidate === title, { candidate: title }))
       case 'none': return status(text('这次没拟出能用的章名。', 'No usable titles this time.', '使える候補が出ませんでした。'), 'retry')
-      case 'failed': return failed(suggestions.code)
+      case 'failed': return failed(suggestions.failure)
       case 'no-model': return noModel()
       case 'empty-body': return status(text('正文还是空的，先写正文。', 'The chapter is empty. Write it first.', '本文が空です。先に本文を書いてください。'))
     }
@@ -75,9 +79,10 @@ function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onAp
       <div className="stage-ch-titles" role="radiogroup" aria-label={text('章名', 'Chapter title', '章タイトル')}>
         {option(currentTitle || text('还没有章名', 'No title yet', '章タイトル未設定'), choice === 'current', 'current', text('保持现名', 'Keep current', '今のまま'))}
         {suggested()}
-        <div className="stage-ch-titleoption">
+        <label className="stage-ch-titleoption" htmlFor={ownId}>
           <input type="radio" name={name} checked={choice === 'own'} disabled={saving} aria-label={text('用自拟的', 'Use my own', '自分で付けたもの')} onChange={() => onChoose('own')} />
           <input
+            id={ownId}
             type="text"
             className="stage-ch-owntitle"
             value={own}
@@ -94,7 +99,7 @@ function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onAp
               if (usable(state, chapterNumber)) onApply()
             }}
           />
-        </div>
+        </label>
         {tooLong && <p id={tooLongId} className="stage-ch-titletoolong" role="status">{text('章名太长，请改短一点。', 'Title too long. Please shorten it.', '章タイトルが長すぎます。短くしてください。')}</p>}
       </div>
     </>

@@ -29,7 +29,7 @@ export const F2PW_SCENARIOS = {
     await stage.openFromLibrary(page, STAGE_SAMPLE.name)
     await stage.chapterButton(page, 4).click()
     await chapterView.view(page).getByRole('button', { name: 'AI 审稿', exact: true }).click()
-    const damaged = page.getByText(/读不出来或格式不对/u).first()
+    const damaged = page.getByText(/「设置 → 提示词模板」修好/u).first()
     await chapterView.reviewSheet(page).or(damaged).first().waitFor({ state: 'visible', timeout: 90_000 })
     const rejected = await damaged.isVisible() ? await damaged.innerText() : null
     await context.shoot('f2pw-legacy-prompt-immediate-review')

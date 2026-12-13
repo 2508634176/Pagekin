@@ -29,7 +29,7 @@ import type { VisibleCompositionReceipt } from '../../../shared/generation-owner
 import { composeVisibleContinuation } from '../../../shared/visible-continuation'
 import { createWorkflowMainGenerationRuntime, type WorkflowMainGenerationSelection, type WorkflowMainGenerationRequest, type WorkflowMainGenerationRuntime } from '../workflow-main-generation'
 import { isWorkflowCancellation, WorkflowCancelledError } from '../workflow-cancellation'
-import { authorOwned, note } from '../../../shared/failure'
+import { note } from '../../../shared/failure'
 import { currentInterfaceLocale } from '../../../stores/locale-store'
 export type { WorkflowMainGenerationSelection } from '../workflow-main-generation'
 
@@ -533,7 +533,7 @@ export abstract class BaseWorkflowCommand<TResult = string> {
       
       return JSON.parse(cleanText) as T
     } catch {
-      throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note(`AI 返回的数据格式乱码，无法解析为有效层级结构。尝试解析内容末端: {tail}`, `The AI returned malformed data that could not be parsed into a valid structure. End of the attempted content: {tail}`, `AI が返したデータの形式が壊れているため、階層構造を読み取れませんでした。データ末尾は「{tail}」です。`, { tail: authorOwned(text.slice(-100)) }) })
+      throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('AI 返回的内容格式不对。请重试，或换个 AI 模型。', 'The AI’s reply was not in a usable format. Try again, or use another AI model.', 'AI の応答の形式が正しくありません。再試行するか、別の AI モデルを使ってください。') })
     }
   }
 

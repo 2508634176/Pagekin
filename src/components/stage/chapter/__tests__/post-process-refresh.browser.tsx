@@ -78,11 +78,11 @@ it('#702 步骤表外、已登记的码：落库的裸码和带 IPC 包装的码
 it('两张表都有的码仍按后处理步骤说明，英文界面同样', async () => {
   backend.state.postProcess = failedWith('KNOWLEDGE_BASE_VOLUME_UNSUPPORTED')
   await render(false)
-  await expect.element(page.getByText(/从新位置打开后再点「重试」/u)).toBeVisible()
+  await expect.element(page.getByText(/没进知识库/u)).toBeVisible()
 
   useLocaleStore.setState({ locale: 'en-US' })
   backend.state.postProcess = failedWith('FINALIZATION_GENERATION_INCOMPLETE')
   await render(true)
   await render(false)
-  await expect.element(page.getByText(/The model did not return a complete result/u)).toBeVisible()
+  await expect.element(page.getByText(/This step did not finish generating/u)).toBeVisible()
 })
