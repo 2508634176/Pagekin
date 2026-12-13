@@ -23,7 +23,8 @@ async function echoedKeyConnection({ app, page, shoot }, shot, padding) {
   await page.getByRole('button', { name: '测试连接', exact: true }).click()
   const result = page.getByText(/^连接失败/u)
   await result.waitFor({ state: 'visible', timeout: 60_000 })
-  const shown = (await result.innerText()).trim()
+  await page.getByText('查看请求地址和服务返回', { exact: true }).click()
+  const shown = (await result.locator('xpath=..').innerText()).trim()
   await shoot(shot)
   return shown
 }
@@ -48,9 +49,12 @@ export const M33LLM_SCENARIOS = {
     const result = page.getByText(/^Connection failed/u)
     await result.waitFor({ state: 'visible', timeout: 60_000 })
     const shown = (await result.innerText()).trim()
+    await page.getByText('Show request URL and response', { exact: true }).click()
+    const details = (await result.locator('xpath=..').innerText()).trim()
     await shoot('m33llm-connection-http-en')
-    assert.equal(shown, `Connection failed: Model request failed (HTTP 401). Check the Base URL, API key, and model name. The service returned: ${SERVICE_BODY}`)
-    assert.doesNotMatch(shown, /\p{Script=Han}|LLM_|IPC_HANDLER_FAILED/u)
+    assert.equal(shown, 'Connection failed: The provider rejected this API key. Make sure you copied the whole key with no extra spaces, and that it belongs to this provider.')
+    assert.ok(details.includes(SERVICE_BODY) && details.includes(`https://${REMOTE_HOST}/v1/chat/completions`), details)
+    assert.doesNotMatch(details, /\p{Script=Han}|LLM_|IPC_HANDLER_FAILED/u)
     return { shown }
   } },
   'm33llm-connection-echoed-key': { model: true, setup: seedStageSample, run: async context => {
