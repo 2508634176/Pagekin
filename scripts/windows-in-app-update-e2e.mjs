@@ -23,7 +23,7 @@ const apiBaseUrl = 'https://api.github.com'
 
 export const OFFICIAL_UPDATE_REPOSITORY = Object.freeze({
   owner: 'EthanYoQ',
-  repo: 'AI-Novel-Writer',
+  repo: 'Pagekin',
 })
 
 export const WINDOWS_RELEASE_MONITOR_READY_TIMEOUT_MS = 60_000

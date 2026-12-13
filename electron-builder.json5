@@ -48,7 +48,7 @@
       {
         "provider": "github",
         "owner": "EthanYoQ",
-        "repo": "AI-Novel-Writer",
+        "repo": "Pagekin",
         "channel": "latest",
         "releaseType": "release",
         "publishAutoUpdate": true,
