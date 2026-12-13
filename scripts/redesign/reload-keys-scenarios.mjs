@@ -89,39 +89,40 @@ async function menuKeyReached(app, page) {
 }
 
 async function editKeys(app, page) {
-  const held = await app.evaluate(async ({ clipboard }) => {
-    const items = await clipboard.read()
-    const saved = {}
-    for (const item of items) for (const type of item.types) {
-      if (['text/plain', 'text/html', 'image/png'].includes(type)) saved[type] = await item.getType(type)
-    }
-    globalThis.__driveClipboard = saved
-    return items.every(item => item.types.length === 0) || Object.keys(saved).length > 0
-  })
-  assert.equal(held, true, '系统剪贴板里的内容（如文件）场景用完还原不了；清空剪贴板再跑')
-  const counts = {}
+  const previous = await app.evaluate(async ({ clipboard }) => ({
+    formats: (await clipboard.read()).flatMap(item => item.types),
+    text: await clipboard.readText(),
+  }))
+  if (previous.formats.some(format => format !== 'text/plain') || previous.formats.length > 1) {
+    return { skipped: `系统剪贴板里有还原不了的内容（${previous.formats.join('、')}），没有验证复制、粘贴、撤销` }
+  }
+  const prose = async () => (await stage.prose(page).allInnerTexts()).join('')
   try {
-    await stage.prose(page).getByText(WRITTEN).first().click()
-    await page.keyboard.press('End')
-    for (let step = 0; step < WRITTEN.length; step += 1) await page.keyboard.press('Shift+ArrowLeft')
-    const selected = await page.evaluate(() => getSelection().toString())
+    await stage.prose(page).click()
+    const selected = await stage.prose(page).evaluate((content, written) => {
+      const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT)
+      while (walker.nextNode()) {
+        const start = walker.currentNode.data.indexOf(written)
+        if (start >= 0) getSelection().setBaseAndExtent(walker.currentNode, start, walker.currentNode, start + written.length)
+      }
+      return getSelection().toString()
+    }, WRITTEN)
+    assert.equal(selected, WRITTEN, '没有正好选中刚写的那句，不按复制键')
+    const before = await prose()
     await pressNative(app, 'C', [COMMAND])
-    counts.copied = await app.evaluate(({ clipboard }) => clipboard.readText()) === selected
+    const copied = await app.evaluate(({ clipboard }) => clipboard.readText()) === WRITTEN
     await page.keyboard.press('ArrowRight')
     await pressNative(app, 'V', [COMMAND])
-    counts.afterPaste = (await stage.prose(page).allInnerTexts()).join('').length
+    const pasted = await prose() === before.replace(WRITTEN, WRITTEN + WRITTEN)
     await pressNative(app, 'Z', [COMMAND])
-    counts.afterUndo = (await stage.prose(page).allInnerTexts()).join('').length
-    counts.selected = selected.length
+    return { copied, pasted, undone: await prose() === before }
   } finally {
-    await app.evaluate(async ({ clipboard, ClipboardItem }) => {
-      const saved = globalThis.__driveClipboard
-      delete globalThis.__driveClipboard
-      clipboard.clear()
-      if (Object.keys(saved).length > 0) await clipboard.write([new ClipboardItem(saved)])
-    })
+    await app.evaluate(async ({ clipboard }, { text, written }) => {
+      if (await clipboard.readText() !== written) return
+      if (text) await clipboard.writeText(text)
+      else clipboard.clear()
+    }, { text: previous.text, written: WRITTEN })
   }
-  return counts
 }
 
 export const RELOAD_KEYS_SCENARIOS = {
@@ -133,8 +134,7 @@ export const RELOAD_KEYS_SCENARIOS = {
     const measured = { pressed, menuReached, edit }
     assert.equal(menuReached, true, `对照键没有送到菜单，结果不可信：${JSON.stringify(measured)}`)
     for (const [label, result] of Object.entries(pressed)) assert.deepEqual(result, { reloaded: false, kept: true, devTools: false }, `按「${label}」后未保存的正文：${JSON.stringify(measured)}`)
-    assert.ok(edit.selected > 0 && edit.copied, `复制没有进剪贴板：${JSON.stringify(edit)}`)
-    assert.equal(edit.afterPaste - edit.afterUndo, edit.selected, `粘贴后撤销，应当正好退回粘贴的字数：${JSON.stringify(edit)}`)
+    if (!edit.skipped) assert.deepEqual(edit, { copied: true, pasted: true, undone: true }, '复制、粘贴、撤销后的正文全文')
     return measured
   } },
 }
