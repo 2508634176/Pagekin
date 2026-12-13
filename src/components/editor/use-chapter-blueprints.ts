@@ -141,6 +141,7 @@ export function useChapterBlueprints({
   const [dirtyChapterNumbers, setDirtyChapterNumbers] = useState<Set<number>>(() => new Set())
   const blueprintsRef = useRef<ChapterBlueprint[]>([])
   const dirtyChapterNumbersRef = useRef<Set<number>>(new Set())
+  const savedBlueprintsRef = useRef<Map<number, ChapterBlueprint>>(new Map())
   const [dataProjectSession, setDataProjectSession] = useState<ProjectSessionContext | null>(null)
   const dataProjectSessionRef = useRef<ProjectSessionContext | null>(null)
   const loadRequestGateRef = useRef(new LatestRequestGate())
@@ -200,6 +201,7 @@ export function useChapterBlueprints({
       projectKey,
       nextBlueprints,
       nextDirty,
+      savedBlueprintsRef.current,
     )
     persistChapterCardDraftLedger(store, ledger)
     applyVisibleDraftState(nextBlueprints, nextDirty)
@@ -284,7 +286,8 @@ export function useChapterBlueprints({
         loadRemote: () => loadDirectoryBlueprints(projectKey, projectSession),
         readLedger: readDraftLedgerFromFixedTab,
         isProjectCurrent: isLatestProjectRequest,
-        commit: (state, restoredDraft) => {
+        commit: (state, restoredDraft, remoteBlueprints) => {
+          savedBlueprintsRef.current = new Map(remoteBlueprints.map(blueprint => [blueprint.chapterNumber, blueprint]))
           dataProjectSessionRef.current = projectSession
           setDataProjectSession(projectSession)
           if (restoredDraft) {
@@ -414,6 +417,7 @@ export function useChapterBlueprints({
     try {
       await saveChapterBlueprint(selected, projectKey, projectSession, currentInterfaceLocale())
       if (!isCurrentProjectSession(projectSession)) return
+      savedBlueprintsRef.current.set(selected.chapterNumber, selected)
       const current = currentWorkingState(projectKey, projectSession)
       const nextDirty = reconcileSavedBlueprintSnapshots(
         current.blueprints,
@@ -452,6 +456,7 @@ export function useChapterBlueprints({
     try {
       await saveAllBlueprints(saveInput, projectKey, projectSession, currentInterfaceLocale())
       if (!isCurrentProjectSession(projectSession)) return
+      for (const blueprint of saveInput) savedBlueprintsRef.current.set(blueprint.chapterNumber, blueprint)
       const current = currentWorkingState(projectKey, projectSession)
       const nextDirty = reconcileSavedBlueprintSnapshots(
         current.blueprints,
@@ -557,6 +562,7 @@ export function useChapterBlueprints({
       toast.error(blueprintFailureToast(currentInterfaceLocale(), DELETE_FAILED, specificWriteFailure(result)))
       return
     }
+    savedBlueprintsRef.current.delete(target.chapterNumber)
     const current = currentWorkingState(projectKey, projectSession)
     const deletedIndex = current.blueprints.findIndex(blueprint => blueprint.chapterNumber === target.chapterNumber)
     const next = reconcileDeletedBlueprintSnapshots(
@@ -596,6 +602,7 @@ export function useChapterBlueprints({
       toast.error(blueprintFailureToast(currentInterfaceLocale(), CLEAR_FAILED, specificWriteFailure(result)))
       return
     }
+    savedBlueprintsRef.current.clear()
     const current = currentWorkingState(projectKey, projectSession)
     const next = reconcileClearedBlueprintSnapshots(current.blueprints, clearedSnapshots)
     persistProjectDraftState(projectKey, projectSession, next.blueprints, next.dirtyChapterNumbers)

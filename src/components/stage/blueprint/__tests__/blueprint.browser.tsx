@@ -558,6 +558,23 @@ describe('蓝图阶段', () => {
     expect((saved as ChapterBlueprint[]).find(item => item.chapterNumber === 2)).toMatchObject({ title: '北堤夜雨', userGuidance: '节奏放慢，只写声音。' })
   })
 
+  it('账本记着改动前已保存的蓝图，存过之后以存进去的那份为准', async () => {
+    const savedTitles = () => (JSON.parse(useEditorStore.getState().draftLedgers['chapter-card-editor']).projects[0]?.savedBlueprints as ChapterBlueprint[] | undefined)?.map(item => item.title)
+    const retitle = (title: string) => act(async () => page.getByRole('textbox', { name: '章节标题' }).fill(title))
+    await renderPage()
+    await act(async () => page.getByRole('button', { name: /^2\D/ }).click())
+    await retitle('北堤夜雨')
+    await retitle('北堤夜雨二')
+    expect(savedTitles()).toEqual(['北堤'])
+    await act(async () => page.getByRole('button', { name: '保存此章' }).click())
+    await vi.waitFor(() => expect(savedTitles()).toBeUndefined())
+    await retitle('北堤夜雨三')
+    expect(savedTitles()).toEqual(['北堤夜雨二'])
+    await act(async () => { await editorSaveHandler({ id: 'chapter-card-editor', type: 'chapter-card', projectKey: PROJECT_PATH })!() })
+    await retitle('北堤夜雨四')
+    expect(savedTitles()).toEqual(['北堤夜雨三'])
+  })
+
   describe('前后衔接与视角', () => {
     const group = () => document.querySelector<HTMLDetailsElement>('.stage-bp-bridge')!
     const toggle = () => act(async () => group().querySelector('summary')!.click())

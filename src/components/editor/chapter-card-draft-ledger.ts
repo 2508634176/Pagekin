@@ -6,6 +6,7 @@ export interface ChapterCardProjectDraft {
   projectKey: string
   blueprints: ChapterBlueprint[]
   dirtyChapterNumbers: number[]
+  savedBlueprints?: ChapterBlueprint[]
 }
 
 export interface ChapterCardDraftLedger {
@@ -37,7 +38,7 @@ export interface RefreshChapterCardDraftOptions {
   loadRemote(): Promise<ChapterBlueprint[]>
   readLedger(): ChapterCardDraftLedger
   isProjectCurrent(): boolean
-  commit(state: DraftState, restoredDraft: boolean): void
+  commit(state: DraftState, restoredDraft: boolean, remoteBlueprints: readonly ChapterBlueprint[]): void
 }
 
 export function createEmptyChapterCardDraftLedger(): ChapterCardDraftLedger {
@@ -78,6 +79,7 @@ export function parseChapterCardDraftLedger(content: string | undefined): Chapte
         projectKey: project.projectKey,
         blueprints: project.blueprints,
         dirtyChapterNumbers: [...new Set(project.dirtyChapterNumbers)],
+        ...(project.savedBlueprints ? { savedBlueprints: project.savedBlueprints } : {}),
       })),
     }
   } catch {
@@ -146,7 +148,7 @@ export async function refreshChapterCardDraftFromRemote({
   const restored = projectDraft
     ? mergeChapterCardDraftWithRemote(projectDraft, remoteBlueprints)
     : { blueprints: remoteBlueprints, dirtyChapterNumbers: new Set<number>() }
-  commit(restored, Boolean(projectDraft))
+  commit(restored, Boolean(projectDraft), remoteBlueprints)
   return restored
 }
 
@@ -155,11 +157,13 @@ export function updateChapterCardProjectDraft(
   projectKey: string,
   blueprints: ChapterBlueprint[],
   dirtyChapterNumbers: ReadonlySet<number>,
+  savedBlueprints: ReadonlyMap<number, ChapterBlueprint> = new Map(),
 ): ChapterCardDraftLedger {
   const otherProjects = ledger.projects.filter(project => project.projectKey !== projectKey)
   if (dirtyChapterNumbers.size === 0) {
     return { version: 1, projects: otherProjects }
   }
+  const saved = [...dirtyChapterNumbers].flatMap(chapterNumber => savedBlueprints.get(chapterNumber) ?? [])
   return {
     version: 1,
     projects: [
@@ -168,6 +172,7 @@ export function updateChapterCardProjectDraft(
         projectKey,
         blueprints,
         dirtyChapterNumbers: [...dirtyChapterNumbers].sort((left, right) => left - right),
+        ...(saved.length > 0 ? { savedBlueprints: saved } : {}),
       },
     ],
   }

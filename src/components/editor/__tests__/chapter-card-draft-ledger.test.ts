@@ -129,6 +129,16 @@ describe('chapter-card draft ledger', () => {
     expect([...remaining]).toEqual([1])
   })
 
+  it('脏章带着改动前已保存的原值；新增的章没有原值，重新读出来也不丢', () => {
+    const saved = new Map([[1, blueprint(1, '已保存')], [3, blueprint(3, '没改过')]])
+    const ledger = updateChapterCardProjectDraft(
+      createEmptyChapterCardDraftLedger(), 'project-a',
+      [blueprint(1, '改过'), blueprint(2, '新增'), blueprint(3, '没改过')], new Set([1, 2]), saved,
+    )
+    const reread = parseChapterCardDraftLedger(JSON.stringify(ledger))
+    expect(getChapterCardProjectDraft(reread, 'project-a')?.savedBlueprints).toEqual([blueprint(1, '已保存')])
+  })
+
   it('save-all clears matching chapters but preserves edits made after its snapshot', () => {
     const saveInput = [blueprint(1, '第一章'), blueprint(2, '第二章')]
     const current = [saveInput[0], blueprint(2, '第二章继续修改')]
