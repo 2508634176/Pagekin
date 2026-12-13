@@ -51,3 +51,5 @@ node workers/usage-stats/export-summary.mjs > summary.csv
 ## 加字段
 
 在 `USAGE_REPORT_FORMATS` 里加一个新的格式版本，旧版本至少再收 12 个月。表结构不用改。先部署接收端，再发布应用。
+
+给已有字段加选项时不用加新版本，直接改枚举。同样先部署接收端：旧接收端会对新选项回 400，应用就把那份报告丢掉。

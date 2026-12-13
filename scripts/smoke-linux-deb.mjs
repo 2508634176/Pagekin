@@ -25,6 +25,7 @@ const APPARMOR_PROFILE = `/etc/apparmor.d/${PACKAGE}`
 const APPARMOR_RESTRICTION = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns'
 const BOOK = '灯塔'
 const ARCHITECTURE = ['premise', 'worldbuilding']
+const STATISTICS_OFF = ''
 
 export function sandboxProblems(processes) {
   const renderers = processes.filter(({ args }) => args.includes('--type=renderer'))
@@ -47,6 +48,25 @@ export function fileHashes(directories) {
     .sort()
     .map(file => [file, createHash('sha256').update(fs.readFileSync(file)).digest('hex')])))
 }
+
+export async function useThenClose(app, use, timeoutMs = 30_000) {
+  const close = async () => {
+    if (await Promise.race([app.close().then(() => true), delay(timeoutMs, false, { ref: false })])) return
+    app.process().kill('SIGKILL')
+    throw new Error(`应用在 ${timeoutMs / 1000} 秒内没有关闭，已强行结束`)
+  }
+  let result
+  try {
+    result = await use()
+  } catch (error) {
+    await close().catch(closeError => console.error(closeError))
+    throw error
+  }
+  await close()
+  return result
+}
+
+export const leftBehind = paths => paths.filter(entry => fs.lstatSync(entry, { throwIfNoEntry: false }))
 
 function installedProcesses() {
   return fs.readdirSync('/proc').filter(name => /^\d+$/.test(name)).flatMap(pid => {
@@ -73,10 +93,11 @@ async function until(check, message, timeoutMs = 30_000) {
 }
 
 const gone = () => until(() => installedProcesses().length === 0, '应用退出后仍有残留进程')
+const environment = statisticsEndpoint => ({ ...process.env, AI_NOVEL_USAGE_STATS_TEST_ENDPOINT: statisticsEndpoint })
 const sudo = (...args) => execFileSync('sudo', args, { stdio: 'inherit' })
 
 async function verifySandbox() {
-  const child = spawn(COMMAND, [], { stdio: 'inherit' })
+  const child = spawn(COMMAND, [], { stdio: 'inherit', env: environment(STATISTICS_OFF) })
   await once(child, 'spawn')
   try {
     await until(() => installedProcesses().some(({ args }) => args.includes('--type=renderer')), '直接启动后没有出现渲染进程')
@@ -90,8 +111,8 @@ async function verifySandbox() {
   }
 }
 
-async function launch() {
-  const app = await electron.launch({ executablePath: COMMAND, chromiumSandbox: true, args: ['--lang=zh-CN'], timeout: 60_000 })
+async function launch(statisticsEndpoint) {
+  const app = await electron.launch({ executablePath: COMMAND, chromiumSandbox: true, args: ['--lang=zh-CN'], env: environment(statisticsEndpoint), timeout: 60_000 })
   const page = await app.firstWindow({ timeout: 60_000 })
   page.setDefaultTimeout(20_000)
   await waitForShell(page, 60_000)
@@ -109,54 +130,83 @@ async function readArchitecture({ app, page }) {
   return Object.fromEntries(ARCHITECTURE.map(key => [key, core[key]]))
 }
 
+function receiveStatistics(fake) {
+  const reports = []
+  fake.setScenarioRequestHandler((request, response) => {
+    if (request.url !== '/report') return false
+    let body = ''
+    request.setEncoding('utf8').on('data', chunk => { body += chunk }).on('end', () => {
+      reports.push(JSON.parse(body))
+      response.writeHead(204).end()
+    })
+    return true
+  })
+  return reports
+}
+
+async function agreeToStatistics(page, reports) {
+  const notice = page.getByRole('dialog', { name: '书童想知道哪些功能有用' })
+  await notice.waitFor({ state: 'visible' })
+  await delay(1_500)
+  assert.deepEqual(reports, [], '作者同意之前就发了统计')
+  await notice.getByRole('button', { name: '知道了', exact: true }).click()
+  await notice.waitFor({ state: 'detached' })
+}
+
 async function writeWithFakeModel(books, shot) {
   const diagnostics = []
   const fake = await startFakeModel(diagnostics)
-  const first = await launch()
+  const reports = receiveStatistics(fake)
+  const first = await launch(`http://127.0.0.1:${fake.port}/report`)
+  const { app, page } = first
   let written
   try {
-    const { app, page } = first
-    await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }) }, books)
-    await bookshelf.createProject(page, BOOK)
-    const model = { ...FAKE_MODEL, baseUrl: `http://127.0.0.1:${fake.port}/v1` }
-    assert.equal((await invoke(page, 'llm:save-model', model)).success, true)
-    assert.equal((await invoke(page, 'llm:set-default-model', model.id)).success, true)
-    const session = await uiSession(app)
-    assert.equal((await invoke(page, 'db:project-core-update', { genre: '悬疑', targetAudience: '成年读者', coreOutline: '林岚追查灯塔与沉船的旧事',
-      worldSetting: '雾中的旧港', totalChapters: 8, wordsPerChapter: 2000 }, session.projectPath, session)).success, true)
-    await page.reload()
-    await waitForShell(page, 60_000)
-    await stage.openAfterRestart(page, BOOK)
-    await arch.open(page)
-    await arch.primary(page).click()
-    await arch.dialog(page).waitFor({ state: 'visible' })
-    await arch.selectOnly(page, ARCHITECTURE)
-    await arch.startGenerate(page)
-    await runSheet.waitForRunDone(page, 180_000)
-    written = await readArchitecture(first)
-    for (const key of ARCHITECTURE) assert.ok(written[key], `${arch.SECTION_NAMES[key]}没有生成出来`)
-    await page.screenshot({ path: shot('01-generated') })
-  } catch (error) {
-    await first.page.screenshot({ path: shot('01-failure') }).catch(() => {})
-    console.error(diagnostics.join('\n') || '假模型没有收到请求')
-    throw error
+    await useThenClose(app, async () => {
+      try {
+        await agreeToStatistics(page, reports)
+        await app.evaluate(({ dialog }, folder) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] }) }, books)
+        await bookshelf.createProject(page, BOOK)
+        const model = { ...FAKE_MODEL, baseUrl: `http://127.0.0.1:${fake.port}/v1` }
+        assert.equal((await invoke(page, 'llm:save-model', model)).success, true)
+        assert.equal((await invoke(page, 'llm:set-default-model', model.id)).success, true)
+        const session = await uiSession(app)
+        assert.equal((await invoke(page, 'db:project-core-update', { genre: '悬疑', targetAudience: '成年读者', coreOutline: '林岚追查灯塔与沉船的旧事',
+          worldSetting: '雾中的旧港', totalChapters: 8, wordsPerChapter: 2000 }, session.projectPath, session)).success, true)
+        await page.reload()
+        await waitForShell(page, 60_000)
+        await stage.openAfterRestart(page, BOOK)
+        await arch.open(page)
+        await arch.primary(page).click()
+        await arch.dialog(page).waitFor({ state: 'visible' })
+        await arch.selectOnly(page, ARCHITECTURE)
+        await arch.startGenerate(page)
+        await runSheet.waitForRunDone(page, 180_000)
+        written = await readArchitecture(first)
+        for (const key of ARCHITECTURE) assert.ok(written[key], `${arch.SECTION_NAMES[key]}没有生成出来`)
+        await page.screenshot({ path: shot('01-generated') })
+        await until(() => reports.length >= 2, '同意后没有收到统计')
+        assert.deepEqual(reports.map(({ fields }) => [fields.platform, fields.step]), [['linux', 'stats_enabled'], ['linux', 'model_configured']])
+      } catch (error) {
+        await page.screenshot({ path: shot('01-failure') }).catch(() => {})
+        console.error(diagnostics.join('\n') || '假模型没有收到请求')
+        throw error
+      }
+    })
   } finally {
-    await first.app.close()
     await fake.close()
   }
   await gone()
 
-  const second = await launch()
-  try {
+  const second = await launch(STATISTICS_OFF)
+  const result = await useThenClose(second.app, async () => {
     await stage.openAfterRestart(second.page, BOOK)
     await arch.open(second.page)
     assert.deepEqual(await readArchitecture(second), written, '重开后内容和关闭前不一致')
     await second.page.screenshot({ path: shot('02-reopened') })
-    return { modelRequests: fake.requests.length, characters: Object.fromEntries(ARCHITECTURE.map(key => [key, written[key].length])) }
-  } finally {
-    await second.app.close()
-    await gone()
-  }
+    return { modelRequests: fake.requests.length, statistics: reports, characters: Object.fromEntries(ARCHITECTURE.map(key => [key, written[key].length])) }
+  })
+  await gone()
+  return result
 }
 
 async function run({ deb, evidence, expectedVersion }) {
@@ -190,7 +240,7 @@ async function run({ deb, evidence, expectedVersion }) {
     assert.ok(Object.keys(before).some(file => path.basename(file) === 'models.json'), '卸载前后的比对里没有模型设置')
     sudo('apt-get', 'remove', '-y', PACKAGE)
     assert.deepEqual(fileHashes(userDirectories), before, '卸载改动了用户数据')
-    for (const removed of [COMMAND, INSTALL_DIRECTORY, APPARMOR_PROFILE]) assert.equal(fs.existsSync(removed), false, `卸载后还在：${removed}`)
+    assert.deepEqual(leftBehind([COMMAND, INSTALL_DIRECTORY, APPARMOR_PROFILE]), [], '卸载后还有东西留下')
     record.userFilesKept = Object.keys(before).length
     record.accepted = true
   } catch (error) {
