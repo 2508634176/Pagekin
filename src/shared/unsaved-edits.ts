@@ -79,3 +79,79 @@ export function buildUnsavedEdits(source: {
   }))
   return tabs.length + ledgers.length > 0 ? { version: 1, tabs, ledgers } : null
 }
+
+export interface SavedWork {
+  resources: ReadonlyMap<string, { content: string; editable: boolean }>
+  config?: unknown
+  roster?: { cards: unknown; revisions: RosterRevisions }
+  blueprints?: readonly { chapterNumber: number }[]
+  openLedgers: ReadonlySet<LedgerKey>
+}
+
+export interface RestorePlan {
+  tabs: UnsavedTab[]
+  ledgers: UnsavedLedger[]
+  changedLedgers: UnsavedLedger[]
+}
+
+function comparable(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(comparable)
+  if (!value || typeof value !== 'object') return value
+  return Object.entries(value)
+    .filter(([, field]) => field !== undefined && field !== null && field !== '')
+    .sort(([left], [right]) => (left < right ? -1 : 1))
+    .map(([key, field]) => [key, comparable(field)])
+}
+
+export function sameSavedValue(left: unknown, right: unknown): boolean {
+  return JSON.stringify(comparable(left)) === JSON.stringify(comparable(right))
+}
+
+function chaptersOf(blueprints: unknown, numbers: unknown): unknown[] {
+  const wanted = new Set(numbers as number[])
+  return ((blueprints ?? []) as { chapterNumber: number }[])
+    .filter(({ chapterNumber }) => wanted.has(chapterNumber))
+    .sort((left, right) => left.chapterNumber - right.chapterNumber)
+}
+
+function ledgerState(ledger: UnsavedLedger, saved: SavedWork): { alreadySaved: boolean; baseUnchanged: boolean } {
+  const { entry } = ledger
+  switch (ledger.key) {
+    case 'config':
+      return { alreadySaved: sameSavedValue(saved.config, entry.draftValue), baseUnchanged: sameSavedValue(saved.config, entry.baseValue) }
+    case 'character-editor-drafts':
+      return { alreadySaved: sameSavedValue(saved.roster?.cards, entry.draftValue), baseUnchanged: sameSavedValue(saved.roster?.revisions, ledger.revisions) }
+    case 'chapter-card-editor': {
+      const current = chaptersOf(saved.blueprints, entry.dirtyChapterNumbers)
+      return {
+        alreadySaved: sameSavedValue(current, chaptersOf(entry.blueprints, entry.dirtyChapterNumbers)),
+        baseUnchanged: sameSavedValue(current, chaptersOf(entry.savedBlueprints, entry.dirtyChapterNumbers)),
+      }
+    }
+  }
+}
+
+export function planRestore(edits: UnsavedEdits, saved: SavedWork): RestorePlan {
+  const reconnected = new Set<string>()
+  const reconnect = (key: string, allowed: boolean) => {
+    if (!allowed || reconnected.has(key)) return false
+    reconnected.add(key)
+    return true
+  }
+  const tabs = edits.tabs.flatMap((tab): UnsavedTab[] => {
+    if (tab.kind === 'copy') return [tab]
+    const current = saved.resources.get(tab.uri)
+    if (current?.content === tab.content) return []
+    return [reconnect(tab.uri, current?.editable === true && current.content === tab.savedContent)
+      ? tab
+      : { kind: 'copy', name: tab.name, content: tab.content }]
+  })
+  const plan: RestorePlan = { tabs, ledgers: [], changedLedgers: [] }
+  for (const ledger of edits.ledgers) {
+    const { alreadySaved, baseUnchanged } = ledgerState(ledger, saved)
+    if (alreadySaved) continue
+    if (reconnect(ledger.key, baseUnchanged && !saved.openLedgers.has(ledger.key))) plan.ledgers.push(ledger)
+    else plan.changedLedgers.push(ledger)
+  }
+  return plan
+}

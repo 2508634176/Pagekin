@@ -73,8 +73,9 @@ function savedOrDiscarded(current: EditorContents, previous: EditorContents): bo
   })
 }
 
-export function claimUnsavedEdits({ projectPath, projectId }: ProjectSessionContext): void {
+export function claimUnsavedEdits({ projectPath, projectId }: ProjectSessionContext, restoredRevisions?: RosterRevisions): void {
   projectIdByKey.set(projectPath, projectId)
+  if (restoredRevisions) rosterRevisions.set(projectPath, restoredRevisions)
   unsubscribe ??= useEditorStore.subscribe((current, previous) => {
     if (current.tabs === previous.tabs && current.draftLedgers === previous.draftLedgers) return
     if (savedOrDiscarded(current, previous)) void flushUnsavedEdits()
