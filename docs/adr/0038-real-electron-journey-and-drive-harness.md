@@ -115,7 +115,7 @@
 ### f05-u03-controls-journey.mjs
 
 - 旧外壳时期的历史回执只在当年的机器上；有就核对，没有就在回执里记下缺席，不挡本次旅程。
-- 旧外壳状态栏的「点击配置模型」在纸墨外壳里是「还没有连接 AI 模型」提示的「添加模型」。
+- 旧外壳状态栏的「点击配置模型」在纸墨外壳里是「还没有配置 AI 模型」提示的「添加模型」。
 - 改过没存的代理设置会让返回时先问是否放弃；这里没有要留的修改。
 - Seed the existing project database directly; this action tests copying a displayed record.
 - 旧外壳左栏的「模型」调用记录在纸墨外壳的运行侧页「诊断」分页里。

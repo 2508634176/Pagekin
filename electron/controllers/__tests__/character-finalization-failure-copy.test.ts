@@ -128,7 +128,7 @@ const VERBATIM: ReadonlyArray<readonly [string, () => Promise<string>, string]> 
   ['沿用旧角色卡时来源变了', () => { ownerFails('adoptLegacyCards', new Error('LEGACY_ROSTER_ADOPTION_SOURCE_CHANGED')); return thrownText(invoke('legacy-roster:adopt-existing', {}), 'zh-CN', displayedErrorMessage) },
     '生成期间，它依据的设定、蓝图或前文有了变化，结果没有保存。请重新生成。'],
   ['生成请求没有码的失败', () => { ownerFails('approveCharacterProposal', new RangeError('Invalid array length')); return thrownText(invoke('character-proposal:approve', {}), 'zh-CN') },
-    '生成请求在保存结果前出错，本次结果没有保存。请重试；如果反复出现，请把这条提示和出错时间反馈给我们。'],
+    '生成出错，结果没有保存。请重试。'],
   ['这一稿已用不同内容定稿', () => {
     mocks.finalize.mockResolvedValue({ success: false, committed: false, error: 'FINALIZATION_COMMIT_CONFLICT' })
     return finalizationText(invoke('finalization:commit', snapshot), 'zh-CN', NOT_COMMITTED)

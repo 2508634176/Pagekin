@@ -68,8 +68,8 @@ afterEach(() => {
 
 describe('connection test explains why the model service could not be reached', () => {
   it.each([
-    ['refused on 127.0.0.1', systemError('ECONNREFUSED', 'connect ECONNREFUSED 127.0.0.1:59999'), '没有服务在响应'],
-    ['refused on localhost (both addresses)', Object.assign(new AggregateError([systemError('ECONNREFUSED'), systemError('ECONNREFUSED')], ''), { code: 'ECONNREFUSED' }), '没有服务在响应'],
+    ['refused on 127.0.0.1', systemError('ECONNREFUSED', 'connect ECONNREFUSED 127.0.0.1:59999'), '连不上模型服务'],
+    ['refused on localhost (both addresses)', Object.assign(new AggregateError([systemError('ECONNREFUSED'), systemError('ECONNREFUSED')], ''), { code: 'ECONNREFUSED' }), '连不上模型服务'],
     ['host not found', systemError('ENOTFOUND', 'getaddrinfo ENOTFOUND nosuchhost'), '找不到'],
     ['DNS temporarily unavailable', systemError('EAI_AGAIN', 'getaddrinfo EAI_AGAIN api.example.com'), '找不到'],
     ['connect timeout', Object.assign(systemError('UND_ERR_CONNECT_TIMEOUT', 'Connect Timeout Error'), { name: 'ConnectTimeoutError' }), '超时'],
@@ -79,8 +79,8 @@ describe('connection test explains why the model service could not be reached', 
     ['unverifiable leaf', systemError('UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'unable to verify the first certificate'), '证书'],
     ['expired certificate', systemError('CERT_HAS_EXPIRED', 'certificate has expired'), '证书'],
     ['certificate for another host', systemError('ERR_TLS_CERT_ALTNAME_INVALID', "Hostname/IP does not match certificate's altnames"), '证书'],
-    ['connection reset', systemError('ECONNRESET', 'read ECONNRESET'), '中途断开'],
-    ['socket closed', Object.assign(systemError('UND_ERR_SOCKET', 'other side closed'), { name: 'SocketError' }), '中途断开'],
+    ['connection reset', systemError('ECONNRESET', 'read ECONNRESET'), '连接中断'],
+    ['socket closed', Object.assign(systemError('UND_ERR_SOCKET', 'other side closed'), { name: 'SocketError' }), '连接中断'],
   ])('%s', async (_label, cause, expected) => {
     failWith(fetchFailed(cause))
 
@@ -106,13 +106,13 @@ describe('connection test explains why the model service could not be reached', 
     expect(result.error).toContain('证书')
   })
 
-  it.each(['ECONNRESET', 'UND_ERR_SOCKET'])('points to the base_url when the connection is cut off (%s)', async code => {
+  it.each(['ECONNRESET', 'UND_ERR_SOCKET'])('points to the Base URL when the connection is cut off (%s)', async code => {
     failWith(fetchFailed(systemError(code)))
 
     const result = await testConnection(chatModel)
 
-    expect(result.error).toContain('中途断开')
-    expect(result.error).toContain('base_url')
+    expect(result.error).toContain('连接中断')
+    expect(result.error).toContain('Base URL')
   })
 
   it('gives a general explanation when the cause is not recognised', async () => {
@@ -120,7 +120,7 @@ describe('connection test explains why the model service could not be reached', 
 
     const result = await testConnection(chatModel)
 
-    expect(result).toMatchObject({ success: false, error: expect.stringContaining('base_url') })
+    expect(result).toMatchObject({ success: false, error: '测试没有完成，请检查各栏和网络。' })
     expect(result.error).not.toMatch(/fetch failed|bad port/u)
   })
 
@@ -129,7 +129,7 @@ describe('connection test explains why the model service could not be reached', 
 
     const result = await testConnection({ ...chatModel, protocol })
 
-    expect(result.error).toContain('没有服务在响应')
+    expect(result.error).toContain('连不上模型服务')
   })
 
   it('explains a refused retrieval model connection', async () => {
@@ -137,12 +137,12 @@ describe('connection test explains why the model service could not be reached', 
 
     const result = await testConnection({ ...chatModel, purposes: ['embedding'] })
 
-    expect(result.error).toContain('没有服务在响应')
+    expect(result.error).toContain('连不上模型服务')
   })
 
   it.each([
-    ['en-US', 'Nothing is answering at the base_url', /\p{Script=Han}/u],
-    ['ja-JP', 'base_url の宛先でサービスが応答していません', /fetch failed/u],
+    ['en-US', 'Cannot reach the model service', /\p{Script=Han}/u],
+    ['ja-JP', 'モデルサービスに接続できません', /fetch failed/u],
   ])('writes the explanation in %s', async (locale, expected, forbidden) => {
     mocks.locale = locale
     failWith(fetchFailed(systemError('ECONNREFUSED')))

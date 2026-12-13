@@ -159,7 +159,7 @@ describe('CodeMirror editor AI generation boundary', () => {
     await act(async () => page.getByText('原文段落').click({ clickCount: 3 }))
     await expect.element(page.getByRole('button', { name: '润色' })).toBeVisible()
     await act(async () => page.getByRole('button', { name: '润色' }).click())
-    await expect.element(page.getByText(/提示词超出了模型能接受的长度/)).toBeVisible()
+    await expect.element(page.getByText(/内容太长/)).toBeVisible()
     await expect.element(page.getByRole('button', { name: '替换' })).toBeDisabled()
   })
 
@@ -480,7 +480,7 @@ describe('CodeMirror editor AI generation boundary', () => {
     await rerollFirstChange()
     failureCode = 'GENERATION_CONTEXT_LENGTH_EXCEEDED'
     await act(async () => listeners.get('llm:stream-done')?.({ requestId: pendingRequestId!, fullText: '', finishReason: 'length' } as never))
-    await expect.element(page.getByText(/提示词超出了模型能接受的长度/)).toBeVisible()
+    await expect.element(page.getByText(/内容太长/)).toBeVisible()
     expect(page.getByText('重新生成失败，请重试').elements()).toHaveLength(0)
     expect(deliveredRuns()).not.toContain('run-2')
   })
@@ -490,7 +490,7 @@ describe('CodeMirror editor AI generation boundary', () => {
     await act(async () => root.render(<CodeMirrorEditor content="原文段落" mode="prose" />))
     await selectLine('原文段落')
     await act(async () => page.getByRole('button', { name: '润色' }).click())
-    await expect.element(page.getByText('没连上模型服务，或回复中途断了。请检查网络或代理后重试。')).toBeVisible()
+    await expect.element(page.getByText('AI 模型连接失败，请检查网络或「设置 → 网络代理」。')).toBeVisible()
     expect(page.getByText(/NETWORK_ERROR/).elements()).toHaveLength(0)
   })
 
@@ -500,7 +500,7 @@ describe('CodeMirror editor AI generation boundary', () => {
     await act(async () => root.render(<CodeMirrorEditor content="原文段落" mode="prose" />))
     await selectLine('原文段落')
     await act(async () => page.getByRole('button', { name: '润色' }).click())
-    await expect.element(page.getByText('与模型服务的连接中途断了。请检查网络或「网络代理」设置后重试。')).toBeVisible()
+    await expect.element(page.getByText('AI 模型中途断开，请检查网络或「设置 → 网络代理」。')).toBeVisible()
   })
 
   it('keeps a batch result copy-only when the author edits the chapter during generation', async () => {
@@ -760,7 +760,7 @@ describe('CodeMirror editor AI generation boundary', () => {
     await act(async () => page.getByRole('button', { name: '添加批注' }).last().click())
     await act(async () => page.getByRole('button', { name: '统一修改（1）' }).click())
 
-    await expect.element(page.getByText('模型服务没有返回完整结果。请检查网络和模型设置后重试。')).toBeVisible()
+    await expect.element(page.getByText('AI 模型出错了，请到「设置 → AI 模型」测试连接。')).toBeVisible()
     expect(scroller.scrollTop).toBe(scrollTop)
   })
 
@@ -1056,7 +1056,7 @@ it('明确 handle 打开还没发出请求的原运行时直接续跑；服务�
     ? { run: view, outcome: { status: 'incomplete', content: '', finishReason: 'error', receipt: { finishReason: 'error', failureCode: 'GENERATION_CONTEXT_LENGTH_EXCEEDED' } } }
     : stored)
   await act(async () => root.render(<CodeMirrorEditor content={documentText} recoveryHandle={handle} />))
-  await expect.element(page.getByText(/提示词超出了模型能接受的长度/)).toBeVisible()
+  await expect.element(page.getByText(/内容太长/)).toBeVisible()
   expect(invoke.mock.calls.filter(([channel]) => channel === 'editor-inline:execute')).toHaveLength(1)
 })
 

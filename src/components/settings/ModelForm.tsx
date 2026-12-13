@@ -1,6 +1,6 @@
 import { useCallback, useState, useEffect, useEffectEvent, useId, useLayoutEffect, useRef } from 'react'
 import { ExternalLink, Save, Settings2, Zap, Eye, EyeOff, ChevronDown, RotateCcw } from 'lucide-react'
-import { caughtFailure } from '../../i18n/app-errors'
+import { caughtFailure, failureText, resultFailure } from '../../i18n/app-errors'
 import type { MessageKey } from '../../i18n/messages/en-US'
 import type { ModelProviderResourceId } from '../../shared/model-provider-resources'
 import { useLLMStore } from '../../stores/llm-store'
@@ -15,10 +15,10 @@ import { Input } from '../ui/Input'
 import { Label } from '../ui/Label'
 import { NativeSelect } from '../ui/NativeSelect'
 import { cn } from '../../lib/utils'
-import { useLocaleStore } from '../../stores/locale-store'
+import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import { ModelReasoningOverrideSettings, ModelCapabilitySources, ProjectCreativeStrategySettings } from './ReasoningPolicySettings'
 import { openModelProviderResource } from './model-provider-resource'
-import { ModelNameField } from './ModelNameField'
+import { ModelNameField, type ModelNameStatus } from './ModelNameField'
 import { ModelTestResult } from './ModelTestResult'
 import { SETTINGS_FIELD } from './settings-field'
 import { useSettingsLeave } from './unsaved-settings'
@@ -55,21 +55,30 @@ function fieldToFix({ failure, request }: Extract<ConnectionTestResult, { succes
 const AUTO_DISCOVERY_DELAY_MS = 500
 const SUCCESS_SHOWN_MS = 3000
 
-const DISCOVERY_NOTICES: Record<ModelDiscoveryErrorCode, readonly [string, string, string]> = {
-  auth: ['鉴权失败：请检查 API Key。手工模型 ID 仍可使用。', 'Authentication failed. Check the API key. Manual model IDs remain available.', '認証に失敗しました。API Key を確認するか、モデル ID を手入力してください。'],
-  unsupported: ['该端点不支持标准模型列表接口。请继续手工填写模型 ID。', 'This endpoint does not support the standard model-list API. Continue with a manual model ID.', 'このエンドポイントは標準のモデル一覧 API に対応していません。モデル ID を手入力してください。'],
-  network: ['网络请求失败，请检查端点或网络后重试。手工模型 ID 仍可使用。', 'The network request failed. Check the endpoint or network and retry. Manual model IDs remain available.', 'ネットワークに接続できませんでした。エンドポイントとネットワークを確認して再試行するか、モデル ID を手入力してください。'],
-  proxy: ['连不上「网络代理」里设置的代理。请检查「主机地址」和「端口」，打开代理软件，或关掉「启用代理」。手工模型 ID 仍可使用。', 'Could not reach the proxy set in Network proxy. Check the Host and Port, start your proxy app, or turn off Use a proxy. Manual model IDs remain available.', '「ネットワークプロキシ」で指定したプロキシに接続できませんが、モデル ID は手入力できます。「ホストアドレス」と「ポート」を確認し、プロキシアプリを起動するか「プロキシを有効にする」をオフにしてください。'],
-  invalid_response: ['端点返回了无法识别的模型列表。请继续手工填写模型 ID。', 'The endpoint returned an invalid model list. Continue with a manual model ID.', 'エンドポイントが返したモデル一覧を読み取れませんでした。モデル ID を手入力してください。'],
-  no_models: ['端点没有返回任何模型。请继续手工填写模型 ID。', 'The endpoint returned no models. Continue with a manual model ID.', 'エンドポイントからモデルが返されませんでした。モデル ID を手入力してください。'],
-  no_suitable_models: ['端点返回的模型都不适合当前用途。请继续手工填写模型 ID。', 'None of the endpoint models fit this purpose. Continue with a manual model ID.', 'エンドポイントにこの用途に適したモデルがありません。モデル ID を手入力してください。'],
+const DISCOVERY_NOTICES: Record<ModelDiscoveryErrorCode, MessageKey> = {
+  auth: 'error.connectionTestKeyRejected',
+  unsupported: 'error.modelListUnavailable',
+  network: 'error.modelListUnreachable',
+  proxy: 'error.proxyUnreachable',
+  invalid_response: 'error.modelListUnavailable',
+  no_models: 'error.modelListUnavailable',
+  no_suitable_models: 'error.modelListNoSuitable',
+}
+const UNREACHABLE: readonly MessageKey[] = [
+  'error.connectionRefused', 'error.connectionHostNotFound', 'error.connectionTimedOut', 'error.connectionInterrupted',
+  'error.connectionCertificate', 'error.connectionTestTimeout', 'error.connectionTestRateLimited', 'error.modelRequestHttp',
+]
+const SAME_CAUSE_IN_TEST: Partial<Record<ModelDiscoveryErrorCode, readonly MessageKey[]>> = {
+  auth: ['error.connectionTestKeyRejected'],
+  network: UNREACHABLE,
+  proxy: ['error.proxyUnreachable'],
 }
 
 type ModelDiscoveryState =
   | { status: 'idle' }
   | { status: 'loading', previous: DiscoveredModel[] }
   | { status: 'loaded', models: DiscoveredModel[] }
-  | { status: 'failed', errorCode: ModelDiscoveryErrorCode }
+  | { status: 'failed', errorCode: ModelDiscoveryErrorCode, fetchedAfter: 'running' | ConnectionTestResult | null }
 
 const PROVIDER_OPTIONS: ReadonlyArray<{ provider: ModelProfile['provider'], label: readonly [string, string, string] }> = [
   { provider: 'openai', label: ['OpenAI', 'OpenAI', 'OpenAI'] },
@@ -135,6 +144,7 @@ export function ModelForm({
   presets: ProviderPreset[]
 }) {
   const text = useLocaleStore(s => s.text)
+  const t = useLocaleStore(s => s.t)
   const [showKey, setShowKey] = useState(false)
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const saveHintId = useId()
@@ -437,9 +447,9 @@ export function ModelForm({
       if (result.success) recordListedModels(requestRevision, result.models)
       setDiscovery(result.success
         ? { status: 'loaded', models: result.models }
-        : { status: 'failed', errorCode: result.reason })
+        : { status: 'failed', errorCode: result.reason, fetchedAfter: test })
     } catch {
-      if (isCurrentRequest()) setDiscovery({ status: 'failed', errorCode: 'network' })
+      if (isCurrentRequest()) setDiscovery({ status: 'failed', errorCode: 'network', fetchedAfter: test })
     }
   }
 
@@ -447,16 +457,20 @@ export function ModelForm({
     if (discovery.status === 'idle' && canDiscover(model)) void handleDiscoverModels()
   }
 
-  const modelNameStatus = (): { tone: 'muted' | 'error', text: string } | null => {
-    if (discovery.status === 'loading') return { tone: 'muted', text: text('正在获取端点模型列表…', 'Fetching the endpoint model list…', 'エンドポイントからモデル一覧を取得中…') }
-    if (discovery.status === 'failed') return { tone: 'error', text: text(...DISCOVERY_NOTICES[discovery.errorCode]) }
+  const modelNameStatus = (): ModelNameStatus | null => {
+    if (discovery.status === 'loading') return { tone: 'muted', text: text('正在获取模型列表…', 'Fetching the model list…', 'モデル一覧を取得中…') }
+    if (discovery.status === 'failed') {
+      const tested = test !== null && test !== 'running' && !test.success ? failureText(currentInterfaceLocale(), resultFailure(test)) : undefined
+      const reportedByTest = discovery.fetchedAfter !== test && SAME_CAUSE_IN_TEST[discovery.errorCode]?.some(key => t(key) === tested)
+      return { tone: 'error', text: t(DISCOVERY_NOTICES[discovery.errorCode]), reportedByTest }
+    }
     if (discovery.status === 'loaded') {
-      return { tone: 'muted', text: text(`已从端点获取 ${discovery.models.length} 个模型。`, `Fetched ${discovery.models.length} models from the endpoint.`, `エンドポイントから${discovery.models.length}件のモデルを取得しました。`) }
+      return { tone: 'muted', text: text(`已获取 ${discovery.models.length} 个模型。`, `Fetched ${discovery.models.length} models.`, `${discovery.models.length}件のモデルを取得しました。`) }
     }
     if (canDiscover(model)) return null
     return isLocalModelEndpoint(model)
-      ? { tone: 'muted', text: text('填写 base_url 后获取模型列表。', 'Enter the base_url to fetch the model list.', 'base_url を入力するとモデル一覧を取得できます。') }
-      : { tone: 'muted', text: text('填写 base_url 和 API Key 后获取模型列表。', 'Enter the base_url and API key to fetch the model list.', 'base_url と API Key を入力するとモデル一覧を取得できます。') }
+      ? { tone: 'muted', text: text('填写 Base URL 后获取模型列表。', 'Enter the Base URL to fetch the model list.', 'Base URL を入力するとモデル一覧を取得できます。') }
+      : { tone: 'muted', text: text('填写 Base URL 和 API Key 后获取模型列表。', 'Enter the Base URL and API key to fetch the model list.', 'Base URL と API Key を入力するとモデル一覧を取得できます。') }
   }
 
   const contextWindow = isGeneration ? resolveContextWindow(model) : null
@@ -466,7 +480,7 @@ export function ModelForm({
   else if (saveStep === 'testing') saveLabel = text('先测连接，通过后保存…', 'Testing, then saving…', '接続をテスト中。成功後に保存…')
 
   const missingForSave = [
-    !model.baseUrl.trim() && 'base_url',
+    !model.baseUrl.trim() && 'Base URL',
     keyMissing && 'API Key',
     !model.modelName.trim() && text('模型名称', 'model name', 'モデル名'),
   ].filter((field): field is string => Boolean(field))
@@ -516,7 +530,7 @@ export function ModelForm({
       </div>
 
       <div>
-        <Label>{text('base_url', 'base_url', 'base_url')}</Label>
+        <Label>{text('Base URL', 'Base URL', 'Base URL')}</Label>
         <Input className={SETTINGS_FIELD}
           ref={baseUrlInput}
           value={model.baseUrl}
@@ -686,9 +700,9 @@ export function ModelForm({
               </div>
               <p className="text-xs text-[var(--ink-2)]" data-effective-output-limit={effectiveOutputLimit}>
                 {effectiveOutputLimit === null
-                  ? text('还没有有效输出额度。请填写最大输出 Tokens 后再生成。',
-                    'No effective output allowance yet. Fill in Max output tokens before generating.',
-                    '出力上限が未設定です。「最大出力 token 数」を入力してから生成してください。')
+                  ? text('请填写最大输出 Tokens，否则不能生成。',
+                    'Fill in Max output tokens. Generation needs it.',
+                    '「最大出力 token 数」を入力しないと生成できません。')
                   : text(`当前有效输出额度为 ${effectiveOutputLimit.toLocaleString()}，取你的设置、模型输出容量和已知服务商上限中最小的。新开始的生成每次请求最多发这么多；旧版本开始的运行可能按 32,768 封顶。`,
                     `Effective output allowance: ${effectiveOutputLimit.toLocaleString()}. It is the lowest of your setting, the model output capacity, and a known provider limit. New generations send at most this much per request; runs started by an older version may be capped at 32,768.`,
                     `現在の出力上限は${effectiveOutputLimit.toLocaleString()}で、設定値、モデルの出力容量、既知のプロバイダー上限の最小値です。新しい生成ではリクエストごとにこの上限を使い、旧バージョンで開始した生成では上限が32,768の場合があります。`)}

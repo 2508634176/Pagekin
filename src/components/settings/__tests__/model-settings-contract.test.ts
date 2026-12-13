@@ -12,7 +12,7 @@ describe('model settings contract', () => {
 
     for (const field of [
       ['model（模型名称）', 'model'],
-      ['base_url', 'base_url'],
+      ['Base URL', 'Base URL'],
       ['API Key', 'API Key'],
       ["上下文窗口", 'Context Window'],
     ]) {

@@ -34,7 +34,7 @@ export function startConfigGeneration({ idea, projectSession, onGenerated }: {
   const text = useLocaleStore.getState().text
   const { addLog, startWorkflow } = useWorkflowStore.getState()
   if (!routeModelId('generate-global-config')) {
-    addLog('error', text('请先在设置中配置 AI 模型', 'Configure an AI model in Settings first.', '先に「設定」でAIモデルを設定してください。'))
+    addLog('error', useLocaleStore.getState().t('error.generationModelMissing'))
     return false
   }
   const config = useProjectStore.getState().currentProject?.novelConfig

@@ -98,8 +98,7 @@ async function reasonShown<const Z extends string, const E extends string, const
 async function connectionNotice(raw: unknown): Promise<string> {
   const result = receivedIpcResult(await raw) as Received
   expect(result.success).toBe(false)
-  const reason = 'failure' in result ? failureText(locale(), resultFailure(result)) : displayedErrorMessage(locale(), result.error)
-  return selectCopy(locale(), `连接失败：${reason}`, `Connection failed: ${reason}`, `接続できませんでした：${reason}`)
+  return 'failure' in result ? failureText(locale(), resultFailure(result)) : displayedErrorMessage(locale(), result.error)
 }
 
 const chatModel: ModelProfile = {
@@ -176,34 +175,34 @@ describe('模型与应用数据控制器失败时作者看不到主进程原文'
   })
 })
 
-describe('模型设置失败的说明与 master 逐字相同', () => {
+describe('模型设置失败时给出登记过的说明', () => {
   const connectionCases: ReadonlyArray<readonly [string, () => unknown, string, string]> = [
     ...([
-      ['timeout', '重排服务响应超时，请稍后再试。', 'The reranking service timed out. Try again later.'],
-      ['request-failed', '连不上重排服务，请检查 base_url 和网络。', 'Could not reach the reranking service. Check the base_url and your network.'],
-      ['http-error', '重排服务拒绝了请求，请检查 API Key 和模型名称。', 'The reranking service refused the request. Check the API key and model name.'],
-      ['invalid-response', '服务的返回不是重排结果，请确认这个模型支持重排。', 'The service did not return reranking results. Check that this model supports reranking.'],
+      ['timeout', '重排服务超时，请过几分钟再试。', 'The reranking service timed out. Try again in a few minutes.'],
+      ['request-failed', '连不上重排服务，请检查 Base URL 和网络。', 'Cannot reach the reranking service. Check the Base URL and your network.'],
+      ['http-error', '重排服务报错，请检查 API Key 和模型名称。', 'The reranking service returned an error. Check the API key and model name.'],
+      ['invalid-response', '没有返回重排结果，请换一个重排模型。', 'No reranking results came back. Choose another reranking model.'],
     ] as const).map(([reason, zh, en]) => [`重排 ${reason}`, () => { mocks.rerank.mockRejectedValue(new RerankError(reason)); return testConnection(rerankModel) }, zh, en] as const),
     ['模型 HTTP 401', () => { providerFails({ error: 'LLM_REQUEST_FAILED', httpFailure: { status: 401, body: ' {"error":"invalid key"} ' } }); return testConnection(chatModel) },
-      '服务商拒绝了这个 API Key。请确认 Key 复制完整、没有多余空格，并且是这个服务商的 Key。',
-      'The provider rejected this API key. Make sure you copied the whole key with no extra spaces, and that it belongs to this provider.'],
+      'API Key 不可用，请检查或换一个。',
+      'This API key does not work. Check it or use another one.'],
     ['模型 HTTP 失败没有服务返回', () => { providerFails({ error: 'LLM_REQUEST_FAILED', httpFailure: { status: 500, body: '  ' } }); return testConnection(chatModel) },
-      '模型请求失败（HTTP 500）。请检查 Base URL、API Key 与模型名。', 'Model request failed (HTTP 500). Check the Base URL, API key, and model name.'],
+      '服务商报错，请检查各栏，填对了就过几分钟再试。', 'The provider returned an error. Check each field. If they are right, try again in a few minutes.'],
     ['模型没有正常完成回复', () => { providerFails({ error: 'LLM_RESPONSE_INCOMPLETE', finishReason: 'length' }); return testConnection(chatModel) },
-      '模型没有正常完成回复（结束原因：length）。', 'The model did not finish its reply (finish reason: length).'],
+      '模型没说完就停了（length），请换一个模型。', 'The model stopped before finishing (length). Try another model.'],
     ['Anthropic 没有向量接口', () => testConnection({ ...embeddingModel, protocol: 'anthropic' }),
-      'Anthropic 协议没有向量接口，测不了向量连接。请改用 OpenAI 兼容或 Gemini 协议的向量模型。',
-      'The Anthropic protocol has no embedding endpoint, so the embedding connection cannot be tested. Use an OpenAI-compatible or Gemini embedding model.'],
+      'Anthropic 协议不能用于检索，请换一种调用协议。',
+      'The Anthropic protocol cannot be used for retrieval. Choose another protocol.'],
     ['向量请求 HTTP 失败', () => { mocks.embed.mockRejectedValue(Object.assign(new Error('EMBEDDING_REQUEST_FAILED'), { code: 'EMBEDDING_REQUEST_FAILED', status: 502 })); return testConnection(embeddingModel) },
-      '检索模型请求失败（HTTP 502）。请检查 Base URL、网关与 API Key。', 'Retrieval model request failed (HTTP 502). Check the Base URL, gateway, and API key.'],
+      '检索模型报错（HTTP 502），请检查各栏或过几分钟再试。', 'The retrieval model returned an error (HTTP 502). Check each field or try again in a few minutes.'],
     ['Ollama 原生地址', () => { mocks.embed.mockRejectedValue(Object.assign(new Error('EMBEDDING_OLLAMA_NATIVE_URL'), { code: 'EMBEDDING_OLLAMA_NATIVE_URL', suggestedBaseUrl: 'http://127.0.0.1:11434/v1' })); return testConnection(embeddingModel) },
-      '这是 Ollama 原生的 /api 地址。请把 Base URL 改为 http://127.0.0.1:11434/v1。', 'This is Ollama’s native /api address. Change the Base URL to http://127.0.0.1:11434/v1.'],
+      '这个地址不能用，请把 Base URL 改成 http://127.0.0.1:11434/v1。', 'This address does not work. Change the Base URL to http://127.0.0.1:11434/v1.'],
   ]
 
   it.each(connectionCases)('测连接：%s', async (_name, fail, zh, en) => {
-    expect(await connectionNotice(fail())).toBe(`连接失败：${zh}`)
+    expect(await connectionNotice(fail())).toBe(zh)
     mocks.locale = 'en-US'
-    expect(await connectionNotice(fail())).toBe(`Connection failed: ${en}`)
+    expect(await connectionNotice(fail())).toBe(en)
   })
 
   it.each([
@@ -212,7 +211,7 @@ describe('模型设置失败的说明与 master 逐字相同', () => {
   ] as const)('测连接：%s 用目录说明', async (_name, fail, key) => {
     for (const each of ['zh-CN', 'en-US'] as const) {
       mocks.locale = each
-      expect(await connectionNotice(fail())).toBe(selectCopy(each, `连接失败：${translate(each, key)}`, `Connection failed: ${translate(each, key)}`))
+      expect(await connectionNotice(fail())).toBe(translate(each, key))
     }
   })
 
@@ -226,8 +225,8 @@ describe('模型设置失败的说明与 master 逐字相同', () => {
 
   it('分工模型指定了不存在的模型', async () => {
     const expected = {
-      'zh-CN': '这个模型已删除或不能用于文本生成，这个环节保留原来的模型。请在「分工模型」里另选一个。',
-      'en-US': 'That model was deleted or is no longer available for writing, so the stage keeps its current model. Choose another model in Models by stage.',
+      'zh-CN': '这个模型不能用了，仍用原来的。请另选一个。',
+      'en-US': 'That model is no longer available, so the current one stays. Choose another.',
     }
     for (const each of ['zh-CN', 'en-US'] as const) {
       mocks.locale = each

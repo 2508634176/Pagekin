@@ -9,7 +9,12 @@ const countAdditions = (current, previous) => Object.entries(current)
   .filter(([path, counts]) => legacySum(counts) > legacySum(previous[path]))
   .map(([path, counts]) => `${path} 的旧约定合计（${legacySum(previous[path])} → ${legacySum(counts)}）`)
 
+const errorCopyAdditions = (current, previous) => ['catalog', 'inline'].flatMap(kind => Object.entries(current[kind])
+  .filter(([name, count]) => count > (previous[kind][name] ?? 0))
+  .map(([name, count]) => `${name}（${previous[kind][name] ?? 0} → ${count}）`))
+
 const BASELINES = {
+  'scripts/error-copy-length-baseline.json': errorCopyAdditions,
   'test/directory-listing-baseline.json': listAdditions,
   'test/legacy-failure-baseline.json': countAdditions,
 }

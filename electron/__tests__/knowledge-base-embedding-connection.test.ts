@@ -57,35 +57,35 @@ afterEach(() => {
 })
 
 describe('rebuilding search when the retrieval model cannot be reached', () => {
-  it('tells a Chinese author nothing is answering at the base_url instead of showing "fetch failed"', async () => {
+  it('tells a Chinese author nothing is answering at the Base URL instead of showing "fetch failed"', async () => {
     const shown = await rebuildFailureShown('zh-CN', `http://127.0.0.1:${await closedPort()}/v1`)
 
     expect(shown).not.toMatch(/fetch failed|ECONNREFUSED|[A-Z]{2,}_[A-Z]/u)
-    expect(shown).toBe('重建检索失败：base_url 上没有服务在响应。请确认模型服务已启动，端口填写正确。')
+    expect(shown).toBe('重建检索失败：连不上模型服务，请确认它已启动、端口没填错。')
   })
 
   it('tells an English author the same reason instead of only the summary', async () => {
     const shown = await rebuildFailureShown('en-US', `http://127.0.0.1:${await closedPort()}/v1`)
 
-    expect(shown).toBe('Could not rebuild search. Nothing is answering at the base_url. Make sure the model service is running and the port is correct.')
+    expect(shown).toBe('Could not rebuild search. Cannot reach the model service. Make sure it is running and the port is right.')
   })
 
-  it('blames the stopped proxy, not the base_url, when a cloud retrieval model goes through it', async () => {
+  it('blames the stopped proxy, not the Base URL, when a cloud retrieval model goes through it', async () => {
     applyNetworkProxy({ enabled: true, type: 'http', host: '127.0.0.1', port: 7890 })
     vi.stubGlobal('fetch', vi.fn(async () => { throw refused('127.0.0.1', 7890) }))
 
     const shown = await rebuildFailureShown('zh-CN', 'https://api.example.com/v1')
 
-    expect(shown).toBe('重建检索失败：连不上「网络代理」里设置的代理。请检查「主机地址」和「端口」，打开代理软件，或关掉「启用代理」。')
+    expect(shown).toBe('重建检索失败：连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。')
   })
 
-  it('still names the base_url when a proxy is set but the local model itself refuses', async () => {
+  it('still names the Base URL when a proxy is set but the local model itself refuses', async () => {
     applyNetworkProxy({ enabled: true, type: 'http', host: '127.0.0.1', port: 7890 })
     vi.stubGlobal('fetch', vi.fn(async () => { throw refused('127.0.0.1', 11434) }))
 
     const shown = await rebuildFailureShown('zh-CN', 'http://127.0.0.1:11434/v1')
 
-    expect(shown).toBe('重建检索失败：base_url 上没有服务在响应。请确认模型服务已启动，端口填写正确。')
+    expect(shown).toBe('重建检索失败：连不上模型服务，请确认它已启动、端口没填错。')
   })
 
   it('names a server that cannot be found', async () => {
@@ -93,7 +93,7 @@ describe('rebuilding search when the retrieval model cannot be reached', () => {
 
     const shown = await rebuildFailureShown('zh-CN', 'http://127.0.0.1:9/v1')
 
-    expect(shown).toBe('重建检索失败：找不到 base_url 里的服务器。请检查地址拼写和网络。')
+    expect(shown).toBe('重建检索失败：找不到服务器，请检查 Base URL 和网络。')
   })
 
   it('explains a connect timeout', async () => {
@@ -101,7 +101,7 @@ describe('rebuilding search when the retrieval model cannot be reached', () => {
 
     const shown = await rebuildFailureShown('zh-CN', 'http://127.0.0.1:9/v1')
 
-    expect(shown).toBe('重建检索失败：连接模型服务超时。请检查网络后重试。')
+    expect(shown).toBe('重建检索失败：连接模型服务超时，请检查网络或代理。')
   })
 
   it('points at the retrieval model settings for a network failure it cannot classify', async () => {
@@ -110,8 +110,8 @@ describe('rebuilding search when the retrieval model cannot be reached', () => {
     const zh = await rebuildFailureShown('zh-CN', 'http://127.0.0.1:9/v1')
     const en = await rebuildFailureShown('en-US', 'http://127.0.0.1:9/v1')
 
-    expect(zh).toBe('重建检索失败：连不上检索模型，检索索引没有改动。请在设置的「检索模型」页检查 Base URL、网络或代理后重试。')
-    expect(en).toBe('Could not rebuild search. The retrieval model could not be reached, so the search index was not changed. Check its Base URL, network, or proxy on the Retrieval model page in Settings, then try again.')
+    expect(zh).toBe('重建检索失败：连不上检索模型，索引没变。请到「设置 → 检索模型」检查。')
+    expect(en).toBe('Could not rebuild search. Cannot reach the retrieval model. The index is unchanged. Check Settings > Retrieval model.')
   })
 
   it('does not take an inherited property for a cause code it does not know', async () => {
@@ -119,7 +119,7 @@ describe('rebuilding search when the retrieval model cannot be reached', () => {
 
     const shown = await rebuildFailureShown('zh-CN', 'http://127.0.0.1:9/v1')
 
-    expect(shown).toBe('重建检索失败：连不上检索模型，检索索引没有改动。请在设置的「检索模型」页检查 Base URL、网络或代理后重试。')
+    expect(shown).toBe('重建检索失败：连不上检索模型，索引没变。请到「设置 → 检索模型」检查。')
   })
 
   it.each([401, 403, 404])('keeps the request-failed advice for HTTP %i', async status => {
@@ -127,6 +127,6 @@ describe('rebuilding search when the retrieval model cannot be reached', () => {
 
     const shown = await rebuildFailureShown('zh-CN', 'http://127.0.0.1:9/v1')
 
-    expect(shown).toBe('重建检索失败：检索模型请求失败。请检查检索模型的 Base URL、网关与 API Key。')
+    expect(shown).toBe('重建检索失败：检索模型报错，请到「设置 → 检索模型」测试连接。')
   })
 })
