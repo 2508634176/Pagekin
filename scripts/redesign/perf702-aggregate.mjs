@@ -1,6 +1,3 @@
-// 把 PERF702_LOG 的逐操作记录按「章数-操作」聚合：中位数、范围、次数，外加主进程账本的中位数。
-// 分组键去掉轮次（-r<n>-）和争用记录末尾的序号；批次的章号范围（batch-1-10）是不同的操作，不去。
-// 用法：node scripts/redesign/perf702-aggregate.mjs <timing.jsonl> [更多 jsonl]
 import fs from 'node:fs'
 
 const median = values => {

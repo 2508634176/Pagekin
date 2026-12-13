@@ -1,11 +1,4 @@
 #!/usr/bin/env node
-// 用法：
-//   node scripts/eval/knowledge-rerank.mjs run --group fts --out <收据.json>
-//   node scripts/eval/knowledge-rerank.mjs run --group vector --out <收据.json>   （需要环境变量 SILICONFLOW_API_KEY）
-//   node scripts/eval/knowledge-rerank.mjs run --group fts --rerank identity --out <收据.json>   （同一组候选上比较重排与原序）
-//   node scripts/eval/knowledge-rerank.mjs run --group fts --rerank bge-reranker-v2-m3 --out <收据.json>   （生产重排请求，需要 SILICONFLOW_API_KEY）
-//   node scripts/eval/knowledge-rerank.mjs compare <基准收据.json> <对照收据.json> --out <比较.json>
-//   node scripts/eval/knowledge-rerank.mjs aggregate <重复1.json> <重复2.json> ... --out <汇总.json>   （同一条件重复跑的均值、波动和逐条判定）
 
 import { createHash, randomUUID } from "node:crypto"
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"

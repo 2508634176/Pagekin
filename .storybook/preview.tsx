@@ -23,7 +23,7 @@ const preview: Preview = {
       test: 'error',
     },
     docs: {
-      theme: undefined, // Uses Storybook default theme
+      theme: undefined,
     },
   },
   decorators: [
