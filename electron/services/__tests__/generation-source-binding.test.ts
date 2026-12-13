@@ -465,7 +465,7 @@ describe('main rebuilt generation sources', () => {
         put(f.deps[root], 'prompts/draft.zh-CN.json', '{"key":"draft",');
         const rejected = (() => { try { f.build(); return undefined; } catch (error) { return error as Error; } })();
         expect(rejected?.message).toBe('GENERATION_PROMPT_INVALID');
-        for (const [locale, page] of [['zh-CN', '「提示词模板」'], ['en-US', 'Prompt templates'], ['ja-JP', '「プロンプトテンプレート」']] as const) {
+        for (const [locale, page] of [['zh-CN', '提示词模板」'], ['en-US', 'Prompt templates'], ['ja-JP', 'プロンプトテンプレート」']] as const) {
             const shown = knownAppErrorMessage(locale as never, rejected);
             expect(shown, locale).toContain(page);
             expect(shown, locale).not.toMatch(/GENERATION_|SyntaxError|JSON|Unexpected/u);

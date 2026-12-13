@@ -323,7 +323,7 @@ describe('workflow launch dialogs', () => {
     await expect.element(page.getByText('续写', { exact: true })).toBeVisible()
 
     await act(async () => { await from.fill('20'); await to.fill('24') })
-    await expect.element(page.getByRole('alert')).toHaveTextContent('请从第 17 章续写')
+    await expect.element(page.getByRole('alert')).toHaveTextContent('请从第 17 章或更早开始')
     await expect.element(submit).toBeDisabled()
 
     await act(async () => { await from.fill('1'); await to.fill('5') })
@@ -543,7 +543,7 @@ it('rejects a new 200-chapter action while retaining the entered value', async (
   await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
   await act(async () => page.getByRole('button', { name: '开始生成' }).click())
   expect(onConfirm).not.toHaveBeenCalled()
-  await expect.element(page.getByText(/请选择有效的连续 1–10 章/)).toBeVisible()
+  await expect.element(page.getByText(/请选连续的 1–10 章/)).toBeVisible()
   await expect.element(page.getByRole('spinbutton', { name: '本次蓝图章数' })).toHaveValue(200)
 })
 

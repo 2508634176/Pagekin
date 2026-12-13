@@ -162,7 +162,7 @@ export class GenerateFieldCommand extends BaseWorkflowCommand<string> {
       this.assertNotCancelled(context)
       cleanResult = this.stripThinkingTags(result).trim()
       if (!isGeneratedGlobalGuidanceValid(cleanResult)) {
-        throw authorError(context.interfaceLocale, { note: note('全局写作要求仍不符合 {GENERATED_GLOBAL_GUIDANCE_MIN_RULES}–{GENERATED_GLOBAL_GUIDANCE_MAX_RULES} 条且不超过 {GENERATED_GLOBAL_GUIDANCE_MAX_CHARS} 字符的合同，结果未保存。', 'The global writing guidance still does not satisfy the {GENERATED_GLOBAL_GUIDANCE_MIN_RULES}–{GENERATED_GLOBAL_GUIDANCE_MAX_RULES}-rule, {GENERATED_GLOBAL_GUIDANCE_MAX_CHARS}-character contract, so it was not saved.', '全体の執筆指針が条件を満たさないため、保存しませんでした。指針は {GENERATED_GLOBAL_GUIDANCE_MIN_RULES}–{GENERATED_GLOBAL_GUIDANCE_MAX_RULES} 項目、全体で {GENERATED_GLOBAL_GUIDANCE_MAX_CHARS} 文字以内にしてください。', { GENERATED_GLOBAL_GUIDANCE_MIN_RULES, GENERATED_GLOBAL_GUIDANCE_MAX_RULES, GENERATED_GLOBAL_GUIDANCE_MAX_CHARS }) })
+        throw authorError(context.interfaceLocale, { note: note('AI 写的全局写作要求不合格，没有保存。请重试。', 'The AI’s global guidance didn’t meet the rules, so it was not saved. Try again.', 'AI の全体の執筆指針が条件に合わず、保存していません。もう一度お試しください。') })
       }
     }
 

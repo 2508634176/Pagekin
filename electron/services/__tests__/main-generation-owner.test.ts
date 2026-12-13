@@ -4315,8 +4315,8 @@ describe('恢复稿生成之后来源改过，点继续时告诉作者真正的�
     expect(failure).toHaveProperty('message', 'GENERATION_RECOVERY_UNAUTHORIZED')
     const zh = displayedErrorMessage(shown('zh-CN'), failure), en = displayedErrorMessage(shown('en-US'), failure)
     expect(isRegisteredErrorCode(failure)).toBe(true)
-    expect(zh).toContain('蓝图'); expect(zh).toContain('设定'); expect(zh).toContain('「不再恢复」')
-    expect(en).toMatch(/blueprint/i); expect(en).toMatch(/setting/i); expect(en).toContain('“Dismiss”')
+    expect(zh).toContain('蓝图'); expect(zh).toContain('设定'); expect(zh).toContain('请先复制')
+    expect(en).toMatch(/blueprint/i); expect(en).toMatch(/setup/i); expect(en).toContain('Copy anything you need first')
   })
   it('来源没变时照常继续', async () => {
     const { f, view } = await draftCandidate()

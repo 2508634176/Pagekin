@@ -729,7 +729,7 @@ describe('GenerateCharactersCommand structured roster seam', () => {
     const snapshot = { expectedProjectPath: projectAPath, novelConfig } as never
     const makeContext = (): WorkflowContext => ({ ...context, writingLanguage: 'en-US', uiLocale: 'en-US', interfaceLocale: shown('en-US'), data: {} })
     await expect(new GenerateWorldBuildingCommand(snapshot, workflowRuntimeDependencies)
-      .execute({ step: {}, context: makeContext(), callbacks })).rejects.toThrow('The incomplete candidate was saved')
+      .execute({ step: {}, context: makeContext(), callbacks })).rejects.toThrow('The worldbuilding is unfinished')
     expect(generateStream).toHaveBeenCalledTimes(2)
     expect(partialFile.world_building_partial_result).toContain(initial)
     expect(partialFile.world_building_partial_result).toContain(second)
@@ -1293,7 +1293,7 @@ describe('GenerateCharactersCommand structured roster seam', () => {
       novelConfig: { genre: '历史', totalChapters: 120, wordsPerChapter: 3000 } as never })
 
     await expect(command.execute({ step: {}, context: { ...context, data: {}, cancelled: false }, callbacks }))
-      .rejects.toThrow('已有角色没有变动。人物太多，模型一次写不下：到「设置」里模型的「高级设置」调大「最大输出 Tokens」再生成，或在角色名单用「粘贴 / 导入角色卡」补上。')
+      .rejects.toThrow('角色太多写不下，原角色没变。请到设置调大最大输出。')
     expect(generateStream).toHaveBeenCalledTimes(3)
   })
 
@@ -1322,7 +1322,7 @@ describe('GenerateCharactersCommand structured roster seam', () => {
 
     const failure = await command.execute({ step: {}, context: { ...context, data: {}, cancelled: false }, callbacks }).catch((error: Error) => error)
     expect(failure).toBeInstanceOf(Error)
-    expect((failure as Error).message).toBe('已有角色没有变动。人物太多，这次生成的额度（请求次数与时长）用完了：到「设置」里模型的「高级设置」调大「最大输出 Tokens」再生成，或在角色名单用「粘贴 / 导入角色卡」补上。')
+    expect((failure as Error).message).toBe('角色太多没写完，原角色没变。请到角色名单粘贴角色卡。')
   })
 
   it('rejects a manifest without a protagonist before generating details or committing', async () => {

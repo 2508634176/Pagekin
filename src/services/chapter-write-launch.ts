@@ -124,12 +124,12 @@ export async function launchChapterWrite({
   const text = useLocaleStore.getState().text
   const addLog = useWorkflowStore.getState().addLog
   const projectPath = session.projectPath
-  const modelError = generationModelError(useLLMStore.getState().models, generationModelId)
+  const liveModelError = () => generationModelError(useLLMStore.getState().models, generationModelId)
+  const modelError = liveModelError()
   if (modelError) {
     addLog('error', modelError)
     return { kind: 'blocked', message: modelError }
   }
-  const unavailableModel = translate(currentInterfaceLocale(), 'error.generationModelUnavailable')
 
   const targetChapter = Number(form.chapterNumber) || 1
   let chapters: WritableChapters
@@ -150,9 +150,8 @@ export async function launchChapterWrite({
 
   const guard = await guardChapterWriting(targetChapter, projectPath, session)
   if (!isProjectSessionCurrent(session)) return { kind: 'stale' }
-  if (!availableGenerationModelId(useLLMStore.getState().models, generationModelId)) {
-    return { kind: 'blocked', message: unavailableModel }
-  }
+  const lostModelError = liveModelError()
+  if (lostModelError) return { kind: 'blocked', message: lostModelError }
   if (!guard.ok) {
     return { kind: guard.pending ? 'pending' : 'blocked', message: failureText(currentInterfaceLocale(), { note: guard.note ?? note('前置条件未满足', 'Prerequisites are not met.', '執筆を開始する条件が揃っていません。') }) }
   }
@@ -186,7 +185,7 @@ export async function launchChapterWrite({
 
   const wordsTarget = normalizeChapterWordsTarget(form.wordsTarget, wordsPerChapter)
   const frozenGenerationModelId = availableGenerationModelId(useLLMStore.getState().models, generationModelId)
-  if (!frozenGenerationModelId) return { kind: 'blocked', message: unavailableModel }
+  if (!frozenGenerationModelId) return { kind: 'blocked', message: liveModelError() ?? '' }
 
   const workflow = createChapterWorkflow(createChapterInfoFromDialogInput({
     ...form,

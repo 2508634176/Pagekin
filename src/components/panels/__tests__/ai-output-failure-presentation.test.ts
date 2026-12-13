@@ -129,7 +129,7 @@ describe('generation error codes on the run card', () => {
     expect(presentWorkflowFailure(undefined, 'LEGACY_ROSTER_GENERATION_CANCELLED', shown('en-US'), false).reason)
       .toBe('Generation was cancelled.')
     expect(presentWorkflowFailure(undefined, "Error invoking remote method 'character-proposal:approve': Error: CHARACTER_PROPOSAL_SOURCE_CHANGED", shown('en-US'), false).reason)
-      .toBe('The settings, blueprint, or earlier text this generation relied on changed while it ran, so the result was not saved. Generate it again.')
+      .toBe('Not saved: the setup, blueprint, or earlier text changed meanwhile. Generate again.')
     expect(presentWorkflowFailure(undefined, 'NO_DEFAULT_MODEL', shown('en-US'), false).reason)
       .toBe('No usable AI model. Add one or set a default in Settings > AI models.')
     expect(presentWorkflowFailure(undefined, 'GENERATION_MODEL_MISSING', shown('en-US'), false).reason)

@@ -191,8 +191,8 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                         actions={<Button variant="secondary" size="sm" disabled={documentBusy} onClick={() => void kb.reindexDocument()}>{text('更新检索', 'Update search', '検索インデックスを更新')}</Button>}
                       >
                         {documentCopy.edited
-                          ? text('这份副本以前改过，旧内容已不再参与检索和写作；更新后写作时就能查到上面的内容。', 'This copy was edited earlier, so its old text is no longer used for search or writing. Update to make the text above available.', 'このコピーは以前編集されたため、古い内容は検索や執筆に使われません。更新すると上の内容を執筆時に検索できます。')
-                          : text('这一章的原文还没进入检索，写作时查不到；更新后就能查到上面的内容。', 'This chapter’s text is not in search yet, so writing cannot find it. Update to make the text above available.', 'この章の原文は検索に未反映のため、執筆時に参照できません。更新すると上の内容を検索できます。')}
+                          ? text('更新检索后，写作时才能查到这些改动。', 'Update search so writing can find these changes.', '検索インデックスを更新すると、執筆時にこの変更を参照できます。')
+                          : text('更新检索后，写作时才能查到这一章。', 'Update search so writing can find this chapter.', '検索インデックスを更新すると、執筆時にこの章を参照できます。')}
                       </Notice>
                     )}
                   </>

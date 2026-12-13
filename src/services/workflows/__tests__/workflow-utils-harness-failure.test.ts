@@ -25,5 +25,5 @@ it('定稿后处理用尽生成额度时，保留步骤名和已登记的停止�
     projectSession, retryCount: 0, stopOnFailure: true,
     cancellation: { runId: 'finalize', projectPath, projectSession, writingLanguage: 'zh-CN',
       uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), data: {}, cancelled: false },
-  })).rejects.toThrow(/^后处理步骤失败：章节笔记 — 这项生成已停止、暂停或用完了额度，不能再向模型发请求。需要时请重新生成。$/u)
+  })).rejects.toThrow(/^后处理步骤失败：章节笔记 — 这项生成已停止或用完额度。需要时请重新生成。$/u)
 })

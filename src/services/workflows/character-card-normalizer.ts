@@ -388,7 +388,7 @@ export function extractCompleteCharacterCards(modelText: string, sourceText: str
   const mergedRawCards = mergeModelAndSourceCards(modelCards, sourceCards, false)
   const cards = normalizeCharacterCardsForPersistence(mergedRawCards)
   if (cards.length === 0) {
-    throw authorError(currentInterfaceLocale(), { note: note('未能从 AI 输出或角色名单中提取到有效角色卡，未写入角色列表', 'No valid character cards could be extracted from the AI output or the cast list. No characters were written.', 'AI の出力からも登場人物一覧からも有効なキャラクターカードを抽出できず、一覧を更新しませんでした。') })
+    throw authorError(currentInterfaceLocale(), { note: note('AI 没给出能用的角色卡，没有写入。请重试。', 'The AI gave no usable character cards, so nothing was added. Try again.', '使える人物カードが得られず、追加していません。もう一度お試しください。') })
   }
   assertCompleteCharacterCards(cards, sourceCards, mergedRawCards)
   return cards

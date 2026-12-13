@@ -70,13 +70,13 @@ export const RU702_SCENARIOS = {
   'ru702-blueprint-continue': { model: true, setup: context => seedStageSample(context, { landOnChapter3: false, beforeReload: deleteChapter3Drafts }),
     run: async context => {
       const measured = await blocked(ZH, false)(context)
-      assert.equal(measured.shown, '这份恢复稿没法继续，作品没有改动。它生成之后，所依据的蓝图、设定、前文或模型设置等有了变化。需要的内容先复制，再点「不再恢复」。')
+      assert.equal(measured.shown, '不能继续，没有写进作品。蓝图或设定等改过，内容请先复制。')
       return measured
     } },
   'ru702-blueprint-continue-en': { model: true, setup: context => seedStageSample(context, { landOnChapter3: false, beforeReload: deleteChapter3Drafts }),
     run: async context => {
       const measured = await blocked(EN, true)(context)
-      assert.match(measured.shown, /^This recovery draft can’t continue, and your book is unchanged\..*“Dismiss”\.$/u)
+      assert.match(measured.shown, /^Can’t continue; nothing was added to the book\. The blueprint, setup, or similar has changed\. Copy anything you need first\.$/u)
       assert.doesNotMatch(measured.shown, /\p{Script=Han}|GENERATION_/u)
       return measured
     } },

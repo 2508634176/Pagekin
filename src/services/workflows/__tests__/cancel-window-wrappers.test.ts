@@ -168,7 +168,7 @@ describe('定稿后处理（withRetry）：作者点了取消', () => {
     const step = storedSteps.find(stored => stored.stepKey === 'character_cards')!
     expect(markedFailed().map(call => call[3])).toEqual([POST_PROCESS_INTERRUPTED])
     expect(step).toMatchObject({ ok: false, errorMsg: POST_PROCESS_INTERRUPTED })
-    expect(describeFinalizationStepError(step.errorMsg, zh => zh)).toBe('后处理中途停了，这一步没做完。点「重试」接着做。')
+    expect(describeFinalizationStepError(step.errorMsg, zh => zh)).toBe('这一步中途停了，请重试。')
     expect(planFinalizationRetry({ character_cards: { ok: false, error: step.errorMsg } }).rows.has('character_cards')).toBe(true)
   }
 

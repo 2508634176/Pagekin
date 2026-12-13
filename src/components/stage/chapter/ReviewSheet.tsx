@@ -167,7 +167,7 @@ export default function ReviewSheet({ checklist, subtitle, reportText, onClose }
             </Button>
           )}
         >
-          {text('合并已保存。复验会检查这些意见是否已经解决，结果写回这份报告。', 'The merge is saved. The recheck verifies whether these notes were resolved and writes the result back to this report.', 'マージ結果は保存済みです。再検証では指摘が解決したかを確認し、結果をこのレポートに記録します。')}
+          {text('合并的内容已保存。', 'The merged text is saved.', 'マージした内容は保存済みです。')}
         </Notice>
       )}
       {checklist.recheckMessage && (

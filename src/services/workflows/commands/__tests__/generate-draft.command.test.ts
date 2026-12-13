@@ -1044,7 +1044,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     })
 
     await expect(f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks }))
-      .rejects.toThrow('大段重演')
+      .rejects.toThrow('重复了上一章结尾')
 
     expect(legacy.createRuntime).not.toHaveBeenCalled()
     const executed = f.invoke.mock.calls.filter(([channel]) => channel === 'generation:execute')
@@ -1455,7 +1455,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     const { invoke, context, callbacks, command } = setup({ runtime, wordsTarget: 500 })
 
     await expect(command.execute({ step: { id: 'draft-step' }, context, callbacks }))
-      .rejects.toThrow(/明显未达到章节目标/u)
+      .rejects.toThrow(/没有保存。请到设置调大最大输出/u)
 
     expect(invoke).toHaveBeenCalledWith(
       'db:recovery-candidate-record',
@@ -2220,7 +2220,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow(/无法固定第 1 章的必需定稿来源/u)
+      .rejects.toThrow(/第 1 章的定稿用不了/u)
 
     expect(observedTask).toBeUndefined()
     expect(runtime.complete).not.toHaveBeenCalled()
@@ -2238,7 +2238,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow(/无法固定第 1 章的必需定稿来源/u)
+      .rejects.toThrow(/第 1 章的定稿用不了/u)
 
     expect(runtime.complete).not.toHaveBeenCalled()
     expect(invoke).not.toHaveBeenCalledWith('db:draft-create', expect.anything(), expect.anything(), expect.anything())
@@ -2498,7 +2498,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('必需材料（作者资料、角色档案、后续计划、上一章正文）超出上下文容量')
+      .rejects.toThrow('参考内容太长，没有生成')
     expect(runtime.complete).not.toHaveBeenCalled()
     expect(callbacks.log).toHaveBeenCalledWith(expect.stringContaining(
       '必需材料超出上下文容量（capacity-conflict）：author:required:budget',
@@ -3401,7 +3401,7 @@ ${headingPrefix}第3章：潮门
     })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('大段重演')
+      .rejects.toThrow('重复了上一章结尾')
 
     expectNoDraftPersistence(invoke)
   })
@@ -3568,7 +3568,7 @@ ${headingPrefix}第3章：潮门
     })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('substantially replays')
+      .rejects.toThrow('repeats the last chapter’s ending')
 
     expectNoDraftPersistence(invoke)
   })
@@ -4412,7 +4412,7 @@ ${headingPrefix}第3章：潮门
     })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('尚未完整生成')
+      .rejects.toThrow('内容太长没写完')
 
     expect(runtime.complete.mock.calls.map(([task]) => task.purpose)).toEqual(['chapter-draft', 'chapter-draft-condense'])
     expect(invoke).toHaveBeenCalledWith(
@@ -4561,7 +4561,7 @@ ${headingPrefix}第3章：潮门
     const { context, callbacks, command } = setup({ runtime, writingLanguage: 'en-US', wordsTarget: 500 })
 
     await expect(command.execute({ step: { id: 'draft-step' }, context, callbacks }))
-      .rejects.toThrow(/正文仅约 \d+\/500 词，明显未达到章节目标，结果未保存。请提高最大输出 Tokens、降低本章目标词数，/u)
+      .rejects.toThrow(/^只写了 \d+\/500 词，没有保存/u)
   })
 
   it.each([
@@ -4939,7 +4939,7 @@ ${headingPrefix}第3章：潮门
     const { invoke, context, callbacks, command } = setup({ runtime })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow(/恢复请求仍未增加足够的新正文/u)
+      .rejects.toThrow(/续写没写出多少新内容/u)
 
     expect(runtime.complete.mock.calls.map(([task]) => task.purpose)).toEqual([
       'chapter-draft',
@@ -4994,15 +4994,15 @@ ${headingPrefix}第3章：潮门
   it('正文过短、内容拦截、长度截断三种失败的说明不变', async () => {
     const cases = [
       ['正文过短', () => fakeRuntime(() => outcome('正文太短。', 'stop')),
-        '模型已声明生成结束，但正文仅约 8/500 字，明显未达到章节目标，结果未保存。请提高最大输出 Tokens、降低本章目标字数，或改用输出能力更强的模型后重试。',
-        'The model reported completion, but the draft is only about 8/500 characters and clearly misses the chapter target, so it was not saved. Increase the maximum output tokens, lower the chapter target, or use a model with greater output capacity and try again.'],
+        '只写了 8/500 字，没有保存。请到设置调大最大输出或换模型。',
+        'Only 8 of 500 characters were written, so nothing was saved. In Settings, raise the max output or change the model.'],
       ['内容拦截', () => fakeOutcomes(outcome(`${'正文'.repeat(2500)}。`, 'content_filter')),
         'AI 输出因内容限制而未完成，结果未被保存。',
         'AI output was stopped by content restrictions, so the result was not saved.'],
       ['长度截断', () => fakeOutcomes(outcome('初'.repeat(1000), 'length', 1),
         ...[2, 3, 4, 5, 6, 7, 8].map(attempt => outcome(`第${attempt}段${'续'.repeat(1000)}。`, 'length', attempt))),
-      'AI 输出达到本次请求长度限制，尚未完整生成。请缩短本次任务或拆分为更小批次后重试。',
-      'AI output reached the model maximum length and is incomplete. Increase the maximum output tokens or shorten the task, then try again.'],
+      '内容太长没写完。请改短一些，或分几次生成。',
+      'Too long to finish. Shorten it, or generate it in parts.'],
     ] as const
     for (const [name, runtime, zh, en] of cases) {
       const words = name === '长度截断' ? { wordsPerChapter: 20_000, wordsTarget: 20_000 } : { wordsTarget: 500 }
@@ -5016,8 +5016,8 @@ ${headingPrefix}第3章：潮门
 
   it('日文界面的正文过短说明按写作语言写单位', async () => {
     for (const [writingLanguage, content, expected] of [
-      ['zh-CN', '正文太短。', '目標（500字）に対して約8字'],
-      ['en-US', 'Too short.', '目標（500語）に対して約4語'],
+      ['zh-CN', '正文太短。', '500字のうち8字'],
+      ['en-US', 'Too short.', '500語のうち4語'],
     ] as const) {
       const { context, callbacks, command } = setup({ runtime: fakeRuntime(() => outcome(content, 'stop')), wordsTarget: 500, uiLocale: 'en-US', interfaceLocale: 'ja-JP', writingLanguage })
       const error = await command.execute({ step: {}, context, callbacks }).then(() => undefined, (value: unknown) => value)
@@ -5056,7 +5056,7 @@ ${headingPrefix}第3章：潮门
     )
     const { invoke, context, callbacks, command } = setup({ runtime })
 
-    await expect(command.execute({ step: {}, context, callbacks })).rejects.toThrow('明显未达到章节目标')
+    await expect(command.execute({ step: {}, context, callbacks })).rejects.toThrow('没有保存。请到设置调大最大输出')
     expectNoDraftPersistence(invoke)
   })
 
@@ -5073,7 +5073,7 @@ ${headingPrefix}第3章：潮门
     })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('AI 输出达到本次请求长度限制，尚未完整生成')
+      .rejects.toThrow('内容太长没写完')
     expect(runtime.complete).toHaveBeenCalledTimes(8)
     expectNoDraftPersistence(invoke)
   })
@@ -5138,9 +5138,9 @@ ${headingPrefix}第3章：潮门
 
     it('长度截断的正文失败说明与 master 相同', async () => {
       const cases = [
-        [{ uiLocale: 'zh-CN' }, 'AI 输出达到本次请求长度限制，尚未完整生成。请缩短本次任务或拆分为更小批次后重试。'],
-        [{ uiLocale: 'en-US' }, 'AI output reached the model maximum length and is incomplete. Increase the maximum output tokens or shorten the task, then try again.'],
-        [{ uiLocale: 'en-US', interfaceLocale: 'ja-JP' }, 'AI の出力が長さの上限に達し、生成が途中で止まりました。今回の作業を短くするか、小分けにしてから、もう一度お試しください。'],
+        [{ uiLocale: 'zh-CN' }, '内容太长没写完。请改短一些，或分几次生成。'],
+        [{ uiLocale: 'en-US' }, 'Too long to finish. Shorten it, or generate it in parts.'],
+        [{ uiLocale: 'en-US', interfaceLocale: 'ja-JP' }, '長すぎて書き終えられませんでした。短くするか、分けて生成してください。'],
       ] as const
       for (const [locales, expected] of cases) {
         const results = [outcome('初'.repeat(1000), 'length', 1)]
@@ -5157,7 +5157,7 @@ ${headingPrefix}第3章：潮门
     const { invoke, context, callbacks, command } = setup({ runtime })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('无法安全续接隐藏推理过程')
+      .rejects.toThrow('思考用光了输出额度')
     expect(runtime.complete).toHaveBeenCalledOnce()
     expectNoDraftPersistence(invoke)
   })
