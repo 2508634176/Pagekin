@@ -25,7 +25,6 @@ function frozenSession(leaseId = 'lease-test-project') {
 }
 
 beforeEach(() => {
-  // 工作流夹具显式提供桌面桥接；未知调用仍拒绝，避免掩盖真实 IPC 缺失。
   vi.stubGlobal('window', {
     aiNovelAPI: {
       invoke: vi.fn(async (channel: string) => {
@@ -226,7 +225,6 @@ describe('workflow pause at a safe step boundary', () => {
     expect(terminal).toHaveBeenCalledOnce()
     expect(cancelGeneration).not.toHaveBeenCalled()
     expect(finalized).not.toHaveBeenCalled()
-    // 导入被作者取消：停在已保存进度处的那一步和整次运行都记已取消，不记失败（与其他入口同源）。
     const finished = useWorkflowStore.getState().history[0]
     expect(finished).toMatchObject({ id: 'durable-cancel-run', status: 'cancelled' })
     expect(finished.steps.map(step => step.status)).toEqual(['completed', 'cancelled'])
@@ -262,7 +260,6 @@ describe('workflow pause at a safe step boundary', () => {
     expect(useWorkflowStore.getState().history[0]).toMatchObject({ id: 'cancelled-batch', status: 'cancelled' })
   })
 
-  // 批量创作、单章写作、审稿、修稿、定稿都走同一个步骤循环；执行器看到取消后要么照常返回，要么抛出自己的「已取消」。
   it.each([
     ['批量创作', 'batch_generate', 'returns'],
     ['批量创作', 'batch_generate', 'throws'],
@@ -886,7 +883,6 @@ describe('workflow pause at a safe step boundary', () => {
 })
 
 describe('批量创作刚开始、写作 Skill 快照还在读取时，运行卡片上的按钮已经可点', () => {
-  /** 卡住写作 Skill 快照的读取：运行已经出现在运行侧页（有暂停、取消按钮），执行上下文还没就绪。 */
   function holdSkillSnapshot() {
     let release!: () => void
     const gate = new Promise<void>(resolve => { release = resolve })
@@ -1004,7 +1000,6 @@ describe('作者点了取消，但中止是真实错误造成的：仍记失败�
 })
 
 describe('写作 Skill 快照还在读取时作者点了取消', () => {
-  /** 卡住快照读取；放行后正常读完，给了 rejection 时读取以它被拒绝。 */
   function holdSkillSnapshot(rejection?: Error) {
     let release!: () => void
     const gate = new Promise<void>(resolve => { release = resolve })
@@ -1157,7 +1152,6 @@ describe('导入写到一半被切换作品取消，随后出了真实错误', (
   })
 })
 
-/** 导入的取消请求要落盘：hook 返回的 promise 由测试决定何时保存成功或失败。 */
 function heldCancellationRequest() {
   let save!: () => void
   let fail!: (error: Error) => void
@@ -1165,14 +1159,12 @@ function heldCancellationRequest() {
   return { hook, save: () => save(), fail: (error: Error) => fail(error) }
 }
 
-/** 切换作品前的等待：取消本作品全部运行，等活动列表里没有它们。 */
 function projectSwitchWait() {
   let returned = false
   const done = useWorkflowStore.getState().cancelProjectWorkflowsAndWait(projectPath).then(() => { returned = true })
   return { done, returned: () => returned }
 }
 
-/** 等待按 50ms 轮询活动列表；过几轮还没返回，就是在等。 */
 function afterSeveralPolls() {
   return new Promise<void>(resolve => setTimeout(resolve, 250))
 }
