@@ -11,7 +11,7 @@ function codesIn(files: string[], pattern: RegExp): string[] {
 
 export function secureFileSystemCodes(files: readonly string[]): string[] {
   const sources = files.filter(file => path.posix.dirname(file) === 'electron/security' && /\.(ts|m|cs|ps1)$/.test(file))
-  return codesIn(sources.map(file => path.resolve(file)), /SECURE_FS_[A-Z0-9_]+/g)
+  return codesIn([...sources, 'src/shared/file-helper.ts'].map(file => path.resolve(file)), /SECURE_FS_[A-Z0-9_]+/g)
 }
 
 export function externalFileGrantCodes(): string[] {

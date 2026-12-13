@@ -449,6 +449,7 @@ export default function CodeMirrorEditor({
     ".cm-selectionBackground, .cm-focused .cm-selectionBackground": { backgroundColor: "var(--sunken) !important" },
     ".cm-editor-annotation": { backgroundColor: "var(--sunken)", borderBottom: "2px solid var(--accent)" },
     ".cm-line": { padding: "0" },
+    ".cm-placeholder": { color: "var(--ink-3)" },
     ".cm-lp-paperhead": {
       padding: "8px 0 28px",
       textAlign: "center",

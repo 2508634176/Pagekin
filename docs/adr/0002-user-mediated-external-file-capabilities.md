@@ -21,7 +21,7 @@ exFAT 和 FAT 没有硬链接，规整旧提示词文件时改名会失败。新
 
 `test/helpers/external-file-read-codes.ts`（注释清理 M30 第 2 个 PR 迁入）：
 
-- `secureFileSystemCodes(files)` 的 `files` 必须取自 `repoSourceFiles('electron/security')`。函数再按 `electron/security` 目录和 `.ts`、`.m`、`.cs`、`.ps1` 扩展名筛一遍，所以传入列表是「安全文件层的全部源码」这一前提由调用方负责。
+- `secureFileSystemCodes(files)` 的 `files` 必须取自 `repoSourceFiles('electron/security')`。函数再按 `electron/security` 目录和 `.ts`、`.m`、`.cs`、`.ps1` 扩展名筛一遍，所以传入列表是「安全文件层的全部源码」这一前提由调用方负责。文件助手的码定义在 `src/shared/file-helper.ts`，不在这个目录里，由函数自己加上。
 
 ## 共享层口径（注释清理 #852 第 3 个 PR，src/shared）
 
