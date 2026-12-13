@@ -2084,7 +2084,7 @@ describe('AI 检查（蓝图正文对照时间线）', () => {
     it('说明待检查章还没有生效的时间线，按钮仍可点，不发检查请求', async () => {
       await renderPage(2)
       await check()
-      await expect.element(page.getByText('没有可对照的人物时间线。请先定稿一章再检查。')).toBeVisible()
+      await expect.element(page.getByText('待检查的章还没有适用的人物时间线，暂时没法对照。')).toBeVisible()
       await expect.element(page.getByText('先定稿一章，才有可对照的人物时间线')).not.toBeInTheDocument()
       await expect.element(page.getByRole('button', { name: 'AI 检查', exact: true })).toBeEnabled()
       expect(calls('graph-generation:execute')).toHaveLength(0)
@@ -2094,7 +2094,7 @@ describe('AI 检查（蓝图正文对照时间线）', () => {
       await renderPage(2)
       await act(async () => useLocaleStore.setState({ locale: 'en-US' }))
       await act(async () => page.getByRole('button', { name: 'AI check', exact: true }).click())
-      await expect.element(page.getByText('There is no character timeline to check against yet. Finalize a chapter first.')).toBeVisible()
+      await expect.element(page.getByText('No character timeline applies to these chapters yet, so there is nothing to check against.')).toBeVisible()
       await expect.element(page.getByRole('button', { name: 'AI check', exact: true })).toBeEnabled()
     })
   })

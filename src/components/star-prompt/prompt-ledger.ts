@@ -73,4 +73,6 @@ export function createPromptLedger({
   }
 }
 
+export const starWanted = ({ starDismissed, starClicked }: Pick<PromptLedger, 'starDismissed' | 'starClicked'>) => !starDismissed && !starClicked
+
 export const usePromptLedger = create<PromptLedger>()(createPromptLedger())

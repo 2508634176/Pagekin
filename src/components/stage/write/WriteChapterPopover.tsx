@@ -127,7 +127,7 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
           return
         default:
           // i18n-exempt: 启动结果的 message 是 chapter-write-launch 按文案语言写好的句子
-          setMessage(shownModelError() ? null : { text: outcome.message })
+          setMessage(outcome.message === shownModelError() ? null : { text: outcome.message })
           show()
       }
     } finally {

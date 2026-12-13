@@ -1010,6 +1010,26 @@ describe('知识库', () => {
     await vi.waitFor(() => expect(statusReads()).toBe(2))
   })
 
+  it('写作用的模型配好、检索模型没配时，知识库页才提检索模型', async () => {
+    const base = invoke.getMockImplementation()!
+    let embeddingConfigured = false
+    invoke.mockImplementation(async (channel, ...args) => channel === 'kb:get-vector-rebuild-status'
+      ? { embeddingConfigured, canRebuild: false, totalChunks: 9, vectorlessCount: 4, activeVectorDimension: 0 } : base(channel, ...args))
+    const suggestion = '配置检索模型后，还能按意思查找。'
+    useLLMStore.setState({ loaded: true, models: [], defaultModelId: null, defaultEmbeddingModelId: null })
+    await renderPage()
+    expect(document.body.textContent).toContain('可以按字词查找。')
+    expect(document.body.textContent).not.toContain(suggestion)
+
+    await act(async () => useLLMStore.setState({ defaultModelId: 'm1' }))
+    await vi.waitFor(() => expect(document.body.textContent).toContain(suggestion))
+
+    embeddingConfigured = true
+    await act(async () => useLLMStore.setState({ defaultEmbeddingModelId: 'bge' }))
+    await vi.waitFor(() => expect(document.body.textContent).toContain('有 4 段资料还不能按意思查找'))
+    expect(document.body.textContent).not.toContain(suggestion)
+  })
+
   it('知识库页没有重建索引；它在设置的检索模型页里', async () => {
     await renderPage()
     expect(button(/重建/)).toBeUndefined()
