@@ -8,10 +8,13 @@ const KEY = 'sk-first-model-fixture'
 const HOSTS = { deepseek: 'api.deepseek.com', openai: 'api.openai.com' }
 const COPY = {
   'zh-CN': { provider: 'deepseek', model: 'deepseek-v4-flash', add: '添加模型', form: '新建模型配置', save: '保存配置', keyPage: '去 DeepSeek 获取 API Key',
+    keyUrl: 'https://platform.deepseek.com/api_keys',
     failed: '连接失败：服务商拒绝了这个 API Key。请确认 Key 复制完整、没有多余空格，并且是这个服务商的 Key。', retry: '改一下再试', anyway: '仍然保存', connected: '「deepseek-v4-flash」已连通' },
   'en-US': { provider: 'openai', model: 'gpt-4.1', models: 'AI models', add: 'Add model', form: 'New model configuration', save: 'Save configuration', keyPage: 'Get an API key from OpenAI',
+    keyUrl: 'https://platform.openai.com/api-keys',
     failed: 'Connection failed: The provider rejected this API key. Make sure you copied the whole key with no extra spaces, and that it belongs to this provider.', retry: 'Edit and try again', anyway: 'Save anyway', connected: '“gpt-4.1” is connected' },
   'ja-JP': { provider: 'openai', model: 'gpt-4.1', models: 'AIモデル', add: 'モデルを追加', form: 'モデル設定を新規作成', save: '設定を保存', keyPage: 'OpenAI で API Key を取得',
+    keyUrl: 'https://platform.openai.com/api-keys',
     failed: /^接続できませんでした：/u, retry: '修正して再試行', anyway: 'このまま保存', connected: '「gpt-4.1」に接続できました' },
 }
 
@@ -100,7 +103,8 @@ const connect = locale => ({ model: false, run: async ({ app, page, shoot, invok
   const saved = (await invoke(page, 'llm:list-models')).map(({ provider, baseUrl, modelName }) => ({ provider, baseUrl, modelName }))
   assert.deepEqual(saved, [{ provider: copy.provider, baseUrl: form.baseUrl, modelName: copy.model }])
   assert.deepEqual(await tests(), [false, true], '每次点保存只测一次')
-  return { form, saved, opened: await opened(), ratios }
+  assert.deepEqual(await opened(), [copy.keyUrl], 'Key 链接打开默认服务商的后台')
+  return { form, saved, ratios }
 } })
 
 export const FIRST_MODEL_SCENARIOS = {

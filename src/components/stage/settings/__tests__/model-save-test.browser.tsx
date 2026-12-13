@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import { catalogNote } from '../../../../i18n/app-errors'
 import { copyLocale } from '../../../../i18n/core'
+import type { MessageKey } from '../../../../i18n/messages/en-US'
 import type { InterfaceLocale } from '../../../../i18n/types'
 import type { ConnectionTestResult, ModelProfile } from '../../../../shared/ipc-channels'
 import { useLayoutStore } from '../../../../stores/layout-store'
@@ -29,7 +30,9 @@ const SAVED = { id: 'saved', name: '主力', provider: 'deepseek', protocol: 'op
   baseUrl: 'https://api.deepseek.com', temperature: 0.7, maxTokens: 4096, purposes: ['generation'] } as ModelProfile
 const BGE = { ...SAVED, id: 'bge', name: 'BGE', provider: 'siliconflow', modelName: 'BAAI/bge-m3', baseUrl: 'https://api.siliconflow.cn/v1', purposes: ['embedding'] } as ModelProfile
 
-const failed = (key: 'error.connectionTestKeyRejected' | 'error.connectionTestModelNotFound' | 'error.connectionTestAddressNotFound', status: number): ConnectionTestResult => ({
+const RERANK = { ...BGE, id: 'rerank', name: '重排', modelName: 'BAAI/bge-reranker-v2-m3', purposes: ['rerank'] } as ModelProfile
+
+const failed = (key: MessageKey, status: number): ConnectionTestResult => ({
   success: false, failure: { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote(key, { status }) },
   request: { url: 'https://api.deepseek.com/v1/chat/completions', status, body: '' },
 })
@@ -355,5 +358,45 @@ describe('保存前先测连接（#1250 F2）', () => {
     await act(async () => host!.querySelector<HTMLButtonElement>('.stage-set-rerank-head')!.click())
     await click('添加重排模型')
     expect(stars()).toHaveLength(1)
+  })
+
+  const openRerank = async () => {
+    useLayoutStore.setState({ settingsSection: 'embedding' })
+    await mount([BGE, RERANK])
+    await act(async () => host!.querySelector<HTMLButtonElement>('.stage-set-rerank-head')!.click())
+    await click('编辑「重排」')
+  }
+
+  it('重排模型测通后也写「已连通」，不加 Star 条；「仍然保存」不写', async () => {
+    await openRerank()
+    await click('保存配置')
+    await expect.poll(() => button('保存配置')).toBeUndefined()
+    expect(host!.querySelector('[data-rerank-section]')!.textContent).toContain('「重排」已连通')
+    expect(stars()).toHaveLength(0)
+
+    testConnection.mockResolvedValue(failed('error.rerankTestHttpError', 401))
+    await click('编辑「重排」')
+    await click('保存配置')
+    await click('仍然保存')
+    await expect.poll(() => button('保存配置')).toBeUndefined()
+    expect(host!.textContent).not.toContain('已连通')
+  })
+
+  it.each([
+    ['重排服务拒绝', 'error.rerankTestHttpError', undefined, keyInput],
+    ['检索模型 401', 'error.connectionTestEmbeddingHttp', 401, keyInput],
+    ['检索模型 403', 'error.connectionTestEmbeddingHttp', 403, keyInput],
+    ['检索模型 404', 'error.connectionTestEmbeddingHttp', 404, baseUrlInput],
+  ] as const)('%s时，「改一下再试」把光标放进对应的输入框', async (_name, key, status, field) => {
+    testConnection.mockResolvedValue({ success: false, failure: { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote(key, status && { status }) } })
+    if (key === 'error.rerankTestHttpError') await openRerank()
+    else {
+      useLayoutStore.setState({ settingsSection: 'embedding' })
+      await mount([BGE])
+      await click('编辑「BGE」')
+    }
+    await click('保存配置')
+    await click('改一下再试')
+    expect(document.activeElement).toBe(field())
   })
 })

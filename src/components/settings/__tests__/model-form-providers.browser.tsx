@@ -90,3 +90,9 @@ it.each([
   expect(container!.textContent).toContain(expected)
   expect(container!.textContent).not.toContain('bigmodel 官方')
 })
+
+it('存的服务商不在列表里时，表单照常打开，不写官方地址提示', async () => {
+  await renderForm(['generation'], 'retired-provider' as ModelProfile['provider'])
+  expect(container!.querySelector('h3')?.textContent).toBe('编辑：Form model')
+  expect(container!.textContent).not.toContain('官方地址')
+})

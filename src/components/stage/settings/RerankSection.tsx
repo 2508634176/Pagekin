@@ -12,6 +12,7 @@ import { useUnsavedSettings } from '../../settings/unsaved-settings'
 import { useModelSection } from '../../settings/use-model-section'
 import { Button } from '../../ui/Button'
 import { DangerConfirm } from '../../ui/DangerConfirm'
+import ModelConnectedNotice from './ModelConnectedNotice'
 import ModelProfileList from './ModelProfileList'
 import { rerankStatus } from './rerank-status'
 
@@ -64,6 +65,7 @@ export default function RerankSection() {
                   `When gathering material or searching, up to ${RERANK_CANDIDATE_COUNT} ${pluralEn(RERANK_CANDIDATE_COUNT, 'passage')} of your manuscript are sent to the service you set here.`,
                   `資料収集や検索の際に、原稿から最大${RERANK_CANDIDATE_COUNT}段落を設定したリランクサービスに送信します。`,
                 )}</p>
+                {section.connectedModel && <ModelConnectedNotice model={section.connectedModel} />}
                 {section.models.length > 0 && (
                   <ModelProfileList
                     models={section.models}

@@ -42,10 +42,14 @@ const FIELD_BEHIND_FAILURE: Partial<Record<string, FixableField>> = {
   'error.connectionTestEmptyReply': 'modelName',
   'error.connectionTestAddressNotFound': 'baseUrl',
   'error.connectionTestWebPage': 'baseUrl',
+  'error.rerankTestHttpError': 'apiKey',
 } satisfies Partial<Record<MessageKey, FixableField>>
 
 function fieldToFix({ failure, request }: Extract<ConnectionTestResult, { success: false }>): FixableField {
-  return FIELD_BEHIND_FAILURE[failure?.note?.key ?? ''] ?? (request?.status === undefined ? 'baseUrl' : 'apiKey')
+  const known = FIELD_BEHIND_FAILURE[failure?.note?.key ?? '']
+  if (known) return known
+  if (request) return request.status === undefined ? 'baseUrl' : 'apiKey'
+  return [401, 403].includes(Number(failure?.note?.params?.status)) ? 'apiKey' : 'baseUrl'
 }
 
 const AUTO_DISCOVERY_DELAY_MS = 500
@@ -218,7 +222,8 @@ export function ModelForm({
   const embeddingOptions = normalizeEmbeddingOptions(model.embeddingOptions)
   const presetMap = new Map(presets.map((p) => [p.provider, p]))
   const preset = presetMap.get(model.provider)
-  const providerLabel = text(...PROVIDER_OPTIONS.find(({ provider }) => provider === model.provider)!.label)
+  const providerNames = PROVIDER_OPTIONS.find(({ provider }) => provider === model.provider)?.label
+  const providerLabel = providerNames && text(...providerNames)
   const keyPage = KEY_PAGES[model.provider]
   const providerOptions = PROVIDER_OPTIONS.filter(({ provider }) => usage === 'rerank'
     ? provider === 'custom' || Boolean(presetMap.get(provider)?.rerankModels?.length)
@@ -518,7 +523,7 @@ export function ModelForm({
           onChange={(e) => up('baseUrl', e.target.value)}
           placeholder="https://api.openai.com"
         />
-        {model.provider !== 'custom' && (
+        {providerLabel && model.provider !== 'custom' && (
           <p className="text-xs mt-1" style={{ color: 'var(--ink-3)' }}>
             {text(`已自动填入 ${providerLabel} 官方地址，如使用中转地址可手动修改`, `The official ${providerLabel} URL was filled automatically. Edit it when using a gateway.`, `${providerLabel} の公式アドレスを自動入力しました。中継先を使う場合は変更できます。`)}
           </p>

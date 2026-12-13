@@ -85,6 +85,8 @@ export function useModelSection(purposes: ModelProfile['purposes']) {
     }
   }
 
+  const savedModel = filtered.find(model => model.id === saved?.modelId)
+
   return {
     models: filtered,
     defaultId,
@@ -94,7 +96,8 @@ export function useModelSection(purposes: ModelProfile['purposes']) {
     setEditingModel,
     saving,
     confirmSave: (model: ModelProfile) => confirmSaveWhileGenerating(model.id, defaultModelId),
-    saved,
+    savedModel,
+    connectedModel: saved?.connected ? savedModel : undefined,
     add: () => startEditing(createDraft()),
     edit: (model: ModelProfile) => startEditing({ ...model }),
     cancelEdit: () => setEditingModel(null),
