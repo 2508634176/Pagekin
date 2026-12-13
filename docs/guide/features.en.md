@@ -127,9 +127,9 @@ On the "Writing skills" settings page, choose a local skill folder or a single S
 
 Only self-contained SKILL.md prompts are supported. Scripts, hooks, subagents, and tool requirements are not installed, so a skill cannot run code on your computer.
 
-### Anonymous usage statistics: see them or turn them off
+### Software Improvement Program: join or leave at any time
 
-In the Chinese interface, a notice explains this first, and nothing starts until you select "知道了" (Got it) or turn it on yourself in Settings. Once a week it sends which features you used and roughly how many finalized chapters your longest book has. For new users it also sends progress through setup and first writing. It never sends your writing, book titles, prompts, file paths, or API keys. Under Settings → About & updates you can see exactly what will be sent next and turn it off at any time. For the full list, see [Does Pagekin collect usage data?](faq.en.md#does-pagekin-collect-usage-data)
+The Chinese interface asks first, and nothing starts until you select "参与" (Join) or turn it on yourself in Settings. After you join, Pagekin sends your feature usage anonymously once a week, to help us decide what to improve and what to remove. It also sends a few general facts, such as the version, the system, and a chapter-count range, plus progress through setup and first writing for new users. It does not send your writing, book titles, prompts, file paths, or API keys. Under Settings → About & updates you can see exactly what will be sent next and leave at any time. For the full list, see [What does the Software Improvement Program send?](faq.en.md#what-does-the-software-improvement-program-send)
 
 ### Dark theme and three interface languages
 

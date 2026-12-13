@@ -30,8 +30,8 @@ export async function starMotion(page) {
   return { normal, reduced: await name() }
 }
 
-export async function contrastRatios(page, selectors) {
-  const ratios = await contrastFailures(page, selectors.map(selector => [selector, 22]), '[data-shell-presentation="stage"] ')
+export async function contrastRatios(page, selectors, scope = '[data-shell-presentation="stage"] ') {
+  const ratios = await contrastFailures(page, selectors.map(selector => [selector, 22]), scope)
   for (const selector of selectors) assert.ok(ratios.some(entry => entry.selector === selector), `量到 ${selector}`)
   for (const entry of ratios) assert.ok(entry.ratio >= 4.5, `${entry.selector} 对比度 ${entry.ratio} 不到 4.5`)
   return ratios.map(({ selector, text, ratio }) => ({ selector, text, ratio }))

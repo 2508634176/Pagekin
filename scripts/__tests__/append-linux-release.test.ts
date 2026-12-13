@@ -133,6 +133,20 @@ describe('写入', () => {
     expect(github.state.release.body).toBe(body)
   })
 
+  it('说明里有中英两份软件改进计划，重复运行不加第二遍', async () => {
+    await verify()
+    await publish()
+    await verify()
+    await publish()
+    const { body } = github.state.release
+    expect(body.split('### 参与软件改进计划')).toHaveLength(2)
+    expect(body.split('### Software Improvement Program')).toHaveLength(2)
+    expect(body.indexOf('### 参与软件改进计划')).toBeGreaterThan(body.indexOf(digest('deb')))
+    expect(body).toContain('docs/guide/faq.zh.md#参与软件改进计划会发送什么')
+    expect(body).toContain('docs/guide/faq.en.md#what-does-the-software-improvement-program-send')
+    expect(body).not.toMatch(/收集|stats\.orz\.md/)
+  })
+
   it('已经发过时再跑，什么都不写', async () => {
     await verify()
     await publish()
