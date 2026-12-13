@@ -69,9 +69,9 @@ export default function UsageStatsContents({ view }: { view: AvailableView }) {
   return (
     <div className="usage-stats-contents">
       {view.state !== 'stopped' && <p>{text(
-        '除了功能用没用过，还有书童版本、系统、章数区间等少量概况。新用户另发首次配置和写作的进度，以及首次连接失败的类别。每一项都列在下面。',
-        'Besides whether each feature was used, a few general facts are sent, such as the Pagekin version, your system and a chapter-count range. For new users, progress through setup and first writing and the kind of first connection failure are also sent. Every item is listed below.',
-        '各機能を使ったかどうかのほか、書童のバージョン、OS、章数の範囲などの概要を少し送ります。新規ユーザーの場合は、最初の設定と執筆の進み具合、最初の接続失敗の種類も送ります。すべての項目を下に示します。',
+        '除了功能用没用过，还有书童版本、系统、章数区间等少量概况。新用户另发首次配置和写作的进度，以及首次连接测试的结果。每一项都列在下面。',
+        'Besides whether each feature was used, a few general facts are sent, such as the Pagekin version, your system and a chapter-count range. For new users, progress through setup and first writing and the result of the first connection test are also sent. Every item is listed below.',
+        '各機能を使ったかどうかのほか、書童のバージョン、OS、章数の範囲などの概要を少し送ります。新規ユーザーの場合は、最初の設定と執筆の進み具合、最初の接続テストの結果も送ります。すべての項目を下に示します。',
       )}</p>}
       <p>{text(
         '不带设备编号。书童的接收程序不读取也不保存 IP。接收服务 Cloudflare 在境外，会自己保留约 30 天含 IP 的连接记录。',
@@ -89,7 +89,7 @@ export default function UsageStatsContents({ view }: { view: AvailableView }) {
         <>
           <p className="usage-stats-heading">{view.state === 'on'
             ? text('下一次要发的原文（这一周还没过完）', 'Exactly what will be sent next (this week is not over yet)', '次に送る内容（今週はまだ途中です）')
-            : text('参与后会发的原文', 'Exactly what would be sent after you join', '参加した場合に送る内容')}</p>
+            : text('发送内容示例（参与后按实际使用情况填写）', 'Example of what is sent (filled in from your actual use after you join)', '送信内容の例（参加後は実際の使用状況が入ります）')}</p>
           {view.upcoming.map(report => <Report key={report.id} report={report} />)}
         </>
       )}

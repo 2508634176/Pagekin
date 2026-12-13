@@ -5,6 +5,7 @@ import { page, userEvent } from 'vitest/browser'
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { copyLocale } from '../../../i18n/core'
 import { APPEARANCE_STORAGE_KEY } from '../../../shared/appearance-profile'
 import type { UsageReport } from '../../../shared/usage-report'
 import type { UsageStatsView } from '../../../shared/usage-stats'
@@ -232,7 +233,7 @@ describe('设置里的开关', () => {
     ['en-US', 'View details', 'Example of what is sent', 'First successful generation model test', 'the result of the first connection test'],
     ['ja-JP', '詳しい内容を見る', '送信内容の例', '生成モデルの接続テストに初めて成功した', '最初の接続テストの結果'],
   ] as const)('%s：没参与时预览标成示例，参与后才说是原文', async (interfaceLocale, reveal, example, connected, result) => {
-    useLocaleStore.setState({ interfaceLocale, locale: interfaceLocale })
+    useLocaleStore.setState({ interfaceLocale, locale: copyLocale(interfaceLocale) })
     const headings = () => [...host.querySelectorAll('.usage-stats-heading')].map(heading => heading.textContent)
     for (const state of ['unasked', 'off'] as const) {
       view = seen(state)

@@ -2,7 +2,7 @@ import type { IpcMain } from 'electron'
 import { ignoreFailureSync } from '../../../src/shared/ignore-failure'
 import type { WireFailure } from '../../../src/shared/failure'
 import type { FinalizationIpcResult } from '../../../electron/services/finalization-service'
-import type { AllInvokeChannels } from '../../../src/shared/ipc-channels'
+import type { AllInvokeChannels, ModelProfile } from '../../../src/shared/ipc-channels'
 import type { UsedFeature } from '../../../src/shared/usage-stats'
 import type { ConnectionFailure, NewcomerStep } from './state'
 
@@ -48,6 +48,9 @@ export function connectionFailureOf({ code, note }: Pick<WireFailure, 'code' | '
   return FAILURE_BY_CODE[code] ?? (note ? FAILURE_BY_NOTE[note.key] : undefined) ?? 'other'
 }
 
+const testsGeneration = ({ purposes }: ModelProfile) =>
+  purposes.includes('generation') && !purposes.includes('embedding') && !purposes.includes('rerank')
+
 const RULES: Rules = {
   'generation:begin': ([request]) => request.operation === 'chapter-draft' && !request.batchId ? [using('usedSingleChapter')] : [],
   'generation:begin-batch': () => [using('usedBatchWriting')],
@@ -62,8 +65,10 @@ const RULES: Rules = {
   'project:open': (_args, result) => result.success ? [WORK_CHANGED] : [],
   'fs:write-file': (_args, result) => result.success ? [WORK_CHANGED] : [],
   'llm:save-model': ([model], result) => result.success && model.purposes.includes('generation') ? [reaching('model_configured')] : [],
-  'llm:test-connection': (_args, result) =>
-    result.success || !result.failure ? [] : [{ kind: 'connection-failed', failure: connectionFailureOf(result.failure as WireFailure) }],
+  'llm:test-connection': ([model], result) => {
+    if (result.success) return testsGeneration(model) ? [reaching('model_connected')] : []
+    return result.failure ? [{ kind: 'connection-failed', failure: connectionFailureOf(result.failure as WireFailure) }] : []
+  },
   'generation:commit-draft': () => [reaching('first_draft')],
   'db:draft-create': ([draft], result) => result.success && draft.source === 'write' ? [reaching('first_draft')] : [],
   'finalization:commit': (_args, result) => result.committed ? [WORK_CHANGED, reaching('first_finalized')] : [],
