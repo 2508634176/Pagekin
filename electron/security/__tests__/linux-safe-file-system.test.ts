@@ -1,13 +1,23 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { listTemporaryDirectory } from '../../../test/helpers/temporary-directory'
 import {
   captureSecureRootIdentity,
   createSecureFileSystem,
   createSecureFileCapability,
 } from '../windows-safe-file-system'
+
+const disk = vi.hoisted(() => ({ beforeChange: () => {} }))
+vi.mock('node:fs/promises', async importOriginal => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>()
+  const watched = <Args extends unknown[], Result>(call: (...args: Args) => Result) => (...args: Args): Result => {
+    disk.beforeChange()
+    return call(...args)
+  }
+  return { ...actual, open: watched(actual.open), link: watched(actual.link), rename: watched(actual.rename), unlink: watched(actual.unlink) }
+})
 
 describe.runIf(process.platform === 'linux')('Linux 安全文件层', () => {
   let root: string
@@ -19,6 +29,7 @@ describe.runIf(process.platform === 'linux')('Linux 安全文件层', () => {
   })
 
   afterEach(() => {
+    disk.beforeChange = () => {}
     fs.rmSync(root, { recursive: true, force: true })
   })
 
@@ -130,7 +141,7 @@ describe.runIf(process.platform === 'linux')('Linux 安全文件层', () => {
     expect(await system().readText(capability('正文/旧稿.md'))).toBe('雾钟响了四次。')
   })
 
-  it('换上新内容后目录落盘失败，报告提交状态未知', async () => {
+  it.skipIf(process.getuid?.() === 0)('换上新内容后目录落盘失败，报告提交状态未知', async () => {
     const directory = path.join(root, 'nested')
     fs.writeFileSync(path.join(directory, 'chapter.txt'), 'old', 'utf8')
     fs.chmodSync(directory, 0o300)
@@ -143,7 +154,7 @@ describe.runIf(process.platform === 'linux')('Linux 安全文件层', () => {
     }
   })
 
-  it('没有权限打开的文件报打开失败', async () => {
+  it.skipIf(process.getuid?.() === 0)('没有权限打开的文件报打开失败', async () => {
     fs.chmodSync(path.join(root, 'secret.txt'), 0o000)
     await expect(system().readText(capability('secret.txt'))).rejects.toThrow(/^SECURE_FS_OPEN_FAILED$/)
   })
@@ -156,5 +167,45 @@ describe.runIf(process.platform === 'linux')('Linux 安全文件层', () => {
 
   it('不能把根目录本身当文件写', async () => {
     await expect(system().writeTextAtomically(capability(''), 'x')).rejects.toThrow(/^SECURE_FS_INVALID_PATH$/)
+  })
+
+  it.each([1, 2, 3])('改名时第 %i 步之前别的程序存了新内容，新内容不会丢', async step => {
+    const source = path.join(root, 'draft.json')
+    fs.writeFileSync(source, '旧内容', 'utf8')
+    const external = path.join(root, 'editor.tmp')
+    fs.writeFileSync(external, '外部编辑', 'utf8')
+    let steps = 0
+    disk.beforeChange = () => {
+      steps += 1
+      if (steps === step) fs.renameSync(external, source)
+    }
+    await system().renameWithoutReplacing(capability('draft.json'), 'draft.bak')
+    const kept = ['draft.json', 'draft.bak', 'editor.tmp'].map(name => path.join(root, name)).filter(file => fs.existsSync(file))
+    expect(kept.map(file => fs.readFileSync(file, 'utf8'))).toContain('外部编辑')
+  })
+
+  it('原文件不在时改名失败，不留下空文件', async () => {
+    await expect(system().renameWithoutReplacing(capability('gone.json'), 'gone.bak')).rejects.toThrow(/^SECURE_FS_NOT_FOUND$/)
+    expect(fs.existsSync(path.join(root, 'gone.bak'))).toBe(false)
+  })
+
+  it('复验租约时，新内容只有自己能读', async () => {
+    const target = path.join(root, 'chapter.txt')
+    fs.writeFileSync(target, 'old', 'utf8')
+    fs.chmodSync(target, 0o644)
+    const modes: number[] = []
+    await system().writeTextAtomically(capability('chapter.txt'), 'new', () => {
+      for (const { name } of listTemporaryDirectory(root)) {
+        if (name.startsWith('.pagekin-')) modes.push(fs.statSync(path.join(root, name)).mode & 0o777)
+      }
+    })
+    expect(modes).toEqual([0o600])
+    expect(fs.statSync(target).mode & 0o777).toBe(0o644)
+  })
+
+  it('列目录时略过名字用不了的文件，其余照常列出', async () => {
+    fs.writeFileSync(path.join(root, 'nested', 'notes: draft.md'), '')
+    fs.writeFileSync(path.join(root, 'nested', '第1章.md'), '')
+    expect(await system().listDirectory(capability('nested'))).toEqual([{ name: '第1章.md', isDirectory: false }])
   })
 })
