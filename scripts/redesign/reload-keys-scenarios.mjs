@@ -136,5 +136,7 @@ export const RELOAD_KEYS_SCENARIOS = {
     for (const [label, result] of Object.entries(pressed)) assert.deepEqual(result, { reloaded: false, kept: true, devTools: false }, `按「${label}」后未保存的正文：${JSON.stringify(measured)}`)
     if (!edit.skipped) assert.deepEqual(edit, { copied: true, pasted: true, undone: true }, '复制、粘贴、撤销后的正文全文')
     return measured
+  }, after: async ({ page }) => {
+    await stage.saveProse(page)
   } },
 }
