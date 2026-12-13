@@ -214,6 +214,7 @@ export function primaryButtons(page) {
     .map(button => button.textContent.trim()))
 }
 
+export const providerSelect = page => root(page).locator('select:has(option[value="deepseek"])')
 export const modelMissingNotice = page => root(page).getByRole('status').filter({ hasText: '还没有连接 AI 模型' })
 
 export function overviewBars(page, name) {

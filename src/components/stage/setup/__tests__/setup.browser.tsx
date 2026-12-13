@@ -382,14 +382,14 @@ describe('设定页', () => {
     await act(async () => root!.unmount())
     host!.remove()
 
-    useLLMStore.setState({ loaded: true, defaultModelId: null })
+    useLLMStore.setState({ loaded: true, models: [], defaultModelId: null })
     project({ coreOutline: '雾钟提前一刻响起。' })
     await mount()
     expect(byName('AI 补全其余设定')?.disabled).toBe(true)
     expect(byName('AI 生成「核心大纲」')?.disabled).toBe(true)
     expect(host!.textContent).toContain('还没有连接 AI 模型')
     await click(byName('添加模型'))
-    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm' })
+    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: true })
   })
 
   it('基本设定八项不用点开就能改；叙事视角、故事结构恒有值，不标「未填」', async () => {

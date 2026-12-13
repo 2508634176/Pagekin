@@ -68,6 +68,7 @@ beforeEach(() => {
   invoke = vi.fn<Invoke>(async (channel, ...args) => {
     if (channel === 'config:get') return {}
     if (channel === 'llm:list-models') return models
+    if (channel === 'llm:test-connection') return { success: true }
     if (channel === 'llm:save-model') { models = [...models, args[0] as ModelProfile]; return { success: true } }
     if (channel === 'llm:set-default-rerank-model') return { success: true }
     if (channel === 'llm:delete-model') { models = models.filter(model => model.id !== args[0]); return { success: true, defaultModelId: null, defaultEmbeddingModelId: 'embedding', defaultRerankModelId: null } }

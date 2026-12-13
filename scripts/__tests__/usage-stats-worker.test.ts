@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildUsageStatsWorker } from '../build-usage-stats-worker.mjs'
 import { SUMMARY_SQL, toCsv } from '../../workers/usage-stats/export-summary.mjs'
-import type { UsageReport } from '../../src/shared/usage-report'
+import type { UsageReport, UsageReportFields } from '../../src/shared/usage-report'
 import sourceWorker, { type UsageStatsEnv } from '../../workers/usage-stats/index'
 
 const Database = createRequire(import.meta.url)('better-sqlite3') as typeof import('better-sqlite3')
@@ -35,9 +35,9 @@ const weekly = (fields: Record<string, unknown> = {}) => ({
     ...fields,
   },
 })
-const step = (): UsageReport => ({
+const step = (reached: UsageReportFields<'newcomer_step'>['step'] = 'model_configured'): UsageReport => ({
   formatVersion: 1, kind: 'newcomer_step', id: reportId(),
-  fields: { appVersion: '1.5.6', platform: 'windows', step: 'model_configured' },
+  fields: { appVersion: '1.5.6', platform: 'windows', step: reached },
 })
 
 describe.each([['源码', sourceWorker], ['打包后的单文件', bundledWorker]])('统计接收端：%s', (_name, worker) => {
@@ -89,6 +89,13 @@ describe.each([['源码', sourceWorker], ['打包后的单文件', bundledWorker
 
   it('收下 Linux 发来的报告', async () => {
     const report = weekly({ platform: 'linux' })
+
+    expect((await send(report)).status).toBe(204)
+    expect(rows()).toMatchObject([{ id: report.id, fields: JSON.stringify(report.fields) }])
+  })
+
+  it('收下新用户第一次测通模型的报告', async () => {
+    const report = step('model_connected')
 
     expect((await send(report)).status).toBe(204)
     expect(rows()).toMatchObject([{ id: report.id, fields: JSON.stringify(report.fields) }])
@@ -280,8 +287,9 @@ describe('汇总导出', () => {
   })
 
   it('新用户进度按保留期内的总数给出', () => {
-    const csv = toCsv(summarize(times(12, step)))
-    expect(csv).toContain('all,newcomer_step,retained,step,model_configured,10\n')
+    const csv = toCsv(summarize([...times(23, () => step('model_configured')), ...times(12, () => step('model_connected'))]))
+    expect(csv).toContain('all,newcomer_step,retained,step,model_configured,20\n')
+    expect(csv).toContain('all,newcomer_step,retained,step,model_connected,10\n')
     expect(csv).not.toContain('00000000-')
   })
 })

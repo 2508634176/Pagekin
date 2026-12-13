@@ -34,6 +34,7 @@ async function openFixtureModelSuggestions({ page, fake }, locale) {
 async function openNewModelForm(page) {
   await stage.openSettings(page)
   await stage.root(page).getByRole('button', { name: '添加模型', exact: true }).first().click()
+  await stage.providerSelect(page).selectOption('openai')
 }
 
 const THREAD = Object.freeze({ title: '雾钟为何提前', type: '主线', targetStartChapter: 1, targetEndChapter: 6, authorIntent: '钟声提前一刻与三十年前的沉船有关。' })

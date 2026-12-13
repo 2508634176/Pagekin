@@ -282,6 +282,11 @@ export async function startFakeModel(diagnostics) {
     const content = kind === 'character-state' && brokenCharacterState ? '角色状态暂时无法整理。' : reply.content
     chats.push({ kind, model: body.model, messages: body.messages, maxTokens: body.max_tokens ?? body.max_completion_tokens })
     record(kind, prompt.slice(0, 120).replace(/\s+/g, ' '))
+    if (body.stream !== true) {
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+        .end(JSON.stringify({ choices: [{ message: { content }, finish_reason: 'stop' }] }))
+      return
+    }
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
     if (kind === 'character-state' && droppedCharacterStates > 0) {
       droppedCharacterStates--

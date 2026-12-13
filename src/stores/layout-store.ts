@@ -19,6 +19,7 @@ export interface LayoutFields {
   sidebarView: SidebarView
   settingsOpen: boolean
   settingsSection: SettingsSection
+  addModelRequested: boolean
   newProjectOpen: boolean
   exportOpen: boolean
   importNovelOpen: boolean
@@ -39,6 +40,7 @@ export const useLayoutStore = create<LayoutState>()((set) => ({
   sidebarView: 'project',
   settingsOpen: false,
   settingsSection: 'llm',
+  addModelRequested: false,
   newProjectOpen: false,
   exportOpen: false,
   importNovelOpen: false,

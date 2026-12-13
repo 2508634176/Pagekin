@@ -15,7 +15,7 @@ const watchRoomy = (onChange: () => void) => {
   return () => query.removeEventListener('change', onChange)
 }
 
-export default function SpinePrompt({ stages }: { stages: readonly StageStatus[] }) {
+export default function SpinePrompt({ stages, settingsOpen = false }: { stages: readonly StageStatus[]; settingsOpen?: boolean }) {
   const ledger = usePromptLedger()
   const locale = useLocaleStore(activeInterfaceLocale)
   const running = useChapterGenerating()
@@ -23,7 +23,8 @@ export default function SpinePrompt({ stages }: { stages: readonly StageStatus[]
   const waiting = useUsageStats(state => state.asking)
   const { recordSpineShown } = ledger
   const finalized = stages.flatMap(status => status.stage === 'manuscript' ? [status.finalized] : [])[0] ?? 0
-  const id = roomy && !waiting ? spinePrompt({ finalized, running, locale, ledger }) : null
+  const due = roomy && !waiting ? spinePrompt({ finalized, running, locale, ledger }) : null
+  const id = due === 'star-ch3' && settingsOpen ? null : due
 
   useEffect(() => {
     if (id) recordSpineShown(id)

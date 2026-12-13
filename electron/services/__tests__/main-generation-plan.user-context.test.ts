@@ -62,7 +62,7 @@ const OUTLINE_PROMPT = chapterNineOutlinePrompt()
 const outlineTask = (content = OUTLINE_PROMPT): GenerationTask => draftShortOutlineTask('zh-CN', content)
 
 function deepseekProfile(userContextWindowTokens?: number | null): ModelProfile {
-  const draft = { ...createModelProfileDraft({ id: 'deepseek-作者', purposes: ['generation'] }), name: 'DeepSeek', apiKey: 'sk-synthetic' }
+  const draft = { ...createModelProfileDraft({ id: 'deepseek-作者', purposes: ['generation'], locale: 'en-US' }), name: 'DeepSeek', apiKey: 'sk-synthetic' }
   const selected = applyModelProfileSelection(draft, { provider: 'deepseek', protocol: 'openai',
     baseUrl: 'https://api.deepseek.com', modelName: 'deepseek-v4-flash' })
   if (userContextWindowTokens === undefined) return selected
