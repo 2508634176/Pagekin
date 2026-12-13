@@ -21,7 +21,7 @@ let saved: Record<string, unknown>
 async function restore(edits: Partial<UnsavedEdits>) {
   saved['unsaved-edits:read'] = { version: 1, tabs: [], ledgers: [], ...edits }
   const pending = await readUnsavedEditsToRestore(PROJECT, SESSION)
-  const restored = restoreUnsavedEdits(pending!)
+  const restored = restoreUnsavedEdits(pending)
   restored.openTabs()
   return restored
 }
@@ -100,6 +100,12 @@ describe('把留存放回编辑器', () => {
       ['角色名单 · 未保存副本', '林岚\n年龄：21\n位置：灯室\n\n新来的\n姓名：新来的\n年龄：9'],
       ['蓝图 · 未保存副本', '第 2 章\n章节标题：我的题\n出场人物：林岚、沈砺\n本章起点：门外'],
     ])
+  })
+
+  it('稿子已经定稿，留存给副本，不接回可编辑的标签', async () => {
+    saved['db:draft-get-full'] = { id: 3, chapterNumber: 3, status: 'finalized', content: '旧' }
+    await restore({ tabs: [{ kind: 'resource', uri: 'ai-novel://draft/3', name: '第 3 章', content: '没存的', savedContent: '旧' }] })
+    expect(useEditorStore.getState().tabs).toEqual([expect.objectContaining({ unsavedCopy: true, content: '没存的' })])
   })
 
   it('已经开着的同一篇不会被盖掉，留存给副本', async () => {

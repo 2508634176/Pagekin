@@ -199,9 +199,12 @@ describe('project close lifecycle', () => {
       expect(writes()[0][2]).toMatchObject({ tabs: [tab], ledgers: [{ key: 'config', entry: config }] })
     })
 
-    it('留存读不出来时作品照常打开，这次不接管，文件留到下次', async () => {
+    it.each([
+      ['读不出来', () => { throw new Error('EACCES') }],
+      ['放不回编辑器', () => ({ version: 1, tabs: [], ledgers: [{ key: 'config', entry: { baseValue: null, draftValue: null } }] })],
+    ])('留存%s时作品照常打开，这次不接管，文件留到下次', async (_name, read) => {
       const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined)
-      await expect(openWith(() => { throw new Error('EACCES') })).resolves.toBe(true)
+      await expect(openWith(read)).resolves.toBe(true)
       expect(useProjectStore.getState().currentProject?.path).toBe(project('B').path)
       useEditorStore.getState().openFile({ id: 'x', name: 'x', type: 'chapter', content: '一', savedContent: '', dirty: true, projectKey: project('B').path })
       useEditorStore.getState().closeTab('x')

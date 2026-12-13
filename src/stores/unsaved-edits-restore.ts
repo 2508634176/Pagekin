@@ -36,9 +36,8 @@ async function readSavedResource(uri: string, session: ProjectSessionContext): P
   }
 }
 
-export async function readUnsavedEditsToRestore(project: ProjectData, session: ProjectSessionContext): Promise<UnsavedEditsToRestore | null> {
-  const edits = await ipc.invoke('unsaved-edits:read', session.projectId)
-  if (!edits) return null
+export async function readUnsavedEditsToRestore(project: ProjectData, session: ProjectSessionContext): Promise<UnsavedEditsToRestore> {
+  const edits = await ipc.invoke('unsaved-edits:read', session.projectId) ?? { version: 1, tabs: [], ledgers: [] }
   const resources = new Map<string, SavedResource>()
   for (const tab of edits.tabs) {
     if (tab.kind !== 'resource' || resources.has(tab.uri)) continue

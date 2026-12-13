@@ -711,18 +711,21 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         const { land } = await import('./navigation/stage-navigation')
         const { claimUnsavedEdits } = await import('./unsaved-edits-mirror')
         const { readUnsavedEditsToRestore, restoreUnsavedEdits } = await import('./unsaved-edits-restore')
-        const unsaved = await readUnsavedEditsToRestore(result.project, openedProjectSession).then(
-          pending => ({ pending }),
-          (error: unknown) => {
-            console.error('[UnsavedEdits] 上次没保存的内容读不出来，留存保留到下次打开:', error)
-            return null
-          },
-        )
+        const keepForNextOpen = (error: unknown) => {
+          console.error('[UnsavedEdits] 上次没保存的内容放不回编辑器，留存保留到下次打开:', error)
+          return null
+        }
+        const unsaved = await readUnsavedEditsToRestore(result.project, openedProjectSession).catch(keepForNextOpen)
         if (!isLatestRequest() || !sameRendererProject(rendererProject, get().currentProject)) return false
         if (rendererProjectPath) {
           useEditorStore.getState().clearProjectTabs(rendererProjectPath)
         }
-        const restoredEdits = unsaved?.pending ? restoreUnsavedEdits(unsaved.pending) : undefined
+        let restoredEdits: ReturnType<typeof restoreUnsavedEdits> | null = null
+        try {
+          restoredEdits = unsaved && restoreUnsavedEdits(unsaved)
+        } catch (error) {
+          keepForNextOpen(error)
+        }
         set((state) => ({
           currentProject: { ...result.project!, novelConfig: restoredEdits?.config ?? (preparedTransition?.decision === 'discard'
             && rendererProjectPath && sameProjectPathKey(rendererProjectPath, result.project!.path)
@@ -730,7 +733,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
           projectSessionEpoch: state.projectSessionEpoch + 1,
         }))
         restoredEdits?.openTabs()
-        if (unsaved) claimUnsavedEdits(openedProjectSession, restoredEdits?.rosterRevisions)
+        if (restoredEdits) claimUnsavedEdits(openedProjectSession, restoredEdits.rosterRevisions)
         land()
         const partialLoadWarnings: string[] = []
         try {
