@@ -3,6 +3,7 @@ import { POV_OPTIONS, STRUCTURE_OPTIONS } from '../components/stage/setup/setup-
 import { BLUEPRINT_BRIDGE_FIELDS } from '../shared/blueprint-bridge-fields'
 import { sameSavedValue, type UnsavedLedger } from '../shared/unsaved-edits'
 import { parseStructuredRelationships } from '../shared/relationship-presentation'
+import { getChapterRoleLabels } from '../shared/chapter-role'
 import { getCharacterRoleLabels } from '../shared/character-role'
 import { chapterLabel } from '../shared/chapter-label'
 import type { LocalizedText } from '../i18n/core'
@@ -82,6 +83,10 @@ function valueText(key: string, field: string, value: unknown, text: LocalizedTe
   if (key === 'character-editor-drafts' && field === 'role') {
     const { zhCN, enUS, jaJP } = getCharacterRoleLabels(value)
     return text(zhCN, enUS, jaJP)
+  }
+  if (key === 'chapter-card-editor' && field === 'role') {
+    const labels = getChapterRoleLabels(value)
+    if (labels) return text(labels.zhCN, labels.enUS, labels.jaJP)
   }
   if (key === 'character-editor-drafts' && field === 'relationships') {
     const relationships = String(value ?? '')

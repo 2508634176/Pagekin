@@ -145,7 +145,7 @@
 
 ### `src/components/stage/chapter/chapter-tab-routing.ts`
 
-- `isProseDocumentTab`：不由单章视图承接的正文标签：运行侧页「继续编辑」打开的恢复候选、已经合并或放弃只能查看的修稿，与作品目录里的文件。
+- `isProseDocumentTab`：不由单章视图承接的正文标签：运行侧页「继续编辑」打开的恢复候选、已经合并或放弃只能查看的修稿、未保存副本（`unsavedCopy`，[ADR-0062](0062-keep-unsaved-edits-on-disk.md)），与作品目录里的文件。副本只能看和复制，不能保存，没有 `filePath` 也不算待写章。
 - `isChapterViewTab`：正文类标签里由单章视图承接的：一稿草稿或定稿（ai-novel://draft/、ai-novel://manuscript/），以及待写章（没有 filePath）。
 - `openDraftInChapterView`：这一章的某一稿在单章视图里打开（已开就切过去），标签名按章号与蓝图标题。
 - `epoch`：作者从这里起有没有去过别处：切过标签（哪怕又切回原处，只比较前后两刻看不出来）或点了章、阶段、资料页（那边可能还在读，标签没变）。
