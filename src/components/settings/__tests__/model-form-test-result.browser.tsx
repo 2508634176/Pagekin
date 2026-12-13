@@ -38,7 +38,7 @@ const model: ModelProfile = {
 
 const renderFailedTest = (locale: Locale, failure: Failure) => renderTest(locale, async () => ({ success: false, failure }))
 
-async function renderTest(locale: Locale, testConnection: () => Promise<{ success: boolean; failure?: Failure }>) {
+async function renderForm(locale: Locale, testConnection: () => Promise<{ success: boolean; failure?: Failure }>) {
   useLocaleStore.setState({ locale })
   useLLMStore.setState({ testConnection: vi.fn(testConnection) })
   container = document.createElement('div')
@@ -55,6 +55,10 @@ async function renderTest(locale: Locale, testConnection: () => Promise<{ succes
       presets={BUILTIN_PRESETS}
     />,
   ))
+}
+
+async function renderTest(locale: Locale, testConnection: () => Promise<{ success: boolean; failure?: Failure }>) {
+  await renderForm(locale, testConnection)
   await act(async () => page.getByRole('button', { name: locale === 'en-US' ? 'Test connection' : '测试连接' }).click())
 }
 
@@ -93,7 +97,7 @@ describe('model connection test result (#484)', () => {
   })
 })
 
-describe('测试连接成功后的 Star 条（#1220）', () => {
+describe('模型表单里的 Star 条（#1220、#1248）', () => {
   const PROMPT = '如果书童帮到了你，请在 GitHub 点个 Star，这对我们意义重大'
   const strip = () => container!.querySelector<HTMLElement>('.star-strip')
   const click = (name: string) => act(async () => page.elementLocator(container!).getByRole('button', { name, exact: true }).click())
@@ -103,43 +107,54 @@ describe('测试连接成功后的 Star 条（#1220）', () => {
     return invoke
   }
 
-  it('成功后出现在结果框下面；结果框 3 秒后收起，Star 条留着让人点', async () => {
+  it('没测试、测试中、失败、成功时都有一条，排在表单最后；结果夹在按钮和它之间，按钮不动', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    await renderTest('zh-CN', async () => ({ success: true }))
-    expect(strip()?.querySelector('.star-strip-text')?.textContent).toBe(PROMPT)
-    expect(strip()?.previousElementSibling?.textContent).toBe('连接成功')
-    await act(async () => vi.advanceTimersByTime(3000))
-    expect(container!.textContent).not.toContain('连接成功')
-    expect(strip()).not.toBeNull()
-  })
-
-  it('失败时不出现；成功过再测，测试中和失败后都收起', async () => {
     let finish: (result: { success: boolean; failure?: Failure }) => void = () => undefined
-    await renderTest('zh-CN', () => new Promise(resolve => { finish = resolve }))
-    expect(strip()).toBeNull()
-    await act(async () => finish({ success: true }))
-    expect(strip()).not.toBeNull()
-    await click('测试连接')
-    expect(strip()).toBeNull()
-    await act(async () => finish({ success: false, failure: { code: 'MODEL_OUTPUT_LIMIT_INVALID' } }))
-    expect(container!.textContent).toContain('连接失败')
-    expect(strip()).toBeNull()
+    await renderForm('zh-CN', () => new Promise(resolve => { finish = resolve }))
+    const buttonTops = () => ['测试', '保存配置'].map(name => page.getByRole('button', { name }).element().getBoundingClientRect().top)
+    const tops = buttonTops()
+    const expectStrip = (result: RegExp | null) => {
+      expect(container!.querySelectorAll('.star-strip')).toHaveLength(1)
+      expect(strip()!.querySelector('.star-strip-text')?.textContent).toBe(PROMPT)
+      expect(strip()!.nextElementSibling).toBeNull()
+      const above = strip()!.previousElementSibling!.textContent
+      if (result) expect(above).toMatch(result)
+      else expect(above).toContain('保存配置')
+      expect(buttonTops()).toEqual(tops)
+    }
+    expectStrip(null)
+    for (const [result, shown] of [
+      [{ success: false, failure: { code: 'MODEL_OUTPUT_LIMIT_INVALID' } }, /^连接失败：/u],
+      [{ success: true }, /^连接成功$/u],
+    ] as const) {
+      await click('测试连接')
+      expectStrip(null)
+      await act(async () => finish(result))
+      expectStrip(shown)
+      await act(async () => vi.advanceTimersByTime(3000))
+      expectStrip(null)
+    }
   })
 
-  it.each(['关闭', '去点 Star'])('点「%s」之后，再测试成功也不出现', async name => {
+  it.each(['关闭', '去点 Star'])('还没测试就点「%s」，之后测试失败、成功都不再出现', async name => {
     const invoke = mockInvoke(true)
-    await renderTest('zh-CN', async () => ({ success: true }))
+    const testConnection = vi.fn<() => Promise<{ success: boolean; failure?: Failure }>>()
+      .mockResolvedValueOnce({ success: false, failure: { code: 'MODEL_OUTPUT_LIMIT_INVALID' } })
+      .mockResolvedValueOnce({ success: true })
+    await renderForm('zh-CN', testConnection)
     await click(name)
     expect(strip()).toBeNull()
     expect(invoke.mock.calls).toEqual(name === '关闭' ? [] : [['official-homepage:open']])
-    await click('测试连接')
-    expect(container!.textContent).toContain('连接成功')
-    expect(strip()).toBeNull()
+    for (const shown of ['连接失败', '连接成功']) {
+      await click('测试连接')
+      expect(container!.textContent).toContain(shown)
+      expect(strip()).toBeNull()
+    }
   })
 
   it('GitHub 打不开时说明原因，Star 条留着，再点能成', async () => {
     mockInvoke(false)
-    await renderTest('zh-CN', async () => ({ success: true }))
+    await renderForm('zh-CN', async () => ({ success: true }))
     await click('去点 Star')
     expect(strip()?.querySelector('[role="alert"]')?.textContent).toBe('无法打开书童的 GitHub 页面，请稍后重试。')
     expect(localStorage.getItem('pagekin:starPrompt:clicked')).toBeNull()
