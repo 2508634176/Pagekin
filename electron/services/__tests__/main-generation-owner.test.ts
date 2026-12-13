@@ -32,7 +32,9 @@ import { registerAsReopenDraft } from '../../../test/helpers/reopened-draft'
 import { PostProcessRepository } from '../../repositories/post-process-repository'
 import { RevisionRepository } from '../../repositories/revision-repository'
 import { DraftRepository } from '../../repositories/draft-repository'
+import { RecoveryCandidateRepository } from '../../repositories/recovery-candidate-repository'
 import { reopenFinalizedChapter } from '../chapter-reopen-service'
+import { setChapterTitle } from '../chapter-retitle-service'
 import { ChapterDeletionService } from '../chapter-deletion-service'
 import { GenerationDraftEffects } from '../generation-draft-effects'
 import { sanitizePortableDatabase } from '../project-archive-service'
@@ -3160,6 +3162,53 @@ describe('main draft persistence and batch lineage', () => {
     expect(DraftRepository.getFull(saved.id)?.content).toBe(saved.content)
     expect(DraftRepository.getFull(replacement)?.content).toBe('作者创建的新版本。')
     expect(f.dispatch).toHaveBeenCalledTimes(1)
+  })
+  it('refuses to retitle a saved chapter of an unfinished batch, and retitles it once the batch is abandoned', async () => {
+    const f = drafting()
+    f.db.exec("INSERT INTO blueprints(chapter_number,title) VALUES(2,'第二章')")
+    const titles = () => f.db.prepare('SELECT title FROM blueprints ORDER BY chapter_number').pluck().all()
+    const [current] = titles() as string[]
+    const batch = f.owner.beginBatch({ mode: 'draft_review', range: { startChapter: 1, endChapter: 2 }, targetUnits: 20,
+      uiActionNonce: 'batch', modelId: f.model.id, authorInputs, promptKeys: f.begin.promptKeys, skillStages: [] })
+    const generated = await generate(f, { ...f.begin, authorInputs, batchId: batch.batchId, parentRootActionId: batch.rootHandle.rootActionId })
+    f.owner.commitDraft(generated.request)
+    const request = { chapterNumber: 1, expectedTitle: current, title: '末班车不停' }
+
+    expect(setChapterTitle('project', request)).toEqual({ success: true, status: 'batch' })
+    expect(titles()).toEqual([current, '第二章'])
+
+    f.owner.setRecoveryAbandoned({ handle: batch.rootHandle, abandoned: true })
+    expect(setChapterTitle('project', { ...request, expectedTitle: '别的章名' })).toEqual({ success: true, status: 'changed' })
+    expect(setChapterTitle('project', request)).toEqual({ success: true, status: 'updated' })
+    expect(titles()).toEqual(['末班车不停', '第二章'])
+  })
+  it('refuses to retitle the chapter a paused batch is writing, so that chapter can still be saved', async () => {
+    const f = drafting()
+    f.db.exec("INSERT INTO blueprints(chapter_number,title) VALUES(2,'第二章')")
+    const batch = f.owner.beginBatch({ mode: 'draft_review', range: { startChapter: 1, endChapter: 2 }, targetUnits: 20,
+      uiActionNonce: 'batch', modelId: f.model.id, authorInputs, promptKeys: f.begin.promptKeys, skillStages: [] })
+    const inBatch = { ...f.begin, authorInputs, batchId: batch.batchId, parentRootActionId: batch.rootHandle.rootActionId }
+    const first = f.owner.commitDraft((await generate(f, inBatch)).request)
+    const second = await generate(f, { ...inBatch, chapterNumber: 2, uiActionNonce: 'chapter2', selectedDraftIds: [first.id] })
+
+    const result = setChapterTitle('project', { chapterNumber: 2, expectedTitle: '第二章', title: '末班车不停' })
+    expect(() => f.owner.commitDraft(second.request)).not.toThrow()
+    expect(result).toEqual({ success: true, status: 'batch' })
+  })
+  it('refuses to retitle a chapter with a pending recovery draft, so the recovery draft stays editable', () => {
+    drafting()
+    const source = BlueprintRepository.getByChapter(1)!
+    const candidate = RecoveryCandidateRepository.record({ runId: 'run', stepId: 'step', projectId: 'project', chapterNumber: 1, chapterTitle: source.title || '第一章',
+      source, sourceDraft: null, visibleText: '停在半路的正文。', failureCode: 'CODE', failureReason: 'reason' })
+    const result = setChapterTitle('project', { chapterNumber: 1, expectedTitle: source.title, title: '末班车不停' })
+    expect(() => RecoveryCandidateRepository.updatePending(candidate.candidateId, '作者改过的恢复稿。')).not.toThrow()
+    expect(result).toEqual({ success: true, status: 'recovery' })
+  })
+  it('refuses a title too long for the manuscript file name', () => {
+    drafting()
+    const source = BlueprintRepository.getByChapter(1)!
+    expect(setChapterTitle('project', { chapterNumber: 1, expectedTitle: source.title, title: '长'.repeat(61) })).toEqual({ success: true, status: 'too-long' })
+    expect(BlueprintRepository.getByChapter(1)!.title).toBe(source.title)
   })
   it('refuses to reopen a chapter written by an unfinished auto-finalize batch and keeps the batch resumable', async () => {
     const f = drafting()

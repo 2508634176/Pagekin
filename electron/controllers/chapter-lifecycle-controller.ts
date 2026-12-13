@@ -6,12 +6,14 @@ import type {
   RestoreTrashedChapterRequest,
 } from '../../src/shared/chapter-deletion'
 import type { ReopenChapterRequest } from '../../src/shared/chapter-reopen'
+import type { SetChapterTitleRequest } from '../../src/shared/chapter-retitle'
 import { getCurrentProjectPath } from '../database'
 import {
   chapterDeletionService,
   type ChapterDeletionService,
 } from '../services/chapter-deletion-service'
 import { reopenFinalizedChapter } from '../services/chapter-reopen-service'
+import { setChapterTitle } from '../services/chapter-retitle-service'
 import { ReplacementImpactRepository } from '../repositories/replacement-impact-repository'
 import { removeReplacedKnowledge, removeReplacedManuscripts } from '../services/replaced-final-cleanup'
 import { projectAccess } from '../services/project-access'
@@ -94,6 +96,17 @@ export function registerChapterLifecycleController(
   ) => {
     assertRequiredExpectedProjectPath(projectRoot, expectedProjectPath)
     return reopenFinalizedChapter(projectId, request)
+  })
+
+  register('db:blueprint-set-title', async (
+    _event,
+    request: SetChapterTitleRequest,
+    expectedProjectPath: string,
+    projectRoot: string,
+    projectId: string,
+  ) => {
+    assertRequiredExpectedProjectPath(projectRoot, expectedProjectPath)
+    return setChapterTitle(projectId, request)
   })
 
   register('chapter:remove-replaced-knowledge', async (

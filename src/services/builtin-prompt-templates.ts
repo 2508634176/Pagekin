@@ -1,6 +1,7 @@
 import type { Locale } from '../i18n/types'
 import { getPlanningMaterialExtractionTemplate } from '../shared/planning-material-prompts'
 import { resolveWritingLanguage, type WritingLanguage } from '../shared/writing-language'
+import { CHAPTER_RETITLE_SUPPLEMENT_ZH } from './chapter-retitle-rules'
 import { CHAPTER_TITLE_RULES_ZH } from './chapter-title-rules'
 import { EN_US_BUILTIN_PROMPTS, isCoreLocalizedBuiltinPromptKey, type PromptLanguageTemplate } from './prompt-language'
 
@@ -1381,6 +1382,39 @@ severity 取值：error=严重的上述客观问题，强烈建议修复；warni
 2. characters 只列主要互动角色名（3-5个），不要列龙套。
 3. role 从正文的叙事功能判断（建置/发展/转折/高潮/结局/过渡等）。
 4. 仅输出 JSON，不要任何额外文字。`,
+  },
+
+  {
+    writingLanguage: 'zh-CN',
+    key: 'retitle_chapter',
+    name: '按正文重拟章名',
+    description: '读本章已写好的正文，给作者 3 个章名候选',
+    systemRole: '你是一位经验丰富的小说编辑，擅长给章节起名。只依据给出的正文和作者要求起名，不改写正文，不输出思考过程。',
+    variables: {
+      chapter_content: '本章正文全文',
+      current_title: '现在的章名',
+      neighbor_titles: '前后各三章的章名',
+      global_guidance: '全局写作要求',
+      user_guidance: '作者本章创作指导（可选）',
+    },
+    content: `${CHAPTER_TITLE_RULES_ZH}
+
+${CHAPTER_RETITLE_SUPPLEMENT_ZH}
+
+【现在的章名】
+{{current_title}}
+
+【相邻章名】
+{{neighbor_titles}}
+
+【作者的全局写作要求】
+{{global_guidance}}
+
+【作者的本章创作指导】
+{{user_guidance}}
+
+【本章正文】
+{{chapter_content}}`,
   },
 
   {
