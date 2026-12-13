@@ -19,6 +19,7 @@ export default function ModelProfileList({ models, defaultId, label, onEdit, onS
   onDelete: (model: ModelProfile) => void
 }) {
   const text = useLocaleStore(s => s.text)
+  const unpicked = defaultId === null
   return (
     <ul className="stage-set-models" aria-label={label}>
       {models.map(model => {
@@ -34,13 +35,14 @@ export default function ModelProfileList({ models, defaultId, label, onEdit, onS
               </div>
               <p className="stage-set-model-meta">{providerName(model)} · {model.modelName}</p>
             </div>
+            {unpicked && <Button variant="secondary" size="sm" onClick={() => onSetDefault(model.id)} aria-label={text(`将「${name}」设为默认`, `Make default: “${name}”`, `「${name}」をデフォルトに設定`)}>{text('设为默认', 'Make default', 'デフォルトに設定')}</Button>}
             <Button variant="text" size="sm" onClick={() => onEdit(model)} aria-label={text(`编辑「${name}」`, `Edit “${name}”`, `「${name}」を編集`)}>{text('编辑', 'Edit', '編集')}</Button>
             <Menu
               label={text(`「${name}」更多操作`, `More for “${name}”`, `「${name}」のその他の操作`)}
               icon={<MoreHorizontal size={16} aria-hidden="true" />}
               align="end"
               groups={[
-                ...(isDefault ? [] : [{ id: 'default', items: [{ id: 'default', label: text('设为默认', 'Make default', 'デフォルトに設定'), onSelect: () => onSetDefault(model.id) }] }]),
+                ...(isDefault || unpicked ? [] : [{ id: 'default', items: [{ id: 'default', label: text('设为默认', 'Make default', 'デフォルトに設定'), onSelect: () => onSetDefault(model.id) }] }]),
                 { id: 'danger', tone: 'danger' as const, items: [{ id: 'delete', label: text('删除模型…', 'Delete model…', 'モデルを削除…'), onSelect: () => onDelete(model) }] },
               ]}
             />

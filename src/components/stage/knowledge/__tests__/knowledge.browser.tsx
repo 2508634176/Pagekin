@@ -1010,6 +1010,15 @@ describe('知识库', () => {
     await vi.waitFor(() => expect(statusReads()).toBe(2))
   })
 
+  it('还没配好写作用的模型时，知识库页不提检索模型；配好后才提', async () => {
+    useLLMStore.setState({ loaded: true, models: [], defaultModelId: null, defaultEmbeddingModelId: null })
+    await renderPage()
+    expect(document.body.textContent).toContain('可以按字词查找。')
+    expect(document.body.textContent).not.toContain('配置检索模型')
+    await act(async () => useLLMStore.setState({ defaultModelId: 'm1' }))
+    expect(document.body.textContent).toContain('配置检索模型后，还能按意思查找。')
+  })
+
   it('知识库页没有重建索引；它在设置的检索模型页里', async () => {
     await renderPage()
     expect(button(/重建/)).toBeUndefined()

@@ -1,23 +1,41 @@
+import { isGenerationModel, type RoutableModel } from '../../../shared/model-stage-routing'
 import type { SettingsSection } from '../../../stores/layout-store'
 
 type Pair = readonly [string, string, string]
 
-interface ModelDefaults {
+interface ModelSettings {
+  loaded: boolean
+  models: readonly RoutableModel[]
   defaultModelId: string | null
   defaultEmbeddingModelId: string | null
+}
+
+interface RequiredModel {
+  defaultId: (settings: ModelSettings) => string | null
+  fits: (model: RoutableModel) => boolean
 }
 
 export interface SettingsPageSpec {
   id: SettingsSection
   name: Pair
   lede: Pair
-  required?: { missing: (models: ModelDefaults) => boolean }
+  required?: RequiredModel
+}
+
+export const REQUIRED: Pair = ['必需', 'Required', '必須']
+const NOT_PICKED: Pair = ['未选默认', 'No default', 'デフォルト未設定']
+const NOT_SET: Pair = ['未配置', 'Not set', '未設定']
+
+export function requiredMark({ required }: SettingsPageSpec, settings: ModelSettings): Pair | null {
+  if (!required) return null
+  if (!settings.loaded || required.defaultId(settings)) return REQUIRED
+  return settings.models.some(required.fits) ? NOT_PICKED : NOT_SET
 }
 
 export const SETTINGS_GROUPS: readonly { id: string; name: Pair; pages: readonly SettingsPageSpec[] }[] = [
   { id: 'common', name: ['常用', 'Common', '基本'], pages: [
-    { id: 'llm', required: { missing: models => !models.defaultModelId }, name: ['AI 模型', 'AI models', 'AIモデル'], lede: ['写作、审稿、修稿都用这里的模型。标为默认的会预先选好，每次运行前仍可临时换。', 'Writing, reviews and revisions use these models. The default is preselected and can be changed before each run.', '執筆、レビュー、改稿にはここで設定したモデルを使います。デフォルトモデルがあらかじめ選ばれますが、実行前にその回だけ変更できます。'] },
-    { id: 'embedding', required: { missing: models => !models.defaultEmbeddingModelId }, name: ['检索模型', 'Retrieval model', '検索モデル'], lede: ['知识库用它理解资料的意思，按意思找到相关段落；伏笔、人物与前文都靠它找回。', 'The knowledge base uses it to understand your material and find passages by meaning, which is how foreshadowing, characters and earlier chapters are recalled.', 'ナレッジベースはこのモデルで資料の意味を読み取り、関連する段落を探します。伏線や人物、前の章の文章もこうして見つけます。'] },
+    { id: 'llm', required: { defaultId: settings => settings.defaultModelId, fits: isGenerationModel }, name: ['AI 模型', 'AI models', 'AIモデル'], lede: ['写作、审稿、修稿都用这里的模型。标为默认的会预先选好，每次运行前仍可临时换。', 'Writing, reviews and revisions use these models. The default is preselected and can be changed before each run.', '執筆、レビュー、改稿にはここで設定したモデルを使います。デフォルトモデルがあらかじめ選ばれますが、実行前にその回だけ変更できます。'] },
+    { id: 'embedding', required: { defaultId: settings => settings.defaultEmbeddingModelId, fits: model => model.purposes.includes('embedding') }, name: ['检索模型', 'Retrieval model', '検索モデル'], lede: ['知识库用它按意思找资料，长篇里找前文细节更准。', 'The knowledge base uses it to search by meaning, so details from earlier chapters of a long novel are found more accurately.', 'ナレッジベースはこのモデルで意味から資料を探します。長編でも前の章の細部をより正確に見つけられます。'] },
     { id: 'appearance', name: ['外观', 'Appearance', '外観'], lede: ['改动立即生效，不需要保存。', 'Changes apply right away. No need to save.', '変更はすぐに反映されます。保存は不要です。'] },
   ] },
   { id: 'advanced', name: ['高级', 'Advanced', '詳細'], pages: [

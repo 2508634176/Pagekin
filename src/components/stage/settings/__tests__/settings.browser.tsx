@@ -176,22 +176,52 @@ describe('设置页', () => {
     expect(value()).toBe('about')
   })
 
-  it('AI 模型与检索模型标为必需，没配默认模型时导航和页头都标「未配置」', async () => {
+  it('AI 模型与检索模型标为必需；没加模型标「未配置」，加了没选默认标「未选默认」', async () => {
     await mount()
-    const mark = (name: string) => [...host!.querySelectorAll('.stage-set-link')]
-      .find(link => link.querySelector('.stage-set-link-name')?.textContent === name)
-      ?.querySelector('.stage-set-required')?.textContent ?? null
-    expect(mark('AI 模型')).toBe('必需')
-    expect(mark('检索模型')).toBe('未配置')
-    expect(mark('外观')).toBeNull()
+    const shown = (mark: Element | null | undefined) => mark ? `${mark.textContent}${mark.hasAttribute('data-missing') ? '（警告）' : ''}` : null
+    const link = (name: string) => [...host!.querySelectorAll('.stage-set-link')].find(item => item.querySelector('.stage-set-link-name')?.textContent === name)
+    const marks = () => ['AI 模型', '检索模型', '外观'].map(name => shown(link(name)?.querySelector('.stage-set-required')))
+    const head = () => shown(host!.querySelector('.stage-set-head .stage-set-required'))
+    const BGE = { ...MODEL, id: 'bge', name: 'BGE', purposes: ['embedding'] } as ModelProfile
+    expect(marks()).toEqual(['必需', '未配置（警告）', null])
+    expect(link('检索模型')!.getAttribute('aria-description')).toBe('未配置')
+    expect(head()).toBe('必需')
+
+    await act(async () => useLLMStore.setState({ models: [MODEL, BGE], defaultModelId: null }))
+    expect(marks()).toEqual(['未选默认（警告）', '未选默认（警告）', null])
+    expect(head()).toBe('未选默认（警告）')
+
+    await act(async () => useLLMStore.setState({ models: [], defaultModelId: null }))
+    expect(marks()).toEqual(['未配置（警告）', '未配置（警告）', null])
+
+    await act(async () => useLLMStore.setState({ models: [BGE], defaultEmbeddingModelId: 'bge' }))
+    expect(marks()).toEqual(['未配置（警告）', '必需', null])
+
+    await act(async () => useLLMStore.setState({ models: [], defaultEmbeddingModelId: null, loaded: false }))
+    expect(marks()).toEqual(['必需', '必需', null])
+  })
+
+  it('加了模型没选默认：每行直接有「设为默认」，点一下就选好；选好后按钮收回「…」菜单', async () => {
+    const invoke = win.aiNovelAPI!.invoke
+    win.aiNovelAPI!.invoke = async (channel, ...args) => channel === 'llm:set-default-model' ? { success: true } : invoke(channel, ...args)
+    useLLMStore.setState({ defaultModelId: null })
+    await mount()
+    const rowButtons = () => [...host!.querySelectorAll('.stage-set-model')].map(item => [...item.querySelectorAll('button')].map(button => button.textContent).filter(Boolean))
+    const menuOf = async (name: string) => {
+      await click(byName(`「${name}」更多操作`))
+      const items = [...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)
+      await click(byName(`「${name}」更多操作`))
+      return items
+    }
+    expect(rowButtons()).toEqual([['设为默认', '编辑'], ['设为默认', '编辑']])
+    expect(await menuOf('本机 Ollama')).toEqual(['删除模型…'])
+
+    await click(byName('将「本机 Ollama」设为默认'))
+    expect(useLLMStore.getState().defaultModelId).toBe('local')
+    expect(rowButtons()).toEqual([['编辑'], ['编辑']])
+    expect(host!.querySelector('.stage-set-model[data-default] .stage-set-model-name')?.textContent).toBe('本机 Ollama默认')
     expect(host!.querySelector('.stage-set-head .stage-set-required')?.textContent).toBe('必需')
-
-    await act(async () => useLLMStore.setState({ defaultModelId: null }))
-    expect(mark('AI 模型')).toBe('未配置')
-    expect(host!.querySelector('.stage-set-head .stage-set-required')?.textContent).toBe('未配置')
-
-    await act(async () => useLLMStore.setState({ defaultModelId: 'flash', defaultEmbeddingModelId: 'local' }))
-    expect(mark('检索模型')).toBe('必需')
+    expect(await menuOf('DeepSeek V4 Flash')).toEqual(['设为默认', '删除模型…'])
   })
 
   it('检索模型页带当前作品的检索索引检查与重建', async () => {

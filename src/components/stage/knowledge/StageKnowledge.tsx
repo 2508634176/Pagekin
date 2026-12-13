@@ -4,6 +4,7 @@ import type { KBDocument } from '../../../services/knowledge-service'
 import type { ModelProfile } from '../../../shared/ipc-channels'
 import { countDraftUnits } from '../../../shared/draft-units'
 import { registerEditorExitSaveHandler, useEditorStore, type KnowledgeDraft } from '../../../stores/editor-store'
+import { useLLMStore } from '../../../stores/llm-store'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { navigate } from '../../../stores/navigation/navigation-intents'
 import { useProjectStore } from '../../../stores/project-store'
@@ -63,6 +64,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
   const selectedImported = selected !== null && isImportedDocument(selected)
   const pendingName = documents.find(document => document.id === pendingDocId)
   const hasMeaningSearch = stats.vectorDimension > 0
+  const suggestRetrievalModel = useLLMStore(s => s.defaultModelId !== null) && !hasMeaningSearch
   const vectorless = index.status?.embeddingConfigured ? index.status.vectorlessCount : 0
   const loadError = kb.loadError || index.statusError
   const documentsKnown = kb.documentsLoaded && !kb.loadError
@@ -242,10 +244,10 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
             <Button type="submit" variant="secondary" size="sm" disabled={kb.searching || !kb.searchQuery.trim()}>{text('查找', 'Find', '検索')}</Button>
           </form>
           <p className="stage-kb-help">
-            {hasMeaningSearch
-              ? text('可以按意思和字词查找。', 'Search by meaning and by words.', '意味や語句で検索できます。')
-              : <>{text('可以按字词查找。配置检索模型后，还能按意思查找。', 'Search by words. Set up a retrieval model to also search by meaning.', '語句で検索できます。検索モデルを設定すると、意味でも検索できます。')}{' '}
-                <Button variant="text" size="sm" onClick={openSettings}>{text('去设置', 'Open settings', '設定を開く')}</Button></>}
+            {hasMeaningSearch && text('可以按意思和字词查找。', 'Search by meaning and by words.', '意味や語句で検索できます。')}
+            {!hasMeaningSearch && !suggestRetrievalModel && text('可以按字词查找。', 'Search by words.', '語句で検索できます。')}
+            {suggestRetrievalModel && <>{text('可以按字词查找。配置检索模型后，还能按意思查找。', 'Search by words. Set up a retrieval model to also search by meaning.', '語句で検索できます。検索モデルを設定すると、意味でも検索できます。')}{' '}
+              <Button variant="text" size="sm" onClick={openSettings}>{text('去设置', 'Open settings', '設定を開く')}</Button></>}
           </p>
           {vectorless > 0 && (
             <Notice
