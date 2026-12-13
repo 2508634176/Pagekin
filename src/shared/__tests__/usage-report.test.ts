@@ -52,6 +52,11 @@ describe('acceptUsageReport', () => {
     expect(acceptUsageReport(report)).toEqual(report)
   })
 
+  it.each(['stats_enabled', 'model_configured', 'model_connected', 'first_draft', 'first_finalized'])('收下新用户的 %s', name => {
+    const report = { ...step, fields: { ...step.fields, step: name } }
+    expect(acceptUsageReport(report)).toEqual(report)
+  })
+
   it('任何一个字段填入作品文字都拒收', () => {
     for (const report of [weekly, step, failure]) {
       for (const name of Object.keys(report.fields)) {
