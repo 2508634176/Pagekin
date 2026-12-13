@@ -11,6 +11,7 @@ export { sanitizeDraftText } from '../../../shared/draft-visible-text'
 import { createWorkflowMainGenerationRuntime, type WorkflowMainGenerationRequest } from '../workflow-main-generation'
 import type { MainGenerationRunHandle } from '../../generation/generation-runtime'
 import { formatResourceUri } from '../../../shared/project-paths'
+import { chapterTabName } from '../../../shared/chapter-label'
 import {
   BaseWorkflowCommand,
   injectWritingSkillIntoSession,
@@ -21,6 +22,7 @@ import {
 } from './base-command'
 import { routeModelId } from '../../model-routing'
 import { useProjectStore } from '../../../stores/project-store'
+import { useLocaleStore } from '../../../stores/locale-store'
 import { hashAuthorText } from '../../../shared/source-ref'
 import { resolvePromptTemplate } from '../../prompt-templates'
 import { ChapterPromptBuilder } from '../../prompts/prompt-builder'
@@ -1366,11 +1368,9 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       const { useEditorStore } = await import('../../../stores/editor-store')
       useEditorStore.getState().openFile({
         id: pseudoPath,
-        name: uiText(
-        `第${this.chapterInfo.chapterNumber}章 ${this.chapterInfo.title} v${nextVersion}`,
-        `Chapter ${this.chapterInfo.chapterNumber} ${this.chapterInfo.title} v${nextVersion}`,
-        ),
+        name: chapterTabName(this.chapterInfo.chapterNumber, this.chapterInfo.title, useLocaleStore.getState().text),
         type: 'chapter',
+        chapterNumber: this.chapterInfo.chapterNumber,
         filePath: pseudoPath,
         content: cleanDraftText,
         savedContent: cleanDraftText,

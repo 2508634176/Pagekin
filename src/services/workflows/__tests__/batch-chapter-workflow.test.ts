@@ -249,6 +249,19 @@ describe('batch chapter workflow generation model selection', () => {
     else for (const key of Object.keys(bridge)) expect(info).not.toHaveProperty(key)
   })
 
+  it('蓝图没有章名时，写作和自动定稿都收到空章名，不拿「第N章」当章名', async () => {
+    doubles.invokeWithProjectSession.mockImplementation(async (_session, channel) => {
+      if (channel === 'db:blueprint-get') return { chapterNumber: 1, title: '' }
+      if (channel === 'db:draft-get-latest') return null
+      throw new Error(`Unexpected IPC: ${channel}`)
+    })
+    const workflow = createBatchChapterWorkflow({ projectPath, projectSession: projectSession(),
+      startChapterNumber: 1, chapterCount: 1, generationModelId: 'batch-model', completionMode: 'auto_finalize' })
+    await useWorkflowStore.getState().startWorkflow(workflow)
+    expect(doubles.generateDraftChapterInfos).toEqual([expect.objectContaining({ title: '' })])
+    expect(doubles.finalizeChapterParams).toEqual([expect.objectContaining({ chapterInfo: expect.objectContaining({ title: '' }) })])
+  })
+
   it('freezes one per-chapter target into the definition and every draft command', async () => {
     const input = {
       projectPath,

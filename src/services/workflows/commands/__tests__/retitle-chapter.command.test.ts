@@ -1,7 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { shown } from '../../../../i18n/__tests__/shown-locale'
+import { failureText, knownAppErrorMessage } from '../../../../i18n/app-errors'
 import { failureOf } from '../../../../shared/failure'
+import type { GenerationTransportDiagnostics } from '../../../../shared/generation-contract'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import type { WritingLanguage } from '../../../../shared/writing-language'
 import { useLLMStore } from '../../../../stores/llm-store'
@@ -91,11 +93,31 @@ describe('RetitleChapterCommand', () => {
     await expect(run().result()).resolves.toEqual([])
   })
 
-  it('连不上模型时，把这个原因交给界面', async () => {
+  it('返回的不是能读的 JSON 时，当作没拟出能用的章名，不把原文带给作者', async () => {
+    modelReturns('好的，这是三个章名：末班车不停')
+    await expect(run().result()).resolves.toEqual([])
+  })
+
+  const diagnostics = (fields: Partial<GenerationTransportDiagnostics>): GenerationTransportDiagnostics => ({
+    startedAt: 0, elapsedMs: 1, firstResponseMs: null, lastResponseMs: null, lastOutputMs: null, phase: 'request', endReason: 'failed', visibleEvents: 0, reasoningEvents: 0, ...fields,
+  })
+  it.each([
+    ['连不上', 'error', { failureCode: 'NETWORK_ERROR' }, 'AI 模型连接失败，请检查网络或「设置 → 网络代理」。'],
+    ['断网', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ causeCode: 'ENOTFOUND' }) }, '连不上 AI 模型，请检查网络或「设置 → 网络代理」。'],
+    ['代理没开', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ errorCode: 'PROXY_UNREACHABLE', causeCode: 'ETIMEDOUT' }) }, '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。'],
+    ['服务商忙', 'error', { failureCode: 'GENERATION_PROVIDER_FAILED', diagnostics: diagnostics({ phase: 'response', httpStatus: 429 }) }, 'AI 模型报错（HTTP 429），请过几分钟重试。'],
+    ['服务商失败', 'error', { failureCode: 'GENERATION_PROVIDER_FAILED' }, 'AI 模型出错了，请到「设置 → AI 模型」测试连接。'],
+    ['中途停住', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ phase: 'stream', causeCode: 'UND_ERR_BODY_TIMEOUT' }) }, 'AI 模型中途停住了，请检查网络后重试。'],
+    ['一直没回应', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ causeCode: 'UND_ERR_HEADERS_TIMEOUT' }) }, 'AI 模型没有回应，请检查网络或「设置 → 网络代理」。'],
+    ['连接超时', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ causeCode: 'UND_ERR_CONNECT_TIMEOUT' }) }, 'AI 模型没有回应，请检查网络或「设置 → 网络代理」。'],
+    ['断网又写不了盘', 'error', { failureCode: 'GENERATION_STORAGE_FAILED', diagnostics: diagnostics({ causeCode: 'ECONNRESET' }) }, knownAppErrorMessage(shown('zh-CN'), 'GENERATION_STORAGE_FAILED')],
+    ['输出写到上限', 'length', {}, 'AI 输出超出长度上限，请重试或换个模型。'],
+  ])('%s时，把真正的原因交给界面', async (_label, finishReason, receipt, message) => {
     const call = vi.spyOn(RetitleChapterCommand.prototype as unknown as { callLLMResult: () => Promise<unknown> }, 'callLLMResult')
-      .mockResolvedValue({ content: '', finishReason: 'error', receipt: { failureCode: 'NETWORK_ERROR' } })
+      .mockResolvedValue({ content: '', finishReason, receipt })
     onTestFinished(() => call.mockRestore())
-    expect(failureOf(await run().result().catch(error => error))).toEqual({ code: 'NETWORK_ERROR' })
+    const error = await run().result().catch(error => error)
+    expect(failureText(shown('zh-CN'), failureOf(error))).toBe(message)
   })
 
   it('取消后不返回候选', async () => {

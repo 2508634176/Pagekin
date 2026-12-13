@@ -1,5 +1,6 @@
 import { ignoreFailure } from '../../../shared/ignore-failure'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { chapterTitleOf } from '../../../shared/chapter-label'
 import { DRAFT_STATUS_INFO } from '../../../shared/draft-status'
 import { countDraftUnits } from '../../../shared/draft-units'
 import { formatResourceUri } from '../../../shared/project-paths'
@@ -146,7 +147,7 @@ function DraftChapter({ tab, filePath, projectKey }: { tab: EditorTab; filePath:
     return () => useStageStore.setState({ coveredProseFile: null })
   }, [covered, filePath])
 
-  const title = blueprint?.title || draft.meta?.chapterTitle || ''
+  const title = chapterTitleOf(blueprint, draft.meta?.chapterTitle)
   const draftUnits = useDraftUnits()
   const units = draftUnits.amount(charCount)
   const [labelZh, labelEn, labelJa] = DRAFT_STATUS_INFO[stage === 'archived' || stage === 'superseded' || stage === 'revised' ? stage : 'draft'].label

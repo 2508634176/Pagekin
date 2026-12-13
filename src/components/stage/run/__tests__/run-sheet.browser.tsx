@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { page, userEvent } from 'vitest/browser'
@@ -368,9 +368,12 @@ describe('运行侧页', () => {
     expect(host!.querySelector('[role="group"]')).toBeNull()
     expect(invoke.mock.calls.some(([channel]) => channel === 'db:recovery-candidate-resolve')).toBe(false)
 
+    const discarded = vi.fn()
+    onTestFinished(globalEventBus.on('CHAPTER_RECOVERY_DISCARDED', discarded))
     await click('放弃…')
     await click('放弃')
     await vi.waitFor(() => expect(host!.textContent).not.toContain('原始候选 · 第3章 雾钟'))
+    expect(discarded).toHaveBeenCalledExactlyOnceWith({ projectSession: session })
     expect(invoke.mock.calls.find(([channel]) => channel === 'db:recovery-candidate-resolve')).toEqual(
       expect.arrayContaining(['db:recovery-candidate-resolve', '候选甲', 'discarded']))
   })

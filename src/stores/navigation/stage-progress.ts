@@ -1,5 +1,6 @@
 import { configText } from '../../shared/novel-config-ai-sources'
 import type { DraftMeta } from '../../../electron/repositories/draft-repository'
+import { chapterTitleOf } from '../../shared/chapter-label'
 import type { NovelConfig } from '../../shared/ipc-channels'
 import type { ReviewCycleProjection } from '../../shared/review-cycle'
 import type { EditorTab } from '../editor-store'
@@ -105,8 +106,8 @@ function createdAfterFinal(draft: DraftMeta, final: DraftMeta): boolean {
 }
 
 export function deriveChapters(facts: Pick<WorkFacts, 'blueprints' | 'drafts' | 'runningChapters' | 'chapterFacts'>): ChapterRow[] {
-  const titles = new Map(facts.blueprints.map(blueprint => [blueprint.chapterNumber, blueprint.title]))
-  const numbers = new Set([...titles.keys(), ...Object.keys(facts.drafts).map(Number)])
+  const blueprints = new Map(facts.blueprints.map(blueprint => [blueprint.chapterNumber, blueprint]))
+  const numbers = new Set([...blueprints.keys(), ...Object.keys(facts.drafts).map(Number)])
   return [...numbers].sort((a, b) => a - b).map(number => {
     const drafts = facts.drafts[number] ?? []
     const final = drafts.find(draft => draft.status === 'finalized') ?? null
@@ -114,7 +115,7 @@ export function deriveChapters(facts: Pick<WorkFacts, 'blueprints' | 'drafts' | 
     const working = latest && (!final || createdAfterFinal(latest, final)) ? latest : null
     return {
       number,
-      title: titles.get(number) || final?.chapterTitle || '',
+      title: chapterTitleOf(blueprints.get(number), final?.chapterTitle),
       phase: working ? chapterPhase(working.status, facts.chapterFacts?.[working.id]) : final ? 'final' : 'todo',
       running: facts.runningChapters.has(number),
       draft: working ?? final,
