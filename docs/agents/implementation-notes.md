@@ -279,7 +279,8 @@
 - `addModelRequested`（`src/stores/layout-store.ts`）只用一次：`use-model-section.ts` 初次渲染按它建草稿，挂载后清掉。不清的话，下次进设置页又会弹出新建表单。
 - 列表上的 Star 条跟着「刚保存过」走，「已连通」只在测通过时写。设置页开着时左栏的 `star-ch3` 让位，也不计次数，免得同一屏两条。
 - 「仍然保存」不再问一次「这个模型正在生成」：同一次保存开头已经问过。
-- `src/shared/model-provider-resources.ts` 里各服务商的 Key 页面照官方文档里的链接写，改之前先核对文档。
+- 加一个服务商的 Key 页面要改两处：`src/shared/model-provider-resources.ts` 加地址，照官方文档里的链接写；`ModelForm.tsx` 的 `KEY_PAGES` 把服务商对上。NovelAI、Ollama、自定义没有入口，不显示链接。
+- 「改一下再试」按失败说明的键决定光标去哪（`ModelForm.tsx` 的 `FIELD_BEHIND_FAILURE`）。`connection-advice.ts` 加了新说明，这里也要对上，否则按状态码猜。检索模型的结果不带请求信息，状态码从说明的 `status` 参数里取。
 
 ## 构建、打包与仓库配置
 

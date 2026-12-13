@@ -45,7 +45,7 @@ async function openFirstForm(page, locale, copy) {
     await stage.root(page).getByRole('button', { name: copy.add, exact: true }).first().click()
   }
   await stage.root(page).getByRole('heading', { name: copy.form, exact: true }).waitFor({ state: 'visible' })
-  const shown = { provider: await stage.root(page).locator('select:has(option[value="deepseek"])').inputValue(),
+  const shown = { provider: await stage.providerSelect(page).inputValue(),
     baseUrl: await page.getByPlaceholder('https://api.openai.com').inputValue(), modelName: await page.locator('input[role="combobox"]').inputValue() }
   assert.deepEqual(shown, { provider: copy.provider, baseUrl: `https://${HOSTS[copy.provider]}`, modelName: locale === 'zh-CN' ? copy.model : '' })
   if (!shown.modelName) await page.locator('input[role="combobox"]').fill(copy.model)
@@ -64,7 +64,7 @@ async function failOnce(page, copy) {
 }
 
 async function savedList(page, copy) {
-  await button(page, copy.save).waitFor({ state: 'detached', timeout: 30_000 })
+  await stage.root(page).getByRole('heading', { name: copy.form, exact: true }).waitFor({ state: 'detached', timeout: 30_000 })
   await page.mouse.move(0, 0)
   assert.equal(await starStrip(stage.root(page)).count(), 1, '列表页只有一条 Star 条')
   return page.getByText(copy.connected, { exact: true }).count()

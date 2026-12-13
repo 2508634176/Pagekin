@@ -465,6 +465,10 @@ export function ModelForm({
 
   const contextWindow = isGeneration ? resolveContextWindow(model) : null
   const keyMissing = !hasRequiredApiKey(model)
+  let saveLabel = text('保存配置', 'Save configuration', '設定を保存')
+  if (saving) saveLabel = text('保存中...', 'Saving...', '保存中…')
+  else if (saveStep === 'testing') saveLabel = text('先测连接，通过后保存…', 'Testing, then saving…', '接続をテスト中。成功後に保存…')
+
   const missingForSave = [
     !model.baseUrl.trim() && 'base_url',
     keyMissing && 'API Key',
@@ -756,7 +760,7 @@ export function ModelForm({
           aria-describedby={missingForSave.length > 0 ? saveHintId : undefined}
         >
           <Save size={13} />
-          {saving ? text('保存中...', 'Saving...', '保存中…') : saveStep === 'testing' ? text('先测连接，通过后保存…', 'Testing, then saving…', '接続をテスト中。成功後に保存…') : text('保存配置', 'Save configuration', '設定を保存')}
+          {saveLabel}
         </Button>
         <Button variant="text" size="sm" onClick={onCancel}>{text('取消', 'Cancel', 'キャンセル')}</Button>
       </div>
