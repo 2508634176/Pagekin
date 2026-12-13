@@ -18,7 +18,7 @@ const originalLocaleState = useLocaleStore.getState()
 let root: Root | undefined
 let container: HTMLDivElement | undefined
 
-const ALL_PROVIDERS = ['openai', 'novelai', 'deepseek', 'gemini', 'xai', 'siliconflow', 'ollama', 'bigmodel', 'bigmodel-anthropic', 'custom']
+const ALL_PROVIDERS = ['openai', 'novelai', 'deepseek', 'gemini', 'xai', 'siliconflow', 'ollama', 'lmstudio', 'bigmodel', 'bigmodel-anthropic', 'custom']
 
 async function renderForm(purposes: ModelProfile['purposes'], provider: ModelProfile['provider'] = 'openai', locale: InterfaceLocale = 'zh-CN') {
   useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) })
@@ -76,7 +76,7 @@ it.each([
     .toEqual([['model-provider-resource:open', url]])
 })
 
-it.each(['novelai', 'ollama', 'custom'] as const)('%s 没有 Key 页面链接', async provider => {
+it.each(['novelai', 'ollama', 'lmstudio', 'custom'] as const)('%s 没有 Key 页面链接', async provider => {
   await renderForm(['generation'], provider)
   expect(container!.textContent).not.toContain('获取 API Key')
 })

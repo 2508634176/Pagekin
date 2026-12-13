@@ -126,8 +126,9 @@
 - `reasoningMapping`：Gemini 思考文档出处（原文：https://ai.google.dev/gemini-api/docs/generate-content/thinking）
 - `embeddingModels`：text-embedding-004 已不在 models 列表里；gemini-embedding-001 默认返回 3072 维。
 - `BUILTIN_PRESETS`：内置默认预设（首次启动时写入持久化文件）
-- `isLocalModelEndpoint`：Ollama 和本机地址上的模型服务：不需要 API Key，连接测试也按本机放宽超时。
-- `hasRequiredApiKey`：设置页保存、拉取列表和知识库嵌入共用的 Key 规则：填了 Key，或者是不需要 Key 的 Ollama 与本机地址。
+- `isLocalModelEndpoint`：Ollama、LM Studio，以及本机、局域网地址上的模型服务：不需要 API Key，连接测试也按本机放宽超时。
+- `localHostOf`（`src/shared/local-host.ts`）：一个主机算不算本机或局域网只在这里判断，Key、测试超时、默认窗口、Ollama 地址提示和绕过代理都调它。收的是 `URL.hostname`，`0x0a.1` 这类写法到这里已经是点分十进制。没收 IPv6 私有地址、169.254、100.64 和解析到私网的普通域名。云备份允不允许明文 HTTP 是另一条规则，仍只放行回环地址。
+- `hasRequiredApiKey`：设置页保存、拉取列表和知识库嵌入共用的 Key 规则：填了 Key，或者是不需要 Key 的本地服务（`isLocalModelEndpoint`）。
 - `resolveModelProfileBudgetCapabilities`：解析预算规划用的容量证据，不对推理、结构化输出、用量上报等请求特性作任何声明（原文：Resolve capacity evidence for budget planning without making claims about reasoning, structured output, usage reporting, or other request features.）
 - Qwen 证据只限定在发布的国内端点，不适用于 V4 别名（原文：Qwen evidence is scoped to the published CN endpoint, not the V4 alias.）
 - `resolveModelProfileCapabilities`：解析已验证的内置服务商事实而不改持久数据；用户存的能力与输出上限是运行策略，不是服务商支持什么的证明，从不覆盖结果（原文：Resolve verified built-in provider facts without mutating persisted data. User-stored capabilities and output limits are operational policy, not proof of what a provider endpoint supports, so they never override this result.）

@@ -98,6 +98,7 @@ const PROVIDER_OPTIONS: ReadonlyArray<{ provider: ModelProfile['provider'], labe
   { provider: 'xai', label: ['xAI(Grok)', 'xAI(Grok)', 'xAI(Grok)'] },
   { provider: 'siliconflow', label: ['SiliconFlow', 'SiliconFlow', 'SiliconFlow'] },
   { provider: 'ollama', label: ['Ollama（本地）', 'Ollama (local)', 'Ollama（ローカル）'] },
+  { provider: 'lmstudio', label: ['LM Studio（本地）', 'LM Studio (local)', 'LM Studio（ローカル）'] },
   { provider: 'bigmodel', label: ['BigModel（智谱）', 'BigModel (Zhipu)', 'BigModel（智譜）'] },
   { provider: 'bigmodel-anthropic', label: ['BigModel（智谱 Anthropic）', 'BigModel (Zhipu Anthropic)', 'BigModel（智譜 Anthropic）'] },
   { provider: 'custom', label: ['自定义', 'Custom', 'カスタム'] },

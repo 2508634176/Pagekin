@@ -24,7 +24,8 @@ Settings include presets for these providers:
 | OpenAI | OpenAI-compatible | Preset address `https://api.openai.com` |
 | xAI (Grok) | OpenAI-compatible | Preset address `https://api.x.ai/v1` |
 | Google Gemini | Native Gemini | Preset address `https://generativelanguage.googleapis.com` |
-| Ollama (local) | OpenAI-compatible | The model runs on your own computer |
+| Ollama (local) | OpenAI-compatible | The model runs on your own computer, no API key needed |
+| LM Studio (local) | OpenAI-compatible | Preset address `http://127.0.0.1:1234/v1`, no API key needed |
 | NovelAI | OpenAI-compatible | Minimal compatibility, not fully verified with a real account |
 | Custom | Any of the four | Any compatible service address |
 
@@ -41,10 +42,36 @@ Settings include presets for these providers:
 Provider:  Ollama (local) or Custom
 Protocol:  OpenAI-compatible
 Base URL:  http://127.0.0.1:11434/v1
-API key:   may be left blank; if the UI requires one, use any placeholder
+API key:   leave blank
 Model:     your Ollama model name, for example qwen3:14b
 ```
 
 Embedding models also use the `/v1` address. Do not use `http://127.0.0.1:11434/api`, which is Ollama's native interface.
+
+### Run a local model with LM Studio
+
+1. Download a model in LM Studio, open the Developer tab, and turn on "Start server".
+2. In Pagekin, go to Settings → AI models, click "Add model", and choose "LM Studio (local)" as the provider.
+3. Keep the Base URL `http://127.0.0.1:1234/v1`, leave the API key blank, and pick a model from the list. If you changed the port in LM Studio, replace 1234 with your port.
+4. Click "Save configuration". Pagekin tests the connection first.
+
+If you turned on authentication under Server Settings in LM Studio, enter an API token created there as the API key.
+
+### Use a model on another computer in your network
+
+First let that computer accept connections from your network. By default it only accepts its own:
+
+- **Ollama**: set the environment variable `OLLAMA_HOST` to `0.0.0.0:11434`, then restart Ollama. On Windows, quit Ollama from the taskbar, search for "environment variables" in system settings, add it for your account, and start Ollama again. On macOS, run `launchctl setenv OLLAMA_HOST "0.0.0.0:11434"` in a terminal, then restart Ollama.
+- **LM Studio**: turn on "Serve on Local Network". LM Studio recommends turning on authentication as well.
+
+Other devices on the same network can then reach it too, so only do this on a network you trust.
+
+In Pagekin, choose the matching provider ("Ollama (local)" or "LM Studio (local)") and replace `127.0.0.1` in the Base URL with that computer's network address, for example `http://192.168.1.20:11434/v1`. Pagekin treats IP addresses starting with `10.`, `172.16.` to `172.31.`, or `192.168.`, and host names ending in `.local`, as local services: the API key can stay blank, the connection test waits up to 120 seconds, and the connection skips your network proxy.
+
+### When a local model is slow or forgets earlier text
+
+- **Slow**: run `ollama ps` and check the `PROCESSOR` column. Anything other than `100% GPU` means part of the model runs on the CPU, so a smaller model will be faster. The first test has to wait for the model to load. If it times out, test again once loading is done.
+- **Forgets earlier text**: Ollama picks its default context window from your video memory. Below 24 GB it is 4,096, which is too small for a long novel. Raise it in Ollama's settings or with the `OLLAMA_CONTEXT_LENGTH` environment variable, then check the `CONTEXT` column of `ollama ps`. A larger window uses more memory.
+- **Window size in Pagekin**: With "Ollama (local)" or "LM Studio (local)" as the provider, Pagekin reads the actual window. If "Context Window" in the model settings is marked "Default", it could not be read, so enter the actual window there.
 
 If Pagekin helps, star it on [the repository page](https://github.com/EthanYoQ/Pagekin).

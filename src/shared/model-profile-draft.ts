@@ -2,7 +2,7 @@ import { DEFAULT_EMBEDDING_OPTIONS } from './embedding-options'
 import type { InterfaceLocale } from '../i18n/types'
 import { DEFAULT_CONTEXT_WINDOW_TOKENS } from './generation-owner-contract'
 import type { ModelProfile } from './ipc-channels'
-import { createProviderCatalog, isLocalModelEndpoint, resolveModelProfileBudgetCapabilities, resolveModelProfileCapabilities, resolveModelProfileReasoningMapping } from './provider-presets'
+import { createProviderCatalog, defaultsToLocalWindow, resolveModelProfileBudgetCapabilities, resolveModelProfileCapabilities, resolveModelProfileReasoningMapping } from './provider-presets'
 
 export const DEFAULT_GENERATION_OUTPUT_TOKENS = 65_536
 
@@ -42,7 +42,7 @@ export function resolveContextWindow(model: ModelProfile): ResolvedContextWindow
   if (learned && sameModelIdentity(learned, model)) return { tokens: learned.tokens, source: 'learned' }
   if (stored !== null) return { tokens: stored, source: storedSource }
   if (preset !== null) return { tokens: preset, source: 'preset' }
-  return { tokens: isLocalModelEndpoint(model) ? LOCAL_DEFAULT_CONTEXT_WINDOW_TOKENS : DEFAULT_CONTEXT_WINDOW_TOKENS, source: 'default' }
+  return { tokens: defaultsToLocalWindow(model) ? LOCAL_DEFAULT_CONTEXT_WINDOW_TOKENS : DEFAULT_CONTEXT_WINDOW_TOKENS, source: 'default' }
 }
 
 export function contextWindowOutputCap(window: ResolvedContextWindow): number {

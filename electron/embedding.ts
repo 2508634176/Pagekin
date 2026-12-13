@@ -1,4 +1,5 @@
 import { normalizeEmbeddingOptions } from '../src/shared/embedding-options'
+import { localHostOf } from '../src/shared/local-host'
 import { EmbeddingResponseValidationError } from './services/embedding-response-error'
 
 const RELEASE_SMOKE_BASE_URL_PREFIX = 'vela-release-smoke://'
@@ -178,20 +179,16 @@ function releaseSmokeEmbeddings(
 const KNOWN_OPENAI_COMPATIBLE_ROOTS = new Set([
   'https://api.openai.com',
   'https://api.deepseek.com',
-  'http://localhost:11434',
-  'http://127.0.0.1:11434',
 ])
 
-const OLLAMA_LOCAL_HOSTS = new Set(['localhost', '127.0.0.1'])
+const isLocalOllama = ({ protocol, port, hostname }: URL) => protocol === 'http:' && port === '11434' && localHostOf(hostname) !== null
 
 function ollamaOpenAIEmbeddingBaseUrl(baseUrl: string): string | undefined {
   try {
     const parsed = new URL(baseUrl)
     const pathname = parsed.pathname.replace(/\/+$/, '') || '/'
     if (
-      parsed.protocol !== 'http:'
-      || parsed.port !== '11434'
-      || !OLLAMA_LOCAL_HOSTS.has(parsed.hostname.toLowerCase())
+      !isLocalOllama(parsed)
       || pathname !== '/api'
       || parsed.username
       || parsed.password
@@ -214,7 +211,8 @@ function buildOpenAIEmbeddingUrl(baseUrl: string): string {
   if (/\/v\d+(?:[a-z0-9.-]*)$/i.test(base)) {
     return `${base}/embeddings`
   }
-  if (KNOWN_OPENAI_COMPATIBLE_ROOTS.has(base.toLowerCase())) {
+  const root = URL.canParse(base) ? new URL(base) : null
+  if (KNOWN_OPENAI_COMPATIBLE_ROOTS.has(base.toLowerCase()) || root?.pathname === '/' && isLocalOllama(root)) {
     return `${base}/v1/embeddings`
   }
   return `${base}/embeddings`

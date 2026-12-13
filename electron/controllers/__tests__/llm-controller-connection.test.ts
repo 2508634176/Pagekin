@@ -456,6 +456,8 @@ describe('connection test timeout', () => {
     ['127.0.0.1', { baseUrl: 'http://127.0.0.1:8080/v1' }],
     ['[::1]', { baseUrl: 'http://[::1]:11434/v1' }],
     ['the Ollama provider', { provider: 'ollama', baseUrl: 'http://gpu-box.lan:11434/v1' }],
+    ['the LM Studio provider', { provider: 'lmstudio', baseUrl: 'http://gpu-box.lan:1234/v1' }],
+    ['a home network address without a key', { apiKey: '', baseUrl: 'http://192.168.1.20:8000/v1' }],
   ] as const)('gives %s 120 seconds before cancelling the probe', async (_label, endpoint) => {
     mocks.locale = 'zh-CN'
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
