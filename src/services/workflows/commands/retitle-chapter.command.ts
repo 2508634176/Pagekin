@@ -16,12 +16,7 @@ export interface RetitleChapterParams {
   globalGuidance: string
 }
 
-export interface ChapterTitleCandidates {
-  currentTitle: string
-  titles: string[]
-}
-
-export class RetitleChapterCommand extends BaseWorkflowCommand<ChapterTitleCandidates> {
+export class RetitleChapterCommand extends BaseWorkflowCommand<string[]> {
   constructor(
     private params: RetitleChapterParams,
     generationDependencies?: WorkflowGenerationRuntimeDependencies,
@@ -29,7 +24,7 @@ export class RetitleChapterCommand extends BaseWorkflowCommand<ChapterTitleCandi
     super(generationDependencies)
   }
 
-  async execute(params: CommandExecuteParams): Promise<ChapterTitleCandidates> {
+  async execute(params: CommandExecuteParams): Promise<string[]> {
     const { context, callbacks } = params
     const { chapterNumber, draftId, body, globalGuidance } = this.params
     const projectSession = requireWorkflowProjectSession(context)
@@ -62,7 +57,7 @@ export class RetitleChapterCommand extends BaseWorkflowCommand<ChapterTitleCandi
       )
       this.assertNotCancelled(context)
       const parsed = this.parseJSON<{ titles?: unknown } | null>(response, context.uiLocale ?? 'zh-CN')
-      return { currentTitle: chapter.title, titles: usableChapterTitles(parsed?.titles, chapter.title) }
+      return usableChapterTitles(parsed?.titles, chapter.title, chapterNumber)
     }, {
       operation: 'retitle-chapter',
       promptKeys: ['retitle_chapter'],

@@ -29,7 +29,7 @@ const PURPOSES: Record<string, [string, string, string]> = {
   'chapter-review': ['审稿', 'Review', 'レビュー'],
   'refine-draft': ['修稿', 'Revision', '改稿'],
   'refine-from-review': ['按审稿修稿', 'Revision from review', 'レビューに沿って改稿'],
-  'retitle-chapter': ['重拟章名', 'Retitle', '章タイトルの付け直し'],
+  'retitle-chapter': ['按正文拟章名', 'Title suggestions', '章タイトルの候補'],
   'character-state': ['角色状态', 'Character state', '人物の状態'],
   'finalized-character-state': ['角色状态', 'Character state', '人物の状態'],
   'chapter-blueprint-directory': ['生成蓝图', 'Blueprints', 'ブループリントを生成'],

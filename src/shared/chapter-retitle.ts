@@ -7,5 +7,5 @@ export interface SetChapterTitleRequest {
 }
 
 export type SetChapterTitleResult =
-  | { success: true; status: 'updated' | 'changed' | 'batch' }
+  | { success: true; status: 'updated' | 'changed' | 'batch' | 'recovery' | 'too-long' }
   | { success: false; failure?: Failure }

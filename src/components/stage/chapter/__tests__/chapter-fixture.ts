@@ -106,6 +106,7 @@ export function createChapterBackend() {
       case 'db:blueprint-set-title': {
         const { chapterNumber, expectedTitle, title } = args[0] as { chapterNumber: number; expectedTitle: string; title: string }
         if (state.batchChapters.has(chapterNumber)) return { success: true, status: 'batch' }
+        if (state.recoveryCandidates.some(candidate => candidate.chapterNumber === chapterNumber)) return { success: true, status: 'recovery' }
         if (state.blueprint?.chapterNumber !== chapterNumber || state.blueprint.title !== expectedTitle) return { success: true, status: 'changed' }
         state.blueprint = { ...state.blueprint, title }
         return { success: true, status: 'updated' }

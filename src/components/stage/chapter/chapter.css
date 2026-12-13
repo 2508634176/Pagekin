@@ -243,7 +243,7 @@
   box-shadow: var(--focus-ring);
 }
 
-.stage-ch-titleoption input {
+.stage-ch-titleoption input[type='radio'] {
   flex: none;
   margin: 0;
   accent-color: var(--accent);
@@ -256,6 +256,48 @@
   font: 500 var(--fs-14)/1.6 var(--font-display);
   color: var(--ink);
   overflow-wrap: anywhere;
+}
+
+.stage-ch-owntitle {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: 500 var(--fs-14)/1.6 var(--font-display);
+  color: var(--ink);
+  outline: none;
+}
+
+.stage-ch-owntitle::placeholder {
+  color: var(--ink-3);
+}
+
+.stage-ch-titlestatus {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-3);
+  font-size: var(--fs-13);
+  line-height: 1.6;
+  color: var(--ink-2);
+}
+
+.stage-ch-titlestatus > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.stage-ch-titlestatus > button {
+  flex: none;
+}
+
+.stage-ch-titletoolong {
+  margin: 0;
+  padding: 0 var(--s-3);
+  font-size: var(--fs-12);
+  color: var(--danger);
 }
 
 .stage-ch-titleoption small {

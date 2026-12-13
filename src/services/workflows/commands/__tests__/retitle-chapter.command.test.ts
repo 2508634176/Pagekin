@@ -75,7 +75,7 @@ describe('RetitleChapterCommand', () => {
   ] as const)('%s 请求带标题规则、补充、现名、前后各三章章名、作者要求和正文全文，不带蓝图计划', async (language, rules, supplement) => {
     const requests = modelReturns('{"titles":["末班车不停"]}')
     const { result, selections } = run(language)
-    await expect(result()).resolves.toEqual({ currentTitle: '章名5号', titles: ['末班车不停'] })
+    await expect(result()).resolves.toEqual(['末班车不停'])
 
     const [{ prompt, options }] = requests
     for (const part of [rules, supplement, BODY, '章名要用口语。', '指导5', ...[2, 3, 4, 5, 6, 7, 8].map(number => `章名${number}号`)]) expect(prompt).toContain(part)
@@ -87,7 +87,7 @@ describe('RetitleChapterCommand', () => {
 
   it('返回的候选都不能用时给出空列表', async () => {
     modelReturns('{"titles":["","第5章 雨夜","章名5号"]}')
-    await expect(run().result()).resolves.toEqual({ currentTitle: '章名5号', titles: [] })
+    await expect(run().result()).resolves.toEqual([])
   })
 
   it('取消后不返回候选', async () => {
@@ -111,15 +111,16 @@ describe('usableChapterTitles', () => {
     ['整体被书名号包住', '《末班车不停》'],
     ['和现名相同', '雨夜车站'],
     ['不是文字', 12],
+    ['放不进文件名', '长'.repeat(61)],
   ])('丢掉%s的候选', (_label, candidate) => {
-    expect(usableChapterTitles([candidate, '信纸上的站名'], '雨夜车站')).toEqual(['信纸上的站名'])
+    expect(usableChapterTitles([candidate, '信纸上的站名'], '雨夜车站', 3)).toEqual(['信纸上的站名'])
   })
 
   it('去掉首尾空白和重复，最多留三个', () => {
-    expect(usableChapterTitles([' 末班车不停 ', '末班车不停', '晚点十七分钟', '她说“别回头”', '多出来的一个'], '雨夜车站')).toEqual(['末班车不停', '晚点十七分钟', '她说“别回头”'])
+    expect(usableChapterTitles([' 末班车不停 ', '末班车不停', '晚点十七分钟', '她说“别回头”', '多出来的一个'], '雨夜车站', 3)).toEqual(['末班车不停', '晚点十七分钟', '她说“别回头”'])
   })
 
   it.each([undefined, null, '末班车不停', {}])('返回的不是列表（%j）时没有候选', value => {
-    expect(usableChapterTitles(value, '雨夜车站')).toEqual([])
+    expect(usableChapterTitles(value, '雨夜车站', 3)).toEqual([])
   })
 })

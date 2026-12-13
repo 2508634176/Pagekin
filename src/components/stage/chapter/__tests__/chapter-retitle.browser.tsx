@@ -17,7 +17,7 @@ import * as chapterWorkflow from '../../../../services/workflows/chapter-workflo
 import { shown } from '../../../../i18n/__tests__/shown-locale'
 import { note } from '../../../../shared/failure'
 import { authorError } from '../../../../i18n/app-errors'
-import { RetitleChapterCommand, type ChapterTitleCandidates, type RetitleChapterParams } from '../../../../services/workflows/commands/retitle-chapter.command'
+import { RetitleChapterCommand, type RetitleChapterParams } from '../../../../services/workflows/commands/retitle-chapter.command'
 import { CHAPTER_CARD_TAB_ID } from '../../../editor/chapter-card-draft-ledger'
 import { toast } from '../../../ui/Toast'
 import StageWorkspace from '../../StageWorkspace'
@@ -27,7 +27,7 @@ vi.mock('../../../../services/workflows/chapter-workflow', { spy: true })
 vi.mock('../../../../services/workflows/commands/retitle-chapter.command', () => ({ RetitleChapterCommand: vi.fn() }))
 
 const TITLES = ['末班车不停', '晚点十七分钟', '第三次展开信纸']
-type Reply = (params: RetitleChapterParams) => Promise<ChapterTitleCandidates>
+type Reply = (params: RetitleChapterParams) => Promise<string[]>
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -66,16 +66,22 @@ const renameElsewhere = (title: string) => act(async () => {
   globalEventBus.emit('REFRESH_RESOURCE', { resources: ['blueprints'], projectPath: SESSION.projectPath, projectSession: SESSION })
 })
 
-function modelReplies(reply: Reply = async () => ({ currentTitle: backend.state.blueprint!.title, titles: TITLES })) {
+function modelReplies(reply: Reply = async () => TITLES) {
   vi.mocked(RetitleChapterCommand).mockImplementation(function (params: RetitleChapterParams) {
     return { execute: () => reply(params) }
   } as never)
 }
 const asked = () => vi.mocked(RetitleChapterCommand).mock.calls.map(([params]) => params)
-const dialog = () => page.getByRole('dialog', { name: '重拟章名' })
+const dialog = () => page.getByRole('dialog', { name: '改章名' })
 const option = (title: string) => dialog().getByRole('radio', { name: title })
 const inDialog = (name: string) => dialog().getByRole('button', { name, exact: true })
 const press = (name: string) => act(async () => inDialog(name).click())
+const own = () => dialog().getByRole('textbox', { name: '自拟章名' })
+const ownRadio = () => dialog().getByRole('radio', { name: '用自拟的' })
+const write = (title: string) => act(async () => own().fill(title))
+const enter = (init: KeyboardEventInit = {}) => act(async () => {
+  own().element().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...init }))
+})
 const titleInLibrary = () => backend.state.blueprint?.title
 async function openRetitle(fields: Parameters<typeof backend.addDraft>[0] = { status: 'draft' }) {
   const draft = backend.addDraft(fields)
@@ -88,7 +94,8 @@ async function moreItems() {
   await click('更多操作')
   return [...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent?.trim())
 }
-const RETITLE = '按正文重拟章名…'
+const RETITLE = '改章名…'
+const noReply = () => authorError(shown('zh-CN'), { note: note('模型没有回应。', 'No reply.', '応答がありません。') })
 
 beforeEach(async () => {
   await page.viewport(1280, 900)
@@ -136,7 +143,7 @@ describe('定稿用的章名', () => {
   })
 })
 
-describe('按正文重拟章名', () => {
+describe('改章名', () => {
   it('读本章已保存的正文出候选，默认保持现名；选一个才改名，章头、章节列表和标签都换成新名', async () => {
     const success = vi.spyOn(toast, 'success')
     const draft = await openRetitle()
@@ -174,59 +181,132 @@ describe('按正文重拟章名', () => {
     expect(asked()).toEqual([])
   })
 
-  it('等候选时章名在别处改过：不替换，说明原因，现名刷新后可以再选一次', async () => {
+  it('AI 还在拟时，自己写一个并回车就能改名', async () => {
+    modelReplies(() => new Promise(() => {}))
     await openRetitle()
-    await act(async () => dialog().getByText('末班车不停').click())
-    await renameElsewhere('晚点十七分钟')
-    await press('用这个章名')
-    await expect.element(dialog().getByText('章名刚才改过了，没有替换。')).toBeVisible()
-    expect(titleInLibrary()).toBe('晚点十七分钟')
-    await expect.element(option('晚点十七分钟')).toBeChecked()
-    expect([...document.querySelectorAll('.stage-ch-titleoption > span')].map(node => node.textContent)).toEqual(['晚点十七分钟', '末班车不停', '第三次展开信纸'])
+    await expect.element(dialog().getByText('正在按正文拟章名…')).toBeVisible()
+    await expect.element(option(BLUEPRINT.title)).toBeChecked()
+    await write('  长到“三十个字”也照样能用，因为这是作者自己写的章名呀？  ')
+    await expect.element(ownRadio()).toBeChecked()
+    await enter()
+    await expect.element(dialog()).not.toBeInTheDocument()
+    expect(titleInLibrary()).toBe('长到“三十个字”也照样能用，因为这是作者自己写的章名呀？')
+  })
+
+  it('输入法组词时的回车不提交', async () => {
+    await openRetitle()
+    await write('末班')
+    await enter({ isComposing: true })
+    expect(backend.writes('db:blueprint-set-title')).toEqual([])
+    await expect.element(own()).toHaveValue('末班')
+    await expect.element(own()).toHaveAttribute('placeholder', '也可以自己拟一个章名')
+  })
+
+  it('点进输入框就选中自拟；空的、和现名相同、放不进文件名时不能提交', async () => {
+    await openRetitle()
+    await act(async () => own().click())
+    await expect.element(ownRadio()).toBeChecked()
+    for (const title of ['   ', ` ${BLUEPRINT.title} `, '长'.repeat(61)]) {
+      await write(title)
+      await expect.element(inDialog('用这个章名')).toBeDisabled()
+      await enter()
+    }
+    await expect.element(dialog().getByText('太长了，最多约 60 个汉字。')).toBeVisible()
+    await write('长'.repeat(60))
+    await expect.element(inDialog('用这个章名')).toBeEnabled()
+    expect(backend.writes('db:blueprint-set-title')).toEqual([])
+  })
+
+  it('候选晚到时，写的字、选中项和焦点都不变；点候选不改写的字', async () => {
+    let answer!: (titles: string[]) => void
+    modelReplies(() => new Promise(resolve => { answer = resolve }))
+    await openRetitle()
+    await act(async () => own().click())
+    await write('我自己的章名')
+    await act(async () => answer(TITLES))
+    await expect.element(option('末班车不停')).toBeVisible()
+    await expect.element(ownRadio()).toBeChecked()
+    await expect.element(own()).toHaveValue('我自己的章名')
+    expect(document.activeElement).toBe(own().element())
+    expect([...document.querySelectorAll('.stage-ch-titles input')].map(input => (input as HTMLInputElement).type)).toEqual(['radio', 'radio', 'radio', 'radio', 'radio', 'text'])
 
     await act(async () => dialog().getByText('末班车不停').click())
+    await expect.element(own()).toHaveValue('我自己的章名')
     await press('用这个章名')
     await vi.waitFor(() => expect(titleInLibrary()).toBe('末班车不停'))
   })
 
-  it('本章在没写完的批量里时不改名，说明原因', async () => {
-    backend.state.batchChapters.add(3)
+  it('AI 失败时说明原因，自己写的照样能用；重试不清掉写的字', async () => {
+    modelReplies(async () => { throw noReply() })
     await openRetitle()
-    await act(async () => dialog().getByText('末班车不停').click())
-    await press('用这个章名')
-    await expect.element(dialog().getByText('这一章还在批量写作里，写完再改。')).toBeVisible()
-    expect(titleInLibrary()).toBe(BLUEPRINT.title)
-  })
-
-  it('失败时说明原因和章名没动，重试能拿到候选', async () => {
-    modelReplies(async () => { throw authorError(shown('zh-CN'), { note: note('模型没有回应。', 'No reply.', '応答がありません。') }) })
-    await openRetitle()
-    await expect.element(dialog().getByText('章名没动。')).toBeVisible()
+    await expect.element(dialog().getByText('模型没有回应。')).toBeVisible()
+    await write('我自己的章名')
     modelReplies()
     await press('重试')
     await expect.element(option('末班车不停')).toBeVisible()
+    await expect.element(own()).toHaveValue('我自己的章名')
+    await press('用这个章名')
+    await vi.waitFor(() => expect(titleInLibrary()).toBe('我自己的章名'))
   })
 
-  it('错误说明已经写了作品没变时，不再重复说章名没动', async () => {
-    modelReplies(async () => { throw authorError(shown('zh-CN'), { code: 'GENERATION_CONTEXT_LENGTH_EXCEEDED' }) })
+  it('没有能用的候选时给重试', async () => {
+    modelReplies(async () => [])
     await openRetitle()
-    await expect.element(dialog().getByText(/^作品内容没有变动。提示词超出了模型能接受的长度/u)).toBeVisible()
-    expect(dialog().getByText('章名没动。').query()).toBeNull()
+    await expect.element(dialog().getByText('这次没拟出能用的章名。')).toBeVisible()
+    await expect.element(inDialog('重试')).toBeVisible()
   })
 
-  it('没有能用的候选时说明章名没动', async () => {
-    modelReplies(async () => ({ currentTitle: BLUEPRINT.title, titles: [] }))
+  it.each([
+    ['没配模型', '还没有生成模型，AI 拟不了章名。', () => useLLMStore.setState({ models: [], defaultModelId: null }), '正文。'],
+    ['正文为空', '正文还是空的，AI 拟不了章名。', () => {}, ' '],
+  ])('%s时不调模型，自己写的照样能用', async (_label, message, prepare, content) => {
+    prepare()
+    await openRetitle({ status: 'draft', content })
+    await expect.element(dialog().getByText(message)).toBeVisible()
+    expect(dialog().getByRole('button', { name: '重试' }).query()).toBeNull()
+    await write('我自己的章名')
+    await press('用这个章名')
+    await vi.waitFor(() => expect(titleInLibrary()).toBe('我自己的章名'))
+    expect(asked()).toEqual([])
+  })
+
+  it.each([
+    ['有候选', TITLES],
+    ['没有候选', []],
+  ])('%s时章名在别处改过：不替换，列表上方说明，写的字留着，可以再改一次', async (_label, titles) => {
+    modelReplies(async () => titles)
     await openRetitle()
-    await expect.element(dialog().getByText('这次没拟出能用的章名，章名没动。')).toBeVisible()
+    await write('我自己的章名')
+    await renameElsewhere('晚点十七分钟')
+    await press('用这个章名')
+    await expect.element(dialog().getByText('章名刚才改过了，没有替换。')).toBeVisible()
+    expect(titleInLibrary()).toBe('晚点十七分钟')
+    await expect.element(option('晚点十七分钟')).toBeVisible()
+    expect([...document.querySelectorAll('.stage-ch-titleoption > span')].map(node => node.textContent)).toEqual(['晚点十七分钟', ...titles.filter(title => title !== '晚点十七分钟')])
+    await expect.element(own()).toHaveValue('我自己的章名')
+    await press('用这个章名')
+    await vi.waitFor(() => expect(titleInLibrary()).toBe('我自己的章名'))
   })
 
-  it('生成中取消：对话框关闭，晚到的候选不再弹出', async () => {
-    let answer!: (candidates: ChapterTitleCandidates) => void
+  it.each([
+    ['本章在没写完的批量里', '这一章还在批量写作里，写完再改。', () => backend.state.batchChapters.add(3)],
+    ['对话框开着时才出现恢复稿', '这一章有恢复稿还没处理，先处理它再改。', () => { backend.state.recoveryCandidates = [{ chapterNumber: 3 }] }],
+  ])('%s：不改名，说明原因', async (_label, message, arrive) => {
+    await openRetitle()
+    arrive()
+    await write('我自己的章名')
+    await press('用这个章名')
+    await expect.element(dialog().getByText(message)).toBeVisible()
+    expect(titleInLibrary()).toBe(BLUEPRINT.title)
+    await expect.element(own()).toHaveValue('我自己的章名')
+  })
+
+  it('AI 还在拟时关闭，晚到的候选不再弹出', async () => {
+    let answer!: (titles: string[]) => void
     modelReplies(() => new Promise(resolve => { answer = resolve }))
     await openRetitle()
-    await expect.element(dialog().getByText('正在读本章正文…')).toBeVisible()
-    await press('取消')
-    await act(async () => answer({ currentTitle: BLUEPRINT.title, titles: TITLES }))
+    await press('关闭')
+    await act(async () => answer(TITLES))
     expect(dialog().query()).toBeNull()
     expect(titleInLibrary()).toBe(BLUEPRINT.title)
   })
@@ -244,8 +324,14 @@ describe('按正文重拟章名', () => {
     expect(items).not.toContain(RETITLE)
   })
 
-  it('正文为空时这一项置灰', async () => {
-    const draft = backend.addDraft({ status: 'draft', content: ' ' })
+  it.each([
+    ['还没查完', () => new Promise(() => {})],
+    ['查询失败', () => Promise.reject(new Error('读不了'))],
+  ])('有没有恢复稿%s时，这一项置灰', async (_label, reply) => {
+    const draft = backend.addDraft({ status: 'draft' })
+    const api = window.aiNovelAPI!
+    const invoke = api.invoke
+    api.invoke = ((channel: string, ...args: unknown[]) => channel === 'db:recovery-candidate-list' ? reply() : (invoke as (...all: unknown[]) => unknown)(channel, ...args)) as never
     await mount()
     await openDraft(draft.id)
     await click('更多操作')
@@ -254,20 +340,55 @@ describe('按正文重拟章名', () => {
 })
 
 describe('定稿确认框里的章名', () => {
-  it('写出将定下来的章名，从这里重拟后回到确认框，显示新章名', async () => {
+  it('确认框开着时章名在别处改了：不定稿，换成新章名请作者再确认', async () => {
     const draft = backend.addDraft({ status: 'draft' })
     await mount()
     await openDraft(draft.id)
     await chooseMore('定稿…')
     const confirm = page.getByRole('dialog', { name: '定稿第 3 章？' })
     await expect.element(confirm.getByText(`章名：《${BLUEPRINT.title}》`)).toBeVisible()
-    await act(async () => confirm.getByRole('button', { name: '按正文重拟', exact: true }).click())
+    backend.state.blueprint = { ...BLUEPRINT, title: '别处改的章名' }
+    const finalize = () => act(async () => confirm.getByRole('button', { name: '确认定稿', exact: true }).click())
+    await finalize()
+    await expect.element(confirm.getByText('章名：《别处改的章名》')).toBeVisible()
+    await expect.element(confirm.getByText('章名刚才改过了，请再确认一次。')).toBeVisible()
+    expect(chapterWorkflow.createFinalizeWorkflow).not.toHaveBeenCalled()
+    await finalize()
+    await vi.waitFor(() => expect(chapterWorkflow.createFinalizeWorkflow).toHaveBeenCalledOnce())
+    expect(vi.mocked(chapterWorkflow.createFinalizeWorkflow).mock.calls[0][0].snapshot?.chapterTitle).toBe('别处改的章名')
+  })
+
+  it('写出将定下来的章名，从这里改名后回到确认框，显示新章名；蓝图还没刷新也一样', async () => {
+    const draft = backend.addDraft({ status: 'draft' })
+    await mount()
+    await openDraft(draft.id)
+    await chooseMore('定稿…')
+    const confirm = page.getByRole('dialog', { name: '定稿第 3 章？' })
+    await expect.element(confirm.getByText(`章名：《${BLUEPRINT.title}》`)).toBeVisible()
+    await act(async () => confirm.getByRole('button', { name: '改章名', exact: true }).click())
     await act(async () => dialog().getByText('末班车不停').click())
+    const refresh = vi.spyOn(globalEventBus, 'emit').mockImplementation(() => undefined as never)
     await press('用这个章名')
     await expect.element(confirm.getByText('章名：《末班车不停》')).toBeVisible()
+    expect(refresh).toHaveBeenCalled()
     await act(async () => confirm.getByRole('button', { name: '确认定稿', exact: true }).click())
     await vi.waitFor(() => expect(chapterWorkflow.createFinalizeWorkflow).toHaveBeenCalledOnce())
     expect(vi.mocked(chapterWorkflow.createFinalizeWorkflow).mock.calls[0][0].snapshot?.chapterTitle).toBe('末班车不停')
+  })
+
+  it('不碰章名时，读不到蓝图章名也只确认一次', async () => {
+    const draft = backend.addDraft({ status: 'draft', chapterTitle: '草稿里的旧章名' })
+    const api = window.aiNovelAPI!
+    const invoke = api.invoke as (...all: unknown[]) => unknown
+    let unreadable = true
+    api.invoke = ((channel: string, ...args: unknown[]) => unreadable && channel === 'db:blueprint-get' ? Promise.reject(new Error('读不了')) : invoke(channel, ...args)) as never
+    await mount()
+    await openDraft(draft.id)
+    await chooseMore('定稿…')
+    unreadable = false
+    await act(async () => page.getByRole('dialog').getByRole('button', { name: '确认定稿', exact: true }).click())
+    await vi.waitFor(() => expect(chapterWorkflow.createFinalizeWorkflow).toHaveBeenCalledOnce())
+    expect(asked()).toEqual([])
   })
 
   it('放弃重开稿时，蓝图章名和原定稿不同就说清楚', async () => {

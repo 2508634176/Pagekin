@@ -1,3 +1,5 @@
+import { chapterTitleFitsFileName } from '../shared/chapter-title-limit'
+
 export const CHAPTER_RETITLE_SUPPLEMENT_ZH = `【按正文起名的补充】
 下面是这一章已经写好的正文。请按正文重新起 3 个章名，供作者挑选，最看好的放第一个。
 - 上面规则里「情节大纲里的章名」，在这里指【现在的章名】：它起在正文之前，可能已经对不上。不要照抄，也不要只改一两个字。
@@ -18,10 +20,10 @@ Output JSON only: {"titles":["…","…","…"]}`
 const CHAPTER_PREFIX = /^(?:第\s*[0-9〇零一二两三四五六七八九十百千]+\s*章|chapter\s+(?:\d+|[ivxlc]+)\b)/iu
 const WRAPPED = /^["'“‘「『《〈][^"'“”‘’「」『』《》〈〉]*["'”’」』》〉]$/u
 
-export function usableChapterTitles(candidates: unknown, currentTitle: string): string[] {
+export function usableChapterTitles(candidates: unknown, currentTitle: string, chapterNumber: number): string[] {
   if (!Array.isArray(candidates)) return []
   const titles = candidates
     .flatMap(candidate => typeof candidate === 'string' ? [candidate.trim()] : [])
-    .filter(title => title && title !== currentTitle.trim() && !/[\r\n]/u.test(title) && !CHAPTER_PREFIX.test(title) && !WRAPPED.test(title))
+    .filter(title => title && title !== currentTitle.trim() && !/[\r\n]/u.test(title) && !CHAPTER_PREFIX.test(title) && !WRAPPED.test(title) && chapterTitleFitsFileName(chapterNumber, title))
   return [...new Set(titles)].slice(0, 3)
 }

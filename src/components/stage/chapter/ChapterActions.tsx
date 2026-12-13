@@ -75,13 +75,13 @@ function recheckSummary(statuses: Array<ReviewFindingStatus | undefined>, text: 
   return text(`复验完成：${counts.join('，')}`, `Recheck: ${counts.join(', ')}`, `再検証：${counts.join('、')}`)
 }
 
-export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, title, hasBlueprint, draft, facts, review, focus, annotation, switching, whileSwitching }: {
+export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, title, blueprintTitle, draft, facts, review, focus, annotation, switching, whileSwitching }: {
   sheetSlot: HTMLDivElement | null
   tab: EditorTab
   stage: ChapterStage
   chapterNumber: number
   title: string
-  hasBlueprint: boolean
+  blueprintTitle: string | undefined
   draft: DraftActions
   facts: ChapterFacts | undefined
   review: LatestReview | null
@@ -156,15 +156,25 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
   const openReopenDraft = useDraftStore(s => stage === 'final' ? s.draftsByChapter[chapterNumber]?.find(isOpenReopenDraft) : undefined)
   const olderDraft = useDraftStore(s => editable && !reopening && (s.draftsByChapter[chapterNumber]?.some(candidate => candidate.status === 'finalized') ?? false))
   const finalizeLocked = !draft.canFinalize || olderDraft || switching
-  const retitle = useChapterRetitle({ chapterNumber, projectKey, draft })
+  const retitle = useChapterRetitle({ chapterNumber, projectKey, body: tab.content ?? '', draft })
   const recoveryPending = useHasRecoveryCandidate(chapterNumber, projectKey)
-  const canRetitle = editable && !olderDraft && hasBlueprint && !recoveryPending
-  const retitleLocked = reviseLocked || !(tab.content ?? '').trim()
+  const canRetitle = editable && !olderDraft && blueprintTitle !== undefined && recoveryPending !== true
+  const retitleLocked = reviseLocked || recoveryPending === undefined
   const [finalizeAfterRetitle, setFinalizeAfterRetitle] = useState(false)
+  const [checkedTitle, setCheckedTitle] = useState<{ title: string; changed: boolean } | null>(null)
+  const titleToFinalize = checkedTitle?.title ?? title
+  const askFinalize = () => draft.requestFinalize(() => { setCheckedTitle(null); setAsk('finalize') })
+  const confirmFinalize = async () => {
+    setAsk(null)
+    const changedTitle = await draft.finalize(checkedTitle || blueprintTitle !== undefined ? titleToFinalize : undefined)
+    if (changedTitle === undefined) return
+    setCheckedTitle({ title: changedTitle, changed: true })
+    setAsk('finalize')
+  }
   const openRetitle = (fromFinalize: boolean) => {
     setFinalizeAfterRetitle(fromFinalize)
     setAsk(null)
-    void retitle.read()
+    retitle.open(blueprintTitle ?? '')
   }
   const finalTitle = useDraftStore(s => s.draftsByChapter[chapterNumber]?.find(candidate => candidate.status === 'finalized')?.chapterTitle)
   const finalizeHint = olderDraft ? text('先以这一稿重新打开本章', 'Reopen the chapter with this draft first', '先にこの原稿で章を開き直してください。') : null
@@ -293,8 +303,8 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
   const moreGroups: MenuGroupSpec[] = [
     { id: 'chapter', items: [
       ...(editable ? [{ id: 'refine', label: text('直接修稿…', 'Revise directly…', '直接改稿…'), disabled: reviseLocked, onSelect: () => { setRefinePrompt(''); setAsk('refine') } }] : []),
-      ...(editable && stage !== 'revised' && !(stage === 'reviewed' && nothingToRevise && !restored) ? [{ id: 'finalize', label: text('定稿…', 'Finalize…', '定稿…'), disabled: finalizeLocked, onSelect: () => draft.requestFinalize(() => setAsk('finalize')) }] : []),
-      ...(canRetitle ? [{ id: 'retitle', label: text('按正文重拟章名…', 'Retitle from the text…', '本文から章タイトルを付け直す…'), disabled: retitleLocked, onSelect: () => openRetitle(false) }] : []),
+      ...(editable && stage !== 'revised' && !(stage === 'reviewed' && nothingToRevise && !restored) ? [{ id: 'finalize', label: text('定稿…', 'Finalize…', '定稿…'), disabled: finalizeLocked, onSelect: askFinalize }] : []),
+      ...(canRetitle ? [{ id: 'retitle', label: text('改章名…', 'Rename chapter…', '章タイトルを変更…'), disabled: retitleLocked, onSelect: () => openRetitle(false) }] : []),
       ...(review && !sheetOpen && !focus ? [{ id: 'report', label: text('审稿报告', 'Review report', 'レビューレポート'), onSelect: () => setSheet(true) }] : []),
       { id: 'history', label: text('版本历史', 'Version history', 'バージョン履歴'), onSelect: () => navigate({ kind: 'resource', page: 'history' }) },
       { id: 'copy', label: text('复制本章正文', 'Copy chapter text', 'この章の本文をコピー'), onSelect: copyBody },
@@ -345,7 +355,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
                 {text('确认不修改', 'Confirm no revision', '修正しないと確定')}
               </Button>
             ) : nothingToRevise ? (
-              <Button variant="primary" disabled={finalizeLocked} onClick={() => draft.requestFinalize(() => setAsk('finalize'))}>
+              <Button variant="primary" disabled={finalizeLocked} onClick={askFinalize}>
                 <BadgeCheck size={15} aria-hidden />{text('定稿', 'Finalize', '定稿')}
               </Button>
             ) : <SplitAction
@@ -392,7 +402,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
       case 'revised':
         return (
           <>
-            <Button variant="primary" disabled={finalizeLocked} onClick={() => draft.requestFinalize(() => setAsk('finalize'))}>
+            <Button variant="primary" disabled={finalizeLocked} onClick={askFinalize}>
               <BadgeCheck size={15} aria-hidden />{text('定稿', 'Finalize', '定稿')}
             </Button>
             {reviewAgain}
@@ -545,14 +555,15 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
         footer={(
           <>
             <Button variant="secondary" onClick={() => setAsk(null)}>{text('再看看', 'Not yet', 'もう一度確認')}</Button>
-            <Button variant="primary" disabled={!draft.canFinalize || preview.pending} onClick={() => { setAsk(null); void draft.finalize() }}>{text('确认定稿', 'Finalize', '定稿を確定')}</Button>
+            <Button variant="primary" disabled={!draft.canFinalize || preview.pending} onClick={() => void confirmFinalize()}>{text('确认定稿', 'Finalize', '定稿を確定')}</Button>
           </>
         )}
       >
-        {title && (
+        {checkedTitle?.changed && <Notice tone="warn" title={text('章名刚才改过了，请再确认一次。', 'The title was just changed. Please check it again.', '章タイトルが変更されました。もう一度確認してください。')} />}
+        {titleToFinalize && (
           <div className="stage-ch-finaltitle">
-            <span>{text(`章名：《${title}》`, `Title: “${title}”`, `章タイトル：「${title}」`)}</span>
-            {canRetitle && <Button variant="text" size="sm" disabled={retitleLocked} onClick={() => openRetitle(true)}>{text('按正文重拟', 'Retitle from the text', '本文から付け直す')}</Button>}
+            <span>{text(`章名：《${titleToFinalize}》`, `Title: “${titleToFinalize}”`, `章タイトル：「${titleToFinalize}」`)}</span>
+            {canRetitle && <Button variant="text" size="sm" disabled={retitleLocked} onClick={() => openRetitle(true)}>{text('改章名', 'Rename chapter', '章タイトルを変更')}</Button>}
           </div>
         )}
         <ul className="stage-ch-commit">
@@ -568,9 +579,15 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
       {retitle.state && (
         <RetitleDialog
           state={retitle.state}
-          onRead={() => void retitle.read()}
-          onPick={retitle.pick}
-          onApply={() => void retitle.apply().then(applied => { if (applied && finalizeAfterRetitle) setAsk('finalize') })}
+          chapterNumber={chapterNumber}
+          onSuggest={() => void retitle.suggest()}
+          onChoose={retitle.choose}
+          onWrite={retitle.write}
+          onApply={() => void retitle.apply().then(applied => {
+            if (applied === undefined || !finalizeAfterRetitle) return
+            setCheckedTitle({ title: applied, changed: false })
+            setAsk('finalize')
+          })}
           onClose={() => { retitle.close(); if (finalizeAfterRetitle) setAsk('finalize') }}
           onLeave={retitle.close}
         />
