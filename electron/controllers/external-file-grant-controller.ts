@@ -2,6 +2,7 @@ import path from 'node:path'
 import { app } from 'electron'
 import { wireNote } from '../../src/i18n/app-errors'
 import type { FailureCode, WireFailure } from '../../src/shared/failure'
+import { fileHelperFailure } from '../../src/shared/file-helper'
 import { handle } from '../ipc/handle'
 import { showOpenDialogInLastDirectory } from '../utils/remembered-dialog'
 import {
@@ -47,12 +48,12 @@ const GRANT_FAILURES: Readonly<Record<string, GrantFailure>> = {
   SECURE_FS_INVALID_PATH: INVALID_PATH,
   SECURE_FS_NOT_FOUND: INVALID_PATH,
   SECURE_FS_UNSUPPORTED_PLATFORM: UNAVAILABLE,
-  SECURE_FS_HELPER_UNAVAILABLE: UNAVAILABLE,
-  SECURE_FS_HELPER_TIMEOUT: UNAVAILABLE,
   SECURE_FS_TARGET_IN_USE: ['SECURE_FS_TARGET_IN_USE', 'error.exportTargetInUse'],
 }
 
 function grantFailure(error: unknown): WireFailure {
+  const helper = fileHelperFailure(error)
+  if (helper) return helper
   const code = error instanceof Error ? error.message : String(error)
   const [failure, key] = Object.hasOwn(GRANT_FAILURES, code)
     ? GRANT_FAILURES[code]

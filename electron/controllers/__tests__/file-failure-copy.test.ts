@@ -33,7 +33,7 @@ import { ExternalFileGrantService } from '../../services/external-file-grant-ser
 import type { WindowsSafeFileSystem } from '../../security/windows-safe-file-system'
 import { nodeTestSecureFileSystem } from '../../../test/helpers/node-test-secure-file-system'
 import { requireIpcSuccess } from '../../../src/services/ipc-result'
-import { receivedIpcResult } from '../../../src/i18n/app-errors'
+import { failureText, reasonOf, receivedIpcResult } from '../../../src/i18n/app-errors'
 import { useLocaleStore } from '../../../src/stores/locale-store'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-novel-file-failure-copy-'))
@@ -50,6 +50,8 @@ const failing = (error: Error): WindowsSafeFileSystem => ({
   readText: async () => { throw error },
   writeTextAtomically: async () => { throw error },
   mkdir: async () => { throw error },
+  exists: async () => { throw error },
+  listDirectory: async () => { throw error },
 })
 
 async function shown(result: Promise<unknown>): Promise<string> {
@@ -112,7 +114,7 @@ describe('文件读写失败的说明与 master 逐字相同', () => {
   const grantWrite = (relativePath = 'book.md') => mocks.handlers.get('fs:grant-write-file')!(event, 'grant', relativePath, 'new')
 
   it.each([
-    ['SECURE_FS_HELPER_UNAVAILABLE', '安全外部文件服务不可用，已拒绝操作。'],
+    ['SECURE_FS_UNSUPPORTED_PLATFORM', '安全外部文件服务不可用，已拒绝操作。'],
     ['SECURE_FS_REPARSE_POINT', '外部文件授权路径无效，已拒绝操作。'],
     ['EXTERNAL_FILE_GRANT_EXPIRED', '外部文件授权已失效，请重新选择。'],
     ['EACCES C:\\Users\\writer\\book.md', '外部文件授权操作失败。'],
@@ -141,6 +143,41 @@ describe('文件读写失败的说明与 master 逐字相同', () => {
     grants.issueFile({ webContentsId: 17, filePath: path.join(exportDirectory, 'book.md'), operations: ['read'], ttlMs: 60_000, maxUses: 1 })
     registerExternalFileGrantController(grants, failing(new Error(code)))
     await expect(shown(mocks.handlers.get('fs:grant-read-file')!(event, 'read'))).resolves.toBe(expected)
+  })
+})
+
+describe('文件助手用不了时说清原因和办法', () => {
+  const file = path.join(projectPath, '.ai-novel', 'partial_arch.json')
+  const event = { sender: { id: 17, once: () => undefined } }
+  const locale = 'zh-CN' as Parameters<typeof failureText>[0]
+  const thrown = (result: Promise<unknown>) => result.then(
+    () => { throw new Error('应当失败') },
+    (error: unknown) => failureText(locale, reasonOf(error)),
+  )
+  const cases = [
+    ['SECURE_FS_HELPER_UNAVAILABLE', '作品还在，手写的设定和正文照常保存。书童的文件助手用不了，多半是被杀毒软件拦截了，所以 AI 写作、导入文件和导出小说用不了。请在杀毒软件的隔离区恢复它并设为信任，或重新安装书童。'],
+    ['SECURE_FS_HELPER_UNAVAILABLE_MACOS', '作品还在，手写的设定和正文照常保存。书童的文件助手用不了，所以 AI 写作、导入文件和导出小说用不了。请重新安装书童。'],
+    ['SECURE_FS_HELPER_TIMEOUT', '作品还在，但书童的文件助手太久没有回应，这次操作可能没完成。请稍后再试，还不行就重启书童。'],
+  ] as const
+
+  it.each(cases)('%s：读写作品文件', async (code, expected) => {
+    registerFSController(failing(new Error(code)))
+    await expect(shown(project('fs:read-file', file, projectPath))).resolves.toBe(expected)
+    await expect(shown(project('fs:read-json', file, projectPath))).resolves.toBe(expected)
+    await expect(shown(project('fs:write-file', file, '{}', projectPath))).resolves.toBe(expected)
+    await expect(shown(project('fs:write-json', file, {}, projectPath))).resolves.toBe(expected)
+    await expect(shown(project('fs:mkdir', path.join(projectPath, 'prompts'), projectPath))).resolves.toBe(expected)
+    await expect(thrown(project('fs:check-exists', file, projectPath))).resolves.toBe(expected)
+    await expect(thrown(project('fs:list-dir', path.join(projectPath, '.ai-novel'), projectPath))).resolves.toBe(expected)
+  })
+
+  it.each(cases)('%s：导出和读外部文件', async (code, expected) => {
+    const grants = new ExternalFileGrantService({ now: () => 1_000, newGrantId: () => 'grant' })
+    grants.issueDirectory({ webContentsId: 17, directoryPath: exportDirectory, operations: ['read', 'write', 'create'], ttlMs: 60_000, maxUses: 10 })
+    registerExternalFileGrantController(grants, failing(new Error(code)))
+    await expect(shown(mocks.handlers.get('fs:grant-write-file')!(event, 'grant', 'book.md', 'new'))).resolves.toBe(expected)
+    await expect(shown(mocks.handlers.get('fs:grant-mkdir')!(event, 'grant', 'split'))).resolves.toBe(expected)
+    await expect(shown(mocks.handlers.get('fs:grant-read-file')!(event, 'grant', 'book.md'))).resolves.toBe(expected)
   })
 })
 
