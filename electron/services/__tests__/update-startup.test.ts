@@ -34,6 +34,23 @@ describe('startUpdateRuntime', () => {
     expect(registerController.mock.calls[0]?.[0].getState()).toMatchObject({ status: 'disabled' })
   })
 
+  it.each([true, undefined])('tells the renderer whether updates are a manual download (%s)', manualDownload => {
+    const registerController = vi.fn()
+    startUpdateRuntime({
+      updateRuntimeEnabled: false,
+      manualDownload,
+      currentVersion: '0.3.0',
+      createBackend,
+      createPreferences,
+      registerController,
+      reportFailure: () => {},
+    })
+
+    const state = registerController.mock.calls[0]?.[0].getState()
+    expect(state.status).toBe('disabled')
+    expect(state.manualDownload).toBe(manualDownload)
+  })
+
   it('contains automatic-check rejection instead of creating an unhandled startup failure', async () => {
     const reportFailure = vi.fn()
     const failingBackend: UpdateBackend = {

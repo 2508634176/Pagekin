@@ -1,5 +1,6 @@
 import { app, BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { handle } from '../ipc/handle'
+import { holdSessionEnd } from '../services/session-end-hold'
 
 interface WindowCloseGuardState {
   approved: boolean
@@ -25,6 +26,8 @@ export function installWindowCloseGuard(win: BrowserWindow): void {
   const noteQuitRequest = () => { state.quitRequested = true }
   app.on('before-quit', noteQuitRequest)
   win.on('closed', () => app.off('before-quit', noteQuitRequest))
+  win.webContents.on('did-navigate', () => holdSessionEnd(null))
+  win.webContents.on('render-process-gone', () => holdSessionEnd(null))
   win.on('close', (event) => {
     if (
       state.approved
@@ -62,6 +65,11 @@ export function registerWindowController() {
     const win = getSenderWindow(event)
     win?.close()
     return { success: !!win }
+  })
+
+  handle('window:hold-session-end', async (_event, reason: string | null) => {
+    holdSessionEnd(reason)
+    return { success: true }
   })
 
   handle('window:resolve-close', async (event, requestId: unknown, decision: unknown) => {

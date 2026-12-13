@@ -10,6 +10,10 @@ function screenshotLanguage(image: string): string | undefined {
   return match?.[1] ?? match?.[2]
 }
 
+function sectionCount(file: string): number {
+  return readFileSync(file, 'utf8').match(/^## /gmu)?.length ?? 0
+}
+
 const variants = [
   {
     name: 'keeps Chinese README as the repository default with Chinese screenshots',
@@ -24,7 +28,7 @@ const variants = [
     switcher: /\*\*English\*\*\s*\|\s*\[中文\]\(README\.md\)/,
   },
   {
-    name: 'reuses English screenshots for the Japanese README because the phase-1 Japanese interface keeps most labels in English',
+    name: 'reuses English screenshots for the Japanese README because no Japanese screenshots exist',
     file: 'README_ja.md',
     language: 'en',
     switcher: /\[English\]\(README_en\.md\)\s*\|\s*\[中文\]\(README\.md\)\s*\|\s*\*\*日本語\*\*/,
@@ -37,5 +41,6 @@ describe('README language variants', () => {
     expect(images.length).toBeGreaterThan(0)
     expect(images.filter((image) => screenshotLanguage(image) !== variant.language)).toEqual([])
     expect(readFileSync(variant.file, 'utf8')).toMatch(variant.switcher)
+    expect(sectionCount(variant.file)).toBe(sectionCount('README.md'))
   })
 })

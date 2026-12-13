@@ -33,6 +33,9 @@ vi.mock('electron', () => ({
   },
 }))
 
+const holdSessionEnd = vi.hoisted(() => vi.fn())
+vi.mock('../../services/session-end-hold', () => ({ holdSessionEnd }))
+
 import { app } from 'electron'
 import { installWindowCloseGuard, registerWindowController } from '../window-controller'
 
@@ -40,10 +43,12 @@ class FakeWindow {
   readonly id = 7
   destroyed = false
   readonly listeners = new Map<string, (event: { preventDefault: () => void }) => void>()
+  readonly contentsListeners = new Map<string, () => void>()
   readonly webContents = {
     isDestroyed: vi.fn(() => false),
     isLoadingMainFrame: vi.fn(() => false),
     send: vi.fn(),
+    on: vi.fn((event: string, listener: () => void) => { this.contentsListeners.set(event, listener) }),
   }
   readonly minimize = vi.fn()
   readonly maximize = vi.fn()
@@ -180,6 +185,16 @@ describe('native window close guard', () => {
 
     await handler('window:resolve-close')({ sender: { owner: win } }, second, 'proceed')
     expect(win.destroyed).toBe(true)
+  })
+
+  it.each([['页面重载', 'did-navigate'], ['页面崩溃', 'render-process-gone']])('%s后撤回未保存提醒：之前的内容已经不在了', async (_name, event) => {
+    const win = new FakeWindow()
+    installWindowCloseGuard(win as never)
+    await handler('window:hold-session-end')({ sender: { owner: win } }, '有未保存的修改')
+    expect(holdSessionEnd).toHaveBeenLastCalledWith('有未保存的修改')
+
+    win.contentsListeners.get(event)?.()
+    expect(holdSessionEnd).toHaveBeenLastCalledWith(null)
   })
 
   it('allows a clean pre-render window to close without waiting for unavailable renderer state', () => {

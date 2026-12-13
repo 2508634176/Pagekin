@@ -380,7 +380,7 @@ export const jaJP = {
   'error.networkProxyInvalid': 'ホストが正しくありません。127.0.0.1 のように IP アドレスかドメイン名だけを入力してください。',
   'error.configFileDamaged': '全体設定ファイルが壊れているため、上書きしませんでした。アプリのデータフォルダーにある config.json を修復または削除してから、もう一度お試しください。',
   'error.configWriteFailed': '設定を設定ファイルに書き込めませんでした。ディスクの空き容量と、アプリのデータフォルダーに書き込めるかを確認してから、もう一度お試しください。',
-  'error.usageStatsNotErased': '統計を無効にしました。記録も送信も行いません。このパソコンの記録ファイルはまだ削除できていません。後で自動的に削除します。',
+  'error.usageStatsNotErased': 'ソフトウェア改善プログラムには参加していません。記録も送信も行いません。このパソコンの記録ファイルはまだ削除できていません。後で自動的に削除します。',
   'error.projectDeleteBindingNotCleared': 'プロジェクトのフォルダーは削除しましたが、このコンピューターのクラウドバックアップの紐付けはまだ消去できていません',
   'error.projectDeleteRecentListFailed': 'プロジェクトのフォルダーは削除しましたが、最近使ったプロジェクトの一覧を更新できませんでした',
   'error.projectDeleteBindingAndRecentListFailed': 'プロジェクトのフォルダーは削除しましたが、このコンピューターのクラウドバックアップの紐付けはまだ消去できていません。最近使ったプロジェクトの一覧も更新できませんでした',

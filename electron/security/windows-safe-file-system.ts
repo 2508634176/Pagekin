@@ -1,5 +1,7 @@
 import { spawn } from 'node:child_process'
-import { existsSync, realpathSync, statSync } from 'node:fs'
+import { constants as fsConstants, existsSync, realpathSync, statSync } from 'node:fs'
+import * as fsp from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import * as electron from 'electron'
 
@@ -469,6 +471,161 @@ function parseDirectoryEntries(entries: unknown): SecureDirectoryEntry[] {
   })
 }
 
+function linuxErrorCode(error: unknown, fallback: string): string {
+  if (error instanceof Error && /^SECURE_FS_[A-Z0-9_]+$/.test(error.message)) return error.message
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+  if (code === 'EEXIST') return 'SECURE_FS_ALREADY_EXISTS'
+  if (code === 'ENOENT' || code === 'ENOTDIR') return 'SECURE_FS_NOT_FOUND'
+  return fallback
+}
+
+async function resolveLinuxRoot(rootPath: string, expected: SecureRootIdentity): Promise<string> {
+  const identity = captureSecureRootIdentity(rootPath)
+  if (identity.volumeSerialNumber !== expected.volumeSerialNumber || identity.fileIndex !== expected.fileIndex) {
+    throw secureError('SECURE_FS_ROOT_CHANGED')
+  }
+  return fsp.realpath(rootPath)
+}
+
+async function resolveLinuxTarget(root: string, relativePath: string): Promise<string> {
+  const segments = relativePath.split('\\').filter(Boolean)
+  let current = root
+  for (const [index, segment] of segments.entries()) {
+    current = path.join(current, segment)
+    try {
+      if ((await fsp.lstat(current)).isSymbolicLink()) throw secureError('SECURE_FS_INVALID_PATH')
+    } catch (error) {
+      if (linuxErrorCode(error, '') !== 'SECURE_FS_NOT_FOUND') throw error
+      return path.join(current, ...segments.slice(index + 1))
+    }
+  }
+  return current
+}
+
+async function readLinuxFile(target: string, limit: number): Promise<Buffer> {
+  const handle = await fsp.open(target, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK)
+  try {
+    if (!(await handle.stat()).isFile()) throw secureError('SECURE_FS_OPEN_FAILED')
+    const chunks: Buffer[] = []
+    let total = 0
+    for (;;) {
+      const chunk = Buffer.allocUnsafe(Math.min(limit + 1 - total, 64 * 1024))
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null)
+      if (bytesRead === 0) return Buffer.concat(chunks, total)
+      total += bytesRead
+      if (total > limit) throw secureError('SECURE_FS_FILE_TOO_LARGE')
+      chunks.push(chunk.subarray(0, bytesRead))
+    }
+  } finally {
+    await handle.close()
+  }
+}
+
+function isLinuxNameUsable(name: string): boolean {
+  if (/[\\\uFFFD]/.test(name)) return false
+  try {
+    assertSafeSegment(name)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function renameLinuxFileWithoutReplacing(source: string, destination: string): Promise<void> {
+  await fsp.link(source, destination)
+  const moved = path.join(path.dirname(source), `.pagekin-${randomUUID()}.tmp`)
+  await fsp.rename(source, moved)
+  const { ino } = await fsp.lstat(moved, { bigint: true })
+  const unchanged = await fsp.lstat(destination, { bigint: true }).then(backup => backup.ino === ino, () => false)
+  if (!unchanged) await fsp.link(moved, source)
+  await fsp.rm(moved)
+  if (!unchanged) throw secureError('SECURE_FS_WRITE_FAILED')
+}
+
+async function listLinuxDirectory(target: string): Promise<SecureDirectoryEntry[]> {
+  const entries: SecureDirectoryEntry[] = []
+  for await (const entry of await fsp.opendir(target)) {
+    if (!isLinuxNameUsable(entry.name)) continue
+    if (entries.length >= MAX_DIRECTORY_ENTRIES) throw secureError('SECURE_FS_DIRECTORY_TOO_LARGE')
+    entries.push({ name: entry.name, isDirectory: entry.isDirectory() })
+  }
+  return entries
+}
+
+async function writeLinuxFileAtomically(
+  capability: SecureFileCapability,
+  content: Buffer,
+  beforeReplace: (() => void | Promise<void>) | undefined,
+): Promise<void> {
+  let temporary: string | undefined
+  let parent: string
+  let beforeReplaceError: unknown
+  try {
+    if (!capability.relativePath) throw secureError('SECURE_FS_INVALID_PATH')
+    const root = await resolveLinuxRoot(capability.rootPath, capability.rootIdentity)
+    const target = await resolveLinuxTarget(root, capability.relativePath)
+    parent = path.dirname(target)
+    const mode = await fsp.stat(target).then(existing => existing.mode & 0o777, () => 0o600)
+    temporary = path.join(parent, `.pagekin-${randomUUID()}.tmp`)
+    const staged = await fsp.open(temporary, 'wx', 0o600)
+    try {
+      await staged.writeFile(content)
+      await staged.sync()
+    } finally {
+      await staged.close()
+    }
+    try {
+      await beforeReplace?.()
+    } catch (error) {
+      beforeReplaceError = error
+      throw error
+    }
+    await fsp.chmod(temporary, mode)
+    await fsp.rename(temporary, target)
+  } catch (error) {
+    if (temporary) await fsp.rm(temporary, { force: true }).catch(() => undefined)
+    if (beforeReplaceError !== undefined) throw beforeReplaceError
+    throw secureError(linuxErrorCode(error, 'SECURE_FS_WRITE_FAILED'))
+  }
+  try {
+    const directory = await fsp.open(parent)
+    try { await directory.sync() } finally { await directory.close() }
+  } catch {
+    throw atomicWriteError(secureError('SECURE_FS_WRITE_FAILED'), 'unknown')
+  }
+}
+
+async function runLinuxOperation(request: HelperRequest): Promise<HelperResponse> {
+  const root = await resolveLinuxRoot(request.rootPath, request.rootIdentity)
+  const target = await resolveLinuxTarget(root, request.relativePath)
+  switch (request.operation) {
+    case 'read':
+      return { ok: true, contentBase64: (await readLinuxFile(target, normalizeReadByteLimit(request.maxBytes))).toString('base64') }
+    case 'list':
+      return { ok: true, entries: await listLinuxDirectory(target) }
+    case 'exists':
+      return { ok: true, exists: await fsp.lstat(target).then(() => true, (error: unknown) => {
+        if (linuxErrorCode(error, '') === 'SECURE_FS_NOT_FOUND') return false
+        throw error
+      }) }
+    case 'mkdir':
+      await fsp.mkdir(target, { recursive: true })
+      return { ok: true }
+    case 'rename':
+      await renameLinuxFileWithoutReplacing(target, await resolveLinuxTarget(root, request.targetRelativePath ?? ''))
+      return { ok: true }
+    case 'write':
+      throw secureError('SECURE_FS_INVALID_OPERATION')
+  }
+}
+
+async function invokeLinux(request: HelperRequest): Promise<HelperResponse> {
+  const fallback = request.operation === 'mkdir' || request.operation === 'rename'
+    ? 'SECURE_FS_WRITE_FAILED'
+    : 'SECURE_FS_OPEN_FAILED'
+  return runLinuxOperation(request).catch((error: unknown) => ({ ok: false, code: linuxErrorCode(error, fallback) }))
+}
+
 export function createSecureFileSystem(
   options: WindowsSafeFileSystemOptions = {},
 ): WindowsSafeFileSystem {
@@ -481,6 +638,7 @@ export function createSecureFileSystem(
   )
   const cwd = options.cwd ?? process.cwd()
   const usingTestInvoke = options.invoke !== undefined
+  const usingLinuxFiles = !usingTestInvoke && platform === 'linux'
   const securePlatform = (): SecureFileSystemPlatform => {
     if (platform === 'win32' || platform === 'darwin') return platform
     throw secureError('SECURE_FS_UNSUPPORTED_PLATFORM')
@@ -511,7 +669,7 @@ export function createSecureFileSystem(
     if (!existsSync(helperPath)) throw secureError('SECURE_FS_HELPER_UNAVAILABLE')
     return helperPath
   }
-  const invoke = options.invoke ?? ((request: HelperRequest) => {
+  const invoke = options.invoke ?? (usingLinuxFiles ? invokeLinux : (request: HelperRequest) => {
     const supportedPlatform = securePlatform()
     return invokeBundledHelper(request, supportedPlatform, resolveHelperPath(), timeoutMs)
   })
@@ -565,6 +723,7 @@ export function createSecureFileSystem(
       const buffer = Buffer.from(content, 'utf8')
       if (buffer.length > MAX_TEXT_BYTES) throw secureError('SECURE_FS_FILE_TOO_LARGE')
       const safeCapability = validateCapability(capability)
+      if (usingLinuxFiles) return writeLinuxFileAtomically(safeCapability, buffer, beforeReplace)
       const request: HelperRequest = {
         operation: 'write',
         rootPath: safeCapability.rootPath,

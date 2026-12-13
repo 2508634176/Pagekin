@@ -18,10 +18,11 @@
 6. 编译步骤只编译，不为 Electron 重新构建、不打安装包、不发布。
 7. 每日门禁刻意不上传产物、不做依赖缓存，使它与保留的、经发布资格的 Windows/macOS 包分开。
 8. `master-guards`：两个各自绿的 PR 合并后可能让守卫测试变红，PR 检查看不到，所以只在合并后报警，不拦 PR。
+9. `linux-tests`（2026-12-13，#1222）：Linux 的文件层只在 Linux 上执行，Windows 分片会跳过它的用例，所以另开一个 Ubuntu 作业，跑 `electron/security`、`electron/controllers` 和提示词规整的测试。这个作业读测试报告，Linux 专项用例有一条没通过或被跳过就失败。它并进 `Desktop PR CI (Windows)` 一起拦 PR；分支保护按名字认这项检查，所以名字不改。Linux 不跑全量测试，也不打包。
 
 ### 二、macOS 每日测试
 
-1. PR CI 只跑 Windows；这里每天在 master 上跑一次 macOS，让 macOS 特有的失败不必等到发版前的打包资格构建才暴露。
+1. PR CI 的全量测试只跑 Windows；这里每天在 master 上跑一次 macOS，让 macOS 特有的失败不必等到发版前的打包资格构建才暴露。
 2. 定时取 UTC 18:17（北京时间 02:17），维护者早上能看到结果；避开整点，因为整点的定时任务扎堆会排队延迟。`schedule` 只在默认分支触发。
 3. 运行在 `macos-15`（arm64），与 `macos-arm64-cloud-build.yml` 同一镜像，这里复现的失败与发版打包的环境一致。
 4. 超时 45 分钟：该 runner 上全量 vitest 约 446 秒（实测一次），再加安装与 helper 编译，45 分钟留足余量。
@@ -33,6 +34,18 @@
 ### 三、dsh 插件 CI
 
 测试步骤不重新构建：前一步已经构建并验证了同一份字节。
+
+### 四、Linux deb 构建（2026-12-13，#1241、#1246）
+
+1. `linux-x64-cloud-build.yml` 只能手动触发，只有读权限，产物只留在 Actions 里。它不属于 `.release/` 的三平台发版流程，不写资格凭据。要把 deb 放到发布页，用 `append-linux-release.yml`（ADR-0016），它只认这个工作流成功跑出的产物。
+2. 只打 deb，不打 AppImage。Ubuntu 24.04 默认没有 `libfuse2t64`，双击 AppImage 没有反应；补装后，启动脚本因为系统限制非特权用户命名空间，会自动加 `--no-sandbox`。deb 的安装脚本会装上 AppArmor 配置，沙箱能正常启用。
+3. 冒烟先核对 runner 的 `apparmor_restrict_unprivileged_userns` 是 1，不是就失败，不去改它。这一项关着时，不装 AppArmor 配置沙箱也能启动，验不出问题。
+4. 沙箱用「不带任何参数启动安装后的程序」来验，渲染进程的 Seccomp 必须是 2，主进程必须套上包里的 AppArmor 配置。Playwright 在 Linux 上启动 Electron 时默认加 `--no-sandbox`，所以走流程的那次启动要写 `chromiumSandbox: true`。
+5. 冒烟用默认的用户目录，不用隔离目录，否则「卸载后数据还在」永远成立。因此脚本只在 GitHub Actions 的一次性机器上运行，在别处直接拒绝；机器上已有书童数据时也拒绝。
+6. 先冒烟再上传 deb：能下载到的 deb 都验过。产物名带 `run_attempt`，重跑失败的作业时不会和上一次重名。
+7. 打包用 `pnpm exec electron-builder`。直接调 `node_modules/.bin/electron-builder` 会漏掉 LanceDB 的 Linux 组件，包能打出来，但知识库不能用。
+8. 冒烟装的是正式安装包，默认会连正式统计地址，所以每次启动都设 `AI_NOVEL_USAGE_STATS_TEST_ENDPOINT`：留空就是停用，写作那次指向本机假服务，顺便验证「作者同意前不发，同意后系统一项报 `linux`」。
+9. 关闭应用最多等 30 秒，超时就强行结束并判失败。生成超时的时候，关闭会被「还在生成」的确认拦住，不设上限会一直等到作业超时，写不出 `smoke.json`。
 
 ## 测试与实现注记
 

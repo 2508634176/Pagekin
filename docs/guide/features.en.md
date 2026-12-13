@@ -8,7 +8,7 @@
 
 When you write a long novel in a chat window, the usual problems are contradictions, forgotten foreshadowing, and later chapters that break after you edit an earlier one. Pagekin keeps this in the book's data instead of in a conversation that keeps growing.
 
-- **Context is built per chapter**: each chapter gets the blueprint, characters, worldbuilding, earlier summaries, previous chapter, and threads it needs. The whole book never has to fit in one conversation.
+- **Context is built per chapter**: each chapter gets the blueprint, characters, worldbuilding, earlier summaries, previous chapter, threads, and related knowledge-base passages it needs. The whole book never has to fit in one conversation.
 - **Character states follow the chapter**: chapter N uses the states and relationships as of chapter N, so filling in an earlier chapter does not leak later events.
 - **Threads have due dates**: the threads this chapter should handle go into the prompt, review checks them, and you confirm when one is resolved.
 - **Edits come with an impact list**: before a final is replaced, Pagekin lists what it affects, and the AI can then revise only the later blueprints.
@@ -83,7 +83,7 @@ The single-chapter view takes a chapter from unwritten to final. After AI writes
 
 ![Single-chapter view: the setup, architecture, blueprint, and manuscript steps on the left, chapter 3 prose in the middle, and the review report on the right](../assets/readme/screens/en/chapter.webp)
 
-While writing, AI receives this chapter's blueprint, the related characters, the worldbuilding, summaries of earlier chapters, the full previous chapter, and the threads this chapter should handle, not a chat transcript of the whole book.
+While writing, AI receives this chapter's blueprint, the related characters, the worldbuilding, summaries of earlier chapters, the full previous chapter, the threads this chapter should handle, and related passages found in the knowledge base, not a chat transcript of the whole book.
 
 - **Revise all annotations**: select text and choose "Add annotation". After you annotate several passages, select "Revise all (N)" to send them to the model together. Removed text shows in red and added text in green. You can edit, regenerate, or accept each change, or choose "Accept all". The chapter page keeps the annotation history.
 - **Keyboard writing**: Tab inserts two full-width spaces as a paragraph indent, and a whole chapter can be written with the keyboard alone. Ctrl/⌘+F searches the chapter.
@@ -103,7 +103,7 @@ After each chapter is finalized, Pagekin imports the final text into the knowled
 ### Knowledge base and search: reference material while drafting
 
 - Import reference material (.txt, .md). Final chapters go into the knowledge base during post-processing.
-- With an embedding model, search is semantic, and passages added to the knowledge base and search queries are sent to the embedding model. The embedding model is the one under Settings → Retrieval model. If none is set and the default model supports embeddings (including an older profile with no purposes recorded), Pagekin uses the default model. With neither, search is local full-text search, and Chinese queries are split into words so passages with only some of the words still match.
+- With an embedding model, search is semantic, and passages from final chapters and reference novels, and search queries, are sent to the embedding model. If you select "Check and rebuild vector index", one passage is sent to it for the check. If the index needs a rebuild, every passage in the knowledge base follows. The embedding model is the one under Settings → Retrieval model. If none is set and the default model's profile is marked for embeddings, Pagekin uses the default model. Models you add on the AI models page are not marked. With neither, search is local full-text search, and Chinese queries are split into words so passages with only some of the words still match.
 - Under Settings → Retrieval model, you can add an optional reranking model. Search then collects more passages, sends the query and those passages to the reranking model, reranks them, and keeps the most relevant ones. If reranking fails, results keep their original order.
 - When you fill in a chapter in the middle, search does not return final text from that chapter or later ones, so the draft does not borrow later plot.
 
@@ -127,13 +127,13 @@ On the "Writing skills" settings page, choose a local skill folder or a single S
 
 Only self-contained SKILL.md prompts are supported. Scripts, hooks, subagents, and tool requirements are not installed, so a skill cannot run code on your computer.
 
-### Anonymous usage statistics: see them or turn them off
+### Software Improvement Program: join or leave at any time
 
-In the Chinese interface, a notice explains this first, and nothing starts until you select "知道了" (Got it) or turn it on yourself in Settings. Once a week it sends which features you used and roughly how many finalized chapters your longest book has. For new users it also sends progress through setup and first writing. It never sends your writing, book titles, prompts, file paths, or API keys. Under Settings → About & updates you can see exactly what will be sent next and turn it off at any time. For the full list, see [Does Pagekin collect usage data?](faq.en.md#does-pagekin-collect-usage-data)
+The Chinese interface asks first, and nothing starts until you select "参与" (Join) or turn it on yourself in Settings. After you join, Pagekin sends your feature usage anonymously once a week, to help us decide what to improve and what to remove. It also sends a few general facts, such as the version, the system, and a chapter-count range, plus progress through setup and first writing for new users. It does not send your writing, book titles, prompts, file paths, or API keys. Under Settings → About & updates you can see exactly what will be sent next and leave at any time. For the full list, see [What does the Software Improvement Program send?](faq.en.md#what-does-the-software-improvement-program-send)
 
 ### Dark theme and three interface languages
 
-Appearance offers light and dark. The interface is available in Chinese, English, and Japanese. The Japanese interface is in phase 1: the interface frame and error messages are in Japanese, and other text stays in English. A book's writing language can be Chinese or English.
+Appearance offers light and dark. The interface is available in Chinese, English, and Japanese. In the Japanese interface, run logs and some generation diagnostics are still in English. A book's writing language can be Chinese or English.
 
 ![Single-chapter view in the dark theme](../assets/readme/screens/en/chapter-dark.webp)
 

@@ -155,6 +155,10 @@ export interface WindowChannels {
     args: [requestId: string, decision: 'proceed' | 'cancel']
     return: { success: boolean }
   }
+  'window:hold-session-end': {
+    args: [reason: string | null]
+    return: { success: boolean }
+  }
   'window:notify-stage': {
     args: [notice: StageNotice]
     return: { shown: boolean }
