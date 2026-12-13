@@ -263,9 +263,9 @@ async function main() {
     currentStep = 'U03.A07-request-parameters'
     const probed = await invoke(page, 'llm:test-connection', savedModel)
     assert.equal(probed.success, true, JSON.stringify(probed.failure))
-    assert.deepEqual(fixture.requests[1], { method: 'POST', path: '/v1/chat/completions', authorized: true,
-      parameters: { model: discoveredModelName, max_tokens: 1024, temperature: 0.35, stream: false, reasoning_effort: null } })
-    assert.equal(fixture.requests.length, 2)
+    const probe = { method: 'POST', path: '/v1/chat/completions', authorized: true,
+      parameters: { model: discoveredModelName, max_tokens: 1024, temperature: 0.35, stream: false, reasoning_effort: null } }
+    assert.deepEqual(fixture.requests.slice(1), [probe, probe], 'the save-time test and the explicit probe send the same request')
     pass('U03.A07-request-parameters', 'U03.A07', 'The saved V3 model drove a main-process connection probe whose controlled endpoint observed its exact temperature, the probe output cap within its 1536 limit, and no unsupported reasoning field')
 
     currentStep = 'U03.A03-default-valid-section'

@@ -731,8 +731,8 @@ export const STAGE_SCENARIOS = {
     await stage.modelMissingNotice(page).getByRole('button', { name: '添加模型' }).click()
     await stage.settingsNav(page).waitFor({ state: 'visible' })
     assert.equal(await stage.currentSettingsPage(page), 'AI 模型')
-    await stage.root(page).getByRole('heading', { name: '还没有添加模型' }).waitFor({ state: 'visible' })
-    assert.deepEqual(await stage.primaryButtons(page), ['添加模型'], '没有模型时设置页唯一的主按钮是添加模型')
+    await stage.root(page).getByRole('heading', { name: '新建模型配置' }).waitFor({ state: 'visible' })
+    assert.deepEqual(await stage.primaryButtons(page), ['保存配置'], '新建表单唯一的主按钮是保存配置')
     assert.deepEqual(await chromeContrastFailures(page), [], '首次使用的设置页文字对比度不足')
   } },
   'stage-lazy-retry': { model: false, setup: context => seedStageSample(context, { open: false }), run: async context => {
