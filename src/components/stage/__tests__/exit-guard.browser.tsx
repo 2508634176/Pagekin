@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { page } from 'vitest/browser'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { useLocaleStore } from '../../../stores/locale-store'
 import { useProjectStore } from '../../../stores/project-store'
@@ -106,6 +106,22 @@ describe('关窗时的退出确认', () => {
 
     await act(async () => useEditorStore.setState({ tabs: [] }))
     expect(invoke).toHaveBeenLastCalledWith('window:hold-session-end', null)
+  })
+
+  it('继续打字时不重新解析其他编辑器的草稿账本', async () => {
+    useEditorStore.setState({
+      tabs: [{ id: 'draft-a', name: '第一章', type: 'chapter', projectKey: PROJECT, content: 'AB', contentRevision: 2, dirty: true }],
+      draftLedgers: { config: JSON.stringify({ version: 1, projects: [{ projectKey: PROJECT }] }) },
+    })
+    await act(async () => root.render(<GuardedExit />))
+    const parse = vi.spyOn(JSON, 'parse')
+    onTestFinished(() => { parse.mockRestore() })
+
+    await act(async () => useEditorStore.getState().updateTabContent('draft-a', 'ABC'))
+    expect(parse.mock.calls.filter(([text]) => text === useEditorStore.getState().draftLedgers.config)).toEqual([])
+
+    await act(async () => useEditorStore.setState({ tabs: [] }))
+    expect(invoke).not.toHaveBeenCalledWith('window:hold-session-end', null)
   })
 
   it('supports cancel, save, and discard without losing a failed or newly edited draft', async () => {
