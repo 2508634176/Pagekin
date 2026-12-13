@@ -854,11 +854,11 @@ describe('project controller project identity', () => {
   })
 
   it.each([
-    ['PROJECT_MIGRATION_RECOVERY_REQUIRED', '项目格式转换尚未具备安全迁移条件，已保留原项目且未写入。请通过“导入旧项目”创建完整副本。', 'This project cannot be converted safely yet. The original was kept and nothing was written. Use Import legacy project to create a complete copy.'],
+    ['PROJECT_MIGRATION_RECOVERY_REQUIRED', '不能直接打开，原项目没变。请用「导入旧项目副本」。', 'It can’t be opened directly. The original is unchanged. Use Import an old project copy.'],
     ['UNRECOGNIZED_SCHEMA', '无法识别项目格式，已拒绝打开。请核查创建该项目的软件和版本。', 'The project format is not recognized, so it was not opened. Check which app and version created it.'],
     ['CORRUPT_SCHEMA', '项目数据结构已损坏，已拒绝打开。请保留原件并从备份恢复。', 'The project data structure is damaged, so it was not opened. Keep the original and restore from a backup.'],
     ['NEWER_SCHEMA_READ_ONLY', '该项目由更新版本创建，已拒绝打开。请升级软件后再打开。', 'This project was created by a newer version, so it was not opened. Update the app, then open it again.'],
-    ['LEGACY_IMPORT_UNSUPPORTED_SOURCE', '此项目版本不支持旧项目导入。请用原版本软件打开或导出。', 'Projects from this version cannot be imported as legacy projects. Open or export it with the app version that created it.'],
+    ['LEGACY_IMPORT_UNSUPPORTED_SOURCE', '这个版本导不进来，请用原软件打开。', 'This version can’t be imported. Open it in the app that made it.'],
   ])(
     'explains %s without offering an import grant for a legacy project', async (reason, zhCN, enUS) => {
       mocks.projectAccess.probeExistingProject.mockReturnValueOnce({
@@ -894,7 +894,7 @@ describe('project controller project identity', () => {
     })
     const result = await handler('project:open')({ sender: { id: 17 } }, selectedProject(ordinaryDirectory), 'request-unqualified-legacy') as { error: string }
     expect(result).not.toHaveProperty('errorCode')
-    expect(appErrorMessage(shown('en-US'), result.error)).toBe('This project cannot be converted safely yet. The original was kept and nothing was written. Use Import legacy project to create a complete copy.')
+    expect(appErrorMessage(shown('en-US'), result.error)).toBe('It can’t be opened directly. The original is unchanged. Use Import an old project copy.')
     expect(result).toMatchObject({
       success: false,
       databaseRestored: true,
@@ -1662,37 +1662,37 @@ describe('project:open：作品文件坏了、被占用或没有权限时，说�
   it.each([
     systemError('SqliteError', 'SQLITE_CORRUPT', 'database disk image is malformed'),
     systemError('SqliteError', 'SQLITE_NOTADB', 'file is not a database'),
-  ])('作品库损坏（$code）：说作品文件损坏，指向「从本地存档恢复副本」', async (error) => {
+  ])('作品库损坏（$code）：说作品文件损坏，指向「设置 → 项目备份」', async (error) => {
     const result = await openFailing(error)
 
     expect(result).toMatchObject({ success: false, activeProjectPath: projectA, dbReady: true })
     const { zh, en, ja } = explain(result)
-    expect(zh).toMatch(/损坏[\s\S]*「项目备份」[\s\S]*「从本地存档恢复副本」/u)
-    expect(en).toMatch(/damaged[\s\S]*Project backup[\s\S]*Restore a copy from local archive/u)
-    expect(ja).toMatch(/破損[\s\S]*「プロジェクトのバックアップ」[\s\S]*「ローカルアーカイブからコピーを復元」/u)
+    expect(zh).toMatch(/坏了[\s\S]*「设置 → 项目备份」/u)
+    expect(en).toMatch(/damaged[\s\S]*Project backup/u)
+    expect(ja).toMatch(/破損[\s\S]*プロジェクトのバックアップ/u)
     for (const shownText of [zh, en, ja]) expect(shownText).not.toMatch(RAW_SYSTEM_TEXT)
   })
 
   it.each([
     systemError('Error', 'EBUSY', `EBUSY: resource busy or locked, open '${projectB}\\.ai-novel\\project.db'`),
     systemError('Error', 'EBUSY', 'EBUSY: resource busy or locked, read'),
-  ])('作品库被别的程序占住：说被占用，稍等再点「打开《书名》」', async (error) => {
+  ])('作品库被别的程序占住：说被占用，过几秒再打开《书名》', async (error) => {
     const { zh, en, ja } = explain(await openFailing(error))
 
-    expect(zh).toMatch(/别的程序[\s\S]*稍等几秒，再点「打开《灯塔》」/u)
-    expect(en).toMatch(/Another program[\s\S]*Open “灯塔”/u)
-    expect(ja).toMatch(/別のプログラム[\s\S]*「『灯塔』を開く」/u)
+    expect(zh).toMatch(/别的程序[\s\S]*过几秒再打开《灯塔》/u)
+    expect(en).toMatch(/another program[\s\S]*Open “灯塔”/u)
+    expect(ja).toMatch(/他のプログラム[\s\S]*『灯塔』をもう一度開いて/u)
     for (const shownText of [zh, en, ja]) expect(shownText).not.toMatch(RAW_SYSTEM_TEXT)
   })
 
   it.each([
     systemError('Error', 'EPERM', `EPERM: operation not permitted, open '${projectB}\\.ai-novel\\project.db'`),
     systemError('Error', 'EACCES', `EACCES: permission denied, open '${projectB}/.ai-novel/project.db'`),
-  ])('没有权限读作品文件（$code）：说没有权限，检查权限或换个位置', async (error) => {
+  ])('没有权限读作品文件（$code）：说没有权限，检查文件夹权限', async (error) => {
     const { zh, en, ja } = explain(await openFailing(error))
 
-    expect(zh).toMatch(/没有权限[\s\S]*文件夹的权限[\s\S]*位置/u)
-    expect(en).toMatch(/permission[\s\S]*folder[\s\S]*location/u)
+    expect(zh).toMatch(/没有权限[\s\S]*文件夹权限/u)
+    expect(en).toMatch(/permission/u)
     expect(ja).toMatch(/権限[\s\S]*フォルダー/u)
     for (const shownText of [zh, en, ja]) expect(shownText).not.toMatch(RAW_SYSTEM_TEXT)
   })
@@ -1700,7 +1700,7 @@ describe('project:open：作品文件坏了、被占用或没有权限时，说�
   it.each([
     systemError('SqliteError', 'SQLITE_READONLY', 'attempt to write a readonly database'),
     systemError('SqliteError', 'SQLITE_READONLY_DIRECTORY', 'attempt to write a readonly database'),
-  ])('别的程序复制作品库时不让写（$code）：说被占用，稍等再点「打开《书名》」', async (error) => {
+  ])('别的程序复制作品库时不让写（$code）：说被占用，过几秒再打开《书名》', async (error) => {
     mocks.verifyCanonicalProjectData.mockResolvedValueOnce({ verifiedIn: 'worker', projectPath: projectB })
     vi.mocked(initProjectDatabase).mockImplementationOnce(() => {
       mocks.currentProjectPath = ''
@@ -1711,9 +1711,9 @@ describe('project:open：作品文件坏了、被占用或没有权限时，说�
 
     expect(result).toMatchObject({ success: false, activeProjectPath: projectA, dbReady: true })
     const { zh, en, ja } = explain(result)
-    expect(zh).toMatch(/别的程序[\s\S]*稍等几秒，再点「打开《灯塔》」/u)
-    expect(en).toMatch(/Another program[\s\S]*Open “灯塔”/u)
-    expect(ja).toMatch(/別のプログラム[\s\S]*「『灯塔』を開く」/u)
+    expect(zh).toMatch(/别的程序[\s\S]*过几秒再打开《灯塔》/u)
+    expect(en).toMatch(/another program[\s\S]*Open “灯塔”/u)
+    expect(ja).toMatch(/他のプログラム[\s\S]*『灯塔』をもう一度開いて/u)
     for (const shownText of [zh, en, ja]) {
       expect(shownText).not.toMatch(RAW_SYSTEM_TEXT)
       expect(shownText).not.toMatch(/没有受影响|没有改动|not affected|影響はありません/u)
@@ -1732,7 +1732,7 @@ describe('project:open：作品文件坏了、被占用或没有权限时，说�
 
     expect(result).toMatchObject({ success: false, databaseRestored: false, dbReady: false })
     const { zh, en, ja } = explain(result)
-    expect(zh).toMatch(/损坏/u)
+    expect(zh).toMatch(/坏了/u)
     for (const shownText of [zh, en, ja]) expect(shownText).not.toMatch(RAW_SYSTEM_TEXT)
   })
 })
@@ -1808,9 +1808,9 @@ describe('新建、删除作品失败时，说真正的原因和办法，不露�
 
     expect(result).toMatchObject({ success: false, directoryDeleted: false, databaseRestored: true })
     const { zh, en, ja } = explain(result.error)
-    expect(zh).toMatch(/没删完[\s\S]*别的程序/u)
-    expect(en).toMatch(/not fully deleted[\s\S]*another program/u)
-    expect(ja).toMatch(/別のプログラム[\s\S]*削除しきれ/u)
+    expect(zh).toMatch(/没删完[\s\S]*占用文件的程序/u)
+    expect(en).toMatch(/Not fully deleted[\s\S]*Close the program/u)
+    expect(ja).toMatch(/削除しきれ[\s\S]*使用中のプログラム/u)
     for (const shownText of [zh, en, ja]) expect(shownText).not.toMatch(RAW_CREATE_DELETE_TEXT)
   })
 
@@ -1830,9 +1830,9 @@ describe('新建、删除作品失败时，说真正的原因和办法，不露�
       expect(waitedSeconds).toBeLessThan(5)
       expect(result).toMatchObject({ success: false, directoryDeleted: false })
       const { zh, en, ja } = explain(result.error)
-      expect(zh).toMatch(/没删完[\s\S]*别的程序/u)
-      expect(en).toMatch(/not fully deleted[\s\S]*another program/u)
-      expect(ja).toMatch(/別のプログラム[\s\S]*削除しきれ/u)
+      expect(zh).toMatch(/没删完[\s\S]*占用文件的程序/u)
+      expect(en).toMatch(/Not fully deleted[\s\S]*Close the program/u)
+      expect(ja).toMatch(/削除しきれ[\s\S]*使用中のプログラム/u)
     } finally {
       otherProgram.close()
       await rm(root, { recursive: true, force: true })
@@ -1842,16 +1842,16 @@ describe('新建、删除作品失败时，说真正的原因和办法，不露�
   it.each([
     systemError('Error', 'EPERM', `EPERM: operation not permitted, unlink '${path.join(projectA, '.ai-novel', 'project.db')}'`),
     systemError('Error', 'EACCES', `EACCES: permission denied, rmdir '${projectA}'`),
-  ])('没有删除权限（$code）、没删完：说没有删除权限，检查文件夹权限', async (error) => {
+  ])('没有删除权限（$code）、没删完：说检查文件夹权限', async (error) => {
     mocks.removeDirectoryWithWindowsRetry.mockImplementationOnce(() => { throw error })
 
     const result = await deleteBook()
 
     expect(result).toMatchObject({ success: false, directoryDeleted: false, databaseRestored: true })
     const { zh, en, ja } = explain(result.error)
-    expect(zh).toMatch(/没删完[\s\S]*没有删除[\s\S]*权限/u)
-    expect(en).toMatch(/not fully deleted[\s\S]*no permission[\s\S]*permissions/u)
-    expect(ja).toMatch(/権限がない[\s\S]*削除しきれ/u)
+    expect(zh).toMatch(/没删完[\s\S]*文件夹权限/u)
+    expect(en).toMatch(/Not fully deleted[\s\S]*permissions/u)
+    expect(ja).toMatch(/削除しきれ[\s\S]*権限/u)
     for (const shownText of [zh, en, ja]) expect(shownText).not.toMatch(RAW_CREATE_DELETE_TEXT)
   })
 

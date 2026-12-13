@@ -94,11 +94,11 @@ describe('current-project import parsing persistence', () => {
     },
     {
       kind: 'total bytes', locale: 'zh-CN', limits: { maxTotalBytes: 10 },
-      expected: '所选文件一共超过 10 字节，读不进来。请拆成几个小文件，分几次导入。',
+      expected: '文件一共超过 10 字节，请分几次导入。',
     },
     {
       kind: 'total bytes', locale: 'en-US', limits: { maxTotalBytes: 10 },
-      expected: 'The selected files total more than 10 bytes and cannot be read. Split them into smaller files and import them in a few rounds.',
+      expected: 'The files total more than 10 bytes. Import them in parts.',
     },
     {
       kind: 'chapter count', locale: 'zh-CN', limits: { maxChapters: 1 },
@@ -366,7 +366,7 @@ describe('current-project import parsing persistence', () => {
 
     await expect(handler(event, request, session)).resolves.toEqual({
       success: false,
-      error: 'One or more selected files are empty. Add novel text and choose the unfinished files again.',
+      error: 'A file is empty. Add the text, then choose it again.',
     })
     expect(importRows()).toEqual({
       runs: [{ id: 'empty-retry', stage: 'parsing', status: 'failed' }],
@@ -414,7 +414,7 @@ describe('current-project import parsing persistence', () => {
 
     await expect(handler(event, request, session)).resolves.toEqual({
       success: false,
-      error: '一个或多个所选文件为空。请补充小说正文后，重新选择未完成的文件。',
+      error: '有文件是空的。请补上正文，再重新选择。',
     })
     expect(importRows()).toEqual({
       runs: [{ id: 'partial-empty-retry', stage: 'parsing', status: 'failed' }],
@@ -468,7 +468,7 @@ describe('current-project import parsing persistence', () => {
 
     await expect(handler(event, request, session)).resolves.toEqual({
       success: false,
-      error: 'One or more selected files contain chapter headings but no body text. Add novel text and choose the unfinished files again.',
+      error: 'A file has only titles and no text. Add the text, then choose it again.',
     })
     expect(importRows()).toEqual({
       runs: [{ id: 'partial-title-only', stage: 'parsing', status: 'failed' }],
@@ -508,7 +508,7 @@ describe('current-project import parsing persistence', () => {
       session,
     )).resolves.toEqual({
       success: false,
-      error: '一个或多个所选文件只有章节标题，没有可导入的正文。请补充小说正文后，重新选择未完成的文件。',
+      error: '有文件只有标题，没有正文。请补上再重新选择。',
     })
     expect(importRows()).toEqual({
       runs: [{ id: 'all-title-only', stage: 'parsing', status: 'failed' }],

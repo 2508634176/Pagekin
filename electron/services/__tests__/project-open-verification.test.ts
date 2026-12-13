@@ -282,7 +282,7 @@ function unfinishedProject(database: 'empty' | 'missing') {
 }
 
 describe('作品库是空的或不在时，打开说作品文件里没有内容（#702）', () => {
-  it.each(['empty', 'missing'] as const)('库文件 %s：说没有内容并指向「从本地存档恢复副本」，不说别的软件建的、不露英文原文', (database) => {
+  it.each(['empty', 'missing'] as const)('库文件 %s：说没有内容并指向「设置 → 项目备份」，不说别的软件建的、不露英文原文', (database) => {
     const root = unfinishedProject(database)
 
     let failure: unknown
@@ -292,9 +292,9 @@ describe('作品库是空的或不在时，打开说作品文件里没有内容�
     const zh = projectOpenFailureMessage(shown('zh-CN'), caughtFailure(String(failure)))
     const en = projectOpenFailureMessage(shown('en-US'), caughtFailure(String(failure)))
     const ja = projectOpenFailureMessage(shown('ja-JP'), caughtFailure(String(failure)))
-    expect(zh).toMatch(/没有内容[\s\S]*「从本地存档恢复副本」/u)
-    expect(en).toMatch(/no content[\s\S]*Restore a copy from local archive/u)
-    expect(ja).toMatch(/内容がない[\s\S]*「ローカルアーカイブからコピーを復元」/u)
+    expect(zh).toMatch(/空的[\s\S]*「设置 → 项目备份」/u)
+    expect(en).toMatch(/empty[\s\S]*Project backup/u)
+    expect(ja).toMatch(/空です[\s\S]*プロジェクトのバックアップ/u)
     for (const text of [zh, en, ja]) expect(text).not.toMatch(/核查创建|which app|ENOENT|no such file|UNRECOGNIZED|SchemaMigrationError|PROJECT_|\.ai-novel/u)
   })
 })

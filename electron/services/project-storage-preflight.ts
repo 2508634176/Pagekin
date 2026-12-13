@@ -1,6 +1,7 @@
 import path from 'node:path'
 import type { IpcFailure } from '../../src/shared/failure'
 import { wireNote } from '../../src/i18n/app-errors'
+import { translate } from '../../src/i18n/core'
 import { CANONICAL_PROJECT_DIRECTORY, CANONICAL_PROJECT_DATABASE } from '../../src/shared/project-format'
 
 export const PROJECT_STORAGE_PATH_UNSUPPORTED = 'PROJECT_STORAGE_PATH_UNSUPPORTED' as const
@@ -31,6 +32,11 @@ export interface ProjectStoragePreflightOptions {
   maxNativePathCharacters?: number
 }
 
+const TOO_DEEP_KEYS = {
+  project: 'error.projectPathTooDeepForDatabase',
+  'knowledge-base': 'error.projectPathTooDeepForKnowledgeBase',
+} as const
+
 export class ProjectStoragePreflightError extends Error {
   readonly code = PROJECT_STORAGE_PATH_UNSUPPORTED
 
@@ -39,11 +45,7 @@ export class ProjectStoragePreflightError extends Error {
     readonly maxProjectRootLength: number,
     readonly storage: 'project' | 'knowledge-base',
   ) {
-    super(
-      storage === 'project'
-        ? `项目路径过深，打不开项目数据库。请把项目文件夹移到靠近磁盘根目录处（例如 D:\\Novels），路径不超过 ${maxProjectRootLength} 个字符。`
-        : `项目路径过深，知识库不可用，项目内容仍可打开和导出。请把项目文件夹移到靠近磁盘根目录处（例如 D:\\Novels），路径不超过 ${maxProjectRootLength} 个字符。`,
-    )
+    super(translate('zh-CN', TOO_DEEP_KEYS[storage], { max: maxProjectRootLength }))
     this.name = 'ProjectStoragePreflightError'
   }
 }
@@ -66,7 +68,7 @@ export function projectStoragePreflightFailure(
 ): ProjectStorageFailure | undefined {
   if (!isProjectStoragePreflightError(error)) return undefined
   const note = error instanceof ProjectStoragePreflightError
-    ? wireNote(error.storage === 'project' ? 'error.projectPathTooDeepForDatabase' : 'error.projectPathTooDeepForKnowledgeBase', { max: error.maxProjectRootLength })
+    ? wireNote(TOO_DEEP_KEYS[error.storage], { max: error.maxProjectRootLength })
     : undefined
   return {
     success: false,

@@ -320,7 +320,7 @@ describe('createImportWorkflow', () => {
     })
 
     const failure = await workflow.steps[1].executor({} as never, context(), callbacks).catch((error: Error) => error)
-    expect((failure as Error).message).toMatch(/^已提交的导入结果与保存的记录不一致/u)
+    expect((failure as Error).message).toMatch(/^导入记录对不上/u)
     expect((failure as Error).message).not.toMatch(latinWord)
     expect(receiptReads).toBe(2)
   })
@@ -577,7 +577,7 @@ describe('import workflow failure copy follows the import run locale (#484)', ()
       'db:import-run-effect-receipt-get': () => preparedAuthorReceipt(snapshot),
     })
 
-    expect(failure.message).toMatch(/has not been durably committed/u)
+    expect(failure.message).toMatch(/was not fully saved/u)
     expect(failure.message).not.toMatch(han)
   })
 

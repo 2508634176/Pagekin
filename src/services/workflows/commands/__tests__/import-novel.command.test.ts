@@ -456,7 +456,7 @@ describe('InferBlueprintsPerChapterCommand', () => {
       step: {},
       context: createContext(),
       callbacks,
-    })).rejects.toThrow(/^已导入的内容都已保存，剩下章节的蓝图这次没能推演出来。在导入对话框里点「继续导入」接着推演。$/u)
+    })).rejects.toThrow(/^已导入的都在，还差蓝图。请到「小说拆解与仿写」继续导入。$/u)
     expect(vi.mocked(callbacks.log)).toHaveBeenCalledWith(expect.stringContaining('code=missing_field path=blueprints[0].relationships[0].relation field=relation'))
 
     expect(generateStream).toHaveBeenCalledOnce()
@@ -811,7 +811,7 @@ describe('InferGlobalSettingsCommand', () => {
     useFakeModelStream.setState({ generateStream })
 
     await expect(new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks }))
-      .rejects.toThrow('AI 推演结果不合要求')
+      .rejects.toThrow('推演没写入')
     expect(vi.mocked(callbacks.log)).toHaveBeenCalledWith(expect.stringContaining('code=missing_field path=architectureFiles.synopsis'))
     expect(generateStream).toHaveBeenCalledOnce()
     expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([
@@ -962,7 +962,7 @@ describe('InferGlobalSettingsCommand', () => {
       }) })
 
     await expect(new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks }))
-      .rejects.toThrow('AI 推演结果不合要求')
+      .rejects.toThrow('推演没写入')
     expect(vi.mocked(callbacks.log)).toHaveBeenCalledWith(expect.stringContaining('code=invalid_type path=characterCards[0].relationships'))
 
     expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([
@@ -1040,7 +1040,7 @@ describe('InferGlobalSettingsCommand', () => {
       step: {},
       context: createContext(),
       callbacks,
-    })).rejects.toThrow('导入全局事实原子提交失败：已经导入的内容没有受影响。导入没能继续：校验没有通过。请重试；如果仍然出现，请把这段说明反馈给我们。')
+    })).rejects.toThrow('导入全局事实原子提交失败：导入没能继续，已导入的都在。请重试。')
     expect(useProjectStore.getState().currentProject?.novelConfig.genre).toBe('玄幻')
   })
 
@@ -1200,7 +1200,7 @@ describe('导入 slot 的输出没通过校验', () => {
   it('蓝图输出缺章被拒：丢弃这个运行的全部候选，「继续导入」才会重新请求这一批', async () => {
     const { runtime, discarded, context } = mainOwnedImport(JSON.stringify({ blueprints: [] }))
     await expect(new RuntimeInferBlueprintsPerChapterCommand({ createRuntime: async () => runtime } as never)
-      .execute({ step: {}, context, callbacks })).rejects.toThrow(/^已导入的内容都已保存，剩下章节的蓝图这次没能推演出来。在导入对话框里点「继续导入」接着推演。$/u)
+      .execute({ step: {}, context, callbacks })).rejects.toThrow(/^已导入的都在，还差蓝图。请到「小说拆解与仿写」继续导入。$/u)
     expect(discarded()).toEqual(['artifact-1', 'artifact-2'])
   })
 
@@ -1231,7 +1231,7 @@ describe('导入 slot 的输出没通过校验', () => {
 
     await expect(new RuntimeInferGlobalSettingsCommand({ createRuntime: async () => runtime } as never)
       .execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('已导入的内容都已保存，只是 AI 推演结果两次格式都不对，没有写入。在导入对话框里点「继续导入」重试。')
+      .rejects.toThrow('推演没写入，已导入的都在。请到「小说拆解与仿写」继续导入。')
 
     expect(purposes()).toEqual([
       'import-inference', 'import-inference:structured-syntax-repair',
@@ -1272,8 +1272,8 @@ describe('导入 slot 的输出没通过校验', () => {
   })
 
   it.each([
-    ['author-manuscript', '原稿正文已保存，AI 反推的结果不合要求，没有写入。在导入对话框里点「继续导入」重新反推，或在设定页和蓝图页手动补齐。'],
-    ['reference', '已导入的内容都已保存，只是 AI 推演结果不合要求，没有写入。在导入对话框里点「继续导入」重试。'],
+    ['author-manuscript', '原稿已保存，反推没写入。请到「小说拆解与仿写」继续导入。'],
+    ['reference', '推演没写入，已导入的都在。请到「小说拆解与仿写」继续导入。'],
   ])('%s 反推结果不合要求：作者看到能照做的说明，诊断只进日志', async (purpose, expected) => {
     const inference = validInference()
     inference.characterCards = inference.characterCards.map(card => ({ ...card, role: 'supporting' as const }))
@@ -1294,7 +1294,7 @@ describe('导入 slot 的输出没通过校验', () => {
     inference.characterCards[1]!.relationships = [{ target: inference.characterCards[1]!.name, relation: '自省' }] as never
     const { runtime, session, discarded, context } = mainOwnedImport(JSON.stringify(inference), channel => channel === 'kb:search' ? [] : { success: true })
     await expect(new RuntimeInferGlobalSettingsCommand({ createRuntime: async () => runtime } as never)
-      .execute({ step: {}, context, callbacks })).rejects.toThrow('AI 推演结果不合要求')
+      .execute({ step: {}, context, callbacks })).rejects.toThrow('推演没写入')
     expect(vi.mocked(callbacks.log)).toHaveBeenCalledWith(expect.stringContaining('relationship_self_reference'))
     expect(session.complete).toHaveBeenCalledTimes(1)
     expect(discarded()).toEqual(['artifact-1', 'artifact-2'])
@@ -1308,7 +1308,7 @@ describe('导入 slot 的输出没通过校验', () => {
       return answer(channel, ...args)
     })
     await expect(new RuntimeInferBlueprintsPerChapterCommand({ createRuntime: async () => runtime } as never)
-      .execute({ step: {}, context, callbacks })).rejects.toThrow(/^已导入的内容都已保存，剩下章节的蓝图这次没能推演出来。在导入对话框里点「继续导入」接着推演。$/u)
+      .execute({ step: {}, context, callbacks })).rejects.toThrow(/^已导入的都在，还差蓝图。请到「小说拆解与仿写」继续导入。$/u)
     expect(discarded()).toEqual(['artifact-1', 'artifact-2'])
     expect(vi.mocked(callbacks.log)).toHaveBeenCalledWith(expect.stringContaining('丢弃没通过校验的导入输出失败'))
     expect(vi.mocked(callbacks.log).mock.calls.flat().join('\n')).not.toContain('IPC 断开')

@@ -299,8 +299,8 @@ export const VISUAL_SCENARIOS = {
       assert.doesNotMatch(text, /\p{Script=Han}/u, '英文界面的报错不带中文')
       assert.doesNotMatch(text, /[A-Z]{3,}_[A-Z]/u, '英文界面的报错不露错误码')
     }
-    assert.match(observed.exists, /A folder with this name already exists there, so it was not overwritten\./u)
-    assert.match(observed.missing, /The project folder could not be found\./u)
+    assert.match(observed.exists, /A folder with this name already exists here\./u)
+    assert.match(observed.missing, /find the book folder\./u)
     return observed
   }, after: async ({ page }) => {
     await page.getByRole('alertdialog').getByRole('button', { name: 'OK', exact: true }).click()
@@ -348,7 +348,7 @@ export const VISUAL_SCENARIOS = {
     assert.equal(fenced.success, true, JSON.stringify(fenced.failure))
     await app.evaluate(() => globalThis.__driveReferenceGate.release())
 
-    const failure = page.getByText('This import was taken over by another window', { exact: false }).first()
+    const failure = page.getByText('The import stopped in this window', { exact: false }).first()
     await failure.waitFor({ state: 'visible', timeout: 30_000 })
     const observed = { failure: await failure.innerText(), lang: await page.evaluate(() => document.documentElement.lang) }
     await settle(page)
