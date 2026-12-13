@@ -37,6 +37,24 @@ ai-novel-writer-mac-x64-<version>-installer.dmg
 2. Drag the app from the DMG to Applications and launch it. The app announces new versions but does not download or replace itself on macOS. Updating opens the official Release page so you can download the installer for your architecture.
 3. Both installers are ad-hoc signed, have no Developer ID signature, and are not notarized. If Gatekeeper blocks the app, confirm that it came from this repository's official GitHub Release, then Control-click the app in Finder and choose "Open", or allow it in "System Settings → Privacy & Security".
 
+### Ubuntu (preview, x64)
+
+```text
+ai-novel-writer-linux-x64-<version>.deb
+```
+
+The Linux build is a preview. No package is on Releases yet. When one is published, it will be on the download page above. It has been tested only on Ubuntu 24.04 Desktop, and there is no AppImage.
+
+1. Install: open a terminal in the download folder and run the command below. Keep the `./`. Dependencies are installed automatically. Then open "书童 Pagekin" from the app list.
+
+   ```bash
+   sudo apt install ./ai-novel-writer-linux-x64-<version>.deb
+   ```
+
+2. Update: the Linux build has no in-app updates. Download the new deb, quit Pagekin, and run the same command to install over the old version. Your books and settings are kept.
+3. Uninstall: run `sudo apt remove ai-novel-writer`. Your books and settings are not deleted.
+4. Secrets: model API keys are stored in plain text in a configuration file under your home folder, readable only by your system account. The cloud backup password is encrypted with the system keyring. If the keyring is unavailable, for example with automatic login, the password lasts only until you quit and you enter it again next time.
+
 ## FAQ
 
 ### How do I upgrade to 1.5.x?

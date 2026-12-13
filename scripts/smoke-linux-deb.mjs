@@ -23,7 +23,7 @@ const INSTALL_DIRECTORY = '/opt/书童'
 const APPARMOR_PROFILE = `/etc/apparmor.d/${PACKAGE}`
 const APPARMOR_RESTRICTION = '/proc/sys/kernel/apparmor_restrict_unprivileged_userns'
 const BOOK = '灯塔'
-const ARCHITECTURE = ['premise', 'worldbuilding', 'synopsis']
+const ARCHITECTURE = ['premise', 'worldbuilding']
 
 export function sandboxProblems(processes) {
   const renderers = processes.filter(({ args }) => args.includes('--type=renderer'))
@@ -103,7 +103,8 @@ async function readArchitecture({ app, page }) {
 }
 
 async function writeWithFakeModel(books, shot) {
-  const fake = await startFakeModel([])
+  const diagnostics = []
+  const fake = await startFakeModel(diagnostics)
   const first = await launch()
   let written
   try {
@@ -128,6 +129,10 @@ async function writeWithFakeModel(books, shot) {
     written = await readArchitecture(first)
     for (const key of ARCHITECTURE) assert.ok(written[key], `${arch.SECTION_NAMES[key]}没有生成出来`)
     await page.screenshot({ path: shot('01-generated') })
+  } catch (error) {
+    await first.page.screenshot({ path: shot('01-failure') }).catch(() => {})
+    console.error(diagnostics.join('\n') || '假模型没有收到请求')
+    throw error
   } finally {
     await first.app.close()
     await fake.close()

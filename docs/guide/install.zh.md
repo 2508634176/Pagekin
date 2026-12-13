@@ -37,6 +37,24 @@ ai-novel-writer-mac-x64-<版本号>-installer.dmg
 2. 把 DMG 里的应用拖进「应用程序」文件夹后启动。应用会提示新版本，但不会在 macOS 上自动下载或替换程序。更新时打开官方 Release 页面，手动下载对应架构的安装包。
 3. 两个安装包均为 ad-hoc 签名，且均未使用 Developer ID 签名或公证。Gatekeeper 阻止打开时，先确认来源是本项目的官方 GitHub Release，再在 Finder 里按住 Control 点按应用并选择「打开」，或在「系统设置 → 隐私与安全性」里允许打开。
 
+### Ubuntu（预览，x64）
+
+```text
+ai-novel-writer-linux-x64-<版本号>.deb
+```
+
+Linux 版还在预览，目前没有在 Releases 发布安装包，发布后会放在上面的下载页。只在 Ubuntu 24.04 桌面版上测过，没有 AppImage。
+
+1. 安装：在下载目录打开终端，运行下面的命令。`./` 不能省，依赖会自动装好。装好后在应用列表里打开「书童 Pagekin」。
+
+   ```bash
+   sudo apt install ./ai-novel-writer-linux-x64-<版本号>.deb
+   ```
+
+2. 更新：Linux 版没有应用内更新。下载新版 deb，先退出书童，再用同一条命令覆盖安装。作品和设置会保留。
+3. 卸载：运行 `sudo apt remove ai-novel-writer`。卸载不会删除作品和设置。
+4. 密钥保存：模型的 API Key 以明文写在你用户目录下的配置文件里，只有你的系统账户能读。云备份密码用系统钥匙串加密保存；钥匙串不可用时（例如设了自动登录），密码只在本次运行有效，重启后要重新填。
+
 ## 常见问题
 
 ### 怎么升级到 1.5.x？

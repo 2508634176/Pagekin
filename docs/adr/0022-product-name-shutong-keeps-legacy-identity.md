@@ -67,7 +67,7 @@ exe 和 `.app` 使用中文名已在 1.3.0 及更早版本中经过验证（`AI�
 - 已知影响：用户固定到任务栏的旧图标指向 `AI小说作家.exe`，升级后会失效，需要重新固定。NSIS 无法在不读取 `.lnk` 目标的情况下安全地改写它们。如果用 PowerShell 改写，安装过程会多出发布门禁监控的白名单之外的进程。本次不处理，记为后续事项。
 - 显式运行 `Uninstall 书童.exe --delete-app-data` 时，NSIS 删除 `$APPDATA\ai-novel-writer` 和 `$APPDATA\书童`。改名前删的是 `$APPDATA\ai-novel-writer` 和 `$APPDATA\AI小说作家`，后者本来就不存在，所以实际效果不变。`deleteAppDataOnUninstall` 为 false，普通卸载不删除数据。
 - macOS 默认菜单里的「关于」「退出」等菜单项使用 `app.name`，显示为 `ai-novel-writer`，改名前后都是这样。要让这些菜单项也显示书童，需要自定义应用菜单，不在本次范围内。
-- `linux.artifactName` 仍由 `${productName}` 生成，会变为 `书童-Linux-<版本>.AppImage`。项目目前不发布 Linux 版本。
+- Linux（2026-12-13，#1241）：只打 deb，文件名写死为 `ai-novel-writer-linux-x64-<版本>.deb`，包名和命令是 `ai-novel-writer`，程序装在 `/opt/书童`，应用列表里显示「书童 Pagekin」。`package.json` 没有 `desktopName`，Electron 用 `name` 作窗口标识，所以桌面入口的 `StartupWMClass` 写 `ai-novel-writer`；electron-builder 的默认值是产品名，对不上。
 - macOS 的 `.app` 名称、菜单栏标题和 Dock 名称都来自 `productName`，无法在本机构建或验证。下一次发布前，macOS 打包与 DMG 验收会覆盖这些项。
 
 ## 共享层口径（注释清理 #852 第 3 个 PR，src/shared）
