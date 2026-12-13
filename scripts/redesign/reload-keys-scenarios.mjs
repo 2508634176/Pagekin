@@ -131,7 +131,6 @@ export const RELOAD_KEYS_SCENARIOS = {
     const menuReached = await menuKeyReached(app, page)
     const edit = await editKeys(app, page)
     const measured = { pressed, menuReached, edit }
-    console.error(JSON.stringify(measured))
     assert.equal(menuReached, true, `对照键没有送到菜单，结果不可信：${JSON.stringify(measured)}`)
     for (const [label, result] of Object.entries(pressed)) assert.deepEqual(result, { reloaded: false, kept: true, devTools: false }, `按「${label}」后未保存的正文：${JSON.stringify(measured)}`)
     assert.ok(edit.selected > 0 && edit.copied, `复制没有进剪贴板：${JSON.stringify(edit)}`)

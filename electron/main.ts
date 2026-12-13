@@ -32,6 +32,7 @@ import {
   preventRendererNavigation,
 } from './services/official-homepage-navigation'
 import { configureSingleInstanceRuntime } from './services/single-instance-runtime'
+import { installApplicationMenu } from './application-menu'
 import { installWindowCloseGuard } from './controllers/window-controller'
 import { registerStartupController } from './controllers/startup-controller'
 import { installIpcSlowCallLog } from './services/ipc-slow-call-log'
@@ -204,6 +205,7 @@ app.on('activate', () => {
 
 app.whenReady().then(async () => {
   if (!applicationInstanceAccepted) return
+  if (!VITE_DEV_SERVER_URL) installApplicationMenu()
   reportReleaseSmokeStage('electron-ready')
   if (releaseSmokeRequested) {
     const requestedSmokeModeCount = Number(releaseVectorSmokeRequested)
