@@ -248,6 +248,24 @@ describe('设置里的关于与更新', () => {
     expect(button('检查更新')?.disabled).toBe(true)
   })
 
+  it.each([
+    ['zh-CN', 'Linux 版请到 GitHub 下载页下载新版，直接覆盖安装。'],
+    ['en-US', 'On Linux, download the new version from GitHub Releases and install it over this one.'],
+    ['ja-JP', 'Linux版は、GitHubのダウンロードページから新しい版を入手し、上書きインストールしてください。'],
+  ] as const)('Linux 安装版（%s）：说明到下载页手动更新', async (locale, copy) => {
+    useLocaleStore.setState({ locale })
+    state = { status: 'disabled', manualDownload: true, currentVersion: '1.5.6', isReminderDeferred: false }
+    await mount(<UpdateSettings />)
+    await vi.waitFor(() => expect(host!.querySelector('.stage-set-row-desc')?.textContent).toBe(copy))
+  })
+
+  it('未安装的开发版仍说明只有安装版能检查更新', async () => {
+    state = { status: 'disabled', currentVersion: '1.5.6', isReminderDeferred: false }
+    await mount(<UpdateSettings />)
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('update:get-state'))
+    expect(host!.querySelector('.stage-set-row-desc')?.textContent).toBe('更新检查只在已安装的 Windows 或 macOS 应用中可用。')
+  })
+
   it('英文界面：GitHub 入口用英文，打不开时给出英文错误', async () => {
     useLocaleStore.setState({ locale: 'en-US' })
     homepageFails = true
