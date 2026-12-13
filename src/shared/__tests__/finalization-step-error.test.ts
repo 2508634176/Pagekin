@@ -273,7 +273,7 @@ describe('#571 作品所在的磁盘不支持知识库的提交方式', () => {
   it('知识库页导入创作资料走同一个码，说明里没有定稿字样', () => {
     for (const locale of ['zh-CN', 'en-US'] as const) {
       const text = appErrorMessage(shown(locale), new Error('KNOWLEDGE_BASE_VOLUME_UNSUPPORTED'))
-      expect(text).toMatch(/本机硬盘|internal drive/u)
+      expect(text).toMatch(/NTFS\/APFS|NTFS or APFS/u)
       expect(text).not.toMatch(/KNOWLEDGE_BASE|定稿|finalized/u)
     }
   })

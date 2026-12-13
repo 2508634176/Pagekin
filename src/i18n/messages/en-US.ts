@@ -435,7 +435,7 @@ export const enUS = {
   'error.knowledgeCopyChanged': 'Not saved: this entry was changed elsewhere. Reopen it, then edit.',
   'error.knowledgeCopyEmpty': 'The project copy is empty, so search cannot be updated. Add text and save first.',
   'error.knowledgeTextEmpty': 'The material is empty; there is no text to import.',
-  'error.knowledgeVolumeUnsupported': 'Nothing was imported: this drive is not supported. Move the book to your computer’s internal drive.',
+  'error.knowledgeVolumeUnsupported': 'Nothing was imported: this drive is not supported. Quit Pagekin, then move the book to an NTFS or APFS drive.',
   'error.knowledgeDiskFull': 'The disk is full, so the knowledge base could not be written. Free up space, then try again.',
   'error.knowledgeUnwritable': 'Can’t write to the book folder. Close sync tools and similar programs, then try again.',
   'error.knowledgeOperationFailed': 'The knowledge base operation did not finish. Try again.',

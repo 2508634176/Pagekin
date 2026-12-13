@@ -437,7 +437,7 @@ export const zhCN = {
   'error.knowledgeCopyChanged': '没有保存，这份资料在别处改过。请重新打开再改。',
   'error.knowledgeCopyEmpty': '项目副本是空的，无法更新检索。请先写入内容并保存。',
   'error.knowledgeTextEmpty': '资料内容是空的，没有可导入的文字。',
-  'error.knowledgeVolumeUnsupported': '没有导入，这个磁盘不支持。请把作品移到本机硬盘。',
+  'error.knowledgeVolumeUnsupported': '没导入，磁盘不支持。退出后作品移到 NTFS/APFS 盘。',
   'error.knowledgeDiskFull': '磁盘空间不足，知识库写不进去。清理磁盘后再试一次。',
   'error.knowledgeUnwritable': '作品文件夹写不进去，请关掉同步盘等程序再试。',
   'error.knowledgeOperationFailed': '知识库操作没完成，请再试一次。',

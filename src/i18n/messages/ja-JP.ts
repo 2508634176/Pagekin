@@ -437,7 +437,7 @@ export const jaJP = {
   'error.knowledgeCopyChanged': '保存されていません。この資料は別の場所で変更されました。開き直して編集してください。',
   'error.knowledgeCopyEmpty': 'プロジェクトのコピーが空のため、検索を更新できません。先にテキストを追加して保存してください。',
   'error.knowledgeTextEmpty': '資料が空で、取り込むテキストがありません。',
-  'error.knowledgeVolumeUnsupported': '取り込まれていません。このドライブには対応していません。作品を内蔵ドライブに移してください。',
+  'error.knowledgeVolumeUnsupported': '取り込まれていません。このドライブには対応していません。アプリを終了し、作品を NTFS か APFS のドライブに移してください。',
   'error.knowledgeDiskFull': 'ディスクの空き容量が足りず、ナレッジベースに書き込めませんでした。空き容量を確保してから、もう一度お試しください。',
   'error.knowledgeUnwritable': '作品フォルダーに書き込めません。同期ツールなどを閉じてお試しください。',
   'error.knowledgeOperationFailed': 'ナレッジベースの操作が完了しませんでした。もう一度お試しください。',
