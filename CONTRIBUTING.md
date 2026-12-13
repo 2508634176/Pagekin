@@ -2,7 +2,7 @@
 
 [Read the English contribution guide](CONTRIBUTING_en.md).
 
-感谢你帮助改进 AI Novel Writer。Bug、功能建议、规格和实施任务统一由 GitHub Issues 承载；Pull Request（PR）用于提交已经明确的问题解决方案，不作为需求分流入口。
+感谢你帮助改进书童（Pagekin）。Bug、功能建议、规格和实施任务统一由 GitHub Issues 承载；Pull Request（PR）用于提交已经明确的问题解决方案，不作为需求分流入口。
 
 ## 提交 Issue
 
