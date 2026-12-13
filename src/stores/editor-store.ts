@@ -491,10 +491,11 @@ export async function saveDirtyEditorChangesForExit(
     if (!tab.projectKey || !currentProjectKey || !sameProjectPathKey(tab.projectKey, currentProjectKey)) {
       throw authorError(currentInterfaceLocale(), { note: note('另一个项目仍有未保存内容，请切回该项目后再保存或取消退出', 'Another book has unsaved changes. Switch back to it to save them, or cancel exiting.', '別のプロジェクトに未保存の変更があります。そのプロジェクトに戻って保存するか、終了をキャンセルしてください。') })
     }
-    if (tab.unsavedCopy) throw authorError(currentInterfaceLocale(), { note: note('“{name}”是未保存副本，不能保存。复制需要的内容后关闭它。', '“{name}” is an unsaved copy and cannot be saved. Copy what you need, then close it.', '「{name}」は未保存のコピーのため保存できません。必要な部分をコピーしてから閉じてください。', { name: authorOwned(tab.name) }) })
+    const name = authorOwned(tab.name)
+    if (tab.unsavedCopy) throw authorError(currentInterfaceLocale(), { note: note('“{name}”是未保存副本，不能保存。复制需要的内容后关闭它。', '“{name}” is an unsaved copy and cannot be saved. Copy what you need, then close it.', '「{name}」は未保存のコピーのため保存できません。必要な部分をコピーしてから閉じてください。', { name }) })
     const handler = exitSaveHandlers.get(`tab:${tab.id}`)
       ?? exitSaveHandlers.get(exitSaveTypeKey(tab.type, tab.projectKey))
-    if (!handler) throw authorError(currentInterfaceLocale(), { note: note(`“{name}”当前无法安全保存，请取消退出并在编辑器中保存`, `“{name}” cannot be saved safely right now. Cancel exiting and save it in its editor.`, `「{name}」を安全に保存できません。終了をキャンセルし、エディターで保存してください。`, { name: authorOwned(tab.name) }) })
+    if (!handler) throw authorError(currentInterfaceLocale(), { note: note(`“{name}”当前无法安全保存，请取消退出并在编辑器中保存`, `“{name}” cannot be saved safely right now. Cancel exiting and save it in its editor.`, `「{name}」を安全に保存できません。終了をキャンセルし、エディターで保存してください。`, { name }) })
     handlers.add(handler)
   }
 
