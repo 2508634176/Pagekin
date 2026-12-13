@@ -1,15 +1,15 @@
 import { ChevronDown } from 'lucide-react'
 import { pluralEn } from '../../shared/plural-en'
-import type { EditorTab } from '../../stores/editor-store'
+import { useEditorStore, type EditorTab } from '../../stores/editor-store'
 import { useLocaleStore } from '../../stores/locale-store'
 import { DangerConfirm } from '../ui/DangerConfirm'
 import { Menu } from '../ui/Menu'
-import { commandLabel } from './shortcut-keys'
 import { stageTabName } from './stage-text'
-import { discardAndCloseTabs, requestCloseTab } from './tab-close'
+import { discardAdvice, discardAndCloseTabs, requestCloseTab } from './tab-close'
 
 export function CloseTabsConfirm({ pending, onSettled }: { pending: readonly string[] | null; onSettled: () => void }) {
   const text = useLocaleStore(s => s.text)
+  const tabs = useEditorStore(s => s.tabs)
   const count = pending?.length ?? 0
   return (
     <DangerConfirm
@@ -19,9 +19,8 @@ export function CloseTabsConfirm({ pending, onSettled }: { pending: readonly str
       consequence={text(`有 ${count} 个标签有未保存的修改，关闭后这些修改会丢失。没有修改的标签已经关上。`,
         `${count} ${pluralEn(count, 'tab')} ${pluralEn(count, 'has', 'have')} unsaved changes. Closing discards them. Tabs without changes are already closed.`,
         `${count}個のタブに未保存の変更があり、閉じると失われます。変更のないタブは閉じました。`)}
-      recoverability={text(`丢弃后无法恢复。想保留就选「继续编辑」，再按 ${commandLabel('s')} 保存。`, `This cannot be undone. Choose “Keep editing” and press ${commandLabel('s')} to keep them.`, `破棄した変更は復元できません。残すには「編集を続ける」を選び、${commandLabel('s')}で保存してください。`)}
+      {...discardAdvice(tabs.filter(tab => pending?.includes(tab.id)), text)}
       confirmLabel={text('放弃并关闭', 'Discard and close', '変更を破棄して閉じる')}
-      cancelLabel={text('继续编辑', 'Keep editing', '編集を続ける')}
       onConfirm={() => {
         if (pending) discardAndCloseTabs(pending)
         onSettled()

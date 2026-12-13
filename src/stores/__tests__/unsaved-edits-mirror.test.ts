@@ -133,6 +133,14 @@ describe('未保存内容随编辑写到本机', () => {
     expect(stored.book?.ledgers[0]).toMatchObject({ revisions: { rosterRevision: 7, identityRevision: 2 } })
   })
 
+  it('接回的角色修改在名单加载之前写出，仍带着留存里的修订号', async () => {
+    useCharacterStore.getState().reset()
+    useEditorStore.getState().setDraftLedger('character-editor-drafts', JSON.stringify({ version: 1, projects: [{ projectKey: BOOK.projectPath, baseValue: [], draftValue: [{ name: '林岚' }] }] }))
+    claimUnsavedEdits(BOOK, { rosterRevision: 7, identityRevision: 2 })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(stored.book?.ledgers[0]).toMatchObject({ revisions: { rosterRevision: 7, identityRevision: 2 } })
+  })
+
   it('改完角色不到 3 秒就离开作品，留存的仍是改动时的名单修订号', async () => {
     await claim()
     const edit = (name: string) => useEditorStore.getState().setDraftLedger('character-editor-drafts', JSON.stringify({ version: 1, projects: [{ projectKey: BOOK.projectPath, baseValue: [], draftValue: [{ name }] }] }))
