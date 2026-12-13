@@ -146,7 +146,7 @@ describe('分工模型设置页', () => {
     useLLMStore.setState({ defaultModelId: 'bge', stageModelIds: { review: 'gone' } })
     await mount()
     expect(row('review').textContent).not.toContain('现在改用默认模型')
-    expect(row('review').textContent).toContain('默认模型也不可用')
+    expect(row('review').textContent).toContain('所选模型和默认模型都不能用了')
     expect(row('review').querySelector('[role="status"] button')).toBeNull()
   })
 
