@@ -97,6 +97,7 @@ describe('test:guards 的成员是经 repoSourceFiles() 扫源码的测试', () 
     expect(members).toEqual(expect.arrayContaining([
       'test/guards.test.ts',
       'electron/controllers/__tests__/external-file-grant-controller.test.ts',
+      'scripts/__tests__/release-repository-address.test.ts',
       'scripts/redesign/__tests__/issue-scenarios-docs.test.mjs',
       'src/shared/__tests__/review-proof.test.ts',
     ]))

@@ -27,7 +27,7 @@ function sha512(content: string | Buffer) {
   return createHash('sha512').update(content).digest('base64')
 }
 
-function createFormalWindowsRelease(root: string, options: { sha512?: string; releaseType?: string; version?: string; size?: number } = {}) {
+function createFormalWindowsRelease(root: string, options: { sha512?: string; releaseType?: string; repo?: string; version?: string; size?: number } = {}) {
   const installerName = 'AI小说作家-0.2.6-setup.exe'
   const installer = Buffer.from('known-good-nsis-installer')
   const installerSha512 = options.sha512 ?? sha512(installer)
@@ -55,7 +55,7 @@ function createFormalWindowsRelease(root: string, options: { sha512?: string; re
     [
       'provider: github',
       'owner: EthanYoQ',
-      'repo: AI-Novel-Writer',
+      `repo: ${options.repo ?? 'Pagekin'}`,
       `releaseType: ${options.releaseType ?? 'release'}`,
       'channel: latest',
       'tagNamePrefix: v',
@@ -107,7 +107,7 @@ describe('Windows update release artifact verification', () => {
       version: '0.2.6',
       provider: 'github',
       owner: 'EthanYoQ',
-      repo: 'AI-Novel-Writer',
+      repo: 'Pagekin',
       releaseType: 'release',
     })
   })
@@ -124,6 +124,13 @@ describe('Windows update release artifact verification', () => {
     createFormalWindowsRelease(root, { releaseType: 'prerelease' })
 
     expect(() => verifyWindowsUpdateArtifacts(root)).toThrow('formal GitHub releases')
+  })
+
+  it('rejects a package that still checks the former repository for updates', () => {
+    const root = fixture()
+    createFormalWindowsRelease(root, { repo: 'AI-Novel-Writer' })
+
+    expect(() => verifyWindowsUpdateArtifacts(root)).toThrow('app-update.yml must use repo: Pagekin')
   })
 
   it('rejects release metadata that does not match the expected formal version', () => {
@@ -151,7 +158,7 @@ describe('Windows update release artifact verification', () => {
     expect(windowsPublish).toMatchObject({
       provider: 'github',
       owner: 'EthanYoQ',
-      repo: 'AI-Novel-Writer',
+      repo: 'Pagekin',
       releaseType: 'release',
       publishAutoUpdate: true,
       tagNamePrefix: 'v',
