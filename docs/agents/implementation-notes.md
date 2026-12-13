@@ -372,7 +372,7 @@
 做法见 [ADR-0036](../adr/0036-brand-asset-generation-scripts.md)。
 
 - `npx electron scripts/brand/build-app-icons.mjs`：从 `docs/assets/brand/pagekin-icon.svg` 生成 `build/` 下的 `icon.ico`、`icon.icns`、`icon.png`。失败时退出 1，一个图标也不写。
-- `node scripts/brand/paper-ink-tokens.mjs [--write|--check]`：不带参数打印令牌表；`--write` 写进 `docs/brand/README.md` 的标记之间；`--check` 在表与源码不一致或相对链接失效时退出 1。`tokens.css` 只接受浅色、深色两条规则加自定义属性声明，文档链接只接受行内链接与 HTML 的 `src`、`href`，其余写法都报错。
+- `node scripts/brand/paper-ink-tokens.mjs [--write|--check]`：不带参数打印令牌表；`--write` 写进 `docs/brand/README.md` 和根目录 `DESIGN.md` 的标记之间；`--check` 在任一处与源码不一致、链接或 `@` 引用失效、`DESIGN.md` 引用了不存在的令牌时退出 1，`pnpm lint` 和纯文档 PR 的检查都会跑它。`tokens.css` 只接受浅色、可选的英文 `:lang(en)`、深色三条规则，按这个顺序写；文档链接只接受行内链接与 HTML 的 `src`、`href`，其余写法都报错。
 
 ### 知识库检索评估
 
