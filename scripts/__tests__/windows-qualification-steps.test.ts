@@ -38,6 +38,10 @@ function workflowSteps(workflow: string): WorkflowStep[] {
   })
 }
 
+function nativeCallCount(script: string) {
+  return [...script.matchAll(/(?:^|[;|({=])\s*(?:&\s*)?(?:node|pnpm|npm|npx|git|gh|powershell|pwsh|cmd)(?:\.exe|\.cmd)?\s/gimu)].length
+}
+
 function namedStep(name: string) {
   const step = workflowSteps(windowsWorkflow).find(candidate => candidate.name === name)
   if (!step) throw new Error(`Missing workflow step: ${name}`)
@@ -205,12 +209,12 @@ describe('Windows qualification steps', () => {
   }, 120_000)
 
   it('stops every multi-command pwsh step at its first failing command', () => {
-    const nativeCall = /(?:^|[;|({=])\s*(?:&\s*)?(?:node|pnpm|npm|npx|git|gh|powershell\.exe|cmd(?:\.exe)?)\s/gmu
     const stopOnFailure = '$PSNativeCommandUseErrorActionPreference = $true'
     const multiCommand = repoSourceFiles('.github/workflows')
       .flatMap(workflowSteps)
-      .filter(step => step.pwsh && step.condition !== '${{ failure() }}' && [...step.run.matchAll(nativeCall)].length > 1)
+      .filter(step => step.pwsh && step.condition !== '${{ failure() }}' && nativeCallCount(step.run) > 1)
 
+    expect(nativeCallCount('node.exe first.mjs\n$value = & Node second.mjs\n')).toBe(2)
     expect(multiCommand.map(step => step.name)).toEqual(expect.arrayContaining([
       'Initialize frozen Windows release evidence',
       'Finalize Windows release evidence',
