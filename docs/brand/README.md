@@ -20,7 +20,8 @@
 | `package.json` 的 `name` | `ai-novel-writer` |
 | 设置目录 | Windows 为 `%APPDATA%\ai-novel-writer`，macOS 为 `~/Library/Application Support/ai-novel-writer` |
 | 全局数据目录的默认名 | `ai-novel-writer-data` |
-| 仓库地址（自动更新也用它） | `EthanYoQ/AI-Novel-Writer` |
+
+仓库地址是 `EthanYoQ/Pagekin`，发版和自动更新都用它。已安装的旧版本仍靠旧地址 `EthanYoQ/AI-Novel-Writer` 的跳转更新，所以不要再建同名仓库。
 
 ## Logo
 
