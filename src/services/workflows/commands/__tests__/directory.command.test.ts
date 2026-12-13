@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWorkflowStore, type StepCallbacks, type WorkflowContext } from '../../../../stores/workflow-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { useProjectStore } from '../../../../stores/project-store'
+import { getBuiltinPromptTemplate, promptCatalog } from '../../../prompt-templates'
 import {
   GenerationAttemptError,
   GenerationHarnessError,
@@ -1069,6 +1070,60 @@ describe('GenerateDirectoryCommand', () => {
     expect(compact.messages.map(message => message.content).join('\n')).toContain(tail)
     expect(compact.promptBudget?.limitUtf8Bytes).toBeGreaterThan(32_768)
     expect(invoke.mock.calls.filter(([channel]) => channel === 'db:blueprint-commit-range')).toHaveLength(1)
+  })
+
+  describe('章节标题要求', () => {
+    const rulesHeading = { 'zh-CN': '【章节标题要求】', 'en-US': '[Chapter title requirements]' } as const
+
+    async function requestsFor(writingLanguage: 'zh-CN' | 'en-US') {
+      const tasks: GenerationTask[] = []
+      const session = generationSession(async task => {
+        tasks.push(task)
+        return task.purpose.includes(':compact-single:')
+          ? directoryOutcome(blueprintJson([1]), tasks.length, 'stop', task.purpose)
+          : directoryOutcome('{"blueprints":[', tasks.length, 'length', task.purpose)
+      })
+      await new GenerateDirectoryCommand(
+        { mode: 'full', count: 1 },
+        { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 1 } },
+        { createRuntime: vi.fn(async () => testRuntime(session)) },
+      ).execute({ step: {}, context: { ...workflowContext(), writingLanguage }, callbacks: stepCallbacks() })
+      expect(tasks.map(task => task.purpose)).toEqual([
+        'chapter-blueprint-directory',
+        'chapter-blueprint-directory:compact-single:chapter-1',
+      ])
+      return tasks.map(task => task.messages.map(message => message.content).join('\n'))
+    }
+
+    it.each(['zh-CN', 'en-US'] as const)('%s 的成批请求和单章兜底请求都只带一份标题要求，不再要求短标题', async writingLanguage => {
+      stubIpcInvoke(successfulCommitHandler())
+      for (const request of await requestsFor(writingLanguage)) {
+        expect(request.split(`${rulesHeading[writingLanguage]}\n`)).toHaveLength(2)
+        expect(request).not.toMatch(/短标题|引人入胜的标题|short title/u)
+        expect(request).not.toMatch(/(?<!除 title 外，)辅助字段可简写|Keep supporting fields concise/u)
+        expect(request).not.toMatch(/\{\{\w+\}\}/u)
+      }
+    })
+
+    it.each([
+      ['zh-CN', 'global'], ['zh-CN', 'project'], ['en-US', 'global'], ['en-US', 'project'],
+    ] as const)('%s 作者自己存的%s蓝图提示词没写标题要求时，两种请求都不加', async (writingLanguage, scope) => {
+      stubIpcInvoke(successfulCommitHandler())
+      const template = {
+        ...getBuiltinPromptTemplate('chapter_blueprint_chunk', writingLanguage)!,
+        content: '作者自己的写法：第{{n}}章 到 第{{m}}章，章名一律两个字。{{novel_architecture}}',
+      }
+      const projectSession = workflowContext().projectSession!
+      const owner = scope === 'global' ? { scope } as const : { scope, projectSession } as const
+      await promptCatalog.commit({ action: 'save', ...owner, template })
+      try {
+        const requests = await requestsFor(writingLanguage)
+        expect(requests[0]).toContain('章名一律两个字')
+        for (const request of requests) expect(request).not.toContain(rulesHeading[writingLanguage])
+      } finally {
+        await promptCatalog.commit({ action: 'delete', ...owner, key: template.key, writingLanguage })
+      }
+    })
   })
 
   it('commits no directory facts when the single-item replacement is also length-truncated', async () => {

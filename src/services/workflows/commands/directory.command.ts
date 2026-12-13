@@ -10,6 +10,7 @@ import {
 } from './base-command'
 import type { BlueprintRangeCommitReceipt } from '../../../../electron/repositories/blueprint-repository'
 import { composePromptSystemRole, resolvePromptTemplate } from '../../prompt-templates'
+import { CHAPTER_TITLE_RULES_EN, CHAPTER_TITLE_RULES_ZH } from '../../chapter-title-rules'
 import { DirectoryPromptBuilder } from '../../prompts/prompt-builder'
 import { type GenerationTask } from '../../generation/generation-harness'
 import {
@@ -160,6 +161,7 @@ function buildCompactBlueprintTask(input: {
   systemRole: string
   writingLanguage: NonNullable<CommandExecuteParams['context']['writingLanguage']>
   bridgeContract: string
+  titleRules: string
   diagnostic?: { code: string; path: string; field: string }
 }): GenerationTask {
   const facts = {
@@ -184,10 +186,11 @@ function buildCompactBlueprintTask(input: {
     promptLanguageText(input.writingLanguage, '【输出合同】', '[Output contract]'),
     blueprintSemanticGenerationContract(input.writingLanguage),
     input.bridgeContract,
+    ...(input.titleRules ? [input.titleRules] : []),
     promptLanguageText(
       input.writingLanguage,
-      `【精确 JSON 形状】{"blueprints":[{"chapterNumber":${input.chapterNumber},"title":"短标题","role":"简短结构标签","purpose":"一句简洁陈述","keyEvents":"简洁事件摘要","characters":["完整姓名"],"relationships":[],"suspenseHook":"一句简洁陈述"}]}`,
-      `[Exact JSON shape] {"blueprints":[{"chapterNumber":${input.chapterNumber},"title":"short title","role":"short structural label","purpose":"one concise sentence","keyEvents":"concise event summary","characters":["full name"],"relationships":[],"suspenseHook":"one concise sentence"}]}`,
+      `【精确 JSON 形状】{"blueprints":[{"chapterNumber":${input.chapterNumber},"title":"章名","role":"简短结构标签","purpose":"一句简洁陈述","keyEvents":"简洁事件摘要","characters":["完整姓名"],"relationships":[],"suspenseHook":"一句简洁陈述"}]}`,
+      `[Exact JSON shape] {"blueprints":[{"chapterNumber":${input.chapterNumber},"title":"chapter title","role":"short structural label","purpose":"one concise sentence","keyEvents":"concise event summary","characters":["full name"],"relationships":[],"suspenseHook":"one concise sentence"}]}`,
     ),
     ...(input.diagnostic
       ? [promptLanguageText(
@@ -292,6 +295,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
     const template = await resolvePromptTemplate('chapter_blueprint_chunk', projectSession, writingLanguage)
     if (!template) throw authorError(context.interfaceLocale, { note: note('原有蓝图未改动。找不到章节蓝图的提示词，请到设置的「提示词模板」里恢复默认后重试。', 'Your blueprints are unchanged. The chapter blueprint prompt is missing; restore its default in Settings > Prompt templates and try again.', '既存のブループリントは変更していません。章のブループリント用のプロンプトが見つかりません。設定の「プロンプトテンプレート」で既定に戻してから、もう一度お試しください。') })
 
+    const titleRules = promptLanguageText(writingLanguage, CHAPTER_TITLE_RULES_ZH, CHAPTER_TITLE_RULES_EN)
     let activeRange = { startChapter, endChapter }
 
     return this.executeWithGenerationRuntime('structured', { context, callbacks, step }, async () => {
@@ -325,6 +329,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         systemRole: template.systemRole || promptLanguageText(writingLanguage, '你是一位经验丰富的小说架构师。', 'You are an experienced fiction architect.'),
         writingLanguage,
         bridgeContract: bridgeContract(validatedPrefix, [item]),
+        titleRules: template.content.includes(titleRules) ? titleRules : '',
         diagnostic,
       })
     )

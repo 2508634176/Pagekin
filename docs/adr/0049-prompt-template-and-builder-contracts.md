@@ -107,3 +107,10 @@
 - 旧摘要、角色状态和上一章结尾槽位留空，改由一个带来源标签的材料包提供相关内容。（原文：Old summaries, currentState and previous-ending slots stay empty. One source-labelled material package is appended below.）
 - `authorMaterial`：顺序：任务与硬性要求 → 作者资料块 → 篇幅合同 → 待压缩正文；固定执行规则在 system。
 - `aimUnits`：篇幅现状：告知模型待压缩正文当前长度与需删量（只说“须落入区间”时，模型常原样返回而压缩不足）。 压缩仅在 originalUnits > range.maximum 时触发，故 cutUnits > 0；ceilUnits 不超过 range.maximum 且必大于 aimUnits。
+
+## 章节标题要求（#1216）
+
+- 蓝图的章节标题要求只有 `src/services/chapter-title-rules.ts` 一份，中英文各一段，放在内置 `chapter_blueprint_chunk` 的 `content` 里。不放 `systemSuffix`：那一段会追加给作者的自定义模板，等于强加给作者。
+- 作者保存自定义提示词时，`content` 是保存当时内置内容的快照。更早保存的快照里没有这段要求，以作者的为准，不补。
+- 单章兜底请求不用模板的 `content`，所以解析出的模板带着这段要求时，兜底请求才附上同一段。
+- `planningTargetInstruction` 的「辅助字段可简写」在蓝图里不包括 title。主进程按原文核对这句，只改这一个函数。

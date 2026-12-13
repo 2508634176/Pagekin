@@ -26,8 +26,8 @@ export function planningTargetInstruction(kind: 'outline' | 'blueprint', targetU
   const english = language === 'en-US'
   const field = kind === 'outline' ? english ? 'outline body' : '大纲正文' : english ? 'keyEvents narrative' : 'keyEvents 叙述'
   return english
-    ? `Aim for about ${targetUnits} words per chapter in the ${field}. This is a soft target, excluding JSON, field names, identities and relationship metadata. Complete content above or below the target is accepted; do not truncate content to meet it. Keep supporting fields concise.`
-    : `每章${field}目标约 ${targetUnits} 字。此值是软目标，不包括 JSON、字段名、身份及关系元数据。完整内容可以高于或低于目标，不得为凑字数截断内容。辅助字段可简写。`
+    ? `Aim for about ${targetUnits} words per chapter in the ${field}. This is a soft target, excluding JSON, field names, identities and relationship metadata. Complete content above or below the target is accepted; do not truncate content to meet it. Keep supporting fields${kind === 'blueprint' ? ' other than title' : ''} concise.`
+    : `每章${field}目标约 ${targetUnits} 字。此值是软目标，不包括 JSON、字段名、身份及关系元数据。完整内容可以高于或低于目标，不得为凑字数截断内容。${kind === 'blueprint' ? '除 title 外，' : ''}辅助字段可简写。`
 }
 
 export const PLOT_OUTLINE_PROTOCOL = 'chapter-outline-v3'

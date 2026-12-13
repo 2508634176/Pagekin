@@ -1,3 +1,4 @@
+import { CHAPTER_TITLE_RULES_EN } from './chapter-title-rules'
 import { writingLanguageText, type WritingLanguage } from '../shared/writing-language'
 
 export interface PromptLanguageTemplate {
@@ -374,6 +375,8 @@ Return JSON only, with no Markdown, preface, analysis, plan, code fence, or reas
 3. Resolve or intensify relevant open threats and planted clues.
 4. Give every chapter a material event change; do not add filler.
 5. Return exactly one JSON object with a blueprints array and no analysis, plan, explanation, Markdown, or code fence.
+
+${CHAPTER_TITLE_RULES_EN}
 
 [Author pacing and style guidance]
 {{pacing_guidance}}`,

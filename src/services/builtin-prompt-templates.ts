@@ -1,6 +1,7 @@
 import type { Locale } from '../i18n/types'
 import { getPlanningMaterialExtractionTemplate } from '../shared/planning-material-prompts'
 import { resolveWritingLanguage, type WritingLanguage } from '../shared/writing-language'
+import { CHAPTER_TITLE_RULES_ZH } from './chapter-title-rules'
 import { EN_US_BUILTIN_PROMPTS, isCoreLocalizedBuiltinPromptKey, type PromptLanguageTemplate } from './prompt-language'
 
 export interface PromptTemplate {
@@ -746,7 +747,7 @@ export const BUILTIN_PROMPTS: PromptTemplate[] = [
   "blueprints": [
     {
       "chapterNumber": n,
-      "title": "引人入胜的标题",
+      "title": "按【章节标题要求】写的章名",
       "role": "本章在全书结构中的功能，例如建置、发展、转折或高潮",
       "purpose": "本章主角最想解决的一件事",
       "characters": ["本章互动的要人A", "要人B"],
@@ -761,6 +762,8 @@ export const BUILTIN_PROMPTS: PromptTemplate[] = [
 - 严格遵循上下文连贯，不要前后矛盾。
 - 每个对象必须包含完整的 chapterNumber、title、role、purpose、characters、relationships、keyEvents、suspenseHook；relationships 仅写本章可确认的角色关系，无则输出空数组。
 - 仅给出最终的 JSON 文本，不要解释、分析、计划、Markdown 或代码块。
+
+${CHAPTER_TITLE_RULES_ZH}
 
 ★【作者节奏/风格指导（如有，最高优先级）】★：
 {{pacing_guidance}}`,
