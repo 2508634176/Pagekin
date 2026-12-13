@@ -500,7 +500,7 @@ describe('createRepairFinalizeWorkflow', () => {
     }, { ...context(), uiLocale: workflow.uiLocale!, interfaceLocale: shown(workflow.uiLocale!) }, callbacks())
 
     expect(postProcess.params).toEqual([expect.objectContaining({
-      chapterTitle: 'Chapter 3',
+      chapterTitle: '定稿标题',
       sourceLabel: 'Chapter 3 finalized manuscript',
     })])
   })

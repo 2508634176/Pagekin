@@ -104,13 +104,13 @@ describe('RetitleChapterCommand', () => {
   it.each([
     ['连不上', 'error', { failureCode: 'NETWORK_ERROR' }, 'AI 模型连接失败，请检查网络或「设置 → 网络代理」。'],
     ['断网', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ causeCode: 'ENOTFOUND' }) }, '连不上 AI 模型，请检查网络或「设置 → 网络代理」。'],
-    ['代理没开', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ errorCode: 'PROXY_UNREACHABLE' }) }, '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。'],
+    ['代理没开', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ errorCode: 'PROXY_UNREACHABLE', causeCode: 'ETIMEDOUT' }) }, '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。'],
     ['服务商忙', 'error', { failureCode: 'GENERATION_PROVIDER_FAILED', diagnostics: diagnostics({ phase: 'response', httpStatus: 429 }) }, 'AI 模型报错（HTTP 429），请过几分钟重试。'],
     ['服务商失败', 'error', { failureCode: 'GENERATION_PROVIDER_FAILED' }, 'AI 模型出错了，请到「设置 → AI 模型」测试连接。'],
-    ['中途停住', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ phase: 'body', causeCode: 'UND_ERR_BODY_TIMEOUT' }) }, 'AI 模型中途停住了，请检查网络后重试。'],
+    ['中途停住', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ phase: 'stream', causeCode: 'UND_ERR_BODY_TIMEOUT' }) }, 'AI 模型中途停住了，请检查网络后重试。'],
     ['一直没回应', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ causeCode: 'UND_ERR_HEADERS_TIMEOUT' }) }, 'AI 模型没有回应，请检查网络或「设置 → 网络代理」。'],
     ['连接超时', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ causeCode: 'UND_ERR_CONNECT_TIMEOUT' }) }, 'AI 模型没有回应，请检查网络或「设置 → 网络代理」。'],
-    ['断网又写不了盘', 'error', { failureCode: 'GENERATION_STORAGE_FAILED', diagnostics: diagnostics({ causeCode: 'ECONNRESET' }) }, knownAppErrorMessage('zh-CN', 'GENERATION_STORAGE_FAILED')],
+    ['断网又写不了盘', 'error', { failureCode: 'GENERATION_STORAGE_FAILED', diagnostics: diagnostics({ causeCode: 'ECONNRESET' }) }, knownAppErrorMessage(shown('zh-CN'), 'GENERATION_STORAGE_FAILED')],
     ['输出写到上限', 'length', {}, 'AI 输出超出长度上限，请重试或换个模型。'],
   ])('%s时，把真正的原因交给界面', async (_label, finishReason, receipt, message) => {
     const call = vi.spyOn(RetitleChapterCommand.prototype as unknown as { callLLMResult: () => Promise<unknown> }, 'callLLMResult')

@@ -41,7 +41,7 @@ describe('chapter creation parameters', () => {
   it('蓝图没有章名时传空，不拿「第N章」当章名', () => {
     expect(createChapterInfoFromDialogInput({
       projectPath: 'C:/novels/untitled', chapterNumber: 2, title: '', role: '发展', purpose: '', keyEvents: '',
-      characters: '', userGuidance: '', knowledgeQueryHint: '', wordsTarget: 2000, defaultWordsTarget: 2000,
+      characters: '', suspenseHook: '', userGuidance: '', knowledgeQueryHint: '', wordsTarget: 2000, defaultWordsTarget: 2000,
     }).title).toBe('')
   })
 

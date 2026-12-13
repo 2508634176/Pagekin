@@ -7,6 +7,7 @@ import { ignoreFailure } from '../../shared/ignore-failure'
 import type { DraftStatus } from '../../shared/draft-status'
 import type { ChapterThreadTask } from '../../shared/narrative-thread'
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
+import { chapterTitleOf } from '../../shared/chapter-label'
 import { sameProjectPathKey } from '../../shared/project-session-context'
 import { FINALIZATION_SHARED_WRITE_RESOURCE_KINDS, type WorkflowResourceClaims } from '../../shared/workflow-resource-claims'
 import { normalizeChapterWordsTarget } from './chapter-creation-parameters'
@@ -450,13 +451,11 @@ export function createRepairFinalizeWorkflow(
             || finalizedSource.snapshot.content !== full.content
           ) throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('定稿正文来源收据已失效', 'The finalized manuscript source receipt is stale.', '定稿の本文の出所を示す記録が無効になっています。') })
 
-          let chapterTitle = text(`第${chapterNumber}章`, `Chapter ${chapterNumber}`)
           let chapterEntities: string[] = []
           const bp = await ignoreFailure(
             'blueprint unavailable for post-processing rebuild',
             () => ipc.invokeWithProjectSession(projectSession, 'db:blueprint-get', chapterNumber, projectPath),
           )
-          if (bp?.title) chapterTitle = bp.title
           if (Array.isArray(bp?.characters)) chapterEntities = bp.characters
 
           const { getChapterFinalizeScope, readPostProcessStatus } = await import('./workflow-utils')
@@ -473,7 +472,7 @@ export function createRepairFinalizeWorkflow(
           const run = (keys: readonly string[] | undefined) => new RunFinalizePostProcessCommand({
             project,
             chapterNumber,
-            chapterTitle,
+            chapterTitle: chapterTitleOf(bp, finalizedSource.snapshot.chapterTitle),
             draftContent: full.content,
             draftId: draftMeta.id,
             finalizedSource: finalizedSource.snapshot.source,

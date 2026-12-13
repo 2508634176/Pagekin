@@ -99,7 +99,11 @@ export const RTTAIL_SCENARIOS = {
     await runSheet.openFromPalette(page)
     const discard = runSheet.sheet(page).getByRole('button', { name: /^放弃/ }).first()
     await discard.waitFor({ state: 'visible' })
-    const pending = await menuItems(page)
+    let pending = await menuItems(page)
+    for (let left = 10; left > 0 && pending.includes(RETITLE); left -= 1) {
+      await page.waitForTimeout(200)
+      pending = await menuItems(page)
+    }
     assert.ok(!pending.includes(RETITLE), `有恢复稿时没有改章名：${JSON.stringify(pending)}`)
     await discard.click()
     await runSheet.sheet(page).getByRole('button', { name: '放弃', exact: true }).click()
@@ -116,9 +120,10 @@ export const RTTAIL_SCENARIOS = {
   'rttail-own-row': { model: true, setup, run: async context => {
     const { page, shoot } = context
     await chapterView.more(page, RETITLE)
-    await dialog(page).getByRole('radio').nth(4).waitFor({ state: 'visible' })
-    await dialog(page).locator('.stage-ch-titleoption').last().click({ position: { x: 4, y: 4 } })
-    assert.equal(await dialog(page).getByRole('radio', { name: '用自拟的' }).isChecked(), true, '点空白处选中自拟')
+    await dialog(page).getByRole('button', { name: '再来一组' }).waitFor({ state: 'visible' })
+    const own = dialog(page).getByRole('radio', { name: '用自拟的' })
+    await own.locator('..').click({ position: { x: 4, y: 4 } })
+    assert.equal(await own.isChecked(), true, '点空白处选中自拟')
     assert.equal(await ownTitle(page).evaluate(input => input === document.activeElement), true, '光标进输入框')
     await shoot('rttail-own-row')
     await page.keyboard.type('作者自己写的章名')

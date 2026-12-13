@@ -94,7 +94,9 @@ export function useStageWorkRefresh(): void {
       if (isProjectSessionCurrent(projectSession)) schedule.current()
     })
     const offResource = globalEventBus.on('REFRESH_RESOURCE', ({ projectSession, resources }) => {
-      if (isProjectSessionCurrent(projectSession) && shouldRefreshBlueprints(resources)) schedule.current()
+      if (!isProjectSessionCurrent(projectSession) || !shouldRefreshBlueprints(resources)) return
+      stageWorkReads.begin()
+      schedule.current()
     })
     const offPlanningRecovery = globalEventBus.on('PLANNING_RECOVERY_CHANGED', ({ projectSession }) => {
       if (isProjectSessionCurrent(projectSession)) schedule.current()

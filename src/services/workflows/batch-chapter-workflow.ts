@@ -74,7 +74,7 @@ function toChapterInfo(
   return {
     projectPath,
     chapterNumber: blueprint.chapterNumber,
-    title: blueprint.title || `第${blueprint.chapterNumber}章`,
+    title: blueprint.title,
     role: blueprint.role ?? '发展',
     purpose: blueprint.purpose || '',
     characters: Array.isArray(blueprint.characters) ? blueprint.characters : [],
