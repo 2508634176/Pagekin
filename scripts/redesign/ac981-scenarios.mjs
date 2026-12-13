@@ -28,7 +28,7 @@ export const AC981_SCENARIOS = {
     const shown = (await alert.innerText()).trim()
     await page.waitForTimeout(300)
     await shoot('ac981-proxy-save-unexplained-en')
-    assert.equal(shown, 'Could not save proxy settings: Something unexpected went wrong. Try again.')
+    assert.equal(shown, 'Something unexpected went wrong. Try again.')
     return { shown }
   } },
 }

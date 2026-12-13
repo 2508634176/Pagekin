@@ -327,7 +327,7 @@ export const zhCN = {
   'error.chapterReopenAlreadyOpen': '这一章已有重开稿，请先定稿或放弃它。',
   'error.chapterReopenNotFinalized': '这一章还没有定稿，不需要重新打开，直接修改草稿即可。',
   'error.chapterReopenVersionInvalid': '这个版本已经不在了，请刷新版本历史再选。',
-  'error.chapterReopenBatchUnfinished': '批量写作还没写完，写完才能重开这一章。',
+  'error.chapterReopenBatchUnfinished': '批量创作还没写完，写完才能重开这一章。',
   'error.chapterReopenBusy': '这一章还有任务在运行。请等它完成或取消后再重新打开。',
   'error.finalizationCommitConflict': '这一稿已定稿，没有覆盖。请刷新看已定稿的正文。',
   'error.finalizationCommitNotFound': '这一章的定稿记录已经不在了（可能已被删除），请刷新后再看。',

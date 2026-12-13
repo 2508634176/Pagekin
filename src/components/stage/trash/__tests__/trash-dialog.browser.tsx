@@ -175,7 +175,7 @@ describe('回收站对话框（#564）', () => {
     await render()
     await expect.element(dialog()).toHaveAccessibleName('回收站（3）')
     await act(async () => item('第 3 章').querySelector('button')!.click())
-    await expect.element(page.getByText(/正文还在，但这一章属于一次没写完的批量创作/)).toBeVisible()
+    await expect.element(page.getByText(/正文还在。等批量创作写完或取消/)).toBeVisible()
     expect(document.body.textContent).not.toContain('CHAPTER_RESTORE_BATCH_UNFINISHED')
     await expect.element(dialog()).toHaveAccessibleName('回收站（3）')
   })

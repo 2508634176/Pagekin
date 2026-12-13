@@ -110,7 +110,7 @@ async function main() {
     await stage.root(page).getByRole('button', { name: '保存代理设置', exact: true }).click()
     const proxyAlert = stage.root(page).locator('.stage-set-actions').getByRole('alert')
     await proxyAlert.waitFor()
-    assert.match(await proxyAlert.textContent(), /代理配置保存失败/u)
+    assert.match(await proxyAlert.textContent(), /config\.json 坏了/u)
     assert.equal(fs.readFileSync(configPath, 'utf8'), malformedConfig, 'malformed admitted config must remain untouched')
     recordPrecondition('U03.A13-proxy-failure', 'stage proxy save surfaced the malformed-global-config failure through the visible alert without replacing the protected file')
     await stage.settingsNav(page).getByRole('button', { name: /^返回(作品|书房)$/ }).click()

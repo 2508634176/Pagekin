@@ -42,9 +42,9 @@ afterEach(async () => {
 
 describe('settings persistence truthfulness', () => {
   it.each([
-    ['business failure', () => Promise.resolve({ success: false, failure: { code: 'CONFIG_WRITE_FAILED' } }), /代理配置保存失败/],
-    ['generic IPC failure', () => Promise.resolve({ success: false, failure: { code: 'IPC_HANDLER_FAILED' } }), /代理配置保存失败：出了意外问题，暂时说不清原因。请再试一次。/],
-    ['transport rejection', () => Promise.reject(new Error('IPC unavailable')), /代理配置保存失败/],
+    ['business failure', () => Promise.resolve({ success: false, failure: { code: 'CONFIG_WRITE_FAILED' } }), /^设置没有保存，请检查磁盘空间和写入权限。$/],
+    ['generic IPC failure', () => Promise.resolve({ success: false, failure: { code: 'IPC_HANDLER_FAILED' } }), /^出了意外问题，暂时说不清原因。请再试一次。$/],
+    ['transport rejection', () => Promise.reject(new Error('IPC unavailable')), /^出了意外问题，暂时说不清原因。请再试一次。$/],
   ] as const)('does not report proxy settings as saved after a %s', async (_label, failure, expected) => {
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'config:get') return { proxy: { enabled: false, type: 'http', host: '', port: 7890 } }
