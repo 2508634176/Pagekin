@@ -68,7 +68,7 @@ describe('generation error codes from the main process', () => {
     ["Error invoking remote method 'review-revision:prepare': Error: GENERATION_REVIEW_LINEAGE_UNPROVEN", '重新审稿'],
     ["Error invoking remote method 'character-proposal:list-pending-finalized': Error: GENERATION_PROJECT_SESSION_STALE", '当前作品里重做'],
     ['Error: GENERATION_REQUEST_FAILED', '重试'],
-    ["Error invoking remote method 'finalization-generation:commit': Error: FINALIZED_CHARACTER_SOURCE_CONFLICT", '角色名单'],
+    ["Error invoking remote method 'finalization-generation:commit': Error: FINALIZED_CHARACTER_SOURCE_CONFLICT", '定稿已保存，角色状态没更新。请重试，不行就到角色名单改。'],
     ["Error invoking remote method 'finalization-generation:commit': Error: FINALIZED_CHARACTER_FIELD_CONFLICT", '没有覆盖'],
     ["Error invoking remote method 'review-revision:prepare': Error: GENERATION_REVIEW_RESTORED_HISTORY", '恢复备份前'],
   ])('turns %s into a full sentence without the IPC wrapper', (raw, hint) => {

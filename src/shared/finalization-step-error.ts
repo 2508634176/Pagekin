@@ -74,7 +74,7 @@ const FINALIZATION_STEP_ERRORS: { code: RegExp; zh: string; en: string; ja: stri
     en: 'Your edited chapter notes were kept. Retrying replaces them, so copy them first.',
     ja: '編集した章の要点は残っています。再試行すると置き換わるため、先にコピーしてください。' },
   { code: /^KNOWLEDGE_BASE_VOLUME_UNSUPPORTED$/, retry: 'described',
-    zh: '已定稿，磁盘不支持知识库。退出后换 NTFS/APFS 盘。',
+    zh: '已定稿，没进知识库。退出后作品移到 NTFS/APFS 盘。',
     en: 'The chapter is final, but this drive can’t hold the knowledge base. Quit Pagekin, then move the book to an NTFS or APFS drive.',
     ja: '定稿は保存済みですが、このドライブではナレッジベースを使えません。アプリを終了し、作品を NTFS か APFS のドライブに移してください。' },
   { code: /^GENERATION_FINALIZATION_PREDECESSOR_REQUIRED$/, retry: { after: 'chapter_notes', rerunIfSucceeded: true },
