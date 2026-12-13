@@ -1,6 +1,6 @@
 import { useCallback, useState, useEffect, useEffectEvent, useId, useLayoutEffect, useRef } from 'react'
 import { ExternalLink, Save, Settings2, Zap, Eye, EyeOff, ChevronDown, RotateCcw } from 'lucide-react'
-import { caughtFailure, failureText, resultFailure } from '../../i18n/app-errors'
+import { caughtFailure } from '../../i18n/app-errors'
 import type { MessageKey } from '../../i18n/messages/en-US'
 import type { ModelProviderResourceId } from '../../shared/model-provider-resources'
 import { useLLMStore } from '../../stores/llm-store'
@@ -15,14 +15,14 @@ import { Input } from '../ui/Input'
 import { Label } from '../ui/Label'
 import { NativeSelect } from '../ui/NativeSelect'
 import { cn } from '../../lib/utils'
-import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
+import { useLocaleStore } from '../../stores/locale-store'
 import { ModelReasoningOverrideSettings, ModelCapabilitySources, ProjectCreativeStrategySettings } from './ReasoningPolicySettings'
 import { openModelProviderResource } from './model-provider-resource'
 import { ModelNameField, type ModelNameStatus } from './ModelNameField'
 import { ModelTestResult } from './ModelTestResult'
 import { SETTINGS_FIELD } from './settings-field'
 import { useSettingsLeave } from './unsaved-settings'
-import { usePromptLedger } from '../star-prompt/prompt-ledger'
+import { starWanted, usePromptLedger } from '../star-prompt/prompt-ledger'
 import StarPromptStrip from '../star-prompt/StarPromptStrip'
 
 const KEY_PAGES: Partial<Record<ModelProfile['provider'], ModelProviderResourceId>> = {
@@ -37,19 +37,25 @@ const KEY_PAGES: Partial<Record<ModelProfile['provider'], ModelProviderResourceI
 
 type FixableField = 'baseUrl' | 'apiKey' | 'modelName'
 
-const FIELD_BEHIND_FAILURE: Partial<Record<string, FixableField>> = {
+type NextStep = FixableField | 'retry'
+
+const NEXT_STEP_BY_NOTE: Partial<Record<string, NextStep>> = {
   'error.connectionTestModelNotFound': 'modelName',
   'error.connectionTestEmptyReply': 'modelName',
   'error.connectionTestAddressNotFound': 'baseUrl',
   'error.connectionTestWebPage': 'baseUrl',
+  'error.connectionTestNoBalance': 'retry',
+  'error.connectionTestRateLimited': 'retry',
   'error.rerankTestHttpError': 'apiKey',
-} satisfies Partial<Record<MessageKey, FixableField>>
+} satisfies Partial<Record<MessageKey, NextStep>>
 
-function fieldToFix({ failure, request }: Extract<ConnectionTestResult, { success: false }>): FixableField {
-  const known = FIELD_BEHIND_FAILURE[failure?.note?.key ?? '']
+function nextStep({ failure, request }: Extract<ConnectionTestResult, { success: false }>): NextStep {
+  const known = NEXT_STEP_BY_NOTE[failure?.note?.key ?? '']
   if (known) return known
+  const status = Number(request?.status ?? failure?.note?.params?.status)
+  if ([402, 407, 429].includes(status) || status >= 500) return 'retry'
   if (request) return request.status === undefined ? 'baseUrl' : 'apiKey'
-  return [401, 403].includes(Number(failure?.note?.params?.status)) ? 'apiKey' : 'baseUrl'
+  return [401, 403].includes(status) ? 'apiKey' : 'baseUrl'
 }
 
 const AUTO_DISCOVERY_DELAY_MS = 500
@@ -64,14 +70,17 @@ const DISCOVERY_NOTICES: Record<ModelDiscoveryErrorCode, MessageKey> = {
   no_models: 'error.modelListUnavailable',
   no_suitable_models: 'error.modelListNoSuitable',
 }
-const UNREACHABLE: readonly MessageKey[] = [
-  'error.connectionRefused', 'error.connectionHostNotFound', 'error.connectionTimedOut', 'error.connectionInterrupted',
-  'error.connectionCertificate', 'error.connectionTestTimeout', 'error.connectionTestRateLimited', 'error.modelRequestHttp',
-]
-const SAME_CAUSE_IN_TEST: Partial<Record<ModelDiscoveryErrorCode, readonly MessageKey[]>> = {
+const SAME_CAUSE_IN_TEST: Partial<Record<ModelDiscoveryErrorCode, readonly string[]>> = {
   auth: ['error.connectionTestKeyRejected'],
-  network: UNREACHABLE,
-  proxy: ['error.proxyUnreachable'],
+  network: [
+    'CONNECTION_REFUSED', 'CONNECTION_HOST_NOT_FOUND', 'CONNECTION_TIMED_OUT', 'CONNECTION_INTERRUPTED', 'CONNECTION_CERTIFICATE_INVALID',
+    'error.connectionTestTimeout', 'error.connectionTestRateLimited', 'error.modelRequestHttp',
+  ],
+  proxy: ['PROXY_UNREACHABLE'],
+}
+
+function failedBecause(test: 'running' | ConnectionTestResult | null): string | undefined {
+  return test && test !== 'running' && !test.success ? test.failure?.note?.key ?? test.failure?.code : undefined
 }
 
 type ModelDiscoveryState =
@@ -158,7 +167,7 @@ export function ModelForm({
   const apiKeyInput = useRef<HTMLInputElement>(null)
   const modelNameInput = useRef<HTMLInputElement>(null)
   const successTimer = useRef<number | undefined>(undefined)
-  const starWanted = usePromptLedger(s => !s.starDismissed && !s.starClicked)
+  const wantsStar = usePromptLedger(starWanted)
   const testConnection = useLLMStore(s => s.testConnection)
   const discoverModels = useLLMStore(s => s.discoverModels)
   const discoverLocalContextWindow = useLLMStore(s => s.discoverLocalContextWindow)
@@ -400,9 +409,6 @@ export function ModelForm({
     return flight
   }
 
-  const focusField = (field: FixableField) =>
-    ({ baseUrl: baseUrlInput, apiKey: apiKeyInput, modelName: modelNameInput })[field].current?.focus()
-
   const handleSave = async () => {
     if (!await confirmSave(model)) return
     if (!testPassed.current) {
@@ -460,9 +466,9 @@ export function ModelForm({
   const modelNameStatus = (): ModelNameStatus | null => {
     if (discovery.status === 'loading') return { tone: 'muted', text: text('正在获取模型列表…', 'Fetching the model list…', 'モデル一覧を取得中…') }
     if (discovery.status === 'failed') {
-      const tested = test !== null && test !== 'running' && !test.success ? failureText(currentInterfaceLocale(), resultFailure(test)) : undefined
-      const reportedByTest = discovery.fetchedAfter !== test && SAME_CAUSE_IN_TEST[discovery.errorCode]?.some(key => t(key) === tested)
-      return { tone: 'error', text: t(DISCOVERY_NOTICES[discovery.errorCode]), reportedByTest }
+      const tested = failedBecause(test)
+      const shownByTest = discovery.fetchedAfter !== test && tested !== undefined && SAME_CAUSE_IN_TEST[discovery.errorCode]?.includes(tested)
+      return { tone: 'error', text: t(DISCOVERY_NOTICES[discovery.errorCode]), shownByTest }
     }
     if (discovery.status === 'loaded') {
       return { tone: 'muted', text: text(`已获取 ${discovery.models.length} 个模型。`, `Fetched ${discovery.models.length} models.`, `${discovery.models.length}件のモデルを取得しました。`) }
@@ -471,6 +477,13 @@ export function ModelForm({
     return isLocalModelEndpoint(model)
       ? { tone: 'muted', text: text('填写 Base URL 后获取模型列表。', 'Enter the Base URL to fetch the model list.', 'Base URL を入力するとモデル一覧を取得できます。') }
       : { tone: 'muted', text: text('填写 Base URL 和 API Key 后获取模型列表。', 'Enter the Base URL and API key to fetch the model list.', 'Base URL と API Key を入力するとモデル一覧を取得できます。') }
+  }
+
+  const failedAction = (failed: Extract<ConnectionTestResult, { success: false }>) => {
+    const step = nextStep(failed)
+    if (step === 'retry') return <Button variant="secondary" size="sm" disabled={saving} onClick={() => void handleSave()}>{text('再试一次', 'Try again', 'もう一度試す')}</Button>
+    const field = { baseUrl: baseUrlInput, apiKey: apiKeyInput, modelName: modelNameInput }[step]
+    return <Button variant="secondary" size="sm" onClick={() => field.current?.focus()}>{text('改一下再试', 'Edit and try again', '修正して再試行')}</Button>
   }
 
   const contextWindow = isGeneration ? resolveContextWindow(model) : null
@@ -779,13 +792,13 @@ export function ModelForm({
           result={test}
           actions={saveStep === 'blocked' && !test.success && (
             <>
-              <Button variant="secondary" size="sm" onClick={() => focusField(fieldToFix(test))}>{text('改一下再试', 'Edit and try again', '修正して再試行')}</Button>
+              {failedAction(test)}
               <Button variant="text" size="sm" disabled={saving} onClick={() => onSave(model, false)}>{text('仍然保存', 'Save anyway', 'このまま保存')}</Button>
             </>
           )}
         />
       )}
-      {starWanted && usage !== 'rerank' && <StarPromptStrip />}
+      {wantsStar && usage !== 'rerank' && <StarPromptStrip />}
     </div>
   )
 }

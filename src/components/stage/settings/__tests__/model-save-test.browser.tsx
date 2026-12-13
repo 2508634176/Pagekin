@@ -204,6 +204,35 @@ describe('保存前先测连接（#1250 F2）', () => {
     expect(document.activeElement).toBe(field())
   })
 
+  it.each([
+    ['余额不足 402', failed('error.connectionTestNoBalance', 402)],
+    ['余额不足 403', failed('error.connectionTestNoBalance', 403)],
+    ['代理要登录 407', failed('error.modelRequestHttp', 407)],
+    ['请求太频繁 429', failed('error.connectionTestRateLimited', 429)],
+    ['服务商出错 500', failed('error.modelRequestHttp', 500)],
+    ['服务商出错 503', failed('error.modelRequestHttp', 503)],
+  ])('%s：表单填得没错，不叫人改 Key，给「再试一次」，通过就保存', async (_name, result) => {
+    testConnection.mockResolvedValueOnce(result)
+    await editSaved()
+    await click('保存配置')
+    expect(button('改一下再试')).toBeUndefined()
+    expect(button('仍然保存')).toBeTruthy()
+
+    await click('再试一次')
+    await expect.poll(formTitle).toBeUndefined()
+    expect(document.activeElement).toBe(document.body)
+    expect(testConnection).toHaveBeenCalledTimes(2)
+    expect(saves).toHaveLength(1)
+  })
+
+  it('请求参数被拒 400 时，「改一下再试」仍把光标放进 Key', async () => {
+    testConnection.mockResolvedValue(failed('error.modelRequestHttp', 400))
+    await editSaved()
+    await click('保存配置')
+    await click('改一下再试')
+    expect(document.activeElement).toBe(keyInput())
+  })
+
   it('保存按钮贴着窗口下沿时，失败原因和两个按钮自己滚进来', async () => {
     testConnection.mockResolvedValue(KEY_REJECTED)
     await editSaved()
@@ -380,6 +409,18 @@ describe('保存前先测连接（#1250 F2）', () => {
     await click('仍然保存')
     await expect.poll(() => button('保存配置')).toBeUndefined()
     expect(host!.textContent).not.toContain('已连通')
+  })
+
+  it.each([402, 429, 500])('检索模型 %d 时给「再试一次」，不把光标放进任何输入框', async status => {
+    testConnection.mockResolvedValue({ success: false, failure: { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote('error.connectionTestEmbeddingHttp', { status }) } })
+    useLayoutStore.setState({ settingsSection: 'embedding' })
+    await mount([BGE])
+    await click('编辑「BGE」')
+    await click('保存配置')
+    expect(button('改一下再试')).toBeUndefined()
+    await click('再试一次')
+    expect(testConnection).toHaveBeenCalledTimes(2)
+    expect(host!.contains(document.activeElement)).toBe(false)
   })
 
   it.each([
