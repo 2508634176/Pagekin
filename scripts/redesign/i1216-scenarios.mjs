@@ -13,7 +13,7 @@ const synopsis = ['# 情节大纲',
 
 export const I1216_SCENARIOS = {
   'real-1216-blueprint-titles': { real: true, setup: context => seedBook(context, { core: { totalChapters: 11, synopsis } }), run: async context => {
-    const { app, page, invoke, shoot } = context
+    const { app, page, invoke } = context
     const session = await app.evaluate(() => globalThis.__driveOpened)
     const titlesInLibrary = async () => Object.fromEntries((await invoke(page, 'db:blueprint-get-all', session.projectPath, session)).map(item => [item.chapterNumber, item.title]))
     const before = await titlesInLibrary()
@@ -29,7 +29,6 @@ export const I1216_SCENARIOS = {
       assert.ok([...title].length <= 15 && !/^第[0-9零〇一二两三四五六七八九十百]+章/u.test(title), `第 ${chapterNumber} 章章名不超过 15 个字、不带章号：${title}`)
       await blueprint.planItem(page, chapterNumber).getByText(title, { exact: true }).waitFor({ state: 'visible' })
     }
-    await shoot('real-1216-blueprint-titles')
     return { before, after }
   } },
 }
