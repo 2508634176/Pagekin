@@ -58,6 +58,7 @@ async function renderSettings(locale: Locale = 'zh-CN') {
     loaded: true,
     defaultModelId: model().id,
     saveModel,
+    testConnection: async () => ({ success: true }),
   })
   ;(window as unknown as { aiNovelAPI: unknown }).aiNovelAPI = {
     invoke: async (channel: string) => channel === 'llm:list-models' ? useLLMStore.getState().models : undefined,

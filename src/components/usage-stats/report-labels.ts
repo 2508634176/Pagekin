@@ -51,6 +51,7 @@ export const FIELD_LABELS: Record<FieldName, Label> = {
 export const NEWCOMER_STEP_LABELS: Record<UsageReportFields<'newcomer_step'>['step'], Label> = {
   stats_enabled: ['参与', 'Joined', '参加した'],
   model_configured: ['存好第一个生成模型', 'Saved the first generation model', '最初の生成モデルを保存した'],
+  model_connected: ['第一次测通生成模型', 'First successful generation model test', '生成モデルの接続テストに初めて成功した'],
   first_draft: ['写出第一章草稿', 'Wrote the first chapter draft', '最初の章の下書きを書いた'],
   first_finalized: ['第一次定稿', 'Finalized the first chapter', '最初の定稿をした'],
 }

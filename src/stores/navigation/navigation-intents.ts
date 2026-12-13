@@ -11,7 +11,7 @@ export type NavigationIntent =
   | { kind: 'stage'; stage?: WorkStage }
   | { kind: 'resource'; page: ResourcePage }
   | { kind: 'run'; facet: RunPaneFacet; runId?: string }
-  | { kind: 'settings'; section: SettingsSection }
+  | { kind: 'settings'; section: SettingsSection; addModel?: boolean }
   | { kind: 'chapter'; chapterNumber: number; write?: ChapterWritePrefill }
 
 export function navigate(intent: NavigationIntent): void {

@@ -1,10 +1,13 @@
+import type { ReactNode } from 'react'
 import { failureText, resultFailure } from '../../i18n/app-errors'
 import type { ConnectionTestRequest, ConnectionTestResult } from '../../shared/ipc-channels'
 import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 
+const revealActions = (actions: HTMLDivElement | null) => actions?.scrollIntoView({ block: 'nearest' })
+
 const BOX = 'text-xs p-2 rounded [overflow-wrap:anywhere]'
 
-export function ModelTestResult({ result }: { result: ConnectionTestResult }) {
+export function ModelTestResult({ result, actions }: { result: ConnectionTestResult; actions?: ReactNode }) {
   const text = useLocaleStore(s => s.text)
   if (result.success) {
     return (
@@ -20,6 +23,7 @@ export function ModelTestResult({ result }: { result: ConnectionTestResult }) {
     <div className={`${BOX} bg-red-500/10 text-[var(--danger)] border border-red-500/20`}>
       <p>{text(`连接失败：${reason}`, `Connection failed: ${reason}`, `接続できませんでした：${reason}`)}</p>
       {result.request && <RequestDetails request={result.request} />}
+      {actions && <div ref={revealActions} className="mt-2 flex flex-wrap gap-2">{actions}</div>}
     </div>
   )
 }

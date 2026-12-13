@@ -1,3 +1,5 @@
+import { isGenerationModel } from '../../shared/model-stage-routing'
+import { useLLMStore } from '../../stores/llm-store'
 import { useLocaleStore } from '../../stores/locale-store'
 import { navigate } from '../../stores/navigation/navigation-intents'
 import { Button } from '../ui/Button'
@@ -5,12 +7,13 @@ import { Notice } from '../ui/Notice'
 
 export default function ModelMissingNotice() {
   const text = useLocaleStore(s => s.text)
+  const addModel = useLLMStore(s => !s.models.some(isGenerationModel))
   return (
     <Notice
       tone="info"
       title={text('还没有连接 AI 模型', 'No AI model connected yet', 'AIモデルが未接続です')}
       actions={(
-        <Button variant="secondary" size="sm" onClick={() => navigate({ kind: 'settings', section: 'llm' })}>
+        <Button variant="secondary" size="sm" onClick={() => navigate({ kind: 'settings', section: 'llm', addModel })}>
           {text('添加模型', 'Add a model', 'モデルを追加')}
         </Button>
       )}

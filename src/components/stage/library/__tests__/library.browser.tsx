@@ -129,7 +129,14 @@ describe('书房', () => {
     await click(button('新建作品'))
     expect(useLayoutStore.getState().newProjectOpen).toBe(true)
     await click(button('添加模型'))
-    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm' })
+    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: true })
+  })
+
+  it('有生成模型但没选默认时，「添加模型」去列表，好把现成的设为默认', async () => {
+    useLLMStore.setState({ loaded: true, defaultModelId: null, models: [{ id: 'flash', purposes: ['generation'] } as never] })
+    await mount()
+    await click(button('添加模型'))
+    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: false })
   })
 
   it('最近项目还没读到时不显示空书房，只显示开始；读到空列表才是空书房', async () => {
