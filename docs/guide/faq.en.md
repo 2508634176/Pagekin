@@ -50,7 +50,7 @@ It does not send your writing, book titles, chapter titles, character names, pro
 
 Pagekin's receiver does not read or store IP addresses. It runs on Cloudflare, outside mainland China, and Cloudflare keeps its own connection records, including IP addresses, for about 30 days. Raw reports are deleted after 90 days, and only totals are kept.
 
-You can leave at any time by turning off the switch under "设置 → 关于与更新 → 参与软件改进计划" (Settings → About & updates), and "查看详细内容" (View details) shows exactly what will be sent next. After you leave, Pagekin stops recording and sending and deletes the records on this computer right away. If another program is using the file and it cannot be deleted, Pagekin tells you and deletes it automatically later. Reports already sent cannot be deleted, because the server cannot tell whose they are. Being offline or a failed send does not affect your writing.
+You can leave at any time by turning off the switch under "设置 → 关于与更新 → 参与软件改进计划" (Settings → About & updates), and "查看详细内容" (View details) shows exactly what will be sent next. After you leave, Pagekin stops recording and sending and deletes the records on this computer right away. If another program is using the file and it cannot be deleted, Pagekin tells you and deletes it automatically later. Being offline or a failed send does not affect your writing.
 
 To check this yourself, read the public source code. The fields are defined in [`src/shared/usage-report.ts`](../../src/shared/usage-report.ts), recording and sending are in [`electron/services/usage-stats/`](../../electron/services/usage-stats), and the receiver is in [`workers/usage-stats/`](../../workers/usage-stats).
 

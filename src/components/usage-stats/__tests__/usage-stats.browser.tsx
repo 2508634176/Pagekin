@@ -215,7 +215,7 @@ describe('设置里的开关', () => {
     }
     expect(shown).toContain('"step": "first_draft"')
     expect(shown).toContain('上次发送：')
-    expect(shown).toContain('退出后立刻删除本机记录')
+    expect(shown).toContain('退出后立刻删除本机记录。源码公开在')
     expect(shown).toContain('约 30 天含 IP 的连接记录')
   })
 

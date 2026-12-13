@@ -79,9 +79,9 @@ export default function UsageStatsContents({ view }: { view: AvailableView }) {
         '端末の番号は送りません。書童の受信プログラムはIPアドレスを読み取らず、保存もしません。受信に使うCloudflareは中国本土の外にあり、IPアドレスを含む接続記録を独自に約30日間保持します。',
       )}</p>
       {view.state !== 'stopped' && <p>{text(
-        '退出后立刻删除本机记录。已经发出的分不出是谁的，删不掉。',
-        'When you leave, the records on this computer are deleted right away. Reports already sent cannot be deleted, because nobody can tell whose they are.',
-        '参加をやめると、このパソコンの記録はすぐに削除されます。送信済みのものは誰のものか区別できないため、削除できません。',
+        '退出后立刻删除本机记录。',
+        'When you leave, the records on this computer are deleted right away.',
+        '参加をやめると、このパソコンの記録はすぐに削除されます。',
       )}</p>}
       <SourceLink />
       {view.lastSentAt && <p>{text(`上次发送：${time(view.lastSentAt)}`, `Last sent: ${time(view.lastSentAt)}`, `前回の送信：${time(view.lastSentAt)}`)}</p>}
