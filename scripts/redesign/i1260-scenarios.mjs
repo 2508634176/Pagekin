@@ -14,8 +14,8 @@ import { STAGE_SAMPLE, stageChapterTitle } from './stage-sample.mjs'
 
 const COPY = {
   'zh-CN': { more: '更多操作', item: '改章名…', dialog: '改章名', use: '用这个章名', retry: '重试', finalizeItem: '定稿…' },
-  'en-US': { more: 'More actions', item: 'Rename chapter…', dialog: 'Rename chapter', own: 'Your own title', sample: 'The Third Bell', finalizeItem: 'Finalize…', finalizeDialog: 'Finalize chapter 4?', openBook: stage.openFromLibraryEn },
-  'ja-JP': { more: 'その他の操作', item: '章タイトルを変更…', dialog: '章タイトルを変更', own: '自分で付ける章タイトル', sample: '三度目の鐘', finalizeItem: '定稿…', finalizeDialog: '第4章を定稿しますか？', openBook: stage.openFromLibraryJa },
+  'en-US': { more: 'More actions', item: 'Rename chapter…', dialog: 'Rename chapter', own: 'Your own title', sample: 'The Third Bell', modelGone: 'The chosen AI model is unavailable. Choose another.', finalizeItem: 'Finalize…', finalizeDialog: 'Finalize chapter 4?', openBook: stage.openFromLibraryEn },
+  'ja-JP': { more: 'その他の操作', item: '章タイトルを変更…', dialog: '章タイトルを変更', own: '自分で付ける章タイトル', sample: '三度目の鐘', modelGone: '選んだAIモデルは使えません。選び直してください。', finalizeItem: '定稿…', finalizeDialog: '第4章を定稿しますか？', openBook: stage.openFromLibraryJa },
 }
 const ZH = COPY['zh-CN']
 const NO_MODEL = '没有可用模型，请到「设置 → AI 模型」添加或设为默认。'
@@ -68,6 +68,12 @@ const translated = locale => ({ model: true, setup, run: async context => {
   await shoot(`i1260-choose-${locale}`)
   await dialog(page, copy).getByRole('textbox', { name: copy.own }).fill(copy.sample)
   await shoot(`i1260-own-${locale}`)
+  await page.keyboard.press('Escape')
+  assert.equal((await invoke(page, 'llm:delete-model', FAKE_MODEL.id)).success, true)
+  await menuItems(page, copy)
+  await page.getByRole('menuitem', { name: copy.item }).click()
+  await dialog(page, copy).getByText(copy.modelGone).waitFor({ state: 'visible', timeout: 60_000 })
+  await shoot(`i1260-model-gone-${locale}`)
   await page.keyboard.press('Escape')
   await menuItems(page, copy)
   await page.getByRole('menuitem', { name: copy.finalizeItem }).click()

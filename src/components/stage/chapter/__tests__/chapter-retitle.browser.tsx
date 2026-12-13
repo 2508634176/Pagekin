@@ -18,6 +18,7 @@ import * as chapterWorkflow from '../../../../services/workflows/chapter-workflo
 import { shown } from '../../../../i18n/__tests__/shown-locale'
 import { note } from '../../../../shared/failure'
 import { authorError } from '../../../../i18n/app-errors'
+import { copyLocale, translate } from '../../../../i18n/core'
 import { RetitleChapterCommand, type RetitleChapterParams } from '../../../../services/workflows/commands/retitle-chapter.command'
 import { CHAPTER_CARD_TAB_ID } from '../../../editor/chapter-card-draft-ledger'
 import { toast } from '../../../ui/Toast'
@@ -274,6 +275,20 @@ describe('改章名', () => {
     await press('去设置')
     expect(dialog().query()).toBeNull()
     expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: addModel })
+  })
+
+  it.each([
+    ['GENERATION_MODEL_REQUIRED', 'error.generationModelMissing'],
+    ['GENERATION_PROVIDER_AUTH_FAILED', 'error.generationProviderAuthFailed'],
+    ['GENERATION_MODEL_MISSING', 'error.generationModelUnavailable'],
+    ['MODEL_NOT_FOUND', 'error.generationModelUnavailable'],
+  ] as const)('%s 在三种语言里都和别的生成入口说同一句', async (code, key) => {
+    modelReplies(async () => { throw new Error(code) })
+    await openRetitle()
+    for (const locale of ['zh-CN', 'en-US', 'ja-JP'] as const) {
+      await act(async () => useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) }))
+      await expect.element(page.getByText(translate(locale, key), { exact: true })).toBeVisible()
+    }
   })
 
   it('没有能用的候选时给重试', async () => {
