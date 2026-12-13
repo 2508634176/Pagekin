@@ -163,7 +163,7 @@ function ProjectBackupPanelSession({
   }
 
   if (!projectSession) {
-    return <p className="text-sm text-[var(--danger)]">{text('请重新打开作品再试。', 'Reopen the book, then try again.', '作品を開き直してから、もう一度お試しください。')}</p>
+    return <p className="text-sm text-[var(--danger)]">{text('现在用不了备份，请重新打开作品再试。', 'Backups aren’t available right now. Reopen the book, then try again.', '今はバックアップを使えません。作品を開き直してから、もう一度お試しください。')}</p>
   }
 
   const exportLocal = () => run(async () => {
@@ -181,7 +181,7 @@ function ProjectBackupPanelSession({
   })
 
   const connectAndBind = () => run(async () => {
-    if (bindingRefreshFailed) return fail(text('本机凭据已清除。请重新打开设置再连接。', 'Local credential cleared. Reopen settings, then connect.', '認証情報は削除されました。設定を開き直してから接続してください。'))
+    if (bindingRefreshFailed) return fail(text('本机凭据已清除，状态没刷新。请重新打开设置再连接。', 'Credential cleared, but the status did not refresh. Reopen settings, then connect.', '認証情報は削除されましたが、状態を更新できませんでした。設定を開き直してから接続してください。'))
     if (!endpoint.trim() || !username.trim() || !secret || !cloudBookId.trim()) return fail(text('请填写 WebDAV 地址、用户名、密钥和云书标识。', 'Enter the WebDAV endpoint, username, secret, and cloud book ID.', 'WebDAV のアドレス、ユーザー名、パスワード、クラウドブック ID を入力してください。'))
     const connected = await ipc.invoke('cloud-backup:connect', {
       endpoint: endpoint.trim(), username: username.trim(), secret,
@@ -307,7 +307,7 @@ function ProjectBackupPanelSession({
     setConfirmClearCredential(false)
     setBindingRefreshFailed(true)
     const refreshed = await ipc.invoke('cloud-backup:view', projectSession)
-    if (!refreshed.success) return fail(text('本机凭据已清除。请重新打开设置再连接。', 'Local credential cleared. Reopen settings, then connect.', '認証情報は削除されました。設定を開き直してから接続してください。'))
+    if (!refreshed.success) return fail(text('本机凭据已清除，状态没刷新。请重新打开设置再连接。', 'Credential cleared, but the status did not refresh. Reopen settings, then connect.', '認証情報は削除されましたが、状態を更新できませんでした。設定を開き直してから接続してください。'))
     updateBinding(refreshed.binding)
     setAccount(refreshed.account)
     setCloudBookId(refreshed.binding?.cloudBookId ?? '')
@@ -345,7 +345,7 @@ function ProjectBackupPanelSession({
       {binding?.mode === 'origin-readonly' && <p className="text-sm text-[var(--warn)]">{text('此项目携带来源只读绑定，或本机缺少对应凭据。重新选择账号、云书和父世代并确认绑定后才能上传。', 'This project has an origin-readonly binding or its credential is unavailable. Select an account, cloud book, and parents, then confirm the binding before uploading.', 'このプロジェクトには移行元の読み取り専用の紐付けがあるか、対応する認証情報がこのコンピューターにありません。アップロードするには、アカウント、クラウドブック、親世代を選び直し、紐付けを確定してください。')}</p>}
       {binding?.mode === 'writable' && <p className="text-xs text-[var(--ink-3)]">{text(`可写绑定：${binding.localEndpointAccountId} / ${binding.cloudBookId}`, `Writable binding: ${binding.localEndpointAccountId} / ${binding.cloudBookId}`, `書き込み可能な紐付け：${binding.localEndpointAccountId} / ${binding.cloudBookId}`)}</p>}
       {sessionOnlyCredential && <p role="status" className="text-sm text-[var(--warn)]">{text('凭据仅当前会话保存，重启后需重新输入。', 'The credential is saved for this session only and must be entered again after restart.', '認証情報は現在のセッションにのみ保存されるため、再起動後にもう一度入力する必要があります。')}</p>}
-      {bindingRefreshFailed && <p role="alert" className="text-sm text-[var(--danger)]">{text('本机凭据已清除。请重新打开设置再连接。', 'Local credential cleared. Reopen settings, then connect.', '認証情報は削除されました。設定を開き直してから接続してください。')}</p>}
+      {bindingRefreshFailed && <p role="alert" className="text-sm text-[var(--danger)]">{text('本机凭据已清除，状态没刷新。请重新打开设置再连接。', 'Credential cleared, but the status did not refresh. Reopen settings, then connect.', '認証情報は削除されましたが、状態を更新できませんでした。設定を開き直してから接続してください。')}</p>}
 
       <div className="grid gap-3 sm:grid-cols-2">
         <div><Label htmlFor="backup-endpoint">{text('WebDAV 地址', 'WebDAV endpoint', 'WebDAV のアドレス')}</Label><Input className={SETTINGS_FIELD} id="backup-endpoint" value={endpoint} onChange={event => setEndpoint(event.target.value)} /></div>

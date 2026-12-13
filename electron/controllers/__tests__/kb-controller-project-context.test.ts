@@ -534,7 +534,7 @@ describe('reference import failures', () => {
       success: false,
       errorCode: 'IMPORT_RUN_EXECUTION_STALE',
       failure: { code: 'IMPORT_RUN_EXECUTION_STALE' },
-      error: 'The import stopped in this window. Continue the import in Novel breakdown & imitation.',
+      error: 'This window’s import stopped; another window may be running it. Check Novel breakdown & imitation.',
     })
     expect(mocks.run).not.toHaveBeenCalled()
   })

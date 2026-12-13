@@ -96,7 +96,7 @@ describe('文件读写失败的说明与 master 逐字相同', () => {
 
   it.each([
     ['PROJECT_SESSION_STALE', '作品切换过或重新打开过，请在当前作品里再操作一次。'],
-    ['PROJECT_SESSION_REQUIRED', '没有执行，请重新打开作品再试。'],
+    ['PROJECT_SESSION_REQUIRED', '没有执行，现在用不了备份，请重新打开作品再试。'],
     ['PROJECT_FILE_OUTSIDE_PROJECT', '目标文件不在当前项目文件夹里，已拒绝访问。'],
     ['PROJECT_CONTEXT_CHANGED', '作品切换过或重新打开过，请在当前作品里再操作一次。'],
   ])('项目会话拒绝 %s', async (code, expected) => {

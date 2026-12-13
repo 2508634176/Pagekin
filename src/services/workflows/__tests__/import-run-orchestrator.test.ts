@@ -1199,6 +1199,6 @@ describe('ImportRunOrchestrator failure copy follows the import run locale', () 
       .executeStage('run-1', 'global', 'test-runner', { cancelled: false }, callbacks)
       .catch((error: Error) => error)
 
-    expect((failure as Error).message).toBe('这个窗口的导入已停。请到「小说拆解与仿写」继续导入。')
+    expect((failure as Error).message).toBe('这个窗口的导入停了，可能换了窗口做。请看「小说拆解与仿写」。')
   })
 })
