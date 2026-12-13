@@ -18,10 +18,11 @@
 6. 编译步骤只编译，不为 Electron 重新构建、不打安装包、不发布。
 7. 每日门禁刻意不上传产物、不做依赖缓存，使它与保留的、经发布资格的 Windows/macOS 包分开。
 8. `master-guards`：两个各自绿的 PR 合并后可能让守卫测试变红，PR 检查看不到，所以只在合并后报警，不拦 PR。
+9. `linux-tests`（2026-12-13，#1222）：Linux 的文件层只在 Linux 上执行，Windows 分片会跳过它的用例，所以另开一个 Ubuntu 作业，跑 `electron/security`、`electron/controllers` 和提示词规整的测试。这个作业读测试报告，Linux 专项用例有一条没通过或被跳过就失败。它并进 `Desktop PR CI (Windows)` 一起拦 PR；分支保护按名字认这项检查，所以名字不改。Linux 不跑全量测试，也不打包。
 
 ### 二、macOS 每日测试
 
-1. PR CI 只跑 Windows；这里每天在 master 上跑一次 macOS，让 macOS 特有的失败不必等到发版前的打包资格构建才暴露。
+1. PR CI 的全量测试只跑 Windows；这里每天在 master 上跑一次 macOS，让 macOS 特有的失败不必等到发版前的打包资格构建才暴露。
 2. 定时取 UTC 18:17（北京时间 02:17），维护者早上能看到结果；避开整点，因为整点的定时任务扎堆会排队延迟。`schedule` 只在默认分支触发。
 3. 运行在 `macos-15`（arm64），与 `macos-arm64-cloud-build.yml` 同一镜像，这里复现的失败与发版打包的环境一致。
 4. 超时 45 分钟：该 runner 上全量 vitest 约 446 秒（实测一次），再加安装与 helper 编译，45 分钟留足余量。
