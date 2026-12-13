@@ -200,7 +200,7 @@ export const jaJP = {
   'error.blueprintCheckNoTimeline': '人物のタイムラインを作るには、先に章を定稿してください。',
   'error.laterBlueprintCheckPostprocessPending': 'この章の定稿後処理がまだ終わっていません。終わってから確認してください。',
   'error.laterBlueprintCheckFinalizationChanged': 'ブループリントは変更されていません。この章の定稿の本文が再び変更されたため、このチェックはもう当てはまりません。',
-  'error.blueprintCheckTimelineNotInForce': '照合できる人物の時系列がまだありません。先に第 1 章を定稿してください。',
+  'error.blueprintCheckTimelineNotInForce': '対象の章に当てはまる人物のタイムラインがまだないため、照合できません。',
   'error.generationSourceChanged': '保存されていません。途中で設定、ブループリント、前の本文のいずれかが変わりました。もう一度生成してください。',
   'error.generationAgentSourceChanged': '保存されていません。ブループリントか設定が変わりました。必要な内容は先にコピーしてください。',
   'error.generationRecoveryUnauthorized': '続けられず、作品には反映していません。ブループリントや設定などが変わりました。必要な内容は先にコピーしてください。',
