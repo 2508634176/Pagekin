@@ -281,6 +281,17 @@ it('没有模型时点写作：提示只出现一次，「去设置」打开添�
   }
 })
 
+it('没有模型时点过写作，配好模型后提示消失', async () => {
+  useLLMStore.setState({ models: [], defaultModelId: null })
+  await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+  await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
+  const popover = page.getByRole('dialog', { name: '本次写作选项' })
+  await expect.element(popover.getByRole('alert')).toBeVisible()
+
+  await act(async () => useLLMStore.setState({ models: [model('grok')], defaultModelId: 'grok' }))
+  expect(popover.element().querySelector('[role="alert"]')).toBeNull()
+})
+
 describe('写前的线索：延后与指定本章推进', () => {
   const popover = page.getByRole('dialog', { name: '本次写作选项' })
   const hint = (count: number) => page.getByRole('button', { name: `本章要处理 ${count} 条线索` })

@@ -43,7 +43,7 @@ export default function GapNotice({ gap, blueprint, unsaved, trashed, onWrite, o
     ? text(`点「${writeLabel}」补上。`, `Choose “${writeLabel}” to fill the gap.`, `「${writeLabel}」で補ってください。`)
     : text(
         `蓝图也没了，请先点「${addLabel}」。`,
-        `Its blueprint is gone too. Choose “${addLabel}” first.`,
+        `Chapter ${head}’s blueprint is gone too. Choose “${addLabel}” first.`,
         `ブループリントもありません。先に「${addLabel}」を選んでください。`,
       ))
 
