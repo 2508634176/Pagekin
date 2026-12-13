@@ -19,7 +19,7 @@ export function isProjectFileTab(tab: EditorTab): boolean {
 }
 
 export function isProseDocumentTab(tab: EditorTab): boolean {
-  return tab.type === 'chapter' && Boolean(tab.filePath?.startsWith(RECOVERY_PREFIX) || tab.filePath?.startsWith('ai-novel://revision/'))
+  return tab.type === 'chapter' && Boolean(tab.unsavedCopy || tab.filePath?.startsWith(RECOVERY_PREFIX) || tab.filePath?.startsWith('ai-novel://revision/'))
     || isProjectFileTab(tab)
 }
 

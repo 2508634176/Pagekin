@@ -157,6 +157,19 @@ describe('恢复候选与只读修稿', () => {
     expect(useEditorStore.getState().tabs[0]).toMatchObject({ dirty: false, content: '林岚从海港带回了信。' })
   })
 
+  it('未保存副本只读显示并说明原因，没有保存入口，按 Ctrl S 仍标未保存', async () => {
+    useEditorStore.setState({ tabs: [{ id: '副本', name: '第 3 章 · 未保存副本', type: 'chapter', unsavedCopy: true,
+      content: '断电前写的一段。', dirty: true, projectKey: session.projectPath }], activeTabId: '副本' })
+    await act(async () => root!.render(<StageWorkspace library={false} focus={false} />))
+    await vi.waitFor(() => expect(host!.querySelector('.cm-content')?.getAttribute('contenteditable')).toBe('false'))
+    expect(host!.textContent).toContain('断电前写的一段。')
+    expect(host!.textContent).toContain('未保存副本：原文已变，只能复制')
+    expect(button('保存候选')).toBeUndefined()
+    await act(async () => { saveKey(host!.querySelector<HTMLElement>('.cm-content')!) })
+    expect(writes()).toEqual([])
+    expect(useEditorStore.getState().tabs[0]).toMatchObject({ dirty: true, content: '断电前写的一段。' })
+  })
+
   it('标签记的作品路径与当前作品只差大小写和分隔符时，仍显示这份正文', async () => {
     useEditorStore.setState({ tabs: [{ id: '修稿', name: '修稿合并：第3章（merged）', type: 'chapter', filePath: 'ai-novel://revision/9',
       content: '林岚从海港带回了信。', savedContent: '林岚从海港带回了信。', dirty: false, projectKey: 'c:\\Novels\\Lighthouse', draftStatus: 'archived' }], activeTabId: '修稿' })
