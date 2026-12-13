@@ -337,7 +337,7 @@ describe('规划恢复稿', () => {
     const zh = buildRecoveryEntries({ ...EMPTY_RECOVERY_SOURCES, planning: [recovery] }, 'zh-CN')[0]
     const en = buildRecoveryEntries({ ...EMPTY_RECOVERY_SOURCES, planning: [recovery] }, 'en-US')[0]
     expect(zh).toMatchObject({ kind: 'planning', actionLabel: '查看恢复稿' })
-    expect(zh.kind === 'planning' && zh.note).toContain('只能复制')
+    expect(zh.kind === 'planning' && zh.note).toContain('只能看和复制')
     expect(zh.kind === 'planning' && zh.note).toContain('从第 6 章重新生成')
     expect(zh.kind === 'planning' && zh.note).not.toContain('可编辑并本地保存')
     expect(en).toMatchObject({ kind: 'planning', actionLabel: 'View recovery draft' })
