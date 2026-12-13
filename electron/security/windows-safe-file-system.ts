@@ -471,239 +471,140 @@ function parseDirectoryEntries(entries: unknown): SecureDirectoryEntry[] {
   })
 }
 
-function isLinuxMissingFile(error: unknown): boolean {
-  const code = error && typeof error === 'object' && 'code' in error
-    ? (error as { code?: unknown }).code
-    : undefined
-  return code === 'ENOENT' || code === 'ENOTDIR'
-}
-
 function linuxErrorCode(error: unknown, fallback: string): string {
-  const code = error && typeof error === 'object' && 'code' in error
-    ? (error as { code?: unknown }).code
-    : undefined
+  if (error instanceof Error && /^SECURE_FS_[A-Z0-9_]+$/.test(error.message)) return error.message
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
   if (code === 'EEXIST') return 'SECURE_FS_ALREADY_EXISTS'
   if (code === 'ENOENT' || code === 'ENOTDIR') return 'SECURE_FS_NOT_FOUND'
   return fallback
 }
 
-/** Linux 回退：把 capability 的每段路径都解析到根目录内，符号链接不得越界。 */
-async function resolveLinuxTarget(rootReal: string, relativePath: string): Promise<{ fullPath: string; finalSegment: string } | null> {
-  const segments = relativePath.split('\\').filter(segment => segment.length > 0)
-  if (!segments.length) return { fullPath: rootReal, finalSegment: '' }
-  let current = rootReal
-  for (let index = 0; index < segments.length; index++) {
-    const segment = segments[index]!
-    const candidate = path.join(current, segment)
-    let info
+async function resolveLinuxRoot(rootPath: string, expected: SecureRootIdentity): Promise<string> {
+  const identity = captureSecureRootIdentity(rootPath)
+  if (identity.volumeSerialNumber !== expected.volumeSerialNumber || identity.fileIndex !== expected.fileIndex) {
+    throw secureError('SECURE_FS_ROOT_CHANGED')
+  }
+  return fsp.realpath(rootPath)
+}
+
+async function resolveLinuxTarget(root: string, relativePath: string): Promise<string> {
+  const segments = relativePath.split('\\').filter(Boolean)
+  let current = root
+  for (const [index, segment] of segments.entries()) {
+    current = path.join(current, segment)
     try {
-      info = await fsp.lstat(candidate)
+      if ((await fsp.lstat(current)).isSymbolicLink()) throw secureError('SECURE_FS_INVALID_PATH')
     } catch (error) {
-      if (!isLinuxMissingFile(error)) return null
-      // 尚不存在的路径：只要此前各段都在根目录内即可，剩余段由调用方创建。
-      return { fullPath: path.resolve(candidate, ...segments.slice(index + 1)), finalSegment: segment }
-    }
-    if (info.isSymbolicLink()) return null
-    try {
-      const real = await fsp.realpath(candidate)
-      const relative = path.relative(rootReal, real)
-      if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) return null
-      current = real
-    } catch (error) {
-      if (!isLinuxMissingFile(error)) return null
-      current = candidate
+      if (linuxErrorCode(error, '') !== 'SECURE_FS_NOT_FOUND') throw error
+      return path.join(current, ...segments.slice(index + 1))
     }
   }
-  return { fullPath: current, finalSegment: segments[segments.length - 1]! }
+  return current
 }
 
-async function linuxFileHandle(target: string): Promise<fsp.FileHandle> {
-  // O_NOFOLLOW 阻止最后一段是符号链接；O_NONBLOCK 防止命名管道阻塞打开。
-  return fsp.open(target, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK)
-}
-
-async function linuxRead(handle: fsp.FileHandle, limit: number): Promise<Buffer> {
-  const info = await handle.stat()
-  if (!info.isFile()) throw new Error('SECURE_FS_READ_FAILED')
-  const chunks: Buffer[] = []
-  const scratch = Buffer.allocUnsafe(Math.min(limit + 1, 64 * 1024))
-  let total = 0
-  while (total <= limit) {
-    const { bytesRead } = await handle.read(scratch, 0, Math.min(scratch.length, limit + 1 - total), total)
-    if (bytesRead === 0) break
-    chunks.push(Buffer.from(scratch.subarray(0, bytesRead)))
-    total += bytesRead
-    if (total > limit) throw new Error('SECURE_FS_FILE_TOO_LARGE')
+async function readLinuxFile(target: string, limit: number): Promise<Buffer> {
+  const handle = await fsp.open(target, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK)
+  try {
+    if (!(await handle.stat()).isFile()) throw secureError('SECURE_FS_OPEN_FAILED')
+    const chunks: Buffer[] = []
+    let total = 0
+    for (;;) {
+      const chunk = Buffer.allocUnsafe(Math.min(limit + 1 - total, 64 * 1024))
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null)
+      if (bytesRead === 0) return Buffer.concat(chunks, total)
+      total += bytesRead
+      if (total > limit) throw secureError('SECURE_FS_FILE_TOO_LARGE')
+      chunks.push(chunk.subarray(0, bytesRead))
+    }
+  } finally {
+    await handle.close()
   }
-  return Buffer.concat(chunks, total)
 }
 
-async function linuxAtomicWrite(
-  rootReal: string,
-  rootIdentity: SecureRootIdentity,
-  target: string,
-  buffer: Buffer,
+async function listLinuxDirectory(target: string): Promise<SecureDirectoryEntry[]> {
+  const entries: SecureDirectoryEntry[] = []
+  for await (const entry of await fsp.opendir(target)) {
+    if (entry.name.includes('\\')) throw secureError('SECURE_FS_INVALID_PATH')
+    assertSafeSegment(entry.name)
+    if (entries.length >= MAX_DIRECTORY_ENTRIES) throw secureError('SECURE_FS_DIRECTORY_TOO_LARGE')
+    entries.push({ name: entry.name, isDirectory: entry.isDirectory() })
+  }
+  return entries
+}
+
+async function writeLinuxFileAtomically(
+  capability: SecureFileCapability,
+  content: Buffer,
   beforeReplace: (() => void | Promise<void>) | undefined,
-): Promise<HelperResponse> {
-  const fail = (code: string): HelperResponse => ({ ok: false, code })
-  const parent = path.dirname(target)
+): Promise<void> {
   let temporary: string | undefined
-  let staged: fsp.FileHandle | undefined
-  let committed = false
-  let guardRejected = false
-  // Node fs 操作无法取消：不用 Promise.race 制造“已超时但仍会提交”的窗口。
+  let parent: string
+  let beforeReplaceError: unknown
   try {
-    {
-      const currentIdentity = captureSecureRootIdentity(rootReal)
-      if (currentIdentity.volumeSerialNumber !== rootIdentity.volumeSerialNumber
-        || currentIdentity.fileIndex !== rootIdentity.fileIndex) throw new Error('SECURE_FS_ROOT_CHANGED')
-      // 目录必须已解析且位于根目录内；写入不能穿越符号链接。
-      const parentReal = await fsp.realpath(parent)
-      const parentRelative = path.relative(rootReal, parentReal)
-      if (parentRelative === '..' || parentRelative.startsWith(`..${path.sep}`)
-        || path.isAbsolute(parentRelative)) throw new Error('SECURE_FS_INVALID_PATH')
-      let mode = 0o600
-      try {
-        const existing = await fsp.lstat(target)
-        if (existing.isSymbolicLink()) throw new Error('SECURE_FS_INVALID_PATH')
-        mode = existing.mode & 0o777
-      } catch (error) {
-        if (!(error instanceof Error) || error.message !== 'SECURE_FS_INVALID_PATH') {
-          if (!isLinuxMissingFile(error)) throw error
-        } else throw error
-      }
-      temporary = path.join(parentReal, `.pagekin-${randomUUID()}.tmp`)
-      staged = await fsp.open(temporary, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW, 0o600)
-      await staged.writeFile(buffer)
+    if (!capability.relativePath) throw secureError('SECURE_FS_INVALID_PATH')
+    const root = await resolveLinuxRoot(capability.rootPath, capability.rootIdentity)
+    const target = await resolveLinuxTarget(root, capability.relativePath)
+    parent = path.dirname(target)
+    const mode = await fsp.stat(target).then(existing => existing.mode & 0o777, () => 0o600)
+    temporary = path.join(parent, `.pagekin-${randomUUID()}.tmp`)
+    const staged = await fsp.open(temporary, 'wx', 0o600)
+    try {
+      await staged.writeFile(content)
+      await staged.chmod(mode)
       await staged.sync()
+    } finally {
       await staged.close()
-      staged = undefined
-      await fsp.chmod(temporary, mode)
-      // guard 必须在替换之前执行，拒绝时目标文件保持原样。
-      try { await beforeReplace?.() } catch (error) { guardRejected = true; throw error }
-      await fsp.rename(temporary, target)
-      committed = true
-      try {
-        const directory = await fsp.open(parentReal, fsConstants.O_RDONLY)
-        try { await directory.sync() } finally { await directory.close() }
-      } catch (error) {
-        // 目标已被替换：不能声称“未提交”，按未知处理。
-        throw atomicWriteError(error, 'unknown')
-      }
     }
-    return { ok: true }
+    try {
+      await beforeReplace?.()
+    } catch (error) {
+      beforeReplaceError = error
+      throw error
+    }
+    await fsp.rename(temporary, target)
   } catch (error) {
-    if (temporary && !committed) await fsp.rm(temporary, { force: true }).catch(() => undefined)
-    if (staged) await staged.close().catch(() => undefined)
-    if (guardRejected) throw error
-    // 带 commitState 的错误（如 rename 后目录 sync 失败）必须原样抛出，
-    // 不能压成 HelperResponse 的 code，否则调用方会误报“未提交”。
-    if (atomicWriteFailureCommitState(error) !== undefined) throw error
-    const code = error instanceof Error && /^SECURE_FS_[A-Z0-9_]+$/.test(error.message)
-      ? error.message
-      : linuxErrorCode(error, 'SECURE_FS_WRITE_FAILED')
-    return fail(code)
+    if (temporary) await fsp.rm(temporary, { force: true }).catch(() => undefined)
+    if (beforeReplaceError !== undefined) throw beforeReplaceError
+    throw secureError(linuxErrorCode(error, 'SECURE_FS_WRITE_FAILED'))
   }
-}
-
-/** Linux 上的安全文件操作：在已校验 capability 的范围内使用 Node fs 完成。 */
-async function invokeLinux(request: HelperRequest): Promise<HelperResponse> {
-  // Node fs 无法取消在途操作；用 Promise.race 制造超时会让调用方收到失败而底层仍可能提交。
-  // 这里保持等待，实际超时由 Electron IPC 层与操作本身的失败处理负责。
-  return linuxInvokeCore(request)
-}
-
-async function linuxInvokeCore(request: HelperRequest): Promise<HelperResponse> {
-  const fail = (code: string): HelperResponse => ({ ok: false, code })
   try {
-    if (!request || typeof request.rootPath !== 'string' || typeof request.relativePath !== 'string') {
-      return fail('SECURE_FS_INVALID_PATH')
-    }
-    const root = path.resolve(request.rootPath)
-    const rootReal = await fsp.realpath(root)
-    const identity = captureSecureRootIdentity(rootReal)
-    if (identity.volumeSerialNumber !== request.rootIdentity?.volumeSerialNumber
-      || identity.fileIndex !== request.rootIdentity?.fileIndex) {
-      return fail('SECURE_FS_ROOT_CHANGED')
-    }
-    const resolved = await resolveLinuxTarget(rootReal, request.relativePath)
-    if (!resolved) return fail('SECURE_FS_INVALID_PATH')
-    const target = resolved.fullPath
-
-    switch (request.operation) {
-      case 'read': {
-        const limit = normalizeReadByteLimit(request.maxBytes)
-        let handle: fsp.FileHandle | undefined
-        try {
-          handle = await linuxFileHandle(target)
-          return { ok: true, contentBase64: (await linuxRead(handle, limit)).toString('base64') }
-        } catch (error) {
-          if (error instanceof Error && /^SECURE_FS_[A-Z0-9_]+$/.test(error.message)) return fail(error.message)
-          return fail(linuxErrorCode(error, 'SECURE_FS_READ_FAILED'))
-        } finally {
-          await handle?.close().catch(() => undefined)
-        }
-      }
-      case 'rename': {
-        if (typeof request.targetRelativePath !== 'string') return fail('SECURE_FS_INVALID_OPERATION')
-        const destinationResolved = await resolveLinuxTarget(rootReal, request.targetRelativePath)
-        if (!destinationResolved) return fail('SECURE_FS_INVALID_PATH')
-        try {
-          // link 在目标已存在时原子失败，避免检查后 renamed 覆盖已有备份。
-          await fsp.link(target, destinationResolved.fullPath)
-          await fsp.unlink(target)
-          return { ok: true }
-        } catch (error) {
-          return fail(linuxErrorCode(error, 'SECURE_FS_RENAME_FAILED'))
-        }
-      }
-      case 'mkdir': {
-        try {
-          await fsp.mkdir(target, { recursive: true })
-          return { ok: true }
-        } catch (error) {
-          return fail(linuxErrorCode(error, 'SECURE_FS_WRITE_FAILED'))
-        }
-      }
-      case 'exists': {
-        try {
-          const info = await fsp.lstat(target)
-          if (info.isSymbolicLink()) return fail('SECURE_FS_INVALID_PATH')
-          return { ok: true, exists: true }
-        } catch (error) {
-          if (isLinuxMissingFile(error)) return { ok: true, exists: false }
-          return fail(linuxErrorCode(error, 'SECURE_FS_READ_FAILED'))
-        }
-      }
-      case 'list': {
-        let directory: Awaited<ReturnType<typeof fsp.opendir>> | undefined
-        try {
-          const stats = await fsp.lstat(target)
-          if (!stats.isDirectory()) return fail('SECURE_FS_INVALID_PATH')
-          directory = await fsp.opendir(target)
-          const entries: SecureDirectoryEntry[] = []
-          for await (const entry of directory) {
-            // capability 把反斜杠当分隔符；包含反斜杠的文件名不能无损表示。
-            if (entry.name.includes('\\')) return fail('SECURE_FS_INVALID_PATH')
-            try { assertSafeSegment(entry.name) } catch { return fail('SECURE_FS_INVALID_PATH') }
-            if (entries.length >= MAX_DIRECTORY_ENTRIES) return fail('SECURE_FS_DIRECTORY_TOO_LARGE')
-            entries.push({ name: entry.name, isDirectory: entry.isDirectory() })
-          }
-          return { ok: true, entries }
-        } catch (error) {
-          if (error instanceof Error && /^SECURE_FS_[A-Z0-9_]+$/.test(error.message)) return fail(error.message)
-          return fail(linuxErrorCode(error, 'SECURE_FS_READ_FAILED'))
-        } finally {
-          await directory?.close().catch(() => undefined)
-        }
-      }
-      default:
-        return fail('SECURE_FS_INVALID_OPERATION')
-    }
-  } catch (error) {
-    return fail(error instanceof Error && /^SECURE_FS_[A-Z0-9_]+$/.test(error.message)
-      ? error.message : 'SECURE_FS_HELPER_FAILED')
+    const directory = await fsp.open(parent)
+    try { await directory.sync() } finally { await directory.close() }
+  } catch {
+    throw atomicWriteError(secureError('SECURE_FS_WRITE_FAILED'), 'unknown')
   }
+}
+
+async function runLinuxOperation(request: HelperRequest): Promise<HelperResponse> {
+  const root = await resolveLinuxRoot(request.rootPath, request.rootIdentity)
+  const target = await resolveLinuxTarget(root, request.relativePath)
+  switch (request.operation) {
+    case 'read':
+      return { ok: true, contentBase64: (await readLinuxFile(target, normalizeReadByteLimit(request.maxBytes))).toString('base64') }
+    case 'list':
+      return { ok: true, entries: await listLinuxDirectory(target) }
+    case 'exists':
+      return { ok: true, exists: await fsp.lstat(target).then(() => true, (error: unknown) => {
+        if (linuxErrorCode(error, '') === 'SECURE_FS_NOT_FOUND') return false
+        throw error
+      }) }
+    case 'mkdir':
+      await fsp.mkdir(target, { recursive: true })
+      return { ok: true }
+    case 'rename':
+      await fsp.link(target, await resolveLinuxTarget(root, request.targetRelativePath ?? ''))
+      await fsp.unlink(target)
+      return { ok: true }
+    case 'write':
+      throw secureError('SECURE_FS_INVALID_OPERATION')
+  }
+}
+
+async function invokeLinux(request: HelperRequest): Promise<HelperResponse> {
+  const fallback = request.operation === 'mkdir' || request.operation === 'rename'
+    ? 'SECURE_FS_WRITE_FAILED'
+    : 'SECURE_FS_OPEN_FAILED'
+  return runLinuxOperation(request).catch((error: unknown) => ({ ok: false, code: linuxErrorCode(error, fallback) }))
 }
 
 export function createSecureFileSystem(
@@ -717,11 +618,8 @@ export function createSecureFileSystem(
     typeof process.resourcesPath === 'string' ? process.resourcesPath : undefined
   )
   const cwd = options.cwd ?? process.cwd()
-  // Linux 没有官方安全文件 helper；用受 capability 约束的 Node fs 实现等价语义，
-  // 路径边界校验仍由 validateCapability / normalizeSecureRelativePath 完成。
-  const linuxFallback = options.invoke === undefined && platform === 'linux'
   const usingTestInvoke = options.invoke !== undefined
-  // Linux 原子写使用同目录 staging + guard + rename，语义由 linuxAtomicWrite 承担。
+  const usingLinuxFiles = !usingTestInvoke && platform === 'linux'
   const securePlatform = (): SecureFileSystemPlatform => {
     if (platform === 'win32' || platform === 'darwin') return platform
     throw secureError('SECURE_FS_UNSUPPORTED_PLATFORM')
@@ -752,7 +650,7 @@ export function createSecureFileSystem(
     if (!existsSync(helperPath)) throw secureError('SECURE_FS_HELPER_UNAVAILABLE')
     return helperPath
   }
-  const invoke = options.invoke ?? (linuxFallback ? invokeLinux : (request: HelperRequest) => {
+  const invoke = options.invoke ?? (usingLinuxFiles ? invokeLinux : (request: HelperRequest) => {
     const supportedPlatform = securePlatform()
     return invokeBundledHelper(request, supportedPlatform, resolveHelperPath(), timeoutMs)
   })
@@ -806,22 +704,13 @@ export function createSecureFileSystem(
       const buffer = Buffer.from(content, 'utf8')
       if (buffer.length > MAX_TEXT_BYTES) throw secureError('SECURE_FS_FILE_TOO_LARGE')
       const safeCapability = validateCapability(capability)
+      if (usingLinuxFiles) return writeLinuxFileAtomically(safeCapability, buffer, beforeReplace)
       const request: HelperRequest = {
         operation: 'write',
         rootPath: safeCapability.rootPath,
         relativePath: safeCapability.relativePath,
         rootIdentity: safeCapability.rootIdentity,
         contentBase64: buffer.toString('base64'),
-      }
-      if (linuxFallback) {
-        const resolved = await resolveLinuxTarget(
-          await fsp.realpath(safeCapability.rootPath), safeCapability.relativePath)
-        if (!resolved) throw secureError('SECURE_FS_INVALID_PATH')
-        const rootReal = await fsp.realpath(safeCapability.rootPath)
-        const response = await linuxAtomicWrite(rootReal, safeCapability.rootIdentity,
-          resolved.fullPath, buffer, beforeReplace)
-        if (!response.ok) responseError(response)
-        return
       }
       if (usingTestInvoke) {
         const response = await invoke(request)

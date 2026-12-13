@@ -4,7 +4,6 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { listTemporaryDirectory } from '../../../test/helpers/temporary-directory'
 import {
-  atomicWriteFailureCommitState,
   captureSecureRootIdentity,
   createSecureFileSystem,
   createSecureFileCapability,
@@ -136,9 +135,8 @@ describe.runIf(process.platform === 'linux')('Linux 安全文件层', () => {
     fs.writeFileSync(path.join(directory, 'chapter.txt'), 'old', 'utf8')
     fs.chmodSync(directory, 0o300)
     try {
-      const error = await system().writeTextAtomically(capability('nested/chapter.txt'), 'new').catch((reason: unknown) => reason)
-      expect(error).toEqual(new Error('SECURE_FS_WRITE_FAILED'))
-      expect(atomicWriteFailureCommitState(error)).toBe('unknown')
+      await expect(system().writeTextAtomically(capability('nested/chapter.txt'), 'new'))
+        .rejects.toMatchObject({ message: 'SECURE_FS_WRITE_FAILED', commitState: 'unknown' })
       expect(fs.readFileSync(path.join(directory, 'chapter.txt'), 'utf8')).toBe('new')
     } finally {
       fs.chmodSync(directory, 0o700)
