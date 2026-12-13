@@ -98,6 +98,8 @@ describe('连接测试失败时按原因说明（#1250 F1）', () => {
     ['407 用通用说明', 407, '', general(407)],
     ['407 代理认证页，不说填了官网', 407, PAGE, general(407)],
     ['503 说容量不足，不算余额', 503, '{"error":"insufficient capacity"}', general(503)],
+    ['400 说权限不足，不算余额', 400, '{"error":"insufficient permissions"}', general(400)],
+    ['404 的请求路径里模型名含 model，仍是地址', 404, '{"error":"Cannot POST /v1/v1beta/models/my-model:generateContent"}', ADDRESS_NOT_FOUND],
     ['500 明说 insufficient_quota，仍算额度', 500, '{"error":{"code":"insufficient_quota"}}', NO_BALANCE],
     ['400 说模型 does not exist', 400, '{"message":"The model `deepseek-v4.1` does not exist"}', MODEL_NOT_FOUND],
     ['400 说别的东西 does not exist', 400, '{"message":"Project does not exist"}', general(400)],
@@ -226,6 +228,13 @@ describe('请求地址和服务返回里没有 Key', () => {
     const fetchMock = echoUrl()
     const { raw, request } = await testConnection(profile('openai', { apiKey, baseUrl: `https://relay.example.com/${apiKey}/v1` }))
     expect(String(fetchMock.mock.calls[0]![0])).toContain('7f3a')
+    expect(request?.url).toBe('https://relay.example.com/***/v1/chat/completions')
+    expect(JSON.stringify(raw)).not.toContain('7f3a')
+  })
+
+  it.each(['ab+7f3a/9c==', 'relay token/7f3a'])('Key「%s」编码后写进路径，也换成星号', async apiKey => {
+    echoUrl()
+    const { raw, request } = await testConnection(profile('openai', { apiKey, baseUrl: `https://relay.example.com/${encodeURIComponent(apiKey)}/v1` }))
     expect(request?.url).toBe('https://relay.example.com/***/v1/chat/completions')
     expect(JSON.stringify(raw)).not.toContain('7f3a')
   })

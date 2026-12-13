@@ -61,7 +61,7 @@ function secretForms(secret: string): string[] {
   if (!key) return []
   const escaped = JSON.stringify(key).slice(1, -1)
   const inQuery = new URLSearchParams({ key }).toString().slice('key='.length)
-  return [...new Set([key, escaped, escaped.replaceAll('/', '\\/'), inUrlPath(key), inQuery])].filter(Boolean)
+  return [...new Set([key, escaped, escaped.replaceAll('/', '\\/'), inUrlPath(key), encodeURIComponent(key), inQuery])].filter(Boolean)
 }
 
 function* earliestFirst(streams: Iterator<Range>[]): Generator<Range> {

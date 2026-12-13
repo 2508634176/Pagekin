@@ -76,8 +76,8 @@ async function showThinking(page, app, copy) {
 }
 
 const translated = locale => ({ model: true, setup: seedStageSample, run: async ({ app, page, shoot }) => {
-  const copy = await openForm(page, locale)
   await replyWith(app, 402, `{"error":{"message":"Insufficient Balance","path":"/v1?key=${URL_KEY}"}}`)
+  const copy = await openForm(page, locale)
   const failed = await testAndOpenDetails(page, copy)
   await shoot(`connection-advice-402-${locale}`)
   await showThinking(page, app, copy)
@@ -87,6 +87,7 @@ const translated = locale => ({ model: true, setup: seedStageSample, run: async 
 
 export const CONNECTION_ADVICE_SCENARIOS = {
   'connection-advice': { model: true, setup: seedStageSample, run: async ({ app, page, shoot }) => {
+    await replyWith(app, ...CASES[0].slice(1, 3))
     const copy = await openForm(page, 'zh-CN')
     const observed = {}
     for (const [name, status, body, expected] of CASES) {
