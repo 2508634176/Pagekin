@@ -6,13 +6,24 @@
 
 请只从 [GitHub Releases](https://github.com/EthanYoQ/Pagekin/releases/latest) 下载正式安装包。
 
-系统要求：Windows x64，或 macOS（Apple Silicon 与 Intel 各有安装包）。另需一个模型服务：云端 API Key，或本机的 Ollama 等推理服务。
+系统要求：Windows x64、macOS（Apple 芯片与 Intel 各有安装包），或 Ubuntu 24.04 桌面版 x64（预览）。另需一个模型服务：云端 API Key，或本机的 Ollama 等推理服务。
 
-### Windows x64
+## 下载哪个文件
 
-```text
-ai-novel-writer-setup-<版本号>.exe
-```
+在下载页的 Assets 里，按你的电脑选一个文件：
+
+| 你的电脑 | 下载这个文件 |
+| --- | --- |
+| Windows x64 | `ai-novel-writer-setup-<版本号>.exe` |
+| Apple 芯片的 Mac（M1、M2 等） | `ai-novel-writer-mac-arm64-<版本号>-installer.dmg` |
+| Intel 处理器的 Mac | `ai-novel-writer-mac-x64-<版本号>-installer.dmg` |
+| Ubuntu 24.04 桌面版 x64（预览） | `ai-novel-writer-linux-x64-<版本号>.deb` |
+
+不知道 Mac 是哪一种时，点屏幕左上角的苹果菜单，选「关于本机」。有「芯片」一行的是 Apple 芯片，有「处理器」一行并写着 Intel 的是 Intel 处理器。
+
+其余文件不用下载。`.blockmap` 和 `latest.yml` 给自动更新用，`.sha256` 用来校验安装包，Source code 是源代码。
+
+## Windows x64
 
 1. 运行安装程序。升级时安装程序只更新应用本身，不会删除作品、角色卡或设置。重要作品仍建议先备份。
 2. 安装后，应用可以在「设置 → 关于与更新」里检查更新。发现新版本时先提示你，你点「下载更新」后才开始下载，下载完再选择立即重启更新或稍后。
@@ -24,26 +35,62 @@ ai-novel-writer-setup-<版本号>.exe
 winget install --id EthanYoQ.Pagekin --exact --source winget
 ```
 
-当前安装程序未进行代码签名。Windows 可能提示未知发布者。请确认下载页面是本项目的官方 GitHub Release 后再继续。
+### Windows 已保护你的电脑
 
-### macOS（Apple Silicon 与 Intel）
+安装程序没有代码签名，所以 Windows 可能弹出「Windows 已保护你的电脑」。先确认安装包来自本项目的官方 GitHub Release，再这样继续：
 
-```text
-ai-novel-writer-mac-arm64-<版本号>-installer.dmg
-ai-novel-writer-mac-x64-<版本号>-installer.dmg
+1. 点「更多信息」。
+2. 点「仍要运行」。
+
+### 杀毒软件拦截或删掉了文件
+
+书童靠安装目录里的 `resources\security\windows-safe-file-system.exe` 读写作品。Microsoft Defender、火绒、360 等杀毒软件可能误删它。打开作品时提示「无法读取项目文件」，可能就是这个原因。作品还在，把这个文件找回来就行。
+
+先看文件在不在：右键点桌面上的「书童 Pagekin」图标，选「打开文件所在的位置」，再进 `resources\security` 文件夹。文件还在，就是别的原因，请到 [GitHub 提 issue](https://github.com/EthanYoQ/Pagekin/issues)。
+
+文件不在时，先确认安装包来自本项目的官方 GitHub Release，再这样恢复：
+
+1. 在杀毒软件的隔离区里找到 `windows-safe-file-system.exe`，恢复它并设为信任。用 Microsoft Defender 时，打开「Windows 安全中心 → 病毒和威胁防护 → 保护历史记录」，展开这一项，在「操作」里选「还原」。如果它再次被报告，选「在设备上允许」。
+2. 重新打开书童。
+
+隔离区里没有这个文件时，重新运行安装程序，装到原来的文件夹。作品和设置会保留。如果文件又被拦，这时隔离区里会有它，回到上面第 1 步恢复。还不行，就到 [GitHub 提 issue](https://github.com/EthanYoQ/Pagekin/issues)。
+
+## macOS（Apple Silicon 与 Intel）
+
+1. 打开 DMG，把「书童」拖进「应用程序」文件夹，再从那里启动。
+2. 应用会提示新版本，但不会在 macOS 上自动下载或替换程序。更新时打开官方 Release 页面，手动下载对应架构的安装包。
+
+两个安装包均为 ad-hoc 签名，没有 Developer ID 签名，也没有经过 Apple 公证，所以第一次打开时 macOS 会拦住。先确认安装包来自本项目的官方 GitHub Release，再按你的 macOS 版本操作。版本号在苹果菜单的「关于本机」里看。
+
+### macOS 15 及以后怎么打开
+
+1. 双击「书童」。macOS 提示无法打开时，关掉提示，不要移到废纸篓。
+2. 打开「系统设置 → 隐私与安全性」，向下滚动到「安全性」，点「仍要打开」。这个按钮只在你双击后约一小时内出现，没看到就再双击一次。
+3. 确认打开，并输入 Mac 的登录密码。
+
+以后直接双击就能打开。
+
+### macOS 14 及更早怎么打开
+
+1. 在「访达」里打开「应用程序」文件夹。不要用启动台，那里没有需要的菜单。
+2. 按住 Control 点按「书童」，选「打开」。
+3. 在弹出的提示里再点「打开」。
+
+以后直接双击就能打开。
+
+### 提示书童已损坏
+
+macOS 提示「已损坏，无法打开」时，先删掉应用和安装包，从官方 GitHub Release 重新下载安装。还是这样提示，就打开「终端」，运行：
+
+```bash
+xattr -dr com.apple.quarantine /Applications/书童.app
 ```
 
-1. `arm64` 适用于 Apple Silicon Mac（M1、M2、M3、M4 等）。`x64` 适用于 Intel Mac。
-2. 把 DMG 里的应用拖进「应用程序」文件夹后启动。应用会提示新版本，但不会在 macOS 上自动下载或替换程序。更新时打开官方 Release 页面，手动下载对应架构的安装包。
-3. 两个安装包均为 ad-hoc 签名，且均未使用 Developer ID 签名或公证。Gatekeeper 阻止打开时，先确认来源是本项目的官方 GitHub Release，再在 Finder 里按住 Control 点按应用并选择「打开」，或在「系统设置 → 隐私与安全性」里允许打开。
+然后再双击「书童」。这条命令只去掉 macOS 给下载文件加的标记，不改应用本身。去掉以后 macOS 不再拦它，所以只对官方 GitHub Release 的安装包这样做。
 
-### Ubuntu（预览，x64）
+## Ubuntu（预览，x64）
 
-```text
-ai-novel-writer-linux-x64-<版本号>.deb
-```
-
-Linux 版还在预览，目前没有在 Releases 发布安装包，发布后会放在上面的下载页。只在 Ubuntu 24.04 桌面版上测过，没有 AppImage。
+Linux 版还在预览，从 1.5.6 起可以在上面的下载页下载。最新版还没有 deb 时，到[全部版本页](https://github.com/EthanYoQ/Pagekin/releases)找最近一个带 deb 的版本。只在 Ubuntu 24.04 桌面版上测过，没有 AppImage。
 
 1. 安装：在下载目录打开终端，运行下面的命令，文件名换成你下载的那个。`./` 不能省，依赖会自动装好。装好后在应用列表里打开「书童 Pagekin」。
 
@@ -69,6 +116,6 @@ Linux 版还在预览，目前没有在 Releases 发布安装包，发布后会�
 
 ### Windows 或 macOS 提示安装包不安全怎么办？
 
-Windows 安装包未签名，Mac 安装包只有 ad-hoc 签名、没有经过 Apple 公证，所以系统会提示。确认安装包来自本项目的官方 GitHub Release 后，按上面「下载与安装」的步骤允许打开。
+Windows 安装包未签名，Mac 安装包只有 ad-hoc 签名、没有经过 Apple 公证，所以系统会提示。确认安装包来自本项目的官方 GitHub Release 后，按上面的 [Windows](#windows-已保护你的电脑)、[macOS 15 及以后](#macos-15-及以后怎么打开)或 [macOS 14 及更早](#macos-14-及更早怎么打开)的步骤打开。
 
 书童对你有用的话，去[仓库首页](https://github.com/EthanYoQ/Pagekin)点右上角的 ⭐ Star。

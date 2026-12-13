@@ -25,6 +25,17 @@ The app does not provide model accounts, cloud generation, or promotional messag
 
 ## FAQ
 
+### I installed Pagekin, but it won't open. What should I do?
+
+Find the message you see, and follow the steps in the installation guide:
+
+- Windows says "Windows protected your PC": see [how to continue the installation](install.en.md#windows-protected-your-pc).
+- On Windows, opening a book fails with "Could not read the project file.", or your antivirus software reports a Pagekin file: the antivirus software may have deleted a file that Pagekin needs. See [Antivirus software blocked or deleted a file](install.en.md#antivirus-software-blocked-or-deleted-a-file).
+- macOS says that the app can't be opened or verified: see the steps for [macOS 15 and later](install.en.md#open-pagekin-on-macos-15-and-later) or [macOS 14 and earlier](install.en.md#open-pagekin-on-macos-14-and-earlier).
+- macOS says that the app is damaged: see [macOS says the app is damaged](install.en.md#macos-says-the-app-is-damaged).
+
+If you see something else, [open an issue on GitHub](https://github.com/EthanYoQ/Pagekin/issues) with your system version, your Pagekin version, and the exact message.
+
 ### Is Pagekin free?
 
 Yes. It is open source under the GPL-3.0 license. Any cost of calling a cloud model is between you and the model provider. A local model through Ollama needs no provider at all.
