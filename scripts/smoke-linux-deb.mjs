@@ -145,11 +145,11 @@ function receiveStatistics(fake) {
 }
 
 async function agreeToStatistics(page, reports) {
-  const notice = page.getByRole('dialog', { name: '书童想知道哪些功能有用' })
+  const notice = page.getByRole('dialog', { name: '参与软件改进计划' })
   await notice.waitFor({ state: 'visible' })
   await delay(1_500)
   assert.deepEqual(reports, [], '作者同意之前就发了统计')
-  await notice.getByRole('button', { name: '知道了', exact: true }).click()
+  await notice.getByRole('button', { name: '参与', exact: true }).click()
   await notice.waitFor({ state: 'detached' })
 }
 

@@ -12,8 +12,9 @@ const ENDPOINT_VARIABLE = 'AI_NOVEL_USAGE_STATS_TEST_ENDPOINT'
 const CHINESE = /\p{Script=Han}/u
 const REQUEST_HEADERS = ['accept', 'accept-encoding', 'accept-language', 'connection', 'content-length', 'content-type', 'host', 'sec-fetch-mode', 'user-agent']
 
-const notice = page => page.getByRole('dialog', { name: '书童想知道哪些功能有用' })
-const statsRow = page => stage.root(page).locator('.stage-set-row').filter({ hasText: '匿名使用统计' })
+const notice = page => page.getByRole('dialog', { name: '参与软件改进计划' })
+const statsRow = page => stage.root(page).locator('.stage-set-row').filter({ hasText: '参与软件改进计划' })
+const assertWording = async shown => assert.doesNotMatch(await shown.innerText(), /数据收集|收集|统计|orz\.md/u, '界面里没有容易误会的字眼和接收地址')
 const pause = ms => new Promise(resolve => { setTimeout(resolve, ms) })
 
 async function arrived(received, count) {
@@ -69,33 +70,46 @@ export const USAGE_STATS_SCENARIOS = {
 
     await restartCollecting(context)
     await notice(context.page).waitFor({ state: 'visible' })
+    await shoot('usage-stats-notice-wide')
     await context.page.setViewportSize({ width: 1024, height: 640 })
     const box = await notice(context.page).boundingBox()
     assert.ok(box.y >= 0 && box.y + box.height <= 640, '最矮的窗口放得下弹窗')
-    const [off, on] = await Promise.all(['关闭统计', '知道了'].map(name => notice(context.page).getByRole('button', { name, exact: true }).boundingBox()))
+    const [off, on] = await Promise.all(['不参与', '参与'].map(name => notice(context.page).getByRole('button', { name, exact: true }).boundingBox()))
     assert.deepEqual([off.width, off.height], [on.width, on.height], '两个按钮一样大')
     const contrast = await chromeContrastFailures(context.page)
     await shoot('usage-stats-notice-shown')
-    await notice(context.page).getByRole('button', { name: '查看会发送什么' }).click()
+    await notice(context.page).getByRole('button', { name: '查看详细内容' }).click()
     await notice(context.page).getByText('"week":', { exact: false }).waitFor({ state: 'visible' })
     const opened = await notice(context.page).boundingBox()
     assert.ok(opened.y >= 0 && opened.y + opened.height <= 640, '展开后弹窗仍在窗口里')
+    await assertWording(notice(context.page))
     await shoot('usage-stats-notice-contents')
+    await notice(context.page).locator('.usage-stats-newcomer').last().scrollIntoViewIfNeeded()
+    const contentsContrast = await chromeContrastFailures(context.page)
+    await shoot('usage-stats-notice-contents-end')
+    assert.deepEqual(received, [], '没点「参与」之前一个请求也没发')
+    assert.equal(globalFile(roots.canonical, 'usage-stats.json'), undefined, '没点「参与」之前什么都没记')
     await context.page.keyboard.press('Escape')
     await notice(context.page).waitFor({ state: 'detached' })
 
     await restart()
     await notice(context.page).waitFor({ state: 'visible' })
-    await notice(context.page).getByRole('button', { name: '关闭统计', exact: true }).click()
+    await notice(context.page).getByRole('button', { name: '不参与', exact: true }).click()
     await notice(context.page).waitFor({ state: 'detached' })
 
     await restart()
-    await stage.openSettings(context.page)
+    await context.page.setViewportSize({ width: 1024, height: 640 })
+    await openRow(context.page)
     await pause(1_500)
-    assert.equal(await notice(context.page).count(), 0, '关闭后重启不再弹')
-    assert.equal(globalFile(roots.canonical, 'usage-stats.json'), undefined, '没有留下统计文件')
+    assert.equal(await notice(context.page).count(), 0, '不参与，重启后不再弹')
+    assert.equal(globalFile(roots.canonical, 'usage-stats.json'), undefined, '没有留下记录文件')
     assert.deepEqual(received, [], '一个请求也没发')
-    assert.deepEqual(contrast, [], '文字对比度不足')
+    assert.equal(await statsRow(context.page).getByRole('switch').isChecked(), false)
+    await shoot('usage-stats-setting-1024')
+    await statsRow(context.page).getByRole('button', { name: '查看详细内容' }).click()
+    await statsRow(context.page).getByText('参与后会发的原文').scrollIntoViewIfNeeded()
+    await shoot('usage-stats-contents-1024')
+    assert.deepEqual([...contrast, ...contentsContrast], [], '文字对比度不足')
   } },
 
   'usage-stats-report': { model: true, setup: context => seedStageSample(context, { landOnChapter3: false, beforeReload: async ({ page, invoke, path: projectPath, session }) => {
@@ -106,7 +120,7 @@ export const USAGE_STATS_SCENARIOS = {
     const { fake, roots, restart, shoot } = context
     const received = receive(fake)
     await restartCollecting(context)
-    await notice(context.page).getByRole('button', { name: '知道了', exact: true }).click()
+    await notice(context.page).getByRole('button', { name: '参与', exact: true }).click()
     await notice(context.page).waitFor({ state: 'detached' })
     await stage.openFromLibrary(context.page, STAGE_SAMPLE.name)
     await writeChapter3(context.page)
@@ -116,10 +130,11 @@ export const USAGE_STATS_SCENARIOS = {
     assert.equal(await statsRow(context.page).getByRole('switch').isChecked(), true)
     assert.deepEqual(await chromeContrastFailures(context.page), [], '设置页文字对比度不足')
     await shoot('usage-stats-setting')
-    await statsRow(context.page).getByRole('button', { name: '查看内容' }).click()
+    await statsRow(context.page).getByRole('button', { name: '查看详细内容' }).click()
+    await assertWording(statsRow(context.page))
     const shown = (await statsRow(context.page).locator('.usage-stats-field code').allTextContents()).map(line => JSON.parse(`{${line}}`))
     await statsRow(context.page).locator('.usage-stats-contents').scrollIntoViewIfNeeded()
-    assert.deepEqual(await chromeContrastFailures(context.page), [], '「查看内容」文字对比度不足')
+    assert.deepEqual(await chromeContrastFailures(context.page), [], '「查看详细内容」文字对比度不足')
     await shoot('usage-stats-contents')
     assert.deepEqual(received, [], '已有模型和作品的人不发新用户进度，这一周的也还没发')
 
@@ -142,7 +157,7 @@ export const USAGE_STATS_SCENARIOS = {
     assert.equal(received[1].body, received[0].body, '原样重发')
     assertClean(received[0])
     const { fields, ...envelope } = JSON.parse(received[0].body)
-    assert.deepEqual({ ...envelope, ...fields, week: null }, { ...Object.assign({}, ...shown), week: null }, '发出的就是「查看内容」里显示的')
+    assert.deepEqual({ ...envelope, ...fields, week: null }, { ...Object.assign({}, ...shown), week: null }, '发出的就是「查看详细内容」里显示的')
     const used = Object.keys(fields).filter(name => fields[name] === true).sort()
     assert.deepEqual(used, ['hasArchitecture', 'hasBlueprint', 'hasImportedManuscript', 'usedReview', 'usedRevision', 'usedSingleChapter'])
     assert.equal(fields.longestWorkChapters, '1-9')
@@ -160,7 +175,7 @@ export const USAGE_STATS_SCENARIOS = {
       globalThis.__driveChromiumSaw = []
       session.defaultSession.webRequest.onBeforeRequest((details, callback) => { globalThis.__driveChromiumSaw.push(details.url); callback({}) })
     })
-    await notice(context.page).getByRole('button', { name: '知道了', exact: true }).click()
+    await notice(context.page).getByRole('button', { name: '参与', exact: true }).click()
     await notice(context.page).waitFor({ state: 'detached' })
     const refused = await invoke(context.page, 'llm:test-connection', { ...FAKE_MODEL, baseUrl: `http://127.0.0.1:${fake.port}/v1`, apiKey: 'sk-drive-secret' })
     assert.equal(refused.success, false)
@@ -176,8 +191,29 @@ export const USAGE_STATS_SCENARIOS = {
     const chromium = await context.app.evaluate(() => globalThis.__driveChromiumSaw)
     assert.deepEqual(chromium.filter(url => url.includes('/report')), [], '发送不经过 Chromium 的网络栈')
     await openRow(context.page)
-    await statsRow(context.page).getByRole('button', { name: '查看内容' }).click()
+    await statsRow(context.page).getByRole('button', { name: '查看详细内容' }).click()
     await statsRow(context.page).getByText('已经发过的新用户进度').scrollIntoViewIfNeeded()
     return { headers: received[0].headers, reports }
+  } },
+
+  'usage-stats-other-languages': { model: true, setup: seedStageSample, run: async context => {
+    const { invoke, reload, roots, fake, shoot } = context
+    const received = receive(fake)
+    await restartCollecting(context)
+    await notice(context.page).waitFor({ state: 'visible' })
+    await context.page.keyboard.press('Escape')
+    for (const [locale, sections, about, update] of [['en-US', 'Settings sections', 'About & updates', 'Check for updates'], ['ja-JP', '設定グループ', 'バージョン情報とアップデート', '更新を確認']]) {
+      assert.equal((await invoke(context.page, 'config:set', { locale })).success, true)
+      await reload()
+      await pause(1_500)
+      assert.equal(await context.page.getByRole('dialog').count(), 0, `${locale} 启动后没有弹窗`)
+      await stage.root(context.page).getByRole('banner').getByRole('button', { name: locale === 'en-US' ? 'Settings' : '設定', exact: true }).click()
+      await context.page.getByRole('navigation', { name: sections }).getByRole('button', { name: about, exact: true }).click()
+      const titles = await stage.root(context.page).locator('.stage-set-row-title').allInnerTexts()
+      assert.deepEqual(titles, [update], `${locale} 的关于页没有软件改进计划`)
+      await shoot(`usage-stats-absent-${locale}`)
+    }
+    assert.equal(globalFile(roots.canonical, 'usage-stats.json'), undefined)
+    assert.deepEqual(received, [])
   } },
 }

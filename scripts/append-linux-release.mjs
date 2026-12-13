@@ -8,6 +8,7 @@ import { parseArgs } from 'node:util'
 const QUALIFICATION_WORKFLOW = '.github/workflows/linux-x64-cloud-build.yml'
 const RECORD = 'linux-release.json'
 const SECTION_HEADING = '## Linux 预览版（Ubuntu 24.04 桌面版，x64）'
+const GUIDE = 'https://github.com/EthanYoQ/Pagekin/blob/master/docs/guide'
 const INPUT_FORMATS = {
   runId: /^[1-9]\d*$/,
   runAttempt: /^[1-9]\d*$/,
@@ -39,9 +40,9 @@ function linuxSection({ tag, tagSha, sourceSha, runUrl, files }) {
   const [deb] = files
   return `${SECTION_HEADING}
 
-Linux 版还在预览。下载 ${deb.name}，按[安装指南](https://github.com/EthanYoQ/Pagekin/blob/master/docs/guide/install.zh.md)安装。安装包未签名。Linux 版没有应用内更新，有新版时请到本页下载，覆盖安装。
+Linux 版还在预览。下载 ${deb.name}，按[安装指南](${GUIDE}/install.zh.md)安装。安装包未签名。Linux 版没有应用内更新，有新版时请到本页下载，覆盖安装。
 
-The Linux build is a preview for Ubuntu 24.04 Desktop (x64). Download ${deb.name} and follow the [installation guide](https://github.com/EthanYoQ/Pagekin/blob/master/docs/guide/install.en.md). The package is unsigned. There are no in-app updates on Linux. Download new versions from this page and install them over the old one.
+The Linux build is a preview for Ubuntu 24.04 Desktop (x64). Download ${deb.name} and follow the [installation guide](${GUIDE}/install.en.md). The package is unsigned. There are no in-app updates on Linux. Download new versions from this page and install them over the old one.
 
 The Linux package is built from its own commit, which can differ from the commit of the ${tag} tag.
 
@@ -51,7 +52,15 @@ The Linux package is built from its own commit, which can differ from the commit
 Linux qualification run: ${runUrl}
 
 Linux verified assets:
-${files.map(({ name, digest }) => `- ${name}: ${digest}`).join('\n')}`
+${files.map(({ name, digest }) => `- ${name}: ${digest}`).join('\n')}
+
+### 参与软件改进计划
+
+书童有一个自愿参加的软件改进计划，只在中文界面询问，点「参与」后才开始。参与后每周匿名发送一次功能使用情况，用来决定增强哪些功能、去掉哪些功能。另含版本、系统、章数区间等少量概况，以及新用户的首次配置和写作进度。不发送写作内容、书名、提示词、文件路径和 API Key。完整清单和退出方法见[常见问题](${GUIDE}/faq.zh.md#参与软件改进计划会发送什么)，源码公开，可以自己核对。Windows 和 macOS 的 1.5.6 里，这一项叫「匿名使用统计」。
+
+### Software Improvement Program
+
+Pagekin has a voluntary Software Improvement Program. Only the Chinese interface asks, and it starts only after you select "参与" (Join). After you join, Pagekin sends your feature usage anonymously once a week, to help decide which features to improve and which to remove. It also sends a few general facts, such as the version, the system, and a chapter-count range, plus progress through setup and first writing for new users. It does not send your writing, book titles, prompts, file paths, or API keys. The [FAQ](${GUIDE}/faq.en.md#what-does-the-software-improvement-program-send) has the full list and how to leave. The source code is public, so you can check it yourself. In 1.5.6 for Windows and macOS, this item is called "匿名使用统计" (Anonymous usage statistics).`
 }
 
 function planAppend(release, record) {
