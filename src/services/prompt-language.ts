@@ -1,3 +1,4 @@
+import { CHAPTER_RETITLE_SUPPLEMENT_EN } from './chapter-retitle-rules'
 import { CHAPTER_TITLE_RULES_EN } from './chapter-title-rules'
 import { writingLanguageText, type WritingLanguage } from '../shared/writing-language'
 
@@ -42,6 +43,7 @@ export const CORE_LOCALIZED_BUILTIN_PROMPT_KEYS = Object.freeze([
   'extract_initial_characters',
   'infer_novel_config_with_vectors',
   'infer_single_chapter_blueprint',
+  'retitle_chapter',
 ] as const)
 
 export type CoreLocalizedBuiltinPromptKey = typeof CORE_LOCALIZED_BUILTIN_PROMPT_KEYS[number]
@@ -655,6 +657,27 @@ The runtime appends the authoritative immutable JSON contract. Follow that contr
 4. The runtime appends the final immutable JSON contract; follow it over any alternative schema.
 
 Output JSON only, with no Markdown, explanation, or reasoning.`,
+  },
+  retitle_chapter: {
+    systemRole: 'You are an experienced fiction editor with a gift for chapter titles. Work only from the supplied text and the author’s guidance. Do not rewrite the text and do not reveal reasoning.',
+    content: `${CHAPTER_TITLE_RULES_EN}
+
+${CHAPTER_RETITLE_SUPPLEMENT_EN}
+
+[Current title]
+{{current_title}}
+
+[Neighbouring titles]
+{{neighbor_titles}}
+
+[Author's project-wide writing guidance]
+{{global_guidance}}
+
+[Author's guidance for this chapter]
+{{user_guidance}}
+
+[Chapter text]
+{{chapter_content}}`,
   },
   first_chapter_draft: {
     systemRole: 'You are an experienced fiction writer. Preserve author facts and advance causality through concrete scenes, action, sensory detail, and distinct dialogue. Never reveal reasoning or meta commentary.',

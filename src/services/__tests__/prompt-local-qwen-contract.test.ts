@@ -112,6 +112,7 @@ const expectedPromptVariables: Record<string, string[]> = {
   infer_novel_config: ['sample_content'],
   extract_initial_characters: ['character_dynamics', 'genre'],
   infer_single_chapter_blueprint: ['chapter_content', 'chapter_number', 'chapter_title', 'novel_config_summary'],
+  retitle_chapter: ['chapter_content', 'current_title', 'neighbor_titles', 'global_guidance', 'user_guidance'],
   infer_novel_config_with_vectors: [
     'sampled_worldview',
     'sampled_protagonist',
