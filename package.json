@@ -36,7 +36,7 @@
     "smoke:win-installer": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-win-installer.ps1",
     "smoke:win-v025-upgrade": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/smoke-win-v025-upgrade.ps1",
     "smoke:mac-dmg": "bash scripts/smoke-macos-dmg.sh",
-    "lint": "eslint . --ext ts,tsx,mjs --report-unused-disable-directives --max-warnings 0 && node scripts/check-color-literals.mjs && node scripts/check-test-determinism.mjs",
+    "lint": "eslint . --ext ts,tsx,mjs --report-unused-disable-directives --max-warnings 0 && node scripts/check-color-literals.mjs && node scripts/brand/paper-ink-tokens.mjs --check && node scripts/check-test-determinism.mjs",
     "preview": "vite preview",
     "storybook": "storybook dev -p 6006",
     "build-storybook": "storybook build"
