@@ -70,13 +70,13 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: linux-x64-smoke-${{ github.sha }}
+          name: linux-x64-smoke-${{ github.sha }}-${{ github.run_attempt }}
           path: smoke
           if-no-files-found: warn
 
       - name: Upload the verified deb
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ai-novel-writer-linux-x64-${{ steps.package.outputs.version }}-${{ github.sha }}
+          name: ai-novel-writer-linux-x64-${{ steps.package.outputs.version }}-${{ github.sha }}-${{ github.run_attempt }}
           path: package
           if-no-files-found: error

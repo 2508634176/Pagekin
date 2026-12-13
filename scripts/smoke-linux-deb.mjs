@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { once } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -30,6 +31,8 @@ export function sandboxProblems(processes) {
   return [
     ...(renderers.length === 0 ? ['没有找到渲染进程'] : []),
     ...renderers.filter(({ seccomp }) => seccomp !== 2).map(({ pid, seccomp }) => `渲染进程 ${pid} 的 Seccomp 是 ${seccomp}，应为 2`),
+    ...processes.filter(({ args, apparmor }) => !args.some(arg => arg.startsWith('--type=')) && !apparmor.startsWith(PACKAGE))
+      .map(({ pid, apparmor }) => `主进程 ${pid} 没有套用 AppArmor 配置：${apparmor}`),
     ...processes.filter(({ args }) => args.some(arg => /^--(no-sandbox|disable-setuid-sandbox|disable-namespace-sandbox|disable-seccomp-filter-sandbox)$/.test(arg)))
       .map(({ pid, args }) => `进程 ${pid} 关掉了沙箱：${args.join(' ')}`),
   ]
@@ -49,7 +52,8 @@ function installedProcesses() {
       const args = fs.readFileSync(`/proc/${pid}/cmdline`, 'utf8').split(/[\0 ]/).filter(Boolean)
       if (args[0] !== COMMAND && !args[0]?.startsWith(`${INSTALL_DIRECTORY}/`)) return []
       const seccomp = Number(/^Seccomp:\s*(\d)/m.exec(fs.readFileSync(`/proc/${pid}/status`, 'utf8'))[1])
-      return [{ pid: Number(pid), args, seccomp }]
+      const apparmor = fs.readFileSync(`/proc/${pid}/attr/current`, 'utf8').trim()
+      return [{ pid: Number(pid), args, seccomp, apparmor }]
     } catch (error) {
       if (error.code === 'ENOENT' || error.code === 'ESRCH') return []
       throw error
@@ -71,12 +75,13 @@ const sudo = (...args) => execFileSync('sudo', args, { stdio: 'inherit' })
 
 async function verifySandbox() {
   const child = spawn(COMMAND, [], { stdio: 'inherit' })
+  await once(child, 'spawn')
   try {
     await until(() => installedProcesses().some(({ args }) => args.includes('--type=renderer')), '直接启动后没有出现渲染进程')
     await delay(3_000)
     const processes = installedProcesses()
     assert.deepEqual(sandboxProblems(processes), [])
-    return processes.map(({ args, seccomp }) => ({ type: args.find(arg => arg.startsWith('--type=')) ?? 'main', seccomp }))
+    return processes.map(({ args, seccomp, apparmor }) => ({ type: args.find(arg => arg.startsWith('--type=')) ?? 'main', seccomp, apparmor }))
   } finally {
     child.kill('SIGTERM')
     await gone()
@@ -194,6 +199,7 @@ async function run({ deb, evidence, expectedVersion }) {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  assert.equal(process.env.GITHUB_ACTIONS, 'true', '只能在 GitHub Actions 里运行：脚本会用 sudo 装卸书童，并写入默认用户目录')
   const { values } = parseArgs({ options: { deb: { type: 'string' }, evidence: { type: 'string' }, 'expected-version': { type: 'string' } } })
   await run({ deb: values.deb, evidence: values.evidence, expectedVersion: values['expected-version'] })
 }

@@ -45,16 +45,17 @@ ai-novel-writer-linux-x64-<version>.deb
 
 The Linux build is a preview. No package is on Releases yet. When one is published, it will be on the download page above. It has been tested only on Ubuntu 24.04 Desktop, and there is no AppImage.
 
-1. Install: open a terminal in the download folder and run the command below. Keep the `./`. Dependencies are installed automatically. Then open "书童 Pagekin" from the app list.
+1. Install: open a terminal in the download folder and run the command below with the name of the file you downloaded. Keep the `./`. Dependencies are installed automatically. Then open "书童 Pagekin" from the app list.
 
    ```bash
-   sudo apt install ./ai-novel-writer-linux-x64-<version>.deb
+   sudo apt install ./ai-novel-writer-linux-x64-1.5.6.deb
    ```
 
-2. Update: the Linux build has no in-app updates. Download the new deb, quit Pagekin, and run the same command to install over the old version. Your books and settings are kept.
+2. Update: the Linux build has no in-app updates. Download the new deb, quit Pagekin, and run the same command with the new file. It installs over the old version. Your books and settings are kept.
 3. Uninstall: run `sudo apt remove ai-novel-writer`. Your books and settings are not deleted.
-4. Save (Ctrl+S) before you log out, restart, or shut down. If you have unsaved changes, the Ubuntu confirmation dialog tells you so. If you continue, or the 60-second countdown ends, unsaved changes are lost.
-5. Secrets: model API keys are stored in plain text in a configuration file under your home folder, readable only by your system account. The cloud backup password is encrypted with the system keyring. With automatic login, the system asks you to unlock the keyring first. If you don't, the password lasts only until you quit and you enter it again next time.
+4. Save (Ctrl+S) before you log out, restart, or shut down. If you have unsaved changes, Ubuntu's default GNOME desktop tells you so in its confirmation dialog. Other desktops don't. If you continue, or the 60-second countdown ends, unsaved changes are lost.
+5. Chinese input: the built-in ibus and fcitx5 both work. With fcitx5, press Space to commit a word before you type punctuation. If you type punctuation while composing, the word is lost. The same happens in Firefox.
+6. Secrets: model API keys are stored in plain text in a configuration file under your home folder, readable only by your system account. The cloud backup password is encrypted with the system keyring. With automatic login, the system asks you to unlock the keyring first. If you don't, a saved password can't be used and you enter it again. A newly entered password lasts only until you quit.
 
 ## FAQ
 

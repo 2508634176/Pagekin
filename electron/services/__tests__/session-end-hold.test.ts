@@ -50,6 +50,7 @@ describe('有未保存内容时让系统的注销、关机框提醒作者', () =
 
   it('没有这个系统命令时不影响写作', async () => {
     const hold = await load('linux')
+    onTestFinished(() => { vi.restoreAllMocks() })
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     hold('有未保存的修改')
     expect(() => children[0].emit('error', new Error('spawn gnome-session-inhibit ENOENT'))).not.toThrow()
@@ -58,6 +59,7 @@ describe('有未保存内容时让系统的注销、关机框提醒作者', () =
 
   it('助手没登记成就退出时记一条日志，主动撤回不记', async () => {
     const hold = await load('linux')
+    onTestFinished(() => { vi.restoreAllMocks() })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     hold('有未保存的修改')
     hold(null)

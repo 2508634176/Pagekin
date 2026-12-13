@@ -27,6 +27,7 @@ export function installWindowCloseGuard(win: BrowserWindow): void {
   app.on('before-quit', noteQuitRequest)
   win.on('closed', () => app.off('before-quit', noteQuitRequest))
   win.webContents.on('did-navigate', () => holdSessionEnd(null))
+  win.webContents.on('render-process-gone', () => holdSessionEnd(null))
   win.on('close', (event) => {
     if (
       state.approved

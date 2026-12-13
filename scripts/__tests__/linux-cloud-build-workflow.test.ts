@@ -24,7 +24,7 @@ describe('Linux deb 构建工作流', () => {
   })
 
   it('重跑失败的作业时，上传不会和上一次重名', () => {
-    const names = [...workflow.matchAll(/name: (\S+-\$\{\{ github\.sha \}\}\S*)$/gm)].map(match => match[1])
+    const names = [...workflow.matchAll(/name: (.*\$\{\{ github\.sha \}\}.*)$/gm)].map(match => match[1])
     expect(names).toHaveLength(2)
     for (const name of names) expect(name).toMatch(/-\$\{\{ github\.run_attempt \}\}$/)
   })

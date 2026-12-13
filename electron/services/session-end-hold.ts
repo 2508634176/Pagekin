@@ -6,8 +6,10 @@ export function holdSessionEnd(reason: string | null): void {
   holder?.stdin?.destroy()
   holder = undefined
   if (reason === null || process.platform !== 'linux') return
-  holder = spawn('gnome-session-inhibit',
+  const child = spawn('gnome-session-inhibit',
     ['--inhibit', 'logout', '--app-id', 'ai-novel-writer', '--reason', reason, 'cat'],
     { stdio: ['pipe', 'ignore', 'ignore'] })
-  holder.on('error', error => console.warn('[session-end-hold] 无法登记未保存提醒:', error.message))
+  holder = child
+  child.on('error', error => console.warn('[session-end-hold] 无法登记未保存提醒:', error.message))
+  child.on('exit', code => { if (holder === child) console.warn('[session-end-hold] 未保存提醒提前结束，退出码:', code) })
 }
