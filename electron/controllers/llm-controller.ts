@@ -7,7 +7,7 @@ import {
   DEFAULT_GLOBAL_CONFIG,
 } from '../utils/config-utils'
 import { normalizeModelProfiles, type StoredModelProfile } from '../utils/model-profiles'
-import type { GlobalConfig, LLMRequest, LLMResponse, LocalContextWindowRequest, ModelDiscoveryRequest, ModelProfile } from '../../src/shared/ipc-channels'
+import type { ConnectionTestRequest, GlobalConfig, LLMRequest, LLMResponse, LocalContextWindowRequest, ModelDiscoveryRequest, ModelProfile } from '../../src/shared/ipc-channels'
 import { IPC_HANDLER_FAILED, registeredErrorCode, wireNote } from '../../src/i18n/app-errors'
 import type { MessageKey } from '../../src/i18n/messages/en-US'
 import { authorOwned, failureCode, type FailureCode, type WireFailure, type WireNote } from '../../src/shared/failure'
@@ -21,6 +21,8 @@ import { assignStageModel, availableGenerationModelId, isModelStage, parseStageM
 import type { RerankFailure } from '../../src/shared/knowledge-ranking'
 import { RerankError, requestOrder } from '../rerank'
 import { LLMFactory } from '../llm/llm-factory'
+import { connectionAdvice } from '../llm/connection-advice'
+import { shownRequestUrl } from '../llm/provider-http-failure'
 import { resolveGenerationParameters } from '../llm/generation-parameter-policy'
 import { ModelExecutionLeaseRegistry } from '../services/model-execution-lease'
 import { ModelDiscoveryService } from '../services/model-discovery-service'
@@ -123,12 +125,21 @@ function connectionTestFailure(failure: unknown) {
   return { success: false as const, failure: { code: code ?? CONNECTION_TEST_FAILED } satisfies WireFailure }
 }
 
+function requestShown(model: ModelProfile, reply?: LLMResponse['httpFailure']): { request?: ConnectionTestRequest } {
+  if (model.purposes?.includes('rerank') || model.purposes?.includes('embedding')) return {}
+  try {
+    return { request: { url: shownRequestUrl(LLMFactory.getProvider(model).requestUrl(model), model), ...reply } }
+  } catch {
+    return {}
+  }
+}
+
 function providerConnectionFailure(response: Extract<LLMResponse, { success: false }>) {
   if (response.error === 'LLM_REQUEST_FAILED' && response.httpFailure) {
-    const { status, body } = response.httpFailure
-    return testFailure(body.trim()
-      ? wireNote('error.modelRequestHttpReturned', { status, body: authorOwned(body.trim()) })
-      : wireNote('error.modelRequestHttp', { status }))
+    return testFailure(wireNote(connectionAdvice(response.httpFailure), { status: response.httpFailure.status }))
+  }
+  if (response.error === 'LLM_RESPONSE_EMPTY' && response.httpFailure) {
+    return testFailure(wireNote('error.connectionTestEmptyReply', { status: response.httpFailure.status }))
   }
   if (response.error === 'LLM_RESPONSE_INCOMPLETE') {
     return testFailure(wireNote('error.modelResponseIncomplete', { finishReason: authorOwned(response.finishReason) }))
@@ -309,7 +320,7 @@ export function registerLLMController() {
     const timeoutMs = connectionTestTimeoutMs(model)
     const deadline = new AbortController()
     const timer = setTimeout(() => deadline.abort(), timeoutMs)
-    const timedOut = () => testFailure(wireNote('error.connectionTestTimeout', { seconds: timeoutMs / 1000 }))
+    const timedOut = () => ({ ...testFailure(wireNote('error.connectionTestTimeout', { seconds: timeoutMs / 1000 })), ...requestShown(model) })
     try {
       if (model.purposes?.includes('rerank')) return await testRerankConnection(model)
 
@@ -335,11 +346,15 @@ export function registerLLMController() {
           },
         )
         if (deadline.signal.aborted) return timedOut()
-        if (!res.success) return providerConnectionFailure(res)
+        if (!res.success) {
+          return res.finishReason === 'length' && res.thinking
+            ? { success: true as const, thinkingOnly: true }
+            : { ...providerConnectionFailure(res), ...requestShown(model, res.httpFailure) }
+        }
       }
       return { success: true as const }
     } catch (error) {
-      return deadline.signal.aborted ? timedOut() : connectionTestFailure(error)
+      return deadline.signal.aborted ? timedOut() : { ...connectionTestFailure(error), ...requestShown(model) }
     } finally {
       clearTimeout(timer)
     }

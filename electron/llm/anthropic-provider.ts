@@ -144,8 +144,12 @@ export class AnthropicProvider implements ILLMProvider {
     return body
   }
 
+  requestUrl(model: ModelProfile): string {
+    return resolveAnthropicMessagesUrl(model.baseUrl)
+  }
+
   async generate(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMGenerateOptions): Promise<LLMResponse> {
-    const url = resolveAnthropicMessagesUrl(model.baseUrl)
+    const url = this.requestUrl(model)
     const body = this.buildRequestBody(model, messages, opts, false)
 
     const res = await modelFetch(url, {
@@ -156,7 +160,7 @@ export class AnthropicProvider implements ILLMProvider {
       redirect: 'error',
     })
 
-    const read = await readProviderJson(res, model.apiKey)
+    const read = await readProviderJson(res, model)
     if (!read.ok) return read.failure
 
     const data = read.data as {
@@ -165,29 +169,17 @@ export class AnthropicProvider implements ILLMProvider {
       usage?: AnthropicUsage
     }
 
-    const finalContent = this.stripThinking((data.content ?? [])
+    const blocks = data.content ?? []
+    const visibleText = blocks
       .filter(block => typeof block?.text === 'string' && (block.type === undefined || block.type === 'text'))
       .map(block => block.text)
-      .join(''))
+      .join('')
+    const finalContent = this.stripThinking(visibleText)
     const finishReason = this.normalizeStopReason(data.stop_reason)
     const usage = anthropicTokenUsage(data.usage)
 
-    if (finishReason === 'stop') {
-      return {
-        success: true,
-        content: finalContent,
-        finishReason,
-        usage,
-      }
-    }
-
-    return {
-      success: false,
-      content: finalContent,
-      finishReason,
-      error: 'LLM_RESPONSE_INCOMPLETE',
-      usage,
-    }
+    const thinking = blocks.some(block => block?.type === 'thinking' || block?.type === 'redacted_thinking') || /<think>/iu.test(visibleText)
+    return read.settle({ content: finalContent, finishReason, usage, thinking })
   }
 
   async generateStream(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMStreamOptions): Promise<void> {
@@ -222,7 +214,7 @@ export class AnthropicProvider implements ILLMProvider {
     }
 
     try {
-      const url = resolveAnthropicMessagesUrl(model.baseUrl)
+      const url = this.requestUrl(model)
       const body = this.buildRequestBody(model, messages, opts, true)
 
       const res = await transport.response(modelFetch(url, {

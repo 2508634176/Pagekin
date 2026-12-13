@@ -1,0 +1,249 @@
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+
+import type { ConnectionTestResult, ModelProfile } from '../../../src/shared/ipc-channels'
+import type { ModelProtocol } from '../../../src/shared/model-protocols'
+import type { WireFailure } from '../../../src/shared/failure'
+import { connectionFailureOf } from '../../services/usage-stats/events'
+
+type IpcHandler = (...args: unknown[]) => Promise<unknown>
+
+const mocks = vi.hoisted(() => ({ handlers: new Map<string, IpcHandler>() }))
+
+vi.mock('electron', () => ({
+  app: { getLocale: () => 'zh-CN' },
+  ipcMain: { handle: vi.fn((channel: string, handler: IpcHandler) => { mocks.handlers.set(channel, handler) }) },
+}))
+
+vi.mock('../../utils/config-utils', () => ({
+  MODELS_CONFIG_PATH: 'models.json',
+  GLOBAL_CONFIG_PATH: 'config.json',
+  DEFAULT_GLOBAL_CONFIG: { proxy: { enabled: false } },
+  readJsonFile: vi.fn((filePath: string, fallback: unknown) => filePath === 'models.json' ? [] : fallback),
+  tryReadJsonFile: vi.fn(() => ({ status: 'missing' })),
+  writeJsonFile: vi.fn(),
+}))
+
+import { registerLLMController } from '../llm-controller'
+import { rendered } from './rendered-failure'
+
+const PROFILE_KEY = 'relay-token-7f3a9c2e'
+const PROTOCOLS: ModelProtocol[] = ['openai', 'anthropic', 'gemini', 'openai-responses']
+
+const KEY_REJECTED = '服务商拒绝了这个 API Key。请确认 Key 复制完整、没有多余空格，并且是这个服务商的 Key。'
+const NO_BALANCE = '账户余额不足或额度已用完。请到服务商后台充值，或换一个 Key。'
+const MODEL_NOT_FOUND = '服务商找不到这个模型名。请从模型名列表里重新选择，或核对拼写。'
+const ADDRESS_NOT_FOUND = '这个地址上没有模型接口。请核对 Base URL，多数服务商的地址以 /v1 结尾。'
+const RATE_LIMITED = '请求太频繁，或额度暂时用完。稍等一分钟再测，或检查套餐额度。'
+const WEB_PAGE = '这个地址返回的是网页，不是模型接口。Base URL 要填服务商 API 文档里的地址，不是官网首页。'
+const EMPTY_REPLY = '模型回了空内容。请换一个模型名，或确认中转站支持这个模型。'
+const general = (status: number) => `模型请求失败（HTTP ${status}）。请检查 Base URL、API Key 与模型名。`
+
+const profile = (protocol: ModelProtocol, changes: Partial<ModelProfile> = {}): ModelProfile => ({
+  id: `m-${protocol}`, name: protocol, provider: 'custom', protocol, modelName: 'relay-model', apiKey: PROFILE_KEY,
+  baseUrl: 'https://relay.example.com/v1', temperature: 0.7, maxTokens: 8192, purposes: ['generation'], ...changes,
+})
+
+function respondWith(status: number, body: string) {
+  const fetchMock = vi.fn<typeof fetch>(async () => new Response(body, { status }))
+  vi.stubGlobal('fetch', fetchMock)
+  return fetchMock
+}
+
+async function testConnection(model: ModelProfile) {
+  const raw = await mocks.handlers.get('llm:test-connection')!({}, model) as ConnectionTestResult
+  return { raw, request: raw.success ? undefined : raw.request, shown: rendered(raw, 'zh-CN').error }
+}
+
+const PAGE = '<!DOCTYPE html><html><head><style>h1{text-wrap:balance}</style></head><body>Pricing, quota and models</body></html>'
+
+beforeAll(() => registerLLMController())
+afterEach(() => vi.unstubAllGlobals())
+
+describe('连接测试失败时按原因说明（#1250 F1）', () => {
+  it.each([
+    ['401', 401, '{"error":"invalid api key"}', KEY_REJECTED, 'credential'],
+    ['402', 402, '{"error":{"message":"Insufficient Balance"}}', NO_BALANCE, 'provider'],
+    ['403', 403, '{"error":"forbidden"}', KEY_REJECTED, 'credential'],
+    ['404 带 model_not_found', 404, '{"error":{"code":"model_not_found"}}', MODEL_NOT_FOUND, 'provider'],
+    ['404 说模型 does not exist', 404, '{"error":{"message":"The model `gpt-9` does not exist"}}', MODEL_NOT_FOUND, 'provider'],
+    ['404 不带', 404, '{"error":"not found"}', ADDRESS_NOT_FOUND, 'provider'],
+    ['429', 429, '', RATE_LIMITED, 'provider'],
+    ['200 网页', 200, PAGE, WEB_PAGE, 'provider'],
+  ])('%s', async (_label, status, body, expected, statistic) => {
+    for (const protocol of PROTOCOLS) {
+      respondWith(status, body)
+      const { raw, shown, request } = await testConnection(profile(protocol))
+      expect(shown).toBe(expected)
+      expect(request).toMatchObject({ status, body })
+      expect(connectionFailureOf((raw as unknown as { failure: WireFailure }).failure)).toBe(statistic)
+    }
+  })
+
+  it.each([
+    ['429 只说 quota，算太频繁', 429, '{"error":"quota exceeded"}', RATE_LIMITED],
+    ['429 说 insufficient_quota，算额度', 429, '{"error":{"code":"insufficient_quota"}}', NO_BALANCE],
+    ['429 说余额不足，算余额', 429, '{"error":"账户余额不足"}', NO_BALANCE],
+    ['403 说余额不足，算余额', 403, '{"message":"Sorry, your account balance is insufficient"}', NO_BALANCE],
+    ['403 说用户额度不足，算额度', 403, '{"error":{"code":"insufficient_user_quota"}}', NO_BALANCE],
+    ['401 说权限不足，仍是 Key', 401, '{"error":"You have insufficient permissions for this operation"}', KEY_REJECTED],
+    ['403 说权限不足，仍是 Key', 403, '{"error":"insufficient permissions"}', KEY_REJECTED],
+    ['400 说没有这个模型', 400, '{"error":{"message":"Model Not Exist"}}', MODEL_NOT_FOUND],
+    ['200 带错误且说 quota，算额度', 200, '{"error":"quota used up"}', NO_BALANCE],
+    ['404 只在路径里出现 models，仍是地址', 404, '{"error":"Cannot POST /v1/v1beta/models/x:generateContent"}', ADDRESS_NOT_FOUND],
+    ['404 网页', 404, PAGE, WEB_PAGE],
+    ['403 网页', 403, PAGE, WEB_PAGE],
+    ['401 网页，仍是 Key', 401, PAGE, KEY_REJECTED],
+    ['502 网页是网关故障，不说填了官网', 502, PAGE, general(502)],
+    ['503 说 load balancer，不算余额', 503, '{"error":"upstream load balancer unavailable"}', general(503)],
+    ['407 用通用说明', 407, '', general(407)],
+    ['407 代理认证页，不说填了官网', 407, PAGE, general(407)],
+    ['503 说容量不足，不算余额', 503, '{"error":"insufficient capacity"}', general(503)],
+    ['400 说权限不足，不算余额', 400, '{"error":"insufficient permissions"}', general(400)],
+    ['404 的请求路径里模型名含 model，仍是地址', 404, '{"error":"Cannot POST /v1/v1beta/models/my-model:generateContent"}', ADDRESS_NOT_FOUND],
+    ['404 说请求路径 does not exist，仍是地址', 404, '{"error":"Route /v1/v1beta/models/my-model:generateContent does not exist"}', ADDRESS_NOT_FOUND],
+    ['模型名带斜杠时说 does not exist', 404, '{"message":"The model `deepseek-ai/DeepSeek-V4` does not exist"}', MODEL_NOT_FOUND],
+    ['500 明说 insufficient_quota，仍算额度', 500, '{"error":{"code":"insufficient_quota"}}', NO_BALANCE],
+    ['400 说模型 does not exist', 400, '{"message":"The model `deepseek-v4.1` does not exist"}', MODEL_NOT_FOUND],
+    ['400 说别的东西 does not exist', 400, '{"message":"Project does not exist"}', general(400)],
+  ])('%s', async (_label, status, body, expected) => {
+    respondWith(status, body)
+    expect((await testConnection(profile('openai'))).shown).toBe(expected)
+  })
+})
+
+describe('模型回了 200 但没有正文', () => {
+  const EMPTY: Array<[string, ModelProtocol, object]> = [
+    ['openai', 'openai', { choices: [{ message: { content: '' }, finish_reason: 'stop' }] }],
+    ['openai 只有思考', 'openai', { choices: [{ message: { content: '<think>hm</think>\n' }, finish_reason: 'stop' }] }],
+    ['anthropic', 'anthropic', { content: [], stop_reason: 'end_turn' }],
+    ['gemini', 'gemini', { candidates: [{ content: { parts: [{ text: 'hm', thought: true }] }, finishReason: 'STOP' }] }],
+    ['openai-responses', 'openai-responses', { status: 'completed', output: [] }],
+  ]
+  it.each(EMPTY)('%s：说明模型回了空内容，附上服务返回', async (_label, protocol, reply) => {
+    respondWith(200, JSON.stringify(reply))
+    const { raw, shown, request } = await testConnection(profile(protocol))
+    expect(shown).toBe(EMPTY_REPLY)
+    expect(request).toMatchObject({ status: 200, body: JSON.stringify(reply) })
+    expect(connectionFailureOf((raw as unknown as { failure: WireFailure }).failure)).toBe('provider')
+  })
+
+  it.each(['', ' \n\t '])('200 的正文是 %j：四种协议都说明模型回了空内容', async body => {
+    for (const protocol of PROTOCOLS) {
+      respondWith(200, body)
+      const { raw, shown, request } = await testConnection(profile(protocol))
+      expect(shown).toBe(EMPTY_REPLY)
+      expect(request).toMatchObject({ status: 200 })
+      expect(connectionFailureOf((raw as unknown as { failure: WireFailure }).failure)).toBe('provider')
+    }
+  })
+
+  it('非 2xx 的空正文仍按状态码说明', async () => {
+    respondWith(500, '')
+    expect((await testConnection(profile('openai'))).shown).toBe(general(500))
+  })
+
+  it('gemini 把正文放在思考后面的分块里，算连通', async () => {
+    respondWith(200, JSON.stringify({ candidates: [{ content: { parts: [{ text: 'hm', thought: true }, { text: 'hello' }] }, finishReason: 'STOP' }] }))
+    expect((await testConnection(profile('gemini'))).raw).toEqual({ success: true })
+  })
+})
+
+describe('思考占满测试回复', () => {
+  it.each<[string, ModelProtocol, object]>([
+    ['reasoning_content', 'openai', { choices: [{ message: { content: '', reasoning_content: 'hm' }, finish_reason: 'length' }] }],
+    ['没闭合的 think 块', 'openai', { choices: [{ message: { content: '<think>hm' }, finish_reason: 'length' }] }],
+    ['只报了思考 token 数', 'openai', { choices: [{ message: { content: '' }, finish_reason: 'length' }],
+      usage: { prompt_tokens: 1, completion_tokens: 1024, total_tokens: 1025, completion_tokens_details: { reasoning_tokens: 1024 } } }],
+    ['thinking 块', 'anthropic', { content: [{ type: 'thinking', thinking: 'hm' }], stop_reason: 'max_tokens' }],
+    ['thoughtsTokenCount', 'gemini', { candidates: [{ finishReason: 'MAX_TOKENS' }], usageMetadata: { thoughtsTokenCount: 1024 } }],
+    ['reasoning 输出项', 'openai-responses', { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [{ type: 'reasoning' }] }],
+  ])('%s：算连通，并标明是思考模型', async (_label, protocol, reply) => {
+    respondWith(200, JSON.stringify(reply))
+    expect((await testConnection(profile(protocol))).raw).toEqual({ success: true, thinkingOnly: true })
+  })
+
+  it.each<[ModelProtocol, object]>([
+    ['openai', { choices: [{ message: { content: '' }, finish_reason: 'length' }] }],
+    ['anthropic', { content: [], stop_reason: 'max_tokens' }],
+    ['gemini', { candidates: [{ finishReason: 'MAX_TOKENS' }] }],
+    ['openai-responses', { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [] }],
+  ])('%s：没有思考内容的 length 仍算失败', async (protocol, reply) => {
+    respondWith(200, JSON.stringify(reply))
+    expect((await testConnection(profile(protocol))).shown).toBe('模型没有正常完成回复（结束原因：length）。')
+  })
+})
+
+describe('实际请求地址', () => {
+  it.each<[ModelProtocol, string]>([
+    ['openai', 'https://relay.example.com/v1/chat/completions'],
+    ['anthropic', 'https://relay.example.com/v1/messages'],
+    ['gemini', 'https://relay.example.com/v1/v1beta/models/relay-model:generateContent'],
+    ['openai-responses', 'https://relay.example.com/v1/responses'],
+  ])('%s：显示的就是发出去的地址', async (protocol, expected) => {
+    const fetchMock = respondWith(404, '')
+    expect((await testConnection(profile(protocol))).request?.url).toBe(expected)
+    expect(String(fetchMock.mock.calls[0]![0])).toBe(expected)
+  })
+
+  it('连不上时也给出地址，没有服务返回', async () => {
+    vi.stubGlobal('fetch', vi.fn(() => Promise.reject(new TypeError('fetch failed', { cause: { code: 'ENOTFOUND' } }))))
+    expect((await testConnection(profile('openai'))).request).toEqual({ url: 'https://relay.example.com/v1/chat/completions' })
+  })
+
+  it('Base URL 不是网址时照样说明失败，不带地址', async () => {
+    const { raw } = await testConnection(profile('openai', { baseUrl: 'not a url' }))
+    expect(raw).toMatchObject({ success: false })
+    expect(raw).not.toHaveProperty('request')
+  })
+})
+
+describe('请求地址和服务返回里没有 Key', () => {
+  const URL_SECRET = 'q7Zr+9/Lm2x'
+  const encoded = encodeURIComponent(URL_SECRET)
+  const echoUrl = () => {
+    const fetchMock = vi.fn(async (url: string) => new Response(JSON.stringify({ error: `no route for ${url}` }), { status: 404 }))
+    vi.stubGlobal('fetch', fetchMock)
+    return fetchMock
+  }
+
+  it.each(PROTOCOLS)('%s：Key 误写进 Base URL 查询串，请求不通时说明里也不露', async protocol => {
+    echoUrl()
+    const { raw, request } = await testConnection(profile(protocol, { baseUrl: `https://relay.example.com/v1?key=${encoded}` }))
+    expect(request?.url).toMatch(/^https:\/\/relay\.example\.com\/[^?]*$/u)
+    for (const form of [URL_SECRET, encoded]) expect(JSON.stringify(raw)).not.toContain(form)
+  })
+
+  it.each(['api_key', 'access_token', 'auth', 'pwd'])('参数名是 %s 时，值也不露', async name => {
+    echoUrl()
+    const { raw } = await testConnection(profile('openai', { baseUrl: `https://relay.example.com/v1?${name}=${encoded}` }))
+    expect(JSON.stringify(raw)).not.toContain(encoded)
+  })
+
+  it('地址里的账号密码不露', async () => {
+    echoUrl()
+    const { raw, request } = await testConnection(profile('openai', { baseUrl: 'https://writer:pw-5c1d8e@relay.example.com/v1' }))
+    expect(request?.url).toBe('https://relay.example.com/v1/chat/completions')
+    expect(JSON.stringify(raw)).not.toContain('pw-5c1d8e')
+  })
+
+  it.each([PROFILE_KEY, 'relay token/7f3a'])('路径里的 Key「%s」换成星号', async apiKey => {
+    const fetchMock = echoUrl()
+    const { raw, request } = await testConnection(profile('openai', { apiKey, baseUrl: `https://relay.example.com/${apiKey}/v1` }))
+    expect(String(fetchMock.mock.calls[0]![0])).toContain('7f3a')
+    expect(request?.url).toBe('https://relay.example.com/***/v1/chat/completions')
+    expect(JSON.stringify(raw)).not.toContain('7f3a')
+  })
+
+  it.each(['ab+7f3a/9c==', 'relay token/7f3a'])('Key「%s」编码后写进路径，也换成星号', async apiKey => {
+    echoUrl()
+    const { raw, request } = await testConnection(profile('openai', { apiKey, baseUrl: `https://relay.example.com/${encodeURIComponent(apiKey)}/v1` }))
+    expect(request?.url).toBe('https://relay.example.com/***/v1/chat/completions')
+    expect(JSON.stringify(raw)).not.toContain('7f3a')
+  })
+
+  it('api-version 这类普通参数在服务返回里照原样留着', async () => {
+    respondWith(400, '{"error":"unknown version 2024-10-21"}')
+    const { request } = await testConnection(profile('openai', { baseUrl: 'https://relay.example.com/v1?api-version=2024-10-21' }))
+    expect(request?.body).toContain('2024-10-21')
+  })
+})

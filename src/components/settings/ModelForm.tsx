@@ -1,7 +1,7 @@
 import { useCallback, useState, useEffect, useEffectEvent, useId, useLayoutEffect, useRef } from 'react'
 import { Save, Settings2, Zap, Eye, EyeOff, ChevronDown, RotateCcw } from 'lucide-react'
 import { useLLMStore } from '../../stores/llm-store'
-import type { DiscoveredModel, ModelDiscoveryErrorCode, ModelProfile } from '../../shared/ipc-channels'
+import type { ConnectionTestResult, DiscoveredModel, ModelDiscoveryErrorCode, ModelProfile } from '../../shared/ipc-channels'
 import { LOW_VRAM_EMBEDDING_OPTIONS, normalizeEmbeddingOptions } from '../../shared/embedding-options'
 import type { ModelCapabilities, ProviderPreset } from '../../shared/provider-presets'
 import { hasRequiredApiKey, isLocalModelEndpoint, parseHttpEndpoint, resolveModelProfileBudgetCapabilities } from '../../shared/provider-presets'
@@ -12,17 +12,17 @@ import { Input } from '../ui/Input'
 import { Label } from '../ui/Label'
 import { NativeSelect } from '../ui/NativeSelect'
 import { cn } from '../../lib/utils'
-import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
-import { failureText, resultFailure } from '../../i18n/app-errors'
-import type { Failure } from '../../shared/failure'
+import { useLocaleStore } from '../../stores/locale-store'
 import { ModelReasoningOverrideSettings, ModelCapabilitySources, ProjectCreativeStrategySettings } from './ReasoningPolicySettings'
 import { openModelProviderResource } from './model-provider-resource'
 import { ModelNameField } from './ModelNameField'
+import { ModelTestResult } from './ModelTestResult'
 import { SETTINGS_FIELD } from './settings-field'
 import { usePromptLedger } from '../star-prompt/prompt-ledger'
 import StarPromptStrip from '../star-prompt/StarPromptStrip'
 
 const AUTO_DISCOVERY_DELAY_MS = 500
+const SUCCESS_SHOWN_MS = 3000
 
 const DISCOVERY_NOTICES: Record<ModelDiscoveryErrorCode, readonly [string, string, string]> = {
   auth: ['鉴权失败：请检查 API Key。手工模型 ID 仍可使用。', 'Authentication failed. Check the API key. Manual model IDs remain available.', '認証に失敗しました。API Key を確認するか、モデル ID を手入力してください。'],
@@ -92,7 +92,7 @@ function shownModels(state: ModelDiscoveryState): DiscoveredModel[] {
 }
 
 export function ModelForm({
-  model, onChange, onSave, onCancel, saving, presets,
+  model, onChange: applyChange, onSave, onCancel, saving, presets,
 }: {
   model: ModelProfile
   onChange: (m: ModelProfile) => void
@@ -107,10 +107,10 @@ export function ModelForm({
   const [advancedOpen, setAdvancedOpen] = useState(false)
   const saveHintId = useId()
 
-  const [testing, setTesting] = useState(false)
-  const [testResult, setTestResult] = useState<{ success: boolean, failure?: Failure } | null>(null)
+  const [test, setTest] = useState<'running' | ConnectionTestResult | null>(null)
+  const testRun = useRef(0)
+  const successTimer = useRef<number | undefined>(undefined)
   const starWanted = usePromptLedger(s => !s.starDismissed && !s.starClicked)
-  const testFailure = testResult && !testResult.success ? failureText(currentInterfaceLocale(), resultFailure(testResult)) : ''
   const testConnection = useLLMStore(s => s.testConnection)
   const discoverModels = useLLMStore(s => s.discoverModels)
   const discoverLocalContextWindow = useLLMStore(s => s.discoverLocalContextWindow)
@@ -148,7 +148,19 @@ export function ModelForm({
   useEffect(() => () => {
     discoveryRevision.current += 1
     window.clearTimeout(autoDiscoveryTimer.current)
+    window.clearTimeout(successTimer.current)
   }, [])
+
+  const clearTest = () => {
+    testRun.current += 1
+    window.clearTimeout(successTimer.current)
+    setTest(null)
+  }
+
+  const onChange = (next: ModelProfile) => {
+    clearTest()
+    applyChange(next)
+  }
 
   const canDiscover = (config: Pick<ModelProfile, 'provider' | 'baseUrl' | 'apiKey'>) =>
     parseHttpEndpoint(config.baseUrl) !== null && hasRequiredApiKey(config)
@@ -259,7 +271,7 @@ export function ModelForm({
       : modelCapabilitySource(current, 'contextWindowTokens') === 'endpoint' ? clearContextWindowOverride(current) : current
     if (next.capabilities?.contextWindowTokens === current.capabilities?.contextWindowTokens
       && modelCapabilitySource(next, 'contextWindowTokens') === modelCapabilitySource(current, 'contextWindowTokens')) return
-    onChange(next)
+    applyChange(next)
   })
 
   const windowIdentity = windowLookupIdentity(model)
@@ -316,12 +328,13 @@ export function ModelForm({
   }
 
   const handleTest = async () => {
-    setTesting(true)
-    setTestResult(null)
+    clearTest()
+    const run = testRun.current
+    setTest('running')
     const result = await testConnection(model)
-    setTestResult(result)
-    setTesting(false)
-    setTimeout(() => setTestResult(null), 3000)
+    if (testRun.current !== run) return
+    setTest(result)
+    if (result.success && !result.thinkingOnly) successTimer.current = window.setTimeout(clearTest, SUCCESS_SHOWN_MS)
   }
 
   const handleDiscoverModels = async () => {
@@ -643,10 +656,10 @@ export function ModelForm({
           variant="secondary"
           size="sm"
           onClick={handleTest}
-          disabled={testing || missingForSave.length > 0}
+          disabled={test === 'running' || missingForSave.length > 0}
         >
           <Zap size={13} />
-          {testing ? text('测试中...', 'Testing...', 'テスト中…') : text('测试连接', 'Test connection', '接続をテスト')}
+          {test === 'running' ? text('测试中...', 'Testing...', 'テスト中…') : text('测试连接', 'Test connection', '接続をテスト')}
         </Button>
         <Button
           variant="primary"
@@ -661,13 +674,7 @@ export function ModelForm({
         </Button>
         <Button variant="text" size="sm" onClick={onCancel}>{text('取消', 'Cancel', 'キャンセル')}</Button>
       </div>
-      {testResult && (
-        <div className={`text-xs p-2 rounded ${testResult.success ? 'bg-green-500/10 text-[var(--ok)] border border-green-500/20' : 'bg-red-500/10 text-[var(--danger)] border border-red-500/20'} break-all`}>
-          {testResult.success
-            ? text('连接成功', 'Connection succeeded', '接続に成功しました。')
-            : text(`连接失败：${testFailure}`, `Connection failed: ${testFailure}`, `接続できませんでした：${testFailure}`)}
-        </div>
-      )}
+      {test && test !== 'running' && <ModelTestResult result={test} />}
       {starWanted && usage !== 'rerank' && <StarPromptStrip />}
     </div>
   )
