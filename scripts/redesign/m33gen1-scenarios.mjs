@@ -44,7 +44,6 @@ export const M33GEN1_SCENARIOS = {
     await suggestions.getByRole('button', { name: 'Review blueprint character decision' }).click()
     const accept = suggestions.getByRole('button', { name: 'Accept decisions' })
     await accept.waitFor({ state: 'visible' })
-    // 打开作品时会核对库结构，触发器要等作品打开后再加。
     withBook(context.samplePath, database => database.exec(`CREATE TRIGGER m33gen1_fail BEFORE INSERT ON characters
       BEGIN SELECT RAISE(ABORT, 'database disk image is malformed'); END;`))
     const before = adoptionState(context.samplePath)

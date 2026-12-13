@@ -395,7 +395,6 @@ describe('标签与外壳', () => {
     await mount()
     await act(async () => openChapterPlan(3, BLUEPRINT.title, SESSION))
     await expect.element(page.getByText('删除正文后的清理没有完成')).toBeVisible()
-    // 旧版本记下的中文原因也是主进程原文，同样只给通用说明。
     await expect.element(page.getByText(translate('zh-CN', 'error.unregisteredCode'), { exact: false })).toBeVisible()
     expect(document.body.textContent).not.toContain('正文文件被占用')
     const success = vi.spyOn(toast, 'success')

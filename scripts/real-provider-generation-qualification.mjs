@@ -5,15 +5,6 @@ import { homedir } from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
-/**
- * Safe preparation:
- *   node scripts/real-provider-generation-qualification.mjs --dry-run
- *
- * Billable execution additionally requires the exact in-process confirmation
- * environment value and a Gemini key supplied by parent environment or
- * clipboard (`--gemini-key-source=clipboard`). Credentials are never accepted
- * as command-line values and this script never writes evidence to disk.
- */
 export const QUALIFICATION_FIXTURE = Object.freeze({
   id: 'three-blueprints-and-5000-character-draft-v1',
   architecture: '近未来港城中，档案修复师发现三封会改变同一宗旧案结论的信。',

@@ -126,7 +126,6 @@ describe('讨论区 #77：上下文超长码在每条消费路径上都保留', 
   })
 })
 
-/** 运行失败后 workflow-store 只存认得出的码（reasonOf），这里照它造运行。 */
 const failedDraft = (error: string, result = ''): WorkflowRun => {
   const failure = reasonOf(new Error(error))
   return { id: '运行', title: '第 9 章 · 写稿', type: 'chapter_creation', status: 'failed',

@@ -1,12 +1,3 @@
-// 从 src/styles/paper-ink/tokens.css 生成 docs/brand/README.md 里的令牌表，并检查该文档的相对链接。
-// 用法：
-//   node scripts/brand/paper-ink-tokens.mjs           打印令牌表
-//   node scripts/brand/paper-ink-tokens.mjs --write   把令牌表写进文档的标记之间
-//   node scripts/brand/paper-ink-tokens.mjs --check   令牌表与源码不一致或链接指向不存在的文件时以退出码 1 结束
-// 只接受下面这些写法，其余一律报错，不放行：
-//   tokens.css：恰好是浅色 `.paper-ink` 与深色 `.paper-ink[data-theme="dark"], [data-theme="dark"] .paper-ink` 两条规则，
-//   规则里只读自定义属性声明。
-//   文档链接：不带尖括号的行内链接（可带标题）与 HTML 的 src、href。引用式链接定义和尖括号目标都报错。
 import fs from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'

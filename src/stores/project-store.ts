@@ -737,7 +737,6 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
           layer2Warnings = [projectError(layer2Error)]
         }
         if (!isLatestRequest()) return false
-        // 资源初始化交回的警告是写好的句子（project-service 按界面语言拼），原样显示。
         const warnings = [...partialLoadWarnings, ...layer2Warnings]
         const repair = result.finalizationRepair
         if (repair?.status === 'failed') {

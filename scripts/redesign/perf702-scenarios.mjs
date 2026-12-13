@@ -1,12 +1,3 @@
-// #702 大部头卡顿的实机计时：N 章已定稿正文（每章约 3000 字）、200 章蓝图、12 位角色，正文按模板生成。
-// 环境变量：
-//   PERF702_PROFILE_DIR  录 CPU profile 的目录；PERF702_PROFILE 是标签的正则，只录匹配的操作（不设时全录）。报出的耗时只取不录 profile 的会话。
-//   PERF702_LOG          每个计时操作追加一行 JSON，场景中途失败也不丢已量到的数。
-//   PERF702_SAVE         批量造书时在 PERF702_CHECKPOINTS（默认 10,50,112）章处退出应用，把作品存到 <SAVE>/<章数>/projects/盐湖。
-//   PERF702_FIXTURE      perf702-reuse 复制这份作品（<FIXTURE>/projects/盐湖）进隔离目录再计时；PERF702_FINALIZED 是它的定稿章数。
-//   PERF702_BLUEPRINTS   新造作品的蓝图条数，默认 200。
-//   perf702-review-cycle 每章审稿、按意见修稿、合并、复核、定稿各一轮，写到 PERF702_FINALIZED（默认 112）章；存档同 PERF702_SAVE。
-//   PERF702_SQL=0        不包 SQL 账本（对照账本本身的开销）。
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'

@@ -62,7 +62,6 @@ export const PRH1_SCENARIOS = {
     return observed
   } },
 
-  // 夹具用缺字段而非坏 JSON：坏 JSON 在主进程先失败，到不了渲染端诊断。
   'prh1-prompt-unreadable-en': { model: true, setup: seedStageSample, run: async context => {
     const dir = join(context.samplePath, '.ai-novel', 'prompts')
     await mkdir(dir, { recursive: true })

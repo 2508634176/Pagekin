@@ -2490,7 +2490,7 @@ test('C17-B 重新定稿后处理：notes/cards 绑定替换后的新 finalizati
     check(oldProject, failure('ACTUAL_OWNER_IDENTITY_MISMATCH'))
   } finally { fs.rmSync(dir, { recursive: true, force: true }) }
   const fixture = fixtureSource()
-  assert.match(fixture, /continuityRun && \['chapter_notes', 'character_cards'\]\.includes\(operationKind\)\) \{\s*const predecessor = predecessorReadbacks\.find\(item => item\.required\)[^\n]*\n[^\n]*\n\s*if \(restorationKind\) assert\.ok\(receipt\.restoration\?\.sourceReplacement, 'RESTORED_POST_PROCESS_WITHOUT_REFINALIZE'\)\s*const readback = await invoke\('db:continuity-read-source', predecessor\.draftId/)
+  assert.match(fixture, /continuityRun && \['chapter_notes', 'character_cards'\]\.includes\(operationKind\)\) \{\s*const predecessor = predecessorReadbacks\.find\(item => item\.required\)[^\n]*\n\s*if \(restorationKind\) assert\.ok\(receipt\.restoration\?\.sourceReplacement, 'RESTORED_POST_PROCESS_WITHOUT_REFINALIZE'\)\s*const readback = await invoke\('db:continuity-read-source', predecessor\.draftId/)
   assert.match(fixture, /const restorationKinds = continuityRun \? \[\.\.\.new Set\(request\.operations\.flatMap\(operation => operation\.restore \? \[operation\.restore\] : \[\]\)\)\] : \[\]/)
   assert.doesNotMatch(fixture, /request\.operations\[0\]\?\.restore/)
   assert.match(fixture, /\.RunFinalizePostProcessCommand\(\{/)
@@ -4824,7 +4824,7 @@ test('AI 首审只为 full 和 post-UI budget 补作者指导，原前驱与其�
 
 test('post-UI context 执行 revision 关联原语义 selector，漂移与错误 selectionDifference 仍拒绝', () => {
   const fixture = fixtureSource(), start = fixture.indexOf("  const contextSelection = request.phase === 'early-context'")
-  const end = fixture.indexOf('  // 长设定', start)
+  const end = fixture.indexOf('  const authorSetting = ', start)
   const check = new Function('assert', 'productionScenario', 'request', 'scene', fixture.slice(start, end))
   const scene = source.scenes[1]
   for (const milestone of ['early', 'post-ui']) {
@@ -4861,7 +4861,7 @@ test('context 审稿传选定候选原文，身份漂移与写稿材料错配仍
   assert.doesNotThrow(() => gate('draft', {promptHash:'prompt', included:[{sourceId:'candidate:9',required:true}]}, createOutboundPreflightAssert([])))
   assert.throws(() => gate('draft', {promptHash:'prompt', included:[{sourceId:'candidate:10',required:true}]}, createOutboundPreflightAssert([])), /CANDIDATE_REQUIRED_PREDECESSOR_RECEIPT_MISSING/)
   const readStart = fixture.indexOf('    const predecessorReadbacks = []')
-  const readEnd = fixture.indexOf('    // Accepted is an experiment endpoint', readStart)
+  const readEnd = fixture.indexOf('    const readAcceptedPredecessor = async', readStart)
   const read = new Function('assert', 'sha', 'row', 'record', `return (async () => {
     const request={phase:'early-context',milestone:'post-ui'}, fullRun=false, aiReviewRun=true,
       predecessorRecords=[record], project={rootPath:'test'}, session={}, invoke=async () => row;
@@ -5587,7 +5587,7 @@ test('bounded-revision synthetic response switch covers refine and both ordinary
   const fixture = fs.readFileSync(path.join(ROOT, 'scripts/fixtures/quality-modernization-production.fixture.mjs'), 'utf8')
   const constants = fixture.slice(fixture.indexOf('const REVIEW_DEFECT ='), fixture.indexOf('const naturalPredecessorText ='))
   const start = fixture.indexOf("        let text, syntheticFinish = 'stop'")
-  const end = fixture.indexOf('        // Development transport', start)
+  const end = fixture.indexOf("        if (request.development && request.mode === 'synthetic')", start)
   assert.ok(start >= 0 && end > start)
   const generate = new Function('request', 'operationKind', 'current', 'assert', 'BOUNDED_REVISION_DIAGNOSTIC',
     `${constants}\nconst separatedRun = false, diagnosticRun = false, reviewedRun = false, boundedRun = true, aiReviewRun = false, savedRun = false, planningRun = false;

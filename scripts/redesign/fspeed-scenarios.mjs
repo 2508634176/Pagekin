@@ -1,10 +1,3 @@
-// #702 定稿加速的实机场景：定稿计时、后处理还在跑时点写作的提示、开关思考的质量门禁。
-// 环境变量：
-//   FSPEED_CHAPTERS  只定稿这些章，写成 3-10 或 3,5,7；默认假模型 3-6、真实模型 3-23。
-//   FSPEED_LOG       每章定稿完追加一行 JSON，场景中途失败也不丢已量到的数。
-//   FSPEED_TEXT      换用另一份正文计时：模块路径，导出 CHAPTERS 或 PROBE_CHAPTERS（章号到正文）。夹具每章只有两三百字，
-//                    比真实章节短得多；换了正文就不按预埋项初筛。
-// 修前对照用 --app-root 指向修前构建，场景文件仍用这里的。
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'

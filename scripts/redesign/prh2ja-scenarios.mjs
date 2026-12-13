@@ -7,9 +7,6 @@ import * as stage from './pages/stage.mjs'
 import { seedStageSample } from './scenarios.mjs'
 import { STAGE_SAMPLE } from './stage-sample.mjs'
 
-// 日文界面下三处失败提示：不露码，不夹中文原文。
-// 更新检查与清空的失败由替换主进程处理函数造出来，蓝图保存的失败由样书库里的触发器造出来（都是夹具）；作品内容是 seedStageSample 的样书。
-
 const Database = createRequire(import.meta.url)('better-sqlite3')
 
 function withBook(projectRoot, action) {

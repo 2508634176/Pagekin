@@ -19,7 +19,6 @@ export function installIpcSlowCallLog(ipc: Pick<IpcMain, 'handle'>, options: Ipc
     try {
       log(line)
     } catch {
-      // 日志写不出去也不能改变这次 IPC 的结果。
     }
   }
   const touched = new Set<string>()

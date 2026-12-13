@@ -364,7 +364,6 @@ describe('current-project reference import', () => {
     await act(async () => useProjectStore.setState({ currentProject: { ...project } as never }))
     await act(async () => page.getByTestId('import-target-current').click())
 
-    // #845：不读 last_error 的内容，只显示通用说明；要重新选的文件仍列出。
     await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent('出了意外问题，暂时说不清原因。请再试一次。')
     await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent('secret-novel.txt')
     expect(container.textContent).not.toContain(safeFailure)
@@ -372,7 +371,6 @@ describe('current-project reference import', () => {
     expect(container.textContent).not.toContain('C:\\Users\\Private')
   })
 
-  // #845：不读 last_error 的内容。旧记录是报错原文，新记录带 author-safe 标记，两种都只显示通用说明。
   describe('续导入面板里的上次失败', () => {
     const OLD_RECORD = "ENOENT: open 'C:\\Users\\Private\\secret-novel.txt' PRIVATE_DIAGNOSTIC_123"
     const NEW_RECORD = 'author-safe:v1:zh-CN:PRIVATE_DIAGNOSTIC_123'

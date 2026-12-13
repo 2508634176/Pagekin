@@ -18,7 +18,6 @@ interface Exempted { session: ProjectSessionContext; chapterNumber: number; find
 interface LatestCheck { session: ProjectSessionContext; blueprint: BlueprintForPreflight }
 interface Notices { session: ProjectSessionContext; byChapter: ReadonlyMap<number, { findings: PreflightFinding[] }> }
 
-/** 保存蓝图之后的提示。自动预检失败不出声：提示读不出来，保存已经成功了。 */
 export function useBlueprintContinuityNotice() {
   const [notices, setNotices] = useState<Notices | null>(null)
   const [exempted, setExempted] = useState<Exempted | null>(null)

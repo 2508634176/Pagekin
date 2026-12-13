@@ -53,7 +53,7 @@ export function importGenerationFixture(cleanup: (() => void)[], chapterCount: n
     return owner
   }
   const f = { db, spy, current, openOwner, owner: openOwner('epoch-1'), chapters: Array.from({ length: chapterCount }, (_, index) => chapter(index + 1)) }
-  cleanup.push(() => { for (const owner of owners) { try { owner.suspendForProjectClose() } catch { /* 已模拟崩溃的 owner 不再收尾 */ } } db.close(); fs.rmSync(root, { recursive: true, force: true }) })
+  cleanup.push(() => { for (const owner of owners) { try { owner.suspendForProjectClose() } catch { } } db.close(); fs.rmSync(root, { recursive: true, force: true }) })
   ImportRunRepository.prepare({ runId: '长篇导入', purpose: 'reference', sourceFingerprint: 'a'.repeat(64), locale: 'zh-CN', sourceDisplay: [{ displayName: '参考小说.txt', mediaType: 'text/plain', size: 1 }], chapters: f.chapters })
   db.prepare("UPDATE import_runs SET stage='global' WHERE id='长篇导入'").run()
   return f

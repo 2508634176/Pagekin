@@ -258,7 +258,6 @@ function runProbeLibrary(script: string): string {
   )
 }
 
-// 部分 Windows runner 的卷不支持 POSIX 删除，unlink 会退回传统删除：句柄未关闭时文件名仍留在目录里（#996）。
 function deleteWithLegacySemantics(path: string): void {
   execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `
 Add-Type -TypeDefinition @'
@@ -280,8 +279,6 @@ public static class LegacyDelete {
 [LegacyDelete]::Run(${quotePowerShell(path)})`], { encoding: 'utf8' })
 }
 
-// ReFS 卷没有 POSIX 删除：探针刚执行过的 electron.exe 要过几秒才能删掉，期间删除报错，或名字挂起让 rmdir 报 ENOTEMPTY（#1010）。
-// Node 26 的 rmSync 只报根目录，所以按 electron.exe 是否还在目录里判断，不看错误里的路径。
 async function removeFixtureTree(root: string, executable: string): Promise<void> {
   const deadline = Date.now() + 30_000
   let retriedWithoutExecutable = false
@@ -599,14 +596,14 @@ describe('Windows installer smoke contract', () => {
     expect(script).toContain('Installer smoke cannot start while an existing product error dialog is open')
     expect(script).toContain('Add-AiNovelTrackedProcessTree')
     expect(script).toContain('-RequireSuccessfulTerminalRefresh')
-    expect(script).toContain('Take one final desktop snapshot')
+    expect(script).toMatch(/PostExitQuietSeconds\) \{\s*break[\s\S]{0,600}?\r?\n {4}\}\s*Assert-NoNewInstallerErrorWindow `[\s\S]{0,400}?\$process\.WaitForExit\(\)/)
     expect(script).toContain('Invoke-AiNovelUpgradeDataFixture')
     expect(script).toContain('upgrade-data-fixture.mjs')
     expect(script).toContain("[ValidateSet('seed', 'validate-legacy', 'validate')]")
     expect(script).toContain('ELECTRON_RUN_AS_NODE')
     expect(script).toContain('[string]$SettingsPath')
     expect(script).toContain('-SettingsPath $globalConfig')
-    expect(script).toContain('.vela\\vela.db')
+    expect(readFileSync(upgradeFixtureScript, 'utf8')).toContain("join(resolve(projectRoot), '.vela', 'vela.db')")
     expect(script).toContain('recent-projects.json')
     expect(script).toContain('$upgradeFixtureRoot')
     expect(script).toContain('$result.legacyTableCount -eq 11')

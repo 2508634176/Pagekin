@@ -9,8 +9,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# The companion Node launcher starts monitor-win-release-gate.ps1 before this
-# process is released, preserving its fail-closed NSIS helper classifications.
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $resolvedPlanPath = (Resolve-Path -LiteralPath $PlanPath).Path
 $resolvedEvidenceRoot = [System.IO.Path]::GetFullPath($EvidenceRoot)

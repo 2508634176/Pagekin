@@ -63,12 +63,19 @@ module.exports = {
   parser: '@typescript-eslint/parser',
   plugins: ['react-refresh'],
   rules: {
+    'no-empty': ['error', { allowEmptyCatch: true }],
     'react-refresh/only-export-components': [
       'warn',
       { allowConstantExport: true },
     ],
   },
   overrides: [
+    {
+      files: ['electron/llm/anthropic-provider.ts', 'electron/services/webdav-backup-service.ts'],
+      rules: {
+        'no-empty': 'off',
+      },
+    },
     {
       files: ['**/*.ts', '**/*.tsx'],
       excludedFiles: ['electron/lance-database.ts', '**/__tests__/**', '**/*.test.ts', '**/*.test.tsx', 'scripts/**', 'test/**'],

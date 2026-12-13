@@ -131,7 +131,7 @@ async function withFileMutex<T>(filePath: string, task: () => Promise<T>): Promi
   const currentTask = (async () => {
     try {
       await previousTask
-    } catch { /* 前置任务错误不影响后续任务启动 */ }
+    } catch { }
     return task()
   })()
 

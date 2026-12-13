@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-// Post-publication housekeeping only. Never creates or modifies a Release.
 import assert from 'node:assert/strict';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
 import { resolve, join } from 'node:path';
@@ -130,7 +129,7 @@ export async function cleanup(evidence, context, api, currentRunId, sleep = dela
     await assertSources(evidence, api, currentRunId, true);
     const path = `/actions/artifacts/${saved.id}`;
     const live = await api(path, 'GET', true);
-    if (!live) continue; // An already-absent, recorded ID is safe on a retry.
+    if (!live) continue;
     assertArtifactUnchanged(live, saved);
     await api(path, 'DELETE', true);
     let remaining = await api(path, 'GET', true);
