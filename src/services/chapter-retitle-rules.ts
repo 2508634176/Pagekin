@@ -1,21 +1,31 @@
 import { chapterTitleFitsFileName } from '../shared/chapter-title-limit'
 
 export const CHAPTER_RETITLE_SUPPLEMENT_ZH = `【按正文起名的补充】
-下面是这一章已经写好的正文。请按正文重新起 3 个章名，供作者挑选，最看好的放第一个。
-- 上面规则里「情节大纲里的章名」，在这里指【现在的章名】：它起在正文之前，可能已经对不上。不要照抄，也不要只改一两个字。
-- 你读完了全文，读者在目录里还一个字没读。章名只取正文前半已经摆出来的人、物、处境；后半才揭开的真相、反转和结局，一律不进章名。
-- 3 个章名各取正文里不同的一样东西，不要同一个意思换三种说法。
+下面是这一章已经写好的正文。请按正文重新起 3 个章名，供作者挑选。
+起名之前先想清楚两件事，写进输出的 main 和 hidden：
+- main：这一章从头到尾围着哪件事转。读完的人跟别人说起这一章，会怎么说它。只写一件，一笔带过的动作、摆设和环境细节不算。
+- hidden：这一章到后面才揭开的真相、转折和结果。没有就写「无」。
+起名时：
+- 3 个章名写的都是 main 那件事，抓住其中一直摆在人物面前的那个人、那样东西、那个地方、那句话或那件要办的事。读完的人一眼认得出说的是这一章；只在一小段里出现过的细节不当章名。
+- 章名里不能有 hidden 的内容。没读过正文的人只看章名，不会提前知道真相、转折或结果。会，就换成它指着的那样东西或那件事。
+- 最能代表整章的放第一个。3 个切入各不相同，不要同一句话换三种说法。
+- 上面规则里「情节大纲里的章名」，在这里指【现在的章名】：它起在正文之前，可能已经对不上。不要照抄，也不要只改一两个字；它写的那件事就是 main 时，换一个说得更准、更完整的。
 - 句式和长短向【相邻章名】看齐。
-只输出 JSON：{"titles":["…","…","…"]}`
+只输出 JSON：{"main":"…","hidden":"…","titles":["…","…","…"]}`
 
 export const CHAPTER_RETITLE_SUPPLEMENT_EN = `[Naming from the finished text]
-Below is the finished text of this chapter. Name it again from the text: give 3 titles for the author to choose from, your first choice first.
-- Where the rules above say “chapter names in the plot outline”, read “the current title”. It was written before the text and may no longer fit. Do not copy it or change only a word or two.
-- Where the rules above mention keyEvents and suspenseHook, read “the second half of the text below” and “how the chapter ends”.
-- You have read the whole chapter; a reader looking at the table of contents has read none of it. Use only people, things and situations the first half already puts on the page. Anything revealed, reversed or settled later stays out of the title.
-- Each of the 3 titles picks a different thing from the text. Do not give one idea in three wordings.
+Below is the finished text of this chapter. Name it again from the text: give 3 titles for the author to choose from.
+First settle two things and write them into main and hidden in the output:
+- main: the one thing this chapter turns on from start to finish. How would someone who has read it refer to this chapter when telling a friend? Give one thing only. Actions, furnishings and background details mentioned in passing do not count.
+- hidden: the truths, reversals and outcomes that only come out later in this chapter. Write “none” if there are none.
+Then name it:
+- All 3 titles are about main. Take hold of the person, object, place, line or task that stays in front of the characters throughout. Someone who has read the chapter should know at a glance which one it is. A detail that appears in only one short passage is not a title.
+- Nothing from hidden may appear in a title. Someone who has not read the chapter must not learn a truth, reversal or outcome from the title alone. If they would, name the object or matter it points to instead.
+- Put the title that best stands for the whole chapter first. Each of the 3 comes at it differently; do not give one idea in three wordings.
+- Where the rules above say “chapter names in the plot outline”, read “the current title”. It was written before the text and may no longer fit. Do not copy it or change only a word or two; if what it names is main, give a title that says it more precisely and fully.
+- Where the rules above mention keyEvents and suspenseHook, read “the text below” and “how the chapter ends”.
 - Match the phrasing and length of the neighbouring titles.
-Output JSON only: {"titles":["…","…","…"]}`
+Output JSON only: {"main":"…","hidden":"…","titles":["…","…","…"]}`
 
 const CHAPTER_PREFIX = /^(?:第\s*[0-9〇零一二两三四五六七八九十百千]+\s*章|chapter\s+(?:\d+|[ivxlc]+)\b)/iu
 const WRAPPED = /^["'“‘「『《〈][^"'“”‘’「」『』《》〈〉]*["'”’」』》〉]$/u
