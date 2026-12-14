@@ -250,8 +250,13 @@ export const IMPORT_INFER_SCENARIOS = {
     const history = page.locator('.stage-content').filter({ hasText: '版本历史' })
     await history.waitFor({ state: 'visible' })
     await settle(page)
-    const historyText = await history.innerText()
-    for (const title of expected) assert.ok(historyText.includes(title), `版本历史写「${title}」`)
+    for (const [index, title] of expected.entries()) {
+      await history.locator('.stage-hist-chapter').nth(index).click()
+      const versions = history.locator('.stage-hist-versions')
+      await versions.locator('.stage-hist-eyebrow').filter({ hasText: `第 ${index + 1} 章` }).waitFor({ state: 'visible' })
+      await versions.locator('.stage-hist-timeline li[data-kind="final"]').first().waitFor({ state: 'visible' })
+      assert.equal(await versions.locator('.stage-hist-chapter-title').innerText(), title, `版本历史第 ${index + 1} 章的章名`)
+    }
     await shoot('import-infer-titles-history')
     await blueprint.open(page)
     await blueprint.planItem(page, 2).click()

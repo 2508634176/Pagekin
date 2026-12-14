@@ -336,9 +336,10 @@ describe('InferBlueprintsPerChapterCommand', () => {
   })
 
   it('参考小说的章名不写进当前作品的蓝图', async () => {
-    const { committed } = await inferTitles('reference', ['匿名信', '第2章'])
+    const { requests, committed } = await inferTitles('reference', ['匿名信', '第2章', '第3章 茶馆'])
 
-    expect(committed).toEqual(['AI 拟名1', 'AI 拟名2'])
+    expect(committed).toEqual(['AI 拟名1', 'AI 拟名2', 'AI 拟名3'])
+    expect(requests[0]).toContain('【第1章 匿名信】\n正文1\n\n【第2章】\n正文2\n\n【第3章 第3章 茶馆】\n正文3')
   })
 
   it.each([
