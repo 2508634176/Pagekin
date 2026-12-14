@@ -283,6 +283,7 @@ export const IMPORT_INFER_SCENARIOS = {
     const resumeDialog = page.getByRole('dialog', { name: '导入作者原稿' })
     const resume = resumeDialog.getByRole('button', { name: '继续导入', disabled: false })
     await resume.waitFor({ state: 'visible' })
+    assert.match(await resumeDialog.getByTestId('import-resumable-run').innerText(), /阶段：反推设定、架构与角色；/u, '停在哪一步用界面上的叫法')
     await settle(page)
     await shoot('import-infer-invalid-resume-dialog')
     await resume.click()
