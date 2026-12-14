@@ -174,9 +174,9 @@ function CandidateCard({ candidate, busy, onInstall }: {
                 return copy ? text(copy[0], copy[1], copy[2]) : reason
               }).join(text('；', '; ', '、'))}
               {local?.sourceKind === 'file' && inspection.reasons.includes('relative-reference') && text(
-                '。如果 Skill 附带 references 文件，请改用「选择文件夹」导入整个 Skill。',
-                '. If the skill ships reference files, use Choose folder to import the whole skill.',
-                '。参照ファイルが付属する場合は、「フォルダーを選択」から Skill 全体をインポートしてください。',
+                '。有附带文件时，请用「选择文件夹」导入。',
+                '. If it comes with other files, import it with Choose folder.',
+                '。付属ファイルがある場合は、「フォルダーを選択」でインポートしてください。',
               )}
             </p>
           )}

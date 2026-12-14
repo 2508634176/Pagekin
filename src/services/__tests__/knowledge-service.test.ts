@@ -27,7 +27,7 @@ describe('knowledge service native failure normalization', () => {
 describe('知识库失败显示主进程给的具体说明（#899）', () => {
   it.each([
     ['en-US', 'over 85 characters'],
-    ['ja-JP', '知識ベースを使えません'],
+    ['ja-JP', 'ナレッジベースを使えません'],
   ] as const)('%s', (locale, specific) => {
     useLocaleStore.setState({ locale: 'en-US', interfaceLocale: locale, initialized: true })
     const result = receivedIpcResult({

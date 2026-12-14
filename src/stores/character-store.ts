@@ -671,7 +671,7 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
     if (expectedRevision === null) {
       return Promise.reject(authorError(currentInterfaceLocale(), { note: note('角色名单尚未完成安全读取，已拒绝保存', 'The cast has not finished loading, so the save was refused.', '登場人物一覧の読み込みが終わっていないため、保存できません。') }))
     }
-    if (characters.some(c => !c.characterId) || new Set(characters.map(c => c.characterId)).size !== characters.length) return Promise.reject(authorError(currentInterfaceLocale(), { note: note('有角色和名单对不上，没有保存；之前的草稿仍保留。请重新生成角色。', "Some characters don't match the cast, so nothing was saved. The earlier draft is kept. Regenerate the characters.", '一部の登場人物が一覧と一致しないため、保存していません。以前の草稿は残っています。登場人物を生成し直してください。') }))
+    if (characters.some(c => !c.characterId) || new Set(characters.map(c => c.characterId)).size !== characters.length) return Promise.reject(authorError(currentInterfaceLocale(), { note: note('有角色和名单对不上，没有保存，草稿还在。请重新生成。', 'Some characters don’t match the cast, so nothing was saved. Your draft is kept. Generate again.', '一部の人物が登場人物一覧と一致せず、保存していません。草稿は残っています。もう一度生成してください。') }))
     set({ saving: true, identityBusy: true })
     const saveLedger = readCharacterDraftLedger(projectKey)
     const renames = getCharacterDraftRenames(saveLedger, projectKey)

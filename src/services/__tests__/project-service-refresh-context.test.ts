@@ -63,8 +63,8 @@ describe('ProjectService REFRESH_RESOURCE project identity', () => {
   })
 
   it.each([
-    ['SECURE_FS_HELPER_UNAVAILABLE', /文件助手.*隔离区/u],
-    ['SECURE_FS_HELPER_TIMEOUT', /文件助手.*没有回应/u],
+    ['SECURE_FS_HELPER_UNAVAILABLE', /文件助手用不了/u],
+    ['SECURE_FS_HELPER_TIMEOUT', /文件助手没回应/u],
   ])('文件助手出错（%s）时，打开作品给出专门的提示', async (code, expected) => {
     vi.spyOn(useCharacterStore.getState(), 'load').mockResolvedValue()
     vi.spyOn(useDraftStore.getState(), 'loadAllDrafts').mockResolvedValue()
@@ -311,7 +311,7 @@ describe('打开作品时的读取警告（#474）', () => {
         .mockRejectedValueOnce(new Error('草稿表读取失败'))
       const stale = await onProjectOpened(session)
       expect(stale.warnings).toHaveLength(1)
-      expect(stale.warnings[0]).toMatch(/^Could not load the draft list\. The book was switched or reopened/u)
+      expect(stale.warnings[0]).toMatch(/^Could not load the draft list\. Nothing was done: the book was switched or reopened/u)
       await expect(onProjectOpened(session)).resolves.toEqual({ warnings: ['Could not load the draft list. Something unexpected went wrong. Try again.'] })
     } finally {
       useLocaleStore.setState({ locale: previous })

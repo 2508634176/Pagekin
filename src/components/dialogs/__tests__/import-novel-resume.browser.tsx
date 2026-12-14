@@ -414,7 +414,7 @@ describe('current-project reference import', () => {
 
     it('存的码没登记时显示通用说明，不露码（#942）', async () => {
       const shown = await openWith(importRun({ stage: 'global', status: 'failed', lastFailure: { code: 'PRIVATE_DIAGNOSTIC_123' } as never }))
-      expect(shown).toContain('上次失败：这次操作没有完成，出了意外问题。请再试一次；还不行，请把这条提示反馈给我们。')
+      expect(shown).toContain('上次失败：没有完成，出了意外问题。请再试，还不行请反馈给我们。')
       expect(shown).not.toContain('PRIVATE_DIAGNOSTIC_123')
     })
   })

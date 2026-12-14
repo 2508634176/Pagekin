@@ -93,7 +93,7 @@ describe('导入取消判定不变', () => {
         useWorkflowStore.getState().cancelWorkflow(snapshot.id)
         return { success: true, idempotent: false }
       },
-      'db:import-run-complete-batch': () => masterFailure('IMPORT_RUN_EXECUTION_STALE', '这个窗口的导入已停。请到「小说拆解与仿写」继续导入。'),
+      'db:import-run-complete-batch': () => masterFailure('IMPORT_RUN_EXECUTION_STALE', '这个窗口的导入停了，可能换了窗口做。请看「小说拆解与仿写」。'),
     })
     expect(channels).toEqual(expect.arrayContaining(['db:import-run-request-cancel', 'db:import-run-complete-batch']))
     expect(ended.status).toBe('failed')
@@ -103,8 +103,8 @@ describe('导入取消判定不变', () => {
 
 describe('迁移后只回 failure 的写通道保留登记原因', () => {
   it.each([
-    ['en-US', 'zh-CN', 'The import stopped in this window. Continue the import in Novel breakdown & imitation.'],
-    ['zh-CN', 'en-US', '这个窗口的导入已停。请到「小说拆解与仿写」继续导入。'],
+    ['en-US', 'zh-CN', 'This window’s import stopped; another window may be running it. Check Novel breakdown & imitation.'],
+    ['zh-CN', 'en-US', '这个窗口的导入停了，可能换了窗口做。请看「小说拆解与仿写」。'],
   ] as const)('%s 运行在 %s 界面下检查点保存失败', async (runLocale, interfaceLocale, sentence) => {
     const { ended } = await runImport(snapshotFor(runLocale, 'knowledge'), interfaceLocale, {
       'kb:import-reference-text': () => ({ success: true, idempotent: false }),

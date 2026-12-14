@@ -460,15 +460,15 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
           try {
             await retryDirectoryCharacterSync(receipt.characterSyncOperation.operationId, expectedProjectPath, context.projectSession, context.interfaceLocale)
           } catch { throw new DirectoryPostCommitSyncError(receipt) }
-          const chapters = { start: startChapter, end: prefixEnd, from: prefixEnd + 1, to: endChapter }
+          const chapters = { end: prefixEnd, from: prefixEnd + 1, to: endChapter }
           const partial: Failure = { code: 'DIRECTORY_PARTIAL_COMMIT', note: batchResult.failure.reason === 'authentication'
             ? note('已存到第 {end} 章。API Key 无效或没余额，请查设置。',
               'Saved through chapter {end}. The API key is invalid or the account is out of credit. Check Settings.',
               '第 {end} 章まで保存しました。API Key が無効か、残高が足りません。設定で確認してください。', chapters)
             : batchResult.failure.reason === 'context_length'
-            ? note('已存到第 {end} 章。后面内容太长，请换模型或精简要求。',
-              'Saved through chapter {end}. The rest is too long; change the model or shorten your guidance.',
-              '第 {end} 章まで保存しました。続きは長すぎます。モデルを替えるか、要望を短くしてください。', chapters)
+            ? note('已存到第 {end} 章。后面太长，请精简要求或换长上下文模型。',
+              'Saved through chapter {end}. The rest is too long; shorten your guidance or use a model with a longer context.',
+              '第 {end} 章まで保存しました。続きは長すぎます。要望を短くするか、より長い入力に対応するモデルに変えてください。', chapters)
             : note('已存到第 {end} 章，第 {from}–{to} 章没写完。请接着生成。',
               'Saved through chapter {end}; chapters {from}–{to} are unfinished. Generate them next.',
               '第 {end} 章まで保存しました。第 {from}–{to} 章は未完成です。続けて生成してください。', chapters) }

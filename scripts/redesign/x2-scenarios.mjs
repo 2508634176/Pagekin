@@ -355,7 +355,7 @@ export const X2_SCENARIOS = {
       return shown
     }
     const statusShown = async (index, shot) => {
-      const line = index.getByText(/知识库这次操作出了意外问题|Something unexpected went wrong in the knowledge base/u)
+      const line = index.getByText(/知识库操作没完成|The knowledge base operation did not finish/u)
       await line.waitFor({ state: 'visible', timeout: 30_000 })
       await shoot(`kb-damaged-index-rebuild-${shot}`)
       return (await line.innerText()).trim()
@@ -387,12 +387,12 @@ export const X2_SCENARIOS = {
         'en-US': 'Could not rebuild search. The disk is full, so the knowledge base could not be written. Free up space, then try again.',
       },
       unwritable: {
-        'zh-CN': '重建检索失败：作品文件夹写不进去，可能是只读，或被同步盘、杀毒软件占用。关掉这些程序后再试一次。',
-        'en-US': 'Could not rebuild search. The book folder could not be written; it may be read-only or locked by sync or antivirus software. Close those programs, then try again.',
+        'zh-CN': '重建检索失败：写不进作品文件夹。请检查是否只读、没权限，或关掉同步盘再试。',
+        'en-US': 'Could not rebuild search. Can’t write to the book folder. Check that it isn’t read-only and you have permission, or close sync tools, then try again.',
       },
       damaged: {
-        'zh-CN': '知识库这次操作出了意外问题。请再试一次，还不行请把这条提示反馈给我们。',
-        'en-US': 'Something unexpected went wrong in the knowledge base. Try again; if it keeps happening, send us this message.',
+        'zh-CN': '知识库操作没完成。请再试，还不行请反馈给我们。',
+        'en-US': 'The knowledge base operation did not finish. Try again; if it keeps happening, please report this to us.',
       },
     }, JSON.stringify(measured))
     return measured

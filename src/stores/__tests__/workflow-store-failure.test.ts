@@ -92,7 +92,7 @@ describe('写作 Skill 快照加载失败', () => {
     useStageStore.setState({ sheet: null })
     const run = await snapshotFailedRun(() => { throw Object.assign(new Error('SECURE_FS_HELPER_UNAVAILABLE'), { code: 'SECURE_FS_HELPER_UNAVAILABLE' }) })
     expect(useStageStore.getState().sheet).toMatchObject({ kind: 'run', tab: 'active' })
-    expect(failureText(shown('zh-CN'), run.failure)).toMatch(/^作品还在.*AI 写作/)
+    expect(failureText(shown('zh-CN'), run.failure)).toMatch(/^作品还在。文件助手用不了/)
   })
 
   it('另一章正在跑时，运行侧页指到失败的这一次', async () => {

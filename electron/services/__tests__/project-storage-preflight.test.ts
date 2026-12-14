@@ -29,7 +29,7 @@ describe('project storage preflight failure seam', () => {
   it('路径过深的说明过 IPC 后按界面语言显示，旧 error 字段用同一句', () => {
     for (const [storage, zh] of [
       ['project', '路径超过 120 字符，请把作品移到 D:\\Novels 下。'],
-      ['knowledge-base', '路径超过 120 字符，知识库不可用。请移到短路径。'],
+      ['knowledge-base', '路径超过 120 字符，知识库不可用，作品能用。请移到短路径。'],
     ] as const) {
       const shown = projectStoragePreflightFailure(new ProjectStoragePreflightError(250, 120, storage))!
       expect(shown.error).toBe(zh)

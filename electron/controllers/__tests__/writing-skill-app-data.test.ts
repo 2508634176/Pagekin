@@ -321,7 +321,7 @@ describe('writing skill app-data boundary', () => {
     const result = await installLocal(picked.inspection!.candidateId) as { success: boolean; error?: string }
     expect(result.success).toBe(false)
     expect(result.error).not.toMatch(/EACCES|permission denied|[\\/]/u)
-    expect(result.error).toMatch(/inspect the skill again to retry/iu)
+    expect(result.error).toMatch(/inspect the skill again/iu)
     expect(fs.existsSync(path.join(velaHome, 'skills', 'scene-voice'))).toBe(false)
   })
 
@@ -359,7 +359,7 @@ describe('writing skill app-data boundary', () => {
   it.each([
     ['an oversized SKILL.md', { 'SKILL.md': `---\nname: huge\n---\n${'x'.repeat(65 * 1024)}` }, /64 KiB/u],
     ['a folder without SKILL.md', { 'README.md': 'not a skill' }, /no SKILL\.md/u],
-    ['an invalid skill name', { 'SKILL.md': '---\nname: My Skill\n---\nWrite.' }, /name "My Skill" is invalid/u],
+    ['an invalid skill name', { 'SKILL.md': '---\nname: My Skill\n---\nWrite.' }, /name “My Skill” can’t be used/u],
   ])('rejects %s before anything is written', async (_label, files, message) => {
     const picked = await pickLocal('folder', writeLocalSkill('bad', files))
     expect(picked).toMatchObject({ success: false, error: expect.stringMatching(message) })

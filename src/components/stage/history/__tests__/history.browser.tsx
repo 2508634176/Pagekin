@@ -266,7 +266,7 @@ describe('版本历史', () => {
     })
 
     it.each([
-      ['CHAPTER_REOPEN_ALREADY_OPEN', '这一章已有一份正在修改的重开稿'],
+      ['CHAPTER_REOPEN_ALREADY_OPEN', '这一章已有重开稿，请先定稿或放弃它。'],
       ['IPC_HANDLER_FAILED', '回退失败：出了意外问题，暂时说不清原因。请再试一次。'],
     ] as const)('%s 时显示原因并保留定稿', async (code, expected) => {
       replacedFinal()

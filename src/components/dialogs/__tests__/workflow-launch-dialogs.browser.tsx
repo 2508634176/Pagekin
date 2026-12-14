@@ -543,8 +543,68 @@ it('rejects a new 200-chapter action while retaining the entered value', async (
   await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
   await act(async () => page.getByRole('button', { name: '开始生成' }).click())
   expect(onConfirm).not.toHaveBeenCalled()
-  await expect.element(page.getByText(/请选连续的 1–10 章/)).toBeVisible()
+  await expect.element(page.getByText(/一次最多 10 章。请改「接着生成」的章数，或填起止章。/)).toBeVisible()
   await expect.element(page.getByRole('spinbutton', { name: '本次蓝图章数' })).toHaveValue(200)
+})
+
+it('选「全部 200 章」时说明一次最多几章、去哪里改', async () => {
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 200 } } as never })
+  const onConfirm = vi.fn(async () => true)
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={0} onConfirm={onConfirm} />))
+  await act(async () => page.getByRole('radio', { name: '全部 200 章' }).click())
+  await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  expect(onConfirm).not.toHaveBeenCalled()
+  await expect.element(page.getByText('一次最多 10 章。请改「接着生成」的章数，或填起止章。')).toBeVisible()
+})
+
+it.each([
+  ['起始章在已有蓝图或定稿里', 5, 1, 5, '前 4 章已有蓝图或定稿，请选第 5–20 章里的。'],
+  ['结束章超出全书', 5, 18, 22, '全书只有 20 章，请选第 5–20 章里的。'],
+  ['结束章在起始章前面', 5, 9, 7, '请选连续的 1–10 章。'],
+  ['已经排到最后一章', 21, 3, 5, '已排到最后一章。要加章，请先到「设定」调大总章数。'],
+])('起止章不能用时说明原因和能选的范围：%s', async (_name, next, from, to, expected) => {
+  authoritativeNextChapter = next
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 20 } } as never })
+  const onConfirm = vi.fn(async () => true)
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={0} onConfirm={onConfirm} />))
+  await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
+  await act(async () => page.getByRole('spinbutton', { name: '蓝图起始章' }).fill(String(from)))
+  await act(async () => page.getByRole('spinbutton', { name: '蓝图结束章' }).fill(String(to)))
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  await expect.element(page.getByText(expected, { exact: true })).toBeVisible()
+  expect(onConfirm).not.toHaveBeenCalled()
+})
+
+const LIMIT_MESSAGE = '一次最多 10 章。请改「接着生成」的章数，或填起止章。'
+const LAST_CHAPTER_MESSAGE = '已排到最后一章。要加章，请先到「设定」调大总章数。'
+const CONSECUTIVE_MESSAGE = '请选连续的 1–10 章。'
+
+it.each([
+  ['覆盖，章数填 11', { total: 10, next: 11, overwrite: true, count: '11' }, LIMIT_MESSAGE],
+  ['覆盖，章数填 2.5', { total: 10, next: 11, overwrite: true, count: '2.5' }, CONSECUTIVE_MESSAGE],
+  ['覆盖，章数留空', { total: 10, next: 11, overwrite: true, count: '' }, CONSECUTIVE_MESSAGE],
+  ['保留，章数填 5', { total: 10, next: 11, overwrite: false, count: '5' }, LAST_CHAPTER_MESSAGE],
+  ['保留，剩 2 章，章数填 11', { total: 10, next: 9, overwrite: false, count: '11' }, LIMIT_MESSAGE],
+  ['覆盖，填起止章', { total: 10, next: 11, overwrite: true, range: ['3', '5'] }, LAST_CHAPTER_MESSAGE],
+  ['覆盖，起止章超过 10 章', { total: 30, next: 5, overwrite: true, range: ['5', '15'] }, LIMIT_MESSAGE],
+  ['保留，全部章节', { total: 10, next: 11, overwrite: false }, LAST_CHAPTER_MESSAGE],
+  ['覆盖，全部章节超过 10 章', { total: 30, next: 5, overwrite: true }, LIMIT_MESSAGE],
+] as [string, { total: number; next: number; overwrite: boolean; count?: string; range?: [string, string] }, string][])('每种范围选法失败时都说对原因，不给前大后小的范围：%s', async (_name, input, expected) => {
+  authoritativeNextChapter = input.next
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: input.total } } as never })
+  const onConfirm = vi.fn(async () => true)
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={input.next - 1} onConfirm={onConfirm} />))
+  await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
+  if (input.overwrite) await act(async () => page.getByRole('button', { name: '覆盖' }).click())
+  if (input.count !== undefined) await act(async () => page.getByRole('spinbutton', { name: '本次蓝图章数' }).fill(input.count!))
+  else if (input.range) {
+    await act(async () => page.getByRole('spinbutton', { name: '蓝图起始章' }).fill(input.range![0]))
+    await act(async () => page.getByRole('spinbutton', { name: '蓝图结束章' }).fill(input.range![1]))
+  } else await act(async () => page.getByRole('radio', { name: `全部 ${input.total} 章` }).click())
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  await expect.element(page.getByText(expected, { exact: true })).toBeVisible()
+  expect(onConfirm).not.toHaveBeenCalled()
 })
 
 it.each(['outline', 'blueprint'] as const)('persists the %s target independently and accepts ten chapters with target 1000', async kind => {
@@ -621,7 +681,7 @@ it('rejects full-book generation above ten chapters and does not normalize an em
   await act(async () => { await page.getByText('全部 20 章').click(); await page.getByRole('button', { name: '开始生成' }).click() })
   expect(onConfirm).not.toHaveBeenCalled()
   await act(async () => {
-    await page.getByText('接着生成').click()
+    await page.getByRole('radio', { name: '接着生成' }).click()
     await page.getByRole('spinbutton', { name: '本次蓝图章数' }).fill('')
     await page.getByRole('button', { name: '开始生成' }).click()
   })

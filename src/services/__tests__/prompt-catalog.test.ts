@@ -359,7 +359,7 @@ it('主进程只回登记过的码时，读取被拒照码说明，不误报提�
     useLocaleStore.setState({ interfaceLocale: 'en-US', locale: 'en-US' })
     const catalog = new PromptCatalog([builtin], persistence({ loadProject: ipcPromptPersistence.loadProject }), () => session)
     const shown = await catalog.resolve(builtin.key, session).then(() => '', (error: Error) => error.message)
-    expect(shown).toBe('The book was switched or reopened. Try again in the current book.')
+    expect(shown).toBe('Nothing was done: the book was switched or reopened. Try again in the current book.')
     expect(shown).not.toContain('malformed')
   } finally {
     spy.mockRestore()
@@ -381,7 +381,7 @@ it('项目提示词读取被拒时，登记的会话说明能按界面语言显�
     useLocaleStore.setState({ interfaceLocale: 'en-US', locale: 'en-US' })
     const catalog = new PromptCatalog([builtin], persistence({ loadProject: ipcPromptPersistence.loadProject }), () => session)
     const shown = await catalog.resolve(builtin.key, session).then(() => '', (error: Error) => error.message)
-    expect(shown).toBe('The book was switched or reopened. Try again in the current book.')
+    expect(shown).toBe('Nothing was done: the book was switched or reopened. Try again in the current book.')
   } finally {
     spy.mockRestore()
     useLocaleStore.setState(original, true)
@@ -413,9 +413,9 @@ it('同时有多个项目提示词读不出或改坏时，说明列出全部文�
     expect(await shownFor(three, 'zh-CN')).toBe('没有生成，请到「设置 → 提示词模板」修好「first_chapter_draft.json, consistency_check.json, refine_chapter.json」。')
     expect(await shownFor(three, 'en-US')).toBe('Nothing was generated. Fix “first_chapter_draft.json, consistency_check.json, refine_chapter.json” in Settings > Prompt templates.')
     const five = [...three, 'summary.json', 'chapter_blueprint.json']
-    expect(await shownFor(five, 'zh-CN')).toBe('没有生成，「first_chapter_draft.json, consistency_check.json, refine_chapter.json」等 5 个提示词坏了，请到设置改。')
-    expect(await shownFor(five, 'en-US')).toBe('Nothing was generated: 5 prompts are damaged, including “first_chapter_draft.json, consistency_check.json, refine_chapter.json”. Fix them in Settings.')
-    expect(await shownFor(five, 'ja-JP')).toBe('生成されていません。「first_chapter_draft.json, consistency_check.json, refine_chapter.json」など 5 個のプロンプトが破損しています。設定で直してください。')
+    expect(await shownFor(five, 'zh-CN')).toBe('没生成。「first_chapter_draft.json, consistency_check.json, refine_chapter.json」等 5 个坏了，到「设置 → 提示词模板」改。')
+    expect(await shownFor(five, 'en-US')).toBe('Nothing was generated: 5 prompts are damaged, including “first_chapter_draft.json, consistency_check.json, refine_chapter.json”. Fix them in Settings > Prompt templates.')
+    expect(await shownFor(five, 'ja-JP')).toBe('生成されていません。「first_chapter_draft.json, consistency_check.json, refine_chapter.json」など 5 個のプロンプトが破損しています。「設定 → プロンプトテンプレート」で直してください。')
   } finally {
     warn.mockRestore()
     useLocaleStore.setState(original, true)
@@ -446,7 +446,7 @@ it('解析到项目外的提示词文件与改坏的文件一起列出；会话�
     expect(await shownWhenFirstFails({ code: 'PROJECT_FILE_OUTSIDE_PROJECT' }))
       .toBe('Nothing was generated. Fix “first_chapter_draft.json, consistency_check.json” in Settings > Prompt templates.')
     expect(await shownWhenFirstFails({ code: 'PROJECT_SESSION_STALE' }))
-      .toBe('The book was switched or reopened. Try again in the current book.')
+      .toBe('Nothing was done: the book was switched or reopened. Try again in the current book.')
   } finally {
     warn.mockRestore()
     useLocaleStore.setState(original, true)

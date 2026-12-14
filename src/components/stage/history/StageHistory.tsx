@@ -244,9 +244,9 @@ export default function StageHistory({ projectKey }: { projectKey: string }) {
                               className="stage-hist-badge"
                               data-tone="warn"
                               title={text(
-                                '此草稿生成时使用的前文来源已变化或不再是当前定稿；草稿会保留，但连续性需要复核。',
-                                'A prior source used to generate this draft changed or is no longer the current final. The draft is preserved, but its continuity needs review.',
-                                '草稿の生成に使った前章までの本文に変更があるか、現在の定稿と一致しません。草稿は保持されていますが、整合性を確認してください。',
+                                '前面的章改过，这一稿可能接不上。请核对前后文。',
+                                'An earlier chapter changed, so this draft may no longer fit. Check the continuity.',
+                                '前の章が変わったため、この草稿とつながらない可能性があります。前後の流れを確認してください。',
                               )}
                             >
                               {text('来源已过期', 'Source changed', '参照元が変更されています')}

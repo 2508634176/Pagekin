@@ -1948,7 +1948,7 @@ describe('project close lifecycle', () => {
     expect(mocks.onProjectClosed).toHaveBeenCalledWith(project('A').path)
     expect(useEditorStore.getState().tabs).toEqual([])
     const [message, options] = mocks.alertError.mock.calls.at(-1)!
-    expect(message).toMatch(/没删完[\s\S]*请手动删文件夹，再从书架移除/u)
+    expect(message).toMatch(/没删完[\s\S]*请手动删文件夹，再点「从最近项目移除…」/u)
     expect(message).not.toMatch(/PROJECT_|数据库|继续写入|已停用/u)
     expect(options).toEqual(expect.objectContaining({ title: '删除作品失败' }))
   })

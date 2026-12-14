@@ -74,8 +74,8 @@ describe('定稿后处理步骤错误', () => {
       expect(finalizationStepErrorCode(raw), code).toBe(code)
       const zhText = describeFinalizationStepError(raw, zh), enText = describeFinalizationStepError(raw, en)
       expect(zhText, code).toContain('定稿已保存')
-      expect(zhText, code).toContain('请重试或换 AI 模型')
-      expect(enText, code).toContain('Retry or switch the AI model')
+      expect(zhText, code).toContain('请重试，或给「定稿后处理」换模型')
+      expect(enText, code).toContain('Retry, or change the model for After finalizing')
       for (const text of [zhText, enText]) expect(text, code).not.toMatch(/Error invoking|FINALIZED_CHARACTER/u)
       expect(planFinalizationRetry({ kb_import: { ok: true }, chapter_notes: { ok: true }, character_cards: { ok: false, error: code } }))
         .toMatchObject({ rows: new Map([['character_cards', ['character_cards']]]), card: ['character_cards'] })
@@ -133,7 +133,7 @@ describe('定稿后处理步骤错误', () => {
       expect(plan.card).toEqual(['chapter_notes', 'character_cards'])
       const zhText = describeFinalizationStepError('GENERATION_FINALIZATION_NOTES_CHANGED', zh)
       const enText = describeFinalizationStepError('GENERATION_FINALIZATION_NOTES_CHANGED', en)
-      expect(zhText).toBe('章节要点你改过，已保留。重试会换成新的，请先复制。')
+      expect(zhText).toBe('章节要点中途变过，已保留。重试会换成新的，请先复制。')
       expect(enText).toContain('Retrying replaces them, so copy them first')
       expect(zhText).not.toContain('请重试')
       expect(enText).not.toMatch(/Try again\.$/u)
@@ -258,7 +258,7 @@ describe('#571 作品所在的磁盘不支持知识库的提交方式', () => {
     expect(finalizationStepErrorCode(raw)).toBe('KNOWLEDGE_BASE_VOLUME_UNSUPPORTED')
     const zhText = describeFinalizationStepError(raw, zh), enText = describeFinalizationStepError(raw, en)
     expect(zhText).toContain('已定稿')
-    expect(zhText).toContain('退出后作品移到 NTFS/APFS 盘')
+    expect(zhText).toContain('请退出，把作品移到 NTFS/APFS 盘，再打开。')
     expect(enText).toMatch(/chapter is final/u)
     expect(enText).toContain('move the book to an NTFS or APFS drive')
     expect(enText).not.toMatch(/\p{Script=Han}/u)
@@ -273,7 +273,7 @@ describe('#571 作品所在的磁盘不支持知识库的提交方式', () => {
   it('知识库页导入创作资料走同一个码，说明里没有定稿字样', () => {
     for (const locale of ['zh-CN', 'en-US'] as const) {
       const text = appErrorMessage(shown(locale), new Error('KNOWLEDGE_BASE_VOLUME_UNSUPPORTED'))
-      expect(text).toMatch(/NTFS/u)
+      expect(text).toMatch(/NTFS\/APFS|NTFS or APFS/u)
       expect(text).not.toMatch(/KNOWLEDGE_BASE|定稿|finalized/u)
     }
   })

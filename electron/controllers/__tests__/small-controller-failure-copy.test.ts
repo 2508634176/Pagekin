@@ -106,7 +106,7 @@ const AVATAR_FAILURES: ReadonlyArray<readonly [string, () => unknown, string]> =
 
 const CONFIG_FAILURES: ReadonlyArray<readonly [string, () => unknown, string]> = [
   ['配置文件已损坏', () => { mocks.writeConfig.mockReturnValue(false); return invoke('config:set', {}, { locale: 'en-US' }) },
-    'config.json 坏了，没有保存。请到数据目录移走它。'],
+    '没保存，config.json 坏了。请到数据文件夹移走它。'],
   ['写盘失败', () => {
     mocks.writeConfig.mockImplementation(() => { throw Object.assign(new Error("EPERM: operation not permitted, open 'C:\\config.json'"), { code: 'EPERM' }) })
     return invoke('config:set', {}, { locale: 'en-US' })

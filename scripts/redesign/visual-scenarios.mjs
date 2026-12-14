@@ -348,7 +348,7 @@ export const VISUAL_SCENARIOS = {
     assert.equal(fenced.success, true, JSON.stringify(fenced.failure))
     await app.evaluate(() => globalThis.__driveReferenceGate.release())
 
-    const failure = page.getByText('The import stopped in this window', { exact: false }).first()
+    const failure = page.getByText('This window’s import stopped', { exact: false }).first()
     await failure.waitFor({ state: 'visible', timeout: 30_000 })
     const observed = { failure: await failure.innerText(), lang: await page.evaluate(() => document.documentElement.lang) }
     await settle(page)

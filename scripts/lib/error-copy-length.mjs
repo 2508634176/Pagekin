@@ -3,7 +3,6 @@ import path from 'node:path'
 import ts from 'typescript'
 
 export const ERROR_COPY_LIMIT = 30
-export const ERROR_COPY_BASELINE_PATH = 'scripts/error-copy-length-baseline.json'
 const CATALOG_PATH = 'src/i18n/messages/zh-CN.ts'
 
 const chineseArguments = new Map([
@@ -50,7 +49,7 @@ function possibleValues(value) {
 function showsError(element) {
   return possibleValues(attribute(element, 'role')).includes('alert')
     || /var\(--danger\)|\bstage-set-error\b/u.test(attribute(element, 'className')?.getText() ?? '')
-    || possibleValues(attribute(element, 'tone')).some(tone => errorTones.has(tone))
+    || ['tone', 'data-tone'].flatMap(name => possibleValues(attribute(element, name))).some(tone => errorTones.has(tone))
 }
 
 function insideErrorDisplay(node) {
@@ -63,7 +62,7 @@ function insideErrorDisplay(node) {
       if (errorCalls.has(name) || errorSetter.test(name)) return true
       if ((name === 'addLog' || name.endsWith('.addLog')) && parent.arguments[0]?.getText().replace(/["']/gu, '') === 'error') return true
     }
-    if (ts.isPropertyAssignment(parent) && parent.initializer === child && errorProperty.test(parent.name.getText())) return true
+    if ((ts.isPropertyAssignment(parent) || ts.isVariableDeclaration(parent)) && parent.initializer === child && errorProperty.test(parent.name.getText())) return true
     if (ts.isObjectLiteralExpression(parent) && parent.properties.some(property => ts.isPropertyAssignment(property)
       && ['type', 'tone'].includes(property.name.getText()) && errorTones.has(property.initializer.getText().replace(/["']/gu, '')))) return true
     if (ts.isFunctionLike(parent) && !ts.isArrowFunction(parent)) return false
@@ -109,6 +108,9 @@ function collectInlineCopy(root) {
     const visit = node => {
       if (ts.isCallExpression(node)) {
         const callee = node.expression.getText(sourceFile)
+        if (errorCalls.has(callee) && node.arguments[0]) {
+          for (const copy of copiesIn(node.arguments[0])) if (han.test(copy)) found.push({ file, line: lineOf(sourceFile, node), copy })
+        }
         const name = callee.endsWith('.text') ? 'text' : callee
         if (chineseArguments.has(name) && (alwaysErrorCopy.has(name) || insideErrorDisplay(node))) {
           const chinese = chineseArguments.get(name).map(index => node.arguments[index]).filter(Boolean).map(copiesIn)
@@ -129,44 +131,7 @@ export function collectLongErrorCopy(root) {
     .filter(site => site.length > ERROR_COPY_LIMIT)
 }
 
-function summarize(sites) {
-  const catalog = {}
-  const inline = {}
-  for (const { key, file, length } of sites) {
-    if (key) catalog[key] = Math.max(catalog[key] ?? 0, length)
-    else inline[file] = (inline[file] ?? 0) + 1
-  }
-  return { catalog, inline }
-}
-
-function readBaseline(root) {
-  const file = path.join(root, ERROR_COPY_BASELINE_PATH)
-  return fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : { catalog: {}, inline: {} }
-}
-
-export function errorCopyViolations(root, sites = collectLongErrorCopy(root)) {
-  const current = summarize(sites)
-  const allowed = readBaseline(root)
-  const tooLong = sites.filter(({ key, file, length }) => key ? length > (allowed.catalog[key] ?? 0) : current.inline[file] > (allowed.inline[file] ?? 0))
-    .map(({ key, file, line, length, copy }) => `${file}:${line} [error-copy-too-long] ${key ? `${key} ` : ''}${length} 字：${copy.replace(/\s+/gu, ' ')}`)
-  const stale = ['catalog', 'inline'].flatMap(kind => Object.entries(allowed[kind])
-    .filter(([name, count]) => (current[kind][name] ?? 0) < count)
-    .map(([name, count]) => `${ERROR_COPY_BASELINE_PATH} [error-copy-baseline-stale] ${name}（${count} → ${current[kind][name] ?? 0}）`))
-  return [...tooLong, ...stale]
-}
-
-export function writeErrorCopyBaseline(root) {
-  const sites = collectLongErrorCopy(root)
-  const growing = errorCopyViolations(root, sites).filter(violation => violation.includes('[error-copy-too-long]'))
-  const target = path.join(root, ERROR_COPY_BASELINE_PATH)
-  if (growing.length > 0 && fs.existsSync(target)) return growing
-  const { catalog, inline } = summarize(sites)
-  const sorted = counts => Object.fromEntries(Object.entries(counts).sort(([a], [b]) => a < b ? -1 : 1))
-  fs.mkdirSync(path.dirname(target), { recursive: true })
-  fs.writeFileSync(target, `${JSON.stringify({
-    description: `中文超过 ${ERROR_COPY_LIMIT} 字的现有报错（#1271）。catalog 按键记字数，inline 按文件记条数，只减不增；改短后跑 node scripts/check-i18n-coverage.mjs --update-baseline。`,
-    catalog: sorted(catalog),
-    inline: sorted(inline),
-  }, null, 2)}\n`)
-  return []
+export function errorCopyViolations(root) {
+  return collectLongErrorCopy(root).map(({ key, file, line, length, copy }) =>
+    `${file}:${line} [error-copy-too-long] ${key ? `${key} ` : ''}${length} 字：${copy.replace(/\s+/gu, ' ')}`)
 }

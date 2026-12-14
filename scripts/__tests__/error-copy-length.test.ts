@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 const CHECKER = resolve('scripts/check-i18n-coverage.mjs')
 const CATALOG = 'src/i18n/messages/zh-CN.ts'
 const COMPONENT = 'src/components/Sample.tsx'
-const BASELINE = 'scripts/error-copy-length-baseline.json'
 const copyOf = (length: number) => '字'.repeat(length)
 let root: string
 
@@ -16,8 +15,8 @@ function write(file: string, content: string) {
   writeFileSync(join(root, file), content)
 }
 const catalog = (entries: Record<string, string>) => write(CATALOG, `export const zhCN = ${JSON.stringify(entries)}\n`)
-function check(...args: string[]) {
-  const result = spawnSync(process.execPath, [CHECKER, ...args], { cwd: root, encoding: 'utf8' })
+function check() {
+  const result = spawnSync(process.execPath, [CHECKER], { cwd: root, encoding: 'utf8' })
   return { status: result.status, output: result.stdout + result.stderr }
 }
 
@@ -51,6 +50,9 @@ describe('中文报错不超过 30 字', () => {
     ['写成表达式的 role', `<p role={'alert'}>{text('${copyOf(31)}', 'Long.', '長い。')}</p>`],
     ['按状态切换的 role', `<p role={failed ? 'alert' : 'status'}>{text('${copyOf(31)}', 'Long.', '長い。')}</p>`],
     ['警示框', `<Notice tone="warn">{text('${copyOf(31)}', 'Long.', '長い。')}</Notice>`],
+    ['直接传给提示的字符串', `<button onClick={() => toast.error(en ? 'Long.' : '${copyOf(31)}')} />`],
+    ['只写 data-tone 的警示', `<span data-tone="warn">{text('${copyOf(31)}', 'Long.', '長い。')}</span>`],
+    ['先存进变量的报错', `{ const saveError = text('${copyOf(31)}', 'Long.', '長い。'); return saveError }`],
   ])('组件里内联写的%s也算', (_, expression) => {
     write(COMPONENT, `export const sample = (reason: string, failed: boolean, locale: string) => ${expression}\n`)
     expect(check()).toMatchObject({ status: 1, output: expect.stringContaining(`${COMPONENT}:1 [error-copy-too-long]`) })
@@ -68,30 +70,5 @@ describe('中文报错不超过 30 字', () => {
   it('普通说明和确认框不管', () => {
     write(COMPONENT, `export const sample = () => [<p>{text('${copyOf(60)}', 'Long.', '長い。')}</p>, confirm(text('${copyOf(60)}', 'Long.', '長い。'))]\n`)
     expect(check().output).not.toContain('[error-copy-too-long]')
-  })
-
-  it('名单里的放行，再变长或同文件多一条就失败', () => {
-    const inline = `note('${copyOf(31)}', 'Long.', '長い。')`
-    catalog({ 'error.old': copyOf(40) })
-    write(COMPONENT, `export const a = ${inline}\n`)
-    expect(check('--update-baseline')).toMatchObject({ status: 0 })
-    expect(check()).toMatchObject({ status: 0 })
-    catalog({ 'error.old': copyOf(41) })
-    expect(check()).toMatchObject({ status: 1, output: expect.stringContaining('error.old 41 字') })
-    catalog({ 'error.old': copyOf(40) })
-    write(COMPONENT, `export const a = ${inline}\nexport const b = ${inline}\n`)
-    expect(check()).toMatchObject({ status: 1, output: expect.stringContaining(`${COMPONENT}:2`) })
-    const before = readFileSync(join(root, BASELINE), 'utf8')
-    expect(check('--update-baseline')).toMatchObject({ status: 1 })
-    expect(readFileSync(join(root, BASELINE), 'utf8')).toBe(before)
-  })
-
-  it('改短以后名单没跟着缩，失败；更新名单后通过', () => {
-    catalog({ 'error.old': copyOf(40) })
-    check('--update-baseline')
-    catalog({ 'error.old': copyOf(20) })
-    expect(check()).toMatchObject({ status: 1, output: expect.stringContaining('[error-copy-baseline-stale] error.old（40 → 0）') })
-    expect(check('--update-baseline')).toMatchObject({ status: 0 })
-    expect(check()).toMatchObject({ status: 0 })
   })
 })

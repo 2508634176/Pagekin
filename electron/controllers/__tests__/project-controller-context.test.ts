@@ -854,7 +854,7 @@ describe('project controller project identity', () => {
   })
 
   it.each([
-    ['PROJECT_MIGRATION_RECOVERY_REQUIRED', '不能直接打开，原项目没变。请用「导入旧项目副本」。', 'It can’t be opened directly. The original is unchanged. Use Import an old project copy.'],
+    ['PROJECT_MIGRATION_RECOVERY_REQUIRED', '不能直接打开，原项目没变。请用「导入旧项目副本」。', 'It can’t be opened directly. The original is unchanged. Use “Import an old project copy”.'],
     ['UNRECOGNIZED_SCHEMA', '无法识别项目格式，已拒绝打开。请核查创建该项目的软件和版本。', 'The project format is not recognized, so it was not opened. Check which app and version created it.'],
     ['CORRUPT_SCHEMA', '项目数据结构已损坏，已拒绝打开。请保留原件并从备份恢复。', 'The project data structure is damaged, so it was not opened. Keep the original and restore from a backup.'],
     ['NEWER_SCHEMA_READ_ONLY', '该项目由更新版本创建，已拒绝打开。请升级软件后再打开。', 'This project was created by a newer version, so it was not opened. Update the app, then open it again.'],
@@ -894,7 +894,7 @@ describe('project controller project identity', () => {
     })
     const result = await handler('project:open')({ sender: { id: 17 } }, selectedProject(ordinaryDirectory), 'request-unqualified-legacy') as { error: string }
     expect(result).not.toHaveProperty('errorCode')
-    expect(appErrorMessage(shown('en-US'), result.error)).toBe('It can’t be opened directly. The original is unchanged. Use Import an old project copy.')
+    expect(appErrorMessage(shown('en-US'), result.error)).toBe('It can’t be opened directly. The original is unchanged. Use “Import an old project copy”.')
     expect(result).toMatchObject({
       success: false,
       databaseRestored: true,

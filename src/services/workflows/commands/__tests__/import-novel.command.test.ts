@@ -1040,7 +1040,7 @@ describe('InferGlobalSettingsCommand', () => {
       step: {},
       context: createContext(),
       callbacks,
-    })).rejects.toThrow('导入没能继续，已导入的都在。请重试。')
+    })).rejects.toThrow('导入没能继续，已导入的都在。请重试，还不行请反馈。')
     expect(useProjectStore.getState().currentProject?.novelConfig.genre).toBe('玄幻')
   })
 

@@ -169,7 +169,7 @@ export const CCH_SCENARIOS = {
     await stage.openAfterRestart(page, BOOK)
     await stage.openSettings(page)
     const zh = await exportOnce(context, path.join(roots.projects, 'cch-fail-zh.ainovel'), ZH, 'alert',
-      /^作品没有改动。第 2 章「远航之2」有条审稿记录损坏，存档没生成。请把这条提示反馈给我们。$/u)
+      /^没有完成，作品没变。第 2 章「远航之2」有条审稿记录坏了，请反馈给我们。$/u)
     await shoot('cch-7-still-fails')
     return { zh }
   } },
@@ -334,7 +334,7 @@ Object.assign(CCH_SCENARIOS, {
     await panel.getByLabel('密码或应用密钥').fill('app-secret')
     await panel.getByLabel('云书标识').fill('my-book')
     await panel.getByRole('button', { name: '连接并绑定', exact: true }).click()
-    const shown = notice(page, 'alert').filter({ hasText: /^地址要以 https:\/\/ 开头，不能带 \?、# 或密码。$/u })
+    const shown = notice(page, 'alert').filter({ hasText: /^地址要以 https:\/\/ 开头，不带 \?、# 和账号密码。$/u })
     await shown.waitFor({ state: 'visible', timeout: 30_000 })
     await shoot('ec-6-cloud-endpoint')
     return { zh: (await shown.innerText()).trim() }

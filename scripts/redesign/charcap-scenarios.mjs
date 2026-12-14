@@ -279,7 +279,7 @@ export const CHARCAP_SCENARIOS = {
     await arch.selectOnly(page, ['characters'])
     await arch.startGenerate(page)
     await runSheet.openFromPalette(page)
-    const message = runSheet.sheet(page).getByText(/人物太多，模型一次写不下/u).first()
+    const message = runSheet.sheet(page).getByText(/角色太多写不下/u).first()
     await message.waitFor({ state: 'visible', timeout: 120_000 })
     const shown = await message.innerText()
     await message.scrollIntoViewIfNeeded()
@@ -287,7 +287,7 @@ export const CHARCAP_SCENARIOS = {
     const manifestRequests = fake.chats.filter(chat => manifest(chat.messages.map(item => item.content).join('\n'))).length
     const measured = { shown, manifestRequests }
     assert.equal(manifestRequests, 3, `名单请求 1 次加整份重写 2 次：${JSON.stringify(measured)}`)
-    assert.match(shown, /已有角色没有变动。人物太多，模型一次写不下：到「设置」里模型的「高级设置」调大「最大输出 Tokens」再生成，或在角色名单用「粘贴 \/ 导入角色卡」补上。/u)
+    assert.match(shown, /角色太多写不下，原角色没变。请到设置调大最大输出。/u)
     assert.doesNotMatch(shown, /[A-Z_]{8,}/u, '不露原始错误码')
     return measured
   } },

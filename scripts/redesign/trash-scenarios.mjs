@@ -162,7 +162,7 @@ TRASH_SCENARIOS['trash-ui'] = { model: true, requires: { platform: 'win32' }, se
 
   await rejectNextRestoreAsBatchUnfinished(app)
   await trash.getByRole('button', { name: '恢复' }).click()
-  await toasts(page).getByText(/这一章属于一次没写完的批量创作/u).waitFor({ state: 'visible' })
+  await toasts(page).getByText(/等批量创作写完或取消/u).waitFor({ state: 'visible' })
   await context.shoot('restore-batch-unfinished')
   await dismissToasts(page)
 

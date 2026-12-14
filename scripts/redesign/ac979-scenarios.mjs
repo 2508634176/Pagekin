@@ -35,7 +35,7 @@ export const AC979_SCENARIOS = {
     const diagnostic = (await logLine.innerText()).trim()
     await page.waitForTimeout(400)
     await shoot('ac979-executor-reason-en')
-    assert.match(diagnostic, /Blueprint inference did not finish: A single item exceeded the model's output limit\. Raise Max output tokens in the model's Advanced settings or switch to a model with a larger output limit, then try again\./u, diagnostic)
+    assert.match(diagnostic, /Blueprint inference did not finish: Too long for the model\. In Settings, raise its max output or use another model\./u, diagnostic)
     assert.doesNotMatch(diagnostic, /structured|target items/iu, '诊断里的原因不露内部用词')
     return { diagnostic }
   } },

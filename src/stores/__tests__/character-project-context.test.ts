@@ -182,7 +182,7 @@ describe('character store project context', () => {
       character('A 草稿'),
       { ...EMPTY_CARD, name: 'A 草稿', notes: '本地修改' },
     ])
-    await expect(useCharacterStore.getState().saveAll(PROJECT_A)).rejects.toThrow('有角色和名单对不上，没有保存；之前的草稿仍保留。请重新生成角色。')
+    await expect(useCharacterStore.getState().saveAll(PROJECT_A)).rejects.toThrow('有角色和名单对不上，没有保存，草稿还在。请重新生成。')
     expect(invoke.mock.calls.some(([channel]) => channel === 'db:character-roster-commit')).toBe(false)
     const persistedLedger = JSON.parse(
       useEditorStore.getState().draftLedgers[CHARACTER_DRAFT_TAB.id],

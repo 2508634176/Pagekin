@@ -319,7 +319,7 @@ export const REFS_SCENARIOS = {
     const saved = { toast: await toast.innerText(), lang: await page.evaluate(() => document.documentElement.lang) }
     await shoot('refs-kb-copy-changed-en')
     assert.equal(saved.lang, 'en-US')
-    assert.match(saved.toast, /The project copy was changed elsewhere/)
+    assert.match(saved.toast, /this entry was changed elsewhere/)
     englishOnly(saved, 'toast')
 
     assert.equal((await context.invoke(page, 'llm:save-model', EMBEDDING_MODEL)).success, true)
@@ -331,7 +331,7 @@ export const REFS_SCENARIOS = {
     await alert.waitFor({ state: 'visible', timeout: 15_000 })
     const index = { alert: await alert.innerText() }
     await shoot('refs-kb-index-damaged-en')
-    assert.match(index.alert, /search index records of this book are damaged/)
+    assert.match(index.alert, /The search index is damaged/)
     englishOnly(index, 'alert')
     return { saved, index }
   } },

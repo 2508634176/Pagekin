@@ -108,7 +108,7 @@ async function received(channel: string, args: readonly unknown[]): Promise<Rece
 }
 
 const text = (locale: 'zh-CN' | 'en-US', result: Received) => failureText(shown(locale), resultFailure(result))
-const STALE = '作品切换过或重新打开过，请在当前作品里再操作一次。'
+const STALE = '没有执行，作品切换或重新打开过。请在当前作品里再试。'
 
 beforeAll(() => registerDatabaseController())
 
@@ -166,7 +166,7 @@ describe('蓝图与作品台账失败时作者看不到主进程原文', () => {
     mocks.clear.clearGeneratedData.mockImplementation(() => { throw new Error('PROJECT_CLEAR_RESTORE_FAILED') })
     const result = await received('db:project-clear-generated-data', [{ generatedText: true }, PATH])
     expect(resultFailure(result)?.code).toBe('PROJECT_CLEAR_RESTORE_FAILED')
-    expect(text('zh-CN', result)).toBe('没清除，有章节留在 .ai-novel/trash，请移回。')
+    expect(text('zh-CN', result)).toBe('没清除，有章节留在 .ai-novel/trash，请移回作品文件夹。')
   })
 })
 

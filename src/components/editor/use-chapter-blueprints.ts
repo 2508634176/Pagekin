@@ -128,9 +128,9 @@ export function useChapterBlueprints({
       if (recovery) openPlanningRecoveryDraft(recovery, projectKey, useLocaleStore.getState().text('蓝图恢复稿', 'Blueprint recovery draft', 'ブループリントの復元稿'))
     }).catch(() => {
       if (!isCurrentProjectSession(session)) return
-      toast.error(useLocaleStore.getState().text('恢复稿还在，但没能打开\n\n读取时出错。请再点一次「编辑恢复稿」。',
-        'The recovery draft is still there but did not open.\n\nReading it failed. Click Edit recovery draft again.',
-        '復元稿は残っていますが、読み込めませんでした。\n\nもう一度「復元稿を編集」を選んでください。'))
+      toast.error(useLocaleStore.getState().text('恢复稿还在，没能打开\n\n请再点一次「编辑恢复稿」。',
+        'The recovery draft is still there but did not open.\n\nClick Edit recovery draft again.',
+        '復元稿は残っていますが、開けませんでした。\n\nもう一度「復元稿を編集」を選んでください。'))
     })
   }, [projectKey])
   const addLog = useWorkflowStore.getState().addLog

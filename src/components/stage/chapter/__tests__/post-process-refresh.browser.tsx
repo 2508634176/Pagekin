@@ -20,8 +20,8 @@ const render = (busy: boolean) => act(async () => root!.render(
   <PostProcessSteps chapterNumber={3} publication={undefined} busy={busy} onRetryStep={vi.fn()} onRetryFailed={vi.fn()} onRetryPublication={vi.fn()} />,
 ))
 
-const KB_UNAVAILABLE = '知识库不可用：Windows 原生组件加载失败。请重新安装或下载完整发布包。'
-const SESSION_STALE = '作品切换过或重新打开过，请在当前作品里再操作一次。'
+const KB_UNAVAILABLE = '知识库用不了，书童缺少组件。请重新安装书童。'
+const SESSION_STALE = '没有执行，作品切换或重新打开过。请在当前作品里再试。'
 const failedWith = (errorMsg: string) => ({ steps: [
   { stepKey: 'chapter_notes', label: '章节剧情要点', ok: true },
   { stepKey: 'character_cards', label: '角色状态更新', ok: false, attemptCount: 1, errorMsg },
@@ -78,7 +78,7 @@ it('#702 步骤表外、已登记的码：落库的裸码和带 IPC 包装的码
 it('两张表都有的码仍按后处理步骤说明，英文界面同样', async () => {
   backend.state.postProcess = failedWith('KNOWLEDGE_BASE_VOLUME_UNSUPPORTED')
   await render(false)
-  await expect.element(page.getByText(/没进知识库/u)).toBeVisible()
+  await expect.element(page.getByText(/把作品移到 NTFS\/APFS 盘/u)).toBeVisible()
 
   useLocaleStore.setState({ locale: 'en-US' })
   backend.state.postProcess = failedWith('FINALIZATION_GENERATION_INCOMPLETE')

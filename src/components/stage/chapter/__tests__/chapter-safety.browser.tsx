@@ -417,8 +417,8 @@ describe('标签与外壳', () => {
   })
 
   it.each([
-    ['zh-CN', '删除正文后的清理没有完成', '知识库没有确认这一章的资料已删除。请稍后在这一章的页面里重试清理。', '知识库不可用：Windows 原生组件加载失败。'],
-    ['en-US', 'Cleanup after deleting the manuscript is unfinished', "The knowledge base did not confirm that this chapter's entry was removed.", 'The knowledge base is unavailable because'],
+    ['zh-CN', '删除正文后的清理没有完成', '这一章的知识库资料没确认删掉，请过会儿重试清理。', '知识库用不了，书童缺少组件。请重新安装书童。'],
+    ['en-US', 'Cleanup after deleting the manuscript is unfinished', "Could not confirm that this chapter’s knowledge base entries were removed. Retry the cleanup later.", 'The knowledge base is unavailable: a component is missing. Reinstall Pagekin.'],
   ] as const)('删除清理提示把主进程记下的错误码按界面语言说明，系统原文不显示（%s，#474）', async (locale, title, knowledgeReason, nativeReason) => {
     useLocaleStore.setState({ locale })
     backend.state.incompleteDeletions = [

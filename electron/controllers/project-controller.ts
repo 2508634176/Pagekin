@@ -416,9 +416,9 @@ export function registerProjectController(options: ProjectControllerOptions = {}
         '先に変更を保存し、旧版のアプリと、このプロジェクトを同期または編集中のアプリを閉じてください。',
       ),
       detail: text(
-        '导入时别打开旧项目。旧项目会保留，之后两份各改各的。',
-        'Don’t open the old project during the import. It is kept, and later changes do not sync between the two.',
-        '取り込み中は旧プロジェクトを開かないでください。旧プロジェクトは残り、以降の変更は同期しません。',
+        '导入时别打开旧项目。旧项目会保留，和导入的那份不会同步。',
+        'Don’t open the old project during the import. It is kept, and the imported copy does not sync with it.',
+        '取り込み中は旧プロジェクトを開かないでください。旧プロジェクトは残り、取り込んだコピーとは同期しません。',
       ),
     })
     if (confirmation.response !== 1) return { state: 'cancelled' as const }

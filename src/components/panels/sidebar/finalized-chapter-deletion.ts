@@ -32,7 +32,7 @@ interface DeletionSurfaceConfig {
   confirmation: string
   confirmationTitle: string
   success: string
-  partialFailure: (error: string) => string
+  partialFailure: string
   refreshDrafts: (
     projectPath: string,
     chapterNumber: number,
@@ -45,9 +45,6 @@ function deletionSurfaceConfig(
   displayName: string,
   text: LocalizedText,
 ): DeletionSurfaceConfig {
-  const retryWhere = '在这一章的页面里'
-  const retryWhereEn = 'on this chapter’s page'
-  const retryWhereJa = 'この章のページで'
   const consequence = [
     '正文和全部版本会移到回收站，可以随时恢复。',
     '后面的章节如果用到了这一章的情节，可能要跟着改。',
@@ -68,10 +65,10 @@ function deletionSurfaceConfig(
     `Moved “${displayName}” to the trash. You can restore it any time.`,
     `「${displayName}」をゴミ箱に移しました。いつでも復元できます。`,
   )
-  const partialFailure = (error: string) => text(
-    `这一章已移到回收站，但正文文件或知识库还没清理完：${error}。请${retryWhere}点「重试清理」。`,
-    `The chapter moved to the trash, but its manuscript file or knowledge base entry is not fully cleaned up: ${error}. Choose “Retry cleanup” ${retryWhereEn}.`,
-    `この章をゴミ箱に移しましたが、本文ファイルまたはナレッジベースの片付けが完了していません（${error}）。${retryWhereJa}「片付けを再試行」を押してください。`,
+  const partialFailure = text(
+    `已进回收站，正文文件或知识库没清完。到这一章点「重试清理」。`,
+    `Moved to the trash, but the manuscript file or knowledge base is not fully cleaned up. Click “Retry cleanup” on this chapter’s page.`,
+    `ゴミ箱に移しましたが、本文ファイルかナレッジベースの片付けが終わっていません。この章のページで「片付けを再試行」をクリックしてください。`,
   )
   const configs: Record<DeletionSurface, DeletionSurfaceConfig> = {
     draft: {
@@ -140,7 +137,7 @@ async function finishCommittedDeletion(
   if (result.success) {
     toast.success(config.success)
   } else {
-    toast.warning(config.partialFailure(failureText(currentInterfaceLocale(), resultFailure(result))), 8000)
+    toast.warning(config.partialFailure, 8000)
   }
   return result
 }

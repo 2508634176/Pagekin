@@ -6,7 +6,7 @@ import path from 'node:path'
 import { chooseProjectDirectoryGrant } from '../project-directory-grant.mjs'
 import * as stage from './pages/stage.mjs'
 import { seedStageSample } from './scenarios.mjs'
-import { STAGE_SAMPLE } from './stage-sample.mjs'
+import { STAGE_SAMPLE, stageChapterTitle } from './stage-sample.mjs'
 
 const BOOK = STAGE_SAMPLE.name
 const OTHER_BOOK = '雾港来信'
@@ -159,7 +159,7 @@ export const AUTOSAVE_SCENARIOS = {
     await typeAtEnd(page, '不要的一句。')
     await waitStored(roots, '不要的一句。')
     await stage.stageButton(page, '设定').click()
-    await stage.closeOtherTabButtons(page, '设定').filter({ hasNotText: '第 3 章' }).last().click()
+    await stage.closeTabButton(page, `第 4 章 · ${stageChapterTitle(4)}`).click()
     await page.getByRole('dialog', { name: '放弃未保存的修改？' }).getByRole('button', { name: /放弃/ }).click()
     await until(() => stored(roots).length === 0, '放弃后留存删除')
     await context.restart({ killed: true })
@@ -243,7 +243,7 @@ export const AUTOSAVE_SCENARIOS = {
     await stage.openChapter(context.page, 4)
     assert.equal(await unsaved(context.page).count(), 0)
   } },
-  'autosave-unreadable': { model: false, setup: seedStageSample, run: async context => {
+  'autosave-newer': { model: false, setup: seedStageSample, run: async context => {
     const { roots } = context
     await stage.openChapter(context.page, 4)
     await typeAtEnd(context.page, '断电前写的一句。')
@@ -252,13 +252,35 @@ export const AUTOSAVE_SCENARIOS = {
     const [file] = storedFiles(roots, '.json')
     const newer = JSON.stringify({ version: 2, 内容: '断电前写的一句。' })
     fs.writeFileSync(file, newer)
-    await reopenWithNotice(context, '上次没保存的内容来自新版书童。请随时保存，更新后再打开。', 'autosave-unreadable-notice')
+    await reopenWithNotice(context, '上次没保存的内容来自新版书童。请随时保存，更新后再打开。', 'autosave-newer-notice')
     await stage.openChapter(context.page, 4)
     await typeAtEnd(context.page, '重开后写的。')
     await context.page.waitForTimeout(4_000)
     assert.equal(fs.readFileSync(file, 'utf8'), newer)
     await stage.saveProse(context.page)
     assert.equal(fs.readFileSync(file, 'utf8'), newer)
+  } },
+  'autosave-unreadable': { model: false, setup: seedStageSample, run: async context => {
+    const { roots } = context
+    await stage.openChapter(context.page, 4)
+    await typeAtEnd(context.page, '断电前写的一句。')
+    const typed = await proseText(context.page)
+    await waitStored(roots, '断电前写的一句。')
+    await context.restart({ killed: true })
+    const [file] = storedFiles(roots, '.json')
+    const kept = fs.readFileSync(file)
+    fs.rmSync(file)
+    fs.mkdirSync(file)
+    await reopenWithNotice(context, '上次没保存的内容暂时取不回。请随时保存，重新打开会再试。', 'autosave-unreadable-notice')
+    await stage.openChapter(context.page, 4)
+    assert.ok(!(await proseText(context.page)).includes('断电前写的一句。'))
+    await context.restart({ killed: true })
+    assert.deepEqual(fs.readdirSync(path.dirname(file)), [path.basename(file)])
+    fs.rmdirSync(file)
+    fs.writeFileSync(file, kept)
+    await reopen(context.page)
+    await unsaved(context.page).waitFor({ state: 'visible' })
+    assert.equal(await proseText(context.page), typed)
   } },
   'autosave-damaged': { model: false, setup: seedStageSample, run: async context => {
     const { roots } = context

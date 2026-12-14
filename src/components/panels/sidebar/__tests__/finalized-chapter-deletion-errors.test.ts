@@ -37,8 +37,8 @@ afterEach(() => { useLocaleStore.setState({ locale: originalLocale }) })
 
 describe('删除定稿失败时的说明', () => {
   it.each([
-    ['zh-CN', '删除失败', '作品切换过或重新打开过'],
-    ['en-US', 'Delete failed', 'The book was switched or reopened'],
+    ['zh-CN', '删除失败', '没有执行，作品切换或重新打开过'],
+    ['en-US', 'Delete failed', 'Nothing was done: the book was switched or reopened'],
   ] as const)('%s 界面：会话失效码显示登记的说明，未登记的码和没有原因时用通用说明', async (locale, heading, stale) => {
     useLocaleStore.setState({ locale })
     for (const [error, detail] of [
@@ -67,13 +67,13 @@ describe('删除定稿章之后的提示用作者看得懂的话', () => {
     ['zh-CN', 'draft', '重试清理'],
     ['en-US', 'manuscript', 'Retry cleanup'],
     ['en-US', 'draft', 'Retry cleanup'],
-  ] as const)('%s 界面的 %s 入口：清理没做完时说明哪些还没清理、去哪里重试，不出现内部术语', async (locale, surface, retry) => {
+  ] as const)('%s 界面的 %s 入口：清理没做完时说明章节已进回收站、去哪里重试，不出现内部术语', async (locale, surface, retry) => {
     useLocaleStore.setState({ locale })
     committed({ success: false, failure: { code: 'CHAPTER_DELETE_CLEANUP_INCOMPLETE' } })
     await deleteFinalizedChapter({ ...input, surface })
     const [message] = mocks.toast.warning.mock.calls[0] as [string]
     expect(message).toContain(retry)
-    expect(message).toContain(translate(locale, 'error.chapterDeleteCleanupIncomplete'))
+    expect(message).toMatch(/已进回收站，正文文件或知识库没清完|Moved to the trash, but the manuscript file or knowledge base is not fully cleaned up/u)
     expect(message).not.toMatch(JARGON)
   })
 
