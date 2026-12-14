@@ -34,7 +34,7 @@ Wrangler 用固定版本，命令里的版本号和 `export-summary.mjs` 保持�
 - 用浏览器打开 `/report`，看到 404 页面，不下载文件。
 - 控制台里这个 Worker 的日志、追踪和问题报告都关着，没有 `workers.dev` 地址和预览地址。
 
-停止接收时，把 `wrangler.jsonc` 里的 `COLLECTION_STOPPED` 改成 `"true"`，再部署一次。不要只在控制台改，下次部署会被配置文件覆盖。
+停止接收不可恢复：参与过的软件收到 410 后删掉本机记录并永久停发，改回配置也不会再发，作者也开不回来。临时停用不要用它。确定不再接收时，把 `wrangler.jsonc` 里的 `COLLECTION_STOPPED` 改成 `"true"`，再部署一次。不要只在控制台改，下次部署会被配置文件覆盖。
 
 ## 看数据
 

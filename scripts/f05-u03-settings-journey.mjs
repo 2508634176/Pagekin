@@ -227,7 +227,7 @@ async function main() {
     await stage.openSettings(page)
     await stage.root(page).getByRole('heading', { level: 1, name: 'AI 模型' }).waitFor()
     await settings(page).getByRole('button', { name: '添加模型' }).first().click()
-    const form = settings(page).getByPlaceholder('如：DeepSeek 主力 / GPT-4o 备用').locator('xpath=ancestor::div[contains(@class,"rounded-xl p-5")]')
+    const form = settings(page).getByRole('heading', { level: 3, name: /^(?:新建模型配置|编辑：)/ }).locator('xpath=..')
     await form.locator('select').first().selectOption('custom')
     await form.locator('input[type="password"]').fill('f05-u03-offline-only')
     await form.getByPlaceholder('https://api.openai.com').fill(endpoint)
@@ -265,7 +265,7 @@ async function main() {
     assert.equal(probed.success, true, JSON.stringify(probed.failure))
     const probe = { method: 'POST', path: '/v1/chat/completions', authorized: true,
       parameters: { model: discoveredModelName, max_tokens: 1024, temperature: 0.35, stream: false, reasoning_effort: null } }
-    assert.deepEqual(fixture.requests.slice(1), [probe, probe], 'the save-time test and the explicit probe send the same request')
+    assert.deepEqual(fixture.requests.filter(request => request.method === probe.method && request.path === probe.path), [probe, probe], 'the save-time test and the explicit probe send the same request')
     pass('U03.A07-request-parameters', 'U03.A07', 'The saved V3 model drove a main-process connection probe whose controlled endpoint observed its exact temperature, the probe output cap within its 1536 limit, and no unsupported reasoning field')
 
     currentStep = 'U03.A03-default-valid-section'

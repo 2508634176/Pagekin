@@ -24,7 +24,7 @@ export async function openFromPalette(page) {
 }
 
 export async function waitForRunDone(page, timeout = 90_000) {
-  await lastRun(page).getByText(/已完成|Complete/).waitFor({ state: 'visible', timeout })
+  await lastRun(page).and(page.locator('[data-state="completed"]')).waitFor({ state: 'visible', timeout })
   await waitForCompletionToast(page)
 }
 

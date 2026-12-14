@@ -14,6 +14,7 @@ import { STAGE_SAMPLE } from './stage-sample.mjs'
 
 const CHAT_WORDS = /AI Agent|Agent 面板|写作助手|切换回 Agent|恢复此助手任务|聊天|assistant|\bchat\b|\bagent\b/i
 const { OUTPUT_TEXT } = runSheet
+const NEXT_CHAPTER_PROSE = '林岚推开守塔人的木门，屋里只剩一盏快要燃尽的油灯。桌上的日志翻到昨夜那页，墨迹未干，写着三个陌生的名字。她逐个抄下，听见楼梯上传来缓慢的脚步，便吹熄了灯，把日志藏进怀里。'
 
 function everyName(page) {
   return page.evaluate(() => [document.body.innerText,
@@ -205,6 +206,7 @@ export const RUN_SCENARIOS = {
     return { requestsWhenPaused: pausedAt }
   }, after: async ({ page, fake }) => {
     const pausedAt = fake.requests.length
+    fake.replyReview(prompt => prompt.includes('只写短细纲') ? null : NEXT_CHAPTER_PROSE)
     await runSheet.sheet(page).getByRole('button', { name: '继续批量创作' }).click()
     await runSheet.waitForRunDone(page, 120_000)
     assert.ok(fake.requests.length > pausedAt, '继续后写了下一章')
@@ -447,6 +449,8 @@ export const RUN_SCENARIOS = {
     await card.waitFor({ state: 'visible', timeout: 5000 })
     return { active, card: (await card.innerText()).replace(/\s+/g, ' ').slice(0, 160) }
   }, after: async ({ page, fake }) => {
+    let proses = 0
+    fake.replyReview(prompt => prompt.includes('只写短细纲') || ++proses < 2 ? null : NEXT_CHAPTER_PROSE)
     fake.gate.release()
     await runSheet.waitForRunDone(page, 120_000)
   } },

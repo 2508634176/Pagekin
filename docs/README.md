@@ -6,6 +6,8 @@
 
 - [中文使用说明](../README.md)介绍安装、写作、模型配置、旧项目导入和备份。[中文副本](../README_zh.md)保持相同内容。
 
+- [使用指南](guide/)分四篇：功能（[中文](guide/features.zh.md)、[English](guide/features.en.md)）、安装（[中文](guide/install.zh.md)、[English](guide/install.en.md)）、模型（[中文](guide/models.zh.md)、[English](guide/models.en.md)）、数据与常见问题（[中文](guide/faq.zh.md)、[English](guide/faq.en.md)）。
+
 - [English user guide](../README_en.md) covers the same desktop behavior in English.
 
 - [1.2.0 预览版更新说明](../.release/notes/v1.2.0-Preview.md)记录该历史版本的变化。
