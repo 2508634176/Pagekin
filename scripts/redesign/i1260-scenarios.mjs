@@ -13,7 +13,7 @@ import { seedStageSample } from './scenarios.mjs'
 import { STAGE_SAMPLE, stageChapterTitle } from './stage-sample.mjs'
 
 const COPY = {
-  'zh-CN': { more: '更多操作', item: '改章名…', dialog: '改章名', use: '用这个章名', retry: '重试', finalizeItem: '定稿…' },
+  'zh-CN': { item: '改章名…', dialog: '改章名', use: '用这个章名', retry: '重试', finalizeItem: '定稿…' },
   'en-US': { more: 'More actions', item: 'Rename chapter…', dialog: 'Rename chapter', own: 'Your own title', sample: 'The Third Bell', modelGone: 'The chosen AI model is unavailable. Choose another.', finalizeItem: 'Finalize…', finalizeDialog: 'Finalize chapter 4?', openBook: stage.openFromLibraryEn },
   'ja-JP': { more: 'その他の操作', item: '章タイトルを変更…', dialog: '章タイトルを変更', own: '自分で付ける章タイトル', sample: '三度目の鐘', modelGone: '選んだAIモデルは使えません。選び直してください。', finalizeItem: '定稿…', finalizeDialog: '第4章を定稿しますか？', openBook: stage.openFromLibraryJa },
 }
@@ -49,12 +49,6 @@ async function leaveForSettings(page, { newModel }) {
   assert.equal(await page.locator('[role="dialog"]').count(), 0, '返回后不自己弹窗')
 }
 
-async function menuItems(page, copy = ZH) {
-  await chapterView.view(page).getByRole('button', { name: copy.more }).click()
-  await page.getByRole('menuitem').first().waitFor({ state: 'visible' })
-  return (await page.getByRole('menuitem').allInnerTexts()).map(item => item.split('\n')[0])
-}
-
 const translated = locale => ({ model: true, setup, run: async context => {
   const { page, invoke, reload, shoot } = context
   const copy = COPY[locale]
@@ -62,7 +56,7 @@ const translated = locale => ({ model: true, setup, run: async context => {
   await reload()
   await copy.openBook(page, STAGE_SAMPLE.name)
   await chapterView.view(page).waitFor({ state: 'visible' })
-  await menuItems(page, copy)
+  await chapterView.menuItems(page, copy.more)
   await page.getByRole('menuitem', { name: copy.item }).click()
   await dialog(page, copy).getByRole('radio').nth(4).waitFor({ state: 'visible' })
   await shoot(`i1260-choose-${locale}`)
@@ -70,12 +64,12 @@ const translated = locale => ({ model: true, setup, run: async context => {
   await shoot(`i1260-own-${locale}`)
   await page.keyboard.press('Escape')
   assert.equal((await invoke(page, 'llm:delete-model', FAKE_MODEL.id)).success, true)
-  await menuItems(page, copy)
+  await chapterView.menuItems(page, copy.more)
   await page.getByRole('menuitem', { name: copy.item }).click()
   await dialog(page, copy).getByText(copy.modelGone).waitFor({ state: 'visible', timeout: 60_000 })
   await shoot(`i1260-model-gone-${locale}`)
   await page.keyboard.press('Escape')
-  await menuItems(page, copy)
+  await chapterView.menuItems(page, copy.more)
   await page.getByRole('menuitem', { name: copy.finalizeItem }).click()
   await page.getByRole('dialog', { name: copy.finalizeDialog }).waitFor({ state: 'visible' })
   return { locale }
@@ -84,7 +78,7 @@ const translated = locale => ({ model: true, setup, run: async context => {
 export const I1260_SCENARIOS = {
   'i1260-retitle': { model: true, setup, run: async context => {
     const { page, fake, shoot } = context
-    assert.ok((await menuItems(page)).includes(ZH.item))
+    assert.ok((await chapterView.menuItems(page)).includes(ZH.item))
     await shoot('i1260-menu')
     fake.gate.hold()
     await page.getByRole('menuitem', { name: ZH.item }).click()
@@ -151,9 +145,9 @@ export const I1260_SCENARIOS = {
   } },
   'i1260-retry': { model: true, setup, run: async context => {
     const { page, fake } = context
-    for (const [name, message, answer] of [
-      ['unreachable', '连不上 AI 模型，请检查网络或「设置 → 网络代理」。', request => request.socket.destroy()],
-      ['server-error', 'AI 模型报错（HTTP 500），请过几分钟重试。', (_request, response) => response.writeHead(500, { 'Content-Type': 'application/json' }).end('{"error":{"message":"busy"}}')],
+    for (const [name, message, settingsPage, answer] of [
+      ['unreachable', '连不上 AI 模型，请检查网络或「设置 → 网络代理」。', /^网络代理/u, request => request.socket.destroy()],
+      ['server-error', 'AI 模型报错（HTTP 500），请过几分钟重试。', null, (_request, response) => response.writeHead(500, { 'Content-Type': 'application/json' }).end('{"error":{"message":"busy"}}')],
     ]) {
       fake.setScenarioRequestHandler((request, response) => {
         if (request.url !== '/v1/chat/completions') return false
@@ -163,7 +157,15 @@ export const I1260_SCENARIOS = {
       await chapterView.more(page, ZH.item)
       await dialog(page).getByText(message, { exact: true }).waitFor({ state: 'visible', timeout: 120_000 })
       await context.shoot(`i1260-${name}`)
-      assert.equal(await dialog(page).getByRole('button', { name: '去设置', exact: true }).count(), 0)
+      if (settingsPage) {
+        await press(page, '去设置')
+        await stage.settingsNav(page).waitFor({ state: 'visible' })
+        assert.match(await stage.currentSettingsPage(page), settingsPage)
+        await context.shoot(`i1260-${name}-settings`)
+        await stage.closeSettings(page)
+        await chapterView.more(page, ZH.item)
+        await dialog(page).getByText(message, { exact: true }).waitFor({ state: 'visible', timeout: 120_000 })
+      } else assert.equal(await dialog(page).getByRole('button', { name: '去设置', exact: true }).count(), 0)
       await ownTitle(page).fill('作者自己写的章名')
       fake.setScenarioRequestHandler(null)
       await press(page, ZH.retry)
@@ -211,7 +213,7 @@ export const I1260_SCENARIOS = {
   'i1260-finalized-no-entry': { model: true, setup, run: async context => {
     const { page } = context
     await openChapter(page, 1)
-    const items = await menuItems(page)
+    const items = await chapterView.menuItems(page)
     assert.ok(items.length > 0 && !items.includes(ZH.item), `已定稿的章不能改章名：${JSON.stringify(items)}`)
     return { items }
   } },
