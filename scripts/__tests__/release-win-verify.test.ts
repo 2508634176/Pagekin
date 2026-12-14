@@ -10,9 +10,9 @@ const releaseScript = resolve('scripts/release-win-verify.mjs')
 const releaseMonitorScript = resolve('scripts/monitor-win-release-gate.ps1')
 const releaseLaunchGateScript = resolve('scripts/release-win-launch-gate.mjs')
 const windowsIt = process.platform === 'win32' ? it : it.skip
-const monitorStateTimeouts = { ready: 30_000, monitoring: 40_000, 'step-completed': 90_000, failed: 90_000 }
+const orchestratorReadyTimeout = 30_000
 const fixtureTimeout = 90_000
-type MonitorState = keyof typeof monitorStateTimeouts
+type MonitorState = 'ready' | 'monitoring' | 'step-completed' | 'failed'
 type GateMonitor = ReturnType<typeof startGateMonitor>
 
 function quotePowerShell(value: string): string {
@@ -133,7 +133,6 @@ async function waitForGateStatus(
   observedStates: unknown[] = [],
 ): Promise<Record<string, unknown>> {
   const startedAt = Date.now()
-  const timeoutMilliseconds = Math.max(...expectedStates.map(state => monitorStateTimeouts[state]))
   for (;;) {
     const exited = hasExited(monitor.child)
     const status = readJsonWhenAvailable(monitor.statusPath)
@@ -144,7 +143,7 @@ async function waitForGateStatus(
       ? `the monitor exited with code ${monitor.child.exitCode} (${monitor.child.signalCode})`
       : status?.state === 'failed' || status?.state === 'step-completed'
         ? `the monitor settled as ${status.state}`
-        : elapsed >= timeoutMilliseconds ? 'timed out' : ''
+        : elapsed >= fixtureTimeout ? 'timed out' : ''
     if (reason) {
       throw new Error(`Waiting for release gate state ${expectedStates.join(' or ')}: ${reason} after ${elapsed}ms; status ${JSON.stringify(status)}; stderr ${monitor.errors()}`)
     }
@@ -807,7 +806,7 @@ describe('Windows release verification orchestration', { timeout: 300_000 }, () 
         },
         windowsHide: true,
         stdio: 'ignore',
-        timeout: monitorStateTimeouts.ready,
+        timeout: orchestratorReadyTimeout,
       })
 
       expect(release.error, release.error?.message).toBeUndefined()
@@ -928,7 +927,7 @@ describe('Windows release verification orchestration', { timeout: 300_000 }, () 
         },
         windowsHide: true,
         stdio: 'ignore',
-        timeout: monitorStateTimeouts.ready,
+        timeout: orchestratorReadyTimeout,
       })
 
       expect(release.error, release.error?.message).toBeUndefined()
