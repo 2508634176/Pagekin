@@ -307,8 +307,8 @@ describe('RecoveryCandidateRepository project-local seam', () => {
     try { RecoveryCandidateRepository.resolve(recorded.candidateId, 'continued') } catch (error) { failure = error }
 
     expect(String(failure)).toBe('Error: RECOVERY_CANDIDATE_NOT_PENDING')
-    expect(displayedErrorMessage(shown('zh-CN'), String(failure))).toBe('这份恢复稿已经处理过（已采用或已丢弃），请刷新后再看。')
-    expect(displayedErrorMessage(shown('en-US'), String(failure))).toBe('This recovered draft was already handled (used or discarded). Refresh to see the current state.')
+    expect(displayedErrorMessage(shown('zh-CN'), String(failure))).toBe('这份恢复候选已经处理过（已采用或已丢弃），请刷新后再看。')
+    expect(displayedErrorMessage(shown('en-US'), String(failure))).toBe('This recovery candidate was already handled (used or discarded). Refresh to see the current state.')
   })
 })
 

@@ -17,7 +17,7 @@ import { captureProjectSession, isProjectSessionCurrent } from '../../project-se
 import { toast } from '../../ui/Toast'
 import { renameChapterTabs } from './chapter-tab-routing'
 
-export const recoveryPendingText = (text: LocalizedText) => text('有恢复稿没处理。用完后到「运行」放弃，再改章名。', 'A recovery draft is pending. When done with it, discard it in Run, then rename.', '未処理の復元稿があります。使い終えたら「実行」で破棄してから変更してください。')
+export const recoveryPendingText = (text: LocalizedText) => text('有恢复候选没处理。用完后到「运行」放弃，再改章名。', 'A recovery candidate is pending. When done with it, discard it in Run, then rename.', '未処理の復元候補があります。使い終えたら「実行」で破棄してから変更してください。')
 
 const RENAME_FAILED = note('章名没改成，请再试一次。', 'Title not changed. Try again.', '変更できませんでした。もう一度お試しください。')
 

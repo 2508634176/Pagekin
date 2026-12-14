@@ -33,6 +33,7 @@ import { note } from '../../shared/failure'
 import { captureProjectSession, isProjectSessionCurrent } from '../project-session-gate'
 import { randomUUID } from '../../utils/id'
 import { pluralEn } from '../../shared/plural-en'
+import { importStageName } from '../../shared/run-step-names'
 import { useDraftUnits } from '../../hooks/useDraftUnits'
 import { resolveWritingLanguage, type WritingLanguage } from '../../shared/writing-language'
 
@@ -97,6 +98,7 @@ export default function ImportNovelDialog({ open, onClose }: ImportNovelDialogPr
   const resumableRun = resumableRuns.find(run => run.id === selectedResumableRunId)
     ?? resumableRuns[0]
     ?? null
+  const resumableStage = resumableRun ? importStageName(currentInterfaceLocale(), resumableRun.stage) : ''
   const resumableFailure = resumableRun?.status === 'failed' ? failureText(currentInterfaceLocale(), wireFailure(resumableRun.lastFailure)) : ''
   const resumableRunIsActive = resumableRun
     ? activeWorkflows.some(workflow => workflow.id === resumableRun.id)
@@ -701,9 +703,9 @@ export default function ImportNovelDialog({ open, onClose }: ImportNovelDialogPr
               </div>
               <div className="text-xs" style={{ color: 'var(--ink-2)' }}>
                 {text(
-                  `阶段：${resumableRun.stage}；进度：${runProgress(resumableRun).completed}/${runProgress(resumableRun).total}${resumableFailure ? `；上次失败：${resumableFailure}` : ''}`,
-                  `Stage: ${resumableRun.stage}; progress: ${runProgress(resumableRun).completed}/${runProgress(resumableRun).total}${resumableFailure ? ` — ${resumableFailure}` : ''}`,
-                  `工程：${resumableRun.stage}、進捗：${runProgress(resumableRun).completed}/${runProgress(resumableRun).total}${resumableFailure ? `、前回のエラー：${resumableFailure}` : ''}`,
+                  `阶段：${resumableStage}；进度：${runProgress(resumableRun).completed}/${runProgress(resumableRun).total}${resumableFailure ? `；上次失败：${resumableFailure}` : ''}`,
+                  `Stage: ${resumableStage}; progress: ${runProgress(resumableRun).completed}/${runProgress(resumableRun).total}${resumableFailure ? ` — ${resumableFailure}` : ''}`,
+                  `工程：${resumableStage}、進捗：${runProgress(resumableRun).completed}/${runProgress(resumableRun).total}${resumableFailure ? `、前回のエラー：${resumableFailure}` : ''}`,
                 )}
               </div>
               {resumableRun.stage === 'parsing' && (resumableRun.unfinishedSourceDisplay?.length ?? 0) > 0 && (

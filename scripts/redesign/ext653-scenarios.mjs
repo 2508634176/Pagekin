@@ -270,7 +270,7 @@ export const EXT653_SCENARIOS = {
   'ext653-doc-annotation': { model: false, setup: seedWithCandidate, run: async ({ page, shoot }) => {
     const measured = {}
     await runSheet.openFromPalette(page)
-    const card = runSheet.recovery(page).getByRole('article', { name: '原始候选 · 第5章 潮汐表' })
+    const card = runSheet.recovery(page).getByRole('article', { name: '恢复候选 · 第5章 潮汐表' })
     await card.getByRole('button', { name: '继续编辑' }).click()
     await runSheet.sheet(page).getByRole('button', { name: '收起运行侧页' }).first().click()
     const prose = page.locator('.stage-doc .stage-ch-prose')

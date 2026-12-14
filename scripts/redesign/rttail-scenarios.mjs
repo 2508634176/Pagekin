@@ -94,7 +94,7 @@ export const RTTAIL_SCENARIOS = {
     await stage.tab(page, /^恢复候选/).waitFor({ state: 'visible' })
     await openChapter(page, 3)
     await chapterView.more(page, RETITLE)
-    await dialog(page).getByText('有恢复稿没处理。用完后到「运行」放弃，再改章名。').waitFor({ state: 'visible' })
+    await dialog(page).getByText('有恢复候选没处理。用完后到「运行」放弃，再改章名。').waitFor({ state: 'visible' })
     assert.equal(fake.chats.length, 0, '没有去拟章名')
     await shoot('rttail-recovery-pending')
     await dialog(page).getByRole('button', { name: '去运行', exact: true }).click()

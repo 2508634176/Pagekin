@@ -33,7 +33,7 @@ import {
 } from '../../../shared/blueprint-semantic-contract'
 import { settledBridgesOf, withSettledBridge } from '../../../shared/blueprint-bridge-fields'
 import { requireWorkflowProjectSession, workflowUiText, workflowWritingLanguage } from '../workflow-project-session'
-import { promptLanguageText } from '../../prompt-language'
+import { promptChapterHeading, promptLanguageText } from '../../prompt-language'
 import { retryDirectoryCharacterSync } from '../directory-character-sync-recovery'
 import { WorkflowCancelledError } from '../workflow-cancellation'
 export {
@@ -315,8 +315,8 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
     const chapterListOf = (validatedPrefix: readonly ChapterBlueprint[], limit: number) => [...existingBlueprints, ...validatedPrefix].slice(-limit)
       .map(chapter => promptLanguageText(
         writingLanguage,
-        `第${chapter.chapterNumber}章 ${chapter.title}：${chapter.keyEvents}`,
-        `Chapter ${chapter.chapterNumber} — ${chapter.title}: ${chapter.keyEvents}`,
+        `${promptChapterHeading(writingLanguage, chapter.chapterNumber, chapter.title)}：${chapter.keyEvents}`,
+        `${promptChapterHeading(writingLanguage, chapter.chapterNumber, chapter.title, ' — ')}: ${chapter.keyEvents}`,
       ))
       .join('\n') || promptLanguageText(writingLanguage, '（首批生成，尚无前置章节）', '(first batch; no preceding chapters)')
     const compactTaskFor = (

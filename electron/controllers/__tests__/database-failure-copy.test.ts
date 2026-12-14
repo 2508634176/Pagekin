@@ -76,7 +76,7 @@ describe('数据库读写失败时作者看不到主进程原文', () => {
     const result = await received(channel, args)
     expect(result.success).toBe(false)
     expect(JSON.stringify(result)).not.toMatch(/SqliteError|malformed|SQLITE_/u)
-    expect(zhText(result)).toBe('原来的内容没有改动。恢复稿没能写进作品，请再试一次。')
+    expect(zhText(result)).toBe('原来的内容没有改动。恢复候选没能写进作品，请再试一次。')
   })
 
   it('db:recovery-candidate-list 遇到 SQLite 原文', async () => {
@@ -88,9 +88,9 @@ describe('数据库读写失败时作者看不到主进程原文', () => {
 
 describe('数据库读写失败的说明与 master 逐字相同', () => {
   it.each([
-    ['RECOVERY_CANDIDATE_NOT_PENDING', '这份恢复稿已经处理过（已采用或已丢弃），请刷新后再看。'],
-    ['RECOVERY_CANDIDATE_SOURCE_CHANGED', '恢复稿用不了，蓝图或草稿改过。请重新生成这一章。'],
-    ['RECOVERY_CANDIDATE_TEXT_EMPTY', '恢复稿没有可见正文，没有保存。请写入正文后再保存。'],
+    ['RECOVERY_CANDIDATE_NOT_PENDING', '这份恢复候选已经处理过（已采用或已丢弃），请刷新后再看。'],
+    ['RECOVERY_CANDIDATE_SOURCE_CHANGED', '这份恢复候选用不了，蓝图或草稿改过。请重新生成这一章。'],
+    ['RECOVERY_CANDIDATE_TEXT_EMPTY', '恢复候选没有可见正文，没有保存。请写入正文后再保存。'],
   ])('仓储拒绝 %s', async (code, expected) => {
     for (const [channel, args, repository] of WRITES) {
       repository.mockImplementation(() => { throw new Error(code) })

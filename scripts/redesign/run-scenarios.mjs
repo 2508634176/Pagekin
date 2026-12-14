@@ -237,7 +237,7 @@ export const RUN_SCENARIOS = {
   'run-discard': { model: false, setup: seedWithCandidate, run: async ({ page }) => {
     const copied = await recordClipboard(page)
     await runSheet.openFromPalette(page)
-    const card = runSheet.recovery(page).getByRole('article', { name: '原始候选 · 第5章 潮汐表' })
+    const card = runSheet.recovery(page).getByRole('article', { name: '恢复候选 · 第5章 潮汐表' })
     await card.waitFor({ state: 'visible' })
     await card.getByRole('button', { name: '复制', exact: true }).click()
     assert.equal(await copied(), '潮水退去，钟声早了一刻。林岚把潮汐表翻到三十年前那一页。')
@@ -245,7 +245,7 @@ export const RUN_SCENARIOS = {
     await card.getByRole('group').getByText(/^放弃后这 \d+ 字无法找回。$/).waitFor({ state: 'visible' })
     assert.equal(await page.evaluate(() => document.activeElement?.textContent), '保留', '就地确认出现时焦点在「保留」')
   }, after: async ({ app, page }) => {
-    const card = runSheet.recovery(page).getByRole('article', { name: '原始候选 · 第5章 潮汐表' })
+    const card = runSheet.recovery(page).getByRole('article', { name: '恢复候选 · 第5章 潮汐表' })
     await card.getByRole('group').getByRole('button', { name: '放弃', exact: true }).click()
     await card.waitFor({ state: 'detached' })
     await runSheet.sheet(page).getByRole('button', { name: '收起运行侧页' }).first().click()
@@ -377,7 +377,7 @@ export const RUN_SCENARIOS = {
     await pause(3500)
     await runSheet.tab(page, '进行中').click()
     await pause(1500)
-    const candidate = runSheet.recovery(page).getByRole('article', { name: '原始候选 · 第5章 潮汐表' })
+    const candidate = runSheet.recovery(page).getByRole('article', { name: '恢复候选 · 第5章 潮汐表' })
     await candidate.getByRole('button', { name: '放弃…' }).click()
     await pause(2500)
     await candidate.getByRole('group').getByRole('button', { name: '保留' }).click()
