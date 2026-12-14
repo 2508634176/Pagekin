@@ -137,7 +137,7 @@ it.each(['GENERATION_MODEL_CHANGED', 'GENERATION_IMPORT_MODEL_CHANGED', 'GENERAT
 })
 
 it.each([
-  ['GENERATION_SKILL_BUNDLE_DAMAGED', '重新导入', 'Import it again'],
+  ['GENERATION_SKILL_BUNDLE_DAMAGED', '重装', 'Install it again'],
   ['GENERATION_FINALIZATION_RECOVERY_UNAVAILABLE', '生成记录已变化', 'generation record changed'],
 ])('explains %s instead of falling back to the raw code', (code, zh, en) => {
   const wrapped = `Error invoking remote method 'generation:execute': Error: ${code}`
@@ -609,6 +609,10 @@ describe('打开、删除作品失败带着说明时照说明显示（#899）', 
     expect(projectOpenFailureMessage(shown('en-US'), { code: 'PROJECT_STORAGE_PATH_UNSUPPORTED', note: catalogNote('error.projectPathTooDeepForDatabase', { max: 85 }) }))
       .toBe(translate('en-US', 'error.projectPathTooDeepForDatabase', { max: 85 }))
     expect(projectOpenFailureMessage(shown('zh-CN'), { code: 'PROJECT_OPEN_FILES_BUSY' }, '灯塔')).toMatch(/被占用[\s\S]*打开《灯塔》/u)
+  })
+
+  it.each(['zh-CN', 'en-US', 'ja-JP'] as const)('删除没删完而作品已关闭时，%s 说得出是哪部作品', locale => {
+    expect(projectDeleteFailureMessage(shown(locale), { code: 'PROJECT_DELETE_FAILED' }, '灯塔')).toContain('灯塔')
   })
 
   it('删除：说明照显示，没删完时仍接作品现在的状态', () => {

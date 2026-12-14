@@ -104,6 +104,12 @@ describe('连接测试失败时按原因说明（#1250 F1）', () => {
     ['模型名带斜杠时说 does not exist', 404, '{"message":"The model `deepseek-ai/DeepSeek-V4` does not exist"}', MODEL_NOT_FOUND],
     ['500 明说 insufficient_quota，仍算额度', 500, '{"error":{"code":"insufficient_quota"}}', NO_BALANCE],
     ['400 说模型 does not exist', 400, '{"message":"The model `deepseek-v4.1` does not exist"}', MODEL_NOT_FOUND],
+    ['400 说模型不存在（智谱 1211）', 400, '{"error":{"code":"1211","message":"模型不存在，请检查模型代码。"}}', MODEL_NOT_FOUND],
+    ['404 说模型不存在', 404, '{"message":"模型【glm-9】不存在"}', MODEL_NOT_FOUND],
+    ['400 说没有这个模型（中文）', 400, '{"message":"没有找到名为 glm-9 的模型"}', MODEL_NOT_FOUND],
+    ['403 说没有权限用这个模型，仍是 Key', 403, '{"message":"没有权限访问该模型"}', KEY_REJECTED],
+    ['400 说模型服务的账号不存在，不算模型名', 400, '{"message":"模型服务账号不存在"}', PROVIDER_ERROR],
+    ['400 说没有余额调用模型，算余额', 400, '{"message":"账户没有余额，不能调用模型"}', NO_BALANCE],
     ['400 说别的东西 does not exist', 400, '{"message":"Project does not exist"}', PROVIDER_ERROR],
   ])('%s', async (_label, status, body, expected) => {
     respondWith(status, body)

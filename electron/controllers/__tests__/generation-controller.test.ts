@@ -752,6 +752,18 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     expect(generationIpcErrorCode('generation:begin', failure)).toBe('MODEL_NOT_FOUND')
     expect(error).not.toHaveBeenCalled()
   })
+  it.each([
+    ['模型地址填错', { baseUrl: '不是网址' }, 'MODEL_ENDPOINT_INVALID'],
+    ['最大输出 Tokens 不对', { maxTokens: 0 }, 'MODEL_OUTPUT_LIMIT_INVALID'],
+  ])('%s时把原因带给界面', (_label, changes, code) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const broken = { id: 'broken', name: 'broken', provider: 'custom', protocol: 'openai', modelName: 'm', apiKey: 'k', baseUrl: 'https://model.example/v1', temperature: 0.7, maxTokens: 8192, purposes: ['generation'], ...changes } as ModelProfile
+    const leases = new ModelExecutionLeaseRegistry({ loadModel: () => broken })
+    let failure: unknown
+    try { leases.begin('broken') } catch (caught) { failure = caught }
+    expect(generationIpcErrorCode('generation:begin', failure)).toBe(code)
+    expect(error).not.toHaveBeenCalled()
+  })
   it('rejects missing, stale, foreign-root and forged handle authority before touching an owner', async () => {
     const fetch = stream()
     await expect(mocks.handlers.get('generation:begin')!({ sender }, request)).rejects.toThrow('GENERATION_PROJECT_SESSION_REQUIRED')

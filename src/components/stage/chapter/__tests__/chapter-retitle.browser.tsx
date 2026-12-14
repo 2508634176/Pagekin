@@ -467,6 +467,17 @@ describe('改章名', () => {
     await vi.waitFor(() => expect(titleInLibrary()).toBe('我自己的章名'))
   })
 
+  it('再来一组时，上一次没改成的说明收起', async () => {
+    await openRetitle()
+    await write('我自己的章名')
+    await renameElsewhere('晚点十七分钟')
+    await press('用这个章名')
+    await expect.element(dialog().getByText('章名刚才改过了，没有替换。')).toBeVisible()
+    await press('再来一组')
+    await expect.poll(() => dialog().getByText('章名刚才改过了，没有替换。').query()).toBeNull()
+    await expect.element(own()).toHaveValue('我自己的章名')
+  })
+
   it.each([
     ['本章在没写完的批量里', '这一章还在批量写作里，写完再改。', () => backend.state.batchChapters.add(3)],
     ['对话框开着时才出现恢复稿', RECOVERY_PENDING, () => { backend.state.recoveryCandidates = [{ chapterNumber: 3 }] }],

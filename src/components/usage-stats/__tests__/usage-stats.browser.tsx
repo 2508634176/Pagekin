@@ -102,6 +102,12 @@ describe('说明弹窗', () => {
     expect(dialog()).toBeNull()
   })
 
+  it('设置里没参与时不写得像已经在发', async () => {
+    view = seen('off')
+    await mount(<UsageStatsRow />)
+    await expect.poll(() => host.querySelector('.stage-set-row-desc')?.textContent).toMatch(/^参与后，每周匿名发送一次/u)
+  })
+
   it('Esc 收起但不算回答；点外面不收起', async () => {
     await showNotice()
     await act(async () => userEvent.click(document.body, { position: { x: 5, y: 5 }, force: true }))

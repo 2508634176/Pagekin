@@ -184,7 +184,7 @@ it('批注修改审阅到一半，这一稿被定稿：点「接受全部」提�
   await act(async () => useEditorStore.setState(state => ({ tabs: state.tabs.map(tab => ({ ...tab, draftStatus: 'finalized' as const })) })))
   await act(async () => review.getByRole('button', { name: '接受全部' }).click())
 
-  await expect.element(review.getByRole('alert')).toHaveTextContent('没有保存。已定稿就先「重新打开修改」，有新稿就到新稿里改。')
+  await expect.element(review.getByRole('alert')).toHaveTextContent('没有保存。请先点「取消」，再到当前版本里改。')
   expect(annotationCommits()).toEqual([])
 })
 
