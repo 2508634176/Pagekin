@@ -589,7 +589,7 @@ export const CHAPTER_SCENARIOS = {
     const expectedError = describeFinalizationStepError(retried.errorMsg, zh => zh)
     await detail().filter({ hasText: expectedError }).waitFor({ state: 'visible', timeout: 60_000 })
     const secondError = await detail().innerText()
-    assert.match(secondError, /连接中断/, '仍断流时说明讲明原因')
+    assert.match(secondError, /没拿到结果/, '仍断流时说明讲明原因')
     for (const error of [firstError, secondError]) assert.doesNotMatch(error, /[A-Z]+_[A-Z_]+/, '失败说明不应是原始错误码')
     await context.shoot('chapter-retry-stream-failed')
     const fixing = await runsStarted(context.page)

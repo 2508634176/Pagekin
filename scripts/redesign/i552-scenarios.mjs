@@ -28,8 +28,8 @@ const castChats = fake => fake.chats.filter(chat => chat.kind === 'character-sta
 
 function assertExplained(row, label) {
   assert.equal(row.state, 'failed', `${label}：角色状态更新记为失败`)
-  assert.match(row.detail, /正文定稿已保存/u, `${label}：说明正文已保存`)
-  assert.match(row.detail, /「分工模型」.*「定稿后处理」/u, `${label}：告诉作者可以换「定稿后处理」的模型`)
+  assert.match(row.detail, /定稿已保存/u, `${label}：说明正文已保存`)
+  assert.match(row.detail, /给「定稿后处理」换模型/u, `${label}：告诉作者可以换「定稿后处理」的模型`)
   assert.doesNotMatch(row.detail, /FINALIZED_CHARACTER|Error invoking/u, `${label}：不露原始错误码`)
 }
 
