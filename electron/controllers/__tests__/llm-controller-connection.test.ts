@@ -184,6 +184,18 @@ describe('llm connection test', () => {
       vi.restoreAllMocks()
     })
 
+    it.each([
+      ['http://192.168.1.20:8000/v1', 120_000],
+      ['https://rerank.example/v1', 30_000],
+    ])('the reranking test at %s waits %i ms', async (baseUrl, waited) => {
+      const deadline = vi.spyOn(AbortSignal, 'timeout')
+      fetchMock.mockResolvedValue(new Response(JSON.stringify({ results: [{ index: 0, relevance_score: 1 }] })))
+
+      await connectionHandler()({}, { ...rerankModel, baseUrl })
+
+      expect(deadline).toHaveBeenCalledWith(waited)
+    })
+
     it('probes the rerank endpoint with the profile key instead of the chat endpoint', async () => {
       fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
         const { documents } = JSON.parse(String(init.body)) as { documents: string[] }
@@ -213,7 +225,11 @@ describe('llm connection test', () => {
     it.each([
       ['timeout', () => Promise.reject(new DOMException('timed out', 'TimeoutError')), 'timed out'],
       ['request-failed', () => Promise.reject(new TypeError('fetch failed')), 'Cannot reach the reranking service'],
-      ['http-error', async () => new Response('{}', { status: 401 }), 'Check the API key and model name'],
+      ['401', async () => new Response('{}', { status: 401 }), 'This API key does not work'],
+      ['402', async () => new Response('{}', { status: 402 }), 'Not enough balance'],
+      ['404', async () => new Response('404 page not found', { status: 404 }), 'The Base URL is wrong'],
+      ['404 naming the model', async () => new Response('{"error":"model not found"}', { status: 404 }), 'This model does not exist'],
+      ['500', async () => new Response('{}', { status: 500 }), 'returned an error (HTTP 500)'],
       ['invalid-response', async () => new Response('{}'), 'Choose another reranking model'],
     ] as const)('explains a %s probe failure with its own advice', async (_reason, respond, advice) => {
       fetchMock.mockImplementation(respond)
@@ -456,6 +472,8 @@ describe('connection test timeout', () => {
     ['127.0.0.1', { baseUrl: 'http://127.0.0.1:8080/v1' }],
     ['[::1]', { baseUrl: 'http://[::1]:11434/v1' }],
     ['the Ollama provider', { provider: 'ollama', baseUrl: 'http://gpu-box.lan:11434/v1' }],
+    ['the LM Studio provider', { provider: 'lmstudio', baseUrl: 'http://gpu-box.lan:1234/v1' }],
+    ['a home network address without a key', { apiKey: '', baseUrl: 'http://192.168.1.20:8000/v1' }],
   ] as const)('gives %s 120 seconds before cancelling the probe', async (_label, endpoint) => {
     mocks.locale = 'zh-CN'
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })

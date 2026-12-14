@@ -105,6 +105,7 @@ describe('RetitleChapterCommand', () => {
     ['连不上', 'error', { failureCode: 'NETWORK_ERROR' }, 'AI 模型连接失败，请检查网络或「设置 → 网络代理」。'],
     ['断网', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ causeCode: 'ENOTFOUND' }) }, '连不上 AI 模型，请检查网络或「设置 → 网络代理」。'],
     ['代理没开', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ errorCode: 'PROXY_UNREACHABLE', causeCode: 'ETIMEDOUT' }) }, '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。'],
+    ['地址会跳转', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ errorCode: 'CONNECTION_REDIRECTED' }) }, 'Base URL 会跳转到别处，请到「设置」照服务商文档改。'],
     ['服务商忙', 'error', { failureCode: 'GENERATION_PROVIDER_FAILED', diagnostics: diagnostics({ phase: 'response', httpStatus: 429 }) }, 'AI 模型报错（HTTP 429），请过几分钟重试。'],
     ['服务商失败', 'error', { failureCode: 'GENERATION_PROVIDER_FAILED' }, 'AI 模型出错了，请到「设置 → AI 模型」测试连接。'],
     ['中途停住', 'error', { failureCode: 'NETWORK_ERROR', diagnostics: diagnostics({ phase: 'stream', causeCode: 'UND_ERR_BODY_TIMEOUT' }) }, 'AI 模型中途停住了，请检查网络后重试。'],

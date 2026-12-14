@@ -1,6 +1,7 @@
 import type { VerifiedReasoningMapping } from './reasoning-types'
 import { isReasoningMapping, reasoningAdapterFitsProtocol } from './reasoning-types'
 import { responsesApiRoot } from './model-protocols'
+import { localHostOf } from './local-host'
 
 export interface ModelPreset {
   name: string
@@ -440,6 +441,14 @@ export function createProviderCatalog(): ProviderPreset[] {
     embeddingModels: ['nomic-embed-text', 'mxbai-embed-large', 'bge-m3'],
   },
   {
+    provider: 'lmstudio',
+    displayName: 'LM Studio（本地）',
+    baseUrl: 'http://127.0.0.1:1234/v1',
+    protocol: 'openai',
+    models: [],
+    embeddingModels: [],
+  },
+  {
     provider: 'custom',
     displayName: '自定义',
     baseUrl: '',
@@ -452,7 +461,9 @@ export function createProviderCatalog(): ProviderPreset[] {
 
 export const BUILTIN_PRESETS: ProviderPreset[] = createProviderCatalog()
 
-const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]'])
+const LOCAL_PROVIDERS = new Set(['ollama', 'lmstudio'])
+
+export const isLocalProvider = (provider: string): boolean => LOCAL_PROVIDERS.has(provider)
 
 export function parseHttpEndpoint(baseUrl: string): URL | null {
   const trimmed = baseUrl.trim()
@@ -461,8 +472,16 @@ export function parseHttpEndpoint(baseUrl: string): URL | null {
   return endpoint.protocol === 'http:' || endpoint.protocol === 'https:' ? endpoint : null
 }
 
-export function isLocalModelEndpoint({ provider, baseUrl }: { provider: string, baseUrl: string }): boolean {
-  return provider === 'ollama' || LOCAL_HOSTNAMES.has(parseHttpEndpoint(baseUrl)?.hostname ?? '')
+interface ModelEndpoint { provider: string, baseUrl: string }
+
+const modelHost = (baseUrl: string) => localHostOf(parseHttpEndpoint(baseUrl)?.hostname ?? '')
+
+export function isLocalModelEndpoint({ provider, baseUrl }: ModelEndpoint): boolean {
+  return isLocalProvider(provider) || modelHost(baseUrl) !== null
+}
+
+export function defaultsToLocalWindow({ provider, baseUrl }: ModelEndpoint): boolean {
+  return isLocalProvider(provider) || modelHost(baseUrl) === 'this-machine'
 }
 
 export function hasRequiredApiKey(model: { provider: string, baseUrl: string, apiKey: string }): boolean {

@@ -1,5 +1,6 @@
 import { ignoreFailureSync } from '../../src/shared/ignore-failure'
 import { safeTransportError, type GenerationTransportDiagnostics } from '../../src/shared/generation-contract'
+import { refusedRedirect } from '../../src/shared/connection-failure'
 import { failedAtProxy } from '../network-proxy'
 
 export class StreamTransportDiagnostics {
@@ -31,6 +32,7 @@ export class StreamTransportDiagnostics {
     } catch (error) {
       this.networkFailure = error instanceof TypeError && error.message === 'fetch failed'
       if (this.networkFailure && failedAtProxy(error)) this.value.errorCode = 'PROXY_UNREACHABLE'
+      if (refusedRedirect(error)) this.value.errorCode = 'CONNECTION_REDIRECTED'
       throw error
     }
     this.value.phase = 'response'

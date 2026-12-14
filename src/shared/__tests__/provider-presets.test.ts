@@ -317,11 +317,17 @@ describe('provider catalog', () => {
       },
     })).toBeUndefined()
   })
-  it.each([
+  it.each<[Parameters<typeof isLocalModelEndpoint>[0], boolean]>([
     [{ provider: 'ollama', baseUrl: '' }, true],
     [{ provider: 'custom', baseUrl: 'http://localhost:11434/v1' }, true],
     [{ provider: 'custom', baseUrl: ' http://127.0.0.1:1234/v1 ' }, true],
     [{ provider: 'custom', baseUrl: 'http://[::1]:8080' }, true],
+    [{ provider: 'lmstudio', baseUrl: '' }, true],
+    ...['10.0.0.1', '10.255.255.255', '172.16.0.1', '172.31.255.255', '192.168.1.20', '0x0a.1', 'studio.local', 'STUDIO.LOCAL']
+      .map(host => [{ provider: 'custom', baseUrl: `http://${host}:8080/v1` }, true] as [{ provider: string, baseUrl: string }, boolean]),
+    ...['9.255.255.255', '11.0.0.1', '172.15.0.1', '172.32.0.1', '172.160.1.1', '192.169.1.1', '10.example.com',
+      '192.168.1.20.example.com', 'studio.localdomain', 'local']
+      .map(host => [{ provider: 'custom', baseUrl: `http://${host}:8080/v1` }, false] as [{ provider: string, baseUrl: string }, boolean]),
     [{ provider: 'custom', baseUrl: 'https://api.openai.com/v1' }, false],
     [{ provider: 'custom', baseUrl: 'localhost:1234' }, false],
     [{ provider: 'custom', baseUrl: 'file://localhost/models' }, false],

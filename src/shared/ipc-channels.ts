@@ -841,7 +841,7 @@ export interface TokenUsage {
 export interface ModelProfile {
   id: string
   name: string
-  provider: 'openai' | 'gemini' | 'deepseek' | 'ollama' | 'bigmodel' | 'bigmodel-anthropic' | 'novelai' | 'xai' | 'siliconflow' | 'custom'
+  provider: 'openai' | 'gemini' | 'deepseek' | 'ollama' | 'lmstudio' | 'bigmodel' | 'bigmodel-anthropic' | 'novelai' | 'xai' | 'siliconflow' | 'custom'
   protocol: ModelProtocol
   modelName: string
   apiKey: string

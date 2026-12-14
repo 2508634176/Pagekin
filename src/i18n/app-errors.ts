@@ -416,6 +416,7 @@ const ERROR_KEYS = {
   CONNECTION_HOST_NOT_FOUND: 'error.connectionHostNotFound',
   CONNECTION_TIMED_OUT: 'error.connectionTimedOut',
   CONNECTION_INTERRUPTED: 'error.connectionInterrupted',
+  CONNECTION_REDIRECTED: 'error.connectionRedirected',
   CONNECTION_CERTIFICATE_INVALID: 'error.connectionCertificate',
   EMBEDDING_SPACE_REGISTRY_INVALID: 'error.knowledgeIndexDamaged',
   EMBEDDING_SPACE_UNREGISTERED_DATA: 'error.knowledgeIndexDamaged',
