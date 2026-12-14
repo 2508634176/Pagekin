@@ -258,7 +258,7 @@ describe('#571 作品所在的磁盘不支持知识库的提交方式', () => {
     expect(finalizationStepErrorCode(raw)).toBe('KNOWLEDGE_BASE_VOLUME_UNSUPPORTED')
     const zhText = describeFinalizationStepError(raw, zh), enText = describeFinalizationStepError(raw, en)
     expect(zhText).toContain('已定稿')
-    expect(zhText).toContain('请退出，把作品移到 NTFS/APFS 盘，再打开。')
+    expect(zhText).toContain('退出书童，把作品移到 NTFS/APFS 盘后重试。')
     expect(enText).toMatch(/chapter is final/u)
     expect(enText).toContain('move the book to an NTFS or APFS drive')
     expect(enText).not.toMatch(/\p{Script=Han}/u)

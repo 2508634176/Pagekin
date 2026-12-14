@@ -93,7 +93,7 @@ export const F571_SCENARIOS = {
     assert.equal(probesAfterFinalize > 0, true, '定稿后处理在主进程里跑了硬链接探测')
     for (const card of [failed, retriedOnSameVolume]) {
       assert.equal(card.state, 'failed', JSON.stringify(card))
-      assert.match(card.detail, /^已定稿。请退出，把作品移到 NTFS\/APFS 盘，再打开。$/u, JSON.stringify(card))
+      assert.match(card.detail, /^已定稿。退出书童，把作品移到 NTFS\/APFS 盘后重试。$/u, JSON.stringify(card))
       assert.doesNotMatch(card.detail, RAW, '不显示原始错误')
       assert.deepEqual({ rowRetry: card.rowRetry, cardRetry: card.cardRetry }, { rowRetry: 1, cardRetry: 1 }, '换盘后还要能重试')
     }

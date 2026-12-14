@@ -392,6 +392,33 @@ describe('planning recovery editors', () => {
     expect(savedPayload).toMatchObject({ synopsis: `${draft}\n\n${note(5)}`, authorRecovery: { committedRange: { from: 4, to: 5 } } })
     noModel()
   })
+  it('大纲后面有作者手写的章：删掉分批说明就存不上，提示写明别动它；放回去照常能保存', async () => {
+    context = fixture('outline')
+    if (!context.plotOutline || !context.plotOutlineRecovery) throw new Error('Missing outline fixture')
+    const note = (n: number) => `> 本大纲已覆盖至第 ${n} 章（全书 6 章），其余章节将在后续批次继续生成。`
+    const chapter = (n: number, who: string) => `## 第${n}章：${who}${n}\n${who}写的第${n}章。`
+    const synopsis = ['# 情节大纲', chapter(1, 'AI'), chapter(2, 'AI'), chapter(3, 'AI'), note(3), chapter(4, '作者'), chapter(5, '作者')].join('\n\n')
+    const outline = context.plotOutline
+    outline.sourceExpected = { ...outline.sourceExpected, synopsis, totalChapters: 6 }
+    outline.range = { from: 2, to: 3 }
+    outline.confirmedPrefix = plotOutlineConfirmedPrefix(outline.sourceExpected, outline.range)
+    outline.composition = { algorithm: 'chapter-outline-v3', text: chapter(2, '新'), textHash: 'a'.repeat(64), artifactIds: ['chapter-2'], sources: [], chapters: [{ chapterNumber: 2, artifactIds: ['chapter-2'], textHash: 'a'.repeat(64) }] }
+    outline.cursor = { kind: 'stopped', chapterNumber: 3, reason: 'attempts-exhausted' }
+    context.plotOutlineRecovery.completeChapters = [2]
+    const draft = plotOutlineRecoveryDraft(outline)
+    context.plotOutlineRecovery.draft = draft
+    expect(draft.endsWith(note(5))).toBe(true)
+    await render('outline')
+    await edit(draft.slice(0, -note(5).length).trimEnd())
+    await setEnd('3')
+    await act(async () => button('保存恢复大纲').click())
+    await vi.waitFor(() => expect(container.querySelector('[role="alert"]')?.textContent).toContain('请选到最后写完的章，只删没写完的，别动分批说明和其他内容。'))
+    expect(savedPayload).toBeUndefined()
+    await edit(draft)
+    await act(async () => button('保存恢复大纲').click())
+    await vi.waitFor(() => expect(savedPayload).toMatchObject({ synopsis: draft, authorRecovery: { committedRange: { from: 2, to: 3 } } }))
+    noModel()
+  })
   it('生成中打开恢复稿、之后又写好一章才停下：作者在打开时的恢复稿里补第 2 章后保存，换掉的是打开时文末那条说明', async () => {
     context = fixture('outline')
     if (!context.plotOutline || !context.plotOutlineRecovery) throw new Error('Missing outline fixture')

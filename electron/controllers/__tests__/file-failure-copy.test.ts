@@ -155,7 +155,7 @@ describe('文件助手用不了时说清原因和办法', () => {
     (error: unknown) => failureText(locale, reasonOf(error)),
   )
   const cases = [
-    ['SECURE_FS_HELPER_UNAVAILABLE', '作品还在。文件助手用不了。请在杀毒软件恢复并信任它，或重装。'],
+    ['SECURE_FS_HELPER_UNAVAILABLE', '作品还在。文件助手用不了，到杀毒软件恢复并信任，或重装书童。'],
     ['SECURE_FS_HELPER_UNAVAILABLE_MACOS', '作品还在。书童的文件助手用不了，请重新安装书童。'],
     ['SECURE_FS_HELPER_TIMEOUT', '文件助手没回应，操作可能没完成。作品还在，请重启书童。'],
   ] as const

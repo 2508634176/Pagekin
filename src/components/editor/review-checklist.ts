@@ -357,9 +357,9 @@ export function useReviewChecklist({
     }
     if (!isReviewId(sourceReviewId)) {
       setChecklistError(text(
-        '这份审稿缺原始记录，确认不了。请重新审稿。',
-        'This review has no source record, so it can’t be confirmed. Run the review again.',
-        'このレビューには元の記録がなく、確認できません。もう一度レビューしてください。',
+        '这份审稿缺原始记录，确认不了。请点「重新审稿」。',
+        'This review has no source record, so it can’t be confirmed. Choose “Review again”.',
+        'このレビューには元の記録がなく、確認できません。「もう一度レビュー」を選んでください。',
       ))
       return null
     }
