@@ -477,7 +477,7 @@ severity must be error (a serious objective problem in the review scope), warnin
     content: `Generate precise structured chapter notes for the following manuscript.
 
 [Chapter manuscript]
-Chapter {{chapter_number}}: {{chapter_title}}
+Chapter {{chapter_number}} {{chapter_title}}
 {{chapter_content}}
 
 Organize explicitly supported manuscript facts under the following Markdown headings, with no additional explanation. Leave a section empty or omit it when the manuscript states no corresponding fact; do not invent content to fill the structure:
