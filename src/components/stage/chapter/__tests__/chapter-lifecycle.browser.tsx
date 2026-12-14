@@ -209,6 +209,41 @@ describe('单章视图的主按钮随五种状态变化', () => {
     expect(workflows.createRefineFromReviewWorkflow.mock.calls[0][0].generationModelId).toBe(expected)
   })
 
+  it.each([
+    ['zh-CN', '重新审稿', /^按 2 项意见修稿/, '「重新审稿」'],
+    ['en-US', 'Review again', /^Revise with 2 notes/, '“Review again”'],
+    ['ja-JP', 'もう一度レビュー', /^2件の指摘をもとに改稿/, '「もう一度レビュー」'],
+  ] as const)('%s 界面：草稿变了，确认清单或修稿被拒的三处提示都写同屏那个按钮的名字', async (interfaceLocale, reviewAgain, revise, quoted) => {
+    const alert = () => host!.querySelector('[role="alert"]')?.textContent ?? document.querySelector('[role="alert"]')?.textContent ?? ''
+    const reply = backend.invoke.getMockImplementation()!
+    const changes: Record<string, (channel: string, args: unknown[], draft: { content: string }) => Promise<unknown>> = {
+      before: (channel, args) => reply(channel, ...args),
+      during: async (channel, args) => channel === 'db:review-create' ? { success: false, failure: { code: 'SOURCE_DRAFT_CHANGED' } } : reply(channel, ...args),
+      after: async (channel, args, draft) => {
+        const result = await reply(channel, ...args)
+        if (channel === 'db:review-create') draft.content = '确认之后改过的正文。'
+        return result
+      },
+    }
+    useLocaleStore.setState({ interfaceLocale, locale: interfaceLocale === 'zh-CN' ? 'zh-CN' : 'en-US' })
+    await mount()
+    const shown: string[] = []
+    for (const [moment, change] of Object.entries(changes)) {
+      const draft = backend.addDraft({ status: 'draft', version: shown.length + 1 })
+      backend.addReview(draft)
+      await openDraft(draft.id)
+      await expect.element(page.getByRole('button', { name: reviewAgain, exact: true })).toBeVisible()
+      backend.invoke.mockImplementation((channel, ...args) => change(channel, args, draft))
+      if (moment === 'before') draft.content = '审稿之后改过的正文。'
+      await click(revise)
+      await vi.waitFor(() => expect(alert()).toContain(quoted))
+      shown.push(alert())
+      backend.invoke.mockImplementation(reply)
+    }
+    expect(new Set(shown).size).toBe(3)
+    expect(workflows.createRefineFromReviewWorkflow).not.toHaveBeenCalled()
+  })
+
   it('重新审稿后按意见修稿：确认的清单只带新审稿复验周期里的意见，不沿用上一份审稿的', async () => {
     const draft = backend.addDraft({ status: 'draft' })
     const first = backend.addReview(draft)

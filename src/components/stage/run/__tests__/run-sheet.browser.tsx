@@ -356,7 +356,7 @@ describe('运行侧页', () => {
     candidates = [candidate()]
     const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
     await render()
-    await vi.waitFor(() => expect(host!.textContent).toContain('原始候选 · 第3章 雾钟'))
+    await vi.waitFor(() => expect(host!.textContent).toContain('恢复候选 · 第3章 雾钟'))
     await click('复制')
     expect(writeText).toHaveBeenCalledWith('潮水退去，钟声早了一刻。')
 
@@ -372,7 +372,7 @@ describe('运行侧页', () => {
     onTestFinished(globalEventBus.on('CHAPTER_RECOVERY_DISCARDED', discarded))
     await click('放弃…')
     await click('放弃')
-    await vi.waitFor(() => expect(host!.textContent).not.toContain('原始候选 · 第3章 雾钟'))
+    await vi.waitFor(() => expect(host!.textContent).not.toContain('恢复候选 · 第3章 雾钟'))
     expect(discarded).toHaveBeenCalledExactlyOnceWith({ projectSession: session })
     expect(invoke.mock.calls.find(([channel]) => channel === 'db:recovery-candidate-resolve')).toEqual(
       expect.arrayContaining(['db:recovery-candidate-resolve', '候选甲', 'discarded']))
@@ -653,14 +653,14 @@ describe('运行侧页', () => {
       return fallback(channel, ...args)
     })
     await render()
-    await vi.waitFor(() => expect(host!.textContent).toContain('原始候选 · 第3章 雾钟'))
+    await vi.waitFor(() => expect(host!.textContent).toContain('恢复候选 · 第3章 雾钟'))
     opened = true
     await click('继续编辑')
     await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('恢复候选操作失败：出了意外问题，暂时说不清原因。请再试一次。'))
     await click('放弃…')
     await click('放弃')
     await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('恢复候选操作失败：出了意外问题，暂时说不清原因。请再试一次。'))
-    expect(host!.textContent).toContain('原始候选 · 第3章 雾钟')
+    expect(host!.textContent).toContain('恢复候选 · 第3章 雾钟')
   })
 
   it('恢复候选：放弃的结果回来前切到英文，失败提示用英文', async () => {
@@ -671,7 +671,7 @@ describe('运行侧页', () => {
       ? new Promise(resolve => { finish = resolve })
       : fallback(channel, ...args))
     await render()
-    await vi.waitFor(() => expect(host!.textContent).toContain('原始候选 · 第3章 雾钟'))
+    await vi.waitFor(() => expect(host!.textContent).toContain('恢复候选 · 第3章 雾钟'))
     await click('放弃…')
     await click('放弃')
     await act(async () => useLocaleStore.setState({ locale: 'en-US' }))
@@ -686,10 +686,43 @@ describe('运行侧页', () => {
       ? { success: false, failure: { code: 'RECOVERY_CANDIDATE_WRITE_FAILED', note: { key: 'error.recoveryCandidateWriteFailed' } } }
       : fallback(channel, ...args))
     await render()
-    await vi.waitFor(() => expect(host!.textContent).toContain('原始候选 · 第3章 雾钟'))
+    await vi.waitFor(() => expect(host!.textContent).toContain('恢复候选 · 第3章 雾钟'))
     await click('放弃…')
     await click('放弃')
-    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('原来的内容没有改动。恢复稿没能写进作品，请再试一次。'))
+    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('原来的内容没有改动。恢复候选没能写进作品，请再试一次。'))
+  })
+
+  it.each([
+    ['读作品库失败，复制卡片里的文字', async () => { throw new Error('候选读取失败') }, '潮水退去，钟声早了一刻。', null],
+    ['作品库里有更新的文字，复制库里的', async () => [{ ...candidate(), visibleText: '改过的潮声。' }], '改过的潮声。', null],
+    ['已不在待处理里，不复制并说明', async () => [], null, '这份恢复候选已经处理过（已采用或已丢弃），请刷新后再看。'],
+  ] as const)('恢复候选：复制时%s', async (_label, read, copied, alert) => {
+    candidates = [candidate()]
+    let opened = false
+    const fallback = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) =>
+      channel === 'db:recovery-candidate-list' && opened ? read() : fallback(channel, ...args))
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    await render()
+    await vi.waitFor(() => expect(button('复制')).toBeTruthy())
+    opened = true
+    await click('复制')
+    if (copied) await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(copied))
+    if (alert) await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toContain(alert))
+    else expect(host!.querySelector('[role="alert"]')).toBeNull()
+    if (!copied) expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('恢复候选：继续编辑时来源已变，不打开并说明', async () => {
+    candidates = [candidate()]
+    const openFile = vi.fn()
+    useEditorStore.setState({ openFile })
+    await render()
+    await vi.waitFor(() => expect(button('继续编辑')).toBeTruthy())
+    candidates = [{ ...candidate(), sourceCurrent: false }]
+    await click('继续编辑')
+    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toContain('恢复候选用不了，蓝图或草稿改过。请重新生成这一章。'))
+    expect(openFile).not.toHaveBeenCalled()
   })
 
   it('恢复候选：点过继续编辑后再到运行侧页，没放弃的候选还在', async () => {
@@ -716,7 +749,7 @@ describe('运行侧页', () => {
     const openFile = vi.fn()
     useEditorStore.setState({ openFile })
     await render()
-    await vi.waitFor(() => expect(host!.textContent).toContain('原始候选 · 第3章 雾钟'))
+    await vi.waitFor(() => expect(host!.textContent).toContain('恢复候选 · 第3章 雾钟'))
     opened = true
     await click('继续编辑')
     await act(async () => useLocaleStore.setState({ locale: 'en-US' }))
@@ -737,7 +770,7 @@ describe('运行侧页', () => {
     const openFile = vi.fn()
     useEditorStore.setState({ openFile })
     await render()
-    await vi.waitFor(() => expect(host!.textContent).toContain('原始候选 · 第3章 雾钟'))
+    await vi.waitFor(() => expect(host!.textContent).toContain('恢复候选 · 第3章 雾钟'))
     opened = true
     await click('继续编辑')
     const other = { projectId: '另一部', projectPath: 'C:/novels/other', leaseId: '另一次打开' }

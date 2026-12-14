@@ -27,7 +27,7 @@ import {
   workflowUiText,
   workflowWritingLanguage,
 } from '../workflow-project-session'
-import { promptLanguageText } from '../../prompt-language'
+import { promptChapterHeading, promptLanguageText } from '../../prompt-language'
 import { withoutBlueprintBridge } from '../../../shared/blueprint-bridge-fields'
 import { GenerationAttemptError, TerminalProviderFailureError } from '../../generation/generation-harness'
 import { createStructuredBatchExecutor, type StructuredBatchContract } from '../structured-batch-executor'
@@ -703,14 +703,14 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
         activeChapterNumbers = items.map(item => item.number)
         const source = items.map(chapter => promptLanguageText(
           writingLanguage,
-          `【第${chapter.number}章 ${chapter.title || '无标题'}】\n${chapter.content.slice(0, 6000)}`,
-          `[Chapter ${chapter.number}: ${chapter.title || 'Untitled'}]\n${chapter.content.slice(0, 6000)}`,
+          `【${promptChapterHeading(writingLanguage, chapter.number, chapter.title)}】\n${chapter.content.slice(0, 6000)}`,
+          `[${promptChapterHeading(writingLanguage, chapter.number, chapter.title)}]\n${chapter.content.slice(0, 6000)}`,
         )).join('\n\n')
         const prior = validatedPrefix.slice(-10)
           .map(item => promptLanguageText(
             writingLanguage,
-            `第${item.chapterNumber}章 ${item.title}：${item.keyEvents}`,
-            `Chapter ${item.chapterNumber}: ${item.title} — ${item.keyEvents}`,
+            `${promptChapterHeading(writingLanguage, item.chapterNumber, item.title)}：${item.keyEvents}`,
+            `${promptChapterHeading(writingLanguage, item.chapterNumber, item.title)} — ${item.keyEvents}`,
           ))
           .join('\n') || promptLanguageText(writingLanguage, '（无）', '(none)')
         const prompt = new ImportPromptBuilder(template, writingLanguage)

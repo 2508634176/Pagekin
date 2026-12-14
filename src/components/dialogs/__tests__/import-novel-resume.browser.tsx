@@ -440,7 +440,7 @@ describe('current-project reference import', () => {
 
   it.each([
     ['zh-CN', 'IMPORT_RUN_EXECUTION_STALE', '上次失败：出了意外问题，暂时说不清原因。请再试一次。'],
-    ['en-US', '导入已取消，停在了已保存的进度处。', 'Stage: global; progress: 0/1'],
+    ['en-US', '导入已取消，停在了已保存的进度处。', 'Stage: Infer settings, architecture, and characters; progress: 0/1'],
   ] as const)('shows the generic failure of a resumable run in the %s UI language, never its stored reason (#484)', async (locale, lastError, expected) => {
     const failed = importRun({ id: 'failed-run', stage: 'global', status: 'failed', lastFailure: lastError as never })
     invoke.mockImplementation(async (channel: string) => {
@@ -458,6 +458,27 @@ describe('current-project reference import', () => {
     const shown = resumable.element().textContent ?? ''
     expect(shown).not.toContain('IMPORT_RUN_EXECUTION_STALE')
     if (locale === 'en-US') expect(shown).not.toMatch(/\p{Script=Han}/u)
+  })
+
+  it.each([
+    ['zh-CN', 'parsing', '阶段：读取文件；'],
+    ['en-US', 'parsing', 'Stage: Read files;'],
+    ['ja-JP', 'parsing', '工程：ファイルの読み込み、'],
+    ['zh-CN', 'prepared', '阶段：等待导入；'],
+    ['en-US', 'prepared', 'Stage: Waiting to import;'],
+    ['ja-JP', 'prepared', '工程：取り込み待ち、'],
+    ['ja-JP', 'blueprints', '工程：ブループリントのない章のブループリントを推定、'],
+  ] as const)('%s 界面的可继续导入：停在 %s 时写界面上的叫法', async (interfaceLocale, stage, expected) => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'db:import-run-list-resumable') return [importRun({ stage, status: 'cancelled' })]
+      if (channel === 'db:project-core-get') return null
+      if (channel === 'db:blueprint-get-all') return []
+      return { success: true }
+    })
+    await act(async () => useLocaleStore.setState({ interfaceLocale, locale: interfaceLocale === 'zh-CN' ? 'zh-CN' : 'en-US' }))
+    await act(async () => useProjectStore.setState({ currentProject: { ...project } as never }))
+    await act(async () => page.getByTestId('import-target-current').click())
+    await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent(expected)
   })
 
   it('does not reuse an ordinary selection run after the dialog closes and reopens', async () => {
@@ -965,7 +986,7 @@ describe('current-project reference import', () => {
     })
     await act(async () => page.getByTestId('import-target-current').click())
     await expect.element(page.getByRole('button', { name: '继续导入' })).toBeDisabled()
-    await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent(/阶段：blueprints；进度：\d+\/\d+/)
+    await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent(/阶段：为没有蓝图的章反推蓝图；进度：\d+\/\d+/)
     expect(startWorkflow).not.toHaveBeenCalled()
   })
 
