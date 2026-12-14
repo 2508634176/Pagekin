@@ -64,7 +64,7 @@ The main button is "Write chapter N". The small popover next to it holds only th
 
 Blueprints get two checks. Neither one blocks writing.
 
-- **Notice on save**: when an AI-generated blueprint has two characters whose relationship contradicts the timeline, or includes a character who has died, the Blueprint page shows a notice with its basis. Select "This is intentional" to stop the notice for that chapter, or "Never remind me in this book" to stop it for the whole book.
+- **Notice on save**: when an AI-generated blueprint has two characters whose relationship contradicts the timeline, or includes a character who has died, the Blueprint page shows a notice with its basis. Select "This is intentional" to stop this notice in that chapter, or "Never remind me in this book" to stop the same notice throughout the book. Other contradictions are still reported.
 - **AI check**: each click sends one model request that checks unfinalized blueprints against the character timeline and lists the results by chapter. It needs a character timeline and saved blueprints. In a long book whose unfinalized blueprints do not fit in one request, only the earlier chapters are checked, and the result names the last one ("Checked through chapter N" or "AI check reached chapter N").
 
 ![Blueprint page after AI check: the summary says the check reached chapter 12, and chapter 6 shows the conflict, its basis, and a suggestion](../assets/readme/screens/en/check.webp)

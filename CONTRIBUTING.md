@@ -32,7 +32,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-正式安装包由 GitHub Actions 云端构建。Windows x64、macOS Apple Silicon 和 macOS Intel 三个安装包各自通过资格检查后，才进入同一个 GitHub Release。Linux x64 预览版的 deb 单独构建和核对，追加到已发布的最新正式版，源提交可以晚于标签，见 [ADR-0016](docs/adr/0016-three-target-release-and-platform-update-actions.md)。
+正式安装包由 GitHub Actions 云端构建。Windows x64、macOS Apple Silicon 和 macOS Intel 三个安装包各自通过资格检查后，才进入同一个 GitHub Release。Linux x64 预览版的 deb 单独构建和核对，追加到已发布的最新正式版，源提交可以晚于标签，但必须在默认分支上，并在发布说明里写明，见 [ADR-0016](docs/adr/0016-three-target-release-and-platform-update-actions.md)。
 
 文档权威层级、ADR 和开发规则见 [`docs/README.md`](docs/README.md)。改界面、样式、文案或动效要遵守 [`DESIGN.md`](DESIGN.md)。Logo、完整令牌表和设计稿见[品牌包](docs/brand/README.md)。
 

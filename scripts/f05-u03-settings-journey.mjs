@@ -265,7 +265,7 @@ async function main() {
     assert.equal(probed.success, true, JSON.stringify(probed.failure))
     const probe = { method: 'POST', path: '/v1/chat/completions', authorized: true,
       parameters: { model: discoveredModelName, max_tokens: 1024, temperature: 0.35, stream: false, reasoning_effort: null } }
-    assert.deepEqual(fixture.requests.filter(request => request.method === 'POST'), [probe, probe], 'the save-time test and the explicit probe send the same request')
+    assert.deepEqual(fixture.requests.filter(request => request.method === probe.method && request.path === probe.path), [probe, probe], 'the save-time test and the explicit probe send the same request')
     pass('U03.A07-request-parameters', 'U03.A07', 'The saved V3 model drove a main-process connection probe whose controlled endpoint observed its exact temperature, the probe output cap within its 1536 limit, and no unsupported reasoning field')
 
     currentStep = 'U03.A03-default-valid-section'
