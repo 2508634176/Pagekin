@@ -129,7 +129,7 @@
 
 ### `electron/application-menu.ts`
 
-- `installApplicationMenu`：只藏菜单栏不够，Electron 默认菜单的快捷键照样生效。重新载入、强制重新载入绕过关窗前的未保存提醒，直接丢稿；开发者工具打开后也能重载。所以换掉默认菜单，只少这三项，其余照旧（#1245）。开发模式（有 VITE_DEV_SERVER_URL）保留默认菜单。macOS 的编辑菜单和退出不能去掉：Cmd+C、Cmd+V、Cmd+Q 靠它们。
+- `installApplicationMenu`：只藏菜单栏不够，Electron 默认菜单的快捷键照样生效。重新载入、强制重新载入绕过关窗前的未保存提醒；没保存的内容在本机留有一份（[ADR-0062](0062-keep-unsaved-edits-on-disk.md)），但最后几秒写的可能不在里面。开发者工具打开后也能重载。所以换掉默认菜单：「View」少这三项，「Help」是空的，其余照旧（#1245）。开发模式（有 VITE_DEV_SERVER_URL）保留默认菜单。macOS 的编辑菜单和退出不能去掉：Cmd+C、Cmd+V、Cmd+Q 靠它们。
 
 ### `electron/ipc/handle.ts`
 

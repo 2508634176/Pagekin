@@ -43,9 +43,9 @@
 
 要重新生成 `build/` 下的三个图标，运行 `npx electron scripts/brand/build-app-icons.mjs`。脚本见 [`build-app-icons.mjs`](../../scripts/brand/build-app-icons.mjs)。
 
-### README 主视觉
+### README 与功能指南主视觉
 
-中文[功能指南](../guide/features.zh.md)和英文 README 首屏的主视觉是 [`pagekin-hero-zh.webp`](../assets/readme/pagekin-hero-zh.webp) 和 [`pagekin-hero-en.webp`](../assets/readme/pagekin-hero-en.webp)。它们由 [`product-proof-split-v1.html`](../readme-visuals/product-proof-split-v1.html) 按 [`hero-data.js`](../readme-visuals/hero-data.js) 合成，截图清单见 [`visual-manifest.json`](../readme-visuals/visual-manifest.json)。
+中文[功能指南](../guide/features.zh.md)用 [`pagekin-hero-zh.webp`](../assets/readme/pagekin-hero-zh.webp)，[英文](../../README_en.md)和[日文](../../README_ja.md) README 首屏用 [`pagekin-hero-en.webp`](../assets/readme/pagekin-hero-en.webp)。中文 README 现在不用主视觉图。它们由 [`product-proof-split-v1.html`](../readme-visuals/product-proof-split-v1.html) 按 [`hero-data.js`](../readme-visuals/hero-data.js) 合成，截图清单见 [`visual-manifest.json`](../readme-visuals/visual-manifest.json)。
 
 ### 改名前的旧素材
 

@@ -36,6 +36,8 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Official installers are built in GitHub Actions. The Windows x64, macOS Apple Silicon, and macOS Intel installers each pass their own qualification before they are listed in one GitHub Release. See [`docs/README.md`](docs/README.md) for documentation authority, ADRs, and development rules. Changes to the interface, styles, copy, or motion must follow [`DESIGN.md`](DESIGN.md) (in Chinese). The logo, full token tables, and design files are indexed in the [brand kit](docs/brand/README.md) (in Chinese).
+Official installers are built in GitHub Actions. The Windows x64, macOS Apple Silicon, and macOS Intel installers each pass their own qualification before they are listed in one GitHub Release. The Linux x64 preview deb is built and verified separately, then added to the latest published release. Its source commit can be later than the tag. See [ADR-0016](docs/adr/0016-three-target-release-and-platform-update-actions.md) (in Chinese).
+
+See [`docs/README.md`](docs/README.md) for documentation authority, ADRs, and development rules. Changes to the interface, styles, copy, or motion must follow [`DESIGN.md`](DESIGN.md) (in Chinese). The logo, full token tables, and design files are indexed in the [brand kit](docs/brand/README.md) (in Chinese).
 
 [中文贡献指南](CONTRIBUTING.md)

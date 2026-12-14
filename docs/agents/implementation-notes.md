@@ -274,7 +274,7 @@
 - `electron/repositories/generation-run-repository.ts` 的 `plotOutlineFrom`：来源无效时 `confirmedPrefix` 留空，照样读出进度，不让整次读取失败。
 - `electron/services/ipc-slow-call-log.ts`：日志写不出去，也不能改变这次 IPC 的结果。
 - `electron/services/webdav-backup-service.ts` 删临时文件失败时不抛：在 `finally` 里抛会盖掉原来的报错。
-- `electron/security/windows-safe-file-system.cs` 的空 `catch (IOException)`：父进程先关了 stdout，写不回去。父进程自己会报告缺少响应，这里再报就是重复。
+- `electron/security/windows-safe-file-system.cs` 的 `Main` 里写回失败时的空 `catch (Exception)`：父进程先关了 stdout，写不回去。父进程自己会报告缺少响应，这里再报就是重复。
 
 ### 连接测试的失败说明（#1250 F1）
 
