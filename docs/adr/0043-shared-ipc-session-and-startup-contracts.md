@@ -164,7 +164,7 @@
 
 ### `src/components/layout/use-window-close-guard.ts`
 
-- `useWindowCloseGuard`：主进程关窗前发来 window:close-requested，渲染端必须回复，否则窗口关不掉。 App 在外壳之外调用一次，外壳渲染出错时也照样回复；外壳只负责呈现确认对话框。
+- `useWindowCloseGuard`：主进程关窗前发来 window:close-requested，渲染端必须回复，否则窗口关不掉。例外是渲染进程已经崩溃：没有人能回复，主进程直接放行，留存文件不删（#1301）。 App 在外壳之外调用一次，外壳渲染出错时也照样回复；外壳只负责呈现确认对话框。
 
 ### `src/services/workflows/__tests__/plot-outline-source-changed.test.ts`
 
