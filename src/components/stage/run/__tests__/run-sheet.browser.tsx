@@ -690,6 +690,19 @@ describe('运行侧页', () => {
     await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('原来的内容没有改动。恢复稿没能写进作品，请再试一次。'))
   })
 
+  it('恢复候选：点过继续编辑后再到运行侧页，没放弃的候选还在', async () => {
+    candidates = [candidate()]
+    const fallback = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'db:recovery-candidate-update' ? { success: true, candidate: candidates[0] } : fallback(channel, ...args))
+    useEditorStore.setState({ openFile: vi.fn() })
+    await render()
+    await vi.waitFor(() => expect(button('继续编辑')).toBeTruthy())
+    await click('继续编辑')
+    await vi.waitFor(() => expect(button('继续编辑')).toBeUndefined())
+    await act(async () => useStageStore.setState({ sheet: { kind: 'run', tab: 'active' } }))
+    await vi.waitFor(() => expect(button('放弃…')).toBeTruthy())
+  })
+
   it('恢复候选：继续编辑的结果回来前切到英文，打开的标签用英文标题', async () => {
     candidates = [candidate()]
     let finish!: (value: unknown) => void

@@ -100,6 +100,7 @@ async function moreItems() {
   return [...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent?.trim())
 }
 const RETITLE = '改章名…'
+const RECOVERY_PENDING = '有恢复稿没处理。用完后到「运行」放弃，再改章名。'
 const timedOut = (causeCode: string) => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: timeoutNote({
   startedAt: 0, elapsedMs: 1, firstResponseMs: null, lastResponseMs: null, lastOutputMs: null, phase: 'request', endReason: 'failed', visibleEvents: 0, reasoningEvents: 0, causeCode,
 } satisfies GenerationTransportDiagnostics)! })
@@ -438,7 +439,7 @@ describe('改章名', () => {
 
   it.each([
     ['本章在没写完的批量里', '这一章还在批量写作里，写完再改。', () => backend.state.batchChapters.add(3)],
-    ['对话框开着时才出现恢复稿', '有恢复稿没处理，处理完再改。', () => { backend.state.recoveryCandidates = [{ chapterNumber: 3 }] }],
+    ['对话框开着时才出现恢复稿', RECOVERY_PENDING, () => { backend.state.recoveryCandidates = [{ chapterNumber: 3 }] }],
   ])('%s：不改名，说明原因', async (_label, message, arrive) => {
     await openRetitle()
     arrive()
@@ -472,7 +473,6 @@ describe('改章名', () => {
 
   it.each([
     ['已定稿', () => { backend.addDraft({ status: 'finalized' }) }],
-    ['有恢复候选', () => { backend.addDraft({ status: 'draft' }); backend.state.recoveryCandidates = [{ chapterNumber: 3 }] }],
     ['没有蓝图', () => { backend.addDraft({ status: 'draft' }); backend.state.blueprint = null }],
   ])('%s的章没有这一项', async (_label, seed) => {
     seed()
@@ -507,21 +507,39 @@ describe('改章名', () => {
     await chooseMore(RETITLE)
     await write('我自己的章名')
     await press('用这个章名')
-    await expect.element(dialog().getByText('有恢复稿没处理，处理完再改。')).toBeVisible()
+    await expect.element(dialog().getByText(RECOVERY_PENDING)).toBeVisible()
     expect(titleInLibrary()).toBe(BLUEPRINT.title)
   })
 
-  it('恢复稿放弃后入口马上回来', async () => {
+  it('恢复稿放弃后马上能改章名', async () => {
     const draft = backend.addDraft({ status: 'draft' })
     backend.state.recoveryCandidates = [{ chapterNumber: 3 }]
     await mount()
     await openDraft(draft.id)
-    expect(await moreItems()).not.toContain(RETITLE)
-    await userEvent.keyboard('{Escape}')
+    await chooseMore(RETITLE)
+    await expect.element(dialog().getByText(RECOVERY_PENDING)).toBeVisible()
+    await press('关闭')
     backend.state.recoveryCandidates = []
     await act(async () => globalEventBus.emit('CHAPTER_RECOVERY_DISCARDED', { projectSession: SESSION }))
     await chooseMore(RETITLE)
-    await expect.element(dialog()).toBeVisible()
+    await expect.element(own()).toBeVisible()
+  })
+
+  it.each(['更多菜单', '定稿确认框'])('有恢复稿没处理，从%s改章名：说明原因和解开的办法，不拟章名，「去运行」打开运行侧页', async entry => {
+    const draft = backend.addDraft({ status: 'draft' })
+    backend.state.recoveryCandidates = [{ chapterNumber: 3 }]
+    await mount()
+    await openDraft(draft.id)
+    if (entry === '更多菜单') await chooseMore(RETITLE)
+    else {
+      await chooseMore('定稿…')
+      await act(async () => page.getByRole('dialog', { name: '定稿第 3 章？' }).getByRole('button', { name: '改章名', exact: true }).click())
+    }
+    await expect.element(dialog().getByText(RECOVERY_PENDING)).toBeVisible()
+    expect(asked()).toEqual([])
+    await press('去运行')
+    expect(page.getByRole('dialog').query()).toBeNull()
+    expect(useStageStore.getState().sheet).toMatchObject({ kind: 'run', tab: 'active' })
   })
 })
 
