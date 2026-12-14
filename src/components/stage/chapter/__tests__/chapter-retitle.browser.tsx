@@ -17,8 +17,10 @@ import { openDraftTab } from '../../../../stores/open-draft-tab'
 import * as chapterWorkflow from '../../../../services/workflows/chapter-workflow'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
 import { note } from '../../../../shared/failure'
-import { authorError } from '../../../../i18n/app-errors'
+import { authorError, catalogNote } from '../../../../i18n/app-errors'
 import { copyLocale, translate } from '../../../../i18n/core'
+import { timeoutNote } from '../../../../services/generation/prompt-budget-failure'
+import type { GenerationTransportDiagnostics } from '../../../../shared/generation-contract'
 import { RetitleChapterCommand, type RetitleChapterParams } from '../../../../services/workflows/commands/retitle-chapter.command'
 import { CHAPTER_CARD_TAB_ID } from '../../../editor/chapter-card-draft-ledger'
 import { toast } from '../../../ui/Toast'
@@ -98,6 +100,9 @@ async function moreItems() {
   return [...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent?.trim())
 }
 const RETITLE = '改章名…'
+const timedOut = (causeCode: string) => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: timeoutNote({
+  startedAt: 0, elapsedMs: 1, firstResponseMs: null, lastResponseMs: null, lastOutputMs: null, phase: 'request', endReason: 'failed', visibleEvents: 0, reasoningEvents: 0, causeCode,
+} satisfies GenerationTransportDiagnostics)! })
 const noReply = () => authorError(shown('zh-CN'), { note: note('模型没有回应。', 'No reply.', '応答がありません。') })
 
 beforeEach(async () => {
@@ -345,6 +350,37 @@ describe('改章名', () => {
     await press('去设置')
     expect(dialog().query()).toBeNull()
     expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: addModel })
+  })
+
+  it.each([
+    ['连接失败', () => new Error('NETWORK_ERROR'), 'proxy'],
+    ['连不上', () => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: catalogNote('error.generationUnreachable') }), 'proxy'],
+    ['中途断开', () => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: catalogNote('error.generationConnectionInterrupted') }), 'proxy'],
+    ['一直没回应', () => timedOut('UND_ERR_HEADERS_TIMEOUT'), 'proxy'],
+    ['代理没开', () => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: catalogNote('error.proxyUnreachable') }), 'proxy'],
+    ['模型出错', () => new Error('GENERATION_PROVIDER_FAILED'), 'llm'],
+    ['模型报 400', () => authorError(shown('zh-CN'), { code: 'GENERATION_PROVIDER_FAILED', note: catalogNote('error.generationProviderHttp', { status: 400 }) }), 'llm'],
+    ['地址会跳转', () => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: catalogNote('error.connectionRedirected') }), 'llm'],
+    ['地址填错', () => new Error('MODEL_ENDPOINT_INVALID'), 'llm'],
+  ] as const)('%s：提示里写了设置，就有「去设置」打开对应的页，也能重试', async (_label, failure, section) => {
+    modelReplies(async () => { throw failure() })
+    await openRetitle()
+    await expect.element(inDialog('重试')).toBeVisible()
+    expect(dialog().getByRole('status').element().textContent).toContain('设置')
+    await press('去设置')
+    expect(dialog().query()).toBeNull()
+    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: section, addModelRequested: false })
+  })
+
+  it.each([
+    ['服务商忙', () => authorError(shown('zh-CN'), { code: 'GENERATION_PROVIDER_FAILED', note: catalogNote('error.generationProviderBusy', { status: 500 }) })],
+    ['中途停住', () => timedOut('UND_ERR_BODY_TIMEOUT')],
+    ['说不清原因', () => new Error('socket hang up')],
+  ])('%s：提示没写设置，只给重试', async (_label, failure) => {
+    modelReplies(async () => { throw failure() })
+    await openRetitle()
+    await expect.element(inDialog('重试')).toBeVisible()
+    expect(inDialog('去设置').query()).toBeNull()
   })
 
   it.each([
