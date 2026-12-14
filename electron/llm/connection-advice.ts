@@ -13,7 +13,7 @@ const NOT_CHINESE = String.raw`[^\p{Script=Han}，。；]{0,80}`
 const NO_SUCH_MODEL = new RegExp([
   String.raw`${MENTIONS_MODEL.source}(?:[_ ]not[_ ](?:found|exist)|\b.{0,80}\bdoes not exist)`,
   `模型(?:名称|代码)?${NOT_CHINESE}不存在`,
-  `没有找到(?:这个|该|名为)?${NOT_CHINESE}的?模型`,
+  `^(?![^]*(?:权限|无权))[^]*没有找到(?:这个|该|名为)?${NOT_CHINESE}的?模型`,
 ].join('|'), 'iu')
 const notServerFault = (status: number) => status < 500
 const is = (...statuses: number[]) => (status: number) => statuses.includes(status)

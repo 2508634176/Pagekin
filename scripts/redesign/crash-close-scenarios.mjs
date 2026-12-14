@@ -1,17 +1,12 @@
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import path from 'node:path'
 
+import { storedText } from './autosave-scenarios.mjs'
 import * as stage from './pages/stage.mjs'
 import { seedStageSample } from './scenarios.mjs'
 import { STAGE_SAMPLE } from './stage-sample.mjs'
 
 const WRITTEN = '崩溃前写的一句。'
-const kept = roots => {
-  const directory = path.join(roots.canonical, 'unsaved-edits')
-  return fs.existsSync(directory) && fs.readdirSync(directory).filter(name => name.endsWith('.json'))
-    .some(name => fs.readFileSync(path.join(directory, name), 'utf8').includes(WRITTEN))
-}
+const kept = roots => storedText(roots).includes(WRITTEN)
 
 async function until(check, label, limit = 10_000) {
   for (const started = Date.now(); !await check(); await new Promise(resolve => setTimeout(resolve, 50))) {
@@ -47,7 +42,8 @@ const crash = async app => {
 }
 const countCloseQuestions = app => app.evaluate(({ ipcMain }) => {
   const { webContents } = globalThis.__bookWindow
-  const answer = ipcMain._invokeHandlers.get('window:resolve-close')
+  const answer = ipcMain._invokeHandlers?.get('window:resolve-close')
+  if (typeof answer !== 'function') throw new Error('找不到关窗答复的处理器')
   const send = webContents.send
   globalThis.__closeQuestions = { asked: 0, answered: 0 }
   webContents.send = (channel, ...args) => {

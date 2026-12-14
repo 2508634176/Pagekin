@@ -17,7 +17,7 @@ const editsDirectories = roots => fs.readdirSync(roots.root, { recursive: true, 
 const storedFiles = (roots, suffix) => editsDirectories(roots).flatMap(directory => fs.readdirSync(directory)
   .filter(name => name.endsWith(suffix)).map(name => path.join(directory, name)))
 const stored = roots => storedFiles(roots, '.json').map(file => JSON.parse(fs.readFileSync(file, 'utf8')))
-const storedText = roots => JSON.stringify(stored(roots))
+export const storedText = roots => JSON.stringify(stored(roots))
 
 async function until(check, label, limit = 8_000) {
   for (const started = Date.now(); !await check(); await new Promise(resolve => setTimeout(resolve, 50))) {
