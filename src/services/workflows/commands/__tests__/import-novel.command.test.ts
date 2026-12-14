@@ -322,7 +322,7 @@ describe('InferBlueprintsPerChapterCommand', () => {
     context.writingLanguage = writingLanguage
     context.data.importRunPurpose = purpose
     context.data.chapters = titles.map((title, index) => ({ number: index + 1, title, content: `正文${index + 1}`, wordCount: 3 }))
-    const commit = vi.fn(async (_request: BlueprintRangeCommitRequest): Promise<BlueprintRangeCommitReceipt> => { throw new Error('captured-commit') })
+    const commit = vi.fn<(request: BlueprintRangeCommitRequest) => Promise<BlueprintRangeCommitReceipt>>().mockRejectedValue(new Error('captured-commit'))
     await expect(new RuntimeInferBlueprintsPerChapterCommand(workflowRuntimeDependencies, commit).execute({ step: {}, context, callbacks })).rejects.toThrow('captured-commit')
     return { requests, committed: commit.mock.calls[0]![0].blueprints.map(blueprint => blueprint.title) }
   }
