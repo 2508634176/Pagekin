@@ -1,16 +1,11 @@
-interface Dispatcher {
-  dispatch(options: object, handler: object): boolean
-}
+import { globalDispatcher, type Dispatcher } from '../global-dispatcher'
 
-const globals = globalThis as unknown as Record<symbol, Dispatcher | undefined>
-const GLOBAL_DISPATCHER = Symbol.for('undici.globalDispatcher.2')
-const LEGACY_GLOBAL_DISPATCHER = Symbol.for('undici.globalDispatcher.1')
+const waitingUpTo = (silenceMs: number): Dispatcher => ({
+  dispatch: (options, handler) => globalDispatcher().dispatch({ ...options, headersTimeout: silenceMs, bodyTimeout: silenceMs }, handler),
+})
 
-const waitForSlowModels: Dispatcher = {
-  dispatch: (options, handler) => (globals[GLOBAL_DISPATCHER] ?? globals[LEGACY_GLOBAL_DISPATCHER])!
-    .dispatch({ ...options, headersTimeout: 0, bodyTimeout: 0 }, handler),
-}
+const NO_LIMIT = 0
 
-export function modelFetch(url: string, init: RequestInit): Promise<Response> {
-  return fetch(url, { ...init, dispatcher: waitForSlowModels } as RequestInit)
+export function modelFetch(url: string, init: RequestInit, silenceMs = NO_LIMIT): Promise<Response> {
+  return fetch(url, { ...init, dispatcher: waitingUpTo(silenceMs) } as RequestInit)
 }

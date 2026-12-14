@@ -251,6 +251,18 @@ describe('the connection test never shows an API key the service echoes back', (
     expect(result.error).toContain('is not valid for this relay')
   })
 
+  it.each([
+    ['auth=1', '1 of 10 checks failed for /v1?auth=1', '1 of 10 checks failed for /v1?auth=1'],
+    ['key=', 'key= is empty', 'key= is empty'],
+    ['token=a%2Bb1', '/v1?token=a%2Bb1 {"token":"a+b1"} {"token" : "a+b1"}', '/v1?token=*** {"token":"***"} {"token" : "***"}'],
+    ['token=relay-param-4c1b', 'token relay-param-4c1b was refused', 'token *** was refused'],
+  ])('credential parameter %s hides its value everywhere unless it is too short to be a key', async (query, echoed, shown) => {
+    respondWith(401, echoed)
+    const result = await mocks.handlers.get('llm:test-connection')!({}, { ...modelFor('openai', 'k-unused-value'), baseUrl: `https://relay.example.com/v1?${query}` }) as { request: { body: string } }
+
+    expect(result.request.body).toBe(shown)
+  })
+
   it.each(PROTOCOLS)('%s: the profile key inside a long upstream error is hidden', async protocol => {
     respondWith(400, JSON.stringify(errorJson(protocol, `bad token ${PROFILE_KEY}`)))
 

@@ -54,12 +54,17 @@ function settingsFailure(error: unknown) {
   return { success: false as const, failure: { code: code ?? IPC_HANDLER_FAILED } satisfies WireFailure }
 }
 
-async function testRerankConnection({ baseUrl, apiKey, modelName }: ModelProfile) {
+async function testRerankConnection(model: ModelProfile) {
+  const { baseUrl, apiKey, modelName } = model
   try {
-    await requestOrder('hello', ['hello', 'world'], { baseUrl, apiKey, modelName }, 2)
+    await requestOrder('hello', ['hello', 'world'], { baseUrl, apiKey, modelName }, 2, connectionTestTimeoutMs(model))
     return { success: true as const }
   } catch (error) {
     if (!(error instanceof RerankError)) throw error
+    if (error.reply) {
+      const advice = connectionAdvice(error.reply)
+      return testFailure(wireNote(advice === 'error.modelRequestHttp' ? RERANK_TEST_NOTES['http-error'] : advice, { status: error.reply.status }))
+    }
     return failedAtProxy(error.cause)
       ? { success: false as const, failure: { code: 'PROXY_UNREACHABLE' } satisfies WireFailure }
       : testFailure(wireNote(RERANK_TEST_NOTES[error.reason]))

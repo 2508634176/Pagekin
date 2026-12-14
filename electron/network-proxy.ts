@@ -2,6 +2,8 @@ import http from 'node:http'
 import net from 'node:net'
 import { readJsonFile, GLOBAL_CONFIG_PATH, DEFAULT_GLOBAL_CONFIG } from './utils/config-utils'
 import type { GlobalConfig } from '../src/shared/ipc-channels'
+import { localHostOf, THIS_MACHINE_HOSTNAMES } from '../src/shared/local-host'
+import { globalDispatcher, replaceGlobalDispatcher, type Dispatcher } from './global-dispatcher'
 
 type ProxySettings = GlobalConfig['proxy']
 
@@ -9,6 +11,16 @@ let installed: { settings: ProxySettings; host: string; port: number; restore: (
 
 const LOOPBACK = new Set(['127.0.0.1', '::1'])
 const MCP_INHERITED_PROXY_ENV_KEYS = ['HTTP_PROXY', 'HTTPS_PROXY', 'http_proxy', 'https_proxy'] as const
+
+function connectLocalHostsDirectly(direct: Dispatcher): () => void {
+  const proxied = globalDispatcher()
+  return replaceGlobalDispatcher({
+    dispatch: (options, handler) => {
+      const { hostname } = new URL(String((options as { origin: string | URL }).origin))
+      return (localHostOf(hostname) ? direct : proxied).dispatch(options, handler)
+    },
+  })
+}
 
 function install(proxy: ProxySettings): void {
   if (installed) {
@@ -20,7 +32,13 @@ function install(proxy: ProxySettings): void {
   const host = proxy.host.replace(/^\[(.*)\]$/, '$1')
   const url = `${proxy.type === 'socks5' ? 'socks5' : 'http'}://${host.includes(':') ? `[${host}]` : host}:${proxy.port}`
   try {
-    const restore = http.setGlobalProxyFromEnv({ HTTP_PROXY: url, HTTPS_PROXY: url, NO_PROXY: 'localhost,127.0.0.1,[::1]' } as http.ProxyEnv)
+    const direct = globalDispatcher()
+    const restoreProxy = http.setGlobalProxyFromEnv({ HTTP_PROXY: url, HTTPS_PROXY: url, NO_PROXY: THIS_MACHINE_HOSTNAMES.join(',') } as http.ProxyEnv)
+    const restoreDispatcher = connectLocalHostsDirectly(direct)
+    const restore = () => {
+      restoreDispatcher()
+      restoreProxy()
+    }
     installed = { settings: proxy, host, port: proxy.port, restore }
     for (const key of MCP_INHERITED_PROXY_ENV_KEYS) process.env[key] = url
   } catch {

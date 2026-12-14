@@ -5,6 +5,7 @@ import { StreamTransportDiagnostics } from './transport-diagnostics'
 import { providerFailureCode } from './provider-context-length'
 import { readProviderJson } from './provider-http-failure'
 import { modelFetch } from './model-fetch'
+import { geminiModelUrl } from './gemini-endpoint'
 
 function assertVisibleStreamPayload(value: unknown): void {
   const record = (input: unknown): input is Record<string, unknown> =>
@@ -88,7 +89,7 @@ export class GeminiProvider implements ILLMProvider {
   }
 
   requestUrl(model: ModelProfile): string {
-    return `${model.baseUrl.replace(/\/$/, '')}/v1beta/models/${model.modelName}:generateContent`
+    return geminiModelUrl(model.baseUrl, model.modelName, 'generateContent')
   }
 
   async generate(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMGenerateOptions): Promise<LLMResponse> {
@@ -120,6 +121,7 @@ export class GeminiProvider implements ILLMProvider {
         'x-goog-api-key': model.apiKey,
       },
       body: JSON.stringify(body),
+      redirect: 'error',
       signal: opts.signal,
     })
 
@@ -150,8 +152,7 @@ export class GeminiProvider implements ILLMProvider {
     const inBandReasoning = new InBandReasoningStream(reasoning)
     let visibleUsage: TokenUsage | undefined
     try {
-      const baseUrl = model.baseUrl.replace(/\/$/, '')
-      const url = `${baseUrl}/v1beta/models/${model.modelName}:streamGenerateContent?alt=sse`
+      const url = geminiModelUrl(model.baseUrl, model.modelName, 'streamGenerateContent', { alt: 'sse' })
 
       const { contents, systemInstruction } = this.toGeminiContents(messages)
 
@@ -181,6 +182,7 @@ export class GeminiProvider implements ILLMProvider {
           'x-goog-api-key': model.apiKey,
         },
         body: JSON.stringify(body),
+        redirect: 'error',
         signal: opts.signal,
       }))
 

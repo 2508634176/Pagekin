@@ -18,7 +18,7 @@ const originalLocaleState = useLocaleStore.getState()
 let root: Root | undefined
 let container: HTMLDivElement | undefined
 
-const ALL_PROVIDERS = ['openai', 'novelai', 'deepseek', 'gemini', 'xai', 'siliconflow', 'ollama', 'bigmodel', 'bigmodel-anthropic', 'custom']
+const ALL_PROVIDERS = ['openai', 'novelai', 'deepseek', 'gemini', 'xai', 'siliconflow', 'ollama', 'lmstudio', 'bigmodel', 'bigmodel-anthropic', 'custom']
 
 async function renderForm(purposes: ModelProfile['purposes'], provider: ModelProfile['provider'] = 'openai', locale: InterfaceLocale = 'zh-CN') {
   useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) })
@@ -76,7 +76,7 @@ it.each([
     .toEqual([['model-provider-resource:open', url]])
 })
 
-it.each(['novelai', 'ollama', 'custom'] as const)('%s 没有 Key 页面链接', async provider => {
+it.each(['novelai', 'ollama', 'lmstudio', 'custom'] as const)('%s 没有 Key 页面链接', async provider => {
   await renderForm(['generation'], provider)
   expect(container!.textContent).not.toContain('获取 API Key')
 })
@@ -89,6 +89,16 @@ it.each([
   await renderForm(['generation'], 'bigmodel', locale)
   expect(container!.textContent).toContain(expected)
   expect(container!.textContent).not.toContain('bigmodel 官方')
+})
+
+it.each([
+  ['zh-CN', '默认是本机地址。模型在另一台电脑上，就换成那台的地址。', '官方地址'],
+  ['en-US', 'This defaults to your own computer. If the model runs on another computer, use its address.', 'official'],
+  ['ja-JP', '初期値はこのパソコンのアドレスです。モデルが別のパソコンにある場合は、そのアドレスに変えてください。', '公式アドレス'],
+] as const)('%s：LM Studio 的 Base URL 提示说明换到另一台电脑怎么填', async (locale, expected, cloudWording) => {
+  await renderForm(['generation'], 'lmstudio', locale)
+  expect(container!.textContent).toContain(expected)
+  expect(container!.textContent).not.toContain(cloudWording)
 })
 
 it('存的服务商不在列表里时，表单照常打开，不写官方地址提示', async () => {

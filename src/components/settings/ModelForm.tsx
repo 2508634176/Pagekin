@@ -8,7 +8,7 @@ import { useLLMStore } from '../../stores/llm-store'
 import type { ConnectionTestResult, DiscoveredModel, ModelDiscoveryErrorCode, ModelProfile } from '../../shared/ipc-channels'
 import { LOW_VRAM_EMBEDDING_OPTIONS, normalizeEmbeddingOptions } from '../../shared/embedding-options'
 import type { ModelCapabilities, ProviderPreset } from '../../shared/provider-presets'
-import { hasRequiredApiKey, isLocalModelEndpoint, parseHttpEndpoint, resolveModelProfileBudgetCapabilities } from '../../shared/provider-presets'
+import { hasRequiredApiKey, isLocalModelEndpoint, isLocalProvider, parseHttpEndpoint, resolveModelProfileBudgetCapabilities } from '../../shared/provider-presets'
 import { applyModelProfileSelection, clearContextWindowOverride, DEFAULT_GENERATION_OUTPUT_TOKENS, MODEL_VALUE_SOURCE_LABELS, modelCapabilitySource, resolveContextWindow } from '../../shared/model-profile-draft'
 import { modelProtocolTraits } from '../../shared/model-protocols'
 import { Button } from '../ui/Button'
@@ -47,7 +47,6 @@ const NEXT_STEP_BY_NOTE: Partial<Record<string, NextStep>> = {
   'error.connectionTestWebPage': 'baseUrl',
   'error.connectionTestNoBalance': 'retry',
   'error.connectionTestRateLimited': 'retry',
-  'error.rerankTestHttpError': 'apiKey',
 } satisfies Partial<Record<MessageKey, NextStep>>
 
 function nextStep({ failure, request }: Extract<ConnectionTestResult, { success: false }>): NextStep {
@@ -74,7 +73,7 @@ const DISCOVERY_NOTICES: Record<ModelDiscoveryErrorCode, MessageKey> = {
 const SAME_CAUSE_IN_TEST: Partial<Record<ModelDiscoveryErrorCode, readonly (MessageKey | FailureCode)[]>> = {
   auth: ['error.connectionTestKeyRejected'],
   network: [
-    'CONNECTION_REFUSED', 'CONNECTION_HOST_NOT_FOUND', 'CONNECTION_TIMED_OUT', 'CONNECTION_INTERRUPTED', 'CONNECTION_CERTIFICATE_INVALID',
+    'CONNECTION_REFUSED', 'CONNECTION_HOST_NOT_FOUND', 'CONNECTION_TIMED_OUT', 'CONNECTION_INTERRUPTED', 'CONNECTION_CERTIFICATE_INVALID', 'CONNECTION_REDIRECTED',
     'error.connectionTestTimeout', 'error.connectionTestRateLimited', 'error.modelRequestHttp',
   ],
   proxy: ['PROXY_UNREACHABLE'],
@@ -98,6 +97,7 @@ const PROVIDER_OPTIONS: ReadonlyArray<{ provider: ModelProfile['provider'], labe
   { provider: 'xai', label: ['xAI(Grok)', 'xAI(Grok)', 'xAI(Grok)'] },
   { provider: 'siliconflow', label: ['SiliconFlow', 'SiliconFlow', 'SiliconFlow'] },
   { provider: 'ollama', label: ['Ollama（本地）', 'Ollama (local)', 'Ollama（ローカル）'] },
+  { provider: 'lmstudio', label: ['LM Studio（本地）', 'LM Studio (local)', 'LM Studio（ローカル）'] },
   { provider: 'bigmodel', label: ['BigModel（智谱）', 'BigModel (Zhipu)', 'BigModel（智譜）'] },
   { provider: 'bigmodel-anthropic', label: ['BigModel（智谱 Anthropic）', 'BigModel (Zhipu Anthropic)', 'BigModel（智譜 Anthropic）'] },
   { provider: 'custom', label: ['自定义', 'Custom', 'カスタム'] },
@@ -553,7 +553,11 @@ export function ModelForm({
         />
         {providerLabel && model.provider !== 'custom' && (
           <p className="text-xs mt-1" style={{ color: 'var(--ink-3)' }}>
-            {text(`已自动填入 ${providerLabel} 官方地址，如使用中转地址可手动修改`, `The official ${providerLabel} URL was filled automatically. Edit it when using a gateway.`, `${providerLabel} の公式アドレスを自動入力しました。中継先を使う場合は変更できます。`)}
+            {isLocalProvider(model.provider) ? text(
+              '默认是本机地址。模型在另一台电脑上，就换成那台的地址。',
+              'This defaults to your own computer. If the model runs on another computer, use its address.',
+              '初期値はこのパソコンのアドレスです。モデルが別のパソコンにある場合は、そのアドレスに変えてください。',
+            ) : text(`已自动填入 ${providerLabel} 官方地址，如使用中转地址可手动修改`, `The official ${providerLabel} URL was filled automatically. Edit it when using a gateway.`, `${providerLabel} の公式アドレスを自動入力しました。中継先を使う場合は変更できます。`)}
           </p>
         )}
       </div>

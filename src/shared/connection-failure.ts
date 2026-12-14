@@ -19,7 +19,12 @@ const CONNECTION_FAILURE_BY_CODE: Readonly<Record<string, string>> = {
   ...Object.fromEntries(CERTIFICATE_CODES.map(code => [code, 'CONNECTION_CERTIFICATE_INVALID'])),
 }
 
+export function refusedRedirect(failure: unknown): boolean {
+  return (failure as { cause?: { message?: unknown } } | null)?.cause?.message === 'unexpected redirect'
+}
+
 export function connectionFailureCode(failure: unknown): string | undefined {
+  if (refusedRedirect(failure)) return 'CONNECTION_REDIRECTED'
   const code = (failure as { cause?: { code?: unknown } } | null)?.cause?.code
   return typeof code === 'string' && Object.hasOwn(CONNECTION_FAILURE_BY_CODE, code) ? CONNECTION_FAILURE_BY_CODE[code] : undefined
 }

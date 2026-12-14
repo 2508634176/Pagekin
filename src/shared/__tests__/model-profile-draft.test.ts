@@ -129,6 +129,14 @@ describe('model profile drafts', () => {
       expect(resolveContextWindow(custom({ ...lmStudio, ...stored(8_192, 'endpoint') }))).toEqual({ tokens: 8_192, source: 'endpoint' })
     })
 
+    it.each([['http://192.168.1.20:8000/v1', 32_768], ['http://gpu-box.local:8000/v1', 32_768]])('局域网自定义模型 %s 读不到窗口时仍按 %i', (baseUrl, tokens) => {
+      expect(resolveContextWindow(custom({ baseUrl, apiKey: '' }))).toEqual({ tokens, source: 'default' })
+    })
+
+    it('LM Studio 服务商读不到窗口时按 4,096，换成局域网地址也一样', () => {
+      expect(resolveContextWindow(custom({ provider: 'lmstudio', baseUrl: 'http://192.168.1.20:1234/v1' }))).toEqual({ tokens: 4_096, source: 'default' })
+    })
+
     it('旧档案没有来源记录：等于预设的算内置资料，不同的算手填，没有数的看预设或默认', () => {
       const preset = catalogued().tokens
       expect(resolveContextWindow(official(stored(preset)))).toEqual({ tokens: preset, source: 'preset' })
