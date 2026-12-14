@@ -49,7 +49,7 @@ export const zhCN = {
   'error.legacyImportLinkedSource': '里面有链接文件，请换成普通文件夹。',
   'error.legacyImportLinkedTarget': '副本位置是链接，请换普通文件夹。',
   'error.legacyImportSourceBusy': '旧项目正被占用，请关掉旧版和同步盘。',
-  'error.legacyImportKnowledgeOriginal': '知识库原文缺了或改过，请放回旧项目。',
+  'error.legacyImportKnowledgeOriginal': '知识库原文缺了、改过或不在旧项目里。请放回旧项目。',
   'error.legacyImportIoFailed': '副本写不进去，请查磁盘空间和权限。',
   'error.legacyImportFailed': '导入出错。请再试，还不行请反馈给我们。',
   'error.projectDeleteFailed': '作品文件夹没删完。',

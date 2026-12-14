@@ -576,6 +576,37 @@ it.each([
   expect(onConfirm).not.toHaveBeenCalled()
 })
 
+const LIMIT_MESSAGE = '一次最多 10 章。请改「接着生成」的章数，或填起止章。'
+const LAST_CHAPTER_MESSAGE = '已排到最后一章。要加章，请先到「设定」调大总章数。'
+const CONSECUTIVE_MESSAGE = '请选连续的 1–10 章。'
+
+it.each([
+  ['覆盖，章数填 11', { total: 10, next: 11, overwrite: true, count: '11' }, LIMIT_MESSAGE],
+  ['覆盖，章数填 2.5', { total: 10, next: 11, overwrite: true, count: '2.5' }, CONSECUTIVE_MESSAGE],
+  ['覆盖，章数留空', { total: 10, next: 11, overwrite: true, count: '' }, CONSECUTIVE_MESSAGE],
+  ['保留，章数填 5', { total: 10, next: 11, overwrite: false, count: '5' }, LAST_CHAPTER_MESSAGE],
+  ['保留，剩 2 章，章数填 11', { total: 10, next: 9, overwrite: false, count: '11' }, LIMIT_MESSAGE],
+  ['覆盖，填起止章', { total: 10, next: 11, overwrite: true, range: ['3', '5'] }, LAST_CHAPTER_MESSAGE],
+  ['覆盖，起止章超过 10 章', { total: 30, next: 5, overwrite: true, range: ['5', '15'] }, LIMIT_MESSAGE],
+  ['保留，全部章节', { total: 10, next: 11, overwrite: false }, LAST_CHAPTER_MESSAGE],
+  ['覆盖，全部章节超过 10 章', { total: 30, next: 5, overwrite: true }, LIMIT_MESSAGE],
+] as [string, { total: number; next: number; overwrite: boolean; count?: string; range?: [string, string] }, string][])('每种范围选法失败时都说对原因，不给前大后小的范围：%s', async (_name, input, expected) => {
+  authoritativeNextChapter = input.next
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: input.total } } as never })
+  const onConfirm = vi.fn(async () => true)
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={input.next - 1} onConfirm={onConfirm} />))
+  await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
+  if (input.overwrite) await act(async () => page.getByRole('button', { name: '覆盖' }).click())
+  if (input.count !== undefined) await act(async () => page.getByRole('spinbutton', { name: '本次蓝图章数' }).fill(input.count!))
+  else if (input.range) {
+    await act(async () => page.getByRole('spinbutton', { name: '蓝图起始章' }).fill(input.range![0]))
+    await act(async () => page.getByRole('spinbutton', { name: '蓝图结束章' }).fill(input.range![1]))
+  } else await act(async () => page.getByRole('radio', { name: `全部 ${input.total} 章` }).click())
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  await expect.element(page.getByText(expected, { exact: true })).toBeVisible()
+  expect(onConfirm).not.toHaveBeenCalled()
+})
+
 it.each(['outline', 'blueprint'] as const)('persists the %s target independently and accepts ten chapters with target 1000', async kind => {
   planningPreferences = { outlineTargetUnits: 700, blueprintTargetUnits: 800 }
   useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 20 } } as never })
