@@ -218,6 +218,8 @@ describe('保存前先测连接（#1250 F2）', () => {
     ['请求太频繁 429', failed('error.connectionTestRateLimited', 429)],
     ['服务商出错 500', failed('error.modelRequestHttp', 500)],
     ['测试超时', { success: false, failure: { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote('error.connectionTestTimeout') } } as ConnectionTestResult],
+    ['重排测试超时', { success: false, failure: { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote('error.rerankTestTimeout') } } as ConnectionTestResult],
+    ['连接超时', { success: false, failure: { code: 'CONNECTION_TIMED_OUT' } } as ConnectionTestResult],
     ['服务商出错 503', failed('error.modelRequestHttp', 503)],
   ])('%s：表单填得没错，不叫人改 Key，给「再试一次」，通过就保存', async (_name, result) => {
     testConnection.mockResolvedValueOnce(result)

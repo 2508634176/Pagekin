@@ -396,7 +396,7 @@ describe('CodeMirror editor AI generation boundary', () => {
 
     await act(async () => page.getByRole('button', { name: '接受全部' }).click())
 
-    await expect.element(page.getByText('没有保存。请先点「取消」，再到当前版本里改。')).toBeVisible()
+    await expect.element(page.getByText('没保存。点「取消」放弃，再改新稿；已定稿先「重新打开修改」。')).toBeVisible()
   })
 
   it('重新生成一处修改时只带这一处的批注，不带紧挨着的另一段的批注', async () => {

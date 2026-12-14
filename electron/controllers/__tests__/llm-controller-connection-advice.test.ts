@@ -108,6 +108,8 @@ describe('连接测试失败时按原因说明（#1250 F1）', () => {
     ['404 说模型不存在', 404, '{"message":"模型【glm-9】不存在"}', MODEL_NOT_FOUND],
     ['400 说没有这个模型（中文）', 400, '{"message":"没有找到名为 glm-9 的模型"}', MODEL_NOT_FOUND],
     ['403 说没有权限用这个模型，仍是 Key', 403, '{"message":"没有权限访问该模型"}', KEY_REJECTED],
+    ['403 说没有该模型的访问权限，仍是 Key', 403, '{"message":"没有该模型的访问权限"}', KEY_REJECTED],
+    ['403 说没有模型访问权限，仍是 Key', 403, '{"message":"没有模型访问权限"}', KEY_REJECTED],
     ['400 说模型服务的账号不存在，不算模型名', 400, '{"message":"模型服务账号不存在"}', PROVIDER_ERROR],
     ['400 说没有余额调用模型，算余额', 400, '{"message":"账户没有余额，不能调用模型"}', NO_BALANCE],
     ['400 说别的东西 does not exist', 400, '{"message":"Project does not exist"}', PROVIDER_ERROR],

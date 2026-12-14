@@ -800,6 +800,16 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
     expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
   })
 
+  it('有大纲但没有生成进度时从中间写：不说还没有大纲，提醒先复制', async () => {
+    useLLMStore.setState({ defaultModelId: 'model-1' })
+    useFakeModelStream.setState({ generateStream: responseStream(['never']) })
+    harnessWith({}, '# 情节大纲\n\n第1–20章：作者自己写的大纲')
+
+    await expect(makeCommand({ synopsisRange: { from: 21, to: 40 } }).execute({ step: {}, context, callbacks }))
+      .rejects.toThrow('没有生成进度，接不上。从第 1 章重来会盖掉，请先复制。')
+    expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
+  })
+
   it('存在未完成批次时不允许再发起新批次（先断点续写）', async () => {
     useLLMStore.setState({ defaultModelId: 'model-1' })
     useFakeModelStream.setState({ generateStream: responseStream(['never']) })

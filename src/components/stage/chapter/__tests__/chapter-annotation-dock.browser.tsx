@@ -178,13 +178,13 @@ async function openAnnotationReview(reviewed = false, beforeAnnotate?: () => Pro
 }
 const annotationCommits = () => backend.invoke.mock.calls.filter(([channel]) => channel === 'db:annotation-commit')
 
-it('批注修改审阅到一半，这一稿被定稿：点「接受全部」提示到当前版本里改，不叫作者等任务结束', async () => {
+it('批注修改审阅到一半，这一稿被定稿：点「接受全部」提示先「重新打开修改」，不叫作者等任务结束', async () => {
   const review = await openAnnotationReview()
 
   await act(async () => useEditorStore.setState(state => ({ tabs: state.tabs.map(tab => ({ ...tab, draftStatus: 'finalized' as const })) })))
   await act(async () => review.getByRole('button', { name: '接受全部' }).click())
 
-  await expect.element(review.getByRole('alert')).toHaveTextContent('没有保存。请先点「取消」，再到当前版本里改。')
+  await expect.element(review.getByRole('alert')).toHaveTextContent('没保存。点「取消」放弃，再改新稿；已定稿先「重新打开修改」。')
   expect(annotationCommits()).toEqual([])
 })
 

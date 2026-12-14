@@ -517,7 +517,7 @@ describe('review/revision consumers using the main contract (synthetic transport
       }
       return result
     })
-    await expect(f.command('refine-from-review').execute(f.args)).rejects.toThrow('内容太长，没有修稿。请少选几条意见，或精简设定。')
+    await expect(f.command('refine-from-review').execute(f.args)).rejects.toThrow('内容太长，没有修稿。请少选几条意见，或精简设定、前一章。')
     expect(f.provider).not.toHaveBeenCalled()
   })
   it.each(['review-chapter', 'refine-draft', 'refine-from-review'] as const)(
