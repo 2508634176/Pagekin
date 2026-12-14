@@ -604,17 +604,11 @@ export function useReviewChecklist({
       }
 
       const chapterNum = draftMeta.chapterNumber || chapterNumber || 0
-      const chapterTitle = draftMeta.chapterTitle || text(
-        '第' + chapterNum + '章',
-        'Chapter ' + chapterNum,
-        `第${chapterNum}章`,
-      )
       const { useWorkflowStore } = await import('../../stores/workflow-store')
       if (!isProjectSessionCurrent(projectSession)) return null
       useWorkflowStore.getState().startWorkflow(createRefineFromReviewWorkflow({
         projectPath: projectSession.projectPath,
         chapterNumber: chapterNum,
-        chapterTitle,
         draftPath,
         draftContent,
         confirmedReviewContent: checklist.content,
@@ -668,7 +662,6 @@ export function useReviewChecklist({
       const workflow = createReviewOnlyWorkflow({
         projectPath: projectSession.projectPath,
         chapterNumber: draftMeta.chapterNumber,
-        chapterTitle: draftMeta.chapterTitle || text(`第${draftMeta.chapterNumber}章`, `Chapter ${draftMeta.chapterNumber}`, `第${draftMeta.chapterNumber}章`),
         draftPath,
         draftContent,
         sourceDraft: { id: draftMeta.id, chapterNumber: draftMeta.chapterNumber, version: draftMeta.version,

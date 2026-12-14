@@ -120,7 +120,7 @@ export const seedWithCandidate = context => seedStageSample(context, { beforeRel
     source: { chapterNumber: 5, title: '潮汐表', role: '发展', purpose: '推进灯塔与沉船的线索', keyEvents: '林岚在灯塔里找到新的线索', characters: [] },
     sourceDraft: null, visibleText: '潮水退去，钟声早了一刻。林岚把潮汐表翻到三十年前那一页。', failureCode: 'timeout', failureReason: '模型长时间没有响应' },
   projectPath, session)
-  assert.equal(recorded.success, true, recorded.error)
+  assert.equal(recorded.success, true, recorded.failure?.code)
 } })
 
 async function reopenForReading({ page, invoke, reload }, projectPath) {

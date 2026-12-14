@@ -30,7 +30,7 @@ export default function RunSheet({ sheet }: { sheet: Extract<StageSheet, { kind:
   const projectPath = useProjectStore(s => s.currentProject?.path)
   const active = projectRuns(useWorkflowStore(s => s.activeRuns), projectPath)
   const history = projectRuns(useWorkflowStore(s => s.history), projectPath)
-  const recovery = useRunRecovery()
+  const recovery = useRunRecovery(sheet)
   const ended = sheet.runId !== undefined && !active.some(run => run.id === sheet.runId) && history.some(run => run.id === sheet.runId)
   const tab: RunSheetTab = sheet.tab === 'active' && ended ? 'history' : sheet.tab
 

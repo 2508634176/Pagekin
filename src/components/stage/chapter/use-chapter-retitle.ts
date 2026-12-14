@@ -3,6 +3,7 @@ import { authorErrorOr, caughtFailure, failureText, resultFailure } from '../../
 import { ipc } from '../../../services/ipc-client'
 import { routeModelId } from '../../../services/model-routing'
 import { note, type Failure } from '../../../shared/failure'
+import type { LocalizedText } from '../../../i18n/core'
 import { globalEventBus } from '../../../shared/event-bus'
 import { resolveWritingLanguage } from '../../../shared/writing-language'
 import { useEditorStore } from '../../../stores/editor-store'
@@ -15,6 +16,8 @@ import type { useDraftActions } from '../../editor/use-draft-actions'
 import { captureProjectSession, isProjectSessionCurrent } from '../../project-session-gate'
 import { toast } from '../../ui/Toast'
 import { renameChapterTabs } from './chapter-tab-routing'
+
+export const recoveryPendingText = (text: LocalizedText) => text('有恢复稿没处理。用完后到「运行」放弃，再改章名。', 'A recovery draft is pending. When done with it, discard it in Run, then rename.', '未処理の復元稿があります。使い終えたら「実行」で破棄してから変更してください。')
 
 const RENAME_FAILED = note('章名没改成，请再试一次。', 'Title not changed. Try again.', '変更できませんでした。もう一度お試しください。')
 
@@ -38,7 +41,7 @@ export interface ChoosingTitle {
   saving: boolean
 }
 
-export type ChapterRetitleState = { kind: 'blueprint-unsaved' } | ChoosingTitle
+export type ChapterRetitleState = { kind: 'blueprint-unsaved' } | { kind: 'recovery-pending' } | ChoosingTitle
 
 export function chosenTitle({ choice, own, currentTitle }: ChoosingTitle): string {
   if (choice === 'current') return currentTitle
@@ -115,7 +118,11 @@ export function useChapterRetitle({ chapterNumber, projectKey, body, draft }: {
     }
   }
 
-  const open = (currentTitle: string) => {
+  const open = (currentTitle: string, recoveryPending: boolean) => {
+    if (recoveryPending) {
+      setState({ kind: 'recovery-pending' })
+      return
+    }
     if (blueprintUnsaved(chapterNumber, projectKey)) {
       setState({ kind: 'blueprint-unsaved' })
       return
@@ -144,7 +151,7 @@ export function useChapterRetitle({ chapterNumber, projectKey, body, draft }: {
         case 'batch':
           return void refuse(text('这一章还在批量写作里，写完再改。', 'This chapter is in a batch run. Rename it afterwards.', '一括執筆の途中です。完了後に変更してください。'))
         case 'recovery':
-          return void refuse(text('有恢复稿没处理，处理完再改。', 'Resolve the recovery draft first, then rename.', '先に復元稿を処理してから変更してください。'))
+          return void refuse(recoveryPendingText(text))
         case 'too-long':
           return void refuse(text('章名太长，没有改。', 'Title too long. Not changed.', '長すぎるため、変更していません。'))
         case 'changed': {

@@ -390,7 +390,6 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
       const definition = createRefineOnlyWorkflow({
         projectPath: projectSession.projectPath,
         chapterNumber: meta.chapterNumber,
-        chapterTitle: meta.chapterTitle ?? '未知标题',
         draftPath: filePath,
         draftContent: source.body,
         sourceDraft: source.sourceDraft,
@@ -418,7 +417,6 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
       const definition = createReviewOnlyWorkflow({
         projectPath: projectSession.projectPath,
         chapterNumber: meta.chapterNumber,
-        chapterTitle: meta.chapterTitle ?? '未知标题',
         draftPath: filePath,
         draftContent: source.body,
         sourceDraft: source.sourceDraft,

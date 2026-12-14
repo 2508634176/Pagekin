@@ -20,12 +20,9 @@ export async function createReviewRevisionRecoveryWorkflow(projectSession: Proje
   if (!recovery.saved && !recovery.canResume) throw new Error('GENERATION_REVIEW_RECOVERY_COPY_ONLY')
   const params = { draftPath: formatResourceUri({ kind: 'draft', id: source.id }), draftContent: source.content,
     chapterNumber: source.chapterNumber, recoveryHandle: handle }
-  const blueprint = recovery.materials?.blueprints.find(item => item.chapterNumber === source.chapterNumber)
   const command = frozen.operation === 'review-chapter' ? new ReviewChapterCommand(params)
     : frozen.operation === 'refine-from-review' ? new RefineFromReviewCommand(params)
-      : new RefineDraftCommand({ ...params, chapterInfo: { projectPath: session.projectPath, chapterNumber: source.chapterNumber,
-        title: blueprint?.title ?? '', role: blueprint?.role ?? '', purpose: blueprint?.purpose ?? '',
-        characters: blueprint?.characters ?? [], keyEvents: blueprint?.keyEvents ?? '' } })
+      : new RefineDraftCommand(params)
   const requestsReview = frozen.operation === 'review-chapter' && !recovery.saved && !canCommitRecoveredReview(recovery)
   const name = { key: requestsReview ? 'chapter.review-again' : 'chapter.recover-review-or-revision', params: { chapter: source.chapterNumber } } as const
   return { type: 'chapter_creation', title: runStepName(frozen.uiLocale, name), projectPath: session.projectPath, projectSession: session,

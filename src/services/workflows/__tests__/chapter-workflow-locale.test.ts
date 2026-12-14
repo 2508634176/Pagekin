@@ -44,7 +44,6 @@ describe('chapter workflow locale', () => {
       createReviewOnlyWorkflow({
         projectPath,
         chapterNumber: 2,
-        chapterTitle: 'A New Term',
         draftPath: 'ai-novel://draft/2',
         draftContent: 'Draft',
         sourceDraft,
@@ -52,7 +51,6 @@ describe('chapter workflow locale', () => {
       createRefineOnlyWorkflow({
         projectPath,
         chapterNumber: 2,
-        chapterTitle: 'A New Term',
         draftPath: 'ai-novel://draft/2',
         draftContent: 'Draft',
         sourceDraft,
@@ -60,7 +58,6 @@ describe('chapter workflow locale', () => {
       createRefineFromReviewWorkflow({
         projectPath,
         chapterNumber: 2,
-        chapterTitle: 'A New Term',
         draftPath: 'ai-novel://draft/2',
         draftContent: 'Draft',
       }, projectSession),
