@@ -175,15 +175,6 @@ function command(
     draftContent,
     sourceDraft,
     chapterNumber: 1,
-    chapterInfo: {
-      projectPath: PROJECT_PATH,
-      chapterNumber: 1,
-      title: '第一章',
-      role: '开端',
-      purpose: '建立冲突',
-      keyEvents: '事件',
-      characters: [],
-    },
   }, runtimeDependencies(completeWithLease))
 }
 
@@ -1567,10 +1558,6 @@ describe('修稿路径不再整段拼接（S10B-2）', () => {
       draftPath: 'ai-novel://draft/1',
       draftContent: SOURCE,
       chapterNumber,
-      chapterInfo: {
-        projectPath: PROJECT_PATH, chapterNumber, title: `第${chapterNumber}章`, role: '发展',
-        purpose: '推进', keyEvents: '事件', characters: [],
-      },
     }, runtimeDependencies(completeWithLease))
   }
 

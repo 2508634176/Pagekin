@@ -326,7 +326,6 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
         const definition = createReviewOnlyWorkflow({
           projectPath: expectedProjectPath,
           chapterNumber: merged.receipt.chapterNumber,
-          chapterTitle: `第${merged.receipt.chapterNumber}章`,
           draftPath: filePath,
           draftContent: mergedText,
           sourceDraft: { id: merged.receipt.targetDraftId, chapterNumber: merged.receipt.chapterNumber,

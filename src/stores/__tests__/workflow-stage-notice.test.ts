@@ -44,7 +44,7 @@ function withStep(definition: WorkflowDefinition, executor: () => Promise<string
 }
 
 const review = () => createReviewOnlyWorkflow({
-  projectPath, chapterNumber: 3, chapterTitle: '雨夜', draftPath: 'ai-novel://draft/ch3/v1', draftContent: '正文',
+  projectPath, chapterNumber: 3, draftPath: 'ai-novel://draft/ch3/v1', draftContent: '正文',
   sourceDraft: { id: 1, chapterNumber: 3, version: 1, status: 'draft', contentRevision: 0 },
 }, session)
 

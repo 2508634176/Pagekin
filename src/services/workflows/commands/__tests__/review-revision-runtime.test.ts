@@ -80,8 +80,7 @@ function setup(responses: Response[], projections: FinalizedContinuityProjection
     if (operation === 'review-chapter') return new ReviewChapterCommand({ ...selected, reviewFocus: '作者指定的审稿重点' }, dependencies)
     if (operation === 'refine-from-review') return new RefineFromReviewCommand({ ...selected, reviewSourceId: 10,
       confirmedReviewContent: confirmation, userRefinePrompt: '未确认的临时指导' }, dependencies)
-    return new RefineDraftCommand({ ...selected, userRefinePrompt: '作者选定的修稿指导', mergedGuidance: '明确合并指导', shortSummary: '未绑定摘要',
-      chapterInfo: { projectPath, chapterNumber: 1, title: '未绑定标题', role: '', purpose: '', keyEvents: '', characters: [] } }, dependencies)
+    return new RefineDraftCommand({ ...selected, userRefinePrompt: '作者选定的修稿指导', mergedGuidance: '明确合并指导', shortSummary: '未绑定摘要' }, dependencies)
   }
   return { fixture, provider, providerBindCounts, dependencies, backend, invoke, args, command,
     failSaves: (count: number) => { saveFailures = count }, writes: () => writes,
@@ -591,7 +590,6 @@ describe('review/revision consumers using the main contract (synthetic transport
     const prompt = f.provider.mock.calls[0]![0].map(m => m.content).join('\n')
     expect(prompt).toContain('作者选定的修稿指导')
     expect(prompt).not.toContain('未绑定摘要')
-    expect(prompt).not.toContain('未绑定标题')
     expect(f.fixture.calls.find(c => c.channel === 'review-revision:commit-revision')!.args[0]).toEqual({
       contextId: 'fixture-context', handle: f.args.context.mainGenerationRunHandle, expectedCompositionHash: hash(revised),
     })

@@ -1,5 +1,4 @@
 import type { CommandExecuteParams, WorkflowGenerationRuntimeDependencies } from './base-command'
-import type { ChapterInfo } from '../chapter-workflow'
 import type { PreparedReviewRevisionContext } from '../../../shared/review-revision-generation'
 import { ReviewRevisionCommand, type ReviewRevisionCommandSource } from './review-revision-command'
 import { resolvePromptTemplate } from '../../prompt-templates'
@@ -15,7 +14,6 @@ import { authorError } from '../../../i18n/app-errors'
 import { note } from '../../../shared/failure'
 
 export interface RefineDraftParams extends ReviewRevisionCommandSource {
-  chapterInfo: ChapterInfo
   mergedGuidance?: string
   userRefinePrompt?: string
   shortSummary?: string

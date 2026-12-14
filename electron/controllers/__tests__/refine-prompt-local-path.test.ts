@@ -89,7 +89,6 @@ const context = (): WorkflowContext => ({ runId: crypto.randomUUID(), projectPat
 function refine(chapterNumber = 1) {
   return new RefineDraftCommand({ draftPath: 'ai-novel://draft/1', draftContent: SOURCE, chapterNumber,
     sourceDraft: { id: 1, chapterNumber, version: 1, status: 'draft', contentRevision: 1 },
-    chapterInfo: { projectPath: session.projectPath, chapterNumber, title: '北塔', role: '', purpose: '推进', keyEvents: '林岚进塔', characters: ['林岚'] },
   }).execute({ step: {}, context: context(), callbacks })
 }
 
