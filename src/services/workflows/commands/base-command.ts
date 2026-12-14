@@ -389,6 +389,7 @@ export abstract class BaseWorkflowCommand<TResult = string> {
       interfaceLocale: options.context.interfaceLocale,
       isCancelled: () => options.context.cancelled,
       redactVisibleText: redactedText => this.stripThinkingTags(redactedText),
+      failureNote: receipt => this.receiptFailureNote(receipt),
       requestContinuation: async continuationPrompt => {
         continuationCount += 1
         options.callbacks.log(uiText(
