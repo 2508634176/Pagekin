@@ -226,7 +226,7 @@ export const enUS = {
   'error.generationModelUnavailable': 'The chosen AI model is unavailable. Choose another.',
   'error.generationStopped': 'This generation stopped or used up its allowance. Generate again if you need it.',
   'error.reviewRequestsExhausted': 'This review has used all its AI requests. Choose Review again above the text.',
-  'error.reviewRevisionInFlight': 'The last run has not stopped yet. Wait a moment, then try again.',
+  'error.reviewRevisionInFlight': 'The last review or revision is still stopping. Wait a moment, then try again.',
   'error.generationParentInvalid': 'This generation has ended and can’t continue. Generate again.',
   'error.importBudgetReached': 'The import reached its request or time limit. What was imported is kept. Continue the import in Novel breakdown & imitation.',
   'error.importActiveTimeExhausted': 'The import ran out of time. What was imported is kept. Continue the import in Novel breakdown & imitation.',
