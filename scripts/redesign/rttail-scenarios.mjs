@@ -117,7 +117,7 @@ export const RTTAIL_SCENARIOS = {
     await own.locator('..').click({ position: { x: 4, y: 4 } })
     assert.equal(await own.isChecked(), true, '点空白处选中自拟')
     assert.equal(await ownTitle(page).evaluate(input => input === document.activeElement), true, '光标进输入框')
-    await shoot('rttail-own-row')
+    await shoot('rttail-own-row-empty')
     await page.keyboard.type('作者自己写的章名')
     assert.equal(await ownTitle(page).inputValue(), '作者自己写的章名')
     return {}
