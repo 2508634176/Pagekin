@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 
-import { fileHashes, leftBehind, sandboxProblems, useThenClose } from '../smoke-linux-deb.mjs'
+import { assertNothingLeft, fileHashes, sandboxProblems, useThenClose } from '../smoke-linux-deb.mjs'
 
 const apparmor = 'ai-novel-writer (unconfined)'
 const main = { pid: 1, args: ['/usr/bin/ai-novel-writer'], seccomp: 0, apparmor }
@@ -54,6 +54,12 @@ describe('用完后关闭应用', () => {
     expect(kill).toHaveBeenCalledWith('SIGKILL')
   })
 
+  it('关闭时抛错也强行结束，报的是关闭的错误', async () => {
+    const { app, kill } = runningApp(async () => { throw new Error('连接已断开') })
+    await expect(useThenClose(app, async () => '写好了', 50)).rejects.toThrow('连接已断开')
+    expect(kill).toHaveBeenCalledWith('SIGKILL')
+  })
+
   it('生成失败又关不掉时，报的仍是生成失败', async () => {
     const { app, kill } = runningApp(neverCloses)
     await expect(useThenClose(app, async () => { throw new Error('生成超时') }, 50)).rejects.toThrow('生成超时')
@@ -61,7 +67,7 @@ describe('用完后关闭应用', () => {
   })
 })
 
-it('卸载后的检查认得目标已经不在的链接', () => {
+it('卸载后有东西留下就报出路径，目标已经不在的链接也算', () => {
   const root = mkdtempSync(join(tmpdir(), 'linux-deb-smoke-'))
   onTestFinished(() => rmSync(root, { recursive: true, force: true }))
   const target = join(root, 'target')
@@ -70,7 +76,8 @@ it('卸载后的检查认得目标已经不在的链接', () => {
   symlinkSync(target, link, 'junction')
   rmSync(target, { recursive: true })
 
-  expect(leftBehind([target, link])).toEqual([link])
+  expect(() => assertNothingLeft([target, link])).toThrow(link)
+  expect(() => assertNothingLeft([target])).not.toThrow()
 })
 
 describe('卸载前后的用户文件比对', () => {
