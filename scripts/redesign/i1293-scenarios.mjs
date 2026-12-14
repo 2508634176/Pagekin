@@ -55,11 +55,10 @@ async function continueImport({ page, fake }, purpose) {
   if (purpose === 'reference') await dialog.getByTestId('import-target-current').click()
   await dialog.getByTestId('import-resumable-run').waitFor({ state: 'visible' })
   const before = fake.chats.length
-  const previousRun = runSheet.anyCard(page).filter({ hasText: /^上一次运行/u })
   await dialog.getByRole('button', { name: '继续导入', exact: true }).click()
   await dialog.waitFor({ state: 'hidden' })
   await runSheet.waitUntilOpen(page)
-  await previousRun.waitFor({ state: 'hidden', timeout: 2500 }).catch(() => undefined)
+  await runSheet.lastRun(page).waitFor({ state: 'hidden', timeout: 2500 }).catch(() => undefined)
   const outcome = await Promise.race([
     failedStep(page).waitFor({ state: 'visible', timeout: 120_000 }).then(() => 'failed'),
     runSheet.lastRun(page).getByText(/已完成/u).waitFor({ state: 'visible', timeout: 120_000 }).then(() => 'done'),

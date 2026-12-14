@@ -343,6 +343,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     return withFrozenWindowEvidence(safeGenerationModelReceipt(createModelExecutionLeaseReceipt(model, { leaseId: 'read-only-evidence', createdAt: 0, expiresAt: 0 })), modelReceipt(binding))
   }
   const modelRemoved = (run: DurableGenerationRun): boolean => !deps.loadModel(modelReceipt(run.binding).modelId)
+  const assertModelSettingsReadable = (run: DurableGenerationRun): void => { deps.loadModel(modelReceipt(run.binding).modelId) }
   const replaceableModelRemoved = (run: DurableGenerationRun): boolean => modelRemoved(run) && (!!run.binding.sourceManifest.importSlot
     || !!run.binding.sourceManifest.finalizationGenerationContextHash && repository.budget(run.rootActionId).root.operation !== 'batch-chapters')
   const rebuildForFinishedResult = (run: DurableGenerationRun): RunBinding =>
@@ -1172,6 +1173,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   const finalizationRecovery = (run: DurableGenerationRun): FinalizationGenerationRecovery => {
     assertCurrent()
     const context = readFinalizationGenerationContext(run), effect = finalizations.effectInForce(run)
+    if (!effect) assertModelSettingsReadable(run)
     const current = ignoreFailureSync(`Failed to check finalization sources for run ${run.runId}, keeping history readable`, () =>
       repository.budget(run.rootActionId).root.status !== 'cancelled' && finishedResultCurrent(run)) ?? false
     const attempts = runAttempts(run.runId), last = attempts.at(-1)

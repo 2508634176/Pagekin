@@ -58,7 +58,11 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], option
     ? getBuiltinPromptTemplate(key, options.writingLanguage ?? 'zh-CN')
     : {key,systemRole:'合成定稿编辑',content:'正文：{{chapter_content}} 角色：{{existing_cards_json}}'}) }
   const removedModels = new Set<string>()
-  const byId = (id: string): ModelProfile | null => removedModels.has(id) ? null : id === 'synthetic-b' ? { ...model, id, name: '合成模型 B', modelName: 'gpt-4.1-mini' } : model
+  let modelSettingsReadable = true
+  const byId = (id: string): ModelProfile | null => {
+    if (!modelSettingsReadable) throw new Error('LLM_MODEL_CONFIG_CORRUPT')
+    return removedModels.has(id) ? null : id === 'synthetic-b' ? { ...model, id, name: '合成模型 B', modelName: 'gpt-4.1-mini' } : model
+  }
   let current = true
   const makeOwner = (epoch: string) => createMainGenerationOwner({ database: db, projectId: 'project', epoch,
     assertCurrent: () => { if (!current) throw new Error('GENERATION_EPOCH_STALE') },
@@ -85,7 +89,7 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], option
     const receipt = await owner.execute({ handle: view.handle, invocationNonce: 'extract-1', task })
     return { handle: view.handle, artifact: artifactOf(receipt), contextId: prepared.contextId }
   }
-  return { owner, get db(){return db}, reopen, selection, prepared, characterId, dispatch: dispatchSpy, response, run, task, artifactOf, removeModel: (id: string) => { removedModels.add(id) }, invalidate: () => { current = false } }
+  return { owner, get db(){return db}, reopen, selection, prepared, characterId, dispatch: dispatchSpy, response, run, task, artifactOf, removeModel: (id: string) => { removedModels.add(id) }, setModelSettingsReadable: (readable: boolean) => { modelSettingsReadable = readable }, invalidate: () => { current = false } }
 }
 
 it('准备fixture：实际outbox和冻结角色来源，不调用模型',()=>{
@@ -1307,4 +1311,16 @@ it('#1293 章节要点用完根的额度后模型被删：角色状态不靠换�
  const before = roots.get()
  expect(() => owner.beginFinalizationGeneration({ slot: { ...f.slot, stepKey: 'character_cards' }, modelId: 'synthetic-b' })).toThrow('ROOT_BUDGET_EXHAUSTED')
  expect(roots.get()).toBe(before)
+})
+
+it('#1293 读不到模型设置：没写入的要点报模型设置坏了，不说来源变了；恢复后照常写入，写入后读不到也能回放', async () => {
+ const f = await generated('chapter_notes')
+ f.setModelSettingsReadable(false)
+ expect(() => f.owner.readFinalizationGeneration({ slot: f.slot })).toThrow('LLM_MODEL_CONFIG_CORRUPT')
+ expect(() => f.owner.beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic' })).toThrow('LLM_MODEL_CONFIG_CORRUPT')
+ f.setModelSettingsReadable(true)
+ expect(f.owner.readFinalizationGeneration({ slot: f.slot })?.sourceStatus).toBe('current')
+ f.owner.commitFinalizationGeneration(f.commitRequest)
+ f.setModelSettingsReadable(false)
+ expect(f.owner.readFinalizationGeneration({ slot: f.slot })?.effect).toMatchObject({ success: true, stepKey: 'chapter_notes' })
 })
