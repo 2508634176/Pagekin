@@ -157,7 +157,7 @@ export function timeoutNote(diagnostics: GenerationTransportDiagnostics | undefi
   if (proxyOrRedirectNote(diagnostics)) return undefined
   const code = diagnostics?.causeCode ?? diagnostics?.errorCode ?? ''
   if (code === 'UND_ERR_BODY_TIMEOUT') return note('AI 模型中途停住了，请检查网络后重试。', 'The AI model stalled midway. Check your network, then try again.', 'AIモデルの応答が途中で止まりました。ネットワークを確認して、もう一度お試しください。')
-  if (TIMED_OUT.has(code)) return note('AI 模型没有回应，请检查网络或「设置 → 网络代理」。', 'The AI model did not respond. Check your network or Settings > Network proxy.', 'AIモデルが応答しません。ネットワークか「設定 → ネットワークプロキシ」を確認してください。')
+  if (TIMED_OUT.has(code)) return catalogNote('error.generationNoResponse')
   return undefined
 }
 
