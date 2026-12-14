@@ -279,6 +279,31 @@ describe('InferBlueprintsPerChapterCommand', () => {
     expect(callbacks.log).toHaveBeenCalledWith('  正在推演第 1–1 章...')
   })
 
+  it.each([
+    ['zh-CN', '【第1章】\n雨夜来信。', '【第2章 启程】\n渡河之后。'],
+    ['en-US', '[Chapter 1]\n雨夜来信。', '[Chapter 2: 启程]\n渡河之后。'],
+  ] as const)('%s 反推蓝图：没有章名的章只写章号，有章名的照写', async (writingLanguage, untitled, titled) => {
+    const requests: string[] = []
+    stubIpcInvoke(() => { throw new Error('unexpected IPC') })
+    useLLMStore.setState({ defaultModelId: 'model-a' })
+    useFakeModelStream.setState({ generateStream: vi.fn<FakeGenerateStream>(async (messages, streamCallbacks) => {
+      requests.push(messages.map(message => message.content).join('\n'))
+      streamCallbacks.onDone?.('', undefined, 'content_filter')
+      return 'untitled-import'
+    }) })
+    const context = createContext()
+    context.writingLanguage = writingLanguage
+    context.data.chapters = [
+      { number: 1, title: '', content: '雨夜来信。', wordCount: 5 },
+      { number: 2, title: '启程', content: '渡河之后。', wordCount: 5 },
+    ]
+
+    await expect(new InferBlueprintsPerChapterCommand().execute({ step: {}, context, callbacks })).rejects.toThrow()
+
+    expect(requests[0]).toContain(`${untitled}\n\n${titled}`)
+    expect(requests[0]).not.toMatch(/无标题|Untitled/)
+  })
+
   it('fails with the registered code when the provider rejects blueprint inference as too long', async () => {
     stubIpcInvoke(() => ({ success: true }))
     const context = createContext()

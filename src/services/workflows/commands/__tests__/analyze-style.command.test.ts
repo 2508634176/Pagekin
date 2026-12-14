@@ -176,6 +176,23 @@ describe('AnalyzeWritingStyleCommand with imported samples', () => {
     expect(invoke).not.toHaveBeenCalledWith('db:draft-get-max-finalized-chapter')
   })
 
+  it.each([
+    ['zh-CN', '第1章\n雨声很急。', '第2章 启程\n渡河之后。'],
+    ['en-US', 'Chapter 1\n雨声很急。', 'Chapter 2: 启程\n渡河之后。'],
+  ] as const)('%s 文风样本：没有章名的章只写章号，有章名的照写', async (writingLanguage, untitled, titled) => {
+    stubIpcInvoke()
+    const command = new AnalyzeWritingStyleCommand({ chapters: [
+      { number: 1, title: '', content: '雨声很急。', wordCount: 5 },
+      { number: 2, title: '启程', content: '渡河之后。', wordCount: 5 },
+    ] })
+    const callLLM = modelReply(command).mockResolvedValue('冷峻紧凑。')
+
+    await command.execute({ step: {}, context: { ...context, writingLanguage }, callbacks })
+
+    expect(callLLM.mock.calls[0][0]).toContain(untitled)
+    expect(callLLM.mock.calls[0][0]).toContain(titled)
+  })
+
   it('does not update in-memory writing style when DB persistence fails', async () => {
     stubIpcInvoke({ success: false, failure: { code: 'PROJECT_CORE_WRITE_FAILED', note: { key: 'error.projectCoreWriteFailed' } } })
     const command = new AnalyzeWritingStyleCommand({

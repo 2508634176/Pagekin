@@ -1156,6 +1156,18 @@ describe('GenerateDirectoryCommand', () => {
     }
   })
 
+  it.each([
+    ['zh-CN', '第1章：事件一\n第2章 启程：事件二'],
+    ['en-US', 'Chapter 1: 事件一\nChapter 2 — 启程: 事件二'],
+  ] as const)('%s 前面各章的清单：没有章名的章只写章号，有章名的照写', async (writingLanguage, list) => {
+    stubIpcInvoke(successfulCommitHandler())
+    const [batch] = await requestsFor(writingLanguage, [
+      blueprint(1, { title: '', keyEvents: '事件一' }),
+      blueprint(2, { title: '启程', keyEvents: '事件二' }),
+    ])
+    expect(batch).toContain(list)
+  })
+
   it('commits no directory facts when the single-item replacement is also length-truncated', async () => {
     const invoke = stubIpcInvoke(successfulCommitHandler())
     const callbacks = stepCallbacks()
