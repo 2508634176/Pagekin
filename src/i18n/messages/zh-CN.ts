@@ -382,6 +382,7 @@ export const zhCN = {
   'error.projectClearRestoreFailed': `没清除，有章节留在 ${CANONICAL_PROJECT_DIRECTORY}/trash，请移回作品文件夹。`,
   'error.connectionTestTimeout': '测试超时。请检查网络或代理，本地模型等启动完再试。',
   'error.proxyUnreachable': '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。',
+  'error.proxyLoginRequired': '代理要求登录，请到「设置 → 网络代理」换成不用登录的。',
   'error.networkProxyInvalid': '主机地址填错了，只能填 IP 或域名。',
   'error.configFileDamaged': '没保存，config.json 坏了。请到数据文件夹移走它。',
   'error.configWriteFailed': '设置没有保存，请检查磁盘空间和写入权限。',

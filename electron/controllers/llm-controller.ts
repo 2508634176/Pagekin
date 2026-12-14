@@ -12,8 +12,9 @@ import { IPC_HANDLER_FAILED, registeredErrorCode, wireNote } from '../../src/i18
 import type { MessageKey } from '../../src/i18n/messages/en-US'
 import { authorOwned, failureCode, type FailureCode, type WireFailure, type WireNote } from '../../src/shared/failure'
 import { isReasoningMapping, reasoningAdapterFitsProtocol } from '../../src/shared/reasoning-types'
-import { isLocalModelEndpoint } from '../../src/shared/provider-presets'
+import { isLocalModelEndpoint, modelHost } from '../../src/shared/provider-presets'
 import { modelProtocolTraits } from '../../src/shared/model-protocols'
+import { MODEL_ENDPOINT_INVALID } from '../../src/shared/model-url'
 import { embeddingBaseUrlFor } from '../llm/openai-responses-provider'
 import { connectionFailureCode } from '../../src/shared/connection-failure'
 import { sameModelIdentity, withLearnedContextWindow } from '../../src/shared/model-profile-draft'
@@ -26,7 +27,7 @@ import { shownRequestUrl } from '../llm/provider-http-failure'
 import { resolveGenerationParameters } from '../llm/generation-parameter-policy'
 import { ModelExecutionLeaseRegistry } from '../services/model-execution-lease'
 import { ModelDiscoveryService } from '../services/model-discovery-service'
-import { failedAtProxy } from '../network-proxy'
+import { networkProxyInUse, proxyFailureCode } from '../network-proxy'
 import { handle } from '../ipc/handle'
 
 const CONNECTION_TEST_MAX_TOKENS = 1024
@@ -48,6 +49,12 @@ const CONNECTION_TEST_FAILED = 'LLM_CONNECTION_TEST_FAILED'
 const testFailure = (note: WireNote) => ({ success: false as const, failure: { code: CONNECTION_TEST_FAILED, note } satisfies WireFailure })
 const registered = (error: unknown): FailureCode | undefined => failureCode(registeredErrorCode(error))
 
+const CLOUD_UNREACHABLE = new Set(['CONNECTION_TIMED_OUT', 'CONNECTION_HOST_NOT_FOUND', 'CONNECTION_INTERRUPTED', 'CONNECTION_REFUSED'])
+
+function proxySuggestion(model: ModelProfile, connectionFailure: string | undefined): { suggestProxy?: true } {
+  return connectionFailure && CLOUD_UNREACHABLE.has(connectionFailure) && !networkProxyInUse() && modelHost(model.baseUrl) === null ? { suggestProxy: true } : {}
+}
+
 function settingsFailure(error: unknown) {
   const code = registered(error)
   if (!code) console.error('[AI Novel Writer] 模型设置没有写进去:', error)
@@ -65,9 +72,10 @@ async function testRerankConnection(model: ModelProfile) {
       const advice = connectionAdvice(error.reply)
       return testFailure(wireNote(advice === 'error.modelRequestHttp' ? RERANK_TEST_NOTES['http-error'] : advice, { status: error.reply.status }))
     }
-    return failedAtProxy(error.cause)
-      ? { success: false as const, failure: { code: 'PROXY_UNREACHABLE' } satisfies WireFailure }
-      : testFailure(wireNote(RERANK_TEST_NOTES[error.reason]))
+    const connectionFailure = connectionFailureCode(error.cause)
+    const code = proxyFailureCode(error.cause) ?? registered(connectionFailure)
+    const failed = code ? { success: false as const, failure: { code } satisfies WireFailure } : testFailure(wireNote(RERANK_TEST_NOTES[error.reason]))
+    return { ...failed, ...proxySuggestion(model, error.reason === 'timeout' ? 'CONNECTION_TIMED_OUT' : connectionFailure) }
   }
 }
 
@@ -125,7 +133,8 @@ function connectionTestFailure(failure: unknown) {
   if (detail?.code === 'EMBEDDING_OLLAMA_NATIVE_URL' && typeof detail.suggestedBaseUrl === 'string') {
     return testFailure(wireNote('error.connectionTestOllamaNativeUrl', { baseUrl: authorOwned(detail.suggestedBaseUrl) }))
   }
-  const code = registered(failure) ?? (failedAtProxy(failure) ? 'PROXY_UNREACHABLE' : registered(connectionFailureCode(failure)))
+  if (registered(failure) === MODEL_ENDPOINT_INVALID) return testFailure(wireNote('error.connectionTestAddressNotFound'))
+  const code = registered(failure) ?? proxyFailureCode(failure) ?? registered(connectionFailureCode(failure))
   if (!code) console.error('[AI Novel Writer] 连接测试失败:', failure)
   return { success: false as const, failure: { code: code ?? CONNECTION_TEST_FAILED } satisfies WireFailure }
 }
@@ -325,7 +334,7 @@ export function registerLLMController() {
     const timeoutMs = connectionTestTimeoutMs(model)
     const deadline = new AbortController()
     const timer = setTimeout(() => deadline.abort(), timeoutMs)
-    const timedOut = () => ({ ...testFailure(wireNote('error.connectionTestTimeout', { seconds: timeoutMs / 1000 })), ...requestShown(model) })
+    const timedOut = () => ({ ...testFailure(wireNote('error.connectionTestTimeout', { seconds: timeoutMs / 1000 })), ...requestShown(model), ...proxySuggestion(model, 'CONNECTION_TIMED_OUT') })
     try {
       if (model.purposes?.includes('rerank')) return await testRerankConnection(model)
 
@@ -359,7 +368,7 @@ export function registerLLMController() {
       }
       return { success: true as const }
     } catch (error) {
-      return deadline.signal.aborted ? timedOut() : { ...connectionTestFailure(error), ...requestShown(model) }
+      return deadline.signal.aborted ? timedOut() : { ...connectionTestFailure(error), ...requestShown(model), ...proxySuggestion(model, connectionFailureCode(error)) }
     } finally {
       clearTimeout(timer)
     }

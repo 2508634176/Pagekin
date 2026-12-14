@@ -474,7 +474,7 @@ export function parseHttpEndpoint(baseUrl: string): URL | null {
 
 interface ModelEndpoint { provider: string, baseUrl: string }
 
-const modelHost = (baseUrl: string) => localHostOf(parseHttpEndpoint(baseUrl)?.hostname ?? '')
+export const modelHost = (baseUrl: string) => localHostOf(parseHttpEndpoint(baseUrl)?.hostname ?? '')
 
 export function isLocalModelEndpoint({ provider, baseUrl }: ModelEndpoint): boolean {
   return isLocalProvider(provider) || modelHost(baseUrl) !== null

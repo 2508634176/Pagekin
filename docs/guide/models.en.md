@@ -36,6 +36,16 @@ Settings include presets for these providers:
 - **Models by stage**: under Settings → Advanced → Models by stage, assign a model to planning, drafting, review, revision, and post-processing. Stages without one use the default model.
 - **Retrieval model**: semantic search in the knowledge base needs a model that supports embeddings. You can set one under "Retrieval model" in settings. Without one, a default model marked for embeddings is used instead. If there is none either, the knowledge base searches by words. You can still write, but details from earlier chapters of a long novel are easier to miss, so setting one up is recommended. A reranking model is optional.
 
+### If you go online through a proxy app
+
+Pagekin does not follow the system proxy. If your browser opens the provider's website but Pagekin times out, this is the likely cause:
+
+1. Go to Settings > Network proxy and turn on "Use a proxy".
+2. Choose HTTP or SOCKS5 as the proxy type. Both work, but it must match the type of that port in your proxy app.
+3. Enter `127.0.0.1` as the host and the port shown in your proxy app, then press "Save proxy settings".
+
+Enter only an IP address or host name, without `http://` in front. Pagekin cannot send a proxy user name and password, so if it says the proxy needs a login, switch to a proxy port without one.
+
 ### Run a local model with Ollama
 
 ```text

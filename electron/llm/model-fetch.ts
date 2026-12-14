@@ -1,4 +1,5 @@
 import { globalDispatcher, type Dispatcher } from '../global-dispatcher'
+import { MODEL_ENDPOINT_INVALID, parseModelUrl } from '../../src/shared/model-url'
 
 const waitingUpTo = (silenceMs: number): Dispatcher => ({
   dispatch: (options, handler) => globalDispatcher().dispatch({ ...options, headersTimeout: silenceMs, bodyTimeout: silenceMs }, handler),
@@ -6,6 +7,8 @@ const waitingUpTo = (silenceMs: number): Dispatcher => ({
 
 const NO_LIMIT = 0
 
-export function modelFetch(url: string, init: RequestInit, silenceMs = NO_LIMIT): Promise<Response> {
+export async function modelFetch(url: string, init: RequestInit, silenceMs = NO_LIMIT): Promise<Response> {
+  const { username, password } = parseModelUrl(url)
+  if (username || password) throw new Error(MODEL_ENDPOINT_INVALID)
   return fetch(url, { ...init, dispatcher: waitingUpTo(silenceMs) } as RequestInit)
 }

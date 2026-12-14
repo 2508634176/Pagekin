@@ -260,10 +260,10 @@
 - `addModelRequested`（`src/stores/layout-store.ts`）只用一次：`use-model-section.ts` 初次渲染按它建草稿，挂载后清掉。不清的话，下次进设置页又会弹出新建表单。
 - 列表上的 Star 条跟着「刚保存过」走，「已连通」只在测通过时写。设置页开着时左栏的 `star-ch3` 让位，也不计次数，免得同一屏两条。这时也不换成排在后面的问卷。
 - 「仍然保存」不再问一次「这个模型正在生成」：同一次保存开头已经问过。
-- 列表请求和连接测试因同一个原因失败时，只显示测试那一处（`SAME_CAUSE_IN_TEST`）。比的是说明的键，没有说明时比错误码；列表那句只是看不见，读屏在模型名称输入框上照样读得到。
+- 列表请求和连接测试因同一个原因失败时，只显示测试那一处（`SAME_CAUSE_IN_TEST`）；测试失败之后又取了一次列表，新的失败照样显示。比的是说明的键，没有说明时比错误码；列表那句只是看不见，读屏在模型名称输入框上照样读得到。
 - 检索模型标「必需」只是标签，不拦写作。没配时，默认模型标了向量用途就顶替，否则知识库按字词查找（`kb-controller.ts` 的 `getEmbeddingConfig`）。
 - 加一个服务商的 Key 页面要改两处：`src/shared/model-provider-resources.ts` 加地址，照官方文档里的链接写；`ModelForm.tsx` 的 `KEY_PAGES` 把服务商对上。NovelAI、Ollama、LM Studio、自定义没有入口，不显示链接。
-- 「改一下再试」按失败说明的键决定光标去哪（`ModelForm.tsx` 的 `NEXT_STEP_BY_NOTE` 和 `nextStep`）。余额不足、429、407 和 5xx 时表单没填错，改给「再试一次」，直接重测。失败说明有两个来源：`connection-advice.ts` 按服务商的回应给，`electron/controllers/llm-controller.ts` 给空回复、超时、Ollama 地址和检索、重排模型的说明。在哪边加了新说明，这里都要看一遍该不该对上，没对上的按状态码猜。检索和重排模型的结果不带请求信息，状态码从说明的 `status` 参数里取。重排模型报 HTTP 错误时也走 `connection-advice.ts`，没有专门说明的状态码才用 `error.rerankTestHttpError`。
+- 「改一下再试」按失败说明的键决定光标去哪（`ModelForm.tsx` 的 `NEXT_STEP_BY_NOTE` 和 `nextStep`）。说明的键优先于状态码：服务商用 503 说没有这个模型，光标仍去模型名称。键没对上时，402、407、429 和 5xx 当作表单没填错，改给「再试一次」，直接重测；余额不足和请求太频繁的说明也给「再试一次」。失败说明有两个来源：`connection-advice.ts` 按服务商的回应给，`electron/controllers/llm-controller.ts` 给空回复、超时、Ollama 地址和检索、重排模型的说明。在哪边加了新说明，这里都要看一遍该不该对上，没对上的按状态码猜。检索和重排模型的结果不带请求信息，状态码从说明的 `status` 参数里取。重排模型报 HTTP 错误时也走 `connection-advice.ts`，没有专门说明的状态码才用 `error.rerankTestHttpError`。
 
 ## 主进程
 
@@ -285,6 +285,9 @@
   - 返回体是网页时不看文字规则，网页样式里常有 `text-wrap: balance`。5xx 的网页是网关报错页，不说「填成了官网首页」。
   - 407 排最前，一律用通用说明。代理的认证页也是网页，跟 Base URL 无关。
   - `balance` 前后不能再接字母，免得把 `load balancer` 当成余额。`model` 落在以 `/` 开头的一段里不算，那是服务把请求路径抄了回来。
+- 上一条的 407 只在服务自己返回时出现。代理要求登录时拿不到状态码，由 `electron/network-proxy.ts` 的 `proxyFailureCode` 单独认出来。HTTP 代理只能按 undici 报错里的一句话认，所以升级 Electron 或 undici 的 PR 要跑 `scripts/network-proxy-journey.mjs`。
+- 建议去填代理只由主进程的 `proxySuggestion` 判断，提示句只看 `suggestProxy`；「设置代理」按钮在代理连不上、代理要求登录时也有。判断用实际装上的代理，开关开着但没填地址也算没用代理。证书错误不提示，因为那时已经连到了对方。
+- `src/shared/model-url.ts` 的 `parseModelUrl`：`new URL()` 和 `fetch` 的报错里都带完整地址，里面可能有令牌，会进控制台日志，所以换成不带地址的报错。
 - 说明都带 `status` 参数，模板里没用到也要带：`electron/services/usage-stats/events.ts` 的 `connectionFailureOf` 靠它分类。
 - `electron/llm/provider-http-failure.ts` 的 `configuredSecrets`：有人把 Key 写在 Base URL 的查询串或账号密码里，服务又会把请求地址抄进报错，所以返回体也要按这些值脱敏。只认名字像 Key 的参数，`api-version` 这类照原样留。
 - `src/components/settings/ModelForm.tsx`：只有用户改字段才清掉测试结果。后台读到上下文窗口时走 `applyChange`，不清，否则刚出来的失败会被自动填表冲掉。

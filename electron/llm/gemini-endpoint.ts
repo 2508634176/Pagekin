@@ -1,5 +1,7 @@
+import { parseModelUrl } from '../../src/shared/model-url'
+
 export function geminiModelsUrl(baseUrl: string): URL {
-  const endpoint = new URL(baseUrl.trim())
+  const endpoint = parseModelUrl(baseUrl)
   const root = endpoint.pathname.replace(/\/+$/u, '').replace(/\/v1beta(?:\/models)?$/u, '')
   endpoint.pathname = `${root}/v1beta/models`
   return endpoint

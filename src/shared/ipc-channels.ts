@@ -574,6 +574,7 @@ export type ModelDiscoveryErrorCode =
   | 'unsupported'
   | 'network'
   | 'proxy'
+  | 'proxy_login'
   | 'invalid_response'
   | 'no_models'
   | 'no_suitable_models'
@@ -822,7 +823,7 @@ export interface ConnectionTestRequest {
 
 export type ConnectionTestResult =
   | { success: true; thinkingOnly?: boolean }
-  | { success: false; failure?: Failure; request?: ConnectionTestRequest }
+  | { success: false; failure?: Failure; request?: ConnectionTestRequest; suggestProxy?: true }
 
 export type LLMFinishReason =
   | 'stop'

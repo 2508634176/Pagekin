@@ -135,6 +135,7 @@ export function terminalProviderFailureText(error: unknown, locale: ErrorDisplay
 
 function proxyOrRedirectNote(diagnostics: GenerationTransportDiagnostics | undefined): AuthorNote | undefined {
   if (diagnostics?.errorCode === 'PROXY_UNREACHABLE') return catalogNote('error.proxyUnreachable')
+  if (diagnostics?.errorCode === 'PROXY_LOGIN_REQUIRED') return catalogNote('error.proxyLoginRequired')
   if (diagnostics?.errorCode === 'CONNECTION_REDIRECTED') return catalogNote('error.connectionRedirected')
   return undefined
 }

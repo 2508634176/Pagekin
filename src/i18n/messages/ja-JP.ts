@@ -382,6 +382,7 @@ export const jaJP = {
   'error.projectClearRestoreFailed': `作品は消去されていませんが、章ファイルの一部が ${CANONICAL_PROJECT_DIRECTORY}/trash に残っています。作品フォルダーに戻してください。`,
   'error.connectionTestTimeout': 'テストがタイムアウトしました。ネットワークかプロキシを確認するか、ローカルモデルの起動を待ってください。',
   'error.proxyUnreachable': 'プロキシに接続できません。プロキシアプリを起動するか、「設定 → ネットワークプロキシ」でオフにしてください。',
+  'error.proxyLoginRequired': 'プロキシにログインが必要です。「設定 → ネットワークプロキシ」でログイン不要のものに変えてください。',
   'error.networkProxyInvalid': 'ホストアドレスが正しくありません。IP アドレスかドメイン名だけを入力してください。',
   'error.configFileDamaged': 'config.json が壊れているため、保存していません。アプリのデータフォルダーから移動してください。',
   'error.configWriteFailed': '設定を保存できませんでした。ディスクの空き容量と書き込み権限を確認してください。',

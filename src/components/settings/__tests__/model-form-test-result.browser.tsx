@@ -100,6 +100,18 @@ describe('model connection test result (#484)', () => {
   })
 })
 
+describe('连不上时去填代理（#1250 F7）', () => {
+  it.each([
+    ['en-US', 'Test connection', 'If you use a proxy app, enter its address in Settings > Network proxy.', 'Set up proxy'],
+    ['ja-JP', '接続をテスト', 'プロキシアプリを使っている場合は、「設定 → ネットワークプロキシ」にアドレスを入力してください。', 'プロキシを設定'],
+  ] as const)('%s 界面的提示和按钮', async (locale, test, hint, action) => {
+    await renderForm(locale, async () => ({ success: false, failure: { code: 'CONNECTION_TIMED_OUT' }, suggestProxy: true }))
+    await act(async () => page.getByRole('button', { name: test }).click())
+    await expect.element(page.getByText(hint, { exact: true })).toBeVisible()
+    await expect.element(page.getByRole('button', { name: action, exact: true })).toBeVisible()
+  })
+})
+
 describe('连接测试结果留在屏幕上（#1250 F1）', () => {
   const FAILED: ConnectionTestResult = {
     success: false,
@@ -252,14 +264,18 @@ describe('同一个原因在表单里只报一次（#1271）', () => {
     ['请求太频繁', 'network', { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote('error.connectionTestRateLimited', { status: 429 }) }],
     ['服务商出错', 'network', { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote('error.modelRequestHttp', { status: 503 }) }],
     ['代理没开', 'proxy', { code: 'PROXY_UNREACHABLE' }],
+    ['代理要求登录', 'proxy_login', { code: 'PROXY_LOGIN_REQUIRED' }],
   ])('%s：列表和测试是同一个原因，只显示测试那一处', async (_name, reason, failure) => {
     useLLMStore.setState({ discoverModels: async () => ({ success: false, reason }) })
     await renderForm('zh-CN', async () => ({ success: false, failure }))
     await click('获取模型列表')
-    const listed = reason === 'proxy' ? '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。' : '取不到模型列表，请检查网络，或直接填写模型名称。'
+    const sameSentence: Partial<Record<ModelDiscoveryErrorCode, string>> = {
+      proxy: '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。', proxy_login: '代理要求登录，请到「设置 → 网络代理」换成不用登录的。',
+    }
+    const listed = sameSentence[reason] ?? '取不到模型列表，请检查网络，或直接填写模型名称。'
     expect(occurrences(listed)).toBe(1)
     await click('测试连接')
-    expect(occurrences(listed)).toBe(reason === 'proxy' ? 1 : 0)
+    expect(occurrences(listed)).toBe(sameSentence[reason] ? 1 : 0)
     expect(container!.querySelectorAll('[data-connection-test="failed"]')).toHaveLength(1)
   })
 

@@ -1,3 +1,4 @@
+import { parseModelUrl } from './model-url'
 import type { ProviderReasoningDirective } from './reasoning-types'
 
 export const MODEL_PROTOCOLS = ['openai', 'openai-responses', 'gemini', 'anthropic'] as const
@@ -38,7 +39,7 @@ export function modelProtocolTraits(protocol: unknown): ModelProtocolTraits {
 const RESPONSES_ENDPOINT_SUFFIXES = ['/responses', '/chat/completions', '/chat'] as const
 
 export function responsesApiRoot(baseUrl: string): URL {
-  const root = new URL(baseUrl.trim())
+  const root = parseModelUrl(baseUrl)
   const path = root.pathname.replace(/\/+$/u, '')
   const suffix = RESPONSES_ENDPOINT_SUFFIXES.find(candidate => path.endsWith(candidate))
   root.pathname = suffix ? path.slice(0, -suffix.length) || '/' : path || '/v1'

@@ -7,7 +7,7 @@ import type {
 import { geminiModelsUrl } from '../llm/gemini-endpoint'
 import { isLocalModelEndpoint } from '../../src/shared/provider-presets'
 import { modelProtocolTraits, responsesApiUrl } from '../../src/shared/model-protocols'
-import { failedAtProxy } from '../network-proxy'
+import { proxyFailureCode } from '../network-proxy'
 
 interface ModelDiscoveryServiceDependencies {
   fetchImpl?: typeof fetch
@@ -19,6 +19,7 @@ type DiscoveryPurpose = 'generation' | 'embedding'
 const DEFAULT_MODEL_DISCOVERY_TIMEOUT_MS = 15_000
 const MAX_DISCOVERED_MODEL_ENTRIES = 500
 const MAX_DISCOVERED_MODEL_TEXT_BYTES = 512
+const REASON_BY_PROXY_FAILURE = { PROXY_UNREACHABLE: 'proxy', PROXY_LOGIN_REQUIRED: 'proxy_login' } as const
 
 function containsControlCharacter(value: string): boolean {
   for (const character of value) {
@@ -387,7 +388,8 @@ export class ModelDiscoveryService {
       const fits = (candidate: DiscoveredModel) => fitsPurpose.test(candidate.value)
       return { success: true, models: [...models.filter(fits), ...models.filter(candidate => !fits(candidate))] }
     } catch (error) {
-      return { success: false, reason: failedAtProxy(error) ? 'proxy' : 'network' }
+      const proxyFailure = proxyFailureCode(error)
+      return { success: false, reason: proxyFailure ? REASON_BY_PROXY_FAILURE[proxyFailure] : 'network' }
     } finally {
       clearTimeout(timeout)
     }

@@ -1,7 +1,12 @@
 import type { ReactNode } from 'react'
 import { failureText, resultFailure } from '../../i18n/app-errors'
+import type { FailureCode } from '../../shared/failure'
 import type { ConnectionTestRequest, ConnectionTestResult } from '../../shared/ipc-channels'
 import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
+import { Button } from '../ui/Button'
+import { showSettingsPage } from './unsaved-settings'
+
+const PROXY_FAILURES: ReadonlySet<string | undefined> = new Set<FailureCode>(['PROXY_UNREACHABLE', 'PROXY_LOGIN_REQUIRED'])
 
 const revealActions = (actions: HTMLDivElement | null) => actions?.scrollIntoView({ block: 'nearest' })
 
@@ -18,12 +23,23 @@ export function ModelTestResult({ result, actions }: { result: ConnectionTestRes
       </div>
     )
   }
+  const toProxy = result.suggestProxy || PROXY_FAILURES.has(result.failure?.code)
   const reason = failureText(currentInterfaceLocale(), resultFailure(result))
   return (
     <div data-connection-test="failed" className={`${BOX} bg-red-500/10 text-[var(--danger)] border border-red-500/20`}>
       <p role="alert">{reason}</p>
+      {result.suggestProxy && (
+        <p className="mt-1 text-[var(--ink-2)]">
+          {text('用代理软件上网的话，请到「设置 → 网络代理」填写地址。', 'If you use a proxy app, enter its address in Settings > Network proxy.', 'プロキシアプリを使っている場合は、「設定 → ネットワークプロキシ」にアドレスを入力してください。')}
+        </p>
+      )}
       {result.request && <RequestDetails request={result.request} />}
-      {actions && <div ref={revealActions} className="mt-2 flex flex-wrap gap-2">{actions}</div>}
+      {(actions || toProxy) && (
+        <div ref={actions ? revealActions : undefined} className="mt-2 flex flex-wrap gap-2">
+          {actions}
+          {toProxy && <Button variant="secondary" size="sm" onClick={() => showSettingsPage('proxy')}>{text('设置代理', 'Set up proxy', 'プロキシを設定')}</Button>}
+        </div>
+      )}
     </div>
   )
 }

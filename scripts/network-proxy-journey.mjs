@@ -8,6 +8,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { _electron as electron } from 'playwright'
 
+import * as stage from './redesign/pages/stage.mjs'
+
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const listen = server => new Promise(resolve => server.listen(0, '127.0.0.1', () => resolve(server.address().port)))
 
@@ -29,6 +31,8 @@ try {
 let app
 let root
 let proxy
+let loginProxy
+const socks = []
 const targetSaw = []
 const target = http.createServer((req, res) => {
   req.resume()
@@ -39,7 +43,34 @@ const target = http.createServer((req, res) => {
     res.end(JSON.stringify({ choices: [{ index: 0, message: { role: 'assistant', content: 'hello' }, finish_reason: 'stop' }] }))
   })
 })
+const SOCKS_NO_LOGIN = 0x00
+const SOCKS_NO_ACCEPTABLE_METHOD = 0xff
+const startSocks = async (method, targetPort) => {
+  const connected = []
+  const server = net.createServer(socket => {
+    let greeted = false
+    let upstream
+    socket.on('error', () => upstream?.destroy())
+    socket.on('data', chunk => {
+      if (!greeted) {
+        greeted = true
+        return socket.write(Buffer.from([5, method]))
+      }
+      if (upstream) return
+      connected.push(chunk.subarray(5, 5 + chunk[4]).toString())
+      upstream = net.connect(targetPort, '127.0.0.1', () => {
+        socket.write(Buffer.from([5, 0, 0, 1, 127, 0, 0, 1, 0, 80]))
+        upstream.pipe(socket)
+        socket.pipe(upstream)
+      })
+      upstream.on('error', () => socket.destroy())
+    })
+  })
+  socks.push(server)
+  return { port: await listen(server), connected }
+}
 const counts = {}
+const accepted = []
 try {
   const targetPort = await new Promise(resolve => target.listen(0, '::', () => resolve(target.address().port)))
 
@@ -60,6 +91,11 @@ try {
     socket.on('error', () => upstream.destroy())
   })
   const proxyPort = await new Promise(resolve => proxy.listen(0, '::', () => resolve(proxy.address().port)))
+  loginProxy = http.createServer()
+  loginProxy.on('connect', (_req, socket) => socket.end('HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm="probe"\r\nContent-Length: 0\r\n\r\n'))
+  const loginPort = await listen(loginProxy)
+  const openSocks = await startSocks(SOCKS_NO_LOGIN, targetPort)
+  const loginSocks = await startSocks(SOCKS_NO_ACCEPTABLE_METHOD, targetPort)
   const closed = [http.createServer(), http.createServer()]
   const [closedPort, deadLocalPort] = await Promise.all(closed.map(listen))
   await Promise.all(closed.map(server => new Promise(resolve => server.close(resolve))))
@@ -75,6 +111,7 @@ try {
     modelName: 'probe-model', apiKey: 'sk-probe-not-a-secret', baseUrl, temperature: 0.7, maxTokens: 256, purposes })
   const REMOTE = 'http://model-probe.test/v1'
 
+  for (const server of [target, proxy, loginProxy, ...socks]) server.on('connection', socket => accepted.push(socket))
   app = await electron.launch({ cwd: repository, env, timeout: 90_000,
     args: ['-r', path.join(repository, 'scripts/redesign/offscreen-window.cjs'), '.', `--user-data-dir=${roots.userData}`, '--lang=zh-CN'] })
   const page = await app.firstWindow({ timeout: 90_000 })
@@ -148,6 +185,27 @@ try {
   assert.equal(typo['discover-models'].result.reason, 'proxy', 'model list reports the mistyped proxy host')
   assert.equal(typo['cloud-backup connect'].result.errorCode, 'CLOUD_BACKUP_PROXY_UNREACHABLE', 'cloud backup reports the mistyped proxy host')
 
+  assert.deepEqual(await setProxy({ enabled: true, type: 'socks5', port: openSocks.port }), { success: true })
+  const viaSocks = await run('socks5 proxy', { ...calls, ...local })
+  for (const name of ['test-connection http', 'discover-models']) {
+    assert.equal(viaSocks[name].result.success, true, `${name}: succeeds through the SOCKS5 proxy`)
+  }
+  for (const name of ['test-connection http', 'discover-models', 'test-connection embedding', 'test-connection rerank']) {
+    assert.ok(viaSocks[name].viaProxy > 0, `${name}: a SOCKS5 proxy carries the request`)
+  }
+  assert.ok(openSocks.connected.every(host => host.endsWith('-probe.test')), 'the SOCKS5 proxy resolves host names, and local models bypass it')
+  for (const name of Object.keys(local)) assert.equal(viaSocks[name].result.success, true, `${name}: local model still works with the SOCKS5 proxy on`)
+
+  for (const [type, port] of [['http', loginPort], ['socks5', loginSocks.port]]) {
+    assert.deepEqual(await setProxy({ enabled: true, type, port }), { success: true })
+    const login = await run(`${type} proxy wants a login`, calls)
+    for (const name of ['test-connection http', 'test-connection https', 'test-connection embedding', 'test-connection rerank']) {
+      assert.equal(login[name].result.failure?.code, 'PROXY_LOGIN_REQUIRED', `${name}: author is told the ${type} proxy wants a login`)
+    }
+    assert.equal(login['discover-models'].result.reason, 'proxy_login', `model list reports that the ${type} proxy wants a login`)
+    assert.equal(login['cloud-backup connect'].result.errorCode, 'CLOUD_BACKUP_PROXY_LOGIN_REQUIRED', `cloud backup reports that the ${type} proxy wants a login`)
+  }
+
   for (const host of ['[::1]', '::1']) {
     assert.deepEqual(await setProxy({ enabled: true, host, port: proxyPort }), { success: true }, `IPv6 proxy host ${host} is accepted`)
     if (ipv6LoopbackError === null) {
@@ -158,6 +216,35 @@ try {
     { success: false, failure: { code: 'NETWORK_PROXY_INVALID' } }, 'a host with a scheme is rejected before it is saved')
   assert.equal((await invoke('config:get')).proxy.host, '::1', 'the rejected proxy was not saved')
 
+  assert.deepEqual(await setProxy({ enabled: false, port: proxyPort }), { success: true })
+  const shell = stage.root(page)
+  const click = name => shell.getByRole('button', { name, exact: true }).click()
+  const AUTHOR_KEY = 'sk-author-typed-not-a-secret'
+  const keyField = page.locator('input[placeholder="sk-..."]')
+  await stage.openSettings(page)
+  await stage.showSettingsPage(page, 'AI 模型')
+  await shell.getByRole('button', { name: '添加模型', exact: true }).first().click()
+  await stage.providerSelect(page).selectOption('custom')
+  await page.getByPlaceholder('https://api.openai.com').fill(REMOTE)
+  await page.locator('input[role="combobox"]').fill('probe-model')
+  await keyField.fill(AUTHOR_KEY)
+  await click('保存配置')
+  await page.getByText('用代理软件上网的话，请到「设置 → 网络代理」填写地址。', { exact: true }).waitFor({ state: 'visible', timeout: 60_000 })
+  await click('仍然保存')
+  await keyField.waitFor({ state: 'detached' })
+  await stage.showSettingsPage(page, '网络代理')
+  await page.getByRole('switch', { name: '启用代理' }).check({ force: true })
+  await page.getByLabel('主机地址').fill('127.0.0.1')
+  await page.getByLabel('端口').fill(String(proxyPort))
+  await click('保存代理设置')
+  await page.getByText('已保存', { exact: true }).last().waitFor({ state: 'visible' })
+  await stage.showSettingsPage(page, 'AI 模型')
+  await click('编辑「probe-model」')
+  assert.equal(await keyField.inputValue(), AUTHOR_KEY, 'the key typed before setting the proxy is still there')
+  await click('测试连接')
+  await page.getByText('连接成功', { exact: true }).waitFor({ state: 'visible', timeout: 60_000 })
+  assert.equal((await invoke('config:get')).proxy.port, proxyPort, 'the proxy typed in Settings was saved')
+
   const appPid = app.process().pid
   console.log(JSON.stringify({ appPid, counts }, null, 1))
   console.log('network proxy journey passed')
@@ -166,6 +253,7 @@ try {
   throw error
 } finally {
   if (app) await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 10_000))])
-  for (const server of [target, proxy]) if (server?.listening) { server.closeAllConnections(); server.close() }
+  for (const server of [target, proxy, loginProxy, ...socks]) if (server?.listening) server.close()
+  for (const socket of accepted) socket.destroy()
   if (root) fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
 }
