@@ -645,14 +645,16 @@ describe('运行侧页', () => {
 
   it('恢复候选：继续编辑或放弃的调用失败时显示这一处的说明，主进程原文不进提示', async () => {
     candidates = [candidate()]
+    let opened = false
     const fallback = invoke.getMockImplementation()!
     invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
-      if (channel === 'db:recovery-candidate-update') throw new Error('候选写入失败')
+      if (channel === 'db:recovery-candidate-list' && opened) throw new Error('候选读取失败')
       if (channel === 'db:recovery-candidate-resolve') throw new Error('候选放弃失败')
       return fallback(channel, ...args)
     })
     await render()
     await vi.waitFor(() => expect(host!.textContent).toContain('原始候选 · 第3章 雾钟'))
+    opened = true
     await click('继续编辑')
     await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('恢复候选操作失败：出了意外问题，暂时说不清原因。请再试一次。'))
     await click('放弃…')
@@ -692,8 +694,6 @@ describe('运行侧页', () => {
 
   it('恢复候选：点过继续编辑后再到运行侧页，没放弃的候选还在', async () => {
     candidates = [candidate()]
-    const fallback = invoke.getMockImplementation()!
-    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'db:recovery-candidate-update' ? { success: true, candidate: candidates[0] } : fallback(channel, ...args))
     useEditorStore.setState({ openFile: vi.fn() })
     await render()
     await vi.waitFor(() => expect(button('继续编辑')).toBeTruthy())
@@ -706,38 +706,42 @@ describe('运行侧页', () => {
   it('恢复候选：继续编辑的结果回来前切到英文，打开的标签用英文标题', async () => {
     candidates = [candidate()]
     let finish!: (value: unknown) => void
+    let opened = false
     const fallback = invoke.getMockImplementation()!
-    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'db:recovery-candidate-update'
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'db:recovery-candidate-list' && opened
       ? new Promise(resolve => { finish = resolve })
       : fallback(channel, ...args))
     const openFile = vi.fn()
     useEditorStore.setState({ openFile })
     await render()
     await vi.waitFor(() => expect(host!.textContent).toContain('原始候选 · 第3章 雾钟'))
+    opened = true
     await click('继续编辑')
     await act(async () => useLocaleStore.setState({ locale: 'en-US' }))
-    await act(async () => finish({ success: true, candidate: candidate() }))
+    await act(async () => finish([candidate()]))
     expect(openFile).toHaveBeenCalledWith(expect.objectContaining({ name: 'Recovery candidate · Chapter 3 雾钟' }))
   })
 
   it('恢复候选：继续编辑的结果回来前换了作品，不在新作品里打开旧候选', async () => {
     candidates = [candidate()]
     let finish!: (value: unknown) => void
+    let opened = false
     const fallback = invoke.getMockImplementation()!
-    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'db:recovery-candidate-update'
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'db:recovery-candidate-list' && opened
       ? new Promise(resolve => { finish = resolve })
       : fallback(channel, ...args))
     const openFile = vi.fn()
     useEditorStore.setState({ openFile })
     await render()
     await vi.waitFor(() => expect(host!.textContent).toContain('原始候选 · 第3章 雾钟'))
+    opened = true
     await click('继续编辑')
     const other = { projectId: '另一部', projectPath: 'C:/novels/other', leaseId: '另一次打开' }
     await act(async () => {
       useProjectStore.setState({ currentProject: { id: other.projectId, path: other.projectPath, sessionLease: other.leaseId, name: '另一部', novelConfig: {} } as unknown as ProjectData })
       setActiveProjectSessionContext(other)
     })
-    await act(async () => finish({ success: true, candidate: candidate() }))
+    await act(async () => finish([candidate()]))
     expect(openFile).not.toHaveBeenCalled()
   })
 

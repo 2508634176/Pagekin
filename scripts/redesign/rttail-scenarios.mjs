@@ -13,6 +13,7 @@ import { firstLine, seedStageSample } from './scenarios.mjs'
 import { countUnits, STAGE_SAMPLE, stageChapterTitle } from './stage-sample.mjs'
 
 const RETITLE = '改章名…'
+const REWRITTEN = '林岚把钟声记进了日志。'
 const setup = async context => {
   await trackOpenedSession(context.app)
   await seedStageSample(context)
@@ -100,6 +101,25 @@ export const RTTAIL_SCENARIOS = {
     const discard = runSheet.sheet(page).getByRole('button', { name: /^放弃/ }).first()
     await discard.waitFor({ state: 'visible' })
     await shoot('rttail-recovery-card')
+    await stage.tab(page, /^恢复候选/).click()
+    const recoveryText = page.locator('.stage-doc .cm-content')
+    await recoveryText.click()
+    await page.keyboard.press('ControlOrMeta+A')
+    await page.keyboard.type(REWRITTEN)
+    await page.getByRole('button', { name: '保存候选', exact: true }).click()
+    await page.getByRole('button', { name: '保存候选', exact: true, disabled: true }).waitFor({ state: 'visible' })
+    const stored = async () => (await invoke(page, 'db:recovery-candidate-list', session.projectPath, session)).map(item => item.visibleText)
+    assert.deepEqual(await stored(), [REWRITTEN], '编辑标签里保存进了库')
+    await openChapter(page, 3)
+    await runSheet.sheet(page).getByRole('button', { name: '继续编辑', exact: true }).click()
+    await recoveryText.waitFor({ state: 'visible' })
+    assert.equal(await recoveryText.innerText(), REWRITTEN, '标签里还是存过的新内容')
+    assert.deepEqual(await stored(), [REWRITTEN], '库里还是存过的新内容')
+    await shoot('rttail-recovery-continued')
+    await openChapter(page, 3)
+    await chapterView.more(page, RETITLE)
+    await dialog(page).getByRole('button', { name: '去运行', exact: true }).click()
+    await discard.waitFor({ state: 'visible' })
     await discard.click()
     await runSheet.sheet(page).getByRole('button', { name: '放弃', exact: true }).click()
     await discard.waitFor({ state: 'hidden' })

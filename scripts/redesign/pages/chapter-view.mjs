@@ -29,8 +29,8 @@ export async function more(page, item) {
   await page.getByRole('menuitem', { name: item }).click()
 }
 
-export async function menuItems(page, more = '更多操作') {
-  await view(page).getByRole('button', { name: more }).click()
+export async function menuItems(page, label = '更多操作') {
+  await view(page).getByRole('button', { name: label }).click()
   await page.getByRole('menuitem').first().waitFor({ state: 'visible' })
   return (await page.getByRole('menuitem').allInnerTexts()).map(item => item.split('\n')[0])
 }

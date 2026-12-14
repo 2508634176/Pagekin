@@ -6,7 +6,7 @@ import type { ProjectSessionContext } from '../../shared/ipc-channels'
 import { globalEventBus } from '../../shared/event-bus'
 import { projectSessionContextFromProject, sameProjectSessionContext } from '../../shared/project-session-context'
 import { openPlanningRecoveryDraft, useEditorStore, type EditorTab } from '../../stores/editor-store'
-import { useStageStore } from '../../stores/navigation/stage-store'
+import { useStageStore, type StageSheet } from '../../stores/navigation/stage-store'
 import { isChapterViewTab } from '../stage/chapter/chapter-tab-routing'
 import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import { useProjectStore } from '../../stores/project-store'
@@ -65,7 +65,7 @@ export interface RunRecovery {
   abandon: (entry: RecoveryEntry) => void
 }
 
-export function useRunRecovery(sheet: object): RunRecovery {
+export function useRunRecovery(sheet: Extract<StageSheet, { kind: 'run' }>): RunRecovery {
   const locale = useLocaleStore(s => s.locale)
   const project = useProjectStore(s => s.currentProject)
   const session = useMemo(() => projectSessionContextFromProject(project), [project])
@@ -181,6 +181,16 @@ export function useRunRecovery(sheet: object): RunRecovery {
     setCandidateError(failureText(currentInterfaceLocale(), titledFallback(note('恢复候选操作失败', 'Recovery candidate action failed.', '復元候補の操作に失敗しました。'), resultFailure(result))))
   }, [stillCurrent])
 
+  const readCandidate = async (entry: CandidateEntry) => {
+    if (!session || !stillCurrent()) return
+    const list = await ipc.invokeWithProjectSession(session, 'db:recovery-candidate-list', session.projectPath)
+    if (!stillCurrent()) return
+    setCandidates({ session, value: list })
+    const candidate = list.find(item => item.candidateId === entry.candidate.candidateId)
+    if (!candidate) failCandidateResult({ failure: { code: 'RECOVERY_CANDIDATE_NOT_PENDING' } })
+    return candidate
+  }
+
   return {
     entries,
     candidateError,
@@ -196,17 +206,20 @@ export function useRunRecovery(sheet: object): RunRecovery {
       if (stillCurrent()) navigator.clipboard.writeText(text).catch(showGenerationFailure)
     },
     copyCandidate: entry => {
-      if (!stillCurrent()) return
-      navigator.clipboard.writeText(entry.text).then(() => setCandidateError(''),
-        error => setCandidateError(displayedErrorMessage(currentInterfaceLocale(), error)))
+      void readCandidate(entry).then(async candidate => {
+        if (!candidate) return
+        await navigator.clipboard.writeText(candidate.visibleText)
+        setCandidateError('')
+      }).catch(error => {
+        if (stillCurrent()) setCandidateError(displayedErrorMessage(currentInterfaceLocale(), error))
+      })
     },
     continueCandidate: entry => {
       if (!session || !stillCurrent() || !entry.canContinue) return
-      void ipc.invokeWithProjectSession(session, 'db:recovery-candidate-update', entry.candidate.candidateId, entry.candidate.visibleText, session.projectPath)
-        .then(result => {
-          if (!stillCurrent()) return
-          if (!result.success || !result.candidate) return failCandidateResult(result)
-          const candidate = result.candidate
+      void readCandidate(entry)
+        .then(candidate => {
+          if (!candidate) return
+          if (!candidate.sourceCurrent) return failCandidateResult({ failure: { code: 'RECOVERY_CANDIDATE_SOURCE_CHANGED' } })
           useEditorStore.getState().openFile({
             id: `recovery:${candidate.candidateId}`,
             name: useLocaleStore.getState().text(
