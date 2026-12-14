@@ -15,6 +15,7 @@ import { isWorkflowCancellation } from '../../workflow-cancellation'
 import { GenerationHarnessError } from '../../../generation/generation-harness'
 import { closedNovelConfig, unclosedNovelConfig } from '../../__tests__/import-inference-syntax.fixture'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
+import type { BlueprintRangeCommitReceipt, BlueprintRangeCommitRequest } from '../../../../../electron/repositories/blueprint-repository'
 
 class InferBlueprintsPerChapterCommand extends RuntimeInferBlueprintsPerChapterCommand {
   constructor() { super(workflowRuntimeDependencies) }
@@ -302,6 +303,63 @@ describe('InferBlueprintsPerChapterCommand', () => {
 
     expect(requests[0]).toContain(`${untitled}\n\n${titled}`)
     expect(requests[0]).not.toMatch(/无标题|Untitled/)
+  })
+
+  async function inferTitles(purpose: 'author-manuscript' | 'reference', titles: readonly string[], writingLanguage: 'zh-CN' | 'en-US' = 'zh-CN') {
+    const requests: string[] = []
+    stubIpcInvoke(() => { throw new Error('unexpected IPC') })
+    useLLMStore.setState({ defaultModelId: 'model-a' })
+    useFakeModelStream.setState({ generateStream: vi.fn<FakeGenerateStream>(async (messages, streamCallbacks) => {
+      const prompt = messages.map(message => message.content).join('\n')
+      requests.push(prompt)
+      const numbers = /(?:以下 chapterNumber：|these chapterNumber values: )([\d、, ]+)/u.exec(prompt)![1]!.split(/[、,]/u).map(Number)
+      streamCallbacks.onDone?.(JSON.stringify({ blueprints: numbers.map(chapterNumber => ({
+        chapterNumber, title: `AI 拟名${chapterNumber}`, role: '发展', purpose: '推进', keyEvents: `事件${chapterNumber}`, characters: ['主角'], relationships: [], suspenseHook: '门外有人',
+      })) }), undefined, 'stop')
+      return `titles-${requests.length}`
+    }) })
+    const context = createContext()
+    context.writingLanguage = writingLanguage
+    context.data.importRunPurpose = purpose
+    context.data.chapters = titles.map((title, index) => ({ number: index + 1, title, content: `正文${index + 1}`, wordCount: 3 }))
+    const commit = vi.fn<(request: BlueprintRangeCommitRequest) => Promise<BlueprintRangeCommitReceipt>>().mockRejectedValue(new Error('captured-commit'))
+    await expect(new RuntimeInferBlueprintsPerChapterCommand(workflowRuntimeDependencies, commit).execute({ step: {}, context, callbacks })).rejects.toThrow('captured-commit')
+    return { requests, committed: commit.mock.calls[0]![0].blueprints.map(blueprint => blueprint.title) }
+  }
+
+  it('作者原稿有章名的章写原章名，没有章名的章用 AI 拟的，跨批次也一样', async () => {
+    const { requests, committed } = await inferTitles('author-manuscript',
+      ['匿名信', '', '第3章', '第三章的秘密', '## 第五章', '第6章 茶馆', 'Chapter 7', '  河对岸  '])
+
+    expect(requests).toHaveLength(2)
+    expect(committed).toEqual(['匿名信', 'AI 拟名2', 'AI 拟名3', '第三章的秘密', 'AI 拟名5', '茶馆', 'AI 拟名7', '河对岸'])
+  })
+
+  it('参考小说的章名不写进当前作品的蓝图', async () => {
+    const { requests, committed } = await inferTitles('reference', ['匿名信', '第2章', '第3章 茶馆'])
+
+    expect(committed).toEqual(['AI 拟名1', 'AI 拟名2', 'AI 拟名3'])
+    expect(requests[0]).toContain('【第1章 匿名信】\n正文1\n\n【第2章】\n正文2\n\n【第3章 第3章 茶馆】\n正文3')
+  })
+
+  it.each([
+    ['zh-CN', '第2章', '【第1章 匿名信】', '【第2章】', '第2章 第2章'],
+    ['en-US', 'Chapter 2', '[Chapter 1: 匿名信]', '[Chapter 2]', 'Chapter 2: Chapter 2'],
+  ] as const)('%s 只写章号的章在提示词里只写一次章号，有章名的逐字照写', async (writingLanguage, title, titled, untitled, doubled) => {
+    const { requests } = await inferTitles('author-manuscript', ['匿名信', title], writingLanguage)
+
+    expect(requests[0]).toContain(titled)
+    expect(requests[0]).toContain(untitled)
+    expect(requests[0]).not.toContain(doubled)
+    expect(requests[0]).not.toContain(`匿名信, ${title}`)
+  })
+
+  it('有章名的章发给模型的文字不变：前一批的摘要仍是模型自己的输出', async () => {
+    const { requests } = await inferTitles('author-manuscript', ['匿名信', '茶馆', '河对岸', '雨夜', '第5章 卷宗', '口供'])
+
+    expect(requests[0]).toContain('【第5章 第5章 卷宗】')
+    expect(requests[0]).toContain('匿名信, 茶馆, 河对岸, 雨夜, 第5章 卷宗')
+    expect(requests[1]).toContain('第1章 AI 拟名1：事件1')
   })
 
   it('fails with the registered code when the provider rejects blueprint inference as too long', async () => {

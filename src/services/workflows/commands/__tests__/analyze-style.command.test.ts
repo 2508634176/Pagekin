@@ -177,13 +177,14 @@ describe('AnalyzeWritingStyleCommand with imported samples', () => {
   })
 
   it.each([
-    ['zh-CN', '第1章\n雨声很急。', '第2章 启程\n渡河之后。'],
-    ['en-US', 'Chapter 1\n雨声很急。', 'Chapter 2: 启程\n渡河之后。'],
-  ] as const)('%s 文风样本：没有章名的章只写章号，有章名的照写', async (writingLanguage, untitled, titled) => {
+    ['zh-CN', '第1章\n雨声很急。', '第2章 启程\n渡河之后。', '第3章', '第3章\n天亮了。'],
+    ['en-US', 'Chapter 1\n雨声很急。', 'Chapter 2: 启程\n渡河之后。', 'Chapter 3', 'Chapter 3\n天亮了。'],
+  ] as const)('%s 文风样本：没有章名的章只写章号，有章名的照写', async (writingLanguage, untitled, titled, numberOnly, numberedOnce) => {
     stubIpcInvoke()
     const command = new AnalyzeWritingStyleCommand({ chapters: [
       { number: 1, title: '', content: '雨声很急。', wordCount: 5 },
       { number: 2, title: '启程', content: '渡河之后。', wordCount: 5 },
+      { number: 3, title: numberOnly, content: '天亮了。', wordCount: 4 },
     ] })
     const callLLM = modelReply(command).mockResolvedValue('冷峻紧凑。')
 
@@ -191,6 +192,7 @@ describe('AnalyzeWritingStyleCommand with imported samples', () => {
 
     expect(callLLM.mock.calls[0][0]).toContain(untitled)
     expect(callLLM.mock.calls[0][0]).toContain(titled)
+    expect(callLLM.mock.calls[0][0]).toContain(`\n\n${numberedOnce}`)
   })
 
   it('does not update in-memory writing style when DB persistence fails', async () => {

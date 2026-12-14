@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const ipcMocks = vi.hoisted(() => ({ invoke: vi.fn() }))
 const characterSyncMocks = vi.hoisted(() => ({ retry: vi.fn() }))
-const commandMocks = vi.hoisted(() => ({ blueprintContext: undefined as WorkflowContext | undefined }))
+const commandMocks = vi.hoisted(() => ({ blueprintContext: undefined as WorkflowContext | undefined, styleContext: undefined as WorkflowContext | undefined }))
 vi.mock('../../ipc-client', () => ({
   ipc: { invokeWithProjectSession: ipcMocks.invoke },
 }))
@@ -16,6 +16,15 @@ vi.mock('../commands/import-novel.command', () => ({
     async execute(params: { context: WorkflowContext }): Promise<void> {
       commandMocks.blueprintContext = params.context
       throw new Error('stop-after-blueprint-prompt-context')
+    }
+  },
+}))
+
+vi.mock('../commands/analyze-style.command', () => ({
+  AnalyzeWritingStyleCommand: class {
+    async execute(params: { context: WorkflowContext }): Promise<void> {
+      commandMocks.styleContext = params.context
+      throw new Error('stop-after-style-context')
     }
   },
 }))
@@ -208,6 +217,59 @@ describe('createImportWorkflow', () => {
     expect(commandMocks.blueprintContext?.data.novelConfigSummary).not.toContain('类型:')
     expect(commandMocks.blueprintContext?.data.importGenerationSlot).toEqual({ runId: snapshot.id, stage: 'blueprints', batchId: '1-1-cccccccc' })
     expect(commandMocks.blueprintContext?.data.importRunExecution).toMatchObject({ owner: executionOwner, epoch: 1 })
+  })
+
+  it.each([
+    ['整次导入的章名都相同', ['雨城旧事', '雨城旧事', '雨城旧事'], true],
+    ['本批以外有一章不同名', ['归途', '归途', '河对岸'], false],
+  ] as const)('继续导入时按整次导入的全部章判断重名：%s', async (_label, titles, expected) => {
+    const snapshot = run({ purpose: 'author-manuscript', authorInference: true, stage: 'blueprints', totalChapters: 3, manifestChapterCount: 3 })
+    const execution = { owner: executionOwner, epoch: 1, expiresAt: Number.MAX_SAFE_INTEGER }
+    const chapters = titles.map((title, index) => ({ number: index + 1, title, content: '正文', contentFingerprint: 'c'.repeat(64), contentSize: 6 }))
+    ipcMocks.invoke.mockImplementation(async (_session, channel: string, ...args: unknown[]) => {
+      if (channel === 'db:import-run-get') return snapshot
+      if (channel === 'db:import-run-start-resume') return { success: true, start: { run: snapshot, execution } }
+      if (channel === 'db:import-run-renew-execution') return { success: true, execution }
+      if (channel === 'db:import-run-list-chapters') return chapters.filter(chapter => chapter.number > (args[1] as number)).slice(0, 2)
+      if (channel === 'db:import-run-effect-receipt-get') return null
+      if (channel === 'db:import-run-fail') return { success: true, run: { ...snapshot, status: 'failed' } }
+      if (channel === 'db:blueprint-get-all') return [{ chapterNumber: 1 }]
+      throw new Error(`Unexpected channel ${channel}`)
+    })
+    const workflow = createImportWorkflow({
+      projectPath: session.projectPath, projectSession: session, run: snapshot, executionOwner, authorChapterNumbers: [1, 2, 3],
+    })
+
+    await expect(workflow.steps[5].executor({} as never, context(), callbacks)).rejects.toThrow('stop-after-blueprint-prompt-context')
+
+    expect(commandMocks.blueprintContext?.data.chapters).toMatchObject([{ number: 2 }])
+    expect(commandMocks.blueprintContext?.data.importTitlesRepeat).toBe(expected)
+  })
+
+  it.each([
+    ['author-manuscript', true, 4],
+    ['reference', undefined, 2],
+  ] as const)('分析文风前也判断整次导入的章名是否全部相同：%s', async (purpose, authorInference, stepIndex) => {
+    const snapshot = run({ purpose, ...(authorInference ? { authorInference } : {}), stage: 'style', totalChapters: 2, manifestChapterCount: 2 })
+    const execution = { owner: executionOwner, epoch: 1, expiresAt: Number.MAX_SAFE_INTEGER }
+    const chapters = [1, 2].map(number => ({ number, title: '雨城旧事', content: '正文', contentFingerprint: 'c'.repeat(64), contentSize: 6 }))
+    ipcMocks.invoke.mockImplementation(async (_session, channel: string, ...args: unknown[]) => {
+      if (channel === 'db:import-run-get') return snapshot
+      if (channel === 'db:import-run-start-resume') return { success: true, start: { run: snapshot, execution } }
+      if (channel === 'db:import-run-renew-execution') return { success: true, execution }
+      if (channel === 'db:import-run-list-chapters') return chapters.filter(chapter => chapter.number > (args[1] as number))
+      if (channel === 'db:import-run-effect-receipt-get') return null
+      if (channel === 'db:import-run-fail') return { success: true, run: { ...snapshot, status: 'failed' } }
+      throw new Error(`Unexpected channel ${channel}`)
+    })
+    const workflow = createImportWorkflow({
+      projectPath: session.projectPath, projectSession: session, run: snapshot, executionOwner,
+      ...(purpose === 'author-manuscript' ? { authorChapterNumbers: [1, 2] } : {}),
+    })
+
+    await expect(workflow.steps[stepIndex].executor({} as never, context(), callbacks)).rejects.toThrow('stop-after-style-context')
+
+    expect(commandMocks.styleContext?.data.importTitlesRepeat).toBe(true)
   })
 
   it('imports the frozen snapshot through the reference-only idempotent channel and checkpoints it', async () => {

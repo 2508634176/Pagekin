@@ -21,6 +21,7 @@ import {
   type ImportRunOrchestratorDependencies,
 } from './import-run-orchestrator'
 import { configFieldsFromCore } from './import-suggestions'
+import { importedTitlesRepeat } from '../chapter-retitle-rules'
 import { promptLanguageText } from '../prompt-language'
 import { retryDirectoryCharacterSync } from './directory-character-sync-recovery'
 import type { WritingLanguage } from '../../shared/writing-language'
@@ -125,6 +126,12 @@ function productionDependencies(
     if (!result.success) throw authorError(context.interfaceLocale, titledFallback(fallback, resultFailure(result)))
     return result
   }
+  const listChapters: ImportRunOrchestratorDependencies['listChapters'] = (runId, after, limit) => ipc.invokeWithProjectSession(
+    session, 'db:import-run-list-chapters', runId, after, limit, projectPath,
+  )
+  const rememberRepeatedTitles = async (runId: string) => {
+    context.data.importTitlesRepeat ??= await importedTitlesRepeat(after => listChapters(runId, after, IMPORT_CHAPTER_PAGE_SIZE))
+  }
   return {
     interfaceLocale: context.interfaceLocale,
     getRun: runId => ipc.invokeWithProjectSession(session, 'db:import-run-get', runId, projectPath),
@@ -228,9 +235,7 @@ function productionDependencies(
       useProjectStore.getState().publishSavedNovelConfig(configFieldsFromCore(core), session, 'unsaved-edits')
       context.data.novelConfigSummary = currentNovelConfigSummary(context.writingLanguage)
     },
-    listChapters: (runId, after, limit) => ipc.invokeWithProjectSession(
-      session, 'db:import-run-list-chapters', runId, after, limit, projectPath,
-    ),
+    listChapters,
     importReference: async (chapter, run, executionAuthority) => {
       const result = await ipc.invokeWithProjectSession(
         session,
@@ -263,6 +268,7 @@ function productionDependencies(
     analyzeStyle: async (chapters, run, commit) => {
       context.data.importGenerationSlot = { runId: run.id, stage: 'style', batchId: 'done' }
       context.data.importRunPurpose = run.purpose
+      await rememberRepeatedTitles(run.id)
       const { AnalyzeWritingStyleCommand } = await import('./commands/analyze-style.command')
       const style = await new AnalyzeWritingStyleCommand(
         { chapters: chapters.map(importedChapter), fillEmpty: true },
@@ -278,6 +284,7 @@ function productionDependencies(
     inferBlueprints: async (chapters, checkpoint, run, commit) => {
       context.data.importGenerationSlot = { runId: run.id, stage: 'blueprints', batchId: checkpoint }
       context.data.importRunPurpose = run.purpose
+      await rememberRepeatedTitles(run.id)
       context.data.chapters = chapters.map(importedChapter)
       context.data.novelConfigSummary = currentNovelConfigSummary(context.writingLanguage)
       const { InferBlueprintsPerChapterCommand } = await import('./commands/import-novel.command')
