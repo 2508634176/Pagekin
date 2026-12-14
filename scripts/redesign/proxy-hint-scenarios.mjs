@@ -49,7 +49,7 @@ const toProxy = (page, copy) => page.getByRole('button', { name: copy.toProxy, e
 
 async function testFails(page, copy, sentence) {
   await page.getByRole('button', { name: copy.test, exact: true }).click()
-  await stage.connectionFailure(page).filter({ hasText: sentence }).waitFor({ state: 'visible', timeout: 30_000 })
+  await stage.connectionFailure(page).locator('xpath=..').filter({ hasText: sentence }).waitFor({ state: 'visible', timeout: 30_000 })
 }
 
 async function testFailsWithButton(page, copy, sentence) {

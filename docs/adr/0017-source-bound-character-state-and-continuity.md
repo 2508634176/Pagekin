@@ -212,6 +212,7 @@
 
 ### `electron/services/main-generation-owner.ts`
 
+- 角色状态的自动重试分两种。回复不能解析成 JSON 时，不带那份回复，只说明格式问题，按原任务重新生成：同一条真实请求，带着坏回复重试 60 次有 18 次能解析，不带 60 次有 55 次（2026-12-15，DeepSeek V4.1 Flash，#1305）。回复能解析但不合规时，仍带上一份回复请求修正，因为说明要求保留其中有正文支持的更新。
 - `transferOrigin`：转移来源项目号须在提交时读取已验证的便携凭据。（原文：Verified portable-transfer originProjectId (readPortableCurrentAuthority), read at commit time.）
 
 ### `electron/services/review-revision-context.ts`

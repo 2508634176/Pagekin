@@ -89,7 +89,7 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], option
     const receipt = await owner.execute({ handle: view.handle, invocationNonce: 'extract-1', task })
     return { handle: view.handle, artifact: artifactOf(receipt), contextId: prepared.contextId }
   }
-  return { owner, get db(){return db}, reopen, selection, prepared, characterId, dispatch: dispatchSpy, response, run, task, artifactOf, removeModel: (id: string) => { removedModels.add(id) }, setModelSettingsReadable: (readable: boolean) => { modelSettingsReadable = readable }, invalidate: () => { current = false } }
+  return { owner, get db(){return db}, reopen, selection, prepared, characterId, dispatch: dispatchSpy, response, run, task, artifactOf, removeModel: (id: string) => { removedModels.add(id) }, restoreModel: (id: string) => { removedModels.delete(id) }, setModelSettingsReadable: (readable: boolean) => { modelSettingsReadable = readable }, invalidate: () => { current = false } }
 }
 
 it('准备fixture：实际outbox和冻结角色来源，不调用模型',()=>{
@@ -574,11 +574,74 @@ it('characters三次跨段拼接证据仍封顶拒写，事实门不放宽',asyn
  expect(f.db.prepare('SELECT cs_location FROM characters WHERE character_id=?').pluck().get(f.characterId)).not.toBe('记录室')
 })
 
-it('characters JSON结构错误仍给通用修复说明',async()=>{
- const f=await splitEvidenceRun(undefined,[()=>'{"updates": [',single])
- const repair=lastUserMessage(f.dispatch.mock.calls[1]![0])
- expect(repair).toContain('上一份回答未满足要求的 JSON 结构或原文证据校验')
- expect(repair).not.toContain('不得跨段落或空行拼接')
+const unclosedState=(characterId:string)=>JSON.stringify(single(characterId)).replace('"location":"记录室"}','"location":"记录室"')
+const sentMessages=(request:unknown)=>(request as {task:{messages:{role:string;content:string}[]}}).task.messages
+const FORMAT_NOTE='【上次回答的格式问题】上次返回的内容不是合法 JSON，程序无法解析。'
+const expectRegeneration=(f:Awaited<ReturnType<typeof splitEvidenceRun>>,call:number,note=FORMAT_NOTE)=>{
+ const [system,user]=sentMessages(f.dispatch.mock.calls[0]![0]),sent=sentMessages(f.dispatch.mock.calls[call]![0])
+ expect(sent.map(message=>message.role)).toEqual(['system','user'])
+ expect(sent[0]).toEqual(system)
+ expect(sent[1]!.content.startsWith(`${user!.content}\n\n${note}`)).toBe(true)
+ expect(JSON.stringify(sent)).not.toContain(JSON.stringify(unclosedState(f.characterId)).slice(1,-1))
+}
+
+it('characters少一个右花括号：重试不带坏回复、按原任务重做，合法后提交',async()=>{
+ const f=await splitEvidenceRun(undefined,[unclosedState,single])
+ expect(()=>JSON.parse(unclosedState(f.characterId))).toThrow(SyntaxError)
+ expect(f.dispatch).toHaveBeenCalledTimes(2)
+ expectRegeneration(f,1)
+ expect(f.owner.commitFinalizationGeneration({handle:f.handle,artifact:f.artifactOf(f.result)})).toMatchObject({success:true,applied:1})
+ expect(f.db.prepare('SELECT cs_location FROM characters WHERE character_id=?').pluck().get(f.characterId)).toBe('记录室')
+})
+
+it('characters三次都少右花括号：封顶停下，角色卡不变；作者再试也不带坏回复',async()=>{
+ const f=await splitEvidenceRun(undefined,[unclosedState,unclosedState,unclosedState,single])
+ expect(f.dispatch).toHaveBeenCalledTimes(3)
+ expectRegeneration(f,1)
+ expectRegeneration(f,2)
+ const artifact=f.artifactOf(f.result)
+ expect(()=>f.owner.commitFinalizationGeneration({handle:f.handle,artifact})).toThrow(/^FINALIZED_CHARACTER_UPDATES_INVALID$/)
+ expect(f.owner.readFinalizationGeneration({slot:f.slot})?.effect).toBeUndefined()
+ expect(f.db.prepare('SELECT cs_location FROM characters WHERE character_id=?').pluck().get(f.characterId)).not.toBe('记录室')
+ const retried=await f.owner.executeFinalizationGeneration({handle:f.handle,retryOf:artifact})
+ expect(f.dispatch).toHaveBeenCalledTimes(4)
+ expectRegeneration(f,3)
+ expect(f.owner.commitFinalizationGeneration({handle:f.handle,artifact:f.artifactOf(retried)})).toMatchObject({success:true,applied:1})
+})
+
+it('characters英文项目少右花括号：重试说明为英文',async()=>{
+ const f=await splitEvidenceRun('en-US',[unclosedState,single])
+ expectRegeneration(f,1,'[Format problem in the previous response] The previous response was not valid JSON and could not be parsed.')
+})
+
+it.each([
+ ['缺 updates',()=>({characters:[]})],
+ ['字段类型不对',(characterId:string)=>({updates:[{characterId,currentState:{location:1},evidence:{text:'林岚更正记录：核查仍未开始，原定安排等待雨停。'}}]})],
+] as const)('characters能解析但不合规（%s）：仍带上一份回答请求修正',async(_label,reply)=>{
+ const f=await splitEvidenceRun(undefined,[reply,single])
+ const sent=sentMessages(f.dispatch.mock.calls[1]![0])
+ expect(sent.map(message=>message.role)).toEqual(['system','user','assistant','user'])
+ expect(sent[2]!.content).toBe(JSON.stringify(reply(f.characterId)))
+ expect(sent[3]!.content).toContain('上一份回答未满足要求的 JSON 结构或原文证据校验')
+})
+
+it.each([1,2])('characters旧版已存 %i 份坏回复的暂停运行：重开只补余下的请求，指纹不冲突',async stored=>{
+ const f=fixture(undefined,{content:splitProse})
+ for(let index=0;index<stored;index++)f.dispatch.mockImplementationOnce(async(_request,options)=>{
+  if(index===stored-1)f.removeModel('synthetic')
+  options.onVisible({kind:'delta',text:unclosedState(f.characterId)});return {finishReason:'stop',usage:null}})
+ const slot:FinalizationGenerationSlot={source:f.prepared.context.source,stepKey:'character_cards'}
+ const handle=f.owner.beginFinalizationGeneration({slot,modelId:'synthetic'}).view.handle
+ await expect(f.owner.executeFinalizationGeneration({handle})).rejects.toThrow()
+ expect(f.db.prepare('SELECT COUNT(*) FROM generation_attempts').pluck().get()).toBe(stored)
+ f.db.prepare("UPDATE generation_attempts SET usage_receipt_json=json_set(usage_receipt_json,'$.requestHash',?) WHERE invocation_nonce='finalization:1'").run(textHash('old repair prompt'))
+ f.restoreModel('synthetic')
+ f.dispatch.mockImplementationOnce(async(_request,options)=>{options.onVisible({kind:'delta',text:JSON.stringify(single(f.characterId))});return {finishReason:'stop',usage:null}})
+ const next=f.reopen(),result=await next.executeFinalizationGeneration({handle})
+ expect(f.dispatch).toHaveBeenCalledTimes(stored+1)
+ expect(f.db.prepare('SELECT invocation_nonce FROM generation_attempts ORDER BY rowid').pluck().all()).toEqual(['finalization:0','finalization:1','finalization:2'].slice(0,stored+1))
+ expect(sentMessages(f.dispatch.mock.calls[stored]![0]).map(message=>message.role)).toEqual(['system','user'])
+ expect(next.commitFinalizationGeneration({handle:result.run.handle,artifact:f.artifactOf(result)})).toMatchObject({success:true,applied:1})
 })
 
 const templateShaped=()=>({updates:[{name:'林岚',currentState:{location:'记录室',powerLevel:'未变',physicalState:'疲惫',mentalState:'警觉',keyItems:'记录本',recentEvents:'更正记录',updatedAtChapter:1}}],newCharacters:[{name:'守夜人',role:'minor',currentState:{location:'北塔'}}]})
