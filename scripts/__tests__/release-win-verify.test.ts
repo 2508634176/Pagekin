@@ -442,7 +442,7 @@ async function startArmedCommand(root: string, targetSource: string, environment
   return await startArmedExecutable(root, process.execPath, ['-e', targetSource], environment)
 }
 
-async function runShortLivedProcessExitScenario({
+async function runProcessExitScenario({
   step,
   descendantExitCode,
   rootExitCode,
@@ -455,9 +455,15 @@ async function runShortLivedProcessExitScenario({
 }): Promise<Record<string, unknown>> {
   const root = mkdtempSync(join(tmpdir(), 'ai-novel-release-gate-short-child-'))
   const releasePath = join(root, 'release-child')
+  const descendantReadyPath = join(root, 'descendant-ready')
+  const descendantExitPath = join(root, 'descendant-exit')
   const monitor = startGateMonitor(root)
   const { controlPath, evidencePath } = monitor
 
+  const descendantCommand = Buffer.from(`[System.IO.File]::WriteAllText(${quotePowerShell(`${descendantReadyPath}.tmp`)}, $PID)
+[System.IO.File]::Move(${quotePowerShell(`${descendantReadyPath}.tmp`)}, ${quotePowerShell(descendantReadyPath)})
+while (-not (Test-Path -LiteralPath ${quotePowerShell(descendantExitPath)})) { Start-Sleep -Milliseconds 5 }
+exit ${descendantExitCode}`, 'utf16le').toString('base64')
   let launcher: ChildProcess | undefined
   return runWithGateCleanup({ paths: [root], processes: () => [launcher], monitor }, async () => {
     await waitForGateStatus(monitor, ['ready'])
@@ -467,8 +473,8 @@ async function runShortLivedProcessExitScenario({
         '-NoProfile',
         '-Command',
         `while (-not (Test-Path -LiteralPath ${quotePowerShell(releasePath)})) { Start-Sleep -Milliseconds 5 }
-${descendantExitCode == null ? '' : `Start-Process -FilePath powershell.exe -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Milliseconds 60; exit ${descendantExitCode}') | Out-Null`}
-Start-Sleep -Milliseconds 180
+${descendantExitCode == null ? '' : `Start-Process -FilePath powershell.exe -ArgumentList @('-NoProfile', '-EncodedCommand', '${descendantCommand}') | Out-Null
+while (-not (Test-Path -LiteralPath ${quotePowerShell(descendantReadyPath)})) { Start-Sleep -Milliseconds 5 }`}
 exit ${rootExitCode}`,
       ],
       { windowsHide: true, stdio: 'ignore' },
@@ -489,6 +495,12 @@ exit ${rootExitCode}`,
     await waitForGateStatus(monitor, ['monitoring'])
     writeFileSync(releasePath, 'release', 'utf8')
     await settle(launcher)
+    if (descendantExitCode != null) {
+      const descendantPid = Number(readFileSync(descendantReadyPath, 'utf8'))
+      expect(isProcessRunning(descendantPid)).toBe(true)
+      writeFileSync(descendantExitPath, 'exit', 'utf8')
+      await expect.poll(() => isProcessRunning(descendantPid), { timeout: fixtureTimeout }).toBe(false)
+    }
     appendFileSync(
       controlPath,
       `${JSON.stringify({ sequence: 2, state: 'step-complete', step })}\n`,
@@ -1222,8 +1234,8 @@ finally {
     }
   })
 
-  windowsIt('fails closed when a 60ms descendant exits nonzero after its root launcher succeeds', async () => {
-    const result = await runShortLivedProcessExitScenario({
+  windowsIt('fails closed when a descendant exits nonzero after its root launcher succeeds', async () => {
+    const result = await runProcessExitScenario({
       step: 'short-lived-descendant-fault',
       descendantExitCode: 37,
       rootExitCode: 0,
@@ -1250,7 +1262,7 @@ finally {
   windowsIt.each(['build:win:artifacts', 'smoke:win-installer', 'smoke:win-v025-upgrade'])(
     'records but ignores a nonzero descendant during result-owned step %s',
     async (step) => {
-      const result = await runShortLivedProcessExitScenario({
+      const result = await runProcessExitScenario({
         step,
         descendantExitCode: 1,
         rootExitCode: 0,
@@ -1299,7 +1311,7 @@ $event = [pscustomobject]@{ ProcessId = 42; ExitCodeCaptured = $true; ExitCode =
   windowsIt.each(['build:win:artifacts', 'smoke:win-installer', 'smoke:win-v025-upgrade'])(
     'still fails result-owned step %s when the armed root exits nonzero',
     async (step) => {
-      const result = await runShortLivedProcessExitScenario({
+      const result = await runProcessExitScenario({
         step,
         descendantExitCode: null,
         rootExitCode: 1,
