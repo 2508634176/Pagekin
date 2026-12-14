@@ -25,6 +25,7 @@ const WORK_CHANGED: UsageEvent = { kind: 'work-changed' }
 
 const FAILURE_BY_CODE: Readonly<Record<string, ConnectionFailure>> = {
   PROXY_UNREACHABLE: 'proxy',
+  PROXY_LOGIN_REQUIRED: 'proxy',
   CONNECTION_TIMED_OUT: 'timeout',
   CONNECTION_REFUSED: 'unreachable',
   CONNECTION_HOST_NOT_FOUND: 'unreachable',

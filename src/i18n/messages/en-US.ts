@@ -380,6 +380,7 @@ export const enUS = {
   'error.projectClearRestoreFailed': `The book was not cleared, but some chapter files are in ${CANONICAL_PROJECT_DIRECTORY}/trash. Move them back to the book folder.`,
   'error.connectionTestTimeout': 'The test timed out. Check your network or proxy, or wait for a local model to finish loading.',
   'error.proxyUnreachable': 'Cannot reach the proxy. Start your proxy app, or turn it off in Settings > Network proxy.',
+  'error.proxyLoginRequired': 'The proxy needs a login. Switch to one without a login in Settings > Network proxy.',
   'error.networkProxyInvalid': 'The host is wrong. Enter only an IP address or domain name.',
   'error.configFileDamaged': 'config.json is damaged, so nothing was saved. Move it out of the app data folder.',
   'error.configWriteFailed': 'The setting was not saved. Check your disk space and write permission.',

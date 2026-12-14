@@ -282,6 +282,7 @@
 ### `electron/network-proxy.ts`
 
 - `applyNetworkProxy`：主进程的 fetch 不读 HTTP(S)_PROXY 环境变量，要装成全局代理才生效。新地址非法时装回原来的再抛；返回的函数撤销这次更换。
+- `proxyFailureCode`：代理要求登录时 fetch 不给出 407 状态码，只在 cause 里留一句话（HTTP 代理）或一个错误码（SOCKS5）。HTTP 代理只能按那句话认，`scripts/network-proxy-journey.mjs` 在真实 Electron 里核对它没变（#1250 F7）。
 - `failedAtProxy`：fetch 失败时，连不上的端点在 cause 里（主机名解析出多个地址时在 cause.errors）；只有它正是当前代理，才是代理连不上。
 
 ### `electron/services/__tests__/finalization-generation.test.ts`

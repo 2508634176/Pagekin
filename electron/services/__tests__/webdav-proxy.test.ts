@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { refused } from '../../__tests__/proxy-failure-fixture'
+import { httpProxyWantsLogin, refused } from '../../__tests__/proxy-failure-fixture'
 
 vi.mock('node:http', async (importOriginal) => {
   const actual = await importOriginal<{ default: typeof import('node:http') }>()
@@ -19,6 +19,10 @@ beforeEach(() => { applyNetworkProxy({ enabled: true, type: 'http', host: '127.0
 describe('WebDAV 请求失败时说明原因', () => {
   it('连不上代理：代理连不上', async () => {
     await expect(failingWith(refused('127.0.0.1', 7890)).checkConnection(account)).rejects.toThrow('WEBDAV_PROXY_UNREACHABLE')
+  })
+
+  it('代理要求登录：单独的码', async () => {
+    await expect(failingWith(httpProxyWantsLogin()).checkConnection(account)).rejects.toThrow('WEBDAV_PROXY_LOGIN_REQUIRED')
   })
 
   it('本机 WebDAV 直连被拒：网络失败，不归咎代理', async () => {

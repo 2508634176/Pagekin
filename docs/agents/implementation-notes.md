@@ -285,6 +285,9 @@
   - 返回体是网页时不看文字规则，网页样式里常有 `text-wrap: balance`。5xx 的网页是网关报错页，不说「填成了官网首页」。
   - 407 排最前，一律用通用说明。代理的认证页也是网页，跟 Base URL 无关。
   - `balance` 前后不能再接字母，免得把 `load balancer` 当成余额。`model` 落在以 `/` 开头的一段里不算，那是服务把请求路径抄了回来。
+- 上一条的 407 只在服务自己返回时出现。代理要求登录时拿不到状态码，由 `electron/network-proxy.ts` 的 `proxyFailureCode` 单独认出来。HTTP 代理只能按 undici 报错里的一句话认，所以升级 Electron 或 undici 的 PR 要跑 `scripts/network-proxy-journey.mjs`。
+- 建议去填代理只由主进程的 `proxySuggestion` 判断，界面只看 `suggestProxy`。判断用实际装上的代理，开关开着但没填地址也算没用代理。被拒绝和证书错误不提示，因为那时已经连到了对方。
+- `src/shared/model-url.ts` 的 `parseModelUrl`：`new URL()` 和 `fetch` 的报错里都带完整地址，里面可能有令牌，会进控制台日志，所以换成不带地址的报错。
 - 说明都带 `status` 参数，模板里没用到也要带：`electron/services/usage-stats/events.ts` 的 `connectionFailureOf` 靠它分类。
 - `electron/llm/provider-http-failure.ts` 的 `configuredSecrets`：有人把 Key 写在 Base URL 的查询串或账号密码里，服务又会把请求地址抄进报错，所以返回体也要按这些值脱敏。只认名字像 Key 的参数，`api-version` 这类照原样留。
 - `src/components/settings/ModelForm.tsx`：只有用户改字段才清掉测试结果。后台读到上下文窗口时走 `applyChange`，不清，否则刚出来的失败会被自动填表冲掉。

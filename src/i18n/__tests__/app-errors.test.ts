@@ -551,6 +551,14 @@ describe('云备份已有的说明不变（#702）', () => {
   ] as const)('%s 界面代理连不上', (locale, expected) => {
     expect(displayedErrorMessage(shown(locale), 'CLOUD_BACKUP_PROXY_UNREACHABLE')).toBe(expected)
   })
+
+  it.each([
+    ['zh-CN', '代理要求登录，请到「设置 → 网络代理」换成不用登录的。'],
+    ['en-US', 'The proxy needs a login. Switch to one without a login in Settings > Network proxy.'],
+    ['ja-JP', 'プロキシにログインが必要です。「設定 → ネットワークプロキシ」でログイン不要のものに変えてください。'],
+  ] as const)('%s 界面代理要求登录，测试模型和云备份同一句', (locale, expected) => {
+    for (const code of ['PROXY_LOGIN_REQUIRED', 'CLOUD_BACKUP_PROXY_LOGIN_REQUIRED']) expect(displayedErrorMessage(shown(locale), code)).toBe(expected)
+  })
 })
 
 describe('omittedReviewCyclesMessage', () => {

@@ -66,6 +66,7 @@ const DISCOVERY_NOTICES: Record<ModelDiscoveryErrorCode, MessageKey> = {
   unsupported: 'error.modelListUnavailable',
   network: 'error.modelListUnreachable',
   proxy: 'error.proxyUnreachable',
+  proxy_login: 'error.proxyLoginRequired',
   invalid_response: 'error.modelListUnavailable',
   no_models: 'error.modelListUnavailable',
   no_suitable_models: 'error.modelListNoSuitable',
@@ -77,6 +78,7 @@ const SAME_CAUSE_IN_TEST: Partial<Record<ModelDiscoveryErrorCode, readonly (Mess
     'error.connectionTestTimeout', 'error.connectionTestRateLimited', 'error.modelRequestHttp',
   ],
   proxy: ['PROXY_UNREACHABLE'],
+  proxy_login: ['PROXY_LOGIN_REQUIRED'],
 }
 
 function failedBecause(test: 'running' | ConnectionTestResult | null): string | undefined {

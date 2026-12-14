@@ -13,12 +13,22 @@ export const hostNotFound = (hostname: string) => Object.assign(new TypeError('f
   cause: Object.assign(new Error(`getaddrinfo ENOTFOUND ${hostname}`), { errno: -3008, code: 'ENOTFOUND', syscall: 'getaddrinfo', hostname }),
 })
 
-export const tunnelRefused = () => Object.assign(new TypeError('fetch failed'), {
+const tunnelAnswered = (status: number) => Object.assign(new TypeError('fetch failed'), {
   cause: Object.assign(new Error('Request was cancelled.'), {
     code: 0,
-    cause: Object.assign(new Error('Proxy response (502) !== 200 when HTTP Tunneling'), { name: 'AbortError', code: 'UND_ERR_ABORTED' }),
+    cause: Object.assign(new Error(`Proxy response (${status}) !== 200 when HTTP Tunneling`), { name: 'AbortError', code: 'UND_ERR_ABORTED' }),
   }),
 })
+
+export const tunnelRefused = () => tunnelAnswered(502)
+
+export const httpProxyWantsLogin = () => tunnelAnswered(407)
+
+export const socksProxyWantsLogin = () => Object.assign(new TypeError('fetch failed'), {
+  cause: Object.assign(new Error('No acceptable authentication method'), { name: 'Socks5ProxyError', code: 'UND_ERR_SOCKS5_AUTH_REJECTED' }),
+})
+
+export const networkFailure = (code: string) => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error(code), { code }) })
 
 export const dispatcher = { proxy: null as string | null }
 

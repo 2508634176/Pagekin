@@ -8,7 +8,7 @@ import type { ImportRunExecutionAuthority } from '../src/shared/import-run'
 import { EmbeddingResponseValidationError } from './services/embedding-response-error'
 import { hasRequiredApiKey } from '../src/shared/provider-presets'
 import { connectionFailureCode } from '../src/shared/connection-failure'
-import { failedAtProxy } from './network-proxy'
+import { proxyFailureCode } from './network-proxy'
 import { knowledgeFailureCode } from './services/knowledge-base-failure'
 import {
   LEGACY_VECTOR_MIGRATION_BLOCKED,
@@ -65,7 +65,7 @@ function knowledgeFailureDetails(error: unknown): { error: string; errorCode?: t
     return { error: error.code }
   }
   if (error instanceof TypeError && error.message === 'fetch failed') {
-    return { error: failedAtProxy(error) ? 'PROXY_UNREACHABLE' : connectionFailureCode(error) ?? 'EMBEDDING_CONNECTION_FAILED' }
+    return { error: proxyFailureCode(error) ?? connectionFailureCode(error) ?? 'EMBEDDING_CONNECTION_FAILED' }
   }
   return { error: knowledgeFailureCode(error) }
 }
