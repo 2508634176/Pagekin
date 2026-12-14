@@ -7,7 +7,7 @@
 | `crash-close-window` | 页面崩溃后点关闭，窗口在 5 秒内关掉，留存没有被删 |
 | `crash-close-quit` | 页面崩溃后退出应用，正常退出，不需要强制结束 |
 | `crash-close-while-asking` | 正在问要不要关时页面崩溃，再关一次能关掉 |
-| `crash-close-after-reload` | 崩溃后重新载入页面，关窗照常由页面答复 |
-| `reload-while-asking` | 正在问要不要关时页面重新载入，再关一次能关掉 |
+| `crash-close-after-reload` | 崩溃后重新载入页面，不再是崩溃状态；关窗问一次、页面答一次后关掉 |
+| `reload-while-asking` | 正在问要不要关时页面重新载入，再关窗会重新问一次、页面答一次后关掉 |
 
 场景另开一个隐藏窗口，让书的窗口关掉后应用仍在运行，才能在主进程里读结果。

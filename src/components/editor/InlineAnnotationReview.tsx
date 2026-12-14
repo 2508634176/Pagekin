@@ -92,7 +92,7 @@ export default function InlineAnnotationReview({ before, after, annotations, onC
         : code === 'DRAFT_NOT_EDITABLE'
           ? text('修改还在，没有保存。等任务结束再点「接受全部」。', 'Your edits are kept but not saved yet. Click Accept all after the task finishes.', '変更は残っていますが、まだ保存していません。タスクが終わってから「すべて採用」を選んでください。')
           : code === 'DRAFT_NOT_WRITABLE'
-            ? text('没有保存。请先点「取消」，再到当前版本里改。', 'Not saved. Choose Cancel first, then edit the current version.', '保存していません。先に「キャンセル」を選び、現在のバージョンで編集してください。')
+            ? text('没保存。点「取消」放弃，再改新稿；已定稿先「重新打开修改」。', 'Not saved. Choose Cancel to discard these edits, then edit the newer draft. If this one is final, choose “Reopen to edit” first.', '保存していません。「キャンセル」で変更を破棄し、新しい草稿を編集してください。定稿済みなら先に「開き直して編集」を選んでください。')
             : text('保存版本失败，修改仍在当前页面，请重试。', 'Could not save the version. Your edits are still here; try again.', 'バージョンを保存できませんでした。変更はこの画面に残っているので、再試行してください。'))
       commitGuard.current = false
     }

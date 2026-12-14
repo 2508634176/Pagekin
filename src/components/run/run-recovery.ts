@@ -265,7 +265,7 @@ export function outlineSourceChangedNote(recovery: Pick<GenerationRecoveryContex
   }
   const from = outline?.range.from
   return from
-    ? t(`设定或模型改过，恢复稿只能查看或复制。从第 ${from} 章重来。`,
+    ? t(`设定或模型改过，此稿只能查看或复制。请从第 ${from} 章重来。`,
       `The settings or model changed, so the recovery draft can only be viewed or copied. Generate again from chapter ${from}.`)
     : t('设定或模型改过，恢复稿只能查看或复制。请重新生成情节大纲。',
       'The settings or model changed, so the recovery draft can only be viewed or copied. Generate the plot outline again.')

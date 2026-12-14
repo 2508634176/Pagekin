@@ -48,11 +48,13 @@ const NEXT_STEP_BY_NOTE: Partial<Record<string, NextStep>> = {
   'error.connectionTestNoBalance': 'retry',
   'error.connectionTestRateLimited': 'retry',
   'error.connectionTestTimeout': 'retry',
+  'error.rerankTestTimeout': 'retry',
 } satisfies Partial<Record<MessageKey, NextStep>>
 
 function nextStep({ failure, request }: Extract<ConnectionTestResult, { success: false }>): NextStep {
   const known = NEXT_STEP_BY_NOTE[failure?.note?.key ?? '']
   if (known) return known
+  if (failure?.code === 'CONNECTION_TIMED_OUT') return 'retry'
   const status = Number(request?.status ?? failure?.note?.params?.status)
   if ([402, 407, 429].includes(status) || status >= 500) return 'retry'
   if (request) return request.status === undefined ? 'baseUrl' : 'apiKey'

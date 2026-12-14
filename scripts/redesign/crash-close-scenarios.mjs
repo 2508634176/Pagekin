@@ -7,10 +7,11 @@ import { seedStageSample } from './scenarios.mjs'
 import { STAGE_SAMPLE } from './stage-sample.mjs'
 
 const WRITTEN = '崩溃前写的一句。'
-const keptFiles = roots => fs.readdirSync(roots.root, { recursive: true, withFileTypes: true })
-  .filter(entry => path.basename(entry.parentPath) === 'unsaved-edits' && entry.name.endsWith('.json'))
-  .map(entry => path.join(entry.parentPath, entry.name))
-const kept = roots => keptFiles(roots).some(file => fs.readFileSync(file, 'utf8').includes(WRITTEN))
+const kept = roots => {
+  const directory = path.join(roots.canonical, 'unsaved-edits')
+  return fs.existsSync(directory) && fs.readdirSync(directory).filter(name => name.endsWith('.json'))
+    .some(name => fs.readFileSync(path.join(directory, name), 'utf8').includes(WRITTEN))
+}
 
 async function until(check, label, limit = 10_000) {
   for (const started = Date.now(); !await check(); await new Promise(resolve => setTimeout(resolve, 50))) {
@@ -33,13 +34,37 @@ async function writeUnsaved(context) {
 
 const pressClose = app => app.evaluate(() => { globalThis.__bookWindow.close() })
 const windowClosed = app => app.evaluate(() => globalThis.__bookWindow.isDestroyed())
-const crash = app => app.evaluate(() => new Promise(resolve => {
-  const { webContents } = globalThis.__bookWindow
-  webContents.once('render-process-gone', (_event, { reason }) => resolve({
-    reason, isCrashed: webContents.isCrashed(), isDestroyed: webContents.isDestroyed(), isLoadingMainFrame: webContents.isLoadingMainFrame(),
+const crash = async app => {
+  const state = await app.evaluate(() => new Promise(resolve => {
+    const { webContents } = globalThis.__bookWindow
+    webContents.once('render-process-gone', (_event, { reason }) => resolve({
+      reason, isCrashed: webContents.isCrashed(), isDestroyed: webContents.isDestroyed(), isLoadingMainFrame: webContents.isLoadingMainFrame(),
+    }))
+    webContents.forcefullyCrashRenderer()
   }))
-  webContents.forcefullyCrashRenderer()
-}))
+  assert.equal(state.isCrashed, true, '页面真的崩溃了')
+  return state
+}
+const countCloseQuestions = app => app.evaluate(({ ipcMain }) => {
+  const { webContents } = globalThis.__bookWindow
+  const answer = ipcMain._invokeHandlers.get('window:resolve-close')
+  const send = webContents.send
+  globalThis.__closeQuestions = { asked: 0, answered: 0 }
+  webContents.send = (channel, ...args) => {
+    if (channel === 'window:close-requested') globalThis.__closeQuestions.asked += 1
+    return send.call(webContents, channel, ...args)
+  }
+  ipcMain._invokeHandlers.set('window:resolve-close', async (...args) => {
+    const result = await answer(...args)
+    if (result.success) globalThis.__closeQuestions.answered += 1
+    return result
+  })
+})
+const askedOnceAndClosed = async (app, label) => {
+  await pressClose(app)
+  await until(() => windowClosed(app), label, 5_000)
+  assert.deepEqual(await app.evaluate(() => globalThis.__closeQuestions), { asked: 1, answered: 1 }, `${label}：问一次、答一次`)
+}
 const reload = app => app.evaluate(() => new Promise(resolve => {
   const { webContents } = globalThis.__bookWindow
   webContents.once('did-finish-load', () => resolve(webContents.isCrashed()))
@@ -84,22 +109,21 @@ export const CRASH_CLOSE_SCENARIOS = {
     const { app } = context
     await writeUnsaved(context)
     await crash(app)
-    const isCrashed = await reload(app)
+    assert.equal(await reload(app), false, '重载后不再是崩溃状态')
     await until(() => shelfReady(app), '崩溃后重载出书架')
-    await pressClose(app)
-    await until(() => windowClosed(app), '崩溃后重载的页面答复关窗', 5_000)
+    await countCloseQuestions(app)
+    await askedOnceAndClosed(app, '崩溃后重载的页面答复关窗')
     await reopenKept(context)
-    return { isCrashedAfterReload: isCrashed }
   } },
   'reload-while-asking': { model: false, setup: seedStageSample, run: async context => {
     const { app, page } = context
     await writeUnsaved(context)
     await pressClose(app)
     await stage.exitDialog(page).waitFor({ state: 'visible' })
-    await reload(app)
+    assert.equal(await reload(app), false, '重载后不是崩溃状态')
     await until(() => shelfReady(app), '重载出书架')
-    await pressClose(app)
-    await until(() => windowClosed(app), '询问途中重载后再关窗', 5_000)
+    await countCloseQuestions(app)
+    await askedOnceAndClosed(app, '询问途中重载后再关窗')
     await reopenKept(context)
   } },
 }
