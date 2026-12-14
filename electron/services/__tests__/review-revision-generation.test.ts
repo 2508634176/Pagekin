@@ -1307,7 +1307,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
   it('满 1 小时停下时说明是太慢，再点从 0 重新计时并能修完', async () => {
     const s = await reviewed()
     s.spendBeforeRequest(HOUR - 100)
-    expect(await s.revise([hang]).done).toMatchObject({ error: '模型太慢，满 1 小时没写完，没有保存。请换快一点的模型。', requests: 1 })
+    expect(await s.revise([hang]).done).toMatchObject({ error: '模型太慢，满 1 小时没写完，没有保存。请换模型，再点修稿。', requests: 1 })
     expect(await s.revise([answer(revised)], 'revision-model').done).toEqual({ text: revised, requests: 1 })
     expect(s.ledger()).toMatchObject({ blockedCode: null, physicalRequests: 3 })
     expect(s.ledger().activeElapsedMs).toBeLessThan(HOUR / 2)
@@ -1428,7 +1428,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     s.spendBeforeRequest(HOUR - 100)
     const slow = s.revise([hang]); await slow.done
     expect(await s.revise([], 'synthetic', slow.context.mainGenerationRunHandle).done).toMatchObject({
-      error: '模型太慢，满 1 小时没写完，没有保存。请换快一点的模型。', requests: 0 })
+      error: '模型太慢，满 1 小时没写完，没有保存。请换模型，再点修稿。', requests: 0 })
   })
 
   it('满 1 小时停下的那次，在作者又点过一次之后不能借新的时限接着跑', async () => {

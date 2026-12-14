@@ -1,38 +1,41 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
 
 import * as chapterView from './pages/chapter-view.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
 import { exportOnce, ZH } from './cch-scenarios.mjs'
+import { readDb, writeDb } from './f537-scenarios.mjs'
 import { idle, replyReviewAndRecheck, seed } from './recheck-hint-scenarios.mjs'
+import { untilGateHolds } from './scenarios.mjs'
 import { STAGE_SAMPLE } from './stage-sample.mjs'
 
 const REVIEW = { unmet: 1, resolved: ['ch4:keyEvents:1'], items: [{ category: '措辞', severity: 'pass', description: '语言自然。' }] }
 const REVISE_EN = /^Revise with \d+ notes?$/u
-
-function withBook(samplePath, action) {
-  const database = new DatabaseSync(path.join(samplePath, '.ai-novel', 'project.db'))
-  try { return action(database) } finally { database.close() }
-}
 
 const reviewRoot = database => database.prepare(`SELECT root.root_action_id AS id, json_extract(root.action_json,'$.status') AS status,
     root.blocked_code AS blockedCode, (SELECT COUNT(*) FROM generation_attempts a WHERE a.root_action_id=root.root_action_id) AS requests
   FROM review_cycles cycle JOIN generation_roots root ON root.root_action_id=cycle.root_action_id
   ORDER BY cycle.rowid DESC LIMIT 1`).get()
 
-const almostAnHourSpent = samplePath => withBook(samplePath, database => database.exec(`CREATE TRIGGER i1300_slow AFTER INSERT ON generation_runs
-  BEGIN UPDATE generation_roots SET active_elapsed_ms=3597000 WHERE root_action_id=NEW.root_action_id; END;`))
+const almostAnHourSpent = context => writeDb(context, database => database.exec(`CREATE TRIGGER i1300_slow AFTER INSERT ON generation_runs
+  BEGIN UPDATE generation_roots SET active_elapsed_ms=json_extract(budget_json,'$.maxActiveElapsedMs')-3000 WHERE root_action_id=NEW.root_action_id; END;`))
 
-const useUpRequests = samplePath => withBook(samplePath, database => {
+const useUpRequests = context => writeDb(context, database => {
   database.exec('DROP TRIGGER i1300_slow')
   const { id, requests } = reviewRoot(database)
+  const limit = database.prepare(`SELECT json_extract(budget_json,'$.maxPhysicalRequests') FROM generation_roots WHERE root_action_id=?`).pluck().get(id)
   const copy = database.prepare(`INSERT INTO generation_attempts(attempt_id,reservation_id,run_id,root_action_id,attempt_json,usage_receipt_json,invocation_nonce)
-    SELECT ?1,?1,run_id,root_action_id,json_set(attempt_json,'$.attemptId',?1,'$.reservationId',?1),usage_receipt_json,?1
-    FROM generation_attempts WHERE root_action_id=?2 ORDER BY rowid DESC LIMIT 1`)
-  for (let number = requests + 1; number <= 32; number++) copy.run(`i1300-request-${number}`, id)
+    SELECT @request,@request,run_id,root_action_id,json_set(attempt_json,'$.attemptId',@request,'$.reservationId',@request),usage_receipt_json,@request
+    FROM generation_attempts WHERE root_action_id=@root ORDER BY rowid DESC LIMIT 1`)
+  for (let number = requests + 1; number <= limit; number++) assert.equal(copy.run({ request: `i1300-request-${number}`, root: id }).changes, 1)
 })
+
+async function selectEveryNote(sheet) {
+  const notes = sheet.getByRole('checkbox')
+  await notes.first().waitFor({ state: 'visible', timeout: 30_000 })
+  for (const note of await notes.all()) await note.setChecked(true)
+}
 
 async function reviewChapter({ page, fake }) {
   replyReviewAndRecheck(fake, REVIEW)
@@ -40,13 +43,13 @@ async function reviewChapter({ page, fake }) {
   await chapterView.open(page, 4)
   await chapterView.review(page)
   await idle(page)
-  for (const note of await chapterView.reviewSheet(page).getByRole('checkbox').all()) await note.setChecked(true)
+  await selectEveryNote(chapterView.reviewSheet(page))
 }
 
 async function cancelWhileWaiting({ page, fake }, start) {
   fake.gate.hold()
   await start()
-  for (const deadline = Date.now() + 60_000; fake.gate.waiting === 0; await page.waitForTimeout(50)) assert.ok(Date.now() < deadline, '请求没有发出')
+  await untilGateHolds(fake.gate, 60_000)
   await runSheet.openFromPalette(page)
   await runSheet.sheet(page).getByRole('button', { name: /^取消「/u }).first().click()
   await idle(page)
@@ -68,12 +71,12 @@ async function openChapterInEnglish({ page, invoke, reload }) {
   await reload()
   await stage.openFromLibraryEn(page, STAGE_SAMPLE.name)
   await page.getByRole('navigation', { name: 'Writing flow' }).getByRole('button', { name: /^4\D/ }).click()
-  for (const note of await page.getByRole('complementary', { name: 'Review report' }).getByRole('checkbox').all()) await note.setChecked(true)
+  await selectEveryNote(page.getByRole('complementary', { name: 'Review report' }))
 }
 
 export const I1300_SCENARIOS = {
   'i1300-cancel-then-revise-en': { model: true, setup: seed, run: async context => {
-    const { page, samplePath, shoot } = context
+    const { page, shoot } = context
     await reviewChapter(context)
     await cancelWhileWaiting(context, () => chapterView.reviseButton(page).click())
     await openChapterInEnglish(context)
@@ -81,14 +84,14 @@ export const I1300_SCENARIOS = {
     await page.getByRole('region', { name: 'Revision merge' }).waitFor({ state: 'visible', timeout: 60_000 })
     await idle(page)
     await shoot('i1300-revised-en')
-    return withBook(samplePath, reviewRoot)
+    return readDb(context, reviewRoot)
   } },
 
   'i1300-cancel-then-revise': { model: true, setup: seed, run: async context => {
-    const { page, samplePath, shoot, roots } = context
+    const { page, shoot, roots } = context
     await reviewChapter(context)
     await cancelWhileWaiting(context, () => chapterView.reviseButton(page).click())
-    const afterCancel = withBook(samplePath, reviewRoot)
+    const afterCancel = readDb(context, reviewRoot)
     assert.equal(afterCancel.status, 'cancelled')
     await shoot('i1300-cancelled')
     await closeSheet(page)
@@ -97,7 +100,7 @@ export const I1300_SCENARIOS = {
     await chapterView.merge(page).waitFor({ state: 'visible', timeout: 60_000 })
     await idle(page)
     await shoot('i1300-revised')
-    const afterRevise = withBook(samplePath, reviewRoot)
+    const afterRevise = readDb(context, reviewRoot)
     assert.equal(afterRevise.id, afterCancel.id)
     assert.equal(afterRevise.requests, afterCancel.requests + 1)
 
@@ -126,9 +129,9 @@ export const I1300_SCENARIOS = {
   } },
 
   'i1300-slow-and-used-up': { model: true, setup: seed, run: async context => {
-    const { page, samplePath, fake, shoot } = context
+    const { page, fake, shoot } = context
     await reviewChapter(context)
-    almostAnHourSpent(samplePath)
+    almostAnHourSpent(context)
     fake.gate.hold()
     await chapterView.reviseButton(page).click()
     await runSheet.openFromPalette(page)
@@ -137,7 +140,7 @@ export const I1300_SCENARIOS = {
     fake.gate.release()
     await idle(page)
 
-    useUpRequests(samplePath)
+    useUpRequests(context)
     const before = fake.chats.length
     await closeSheet(page)
     await chapterView.reviseButton(page).click()
@@ -153,7 +156,7 @@ export const I1300_SCENARIOS = {
     await shoot('i1300-used-up-en')
     const measured = { slow, usedUp, usedUpEn, requests: fake.chats.length - before }
     assert.deepEqual(measured, {
-      slow: '模型太慢，满 1 小时没写完，没有保存。请换快一点的模型。',
+      slow: '模型太慢，满 1 小时没写完，没有保存。请换模型，再点修稿。',
       usedUp: '这份审稿用满次数了。请点「重新审稿」。',
       usedUpEn: 'This review has used all its AI requests. Choose Review again.',
       requests: 0,

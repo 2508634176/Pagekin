@@ -22,9 +22,9 @@ import { ignoreFailure } from '../../../shared/ignore-failure'
 import type { BoundedCompletion } from '../bounded-completion'
 
 const REVISION_TOO_SLOW = note(
-  '模型太慢，满 1 小时没写完，没有保存。请换快一点的模型。',
-  'The model ran for 1 hour without finishing, so nothing was saved. Choose a faster model.',
-  'モデルが遅く、1 時間で書き終わらず保存していません。速いモデルを選んでください。',
+  '模型太慢，满 1 小时没写完，没有保存。请换模型，再点修稿。',
+  'The model ran for 1 hour without finishing, so nothing was saved. Change the model, then choose Revise with notes.',
+  'モデルが遅く、1 時間で書き終わらず保存していません。モデルを替えて、もう一度「改稿」を押してください。',
 )
 const RECHECK_TOO_SLOW = note(
   '模型太慢，1 小时没复验完。请换模型，再点「重新审稿」。',
