@@ -32,9 +32,9 @@ const RECHECK_TOO_SLOW = note(
 )
 const REVIEW_BLOCKED = {
   GENERATION_STORAGE_FAILED: note(
-    '内容没存下来。请检查磁盘空间，再点「重新审稿」。',
-    'The text was not saved. Check disk space, then choose Review again.',
-    '内容を保存できませんでした。ディスクの空きを確認し、「もう一度レビュー」を押してください。',
+    '内容没存下来。请检查磁盘空间和文件夹权限，再点「重新审稿」。',
+    'The text was not saved. Check disk space and folder permissions, then choose Review again.',
+    '内容を保存できませんでした。ディスクの空きとフォルダーの権限を確認し、「もう一度レビュー」を押してください。',
   ),
   GENERATION_LEDGER_UNREADABLE: note(
     '正文没受影响，但这份审稿的记录坏了。请点「重新审稿」。',
@@ -92,11 +92,14 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
     if (code === 'GENERATION_STORAGE_FAILED' || code === 'GENERATION_LEDGER_UNREADABLE') {
       return authorError(locale, { code, note: REVIEW_BLOCKED[code] }, { cause: error })
     }
-    if (code !== 'ROOT_BUDGET_EXHAUSTED' || !this.openedHandle) return error
-    const { ledger } = await ipc.invokeWithProjectSession(requireWorkflowProjectSession(params.context), 'generation:read', this.openedHandle)
-    return ledger && ledger.physicalRequests >= ledger.policy.maxPhysicalRequests
-      ? authorError(locale, { code: 'GENERATION_REVIEW_REQUESTS_EXHAUSTED' }, { cause: error })
-      : authorError(locale, { code, note: this.tooSlowNote(code) }, { cause: error })
+    const handle = this.openedHandle ?? this.sourceParams.recoveryHandle
+    if (!handle || code !== 'ROOT_BUDGET_EXHAUSTED' && code !== 'GENERATION_RESUME_REFUSED') return error
+    const { ledger } = await ipc.invokeWithProjectSession(requireWorkflowProjectSession(params.context), 'generation:read', handle)
+    if (ledger && ledger.physicalRequests >= ledger.policy.maxPhysicalRequests) {
+      return authorError(locale, { code: 'GENERATION_REVIEW_REQUESTS_EXHAUSTED' }, { cause: error })
+    }
+    const tooSlow = this.tooSlowNote(code === 'GENERATION_RESUME_REFUSED' ? ledger?.blockedCode : code)
+    return tooSlow ? authorError(locale, { code, note: tooSlow }, { cause: error }) : error
   }
 
   private async executePrepared(params: CommandExecuteParams): Promise<string> {

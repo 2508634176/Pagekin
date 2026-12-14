@@ -27,6 +27,7 @@ import { selectFrozenReviewRevisionMaterials } from '../../../src/services/workf
 import { RefineFromReviewCommand } from '../../../src/services/workflows/commands/refine-from-review.command'
 import { ReviewChapterCommand } from '../../../src/services/workflows/commands/review-chapter.command'
 import { displayedErrorMessage, errorCodeOf } from '../../../src/i18n/app-errors'
+import { reviewCanResume } from '../../../src/shared/recovery-actions'
 import { useProjectStore } from '../../../src/stores/project-store'
 import { useEditorStore } from '../../../src/stores/editor-store'
 import type { WorkflowContext } from '../../../src/stores/workflow-store'
@@ -1232,6 +1233,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
         case 'generation:read-context': return owner.readContext(handle)
         case 'generation:pause': return owner.pause(input)
         case 'generation:cancel': return owner.cancel(input)
+        case 'generation:resume': return owner.resume(input)
         case 'generation:execute':
           if (elapsedBeforeRequest !== undefined) f.db.prepare('UPDATE generation_roots SET active_elapsed_ms=?').run(elapsedBeforeRequest)
           elapsedBeforeRequest = undefined
@@ -1271,7 +1273,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
       started.catch(() => {})
       return { context, done, requested: started, cancel }
     }
-    const revise = (dispatches: Dispatch[], modelId = 'synthetic') => start(new RefineFromReviewCommand({ draftPath: 'ai-novel://draft/1',
+    const revise = (dispatches: Dispatch[], modelId = 'synthetic', recoveryHandle?: typeof original.handle) => start(new RefineFromReviewCommand({ recoveryHandle, draftPath: 'ai-novel://draft/1',
       draftContent: source, chapterNumber: 1, sourceDraft: { ...saved.source, contentRevision: 1 }, reviewSourceId: confirmation.id,
       confirmedReviewContent: content, userRefinePrompt: '' }), dispatches, modelId)
     const recheck = (dispatches: Dispatch[]) => {
@@ -1339,7 +1341,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
   it('写入失败停掉的审稿不放行：码原样带出，提示去点「重新审稿」', async () => {
     const s = await reviewed()
     s.f.db.prepare("UPDATE generation_roots SET blocked_code='GENERATION_STORAGE_FAILED'").run()
-    expect(await s.revise([answer(revised)]).done).toEqual({ error: '内容没存下来。请检查磁盘空间，再点「重新审稿」。',
+    expect(await s.revise([answer(revised)]).done).toEqual({ error: '内容没存下来。请检查磁盘空间和文件夹权限，再点「重新审稿」。',
       code: 'GENERATION_STORAGE_FAILED', requests: 0 })
     expect(s.ledger().blockedCode).toBe('GENERATION_STORAGE_FAILED')
   })
@@ -1399,6 +1401,31 @@ describe('修稿停下之后再点一次（#1300）', () => {
     expect(s.owner.read(second.context.mainGenerationRunHandle!).status).toBe('paused')
     const refused = await s.owner.resume(old).catch((error: unknown) => error)
     expect(displayedErrorMessage(shown('zh-CN'), refused)).toBe('这项生成已停止或用完额度。需要时请重新生成。')
+  })
+
+  it('取消前已经写出半篇的修稿，再点修完之后既不能保存，也不再列成可恢复', async () => {
+    const s = await reviewed()
+    const first = s.revise([answer(revised.slice(0, 60), 'length'), hang])
+    await first.requested
+    await vi.waitFor(() => expect(s.ledger().physicalRequests).toBe(3))
+    const old = first.context.mainGenerationRunHandle!
+    const half = s.owner.readVisibleComposition(old)!
+    await first.cancel(); await first.done
+    expect(await s.revise([answer(revised)]).done).toEqual({ text: revised, requests: 1 })
+
+    const { contextId } = s.owner.readReviewRevisionRecovery(old)
+    expect(() => s.owner.commitRevision({ contextId: contextId!, handle: old, expectedCompositionHash: half.textHash })).toThrow('GENERATION_ACTION_CANCELLED')
+    expect(s.f.db.prepare('SELECT COUNT(*) FROM revisions').pluck().get()).toBe(1)
+    expect(s.owner.listRecovery().reviews.filter(item => item.view.handle.runId === old.runId)
+      .filter(({ view, recovery }) => reviewCanResume(view, recovery))).toEqual([])
+  })
+
+  it('满 1 小时停下后点「恢复此审修任务」，同样说明是太慢', async () => {
+    const s = await reviewed()
+    s.spendBeforeRequest(HOUR - 100)
+    const slow = s.revise([hang]); await slow.done
+    expect(await s.revise([], 'synthetic', slow.context.mainGenerationRunHandle).done).toMatchObject({
+      error: '模型太慢，满 1 小时没写完，没有保存。请换快一点的模型。', requests: 0 })
   })
 
   it('审稿用的模型删掉后，换一个模型照样能接着取消过的审稿修稿', async () => {

@@ -63,7 +63,27 @@ async function shownError(page) {
   return (await step.locator('.run-step-error').innerText()).trim()
 }
 
+async function openChapterInEnglish({ page, invoke, reload }) {
+  assert.equal((await invoke(page, 'config:set', { locale: 'en-US' })).success, true)
+  await reload()
+  await stage.openFromLibraryEn(page, STAGE_SAMPLE.name)
+  await page.getByRole('navigation', { name: 'Writing flow' }).getByRole('button', { name: /^4\D/ }).click()
+  for (const note of await page.getByRole('complementary', { name: 'Review report' }).getByRole('checkbox').all()) await note.setChecked(true)
+}
+
 export const I1300_SCENARIOS = {
+  'i1300-cancel-then-revise-en': { model: true, setup: seed, run: async context => {
+    const { page, samplePath, shoot } = context
+    await reviewChapter(context)
+    await cancelWhileWaiting(context, () => chapterView.reviseButton(page).click())
+    await openChapterInEnglish(context)
+    await chapterView.view(page).getByRole('button', { name: REVISE_EN }).click()
+    await page.getByRole('region', { name: 'Revision merge' }).waitFor({ state: 'visible', timeout: 60_000 })
+    await idle(page)
+    await shoot('i1300-revised-en')
+    return withBook(samplePath, reviewRoot)
+  } },
+
   'i1300-cancel-then-revise': { model: true, setup: seed, run: async context => {
     const { page, samplePath, shoot, roots } = context
     await reviewChapter(context)
@@ -106,7 +126,7 @@ export const I1300_SCENARIOS = {
   } },
 
   'i1300-slow-and-used-up': { model: true, setup: seed, run: async context => {
-    const { page, samplePath, fake, shoot, invoke, reload } = context
+    const { page, samplePath, fake, shoot } = context
     await reviewChapter(context)
     almostAnHourSpent(samplePath)
     fake.gate.hold()
@@ -126,11 +146,7 @@ export const I1300_SCENARIOS = {
     const usedUp = await shownError(page)
     await shoot('i1300-used-up-zh')
 
-    assert.equal((await invoke(page, 'config:set', { locale: 'en-US' })).success, true)
-    await reload()
-    await stage.openFromLibraryEn(page, STAGE_SAMPLE.name)
-    await page.getByRole('navigation', { name: 'Writing flow' }).getByRole('button', { name: /^4\D/ }).click()
-    for (const note of await page.getByRole('complementary', { name: 'Review report' }).getByRole('checkbox').all()) await note.setChecked(true)
+    await openChapterInEnglish(context)
     await chapterView.view(page).getByRole('button', { name: REVISE_EN }).click()
     await runSheet.waitUntilOpen(page)
     const usedUpEn = await shownError(page)
