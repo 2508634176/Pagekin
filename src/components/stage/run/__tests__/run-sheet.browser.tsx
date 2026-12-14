@@ -708,9 +708,11 @@ describe('运行侧页', () => {
     let finish!: (value: unknown) => void
     let opened = false
     const fallback = invoke.getMockImplementation()!
-    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'db:recovery-candidate-list' && opened
-      ? new Promise(resolve => { finish = resolve })
-      : fallback(channel, ...args))
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel !== 'db:recovery-candidate-list' || !opened) return fallback(channel, ...args)
+      opened = false
+      return new Promise(resolve => { finish = resolve })
+    })
     const openFile = vi.fn()
     useEditorStore.setState({ openFile })
     await render()
@@ -727,9 +729,11 @@ describe('运行侧页', () => {
     let finish!: (value: unknown) => void
     let opened = false
     const fallback = invoke.getMockImplementation()!
-    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'db:recovery-candidate-list' && opened
-      ? new Promise(resolve => { finish = resolve })
-      : fallback(channel, ...args))
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel !== 'db:recovery-candidate-list' || !opened) return fallback(channel, ...args)
+      opened = false
+      return new Promise(resolve => { finish = resolve })
+    })
     const openFile = vi.fn()
     useEditorStore.setState({ openFile })
     await render()
