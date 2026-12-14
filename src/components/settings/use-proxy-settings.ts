@@ -1,7 +1,7 @@
 import { ignoreFailure } from '../../shared/ignore-failure'
 import { useEffect, useState } from 'react'
 import { ipc } from '../../services/ipc-client'
-import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
+import { currentInterfaceLocale } from '../../stores/locale-store'
 import { displayedErrorMessage, resultFailure, authorErrorOr, catalogNote } from '../../i18n/app-errors'
 
 export interface ProxyDraft {
@@ -14,7 +14,6 @@ export interface ProxyDraft {
 const DEFAULT_PROXY: ProxyDraft = { enabled: false, type: 'http', host: '', port: 7890 }
 
 export function useProxySettings() {
-  const text = useLocaleStore(s => s.text)
   const [proxy, setProxy] = useState<ProxyDraft>(DEFAULT_PROXY)
   const [stored, setStored] = useState<ProxyDraft>(DEFAULT_PROXY)
   const [saving, setSaving] = useState(false)
@@ -48,8 +47,7 @@ export function useProxySettings() {
       setTimeout(() => setSaved(false), 2000)
     } catch (error) {
       setSaved(false)
-      const reason = displayedErrorMessage(currentInterfaceLocale(), error)
-      setSaveError(text(`代理配置保存失败：${reason}`, `Could not save proxy settings: ${reason}`, `プロキシ設定を保存できませんでした：${reason}`))
+      setSaveError(displayedErrorMessage(currentInterfaceLocale(), error))
     } finally {
       setSaving(false)
     }

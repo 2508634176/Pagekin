@@ -191,7 +191,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                         actions={<Button variant="secondary" size="sm" disabled={documentBusy} onClick={() => void kb.reindexDocument()}>{text('更新检索', 'Update search', '検索インデックスを更新')}</Button>}
                       >
                         {documentCopy.edited
-                          ? text('更新检索后，写作时才能查到这些改动。', 'Update search so writing can find these changes.', '検索インデックスを更新すると、執筆時にこの変更を参照できます。')
+                          ? text('旧内容已不再用于写作。更新检索后才查得到新的。', 'The old text is no longer used for writing. Update search to make the new text available.', '古い内容はもう執筆に使われません。検索インデックスを更新すると、新しい内容を参照できます。')
                           : text('更新检索后，写作时才能查到这一章。', 'Update search so writing can find this chapter.', '検索インデックスを更新すると、執筆時にこの章を参照できます。')}
                       </Notice>
                     )}
@@ -216,8 +216,8 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                       actions={<Button variant="secondary" size="sm" disabled={documentBusy || dirty} onClick={() => void kb.reindexDocument()}>{text('更新检索', 'Update search', '検索インデックスを更新')}</Button>}
                     >
                       {documentCopy.edited
-                        ? text('旧内容已不再参与检索和写作，更新后写作时就能查到新内容。', 'The old text is no longer used for search or writing. Update to make the new text available.', '古い内容は検索や執筆に使われません。更新すると新しい内容を執筆時に検索できます。')
-                        : text('这份资料的原文还没进入检索，写作时查不到；更新后就能查到。', 'This material’s text is not in search yet, so writing cannot find it. Update to make it available.', 'この資料の原文は検索に未反映のため、執筆時に参照できません。更新すると検索できます。')}
+                        ? text('旧内容已不再用于写作。更新检索后才查得到新的。', 'The old text is no longer used for writing. Update search to make the new text available.', '古い内容はもう執筆に使われません。検索インデックスを更新すると、新しい内容を参照できます。')
+                        : text('更新检索后，写作时才能查到这份资料。', 'Update search so writing can find this material.', '検索インデックスを更新すると、執筆時にこの資料を参照できます。')}
                     </Notice>
                   ) : <p className="stage-kb-help">{text('保存后需要更新检索，写作时才能查到新内容。', 'After saving, update search so writing can find the new text.', '新しい内容を執筆時に検索するには、保存後に検索インデックスを更新してください。')}</p>}
                 </>}

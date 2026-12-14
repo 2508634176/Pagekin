@@ -1029,11 +1029,11 @@ describe('ImportRunOrchestrator failure copy follows the import run locale', () 
     expect(keys.length).toBeGreaterThan(0)
     for (const key of keys) {
       expect(importRecordError(shown('zh-CN'), key, { number: 2 }).message, key)
-        .toMatch(/^[^{}]+。请到「小说拆解与仿写」继续导入。$/u)
+        .toMatch(/^[^{}]+。请?到「小说拆解与仿写」继续，不行就重新导入。$/u)
       expect(importRecordError(shown('en-US'), key, { number: 2 }).message, key)
-        .toMatch(/^[^{}]+\. Continue the import in Novel breakdown & imitation\.$/u)
+        .toMatch(/^[^{}]+\. Continue the import in Novel breakdown & imitation, or import again if that fails\.$/u)
       expect(importRecordError(shown('ja-JP'), key, { number: 2 }).message, key)
-        .toMatch(/^[^{}]+。「小説の分析と模倣」で取り込みを再開してください。$/u)
+        .toMatch(/^[^{}]+。「小説の分析と模倣」で取り込みを再開し、できなければ取り込み直してください。$/u)
     }
   })
 
@@ -1051,8 +1051,8 @@ describe('ImportRunOrchestrator failure copy follows the import run locale', () 
       return { message: (failure as Error).message, stored: storedText(getRun(), 'en-US') }
     }))
 
-    const expected = 'Chapter 2 is missing from the import record. Continue the import in Novel breakdown & imitation.'
-    const japanese = '記録に第 2 章がありません。「小説の分析と模倣」で取り込みを再開してください。'
+    const expected = 'Chapter 2 is missing from the import record. Continue the import in Novel breakdown & imitation, or import again if that fails.'
+    const japanese = '記録に第 2 章がありません。「小説の分析と模倣」で取り込みを再開し、できなければ取り込み直してください。'
     expect(outcomes).toEqual([{ message: expected, stored: expected }, { message: japanese, stored: expected }])
   })
 
@@ -1199,6 +1199,6 @@ describe('ImportRunOrchestrator failure copy follows the import run locale', () 
       .executeStage('run-1', 'global', 'test-runner', { cancelled: false }, callbacks)
       .catch((error: Error) => error)
 
-    expect((failure as Error).message).toBe('这个窗口的导入已停。请到「小说拆解与仿写」继续导入。')
+    expect((failure as Error).message).toBe('这个窗口的导入停了，可能换了窗口做。请看「小说拆解与仿写」。')
   })
 })

@@ -152,13 +152,13 @@ export const ERRL2_SCENARIOS = {
     const inside = path.join(roots.projects, BOOK, '备份.ainovel')
     await exportTo(context, ZH, inside)
     const zh = await notice(page, 'alert')
-    assert.equal(zh, '存档不能放进作品文件夹，请换个位置。')
+    assert.equal(zh, '没有导出，存档不能放进作品文件夹。请换个位置。')
     await shoot('errl2-1-export-inside-zh')
 
     await switchToEnglish(page)
     await exportTo(context, EN, inside)
     const en = await notice(page, 'alert')
-    assert.equal(en, "The archive can’t go inside the book folder. Choose another location.")
+    assert.equal(en, "Nothing was exported: the archive can’t go inside the book folder. Choose another location.")
     await shoot('errl2-2-export-inside-en')
     assert.equal(fs.existsSync(inside), false, '作品文件夹里没有写出存档')
     return { zh, en }
@@ -208,7 +208,7 @@ export const ERRL2_SCENARIOS = {
     await shoot('errl2-9-restore-mid-install-unsafe-zh')
 
     const unexpected = await restoreFailingAt(context, ZH, archive, parent, ['project.db', 'EBUSY'])
-    assert.equal(unexpected, '恢复出错，请再试一次。没恢复完的副本可以删掉。')
+    assert.equal(unexpected, '恢复出错，请再试，还不行请反馈。没恢复完的副本可以删掉。')
     assert.equal(leftovers(), 3, '装到一半的副本文件夹留在所选位置')
     await shoot('errl2-10-restore-mid-install-failed-zh')
 

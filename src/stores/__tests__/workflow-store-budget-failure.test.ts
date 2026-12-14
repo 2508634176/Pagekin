@@ -36,5 +36,5 @@ it('预算不足时，运行记录说明请求未发出，失败面板仍显示�
   const { presentation } = runFailure(run, locale)
   expect(presentation.heading).toBe('提示词预算不足')
   expect(presentation.reason).toBe(formatPromptBudgetFailure(error.report, 'zh-CN'))
-  expect(failureText(locale, run.failure)).toBe('提示词超出长度上限，请求没有发出。请缩短设定、步骤指导或生成范围后重试。')
+  expect(failureText(locale, run.failure)).toBe('内容太长，没有发出。请缩短设定、步骤指导或生成范围。')
 })

@@ -22,6 +22,7 @@ import { readWritableChapters } from '../../services/authoritative-chapter-seque
 import { ipc } from '../../services/ipc-client'
 import { assertPlanningActionRange, DEFAULT_PLANNING_ACTION_CHAPTERS, DEFAULT_PLANNING_TARGET_UNITS, parsePlanningTargetUnits, PLANNING_ACTION_CHAPTER_LIMIT, PLANNING_TARGET_UNITS_LIMIT } from '../../shared/plot-outline-contract'
 import { displayedErrorMessage } from '../../i18n/app-errors'
+import { pluralEn } from '../../shared/plural-en'
 
 export interface DirectoryConfigProps {
   isOpen: boolean
@@ -278,7 +279,15 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
       assertPlanningActionRange({ from: start, to: end })
       if (end > total || (rangeMode === 'range' && start < frozenAppendStart)) throw new Error('range')
     } catch {
-      setLaunchError(text(`请选连续的 1–${PLANNING_ACTION_CHAPTER_LIMIT} 章。`, `Select 1–${PLANNING_ACTION_CHAPTER_LIMIT} consecutive chapters.`, `連続する1–${PLANNING_ACTION_CHAPTER_LIMIT}章を選んでください。`))
+      setLaunchError(frozenAppendStart > total && (start >= frozenAppendStart || rangeMode === 'range')
+        ? text('已排到最后一章。要加章，请先到「设定」调大总章数。', 'The last chapter is already planned. To add chapters, raise Total chapters in Setup first.', '最終章まで計画済みです。章を増やすには、先に「作品設定」で総章数を増やしてください。')
+        : (rangeMode === 'front' ? Number(frontN) : end - start + 1) > PLANNING_ACTION_CHAPTER_LIMIT
+        ? text(`一次最多 ${PLANNING_ACTION_CHAPTER_LIMIT} 章。请改「接着生成」的章数，或填起止章。`, `Generate up to ${PLANNING_ACTION_CHAPTER_LIMIT} ${pluralEn(PLANNING_ACTION_CHAPTER_LIMIT, 'chapter')} at a time. Set a number under Next, or enter a first and last chapter.`, `一度に生成できるのは${PLANNING_ACTION_CHAPTER_LIMIT}章までです。「続きから生成」の章数か、開始章と終了章を指定してください。`)
+        : rangeMode === 'range' && start >= 1 && start < frozenAppendStart && end >= start
+        ? text(`前 ${frozenAppendStart - 1} 章已有蓝图或定稿，请选第 ${frozenAppendStart}–${total} 章里的。`, `Chapters up to ${frozenAppendStart - 1} already have a blueprint or final text. Choose within chapters ${frozenAppendStart}–${total}.`, `第${frozenAppendStart - 1}章まではブループリントか定稿があります。第${frozenAppendStart}–${total}章から選んでください。`)
+        : rangeMode === 'range' && end > total && end >= start
+        ? text(`全书只有 ${total} 章，请选第 ${frozenAppendStart}–${total} 章里的。`, `The book has only ${total} ${pluralEn(total, 'chapter')}. Choose within chapters ${frozenAppendStart}–${total}.`, `作品は全${total}章です。第${frozenAppendStart}–${total}章から選んでください。`)
+        : text(`请选连续的 1–${PLANNING_ACTION_CHAPTER_LIMIT} 章。`, `Select 1–${PLANNING_ACTION_CHAPTER_LIMIT} consecutive chapters.`, `連続する1–${PLANNING_ACTION_CHAPTER_LIMIT}章を選んでください。`))
       return
     }
     let target: number

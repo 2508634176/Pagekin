@@ -1218,8 +1218,8 @@ describe('GenerateDirectoryCommand', () => {
   })
 
   it.each([
-    ['zh-CN', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', '已存到第 2 章。后面内容太长，请换模型或精简要求。'],
-    ['en-US', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', 'Saved through chapter 2. The rest is too long; change the model or shorten your guidance.'],
+    ['zh-CN', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', '已存到第 2 章。后面太长，请精简要求或换长上下文模型。'],
+    ['en-US', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', 'Saved through chapter 2. The rest is too long; shorten your guidance or use a model with a longer context.'],
     ['zh-CN', 'GENERATION_PROVIDER_AUTH_FAILED', '已存到第 2 章。API Key 无效或没余额，请查设置。'],
     ['en-US', 'GENERATION_PROVIDER_AUTH_FAILED', 'Saved through chapter 2. The API key is invalid or the account is out of credit. Check Settings.'],
     ['zh-CN', 'PROVIDER_REQUEST_FAILED', '已存到第 2 章，第 3–5 章没写完。请接着生成。'],
@@ -1309,8 +1309,8 @@ describe('GenerateDirectoryCommand', () => {
   })
 
   it.each([
-    ['zh-CN', '已存到第 2 章。后面内容太长，请换模型或精简要求。'],
-    ['en-US', 'Saved through chapter 2. The rest is too long; change the model or shorten your guidance.'],
+    ['zh-CN', '已存到第 2 章。后面太长，请精简要求或换长上下文模型。'],
+    ['en-US', 'Saved through chapter 2. The rest is too long; shorten your guidance or use a model with a longer context.'],
   ] as const)('says which chapters were saved and which were not generated when a later split is rejected as too long (%s)', async (uiLocale, expected) => {
     stubIpcInvoke(successfulCommitHandler())
     let attempt = 0

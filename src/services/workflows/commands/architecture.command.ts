@@ -339,20 +339,20 @@ function assertPlotOutlineTitleCoverage(
     if (!covered.has(chapter)) missing.push(chapter)
   }
   if (invalid.length > 0 || missing.length > 0) {
-    const counts = { from, to, missingCount: missing.length, invalidCount: invalid.length }
+    const range = { from, to }
     if (invalid.length > 0) {
       throw new NonRecoverablePlotOutlineError(locale, note(
         '大纲缺章或顺序乱了，没有保存。请从第 {from} 章重新生成。',
         'The outline has missing or misordered chapters and was not saved. Generate again from chapter {from}.',
         'アウトラインに章の抜けか順序の乱れがあり、保存していません。第 {from} 章から生成し直してください。',
-        counts,
+        range,
       ))
     }
     throw authorError(locale, { note: note(
       '第 {from}–{to} 章的大纲没写全。请再试一次。',
       'The outline for chapters {from}–{to} is incomplete. Try again.',
       '第 {from}–{to} 章のアウトラインが揃っていません。もう一度お試しください。',
-      counts,
+      range,
     ) })
   }
 }
@@ -1632,12 +1632,12 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
         throw authorError(context.interfaceLocale, { note: note('没有可续写的情节大纲。请从「AI 生成故事架构」重新生成。', 'There is no interrupted plot outline to resume. Regenerate from “Generate story architecture”.', '続きを生成できるプロットのアウトラインがありません。「AIで物語の構成を生成」からもう一度生成してください。') })
       }
       if (!partial.synopsis_range) {
-        throw authorError(context.interfaceLocale, { note: note('上次的进度不完整，不能接着写。请重新生成。', 'The last run’s progress is incomplete and can’t be continued. Generate it again.', '前回の進捗が不完全なため、続きを書けません。もう一度生成してください。') })
+        throw authorError(context.interfaceLocale, { note: note('上次进度不完整，接不上。重新生成会盖掉，请先复制。', 'The last run’s progress is incomplete, so the outline can’t be continued. Generating again replaces it, so copy it first.', '前回の進捗が不完全なため、続きを書けません。生成し直すと置き換わるので、先にコピーしてください。') })
       }
       from = partial.synopsis_range.from
       to = partial.synopsis_range.to
       if (partial.synopsis_step_guidance === undefined) {
-        throw authorError(context.interfaceLocale, { note: note('旧版大纲不能接着写，内容都在。请从第 1 章重新生成。', 'This older outline can’t be continued; its text is kept. Generate again from chapter 1.', '旧版のアウトラインは続きを書けません。内容は残っています。第 1 章から生成し直してください。') })
+        throw authorError(context.interfaceLocale, { note: note('旧版大纲不能接着写。从第 1 章重来会盖掉，请先复制。', 'This older outline can’t be continued. Starting from chapter 1 replaces it, so copy it first.', '旧版のアウトラインは続きを書けません。第 1 章からやり直すと置き換わるので、先にコピーしてください。') })
       }
       if (this.requireGenerationExecution().mainOwned && typeof (context.data.stepGuidance as Record<string, unknown> | undefined)?.synopsis === 'string'
         && requestedStepGuidance !== partial.synopsis_step_guidance) throw authorError(context.interfaceLocale, { note: note('作者步骤指导已变化，旧候选不能自动续写。', 'The author step guidance changed; the old candidate cannot be resumed automatically.', 'この手順への作者の指示が変わったため、以前の候補から自動で続きを生成できません。') })
@@ -1649,7 +1649,7 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
         template,
       )
       if (checkpointFingerprint !== expectedCheckpointFingerprint) {
-        throw authorError(context.interfaceLocale, { note: note('设定或角色改过，大纲不能接着写。请重新生成。', 'The settings or characters changed, so the outline can’t be continued. Generate it again.', '設定か登場人物が変わったため、アウトラインの続きを書けません。もう一度生成してください。') })
+        throw authorError(context.interfaceLocale, { note: note('设定或角色改过，不能接着写。重新生成会盖掉，请先复制。', 'The settings or characters changed, so the outline can’t be continued. Generating again replaces it, so copy it first.', '設定か登場人物が変わったため、続きを書けません。生成し直すと置き換わるので、先にコピーしてください。') })
       }
       if (this.requireGenerationExecution().mainOwned) {
         if (partial.synopsis_db_hash !== synopsisFactsFingerprint([sourceExpected.synopsis])) throw authorError(context.interfaceLocale, { note: note('正式大纲已变化，不能采用旧候选。', 'The formal outline changed; the old candidate cannot be adopted.', '保存済みのアウトラインが変わったため、以前の候補を採用できません。') })
@@ -1692,14 +1692,14 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
       if (from === 1) {
         if (!interrupted && coveredTo > 0 && to < coveredTo) {
           throw authorError(context.interfaceLocale, { note: coveredTo >= totalChapters ? note(
-            '会丢掉第 {firstDiscarded}–{coveredTo} 章大纲。要全部重写，请选 1–{coveredTo} 章。',
-            'This would drop the outline for chapters {firstDiscarded}–{coveredTo}. To rewrite all of it, choose chapters 1–{coveredTo}.',
-            'これでは第{firstDiscarded}–{coveredTo}章のアウトラインが消えます。すべて書き直すなら、1–{coveredTo} 章を選んでください。',
+            '没有生成，会丢掉第 {firstDiscarded}–{coveredTo} 章大纲。要改请直接编辑大纲。',
+            'Nothing was generated: this would drop the outline for chapters {firstDiscarded}–{coveredTo}. Edit the outline directly instead.',
+            '生成していません。第{firstDiscarded}–{coveredTo}章のアウトラインが消えるためです。直すときは、アウトラインを直接編集してください。',
             { firstDiscarded: to + 1, coveredTo },
           ) : note(
-            '会丢第 {firstDiscarded}–{coveredTo} 章大纲。从第 {continueFrom} 章写，或选 1–{coveredTo} 重写。',
-            'This would drop the outline for chapters {firstDiscarded}–{coveredTo}. Start from chapter {continueFrom}, or choose 1–{coveredTo} to rewrite.',
-            'これでは第{firstDiscarded}–{coveredTo}章のアウトラインが消えます。第{continueFrom}章から書くか、1–{coveredTo} を選んで書き直してください。',
+            '没有生成，会丢掉第 {firstDiscarded}–{coveredTo} 章大纲。请从第 {continueFrom} 章接着写。',
+            'Nothing was generated: this would drop the outline for chapters {firstDiscarded}–{coveredTo}. Continue from chapter {continueFrom} instead.',
+            '生成していません。第{firstDiscarded}–{coveredTo}章のアウトラインが消えるためです。第{continueFrom}章から続けてください。',
             { firstDiscarded: to + 1, coveredTo, continueFrom: coveredTo + 1 },
           ) })
         }
@@ -1723,10 +1723,10 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
               'アウトラインは第{coveredTo}章までです。第{continueFrom}章から始めてください。', chapters) })
         }
         if (!partial.synopsis_range) {
-          throw authorError(context.interfaceLocale, { note: note('上一批的进度不完整，无法接着生成。请从第 1 章重新生成。', 'The previous batch’s progress is incomplete, so generation cannot continue. Regenerate from chapter 1.', '前回の進捗が不完全なため、続きを生成できません。第 1 章から生成し直してください。') })
+          throw authorError(context.interfaceLocale, { note: note('上次进度不完整，接不上。从第 1 章重来会盖掉，请先复制。', 'The last run’s progress is incomplete, so the outline can’t be continued. Starting from chapter 1 replaces it, so copy it first.', '前回の進捗が不完全なため、続きを書けません。第 1 章からやり直すと置き換わるので、先にコピーしてください。') })
         }
         if (partial.synopsis_step_guidance === undefined) {
-          throw authorError(context.interfaceLocale, { note: note('旧版大纲不能接着写，内容都在。请从第 1 章重新生成。', 'This older outline can’t be continued; its text is kept. Generate again from chapter 1.', '旧版のアウトラインは続きを書けません。内容は残っています。第 1 章から生成し直してください。') })
+          throw authorError(context.interfaceLocale, { note: note('旧版大纲不能接着写。从第 1 章重来会盖掉，请先复制。', 'This older outline can’t be continued. Starting from chapter 1 replaces it, so copy it first.', '旧版のアウトラインは続きを書けません。第 1 章からやり直すと置き換わるので、先にコピーしてください。') })
         }
         const checkpointStepGuidance = partial.synopsis_step_guidance
         const expectedCheckpointFingerprint = synopsisInputsFingerprint(
@@ -1736,7 +1736,7 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
           template,
         )
         if (checkpointFingerprint !== expectedCheckpointFingerprint) {
-          throw authorError(context.interfaceLocale, { note: note('设定或角色改过，旧大纲接不上。请从第 1 章重新生成。', 'The settings or characters changed, so the old outline can’t be continued. Generate again from chapter 1.', '設定か登場人物が変わり、以前のアウトラインにつなげません。第 1 章から生成し直してください。') })
+          throw authorError(context.interfaceLocale, { note: note('设定或角色改过，接不上。从第 1 章重来会盖掉，请先复制。', 'The settings or characters changed, so the outline can’t be continued. Starting from chapter 1 replaces it, so copy it first.', '設定か登場人物が変わったため、続きを書けません。第 1 章からやり直すと置き換わるので、先にコピーしてください。') })
         }
         seedText = assertCheckpointDbMirrorCurrent(
           partial,

@@ -498,7 +498,7 @@ describe('reference import failures', () => {
     ['en-US', 'EMBEDDING_RESPONSE_INVALID', 'result is unusable'],
     ['zh-CN', 'EMBEDDING_RESPONSE_INVALID', '结果不能用'],
     ['en-US', 'KNOWLEDGE_BASE_TEXT_EMPTY', 'The material is empty'],
-    ['zh-CN', 'EMBEDDING_SPACE_REINDEX_REQUIRED', '检查并重建索引'],
+    ['zh-CN', 'EMBEDDING_SPACE_REINDEX_REQUIRED', '重建索引'],
   ])('explains %s %s in the run language', async (locale, code, expected) => {
     mocks.getRun.mockReturnValue({ locale })
     mocks.run.mockImplementation(async (operation: (kb: { importReferenceText: () => Promise<unknown> }) => unknown) =>
@@ -535,7 +535,7 @@ describe('reference import failures', () => {
       success: false,
       errorCode: 'IMPORT_RUN_EXECUTION_STALE',
       failure: { code: 'IMPORT_RUN_EXECUTION_STALE' },
-      error: 'The import stopped in this window. Continue the import in Novel breakdown & imitation.',
+      error: 'This window’s import stopped; another window may be running it. Check Novel breakdown & imitation.',
     })
     expect(mocks.run).not.toHaveBeenCalled()
   })

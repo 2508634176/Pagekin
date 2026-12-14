@@ -6,7 +6,7 @@ import { translate } from '../core'
 describe('localized application errors', () => {
   it('maps stable error codes to localized messages', () => {
     expect(appErrorMessage(shown('en-US'), { code: 'KNOWLEDGE_BASE_NATIVE_UNAVAILABLE' }))
-      .toContain('Windows native component')
+      .toContain('a component is missing')
     expect(appErrorMessage(shown('zh-CN'), { code: 'PROJECT_NOT_OPEN' }))
       .toBe('请先打开项目。')
     expect(appErrorMessage(shown('en-US'), { errorCode: 'PROJECT_NOT_OPEN' }))
@@ -20,8 +20,8 @@ describe('localized application errors', () => {
   })
 
   it('explains an archive that stopped on an unsafe projection instead of showing the raw code', () => {
-    expect(appErrorMessage(shown('zh-CN'), { errorCode: 'PORTABLE_UNSAFE_PROJECTION' })).toBe('没有导出，有项数据放不进存档。请反馈给我们。')
-    expect(displayedErrorMessage(shown('en-US'), new Error('PORTABLE_UNSAFE_PROJECTION'))).toContain('Nothing was exported')
+    expect(appErrorMessage(shown('zh-CN'), { errorCode: 'PORTABLE_UNSAFE_PROJECTION' })).toBe('没有完成，作品没变。有项数据放不进存档，请反馈给我们。')
+    expect(displayedErrorMessage(shown('en-US'), new Error('PORTABLE_UNSAFE_PROJECTION'))).toContain('Not completed')
   })
 
   it('导出重来一次资料仍被改：说明作品没动、资料被改了、再点哪个按钮，不露原码（#744）', () => {
@@ -33,8 +33,8 @@ describe('localized application errors', () => {
 
   it('导出时头像文件坏了：说明作品没动、哪类资料坏了、在哪个按钮修，不说资料被改（#744）', () => {
     const code = 'PORTABLE_EXPORT_AVATAR_DAMAGED'
-    expect(displayedErrorMessage(shown('zh-CN'), new Error(code))).toBe('没有导出，有角色头像坏了。请到角色名单重新选择头像。')
-    expect(displayedErrorMessage(shown('en-US'), new Error(code))).toBe('Nothing was exported: a character’s avatar is damaged. Choose it again on the Cast page.')
+    expect(displayedErrorMessage(shown('zh-CN'), new Error(code))).toBe('没有导出，作品没变。有角色头像坏了，请到角色名单重选。')
+    expect(displayedErrorMessage(shown('en-US'), new Error(code))).toBe('Nothing was exported, and your book is unchanged. A character’s avatar is damaged. Choose it again on the Cast page.')
     expect(displayedErrorMessage(shown('ja-JP'), new Error(code))).not.toContain(code)
   })
 
@@ -67,7 +67,7 @@ describe('generation error codes from the main process', () => {
     ["Error invoking remote method 'generation:begin': Error: GENERATION_DRAFT_NOT_CURRENT", '当前稿'],
     ["Error invoking remote method 'review-revision:prepare': Error: GENERATION_REVIEW_LINEAGE_UNPROVEN", '重新审稿'],
     ["Error invoking remote method 'character-proposal:list-pending-finalized': Error: GENERATION_PROJECT_SESSION_STALE", '当前作品里重做'],
-    ['Error: GENERATION_REQUEST_FAILED', '重试'],
+    ['Error: GENERATION_REQUEST_FAILED', '请再试'],
     ["Error invoking remote method 'finalization-generation:commit': Error: FINALIZED_CHARACTER_SOURCE_CONFLICT", '定稿已保存，角色状态没更新。请重试，不行就到角色名单改。'],
     ["Error invoking remote method 'finalization-generation:commit': Error: FINALIZED_CHARACTER_FIELD_CONFLICT", '没有覆盖'],
     ["Error invoking remote method 'review-revision:prepare': Error: GENERATION_REVIEW_RESTORED_HISTORY", '恢复备份前'],
@@ -94,8 +94,8 @@ describe('generation error codes from the main process', () => {
   it('审稿或修稿交给 AI 的内容超过上限：前文、设定、蓝图已不计入，叫作者缩短本章正文或自己填的要求（#702）', () => {
     const error = new Error("Error invoking remote method 'generation:begin': Error: GENERATION_REVIEW_CONTEXT_TOO_LARGE")
     for (const [locale, notCounted, shorten] of [
-      ['zh-CN', /前文|设定|蓝图/u, /正文加要求太长。请缩短/u],
-      ['en-US', /earlier chapters|settings|blueprint/iu, /the chapter and your request are too long\. Shorten them/u],
+      ['zh-CN', /前文|设定|蓝图/u, /正文加要求太长，请缩短/u],
+      ['en-US', /earlier chapters|settings|blueprint/iu, /The chapter and your request are too long\. Shorten them/u],
       ['ja-JP', /前の章|設定|ブループリント/u, /本文と要望が長すぎます。短くして/u],
     ] as const) {
       const message = knownAppErrorMessage(shown(locale), error)!
@@ -177,10 +177,10 @@ it.each(['CHARACTER_ID_REVISION_CONFLICT', 'CHARACTER_ID_UNKNOWN'])('explains %s
 
 describe('project session and external file errors from the main process (#474 B4)', () => {
   it.each([
-    ["Error invoking remote method 'db:draft-list': ProjectSessionStaleError: PROJECT_SESSION_DATABASE_MISMATCH", 'The book was switched'],
-    ['ProjectSessionStaleError: PROJECT_SESSION_STALE', 'The book was switched'],
+    ["Error invoking remote method 'db:draft-list': ProjectSessionStaleError: PROJECT_SESSION_DATABASE_MISMATCH", 'the book was switched'],
+    ['ProjectSessionStaleError: PROJECT_SESSION_STALE', 'the book was switched'],
     ["Error invoking remote method 'kb:stats': Error: PROJECT_SESSION_REQUIRED", 'Reopen the book'],
-    ['Error: PROJECT_CONTEXT_CHANGED', 'The book was switched'],
+    ['Error: PROJECT_CONTEXT_CHANGED', 'the book was switched'],
     ["Error invoking remote method 'project:create': Error: EXTERNAL_FILE_GRANT_EXPIRED", 'Choose it again'],
   ])('explains %s in English without the wrapper or the code', (raw, english) => {
     expect(appErrorMessage(shown('en-US'), raw)).toContain(english)
@@ -269,10 +269,10 @@ describe('cast, blueprint and draft errors from the main process (#474 B2)', () 
 
 describe('knowledge base and search index errors from the main process (#474 B3)', () => {
   it.each([
-    ['KNOWLEDGE_BASE_COPY_CHANGED', 'Reopen the material', '请重新打开这份资料'],
+    ['KNOWLEDGE_BASE_COPY_CHANGED', 'Reopen it, then edit', '请重新打开再改'],
     ['EMBEDDING_RESPONSE_INVALID', 'result is unusable', '结果不能用'],
-    ["Error invoking remote method 'kb:search': Error: EMBEDDING_SPACE_REGISTRY_INVALID", 'search index records of this book are damaged', '检索索引记录已损坏'],
-    ['Error: EMBEDDING_SPACE_UNREGISTERED_DATA', 'search index records of this book are damaged', '检索索引记录已损坏'],
+    ["Error invoking remote method 'kb:search': Error: EMBEDDING_SPACE_REGISTRY_INVALID", 'search index is damaged', '检索索引坏了'],
+    ['Error: EMBEDDING_SPACE_UNREGISTERED_DATA', 'search index is damaged', '检索索引坏了'],
   ])('explains %s in the interface language without the code', (raw, english, chinese) => {
     expect(appErrorMessage(shown('en-US'), raw)).toContain(english)
     expect(appErrorMessage(shown('en-US'), raw)).not.toMatch(/[A-Z]{3,}_|\p{Script=Han}/u)
@@ -298,9 +298,9 @@ describe('model, model settings and MCP errors from the main process (#474 B6)',
     ['Error: LLM_STAGE_MODEL_REQUEST_INVALID', 'stage setting was not saved', '分工设置没有保存'],
     ['ModelExecutionLeaseError: MODEL_ENDPOINT_INVALID', 'Base URL is wrong', 'Base URL 填错了'],
     ['GENERATION_KIMI_TEMPERATURE_INVALID', 'temperature from 0 to 1', '温度只能填 0 到 1'],
-    ['MCP_CONFIG_INVALID', 'MCP configuration file is damaged', 'MCP 配置文件损坏'],
-    ['MCP_CONNECT_FAILED', 'Could not connect to the MCP server', 'MCP 服务器连接失败'],
-    ['Error: MCP_REQUEST_TIMEOUT', 'did not respond in time', '没有及时响应'],
+    ['MCP_CONFIG_INVALID', 'MCP configuration is damaged', 'MCP 配置坏了'],
+    ['MCP_CONNECT_FAILED', 'Can’t connect to the MCP server', '连不上 MCP 服务器'],
+    ['Error: MCP_REQUEST_TIMEOUT', 'is not responding', '没有回应'],
   ])('explains %s in the interface language without the code', (raw, english, chinese) => {
     expect(appErrorMessage(shown('en-US'), raw)).toContain(english)
     expect(appErrorMessage(shown('en-US'), raw)).not.toMatch(/[A-Z]{3,}_|\p{Script=Han}/u)
@@ -440,10 +440,10 @@ describe('日文界面的已登记错误', () => {
 
 describe('damagedReviewCycleMessage', () => {
   it.each([
-    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: false }, '作品没有改动。第 2 章「沉船」有条审稿记录损坏，存档没生成。请把这条提示反馈给我们。'],
-    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: true }, '作品没有改动。回收站里第 2 章「沉船」有条审稿记录损坏，存档没生成。请把这条提示反馈给我们。'],
-    ['en-US', { chapterNumber: 2, chapterTitle: '', inTrash: false }, 'Your book is unchanged. A review record in Chapter 2 is damaged, so no archive was made. Please report this message to us.'],
-    ['zh-CN', { chapterNumber: null, chapterTitle: '', inTrash: false }, '没有导出，有项数据放不进存档。请反馈给我们。'],
+    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: false }, '没有完成，作品没变。第 2 章「沉船」有条审稿记录坏了，请反馈给我们。'],
+    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: true }, '没有完成，作品没变。回收站里第 2 章「沉船」有条审稿记录坏了，请反馈给我们。'],
+    ['en-US', { chapterNumber: 2, chapterTitle: '', inTrash: false }, 'Not completed, and your book is unchanged. Chapter 2 has a damaged review record. Please report this to us.'],
+    ['zh-CN', { chapterNumber: null, chapterTitle: '', inTrash: false }, '没有完成，作品没变。有项数据放不进存档，请反馈给我们。'],
   ] as const)('%s：只写章号、章名和是否在回收站，不写稿的版本和删除时间（#702）', (locale, damaged, expected) => {
     expect(damagedReviewCycleMessage(shown(locale), damaged)).toBe(expected)
   })
@@ -451,18 +451,18 @@ describe('damagedReviewCycleMessage', () => {
 
 describe('archiveFailureMessage', () => {
   it.each([
-    ['PORTABLE_PATH_UNSAFE', 'Nothing was exported: a file name can’t go into the archive. Please report this to us.'],
-    ['PORTABLE_KNOWLEDGE_INVALID', 'Nothing was exported: a knowledge base entry is damaged. Please report this to us.'],
+    ['PORTABLE_PATH_UNSAFE', 'Nothing was exported, and your book is unchanged. A file name can’t go into the archive. Please report this to us.'],
+    ['PORTABLE_KNOWLEDGE_INVALID', 'Nothing was exported, and your book is unchanged. A knowledge base entry is damaged. Please report this to us.'],
   ])('英文界面导出报 %s：说出是哪类内容，不露原码（#723）', (code, expected) => {
     expect(archiveFailureMessage(shown('en-US'), 'export', code)).toBe(expected)
   })
 
   it.each([
-    ['export', 'PORTABLE_TARGET_INSIDE_SOURCE', '存档不能放进作品文件夹，请换个位置。'],
+    ['export', 'PORTABLE_TARGET_INSIDE_SOURCE', '没有导出，存档不能放进作品文件夹。请换个位置。'],
     ['export', 'PORTABLE_ASSET_MISSING', '没有导出，作品文件不见了。请重新打开作品再试。'],
-    ['export', 'PORTABLE_ARCHIVE_PUBLISH_UNSUPPORTED', '这个位置存不了，请先导出到本机，再复制过去。'],
+    ['export', 'PORTABLE_ARCHIVE_PUBLISH_UNSUPPORTED', '没有导出，这个位置存不了。请先导出到本机，再复制过去。'],
     ['export', 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE', '这里写不进去，没有导出。请换个位置。'],
-    ['export', 'PORTABLE_EXPORT_FAILED', '导出出错，没有生成存档，作品没变。请再试一次。'],
+    ['export', 'PORTABLE_EXPORT_FAILED', '没有导出，作品没变。请再试，还不行请反馈给我们。'],
     ['restore', 'PORTABLE_RESTORE_INVALID', '没有恢复，存档坏了或没下载完。请换一个存档。'],
     ['restore', 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE', '这里写不进去，请换个文件夹。没恢复完的副本可以删掉。'],
     ['restore', 'PORTABLE_RESTORE_UNSAFE_TARGET', '这里不能安全写入，请换个文件夹。没恢复完的副本可以删。'],
@@ -470,20 +470,20 @@ describe('archiveFailureMessage', () => {
     ['restore', 'PORTABLE_RESTORE_ARCHIVE_MISSING', '没有恢复，找不到这个存档。请重新选择。'],
     ['restore', 'PORTABLE_RESTORE_ARCHIVE_UNREADABLE', '没有恢复，存档读不了或正被占用。请换一个存档。'],
     ['export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE', '没有导出，作品文件读不了。请稍后再试，或检查文件权限。'],
-    ['restore', 'PORTABLE_RESTORE_FAILED', '恢复出错，请再试一次。没恢复完的副本可以删掉。'],
+    ['restore', 'PORTABLE_RESTORE_FAILED', '恢复出错，请再试，还不行请反馈。没恢复完的副本可以删掉。'],
   ] as const)('中文界面%s报 %s：说清原因和下一步，不露原码（#702）', (operation, code, expected) => {
     expect(archiveFailureMessage(shown('zh-CN'), operation, code)).toBe(expected)
   })
 
   it.each([
-    ['export', 'PORTABLE_TARGET_INSIDE_SOURCE', "The archive can’t go inside the book folder. Choose another location."],
+    ['export', 'PORTABLE_TARGET_INSIDE_SOURCE', "Nothing was exported: the archive can’t go inside the book folder. Choose another location."],
     ['restore', 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE', 'Can’t write here. Choose another folder. You can delete any unfinished copy.'],
     ['restore', 'PORTABLE_RESTORE_UNSAFE_TARGET', 'This folder is not safe to write to. Choose another one. You can delete any unfinished copy.'],
     ['restore', 'PORTABLE_GRANT_INVALID', 'Nothing was restored: your selection expired. Choose the archive and folder again.'],
     ['restore', 'PORTABLE_RESTORE_ARCHIVE_MISSING', 'Nothing was restored: the archive can’t be found. Choose it again.'],
     ['restore', 'PORTABLE_RESTORE_ARCHIVE_UNREADABLE', 'Nothing was restored: the archive can’t be read or is in use. Choose another one.'],
     ['export', 'PORTABLE_EXPORT_SOURCE_UNREADABLE', 'Nothing was exported: the book files can’t be read. Try again later, or check file permissions.'],
-    ['restore', 'PORTABLE_RESTORE_FAILED', 'The restore failed. Try again. You can delete any unfinished copy.'],
+    ['restore', 'PORTABLE_RESTORE_FAILED', 'The restore failed. Try again; if it keeps happening, please report this to us. You can delete any unfinished copy.'],
   ] as const)('英文界面%s报 %s：说清原因和下一步，不露原码（#702）', (operation, code, expected) => {
     expect(archiveFailureMessage(shown('en-US'), operation, code)).toBe(expected)
   })
@@ -494,7 +494,7 @@ describe('archiveFailureMessage', () => {
     ['PORTABLE_RESTORE_ARCHIVE_UNREADABLE', '復元されていません。アーカイブを読めないか、使用中です。別のものを選んでください。'],
     ['PORTABLE_ARCHIVE_TARGET_UNWRITABLE', 'ここには書き込めません。別のフォルダーを選んでください。途中のコピーは削除してかまいません。'],
     ['PORTABLE_RESTORE_UNSAFE_TARGET', 'ここには安全に書き込めません。別のフォルダーを選んでください。途中のコピーは削除してかまいません。'],
-    ['PORTABLE_RESTORE_FAILED', '復元に失敗しました。もう一度お試しください。途中のコピーは削除してかまいません。'],
+    ['PORTABLE_RESTORE_FAILED', '復元に失敗しました。もう一度試し、直らなければご報告ください。途中のコピーは削除してかまいません。'],
   ] as const)('日文界面恢复报 %s：说清原因和下一步，不露原码（#702）', (code, expected) => {
     expect(archiveFailureMessage(shown('ja-JP'), 'restore', code)).toBe(expected)
   })

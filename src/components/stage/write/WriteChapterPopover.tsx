@@ -62,6 +62,7 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
   const generationModels = models.filter(isGenerationModel)
   const selectedModelId = modelId ?? preferredGenerationModelId(models, draftingModelId)
   const modelError = generationModelError(models, selectedModelId)
+  if (modelError && message?.text === modelError) setMessage(null)
   const userGuidance = guidance ?? blueprint.userGuidance
 
   useEffect(() => {
@@ -82,15 +83,15 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
       }))
   }, [open])
 
-  const shownModelError = () => {
-    const live = useLLMStore.getState().models
-    return generationModelError(live, modelId ?? preferredGenerationModelId(live, draftingModelId))
-  }
-
   const start = async (ignoreFindingsOnce: boolean, expected?: ProjectSessionContext) => {
     const project = useProjectStore.getState().currentProject
     const session = captureProjectSession(project)
     if (!session || busy || (expected && !isProjectSessionCurrent(expected))) return
+    if (modelError) {
+      setMessage(null)
+      show()
+      return
+    }
     setBusy(true)
     setStarting(true)
     try {
@@ -127,7 +128,7 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
           return
         default:
           // i18n-exempt: 启动结果的 message 是 chapter-write-launch 按文案语言写好的句子
-          setMessage(outcome.message === shownModelError() ? null : { text: outcome.message })
+          setMessage({ text: outcome.message })
           show()
       }
     } finally {

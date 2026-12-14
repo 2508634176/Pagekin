@@ -337,8 +337,8 @@ describe('规划恢复稿', () => {
     const zh = buildRecoveryEntries({ ...EMPTY_RECOVERY_SOURCES, planning: [recovery] }, 'zh-CN')[0]
     const en = buildRecoveryEntries({ ...EMPTY_RECOVERY_SOURCES, planning: [recovery] }, 'en-US')[0]
     expect(zh).toMatchObject({ kind: 'planning', actionLabel: '查看恢复稿' })
-    expect(zh.kind === 'planning' && zh.note).toContain('只能复制')
-    expect(zh.kind === 'planning' && zh.note).toContain('从第 6 章重新生成')
+    expect(zh.kind === 'planning' && zh.note).toContain('只能看和复制')
+    expect(zh.kind === 'planning' && zh.note).toContain('从第 6 章重来')
     expect(zh.kind === 'planning' && zh.note).not.toContain('可编辑并本地保存')
     expect(en).toMatchObject({ kind: 'planning', actionLabel: 'View recovery draft' })
     expect(en.kind === 'planning' && en.note).toContain('from chapter 6')
@@ -359,9 +359,17 @@ describe('规划恢复稿', () => {
     const zh = buildRecoveryEntries({ ...EMPTY_RECOVERY_SOURCES, planning: [recovery] }, 'zh-CN')[0]
     const en = buildRecoveryEntries({ ...EMPTY_RECOVERY_SOURCES, planning: [recovery] }, 'en-US')[0]
     expect(zh.kind === 'planning' && zh.note).not.toContain('已经生成完毕')
-    expect(zh.kind === 'planning' && zh.note).toContain('从第 6 章重新生成')
+    expect(zh.kind === 'planning' && zh.note).toContain('从第 6 章重来')
     expect(en.kind === 'planning' && en.note).toContain('from chapter 6')
-    expect(outlineSourceChangedNote(recovery, 'zh-CN')).toContain('从第 6 章重新生成')
+    expect(outlineSourceChangedNote(recovery, 'zh-CN')).toContain('从第 6 章重来')
+  })
+
+  it.each([11, 100])('从第 %i 章重来的说明不超过 30 字', from => {
+    const recovery = { handle, plotOutline: { range: { from, to: from + 4 } },
+      plotOutlineRecovery: { writeState: { kind: 'blocked', reason: 'source-changed' } } } as never
+    const note = outlineSourceChangedNote(recovery, 'zh-CN')!
+    expect(note).toContain(`从第 ${from} 章重来`)
+    expect([...note].length).toBeLessThanOrEqual(30)
   })
 
   it.each(['source-changed', 'source-invalid'] as const)('%s 的大纲恢复卡不列「缺第几章」，只按说明重新生成；能写回的照常列', reason => {

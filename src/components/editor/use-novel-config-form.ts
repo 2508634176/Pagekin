@@ -149,9 +149,9 @@ export function useNovelConfigForm(projectKey: string) {
       const reason = displayedErrorMessage(currentInterfaceLocale(), e)
       addLog('error', draftChanged
         ? text(
-          '生成期间小说配置已修改。已保留你的修改，请按当前配置重新生成。',
-          'The novel configuration changed during generation. Your edits have been preserved. Generate again using the current configuration.',
-          '生成中に小説の設定が変わりました。変更は保持されているので、現在の設定で再生成してください。',
+          '设定中途改过，你的修改还在。请重新生成。',
+          'The setup changed partway; your edits are kept. Generate again.',
+          '途中で作品設定が変わりました。変更は残っています。もう一度生成してください。',
         )
         : text(`生成失败：${reason}`, `Generation failed: ${reason}`, `生成に失敗しました：${reason}`))
       setGenerateError({ field: fieldKey, message: draftChanged

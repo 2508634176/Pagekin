@@ -7,7 +7,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 const SCRIPT = path.resolve('scripts/check-baseline-shrink.mjs')
 const LISTING = 'test/directory-listing-baseline.json'
 const FAILURES = 'test/legacy-failure-baseline.json'
-const ERROR_COPY = 'scripts/error-copy-length-baseline.json'
 let root: string
 
 function git(...args: string[]) {
@@ -56,21 +55,6 @@ describe('名单只减不增（与基准提交上的同一文件比较）', () =
     expect(check('base')).toMatchObject({ status: 1, output: expect.stringContaining('src/a.ts 的旧约定合计（2 → 3）') })
     write(FAILURES, { 'src/a.ts': { displayedErrorMessage: 2 }, 'src/b.ts': { appErrorMessage: 1 } })
     expect(check('base')).toMatchObject({ status: 1, output: expect.stringContaining('src/b.ts 的旧约定合计（0 → 1）') })
-  })
-
-  it('超长报错名单：键的字数变大、文件条数变多或新增条目就失败，变小放行', () => {
-    write(ERROR_COPY, { catalog: { 'error.a': 40 }, inline: { 'src/a.ts': 2 } })
-    git('add', '.')
-    git('commit', '-q', '-m', 'error copy baseline')
-    git('tag', '-f', 'base')
-    write(ERROR_COPY, { catalog: { 'error.a': 35 }, inline: {} })
-    expect(check('base')).toMatchObject({ status: 0 })
-    write(ERROR_COPY, { catalog: { 'error.a': 41 }, inline: { 'src/a.ts': 2 } })
-    expect(check('base')).toMatchObject({ status: 1, output: expect.stringContaining('error.a（40 → 41）') })
-    write(ERROR_COPY, { catalog: { 'error.a': 40, 'error.new': 31 }, inline: { 'src/a.ts': 3 } })
-    const grown = check('base')
-    expect(grown.output).toContain('error.new（0 → 31）')
-    expect(grown.output).toContain('src/a.ts（2 → 3）')
   })
 
   it('同一文件旧约定种类互换、合计不变时放行；换完合计变大时失败', () => {

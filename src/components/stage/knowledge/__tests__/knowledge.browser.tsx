@@ -231,11 +231,11 @@ describe('知识库', () => {
       await type(await editorArea(), `${copies.station}站台已封闭。`)
       await click(say('保存副本', 'Save copy'))
       await vi.waitFor(() => expect(words.toasts).toHaveLength(2))
-      expectExplained(words.toasts[1], '请重新打开这份资料', 'Reopen the material')
+      expectExplained(words.toasts[1], '请重新打开再改', 'Reopen it, then edit.')
     })
 
     it.each([
-      [{ success: false, processed: 0, failed: 0, error: 'EMBEDDING_SPACE_REGISTRY_INVALID' }, '检索索引记录已损坏', 'search index records of this book are damaged'],
+      [{ success: false, processed: 0, failed: 0, error: 'EMBEDDING_SPACE_REGISTRY_INVALID' }, '检索索引坏了', 'The search index is damaged'],
       [{ success: false, errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED', error: '旧知识库数据要修复。请修好 vectors.json 再试。' }, '旧知识库数据要修复', 'The old knowledge base data must be repaired'],
     ])(`${locale} 下检查并重建被拒时按界面语言说明原因 %#`, async (result, zh, en) => {
       useLocaleStore.setState({ locale })
@@ -826,8 +826,8 @@ describe('知识库', () => {
   })
 
   it.each([
-    ['zh-CN', '清空知识库…', '清空知识库', '作品切换过', '清空知识库失败：出了意外问题，暂时说不清原因。请再试一次。'],
-    ['en-US', 'Clear knowledge base…', 'Clear knowledge base', 'The book was switched', 'Could not clear the knowledge base. Something unexpected went wrong. Try again.'],
+    ['zh-CN', '清空知识库…', '清空知识库', '作品切换或重新打开过', '清空知识库失败：出了意外问题，暂时说不清原因。请再试一次。'],
+    ['en-US', 'Clear knowledge base…', 'Clear knowledge base', 'the book was switched', 'Could not clear the knowledge base. Something unexpected went wrong. Try again.'],
   ] as const)('%s 界面：清空被主进程拒绝时，登记的码显示说明，未登记的码和没有原因时都用兜底', async (locale, open, confirmLabel, stale, fallback) => {
     useLocaleStore.setState({ locale })
     const error = vi.spyOn(toast, 'error').mockImplementation(() => undefined)

@@ -245,7 +245,7 @@ describe('架构阶段', () => {
     await render()
     const outline = host!.querySelector('[data-section="synopsis"]')!
     expect(outline.textContent).not.toContain('续写从停下的地方')
-    expect(outline.textContent).toContain('只能复制。请从第 6 章重新生成')
+    expect(outline.textContent).toContain('只能看和复制。请从第 6 章重来')
     const restart = [...outline.querySelectorAll('button')].find(item => item.textContent === '从第 6 章重新生成')
     expect(restart?.className).toContain('pi-btn--secondary')
     expect([...outline.querySelectorAll('button')].find(item => item.textContent === '查看恢复稿')?.className).toContain('pi-btn--text')
@@ -860,7 +860,7 @@ describe('架构页打开大纲恢复稿时读取失败（#608）', () => {
     })
     await act(async () => edit.click())
     await vi.waitFor(() => expect([...document.querySelectorAll('.pi-toast')].map(toast => toast.textContent))
-      .toContain('恢复稿还在，但没能打开读取时出错。请再点一次「编辑恢复稿」。'))
+      .toContain('恢复稿还在，没能打开请再点一次「编辑恢复稿」。'))
     expect(useEditorStore.getState().tabs.filter(tab => tab.planningRecovery)).toEqual([])
   })
 })

@@ -527,7 +527,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
     const command = makeCommand({ resumeSynopsis: true })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('大纲不能接着写')
+      .rejects.toThrow('不能接着写。重新生成会盖掉，请先复制。')
     expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
   })
 
@@ -693,7 +693,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
     const harness = harnessWith({ synopsis_result: prefixBody, synopsis_covered_to: 20, synopsis_range: { from: 1, to: 20 }, synopsis_facts_fingerprint: '旧源指纹', synopsis_db_hash: dbHashOf(dbOutline), synopsis_step_guidance: '' }, dbOutline)
     const generation = mainOwnedResponses(harness, '不会发送')
 
-    await expect(makeCommand({ synopsisRange: { from: 21, to: 100 } }, true).execute({ step: {}, context, callbacks })).rejects.toThrow('旧大纲接不上')
+    await expect(makeCommand({ synopsisRange: { from: 21, to: 100 } }, true).execute({ step: {}, context, callbacks })).rejects.toThrow('接不上。从第 1 章重来会盖掉，请先复制。')
 
     expect(generation.execute).not.toHaveBeenCalled()
     expect(harness.synopsisCommits).toHaveLength(0)
@@ -782,8 +782,8 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
 
   it.each([
     ['写满后从中间写', 100, { from: 10, to: 30 }, '大纲已写满，只能从第 1 章重来。会盖掉原来的，请先复制。'],
-    ['写满后只重写前几章', 100, { from: 1, to: 5 }, '会丢掉第 6–100 章大纲。要全部重写，请选 1–100 章。'],
-    ['没写满时只重写前几章', 20, { from: 1, to: 5 }, '会丢第 6–20 章大纲。从第 21 章写，或选 1–20 重写。'],
+    ['写满后只重写前几章', 100, { from: 1, to: 5 }, '没有生成，会丢掉第 6–100 章大纲。要改请直接编辑大纲。'],
+    ['没写满时只重写前几章', 20, { from: 1, to: 5 }, '没有生成，会丢掉第 6–20 章大纲。请从第 21 章接着写。'],
   ] as const)('%s：给的章号在全书范围内', async (_, coveredTo, synopsisRange, message) => {
     useLLMStore.setState({ defaultModelId: 'model-1' })
     useFakeModelStream.setState({ generateStream: responseStream(['never']) })

@@ -327,7 +327,7 @@ describe('CodeMirror editor AI generation boundary', () => {
 
     await act(async () => page.getByRole('button', { name: '接受全部' }).click())
 
-    await expect.element(page.getByText('修改还在，但正文现在不能编辑，没有保存。等本章任务结束再点「接受全部」，或点「取消」放弃。')).toBeVisible()
+    await expect.element(page.getByText('修改还在，没有保存。等任务结束再点「接受全部」。')).toBeVisible()
     expect(commit).not.toHaveBeenCalled()
     await expect.element(page.getByRole('region', { name: '批注修改对比' })).toBeVisible()
 
@@ -396,7 +396,7 @@ describe('CodeMirror editor AI generation boundary', () => {
 
     await act(async () => page.getByRole('button', { name: '接受全部' }).click())
 
-    await expect.element(page.getByText('这一稿已定稿或有了新版本，修改没有保存。点「取消」后到当前版本里改。')).toBeVisible()
+    await expect.element(page.getByText('已定稿或有新稿，没有保存。请取消，定稿要先「重新打开修改」。')).toBeVisible()
   })
 
   it('重新生成一处修改时只带这一处的批注，不带紧挨着的另一段的批注', async () => {

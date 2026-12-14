@@ -69,7 +69,7 @@ async function finalizationText(pending: Promise<unknown>, locale: InterfaceLoca
 
 const NOT_COMMITTED = ['没有定稿', 'The chapter was not finalized.', '定稿されていません。'] as const
 const PUBLICATION_PENDING = ['已定稿，正文文件待确认', 'Finalized, but the manuscript file is unconfirmed.', '定稿は保存済みですが、本文ファイルは未確認です。'] as const
-const NOT_REPUBLISHED = ['正文文件没有重新写出', 'The manuscript file was not written again.', '原稿ファイルは再公開されませんでした。'] as const
+const NOT_REPUBLISHED = ['正文文件没有重新写出', 'The manuscript file was not written again.', '本文ファイルを再出力できませんでした。'] as const
 
 const ownerFails = (method: string, error: Error) => { mocks.owner[method] = vi.fn(() => { throw error }) }
 
@@ -130,15 +130,15 @@ const VERBATIM: ReadonlyArray<readonly [string, () => Promise<string>, string]> 
   ['沿用旧角色卡时来源变了', () => { ownerFails('adoptLegacyCards', new Error('LEGACY_ROSTER_ADOPTION_SOURCE_CHANGED')); return thrownText(invoke('legacy-roster:adopt-existing', {}), 'zh-CN', displayedErrorMessage) },
     '没有保存，期间设定、蓝图或前文改过。请重新生成。'],
   ['生成请求没有码的失败', () => { ownerFails('approveCharacterProposal', new RangeError('Invalid array length')); return thrownText(invoke('character-proposal:approve', {}), 'zh-CN') },
-    '生成出错，结果没有保存。请重试。'],
+    '生成出错，结果没有保存。请再试，还不行请反馈给我们。'],
   ['这一稿已用不同内容定稿', () => {
     mocks.finalize.mockResolvedValue({ success: false, committed: false, error: 'FINALIZATION_COMMIT_CONFLICT' })
     return finalizationText(invoke('finalization:commit', snapshot), 'zh-CN', NOT_COMMITTED)
-  }, '这一稿已经用不同的内容定稿过，已拒绝覆盖。请刷新后查看已定稿的正文。'],
+  }, '这一稿已定稿，没有覆盖。请刷新看已定稿的正文。'],
   ['重试时定稿记录已不在', () => {
     mocks.retry.mockResolvedValue({ success: false, committed: false, finalizationId: 'f-3', error: 'FINALIZATION_COMMIT_NOT_FOUND' })
     return finalizationText(invoke('finalization:retry', 'f-3'), 'zh-CN', NOT_REPUBLISHED)
-  }, '正文文件没有重新写出：这一章的定稿记录已经不在了（可能已被删除），请刷新后再看。'],
+  }, '正文文件没有重新写出：这一章的定稿记录不在了，可能已删除。请刷新再看。'],
   ['英文界面定稿失败说不清原因时接重试句', () => {
     mocks.finalize.mockRejectedValue(sqliteFailure())
     return finalizationText(invoke('finalization:commit', snapshot), 'en-US', NOT_COMMITTED)

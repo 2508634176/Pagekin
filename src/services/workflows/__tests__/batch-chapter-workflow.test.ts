@@ -503,8 +503,8 @@ describe('batch chapter workflow completion mode', () => {
   })
 
   it.each([
-    ['zh-CN', '已定稿，正文文件待确认：正文文件夹里已有这一章的文件且内容不同（可能在应用外改过），没有覆盖。请移走或改名这个文件后重试发布。'],
-    ['en-US', "Finalized, but the manuscript file is unconfirmed. The manuscript folder already has a different file for this chapter (it may have been edited outside the app), so it was not overwritten. Move or rename that file, then retry publishing."],
+    ['zh-CN', '已定稿，正文文件待确认：没有覆盖，正文文件夹里已有不同的同名文件。请移走再试。'],
+    ['en-US', "Finalized, but the manuscript file is unconfirmed. Not overwritten: a different file with this name already exists in the manuscript folder. Move it and try again."],
   ] as const)('重试发布仍失败时按界面语言说明主进程的错误码（%s，#474）', async (locale, error) => {
     const root = { projectId: 'test-project', epoch: '原会话', rootActionId: '原预算根', runId: '原批次' }
     doubles.batch = { batchId: '原批次', modelId: '原模型', rootHandle: root, mode: 'auto_finalize', range: { startChapter: 1, endChapter: 1 },
@@ -521,8 +521,8 @@ describe('batch chapter workflow completion mode', () => {
   })
 
   it.each([
-    ['zh-CN', '这一章的定稿记录已经不在了（可能已被删除），请刷新后再看。'],
-    ['en-US', 'The finalization record for this chapter no longer exists (it may have been deleted). Refresh to see the current state.'],
+    ['zh-CN', '这一章的定稿记录不在了，可能已删除。请刷新再看。'],
+    ['en-US', 'This chapter’s finalization record is gone and may have been deleted. Refresh to check.'],
   ] as const)('重试发布时定稿记录已不在，不说定稿已提交（%s，#474）', async (locale, error) => {
     const root = { projectId: 'test-project', epoch: '原会话', rootActionId: '原预算根', runId: '原批次' }
     doubles.batch = { batchId: '原批次', modelId: '原模型', rootHandle: root, mode: 'auto_finalize', range: { startChapter: 1, endChapter: 1 },

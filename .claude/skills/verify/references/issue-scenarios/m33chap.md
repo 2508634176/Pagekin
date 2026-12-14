@@ -4,4 +4,4 @@
 
 | 名称 | 检查 | 截图停在 | 对应 |
 |---|---|---|---|
-| `m33chap-reopen-failed-en` | 第 2 章点「Reopen to edit」再确认，提示写「Could not reopen chapter 2: That action did not finish because something unexpected went wrong. Try again; if it keeps happening, send us this message.」，不露 SQLite 原文，第 2 章仍是定稿。master 上提示接的是 `database disk image is malformed` | 重开失败后的第 2 章 | #844 |
+| `m33chap-reopen-failed-en` | 第 2 章点「Reopen to edit」再确认，提示写「Could not reopen chapter 2: Something unexpected went wrong. Try again.」，不露 SQLite 原文，第 2 章仍是定稿。master 上提示接的是 `database disk image is malformed` | 重开失败后的第 2 章 | #844 |
