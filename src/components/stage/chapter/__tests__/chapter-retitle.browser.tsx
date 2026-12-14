@@ -16,7 +16,7 @@ import { useWorkflowStore } from '../../../../stores/workflow-store'
 import { openDraftTab } from '../../../../stores/open-draft-tab'
 import * as chapterWorkflow from '../../../../services/workflows/chapter-workflow'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
-import { note } from '../../../../shared/failure'
+import { authorOwned, note } from '../../../../shared/failure'
 import { authorError, catalogNote } from '../../../../i18n/app-errors'
 import { copyLocale, translate } from '../../../../i18n/core'
 import { timeoutNote } from '../../../../services/generation/prompt-budget-failure'
@@ -389,9 +389,9 @@ describe('改章名', () => {
     ['最大输出填错', () => new Error('MODEL_OUTPUT_LIMIT_INVALID'), 'llm'],
     ['温度填错', () => new Error('GENERATION_KIMI_TEMPERATURE_INVALID'), 'llm'],
     ['提示词坏了', () => new Error('GENERATION_PROMPT_INVALID'), 'prompts'],
-    ['坏了一个提示词文件', () => authorError(shown('zh-CN'), { code: 'GENERATION_PROMPT_INVALID', note: catalogNote('error.promptFileDamaged', { file: 'retitle_chapter.json' }) }), 'prompts'],
-    ['坏了两个提示词文件', () => authorError(shown('zh-CN'), { code: 'PROMPT_FILE_UNREADABLE', note: catalogNote('error.promptFilesDamaged', { files: 'a.json, b.json' }) }), 'prompts'],
-    ['坏了很多提示词文件', () => authorError(shown('zh-CN'), { code: 'PROMPT_FILE_UNREADABLE', note: catalogNote('error.promptFilesDamagedMore', { files: 'a.json, b.json, c.json', count: 4 }) }), 'prompts'],
+    ['坏了一个提示词文件', () => authorError(shown('zh-CN'), { code: 'GENERATION_PROMPT_INVALID', note: catalogNote('error.promptFileDamaged', { file: authorOwned('retitle_chapter.json') }) }), 'prompts'],
+    ['坏了两个提示词文件', () => authorError(shown('zh-CN'), { code: 'PROMPT_FILE_UNREADABLE', note: catalogNote('error.promptFilesDamaged', { files: authorOwned('a.json, b.json') }) }), 'prompts'],
+    ['坏了很多提示词文件', () => authorError(shown('zh-CN'), { code: 'PROMPT_FILE_UNREADABLE', note: catalogNote('error.promptFilesDamagedMore', { files: authorOwned('a.json, b.json, c.json'), count: 4 }) }), 'prompts'],
   ] as const)('%s：提示里写了设置，就有「去设置」打开对应的页，也能重试', async (_label, failure, section) => {
     modelReplies(async () => { throw failure() })
     await openRetitle()

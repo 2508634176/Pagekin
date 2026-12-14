@@ -28,6 +28,10 @@ const SETTINGS_NAMED_BY: Partial<Record<MessageKey, SettingsSection>> = {
   'error.modelEndpointInvalid': 'llm',
   'error.modelOutputLimitInvalid': 'llm',
   'error.kimiTemperatureInvalid': 'llm',
+  'error.promptFileDamaged': 'prompts',
+  'error.promptFilesDamaged': 'prompts',
+  'error.promptFilesDamagedMore': 'prompts',
+  'error.generationPromptInvalid': 'prompts',
 }
 
 interface ChoosingProps {
