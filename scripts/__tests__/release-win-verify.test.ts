@@ -142,8 +142,8 @@ async function waitForGateStatus(
     const elapsed = Date.now() - startedAt
     const reason = exited
       ? `the monitor exited with code ${monitor.child.exitCode} (${monitor.child.signalCode})`
-      : status?.state === 'failed'
-        ? 'the monitor failed'
+      : status?.state === 'failed' || status?.state === 'step-completed'
+        ? `the monitor settled as ${status.state}`
         : elapsed >= timeoutMilliseconds ? 'timed out' : ''
     if (reason) {
       throw new Error(`Waiting for release gate state ${expectedStates.join(' or ')}: ${reason} after ${elapsed}ms; status ${JSON.stringify(status)}; stderr ${monitor.errors()}`)
@@ -580,7 +580,7 @@ describe('Windows release verification orchestration', { timeout: 300_000 }, () 
     })
     const failure = await result.catch((error: Error) => error) as Error
     expect(failure.message).toContain('original assertion')
-    expect(failure.message).not.toContain('Fixture cleanup also failed')
+    expect(failure.message, failure.message).not.toContain('Fixture cleanup also failed')
     expect(grandchildPid).toBeGreaterThan(0)
     expect(existsSync(root)).toBe(false)
     expect(isProcessRunning(grandchildPid)).toBe(false)

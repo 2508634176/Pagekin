@@ -358,6 +358,13 @@
   - `Get-AiNovelGateNsisFilterNoMatchVerdict`：过滤进程没读到自己的命令行时，按父 `cmd.exe` 已验证的命令行判。它的命令行本来就由 `cmd.exe` 重建，只有几毫秒就退出的才会漏读。
   - `Get-AiNovelGateUnobservableNsisProcessCheckReason`：探测进程起的 `cmd.exe` 以 1 退出、命令行又没读到时，和正常的否定分不开，所以算「不可观测」并阻断。它的 `find`、`findstr` 子进程同理。
   - 延后的进程失败有期限：启动器读过结果才发 `step-complete`，坏掉的启动器可能一直不发，到期就判失败。
+- `scripts/__tests__/release-win-verify.test.ts` 的等待（#1295）：
+  - 等监视器状态用的上限与 `release-win-verify.mjs` 相同（就绪 30 秒、开始监视 40 秒、收尾 90 秒）。测试比门禁紧，机器一忙就误报。监视器退出或报失败时立刻抛错，附状态和 stderr。
+  - 两条前置失败用例的进程上限取就绪上限：编排脚本误等任何一个监视器状态，都会先超时失败。
+  - 清理时的进程快照要起 PowerShell 查 CIM，CPU 满载时实测中位 11.6 秒、最长 14.7 秒。它一失败夹具目录就留下，所以断言清理没有报错，失败原因会直接写出来。
+  - 子孙进程先写就绪文件，等根进程退出后才放行，退出了才发 `step-complete`。监视器从这一刻起只给遗留进程 5 秒。
+  - 监视器的 Job 没有「关句柄就终止」的标志。先等它处理 `stop` 自己退出，直接杀它会留下 Job 里的进程。
+- `scripts/redesign/__tests__/drive-kill.test.mjs` 从应用进程退出起算上限。`kill()` 先查一遍进程再强杀，这一步不受 `timeoutMs` 约束，满载时要十几秒。
 
 ### 检查脚本
 
