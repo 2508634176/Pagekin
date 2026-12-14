@@ -173,14 +173,20 @@ it('电子书每页标题都是书名时用 AI 拟的，提示词也不带书名
   expect(prompt).not.toContain('雨城旧事')
 })
 
+it('每页标题都是同一个数字，也算全部同名', async () => {
+  expect((await epubTitles(['1', '1'])).titles).toEqual(['AI 拟名1', 'AI 拟名2'])
+})
+
 it.each([[['雨城旧事']], [['归途', '归途', '河对岸']]])('只有一章，或只有部分章重名（%j），章名照旧保留', async pageTitles => {
   expect((await epubTitles(pageTitles)).titles).toEqual(pageTitles)
 })
 
-it('章名放得进文件名就保留，超过上限用 AI 拟的，提示词照写原章名', async () => {
+it('章名放得进文件名就保留，超过上限用 AI 拟的，提示词也不带原章名', async () => {
   const longest = '长'.repeat(60)
   const { titles, prompt } = await blueprintTitles([`第1章 ${longest}`, `第2章 ${longest}久`])
 
   expect(titles).toEqual([longest, 'AI 拟名2'])
-  expect(prompt).toContain(`【第2章 ${longest}久】`)
+  expect(prompt).toContain(`【第1章 ${longest}】`)
+  expect(prompt).toContain('【第2章】')
+  expect(prompt).not.toContain(`${longest}久`)
 })

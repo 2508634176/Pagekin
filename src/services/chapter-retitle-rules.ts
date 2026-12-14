@@ -50,7 +50,8 @@ function withoutChapterNumber(title: string): string {
 
 export function authorChapterTitle({ number, title }: NumberedTitle, titlesRepeat = false): string {
   const name = withoutChapterNumber(title)
-  return titlesRepeat || (/^\d+$/u.test(name) && Number(name) === number) ? '' : name
+  const isChapterNumber = /^\d+$/u.test(name) && Number(name) === number
+  return titlesRepeat || isChapterNumber || !chapterTitleFitsFileName(number, name) ? '' : name
 }
 
 export async function importedTitlesRepeat(listChapters: (afterChapterNumber: number) => Promise<readonly NumberedTitle[]>): Promise<boolean> {
@@ -59,7 +60,7 @@ export async function importedTitlesRepeat(listChapters: (afterChapterNumber: nu
   let page = await listChapters(0)
   while (page.length > 0) {
     for (const chapter of page) {
-      const name = authorChapterTitle(chapter)
+      const name = withoutChapterNumber(chapter.title)
       if (count === 0) first = name
       else if (name !== first) return false
       count += 1

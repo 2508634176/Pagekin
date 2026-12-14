@@ -29,7 +29,6 @@ import {
 } from '../workflow-project-session'
 import { promptChapterHeading, promptLanguageText } from '../../prompt-language'
 import { authorChapterTitle } from '../../chapter-retitle-rules'
-import { chapterTitleFitsFileName } from '../../../shared/chapter-title-limit'
 import type { WritingLanguage } from '../../../shared/writing-language'
 import { withoutBlueprintBridge } from '../../../shared/blueprint-bridge-fields'
 import { GenerationAttemptError, TerminalProviderFailureError } from '../../generation/generation-harness'
@@ -805,8 +804,7 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
 
     this.assertNotCancelled(context)
     const authorTitles = new Map(importRunPurpose(context) === 'author-manuscript'
-      ? orderedChapters.map(chapter => [chapter.number, authorChapterTitle(chapter, context.data.importTitlesRepeat === true)] as const)
-        .filter(([number, title]) => chapterTitleFitsFileName(number, title)) : [])
+      ? orderedChapters.map(chapter => [chapter.number, authorChapterTitle(chapter, context.data.importTitlesRepeat === true)]) : [])
     const commitRequest: BlueprintRangeCommitRequest = {
         mode: 'replace-range',
         operationId: `import-blueprints-${frozen?.slot.runId ?? context.runId}-${startChapter}-${endChapter}`,
