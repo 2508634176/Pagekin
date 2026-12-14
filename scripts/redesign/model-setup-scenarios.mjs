@@ -109,15 +109,14 @@ export const MODEL_SETUP_SCENARIOS = {
   } }), run: async context => {
     const { page, shoot } = context
     await importMaterials(context)
-    const promise = () => stage.root(page).getByText(/^可以按.*查找。/u)
+    const searchHint = sentence => stage.root(page).getByText(sentence)
     await stage.openSettings(page)
     await stage.showSettingsPage(page, '检索模型')
     const index = stage.root(page).getByRole('region', { name: '当前作品的检索索引' })
     await index.getByRole('button', { name: '检查并重建向量索引' }).click()
     await index.getByRole('heading', { name: '检查当前模型的向量索引' }).waitFor({ state: 'visible', timeout: 30_000 })
     await stage.closeSettings(page)
-    await stage.root(page).getByText('可以按意思和字词查找。', { exact: true }).waitFor({ state: 'visible', timeout: 30_000 })
-    const before = await promise().innerText()
+    const before = await searchHint('可以按意思和字词查找。').innerText({ timeout: 30_000 })
 
     await stage.openSettings(page)
     await stage.showSettingsPage(page, '检索模型')
@@ -127,10 +126,8 @@ export const MODEL_SETUP_SCENARIOS = {
     await stage.root(page).getByText('还没有配置检索模型', { exact: true }).waitFor({ state: 'visible' })
     await stage.closeSettings(page)
 
-    await promise().waitFor({ state: 'visible' })
-    const after = await promise().innerText()
+    const after = await searchHint('可以按字词查找。配置检索模型后，还能按意思查找。').innerText({ timeout: 30_000 })
     await shoot('model-setup-words-only')
-    assert.ok(after.includes('可以按字词查找。配置检索模型后，还能按意思查找。'), JSON.stringify({ before, after }))
     await refs.search(page, '守塔人')
     await stage.root(page).getByRole('button', { name: '去设置', exact: true }).click()
     await stage.root(page).getByRole('heading', { name: '检索模型', level: 1 }).waitFor({ state: 'visible' })
