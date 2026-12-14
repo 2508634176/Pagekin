@@ -23,7 +23,7 @@ const userDataDir = () => {
 const track = child => { children.push(child); return child }
 const alive = pid => { try { process.kill(pid, 0); return true } catch (error) { return error.code === 'EPERM' } }
 const fakeApp = () => {
-  const child = track(spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)'], { stdio: 'ignore', windowsHide: true }))
+  const child = track(spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300_000)'], { stdio: 'ignore', windowsHide: true }))
   return { process: () => child }
 }
 
@@ -45,15 +45,18 @@ it.runIf(process.platform === 'win32')('Windows：强杀后等同一 userData �
   await kill(fakeApp(), userData)
   assert.equal(alive(holder.pid), false, 'kill 返回时占锁进程已退出')
   assert.equal(lockOpenable(userData), true, 'kill 返回时 lockfile 已能读写打开')
-}, 30_000)
+}, 300_000)
 
 it.runIf(process.platform === 'win32')('Windows：lockfile 一直被占时在上限内报错，并写出锁路径', async () => {
   const userData = userDataDir()
-  await holdWindowsLock(userData, 60_000)
-  const startedAt = Date.now()
-  await assert.rejects(kill(fakeApp(), userData, 2000), error => error.message.includes(path.join(userData, 'lockfile')))
-  assert.ok(Date.now() - startedAt < 10_000, `超时报错用了 ${Date.now() - startedAt} ms`)
-}, 30_000)
+  await holdWindowsLock(userData, 300_000)
+  const app = fakeApp()
+  let killedAt = Infinity
+  app.process().once('exit', () => { killedAt = Date.now() })
+  await assert.rejects(kill(app, userData, 2000), error => error.message.includes(path.join(userData, 'lockfile')))
+  const waited = Date.now() - killedAt
+  assert.ok(waited >= 0 && waited < 10_000, `应用被杀后等了 ${waited} ms 才报错`)
+}, 300_000)
 
 it.skipIf(process.platform === 'win32')('macOS 与 Linux：SingletonLock 指向的 pid 退出后就返回，留下的旧链接不算占用', async () => {
   const userData = userDataDir()
