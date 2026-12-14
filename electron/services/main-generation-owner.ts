@@ -278,10 +278,10 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     if (!artifact) return null
     const terminal = ['settled', 'unknown', 'cancelled-before-dispatch'].includes(receipt.attempt.status)
     const status = !terminal ? 'running' : receipt.failureCode ? 'failed' : receipt.result?.finishReason === 'stop' ? 'completed'
-      : receipt.attempt.status === 'cancelled-before-dispatch' || receipt.budget.root.status === 'cancelled' ? 'cancelled'
+      : receipt.attempt.status === 'cancelled-before-dispatch' || receipt.run.status === 'cancelled' ? 'cancelled'
         : receipt.result?.finishReason ? 'failed' : 'unknown'
     const compositionEligible = ['settled', 'unknown'].includes(receipt.attempt.status) && !receipt.failureCode
-      && receipt.budget.root.status !== 'cancelled' && ['stop', 'length'].includes(receipt.result?.finishReason ?? '')
+      && receipt.run.status !== 'cancelled' && ['stop', 'length'].includes(receipt.result?.finishReason ?? '')
       && Boolean(artifact.text.trim()) && (visiblePurpose !== undefined || deps.database.prepare("SELECT 1 FROM generation_artifacts WHERE artifact_id=? AND status<>'discarded'").pluck().get(artifact.artifactId) === 1)
       && ![DRAFT_RECONCILE_PURPOSE, DRAFT_SHORT_OUTLINE_PURPOSE].includes((visiblePurpose?.purpose ?? attemptPurpose(receipt.attempt.attemptId)) as typeof DRAFT_RECONCILE_PURPOSE)
     return { ...handleOf(receipt.run), epoch: artifact.epoch, artifactId: artifact.artifactId, attemptId: artifact.attemptId,
@@ -558,13 +558,12 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         if (selection.parentRootActionId) repository.activateRootForCommittedStage(selection.parentRootActionId, binding)
       }
       if (batch) repository.activateRootForCommittedStage(batch.rootHandle.rootActionId, binding)
-      if (reviewRevision?.parentRootActionId) repository.activateRootForCommittedStage(reviewRevision.parentRootActionId, binding)
       if (importAdmission?.parentRootActionId) repository.activateRootForCommittedStage(importAdmission.parentRootActionId, binding)
       if (continuation && !continuation.continuationHandle) repository.activateRootForCommittedStage(continuation.sourceHandle.rootActionId, binding)
       const budget = parentRootActionId ? repository.frozenBudget(parentRootActionId) : policy.budget
       const next = service.open({ ...binding, operation: selection.operation, uiActionNonce: selection.uiActionNonce,
         frozenInputHash: textHash(JSON.stringify([binding.fingerprint, binding.contextSnapshotId, selection.output])),
-        budget, parentRootActionId })
+        budget, parentRootActionId, reopenParent: reviewRevision?.parentRootActionId !== undefined })
       if (parentRootActionId && repository.readPlotOutline(next.runId)) {
         const rows = deps.database.prepare('SELECT run_id FROM generation_runs WHERE root_action_id=?').all(parentRootActionId) as { run_id: string }[]
         if (rows.some(row => row.run_id !== next.runId && repository.readPlotOutline(row.run_id))) throw new Error('GENERATION_PLOT_OUTLINE_RECOVERY_REQUIRED')
@@ -771,7 +770,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   }
   const assertSourcesCurrent = (handle: MainGenerationRunHandle, blueprintRange?: { startChapter: number; endChapter: number }) => {
       const run = requireRun(handle, true)
-      if (repository.budget(run.rootActionId).root.status === 'cancelled') throw new Error('GENERATION_ACTION_CANCELLED')
+      if (run.status === 'cancelled') throw new Error('GENERATION_ACTION_CANCELLED')
       if (blueprintRange) {
         const continued = repository.assertBlueprintRecoveryWritable(run.runId).predecessor
         if (continued && !isDeepStrictEqual(continued.remainingRange, blueprintRange)) throw new Error('GENERATION_DIRECTORY_CONTINUATION_RANGE_CHANGED')
@@ -1742,7 +1741,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       graphs.assertMutable(requireRun(handle))
       legacyRosters.assertMutable(requireRun(handle))
       const run = requireRun(handle, true)
-      if (repository.budget(run.rootActionId).root.status === 'cancelled') throw new Error('GENERATION_ACTION_CANCELLED')
+      if (run.status === 'cancelled') throw new Error('GENERATION_ACTION_CANCELLED')
       if (isDraftVisibleTextVersion(algorithm) && requireRun(handle).binding.sourceManifest.operation !== 'chapter-draft') throw new Error('GENERATION_COMPOSITION_ALGORITHM_INVALID')
       return repository.composeVisible(handle.runId, artifactIds, expectedTextHash, algorithm)
     },
@@ -1751,7 +1750,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       return composition ? { ...composition, authorInputs: structuredClone(run.binding.sourceManifest.authorInputs as GenerationAuthorInput[] | undefined) } : null
     },
     pause: (handle: MainGenerationRunHandle) => { const run = requireRun(handle, true); service.pause(run.rootActionId); return viewOf(repository.get(run.runId)) },
-    cancel: (handle: MainGenerationRunHandle) => { const run = requireRun(handle); service.cancel(run.rootActionId); return viewOf(repository.get(run.runId)) },
+    cancel: (handle: MainGenerationRunHandle) => { const run = requireRun(handle); if (run.status !== 'cancelled') service.cancel(run.rootActionId); return viewOf(repository.get(run.runId)) },
     restart: (handle: MainGenerationRunHandle, selection: BeginGenerationRequest) => {
       const old = requireRun(handle)
       repository.assertBlueprintRecoveryWritable(old.runId)

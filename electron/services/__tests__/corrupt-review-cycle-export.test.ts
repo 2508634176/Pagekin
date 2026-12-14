@@ -292,6 +292,30 @@ describe('有坏审修循环的书照常导出，坏循环留在存档外并指�
     expect(await exportPortableProject(exportInput())).not.toHaveProperty('omittedReviewCycles')
   })
 
+  it('取消过又重新点过修稿的审修循环：导出、恢复都不丢（#1300）', async () => {
+    reviewedBook({ finalized: true })
+    db().prepare("UPDATE generation_roots SET budget_json=json_set(budget_json,'$.maxPhysicalRequests',32)").run()
+    const repository = new GenerationRunRepository(() => db())
+    const review = repository.get(db().prepare("SELECT run_id FROM generation_attempts WHERE attempt_id='attempt-review-ch1'").pluck().get() as string)
+    repository.pause(review.rootActionId, true)
+    const { binding } = review
+    const reopened = repository.open({ ...binding, sourceManifest: { operation: 'refine-from-review' }, operation: 'refine-from-review',
+      uiActionNonce: 'again', frozenInputHash: sha256('again'), budget: repository.budget(review.rootActionId).policy,
+      parentRootActionId: review.rootActionId, reopenParent: true })
+    expect(repository.budget(review.rootActionId).root.status).toBe('active')
+    expect([repository.get(review.runId).status, reopened.status]).toEqual(['cancelled', 'running'])
+
+    const { archivePath, receipt } = await exportTo()
+    expect(receipt.omittedReviewCycles).toBeUndefined()
+    const restoredRoot = path.join(base, 'restored')
+    await restorePortableProject({ archivePath, targetProjectRoot: restoredRoot })
+    const restored = new Database(path.join(restoredRoot, CANONICAL_PROJECT_DIRECTORY, CANONICAL_PROJECT_DATABASE), { readonly: true })
+    try {
+      expect(inspectM03ReviewCycles(restored)).toEqual({ structureOk: true, unprovable: [] })
+      expect(restored.prepare('SELECT COUNT(*) FROM review_cycles').pluck().get()).toBe(2)
+    } finally { restored.close() }
+  })
+
   it('完好的书经 worker 导出：源库内容不变，结果里没有省略清单', async () => {
     reviewedBook({ finalized: true })
     const before = readSqliteContentIdentity(databasePath())

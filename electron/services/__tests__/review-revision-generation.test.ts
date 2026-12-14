@@ -88,7 +88,7 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch']) {
     rebuildBinding: (previous, modelReceipt) => rebuildGenerationSourceBinding(deps, previous, epoch, modelReceipt, readMainGenerationPolicy(previous.sourceManifest.policy)).binding })
   const owner = makeOwner('epoch-1')
   cleanup.push(() => { owner.suspendForProjectClose(); db.close(); fs.rmSync(root, { recursive: true, force: true }) })
-  const prepare = (operation: PrepareReviewRevisionRequest['operation'] = 'review-chapter') => owner.prepareReviewRevision({ operation, draftId: 1, expectedDraft: { chapterNumber: 1, version: 1, status: 'draft', contentHash: textHash(prose) }, authorInputs: [], uiLocale: 'zh-CN' })
+  const prepare = (operation: PrepareReviewRevisionRequest['operation'] = 'review-chapter') => owner.prepareReviewRevision({ operation, draftId: 1, expectedDraft: { chapterNumber: 1, version: 1, status: 'draft', contentHash: textHash(db.prepare('SELECT body FROM contents WHERE id=1').pluck().get() as string) }, authorInputs: [], uiLocale: 'zh-CN' })
   const selection = (prepared: ReturnType<typeof prepare>): BeginGenerationRequest => ({ operation: prepared.context.operation, uiActionNonce: 'action', modelId: model.id, chapterNumber: 1, selectedDraftIds: [1], selectedFinalizedDraftIds: [], promptKeys: [prepared.context.operation === 'review-chapter' ? 'consistency_check' : prepared.context.operation === 'refine-draft' ? 'refine_chapter' : 'refine_from_review'], skillStages: [prepared.context.operation === 'review-chapter' ? 'review' : 'refinement'], output: prepared.context.operation === 'review-chapter' ? 'structured-data' : 'visible-text', reviewRevisionContextId: prepared.contextId, authorInputs: [{ id: 'review-revision-context', text: JSON.stringify(prepared.context) }], ...(prepared.parentRootActionId ? { parentRootActionId: prepared.parentRootActionId } : {}) })
   const run = async (operation: PrepareReviewRevisionRequest['operation'] = 'review-chapter') => {
     const prepared = prepare(operation), begin = selection(prepared), view = owner.begin(begin)
@@ -1206,6 +1206,10 @@ describe('修稿停下之后再点一次（#1300）', () => {
   }
   const crash: Dispatch = async () => { throw new Error('model crashed') }
   const HOUR = 3_600_000
+  const source = prose + '门闩上的裂纹仍在。', revised = prose + '门闩上的裂纹已经抹平。'
+  const goalReport = JSON.stringify({ summary: '发现一处需要修改。',
+    items: [{ category: '表达', severity: 'pass', description: '其余表达可接受。' }],
+    goalReviews: [{ id: 'ch1:keyEvents:1', evidence: [{ quote: '门闩上的裂纹仍在' }], description: '门闩裂纹尚未处理。', status: 'unmet' }] })
 
   async function reviewed() {
     const replies: Dispatch[] = []
@@ -1241,11 +1245,14 @@ describe('修稿停下之后再点一次（#1300）', () => {
       }
     }
     vi.stubGlobal('window', { aiNovelAPI: { invoke, on: () => () => {} } })
-    replies.push(answer(report))
+    f.db.prepare('UPDATE contents SET body=? WHERE id=1').run(source)
+    f.db.prepare('UPDATE blueprints SET key_events=? WHERE chapter_number=1').run('修复门闩上的裂纹')
+    replies.push(answer(goalReport))
     const original = await f.run(), saved = f.owner.commitReview(original)
+    const findings = (JSON.parse(saved.content).items as { goalId?: string; category: string; description: string; quote?: string }[])
+      .filter(item => item.goalId).map(item => ({ ...item, severity: 'error' as const, decision: 'apply' as const, origin: 'ai' as const }))
     const content = serializeHumanConfirmedReviewSnapshot(createHumanConfirmedReviewSnapshot({ sourceReviewId: saved.id,
-      sourceDraft: saved.source, summary: '确认修稿', authorGuidance: '', items: [{ category: '表达',
-        severity: 'warning', description: '补充动作细节', decision: 'apply', origin: 'ai' }] })!)
+      sourceDraft: saved.source, summary: '确认修稿', authorGuidance: '', items: findings })!)
     const confirmation = ReviewRepository.create({ baseDraftId: 1, content, expectedSource: saved.source }, f.db)
     const start = (command: { execute: RefineFromReviewCommand['execute'] }, dispatches: Dispatch[], modelId: string | undefined) => {
       replies.length = 0
@@ -1260,21 +1267,23 @@ describe('修稿停下之后再点一次（#1300）', () => {
         ({ error: displayedErrorMessage(shown('zh-CN'), error), code: errorCodeOf(error) }))
         .then(result => ({ ...result, requests: f.spy.mock.calls.length - before }))
       const cancel = async () => { context.cancelled = true; await context.requestMainGenerationCancellation?.() }
-      return { context, done, requested, cancel }
+      const started = Promise.race([requested, done.then(result => { throw new Error(JSON.stringify(result)) })])
+      started.catch(() => {})
+      return { context, done, requested: started, cancel }
     }
     const revise = (dispatches: Dispatch[], modelId = 'synthetic') => start(new RefineFromReviewCommand({ draftPath: 'ai-novel://draft/1',
-      draftContent: prose, chapterNumber: 1, sourceDraft: { ...saved.source, contentRevision: 1 }, reviewSourceId: confirmation.id,
+      draftContent: source, chapterNumber: 1, sourceDraft: { ...saved.source, contentRevision: 1 }, reviewSourceId: confirmation.id,
       confirmedReviewContent: content, userRefinePrompt: '' }), dispatches, modelId)
     const recheck = (dispatches: Dispatch[]) => {
       const cycle = f.db.prepare('SELECT cycle_id,merged_hash FROM review_cycles').get() as { cycle_id: string; merged_hash: string }
-      return start(new ReviewChapterCommand({ draftPath: 'ai-novel://draft/1', draftContent: revisedProse, chapterNumber: 1,
-        sourceDraft: { ...saved.source, status: 'revised', content: revisedProse, contentRevision: 2 },
+      return start(new ReviewChapterCommand({ draftPath: 'ai-novel://draft/1', draftContent: revised, chapterNumber: 1,
+        sourceDraft: { ...saved.source, status: 'revised', contentRevision: 2 },
         reviewCycleId: cycle.cycle_id, expectedMergedHash: cycle.merged_hash }), dispatches, undefined)
     }
     const merge = () => {
       const id = f.db.prepare("SELECT id FROM revisions WHERE status='pending'").pluck().get() as number
-      RevisionRepository.mergeIntoDraft({ revisionId: id, targetDraftId: 1, expectedDraftContent: prose,
-        mergedContent: revisedProse, wordCount: countDraftUnits(revisedProse) }, f.db)
+      RevisionRepository.mergeIntoDraft({ revisionId: id, targetDraftId: 1, expectedDraftContent: source,
+        mergedContent: revised, wordCount: countDraftUnits(revised) }, f.db)
     }
     const restart = () => { epoch = 'epoch-2'; owner = f.makeOwner(epoch); openProject(); const next = owner; cleanup.unshift(() => next.suspendForProjectClose()) }
     const ledger = () => owner.read(original.handle).ledger!
@@ -1286,7 +1295,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
   it('取消过一次，再点就能修完，这份审稿的次数照常累计', async () => {
     const s = await reviewed()
     const first = s.revise([hang]); await first.requested; await first.cancel(); await first.done
-    expect(await s.revise([answer(revisedProse)]).done).toEqual({ text: revisedProse, requests: 1 })
+    expect(await s.revise([answer(revised)]).done).toEqual({ text: revised, requests: 1 })
     expect(s.ledger().physicalRequests).toBe(3)
     expect(verifyM03ReviewCycle(s.f.db)).toBe(true)
   })
@@ -1295,7 +1304,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     const s = await reviewed()
     s.spendBeforeRequest(HOUR - 100)
     expect(await s.revise([hang]).done).toMatchObject({ error: '模型太慢，满 1 小时没写完，没有保存。请换快一点的模型。', requests: 1 })
-    expect(await s.revise([answer(revisedProse)], 'revision-model').done).toEqual({ text: revisedProse, requests: 1 })
+    expect(await s.revise([answer(revised)], 'revision-model').done).toEqual({ text: revised, requests: 1 })
     expect(s.ledger()).toMatchObject({ blockedCode: null, physicalRequests: 3 })
     expect(s.ledger().activeElapsedMs).toBeLessThan(HOUR / 2)
   })
@@ -1306,7 +1315,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     s.f.db.prepare('UPDATE generation_roots SET active_since_ms=active_since_ms-?').run(HOUR + 100_000)
     s.restart()
     expect(s.ledger().activeElapsedMs).toBeGreaterThan(HOUR)
-    expect(await s.revise([answer(revisedProse)]).done).toEqual({ text: revisedProse, requests: 1 })
+    expect(await s.revise([answer(revised)]).done).toEqual({ text: revised, requests: 1 })
   })
 
   it('用满 32 次后不再发请求，也不留空运行，提示去点「重新审稿」', async () => {
@@ -1315,7 +1324,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     expect(s.ledger().physicalRequests).toBe(32)
     const runs = () => s.f.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck().get()
     const before = runs()
-    expect(await s.revise([answer(revisedProse)]).done).toEqual({ error: '这份审稿用满次数了。请点「重新审稿」。',
+    expect(await s.revise([answer(revised)]).done).toEqual({ error: '这份审稿用满次数了。请点「重新审稿」。',
       code: 'GENERATION_REVIEW_REQUESTS_EXHAUSTED', requests: 0 })
     expect(runs()).toBe(before)
   })
@@ -1323,22 +1332,30 @@ describe('修稿停下之后再点一次（#1300）', () => {
   it('续写途中用满 32 次，同样提示去点「重新审稿」', async () => {
     const s = await reviewed()
     for (let request = 2; request <= 31; request++) await s.revise([crash]).done
-    expect(await s.revise([answer(revisedProse.slice(0, 60), 'length')]).done).toMatchObject({
+    expect(await s.revise([answer(revised.slice(0, 60), 'length')]).done).toMatchObject({
       error: '这份审稿用满次数了。请点「重新审稿」。', requests: 1 })
   })
 
   it('写入失败停掉的审稿不放行：码原样带出，提示去点「重新审稿」', async () => {
     const s = await reviewed()
     s.f.db.prepare("UPDATE generation_roots SET blocked_code='GENERATION_STORAGE_FAILED'").run()
-    expect(await s.revise([answer(revisedProse)]).done).toEqual({ error: '内容没存下来。请检查磁盘空间，再点「重新审稿」。',
+    expect(await s.revise([answer(revised)]).done).toEqual({ error: '内容没存下来。请检查磁盘空间，再点「重新审稿」。',
       code: 'GENERATION_STORAGE_FAILED', requests: 0 })
     expect(s.ledger().blockedCode).toBe('GENERATION_STORAGE_FAILED')
+  })
+
+  it('审稿记录坏了时不放行：码原样带出，提示去点「重新审稿」', async () => {
+    const s = await reviewed()
+    s.f.db.prepare("UPDATE generation_roots SET budget_json='{坏'").run()
+    admitGenerationLedger(s.f.db)
+    expect(await s.revise([answer(revised)]).done).toEqual({ error: '正文没受影响，但这份审稿的记录坏了。请点「重新审稿」。',
+      code: 'GENERATION_LEDGER_UNREADABLE', requests: 0 })
   })
 
   it('上一次的请求还没停下时不另发请求，让作者稍等', async () => {
     const s = await reviewed()
     const first = s.revise([hang]); await first.requested
-    expect(await s.revise([answer(revisedProse)]).done).toEqual({ error: '上一次还没停下。请稍等再点。',
+    expect(await s.revise([answer(revised)]).done).toEqual({ error: '上一次还没停下。请稍等再点。',
       code: 'GENERATION_REVIEW_REVISION_IN_FLIGHT', requests: 0 })
     await first.cancel(); await first.done
   })
@@ -1355,13 +1372,13 @@ describe('修稿停下之后再点一次（#1300）', () => {
 
     let finish!: () => void
     const second = s.revise([(_request, options) => new Promise(resolve => {
-      finish = () => { options.onVisible({ kind: 'delta', text: revisedProse }); resolve({ finishReason: 'stop', usage: null }) }
+      finish = () => { options.onVisible({ kind: 'delta', text: revised }); resolve({ finishReason: 'stop', usage: null }) }
     })])
     await second.requested
     late()
     s.owner.cancel(old)
     finish()
-    expect(await second.done).toEqual({ text: revisedProse, requests: 1 })
+    expect(await second.done).toEqual({ text: revised, requests: 1 })
 
     expect(s.owner.read(old)).toMatchObject({ status: 'cancelled', nonReplayable: true })
     expect(s.owner.read(old).artifacts.map(artifact => artifact.text)).toEqual([''])
@@ -1380,27 +1397,27 @@ describe('修稿停下之后再点一次（#1300）', () => {
     s.restart()
     expect(s.owner.read(old).status).toBe('cancelled')
     expect(s.owner.read(second.context.mainGenerationRunHandle!).status).toBe('paused')
-    await expect(s.owner.resume(old)).rejects.toThrow('GENERATION_RESUME_REFUSED')
+    const refused = await s.owner.resume(old).catch((error: unknown) => error)
+    expect(displayedErrorMessage(shown('zh-CN'), refused)).toBe('这项生成已停止或用完额度。需要时请重新生成。')
   })
 
   it('审稿用的模型删掉后，换一个模型照样能接着取消过的审稿修稿', async () => {
     const s = await reviewed()
     const first = s.revise([hang]); await first.requested; await first.cancel(); await first.done
     s.f.removeModel()
-    expect(await s.revise([answer(revisedProse)], 'revision-model').done).toEqual({ text: revisedProse, requests: 1 })
+    expect(await s.revise([answer(revised)], 'revision-model').done).toEqual({ text: revised, requests: 1 })
   })
 
   it('合并后的复验取消过或满过 1 小时，重试都能做完，整条审修循环仍然有效', async () => {
     const s = await reviewed()
-    const stopped = s.revise([hang]); await stopped.requested; await stopped.cancel(); await stopped.done
-    await s.revise([answer(revisedProse)]).done
+    await s.revise([answer(revised)]).done
     s.merge()
     const first = s.recheck([hang]); await first.requested; await first.cancel(); await first.done
     s.spendBeforeRequest(HOUR - 100)
     expect(await s.recheck([hang]).done).toMatchObject({ error: '模型太慢，1 小时没复验完。请换模型，再点「重新审稿」。', requests: 1 })
     const findings = s.f.db.prepare('SELECT finding_id,target_id FROM review_findings').all() as { finding_id: string; target_id: string | null }[]
     const result = JSON.stringify({ summary: '复核完成。', items: findings.map(finding => ({ findingId: finding.finding_id,
-      targetId: finding.target_id, resolved: true, evidenceQuote: '月光照亮了石阶', reason: '已补充。' })) })
+      targetId: finding.target_id, resolved: true, evidenceQuote: '门闩上的裂纹已经抹平', reason: '已修好。' })) })
     expect(await s.recheck([answer(result)]).done).toMatchObject({ requests: 1, text: expect.stringContaining('复核完成') })
     expect(s.f.db.prepare('SELECT revision_status,recheck_count FROM review_cycles').get()).toEqual({ revision_status: 'merge-committed', recheck_count: 1 })
     expect(verifyM03ReviewCycle(s.f.db)).toBe(true)

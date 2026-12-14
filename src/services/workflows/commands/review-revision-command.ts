@@ -16,8 +16,32 @@ import { assertMateriallyCompleteRevision } from './refinement-completeness'
 import { countDraftUnits, DRAFT_UNIT_NAMES, draftTargetUnitRange } from '../../../shared/draft-units'
 import { throwIfSourceDraftChanged } from '../source-draft-changed'
 import { pluralEn } from '../../../shared/plural-en'
-import { authorError } from '../../../i18n/app-errors'
-import { note } from '../../../shared/failure'
+import { authorError, errorCodeOf } from '../../../i18n/app-errors'
+import { note, type AuthorNote } from '../../../shared/failure'
+import type { BoundedCompletion } from '../bounded-completion'
+
+const REVISION_TOO_SLOW = note(
+  '模型太慢，满 1 小时没写完，没有保存。请换快一点的模型。',
+  'The model ran for 1 hour without finishing, so nothing was saved. Choose a faster model.',
+  'モデルが遅く、1 時間で書き終わらず保存していません。速いモデルを選んでください。',
+)
+const RECHECK_TOO_SLOW = note(
+  '模型太慢，1 小时没复验完。请换模型，再点「重新审稿」。',
+  'The model ran for 1 hour without finishing the recheck. Change the model, then choose Review again.',
+  'モデルが遅く、1 時間で再確認が終わりませんでした。モデルを替えて「もう一度レビュー」を押してください。',
+)
+const REVIEW_BLOCKED = {
+  GENERATION_STORAGE_FAILED: note(
+    '内容没存下来。请检查磁盘空间，再点「重新审稿」。',
+    'The text was not saved. Check disk space, then choose Review again.',
+    '内容を保存できませんでした。ディスクの空きを確認し、「もう一度レビュー」を押してください。',
+  ),
+  GENERATION_LEDGER_UNREADABLE: note(
+    '正文没受影响，但这份审稿的记录坏了。请点「重新审稿」。',
+    'Your manuscript is unaffected, but this review record is damaged. Choose Review again.',
+    '本文は影響を受けていませんが、このレビューの記録が破損しています。「もう一度レビュー」を押してください。',
+  ),
+}
 
 export interface ReviewRevisionCommandSource {
   draftPath: string
@@ -46,8 +70,33 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
         || 'code' in error && ['SOURCE_DRAFT_CHANGED', 'GENERATION_SOURCE_CHANGED', 'GENERATION_REVIEW_SOURCE_CHANGED'].includes(String(error.code)))) {
         throwIfSourceDraftChanged({ errorCode: 'SOURCE_DRAFT_CHANGED' }, workflowUiLocale(params.context), this.operation === 'review-chapter' ? 'review' : 'refine')
       }
-      throw error
+      throw await this.stoppedReviewError(error, params)
     }
+  }
+
+  private get isRecheck(): boolean {
+    return this.confirmation.reviewCycleId !== undefined || Boolean(this.recovery?.context.recheck)
+  }
+
+  protected tooSlowNote(code: string | null | undefined): AuthorNote | undefined {
+    if (code !== 'ROOT_BUDGET_EXHAUSTED') return undefined
+    if (this.operation === 'review-chapter') return this.isRecheck ? RECHECK_TOO_SLOW : undefined
+    return REVISION_TOO_SLOW
+  }
+
+  protected override readonly receiptFailureNote = (receipt: BoundedCompletion['receipt']) => this.tooSlowNote(receipt?.failureCode)
+
+  private async stoppedReviewError(error: unknown, params: CommandExecuteParams): Promise<unknown> {
+    if (this.operation !== 'refine-from-review' && !this.isRecheck) return error
+    const code = errorCodeOf(error), locale = params.context.interfaceLocale
+    if (code === 'GENERATION_STORAGE_FAILED' || code === 'GENERATION_LEDGER_UNREADABLE') {
+      return authorError(locale, { code, note: REVIEW_BLOCKED[code] }, { cause: error })
+    }
+    if (code !== 'ROOT_BUDGET_EXHAUSTED' || !this.openedHandle) return error
+    const { ledger } = await ipc.invokeWithProjectSession(requireWorkflowProjectSession(params.context), 'generation:read', this.openedHandle)
+    return ledger && ledger.physicalRequests >= ledger.policy.maxPhysicalRequests
+      ? authorError(locale, { code: 'GENERATION_REVIEW_REQUESTS_EXHAUSTED' }, { cause: error })
+      : authorError(locale, { code, note: this.tooSlowNote(code) }, { cause: error })
   }
 
   private async executePrepared(params: CommandExecuteParams): Promise<string> {

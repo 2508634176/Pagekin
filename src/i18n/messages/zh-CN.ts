@@ -227,6 +227,8 @@ export const zhCN = {
   'error.generationModelMissing': '没有可用模型，请到「设置 → AI 模型」添加或设为默认。',
   'error.generationModelUnavailable': '所选 AI 模型不能用了，请重新选择。',
   'error.generationStopped': '这项生成已停止或用完额度。需要时请重新生成。',
+  'error.reviewRequestsExhausted': '这份审稿用满次数了。请点「重新审稿」。',
+  'error.reviewRevisionInFlight': '上一次还没停下。请稍等再点。',
   'error.generationParentInvalid': '这项生成已经结束，不能接着做。请重新生成。',
   'error.importBudgetReached': '次数或时长用完，已导入的都在。到「小说拆解与仿写」继续导入。',
   'error.importActiveTimeExhausted': '导入超时，已导入的都在。请到「小说拆解与仿写」继续导入。',

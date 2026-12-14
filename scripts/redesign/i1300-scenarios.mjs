@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
+
+import * as chapterView from './pages/chapter-view.mjs'
+import * as runSheet from './pages/run-sheet.mjs'
+import * as stage from './pages/stage.mjs'
+import { exportOnce, ZH } from './cch-scenarios.mjs'
+import { idle, replyReviewAndRecheck, seed } from './recheck-hint-scenarios.mjs'
+import { STAGE_SAMPLE } from './stage-sample.mjs'
+
+const REVIEW = { unmet: 1, resolved: ['ch4:keyEvents:1'], items: [{ category: '措辞', severity: 'pass', description: '语言自然。' }] }
+const REVISE_EN = /^Revise with \d+ notes?$/u
+
+function withBook(samplePath, action) {
+  const database = new DatabaseSync(path.join(samplePath, '.ai-novel', 'project.db'))
+  try { return action(database) } finally { database.close() }
+}
+
+const reviewRoot = database => database.prepare(`SELECT root.root_action_id AS id, json_extract(root.action_json,'$.status') AS status,
+    root.blocked_code AS blockedCode, (SELECT COUNT(*) FROM generation_attempts a WHERE a.root_action_id=root.root_action_id) AS requests
+  FROM review_cycles cycle JOIN generation_roots root ON root.root_action_id=cycle.root_action_id
+  ORDER BY cycle.rowid DESC LIMIT 1`).get()
+
+const almostAnHourSpent = samplePath => withBook(samplePath, database => database.exec(`CREATE TRIGGER i1300_slow AFTER INSERT ON generation_runs
+  BEGIN UPDATE generation_roots SET active_elapsed_ms=3597000 WHERE root_action_id=NEW.root_action_id; END;`))
+
+const useUpRequests = samplePath => withBook(samplePath, database => {
+  database.exec('DROP TRIGGER i1300_slow')
+  const { id, requests } = reviewRoot(database)
+  const copy = database.prepare(`INSERT INTO generation_attempts(attempt_id,reservation_id,run_id,root_action_id,attempt_json,usage_receipt_json,invocation_nonce)
+    SELECT ?1,?1,run_id,root_action_id,json_set(attempt_json,'$.attemptId',?1,'$.reservationId',?1),usage_receipt_json,?1
+    FROM generation_attempts WHERE root_action_id=?2 ORDER BY rowid DESC LIMIT 1`)
+  for (let number = requests + 1; number <= 32; number++) copy.run(`i1300-request-${number}`, id)
+})
+
+async function reviewChapter({ page, fake }) {
+  replyReviewAndRecheck(fake, REVIEW)
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await chapterView.open(page, 4)
+  await chapterView.review(page)
+  await idle(page)
+  for (const note of await chapterView.reviewSheet(page).getByRole('checkbox').all()) await note.setChecked(true)
+}
+
+async function cancelWhileWaiting({ page, fake }, start) {
+  fake.gate.hold()
+  await start()
+  for (const deadline = Date.now() + 60_000; fake.gate.waiting === 0; await page.waitForTimeout(50)) assert.ok(Date.now() < deadline, '请求没有发出')
+  await runSheet.openFromPalette(page)
+  await runSheet.sheet(page).getByRole('button', { name: /^取消「/u }).first().click()
+  await idle(page)
+  fake.gate.release()
+}
+
+const closeSheet = page => runSheet.sheet(page).getByRole('button', { name: '收起运行侧页' }).first().click()
+
+async function shownError(page) {
+  const step = runSheet.sheet(page).locator('.run-step[data-status="failed"]').first()
+  const row = step.locator('.run-step-row')
+  await row.waitFor({ state: 'visible', timeout: 60_000 })
+  if (await row.getAttribute('aria-expanded') !== 'true') await row.click()
+  return (await step.locator('.run-step-error').innerText()).trim()
+}
+
+export const I1300_SCENARIOS = {
+  'i1300-cancel-then-revise': { model: true, setup: seed, run: async context => {
+    const { page, samplePath, shoot, roots } = context
+    await reviewChapter(context)
+    await cancelWhileWaiting(context, () => chapterView.reviseButton(page).click())
+    const afterCancel = withBook(samplePath, reviewRoot)
+    assert.equal(afterCancel.status, 'cancelled')
+    await shoot('i1300-cancelled')
+    await closeSheet(page)
+
+    await chapterView.reviseButton(page).click()
+    await chapterView.merge(page).waitFor({ state: 'visible', timeout: 60_000 })
+    await idle(page)
+    await shoot('i1300-revised')
+    const afterRevise = withBook(samplePath, reviewRoot)
+    assert.equal(afterRevise.id, afterCancel.id)
+    assert.equal(afterRevise.requests, afterCancel.requests + 1)
+
+    await cancelWhileWaiting(context, async () => {
+      await chapterView.merge(page).getByRole('button', { name: '全部用修稿' }).click()
+      await chapterView.merge(page).getByRole('button', { name: '完成合并' }).click()
+    })
+    await closeSheet(page)
+    if (!await chapterView.reviewSheet(page).isVisible()) await chapterView.more(page, '审稿报告')
+    await chapterView.reviewSheet(page).getByRole('button', { name: '重试合并后复验' }).click()
+    await chapterView.hint(page).filter({ hasText: /^复验完成/ }).waitFor({ state: 'visible', timeout: 90_000 })
+    await idle(page)
+    const hint = await chapterView.hint(page).innerText()
+    await shoot('i1300-rechecked')
+
+    await context.restart()
+    await stage.openAfterRestart(context.page, STAGE_SAMPLE.name)
+    await chapterView.open(context.page, 4)
+    await chapterView.hint(context.page).filter({ hasText: hint }).waitFor({ state: 'visible', timeout: 30_000 })
+    await chapterView.finalize(context.page, 4)
+    await stage.openSettings(context.page)
+    const exported = await exportOnce(context, path.join(roots.projects, 'i1300.ainovel'), ZH, 'status', /SHA-256|[0-9a-f]{64}/u)
+    assert.doesNotMatch(exported, /审稿/u)
+    await context.shoot('i1300-exported')
+    return { afterCancel, afterRevise, hint, exported }
+  } },
+
+  'i1300-slow-and-used-up': { model: true, setup: seed, run: async context => {
+    const { page, samplePath, fake, shoot, invoke, reload } = context
+    await reviewChapter(context)
+    almostAnHourSpent(samplePath)
+    fake.gate.hold()
+    await chapterView.reviseButton(page).click()
+    await runSheet.openFromPalette(page)
+    const slow = await shownError(page)
+    await shoot('i1300-too-slow-zh')
+    fake.gate.release()
+    await idle(page)
+
+    useUpRequests(samplePath)
+    const before = fake.chats.length
+    await closeSheet(page)
+    await chapterView.reviseButton(page).click()
+    await runSheet.openFromPalette(page)
+    await runSheet.sheet(page).getByText('用满次数').first().waitFor({ state: 'visible', timeout: 30_000 })
+    const usedUp = await shownError(page)
+    await shoot('i1300-used-up-zh')
+
+    assert.equal((await invoke(page, 'config:set', { locale: 'en-US' })).success, true)
+    await reload()
+    await stage.openFromLibraryEn(page, STAGE_SAMPLE.name)
+    await page.getByRole('navigation', { name: 'Writing flow' }).getByRole('button', { name: /^4\D/ }).click()
+    for (const note of await page.getByRole('complementary', { name: 'Review report' }).getByRole('checkbox').all()) await note.setChecked(true)
+    await chapterView.view(page).getByRole('button', { name: REVISE_EN }).click()
+    await runSheet.waitUntilOpen(page)
+    const usedUpEn = await shownError(page)
+    await shoot('i1300-used-up-en')
+    const measured = { slow, usedUp, usedUpEn, requests: fake.chats.length - before }
+    assert.deepEqual(measured, {
+      slow: '模型太慢，满 1 小时没写完，没有保存。请换快一点的模型。',
+      usedUp: '这份审稿用满次数了。请点「重新审稿」。',
+      usedUpEn: 'This review has used all its AI requests. Choose Review again.',
+      requests: 0,
+    }, JSON.stringify(measured))
+    return measured
+  } },
+}
