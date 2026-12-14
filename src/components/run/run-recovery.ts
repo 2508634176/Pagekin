@@ -139,8 +139,8 @@ export function candidateEntry(candidate: RecoveryCandidate, locale: Locale): Ca
     kind: 'candidate',
     key: candidate.candidateId,
     title: t(
-      `${candidate.replacesCandidateId ? '替代候选' : '原始候选'} · 第${candidate.chapterNumber}章 ${candidate.chapterTitle}`,
-      `${candidate.replacesCandidateId ? 'Replacement candidate' : 'Original candidate'} · Chapter ${candidate.chapterNumber} ${candidate.chapterTitle}`,
+      `恢复候选 · 第${candidate.chapterNumber}章 ${candidate.chapterTitle}`,
+      `Recovery candidate · Chapter ${candidate.chapterNumber} ${candidate.chapterTitle}`,
     ),
     staleNote: candidate.sourceCurrent ? undefined : t('源章节已变化；可复制或放弃，但不能直接继续。', 'The source chapter changed. You can copy or discard this candidate, but cannot continue it directly.'),
     text: candidate.visibleText,

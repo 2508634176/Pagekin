@@ -312,7 +312,7 @@ export const RD10_SCENARIOS = {
 
   'rd10-candidate-page': { model: false, setup: seedWithCandidate, run: async ({ page }) => {
     await runSheet.openFromPalette(page)
-    const card = runSheet.recovery(page).getByRole('article', { name: '原始候选 · 第5章 潮汐表' })
+    const card = runSheet.recovery(page).getByRole('article', { name: '恢复候选 · 第5章 潮汐表' })
     await card.waitFor({ state: 'visible' })
     await card.getByRole('button', { name: '继续编辑', exact: true }).click()
     await stage.waitForProse(page, '潮水退去，钟声早了一刻。')

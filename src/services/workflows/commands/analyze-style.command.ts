@@ -14,7 +14,7 @@ import {
   workflowWritingLanguage,
 } from '../workflow-project-session'
 import type { ImportedChapter } from './import-novel.command'
-import { promptChapterHeading, promptLanguageText } from '../../prompt-language'
+import { promptChapterHeading } from '../../prompt-language'
 import type { WritingLanguage } from '../../../shared/writing-language'
 import { authorError, catalogNote, titledFallback } from '../../../i18n/app-errors'
 

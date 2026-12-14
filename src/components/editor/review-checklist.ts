@@ -420,9 +420,9 @@ export function useReviewChecklist({
         || !matchesReviewSource(sourceReview.sourceDraft, draftMeta, currentDraftContent)
       ) {
         setChecklistError(text(
-          '源草稿已变化，无法确认这份旧审稿；请重新运行 AI 审稿。',
-          'The source draft changed, so this stale review cannot be confirmed. Run AI review again.',
-          '元の草稿が変わったため、このレビューは確定できません。「AIレビュー」をもう一度実行してください。',
+          '源草稿已变化，无法确认这份旧审稿；请点「重新审稿」。',
+          'The source draft changed, so this stale review cannot be confirmed. Choose “Review again”.',
+          '元の草稿が変わったため、このレビューは確定できません。「もう一度レビュー」を選んでください。',
         ))
         return null
       }
@@ -479,7 +479,7 @@ export function useReviewChecklist({
           ...(cycle?.cycleId ? { reviewCycleId: cycle.cycleId } : {}),
         }, projectSession.projectPath)
       if (resultFailure(createResponse)?.code === 'SOURCE_DRAFT_CHANGED') {
-        throw authorError(currentInterfaceLocale(), { note: note('确认期间源草稿已变化，清单未保存；请重新运行 AI 审稿。', 'The source draft changed during confirmation, so the checklist was not saved. Run AI review again.', '確認中に元の草稿が変わったため、チェックリストは保存されませんでした。AI レビューをやり直してください。') })
+        throw authorError(currentInterfaceLocale(), { note: note('确认期间源草稿已变化，清单未保存；请点「重新审稿」。', 'The source draft changed during confirmation, so the checklist was not saved. Choose “Review again”.', '確認中に元の草稿が変わったため、チェックリストは保存されませんでした。「もう一度レビュー」を選んでください。') })
       }
       const createResult = requireIpcSuccess(
         createResponse,
@@ -585,9 +585,9 @@ export function useReviewChecklist({
         || !matchesReviewSource(checklist.snapshot.sourceDraft, draftMeta, draftContent)
       ) {
         return text(
-          '源草稿已变化，未启动修稿；请重新运行 AI 审稿并确认清单。',
-          'The source draft changed, so revision was not started. Run AI review and confirm the checklist again.',
-          '元の草稿が変わったため、改稿を開始できませんでした。「AIレビュー」をもう一度実行し、チェックリストを確定してください。',
+          '源草稿已变化，未启动修稿；请点「重新审稿」，再确认清单。',
+          'The source draft changed, so revision was not started. Choose “Review again”, then confirm the checklist.',
+          '元の草稿が変わったため、改稿を開始できませんでした。「もう一度レビュー」を選び、チェックリストを確定してください。',
         )
       }
 

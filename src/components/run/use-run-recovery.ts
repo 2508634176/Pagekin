@@ -206,7 +206,7 @@ export function useRunRecovery(sheet: Extract<StageSheet, { kind: 'run' }>): Run
       if (stillCurrent()) navigator.clipboard.writeText(text).catch(showGenerationFailure)
     },
     copyCandidate: entry => {
-      void readCandidate(entry).then(async candidate => {
+      void readCandidate(entry).catch(() => stillCurrent() ? entry.candidate : undefined).then(async candidate => {
         if (!candidate) return
         await navigator.clipboard.writeText(candidate.visibleText)
         setCandidateError('')

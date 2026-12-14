@@ -6,7 +6,7 @@ import * as runSheet from './pages/run-sheet.mjs'
 import { seedWithCandidate } from './run-scenarios.mjs'
 
 const Database = createRequire(import.meta.url)('better-sqlite3')
-const CARD = '原始候选 · 第5章 潮汐表'
+const CARD = '恢复候选 · 第5章 潮汐表'
 
 function withBook(projectRoot, action) {
   const database = new Database(path.join(projectRoot, '.ai-novel', 'project.db'), { fileMustExist: true })
@@ -33,7 +33,7 @@ export const M33DB_SCENARIOS = {
     const alert = runSheet.recovery(page).getByRole('alert')
     await alert.waitFor({ state: 'visible' })
     const shown = (await alert.innerText()).trim()
-    assert.equal(shown, '原来的内容没有改动。恢复稿没能写进作品，请再试一次。')
+    assert.equal(shown, '原来的内容没有改动。恢复候选没能写进作品，请再试一次。')
     const cardsListed = await card.count()
     assert.equal(cardsListed, 1, '写入失败后恢复稿仍列着')
     assert.deepEqual(candidates(), before, '放弃没写进库，恢复稿记录不变')
