@@ -1,4 +1,4 @@
-import { useId } from 'react'
+import { useId, useRef } from 'react'
 import { failureKey, failureText } from '../../../i18n/app-errors'
 import type { MessageKey } from '../../../i18n/core'
 import { chapterTitleFitsFileName } from '../../../shared/chapter-title-limit'
@@ -49,7 +49,7 @@ function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onAp
   const t = useLocaleStore(s => s.t)
   const name = useId()
   const tooLongId = useId()
-  const ownId = useId()
+  const ownInput = useRef<HTMLInputElement>(null)
   const { currentTitle, suggestions, choice, own, notice, saving } = state
   const tooLong = choice === 'own' && !chapterTitleFitsFileName(chapterNumber, own.trim())
   const option = (title: string, checked: boolean, value: TitleChoice, hint?: string) => (
@@ -98,10 +98,17 @@ function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onAp
       <div className="stage-ch-titles" role="radiogroup" aria-label={text('章名', 'Chapter title', '章タイトル')}>
         {option(currentTitle || text('还没有章名', 'No title yet', '章タイトル未設定'), choice === 'current', 'current', text('保持现名', 'Keep current', '今のまま'))}
         {suggested()}
-        <label className="stage-ch-titleoption" htmlFor={ownId}>
+        <div
+          className="stage-ch-titleoption"
+          onClick={event => {
+            if (event.target !== event.currentTarget) return
+            ownInput.current?.focus()
+            onChoose('own')
+          }}
+        >
           <input type="radio" name={name} checked={choice === 'own'} disabled={saving} aria-label={text('用自拟的', 'Use my own', '自分で付けたもの')} onChange={() => onChoose('own')} />
           <input
-            id={ownId}
+            ref={ownInput}
             type="text"
             className="stage-ch-owntitle"
             value={own}
@@ -118,7 +125,7 @@ function TitleChoices({ state, chapterNumber, onSuggest, onChoose, onWrite, onAp
               if (usable(state, chapterNumber)) onApply()
             }}
           />
-        </label>
+        </div>
         {tooLong && <p id={tooLongId} className="stage-ch-titletoolong" role="status">{text('章名太长，请改短一点。', 'Title too long. Please shorten it.', '章タイトルが長すぎます。短くしてください。')}</p>}
       </div>
     </>
