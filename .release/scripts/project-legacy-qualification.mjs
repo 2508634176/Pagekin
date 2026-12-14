@@ -1,15 +1,19 @@
 import { createHash } from 'node:crypto'
-import { cpSync, lstatSync, mkdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
+import { cpSync, lstatSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const scriptPath = fileURLToPath(import.meta.url)
-const MACOS_QUALIFICATION_ENTITIES = new Set(['macos-arm64', 'macos-x64'])
-const packagedMacosEvidence = [
+const packagedEvidence = [
   'qualification/packaged-vector-smoke.json',
   'qualification/packaged-official-homepage-smoke.json',
-  'qualification/macos-dmg-smoke.json',
 ]
+const packagedMacosEvidence = [...packagedEvidence, 'qualification/macos-dmg-smoke.json']
+const PACKAGED_EVIDENCE = new Map([
+  ['windows', packagedEvidence],
+  ['macos-arm64', packagedMacosEvidence],
+  ['macos-x64', packagedMacosEvidence],
+])
 
 function assert(condition, message) {
   if (!condition) throw new Error(message)
@@ -60,7 +64,7 @@ function copyExact(sourceRoot, destinationRoot, relativePath) {
 }
 
 export function projectLegacyQualificationBundle({ platform, version, sourceRoot, outputRoot, profilePath }) {
-  assert(MACOS_QUALIFICATION_ENTITIES.has(platform), 'legacy qualification projection requires a specific macOS architecture entity')
+  assert(PACKAGED_EVIDENCE.has(platform), 'legacy qualification projection requires a supported qualification entity')
   assert(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version), 'version is invalid')
   const resolvedSourceRoot = path.resolve(sourceRoot)
   const resolvedOutputRoot = path.resolve(outputRoot)
@@ -70,7 +74,7 @@ export function projectLegacyQualificationBundle({ platform, version, sourceRoot
     .filter(asset => asset.platform === platform)
     .map(asset => asset.name.replaceAll('{version}', version))
   const acceptance = profile.platforms[platform].acceptanceReceipts.map(relativePath => `qualification/${safeRelativePath(relativePath, 'Acceptance receipt')}`)
-  const evidence = ['qualification/release-contract.json', 'qualification/run-ledger.json', ...acceptance, ...packagedMacosEvidence]
+  const evidence = ['qualification/release-contract.json', 'qualification/run-ledger.json', ...acceptance, ...PACKAGED_EVIDENCE.get(platform)]
   const manifestFile = regularSource(resolvedSourceRoot, 'manifest.json')
   const manifest = JSON.parse(readFileSync(manifestFile, 'utf8'))
   const expectedArchitecture = profile.platforms[platform]?.architectures?.[0]
@@ -84,23 +88,19 @@ export function projectLegacyQualificationBundle({ platform, version, sourceRoot
   assert(JSON.stringify([...manifestEvidence].sort()) === JSON.stringify([...evidence].sort()), 'legacy manifest evidence set does not match release profile')
 
   const files = [...releaseAssets, ...evidence, 'manifest.json', 'SHA256SUMS.txt']
-  const stageRoot = path.join(path.dirname(resolvedOutputRoot), `.${path.basename(resolvedOutputRoot)}-${process.pid}-${Date.now()}`)
-  rmSync(stageRoot, { recursive: true, force: true })
+  mkdirSync(resolvedOutputRoot)
   try {
-    mkdirSync(stageRoot, { recursive: false })
-    for (const relativePath of files) copyExact(resolvedSourceRoot, stageRoot, relativePath)
-    const checksumLines = readFileSync(path.join(stageRoot, 'SHA256SUMS.txt'), 'utf8').trimEnd().split(/\r?\n/)
+    for (const relativePath of files) copyExact(resolvedSourceRoot, resolvedOutputRoot, relativePath)
+    const checksumLines = readFileSync(path.join(resolvedOutputRoot, 'SHA256SUMS.txt'), 'utf8').trimEnd().split(/\r?\n/)
     const checksums = new Map(checksumLines.map(line => {
       const match = /^([a-f0-9]{64}) \*([^\r\n]+)$/.exec(line)
       assert(match, 'legacy checksum table is invalid')
       return [match[2], match[1]]
     }))
     assert(JSON.stringify([...checksums.keys()].sort()) === JSON.stringify([...files.filter(file => file !== 'SHA256SUMS.txt')].sort()), 'legacy checksum set does not match projected files')
-    for (const [relativePath, digest] of checksums) assert(sha256(within(stageRoot, relativePath, 'Projected checksum file')) === digest, `Projected checksum mismatch: ${relativePath}`)
-    rmSync(resolvedOutputRoot, { recursive: true, force: true })
-    renameSync(stageRoot, resolvedOutputRoot)
+    for (const [relativePath, digest] of checksums) assert(sha256(within(resolvedOutputRoot, relativePath, 'Projected checksum file')) === digest, `Projected checksum mismatch: ${relativePath}`)
   } catch (error) {
-    rmSync(stageRoot, { recursive: true, force: true })
+    rmSync(resolvedOutputRoot, { recursive: true, force: true })
     throw error
   }
 }
