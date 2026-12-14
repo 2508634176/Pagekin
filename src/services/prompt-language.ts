@@ -777,3 +777,9 @@ export function promptLanguageText(
 ): string {
   return writingLanguageText(language, zhCNText, enUSText)
 }
+
+export function promptChapterHeading(language: WritingLanguage, chapterNumber: number, title: string, enUSSeparator = ': '): string {
+  return title.trim()
+    ? promptLanguageText(language, `第${chapterNumber}章 ${title}`, `Chapter ${chapterNumber}${enUSSeparator}${title}`)
+    : promptLanguageText(language, `第${chapterNumber}章`, `Chapter ${chapterNumber}`)
+}

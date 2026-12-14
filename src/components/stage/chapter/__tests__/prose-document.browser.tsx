@@ -145,7 +145,7 @@ describe('恢复候选与只读修稿', () => {
     await showCard()
     stored = { ...stored, sourceCurrent: false }
     await act(async () => button('继续编辑')!.click())
-    await vi.waitFor(() => expect(host!.textContent).toContain('恢复稿用不了，蓝图或草稿改过。请重新生成这一章。'))
+    await vi.waitFor(() => expect(host!.textContent).toContain('恢复候选用不了，蓝图或草稿改过。请重新生成这一章。'))
     expect(useEditorStore.getState().tabs).toEqual([])
   })
 
@@ -218,7 +218,7 @@ describe('恢复候选与只读修稿', () => {
       view.dispatch({ changes: { from: view.state.doc.length, insert: '风停了。' } })
     })
     await act(async () => { saveKey(host!.querySelector<HTMLElement>('.cm-content')!) })
-    await vi.waitFor(() => expect(errors).toHaveBeenCalledWith('原来的内容没有改动。恢复稿没能写进作品，请再试一次。'))
+    await vi.waitFor(() => expect(errors).toHaveBeenCalledWith('原来的内容没有改动。恢复候选没能写进作品，请再试一次。'))
     expect(useEditorStore.getState().tabs[0].dirty).toBe(true)
   })
 

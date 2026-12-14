@@ -1478,13 +1478,13 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     })
 
     await expect(command.execute({ step: { id: 'draft-step' }, context, callbacks }))
-      .rejects.toThrow(/恢复候选保存失败.*原来的内容没有改动。恢复稿没能写进作品/u)
+      .rejects.toThrow(/恢复候选保存失败.*原来的内容没有改动。恢复候选没能写进作品/u)
     expect(callbacks.replaceText).toHaveBeenLastCalledWith(expect.stringContaining('正文太短。'))
   })
 
   it.each([
-    ['zh-CN', '恢复稿没有可见正文，没有保存。请写入正文后再保存。'],
-    ['en-US', 'The recovered draft has no visible text, so it was not saved. Add text, then save.'],
+    ['zh-CN', '恢复候选没有可见正文，没有保存。请写入正文后再保存。'],
+    ['en-US', 'The recovery candidate has no visible text, so it was not saved. Add text, then save.'],
   ] as const)('explains a registered code thrown while saving the recovery candidate in %s (#484)', async (uiLocale, expected) => {
     const runtime = fakeRuntime(() => outcome('正文太短。', 'stop'))
     const { invoke, context, callbacks, command } = setup({ runtime, wordsTarget: 500, uiLocale })

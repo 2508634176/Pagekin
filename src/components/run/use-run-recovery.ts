@@ -19,6 +19,7 @@ import { displayedErrorMessage, failureText, resultFailure, titledFailure, title
 import { note, type Failure } from '../../shared/failure'
 import { leaveSettingsThen } from '../settings/unsaved-settings'
 import { actionToast } from '../ui/ActionToast'
+import { toast } from '../ui/Toast'
 import type { MainGenerationRunHandle } from '../../services/generation/generation-runtime'
 import { projectRuns } from './run-output'
 import type { GenerationRecoveryList } from '../../shared/generation-owner-contract'
@@ -206,10 +207,15 @@ export function useRunRecovery(sheet: Extract<StageSheet, { kind: 'run' }>): Run
       if (stillCurrent()) navigator.clipboard.writeText(text).catch(showGenerationFailure)
     },
     copyCandidate: entry => {
-      void readCandidate(entry).then(async candidate => {
+      let fromCard = false
+      void readCandidate(entry).catch(() => {
+        fromCard = true
+        return stillCurrent() ? entry.candidate : undefined
+      }).then(async candidate => {
         if (!candidate) return
         await navigator.clipboard.writeText(candidate.visibleText)
         setCandidateError('')
+        if (fromCard) toast.warning(useLocaleStore.getState().text('已复制卡片上的文字，可能不是最新的。', 'Copied the text on the card. It may not be the latest.', 'カードの文章をコピーしました。最新ではない場合があります。'))
       }).catch(error => {
         if (stillCurrent()) setCandidateError(displayedErrorMessage(currentInterfaceLocale(), error))
       })

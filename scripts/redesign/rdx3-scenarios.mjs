@@ -505,7 +505,7 @@ export const RDX3_SCENARIOS = {
     await shoot('rdx3-inline-confirm-focus')
 
     await runSheet.tab(page, '进行中').click()
-    const card = runSheet.recovery(page).getByRole('article', { name: '原始候选 · 第5章 潮汐表' })
+    const card = runSheet.recovery(page).getByRole('article', { name: '恢复候选 · 第5章 潮汐表' })
     const discard = card.getByRole('button', { name: '放弃…', exact: true })
     const cardBar = card.getByRole('group')
     for (const [key, close] of [['discardMouseKeep', 'keep'], ['discardMouseEsc', 'Escape']]) {

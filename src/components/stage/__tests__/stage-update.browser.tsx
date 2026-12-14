@@ -213,7 +213,7 @@ describe('设置里的关于与更新', () => {
 
   it.each([
     ['en-US', 'If Pagekin has helped you, please star us on GitHub — it means a lot to us', 'Star on GitHub', 'Close', 'Unable to open Pagekin on GitHub. Please try again later.'],
-    ['ja-JP', '書童がお役に立てたなら、GitHub でスターをお願いします。私たちにとって大きな励みになります', 'GitHub でスター', '閉じる', 'GitHubの書童のページを開けませんでした。しばらくしてからもう一度お試しください。'],
+    ['ja-JP', '書童がお役に立てたなら、GitHub でスターをお願いします。私たちにとって大きな励みになります', 'GitHub でスター', '閉じる', 'GitHub の Pagekin のページを開けませんでした。しばらくしてからもう一度お試しください。'],
   ] as const)('%s 界面：文案、按钮、关闭名称和打不开的说明都用界面语言', async (locale, sentence, go, close, error) => {
     useLocaleStore.setState({ interfaceLocale: locale, locale: 'en-US' })
     homepageFails = true
@@ -281,6 +281,6 @@ describe('设置里的关于与更新', () => {
     usePromptLedger.getState().dismissStar()
     await mount(<AboutSection />)
     await click(button('GitHubでStarする'))
-    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('GitHubの書童のページを開けませんでした。しばらくしてからもう一度お試しください。'))
+    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('GitHub の Pagekin のページを開けませんでした。しばらくしてからもう一度お試しください。'))
   })
 })

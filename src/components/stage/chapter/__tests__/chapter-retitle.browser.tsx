@@ -100,7 +100,7 @@ async function moreItems() {
   return [...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent?.trim())
 }
 const RETITLE = '改章名…'
-const RECOVERY_PENDING = '有恢复稿没处理。用完后到「运行」放弃，再改章名。'
+const RECOVERY_PENDING = '有恢复候选没处理。用完后到「运行」放弃，再改章名。'
 const timedOut = (causeCode: string) => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: timeoutNote({
   startedAt: 0, elapsedMs: 1, firstResponseMs: null, lastResponseMs: null, lastOutputMs: null, phase: 'request', endReason: 'failed', visibleEvents: 0, reasoningEvents: 0, causeCode,
 } satisfies GenerationTransportDiagnostics)! })
@@ -555,7 +555,7 @@ describe('改章名', () => {
     await expect.element(own()).toBeVisible()
   })
 
-  it.each(['更多菜单', '定稿确认框'])('有恢复稿没处理，从%s改章名：说明原因和解开的办法，不拟章名，「去运行」打开运行侧页', async entry => {
+  it.each(['更多菜单', '定稿确认框'])('有恢复候选没处理，从%s改章名：说明原因和解开的办法，不拟章名，「去运行」打开运行侧页', async entry => {
     const draft = backend.addDraft({ status: 'draft' })
     backend.state.recoveryCandidates = [{ chapterNumber: 3 }]
     await mount()

@@ -1,6 +1,7 @@
 import { selectCopy } from '../i18n/core'
 import type { InterfaceLocale } from '../i18n/types'
 import { FINALIZE_POST_PROCESS_STEP_NAMES, type FinalizePostProcessStepKey } from './finalization-step-error'
+import type { ImportRunStage } from './import-run'
 
 export type StepCopy = readonly [zhCN: string, enUS: string, jaJP: string]
 
@@ -56,6 +57,17 @@ export function runStepCopy(key: RunStepKey): StepCopy {
 export function runStepName(locale: InterfaceLocale, name: RunStepName): string {
   const [zhCN, enUS, jaJP] = RUN_STEP_NAMES[name.key]
   return selectCopy(locale, zhCN, enUS, jaJP, name.params)
+}
+
+const IMPORT_STAGES_OUTSIDE_RUN: Record<'parsing' | 'prepared' | 'completed', StepCopy> = {
+  parsing: ['读取文件', 'Read files', 'ファイルの読み込み'],
+  prepared: ['等待导入', 'Waiting to import', '取り込み待ち'],
+  completed: ['已完成', 'Completed', '完了'],
+}
+
+export function importStageName(locale: InterfaceLocale, stage: ImportRunStage): string {
+  if (stage === 'parsing' || stage === 'prepared' || stage === 'completed') return selectCopy(locale, ...IMPORT_STAGES_OUTSIDE_RUN[stage])
+  return runStepName(locale, { key: `import.${stage}` })
 }
 
 export function postProcessStepName(locale: InterfaceLocale, key: string, step: { readonly storedLabel: string }): string {
