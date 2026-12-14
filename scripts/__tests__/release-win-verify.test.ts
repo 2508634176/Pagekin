@@ -471,7 +471,9 @@ while (-not (Test-Path -LiteralPath ${quotePowerShell(descendantExitPath)})) { S
 exit ${descendantExitCode}`, 'utf16le').toString('base64')
   const waitingDescendant = `Start-Process -FilePath powershell.exe -ArgumentList @('-NoProfile', '-EncodedCommand', '${descendantCommand}') | Out-Null
 while (-not (Test-Path -LiteralPath ${quotePowerShell(descendantReadyPath)})) { Start-Sleep -Milliseconds 5 }`
-  const instantDescendant = `$descendant = Start-Process -FilePath cmd.exe -ArgumentList '/d /c exit ${descendantExitCode}' -WindowStyle Hidden -PassThru
+  const instantDescendant = `$start = New-Object System.Diagnostics.ProcessStartInfo 'cmd.exe', '/d /c exit ${descendantExitCode}'
+$start.UseShellExecute = $false
+$descendant = [System.Diagnostics.Process]::Start($start)
 [System.IO.File]::WriteAllText(${quotePowerShell(`${descendantReadyPath}.tmp`)}, $descendant.Id)
 [System.IO.File]::Move(${quotePowerShell(`${descendantReadyPath}.tmp`)}, ${quotePowerShell(descendantReadyPath)})
 while (-not (Test-Path -LiteralPath ${quotePowerShell(descendantExitPath)})) { Start-Sleep -Milliseconds 5 }`
