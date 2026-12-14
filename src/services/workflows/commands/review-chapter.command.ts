@@ -41,7 +41,8 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
     }, dependencies)
   }
 
-  protected override readonly receiptFailureNote = (receipt: BoundedCompletion['receipt']) => reviewTransportNote(receipt?.diagnostics)
+  protected override readonly receiptFailureNote = (receipt: BoundedCompletion['receipt']) =>
+    this.tooSlowNote(receipt?.failureCode) ?? reviewTransportNote(receipt?.diagnostics)
 
   protected async generateAndCommit(prepared: PreparedReviewRevisionContext, params: CommandExecuteParams) {
     if (canCommitRecoveredReview(this.recovery)) return this.commitReview(prepared, params)

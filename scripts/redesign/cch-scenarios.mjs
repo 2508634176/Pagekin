@@ -60,7 +60,7 @@ function addUnreadableSiblingRun(projectRoot, chapter) {
 
 const notice = (page, role) => stage.root(page).locator(`[data-testid="project-backup-panel"] p[role="${role}"]`)
 
-async function exportOnce(context, archive, { settings, page: pageName, button }, role, expected) {
+export async function exportOnce(context, archive, { settings, page: pageName, button }, role, expected) {
   const { app, page } = context
   await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }) }, archive)
   await stage.root(page).getByRole('navigation', { name: settings }).getByRole('button', { name: pageName, exact: true }).click()
@@ -83,7 +83,7 @@ async function switchLocale(page, from, to) {
   await page.waitForFunction(lang => document.documentElement.lang === lang, to)
 }
 
-const ZH = { settings: '设置分组', page: '项目备份', button: '导出本地存档' }
+export const ZH = { settings: '设置分组', page: '项目备份', button: '导出本地存档' }
 const EN = { settings: 'Settings sections', page: 'Project backup', button: 'Export local archive' }
 const JA = { settings: '設定グループ', page: 'プロジェクトのバックアップ', button: 'ローカルアーカイブをエクスポート' }
 const SHA = '[0-9a-f]{64}'
