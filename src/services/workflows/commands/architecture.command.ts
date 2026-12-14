@@ -1718,6 +1718,10 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
             ? note('第 {from} 章已有大纲，请从第 {continueFrom} 章接着生成。',
               'Chapter {from} already has an outline. Continue from chapter {continueFrom}.',
               '第{from}章のアウトラインは作成済みです。第{continueFrom}章から続けてください。', chapters)
+            : coveredTo <= 0
+            ? note('还没有分章大纲，请从第 1 章开始。',
+              'There is no chapter outline yet. Start from chapter 1.',
+              '章ごとのアウトラインがまだありません。第 1 章から始めてください。')
             : note('大纲只到第 {coveredTo} 章，请从第 {continueFrom} 章开始。',
               'The outline ends at chapter {coveredTo}. Start from chapter {continueFrom}.',
               'アウトラインは第{coveredTo}章までです。第{continueFrom}章から始めてください。', chapters) })

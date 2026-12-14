@@ -9,7 +9,12 @@ interface AdviceRule {
 const WEB_PAGE = /^\s*<(?:!doctype|html)\b/iu
 const NO_FUNDS = /(?<![a-z])balance(?![a-z])|insufficient[_ ](?:\w+[_ ])?(?:quota|credits?|funds)|余额|额度不足|欠费/iu
 const MENTIONS_MODEL = /(?<!\/[^\s"]*)model/iu
-const NO_SUCH_MODEL = new RegExp(String.raw`${MENTIONS_MODEL.source}(?:[_ ]not[_ ](?:found|exist)|\b.{0,80}\bdoes not exist)`, 'iu')
+const NOT_CHINESE = String.raw`[^\p{Script=Han}，。；]{0,80}`
+const NO_SUCH_MODEL = new RegExp([
+  String.raw`${MENTIONS_MODEL.source}(?:[_ ]not[_ ](?:found|exist)|\b.{0,80}\bdoes not exist)`,
+  `模型(?:名称|代码)?${NOT_CHINESE}不存在`,
+  `没有(?:找到)?(?:这个|该|名为)?${NOT_CHINESE}的?模型`,
+].join('|'), 'iu')
 const notServerFault = (status: number) => status < 500
 const is = (...statuses: number[]) => (status: number) => statuses.includes(status)
 
