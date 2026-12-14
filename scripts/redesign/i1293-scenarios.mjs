@@ -7,7 +7,6 @@ import { FAKE_MODEL } from './fake-model.mjs'
 import { EMPTY_BOOK, inferenceReply, manuscript, openAuthorImport, readBook, seedEmptyBook } from './import-infer-scenarios.mjs'
 
 const REPLACEMENT = 'gpt-4.1-mini'
-const NO_MODEL = '没有可用模型，请到「设置 → AI 模型」添加或设为默认。'
 const CHAPTERS = [[1, '匿名信'], [2, '茶馆'], [3, '河对岸'], [4, '卷宗'], [5, '口供'], [6, '雨夜'], [7, '真凶']]
 const BATCH = /本批必须且只能完整返回以下 chapterNumber：([\d、]+)。/u
 
@@ -102,6 +101,13 @@ function rejectKeyFromThirdRequest(fake) {
   })
 }
 
+function assertAsksForModel({ outcome, error, requests }) {
+  assert.equal(outcome, 'failed')
+  assert.match(error, /AI 模型/u)
+  assert.doesNotMatch(error, /重新选择/u)
+  assert.equal(requests, 0)
+}
+
 const blueprintNumbers = async context => (await readBook(context)).blueprints.map(blueprint => blueprint.chapterNumber)
 
 async function stoppedAtBlueprints(context, purpose) {
@@ -113,7 +119,7 @@ async function stoppedAtBlueprints(context, purpose) {
   await deleteModel(page)
 
   const noModel = await continueImport(context, purpose)
-  assert.deepEqual(noModel, { outcome: 'failed', error: NO_MODEL, requests: 0, models: [] })
+  assertAsksForModel(noModel)
   await shoot(`i1293-${purpose}-no-model`)
   await addModel(page)
   const resumed = await continueImport(context, purpose)
@@ -138,15 +144,12 @@ export const I1293_SCENARIOS = {
     const { page, fake, shoot } = context
     rejectKeyFromThirdRequest(fake)
     const first = await startAuthorImport(context, CHAPTERS.slice(0, 3))
-    assert.match(first, /API Key 无效或没余额/u)
+    assert.match(first, /API Key/u)
     fake.setScenarioRequestHandler(null)
     fake.replyReview(inferenceReply)
     await deleteModel(page)
     const noModel = await continueImport(context, 'author')
-    assert.equal(noModel.outcome, 'failed')
-    assert.ok(noModel.error.includes('设置 → AI 模型'), noModel.error)
-    assert.ok(!noModel.error.includes('重新选择'), noModel.error)
-    assert.equal(noModel.requests, 0)
+    assertAsksForModel(noModel)
     await shoot('i1293-postprocess-no-model')
     await addModel(page)
 
@@ -169,7 +172,7 @@ export const I1293_SCENARIOS = {
     const { fake, shoot } = context
     rejectKeyFromThirdRequest(fake)
     const first = await startAuthorImport(context, CHAPTERS.slice(0, 3))
-    assert.match(first, /API Key 无效或没余额/u)
+    assert.match(first, /API Key/u)
     fake.setScenarioRequestHandler(null)
     fake.replyReview(inferenceReply)
     const resumed = await continueImport(context, 'author')

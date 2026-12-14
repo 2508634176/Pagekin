@@ -6,6 +6,7 @@ import { InferGlobalSettingsCommand, InferBlueprintsPerChapterCommand, importGen
 import { useProjectStore } from '../../../../stores/project-store'
 import { useLLMStore } from '../../../../stores/llm-store'
 import type { WorkflowContext } from '../../../../stores/workflow-store'
+import { errorCodeOf } from '../../../../i18n/app-errors'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
 
 const oldProject = useProjectStore.getState().currentProject
@@ -109,6 +110,40 @@ it.each(['global', 'style', 'blueprints'] as const)('%s 恢复使用 main 冻结
   if (stage === 'style') { expect(tasks[0]).toContain('第1章 冻结章节'); expect(tasks[0]).not.toContain('  不可替换') }
   expect(context.generationModelId).toBe('原模型')
   expect(invoke.mock.calls.some(([channel]) => channel === 'generation:begin')).toBe(false)
+})
+
+it.each(['global', 'blueprints'] as const)('#1293 %s 还差一次请求时原来的模型已被删：命令停下并带着原错误码，不再发别的请求', async stage => {
+  const session = { projectId: '导入项目', leaseId: '当前会话', projectPath: 'C:/合成导入' }
+  const handle = { projectId: session.projectId, epoch: session.leaseId, rootActionId: '原导入预算', runId: '原阶段运行' }
+  const slot = { runId: '持久导入', stage, batchId: stage === 'blueprints' ? 'chapters:1:2' : 'done' }
+  const view = { handle, status: 'running', nonReplayable: false, artifacts: [], budget: { maxAttempts: 32, maxRequestedOutputTokens: 2000000, maxRequestedOutputTokensPerAttempt: 32768, deadlineAt: 9999999999999 } }
+  const key = stage === 'global' ? 'infer_novel_config_with_vectors' : 'infer_single_chapter_blueprint'
+  const chapters = [1, 2].map(number => ({ number, title: `第${number}章`, content: '冻结正文', wordCount: 4, contentFingerprint: 'b'.repeat(64) }))
+  const frozenContext = { slot, manifestFingerprint: 'a'.repeat(64), totalChapters: 2, totalWords: 8, core: { genre: '冻结类型' }, chapters,
+    prompts: { [key]: { key, name: '冻结模板', content: '模板 {{sample_content}} {{chapter_content}}', systemRole: '身份' } } }
+  useProjectStore.setState({ currentProject: { id: session.projectId, sessionLease: session.leaseId, path: session.projectPath, novelConfig: {} } as never })
+  const context: WorkflowContext = { runId: '界面运行', projectPath: session.projectPath, projectSession: session, writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), cancelled: false,
+    data: { importGenerationSlot: slot, importRunExecution: { ownerId: '当前执行' }, chapters } }
+  const dangling = validInference()
+  dangling.characterCards[0]!.relationships = [{ target: '没有卡的人', relation: '旧识' }] as never
+  let requests = 0
+  vi.stubGlobal('window', { aiNovelAPI: { on: () => () => {}, invoke: async (channel: string) => {
+    if (channel === 'import-generation:read') return { view, modelId: '已删的模型', frozenContext }
+    if (channel === 'generation:read') return view
+    if (channel === 'db:character-roster-read') return { status: 'ready', revision: 7, entries: [] }
+    if (channel === 'kb:search') return { success: true, data: [] }
+    if (channel !== 'import-generation:execute') throw new Error(`不该调用 ${channel}`)
+    requests += 1
+    if (requests > 1) throw new Error("Error invoking remote method 'import-generation:execute': Error: GENERATION_MODEL_MISSING")
+    const content = stage === 'global' ? JSON.stringify(dangling) : '不可解析的候选'
+    return { run: view, outcome: { status: 'completed', content, finishReason: 'stop',
+      receipt: { finishReason: 'stop', visibleArtifact: fixtureArtifact(1, content), budget: { attempt: 1, maxAttempts: 32 } } } }
+  } } })
+  const command = stage === 'global' ? new InferGlobalSettingsCommand() : new InferBlueprintsPerChapterCommand()
+
+  const failure = await command.execute({ step: {} as never, context, callbacks: { log: vi.fn(), appendText: vi.fn(), setProgress: vi.fn() } }).catch((error: unknown) => error)
+  expect(errorCodeOf(failure)).toBe('GENERATION_MODEL_MISSING')
+  expect(requests).toBe(2)
 })
 
 it('导入 slot 缺执行权限或阶段不符时拒绝', () => {

@@ -1266,10 +1266,13 @@ it('#1293 章节要点开了运行还没发请求时模型被删：换现在选�
 })
 
 it('#1293 模型被删、现在也没有可用模型：开不了新运行，报没有模型', async () => {
- const f = fixture(reply('林岚进入北塔。'))
+ const f = fixture(async () => { throw new Error('GENERATION_PROVIDER_AUTH_FAILED') })
  const slot: FinalizationGenerationSlot = { source: f.prepared.context.source, stepKey: 'chapter_notes' }
- expect(() => f.owner.beginFinalizationGeneration({ slot, modelId: '' })).toThrow('GENERATION_MODEL_REQUIRED')
- expect(f.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck().get()).toBe(0)
+ const failed = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' }).view.handle
+ await f.owner.executeFinalizationGeneration({ handle: failed })
+ f.removeModel('synthetic')
+ expect(() => f.reopen().beginFinalizationGeneration({ slot, modelId: '', retryRunId: failed.runId })).toThrow('GENERATION_MODEL_REQUIRED')
+ expect(f.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck().get()).toBe(1)
 })
 
 it('#1293 批量写作里的定稿后处理不放宽：模型被删后仍按来源变化处理', async () => {
@@ -1279,4 +1282,17 @@ it('#1293 批量写作里的定稿后处理不放宽：模型被删后仍按来�
  f.removeModel('synthetic')
  expect(f.owner.readFinalizationGeneration({ slot: f.slot })?.sourceStatus).toBe('conflict')
  expect(() => f.owner.commitFinalizationGeneration(f.commitRequest)).toThrow('GENERATION_MODEL_MISSING')
+ const runs = f.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck()
+ const before = runs.get()
+ const parentRootActionId = f.commitRequest.handle.rootActionId
+ expect(f.owner.beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic-b', parentRootActionId })).toMatchObject({ modelId: 'synthetic', sourceStatus: 'conflict' })
+ expect(runs.get()).toBe(before)
+})
+
+it('#1293 批量写作里的章节要点已写入后模型被删：角色状态不换成别的模型', async () => {
+ const f = await generated('chapter_notes')
+ f.owner.commitFinalizationGeneration(f.commitRequest)
+ f.db.prepare("UPDATE generation_roots SET action_json=json_set(action_json,'$.operation','batch-chapters') WHERE root_action_id=?").run(f.commitRequest.handle.rootActionId)
+ f.removeModel('synthetic')
+ expect(() => f.owner.beginFinalizationGeneration({ slot: { ...f.slot, stepKey: 'character_cards' }, modelId: 'synthetic-b' })).toThrow('MODEL_NOT_FOUND')
 })

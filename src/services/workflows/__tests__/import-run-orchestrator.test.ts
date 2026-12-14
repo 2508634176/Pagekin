@@ -1149,7 +1149,7 @@ describe('ImportRunOrchestrator failure copy follows the import run locale', () 
 
     await expect(new ImportRunOrchestrator(deps).executeStage('run-1', 'global', 'test-runner', { cancelled: false }, callbacks)).rejects.toThrow('GENERATION_MODEL_REQUIRED')
     expect(deps.inferGlobal).toHaveBeenCalledTimes(2)
-    expect(storedText(getRun(), 'zh-CN')).toContain('设置 → AI 模型')
+    expect(storedText(getRun(), 'zh-CN')).toBe(failureText(shown('zh-CN'), { code: 'GENERATION_MODEL_REQUIRED' }))
   })
 
   describe('失败记录存码与目录键，不存句子（#942）', () => {

@@ -39,6 +39,7 @@ import { createRepairFinalizeWorkflow } from '../../chapter-workflow'
 import { createImportWorkflow } from '../../import-workflow'
 import type { ImportRunSnapshot } from '../../../../shared/import-run'
 import { getChapterFinalizeScope, readPostProcessStatus } from '../../workflow-utils'
+import { zhCN } from '../../../../i18n/messages/zh-CN'
 import { FinalizationRepository } from '../../../../../electron/repositories/finalization-repository'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
 type ModelMessages = Parameters<FakeGenerateStream>[0]
@@ -1648,12 +1649,25 @@ describe('#1293 导入作者原稿：定稿后处理失败后继续导入', () =
     useModels()
 
     const missing = await continueImport()
-    expect(missing).toContain('设置 → AI 模型')
-    expect(missing).not.toContain('重新选择')
+    expect(missing).toContain(zhCN['error.generationModelMissing'])
     expect(models).toEqual([])
     expect(stored).toBeDefined()
 
     useModels('post-model')
+    expect(await continueImport()).toBeUndefined()
+    expect(models).toEqual(['post-model', 'post-model', 'post-model', 'post-model'])
+    expect(completed).toEqual(['chapter:2', 'chapter:3'])
+  })
+
+  it('旧版已经记下「定稿或模型设置改过」而卡住的导入：选好新模型后继续导入能做完', async () => {
+    keyRejected = true
+    await continueImport()
+    keyRejected = false
+    getProjectDb()!.prepare("UPDATE post_process_steps SET error_msg='FINALIZATION_GENERATION_SOURCE_CHANGED' WHERE step_key='chapter_notes'").run()
+    expect((await stepsOf(2))?.chapter_notes).toMatchObject({ ok: false, error: 'FINALIZATION_GENERATION_SOURCE_CHANGED' })
+    removedModels.add('test-model')
+    useModels('post-model')
+
     expect(await continueImport()).toBeUndefined()
     expect(models).toEqual(['post-model', 'post-model', 'post-model', 'post-model'])
     expect(completed).toEqual(['chapter:2', 'chapter:3'])
