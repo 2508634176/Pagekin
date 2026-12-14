@@ -298,6 +298,29 @@ describe('改章名', () => {
     expect(titleInLibrary()).toBe('我自己的章名')
   })
 
+  it('自拟那一行：单选钮和输入框不在同一个标签里，各有自己的名称', async () => {
+    await openRetitle()
+    expect([...document.querySelectorAll('.stage-ch-titles label')].filter(label => label.querySelectorAll('input').length > 1)).toEqual([])
+    await expect.element(ownRadio()).toBeVisible()
+    await expect.element(own()).toBeVisible()
+  })
+
+  it('自拟那一行：点单选钮或用方向键选中时光标留在单选钮上，Tab 才进输入框', async () => {
+    await openRetitle()
+    await userEvent.click(ownRadio())
+    await expect.element(ownRadio()).toBeChecked()
+    expect(document.activeElement).toBe(ownRadio().element())
+    await userEvent.keyboard('{ArrowUp}')
+    await expect.element(ownRadio()).not.toBeChecked()
+    await userEvent.keyboard('{ArrowDown}')
+    await expect.element(ownRadio()).toBeChecked()
+    expect(document.activeElement).toBe(ownRadio().element())
+    await userEvent.keyboard('{Tab}')
+    expect(document.activeElement).toBe(own().element())
+    await userEvent.keyboard('末班')
+    await expect.element(own()).toHaveValue('末班')
+  })
+
   it('候选晚到时，写的字、选中项和焦点都不变；点候选不改写的字', async () => {
     let answer!: (titles: string[]) => void
     modelReplies(() => new Promise(resolve => { answer = resolve }))
