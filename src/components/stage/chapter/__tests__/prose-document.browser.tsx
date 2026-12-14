@@ -34,13 +34,19 @@ const candidate = {
 let root: Root | undefined
 let host: HTMLDivElement | undefined
 let invoke: ReturnType<typeof vi.fn<(channel: string, ...args: unknown[]) => Promise<unknown>>>
+let stored: RecoveryCandidate
 
 beforeEach(() => {
+  stored = candidate
   invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
-    if (channel === 'db:recovery-candidate-list') return [candidate]
+    if (channel === 'db:recovery-candidate-list') return [stored]
     if (channel === 'generation:list-batches' || channel === 'generation:list' || channel === 'skills:list-user') return []
     if (channel === 'fs:check-exists') return false
-    if (channel === 'db:recovery-candidate-update') return { success: true, candidate: { ...candidate, visibleText: args[1] as string } }
+    if (channel === 'db:recovery-candidate-update') {
+      if (!stored.sourceCurrent) return { success: false, failure: { code: 'RECOVERY_CANDIDATE_SOURCE_CHANGED' } }
+      stored = { ...stored, visibleText: args[1] as string }
+      return { success: true, candidate: stored }
+    }
     throw new Error(`未配置调用：${channel}`)
   })
   Object.defineProperty(window, 'aiNovelAPI', { configurable: true, value: { invoke, on: () => () => {} } })
@@ -69,7 +75,80 @@ const saveKey = (target: HTMLElement) => target.dispatchEvent(new KeyboardEvent(
 const writes = () => invoke.mock.calls.filter(([channel]) => channel === 'db:recovery-candidate-update'
   || channel === 'fs:write-file' || channel.startsWith('db:draft-') || channel.startsWith('kb:'))
 
+const editorView = () => EditorView.findFromDOM(host!.querySelector<HTMLElement>('.cm-editor')!)!
+const rewrite = (text: string) => act(async () => {
+  const view = editorView()
+  view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: text } })
+})
+const showCard = async () => {
+  await act(async () => useStageStore.setState({ sheet: { kind: 'run', tab: 'history' } }))
+  await act(async () => useStageStore.setState({ sheet: { kind: 'run', tab: 'active' } }))
+  await vi.waitFor(() => expect(button('继续编辑')).toBeTruthy())
+}
+const continueFromCard = async () => {
+  await act(async () => button('继续编辑')!.click())
+  await vi.waitFor(() => expect(button('继续编辑')).toBeUndefined())
+}
+const openFromCard = async () => {
+  await act(async () => root!.render(<StageWorkspace library={false} focus={false} />))
+  await showCard()
+  await continueFromCard()
+  await vi.waitFor(() => expect(host!.querySelector('.cm-editor')).not.toBeNull())
+}
+const saveWhileCardShows = async (text: string) => {
+  await showCard()
+  await rewrite(text)
+  await act(async () => { saveKey(host!.querySelector<HTMLElement>('.cm-content')!) })
+  await vi.waitFor(() => expect(stored.visibleText).toBe(text))
+}
+
 describe('恢复候选与只读修稿', () => {
+  it('卡片回来后在编辑标签里存了新内容，再点「继续编辑」，库里和标签里都是新内容', async () => {
+    await openFromCard()
+    await saveWhileCardShows('林岚把钟声记进了日志。')
+    await continueFromCard()
+    expect(stored.visibleText).toBe('林岚把钟声记进了日志。')
+    expect(useEditorStore.getState().tabs).toMatchObject([{ content: '林岚把钟声记进了日志。', dirty: false }])
+    expect(editorView().state.doc.toString()).toBe('林岚把钟声记进了日志。')
+  })
+
+  it('存了新内容再关掉标签，点「继续编辑」打开的是新内容', async () => {
+    await openFromCard()
+    await saveWhileCardShows('林岚把钟声记进了日志。')
+    await act(async () => useEditorStore.setState({ tabs: [], activeTabId: null }))
+    await continueFromCard()
+    expect(stored.visibleText).toBe('林岚把钟声记进了日志。')
+    expect(useEditorStore.getState().tabs).toMatchObject([{ content: '林岚把钟声记进了日志。', savedContent: '林岚把钟声记进了日志。' }])
+  })
+
+  it('编辑标签里有没保存的改动时点「继续编辑」，切到那个标签，改动还在，库里不变', async () => {
+    await openFromCard()
+    await showCard()
+    await rewrite('还没保存的一句。')
+    await act(async () => useEditorStore.setState({ activeTabId: null }))
+    await continueFromCard()
+    expect(useEditorStore.getState()).toMatchObject({ activeTabId: expect.stringContaining('recovery:candidate-1'), tabs: [{ content: '还没保存的一句。', dirty: true }] })
+    expect(stored.visibleText).toBe(candidate.visibleText)
+    expect(writes()).toEqual([])
+  })
+
+  it('卡片回来后在编辑标签里存了新内容，点「复制」复制的是新内容', async () => {
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    await openFromCard()
+    await saveWhileCardShows('林岚把钟声记进了日志。')
+    await act(async () => button('复制')!.click())
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('林岚把钟声记进了日志。'))
+  })
+
+  it('卡片显示之后蓝图或草稿改过，点「继续编辑」不打开，说明原因', async () => {
+    await act(async () => root!.render(<StageWorkspace library={false} focus={false} />))
+    await showCard()
+    stored = { ...stored, sourceCurrent: false }
+    await act(async () => button('继续编辑')!.click())
+    await vi.waitFor(() => expect(host!.textContent).toContain('恢复稿用不了，蓝图或草稿改过。请重新生成这一章。'))
+    expect(useEditorStore.getState().tabs).toEqual([])
+  })
+
   it('运行侧页「继续编辑」打开的恢复候选在新外壳里可编辑，保存只写回这份候选，不碰正式草稿', async () => {
     await act(async () => useStageStore.setState({ sheet: { kind: 'run', tab: 'active' } }))
     await act(async () => root!.render(<StageWorkspace library={false} focus={false} />))
@@ -88,7 +167,6 @@ describe('恢复候选与只读修稿', () => {
     await act(async () => { saveKey(host!.querySelector<HTMLElement>('.cm-content')!) })
     await vi.waitFor(() => expect(useEditorStore.getState().tabs[0]).toMatchObject({ dirty: false, savedContent: '潮水退去，林岚听见钟声。' }))
     expect(writes().map(([channel, ...args]) => [channel, args[0], args[1]])).toEqual([
-      ['db:recovery-candidate-update', 'candidate-1', '潮水退去，钟声早了一刻。'],
       ['db:recovery-candidate-update', 'candidate-1', '潮水退去，林岚听见钟声。'],
     ])
   })
