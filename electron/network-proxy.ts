@@ -65,9 +65,22 @@ export function applySavedNetworkProxy(): void {
   }
 }
 
-type ConnectFailure = { syscall?: unknown; address?: unknown; port?: unknown; hostname?: unknown; errors?: ConnectFailure[] }
+export const networkProxyInUse = (): boolean => installed !== null
 
-export function failedAtProxy(error: unknown): boolean {
+type ConnectFailure = { syscall?: unknown; address?: unknown; port?: unknown; hostname?: unknown; errors?: ConnectFailure[] }
+type ProxyRefusal = { code?: unknown; cause?: { message?: unknown } }
+type ProxyFailureCode = 'PROXY_UNREACHABLE' | 'PROXY_LOGIN_REQUIRED'
+
+const HTTP_PROXY_LOGIN = /^Proxy response \(407\)/u
+const SOCKS_PROXY_LOGIN = 'UND_ERR_SOCKS5_AUTH_REJECTED'
+
+export function proxyFailureCode(error: unknown): ProxyFailureCode | undefined {
+  const refusal = (error as { cause?: ProxyRefusal } | null)?.cause
+  if (networkProxyInUse() && (refusal?.code === SOCKS_PROXY_LOGIN || HTTP_PROXY_LOGIN.test(String(refusal?.cause?.message)))) return 'PROXY_LOGIN_REQUIRED'
+  return failedAtProxy(error) ? 'PROXY_UNREACHABLE' : undefined
+}
+
+function failedAtProxy(error: unknown): boolean {
   const proxy = installed
   const cause = (error as { cause?: ConnectFailure } | null)?.cause
   if (!proxy || !cause) return false

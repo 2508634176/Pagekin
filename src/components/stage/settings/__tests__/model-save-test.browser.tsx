@@ -91,6 +91,17 @@ function heldTest() {
   return (result: ConnectionTestResult) => act(async () => finish(result))
 }
 
+const editSaved = async () => {
+  await mount([SAVED])
+  await click('编辑「主力」')
+}
+const openRerank = async () => {
+  useLayoutStore.setState({ settingsSection: 'embedding' })
+  await mount([BGE, RERANK])
+  await act(async () => host!.querySelector<HTMLButtonElement>('.stage-set-rerank-head')!.click())
+  await click('编辑「重排」')
+}
+
 beforeEach(() => {
   resetPromptLedger()
   saves = []
@@ -165,11 +176,6 @@ describe('第一次加模型（#1250 F2）', () => {
 })
 
 describe('保存前先测连接（#1250 F2）', () => {
-  const editSaved = async () => {
-    await mount([SAVED])
-    await click('编辑「主力」')
-  }
-
   it('测试失败：表单和原因留着，没有保存；「改一下再试」把光标放进 Key；「仍然保存」不再测，存完有 Star 条、没有「已连通」', async () => {
     testConnection.mockResolvedValue(KEY_REJECTED)
     await editSaved()
@@ -390,13 +396,6 @@ describe('保存前先测连接（#1250 F2）', () => {
     expect(stars()).toHaveLength(1)
   })
 
-  const openRerank = async () => {
-    useLayoutStore.setState({ settingsSection: 'embedding' })
-    await mount([BGE, RERANK])
-    await act(async () => host!.querySelector<HTMLButtonElement>('.stage-set-rerank-head')!.click())
-    await click('编辑「重排」')
-  }
-
   it('重排模型测通后也写「已连通」，不加 Star 条；「仍然保存」不写', async () => {
     await openRerank()
     await click('保存配置')
@@ -442,5 +441,53 @@ describe('保存前先测连接（#1250 F2）', () => {
     await click('保存配置')
     await click('改一下再试')
     expect(document.activeElement).toBe(field())
+  })
+})
+
+describe('连不上时去填代理（#1250 F7）', () => {
+  const HINT = '用代理软件上网的话，请到「设置 → 网络代理」填写地址。'
+  const CANT_CONNECT: ConnectionTestResult = { success: false, failure: { code: 'CONNECTION_TIMED_OUT' }, suggestProxy: true }
+  const section = () => useLayoutStore.getState().settingsSection
+  async function failIn(openForm: () => Promise<void>, result: ConnectionTestResult) {
+    testConnection.mockResolvedValue(result)
+    await openForm()
+    await click('测试连接')
+  }
+  const openEmbedding = async () => {
+    useLayoutStore.setState({ settingsSection: 'embedding' })
+    await mount([BGE])
+    await click('编辑「BGE」')
+  }
+
+  it.each([['AI 模型', editSaved], ['检索模型', openEmbedding], ['重排模型', openRerank]] as const)('%s：有提示，按「设置代理」打开网络代理页', async (_name, openForm) => {
+    await failIn(openForm, CANT_CONNECT)
+    expect(host!.textContent).toContain(HINT)
+    await click('设置代理')
+    expect(section()).toBe('proxy')
+  })
+
+  it('没有建议代理时，提示和按钮都没有', async () => {
+    await failIn(editSaved, KEY_REJECTED)
+    expect(host!.textContent).not.toContain(HINT)
+    expect(button('设置代理')).toBeUndefined()
+  })
+
+  it.each(['PROXY_UNREACHABLE', 'PROXY_LOGIN_REQUIRED'] as const)('%s：说明里已指到网络代理，只给按钮', async code => {
+    await failIn(editSaved, { success: false, failure: { code } })
+    expect(host!.textContent).not.toContain(HINT)
+    await click('设置代理')
+    expect(section()).toBe('proxy')
+  })
+
+  it('表单改过没保存：先问要不要放弃；继续编辑就留在原处，内容都在', async () => {
+    await failIn(editSaved, CANT_CONNECT)
+    await type(keyInput(), 'sk-typed')
+    await click('测试连接')
+    await click('设置代理')
+    expect(document.body.textContent).toContain('放弃未保存的修改？')
+    expect(section()).toBe('llm')
+    await click('继续编辑')
+    expect(section()).toBe('llm')
+    expect(keyInput().value).toBe('sk-typed')
   })
 })

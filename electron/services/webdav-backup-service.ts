@@ -4,13 +4,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 
 import { normalizeWebDavEndpoint } from './cloud-credential-store'
-import { failedAtProxy } from '../network-proxy'
+import { proxyFailureCode } from '../network-proxy'
 
 export type WebDavBackupErrorCode =
   | 'WEBDAV_INPUT_INVALID'
   | 'WEBDAV_AUTH'
   | 'WEBDAV_NETWORK'
   | 'WEBDAV_PROXY_UNREACHABLE'
+  | 'WEBDAV_PROXY_LOGIN_REQUIRED'
   | 'WEBDAV_NOT_FOUND'
   | 'WEBDAV_REMOTE_CONFLICT'
   | 'WEBDAV_REMOTE_INVALID'
@@ -505,7 +506,8 @@ export class WebDavBackupService {
       })
     } catch (error) {
       if (signal?.aborted) fail('WEBDAV_CANCELLED')
-      fail(failedAtProxy(error) ? 'WEBDAV_PROXY_UNREACHABLE' : 'WEBDAV_NETWORK')
+      const proxyFailure = proxyFailureCode(error)
+      fail(proxyFailure ? `WEBDAV_${proxyFailure}` : 'WEBDAV_NETWORK')
     }
   }
 

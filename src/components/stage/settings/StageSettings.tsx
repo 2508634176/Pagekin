@@ -7,7 +7,7 @@ import ProjectBackupPanel from '../../backups/ProjectBackupPanel'
 import ProjectSettingsLock from '../../settings/ProjectSettingsLock'
 import PromptSettings from '../../settings/PromptSettings'
 import SkillSettings from '../../settings/SkillSettings'
-import { leaveSettings, settleSettingsLeave, useSettingsLeave, useSettingsLeaveHost, type SettingsLeaveKind } from '../../settings/unsaved-settings'
+import { leaveSettings, showSettingsPage, settleSettingsLeave, useSettingsLeave, useSettingsLeaveHost, type SettingsLeaveKind } from '../../settings/unsaved-settings'
 import { Button } from '../../ui/Button'
 import { DangerConfirm } from '../../ui/DangerConfirm'
 import { ErrorBoundary } from '../../ErrorBoundary'
@@ -36,8 +36,6 @@ function RequiredMark({ state, decorative }: { state: RequiredState; decorative?
   return <span className="stage-set-required" data-missing={state.missing || undefined} aria-hidden={decorative || undefined}>{state.label}</span>
 }
 
-const showPage = (id: SettingsSection) => leaveSettings(() => useLayoutStore.setState({ settingsSection: id }))
-
 function SettingsLink({ spec, current }: { spec: SettingsPageSpec; current: SettingsSection }) {
   const text = useLocaleStore(s => s.text)
   const required = useRequiredState(spec)
@@ -47,7 +45,7 @@ function SettingsLink({ spec, current }: { spec: SettingsPageSpec; current: Sett
       className="stage-set-link"
       aria-current={spec.id === current ? 'page' : undefined}
       aria-description={required?.label}
-      onClick={() => { if (spec.id !== current) showPage(spec.id) }}
+      onClick={() => { if (spec.id !== current) showSettingsPage(spec.id) }}
     >
       <span className="stage-set-link-name">{text(...spec.name)}</span>
       {required && <RequiredMark state={required} decorative />}
@@ -160,7 +158,7 @@ export default function StageSettings({ library }: { library: boolean }) {
           className="stage-select stage-set-pages"
           aria-label={text('切换设置页', 'Switch settings page', '設定ページを切り替える')}
           value={page}
-          onChange={event => showPage(event.target.value as SettingsSection)}
+          onChange={event => showSettingsPage(event.target.value as SettingsSection)}
         >
           {SETTINGS_GROUPS.map(group => (
             <optgroup key={group.id} label={text(...group.name)}>

@@ -4,11 +4,10 @@ import type { ModelProfile } from '../../../shared/ipc-channels'
 import { modelProtocolTraits } from '../../../shared/model-protocols'
 import { MODEL_STAGES, routeStageModel } from '../../../shared/model-stage-routing'
 import { BUILTIN_PRESETS } from '../../../shared/provider-presets'
-import { useLayoutStore } from '../../../stores/layout-store'
 import { useLLMStore } from '../../../stores/llm-store'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { openModelProviderResource } from '../../settings/model-provider-resource'
-import { leaveSettings, useUnsavedSettings } from '../../settings/unsaved-settings'
+import { showSettingsPage, useUnsavedSettings } from '../../settings/unsaved-settings'
 import { ModelForm } from '../../settings/ModelForm'
 import { useModelSection } from '../../settings/use-model-section'
 import { Button } from '../../ui/Button'
@@ -89,7 +88,7 @@ export default function ModelsSection({ purposes, header }: { purposes: ModelPro
         <Notice
           tone="info"
           title={text('部分环节在「分工模型」里另有指定', 'Some stages use their own model', '一部の工程には「工程別モデル」で別のモデルが指定されています。')}
-          actions={<Button variant="secondary" size="sm" onClick={() => leaveSettings(() => useLayoutStore.setState({ settingsSection: 'stage-models' }))}>{text('去分工模型', 'Go to Models by stage', '「工程別モデル」を開く')}</Button>}
+          actions={<Button variant="secondary" size="sm" onClick={() => showSettingsPage('stage-models')}>{text('去分工模型', 'Go to Models by stage', '「工程別モデル」を開く')}</Button>}
         >
           {text('这些环节不用这里的默认模型。', 'Those stages do not use the default set here.', 'これらの工程では、ここで設定したデフォルトモデルは使いません。')}
         </Notice>

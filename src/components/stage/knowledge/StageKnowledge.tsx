@@ -63,7 +63,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
   const selected = documents.find(document => document.id === kb.selectedDocId) ?? null
   const selectedImported = selected !== null && isImportedDocument(selected)
   const pendingName = documents.find(document => document.id === pendingDocId)
-  const hasMeaningSearch = stats.vectorDimension > 0
+  const hasMeaningSearch = index.status?.embeddingConfigured === true && stats.vectorDimension > 0
   const suggestRetrievalModel = useLLMStore(s => s.defaultModelId !== null) && !hasMeaningSearch && index.status?.embeddingConfigured === false
   const vectorless = index.status?.embeddingConfigured ? index.status.vectorlessCount : 0
   const loadError = kb.loadError || index.statusError

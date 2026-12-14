@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest'
 
-import { refused, refusedLocalhost } from '../../__tests__/proxy-failure-fixture'
+import { httpProxyWantsLogin, refused, refusedLocalhost } from '../../__tests__/proxy-failure-fixture'
 import type { GenerationTransportDiagnostics } from '../../../src/shared/generation-contract'
 import type { ModelProfile } from '../../../src/shared/ipc-channels'
 
@@ -49,4 +49,11 @@ it('#702：代理主机写成大写 LOCALHOST 时，连不上照样记成代理�
   applyNetworkProxy({ enabled: true, type: 'http', host: 'LOCALHOST', port: 7890 })
   const { last } = await streamFailingWith(refusedLocalhost(7890))
   expect(last).toMatchObject({ phase: 'request', errorCode: 'PROXY_UNREACHABLE' })
+})
+
+it('代理要求登录时，传输诊断记下来，失败仍按网络失败交出', async () => {
+  applyNetworkProxy({ enabled: true, type: 'http', host: '127.0.0.1', port: 7890 })
+  const { last, onError } = await streamFailingWith(httpProxyWantsLogin())
+  expect(last).toMatchObject({ phase: 'request', errorCode: 'PROXY_LOGIN_REQUIRED' })
+  expect(onError).toHaveBeenCalledExactlyOnceWith('LLM_STREAM_NETWORK_FAILED', undefined, undefined)
 })

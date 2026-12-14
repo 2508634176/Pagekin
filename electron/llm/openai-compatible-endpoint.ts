@@ -1,7 +1,8 @@
 import type { ModelProfile } from '../../src/shared/ipc-channels'
+import { parseModelUrl } from '../../src/shared/model-url'
 
 export function resolveOpenAIChatCompletionsUrl(baseUrl: string, provider: ModelProfile['provider']): string {
-  const endpoint = new URL(baseUrl.trim())
+  const endpoint = parseModelUrl(baseUrl)
   const configuredPath = endpoint.pathname.replace(/\/+$/u, '')
 
   if (configuredPath.endsWith('/chat/completions')) {

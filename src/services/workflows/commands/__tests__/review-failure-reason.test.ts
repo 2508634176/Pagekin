@@ -43,6 +43,7 @@ const BY_DIAGNOSTICS: Array<[string, GenerationTransportDiagnostics, Record<Loca
   ['ECONNRESET', failed('stream', { errorCode: 'ECONNRESET' }), INTERRUPTED_TEXT],
   ['流提前关闭', failed('stream', { causeCode: 'ERR_STREAM_PREMATURE_CLOSE' }), INTERRUPTED_TEXT],
   ['代理不可达', PROXY_UNREACHABLE, PROXY_TEXT],
+  ['代理要求登录', failed('request', { errorName: 'TypeError', errorCode: 'PROXY_LOGIN_REQUIRED' }), { 'zh-CN': '代理要求登录，请到「设置 → 网络代理」换成不用登录的。', 'en-US': 'The proxy needs a login. Switch to one without a login in Settings > Network proxy.' }],
   ['HTTP 502', failed('response', { httpStatus: 502 }), { 'zh-CN': 'AI 模型报错（HTTP 502），请过几分钟重试。', 'en-US': 'The AI model returned an error (HTTP 502). Try again in a few minutes.' }],
   ['HTTP 429', failed('response', { httpStatus: 429 }), { 'zh-CN': 'AI 模型报错（HTTP 429），请过几分钟重试。', 'en-US': 'The AI model returned an error (HTTP 429). Try again in a few minutes.' }],
   ['HTTP 400', failed('response', { httpStatus: 400 }), { 'zh-CN': 'AI 模型报错（HTTP 400），请到设置测试连接。', 'en-US': 'The AI model returned an error (HTTP 400). Test the connection in Settings.' }],

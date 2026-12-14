@@ -8,6 +8,7 @@ import { importMaterials } from './refs-scenarios.mjs'
 import { chromeContrastFailures, seedStageSample } from './scenarios.mjs'
 
 const SPARE = { ...FAKE_MODEL, id: 'setup-spare', name: 'DeepSeek V4 Flash', provider: 'deepseek', modelName: 'deepseek-v4-flash', baseUrl: 'https://api.deepseek.com/v1' }
+const FAKE_RETRIEVAL = Object.freeze({ ...FAKE_MODEL, id: 'setup-retrieval', name: '驱动检索模型', modelName: 'text-embedding-3-small', purposes: ['embedding'] })
 const RETRIEVAL = { ...FAKE_MODEL, id: 'setup-bge', name: 'SiliconFlow BGE', provider: 'siliconflow', modelName: 'BAAI/bge-m3', baseUrl: 'https://api.siliconflow.cn/v1', purposes: ['embedding'] }
 const RERANK = { ...RETRIEVAL, id: 'setup-rerank', name: 'SiliconFlow 重排', modelName: 'BAAI/bge-reranker-v2-m3', purposes: ['rerank'] }
 const ANSWERED = JSON.stringify({ choices: [{ message: { content: 'hello' }, finish_reason: 'stop' }] })
@@ -101,5 +102,35 @@ export const MODEL_SETUP_SCENARIOS = {
     const found = await refs.results(page).locator('mark').allInnerTexts()
     await shoot('model-setup-keyword-search')
     return { status, found }
+  } },
+  'model-setup-retrieval-deleted': { model: true, setup: context => seedStageSample(context, { beforeReload: async ({ page, invoke }) => {
+    assert.equal((await invoke(page, 'llm:save-model', FAKE_RETRIEVAL)).success, true)
+    assert.equal((await invoke(page, 'llm:set-default-embedding-model', FAKE_RETRIEVAL.id)).success, true)
+  } }), run: async context => {
+    const { page, shoot } = context
+    await importMaterials(context)
+    const searchHint = sentence => stage.root(page).getByText(sentence)
+    await stage.openSettings(page)
+    await stage.showSettingsPage(page, '检索模型')
+    const index = stage.root(page).getByRole('region', { name: '当前作品的检索索引' })
+    await index.getByRole('button', { name: '检查并重建向量索引' }).click()
+    await index.getByRole('heading', { name: '检查当前模型的向量索引' }).waitFor({ state: 'visible', timeout: 30_000 })
+    await stage.closeSettings(page)
+    const before = await searchHint('可以按意思和字词查找。').innerText({ timeout: 30_000 })
+
+    await stage.openSettings(page)
+    await stage.showSettingsPage(page, '检索模型')
+    await stage.root(page).getByRole('button', { name: `「${FAKE_RETRIEVAL.name}」更多操作` }).click()
+    await page.getByRole('menuitem', { name: '删除' }).click()
+    await page.getByRole('button', { name: '删除模型', exact: true }).click()
+    await stage.root(page).getByText('还没有配置检索模型', { exact: true }).waitFor({ state: 'visible' })
+    await stage.closeSettings(page)
+
+    const after = await searchHint('可以按字词查找。配置检索模型后，还能按意思查找。').innerText({ timeout: 30_000 })
+    await shoot('model-setup-words-only')
+    await refs.search(page, '守塔人')
+    await stage.root(page).getByRole('button', { name: '去设置', exact: true }).click()
+    await stage.root(page).getByRole('heading', { name: '检索模型', level: 1 }).waitFor({ state: 'visible' })
+    return { before, after }
   } },
 }

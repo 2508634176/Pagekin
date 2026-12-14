@@ -6,13 +6,14 @@ import { StreamTransportDiagnostics } from './transport-diagnostics'
 import { providerFailureCode } from './provider-context-length'
 import { readProviderJson } from './provider-http-failure'
 import { modelFetch } from './model-fetch'
+import { parseModelUrl } from '../../src/shared/model-url'
 
 const ANTHROPIC_VERSION = '2023-06-01'
 
 export const MAX_STREAM_EVENT_CHARS = 4_000_000
 
 export function resolveAnthropicMessagesUrl(baseUrl: string): string {
-  const endpoint = new URL(baseUrl.trim())
+  const endpoint = parseModelUrl(baseUrl)
   const prefix = endpoint.pathname.replace(/\/+$/u, '').replace(/\/v1\/messages$|\/messages$|\/v1$/u, '')
   endpoint.pathname = `${prefix}/v1/messages`
   endpoint.search = ''

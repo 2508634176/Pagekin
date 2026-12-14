@@ -1030,6 +1030,26 @@ describe('知识库', () => {
     expect(document.body.textContent).not.toContain(suggestion)
   })
 
+  it('建过索引后删掉检索模型：不再说能按意思查找，提醒去设置', async () => {
+    const base = invoke.getMockImplementation()!
+    let embeddingConfigured = true
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'kb:stats') return { documentCount: 4, totalChunks: 9, vectorDimension: 768 }
+      if (channel === 'kb:get-vector-rebuild-status') return { embeddingConfigured, canRebuild: embeddingConfigured, totalChunks: 9, vectorlessCount: 0, activeVectorDimension: 768 }
+      return base(channel, ...args)
+    })
+    useLLMStore.setState({ loaded: true, models: [], defaultModelId: 'm1', defaultEmbeddingModelId: 'bge' })
+    await renderPage()
+    await vi.waitFor(() => expect(document.body.textContent).toContain('可以按意思和字词查找。'))
+
+    embeddingConfigured = false
+    await act(async () => useLLMStore.setState({ models: [], defaultEmbeddingModelId: null }))
+    await vi.waitFor(() => expect(document.body.textContent).toContain('配置检索模型后，还能按意思查找。'))
+    expect(document.body.textContent).not.toContain('可以按意思和字词查找。')
+    await click('去设置')
+    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'embedding' })
+  })
+
   it('知识库页没有重建索引；它在设置的检索模型页里', async () => {
     await renderPage()
     expect(button(/重建/)).toBeUndefined()

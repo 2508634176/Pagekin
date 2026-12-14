@@ -310,7 +310,8 @@
 
 ### `src/components/stage/settings/settings-pages.ts`
 
-- `required`：不配置就有功能用不了的页：导航与页头标「必需」；missing 为真时标「未配置」。
+- `required`：不配置就有功能用不了的页。`fits` 挑出这一页能用的模型，`defaultId` 取这一页的默认模型。
+- `requiredMark`：默认模型在能用的模型里，或配置还没载入时，标「必需」；有能用的模型但没选默认时标「未选默认」；一个都没有时标「未配置」。非必需页为 null。
 - `SETTINGS_GROUPS`：ia.md 的三组：常用、高级、其他。
 
 ### `src/components/stage/setup/setup-fields.ts`
