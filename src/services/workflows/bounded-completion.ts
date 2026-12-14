@@ -128,6 +128,7 @@ export function createBoundedCompletionError(
 
 function continuationLimitExceededError(maxContinuations: number, uiLocale: Locale): Error {
   const locale = errorLocaleForRun(uiLocale, currentInterfaceLocale())
+  if (maxContinuations === 0) return authorError(locale, { note: incompleteCompletionNote('length', undefined) })
   return authorError(locale, { note: maxContinuations === 1
     ? note('续写 {count} 次还没写完。请改短一些，或分几次生成。',
       'Still unfinished after {count} continuation. Shorten it, or generate it in parts.',

@@ -98,7 +98,7 @@ export class RefineFromReviewCommand extends ReviewRevisionCommand {
         this.nonMaterialUnits(params, bare.prompt, bare.systemRole))
     } catch (error) {
       if (!(error instanceof ChapterMaterialCapacityError)) throw error
-      throw authorError(params.context.interfaceLocale, { note: note('内容太长，没有修稿。请精简设定或前文后再试。', 'Too long to revise. Shorten the settings or earlier chapters, then try again.', '長すぎて改稿できません。設定か前の章を短くしてからお試しください。') })
+      throw authorError(params.context.interfaceLocale, { note: note('内容太长，没有修稿。请少选几条意见，或精简设定。', 'Too long, so nothing was revised. Select fewer review items, or shorten the settings.', '長すぎて改稿できませんでした。選ぶ指摘を減らすか、設定を短くしてください。') })
     }
     const { prompt, systemRole } = render(admission.admitted)
     await this.bindMaterialDecision(params, admission.decision, prompt)
