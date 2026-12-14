@@ -164,7 +164,7 @@ describe('authorChapterTitle', () => {
   it.each([
     ['匿名信', '匿名信'], ['第三章的秘密', '第三章的秘密'], ['第3章茶馆', '第3章茶馆'], ['Chapter 3rd', 'Chapter 3rd'], ["Chapter 3's end", "Chapter 3's end"],
     ['第3章 茶馆', '茶馆'], ['第三章：茶馆', '茶馆'], ['第3章_茶馆', '茶馆'], ['## 第3章 茶馆', '茶馆'], ['Chapter 3 - The Teahouse', 'The Teahouse'], ['Chapter 3. The Teahouse', 'The Teahouse'],
-    [' 茶馆 ', '茶馆'], ['……雨停了', '……雨停了'], ['1984', '1984'], ['# 雨城', '# 雨城'],
+    [' 茶馆 ', '茶馆'], ['……雨停了', '……雨停了'], ['第3章 ...then rain', '...then rain'], ['1984', '1984'], ['# 雨城', '# 雨城'],
   ])('%j 的章名是 %j', (title, expected) => {
     expect(authorChapterTitle(title)).toBe(expected)
   })

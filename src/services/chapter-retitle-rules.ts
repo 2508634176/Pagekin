@@ -28,7 +28,17 @@ Then name it:
 Output JSON only: {"main":"…","hidden":"…","titles":["…","…","…"]}`
 
 const CHAPTER_PREFIX = /^(?:第\s*[0-9〇零一二两三四五六七八九十百千]+\s*章|chapter\s+(?:\d+|[ivxlc]+)\b)/iu
+const HEADING_MARK = /^#{1,3}\s+/u
+const TITLE_SEPARATOR = /^(?:[.．、_](?![.．])[\s：:·—–-]*|[\s：:·—–-]+)/u
 const WRAPPED = /^["'“‘「『《〈][^"'“”‘’「」『』《》〈〉]*["'”’」』》〉]$/u
+
+export function authorChapterTitle(title: string): string {
+  const trimmed = title.trim()
+  const heading = trimmed.replace(HEADING_MARK, '')
+  const rest = heading.replace(CHAPTER_PREFIX, '')
+  if (!rest) return ''
+  return rest !== heading && TITLE_SEPARATOR.test(rest) ? rest.replace(TITLE_SEPARATOR, '') : trimmed
+}
 
 export function usableChapterTitles(candidates: unknown, currentTitle: string, chapterNumber: number): string[] {
   if (!Array.isArray(candidates)) return []

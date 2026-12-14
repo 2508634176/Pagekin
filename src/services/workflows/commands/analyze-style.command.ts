@@ -1,4 +1,4 @@
-import { assertImportCompletionNotStopped, frozenImportContext, importGenerationSelection } from './import-novel.command'
+import { assertImportCompletionNotStopped, frozenImportContext, importedChapterHeading, importGenerationSelection } from './import-novel.command'
 import type { MainGenerationRunHandle } from '../../generation/generation-runtime'
 import { BaseWorkflowCommand, CommandExecuteParams, type WorkflowGenerationRuntimeDependencies } from './base-command'
 import { useProjectStore } from '../../../stores/project-store'
@@ -14,7 +14,6 @@ import {
   workflowWritingLanguage,
 } from '../workflow-project-session'
 import type { ImportedChapter } from './import-novel.command'
-import { promptChapterHeading } from '../../prompt-language'
 import type { WritingLanguage } from '../../../shared/writing-language'
 import { authorError, catalogNote, titledFallback } from '../../../i18n/app-errors'
 
@@ -199,7 +198,7 @@ export class AnalyzeWritingStyleCommand extends BaseWorkflowCommand<string> {
       const selected = this.pickRepresentativeChapters(options.chapters)
       for (const chapter of selected) {
         if (chapter.content.trim()) {
-          samples.push(`${promptChapterHeading(writingLanguage, chapter.number, chapter.title)}\n${chapter.content.trim().slice(0, 2000)}`)
+          samples.push(`${importedChapterHeading(writingLanguage, chapter)}\n${chapter.content.trim().slice(0, 2000)}`)
         }
       }
     }

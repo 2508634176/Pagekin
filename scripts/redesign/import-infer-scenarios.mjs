@@ -191,7 +191,7 @@ export const IMPORT_INFER_SCENARIOS = {
     assert.equal(core.genre, INFERRED.novelConfig.genre, '空的类型被反推值补上')
     assert.equal(core.premise, INFERRED.architectureFiles.premise, '空的故事前提被补上')
     assert.equal(core.writingStyle, INFERRED_STYLE, '空的文风被补上')
-    assert.deepEqual(blueprints.map(item => item.title), ['反推第1章', '反推第2章', '反推第3章'], '每个导入章都有蓝图')
+    assert.deepEqual(blueprints.map(item => item.title), ['匿名信', '茶馆', '河对岸'], '每个导入章都有蓝图')
     assert.equal(core.wordsPerChapter, 56, '按原稿正文算出的每章字数应为 56')
     assert.equal(await runSheet.sheet(page).getByRole('region', { name: '反推建议' }).count(), 0, '空项目没有要作者取舍的建议')
 
@@ -205,6 +205,59 @@ export const IMPORT_INFER_SCENARIOS = {
     await blueprint.planItem(page, 2).click()
     await settle(page)
     return { core: { genre: core.genre, premise: core.premise, writingStyle: core.writingStyle }, blueprints: blueprints.map(item => item.title) }
+  } },
+
+  'import-infer-titles': { model: true, setup: seedEmptyBook, run: async context => {
+    const { app, page, roots, fake, shoot } = context
+    let held = true
+    fake.replyReview(prompt => held && BLUEPRINT_BATCH.test(prompt) ? JSON.stringify({ blueprints: [] }) : inferenceReply(prompt))
+    const dialog = await openAuthorImport(app, page, EMPTY_BOOK, manuscript(roots, [[1, '匿名信'], [2, '茶馆'], [3, '河对岸'], [4, '']]))
+    await dialog.getByRole('button', { name: '确认导入（4 章）', disabled: false }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    await runSheet.sheet(page).locator('.run-step[data-status="failed"]').first().waitFor({ state: 'visible', timeout: 120_000 })
+    await stage.stageButton(page, '正文').click()
+    const sidebar = () => page.locator('.stage-chapter-title').allInnerTexts()
+    const files = () => fs.readdirSync(roots.projects, { recursive: true }).map(String).filter(file => file.endsWith('.txt')).sort()
+    await settle(page)
+    const before = { sidebar: await sidebar(), files: files() }
+    assert.deepEqual(before.sidebar.slice(0, 3), ['匿名信', '茶馆', '河对岸'], '反推前左侧是原稿章名')
+    await shoot('import-infer-titles-before')
+
+    held = false
+    const sentBefore = fake.chats.length
+    await stage.openWorkMenuItem(page, EMPTY_BOOK, '小说拆解与仿写…')
+    const resumeDialog = page.getByRole('dialog', { name: '导入作者原稿' })
+    await resumeDialog.getByRole('button', { name: '继续导入', disabled: false }).click()
+    await resumeDialog.waitFor({ state: 'hidden' })
+    await runSheet.waitUntilOpen(page)
+    await runSheet.waitForRunDone(page, 120_000)
+    const expected = ['匿名信', '茶馆', '河对岸', '反推第4章']
+    const { blueprints } = await readBook(context)
+    assert.deepEqual(blueprints.map(item => item.title), expected, '蓝图：有章名的用原稿的，没有的用 AI 拟的')
+    await settle(page)
+    const after = { sidebar: await sidebar(), files: files() }
+    assert.deepEqual(after.sidebar, expected, '左侧：有章名的用原稿的，没有的用 AI 拟的')
+    assert.deepEqual(after.files, before.files, '定稿文件名不变')
+    const request = fake.chats.slice(sentBefore).map(chat => chat.messages.map(message => message.content).join('\n')).filter(prompt => BLUEPRINT_BATCH.test(prompt)).join('\n')
+    assert.ok(request.includes('【第2章 茶馆】') && request.includes('【第4章】'), '请求里有章名的照写，没有的只写章号')
+    assert.equal(request.includes('第4章 第4章'), false, '请求里章号不写两遍')
+    await stage.openChapter(page, 2)
+    const heading = page.locator('.stage-ch-title').first()
+    await heading.filter({ hasText: '茶馆' }).waitFor({ state: 'visible' })
+    await settle(page)
+    await shoot('import-infer-titles-chapter')
+    await page.getByRole('button', { name: '版本历史' }).first().click()
+    const history = page.locator('.stage-content').filter({ hasText: '版本历史' })
+    await history.waitFor({ state: 'visible' })
+    await settle(page)
+    const historyText = await history.innerText()
+    for (const title of expected) assert.ok(historyText.includes(title), `版本历史写「${title}」`)
+    await shoot('import-infer-titles-history')
+    await blueprint.open(page)
+    await blueprint.planItem(page, 2).click()
+    await settle(page)
+    await shoot('import-infer-titles-blueprint')
+    return { before, after, blueprints: blueprints.map(item => item.title) }
   } },
 
   'import-infer-dangling': { model: true, setup: seedEmptyBook, run: async context => {
@@ -227,7 +280,7 @@ export const IMPORT_INFER_SCENARIOS = {
     await shoot('import-infer-dangling-log')
 
     const { blueprints } = await readBook(context)
-    assert.deepEqual(blueprints.map(item => item.title), ['反推第1章', '反推第2章', '反推第3章'], '导入完成，每章都有蓝图')
+    assert.deepEqual(blueprints.map(item => item.title), ['匿名信', '茶馆', '河对岸'], '导入完成，每章都有蓝图')
     await stage.stageButton(page, '架构').click()
     await page.getByRole('button', { name: '打开角色名单' }).click()
     await settle(page)
@@ -244,7 +297,7 @@ export const IMPORT_INFER_SCENARIOS = {
     await confirmAndWait(page, dialog, 3)
     const { core, blueprints } = await readBook(context)
     assert.equal(core.genre, INFERRED.novelConfig.genre, '只有两位主要人物也照常写入反推的设定')
-    assert.deepEqual(blueprints.map(item => item.title), ['反推第1章', '反推第2章', '反推第3章'], '反推走完蓝图')
+    assert.deepEqual(blueprints.map(item => item.title), ['匿名信', '茶馆', '河对岸'], '反推走完蓝图')
     await stage.stageButton(page, '架构').click()
     await page.getByRole('button', { name: '打开角色名单' }).click()
     await settle(page)
@@ -292,7 +345,7 @@ export const IMPORT_INFER_SCENARIOS = {
     await runSheet.waitForRunDone(page, 120_000)
     const { core, blueprints } = await readBook(context)
     assert.equal(core.genre, INFERRED.novelConfig.genre, '继续导入重新反推并写入设定')
-    assert.deepEqual(blueprints.map(item => item.title), ['反推第1章', '反推第2章', '反推第3章'], '继续导入走完蓝图')
+    assert.deepEqual(blueprints.map(item => item.title), ['匿名信', '茶馆', '河对岸'], '继续导入走完蓝图')
     const globalRequests = fake.chats.filter(chat => chat.messages.some(message => message.content.includes('逆向推演出这部小说的完整设定体系'))).length
     assert.equal(globalRequests, 2, '继续导入重新请求了一次反推，没有重放被拒的结果')
     await settle(page)
@@ -390,7 +443,7 @@ export const IMPORT_INFER_SCENARIOS = {
     assert.equal(core.writingStyle, INFERRED_STYLE, '示例作品没有文风，空的文风被补上')
     assert.equal(core.goldenFinger, INFERRED.novelConfig.goldenFinger, '示例作品没有金手指，空字段被补上')
     const byChapter = new Map(blueprints.map(item => [item.chapterNumber, item.title]))
-    assert.deepEqual([3, 4, 5, 6].map(number => byChapter.get(number)), ['雾钟', '反推第4章', '反推第5章', '第二盏灯'],
+    assert.deepEqual([3, 4, 5, 6].map(number => byChapter.get(number)), ['雾钟', '守塔人', '潮汐表', '第二盏灯'],
       '已有蓝图的章不变，没有的补上，原稿以外的章不动')
 
     const genre = suggestions.getByRole('button', { name: '采用「类型」的反推结果' })
