@@ -693,21 +693,24 @@ describe('运行侧页', () => {
   })
 
   it.each([
-    ['读作品库失败，复制卡片里的文字', async () => { throw new Error('候选读取失败') }, '潮水退去，钟声早了一刻。', null],
-    ['作品库里有更新的文字，复制库里的', async () => [{ ...candidate(), visibleText: '改过的潮声。' }], '改过的潮声。', null],
-    ['已不在待处理里，不复制并说明', async () => [], null, '这份恢复候选已经处理过（已采用或已丢弃），请刷新后再看。'],
-  ] as const)('恢复候选：复制时%s', async (_label, read, copied, alert) => {
+    ['读作品库失败，复制卡片里的文字', async () => { throw new Error('候选读取失败') }, '潮水退去，钟声早了一刻。', null, '已复制卡片上的文字，可能不是最新的。'],
+    ['作品库里有更新的文字，复制库里的', async () => [{ ...candidate(), visibleText: '改过的潮声。' }], '改过的潮声。', null, null],
+    ['已不在待处理里，不复制并说明', async () => [], null, '这份恢复候选已经处理过（已采用或已丢弃），请刷新后再看。', null],
+  ] as const)('恢复候选：复制时%s', async (_label, read, copied, alert, notice) => {
     candidates = [candidate()]
     let opened = false
     const fallback = invoke.getMockImplementation()!
     invoke.mockImplementation(async (channel: string, ...args: unknown[]) =>
       channel === 'db:recovery-candidate-list' && opened ? read() : fallback(channel, ...args))
     const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    const warned = vi.spyOn(toast, 'warning').mockImplementation(() => {})
     await render()
     await vi.waitFor(() => expect(button('复制')).toBeTruthy())
     opened = true
     await click('复制')
     if (copied) await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(copied))
+    if (notice) await vi.waitFor(() => expect(warned).toHaveBeenCalledExactlyOnceWith(notice))
+    else expect(warned).not.toHaveBeenCalled()
     if (alert) await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toContain(alert))
     else expect(host!.querySelector('[role="alert"]')).toBeNull()
     if (!copied) expect(writeText).not.toHaveBeenCalled()
