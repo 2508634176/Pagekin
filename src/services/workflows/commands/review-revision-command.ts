@@ -23,24 +23,24 @@ import type { BoundedCompletion } from '../bounded-completion'
 
 const REVISION_TOO_SLOW = note(
   '模型太慢，满 1 小时没写完，没有保存。请换模型，再点修稿。',
-  'The model ran for 1 hour without finishing, so nothing was saved. Change the model, then choose Revise with notes.',
-  'モデルが遅く、1 時間で書き終わらず保存していません。モデルを替えて、もう一度「改稿」を押してください。',
+  'The model ran for 1 hour without finishing, so nothing was saved. Change the model, then revise again.',
+  'モデルが遅く、1 時間で書き終わらず保存していません。モデルを替えて、もう一度改稿してください。',
 )
 const RECHECK_TOO_SLOW = note(
-  '模型太慢，1 小时没复验完。请换模型，再点「重新审稿」。',
-  'The model ran for 1 hour without finishing the recheck. Change the model, then choose Review again.',
-  'モデルが遅く、1 時間で再確認が終わりませんでした。モデルを替えて「もう一度レビュー」を押してください。',
+  '模型太慢，1 小时没复验完。换模型后点正文上方「重新审稿」。',
+  'The model ran for 1 hour without finishing the recheck. Change the model, then choose Review again above the text.',
+  'モデルが遅く、1 時間で再確認が終わりませんでした。モデルを替えて本文の上の「もう一度レビュー」を押してください。',
 )
 const REVIEW_BLOCKED = {
   GENERATION_STORAGE_FAILED: note(
-    '内容没存下来。请检查磁盘空间和文件夹权限，再点「重新审稿」。',
-    'The text was not saved. Check disk space and folder permissions, then choose Review again.',
-    '内容を保存できませんでした。ディスクの空きとフォルダーの権限を確認し、「もう一度レビュー」を押してください。',
+    '没存下来。请检查磁盘和文件夹权限，再点正文上方「重新审稿」。',
+    'The text was not saved. Check disk space and folder permissions, then choose Review again above the text.',
+    '内容を保存できませんでした。ディスクの空きとフォルダーの権限を確認し、本文の上の「もう一度レビュー」を押してください。',
   ),
   GENERATION_LEDGER_UNREADABLE: note(
-    '正文没受影响，但这份审稿的记录坏了。请点「重新审稿」。',
-    'Your manuscript is unaffected, but this review record is damaged. Choose Review again.',
-    '本文は影響を受けていませんが、このレビューの記録が破損しています。「もう一度レビュー」を押してください。',
+    '正文没受影响，但审稿记录坏了。请点正文上方「重新审稿」。',
+    'Your manuscript is unaffected, but this review record is damaged. Choose Review again above the text.',
+    '本文は影響を受けていませんが、このレビューの記録が破損しています。本文の上の「もう一度レビュー」を押してください。',
   ),
 }
 

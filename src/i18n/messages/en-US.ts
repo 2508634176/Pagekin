@@ -225,7 +225,7 @@ export const enUS = {
   'error.generationModelMissing': 'No usable AI model. Add one or set a default in Settings > AI models.',
   'error.generationModelUnavailable': 'The chosen AI model is unavailable. Choose another.',
   'error.generationStopped': 'This generation stopped or used up its allowance. Generate again if you need it.',
-  'error.reviewRequestsExhausted': 'This review has used all its AI requests. Choose Review again.',
+  'error.reviewRequestsExhausted': 'This review has used all its AI requests. Choose Review again above the text.',
   'error.reviewRevisionInFlight': 'The last run has not stopped yet. Wait a moment, then try again.',
   'error.generationParentInvalid': 'This generation has ended and can’t continue. Generate again.',
   'error.importBudgetReached': 'The import reached its request or time limit. What was imported is kept. Continue the import in Novel breakdown & imitation.',

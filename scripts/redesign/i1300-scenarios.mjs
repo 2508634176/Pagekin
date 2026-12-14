@@ -6,7 +6,7 @@ import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
 import { exportOnce, ZH } from './cch-scenarios.mjs'
 import { readDb, writeDb } from './f537-scenarios.mjs'
-import { idle, replyReviewAndRecheck, seed } from './recheck-hint-scenarios.mjs'
+import { idle, replyReviewAndRecheck, seed, selectEveryNote } from './recheck-hint-scenarios.mjs'
 import { untilGateHolds } from './scenarios.mjs'
 import { STAGE_SAMPLE } from './stage-sample.mjs'
 
@@ -30,12 +30,6 @@ const useUpRequests = context => writeDb(context, database => {
     FROM generation_attempts WHERE root_action_id=@root ORDER BY rowid DESC LIMIT 1`)
   for (let number = requests + 1; number <= limit; number++) assert.equal(copy.run({ request: `i1300-request-${number}`, root: id }).changes, 1)
 })
-
-async function selectEveryNote(sheet) {
-  const notes = sheet.getByRole('checkbox')
-  await notes.first().waitFor({ state: 'visible', timeout: 30_000 })
-  for (const note of await notes.all()) await note.setChecked(true)
-}
 
 async function reviewChapter({ page, fake }) {
   replyReviewAndRecheck(fake, REVIEW)
@@ -128,6 +122,38 @@ export const I1300_SCENARIOS = {
     return { afterCancel, afterRevise, hint, exported }
   } },
 
+  'i1300-recheck-slow': { model: true, setup: seed, run: async context => {
+    const { page, fake, shoot } = context
+    await reviewChapter(context)
+    await chapterView.reviseButton(page).click()
+    await chapterView.merge(page).waitFor({ state: 'visible', timeout: 60_000 })
+    await idle(page)
+    almostAnHourSpent(context)
+    fake.gate.hold()
+    await chapterView.merge(page).getByRole('button', { name: '全部用修稿' }).click()
+    await chapterView.merge(page).getByRole('button', { name: '完成合并' }).click()
+    await runSheet.openFromPalette(page)
+    const slow = await shownError(page)
+    assert.equal(slow, '模型太慢，1 小时没复验完。换模型后点正文上方「重新审稿」。')
+    fake.gate.release()
+    await idle(page)
+    const reviewAgain = chapterView.view(page).getByRole('button', { name: '重新审稿', exact: true })
+    await reviewAgain.waitFor({ state: 'visible', timeout: 30_000 })
+    assert.equal(await reviewAgain.isEnabled(), true)
+    await shoot('i1300-recheck-too-slow')
+    const before = readDb(context, reviewRoot)
+    writeDb(context, database => database.exec('DROP TRIGGER i1300_slow'))
+    await closeSheet(page)
+    await reviewAgain.click()
+    let after = before
+    for (const deadline = Date.now() + 60_000; after.id === before.id; after = readDb(context, reviewRoot)) {
+      assert.ok(Date.now() < deadline, '重新审稿没有存下新的审稿')
+      await page.waitForTimeout(100)
+    }
+    await idle(page)
+    return { slow, before, after }
+  } },
+
   'i1300-slow-and-used-up': { model: true, setup: seed, run: async context => {
     const { page, fake, shoot } = context
     await reviewChapter(context)
@@ -157,8 +183,8 @@ export const I1300_SCENARIOS = {
     const measured = { slow, usedUp, usedUpEn, requests: fake.chats.length - before }
     assert.deepEqual(measured, {
       slow: '模型太慢，满 1 小时没写完，没有保存。请换模型，再点修稿。',
-      usedUp: '这份审稿用满次数了。请点「重新审稿」。',
-      usedUpEn: 'This review has used all its AI requests. Choose Review again.',
+      usedUp: '这份审稿用满次数了。请点正文上方「重新审稿」。',
+      usedUpEn: 'This review has used all its AI requests. Choose Review again above the text.',
       requests: 0,
     }, JSON.stringify(measured))
     return measured

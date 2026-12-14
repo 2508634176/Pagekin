@@ -1328,7 +1328,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     expect(s.ledger().physicalRequests).toBe(32)
     const runs = () => s.f.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck().get()
     const before = runs()
-    expect(await s.revise([answer(revised)]).done).toEqual({ error: '这份审稿用满次数了。请点「重新审稿」。',
+    expect(await s.revise([answer(revised)]).done).toEqual({ error: '这份审稿用满次数了。请点正文上方「重新审稿」。',
       code: 'GENERATION_REVIEW_REQUESTS_EXHAUSTED', requests: 0 })
     expect(runs()).toBe(before)
   })
@@ -1337,13 +1337,13 @@ describe('修稿停下之后再点一次（#1300）', () => {
     const s = await reviewed()
     for (let request = 2; request <= 31; request++) await s.revise([crash]).done
     expect(await s.revise([answer(revised.slice(0, 60), 'length')]).done).toMatchObject({
-      error: '这份审稿用满次数了。请点「重新审稿」。', requests: 1 })
+      error: '这份审稿用满次数了。请点正文上方「重新审稿」。', requests: 1 })
   })
 
   it('写入失败停掉的审稿不放行：码原样带出，提示去点「重新审稿」', async () => {
     const s = await reviewed()
     s.f.db.prepare("UPDATE generation_roots SET blocked_code='GENERATION_STORAGE_FAILED'").run()
-    expect(await s.revise([answer(revised)]).done).toEqual({ error: '内容没存下来。请检查磁盘空间和文件夹权限，再点「重新审稿」。',
+    expect(await s.revise([answer(revised)]).done).toEqual({ error: '没存下来。请检查磁盘和文件夹权限，再点正文上方「重新审稿」。',
       code: 'GENERATION_STORAGE_FAILED', requests: 0 })
     expect(s.ledger().blockedCode).toBe('GENERATION_STORAGE_FAILED')
   })
@@ -1352,7 +1352,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     const s = await reviewed()
     s.f.db.prepare("UPDATE generation_roots SET budget_json='{坏'").run()
     admitGenerationLedger(s.f.db)
-    expect(await s.revise([answer(revised)]).done).toEqual({ error: '正文没受影响，但这份审稿的记录坏了。请点「重新审稿」。',
+    expect(await s.revise([answer(revised)]).done).toEqual({ error: '正文没受影响，但审稿记录坏了。请点正文上方「重新审稿」。',
       code: 'GENERATION_LEDGER_UNREADABLE', requests: 0 })
   })
 
@@ -1461,7 +1461,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     const last = s.revise([crash]); await last.done
     s.f.db.prepare("UPDATE generation_roots SET blocked_code='GENERATION_STORAGE_FAILED'").run()
     expect(await s.revise([], 'synthetic', first.context.mainGenerationRunHandle).done).toMatchObject({
-      error: '内容没存下来。请检查磁盘空间和文件夹权限，再点「重新审稿」。', code: 'GENERATION_STORAGE_FAILED', requests: 0 })
+      error: '没存下来。请检查磁盘和文件夹权限，再点正文上方「重新审稿」。', code: 'GENERATION_STORAGE_FAILED', requests: 0 })
   })
 
   it('查停下的原因时读不到记录，仍显示原来的错误', async () => {
@@ -1485,7 +1485,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     s.merge()
     const first = s.recheck([hang]); await first.requested; await first.cancel(); await first.done
     s.spendBeforeRequest(HOUR - 100)
-    expect(await s.recheck([hang]).done).toMatchObject({ error: '模型太慢，1 小时没复验完。请换模型，再点「重新审稿」。', requests: 1 })
+    expect(await s.recheck([hang]).done).toMatchObject({ error: '模型太慢，1 小时没复验完。换模型后点正文上方「重新审稿」。', requests: 1 })
     const findings = s.f.db.prepare('SELECT finding_id,target_id FROM review_findings').all() as { finding_id: string; target_id: string | null }[]
     const result = JSON.stringify({ summary: '复核完成。', items: findings.map(finding => ({ findingId: finding.finding_id,
       targetId: finding.target_id, resolved: true, evidenceQuote: '门闩上的裂纹已经抹平', reason: '已修好。' })) })

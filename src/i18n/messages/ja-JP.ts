@@ -227,7 +227,7 @@ export const jaJP = {
   'error.generationModelMissing': '使えるAIモデルがありません。「設定 → AIモデル」で追加するか、デフォルトに設定してください。',
   'error.generationModelUnavailable': '選んだAIモデルは使えません。選び直してください。',
   'error.generationStopped': 'この生成は停止したか、上限に達しました。必要なら生成し直してください。',
-  'error.reviewRequestsExhausted': 'このレビューの使用回数が上限です。「もう一度レビュー」を押してください。',
+  'error.reviewRequestsExhausted': 'このレビューの使用回数が上限です。本文の上の「もう一度レビュー」を押してください。',
   'error.reviewRevisionInFlight': '前回の処理がまだ止まっていません。少し待ってから押してください。',
   'error.generationParentInvalid': 'この生成は終了しており、続けられません。もう一度生成してください。',
   'error.importBudgetReached': 'リクエスト数か時間の上限に達しました。取り込み済みの内容は残っています。「小説の分析と模倣」で取り込みを再開してください。',
