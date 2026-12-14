@@ -1708,13 +1708,22 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
         if (interrupted) {
           throw authorError(context.interfaceLocale, { note: note('上一批大纲还没写完，请先接着写完。', 'The last outline batch is unfinished. Continue it first.', '前回のアウトラインが途中です。先に続きを書き終えてください。') })
         }
-        if (coveredTo <= 0 || from !== coveredTo + 1) {
+        if (coveredTo <= 0) {
+          throw authorError(context.interfaceLocale, { note: sourceExpected.synopsis.trim()
+            ? note('没有生成进度，接不上。从第 1 章重来会盖掉，请先复制。',
+              'There is no saved progress, so the outline can’t be continued. Starting from chapter 1 replaces it, so copy it first.',
+              '生成の進捗がないため、続きを書けません。第 1 章からやり直すと置き換わるので、先にコピーしてください。')
+            : note('还没有分章大纲，请从第 1 章开始。',
+              'There is no chapter outline yet. Start from chapter 1.',
+              '章ごとのアウトラインがまだありません。第 1 章から始めてください。') })
+        }
+        if (from !== coveredTo + 1) {
           const chapters = { from, coveredTo, continueFrom: coveredTo + 1 }
           throw authorError(context.interfaceLocale, { note: coveredTo >= totalChapters
             ? note('大纲已写满，只能从第 1 章重来。会盖掉原来的，请先复制。',
               'The outline is complete, so you can only start again from chapter 1. That replaces it, so copy it first.',
               'アウトラインは全章分あるため、第 1 章からしかやり直せません。今の内容は置き換わるので、先にコピーしてください。', chapters)
-            : coveredTo > 0 && from <= coveredTo
+            : from <= coveredTo
             ? note('第 {from} 章已有大纲，请从第 {continueFrom} 章接着生成。',
               'Chapter {from} already has an outline. Continue from chapter {continueFrom}.',
               '第{from}章のアウトラインは作成済みです。第{continueFrom}章から続けてください。', chapters)

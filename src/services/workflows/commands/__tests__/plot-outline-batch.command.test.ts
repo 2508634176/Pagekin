@@ -782,6 +782,7 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
 
   it.each([
     ['写满后从中间写', 100, { from: 10, to: 30 }, '大纲已写满，只能从第 1 章重来。会盖掉原来的，请先复制。'],
+    ['还没有分章大纲时从中间写', 0, { from: 5, to: 10 }, '还没有分章大纲，请从第 1 章开始。'],
     ['写满后只重写前几章', 100, { from: 1, to: 5 }, '没有生成，会丢掉第 6–100 章大纲。要改请直接编辑大纲。'],
     ['没写满时只重写前几章', 20, { from: 1, to: 5 }, '没有生成，会丢掉第 6–20 章大纲。请从第 21 章接着写。'],
   ] as const)('%s：给的章号在全书范围内', async (_, coveredTo, synopsisRange, message) => {
@@ -796,6 +797,16 @@ ${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉�
     })
 
     await expect(makeCommand({ synopsisRange }).execute({ step: {}, context, callbacks })).rejects.toThrow(message)
+    expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
+  })
+
+  it('有大纲但没有生成进度时从中间写：不说还没有大纲，提醒先复制', async () => {
+    useLLMStore.setState({ defaultModelId: 'model-1' })
+    useFakeModelStream.setState({ generateStream: responseStream(['never']) })
+    harnessWith({}, '# 情节大纲\n\n第1–20章：作者自己写的大纲')
+
+    await expect(makeCommand({ synopsisRange: { from: 21, to: 40 } }).execute({ step: {}, context, callbacks }))
+      .rejects.toThrow('没有生成进度，接不上。从第 1 章重来会盖掉，请先复制。')
     expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
   })
 

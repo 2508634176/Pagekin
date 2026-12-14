@@ -96,7 +96,7 @@ export function useChapterRetitle({ chapterNumber, projectKey, body, draft }: {
     }
     active.current = context
     const live = () => active.current === context && isProjectSessionCurrent(projectSession)
-    update(({ choice }) => ({ suggestions: { kind: 'reading' }, choice: typeof choice === 'object' ? 'current' : choice }))
+    update(({ choice }) => ({ notice: null, suggestions: { kind: 'reading' }, choice: typeof choice === 'object' ? 'current' : choice }))
     try {
       const source = await draft.freezeDraftSourceForAI(projectSession)
       if (!live()) return

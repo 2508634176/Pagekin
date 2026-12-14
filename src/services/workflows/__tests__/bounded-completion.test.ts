@@ -160,6 +160,19 @@ describe('bounded completion', () => {
     expect(requestContinuation).toHaveBeenCalledTimes(2)
   })
 
+  it('没有续写机会时只说内容太长，不说续写了 0 次', async () => {
+    const requestContinuation = vi.fn()
+    await expect(completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
+      initial: { content: '{"half":', finishReason: 'length' },
+      mode: 'replace-structured-output',
+      maxContinuations: 0,
+      originalPrompt: '返回 JSON',
+      writingLanguage: 'zh-CN',
+      requestContinuation,
+    })).rejects.toThrow('内容太长没写完。请改短一些，或分几次生成。')
+    expect(requestContinuation).not.toHaveBeenCalled()
+  })
+
   it('describes provider length as this request limit and retains the failure code', () => {
     const error = createBoundedCompletionError('length', undefined, shown('zh-CN'))
 

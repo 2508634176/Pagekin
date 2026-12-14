@@ -28,6 +28,8 @@ export function installWindowCloseGuard(win: BrowserWindow): void {
   app.on('before-quit', noteQuitRequest)
   win.on('closed', () => app.off('before-quit', noteQuitRequest))
   const forgetRenderer = () => {
+    state.pendingRequestId = null
+    state.quitRequested = false
     holdSessionEnd(null)
     forgetUnsavedEditsClaims(win.webContents)
   }
@@ -37,6 +39,7 @@ export function installWindowCloseGuard(win: BrowserWindow): void {
     if (
       state.approved
       || win.webContents.isDestroyed()
+      || win.webContents.isCrashed()
       || win.webContents.isLoadingMainFrame()
     ) return
     event.preventDefault()

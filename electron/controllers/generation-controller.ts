@@ -87,6 +87,7 @@ export function assertImportGenerationSourcesCurrent(handle: MainGenerationRunHa
 }
 
 const GENERATION_ERROR_CODE = /^(?:GENERATION|ROOT_BUDGET|ARTIFACT|MAIN|CHARACTER|FINALIZED_CHARACTER|LEGACY_ROSTER)_[A-Z_]+$/u
+const MODEL_SETUP_CODES: ReadonlySet<string> = new Set(['MODEL_NOT_FOUND', 'MODEL_ENDPOINT_INVALID', 'MODEL_OUTPUT_LIMIT_INVALID', 'LLM_MODEL_CONFIG_CORRUPT'])
 const DIAGNOSTIC_MESSAGE_LIMIT = 200
 
 export function generationIpcErrorCode(channel: string, error: unknown): string {
@@ -98,7 +99,7 @@ export function generationIpcErrorCode(channel: string, error: unknown): string 
     console.warn('[generation] stale project session rejected', { channel })
     return 'GENERATION_PROJECT_SESSION_STALE'
   }
-  if (error instanceof Error && (error.message === 'SOURCE_DRAFT_CHANGED' || error.message === 'MODEL_NOT_FOUND' || error.message === 'LLM_MODEL_CONFIG_CORRUPT' || GENERATION_ERROR_CODE.test(error.message))) return error.message
+  if (error instanceof Error && (error.message === 'SOURCE_DRAFT_CHANGED' || MODEL_SETUP_CODES.has(error.message) || GENERATION_ERROR_CODE.test(error.message))) return error.message
   console.error('[generation] unmapped failure', {
     channel,
     name: error instanceof Error ? error.name : typeof error,

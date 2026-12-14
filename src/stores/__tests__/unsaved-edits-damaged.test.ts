@@ -126,6 +126,8 @@ describe('留存文件坏了以后，崩溃保护照常', () => {
     ['原来的蓝图是空串', blueprints('')],
     ['原来的蓝图是数字', blueprints(5)],
     ['原来的蓝图里有空值', blueprints([null])],
+    ['没写改过哪几章', withLedger({ key: 'chapter-card-editor', entry: { blueprints: [{ chapterNumber: 2, title: '我的题' }], savedBlueprints: [] } })],
+    ['改过的章号是文字', withLedger({ key: 'chapter-card-editor', entry: { blueprints: [{ chapterNumber: 2, title: '我的题' }], dirtyChapterNumbers: ['2'], savedBlueprints: [] } })],
   ])('%s：坏文件原样改名留下，提示一次，新写的在再次崩溃后接回', async (_name, damaged) => {
     store(damaged)
     expect(await open()).toEqual([DAMAGED])

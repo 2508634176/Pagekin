@@ -33,7 +33,7 @@ const RECHECK_TOO_SLOW = note(
 )
 const REVIEW_BLOCKED = {
   GENERATION_STORAGE_FAILED: note(
-    '没存下来。请检查磁盘和文件夹权限，再点正文上方「重新审稿」。',
+    '没存下来。查磁盘空间、文件夹权限，再点正文上方「重新审稿」。',
     'The text was not saved. Check disk space and folder permissions, then choose Review again above the text.',
     '内容を保存できませんでした。ディスクの空きとフォルダーの権限を確認し、本文の上の「もう一度レビュー」を押してください。',
   ),

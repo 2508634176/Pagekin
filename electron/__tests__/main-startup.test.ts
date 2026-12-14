@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => {
     this.id = windows.length
     this.webContents = {
       isDestroyed: () => false,
+      isCrashed: () => false,
       isLoadingMainFrame: () => false,
       send: vi.fn(),
       setWindowOpenHandler: vi.fn(),

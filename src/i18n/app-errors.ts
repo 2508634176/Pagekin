@@ -591,7 +591,7 @@ export function projectDeleteFailureMessage(locale: ErrorDisplayLocale, failure:
   if (!DELETE_LEFTOVER_CODES.has((failure && codeOf(failure)) ?? '')) return message
   const next = closedTitle === undefined
     ? translate(locale, 'error.projectDeleteStillOpen')
-    : translate(locale, 'error.projectDeleteClosed')
+    : translate(locale, 'error.projectDeleteClosed', { title: closedTitle })
   return joinSentences(locale, message, next)
 }
 
