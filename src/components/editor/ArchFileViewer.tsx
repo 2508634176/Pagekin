@@ -243,7 +243,7 @@ function ArchFileViewerSession({
           const committedRange = { from: progress.range.from, to: Number(authorEndRef.current) }
           let synopsis = md.trimEnd()
           if (!validPlotOutlineAuthorPrefix(synopsis, progress, committedRange)) synopsis = withPlotOutlineCoverageNote(synopsis, committedRange.to, progress, tab.planningRecovery?.plotOutline)
-          if (!validPlotOutlineAuthorPrefix(synopsis, progress, committedRange)) throw authorError(currentInterfaceLocale(), { note: note('请选到最后写完的章，删掉后面没写完的，别动其他内容。', 'Select the last complete chapter as the end, remove unfinished text after it, and leave the rest unchanged.', '書き終えた最後の章までを選び、その後の未完成部分を削除してください。ほかは変えないでください。') })
+          if (!validPlotOutlineAuthorPrefix(synopsis, progress, committedRange)) throw authorError(currentInterfaceLocale(), { note: note('请选到最后写完的章，只删没写完的，别动分批说明和其他内容。', 'Select the last complete chapter as the end and remove unfinished text after it. Leave the batch notes and everything else unchanged.', '書き終えた最後の章までを選び、その後の未完成部分だけを削除してください。分割生成メモなど、ほかは変えないでください。') })
           submission = {
             ...submittedSnapshot, status: 'pending', channel: 'db:project-core-synopsis-commit',
             request: { synopsis, expected: progress.sourceExpected,

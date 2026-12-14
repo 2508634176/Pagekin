@@ -254,7 +254,7 @@ describe('模型设置失败时给出登记过的说明', () => {
     ['地址太长', () => inspectGithub(`https://github.com/${'a'.repeat(2100)}`), 'GitHub 地址无效'],
     ['不是网址', () => inspectGithub('github.com/acme/skill'), '网址不对，请粘贴 GitHub 上 Skill 的地址。'],
     ['不是 https', () => inspectGithub('http://github.com/acme/skill'), '只支持 https:// 开头的公开 GitHub 地址。'],
-    ['不是 GitHub', () => inspectGithub('https://example.com/acme/skill/SKILL.md'), '只支持 GitHub 的地址，请换一个。'],
+    ['不是 GitHub', () => inspectGithub('https://example.com/acme/skill/SKILL.md'), '只支持 GitHub 的地址，请粘贴 GitHub 上的。'],
     ['指向 issue 页', () => inspectGithub('https://github.com/acme/skill/issues/1'), '请粘贴 Skill 在 GitHub 上的地址。'],
     ['不指向 SKILL.md', () => inspectGithub('https://github.com/acme/skill/blob/main/README.md'), '地址要指向 SKILL.md 文件，或包含它的文件夹。'],
     ...([['用户名', 'https://github.com/%20bad/skill'], ['仓库名', 'https://github.com/acme/%20bad'], ['分支', 'https://github.com/acme/skill/tree/%20bad'], ['路径', 'https://github.com/acme/skill/blob/main/%20bad/SKILL.md']] as const)
