@@ -1296,3 +1296,15 @@ it('#1293 批量写作里的章节要点已写入后模型被删：角色状态�
  f.removeModel('synthetic')
  expect(() => f.owner.beginFinalizationGeneration({ slot: { ...f.slot, stepKey: 'character_cards' }, modelId: 'synthetic-b' })).toThrow('MODEL_NOT_FOUND')
 })
+
+it('#1293 章节要点用完根的额度后模型被删：角色状态不靠换模型绕过，报额度用完', async () => {
+ const f = await generated('chapter_notes')
+ f.owner.commitFinalizationGeneration(f.commitRequest)
+ f.db.prepare("UPDATE generation_roots SET blocked_code='ROOT_BUDGET_EXHAUSTED' WHERE root_action_id=?").run(f.commitRequest.handle.rootActionId)
+ f.removeModel('synthetic')
+ const owner = f.reopen()
+ const roots = f.db.prepare('SELECT COUNT(*) FROM generation_roots').pluck()
+ const before = roots.get()
+ expect(() => owner.beginFinalizationGeneration({ slot: { ...f.slot, stepKey: 'character_cards' }, modelId: 'synthetic-b' })).toThrow('ROOT_BUDGET_EXHAUSTED')
+ expect(roots.get()).toBe(before)
+})

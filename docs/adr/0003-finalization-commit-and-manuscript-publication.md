@@ -20,7 +20,7 @@
 
 - `notesBaseline`：notesBaseline 是实际的先前派生笔记，只作提交时的比较基线（原文：Actual prior derived notes, used only as a commit-time comparison baseline.）
 - `latestAttempt`：本运行（不是整个 root）最近一次尝试。章节要点与角色状态共用一个 root，作者重试据此判断本运行是否还有在途请求、上次结果能否提交。
-- `finalization-generation:begin`：retryRunId：作者点重试时看到的那次运行。它没有留下可以提交的结果时，主进程在同一 root 另开运行， 按 modelId（作者现在的分工模型）重新生成；有可提交的结果时沿用它。原来的模型已删时改为另开一个 root（ADR-0030「原来的模型已删」）。
+- `finalization-generation:begin`：retryRunId：作者点重试时看到的那次运行。它没有留下可以提交的结果时，主进程在同一 root 另开运行， 按 modelId（作者现在的分工模型）重新生成；有可提交的结果时沿用它。原来的模型已删、又不在批量写作根下时，改为另开一个 root（ADR-0030「原来的模型已删」）。
 - `finalization-generation:execute`：recoverFrom：以最近一次未成功尝试的 attemptId 为幂等键重新请求一次。界面重试改用 begin 的 retryRunId，不再发它。
 
 ### `src/shared/finalization-step-error.ts`

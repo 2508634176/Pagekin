@@ -4,13 +4,12 @@ import * as chapterView from './pages/chapter-view.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
 import { FAKE_MODEL } from './fake-model.mjs'
-import { EMPTY_BOOK, inferenceReply, manuscript, openAuthorImport, readBook, seedEmptyBook } from './import-infer-scenarios.mjs'
+import { BLUEPRINT_BATCH, EMPTY_BOOK, inferenceReply, manuscript, openAuthorImport, readBook, seedEmptyBook } from './import-infer-scenarios.mjs'
 
 const REPLACEMENT = 'gpt-4.1-mini'
 const CHAPTERS = [[1, '匿名信'], [2, '茶馆'], [3, '河对岸'], [4, '卷宗'], [5, '口供'], [6, '雨夜'], [7, '真凶']]
-const BATCH = /本批必须且只能完整返回以下 chapterNumber：([\d、]+)。/u
 
-const withoutSecondBatch = prompt => BATCH.exec(prompt)?.[1].startsWith('6') ? JSON.stringify({ blueprints: [] }) : inferenceReply(prompt)
+const withoutSecondBatch = prompt => BLUEPRINT_BATCH.exec(prompt)?.[1].startsWith('6') ? JSON.stringify({ blueprints: [] }) : inferenceReply(prompt)
 const failedStep = page => runSheet.sheet(page).locator('.run-step[data-status="failed"]').first()
 
 async function shownFailure(page) {
@@ -56,10 +55,11 @@ async function continueImport({ page, fake }, purpose) {
   if (purpose === 'reference') await dialog.getByTestId('import-target-current').click()
   await dialog.getByTestId('import-resumable-run').waitFor({ state: 'visible' })
   const before = fake.chats.length
+  const previousRun = runSheet.anyCard(page).filter({ hasText: /^上一次运行/u })
   await dialog.getByRole('button', { name: '继续导入', exact: true }).click()
   await dialog.waitFor({ state: 'hidden' })
   await runSheet.waitUntilOpen(page)
-  await page.waitForTimeout(2500)
+  await previousRun.waitFor({ state: 'hidden', timeout: 2500 }).catch(() => undefined)
   const outcome = await Promise.race([
     failedStep(page).waitFor({ state: 'visible', timeout: 120_000 }).then(() => 'failed'),
     runSheet.lastRun(page).getByText(/已完成/u).waitFor({ state: 'visible', timeout: 120_000 }).then(() => 'done'),
@@ -81,9 +81,10 @@ async function startReferenceImport({ app, page, roots }) {
   await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }) }, file)
   await stage.openWorkMenuItem(page, EMPTY_BOOK, '小说拆解与仿写…')
   const dialog = page.getByRole('dialog')
+  await dialog.getByTestId('import-purpose-reference').click()
   await dialog.getByTestId('import-target-current').click()
   await dialog.getByTestId('import-source-choose').click()
-  await dialog.getByRole('button', { name: /7 章/u, disabled: false }).last().click()
+  await dialog.getByRole('button', { name: `导入当前项目（${CHAPTERS.length} 章）`, exact: true, disabled: false }).click()
   await dialog.waitFor({ state: 'hidden' })
   await runSheet.waitUntilOpen(page)
   return shownFailure(page)
@@ -114,6 +115,7 @@ async function stoppedAtBlueprints(context, purpose) {
   const { page, fake, shoot } = context
   fake.replyReview(withoutSecondBatch)
   const first = purpose === 'author' ? await startAuthorImport(context, CHAPTERS) : await startReferenceImport(context)
+  assert.match(first, /还差蓝图/u)
   assert.deepEqual(await blueprintNumbers(context), [1, 2, 3, 4, 5])
   fake.replyReview(inferenceReply)
   await deleteModel(page)
@@ -129,12 +131,6 @@ async function stoppedAtBlueprints(context, purpose) {
   assert.deepEqual(blueprints, [1, 2, 3, 4, 5, 6, 7])
   await shoot(`i1293-${purpose}-done`)
   return { first, noModel, resumed, blueprints }
-}
-
-async function postProcessPanel(page, chapterNumber) {
-  if (!await stage.chapterButton(page, chapterNumber).isVisible()) await stage.stageButton(page, '正文').click()
-  await chapterView.open(page, chapterNumber)
-  return page.getByRole('region', { name: '定稿后处理' })
 }
 
 export const I1293_SCENARIOS = {
@@ -153,9 +149,10 @@ export const I1293_SCENARIOS = {
     await shoot('i1293-postprocess-no-model')
     await addModel(page)
 
-    const panel = await postProcessPanel(page, 2)
+    await stage.openChapter(page, 2)
+    const panel = chapterView.postProcess(page)
     const before = fake.chats.length
-    await panel.getByRole('button', { name: /重试/u }).first().click()
+    await panel.getByRole('button', { name: '重试失败步骤', exact: true }).click()
     await panel.getByText('3 / 3 完成').waitFor({ state: 'visible', timeout: 60_000 })
     const retried = fake.chats.slice(before).map(chat => chat.model)
     assert.deepEqual(retried, [REPLACEMENT, REPLACEMENT])

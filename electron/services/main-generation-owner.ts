@@ -1422,7 +1422,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         if (!committed || committed.receipt?.contentHash !== slot.source.contentHash) throw new Error('GENERATION_FINALIZATION_PARENT_INVALID')
         parentRootActionId = root.rootActionId; selectedModelId = modelReceipt(committed.run.binding).modelId
       }
-      const target = authorRetry && parentRootActionId ? repository.budget(parentRootActionId) : undefined
+      const target = (authorRetry || modelReplaced) && parentRootActionId ? repository.budget(parentRootActionId) : undefined
       const blockedCode = target && (target.blockedCode ?? (rootBudgetExhausted(target.policy, target.attempts, target.activeElapsedMs) ? 'ROOT_BUDGET_EXHAUSTED' : null))
       if (blockedCode) throw new Error(blockedCode)
       if (modelReplaced) parentRootActionId = undefined
