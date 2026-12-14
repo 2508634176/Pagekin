@@ -40,6 +40,7 @@ function openWindow() {
     close: () => listeners.get('close')?.({ preventDefault: () => undefined }),
     webContents: {
       isDestroyed: () => false,
+      isCrashed: () => false,
       isLoadingMainFrame: () => false,
       send: (_channel: string, payload: { requestId: string }) => { sent.push(payload) },
       on: (event: string, listener: () => void) => { contentsListeners.set(event, listener) },
