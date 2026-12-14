@@ -156,6 +156,23 @@ it('这一批还差请求时模型被删：先报模型缺失，再次打开这�
   expect(verifyM04ImportEffectLedger(f.db)).toBe(true)
 }, 60_000)
 
+it('这一批正在跑、还差请求时模型被删：不重开软件，再打开这一批就用新模型做完', async () => {
+  const f = importGenerationFixture(cleanup, 10)
+  const batch = f.chapters.slice(5), slot = blueprintSlot(RUN, batch)
+  await runGlobal(f); await runStyle(f); await runBlueprints(f, f.chapters.slice(0, 5))
+  let available = only(model, OTHER)
+  const owner = reopenWith(f, id => available(id))
+  const execution = resume(owner)
+  const handle = beginSlot(owner, slot, execution, model.id)
+  await owner.executeImportGeneration({ execution, handle, ordinal: 0, task: taskOf('blueprints') })
+  available = only(OTHER)
+
+  await expect(owner.executeImportGeneration({ execution, handle, ordinal: 1, task: { ...taskOf('blueprints'), purpose: 'import-blueprints:more' } })).rejects.toThrow('GENERATION_MODEL_MISSING')
+  await finishSlot(f, owner, slot, execution, OTHER.id, blueprintEffect(RUN, batch), handle)
+  expect(dispatchedModels(f)).toEqual([model.id, OTHER.id])
+  expect(verifyM04ImportEffectLedger(f.db)).toBe(true)
+}, 60_000)
+
 it.each([
   ['更大', 8192, 131072], ['更小', 1024, 16384],
 ] as const)('新模型的输出上限和窗口%s：另开一份预算，和直接用它导入时一样，旧模型的预算与用量不变', async (_label, maxOutputTokens, contextWindowTokens) => {
@@ -163,7 +180,7 @@ it.each([
   const f = importGenerationFixture(cleanup, 15)
   const stuck = f.chapters.slice(5, 10), last = f.chapters.slice(10)
   await bringTo(f, 'blueprints', '已请求未写入', blueprintSlot(RUN, stuck), blueprintEffect(RUN, stuck))
-  const ledgerOf = (rootActionId: string) => f.db.prepare('SELECT a.reservation_json,a.usage_receipt_json FROM generation_attempts a JOIN generation_runs r ON r.run_id=a.run_id WHERE r.root_action_id=? ORDER BY a.rowid').all(rootActionId)
+  const ledgerOf = (rootActionId: string) => f.db.prepare('SELECT a.* FROM generation_attempts a JOIN generation_runs r ON r.run_id=a.run_id WHERE r.root_action_id=? ORDER BY a.rowid').all(rootActionId)
   const owner = reopenWith(f, only(next))
   const execution = resume(owner)
   const old = await finishSlot(f, owner, blueprintSlot(RUN, stuck), execution, next.id, blueprintEffect(RUN, stuck))

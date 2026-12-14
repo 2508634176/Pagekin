@@ -1,8 +1,9 @@
 import { ignoreFailure } from '../../shared/ignore-failure'
 import { useWorkflowStore, type StepCallbacks, type WorkflowContext } from '../../stores/workflow-store'
 import { routeModelId } from '../model-routing'
+import { useLLMStore } from '../../stores/llm-store'
 import type { BeginGenerationRequest } from '../../shared/generation-owner-contract'
-import type { GenerationOperation } from '../../shared/model-stage-routing'
+import { availableGenerationModelId, type GenerationOperation } from '../../shared/model-stage-routing'
 import { createMainGenerationTransport } from '../generation/main-generation-transport'
 import { createMainOwnedGenerationRuntime, type GenerationRuntime, type MainGenerationRunHandle, type MainGenerationRunView, type MainGenerationSnapshot } from '../generation/generation-runtime'
 import { GenerationAttemptError, TerminalProviderFailureError, throwIfTerminalProviderFailure, type GenerationSession } from '../generation/generation-harness'
@@ -105,6 +106,7 @@ export async function createWorkflowMainGenerationRuntime(request: WorkflowMainG
           throw error
         }) : stored
       } else {
+        if (importStage) modelId = availableGenerationModelId(useLLMStore.getState().models, modelId) ?? routeModelId(selection.operation)
         if (!modelId) throw new Error('GENERATION_MODEL_REQUIRED')
         begunModelId = modelId
         const parent = intent.continueDirectoryOperationId || restartHandle ? undefined : context.mainGenerationRootHandle

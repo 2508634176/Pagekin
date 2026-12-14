@@ -296,7 +296,7 @@ function installRealRepositoryIpc(): void {
 }
 
 function installModel(): void {
-  useLLMStore.setState({ defaultModelId: 'test-model' })
+  useLLMStore.setState({ models: [{ id: 'test-model', purposes: ['generation'] }] as never, defaultModelId: 'test-model' })
   useFakeModelStream.setState({ generateStream: vi.fn(async (messages, streamCallbacks) => {
       const system = messages.find((message: { role: string; content: string }) => message.role === 'system')?.content ?? ''
       if (system.includes('character records') || system.includes('角色档案')) {

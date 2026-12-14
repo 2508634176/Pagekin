@@ -342,6 +342,12 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     if (!model) throw new Error('GENERATION_MODEL_MISSING')
     return withFrozenWindowEvidence(safeGenerationModelReceipt(createModelExecutionLeaseReceipt(model, { leaseId: 'read-only-evidence', createdAt: 0, expiresAt: 0 })), modelReceipt(binding))
   }
+  const modelRemoved = (run: DurableGenerationRun): boolean => !deps.loadModel(modelReceipt(run.binding).modelId)
+  const replaceableModelRemoved = (run: DurableGenerationRun): boolean => modelRemoved(run) && (!!run.binding.sourceManifest.importSlot
+    || !!run.binding.sourceManifest.finalizationGenerationContextHash && repository.budget(run.rootActionId).root.operation !== 'batch-chapters')
+  const rebuildForFinishedResult = (run: DurableGenerationRun): RunBinding =>
+    deps.rebuildBinding(run.binding, replaceableModelRemoved(run) ? modelReceipt(run.binding) : currentModelReceipt(run.binding))
+  const finishedResultCurrent = (run: DurableGenerationRun): boolean => compareGenerationSourceBindings(run.binding, rebuildForFinishedResult(run))
   const viewOf = (run: DurableGenerationRun): MainGenerationRunView => {
     const { budget, plotOutline, attempts } = repository.readRunView(run.runId)
     const visibleIds = new Map(attempts.filter(item => item.candidate).map(item => [item.receipt.artifact!.artifactId, { purpose: item.usage.purpose ?? 'unknown' }]))
@@ -467,8 +473,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const importAdmission = imports.admit(selection)
     if (importAdmission?.existing) return viewOf(importAdmission.existing)
     if (importAdmission) selection = { ...selection, uiActionNonce: importSlotNonce(importGenerationSlotKey(selection.importSlot!), importAdmission.retryOf),
-      ...(importAdmission.parentRootActionId ? { parentRootActionId: importAdmission.parentRootActionId } : {}),
-      ...(importAdmission.modelId ? { modelId: importAdmission.modelId } : {}) }
+      parentRootActionId: importAdmission.parentRootActionId, ...(importAdmission.modelId ? { modelId: importAdmission.modelId } : {}) }
     if (selection.operation === 'agent-round') throw new Error('GENERATION_AGENT_ADMISSION_REQUIRED')
     if (selection.parentRootActionId && repository.budget(selection.parentRootActionId).root.operation === 'agent-round') throw new Error('GENERATION_AGENT_REGISTRATION_REQUIRED')
     if (selection.parentRootActionId && repository.budget(selection.parentRootActionId).root.operation === 'editor-inline') throw new Error('GENERATION_EDITOR_CHILD_FORBIDDEN')
@@ -1056,7 +1061,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       const run = requireRun(handle)
       if (repository.budget(run.rootActionId).root.status === 'cancelled') throw new Error('CHARACTER_PROPOSAL_SOURCE_CHANGED')
       if (source.kind === 'finalized-generation' && run.binding.sourceManifest.finalizationGenerationContextHash) return
-      const current = deps.rebuildBinding(run.binding, currentModelReceipt(run.binding))
+      const current = rebuildForFinishedResult(run)
       const projection = (binding: RunBinding) => ({ sourceManifest: binding.sourceManifest,
         fingerprint: Object.fromEntries(Object.entries(binding.fingerprint).filter(([key]) => !['contextSnapshotHash', 'chapterBriefHash'].includes(key))),
         sources: binding.sourceRefs.filter(ref => !committedBlueprintChapters?.some(chapter => ref.sourceId === `blueprint:${chapter}`))
@@ -1065,8 +1070,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       if (!matches) throw new Error('CHARACTER_PROPOSAL_SOURCE_CHANGED')
     }, version)
   })
-  const imports = new ImportGeneration(deps.database, repository, deps.projectId,
-    run => compareGenerationSourceBindings(run.binding, deps.rebuildBinding(run.binding, currentModelReceipt(run.binding))))
+  const imports = new ImportGeneration(deps.database, repository, deps.projectId, finishedResultCurrent, modelRemoved)
   const legacyRosters = new LegacyRosterGeneration(deps.database, repository, deps.projectId, characters)
   const graphs = new GraphGeneration(deps.database, repository, deps.projectId)
   const finalizations = new FinalizationGeneration(deps.database, repository, deps.projectId, characters, deps.transferOrigin)
@@ -1169,8 +1173,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     assertCurrent()
     const context = readFinalizationGenerationContext(run), effect = finalizations.effectInForce(run)
     const current = ignoreFailureSync(`Failed to check finalization sources for run ${run.runId}, keeping history readable`, () =>
-      repository.budget(run.rootActionId).root.status !== 'cancelled'
-      && compareGenerationSourceBindings(run.binding, deps.rebuildBinding(run.binding, currentModelReceipt(run.binding)))) ?? false
+      repository.budget(run.rootActionId).root.status !== 'cancelled' && finishedResultCurrent(run)) ?? false
     const attempts = runAttempts(run.runId), last = attempts.at(-1)
     const receipt = last && (volatileReceipts.get(last.attemptId) ?? repository.receipt(last.attemptId))
     return { view: viewOf(run), context, modelId: modelReceipt(run.binding).modelId, sourceStatus: current ? 'current' : 'conflict',
@@ -1181,7 +1184,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   const assertFinalizationSources = (run: DurableGenerationRun) => {
     assertCurrent()
     if (repository.budget(run.rootActionId).root.status === 'cancelled') throw new Error('GENERATION_ACTION_CANCELLED')
-    if (!compareGenerationSourceBindings(run.binding, deps.rebuildBinding(run.binding, currentModelReceipt(run.binding)))) throw new Error('GENERATION_SOURCE_CHANGED')
+    if (!finishedResultCurrent(run)) throw new Error('GENERATION_SOURCE_CHANGED')
   }
   const characterContractFailure = (text: string, identity: FinalizedCharacterContext): Error | undefined => {
     try { parseFinalizedCharacterStateResponse(text, identity); return undefined } catch (error) {
@@ -1404,11 +1407,12 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       const { slot } = request, prior = finalizations.find(slot)
       const explicitRetry = prior !== undefined && request.retryRunId === prior.runId
       const authorRetry = explicitRetry && finalizationRetriesWithNewRun(prior)
-      if (prior && !authorRetry && !finalizations.retryable(prior)) return finalizationRecovery(prior)
+      if (prior && !authorRetry && !finalizations.retryable(prior) && !(runAttempts(prior.runId).length === 0 && replaceableModelRemoved(prior))) return finalizationRecovery(prior)
       const sibling = finalizations.find({ source: slot.source, stepKey: slot.stepKey === 'chapter_notes' ? 'character_cards' : 'chapter_notes' })
       const predecessor = prior ?? sibling
+      const modelReplaced = request.parentRootActionId === undefined && !!predecessor && replaceableModelRemoved(predecessor)
       let parentRootActionId = predecessor && repository.budget(predecessor.rootActionId).root.status !== 'cancelled' ? predecessor.rootActionId : undefined
-      let selectedModelId = predecessor && !explicitRetry ? modelReceipt(predecessor.binding).modelId : request.modelId
+      let selectedModelId = predecessor && !explicitRetry && !modelReplaced ? modelReceipt(predecessor.binding).modelId : request.modelId
       if (request.parentRootActionId !== undefined) {
         const root = repository.budget(request.parentRootActionId).root
         if (root.operation !== 'batch-chapters' || root.projectId !== deps.projectId || parentRootActionId && parentRootActionId !== request.parentRootActionId) throw new Error('GENERATION_FINALIZATION_PARENT_INVALID')
@@ -1421,6 +1425,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       const target = authorRetry && parentRootActionId ? repository.budget(parentRootActionId) : undefined
       const blockedCode = target && (target.blockedCode ?? (rootBudgetExhausted(target.policy, target.attempts, target.activeElapsedMs) ? 'ROOT_BUDGET_EXHAUSTED' : null))
       if (blockedCode) throw new Error(blockedCode)
+      if (modelReplaced) parentRootActionId = undefined
+      if (!selectedModelId) throw new Error('GENERATION_MODEL_REQUIRED')
       if (slot.stepKey === 'character_cards' && sibling && !finalizations.effectInForce(sibling)) throw new Error('GENERATION_FINALIZATION_PREDECESSOR_REQUIRED')
       const prepared = finalizedCharacters.readContext(slot.source.draftId)
       if (!isDeepStrictEqual(prepared.context.source, slot.source)) throw new Error('GENERATION_FINALIZATION_SOURCE_CHANGED')
@@ -1618,7 +1624,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       if (imports.find(slot)?.runId !== run.runId || repository.importRetired(run.runId) || repository.budget(run.rootActionId).root.status === 'cancelled'
         || !imports.hasAttempts(run) || imports.rejected(run))
         throw new Error('GENERATION_IMPORT_EFFECT_STALE')
-      if (!compareGenerationSourceBindings(run.binding, deps.rebuildBinding(run.binding, currentModelReceipt(run.binding))))
+      if (!finishedResultCurrent(run))
         throw new Error(compareGenerationSourceBindings(run.binding, deps.rebuildBinding(run.binding, modelReceipt(run.binding))) ? 'GENERATION_IMPORT_EFFECT_MODEL_CHANGED' : 'GENERATION_IMPORT_EFFECT_SOURCE_CHANGED')
     },
     executeImportGeneration: async (request: import('../../src/shared/import-generation').ImportGenerationChannels['import-generation:execute']['args'][0]) => {
@@ -1639,7 +1645,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       imports.assertExecution(run, request.execution)
       const previous = repository.budget(run.rootActionId).attempts.map(attempt => repository.receipt(attempt.attemptId)).filter(receipt => receipt.run.runId === run.runId)
       if (previous.some(receipt => receipt.result?.finishReason !== 'stop')) throw new Error('GENERATION_IMPORT_PREVIOUS_ATTEMPT_INCOMPLETE')
-      imports.abandonIfRootStopped(run)
+      imports.abandonIfUnableToRequest(run)
       const current = viewOf(run).nonReplayable ? await resume(request.handle) : viewOf(run)
       return execute({ handle: current.handle, invocationNonce, task: request.task }, true)
     },
