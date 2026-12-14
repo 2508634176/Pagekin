@@ -122,7 +122,7 @@ async function blueprintTitles(headings: readonly string[]) {
 }
 
 it('标题行只有章号，带不带句点、句号、顿号都用 AI 拟的章名', async () => {
-  const { titles, prompt } = await blueprintTitles(['第1章', '第2章。', 'Chapter 3.', '第4章、', '第5章：'])
+  const { titles, prompt } = await blueprintTitles(['第1章', '第2章。', 'Chapter 3.', '第4章、', '第5章。。'])
 
   expect(titles).toEqual(['AI 拟名1', 'AI 拟名2', 'AI 拟名3', 'AI 拟名4', 'AI 拟名5'])
   for (const heading of ['【第1章】', '【第2章】', '【第3章】', '【第4章】', '【第5章】']) expect(prompt).toContain(heading)
@@ -132,4 +132,10 @@ it('标题行带章名时，蓝图写作者的章名，不带章号后面的分�
   const { titles } = await blueprintTitles(['第1章 匿名信', '第二章茶馆', 'Chapter 3. The Teahouse', '第4章、河对岸', '第5章 ……雨停了'])
 
   expect(titles).toEqual(['匿名信', '茶馆', 'The Teahouse', '河对岸', '……雨停了'])
+})
+
+it('整个章名只有标点：全是分隔符算没有章名，问号、省略号照作者写的保留', async () => {
+  const { titles } = await blueprintTitles(['第1章 ？', 'Chapter 2..', '第3章 ……', '第4章 ！！！'])
+
+  expect(titles).toEqual(['？', 'AI 拟名2', '……', '！！！'])
 })

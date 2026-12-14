@@ -30,6 +30,7 @@ Output JSON only: {"main":"…","hidden":"…","titles":["…","…","…"]}`
 const CHAPTER_PREFIX = /^(?:第\s*[0-9〇零一二两三四五六七八九十百千]+\s*章|chapter\s+(?:\d+|[ivxlc]+)\b)/iu
 const HEADING_MARK = /^#{1,3}\s+/u
 const TITLE_SEPARATOR = /^(?:[.．、。_](?![.．])[\s：:·—–-]*|[\s：:·—–-]+)/u
+const SEPARATORS_ONLY = /^[\s.．。、_：:·—–-]*$/u
 const PARSED_SEPARATOR = /^(?:[.．](?![.．A-Za-z0-9])|[、。_])[\s：:·—–-]*/u
 const WRAPPED = /^["'“‘「『《〈][^"'“”‘’「」『』《》〈〉]*["'”’」』》〉]$/u
 
@@ -37,7 +38,7 @@ export function authorChapterTitle(title: string): string {
   const trimmed = title.trim()
   const heading = trimmed.replace(HEADING_MARK, '')
   const rest = heading.replace(CHAPTER_PREFIX, '')
-  if (!rest) return ''
+  if (SEPARATORS_ONLY.test(rest)) return ''
   if (rest === heading) return trimmed.replace(PARSED_SEPARATOR, '')
   return TITLE_SEPARATOR.test(rest) ? rest.replace(TITLE_SEPARATOR, '') : trimmed
 }
