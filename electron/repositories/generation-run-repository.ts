@@ -14,7 +14,7 @@ import { GENERATION_LEDGER_UNREADABLE, UNSETTLED_ROOTS, isLedgerUnreadable, pars
 import { clickOfOpenKey, clickOfRootKey, runIndexOf, type GenerationClick, type RunIndexEntry } from './generation-run-index';
 const byOrder = (a: RunIndexEntry, b: RunIndexEntry) => a.order < b.order ? -1 : a.order > b.order ? 1 : 0;
 import type { PortableRuntimeFreezeTable } from '../services/portable-runtime-freeze';
-import { assertReservation, assertAttemptTransition, rootActionIdempotencyKey, type RootAction, type RootBudget, type PhysicalAttempt, type VisibleArtifact, type ProviderUsagePolicy } from '../../src/shared/generation-contract';
+import { assertReservation, assertAttemptTransition, rootActionIdempotencyKey, rootBudgetExhausted, type RootAction, type RootBudget, type PhysicalAttempt, type VisibleArtifact, type ProviderUsagePolicy } from '../../src/shared/generation-contract';
 import { isContentHash, sameProjectEpoch, type FrozenInputFingerprint, type SourceRef, type ProjectEpoch } from '../../src/shared/source-ref';
 import { PLOT_OUTLINE_PROTOCOL, plotOutlinePolicy, plotOutlineExpected, plotOutlineConfirmedPrefix, plotOutlineSourceInvalid, derivePlotOutlineCursor, parsePlotOutlinePurpose, plotOutlinePurpose, validPlotOutlineEntry, joinPlotOutlineEntries, plotOutlineRequestContract, type PlotOutlineProgress, type PlotOutlineAuthorEditReceipt, type PlotOutlineRange } from '../../src/shared/plot-outline-contract';
 export interface RunBinding extends ProjectEpoch {
@@ -29,6 +29,7 @@ export interface OpenGenerationRunRequest extends RunBinding {
     frozenInputHash: string;
     budget: RootBudget;
     parentRootActionId?: string;
+    reopenParent?: boolean;
 }
 export interface RunIdentity {
     runId: string;
@@ -401,6 +402,7 @@ export class GenerationRunRepository {
                 fail(GENERATION_LEDGER_UNREADABLE);
             if (request.parentRootActionId) {
                 if (this.authorEditedRoot(request.parentRootActionId)) fail('GENERATION_PLOT_OUTLINE_AUTHOR_SAVED');
+                if (request.reopenParent) this.reopenRoot(request.parentRootActionId, request);
                 const parent = this.budget(request.parentRootActionId);
                 if (parent.root.projectId !== request.projectId || parent.root.epoch !== request.epoch || parent.root.status !== 'active' || parent.blockedCode)
                     fail('GENERATION_PARENT_INVALID');
@@ -817,6 +819,18 @@ export class GenerationRunRepository {
         budget.root.epoch = project.epoch; budget.root.status = 'active';
         this.db().prepare('UPDATE generation_roots SET action_json=? WHERE root_action_id=?').run(encode(budget.root), rootId);
     }
+    private reopenRoot(rootId: string, project: ProjectEpoch): void {
+        const { root, policy, attempts, blockedCode } = this.budget(rootId);
+        if (root.projectId !== project.projectId || root.status === 'sealed') fail('GENERATION_PARENT_INVALID');
+        if (blockedCode && blockedCode !== 'ROOT_BUDGET_EXHAUSTED') fail(blockedCode);
+        if (attempts.some(attempt => ['reserved', 'dispatch-marked'].includes(attempt.status))) fail('GENERATION_REVIEW_REVISION_IN_FLIGHT');
+        if (rootBudgetExhausted(policy, attempts, 0)) fail('GENERATION_REVIEW_REQUESTS_EXHAUSTED');
+        this.db().prepare('UPDATE generation_roots SET action_json=?,active_elapsed_ms=0,blocked_code=NULL WHERE root_action_id=?')
+            .run(encode({ ...root, epoch: project.epoch, status: 'active' }), rootId);
+        this.db().prepare(`UPDATE generation_runs SET status='cancelled' WHERE root_action_id=? AND status<>'cancelled'
+            AND NOT EXISTS (SELECT 1 FROM generation_attempts a WHERE a.run_id=generation_runs.run_id
+                AND json_extract(a.usage_receipt_json,'$.reviewRevisionEffect') IS NOT NULL)`).run(rootId);
+    }
     bindDirectoryContinuation(operationId: string, handle: DirectoryGenerationProgress['sourceHandle']): void {
         if (!this.db().inTransaction) fail('GENERATION_DIRECTORY_TRANSACTION_REQUIRED');
         this.assertBlueprintRecoveryWritable(handle.runId);
@@ -920,7 +934,7 @@ export class GenerationRunRepository {
                 return;
             budget.root.status = cancel ? 'cancelled' : 'paused';
             this.db().prepare('UPDATE generation_roots SET action_json=?,active_elapsed_ms=?,active_since_ms=NULL WHERE root_action_id=?').run(encode(budget.root), budget.activeElapsedMs, rootId);
-            this.db().prepare('UPDATE generation_runs SET status=? WHERE root_action_id=?').run(cancel ? 'cancelled' : 'paused', rootId);
+            this.db().prepare("UPDATE generation_runs SET status=? WHERE root_action_id=? AND status<>'cancelled'").run(cancel ? 'cancelled' : 'paused', rootId);
             for (const attempt of budget.attempts)
                 if (attempt.status === 'reserved') {
                     attempt.status = 'cancelled-before-dispatch';
@@ -934,7 +948,7 @@ export class GenerationRunRepository {
             this.assertPlotOutlineWritable(runId);
             const run = this.get(runId), budget = this.budget(run.rootActionId);
             this.assertClickOperation(runId, binding(next));
-            if (budget.attempts.some(a => a.status === 'dispatch-marked') || budget.root.status !== 'paused' || budget.blockedCode || next.projectId !== run.binding.projectId)
+            if (budget.attempts.some(a => a.status === 'dispatch-marked') || budget.root.status !== 'paused' || run.status === 'cancelled' || budget.blockedCode || next.projectId !== run.binding.projectId)
                 fail('GENERATION_RESUME_REFUSED');
             budget.root.epoch = next.epoch;
             budget.root.status = 'active';

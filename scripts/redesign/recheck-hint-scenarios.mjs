@@ -10,15 +10,15 @@ const GOALS = [
   { text: '林岚问出守塔人见过父亲', quote: '你父亲也问过钟的事' },
 ]
 
-const seed = context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
+export const seed = context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
   const saved = await invoke(page, 'db:blueprint-upsert', { chapterNumber: 4, title: stageChapterTitle(4), role: '发展',
     purpose: '推进灯塔与沉船的线索', keyEvents: GOALS.map(goal => goal.text).join('\n'), characters: [] }, path, session)
   assert.equal(saved.success, true, saved.failure?.code)
 } })
 
-const idle = page => stage.root(page).locator('.stage-capsule:not([data-tone="ok"])').waitFor({ state: 'detached', timeout: 90_000 })
+export const idle = page => stage.root(page).locator('.stage-capsule:not([data-tone="ok"])').waitFor({ state: 'detached', timeout: 90_000 })
 
-function replyReviewAndRecheck(fake, { unmet, resolved, items }) {
+export function replyReviewAndRecheck(fake, { unmet, resolved, items }) {
   const review = JSON.stringify({ summary: '本章目标还没落地。', items, goalReviews: GOALS.map(({ text, quote }, index) => ({
     id: `ch4:keyEvents:${index + 1}`, status: index < unmet ? 'unmet' : 'completed', description: text, evidence: [{ quote }] })) })
   fake.replyReview(prompt => {
@@ -30,12 +30,18 @@ function replyReviewAndRecheck(fake, { unmet, resolved, items }) {
   })
 }
 
+export async function selectEveryNote(sheet) {
+  const notes = sheet.getByRole('checkbox')
+  await notes.first().waitFor({ state: 'visible', timeout: 30_000 })
+  for (const note of await notes.all()) await note.setChecked(true)
+}
+
 async function reviseMergeAndRecheck(page) {
   await page.setViewportSize({ width: 1280, height: 900 })
   await chapterView.open(page, 4)
   await chapterView.review(page)
   await idle(page)
-  for (const note of await chapterView.reviewSheet(page).getByRole('checkbox').all()) await note.setChecked(true)
+  await selectEveryNote(chapterView.reviewSheet(page))
   await chapterView.reviseButton(page).click()
   await chapterView.merge(page).waitFor({ state: 'visible', timeout: 60_000 })
   await idle(page)
