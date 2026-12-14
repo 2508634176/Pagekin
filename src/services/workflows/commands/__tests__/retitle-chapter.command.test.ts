@@ -8,7 +8,7 @@ import { setActiveProjectSessionContext } from '../../../../shared/project-sessi
 import type { WritingLanguage } from '../../../../shared/writing-language'
 import { useLLMStore } from '../../../../stores/llm-store'
 import type { StepCallbacks, WorkflowContext } from '../../../../stores/workflow-store'
-import { CHAPTER_RETITLE_SUPPLEMENT_EN, CHAPTER_RETITLE_SUPPLEMENT_ZH, usableChapterTitles } from '../../../chapter-retitle-rules'
+import { CHAPTER_RETITLE_SUPPLEMENT_EN, CHAPTER_RETITLE_SUPPLEMENT_ZH, authorChapterTitle, usableChapterTitles } from '../../../chapter-retitle-rules'
 import { CHAPTER_TITLE_RULES_EN, CHAPTER_TITLE_RULES_ZH } from '../../../chapter-title-rules'
 import { EDITABLE_PROMPT_KEYS } from '../../../prompt-templates'
 import { isWorkflowCancellation } from '../../workflow-cancellation'
@@ -153,5 +153,19 @@ describe('usableChapterTitles', () => {
 
   it.each([undefined, null, '末班车不停', {}])('返回的不是列表（%j）时没有候选', value => {
     expect(usableChapterTitles(value, '雨夜车站', 3)).toEqual([])
+  })
+})
+
+describe('authorChapterTitle', () => {
+  it.each(['', '  ', '　', '第3章', '第三章', '第一百二十章', ' 第 3 章 ', '第3章：', '第3章 ——', '## 第3章', 'Chapter 3', 'chapter 3:', 'CHAPTER III', '# Chapter 3'])('%j 没有章名', title => {
+    expect(authorChapterTitle(title)).toBe('')
+  })
+
+  it.each([
+    ['匿名信', '匿名信'], ['第三章的秘密', '第三章的秘密'], ['第3章茶馆', '第3章茶馆'], ['Chapter 3rd', 'Chapter 3rd'], ["Chapter 3's end", "Chapter 3's end"],
+    ['第3章 茶馆', '茶馆'], ['第三章：茶馆', '茶馆'], ['第3章_茶馆', '茶馆'], ['## 第3章 茶馆', '茶馆'], ['Chapter 3 - The Teahouse', 'The Teahouse'], ['Chapter 3. The Teahouse', 'The Teahouse'],
+    [' 茶馆 ', '茶馆'], ['……雨停了', '……雨停了'], ['1984', '1984'], ['# 雨城', '# 雨城'],
+  ])('%j 的章名是 %j', (title, expected) => {
+    expect(authorChapterTitle(title)).toBe(expected)
   })
 })
