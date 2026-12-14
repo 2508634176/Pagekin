@@ -382,6 +382,7 @@ describe('改章名', () => {
     ['中途断开', () => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: catalogNote('error.generationConnectionInterrupted') }), 'proxy'],
     ['一直没回应', () => timedOut('UND_ERR_HEADERS_TIMEOUT'), 'proxy'],
     ['代理没开', () => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: catalogNote('error.proxyUnreachable') }), 'proxy'],
+    ['代理要登录', () => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: catalogNote('error.proxyLoginRequired') }), 'proxy'],
     ['模型出错', () => new Error('GENERATION_PROVIDER_FAILED'), 'llm'],
     ['模型报 400', () => authorError(shown('zh-CN'), { code: 'GENERATION_PROVIDER_FAILED', note: catalogNote('error.generationProviderHttp', { status: 400 }) }), 'llm'],
     ['地址会跳转', () => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: catalogNote('error.connectionRedirected') }), 'llm'],
