@@ -1343,7 +1343,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
   it('写入失败停掉的审稿不放行：码原样带出，提示去点「重新审稿」', async () => {
     const s = await reviewed()
     s.f.db.prepare("UPDATE generation_roots SET blocked_code='GENERATION_STORAGE_FAILED'").run()
-    expect(await s.revise([answer(revised)]).done).toEqual({ error: '没存下来。请检查磁盘和文件夹权限，再点正文上方「重新审稿」。',
+    expect(await s.revise([answer(revised)]).done).toEqual({ error: '没存下来。查磁盘空间、文件夹权限，再点正文上方「重新审稿」。',
       code: 'GENERATION_STORAGE_FAILED', requests: 0 })
     expect(s.ledger().blockedCode).toBe('GENERATION_STORAGE_FAILED')
   })
@@ -1461,7 +1461,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     const last = s.revise([crash]); await last.done
     s.f.db.prepare("UPDATE generation_roots SET blocked_code='GENERATION_STORAGE_FAILED'").run()
     expect(await s.revise([], 'synthetic', first.context.mainGenerationRunHandle).done).toMatchObject({
-      error: '没存下来。请检查磁盘和文件夹权限，再点正文上方「重新审稿」。', code: 'GENERATION_STORAGE_FAILED', requests: 0 })
+      error: '没存下来。查磁盘空间、文件夹权限，再点正文上方「重新审稿」。', code: 'GENERATION_STORAGE_FAILED', requests: 0 })
   })
 
   it('查停下的原因时读不到记录，仍显示原来的错误', async () => {
