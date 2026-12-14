@@ -60,6 +60,16 @@ describe('ModelDiscoveryService', () => {
     expect(resolveContextWindow(selected)).toEqual({ tokens: window, source: 'endpoint' })
   })
 
+  it.each([
+    ['https://relay.example.com?key=relay-param', 'https://relay.example.com/v1beta/models?key=relay-param'],
+    ['https://relay.example.com/v1beta/?key=relay-key', 'https://relay.example.com/v1beta/models?key=relay-key'],
+    ['https://relay.example.com/gemini/v1beta/models', 'https://relay.example.com/gemini/v1beta/models'],
+  ])('Gemini 拉列表保留 Base URL 的查询串：%s', async (baseUrl, requested) => {
+    const fetchImpl = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ models: [{ name: 'models/gemini-next', supportedGenerationMethods: ['generateContent'] }] }) })
+    const result = await new ModelDiscoveryService({ fetchImpl }).discoverModels(profile({ protocol: 'gemini', baseUrl, apiKey: 'relay-key' }))
+    expect([result.success, fetchImpl.mock.calls[0]![0]]).toEqual([true, requested])
+  })
+
   it('Gemini 的输出上限不随窗口写入档案', async () => {
     const fetchImpl = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ models: [{ name: 'models/gemini-next', displayName: 'Next', inputTokenLimit: 1_048_576, outputTokenLimit: 65_536, supportedGenerationMethods: ['generateContent'] }] }) })
     const result = await new ModelDiscoveryService({ fetchImpl }).discoverModels(profile({ protocol: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com' }))

@@ -24,7 +24,7 @@ export const FIELD_LABELS: Record<FieldName, Label> = {
   statsAge: ['参与多久了', 'How long you have taken part', '参加してからの期間'],
   daysOpened: ['这一周打开了几天', 'Days opened this week', 'この週に開いた日数'],
   longestWorkChapters: ['定稿最多的作品有几章', 'Finalized chapters in your longest book', '定稿が最も多い作品の章数'],
-  modelEndpoint: ['模型地址在云端还是本机', 'Cloud or local model address', 'モデルの接続先（クラウドかローカルか）'],
+  modelEndpoint: ['模型地址在云端还是本地', 'Cloud or local model address', 'モデルの接続先（クラウドかローカルか）'],
   usedSingleChapter: ['用过单章写作', 'Used single-chapter writing', '1章ずつの執筆を使った'],
   usedBatchWriting: ['用过批量创作', 'Used batch writing', '一括執筆を使った'],
   usedSelectionAi: ['用过选区 AI', 'Used AI on a selection', '選択範囲へのAIを使った'],

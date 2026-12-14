@@ -425,13 +425,15 @@ describe('保存前先测连接（#1250 F2）', () => {
   })
 
   it.each([
-    ['重排服务拒绝', 'error.rerankTestHttpError', undefined, keyInput],
+    ['重排模型 401', 'error.connectionTestKeyRejected', 401, keyInput],
+    ['重排模型 404', 'error.connectionTestAddressNotFound', 404, baseUrlInput],
+    ['重排模型 400', 'error.rerankTestHttpError', 400, baseUrlInput],
     ['检索模型 401', 'error.connectionTestEmbeddingHttp', 401, keyInput],
     ['检索模型 403', 'error.connectionTestEmbeddingHttp', 403, keyInput],
     ['检索模型 404', 'error.connectionTestEmbeddingHttp', 404, baseUrlInput],
   ] as const)('%s时，「改一下再试」把光标放进对应的输入框', async (_name, key, status, field) => {
-    testConnection.mockResolvedValue({ success: false, failure: { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote(key, status && { status }) } })
-    if (key === 'error.rerankTestHttpError') await openRerank()
+    testConnection.mockResolvedValue({ success: false, failure: { code: 'LLM_CONNECTION_TEST_FAILED', note: catalogNote(key, { status }) } })
+    if (_name.startsWith('重排')) await openRerank()
     else {
       useLayoutStore.setState({ settingsSection: 'embedding' })
       await mount([BGE])

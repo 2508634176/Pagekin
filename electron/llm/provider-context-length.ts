@@ -4,11 +4,13 @@ import { parseProviderContextLength } from '../../src/shared/provider-context-le
 export const PROVIDER_FAILURE_CODES = ['LLM_CONTEXT_LENGTH_EXCEEDED', 'LLM_AUTH_FAILED', 'LLM_REQUEST_FAILED'] as const
 export type ProviderFailureCode = typeof PROVIDER_FAILURE_CODES[number]
 
+const NEEDS_KEY_OR_BALANCE = new Set([401, 402, 403])
+
 export async function providerFailureCode(response: Response, options: { signal: AbortSignal; onContextWindow?: (tokens: number) => void }): Promise<ProviderFailureCode> {
   if (response.status !== 400) {
     const cancellation = response.body?.cancel()
     if (cancellation) void ignoreFailure('Failed to discard provider error response body', () => cancellation)
-    return response.status === 401 || response.status === 403 ? 'LLM_AUTH_FAILED' : 'LLM_REQUEST_FAILED'
+    return NEEDS_KEY_OR_BALANCE.has(response.status) ? 'LLM_AUTH_FAILED' : 'LLM_REQUEST_FAILED'
   }
   let body = ''
   try { body = await response.text() }

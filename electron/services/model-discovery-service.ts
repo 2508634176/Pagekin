@@ -4,6 +4,7 @@ import type {
   ModelDiscoveryRequest,
   ModelDiscoveryResult,
 } from '../../src/shared/ipc-channels'
+import { geminiModelsUrl } from '../llm/gemini-endpoint'
 import { isLocalModelEndpoint } from '../../src/shared/provider-presets'
 import { modelProtocolTraits, responsesApiUrl } from '../../src/shared/model-protocols'
 import { failedAtProxy } from '../network-proxy'
@@ -53,22 +54,12 @@ function resolveOpenAIModelsUrl(protocol: unknown, baseUrl: string): string {
   return endpoint.toString()
 }
 
-function resolveGeminiModelsUrl(baseUrl: string): string {
-  const endpoint = new URL(baseUrl.trim())
-  const configuredPath = endpoint.pathname.replace(/\/+$/u, '')
-
-  if (configuredPath.endsWith('/v1beta/models')) {
-    endpoint.pathname = configuredPath
-  } else if (configuredPath.endsWith('/v1beta')) {
-    endpoint.pathname = `${configuredPath}/models`
-  } else {
-    endpoint.pathname = `${configuredPath}/v1beta/models`
-  }
-  endpoint.search = ''
+function resolveGeminiModelsUrl(baseUrl: string): URL {
+  const endpoint = geminiModelsUrl(baseUrl)
   endpoint.hash = ''
   endpoint.username = ''
   endpoint.password = ''
-  return endpoint.toString()
+  return endpoint
 }
 
 function resolveAnthropicModelsUrl(baseUrl: string): string {
@@ -329,11 +320,11 @@ export class ModelDiscoveryService {
 
       if (family === 'gemini') {
         const requestUrl = resolveGeminiModelsUrl(model.baseUrl)
-        if (urlContainsCredential(requestUrl, model.apiKey)) {
+        if (urlContainsCredential(`${requestUrl.origin}${requestUrl.pathname}`, model.apiKey)) {
           return { success: false, reason: 'invalid_response' }
         }
         const response = await (this.dependencies.fetchImpl ?? fetch)(
-          requestUrl,
+          requestUrl.toString(),
           {
             method: 'GET',
             redirect: 'error',

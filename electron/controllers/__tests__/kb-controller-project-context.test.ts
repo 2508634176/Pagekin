@@ -365,12 +365,13 @@ describe('knowledge-base controller project context guard', () => {
   })
 
   it.each([
-    ['ollama', true],
-    ['openai', false],
-  ] as const)('reads a legacy %s embedding profile saved without an apiKey field', async (provider, configured) => {
+    ['ollama', 'http://192.168.1.20:11434/v1', true],
+    ['custom', 'http://192.168.1.20:11434/v1', true],
+    ['openai', 'https://api.openai.com/v1', false],
+  ] as const)('reads a legacy %s embedding profile at %s saved without an apiKey field', async (provider, baseUrl, configured) => {
     mocks.readJsonFile.mockImplementation((filePath: string, fallback: unknown) => {
       if (filePath === 'global.json') return { defaultEmbeddingModelId: 'embedding-model' }
-      if (filePath === 'models.json') return [{ id: 'embedding-model', provider, protocol: 'openai', baseUrl: 'http://192.168.1.20:11434/v1', modelName: 'nomic-embed-text' }]
+      if (filePath === 'models.json') return [{ id: 'embedding-model', provider, protocol: 'openai', baseUrl, modelName: 'nomic-embed-text' }]
       return fallback
     })
     mocks.run.mockImplementation(async (operation: (kb: unknown) => unknown) => operation({

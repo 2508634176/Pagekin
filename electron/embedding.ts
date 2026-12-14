@@ -1,6 +1,10 @@
 import { normalizeEmbeddingOptions } from '../src/shared/embedding-options'
+import { localHostOf } from '../src/shared/local-host'
+import { geminiModelUrl } from './llm/gemini-endpoint'
+import { modelFetch } from './llm/model-fetch'
 import { EmbeddingResponseValidationError } from './services/embedding-response-error'
 
+const EMBEDDING_SILENCE_LIMIT_MS = 30 * 60_000
 const RELEASE_SMOKE_BASE_URL_PREFIX = 'vela-release-smoke://'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -178,20 +182,16 @@ function releaseSmokeEmbeddings(
 const KNOWN_OPENAI_COMPATIBLE_ROOTS = new Set([
   'https://api.openai.com',
   'https://api.deepseek.com',
-  'http://localhost:11434',
-  'http://127.0.0.1:11434',
 ])
 
-const OLLAMA_LOCAL_HOSTS = new Set(['localhost', '127.0.0.1'])
+const isLocalOllama = ({ protocol, port, hostname }: URL) => protocol === 'http:' && port === '11434' && localHostOf(hostname) !== null
 
 function ollamaOpenAIEmbeddingBaseUrl(baseUrl: string): string | undefined {
   try {
     const parsed = new URL(baseUrl)
     const pathname = parsed.pathname.replace(/\/+$/, '') || '/'
     if (
-      parsed.protocol !== 'http:'
-      || parsed.port !== '11434'
-      || !OLLAMA_LOCAL_HOSTS.has(parsed.hostname.toLowerCase())
+      !isLocalOllama(parsed)
       || pathname !== '/api'
       || parsed.username
       || parsed.password
@@ -214,7 +214,8 @@ function buildOpenAIEmbeddingUrl(baseUrl: string): string {
   if (/\/v\d+(?:[a-z0-9.-]*)$/i.test(base)) {
     return `${base}/embeddings`
   }
-  if (KNOWN_OPENAI_COMPATIBLE_ROOTS.has(base.toLowerCase())) {
+  const root = URL.canParse(base) ? new URL(base) : null
+  if (KNOWN_OPENAI_COMPATIBLE_ROOTS.has(base.toLowerCase()) || root?.pathname === '/' && isLocalOllama(root)) {
     return `${base}/v1/embeddings`
   }
   return `${base}/embeddings`
@@ -231,7 +232,7 @@ export async function embedOpenAI(
   }
   const embeddingModel = model.modelName || 'text-embedding-3-small'
   const url = buildOpenAIEmbeddingUrl(model.baseUrl)
-  const res = await fetch(url, {
+  const res = await modelFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
@@ -242,7 +243,7 @@ export async function embedOpenAI(
       input: texts,
     }),
     signal,
-  })
+  }, EMBEDDING_SILENCE_LIMIT_MS)
 
   if (!res.ok) {
     embeddingHttpError('OpenAI', res.status)
@@ -258,24 +259,23 @@ export async function embedGemini(
   signal?: AbortSignal,
 ): Promise<number[][]> {
   const embeddingModel = model.modelName || 'gemini-embedding-001'
-  const baseUrl = model.baseUrl.replace(/\/$/, '')
-
-  const url = `${baseUrl}/v1beta/models/${embeddingModel}:batchEmbedContents`
+  const url = geminiModelUrl(model.baseUrl, embeddingModel, 'batchEmbedContents')
   const requests = texts.map((text) => ({
     model: `models/${embeddingModel}`,
     content: { parts: [{ text }] },
     taskType: 'RETRIEVAL_DOCUMENT',
   }))
 
-  const res = await fetch(url, {
+  const res = await modelFetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       'x-goog-api-key': model.apiKey,
     },
     body: JSON.stringify({ requests }),
+    redirect: 'error',
     signal,
-  })
+  }, EMBEDDING_SILENCE_LIMIT_MS)
 
   if (!res.ok) {
     embeddingHttpError('Gemini', res.status)
