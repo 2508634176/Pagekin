@@ -22,6 +22,7 @@ const SETTINGS_NAMED_BY: Partial<Record<MessageKey, SettingsSection>> = {
   'error.generationConnectionInterrupted': 'proxy',
   'error.generationNoResponse': 'proxy',
   'error.proxyUnreachable': 'proxy',
+  'error.proxyLoginRequired': 'proxy',
   'error.generationProviderFailed': 'llm',
   'error.generationProviderHttp': 'llm',
   'error.connectionRedirected': 'llm',
