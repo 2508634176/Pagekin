@@ -227,7 +227,7 @@ async function main() {
     await stage.openSettings(page)
     await stage.root(page).getByRole('heading', { level: 1, name: 'AI 模型' }).waitFor()
     await settings(page).getByRole('button', { name: '添加模型' }).first().click()
-    const form = settings(page).getByPlaceholder('如：DeepSeek 主力 / GPT-4o 备用').locator('xpath=ancestor::div[contains(@class,"rounded-xl p-5")]')
+    const form = settings(page).getByPlaceholder('如：DeepSeek 主力 / GPT-4o 备用').locator('xpath=ancestor::div[contains(@class,"p-5 space-y-4")]')
     await form.locator('select').first().selectOption('custom')
     await form.locator('input[type="password"]').fill('f05-u03-offline-only')
     await form.getByPlaceholder('https://api.openai.com').fill(endpoint)
