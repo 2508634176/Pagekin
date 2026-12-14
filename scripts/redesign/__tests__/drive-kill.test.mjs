@@ -57,10 +57,10 @@ it.runIf(process.platform === 'win32')('Windows：lockfile 一直被占时在上
   vi.useFakeTimers({ toFake: ['Date'] })
   let outcome
   const killing = kill(app, userData, 2000).then(() => { outcome = '放行' }, error => { outcome = error.message })
-  await exited
+  await Promise.race([exited, killing])
   vi.advanceTimersByTime(1999)
   await delay(200)
-  assert.equal(outcome, undefined, '没到上限就有了结果')
+  assert.equal(outcome, undefined, `没到上限就有了结果：${outcome}`)
   vi.advanceTimersByTime(1)
   await Promise.race([killing, delay(10_000)])
   assert.ok(outcome?.includes(path.join(userData, 'lockfile')), `到了上限的结果是：${outcome}`)

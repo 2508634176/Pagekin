@@ -2,7 +2,7 @@ import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_pr
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ignoreFailure } from '../../src/shared/ignore-failure'
 import { listTemporaryDirectory } from '../../test/helpers/temporary-directory'
 
@@ -444,11 +444,13 @@ async function startArmedCommand(root: string, targetSource: string, environment
 async function runProcessExitScenario({
   step,
   descendantExitCode,
+  descendantExitsAtOnce = false,
   rootExitCode,
   expectedState,
 }: {
   step: string
   descendantExitCode: number | null
+  descendantExitsAtOnce?: boolean
   rootExitCode: number
   expectedState: 'failed' | 'step-completed'
 }): Promise<Record<string, unknown>> {
@@ -458,11 +460,21 @@ async function runProcessExitScenario({
   const descendantExitPath = join(root, 'descendant-exit')
   const monitor = startGateMonitor(root)
   const { controlPath, evidencePath } = monitor
+  const eventPath = join(evidencePath, 'process-events.jsonl')
+  const readProcessEvents = () => existsSync(eventPath)
+    ? readMonitorAppendLog(eventPath).trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>)
+    : []
 
   const descendantCommand = Buffer.from(`[System.IO.File]::WriteAllText(${quotePowerShell(`${descendantReadyPath}.tmp`)}, $PID)
 [System.IO.File]::Move(${quotePowerShell(`${descendantReadyPath}.tmp`)}, ${quotePowerShell(descendantReadyPath)})
 while (-not (Test-Path -LiteralPath ${quotePowerShell(descendantExitPath)})) { Start-Sleep -Milliseconds 5 }
 exit ${descendantExitCode}`, 'utf16le').toString('base64')
+  const waitingDescendant = `Start-Process -FilePath powershell.exe -ArgumentList @('-NoProfile', '-EncodedCommand', '${descendantCommand}') | Out-Null
+while (-not (Test-Path -LiteralPath ${quotePowerShell(descendantReadyPath)})) { Start-Sleep -Milliseconds 5 }`
+  const instantDescendant = `$descendant = Start-Process -FilePath cmd.exe -ArgumentList '/d /c exit ${descendantExitCode}' -WindowStyle Hidden -PassThru
+[System.IO.File]::WriteAllText(${quotePowerShell(`${descendantReadyPath}.tmp`)}, $descendant.Id)
+[System.IO.File]::Move(${quotePowerShell(`${descendantReadyPath}.tmp`)}, ${quotePowerShell(descendantReadyPath)})
+while (-not (Test-Path -LiteralPath ${quotePowerShell(descendantExitPath)})) { Start-Sleep -Milliseconds 5 }`
   let launcher: ChildProcess | undefined
   return runWithGateCleanup({ paths: [root], processes: () => [launcher], monitor }, async () => {
     await waitForGateStatus(monitor, ['ready'])
@@ -472,8 +484,7 @@ exit ${descendantExitCode}`, 'utf16le').toString('base64')
         '-NoProfile',
         '-Command',
         `while (-not (Test-Path -LiteralPath ${quotePowerShell(releasePath)})) { Start-Sleep -Milliseconds 5 }
-${descendantExitCode == null ? '' : `Start-Process -FilePath powershell.exe -ArgumentList @('-NoProfile', '-EncodedCommand', '${descendantCommand}') | Out-Null
-while (-not (Test-Path -LiteralPath ${quotePowerShell(descendantReadyPath)})) { Start-Sleep -Milliseconds 5 }`}
+${descendantExitCode == null ? '' : descendantExitsAtOnce ? instantDescendant : waitingDescendant}
 exit ${rootExitCode}`,
       ],
       { windowsHide: true, stdio: 'ignore' },
@@ -493,8 +504,16 @@ exit ${rootExitCode}`,
     )
     await waitForGateStatus(monitor, ['monitoring'])
     writeFileSync(releasePath, 'release', 'utf8')
-    await settle(launcher)
-    if (descendantExitCode != null) {
+    if (descendantExitCode != null) await waitForFile(descendantReadyPath, launcher)
+    if (descendantExitsAtOnce) {
+      const descendantPid = Number(readFileSync(descendantReadyPath, 'utf8'))
+      await expect.poll(readProcessEvents, { timeout: fixtureTimeout }).toContainEqual(
+        expect.objectContaining({ kind: 'process-exit', processId: descendantPid, exitCode: descendantExitCode }),
+      )
+      writeFileSync(descendantExitPath, 'exit', 'utf8')
+    }
+    await settleWithin(launcher)
+    if (descendantExitCode != null && !descendantExitsAtOnce) {
       const descendantPid = Number(readFileSync(descendantReadyPath, 'utf8'))
       expect(isProcessRunning(descendantPid)).toBe(true)
       writeFileSync(descendantExitPath, 'exit', 'utf8')
@@ -506,14 +525,7 @@ exit ${rootExitCode}`,
       'utf8',
     )
     const terminalStatus = await waitForGateStatus(monitor, [expectedState])
-    const eventPath = join(evidencePath, 'process-events.jsonl')
-    return {
-      ...terminalStatus,
-      rootProcessId: launcher.pid,
-      processEvents: existsSync(eventPath)
-        ? readMonitorAppendLog(eventPath).trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line))
-        : [],
-    }
+    return { ...terminalStatus, rootProcessId: launcher.pid, processEvents: readProcessEvents() }
   })
 }
 
@@ -600,8 +612,10 @@ describe('Windows release verification orchestration', { timeout: 300_000 }, () 
     const root = mkdtempSync(join(tmpdir(), 'ai-novel-gate-monitor-exit-'))
     const monitor = startGateMonitor(root)
     await runWithGateCleanup({ paths: [root], processes: () => [], monitor }, async () => {
+      await waitForGateStatus(monitor, ['ready'])
       monitor.child.kill()
-      await expect(waitForGateStatus(monitor, ['ready'])).rejects.toThrow('the monitor exited')
+      await settleWithin(monitor.child)
+      await expect(waitForGateStatus(monitor, ['monitoring'])).rejects.toThrow('the monitor exited')
     })
   })
 
@@ -649,7 +663,7 @@ describe('Windows release verification orchestration', { timeout: 300_000 }, () 
     })
 
     expect(descendantPid).toBeGreaterThan(0)
-    await expect.poll(() => isProcessRunning(descendantPid), { timeout: 10_000 }).toBe(false)
+    expect(isProcessRunning(descendantPid)).toBe(false)
     expect(existsSync(root)).toBe(false)
   })
 
@@ -714,10 +728,14 @@ describe('Windows release verification orchestration', { timeout: 300_000 }, () 
       'utf8',
     )
 
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     try {
-      await stopUnexpectedReleaseMonitors([root])
+      const stopping = stopUnexpectedReleaseMonitors([root])
+      expect(vi.getTimerCount()).toBe(0)
+      expect(await stopping).toEqual([])
       expect(existsSync(controlPath)).toBe(false)
     } finally {
+      vi.useRealTimers()
       rmSync(root, { recursive: true, force: true })
     }
   })
@@ -733,13 +751,14 @@ describe('Windows release verification orchestration', { timeout: 300_000 }, () 
       'utf8',
     )
 
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     try {
       let cleanupError: Error | undefined
-      try {
-        await cleanupReleaseFixture(fixtureRoot, [releaseRoot])
-      } catch (error) {
-        cleanupError = error as Error
-      }
+      void cleanupReleaseFixture(fixtureRoot, [releaseRoot]).catch((error: Error) => { cleanupError = error })
+      await vi.advanceTimersByTimeAsync(499)
+      expect(cleanupError).toBeUndefined()
+      expect(existsSync(fixtureRoot)).toBe(true)
+      await vi.advanceTimersByTimeAsync(1)
       expect(cleanupError?.message).toContain('Unresolved release monitor roots')
       expect(cleanupError?.message).toContain(releaseRoot)
       expect(existsSync(fixtureRoot)).toBe(true)
@@ -750,6 +769,7 @@ describe('Windows release verification orchestration', { timeout: 300_000 }, () 
         .map(line => JSON.parse(line) as { sequence: number, state: string })
       expect(controls.at(-1)).toEqual({ sequence: 2_000_000_000, state: 'stop' })
     } finally {
+      vi.useRealTimers()
       rmSync(fixtureRoot, { recursive: true, force: true })
     }
   })
@@ -946,6 +966,7 @@ describe('Windows release verification orchestration', { timeout: 300_000 }, () 
       expect(Number.isInteger(monitorProcessId) && monitorProcessId > 0).toBe(true)
       expect(isProcessRunning(monitorProcessId)).toBe(false)
       expect(existsSync(join(releaseRoot, 'monitor-process.json'))).toBe(false)
+      expect(existsSync(join(releaseRoot, 'status.json'))).toBe(false)
       expect(existsSync(join(releaseRoot, 'control.jsonl'))).toBe(false)
       expect(
         listTemporaryDirectory(releaseRoot).map(entry => entry.name)
@@ -959,10 +980,11 @@ describe('Windows release verification orchestration', { timeout: 300_000 }, () 
         .trim()
         .split(/\r?\n/)
         .filter(Boolean)
-        .map(line => JSON.parse(line) as { phase: string, error: string })
+        .map(line => JSON.parse(line) as { phase: string, error: string, monitorStatus: unknown })
       expect(failures).toHaveLength(1)
       expect(failures[0]).toMatchObject({
         phase: 'release-steps',
+        monitorStatus: null,
         error: 'synthetic monitor marker rename failure',
       })
 
@@ -1256,6 +1278,19 @@ finally {
         reason: 'deferred-process-failure',
       }),
     ]))
+  })
+
+  windowsIt('records the nonzero exit code of a descendant that exits at once and fails closed', async () => {
+    const result = await runProcessExitScenario({
+      step: 'instant-descendant-fault',
+      descendantExitCode: 37,
+      descendantExitsAtOnce: true,
+      rootExitCode: 0,
+      expectedState: 'failed',
+    })
+
+    expect(result.failure).toContain('nonzero exit code 37')
+    expect(result.failureKind).toBe('process-failure')
   })
 
   windowsIt.each(['build:win:artifacts', 'smoke:win-installer', 'smoke:win-v025-upgrade'])(
