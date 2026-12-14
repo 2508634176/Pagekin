@@ -299,7 +299,7 @@ export const VISUAL_SCENARIOS = {
       assert.doesNotMatch(text, /\p{Script=Han}/u, '英文界面的报错不带中文')
       assert.doesNotMatch(text, /[A-Z]{3,}_[A-Z]/u, '英文界面的报错不露错误码')
     }
-    assert.match(observed.exists, /A folder with this name already exists here\./u)
+    assert.match(observed.exists, /A folder with this name already exists here and was not overwritten\./u)
     assert.match(observed.missing, /find the book folder\./u)
     return observed
   }, after: async ({ page }) => {
