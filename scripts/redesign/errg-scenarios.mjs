@@ -34,14 +34,14 @@ export const ERRG_SCENARIOS = {
     await shown.getByRole('button', { name: /^Trash \(1\)$/u }).click()
     const trash = shown.getByRole('dialog', { name: /^Trash \(1\)$/u })
     await trash.getByRole('button', { name: 'Restore' }).click()
-    const toast = toasts(shown).getByText(/something unexpected went wrong/u)
+    const toast = toasts(shown).getByText(/Something unexpected went wrong/u)
     await toast.waitFor({ state: 'visible', timeout: 30_000 })
     const observed = { toast: await toasts(shown).innerText(), lang: await shown.evaluate(() => document.documentElement.lang) }
     await shown.waitForTimeout(400)
     await context.shoot('errg-trash-restore-raw-en')
     assert.equal(observed.lang, 'en-US')
     assert.doesNotMatch(observed.toast, /database is locked|SqliteError|C:\\Users/u, '英文界面的回收站提示不露异常原文')
-    assert.match(observed.toast, /was not restored\s+Not completed: something unexpected went wrong\.\s+Try again/u)
+    assert.match(observed.toast, /was not restored\s+Something unexpected went wrong\.\s+Try again\./u)
     return observed
   } },
 }

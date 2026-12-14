@@ -331,7 +331,7 @@ export const REFS_SCENARIOS = {
     await alert.waitFor({ state: 'visible', timeout: 15_000 })
     const index = { alert: await alert.innerText() }
     await shoot('refs-kb-index-damaged-en')
-    assert.match(index.alert, /search index records of this book are damaged/)
+    assert.match(index.alert, /The search index is damaged/)
     englishOnly(index, 'alert')
     return { saved, index }
   } },

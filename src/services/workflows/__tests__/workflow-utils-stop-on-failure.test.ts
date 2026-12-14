@@ -72,7 +72,7 @@ describe('runPostProcessPipeline stopOnFailure', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const raw = "Unexpected token 'x', \"xx\" is not valid JSON"
     const message = await stopReason(new SyntaxError(raw))
-    expect(message).toBe('Post-processing step failed: First step — Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.')
+    expect(message).toBe('Post-processing step failed: First step — Something unexpected went wrong. Try again.')
     expect(message).not.toContain(raw)
   })
 
@@ -98,7 +98,7 @@ describe('runPostProcessPipeline stopOnFailure', () => {
       ],
       callbacks,
       { retryCount: 1, stopOnFailure: true, cancellation: englishContext(), projectSession },
-    )).rejects.toThrow('Post-processing step failed: First step — Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.')
+    )).rejects.toThrow('Post-processing step failed: First step — Something unexpected went wrong. Try again.')
 
     const logs = vi.mocked(callbacks.log).mock.calls.flat().join('\n')
     expect(logs).toContain('First step failed on attempt 1; retrying')

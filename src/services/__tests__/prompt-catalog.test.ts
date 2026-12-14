@@ -413,9 +413,9 @@ it('同时有多个项目提示词读不出或改坏时，说明列出全部文�
     expect(await shownFor(three, 'zh-CN')).toBe('没有生成，请到「设置 → 提示词模板」修好「first_chapter_draft.json, consistency_check.json, refine_chapter.json」。')
     expect(await shownFor(three, 'en-US')).toBe('Nothing was generated. Fix “first_chapter_draft.json, consistency_check.json, refine_chapter.json” in Settings > Prompt templates.')
     const five = [...three, 'summary.json', 'chapter_blueprint.json']
-    expect(await shownFor(five, 'zh-CN')).toBe('没有生成，「first_chapter_draft.json, consistency_check.json, refine_chapter.json」等 5 个提示词坏了，请到设置改。')
-    expect(await shownFor(five, 'en-US')).toBe('Nothing was generated: 5 prompts are damaged, including “first_chapter_draft.json, consistency_check.json, refine_chapter.json”. Fix them in Settings.')
-    expect(await shownFor(five, 'ja-JP')).toBe('生成されていません。「first_chapter_draft.json, consistency_check.json, refine_chapter.json」など 5 個のプロンプトが破損しています。設定で直してください。')
+    expect(await shownFor(five, 'zh-CN')).toBe('没生成。「first_chapter_draft.json, consistency_check.json, refine_chapter.json」等 5 个坏了，到「设置 → 提示词模板」改。')
+    expect(await shownFor(five, 'en-US')).toBe('Nothing was generated: 5 prompts are damaged, including “first_chapter_draft.json, consistency_check.json, refine_chapter.json”. Fix them in Settings > Prompt templates.')
+    expect(await shownFor(five, 'ja-JP')).toBe('生成されていません。「first_chapter_draft.json, consistency_check.json, refine_chapter.json」など 5 個のプロンプトが破損しています。「設定 → プロンプトテンプレート」で直してください。')
   } finally {
     warn.mockRestore()
     useLocaleStore.setState(original, true)

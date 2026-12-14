@@ -74,9 +74,9 @@ export function assertCheckpointDbMirrorCurrent(
     || (partial.synopsis_incomplete === true && coveredTo >= range.to)
   ) {
     throw fail(note(
-      '保存的情节大纲进度已损坏，无法续写。请从第 1 章重新生成。',
-      'The saved plot-outline progress is damaged and cannot be resumed. Regenerate from chapter 1.',
-      'プロットのアウトラインの進捗データが壊れているため、続きを生成できません。第 1 章から生成し直してください。',
+      '大纲进度坏了，接不上。从第 1 章重来会盖掉，请先复制。',
+      'The outline progress is damaged, so the outline can’t be continued. Starting from chapter 1 replaces it, so copy it first.',
+      'アウトラインの進捗データが壊れているため、続きを書けません。第 1 章からやり直すと置き換わるので、先にコピーしてください。',
     ))
   }
   const checkpointBody = typeof partial.synopsis_result === 'string'
@@ -84,9 +84,9 @@ export function assertCheckpointDbMirrorCurrent(
     : ''
   if (!checkpointBody) {
     throw fail(note(
-      '上次的进度里没有大纲正文。请从第 1 章重新生成。',
-      'The saved progress has no outline text. Generate again from chapter 1.',
-      '前回の進捗にアウトラインの本文がありません。第 1 章から生成し直してください。',
+      '上次进度没有正文，接不上。从第 1 章重来会盖掉，请先复制。',
+      'The saved progress has no text, so the outline can’t be continued. Starting from chapter 1 replaces it, so copy it first.',
+      '前回の進捗に本文がないため、続きを書けません。第 1 章からやり直すと置き換わるので、先にコピーしてください。',
     ))
   }
   const dbOutlineHash = synopsisFactsFingerprint([dbOutlineText])
@@ -100,9 +100,9 @@ export function assertCheckpointDbMirrorCurrent(
   }
   if (recordedHash !== dbOutlineHash) {
     throw fail(note(
-      '大纲手动改过，不能接着写。从第 1 章重来会盖掉，请先复制。',
-      'The outline was edited by hand, so it can’t be continued. Starting from chapter 1 replaces your edits, so copy them first.',
-      'アウトラインが手動で変更されたため、続きを書けません。第 1 章からやり直すと置き換わるので、先にコピーしてください。',
+      '大纲手动改过。改错了就撤销再接着写；从第 1 章重来会盖掉。',
+      'The outline was edited by hand. If that was a mistake, undo it and continue. Starting from chapter 1 replaces your edits, so copy them first.',
+      'アウトラインが手動で変更されています。誤りなら元に戻すと続きを書けます。第 1 章からやり直すと置き換わるので、先にコピーしてください。',
     ))
   }
   if (renderSynopsisDbText(checkpointBody, writingLanguage, totalChapters, partial) !== dbOutlineText

@@ -142,7 +142,7 @@ it('生成的取消、重试与预算判定与 master 相同', async () => {
   mocks.overrides.resume = () => { throw new Error('GENERATION_PLOT_OUTLINE_PREFIX_INVALID') }
   const resumed = await rejectionOf(ipc.invokeWithProjectSession(session, 'generation:resume', handle))
   expect(resumed.message).toContain('GENERATION_PLOT_OUTLINE_PREFIX_INVALID')
-  expect(displayedErrorMessage(shown('en-US'), resumed)).toBe('Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.')
+  expect(displayedErrorMessage(shown('en-US'), resumed)).toBe('Something unexpected went wrong. Try again.')
 
   mocks.overrides.draftPreparationBinding = () => { throw new Error('GENERATION_DRAFT_PREPARATION_CHANGED') }
   const prepared = await rejectionOf(ipc.invokeWithProjectSession(session, 'generation:prepare-draft-context', { chapterNumber: 1 } as PrepareDraftContextRequest))

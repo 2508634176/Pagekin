@@ -134,7 +134,7 @@ describe('重新打开已定稿的章', () => {
   })
 
   it.each([
-    ['CHAPTER_REOPEN_BATCH_UNFINISHED', '批量创作还没写完，写完才能重开这一章。'],
+    ['CHAPTER_REOPEN_BATCH_UNFINISHED', '请先在「运行」里写完批量创作，再重开这一章。'],
     ['IPC_HANDLER_FAILED', '：出了意外问题，暂时说不清原因。请再试一次。'],
   ] as const)('%s 时显示原因并保留定稿', async (code, expected) => {
     const final = backend.addDraft({ status: 'finalized' })

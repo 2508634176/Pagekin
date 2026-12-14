@@ -781,7 +781,7 @@ export const CHAPTER_SCENARIOS = {
     const observed = { failure: await failure.innerText(), lang: await page.evaluate(() => document.documentElement.lang) }
     await shoot('chapter-finalize-gone-en')
     assert.equal(observed.lang, 'en-US')
-    assert.match(observed.failure, /This draft no longer exists \(it may have been deleted\), so the change was not saved\./u)
+    assert.match(observed.failure, /^This draft no longer exists \(it may have been deleted\), so the change was not saved\.$/u)
     assert.doesNotMatch(observed.failure, /\p{Script=Han}|DRAFT_NOT_FOUND/u, '失败说明不带汉字与错误码')
     return observed
   } },

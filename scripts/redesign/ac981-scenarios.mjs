@@ -28,7 +28,7 @@ export const AC981_SCENARIOS = {
     const shown = (await alert.innerText()).trim()
     await page.waitForTimeout(300)
     await shoot('ac981-proxy-save-unexplained-en')
-    assert.equal(shown, 'Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.')
+    assert.equal(shown, 'Something unexpected went wrong. Try again.')
     return { shown }
   } },
 }

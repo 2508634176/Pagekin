@@ -674,7 +674,7 @@ describe('运行侧页', () => {
     await click('放弃')
     await act(async () => useLocaleStore.setState({ locale: 'en-US' }))
     await act(async () => finish({ success: false }))
-    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('Recovery candidate action failed. Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.'))
+    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('Recovery candidate action failed. Something unexpected went wrong. Try again.'))
   })
 
   it('恢复候选：放弃时作品库没写进去，提示用目录说明', async () => {

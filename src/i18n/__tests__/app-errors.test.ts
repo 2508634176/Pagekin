@@ -67,7 +67,7 @@ describe('generation error codes from the main process', () => {
     ["Error invoking remote method 'generation:begin': Error: GENERATION_DRAFT_NOT_CURRENT", '当前稿'],
     ["Error invoking remote method 'review-revision:prepare': Error: GENERATION_REVIEW_LINEAGE_UNPROVEN", '重新审稿'],
     ["Error invoking remote method 'character-proposal:list-pending-finalized': Error: GENERATION_PROJECT_SESSION_STALE", '当前作品里重做'],
-    ['Error: GENERATION_REQUEST_FAILED', '重试'],
+    ['Error: GENERATION_REQUEST_FAILED', '请再试'],
     ["Error invoking remote method 'finalization-generation:commit': Error: FINALIZED_CHARACTER_SOURCE_CONFLICT", '定稿已保存，角色状态没更新。请重试，不行就到角色名单改。'],
     ["Error invoking remote method 'finalization-generation:commit': Error: FINALIZED_CHARACTER_FIELD_CONFLICT", '没有覆盖'],
     ["Error invoking remote method 'review-revision:prepare': Error: GENERATION_REVIEW_RESTORED_HISTORY", '恢复备份前'],
@@ -94,8 +94,8 @@ describe('generation error codes from the main process', () => {
   it('审稿或修稿交给 AI 的内容超过上限：前文、设定、蓝图已不计入，叫作者缩短本章正文或自己填的要求（#702）', () => {
     const error = new Error("Error invoking remote method 'generation:begin': Error: GENERATION_REVIEW_CONTEXT_TOO_LARGE")
     for (const [locale, notCounted, shorten] of [
-      ['zh-CN', /前文|设定|蓝图/u, /正文加要求太长。请缩短/u],
-      ['en-US', /earlier chapters|settings|blueprint/iu, /the chapter and your request are too long\. Shorten them/u],
+      ['zh-CN', /前文|设定|蓝图/u, /正文加要求太长，请缩短/u],
+      ['en-US', /earlier chapters|settings|blueprint/iu, /The chapter and your request are too long\. Shorten them/u],
       ['ja-JP', /前の章|設定|ブループリント/u, /本文と要望が長すぎます。短くして/u],
     ] as const) {
       const message = knownAppErrorMessage(shown(locale), error)!
@@ -177,10 +177,10 @@ it.each(['CHARACTER_ID_REVISION_CONFLICT', 'CHARACTER_ID_UNKNOWN'])('explains %s
 
 describe('project session and external file errors from the main process (#474 B4)', () => {
   it.each([
-    ["Error invoking remote method 'db:draft-list': ProjectSessionStaleError: PROJECT_SESSION_DATABASE_MISMATCH", 'The book was switched'],
-    ['ProjectSessionStaleError: PROJECT_SESSION_STALE', 'The book was switched'],
+    ["Error invoking remote method 'db:draft-list': ProjectSessionStaleError: PROJECT_SESSION_DATABASE_MISMATCH", 'the book was switched'],
+    ['ProjectSessionStaleError: PROJECT_SESSION_STALE', 'the book was switched'],
     ["Error invoking remote method 'kb:stats': Error: PROJECT_SESSION_REQUIRED", 'Reopen the book'],
-    ['Error: PROJECT_CONTEXT_CHANGED', 'The book was switched'],
+    ['Error: PROJECT_CONTEXT_CHANGED', 'the book was switched'],
     ["Error invoking remote method 'project:create': Error: EXTERNAL_FILE_GRANT_EXPIRED", 'Choose it again'],
   ])('explains %s in English without the wrapper or the code', (raw, english) => {
     expect(appErrorMessage(shown('en-US'), raw)).toContain(english)
@@ -298,7 +298,7 @@ describe('model, model settings and MCP errors from the main process (#474 B6)',
     ['Error: LLM_STAGE_MODEL_REQUEST_INVALID', 'stage setting was not saved', '分工设置没有保存'],
     ['ModelExecutionLeaseError: MODEL_ENDPOINT_INVALID', 'Base URL is wrong', 'Base URL 填错了'],
     ['GENERATION_KIMI_TEMPERATURE_INVALID', 'temperature from 0 to 1', '温度只能填 0 到 1'],
-    ['MCP_CONFIG_INVALID', 'MCP configuration file is damaged', 'MCP 配置文件坏了'],
+    ['MCP_CONFIG_INVALID', 'MCP configuration is damaged', 'MCP 配置坏了'],
     ['MCP_CONNECT_FAILED', 'Can’t connect to the MCP server', '连不上 MCP 服务器'],
     ['Error: MCP_REQUEST_TIMEOUT', 'is not responding', '没有回应'],
   ])('explains %s in the interface language without the code', (raw, english, chinese) => {
@@ -440,9 +440,9 @@ describe('日文界面的已登记错误', () => {
 
 describe('damagedReviewCycleMessage', () => {
   it.each([
-    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: false }, '没有完成，第 2 章「沉船」有条审稿记录坏了。请反馈给我们。'],
-    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: true }, '没有完成，回收站里第 2 章「沉船」有条审稿记录坏了。请反馈给我们。'],
-    ['en-US', { chapterNumber: 2, chapterTitle: '', inTrash: false }, 'Not completed: Chapter 2 has a damaged review record. Please report this to us.'],
+    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: false }, '没有完成，作品没变。第 2 章「沉船」有条审稿记录坏了，请反馈给我们。'],
+    ['zh-CN', { chapterNumber: 2, chapterTitle: '沉船', inTrash: true }, '没有完成，作品没变。回收站里第 2 章「沉船」有条审稿记录坏了，请反馈给我们。'],
+    ['en-US', { chapterNumber: 2, chapterTitle: '', inTrash: false }, 'Not completed, and your book is unchanged. Chapter 2 has a damaged review record. Please report this to us.'],
     ['zh-CN', { chapterNumber: null, chapterTitle: '', inTrash: false }, '没有完成，作品没变。有项数据放不进存档，请反馈给我们。'],
   ] as const)('%s：只写章号、章名和是否在回收站，不写稿的版本和删除时间（#702）', (locale, damaged, expected) => {
     expect(damagedReviewCycleMessage(shown(locale), damaged)).toBe(expected)

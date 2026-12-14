@@ -142,7 +142,7 @@ const VERBATIM: ReadonlyArray<readonly [string, () => Promise<string>, string]> 
   ['英文界面定稿失败说不清原因时接重试句', () => {
     mocks.finalize.mockRejectedValue(sqliteFailure())
     return finalizationText(invoke('finalization:commit', snapshot), 'en-US', NOT_COMMITTED)
-  }, 'The chapter was not finalized. Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.'],
+  }, 'The chapter was not finalized. Something unexpected went wrong. Try again.'],
 ]
 
 describe('角色提议、定稿角色与审稿修订失败的说明与 master 逐字相同', () => {

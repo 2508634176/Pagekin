@@ -47,7 +47,7 @@ describe('model settings refusals from the main process (#474 B6)', () => {
 
   it('shows the model deletion failure in Japanese', async () => {
     invoke.mockResolvedValueOnce({ success: false, failure: { code: 'IPC_HANDLER_FAILED' } })
-    await expect(shownError('ja-JP', () => useLLMStore.getState().deleteModel('model-1'))).resolves.toBe('モデルを削除できませんでした。完了していません。予期しない問題が発生しました。もう一度試し、直らなければご報告ください。')
+    await expect(shownError('ja-JP', () => useLLMStore.getState().deleteModel('model-1'))).resolves.toBe('モデルを削除できませんでした。予期しない問題が発生しました。もう一度お試しください。')
   })
 
   it.each([
@@ -67,7 +67,7 @@ describe('model settings refusals from the main process (#474 B6)', () => {
 
   it('模型设置失败不显示主进程交来的异常原文，删除模型改说删除失败，设默认模型说出动作', async () => {
     invoke.mockImplementation(async (called: string) => (called.startsWith('llm:') ? { success: false, failure: { code: 'IPC_HANDLER_FAILED' } } : undefined))
-    await expect(shownError('en-US', () => useLLMStore.getState().deleteModel('model-1'))).resolves.toBe('Could not delete the model. Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.')
+    await expect(shownError('en-US', () => useLLMStore.getState().deleteModel('model-1'))).resolves.toBe('Could not delete the model. Something unexpected went wrong. Try again.')
     await expect(shownError('zh-CN', () => useLLMStore.getState().setDefaultModel('model-1'))).resolves.toBe('没能保存默认模型，请再试一次。')
     await expect(shownError('en-US', () => useLLMStore.getState().setStageModel('planning', 'model-1'))).resolves.toBe('The stage setting was not saved. Try again.')
   })

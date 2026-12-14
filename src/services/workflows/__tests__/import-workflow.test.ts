@@ -605,7 +605,7 @@ describe('import workflow failure copy follows the import run locale (#484)', ()
 
     expect(appErrorMessage(shown('ja-JP'), 'IMPORT_RUN_EXECUTION_STALE')).not.toBe(appErrorMessage(shown('en-US'), 'IMPORT_RUN_EXECUTION_STALE'))
     expect(stale.message).toBe(appErrorMessage(shown('ja-JP'), 'IMPORT_RUN_EXECUTION_STALE'))
-    expect(refused.message).toBe('今回のインポートを開始または再開できませんでした。完了していません。予期しない問題が発生しました。もう一度試し、直らなければご報告ください。')
+    expect(refused.message).toBe('今回のインポートを開始または再開できませんでした。予期しない問題が発生しました。もう一度お試しください。')
   })
 })
 

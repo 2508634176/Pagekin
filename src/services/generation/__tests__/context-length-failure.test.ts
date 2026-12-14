@@ -117,7 +117,7 @@ describe('讨论区 #77：上下文超长码在每条消费路径上都保留', 
     vi.stubGlobal('window', { aiNovelAPI: { invoke, on: () => () => {} } })
     await expect(runFinalizationGeneration({ session: project, slot, modelId: () => '模型', cancelled: () => false })).rejects.toThrow(CODE)
     vi.unstubAllGlobals()
-    expect(describeFinalizationStepError(CODE, zh => zh)).toContain('请换个 AI 模型')
+    expect(describeFinalizationStepError(CODE, zh => zh)).toContain('内容太长。请给「定稿后处理」换上下文更长的模型，再重新定稿。')
     expect(planFinalizationRetry({ chapter_notes: { ok: false, error: CODE } }).rows.size).toBe(0)
   })
 
@@ -141,9 +141,9 @@ describe('讨论区 #77：服务商上下文超长', () => {
   })
 
   it.each([
-    ['zh-CN', ['内容太长', '「设置 → AI 模型」', '换模型或调低最大输出'], '上下文窗口'],
-    ['en-US', ['too long', 'Settings > AI models', 'switch models or lower the maximum output'], 'Context Window'],
-  ] as const)('%s 文案建议换模型或调低最大输出，不指向上下文窗口设置', (locale, advice, stale) => {
+    ['zh-CN', ['内容太长', '「设置 → AI 模型」', '换上下文更长的模型'], '上下文窗口'],
+    ['en-US', ['too long', 'Settings > AI models', 'switch to a model with a longer context'], 'Context Window'],
+  ] as const)('%s 文案建议换上下文更长的模型，不指向上下文窗口设置', (locale, advice, stale) => {
     const message = knownAppErrorMessage(shown(locale), new Error('GENERATION_CONTEXT_LENGTH_EXCEEDED'))
     for (const phrase of advice) expect(message).toContain(phrase)
     expect(message).not.toContain(stale)
@@ -151,7 +151,7 @@ describe('讨论区 #77：服务商上下文超长', () => {
 
   it('写稿卡片说明超长原因，不再让作者调整章节要求', () => {
     const { presentation } = runFailure(failedDraft("Error invoking remote method 'generation:execute': Error: GENERATION_CONTEXT_LENGTH_EXCEEDED"), shown('zh-CN'))
-    expect(presentation.reason).toContain('换模型或调低最大输出')
+    expect(presentation.reason).toContain('换上下文更长的模型')
     expect(presentation.reason).not.toContain('上下文窗口')
     expect(presentation.persistence).toBe('本次未保存草稿或正文章节。')
   })
@@ -162,16 +162,16 @@ describe('讨论区 #77：服务商上下文超长', () => {
       useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
       const english = runFailure({ ...failedDraft(CODE), uiLocale: 'en-US' }, shown('ja-JP'))
       expect(english.presentation.heading).toBe('Workflow did not finish')
-      expect(english.presentation.reason).toContain('最大出力を下げて')
-      expect(runFailure(failedDraft(CODE), shown('ja-JP')).presentation.reason).toContain('换模型或调低最大输出')
+      expect(english.presentation.reason).toContain('より長い入力に対応するモデル')
+      expect(runFailure(failedDraft(CODE), shown('ja-JP')).presentation.reason).toContain('换上下文更长的模型')
     } finally {
       useLocaleStore.setState(restore, true)
     }
   })
 
   it('服务商拒收超长请求时的说明按传入的界面语言写', () => {
-    expect(terminalProviderFailureText(new Error(CODE), shown('ja-JP'))).toContain('最大出力を下げて')
-    expect(terminalProviderFailureText(new Error(CODE), shown('zh-CN'))).toContain('换模型或调低最大输出')
+    expect(terminalProviderFailureText(new Error(CODE), shown('ja-JP'))).toContain('より長い入力に対応するモデル')
+    expect(terminalProviderFailureText(new Error(CODE), shown('zh-CN'))).toContain('换上下文更长的模型')
     expect(terminalProviderFailureText(new Error('HTTP 500'), shown('ja-JP'))).toBeUndefined()
   })
 
@@ -184,7 +184,7 @@ describe('讨论区 #77：上下文超长说明不被其他展示覆盖', () => 
   it('审稿卡片优先显示登记说明，不被 HTTP 400 诊断覆盖', () => {
     const presentation = presentWorkflowFailure(undefined, `Error invoking remote method 'generation:execute': Error: ${CODE}`, shown('zh-CN'), false, undefined,
       { operation: 'review-chapter', diagnostics: { startedAt: 1, elapsedMs: 20, httpStatus: 400, phase: 'response', endReason: 'failed', errorCode: 'HTTP_ERROR', visibleEvents: 0, reasoningEvents: 0, firstResponseMs: 20, lastResponseMs: 20, lastOutputMs: null } })
-    expect(presentation.reason).toContain('换模型或调低最大输出')
+    expect(presentation.reason).toContain('换上下文更长的模型')
   })
 
   it('预算诊断认得经 IPC 包装的码', () => {

@@ -4,9 +4,9 @@ exports[`作品、归档、更新与云备份失败的说明与 master 逐字相
 {
   "createDenied": "There is no permission to create a book in the chosen location. Choose another location.",
   "deleteBusy": "Not fully deleted. Close the program using the files. The book is still open. Delete it again.",
-  "deleteTargetMismatch": "Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.",
+  "deleteTargetMismatch": "Something unexpected went wrong. Try again.",
   "deleteWarnings": "The book is deleted, but its backup binding and recent list entry remain.",
-  "openUnknown": "Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.",
+  "openUnknown": "Something unexpected went wrong. Try again.",
   "saveWithoutPath": "Nothing was done. Reopen the book and try again.",
 }
 `;

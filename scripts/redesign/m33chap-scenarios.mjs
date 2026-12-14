@@ -41,7 +41,7 @@ export const M33CHAP_SCENARIOS = {
     const shown = (await toast.innerText()).trim()
     await page.waitForTimeout(400)
     await context.shoot('m33chap-reopen-failed-en')
-    assert.equal(shown, 'Could not reopen chapter 2: Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.')
+    assert.equal(shown, 'Could not reopen chapter 2: Something unexpected went wrong. Try again.')
     assert.doesNotMatch(await toasts(page).innerText(), /malformed|SqliteError|SQLITE_/u, '英文界面的重开失败提示不露 SQLite 原文')
     assert.equal(await view.getByRole('button', { name: 'Reopen to edit', exact: true }).isVisible(), true, '重开没写进去，第 2 章仍是定稿')
     return { shown }

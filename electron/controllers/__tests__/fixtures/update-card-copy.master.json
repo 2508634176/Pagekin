@@ -7,15 +7,15 @@
     "card": {
       "zh-CN": {
         "title": "无法完成更新操作",
-        "description": "这个版本不能自动更新，请打开 Release 手动下载。"
+        "description": "这个版本不能自动更新，请到 GitHub 下载安装包。"
       },
       "en-US": {
         "title": "Could not complete update action",
-        "description": "This build can’t update itself. Open Release and download it yourself."
+        "description": "This build can’t update itself. Download the installer from GitHub."
       },
       "ja-JP": {
         "title": "更新操作を完了できませんでした",
-        "description": "この版は自動更新できません。Release を開いて手動でダウンロードしてください。"
+        "description": "このビルドは自動更新できません。GitHub からインストーラーをダウンロードしてください。"
       }
     }
   },
@@ -27,15 +27,15 @@
     "card": {
       "zh-CN": {
         "title": "无法完成更新操作",
-        "description": "更新安装包不完整，请打开 Release 手动下载。"
+        "description": "更新包不完整，请到 GitHub 下载安装包。"
       },
       "en-US": {
         "title": "Could not complete update action",
-        "description": "The update package is incomplete. Open Release and download it yourself."
+        "description": "The update package is incomplete. Download the installer from GitHub."
       },
       "ja-JP": {
         "title": "更新操作を完了できませんでした",
-        "description": "更新パッケージが不完全です。Release を開いて手動でダウンロードしてください。"
+        "description": "更新パッケージが不完全です。GitHub からインストーラーをダウンロードしてください。"
       }
     }
   },
@@ -47,15 +47,15 @@
     "card": {
       "zh-CN": {
         "title": "无法完成更新操作",
-        "description": "更新元数据无效。请打开Release手动下载正式安装包。"
+        "description": "更新信息有误，请到 GitHub 下载安装包。"
       },
       "en-US": {
         "title": "Could not complete update action",
-        "description": "Update metadata is invalid. Open Releases to download the formal installer manually."
+        "description": "The update information is invalid. Download the installer from GitHub."
       },
       "ja-JP": {
         "title": "更新操作を完了できませんでした",
-        "description": "更新のメタデータが無効です。「ダウンロードページを開く」から正式なインストーラーを手動でダウンロードしてください。"
+        "description": "更新情報に誤りがあります。GitHub からインストーラーをダウンロードしてください。"
       }
     }
   },
@@ -67,15 +67,15 @@
     "card": {
       "zh-CN": {
         "title": "无法完成更新操作",
-        "description": "没有权限查看更新，请打开 Release 手动下载。"
+        "description": "没有权限查看更新，请到 GitHub 下载安装包。"
       },
       "en-US": {
         "title": "Could not complete update action",
-        "description": "No permission to check for updates. Open Release and download it yourself."
+        "description": "No permission to check for updates. Download the installer from GitHub."
       },
       "ja-JP": {
         "title": "更新操作を完了できませんでした",
-        "description": "更新を確認する権限がありません。Release を開いて手動でダウンロードしてください。"
+        "description": "更新を確認する権限がありません。GitHub からインストーラーをダウンロードしてください。"
       }
     }
   },
@@ -87,15 +87,15 @@
     "card": {
       "zh-CN": {
         "title": "无法完成更新操作",
-        "description": "未找到更新发布信息。请打开Release手动下载正式安装包。"
+        "description": "没找到新版本信息，请到 GitHub 下载安装包。"
       },
       "en-US": {
         "title": "Could not complete update action",
-        "description": "Update release information was not found. Open Releases to download the formal installer manually."
+        "description": "No release information was found. Download the installer from GitHub."
       },
       "ja-JP": {
         "title": "更新操作を完了できませんでした",
-        "description": "更新のリリース情報が見つかりませんでした。「ダウンロードページを開く」から正式なインストーラーを手動でダウンロードしてください。"
+        "description": "新しいバージョンの情報が見つかりません。GitHub からインストーラーをダウンロードしてください。"
       }
     }
   },
@@ -207,15 +207,15 @@
     "card": {
       "zh-CN": {
         "title": "无法完成更新操作",
-        "description": "更新安装包不完整，请打开 Release 手动下载。"
+        "description": "更新包不完整，请到 GitHub 下载安装包。"
       },
       "en-US": {
         "title": "Could not complete update action",
-        "description": "The update package is incomplete. Open Release and download it yourself."
+        "description": "The update package is incomplete. Download the installer from GitHub."
       },
       "ja-JP": {
         "title": "更新操作を完了できませんでした",
-        "description": "更新パッケージが不完全です。Release を開いて手動でダウンロードしてください。"
+        "description": "更新パッケージが不完全です。GitHub からインストーラーをダウンロードしてください。"
       }
     }
   },
@@ -227,15 +227,15 @@
     "card": {
       "zh-CN": {
         "title": "无法完成更新操作",
-        "description": "更新元数据无效。请打开Release手动下载正式安装包。"
+        "description": "更新信息有误，请到 GitHub 下载安装包。"
       },
       "en-US": {
         "title": "Could not complete update action",
-        "description": "Update metadata is invalid. Open Releases to download the formal installer manually."
+        "description": "The update information is invalid. Download the installer from GitHub."
       },
       "ja-JP": {
         "title": "更新操作を完了できませんでした",
-        "description": "更新のメタデータが無効です。「ダウンロードページを開く」から正式なインストーラーを手動でダウンロードしてください。"
+        "description": "更新情報に誤りがあります。GitHub からインストーラーをダウンロードしてください。"
       }
     }
   },
@@ -247,15 +247,15 @@
     "card": {
       "zh-CN": {
         "title": "无法完成更新操作",
-        "description": "没有权限查看更新，请打开 Release 手动下载。"
+        "description": "没有权限查看更新，请到 GitHub 下载安装包。"
       },
       "en-US": {
         "title": "Could not complete update action",
-        "description": "No permission to check for updates. Open Release and download it yourself."
+        "description": "No permission to check for updates. Download the installer from GitHub."
       },
       "ja-JP": {
         "title": "更新操作を完了できませんでした",
-        "description": "更新を確認する権限がありません。Release を開いて手動でダウンロードしてください。"
+        "description": "更新を確認する権限がありません。GitHub からインストーラーをダウンロードしてください。"
       }
     }
   },
@@ -267,15 +267,15 @@
     "card": {
       "zh-CN": {
         "title": "无法完成更新操作",
-        "description": "未找到更新发布信息。请打开Release手动下载正式安装包。"
+        "description": "没找到新版本信息，请到 GitHub 下载安装包。"
       },
       "en-US": {
         "title": "Could not complete update action",
-        "description": "Update release information was not found. Open Releases to download the formal installer manually."
+        "description": "No release information was found. Download the installer from GitHub."
       },
       "ja-JP": {
         "title": "更新操作を完了できませんでした",
-        "description": "更新のリリース情報が見つかりませんでした。「ダウンロードページを開く」から正式なインストーラーを手動でダウンロードしてください。"
+        "description": "新しいバージョンの情報が見つかりません。GitHub からインストーラーをダウンロードしてください。"
       }
     }
   },

@@ -652,7 +652,7 @@ describe('单章视图的主按钮随五种状态变化', () => {
       expect(cardRetry()).toBe('重试失败步骤')
       const detail = host!.querySelector('.stage-ch-post-step[data-state="failed"] .stage-ch-post-detail')!.textContent!
       expect(detail).not.toMatch(/GENERATION_|Error invoking/u)
-      expect(detail).toContain('你改过，已保留')
+      expect(detail).toContain('中途变过，已保留')
       expect(detail).toContain('请先复制')
       expect(detail).not.toContain('不要重试')
     })

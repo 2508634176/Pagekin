@@ -2,7 +2,7 @@
 
 exports[`作品、归档、更新与云备份失败的说明与 master 逐字相同 > en-US 1`] = `
 {
-  "exportDamagedCycle": "Not completed: Chapter 2 "沉船" has a damaged review record. Please report this to us.",
+  "exportDamagedCycle": "Not completed, and your book is unchanged. Chapter 2 "沉船" has a damaged review record. Please report this to us.",
   "exportSqlite": "Nothing was exported, and your book is unchanged. Try again; if it keeps happening, please report this to us.",
   "exportStale": "Nothing was done: the book was switched or reopened. Try again in the current book.",
   "exportUnverified": "Not completed, and your book is unchanged. Some data can’t go into the archive. Please report this to us.",
@@ -10,14 +10,14 @@ exports[`作品、归档、更新与云备份失败的说明与 master 逐字相
   "restoreGrantInvalid": "Nothing was restored: your selection expired. Choose the archive and folder again.",
   "restoreNewer": "Nothing was restored: this archive is from a newer Pagekin. Update first.",
   "restoreRaw": "The restore failed. Try again; if it keeps happening, please report this to us. You can delete any unfinished copy.",
-  "restoreTargetExists": "Not completed: something unexpected went wrong. Try again; if it keeps happening, please report this to us.",
+  "restoreTargetExists": "Something unexpected went wrong. Try again.",
   "restoreUnwritable": "Can’t write here. Choose another folder. You can delete any unfinished copy.",
 }
 `;
 
 exports[`作品、归档、更新与云备份失败的说明与 master 逐字相同 > zh-CN 1`] = `
 {
-  "exportDamagedCycle": "没有完成，第 2 章「沉船」有条审稿记录坏了。请反馈给我们。",
+  "exportDamagedCycle": "没有完成，作品没变。第 2 章「沉船」有条审稿记录坏了，请反馈给我们。",
   "exportSqlite": "没有导出，作品没变。请再试，还不行请反馈给我们。",
   "exportStale": "没有执行，作品切换或重新打开过。请在当前作品里再试。",
   "exportUnverified": "没有完成，作品没变。有项数据放不进存档，请反馈给我们。",

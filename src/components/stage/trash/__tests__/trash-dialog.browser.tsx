@@ -128,7 +128,7 @@ describe('回收站对话框（#564）', () => {
     expect([...fifth.querySelectorAll('button')].map(button => button.textContent)).toEqual(['重试清理', '恢复', '彻底删除…'])
 
     const broken = item('有一项读不全')
-    expect(broken.textContent).toContain('这一项坏了，没法恢复')
+    expect(broken.textContent).toContain('这项坏了，没法恢复，其他章没事')
     expect(broken.textContent).not.toContain('CHAPTER_TRASH_ENTRY_INVALID')
     await expect.element(dialog()).toHaveTextContent('随备份和导出一起带走')
     await expect.element(dialog().getByRole('button', { name: '清空回收站…' })).toBeEnabled()
