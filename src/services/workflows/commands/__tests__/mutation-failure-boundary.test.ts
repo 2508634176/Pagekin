@@ -969,7 +969,6 @@ describe('workflow mutation failure boundaries', () => {
       draftPath: 'ai-novel://draft/1',
       draftContent: '原稿',
       chapterNumber: 1,
-      chapterInfo: chapterInfo(),
     })],
     ['review refinement', () => new RefineFromReviewCommand({
       draftPath: 'ai-novel://draft/1',

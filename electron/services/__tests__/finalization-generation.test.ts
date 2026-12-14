@@ -31,7 +31,7 @@ const cleanup: (() => void)[] = []
 afterEach(() => { for (const dispose of cleanup.splice(0)) dispose(); vi.restoreAllMocks() })
 const prose = '林岚走进了北塔。'
 
-function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], options: { content?: string; writingLanguage?: 'en-US'; builtinPrompts?: boolean; seed?: (db: import('better-sqlite3').Database) => void; transferOrigin?: () => string | undefined; secondCharacter?: boolean; model?: Partial<ModelProfile> } = {}) {
+function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], options: { content?: string; chapterTitle?: string; writingLanguage?: 'en-US'; builtinPrompts?: boolean; seed?: (db: import('better-sqlite3').Database) => void; transferOrigin?: () => string | undefined; secondCharacter?: boolean; model?: Partial<ModelProfile> } = {}) {
   const content = options.content ?? prose
   const base = path.resolve('.runtime/.cache/novel-quality-modernization/finalization-generation-tests')
   fs.mkdirSync(base, { recursive: true })
@@ -43,7 +43,7 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], option
   if (options.secondCharacter) db.exec("INSERT INTO characters(name,character_id,cs_provenance) VALUES('沈砚','character-shen','{}')")
   db.exec("INSERT INTO project_core(id,project_name) VALUES('main','合成定稿'); INSERT INTO blueprints(chapter_number,title) VALUES(1,'北塔'); INSERT INTO contents(id,body) VALUES(1,'旧稿'); INSERT INTO drafts_all(id,chapter_number,version,status,content_id,word_count) VALUES(1,1,1,'draft',1,2)")
   if (options.writingLanguage) db.prepare("UPDATE project_core SET writing_language=? WHERE id='main'").run(options.writingLanguage)
-  FinalizationRepository.commit({ finalizationId: 'finalized-1', draftId: 1, chapterNumber: 1, chapterTitle: '北塔',
+  FinalizationRepository.commit({ finalizationId: 'finalized-1', draftId: 1, chapterNumber: 1, chapterTitle: options.chapterTitle ?? '北塔',
     content, contentHash: textHash(content), contentRevision: 1, targetFileName: '第一章.txt' })
   const characterId = db.prepare("SELECT character_id FROM characters WHERE name='林岚'").pluck().get() as string
   options.seed?.(db)
@@ -121,6 +121,20 @@ it.each([undefined, 'en-US'] as const)('notes源文支持合同随完整冻结�
   expect(f.owner.commitFinalizationGeneration({ handle: recovery.view.handle, artifact: f.artifactOf(receipt) })).toMatchObject({ chapterNotes: notes })
   expect(f.db.prepare('SELECT content_snapshot FROM finalization_outbox').pluck().get()).toBe(content)
   expect(f.dispatch).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  ['中文', undefined, '', /^第1章 *$/mu],
+  ['中文', undefined, '北塔', /^第1章 北塔$/mu],
+  ['英文', 'en-US', '', /^Chapter 1 *$/mu],
+  ['英文', 'en-US', 'North Tower', /^Chapter 1 North Tower$/mu],
+] as const)('章节要点提示词的章头（%s，%s，章名「%s」）：没有章名时只写章号，不留标点', async (_label, writingLanguage, chapterTitle, heading) => {
+  const f = fixture(async (_request, options) => {
+    options.onVisible({ kind: 'delta', text: '# 要点' }); return { finishReason: 'stop', usage: null }
+  }, { writingLanguage, chapterTitle, builtinPrompts: true })
+  const recovery = f.owner.beginFinalizationGeneration({ slot: { source: f.prepared.context.source, stepKey: 'chapter_notes' }, modelId: 'synthetic' })
+  await f.owner.executeFinalizationGeneration({ handle: recovery.view.handle })
+  expect(lastUserMessage(f.dispatch.mock.calls[0]![0])).toMatch(heading)
 })
 
 it('notes提交和重开回读保留长事实末尾更正，不重算原ACK或覆盖作者后改', async () => {

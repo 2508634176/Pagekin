@@ -158,7 +158,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
   const finalizeLocked = !draft.canFinalize || olderDraft || switching
   const retitle = useChapterRetitle({ chapterNumber, projectKey, body: tab.content ?? '', draft })
   const recoveryPending = useHasRecoveryCandidate(chapterNumber, projectKey)
-  const canRetitle = editable && !olderDraft && blueprintTitle !== undefined && recoveryPending !== true
+  const canRetitle = editable && !olderDraft && blueprintTitle !== undefined
   const retitleLocked = reviseLocked || recoveryPending === undefined
   const [finalizeAfterRetitle, setFinalizeAfterRetitle] = useState(false)
   const [checkedTitle, setCheckedTitle] = useState<{ title: string; changed: boolean } | null>(null)
@@ -174,7 +174,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
   const openRetitle = (fromFinalize: boolean) => {
     setFinalizeAfterRetitle(fromFinalize)
     setAsk(null)
-    retitle.open(blueprintTitle ?? '')
+    retitle.open(blueprintTitle ?? '', recoveryPending === true)
   }
   const finalTitle = useDraftStore(s => s.draftsByChapter[chapterNumber]?.find(candidate => candidate.status === 'finalized')?.chapterTitle)
   const finalizeHint = olderDraft ? text('先以这一稿重新打开本章', 'Reopen the chapter with this draft first', '先にこの原稿で章を開き直してください。') : null

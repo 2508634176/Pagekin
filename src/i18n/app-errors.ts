@@ -725,6 +725,11 @@ function codeText(locale: ErrorDisplayLocale, code: string): string | undefined 
   return known
 }
 
+export function failureKey(failure: Failure): MessageKey | undefined {
+  if (failure.note) return failure.note.key as MessageKey | undefined
+  return isKnownCode(failure.code) ? ERROR_KEYS[failure.code] : undefined
+}
+
 function explains(failure: Failure): boolean {
   return Boolean(failure.note) || hasOwnErrorCopy(failure.code)
 }

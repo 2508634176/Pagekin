@@ -53,7 +53,6 @@ export interface FrozenDraftSourceIdentity {
 export interface RefineOnlyParams {
   projectPath: string
   chapterNumber: number
-  chapterTitle: string
   draftPath: string
   draftContent: string
   sourceDraft: FrozenDraftSourceIdentity
@@ -63,7 +62,6 @@ export interface RefineOnlyParams {
 export interface RefineFromReviewParams {
   projectPath: string
   chapterNumber: number
-  chapterTitle: string
   draftPath: string
   draftContent: string
   confirmedReviewContent?: string
@@ -77,7 +75,6 @@ export interface RefineFromReviewParams {
 export interface ReviewOnlyParams {
   projectPath: string
   chapterNumber: number
-  chapterTitle: string
   draftPath: string
   draftContent: string
   sourceDraft: FrozenDraftSourceIdentity
@@ -255,7 +252,6 @@ export function createRefineOnlyWorkflow(
             draftContent: frozenParams.draftContent,
             sourceDraft: frozenParams.sourceDraft,
             chapterNumber: frozenParams.chapterNumber,
-            chapterInfo: { projectPath: frozenParams.projectPath, chapterNumber: frozenParams.chapterNumber, title: frozenParams.chapterTitle, role: '', purpose: '', characters: [], keyEvents: '' },
             userRefinePrompt: frozenParams.userRefinePrompt,
           })
           return cmd.execute({ step, context, callbacks })

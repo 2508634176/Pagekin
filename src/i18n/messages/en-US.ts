@@ -218,6 +218,7 @@ export const enUS = {
   'error.generationNetworkFailed': 'The connection to the AI model failed. Check your network or Settings > Network proxy.',
   'error.generationUnreachable': 'Cannot reach the AI model. Check your network or Settings > Network proxy.',
   'error.generationConnectionInterrupted': 'The AI model disconnected midway. Check your network or Settings > Network proxy.',
+  'error.generationNoResponse': 'The AI model did not respond. Check your network or Settings > Network proxy.',
   'error.generationContextLengthExceeded': 'The text is too long. In Settings > AI models, switch to a model with a longer context.',
   'error.generationStorageFailed': 'The generated text was not saved. Check disk space and folder permissions, then try again.',
   'error.generationLedgerUnreadable': 'Your manuscript is unaffected. This AI generation record was damaged and has been disabled.',

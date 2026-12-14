@@ -16,9 +16,11 @@ import { useWorkflowStore } from '../../../../stores/workflow-store'
 import { openDraftTab } from '../../../../stores/open-draft-tab'
 import * as chapterWorkflow from '../../../../services/workflows/chapter-workflow'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
-import { note } from '../../../../shared/failure'
-import { authorError } from '../../../../i18n/app-errors'
+import { authorOwned, note } from '../../../../shared/failure'
+import { authorError, catalogNote } from '../../../../i18n/app-errors'
 import { copyLocale, translate } from '../../../../i18n/core'
+import { timeoutNote } from '../../../../services/generation/prompt-budget-failure'
+import type { GenerationTransportDiagnostics } from '../../../../shared/generation-contract'
 import { RetitleChapterCommand, type RetitleChapterParams } from '../../../../services/workflows/commands/retitle-chapter.command'
 import { CHAPTER_CARD_TAB_ID } from '../../../editor/chapter-card-draft-ledger'
 import { toast } from '../../../ui/Toast'
@@ -98,6 +100,10 @@ async function moreItems() {
   return [...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent?.trim())
 }
 const RETITLE = '改章名…'
+const RECOVERY_PENDING = '有恢复稿没处理。用完后到「运行」放弃，再改章名。'
+const timedOut = (causeCode: string) => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: timeoutNote({
+  startedAt: 0, elapsedMs: 1, firstResponseMs: null, lastResponseMs: null, lastOutputMs: null, phase: 'request', endReason: 'failed', visibleEvents: 0, reasoningEvents: 0, causeCode,
+} satisfies GenerationTransportDiagnostics)! })
 const noReply = () => authorError(shown('zh-CN'), { note: note('模型没有回应。', 'No reply.', '応答がありません。') })
 
 beforeEach(async () => {
@@ -292,6 +298,29 @@ describe('改章名', () => {
     expect(titleInLibrary()).toBe('我自己的章名')
   })
 
+  it('自拟那一行：单选钮和输入框不在同一个标签里，各有自己的名称', async () => {
+    await openRetitle()
+    expect([...document.querySelectorAll('.stage-ch-titles label')].filter(label => label.querySelectorAll('input').length > 1)).toEqual([])
+    await expect.element(ownRadio()).toBeVisible()
+    await expect.element(own()).toBeVisible()
+  })
+
+  it('自拟那一行：点单选钮或用方向键选中时光标留在单选钮上，Tab 才进输入框', async () => {
+    await openRetitle()
+    await userEvent.click(ownRadio())
+    await expect.element(ownRadio()).toBeChecked()
+    expect(document.activeElement).toBe(ownRadio().element())
+    await userEvent.keyboard('{ArrowUp}')
+    await expect.element(ownRadio()).not.toBeChecked()
+    await userEvent.keyboard('{ArrowDown}')
+    await expect.element(ownRadio()).toBeChecked()
+    expect(document.activeElement).toBe(ownRadio().element())
+    await userEvent.keyboard('{Tab}')
+    expect(document.activeElement).toBe(own().element())
+    await userEvent.keyboard('末班')
+    await expect.element(own()).toHaveValue('末班')
+  })
+
   it('候选晚到时，写的字、选中项和焦点都不变；点候选不改写的字', async () => {
     let answer!: (titles: string[]) => void
     modelReplies(() => new Promise(resolve => { answer = resolve }))
@@ -345,6 +374,44 @@ describe('改章名', () => {
     await press('去设置')
     expect(dialog().query()).toBeNull()
     expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: addModel })
+  })
+
+  it.each([
+    ['连接失败', () => new Error('NETWORK_ERROR'), 'proxy'],
+    ['连不上', () => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: catalogNote('error.generationUnreachable') }), 'proxy'],
+    ['中途断开', () => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: catalogNote('error.generationConnectionInterrupted') }), 'proxy'],
+    ['一直没回应', () => timedOut('UND_ERR_HEADERS_TIMEOUT'), 'proxy'],
+    ['代理没开', () => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: catalogNote('error.proxyUnreachable') }), 'proxy'],
+    ['代理要登录', () => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: catalogNote('error.proxyLoginRequired') }), 'proxy'],
+    ['模型出错', () => new Error('GENERATION_PROVIDER_FAILED'), 'llm'],
+    ['模型报 400', () => authorError(shown('zh-CN'), { code: 'GENERATION_PROVIDER_FAILED', note: catalogNote('error.generationProviderHttp', { status: 400 }) }), 'llm'],
+    ['地址会跳转', () => authorError(shown('zh-CN'), { code: 'NETWORK_ERROR', note: catalogNote('error.connectionRedirected') }), 'llm'],
+    ['地址填错', () => new Error('MODEL_ENDPOINT_INVALID'), 'llm'],
+    ['最大输出填错', () => new Error('MODEL_OUTPUT_LIMIT_INVALID'), 'llm'],
+    ['温度填错', () => new Error('GENERATION_KIMI_TEMPERATURE_INVALID'), 'llm'],
+    ['提示词坏了', () => new Error('GENERATION_PROMPT_INVALID'), 'prompts'],
+    ['坏了一个提示词文件', () => authorError(shown('zh-CN'), { code: 'GENERATION_PROMPT_INVALID', note: catalogNote('error.promptFileDamaged', { file: authorOwned('retitle_chapter.json') }) }), 'prompts'],
+    ['坏了两个提示词文件', () => authorError(shown('zh-CN'), { code: 'PROMPT_FILE_UNREADABLE', note: catalogNote('error.promptFilesDamaged', { files: authorOwned('a.json, b.json') }) }), 'prompts'],
+    ['坏了很多提示词文件', () => authorError(shown('zh-CN'), { code: 'PROMPT_FILE_UNREADABLE', note: catalogNote('error.promptFilesDamagedMore', { files: authorOwned('a.json, b.json, c.json'), count: 4 }) }), 'prompts'],
+  ] as const)('%s：提示里写了设置，就有「去设置」打开对应的页，也能重试', async (_label, failure, section) => {
+    modelReplies(async () => { throw failure() })
+    await openRetitle()
+    await expect.element(inDialog('重试')).toBeVisible()
+    expect(dialog().getByRole('status').element().textContent).toContain('设置')
+    await press('去设置')
+    expect(dialog().query()).toBeNull()
+    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: section, addModelRequested: false })
+  })
+
+  it.each([
+    ['服务商忙', () => authorError(shown('zh-CN'), { code: 'GENERATION_PROVIDER_FAILED', note: catalogNote('error.generationProviderBusy', { status: 500 }) })],
+    ['中途停住', () => timedOut('UND_ERR_BODY_TIMEOUT')],
+    ['说不清原因', () => new Error('socket hang up')],
+  ])('%s：提示没写设置，只给重试', async (_label, failure) => {
+    modelReplies(async () => { throw failure() })
+    await openRetitle()
+    await expect.element(inDialog('重试')).toBeVisible()
+    expect(inDialog('去设置').query()).toBeNull()
   })
 
   it.each([
@@ -402,7 +469,7 @@ describe('改章名', () => {
 
   it.each([
     ['本章在没写完的批量里', '这一章还在批量写作里，写完再改。', () => backend.state.batchChapters.add(3)],
-    ['对话框开着时才出现恢复稿', '有恢复稿没处理，处理完再改。', () => { backend.state.recoveryCandidates = [{ chapterNumber: 3 }] }],
+    ['对话框开着时才出现恢复稿', RECOVERY_PENDING, () => { backend.state.recoveryCandidates = [{ chapterNumber: 3 }] }],
   ])('%s：不改名，说明原因', async (_label, message, arrive) => {
     await openRetitle()
     arrive()
@@ -436,7 +503,6 @@ describe('改章名', () => {
 
   it.each([
     ['已定稿', () => { backend.addDraft({ status: 'finalized' }) }],
-    ['有恢复候选', () => { backend.addDraft({ status: 'draft' }); backend.state.recoveryCandidates = [{ chapterNumber: 3 }] }],
     ['没有蓝图', () => { backend.addDraft({ status: 'draft' }); backend.state.blueprint = null }],
   ])('%s的章没有这一项', async (_label, seed) => {
     seed()
@@ -471,21 +537,39 @@ describe('改章名', () => {
     await chooseMore(RETITLE)
     await write('我自己的章名')
     await press('用这个章名')
-    await expect.element(dialog().getByText('有恢复稿没处理，处理完再改。')).toBeVisible()
+    await expect.element(dialog().getByText(RECOVERY_PENDING)).toBeVisible()
     expect(titleInLibrary()).toBe(BLUEPRINT.title)
   })
 
-  it('恢复稿放弃后入口马上回来', async () => {
+  it('恢复稿放弃后马上能改章名', async () => {
     const draft = backend.addDraft({ status: 'draft' })
     backend.state.recoveryCandidates = [{ chapterNumber: 3 }]
     await mount()
     await openDraft(draft.id)
-    expect(await moreItems()).not.toContain(RETITLE)
-    await userEvent.keyboard('{Escape}')
+    await chooseMore(RETITLE)
+    await expect.element(dialog().getByText(RECOVERY_PENDING)).toBeVisible()
+    await press('关闭')
     backend.state.recoveryCandidates = []
     await act(async () => globalEventBus.emit('CHAPTER_RECOVERY_DISCARDED', { projectSession: SESSION }))
     await chooseMore(RETITLE)
-    await expect.element(dialog()).toBeVisible()
+    await expect.element(own()).toBeVisible()
+  })
+
+  it.each(['更多菜单', '定稿确认框'])('有恢复稿没处理，从%s改章名：说明原因和解开的办法，不拟章名，「去运行」打开运行侧页', async entry => {
+    const draft = backend.addDraft({ status: 'draft' })
+    backend.state.recoveryCandidates = [{ chapterNumber: 3 }]
+    await mount()
+    await openDraft(draft.id)
+    if (entry === '更多菜单') await chooseMore(RETITLE)
+    else {
+      await chooseMore('定稿…')
+      await act(async () => page.getByRole('dialog', { name: '定稿第 3 章？' }).getByRole('button', { name: '改章名', exact: true }).click())
+    }
+    await expect.element(dialog().getByText(RECOVERY_PENDING)).toBeVisible()
+    expect(asked()).toEqual([])
+    await press('去运行')
+    expect(page.getByRole('dialog').query()).toBeNull()
+    expect(useStageStore.getState().sheet).toMatchObject({ kind: 'run', tab: 'active' })
   })
 })
 
