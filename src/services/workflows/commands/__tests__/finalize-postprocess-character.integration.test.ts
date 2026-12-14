@@ -36,7 +36,10 @@ import { createWorkflowMainGenerationRuntime } from '../../workflow-main-generat
 import type { MainGenerationRunView } from '../../../generation/generation-runtime'
 import { useFakeModelStream, type FakeGenerateStream } from './workflow-generation-runtime.fixture'
 import { createRepairFinalizeWorkflow } from '../../chapter-workflow'
+import { createImportWorkflow } from '../../import-workflow'
+import type { ImportRunSnapshot } from '../../../../shared/import-run'
 import { getChapterFinalizeScope, readPostProcessStatus } from '../../workflow-utils'
+import { zhCN } from '../../../../i18n/messages/zh-CN'
 import { FinalizationRepository } from '../../../../../electron/repositories/finalization-repository'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
 type ModelMessages = Parameters<FakeGenerateStream>[0]
@@ -58,14 +61,16 @@ let actualOwner: ReturnType<typeof createMainGenerationOwner> | undefined
 const stageByRun = new Map<string, string>()
 const cleanupRequests: Array<[string, unknown]> = []
 let replacedManuscriptEdited = false
+const removedModels = new Set<string>()
 function owner() {
   if (actualOwner) return actualOwner
   const db = getProjectDb()!
   const model: ModelProfile = { id: 'test-model', name: 'Synthetic', provider: 'openai', protocol: 'openai', modelName: 'gpt-4.1', apiKey: 'synthetic-only', baseUrl: 'https://api.openai.com/v1', temperature: 0.7, maxTokens: 2048, purposes: ['generation'] }
   const deps = { db, projectStorageRoot: projectPath, globalDataRoot: projectPath,
     readBuiltinPrompt: (key: string, language: 'zh-CN' | 'en-US') => JSON.stringify(getBuiltinPromptTemplate(key, language)) }
+  const loadModel = (id: string) => removedModels.has(id) ? null : id === 'post-model' ? { ...model, id } : model
   actualOwner = createMainGenerationOwner({ database: db, projectId: 'test', epoch: 'lease-test', assertCurrent: () => {},
-    leases: new ModelExecutionLeaseRegistry({ loadModel: id => id === 'post-model' ? { ...model, id } : model }), loadModel: id => id === 'post-model' ? { ...model, id } : model,
+    leases: new ModelExecutionLeaseRegistry({ loadModel }), loadModel,
     dispatch: (request, options) => new Promise((resolve, reject) => {
       void useFakeModelStream.getState().generateStream((request as { task: { messages: ModelMessages } }).task.messages, {
         onDone: (content, _usage, finishReason) => { options.onVisible({ kind: 'delta', text: content }); resolve({ finishReason, usage: null }) },
@@ -292,7 +297,7 @@ function installRealRepositoryIpc(): void {
 }
 
 function installModel(): void {
-  useLLMStore.setState({ defaultModelId: 'test-model' })
+  useLLMStore.setState({ models: [{ id: 'test-model', purposes: ['generation'] }] as never, defaultModelId: 'test-model' })
   useFakeModelStream.setState({ generateStream: vi.fn(async (messages, streamCallbacks) => {
       const system = messages.find((message: { role: string; content: string }) => message.role === 'system')?.content ?? ''
       if (system.includes('character records') || system.includes('角色档案')) {
@@ -336,7 +341,7 @@ beforeEach(() => {
   const cache = path.resolve('.runtime/.cache/novel-quality-modernization/s09b-finalize-consumer')
   fs.mkdirSync(cache, { recursive: true })
   projectPath = fs.mkdtempSync(path.join(cache, 'case-'))
-  actualOwner = undefined; stageByRun.clear(); selections.length = 0; commitRequests.length = 0; commitFailures = 0; cleanupRequests.length = 0; replacedManuscriptEdited = false; characterExecuteFailures = 0; changeFieldBeforeCommit = false; onCommit = undefined; commitsByStep.clear()
+  actualOwner = undefined; removedModels.clear(); stageByRun.clear(); selections.length = 0; commitRequests.length = 0; commitFailures = 0; cleanupRequests.length = 0; replacedManuscriptEdited = false; characterExecuteFailures = 0; changeFieldBeforeCommit = false; onCommit = undefined; commitsByStep.clear()
   initProjectDatabase(projectPath)
   const db = CharacterRosterRepository.read()
   expect(db.status).toBe('empty')
@@ -1567,5 +1572,118 @@ describe('重复定稿修复让连续性记录过期之后，重试本章的后�
 
     expect(stale.effect).toBeUndefined()
     expect(() => owner().discardCandidate(stale.view.handle, stale.view.artifacts.at(-1)!.artifactId)).toThrow('GENERATION_FINALIZATION_EFFECT_SEALED')
+  })
+})
+
+describe('#1293 导入作者原稿：定稿后处理失败后继续导入', () => {
+  const chapters = [{ draftId: 7, chapterNumber: 2, content: 'Chapter 2 finalized content' }, { draftId: 8, chapterNumber: 3, content: 'Chapter 3 finalized content' }]
+  const models: string[] = []
+  let keyRejected = false
+  let completed: string[] = []
+  let stored: unknown
+
+  const snapshot = (): ImportRunSnapshot => ({
+    id: 'author-import', purpose: 'author-manuscript', rootRunId: 'author-import', effectNamespace: 'import:author:author-import',
+    sourceDisplay: [{ displayName: 'manuscript.txt', mediaType: 'text/plain', size: 20 }], locale: 'zh-CN', stage: 'author-postprocess', status: 'running',
+    completedBatches: { 'author-postprocess': [...completed] }, resumable: true, cancelRequested: false, totalChapters: 2, totalContentSize: 20,
+    manifestChapterCount: 2, manifestContentSize: 20, manifestWordCount: 20, completedChapters: 2, createdAt: '2026-01-01', updatedAt: '2026-01-01',
+  })
+  const hash = (content: string) => createHash('sha256').update(content, 'utf8').digest('hex')
+  const useModels = (...ids: string[]) => useLLMStore.setState({ models: ids.map(id => ({ id, purposes: ['generation'] })) as never, defaultModelId: ids[0] ?? null, stageModelIds: {} })
+
+  beforeEach(() => {
+    models.length = 0; keyRejected = false; completed = []; stored = undefined
+    useModels('test-model')
+    for (const { draftId, chapterNumber, content } of chapters) command(content, {}, { draftId, chapterNumber })
+    const generate = useFakeModelStream.getState().generateStream
+    useFakeModelStream.setState({ generateStream: vi.fn(async (...args: Parameters<typeof generate>) => {
+      models.push(String(args[2]))
+      if (keyRejected) { args[1].onError?.('GENERATION_PROVIDER_AUTH_FAILED'); return 'rejected' }
+      return generate(...args)
+    }) })
+    const invoke = window.aiNovelAPI!.invoke
+    const execution = { owner: 'importer', epoch: 1, expiresAt: Number.MAX_SAFE_INTEGER }
+    vi.stubGlobal('window', { aiNovelAPI: { on: () => () => {}, invoke: async (channel: string, ...args: unknown[]) => {
+      switch (channel) {
+        case 'db:import-run-get': return snapshot()
+        case 'db:import-run-start-resume': return { success: true, start: { run: snapshot(), execution } }
+        case 'db:import-run-renew-execution': return { success: true, execution }
+        case 'db:import-run-list-chapters': return args[1] === 0 ? chapters.map(({ chapterNumber, content }) => ({
+          number: chapterNumber, title: `Chapter ${chapterNumber}`, content, contentFingerprint: hash(content), contentSize: content.length })) : []
+        case 'db:import-run-effect-receipt-get': return { state: 'committed', kind: 'author-finalized-batch', effectReceipt: { operationId: 'author-import:author-import',
+          drafts: chapters.map(({ draftId, chapterNumber, content }) => ({ draftId, chapterNumber, finalizationId: `finalization-${draftId}`, contentHash: hash(content) })) } }
+        case 'db:draft-get-meta': return { status: 'finalized' }
+        case 'db:import-run-complete-batch': completed.push(String(args[2])); return { success: true, run: snapshot() }
+        case 'db:import-run-advance-stage': return { success: true, run: { ...snapshot(), stage: 'refresh' } }
+        case 'db:import-run-fail': stored = args[2]; return { success: true, run: { ...snapshot(), status: 'failed' } }
+        default: return invoke(channel, ...args)
+      }
+    } } })
+  })
+
+  async function continueImport(): Promise<string | undefined> {
+    const workflow = createImportWorkflow({ projectPath, projectSession: workflowContext.projectSession, run: snapshot(), executionOwner: 'importer', authorChapterNumbers: [2, 3] })
+    const step = workflow.steps.find(candidate => typeof candidate.name === 'object' && 'key' in candidate.name && candidate.name.key === 'import.author-postprocess')!
+    const context: WorkflowContext = { ...workflowContext, runId: `import-${Math.random()}`, uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), data: {} }
+    models.length = 0
+    try { await step.executor({} as never, context, callbacks()); return undefined } catch (error) { return (error as Error).message }
+  }
+  const stepsOf = async (chapterNumber: number) => (await readPostProcessStatus(projectPath, getChapterFinalizeScope(chapterNumber), workflowContext.projectSession))?.steps
+
+  it('模型没删、Key 修好后继续导入：失败的要点重新请求，两章都做完', async () => {
+    keyRejected = true
+    expect(await continueImport()).toContain('API Key')
+    expect(models).toEqual(['test-model'])
+    keyRejected = false
+
+    expect(await continueImport()).toBeUndefined()
+    expect(models).toEqual(['test-model', 'test-model', 'test-model', 'test-model'])
+    expect(completed).toEqual(['chapter:2', 'chapter:3'])
+  })
+
+  it('要点失败后模型被删：没有模型时说去设置添加，选好新模型后用新模型做完两章', async () => {
+    keyRejected = true
+    await continueImport()
+    keyRejected = false
+    removedModels.add('test-model')
+    useModels()
+
+    const missing = await continueImport()
+    expect(missing).toContain(zhCN['error.generationModelMissing'])
+    expect(models).toEqual([])
+    expect(stored).toBeDefined()
+
+    useModels('post-model')
+    expect(await continueImport()).toBeUndefined()
+    expect(models).toEqual(['post-model', 'post-model', 'post-model', 'post-model'])
+    expect(completed).toEqual(['chapter:2', 'chapter:3'])
+  })
+
+  it('旧版已经记下「定稿或模型设置改过」而卡住的导入：选好新模型后继续导入能做完', async () => {
+    keyRejected = true
+    await continueImport()
+    keyRejected = false
+    getProjectDb()!.prepare("UPDATE post_process_steps SET error_msg='FINALIZATION_GENERATION_SOURCE_CHANGED' WHERE step_key='chapter_notes'").run()
+    expect((await stepsOf(2))?.chapter_notes).toMatchObject({ ok: false, error: 'FINALIZATION_GENERATION_SOURCE_CHANGED' })
+    removedModels.add('test-model')
+    useModels('post-model')
+
+    expect(await continueImport()).toBeUndefined()
+    expect(models).toEqual(['post-model', 'post-model', 'post-model', 'post-model'])
+    expect(completed).toEqual(['chapter:2', 'chapter:3'])
+  })
+
+  it('要点已生成没写入时模型被删：先写入原来的要点，不再请求；同一次导入后面的步骤和章节用新模型', async () => {
+    let refuse = true
+    onCommit = stepKey => { if (refuse && stepKey === 'chapter_notes') throw new Error('synthetic commit failure') }
+    expect(await continueImport()).toBeDefined()
+    expect(models).toEqual(['test-model'])
+    refuse = false
+    removedModels.add('test-model')
+    useModels('post-model')
+
+    expect(await continueImport()).toBeUndefined()
+    expect(models).toEqual(['post-model', 'post-model', 'post-model'])
+    expect((await stepsOf(2))?.chapter_notes.ok).toBe(true)
   })
 })

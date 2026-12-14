@@ -29,6 +29,7 @@ export class ImportGeneration {
     private readonly runs: GenerationRunRepository,
     private readonly projectId: string,
     private readonly sourcesCurrent: (run: DurableGenerationRun) => boolean = () => true,
+    private readonly modelRemoved: (run: DurableGenerationRun) => boolean = () => false,
   ) {}
   find(slot: ImportGenerationSlot): DurableGenerationRun | undefined {
     const key = importGenerationSlotKey(slot)
@@ -89,10 +90,10 @@ export class ImportGeneration {
     if (budget.attempts.some(attempt => ['reserved', 'dispatch-marked'].includes(attempt.status))) return false
     if (this.rejected(run)) return true
     if (!this.sourcesCurrent(run)) return true
-    return this.hasAttempts(run) ? budget.root.status === 'cancelled' : !this.rootCanDispatch(run.rootActionId)
+    return this.hasAttempts(run) ? budget.root.status === 'cancelled' : !this.rootCanDispatch(run.rootActionId) || this.modelRemoved(run)
   }
-  abandonIfRootStopped(run: DurableGenerationRun): void {
-    if (this.rootCanDispatch(run.rootActionId)) return
+  abandonIfUnableToRequest(run: DurableGenerationRun): void {
+    if (this.rootCanDispatch(run.rootActionId) && !this.modelRemoved(run)) return
     const artifactIds = this.db.prepare("SELECT artifact_id FROM generation_artifacts WHERE run_id=? AND status<>'discarded'").pluck().all(run.runId) as string[]
     for (const artifactId of artifactIds) this.runs.discardCandidate(artifactId)
   }
@@ -153,6 +154,7 @@ export class ImportGeneration {
     const latest = records.at(-1)
     const lineage = latest && !this.runs.importRetired(latest.runId) ? latest : undefined
     if (selection.parentRootActionId && selection.parentRootActionId !== lineage?.rootActionId) throw new Error('GENERATION_IMPORT_ROOT_CHANGED')
+    if (latest && this.modelRemoved(latest)) return { retryOf: existing, chapterCount: totalChapters }
     const parentRootActionId = selection.parentRootActionId
       ?? (lineage && this.rootCanDispatch(lineage.rootActionId) ? lineage.rootActionId : undefined)
     return { retryOf: existing, parentRootActionId, modelId: latest && modelOf(latest),

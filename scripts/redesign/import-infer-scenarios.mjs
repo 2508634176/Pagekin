@@ -60,7 +60,7 @@ function danglingInferenceReply(prompt) {
 }
 
 const INFERRED_STYLE = '短句为主，雨声与灯影反复出现，叙述贴近沈默。'
-const BLUEPRINT_BATCH = /本批必须且只能完整返回以下 chapterNumber：([\d、]+)。/u
+export const BLUEPRINT_BATCH = /本批必须且只能完整返回以下 chapterNumber：([\d、]+)。/u
 
 export function inferenceReply(prompt) {
   if (prompt.includes('逆向推演出这部小说的完整设定体系')) return JSON.stringify(INFERRED)

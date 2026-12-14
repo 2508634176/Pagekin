@@ -152,3 +152,13 @@ it('回放已有的正常结束但不可用的候选：同样报结果不可用�
  await expect(runFinalizationGeneration(setup(invoke))).rejects.toThrow('FINALIZATION_GENERATION_RESULT_UNUSABLE')
  expect(invoke.mock.calls.map(([channel]) => channel)).toEqual(['finalization-generation:read', 'finalization-generation:begin'])
 })
+it.each([[0, '新模型'], [1, '原模型']])('恢复的运行发过 %s 次请求、没带重试号：开始时交出%s', async (attemptCount, modelId) => {
+ const begin = vi.fn()
+ const invoke = vi.fn(async (channel: string, request: unknown) => {
+  if (channel === 'finalization-generation:read') return { ...stored, attemptCount, view: { ...view, artifacts: [] } }
+  if (channel === 'finalization-generation:begin') { begin(request); return { ...stored, effect } }
+  throw new Error(channel)
+ })
+ await expect(runFinalizationGeneration(setup(invoke))).resolves.toEqual(effect)
+ expect(begin).toHaveBeenCalledWith({ slot, modelId })
+})
