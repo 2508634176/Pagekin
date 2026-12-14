@@ -22,6 +22,8 @@ import { registerImportController } from '../import-controller'
 import type { BlueprintRangeCommitReceipt, BlueprintRangeCommitRequest } from '../../repositories/blueprint-repository'
 import { InferBlueprintsPerChapterCommand } from '../../../src/services/workflows/commands/import-novel.command'
 import { useFakeModelStream, workflowRuntimeDependencies } from '../../../src/services/workflows/commands/__tests__/workflow-generation-runtime.fixture'
+import { importedTitlesRepeat } from '../../../src/services/chapter-retitle-rules'
+import { storedZip } from '../../services/__tests__/epub-test-fixture'
 import { useLLMStore } from '../../../src/stores/llm-store'
 import { useProjectStore } from '../../../src/stores/project-store'
 import { shown } from '../../../src/i18n/__tests__/shown-locale'
@@ -81,9 +83,21 @@ afterAll(() => {
   if (globalFixtureRoot) fs.rmSync(globalFixtureRoot, { recursive: true, force: true })
 })
 
-async function blueprintTitles(headings: readonly string[]) {
-  const source = path.join(parent, '原稿.txt')
-  fs.writeFileSync(source, headings.map((heading, index) => `${heading}\n第${index + 1}段正文。`).join('\n'), 'utf8')
+function blueprintTitles(headings: readonly string[]) {
+  return importedTitles('原稿.txt', headings.map((heading, index) => `${heading}\n第${index + 1}段正文。`).join('\n'), headings.length)
+}
+
+function epubTitles(pageTitles: readonly string[]) {
+  return importedTitles('原稿.epub', storedZip({
+    'META-INF/container.xml': '<container><rootfiles><rootfile full-path="book.opf"/></rootfiles></container>',
+    'book.opf': `<package><manifest>${pageTitles.map((_, index) => `<item id="c${index}" href="c${index}.xhtml" media-type="application/xhtml+xml"/>`).join('')}</manifest><spine>${pageTitles.map((_, index) => `<itemref idref="c${index}"/>`).join('')}</spine></package>`,
+    ...Object.fromEntries(pageTitles.map((title, index) => [`c${index}.xhtml`, `<html><head><title>${title}</title></head><body><p>第${index + 1}段正文。</p></body></html>`])),
+  }), pageTitles.length)
+}
+
+async function importedTitles(fileName: string, contents: string | Buffer, chapterCount: number) {
+  const source = path.join(parent, fileName)
+  fs.writeFileSync(source, contents)
   mocks.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [source] })
   const inspections = new ImportInspectionStore()
   registerImportController(
@@ -97,7 +111,7 @@ async function blueprintTitles(headings: readonly string[]) {
     session,
   ) as { inspection: { inspectionId: string } }
   const { chapters } = inspections.consume(selected.inspection.inspectionId, 1)
-  expect(chapters).toHaveLength(headings.length)
+  expect(chapters).toHaveLength(chapterCount)
 
   vi.stubGlobal('window', { aiNovelAPI: { invoke: async (channel: string) => channel === 'prompt:load-global' ? { templates: [], diagnostics: [] } : false } })
   const prompts: string[] = []
@@ -114,7 +128,7 @@ async function blueprintTitles(headings: readonly string[]) {
     context: {
       runId: 'parsed-titles', projectPath: session.projectPath, projectSession: session,
       writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), cancelled: false,
-      data: { novelConfigSummary: '类型: 悬疑', importRunPurpose: 'author-manuscript', chapters: chapters.map(({ number, title, content }) => ({ number, title, content, wordCount: 5 })) },
+      data: { novelConfigSummary: '类型: 悬疑', importRunPurpose: 'author-manuscript', importTitlesRepeat: await importedTitlesRepeat(async after => chapters.filter(({ number }) => number > after)), chapters: chapters.map(({ number, title, content }) => ({ number, title, content, wordCount: 5 })) },
     },
     callbacks: { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() },
   })).rejects.toThrow('captured-commit')
@@ -138,4 +152,35 @@ it('整个章名只有标点：全是分隔符算没有章名，问号、省略�
   const { titles } = await blueprintTitles(['第1章 ？', 'Chapter 2..', '第3章 ……', '第4章 ！！！'])
 
   expect(titles).toEqual(['？', 'AI 拟名2', '……', '！！！'])
+})
+
+it('章名只是本章章号时用 AI 拟的，别的数字是作者的章名', async () => {
+  expect((await blueprintTitles(['第1章 1', '第2章 002', '第3章 1984', 'Chapter 4 - 5'])).titles).toEqual(['AI 拟名1', 'AI 拟名2', '1984', '5'])
+})
+
+it.each([['001.txt', 'AI 拟名1'], ['101.txt', '101'], ['雨城.txt', '雨城']])('单章文件 %s 的章名是 %s', async (fileName, expected) => {
+  expect((await importedTitles(fileName, '没有标题行的正文。', 1)).titles).toEqual([expected])
+})
+
+it('句点后没空格也去掉句点，句点后是数字的照旧', async () => {
+  expect((await blueprintTitles(['Chapter 1.The Teahouse', '第2章.茶馆', '第3章 .38'])).titles).toEqual(['The Teahouse', '茶馆', '.38'])
+})
+
+it('电子书每页标题都是书名时用 AI 拟的，提示词也不带书名', async () => {
+  const { titles, prompt } = await epubTitles(['雨城旧事', '雨城旧事', '雨城旧事'])
+
+  expect(titles).toEqual(['AI 拟名1', 'AI 拟名2', 'AI 拟名3'])
+  expect(prompt).not.toContain('雨城旧事')
+})
+
+it.each([[['雨城旧事']], [['归途', '归途', '河对岸']]])('只有一章，或只有部分章重名（%j），章名照旧保留', async pageTitles => {
+  expect((await epubTitles(pageTitles)).titles).toEqual(pageTitles)
+})
+
+it('章名放得进文件名就保留，超过上限用 AI 拟的，提示词照写原章名', async () => {
+  const longest = '长'.repeat(60)
+  const { titles, prompt } = await blueprintTitles([`第1章 ${longest}`, `第2章 ${longest}久`])
+
+  expect(titles).toEqual([longest, 'AI 拟名2'])
+  expect(prompt).toContain(`【第2章 ${longest}久】`)
 })

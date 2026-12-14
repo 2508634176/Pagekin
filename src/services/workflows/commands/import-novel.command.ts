@@ -29,6 +29,7 @@ import {
 } from '../workflow-project-session'
 import { promptChapterHeading, promptLanguageText } from '../../prompt-language'
 import { authorChapterTitle } from '../../chapter-retitle-rules'
+import { chapterTitleFitsFileName } from '../../../shared/chapter-title-limit'
 import type { WritingLanguage } from '../../../shared/writing-language'
 import { withoutBlueprintBridge } from '../../../shared/blueprint-bridge-fields'
 import { GenerationAttemptError, TerminalProviderFailureError } from '../../generation/generation-harness'
@@ -72,12 +73,12 @@ export interface ImportedChapter {
   wordCount: number
 }
 
-function importedPromptTitle(chapter: ImportedChapter): string {
-  return authorChapterTitle(chapter.title) ? chapter.title : ''
+function importedPromptTitle(chapter: ImportedChapter, context: WorkflowContext): string {
+  return authorChapterTitle(chapter, context.data.importTitlesRepeat === true) ? chapter.title : ''
 }
 
-export function importedChapterHeading(writingLanguage: WritingLanguage, chapter: ImportedChapter): string {
-  return promptChapterHeading(writingLanguage, chapter.number, importedPromptTitle(chapter))
+export function importedChapterHeading(writingLanguage: WritingLanguage, chapter: ImportedChapter, context: WorkflowContext): string {
+  return promptChapterHeading(writingLanguage, chapter.number, importedPromptTitle(chapter, context))
 }
 
 export function importGenerationSelection(context: WorkflowContext, stage: ImportGenerationSlot['stage']) {
@@ -713,8 +714,8 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
         activeChapterNumbers = items.map(item => item.number)
         const source = items.map(chapter => promptLanguageText(
           writingLanguage,
-          `【${importedChapterHeading(writingLanguage, chapter)}】\n${chapter.content.slice(0, 6000)}`,
-          `[${importedChapterHeading(writingLanguage, chapter)}]\n${chapter.content.slice(0, 6000)}`,
+          `【${importedChapterHeading(writingLanguage, chapter, context)}】\n${chapter.content.slice(0, 6000)}`,
+          `[${importedChapterHeading(writingLanguage, chapter, context)}]\n${chapter.content.slice(0, 6000)}`,
         )).join('\n\n')
         const prior = validatedPrefix.slice(-10)
           .map(item => promptLanguageText(
@@ -726,7 +727,7 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
         const prompt = new ImportPromptBuilder(template, writingLanguage)
           .withChapterContent(source)
           .withChapterNumber(items[0]?.number ?? 1)
-          .withChapterTitle(items.map(importedPromptTitle).filter(Boolean).join(', '))
+          .withChapterTitle(items.map(chapter => importedPromptTitle(chapter, context)).filter(Boolean).join(', '))
           .withNovelConfigSummary(promptLanguageText(
             writingLanguage,
             `${configSummary}\n\n【已验证前缀】\n${prior}`,
@@ -804,7 +805,8 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
 
     this.assertNotCancelled(context)
     const authorTitles = new Map(importRunPurpose(context) === 'author-manuscript'
-      ? orderedChapters.map(chapter => [chapter.number, authorChapterTitle(chapter.title)]) : [])
+      ? orderedChapters.map(chapter => [chapter.number, authorChapterTitle(chapter, context.data.importTitlesRepeat === true)] as const)
+        .filter(([number, title]) => chapterTitleFitsFileName(number, title)) : [])
     const commitRequest: BlueprintRangeCommitRequest = {
         mode: 'replace-range',
         operationId: `import-blueprints-${frozen?.slot.runId ?? context.runId}-${startChapter}-${endChapter}`,

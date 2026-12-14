@@ -157,16 +157,16 @@ describe('usableChapterTitles', () => {
 })
 
 describe('authorChapterTitle', () => {
-  it.each(['', '  ', '　', '第3章', '第三章', '第一百二十章', ' 第 3 章 ', '第3章：', '第3章 ——', '## 第3章', 'Chapter 3', 'chapter 3:', 'CHAPTER III', '# Chapter 3', '.', '。', '、', '第3章。', 'Chapter 3.'])('%j 没有章名', title => {
-    expect(authorChapterTitle(title)).toBe('')
+  it.each(['', '  ', '　', '第3章', '第三章', '第一百二十章', ' 第 3 章 ', '第3章：', '第3章 ——', '## 第3章', 'Chapter 3', 'chapter 3:', 'CHAPTER III', '# Chapter 3', '.', '。', '、', '第3章。', 'Chapter 3.', '9', '009', '第9章 9'])('%j 没有章名', title => {
+    expect(authorChapterTitle({ number: 9, title })).toBe('')
   })
 
   it.each([
     ['匿名信', '匿名信'], ['第三章的秘密', '第三章的秘密'], ['第3章茶馆', '第3章茶馆'], ['Chapter 3rd', 'Chapter 3rd'], ["Chapter 3's end", "Chapter 3's end"],
     ['第3章 茶馆', '茶馆'], ['第三章：茶馆', '茶馆'], ['第3章_茶馆', '茶馆'], ['## 第3章 茶馆', '茶馆'], ['Chapter 3 - The Teahouse', 'The Teahouse'], ['Chapter 3. The Teahouse', 'The Teahouse'],
     [' 茶馆 ', '茶馆'], ['……雨停了', '……雨停了'], ['第3章 ...then rain', '...then rain'], ['1984', '1984'], ['# 雨城', '# 雨城'],
-    ['. The Teahouse', 'The Teahouse'], ['、茶馆', '茶馆'], ['...then rain', '...then rain'], ['.NET 往事', '.NET 往事'], ['.茶馆', '茶馆'], ['_茶馆', '茶馆'],
+    ['. The Teahouse', 'The Teahouse'], ['、茶馆', '茶馆'], ['...then rain', '...then rain'], ['.The Teahouse', 'The Teahouse'], ['.38', '.38'], ['.茶馆', '茶馆'], ['_茶馆', '茶馆'],
   ])('%j 的章名是 %j', (title, expected) => {
-    expect(authorChapterTitle(title)).toBe(expected)
+    expect(authorChapterTitle({ number: 9, title })).toBe(expected)
   })
 })

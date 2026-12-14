@@ -211,8 +211,8 @@ export const IMPORT_INFER_SCENARIOS = {
     const { app, page, roots, fake, shoot } = context
     let held = true
     fake.replyReview(prompt => held && BLUEPRINT_BATCH.test(prompt) ? JSON.stringify({ blueprints: [] }) : inferenceReply(prompt))
-    const dialog = await openAuthorImport(app, page, EMPTY_BOOK, manuscript(roots, [[1, '匿名信'], [2, '茶馆'], [3, '河对岸'], [4, '']]))
-    await dialog.getByRole('button', { name: '确认导入（4 章）', disabled: false }).click()
+    const dialog = await openAuthorImport(app, page, EMPTY_BOOK, manuscript(roots, [[1, '匿名信'], [2, '茶馆'], [3, '河对岸'], [4, ''], [5, '5']]))
+    await dialog.getByRole('button', { name: '确认导入（5 章）', disabled: false }).click()
     await dialog.waitFor({ state: 'hidden' })
     await runSheet.sheet(page).locator('.run-step[data-status="failed"]').first().waitFor({ state: 'visible', timeout: 120_000 })
     await stage.stageButton(page, '正文').click()
@@ -231,7 +231,7 @@ export const IMPORT_INFER_SCENARIOS = {
     await resumeDialog.waitFor({ state: 'hidden' })
     await runSheet.waitUntilOpen(page)
     await runSheet.waitForRunDone(page, 120_000)
-    const expected = ['匿名信', '茶馆', '河对岸', '反推第4章']
+    const expected = ['匿名信', '茶馆', '河对岸', '反推第4章', '反推第5章']
     const { blueprints } = await readBook(context)
     assert.deepEqual(blueprints.map(item => item.title), expected, '蓝图：有章名的用原稿的，没有的用 AI 拟的')
     await settle(page)
@@ -239,7 +239,7 @@ export const IMPORT_INFER_SCENARIOS = {
     assert.deepEqual(after.sidebar, expected, '左侧：有章名的用原稿的，没有的用 AI 拟的')
     assert.deepEqual(after.files, before.files, '定稿文件名不变')
     const request = fake.chats.slice(sentBefore).map(chat => chat.messages.map(message => message.content).join('\n')).filter(prompt => BLUEPRINT_BATCH.test(prompt)).join('\n')
-    assert.ok(request.includes('【第2章 茶馆】') && request.includes('【第4章】'), '请求里有章名的照写，没有的只写章号')
+    assert.ok(request.includes('【第2章 茶馆】') && request.includes('【第4章】') && request.includes('【第5章】'), '请求里有章名的照写，没有的只写章号')
     assert.equal(request.includes('第4章 第4章'), false, '请求里章号不写两遍')
     await stage.openChapter(page, 2)
     const heading = page.locator('.stage-ch-title').first()

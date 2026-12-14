@@ -14,6 +14,7 @@ import {
   workflowWritingLanguage,
 } from '../workflow-project-session'
 import type { ImportedChapter } from './import-novel.command'
+import type { WorkflowContext } from '../../../stores/workflow-store'
 import type { WritingLanguage } from '../../../shared/writing-language'
 import { authorError, catalogNote, titledFallback } from '../../../i18n/app-errors'
 
@@ -52,7 +53,7 @@ export class AnalyzeWritingStyleCommand extends BaseWorkflowCommand<string> {
 
     const expectedConfig = structuredClone(project.novelConfig)
     if (importRuntime && (!frozen || frozen.slot.stage !== 'style')) throw new Error('IMPORT_GENERATION_CONTEXT_REQUIRED')
-    const sampleTexts = frozen ? this.collectProvidedSamples(writingLanguage, { chapters: frozen.chapters }) : this.collectProvidedSamples(writingLanguage)
+    const sampleTexts = frozen ? this.collectProvidedSamples(writingLanguage, context, { chapters: frozen.chapters }) : this.collectProvidedSamples(writingLanguage, context)
     const selectedFinalizedDraftIds: number[] = []
     const authorInputs = this.collectAuthorInputs()
 
@@ -184,7 +185,7 @@ export class AnalyzeWritingStyleCommand extends BaseWorkflowCommand<string> {
     return inputs
   }
 
-  private collectProvidedSamples(writingLanguage: WritingLanguage, options = this.options): string[] {
+  private collectProvidedSamples(writingLanguage: WritingLanguage, context: WorkflowContext, options = this.options): string[] {
     const samples: string[] = []
     if (options.sampleText?.trim()) {
       samples.push(options.sampleText.trim().slice(0, 4000))
@@ -198,7 +199,7 @@ export class AnalyzeWritingStyleCommand extends BaseWorkflowCommand<string> {
       const selected = this.pickRepresentativeChapters(options.chapters)
       for (const chapter of selected) {
         if (chapter.content.trim()) {
-          samples.push(`${importedChapterHeading(writingLanguage, chapter)}\n${chapter.content.trim().slice(0, 2000)}`)
+          samples.push(`${importedChapterHeading(writingLanguage, chapter, context)}\n${chapter.content.trim().slice(0, 2000)}`)
         }
       }
     }

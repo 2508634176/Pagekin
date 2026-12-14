@@ -31,16 +31,42 @@ const CHAPTER_PREFIX = /^(?:第\s*[0-9〇零一二两三四五六七八九十百
 const HEADING_MARK = /^#{1,3}\s+/u
 const TITLE_SEPARATOR = /^(?:[.．、。_](?![.．])[\s：:·—–-]*|[\s：:·—–-]+)/u
 const SEPARATORS_ONLY = /^[\s.．。、_：:·—–-]*$/u
-const PARSED_SEPARATOR = /^(?:[.．](?![.．A-Za-z0-9])|[、。_])[\s：:·—–-]*/u
+const PARSED_SEPARATOR = /^(?:[.．](?![.．0-9])|[、。_])[\s：:·—–-]*/u
 const WRAPPED = /^["'“‘「『《〈][^"'“”‘’「」『』《》〈〉]*["'”’」』》〉]$/u
 
-export function authorChapterTitle(title: string): string {
+interface NumberedTitle {
+  number: number
+  title: string
+}
+
+function withoutChapterNumber(title: string): string {
   const trimmed = title.trim()
   const heading = trimmed.replace(HEADING_MARK, '')
   const rest = heading.replace(CHAPTER_PREFIX, '')
   if (SEPARATORS_ONLY.test(rest)) return ''
   if (rest === heading) return trimmed.replace(PARSED_SEPARATOR, '')
   return TITLE_SEPARATOR.test(rest) ? rest.replace(TITLE_SEPARATOR, '') : trimmed
+}
+
+export function authorChapterTitle({ number, title }: NumberedTitle, titlesRepeat = false): string {
+  const name = withoutChapterNumber(title)
+  return titlesRepeat || (/^\d+$/u.test(name) && Number(name) === number) ? '' : name
+}
+
+export async function importedTitlesRepeat(listChapters: (afterChapterNumber: number) => Promise<readonly NumberedTitle[]>): Promise<boolean> {
+  let count = 0
+  let first = ''
+  let page = await listChapters(0)
+  while (page.length > 0) {
+    for (const chapter of page) {
+      const name = authorChapterTitle(chapter)
+      if (count === 0) first = name
+      else if (name !== first) return false
+      count += 1
+    }
+    page = await listChapters(page.at(-1)!.number)
+  }
+  return count > 1
 }
 
 export function usableChapterTitles(candidates: unknown, currentTitle: string, chapterNumber: number): string[] {

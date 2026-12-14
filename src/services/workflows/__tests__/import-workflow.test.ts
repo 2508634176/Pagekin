@@ -210,6 +210,33 @@ describe('createImportWorkflow', () => {
     expect(commandMocks.blueprintContext?.data.importRunExecution).toMatchObject({ owner: executionOwner, epoch: 1 })
   })
 
+  it.each([
+    ['整次导入的章名都相同', ['雨城旧事', '雨城旧事', '雨城旧事'], true],
+    ['本批以外有一章不同名', ['归途', '归途', '河对岸'], false],
+  ] as const)('继续导入时按整次导入的全部章判断重名：%s', async (_label, titles, expected) => {
+    const snapshot = run({ purpose: 'author-manuscript', authorInference: true, stage: 'blueprints', totalChapters: 3, manifestChapterCount: 3 })
+    const execution = { owner: executionOwner, epoch: 1, expiresAt: Number.MAX_SAFE_INTEGER }
+    const chapters = titles.map((title, index) => ({ number: index + 1, title, content: '正文', contentFingerprint: 'c'.repeat(64), contentSize: 6 }))
+    ipcMocks.invoke.mockImplementation(async (_session, channel: string, ...args: unknown[]) => {
+      if (channel === 'db:import-run-get') return snapshot
+      if (channel === 'db:import-run-start-resume') return { success: true, start: { run: snapshot, execution } }
+      if (channel === 'db:import-run-renew-execution') return { success: true, execution }
+      if (channel === 'db:import-run-list-chapters') return chapters.filter(chapter => chapter.number > (args[1] as number)).slice(0, 2)
+      if (channel === 'db:import-run-effect-receipt-get') return null
+      if (channel === 'db:import-run-fail') return { success: true, run: { ...snapshot, status: 'failed' } }
+      if (channel === 'db:blueprint-get-all') return [{ chapterNumber: 1 }]
+      throw new Error(`Unexpected channel ${channel}`)
+    })
+    const workflow = createImportWorkflow({
+      projectPath: session.projectPath, projectSession: session, run: snapshot, executionOwner, authorChapterNumbers: [1, 2, 3],
+    })
+
+    await expect(workflow.steps[5].executor({} as never, context(), callbacks)).rejects.toThrow('stop-after-blueprint-prompt-context')
+
+    expect(commandMocks.blueprintContext?.data.chapters).toMatchObject([{ number: 2 }])
+    expect(commandMocks.blueprintContext?.data.importTitlesRepeat).toBe(expected)
+  })
+
   it('imports the frozen snapshot through the reference-only idempotent channel and checkpoints it', async () => {
     let snapshot = run()
     ipcMocks.invoke.mockImplementation(async (_session, channel: string, ...args: unknown[]) => {
