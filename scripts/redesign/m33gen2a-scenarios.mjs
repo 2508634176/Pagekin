@@ -30,7 +30,7 @@ export const M33GEN2A_SCENARIOS = {
     await page.waitForTimeout(400)
     await shoot('m33gen2a-chapter-generation-failed-en')
     assert.doesNotMatch(shown, /Error invoking|generation:|[A-Z][A-Z0-9]*_[A-Z0-9_]+/u, '英文界面的生成失败卡片不露 IPC 前缀和码')
-    assert.match(shown, /Generation failed and the result was not saved/u)
+    assert.match(shown, /Something unexpected went wrong\. Try again; if it keeps happening, please report this to us\./u)
     return { shown }
   }, after: async ({ app }) => {
     await app.evaluate(({ ipcMain }) => {
