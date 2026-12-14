@@ -1495,6 +1495,14 @@ describe('S07 durable task budget diagnostics', () => {
     expect(saved.outcome.receipt).toMatchObject({ failureCode: 'NETWORK_ERROR' })
     expect(saved.run.budgetDiagnostics![0]).toMatchObject({ failureCode: 'NETWORK_ERROR' })
   })
+  it('Base URL 里带令牌时，调用记录只留稳定码', async () => {
+    vi.unstubAllGlobals()
+    const f = fixture()
+    f.model.baseUrl = 'https://FAKE-TOKEN@model.invalid/v1?key=FAKE-QUERY'
+    const run = f.owner.begin(f.begin)
+    await f.owner.execute({ handle: run.handle, invocationNonce: 'endpoint-with-token', task })
+    expect(f.db.prepare('SELECT error_message FROM llm_calls').pluck().all()).toEqual(['GENERATION_PROVIDER_FAILED'])
+  })
   it('records a provider context-length rejection under its own failure code', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(contextLengthSamples.deepseek), { status: 400, headers: { 'Content-Type': 'application/json' } })))
     const f = fixture()
