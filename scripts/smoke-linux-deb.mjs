@@ -50,10 +50,15 @@ export function fileHashes(directories) {
 }
 
 export async function useThenClose(app, use, timeoutMs = 30_000) {
+  const child = app.process()
   const close = async () => {
-    if (await Promise.race([app.close().then(() => true), delay(timeoutMs, false, { ref: false })])) return
-    app.process().kill('SIGKILL')
-    throw new Error(`应用在 ${timeoutMs / 1000} 秒内没有关闭，已强行结束`)
+    let closed = false
+    try {
+      closed = await Promise.race([app.close().then(() => true), delay(timeoutMs, false, { ref: false })])
+    } finally {
+      if (!closed) child.kill('SIGKILL')
+    }
+    if (!closed) throw new Error(`应用在 ${timeoutMs / 1000} 秒内没有关闭，已强行结束`)
   }
   let result
   try {
@@ -66,7 +71,10 @@ export async function useThenClose(app, use, timeoutMs = 30_000) {
   return result
 }
 
-export const leftBehind = paths => paths.filter(entry => fs.lstatSync(entry, { throwIfNoEntry: false }))
+export function assertNothingLeft(paths) {
+  const left = paths.filter(entry => fs.lstatSync(entry, { throwIfNoEntry: false }))
+  assert.equal(left.length, 0, `卸载后还有东西留下：${left.join('、')}`)
+}
 
 function installedProcesses() {
   return fs.readdirSync('/proc').filter(name => /^\d+$/.test(name)).flatMap(pid => {
@@ -240,7 +248,7 @@ async function run({ deb, evidence, expectedVersion }) {
     assert.ok(Object.keys(before).some(file => path.basename(file) === 'models.json'), '卸载前后的比对里没有模型设置')
     sudo('apt-get', 'remove', '-y', PACKAGE)
     assert.deepEqual(fileHashes(userDirectories), before, '卸载改动了用户数据')
-    assert.deepEqual(leftBehind([COMMAND, INSTALL_DIRECTORY, APPARMOR_PROFILE]), [], '卸载后还有东西留下')
+    assertNothingLeft([COMMAND, INSTALL_DIRECTORY, APPARMOR_PROFILE])
     record.userFilesKept = Object.keys(before).length
     record.accepted = true
   } catch (error) {
