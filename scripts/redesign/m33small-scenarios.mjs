@@ -22,7 +22,7 @@ export const M33SMALL_SCENARIOS = {
     const alert = page.getByRole('alert').filter({ hasText: '后台通知设置保存失败' })
     await alert.waitFor({ state: 'visible' })
     const shown = (await alert.innerText()).trim()
-    assert.equal(shown, '后台通知设置保存失败：config.json 坏了，没有保存。请到数据目录移走它。')
+    assert.equal(shown, '后台通知设置保存失败：没保存，config.json 坏了。请到数据文件夹移走它。')
     const switchOn = await notifySwitch(page).isChecked()
     assert.equal(switchOn, true, '保存失败后开关退回打开')
     assert.equal(fs.readFileSync(config, 'utf8'), '{"locale":', '损坏的配置文件没有被覆盖')

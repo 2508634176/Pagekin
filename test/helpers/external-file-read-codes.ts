@@ -23,7 +23,7 @@ export const READ_FAILURE_TEXT = {
   SECURE_FS_FILE_TOO_LARGE: '文件超过 64 MB，请拆小后重新导入。',
   SECURE_FS_OPEN_FAILED: '系统不让打开这个文件，请复制到桌面再导入。',
   SECURE_FS_FILE_IN_USE: '这个文件正被别的程序占用。请关掉打开它的程序，再重新导入。',
-  SECURE_FS_HELPER_UNAVAILABLE: '作品还在。文件助手用不了，请在杀毒软件里恢复它，或重装书童。',
+  SECURE_FS_HELPER_UNAVAILABLE: '作品还在。文件助手用不了。请在杀毒软件恢复并信任它，或重装。',
   SECURE_FS_HELPER_UNAVAILABLE_MACOS: '作品还在。书童的文件助手用不了，请重新安装书童。',
   SECURE_FS_HELPER_TIMEOUT: '文件助手没回应，操作可能没完成。作品还在，请重启书童。',
   generic: '无法读取所选文件；请重新选择后再试。',

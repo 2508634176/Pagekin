@@ -60,7 +60,7 @@ describe('settings persistence truthfulness', () => {
   })
 
   it.each([
-    ['CONFIG_FILE_DAMAGED', /自动打开下一章设置保存失败.*config.json 坏了，没有保存。请到数据目录移走它。/u],
+    ['CONFIG_FILE_DAMAGED', /自动打开下一章设置保存失败.*没保存，config.json 坏了。请到数据文件夹移走它。/u],
     ['IPC_HANDLER_FAILED', /自动打开下一章设置保存失败.*出了意外问题，暂时说不清原因。请再试一次。/u],
   ] as const)('rolls back the auto-open-next setting after %s', async (code, expected) => {
     invoke.mockImplementation(async (channel: string) => {
