@@ -269,6 +269,10 @@
   outline: none;
 }
 
+.stage-ch-titleoption:has(input:checked) .stage-ch-owntitle::placeholder {
+  color: var(--ink-2);
+}
+
 .stage-ch-titlestatus {
   display: flex;
   align-items: baseline;
