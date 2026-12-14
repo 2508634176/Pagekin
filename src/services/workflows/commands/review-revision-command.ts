@@ -18,6 +18,7 @@ import { throwIfSourceDraftChanged } from '../source-draft-changed'
 import { pluralEn } from '../../../shared/plural-en'
 import { authorError, errorCodeOf } from '../../../i18n/app-errors'
 import { note, type AuthorNote } from '../../../shared/failure'
+import { ignoreFailure } from '../../../shared/ignore-failure'
 import type { BoundedCompletion } from '../bounded-completion'
 
 const REVISION_TOO_SLOW = note(
@@ -94,11 +95,16 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
     }
     const handle = this.openedHandle ?? this.sourceParams.recoveryHandle
     if (!handle || code !== 'ROOT_BUDGET_EXHAUSTED' && code !== 'GENERATION_RESUME_REFUSED') return error
-    const { ledger } = await ipc.invokeWithProjectSession(requireWorkflowProjectSession(params.context), 'generation:read', handle)
-    if (ledger && ledger.physicalRequests >= ledger.policy.maxPhysicalRequests) {
+    const ledger = (await ignoreFailure('review ledger unavailable after a stopped run', () =>
+      ipc.invokeWithProjectSession(requireWorkflowProjectSession(params.context), 'generation:read', handle)))?.ledger
+    if (!ledger) return error
+    if (ledger.blockedCode === 'GENERATION_STORAGE_FAILED') {
+      return authorError(locale, { code: ledger.blockedCode, note: REVIEW_BLOCKED[ledger.blockedCode] }, { cause: error })
+    }
+    if (ledger.physicalRequests >= ledger.policy.maxPhysicalRequests) {
       return authorError(locale, { code: 'GENERATION_REVIEW_REQUESTS_EXHAUSTED' }, { cause: error })
     }
-    const tooSlow = this.tooSlowNote(code === 'GENERATION_RESUME_REFUSED' ? ledger?.blockedCode : code)
+    const tooSlow = this.tooSlowNote(code === 'GENERATION_RESUME_REFUSED' ? ledger.blockedCode : code)
     return tooSlow ? authorError(locale, { code, note: tooSlow }, { cause: error }) : error
   }
 

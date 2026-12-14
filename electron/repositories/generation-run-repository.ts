@@ -827,6 +827,9 @@ export class GenerationRunRepository {
         if (rootBudgetExhausted(policy, attempts, 0)) fail('GENERATION_REVIEW_REQUESTS_EXHAUSTED');
         this.db().prepare('UPDATE generation_roots SET action_json=?,active_elapsed_ms=0,blocked_code=NULL WHERE root_action_id=?')
             .run(encode({ ...root, epoch: project.epoch, status: 'active' }), rootId);
+        this.db().prepare(`UPDATE generation_runs SET status='cancelled' WHERE root_action_id=? AND status<>'cancelled'
+            AND NOT EXISTS (SELECT 1 FROM generation_attempts a WHERE a.run_id=generation_runs.run_id
+                AND json_extract(a.usage_receipt_json,'$.reviewRevisionEffect') IS NOT NULL)`).run(rootId);
     }
     bindDirectoryContinuation(operationId: string, handle: DirectoryGenerationProgress['sourceHandle']): void {
         if (!this.db().inTransaction) fail('GENERATION_DIRECTORY_TRANSACTION_REQUIRED');

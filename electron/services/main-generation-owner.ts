@@ -337,6 +337,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     },
   })
   service.recoverInterrupted()
+  const stopRootOf = (run: DurableGenerationRun, stop: (rootActionId: string) => void) => { if (run.status !== 'cancelled') stop(run.rootActionId) }
   function currentModelReceipt(binding: RunBinding): SafeGenerationModelReceipt {
     const model = deps.loadModel(modelReceipt(binding).modelId)
     if (!model) throw new Error('GENERATION_MODEL_MISSING')
@@ -1749,8 +1750,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       const run = requireRun(handle), composition = repository.readVisibleComposition(run.runId)
       return composition ? { ...composition, authorInputs: structuredClone(run.binding.sourceManifest.authorInputs as GenerationAuthorInput[] | undefined) } : null
     },
-    pause: (handle: MainGenerationRunHandle) => { const run = requireRun(handle, true); service.pause(run.rootActionId); return viewOf(repository.get(run.runId)) },
-    cancel: (handle: MainGenerationRunHandle) => { const run = requireRun(handle); if (run.status !== 'cancelled') service.cancel(run.rootActionId); return viewOf(repository.get(run.runId)) },
+    pause: (handle: MainGenerationRunHandle) => { const run = requireRun(handle, true); stopRootOf(run, service.pause); return viewOf(repository.get(run.runId)) },
+    cancel: (handle: MainGenerationRunHandle) => { const run = requireRun(handle); stopRootOf(run, service.cancel); return viewOf(repository.get(run.runId)) },
     restart: (handle: MainGenerationRunHandle, selection: BeginGenerationRequest) => {
       const old = requireRun(handle)
       repository.assertBlueprintRecoveryWritable(old.runId)
@@ -1781,12 +1782,12 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
           || selection.continueDirectoryOperationId)
           throw new Error('GENERATION_PLANNING_CONTINUATION_RANGE_CHANGED')
         const next = begin(selection)
-        service.cancel(old.rootActionId)
+        stopRootOf(old, service.cancel)
         repository.recordPlanningContinuation({ kind: 'planning-continuation', sourceHandle: handleOf(old), nextHandle: next.handle, requestHash })
         return next
       }).immediate()
       const next = begin(selection)
-      service.cancel(old.rootActionId)
+      stopRootOf(old, service.cancel)
       return next
     },
     discardCandidate: (handle: MainGenerationRunHandle, artifactId: string) => {

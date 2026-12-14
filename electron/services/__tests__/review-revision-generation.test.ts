@@ -1220,7 +1220,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     const openProject = () => useProjectStore.setState({ currentProject: { id: 'project', path: projectPath, name: '合成', sessionLease: epoch } as never })
     openProject()
     useEditorStore.setState({ tabs: [], activeTabId: null, draftLedgers: {} })
-    let elapsedBeforeRequest: number | undefined
+    let elapsedBeforeRequest: number | undefined, readable = true, ledgerLostOnRefusal = false
     const invoke = async (channel: string, ...args: unknown[]) => {
       const input = args[0] as never, { handle } = (args[0] ?? {}) as { handle: never }
       switch (channel) {
@@ -1229,7 +1229,9 @@ describe('修稿停下之后再点一次（#1300）', () => {
         case 'review-revision:commit-revision': return owner.commitRevision(input)
         case 'review-revision:commit-review': return owner.commitReview(input)
         case 'generation:begin': return owner.begin(input)
-        case 'generation:read': return owner.read(input)
+        case 'generation:read':
+          if (!readable) throw new Error('PROJECT_CONTEXT_STALE')
+          return owner.read(input)
         case 'generation:read-context': return owner.readContext(handle)
         case 'generation:pause': return owner.pause(input)
         case 'generation:cancel': return owner.cancel(input)
@@ -1237,7 +1239,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
         case 'generation:execute':
           if (elapsedBeforeRequest !== undefined) f.db.prepare('UPDATE generation_roots SET active_elapsed_ms=?').run(elapsedBeforeRequest)
           elapsedBeforeRequest = undefined
-          return owner.execute(input)
+          return owner.execute(input).catch((error: unknown) => { readable = !ledgerLostOnRefusal; throw error })
         case 'generation:bind-material-decision': return owner.bindMaterialDecision(handle, (args[0] as { materialDecision: never }).materialDecision)
         case 'generation:read-visible-composition': return owner.readVisibleComposition(input)
         case 'generation:compose-visible': return owner.composeVisible(input, args[1] as string[], args[2] as string)
@@ -1290,7 +1292,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     const restart = () => { epoch = 'epoch-2'; owner = f.makeOwner(epoch); openProject(); const next = owner; cleanup.unshift(() => next.suspendForProjectClose()) }
     const ledger = () => owner.read(original.handle).ledger!
     return { f, get owner() { return owner }, original, revise, recheck, merge, restart, ledger,
-      spendBeforeRequest: (ms: number) => { elapsedBeforeRequest = ms } }
+      spendBeforeRequest: (ms: number) => { elapsedBeforeRequest = ms }, loseLedgerOnRefusal: () => { ledgerLostOnRefusal = true } }
   }
   const hang: Dispatch = () => new Promise(() => {})
 
@@ -1379,6 +1381,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     await second.requested
     late()
     s.owner.cancel(old)
+    s.owner.pause(old)
     finish()
     expect(await second.done).toEqual({ text: revised, requests: 1 })
 
@@ -1426,6 +1429,47 @@ describe('修稿停下之后再点一次（#1300）', () => {
     const slow = s.revise([hang]); await slow.done
     expect(await s.revise([], 'synthetic', slow.context.mainGenerationRunHandle).done).toMatchObject({
       error: '模型太慢，满 1 小时没写完，没有保存。请换快一点的模型。', requests: 0 })
+  })
+
+  it('满 1 小时停下的那次，在作者又点过一次之后不能借新的时限接着跑', async () => {
+    const s = await reviewed()
+    s.spendBeforeRequest(HOUR - 100)
+    const slow = s.revise([hang]); await slow.done
+    const old = slow.context.mainGenerationRunHandle!
+    await s.revise([crash]).done
+    expect(s.owner.listRecovery().reviews.filter(item => item.view.handle.runId === old.runId)
+      .filter(({ view, recovery }) => reviewCanResume(view, recovery))).toEqual([])
+    expect(await s.revise([answer(revised)], 'synthetic', old).done).toMatchObject({ requests: 0, code: 'GENERATION_RESUME_REFUSED' })
+  })
+
+  it('已保存、等着合并的修稿，在作者又点一次修稿之后照常打得开', async () => {
+    const s = await reviewed()
+    const first = s.revise([answer(revised)])
+    expect(await first.done).toMatchObject({ text: revised })
+    const old = first.context.mainGenerationRunHandle!
+    const before = s.owner.readReviewRevisionRecovery(old).saved
+    await s.revise([crash]).done
+    expect(s.owner.read(old).status).toBe('running')
+    expect(s.owner.readReviewRevisionRecovery(old).saved).toEqual(before)
+    expect(await s.revise([], 'synthetic', old).done).toEqual({ text: revised, requests: 0 })
+  })
+
+  it('写入失败又用满次数时点「恢复此审修任务」，先说内容没存下来', async () => {
+    const s = await reviewed()
+    const first = s.revise([crash]); await first.done
+    for (let request = 3; request <= 32; request++) await s.revise([crash]).done
+    const last = s.revise([crash]); await last.done
+    s.f.db.prepare("UPDATE generation_roots SET blocked_code='GENERATION_STORAGE_FAILED'").run()
+    expect(await s.revise([], 'synthetic', first.context.mainGenerationRunHandle).done).toMatchObject({
+      error: '内容没存下来。请检查磁盘空间和文件夹权限，再点「重新审稿」。', code: 'GENERATION_STORAGE_FAILED', requests: 0 })
+  })
+
+  it('查停下的原因时读不到记录，仍显示原来的错误', async () => {
+    const s = await reviewed()
+    for (let request = 2; request <= 31; request++) await s.revise([crash]).done
+    s.loseLedgerOnRefusal()
+    expect(await s.revise([answer(revised.slice(0, 60), 'length')]).done)
+      .toMatchObject({ code: 'ROOT_BUDGET_EXHAUSTED' })
   })
 
   it('审稿用的模型删掉后，换一个模型照样能接着取消过的审稿修稿', async () => {
