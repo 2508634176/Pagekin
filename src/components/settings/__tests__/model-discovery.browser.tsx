@@ -722,6 +722,16 @@ describe('model discovery settings flow', () => {
       expect(discoverModels).toHaveBeenCalledWith(discoveryRequest(model))
     })
 
+    it('局域网自定义服务没有 LM Studio 接口：重新打开后清空手填，仍用列表声明的窗口', async () => {
+      const discoverModels = vi.fn(async () => ({ success: true as const, models: [{ id: 'gateway', name: 'gateway', value: 'gateway', capabilities: { contextWindowTokens: 128_000 } }] }))
+      await renderSettings(savedProfile({ baseUrl: 'http://192.168.1.20:8000/v1', modelName: 'gateway', ...stored(20_000, 'manual') }), discoverModels)
+      useLLMStore.setState({ discoverLocalContextWindow: vi.fn(async () => null) })
+      await openEditor()
+      await act(async () => { await windowInput().fill('') })
+      await vi.waitFor(() => expect(windowElement().value).toBe('128000'))
+      expect(sourceTag()).toBe('来自服务商')
+    })
+
     it.each<['endpoint' | 'manual', string, string, string]>([
       ['endpoint', '', '4096', '默认值'],
       ['manual', '32768', '32768', '你填的'],

@@ -323,11 +323,14 @@ export function ModelForm({
   }
 
   const readContextWindow = useEffectEvent(async (target: ModelProfile, fetchesList: boolean): Promise<WindowRead | DiscoveredModel[]> => {
-    if (readsLocalWindow(target)) return await discoverLocalContextWindow(target).catch(() => null) ?? 'unavailable'
-    if (!fetchesList || discovery.status === 'loading' || discovery.status === 'loaded' || !canDiscover(target)) return 'pending'
+    const local = readsLocalWindow(target)
+    const running = local ? await discoverLocalContextWindow(target).catch(() => null) : null
+    if (running !== null) return running
+    const unread = local ? 'unavailable' : 'pending'
+    if (!fetchesList || discovery.status === 'loading' || discovery.status === 'loaded' || !canDiscover(target)) return unread
     const { provider, protocol, baseUrl, apiKey, purposes } = target
     const result = await discoverModels({ provider, protocol, baseUrl, apiKey, purposes })
-    return result.success ? result.models : 'pending'
+    return result.success ? result.models : unread
   })
 
   const applySettledWindow = useEffectEvent((tokens: WindowRead) => {
@@ -356,7 +359,7 @@ export function ModelForm({
       void readContextWindow(target, windowLookup.fetchesList).catch((): WindowRead => 'pending').then(read => {
         if (superseded) return
         if (Array.isArray(read)) recordListedModels(revision, read)
-        else setWindowRead({ lookup: windowLookup, tokens: read })
+        setWindowRead({ lookup: windowLookup, tokens: Array.isArray(read) ? 'unavailable' : read })
       })
     }, windowLookup.delayMs)
     return () => {
