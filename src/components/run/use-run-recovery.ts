@@ -65,7 +65,7 @@ export interface RunRecovery {
   abandon: (entry: RecoveryEntry) => void
 }
 
-export function useRunRecovery(): RunRecovery {
+export function useRunRecovery(sheet: object): RunRecovery {
   const locale = useLocaleStore(s => s.locale)
   const project = useProjectStore(s => s.currentProject)
   const session = useMemo(() => projectSessionContextFromProject(project), [project])
@@ -97,7 +97,7 @@ export function useRunRecovery(): RunRecovery {
       setCandidateError(displayedErrorMessage(currentInterfaceLocale(), error))
     })
     return () => { active = false }
-  }, [session])
+  }, [session, sheet])
 
   useEffect(() => {
     if (!session) return

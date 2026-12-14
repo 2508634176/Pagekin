@@ -12,7 +12,7 @@ import { Button } from '../../ui/Button'
 import { Notice } from '../../ui/Notice'
 import { InkDialog } from '../InkDialog'
 import { isComposing } from '../shortcut-keys'
-import { chosenTitle, type ChapterRetitleState, type ChoosingTitle, type TitleChoice } from './use-chapter-retitle'
+import { chosenTitle, recoveryPendingText, type ChapterRetitleState, type ChoosingTitle, type TitleChoice } from './use-chapter-retitle'
 
 const SUGGEST_FAILED = note('AI 没拟成，请重试。', 'AI couldn’t suggest titles. Please retry.', '候補を出せませんでした。再試行してください。')
 
@@ -145,6 +145,11 @@ export default function RetitleDialog({ state, onClose, ...choosing }: ChoosingP
           {state.suggestions.kind === 'ready' && <Button variant="secondary" disabled={saving} onClick={choosing.onSuggest}>{text('再来一组', 'Try again', '別の候補を出す')}</Button>}
           <Button variant="primary" disabled={!usable(state, choosing.chapterNumber)} onClick={choosing.onApply}>{text('用这个章名', 'Use this title', 'このタイトルにする')}</Button>
         </>
+      ) : state.kind === 'recovery-pending' ? (
+        <>
+          {closeButton}
+          <Button variant="primary" onClick={() => { choosing.onLeave(); navigate({ kind: 'run', facet: 'output' }) }}>{text('去运行', 'Open Run', '実行を開く')}</Button>
+        </>
       ) : (
         <>
           {closeButton}
@@ -154,7 +159,7 @@ export default function RetitleDialog({ state, onClose, ...choosing }: ChoosingP
     >
       {state.kind === 'choosing'
         ? <TitleChoices state={state} {...choosing} />
-        : <Notice tone="warn" title={text('蓝图有没保存的修改，先保存或放弃。', 'Save or discard the blueprint changes first.', '先にブループリントの変更を保存または破棄してください。')} />}
+        : <Notice tone="warn" title={state.kind === 'recovery-pending' ? recoveryPendingText(text) : text('蓝图有没保存的修改，先保存或放弃。', 'Save or discard the blueprint changes first.', '先にブループリントの変更を保存または破棄してください。')} />}
     </InkDialog>
   )
 }
