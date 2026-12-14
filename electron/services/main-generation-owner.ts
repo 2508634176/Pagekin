@@ -1449,7 +1449,15 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       const replay = (attempt: ReturnType<typeof runAttempts>[number]) => pending.get(JSON.stringify([run.runId, attempt.invocationNonce]))?.promise
         ?? outcomeOf(volatileReceipts.get(attempt.attemptId) ?? repository.receipt(attempt.attemptId), { purpose: attempt.purpose })
       const failureOf = (text: string) => characterContractFailure(text, context.identity)
+      const regenerateTask = (ordinal: number | string): GenerationTask => {
+        const note = context.writingLanguage === 'en-US'
+          ? '[Format problem in the previous response] The previous response was not valid JSON and could not be parsed. Regenerate the complete JSON object according to the requirements above, and do not reuse the previous wording.'
+          : '【上次回答的格式问题】上次返回的内容不是合法 JSON，程序无法解析。请按以上要求重新生成完整的 JSON 对象，不要沿用上次的写法。'
+        return { ...initialTask, purpose: `${initialTask.purpose}:repair:${ordinal}`,
+          messages: initialTask.messages.map((message, index, all) => index === all.length - 1 ? { ...message, content: `${message.content}\n\n${note}` } : message) }
+      }
       const repairTask = (invalidText: string | undefined, ordinal: number | string, error?: Error): GenerationTask => {
+        if (error instanceof SyntaxError) return regenerateTask(ordinal)
         const code = error?.message ?? ''
         const repairKind = code === 'FINALIZED_CHARACTER_EVIDENCE_MISSING' ? 'evidence-missing' : code.startsWith('FINALIZED_CHARACTER_EVIDENCE_') ? 'evidence-span' : 'generic'
         const detail = error instanceof FinalizedCharacterEvidenceError ? context.writingLanguage === 'en-US'
