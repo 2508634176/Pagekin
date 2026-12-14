@@ -100,7 +100,7 @@ export function assertCheckpointDbMirrorCurrent(
   }
   if (recordedHash !== dbOutlineHash) {
     throw fail(note(
-      '大纲手动改过。改错了就撤销再接着写；从第 1 章重来会盖掉。',
+      '大纲手动改过，撤销才能接着写。从头重来会盖掉，请先复制。',
       'The outline was edited by hand. If that was a mistake, undo it and continue. Starting from chapter 1 replaces your edits, so copy them first.',
       'アウトラインが手動で変更されています。誤りなら元に戻すと続きを書けます。第 1 章からやり直すと置き換わるので、先にコピーしてください。',
     ))

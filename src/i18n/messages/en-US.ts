@@ -272,7 +272,7 @@ export const enUS = {
   'error.writingSkillUrlPasteSkill': 'Paste the Skill’s GitHub URL.',
   'error.writingSkillUrlNotUrl': 'This URL is not valid. Paste the Skill’s GitHub URL.',
   'error.writingSkillUrlHttpsOnly': 'Only public GitHub URLs that start with https:// are supported.',
-  'error.writingSkillUrlGithubOnly': 'Only GitHub URLs are supported. Use another one.',
+  'error.writingSkillUrlGithubOnly': 'Only GitHub URLs are supported. Paste a GitHub URL.',
   'error.writingSkillUrlNotSkillMarkdown': 'The URL must point to a SKILL.md file or a folder that contains one.',
   'error.writingSkillUrlOwnerUnsupported': 'The owner in this GitHub URL has unsupported characters. Check the URL.',
   'error.writingSkillUrlRepositoryUnsupported': 'The repository in this GitHub URL has unsupported characters. Check the URL.',
