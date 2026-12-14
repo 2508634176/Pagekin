@@ -37,7 +37,7 @@ describe('报错改短后，影响作者判断的信息三种语言都在', () =
     ['error.portableAssetUnsafe', 'zh-CN', '作品文件夹'],
     ['error.writingSkillUrlGithubOnly', 'zh-CN', '粘贴 GitHub'],
     ['error.writingSkillUrlGithubOnly', 'en-US', 'Paste a GitHub URL'],
-    ['error.writingSkillUrlGithubOnly', 'ja-JP', 'GitHub の URL を貼り付け'],
+    ['error.writingSkillUrlGithubOnly', 'ja-JP', 'GitHub のアドレスを貼り付け'],
   ] as const)('%s（%s）写明「%s」', (key, locale, phrase) => {
     expect(translate(locale, key)).toContain(phrase)
   })

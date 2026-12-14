@@ -274,7 +274,7 @@ export const jaJP = {
   'error.writingSkillUrlPasteSkill': 'GitHub にある Skill のアドレスを貼り付けてください。',
   'error.writingSkillUrlNotUrl': 'アドレスが正しくありません。GitHub の Skill のアドレスを貼り付けてください。',
   'error.writingSkillUrlHttpsOnly': 'https:// で始まる公開の GitHub アドレスだけに対応しています。',
-  'error.writingSkillUrlGithubOnly': 'GitHub の URL だけに対応しています。GitHub の URL を貼り付けてください。',
+  'error.writingSkillUrlGithubOnly': '対応しているのは GitHub だけです。GitHub のアドレスを貼り付けてください。',
   'error.writingSkillUrlNotSkillMarkdown': 'アドレスは SKILL.md ファイルか、それを含むフォルダーを指している必要があります。',
   'error.writingSkillUrlOwnerUnsupported': 'GitHub アドレスのユーザー名に使えない文字があります。アドレスを確認してください。',
   'error.writingSkillUrlRepositoryUnsupported': 'GitHub アドレスのリポジトリ名に使えない文字があります。アドレスを確認してください。',
