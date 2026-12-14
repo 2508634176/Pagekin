@@ -110,8 +110,12 @@ export function sameSavedValue(left: unknown, right: unknown): boolean {
   return JSON.stringify(comparable(left)) === JSON.stringify(comparable(right))
 }
 
-function chaptersOf(blueprints: unknown, numbers: unknown): unknown[] {
-  const wanted = new Set(numbers as number[])
+function dirtyChapters({ dirtyChapterNumbers }: LedgerEntry): ReadonlySet<number> {
+  if (!Array.isArray(dirtyChapterNumbers) || !dirtyChapterNumbers.every(Number.isInteger)) throw new Error('UNSAVED_EDITS_DIRTY_CHAPTERS_INVALID')
+  return new Set(dirtyChapterNumbers)
+}
+
+function chaptersOf(blueprints: unknown, wanted: ReadonlySet<number>): unknown[] {
   return ((blueprints ?? []) as { chapterNumber: number }[])
     .filter(({ chapterNumber }) => wanted.has(chapterNumber))
     .sort((left, right) => left.chapterNumber - right.chapterNumber)
@@ -125,10 +129,11 @@ function ledgerState(ledger: UnsavedLedger, saved: SavedWork): { alreadySaved: b
     case 'character-editor-drafts':
       return { alreadySaved: sameSavedValue(saved.roster?.cards, entry.draftValue), baseUnchanged: sameSavedValue(saved.roster?.revisions, ledger.revisions) && sameSavedValue(saved.roster?.cards, entry.baseValue) }
     case 'chapter-card-editor': {
-      const current = chaptersOf(saved.blueprints, entry.dirtyChapterNumbers)
+      const dirty = dirtyChapters(entry)
+      const current = chaptersOf(saved.blueprints, dirty)
       return {
-        alreadySaved: sameSavedValue(current, chaptersOf(entry.blueprints, entry.dirtyChapterNumbers)),
-        baseUnchanged: saved.blueprints !== undefined && sameSavedValue(current, chaptersOf(entry.savedBlueprints, entry.dirtyChapterNumbers)),
+        alreadySaved: sameSavedValue(current, chaptersOf(entry.blueprints, dirty)),
+        baseUnchanged: saved.blueprints !== undefined && sameSavedValue(current, chaptersOf(entry.savedBlueprints, dirty)),
       }
     }
   }
