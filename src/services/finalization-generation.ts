@@ -42,7 +42,7 @@ export async function runFinalizationGeneration(options: {
     if (recovery?.effect) return recovery.effect
     if (options.cancelled()) throw new Error('GENERATION_WORKFLOW_CANCELLED')
     recovery = await ipc.invokeWithProjectSession(session, 'finalization-generation:begin', {
-      slot: options.slot, modelId: options.retryRunId ? options.modelId() : recovery?.modelId ?? options.modelId(),
+      slot: options.slot, modelId: recovery && recovery.attemptCount > 0 && !options.retryRunId ? recovery.modelId : options.modelId(),
       ...(options.parentRootActionId ? { parentRootActionId: options.parentRootActionId } : {}), ...(options.retryRunId ? { retryRunId: options.retryRunId } : {}),
     })
     validate(recovery)

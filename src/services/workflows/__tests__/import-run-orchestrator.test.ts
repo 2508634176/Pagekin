@@ -8,7 +8,7 @@ import type {
 } from '../../../shared/import-run'
 import { createImportRunChapterBatchCheckpointId } from '../../../shared/import-run'
 import type { FinalizedDraftImportReceipt } from '../../../shared/finalized-draft-import'
-import { authorError, failureText, importStopFailure, wireFailure } from '../../../i18n/app-errors'
+import { authorError, failureText, importStopFailure, titledFailure, wireFailure } from '../../../i18n/app-errors'
 import { note } from '../../../shared/failure'
 import { useProjectStore } from '../../../stores/project-store'
 import { useWorkflowStore } from '../../../stores/workflow-store'
@@ -1129,6 +1129,27 @@ describe('ImportRunOrchestrator failure copy follows the import run locale', () 
     expect((failure as Error).message).toBe(failureText(shown('zh-CN'), importStopFailure('ROOT_BUDGET_EXHAUSTED', false, 'author-manuscript')))
     expect((failure as Error).message).not.toContain('重新开始')
     expect(storedText(getRun(), 'zh-CN')).toBe((failure as Error).message)
+  })
+
+  const blueprintModelMissing = () => authorError(shown('zh-CN'), titledFailure(note('蓝图推演失败', 'Blueprint inference failed.', 'ブループリントの推定に失敗しました。'), { code: 'GENERATION_MODEL_MISSING' }))
+
+  it('#1293 这一批做到一半发现原来的模型已被删：同一次点击里重开这一批并做完', async () => {
+    const { deps, getRun } = harness(1, { stage: 'blueprints', locale: 'zh-CN' })
+    const infer = deps.inferBlueprints
+    deps.inferBlueprints = vi.fn(infer).mockRejectedValueOnce(blueprintModelMissing())
+
+    await new ImportRunOrchestrator(deps).executeStage('run-1', 'blueprints', 'test-runner', { cancelled: false }, callbacks)
+    expect(deps.inferBlueprints).toHaveBeenCalledTimes(2)
+    expect(getRun().stage).toBe('refresh')
+  })
+
+  it('#1293 重开以后没有可用模型：说去设置添加，不再重开', async () => {
+    const { deps, getRun } = harness(1, { stage: 'global', locale: 'zh-CN' })
+    deps.inferGlobal = vi.fn().mockRejectedValueOnce(new Error('GENERATION_MODEL_MISSING')).mockRejectedValue(new Error('GENERATION_MODEL_REQUIRED'))
+
+    await expect(new ImportRunOrchestrator(deps).executeStage('run-1', 'global', 'test-runner', { cancelled: false }, callbacks)).rejects.toThrow('GENERATION_MODEL_REQUIRED')
+    expect(deps.inferGlobal).toHaveBeenCalledTimes(2)
+    expect(storedText(getRun(), 'zh-CN')).toBe(failureText(shown('zh-CN'), { code: 'GENERATION_MODEL_REQUIRED' }))
   })
 
   describe('失败记录存码与目录键，不存句子（#942）', () => {

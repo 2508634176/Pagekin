@@ -433,18 +433,24 @@ export class ImportRunOrchestrator {
       )
       return { run: committed.run, execution: execution.current }
     }
-    const keptAlive = await this.withLeaseHeartbeat(run, execution, lease => generate(async payload => {
-      execution.current = await lease.renew()
-      await this.dependencies.prepareEffectReceipt({
-        runId: run.id, stage, batchId, effectKey, kind, payload,
-      }, execution.current)
-      execution.current = await lease.renew()
-      const committed = await this.dependencies.commitEffectReceipt(
-        run.id, stage, batchId, execution.current,
-      )
-      run = committed.run
-      return committed.receipt.effectReceipt
-    }))
+    const keptAlive = await this.withLeaseHeartbeat(run, execution, lease => {
+      const commit: ImportRunGeneratedEffectCommitter<unknown> = async payload => {
+        execution.current = await lease.renew()
+        await this.dependencies.prepareEffectReceipt({
+          runId: run.id, stage, batchId, effectKey, kind, payload,
+        }, execution.current)
+        execution.current = await lease.renew()
+        const committed = await this.dependencies.commitEffectReceipt(
+          run.id, stage, batchId, execution.current,
+        )
+        run = committed.run
+        return committed.receipt.effectReceipt
+      }
+      return generate(commit).catch((error: unknown) => {
+        if (errorCodeOf(error) !== 'GENERATION_MODEL_MISSING') throw error
+        return generate(commit)
+      })
+    })
     execution.current = keptAlive.execution
     const committedReceipt = await this.dependencies.getEffectReceipt(run.id, stage, batchId)
     if (!committedReceipt || committedReceipt.state !== 'committed') {

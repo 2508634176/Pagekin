@@ -104,7 +104,7 @@ function saveModelConfigs(models: ModelProfile[]) {
 }
 
 function getModelConfig(modelId: string): ModelProfile | null {
-  const models = loadModelConfigs()
+  const models = loadModelConfigsForUpdate()
   return models.find((m) => m.id === modelId) ?? null
 }
 

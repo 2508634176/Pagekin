@@ -120,41 +120,41 @@ it('prepare 之后来源没变：「继续导入」直接提交冻结的结果�
   expect(f.db.prepare('SELECT COUNT(*) FROM blueprints').pluck().get()).toBe(10)
 }, 60_000)
 
-it('prepare 之后模型被删：「继续导入」在写入时报模型缺失，冻结的结果留着，模型恢复后直接提交', async () => {
+it('prepare 之后模型被删：「继续导入」直接提交冻结的结果，不发请求也不另开运行', async () => {
   const f = importGenerationFixture(cleanup, 10)
   await preparedSecondBatch(f)
   fenceProjectSession(f.db)
   const missing = f.openOwner('epoch-2', () => null)
-
-  const execution = startOrResume(missing, '继续导入')
-  expect(receiptOf(f.chapters.slice(5))?.state).toBe('prepared')
-  expect(() => ImportRunRepository.commitEffectReceipt(RUN, 'blueprints', blueprintSlot(RUN, f.chapters.slice(5)).batchId, execution, Date.now(),
-    (handle, slot) => missing.assertImportGenerationSources(handle, slot, true))).toThrow('GENERATION_MODEL_MISSING')
-  expect(receiptOf(f.chapters.slice(5))?.state).toBe('prepared')
-
-  fenceProjectSession(f.db)
-  const restored = f.openOwner('epoch-3')
+  const runs = f.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck().get()
   f.spy.mockClear()
-  await continueImport(f, restored, [f.chapters.slice(0, 5), f.chapters.slice(5)])
+
+  await continueImport(f, missing, [f.chapters.slice(0, 5), f.chapters.slice(5)])
+
   expect(f.spy).not.toHaveBeenCalled()
+  expect(f.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck().get()).toBe(runs)
   expect(f.db.prepare('SELECT COUNT(*) FROM blueprints').pluck().get()).toBe(10)
+  expect(receiptOf(f.chapters.slice(5))?.state).toBe('committed')
 }, 60_000)
 
-it('已请求未提交的一批在模型被删后：读这一批报模型缺失，不悄悄另开运行', async () => {
+it('已请求未提交的一批在模型被删后：读回原来的运行和结果，不悄悄另开运行', async () => {
   const f = importGenerationFixture(cleanup, 10)
   await runGlobal(f)
   await runStyle(f)
   await runBlueprints(f, f.chapters.slice(0, 5))
   const execution = ImportRunRepository.startOrResume(RUN, '合成执行器').execution
   const slot = blueprintSlot(RUN, f.chapters.slice(5))
-  expect((await generateSlot(f, slot, execution).receipt).outcome.status).toBe('completed')
+  const generated = generateSlot(f, slot, execution)
+  expect((await generated.receipt).outcome.status).toBe('completed')
   fenceProjectSession(f.db)
   const missing = f.openOwner('epoch-2', () => null)
   const runs = f.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck().get()
+  f.spy.mockClear()
 
-  expect(() => missing.readImportGeneration(slot)).toThrow('GENERATION_MODEL_MISSING')
-  expect(() => openSlot(f, slot, ImportRunRepository.startOrResume(RUN, '继续导入').execution, missing)).toThrow('GENERATION_MODEL_MISSING')
+  expect(openSlot(f, slot, ImportRunRepository.startOrResume(RUN, '继续导入').execution, missing).runId).toBe(generated.handle.runId)
+  await continueImport(f, missing, [f.chapters.slice(0, 5), f.chapters.slice(5)])
+  expect(f.spy).not.toHaveBeenCalled()
   expect(f.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck().get()).toBe(runs)
+  expect(f.db.prepare('SELECT COUNT(*) FROM blueprints').pluck().get()).toBe(10)
 }, 60_000)
 
 it.each([

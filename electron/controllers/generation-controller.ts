@@ -98,7 +98,7 @@ export function generationIpcErrorCode(channel: string, error: unknown): string 
     console.warn('[generation] stale project session rejected', { channel })
     return 'GENERATION_PROJECT_SESSION_STALE'
   }
-  if (error instanceof Error && (error.message === 'SOURCE_DRAFT_CHANGED' || error.message === 'MODEL_NOT_FOUND' || GENERATION_ERROR_CODE.test(error.message))) return error.message
+  if (error instanceof Error && (error.message === 'SOURCE_DRAFT_CHANGED' || error.message === 'MODEL_NOT_FOUND' || error.message === 'LLM_MODEL_CONFIG_CORRUPT' || GENERATION_ERROR_CODE.test(error.message))) return error.message
   console.error('[generation] unmapped failure', {
     channel,
     name: error instanceof Error ? error.name : typeof error,

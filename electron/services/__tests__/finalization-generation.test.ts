@@ -57,7 +57,12 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], option
   const deps = { db, projectStorageRoot: root, globalDataRoot: root, readBuiltinPrompt: (key: string) => JSON.stringify(options.builtinPrompts
     ? getBuiltinPromptTemplate(key, options.writingLanguage ?? 'zh-CN')
     : {key,systemRole:'合成定稿编辑',content:'正文：{{chapter_content}} 角色：{{existing_cards_json}}'}) }
-  const byId = (id: string): ModelProfile => id === 'synthetic-b' ? { ...model, id, name: '合成模型 B', modelName: 'gpt-4.1-mini' } : model
+  const removedModels = new Set<string>()
+  let modelSettingsReadable = true
+  const byId = (id: string): ModelProfile | null => {
+    if (!modelSettingsReadable) throw new Error('LLM_MODEL_CONFIG_CORRUPT')
+    return removedModels.has(id) ? null : id === 'synthetic-b' ? { ...model, id, name: '合成模型 B', modelName: 'gpt-4.1-mini' } : model
+  }
   let current = true
   const makeOwner = (epoch: string) => createMainGenerationOwner({ database: db, projectId: 'project', epoch,
     assertCurrent: () => { if (!current) throw new Error('GENERATION_EPOCH_STALE') },
@@ -84,7 +89,7 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], option
     const receipt = await owner.execute({ handle: view.handle, invocationNonce: 'extract-1', task })
     return { handle: view.handle, artifact: artifactOf(receipt), contextId: prepared.contextId }
   }
-  return { owner, get db(){return db}, reopen, selection, prepared, characterId, dispatch: dispatchSpy, response, run, task, artifactOf, invalidate: () => { current = false } }
+  return { owner, get db(){return db}, reopen, selection, prepared, characterId, dispatch: dispatchSpy, response, run, task, artifactOf, removeModel: (id: string) => { removedModels.add(id) }, setModelSettingsReadable: (readable: boolean) => { modelSettingsReadable = readable }, invalidate: () => { current = false } }
 }
 
 it('准备fixture：实际outbox和冻结角色来源，不调用模型',()=>{
@@ -1185,4 +1190,137 @@ it.each(['high', 'max'] as const)('作者选了 %s：定稿后整理照发思考
   const chosen = { adapter: 'siliconflow-v4-thinking', reasoningEffort: reasoningOverride }
   expect(sentReasoning(f.dispatch.mock.calls[0]![0])).toEqual(chosen)
   expect(JSON.parse(f.db.prepare('SELECT usage_receipt_json FROM generation_attempts').pluck().get() as string).reasoning).toEqual(chosen)
+})
+
+const dispatchedModels = (f: ReturnType<typeof fixture>) => f.dispatch.mock.calls.map(([request]) => (request as { model: ModelProfile }).model.id)
+const reply = (text: string): GenerationRunServiceDependencies['dispatch'] => async (_request, options) => { options.onVisible({ kind: 'delta', text }); return { finishReason: 'stop', usage: null } }
+
+it('#1293 章节要点请求失败后模型被删：作者重试用现在选的模型另开一份预算，要点和角色状态都能写入', async () => {
+ const f = fixture(async () => { throw new Error('GENERATION_PROVIDER_AUTH_FAILED') }, { model: { maxTokens: 1024, capabilities: { contextWindowTokens: 16384, maxOutputTokens: 1024, reasoning: false, structuredOutput: true, usage: true } } })
+ const notes: FinalizationGenerationSlot = { source: f.prepared.context.source, stepKey: 'chapter_notes' }
+ const failed = f.owner.beginFinalizationGeneration({ slot: notes, modelId: 'synthetic' }).view.handle
+ await f.owner.executeFinalizationGeneration({ handle: failed })
+ f.removeModel('synthetic')
+ const owner = f.reopen()
+ f.dispatch.mockClear()
+ f.dispatch.mockImplementation(reply('林岚进入北塔。'))
+
+ const retry = owner.beginFinalizationGeneration({ slot: notes, modelId: 'synthetic-b', retryRunId: failed.runId })
+ expect(retry).toMatchObject({ modelId: 'synthetic-b', sourceStatus: 'current' })
+ expect(retry.view.handle.rootActionId).not.toBe(failed.rootActionId)
+ const written = await owner.executeFinalizationGeneration({ handle: retry.view.handle })
+ owner.commitFinalizationGeneration({ handle: retry.view.handle, artifact: f.artifactOf(written) })
+ f.dispatch.mockImplementation(reply(f.response()))
+ const cards = owner.beginFinalizationGeneration({ slot: { ...notes, stepKey: 'character_cards' }, modelId: 'synthetic-b' })
+ expect(cards.view.handle.rootActionId).toBe(retry.view.handle.rootActionId)
+ const states = await owner.executeFinalizationGeneration({ handle: cards.view.handle })
+ expect(owner.commitFinalizationGeneration({ handle: cards.view.handle, artifact: f.artifactOf(states) })).toMatchObject({ success: true, applied: 1 })
+ expect(dispatchedModels(f)).toEqual(['synthetic-b', 'synthetic-b'])
+})
+
+it('#1293 章节要点已写入后模型被删：角色状态用现在选的模型另开一份预算', async () => {
+ const f = await generated('chapter_notes')
+ f.owner.commitFinalizationGeneration(f.commitRequest)
+ f.removeModel('synthetic')
+ const owner = f.reopen()
+ f.dispatch.mockClear()
+ f.dispatch.mockImplementation(reply(f.response()))
+ const cards = owner.beginFinalizationGeneration({ slot: { ...f.slot, stepKey: 'character_cards' }, modelId: 'synthetic-b' })
+ expect(cards.modelId).toBe('synthetic-b')
+ expect(cards.view.handle.rootActionId).not.toBe(f.commitRequest.handle.rootActionId)
+ const states = await owner.executeFinalizationGeneration({ handle: cards.view.handle })
+ expect(owner.commitFinalizationGeneration({ handle: cards.view.handle, artifact: f.artifactOf(states) })).toMatchObject({ success: true, applied: 1 })
+ expect(dispatchedModels(f)).toEqual(['synthetic-b'])
+})
+
+it.each(['chapter_notes', 'character_cards'] as const)('#1293 %s 已生成还没写入时模型被删：来源没变就照常写入，不发请求', async stepKey => {
+ const f = await generated(stepKey)
+ f.removeModel('synthetic')
+ const owner = f.reopen()
+ f.dispatch.mockClear()
+ const read = owner.readFinalizationGeneration({ slot: f.slot })!
+ expect(read.sourceStatus).toBe('current')
+ const opened = owner.beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic-b', retryRunId: read.view.handle.runId })
+ expect(opened.view.handle.runId).toBe(f.commitRequest.handle.runId)
+ expect(owner.commitFinalizationGeneration({ handle: opened.view.handle, artifact: f.commitRequest.artifact })).toMatchObject({ success: true })
+ expect(f.dispatch).not.toHaveBeenCalled()
+})
+
+it('#1293 章节要点已生成还没写入时模型被删、正文也改过：仍按来源变化拒绝写入', async () => {
+ const f = await generated('chapter_notes')
+ f.removeModel('synthetic')
+ f.db.prepare("UPDATE project_core SET writing_language='en-US' WHERE id='main'").run()
+ const owner = f.reopen()
+ const read = owner.readFinalizationGeneration({ slot: f.slot })!
+ expect(read.sourceStatus).toBe('conflict')
+ expect(() => owner.commitFinalizationGeneration({ handle: read.view.handle, artifact: f.commitRequest.artifact })).toThrow('GENERATION_SOURCE_CHANGED')
+})
+
+it('#1293 章节要点开了运行还没发请求时模型被删：换现在选的模型另开运行', async () => {
+ const f = fixture(reply('林岚进入北塔。'))
+ const slot: FinalizationGenerationSlot = { source: f.prepared.context.source, stepKey: 'chapter_notes' }
+ const opened = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' }).view.handle
+ f.removeModel('synthetic')
+ const owner = f.reopen()
+ const next = owner.beginFinalizationGeneration({ slot, modelId: 'synthetic-b' })
+ expect(next.view.handle.runId).not.toBe(opened.runId)
+ const written = await owner.executeFinalizationGeneration({ handle: next.view.handle })
+ expect(owner.commitFinalizationGeneration({ handle: next.view.handle, artifact: f.artifactOf(written) })).toMatchObject({ success: true })
+ expect(dispatchedModels(f)).toEqual(['synthetic-b'])
+})
+
+it('#1293 模型被删、现在也没有可用模型：开不了新运行，报没有模型', async () => {
+ const f = fixture(async () => { throw new Error('GENERATION_PROVIDER_AUTH_FAILED') })
+ const slot: FinalizationGenerationSlot = { source: f.prepared.context.source, stepKey: 'chapter_notes' }
+ const failed = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' }).view.handle
+ await f.owner.executeFinalizationGeneration({ handle: failed })
+ f.removeModel('synthetic')
+ expect(() => f.reopen().beginFinalizationGeneration({ slot, modelId: '', retryRunId: failed.runId })).toThrow('GENERATION_MODEL_REQUIRED')
+ expect(f.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck().get()).toBe(1)
+})
+
+it('#1293 批量写作里的定稿后处理不放宽：模型被删后仍按来源变化处理', async () => {
+ const f = await generated('chapter_notes')
+ f.db.prepare("UPDATE generation_roots SET action_json=json_set(action_json,'$.operation','batch-chapters') WHERE root_action_id=?").run(f.commitRequest.handle.rootActionId)
+ expect(f.owner.readFinalizationGeneration({ slot: f.slot })?.sourceStatus).toBe('current')
+ f.removeModel('synthetic')
+ expect(f.owner.readFinalizationGeneration({ slot: f.slot })?.sourceStatus).toBe('conflict')
+ expect(() => f.owner.commitFinalizationGeneration(f.commitRequest)).toThrow('GENERATION_MODEL_MISSING')
+ const runs = f.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck()
+ const before = runs.get()
+ const parentRootActionId = f.commitRequest.handle.rootActionId
+ expect(f.owner.beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic-b', parentRootActionId })).toMatchObject({ modelId: 'synthetic', sourceStatus: 'conflict' })
+ expect(runs.get()).toBe(before)
+})
+
+it('#1293 批量写作里的章节要点已写入后模型被删：角色状态不换成别的模型', async () => {
+ const f = await generated('chapter_notes')
+ f.owner.commitFinalizationGeneration(f.commitRequest)
+ f.db.prepare("UPDATE generation_roots SET action_json=json_set(action_json,'$.operation','batch-chapters') WHERE root_action_id=?").run(f.commitRequest.handle.rootActionId)
+ f.removeModel('synthetic')
+ expect(() => f.owner.beginFinalizationGeneration({ slot: { ...f.slot, stepKey: 'character_cards' }, modelId: 'synthetic-b' })).toThrow('MODEL_NOT_FOUND')
+})
+
+it('#1293 章节要点用完根的额度后模型被删：角色状态不靠换模型绕过，报额度用完', async () => {
+ const f = await generated('chapter_notes')
+ f.owner.commitFinalizationGeneration(f.commitRequest)
+ f.db.prepare("UPDATE generation_roots SET blocked_code='ROOT_BUDGET_EXHAUSTED' WHERE root_action_id=?").run(f.commitRequest.handle.rootActionId)
+ f.removeModel('synthetic')
+ const owner = f.reopen()
+ const roots = f.db.prepare('SELECT COUNT(*) FROM generation_roots').pluck()
+ const before = roots.get()
+ expect(() => owner.beginFinalizationGeneration({ slot: { ...f.slot, stepKey: 'character_cards' }, modelId: 'synthetic-b' })).toThrow('ROOT_BUDGET_EXHAUSTED')
+ expect(roots.get()).toBe(before)
+})
+
+it('#1293 读不到模型设置：没写入的要点报模型设置坏了，不说来源变了；恢复后照常写入，写入后读不到也能回放', async () => {
+ const f = await generated('chapter_notes')
+ f.setModelSettingsReadable(false)
+ expect(() => f.owner.readFinalizationGeneration({ slot: f.slot })).toThrow('LLM_MODEL_CONFIG_CORRUPT')
+ expect(() => f.owner.beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic' })).toThrow('LLM_MODEL_CONFIG_CORRUPT')
+ f.setModelSettingsReadable(true)
+ expect(f.owner.readFinalizationGeneration({ slot: f.slot })?.sourceStatus).toBe('current')
+ f.owner.commitFinalizationGeneration(f.commitRequest)
+ f.setModelSettingsReadable(false)
+ expect(f.owner.readFinalizationGeneration({ slot: f.slot })?.effect).toMatchObject({ success: true, stepKey: 'chapter_notes' })
 })
