@@ -28,6 +28,8 @@ export const socksProxyWantsLogin = () => Object.assign(new TypeError('fetch fai
   cause: Object.assign(new Error('No acceptable authentication method'), { name: 'Socks5ProxyError', code: 'UND_ERR_SOCKS5_AUTH_REJECTED' }),
 })
 
+export const redirectRefused = () => Object.assign(new TypeError('fetch failed'), { cause: new Error('unexpected redirect') })
+
 export const networkFailure = (code: string) => Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error(code), { code }) })
 
 export const dispatcher = { proxy: null as string | null }

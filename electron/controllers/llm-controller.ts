@@ -14,6 +14,7 @@ import { authorOwned, failureCode, type FailureCode, type WireFailure, type Wire
 import { isReasoningMapping, reasoningAdapterFitsProtocol } from '../../src/shared/reasoning-types'
 import { isLocalModelEndpoint, modelHost } from '../../src/shared/provider-presets'
 import { modelProtocolTraits } from '../../src/shared/model-protocols'
+import { MODEL_ENDPOINT_INVALID } from '../../src/shared/model-url'
 import { embeddingBaseUrlFor } from '../llm/openai-responses-provider'
 import { connectionFailureCode } from '../../src/shared/connection-failure'
 import { sameModelIdentity, withLearnedContextWindow } from '../../src/shared/model-profile-draft'
@@ -48,10 +49,10 @@ const CONNECTION_TEST_FAILED = 'LLM_CONNECTION_TEST_FAILED'
 const testFailure = (note: WireNote) => ({ success: false as const, failure: { code: CONNECTION_TEST_FAILED, note } satisfies WireFailure })
 const registered = (error: unknown): FailureCode | undefined => failureCode(registeredErrorCode(error))
 
-const CLOUD_NEVER_ANSWERED = new Set(['CONNECTION_TIMED_OUT', 'CONNECTION_HOST_NOT_FOUND', 'CONNECTION_INTERRUPTED'])
+const CLOUD_UNREACHABLE = new Set(['CONNECTION_TIMED_OUT', 'CONNECTION_HOST_NOT_FOUND', 'CONNECTION_INTERRUPTED', 'CONNECTION_REFUSED'])
 
 function proxySuggestion(model: ModelProfile, connectionFailure: string | undefined): { suggestProxy?: true } {
-  return connectionFailure && CLOUD_NEVER_ANSWERED.has(connectionFailure) && !networkProxyInUse() && modelHost(model.baseUrl) === null ? { suggestProxy: true } : {}
+  return connectionFailure && CLOUD_UNREACHABLE.has(connectionFailure) && !networkProxyInUse() && modelHost(model.baseUrl) === null ? { suggestProxy: true } : {}
 }
 
 function settingsFailure(error: unknown) {
@@ -71,10 +72,10 @@ async function testRerankConnection(model: ModelProfile) {
       const advice = connectionAdvice(error.reply)
       return testFailure(wireNote(advice === 'error.modelRequestHttp' ? RERANK_TEST_NOTES['http-error'] : advice, { status: error.reply.status }))
     }
-    const proxyFailure = proxyFailureCode(error.cause)
-    if (proxyFailure) return { success: false as const, failure: { code: proxyFailure } satisfies WireFailure }
-    return { ...testFailure(wireNote(RERANK_TEST_NOTES[error.reason])),
-      ...proxySuggestion(model, error.reason === 'timeout' ? 'CONNECTION_TIMED_OUT' : connectionFailureCode(error.cause)) }
+    const connectionFailure = connectionFailureCode(error.cause)
+    const code = proxyFailureCode(error.cause) ?? registered(connectionFailure)
+    const failed = code ? { success: false as const, failure: { code } satisfies WireFailure } : testFailure(wireNote(RERANK_TEST_NOTES[error.reason]))
+    return { ...failed, ...proxySuggestion(model, error.reason === 'timeout' ? 'CONNECTION_TIMED_OUT' : connectionFailure) }
   }
 }
 
@@ -132,6 +133,7 @@ function connectionTestFailure(failure: unknown) {
   if (detail?.code === 'EMBEDDING_OLLAMA_NATIVE_URL' && typeof detail.suggestedBaseUrl === 'string') {
     return testFailure(wireNote('error.connectionTestOllamaNativeUrl', { baseUrl: authorOwned(detail.suggestedBaseUrl) }))
   }
+  if (registered(failure) === MODEL_ENDPOINT_INVALID) return testFailure(wireNote('error.connectionTestAddressNotFound'))
   const code = registered(failure) ?? proxyFailureCode(failure) ?? registered(connectionFailureCode(failure))
   if (!code) console.error('[AI Novel Writer] 连接测试失败:', failure)
   return { success: false as const, failure: { code: code ?? CONNECTION_TEST_FAILED } satisfies WireFailure }

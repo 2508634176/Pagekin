@@ -70,6 +70,7 @@ const startSocks = async (method, targetPort) => {
   return { port: await listen(server), connected }
 }
 const counts = {}
+const accepted = []
 try {
   const targetPort = await new Promise(resolve => target.listen(0, '::', () => resolve(target.address().port)))
 
@@ -110,6 +111,7 @@ try {
     modelName: 'probe-model', apiKey: 'sk-probe-not-a-secret', baseUrl, temperature: 0.7, maxTokens: 256, purposes })
   const REMOTE = 'http://model-probe.test/v1'
 
+  for (const server of [target, proxy, loginProxy, ...socks]) server.on('connection', socket => accepted.push(socket))
   app = await electron.launch({ cwd: repository, env, timeout: 90_000,
     args: ['-r', path.join(repository, 'scripts/redesign/offscreen-window.cjs'), '.', `--user-data-dir=${roots.userData}`, '--lang=zh-CN'] })
   const page = await app.firstWindow({ timeout: 90_000 })
@@ -251,7 +253,7 @@ try {
   throw error
 } finally {
   if (app) await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 10_000))])
-  for (const server of [target, proxy, loginProxy]) if (server?.listening) { server.closeAllConnections(); server.close() }
-  for (const server of socks) server.close()
+  for (const server of [target, proxy, loginProxy, ...socks]) if (server?.listening) server.close()
+  for (const socket of accepted) socket.destroy()
   if (root) fs.rmSync(root, { recursive: true, force: true, maxRetries: 5 })
 }

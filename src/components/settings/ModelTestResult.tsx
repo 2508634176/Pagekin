@@ -2,14 +2,11 @@ import type { ReactNode } from 'react'
 import { failureText, resultFailure } from '../../i18n/app-errors'
 import type { FailureCode } from '../../shared/failure'
 import type { ConnectionTestRequest, ConnectionTestResult } from '../../shared/ipc-channels'
-import { useLayoutStore } from '../../stores/layout-store'
 import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import { Button } from '../ui/Button'
-import { leaveSettings } from './unsaved-settings'
+import { showSettingsPage } from './unsaved-settings'
 
 const PROXY_FAILURES: ReadonlySet<string | undefined> = new Set<FailureCode>(['PROXY_UNREACHABLE', 'PROXY_LOGIN_REQUIRED'])
-
-const openProxySettings = () => leaveSettings(() => useLayoutStore.setState({ settingsSection: 'proxy' }))
 
 const revealActions = (actions: HTMLDivElement | null) => actions?.scrollIntoView({ block: 'nearest' })
 
@@ -40,7 +37,7 @@ export function ModelTestResult({ result, actions }: { result: ConnectionTestRes
       {(actions || toProxy) && (
         <div ref={actions ? revealActions : undefined} className="mt-2 flex flex-wrap gap-2">
           {actions}
-          {toProxy && <Button variant="secondary" size="sm" onClick={openProxySettings}>{text('设置代理', 'Set up proxy', 'プロキシを設定')}</Button>}
+          {toProxy && <Button variant="secondary" size="sm" onClick={() => showSettingsPage('proxy')}>{text('设置代理', 'Set up proxy', 'プロキシを設定')}</Button>}
         </div>
       )}
     </div>

@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { ipc } from '../../services/ipc-client'
-import { useLayoutStore } from '../../stores/layout-store'
+import { useLayoutStore, type SettingsSection } from '../../stores/layout-store'
 import { useLocaleStore } from '../../stores/locale-store'
 import { useProjectStore } from '../../stores/project-store'
 import { toast } from '../ui/Toast'
@@ -39,6 +39,8 @@ export function leaveSettings(action: () => void, stay?: () => void, kind: Setti
     toast.info(useLocaleStore.getState().text('请先处理「放弃未保存的修改？」', 'Resolve “Discard unsaved changes?” first', '先に「未保存の変更を破棄しますか？」に回答してください。'))
   } else useSettingsLeave.setState({ pending: { proceed: action, stay }, kind })
 }
+
+export const showSettingsPage = (settingsSection: SettingsSection) => leaveSettings(() => useLayoutStore.setState({ settingsSection }))
 
 export function leaveSettingsThen(action: () => void, stay?: () => void): void {
   leaveSettings(() => {
