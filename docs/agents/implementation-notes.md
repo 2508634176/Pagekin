@@ -364,7 +364,7 @@
   - 清理时的进程快照要起 PowerShell 查 CIM，CPU 满载时实测中位 11.6 秒、最长 14.7 秒。它一失败夹具目录就留下，所以断言清理没有报错，失败原因会直接写出来。
   - 子孙进程先写就绪文件，等根进程退出后才放行，退出了才发 `step-complete`。监视器从这一刻起只给遗留进程 5 秒。
   - 监视器的 Job 没有「关句柄就终止」的标志。先等它处理 `stop` 自己退出，直接杀它会留下 Job 里的进程。
-- `scripts/redesign/__tests__/drive-kill.test.mjs` 从应用进程退出起算上限。`kill()` 先查一遍进程再强杀，这一步不受 `timeoutMs` 约束，满载时要十几秒。
+- `scripts/redesign/__tests__/drive-kill.test.mjs` 冻结 `Date` 来验上限：应用被杀后推进到 1999 毫秒仍在等，到 2000 毫秒才报错。`kill()` 强杀前要起 PowerShell 查一遍进程，这一步不受 `timeoutMs` 约束，满载时要十几秒，量墙钟就会误报。
 
 ### 检查脚本
 

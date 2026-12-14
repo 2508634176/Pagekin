@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
+import { setTimeout as delay } from 'node:timers/promises'
 import { afterEach, it, vi } from 'vitest'
 vi.mock('playwright', () => ({ _electron: { launch: () => { throw new Error('UNIT_TEST_MUST_NOT_LAUNCH_ELECTRON') } } }))
 import { kill } from '../drive.mjs'
@@ -11,6 +12,7 @@ import { kill } from '../drive.mjs'
 const children = []
 const parents = []
 afterEach(() => {
+  vi.useRealTimers()
   for (const child of children.splice(0)) if (alive(child.pid)) try { execFileSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' }) } catch { child.kill('SIGKILL') }
   for (const parent of parents.splice(0)) fs.rmSync(parent, { recursive: true, force: true, maxRetries: 10 })
 })
@@ -45,18 +47,24 @@ it.runIf(process.platform === 'win32')('Windows：强杀后等同一 userData �
   await kill(fakeApp(), userData)
   assert.equal(alive(holder.pid), false, 'kill 返回时占锁进程已退出')
   assert.equal(lockOpenable(userData), true, 'kill 返回时 lockfile 已能读写打开')
-}, 300_000)
+}, 120_000)
 
 it.runIf(process.platform === 'win32')('Windows：lockfile 一直被占时在上限内报错，并写出锁路径', async () => {
   const userData = userDataDir()
   await holdWindowsLock(userData, 300_000)
   const app = fakeApp()
-  let killedAt = Infinity
-  app.process().once('exit', () => { killedAt = Date.now() })
-  await assert.rejects(kill(app, userData, 2000), error => error.message.includes(path.join(userData, 'lockfile')))
-  const waited = Date.now() - killedAt
-  assert.ok(waited >= 0 && waited < 10_000, `应用被杀后等了 ${waited} ms 才报错`)
-}, 300_000)
+  const exited = new Promise(resolve => app.process().once('exit', resolve))
+  vi.useFakeTimers({ toFake: ['Date'] })
+  let outcome
+  const killing = kill(app, userData, 2000).then(() => { outcome = '放行' }, error => { outcome = error.message })
+  await exited
+  vi.advanceTimersByTime(1999)
+  await delay(200)
+  assert.equal(outcome, undefined, '没到上限就有了结果')
+  vi.advanceTimersByTime(1)
+  await Promise.race([killing, delay(10_000)])
+  assert.ok(outcome?.includes(path.join(userData, 'lockfile')), `到了上限的结果是：${outcome}`)
+}, 120_000)
 
 it.skipIf(process.platform === 'win32')('macOS 与 Linux：SingletonLock 指向的 pid 退出后就返回，留下的旧链接不算占用', async () => {
   const userData = userDataDir()
