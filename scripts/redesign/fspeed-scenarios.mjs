@@ -217,6 +217,7 @@ async function stillProcessing(context, from = 'chapter') {
   const { app, page, fake } = context
   fake.replyCharacterState(queuedCharacterState)
   fake.replyReview(queuedNotes)
+  await instrument(app)
   await openChapter(page, 3)
   await chapterView.prose(page).filter({ hasText: /\S/ }).first().waitFor({ state: 'visible', timeout: 30_000 })
   fake.gate.hold()
@@ -236,11 +237,15 @@ async function stillProcessing(context, from = 'chapter') {
   await context.shoot(`${shot}-queued`)
   assert.equal(await page.evaluate(b => window.__realRunsStarted.count > b, runsBeforeWrite), false, '上一章还在整理时不起写作运行')
 
+  const capsule = stage.root(page).locator('.stage-capsule')
+  assert.match(await capsule.innerText(), /第 3 章 · 定稿/u, '放行前只有第 3 章定稿在跑')
+  assert.doesNotMatch(await capsule.innerText(), /项运行中/u, '放行前没有第二个运行')
   const chatsBeforeRelease = fake.chats.length
   const released = () => fake.chats.slice(chatsBeforeRelease).map(chat => ({ kind: chat.kind, prompt: promptText(chat) }))
   const isWrite = chat => chat.prompt.includes('林岚继续追查（北堤刻痕）')
   const writePrompts = () => released().filter(isWrite).map(chat => chat.prompt)
   fake.streamProse({ chunks: streamingProse(40, 40), intervalMs: 250 })
+  await app.evaluate(() => { globalThis.__fspeedIpc = [] })
   const releasedAt = Date.now()
   fake.gate.release()
   for (let waited = 0; waited < 60_000 && writePrompts().length === 0; waited += 50) await page.waitForTimeout(50)
@@ -251,6 +256,11 @@ async function stillProcessing(context, from = 'chapter') {
   await context.shoot(`${shot}-autostarted`)
   await page.getByText('运行已完成', { exact: true }).first().waitFor({ state: 'visible', timeout: 60_000 })
 
+  const ipcLog = await app.evaluate(() => globalThis.__fspeedIpc)
+  const draftStart = Math.min(...ipcLog.filter(entry => entry.channel === 'generation:prepare-draft-context').map(entry => entry.t0))
+  const stepsDone = ipcLog.filter(entry => entry.channel === 'db:post-process-mark-step-ok' || entry.channel === 'db:post-process-mark-step-failed')
+  assert.ok(stepsDone.length > 0, '放行后记到了第 3 章整理步骤落库')
+  assert.ok(Math.max(...stepsDone.map(entry => entry.t1)) <= draftStart, '第 3 章各整理步骤落库之后，第 4 章才开始准备写作上下文')
   const [firstWrite] = writePrompts()
   assert.ok(firstWrite.includes('【定稿原文 · 第3章'), '第 4 章第一条写作请求带上了靠第 3 章新要点定位的定稿原文')
   assert.ok(firstWrite.includes('定稿记录·位置（第3章'), '第 4 章第一条写作请求带上了第 3 章刚整理的角色状态')

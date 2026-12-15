@@ -1,5 +1,5 @@
 import { ignoreFailure } from '../../../shared/ignore-failure'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { ChevronRight, PenLine } from 'lucide-react'
 import { saveFindingExemption, type ConsistencyPreflightResult, type ExemptionScope, type PreflightFinding } from '../../../services/consistency-preflight'
 import type { ConsistencyExemption } from '../../../shared/consistency-preflight'
@@ -66,6 +66,10 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
   const modelError = generationModelError(models, selectedModelId)
   if (modelError && message === modelError) setMessage(null)
   const userGuidance = guidance ?? blueprint.userGuidance
+  const latest = useRef({ blueprint, userGuidance, knowledgeHint, selectedModelId })
+  useEffect(() => {
+    latest.current = { blueprint, userGuidance, knowledgeHint, selectedModelId }
+  })
 
   useEffect(() => {
     if (writeRequest?.chapterNumber !== chapterNumber) return
@@ -98,21 +102,31 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
     setStarting(true)
     try {
       const wordsPerChapter = project?.novelConfig.wordsPerChapter
-      const form = chapterWriteFormFromPrefill({ ...blueprint, userGuidance, chapterNumber }, chapterDefaultWordsTarget(wordsPerChapter))
-      const launch = () => launchChapterWrite({
-        session,
-        form: { ...form, knowledgeHint },
-        generationModelId: selectedModelId,
-        wordsPerChapter,
-        ignoreFindingsOnce,
-        locale,
-      })
+      const launch = (signal?: AbortSignal) => {
+        const choice = latest.current
+        const form = chapterWriteFormFromPrefill({ ...choice.blueprint, userGuidance: choice.userGuidance, chapterNumber }, chapterDefaultWordsTarget(wordsPerChapter))
+        return launchChapterWrite({
+          session,
+          form: { ...form, knowledgeHint: choice.knowledgeHint },
+          generationModelId: choice.selectedModelId,
+          wordsPerChapter,
+          ignoreFindingsOnce,
+          locale,
+          signal,
+        })
+      }
       let outcome = await launch()
       while (outcome.kind === 'processing') {
         setMessage(null)
         close(false)
-        if (!await processing.waitFor(session, outcome.chapterNumber)) return
-        outcome = await launch()
+        const waited = await processing.waitFor(session, outcome.chapterNumber)
+        if (!waited) return
+        if ('unfinished' in waited) {
+          setMessage(failureText(currentInterfaceLocale(), { note: waited.unfinished }))
+          show()
+          return
+        }
+        outcome = await launch(waited.signal)
       }
       switch (outcome.kind) {
         case 'stale':
