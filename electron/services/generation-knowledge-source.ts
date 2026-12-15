@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Connection, Table } from '@lancedb/lancedb'
 import type { EmbeddingSpaceIdentity, KnowledgeCorpusKind } from '../vector-store'
-import { staleCopyDocuments, tableSupportsField } from '../vector-store'
+import { currentCopyHits, staleCopyDocuments, tableSupportsField, withoutDocuments } from '../vector-store'
 
 import { firstOfEach, fullTextFilter, fullTextTerms, rankFullText } from '../../src/shared/full-text-search'
 import { fuseRecall } from '../../src/shared/knowledge-recall'
@@ -142,9 +142,8 @@ function emptySnapshot(reader: Reader, query: string, topK: number): GenerationK
 }
 async function searchHits(reader: Reader, input: KnowledgeSearch, topK: number): Promise<{ row: Row; score: number }[]> {
   if (!reader.chunks) return []
-  const staleDocIds = (await staleCopyDocuments(reader.root, await reader.documents!.query().toArray())).map(doc => string(doc.id))
-  const excluded = [...new Set([...staleDocIds, ...(input.excludedDocumentIds ?? [])])]
-  const documentFilter = excluded.length ? `\`docId\` NOT IN (${excluded.map(quote).join(', ')})` : ''
+  const documents = await reader.documents!.query().toArray() as { id: unknown; filePath: unknown }[]
+  const excluded = input.excludedDocumentIds ?? [], documentFilter = withoutDocuments(excluded)
   const meaning: { row: Row; score: number }[] = []
   if (input.queryVector) {
     const bytes = registryBytes(reader.root)
@@ -160,7 +159,11 @@ async function searchHits(reader: Reader, input: KnowledgeSearch, topK: number):
       || input.queryVector.length !== active[0].vectorDimension) fail('SPACE_NOT_MATCHED')
     const table = await reader.connection!.openTable(active[0].tableName); await reader.pin(table)
     if (!['l2', 'cosine', 'dot'].includes(active[0].distanceMetric)) fail('SPACE_UNPROVEN')
-    const rows = await table.vectorSearch(input.queryVector).distanceType(active[0].distanceMetric as 'l2' | 'cosine' | 'dot').where(`\`corpusKind\` != 'reference'${documentFilter ? ` AND ${documentFilter}` : ''}`).limit(topK).toArray()
+    const rows = await currentCopyHits(reader.root, documents, {
+      topK, ranked: (count, stale) => table.vectorSearch(input.queryVector!).distanceType(active[0].distanceMetric as 'l2' | 'cosine' | 'dot')
+        .where(["`corpusKind` != 'reference'", withoutDocuments([...stale, ...excluded])].filter(Boolean).join(' AND ')).limit(count).toArray(),
+      documentId: hit => hit.docId,
+    })
     const canonicalRows = await rowsBy(reader.chunks!, 'id', rows.map(hit => hit.id))
     for (const hit of rows) {
       const canonical = canonicalRows.get(string(hit.id))!
@@ -177,7 +180,11 @@ async function searchHits(reader: Reader, input: KnowledgeSearch, topK: number):
     const candidates = rows.filter(row => corpus(row.corpusKind) !== 'reference').map(row => ({ row, text: string(row.text), fileName: string(row.fileName) }))
     const corpusFilter = await tableSupportsField(reader.chunks!, 'corpusKind') ? "`corpusKind` != 'reference'" : ''
     const ranked = rankFullText(candidates, terms, await reader.chunks!.countRows([corpusFilter, documentFilter].filter(Boolean).join(' AND ') || undefined))
-    words = firstOfEach(ranked, ({ row }) => JSON.stringify([string(row.row.docId), row.text])).slice(0, topK).map(({ row }) => ({ row: row.row, score: 0.5 }))
+    const distinct = firstOfEach(ranked, ({ row }) => JSON.stringify([string(row.row.docId), row.text])).map(({ row }) => row.row)
+    words = (await currentCopyHits(reader.root, documents, {
+      topK, ranked: async (count, stale) => distinct.filter(row => !stale.has(row.docId)).slice(0, count),
+      documentId: row => row.docId,
+    })).map(row => ({ row, score: 0.5 }))
   }
   if ([meaning, words].some(hits => new Set(hits.map(hit => hit.row.id)).size !== hits.length)) fail('DUPLICATE_CHUNK')
   return fuseRecall(meaning, words, hit => string(hit.row.id)).slice(0, topK)
