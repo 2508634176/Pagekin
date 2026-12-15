@@ -263,8 +263,8 @@ describe('长任务百分比不动时说明在等什么（#631）', () => {
   })
 
   describe('当前在做哪一步（#609）与读屏播报（#645 后续）', () => {
-    const activity = () => host!.querySelector('.run-step [role="status"]')?.textContent ?? null
-    const announced = () => [...host!.querySelectorAll('.run-step [role="status"]')].map(node => node.textContent).join(' | ')
+    const activity = () => host!.querySelector('.run-step [role="status"]:not(.run-step-note)')?.textContent ?? null
+    const announced = () => [...host!.querySelectorAll('.run-step [role="status"]:not(.run-step-note)')].map(node => node.textContent).join(' | ')
 
     it('运行中显示当前章节与子步骤，子步骤切换就跟着换', async () => {
       const callbacks = await start()

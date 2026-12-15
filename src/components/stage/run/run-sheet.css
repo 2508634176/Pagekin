@@ -282,6 +282,10 @@ button.run-step-row:hover {
   color: var(--ink-2);
 }
 
+.run-step-note:empty {
+  margin: 0;
+}
+
 .run-step-error {
   margin: 0;
   font-size: var(--fs-12);

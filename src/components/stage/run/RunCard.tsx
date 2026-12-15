@@ -177,6 +177,12 @@ function stepMeta(step: WorkflowStep, text: LocalizedText): string {
   return ''
 }
 
+function lookupFailedNote(status: WorkflowStep['status'], text: LocalizedText): string {
+  return status === 'cancelled' || status === 'failed'
+    ? text('这次没查成资料', 'Material lookup failed', '資料を検索できませんでした')
+    : text('这次没查成资料，正文照常写', 'Material lookup failed; writing continues', '資料を検索できませんでしたが、執筆は続けます')
+}
+
 function RunStep({ step, runStatus, runLocale, live, reasoning, open, onToggle, text }: {
   step: WorkflowStep
   runStatus: WorkflowRun['status']
@@ -210,7 +216,7 @@ function RunStep({ step, runStatus, runLocale, live, reasoning, open, onToggle, 
       {hasDetail
         ? <button type="button" className="run-step-row pi-focusable" aria-expanded={expanded} onClick={onToggle}>{row}</button>
         : <div className="run-step-row">{row}</div>}
-      {step.knowledgeUse && <p className="run-step-note" role="status">{text('这次没查成资料，正文照常写', 'Material lookup failed; writing continues', '資料を検索できませんでしたが、執筆は続けます')}</p>}
+      <p className="run-step-note" role="status">{step.knowledgeUse ? lookupFailedNote(step.status, text) : ''}</p>
       {live && (reviewing ? <ReviewWait step={step} runStatus={runStatus} text={text} /> : <StepWait step={step} runStatus={runStatus} text={text} />)}
       {expanded && (
         <div className="run-step-detail">

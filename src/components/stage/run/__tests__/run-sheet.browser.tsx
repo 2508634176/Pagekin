@@ -124,7 +124,35 @@ it.each<[InterfaceLocale, string]>([['zh-CN', '这次没查成资料，正文照
   await render()
   expect(host!.querySelector('.run-step-note[role="status"]')?.textContent).toBe(expected)
   await act(async () => useWorkflowStore.setState({ history: [run('6', 'completed')] }))
-  expect(host!.querySelector('.run-step-note')).toBeNull()
+  expect(host!.querySelector('.run-step-note')!.textContent).toBe('')
+})
+
+it.each(['cancelled', 'failed'] as const)('没查成资料的步骤停下后，不再说正文照常写：%s', async status => {
+  for (const [locale, expected] of [['zh-CN', '这次没查成资料'], ['en-US', 'Material lookup failed'], ['ja-JP', '資料を検索できませんでした']] as const) {
+    useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) })
+    const stopped = run('5', status)
+    Object.assign(stopped.steps[0]!, { status, knowledgeUse: { kind: 'unavailable' } })
+    useWorkflowStore.setState({ history: [stopped] })
+    await render()
+    expect(host!.querySelector('.run-step-note')!.textContent).toBe(expected)
+  }
+})
+
+it('资料说明的位置一直在，只换文字；没有说明时不占高度', async () => {
+  const running = run('5', 'completed')
+  useWorkflowStore.setState({ history: [running] })
+  await render()
+  const note = host!.querySelector<HTMLElement>('.run-step-note[role="status"]')!
+  const step = note.closest<HTMLElement>('.run-step')!
+  const quiet = step.getBoundingClientRect().height
+  expect(getComputedStyle(note).display).toBe('block')
+  note.remove()
+  expect(step.getBoundingClientRect().height).toBe(quiet)
+  step.querySelector('.run-step-row')!.after(note)
+  await act(async () => useWorkflowStore.setState({ history: [{ ...running, steps: [{ ...running.steps[0]!, knowledgeUse: { kind: 'unavailable' } }, ...running.steps.slice(1)] }] }))
+  expect(host!.querySelector('.run-step-note')).toBe(note)
+  expect(note.textContent).toBe('这次没查成资料，正文照常写')
+  expect(step.getBoundingClientRect().height).toBeGreaterThan(quiet)
 })
 
 describe('运行侧页', () => {
