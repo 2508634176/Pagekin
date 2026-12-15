@@ -179,9 +179,9 @@ export function registerGenerationController(options: {
     const projectStorageRoot = getProjectDataRoot(session.projectPath)
     return withKnowledgeSourceGate(projectStorageRoot, async () => {
       const { verifyGenerationKnowledge } = await import('../services/generation-knowledge-source')
-      await verifyGenerationKnowledge({ projectStorageRoot, snapshot })
+      const documents = await verifyGenerationKnowledge({ projectStorageRoot, snapshot })
       projectAccess.assertCurrentProjectContext(session, getCurrentProjectPath())
-      if (snapshot.version === 2 && !knowledgeLanesCurrent(snapshot, FinalizationRepository.knowledgeDocumentChapters())) throw new Error('GENERATION_KNOWLEDGE_SOURCE_STALE')
+      if (snapshot.version === 2 && !knowledgeLanesCurrent(snapshot, documents ?? [], FinalizationRepository.knowledgeDocumentChapters())) throw new Error('GENERATION_KNOWLEDGE_SOURCE_STALE')
       return operation()
     })
   }

@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { chunkText, generateEmbeddings } from './embedding'
 import { normalizeEmbeddingOptions, type EmbeddingModel } from '../src/shared/embedding-options'
 import type { ImportRunExecutionAuthority } from '../src/shared/import-run'
+import type { KnowledgeMaterialRole } from '../src/shared/knowledge-document-role'
 import { EmbeddingResponseValidationError } from './services/embedding-response-error'
 import { hasRequiredApiKey } from '../src/shared/provider-presets'
 import { connectionFailureCode } from '../src/shared/connection-failure'
@@ -242,6 +243,7 @@ async function importTextInternal(
   projectPath: string,
   protocol: 'openai' | 'gemini',
   model: EmbeddingModel,
+  materialRole: KnowledgeMaterialRole,
   options?: { mode: 'fts-only' },
 ): Promise<{ success: boolean; docId?: string; chunkCount?: number; error?: string; errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED }> {
   try {
@@ -281,7 +283,7 @@ async function importTextInternal(
       chunks,
       vectors ? { vectors, embeddingSpace: embeddingSpaceFor(protocol, model) } : undefined,
       `${KNOWLEDGE_COPY_MARKER}${docId}`,
-      { ...(chapterMeta ?? {}), corpusKind: 'project-knowledge' },
+      { ...(chapterMeta ?? {}), corpusKind: 'project-knowledge', materialRole },
     )
     if (!result.success) {
       return { success: false, error: result.error }
@@ -298,6 +300,7 @@ export async function importText(
   projectPath: string,
   protocol: 'openai' | 'gemini',
   model: EmbeddingModel,
+  materialRole: KnowledgeMaterialRole,
   options?: { mode: 'fts-only' },
 ): Promise<{ success: boolean; docId?: string; chunkCount?: number; error?: string; errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED }> {
   return importTextInternal(
@@ -306,6 +309,7 @@ export async function importText(
     projectPath,
     protocol,
     model,
+    materialRole,
     options,
   )
 }

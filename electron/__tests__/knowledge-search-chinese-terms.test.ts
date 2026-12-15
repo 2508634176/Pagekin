@@ -19,7 +19,7 @@ async function searchFiles(files: readonly (readonly [fileName: string, text: st
   roots.push(projectPath)
   openCanonicalProjectFixture(projectPath)
   for (const [fileName, text] of files) {
-    expect((await importText(text, fileName, projectPath, 'openai', { ...model, embeddingOptions })).success).toBe(true)
+    expect((await importText(text, fileName, projectPath, 'openai', { ...model, embeddingOptions }, 'author-material')).success).toBe(true)
   }
   const search = await searchKnowledgeFTS(query, projectPath, topK)
   const generation = (await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query, topK })).items

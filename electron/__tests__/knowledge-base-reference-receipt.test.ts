@@ -332,12 +332,12 @@ describe('stable reference knowledge receipt', () => {
     const reference = await authorizedReference('独立参照红帆', 'reference-red-sail').import(fileName)
     expect(reference).toMatchObject({ success: true })
 
-    const first = await importText('旧港石桥', fileName, projectPath, 'openai', model)
+    const first = await importText('旧港石桥', fileName, projectPath, 'openai', model, 'author-material')
     expect(first).toMatchObject({ success: true })
     expect(await getDocumentIntegrity(projectPath, reference.docId!)).toMatchObject({ complete: true, corpusKind: 'reference' })
     expect(await searchKnowledgeFTS('独立参照红帆', projectPath)).not.toEqual([])
 
-    const second = await importText('定稿新灯塔', fileName, projectPath, 'openai', model)
+    const second = await importText('定稿新灯塔', fileName, projectPath, 'openai', model, 'author-material')
     expect(second).toMatchObject({ success: true })
     const documents = await listDocuments(projectPath)
     expect(documents).toHaveLength(2)

@@ -37,7 +37,7 @@ it('ranks usable material the same after a long reference novel is imported', as
   roots.push(projectPath)
   openCanonicalProjectFixture(projectPath)
   for (const [index, text] of [FERRIES, LEDGER, COLD, BOAT].entries()) {
-    expect((await importText(text, `第${index + 1}章 正文.md`, projectPath, 'openai', model)).success).toBe(true)
+    expect((await importText(text, `第${index + 1}章 正文.md`, projectPath, 'openai', model, 'finalized-chapter')).success).toBe(true)
   }
   const expected = [LEDGER, FERRIES, COLD, BOAT]
   expect(await rankings(projectPath)).toEqual({ search: expected, generation: expected })

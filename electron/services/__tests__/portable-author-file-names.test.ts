@@ -32,7 +32,8 @@ async function finalizeChapter20As(f: ProjectArchiveRoundtripFixture, title: str
   initProjectDatabase(f.sourceRoot)
   try {
     const imported = await importText(f.chapter20Body, knowledge, f.sourceRoot, 'openai',
-      { provider: 'custom', baseUrl: 'http://127.0.0.1:9/v1', apiKey: '', modelName: 'none' }, { mode: 'fts-only' })
+      { provider: 'custom', baseUrl: 'http://127.0.0.1:9/v1', apiKey: '', modelName: 'none' },
+      'author-material', { mode: 'fts-only' })
     expect(imported.success).toBe(true)
   } finally { closeProjectDatabase(); closeConnection(f.sourceRoot) }
   return { manuscript, knowledge }

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { BookOpen, FileText, FileUp, RefreshCw, Search, X } from 'lucide-react'
+import { BookOpen, FileText, FileUp, Library, RefreshCw, Search, X } from 'lucide-react'
 import type { KBDocument } from '../../../services/knowledge-service'
 import type { ModelProfile } from '../../../shared/ipc-channels'
 import { countDraftUnits } from '../../../shared/draft-units'
+import type { KnowledgeDocumentRole } from '../../../shared/knowledge-document-role'
 import { registerEditorExitSaveHandler, useEditorStore, type KnowledgeDraft } from '../../../stores/editor-store'
 import { useLLMStore } from '../../../stores/llm-store'
 import { useLocaleStore } from '../../../stores/locale-store'
@@ -17,11 +18,9 @@ import { SegmentedControl } from '../../ui/SegmentedControl'
 import { InkDialog } from '../InkDialog'
 import { commandLabel } from '../shortcut-keys'
 import { highlight } from './search-highlight'
-import { EMPTY_DRAFT, isImportedDocument, useKnowledgeBase } from './use-knowledge-base'
+import { EMPTY_DRAFT, useKnowledgeBase } from './use-knowledge-base'
 import { pluralEn } from '../../../shared/plural-en'
 import { useDraftUnits } from '../../../hooks/useDraftUnits'
-
-type Shelf = 'imported' | 'chapters'
 
 const TOP_K_OPTIONS = [5, 10, 20, 50] as const
 
@@ -43,7 +42,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
   const readTabDraft = useCallback(() => useEditorStore.getState().tabs.find(tab => tab.id === tabId)?.knowledgeDraft ?? EMPTY_DRAFT, [tabId])
   const kb = useKnowledgeBase([tabDraft ?? EMPTY_DRAFT, setTabDraft, readTabDraft])
   const { documents, stats, documentCopy, draftContent, dirty, documentBusy, searchResults, index } = kb
-  const [shelf, setShelf] = useState<Shelf>('imported')
+  const [shelf, setShelf] = useState<KnowledgeDocumentRole>('author-material')
   const [pendingDocId, setPendingDocId] = useState<string | null>(null)
   const [clearOpen, setClearOpen] = useState(false)
   const [extraction, setExtraction] = useState<PendingExtraction | null>(null)
@@ -53,15 +52,38 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
     registerEditorExitSaveHandler({ tabId, type: 'knowledge', save: () => saveRef.current() })
   }, [tabId])
 
-  const imported = useMemo(() => documents.filter(isImportedDocument), [documents])
-  const chapters = useMemo(() => documents.filter(document => !isImportedDocument(document))
-    .sort((left, right) => (left.finalizedChapter ?? 0) - (right.finalizedChapter ?? 0)), [documents])
-  const listed = shelf === 'imported' ? imported : chapters
-  const emptyShelf = shelf === 'imported'
-    ? text('还没有导入资料。', 'No material imported yet.', '資料はまだインポートされていません。')
-    : text('定稿后，章节会自动收进这里。', 'Chapters are added here automatically once finalized.', '章は定稿後に自動でここに追加されます。')
+  const shelves = useMemo(() => {
+    const of = (role: KnowledgeDocumentRole) => documents.filter(document => document.role === role)
+    const references = of('reference')
+    return [
+      {
+        role: 'author-material' as const, Icon: FileText, documents: of('author-material'),
+        name: text('创作资料', 'Planning material', '創作資料'),
+        use: text('写作时会查这里', 'Looked up while drafting', '執筆時に参照します'),
+        empty: text('还没有导入资料。', 'No material imported yet.', '資料はまだインポートされていません。'),
+      },
+      {
+        role: 'finalized-chapter' as const, Icon: BookOpen,
+        documents: of('finalized-chapter').sort((left, right) => (left.finalizedChapter ?? Number.MAX_SAFE_INTEGER) - (right.finalizedChapter ?? Number.MAX_SAFE_INTEGER)),
+        name: text('定稿章节', 'Final chapters', '定稿済みの章'),
+        use: text('定稿后自动收进来，写后面的章时会查', 'Added when finalized, looked up for later chapters', '定稿時に自動で追加され、後の章の執筆時に参照します'),
+        empty: text('这里还没有章节。', 'No chapters here yet.', 'ここにはまだ章がありません。'),
+      },
+      ...(references.length === 0 ? [] : [{
+        role: 'reference' as const, Icon: Library, documents: references,
+        name: text('拆书参考', 'Analyzed novels', '分析した小説'),
+        use: text('拆书得来的参考，写作时不会引用', 'From novel breakdowns, never used while drafting', '小説の分析で得た資料で、執筆時には使いません'),
+      }]),
+    ]
+  }, [documents, text])
+  const current = shelves.find(candidate => candidate.role === shelf) ?? shelves[0]
   const selected = documents.find(document => document.id === kb.selectedDocId) ?? null
-  const selectedImported = selected !== null && isImportedDocument(selected)
+  const editable = selected?.role === 'author-material'
+  const readOnlyStaleHint = (role: KnowledgeDocumentRole, edited: boolean) => {
+    if (role === 'reference') return text('更新检索后，这里才能查到它。', 'Update search to find it here.', '検索インデックスを更新すると、ここで検索できます。')
+    if (edited) return text('旧内容已不再用于写作。更新检索后才查得到新的。', 'The old text is no longer used for writing. Update search to make the new text available.', '古い内容はもう執筆に使われません。検索インデックスを更新すると、新しい内容を参照できます。')
+    return text('更新检索后，写作时才能查到这一章。', 'Update search so writing can find this chapter.', '検索インデックスを更新すると、執筆時にこの章を参照できます。')
+  }
   const pendingName = documents.find(document => document.id === pendingDocId)
   const hasMeaningSearch = index.status?.embeddingConfigured === true && stats.vectorDimension > 0
   const suggestRetrievalModel = useLLMStore(s => s.defaultModelId !== null) && !hasMeaningSearch && index.status?.embeddingConfigured === false
@@ -104,21 +126,22 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
               <RefreshCw size={14} aria-hidden="true" />
             </Button>
           </div>
-          <p className="stage-kb-help">{text('写作和审稿时，AI 会从这里查找相关资料。', 'AI looks up related material here while writing and reviewing.', '執筆やレビューの際に、AIがここから関連資料を検索します。')}</p>
+          <p className="stage-kb-help">{text('写作时，AI 会查创作资料和定稿章节。', 'While drafting, AI looks up planning material and final chapters.', '執筆時に、AIが創作資料と定稿済みの章を参照します。')}</p>
           <Button variant="secondary" className="stage-kb-import" disabled={kb.importing} onClick={startImport}>
             <FileUp size={14} aria-hidden="true" />{kb.importing ? text('导入中…', 'Importing…', 'インポート中…') : text('导入创作资料', 'Import planning material', '創作資料をインポート')}
           </Button>
-          <SegmentedControl<Shelf>
-            label={text('资料来源', 'Material source', '資料の出所')}
-            value={shelf}
+          <SegmentedControl<KnowledgeDocumentRole>
+            label={text('资料书架', 'Material shelves', '資料の本棚')}
+            value={current.role}
             onChange={setShelf}
-            options={[
-              { value: 'imported', label: documentsKnown ? text(`我导入的 ${imported.length}`, `Imported ${imported.length}`, `インポートした資料 ${imported.length}件`) : text('我导入的', 'Imported', 'インポートした資料') },
-              { value: 'chapters', label: documentsKnown ? text(`定稿章节 ${chapters.length}`, `Final chapters ${chapters.length}`, `定稿済みの章 ${chapters.length}件`) : text('定稿章节', 'Final chapters', '定稿済みの章') },
-            ]}
+            options={shelves.map(({ role, name, documents: { length } }) => ({
+              value: role,
+              label: documentsKnown ? text(`${name} ${length}`, `${name} ${length}`, `${name} ${length}件`) : name,
+            }))}
           />
+          <p className="stage-kb-help">{current.use}</p>
           <ul className="stage-kb-list">
-            {listed.map(document => (
+            {current.documents.map(document => (
               <li key={document.id}>
                 <button
                   type="button"
@@ -126,13 +149,13 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                   aria-current={document.id === kb.selectedDocId ? 'true' : undefined}
                   onClick={() => pick(document.id)}
                 >
-                  {shelf === 'imported' ? <FileText size={14} aria-hidden="true" /> : <BookOpen size={14} aria-hidden="true" />}
+                  <current.Icon size={14} aria-hidden="true" />
                   <span>{documentName(document)}</span>
                 </button>
               </li>
             ))}
-            {listed.length === 0 && !kb.loadError && (
-              <li className="stage-kb-help">{kb.documentsLoaded ? emptyShelf : text('正在读取…', 'Loading…', '読み込み中…')}</li>
+            {current.documents.length === 0 && !kb.loadError && (
+              <li className="stage-kb-help">{kb.documentsLoaded ? current.empty : text('正在读取…', 'Loading…', '読み込み中…')}</li>
             )}
           </ul>
           <div className="stage-kb-danger">
@@ -152,7 +175,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
               <EmptyState
                 icon={<BookOpen />}
                 heading={text('知识库里还没有资料', 'No material yet', 'ナレッジベースにはまだ資料がありません。')}
-                description={text('导入人物小传、设定笔记等创作资料，写作和审稿时 AI 会从这里查找；定稿的章节会自动收进来。', 'Import character notes, world notes and other material. AI looks things up here while writing and reviewing, and finalized chapters are added automatically.', '人物の略歴や設定メモなどをインポートすると、執筆やレビューの際にAIが参照できます。定稿済みの章は自動で追加されます。')}
+                description={text('人物小传、设定笔记都能导入，写作时 AI 会查。', 'Import character or world notes. AI looks them up while drafting.', '人物の略歴や設定メモをインポートすると、執筆時にAIが参照します。')}
                 action={<Button variant="primary" disabled={kb.importing} onClick={startImport}>{text('导入创作资料', 'Import planning material', '創作資料をインポート')}</Button>}
               />
             ) : <p className="stage-kb-help stage-kb-hint">{text('从左边选一份资料查看原文。', 'Pick a material on the left to read it.', '左側で資料を選ぶと、原文を読めます。')}</p>
@@ -160,7 +183,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
             <>
               <header className="stage-kb-reader-head">
                 <div className="stage-kb-eyebrow">{text('作品资料 · 知识库', 'Reference · Knowledge base', '作品の資料 · ナレッジベース')}</div>
-                {selectedImported && documentCopy?.available && (
+                {editable && documentCopy?.available && (
                   <div className="stage-kb-save">
                     {dirty && <span className="stage-kb-dirty">{text('有未保存的修改', 'Unsaved changes', '未保存の変更あり')}</span>}
                     <Button variant="primary" disabled={documentBusy || !dirty} onClick={() => void kb.saveDocument()} title={commandLabel('s')}>
@@ -170,7 +193,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                 )}
               </header>
               <h2 className="stage-kb-doc-title">{documentName(selected)}</h2>
-              {!selectedImported && (
+              {selected.role === 'finalized-chapter' && (
                 <Notice title={text('这一章由定稿自动收入', 'Added automatically when finalized', '定稿時に自動で追加された章')}>
                   {text('这里只能查看。要修改，在正文里重新打开这一章，改完再定稿，新的定稿会替换这一份。', 'You can only read it here. To change it, reopen the chapter in the manuscript, edit it and finalize it again. The new final replaces this entry.', 'ここでは閲覧のみできます。「本文」でこの章を開き直して編集し、再び定稿すると、新しい定稿に差し替わります。')}
                 </Notice>
@@ -180,19 +203,17 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                   <Notice title={text('完整原文不可用', 'The full text is unavailable', '原文を全文表示できません。')}>
                     {text('这份资料的原文没有存进作品，不能在这里查看或修改；它仍能用来查找。', 'This material’s text was not stored in the book, so it cannot be read or edited here. It can still be searched.', '原文が作品に保存されていないため、ここでの閲覧や編集はできません。検索には引き続き使えます。')}
                   </Notice>
-                ) : !selectedImported ? (
+                ) : !editable ? (
                   <>
                     {documentCopy.edited && <p className="stage-kb-meta">{text('以前改过的项目副本', 'Previously edited project copy', '以前編集したプロジェクト内のコピー')}</p>}
-                    <div className="stage-kb-editor stage-kb-original" role="document" aria-label={text('定稿原文', 'Finalized text', '定稿の原文')}>{documentCopy.content}</div>
+                    <div className="stage-kb-editor stage-kb-original" role="document" aria-label={selected.role === 'reference' ? text('参考原文', 'Reference text', '参考資料の原文') : text('定稿原文', 'Finalized text', '定稿の原文')}>{documentCopy.content}</div>
                     {documentCopy.indexStatus === 'stale' && (
                       <Notice
                         tone="warn"
                         title={documentCopy.edited ? text('改动还没进入检索', 'Changes are not searchable yet', '変更が検索に未反映') : text('还没进入检索', 'Not searchable yet', '検索に未反映')}
                         actions={<Button variant="secondary" size="sm" disabled={documentBusy} onClick={() => void kb.reindexDocument()}>{text('更新检索', 'Update search', '検索インデックスを更新')}</Button>}
                       >
-                        {documentCopy.edited
-                          ? text('旧内容已不再用于写作。更新检索后才查得到新的。', 'The old text is no longer used for writing. Update search to make the new text available.', '古い内容はもう執筆に使われません。検索インデックスを更新すると、新しい内容を参照できます。')
-                          : text('更新检索后，写作时才能查到这一章。', 'Update search so writing can find this chapter.', '検索インデックスを更新すると、執筆時にこの章を参照できます。')}
+                        {readOnlyStaleHint(selected.role, documentCopy.edited === true)}
                       </Notice>
                     )}
                   </>

@@ -52,10 +52,10 @@ let invoke: ReturnType<typeof vi.fn<(channel: string, ...args: unknown[]) => Pro
 beforeEach(() => {
   invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
     if (channel === 'kb:list-documents') return [
-      { id: 'station', fileName: '车站档案.md', importedAt: '', chunkCount: 3, filePath: 'knowledge-copy:station' },
-      { id: 'people', fileName: '林舟人物小传.txt', importedAt: '', chunkCount: 2, filePath: 'knowledge-copy:people' },
-      { id: 'ch2', fileName: '第2章 母亲的旧照片.txt', importedAt: '', chunkCount: 4, filePath: 'knowledge-copy:ch2', finalizedChapter: 2 },
-      { id: 'legacy', fileName: '旧版地名表.txt', importedAt: '', chunkCount: 1, filePath: '' },
+      { id: 'station', fileName: '车站档案.md', importedAt: '', chunkCount: 3, filePath: 'knowledge-copy:station', role: 'author-material' },
+      { id: 'people', fileName: '林舟人物小传.txt', importedAt: '', chunkCount: 2, filePath: 'knowledge-copy:people', role: 'author-material' },
+      { id: 'ch2', fileName: '第2章 母亲的旧照片.txt', importedAt: '', chunkCount: 4, filePath: 'knowledge-copy:ch2', role: 'finalized-chapter', finalizedChapter: 2 },
+      { id: 'legacy', fileName: '旧版地名表.txt', importedAt: '', chunkCount: 1, filePath: '', role: 'author-material' },
     ]
     if (channel === 'kb:stats') return { documentCount: 4, totalChunks: 9, vectorDimension: 0 }
     if (channel === 'kb:get-vector-rebuild-status') return { embeddingConfigured: true, canRebuild: true, totalChunks: 9, vectorlessCount: 4, activeVectorDimension: 0 }
@@ -166,7 +166,7 @@ describe('知识库', () => {
       await click(say('定稿章节 1', 'Final chapters 1'))
       await click(/母亲的旧照片/)
       words.snap()
-      await click(say('我导入的 3', 'Imported 3'))
+      await click(say('创作资料 3', 'Planning material 3'))
       await click(/车站档案/)
       await type(await editorArea(), `${copies.station}站台已封闭。`)
       await click(say('保存副本', 'Save copy'))
@@ -379,13 +379,13 @@ describe('知识库', () => {
     await vi.waitFor(() => expect(invoke.mock.calls.some(([channel]) => channel === 'kb:list-documents')).toBe(true))
     expect(document.body.textContent).not.toContain('知识库里还没有资料')
     expect(host!.querySelector('[aria-label="资料原文"] [role="status"]')?.textContent).toBe('正在读取资料…')
-    const shelves = () => [...host!.querySelectorAll('[aria-label="资料来源"] button')].map(option => option.textContent)
-    expect(shelves()).toEqual(['我导入的', '定稿章节'])
+    const shelves = () => [...host!.querySelectorAll('[aria-label="资料书架"] button')].map(option => option.textContent)
+    expect(shelves()).toEqual(['创作资料', '定稿章节'])
     expect(host!.querySelector('.stage-kb-list')?.textContent).toBe('正在读取…')
     await act(async () => release())
     await vi.waitFor(() => expect(button(/车站档案/)).toBeTruthy())
     expect(host!.querySelector('[aria-label="资料原文"] [role="status"]')).toBeNull()
-    expect(shelves()).toEqual(['我导入的 3', '定稿章节 1'])
+    expect(shelves()).toEqual(['创作资料 3', '定稿章节 1'])
   })
 
   it('资料列表读取失败：只显示读取失败，不说知识库是空的、不叫作者去左边选资料、不显示 0；点「刷新资料」读到就列出', async () => {
@@ -398,14 +398,14 @@ describe('知识库', () => {
     expect(page).not.toContain('知识库里还没有资料')
     expect(page).not.toContain('从左边选一份资料查看原文')
     expect(page).not.toContain('还没有导入资料')
-    const shelves = () => [...host!.querySelectorAll('[aria-label="资料来源"] button')].map(option => option.textContent)
-    expect(shelves()).toEqual(['我导入的', '定稿章节'])
+    const shelves = () => [...host!.querySelectorAll('[aria-label="资料书架"] button')].map(option => option.textContent)
+    expect(shelves()).toEqual(['创作资料', '定稿章节'])
 
     invoke.mockImplementation(base)
     await click('刷新资料')
     await vi.waitFor(() => expect(button(/车站档案/)).toBeTruthy())
     expect(reader()).not.toContain('读取知识库失败')
-    expect(shelves()).toEqual(['我导入的 3', '定稿章节 1'])
+    expect(shelves()).toEqual(['创作资料 3', '定稿章节 1'])
   })
 
   describe('连续改「最多显示」，两次查找乱序返回', () => {
@@ -502,9 +502,9 @@ describe('知识库', () => {
     })
   })
 
-  it('定稿章节按定稿登记分架：有项目副本也不进「我导入的」，旧版无副本的导入资料不算定稿', async () => {
+  it('定稿章节与创作资料分架：有项目副本也不进「创作资料」，旧版无副本的导入资料不算定稿', async () => {
     await renderPage()
-    expect(button(/我导入的 3/)).toBeTruthy()
+    expect(button(/创作资料 3/)).toBeTruthy()
     expect(button(/旧版地名表/)).toBeTruthy()
     expect(button(/母亲的旧照片/)).toBeUndefined()
 
@@ -518,6 +518,79 @@ describe('知识库', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('这一章由定稿自动收入'))
     expect(document.querySelector('textarea')).toBeNull()
     expect(document.body.textContent).toContain('要修改，在正文里重新打开这一章，改完再定稿，新的定稿会替换这一份。')
+  })
+
+  describe('拆书得来的参考', () => {
+    const novel = { id: 'novel', fileName: '雾港往事.txt', importedAt: '', chunkCount: 8, filePath: '', role: 'reference' }
+    const shelfNames = () => [...host!.querySelectorAll('[aria-label="资料书架"] button')].map(option => option.textContent)
+    let referenceListed: boolean
+
+    beforeEach(() => {
+      referenceListed = true
+      const base = invoke.getMockImplementation()!
+      invoke.mockImplementation(async (channel, ...args) => channel === 'kb:list-documents' && referenceListed
+        ? [...await base(channel, ...args) as unknown[], novel]
+        : base(channel, ...args))
+    })
+
+    it('单独一个书架，每个书架说明写作时查不查；不混进「创作资料」', async () => {
+      await renderPage()
+      expect(shelfNames()).toEqual(['创作资料 3', '定稿章节 1', '拆书参考 1'])
+      expect(button(/雾港往事/)).toBeUndefined()
+      expect(host!.textContent).toContain('写作时会查这里')
+      expect(host!.textContent).not.toContain('审稿')
+
+      await click(/定稿章节 1/)
+      expect(host!.textContent).toContain('写后面的章时会查')
+
+      await click(/拆书参考 1/)
+      expect(button(/车站档案/)).toBeUndefined()
+      expect(host!.textContent).toContain('写作时不会引用')
+      await click(/雾港往事/)
+      await vi.waitFor(() => expect(host!.textContent).toContain('完整原文不可用'))
+      expect(host!.textContent).not.toContain('这一章由定稿自动收入')
+    })
+
+    it('从旧作品带来原文的参考只能看，不说它是定稿的章，也不说更新后写作时能查到', async () => {
+      const base = invoke.getMockImplementation()!
+      invoke.mockImplementation(async (channel, ...args) => channel === 'kb:read-document-copy' && args[0] === 'novel'
+        ? { available: true, content: '铜铃响了三声。', contentHash: 'h-novel', edited: false, indexStatus: 'stale' }
+        : base(channel, ...args))
+      await renderPage()
+      await click(/拆书参考 1/)
+      await click(/雾港往事/)
+      await vi.waitFor(() => expect(host!.textContent).toContain('铜铃响了三声。'))
+      const reader = host!.querySelector('[aria-label="资料原文"]')!
+      expect(reader.querySelector('textarea')).toBeNull()
+      expect(reader.textContent).not.toContain('定稿')
+      expect(reader.textContent).not.toContain('写作时')
+      expect(button('更新检索')?.disabled).toBe(false)
+    })
+
+    it('参考没有了，这个书架就收起，回到「创作资料」', async () => {
+      await renderPage()
+      await click(/拆书参考 1/)
+      referenceListed = false
+      await click('刷新资料')
+      await vi.waitFor(() => expect(shelfNames()).toEqual(['创作资料 3', '定稿章节 1']))
+      expect(button('创作资料 3')!.getAttribute('aria-pressed')).toBe('true')
+      expect(button(/车站档案/)).toBeTruthy()
+    })
+  })
+
+  it('还没关联章号的定稿排在定稿章节最后，只能看', async () => {
+    const base = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => channel === 'kb:list-documents'
+      ? [{ id: 'fresh', fileName: '第3章 北堤.txt', importedAt: '', chunkCount: 2, filePath: 'knowledge-copy:fresh', role: 'finalized-chapter' }, ...await base(channel, ...args) as unknown[]]
+      : channel === 'kb:read-document-copy' && args[0] === 'fresh'
+        ? { available: true, content: '风从北堤灌进来。', contentHash: 'h-fresh', edited: false, indexStatus: 'current' }
+        : base(channel, ...args))
+    await renderPage()
+    await click(/定稿章节 2/)
+    expect([...host!.querySelectorAll('.stage-kb-doc')].map(item => item.textContent)).toEqual(['第2章 母亲的旧照片', '第3章 北堤'])
+    await click(/第3章 北堤/)
+    await vi.waitFor(() => expect(host!.textContent).toContain('风从北堤灌进来。'))
+    expect(host!.querySelector('.stage-kb-reader textarea')).toBeNull()
   })
 
   it('定稿章节只读显示原文；旧外壳改过副本还没更新检索时提示并能更新检索，说明里不说重新定稿会自动更新', async () => {
@@ -935,16 +1008,7 @@ describe('知识库', () => {
     expect(document.body.textContent).not.toContain('有 2 段资料还不能按意思查找')
   })
 
-  it('1280 宽窗口开着运行侧页时（内容区约 623px）资料来源分段不折行', async () => {
-    host!.style.width = '623px'
-    await renderPage()
-    const items = [...document.querySelectorAll<HTMLButtonElement>('.stage-kb-docs .pi-seg-item')]
-    expect(items.map(item => item.textContent)).toEqual(['我导入的 3', '定稿章节 1'])
-    for (const item of items) expect(item.scrollHeight, item.textContent ?? '').toBeLessThanOrEqual(item.clientHeight)
-    expect(items[1].getBoundingClientRect().top, '两项排在同一行').toBe(items[0].getBoundingClientRect().top)
-  })
-
-  for (const locale of ['zh-CN', 'en-US'] as Locale[]) {
+  for (const locale of ['zh-CN', 'en-US', 'ja-JP'] as Locale[]) {
     it(`${locale} 下同样宽度、计数到四位数时资料栏里的按钮与分段都不伸出各自的框，文案与计数不被截断`, async () => {
       useLocaleStore.setState({ locale })
       document.documentElement.lang = locale
@@ -958,12 +1022,17 @@ describe('知识库', () => {
           right: box.right - parseFloat(style.borderRightWidth) - parseFloat(style.paddingRight),
         }
       }
-      for (const [imported, chapters] of [[3, 1], [30, 1200]]) {
+      for (const [imported, chapters, references] of [[3, 1, 0], [30, 1200, 1500]]) {
         if (imported !== 3) invoke.mockImplementation(async (channel, ...args) => channel === 'kb:list-documents' ? [
-          ...Array.from({ length: imported }, (_, index) => ({ id: `doc-${index}`, fileName: `资料${index}.md`, importedAt: '', chunkCount: 1, filePath: `knowledge-copy:doc-${index}` })),
-          ...Array.from({ length: chapters }, (_, index) => ({ id: `ch-${index}`, fileName: `第${index + 1}章.txt`, importedAt: '', chunkCount: 1, filePath: `knowledge-copy:ch-${index}`, finalizedChapter: index + 1 })),
+          ...Array.from({ length: imported }, (_, index) => ({ id: `doc-${index}`, fileName: `资料${index}.md`, importedAt: '', chunkCount: 1, filePath: `knowledge-copy:doc-${index}`, role: 'author-material' })),
+          ...Array.from({ length: chapters }, (_, index) => ({ id: `ch-${index}`, fileName: `第${index + 1}章.txt`, importedAt: '', chunkCount: 1, filePath: `knowledge-copy:ch-${index}`, role: 'finalized-chapter', finalizedChapter: index + 1 })),
+          ...Array.from({ length: references }, (_, index) => ({ id: `ref-${index}`, fileName: `参考${index}.txt`, importedAt: '', chunkCount: 1, filePath: '', role: 'reference' })),
         ] : plain(channel, ...args))
-        const labels = locale === 'zh-CN' ? [`我导入的 ${imported}`, `定稿章节 ${chapters}`] : [`Imported ${imported}`, `Final chapters ${chapters}`]
+        const labels = {
+          'zh-CN': [`创作资料 ${imported}`, `定稿章节 ${chapters}`, `拆书参考 ${references}`],
+          'en-US': [`Planning material ${imported}`, `Final chapters ${chapters}`, `Analyzed novels ${references}`],
+          'ja-JP': [`創作資料 ${imported}件`, `定稿済みの章 ${chapters}件`, `分析した小説 ${references}件`],
+        }[locale as 'zh-CN' | 'en-US' | 'ja-JP'].slice(0, references === 0 ? 2 : 3)
         await act(async () => root!.render(<StageKnowledge key={imported} tabId={KB_TAB} />))
         await vi.waitFor(() => expect(button(new RegExp(`^${labels[0]}$`))).toBeTruthy())
         const column = document.querySelector<HTMLElement>('.stage-kb-docs')!
@@ -971,7 +1040,7 @@ describe('知识库', () => {
         expect(items.map(item => item.textContent)).toEqual(labels)
         for (const item of items) expect(item.scrollHeight, `${item.textContent} 折行`).toBeLessThanOrEqual(item.clientHeight)
         const buttons = [...column.querySelectorAll<HTMLButtonElement>('button')]
-        expect(buttons.map(item => item.textContent)).toEqual(expect.arrayContaining([...labels, ...(locale === 'zh-CN' ? ['导入创作资料', '清空知识库…'] : ['Import planning material', 'Clear knowledge base…'])]))
+        expect(buttons.map(item => item.textContent)).toEqual(expect.arrayContaining([...labels, ...{ 'zh-CN': ['导入创作资料', '清空知识库…'], 'en-US': ['Import planning material', 'Clear knowledge base…'], 'ja-JP': ['創作資料をインポート', 'ナレッジベースを空にする…'] }[locale as 'zh-CN' | 'en-US' | 'ja-JP']]))
         for (const item of buttons) {
           const name = `${item.textContent || item.getAttribute('aria-label')}（${imported}/${chapters}）`
           expect(item.scrollWidth, `${name} 的文字伸出按钮`).toBeLessThanOrEqual(item.clientWidth)
@@ -1071,7 +1140,7 @@ describe('别处改了资料后知识库页重新读', () => {
     invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
       const result = await plain(channel, ...args)
       return channel === 'kb:list-documents' && added
-        ? [...(result as unknown[]), { id: 'keeper', fileName: '守塔人小传.txt', importedAt: '', chunkCount: 1, filePath: 'knowledge-copy:keeper' }]
+        ? [...(result as unknown[]), { id: 'keeper', fileName: '守塔人小传.txt', importedAt: '', chunkCount: 1, filePath: 'knowledge-copy:keeper', role: 'author-material' }]
         : result
     })
     await renderPage()

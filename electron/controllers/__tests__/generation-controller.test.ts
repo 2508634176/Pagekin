@@ -48,6 +48,8 @@ import { expectEndedWith } from '../../../src/stores/__tests__/run-failure-expec
 import { WritingStatsLedger, installWritingStatsLedger } from '../../services/writing-stats-ledger'
 import { countDraftUnits } from '../../../src/shared/draft-units'
 import { asVersion2 } from '../../../test/helpers/knowledge-snapshot-v2'
+import type { KnowledgeMaterialRole } from '../../../src/shared/knowledge-document-role'
+import { addChunks } from '../../vector-store'
 
 const model: ModelProfile = { id: 'fixture', name: '合成模型', provider: 'openai', protocol: 'openai', modelName: 'gpt-4.1',
   baseUrl: 'https://api.openai.com/v1', apiKey: 'synthetic-only', maxTokens: 1024, temperature: 0.7, purposes: ['generation'] }
@@ -323,16 +325,20 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     const editSource = () => database.prepare('UPDATE contents SET body=? WHERE id=(SELECT content_id FROM drafts WHERE id=?)').run('作者后来改写的前章', selectedId)
     return { selectedId, prepareRequest, selectionFor, editSource }
   }
-  async function importKnowledgeText(content: string, fileName: string) {
+  async function importKnowledgeText(content: string, fileName: string, role: KnowledgeMaterialRole = 'author-material') {
     const kb = await knowledgeBaseLoader.load()
-    return kb.importText(content, fileName, session.projectPath, 'openai', { provider: '', baseUrl: '', apiKey: '' })
+    return kb.importText(content, fileName, session.projectPath, 'openai', { provider: '', baseUrl: '', apiKey: '' }, role)
   }
-  async function finalizeIntoKnowledge(chapterNumber: number, title: string, content: string, link = true) {
+  async function importUndeclaredText(content: string, fileName: string) {
+    const docId = `旧资料-${fileName}`
+    return { ...await addChunks(session.projectPath, docId, fileName, [content], undefined, undefined, { corpusKind: 'project-knowledge' }), docId }
+  }
+  async function finalizeIntoKnowledge(chapterNumber: number, title: string, content: string, link = true, declared = true) {
     const draftId = DraftRepository.create({ chapterNumber, source: 'write', content, wordCount: content.length })
     const targetFileName = `第${chapterNumber}章 ${title}.txt`
     FinalizationRepository.commit({ finalizationId: `final-${chapterNumber}`, draftId, chapterNumber, chapterTitle: title,
       content, contentHash: textHash(content), contentRevision: 1, targetFileName })
-    const imported = await importKnowledgeText(content, targetFileName)
+    const imported = declared ? await importKnowledgeText(content, targetFileName, 'finalized-chapter') : await importUndeclaredText(content, targetFileName)
     expect(imported.success).toBe(true)
     const linkDocument = () => FinalizationRepository.linkKnowledgeDocument(draftId, imported.docId!)
     if (link) linkDocument()
@@ -393,10 +399,10 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     expect(getProjectDb()!.prepare('SELECT COUNT(*) FROM generation_roots').pluck().get()).toBe(0)
     expect(fetch).not.toHaveBeenCalled()
   })
-  async function draftWithVersion2StandIn(unlinkedChapter = 4) {
+  async function draftWithVersion2StandIn(unlinkedChapter = 4, declared = false) {
     const kb = await knowledgeBaseLoader.load()
     await finalizeIntoKnowledge(2, '旧信', '沈砚读完旧信，决定夜里去钟楼。')
-    const linkMaterial = await finalizeIntoKnowledge(unlinkedChapter, '钟楼暗格', '沈砚在钟楼暗格里找到铜钥匙。', false)
+    const linkMaterial = await finalizeIntoKnowledge(unlinkedChapter, '钟楼暗格', '沈砚在钟楼暗格里找到铜钥匙。', false, declared)
     getProjectDb()!.exec("INSERT INTO blueprints(chapter_number,title) VALUES(3,'夜探')")
     vi.spyOn(knowledgeBaseLoader, 'load').mockResolvedValueOnce({ ...kb,
       captureWritingKnowledgeSnapshot: async (...args: Parameters<typeof kb.captureWritingKnowledgeSnapshot>) => {
@@ -425,6 +431,9 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     expect((await importKnowledgeText('钟楼旁有一座石桥。', '石桥.md')).success).toBe(true)
     expect((await save()).content).toBe('沈砚登上钟楼，数到第九层。')
     expect(draftCount()).toBe(1)
+  })
+  it('verification only, with a stand-in query: refuses a declared finalized chapter in the author lane before it is linked to any chapter', async () => {
+    await expect(draftWithVersion2StandIn(4, true)).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')
   })
   it.each([4, 1])('verification only, with a stand-in query: refuses to save a version 2 chapter once its material is linked as finalized chapter %i', async chapterNumber => {
     stream('沈砚登上钟楼，数到第九层。')

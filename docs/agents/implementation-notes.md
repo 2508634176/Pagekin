@@ -253,7 +253,7 @@
 - `src/shared/import-run.ts` 的 `lastFailure`：没有失败，或旧记录存的是句子时，都没有这一项（#942）。
 - `src/shared/ipc-channels.ts` 导入参数的 `locale`：续上未完成的导入时沿用原运行的语言。
 - `src/shared/run-step-names.ts`：运行只存键和参数，显示时按当前界面语言取文案，这里是唯一来源。`RunStepName` 的类型让漏传、写错占位符在编译期报错。`postProcessStepName` 遇到旧版本落库、现已不存在的键，显示存下的原文。
-- `src/services/knowledge-service.ts`：`finalizedChapter` 只有定稿收入的资料才有。`getVectorRebuildStatus` 不调用服务商，`embeddingConfigured` 为真时界面才给「重建」按钮。`importPlanningMaterial` 只写进当前冻结的作品。
+- `src/services/knowledge-service.ts`：`finalizedChapter` 只有关联上章号的定稿才有；资料属于哪个书架看 `role`，不看它（ADR-0063）。`getVectorRebuildStatus` 不调用服务商，`embeddingConfigured` 为真时界面才给「重建」按钮。`importPlanningMaterial` 只写进当前冻结的作品。
 
 ## 设置页
 
