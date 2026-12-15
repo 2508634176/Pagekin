@@ -76,7 +76,7 @@
 
 ### `src/shared/full-text-search.ts`
 
-- 取词在 `src/shared/knowledge-query.ts` 的 `knowledgeTerms`：中文没有空格分词，连续汉字拆成相邻二元组；其他文字和数字按整词。作者填的词和人物名另外保留整词。
+- 取词在 `src/shared/knowledge-query.ts` 的 `knowledgeTerms`：中文没有空格分词，连续汉字拆成相邻二元组；其他文字和数字按整词。作者填的词另外保留整词。
 - `rankFullText`：区分大小写计数，与 LIKE 筛行一致，没命中的行不进统计，所以传全部段落和只传筛出的行排序相同。 排序结果只由分数、正文、文件名决定，与行 id 和导入顺序无关。
 
 ### `src/shared/novel-config-ai-sources.ts`

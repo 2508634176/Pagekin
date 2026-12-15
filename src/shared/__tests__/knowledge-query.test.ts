@@ -12,7 +12,8 @@ const longBlueprint = {
 describe('knowledge query', () => {
   it('keeps the tail of long key events and every character name in the terms', () => {
     const terms = knowledgeTerms(writingKnowledgeQuery(longBlueprint))
-    for (const term of ['雾隐', '隐渡', '石碑', '林岚', '守塔人', '守塔', '塔人', '夜渡']) expect(terms).toContain(term)
+    for (const term of ['雾隐', '隐渡', '石碑', '林岚', '守塔', '塔人', '夜渡']) expect(terms).toContain(term)
+    expect(terms).not.toContain('守塔人')
     expect(terms.length).toBeLessThanOrEqual(MAX_KNOWLEDGE_TERMS)
   })
 

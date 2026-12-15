@@ -7,7 +7,8 @@ import type { StoreApi } from 'zustand'
 
 import '../../../../index.css'
 import '../../../../styles/paper-ink/index.css'
-import type { Locale } from '../../../../i18n/types'
+import { copyLocale } from '../../../../i18n/core'
+import type { InterfaceLocale, Locale } from '../../../../i18n/types'
 import type { ProjectData } from '../../../../shared/ipc-channels'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import type { RecoveryCandidate } from '../../../../shared/recovery-candidate'
@@ -113,6 +114,17 @@ afterEach(async () => {
   setActiveProjectSessionContext(null)
   for (const restore of restores) restore()
   vi.restoreAllMocks()
+})
+
+it.each<[InterfaceLocale, string]>([['zh-CN', '这次没查成资料，正文照常写'], ['en-US', 'Material lookup failed; writing continues'], ['ja-JP', '資料を検索できませんでしたが、執筆は続けます']])('没查成资料的步骤不用展开就有一句说明：%s', async (locale, expected) => {
+  useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) })
+  const unavailable = run('5', 'completed')
+  unavailable.steps[0]!.knowledgeUse = { kind: 'unavailable' }
+  useWorkflowStore.setState({ history: [unavailable] })
+  await render()
+  expect(host!.querySelector('.run-step-note')?.textContent).toBe(expected)
+  await act(async () => useWorkflowStore.setState({ history: [run('6', 'completed')] }))
+  expect(host!.querySelector('.run-step-note')).toBeNull()
 })
 
 describe('运行侧页', () => {

@@ -14,8 +14,6 @@ export interface KnowledgeQuery {
 export const MAX_KNOWLEDGE_TERMS = 48
 const AUTHOR_HINT_TERMS = 24
 
-const WHOLE_WORD_KINDS: ReadonlySet<KnowledgeQueryFieldKind> = new Set(['author-hint', 'names'])
-
 export function writingKnowledgeQuery(chapter: {
   knowledgeQueryHint?: string
   title: string
@@ -49,7 +47,7 @@ function wordTerms(word: string, kind: KnowledgeQueryFieldKind): string[] {
   const chars = Array.from(word)
   if (!/\p{Script=Han}/u.test(word) || chars.length <= 2) return [word]
   const bigrams = chars.slice(1).map((char, index) => chars[index] + char)
-  return WHOLE_WORD_KINDS.has(kind) ? [word, ...bigrams] : bigrams
+  return kind === 'author-hint' ? [word, ...bigrams] : bigrams
 }
 
 function* takeTurns(sources: readonly Iterable<string>[], taken: ReadonlySet<string>): Generator<string> {
