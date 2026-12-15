@@ -45,6 +45,20 @@ describe('knowledge query', () => {
     for (const term of ['夜渡', '林岚', '守塔', '最终']) expect(terms).toContain(term)
   })
 
+  it('reads a paragraph separator pasted into the author hint or the blueprint as a space', () => {
+    const draftTerms = (separator: string) => [
+      { ...longBlueprint, keyEvents: `林岚出海${separator}${longBlueprint.keyEvents}` },
+      { ...longBlueprint, knowledgeQueryHint: `潮汐账簿${separator}玄冰丹方` },
+    ].map(chapter => fullTextTerms(knowledgeQueryText(writingKnowledgeQuery(chapter))))
+    expect(draftTerms('\u2029')).toEqual(draftTerms(' '))
+  })
+
+  it('keeps a later word of the author hint when the hint contains a pasted paragraph separator', () => {
+    const keyEvents = Array.from({ length: 60 }, (_, index) => `clue${index}`).join('，')
+    const query = writingKnowledgeQuery({ knowledgeQueryHint: 't0\u2029潮汐账簿', title: '夜渡', keyEvents, characters: [] })
+    expect(fullTextTerms(knowledgeQueryText(query))).toContain('账簿')
+  })
+
   it('writes the query text the way chapter drafting always has when there is no author hint', () => {
     expect(knowledgeQueryText(writingKnowledgeQuery(longBlueprint))).toBe([longBlueprint.title, longBlueprint.keyEvents, '林岚 守塔人'].join(' '))
     expect(knowledgeQueryText(writingKnowledgeQuery({ title: '夜渡', keyEvents: '', characters: [] }))).toBe('夜渡')

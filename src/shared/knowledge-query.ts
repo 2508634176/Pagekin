@@ -28,7 +28,9 @@ export function writingKnowledgeQuery(chapter: {
     { kind: 'events', text: chapter.keyEvents },
     { kind: 'names', text: chapter.characters.join(' ') },
   ]
-  return { version: 2, fields: fields.filter(field => field.text) }
+  return { version: 2, fields: fields
+    .map(field => ({ ...field, text: field.text.replaceAll(AUTHOR_HINT_END, ' ') }))
+    .filter(field => field.text) }
 }
 
 export function textKnowledgeQuery(text: string): KnowledgeQuery {
