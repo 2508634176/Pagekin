@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { cdp } from 'vitest/browser'
 import type { StoreApi } from 'zustand'
 
 import '../../../../index.css'
@@ -1279,11 +1280,16 @@ describe('导入同名资料', () => {
   }
 
   it('日文界面的导入时间用日文写法', async () => {
-    await importSameName(true)
-    await renderPage()
-    await act(async () => useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'ja-JP' }))
-    await click('創作資料をインポート')
-    await vi.waitFor(() => expect(opened()?.querySelector('li')?.textContent).toMatch(/^车站档案\.md\d{2}\/\d{2} \d{2}:\d{2}にインポート · 編集済み$/u))
+    await cdp().send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Shanghai' })
+    try {
+      await importSameName(true)
+      await renderPage()
+      await act(async () => useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'ja-JP' }))
+      await click('創作資料をインポート')
+      await vi.waitFor(() => expect(opened()?.querySelector('li')?.textContent).toBe('车站档案.md12/15 14:03にインポート · 編集済み'))
+    } finally {
+      await cdp().send('Emulation.setTimezoneOverride', { timezoneId: '' })
+    }
   })
 
   it('查同名失败时说明原因，什么都不导入，还能再点导入', async () => {

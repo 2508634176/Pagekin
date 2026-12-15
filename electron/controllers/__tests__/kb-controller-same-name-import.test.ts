@@ -32,9 +32,10 @@ vi.mock('../../repositories/finalization-repository', () => ({
 }))
 
 import { prepareCanonicalStorageFixture } from '../../../test/helpers/canonical-project-fixture'
+import { importText, readDocumentCopy } from '../../knowledge-base'
 import { getProjectDataRoot } from '../../services/project-data-locator'
 import { removeDirectoryWithWindowsRetry } from '../../utils/remove-directory'
-import { addChunks, closeConnection, removeDocument, readPortableKnowledgeSnapshot, restorePortableKnowledgeSnapshot } from '../../vector-store'
+import { addChunks, closeConnection, readKnowledgeCopy, removeDocument, writeKnowledgeCopy, readPortableKnowledgeSnapshot, restorePortableKnowledgeSnapshot } from '../../vector-store'
 import { registerKBController } from '../kb-controller'
 
 const roots: string[] = []
@@ -145,6 +146,25 @@ it('确认之后旧资料又改过，就不替换，两份都留', async () => {
 
   expect(imported.replaced).toEqual([])
   expect((await library()).map(([, fileName, content]) => [fileName, content]).sort()).toEqual([['人物 (2).txt', '旧城'], ['人物.txt', '确认之后才写的']])
+})
+
+it('上次替换没删掉旧资料时，再导入相同内容会重新问，选替换就补删', async () => {
+  const old = await importMaterial('港口', '人物.txt')
+  const unfinished = await importText('旧城', '人物.txt', mocks.projectPath, 'openai', { provider: '', baseUrl: '', apiKey: '' }, 'author-material', { mode: 'fts-only' })
+  const asked = await conflicts({ fileName: '人物.txt', text: '旧城' })
+
+  expect(asked).toEqual([expect.objectContaining({ materialIndex: 0, documents: [expect.objectContaining({ id: old.docId })] })])
+  expect(await importMaterial('旧城', '人物.txt', await asConfirmed(old.docId, unfinished.docId!))).toMatchObject({ success: true, docId: unfinished.docId, replaced: [old.docId] })
+  expect(await library()).toEqual([['author-material', '人物.txt', '旧城']])
+})
+
+it('副本内容和检索记录对不上时，再导入相同内容会重建检索', async () => {
+  const first = await importMaterial('原文写着灯塔', '人物.txt')
+  const root = getProjectDataRoot(mocks.projectPath)
+  writeKnowledgeCopy(root, first.docId, { ...readKnowledgeCopy(root, first.docId)!, content: '改成了钟楼' })
+  await importMaterial('改成了钟楼', '人物.txt')
+
+  expect(await readDocumentCopy(first.docId, mocks.projectPath)).toMatchObject({ indexStatus: 'current' })
 })
 
 it('编号中间缺了一份时，后面的相同内容仍认得出', async () => {
