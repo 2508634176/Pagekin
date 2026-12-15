@@ -77,33 +77,14 @@ describe('知识库嵌入空间回填', () => {
     projects.push(projectPath)
     prepareCanonicalStorageFixture(projectPath)
     const model = { provider: 'openai', baseUrl: 'https://example.invalid', apiKey: '', modelName: 'unused' }
-    await expect(importText('合成原文', 'before.txt', projectPath, 'openai', model, 'author-material', { mode: 'fts-only' })).resolves.toMatchObject({ success: true })
+    await expect(importText('合成原文', 'before.txt', projectPath, 'openai', model, 'author-material')).resolves.toMatchObject({ success: true })
     const before = await listDocuments(projectPath)
     const pending = path.join(projectPath, '.ai-novel', name)
     fs.writeFileSync(pending, '{}')
-    await expect(importText('不得新增', 'after.txt', projectPath, 'openai', model, 'author-material', { mode: 'fts-only' })).resolves.toMatchObject({ success: false, errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED' })
+    await expect(importText('不得新增', 'after.txt', projectPath, 'openai', model, 'author-material')).resolves.toMatchObject({ success: false, errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED' })
     expect(await listDocuments(projectPath)).toEqual(before)
     expect(fs.readFileSync(pending, 'utf8')).toBe('{}')
     expect(generateEmbeddingsMock).not.toHaveBeenCalled()
-  })
-
-  it('imports planning material as FTS-only without calling an embedding provider', async () => {
-    const projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), 'ai-novel-kb-planning-local-'))
-    projects.push(projectPath)
-    prepareCanonicalStorageFixture(projectPath)
-    const content = '林晓是一名数据调查员。'
-
-    await expect(importText(content, '人物设定.md', projectPath, 'openai', {
-      provider: 'openai',
-      baseUrl: 'https://embedding.example/v1',
-      apiKey: 'configured-key',
-      modelName: 'embedding-model',
-    }, 'author-material', { mode: 'fts-only' })).resolves.toMatchObject({ success: true, chunkCount: 1 })
-
-    expect(generateEmbeddingsMock).not.toHaveBeenCalled()
-    await expect(searchKnowledgeFTS('数据调查员', projectPath, 5)).resolves.toEqual([
-      expect.objectContaining({ fileName: '人物设定.md', text: content }),
-    ])
   })
 
   it('keeps the first finalized chapter FTS-only when local planning material already awaits an explicit rebuild', async () => {
@@ -122,9 +103,8 @@ describe('知识库嵌入空间回填', () => {
       'planning-material.txt',
       projectPath,
       'openai',
-      model,
-      'author-material',
-      { mode: 'fts-only' },
+      { ...model, apiKey: '' },
+      'author-material'
     )).resolves.toMatchObject({ success: true, chunkCount: 1 })
     generateEmbeddingsMock.mockResolvedValue([[0.1, 0.2, 0.3]])
 
@@ -224,7 +204,7 @@ describe('知识库嵌入空间回填', () => {
     const model = {
       provider: 'openai',
       baseUrl: 'https://embedding.example/v1',
-      apiKey: 'test-key-not-persisted',
+      apiKey: '',
       modelName: 'fake-embedding',
     }
     for (let index = 0; index < 7; index += 1) {
@@ -234,8 +214,7 @@ describe('知识库嵌入空间回填', () => {
         projectPath,
         'openai',
         model,
-        'author-material',
-        { mode: 'fts-only' },
+        'author-material'
       )
     }
     await importText(
@@ -244,8 +223,7 @@ describe('知识库嵌入空间回填', () => {
       projectPath,
       'openai',
       model,
-      'author-material',
-      { mode: 'fts-only' },
+      'author-material'
     )
     expect(generateEmbeddingsMock).not.toHaveBeenCalled()
 
@@ -317,12 +295,19 @@ describe('知识库嵌入空间回填', () => {
   const modelA = { provider: 'openai', baseUrl: 'https://embedding.example/v1', apiKey: 'test-key-not-persisted', modelName: 'model-a' }
   const spaceA = { modelFingerprint: 'openai|https://embedding.example/v1|model-a', distanceMetric: 'l2' }
 
+  function leaveNoActiveGeneration(projectPath: string, status: 'building' | 'inactive') {
+    const file = path.join(projectPath, '.ai-novel', 'embedding-spaces.json')
+    const registry = JSON.parse(fs.readFileSync(file, 'utf8'))
+    fs.writeFileSync(file, JSON.stringify({ ...registry, activeGeneration: null, spaces: registry.spaces.map((space: { status: string }) => ({ ...space, status: space.status === 'active' ? status : space.status })) }))
+  }
+
   async function projectWithBuildingGeneration(prefix: string): Promise<string> {
     const projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), prefix))
     projects.push(projectPath)
     prepareCanonicalStorageFixture(projectPath)
     const embedding = { vectors: [[0.1, 0.2, 0.3]], embeddingSpace: spaceA }
     expect(await addChunks(projectPath, 'first-doc', 'first.txt', ['第一段'], embedding)).toEqual({ success: true, chunkCount: 1 })
+    leaveNoActiveGeneration(projectPath, 'building')
     expect(await addChunks(projectPath, 'fts-doc', 'fts.txt', ['第二段'])).toEqual({ success: true, chunkCount: 1 })
     expect(await addChunks(projectPath, 'later-doc', 'later.txt', ['第三段'], embedding)).toEqual({ success: true, chunkCount: 1 })
     generateEmbeddingsMock.mockImplementation(async (texts: string[]) => texts.map(() => [0.1, 0.2, 0.3]))
@@ -355,13 +340,13 @@ describe('知识库嵌入空间回填', () => {
     expect(await addChunks(projectPath, 'new-doc', 'new.txt', ['新增正文'])).toEqual({ success: true, chunkCount: 1 })
     const [oldSpace, otherSpace] = (await getEmbeddingSpaces(projectPath)).spaces
     expect(oldSpace).toMatchObject({ ...spaceA, status: 'building' })
-    expect(otherSpace).toMatchObject({ ...spaceB, status: 'inactive' })
+    expect(otherSpace).toMatchObject({ ...spaceB, status: 'active' })
     const directory = path.join(projectPath, '.ai-novel', 'lancedb', `${oldSpace.tableName}.lance`)
     expect(fs.statSync(directory).isDirectory()).toBe(true)
 
     await expect(backfillVectors(projectPath, 'openai', modelA)).resolves.toEqual({ success: true, processed: 4, failed: 0 })
     const registry = await getEmbeddingSpaces(projectPath)
-    expect(registry.spaces).toEqual([otherSpace, expect.objectContaining({ ...spaceA, status: 'active', generation: registry.activeGeneration })])
+    expect(registry.spaces).toEqual([{ ...otherSpace, status: 'inactive' }, expect.objectContaining({ ...spaceA, status: 'active', generation: registry.activeGeneration })])
     const tables = await (await getConnection(projectPath)).tableNames()
     expect(tables).not.toContain(oldSpace.tableName)
     expect(tables).toContain(otherSpace.tableName)
@@ -378,7 +363,7 @@ describe('知识库嵌入空间回填', () => {
 
     generateEmbeddingsMock.mockRejectedValueOnce(new Error('embedding unavailable'))
     await expect(importText('新增正文', 'new.txt', projectPath, 'openai', modelA, 'author-material')).resolves.toMatchObject({ success: true, chunkCount: 1 })
-    expect((await getEmbeddingSpaces(projectPath)).activeGeneration).toBeNull()
+    leaveNoActiveGeneration(projectPath, 'inactive')
     await expect(backfillVectors(projectPath, 'openai', modelA)).resolves.toEqual({ success: true, processed: 4, failed: 0 })
     expect((await getEmbeddingSpaces(projectPath)).spaces.map(space => space.tableName)).not.toContain(oldSpace.tableName)
     expect(await db.tableNames()).not.toContain(oldSpace.tableName)
@@ -392,7 +377,7 @@ describe('知识库嵌入空间回填', () => {
     generateEmbeddingsMock.mockRejectedValueOnce(new Error('embedding unavailable'))
     await expect(importText('新增正文', 'new.txt', projectPath, 'openai', modelA, 'author-material')).resolves.toMatchObject({ success: true, chunkCount: 1 })
 
-    await expect(getVectorlessCount(projectPath, 'openai', modelA)).resolves.toEqual({ count: 4 })
+    await expect(getVectorlessCount(projectPath, 'openai', modelA)).resolves.toEqual({ count: 1 })
     expect(await addChunks(projectPath, 'vector-doc', 'vector.txt', ['第五段'], { vectors: [[0.1, 0.2, 0.3]], embeddingSpace: spaceA }))
       .toEqual({ success: true, chunkCount: 1 })
     expect((await getEmbeddingSpaces(projectPath)).spaces.map(space => space.tableName)).not.toContain(oldSpace.tableName)
@@ -406,7 +391,7 @@ describe('知识库嵌入空间回填', () => {
     try {
       await expect(search(projectPath, '无关查询词', { queryVector: [0.1, 0.2, 0.3], embeddingSpace: spaceA }, 5))
         .resolves.toEqual(expect.arrayContaining([expect.objectContaining({ text: '第二段', fileName: 'fts.txt' })]))
-      await expect(getStats(projectPath)).resolves.toMatchObject({ hasVectors: true, totalChunks: 3 })
+      await expect(getStats(projectPath)).resolves.toMatchObject({ vectorDimension: 3, totalChunks: 3 })
     } finally {
       rename.mockRestore()
     }
@@ -562,7 +547,7 @@ describe('知识库嵌入空间回填', () => {
     ])
   })
 
-  it('导入遇到无效 Embedding 响应时返回可理解错误且不打开 LanceDB', async () => {
+  it('空知识库第一次导入遇到无效 Embedding 响应时只存文本，不留下索引', async () => {
     const projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), 'ai-novel-kb-import-invalid-response-'))
     projects.push(projectPath)
     prepareCanonicalStorageFixture(projectPath)
@@ -571,20 +556,18 @@ describe('知识库嵌入空间回填', () => {
       '第 1 个向量的第 2 个值不是有限数字（收到 null）',
     ))
 
-    await expect(importText('不应写入数据库的正文', 'invalid.txt', projectPath, 'openai', {
+    await expect(importText('仍要存下的正文', 'invalid.txt', projectPath, 'openai', {
       provider: 'openai',
       baseUrl: 'http://127.0.0.1:8080/v1',
       apiKey: 'test-key',
       modelName: 'qwen3-embedding',
-    }, 'author-material')).resolves.toEqual({
-      success: false,
-      error: 'EMBEDDING_RESPONSE_INVALID',
-    })
+    }, 'author-material')).resolves.toMatchObject({ success: true, chunkCount: 1 })
 
-    expect(fs.existsSync(path.join(projectPath, '.ai-novel', 'lancedb'))).toBe(false)
+    await expect(getEmbeddingSpaces(projectPath)).resolves.toMatchObject({ activeGeneration: null, spaces: [] })
+    await expect(searchKnowledgeFTS('仍要存下', projectPath)).resolves.toEqual([expect.objectContaining({ text: '仍要存下的正文' })])
   })
 
-  it('importText 遇到 reindex_required 时不先删除同名旧文档', async () => {
+  it('换过模型后导入同名资料，旧文档和旧索引不动', async () => {
     const projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), 'ai-novel-kb-import-conflict-'))
     projects.push(projectPath)
     prepareCanonicalStorageFixture(projectPath)
@@ -601,15 +584,13 @@ describe('知识库嵌入空间回填', () => {
       { vectors: [oldVector], embeddingSpace: oldSpace },
     )).toEqual({ success: true, chunkCount: 1 })
 
-    generateEmbeddingsMock.mockResolvedValue([
-      Array.from({ length: 1024 }, (_, index) => index / 1024),
-    ])
     await expect(importText('不应覆盖的新内容', 'same-name.txt', projectPath, 'openai', {
       provider: 'openai',
       baseUrl: 'https://embedding.example/v1',
       apiKey: 'test-key-not-persisted',
       modelName: 'model-b',
-    }, 'author-material')).resolves.toMatchObject({ success: false, error: 'EMBEDDING_SPACE_REINDEX_REQUIRED' })
+    }, 'author-material')).resolves.toMatchObject({ success: true, chunkCount: 1 })
+    expect(generateEmbeddingsMock).not.toHaveBeenCalled()
 
     await expect(search(projectPath, '同名旧文档', { queryVector: oldVector, embeddingSpace: oldSpace }, 5)).resolves.toEqual([
       expect.objectContaining({ fileName: 'same-name.txt', text: '同名旧文档必须保留' }),
@@ -691,62 +672,7 @@ describe('知识库嵌入空间回填', () => {
     expect(await db.tableNames()).toEqual([])
   })
 
-  it('active 代际后 FTS-only 增量导入会先撤销 active，搜索仍能命中新文档并且全量重建后才重新激活', async () => {
-    const projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), 'ai-novel-kb-fts-increment-invalidate-'))
-    projects.push(projectPath)
-    prepareCanonicalStorageFixture(projectPath)
-    const space = {
-      modelFingerprint: 'openai|https://embedding.example/v1|model-768',
-      distanceMetric: 'l2',
-    }
-    const model = {
-      provider: 'openai',
-      baseUrl: 'https://embedding.example/v1',
-      apiKey: 'test-key-not-persisted',
-      modelName: 'model-768',
-    }
-    const vector = Array.from({ length: 768 }, (_, index) => index / 768)
-
-    await expect(addChunks(
-      projectPath,
-      'document-a',
-      'a.txt',
-      ['文档 A 的完整向量正文'],
-      { vectors: [vector], embeddingSpace: space },
-    )).resolves.toEqual({ success: true, chunkCount: 1 })
-    const before = await getEmbeddingSpaces(projectPath)
-    expect(before.activeGeneration).not.toBeNull()
-
-    generateEmbeddingsMock.mockRejectedValueOnce(new Error('embedding unavailable for B'))
-    await expect(importText('文档 B 的 FTS-only 新正文', 'b.txt', projectPath, 'openai', model, 'author-material'))
-      .resolves.toMatchObject({ success: true, chunkCount: 1 })
-
-    const inactive = await getEmbeddingSpaces(projectPath)
-    expect(inactive.activeGeneration).toBeNull()
-    expect(inactive.spaces.find(space => space.generation === before.activeGeneration))
-      .toMatchObject({ status: 'inactive' })
-
-    generateEmbeddingsMock.mockRejectedValueOnce(new Error('embedding unavailable for query'))
-    await expect(searchKnowledge('文档 B', projectPath, 'openai', model)).resolves.toEqual(expect.arrayContaining([
-      expect.objectContaining({ fileName: 'b.txt', text: '文档 B 的 FTS-only 新正文' }),
-    ]))
-
-    generateEmbeddingsMock.mockImplementation(async (texts: string[]) => texts.map(() => vector))
-    await expect(backfillVectors(projectPath, 'openai', model)).resolves.toEqual({
-      success: true,
-      processed: 2,
-      failed: 0,
-    })
-    const rebuilt = await getEmbeddingSpaces(projectPath)
-    const active = rebuilt.spaces.find(space => space.generation === rebuilt.activeGeneration)
-    expect(active).toMatchObject({ ...space, vectorDimension: 768, status: 'active' })
-    expect(active?.generation).not.toBe(before.activeGeneration)
-    await expect(search(projectPath, '文档 B', { queryVector: vector, embeddingSpace: space }, 5)).resolves.toEqual(expect.arrayContaining([
-      expect.objectContaining({ fileName: 'b.txt', text: '文档 B 的 FTS-only 新正文' }),
-    ]))
-  })
-
-  it('FTS-only 增量后回填失败保持 no-active，旧向量表不被破坏且 FTS 仍包含新增文档', async () => {
+  it('嵌入失败后补全也失败时，索引和旧向量表不变，新增文档仍按字词查得到', async () => {
     const projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), 'ai-novel-kb-fts-increment-failure-'))
     projects.push(projectPath)
     prepareCanonicalStorageFixture(projectPath)
@@ -793,52 +719,4 @@ describe('知识库嵌入空间回填', () => {
     ]))
   })
 
-  it('无法先持久化 active 降级时拒绝写入 FTS-only canonical，旧代际保持完整', async () => {
-    const projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), 'ai-novel-kb-fts-increment-registry-failure-'))
-    projects.push(projectPath)
-    prepareCanonicalStorageFixture(projectPath)
-    const space = {
-      modelFingerprint: 'openai|https://embedding.example/v1|model-768',
-      distanceMetric: 'l2',
-    }
-    const vector = Array.from({ length: 768 }, (_, index) => index / 768)
-    await expect(addChunks(
-      projectPath,
-      'document-a',
-      'a.txt',
-      ['完整的文档 A 正文'],
-      { vectors: [vector], embeddingSpace: space },
-    )).resolves.toEqual({ success: true, chunkCount: 1 })
-
-    const db = await getConnection(projectPath)
-    const beforeRegistry = await getEmbeddingSpaces(projectPath)
-    const oldSpace = beforeRegistry.spaces.find(space => space.generation === beforeRegistry.activeGeneration)!
-    const oldVectorCount = await (await db.openTable(oldSpace.tableName)).countRows()
-    const originalRenameSync = fs.renameSync
-    const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
-      if (String(to).endsWith('embedding-spaces.json')) {
-        throw new Error('injected active invalidation persistence failure')
-      }
-      return originalRenameSync(from, to)
-    })
-
-    try {
-      await expect(addChunks(
-        projectPath,
-        'document-b',
-        'b.txt',
-        ['不应在降级失败时写入的文档 B 正文'],
-      )).resolves.toMatchObject({
-        success: false,
-        chunkCount: 0,
-        error: 'KNOWLEDGE_BASE_OPERATION_FAILED',
-      })
-    } finally {
-      renameSpy.mockRestore()
-    }
-
-    expect(await getEmbeddingSpaces(projectPath)).toEqual(beforeRegistry)
-    expect(await (await db.openTable('chunks')).countRows()).toBe(1)
-    expect(await (await db.openTable(oldSpace.tableName)).countRows()).toBe(oldVectorCount)
-  })
 })

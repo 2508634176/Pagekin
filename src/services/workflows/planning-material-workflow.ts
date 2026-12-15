@@ -7,8 +7,9 @@ import type { Locale } from '../../i18n/types'
 import { useLocaleStore, currentInterfaceLocale } from '../../stores/locale-store'
 import { useProjectStore } from '../../stores/project-store'
 import { workflowResourceKey, type WorkflowDefinition } from '../../stores/workflow-store'
-import { importPlanningMaterial, type PlanningMaterial } from '../knowledge-service'
+import { cancelPlanningImport, importPlanningMaterial, type PlanningMaterial } from '../knowledge-service'
 import { workflowMainProcessError } from './workflow-project-session'
+import { randomUUID } from '../../utils/id'
 import { authorOwned, note } from '../../shared/failure'
 import { resultFailure, authorError, catalogNote } from '../../i18n/app-errors'
 
@@ -38,6 +39,8 @@ export function createPlanningMaterialWorkflow(
   const projectSession = Object.freeze({ ...params.projectSession })
   const materials = params.materials.map(material => Object.freeze({ ...material }))
 
+  const importId = randomUUID()
+
   return {
     type: 'post_process',
     title: text('导入创作资料', 'Import planning material'),
@@ -50,7 +53,9 @@ export function createPlanningMaterialWorkflow(
         name: { key: 'planning.add-to-knowledge' },
         executor: async (_step, context, callbacks) => {
           for (const [index, material] of materials.entries()) {
-            const result = await importPlanningMaterial(projectSession, material, params.replacements?.get(index))
+            if (context.cancelled) break
+            const result = await importPlanningMaterial(projectSession, material, importId, params.replacements?.get(index))
+            if (!result.success && context.cancelled) break
             if (!result.success) throw workflowMainProcessError(
               context.interfaceLocale,
               resultFailure(result),
@@ -74,6 +79,7 @@ export function createPlanningMaterialWorkflow(
         },
       },
     ],
+    onCancelRequested: () => cancelPlanningImport(projectSession, importId),
     onComplete: {
       mode: 'silent',
       message: text('创作资料已导入本地知识库', 'Planning material was imported into the local knowledge base'),

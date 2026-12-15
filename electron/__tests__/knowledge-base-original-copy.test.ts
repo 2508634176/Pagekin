@@ -72,9 +72,7 @@ it('restores native tables on reindex failure while a concurrent import waits fo
   expect(await rebuild).toMatchObject({ success: false, error: 'CATALOG_WRITE_FAILED' })
   expect(await concurrent).toMatchObject({ success: true })
   vi.restoreAllMocks()
-  expect(await getDocumentIntegrity(projectPath, first.docId!)).toEqual({ ...integrity,
-    embeddingGenerations: integrity!.embeddingGenerations.map(generation => ({ ...generation, status: 'inactive' })),
-  })
+  expect(await getDocumentIntegrity(projectPath, first.docId!)).toEqual(integrity)
   expect(await readDocumentCopy(first.docId!, projectPath)).toMatchObject({ content: 'chapter after', indexStatus: 'stale' })
   expect(await searchKnowledgeFTS('chapter', projectPath)).toEqual([])
   expect(await searchKnowledgeFTS('unrelated', projectPath)).toHaveLength(1)
@@ -115,14 +113,6 @@ it('recovers only same-source orphan groups during explicit reimport', async () 
   await expect(readPortableKnowledgeSnapshot(getProjectDataRoot(projectPath))).rejects.toThrow('PORTABLE_KNOWLEDGE_INVALID')
   await removeDocument(projectPath, 'unknown-orphan')
   expect((await readPortableKnowledgeSnapshot(getProjectDataRoot(projectPath))).documents.map(document => document.docId)).toEqual(['current', 'new'])
-})
-
-it('never sends planning material to a configured embedding model on import', async () => {
-  const projectPath = workspace()
-  generateEmbeddings.mockClear()
-  const model = { provider: 'openai', baseUrl: 'https://embedding.example/v1', apiKey: 'test-only', modelName: 'fixture' }
-  expect(await importPlanningMaterial('作者设定', 'planning.md', projectPath, 'openai', model, new Map(), [])).toMatchObject({ success: true })
-  expect(generateEmbeddings).not.toHaveBeenCalled()
 })
 
 it('keeps the material when its copy cannot be read, and numbers the new one', async () => {

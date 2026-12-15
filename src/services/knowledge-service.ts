@@ -124,6 +124,7 @@ export async function planningImportConflicts(
 export async function importPlanningMaterial(
   projectSession: ProjectSessionContext,
   material: PlanningMaterial,
+  importId: string,
   replaces: readonly PlanningReplacement[] = [],
 ) {
   return ipc.invokeWithProjectSession(
@@ -133,5 +134,10 @@ export async function importPlanningMaterial(
     material.fileName,
     projectSession.projectPath,
     replaces,
+    importId,
   )
+}
+
+export async function cancelPlanningImport(projectSession: ProjectSessionContext, importId: string): Promise<void> {
+  await ipc.invokeWithProjectSession(projectSession, 'kb:cancel-planning-import', projectSession.projectPath, importId)
 }

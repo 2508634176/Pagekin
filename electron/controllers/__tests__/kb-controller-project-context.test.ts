@@ -225,6 +225,7 @@ describe('knowledge-base controller project context guard', () => {
     ['kb:import-text', ['text', 'book.txt']],
     ['kb:planning-import-conflicts', [[{ fileName: 'planning.md', text: 'text' }]]],
     ['kb:import-planning-text', ['text', 'planning.md']],
+    ['kb:cancel-planning-import', []],
     ['kb:search', ['query', 5]],
     ['kb:list-documents', []],
     ['kb:clear-all', []],
@@ -250,7 +251,7 @@ describe('knowledge-base controller project context guard', () => {
       {}, '作者设定', 'planning.md', 'C:/projects/A',
     )).resolves.toEqual({ success: true, docId: 'planning-doc' })
 
-    expect(importPlanningMaterial).toHaveBeenCalledWith('作者设定', 'planning.md', 'C:/projects/A', 'openai', expect.any(Object), expect.any(Map), [])
+    expect(importPlanningMaterial).toHaveBeenCalledWith('作者设定', 'planning.md', 'C:/projects/A', 'openai', expect.any(Object), expect.any(Map), [], expect.any(Object))
   })
 
   it('files a finalized chapter under the finalized-chapter shelf when it enters the knowledge base', async () => {
