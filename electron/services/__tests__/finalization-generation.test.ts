@@ -14,7 +14,7 @@ import { countDraftUnits } from '../../../src/shared/draft-units'
 import { SummaryRepository } from '../../repositories/summary-repository'
 import { getProjectDb } from '../../database'
 import { GenerationRunRepository, textHash } from '../../repositories/generation-run-repository'
-import { admitGenerationLedger } from '../../repositories/generation-ledger-admission'
+import { UNSETTLED_ROOTS, admitGenerationLedger } from '../../repositories/generation-ledger-admission'
 import { damageLedger, enumerations, failingCalls, rootCount, type DamagedColumn } from './ledger-seal-fixture'
 import { generationOutputContract, type BeginGenerationRequest } from '../../../src/shared/generation-owner-contract'
 import type { ModelProfile } from '../../../src/shared/ipc-channels'
@@ -393,6 +393,23 @@ it('notes后characters沿同root原模型，attemptCount只统计本阶段',asyn
  expect(f.owner.readFinalizationGeneration({slot:f.slot})?.attemptCount).toBe(1)
  expect(result.run.ledger?.physicalRequests).toBe(2)
  expect(f.dispatch).toHaveBeenCalledTimes(2)
+})
+
+it('定稿的要点、角色两步各自保存后，这棵生成根当场收尾，下次开书不用再处理',async()=>{
+ const f=await generated()
+ const root=f.recovery.view.handle.rootActionId
+ const state=()=>({status:JSON.parse(f.db.prepare('SELECT action_json FROM generation_roots WHERE root_action_id=?').pluck().get(root) as string).status,
+  runs:f.db.prepare('SELECT status FROM generation_runs WHERE root_action_id=? ORDER BY rowid').pluck().all(root),
+  unsettled:(f.db.prepare(UNSETTLED_ROOTS).pluck().all() as string[]).includes(root)})
+ f.owner.commitFinalizationGeneration(f.commitRequest)
+ expect(state()).toEqual({status:'paused',runs:['paused'],unsettled:false})
+ const child=f.owner.beginFinalizationGeneration({slot:{source:f.slot.source,stepKey:'character_cards'},modelId:'synthetic'})
+ expect(child.view.handle.rootActionId).toBe(root)
+ expect(state()).toEqual({status:'active',runs:['paused','running'],unsettled:true})
+ f.dispatch.mockImplementationOnce(async(_request,options)=>{options.onVisible({kind:'delta',text:f.response()});return {finishReason:'stop',usage:null}})
+ const result=await f.owner.executeFinalizationGeneration({handle:child.view.handle})
+ f.owner.commitFinalizationGeneration({handle:child.view.handle,artifact:f.artifactOf(result)})
+ expect(state()).toEqual({status:'paused',runs:['paused','paused'],unsettled:false})
 })
 
 it('notes ACK封存后resume、compose、discard、restart全部拒绝且零写',async()=>{
