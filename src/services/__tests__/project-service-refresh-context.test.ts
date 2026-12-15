@@ -320,7 +320,7 @@ describe('打开作品时的读取警告（#474）', () => {
 })
 
 describe('ProjectService 刷新不列作品根目录', () => {
-  it('写完一章、定稿完成、别处请求刷新 fileTree 时照常重读草稿与角色，不发 fs:list-dir', async () => {
+  it('定稿完成、别处请求刷新 fileTree 时照常重读草稿与角色，不发 fs:list-dir；写完一章不在这里重读（由写稿命令与流程脊刷新负责）', async () => {
     const session = { projectId: 'B', leaseId: 'lease-B', projectPath: projectBPath }
     const draftLoad = vi.spyOn(useDraftStore.getState(), 'loadAllDrafts').mockResolvedValue()
     vi.spyOn(useDraftStore.getState(), 'loadChapterDrafts').mockResolvedValue()
@@ -337,10 +337,27 @@ describe('ProjectService 刷新不列作品根目录', () => {
     globalEventBus.emit('REFRESH_RESOURCE', { resources: ['drafts', 'fileTree'], projectPath: projectBPath, projectSession: session })
 
     await vi.waitFor(() => {
-      expect(draftLoad).toHaveBeenCalledTimes(2)
-      expect(characterLoad).toHaveBeenCalledTimes(2)
+      expect(draftLoad).toHaveBeenCalledTimes(1)
+      expect(characterLoad).toHaveBeenCalledTimes(1)
     })
     await new Promise(resolve => setTimeout(resolve, 20))
+    expect(draftLoad).toHaveBeenCalledTimes(1)
+    expect(characterLoad).toHaveBeenCalledTimes(1)
     expect(mocks.invoke.mock.calls.map(([channel]) => channel)).not.toContain('fs:list-dir')
+  })
+
+  it('定稿后处理更新了角色状态：随它发出的 characterCards 刷新重读一次角色，运行结束时不再重读', async () => {
+    const session = { projectId: 'B', leaseId: 'lease-B', projectPath: projectBPath }
+    const draftLoad = vi.spyOn(useDraftStore.getState(), 'loadAllDrafts').mockResolvedValue()
+    const characterLoad = vi.spyOn(useCharacterStore.getState(), 'load').mockResolvedValue()
+    initProjectService()
+
+    globalEventBus.emit('REFRESH_RESOURCE', { resources: ['characterCards'], projectPath: projectBPath, projectSession: session })
+    globalEventBus.emit('WORKFLOW_COMPLETE', { type: 'chapter_creation', projectPath: projectBPath, projectSession: session, runId: 'finalize-1' })
+
+    await vi.waitFor(() => expect(characterLoad).toHaveBeenCalledWith(projectBPath, session))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(characterLoad).toHaveBeenCalledTimes(1)
+    expect(draftLoad).not.toHaveBeenCalled()
   })
 })

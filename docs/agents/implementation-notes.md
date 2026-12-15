@@ -98,6 +98,12 @@
 - 等待中的卡片只换一圈强调色细边，深度不靠发光；`.run-badge` 是一行语气色的字，不是胶囊。
 - 已取消的步骤不用危险色：它只交代停在哪里、保住了什么，不是错误。
 
+### 写完一章后的刷新（#1307）
+
+- 流程脊什么时候重读，见 ADR-0050 的 `workflowRefreshKey`。
+- `src/services/project-service.ts` 的 `WORKFLOW_COMPLETE` 不再为 `chapter_creation` 重读草稿和角色。草稿由运行结束时的流程脊刷新重读。这类工作流里只有定稿后处理会改角色，它在 `character_cards` 成功时发 `characterCards` 刷新。以后新加的写章类命令如果改了角色，要自己发这个刷新。
+- `GenerateDraftCommand.publishSavedDraft` 里的 `loadAllDrafts` 要留：新稿要在运行标为完成之前进 store。去掉的话，从运行结束到流程脊刷新读完这段时间里，这一章会闪回「写作此章」。
+
 ## 各阶段页面样式
 
 ### 共同口径
@@ -275,6 +281,11 @@
 - `electron/services/ipc-slow-call-log.ts`：日志写不出去，也不能改变这次 IPC 的结果。
 - `electron/services/webdav-backup-service.ts` 删临时文件失败时不抛：在 `finally` 里抛会盖掉原来的报错。
 - `electron/security/windows-safe-file-system.cs` 的 `Main` 里写回失败时的空 `catch (Exception)`：父进程先关了 stdout，写不回去。父进程自己会报告缺少响应，这里再报就是重复。
+- `electron/vector-store.ts` 的 `staleCopyDocuments`（#1307）：每次检索都要判断各原文副本和索引是否对得上，长篇有一百多个副本。
+  - 结论按副本文件的 lstat 签名（mtime、ctime、size、ino）缓存，签名没变就不读文件。外部程序改了副本，签名一变下次就重读；保留了修改时间的改写，ctime 照样会变。同一毫秒内大小不变的原地改写发现不了，不在保护范围。
+  - `writeKnowledgeCopy` 先删缓存条目，不只靠签名：FAT、exFAT 上时间精度粗、ino 不可靠，应用自己改副本时签名可能不变。
+  - 未命中时异步读，每批 8 个。新写出的文件第一次打开可能慢到每个几毫秒（本机实测，原因未查明，疑似杀毒扫描），同步读会整段堵住主进程。不一次全发出去，是因为作者可能导入整本书当参考资料，一次把所有副本读进内存会占很多。
+  - 读失败不记结论，下次重试；读到了但内容坏了才记成过期。
 
 ### 连接测试的失败说明（#1250 F1）
 
