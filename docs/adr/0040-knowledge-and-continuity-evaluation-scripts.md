@@ -12,7 +12,7 @@
 
 1. 块 id 每次导入都随机，跨运行比较会混入召回差异，所以重排只和**同一次运行、同一组候选的原序**比较；全文组平分段的顺序也会因块 id 随机而变，需要在比较结果里单独标出。
 2. 评估显式打开自动复用，借检索档案的同一端点与 Key；生产默认关闭。
-3. 构造查询的规则要与 `generate-draft.command.ts` 保持一致；嵌入空间的命名要与 `knowledge-base.ts` 的 `embeddingSpaceFor` 一致，否则生产代码抛 `SPACE_NOT_MATCHED`。
+3. 查询由 `src/shared/knowledge-query.ts` 构造，评估脚本与 `generate-draft.command.ts` 共用同一个函数，不再各写一份；取词也只在这个文件里（`full-text-search.ts` 的 `fullTextTerms` 委托给它）。取词不按位置截断：先按字段轮流，字段内再按词段（汉字连续段、英文整词）轮流，去重后取到上限 48 为止。上限是保护性参数，原因是 LanceDB 的长 OR 条件链有原生栈风险，没有实测过的值不调大。嵌入空间的命名要与 `knowledge-base.ts` 的 `embeddingSpaceFor` 一致，否则生产代码抛 `SPACE_NOT_MATCHED`。
 4. 生产源码在模块顶层用 `import.meta.url` 建 `require`；打成 CJS 后要换成本文件的 URL（脚本用 esbuild banner 注入）。
 
 ### 二、连续性校准
