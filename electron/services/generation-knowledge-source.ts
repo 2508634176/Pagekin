@@ -85,10 +85,26 @@ async function readStable<T>(root: string, read: (reader: Reader) => Promise<T>)
   }
 }
 interface SourceDocument { kind: KnowledgeCorpusKind; materialRole: KnowledgeMaterialRole | null; fileName: string; ordered: Row[]; chunkSetHash: string }
-async function sourceDocument(reader: Reader, documentId: string): Promise<SourceDocument | 'stale' | 'incomplete'> {
-  const docs = await reader.documents!.query().where(`id = ${quote(documentId)}`).toArray()
-  if (docs.length === 1 && (await staleCopyDocuments(reader.root, docs)).length) return 'stale'
-  const chunks = await reader.chunks!.query().where(`\`docId\` = ${quote(documentId)}`).toArray()
+type SourceDocuments = (documentId: string) => Promise<SourceDocument | 'stale' | 'incomplete'>
+async function rowsBy(table: Table, column: 'id' | 'docId', values: readonly unknown[]): Promise<Map<string, Row[]>> {
+  const found = new Map<string, Row[]>(values.filter(value => typeof value === 'string').map(value => [value, []]))
+  if (found.size) {
+    for (const row of await table.query().where(`\`${column}\` IN (${[...found.keys()].map(quote).join(', ')})`).toArray()) found.get(row[column])!.push(row)
+  }
+  return found
+}
+async function sourceDocuments(reader: Reader, documentIds: readonly unknown[]): Promise<SourceDocuments> {
+  const [documents, chunks] = await Promise.all([rowsBy(reader.documents!, 'id', documentIds), rowsBy(reader.chunks!, 'docId', documentIds)])
+  const read = new Map<string, SourceDocument | 'incomplete'>()
+  return async documentId => {
+    const docs = documents.get(documentId)!
+    if (docs.length === 1 && (await staleCopyDocuments(reader.root, docs.map(doc => ({ id: doc.id, filePath: doc.filePath })))).length) return 'stale'
+    const document = read.get(documentId) ?? sourceDocument(docs, chunks.get(documentId)!)
+    read.set(documentId, document)
+    return document
+  }
+}
+function sourceDocument(docs: Row[], chunks: Row[]): SourceDocument | 'incomplete' {
   const ordered = chunks.sort((a, b) => integer(a.chunkIndex) - integer(b.chunkIndex))
   if (docs.length !== 1 || !ordered.length || integer(docs[0].chunkCount) !== ordered.length) return 'incomplete'
   const fileName = string(docs[0].fileName), kind = corpus(docs[0].corpusKind)
@@ -98,11 +114,11 @@ async function sourceDocument(reader: Reader, documentId: string): Promise<Sourc
   const materialRole = isKnowledgeMaterialRole(docs[0].materialRole) ? docs[0].materialRole : null
   return { kind, materialRole, fileName, ordered, chunkSetHash: hash(JSON.stringify(ordered.map(item => item.text))) }
 }
-async function sourceItem(reader: Reader, row: Row, score: number): Promise<GenerationKnowledgeItem> {
+async function sourceItem(reader: Reader, documents: SourceDocuments, row: Row, score: number): Promise<GenerationKnowledgeItem> {
   const chunkId = string(row.id), documentId = string(row.docId), text = string(row.text), fileName = string(row.fileName)
   const chunkIndex = integer(row.chunkIndex), kind = corpus(row.corpusKind)
   if (kind === 'reference' || !Number.isFinite(score)) fail('INELIGIBLE_SOURCE')
-  const document = await sourceDocument(reader, documentId)
+  const document = await documents(documentId)
   if (document === 'stale') return fail('SOURCE_STALE')
   if (document === 'incomplete') return fail('DOCUMENT_INCOMPLETE')
   const { ordered } = document
@@ -144,8 +160,9 @@ async function searchHits(reader: Reader, input: KnowledgeSearch, topK: number):
     const table = await reader.connection!.openTable(active[0].tableName); await reader.pin(table)
     if (!['l2', 'cosine', 'dot'].includes(active[0].distanceMetric)) fail('SPACE_UNPROVEN')
     const rows = await table.vectorSearch(input.queryVector).distanceType(active[0].distanceMetric as 'l2' | 'cosine' | 'dot').where(`\`corpusKind\` != 'reference'${documentFilter ? ` AND ${documentFilter}` : ''}`).limit(topK).toArray()
+    const canonicalRows = await rowsBy(reader.chunks!, 'id', rows.map(hit => hit.id))
     for (const hit of rows) {
-      const canonical = await reader.chunks!.query().where(`id = ${quote(string(hit.id))}`).toArray()
+      const canonical = canonicalRows.get(string(hit.id))!
       if (canonical.length !== 1 || ['docId', 'text', 'fileName', 'chunkIndex', 'totalChunks', 'corpusKind'].some(key => !isDeepStrictEqual(canonical[0][key], hit[key]))) fail('VECTOR_CANONICAL_MISMATCH')
       const distance = hit._distance
       if (typeof distance !== 'number' || !Number.isFinite(distance) || distance < 0 && active[0].distanceMetric !== 'dot') fail('INVALID_DISTANCE')
@@ -167,7 +184,8 @@ export async function captureGenerationKnowledge(input: KnowledgeSearch): Promis
   const topK = requestedTopK(input)
   return readStable(input.projectStorageRoot, async reader => {
     const snapshot = emptySnapshot(reader, input.query, topK)
-    for (const hit of await searchHits(reader, input, topK)) snapshot.items.push(await sourceItem(reader, hit.row, hit.score))
+    const hits = await searchHits(reader, input, topK), documents = await sourceDocuments(reader, hits.map(hit => hit.row.docId))
+    for (const hit of hits) snapshot.items.push(await sourceItem(reader, documents, hit.row, hit.score))
     snapshot.state = snapshot.items.length ? 'stored' : 'empty'
     return snapshot
   })
@@ -190,10 +208,12 @@ export async function freezeGenerationKnowledge(input: {
     if (reader.canonicalRevision !== input.recalled.canonicalRevision || reader.documentsRevision !== input.recalled.documentsRevision) return null
     const snapshot = emptySnapshot(reader, input.query, input.topK)
     try {
+      const picked = await rowsBy(reader.chunks!, 'id', input.picks.map(pick => pick.chunkId))
+      const documents = await sourceDocuments(reader, [...picked.values()].flat().map(row => row.docId))
       for (const pick of input.picks) {
-        const rows = await reader.chunks!.query().where(`id = ${quote(pick.chunkId)}`).toArray()
+        const rows = picked.get(pick.chunkId)!
         if (rows.length !== 1) fail('SOURCE_STALE')
-        snapshot.items.push(await sourceItem(reader, rows[0], pick.score))
+        snapshot.items.push(await sourceItem(reader, documents, rows[0], pick.score))
       }
     } catch (error) {
       if (error instanceof Error && error.message === 'GENERATION_KNOWLEDGE_SOURCE_STALE') return null
@@ -211,10 +231,13 @@ async function verifyWholeLibrary(projectStorageRoot: string, expected: Generati
   await readStable(projectStorageRoot, async reader => {
     if (reader.state !== expected.storageState || reader.canonicalRevision !== expected.canonicalRevision || reader.documentsRevision !== expected.documentsRevision) fail('SOURCE_STALE')
     if (new Set(expected.items.map(item => item.chunkId)).size !== expected.items.length) fail('INVALID_SNAPSHOT')
+    if (!expected.items.length) return
+    if (!reader.chunks) fail('SOURCE_STALE')
+    const chunks = await rowsBy(reader.chunks!, 'id', expected.items.map(item => item.chunkId))
+    const documents = await sourceDocuments(reader, [...chunks.values()].flat().map(row => row.docId))
     for (const item of expected.items) {
-      if (!reader.chunks) fail('SOURCE_STALE')
-      const rows = await reader.chunks!.query().where(`id = ${quote(string(item.chunkId))}`).toArray()
-      const current = rows.length === 1 ? await sourceItem(reader, rows[0], item.score) : undefined
+      const rows = chunks.get(string(item.chunkId))!
+      const current = rows.length === 1 ? await sourceItem(reader, documents, rows[0], item.score) : undefined
       if (!current || !isDeepStrictEqual(item.rank === undefined ? current : { ...current, rank: item.rank }, item)) fail('SOURCE_STALE')
     }
   })
@@ -224,9 +247,10 @@ async function verifyPassages(projectStorageRoot: string, { passages }: Generati
   if (!passages.length) return []
   return readStable(projectStorageRoot, async reader => {
     if (!reader.chunks) fail('SOURCE_STALE')
+    const documentIds = [...new Set(passages.map(passage => passage.documentId))], read = await sourceDocuments(reader, documentIds)
     const documents: KnowledgeRoleEvidence[] = []
-    for (const documentId of new Set(passages.map(passage => passage.documentId))) {
-      const document = await sourceDocument(reader, documentId)
+    for (const documentId of documentIds) {
+      const document = await read(documentId)
       if (typeof document === 'string' || document.kind === 'reference') return fail('SOURCE_STALE')
       for (const passage of passages.filter(item => item.documentId === documentId)) {
         const chunk = document.ordered.find(item => item.id === passage.chunkId)
