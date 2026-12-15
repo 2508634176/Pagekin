@@ -123,7 +123,8 @@ export const KNOWLEDGE_COPY_MARKER = 'knowledge-copy:'
 
 interface KnowledgeCopy { content: string; indexedHash: string; edited: boolean; indexDirty: boolean }
 const contentHash = (content: string) => createHash('sha256').update(content, 'utf8').digest('hex')
-const copyVerdicts = new Map<string, { mtimeMs: number; size: number; ino: number; current: boolean }>()
+const copyVerdicts = new Map<string, { mtimeMs: number; ctimeMs: number; size: number; ino: number; current: boolean }>()
+const COPY_READS_IN_FLIGHT = 8
 const copiesDirectory = (projectStorageRoot: string) => path.join(projectStorageRoot, 'knowledge-copies')
 const copyFile = (directory: string, docId: string) => path.join(directory, `${contentHash(docId)}.json`)
 
@@ -179,11 +180,11 @@ async function copyIndexCurrent(file: string): Promise<boolean> {
     return false
   }
   const known = copyVerdicts.get(file)
-  if (known?.mtimeMs === stat.mtimeMs && known.size === stat.size && known.ino === stat.ino) return known.current
+  if (known?.mtimeMs === stat.mtimeMs && known.ctimeMs === stat.ctimeMs && known.size === stat.size && known.ino === stat.ino) return known.current
   const text = await fs.promises.readFile(file, 'utf8').catch(() => undefined)
   if (text === undefined) return false
   const current = indexMatchesCopy(text)
-  copyVerdicts.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, ino: stat.ino, current })
+  copyVerdicts.set(file, { mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs, size: stat.size, ino: stat.ino, current })
   return current
 }
 
@@ -193,7 +194,10 @@ export async function staleCopyDocuments<T extends { id: unknown; filePath: unkn
   const directory = copiesDirectory(projectStorageRoot)
   const folder = await fs.promises.lstat(directory).catch(() => undefined)
   if (!folder?.isDirectory()) return copies
-  const current = await Promise.all(copies.map(doc => copyIndexCurrent(copyFile(directory, String(doc.id)))))
+  const current: boolean[] = []
+  for (let start = 0; start < copies.length; start += COPY_READS_IN_FLIGHT) {
+    current.push(...await Promise.all(copies.slice(start, start + COPY_READS_IN_FLIGHT).map(doc => copyIndexCurrent(copyFile(directory, String(doc.id))))))
+  }
   return copies.filter((_, index) => !current[index])
 }
 
