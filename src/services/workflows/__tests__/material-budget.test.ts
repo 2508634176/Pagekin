@@ -138,6 +138,23 @@ describe('旧收据遇到带排名的快照', () => {
   })
 })
 
+const TIGHT = budget(18_000)
+const passages = [1, 2, 3].map(rank => {
+  const text = cjk(500, 700 + rank)
+  return { text, rendered: `[${rank}] (设定${rank}.md, 相关度 50%)\n${text}`, deduplicateAgainstFinalized: true, knowledgeRank: rank, sourceId: `kb:资料${rank}:段` }
+})
+const CROWDED = { ...MIDDLE, references: [MIDDLE.references[0]!, ...passages] }
+
+describe('升级前开出的运行按当时的额度恢复', () => {
+  it('额度紧张、资料段都没放下的收据，恢复后选材和提示词一字不变', async () => {
+    const resumed = await assembleChapterMaterials({ ...CROWDED, ...withBudget(TIGHT) })
+
+    expect(optionalIds(resumed)).toEqual(['finalized:60', 'finalized:70', 'finalized:80', 'reference:0'])
+    expect(resumed.decision.omitted.map(item => [item.sourceId, item.reason])).toEqual(passages.map(item => [item.sourceId, 'budget']))
+    expect({ textHash: await hashAuthorText(resumed.text), decision: resumed.decision }).toMatchSnapshot()
+  })
+})
+
 describe('审稿、修稿走同一套额度', () => {
   const history = async (sourceId: string, chars: number, seed: number, term = ''): Promise<ReviewRevisionMaterial> => {
     const text = term + cjk(chars, seed)

@@ -1,0 +1,104 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`升级前开出的运行按当时的额度恢复 > 额度紧张、资料段都没放下的收据，恢复后选材和提示词一字不变 1`] = `
+{
+  "decision": {
+    "budget": {
+      "contextWindowSource": "manual",
+      "contextWindowTokens": 18000,
+      "inputTokens": 13392,
+      "reservedOutputTokens": 4096,
+      "safetyMarginTokens": 512,
+    },
+    "capacity": {
+      "admittedUnits": 36018,
+      "maxInputUnits": 8388608,
+      "methodVersion": "utf8-bytes-v1",
+    },
+    "coverage": {
+      "complete": true,
+      "included": 2,
+      "required": 2,
+    },
+    "included": [
+      {
+        "category": "author",
+        "contentHash": "b8c1e525ef295584e396c6e663c5bf2cbadc4d7c99d319cf053866061d6a57f0",
+        "required": true,
+        "revision": 1,
+        "sourceId": "author:required",
+        "units": 15377,
+      },
+      {
+        "category": "finalized-history",
+        "contentHash": "3274b818750ee9f1c3fb26e03bb949d83b3f7e1ccaca46eb553a90b9e7ee69ff",
+        "required": false,
+        "revision": 60,
+        "sourceId": "finalized:60",
+        "units": 1852,
+      },
+      {
+        "category": "finalized-history",
+        "contentHash": "37a874b8483cdbcb67b6cddb4db725937407d15e99a25561d91d81cad318f010",
+        "required": false,
+        "revision": 70,
+        "sourceId": "finalized:70",
+        "units": 1852,
+      },
+      {
+        "category": "finalized-history",
+        "contentHash": "9f581d2c685ebceb7604f49dfeca1083a78be8d0e1ff8c996ffe7b6df4c1dafe",
+        "required": false,
+        "revision": 80,
+        "sourceId": "finalized:80",
+        "units": 1852,
+      },
+      {
+        "category": "finalized-history",
+        "contentHash": "72ae6057e64052cb67d713cd47e21fab03201400de2ac4c2686862c2400c893b",
+        "required": true,
+        "revision": 90,
+        "sourceId": "finalized:90",
+        "units": 12042,
+      },
+      {
+        "category": "reference",
+        "contentHash": "c1c5dcae7acb1b2797f42a3e27912b4be5fe06cb12a83efefffd99f6c903bf53",
+        "required": false,
+        "revision": 1,
+        "sourceId": "reference:0",
+        "units": 3043,
+      },
+    ],
+    "omitted": [
+      {
+        "category": "reference",
+        "contentHash": "99416c5f6d4dc6808d0be130c67cb47753f58fef9f32d805ae232fc567593e62",
+        "reason": "budget",
+        "required": false,
+        "revision": 1,
+        "sourceId": "kb:资料1:段",
+      },
+      {
+        "category": "reference",
+        "contentHash": "8d03658008184edc3948e391fa6e0992369fcc1763f5b25d5a26479b903919cb",
+        "reason": "budget",
+        "required": false,
+        "revision": 1,
+        "sourceId": "kb:资料2:段",
+      },
+      {
+        "category": "reference",
+        "contentHash": "c1945575b8e29db3a31dbe66a0790d689075ad6d2c582d951c917dacd4028cab",
+        "reason": "budget",
+        "required": false,
+        "revision": 1,
+        "sourceId": "kb:资料3:段",
+      },
+    ],
+    "verdict": "admitted",
+    "version": 1,
+  },
+  "textHash": "2b0d000e7c257c7abbb80f9f9809cc6c7eea704259466b6e8152726f615d1256",
+}
+`;
