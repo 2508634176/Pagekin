@@ -124,14 +124,16 @@ export const KNOWLEDGE_COPY_MARKER = 'knowledge-copy:'
 interface KnowledgeCopy { content: string; indexedHash: string; edited: boolean; indexDirty: boolean }
 const contentHash = (content: string) => createHash('sha256').update(content, 'utf8').digest('hex')
 const copyVerdicts = new Map<string, { mtimeMs: number; size: number; ino: number; current: boolean }>()
+const copiesDirectory = (projectStorageRoot: string) => path.join(projectStorageRoot, 'knowledge-copies')
+const copyFile = (directory: string, docId: string) => path.join(directory, `${contentHash(docId)}.json`)
 
 function knowledgeCopyPath(projectStorageRoot: string, docId: string): string {
-  const directory = path.join(projectStorageRoot, 'knowledge-copies')
+  const directory = copiesDirectory(projectStorageRoot)
   if (fs.existsSync(directory)) {
     const stat = fs.lstatSync(directory)
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('KNOWLEDGE_COPY_UNSAFE_PATH')
   }
-  return path.join(directory, `${contentHash(docId)}.json`)
+  return copyFile(directory, docId)
 }
 
 export function readKnowledgeCopy(projectStorageRoot: string, docId: string): KnowledgeCopy | null {
@@ -188,10 +190,10 @@ async function copyIndexCurrent(file: string): Promise<boolean> {
 export async function staleCopyDocuments<T extends { id: unknown; filePath: unknown }>(projectStorageRoot: string, documents: readonly T[]): Promise<T[]> {
   const copies = documents.filter(doc => typeof doc.filePath === 'string' && doc.filePath.startsWith(KNOWLEDGE_COPY_MARKER))
   if (!copies.length) return []
-  const directory = path.join(projectStorageRoot, 'knowledge-copies')
+  const directory = copiesDirectory(projectStorageRoot)
   const folder = await fs.promises.lstat(directory).catch(() => undefined)
   if (!folder?.isDirectory()) return copies
-  const current = await Promise.all(copies.map(doc => copyIndexCurrent(path.join(directory, `${contentHash(String(doc.id))}.json`))))
+  const current = await Promise.all(copies.map(doc => copyIndexCurrent(copyFile(directory, String(doc.id)))))
   return copies.filter((_, index) => !current[index])
 }
 
@@ -1312,7 +1314,7 @@ async function clearAllInternal(projectPath: string): Promise<boolean> {
     }
     const filePath = registryPath(projectPath)
     if (fs.existsSync(filePath)) fs.rmSync(filePath, { force: true })
-    const copies = path.join(getProjectDataRoot(projectPath), 'knowledge-copies')
+    const copies = copiesDirectory(getProjectDataRoot(projectPath))
     if (fs.existsSync(copies)) {
       const stat = fs.lstatSync(copies)
       if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('KNOWLEDGE_COPY_UNSAFE_PATH')
