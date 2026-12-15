@@ -17,7 +17,7 @@ export interface GuardResult {
   ok: boolean
   note?: AuthorNote
   action?: 'open-config' | 'open-world-building' | 'open-blueprint'
-  pending?: true
+  processing?: number
 }
 
 export function guardStop(locale: ErrorDisplayLocale, guard: GuardResult, fallback: AuthorNote): AuthorError {
@@ -191,14 +191,12 @@ export async function guardChapterWriting(
     const prevScope = getChapterFinalizeScope(prevChapter)
     const prevStatus = await readPostProcessStatus(projectPath, prevScope, projectSession)
     if (prevStatus && !prevStatus.allCriticalPassed) {
-      const { useWorkflowStore, workflowResourceKey } = await import('../stores/workflow-store')
+      const { isChapterProcessing } = await import('./chapter-processing')
       const criticalFailed = Object.values(prevStatus.steps).some(step => step.critical && !step.ok && step.error)
-      const stillRunning = !criticalFailed && useWorkflowStore.getState().activeRuns.some(run => sameProjectPathKey(run.projectPath, projectPath)
-        && run.resourceKeys?.includes(workflowResourceKey('chapter', prevChapter)))
-      if (stillRunning) {
+      if (!criticalFailed && isChapterProcessing(projectPath, prevChapter)) {
         return {
           ok: false,
-          pending: true,
+          processing: prevChapter,
           note: note(
             `第 {prevChapter} 章已定稿，后台还在整理这一章，很快就好，请稍后再试。`,
             `Chapter {prevChapter} is finalized and is still being processed in the background. This won't take long; try again in a moment.`,

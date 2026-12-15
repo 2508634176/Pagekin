@@ -1,5 +1,5 @@
 import { ignoreFailure } from '../../../shared/ignore-failure'
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { ChevronRight, PenLine } from 'lucide-react'
 import { saveFindingExemption, type ConsistencyPreflightResult, type ExemptionScope, type PreflightFinding } from '../../../services/consistency-preflight'
 import type { ConsistencyExemption } from '../../../shared/consistency-preflight'
@@ -29,6 +29,7 @@ import { useAnchoredLayer } from '../../ui/use-anchored-layer'
 import SplitAction from './SplitAction'
 import { useChapterThreadTasks } from './use-chapter-thread-tasks'
 import WritePreflight from './WritePreflight'
+import { queuedWriteHint, useProcessingWait } from '../../../hooks/use-processing-wait'
 import WriteThreadTasks from './WriteThreadTasks'
 
 interface WriteChapterPopoverProps {
@@ -48,11 +49,12 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
   const layer = useAnchoredLayer(align)
   const { open, show, close } = layer
   const threads = useChapterThreadTasks(chapterNumber, open)
+  const processing = useProcessingWait()
   const [modelId, setModelId] = useState<string | null>(null)
   const [guidance, setGuidance] = useState<string | null>(null)
   const [knowledgeHint, setKnowledgeHint] = useState('')
   const [preflight, setPreflight] = useState<ConsistencyPreflightResult | null>(null)
-  const [message, setMessage] = useState<{ text: string; pending?: true } | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [starting, setStarting] = useState(false)
   const modelFieldId = useId()
@@ -62,8 +64,12 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
   const generationModels = models.filter(isGenerationModel)
   const selectedModelId = modelId ?? preferredGenerationModelId(models, draftingModelId)
   const modelError = generationModelError(models, selectedModelId)
-  if (modelError && message?.text === modelError) setMessage(null)
+  if (modelError && message === modelError) setMessage(null)
   const userGuidance = guidance ?? blueprint.userGuidance
+  const latest = useRef({ blueprint, userGuidance, knowledgeHint, selectedModelId })
+  useEffect(() => {
+    latest.current = { blueprint, userGuidance, knowledgeHint, selectedModelId }
+  })
 
   useEffect(() => {
     if (writeRequest?.chapterNumber !== chapterNumber) return
@@ -96,15 +102,32 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
     setStarting(true)
     try {
       const wordsPerChapter = project?.novelConfig.wordsPerChapter
-      const form = chapterWriteFormFromPrefill({ ...blueprint, userGuidance, chapterNumber }, chapterDefaultWordsTarget(wordsPerChapter))
-      const outcome = await launchChapterWrite({
-        session,
-        form: { ...form, knowledgeHint },
-        generationModelId: selectedModelId,
-        wordsPerChapter,
-        ignoreFindingsOnce,
-        locale,
-      })
+      const launch = (signal?: AbortSignal) => {
+        const choice = latest.current
+        const form = chapterWriteFormFromPrefill({ ...choice.blueprint, userGuidance: choice.userGuidance, chapterNumber }, chapterDefaultWordsTarget(wordsPerChapter))
+        return launchChapterWrite({
+          session,
+          form: { ...form, knowledgeHint: choice.knowledgeHint },
+          generationModelId: choice.selectedModelId,
+          wordsPerChapter,
+          ignoreFindingsOnce,
+          locale,
+          signal,
+        })
+      }
+      let outcome = await launch()
+      while (outcome.kind === 'processing') {
+        setMessage(null)
+        close(false)
+        const waited = await processing.waitFor(session, outcome.chapterNumber)
+        if (!waited) return
+        if ('unfinished' in waited) {
+          setMessage(failureText(currentInterfaceLocale(), { note: waited.unfinished }))
+          show()
+          return
+        }
+        outcome = await launch(waited.signal)
+      }
       switch (outcome.kind) {
         case 'stale':
           return
@@ -121,14 +144,9 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
           setPreflight(outcome.preflight)
           show()
           return
-        case 'pending':
-          // i18n-exempt: 启动结果的 message 是 chapter-write-launch 按文案语言写好的句子
-          setMessage({ text: outcome.message, pending: true })
-          show()
-          return
         default:
           // i18n-exempt: 启动结果的 message 是 chapter-write-launch 按文案语言写好的句子
-          setMessage({ text: outcome.message })
+          setMessage(outcome.message)
           show()
       }
     } finally {
@@ -145,10 +163,10 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
     try {
       const result = await call(session)
       if (result.success) return session
-      if (isProjectSessionCurrent(session)) setMessage({ text: failureText(currentInterfaceLocale(), titledFallback(fallback, resultFailure(result))) })
+      if (isProjectSessionCurrent(session)) setMessage(failureText(currentInterfaceLocale(), titledFallback(fallback, resultFailure(result))))
       return null
     } catch (error) {
-      if (isProjectSessionCurrent(session)) setMessage({ text: displayedErrorMessage(currentInterfaceLocale(), error) })
+      if (isProjectSessionCurrent(session)) setMessage(displayedErrorMessage(currentInterfaceLocale(), error))
       return null
     } finally {
       setBusy(false)
@@ -173,7 +191,13 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
 
   const showPreflight = preflight && (preflight.findings.length > 0 || preflight.exemptions.some(item => !item.revoked))
   const taskCount = threads.panel.taskCount
-  const threadHint = taskCount > 0 && (
+  const queued = processing.waitingFor !== null && (
+    <span className="stage-write-queued">
+      <span role="status">{queuedWriteHint(text, processing.waitingFor)}</span>
+      <Button variant="text" size="sm" onClick={processing.cancel}>{text('取消', 'Cancel', 'キャンセル')}</Button>
+    </span>
+  )
+  const threadHint = queued || taskCount > 0 && (
     <Button variant="text" size="sm" onClick={show}>
       {text(`本章要处理 ${taskCount} 条线索`, `${taskCount} ${pluralEn(taskCount, 'thread')} to handle here`, `この章で扱う伏線は${taskCount}件`)}
     </Button>
@@ -188,6 +212,7 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
         icon={<PenLine size={15} aria-hidden />}
         disabled={busy}
         busy={starting}
+        optionsDisabled={processing.waitingFor !== null}
         onRun={() => void start(false)}
         optionsLabel={text('本次写作选项', 'Options for this run', '今回の執筆オプション')}
         popoverClassName="stage-write-pop"
@@ -258,9 +283,7 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
             onRevoke={exemption => void revokeArrangement(exemption)}
           />
         )}
-        {message && (message.pending
-          ? <p className="stage-write-thread-note" role="status">{message.text}</p>
-          : <p className="stage-write-error" role="alert">{message.text}</p>)}
+        {message && <p className="stage-write-error" role="alert">{message}</p>}
         <p className="stage-write-foot">{text(`这些选项只用于本次写作，点「${label}」开始。`, `These options apply to this run only. Choose “${label}” to start.`, `設定は今回の執筆にのみ適用されます。「${label}」で開始してください。`)}</p>
       </SplitAction>
       {align === 'start' && threadHint}

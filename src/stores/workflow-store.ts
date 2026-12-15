@@ -280,7 +280,7 @@ const pauseResolveRefs = new Map<string, () => void>()
 const cancelRequestedHooks = new Map<string, (context: WorkflowContext) => void | Promise<void>>()
 const cancelBoundaryHooks = new Map<string, (context: WorkflowContext) => void | Promise<void>>()
 
-function isTerminalRunStatus(status: WorkflowStatus): boolean {
+export function isTerminalRunStatus(status: WorkflowStatus): boolean {
   return status === 'completed' || status === 'failed' || status === 'cancelled'
 }
 

@@ -94,6 +94,15 @@ ADR-0029 承诺一条记录坏了，只有读写它的操作报错。生成账�
 - **导入里的定稿后处理带上一次失败的运行号重试。** 不带时主进程只读回那次失败，修好 Key 也不会重新请求。
 - **范围。** 覆盖导入的三个阶段，以及不在批量写作根下的定稿后处理。主进程从运行上分不出定稿来自导入还是章节页，两处同一规则。批量写作、复验、恢复稿仍按来源变化拒绝，留作后续。
 
+## 写完的根当场收尾（#1307）
+
+2026-12-15。根的状态有 active、paused、cancelled、sealed，其中没有「写完」。写完的根一直是 active，要等 `recoverInterrupted` 把它改成 paused。这一步只在生成 owner 创建和关书、换书时跑。作者直接退出应用时不关作品库，这次会话写过的根全部留到下次开书，在第一次用到 owner 时由主线程一次处理。150 章的书一次会话写 130 章，就留下 260 个根。
+
+- **保存正文、保存定稿结果时，同一个事务里把这棵树收尾**（`settleCommittedRoot`，在 `GenerationDraftEffects.commit` 和 `FinalizationGeneration.commit` 末尾）。只收这样的根：未封存、状态 active，树里没有「已预留」「已派发」的尝试，不是作者已存或迁移冻结的根，不是批量写作的根（根的 operation 是 `batch-chapters`，批量里每章的写作和定稿都挂在这个根下），并且每条没取消的运行都已存下 `draftCommit` 或 `finalizationEffect`，或者已被同一根里同一定稿步骤（`finalizationGenerationSlotKey` 相同）后开的运行取代。被取代的运行不能再提交（`assertMutable` 报 `GENERATION_FINALIZATION_SUPERSEDED`），不算还没做完。
+- **收尾后的状态与原来下次开书时给它的状态相同**：根 paused、停表，运行 paused。之后还会回到这条根的路径，原来就要面对重开后的 paused 根：定稿第二步和挂在写章根下的定稿走 `activateRootForCommittedStage`，审修走 `reopenRoot`，都会重新启用。已保存的写章运行不进恢复列表，所以本次会话里改成 paused 不改恢复列表和 `isInFlight`。
+- **开书恢复保留，改成集合式**（`settleTrees`）。账本按 `root_action_id` 没有索引，原来逐根调 `budget`、`authorEditedRoot`、`portableFrozenRoot`、`pause`，每条都整表扫描，总量是根数乘行数。现在一次取出要收尾的根、它们的运行和尝试，作者已存按运行主键判断，写回也按主键。结果与原来逐根处理逐行相同。保存之后、收尾之前崩溃，或尝试还在进行中就退出，仍由它在下次开书时收掉。
+- **不加索引。** 加索引要新迁移、升库版本，旧版应用打不开升过的书。集合式已经把按根扫表的次数降成常数。保存时的判断先看根本身（状态、是否批量根），尝试表只按运行号查（走 `UNIQUE(run_id, invocation_nonce)` 的索引），运行表仍按根整表扫：先扫一次找这棵树的运行；只有树里有既没取消、也没存下结果的运行时（同一定稿步骤重试过），每条这样的运行再扫一次，看它是否被后开的运行取代。150 章夹具上，定稿保存的同步段前后是 77–80 ms 对 76–90 ms（各 4 次中位数）。
+
 ## 不采用的做法
 
 - **给 JSON 列加 `CHECK(json_valid(...))`。** 约束被违反时 `integrity_check` 报错，打开校验会把整本书判为损坏。一格的问题变成整本书打不开。

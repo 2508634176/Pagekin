@@ -38,7 +38,7 @@ import { setChapterTitle } from '../chapter-retitle-service'
 import { ChapterDeletionService } from '../chapter-deletion-service'
 import { GenerationDraftEffects } from '../generation-draft-effects'
 import { sanitizePortableDatabase } from '../project-archive-service'
-import { admitGenerationLedger } from '../../repositories/generation-ledger-admission'
+import { UNSETTLED_ROOTS, admitGenerationLedger } from '../../repositories/generation-ledger-admission'
 import { ImportGeneration } from '../import-generation'
 import { damageLedger, failingCalls as failingLedgerCalls, rootCount } from './ledger-seal-fixture'
 import { bindingReads, countBySource, recordExecutions } from './statement-log'
@@ -3043,6 +3043,37 @@ describe('main draft persistence and batch lineage', () => {
     return { run, raw, request: { handle: run.handle, chapterNumber: selection.chapterNumber!, source: 'write' as const,
       expectedCompositionHash: textHash(visible), ...(selection.batchId ? { batchId: selection.batchId } : {}) } }
   }
+  const tree = (f: ReturnType<typeof drafting>, rootActionId: string) => ({
+    root: f.fixture.db.prepare('SELECT action_json, active_elapsed_ms, active_since_ms FROM generation_roots WHERE root_action_id=?').get(rootActionId),
+    runs: f.fixture.db.prepare('SELECT run_id, status FROM generation_runs WHERE root_action_id=? ORDER BY rowid').all(rootActionId),
+    unsettled: (f.fixture.db.prepare(UNSETTLED_ROOTS).pluck().all() as string[]).includes(rootActionId) })
+  it('保存这一章的正文后，它的生成根当场收尾，下次开书不用再处理', async () => {
+    const f = drafting(), generated = await generate(f, { ...f.begin, authorInputs })
+    f.owner.commitDraft(generated.request)
+    const saved = tree(f, generated.run.handle.rootActionId)
+    expect(saved).toMatchObject({ unsettled: false, runs: [{ status: 'paused' }] })
+    expect(JSON.parse((saved.root as { action_json: string }).action_json).status).toBe('paused')
+    f.reopen({ crashed: true })
+    expect(tree(f, generated.run.handle.rootActionId)).toEqual(saved)
+  })
+  it('写完没保存的一章，本次会话里仍是进行中，重开作品后照旧收成暂停', async () => {
+    const f = drafting(), generated = await generate(f, { ...f.begin, authorInputs })
+    expect(tree(f, generated.run.handle.rootActionId)).toMatchObject({ unsettled: true, runs: [{ status: 'running' }] })
+    const reopened = f.reopen({ crashed: true })
+    expect(tree(f, generated.run.handle.rootActionId)).toMatchObject({ unsettled: false, runs: [{ status: 'paused' }] })
+    expect(reopened.listRecovery().drafts.map(entry => entry.view.handle.runId)).toEqual([generated.run.handle.runId])
+  })
+  it('批量写完其中一章时，批次的根仍是进行中，下一章接着写', async () => {
+    const f = drafting()
+    f.db.exec("INSERT INTO blueprints(chapter_number,title) VALUES(2,'第二章')")
+    const batch = f.owner.beginBatch({ mode: 'draft_review', range: { startChapter: 1, endChapter: 2 }, targetUnits: 20,
+      uiActionNonce: 'batch', modelId: f.model.id, authorInputs, promptKeys: f.begin.promptKeys, skillStages: [] })
+    const inBatch = { ...f.begin, authorInputs, batchId: batch.batchId, parentRootActionId: batch.rootHandle.rootActionId }
+    const first = f.owner.commitDraft((await generate(f, inBatch)).request)
+    expect(tree(f, batch.rootHandle.rootActionId)).toMatchObject({ unsettled: true })
+    const second = await generate(f, { ...inBatch, chapterNumber: 2, uiActionNonce: 'chapter2', selectedDraftIds: [first.id] })
+    expect(f.owner.commitDraft(second.request).success).toBe(true)
+  })
   it('preserves the raw artifact and reopens one saved draft after a lost acknowledgement', async () => {
     const f = drafting(), generated = await generate(f, { ...f.begin, authorInputs })
     const saved = f.owner.commitDraft(generated.request)

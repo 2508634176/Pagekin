@@ -18,7 +18,7 @@ import { useStageStore } from '../../stores/navigation/stage-store'
 import type { WorkStage } from '../../stores/navigation/navigation-intents'
 import { land } from '../../stores/navigation/stage-navigation'
 import { useProjectStore } from '../../stores/project-store'
-import { useWorkflowStore, type WorkflowRun } from '../../stores/workflow-store'
+import { isTerminalRunStatus, useWorkflowStore, type WorkflowRun } from '../../stores/workflow-store'
 import { shouldRefreshBlueprints } from '../editor/blueprint-refresh'
 import { captureProjectSession, isProjectSessionCurrent } from '../project-session-gate'
 import { toast } from '../ui/Toast'
@@ -58,14 +58,21 @@ export async function refreshStageWork(text: LocalizedText): Promise<void> {
   }
 }
 
-function workflowRefreshKey(runs: readonly WorkflowRun[]): string {
-  return runs.map(run => `${run.id}:${run.status}|${run.steps.map(step => step.status).join(',')}`).join(';')
+function workflowRefreshKey(runs: readonly WorkflowRun[], history: readonly WorkflowRun[], projectPath: string | undefined): string {
+  if (!projectPath) return ''
+  const ours = (run: WorkflowRun) => sameProjectPathKey(run.projectPath, projectPath)
+  const lastEnded = history.find(ours)
+  return [lastEnded ? `${lastEnded.id}@${lastEnded.completedAt ?? ''}` : '', ...runs.filter(ours).flatMap(run => {
+    const settled = run.steps.filter(step => step.status !== 'pending' && step.status !== 'running').length
+    const ended = isTerminalRunStatus(run.status)
+    return settled > 0 || ended ? [`${run.id}:${settled}:${ended}`] : []
+  })].join(';')
 }
 
 export function useStageWorkRefresh(): void {
   const projectPath = useProjectStore(s => s.currentProject?.path)
   const epoch = useProjectStore(s => s.projectSessionEpoch)
-  const workflowKey = useWorkflowStore(s => workflowRefreshKey(s.activeRuns))
+  const workflowKey = useWorkflowStore(s => workflowRefreshKey(s.activeRuns, s.history, projectPath))
   const identity = projectPath === undefined ? null : `${projectPath}\n${epoch}`
   const refreshedIdentity = useRef<string | null | undefined>(undefined)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)

@@ -138,6 +138,7 @@ export class FinalizationGeneration {
       }
       const effect: SavedEffect = { version: 1, artifact: structuredClone(reference), contextHash: textHash(JSON.stringify(context)), receipt, receiptHash: textHash(JSON.stringify(receipt)) }
       this.db.prepare('UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id=?').run(JSON.stringify({ ...usage, finalizationEffect: effect }), proof.attemptId)
+      this.runs.settleCommittedRoot(run.rootActionId)
       return structuredClone(receipt)
     }).immediate()
   }
