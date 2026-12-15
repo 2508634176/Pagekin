@@ -258,12 +258,12 @@ function knowledgeMaterials(snapshot: GenerationKnowledgeSnapshot | undefined, l
     const unavailable = promptLanguageText(language, '（知识库检索不可用）', '(knowledge-base search unavailable)')
     return [{ text: unavailable, rendered: unavailable }]
   }
-  const passages = snapshot?.version === 2 ? lanesInTurn(snapshot.passages) : snapshot?.items.map(item => ({ ...item, sourceId: undefined })) ?? []
+  const passages = snapshot?.version === 2 ? lanesInTurn(snapshot.passages) : snapshot?.items.map(item => ({ ...item, sourceId: undefined, lane: undefined })) ?? []
   if (!passages.length) {
     const empty = promptLanguageText(language, '（知识库中无相关内容）', '(no relevant knowledge-base context)')
     return [{ text: empty, rendered: empty }]
   }
-  return passages.map(({ text, fileName, score, rank, sourceId }, index) => ({
+  return passages.map(({ text, fileName, score, rank, sourceId, lane }, index) => ({
     text,
     rendered: promptLanguageText(
       language,
@@ -273,6 +273,7 @@ function knowledgeMaterials(snapshot: GenerationKnowledgeSnapshot | undefined, l
     deduplicateAgainstFinalized: true,
     ...(rank === undefined ? {} : { knowledgeRank: rank }),
     ...(sourceId === undefined ? {} : { sourceId }),
+    ...(lane === 'author' ? { tier: 'author-knowledge' as const } : {}),
   }))
 }
 
@@ -827,7 +828,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       chapterMaterials = await assembleChapterMaterials({
         identity: { projectId: projectSession.projectId, epoch: projectSession.leaseId },
         writingLanguage,
-        admission: prepared ? { kind: 'budget', budget: prepared.materialBudget } : earlyRecovery?.materialAdmission ?? DEFAULT_MATERIAL_ADMISSION,
+        admission: prepared ? { kind: 'fresh', budget: prepared.materialBudget } : earlyRecovery?.materialAdmission ?? DEFAULT_MATERIAL_ADMISSION,
         nonMaterialUnits: utf8Units(withSkill(composeInitialPrompt('', ''))) + utf8Units(systemRole)
           + utf8Units(draftShortOutlineBlock(writingLanguage, '字'.repeat(DRAFT_SHORT_OUTLINE_UNITS)))
           - characterMaterial.timelineUnits,
