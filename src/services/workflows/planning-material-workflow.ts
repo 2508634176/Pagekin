@@ -7,7 +7,7 @@ import type { Locale } from '../../i18n/types'
 import { useLocaleStore, currentInterfaceLocale } from '../../stores/locale-store'
 import { useProjectStore } from '../../stores/project-store'
 import { workflowResourceKey, type WorkflowDefinition } from '../../stores/workflow-store'
-import { importPlanningMaterial, type PlanningMaterial } from '../knowledge-service'
+import { cancelPlanningImport, importPlanningMaterial, type PlanningMaterial } from '../knowledge-service'
 import { workflowMainProcessError } from './workflow-project-session'
 import { authorOwned, note } from '../../shared/failure'
 import { resultFailure, authorError, catalogNote } from '../../i18n/app-errors'
@@ -50,7 +50,9 @@ export function createPlanningMaterialWorkflow(
         name: { key: 'planning.add-to-knowledge' },
         executor: async (_step, context, callbacks) => {
           for (const [index, material] of materials.entries()) {
+            if (context.cancelled) break
             const result = await importPlanningMaterial(projectSession, material, params.replacements?.get(index))
+            if (!result.success && context.cancelled) break
             if (!result.success) throw workflowMainProcessError(
               context.interfaceLocale,
               resultFailure(result),
@@ -74,6 +76,7 @@ export function createPlanningMaterialWorkflow(
         },
       },
     ],
+    onCancelRequested: () => cancelPlanningImport(projectSession),
     onComplete: {
       mode: 'silent',
       message: text('创作资料已导入本地知识库', 'Planning material was imported into the local knowledge base'),

@@ -25,10 +25,12 @@ import {
   listDocuments as storeListDocuments,
   getStats as storeGetStats,
   getChunksWithoutVectors as storeGetChunksWithoutVectors,
-  getCanonicalChunksForEmbeddingRebuild,
+  getEmbeddingProbeChunk,
   getDocumentIntegrity,
   hashCanonicalChunkSet,
   planEmbeddingRebuild,
+  planIncrementalEmbedding,
+  appendPlannedEmbeddings,
   activatePlannedEmbeddingSpace,
   rebuildPlannedEmbeddingSpace,
   KNOWLEDGE_COPY_MARKER,
@@ -39,6 +41,7 @@ import {
   writeKnowledgeCopy,
   type DocumentInfo,
   type EmbeddingSpaceIdentity,
+  type EmbeddingVectors,
   type KnowledgeCorpusKind,
 } from './vector-store'
 import { getCurrentProjectPath, getProjectDb } from './database'
@@ -85,10 +88,46 @@ function embeddingSpaceFor(
   }
 }
 
-async function canWriteIncrementalVectors(projectPath: string): Promise<boolean> {
-  if (!fs.existsSync(path.join(getProjectDataRoot(projectPath), 'lancedb'))) return true
-  const stats = await storeGetStats(projectPath)
-  return stats.totalChunks === 0 || stats.hasVectors
+export interface KnowledgeImportGuard {
+  assertActive?: () => void
+  signal?: AbortSignal
+}
+
+async function embedImportedChunks(
+  projectPath: string,
+  chunks: string[],
+  protocol: 'openai' | 'gemini',
+  model: EmbeddingModel,
+  { assertActive, signal }: KnowledgeImportGuard = {},
+): Promise<EmbeddingVectors | undefined> {
+  if (!hasRequiredApiKey(model)) return undefined
+  const embeddingSpace = embeddingSpaceFor(protocol, model)
+  if ((await planIncrementalEmbedding(projectPath, embeddingSpace)).mode === 'text-only') return undefined
+  let vectors: number[][] | undefined
+  try {
+    vectors = await generateEmbeddings(chunks, protocol, model, model.embeddingOptions?.batchSize, assertActive, signal)
+  } catch (error) {
+    if (!signal?.aborted) console.warn('[AI Novel KB] 资料没建上向量，只存文本:', error)
+  }
+  signal?.throwIfAborted()
+  assertActive?.()
+  return vectors && { vectors, embeddingSpace }
+}
+
+async function addImportedChunks(
+  projectPath: string,
+  docId: string,
+  fileName: string,
+  chunks: string[],
+  embedding: EmbeddingVectors | undefined,
+  filePath: string | undefined,
+  metadata: Parameters<typeof addChunks>[6],
+): ReturnType<typeof addChunks> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
+    const plan = embedding && await planIncrementalEmbedding(projectPath, embedding.embeddingSpace)
+    const fits = plan?.mode === 'embed' && (plan.vectorDimension ?? embedding!.vectors[0].length) === embedding!.vectors[0].length
+    return addChunks(projectPath, docId, fileName, chunks, fits ? embedding : undefined, filePath, metadata)
+  })
 }
 
 export async function captureWritingKnowledgeSnapshot(query: string, projectPath: string,
@@ -241,66 +280,38 @@ function parseChapterMetaFromFileName(fileName: string): { chapterNumber?: numbe
   return undefined
 }
 
-interface KnowledgeImportOptions {
-  mode?: 'fts-only'
-  supersedes?: (document: DocumentInfo) => boolean
+type KnowledgeImportResult = { success: boolean; docId?: string; chunkCount?: number; replaced?: string[]; error?: string; errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED }
+
+const importedChunks = (text: string, model: EmbeddingModel) => {
+  const { chunkSize, chunkOverlap } = normalizeEmbeddingOptions(model.embeddingOptions)
+  return chunkText(text, chunkSize, chunkOverlap)
 }
 
-async function importTextInternal(
+async function importFailure(text: string, projectPath: string): Promise<KnowledgeImportResult | undefined> {
+  if (!text.trim()) return { success: false, error: 'KNOWLEDGE_BASE_TEXT_EMPTY' }
+  await ensureMigration(projectPath)
+  if (!knowledgeStoreSupportsCommits(projectPath)) return { success: false, error: 'KNOWLEDGE_BASE_VOLUME_UNSUPPORTED' }
+  return undefined
+}
+
+async function writeImportedText(
   text: string,
   fileName: string,
   projectPath: string,
-  protocol: 'openai' | 'gemini',
-  model: EmbeddingModel,
+  chunks: string[],
+  embedding: EmbeddingVectors | undefined,
   materialRole: KnowledgeMaterialRole,
-  options?: KnowledgeImportOptions,
-): Promise<{ success: boolean; docId?: string; chunkCount?: number; replaced?: string[]; error?: string; errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED }> {
-  try {
-    if (!text.trim()) return { success: false, error: 'KNOWLEDGE_BASE_TEXT_EMPTY' }
-
-    await ensureMigration(projectPath)
-    if (!knowledgeStoreSupportsCommits(projectPath)) return { success: false, error: 'KNOWLEDGE_BASE_VOLUME_UNSUPPORTED' }
-
-    const docId = randomUUID()
-
-    const embeddingOptions = normalizeEmbeddingOptions(model.embeddingOptions)
-    const chunks = chunkText(text, embeddingOptions.chunkSize, embeddingOptions.chunkOverlap)
-    const chapterMeta = parseChapterMetaFromFileName(fileName)
-
-    let vectors: number[][] | undefined
-    if (
-      hasRequiredApiKey(model)
-      && options?.mode !== 'fts-only'
-      && await canWriteIncrementalVectors(projectPath)
-    ) {
-      try {
-        vectors = await generateEmbeddings(chunks, protocol, model, model.embeddingOptions?.batchSize)
-      } catch (e) {
-        if (e instanceof EmbeddingResponseValidationError) throw e
-        console.warn('[AI Novel KB] importText Embedding 失败，降级 FTS-only:', e)
-      }
-    }
-
-    writeKnowledgeCopy(getProjectDataRoot(projectPath), docId, {
-      content: text, indexedHash: createHash('sha256').update(text).digest('hex'), edited: false, indexDirty: false,
-    })
-
-    const result = await addChunks(
-      projectPath,
-      docId,
-      fileName,
-      chunks,
-      vectors ? { vectors, embeddingSpace: embeddingSpaceFor(protocol, model) } : undefined,
-      `${KNOWLEDGE_COPY_MARKER}${docId}`,
-      { ...(chapterMeta ?? {}), corpusKind: 'project-knowledge', materialRole, supersedes: options?.supersedes ?? (() => false) },
-    )
-    if (!result.success) {
-      return { success: false, error: result.error }
-    }
-    return { success: true, docId, chunkCount: chunks.length, replaced: result.removed }
-  } catch (error) {
-    return { success: false, ...knowledgeFailureDetails(error) }
-  }
+  supersedes: (document: DocumentInfo) => boolean,
+): Promise<KnowledgeImportResult> {
+  const docId = randomUUID()
+  writeKnowledgeCopy(getProjectDataRoot(projectPath), docId, {
+    content: text, indexedHash: createHash('sha256').update(text).digest('hex'), edited: false, indexDirty: false,
+  })
+  const result = await addImportedChunks(projectPath, docId, fileName, chunks, embedding, `${KNOWLEDGE_COPY_MARKER}${docId}`,
+    { ...parseChapterMetaFromFileName(fileName), corpusKind: 'project-knowledge', materialRole, supersedes })
+  return result.success
+    ? { success: true, docId, chunkCount: chunks.length, replaced: result.removed }
+    : { success: false, error: result.error }
 }
 
 export async function importText(
@@ -310,17 +321,17 @@ export async function importText(
   protocol: 'openai' | 'gemini',
   model: EmbeddingModel,
   materialRole: KnowledgeMaterialRole,
-  options?: KnowledgeImportOptions,
-): Promise<{ success: boolean; docId?: string; chunkCount?: number; replaced?: string[]; error?: string; errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED }> {
-  return importTextInternal(
-    text,
-    fileName,
-    projectPath,
-    protocol,
-    model,
-    materialRole,
-    options,
-  )
+  options: KnowledgeImportGuard & { supersedes?: (document: DocumentInfo) => boolean } = {},
+): Promise<KnowledgeImportResult> {
+  try {
+    const failure = await importFailure(text, projectPath)
+    if (failure) return failure
+    const chunks = importedChunks(text, model)
+    const embedding = await embedImportedChunks(projectPath, chunks, protocol, model, options)
+    return await writeImportedText(text, fileName, projectPath, chunks, embedding, materialRole, options.supersedes ?? (() => false))
+  } catch (error) {
+    return { success: false, ...knowledgeFailureDetails(error) }
+  }
 }
 
 function numberedFileName(fileName: string, number: number): string {
@@ -383,10 +394,16 @@ export async function importPlanningMaterial(
   model: EmbeddingModel,
   linkedChapters: ReadonlyMap<string, number>,
   replaces: readonly PlanningReplacement[],
-): ReturnType<typeof importText> {
+  guard?: KnowledgeImportGuard,
+): Promise<KnowledgeImportResult> {
   try {
-    await ensureMigration(projectPath)
-    return await withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
+    const failure = await importFailure(text, projectPath)
+    if (failure) return failure
+    const root = getProjectDataRoot(projectPath)
+    const alreadyStored = await withKnowledgeSourceGate(root, async () => (await planningMaterialShelf(projectPath, linkedChapters)).stored(fileName, text))
+    const chunks = importedChunks(text, model)
+    const embedding = alreadyStored ? undefined : await embedImportedChunks(projectPath, chunks, protocol, model, guard)
+    return await withKnowledgeSourceGate(root, async () => {
       const shelf = await planningMaterialShelf(projectPath, linkedChapters)
       const superseded = new Set(shelf.copies(document => replaces.some(({ id }) => id === document.id))
         .filter(({ document, readable, contentHash }) => readable && replaces.some(confirmed => confirmed.id === document.id && confirmed.contentHash === contentHash))
@@ -405,8 +422,7 @@ export async function importPlanningMaterial(
       const taken = new Set(shelf.documents.filter(document => !superseded.has(document.id)).map(document => document.fileName))
       let freeName = fileName
       for (let number = 2; taken.has(freeName); number += 1) freeName = numberedFileName(fileName, number)
-      return importText(text, freeName, projectPath, protocol, model, 'author-material',
-        { mode: 'fts-only', supersedes: document => superseded.has(document.id) })
+      return writeImportedText(text, freeName, projectPath, chunks, embedding, 'author-material', document => superseded.has(document.id))
     })
   } catch (error) {
     return { success: false, ...knowledgeFailureDetails(error) }
@@ -523,8 +539,7 @@ async function performReferenceTextImport(
     assertAuthority()
     const projectDb = getProjectDb()
     if (!projectDb) return { success: false, error: 'PROJECT_NOT_OPEN' }
-    const embeddingOptions = normalizeEmbeddingOptions(model.embeddingOptions)
-    const chunks = chunkText(text, embeddingOptions.chunkSize, embeddingOptions.chunkOverlap)
+    const chunks = importedChunks(text, model)
     const contentHash = createHash('sha256').update(text, 'utf8').digest('hex')
     const chunkSetHash = hashCanonicalChunkSet(chunks)
     const keyHash = createHash('sha256').update(stableKey, 'utf8').digest('hex')
@@ -587,35 +602,9 @@ async function performReferenceTextImport(
       WHERE document_id = ?
     `).run(documentId)
 
-    let vectors: number[][] | undefined
-    if (hasRequiredApiKey(model)) {
-      try {
-        vectors = await generateEmbeddings(
-          chunks,
-          protocol,
-          model,
-          model.embeddingOptions?.batchSize,
-          assertAuthority,
-        )
-      } catch (error) {
-        assertAuthority()
-        if (error instanceof EmbeddingResponseValidationError) throw error
-        console.warn('[AI Novel KB] reference import embedding failed; using FTS-only:', error)
-      }
-      assertAuthority()
-    }
-    const result = await addChunks(
-      projectPath,
-      documentId,
-      fileName,
-      chunks,
-      vectors ? { vectors, embeddingSpace: embeddingSpaceFor(protocol, model) } : undefined,
-      undefined,
-      {
-        ...parseChapterMetaFromFileName(fileName),
-        corpusKind: 'reference',
-      },
-    )
+    const embedding = await embedImportedChunks(projectPath, chunks, protocol, model, { assertActive: assertAuthority })
+    const result = await addImportedChunks(projectPath, documentId, fileName, chunks, embedding, undefined,
+      { ...parseChapterMetaFromFileName(fileName), corpusKind: 'reference' })
     if (!result.success) return { success: false, error: result.error }
     try {
       assertAuthority()
@@ -730,28 +719,21 @@ export async function backfillVectors(
       return { success: false, processed: 0, failed: 0, error: 'EMBEDDING_MODEL_NOT_CONFIGURED' }
     }
     const space = embeddingSpaceFor(protocol, model)
-    const canonical = await getCanonicalChunksForEmbeddingRebuild(projectPath)
-    if (canonical.length === 0) {
-      return { success: true, processed: 0, failed: 0 }
-    }
+    const probe = await getEmbeddingProbeChunk(projectPath, space)
+    if (!probe) return { success: true, processed: 0, failed: 0 }
 
     const probeVectors = await generateEmbeddings(
-      [canonical[0].text],
+      [probe.text],
       protocol,
       model,
       model.embeddingOptions?.batchSize,
     )
     if (probeVectors.length !== 1) {
-      return {
-        success: false,
-        processed: 0,
-        failed: canonical.length,
-        error: 'EMBEDDING_RESPONSE_INVALID',
-      }
+      return { success: false, processed: 0, failed: 1, error: 'EMBEDDING_RESPONSE_INVALID' }
     }
     const planned = await planEmbeddingRebuild(projectPath, space, probeVectors[0])
     if (!planned.success) {
-      return { success: false, processed: 0, failed: canonical.length, error: planned.error }
+      return { success: false, processed: 0, failed: 1, error: planned.error }
     }
 
     const { plan } = planned
@@ -766,7 +748,7 @@ export async function backfillVectors(
     }
 
     const vectorsById = new Map<string, number[]>()
-    const probeTarget = plan.chunks.find(chunk => chunk.id === canonical[0].id)
+    const probeTarget = plan.chunks.find(chunk => chunk.id === probe.id)
     if (probeTarget) vectorsById.set(probeTarget.id, probeVectors[0])
     const remaining = plan.chunks.filter(chunk => !vectorsById.has(chunk.id))
     if (remaining.length > 0) {
@@ -787,7 +769,8 @@ export async function backfillVectors(
       for (const [index, vector] of vectors.entries()) vectorsById.set(remaining[index].id, vector)
     }
 
-    const result = await rebuildPlannedEmbeddingSpace(
+    const write = plan.mode === 'append' ? appendPlannedEmbeddings : rebuildPlannedEmbeddingSpace
+    const result = await write(
       projectPath,
       plan,
       plan.chunks.map(chunk => ({ id: chunk.id, vector: vectorsById.get(chunk.id)! })),

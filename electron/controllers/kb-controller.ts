@@ -178,6 +178,16 @@ function registerKnowledgeBaseHandler<Args extends unknown[]>(
   })
 }
 
+const planningImports = new Map<string, Set<AbortController>>()
+
+async function cancellablePlanningImport<T>(projectPath: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+  const running = planningImports.get(projectPath) ?? new Set()
+  const cancellation = new AbortController()
+  planningImports.set(projectPath, running.add(cancellation))
+  try { return await run(cancellation.signal) }
+  finally { running.delete(cancellation) }
+}
+
 export function registerKBController() {
   registerKnowledgeBaseHandler('kb:import-text', async (_event, text: string, fileName: string, expectedProjectPath: string) => {
     const projectPath = requireProjectPath(expectedProjectPath)
@@ -186,6 +196,7 @@ export function registerKBController() {
     const model = embConfig?.model ?? UNCONFIGURED_EMBEDDING_MODEL
     const chapters = FinalizationRepository.knowledgeDocumentChapters()
     return knowledgeBaseLoader.run((kb) => kb.importText(text, fileName, projectPath, protocol, model, 'finalized-chapter', {
+      assertActive: () => requireProjectPath(projectPath),
       supersedes: document => document.fileName === fileName && knowledgeDocumentRole(document, chapters) === 'finalized-chapter',
     }))
   })
@@ -200,7 +211,7 @@ export function registerKBController() {
     const embConfig = getEmbeddingConfig()
     const protocol = embConfig?.protocol ?? 'openai'
     const model = embConfig?.model ?? UNCONFIGURED_EMBEDDING_MODEL
-    return knowledgeBaseLoader.run((kb) => kb.importPlanningMaterial(
+    return cancellablePlanningImport(projectPath, signal => knowledgeBaseLoader.run((kb) => kb.importPlanningMaterial(
       text,
       fileName,
       projectPath,
@@ -208,7 +219,13 @@ export function registerKBController() {
       model,
       FinalizationRepository.knowledgeDocumentChapters(),
       replaces,
-    ))
+      { assertActive: () => requireProjectPath(projectPath), signal },
+    )))
+  })
+
+  registerKnowledgeBaseHandler('kb:cancel-planning-import', (_event, expectedProjectPath: string) => {
+    for (const cancellation of planningImports.get(requireProjectPath(expectedProjectPath)) ?? []) cancellation.abort()
+    return { success: true }
   })
 
   registerKnowledgeBaseHandler('kb:import-reference-text', async (

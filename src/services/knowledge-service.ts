@@ -135,3 +135,7 @@ export async function importPlanningMaterial(
     replaces,
   )
 }
+
+export async function cancelPlanningImport(projectSession: ProjectSessionContext): Promise<void> {
+  await ipc.invokeWithProjectSession(projectSession, 'kb:cancel-planning-import', projectSession.projectPath)
+}
