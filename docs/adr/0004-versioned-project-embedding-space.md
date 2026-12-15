@@ -2,6 +2,15 @@
 
 每个项目同一时刻只激活一个有版本的嵌入空间，空间身份包含模型指纹、向量维度、比较语义和索引代际；同一向量集合不得混入不同空间的数据。写入前必须验证批次数量、统一维度和全部有限数值，首次向量按实际维度创建 schema。模型或维度变化时不得追加、删除旧表或静默转换，而是保留旧代际、维持全文检索并标记需要重建；新代际完成验证后才能原子切换为 active，避免跨模型语义污染和用户数据损坏。
 
+检索一律把字词名次和向量名次融合（#1312，2026-12-15 修订）。规范块表是字词检索的唯一来源，永远参与；向量只对 active 且身份匹配的空间使用，是加速层，不再是「有结果就不查字词」的完整答案。只靠字词命中的段落（专有名词、人名、作者自造的词）因此不会被向量前几名挤掉，没有向量的块也照样能被查到。
+
+- 融合用名次倒数和（RRF），k = 60，写在 `src/shared/knowledge-recall.ts`，写作快照（`searchHits`）和知识库页查找（`searchInternal`）共用。用名次而不用分数，是因为向量距离分与字词的 BM25 分不在同一尺度上。
+- 同分时按意思召回的排前，再按各自原名次，结果确定。
+- 每段的分数沿用它的来源：向量命中保留 1/(1+距离)，只有字词命中的仍是 0.5。提示词里「相关度」的写法因此不变；排序以融合名次为准，下游不按分数重排。
+- 查询切不出任何字词、而向量已有结果时，字词一侧不参与，免得「全部匹配」的空条件把全库按文本序混进来。
+- 两个读点的失败语义不变：写作快照对空间不匹配照旧报 `SPACE_NOT_MATCHED`，由调用方改用纯字词重试；知识库页查找向量出错时只用字词结果，字词出错时只用向量结果。
+- 本次只改读法。无向量写入撤销 active 的降级规则（下文 `registryWithNoActiveGeneration` 等条）暂不动，由后续 PR 删除。
+
 ## 界面组件口径（注释清理 #852 第 5 个 PR，src/components）
 
 ### `src/components/pages/knowledge-rebuild-presentation.ts`
@@ -71,6 +80,7 @@
 - `excluded`：一个扁平的 NOT IN：逐个 `!=` 再用 AND 串起来，长篇补写时上千项会让 LanceDB 原生栈溢出，直接崩掉主进程。
 - `recallGenerationKnowledgeCandidates`：只读候选的 id、正文和分数，不做整篇文档的完整性核对：重排丢掉的候选不该让取材失败。
 - `freezeGenerationKnowledge`：按选中的 id 冻结快照；召回之后知识库变过（含作者保存了选中文档的副本）就返回 null，由调用方重新取材。
+- `searchHits`：写作快照的召回把向量名次与字词名次按块 id 融合，两边各自先查重块（`DUPLICATE_CHUNK`）。
 - `verifyGenerationKnowledge`：复核须重读精确 ID，不能重新检索或按名称追随替代文档。（原文：Re-read exact IDs, never re-search or follow a replacement by name.）
 
 ### `electron/services/knowledge-base-migration-error.ts`
@@ -128,7 +138,7 @@
 - `removeDocument`：删除文档及其在所有嵌入空间中的块，不删除任何表。
 - `remainingTableNames`：LanceDB 不能跨代原子删除，须证明已登记及孤立代都无残行才确认幂等结果。（原文：LanceDB cannot atomically delete across physical generations. A retry is safe only after proving that every registered and orphan generation has reached the same zero-row postcondition.）
 - `clearAll`：清空整个项目知识库。该函数是用户明确触发的清空操作，因而会删除所有代际。
-- `search`：统一检索入口 — 仅对当前 active 且身份匹配的空间使用向量，其他情况安全降级 FTS。
+- `search`：统一检索入口 — 字词名次与向量名次融合；向量只来自当前 active 且身份匹配的空间，其他情况只有字词名次。
 - 文件名只是标签，不当路径校验；只拒绝绝对路径，免得带出本机目录。
 - `complete`：回填中的 building 代可有有限前缀，活动及非活动登记均代表完成，未登记行视为崩溃残留。（原文：A building generation is intentionally allowed to contain a bounded prefix while backfill is running. Active/inactive registry entries are durable completion markers; unregistered rows are crash residue.）
 
