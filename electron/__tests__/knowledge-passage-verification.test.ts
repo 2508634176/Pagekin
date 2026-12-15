@@ -88,6 +88,27 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
     await expect(verify(snapshot)).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')
   })
 
+  it.each([1, 2] as const)('notices a later material whose copy disappears while an earlier one is being checked (version %s)', async version => {
+    await importMaterial('潮钟每逢大潮自鸣三声。', USED)
+    await importMaterial('潮钟之外另有一口哑钟。', OTHER)
+    const captured = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '潮钟' })
+    expect(new Set(captured.items.map(item => item.documentId)).size).toBe(2)
+    const lstat = fs.promises.lstat
+    let checked = 0
+    const spy = vi.spyOn(fs.promises, 'lstat').mockImplementation((async (file: fs.PathLike) => {
+      const stat = await lstat(file)
+      if (String(file).endsWith('.json') && checked++ === 0) {
+        const others = fs.readdirSync(path.dirname(String(file))).filter(name => name !== path.basename(String(file)))
+        expect(others).toHaveLength(1)
+        fs.rmSync(path.join(path.dirname(String(file)), others[0]!))
+      }
+      return stat
+    }) as typeof fs.promises.lstat)
+    try {
+      await expect(verify(version === 1 ? captured : asVersion2(captured, 3))).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')
+    } finally { spy.mockRestore() }
+  })
+
   it('passes without passages whatever the library does, even when the library cannot be read', async () => {
     const { snapshot } = await usedPassage()
     const searched: GenerationKnowledgeSnapshotV2 = { ...snapshot, passages: [] }

@@ -84,7 +84,7 @@ async function readStable<T>(root: string, read: (reader: Reader) => Promise<T>)
   }
 }
 interface SourceDocument { kind: KnowledgeCorpusKind; fileName: string; ordered: Row[]; chunkSetHash: string }
-type SourceDocuments = (documentId: string) => SourceDocument | 'stale' | 'incomplete'
+type SourceDocuments = (documentId: string) => Promise<SourceDocument | 'stale' | 'incomplete'>
 async function rowsBy(table: Table, column: 'id' | 'docId', values: readonly unknown[]): Promise<Map<string, Row[]>> {
   const found = new Map<string, Row[]>(values.filter(value => typeof value === 'string').map(value => [value, []]))
   if (found.size) {
@@ -94,16 +94,15 @@ async function rowsBy(table: Table, column: 'id' | 'docId', values: readonly unk
 }
 async function sourceDocuments(reader: Reader, documentIds: readonly unknown[]): Promise<SourceDocuments> {
   const documents = await rowsBy(reader.documents!, 'id', documentIds), chunks = await rowsBy(reader.chunks!, 'docId', documentIds)
-  const single = [...documents.values()].filter(rows => rows.length === 1).map(([row]) => ({ id: row.id, filePath: row.filePath }))
-  const stale = new Set((await staleCopyDocuments(reader.root, single)).map(doc => doc.id))
   const read = new Map<string, ReturnType<SourceDocuments>>()
   return documentId => {
-    const known = read.get(documentId) ?? (stale.has(documentId) ? 'stale' : sourceDocument(documents.get(documentId)!, chunks.get(documentId)!))
-    read.set(documentId, known)
-    return known
+    const document = read.get(documentId) ?? sourceDocument(reader, documents.get(documentId)!, chunks.get(documentId)!)
+    read.set(documentId, document)
+    return document
   }
 }
-function sourceDocument(docs: Row[], chunks: Row[]): SourceDocument | 'incomplete' {
+async function sourceDocument(reader: Reader, docs: Row[], chunks: Row[]): Promise<SourceDocument | 'stale' | 'incomplete'> {
+  if (docs.length === 1 && (await staleCopyDocuments(reader.root, docs.map(doc => ({ id: doc.id, filePath: doc.filePath })))).length) return 'stale'
   const ordered = chunks.sort((a, b) => integer(a.chunkIndex) - integer(b.chunkIndex))
   if (docs.length !== 1 || !ordered.length || integer(docs[0].chunkCount) !== ordered.length) return 'incomplete'
   const fileName = string(docs[0].fileName), kind = corpus(docs[0].corpusKind)
@@ -112,11 +111,11 @@ function sourceDocument(docs: Row[], chunks: Row[]): SourceDocument | 'incomplet
       || corpus(item.corpusKind) !== kind || string(item.fileName) !== fileName || typeof item.text !== 'string')) return 'incomplete'
   return { kind, fileName, ordered, chunkSetHash: hash(JSON.stringify(ordered.map(item => item.text))) }
 }
-function sourceItem(reader: Reader, documents: SourceDocuments, row: Row, score: number): GenerationKnowledgeItem {
+async function sourceItem(reader: Reader, documents: SourceDocuments, row: Row, score: number): Promise<GenerationKnowledgeItem> {
   const chunkId = string(row.id), documentId = string(row.docId), text = string(row.text), fileName = string(row.fileName)
   const chunkIndex = integer(row.chunkIndex), kind = corpus(row.corpusKind)
   if (kind === 'reference' || !Number.isFinite(score)) fail('INELIGIBLE_SOURCE')
-  const document = documents(documentId)
+  const document = await documents(documentId)
   if (document === 'stale') return fail('SOURCE_STALE')
   if (document === 'incomplete') return fail('DOCUMENT_INCOMPLETE')
   const { ordered } = document
@@ -183,7 +182,7 @@ export async function captureGenerationKnowledge(input: KnowledgeSearch): Promis
   return readStable(input.projectStorageRoot, async reader => {
     const snapshot = emptySnapshot(reader, input.query, topK)
     const hits = await searchHits(reader, input, topK), documents = await sourceDocuments(reader, hits.map(hit => hit.row.docId))
-    snapshot.items = hits.map(hit => sourceItem(reader, documents, hit.row, hit.score))
+    for (const hit of hits) snapshot.items.push(await sourceItem(reader, documents, hit.row, hit.score))
     snapshot.state = snapshot.items.length ? 'stored' : 'empty'
     return snapshot
   })
@@ -211,7 +210,7 @@ export async function freezeGenerationKnowledge(input: {
       for (const pick of input.picks) {
         const rows = picked.get(pick.chunkId)!
         if (rows.length !== 1) fail('SOURCE_STALE')
-        snapshot.items.push(sourceItem(reader, documents, rows[0], pick.score))
+        snapshot.items.push(await sourceItem(reader, documents, rows[0], pick.score))
       }
     } catch (error) {
       if (error instanceof Error && error.message === 'GENERATION_KNOWLEDGE_SOURCE_STALE') return null
@@ -235,7 +234,7 @@ async function verifyWholeLibrary(projectStorageRoot: string, expected: Generati
     const documents = await sourceDocuments(reader, [...chunks.values()].flat().map(row => row.docId))
     for (const item of expected.items) {
       const rows = chunks.get(string(item.chunkId))!
-      const current = rows.length === 1 ? sourceItem(reader, documents, rows[0], item.score) : undefined
+      const current = rows.length === 1 ? await sourceItem(reader, documents, rows[0], item.score) : undefined
       if (!current || !isDeepStrictEqual(item.rank === undefined ? current : { ...current, rank: item.rank }, item)) fail('SOURCE_STALE')
     }
   })
@@ -247,7 +246,7 @@ async function verifyPassages(projectStorageRoot: string, { passages }: Generati
     if (!reader.chunks) fail('SOURCE_STALE')
     const documentIds = [...new Set(passages.map(passage => passage.documentId))], documents = await sourceDocuments(reader, documentIds)
     for (const documentId of documentIds) {
-      const document = documents(documentId)
+      const document = await documents(documentId)
       if (typeof document === 'string' || document.kind === 'reference') return fail('SOURCE_STALE')
       for (const passage of passages.filter(item => item.documentId === documentId)) {
         const chunk = document.ordered.find(item => item.id === passage.chunkId)
