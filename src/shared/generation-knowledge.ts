@@ -52,6 +52,11 @@ export function knowledgeSources(snapshot: GenerationKnowledgeSnapshot): { sourc
   const passages = snapshot.version === 1 ? snapshot.items : snapshot.passages.map(passage => ({ ...passage, revision: 1 }))
   return passages.map(passage => ({ sourceId: knowledgeSourceId(passage), revision: passage.revision, text: passage.text }))
 }
+export function knowledgeInPrompt(snapshot: GenerationKnowledgeSnapshot, included: readonly { sourceId: string }[] | undefined): GenerationKnowledgeSnapshot {
+  if (snapshot.version === 1 || !included) return snapshot
+  const used = new Set(included.map(source => source.sourceId))
+  return { ...snapshot, passages: snapshot.passages.filter(passage => used.has(knowledgeSourceId(passage))) }
+}
 export function knowledgeLaneOf(
   document: KnowledgeRoleEvidence, linkedChapters: ReadonlyMap<string, number>, chapterNumber: number,
 ): KnowledgeLane | null {

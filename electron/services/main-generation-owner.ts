@@ -35,7 +35,7 @@ import { CharacterProposalService } from './character-proposal-service'
 import { proveCharacterProposal } from './generation-character-proposal-proof'
 import { compareGenerationSourceBindings, planningBlueprintSourceHash, PROJECT_CORE_NON_SOURCE_COLUMNS, recordedModelName } from './generation-source-binding'
 import { isKnowledgeQuery } from '../../src/shared/knowledge-query'
-import type { GenerationKnowledgeSnapshot, GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
+import { knowledgeInPrompt, type GenerationKnowledgeSnapshot, type GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
 import type { PrepareDraftContextRequest, PreparedDraftContext } from '../../src/shared/generation-owner-contract'
 import { FinalizedCharacterGeneration } from './finalized-character-generation'
 import type { FinalizedCharacterGenerationCommit } from '../../src/shared/finalized-character-generation'
@@ -1004,6 +1004,10 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const model = deps.loadModel(modelReceipt(run.binding).modelId)
     return model ? { kind: 'budget', budget: resolveMaterialBudget(model, (manifest.policy as MainGenerationPolicy).budget.maxOutputPerRequest) } : undefined
   }
+  const readKnowledgeInPrompt = (handle: MainGenerationRunHandle): GenerationKnowledgeSnapshot | undefined => {
+    const { knowledgeSnapshot, materialDecision } = requireRun(handle).binding.sourceManifest
+    return knowledgeSnapshot ? knowledgeInPrompt(knowledgeSnapshot as GenerationKnowledgeSnapshot, (materialDecision as MaterialDecisionReceipt | undefined)?.included) : undefined
+  }
   const readContext = (handle: MainGenerationRunHandle): GenerationRecoveryContext => {
     const run = requireRun(handle), manifest = run.binding.sourceManifest, composition = repository.isPrivatePlanningHistory(run.runId) ? null : repository.readVisibleComposition(run.runId)
     const plotOutline = repository.readPlotOutline(run.runId)
@@ -1687,7 +1691,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     commitReview: (request: ReviewGenerationCommitRequest) => reviewRevisions.commitReview(request, assertSourcesCurrent),
     commitRevision: (request: RevisionGenerationCommitRequest) => reviewRevisions.commitRevision(request, assertSourcesCurrent),
     readReviewRevisionRecovery, listRecovery, findBlueprintRecovery, setRecoveryAbandoned,
-    readContext, readBatch, prepareDraftContext, preparedKnowledge, draftPreparationBinding, retryDraftShortOutline,
+    readContext, knowledgeInPrompt: readKnowledgeInPrompt, readBatch, prepareDraftContext, preparedKnowledge, draftPreparationBinding, retryDraftShortOutline,
     beginBatch: (request: BeginGenerationBatchRequest) => {
       assertGenerationBatchIntent(request)
       const { mode, range, targetUnits, ...intent } = request

@@ -46,9 +46,10 @@ import { expectLoggedCode } from './logged-ipc-code'
 import { expectEndedWith } from '../../../src/stores/__tests__/run-failure-expect'
 import { WritingStatsLedger, installWritingStatsLedger } from '../../services/writing-stats-ledger'
 import { countDraftUnits } from '../../../src/shared/draft-units'
-import { authorKnowledgeQuery } from '../../../src/shared/knowledge-query'
+import { textKnowledgeQuery } from '../../../src/shared/knowledge-query'
 import type { KnowledgeMaterialRole } from '../../../src/shared/knowledge-document-role'
-import { addChunks, getConnection } from '../../vector-store'
+import { addChunks, getConnection, writeKnowledgeCopy } from '../../vector-store'
+import { knowledgeSourceId, type KnowledgePassage } from '../../../src/shared/generation-knowledge'
 
 const model: ModelProfile = { id: 'fixture', name: '合成模型', provider: 'openai', protocol: 'openai', modelName: 'gpt-4.1',
   baseUrl: 'https://api.openai.com/v1', apiKey: 'synthetic-only', maxTokens: 1024, temperature: 0.7, purposes: ['generation'] }
@@ -57,11 +58,13 @@ let root: string, session: ProjectSessionContext
 let openedProject: ReturnType<typeof projectAccess.createProject>
 const request: BeginGenerationRequest = { operation: 'draft', uiActionNonce: 'click', modelId: 'fixture',
   selectedDraftIds: [], selectedFinalizedDraftIds: [], promptKeys: ['first_chapter_draft'], skillStages: [], output: 'visible-text' }
-const materialDecision = (prompt = '合成初始提示词'): NonNullable<BeginGenerationRequest['materialDecision']> => ({
+const materialDecision = (prompt = '合成初始提示词', used: readonly KnowledgePassage[] = []): NonNullable<BeginGenerationRequest['materialDecision']> => ({
   version: 1, verdict: 'admitted', promptHash: textHash(prompt),
-  capacity: { maxInputUnits: 18_000, methodVersion: 'utf8-bytes-v1', admittedUnits: 12 },
+  capacity: { maxInputUnits: 18_000, methodVersion: 'utf8-bytes-v1', admittedUnits: 12 + used.length },
   coverage: { required: 1, included: 1, complete: true },
-  included: [{ sourceId: 'author:required', revision: 1, contentHash: 'a'.repeat(64), category: 'author', required: true, units: 12 }],
+  included: [{ sourceId: 'author:required', revision: 1, contentHash: 'a'.repeat(64), category: 'author', required: true, units: 12 },
+    ...used.map(passage => ({ sourceId: knowledgeSourceId(passage), revision: 1, contentHash: textHash(passage.text), category: 'reference' as const, required: false, units: 1 }))
+      .sort((left, right) => left.sourceId < right.sourceId ? -1 : 1)],
   omitted: [],
 })
 beforeAll(() => {
@@ -262,7 +265,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
   async function prepareDraft() {
     getProjectDb()!.exec("INSERT INTO blueprints(chapter_number,title) VALUES(1,'灯塔')")
     const preparation = await invoke('generation:prepare-draft-context', { chapterNumber: 1, modelId: model.id,
-      promptKeys: request.promptKeys, skillStages: [], authorInputs: draftInputs, query: authorKnowledgeQuery('灯塔'), selectedDraftIds: [] })
+      promptKeys: request.promptKeys, skillStages: [], authorInputs: draftInputs, query: textKnowledgeQuery('灯塔'), selectedDraftIds: [] })
     const selection = { ...request, operation: 'chapter-draft', chapterNumber: 1, authorInputs: draftInputs,
       selectedBlueprintChapterNumbers: [1, 2, 3, 4, 5, 6], preparationId: preparation.preparationId,
       materialDecision: materialDecision() }
@@ -316,7 +319,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     const selectedId = await create(1), archivedId = await create(2)
     database.prepare("UPDATE drafts_all SET status='archived' WHERE id=?").run(archivedId)
     const prepareRequest = { chapterNumber: 2, modelId: model.id, promptKeys: ['next_chapter_draft'],
-      skillStages: [], authorInputs: draftInputs, query: authorKnowledgeQuery('灯塔'), selectedDraftIds: [selectedId] }
+      skillStages: [], authorInputs: draftInputs, query: textKnowledgeQuery('灯塔'), selectedDraftIds: [selectedId] }
     const selectionFor = (preparationId: string): BeginGenerationRequest => ({ ...request, chapterNumber: 2,
       promptKeys: prepareRequest.promptKeys, authorInputs: draftInputs, selectedDraftIds: [selectedId],
       operation: 'chapter-draft', uiActionNonce: '明确开始', selectedBlueprintChapterNumbers: [2, 3, 4, 5, 6, 7], preparationId,
@@ -354,7 +357,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     getProjectDb()!.exec("INSERT INTO blueprints(chapter_number,title) VALUES(3,'夜探')")
 
     const preparation = await invoke('generation:prepare-draft-context', { chapterNumber: 3, modelId: model.id,
-      promptKeys: ['next_chapter_draft'], skillStages: [], authorInputs: draftInputs, query: authorKnowledgeQuery('钟楼'), selectedDraftIds: [] })
+      promptKeys: ['next_chapter_draft'], skillStages: [], authorInputs: draftInputs, query: textKnowledgeQuery('钟楼'), selectedDraftIds: [] })
 
     expect(preparation.knowledgeSnapshot.passages.map(passage => passage.fileName).sort())
       .toEqual(['第1章 雾港.txt', '第2章 旧信.txt', '钟楼设定.md'])
@@ -365,7 +368,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     const linkLaterChapter = await finalizeIntoKnowledge(4, '钟楼暗格', '沈砚在钟楼暗格里找到铜钥匙。', false, false)
     getProjectDb()!.exec("INSERT INTO blueprints(chapter_number,title) VALUES(3,'夜探')")
     const preparation = await invoke('generation:prepare-draft-context', { chapterNumber: 3, modelId: model.id,
-      promptKeys: request.promptKeys, skillStages: [], authorInputs: draftInputs, query: authorKnowledgeQuery('钟楼'), selectedDraftIds: [] })
+      promptKeys: request.promptKeys, skillStages: [], authorInputs: draftInputs, query: textKnowledgeQuery('钟楼'), selectedDraftIds: [] })
     expect(preparation.knowledgeSnapshot.passages.map(passage => passage.fileName)).toContain('第4章 钟楼暗格.txt')
     linkLaterChapter()
 
@@ -381,7 +384,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     const linkLaterChapter = await finalizeIntoKnowledge(4, '钟楼暗格', '沈砚在钟楼暗格里找到铜钥匙。', false, false)
     getProjectDb()!.exec("INSERT INTO blueprints(chapter_number,title) VALUES(3,'夜探')")
     const preparation = await invoke('generation:prepare-draft-context', { chapterNumber: 3, modelId: model.id,
-      promptKeys: request.promptKeys, skillStages: [], authorInputs: draftInputs, query: authorKnowledgeQuery('钟楼'), selectedDraftIds: [] })
+      promptKeys: request.promptKeys, skillStages: [], authorInputs: draftInputs, query: textKnowledgeQuery('钟楼'), selectedDraftIds: [] })
     let entered!: () => void, release!: () => void
     const holding = new Promise<void>(resolve => { entered = resolve })
     const released = new Promise<void>(resolve => { release = resolve })
@@ -399,16 +402,17 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     expect(fetch).not.toHaveBeenCalled()
   })
   const prepareChapter = (chapterNumber: number, query: string) => invoke('generation:prepare-draft-context', { chapterNumber, modelId: model.id,
-    promptKeys: request.promptKeys, skillStages: [], authorInputs: draftInputs, query: authorKnowledgeQuery(query), selectedDraftIds: [] })
-  function chapterThree(preparationId: string) {
+    promptKeys: request.promptKeys, skillStages: [], authorInputs: draftInputs, query: textKnowledgeQuery(query), selectedDraftIds: [] })
+  function chapterThree(preparationId: string, used: readonly KnowledgePassage[]) {
     const prompt = '根据资料继续故事。'
     const selection = { ...request, operation: 'chapter-draft', chapterNumber: 3, authorInputs: draftInputs,
-      selectedBlueprintChapterNumbers: [3, 4, 5, 6, 7, 8], preparationId, materialDecision: materialDecision(prompt) }
+      selectedBlueprintChapterNumbers: [3, 4, 5, 6, 7, 8], preparationId, materialDecision: materialDecision(prompt, used) }
     const write = async () => {
       const run = await invoke('generation:begin', selection)
       const result = await invoke('generation:execute', { handle: run.handle, invocationNonce: '正文', task: { purpose: 'chapter-draft', output: 'visible-text', messages: [{ role: 'user', content: prompt }] } })
       await invoke('generation:compose-visible', run.handle, [result.run.artifacts[0].artifactId], textHash(result.outcome.content), 'draft-visible-v1')
-      return () => invoke('generation:commit-draft', { handle: run.handle, expectedCompositionHash: textHash(result.outcome.content), chapterNumber: 3, source: 'write' })
+      const save = Object.assign(() => invoke('generation:commit-draft', { handle: save.handle, expectedCompositionHash: textHash(result.outcome.content), chapterNumber: 3, source: 'write' }), { handle: run.handle })
+      return save
     }
     return { selection, write }
   }
@@ -419,7 +423,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     const preparation = await prepareChapter(3, '钟楼')
     expect(preparation.knowledgeSnapshot.passages.map(passage => [passage.lane, passage.fileName]))
       .toEqual([['author', `第${unlinkedChapter}章 钟楼暗格.txt`], ['history', '第2章 旧信.txt']])
-    const { selection, write } = chapterThree(preparation.preparationId)
+    const { selection, write } = chapterThree(preparation.preparationId, preparation.knowledgeSnapshot.passages)
     const draftCount = () => getProjectDb()!.prepare('SELECT COUNT(*) FROM drafts WHERE chapter_number=3').pluck().get()
     return { selection, write, linkMaterial, draftCount }
   }
@@ -430,6 +434,32 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     expect((await importKnowledgeText('钟楼旁有一座石桥。', '石桥.md')).success).toBe(true)
     expect((await save()).content).toBe('沈砚登上钟楼，数到第九层。')
     expect(draftCount()).toBe(1)
+  })
+  describe.each([['当场保存', false], ['重开作品、恢复运行后保存', true]])('写章途中改了资料副本，%s', (_name, reopened) => {
+    it.each([['没进提示词', '石桥.md', true], ['进了提示词', '钟楼设定.md', false]])('%s的资料', async (_kind, editedFile, saves) => {
+      stream('沈砚登上钟楼，数到第九层。')
+      const texts = { '钟楼设定.md': '钟楼建于旧城北岸，共九层。', '石桥.md': '石桥在钟楼旁边。' }
+      const ids = new Map<string, string>()
+      for (const [fileName, text] of Object.entries(texts)) ids.set(fileName, (await importKnowledgeText(text, fileName)).docId!)
+      getProjectDb()!.exec("INSERT INTO blueprints(chapter_number,title) VALUES(3,'夜探')")
+      const { preparationId, knowledgeSnapshot } = await prepareChapter(3, '钟楼')
+      expect(knowledgeSnapshot.passages.map(passage => passage.fileName).sort()).toEqual(['石桥.md', '钟楼设定.md'])
+      const save = await chapterThree(preparationId, knowledgeSnapshot.passages.filter(passage => passage.fileName === '钟楼设定.md')).write()
+      writeKnowledgeCopy(getProjectDataRoot(session.projectPath), ids.get(editedFile)!, { content: '作者改过的资料。', indexedHash: textHash('改之前'), edited: true, indexDirty: true })
+      if (reopened) {
+        const { projectPath } = session
+        closeProjectDatabase(); projectAccess.invalidateCurrentSession()
+        const project = projectAccess.probeExistingProject(projectPath)
+        if (project.kind !== 'manifest') throw new Error('合成项目清单缺失')
+        initProjectDatabase(projectPath)
+        session = { projectId: project.projectId, projectPath, leaseId: projectAccess.beginSession(project).leaseId }
+        const resumed = invoke('generation:resume', save.handle)
+        if (!saves) return expect(resumed).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')
+        save.handle = (await resumed).handle
+      }
+      if (saves) expect((await save()).content).toBe('沈砚登上钟楼，数到第九层。')
+      else await expect(save()).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')
+    })
   })
   it.each([4, 1])('refuses to save a chapter once its material is linked as finalized chapter %i', async chapterNumber => {
     stream('沈砚登上钟楼，数到第九层。')
@@ -567,7 +597,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     await breakLibrary()
     const { knowledgeSnapshot, preparationId } = await prepareChapter(3, '钟楼')
     expect(knowledgeSnapshot).toMatchObject({ version: 2, outcome: { kind: 'unavailable', reason }, passages: [] })
-    const save = await chapterThree(preparationId).write()
+    const save = await chapterThree(preparationId, []).write()
     expect((await save()).content).toBe('沈砚登上钟楼，数到第九层。')
   })
   it('取资料时遇到不是知识库自己的错误，照旧报错', async () => {
@@ -753,9 +783,9 @@ describe('generation public IPC with actual project authority and SQLite', () =>
   it('retains generated prose when its knowledge source changes before saving', async () => {
     await seedKnowledge()
     stream('林岚在灯塔前停下，仔细检查那扇紧闭的木门。')
-    const { selection } = await prepareDraft()
+    const { selection, preparation } = await prepareDraft()
     const prompt = '根据资料继续故事。'
-    selection.materialDecision = materialDecision(prompt)
+    selection.materialDecision = materialDecision(prompt, preparation.knowledgeSnapshot.passages)
     const run = await invoke('generation:begin', selection)
     const result = await invoke('generation:execute', { handle: run.handle, invocationNonce: '正文', task: { purpose: 'chapter-draft', output: 'visible-text', messages: [{ role: 'user', content: prompt }] } })
     await invoke('generation:compose-visible', run.handle, [result.run.artifacts[0].artifactId], textHash(result.outcome.content), 'draft-visible-v1')

@@ -183,6 +183,7 @@ export function registerGenerationController(options: {
       return operation()
     })
   }
+  const guardRunKnowledge = <T>(owner: Owner, handle: MainGenerationRunHandle, operation: () => T | Promise<T>) => guardKnowledge(owner, owner.knowledgeInPrompt(handle), operation)
   const readActionContext = (owner: Owner, handle: MainGenerationRunHandle) => {
     const context = owner.readContext(handle)
     if (context.draftSave.kind === 'changed') throw new Error('GENERATION_DRAFT_RECEIPT_INVALID')
@@ -268,20 +269,21 @@ export function registerGenerationController(options: {
   register('editor-inline:cancel', 1, (owner, request) => owner.cancelEditorInline(request.handle))
   register('editor-inline:delivered', 1, (owner, request) => owner.acknowledgeEditorInline(request.handle))
   register('generation:execute', 1, async (owner, request) => {
-    const context = readActionContext(owner, request.handle)
-    const started = await guardKnowledge(owner, context.knowledgeSnapshot, () => ({ result: owner.execute(request) }))
+    readActionContext(owner, request.handle)
+    const started = await guardRunKnowledge(owner, request.handle, () => ({ result: owner.execute(request) }))
     return started.result
   })
   register('generation:retry-draft-short-outline', 1, async (owner, request) => {
-    const context = readActionContext(owner, request.handle)
-    const started = await guardKnowledge(owner, context.knowledgeSnapshot, () => ({ result: owner.retryDraftShortOutline(request) }))
+    readActionContext(owner, request.handle)
+    const started = await guardRunKnowledge(owner, request.handle, () => ({ result: owner.retryDraftShortOutline(request) }))
     return started.result
   })
   register('generation:read', 1, (owner, handle) => owner.read(handle))
   register('generation:compose-visible', 4, (owner, handle, ids, hash, algorithm) => owner.composeVisible(handle, ids, hash, algorithm))
   register('generation:commit-draft', 1, async (owner, request) => {
     const context = readActionContext(owner, request.handle)
-    const receipt = await guardKnowledge(owner, context.draftSave.kind === 'current' ? undefined : context.knowledgeSnapshot, () => owner.commitDraft(request))
+    const receipt = context.draftSave.kind === 'current' ? owner.commitDraft(request)
+      : await guardRunKnowledge(owner, request.handle, () => owner.commitDraft(request))
     if (context.draftSave.kind === 'absent') recordWriting({ kind: 'ai-draft', key: `${request.handle.projectId}:run:${request.handle.runId}`, content: receipt.content })
     return receipt
   })
@@ -298,7 +300,10 @@ export function registerGenerationController(options: {
   register('generation:list-directory-progress', 0, owner => owner.listDirectoryProgress())
   register('generation:pause', 1, (owner, handle) => owner.pause(handle))
   register('generation:cancel', 1, (owner, handle) => owner.cancel(handle))
-  register('generation:resume', 1, (owner, handle) => guardKnowledge(owner, readActionContext(owner, handle).knowledgeSnapshot, () => owner.resume(handle)))
+  register('generation:resume', 1, (owner, handle) => {
+    readActionContext(owner, handle)
+    return guardRunKnowledge(owner, handle, () => owner.resume(handle))
+  })
   register('generation:restart', 2, (owner, handle, request) => {
     if (request.operation === 'chapter-draft' && !request.preparationId) throw new Error('GENERATION_DRAFT_PREPARATION_REQUIRED')
     if (request.operation === 'chapter-draft' && !request.materialDecision) throw new Error('GENERATION_MATERIAL_DECISION_REQUIRED')
