@@ -1138,13 +1138,14 @@ describe('导入同名资料', () => {
   const imports = () => invoke.mock.calls.filter(([channel]) => channel === 'kb:import-planning-text').map(([, text, name, , replaces]) => [text, name, replaces])
   const opened = () => document.querySelector('[role="dialog"]')
 
-  async function importSameName(edited = false) {
+  async function importSameName(edited = false, importText: (fileName: string, replaces: Array<{ id: string }>) => unknown = (_fileName, replaces) =>
+    ({ success: true, docId: 'imported', chunkCount: 1, replaced: replaces.map(({ id }) => id) })) {
     const plain = invoke.getMockImplementation()!
     invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
       if (channel === 'dialog:select-knowledge-files') return [{ grantId: 'new', displayName: '新资料.txt' }, { grantId: 'same', displayName: '车站档案.md' }]
       if (channel === 'fs:grant-read-file') return { success: true, content: args[0] === 'same' ? '车站另一份档案' : '新的' }
-      if (channel === 'kb:planning-import-conflicts') return [{ materialIndex: 1, fileName: '车站档案.md', documents: [{ id: 'station', importedAt: '2026-12-15T06:03:00.000Z', edited }] }]
-      if (channel === 'kb:import-planning-text') return { success: true, docId: 'imported', chunkCount: 1 }
+      if (channel === 'kb:planning-import-conflicts') return [{ materialIndex: 1, fileName: '车站档案.md', documents: [{ id: 'station', contentHash: 'station-1', importedAt: '2026-12-15T06:03:00.000Z', edited }] }]
+      if (channel === 'kb:import-planning-text') return importText(String(args[1]), args[3] as Array<{ id: string }>)
       if (channel === 'skills:list-user') return []
       if (channel === 'fs:check-exists') return false
       return plain(channel, ...args)
@@ -1174,7 +1175,7 @@ describe('导入同名资料', () => {
     expect(opened()!.textContent).toContain('改过')
     expect(opened()!.textContent).toContain('无法恢复')
     await click('替换旧的')
-    await vi.waitFor(() => expect(imports()).toEqual([['新的', '新资料.txt', []], ['车站另一份档案', '车站档案.md', ['station']]]))
+    await vi.waitFor(() => expect(imports()).toEqual([['新的', '新资料.txt', []], ['车站另一份档案', '车站档案.md', [{ id: 'station', contentHash: 'station-1' }]]]))
     await vi.waitFor(() => expect(useEditorStore.getState().tabs.find(tab => tab.id === KB_TAB)?.knowledgeDraft?.docId ?? null).toBeNull())
   })
 
@@ -1187,6 +1188,81 @@ describe('导入同名资料', () => {
     await click('两份都留')
     await vi.waitFor(() => expect(imports()).toHaveLength(2))
     expect((await editorArea()).value).toBe('改到一半')
+  })
+
+  const openDraft = () => useEditorStore.getState().tabs.find(tab => tab.id === KB_TAB)?.knowledgeDraft
+
+  it('旧资料没删成时，打开的副本和未保存的修改都留着，并告诉作者没替换', async () => {
+    await importSameName(false, () => ({ success: true, docId: 'imported', chunkCount: 1, replaced: [] }))
+    const shown = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+    await renderPage()
+    await click(/车站档案/)
+    await type(await editorArea(), '改到一半')
+    await startImport()
+    await click('替换旧的')
+    await vi.waitFor(() => expect(shown).toHaveBeenCalledWith('没能替换「车站档案.md」，两份都留着。'))
+    expect((await editorArea()).value).toBe('改到一半')
+  })
+
+  it('确认之后、替换完成之前又写的字不丢', async () => {
+    let finish!: (result: unknown) => void
+    await importSameName(false, fileName => fileName === '车站档案.md'
+      ? new Promise(resolve => { finish = resolve })
+      : { success: true, docId: 'imported', chunkCount: 1, replaced: [] })
+    await renderPage()
+    await click(/车站档案/)
+    await editorArea()
+    await startImport()
+    await click('替换旧的')
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+    await type(await editorArea(), '确认之后才写的')
+    await act(async () => finish({ success: true, docId: 'imported', chunkCount: 1, replaced: ['station'] }))
+    await vi.waitFor(() => expect(button('导入创作资料')!.disabled).toBe(false))
+    expect((await editorArea()).value).toBe('确认之后才写的')
+  })
+
+  it('一批里后面的失败时，前面已替换的旧资料不再开着', async () => {
+    await importSameName(false, fileName => fileName === '新资料.txt'
+      ? { success: true, docId: 'imported', chunkCount: 1, replaced: ['station'] }
+      : { success: false, error: 'KNOWLEDGE_BASE_OPERATION_FAILED' })
+    await renderPage()
+    await click(/车站档案/)
+    await editorArea()
+    await startImport()
+    await click('替换旧的')
+    await vi.waitFor(() => expect(button('导入创作资料')!.disabled).toBe(false))
+    expect(openDraft()?.docId ?? null).toBeNull()
+  })
+
+  it('查同名还没回来就离开知识库页，按取消处理', async () => {
+    await importSameName()
+    const plain = invoke.getMockImplementation()!
+    let answer!: () => void
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'kb:planning-import-conflicts') await new Promise<void>(resolve => { answer = resolve })
+      return plain(channel, ...args)
+    })
+    await renderPage()
+    await click('导入创作资料')
+    await vi.waitFor(() => expect(answer).toBeTypeOf('function'))
+    await act(async () => root!.render(null))
+    await act(async () => answer())
+    await renderPage()
+    expect(opened()).toBeNull()
+    expect(imports()).toEqual([])
+  })
+
+  it('导入的内容和打开的旧资料相同时，重读它的检索状态', async () => {
+    await importSameName(false, () => ({ success: true, docId: 'station', chunkCount: 1 }))
+    const plain = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => channel === 'kb:planning-import-conflicts' ? [] : plain(channel, ...args))
+    await renderPage()
+    await click(/车站档案/)
+    await editorArea()
+    const before = reads().length
+    await click('导入创作资料')
+    await vi.waitFor(() => expect(reads().length).toBeGreaterThan(before))
+    expect(openDraft()?.docId).toBe('station')
   })
 
   for (const leave of ['取消', 'Escape']) {
@@ -1229,7 +1305,7 @@ describe('导入同名资料', () => {
     await importSameName(true)
     const plain = invoke.getMockImplementation()!
     invoke.mockImplementation(async (channel, ...args) => channel === 'kb:planning-import-conflicts'
-      ? [{ materialIndex: 1, fileName: '车站档案.md', documents: [{ id: 'station', importedAt: '1970-01-01T00:00:00.000Z', edited: true }] }]
+      ? [{ materialIndex: 1, fileName: '车站档案.md', documents: [{ id: 'station', contentHash: 'station-1', importedAt: '1970-01-01T00:00:00.000Z', edited: true }] }]
       : plain(channel, ...args))
     await renderPage()
     await startImport()

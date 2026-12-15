@@ -70,7 +70,7 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
     ['edited without refreshing its search text', used => editCopy(used, '潮钟改为自鸣五声。')],
     ['edited and refreshed', used => rebuild(used, '潮钟改为自鸣五声。\n\n守钟人姓沈。')],
     ['extended around the unchanged passage', used => rebuild(used, `${USED_TEXT}\n\n钟楼后来塌了。`)],
-    ['replaced by a same-name import', used => importPlanningMaterial(`${USED_TEXT}改过。`, USED, projectPath, 'openai', NO_MODEL, new Map(), [used])],
+    ['replaced by a same-name import', used => importPlanningMaterial(`${USED_TEXT}改过。`, USED, projectPath, 'openai', NO_MODEL, new Map(), [{ id: used, contentHash: createHash('sha256').update(USED_TEXT, 'utf8').digest('hex') }])],
     ['cleared with the whole library', () => clearKnowledgeBase(projectPath)],
   ])('is rejected once the used material is %s', async (_name, write) => {
     const { used, snapshot } = await usedPassage()

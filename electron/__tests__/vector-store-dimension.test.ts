@@ -203,7 +203,7 @@ describe('知识库向量维度', () => {
       undefined,
       undefined,
       { supersedes: document => document.id === 'old-document' },
-    )).resolves.toEqual({ success: true, chunkCount: 1 })
+    )).resolves.toEqual({ success: true, chunkCount: 1, removed: ['old-document'] })
 
     await expect(listDocuments(projectPath)).resolves.toEqual([
       expect.objectContaining({ id: 'new-document', fileName: 'same-name.txt' }),

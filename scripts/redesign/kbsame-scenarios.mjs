@@ -40,20 +40,20 @@ async function chooseToImport({ app, page }, files) {
 
 const dialogTitled = (page, name) => refs.dialog(page).filter({ has: page.getByRole('heading', { name }) })
 
-async function finishImport(page, answer = null) {
+async function finishImport(page) {
   const conflict = dialogTitled(page, CONFLICT)
   const extract = dialogTitled(page, EXTRACT)
   await conflict.or(extract).waitFor({ state: 'visible', timeout: 30_000 })
   const asked = await conflict.isVisible()
-  if (asked) await conflict.getByRole('button', { name: answer ?? '两份都留', exact: true }).click()
+  if (asked) await conflict.getByRole('button', { name: '两份都留', exact: true }).click()
   await extract.getByRole('button', { name: '取消', exact: true }).click()
   await extract.waitFor({ state: 'detached' })
   return asked
 }
 
-async function importFiles(context, files, answer) {
+async function importFiles(context, files) {
   await chooseToImport(context, files)
-  return finishImport(context.page, answer)
+  return finishImport(context.page)
 }
 
 async function library({ app, page, invoke }) {
@@ -131,6 +131,7 @@ export const KBSAME_SCENARIOS = {
     const asked = await importFiles(context, files)
     const documents = await library(context)
     assert.deepEqual(authorTexts(documents), [HARBOR, CITY].sort(), `一次选的两份同名资料都在：${JSON.stringify(documents)}`)
+    assert.equal(asked, false, '一次选的几份互不算冲突，不问')
     return { asked, documents }
   } },
   'kbsame-chapter': { model: true, setup: seed, run: async context => {

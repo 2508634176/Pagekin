@@ -34,7 +34,7 @@ vi.mock('../../repositories/finalization-repository', () => ({
 import { prepareCanonicalStorageFixture } from '../../../test/helpers/canonical-project-fixture'
 import { getProjectDataRoot } from '../../services/project-data-locator'
 import { removeDirectoryWithWindowsRetry } from '../../utils/remove-directory'
-import { addChunks, closeConnection, readPortableKnowledgeSnapshot, restorePortableKnowledgeSnapshot } from '../../vector-store'
+import { addChunks, closeConnection, removeDocument, readPortableKnowledgeSnapshot, restorePortableKnowledgeSnapshot } from '../../vector-store'
 import { registerKBController } from '../kb-controller'
 
 const roots: string[] = []
@@ -53,9 +53,12 @@ async function call<T>(channel: string, ...args: unknown[]): Promise<T> {
   return await handler({ sender: { id: 1, once: vi.fn() } }, ...args, session) as T
 }
 
-interface Imported { success: boolean; docId: string }
-const importMaterial = (text: string, fileName: string, ...replaces: [string[]?]) =>
+interface Imported { success: boolean; docId: string; replaced?: string[] }
+interface Version { id: string; contentHash: string | null }
+const importMaterial = (text: string, fileName: string, ...replaces: [Version[]?]) =>
   call<Imported>('kb:import-planning-text', text, fileName, mocks.projectPath, ...replaces)
+const asConfirmed = (...ids: string[]) => Promise.all(ids.map(async (id): Promise<Version> =>
+  ({ id, contentHash: (await call<{ contentHash?: string }>('kb:read-document-copy', id, mocks.projectPath)).contentHash ?? null })))
 const importChapter = (text: string, fileName: string) => call<Imported>('kb:import-text', text, fileName, mocks.projectPath)
 const conflicts = (...materials: Array<{ fileName: string; text: string }>) =>
   call<unknown[]>('kb:planning-import-conflicts', materials, mocks.projectPath)
@@ -126,7 +129,7 @@ it('改过还没更新检索的资料，再导入相同内容后就能查到', a
 it('只替换点名的那一份，新的沿用原名', async () => {
   const first = await importMaterial('港口', '人物.txt')
   await importMaterial('旧城', '人物.txt')
-  await importMaterial('新的港口', '人物.txt', [first.docId])
+  expect(await importMaterial('新的港口', '人物.txt', await asConfirmed(first.docId))).toMatchObject({ replaced: [first.docId] })
 
   expect(await library()).toEqual([
     ['author-material', '人物 (2).txt', '旧城'],
@@ -134,10 +137,40 @@ it('只替换点名的那一份，新的沿用原名', async () => {
   ].sort((left, right) => left.join().localeCompare(right.join())))
 })
 
+it('确认之后旧资料又改过，就不替换，两份都留', async () => {
+  const first = await importMaterial('港口', '人物.txt')
+  const confirmed = await asConfirmed(first.docId)
+  await editCopy(first.docId, '确认之后才写的')
+  const imported = await importMaterial('旧城', '人物.txt', confirmed)
+
+  expect(imported.replaced).toEqual([])
+  expect((await library()).map(([, fileName, content]) => [fileName, content]).sort()).toEqual([['人物 (2).txt', '旧城'], ['人物.txt', '确认之后才写的']])
+})
+
+it('编号中间缺了一份时，后面的相同内容仍认得出', async () => {
+  await importMaterial('港口', '人物.txt')
+  const second = await importMaterial('旧城', '人物.txt')
+  const third = await importMaterial('山里', '人物.txt')
+  await removeDocument(mocks.projectPath, second.docId)
+
+  expect(await conflicts({ fileName: '人物.txt', text: '山里' })).toEqual([])
+  expect(await importMaterial('山里', '人物.txt')).toMatchObject({ success: true, docId: third.docId })
+  expect(await library()).toHaveLength(2)
+})
+
+it('资料目录读不出时停止导入，不当成空知识库', async () => {
+  await importMaterial('港口', '人物.txt')
+  closeConnection(mocks.projectPath)
+  fs.rmSync(path.join(getProjectDataRoot(mocks.projectPath), 'lancedb', 'documents.lance', '_versions'), { recursive: true })
+
+  await expect(conflicts({ fileName: '人物.txt', text: '旧城' })).rejects.toThrow()
+  expect(await importMaterial('旧城', '人物.txt')).toMatchObject({ success: false })
+})
+
 it('替换指令点到定稿章节或拆书参考时不删它们', async () => {
   const chapter = await importChapter('定稿正文', '第1章 雾钟.txt')
   await addChunks(mocks.projectPath, 'novel', '第1章 雾钟.txt', ['参考正文'], undefined, undefined, { corpusKind: 'reference' })
-  await importMaterial('作者的提纲', '第1章 雾钟.txt', [chapter.docId, 'novel', 'missing'])
+  await importMaterial('作者的提纲', '第1章 雾钟.txt', await asConfirmed(chapter.docId, 'novel', 'missing'))
 
   expect((await library()).map(([role]) => role)).toEqual(['author-material', 'finalized-chapter', 'reference'])
 })
@@ -189,7 +222,7 @@ it('导入前列出会撞上的旧资料：只列同名、内容不同的创作�
     { fileName: '人物.txt', text: '人物原文' },
     { fileName: '第1章 雾钟.txt', text: '提纲' },
     { fileName: '新资料.txt', text: '新的' },
-  )).toEqual([{ materialIndex: 1, fileName: '人物.txt', documents: [{ id: people.docId, importedAt: expect.any(String), edited: true }] }])
+  )).toEqual([{ materialIndex: 1, fileName: '人物.txt', documents: [{ id: people.docId, contentHash: (await asConfirmed(people.docId))[0].contentHash, importedAt: expect.any(String), edited: true }] }])
 })
 
 it('一次选的几份同名文件互不算冲突；其中一份和旧的相同时，旧的不进替换名单', async () => {
