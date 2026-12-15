@@ -68,15 +68,7 @@ export function initProjectService(): void {
         return
       }
 
-      if (payload.type === 'chapter_creation') {
-        console.log('[ProjectService] 刷新草稿和角色卡...')
-        await Promise.all([
-          useDraftStore.getState().loadAllDrafts(payload.projectPath, payload.projectSession),
-          useCharacterStore.getState().load(payload.projectPath, payload.projectSession),
-        ])
-        if (!isProjectSessionCurrent(payload.projectSession)) return
-        console.log('[ProjectService] 草稿和角色卡刷新完成')
-      } else if (payload.type === 'architecture_generation') {
+      if (payload.type === 'architecture_generation') {
         console.log('[ProjectService] 刷新角色卡...')
         await useCharacterStore.getState().load(payload.projectPath, payload.projectSession)
         if (!isProjectSessionCurrent(payload.projectSession)) return

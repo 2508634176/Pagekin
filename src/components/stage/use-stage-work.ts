@@ -18,7 +18,7 @@ import { useStageStore } from '../../stores/navigation/stage-store'
 import type { WorkStage } from '../../stores/navigation/navigation-intents'
 import { land } from '../../stores/navigation/stage-navigation'
 import { useProjectStore } from '../../stores/project-store'
-import { useWorkflowStore, type WorkflowRun } from '../../stores/workflow-store'
+import { useWorkflowStore, type WorkflowRun, type WorkflowStatus } from '../../stores/workflow-store'
 import { shouldRefreshBlueprints } from '../editor/blueprint-refresh'
 import { captureProjectSession, isProjectSessionCurrent } from '../project-session-gate'
 import { toast } from '../ui/Toast'
@@ -58,8 +58,13 @@ export async function refreshStageWork(text: LocalizedText): Promise<void> {
   }
 }
 
+const runEnded = (status: WorkflowStatus) => status === 'completed' || status === 'failed' || status === 'cancelled'
+
 function workflowRefreshKey(runs: readonly WorkflowRun[]): string {
-  return runs.map(run => `${run.id}:${run.status}|${run.steps.map(step => step.status).join(',')}`).join(';')
+  return runs.flatMap(run => {
+    const settled = run.steps.filter(step => step.status !== 'pending' && step.status !== 'running').length
+    return settled > 0 || runEnded(run.status) ? [`${run.id}:${settled}:${runEnded(run.status)}`] : []
+  }).join(';')
 }
 
 export function useStageWorkRefresh(): void {
