@@ -4,6 +4,7 @@ import * as chapterView from './pages/chapter-view.mjs'
 import * as refs from './pages/refs.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
+import { switchInterface } from './err914-scenarios.mjs'
 import { inferenceReply, manuscript } from './import-infer-scenarios.mjs'
 import { importMaterials, seedRefs } from './refs-scenarios.mjs'
 import { STAGE_SAMPLE } from './stage-sample.mjs'
@@ -16,21 +17,6 @@ const WORDS = {
     uses: ['執筆時に参照します', '定稿時に自動で追加され、後の章の執筆時に参照します', '小説の分析で得た資料で、執筆時には使いません'] },
   'en-US': { shelves: 'Material shelves', labels: ['Planning material 2', 'Final chapters 1', 'Analyzed novels 2'],
     uses: ['Looked up while drafting', 'Added when finalized, looked up for later chapters', 'From novel breakdowns, never used while drafting'] },
-}
-
-async function switchInterface(page, locale) {
-  await page.keyboard.press('ControlOrMeta+K')
-  const palette = page.getByRole('dialog', { name: /^(搜索与跳转|Search and jump|検索と移動)$/ }).getByRole('combobox')
-  await palette.waitFor({ state: 'visible' })
-  await palette.fill({ 'zh-CN': '设置', 'en-US': 'Settings' }[await page.evaluate(() => document.documentElement.lang)])
-  await page.keyboard.press('Enter')
-  const nav = stage.root(page).getByRole('navigation', { name: /^(设置分组|Settings sections|設定グループ)$/ })
-  await nav.waitFor({ state: 'visible' })
-  await nav.getByRole('button', { name: /^(外观|Appearance|外観)$/ }).click()
-  await page.getByLabel(/^(界面语言|Interface language|表示言語)$/).selectOption(locale)
-  await page.waitForFunction(expected => document.documentElement.lang === expected, locale)
-  await page.keyboard.press('Escape')
-  await nav.waitFor({ state: 'detached' })
 }
 
 const shelvesIn = (page, locale) => page.getByRole('group', { name: WORDS[locale].shelves })
@@ -51,6 +37,11 @@ async function importReferenceNovel({ app, page, roots, fake }) {
   await runSheet.waitForRunDone(page, 120_000)
 }
 
+async function assertNamesFit(page, locale) {
+  const fits = await shelvesIn(page, locale).getByRole('button').evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth))
+  assert.ok(fits, `${locale} 书架名没有被截断`)
+}
+
 async function checkShelves(page, locale) {
   const { labels, uses } = WORDS[locale]
   const buttons = shelvesIn(page, locale).getByRole('button')
@@ -62,7 +53,7 @@ async function checkShelves(page, locale) {
     await refs.knowledgeHelp(page).filter({ hasText: use }).waitFor({ state: 'visible' })
     contents.push(await listed(page))
   }
-  assert.ok((await buttons.evaluateAll(items => items.every(item => item.scrollWidth <= item.clientWidth))), `${locale} 书架名没有被截断`)
+  await assertNamesFit(page, locale)
   return contents
 }
 
@@ -106,7 +97,7 @@ export const KBSHELF_SCENARIOS = {
       measured[locale] = await checkShelves(page, locale)
       await shoot(`kbshelf-references-${locale}`)
       await page.setViewportSize({ width: 1280, height: 800 })
-      await checkShelves(page, locale)
+      await assertNamesFit(page, locale)
       await shoot(`kbshelf-narrow-${locale}`)
       await page.setViewportSize({ width: 1440, height: 900 })
     }

@@ -10,7 +10,7 @@ const PALETTE_TERMS = { 'zh-CN': { settings: '设置', run: '运行侧页' }, 'e
 const paletteTerm = async (page, key) => PALETTE_TERMS[await page.evaluate(() => document.documentElement.lang)][key]
 const stepNames = page => runSheet.sheet(page).locator('.run-step-name').allInnerTexts()
 
-async function switchInterface(page, locale) {
+export async function switchInterface(page, locale) {
   await page.keyboard.press('ControlOrMeta+K')
   await paletteInput(page).waitFor({ state: 'visible' })
   await paletteInput(page).fill(await paletteTerm(page, 'settings'))

@@ -73,13 +73,17 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
         role: 'reference' as const, Icon: Library, documents: references,
         name: text('拆书参考', 'Analyzed novels', '分析した小説'),
         use: text('拆书得来的参考，写作时不会引用', 'From novel breakdowns, never used while drafting', '小説の分析で得た資料で、執筆時には使いません'),
-        empty: '',
       }]),
     ]
   }, [documents, text])
   const current = shelves.find(candidate => candidate.role === shelf) ?? shelves[0]
   const selected = documents.find(document => document.id === kb.selectedDocId) ?? null
   const editable = selected?.role === 'author-material'
+  const readOnlyStaleHint = (role: KnowledgeDocumentRole, edited: boolean) => {
+    if (role === 'reference') return text('更新检索后，这里才能查到它。', 'Update search to find it here.', '検索インデックスを更新すると、ここで検索できます。')
+    if (edited) return text('旧内容已不再用于写作。更新检索后才查得到新的。', 'The old text is no longer used for writing. Update search to make the new text available.', '古い内容はもう執筆に使われません。検索インデックスを更新すると、新しい内容を参照できます。')
+    return text('更新检索后，写作时才能查到这一章。', 'Update search so writing can find this chapter.', '検索インデックスを更新すると、執筆時にこの章を参照できます。')
+  }
   const pendingName = documents.find(document => document.id === pendingDocId)
   const hasMeaningSearch = index.status?.embeddingConfigured === true && stats.vectorDimension > 0
   const suggestRetrievalModel = useLLMStore(s => s.defaultModelId !== null) && !hasMeaningSearch && index.status?.embeddingConfigured === false
@@ -209,11 +213,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                         title={documentCopy.edited ? text('改动还没进入检索', 'Changes are not searchable yet', '変更が検索に未反映') : text('还没进入检索', 'Not searchable yet', '検索に未反映')}
                         actions={<Button variant="secondary" size="sm" disabled={documentBusy} onClick={() => void kb.reindexDocument()}>{text('更新检索', 'Update search', '検索インデックスを更新')}</Button>}
                       >
-                        {selected.role === 'reference'
-                          ? text('更新检索后，这里才能查到它。', 'Update search to find it here.', '検索インデックスを更新すると、ここで検索できます。')
-                          : documentCopy.edited
-                            ? text('旧内容已不再用于写作。更新检索后才查得到新的。', 'The old text is no longer used for writing. Update search to make the new text available.', '古い内容はもう執筆に使われません。検索インデックスを更新すると、新しい内容を参照できます。')
-                            : text('更新检索后，写作时才能查到这一章。', 'Update search so writing can find this chapter.', '検索インデックスを更新すると、執筆時にこの章を参照できます。')}
+                        {readOnlyStaleHint(selected.role, documentCopy.edited === true)}
                       </Notice>
                     )}
                   </>
