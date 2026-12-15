@@ -1,4 +1,4 @@
-const KNOWLEDGE_QUERY_FIELD_KINDS = ['author-hint', 'names', 'title', 'events'] as const
+const KNOWLEDGE_QUERY_FIELD_KINDS = ['author-hint', 'names', 'title', 'events', 'author-request'] as const
 export type KnowledgeQueryFieldKind = (typeof KNOWLEDGE_QUERY_FIELD_KINDS)[number]
 
 export interface KnowledgeQueryField {
@@ -29,8 +29,8 @@ export function writingKnowledgeQuery(chapter: {
   return { version: 2, fields: fields.filter(field => field.text) }
 }
 
-export function authorKnowledgeQuery(text: string): KnowledgeQuery {
-  return { version: 2, fields: [{ kind: 'author-hint', text }] }
+export function textKnowledgeQuery(text: string): KnowledgeQuery {
+  return { version: 2, fields: [{ kind: 'author-request', text }] }
 }
 
 export function isKnowledgeQuery(value: unknown): value is KnowledgeQuery {

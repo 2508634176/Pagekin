@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { authorKnowledgeQuery, isKnowledgeQuery, knowledgeQueryText, knowledgeTerms, MAX_KNOWLEDGE_TERMS, writingKnowledgeQuery } from '../knowledge-query'
+import { textKnowledgeQuery, isKnowledgeQuery, knowledgeQueryText, knowledgeTerms, MAX_KNOWLEDGE_TERMS, writingKnowledgeQuery } from '../knowledge-query'
 
-const lookupTerms = (text: string) => knowledgeTerms(authorKnowledgeQuery(text))
+const lookupTerms = (text: string) => knowledgeTerms(textKnowledgeQuery(text))
 
 const longBlueprint = {
   title: '夜渡',
@@ -68,9 +68,9 @@ describe('knowledge query', () => {
 })
 
 describe('free-text search terms', () => {
-  it('searches a typed word as a whole and by its two-character parts', () => {
-    expect(lookupTerms('守塔人')).toEqual(['守塔人', '守塔', '塔人'])
-    expect(new Set(lookupTerms('Lantern 渡口 账本盐引'))).toEqual(new Set(['Lantern', '渡口', '账本盐引', '账本', '本盐', '盐引']))
+  it('keeps the same terms as before for a query under the limit', () => {
+    expect(lookupTerms('渡口的账本')).toEqual(['渡口', '口的', '的账', '账本'])
+    expect(new Set(lookupTerms('Lantern 渡口 账本盐引'))).toEqual(new Set(['Lantern', '渡口', '账本', '本盐', '盐引']))
     expect(lookupTerms('夜')).toEqual(['夜'])
   })
 
@@ -85,8 +85,7 @@ describe('free-text search terms', () => {
     const started = process.cpuUsage()
     const terms = lookupTerms([passage, ...shortWords].join(' '))
     const spent = process.cpuUsage(started)
-    expect(terms).toHaveLength(MAX_KNOWLEDGE_TERMS)
-    expect(terms.slice(0, 24)).toEqual([passage, ...shortWords.slice(0, 23)])
+    expect(terms).toEqual([passage.slice(0, 2), ...shortWords.slice(0, 47)])
     expect((spent.user + spent.system) / 1000).toBeLessThan(1000)
   })
 })
@@ -99,7 +98,7 @@ describe('isKnowledgeQuery', () => {
     ['空', null, false],
     ['旧版本号', { version: 1, fields: [] }, false],
     ['字段为空', { version: 2, fields: [null] }, false],
-    ['不认识的字段种类', { version: 2, fields: [{ kind: 'author-request', text: '夜渡' }] }, false],
+    ['不认识的字段种类', { version: 2, fields: [{ kind: 'synopsis', text: '夜渡' }] }, false],
   ])('%s', (_name, value, accepted) => {
     expect(isKnowledgeQuery(value)).toBe(accepted)
   })

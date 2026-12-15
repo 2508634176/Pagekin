@@ -11,7 +11,7 @@ import { getProjectDataRoot } from './services/project-data-locator'
 import { isKnowledgeMaterialRole, type KnowledgeMaterialRole } from '../src/shared/knowledge-document-role'
 import { CANONICAL_PROJECT_DIRECTORY } from '../src/shared/project-format'
 import { firstOfEach, fullTextFilter, rankFullText } from '../src/shared/full-text-search'
-import { authorKnowledgeQuery, knowledgeTerms } from '../src/shared/knowledge-query'
+import { textKnowledgeQuery, knowledgeTerms } from '../src/shared/knowledge-query'
 import { fuseRecall } from '../src/shared/knowledge-recall'
 
 export interface ChunkRecord {
@@ -1519,7 +1519,7 @@ async function searchInternal(
       }
     }
 
-    const searchTerms = knowledgeTerms(authorKnowledgeQuery(queryText))
+    const searchTerms = knowledgeTerms(textKnowledgeQuery(queryText))
     if (!searchTerms.length && meaning.length) return meaning
     let words: SearchResult[] = []
     let canonicalTable: lancedb.Table | undefined

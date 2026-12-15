@@ -44,7 +44,7 @@ import { damageLedger, failingCalls as failingLedgerCalls, rootCount } from './l
 import { bindingReads, countBySource, recordExecutions } from './statement-log'
 import type { ModelProfile } from '../../../src/shared/ipc-channels'
 import type { GenerationKnowledgeSnapshotV2 } from '../../../src/shared/generation-knowledge'
-import { authorKnowledgeQuery } from '../../../src/shared/knowledge-query'
+import { textKnowledgeQuery } from '../../../src/shared/knowledge-query'
 import type { MainGenerationRunHandle } from '../../../src/services/generation/generation-runtime'
 import type { GenerationRunServiceDependencies } from '../generation-run-service'
 import { getProjectDb, getCurrentProjectPath } from '../../database'
@@ -68,7 +68,7 @@ const Database = createRequire(import.meta.url)('better-sqlite3') as typeof impo
 const cleanups: (() => void)[] = []
 afterEach(() => { vi.unstubAllGlobals(); for (const cleanup of cleanups.splice(0)) cleanup() })
 const task = { purpose: 'chapter-draft', output: 'visible-text' as const, messages: [{ role: 'user' as const, content: '保留作者事实，创作中文段落。' }] }
-const emptyKnowledge = (query: string): GenerationKnowledgeSnapshotV2 => ({ version: 2, purpose: 'chapter-draft', chapterNumber: 1, query: authorKnowledgeQuery(query), outcome: { kind: 'searched' }, lanes: [], passages: [] })
+const emptyKnowledge = (query: string): GenerationKnowledgeSnapshotV2 => ({ version: 2, purpose: 'chapter-draft', chapterNumber: 1, query: textKnowledgeQuery(query), outcome: { kind: 'searched' }, lanes: [], passages: [] })
 function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], silicon = false,
   onReasoning?: (event: { projectId: string; epoch: string; rootActionId: string; runId: string; attemptId: string; text: string }) => void,
   onSnapshot?: import('../main-generation-owner').MainGenerationOwnerDependencies['onSnapshot']) {
@@ -2133,13 +2133,13 @@ describe('材料额度（ADR-0026）', () => {
     const f = fixture(), snapshot = emptyKnowledge('第一章')
     let reads = 0
     f.modelSource.load = () => ++reads === 1 ? f.model : later
-    const prepared = f.owner.prepareDraftContext({ chapterNumber: 1, modelId: f.model.id, promptKeys: ['first_chapter_draft'], skillStages: [], authorInputs: [], query: authorKnowledgeQuery('第一章'), selectedDraftIds: [] }, snapshot)
+    const prepared = f.owner.prepareDraftContext({ chapterNumber: 1, modelId: f.model.id, promptKeys: ['first_chapter_draft'], skillStages: [], authorInputs: [], query: textKnowledgeQuery('第一章'), selectedDraftIds: [] }, snapshot)
     expect(prepared.materialBudget).toMatchObject({ contextWindowTokens: 32_768 })
   })
 
   it('写稿准备核对档案依据的名册版本：落后就拒绝，相同或没读到名册时放行', () => {
     const f = fixture(), snapshot = emptyKnowledge('第一章')
-    const request = { chapterNumber: 1, modelId: f.model.id, promptKeys: ['first_chapter_draft'], skillStages: [], authorInputs: [], query: authorKnowledgeQuery('第一章'), selectedDraftIds: [] }
+    const request = { chapterNumber: 1, modelId: f.model.id, promptKeys: ['first_chapter_draft'], skillStages: [], authorInputs: [], query: textKnowledgeQuery('第一章'), selectedDraftIds: [] }
     const current = f.db.prepare("SELECT revision FROM character_roster_meta WHERE id='main'").pluck().get() as number
     expect(() => f.owner.prepareDraftContext({ ...request, characterRosterRevision: current - 1 }, snapshot)).toThrow('GENERATION_DRAFT_PREPARATION_CHANGED')
     expect(f.owner.prepareDraftContext({ ...request, characterRosterRevision: current }, snapshot).preparationId).toBeTruthy()
@@ -4936,7 +4936,7 @@ describe('规划恢复稿是否还列为可恢复（#608）', () => {
 
 describe('超长报错里学到真实窗口', () => {
   const snapshot = emptyKnowledge('第一章')
-  const prepareRequest = { chapterNumber: 1, promptKeys: ['first_chapter_draft'], skillStages: [], authorInputs: [], query: authorKnowledgeQuery('第一章'), selectedDraftIds: [] }
+  const prepareRequest = { chapterNumber: 1, promptKeys: ['first_chapter_draft'], skillStages: [], authorInputs: [], query: textKnowledgeQuery('第一章'), selectedDraftIds: [] }
   const outlinePrompt = '短细纲输入', base = '首稿输入', outlineText = '前驱：信已送到；行动：读信。'
   const budgetOf = (contextWindowTokens: number, contextWindowSource: 'default' | 'manual' = 'default') =>
     ({ inputTokens: Math.max(0, contextWindowTokens - 2048 - 512), contextWindowTokens, contextWindowSource, reservedOutputTokens: 2048, safetyMarginTokens: 512 })

@@ -10,7 +10,7 @@ export interface TextSearch {
 }
 
 export function textSearch({ projectStorageRoot, query, topK = 5, queryVector, embeddingSpace }: TextSearch): KnowledgeSearch {
-  return { projectStorageRoot, query: { version: 2, fields: [{ kind: 'author-hint', text: query }] }, lanes: ['author'], chapterNumber: 1, linkedChapters: new Map(),
+  return { projectStorageRoot, query: { version: 2, fields: [{ kind: 'author-request', text: query }] }, lanes: ['author'], chapterNumber: 1, linkedChapters: new Map(),
     limits: { author: { recall: topK, perDocument: topK, candidates: topK }, history: { recall: 0, perDocument: 0, candidates: 0 } },
     ...(queryVector && embeddingSpace ? { vector: { queryVector, embeddingSpace } } : {}) }
 }
@@ -26,8 +26,9 @@ export function version2Snapshot(passages: KnowledgePassage[], chapterNumber: nu
 export async function version1Snapshot(search: TextSearch): Promise<GenerationKnowledgeSnapshotV1> {
   const passages = await matchedPassages(search)
   const db = await lance.connect(path.join(search.projectStorageRoot, 'lancedb'))
-  const tables = await Promise.all(['chunks', 'documents'].map(name => db.openTable(name)))
+  const tables: lance.Table[] = []
   try {
+    for (const name of ['chunks', 'documents']) tables.push(await db.openTable(name))
     const [canonicalRevision, documentsRevision] = await Promise.all(tables.map(table => table.version()))
     const kinds = new Map((await tables[0]!.query().toArray()).map(row => [row.id as string, (row.corpusKind ?? 'unknown') as GenerationKnowledgeItem['corpusKind']]))
     return { version: 1, state: passages.length ? 'stored' : 'empty', storageState: 'present', query: search.query, topK: search.topK ?? 5, canonicalRevision: canonicalRevision!, documentsRevision: documentsRevision!,

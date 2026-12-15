@@ -8,7 +8,7 @@ import { closeProjectDatabase } from '../database'
 import { backfillVectors, captureKnowledge, importReferenceText, importText, searchKnowledge } from '../knowledge-base'
 import { ImportRunRepository } from '../repositories/import-run-repository'
 import { closeConnection } from '../vector-store'
-import { authorKnowledgeQuery } from '../../src/shared/knowledge-query'
+import { textKnowledgeQuery } from '../../src/shared/knowledge-query'
 
 let projectPath = ''
 const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
@@ -23,7 +23,7 @@ const LOCAL_MODELS = [
 ]
 const CLOUD_MODEL = { provider: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: '', modelName: 'text-embedding-3-small' }
 
-const captureChapterKnowledge = (model: typeof CLOUD_MODEL) => captureKnowledge({ projectPath, purpose: { kind: 'chapter-draft', chapterNumber: 2 }, query: authorKnowledgeQuery('潮位'),
+const captureChapterKnowledge = (model: typeof CLOUD_MODEL) => captureKnowledge({ projectPath, purpose: { kind: 'chapter-draft', chapterNumber: 2 }, query: textKnowledgeQuery('潮位'),
   linkedChapters: new Map(), embedding: { protocol: 'openai', model }, rerank: { kind: 'none', reason: 'not-configured' } })
 
 function embeddingRequests() {

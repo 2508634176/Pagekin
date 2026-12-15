@@ -6,7 +6,7 @@ import { closeProjectDatabase } from '../database'
 import { captureKnowledge, importText, listDocuments, readDocumentCopy, removeDocument, saveDocumentCopy } from '../knowledge-base'
 import { verifyGenerationKnowledge } from '../services/generation-knowledge-source'
 import { version1Snapshot } from '../../test/helpers/captured-knowledge'
-import { authorKnowledgeQuery } from '../../src/shared/knowledge-query'
+import { textKnowledgeQuery } from '../../src/shared/knowledge-query'
 import type { GenerationKnowledgeSnapshot, KnowledgeLane, KnowledgePassage } from '../../src/shared/generation-knowledge'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { closeConnection, getConnection } from '../vector-store'
@@ -44,7 +44,7 @@ afterEach(() => {
 
 async function capture(query: string, rerank: RerankConfig) {
   const linkedChapters = new Map((await listDocuments(projectPath)).filter(doc => doc.materialRole === 'finalized-chapter').map(doc => [doc.id, Number(/第(\d+)章/u.exec(doc.fileName)![1])]))
-  return captureKnowledge({ projectPath, purpose: { kind: 'chapter-draft', chapterNumber: 100 }, query: authorKnowledgeQuery(query), linkedChapters, embedding: null, rerank })
+  return captureKnowledge({ projectPath, purpose: { kind: 'chapter-draft', chapterNumber: 100 }, query: textKnowledgeQuery(query), linkedChapters, embedding: null, rerank })
 }
 const NO_RERANK: RerankConfig = { kind: 'none', reason: 'not-configured' }
 const texts = (passages: readonly KnowledgePassage[], lane: KnowledgeLane) => passages.filter(passage => passage.lane === lane).map(passage => passage.text)
