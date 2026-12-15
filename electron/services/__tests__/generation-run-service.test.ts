@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { M01_GENERATION_SQL } from '../../migrations/m01-generation-runs';
 import { GenerationRunRepository, textHash, type OpenGenerationRunRequest } from '../../repositories/generation-run-repository';
+import { countBySource, recordExecutions } from './statement-log';
 import { createGenerationRunService, settleProviderUsage, type ExecuteGenerationRequest, type GenerationProviderUsage } from '../generation-run-service';
 const Database = createRequire(import.meta.url)('better-sqlite3') as typeof import('better-sqlite3');
 const handles: import('better-sqlite3').Database[] = [];
@@ -352,6 +353,33 @@ describe('启动与关闭作品时的恢复只处理没静止的根（#702）', 
         expect([dispatched, reserved, idle, paused, cancelled].map(run => [f.repository.budget(run.rootActionId).root.status, f.repository.get(run.runId).status]))
             .toEqual([['paused', 'paused'], ['paused', 'paused'], ['paused', 'paused'], ['paused', 'paused'], ['cancelled', 'cancelled']]);
         expect(f.repository.budget(dispatched.rootActionId).activeElapsedMs).toBe(3000);
+    });
+    it('开书收尾时，根越多只多按主键的读写，按根扫表的语句次数不变', () => {
+        const recover = (roots: number) => {
+            const f = fixture();
+            for (let index = 0; index < roots; index++) {
+                const run = f.repository.open({ ...f.open, uiActionNonce: `click-${index}` });
+                f.repository.markDispatched(f.repository.reserve(run.runId, 'call', textHash('call'), 200, 100).attempt.attemptId);
+            }
+            return countBySource(recordExecutions(f.db, () => f.repository.recoverInterrupted()).executions);
+        };
+        const [few, many] = [recover(2), recover(8)];
+        const PRIMARY_KEYS: Record<string, string> = { generation_roots: 'root_action_id', generation_runs: 'run_id', generation_attempts: 'attempt_id' };
+        const keyed = (source: string) => {
+            const table = /(?:FROM|UPDATE)\s+(generation_[a-z]+)/u.exec(source)?.[1];
+            return table !== undefined && new RegExp(`WHERE ${PRIMARY_KEYS[table]}=\\?`, 'u').test(source);
+        };
+        const growing = Object.keys(many).filter(source => many[source] !== few[source]);
+        expect(growing.length).toBeGreaterThan(0);
+        expect(growing.filter(source => !keyed(source))).toEqual([]);
+    });
+    it('保存时判断能不能收尾，只按运行号查尝试表，不整表扫', () => {
+        const f = fixture(), run = f.repository.open(f.open);
+        const { executions } = recordExecutions(f.db, () => f.repository.settleCommittedRoot(run.rootActionId));
+        const check = executions.find(execution => /FROM generation_roots g WHERE root_action_id=\?/u.test(execution.source))!;
+        const plan = (f.db.prepare(`EXPLAIN QUERY PLAN ${check.source}`).all(...check.params) as { detail: string }[]).map(row => row.detail);
+        expect(plan.some(detail => /generation_attempts/u.test(detail))).toBe(true);
+        expect(plan.filter(detail => /^SCAN .*generation_attempts|^SCAN a\b/u.test(detail))).toEqual([]);
     });
     it('都静止以后再恢复一遍，不改任何一行', () => {
         const f = fixture(), run = f.repository.open(f.open);

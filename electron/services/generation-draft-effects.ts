@@ -221,6 +221,7 @@ export class GenerationDraftEffects {
         handle: { ...request.handle, epoch: usage.artifactIdentity.epoch }, ...(request.batchId ? { batchId: request.batchId } : {}) }
       this.db.prepare('UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id=?').run(JSON.stringify({ ...usage, draftCommit: stored }), artifact)
       if (request.batchId) this.readBatch(request.batchId, request.handle.projectId)
+      this.runs.settleCommittedRoot(run.rootActionId)
       return receipt
     }).immediate()
   }

@@ -958,21 +958,52 @@ export class GenerationRunRepository {
         });
     }
     recoverInterrupted(): void {
-        this.transaction(() => {
-            const roots = this.db().prepare(UNSETTLED_ROOTS).pluck().all() as string[];
-            for (const id of roots) {
-                if (this.frozenRoot(id)) continue;
-                for (const attempt of this.budget(id).attempts)
-                    if (attempt.status === 'dispatch-marked') {
-                        attempt.status = 'unknown';
-                        this.db().prepare('UPDATE generation_attempts SET attempt_json=? WHERE attempt_id=?').run(encode(attempt), attempt.attemptId);
-                    }
-                this.pause(id);
-            }
-        });
+        this.transaction(() => this.settleTrees(this.db().prepare(UNSETTLED_ROOTS).pluck().all() as string[]));
     }
-    private frozenRoot(rootId: string): boolean {
-        return this.authorEditedRoot(rootId) || this.portableFrozenRoot(rootId);
+    settleCommittedRoot(rootId: string): void {
+        this.transaction(() => this.settleTrees(this.db().prepare(`SELECT root_action_id FROM generation_roots g WHERE root_action_id=? AND ${UNSEALED_ROOT}
+            AND json_extract(action_json,'$.status')='active' AND json_extract(action_json,'$.operation') IS NOT 'batch-chapters'
+            AND NOT EXISTS (SELECT 1 FROM generation_runs r WHERE r.root_action_id=g.root_action_id
+                AND (EXISTS (SELECT 1 FROM generation_attempts a WHERE a.run_id=r.run_id AND json_extract(a.attempt_json,'$.status') IN ('reserved','dispatch-marked'))
+                    OR (r.status<>'cancelled'
+                    AND NOT EXISTS (SELECT 1 FROM generation_attempts a WHERE a.run_id=r.run_id
+                        AND (json_type(a.usage_receipt_json,'$.draftCommit')='object' OR json_type(a.usage_receipt_json,'$.finalizationEffect')='object'))
+                    AND NOT EXISTS (SELECT 1 FROM generation_runs n WHERE n.root_action_id=? AND n.rowid>r.rowid
+                        AND CASE WHEN ${readableLedgerJson('n.binding_json')} AND ${readableLedgerJson('r.binding_json')}
+                            THEN json_extract(n.binding_json,'$.sourceManifest.finalizationGenerationSlotKey')=json_extract(r.binding_json,'$.sourceManifest.finalizationGenerationSlotKey') ELSE 0 END))))`).pluck().all(rootId, rootId) as string[]));
+    }
+    private settleTrees(rootIds: string[]): void {
+        if (!rootIds.length) return;
+        const scope = encode(rootIds), inScope = 'root_action_id IN (SELECT value FROM json_each(?))';
+        const group = <T extends { root_action_id: string }>(rows: T[]) => rows.reduce((map, row) => { const bucket = map.get(row.root_action_id); if (bucket) bucket.push(row); else map.set(row.root_action_id, [row]); return map; }, new Map<string, T[]>());
+        const roots = this.db().prepare(`SELECT root_action_id, action_json, active_elapsed_ms, active_since_ms FROM generation_roots WHERE ${inScope}`).all(scope) as
+            { root_action_id: string; action_json: string; active_elapsed_ms: number; active_since_ms: number | null }[];
+        const runs = group(this.db().prepare(`SELECT run_id, root_action_id FROM generation_runs WHERE ${inScope}`).all(scope) as { run_id: string; root_action_id: string }[]);
+        const attempts = group(this.db().prepare(`SELECT attempt_id, root_action_id, attempt_json FROM generation_attempts WHERE ${inScope} ORDER BY rowid`).all(scope) as
+            { attempt_id: string; root_action_id: string; attempt_json: string }[]);
+        const edited = this.db().prepare(`SELECT CASE WHEN NOT ${readableLedgerJson('binding_json')} THEN 'unreadable' WHEN json_type(binding_json,'${authorEffectPath}') IS NOT NULL THEN 'author-edited' ELSE 'plain' END
+            FROM generation_runs WHERE run_id=?`).pluck();
+        const writeAttempt = this.db().prepare('UPDATE generation_attempts SET attempt_json=? WHERE attempt_id=?');
+        const pauseRoot = this.db().prepare('UPDATE generation_roots SET action_json=?,active_elapsed_ms=?,active_since_ms=NULL WHERE root_action_id=?');
+        const pauseRun = this.db().prepare("UPDATE generation_runs SET status='paused' WHERE run_id=? AND status<>'cancelled'");
+        for (const root of roots) {
+            const treeRuns = runs.get(root.root_action_id) ?? [], treeAttempts = attempts.get(root.root_action_id) ?? [];
+            const marks = treeRuns.map(run => edited.get(run.run_id));
+            if (marks.includes('unreadable')) fail(GENERATION_LEDGER_UNREADABLE);
+            if (marks.includes('author-edited') || this.isFrozen('generation_roots', root.root_action_id) || treeRuns.some(run => this.isFrozen('generation_runs', run.run_id))
+                || treeAttempts.some(attempt => this.isFrozen('generation_attempts', attempt.attempt_id))) continue;
+            const action = JSON.parse(root.action_json) as RootAction, live = !['cancelled', 'sealed'].includes(action.status);
+            for (const row of treeAttempts) {
+                const attempt = JSON.parse(row.attempt_json) as PhysicalAttempt;
+                if (attempt.status === 'dispatch-marked') attempt.status = 'unknown';
+                else if (live && attempt.status === 'reserved') attempt.status = 'cancelled-before-dispatch';
+                else continue;
+                writeAttempt.run(encode(attempt), row.attempt_id);
+            }
+            if (!live) continue;
+            pauseRoot.run(encode({ ...action, status: 'paused' }), root.active_elapsed_ms + (root.active_since_ms === null ? 0 : Math.max(0, this.now() - root.active_since_ms)), root.root_action_id);
+            for (const run of treeRuns) pauseRun.run(run.run_id);
+        }
     }
     private portableFrozenRoot(rootId: string): boolean {
         if (this.isFrozen('generation_roots', rootId)) return true;
