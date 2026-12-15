@@ -12,7 +12,7 @@ export function KnowledgeTidyCard({ progress }: { progress: KnowledgeTidyProgres
     <article className="run-card" aria-labelledby={titleId}>
       <header className="run-card-head">
         <div className="run-card-heading">
-          <h3 id={titleId} className="run-card-title">{text('正在整理知识库，可以照常写', 'Tidying the knowledge base. You can keep writing', '知識ベースを整理しています。執筆は続けられます')}</h3>
+          <h3 id={titleId} className="run-card-title">{text('正在整理知识库，可以照常写', 'Tidying the knowledge base. You can keep writing', 'ナレッジベースを整理しています。執筆は続けられます')}</h3>
           <p className="run-card-meta">
             {stopping
               ? text('做完这一步就停，下次存资料时接着整理', 'Stops after this step and resumes the next time material is saved', 'この手順が終わると停止し、次に資料を保存したときに再開します')
@@ -21,7 +21,7 @@ export function KnowledgeTidyCard({ progress }: { progress: KnowledgeTidyProgres
         </div>
         {!stopping && (
           <div className="run-card-actions">
-            <Button variant="text" size="sm" aria-label={text('停止整理知识库', 'Stop tidying the knowledge base', '知識ベースの整理を停止')} onClick={() => void ipc.invoke('kb:tidy-stop', projectPath)}>
+            <Button variant="text" size="sm" aria-label={text('停止整理知识库', 'Stop tidying the knowledge base', 'ナレッジベースの整理を停止')} onClick={() => void ipc.invoke('kb:tidy-stop', projectPath)}>
               {text('停止', 'Stop', '停止')}
             </Button>
           </div>

@@ -33,9 +33,9 @@ export default function RunCapsule() {
 
   const waiting = runs.filter(run => run.status === 'waiting').length
   if (tidy && waiting === 0) {
-    const label = text('正在整理知识库，可以照常写', 'Tidying knowledge base, keep writing', '知識ベースを整理中、執筆は続けられます')
+    const label = text('正在整理知识库，可以照常写', 'Tidying knowledge base, keep writing', 'ナレッジベース整理中、執筆は続けられます')
     return (
-      <button type="button" className="stage-capsule" title={label} aria-expanded={sheetOpen} onClick={() => toggle()}>
+      <button type="button" className="stage-capsule" data-kind="tidy" title={label} aria-expanded={sheetOpen} onClick={() => toggle()}>
         <ProgressRing size={18} stroke={2} ratio={(tidy.step - 1) / tidy.total} />
         <span className="stage-capsule-label">{label}</span>
         <b className="stage-capsule-value">{text(`第 ${tidy.step}/${tidy.total} 步`, `${tidy.step}/${tidy.total}`, `${tidy.step}/${tidy.total}`)}</b>

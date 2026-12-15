@@ -57,7 +57,7 @@ afterEach(async () => {
 it.each([
   ['zh-CN', '正在整理知识库，可以照常写第 2 步，共 5 步停止', '做完这一步就停'],
   ['en-US', 'Tidying the knowledge base. You can keep writingStep 2 of 5Stop', 'Stops after this step'],
-  ['ja-JP', '知識ベースを整理しています。執筆は続けられます全5手順中の2番目停止', 'この手順が終わると停止'],
+  ['ja-JP', 'ナレッジベースを整理しています。執筆は続けられます全5手順中の2番目停止', 'この手順が終わると停止'],
 ] as const)('没有运行时侧页也列出整理，点停止后说明做完这一步就停（%s）', async (interfaceLocale, running, stopping) => {
   useLocaleStore.setState({ interfaceLocale, locale: copyLocale(interfaceLocale) })
   const progress = { projectPath: session.projectPath, step: 2, total: 5 }
