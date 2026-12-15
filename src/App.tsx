@@ -4,6 +4,7 @@ import { useThemeStore } from './stores/theme-store'
 import { useLayoutStore } from './stores/layout-store'
 import { navigate } from './stores/navigation/navigation-intents'
 import { useLLMStore } from './stores/llm-store'
+import { followKnowledgeTidy } from './stores/knowledge-tidy-store'
 import { useProjectStore } from './stores/project-store'
 import { useWorkflowStore } from './stores/workflow-store'
 import { useLocaleStore } from './stores/locale-store'
@@ -37,6 +38,8 @@ export default function App() {
   const initLLM = useLLMStore((s) => s.init)
   const loadRecentProjects = useProjectStore((s) => s.loadRecentProjects)
   const exitGuard = useWindowCloseGuard()
+
+  useEffect(followKnowledgeTidy, [])
 
   useEffect(() => {
     initLocale()

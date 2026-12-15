@@ -7,9 +7,11 @@ import { useProjectStore } from '../../../stores/project-store'
 import { useWorkflowStore, type WorkflowRun } from '../../../stores/workflow-store'
 import { projectRuns } from '../../run/run-output'
 import { useRunRecovery, type RunRecovery } from '../../run/use-run-recovery'
+import { useKnowledgeTidy } from '../../../stores/knowledge-tidy-store'
 import { Button } from '../../ui/Button'
 import { EmptyState } from '../../ui/EmptyState'
 import { Sheet } from '../../ui/Sheet'
+import { KnowledgeTidyCard } from './KnowledgeTidyCard'
 import { RunCard, RunDetails } from './RunCard'
 import { RunDiagnostics } from './RunDiagnostics'
 import { RunRecoveryList } from './RunRecoveryList'
@@ -63,10 +65,11 @@ function ActiveRuns({ runs, last, recovery, focusRunId, hasHistory, text }: {
   hasHistory: boolean
   text: LocalizedText
 }) {
+  const tidy = useKnowledgeTidy()
   const ordered = [...runs].sort((a, b) => (ATTENTION[a.status] ?? 9) - (ATTENTION[b.status] ?? 9))
   const showLast = ordered.length === 0 && last !== undefined
   const primaryId = ordered[0]?.status === 'waiting' ? ordered[0].id : undefined
-  const nothing = ordered.length === 0 && !showLast && !recovery.entries.length && !recovery.generationError && !recovery.candidateError
+  const nothing = !tidy && ordered.length === 0 && !showLast && !recovery.entries.length && !recovery.generationError && !recovery.candidateError
   if (nothing) {
     return (
       <EmptyState
@@ -80,6 +83,7 @@ function ActiveRuns({ runs, last, recovery, focusRunId, hasHistory, text }: {
   }
   return (
     <div className="run-list">
+      {tidy && <KnowledgeTidyCard progress={tidy} />}
       {ordered.map(run => <RunCard key={run.id} run={run} focused={run.id === focusRunId} primary={run.id === primaryId} />)}
       {showLast && <RunCard run={last} caption={text('上一次运行', 'Last run', '前回の実行')} primary />}
       <RunRecoveryList recovery={recovery} liveRuns={runs} />

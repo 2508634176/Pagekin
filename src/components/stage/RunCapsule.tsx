@@ -5,6 +5,7 @@ import { runStepName } from '../../shared/run-step-names'
 import { activeInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import { navigate } from '../../stores/navigation/navigation-intents'
 import { useStageStore } from '../../stores/navigation/stage-store'
+import { useKnowledgeTidy } from '../../stores/knowledge-tidy-store'
 import { useProjectStore } from '../../stores/project-store'
 import { useWorkflowStore, type WorkflowRun } from '../../stores/workflow-store'
 import { runProgress, stepWait } from '../../stores/navigation/stage-progress'
@@ -20,6 +21,7 @@ export default function RunCapsule() {
   const projectPath = useProjectStore(s => s.currentProject?.path)
   const allRuns = useWorkflowStore(s => s.activeRuns)
   const lastEnded = useWorkflowStore(s => projectPath ? s.history.find(run => sameProjectPathKey(run.projectPath, projectPath)) : undefined)
+  const tidy = useKnowledgeTidy()
   const sheetOpen = useStageStore(s => s.sheet?.kind === 'run')
   const runs = projectPath ? allRuns.filter(run => sameProjectPathKey(run.projectPath, projectPath)) : []
   const doneUntil = lastEnded?.status === 'completed' && lastEnded.completedAt ? Date.parse(lastEnded.completedAt) + DONE_VISIBLE_MS : 0
@@ -29,11 +31,22 @@ export default function RunCapsule() {
     else navigate({ kind: 'run', facet: 'output', runId })
   }
 
+  const waiting = runs.filter(run => run.status === 'waiting').length
+  if (tidy && waiting === 0) {
+    const label = text('正在整理知识库，可以照常写', 'Tidying knowledge base, keep writing', '知識ベースを整理中、執筆は続けられます')
+    return (
+      <button type="button" className="stage-capsule" title={label} aria-expanded={sheetOpen} onClick={() => toggle()}>
+        <ProgressRing size={18} stroke={2} ratio={(tidy.step - 1) / tidy.total} />
+        <span className="stage-capsule-label">{label}</span>
+        <b className="stage-capsule-value">{text(`第 ${tidy.step}/${tidy.total} 步`, `${tidy.step}/${tidy.total}`, `${tidy.step}/${tidy.total}`)}</b>
+      </button>
+    )
+  }
+
   if (runs.length === 0) {
     return doneUntil ? <DoneCapsule key={doneUntil} until={doneUntil} expanded={sheetOpen} onToggle={() => toggle()} /> : null
   }
 
-  const waiting = runs.filter(run => run.status === 'waiting').length
   if (runs.length > 1) {
     return (
       <button type="button" className="stage-capsule" aria-expanded={sheetOpen} onClick={() => toggle()}>
