@@ -780,6 +780,25 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
       expect(uses.some(use => use?.kind === 'used')).toBe(knowledge[0].kind === 'searched')
     })
 
+    it('重试在选材之前就失败：不留上一次的资料说明', async () => {
+      const h = harness({ knowledge: [searched, searched], onRetryPrepare: () => { throw new Error('重试准备失败') } })
+      const uses: (KnowledgeUse | undefined)[] = []
+      h.f.callbacks.setKnowledgeUse = use => { uses.push(use) }
+      await expect(h.run()).rejects.toThrow('重试准备失败')
+      expect(uses.some(use => use?.kind === 'used')).toBe(true)
+      expect(uses.at(-1)).toBeUndefined()
+    })
+
+    it('资料没查成、选材又失败：步骤仍说没查成资料，日志只写一遍', async () => {
+      const h = harness({ knowledge: [unavailable, unavailable] })
+      const uses: (KnowledgeUse | undefined)[] = []
+      h.f.callbacks.setKnowledgeUse = use => { uses.push(use) }
+      vi.mocked(assembleChapterMaterials).mockRejectedValueOnce(new Error('参考内容太长'))
+      await expect(h.run()).rejects.toThrow('参考内容太长')
+      expect(uses.at(-1)).toEqual({ kind: 'unavailable' })
+      expect(h.logged().filter(line => line.includes('没查成资料'))).toHaveLength(1)
+    })
+
     it('英文界面的日志是英文', async () => {
       const h = harness({ uiLocale: 'en-US' })
       await h.run()

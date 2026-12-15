@@ -181,13 +181,13 @@ function stepMeta(step: WorkflowStep, text: LocalizedText): string {
 function StepMaterials({ step, text }: { step: WorkflowStep; text: LocalizedText }) {
   const [open, setOpen] = useState(false)
   const listId = useId()
-  const use = step.knowledgeUse
+  const { knowledgeUse } = step
   const stopped = step.status === 'cancelled' || step.status === 'failed'
-  const materials: UsedMaterial[] = use?.kind === 'used' ? use.materials : []
+  const materials: UsedMaterial[] = knowledgeUse?.kind === 'used' ? knowledgeUse.materials : []
   return (
     <>
       <div className="run-step-use">
-        <p className="run-step-note" role="status">{use ? knowledgeUseText(use, text, stopped) : ''}</p>
+        <p className="run-step-note" role="status">{knowledgeUse ? knowledgeUseText(knowledgeUse, text, stopped) : ''}</p>
         {materials.length > 0 && (
           <button type="button" className="run-step-use-toggle pi-focusable" aria-expanded={open} aria-controls={open ? listId : undefined}
             aria-label={text('查看用到的创作资料', 'View the planning material used', '使った創作資料を表示')} onClick={() => setOpen(!open)}>
