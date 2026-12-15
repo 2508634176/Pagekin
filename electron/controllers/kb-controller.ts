@@ -12,6 +12,7 @@ import { embeddingBaseUrlFor } from '../llm/openai-responses-provider'
 import type { EmbeddingModel } from '../../src/shared/embedding-options'
 import { resolveRerankConfig, type RerankConfig } from '../../src/shared/rerank-config'
 import { knowledgeDocumentRole } from '../../src/shared/knowledge-document-role'
+import type { PlanningReplacement } from '../../src/shared/planning-import'
 import { isRerankFailure } from '../../src/shared/knowledge-ranking'
 import { rankPassages, rerankRecallCount } from '../rerank'
 import type { ImportRunExecutionAuthority } from '../../src/shared/import-run'
@@ -194,7 +195,7 @@ export function registerKBController() {
     return knowledgeBaseLoader.run((kb) => kb.planningImportConflicts(materials, projectPath, FinalizationRepository.knowledgeDocumentChapters()))
   })
 
-  registerKnowledgeBaseHandler('kb:import-planning-text', async (_event, text: string, fileName: string, expectedProjectPath: string, replaces: string[] = []) => {
+  registerKnowledgeBaseHandler('kb:import-planning-text', async (_event, text: string, fileName: string, expectedProjectPath: string, replaces: readonly PlanningReplacement[] = []) => {
     const projectPath = requireProjectPath(expectedProjectPath)
     const embConfig = getEmbeddingConfig()
     const protocol = embConfig?.protocol ?? 'openai'

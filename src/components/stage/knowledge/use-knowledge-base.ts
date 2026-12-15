@@ -14,7 +14,7 @@ import {
 import { globalEventBus } from '../../../shared/event-bus'
 import type { ModelProfile, ProjectSessionContext } from '../../../shared/ipc-channels'
 import { LatestRequestGate } from '../../../shared/latest-request-gate'
-import type { PlanningImportConflict, SameNameChoice } from '../../../shared/planning-import'
+import type { PlanningImportConflict, PlanningReplacement, SameNameChoice } from '../../../shared/planning-import'
 import { sameProjectSessionContext } from '../../../shared/project-session-context'
 import { knowledgeDraftDirty, type KnowledgeDraft } from '../../../stores/editor-store'
 import { useLLMStore } from '../../../stores/llm-store'
@@ -360,13 +360,35 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
       if (!isProjectSessionCurrent(projectSession)) return
       const choice = conflicts.length === 0 ? 'keep' : await chooseForSameName(conflicts)
       if (choice === 'cancel' || !isProjectSessionCurrent(projectSession)) return
-      const replacements = new Map(choice === 'replace' ? conflicts.map(({ materialIndex, documents }) => [materialIndex, documents.map(({ id }) => id)]) : [])
+      const replacements = new Map<number, PlanningReplacement[]>(choice === 'replace'
+        ? conflicts.map(({ materialIndex, documents }) => [materialIndex, documents.map(({ id, contentHash }) => ({ id, contentHash }))])
+        : [])
+      const confirmedDraft = readDraft()
+      const notReplaced: string[] = []
+      const onImported = (index: number, { docId, replaced = [] }: { docId?: string; replaced?: readonly string[] }) => {
+        if (replacements.get(index)?.some(({ id }) => !replaced.includes(id))) notReplaced.push(materials[index].fileName)
+        if (!isProjectSessionCurrent(projectSession)) return
+        const open = readDraft()
+        if (!open.docId) return
+        const unseenEdits = knowledgeDraftDirty(open) && open.content !== confirmedDraft.content
+        if (replaced.includes(open.docId)) {
+          if (!unseenEdits) setDraft(EMPTY_DRAFT)
+        } else if (open.docId === docId && !open.busy && !knowledgeDraftDirty(open)) {
+          void openDocument(open.docId, true)
+        }
+      }
       const workflowStore = useWorkflowStore.getState()
-      const localRunId = await workflowStore.startWorkflow(createPlanningMaterialWorkflow({ projectSession, materials, replacements }))
+      const localRunId = await workflowStore.startWorkflow(createPlanningMaterialWorkflow({ projectSession, materials, replacements, onImported }))
+      if (!isProjectSessionCurrent(projectSession)) return
+      if (notReplaced.length > 0) {
+        const names = notReplaced.join(currentInterfaceLocale() === 'en-US' ? ', ' : '、')
+        toast.warning(text(`没能替换「${names}」，两份都留着。`, `Could not replace "${names}". Both copies are kept.`, `「${names}」を置き換えられませんでした。両方残しています。`))
+      }
       const localRun = useWorkflowStore.getState().history.find(run => run.id === localRunId)
-      if (localRun?.status !== 'completed' || !isProjectSessionCurrent(projectSession)) return
-      const openDocId = readDraft().docId
-      if (openDocId && [...replacements.values()].flat().includes(openDocId)) setDraft(EMPTY_DRAFT)
+      if (localRun?.status !== 'completed') {
+        void loadData()
+        return
+      }
 
       const modelId = routeModelId('planning-material-character-extraction')
       const model = useLLMStore.getState().models.find(candidate => candidate.id === modelId)

@@ -1106,7 +1106,7 @@ export async function addChunks(
     materialRole?: KnowledgeMaterialRole
     supersedes?: (document: DocumentInfo) => boolean
   },
-): Promise<{ success: boolean; chunkCount: number; error?: string }> {
+): Promise<{ success: boolean; chunkCount: number; removed?: string[]; error?: string }> {
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => addChunksInternal(projectPath, docId, fileName, chunks, embedding, filePath, metadata))
 }
 
@@ -1124,7 +1124,7 @@ async function addChunksInternal(
     materialRole?: KnowledgeMaterialRole
     supersedes?: (document: DocumentInfo) => boolean
   },
-): Promise<{ success: boolean; chunkCount: number; error?: string }> {
+): Promise<{ success: boolean; chunkCount: number; removed?: string[]; error?: string }> {
   if (!validateChunks(chunks)) {
     return { success: false, chunkCount: 0, error: 'KNOWLEDGE_BASE_CHUNKS_INVALID' }
   }
@@ -1211,12 +1211,12 @@ async function addChunksInternal(
 
     rollbackRequired = false
 
-    if (metadata?.supersedes) {
-      try { await pruneSupersededDocuments(db, projectPath, docInfo, metadata.supersedes) }
-      catch (error) { console.warn('[AI Novel VectorStore] 新文档已保存，旧文档清理未完成:', error) }
-    }
-
-    return { success: true, chunkCount: chunks.length }
+    if (!metadata?.supersedes) return { success: true, chunkCount: chunks.length }
+    const before = await listDocumentsInternal(projectPath)
+    try { await pruneSupersededDocuments(db, projectPath, docInfo, metadata.supersedes) }
+    catch (error) { console.warn('[AI Novel VectorStore] 新文档已保存，旧文档清理未完成:', error) }
+    const left = new Set((await listDocumentsInternal(projectPath)).map(document => document.id))
+    return { success: true, chunkCount: chunks.length, removed: left.has(docId) ? before.flatMap(({ id }) => left.has(id) ? [] : [id]) : [] }
   } catch (error) {
     if (rollbackRequired && db) {
       await rollbackCurrentWrite(db, chunkIds, docId)
@@ -1451,6 +1451,10 @@ async function searchInternal(
     console.error('[AI Novel VectorStore] 检索失败:', error)
     return []
   } finally { documentsTable?.close() }
+}
+
+export async function readDocuments(projectPath: string): Promise<DocumentInfo[]> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => readDocumentsInternal(projectPath))
 }
 
 export async function listDocuments(projectPath: string): Promise<DocumentInfo[]> {
@@ -1693,14 +1697,18 @@ function documentFromRow(row: DocumentRow): DocumentInfo {
   }
 }
 
+async function readDocumentsInternal(projectPath: string): Promise<DocumentInfo[]> {
+  const db = await getConnection(projectPath)
+  if (!(await db.tableNames()).includes(DOCS_TABLE_NAME)) return []
+  const table = await db.openTable(DOCS_TABLE_NAME)
+  await ensureCorpusKindColumn(table)
+  const rows = await table.query().toArray()
+  return rows.map(documentFromRow)
+}
+
 async function listDocumentsInternal(projectPath: string): Promise<DocumentInfo[]> {
   try {
-    const db = await getConnection(projectPath)
-    if (!(await db.tableNames()).includes(DOCS_TABLE_NAME)) return []
-    const table = await db.openTable(DOCS_TABLE_NAME)
-    await ensureCorpusKindColumn(table)
-    const rows = await table.query().toArray()
-    return rows.map(documentFromRow)
+    return await readDocumentsInternal(projectPath)
   } catch {
     return []
   }

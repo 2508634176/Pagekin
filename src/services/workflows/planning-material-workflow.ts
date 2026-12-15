@@ -1,5 +1,6 @@
 import { globalEventBus } from '../../shared/event-bus'
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
+import type { PlanningReplacement } from '../../shared/planning-import'
 import { projectSessionContextFromProject, sameProjectSessionContext } from '../../shared/project-session-context'
 import { errorLocaleForRun, localize } from '../../i18n/core'
 import type { Locale } from '../../i18n/types'
@@ -17,7 +18,8 @@ export interface PlanningMaterialWorkflowParams {
 }
 
 export interface PlanningMaterialImportWorkflowParams extends PlanningMaterialWorkflowParams {
-  replacements?: ReadonlyMap<number, string[]>
+  replacements?: ReadonlyMap<number, readonly PlanningReplacement[]>
+  onImported?: (index: number, result: { docId?: string; replaced?: readonly string[] }) => void
 }
 
 export interface PlanningMaterialCharacterWorkflowParams extends PlanningMaterialWorkflowParams {
@@ -56,6 +58,7 @@ export function createPlanningMaterialWorkflow(
               '「{fileName}」をインポートできませんでした。',
               { fileName: authorOwned(material.fileName) },
             )
+            params.onImported?.(index, result)
             callbacks.log(text(
               `已导入 ${material.fileName}`,
               `Imported ${material.fileName}`,

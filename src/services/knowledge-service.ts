@@ -9,7 +9,7 @@ import type {
 } from '../shared/ipc-channels'
 import type { KnowledgeDocumentRole } from '../shared/knowledge-document-role'
 import type { KnowledgeSearchHit } from '../shared/knowledge-ranking'
-import type { PlanningImportConflict } from '../shared/planning-import'
+import type { PlanningImportConflict, PlanningReplacement } from '../shared/planning-import'
 
 export interface PlanningMaterial {
   fileName: string
@@ -124,7 +124,7 @@ export async function planningImportConflicts(
 export async function importPlanningMaterial(
   projectSession: ProjectSessionContext,
   material: PlanningMaterial,
-  replaces: string[] = [],
+  replaces: readonly PlanningReplacement[] = [],
 ) {
   return ipc.invokeWithProjectSession(
     projectSession,

@@ -6,7 +6,7 @@ import { chunkText, generateEmbeddings } from './embedding'
 import { normalizeEmbeddingOptions, type EmbeddingModel } from '../src/shared/embedding-options'
 import type { ImportRunExecutionAuthority } from '../src/shared/import-run'
 import { knowledgeDocumentRole, type KnowledgeMaterialRole } from '../src/shared/knowledge-document-role'
-import type { PlanningImportConflict } from '../src/shared/planning-import'
+import type { PlanningImportConflict, PlanningReplacement } from '../src/shared/planning-import'
 import { EmbeddingResponseValidationError } from './services/embedding-response-error'
 import { hasRequiredApiKey } from '../src/shared/provider-presets'
 import { connectionFailureCode } from '../src/shared/connection-failure'
@@ -33,6 +33,7 @@ import {
   rebuildPlannedEmbeddingSpace,
   KNOWLEDGE_COPY_MARKER,
   knowledgeStoreSupportsCommits,
+  readDocuments,
   readKnowledgeCopy,
   writeKnowledgeCopy,
   type DocumentInfo,
@@ -252,7 +253,7 @@ async function importTextInternal(
   model: EmbeddingModel,
   materialRole: KnowledgeMaterialRole,
   options?: KnowledgeImportOptions,
-): Promise<{ success: boolean; docId?: string; chunkCount?: number; error?: string; errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED }> {
+): Promise<{ success: boolean; docId?: string; chunkCount?: number; replaced?: string[]; error?: string; errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED }> {
   try {
     if (!text.trim()) return { success: false, error: 'KNOWLEDGE_BASE_TEXT_EMPTY' }
 
@@ -295,7 +296,7 @@ async function importTextInternal(
     if (!result.success) {
       return { success: false, error: result.error }
     }
-    return { success: true, docId, chunkCount: chunks.length }
+    return { success: true, docId, chunkCount: chunks.length, replaced: result.removed }
   } catch (error) {
     return { success: false, ...knowledgeFailureDetails(error) }
   }
@@ -309,7 +310,7 @@ export async function importText(
   model: EmbeddingModel,
   materialRole: KnowledgeMaterialRole,
   options?: KnowledgeImportOptions,
-): Promise<{ success: boolean; docId?: string; chunkCount?: number; error?: string; errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED }> {
+): Promise<{ success: boolean; docId?: string; chunkCount?: number; replaced?: string[]; error?: string; errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED }> {
   return importTextInternal(
     text,
     fileName,
@@ -326,11 +327,15 @@ function numberedFileName(fileName: string, number: number): string {
   return `${name} (${number})${ext}`
 }
 
+function isNumberedCopyOf(candidate: string, fileName: string): boolean {
+  const number = /\((\d+)\)$/.exec(path.parse(candidate).name)?.[1]
+  return number !== undefined && candidate === numberedFileName(fileName, Number(number))
+}
+
 async function planningMaterialShelf(projectPath: string, linkedChapters: ReadonlyMap<string, number>) {
   const root = getProjectDataRoot(projectPath)
-  const documents = (await storeListDocuments(projectPath))
+  const documents = (await readDocuments(projectPath))
     .filter(document => knowledgeDocumentRole(document, linkedChapters) === 'author-material')
-  const names = new Set(documents.map(document => document.fileName))
   const readCopy = (document: DocumentInfo) => {
     try { return readKnowledgeCopy(root, document.id) }
     catch (error) {
@@ -338,16 +343,13 @@ async function planningMaterialShelf(projectPath: string, linkedChapters: Readon
       return null
     }
   }
-  const sameNameCopies = (fileName: string) => documents.filter(document => document.fileName === fileName)
-    .map(document => ({ document, copy: readCopy(document) }))
-  const stored = (fileName: string, text: string) => {
-    for (let number = 1, name = fileName; names.has(name); number += 1, name = numberedFileName(fileName, number)) {
-      const same = sameNameCopies(name).find(({ copy }) => copy?.content === text)
-      if (same) return same
-    }
-    return undefined
-  }
-  return { documents, sameNameCopies, stored }
+  const copies = (matches: (document: DocumentInfo) => boolean) => documents.filter(matches).map(document => {
+    const copy = readCopy(document)
+    return { document, copy, contentHash: copy ? copyHash(copy.content) : null }
+  })
+  const stored = (fileName: string, text: string) =>
+    copies(document => document.fileName === fileName || isNumberedCopyOf(document.fileName, fileName)).find(({ copy }) => copy?.content === text)
+  return { documents, copies, stored }
 }
 
 export async function planningImportConflicts(
@@ -361,9 +363,9 @@ export async function planningImportConflicts(
     return [...new Set(materials.map(material => material.fileName))].flatMap(fileName => {
       const incoming = materials.filter(material => material.fileName === fileName)
       const materialIndex = materials.findIndex(material => material.fileName === fileName && !shelf.stored(fileName, material.text))
-      const documents = shelf.sameNameCopies(fileName)
+      const documents = shelf.copies(document => document.fileName === fileName)
         .filter(({ copy }) => !incoming.some(material => material.text === copy?.content))
-        .map(({ document, copy }) => ({ id: document.id, importedAt: document.importedAt, edited: copy?.edited === true }))
+        .map(({ document, copy, contentHash }) => ({ id: document.id, contentHash, importedAt: document.importedAt, edited: copy?.edited === true }))
       return materialIndex < 0 || documents.length === 0 ? [] : [{ materialIndex, fileName, documents }]
     })
   })
@@ -376,7 +378,7 @@ export async function importPlanningMaterial(
   protocol: 'openai' | 'gemini',
   model: EmbeddingModel,
   linkedChapters: ReadonlyMap<string, number>,
-  replaces: readonly string[],
+  replaces: readonly PlanningReplacement[],
 ): ReturnType<typeof importText> {
   try {
     await ensureMigration(projectPath)
@@ -388,7 +390,9 @@ export async function importPlanningMaterial(
           ? await reindexDocumentCopy(same.document.id, projectPath)
           : { success: true, docId: same.document.id, chunkCount: same.document.chunkCount }
       }
-      const superseded = new Set(shelf.documents.filter(document => replaces.includes(document.id)).map(document => document.id))
+      const superseded = new Set(shelf.copies(document => replaces.some(({ id }) => id === document.id))
+        .filter(({ document, contentHash }) => replaces.some(confirmed => confirmed.id === document.id && confirmed.contentHash === contentHash))
+        .map(({ document }) => document.id))
       const taken = new Set(shelf.documents.filter(document => !superseded.has(document.id)).map(document => document.fileName))
       let freeName = fileName
       for (let number = 2; taken.has(freeName); number += 1) freeName = numberedFileName(fileName, number)
