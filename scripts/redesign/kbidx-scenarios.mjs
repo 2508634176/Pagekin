@@ -77,9 +77,15 @@ const ALL_FILES = [...EXISTING_FILES, `${FERRY[0]}.txt`].sort()
 
 const INDEXED = { activeVectorDimension: 3, vectorlessCount: 0 }
 
-async function holdEmbeddings({ fake, page }) {
+function holdEmbeddings({ fake, page }) {
   fake.gate.hold({ embeddings: true })
-  return async () => { while (fake.gate.waiting === 0) await page.waitForTimeout(50) }
+  return async () => {
+    const deadline = Date.now() + 30_000
+    while (fake.gate.waiting === 0) {
+      assert.ok(Date.now() < deadline, '导入没有请求检索模型')
+      await page.waitForTimeout(50)
+    }
+  }
 }
 
 async function searchByMeaning({ app, page, invoke }) {
@@ -141,7 +147,7 @@ export const KBIDX_SCENARIOS = {
   } },
   'kbidx-cancel': { model: true, setup: context => seed(context), run: async context => {
     const { page, fake, shoot } = context
-    const requestWaiting = await holdEmbeddings(context)
+    const requestWaiting = holdEmbeddings(context)
     await chooseFile(context, FERRY)
     await requestWaiting()
     await runSheet.openFromPalette(page)
@@ -164,7 +170,7 @@ export const KBIDX_SCENARIOS = {
   } },
   'kbidx-switch': { model: true, setup: async context => { await seedHarbor(context); await seed(context) }, run: async context => {
     const { page, fake, shoot } = context
-    const requestWaiting = await holdEmbeddings(context)
+    const requestWaiting = holdEmbeddings(context)
     await chooseFile(context, FERRY)
     await requestWaiting()
     const startedAt = Date.now()

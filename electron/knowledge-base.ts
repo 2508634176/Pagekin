@@ -42,6 +42,7 @@ import {
   type DocumentInfo,
   type EmbeddingSpaceIdentity,
   type EmbeddingVectors,
+  type IncrementalEmbeddingPlan,
   type KnowledgeCorpusKind,
 } from './vector-store'
 import { getCurrentProjectPath, getProjectDb } from './database'
@@ -114,6 +115,11 @@ async function embedImportedChunks(
   return vectors && { vectors, embeddingSpace }
 }
 
+function vectorsFitPlan({ vectors }: EmbeddingVectors, plan: IncrementalEmbeddingPlan): boolean {
+  if (plan.mode === 'text-only') return false
+  return plan.vectorDimension === undefined || plan.vectorDimension === vectors[0].length
+}
+
 async function addImportedChunks(
   projectPath: string,
   docId: string,
@@ -124,9 +130,8 @@ async function addImportedChunks(
   metadata: Parameters<typeof addChunks>[6],
 ): ReturnType<typeof addChunks> {
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
-    const plan = embedding && await planIncrementalEmbedding(projectPath, embedding.embeddingSpace)
-    const fits = plan?.mode === 'embed' && (plan.vectorDimension ?? embedding!.vectors[0].length) === embedding!.vectors[0].length
-    return addChunks(projectPath, docId, fileName, chunks, fits ? embedding : undefined, filePath, metadata)
+    const stillFits = embedding && vectorsFitPlan(embedding, await planIncrementalEmbedding(projectPath, embedding.embeddingSpace))
+    return addChunks(projectPath, docId, fileName, chunks, stillFits ? embedding : undefined, filePath, metadata)
   })
 }
 

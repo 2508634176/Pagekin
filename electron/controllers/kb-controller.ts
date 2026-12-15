@@ -183,9 +183,14 @@ const planningImports = new Map<string, Set<AbortController>>()
 async function cancellablePlanningImport<T>(projectPath: string, run: (signal: AbortSignal) => Promise<T>): Promise<T> {
   const running = planningImports.get(projectPath) ?? new Set()
   const cancellation = new AbortController()
-  planningImports.set(projectPath, running.add(cancellation))
-  try { return await run(cancellation.signal) }
-  finally { running.delete(cancellation) }
+  running.add(cancellation)
+  planningImports.set(projectPath, running)
+  try {
+    return await run(cancellation.signal)
+  } finally {
+    running.delete(cancellation)
+    if (running.size === 0) planningImports.delete(projectPath)
+  }
 }
 
 export function registerKBController() {
