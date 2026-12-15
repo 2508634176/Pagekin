@@ -73,7 +73,7 @@ async function library(): Promise<Array<[string, string, string | undefined]>> {
   const documents = await call<ListedDocument[]>('kb:list-documents', mocks.projectPath)
   const rows = await Promise.all(documents.map(async ({ id, role, fileName }): Promise<[string, string, string | undefined]> =>
     [role, fileName, (await call<{ content?: string }>('kb:read-document-copy', id, mocks.projectPath)).content]))
-  return rows.sort((left, right) => left.join().localeCompare(right.join()))
+  return rows.sort()
 }
 
 beforeEach(() => {
@@ -98,7 +98,7 @@ it('没有替换指令时，导入同名资料不删旧的，两份名字分得�
     ['author-material', '人物 (2).txt', '旧城的老板娘'],
     ['author-material', '人物 (3).txt', '山里的猎户'],
     ['author-material', '人物.txt', '港口的守塔人'],
-  ].sort((left, right) => left.join().localeCompare(right.join())))
+  ].sort())
 })
 
 it('页内改过的副本不会被同名原文件冲掉', async () => {
@@ -135,7 +135,7 @@ it('只替换点名的那一份，新的沿用原名', async () => {
   expect(await library()).toEqual([
     ['author-material', '人物 (2).txt', '旧城'],
     ['author-material', '人物.txt', '新的港口'],
-  ].sort((left, right) => left.join().localeCompare(right.join())))
+  ].sort())
 })
 
 it('确认之后旧资料又改过，就不替换，两份都留', async () => {
@@ -203,12 +203,12 @@ it('定稿、作者资料、拆书参考同名时，导入哪一种都不清掉�
   mocks.chapters.set(chapter.docId, 1)
   await importMaterial('作者的第二份提纲', name)
 
-  expect((await library()).map(([role, , content]) => [role, content])).toEqual([
-    ['author-material', '作者的第二份提纲'],
-    ['author-material', '作者的提纲'],
-    ['finalized-chapter', '定稿正文'],
-    ['reference', undefined],
-  ].sort((left, right) => left.join().localeCompare(right.join())))
+  expect(await library()).toEqual([
+    ['author-material', '第1章 雾钟 (2).txt', '作者的第二份提纲'],
+    ['author-material', name, '作者的提纲'],
+    ['finalized-chapter', name, '定稿正文'],
+    ['reference', name, undefined],
+  ].sort())
 })
 
 it('重新定稿和失败重试照旧换掉同名的旧定稿，包括没有声明角色、只有定稿关联的旧文档', async () => {
