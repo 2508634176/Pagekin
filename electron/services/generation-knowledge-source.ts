@@ -95,15 +95,16 @@ async function rowsBy(table: Table, column: 'id' | 'docId', values: readonly unk
 }
 async function sourceDocuments(reader: Reader, documentIds: readonly unknown[]): Promise<SourceDocuments> {
   const [documents, chunks] = await Promise.all([rowsBy(reader.documents!, 'id', documentIds), rowsBy(reader.chunks!, 'docId', documentIds)])
-  const read = new Map<string, ReturnType<SourceDocuments>>()
-  return documentId => {
-    const document = read.get(documentId) ?? sourceDocument(reader, documents.get(documentId)!, chunks.get(documentId)!)
+  const read = new Map<string, SourceDocument | 'incomplete'>()
+  return async documentId => {
+    const docs = documents.get(documentId)!
+    if (docs.length === 1 && (await staleCopyDocuments(reader.root, docs.map(doc => ({ id: doc.id, filePath: doc.filePath })))).length) return 'stale'
+    const document = read.get(documentId) ?? sourceDocument(docs, chunks.get(documentId)!)
     read.set(documentId, document)
     return document
   }
 }
-async function sourceDocument(reader: Reader, docs: Row[], chunks: Row[]): Promise<SourceDocument | 'stale' | 'incomplete'> {
-  if (docs.length === 1 && (await staleCopyDocuments(reader.root, docs.map(doc => ({ id: doc.id, filePath: doc.filePath })))).length) return 'stale'
+function sourceDocument(docs: Row[], chunks: Row[]): SourceDocument | 'incomplete' {
   const ordered = chunks.sort((a, b) => integer(a.chunkIndex) - integer(b.chunkIndex))
   if (docs.length !== 1 || !ordered.length || integer(docs[0].chunkCount) !== ordered.length) return 'incomplete'
   const fileName = string(docs[0].fileName), kind = corpus(docs[0].corpusKind)

@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { GenerationKnowledgeSnapshot, GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
+import type { GenerationKnowledgeSnapshot, GenerationKnowledgeSnapshotV1, GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
 import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-project-fixture'
 import { asVersion2 } from '../../test/helpers/knowledge-snapshot-v2'
 import { clearKnowledgeBase, importText, readDocumentCopy, reindexDocumentCopy, removeDocument, saveDocumentCopy } from '../knowledge-base'
-import { captureGenerationKnowledge, verifyGenerationKnowledge } from '../services/generation-knowledge-source'
+import { captureGenerationKnowledge, freezeGenerationKnowledge, verifyGenerationKnowledge } from '../services/generation-knowledge-source'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
 import { addChunks, closeConnection } from '../vector-store'
@@ -104,6 +104,29 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
     try {
       await expect(verify(version === 1 ? captured : asVersion2(captured, 3))).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')
       expect(fs.existsSync(second!)).toBe(false)
+    } finally { spy.mockRestore() }
+  })
+
+  it.each<[string, number, (captured: GenerationKnowledgeSnapshotV1) => Promise<unknown>, (result: Promise<unknown>) => Promise<unknown>]>([
+    ['finding passages', 2, () => captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '潮钟' }), result => expect(result).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')],
+    ['freezing reranked passages', 1, captured => freezeGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '潮钟', topK: 5, recalled: { ...captured, candidates: [] }, picks: captured.items }), result => expect(result).resolves.toBeNull()],
+    ['verifying a version 1 snapshot', 1, captured => verify(captured), result => expect(result).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')],
+  ])('notices while %s that the copy disappears between two passages of one material', async (_name, checks, run, expectRefused) => {
+    const docId = await importMaterial('潮钟每逢大潮自鸣三声。\n\n潮钟之外另有一口哑钟。', USED)
+    const captured = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '潮钟' })
+    expect(captured.items.map(item => item.documentId)).toEqual([docId, docId])
+    const copy = path.join(getProjectDataRoot(projectPath), 'knowledge-copies', `${createHash('sha256').update(docId, 'utf8').digest('hex')}.json`)
+    expect(fs.existsSync(copy)).toBe(true)
+    const lstat = fs.promises.lstat
+    let checked = 0
+    const spy = vi.spyOn(fs.promises, 'lstat').mockImplementation((async (file: fs.PathLike) => {
+      const stat = await lstat(file)
+      if (file === copy && ++checked === checks) fs.rmSync(copy)
+      return stat
+    }) as typeof fs.promises.lstat)
+    try {
+      await expectRefused(run(captured))
+      expect(fs.existsSync(copy)).toBe(false)
     } finally { spy.mockRestore() }
   })
 
