@@ -11,6 +11,7 @@ import {
   type MaterialBudget,
   type MaterialDecisionDraft,
 } from '../../shared/generation-owner-contract'
+import { authorKnowledgeUnits } from '../../shared/knowledge-budget'
 import type { ReviewMaterialIdentity } from '../../shared/review-revision-generation'
 import { promptLanguageText } from '../prompt-language'
 import {
@@ -56,6 +57,7 @@ export interface ChapterMaterialReference {
   readonly deduplicateAgainstFinalized?: boolean
   readonly knowledgeRank?: number
   readonly sourceId?: string
+  readonly tier?: 'author-knowledge'
 }
 
 export interface ChapterMaterialBundle {
@@ -189,12 +191,17 @@ function compareCodeUnit(left: string, right: string): number {
 const PREVIOUS_ENDING_MAX_CHARS = 1_000
 const RENDER_RESERVE_UNITS_PER_SOURCE = 40
 
-function optionalMaterialRule(admission: MaterialAdmission, nonMaterialUnits: number): OptionalMaterialRule {
-  return admission.kind === 'frozen'
-    ? { kind: 'frozen', contentHashes: new Set(admission.optionalContentHashes) }
-    : { kind: 'ceiling', maxUnits: Math.max(0, admission.budget.inputTokens * MATERIAL_BYTES_PER_TOKEN - nonMaterialUnits) }
+function materialAllowance(admission: MaterialAdmission, candidates: readonly MaterialCandidate[],
+  nonMaterialUnits: number): { rule: OptionalMaterialRule; budget?: MaterialBudget } {
+  if (admission.kind === 'frozen') return { rule: { kind: 'frozen', contentHashes: new Set(admission.optionalContentHashes) } }
+  const maxUnits = Math.max(0, admission.budget.inputTokens * MATERIAL_BYTES_PER_TOKEN - nonMaterialUnits)
+  const requiredUnits = candidates.filter(item => item.required)
+    .reduce((sum, item) => sum + new TextEncoder().encode(item.text).length * (item.renderedCopies ?? 1), 0)
+  const budget = admission.kind === 'fresh' && candidates.some(item => item.tier === 'author-knowledge')
+    ? { ...admission.budget, authorKnowledgeUnits: authorKnowledgeUnits(maxUnits - requiredUnits) }
+    : admission.budget
+  return { rule: { kind: 'ceiling', maxUnits, authorKnowledgeUnits: budget.authorKnowledgeUnits }, budget }
 }
-const admissionBudget = (admission: MaterialAdmission) => admission.kind === 'budget' ? admission.budget : undefined
 const REQUIRED_SOURCE_ID = 'author:required'
 
 export interface ReviewRevisionMaterial {
@@ -239,11 +246,12 @@ export function selectReviewRevisionMaterials(input: {
     maxInputUnits: MATERIAL_DECISION_MAX_INPUT_UNITS,
     methodVersion: MATERIAL_DECISION_UNIT_METHOD_VERSION,
   }
+  const { rule, budget } = materialAllowance(input.admission, candidates,
+    input.nonMaterialUnits + candidates.length * RENDER_RESERVE_UNITS_PER_SOURCE)
   const selection = selectChapterSources({
     current: input.current,
     capacity,
-    optionalMaterial: optionalMaterialRule(input.admission,
-      input.nonMaterialUnits + candidates.length * RENDER_RESERVE_UNITS_PER_SOURCE),
+    optionalMaterial: rule,
     relevanceTerms: input.relevanceTerms,
     candidates,
   })
@@ -251,7 +259,7 @@ export function selectReviewRevisionMaterials(input: {
   const admittedKeys = new Set(selection.included.map(item => materialIdentityKey(item.ref)))
   return {
     selection,
-    decision: buildMaterialDecisionReceipt(selection, capacity, [], admissionBudget(input.admission)),
+    decision: buildMaterialDecisionReceipt(selection, capacity, [], budget),
     admitted: input.materials.filter(material => admittedKeys.has(materialIdentityKey(material.identity))),
   }
 }
@@ -403,6 +411,7 @@ export async function assembleChapterMaterials(input: {
     required: boolean
     staleLocator?: false
     knowledgeRank?: number
+    tier?: MaterialCandidate['tier']
   }): Promise<MaterialCandidate | undefined> => {
     if (!material.text.trim()) return undefined
     const candidate: MaterialCandidate = {
@@ -415,6 +424,7 @@ export async function assembleChapterMaterials(input: {
       text: material.text,
       ...(material.staleLocator === undefined ? {} : { staleLocator: material.staleLocator }),
       ...(material.knowledgeRank === undefined ? {} : { knowledgeRank: material.knowledgeRank }),
+      ...(material.tier === undefined ? {} : { tier: material.tier }),
     }
     candidates.push(candidate)
     familyBySourceId.set(material.sourceId, family)
@@ -552,6 +562,7 @@ export async function assembleChapterMaterials(input: {
       category: 'finalized-history',
       provenance: 'author',
       required: isRequired,
+      tier: 'selected-draft',
     })
     if (isRequired) requiredPredecessorMaterial = material
   }
@@ -575,6 +586,7 @@ export async function assembleChapterMaterials(input: {
       provenance: 'author',
       required: false,
       ...(reference.knowledgeRank === undefined ? {} : { knowledgeRank: reference.knowledgeRank }),
+      ...(reference.tier === undefined ? {} : { tier: reference.tier }),
     })
     if (candidate) referenceCandidates.push({ candidate, reference })
     else {
@@ -592,7 +604,7 @@ export async function assembleChapterMaterials(input: {
     maxInputUnits: MATERIAL_DECISION_MAX_INPUT_UNITS,
     methodVersion: MATERIAL_DECISION_UNIT_METHOD_VERSION,
   }
-  const optionalMaterial = optionalMaterialRule(input.admission, input.nonMaterialUnits + new TextEncoder().encode(sourced).length
+  const { rule: optionalMaterial, budget } = materialAllowance(input.admission, candidates, input.nonMaterialUnits + new TextEncoder().encode(sourced).length
     + (candidates.length + omissions.length + 2) * RENDER_RESERVE_UNITS_PER_SOURCE)
 
   const select = () => {
@@ -682,7 +694,7 @@ export async function assembleChapterMaterials(input: {
 
   return {
     selection,
-    decision: buildMaterialDecisionReceipt(selection, capacity, decisionOmissions, admissionBudget(input.admission)),
+    decision: buildMaterialDecisionReceipt(selection, capacity, decisionOmissions, budget),
     text: [requiredBlock, sourced, ...sourcedBlocks, gap].filter(Boolean).join('\n\n'),
     previousEnding: requiredPredecessor
       ? previousChapterEnding(requiredPredecessor.content)

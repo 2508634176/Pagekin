@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { assembleChapterMaterials, selectReviewRevisionMaterials, type ReviewRevisionMaterial } from '../chapter-materials'
 import {
-  estimateMaterialTokens, materialBudgetFrom, type MaterialAdmission, type MaterialBudget,
+  MATERIAL_BYTES_PER_TOKEN, estimateMaterialTokens, materialBudgetFrom, type MaterialAdmission, type MaterialBudget,
 } from '../../../shared/generation-owner-contract'
 import { hashAuthorText } from '../../../shared/source-ref'
 
@@ -141,9 +141,65 @@ describe('旧收据遇到带排名的快照', () => {
 const TIGHT = budget(18_000)
 const passages = [1, 2, 3].map(rank => {
   const text = cjk(500, 700 + rank)
-  return { text, rendered: `[${rank}] (设定${rank}.md, 相关度 50%)\n${text}`, deduplicateAgainstFinalized: true, knowledgeRank: rank, sourceId: `kb:资料${rank}:段` }
+  return { text, rendered: `[${rank}] (设定${rank}.md, 相关度 50%)\n${text}`, deduplicateAgainstFinalized: true, knowledgeRank: rank, sourceId: `kb:资料${rank}:段`, tier: 'author-knowledge' as const }
 })
 const CROWDED = { ...MIDDLE, references: [MIDDLE.references[0]!, ...passages] }
+
+const fresh = (value: MaterialBudget) => withAdmission({ kind: 'fresh', budget: value })
+const allowance = (value: MaterialBudget) => value.inputTokens * MATERIAL_BYTES_PER_TOKEN
+
+describe('创作资料的保留份额', () => {
+  it('额度紧张时，创作资料按名次先放进保留份额，整条提示词仍不超过额度', async () => {
+    const result = await assembleChapterMaterials({ ...CROWDED, ...fresh(TIGHT) })
+
+    expect(optionalIds(result)).toContain('kb:资料1:段')
+    expect(result.decision.omitted.map(item => item.sourceId)).toContain('kb:资料3:段')
+    expect(bytes(result.text) + NON_MATERIAL_UNITS).toBeLessThanOrEqual(allowance(TIGHT))
+  })
+
+  it('新开的运行恢复时只认收据里冻结的份额，选材和提示词一字不变', async () => {
+    const first = await assembleChapterMaterials({ ...CROWDED, ...fresh(TIGHT) })
+    const resumed = await assembleChapterMaterials({ ...CROWDED, ...withBudget(first.decision.budget!) })
+
+    expect(resumed.decision).toEqual(first.decision)
+    expect(resumed.text).toBe(first.text)
+    const wider = await assembleChapterMaterials({ ...CROWDED, ...withBudget({ ...TIGHT, authorKnowledgeUnits: 5_000 }) })
+    expect(optionalIds(wider)).toEqual(expect.arrayContaining(['kb:资料1:段', 'kb:资料2:段', 'kb:资料3:段']))
+  })
+
+  it('定稿章节那一道没有份额，没有创作资料时选材和原来一样', async () => {
+    const history = { ...CROWDED, references: [CROWDED.references[0]!, ...passages.map(passage => ({ ...passage, tier: undefined }))] }
+    const result = await assembleChapterMaterials({ ...history, ...fresh(TIGHT) })
+
+    expect(result.decision).toEqual((await assembleChapterMaterials({ ...history, ...withBudget(TIGHT) })).decision)
+  })
+
+  it('窗口够大时，选进的材料和没有份额时一样', async () => {
+    const roomy = budget(128_000)
+    const result = await assembleChapterMaterials({ ...CROWDED, ...fresh(roomy) })
+
+    expect(result.decision.included).toEqual((await assembleChapterMaterials({ ...CROWDED, ...withBudget(roomy) })).decision.included)
+    expect(result.decision.omitted).toEqual([])
+  })
+
+  it('必需材料已经超过窗口时照常发出，创作资料不放，也不报错', async () => {
+    const result = await assembleChapterMaterials({ ...MATURE, references: CROWDED.references, ...fresh(budget(16_385)) })
+
+    expect(result.decision.included.every(item => item.required)).toBe(true)
+    expect(result.decision.coverage.complete).toBe(true)
+  })
+
+  it('作者选中的可选候选稿照常纳入，不报错', async () => {
+    const paragraphs = Array.from({ length: 3 }, (_, index) => cjk(100, 800 + index))
+    const candidates = [
+      { chapterNumber: 8, draftId: 180, version: 2, content: [paragraphs[0], NAMES[0] + paragraphs[1], paragraphs[2]].join('\n\n') },
+      { chapterNumber: 9, draftId: 190, version: 1, content: cjk(4_000, 810), required: true },
+    ]
+    const result = await assembleChapterMaterials({ ...CROWDED, finalized: CROWDED.finalized.slice(1), candidates, ...fresh(TIGHT) })
+
+    expect(result.decision.included.map(item => item.sourceId)).toEqual(expect.arrayContaining(['candidate:180', 'candidate:190']))
+  })
+})
 
 describe('升级前开出的运行按当时的额度恢复', () => {
   it('额度紧张、资料段都没放下的收据，恢复后选材和提示词一字不变', async () => {

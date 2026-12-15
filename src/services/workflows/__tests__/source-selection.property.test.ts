@@ -103,6 +103,27 @@ describe('S10A selection properties', () => {
     }), { numRuns: 400 })
   })
 
+  it('a reserved author-knowledge share never changes whether usable required material is covered, nor the ceiling', () => {
+    const tier = fc.constantFrom(undefined, 'selected-draft' as const, 'author-knowledge' as const)
+    const reserved = fc.record({ environment, tiers: fc.array(tier, { minLength: 6, maxLength: 6 }),
+      maxUnits: fc.integer({ min: 0, max: 40 }), share: fc.integer({ min: 0, max: 40 }) })
+    fc.assert(fc.property(reserved, ({ environment: { specs, maxInputUnits }, tiers, maxUnits, share }) => {
+      const candidates = build(specs, 's').map((candidate, index) => ({ ...candidate, tier: tiers[index],
+        ...(candidate.required ? { provenance: 'author' as const, locatorOnly: false, staleLocator: false,
+          ref: { ...candidate.ref, sourceId: `required:${index}` } } : {}) }))
+      const run = (items: typeof candidates, authorKnowledgeUnits?: number) => selectChapterSources({ current, relevanceTerms: [], candidates: items,
+        capacity: { maxInputUnits, methodVersion: 'utf8-bytes-v1' }, optionalMaterial: { kind: 'ceiling', maxUnits, authorKnowledgeUnits } })
+      const result = run(candidates, share), plain = run(candidates)
+      expect(result.decision).toBe(plain.decision)
+      expect(result.coverage).toEqual(plain.coverage)
+      expect(JSON.stringify(run([...candidates].reverse(), share))).toBe(JSON.stringify(result))
+      if (result.decision !== 'ready') return
+      const total = (items: typeof result.included) => items.reduce((sum, item) => sum + unitOf(item.text), 0)
+      const requiredUnits = total(result.included.filter(item => item.required))
+      expect(total(result.included)).toBeLessThanOrEqual(Math.max(maxUnits, requiredUnits))
+    }), { numRuns: 400 })
+  })
+
   it('is deterministic under input permutation', () => {
     fc.assert(fc.property(environment, ({ specs, maxInputUnits }) => {
       const candidates = build(specs, 's')

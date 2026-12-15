@@ -246,7 +246,8 @@ function freezeMaterialBudget(budget: Record<string, unknown>): MaterialBudget {
     decisionCount(budget.inputTokens);
     return materialBudgetFrom({ contextWindowTokens: decisionCount(budget.contextWindowTokens, 1),
         contextWindowSource: decisionEnum(budget.contextWindowSource, MATERIAL_BUDGET_WINDOW_SOURCES),
-        reservedOutputTokens: decisionCount(budget.reservedOutputTokens), safetyMarginTokens: decisionCount(budget.safetyMarginTokens) });
+        reservedOutputTokens: decisionCount(budget.reservedOutputTokens), safetyMarginTokens: decisionCount(budget.safetyMarginTokens),
+        ...(Object.hasOwn(budget, 'authorKnowledgeUnits') ? { authorKnowledgeUnits: decisionCount(budget.authorKnowledgeUnits) } : {}) });
 }
 function freezeMaterialDecision(value: unknown): MaterialDecisionReceipt {
     const reconciled = !!value && typeof value === 'object' && Object.prototype.hasOwnProperty.call(value, 'reconciliationPromptHash');
@@ -261,7 +262,8 @@ function freezeMaterialDecision(value: unknown): MaterialDecisionReceipt {
         fail('GENERATION_MATERIAL_DECISION_INVALID');
     const capacity = decisionFields(record.capacity, ['maxInputUnits', 'methodVersion', 'admittedUnits']);
     const coverage = decisionFields(record.coverage, ['required', 'included', 'complete']);
-    const budget = budgeted ? decisionFields(record.budget, ['inputTokens', 'contextWindowTokens', 'contextWindowSource', 'reservedOutputTokens', 'safetyMarginTokens']) : undefined;
+    const shared = budgeted && !!record.budget && typeof record.budget === 'object' && Object.hasOwn(record.budget, 'authorKnowledgeUnits');
+    const budget = budgeted ? decisionFields(record.budget, ['inputTokens', 'contextWindowTokens', 'contextWindowSource', 'reservedOutputTokens', 'safetyMarginTokens', ...(shared ? ['authorKnowledgeUnits'] : [])]) : undefined;
     const frozen: MaterialDecisionReceipt = {
         version: MATERIAL_DECISION_RECEIPT_VERSION, verdict: 'admitted', promptHash: record.promptHash,
         ...(reconciled ? { reconciliationPromptHash: record.reconciliationPromptHash as string } : {}),
