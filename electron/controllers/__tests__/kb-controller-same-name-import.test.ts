@@ -1,0 +1,207 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+
+type IpcHandler = (...args: unknown[]) => Promise<unknown>
+interface ListedDocument { id: string; fileName: string; role: string }
+
+const mocks = vi.hoisted(() => ({
+  handlers: new Map<string, IpcHandler>(),
+  projectPath: '',
+  chapters: new Map<string, number>(),
+}))
+
+vi.mock('electron', () => ({
+  app: { getLocale: vi.fn(() => 'zh-CN') },
+  dialog: { showOpenDialog: vi.fn() },
+  ipcMain: { handle: vi.fn((channel: string, handler: IpcHandler) => { mocks.handlers.set(channel, handler) }) },
+}))
+vi.mock('../../database', async importOriginal => ({
+  ...await importOriginal<typeof import('../../database')>(),
+  getCurrentProjectPath: () => mocks.projectPath,
+}))
+vi.mock('../../services/project-access', () => ({
+  projectAccess: { assertCurrentProjectContext: vi.fn(() => ({ rootPath: mocks.projectPath })) },
+}))
+vi.mock('../../utils/config-utils', async importOriginal => ({
+  ...await importOriginal<typeof import('../../utils/config-utils')>(),
+  readJsonFile: vi.fn((_path: string, fallback: unknown) => fallback),
+}))
+vi.mock('../../repositories/finalization-repository', () => ({
+  FinalizationRepository: { knowledgeDocumentChapters: () => mocks.chapters },
+}))
+
+import { prepareCanonicalStorageFixture } from '../../../test/helpers/canonical-project-fixture'
+import { getProjectDataRoot } from '../../services/project-data-locator'
+import { removeDirectoryWithWindowsRetry } from '../../utils/remove-directory'
+import { addChunks, closeConnection, readPortableKnowledgeSnapshot, restorePortableKnowledgeSnapshot } from '../../vector-store'
+import { registerKBController } from '../kb-controller'
+
+const roots: string[] = []
+function workspace(): string {
+  fs.mkdirSync(path.resolve('.runtime/.cache'), { recursive: true })
+  const root = fs.mkdtempSync(path.resolve('.runtime/.cache/same-name-'))
+  roots.push(root)
+  prepareCanonicalStorageFixture(root)
+  return root
+}
+
+async function call<T>(channel: string, ...args: unknown[]): Promise<T> {
+  const session = { projectId: 'project', leaseId: 'lease', projectPath: mocks.projectPath }
+  const handler = mocks.handlers.get(channel)
+  if (!handler) throw new Error(`Missing IPC handler: ${channel}`)
+  return await handler({ sender: { id: 1, once: vi.fn() } }, ...args, session) as T
+}
+
+interface Imported { success: boolean; docId: string }
+const importMaterial = (text: string, fileName: string, ...replaces: [string[]?]) =>
+  call<Imported>('kb:import-planning-text', text, fileName, mocks.projectPath, ...replaces)
+const importChapter = (text: string, fileName: string) => call<Imported>('kb:import-text', text, fileName, mocks.projectPath)
+const conflicts = (...materials: Array<{ fileName: string; text: string }>) =>
+  call<unknown[]>('kb:planning-import-conflicts', materials, mocks.projectPath)
+
+async function editCopy(docId: string, content: string): Promise<void> {
+  const copy = await call<{ contentHash: string }>('kb:read-document-copy', docId, mocks.projectPath)
+  expect(await call('kb:save-document-copy', docId, content, copy.contentHash, mocks.projectPath)).toEqual({ success: true })
+}
+
+async function library(): Promise<Array<[string, string, string | undefined]>> {
+  const documents = await call<ListedDocument[]>('kb:list-documents', mocks.projectPath)
+  const rows = await Promise.all(documents.map(async ({ id, role, fileName }): Promise<[string, string, string | undefined]> =>
+    [role, fileName, (await call<{ content?: string }>('kb:read-document-copy', id, mocks.projectPath)).content]))
+  return rows.sort((left, right) => left.join().localeCompare(right.join()))
+}
+
+beforeEach(() => {
+  mocks.handlers.clear()
+  mocks.chapters.clear()
+  mocks.projectPath = workspace()
+  registerKBController()
+})
+afterEach(async () => {
+  for (const root of roots.splice(0)) {
+    closeConnection(root)
+    await removeDirectoryWithWindowsRetry(root)
+  }
+})
+
+it('没有替换指令时，导入同名资料不删旧的，两份名字分得清', async () => {
+  await importMaterial('港口的守塔人', '人物.txt')
+  expect(await importMaterial('旧城的老板娘', '人物.txt')).toMatchObject({ success: true })
+  expect(await importMaterial('山里的猎户', '人物.txt')).toMatchObject({ success: true })
+
+  expect(await library()).toEqual([
+    ['author-material', '人物 (2).txt', '旧城的老板娘'],
+    ['author-material', '人物 (3).txt', '山里的猎户'],
+    ['author-material', '人物.txt', '港口的守塔人'],
+  ].sort((left, right) => left.join().localeCompare(right.join())))
+})
+
+it('页内改过的副本不会被同名原文件冲掉', async () => {
+  const first = await importMaterial('原文', '人物.txt')
+  await editCopy(first.docId, '作者改过的内容')
+  await importMaterial('原文', '人物.txt')
+
+  expect((await library()).map(([, , content]) => content).sort()).toEqual(['作者改过的内容', '原文'].sort())
+})
+
+it('内容相同的同名资料不重复存，编过号的那份也认得出', async () => {
+  const first = await importMaterial('港口', '人物.txt')
+  const second = await importMaterial('旧城', '人物.txt')
+
+  expect(await importMaterial('港口', '人物.txt')).toMatchObject({ success: true, docId: first.docId })
+  expect(await importMaterial('旧城', '人物.txt')).toMatchObject({ success: true, docId: second.docId })
+  expect(await library()).toHaveLength(2)
+})
+
+it('改过还没更新检索的资料，再导入相同内容后就能查到', async () => {
+  const first = await importMaterial('原文写着灯塔', '人物.txt')
+  await editCopy(first.docId, '改成了钟楼')
+  expect(await call('kb:search', '钟楼', 5, mocks.projectPath)).toEqual([])
+
+  expect(await importMaterial('改成了钟楼', '人物.txt')).toMatchObject({ success: true, docId: first.docId })
+  expect(await call('kb:search', '钟楼', 5, mocks.projectPath)).toEqual([expect.objectContaining({ text: '改成了钟楼' })])
+})
+
+it('只替换点名的那一份，新的沿用原名', async () => {
+  const first = await importMaterial('港口', '人物.txt')
+  await importMaterial('旧城', '人物.txt')
+  await importMaterial('新的港口', '人物.txt', [first.docId])
+
+  expect(await library()).toEqual([
+    ['author-material', '人物 (2).txt', '旧城'],
+    ['author-material', '人物.txt', '新的港口'],
+  ].sort((left, right) => left.join().localeCompare(right.join())))
+})
+
+it('替换指令点到定稿章节或拆书参考时不删它们', async () => {
+  const chapter = await importChapter('定稿正文', '第1章 雾钟.txt')
+  await addChunks(mocks.projectPath, 'novel', '第1章 雾钟.txt', ['参考正文'], undefined, undefined, { corpusKind: 'reference' })
+  await importMaterial('作者的提纲', '第1章 雾钟.txt', [chapter.docId, 'novel', 'missing'])
+
+  expect((await library()).map(([role]) => role)).toEqual(['author-material', 'finalized-chapter', 'reference'])
+})
+
+it('定稿、作者资料、拆书参考同名时，导入哪一种都不清掉另外两种', async () => {
+  const name = '第1章 雾钟.txt'
+  await addChunks(mocks.projectPath, 'novel', name, ['参考正文'], undefined, undefined, { corpusKind: 'reference' })
+  await importMaterial('作者的提纲', name)
+  const chapter = await importChapter('定稿正文', name)
+  mocks.chapters.set(chapter.docId, 1)
+  await importMaterial('作者的第二份提纲', name)
+
+  expect((await library()).map(([role, , content]) => [role, content])).toEqual([
+    ['author-material', '作者的第二份提纲'],
+    ['author-material', '作者的提纲'],
+    ['finalized-chapter', '定稿正文'],
+    ['reference', undefined],
+  ].sort((left, right) => left.join().localeCompare(right.join())))
+})
+
+it('重新定稿和失败重试照旧换掉同名的旧定稿，包括没有声明角色、只有定稿关联的旧文档', async () => {
+  await addChunks(mocks.projectPath, 'legacy-chapter', '第2章 茶馆.txt', ['旧版定稿'], undefined, undefined, { corpusKind: 'project-knowledge' })
+  mocks.chapters.set('legacy-chapter', 2)
+  const unlinked = await importChapter('第一次', '第1章 雾钟.txt')
+  const retried = await importChapter('第二次', '第1章 雾钟.txt')
+  const replaced = await importChapter('新版定稿', '第2章 茶馆.txt')
+
+  const documents = await call<ListedDocument[]>('kb:list-documents', mocks.projectPath)
+  expect(documents.map(document => document.id).sort()).toEqual([retried.docId, replaced.docId].sort())
+  expect(documents.map(document => document.id)).not.toContain(unlinked.docId)
+})
+
+it('导入前列出会撞上的旧资料：只列同名、内容不同的创作资料，并标出改过的', async () => {
+  const people = await importMaterial('人物原文', '人物.txt')
+  await editCopy(people.docId, '人物改过')
+  await importMaterial('地点原文', '地点.txt')
+  await importChapter('定稿正文', '第1章 雾钟.txt')
+
+  expect(await conflicts(
+    { fileName: '地点.txt', text: '地点原文' },
+    { fileName: '人物.txt', text: '人物原文' },
+    { fileName: '第1章 雾钟.txt', text: '提纲' },
+    { fileName: '新资料.txt', text: '新的' },
+  )).toEqual([{ materialIndex: 1, fileName: '人物.txt', documents: [{ id: people.docId, importedAt: expect.any(String), edited: true }] }])
+})
+
+it('一次选的几份同名文件互不算冲突；其中一份和旧的相同时，旧的不进替换名单', async () => {
+  expect(await conflicts({ fileName: '人物.txt', text: '港口' }, { fileName: '人物.txt', text: '旧城' })).toEqual([])
+  await importMaterial('港口', '人物.txt')
+
+  expect(await conflicts({ fileName: '人物.txt', text: '旧城' }, { fileName: '人物.txt', text: '港口' })).toEqual([])
+  expect(await conflicts({ fileName: '人物.txt', text: '旧城' }, { fileName: '人物.txt', text: '山里' }))
+    .toEqual([expect.objectContaining({ materialIndex: 0, fileName: '人物.txt' })])
+})
+
+it('两份都留之后，便携导出再恢复，两份都在', async () => {
+  await importMaterial('港口', '人物.txt')
+  await importMaterial('旧城', '人物.txt')
+  await importChapter('定稿正文', '人物.txt')
+  const snapshot = await readPortableKnowledgeSnapshot(getProjectDataRoot(mocks.projectPath))
+  const before = await library()
+  expect(before).toHaveLength(3)
+
+  mocks.projectPath = workspace()
+  await restorePortableKnowledgeSnapshot(getProjectDataRoot(mocks.projectPath), snapshot)
+  expect(await library()).toEqual(before)
+})

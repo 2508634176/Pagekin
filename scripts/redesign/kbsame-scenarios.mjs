@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+
+import * as chapterView from './pages/chapter-view.mjs'
+import * as refs from './pages/refs.mjs'
+import * as runSheet from './pages/run-sheet.mjs'
+import * as stage from './pages/stage.mjs'
+import { trackOpenedSession, uiSession } from './opened-session.mjs'
+import { seedStageSample } from './scenarios.mjs'
+import { STAGE_SAMPLE } from './stage-sample.mjs'
+
+const HARBOR = '守塔人姓周，在灯塔守了三十年。'
+const CITY = '茶馆老板娘姓沈，替人保管旧信。'
+const EDITED = `${HARBOR}他从不让人上灯室。`
+const CONFLICT = '知识库里已有同名资料'
+const EXTRACT = '把资料发给模型提取角色卡？'
+
+const seed = context => seedStageSample(context, { beforeReload: () => trackOpenedSession(context.app) })
+
+function sourceFile(context, folder, name, content) {
+  const directory = path.join(context.roots.temp, folder)
+  fs.mkdirSync(directory, { recursive: true })
+  const file = path.join(directory, name)
+  fs.writeFileSync(file, content)
+  return file
+}
+
+async function chooseToImport({ app, page }, files) {
+  await app.evaluate(({ dialog }, filePaths) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths }) }, files)
+  await refs.open(page, 'knowledge')
+  await refs.materials(page).getByRole('button', { name: '导入创作资料' }).click()
+}
+
+const dialogTitled = (page, name) => refs.dialog(page).filter({ has: page.getByRole('heading', { name }) })
+
+async function finishImport(page, answer = null) {
+  const conflict = dialogTitled(page, CONFLICT)
+  const extract = dialogTitled(page, EXTRACT)
+  await conflict.or(extract).waitFor({ state: 'visible', timeout: 30_000 })
+  const asked = await conflict.isVisible()
+  if (asked) await conflict.getByRole('button', { name: answer ?? '两份都留', exact: true }).click()
+  await extract.getByRole('button', { name: '取消', exact: true }).click()
+  await extract.waitFor({ state: 'detached' })
+  return asked
+}
+
+async function importFiles(context, files, answer) {
+  await chooseToImport(context, files)
+  return finishImport(context.page, answer)
+}
+
+async function library({ app, page, invoke }) {
+  const session = await uiSession(app)
+  const documents = await invoke(page, 'kb:list-documents', session.projectPath, session)
+  const contents = []
+  for (const { id, role, fileName } of documents) {
+    const copy = await invoke(page, 'kb:read-document-copy', id, session.projectPath, session)
+    contents.push({ role, fileName, content: copy.content })
+  }
+  return contents
+}
+
+const authorTexts = documents => documents.filter(document => document.role === 'author-material').map(document => document.content).sort()
+
+async function editCopy(page, name, content) {
+  await refs.materialButton(page, name).click()
+  await refs.copyEditor(page).fill(content)
+  await page.getByRole('button', { name: '保存副本' }).click()
+  await page.getByText('有未保存的修改').waitFor({ state: 'detached' })
+}
+
+export const KBSAME_SCENARIOS = {
+  'kbsame-folders': { model: true, setup: seed, run: async context => {
+    await importFiles(context, [sourceFile(context, '港口', '人物.txt', HARBOR)])
+    const asked = await importFiles(context, [sourceFile(context, '旧城', '人物.txt', CITY)])
+    const documents = await library(context)
+    assert.deepEqual(authorTexts(documents), [HARBOR, CITY].sort(), `两个文件夹的同名资料都在：${JSON.stringify(documents)}`)
+    assert.equal(asked, true, '内容不同，导入前问过')
+    return { asked, documents }
+  } },
+  'kbsame-edited': { model: true, setup: seed, run: async context => {
+    const original = sourceFile(context, '港口', '人物.txt', HARBOR)
+    await importFiles(context, [original])
+    await editCopy(context.page, '人物', EDITED)
+    const asked = await importFiles(context, [original])
+    const documents = await library(context)
+    assert.deepEqual(authorTexts(documents), [HARBOR, EDITED].sort(), `页内改过的副本还在：${JSON.stringify(documents)}`)
+    assert.equal(asked, true, '副本改过，导入前问过')
+    return { asked, documents }
+  } },
+  'kbsame-batch': { model: true, setup: seed, run: async context => {
+    const files = [sourceFile(context, '港口', '人物.txt', HARBOR), sourceFile(context, '旧城', '人物.txt', CITY)]
+    const asked = await importFiles(context, files)
+    const documents = await library(context)
+    assert.deepEqual(authorTexts(documents), [HARBOR, CITY].sort(), `一次选的两份同名资料都在：${JSON.stringify(documents)}`)
+    return { asked, documents }
+  } },
+  'kbsame-chapter': { model: true, setup: seed, run: async context => {
+    const { page } = context
+    const name = `第3章 ${STAGE_SAMPLE.titles[2]}.txt`
+    await importFiles(context, [sourceFile(context, '提纲', name, HARBOR)])
+    await stage.openChapter(page, 3)
+    await chapterView.finalize(page, 3, { untilReadOnly: false })
+    await runSheet.waitForRunDone(page)
+    const afterFinalize = await library(context)
+    const asked = await importFiles(context, [sourceFile(context, '提纲', name, HARBOR)])
+    const afterImport = await library(context)
+    for (const documents of [afterFinalize, afterImport]) {
+      assert.deepEqual(documents.map(document => [document.role, document.fileName]).sort(), [['author-material', name], ['finalized-chapter', name]], `资料与定稿同名时都在：${JSON.stringify({ afterFinalize, afterImport }, (key, value) => key === 'content' ? value?.slice(0, 20) : value)}`)
+      assert.deepEqual(authorTexts(documents), [HARBOR])
+    }
+    assert.equal(asked, false, '内容相同不问')
+    return { asked }
+  } },
+}
