@@ -7,6 +7,7 @@ import type { EmbeddingSpaceIdentity, KnowledgeCorpusKind } from '../vector-stor
 import { staleCopyDocuments, tableSupportsField } from '../vector-store'
 
 import { firstOfEach, fullTextFilter, fullTextTerms, rankFullText } from '../../src/shared/full-text-search'
+import { fuseRecall } from '../../src/shared/knowledge-recall'
 import type { GenerationKnowledgeItem, GenerationKnowledgeSnapshot, GenerationKnowledgeSnapshotV1, GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
 import { isKnowledgeMaterialRole, type KnowledgeMaterialRole, type KnowledgeRoleEvidence } from '../../src/shared/knowledge-document-role'
 export type { GenerationKnowledgeItem, GenerationKnowledgeSnapshot } from '../../src/shared/generation-knowledge'
@@ -144,7 +145,7 @@ async function searchHits(reader: Reader, input: KnowledgeSearch, topK: number):
   const staleDocIds = (await staleCopyDocuments(reader.root, await reader.documents!.query().toArray())).map(doc => string(doc.id))
   const excluded = [...new Set([...staleDocIds, ...(input.excludedDocumentIds ?? [])])]
   const documentFilter = excluded.length ? `\`docId\` NOT IN (${excluded.map(quote).join(', ')})` : ''
-  let hits: { row: Row; score: number }[] = []
+  const meaning: { row: Row; score: number }[] = []
   if (input.queryVector) {
     const bytes = registryBytes(reader.root)
     if (!bytes) fail('SPACE_NOT_MATCHED')
@@ -166,19 +167,20 @@ async function searchHits(reader: Reader, input: KnowledgeSearch, topK: number):
       if (canonical.length !== 1 || ['docId', 'text', 'fileName', 'chunkIndex', 'totalChunks', 'corpusKind'].some(key => !isDeepStrictEqual(canonical[0][key], hit[key]))) fail('VECTOR_CANONICAL_MISMATCH')
       const distance = hit._distance
       if (typeof distance !== 'number' || !Number.isFinite(distance) || distance < 0 && active[0].distanceMetric !== 'dot') fail('INVALID_DISTANCE')
-      hits.push({ row: canonical[0], score: active[0].distanceMetric === 'dot' ? 1 / (1 + Math.exp(distance)) : 1 / (1 + distance) })
+      meaning.push({ row: canonical[0], score: active[0].distanceMetric === 'dot' ? 1 / (1 + Math.exp(distance)) : 1 / (1 + distance) })
     }
   }
-  if (!hits.length) {
-    const terms = fullTextTerms(input.query)
+  const terms = fullTextTerms(input.query)
+  let words: { row: Row; score: number }[] = []
+  if (terms.length || !meaning.length) {
     const rows = await reader.chunks!.query().where(`${fullTextFilter(terms)}${documentFilter ? ` AND ${documentFilter}` : ''}`).toArray()
     const candidates = rows.filter(row => corpus(row.corpusKind) !== 'reference').map(row => ({ row, text: string(row.text), fileName: string(row.fileName) }))
     const corpusFilter = await tableSupportsField(reader.chunks!, 'corpusKind') ? "`corpusKind` != 'reference'" : ''
     const ranked = rankFullText(candidates, terms, await reader.chunks!.countRows([corpusFilter, documentFilter].filter(Boolean).join(' AND ') || undefined))
-    hits = firstOfEach(ranked, ({ row }) => JSON.stringify([string(row.row.docId), row.text])).slice(0, topK).map(({ row }) => ({ row: row.row, score: 0.5 }))
+    words = firstOfEach(ranked, ({ row }) => JSON.stringify([string(row.row.docId), row.text])).slice(0, topK).map(({ row }) => ({ row: row.row, score: 0.5 }))
   }
-  if (new Set(hits.map(hit => hit.row.id)).size !== hits.length) fail('DUPLICATE_CHUNK')
-  return hits
+  if ([meaning, words].some(hits => new Set(hits.map(hit => hit.row.id)).size !== hits.length)) fail('DUPLICATE_CHUNK')
+  return fuseRecall(meaning, words, hit => string(hit.row.id)).slice(0, topK)
 }
 export async function captureGenerationKnowledge(input: KnowledgeSearch): Promise<GenerationKnowledgeSnapshotV1> {
   const topK = requestedTopK(input)

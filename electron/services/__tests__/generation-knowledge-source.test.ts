@@ -83,6 +83,43 @@ it('resolves vector hits to canonical identity and rejects stale vector text', a
   await mutate('chunks__space_1', table => table.update({ where: "id = 'chunk'", values: { text: '过时向量镜像' } }))
   await expect(captureGenerationKnowledge(input)).rejects.toThrow('VECTOR_CANONICAL_MISMATCH')
 })
+const syntheticVector = { queryVector: [1, 0], embeddingSpace: { modelFingerprint: 'synthetic', distanceMetric: 'l2' } }
+it('finds a document without vectors by its words while another document has vectors', async () => {
+  await seed({ duplicate: true, vector: true })
+  await mutate('chunks__space_1', table => table.delete("id = 'other-chunk'"))
+  await mutate('chunks', table => table.update({ where: "id = 'other-chunk'", values: { text: '星砂港的潮汐表' } }))
+  const snapshot = await captureGenerationKnowledge({ projectStorageRoot: root, query: '星砂港', ...syntheticVector })
+  expect(snapshot.items.map(item => item.chunkId).sort()).toEqual(['chunk', 'other-chunk'])
+})
+async function seedNearAndNamed() {
+  const db = await lance.connect(path.join(root, 'lancedb'))
+  const rows = [
+    { ...record('near', 'near-doc'), text: '码头的早市' },
+    { ...record('close', 'close-doc'), text: '码头的晚市' },
+    { ...record('named', 'named-doc'), text: '星砂港的潮汐表' },
+  ]
+  const vectors: Record<string, number[]> = { near: [1, 0], close: [0.9, 0.1], named: [-1, 0] }
+  const fields: Field[] = Object.keys(rows[0]).map(key => new Field(key, typeof rows[0][key as keyof typeof rows[0]] === 'number' ? new Int32() : new Utf8()))
+  fields.push(new Field('vector', new FixedSizeList(2, new Field('item', new Float32()))))
+  const tables = [
+    await db.createTable('chunks', rows),
+    await db.createTable('documents', rows.map(row => ({ id: row.docId, fileName: row.fileName, chunkCount: 1, corpusKind: row.corpusKind, filePath: 'copy' }))),
+    await db.createTable('chunks__space_1', rows.map(row => ({ ...row, vector: vectors[row.id] })), { schema: new Schema(fields) }),
+  ]
+  for (const table of tables) table.close(); db.close()
+  fs.writeFileSync(path.join(root, 'embedding-spaces.json'), JSON.stringify({ version: 1, activeGeneration: 1, spaces: [{ generation: 1, tableName: 'chunks__space_1', modelFingerprint: 'synthetic', vectorDimension: 2, distanceMetric: 'l2', status: 'active', createdAt: '2026-09-13' }] }))
+}
+it('keeps a passage only its words match when vector hits already fill the limit', async () => {
+  await seedNearAndNamed()
+  const snapshot = await captureGenerationKnowledge({ projectStorageRoot: root, query: '星砂港', topK: 2, ...syntheticVector })
+  expect(snapshot.items.map(item => item.chunkId)).toContain('named')
+  expect(snapshot.items).toHaveLength(2)
+})
+it('keeps vector hits alone when the query yields no words', async () => {
+  await seedNearAndNamed()
+  const snapshot = await captureGenerationKnowledge({ projectStorageRoot: root, query: '……', topK: 2, ...syntheticVector })
+  expect(snapshot.items.map(item => item.chunkId)).toEqual(['near', 'close'])
+})
 it.each([
   ['full-text', {}],
   ['vector', { queryVector: [1, 0], embeddingSpace: { modelFingerprint: 'synthetic', distanceMetric: 'l2' } }],
