@@ -4,11 +4,14 @@ import { createHash } from 'node:crypto'
 
 import type { ChapterInfo } from '../../chapter-workflow'
 import type { BlueprintBridge } from '../../../../shared/blueprint-bridge-fields'
+import type { GenerationKnowledgeSnapshot, GenerationKnowledgeSnapshotV2 } from '../../../../shared/generation-knowledge'
+import type { KnowledgeQuery } from '../../../../shared/knowledge-query'
 import { useDraftStore } from '../../../../stores/draft-store'
 import { useProjectStore } from '../../../../stores/project-store'
 import { useLLMStore } from '../../../../stores/llm-store'
 import { useEditorStore } from '../../../../stores/editor-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
+import type { KnowledgeUse } from '../../../../shared/knowledge-use'
 import type { StepCallbacks, WorkflowContext } from '../../../../stores/workflow-store'
 import type {
   LLMFinishReason,
@@ -45,7 +48,7 @@ import {
   type GenerateDraftCommandDependencies,
 } from '../generate-draft.command'
 import { assembleChapterMaterials } from '../../chapter-materials'
-import { MATERIAL_DECISION_MAX_INPUT_UNITS, materialBudgetFrom, type BeginGenerationRequest, type MaterialBudget } from '../../../../shared/generation-owner-contract'
+import { MATERIAL_DECISION_MAX_INPUT_UNITS, materialBudgetFrom, type BeginGenerationRequest, type MaterialBudget, type PreparedDraftContext } from '../../../../shared/generation-owner-contract'
 import { WorkflowCancelledError } from '../../workflow-cancellation'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
 import { failureText } from '../../../../i18n/app-errors'
@@ -531,7 +534,6 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
           query: (args[0] as { query: string }).query, topK: 5, canonicalRevision: null, documentsRevision: null,
           items: options.knowledgeResults ?? [] },
       }
-      if (channel === 'kb:search-writing-context') return options.knowledgeResults ?? []
       if (channel === 'db:character-get-all') return options.characterCards ?? []
       if (channel === 'db:character-continuity-nodes') return options.continuityNodes ?? []
       if (channel === 'db:character-roster-read') return {
@@ -697,7 +699,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
       Object.assign(rejected.receipt, { failureCode: 'GENERATION_CONTEXT_LENGTH_EXCEEDED', ...(retryable ? { retryWithLearnedWindow: true } : {}) })
       return rejected
     }
-    function harness(options: { retryable?: boolean; rejections?: number; rejectAt?: string; onRestart?: (context: WorkflowContext) => void; onRetryPrepare?: (context: WorkflowContext) => void; uiLocale?: 'zh-CN' | 'en-US'; batchId?: string } = {}) {
+    function harness(options: { retryable?: boolean; rejections?: number; rejectAt?: string; onRestart?: (context: WorkflowContext) => void; onRetryPrepare?: (context: WorkflowContext) => void; knowledge?: readonly [GenerationKnowledgeSnapshotV2['outcome'], GenerationKnowledgeSnapshotV2['outcome']]; uiLocale?: 'zh-CN' | 'en-US'; batchId?: string } = {}) {
       const f = setup({ runtime: fakeOutcomes(), wordsTarget: 900, mainDefault: true, keyEvents: '必需的本章事件', materialBudget: wide, uiLocale: options.uiLocale, batchId: options.batchId,
         knowledgeResults: [{ fileName: '资料', score: 0.9, text: OPTIONAL_REFERENCE, documentId: 'doc', rank: 1 }] as never })
       f.context.generationModelId = '合成模型'
@@ -712,7 +714,9 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
           const request = args[0] as { contextWindowRetryOf?: MainGenerationRunHandle }
           budgets.push(request.contextWindowRetryOf ?? null)
           if (request.contextWindowRetryOf) options.onRetryPrepare?.(f.context)
-          const prepared = await original(channel, ...args) as object
+          const answered = await original(channel, ...args) as PreparedDraftContext
+          const found = options.knowledge?.[request.contextWindowRetryOf ? 1 : 0]
+          const prepared = found ? { ...answered, knowledgeSnapshot: { version: 2, purpose: 'chapter-draft', chapterNumber: 1, query: { version: 2, fields: [] }, outcome: found, lanes: [], passages: [] } satisfies GenerationKnowledgeSnapshotV2 } : answered
           return request.contextWindowRetryOf ? { ...prepared, materialBudget: tight } : prepared
         }
         if (channel === 'generation:begin') return viewOf(handleOf('首次'))
@@ -756,6 +760,16 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
       expect(request.materialDecision?.budget).toEqual(tight)
       expect(h.channels('generation:commit-draft')).toHaveLength(1)
       expect(h.logged().filter(line => line.includes('自动重试'))).toHaveLength(1)
+    })
+
+    const searched = { kind: 'searched' } as const, unavailable = { kind: 'unavailable', reason: 'busy' } as const
+    it.each([['先查不成、重试查成', [unavailable, searched], undefined], ['先查成、重试查不成', [searched, unavailable], { kind: 'unavailable' }]] as const)('%s：资料提示按写成正文的那次算', async (_name, knowledge, shown) => {
+      const h = harness({ knowledge })
+      let knowledgeUse: KnowledgeUse | undefined
+      h.f.callbacks.setKnowledgeUse = use => { knowledgeUse = use }
+      await expect(h.run()).resolves.toBe(prose)
+      expect(h.prompts.some(item => item.runId === '重试')).toBe(true)
+      expect(knowledgeUse).toEqual(shown)
     })
 
     it('英文界面的日志是英文', async () => {
@@ -1138,6 +1152,99 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     expect(openFile).not.toHaveBeenCalled()
     if (changedAt < 3) expect(f.invoke.mock.calls.some(([channel]) => channel === 'generation:read' || channel === 'generation:resume')).toBe(false)
     expect(f.invoke.mock.calls.some(([channel]) => ['generation:begin', 'generation:execute', 'generation:commit-draft', 'db:draft-create'].includes(channel))).toBe(false)
+  })
+
+  async function recoveredKnowledge(writingLanguage: 'zh-CN' | 'en-US', knowledgeSnapshot: GenerationKnowledgeSnapshot) {
+    const handle: MainGenerationRunHandle = { projectId: 'generation-runtime', epoch: 'lease-generation-runtime', rootActionId: '旧根', runId: '旧正文' }
+    const hash = (text: string) => createHash('sha256').update(text).digest('hex')
+    const prose = writingLanguage === 'zh-CN' ? `${'潮'.repeat(900)}。` : 'The tide rises over the old pier. '.repeat(130)
+    const view: MainGenerationRunView = { handle, status: 'running', nonReplayable: false, artifacts: [] }
+    const f = setup({ runtime: fakeOutcomes(), mainDefault: true, resumeHandle: handle, wordsTarget: 900, writingLanguage, narrativeThreads: [threadView(1, '青铜钥匙', 1, 3)] })
+    f.context.generationModelId = '合成模型'
+    const sent: GenerationTask[] = []
+    const original = f.invoke.getMockImplementation()!
+    f.invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'generation:read') return view
+      if (channel === 'generation:read-context') return { draftSave: { kind: 'absent' }, handle, operation: 'chapter-draft', chapterNumber: 1,
+        authorInputs: [
+          { id: 'draft:chapter-info', text: JSON.stringify({ chapterNumber: 1, title: '第一章', role: '开端', purpose: '建立冲突', characters: [], keyEvents: '开端' }) },
+          { id: 'draft:author-config', text: JSON.stringify(useProjectStore.getState().currentProject!.novelConfig) },
+          { id: 'draft:target-units', text: '900' },
+        ], selectedDraftIds: [], selectedFinalizedDraftIds: [], selectedBlueprintChapterNumbers: [1, 2, 3, 4, 5, 6],
+        knowledgeSnapshot,
+        composition: null, lastCompositionFinishReason: null, attemptedPurposes: ['chapter-draft-reconcile'],
+        draftReconciliation: { artifactIds: ['对账片'], completedOutput: null } }
+      if (channel === 'generation:execute') {
+        const { task } = args[0] as { task: GenerationTask }
+        sent.push(task)
+        const result = outcome(prose, 'stop')
+        result.receipt.visibleArtifact = { artifactId: '正文片', attemptId: '正文请求', revision: 1, textHash: hash(prose) }
+        return { outcome: result, run: view }
+      }
+      if (channel === 'generation:compose-visible') return { algorithm: DRAFT_VISIBLE_TEXT_VERSION, artifactIds: args[1], text: prose.trim(), textHash: hash(prose.trim()), sources: [] }
+      if (channel === 'generation:commit-draft') return { success: true, id: 18, version: 1, content: prose.trim(), contentHash: hash(prose.trim()) }
+      return original(channel, ...args)
+    })
+    vi.mocked(assembleChapterMaterials).mockClear()
+    const setKnowledgeUse = vi.fn()
+    await f.command.execute({ step: {}, context: f.context, callbacks: { ...f.callbacks, setKnowledgeUse } })
+    const materials = await vi.mocked(assembleChapterMaterials).mock.results[0]!.value as Awaited<ReturnType<typeof assembleChapterMaterials>>
+    const prompt = sent.find(task => task.purpose === 'chapter-draft')!.messages.at(-1)!.content
+    expect(prompt).toContain(materials.text)
+    return { materials: materials.text, sourceIds: materials.decision.included.map(source => `${source.sourceId}@${source.revision}`), knowledgeUse: setKnowledgeUse.mock.calls.flat() }
+  }
+
+  const identity = (index: number) => ({ chunkId: `块${index}`, documentId: `档${index}`, chunkIndex: 0, contentHash: '', documentChunkCount: 1, documentChunkSetHash: '' })
+  const oldItem = (fileName: string, score: number, text: string, rank: number) => ({ ...identity(rank), fileName, score, text, rank, revision: 3, corpusKind: 'project-knowledge' as const })
+  const oldSnapshot = (...items: ReturnType<typeof oldItem>[]): GenerationKnowledgeSnapshot => ({ version: 1, state: items.length ? 'stored' : 'empty', storageState: 'present', query: '第一章 开端', topK: 5, canonicalRevision: 3, documentsRevision: 2, items })
+  const snapshot = (outcome: GenerationKnowledgeSnapshotV2['outcome'], ...passages: GenerationKnowledgeSnapshotV2['passages']): GenerationKnowledgeSnapshot => ({ version: 2, purpose: 'chapter-draft', chapterNumber: 1, query: { version: 2, fields: [] }, outcome, lanes: [], passages })
+
+  it.each(['zh-CN', 'en-US'] as const)('升级前开出的运行恢复后，资料段落和提示词一字不变：%s', async writingLanguage => {
+    const found = await recoveredKnowledge(writingLanguage, oldSnapshot(oldItem('灯塔.md', 0.8749, '灯塔在北岸。', 1), oldItem('钟楼.md', 0.5, '钟楼每天倒走十三分钟。', 2)))
+    expect({ materials: found.materials, sourceIds: found.sourceIds }).toMatchSnapshot('有资料')
+    const empty = await recoveredKnowledge(writingLanguage, oldSnapshot())
+    expect({ materials: empty.materials, sourceIds: empty.sourceIds }).toMatchSnapshot('没查到')
+  })
+
+  it('新快照的段落写法与旧快照一字不差，来源编号换成资料自己的', async () => {
+    const old = await recoveredKnowledge('zh-CN', oldSnapshot(oldItem('灯塔.md', 0.8749, '灯塔在北岸。', 1), oldItem('钟楼.md', 0.5, '钟楼每天倒走十三分钟。', 2)))
+    const current = await recoveredKnowledge('zh-CN', snapshot({ kind: 'searched' },
+      { ...identity(1), lane: 'author', fileName: '灯塔.md', text: '灯塔在北岸。', rank: 1, score: 0.8749, matchedBy: 'meaning' },
+      { ...identity(2), lane: 'history', fileName: '钟楼.md', text: '钟楼每天倒走十三分钟。', rank: 1, score: 0.5, matchedBy: 'words' }))
+    expect(current.materials).toBe(old.materials)
+    expect(current.sourceIds).toEqual(expect.arrayContaining(['kb:档1:块1@1', 'kb:档2:块2@1']))
+    expect(current.knowledgeUse).toEqual([undefined])
+  })
+
+  it('两道交错后，提示词里的段落编号从 1 顺着排', async () => {
+    const passage = (index: number, lane: 'author' | 'history', rank: number) => ({ ...identity(index), lane, fileName: `资料${index}.md`, text: `第${index}条线索。`, rank, score: 0.5, matchedBy: 'words' as const })
+    const { materials } = await recoveredKnowledge('zh-CN', snapshot({ kind: 'searched' }, passage(1, 'author', 1), passage(2, 'author', 2), passage(3, 'author', 3), passage(4, 'history', 1), passage(5, 'history', 2)))
+    expect([...materials.matchAll(/^\[(\d+)\] \((资料\d)/gmu)].map(match => [match[1], match[2]]))
+      .toEqual([['1', '资料1'], ['2', '资料4'], ['3', '资料2'], ['4', '资料5'], ['5', '资料3']])
+  })
+
+  it('新快照的运行恢复后，资料段落与开跑时一字不差', async () => {
+    const frozen = snapshot({ kind: 'searched' },
+      { ...identity(1), lane: 'author', fileName: '灯塔.md', text: '灯塔在北岸。', rank: 1, score: 0.8749, matchedBy: 'meaning' },
+      { ...identity(2), lane: 'history', fileName: '钟楼.md', text: '钟楼每天倒走十三分钟。', rank: 1, score: 0.5, matchedBy: 'words' })
+    const f = setup({ runtime: fakeOutcomes(), mainDefault: true, wordsTarget: 900, narrativeThreads: [threadView(1, '青铜钥匙', 1, 3)] })
+    f.context.generationModelId = '合成模型'
+    const original = f.invoke.getMockImplementation()!
+    f.invoke.mockImplementation(async (channel, ...args) => {
+      const result = await original(channel, ...args)
+      return channel === 'generation:prepare-draft-context' ? { ...result as object, knowledgeSnapshot: frozen } : result
+    })
+    vi.mocked(assembleChapterMaterials).mockClear()
+    await expect(f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })).rejects.toThrow()
+    const started = await vi.mocked(assembleChapterMaterials).mock.results[0]!.value as Awaited<ReturnType<typeof assembleChapterMaterials>>
+    expect(started.text).toContain('灯塔在北岸。')
+    expect((await recoveredKnowledge('zh-CN', frozen)).materials).toBe(started.text)
+  })
+
+  it('没查成资料时照常写，并告诉作者', async () => {
+    const { materials, knowledgeUse } = await recoveredKnowledge('zh-CN', snapshot({ kind: 'unavailable', reason: 'read-failed' }))
+    expect(materials).toContain('（知识库检索不可用）')
+    expect(knowledgeUse).toEqual([{ kind: 'unavailable' }])
   })
 
   it.each(['after-draft', 'reconciled-only', 'after-unreconciled-draft', 'reconcile-failed-or-unknown'] as const)('恢复时沿用记录的定稿对账结果而不重发对账：%s', async (state) => {
@@ -1983,13 +2090,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     expect(prompt).not.toContain('重复定稿块')
     expect(prompt.split('林岚把红色钥匙收进口袋。')).toHaveLength(2)
     expect(prompt).toContain('项目知识哨兵')
-    expect(invoke).toHaveBeenCalledWith(
-      'kb:search-writing-context',
-      expect.any(String),
-      5,
-      projectPath,
-      expect.anything(),
-    )
+    expect(invoke.mock.calls.some(([channel]) => channel === 'kb:search-writing-context')).toBe(false)
   })
 
   it('sends the sanitized material decision of this exact admission into the frozen run', async () => {
@@ -2661,8 +2762,8 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
 
     await command.execute({ step: {}, context, callbacks })
 
-    const searchCall = invoke.mock.calls.find(([channel]) => channel === 'kb:search-writing-context')
-    expect(String(searchCall?.[1]).split(/\s+/u)).toEqual(
+    const prepareCall = invoke.mock.calls.find(([channel]) => channel === 'generation:prepare-draft-context')
+    expect((prepareCall![1] as { query: KnowledgeQuery }).query.fields.flatMap(field => field.text.split(/\s+/u))).toEqual(
       ['作者检索哨兵', 'Chapter', 'Two', '数据', '对峙', '异常', '标签', '旧实验室', '陆星辰', '系统', '警报', '第七章', '林晓'],
     )
   })
@@ -2673,7 +2774,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
       observedTask = task
       return outcome('本章正文持续推进。'.repeat(60), 'stop')
     })
-    const { invoke, context, callbacks, command } = setup({
+    const { context, callbacks, command } = setup({
       runtime,
       chapterNumber,
       wordsTarget: 500,
@@ -2687,7 +2788,6 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
 
     await command.execute({ step: {}, context, callbacks })
 
-    expect(invoke.mock.calls.some(([channel]) => channel === 'kb:search-writing-context')).toBe(true)
     expect(observedTask?.messages.map(message => message.content).join('\n'))
       .toContain('规划资料唯一事实：月桂港的潮汐钟每天倒走十三分钟。')
   })

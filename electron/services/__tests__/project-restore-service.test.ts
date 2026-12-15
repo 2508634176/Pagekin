@@ -37,7 +37,7 @@ import { readPortableCurrentAuthority } from '../portable-current-authority'
 import { readPortableRuntimeFreeze } from '../portable-runtime-freeze'
 import { createProjectArchiveRoundtripFixture } from '../../../test/desktop/project-archive.fixture'
 import { readDocumentCopy } from '../../knowledge-base'
-import { captureGenerationKnowledge } from '../generation-knowledge-source'
+import { matchedPassages } from '../../../test/helpers/captured-knowledge'
 import { GenerationRunRepository, textHash } from '../../repositories/generation-run-repository'
 import { createGenerationRunService, type GenerationRunServiceDependencies } from '../generation-run-service'
 import { createMainGenerationOwner } from '../main-generation-owner'
@@ -412,7 +412,7 @@ describe('portable project restore service', () => {
         available: true, content, edited: true, indexStatus: dirty ? 'stale' : 'current',
       })
       expect(await search(f.targetRoot, indexed)).toHaveLength(dirty ? 0 : 1)
-      expect((await captureGenerationKnowledge({ projectStorageRoot: path.join(f.targetRoot, '.ai-novel'), query: indexed })).items)
+      expect(await matchedPassages({ projectStorageRoot: path.join(f.targetRoot, '.ai-novel'), query: indexed }))
         .toHaveLength(dirty ? 0 : 1)
     } finally {
       closeConnection(f.targetRoot)

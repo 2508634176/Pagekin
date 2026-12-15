@@ -1,7 +1,7 @@
 import { chapterTimeContinuity } from '../../../shared/chapter-time-continuity'
 import { ignoreFailure } from '../../../shared/ignore-failure'
 import { authorError, displayedErrorMessage, resultFailure, titledFallback } from '../../../i18n/app-errors'
-import { authorOwned, failureCode, note } from '../../../shared/failure'
+import { authorOwned, note } from '../../../shared/failure'
 import { sanitizeDraftText, composeDraftVisibleContinuation, DRAFT_CONDENSE_PURPOSE, DRAFT_VISIBLE_TEXT_VERSION, isDraftVisibleTextVersion, type DraftVisibleTextVersion } from '../../../shared/draft-visible-text'
 import { DRAFT_RECONCILE_PURPOSE, draftReconciliationBlock } from '../../../shared/draft-reconciliation'
 import { DEFAULT_MATERIAL_ADMISSION } from '../../../shared/generation-owner-contract'
@@ -27,7 +27,6 @@ import { hashAuthorText } from '../../../shared/source-ref'
 import { resolvePromptTemplate } from '../../prompt-templates'
 import { ChapterPromptBuilder } from '../../prompts/prompt-builder'
 import { ipc } from '../../ipc-client'
-import { unwrapKnowledgeValue } from '../../knowledge-service'
 import { projectSessionContextFromProject, sameProjectSessionContext } from '../../../shared/project-session-context'
 import type { ProjectSessionContext } from '../../../shared/ipc-channels'
 import {
@@ -74,7 +73,8 @@ import {
 } from '../chapter-materials'
 import type { DraftSourceDependency } from '../../../shared/draft-source-dependency'
 import { pluralEn } from '../../../shared/plural-en'
-import { knowledgeQueryText, writingKnowledgeQuery } from '../../../shared/knowledge-query'
+import { writingKnowledgeQuery } from '../../../shared/knowledge-query'
+import { knowledgeSourceId, type GenerationKnowledgeSnapshot, type KnowledgePassage } from '../../../shared/generation-knowledge'
 
 export { countDraftUnits } from '../../../shared/draft-units'
 export { previousChapterEnding } from '../chapter-materials'
@@ -245,6 +245,34 @@ const DEFAULT_DEPENDENCIES: GenerateDraftCommandDependencies = {
     if (!mainRequest) throw new Error('DRAFT_MAIN_GENERATION_REQUEST_REQUIRED')
     return createWorkflowMainGenerationRuntime(mainRequest)
   },
+}
+
+function lanesInTurn(passages: readonly KnowledgePassage[]) {
+  return [...passages].sort((left, right) => left.rank - right.rank)
+    .map((passage, index) => ({ ...passage, rank: index + 1, sourceId: knowledgeSourceId(passage) }))
+}
+
+function knowledgeMaterials(snapshot: GenerationKnowledgeSnapshot | undefined, language: WritingLanguage): ChapterMaterialReference[] {
+  if (snapshot?.version === 2 && snapshot.outcome.kind === 'unavailable') {
+    const unavailable = promptLanguageText(language, '（知识库检索不可用）', '(knowledge-base search unavailable)')
+    return [{ text: unavailable, rendered: unavailable }]
+  }
+  const passages = snapshot?.version === 2 ? lanesInTurn(snapshot.passages) : snapshot?.items.map(item => ({ ...item, sourceId: undefined })) ?? []
+  if (!passages.length) {
+    const empty = promptLanguageText(language, '（知识库中无相关内容）', '(no relevant knowledge-base context)')
+    return [{ text: empty, rendered: empty }]
+  }
+  return passages.map(({ text, fileName, score, rank, sourceId }, index) => ({
+    text,
+    rendered: promptLanguageText(
+      language,
+      `[${index + 1}] (${fileName}, 相关度 ${(score * 100).toFixed(0)}%)\n${text}`,
+      `[${index + 1}] (${fileName}, relevance ${(score * 100).toFixed(0)}%)\n${text}`,
+    ),
+    deduplicateAgainstFinalized: true,
+    ...(rank === undefined ? {} : { knowledgeRank: rank }),
+    ...(sourceId === undefined ? {} : { sourceId }),
+  }))
 }
 
 type WriterChapterInfo = Pick<ChapterInfo,
@@ -579,7 +607,6 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     const templateKey = isFirstChapter ? 'first_chapter_draft' : 'next_chapter_draft'
     const targetChars = normalizeChapterWordsTarget(this.chapterInfo.wordsTarget, novelConfig.wordsPerChapter)
     const knowledgeQueryHint = this.chapterInfo.knowledgeQueryHint?.trim() ?? ''
-    const searchQuery = knowledgeQueryText(writingKnowledgeQuery(this.chapterInfo))
     const earlyRecovery = defaultMain && this.resumeHandle
       ? await ipc.invokeWithProjectSession(projectSession, 'generation:read-context', { handle: this.resumeHandle }) : null
     if (earlyRecovery?.draftSave.kind === 'changed') throw new Error('GENERATION_DRAFT_RECEIPT_INVALID')
@@ -623,18 +650,14 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
         { id: 'draft:author-config', text: JSON.stringify(novelConfig) },
         { id: 'draft:target-units', text: String(targetChars) },
         ...(Object.keys(characterMaterial.timeline).length ? [{ id: CHARACTER_TIMELINE_INPUT_ID, text: JSON.stringify(characterMaterial.timeline) }] : [])]
-      const prepared = defaultMain && !this.resumeHandle
+      const prepared = !this.resumeHandle
         ? await ipc.invokeWithProjectSession(projectSession, 'generation:prepare-draft-context', {
           chapterNumber: this.chapterInfo.chapterNumber, modelId: context.generationModelId!,
-          promptKeys: [templateKey], skillStages: ['drafting'], authorInputs, query: searchQuery,
+          promptKeys: [templateKey], skillStages: ['drafting'], authorInputs, query: writingKnowledgeQuery(this.chapterInfo),
           selectedDraftIds: [...new Set(this.selectedCandidateDrafts.filter(item => item.chapterNumber < this.chapterInfo.chapterNumber).map(item => item.draftId))],
           characterRosterRevision: characterMaterial.rosterRevision,
           ...(this.batchId ? { batchId: this.batchId } : {}),
           ...(contextWindowRetryOf ? { contextWindowRetryOf } : {}),
-        }).catch(error => {
-          const code = error instanceof Error ? failureCode(/(?:^|:\s)(KNOWLEDGE_BASE_NATIVE_UNAVAILABLE|LEGACY_VECTOR_MIGRATION_BLOCKED)$/u.exec(error.message)?.[1]) : undefined
-          if (code) throw authorError(context.interfaceLocale, { code })
-          throw error
         }) : null
       return { characterMaterial, authorInputs, prepared }
     }
@@ -647,8 +670,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       '  Character timeline could not be read: this chapter uses the latest profile states and is written as usual.',
     ))
     const knowledgeSnapshot = prepared?.knowledgeSnapshot ?? earlyRecovery?.knowledgeSnapshot
-    if (defaultMain && (!knowledgeSnapshot || prepared && knowledgeSnapshot.query !== searchQuery))
-      throw new Error('GENERATION_DRAFT_KNOWLEDGE_SNAPSHOT_REQUIRED')
+    if (defaultMain && !knowledgeSnapshot) throw new Error('GENERATION_DRAFT_KNOWLEDGE_SNAPSHOT_REQUIRED')
     const sourceDraft = await ipc.invokeWithProjectSession(
       projectSession,
       'db:draft-get-latest',
@@ -716,44 +738,18 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       Object.entries(novelConfig).filter(([key]) => !promptOnlyConfigKeys.has(key)),
     )
     const novelConfigFactsJson = JSON.stringify(novelConfigFacts, null, 2)
-    let knowledgeReferences: ChapterMaterialReference[] = []
-    try {
+    callbacks.log(uiText(
+      '  检索知识库相关片段...',
+      '  Searching the knowledge base for relevant passages...',
+    ))
+    if (knowledgeQueryHint) {
       callbacks.log(uiText(
-        '  检索知识库相关片段...',
-        '  Searching the knowledge base for relevant passages...',
+        `  追加用户检索关键词：${knowledgeQueryHint}`,
+        `  Added author search keywords: ${knowledgeQueryHint}`,
       ))
-      if (knowledgeQueryHint) {
-        callbacks.log(uiText(
-          `  追加用户检索关键词：${knowledgeQueryHint}`,
-          `  Added author search keywords: ${knowledgeQueryHint}`,
-        ))
-      }
-      const results = defaultMain ? knowledgeSnapshot!.items : unwrapKnowledgeValue(await ipc.invokeWithProjectSession(
-        projectSession,
-        'kb:search-writing-context',
-        searchQuery,
-        5,
-        expectedProjectPath,
-      ))
-      if (results.length > 0) {
-        knowledgeReferences = results.map((result: { fileName: string; score: number; text: string; rank?: number }, index: number) => ({
-          text: result.text,
-          rendered: promptLanguageText(
-            writingLanguage,
-            `[${index + 1}] (${result.fileName}, 相关度 ${(result.score * 100).toFixed(0)}%)\n${result.text}`,
-            `[${index + 1}] (${result.fileName}, relevance ${(result.score * 100).toFixed(0)}%)\n${result.text}`,
-          ),
-          deduplicateAgainstFinalized: true,
-          ...(result.rank === undefined ? {} : { knowledgeRank: result.rank }),
-        }))
-      } else {
-        const emptyContext = promptLanguageText(writingLanguage, '（知识库中无相关内容）', '(no relevant knowledge-base context)')
-        knowledgeReferences = [{ text: emptyContext, rendered: emptyContext }]
-      }
-    } catch {
-      const unavailableContext = promptLanguageText(writingLanguage, '（知识库检索不可用）', '(knowledge-base search unavailable)')
-      knowledgeReferences = [{ text: unavailableContext, rendered: unavailableContext }]
     }
+    callbacks.setKnowledgeUse?.(knowledgeSnapshot?.version === 2 && knowledgeSnapshot.outcome.kind === 'unavailable' ? { kind: 'unavailable' } : undefined)
+    const knowledgeReferences = knowledgeMaterials(knowledgeSnapshot, writingLanguage)
     const chapterLengthContract = chapterLengthContractText(writingLanguage, targetChars)
     const promptBuilder = new ChapterPromptBuilder(template, writingLanguage)
       .withArchitecture(architecture)

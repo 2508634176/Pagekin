@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { fullTextTerms } from '../full-text-search'
-import { knowledgeQueryText, knowledgeTerms, MAX_KNOWLEDGE_TERMS, writingKnowledgeQuery } from '../knowledge-query'
+import { textKnowledgeQuery, isKnowledgeQuery, knowledgeQueryText, knowledgeTerms, MAX_KNOWLEDGE_TERMS, writingKnowledgeQuery } from '../knowledge-query'
+
+const lookupTerms = (text: string) => knowledgeTerms(textKnowledgeQuery(text))
 
 const longBlueprint = {
   title: '夜渡',
@@ -11,7 +12,8 @@ const longBlueprint = {
 describe('knowledge query', () => {
   it('keeps the tail of long key events and every character name in the terms', () => {
     const terms = knowledgeTerms(writingKnowledgeQuery(longBlueprint))
-    for (const term of ['雾隐', '隐渡', '石碑', '林岚', '守塔人', '守塔', '塔人', '夜渡']) expect(terms).toContain(term)
+    for (const term of ['雾隐', '隐渡', '石碑', '林岚', '守塔', '塔人', '夜渡']) expect(terms).toContain(term)
+    expect(terms).not.toContain('守塔人')
     expect(terms.length).toBeLessThanOrEqual(MAX_KNOWLEDGE_TERMS)
   })
 
@@ -41,7 +43,7 @@ describe('knowledge query', () => {
 
   it('keeps room for the blueprint when the author hint is very long', () => {
     const knowledgeQueryHint = Array.from({ length: 80 }, (_, index) => String.fromCodePoint(0x6e00 + index * 7)).join('')
-    const terms = fullTextTerms(knowledgeQueryText(writingKnowledgeQuery({ ...longBlueprint, knowledgeQueryHint })))
+    const terms = knowledgeTerms(writingKnowledgeQuery({ ...longBlueprint, knowledgeQueryHint }))
     for (const term of ['夜渡', '林岚', '守塔', '最终']) expect(terms).toContain(term)
   })
 
@@ -49,14 +51,14 @@ describe('knowledge query', () => {
     const draftTerms = (separator: string) => [
       { ...longBlueprint, keyEvents: `林岚出海${separator}${longBlueprint.keyEvents}` },
       { ...longBlueprint, knowledgeQueryHint: `潮汐账簿${separator}玄冰丹方` },
-    ].map(chapter => fullTextTerms(knowledgeQueryText(writingKnowledgeQuery(chapter))))
+    ].map(chapter => knowledgeTerms(writingKnowledgeQuery(chapter)))
     expect(draftTerms('\u2029')).toEqual(draftTerms(' '))
   })
 
   it('keeps a later word of the author hint when the hint contains a pasted paragraph separator', () => {
     const keyEvents = Array.from({ length: 60 }, (_, index) => `clue${index}`).join('，')
     const query = writingKnowledgeQuery({ knowledgeQueryHint: 't0\u2029潮汐账簿', title: '夜渡', keyEvents, characters: [] })
-    expect(fullTextTerms(knowledgeQueryText(query))).toContain('账簿')
+    expect(knowledgeTerms(query)).toContain('账簿')
   })
 
   it('writes the query text the way chapter drafting always has when there is no author hint', () => {
@@ -67,18 +69,37 @@ describe('knowledge query', () => {
 
 describe('free-text search terms', () => {
   it('keeps the same terms as before for a query under the limit', () => {
-    expect(fullTextTerms('渡口的账本')).toEqual(['渡口', '口的', '的账', '账本'])
-    expect(new Set(fullTextTerms('Lantern 渡口 账本盐引'))).toEqual(new Set(['Lantern', '渡口', '账本', '本盐', '盐引']))
-    expect(fullTextTerms('夜')).toEqual(['夜'])
+    expect(lookupTerms('渡口的账本')).toEqual(['渡口', '口的', '的账', '账本'])
+    expect(new Set(lookupTerms('Lantern 渡口 账本盐引'))).toEqual(new Set(['Lantern', '渡口', '账本', '本盐', '盐引']))
+    expect(lookupTerms('夜')).toEqual(['夜'])
+  })
+
+  it('reads a pasted paragraph separator as a space', () => {
+    expect(lookupTerms('潮汐账簿\u2029玄冰丹方')).toEqual(lookupTerms('潮汐账簿 玄冰丹方'))
+    expect(lookupTerms('潮汐账簿\u2029玄冰丹方')).toEqual(expect.arrayContaining(['账簿', '丹方']))
   })
 
   it('does bounded work for a long paste of many short words and one long passage', () => {
     const shortWords = Array.from({ length: 20_000 }, (_, index) => `w${index}`)
     const passage = Array.from({ length: 20_000 }, (_, index) => String.fromCodePoint(0x4e00 + index)).join('')
     const started = process.cpuUsage()
-    const terms = fullTextTerms([passage, ...shortWords].join(' '))
+    const terms = lookupTerms([passage, ...shortWords].join(' '))
     const spent = process.cpuUsage(started)
     expect(terms).toEqual([passage.slice(0, 2), ...shortWords.slice(0, 47)])
     expect((spent.user + spent.system) / 1000).toBeLessThan(1000)
+  })
+})
+
+describe('isKnowledgeQuery', () => {
+  it.each<[string, unknown, boolean]>([
+    ['写章构造的检索词', writingKnowledgeQuery(longBlueprint), true],
+    ['没有字段', { version: 2, fields: [] }, true],
+    ['纯文本', '夜渡', false],
+    ['空', null, false],
+    ['旧版本号', { version: 1, fields: [] }, false],
+    ['字段为空', { version: 2, fields: [null] }, false],
+    ['不认识的字段种类', { version: 2, fields: [{ kind: 'synopsis', text: '夜渡' }] }, false],
+  ])('%s', (_name, value, accepted) => {
+    expect(isKnowledgeQuery(value)).toBe(accepted)
   })
 })

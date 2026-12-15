@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "queryConstruction": "generate-draft.command.ts: [knowledgeQueryHint, title, keyEvents, characters.join(\" \")].filter(Boolean).join(\" \")",
+  "queryConstruction": "src/shared/knowledge-query.ts: writingKnowledgeQuery(chapterInfo)；取词用 knowledgeTerms，嵌入与重排用 knowledgeQueryText",
   "queries": [
     {
       "id": "q01",

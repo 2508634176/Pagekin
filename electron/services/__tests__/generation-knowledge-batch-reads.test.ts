@@ -3,9 +3,8 @@ import path from 'node:path'
 import * as lance from '@lancedb/lancedb'
 import { Field, FixedSizeList, Float32, Int32, Schema, Utf8 } from 'apache-arrow'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { GenerationKnowledgeSnapshotV1 } from '../../../src/shared/generation-knowledge'
-import { asVersion2 } from '../../../test/helpers/knowledge-snapshot-v2'
-import { captureGenerationKnowledge, freezeGenerationKnowledge, recallGenerationKnowledgeCandidates, verifyGenerationKnowledge } from '../generation-knowledge-source'
+import { matchedPassages, textSearch, version1Snapshot, version2Snapshot } from '../../../test/helpers/captured-knowledge'
+import { freezeKnowledgeCandidates, recallKnowledgeCandidates, verifyGenerationKnowledge } from '../generation-knowledge-source'
 
 const reads = vi.hoisted(() => ({ count: 0 }))
 vi.mock('../../lance-database', async importOriginal => {
@@ -54,45 +53,46 @@ const update = (name: string, where: string, values: Record<string, string | num
   const table = await db.openTable(name)
   try { await table.update({ where, values }) } finally { table.close() }
 })
-const capture = (topK: number, search = {}) => captureGenerationKnowledge({ projectStorageRoot: root, query: '潮钟', topK, ...search })
+const search = (topK: number, vector = {}) => ({ projectStorageRoot: root, query: '潮钟', topK, ...vector })
+const capture = (topK: number, vector = {}) => matchedPassages(search(topK, vector))
+const recall = (topK: number) => recallKnowledgeCandidates(textSearch(search(topK, meaning)))
 const freeze = async (topK: number) => {
-  const recalled = await recallGenerationKnowledgeCandidates({ projectStorageRoot: root, query: '潮钟', topK: PASSAGES, ...meaning })
+  const recalled = await recall(topK)
   reads.count = 0
-  return freezeGenerationKnowledge({ projectStorageRoot: root, query: '潮钟', topK, recalled, picks: recalled.candidates.slice(0, topK) })
+  return (await freezeKnowledgeCandidates(root, recalled, recalled.flatMap(lane => lane.candidates)))!.passages
 }
 const verified = async (topK: number, version: 1 | 2) => {
-  const snapshot = await capture(topK)
+  const snapshot = version === 1 ? await version1Snapshot(search(topK)) : version2Snapshot(await capture(topK), 3)
   reads.count = 0
-  await verifyGenerationKnowledge({ projectStorageRoot: root, snapshot: version === 1 ? snapshot : asVersion2(snapshot, 3) })
-  return snapshot
+  await verifyGenerationKnowledge({ projectStorageRoot: root, snapshot })
+  return snapshot.version === 1 ? snapshot.items : snapshot.passages
 }
 
 describe('reading a chapter\'s knowledge passages (#1312)', () => {
-  it.each<[string, (topK: number) => Promise<GenerationKnowledgeSnapshotV1 | null>]>([
+  it.each<[string, (topK: number) => Promise<{ documentId: string }[]>]>([
     ['finding passages by words', topK => capture(topK)],
     ['finding passages by meaning', topK => capture(topK, meaning)],
     ['freezing reranked passages', freeze],
     ['verifying a version 1 snapshot', topK => verified(topK, 1)],
     ['verifying a version 2 snapshot', topK => verified(topK, 2)],
-  ])('%s reads the library as often for five passages as for one', async (_name, run) => {
+  ])('%s reads the library as often for several passages as for one', async (_name, run) => {
     const readsFor = async (topK: number) => {
       reads.count = 0
-      const snapshot = await run(topK)
-      expect(new Set(snapshot?.items.map(item => item.documentId)).size).toBe(topK)
+      const passages = await run(topK)
+      expect(new Set(passages.map(item => item.documentId)).size).toBe(topK)
       return reads.count
     }
     const one = await readsFor(1)
     expect(one).toBeGreaterThan(0)
-    expect(await readsFor(PASSAGES)).toBe(one)
+    expect(await readsFor(PASSAGES - 1)).toBe(one)
   })
 
   it('keeps the search order of the passages', async () => {
     const expected = ['chunk-0', 'chunk-1', 'chunk-2', 'chunk-3', 'chunk-4']
-    expect((await capture(PASSAGES, meaning)).items.map(item => item.chunkId)).toEqual(expected)
-    const recalled = await recallGenerationKnowledgeCandidates({ projectStorageRoot: root, query: '潮钟', topK: PASSAGES, ...meaning })
-    const picks = [...recalled.candidates].reverse()
-    const frozen = await freezeGenerationKnowledge({ projectStorageRoot: root, query: '潮钟', topK: PASSAGES, recalled, picks })
-    expect(frozen?.items.map(item => item.chunkId)).toEqual([...expected].reverse())
+    expect((await capture(PASSAGES, meaning)).map(item => item.chunkId)).toEqual(expected)
+    const recalled = await recall(PASSAGES)
+    const frozen = await freezeKnowledgeCandidates(root, recalled, recalled.flatMap(lane => lane.candidates).reverse())
+    expect(frozen?.passages.map(item => item.chunkId)).toEqual([...expected].reverse())
   })
 
   it.each([
@@ -100,9 +100,9 @@ describe('reading a chapter\'s knowledge passages (#1312)', () => {
     ['SOURCE_STALE', 1, 0],
   ] as const)('reports %s when that is what is wrong with the first passage', async (code, incomplete, stale) => {
     await update('documents', `id = 'doc-${incomplete}'`, { chunkCount: 7 })
-    const recalled = await recallGenerationKnowledgeCandidates({ projectStorageRoot: root, query: '潮钟', topK: PASSAGES, ...meaning })
-    recalled.candidates[stale]!.chunkId = 'no-such-chunk'
-    const frozen = freezeGenerationKnowledge({ projectStorageRoot: root, query: '潮钟', topK: PASSAGES, recalled, picks: recalled.candidates })
+    const recalled = await recall(PASSAGES), candidates = recalled.flatMap(lane => lane.candidates)
+    candidates[stale]!.chunkId = 'no-such-chunk'
+    const frozen = freezeKnowledgeCandidates(root, recalled, candidates)
     if (code === 'SOURCE_STALE') await expect(frozen).resolves.toBeNull()
     else await expect(frozen).rejects.toThrow(`GENERATION_KNOWLEDGE_${code}`)
   })

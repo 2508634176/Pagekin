@@ -4,7 +4,9 @@ import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import * as lance from '@lancedb/lancedb'
 import { Schema, Field, Utf8, Int32, Float32, FixedSizeList } from 'apache-arrow'
-import { captureGenerationKnowledge, verifyGenerationKnowledge } from '../generation-knowledge-source'
+import { matchedPassages, textSearch, version1Snapshot } from '../../../test/helpers/captured-knowledge'
+import type { GenerationKnowledgeSnapshotV1 } from '../../../src/shared/generation-knowledge'
+import { captureKnowledgePassages, verifyGenerationKnowledge } from '../generation-knowledge-source'
 let root: string
 beforeEach(() => {
   const parent = path.resolve('.runtime/.cache/novel-quality-modernization/generation-knowledge-tests')
@@ -42,18 +44,19 @@ function physicalHash() {
 it('reads exact canonical identities without collapsing equal names/text and performs no writes or embedding', async () => {
   await seed({ duplicate: true }); const before = physicalHash()
   vi.stubGlobal('fetch', vi.fn(() => { throw new Error('NETWORK_FORBIDDEN') }))
-  const snapshot = await captureGenerationKnowledge({ projectStorageRoot: root, query: '中文', topK: 5 })
+  const snapshot = await version1Snapshot({ projectStorageRoot: root, query: '中文', topK: 5 })
   expect(snapshot.items.map(item => item.chunkId)).toEqual(['chunk', 'other-chunk'])
   expect(snapshot.items[0].text).toBe(record().text)
   expect(snapshot.items[0].contentHash).toBe(createHash('sha256').update(record().text).digest('hex'))
-  expect(snapshot.query).toBe('中文'); expect(snapshot.topK).toBe(5)
   expect(JSON.stringify(snapshot)).not.toContain('private-original-path')
   await verifyGenerationKnowledge({ projectStorageRoot: root, snapshot })
   expect(physicalHash()).toBe(before); expect(fetch).not.toHaveBeenCalled()
 })
-it('does not create an absent store and rejects empty to populated transition', async () => {
-  const snapshot = await captureGenerationKnowledge({ projectStorageRoot: root, query: '中文' })
-  expect(snapshot.storageState).toBe('absent'); expect(fs.readdirSync(root)).toEqual([])
+it('does not create an absent store and rejects a version 1 run opened before the store existed', async () => {
+  expect(await matchedPassages({ projectStorageRoot: root, query: '中文' })).toEqual([])
+  expect(fs.readdirSync(root)).toEqual([])
+  const snapshot: GenerationKnowledgeSnapshotV1 = { version: 1, state: 'empty', storageState: 'absent', query: '中文', topK: 5, canonicalRevision: null, documentsRevision: null, items: [] }
+  await expect(verifyGenerationKnowledge({ projectStorageRoot: root, snapshot })).resolves.toBeUndefined()
   await seed()
   await expect(verifyGenerationKnowledge({ projectStorageRoot: root, snapshot })).rejects.toThrow('SOURCE_STALE')
 })
@@ -62,15 +65,15 @@ it.each(['chunk', 'document'] as const)('rejects %s corruption as an explicit fa
   await mutate(kind === 'chunk' ? 'chunks' : 'documents', async table => {
     await table.update({ where: "id = '" + (kind === 'chunk' ? 'chunk' : 'doc') + "'", values: kind === 'chunk' ? { totalChunks: 7 } : { chunkCount: 7 } })
   })
-  await expect(captureGenerationKnowledge({ projectStorageRoot: root, query: '中文' })).rejects.toThrow('DOCUMENT_INCOMPLETE')
+  await expect(matchedPassages({ projectStorageRoot: root, query: '中文' })).rejects.toThrow('DOCUMENT_INCOMPLETE')
 })
 it('rejects same-name replacement and any canonical revision change without re-searching', async () => {
-  await seed(); const snapshot = await captureGenerationKnowledge({ projectStorageRoot: root, query: '中文' })
+  await seed(); const snapshot = await version1Snapshot({ projectStorageRoot: root, query: '中文' })
   await mutate('chunks', async table => { await table.delete("id = 'chunk'"); await table.add([{ ...record('replacement', 'doc'), text: '替换资料' }]) })
   await expect(verifyGenerationKnowledge({ projectStorageRoot: root, snapshot })).rejects.toThrow('SOURCE_STALE')
 })
 it('rejects altered text, identity and hash in a supplied snapshot at an unchanged table version', async () => {
-  await seed(); const snapshot = await captureGenerationKnowledge({ projectStorageRoot: root, query: '中文' })
+  await seed(); const snapshot = await version1Snapshot({ projectStorageRoot: root, query: '中文' })
   for (const patch of [{ text: '改变' }, { documentId: 'other' }, { contentHash: 'f'.repeat(64) }]) {
     const copy = structuredClone(snapshot); Object.assign(copy.items[0], patch)
     await expect(verifyGenerationKnowledge({ projectStorageRoot: root, snapshot: copy })).rejects.toThrow('SOURCE_STALE')
@@ -79,17 +82,17 @@ it('rejects altered text, identity and hash in a supplied snapshot at an unchang
 it('resolves vector hits to canonical identity and rejects stale vector text', async () => {
   await seed({ vector: true })
   const input = { projectStorageRoot: root, query: '中文', queryVector: [1, 0], embeddingSpace: { modelFingerprint: 'synthetic', distanceMetric: 'l2' } }
-  expect((await captureGenerationKnowledge(input)).items[0].chunkId).toBe('chunk')
+  expect((await matchedPassages(input))[0].chunkId).toBe('chunk')
   await mutate('chunks__space_1', table => table.update({ where: "id = 'chunk'", values: { text: '过时向量镜像' } }))
-  await expect(captureGenerationKnowledge(input)).rejects.toThrow('VECTOR_CANONICAL_MISMATCH')
+  await expect(matchedPassages(input)).rejects.toThrow('VECTOR_CANONICAL_MISMATCH')
 })
 const syntheticVector = { queryVector: [1, 0], embeddingSpace: { modelFingerprint: 'synthetic', distanceMetric: 'l2' } }
 it('finds a document without vectors by its words while another document has vectors', async () => {
   await seed({ duplicate: true, vector: true })
   await mutate('chunks__space_1', table => table.delete("id = 'other-chunk'"))
   await mutate('chunks', table => table.update({ where: "id = 'other-chunk'", values: { text: '星砂港的潮汐表' } }))
-  const snapshot = await captureGenerationKnowledge({ projectStorageRoot: root, query: '星砂港', ...syntheticVector })
-  expect(snapshot.items.map(item => item.chunkId).sort()).toEqual(['chunk', 'other-chunk'])
+  const passages = await matchedPassages({ projectStorageRoot: root, query: '星砂港', ...syntheticVector })
+  expect(passages.map(item => item.chunkId).sort()).toEqual(['chunk', 'other-chunk'])
 })
 async function seedNearAndNamed() {
   const db = await lance.connect(path.join(root, 'lancedb'))
@@ -111,42 +114,39 @@ async function seedNearAndNamed() {
 }
 it('keeps a passage only its words match when vector hits already fill the limit', async () => {
   await seedNearAndNamed()
-  const snapshot = await captureGenerationKnowledge({ projectStorageRoot: root, query: '星砂港', topK: 2, ...syntheticVector })
-  expect(snapshot.items.map(item => item.chunkId)).toContain('named')
-  expect(snapshot.items).toHaveLength(2)
+  const passages = await matchedPassages({ projectStorageRoot: root, query: '星砂港', topK: 2, ...syntheticVector })
+  expect(passages.map(item => item.chunkId)).toContain('named')
+  expect(passages).toHaveLength(2)
 })
 it('keeps vector hits alone when the query yields no words', async () => {
   await seedNearAndNamed()
-  const snapshot = await captureGenerationKnowledge({ projectStorageRoot: root, query: '……', topK: 2, ...syntheticVector })
-  expect(snapshot.items.map(item => item.chunkId)).toEqual(['near', 'close'])
+  const passages = await matchedPassages({ projectStorageRoot: root, query: '……', topK: 2, ...syntheticVector })
+  expect(passages.map(item => item.chunkId)).toEqual(['near', 'close'])
 })
-it.each([
-  ['full-text', {}],
-  ['vector', { queryVector: [1, 0], embeddingSpace: { modelFingerprint: 'synthetic', distanceMetric: 'l2' } }],
-])('fills the %s result limit from documents that are not excluded', async (_path, search) => {
+const searches: [string, object][] = [['full-text', {}], ['vector', syntheticVector]]
+const chapterPassages = async (search: object, laterChapters: readonly string[]) => (await captureKnowledgePassages({
+  ...textSearch({ projectStorageRoot: root, query: '中文', topK: 1, ...search }), chapterNumber: 3, linkedChapters: new Map(laterChapters.map(id => [id, 4])),
+})).passages.map(passage => passage.chunkId)
+it.each(searches)('fills the %s result limit from documents that are not later chapters', async (_path, search) => {
   await seed({ duplicate: true, vector: true })
-  for (const [excluded, expected] of [['doc', 'other-chunk'], ['other-doc', 'chunk']] as const) {
-    const snapshot = await captureGenerationKnowledge({ projectStorageRoot: root, query: '中文', topK: 1, ...search, excludedDocumentIds: [excluded] })
-    expect(snapshot.items.map(item => item.chunkId)).toEqual([expected])
-  }
+  expect(await chapterPassages(search, ['doc'])).toEqual(['other-chunk'])
+  expect(await chapterPassages(search, ['other-doc'])).toEqual(['chunk'])
 })
-it.each([
-  ['full-text', {}],
-  ['vector', { queryVector: [1, 0], embeddingSpace: { modelFingerprint: 'synthetic', distanceMetric: 'l2' } }],
-])('excludes the finalized documents of a thousand later chapters on the %s path', async (_path, search) => {
+it.each(searches)('tells a thousand later chapters from a thousand other materials on the %s path', async (_path, search) => {
   await seed({ duplicate: true, vector: true })
   const later = Array.from({ length: 1000 }, (_, index) => `later-chapter-${index}`)
-  const snapshot = await captureGenerationKnowledge({ projectStorageRoot: root, query: '中文', ...search, excludedDocumentIds: ['doc', ...later] })
-  expect(snapshot.items.map(item => item.chunkId)).toEqual(['other-chunk'])
+  const others = Array.from({ length: 1000 }, (_, index) => `material-${index}`)
+  await mutate('documents', table => table.add([...later, ...others].map(id => ({ id, fileName: id, chunkCount: 1, corpusKind: 'project-knowledge', filePath: 'copy' }))))
+  expect(await chapterPassages(search, ['doc', ...later])).toEqual(['other-chunk'])
 })
 it('rejects legacy pending inputs and does not lazily migrate them', async () => {
   fs.writeFileSync(path.join(root, 'vectors.json'), '[]'); const before = physicalHash()
-  await expect(captureGenerationKnowledge({ projectStorageRoot: root, query: '中文' })).rejects.toThrow('LEGACY_PENDING')
+  await expect(matchedPassages({ projectStorageRoot: root, query: '中文' })).rejects.toThrow('LEGACY_PENDING')
   expect(physicalHash()).toBe(before)
 })
 
 it('rejects a table revision change even when the selected author text is unchanged', async () => {
-  await seed(); const snapshot = await captureGenerationKnowledge({ projectStorageRoot: root, query: '中文' })
+  await seed(); const snapshot = await version1Snapshot({ projectStorageRoot: root, query: '中文' })
   await mutate('chunks', table => table.update({ where: "id = 'chunk'", values: { importedAt: 'changed' } }))
   await expect(verifyGenerationKnowledge({ projectStorageRoot: root, snapshot })).rejects.toThrow('SOURCE_STALE')
 })
@@ -161,12 +161,13 @@ it('detects an actual concurrent mutation after pinning a table snapshot', async
     if (!changed) { changed = true; await mutate('chunks', target => target.update({ where: "id = 'chunk'", values: { text: '并发修改的资料' } })) }
   })
   try {
-    await expect(captureGenerationKnowledge({ projectStorageRoot: root, query: '中文' })).rejects.toThrow('CHANGED_DURING_READ')
+    await expect(matchedPassages({ projectStorageRoot: root, query: '中文' })).rejects.toThrow('CHANGED_DURING_READ')
   } finally { spy.mockRestore(); table.close(); db.close() }
 })
-it('refuses an unproven embedding space without registering it or changing source files', async () => {
-  await seed(); const before = physicalHash()
-  await expect(captureGenerationKnowledge({ projectStorageRoot: root, query: '中文', queryVector: [1, 0], embeddingSpace: { modelFingerprint: 'unregistered' } })).rejects.toThrow('SPACE_NOT_MATCHED')
+it('searches by words when the stored vectors belong to another model, without changing source files', async () => {
+  await seed({ vector: true }); const before = physicalHash()
+  const passages = await matchedPassages({ projectStorageRoot: root, query: '中文', queryVector: [1, 0], embeddingSpace: { modelFingerprint: 'unregistered' } })
+  expect(passages.map(passage => [passage.chunkId, passage.matchedBy])).toEqual([['chunk', 'words']])
   expect(physicalHash()).toBe(before)
 })
 it('excludes reference corpus while keeping an identified legacy unknown source unconfirmed', async () => {
@@ -175,15 +176,15 @@ it('excludes reference corpus while keeping an identified legacy unknown source 
   await mutate('documents', table => table.update({ where: "id = 'doc'", values: { corpusKind: 'reference' } }))
   await mutate('chunks', table => table.update({ where: "id = 'other-chunk'", values: { corpusKind: 'unknown' } }))
   await mutate('documents', table => table.update({ where: "id = 'other-doc'", values: { corpusKind: 'unknown' } }))
-  const snapshot = await captureGenerationKnowledge({ projectStorageRoot: root, query: '中文' })
-  expect(snapshot.items.map(item => [item.chunkId, item.corpusKind])).toEqual([['other-chunk', 'unknown']])
+  const passages = await matchedPassages({ projectStorageRoot: root, query: '中文' })
+  expect(passages.map(passage => passage.chunkId)).toEqual(['other-chunk'])
 })
 it('finds text in a legacy store whose tables predate the corpus kind column', async () => {
   await seed({ duplicate: true })
   await mutate('chunks', table => table.dropColumns(['corpusKind']))
   await mutate('documents', table => table.dropColumns(['corpusKind']))
-  const snapshot = await captureGenerationKnowledge({ projectStorageRoot: root, query: '中文' })
-  expect(snapshot.items.map(item => [item.chunkId, item.corpusKind])).toEqual([['chunk', 'unknown'], ['other-chunk', 'unknown']])
+  const passages = await matchedPassages({ projectStorageRoot: root, query: '中文' })
+  expect(passages.map(passage => passage.chunkId)).toEqual(['chunk', 'other-chunk'])
 })
 
 it('serializes an actual vector mutation behind the shared source-verification gate and allows nested connection acquisition', async () => {
@@ -206,6 +207,6 @@ it('serializes an actual vector mutation behind the shared source-verification g
     expect(() => closeVectorStoreForMigration(project)).toThrow('GENERATION_KNOWLEDGE_BUSY')
     release(); await held
     expect(await writing).toMatchObject({ success: true })
-    expect((await captureGenerationKnowledge({ projectStorageRoot: storage, query: '中文' })).items).toHaveLength(1)
+    expect(await matchedPassages({ projectStorageRoot: storage, query: '中文' })).toHaveLength(1)
   } finally { release(); await Promise.allSettled([held, writing]); closeConnection(project); closeProjectDatabase() }
 })

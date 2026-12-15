@@ -4,14 +4,17 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { openCanonicalProjectFixture } from '../../test/helpers/canonical-project-fixture'
 import { closeProjectDatabase } from '../database'
 import { importText } from '../knowledge-base'
-import { captureGenerationKnowledge } from '../services/generation-knowledge-source'
+import { captureKnowledgePassages } from '../services/generation-knowledge-source'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { closeConnection } from '../vector-store'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
-import { knowledgeQueryText, writingKnowledgeQuery } from '../../src/shared/knowledge-query'
+import { writingKnowledgeQuery, type KnowledgeQuery } from '../../src/shared/knowledge-query'
 
 const model = { provider: 'openai', baseUrl: 'https://unused.example/v1', apiKey: '', modelName: 'fts-only' }
 const roots: string[] = []
+
+const matched = async (projectPath: string, query: KnowledgeQuery) => (await captureKnowledgePassages({ projectStorageRoot: getProjectDataRoot(projectPath), query, lanes: ['author'], chapterNumber: 1, linkedChapters: new Map() }))
+  .passages.filter(passage => passage.matchedBy !== 'whole-library').map(passage => passage.text)
 
 afterEach(async () => {
   closeProjectDatabase()
@@ -31,14 +34,14 @@ describe('chapter drafting knowledge snapshot', () => {
     for (const [fileName, text] of [['设定.md', material], ['杂记.md', '山里下着雨，没人说话。']]) {
       expect((await importText(text, fileName, projectPath, 'openai', model, 'author-material')).success).toBe(true)
     }
-    const query = knowledgeQueryText(writingKnowledgeQuery({
+    const query = writingKnowledgeQuery({
       title: '夜渡',
       keyEvents: '林岚在灯塔里找到父亲留下的旧日志，日志提到沉船当晚有人在码头点灯示警；她决定趁退潮沿北岸礁石搜寻，途中遇见守塔人，两人争执后结伴而行，最终在雾隐渡的石碑下发现暗号。',
       characters: ['林岚', '守塔人'],
-    }))
-    const snapshot = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query, topK: 5 })
+    })
+    const found = await matched(projectPath, query)
     closeProjectDatabase()
-    expect(snapshot.items.map(item => item.text)).toEqual([material])
+    expect(found).toEqual([material])
   })
 
   it('finds material that shares only a later word of the author search hint when the blueprint is long', async () => {
@@ -50,14 +53,14 @@ describe('chapter drafting knowledge snapshot', () => {
     for (const [fileName, text] of [['设定.md', material], ['杂记.md', '山里下着雨，没人说话。']]) {
       expect((await importText(text, fileName, projectPath, 'openai', model, 'author-material')).success).toBe(true)
     }
-    const query = knowledgeQueryText(writingKnowledgeQuery({
+    const query = writingKnowledgeQuery({
       knowledgeQueryHint: '潮汐账簿',
       title: '夜渡',
       keyEvents: Array.from({ length: 60 }, (_, index) => `clue${index}`).join('，'),
       characters: ['林岚'],
-    }))
-    const snapshot = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query, topK: 5 })
+    })
+    const found = await matched(projectPath, query)
     closeProjectDatabase()
-    expect(snapshot.items.map(item => item.text)).toEqual([material])
+    expect(found).toEqual([material])
   })
 })

@@ -10,6 +10,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { preparedWithoutKnowledge } from '../../../../../test/helpers/prepared-draft'
 
 import { closeProjectDatabase, getProjectDb } from '../../../../../electron/database'
 import { openCanonicalProjectFixture as initProjectDatabase } from '../../../../../test/helpers/canonical-project-fixture'
@@ -261,8 +262,8 @@ function installRealRepositoryIpc(): void {
             return []
           case 'db:continuity-list-before':
             return SummaryRepository.listFinalizedContinuityBefore(Number(args[0]))
-          case 'kb:search-writing-context':
-            return { success: true, value: [] }
+          case 'generation:prepare-draft-context':
+            return preparedWithoutKnowledge()
           case 'db:blueprint-get':
             return null
           case 'db:draft-get-finalized':

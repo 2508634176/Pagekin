@@ -757,7 +757,7 @@ describe('material decision receipt binding (S10B step 3)', () => {
             query: { version: 2, fields: [{ kind: 'title', text: '旧城' }, { kind: 'names', text: '主角' }] },
             passages: chunks.map(([documentId, chunkId], chunkIndex) => ({ lane: 'author', documentId, chunkId, chunkIndex, fileName: '世界观.md',
                 text: `设定 ${chunkId}`, contentHash: hash(`设定 ${chunkId}`), documentChunkCount: chunks.length, documentChunkSetHash: hash(documentId),
-                rank: chunkIndex + 1, matchedBy: 'words' })),
+                rank: chunkIndex + 1, score: 0.5, matchedBy: 'words' })),
         });
         const DOC = '6f1c2a9e-1b7d-4c3e-9a51-0d2f8e4b7c10', OTHER_DOC = '0b9e7d41-5c2a-4f8e-b3d6-7a1e9c2f4d58';
         const CHUNK = `portable:${hash('设定段落')}`, OTHER_CHUNK = '3c5a8f20-9d4b-4e71-a6c2-1f8b0e7d9a34';
