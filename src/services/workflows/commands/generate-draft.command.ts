@@ -73,6 +73,7 @@ import {
   type SelectedCandidateDraft,
 } from '../chapter-materials'
 import type { DraftSourceDependency } from '../../../shared/draft-source-dependency'
+import { describeKnowledgeUse, knowledgeUseText } from '../../../shared/knowledge-use'
 import { pluralEn } from '../../../shared/plural-en'
 import { writingKnowledgeQuery } from '../../../shared/knowledge-query'
 import { knowledgeSourceId, type GenerationKnowledgeSnapshot, type KnowledgePassage } from '../../../shared/generation-knowledge'
@@ -741,17 +742,13 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       Object.entries(novelConfig).filter(([key]) => !promptOnlyConfigKeys.has(key)),
     )
     const novelConfigFactsJson = JSON.stringify(novelConfigFacts, null, 2)
-    callbacks.log(uiText(
-      '  检索知识库相关片段...',
-      '  Searching the knowledge base for relevant passages...',
-    ))
     if (knowledgeQueryHint) {
       callbacks.log(uiText(
         `  追加用户检索关键词：${knowledgeQueryHint}`,
         `  Added author search keywords: ${knowledgeQueryHint}`,
       ))
     }
-    callbacks.setKnowledgeUse?.(knowledgeSnapshot?.version === 2 && knowledgeSnapshot.outcome.kind === 'unavailable' ? { kind: 'unavailable' } : undefined)
+    callbacks.setKnowledgeUse?.(undefined)
     const knowledgeReferences = knowledgeMaterials(knowledgeSnapshot, writingLanguage)
     const chapterLengthContract = chapterLengthContractText(writingLanguage, targetChars)
     const promptBuilder = new ChapterPromptBuilder(template, writingLanguage)
@@ -857,6 +854,9 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       ))
       throw authorError(context.interfaceLocale, { note: note('参考内容太长，没有生成。请精简设定、角色或后续计划。', 'The reference material is too long, so nothing was generated. Shorten the settings, characters, or later plans.', '参照する内容が長すぎるため、生成していません。設定、人物、今後の計画を短くしてください。') })
     }
+    const knowledgeUse = describeKnowledgeUse(knowledgeSnapshot, chapterMaterials.decision)
+    callbacks.setKnowledgeUse?.(knowledgeUse)
+    if (knowledgeUse) callbacks.log(`  ${knowledgeUseText(knowledgeUse, uiText)}`)
     const admittedCandidateSourceIds = new Set(chapterMaterials.selection.included
       .map(material => material.ref.sourceId)
       .filter(sourceId => sourceId.startsWith('candidate:')))

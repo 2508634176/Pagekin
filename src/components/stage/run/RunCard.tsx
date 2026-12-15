@@ -5,6 +5,7 @@ import { failureText } from '../../../i18n/app-errors'
 import { formatPromptBudgetFailure, PROMPT_BUDGET_FAILURE_CODE } from '../../../services/generation/prompt-budget-failure'
 import { copyLocale, errorLocaleForRun, localize } from '../../../i18n/core'
 import { pluralEn } from '../../../shared/plural-en'
+import { knowledgeUseText, type UsedMaterial } from '../../../shared/knowledge-use'
 import { runStepName } from '../../../shared/run-step-names'
 import { useLLMStore } from '../../../stores/llm-store'
 import { activeInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
@@ -177,10 +178,35 @@ function stepMeta(step: WorkflowStep, text: LocalizedText): string {
   return ''
 }
 
-function lookupFailedNote(status: WorkflowStep['status'], text: LocalizedText): string {
-  return status === 'cancelled' || status === 'failed'
-    ? text('这次没查成资料', 'Material lookup failed', '資料を検索できませんでした')
-    : text('这次没查成资料，正文照常写', 'Material lookup failed; writing continues', '資料を検索できませんでしたが、執筆は続けます')
+function StepMaterials({ step, text }: { step: WorkflowStep; text: LocalizedText }) {
+  const [open, setOpen] = useState(false)
+  const listId = useId()
+  const use = step.knowledgeUse
+  const stopped = step.status === 'cancelled' || step.status === 'failed'
+  const materials: UsedMaterial[] = use?.kind === 'used' ? use.materials : []
+  return (
+    <>
+      <div className="run-step-use">
+        <p className="run-step-note" role="status">{use ? knowledgeUseText(use, text, stopped) : ''}</p>
+        {materials.length > 0 && (
+          <button type="button" className="run-step-use-toggle pi-focusable" aria-expanded={open} aria-controls={open ? listId : undefined}
+            aria-label={text('查看用到的创作资料', 'View the planning material used', '使った創作資料を表示')} onClick={() => setOpen(!open)}>
+            {text('查看', 'View', '表示')}<ChevronRight className="run-step-chevron" size={12} aria-hidden />
+          </button>
+        )}
+      </div>
+      {open && materials.length > 0 && (
+        <ul id={listId} className="run-step-materials" aria-label={text('用到的创作资料', 'Planning material used', '使った創作資料')}>
+          {materials.map(({ name, openings }, index) => (
+            <li key={index}>
+              <p className="run-step-material-name">{name}</p>
+              {openings.map((opening, at) => <p key={at} className="run-step-material-opening">{opening}</p>)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
 }
 
 function RunStep({ step, runStatus, runLocale, live, reasoning, open, onToggle, text }: {
@@ -216,7 +242,7 @@ function RunStep({ step, runStatus, runLocale, live, reasoning, open, onToggle, 
       {hasDetail
         ? <button type="button" className="run-step-row pi-focusable" aria-expanded={expanded} onClick={onToggle}>{row}</button>
         : <div className="run-step-row">{row}</div>}
-      <p className="run-step-note" role="status">{step.knowledgeUse ? lookupFailedNote(step.status, text) : ''}</p>
+      <StepMaterials step={step} text={text} />
       {live && (reviewing ? <ReviewWait step={step} runStatus={runStatus} text={text} /> : <StepWait step={step} runStatus={runStatus} text={text} />)}
       {expanded && (
         <div className="run-step-detail">
