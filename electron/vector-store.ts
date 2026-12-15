@@ -65,7 +65,6 @@ export interface KBStats {
   documentCount: number
   totalChunks: number
   vectorDimension: number
-  hasVectors: boolean
 }
 
 export interface EmbeddingSpaceIdentity {
@@ -103,7 +102,9 @@ export interface EmbeddingSpaceRegistry {
   spaces: EmbeddingSpace[]
 }
 
-export type EmbeddingRebuildMode = 'up-to-date' | 'activate' | 'rebuild'
+export type EmbeddingRebuildMode = 'up-to-date' | 'activate' | 'append' | 'rebuild'
+
+export type IncrementalEmbeddingPlan = { mode: 'text-only' } | { mode: 'embed'; vectorDimension?: number }
 
 export interface EmbeddingRebuildPlan {
   mode: EmbeddingRebuildMode
@@ -776,23 +777,13 @@ function registryWithActiveGeneration(
   }
 }
 
-function registryWithNoActiveGeneration(registry: EmbeddingSpaceRegistry): EmbeddingSpaceRegistry {
-  return {
-    version: 1,
-    activeGeneration: null,
-    spaces: registry.spaces.map((space) => ({
-      ...space,
-      status: space.status === 'active' ? 'inactive' : space.status,
-    })),
-  }
-}
-
 async function finaliseEmbeddingWrite(
   projectPath: string,
   db: lancedb.Connection,
   registry: EmbeddingSpaceRegistry,
   write: EmbeddingWrite,
 ): Promise<void> {
+  if (registry.activeGeneration === write.space.generation) return
   if (write.newlyCreated) registry.spaces.push(write.space)
   const complete = await completeForCanonicalTable(db, write.space)
   const queryable = complete && await verifyQueryableEmbeddingSpace(db, write.space)
@@ -807,12 +798,6 @@ async function finaliseEmbeddingWrite(
     registry.activeGeneration = write.space.generation
   } else {
     write.space.status = 'building'
-    if (registry.activeGeneration === write.space.generation) {
-      const fallback = registry.spaces.find(space => (
-        space.generation !== write.space.generation && space.status === 'active'
-      ))
-      registry.activeGeneration = fallback?.generation ?? null
-    }
   }
   writeRegistry(projectPath, registry)
 }
@@ -835,6 +820,46 @@ export async function getCanonicalChunksForEmbeddingRebuild(
   const db = await getConnection(projectPath)
   if (!(await db.tableNames()).includes(TABLE_NAME)) return []
   return canonicalReferences(await canonicalRecordsForEmbeddingRebuild(db))
+}
+
+export async function getEmbeddingProbe(
+  projectPath: string,
+  embeddingSpace: KnownEmbeddingSpace,
+): Promise<{ chunk: { id: string; text: string }; missing: number } | undefined> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
+    const registry = readRegistry(projectPath)
+    const db = await getConnection(projectPath)
+    const tableNames = await db.tableNames()
+    if (!tableNames.includes(TABLE_NAME)) return undefined
+    const space = registry && indexedSpaceForIdentity(registry, embeddingSpace)
+    const missing = await missingCanonicalRows(db, space && tableNames.includes(space.tableName) ? space : undefined)
+    const chunk = missing[0] ?? canonicalReferences(await canonicalRecordsForEmbeddingRebuild(db))[0]
+    return chunk && { chunk, missing: missing.length }
+  })
+}
+
+export async function planIncrementalEmbedding(
+  projectPath: string,
+  embeddingSpace: KnownEmbeddingSpace,
+): Promise<IncrementalEmbeddingPlan> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
+    const identity = normalizedIdentity(embeddingSpace)
+    const db = await getConnection(projectPath)
+    const tableNames = await db.tableNames()
+    const registry = readRegistry(projectPath) ?? await inferLegacyRegistry(db, tableNames)
+    const space = spaceForIdentity(registry, identity)
+    const active = activeSpace(registry)
+    if (active) {
+      return active === space && tableNames.includes(active.tableName)
+        ? { mode: 'embed', vectorDimension: active.vectorDimension }
+        : { mode: 'text-only' }
+    }
+    if (tableNames.includes(TABLE_NAME) && await (await db.openTable(TABLE_NAME)).countRows() > 0) return { mode: 'text-only' }
+    if (registry.spaces.length === 0) return { mode: 'embed' }
+    return space && tableNames.includes(space.tableName)
+      ? { mode: 'embed', vectorDimension: space.vectorDimension }
+      : { mode: 'text-only' }
+  })
 }
 
 export async function planEmbeddingRebuild(
@@ -875,6 +900,16 @@ export async function planEmbeddingRebuild(
           },
         }
       }
+      if (registry.activeGeneration === matching.generation) {
+        const vectorised = await vectorisedIdsForAppend(db, matching, canonical)
+        const missing = vectorised && canonical.filter(record => !vectorised.has(record.id))
+        if (missing?.length) {
+          return {
+            success: true,
+            plan: { mode: 'append', identity, vectorDimension: validation.dimension, chunks: canonicalReferences(missing) },
+          }
+        }
+      }
     }
 
     return {
@@ -892,6 +927,50 @@ export async function planEmbeddingRebuild(
       error: knowledgeFailureCode(error),
     }
   }
+}
+
+async function vectorisedIdsForAppend(
+  db: lancedb.Connection,
+  space: EmbeddingSpace,
+  canonical: readonly ChunkRecord[],
+): Promise<Set<string> | undefined> {
+  const table = await db.openTable(space.tableName)
+  const canonicalIds = new Set(canonical.map(record => record.id))
+  const vectorised = await vectorisedIdsForSpace(db, space)
+  return vectorised.size === await table.countRows() && [...vectorised].every(id => canonicalIds.has(id)) ? vectorised : undefined
+}
+
+export async function appendPlannedEmbeddings(
+  projectPath: string,
+  plan: EmbeddingRebuildPlan,
+  updates: Array<{ id: string; vector: number[] }>,
+): Promise<{ success: boolean; count: number; stillMissing?: number; error?: string }> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
+    if (plan.mode !== 'append') return { success: false, count: 0, error: 'EMBEDDING_SPACE_PLAN_MODE_INVALID' }
+    const validation = validateVectorsForChunks(plan.chunks, updates.map(update => update.vector))
+    if (validation.error || validation.dimension !== plan.vectorDimension) return { success: false, count: 0, error: 'EMBEDDING_RESPONSE_INVALID' }
+    try {
+      const db = await getConnection(projectPath)
+      const tableNames = await db.tableNames()
+      const registry = readRegistry(projectPath)
+      const active = registry && activeSpace(registry)
+      if (!active || active !== spaceForIdentity(registry, plan.identity, plan.vectorDimension)
+        || !tableNames.includes(active.tableName) || !tableNames.includes(TABLE_NAME)) {
+        return { success: false, count: 0, error: 'EMBEDDING_SPACE_CHANGED' }
+      }
+      const plannedText = new Map(plan.chunks.map(chunk => [chunk.id, chunk.text]))
+      const vectors = new Map(updates.map((update, index) => [update.id, validation.vectors![index]]))
+      const vectorised = await vectorisedIdsForSpace(db, active)
+      const lacking = (await canonicalRecordsForEmbeddingRebuild(db)).filter(record => !vectorised.has(record.id))
+      const records = lacking
+        .filter(record => vectors.has(record.id) && plannedText.get(record.id) === record.text)
+        .map(record => ({ ...record, vector: vectors.get(record.id)! }))
+      await appendCompatibleRecords(await db.openTable(active.tableName), records)
+      return { success: true, count: records.length, stillMissing: lacking.length - records.length }
+    } catch (error) {
+      return { success: false, count: 0, error: knowledgeFailureCode(error) }
+    }
+  })
 }
 
 export async function activatePlannedEmbeddingSpace(
@@ -1223,9 +1302,6 @@ async function addChunksInternal(
       corpusKind,
       ...(metadata?.materialRole ? { materialRole: metadata.materialRole } : {}),
     }
-    if (!validation.vectors && registry.activeGeneration !== null) {
-      writeRegistry(projectPath, registryWithNoActiveGeneration(registry))
-    }
     rollbackRequired = true
     await writeDocumentInfo(db, tableNames, docInfo)
 
@@ -1237,13 +1313,16 @@ async function addChunksInternal(
 
     rollbackRequired = false
 
-    if (!metadata?.supersedes) return { success: true, chunkCount: chunks.length }
-    try {
-      return { success: true, chunkCount: chunks.length, removed: await pruneSupersededDocuments(db, projectPath, docInfo, metadata.supersedes) }
-    } catch (error) {
-      console.warn('[AI Novel VectorStore] 新文档已保存，旧文档清理未完成:', error)
-      return { success: true, chunkCount: chunks.length, removed: [] }
+    let removed: string[] | undefined
+    if (metadata?.supersedes) {
+      removed = []
+      try {
+        removed = await pruneSupersededDocuments(db, projectPath, docInfo, metadata.supersedes)
+      } catch (error) {
+        console.warn('[AI Novel VectorStore] 新文档已保存，旧文档清理未完成:', error)
+      }
     }
+    return { success: true, chunkCount: chunks.length, ...(removed ? { removed } : {}) }
   } catch (error) {
     if (rollbackRequired && db) {
       await rollbackCurrentWrite(db, chunkIds, docId)
@@ -1278,13 +1357,11 @@ export async function replaceDocumentChunks(projectPath: string, docId: string, 
     try {
       const db = await getConnection(projectPath)
       const names = await db.tableNames()
-      const registry = await loadOrRegisterLegacyRegistry(projectPath, db, names)
       const filter = `\`docId\` = '${docId.replace(/'/g, "''")}'`
       await changeTablesOrRestore(db, [TABLE_NAME, DOCS_TABLE_NAME, ...names.filter(name => name.startsWith(EMBEDDING_TABLE_PREFIX))], async ([canonical, documents, ...vectors]) => {
         const previous = await canonical.query().filter(filter).toArray()
         if (!previous.length || !validateChunks(chunks)) throw new Error('KNOWLEDGE_DOCUMENT_CHUNKS_MISSING')
         const records = chunks.map((text, chunkIndex) => ({ ...previous[0], id: randomUUID(), text, chunkIndex, totalChunks: chunks.length }))
-        writeRegistry(projectPath, registryWithNoActiveGeneration(registry))
         for (const table of vectors) await table.delete(filter)
         await canonical.mergeInsert('id').whenNotMatchedInsertAll()
           .whenNotMatchedBySourceDelete({ where: filter })
@@ -1824,7 +1901,6 @@ async function getDocumentIntegrityInternal(
         .toArray() as typeof rows
     }
     const registered = registeredByTable.get(tableName)
-    const required = rows.length > 0 || registered?.generation === registry.activeGeneration
     const orderedEmbeddingRows = [...rows].sort((left, right) => (
       typeof left.chunkIndex === 'number' && typeof right.chunkIndex === 'number'
         ? left.chunkIndex - right.chunkIndex
@@ -1849,7 +1925,7 @@ async function getDocumentIntegrityInternal(
       tableName,
       status: registered?.status ?? 'unregistered',
       chunkCount: rows.length,
-      complete: !required || (!!registered && exactSequence),
+      complete: rows.length === 0 || (!!registered && exactSequence),
     })
   }
   if (
@@ -1878,7 +1954,7 @@ async function getStatsInternal(projectPath: string): Promise<KBStats> {
     const db = await getConnection(projectPath)
     const tableNames = await db.tableNames()
     if (!tableNames.includes(TABLE_NAME)) {
-      return { documentCount: 0, totalChunks: 0, vectorDimension: 0, hasVectors: false }
+      return { documentCount: 0, totalChunks: 0, vectorDimension: 0 }
     }
     const docs = tableNames.includes(DOCS_TABLE_NAME)
       ? await (await db.openTable(DOCS_TABLE_NAME)).countRows()
@@ -1889,10 +1965,9 @@ async function getStatsInternal(projectPath: string): Promise<KBStats> {
       documentCount: docs,
       totalChunks: await (await db.openTable(TABLE_NAME)).countRows(),
       vectorDimension: active?.vectorDimension ?? 0,
-      hasVectors: active !== undefined,
     }
   } catch {
-    return { documentCount: 0, totalChunks: 0, vectorDimension: 0, hasVectors: false }
+    return { documentCount: 0, totalChunks: 0, vectorDimension: 0 }
   }
 }
 

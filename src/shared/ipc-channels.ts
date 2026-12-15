@@ -1197,7 +1197,8 @@ export interface DatabaseChannels {
 export interface KnowledgeBaseChannels {
   'kb:import-text': { args: [text: string, fileName: string, expectedProjectPath: string]; return: { success: boolean; docId?: string; chunkCount?: number; error?: string; errorCode?: AppErrorCode; failure?: Failure } }
   'kb:planning-import-conflicts': { args: [materials: Array<{ fileName: string; text: string }>, expectedProjectPath: string]; return: AppResult<PlanningImportConflict[]> }
-  'kb:import-planning-text': { args: [text: string, fileName: string, expectedProjectPath: string, replaces?: readonly PlanningReplacement[]]; return: { success: boolean; docId?: string; chunkCount?: number; replaced?: string[]; error?: string; errorCode?: AppErrorCode; failure?: Failure } }
+  'kb:import-planning-text': { args: [text: string, fileName: string, expectedProjectPath: string, replaces?: readonly PlanningReplacement[], importId?: string]; return: { success: boolean; docId?: string; chunkCount?: number; replaced?: string[]; error?: string; errorCode?: AppErrorCode; failure?: Failure } }
+  'kb:cancel-planning-import': { args: [expectedProjectPath: string, importId: string]; return: { success: boolean } }
   'kb:import-reference-text': {
     args: [
       chapterNumber: number,

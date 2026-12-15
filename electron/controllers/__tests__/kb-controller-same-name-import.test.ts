@@ -170,7 +170,7 @@ it('确认之后旧资料又改过，就不替换，两份都留', async () => {
 
 it('上次替换没删掉旧资料时，再导入相同内容会重新问，选替换就补删', async () => {
   const old = await importMaterial('港口', '人物.txt')
-  const unfinished = await importText('旧城', '人物.txt', mocks.projectPath, 'openai', { provider: '', baseUrl: '', apiKey: '' }, 'author-material', { mode: 'fts-only' })
+  const unfinished = await importText('旧城', '人物.txt', mocks.projectPath, 'openai', { provider: '', baseUrl: '', apiKey: '' }, 'author-material')
   const asked = await conflicts({ fileName: '人物.txt', text: '旧城' })
 
   expect(asked).toEqual([expect.objectContaining({ materialIndex: 0, documents: [expect.objectContaining({ id: old.docId })] })])
@@ -189,7 +189,7 @@ it('副本内容和检索记录对不上时，再导入相同内容会重建检�
 
 it('补删时副本文件被占用，也如实报告旧资料已删', async () => {
   const old = await importMaterial('港口', '人物.txt')
-  const unfinished = await importText('旧城', '人物.txt', mocks.projectPath, 'openai', { provider: '', baseUrl: '', apiKey: '' }, 'author-material', { mode: 'fts-only' })
+  const unfinished = await importText('旧城', '人物.txt', mocks.projectPath, 'openai', { provider: '', baseUrl: '', apiKey: '' }, 'author-material')
   const confirmed = await asConfirmed(old.docId)
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   const remove = vi.spyOn(fs, 'rmSync').mockImplementation(() => { throw new Error('EBUSY') })

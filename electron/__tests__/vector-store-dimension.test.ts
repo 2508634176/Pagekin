@@ -675,7 +675,7 @@ describe('知识库向量维度', () => {
     expect(await (await db.openTable(candidate.tableName)).countRows()).toBe(3)
   })
 
-  it('catalog 切换落盘失败时补偿本次 docId，旧表、registry、docs 与 canonical 不变', async () => {
+  it('向在用的代追加后写规范表失败时补偿本次 docId，旧表、registry、docs 与 canonical 不变', async () => {
     const projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), 'ai-novel-vector-rollback-'))
     projects.push(projectPath)
     prepareCanonicalStorageFixture(projectPath)
@@ -696,13 +696,7 @@ describe('知识库向量维度', () => {
     const beforeDocumentRows = await (await db.openTable('documents')).countRows()
     const activeTable = beforeRegistry.spaces.find(item => item.generation === beforeRegistry.activeGeneration)!.tableName
     const beforeVectorRows = await (await db.openTable(activeTable)).countRows()
-    const originalRename = fs.renameSync
-    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
-      if (String(to).endsWith('embedding-spaces.json')) {
-        throw new Error('injected catalog switch failure')
-      }
-      return originalRename(from, to)
-    })
+    failNthTableOpen(db, 'chunks', 2, 'injected canonical append failure')
 
     await expect(addChunks(
       projectPath,

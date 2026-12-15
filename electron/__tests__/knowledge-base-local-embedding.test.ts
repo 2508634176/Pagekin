@@ -71,7 +71,7 @@ describe.each(LOCAL_MODELS)('keyless $provider embedding model at $baseUrl', (mo
   })
 
   it('rebuilds vectors for text that was indexed without them', async () => {
-    await importText('守塔人记得每一次钟声。', '人物.md', projectPath, 'openai', model, 'author-material', { mode: 'fts-only' })
+    await importText('守塔人记得每一次钟声。', '人物.md', projectPath, 'openai', CLOUD_MODEL, 'author-material')
     expect(fetchMock).not.toHaveBeenCalled()
 
     await expect(backfillVectors(projectPath, 'openai', model)).resolves.toMatchObject({ success: true, failed: 0 })

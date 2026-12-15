@@ -83,7 +83,7 @@ describe('what the author is told after a failure that already changed the knowl
     await expect(run()).resolves.toMatchObject({ success: true, idempotent: true })
   })
 
-  it('does not claim nothing changed when a text-only import fails after the vector index was switched off', async () => {
+  it('does not claim nothing changed when a text-only import fails halfway, and the vector index stays in use', async () => {
     expect(await addChunks(projectPath, 'old-document', 'old.txt', ['旧港潮位表'], { vectors: [vector], embeddingSpace: space })).toEqual({ success: true, chunkCount: 1 })
     expect((await getEmbeddingSpaces(projectPath)).activeGeneration).toBe(1)
     const lance = await getConnection(projectPath)
@@ -98,7 +98,7 @@ describe('what the author is told after a failure that already changed the knowl
     vi.spyOn(console, 'warn').mockImplementation(() => {})
 
     expect(result).toMatchObject({ success: false, error: 'KNOWLEDGE_BASE_DISK_FULL' })
-    expect((await getEmbeddingSpaces(projectPath)).activeGeneration).toBeNull()
+    expect((await getEmbeddingSpaces(projectPath)).activeGeneration).toBe(1)
     expect(await search(projectPath, '潮位表', { queryVector: vector, embeddingSpace: space }, 5)).toEqual([expect.objectContaining({ fileName: 'old.txt', text: '旧港潮位表' })])
     expect((await listDocuments(projectPath)).map(document => document.id)).toEqual(['old-document'])
     expect(displayedErrorMessage(shown('zh-CN'), result.error)).not.toMatch(/没有改动/u)
@@ -114,7 +114,7 @@ describe('what the author is told after a failure that already changed the knowl
       return await Reflect.apply(createTable, lance, args)
     })
 
-    const result = await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', ftsModel, 'finalized-chapter', { mode: 'fts-only' })
+    const result = await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', ftsModel, 'finalized-chapter')
     vi.restoreAllMocks()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
 

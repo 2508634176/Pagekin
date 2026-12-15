@@ -38,6 +38,7 @@ beforeEach(() => {
   openCanonicalProjectFixture(projectPath)
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed') }))
 })
 
 afterEach(() => {
@@ -52,7 +53,7 @@ describe('importing material when the book folder cannot be written', () => {
   it('tells a Chinese author the disk is full instead of showing ENOSPC and the file path', async () => {
     failKnowledgeCopyWrite(errnoError('ENOSPC', `ENOSPC: no space left on device, open '${projectPath}\\knowledge-copies\\x.tmp'`))
 
-    const result = await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model(), 'finalized-chapter', { mode: 'fts-only' })
+    const result = await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model(), 'finalized-chapter')
 
     expect(result.success).toBe(false)
     expect(displayedErrorMessage(shown('zh-CN'), result.error)).toBe('磁盘空间不足，知识库写不进去。清理磁盘后再试一次。')
@@ -61,7 +62,7 @@ describe('importing material when the book folder cannot be written', () => {
   it.each(['EPERM', 'EROFS'])('tells the author the folder is read-only or locked instead of showing %s', async code => {
     failKnowledgeCopyWrite(errnoError(code, `${code}: operation not permitted, open '${projectPath}\\knowledge-copies\\x.tmp'`))
 
-    const result = await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model(), 'finalized-chapter', { mode: 'fts-only' })
+    const result = await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model(), 'finalized-chapter')
 
     expect(displayedErrorMessage(shown('zh-CN'), result.error)).toBe('写不进作品文件夹。请检查是否只读、没权限，或关掉同步盘再试。')
     expect(displayedErrorMessage(shown('en-US'), result.error)).toBe('Can’t write to the book folder. Check that it isn’t read-only and you have permission, or close sync tools, then try again.')
@@ -70,7 +71,7 @@ describe('importing material when the book folder cannot be written', () => {
   it('still offers Retry for a finalized chapter whose knowledge-base import hit a full disk', async () => {
     failKnowledgeCopyWrite(errnoError('ENOSPC', 'ENOSPC: no space left on device, write'))
 
-    const result = await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model(), 'finalized-chapter', { mode: 'fts-only' })
+    const result = await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model(), 'finalized-chapter')
 
     expect(planFinalizationRetry({ kb_import: { ok: false, error: result.error } }).card).toEqual(['kb_import'])
   })
@@ -78,7 +79,7 @@ describe('importing material when the book folder cannot be written', () => {
 
 describe('rebuilding search over a damaged index', () => {
   it('logs the LanceDB error and gives the author a readable reason instead of the English original', async () => {
-    await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model(), 'finalized-chapter', { mode: 'fts-only' })
+    await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model(), 'finalized-chapter')
     closeConnection(projectPath)
     const lance = path.join(getProjectDataRoot(projectPath), 'lancedb')
     for (const table of fs.readdirSync(lance)) {
@@ -96,7 +97,7 @@ describe('rebuilding search over a damaged index', () => {
   })
 
   it('keeps naming the retrieval model when its API rejects the request', async () => {
-    await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model(), 'finalized-chapter', { mode: 'fts-only' })
+    await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model(), 'finalized-chapter')
     vi.stubGlobal('fetch', vi.fn(async () => new Response('unauthorized', { status: 401 })))
 
     const result = await backfillVectors(projectPath, 'openai', model())
@@ -105,7 +106,7 @@ describe('rebuilding search over a damaged index', () => {
   })
 
   it('keeps pointing at the Ollama OpenAI-compatible address', async () => {
-    await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model(), 'finalized-chapter', { mode: 'fts-only' })
+    await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model(), 'finalized-chapter')
 
     const result = await backfillVectors(projectPath, 'openai', model('http://127.0.0.1:11434/api'))
 

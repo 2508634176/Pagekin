@@ -136,7 +136,7 @@ describe('向量检索必须带空间身份', () => {
       spaces: [expect.objectContaining({ modelFingerprint: 'legacy:dimension:8', vectorDimension: 8, status: 'active' })],
     })
 
-    await expect(getStats(project)).resolves.toEqual({ documentCount: 1, totalChunks: 1, vectorDimension: 8, hasVectors: true })
+    await expect(getStats(project)).resolves.toEqual({ documentCount: 1, totalChunks: 1, vectorDimension: 8 })
     await expect(search(project, NO_TEXT_MATCH, { queryVector, embeddingSpace: modelA }, 5)).resolves.toEqual([])
     await expect(search(project, '红帆船', { queryVector, embeddingSpace: modelA }, 5))
       .resolves.toEqual([{ fileName: 'a.txt', text: '红帆船靠岸', score: 0.5 }])

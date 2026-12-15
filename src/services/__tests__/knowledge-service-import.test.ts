@@ -44,6 +44,7 @@ describe('planning material knowledge import', () => {
     await expect(importPlanningMaterial(
       projectSession,
       { fileName: 'world.md', text: '作者的世界观事实' },
+      'import-1',
     )).resolves.toMatchObject({ success: true, docId: 'doc-1' })
     expect(invokeWithProjectSession).toHaveBeenCalledWith(
       projectSession,
@@ -52,6 +53,7 @@ describe('planning material knowledge import', () => {
       'world.md',
       projectSession.projectPath,
       [],
+      'import-1',
     )
   })
 })

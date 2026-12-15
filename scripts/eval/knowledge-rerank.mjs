@@ -237,7 +237,7 @@ async function runGroup(groupName, rerankName, outPath) {
     production.prepareCanonicalStorageFixture(projectPath)
     for (const chapter of fixture.corpus.chapters) {
       const result = await production.importText(chapter.paragraphs.join("\n\n"), `第${chapter.number}章 ${chapter.title} 正文.md`,
-        projectPath, "openai", model, "finalized-chapter", group.retrieval === "fts" ? { mode: "fts-only" } : undefined)
+        projectPath, "openai", model, "finalized-chapter")
       if (!result.success) fail(`导入第 ${chapter.number} 章失败：${result.error}`)
     }
     const chunks = await production.getCanonicalChunksForEmbeddingRebuild(projectPath)

@@ -266,6 +266,24 @@ describe('知识库', () => {
     })
   }
 
+  it.each([
+    ['zh-CN', 'zh-CN', '补了 2 段，还有 1 段没补上，请再检查一次。', '补了 0 段，还有 1 段没补上，请再检查一次。'],
+    ['en-US', 'en-US', '2 passages indexed, 1 still missing. Run the check again.', '0 passages indexed, 1 still missing. Run the check again.'],
+    ['ja-JP', 'en-US', '2件を補いました。残り1件は、もう一度確認してください。', '0件を補いました。残り1件は、もう一度確認してください。'],
+  ] as const)('%s 下只补上一部分时说清还缺几段，不说已经好了', async (interfaceLocale, locale, partial, none) => {
+    useLocaleStore.setState({ interfaceLocale, locale })
+    const plain = invoke.getMockImplementation()!
+    for (const [processed, shown] of [[2, partial], [0, none]] as const) {
+      invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'kb:backfill-vectors'
+        ? { success: true, processed, failed: 1 } : plain(channel, ...args))
+      const words = wordCollector()
+      await act(async () => root!.render(<KnowledgeIndexSection />))
+      await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('section button')?.disabled).toBe(false))
+      await act(async () => document.querySelector<HTMLButtonElement>('section button')!.click())
+      await vi.waitFor(() => expect(words.toasts.at(-1)).toBe(shown))
+    }
+  })
+
   it('ja-JP 下检查并重建被拒时，日文概述后接日文目录里的原因', async () => {
     useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
     const plain = invoke.getMockImplementation()!

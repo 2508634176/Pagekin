@@ -444,7 +444,7 @@ describe('registerCloudBackupController', () => {
       try {
         await importText(project.chapter20Body, `第20章 ${title}.txt`, project.sourceRoot, 'openai',
           { provider: 'custom', baseUrl: 'http://127.0.0.1:9/v1', apiKey: '', modelName: 'none' },
-          'finalized-chapter', { mode: 'fts-only' })
+          'finalized-chapter')
       } finally { closeProjectDatabase(); closeConnection(project.sourceRoot) }
       const f = fixture({
         exportPortableProject: input => exportPortableProjectInWorker(input, worker),

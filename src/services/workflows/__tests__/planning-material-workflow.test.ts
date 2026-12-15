@@ -67,3 +67,27 @@ it('旧向量迁移阻断时导入创作资料按界面语言说明', async () =
   expect(await importFailure('en-US', blocked)).toBe(`Could not import 设定.md ${reason('en-US')}`)
   expect(await importFailure('en-US', blocked, 'ja-JP')).toBe(`「设定.md」をインポートできませんでした。${reason('ja-JP')}`)
 })
+
+it('导入途中取消：通知主进程停下，后面的资料不再导入，也不报失败', async () => {
+  useProjectStore.setState({ currentProject: { id: 'project-1', path: projectSession.projectPath, sessionLease: 'lease-1' } as ProjectData })
+  invokeWithProjectSession.mockReset()
+  let stop!: (result: { success: false; error: string }) => void
+  const stopped = new Promise<{ success: false; error: string }>(resolve => { stop = resolve })
+  invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
+    return channel === 'kb:import-planning-text' ? stopped : { success: true }
+  })
+  const materials = ['人物.txt', '地点.txt'].map(fileName => ({ fileName, text: fileName }))
+  const workflow = createPlanningMaterialWorkflow({ projectSession, materials }, 'zh-CN')
+  const step = workflow.steps[0] as { executor: (...args: unknown[]) => Promise<unknown> }
+  const context = { projectPath: projectSession.projectPath, uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), cancelled: false }
+  const running = step.executor(step, context, { log: vi.fn(), setProgress: vi.fn() })
+  await workflow.onCancelRequested?.(context as never)
+  context.cancelled = true
+  stop({ success: false, error: 'KNOWLEDGE_BASE_OPERATION_FAILED' })
+
+  await expect(running).resolves.toBeUndefined()
+  expect(invokeWithProjectSession.mock.calls.map(([, channel]) => channel)).toEqual(['kb:import-planning-text', 'kb:cancel-planning-import'])
+  const [imported, cancelled] = invokeWithProjectSession.mock.calls
+  expect(imported.at(-1)).toEqual(expect.any(String))
+  expect(cancelled.at(-1)).toBe(imported.at(-1))
+})
