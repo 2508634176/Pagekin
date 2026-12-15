@@ -250,13 +250,13 @@ if (process.argv.includes('--help')) {
       const prepared = await prepare(session.page, context, 2, [saved.id])
       assert.equal(prepared.prepared.selectedDrafts[0].contentHash, saved.contentHash)
       const secondCommit = await generate(session.page, context, await plan(session.page, context, prepared))
-      const changed = await invoke(session.page, 'kb:import-text', '作者修订：灯塔位于旧城东岸。', '合成灯塔资料.md', projectPath, context)
-      assert.equal(changed.success, true, changed.error)
+      const cleared = await invoke(session.page, 'kb:clear-all', projectPath, context)
+      assert.equal(cleared.success, true, cleared.error)
       await assert.rejects(invoke(session.page, 'generation:commit-draft', secondCommit, context), /GENERATION_KNOWLEDGE_SOURCE_STALE/)
       assert.deepEqual(await invoke(session.page, 'generation:commit-draft', firstCommit, context), saved)
       assert.ok((await invoke(session.page, 'generation:read', secondCommit.handle, context)).candidates.some(candidate => candidate.text === visibleText))
       assert.equal((await invoke(session.page, 'db:draft-list-all', projectPath, context)).length, 1)
-      results.push({ name: 'saved-receipt-replay-and-changed-knowledge-refusal', outcome: 'PASS', oneDraftVersion: true, conflictCandidatePreserved: true })
+      results.push({ name: 'saved-receipt-replay-and-deleted-knowledge-refusal', outcome: 'PASS', oneDraftVersion: true, conflictCandidatePreserved: true })
     } finally { await close(session) }
     assert.equal(syntheticDispatches, 4)
     fs.writeFileSync(path.join(root, 'evidence.json'), JSON.stringify({ outcome: 'PASS', physicalModelRequests: 0, syntheticDispatches,
