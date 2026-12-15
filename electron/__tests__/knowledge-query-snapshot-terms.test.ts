@@ -40,4 +40,24 @@ describe('chapter drafting knowledge snapshot', () => {
     closeProjectDatabase()
     expect(snapshot.items.map(item => item.text)).toEqual([material])
   })
+
+  it('finds material that shares only a later word of the author search hint when the blueprint is long', async () => {
+    fs.mkdirSync(path.resolve('.runtime/.cache'), { recursive: true })
+    const projectPath = fs.mkdtempSync(path.resolve('.runtime/.cache', 'kb-query-'))
+    roots.push(projectPath)
+    openCanonicalProjectFixture(projectPath)
+    const material = '账簿藏在阁楼。'
+    for (const [fileName, text] of [['设定.md', material], ['杂记.md', '山里下着雨，没人说话。']]) {
+      expect((await importText(text, fileName, projectPath, 'openai', model)).success).toBe(true)
+    }
+    const query = knowledgeQueryText(writingKnowledgeQuery({
+      knowledgeQueryHint: '潮汐账簿',
+      title: '夜渡',
+      keyEvents: Array.from({ length: 60 }, (_, index) => `clue${index}`).join('，'),
+      characters: ['林岚'],
+    }))
+    const snapshot = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query, topK: 5 })
+    closeProjectDatabase()
+    expect(snapshot.items.map(item => item.text)).toEqual([material])
+  })
 })

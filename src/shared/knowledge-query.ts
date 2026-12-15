@@ -1,4 +1,4 @@
-export type KnowledgeQueryFieldKind = 'author-hint' | 'names' | 'title' | 'events' | 'review-focus' | 'author-request' | 'review-items'
+export type KnowledgeQueryFieldKind = 'author-hint' | 'names' | 'title' | 'events' | 'author-request'
 
 export interface KnowledgeQueryField {
   readonly kind: KnowledgeQueryFieldKind
@@ -11,6 +11,8 @@ export interface KnowledgeQuery {
 }
 
 export const MAX_KNOWLEDGE_TERMS = 48
+const AUTHOR_HINT_TERMS = 24
+const AUTHOR_HINT_END = '\u2029'
 
 const WHOLE_WORD_KINDS: ReadonlySet<KnowledgeQueryFieldKind> = new Set(['author-hint', 'names'])
 
@@ -30,11 +32,19 @@ export function writingKnowledgeQuery(chapter: {
 }
 
 export function textKnowledgeQuery(text: string): KnowledgeQuery {
-  return { version: 2, fields: [{ kind: 'author-request', text }] }
+  const hintEnd = text.indexOf(AUTHOR_HINT_END)
+  if (hintEnd < 0) return { version: 2, fields: [{ kind: 'author-request', text }] }
+  return { version: 2, fields: [
+    { kind: 'author-hint', text: text.slice(0, hintEnd) },
+    { kind: 'author-request', text: text.slice(hintEnd + AUTHOR_HINT_END.length) },
+  ] }
 }
 
 export function knowledgeQueryText(query: KnowledgeQuery): string {
-  return query.fields.map(field => field.text).filter(Boolean).join(' ')
+  const textOf = (fields: readonly KnowledgeQueryField[]) => fields.map(field => field.text).filter(Boolean).join(' ')
+  const hint = textOf(query.fields.filter(field => field.kind === 'author-hint'))
+  const rest = textOf(query.fields.filter(field => field.kind !== 'author-hint'))
+  return hint ? hint + AUTHOR_HINT_END + rest : rest
 }
 
 function wordTerms(word: string, kind: KnowledgeQueryFieldKind): string[] {
@@ -44,26 +54,40 @@ function wordTerms(word: string, kind: KnowledgeQueryFieldKind): string[] {
   return WHOLE_WORD_KINDS.has(kind) ? [word, ...bigrams] : bigrams
 }
 
-function fieldTerms(field: KnowledgeQueryField, meaningfulOnly: boolean): string[] {
-  const words = field.text.match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}-])+/gu) ?? []
-  const queues = words.map(word => wordTerms(word, field.kind).filter(term => !meaningfulOnly || Array.from(term).length >= 2))
-  return roundRobin(queues, Number.POSITIVE_INFINITY)
+function* takeTurns(sources: readonly Iterable<string>[], taken: ReadonlySet<string>): Generator<string> {
+  let active = sources.map(source => source[Symbol.iterator]())
+  while (active.length) {
+    const remaining: typeof active = []
+    for (const source of active) {
+      let next = source.next()
+      while (!next.done && taken.has(next.value)) next = source.next()
+      if (next.done) continue
+      yield next.value
+      remaining.push(source)
+    }
+    active = remaining
+  }
 }
 
-function roundRobin(queues: readonly (readonly string[])[], limit: number): string[] {
+function fieldTerms(field: KnowledgeQueryField, minLength: number, taken: ReadonlySet<string>): Generator<string> {
+  const words = field.text.match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}-])+/gu) ?? []
+  return takeTurns(words.map(word => wordTerms(word, field.kind).filter(term => Array.from(term).length >= minLength)), taken)
+}
+
+function selectTerms(query: KnowledgeQuery, minLength: number): string[] {
   const taken = new Set<string>()
-  const cursors = queues.map(() => 0)
-  while (taken.size < limit && cursors.some((cursor, index) => cursor < queues[index].length)) {
-    for (const [index, queue] of queues.entries()) {
-      while (cursors[index] < queue.length && taken.has(queue[cursors[index]])) cursors[index]++
-      if (cursors[index] < queue.length && taken.size < limit) taken.add(queue[cursors[index]++])
+  const fill = (fields: readonly KnowledgeQueryField[], limit: number) => {
+    for (const term of takeTurns(fields.map(field => fieldTerms(field, minLength, taken)), taken)) {
+      taken.add(term)
+      if (taken.size >= limit) return
     }
   }
+  fill(query.fields.filter(field => field.kind === 'author-hint'), AUTHOR_HINT_TERMS)
+  fill(query.fields, MAX_KNOWLEDGE_TERMS)
   return [...taken]
 }
 
 export function knowledgeTerms(query: KnowledgeQuery): string[] {
-  const meaningful = query.fields.map(field => fieldTerms(field, true))
-  const queues = meaningful.some(terms => terms.length) ? meaningful : query.fields.map(field => fieldTerms(field, false))
-  return roundRobin(queues, MAX_KNOWLEDGE_TERMS)
+  const terms = selectTerms(query, 2)
+  return terms.length ? terms : selectTerms(query, 1)
 }
