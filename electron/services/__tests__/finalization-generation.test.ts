@@ -898,6 +898,17 @@ it('#552 作者重试三次坏结果的运行：同 root 另开运行，给与�
  expect(f.db.prepare('SELECT COUNT(*) FROM generation_roots').pluck().get()).toBe(1)
 })
 
+it('同一根里重试的定稿保存后，被它取代的那次运行不再拦着这棵根收尾', async () => {
+ const f = await splitEvidenceRun(undefined, [joined(false), joined(false), joined(false), joined(false), joined(false), single])
+ const retry = f.owner.beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic', retryRunId: f.handle.runId })
+ const fixed = await f.owner.executeFinalizationGeneration({ handle: retry.view.handle })
+ f.owner.commitFinalizationGeneration({ handle: retry.view.handle, artifact: f.artifactOf(fixed) })
+ const root = retry.view.handle.rootActionId
+ expect(JSON.parse(f.db.prepare('SELECT action_json FROM generation_roots WHERE root_action_id=?').pluck().get(root) as string).status).toBe('paused')
+ expect(f.db.prepare('SELECT status FROM generation_runs WHERE root_action_id=? ORDER BY rowid').pluck().all(root)).toEqual(['paused', 'paused'])
+ expect(f.db.prepare(UNSETTLED_ROOTS).pluck().all()).not.toContain(root)
+})
+
 it('#552 作者重试有可提交结果的运行：沿用原运行，不另发请求', async () => {
  const f = await generated('character_cards')
  f.db.exec("CREATE TRIGGER reject_character BEFORE UPDATE OF cs_location ON characters BEGIN SELECT RAISE(ABORT,'synthetic-write-failure'); END")

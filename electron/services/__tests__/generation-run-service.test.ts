@@ -373,6 +373,14 @@ describe('启动与关闭作品时的恢复只处理没静止的根（#702）', 
         expect(growing.length).toBeGreaterThan(0);
         expect(growing.filter(source => !keyed(source))).toEqual([]);
     });
+    it('保存时判断能不能收尾，只按运行号查尝试表，不整表扫', () => {
+        const f = fixture(), run = f.repository.open(f.open);
+        const { executions } = recordExecutions(f.db, () => f.repository.settleCommittedRoot(run.rootActionId));
+        const check = executions.find(execution => /FROM generation_roots g WHERE root_action_id=\?/u.test(execution.source))!;
+        const plan = (f.db.prepare(`EXPLAIN QUERY PLAN ${check.source}`).all(...check.params) as { detail: string }[]).map(row => row.detail);
+        expect(plan.some(detail => /generation_attempts/u.test(detail))).toBe(true);
+        expect(plan.filter(detail => /^SCAN .*generation_attempts|^SCAN a\b/u.test(detail))).toEqual([]);
+    });
     it('都静止以后再恢复一遍，不改任何一行', () => {
         const f = fixture(), run = f.repository.open(f.open);
         f.repository.markDispatched(f.repository.reserve(run.runId, 'call', textHash('call'), 200, 100).attempt.attemptId);
