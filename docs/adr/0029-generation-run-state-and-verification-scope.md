@@ -58,7 +58,7 @@ C07 要求开库顺序由单一 schema lane 掌握：未知的较高版本只读
 - version 1 快照仍按 `chunks`、`documents` 两张表的版本号复核，这两张表的任何一次写入都会让运行失效。
 - version 2 快照只复核它冻结的段落、这些段落所属的文档，以及文档的定稿关联。与它们无关的写入不影响运行。
 
-这与决定 1 的取向相同：只校验被用到的那一份，不因为别处的变化拒绝它。复核的具体条件见 ADR-0063「快照 version 2 逐段复核」。
+复核的具体条件见 ADR-0063「快照 version 2 逐段复核」。
 
 ## 修稿和复验停下之后再点一次（#1300）
 
@@ -221,7 +221,7 @@ C07 要求开库顺序由单一 schema lane 掌握：未知的较高版本只读
 
 - `assertGenerationSourcesCurrent`：生成来源复核必须同步执行，并与正式效果位于同一 SQLite 事务。（原文：Called synchronously inside the same SQLite transaction as the formal effect.）
 - `laterFinalizedDocuments`：补写中间章时，本章及以后章节的定稿正文不能进取材，否则模型会提前写出或照抄后文。
-- `admitPreparedDraft`：定稿后处理先导入、再登记文档身份，登记走另一条 IPC，不经过知识库门闩。 准备之后才登记的后文章节要拦下，所以查登记和放行必须在同一个同步块里，中间不能有 await。
+- `admitPreparedDraft`：定稿后处理先导入、再登记文档身份，登记走另一条 IPC，不经过知识库门闩。 准备之后才登记的后文章节要拦下，所以查登记和放行必须在同一个同步块里，中间不能有 await。 这里只查 version 1 快照；version 2 的道与章号由 `guardKnowledge` 按同样的方式查（ADR-0063）。
 - `started`：调度启动即释放知识库短锁，生成期间允许作者继续编辑。（原文：Release the short KB guard after dispatch starts; author edits during generation remain possible.）
 
 ### `electron/llm/provider.interface.ts`

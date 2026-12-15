@@ -393,7 +393,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     expect(getProjectDb()!.prepare('SELECT COUNT(*) FROM generation_roots').pluck().get()).toBe(0)
     expect(fetch).not.toHaveBeenCalled()
   })
-  async function version2Draft(unlinkedChapter = 4) {
+  async function draftWithVersion2StandIn(unlinkedChapter = 4) {
     const kb = await knowledgeBaseLoader.load()
     await finalizeIntoKnowledge(2, '旧信', '沈砚读完旧信，决定夜里去钟楼。')
     const linkMaterial = await finalizeIntoKnowledge(unlinkedChapter, '钟楼暗格', '沈砚在钟楼暗格里找到铜钥匙。', false)
@@ -418,34 +418,34 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     const draftCount = () => getProjectDb()!.prepare('SELECT COUNT(*) FROM drafts WHERE chapter_number=3').pluck().get()
     return { selection, write, linkMaterial, draftCount }
   }
-  it('saves a chapter written from a version 2 snapshot after another material is imported', async () => {
+  it('verification only, with a stand-in query: saves a version 2 chapter after another material is imported', async () => {
     stream('沈砚登上钟楼，数到第九层。')
-    const { write, draftCount } = await version2Draft()
+    const { write, draftCount } = await draftWithVersion2StandIn()
     const save = await write()
     expect((await importKnowledgeText('钟楼旁有一座石桥。', '石桥.md')).success).toBe(true)
     expect((await save()).content).toBe('沈砚登上钟楼，数到第九层。')
     expect(draftCount()).toBe(1)
   })
-  it.each([4, 1])('refuses to save a version 2 chapter once its material is linked as finalized chapter %i', async chapterNumber => {
+  it.each([4, 1])('verification only, with a stand-in query: refuses to save a version 2 chapter once its material is linked as finalized chapter %i', async chapterNumber => {
     stream('沈砚登上钟楼，数到第九层。')
-    const { write, linkMaterial, draftCount } = await version2Draft(chapterNumber)
+    const { write, linkMaterial, draftCount } = await draftWithVersion2StandIn(chapterNumber)
     const save = await write()
     linkMaterial()
     await expect(save()).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')
     expect(draftCount()).toBe(0)
   })
-  it('refuses to save a version 2 chapter once its earlier chapter passage is no longer linked to that chapter', async () => {
+  it('verification only, with a stand-in query: refuses to save a version 2 chapter once its earlier chapter passage is no longer linked to that chapter', async () => {
     stream('沈砚登上钟楼，数到第九层。')
-    const { write, draftCount } = await version2Draft()
+    const { write, draftCount } = await draftWithVersion2StandIn()
     const save = await write()
     const chapterTwo = getProjectDb()!.prepare('SELECT draft_id FROM finalization_outbox WHERE chapter_number=2').pluck().get() as number
     FinalizationRepository.linkKnowledgeDocument(chapterTwo, '重新入库的第二章')
     await expect(save()).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')
     expect(draftCount()).toBe(0)
   })
-  it('refuses a version 2 chapter whose material is linked as a later chapter while admission waits for the knowledge source gate', async () => {
+  it('verification only, with a stand-in query: refuses a version 2 chapter whose material is linked as a later chapter while admission waits for the knowledge source gate', async () => {
     const fetch = stream()
-    const { selection, linkMaterial } = await version2Draft()
+    const { selection, linkMaterial } = await draftWithVersion2StandIn()
     let entered!: () => void, release!: () => void
     const holding = new Promise<void>(resolve => { entered = resolve })
     const released = new Promise<void>(resolve => { release = resolve })
