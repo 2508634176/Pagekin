@@ -159,17 +159,24 @@ function onlyDocuments(allowed: readonly string[], all: readonly string[]): stri
   if (!others.length) return ''
   return allowed.length <= others.length ? `\`docId\` IN (${allowed.map(quote).join(', ')})` : `\`docId\` NOT IN (${others.map(quote).join(', ')})`
 }
-function staleCopies(reader: Reader, documents: readonly Row[]) {
-  const copies = new Map(documents.map(document => [document.id, { id: document.id, filePath: document.filePath }]))
-  const checks = new Map<unknown, Promise<boolean>>()
-  return (documentId: unknown) => {
-    const check = checks.get(documentId) ?? staleCopyDocuments(reader.root, [copies.get(documentId)!]).then(stale => stale.length > 0)
-    checks.set(documentId, check)
+type StaleAmong = (documentIds: readonly string[]) => Promise<string[]>
+function staleCopies(reader: Reader, documents: readonly Row[]): StaleAmong {
+  const copies = new Map(documents.map(document => [string(document.id), { id: string(document.id), filePath: document.filePath }]))
+  const checked = new Set<string>(), stale = new Set<string>()
+  let previous: Promise<unknown> = Promise.resolve()
+  return documentIds => {
+    const check = previous.then(async () => {
+      const unchecked = documentIds.filter(id => !checked.has(id))
+      for (const { id } of await staleCopyDocuments(reader.root, unchecked.map(id => copies.get(id)!))) stale.add(id)
+      for (const id of unchecked) checked.add(id)
+      return documentIds.filter(id => stale.has(id))
+    })
+    previous = check
     return check
   }
 }
 interface Hit { row: Row; score: number }
-async function currentHits({ chunks, pool }: LaneDocuments, isStale: (documentId: unknown) => Promise<boolean>, stale: Set<string>,
+async function currentHits({ chunks, pool }: LaneDocuments, staleAmong: StaleAmong, stale: Set<string>,
   ranked: (limit: number, skip: ReadonlySet<string>) => Promise<readonly Hit[]>): Promise<Hit[]> {
   const wanted = Math.min(pool.count, [...chunks.values()].reduce((sum, count) => sum + Math.min(count, pool.perDocument), 0))
   const held = new Map<string, Hit>(), taken = new Map<string, number>(), full = new Set<string>()
@@ -178,7 +185,7 @@ async function currentHits({ chunks, pool }: LaneDocuments, isStale: (documentId
     if ([...chunks.keys()].every(id => skip.has(id))) break
     const hits = await ranked(limit, skip)
     const documentIds = [...new Set(hits.map(hit => hit.row.docId as string))].filter(id => chunks.has(id))
-    for (const [index, gone] of (await Promise.all(documentIds.map(isStale))).entries()) if (gone) stale.add(documentIds[index]!)
+    for (const id of await staleAmong(documentIds)) stale.add(id)
     for (const hit of hits) {
       const id = hit.row.id as string, documentId = hit.row.docId as string, count = taken.get(documentId) ?? 0
       if (held.size >= wanted || held.has(id) || !chunks.has(documentId) || stale.has(documentId) || count >= pool.perDocument) continue
@@ -225,7 +232,7 @@ async function canonicalHits(reader: Reader, hits: readonly Hit[]): Promise<Hit[
 async function recallLanes(reader: Reader, input: KnowledgeSearch, reranked: boolean): Promise<RecalledLane[]> {
   if (!reader.chunks) return input.lanes.map(lane => ({ lane, documents: 0, staleDocuments: 0, recall: 0, perDocument: 0, candidates: [] }))
   const documents: Row[] = await reader.documents!.query().toArray()
-  const all = documents.map(document => string(document.id)), lanes = laneDocuments(documents, input, reranked), isStale = staleCopies(reader, documents)
+  const all = documents.map(document => string(document.id)), lanes = laneDocuments(documents, input, reranked), staleAmong = staleCopies(reader, documents)
   const terms = knowledgeTerms(input.query), searched = onlyDocuments(lanes.flatMap(({ chunks }) => [...chunks.keys()]), all)
   const scanned: Row[] = terms.length && lanes.some(({ total }) => total)
     ? await reader.chunks.query().where([fullTextFilter(terms), searched].filter(Boolean).join(' AND ')).toArray() : []
@@ -234,23 +241,23 @@ async function recallLanes(reader: Reader, input: KnowledgeSearch, reranked: boo
     const { lane, chunks, total, whole, recall, perDocument, pool } = laneDocs, stale = new Set<string>()
     const ranked = rankFullText(scanned.filter(row => chunks.has(row.docId as string)).map(row => ({ row, text: string(row.text), fileName: string(row.fileName) })), terms, total)
     const distinct = firstOfEach(ranked, ({ row }) => JSON.stringify([row.row.docId, row.text])).map(({ row }) => ({ row: row.row, score: WORDS_SCORE }))
-    const words = await currentHits(laneDocs, isStale, stale, async (limit, skip) => distinct.filter(({ row }) => !skip.has(row.docId as string)).slice(0, limit))
-    const meaning = vectors ? await canonicalHits(reader, await currentHits(laneDocs, isStale, stale, (limit, skip) =>
+    const words = await currentHits(laneDocs, staleAmong, stale, async (limit, skip) => distinct.filter(({ row }) => !skip.has(row.docId as string)).slice(0, limit))
+    const meaning = vectors ? await canonicalHits(reader, await currentHits(laneDocs, staleAmong, stale, (limit, skip) =>
       vectors(onlyDocuments([...chunks.keys()].filter(id => !skip.has(id)), all), limit))) : []
     const wordIds = new Set(words.map(hit => hit.row.id)), scores = new Map(meaning.map(hit => [hit.row.id, hit.score]))
     const candidates: KnowledgeCandidate[] = fuseRecall(meaning, words, hit => string(hit.row.id)).map(({ row }) => ({
       lane, documentId: string(row.docId), chunkId: string(row.id), text: string(row.text), score: scores.get(row.id) ?? WORDS_SCORE,
       matchedBy: !scores.has(row.id) ? 'words' : wordIds.has(row.id) ? 'both' : 'meaning',
     }))
-    if (whole) candidates.push(...await unmatchedPassages(reader, [...chunks.keys()], isStale, stale, new Set(candidates.map(candidate => candidate.chunkId))))
+    if (whole) candidates.push(...await unmatchedPassages(reader, [...chunks.keys()], staleAmong, stale, new Set(candidates.map(candidate => candidate.chunkId))))
     return { lane, documents: chunks.size, staleDocuments: stale.size, recall, perDocument, candidates: firstPerDocument(candidates, pool.perDocument).slice(0, pool.count) }
   }))
 }
-async function unmatchedPassages(reader: Reader, documentIds: readonly string[], isStale: (documentId: unknown) => Promise<boolean>, stale: Set<string>, matched: ReadonlySet<string>): Promise<KnowledgeCandidate[]> {
+async function unmatchedPassages(reader: Reader, documentIds: readonly string[], staleAmong: StaleAmong, stale: Set<string>, matched: ReadonlySet<string>): Promise<KnowledgeCandidate[]> {
   const rows = await rowsBy(reader.chunks!, 'docId', documentIds)
   const passages: KnowledgeCandidate[] = []
-  for (const documentId of documentIds) {
-    if (await isStale(documentId)) { stale.add(documentId); continue }
+  for (const id of await staleAmong(documentIds)) stale.add(id)
+  for (const documentId of documentIds.filter(id => !stale.has(id))) {
     for (const row of rows.get(documentId)!.sort((a, b) => integer(a.chunkIndex) - integer(b.chunkIndex))) {
       const chunkId = string(row.id)
       if (!matched.has(chunkId)) passages.push({ lane: 'author', documentId, chunkId, text: string(row.text), score: WORDS_SCORE, matchedBy: 'whole-library' })

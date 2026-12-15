@@ -28,6 +28,7 @@ beforeEach(() => {
   }))
 })
 afterEach(async () => {
+  vi.restoreAllMocks()
   vi.unstubAllGlobals()
   closeProjectDatabase()
   closeConnection(projectPath)
@@ -74,4 +75,23 @@ it.each([['走向量', true], ['只按字词', false]] as const)('一份很长�
 
   expect(author.filter(passage => passage.fileName === '钟楼志.md')).toHaveLength(4)
   expect(new Set(author.map(passage => passage.fileName))).toEqual(new Set(['钟楼志.md', '门1.md', '门2.md', '门3.md']))
+})
+
+it('两道资料都很多时，同时核对的资料副本不超过八份', async () => {
+  for (let chapter = 1; chapter <= 8; chapter++) await add(CHAPTER_TEXT(chapter), `第${chapter}章 夜探.txt`, chapter)
+  for (let index = 1; index <= 20; index++) await add(`钟楼第${index}层的规矩。`, `规矩${index}.md`)
+  let reading = 0, most = 0
+  const original = fs.promises.lstat
+  vi.spyOn(fs.promises, 'lstat').mockImplementation(async (...args) => {
+    if (!String(args[0]).endsWith('.json')) return original(...args)
+    most = Math.max(most, ++reading)
+    await new Promise(resolve => setTimeout(resolve, 5))
+    try { return await original(...args) } finally { reading-- }
+  })
+
+  const { author, history } = await found(9, { title: '夜探钟楼', keyEvents: '沈砚登上钟楼。' }, false)
+
+  expect([author.length, history.length]).toEqual([16, 5])
+  expect(most).toBeGreaterThan(1)
+  expect(most).toBeLessThanOrEqual(8)
 })
