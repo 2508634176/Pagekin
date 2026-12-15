@@ -218,6 +218,7 @@ async function verifyWholeLibrary(projectStorageRoot: string, expected: Generati
   })
 }
 async function verifyPassages(projectStorageRoot: string, { passages }: GenerationKnowledgeSnapshotV2): Promise<void> {
+  if (!Array.isArray(passages) || new Set(passages.map(passage => passage.chunkId)).size !== passages.length) fail('INVALID_SNAPSHOT')
   if (!passages.length) return
   await readStable(projectStorageRoot, async reader => {
     if (!reader.chunks) fail('SOURCE_STALE')

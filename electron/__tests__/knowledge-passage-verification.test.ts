@@ -107,6 +107,14 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
     await expect(verify(captured)).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')
   })
 
+  it.each<[string, (snapshot: GenerationKnowledgeSnapshotV2) => unknown]>([
+    ['has no passage list', snapshot => ({ ...snapshot, passages: undefined })],
+    ['lists the same passage twice', snapshot => ({ ...snapshot, passages: [...snapshot.passages, ...snapshot.passages] })],
+  ])('calls a snapshot that %s invalid instead of stale', async (_name, malform) => {
+    const { snapshot } = await usedPassage()
+    await expect(verify(malform(snapshot) as never)).rejects.toThrow('GENERATION_KNOWLEDGE_INVALID_SNAPSHOT')
+  })
+
   it('refuses a snapshot version it does not know', async () => {
     await expect(verify({ version: 3, passages: [] } as never)).rejects.toThrow('GENERATION_KNOWLEDGE_INVALID_SNAPSHOT')
   })
