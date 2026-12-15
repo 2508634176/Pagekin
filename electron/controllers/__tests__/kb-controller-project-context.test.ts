@@ -28,6 +28,7 @@ vi.mock('electron', () => ({
 
 vi.mock('../../database', () => ({
   getCurrentProjectPath: () => mocks.currentProjectPath,
+  onProjectDatabaseBeforeClose: vi.fn(),
 }))
 
 vi.mock('../../services/project-access', () => ({

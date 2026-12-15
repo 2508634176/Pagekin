@@ -57,7 +57,7 @@ function validateEmbeddingVectors(
     const values: number[] = []
     for (let valueIndex = 0; valueIndex < vector.length; valueIndex += 1) {
       const value = vector[valueIndex]
-      if (typeof value !== 'number' || !Number.isFinite(value)) {
+      if (typeof value !== 'number' || !Number.isFinite(Math.fround(value))) {
         invalidEmbeddingResponse(
           provider,
           `第 ${vectorIndex + 1} 个向量的第 ${valueIndex + 1} 个值不是有限数字（收到 ${String(value)}）`,
