@@ -252,7 +252,7 @@ describe('repair post-processing guard', () => {
 })
 
 describe('写第 3 章前第 2 章没准备好时，提示指向现在能点到的入口（#663）', () => {
-  function chapterTwo(state: 'not-finalized' | 'post-process-failed') {
+  function chapterTwo(state: 'not-finalized' | 'post-process-failed' | 'post-process-running') {
     vi.mocked(ipc.invokeWithProjectSession).mockImplementation((async (_session: unknown, channel: unknown) => {
       switch (channel) {
         case 'db:blueprint-get-all': return [{ chapterNumber: 3 }]
@@ -261,7 +261,7 @@ describe('写第 3 章前第 2 章没准备好时，提示指向现在能点到�
         case 'db:post-process-get-latest-run':
           return { id: 'run-2', sourceLabel: '', allCriticalPassed: false, createdAt: '', updatedAt: '' }
         case 'db:post-process-get-steps':
-          return [{ stepKey: 'chapter_notes', label: '章节要点', critical: true, ok: false, errorMsg: 'failed', lastAttemptAt: '', attemptCount: 1 }]
+          return [{ stepKey: 'chapter_notes', label: '章节要点', critical: true, ok: false, errorMsg: state === 'post-process-running' ? '' : 'failed', lastAttemptAt: '', attemptCount: 1 }]
         default: throw new Error(`unexpected IPC: ${String(channel)}`)
       }
     }) as never)
@@ -295,7 +295,20 @@ describe('写第 3 章前第 2 章没准备好时，提示指向现在能点到�
 
       expect(result.message).toContain('处理没完成的步骤')
       expect(result.message).not.toContain('后台还在整理')
-      expect(result.pending).toBeUndefined()
+      expect(result.processing).toBeUndefined()
+    } finally {
+      useWorkflowStore.setState({ activeRuns: [] })
+    }
+  })
+
+  it('第 2 章的定稿 run 还在、关键步骤没失败：返回正在整理的章号，让调用方排队', async () => {
+    chapterTwo('post-process-running')
+    const { useWorkflowStore } = await import('../../stores/workflow-store')
+    useWorkflowStore.setState({ activeRuns: [{ id: 'finalize-2', projectPath, resourceKeys: ['chapter:2'], title: '第 2 章 · 定稿', status: 'running' } as never] })
+    try {
+      const result = await guardChapterWriting(3, projectPath, projectSession)
+
+      expect(result).toMatchObject({ ok: false, processing: 2 })
     } finally {
       useWorkflowStore.setState({ activeRuns: [] })
     }

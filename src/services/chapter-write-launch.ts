@@ -108,22 +108,24 @@ export interface ChapterWriteLaunch {
   wordsPerChapter: number | undefined
   ignoreFindingsOnce: boolean
   locale: Locale
+  signal?: AbortSignal
 }
 
 export type ChapterWriteOutcome =
   | { kind: 'stale' }
   | { kind: 'authority-error'; message: string }
   | { kind: 'blocked'; message: string }
-  | { kind: 'pending'; message: string }
+  | { kind: 'processing'; chapterNumber: number }
   | { kind: 'preflight'; preflight: ConsistencyPreflightResult }
   | { kind: 'started' }
 
 export async function launchChapterWrite({
-  session, form, generationModelId, wordsPerChapter, ignoreFindingsOnce, locale,
+  session, form, generationModelId, wordsPerChapter, ignoreFindingsOnce, locale, signal,
 }: ChapterWriteLaunch): Promise<ChapterWriteOutcome> {
   const text = useLocaleStore.getState().text
   const addLog = useWorkflowStore.getState().addLog
   const projectPath = session.projectPath
+  const gone = () => !isProjectSessionCurrent(session) || Boolean(signal?.aborted)
   const liveModelError = () => generationModelError(useLLMStore.getState().models, generationModelId)
   const modelError = liveModelError()
   if (modelError) {
@@ -136,10 +138,10 @@ export async function launchChapterWrite({
   try {
     chapters = await readWritableChapters(session, locale)
   } catch (error) {
-    if (!isProjectSessionCurrent(session)) return { kind: 'stale' }
+    if (gone()) return { kind: 'stale' }
     return { kind: 'authority-error', message: failureText(currentInterfaceLocale(), failureOr(READ_FAILED, reasonOf(error))) }
   }
-  if (!isProjectSessionCurrent(session)) return { kind: 'stale' }
+  if (gone()) return { kind: 'stale' }
   if (!chapters.writable.includes(targetChapter)) {
     return { kind: 'blocked', message: text(
       `第 ${targetChapter} 章现在还不能写。现在可以写第 ${chapters.writable.join('、')} 章，从蓝图进入。`,
@@ -149,11 +151,12 @@ export async function launchChapterWrite({
   }
 
   const guard = await guardChapterWriting(targetChapter, projectPath, session)
-  if (!isProjectSessionCurrent(session)) return { kind: 'stale' }
+  if (gone()) return { kind: 'stale' }
   const lostModelError = liveModelError()
   if (lostModelError) return { kind: 'blocked', message: lostModelError }
+  if (guard.processing) return { kind: 'processing', chapterNumber: guard.processing }
   if (!guard.ok) {
-    return { kind: guard.pending ? 'pending' : 'blocked', message: failureText(currentInterfaceLocale(), { note: guard.note ?? note('前置条件未满足', 'Prerequisites are not met.', '執筆を開始する条件が揃っていません。') }) }
+    return { kind: 'blocked', message: failureText(currentInterfaceLocale(), { note: guard.note ?? note('前置条件未满足', 'Prerequisites are not met.', '執筆を開始する条件が揃っていません。') }) }
   }
 
   if (!ignoreFindingsOnce) {
@@ -171,10 +174,10 @@ export async function launchChapterWrite({
         notes: persisted?.notes ?? '',
         ...filledBlueprintBridge(persisted ?? {}),
       }])
-      if (!isProjectSessionCurrent(session)) return { kind: 'stale' }
+      if (gone()) return { kind: 'stale' }
       if (preflight.findings.length > 0) return { kind: 'preflight', preflight }
     } catch {
-      if (!isProjectSessionCurrent(session)) return { kind: 'stale' }
+      if (gone()) return { kind: 'stale' }
       addLog('info', text(
         '一致性证据暂时不可用；本次创作仍会继续。',
         'Continuity evidence is temporarily unavailable; writing will continue.',
@@ -195,7 +198,7 @@ export async function launchChapterWrite({
     defaultWordsTarget: wordsPerChapter ?? DEFAULT_CHAPTER_WORDS_TARGET,
   }), session, { generationModelId: generationModelId ?? undefined })
 
-  if (!isProjectSessionCurrent(session)) return { kind: 'stale' }
+  if (gone()) return { kind: 'stale' }
   const resourceConflict = useWorkflowStore.getState().getResourceConflict(workflow)
   if (resourceConflict) {
     return { kind: 'blocked', message: workflowResourceConflictMessage(locale, resourceConflict.title) }
