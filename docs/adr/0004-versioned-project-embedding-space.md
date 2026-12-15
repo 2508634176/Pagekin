@@ -4,7 +4,7 @@
 
 检索一律把字词名次和向量名次融合（#1312，2026-12-15 修订）。规范块表是字词检索的唯一来源，查询切得出字词时总会参与；向量只对 active 且身份匹配的空间使用，是加速层，不再是「有结果就不查字词」的完整答案。只靠字词命中的段落（专有名词、人名、作者自造的词）因此不会被向量前几名挤掉，没有向量的块也照样能被查到。
 
-- 融合用名次倒数和（RRF），k = 60，写在 `src/shared/knowledge-recall.ts`，写作快照（`searchHits`）和知识库页查找（`searchInternal`）共用。用名次而不用分数，是因为向量距离分与字词的 BM25 分不在同一尺度上。
+- 融合用名次倒数和（RRF），k = 60，写在 `src/shared/knowledge-recall.ts`，写作快照（`recallLanes`）和知识库页查找（`searchInternal`）共用。用名次而不用分数，是因为向量距离分与字词的 BM25 分不在同一尺度上。
 - 同分时字词命中的排前。两边各取 topK 段再融合，所以字词第一名一定留在结果里：能排到它前面的只有两边都命中的段，而这些段最多 topK − 1 个。
 - 每段的分数沿用它的来源：向量命中保留原来的距离分（写作快照对 l2、cosine 是 1/(1+距离)，对 dot 是 1/(1+e^距离)；知识库页查找一律 1/(1+距离)，两处对 dot 的差异是原有的，本次不动），只有字词命中的仍是 0.5。提示词里「相关度」的写法因此不变；排序以融合名次为准，下游不按分数重排。
 - 查询切不出任何字词、而向量已有结果时，字词一侧不参与，免得「全部匹配」的空条件把全库按文本序混进来。
@@ -86,7 +86,7 @@
 ### `electron/services/generation-knowledge-source.ts`
 
 - `readStable`：稳定读取自管并关闭句柄，不得回退定位器、迁移、建表、建索引或写注册表。（原文：Owns and closes every handle. No locator fallback, migration, createTable, index, or registry write.）
-- `onlyDocuments`：一个扁平的 IN 或 NOT IN，取短的一边：逐个 `!=` 再用 AND 串起来，长篇补写时上千项会让 LanceDB 原生栈溢出，直接崩掉主进程。
+- `onlyDocuments`：一个扁平的 IN 或 NOT IN，取短的一边。不能改成逐个 `!=` 再用 AND 串起来：长篇补写时上千项会让 LanceDB 原生栈溢出，直接崩掉主进程。
 - `recallKnowledgeCandidates`：只读候选的 id、正文和分数，不做整篇文档的完整性核对：重排丢掉的候选不该让取材失败。
 - `freezeKnowledgeCandidates`：按选中的 id 冻结段落；召回之后选中的段落变过（含作者保存了选中文档的副本）就返回 null，由调用方重新取材。
 - `recallLanes`：每一道各把向量名次与字词名次按块 id 融合。分道的规则见 ADR-0063。
