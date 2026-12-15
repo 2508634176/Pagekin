@@ -223,6 +223,7 @@ describe('knowledge-base controller project context guard', () => {
 
   it.each([
     ['kb:import-text', ['text', 'book.txt']],
+    ['kb:planning-import-conflicts', [[{ fileName: 'planning.md', text: 'text' }]]],
     ['kb:import-planning-text', ['text', 'planning.md']],
     ['kb:search', ['query', 5]],
     ['kb:list-documents', []],
@@ -241,23 +242,15 @@ describe('knowledge-base controller project context guard', () => {
     expect(mocks.run).not.toHaveBeenCalled()
   })
 
-  it('forces planning material imports through the FTS-only knowledge path', async () => {
-    const importText = vi.fn().mockResolvedValue({ success: true, docId: 'planning-doc' })
-    mocks.run.mockImplementation(async operation => operation({ importText }))
+  it('imports planning material without replacing anything unless the request names documents', async () => {
+    const importPlanningMaterial = vi.fn().mockResolvedValue({ success: true, docId: 'planning-doc' })
+    mocks.run.mockImplementation(async operation => operation({ importPlanningMaterial }))
 
     await expect(handler('kb:import-planning-text')(
       {}, '作者设定', 'planning.md', 'C:/projects/A',
     )).resolves.toEqual({ success: true, docId: 'planning-doc' })
 
-    expect(importText).toHaveBeenCalledWith(
-      '作者设定',
-      'planning.md',
-      'C:/projects/A',
-      'openai',
-      expect.any(Object),
-      'author-material',
-      { mode: 'fts-only' },
-    )
+    expect(importPlanningMaterial).toHaveBeenCalledWith('作者设定', 'planning.md', 'C:/projects/A', 'openai', expect.any(Object), expect.any(Map), [])
   })
 
   it('files a finalized chapter under the finalized-chapter shelf when it enters the knowledge base', async () => {
@@ -266,7 +259,7 @@ describe('knowledge-base controller project context guard', () => {
 
     await handler('kb:import-text')({}, '林岚登上灯塔。', '第1章 雾钟.txt', 'C:/projects/A')
 
-    expect(importText).toHaveBeenCalledWith('林岚登上灯塔。', '第1章 雾钟.txt', 'C:/projects/A', 'openai', expect.any(Object), 'finalized-chapter')
+    expect(importText).toHaveBeenCalledWith('林岚登上灯塔。', '第1章 雾钟.txt', 'C:/projects/A', 'openai', expect.any(Object), 'finalized-chapter', expect.any(Object))
   })
 
   it('reports no rebuild action and makes no knowledge-base call without a usable embedding configuration', async () => {
@@ -452,6 +445,7 @@ describe('knowledge-base controller project context guard', () => {
       'openai',
       expect.objectContaining({ provider: '', baseUrl: '', apiKey: '' }),
       'finalized-chapter',
+      expect.any(Object),
     )
   })
 

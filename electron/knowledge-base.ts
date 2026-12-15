@@ -5,7 +5,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { chunkText, generateEmbeddings } from './embedding'
 import { normalizeEmbeddingOptions, type EmbeddingModel } from '../src/shared/embedding-options'
 import type { ImportRunExecutionAuthority } from '../src/shared/import-run'
-import type { KnowledgeMaterialRole } from '../src/shared/knowledge-document-role'
+import { knowledgeDocumentRole, type KnowledgeMaterialRole } from '../src/shared/knowledge-document-role'
+import type { PlanningImportConflict } from '../src/shared/planning-import'
 import { EmbeddingResponseValidationError } from './services/embedding-response-error'
 import { hasRequiredApiKey } from '../src/shared/provider-presets'
 import { connectionFailureCode } from '../src/shared/connection-failure'
@@ -34,6 +35,7 @@ import {
   knowledgeStoreSupportsCommits,
   readKnowledgeCopy,
   writeKnowledgeCopy,
+  type DocumentInfo,
   type EmbeddingSpaceIdentity,
   type KnowledgeCorpusKind,
 } from './vector-store'
@@ -237,6 +239,11 @@ function parseChapterMetaFromFileName(fileName: string): { chapterNumber?: numbe
   return undefined
 }
 
+interface KnowledgeImportOptions {
+  mode?: 'fts-only'
+  supersedes?: (document: DocumentInfo) => boolean
+}
+
 async function importTextInternal(
   text: string,
   fileName: string,
@@ -244,7 +251,7 @@ async function importTextInternal(
   protocol: 'openai' | 'gemini',
   model: EmbeddingModel,
   materialRole: KnowledgeMaterialRole,
-  options?: { mode: 'fts-only' },
+  options?: KnowledgeImportOptions,
 ): Promise<{ success: boolean; docId?: string; chunkCount?: number; error?: string; errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED }> {
   try {
     if (!text.trim()) return { success: false, error: 'KNOWLEDGE_BASE_TEXT_EMPTY' }
@@ -283,7 +290,7 @@ async function importTextInternal(
       chunks,
       vectors ? { vectors, embeddingSpace: embeddingSpaceFor(protocol, model) } : undefined,
       `${KNOWLEDGE_COPY_MARKER}${docId}`,
-      { ...(chapterMeta ?? {}), corpusKind: 'project-knowledge', materialRole },
+      { ...(chapterMeta ?? {}), corpusKind: 'project-knowledge', materialRole, supersedes: options?.supersedes ?? (() => false) },
     )
     if (!result.success) {
       return { success: false, error: result.error }
@@ -301,7 +308,7 @@ export async function importText(
   protocol: 'openai' | 'gemini',
   model: EmbeddingModel,
   materialRole: KnowledgeMaterialRole,
-  options?: { mode: 'fts-only' },
+  options?: KnowledgeImportOptions,
 ): Promise<{ success: boolean; docId?: string; chunkCount?: number; error?: string; errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED }> {
   return importTextInternal(
     text,
@@ -312,6 +319,85 @@ export async function importText(
     materialRole,
     options,
   )
+}
+
+function numberedFileName(fileName: string, number: number): string {
+  const { name, ext } = path.parse(fileName)
+  return `${name} (${number})${ext}`
+}
+
+async function planningMaterialShelf(projectPath: string, linkedChapters: ReadonlyMap<string, number>) {
+  const root = getProjectDataRoot(projectPath)
+  const documents = (await storeListDocuments(projectPath))
+    .filter(document => knowledgeDocumentRole(document, linkedChapters) === 'author-material')
+  const names = new Set(documents.map(document => document.fileName))
+  const readCopy = (document: DocumentInfo) => {
+    try { return readKnowledgeCopy(root, document.id) }
+    catch (error) {
+      console.warn('[AI Novel KB] 读不出资料副本，按内容不同处理:', error)
+      return null
+    }
+  }
+  const sameNameCopies = (fileName: string) => documents.filter(document => document.fileName === fileName)
+    .map(document => ({ document, copy: readCopy(document) }))
+  const stored = (fileName: string, text: string) => {
+    for (let number = 1, name = fileName; names.has(name); number += 1, name = numberedFileName(fileName, number)) {
+      const same = sameNameCopies(name).find(({ copy }) => copy?.content === text)
+      if (same) return same
+    }
+    return undefined
+  }
+  return { documents, sameNameCopies, stored }
+}
+
+export async function planningImportConflicts(
+  materials: ReadonlyArray<{ fileName: string; text: string }>,
+  projectPath: string,
+  linkedChapters: ReadonlyMap<string, number>,
+): Promise<PlanningImportConflict[]> {
+  await ensureMigration(projectPath)
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
+    const shelf = await planningMaterialShelf(projectPath, linkedChapters)
+    return [...new Set(materials.map(material => material.fileName))].flatMap(fileName => {
+      const incoming = materials.filter(material => material.fileName === fileName)
+      const materialIndex = materials.findIndex(material => material.fileName === fileName && !shelf.stored(fileName, material.text))
+      const documents = shelf.sameNameCopies(fileName)
+        .filter(({ copy }) => !incoming.some(material => material.text === copy?.content))
+        .map(({ document, copy }) => ({ id: document.id, importedAt: document.importedAt, edited: copy?.edited === true }))
+      return materialIndex < 0 || documents.length === 0 ? [] : [{ materialIndex, fileName, documents }]
+    })
+  })
+}
+
+export async function importPlanningMaterial(
+  text: string,
+  fileName: string,
+  projectPath: string,
+  protocol: 'openai' | 'gemini',
+  model: EmbeddingModel,
+  linkedChapters: ReadonlyMap<string, number>,
+  replaces: readonly string[],
+): ReturnType<typeof importText> {
+  try {
+    await ensureMigration(projectPath)
+    return await withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
+      const shelf = await planningMaterialShelf(projectPath, linkedChapters)
+      const same = shelf.stored(fileName, text)
+      if (same) {
+        return same.copy?.indexDirty
+          ? await reindexDocumentCopy(same.document.id, projectPath)
+          : { success: true, docId: same.document.id, chunkCount: same.document.chunkCount }
+      }
+      const superseded = new Set(shelf.documents.filter(document => replaces.includes(document.id)).map(document => document.id))
+      const taken = new Set(shelf.documents.filter(document => !superseded.has(document.id)).map(document => document.fileName))
+      let freeName = fileName
+      for (let number = 2; taken.has(freeName); number += 1) freeName = numberedFileName(fileName, number)
+      return importText(text, freeName, projectPath, protocol, model, 'author-material',
+        { mode: 'fts-only', supersedes: document => superseded.has(document.id) })
+    })
+  } catch (error) {
+    return { success: false, ...knowledgeFailureDetails(error) }
+  }
 }
 
 type ReferenceImportResult = {
@@ -515,7 +601,6 @@ async function performReferenceTextImport(
       {
         ...parseChapterMetaFromFileName(fileName),
         corpusKind: 'reference',
-        replacementMode: 'stable-id',
       },
     )
     if (!result.success) return { success: false, error: result.error }

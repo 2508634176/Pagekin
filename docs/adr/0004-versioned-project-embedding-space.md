@@ -118,7 +118,7 @@
 - `activatePlannedEmbeddingSpace`：激活既有完整代前须重验其表并原子改指针，失败时保留原活动代。（原文：Atomically select a previously complete generation. It re-verifies the table before changing the registry, so a failed activation cannot demote an old active generation.）
 - `rebuildPlannedEmbeddingSpace`：从完整冻结分块重建，新表失败即清除，通过完整性及查询验证后才更新原注册表。（原文：Build a fresh generation from a full, frozen canonical snapshot. Every validation happens before creating the new table; after creation the table is removed on every unsuccessful path. The prior registry is only written after the new generation has passed completeness and query probes.）
 - `existing`：并发重建已完成时重新规划，未完成的代保持隔离，不能顺便追加或修改。（原文：A concurrent completed rebuild should be observed and replanned rather than appended to. An incomplete generation is intentionally left alone; this operation creates another isolated table instead of mutating it.）
-- 先追加。若后续 canonical/vector/catalog 任一步失败，旧同名文档仍然存在， 回滚也只会删除本次 docId。
+- 先追加。若后续 canonical/vector/catalog 任一步失败，要替换的旧文档仍然存在， 回滚也只会删除本次 docId。没有指明替换谁时，不动别的文档。
 - `chunkId`：以本次生成的 chunk id 精确删除，避免触碰同一 docId 的历史数据。
 - `addChunks`：写入文档块到 LanceDB。 文本先后均可独立检索；带向量时仅写入匹配的版本化嵌入空间。
 - 普通导入不能把新模型当作“顺手重建”。存在任何已知空间，或已有仅全文 文本但尚未显式回填时，调用方必须进入明确的 rebuild/backfill 流程。

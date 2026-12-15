@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { BookOpen, FileText, FileUp, Library, RefreshCw, Search, X } from 'lucide-react'
 import type { KBDocument } from '../../../services/knowledge-service'
 import type { ModelProfile } from '../../../shared/ipc-channels'
+import type { PlanningImportConflict, SameNameChoice } from '../../../shared/planning-import'
 import { countDraftUnits } from '../../../shared/draft-units'
 import type { KnowledgeDocumentRole } from '../../../shared/knowledge-document-role'
 import { registerEditorExitSaveHandler, useEditorStore, type KnowledgeDraft } from '../../../stores/editor-store'
@@ -17,6 +18,7 @@ import { Notice } from '../../ui/Notice'
 import { SegmentedControl } from '../../ui/SegmentedControl'
 import { InkDialog } from '../InkDialog'
 import { commandLabel } from '../shortcut-keys'
+import { SameNameDialog } from './SameNameDialog'
 import { highlight } from './search-highlight'
 import { EMPTY_DRAFT, useKnowledgeBase } from './use-knowledge-base'
 import { pluralEn } from '../../../shared/plural-en'
@@ -33,6 +35,11 @@ interface PendingExtraction {
   resolve: (send: boolean) => void
 }
 
+interface PendingSameName {
+  conflicts: PlanningImportConflict[]
+  resolve: (choice: SameNameChoice) => void
+}
+
 export default function StageKnowledge({ tabId }: { tabId: string }) {
   const text = useLocaleStore(s => s.text)
   const draftUnits = useDraftUnits()
@@ -46,6 +53,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
   const [pendingDocId, setPendingDocId] = useState<string | null>(null)
   const [clearOpen, setClearOpen] = useState(false)
   const [extraction, setExtraction] = useState<PendingExtraction | null>(null)
+  const [sameName, setSameName] = useState<PendingSameName | null>(null)
   const saveRef = useRef(kb.saveDocument)
   useEffect(() => { saveRef.current = kb.saveDocument })
   useEffect(() => {
@@ -108,7 +116,14 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
     kb.clearResults()
   }
 
-  const startImport = () => void kb.importPlanningMaterials(model => new Promise<boolean>(resolve => setExtraction({ model, resolve })))
+  const startImport = () => void kb.importPlanningMaterials(
+    conflicts => new Promise<SameNameChoice>(resolve => setSameName({ conflicts, resolve })),
+    model => new Promise<boolean>(resolve => setExtraction({ model, resolve })),
+  )
+  const answerSameName = (choice: SameNameChoice) => {
+    sameName?.resolve(choice)
+    setSameName(null)
+  }
   const answerExtraction = (send: boolean) => {
     extraction?.resolve(send)
     setExtraction(null)
@@ -335,6 +350,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
             if (session) void kb.clearAll(session)
           }}
         />
+        <SameNameDialog conflicts={sameName?.conflicts ?? null} onChoose={answerSameName} />
         <InkDialog
           open={extraction !== null}
           onOpenChange={open => { if (!open) answerExtraction(false) }}

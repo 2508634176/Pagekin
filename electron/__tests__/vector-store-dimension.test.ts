@@ -184,7 +184,7 @@ describe('知识库向量维度', () => {
     ])
   })
 
-  it('替换同名文档时清理旧的文档元数据', async () => {
+  it('替换点名的旧文档时清理它的文档元数据', async () => {
     const projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), 'ai-novel-vector-superseded-document-'))
     projects.push(projectPath)
     prepareCanonicalStorageFixture(projectPath)
@@ -200,6 +200,9 @@ describe('知识库向量维度', () => {
       'new-document',
       'same-name.txt',
       ['新文档正文'],
+      undefined,
+      undefined,
+      { supersedes: document => document.id === 'old-document' },
     )).resolves.toEqual({ success: true, chunkCount: 1 })
 
     await expect(listDocuments(projectPath)).resolves.toEqual([

@@ -29,6 +29,7 @@ vi.mock('../../utils/config-utils', () => ({
   DEFAULT_GLOBAL_CONFIG: {},
   MODELS_CONFIG_PATH: 'models.json',
 }))
+vi.mock('../../repositories/finalization-repository', () => ({ FinalizationRepository: { knowledgeDocumentChapters: () => new Map() } }))
 vi.mock('../../services/knowledge-base-loader', () => ({ knowledgeBaseLoader: { run: mocks.run } }))
 vi.mock('../../i18n', async () => ({
   mainText: (locale: string, zh: string, en: string) => locale === 'en-US' ? en : zh,

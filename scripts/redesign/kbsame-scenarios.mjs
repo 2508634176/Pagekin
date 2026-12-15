@@ -6,6 +6,7 @@ import * as chapterView from './pages/chapter-view.mjs'
 import * as refs from './pages/refs.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
+import { switchInterface } from './err914-scenarios.mjs'
 import { trackOpenedSession, uiSession } from './opened-session.mjs'
 import { seedStageSample } from './scenarios.mjs'
 import { STAGE_SAMPLE } from './stage-sample.mjs'
@@ -15,6 +16,11 @@ const CITY = '茶馆老板娘姓沈，替人保管旧信。'
 const EDITED = `${HARBOR}他从不让人上灯室。`
 const CONFLICT = '知识库里已有同名资料'
 const EXTRACT = '把资料发给模型提取角色卡？'
+const DIALOG_WORDS = {
+  'zh-CN': { start: '导入创作资料', title: CONFLICT, buttons: ['取消', '替换旧的', '两份都留'], edited: '改过' },
+  'en-US': { start: 'Import planning material', title: 'Material with this name already exists', buttons: ['Cancel', 'Replace the old', 'Keep both'], edited: 'Edited' },
+  'ja-JP': { start: '創作資料をインポート', title: '同じ名前の資料があります', buttons: ['キャンセル', '古い資料を置き換え', '両方残す'], edited: '編集済み' },
+}
 
 const seed = context => seedStageSample(context, { beforeReload: () => trackOpenedSession(context.app) })
 
@@ -77,6 +83,10 @@ export const KBSAME_SCENARIOS = {
     const documents = await library(context)
     assert.deepEqual(authorTexts(documents), [HARBOR, CITY].sort(), `两个文件夹的同名资料都在：${JSON.stringify(documents)}`)
     assert.equal(asked, true, '内容不同，导入前问过')
+    assert.deepEqual(documents.map(document => document.fileName).sort(), ['人物 (2).txt', '人物.txt'])
+    await refs.materialButton(context.page, '人物 (2)').click()
+    await refs.copyEditor(context.page).waitFor({ state: 'visible' })
+    await context.shoot('kbsame-both')
     return { asked, documents }
   } },
   'kbsame-edited': { model: true, setup: seed, run: async context => {
@@ -88,6 +98,30 @@ export const KBSAME_SCENARIOS = {
     assert.deepEqual(authorTexts(documents), [HARBOR, EDITED].sort(), `页内改过的副本还在：${JSON.stringify(documents)}`)
     assert.equal(asked, true, '副本改过，导入前问过')
     return { asked, documents }
+  } },
+  'kbsame-dialog': { model: true, setup: seed, run: async context => {
+    const { page, shoot } = context
+    await importFiles(context, [sourceFile(context, '港口', '人物.txt', HARBOR)])
+    await editCopy(page, '人物', EDITED)
+    const before = await library(context)
+    await context.app.evaluate(({ dialog }, filePaths) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths }) }, [sourceFile(context, '旧城', '人物.txt', CITY)])
+    for (const locale of ['en-US', 'ja-JP', 'zh-CN']) {
+      const { start, title, buttons, edited } = DIALOG_WORDS[locale]
+      await switchInterface(page, locale)
+      await page.getByRole('button', { name: start, exact: true }).click()
+      const conflict = dialogTitled(page, title)
+      await conflict.waitFor({ state: 'visible' })
+      assert.deepEqual(await conflict.locator('footer button, .pi-btn').allInnerTexts().then(texts => texts.filter(text => buttons.includes(text))), buttons)
+      assert.match(await conflict.getByRole('listitem').innerText(), new RegExp(edited, 'u'))
+      await shoot(`kbsame-dialog-${locale}`)
+      await page.keyboard.press('Escape')
+      await conflict.waitFor({ state: 'detached' })
+      assert.deepEqual(await library(context), before, `${locale} 关掉确认框，资料没有变`)
+    }
+    await importFiles(context, [sourceFile(context, '旧城', '人物.txt', CITY)], '替换旧的')
+    const documents = await library(context)
+    assert.deepEqual(documents.map(document => [document.fileName, document.content]), [['人物.txt', CITY]], '替换后只剩新的一份，沿用原名')
+    return { before, documents }
   } },
   'kbsame-batch': { model: true, setup: seed, run: async context => {
     const files = [sourceFile(context, '港口', '人物.txt', HARBOR), sourceFile(context, '旧城', '人物.txt', CITY)]

@@ -16,12 +16,16 @@ export interface PlanningMaterialWorkflowParams {
   materials: readonly PlanningMaterial[]
 }
 
+export interface PlanningMaterialImportWorkflowParams extends PlanningMaterialWorkflowParams {
+  replacements?: ReadonlyMap<number, string[]>
+}
+
 export interface PlanningMaterialCharacterWorkflowParams extends PlanningMaterialWorkflowParams {
   generationModelId: string
 }
 
 export function createPlanningMaterialWorkflow(
-  params: PlanningMaterialWorkflowParams,
+  params: PlanningMaterialImportWorkflowParams,
   uiLocale: Locale = useLocaleStore.getState().locale,
 ): WorkflowDefinition {
   const text = (zhCNText: string, enUSText: string) => localize(uiLocale, zhCNText, enUSText)
@@ -43,7 +47,7 @@ export function createPlanningMaterialWorkflow(
         name: { key: 'planning.add-to-knowledge' },
         executor: async (_step, context, callbacks) => {
           for (const [index, material] of materials.entries()) {
-            const result = await importPlanningMaterial(projectSession, material)
+            const result = await importPlanningMaterial(projectSession, material, params.replacements?.get(index))
             if (!result.success) throw workflowMainProcessError(
               context.interfaceLocale,
               resultFailure(result),

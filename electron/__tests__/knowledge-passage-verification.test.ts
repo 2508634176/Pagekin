@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GenerationKnowledgeSnapshot, GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
 import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-project-fixture'
 import { asVersion2 } from '../../test/helpers/knowledge-snapshot-v2'
-import { clearKnowledgeBase, importText, readDocumentCopy, reindexDocumentCopy, removeDocument, saveDocumentCopy } from '../knowledge-base'
+import { clearKnowledgeBase, importPlanningMaterial, importText, readDocumentCopy, reindexDocumentCopy, removeDocument, saveDocumentCopy } from '../knowledge-base'
 import { captureGenerationKnowledge, verifyGenerationKnowledge } from '../services/generation-knowledge-source'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
@@ -69,7 +69,7 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
     ['edited without refreshing its search text', used => editCopy(used, '潮钟改为自鸣五声。')],
     ['edited and refreshed', used => rebuild(used, '潮钟改为自鸣五声。\n\n守钟人姓沈。')],
     ['extended around the unchanged passage', used => rebuild(used, `${USED_TEXT}\n\n钟楼后来塌了。`)],
-    ['replaced by a same-name import', () => importMaterial(USED_TEXT, USED)],
+    ['replaced by a same-name import', used => importPlanningMaterial(`${USED_TEXT}改过。`, USED, projectPath, 'openai', NO_MODEL, new Map(), [used])],
     ['cleared with the whole library', () => clearKnowledgeBase(projectPath)],
   ])('is rejected once the used material is %s', async (_name, write) => {
     const { used, snapshot } = await usedPassage()

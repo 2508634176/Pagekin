@@ -9,6 +9,7 @@ import type {
 } from '../shared/ipc-channels'
 import type { KnowledgeDocumentRole } from '../shared/knowledge-document-role'
 import type { KnowledgeSearchHit } from '../shared/knowledge-ranking'
+import type { PlanningImportConflict } from '../shared/planning-import'
 
 export interface PlanningMaterial {
   fileName: string
@@ -108,9 +109,22 @@ export async function selectPlanningMaterials(): Promise<PlanningMaterial[]> {
   return materials
 }
 
+export async function planningImportConflicts(
+  projectSession: ProjectSessionContext,
+  materials: PlanningMaterial[],
+): Promise<PlanningImportConflict[]> {
+  return unwrapKnowledgeValue(await ipc.invokeWithProjectSession(
+    projectSession,
+    'kb:planning-import-conflicts',
+    materials,
+    projectSession.projectPath,
+  ))
+}
+
 export async function importPlanningMaterial(
   projectSession: ProjectSessionContext,
   material: PlanningMaterial,
+  replaces: string[] = [],
 ) {
   return ipc.invokeWithProjectSession(
     projectSession,
@@ -118,5 +132,6 @@ export async function importPlanningMaterial(
     material.text,
     material.fileName,
     projectSession.projectPath,
+    replaces,
   )
 }

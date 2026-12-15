@@ -51,6 +51,7 @@ describe('planning material knowledge import', () => {
       '作者的世界观事实',
       'world.md',
       projectSession.projectPath,
+      [],
     )
   })
 })

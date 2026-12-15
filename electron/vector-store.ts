@@ -1036,17 +1036,15 @@ async function pruneSupersededDocuments(
   db: lancedb.Connection,
   projectPath: string,
   docInfo: DocumentInfo,
+  supersedes: (document: DocumentInfo) => boolean,
 ): Promise<void> {
   const docsTable = await db.openTable(DOCS_TABLE_NAME)
   try {
     const fileName = docInfo.fileName.replace(/'/g, "''")
-    const docId = docInfo.id.replace(/'/g, "''")
     const corpusKind = docInfo.corpusKind.replace(/'/g, "''")
-    const old = await docsTable.query()
-      .filter(`\`fileName\` = '${fileName}' AND \`corpusKind\` = '${corpusKind}' AND id != '${docId}'`)
-      .select(['id']).toArray()
-    const oldIds = new Set(old.map(row => String(row.id)))
-    const knownIds = new Set((await docsTable.query().select(['id']).toArray()).map(row => String(row.id)))
+    const documents = (await docsTable.query().toArray()).map(documentFromRow)
+    const oldIds = new Set(documents.filter(document => document.id !== docInfo.id && supersedes(document)).map(document => document.id))
+    const knownIds = new Set(documents.map(document => document.id))
     const chunks = await db.openTable(TABLE_NAME)
     try {
       const sameSource = await chunks.query()
@@ -1106,7 +1104,7 @@ export async function addChunks(
     chapterTitle?: string
     corpusKind?: KnowledgeCorpusKind
     materialRole?: KnowledgeMaterialRole
-    replacementMode?: 'by-file-name' | 'stable-id'
+    supersedes?: (document: DocumentInfo) => boolean
   },
 ): Promise<{ success: boolean; chunkCount: number; error?: string }> {
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => addChunksInternal(projectPath, docId, fileName, chunks, embedding, filePath, metadata))
@@ -1124,7 +1122,7 @@ async function addChunksInternal(
     chapterTitle?: string
     corpusKind?: KnowledgeCorpusKind
     materialRole?: KnowledgeMaterialRole
-    replacementMode?: 'by-file-name' | 'stable-id'
+    supersedes?: (document: DocumentInfo) => boolean
   },
 ): Promise<{ success: boolean; chunkCount: number; error?: string }> {
   if (!validateChunks(chunks)) {
@@ -1213,8 +1211,8 @@ async function addChunksInternal(
 
     rollbackRequired = false
 
-    if (metadata?.replacementMode !== 'stable-id') {
-      try { await pruneSupersededDocuments(db, projectPath, docInfo) }
+    if (metadata?.supersedes) {
+      try { await pruneSupersededDocuments(db, projectPath, docInfo, metadata.supersedes) }
       catch (error) { console.warn('[AI Novel VectorStore] 新文档已保存，旧文档清理未完成:', error) }
     }
 
@@ -1681,6 +1679,20 @@ export async function verifyPortableKnowledgeSnapshot(projectStorageRoot: string
   ))
 }
 
+interface DocumentRow { id: string; fileName: string; importedAt: string; chunkCount: number; filePath?: string; corpusKind?: KnowledgeCorpusKind; materialRole?: unknown }
+
+function documentFromRow(row: DocumentRow): DocumentInfo {
+  return {
+    id: row.id,
+    fileName: row.fileName,
+    importedAt: row.importedAt,
+    chunkCount: row.chunkCount,
+    filePath: row.filePath || '',
+    corpusKind: row.corpusKind ?? 'unknown',
+    ...(isKnowledgeMaterialRole(row.materialRole) ? { materialRole: row.materialRole } : {}),
+  }
+}
+
 async function listDocumentsInternal(projectPath: string): Promise<DocumentInfo[]> {
   try {
     const db = await getConnection(projectPath)
@@ -1688,15 +1700,7 @@ async function listDocumentsInternal(projectPath: string): Promise<DocumentInfo[
     const table = await db.openTable(DOCS_TABLE_NAME)
     await ensureCorpusKindColumn(table)
     const rows = await table.query().toArray()
-    return rows.map((row: { id: string; fileName: string; importedAt: string; chunkCount: number; filePath?: string; corpusKind?: KnowledgeCorpusKind; materialRole?: unknown }) => ({
-      id: row.id,
-      fileName: row.fileName,
-      importedAt: row.importedAt,
-      chunkCount: row.chunkCount,
-      filePath: row.filePath || '',
-      corpusKind: row.corpusKind ?? 'unknown',
-      ...(isKnowledgeMaterialRole(row.materialRole) ? { materialRole: row.materialRole } : {}),
-    }))
+    return rows.map(documentFromRow)
   } catch {
     return []
   }

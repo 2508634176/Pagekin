@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { appErrorMessage, failureText, resultFailure, titledFailure } from '../../../i18n/app-errors'
 import { ipc } from '../../../services/ipc-client'
 import {
+  planningImportConflicts,
   selectPlanningMaterials,
   unwrapKnowledgeValue,
   type KBDocument, type KBStatsData, type SearchResult, type VectorRebuildStatus,
@@ -13,6 +14,7 @@ import {
 import { globalEventBus } from '../../../shared/event-bus'
 import type { ModelProfile, ProjectSessionContext } from '../../../shared/ipc-channels'
 import { LatestRequestGate } from '../../../shared/latest-request-gate'
+import type { PlanningImportConflict, SameNameChoice } from '../../../shared/planning-import'
 import { sameProjectSessionContext } from '../../../shared/project-session-context'
 import { knowledgeDraftDirty, type KnowledgeDraft } from '../../../stores/editor-store'
 import { useLLMStore } from '../../../stores/llm-store'
@@ -338,17 +340,33 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
     }
   }
 
-  const importPlanningMaterials = async (confirmExtraction: (model: ModelProfile) => Promise<boolean>) => {
+  const markUnsavedEdits = (conflicts: PlanningImportConflict[]): PlanningImportConflict[] => {
+    const open = readDraft()
+    if (!knowledgeDraftDirty(open)) return conflicts
+    return conflicts.map(conflict => ({ ...conflict, documents: conflict.documents.map(document => document.id === open.docId ? { ...document, edited: true } : document) }))
+  }
+
+  const importPlanningMaterials = async (
+    chooseForSameName: (conflicts: PlanningImportConflict[]) => Promise<SameNameChoice>,
+    confirmExtraction: (model: ModelProfile) => Promise<boolean>,
+  ) => {
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
     if (!projectSession || importing) return
     setImporting(true)
     try {
       const materials = await selectPlanningMaterials()
       if (materials.length === 0 || !isProjectSessionCurrent(projectSession)) return
+      const conflicts = markUnsavedEdits(await planningImportConflicts(projectSession, materials))
+      if (!isProjectSessionCurrent(projectSession)) return
+      const choice = conflicts.length === 0 ? 'keep' : await chooseForSameName(conflicts)
+      if (choice === 'cancel' || !isProjectSessionCurrent(projectSession)) return
+      const replacements = new Map(choice === 'replace' ? conflicts.map(({ materialIndex, documents }) => [materialIndex, documents.map(({ id }) => id)]) : [])
       const workflowStore = useWorkflowStore.getState()
-      const localRunId = await workflowStore.startWorkflow(createPlanningMaterialWorkflow({ projectSession, materials }))
+      const localRunId = await workflowStore.startWorkflow(createPlanningMaterialWorkflow({ projectSession, materials, replacements }))
       const localRun = useWorkflowStore.getState().history.find(run => run.id === localRunId)
       if (localRun?.status !== 'completed' || !isProjectSessionCurrent(projectSession)) return
+      const openDocId = readDraft().docId
+      if (openDocId && [...replacements.values()].flat().includes(openDocId)) setDraft(EMPTY_DRAFT)
 
       const modelId = routeModelId('planning-material-character-extraction')
       const model = useLLMStore.getState().models.find(candidate => candidate.id === modelId)

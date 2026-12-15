@@ -5,7 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-project-fixture'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { addChunks, closeConnection, getConnection, getDocumentIntegrity, listDocuments, readPortableKnowledgeSnapshot, removeDocument, restorePortableKnowledgeSnapshot } from '../vector-store'
-import { clearKnowledgeBase, importText, readDocumentCopy, reindexDocumentCopy, saveDocumentCopy, searchKnowledge, searchKnowledgeFTS } from '../knowledge-base'
+import { clearKnowledgeBase, importPlanningMaterial, importText, readDocumentCopy, reindexDocumentCopy, saveDocumentCopy, searchKnowledge, searchKnowledgeFTS } from '../knowledge-base'
 import { captureGenerationKnowledge, verifyGenerationKnowledge } from '../services/generation-knowledge-source'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
 
@@ -88,10 +88,10 @@ it('restores native tables on reindex failure while a concurrent import waits fo
 
 it('reports the committed import as successful when superseded copy cleanup fails', async () => {
   const projectPath = workspace()
-  await importText('old text', 'same.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' }, 'author-material')
+  const old = await importText('old text', 'same.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' }, 'author-material')
   const remove = vi.spyOn(fs, 'rmSync').mockImplementation(() => { throw new Error('EBUSY') })
   const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const current = await importText('new text', 'same.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' }, 'author-material')
+  const current = await importText('new text', 'same.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' }, 'author-material', { supersedes: document => document.id === old.docId })
   expect(current).toMatchObject({ success: true, chunkCount: 1 })
   expect(warning).toHaveBeenCalledWith(expect.stringContaining('旧文档清理未完成'), expect.any(Error))
   remove.mockRestore()
@@ -101,20 +101,39 @@ it('reports the committed import as successful when superseded copy cleanup fail
 
 it('recovers only same-source orphan groups during explicit reimport', async () => {
   const projectPath = workspace()
-  await addChunks(projectPath, 'old', 'same.txt', ['old'], undefined, undefined, { corpusKind: 'reference', replacementMode: 'stable-id' })
-  await addChunks(projectPath, 'current', 'same.txt', ['current'], undefined, undefined, { corpusKind: 'reference', replacementMode: 'stable-id' })
-  await addChunks(projectPath, 'unknown-orphan', 'unrelated.txt', ['unknown data'], undefined, undefined, { corpusKind: 'reference', replacementMode: 'stable-id' })
+  await addChunks(projectPath, 'old', 'same.txt', ['old'], undefined, undefined, { corpusKind: 'reference' })
+  await addChunks(projectPath, 'current', 'same.txt', ['current'], undefined, undefined, { corpusKind: 'reference' })
+  await addChunks(projectPath, 'unknown-orphan', 'unrelated.txt', ['unknown data'], undefined, undefined, { corpusKind: 'reference' })
   const db = await getConnection(projectPath)
   const documents = await db.openTable('documents')
   try { await documents.delete("id = 'old' OR id = 'unknown-orphan'") }
   finally { documents.close() }
   await expect(readPortableKnowledgeSnapshot(getProjectDataRoot(projectPath))).rejects.toThrow('PORTABLE_KNOWLEDGE_INVALID')
-  expect(await addChunks(projectPath, 'new', 'same.txt', ['new'], undefined, undefined, { corpusKind: 'reference' })).toMatchObject({ success: true })
+  expect(await addChunks(projectPath, 'new', 'same.txt', ['new'], undefined, undefined, { corpusKind: 'reference', supersedes: () => false })).toMatchObject({ success: true })
   expect(await searchKnowledgeFTS('old', projectPath)).toEqual([])
   expect(await searchKnowledgeFTS('unknown data', projectPath)).toHaveLength(1)
   await expect(readPortableKnowledgeSnapshot(getProjectDataRoot(projectPath))).rejects.toThrow('PORTABLE_KNOWLEDGE_INVALID')
   await removeDocument(projectPath, 'unknown-orphan')
-  expect((await readPortableKnowledgeSnapshot(getProjectDataRoot(projectPath))).documents).toEqual([expect.objectContaining({ docId: 'new' })])
+  expect((await readPortableKnowledgeSnapshot(getProjectDataRoot(projectPath))).documents.map(document => document.docId)).toEqual(['current', 'new'])
+})
+
+it('never sends planning material to a configured embedding model on import', async () => {
+  const projectPath = workspace()
+  generateEmbeddings.mockClear()
+  const model = { provider: 'openai', baseUrl: 'https://embedding.example/v1', apiKey: 'test-only', modelName: 'fixture' }
+  expect(await importPlanningMaterial('作者设定', 'planning.md', projectPath, 'openai', model, new Map(), [])).toMatchObject({ success: true })
+  expect(generateEmbeddings).not.toHaveBeenCalled()
+})
+
+it('keeps the material when its copy cannot be read, and numbers the new one', async () => {
+  const projectPath = workspace()
+  const model = { provider: 'openai', baseUrl: '', apiKey: '' }
+  await importPlanningMaterial('旧的', '人物.txt', projectPath, 'openai', model, new Map(), [])
+  const copies = path.join(getProjectDataRoot(projectPath), 'knowledge-copies')
+  fs.writeFileSync(path.join(copies, fs.readdirSync(copies)[0]), '坏掉的副本')
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  expect(await importPlanningMaterial('新的', '人物.txt', projectPath, 'openai', model, new Map(), [])).toMatchObject({ success: true })
+  expect((await listDocuments(projectPath)).map(document => document.fileName).sort()).toEqual(['人物 (2).txt', '人物.txt'])
 })
 
 it('does not reconstruct a full original from legacy retrieval chunks', async () => {
@@ -128,7 +147,7 @@ it('does not reconstruct a full original from legacy retrieval chunks', async ()
   expect(await saveDocumentCopy('legacy-doc', 'invented original', 'hash', projectPath)).toMatchObject({ success: false })
 })
 
-it('removes stale canonical and vector rows on same-name reimport before search or portable export', async () => {
+it('removes stale canonical and vector rows when a reimport replaces the named document before search or portable export', async () => {
   const parent = path.resolve('.runtime/.cache')
   fs.mkdirSync(parent, { recursive: true })
   const projectPath = fs.mkdtempSync(path.join(parent, 'knowledge-reimport-'))
@@ -142,7 +161,7 @@ it('removes stale canonical and vector rows on same-name reimport before search 
   const oldSnapshot = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '旧梦镇' })
   expect(await saveDocumentCopy(first.docId!, '已编辑但未重建', before.contentHash!, projectPath)).toEqual({ success: true })
 
-  const second = await importText('新雾城源句', '同名资料.txt', projectPath, 'openai', model, 'author-material')
+  const second = await importText('新雾城源句', '同名资料.txt', projectPath, 'openai', model, 'author-material', { supersedes: document => document.id === first.docId })
   expect(second.success).toBe(true)
   expect(await listDocuments(projectPath)).toEqual([expect.objectContaining({ id: second.docId })])
   expect(await getDocumentIntegrity(projectPath, first.docId!)).toBeNull()
