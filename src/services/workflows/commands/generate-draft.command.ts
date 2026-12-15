@@ -1,6 +1,7 @@
 import { chapterTimeContinuity } from '../../../shared/chapter-time-continuity'
 import { ignoreFailure } from '../../../shared/ignore-failure'
 import { authorError, displayedErrorMessage, resultFailure, titledFallback } from '../../../i18n/app-errors'
+import { selectCopy } from '../../../i18n/core'
 import { authorOwned, failureCode, note } from '../../../shared/failure'
 import { sanitizeDraftText, composeDraftVisibleContinuation, DRAFT_CONDENSE_PURPOSE, DRAFT_VISIBLE_TEXT_VERSION, isDraftVisibleTextVersion, type DraftVisibleTextVersion } from '../../../shared/draft-visible-text'
 import { DRAFT_RECONCILE_PURPOSE, draftReconciliationBlock } from '../../../shared/draft-reconciliation'
@@ -623,7 +624,9 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
         { id: 'draft:author-config', text: JSON.stringify(novelConfig) },
         { id: 'draft:target-units', text: String(targetChars) },
         ...(Object.keys(characterMaterial.timeline).length ? [{ id: CHARACTER_TIMELINE_INPUT_ID, text: JSON.stringify(characterMaterial.timeline) }] : [])]
-      const prepared = defaultMain && !this.resumeHandle
+      const lookingUp = defaultMain && !this.resumeHandle
+      if (lookingUp) callbacks.setActivityText?.(selectCopy(context.interfaceLocale, '正在查资料', 'Looking up reference material', '資料を調べています'))
+      const prepared = lookingUp
         ? await ipc.invokeWithProjectSession(projectSession, 'generation:prepare-draft-context', {
           chapterNumber: this.chapterInfo.chapterNumber, modelId: context.generationModelId!,
           promptKeys: [templateKey], skillStages: ['drafting'], authorInputs, query: searchQuery,
@@ -635,7 +638,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           const code = error instanceof Error ? failureCode(/(?:^|:\s)(KNOWLEDGE_BASE_NATIVE_UNAVAILABLE|LEGACY_VECTOR_MIGRATION_BLOCKED)$/u.exec(error.message)?.[1]) : undefined
           if (code) throw authorError(context.interfaceLocale, { code })
           throw error
-        }) : null
+        }).finally(() => callbacks.setActivityText?.(undefined)) : null
       return { characterMaterial, authorInputs, prepared }
     }
     const { characterMaterial, authorInputs, prepared } = await prepareFromCurrentRoster().catch(error => {
