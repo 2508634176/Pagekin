@@ -155,4 +155,20 @@ describe('写一章时渲染端的重复读取（#1307）', () => {
     })
     expect(useWorkflowStore.getState().history[0]?.status).toBe('failed')
   })
+
+  it('一步的运行落盘后被取消，取消和移出列表在同一次更新里：流程脊照样重读，显示已经写下的草稿', async () => {
+    const run = { id: 'cancelled-write', type: 'chapter_creation', title: '第 1 章 · 写稿', projectPath: PATH, projectSession: SESSION,
+      status: 'running', startedAt: '2026-12-15T00:00:00.000Z', steps: [{ id: 's1', name: { key: 'chapter.draft' }, status: 'running' }] }
+    await act(async () => useWorkflowStore.setState({ activeRuns: [run] as never }))
+    await elapse(300)
+    drafts = [NEW_DRAFT]
+    await act(async () => useWorkflowStore.setState(state => ({
+      activeRuns: [],
+      history: [{ ...run, status: 'cancelled', completedAt: '2026-12-15T00:00:05.000Z', steps: [{ ...run.steps[0], status: 'cancelled' }] }, ...state.history] as never,
+    })))
+    await vi.waitFor(async () => {
+      await elapse(20)
+      expect(chapterOne().draftId).toBe(String(NEW_DRAFT.id))
+    })
+  })
 })

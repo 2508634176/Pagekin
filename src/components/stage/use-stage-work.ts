@@ -58,18 +58,19 @@ export async function refreshStageWork(text: LocalizedText): Promise<void> {
   }
 }
 
-function workflowRefreshKey(runs: readonly WorkflowRun[]): string {
-  return runs.flatMap(run => {
+function workflowRefreshKey(runs: readonly WorkflowRun[], history: readonly WorkflowRun[]): string {
+  const lastEnded = history[0] ? `${history[0].id}@${history[0].completedAt ?? ''}` : ''
+  return [lastEnded, ...runs.flatMap(run => {
     const settled = run.steps.filter(step => step.status !== 'pending' && step.status !== 'running').length
     const ended = isTerminalRunStatus(run.status)
     return settled > 0 || ended ? [`${run.id}:${settled}:${ended}`] : []
-  }).join(';')
+  })].join(';')
 }
 
 export function useStageWorkRefresh(): void {
   const projectPath = useProjectStore(s => s.currentProject?.path)
   const epoch = useProjectStore(s => s.projectSessionEpoch)
-  const workflowKey = useWorkflowStore(s => workflowRefreshKey(s.activeRuns))
+  const workflowKey = useWorkflowStore(s => workflowRefreshKey(s.activeRuns, s.history))
   const identity = projectPath === undefined ? null : `${projectPath}\n${epoch}`
   const refreshedIdentity = useRef<string | null | undefined>(undefined)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
