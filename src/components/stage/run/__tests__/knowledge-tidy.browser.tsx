@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { StoreApi } from 'zustand'
 
 import { copyLocale } from '../../../../i18n/core'
-import type { KnowledgeTidyProgress, ProjectData } from '../../../../shared/ipc-channels'
+import type { KnowledgeTidyUpdate, ProjectData } from '../../../../shared/ipc-channels'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import { followKnowledgeTidy, useKnowledgeTidyStore } from '../../../../stores/knowledge-tidy-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
@@ -23,7 +23,7 @@ const restores = [useProjectStore, useWorkflowStore, useLocaleStore, useKnowledg
 
 let root: Root
 let host: HTMLDivElement
-let report: (progress: KnowledgeTidyProgress | null) => void
+let report: (update: KnowledgeTidyUpdate) => void
 let stopped: unknown[]
 let unfollow: () => void
 
@@ -73,6 +73,33 @@ it.each([
   expect(card()?.textContent).toContain(stopping)
   expect(card()?.querySelector('button')).toBeNull()
 
-  await act(async () => report(null))
+  await act(async () => report({ projectPath: session.projectPath, ended: true }))
   expect(card()).toBeNull()
+})
+
+it.each([
+  ['zh-CN', '资料已存好，正在整理知识库第 1 步，共 5 步停止'],
+  ['en-US', 'Your material is saved. Tidying the knowledge baseStep 1 of 5Stop'],
+  ['ja-JP', '資料は保存済みです。ナレッジベースを整理しています全5手順中の1番目停止'],
+] as const)('第一步还占着那次保存，先说资料已经存好（%s）', async (interfaceLocale, words) => {
+  useLocaleStore.setState({ interfaceLocale, locale: copyLocale(interfaceLocale) })
+  await act(async () => root.render(<RunSheet sheet={{ kind: 'run', tab: 'active' }} />))
+  await act(async () => report({ projectPath: session.projectPath, step: 1, total: 5, stopping: false }))
+  expect(host.querySelector('.run-card')?.textContent).toBe(words)
+})
+
+it('读屏只在文字变了时播报，重复收到同一条进度不再报', async () => {
+  const progress = { projectPath: session.projectPath, step: 2, total: 5 }
+  await act(async () => root.render(<RunSheet sheet={{ kind: 'run', tab: 'active' }} />))
+  await act(async () => report({ ...progress, stopping: false }))
+  const status = host.querySelector('.run-card [role="status"]')!
+  const spoken: Array<string | null> = []
+  const observer = new MutationObserver(() => { spoken.push(status.textContent) })
+  observer.observe(status, { childList: true, characterData: true, subtree: true })
+
+  await act(async () => report({ ...progress, stopping: false }))
+  await act(async () => report({ ...progress, stopping: true }))
+  await act(async () => report({ ...progress, stopping: true }))
+  observer.disconnect()
+  expect(spoken).toEqual(['做完这一步就停，以后会再整理'])
 })

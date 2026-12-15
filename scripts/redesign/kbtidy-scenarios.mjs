@@ -12,9 +12,9 @@ import { HARBOR, seedHarbor } from './x1-scenarios.mjs'
 const EMBEDDING_MODEL = Object.freeze({ ...FAKE_MODEL, id: 'kbtidy-embedding', name: '驱动检索模型', modelName: 'text-embedding-3-small', purposes: ['embedding'] })
 const LIMIT = 50
 const COPY = {
-  'zh-CN': { open: stage.openFromLibrary, spine: '创作流程', write: '写作此章', capsule: '正在整理知识库，可以照常写第 2/5 步', card: ['正在整理知识库，可以照常写', '第 2 步，共 5 步'], lookup: '正在查资料', stop: '停止整理知识库', stopping: '做完这一步就停，以后会再整理' },
-  'en-US': { open: stage.openFromLibraryEn, spine: 'Writing flow', write: 'Write this chapter', capsule: 'Tidying knowledge base, keep writing2/5', card: ['Tidying the knowledge base. You can keep writing', 'Step 2 of 5'], lookup: 'Looking up reference material', stop: 'Stop tidying the knowledge base', stopping: 'Stops after this step and tidies again later' },
-  'ja-JP': { open: stage.openFromLibraryJa, spine: '執筆工程', write: 'この章を執筆', capsule: 'ナレッジベース整理中、執筆は続けられます2/5', card: ['ナレッジベースを整理しています。執筆は続けられます', '全5手順中の2番目'], lookup: '資料を調べています', stop: 'ナレッジベースの整理を停止', stopping: 'この手順が終わると停止します。整理はまた後で行います' },
+  'zh-CN': { open: stage.openFromLibrary, spine: '创作流程', write: '写作此章', capsule: '正在整理知识库，可以照常写第 2/5 步', card: ['正在整理知识库，可以照常写', '第 2 步，共 5 步'], lookup: '正在查资料', stop: '停止整理知识库', stopping: '做完这一步就停，以后会再整理', firstCapsule: '资料已存好，正在整理知识库第 1/5 步', firstCard: ['资料已存好，正在整理知识库', '第 1 步，共 5 步'] },
+  'en-US': { open: stage.openFromLibraryEn, spine: 'Writing flow', write: 'Write this chapter', capsule: 'Tidying knowledge base, keep writing2/5', card: ['Tidying the knowledge base. You can keep writing', 'Step 2 of 5'], lookup: 'Looking up reference material', stop: 'Stop tidying the knowledge base', stopping: 'Stops after this step and tidies again later', firstCapsule: 'Material saved, tidying knowledge base1/5', firstCard: ['Your material is saved. Tidying the knowledge base', 'Step 1 of 5'] },
+  'ja-JP': { open: stage.openFromLibraryJa, spine: '執筆工程', write: 'この章を執筆', capsule: 'ナレッジベース整理中、執筆は続けられます2/5', card: ['ナレッジベースを整理しています。執筆は続けられます', '全5手順中の2番目'], lookup: '資料を調べています', stop: 'ナレッジベースの整理を停止', stopping: 'この手順が終わると停止します。整理はまた後で行います', firstCapsule: '資料は保存済み、ナレッジベース整理中1/5', firstCard: ['資料は保存済みです。ナレッジベースを整理しています', '全5手順中の1番目'] },
 }
 
 async function importText(invoke, page, session, index) {
@@ -37,8 +37,8 @@ function seed(context, locale = 'zh-CN') {
   } })
 }
 
-async function slowTidy(app, projectPath) {
-  await app.evaluate(async ({ app: electronApp }, directory) => {
+async function slowTidy(app, projectPath, holdFrom = 3) {
+  await app.evaluate(async ({ app: electronApp, BrowserWindow }, [directory, holdFrom]) => {
     const { createRequire } = process.getBuiltinModule('module')
     const { join } = process.getBuiltinModule('path')
     const lance = createRequire(join(electronApp.getAppPath(), 'package.json'))('@lancedb/lancedb')
@@ -46,18 +46,33 @@ async function slowTidy(app, projectPath) {
     const table = await db.openTable('chunks')
     const prototype = Object.getPrototypeOf(table)
     const { optimize } = prototype
-    const state = globalThis.__tidy = { calls: 0, gate: Promise.withResolvers() }
+    const state = globalThis.__tidy = { calls: 0, gate: Promise.withResolvers(), startedAt: 0, shownAt: 0, stopping: false, ended: Promise.withResolvers() }
+    const { webContents } = BrowserWindow.getAllWindows()[0]
+    const { send } = webContents
+    webContents.send = function (channel, ...args) {
+      if (channel === 'kb:tidy-progress') {
+        if (args[0].ended) state.ended.resolve()
+        else {
+          state.shownAt ||= performance.now()
+          state.stopping ||= args[0].stopping
+        }
+      }
+      return send.call(this, channel, ...args)
+    }
     prototype.optimize = async function (options) {
+      state.startedAt ||= performance.now()
       state.calls += 1
-      if (state.calls <= 2) await new Promise(resolve => setTimeout(resolve, 1_200))
+      if (state.calls < holdFrom) await new Promise(resolve => setTimeout(resolve, 1_200))
       else await state.gate.promise
       return optimize.call(this, options)
     }
     table.close()
-  }, projectPath)
+  }, [projectPath, holdFrom])
 }
 
 const finishTidy = app => app.evaluate(() => globalThis.__tidy.gate.resolve())
+const tidyEnded = app => app.evaluate(() => globalThis.__tidy.ended.promise)
+const tidyCounts = app => app.evaluate(() => ({ optimizeCalls: globalThis.__tidy.calls, stopping: globalThis.__tidy.stopping, shownAfterMs: Math.round(globalThis.__tidy.shownAt - globalThis.__tidy.startedAt) }))
 const capsule = page => stage.root(page).locator('.stage-capsule')
 
 async function startTidy(context) {
@@ -65,12 +80,68 @@ async function startTidy(context) {
   const session = await uiSession(app)
   await slowTidy(app, session.projectPath)
   await importText(invoke, page, session, LIMIT)
-  return { session, importedAt: Date.now() }
+  return session
 }
 
 async function materials({ page, invoke }, session) {
   return (await invoke(page, 'kb:list-documents', session.projectPath, session)).length
 }
+
+async function deleteWhileTidying({ page, invoke }, session, finish) {
+  const deleting = invoke(page, 'project:delete', session.projectPath, session.projectId, session.leaseId, session)
+  const waited = await Promise.race([deleting.then(() => false), page.waitForTimeout(500).then(() => true)])
+  await finish()
+  const deleted = await deleting
+  const measured = { waited, success: deleted.success, directoryDeleted: deleted.directoryDeleted, code: deleted.failure?.code }
+  assert.deepEqual(measured, { waited: true, success: true, directoryDeleted: true, code: undefined }, '删除作品等手上这一步做完，然后成功')
+  return measured
+}
+
+function assertShownAfterThreeSeconds(measured) {
+  assert.ok(measured.shownAfterMs >= 2_950 && measured.shownAfterMs < 4_000, `从第一步开始算满 3 秒才显示：${JSON.stringify(measured)}`)
+}
+
+async function cutWidths({ page, shoot }, name) {
+  const cutAt = {}
+  for (const width of [1280, 1200, 1024]) {
+    await page.setViewportSize({ width, height: 900 })
+    await page.waitForTimeout(300)
+    cutAt[width] = await capsule(page).locator('.stage-capsule-label').evaluate(label => label.scrollWidth > label.clientWidth)
+    await shoot(`${name}-${width}`)
+  }
+  await page.setViewportSize({ width: 1440, height: 900 })
+  return cutAt
+}
+
+const firstStep = locale => ({ model: true, setup: context => seed(context, locale), run: async context => {
+  const { app, page, invoke, shoot } = context
+  const copy = COPY[locale]
+  const name = `kbtidy-${locale.slice(0, 2)}-first`
+  await copy.open(page, STAGE_SAMPLE.name)
+  await page.getByRole('navigation', { name: copy.spine }).waitFor({ state: 'visible' })
+  const session = await uiSession(app)
+  await slowTidy(app, session.projectPath, 1)
+  const importing = importText(invoke, page, session, LIMIT)
+  await capsule(page).filter({ hasText: copy.firstCapsule }).waitFor({ state: 'visible', timeout: 10_000 })
+  await shoot(name)
+  const cutAt = await cutWidths(context, name)
+  await capsule(page).click()
+  const tidyCard = runSheet.anyCard(page).filter({ hasText: copy.firstCard[0] })
+  await tidyCard.waitFor({ state: 'visible' })
+  const card = await tidyCard.innerText()
+  await shoot(`${name}-sheet`)
+  await tidyCard.getByRole('button', { name: copy.stop }).click()
+  await tidyCard.getByText(copy.stopping).waitFor({ state: 'visible' })
+  await finishTidy(app)
+  await importing
+  await tidyEnded(app)
+  const measured = { ...await tidyCounts(app), cutAt, card, materials: await materials(context, session) }
+  assertShownAfterThreeSeconds(measured)
+  assert.equal(cutAt[1280], false, `1280 宽时整句看得见：${JSON.stringify(measured)}`)
+  assert.ok(card.includes(copy.firstCard[1]), JSON.stringify(measured))
+  assert.deepEqual([measured.optimizeCalls, measured.materials], [2, LIMIT], `第一步期间点停止，做完这一步就停，资料照样存好：${JSON.stringify(measured)}`)
+  return measured
+} })
 
 const shown = locale => ({ model: true, setup: context => seed(context, locale), run: async context => {
   const { app, page, shoot } = context
@@ -83,21 +154,11 @@ const shown = locale => ({ model: true, setup: context => seed(context, locale),
   const write = stage.root(page).getByRole('button', { name: copy.write, exact: true }).first()
   await write.waitFor({ state: 'visible' })
 
-  const { session, importedAt } = await startTidy(context)
-  await page.waitForTimeout(2_000)
-  const early = await capsule(page).count()
+  const session = await startTidy(context)
   await capsule(page).filter({ hasText: copy.capsule }).waitFor({ state: 'visible', timeout: 10_000 })
-  const shownAfterMs = Date.now() - importedAt
   const wide = await capsule(page).innerText()
   await shoot(`kbtidy-${suffix}-capsule`)
-  const cutAt = {}
-  for (const width of [1280, 1200, 1024]) {
-    await page.setViewportSize({ width, height: 900 })
-    await page.waitForTimeout(300)
-    cutAt[width] = await capsule(page).locator('.stage-capsule-label').evaluate(label => label.scrollWidth > label.clientWidth)
-    await shoot(`kbtidy-${suffix}-capsule-${width}`)
-  }
-  await page.setViewportSize({ width: 1440, height: 900 })
+  const cutAt = await cutWidths(context, `kbtidy-${suffix}-capsule`)
 
   await write.click()
   const tidyCard = runSheet.anyCard(page).filter({ hasText: copy.card[0] })
@@ -113,11 +174,10 @@ const shown = locale => ({ model: true, setup: context => seed(context, locale),
   await finishTidy(app)
   await tidyCard.waitFor({ state: 'detached', timeout: 15_000 })
   await stage.prose(page).getByText(firstLine(FIXTURE_PROSE)).first().waitFor({ state: 'visible', timeout: 120_000 })
-  const measured = { early, shownAfterMs, wide, cutAt, capsuleWhileWriting, card, optimizeCalls: await app.evaluate(() => globalThis.__tidy.calls), materials: await materials(context, session) }
-  assert.equal(early, 0, `3 秒以内不显示：${JSON.stringify(measured)}`)
-  assert.ok(shownAfterMs >= 2_900, JSON.stringify(measured))
+  const measured = { ...await tidyCounts(app), wide, cutAt, capsuleWhileWriting, card, materials: await materials(context, session) }
+  assertShownAfterThreeSeconds(measured)
   assert.equal(cutAt[1280], false, `1280 宽时整句看得见：${JSON.stringify(measured)}`)
-  assert.match(card, new RegExp(copy.card[1]))
+  assert.ok(card.includes(copy.card[1]), JSON.stringify(measured))
   assert.equal(measured.optimizeCalls, 3, `停止后不再做下一步：${JSON.stringify(measured)}`)
   assert.equal(measured.materials, LIMIT)
   return measured
@@ -127,6 +187,9 @@ export const KBTIDY_SCENARIOS = {
   'kbtidy-zh': shown('zh-CN'),
   'kbtidy-en': shown('en-US'),
   'kbtidy-ja': shown('ja-JP'),
+  'kbtidy-first-zh': firstStep('zh-CN'),
+  'kbtidy-first-en': firstStep('en-US'),
+  'kbtidy-first-ja': firstStep('ja-JP'),
   'kbtidy-switch': { model: true, setup: async context => { await seedHarbor(context); await seed(context) }, run: async context => {
     const { app, page, shoot } = context
     await stage.openFromLibrary(page, STAGE_SAMPLE.name)
@@ -140,9 +203,10 @@ export const KBTIDY_SCENARIOS = {
     const capsules = await capsule(page).count()
     await shoot('kbtidy-switch-other')
     await finishTidy(app)
-    await page.waitForTimeout(1_000)
-    const measured = { dialogs, capsules, optimizeCalls: await app.evaluate(() => globalThis.__tidy.calls) }
-    assert.deepEqual(measured, { dialogs: 0, capsules: 0, optimizeCalls: 3 }, '切走时不拦、不提示，做完这一步就停')
+    await tidyEnded(app)
+    const { optimizeCalls, stopping } = await tidyCounts(app)
+    const measured = { dialogs, capsules, optimizeCalls, stopping }
+    assert.deepEqual(measured, { dialogs: 0, capsules: 0, optimizeCalls: 3, stopping: true }, '切走时不拦、不提示，做完这一步就停')
     return measured
   } },
   'kbtidy-quit': { model: true, setup: context => seed(context), run: async context => {
@@ -163,15 +227,18 @@ export const KBTIDY_SCENARIOS = {
     return measured
   } },
   'kbtidy-delete': { model: true, setup: context => seed(context), run: async context => {
+    const { app, page } = context
+    await stage.openFromLibrary(page, STAGE_SAMPLE.name)
+    const session = await startTidy(context)
+    return deleteWhileTidying(context, session, () => finishTidy(app))
+  } },
+  'kbtidy-delete-first': { model: true, setup: context => seed(context), run: async context => {
     const { app, page, invoke } = context
     await stage.openFromLibrary(page, STAGE_SAMPLE.name)
-    const { session } = await startTidy(context)
-    const deleting = invoke(page, 'project:delete', session.projectPath, session.projectId, session.leaseId, session)
-    await page.waitForTimeout(500)
-    await finishTidy(app)
-    const deleted = await deleting
-    const measured = { success: deleted.success, directoryDeleted: deleted.directoryDeleted, code: deleted.failure?.code }
-    assert.deepEqual(measured, { success: true, directoryDeleted: true, code: undefined }, '正在整理时也能删掉作品')
-    return measured
+    const session = await uiSession(app)
+    await slowTidy(app, session.projectPath, 1)
+    const importing = importText(invoke, page, session, LIMIT)
+    while (await app.evaluate(() => globalThis.__tidy.calls) === 0) await page.waitForTimeout(50)
+    return deleteWhileTidying(context, session, async () => { await finishTidy(app); await importing })
   } },
 }

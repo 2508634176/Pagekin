@@ -4,7 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { StoreApi } from 'zustand'
 
 import type { ProjectData } from '../../../shared/ipc-channels'
-import { useKnowledgeTidyStore } from '../../../stores/knowledge-tidy-store'
+import { showKnowledgeTidy, useKnowledgeTidyStore } from '../../../stores/knowledge-tidy-store'
 import { useProjectStore } from '../../../stores/project-store'
 import { useWorkflowStore, type WorkflowRun } from '../../../stores/workflow-store'
 import RunCapsule from '../RunCapsule'
@@ -57,18 +57,25 @@ afterEach(async () => {
 
 describe('运行胶囊', () => {
   it('整理知识库时说明可以照常写和第几步，有运行等作者确认时先让给它', async () => {
-    const tidy = async (projectPath: string) => act(async () => useKnowledgeTidyStore.setState({ progress: { projectPath, step: 2, total: 5, stopping: false } }))
+    const tidy = async (projectPath: string) => act(async () => showKnowledgeTidy({ projectPath, step: 2, total: 5, stopping: false }))
     await set({ activeRuns: [run('a', 'running')] })
     await tidy(ELSEWHERE)
     expect(capsule()).toContain('运行 a')
 
     await tidy(HERE)
     expect(capsule()).toBe('正在整理知识库，可以照常写第 2/5 步')
+    await act(async () => showKnowledgeTidy({ projectPath: HERE, step: 1, total: 5, stopping: false }))
+    expect(capsule()).toBe('资料已存好，正在整理知识库第 1/5 步')
+    await tidy(HERE)
 
     await set({ activeRuns: [run('a', 'waiting')] })
     expect(capsule()).toContain('等你确认')
 
-    await act(async () => useKnowledgeTidyStore.setState({ progress: null }))
+    await act(async () => showKnowledgeTidy({ projectPath: ELSEWHERE, ended: true }))
+    await set({ activeRuns: [] })
+    expect(capsule()).toBe('正在整理知识库，可以照常写第 2/5 步')
+
+    await act(async () => showKnowledgeTidy({ projectPath: HERE, ended: true }))
     await set({ activeRuns: [] })
     expect(capsule()).toBeNull()
   })

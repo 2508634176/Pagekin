@@ -20,7 +20,7 @@ import { knowledgeBaseLoader } from '../services/knowledge-base-loader'
 import { knowledgeFailureCode } from '../services/knowledge-base-failure'
 import { mainT, mainText } from '../i18n'
 import { getCurrentProjectPath, onProjectDatabaseBeforeClose } from '../database'
-import { onKnowledgeTidyProgress, stopKnowledgeTidy } from '../services/knowledge-tidy'
+import { onKnowledgeTidyProgress, requestKnowledgeTidyStop } from '../services/knowledge-tidy'
 import { projectAccess } from '../services/project-access'
 import { assertRequiredExpectedProjectPath } from '../utils/project-context'
 import { externalFileGrants } from '../services/external-file-grant-service'
@@ -380,15 +380,15 @@ export function registerKBController() {
     })
   })
 
-  onKnowledgeTidyProgress(progress => {
+  onKnowledgeTidyProgress(update => {
     for (const target of BrowserWindow.getAllWindows()) {
-      if (!target.isDestroyed() && !target.webContents.isDestroyed()) target.webContents.send('kb:tidy-progress', progress)
+      if (!target.isDestroyed() && !target.webContents.isDestroyed()) target.webContents.send('kb:tidy-progress', update)
     }
   })
-  onProjectDatabaseBeforeClose(({ projectPath }) => { void stopKnowledgeTidy(projectPath) })
+  onProjectDatabaseBeforeClose(({ projectPath }) => { requestKnowledgeTidyStop(projectPath) })
 
   registerKnowledgeBaseHandler('kb:tidy-stop', (_event, expectedProjectPath: string) => {
-    void stopKnowledgeTidy(requireProjectPath(expectedProjectPath))
+    requestKnowledgeTidyStop(requireProjectPath(expectedProjectPath))
     return { success: true }
   })
 

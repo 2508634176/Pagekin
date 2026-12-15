@@ -63,7 +63,7 @@ it.each([
     expect(mocks.sent).toEqual([
       ['kb:tidy-progress', { ...progress, stopping: false }],
       ['kb:tidy-progress', { ...progress, stopping: true }],
-      ['kb:tidy-progress', null],
+      ['kb:tidy-progress', { projectPath: PROJECT, ended: true }],
     ])
   } finally { vi.useRealTimers() }
 })

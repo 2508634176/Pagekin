@@ -224,6 +224,7 @@ describe('embedding batch response contract', () => {
   it.each([
     ['null', null],
     ['NaN', Number.NaN],
+    ['a number that overflows Float32', 1e39],
     ['Infinity', Number.POSITIVE_INFINITY],
   ])('rejects an OpenAI vector containing %s at the response boundary', async (_label, invalidValue) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(successfulResponse({

@@ -1,6 +1,8 @@
+import path from 'node:path'
 import type { Connection, Table } from '@lancedb/lancedb'
 import { ignoreFailure } from '../../src/shared/ignore-failure'
-import type { KnowledgeTidyProgress } from '../../src/shared/ipc-channels'
+import type { KnowledgeTidyUpdate } from '../../src/shared/ipc-channels'
+import { CANONICAL_PROJECT_DIRECTORY } from '../../src/shared/project-format'
 import { projectPathKey } from '../../src/shared/project-session-context'
 import { getProjectDataRoot } from './project-data-locator'
 import { outsideKnowledgeSourceGate, withKnowledgeSourceGate } from './knowledge-source-gate'
@@ -17,13 +19,17 @@ export interface KnowledgeTables {
 type TidyStep = (db: Connection) => Promise<void>
 
 interface TidyJob {
+  projectPath: string
+  steps: readonly TidyStep[]
+  done: number
+  shown: boolean
   stopping: boolean
-  announce: () => void
+  timer?: NodeJS.Timeout
   settled: Promise<void>
 }
 
 const jobs = new Map<string, TidyJob>()
-const listeners = new Set<(progress: KnowledgeTidyProgress | null) => void>()
+const listeners = new Set<(update: KnowledgeTidyUpdate) => void>()
 
 const mergeFragments = (table: Table) => table.optimize({ cleanupOlderThan: new Date(0) })
 const removeOldVersions = (table: Table) => table.optimize({ cleanupOlderThan: new Date() })
@@ -68,69 +74,84 @@ async function tablesToTidy(db: Connection, { text, vectors }: KnowledgeTables):
   return most >= FRAGMENTS_BEFORE_TIDY ? { text, vectors: readable } : undefined
 }
 
+const unfinished = (job: TidyJob) => job.done < job.steps.length && !job.stopping
+
+function announce({ projectPath, steps, done, shown, stopping }: TidyJob): void {
+  if (shown) publish({ projectPath, step: done + 1, total: steps.length, stopping })
+}
+
+function endJob(job: TidyJob): void {
+  clearTimeout(job.timer)
+  jobs.delete(projectPathKey(job.projectPath)!)
+  if (job.shown) publish({ projectPath: job.projectPath, ended: true })
+}
+
 export async function tidyKnowledgeTables(projectPath: string, connect: () => Promise<Connection>, tablesIn: (names: readonly string[]) => KnowledgeTables): Promise<void> {
-  if (jobs.has(projectPathKey(projectPath)!)) return
+  const key = projectPathKey(projectPath)!
+  if (jobs.has(key)) return
+  const job: TidyJob = { projectPath, steps: [], done: 0, shown: false, stopping: false, settled: Promise.resolve() }
+  jobs.set(key, job)
+  let continuing = false
   try {
     const db = await connect()
     const tables = await tablesToTidy(db, tablesIn(await db.tableNames()))
     if (!tables) return
-    const steps = tidySteps(tables)
+    job.steps = tidySteps(tables)
+    job.timer = setTimeout(() => { job.shown = true; announce(job) }, QUIET_MS)
     const startedAt = performance.now()
-    let done = 0
     do {
-      await steps[done](db)
-      done += 1
-    } while (done < steps.length && performance.now() - startedAt < LOCK_BUDGET_MS)
-    if (done < steps.length) continueAfterWrite(projectPath, connect, steps, done)
+      announce(job)
+      await job.steps[job.done](db)
+      job.done += 1
+    } while (unfinished(job) && performance.now() - startedAt < LOCK_BUDGET_MS)
+    continuing = unfinished(job)
+    if (continuing) job.settled = outsideKnowledgeSourceGate(() => finishSteps(job, connect))
   } catch (error) {
     console.warn('[AI Novel VectorStore] 资料已保存，整理知识库未完成:', error)
+  } finally {
+    if (!continuing) endJob(job)
   }
 }
 
-function continueAfterWrite(projectPath: string, connect: () => Promise<Connection>, steps: readonly TidyStep[], alreadyDone: number): void {
-  const key = projectPathKey(projectPath)!
-  const projectStorageRoot = getProjectDataRoot(projectPath)
-  let done = alreadyDone
-  let shown = false
-  const announce = () => { if (shown) publish({ projectPath, step: done + 1, total: steps.length, stopping: job.stopping }) }
-  const timer = setTimeout(() => { shown = true; announce() }, QUIET_MS)
-  const finishSteps = async () => {
-    try {
-      while (done < steps.length && !job.stopping) {
-        announce()
-        await withKnowledgeSourceGate(projectStorageRoot, async () => { if (!job.stopping) await steps[done](await connect()) })
-        done += 1
-      }
-    } catch (error) {
-      console.warn('[AI Novel VectorStore] 整理知识库中断，下次写入时再整理:', error)
-    } finally {
-      clearTimeout(timer)
-      jobs.delete(key)
-      if (shown) publish(null)
+async function finishSteps(job: TidyJob, connect: () => Promise<Connection>): Promise<void> {
+  try {
+    const projectStorageRoot = getProjectDataRoot(job.projectPath)
+    while (unfinished(job)) {
+      announce(job)
+      await withKnowledgeSourceGate(projectStorageRoot, async () => { if (!job.stopping) await job.steps[job.done](await connect()) })
+      job.done += 1
     }
+  } catch (error) {
+    console.warn('[AI Novel VectorStore] 整理知识库中断，下次写入时再整理:', error)
+  } finally {
+    endJob(job)
   }
-  const job: TidyJob = { stopping: false, announce, settled: Promise.resolve() }
-  jobs.set(key, job)
-  job.settled = outsideKnowledgeSourceGate(finishSteps)
 }
 
-export async function stopKnowledgeTidy(projectPath: string): Promise<void> {
+export function requestKnowledgeTidyStop(projectPath: string): void {
   const job = jobs.get(projectPathKey(projectPath) ?? '')
   if (!job) return
   job.stopping = true
-  job.announce()
-  await job.settled
+  announce(job)
+}
+
+export async function stopKnowledgeTidy(projectPath: string): Promise<void> {
+  const projectStorageRoot = path.join(path.resolve(projectPath), CANONICAL_PROJECT_DIRECTORY)
+  do {
+    requestKnowledgeTidyStop(projectPath)
+    await withKnowledgeSourceGate(projectStorageRoot, () => {})
+  } while (jobs.has(projectPathKey(projectPath) ?? ''))
 }
 
 export async function knowledgeTidySettled(projectPath: string): Promise<void> {
   await jobs.get(projectPathKey(projectPath) ?? '')?.settled
 }
 
-export function onKnowledgeTidyProgress(listener: (progress: KnowledgeTidyProgress | null) => void): () => void {
+export function onKnowledgeTidyProgress(listener: (update: KnowledgeTidyUpdate) => void): () => void {
   listeners.add(listener)
   return () => { listeners.delete(listener) }
 }
 
-function publish(progress: KnowledgeTidyProgress | null): void {
-  for (const listener of listeners) listener(progress)
+function publish(update: KnowledgeTidyUpdate): void {
+  for (const listener of listeners) listener(update)
 }

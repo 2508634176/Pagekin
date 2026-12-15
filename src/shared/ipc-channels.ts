@@ -189,8 +189,10 @@ export interface KnowledgeTidyProgress {
   stopping: boolean
 }
 
+export type KnowledgeTidyUpdate = KnowledgeTidyProgress | { projectPath: string; ended: true }
+
 export interface KnowledgeTidyEvents {
-  'kb:tidy-progress': KnowledgeTidyProgress | null
+  'kb:tidy-progress': KnowledgeTidyUpdate
 }
 
 export interface UserSurveyChannels {

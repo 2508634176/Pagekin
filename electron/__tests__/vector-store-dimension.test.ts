@@ -464,6 +464,7 @@ describe('知识库向量维度', () => {
     ['缺少一个批次结果', [Array.from({ length: 768 }, () => 0)]],
     ['null 向量', [null, Array.from({ length: 768 }, () => 0)]],
     ['null 元素', [Array.from({ length: 768 }, (_, index) => index === 3 ? null : 0), Array.from({ length: 768 }, () => 0)]],
+    ['存成单精度会溢出的元素', [Array.from({ length: 768 }, (_, index) => index === 3 ? 1e39 : 0), Array.from({ length: 768 }, () => 0)]],
     ['NaN 元素', [Array.from({ length: 768 }, (_, index) => index === 3 ? Number.NaN : 0), Array.from({ length: 768 }, () => 0)]],
     ['Infinity 元素', [Array.from({ length: 768 }, (_, index) => index === 3 ? Number.POSITIVE_INFINITY : 0), Array.from({ length: 768 }, () => 0)]],
     ['同批次维度不一致', [Array.from({ length: 768 }, () => 0), Array.from({ length: 1024 }, () => 0)]],
@@ -945,6 +946,25 @@ describe('知识库向量维度', () => {
         expect.objectContaining({ generation: 2, tableName: 'chunks__space_2', status: 'active' }),
       ]),
     })
+  })
+
+  it('向量表里多出一行没有向量的段落时，不当作完整，改为整库重建', async () => {
+    const projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), 'ai-novel-vector-extra-empty-row-'))
+    projects.push(projectPath)
+    prepareCanonicalStorageFixture(projectPath)
+    const vector = Array.from({ length: 8 }, (_, index) => index / 8)
+    expect(await addChunks(projectPath, 'document', 'document.txt', ['灯塔旧事'], { vectors: [vector], embeddingSpace: TEST_SPACE })).toEqual({ success: true, chunkCount: 1 })
+    const db = await getConnection(projectPath)
+    const table = await db.openTable('chunks__space_1')
+    const [row] = await table.query().toArray()
+    const schema = new ArrowSchema((await table.schema()).fields.map(field => field.name === 'vector'
+      ? new Field('vector', new ArrowFixedSizeList(8, new Field('item', new Float32())), true)
+      : field))
+    table.close()
+    await db.dropTable('chunks__space_1')
+    await db.createTable('chunks__space_1', [{ ...row, vector }, { ...row, id: 'extra', vector: null }], { schema })
+
+    expect(await planEmbeddingRebuild(projectPath, TEST_SPACE, vector)).toMatchObject({ success: true, plan: { mode: 'rebuild' } })
   })
 
   it('显式重建最终验证失败时删除本次新表且重试仍使用同一 generation', async () => {

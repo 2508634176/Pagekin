@@ -5,11 +5,11 @@ import type { Connection, Table } from '@lancedb/lancedb'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { openCanonicalProjectFixture } from '../../test/helpers/canonical-project-fixture'
-import type { KnowledgeTidyProgress } from '../../src/shared/ipc-channels'
+import type { KnowledgeTidyUpdate } from '../../src/shared/ipc-channels'
 import { closeProjectDatabase } from '../database'
 import { backfillVectors, importPlanningMaterial, searchKnowledge } from '../knowledge-base'
 import { captureGenerationKnowledge, verifyGenerationKnowledge } from '../services/generation-knowledge-source'
-import { knowledgeTidySettled, onKnowledgeTidyProgress, stopKnowledgeTidy } from '../services/knowledge-tidy'
+import { knowledgeTidySettled, onKnowledgeTidyProgress, requestKnowledgeTidyStop, stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { withKnowledgeSourceGate } from '../services/knowledge-source-gate'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { addChunks, clearAll, closeConnection, getConnection, listDocuments, removeDocument } from '../vector-store'
@@ -207,6 +207,43 @@ describe('一次整理不完时', () => {
     expect(Math.min(...Object.values(await versions()))).toBeGreaterThan(1)
   }, 60_000)
 
+  it('第一步还没做完就停止，等它做完后能关库，后面的步骤不做', async () => {
+    await write(1, LIMIT - 2)
+    slowFirstStep = true
+    const held = holdOptimize(1)
+    const writing = write(LIMIT)
+    await held.reached
+    const stopped = stopKnowledgeTidy(projectPath)
+    held.release()
+    await stopped
+
+    expect(() => closeConnection(projectPath)).not.toThrow()
+    await writing
+    db = await getConnection(projectPath)
+    table = await db.openTable('chunks')
+    expect(await fragments()).toEqual({ chunks: 1, documents: 1, chunks__space_1: LIMIT })
+    expect(await listDocuments(projectPath)).toHaveLength(LIMIT)
+  }, 60_000)
+
+  it('项目清单读不出来时，停止照样返回，不挡住删除作品', async () => {
+    fs.writeFileSync(path.join(storage(), 'project.json'), '{')
+    await expect(stopKnowledgeTidy(projectPath)).resolves.toBeUndefined()
+    expect(() => closeConnection(projectPath)).not.toThrow()
+  }, 60_000)
+
+  it('资料还没写完就停止，等写完后能关库', async () => {
+    await write(1, LIMIT - 2)
+    slowFirstStep = true
+    const writing = write(LIMIT)
+    await stopKnowledgeTidy(projectPath)
+
+    expect(() => closeConnection(projectPath)).not.toThrow()
+    await writing
+    db = await getConnection(projectPath)
+    table = await db.openTable('chunks')
+    expect(await listDocuments(projectPath)).toHaveLength(LIMIT)
+  }, 60_000)
+
   it('中间清空了知识库也不出错', async () => {
     await write(1, LIMIT - 2)
     slowFirstStep = true
@@ -224,7 +261,7 @@ describe('一次整理不完时', () => {
 
   it('超过 3 秒才报进度，做完收起', async () => {
     await write(1, LIMIT - 2)
-    const seen: Array<KnowledgeTidyProgress | null> = []
+    const seen: KnowledgeTidyUpdate[] = []
     const off = onKnowledgeTidyProgress(progress => { seen.push(progress) })
     slowFirstStep = true
     const held = holdOptimize(3)
@@ -239,7 +276,32 @@ describe('一次整理不完时', () => {
     held.release()
     await knowledgeTidySettled(projectPath)
     off()
-    expect(seen.slice(1)).toEqual([...[3, 4, 5].map(step => ({ projectPath, step, total: 5, stopping: false })), null])
+    expect(seen.slice(1)).toEqual([...[3, 4, 5].map(step => ({ projectPath, step, total: 5, stopping: false })), { projectPath, ended: true }])
+  }, 60_000)
+})
+
+describe('第一步就很久时', () => {
+  it('满 3 秒先报第 1 步，这时点停止也算数，做完这一步就停，资料照样存好', async () => {
+    await write(1, LIMIT - 2)
+    const seen: KnowledgeTidyUpdate[] = []
+    const off = onKnowledgeTidyProgress(progress => { seen.push(progress) })
+    const held = holdOptimize(1)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const writing = write(LIMIT)
+    await held.reached
+    vi.advanceTimersByTime(2_999)
+    expect(seen).toEqual([])
+    vi.advanceTimersByTime(1)
+    requestKnowledgeTidyStop(projectPath)
+    const first = { projectPath, step: 1, total: 5 }
+    expect(seen).toEqual([{ ...first, stopping: false }, { ...first, stopping: true }])
+
+    held.release()
+    await writing
+    off()
+    expect(seen.slice(2)).toEqual([{ projectPath, ended: true }])
+    expect(await fragments()).toEqual({ chunks: 1, documents: 1, chunks__space_1: LIMIT })
+    expect(await listDocuments(projectPath)).toHaveLength(LIMIT)
   }, 60_000)
 })
 

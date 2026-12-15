@@ -369,7 +369,7 @@ function validateVectorsForChunks(chunks: readonly unknown[], vectors?: unknown)
     }
     const values: number[] = []
     for (const value of vector) {
-      if (typeof value !== 'number' || !Number.isFinite(value)) {
+      if (typeof value !== 'number' || !Number.isFinite(Math.fround(value))) {
         return { error: 'EMBEDDING_RESPONSE_INVALID' }
       }
       values.push(value)
@@ -742,6 +742,7 @@ async function completeForCanonicalTable(
   const vectorIds = await idsWithVectors(db, space)
   if (
     canonicalIds.length !== vectorIds.length
+    || await (await db.openTable(space.tableName)).countRows() !== vectorIds.length
     || canonicalIds.some(id => typeof id !== 'string' || !id)
     || vectorIds.some(id => typeof id !== 'string' || !id)
     || new Set(canonicalIds).size !== canonicalIds.length
