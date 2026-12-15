@@ -219,13 +219,16 @@ export async function currentCopyHits<T>(
   documents: readonly { id: unknown; filePath: unknown }[],
   { topK, ranked, documentId, distinct = hits => hits }: RankedHits<T>,
 ): Promise<readonly T[]> {
-  const stale = new Set<unknown>()
+  const checked = new Set<unknown>(), stale = new Set<unknown>()
   for (let count = topK; ; count *= 2) {
     const hits = await ranked(count, stale)
-    const hitIds = new Set(hits.map(documentId))
-    for (const document of await staleCopyDocuments(projectStorageRoot, documents.filter(({ id }) => hitIds.has(id)))) stale.add(document.id)
+    const unchecked = new Set(hits.map(documentId).filter(id => !checked.has(id)))
+    const found = unchecked.size ? await staleCopyDocuments(projectStorageRoot, documents.filter(({ id }) => unchecked.has(id))) : []
+    for (const { id } of found) stale.add(id)
+    for (const id of unchecked) checked.add(id)
     const current = distinct(hits.filter(hit => !stale.has(documentId(hit))))
-    if (current.length >= topK || hits.length < count) return current.slice(0, topK)
+    const mayHaveMore = hits.length >= count
+    if (current.length >= topK || !mayHaveMore) return current.slice(0, topK)
   }
 }
 

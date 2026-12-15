@@ -6,7 +6,7 @@ import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-pro
 import { captureGenerationKnowledge } from '../services/generation-knowledge-source'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
-import { addChunks, closeConnection, getConnection, KNOWLEDGE_COPY_MARKER, search, writeKnowledgeCopy } from '../vector-store'
+import { addChunks, closeConnection, currentCopyHits, getConnection, KNOWLEDGE_COPY_MARKER, search, writeKnowledgeCopy } from '../vector-store'
 
 const space = { modelFingerprint: 'openai|https://a.example|emb-a', distanceMetric: 'l2' }
 const projects: string[] = []
@@ -100,4 +100,25 @@ it('整库过期时，按意思补足的查询次数随资料份数按对数增�
 
   expect(await search(project, '……', { queryVector: [0, 0], embeddingSpace: space }, 1)).toEqual([])
   expect(vectorSearch.mock.calls.length).toBeLessThanOrEqual(Math.ceil(Math.log2(size)) + 1)
+})
+
+it('同名同文的资料很多、去重后不够数时，一次查找里每份副本只核对一次', async () => {
+  const project = await library(Array.from({ length: 12 }, (_, index) => ({ name: `重复${index}`, fileName: '潮汐表', text: '星砂港的潮汐表' })))
+  const checked = vi.spyOn(fs.promises, 'lstat')
+
+  expect((await search(project, '星砂港', undefined, 2)).map(hit => hit.fileName)).toEqual(['潮汐表'])
+
+  const files = checked.mock.calls.map(([file]) => String(file)).filter(file => file.endsWith('.json'))
+  expect(new Set(files).size).toBe(12)
+  expect(files).toHaveLength(12)
+})
+
+it.each([[0, []], [Number.NaN, []], [2.5, ['甲', '乙']], [2, ['甲', '乙']]])('要的条数是 %s 时，查找会自己停下', async (topK, expected) => {
+  const hits = ['甲', '乙', '丙']
+  let rounds = 0
+
+  expect(await currentCopyHits('', [], { topK, documentId: hit => hit, ranked: async count => {
+    if (++rounds > 10) throw new Error('查找停不下来')
+    return hits.slice(0, count)
+  } })).toEqual(expected)
 })
