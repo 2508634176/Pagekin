@@ -46,7 +46,9 @@ let committedHints: Record<number, unknown>
 let persistedBlueprint: ChapterBlueprint
 let threadViews: NarrativeThreadView[]
 let threadIpc: (channel: string, ...args: unknown[]) => Promise<unknown>
-let previousPostProcess: 'running' | 'failed' | null
+let previousPostProcess: 'running' | 'failed' | 'character-failed' | null
+let postProcessRead: Promise<void> | null
+let authorityRead: Promise<void> | null
 
 const storedThreadIpc = async (channel: string, ...args: unknown[]): Promise<unknown> => {
   if (channel === 'db:narrative-thread-list') return threadViews
@@ -137,7 +139,10 @@ function model(id: string): ModelProfile {
 
 function installIpc() {
   const invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
-    if (channel === 'db:draft-authority-sequence') return authority
+    if (channel === 'db:draft-authority-sequence') {
+      await authorityRead
+      return authority
+    }
     if (channel === 'db:blueprint-get-all') return [BLUEPRINT]
     if (channel === 'db:blueprint-get') return persistedBlueprint
     if (channel === 'db:blueprint-relationship-hints') return committedHints
@@ -145,7 +150,14 @@ function installIpc() {
     if (channel === 'finalized-character:list-relation-candidates') return pendingRelations
     if (channel === 'db:character-get-all') return [{ id: 1 }]
     if (channel === 'db:draft-get-finalized') return { chapterNumber: Number(args[0]) }
-    if (channel === 'db:post-process-get-latest-run') return previousPostProcess && { id: 'post-4', sourceLabel: '第4章定稿', allCriticalPassed: false, createdAt: '', updatedAt: '' }
+    if (channel === 'db:post-process-get-latest-run') {
+      await postProcessRead
+      return previousPostProcess && { id: 'post-4', sourceLabel: '第4章定稿', allCriticalPassed: previousPostProcess === 'character-failed', createdAt: '', updatedAt: '' }
+    }
+    if (channel === 'db:post-process-get-steps' && previousPostProcess === 'character-failed') return [
+      { stepKey: 'chapter_notes', label: '章节剧情要点', critical: true, ok: true, errorMsg: '', lastAttemptAt: '', attemptCount: 1 },
+      { stepKey: 'character_cards', label: '角色状态', critical: false, ok: false, errorMsg: '模型返回的格式不对', lastAttemptAt: '', attemptCount: 3 },
+    ]
     if (channel === 'db:post-process-get-steps') return [{ stepKey: 'chapter_notes', label: '章节剧情要点', critical: true, ok: false, errorMsg: previousPostProcess === 'failed' ? '模型返回的格式不对' : '', lastAttemptAt: '', attemptCount: previousPostProcess === 'failed' ? 3 : 0 }]
     if (channel === 'db:continuity-list-before') {
       await continuityGate
@@ -214,6 +226,8 @@ beforeEach(async () => {
   threadViews = []
   threadIpc = storedThreadIpc
   previousPostProcess = null
+  postProcessRead = null
+  authorityRead = null
   startWorkflow = vi.fn(async () => 'write-popover-run')
   useLocaleStore.setState({ locale: 'zh-CN' })
   pendingRelations = []
@@ -734,9 +748,9 @@ describe('写作此章弹层', () => {
     previousPostProcess = 'running'
     useWorkflowStore.setState({ activeRuns: [{ ...FINALIZE_FOUR, status: 'running' } as never] })
   }
-  const finishChapterFour = async (result: 'done' | 'failed' | 'cancelled') => {
-    previousPostProcess = result === 'failed' ? 'failed' : null
-    const status = result === 'done' ? 'completed' : result
+  const finishChapterFour = async (result: 'done' | 'failed' | 'cancelled' | 'character-failed' | 'run-failed') => {
+    previousPostProcess = result === 'failed' || result === 'character-failed' ? result : null
+    const status = result === 'done' || result === 'character-failed' ? 'completed' : result === 'run-failed' ? 'failed' : result
     await act(async () => useWorkflowStore.setState({ activeRuns: [], history: [{ ...FINALIZE_FOUR, status } as never] }))
   }
   const queuedNote = () => page.getByRole('status').filter({ hasText: '第 4 章整理完就开始写' })
@@ -825,6 +839,9 @@ describe('写作此章弹层', () => {
     await finishChapterFour('done')
     await new Promise(resolve => setTimeout(resolve, 50))
     expect(startWorkflow).not.toHaveBeenCalled()
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    expect(queuedNote().query()).toBeNull()
+    await expect.element(page.getByRole('button', { name: '写第 5 章' })).toBeEnabled()
 
     processingChapterFour()
     await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
@@ -835,6 +852,94 @@ describe('写作此章弹层', () => {
     await expect.element(queuedNote()).not.toBeInTheDocument()
     await finishChapterFour('done')
     await new Promise(resolve => setTimeout(resolve, 50))
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
+  const held = () => {
+    let release = () => {}
+    const gate = new Promise<void>(resolve => { release = resolve })
+    return { gate, release }
+  }
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+
+  it('第一次检查卡在读库时离开这一章：不排队，整理完也不开写', async () => {
+    processingChapterFour()
+    const read = held()
+    postProcessRead = read.gate
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    await act(async () => (page.getByRole('button', { name: '写第 5 章' }).element() as HTMLElement).click())
+    await settle()
+    await act(async () => root?.render(<div className="paper-ink" />))
+    read.release()
+    await settle()
+    await finishChapterFour('done')
+    await settle()
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
+  it('整理完、重试还在读库时离开这一章：不开写', async () => {
+    processingChapterFour()
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
+    await expect.element(queuedNote()).toBeVisible()
+    const read = held()
+    authorityRead = read.gate
+    await finishChapterFour('done')
+    await settle()
+    await act(async () => root?.render(<div className="paper-ink" />))
+    read.release()
+    await settle()
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
+  it('排队时在蓝图里改了关键事件：开写用改后的蓝图', async () => {
+    processingChapterFour()
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
+    await expect.element(queuedNote()).toBeVisible()
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill({ ...BLUEPRINT, keyEvents: '林舟把车票撕成两半。' })} label="写第 5 章" />)
+    await finishChapterFour('done')
+    await vi.waitFor(() => expect(startWorkflow).toHaveBeenCalledOnce())
+    expect(launched().chapterInfo).toMatchObject({ chapterNumber: 5, keyEvents: '林舟把车票撕成两半。' })
+  })
+
+  it('上一章关键步骤过了、角色状态没整理成：不自动开写，说明哪步没完成，再点一次照旧能写', async () => {
+    processingChapterFour()
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    const main = page.getByRole('button', { name: '写第 5 章' })
+    await act(async () => main.click())
+    await expect.element(queuedNote()).toBeVisible()
+    await finishChapterFour('character-failed')
+    const alert = page.getByRole('dialog', { name: '本次写作选项' }).getByRole('alert')
+    await expect.element(alert).toHaveTextContent('第 4 章有整理没完成，没有自动开写')
+    await expect.element(alert).toHaveTextContent('角色')
+    expect(startWorkflow).not.toHaveBeenCalled()
+
+    await act(async () => main.click())
+    await vi.waitFor(() => expect(startWorkflow).toHaveBeenCalledOnce())
+  })
+
+  it('上一章的整理运行以失败结束、步骤记录却都过了：不自动开写，说明整理没跑完', async () => {
+    processingChapterFour()
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
+    await expect.element(queuedNote()).toBeVisible()
+    await finishChapterFour('run-failed')
+    await expect.element(page.getByRole('dialog', { name: '本次写作选项' }).getByRole('alert')).toHaveTextContent('第 4 章的整理没跑完，没有自动开写')
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
+  it('批量创作：排队期间起始章变了，停下来显示新的起始章，不按旧确认开写', async () => {
+    processingChapterFour()
+    await render(<BatchWriteDialog isOpen startChapterNumber={5} onClose={vi.fn()} />)
+    const dialog = page.getByRole('dialog', { name: '批量创作' })
+    await act(async () => dialog.getByLabelText(/写几章/).fill('1'))
+    await act(async () => dialog.getByRole('button', { name: '开始写 1 章' }).click())
+    await expect.element(dialog.getByRole('status').filter({ hasText: '第 4 章整理完就开始写' })).toBeVisible()
+
+    authority = { ...CONTINUOUS_AUTHORITY, lastChapterNumber: 5, nextChapterNumber: 6 }
+    await finishChapterFour('done')
+    await expect.element(dialog.getByRole('alert')).toHaveTextContent('起始章已变成第 6 章，请确认后再开始。')
     expect(startWorkflow).not.toHaveBeenCalled()
   })
 
