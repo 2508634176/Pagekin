@@ -11,6 +11,7 @@ import { modelProtocolTraits, type EmbeddingProtocol } from '../../src/shared/mo
 import { embeddingBaseUrlFor } from '../llm/openai-responses-provider'
 import type { EmbeddingModel } from '../../src/shared/embedding-options'
 import { resolveRerankConfig, type RerankConfig } from '../../src/shared/rerank-config'
+import { knowledgeDocumentRole } from '../../src/shared/knowledge-document-role'
 import { isRerankFailure } from '../../src/shared/knowledge-ranking'
 import { rankPassages, rerankRecallCount } from '../rerank'
 import type { ImportRunExecutionAuthority } from '../../src/shared/import-run'
@@ -182,7 +183,7 @@ export function registerKBController() {
     const embConfig = getEmbeddingConfig()
     const protocol = embConfig?.protocol ?? 'openai'
     const model = embConfig?.model ?? UNCONFIGURED_EMBEDDING_MODEL
-    return knowledgeBaseLoader.run((kb) => kb.importText(text, fileName, projectPath, protocol, model))
+    return knowledgeBaseLoader.run((kb) => kb.importText(text, fileName, projectPath, protocol, model, 'finalized-chapter'))
   })
 
   registerKnowledgeBaseHandler('kb:import-planning-text', async (_event, text: string, fileName: string, expectedProjectPath: string) => {
@@ -196,6 +197,7 @@ export function registerKBController() {
       projectPath,
       protocol,
       model,
+      'author-material',
       { mode: 'fts-only' },
     ))
   })
@@ -277,8 +279,9 @@ export function registerKBController() {
       const documents = await kb.listDocuments(projectPath)
       const chapters = FinalizationRepository.knowledgeDocumentChapters()
       return documents.map(document => {
+        const role = knowledgeDocumentRole(document, chapters)
         const finalizedChapter = chapters.get(document.id)
-        return finalizedChapter === undefined ? document : { ...document, finalizedChapter }
+        return { ...document, role, ...(finalizedChapter === undefined ? {} : { finalizedChapter }) }
       })
     })
   })

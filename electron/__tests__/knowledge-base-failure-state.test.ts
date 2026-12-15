@@ -114,7 +114,7 @@ describe('what the author is told after a failure that already changed the knowl
       return await Reflect.apply(createTable, lance, args)
     })
 
-    const result = await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', ftsModel, { mode: 'fts-only' })
+    const result = await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', ftsModel, 'finalized-chapter', { mode: 'fts-only' })
     vi.restoreAllMocks()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
 

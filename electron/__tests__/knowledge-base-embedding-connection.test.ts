@@ -32,7 +32,7 @@ async function closedPort(): Promise<number> {
 const localModel = (baseUrl: string) => ({ provider: 'custom', baseUrl, apiKey: 'test-key', modelName: 'local-embed' })
 
 async function rebuildFailureShown(locale: 'zh-CN' | 'en-US', baseUrl: string): Promise<string> {
-  await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', localModel(baseUrl), { mode: 'fts-only' })
+  await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', localModel(baseUrl), 'finalized-chapter', { mode: 'fts-only' })
   const result = await backfillVectors(projectPath, 'openai', localModel(baseUrl))
   expect(result.success).toBe(false)
   return workflowMainProcessError(shownLocale(locale), resultFailure(result), '重建检索失败', 'Could not rebuild search.', '検索を再構築できませんでした。').message

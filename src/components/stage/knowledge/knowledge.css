@@ -54,12 +54,14 @@
 
 .stage-kb-docs .pi-seg {
   display: flex;
-  flex-wrap: wrap;
+  flex: none;
+  flex-direction: column;
 }
 
 .stage-kb-docs .pi-seg-item {
-  flex: 1;
+  flex: none;
   padding: 0 var(--s-2);
+  text-align: left;
   white-space: nowrap;
 }
 

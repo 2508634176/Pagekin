@@ -29,7 +29,7 @@ describe('chapter drafting knowledge snapshot', () => {
     openCanonicalProjectFixture(projectPath)
     const material = '雾隐一带常年起雾，船家都绕着走。'
     for (const [fileName, text] of [['设定.md', material], ['杂记.md', '山里下着雨，没人说话。']]) {
-      expect((await importText(text, fileName, projectPath, 'openai', model)).success).toBe(true)
+      expect((await importText(text, fileName, projectPath, 'openai', model, 'author-material')).success).toBe(true)
     }
     const query = knowledgeQueryText(writingKnowledgeQuery({
       title: '夜渡',
@@ -48,7 +48,7 @@ describe('chapter drafting knowledge snapshot', () => {
     openCanonicalProjectFixture(projectPath)
     const material = '账簿藏在阁楼。'
     for (const [fileName, text] of [['设定.md', material], ['杂记.md', '山里下着雨，没人说话。']]) {
-      expect((await importText(text, fileName, projectPath, 'openai', model)).success).toBe(true)
+      expect((await importText(text, fileName, projectPath, 'openai', model, 'author-material')).success).toBe(true)
     }
     const query = knowledgeQueryText(writingKnowledgeQuery({
       knowledgeQueryHint: '潮汐账簿',

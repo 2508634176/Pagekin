@@ -1,3 +1,4 @@
+import { knowledgeDocumentRole, type KnowledgeRoleEvidence } from './knowledge-document-role'
 import type { KnowledgeQuery } from './knowledge-query'
 import type { KnowledgeRanking } from './knowledge-ranking'
 
@@ -46,9 +47,13 @@ export function knowledgeSources(snapshot: GenerationKnowledgeSnapshot): { sourc
   const passages = snapshot.version === 1 ? snapshot.items : snapshot.passages.map(passage => ({ ...passage, revision: 1 }))
   return passages.map(passage => ({ sourceId: knowledgeSourceId(passage), revision: passage.revision, text: passage.text }))
 }
-export function knowledgeLanesCurrent(snapshot: GenerationKnowledgeSnapshotV2, linkedChapters: ReadonlyMap<string, number>): boolean {
+export function knowledgeLanesCurrent(
+  snapshot: GenerationKnowledgeSnapshotV2, documents: readonly KnowledgeRoleEvidence[], linkedChapters: ReadonlyMap<string, number>,
+): boolean {
+  const roles = new Map(documents.map(document => [document.id, knowledgeDocumentRole(document, linkedChapters)]))
   return snapshot.passages.every(({ lane, documentId }) => {
+    if (lane === 'author') return roles.get(documentId) === 'author-material'
     const chapter = linkedChapters.get(documentId)
-    return lane === 'author' ? chapter === undefined : chapter !== undefined && chapter < snapshot.chapterNumber
+    return roles.get(documentId) === 'finalized-chapter' && chapter !== undefined && chapter < snapshot.chapterNumber
   })
 }

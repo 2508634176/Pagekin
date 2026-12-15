@@ -7,6 +7,7 @@ import type {
   AppFailure,
   ProjectSessionContext,
 } from '../shared/ipc-channels'
+import type { KnowledgeDocumentRole } from '../shared/knowledge-document-role'
 import type { KnowledgeSearchHit } from '../shared/knowledge-ranking'
 
 export interface PlanningMaterial {
@@ -40,6 +41,7 @@ export interface KBDocument {
   importedAt: string
   chunkCount: number
   filePath: string
+  role: KnowledgeDocumentRole
   finalizedChapter?: number
 }
 

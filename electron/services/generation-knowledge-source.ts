@@ -8,6 +8,7 @@ import { staleCopyDocuments, tableSupportsField } from '../vector-store'
 
 import { firstOfEach, fullTextFilter, fullTextTerms, rankFullText } from '../../src/shared/full-text-search'
 import type { GenerationKnowledgeItem, GenerationKnowledgeSnapshot, GenerationKnowledgeSnapshotV1, GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
+import { isKnowledgeMaterialRole, type KnowledgeMaterialRole, type KnowledgeRoleEvidence } from '../../src/shared/knowledge-document-role'
 export type { GenerationKnowledgeItem, GenerationKnowledgeSnapshot } from '../../src/shared/generation-knowledge'
 
 type Row = Record<string, unknown>
@@ -83,7 +84,7 @@ async function readStable<T>(root: string, read: (reader: Reader) => Promise<T>)
     connection?.close()
   }
 }
-interface SourceDocument { kind: KnowledgeCorpusKind; fileName: string; ordered: Row[]; chunkSetHash: string }
+interface SourceDocument { kind: KnowledgeCorpusKind; materialRole: KnowledgeMaterialRole | null; fileName: string; ordered: Row[]; chunkSetHash: string }
 async function sourceDocument(reader: Reader, documentId: string): Promise<SourceDocument | 'stale' | 'incomplete'> {
   const docs = await reader.documents!.query().where(`id = ${quote(documentId)}`).toArray()
   if (docs.length === 1 && (await staleCopyDocuments(reader.root, docs)).length) return 'stale'
@@ -94,7 +95,8 @@ async function sourceDocument(reader: Reader, documentId: string): Promise<Sourc
   if (new Set(ordered.map(item => string(item.id))).size !== ordered.length
     || ordered.some((item, index) => integer(item.chunkIndex) !== index || integer(item.totalChunks) !== ordered.length
       || corpus(item.corpusKind) !== kind || string(item.fileName) !== fileName || typeof item.text !== 'string')) return 'incomplete'
-  return { kind, fileName, ordered, chunkSetHash: hash(JSON.stringify(ordered.map(item => item.text))) }
+  const materialRole = isKnowledgeMaterialRole(docs[0].materialRole) ? docs[0].materialRole : null
+  return { kind, materialRole, fileName, ordered, chunkSetHash: hash(JSON.stringify(ordered.map(item => item.text))) }
 }
 async function sourceItem(reader: Reader, row: Row, score: number): Promise<GenerationKnowledgeItem> {
   const chunkId = string(row.id), documentId = string(row.docId), text = string(row.text), fileName = string(row.fileName)
@@ -217,11 +219,12 @@ async function verifyWholeLibrary(projectStorageRoot: string, expected: Generati
     }
   })
 }
-async function verifyPassages(projectStorageRoot: string, { passages }: GenerationKnowledgeSnapshotV2): Promise<void> {
+async function verifyPassages(projectStorageRoot: string, { passages }: GenerationKnowledgeSnapshotV2): Promise<KnowledgeRoleEvidence[]> {
   if (!Array.isArray(passages) || new Set(passages.map(passage => passage.chunkId)).size !== passages.length) fail('INVALID_SNAPSHOT')
-  if (!passages.length) return
-  await readStable(projectStorageRoot, async reader => {
+  if (!passages.length) return []
+  return readStable(projectStorageRoot, async reader => {
     if (!reader.chunks) fail('SOURCE_STALE')
+    const documents: KnowledgeRoleEvidence[] = []
     for (const documentId of new Set(passages.map(passage => passage.documentId))) {
       const document = await sourceDocument(reader, documentId)
       if (typeof document === 'string' || document.kind === 'reference') return fail('SOURCE_STALE')
@@ -231,13 +234,17 @@ async function verifyPassages(projectStorageRoot: string, { passages }: Generati
           || chunk.chunkIndex !== passage.chunkIndex || document.fileName !== passage.fileName
           || document.ordered.length !== passage.documentChunkCount || document.chunkSetHash !== passage.documentChunkSetHash) fail('SOURCE_STALE')
       }
+      documents.push({ id: documentId, corpusKind: document.kind, materialRole: document.materialRole })
     }
+    return documents
   })
 }
-export async function verifyGenerationKnowledge(input: { projectStorageRoot: string; snapshot: GenerationKnowledgeSnapshot }): Promise<void> {
+export async function verifyGenerationKnowledge(input: { projectStorageRoot: string; snapshot: GenerationKnowledgeSnapshot }): Promise<KnowledgeRoleEvidence[] | undefined> {
   const { projectStorageRoot, snapshot } = input
   switch (snapshot.version) {
-    case 1: return verifyWholeLibrary(projectStorageRoot, snapshot)
+    case 1:
+      await verifyWholeLibrary(projectStorageRoot, snapshot)
+      return undefined
     case 2: return verifyPassages(projectStorageRoot, snapshot)
     default: return fail('INVALID_SNAPSHOT')
   }

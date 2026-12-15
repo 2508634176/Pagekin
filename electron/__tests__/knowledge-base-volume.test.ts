@@ -46,7 +46,7 @@ it('#571 作品所在的卷不支持硬链接：导入前就报登记码，不�
   generateEmbeddings.mockResolvedValue([[1, 0]])
   volumeWithoutHardLinks()
 
-  expect(await importText('第一章正文', '第1章 雾钟.txt', projectPath, 'openai', embeddingModel))
+  expect(await importText('第一章正文', '第1章 雾钟.txt', projectPath, 'openai', embeddingModel, 'finalized-chapter'))
     .toEqual({ success: false, error: 'KNOWLEDGE_BASE_VOLUME_UNSUPPORTED' })
   expect(generateEmbeddings).not.toHaveBeenCalled()
   expect(listing(copiesDirectory(projectPath))).toEqual([])
@@ -56,7 +56,7 @@ it('#571 作品所在的卷不支持硬链接：导入前就报登记码，不�
 
 it('#571 能建硬链接的卷照常导入，探测不在作品数据目录留下文件', async () => {
   const projectPath = workspace()
-  const result = await importText('第一章正文', '第1章 雾钟.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' })
+  const result = await importText('第一章正文', '第1章 雾钟.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' }, 'finalized-chapter')
 
   expect(result).toMatchObject({ success: true, chunkCount: 1 })
   expect(await listDocuments(projectPath)).toEqual([expect.objectContaining({ id: result.docId })])
@@ -69,7 +69,7 @@ it('#571 卷报 ENOTSUP 同样判为不支持', async () => {
     throw Object.assign(new Error('ENOTSUP: operation not supported on socket, link'), { code: 'ENOTSUP', errno: -45 })
   })
 
-  expect(await importText('第一章正文', '第1章 雾钟.txt', projectPath, 'openai', embeddingModel))
+  expect(await importText('第一章正文', '第1章 雾钟.txt', projectPath, 'openai', embeddingModel, 'finalized-chapter'))
     .toEqual({ success: false, error: 'KNOWLEDGE_BASE_VOLUME_UNSUPPORTED' })
 })
 
@@ -84,7 +84,7 @@ it.each([
     throw Object.assign(new Error(`${code}: ${message}, link`), { code })
   })
 
-  const result = await importText('第一章正文', '第1章 雾钟.txt', projectPath, 'openai', embeddingModel)
+  const result = await importText('第一章正文', '第1章 雾钟.txt', projectPath, 'openai', embeddingModel, 'finalized-chapter')
   expect(result).toMatchObject({ success: false })
   expect(result.error).toBe(reported)
   expect(probeLeftovers(projectPath)).toEqual([])
@@ -98,7 +98,7 @@ it('#571 探测文件写不进去（只读卷、磁盘满）：照常报原因�
     return write(file, ...rest as [never])
   })
 
-  const result = await importText('第一章正文', '第1章 雾钟.txt', projectPath, 'openai', embeddingModel)
+  const result = await importText('第一章正文', '第1章 雾钟.txt', projectPath, 'openai', embeddingModel, 'finalized-chapter')
   expect(result).toMatchObject({ success: false })
   expect(result.error).toBe('KNOWLEDGE_BASE_UNWRITABLE')
   expect(generateEmbeddings).not.toHaveBeenCalled()
@@ -112,7 +112,7 @@ it('#571 探测文件删不掉（例如杀毒软件占着）时，作品照样�
     unlink(file)
   })
 
-  expect(await importText('第一章正文', '第1章 雾钟.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' })).toMatchObject({ success: true })
+  expect(await importText('第一章正文', '第1章 雾钟.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' }, 'finalized-chapter')).toMatchObject({ success: true })
   vi.restoreAllMocks()
   await expect(createPortableProjectAssetProvider().snapshot({ sourceProjectRoot: projectPath } as never)).resolves.toMatchObject({ files: expect.any(Array) })
 })

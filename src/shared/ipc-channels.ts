@@ -15,6 +15,7 @@ import type { CharacterAvatarChannels } from './character-avatar'
 import type { CloudBackupChannels } from './cloud-backup'
 import type { ProjectOverview } from './project-overview'
 import type { ModelStage, StageModelIds } from './model-stage-routing'
+import type { KnowledgeDocumentRole } from './knowledge-document-role'
 import type { KnowledgeSearchHit } from './knowledge-ranking'
 import type { Failure, WireFailure } from './failure'
 import type { InterfaceLocale } from '../i18n/types'
@@ -1205,7 +1206,7 @@ export interface KnowledgeBaseChannels {
   }
   'kb:search': { args: [query: string, topK: number | undefined, expectedProjectPath: string]; return: AppResult<KnowledgeSearchHit[]> }
   'kb:search-writing-context': { args: [query: string, topK: number | undefined, expectedProjectPath: string]; return: AppResult<Array<{ text: string; score: number; fileName: string }>> }
-  'kb:list-documents': { args: [expectedProjectPath: string]; return: AppResult<Array<{ id: string; fileName: string; importedAt: string; chunkCount: number; filePath: string; finalizedChapter?: number }>> }
+  'kb:list-documents': { args: [expectedProjectPath: string]; return: AppResult<Array<{ id: string; fileName: string; importedAt: string; chunkCount: number; filePath: string; role: KnowledgeDocumentRole; finalizedChapter?: number }>> }
   'kb:read-document-copy': {
     args: [docId: string, expectedProjectPath: string]
     return: AppResult<{ available: boolean; content?: string; contentHash?: string; edited?: boolean; indexStatus: 'current' | 'stale' | 'unavailable' }>

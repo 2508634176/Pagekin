@@ -58,7 +58,7 @@ describe('知识库嵌入空间回填', () => {
       baseUrl: 'https://embedding.example/v1',
       apiKey: 'test-key-not-persisted',
       modelName: 'fake-embedding',
-    })).resolves.toMatchObject({ success: true, chunkCount: 1 })
+    }, 'author-material')).resolves.toMatchObject({ success: true, chunkCount: 1 })
 
     await expect(listDocuments(projectPath)).resolves.toEqual([
       expect.objectContaining({ fileName, corpusKind: 'project-knowledge' }),
@@ -77,11 +77,11 @@ describe('知识库嵌入空间回填', () => {
     projects.push(projectPath)
     prepareCanonicalStorageFixture(projectPath)
     const model = { provider: 'openai', baseUrl: 'https://example.invalid', apiKey: '', modelName: 'unused' }
-    await expect(importText('合成原文', 'before.txt', projectPath, 'openai', model, { mode: 'fts-only' })).resolves.toMatchObject({ success: true })
+    await expect(importText('合成原文', 'before.txt', projectPath, 'openai', model, 'author-material', { mode: 'fts-only' })).resolves.toMatchObject({ success: true })
     const before = await listDocuments(projectPath)
     const pending = path.join(projectPath, '.ai-novel', name)
     fs.writeFileSync(pending, '{}')
-    await expect(importText('不得新增', 'after.txt', projectPath, 'openai', model, { mode: 'fts-only' })).resolves.toMatchObject({ success: false, errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED' })
+    await expect(importText('不得新增', 'after.txt', projectPath, 'openai', model, 'author-material', { mode: 'fts-only' })).resolves.toMatchObject({ success: false, errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED' })
     expect(await listDocuments(projectPath)).toEqual(before)
     expect(fs.readFileSync(pending, 'utf8')).toBe('{}')
     expect(generateEmbeddingsMock).not.toHaveBeenCalled()
@@ -98,7 +98,7 @@ describe('知识库嵌入空间回填', () => {
       baseUrl: 'https://embedding.example/v1',
       apiKey: 'configured-key',
       modelName: 'embedding-model',
-    }, { mode: 'fts-only' })).resolves.toMatchObject({ success: true, chunkCount: 1 })
+    }, 'author-material', { mode: 'fts-only' })).resolves.toMatchObject({ success: true, chunkCount: 1 })
 
     expect(generateEmbeddingsMock).not.toHaveBeenCalled()
     await expect(searchKnowledgeFTS('数据调查员', projectPath, 5)).resolves.toEqual([
@@ -123,6 +123,7 @@ describe('知识库嵌入空间回填', () => {
       projectPath,
       'openai',
       model,
+      'author-material',
       { mode: 'fts-only' },
     )).resolves.toMatchObject({ success: true, chunkCount: 1 })
     generateEmbeddingsMock.mockResolvedValue([[0.1, 0.2, 0.3]])
@@ -133,6 +134,7 @@ describe('知识库嵌入空间回填', () => {
       projectPath,
       'openai',
       model,
+      'finalized-chapter',
     )).resolves.toMatchObject({ success: true, chunkCount: 1 })
 
     expect(generateEmbeddingsMock).not.toHaveBeenCalled()
@@ -232,6 +234,7 @@ describe('知识库嵌入空间回填', () => {
         projectPath,
         'openai',
         model,
+        'author-material',
         { mode: 'fts-only' },
       )
     }
@@ -241,6 +244,7 @@ describe('知识库嵌入空间回填', () => {
       projectPath,
       'openai',
       model,
+      'author-material',
       { mode: 'fts-only' },
     )
     expect(generateEmbeddingsMock).not.toHaveBeenCalled()
@@ -373,7 +377,7 @@ describe('知识库嵌入空间回填', () => {
       .resolves.toEqual(expect.arrayContaining([expect.objectContaining({ text: '第二段', fileName: 'fts.txt' })]))
 
     generateEmbeddingsMock.mockRejectedValueOnce(new Error('embedding unavailable'))
-    await expect(importText('新增正文', 'new.txt', projectPath, 'openai', modelA)).resolves.toMatchObject({ success: true, chunkCount: 1 })
+    await expect(importText('新增正文', 'new.txt', projectPath, 'openai', modelA, 'author-material')).resolves.toMatchObject({ success: true, chunkCount: 1 })
     expect((await getEmbeddingSpaces(projectPath)).activeGeneration).toBeNull()
     await expect(backfillVectors(projectPath, 'openai', modelA)).resolves.toEqual({ success: true, processed: 4, failed: 0 })
     expect((await getEmbeddingSpaces(projectPath)).spaces.map(space => space.tableName)).not.toContain(oldSpace.tableName)
@@ -386,7 +390,7 @@ describe('知识库嵌入空间回填', () => {
     const db = await getConnection(projectPath)
     await db.dropTable(oldSpace.tableName)
     generateEmbeddingsMock.mockRejectedValueOnce(new Error('embedding unavailable'))
-    await expect(importText('新增正文', 'new.txt', projectPath, 'openai', modelA)).resolves.toMatchObject({ success: true, chunkCount: 1 })
+    await expect(importText('新增正文', 'new.txt', projectPath, 'openai', modelA, 'author-material')).resolves.toMatchObject({ success: true, chunkCount: 1 })
 
     await expect(getVectorlessCount(projectPath, 'openai', modelA)).resolves.toEqual({ count: 4 })
     expect(await addChunks(projectPath, 'vector-doc', 'vector.txt', ['第五段'], { vectors: [[0.1, 0.2, 0.3]], embeddingSpace: spaceA }))
@@ -572,7 +576,7 @@ describe('知识库嵌入空间回填', () => {
       baseUrl: 'http://127.0.0.1:8080/v1',
       apiKey: 'test-key',
       modelName: 'qwen3-embedding',
-    })).resolves.toEqual({
+    }, 'author-material')).resolves.toEqual({
       success: false,
       error: 'EMBEDDING_RESPONSE_INVALID',
     })
@@ -605,7 +609,7 @@ describe('知识库嵌入空间回填', () => {
       baseUrl: 'https://embedding.example/v1',
       apiKey: 'test-key-not-persisted',
       modelName: 'model-b',
-    })).resolves.toMatchObject({ success: false, error: 'EMBEDDING_SPACE_REINDEX_REQUIRED' })
+    }, 'author-material')).resolves.toMatchObject({ success: false, error: 'EMBEDDING_SPACE_REINDEX_REQUIRED' })
 
     await expect(search(projectPath, '同名旧文档', { queryVector: oldVector, embeddingSpace: oldSpace }, 5)).resolves.toEqual([
       expect.objectContaining({ fileName: 'same-name.txt', text: '同名旧文档必须保留' }),
@@ -675,7 +679,7 @@ describe('知识库嵌入空间回填', () => {
     }
     generateEmbeddingsMock.mockResolvedValue([vector])
 
-    await expect(importText('新的正文不应导入', 'new.txt', projectPath, 'openai', model))
+    await expect(importText('新的正文不应导入', 'new.txt', projectPath, 'openai', model, 'author-material'))
       .resolves.toMatchObject({ success: false, error: 'LEGACY_VECTOR_MIGRATION_BLOCKED', errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED' })
     await expect(backfillVectors(projectPath, 'openai', model))
       .resolves.toMatchObject({ success: false, processed: 0, error: 'LEGACY_VECTOR_MIGRATION_BLOCKED', errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED' })
@@ -714,7 +718,7 @@ describe('知识库嵌入空间回填', () => {
     expect(before.activeGeneration).not.toBeNull()
 
     generateEmbeddingsMock.mockRejectedValueOnce(new Error('embedding unavailable for B'))
-    await expect(importText('文档 B 的 FTS-only 新正文', 'b.txt', projectPath, 'openai', model))
+    await expect(importText('文档 B 的 FTS-only 新正文', 'b.txt', projectPath, 'openai', model, 'author-material'))
       .resolves.toMatchObject({ success: true, chunkCount: 1 })
 
     const inactive = await getEmbeddingSpaces(projectPath)
@@ -766,7 +770,7 @@ describe('知识库嵌入空间回填', () => {
     )).resolves.toEqual({ success: true, chunkCount: 1 })
 
     generateEmbeddingsMock.mockRejectedValueOnce(new Error('embedding unavailable for B'))
-    await expect(importText('保留的文档 B 正文', 'b.txt', projectPath, 'openai', model))
+    await expect(importText('保留的文档 B 正文', 'b.txt', projectPath, 'openai', model, 'author-material'))
       .resolves.toMatchObject({ success: true, chunkCount: 1 })
     const beforeFailure = await getEmbeddingSpaces(projectPath)
     const db = await getConnection(projectPath)

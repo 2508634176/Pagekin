@@ -8,6 +8,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { getProjectDataRoot } from './services/project-data-locator'
+import { isKnowledgeMaterialRole, type KnowledgeMaterialRole } from '../src/shared/knowledge-document-role'
 import { CANONICAL_PROJECT_DIRECTORY } from '../src/shared/project-format'
 import { firstOfEach, fullTextFilter, fullTextTerms, rankFullText } from '../src/shared/full-text-search'
 
@@ -36,12 +37,14 @@ export interface DocumentInfo {
   chunkCount: number
   filePath: string
   corpusKind: KnowledgeCorpusKind
+  materialRole?: KnowledgeMaterialRole
 }
 
 export interface PortableKnowledgeDocument {
   docId: string
   fileName: string
   corpusKind: KnowledgeCorpusKind
+  materialRole?: KnowledgeMaterialRole
   chunks: Array<{ chunkIndex: number; text: string }>
   copy?: KnowledgeCopy
 }
@@ -629,6 +632,11 @@ async function ensureCorpusKindColumn(table: lancedb.Table): Promise<void> {
   await table.addColumns([{ name: 'corpusKind', valueSql: "'unknown'" }])
 }
 
+async function ensureMaterialRoleColumn(table: lancedb.Table): Promise<void> {
+  if (await tableSupportsField(table, 'materialRole')) return
+  await table.addColumns([{ name: 'materialRole', valueSql: 'CAST(NULL AS STRING)' }])
+}
+
 async function appendCanonicalRecords(
   db: lancedb.Connection,
   tableNames: readonly string[],
@@ -1020,6 +1028,7 @@ async function writeDocumentInfo(
   }
   const docsTable = await db.openTable(DOCS_TABLE_NAME)
   await ensureCorpusKindColumn(docsTable)
+  if (docInfo.materialRole) await ensureMaterialRoleColumn(docsTable)
   await docsTable.add([docInfo])
 }
 
@@ -1096,6 +1105,7 @@ export async function addChunks(
     chapterNumber?: number
     chapterTitle?: string
     corpusKind?: KnowledgeCorpusKind
+    materialRole?: KnowledgeMaterialRole
     replacementMode?: 'by-file-name' | 'stable-id'
   },
 ): Promise<{ success: boolean; chunkCount: number; error?: string }> {
@@ -1113,6 +1123,7 @@ async function addChunksInternal(
     chapterNumber?: number
     chapterTitle?: string
     corpusKind?: KnowledgeCorpusKind
+    materialRole?: KnowledgeMaterialRole
     replacementMode?: 'by-file-name' | 'stable-id'
   },
 ): Promise<{ success: boolean; chunkCount: number; error?: string }> {
@@ -1186,6 +1197,7 @@ async function addChunksInternal(
       chunkCount: chunks.length,
       filePath: filePath || '',
       corpusKind,
+      ...(metadata?.materialRole ? { materialRole: metadata.materialRole } : {}),
     }
     if (!validation.vectors && registry.activeGeneration !== null) {
       writeRegistry(projectPath, registryWithNoActiveGeneration(registry))
@@ -1483,6 +1495,12 @@ function portableCorpusKind(value: unknown): KnowledgeCorpusKind {
   return value
 }
 
+function portableMaterialRole(value: unknown): { materialRole?: KnowledgeMaterialRole } {
+  if (value === undefined || value === null) return {}
+  if (!isKnowledgeMaterialRole(value)) throw new Error('PORTABLE_KNOWLEDGE_INVALID')
+  return { materialRole: value }
+}
+
 export function parsePortableKnowledgeSnapshot(value: unknown): PortableKnowledgeSnapshot {
   const source = portableRecord(value)
   exactPortableKeys(source, ['version', 'documents'])
@@ -1492,9 +1510,9 @@ export function parsePortableKnowledgeSnapshot(value: unknown): PortableKnowledg
   const documentIds = new Set<string>()
   const documents = source.documents.map((item) => {
     const document = portableRecord(item)
-    exactPortableKeys(document, document.copy === undefined
-      ? ['docId', 'fileName', 'corpusKind', 'chunks']
-      : ['docId', 'fileName', 'corpusKind', 'chunks', 'copy'])
+    exactPortableKeys(document, ['docId', 'fileName', 'corpusKind', 'chunks',
+      ...(document.materialRole === undefined ? [] : ['materialRole']),
+      ...(document.copy === undefined ? [] : ['copy'])])
     const docId = portableText(document.docId)
     const fileName = portableFileName(document.fileName)
     const corpusKind = portableCorpusKind(document.corpusKind)
@@ -1520,7 +1538,7 @@ export function parsePortableKnowledgeSnapshot(value: unknown): PortableKnowledg
       }
       copy = { content: value.content, indexedHash: value.indexedHash, edited: value.edited, indexDirty: value.indexDirty }
     }
-    return { docId, fileName, corpusKind, chunks, ...(copy ? { copy } : {}) }
+    return { docId, fileName, corpusKind, ...portableMaterialRole(document.materialRole), chunks, ...(copy ? { copy } : {}) }
   })
   documents.sort((left, right) => left.docId.localeCompare(right.docId))
   return { version: PORTABLE_KNOWLEDGE_VERSION, documents }
@@ -1591,7 +1609,7 @@ async function readPortableKnowledgeSnapshotInternal(projectStorageRoot: string)
           copy = readKnowledgeCopy(projectStorageRoot, docId) ?? undefined
           if (!copy) throw new Error('PORTABLE_KNOWLEDGE_INVALID')
         }
-        return { docId, fileName, corpusKind, chunks: rows.map(chunk => ({ chunkIndex: chunk.chunkIndex, text: chunk.text })), ...(copy ? { copy } : {}) }
+        return { docId, fileName, corpusKind, ...portableMaterialRole(row.materialRole), chunks: rows.map(chunk => ({ chunkIndex: chunk.chunkIndex, text: chunk.text })), ...(copy ? { copy } : {}) }
       })
       if (grouped.size > 0) throw new Error('PORTABLE_KNOWLEDGE_INVALID')
       const snapshot = parsePortableKnowledgeSnapshot({ version: PORTABLE_KNOWLEDGE_VERSION, documents })
@@ -1629,6 +1647,7 @@ export async function restorePortableKnowledgeSnapshot(
         chunkCount: document.chunks.length,
         filePath: document.copy ? `${KNOWLEDGE_COPY_MARKER}${document.docId}` : '',
         corpusKind: document.corpusKind,
+        ...(document.materialRole ? { materialRole: document.materialRole } : {}),
       }))
       const chunkRows: ChunkRecord[] = snapshot.documents.flatMap(document => document.chunks.map(chunk => ({
         id: `portable:${createHash('sha256').update(`${document.docId}\0${chunk.chunkIndex}\0${chunk.text}`).digest('hex')}`,
@@ -1669,13 +1688,14 @@ async function listDocumentsInternal(projectPath: string): Promise<DocumentInfo[
     const table = await db.openTable(DOCS_TABLE_NAME)
     await ensureCorpusKindColumn(table)
     const rows = await table.query().toArray()
-    return rows.map((row: { id: string; fileName: string; importedAt: string; chunkCount: number; filePath?: string; corpusKind?: KnowledgeCorpusKind }) => ({
+    return rows.map((row: { id: string; fileName: string; importedAt: string; chunkCount: number; filePath?: string; corpusKind?: KnowledgeCorpusKind; materialRole?: unknown }) => ({
       id: row.id,
       fileName: row.fileName,
       importedAt: row.importedAt,
       chunkCount: row.chunkCount,
       filePath: row.filePath || '',
       corpusKind: row.corpusKind ?? 'unknown',
+      ...(isKnowledgeMaterialRole(row.materialRole) ? { materialRole: row.materialRole } : {}),
     }))
   } catch {
     return []

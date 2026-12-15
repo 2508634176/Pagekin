@@ -36,10 +36,6 @@ function knowledgeFailureMessage(result: { error?: string; errorCode?: string; f
 
 export type KnowledgeDraftSlot = readonly [KnowledgeDraft, (next: KnowledgeDraft) => void, () => KnowledgeDraft]
 
-export function isImportedDocument(document: KBDocument): boolean {
-  return document.finalizedChapter === undefined
-}
-
 export function useKnowledgeIndex() {
   const text = useLocaleStore(s => s.text)
   const [status, setStatus] = useState<VectorRebuildStatus | null>(null)

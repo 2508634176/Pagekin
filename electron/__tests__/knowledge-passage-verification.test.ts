@@ -28,7 +28,7 @@ afterEach(async () => {
 })
 
 const importMaterial = async (text: string, fileName: string) => {
-  const imported = await importText(text, fileName, projectPath, 'openai', NO_MODEL)
+  const imported = await importText(text, fileName, projectPath, 'openai', NO_MODEL, 'author-material')
   expect(imported.success).toBe(true)
   return imported.docId!
 }
@@ -48,7 +48,7 @@ async function usedPassage() {
   const captured = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '潮钟' })
   const snapshot = asVersion2(captured, 3)
   expect(snapshot.passages.map(passage => [passage.documentId, passage.text])).toEqual([[used, '潮钟每逢大潮自鸣三声。']])
-  await expect(verify(snapshot)).resolves.toBeUndefined()
+  await expect(verify(snapshot)).resolves.toEqual([{ id: used, corpusKind: 'project-knowledge', materialRole: 'author-material' }])
   return { used, other, snapshot }
 }
 
@@ -61,7 +61,7 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
   ])('stays valid after %s', async (_name, write) => {
     const { other, snapshot } = await usedPassage()
     await write(other)
-    await expect(verify(snapshot)).resolves.toBeUndefined()
+    await expect(verify(snapshot)).resolves.toHaveLength(1)
   })
 
   it.each<[string, (used: string) => Promise<unknown>]>([
@@ -94,8 +94,8 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
     const unavailable: GenerationKnowledgeSnapshotV2 = { ...searched, outcome: { kind: 'unavailable', reason: 'legacy-migration' } }
     await importMaterial('潮钟之外另有一口哑钟。', '哑钟.md')
     fs.writeFileSync(path.join(getProjectDataRoot(projectPath), 'vectors.json'), '[]')
-    await expect(verify(searched)).resolves.toBeUndefined()
-    await expect(verify(unavailable)).resolves.toBeUndefined()
+    await expect(verify(searched)).resolves.toEqual([])
+    await expect(verify(unavailable)).resolves.toEqual([])
     await expect(verify(snapshot)).rejects.toThrow('GENERATION_KNOWLEDGE_LEGACY_PENDING')
   })
 
