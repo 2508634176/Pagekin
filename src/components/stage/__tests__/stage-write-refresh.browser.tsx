@@ -156,6 +156,19 @@ describe('写一章时渲染端的重复读取（#1307）', () => {
     expect(useWorkflowStore.getState().history[0]?.status).toBe('failed')
   })
 
+  it('别的作品里的运行结束：不重读这部作品的草稿列表和角色名单', async () => {
+    const other = { id: 'other-book', type: 'chapter_creation', title: '别的作品 · 写稿', projectPath: 'C:\\novels\\other', projectSession: { ...SESSION, projectId: 'other', projectPath: 'C:\\novels\\other' },
+      status: 'running', startedAt: '2026-12-15T00:00:00.000Z', steps: [{ id: 's1', name: { key: 'chapter.draft' }, status: 'running' }] }
+    await act(async () => useWorkflowStore.setState({ activeRuns: [other] as never }))
+    await act(async () => useWorkflowStore.setState({ activeRuns: [{ ...other, status: 'completed', steps: [{ ...other.steps[0], status: 'completed' }] }] as never }))
+    await act(async () => useWorkflowStore.setState(state => ({
+      activeRuns: [],
+      history: [{ ...other, status: 'completed', completedAt: '2026-12-15T00:00:05.000Z', steps: [{ ...other.steps[0], status: 'completed' }] }, ...state.history] as never,
+    })))
+    await elapse(300)
+    expect(watchedReads()).toEqual([])
+  })
+
   it('一步的运行落盘后被取消，取消和移出列表在同一次更新里：流程脊照样重读，显示已经写下的草稿', async () => {
     const run = { id: 'cancelled-write', type: 'chapter_creation', title: '第 1 章 · 写稿', projectPath: PATH, projectSession: SESSION,
       status: 'running', startedAt: '2026-12-15T00:00:00.000Z', steps: [{ id: 's1', name: { key: 'chapter.draft' }, status: 'running' }] }
