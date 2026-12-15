@@ -8,7 +8,14 @@ describe('fuseRecall', () => {
     const meaning = [{ id: 'a' }, { id: 'b' }, { id: 'c' }]
     const words = [{ id: 'c' }, { id: 'd' }]
 
-    expect(fuseRecall(meaning, words, id).map(id)).toEqual(['c', 'a', 'b', 'd'])
+    expect(fuseRecall(meaning, words, id).map(id)).toEqual(['c', 'a', 'd', 'b'])
+  })
+
+  it('名额被两种召回都排上的段落占掉时，字词第一名仍先于向量第一名', () => {
+    const meaning = [{ id: 'a' }, { id: 'b' }]
+    const words = [{ id: 'x' }, { id: 'b' }]
+
+    expect(fuseRecall(meaning, words, id).slice(0, 2).map(id)).toEqual(['b', 'x'])
   })
 
   it('只有一种召回有结果时保持它的原顺序', () => {
