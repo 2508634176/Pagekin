@@ -1140,6 +1140,51 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     expect(f.invoke.mock.calls.some(([channel]) => ['generation:begin', 'generation:execute', 'generation:commit-draft', 'db:draft-create'].includes(channel))).toBe(false)
   })
 
+  it.each(['zh-CN', 'en-US'] as const)('升级前开出的运行恢复后，资料段落和提示词一字不变：%s', async writingLanguage => {
+    const handle: MainGenerationRunHandle = { projectId: 'generation-runtime', epoch: 'lease-generation-runtime', rootActionId: '旧根', runId: '旧正文' }
+    const hash = (text: string) => createHash('sha256').update(text).digest('hex')
+    const prose = writingLanguage === 'zh-CN' ? `${'潮'.repeat(900)}。` : 'The tide rises over the old pier. '.repeat(130)
+    const view: MainGenerationRunView = { handle, status: 'running', nonReplayable: false, artifacts: [] }
+    const item = (fileName: string, score: number, text: string, rank: number) => ({ fileName, score, text, rank, revision: 3, chunkId: `块${rank}`, documentId: `档${rank}`,
+      chunkIndex: 0, corpusKind: 'project-knowledge', contentHash: hash(text), documentChunkCount: 1, documentChunkSetHash: hash(text) })
+    const recovered = async (items: ReturnType<typeof item>[]) => {
+      const f = setup({ runtime: fakeOutcomes(), mainDefault: true, resumeHandle: handle, wordsTarget: 900, writingLanguage, narrativeThreads: [threadView(1, '青铜钥匙', 1, 3)] })
+      f.context.generationModelId = '合成模型'
+      const sent: GenerationTask[] = []
+      const original = f.invoke.getMockImplementation()!
+      f.invoke.mockImplementation(async (channel, ...args) => {
+        if (channel === 'generation:read') return view
+        if (channel === 'generation:read-context') return { draftSave: { kind: 'absent' }, handle, operation: 'chapter-draft', chapterNumber: 1,
+          authorInputs: [
+            { id: 'draft:chapter-info', text: JSON.stringify({ chapterNumber: 1, title: '第一章', role: '开端', purpose: '建立冲突', characters: [], keyEvents: '开端' }) },
+            { id: 'draft:author-config', text: JSON.stringify(useProjectStore.getState().currentProject!.novelConfig) },
+            { id: 'draft:target-units', text: '900' },
+          ], selectedDraftIds: [], selectedFinalizedDraftIds: [], selectedBlueprintChapterNumbers: [1, 2, 3, 4, 5, 6],
+          knowledgeSnapshot: { version: 1, state: items.length ? 'stored' : 'empty', storageState: 'present', query: '第一章 开端', topK: 5, canonicalRevision: 3, documentsRevision: 2, items },
+          composition: null, lastCompositionFinishReason: null, attemptedPurposes: ['chapter-draft-reconcile'],
+          draftReconciliation: { artifactIds: ['对账片'], completedOutput: null } }
+        if (channel === 'generation:execute') {
+          const { task } = args[0] as { task: GenerationTask }
+          sent.push(task)
+          const result = outcome(prose, 'stop')
+          result.receipt.visibleArtifact = { artifactId: '正文片', attemptId: '正文请求', revision: 1, textHash: hash(prose) }
+          return { outcome: result, run: view }
+        }
+        if (channel === 'generation:compose-visible') return { algorithm: DRAFT_VISIBLE_TEXT_VERSION, artifactIds: args[1], text: prose.trim(), textHash: hash(prose.trim()), sources: [] }
+        if (channel === 'generation:commit-draft') return { success: true, id: 18, version: 1, content: prose.trim(), contentHash: hash(prose.trim()) }
+        return original(channel, ...args)
+      })
+      vi.mocked(assembleChapterMaterials).mockClear()
+      await f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })
+      const materials = await vi.mocked(assembleChapterMaterials).mock.results[0]!.value as Awaited<ReturnType<typeof assembleChapterMaterials>>
+      const prompt = sent.find(task => task.purpose === 'chapter-draft')!.messages.at(-1)!.content
+      expect(prompt).toContain(materials.text)
+      return { materials: materials.text, sourceIds: materials.decision.included.map(source => `${source.sourceId}@${source.revision}`) }
+    }
+    expect(await recovered([item('灯塔.md', 0.8749, '灯塔在北岸。', 1), item('钟楼.md', 0.5, '钟楼每天倒走十三分钟。', 2)])).toMatchSnapshot('有资料')
+    expect(await recovered([])).toMatchSnapshot('没查到')
+  })
+
   it.each(['after-draft', 'reconciled-only', 'after-unreconciled-draft', 'reconcile-failed-or-unknown'] as const)('恢复时沿用记录的定稿对账结果而不重发对账：%s', async (state) => {
     const draftPending = state === 'reconciled-only' || state === 'reconcile-failed-or-unknown'
     const withoutBlock = state === 'after-unreconciled-draft' || state === 'reconcile-failed-or-unknown'
