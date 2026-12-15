@@ -34,6 +34,7 @@ import {
   KNOWLEDGE_COPY_MARKER,
   knowledgeStoreSupportsCommits,
   readDocuments,
+  knowledgeCopyIndexed,
   readKnowledgeCopy,
   writeKnowledgeCopy,
   type DocumentInfo,
@@ -172,7 +173,7 @@ export async function readDocumentCopy(docId: string, projectPath: string): Prom
     if (!copy) return { available: false, indexStatus: 'unavailable' }
     return {
       available: true, content: copy.content, contentHash: copyHash(copy.content), edited: copy.edited,
-      indexStatus: !copy.indexDirty && copyHash(copy.content) === copy.indexedHash ? 'current' : 'stale',
+      indexStatus: knowledgeCopyIndexed(copy) ? 'current' : 'stale',
     }
   })
 }
@@ -362,7 +363,10 @@ export async function planningImportConflicts(
     const shelf = await planningMaterialShelf(projectPath, linkedChapters)
     return [...new Set(materials.map(material => material.fileName))].flatMap(fileName => {
       const incoming = materials.filter(material => material.fileName === fileName)
-      const materialIndex = materials.findIndex(material => material.fileName === fileName && !shelf.stored(fileName, material.text))
+      const indexWhere = (matches: (stored: ReturnType<typeof shelf.stored>) => boolean) =>
+        materials.findIndex(material => material.fileName === fileName && matches(shelf.stored(fileName, material.text)))
+      const added = indexWhere(stored => !stored)
+      const materialIndex = added < 0 ? indexWhere(stored => stored?.document.fileName === fileName) : added
       const documents = shelf.copies(document => document.fileName === fileName)
         .filter(({ copy }) => !incoming.some(material => material.text === copy?.content))
         .map(({ document, copy, contentHash }) => ({ id: document.id, contentHash, importedAt: document.importedAt, edited: copy?.edited === true }))
@@ -384,15 +388,20 @@ export async function importPlanningMaterial(
     await ensureMigration(projectPath)
     return await withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
       const shelf = await planningMaterialShelf(projectPath, linkedChapters)
-      const same = shelf.stored(fileName, text)
-      if (same) {
-        return same.copy?.indexDirty
-          ? await reindexDocumentCopy(same.document.id, projectPath)
-          : { success: true, docId: same.document.id, chunkCount: same.document.chunkCount }
-      }
       const superseded = new Set(shelf.copies(document => replaces.some(({ id }) => id === document.id))
         .filter(({ document, contentHash }) => replaces.some(confirmed => confirmed.id === document.id && confirmed.contentHash === contentHash))
         .map(({ document }) => document.id))
+      const same = shelf.stored(fileName, text)
+      if (same) {
+        const { id, chunkCount } = same.document
+        const kept = same.copy && knowledgeCopyIndexed(same.copy)
+          ? { success: true, docId: id, chunkCount }
+          : await reindexDocumentCopy(id, projectPath)
+        if (!kept.success) return kept
+        const replaced: string[] = []
+        for (const old of superseded) if (old !== id && await removeDocFromStore(projectPath, old)) replaced.push(old)
+        return { ...kept, replaced }
+      }
       const taken = new Set(shelf.documents.filter(document => !superseded.has(document.id)).map(document => document.fileName))
       let freeName = fileName
       for (let number = 2; taken.has(freeName); number += 1) freeName = numberedFileName(fileName, number)

@@ -169,11 +169,13 @@ export function writeKnowledgeCopy(projectStorageRoot: string, docId: string, co
   }
 }
 
+export function knowledgeCopyIndexed(copy: KnowledgeCopy): boolean {
+  return !copy.indexDirty && contentHash(copy.content) === copy.indexedHash
+}
+
 function indexMatchesCopy(text: string): boolean {
-  try {
-    const copy = parseKnowledgeCopy(text)
-    return !copy.indexDirty && contentHash(copy.content) === copy.indexedHash
-  } catch { return false }
+  try { return knowledgeCopyIndexed(parseKnowledgeCopy(text)) }
+  catch { return false }
 }
 
 async function copyIndexCurrent(file: string): Promise<boolean> {
