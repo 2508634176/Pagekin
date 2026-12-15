@@ -2662,8 +2662,8 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     await command.execute({ step: {}, context, callbacks })
 
     const searchCall = invoke.mock.calls.find(([channel]) => channel === 'kb:search-writing-context')
-    expect(searchCall?.[1]).toBe(
-      '作者检索哨兵 Chapter Two 数据 对峙 异常 标签 旧实验室 陆星辰 系统 警报 第七章 林晓',
+    expect(String(searchCall?.[1]).split(/\s+/u)).toEqual(
+      ['作者检索哨兵', 'Chapter', 'Two', '数据', '对峙', '异常', '标签', '旧实验室', '陆星辰', '系统', '警报', '第七章', '林晓'],
     )
   })
 
