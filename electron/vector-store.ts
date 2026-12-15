@@ -207,6 +207,28 @@ export async function staleCopyDocuments<T extends { id: unknown; filePath: unkn
   return copies.filter((_, index) => !current[index])
 }
 
+export interface RankedHits<T> {
+  topK: number
+  ranked: (count: number, staleDocumentIds: ReadonlySet<unknown>) => Promise<readonly T[]>
+  documentId: (hit: T) => unknown
+  distinct?: (hits: readonly T[]) => readonly T[]
+}
+
+export async function currentCopyHits<T>(
+  projectStorageRoot: string,
+  documents: readonly { id: unknown; filePath: unknown }[],
+  { topK, ranked, documentId, distinct = hits => hits }: RankedHits<T>,
+): Promise<readonly T[]> {
+  const stale = new Set<unknown>()
+  for (let count = topK; ; count *= 2) {
+    const hits = await ranked(count, stale)
+    const hitIds = new Set(hits.map(documentId))
+    for (const document of await staleCopyDocuments(projectStorageRoot, documents.filter(({ id }) => hitIds.has(id)))) stale.add(document.id)
+    const current = distinct(hits.filter(hit => !stale.has(documentId(hit))))
+    if (current.length >= topK || hits.length < count) return current.slice(0, topK)
+  }
+}
+
 const connectionPool = new Map<string, lancedb.Connection>()
 const connectionExposure = new Set<string>()
 const migrationFences = new Set<string>()
@@ -1348,6 +1370,11 @@ export async function tableSupportsField(table: lancedb.Table, fieldName: string
   return (await table.schema()).fields.some(field => field.name === fieldName)
 }
 
+export function withoutDocuments(documentIds: Iterable<unknown>): string {
+  const ids = [...documentIds].map(id => `'${String(id).replace(/'/g, "''")}'`)
+  return ids.length ? `\`docId\` NOT IN (${ids.join(', ')})` : ''
+}
+
 function excludedCorpusFilter(excludedCorpusKinds: readonly KnowledgeCorpusKind[]): string | undefined {
   const values = [...new Set(excludedCorpusKinds)]
   return values.length > 0
@@ -1374,16 +1401,12 @@ async function searchInternal(
 ): Promise<SearchResult[]> {
   let documentsTable: lancedb.Table | undefined
   try {
+    const projectStorageRoot = getProjectDataRoot(projectPath)
     const db = await getConnection(projectPath)
     const tableNames = await db.tableNames()
     if (!tableNames.includes(TABLE_NAME)) return []
     documentsTable = tableNames.includes(DOCS_TABLE_NAME) ? await db.openTable(DOCS_TABLE_NAME) : undefined
-    const staleDocIds = documentsTable
-      ? (await staleCopyDocuments(getProjectDataRoot(projectPath), await documentsTable.query().toArray())).map(row => String(row.id))
-      : []
-    const currentCopyFilter = staleDocIds.length
-      ? staleDocIds.map(id => `\`docId\` != '${id.replace(/'/g, "''")}'`).join(' AND ')
-      : undefined
+    const documents = documentsTable ? await documentsTable.query().toArray() : []
 
     let meaning: SearchResult[] = []
     if (vector && vectorIsUsable(vector.queryVector)) {
@@ -1393,16 +1416,17 @@ async function searchInternal(
         if (active && tableNames.includes(active.tableName) && requestMatchesActiveSpace(active, vector)) {
           const vectorTable = await db.openTable(active.tableName)
           try {
-          let query = vectorTable.search(vector.queryVector).limit(topK)
-          const vectorFilters: string[] = []
           const corpusFilter = excludedCorpusFilter(excludedCorpusKinds)
-          if (corpusFilter && await tableSupportsField(vectorTable, 'corpusKind')) {
-            vectorFilters.push(corpusFilter)
-          }
-          if (currentCopyFilter) vectorFilters.push(currentCopyFilter)
-          if (vectorFilters.length > 0) query = query.where(vectorFilters.join(' AND '))
-          const results = await query.toArray()
-          meaning = results.map((row: { text: string; _distance?: number; fileName: string }) => ({
+          const scope = corpusFilter && await tableSupportsField(vectorTable, 'corpusKind') ? corpusFilter : undefined
+          const results = await currentCopyHits(projectStorageRoot, documents, {
+            topK, ranked: (count, stale) => {
+              const filters = [scope, withoutDocuments(stale)].filter(Boolean)
+              const query = vectorTable.search(vector.queryVector).limit(count)
+              return (filters.length ? query.where(filters.join(' AND ')) : query).toArray()
+            },
+            documentId: row => row.docId,
+          })
+          meaning = results.map(row => ({
             text: row.text,
             score: row._distance != null ? 1 / (1 + row._distance) : 0.5,
             fileName: row.fileName,
@@ -1425,12 +1449,13 @@ async function searchInternal(
       if (corpusFilter && await tableSupportsField(canonicalTable, 'corpusKind')) {
         scope.push(corpusFilter)
       }
-      if (currentCopyFilter) scope.push(currentCopyFilter)
       const results = await canonicalTable.query().filter([fullTextFilter(searchTerms), ...scope].join(' AND ')).toArray()
-      const ranked = rankFullText(results as Array<{ text: string; fileName: string }>, searchTerms, await canonicalTable.countRows(scope.join(' AND ') || undefined))
-      words = firstOfEach(ranked, ({ row }) => JSON.stringify([row.fileName, row.text]))
-        .slice(0, topK)
-        .map(({ row }) => ({ text: row.text, score: 0.5, fileName: row.fileName }))
+      const ranked = rankFullText(results as Array<{ docId: string; text: string; fileName: string }>, searchTerms, await canonicalTable.countRows(scope.join(' AND ') || undefined))
+      words = (await currentCopyHits(projectStorageRoot, documents, {
+        topK, ranked: async (count, stale) => ranked.filter(({ row }) => !stale.has(row.docId)).slice(0, count),
+        documentId: ({ row }) => row.docId,
+        distinct: hits => firstOfEach(hits, ({ row }) => JSON.stringify([row.fileName, row.text])),
+      })).map(({ row }) => ({ text: row.text, score: 0.5, fileName: row.fileName }))
     } catch (error) {
       console.warn('[AI Novel VectorStore] 纯文本检索失败:', error)
     } finally {
