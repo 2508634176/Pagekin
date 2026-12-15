@@ -93,7 +93,7 @@ async function rowsBy(table: Table, column: 'id' | 'docId', values: readonly unk
   return found
 }
 async function sourceDocuments(reader: Reader, documentIds: readonly unknown[]): Promise<SourceDocuments> {
-  const documents = await rowsBy(reader.documents!, 'id', documentIds), chunks = await rowsBy(reader.chunks!, 'docId', documentIds)
+  const [documents, chunks] = await Promise.all([rowsBy(reader.documents!, 'id', documentIds), rowsBy(reader.chunks!, 'docId', documentIds)])
   const read = new Map<string, ReturnType<SourceDocuments>>()
   return documentId => {
     const document = read.get(documentId) ?? sourceDocument(reader, documents.get(documentId)!, chunks.get(documentId)!)
