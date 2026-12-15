@@ -112,11 +112,6 @@ async function loadFixture() {
   }
 }
 
-function buildQuery(chapterInfo) {
-  const hint = chapterInfo.knowledgeQueryHint?.trim() ?? ""
-  return [hint, chapterInfo.title, chapterInfo.keyEvents, chapterInfo.characters.join(" ")].filter(Boolean).join(" ")
-}
-
 async function bundleProduction(workDir) {
   const outfile = path.join(workDir, "production.cjs")
   await build({
@@ -128,6 +123,7 @@ async function bundleProduction(workDir) {
         "export { DEFAULT_MATERIAL_ADMISSION, materialBudgetFrom } from './src/shared/generation-owner-contract.ts'",
         "export { resolveRerankConfig } from './src/shared/rerank-config.ts'",
         "export { fullTextTerms, rankFullText } from './src/shared/full-text-search.ts'",
+        "export { knowledgeQueryText, writingKnowledgeQuery } from './src/shared/knowledge-query.ts'",
         "export { generateEmbeddings } from './electron/embedding.ts'",
         "export { captureGenerationKnowledge } from './electron/services/generation-knowledge-source.ts'",
         "export { withKnowledgeSourceGate } from './electron/services/knowledge-source-gate.ts'",
@@ -258,7 +254,7 @@ async function runGroup(groupName, rerankName, outPath) {
     const budgets = promptBudgets(production)
     const rows = []
     for (const { id, chapterInfo } of fixture.queries) {
-      const query = buildQuery(chapterInfo)
+      const query = production.knowledgeQueryText(production.writingKnowledgeQuery(chapterInfo))
       let queryVector
       if (configuration) {
         const [vector] = await production.generateEmbeddings([query], "openai", model, undefined, undefined, AbortSignal.timeout(EMBEDDING_TIMEOUT_MS))

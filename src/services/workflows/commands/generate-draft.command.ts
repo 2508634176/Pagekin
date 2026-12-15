@@ -74,6 +74,7 @@ import {
 } from '../chapter-materials'
 import type { DraftSourceDependency } from '../../../shared/draft-source-dependency'
 import { pluralEn } from '../../../shared/plural-en'
+import { knowledgeQueryText, writingKnowledgeQuery } from '../../../shared/knowledge-query'
 
 export { countDraftUnits } from '../../../shared/draft-units'
 export { previousChapterEnding } from '../chapter-materials'
@@ -578,8 +579,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     const templateKey = isFirstChapter ? 'first_chapter_draft' : 'next_chapter_draft'
     const targetChars = normalizeChapterWordsTarget(this.chapterInfo.wordsTarget, novelConfig.wordsPerChapter)
     const knowledgeQueryHint = this.chapterInfo.knowledgeQueryHint?.trim() ?? ''
-    const searchQuery = [knowledgeQueryHint, this.chapterInfo.title, this.chapterInfo.keyEvents,
-      this.chapterInfo.characters.join(' ')].filter(Boolean).join(' ')
+    const searchQuery = knowledgeQueryText(writingKnowledgeQuery(this.chapterInfo))
     const earlyRecovery = defaultMain && this.resumeHandle
       ? await ipc.invokeWithProjectSession(projectSession, 'generation:read-context', { handle: this.resumeHandle }) : null
     if (earlyRecovery?.draftSave.kind === 'changed') throw new Error('GENERATION_DRAFT_RECEIPT_INVALID')
