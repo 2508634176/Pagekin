@@ -198,6 +198,7 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
         icon={<PenLine size={15} aria-hidden />}
         disabled={busy}
         busy={starting}
+        optionsDisabled={processing.waitingFor !== null}
         onRun={() => void start(false)}
         optionsLabel={text('本次写作选项', 'Options for this run', '今回の執筆オプション')}
         popoverClassName="stage-write-pop"
