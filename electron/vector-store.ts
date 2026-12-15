@@ -123,6 +123,7 @@ export const KNOWLEDGE_COPY_MARKER = 'knowledge-copy:'
 
 interface KnowledgeCopy { content: string; indexedHash: string; edited: boolean; indexDirty: boolean }
 const contentHash = (content: string) => createHash('sha256').update(content, 'utf8').digest('hex')
+const copyVerdicts = new Map<string, { mtimeMs: number; size: number; ino: number; current: boolean }>()
 
 function knowledgeCopyPath(projectStorageRoot: string, docId: string): string {
   const directory = path.join(projectStorageRoot, 'knowledge-copies')
@@ -138,7 +139,11 @@ export function readKnowledgeCopy(projectStorageRoot: string, docId: string): Kn
   if (!fs.existsSync(file)) return null
   const stat = fs.lstatSync(file)
   if (!stat.isFile() || stat.isSymbolicLink() || stat.nlink !== 1) throw new Error('KNOWLEDGE_COPY_UNSAFE_PATH')
-  const value = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<KnowledgeCopy>
+  return parseKnowledgeCopy(fs.readFileSync(file, 'utf8'))
+}
+
+function parseKnowledgeCopy(text: string): KnowledgeCopy {
+  const value = JSON.parse(text) as Partial<KnowledgeCopy>
   if (typeof value.content !== 'string' || typeof value.indexedHash !== 'string' || typeof value.edited !== 'boolean' || typeof value.indexDirty !== 'boolean') {
     throw new Error('KNOWLEDGE_COPY_INVALID')
   }
@@ -147,6 +152,7 @@ export function readKnowledgeCopy(projectStorageRoot: string, docId: string): Kn
 
 export function writeKnowledgeCopy(projectStorageRoot: string, docId: string, copy: KnowledgeCopy): void {
   const file = knowledgeCopyPath(projectStorageRoot, docId)
+  copyVerdicts.delete(file)
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const temporary = `${file}.${randomUUID()}.tmp`
   try {
@@ -157,12 +163,36 @@ export function writeKnowledgeCopy(projectStorageRoot: string, docId: string, co
   }
 }
 
-export function isDocumentCopyIndexCurrent(projectStorageRoot: string, docId: string, filePath: unknown): boolean {
-  if (typeof filePath !== 'string' || !filePath.startsWith(KNOWLEDGE_COPY_MARKER)) return true
+function indexMatchesCopy(text: string): boolean {
   try {
-    const copy = readKnowledgeCopy(projectStorageRoot, docId)
-    return !!copy && !copy.indexDirty && contentHash(copy.content) === copy.indexedHash
+    const copy = parseKnowledgeCopy(text)
+    return !copy.indexDirty && contentHash(copy.content) === copy.indexedHash
   } catch { return false }
+}
+
+async function copyIndexCurrent(file: string): Promise<boolean> {
+  const stat = await fs.promises.lstat(file).catch(() => undefined)
+  if (!stat?.isFile() || stat.nlink !== 1) {
+    copyVerdicts.delete(file)
+    return false
+  }
+  const known = copyVerdicts.get(file)
+  if (known?.mtimeMs === stat.mtimeMs && known.size === stat.size && known.ino === stat.ino) return known.current
+  const text = await fs.promises.readFile(file, 'utf8').catch(() => undefined)
+  if (text === undefined) return false
+  const current = indexMatchesCopy(text)
+  copyVerdicts.set(file, { mtimeMs: stat.mtimeMs, size: stat.size, ino: stat.ino, current })
+  return current
+}
+
+export async function staleCopyDocuments<T extends { id: unknown; filePath: unknown }>(projectStorageRoot: string, documents: readonly T[]): Promise<T[]> {
+  const copies = documents.filter(doc => typeof doc.filePath === 'string' && doc.filePath.startsWith(KNOWLEDGE_COPY_MARKER))
+  if (!copies.length) return []
+  const directory = path.join(projectStorageRoot, 'knowledge-copies')
+  const folder = await fs.promises.lstat(directory).catch(() => undefined)
+  if (!folder?.isDirectory()) return copies
+  const current = await Promise.all(copies.map(doc => copyIndexCurrent(path.join(directory, `${contentHash(String(doc.id))}.json`))))
+  return copies.filter((_, index) => !current[index])
 }
 
 const connectionPool = new Map<string, lancedb.Connection>()
@@ -1344,9 +1374,7 @@ async function searchInternal(
     if (!tableNames.includes(TABLE_NAME)) return []
     documentsTable = tableNames.includes(DOCS_TABLE_NAME) ? await db.openTable(DOCS_TABLE_NAME) : undefined
     const staleDocIds = documentsTable
-      ? (await documentsTable.query().toArray())
-          .filter(row => !isDocumentCopyIndexCurrent(getProjectDataRoot(projectPath), String(row.id), row.filePath))
-          .map(row => String(row.id))
+      ? (await staleCopyDocuments(getProjectDataRoot(projectPath), await documentsTable.query().toArray())).map(row => String(row.id))
       : []
     const currentCopyFilter = staleDocIds.length
       ? staleDocIds.map(id => `\`docId\` != '${id.replace(/'/g, "''")}'`).join(' AND ')
