@@ -337,7 +337,7 @@ describe('stable reference knowledge receipt', () => {
     expect(await getDocumentIntegrity(projectPath, reference.docId!)).toMatchObject({ complete: true, corpusKind: 'reference' })
     expect(await searchKnowledgeFTS('独立参照红帆', projectPath)).not.toEqual([])
 
-    const second = await importText('定稿新灯塔', fileName, projectPath, 'openai', model, 'author-material')
+    const second = await importText('定稿新灯塔', fileName, projectPath, 'openai', model, 'author-material', { supersedes: document => document.id === first.docId })
     expect(second).toMatchObject({ success: true })
     const documents = await listDocuments(projectPath)
     expect(documents).toHaveLength(2)
@@ -368,7 +368,7 @@ describe('stable reference knowledge receipt', () => {
       [expectedChunks[0]],
       undefined,
       undefined,
-      { corpusKind: 'reference', replacementMode: 'stable-id' },
+      { corpusKind: 'reference' },
     )
 
     const replay = await reference.import('Chapter 1.txt')
@@ -398,7 +398,7 @@ describe('stable reference knowledge receipt', () => {
       chunks,
       { vectors: chunks.map(() => vector), embeddingSpace: { modelFingerprint: 'test/embedding-only-replay', distanceMetric: 'l2' } },
       undefined,
-      { corpusKind: 'reference', replacementMode: 'stable-id' },
+      { corpusKind: 'reference' },
     )).resolves.toEqual({ success: true, chunkCount: chunks.length })
     const connection = await getConnection(projectPath)
     await (await connection.openTable('chunks')).delete(`\`docId\` = '${documentId}'`)

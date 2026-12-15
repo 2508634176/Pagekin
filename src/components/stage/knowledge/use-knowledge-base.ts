@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { appErrorMessage, failureText, resultFailure, titledFailure } from '../../../i18n/app-errors'
 import { ipc } from '../../../services/ipc-client'
 import {
+  planningImportConflicts,
   selectPlanningMaterials,
   unwrapKnowledgeValue,
   type KBDocument, type KBStatsData, type SearchResult, type VectorRebuildStatus,
@@ -13,14 +14,15 @@ import {
 import { globalEventBus } from '../../../shared/event-bus'
 import type { ModelProfile, ProjectSessionContext } from '../../../shared/ipc-channels'
 import { LatestRequestGate } from '../../../shared/latest-request-gate'
-import { sameProjectSessionContext } from '../../../shared/project-session-context'
+import type { PlanningImportConflict, PlanningReplacement, SameNameChoice } from '../../../shared/planning-import'
+import { sameProjectPathKey, sameProjectSessionContext } from '../../../shared/project-session-context'
 import { knowledgeDraftDirty, type KnowledgeDraft } from '../../../stores/editor-store'
 import { useLLMStore } from '../../../stores/llm-store'
 import { routeModelId } from '../../../services/model-routing'
 import { currentInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
 import { navigate } from '../../../stores/navigation/navigation-intents'
 import { useProjectStore } from '../../../stores/project-store'
-import { useWorkflowStore, workflowResourceConflictMessage } from '../../../stores/workflow-store'
+import { useWorkflowStore, workflowResourceConflictMessage, workflowResourceKey } from '../../../stores/workflow-store'
 import { captureProjectSession, isProjectSessionCurrent } from '../../project-session-gate'
 import { toast } from '../../ui/Toast'
 import { markUsed } from '../../usage-stats/usage-stats-store'
@@ -142,7 +144,9 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
   const selectedDocId = draft.docId
   const documentCopy = draft.copy
   const draftContent = draft.content
-  const documentBusy = Boolean(draft.busy)
+  const beingReplaced = useWorkflowStore(s => selectedDocId !== null && s.activeRuns.some(run =>
+    sameProjectPathKey(run.projectPath, projectPath) && run.resourceKeys?.includes(workflowResourceKey('knowledge-document', selectedDocId))))
+  const documentBusy = Boolean(draft.busy) || beingReplaced
 
   const replaceDraft = (expected: KnowledgeDraft, next: KnowledgeDraft) => {
     if (readDraft() === expected) setDraft(next)
@@ -338,17 +342,52 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
     }
   }
 
-  const importPlanningMaterials = async (confirmExtraction: (model: ModelProfile) => Promise<boolean>) => {
+  const markUnsavedEdits = (conflicts: PlanningImportConflict[]): PlanningImportConflict[] => {
+    const open = readDraft()
+    if (!knowledgeDraftDirty(open)) return conflicts
+    return conflicts.map(conflict => ({ ...conflict, documents: conflict.documents.map(document => document.id === open.docId ? { ...document, edited: true } : document) }))
+  }
+
+  const importPlanningMaterials = async (
+    chooseForSameName: (conflicts: PlanningImportConflict[]) => Promise<SameNameChoice>,
+    confirmExtraction: (model: ModelProfile) => Promise<boolean>,
+  ) => {
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
     if (!projectSession || importing) return
     setImporting(true)
     try {
       const materials = await selectPlanningMaterials()
       if (materials.length === 0 || !isProjectSessionCurrent(projectSession)) return
+      const conflicts = markUnsavedEdits(await planningImportConflicts(projectSession, materials))
+      if (!isProjectSessionCurrent(projectSession)) return
+      const choice = conflicts.length === 0 ? 'keep' : await chooseForSameName(conflicts)
+      if (choice === 'cancel' || !isProjectSessionCurrent(projectSession)) return
+      const replacements = new Map<number, PlanningReplacement[]>(choice === 'replace'
+        ? conflicts.map(({ materialIndex, documents }) => [materialIndex, documents.map(({ id, contentHash }) => ({ id, contentHash }))])
+        : [])
+      const notReplaced: string[] = []
+      const onImported = (index: number, { docId, replaced = [] }: { docId?: string; replaced?: readonly string[] }) => {
+        if (replacements.get(index)?.some(({ id }) => !replaced.includes(id))) notReplaced.push(materials[index].fileName)
+        if (!isProjectSessionCurrent(projectSession)) return
+        const open = readDraft()
+        if (!open.docId) return
+        if (replaced.includes(open.docId)) setDraft(EMPTY_DRAFT)
+        else if (open.docId === docId && !open.busy && !knowledgeDraftDirty(open)) {
+          void openDocument(open.docId, true)
+        }
+      }
       const workflowStore = useWorkflowStore.getState()
-      const localRunId = await workflowStore.startWorkflow(createPlanningMaterialWorkflow({ projectSession, materials }))
+      const localRunId = await workflowStore.startWorkflow(createPlanningMaterialWorkflow({ projectSession, materials, replacements, onImported }))
+      if (!isProjectSessionCurrent(projectSession)) return
+      if (notReplaced.length > 0) {
+        const names = notReplaced.join(currentInterfaceLocale() === 'en-US' ? ', ' : '、')
+        toast.warning(text(`没能替换「${names}」，两份都留着。`, `Could not replace "${names}". Both copies are kept.`, `「${names}」を置き換えられませんでした。両方残しています。`))
+      }
       const localRun = useWorkflowStore.getState().history.find(run => run.id === localRunId)
-      if (localRun?.status !== 'completed' || !isProjectSessionCurrent(projectSession)) return
+      if (localRun?.status !== 'completed') {
+        void loadData()
+        return
+      }
 
       const modelId = routeModelId('planning-material-character-extraction')
       const model = useLLMStore.getState().models.find(candidate => candidate.id === modelId)

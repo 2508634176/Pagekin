@@ -6,6 +6,7 @@ export type WorkflowResourceKind =
   | 'character-roster'
   | 'continuity'
   | 'chapter-summary'
+  | 'knowledge-document'
 
 export const FINALIZATION_SHARED_WRITE_RESOURCE_KINDS = Object.freeze([
   'character-roster',

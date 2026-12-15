@@ -98,7 +98,7 @@ describe('chapter lifecycle deletion IPC', () => {
       ['参考小说应保留红帆'],
       undefined,
       undefined,
-      { corpusKind: 'reference', replacementMode: 'stable-id' },
+      { corpusKind: 'reference' },
     )
   })
 

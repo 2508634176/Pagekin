@@ -184,7 +184,7 @@ describe('知识库向量维度', () => {
     ])
   })
 
-  it('替换同名文档时清理旧的文档元数据', async () => {
+  it('替换点名的旧文档时清理它的文档元数据', async () => {
     const projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), 'ai-novel-vector-superseded-document-'))
     projects.push(projectPath)
     prepareCanonicalStorageFixture(projectPath)
@@ -200,7 +200,10 @@ describe('知识库向量维度', () => {
       'new-document',
       'same-name.txt',
       ['新文档正文'],
-    )).resolves.toEqual({ success: true, chunkCount: 1 })
+      undefined,
+      undefined,
+      { supersedes: document => document.id === 'old-document' },
+    )).resolves.toEqual({ success: true, chunkCount: 1, removed: ['old-document'] })
 
     await expect(listDocuments(projectPath)).resolves.toEqual([
       expect.objectContaining({ id: 'new-document', fileName: 'same-name.txt' }),
@@ -342,9 +345,9 @@ describe('知识库向量维度', () => {
     await expect(removeDocument(projectPath, 'postcondition-document')).resolves.toBe(false)
     vi.restoreAllMocks()
     await expect(getDocumentIntegrity(projectPath, 'postcondition-document')).resolves.toMatchObject({
-      complete: false,
-      chunkCount: 0,
-      embeddingGenerations: [expect.objectContaining({ chunkCount: 1, complete: false })],
+      complete: true,
+      chunkCount: 1,
+      embeddingGenerations: [expect.objectContaining({ chunkCount: 1, complete: true })],
     })
     await expect(removeDocument(projectPath, 'postcondition-document')).resolves.toBe(true)
     await expect(getDocumentIntegrity(projectPath, 'postcondition-document')).resolves.toBeNull()
