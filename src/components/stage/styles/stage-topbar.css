@@ -176,6 +176,7 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  line-height: 1.5;
 }
 
 .stage-capsule-cue {
@@ -456,5 +457,11 @@
 
   .stage-capsule {
     max-width: 200px;
+  }
+}
+
+@media (min-width: 1200px) {
+  .stage-capsule[data-kind='tidy'] {
+    max-width: 320px;
   }
 }

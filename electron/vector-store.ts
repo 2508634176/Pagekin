@@ -1,6 +1,7 @@
 import { ignoreFailureSync } from '../src/shared/ignore-failure'
 import { assertKnowledgeSourceIdle, withKnowledgeSourceGate } from './services/knowledge-source-gate'
 import { knowledgeFailureCode } from './services/knowledge-base-failure'
+import { tidyKnowledgeTables } from './services/knowledge-tidy'
 import type * as lancedb from '@lancedb/lancedb'
 import { openLanceDatabase } from './lance-database'
 import { Field, FixedSizeList as ArrowFixedSizeList, Float32, Int32, Utf8, Schema as ArrowSchema } from 'apache-arrow'
@@ -369,7 +370,7 @@ function validateVectorsForChunks(chunks: readonly unknown[], vectors?: unknown)
     }
     const values: number[] = []
     for (const value of vector) {
-      if (typeof value !== 'number' || !Number.isFinite(value)) {
+      if (typeof value !== 'number' || !Number.isFinite(Math.fround(value))) {
         return { error: 'EMBEDDING_RESPONSE_INVALID' }
       }
       values.push(value)
@@ -726,21 +727,27 @@ async function compensateEmbeddingWrite(
   }
 }
 
+async function idsWithVectors(db: lancedb.Connection, space: EmbeddingSpace): Promise<unknown[]> {
+  const table = await db.openTable(space.tableName)
+  if (await vectorDimensionFromTable(table) !== space.vectorDimension) return []
+  const rows = await table.query().where('vector IS NOT NULL').select(['id']).toArray()
+  return rows.map(row => (row as { id?: unknown }).id)
+}
+
 async function completeForCanonicalTable(
   db: lancedb.Connection,
   space: EmbeddingSpace,
 ): Promise<boolean> {
   const canonicalRows = await (await db.openTable(TABLE_NAME)).query().select(['id']).toArray()
-  const vectorRows = await (await db.openTable(space.tableName)).query().select(['id', 'vector']).toArray()
   const canonicalIds = canonicalRows.map(row => (row as { id?: unknown }).id)
-  const vectorIds = vectorRows.map(row => (row as { id?: unknown }).id)
+  const vectorIds = await idsWithVectors(db, space)
   if (
-    canonicalRows.length !== vectorRows.length
+    canonicalIds.length !== vectorIds.length
+    || await (await db.openTable(space.tableName)).countRows() !== vectorIds.length
     || canonicalIds.some(id => typeof id !== 'string' || !id)
     || vectorIds.some(id => typeof id !== 'string' || !id)
     || new Set(canonicalIds).size !== canonicalIds.length
     || new Set(vectorIds).size !== vectorIds.length
-    || vectorRows.some(row => !vectorIsUsable((row as { vector?: unknown }).vector, space.vectorDimension))
   ) {
     return false
   }
@@ -967,6 +974,7 @@ export async function appendPlannedEmbeddings(
         .filter(record => vectors.has(record.id) && plannedText.get(record.id) === record.text)
         .map(record => ({ ...record, vector: vectors.get(record.id)! }))
       await appendCompatibleRecords(await db.openTable(active.tableName), records)
+      await tidyTables(projectPath, 'vectors')
       return { success: true, count: records.length, stillMissing: lacking.length - records.length }
     } catch (error) {
       return { success: false, count: 0, error: knowledgeFailureCode(error) }
@@ -1216,6 +1224,13 @@ export async function addChunks(
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => addChunksInternal(projectPath, docId, fileName, chunks, embedding, filePath, metadata))
 }
 
+function tidyTables(projectPath: string, written: 'text-and-vectors' | 'vectors'): Promise<void> {
+  return tidyKnowledgeTables(projectPath, () => getConnection(projectPath), names => ({
+    text: written === 'vectors' ? [] : [TABLE_NAME, DOCS_TABLE_NAME],
+    vectors: names.filter(name => name.startsWith(EMBEDDING_TABLE_PREFIX)),
+  }))
+}
+
 async function addChunksInternal(
   projectPath: string,
   docId: string,
@@ -1323,6 +1338,7 @@ async function addChunksInternal(
         console.warn('[AI Novel VectorStore] 新文档已保存，旧文档清理未完成:', error)
       }
     }
+    await tidyTables(projectPath, 'text-and-vectors')
     return { success: true, chunkCount: chunks.length, ...(removed ? { removed } : {}) }
   } catch (error) {
     if (rollbackRequired && db) {
@@ -1370,6 +1386,7 @@ export async function replaceDocumentChunks(projectPath: string, docId: string, 
         await documents.update({ where: `id = '${docId.replace(/'/g, "''")}'`, values: { chunkCount: chunks.length } })
         writeKnowledgeCopy(getProjectDataRoot(projectPath), docId, { ...copy, indexedHash: contentHash(copy.content), indexDirty: false })
       })
+      await tidyTables(projectPath, 'text-and-vectors')
       return { success: true, chunkCount: chunks.length }
     } catch (error) {
       return { success: false, chunkCount: 0, error: knowledgeFailureCode(error) }
@@ -1979,12 +1996,7 @@ function indexedSpaceForIdentity(registry: EmbeddingSpaceRegistry, identity: Kno
 
 async function vectorisedIdsForSpace(db: lancedb.Connection, space: EmbeddingSpace | undefined): Promise<Set<string>> {
   if (!space) return new Set()
-  const rows = await (await db.openTable(space.tableName)).query().select(['id', 'vector']).toArray()
-  return new Set(
-    rows
-      .filter(row => vectorIsUsable((row as { vector?: unknown }).vector, space.vectorDimension))
-      .map(row => (row as { id: string }).id),
-  )
+  return new Set(await idsWithVectors(db, space) as string[])
 }
 
 async function missingCanonicalRows(

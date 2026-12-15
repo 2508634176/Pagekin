@@ -16,7 +16,7 @@ vi.mock('electron', () => ({
   dialog: { showOpenDialog: vi.fn() },
   ipcMain: { handle: vi.fn((channel: string, handler: IpcHandler) => { mocks.handlers.set(channel, handler) }) },
 }))
-vi.mock('../../database', () => ({ getCurrentProjectPath: mocks.currentProjectPath }))
+vi.mock('../../database', () => ({ getCurrentProjectPath: mocks.currentProjectPath, onProjectDatabaseBeforeClose: vi.fn() }))
 vi.mock('../../services/project-access', () => ({
   projectAccess: { assertCurrentProjectContext: vi.fn(() => ({ rootPath: 'C:/projects/A' })) },
 }))

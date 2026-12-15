@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { app, BrowserWindow } from 'electron'
 import { handle } from '../ipc/handle'
 import { showOpenDialogInLastDirectory } from '../utils/remembered-dialog'
 import type { IpcMainInvokeEvent } from 'electron'
@@ -19,7 +19,8 @@ import type { ImportRunExecutionAuthority } from '../../src/shared/import-run'
 import { knowledgeBaseLoader } from '../services/knowledge-base-loader'
 import { knowledgeFailureCode } from '../services/knowledge-base-failure'
 import { mainT, mainText } from '../i18n'
-import { getCurrentProjectPath } from '../database'
+import { getCurrentProjectPath, onProjectDatabaseBeforeClose } from '../database'
+import { onKnowledgeTidyProgress, requestKnowledgeTidyStop } from '../services/knowledge-tidy'
 import { projectAccess } from '../services/project-access'
 import { assertRequiredExpectedProjectPath } from '../utils/project-context'
 import { externalFileGrants } from '../services/external-file-grant-service'
@@ -377,6 +378,18 @@ export function registerKBController() {
         activeVectorDimension: stats.vectorDimension,
       }
     })
+  })
+
+  onKnowledgeTidyProgress(update => {
+    for (const target of BrowserWindow.getAllWindows()) {
+      if (!target.isDestroyed() && !target.webContents.isDestroyed()) target.webContents.send('kb:tidy-progress', update)
+    }
+  })
+  onProjectDatabaseBeforeClose(({ projectPath }) => { requestKnowledgeTidyStop(projectPath) })
+
+  registerKnowledgeBaseHandler('kb:tidy-stop', (_event, expectedProjectPath: string) => {
+    requestKnowledgeTidyStop(requireProjectPath(expectedProjectPath))
+    return { success: true }
   })
 
   registerKnowledgeBaseHandler('kb:backfill-vectors', async (_event, expectedProjectPath: string) => {

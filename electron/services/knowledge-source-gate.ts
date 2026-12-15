@@ -10,6 +10,10 @@ export function assertKnowledgeSourceIdle(projectStorageRoot: string): void {
   if (tails.has(key) && !held.getStore()?.get(key)?.active) throw new Error('GENERATION_KNOWLEDGE_BUSY')
 }
 
+export function outsideKnowledgeSourceGate<T>(operation: () => T): T {
+  return held.run(new Map(), operation)
+}
+
 export async function withKnowledgeSourceGate<T>(projectStorageRoot: string, operation: () => T | Promise<T>): Promise<T> {
   const key = normalized(projectStorageRoot)
   if (held.getStore()?.get(key)?.active) return operation()

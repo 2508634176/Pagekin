@@ -19,7 +19,7 @@ vi.mock('electron', () => ({
   },
 }))
 
-vi.mock('../../database', () => ({ getCurrentProjectPath: () => 'C:/projects/A' }))
+vi.mock('../../database', () => ({ getCurrentProjectPath: () => 'C:/projects/A', onProjectDatabaseBeforeClose: vi.fn() }))
 vi.mock('../../services/project-access', () => ({
   projectAccess: { assertCurrentProjectContext: () => ({ rootPath: 'C:/projects/A' }) },
 }))

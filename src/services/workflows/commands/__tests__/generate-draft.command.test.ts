@@ -930,6 +930,26 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     })
   })
 
+  it.each([
+    ['zh-CN', undefined, '正在查资料'],
+    ['en-US', undefined, 'Looking up reference material'],
+    ['en-US', 'ja-JP', '資料を調べています'],
+  ] as const)('查资料期间说明在查资料，查完收起（%s %s）', async (uiLocale, interfaceLocale, expected) => {
+    const f = setup({ runtime: fakeOutcomes(), wordsTarget: 900, mainDefault: true, uiLocale, interfaceLocale })
+    f.context.generationModelId = '合成模型'
+    let shown: string | undefined
+    f.callbacks.setActivityText = text => { shown = text }
+    const during: Record<string, string | undefined> = {}
+    const original = f.invoke.getMockImplementation()!
+    f.invoke.mockImplementation(async (channel, ...args) => {
+      during[channel] = shown
+      if (channel === 'generation:begin') throw new Error('STOP_AFTER_BEGIN')
+      return original(channel, ...args)
+    })
+    await expect(f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })).rejects.toThrow('STOP_AFTER_BEGIN')
+    expect([during['generation:prepare-draft-context'], during['generation:begin']]).toEqual([expected, undefined])
+  })
+
   it('没有显式模型时按写稿环节的模型准备上下文并开跑', async () => {
     const f = setup({ runtime: fakeOutcomes(), wordsTarget: 900, mainDefault: true })
     const originalLLM = useLLMStore.getState()
