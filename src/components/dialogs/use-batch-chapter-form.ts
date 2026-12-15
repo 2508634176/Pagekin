@@ -31,6 +31,7 @@ import {
 } from '../../services/chapter-write-launch'
 import { failureText, displayedErrorMessage } from '../../i18n/app-errors'
 import { translate } from '../../i18n/core'
+import { useProcessingWait } from '../../hooks/use-processing-wait'
 
 export interface BatchChapterProps {
   isOpen: boolean
@@ -51,8 +52,8 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
     normalizeChapterWordsTarget(currentProject?.novelConfig.wordsPerChapter)
   ))
   const [error, setError] = useState<string | null>(null)
-  const [pendingNote, setPendingNote] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
+  const processing = useProcessingWait()
   const [completionMode, setCompletionMode] = useState<BatchChapterCompletionMode>('draft_review')
   const [confirmingAutoFinalize, setConfirmingAutoFinalize] = useState(false)
   const [authoritativeStart, setAuthoritativeStart] = useState<number | null>(null)
@@ -111,11 +112,11 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
       })
   }, [currentProject, isOpen])
 
-  const handleStart = async (ignoreFindingsOnce = false) => {
+  const handleStart = async (ignoreFindingsOnce = false, queued?: { start: number; signal: AbortSignal }) => {
     const projectSession = captureProjectSession(currentProject)
     if (!projectSession) return
     const projectPath = projectSession.projectPath
-    setPendingNote(null)
+    const gone = () => !isProjectSessionCurrent(projectSession) || Boolean(queued?.signal.aborted)
     if (completionMode === 'auto_finalize' && !confirmingAutoFinalize) {
       setConfirmingAutoFinalize(true)
       setError(null)
@@ -132,10 +133,20 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
     setStarting(true)
     try {
       const { next: frozenStart, gaps: frozenGaps } = await readWritableChapters(projectSession, locale)
-      if (!isProjectSessionCurrent(projectSession)) return
+      if (gone()) return
+      const shownStart = queued?.start ?? authoritativeStart
       setAuthoritativeStart(frozenStart)
       setGaps(frozenGaps)
       setAuthorityError(null)
+      if (shownStart !== null && frozenStart !== shownStart) {
+        setConfirmingAutoFinalize(false)
+        setError(text(
+          `起始章已变成第 ${frozenStart} 章，请确认后再开始。`,
+          `The batch now starts at Chapter ${frozenStart}. Check the range, then start again.`,
+          `開始章が第${frozenStart}章に変わりました。範囲を確認してから開始してください。`,
+        ))
+        return
+      }
       const frozenCompletionMode = completionMode
       const frozenLocale = locale
       const frozenChapterCount = normalizedCount
@@ -154,7 +165,7 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
           projectPath,
         )),
       )
-      if (!isProjectSessionCurrent(projectSession)) return
+      if (gone()) return
       const missingChapter = blueprints.findIndex((blueprint) => !blueprint)
       if (missingChapter >= 0) {
         const chapterNumber = chapterNumbers[missingChapter]
@@ -172,11 +183,11 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
             projectSession,
             blueprints.filter((blueprint): blueprint is NonNullable<typeof blueprint> => !!blueprint),
           )
-          if (!isProjectSessionCurrent(projectSession)) return
+          if (gone()) return
           setConsistencyPreflight(preflight)
           if (preflight.findings.length > 0) return
         } catch {
-          if (!isProjectSessionCurrent(projectSession)) return
+          if (gone()) return
           addLog('info', text(
             '一致性证据暂时不可用；本次批量创作仍会继续。',
             'Continuity evidence is temporarily unavailable; batch writing will continue.',
@@ -186,12 +197,18 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
       }
       setConsistencyPreflight(null)
 
-      if (!isProjectSessionCurrent(projectSession)) return
+      if (gone()) return
       const guard = await guardChapterWriting(frozenStart, projectPath, projectSession)
-      if (!isProjectSessionCurrent(projectSession)) return
-      if (guard.pending) {
+      if (gone()) return
+      if (guard.processing) {
         setError(null)
-        setPendingNote(guard.note ? failureText(currentInterfaceLocale(), { note: guard.note }) : null)
+        const waited = await processing.waitFor(projectSession, guard.processing)
+        if (!waited) return
+        if ('unfinished' in waited) {
+          setError(failureText(currentInterfaceLocale(), { note: waited.unfinished }))
+          return
+        }
+        await handleStart(ignoreFindingsOnce, { start: queued?.start ?? frozenStart, signal: waited.signal })
         return
       }
       if (!guard.ok) {
@@ -226,6 +243,7 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
         setError(workflowResourceConflictMessage(frozenLocale, conflict.title))
         return
       }
+      if (gone()) return
       void startWorkflow(workflow)
       navigate({ kind: 'run', facet: 'tasks' })
       addLog('info', frozenCompletionMode === 'draft_review'
@@ -237,7 +255,7 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
           : `已启动批量自动定稿：第${frozenStart}–${frozenEnd}章（共${frozenChapterCount}章）`))
       onClose()
     } catch (cause) {
-      if (!isProjectSessionCurrent(projectSession)) return
+      if (gone()) return
       const message = displayedErrorMessage(currentInterfaceLocale(), cause)
       if (cause && typeof cause === 'object' && 'code' in cause && cause.code === 'AUTHORITATIVE_CHAPTER_SEQUENCE_INVALID') {
         setGaps([])
@@ -283,7 +301,7 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
   }
 
   return {
-    text, currentProject, chapterCount, setChapterCount, chapterWordsTarget, setChapterWordsTarget, error, setError, pendingNote, starting,
+    text, currentProject, chapterCount, setChapterCount, chapterWordsTarget, setChapterWordsTarget, error, setError, waitingFor: processing.waitingFor, starting,
     completionMode, setCompletionMode, confirmingAutoFinalize, setConfirmingAutoFinalize, authorityError, authorityLoading,
     consistencyPreflight, generationModels, selectedGenerationModelId, setGenerationModelId, modelSelectionError,
     normalizedCount, start, end, gaps, handleStart, saveArrangement, revokeArrangement,

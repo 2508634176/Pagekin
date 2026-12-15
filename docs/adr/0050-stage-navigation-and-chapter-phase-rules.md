@@ -177,4 +177,4 @@
 ### `src/services/chapter-write-launch.ts`
 
 - `kind: 'authority-error'`：读不出权威定稿序列，不能确定下一章。
-- `kind: 'pending'`：上一章还在整理，稍后就能写，不是出错。
+- `kind: 'processing'`（带 `chapterNumber`）：上一章还在整理，不是出错。写作弹层和批量创作据此排队，等该章的定稿运行正常结束再整条重跑启动；运行被取消或失败、整理步骤没完成、作者取消或离开时不开写。

@@ -4,13 +4,14 @@ import { clsx } from 'clsx'
 import { Button } from '../../ui/Button'
 import type { useAnchoredLayer } from '../../ui/use-anchored-layer'
 
-export default function SplitAction({ layer, label, icon, onRun, disabled, busy, optionsLabel, popoverClassName, children }: {
+export default function SplitAction({ layer, label, icon, onRun, disabled, busy, optionsDisabled, optionsLabel, popoverClassName, children }: {
   layer: ReturnType<typeof useAnchoredLayer>
   label: string
   icon: ReactNode
   onRun: () => void
   disabled?: boolean
   busy?: boolean
+  optionsDisabled?: boolean
   optionsLabel: string
   popoverClassName: string
   children: ReactNode
@@ -31,6 +32,7 @@ export default function SplitAction({ layer, label, icon, onRun, disabled, busy,
         variant="primary"
         className="pi-split-toggle"
         aria-label={optionsLabel}
+        disabled={optionsDisabled}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={open ? layerId : undefined}
