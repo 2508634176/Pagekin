@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import { BookOpen, FileText, FileUp, Library, RefreshCw, Search, X } from 'lucide-react'
 import type { KBDocument } from '../../../services/knowledge-service'
 import type { ModelProfile } from '../../../shared/ipc-channels'
+import type { PlanningImportConflict, SameNameChoice } from '../../../shared/planning-import'
 import { countDraftUnits } from '../../../shared/draft-units'
 import type { KnowledgeDocumentRole } from '../../../shared/knowledge-document-role'
 import { registerEditorExitSaveHandler, useEditorStore, type KnowledgeDraft } from '../../../stores/editor-store'
@@ -17,6 +18,7 @@ import { Notice } from '../../ui/Notice'
 import { SegmentedControl } from '../../ui/SegmentedControl'
 import { InkDialog } from '../InkDialog'
 import { commandLabel } from '../shortcut-keys'
+import { SameNameDialog } from './SameNameDialog'
 import { highlight } from './search-highlight'
 import { EMPTY_DRAFT, useKnowledgeBase } from './use-knowledge-base'
 import { pluralEn } from '../../../shared/plural-en'
@@ -28,9 +30,27 @@ function documentName(document: KBDocument): string {
   return document.fileName.replace(/\.[^.]+$/, '')
 }
 
-interface PendingExtraction {
-  model: ModelProfile
-  resolve: (send: boolean) => void
+function useQuestion<Subject, Answer>(answerWhenLeft: Answer) {
+  const [subject, setSubject] = useState<Subject | null>(null)
+  const settle = useRef<((answer: Answer) => void) | null>(null)
+  const mounted = useRef(false)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      settle.current?.(answerWhenLeft)
+    }
+  }, [answerWhenLeft])
+  const ask = (next: Subject) => new Promise<Answer>(resolve => {
+    if (!mounted.current) return resolve(answerWhenLeft)
+    settle.current = resolve
+    setSubject(next)
+  })
+  const answer = (given: Answer) => {
+    settle.current?.(given)
+    setSubject(null)
+  }
+  return { subject, ask, answer }
 }
 
 export default function StageKnowledge({ tabId }: { tabId: string }) {
@@ -45,7 +65,8 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
   const [shelf, setShelf] = useState<KnowledgeDocumentRole>('author-material')
   const [pendingDocId, setPendingDocId] = useState<string | null>(null)
   const [clearOpen, setClearOpen] = useState(false)
-  const [extraction, setExtraction] = useState<PendingExtraction | null>(null)
+  const sameName = useQuestion<PlanningImportConflict[], SameNameChoice>('cancel')
+  const extraction = useQuestion<ModelProfile, boolean>(false)
   const saveRef = useRef(kb.saveDocument)
   useEffect(() => { saveRef.current = kb.saveDocument })
   useEffect(() => {
@@ -108,11 +129,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
     kb.clearResults()
   }
 
-  const startImport = () => void kb.importPlanningMaterials(model => new Promise<boolean>(resolve => setExtraction({ model, resolve })))
-  const answerExtraction = (send: boolean) => {
-    extraction?.resolve(send)
-    setExtraction(null)
-  }
+  const startImport = () => void kb.importPlanningMaterials(sameName.ask, extraction.ask)
 
   const openSettings = () => navigate({ kind: 'settings', section: 'embedding' })
 
@@ -335,22 +352,23 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
             if (session) void kb.clearAll(session)
           }}
         />
+        <SameNameDialog conflicts={sameName.subject} onChoose={sameName.answer} />
         <InkDialog
-          open={extraction !== null}
-          onOpenChange={open => { if (!open) answerExtraction(false) }}
+          open={extraction.subject !== null}
+          onOpenChange={open => { if (!open) extraction.answer(false) }}
           title={text('把资料发给模型提取角色卡？', 'Send the material to extract character cards?', '資料をモデルに送信して人物カードを抽出しますか？')}
           description={text('资料已存进这部作品的本地知识库。', 'The material is now stored in this book’s local knowledge base.', '資料はこの作品のローカルのナレッジベースに保存されました。')}
           footer={(
             <>
-              <Button variant="secondary" onClick={() => answerExtraction(false)}>{text('取消', 'Cancel', 'キャンセル')}</Button>
-              <Button variant="primary" onClick={() => answerExtraction(true)}>{text('发送并提取', 'Send and extract', '送信して抽出')}</Button>
+              <Button variant="secondary" onClick={() => extraction.answer(false)}>{text('取消', 'Cancel', 'キャンセル')}</Button>
+              <Button variant="primary" onClick={() => extraction.answer(true)}>{text('发送并提取', 'Send and extract', '送信して抽出')}</Button>
             </>
           )}
         >
           <p className="pi-dialog-text">{text(
-            `继续的话，本次选中的全部文字会发给「${extraction?.model.name ?? ''}」（${extraction?.model.modelName ?? ''}，${extraction?.model.baseUrl ?? ''}），用来提取可编辑的角色卡。`,
-            `If you continue, all selected text is sent to “${extraction?.model.name ?? ''}” (${extraction?.model.modelName ?? ''}, ${extraction?.model.baseUrl ?? ''}) to extract editable character cards.`,
-            `続けると、今回選択した全文を「${extraction?.model.name ?? ''}」（${extraction?.model.modelName ?? ''}、${extraction?.model.baseUrl ?? ''}）に送信し、編集可能な人物カードを抽出します。`,
+            `继续的话，本次选中的全部文字会发给「${extraction.subject?.name ?? ''}」（${extraction.subject?.modelName ?? ''}，${extraction.subject?.baseUrl ?? ''}），用来提取可编辑的角色卡。`,
+            `If you continue, all selected text is sent to “${extraction.subject?.name ?? ''}” (${extraction.subject?.modelName ?? ''}, ${extraction.subject?.baseUrl ?? ''}) to extract editable character cards.`,
+            `続けると、今回選択した全文を「${extraction.subject?.name ?? ''}」（${extraction.subject?.modelName ?? ''}、${extraction.subject?.baseUrl ?? ''}）に送信し、編集可能な人物カードを抽出します。`,
           )}</p>
         </InkDialog>
       </div>

@@ -169,11 +169,13 @@ export function writeKnowledgeCopy(projectStorageRoot: string, docId: string, co
   }
 }
 
+export function knowledgeCopyIndexed(copy: KnowledgeCopy): boolean {
+  return !copy.indexDirty && contentHash(copy.content) === copy.indexedHash
+}
+
 function indexMatchesCopy(text: string): boolean {
-  try {
-    const copy = parseKnowledgeCopy(text)
-    return !copy.indexDirty && contentHash(copy.content) === copy.indexedHash
-  } catch { return false }
+  try { return knowledgeCopyIndexed(parseKnowledgeCopy(text)) }
+  catch { return false }
 }
 
 async function copyIndexCurrent(file: string): Promise<boolean> {
@@ -1036,17 +1038,15 @@ async function pruneSupersededDocuments(
   db: lancedb.Connection,
   projectPath: string,
   docInfo: DocumentInfo,
-): Promise<void> {
+  supersedes: (document: DocumentInfo) => boolean,
+): Promise<string[]> {
   const docsTable = await db.openTable(DOCS_TABLE_NAME)
   try {
     const fileName = docInfo.fileName.replace(/'/g, "''")
-    const docId = docInfo.id.replace(/'/g, "''")
     const corpusKind = docInfo.corpusKind.replace(/'/g, "''")
-    const old = await docsTable.query()
-      .filter(`\`fileName\` = '${fileName}' AND \`corpusKind\` = '${corpusKind}' AND id != '${docId}'`)
-      .select(['id']).toArray()
-    const oldIds = new Set(old.map(row => String(row.id)))
-    const knownIds = new Set((await docsTable.query().select(['id']).toArray()).map(row => String(row.id)))
+    const documents = (await docsTable.query().toArray()).map(documentFromRow)
+    const oldIds = new Set(documents.filter(document => document.id !== docInfo.id && supersedes(document)).map(document => document.id))
+    const knownIds = new Set(documents.map(document => document.id))
     const chunks = await db.openTable(TABLE_NAME)
     try {
       const sameSource = await chunks.query()
@@ -1059,11 +1059,9 @@ async function pruneSupersededDocuments(
           && typeof row.importedAt === 'string' && row.importedAt <= docInfo.importedAt)) oldIds.add(id)
       }
     } finally { chunks.close() }
-    for (const id of oldIds) {
-      if (!await removeDocumentInternal(projectPath, id)) {
-        throw new Error('SUPERSEDED_KNOWLEDGE_CLEANUP_FAILED')
-      }
-    }
+    const removed: string[] = []
+    for (const id of oldIds) if (await removeDocumentInternal(projectPath, id)) removed.push(id)
+    return removed
   } finally { docsTable.close() }
 }
 
@@ -1106,9 +1104,9 @@ export async function addChunks(
     chapterTitle?: string
     corpusKind?: KnowledgeCorpusKind
     materialRole?: KnowledgeMaterialRole
-    replacementMode?: 'by-file-name' | 'stable-id'
+    supersedes?: (document: DocumentInfo) => boolean
   },
-): Promise<{ success: boolean; chunkCount: number; error?: string }> {
+): Promise<{ success: boolean; chunkCount: number; removed?: string[]; error?: string }> {
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => addChunksInternal(projectPath, docId, fileName, chunks, embedding, filePath, metadata))
 }
 
@@ -1124,9 +1122,9 @@ async function addChunksInternal(
     chapterTitle?: string
     corpusKind?: KnowledgeCorpusKind
     materialRole?: KnowledgeMaterialRole
-    replacementMode?: 'by-file-name' | 'stable-id'
+    supersedes?: (document: DocumentInfo) => boolean
   },
-): Promise<{ success: boolean; chunkCount: number; error?: string }> {
+): Promise<{ success: boolean; chunkCount: number; removed?: string[]; error?: string }> {
   if (!validateChunks(chunks)) {
     return { success: false, chunkCount: 0, error: 'KNOWLEDGE_BASE_CHUNKS_INVALID' }
   }
@@ -1213,12 +1211,13 @@ async function addChunksInternal(
 
     rollbackRequired = false
 
-    if (metadata?.replacementMode !== 'stable-id') {
-      try { await pruneSupersededDocuments(db, projectPath, docInfo) }
-      catch (error) { console.warn('[AI Novel VectorStore] 新文档已保存，旧文档清理未完成:', error) }
+    if (!metadata?.supersedes) return { success: true, chunkCount: chunks.length }
+    try {
+      return { success: true, chunkCount: chunks.length, removed: await pruneSupersededDocuments(db, projectPath, docInfo, metadata.supersedes) }
+    } catch (error) {
+      console.warn('[AI Novel VectorStore] 新文档已保存，旧文档清理未完成:', error)
+      return { success: true, chunkCount: chunks.length, removed: [] }
     }
-
-    return { success: true, chunkCount: chunks.length }
   } catch (error) {
     if (rollbackRequired && db) {
       await rollbackCurrentWrite(db, chunkIds, docId)
@@ -1231,37 +1230,46 @@ async function addChunksInternal(
   }
 }
 
+async function changeTablesOrRestore<T>(db: lancedb.Connection, names: Iterable<string>, change: (tables: lancedb.Table[]) => Promise<T>): Promise<T> {
+  const opened: Array<{ table: lancedb.Table; version: number }> = []
+  try {
+    for (const name of names) {
+      const table = await db.openTable(name)
+      opened.push({ table, version: await table.version() })
+    }
+    return await change(opened.map(({ table }) => table))
+  } catch (error) {
+    for (const { table, version } of opened.reverse()) {
+      try { await table.checkout(version); await table.restore() }
+      catch (rollbackError) { console.error('[AI Novel VectorStore] 恢复改动前的知识库表失败:', rollbackError) }
+    }
+    throw error
+  } finally { for (const { table } of opened) table.close() }
+}
+
 export async function replaceDocumentChunks(projectPath: string, docId: string, chunks: string[], copy: KnowledgeCopy): Promise<{ success: boolean; chunkCount: number; error?: string }> {
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
-    const opened: Array<{ table: lancedb.Table; version: number }> = []
     try {
       const db = await getConnection(projectPath)
       const names = await db.tableNames()
       const registry = await loadOrRegisterLegacyRegistry(projectPath, db, names)
-      for (const name of [TABLE_NAME, DOCS_TABLE_NAME, ...names.filter(name => name.startsWith(EMBEDDING_TABLE_PREFIX))]) {
-        const table = await db.openTable(name)
-        opened.push({ table, version: await table.version() })
-      }
-      const [canonical, documents, ...vectors] = opened
       const filter = `\`docId\` = '${docId.replace(/'/g, "''")}'`
-      const previous = await canonical.table.query().filter(filter).toArray()
-      if (!previous.length || !validateChunks(chunks)) throw new Error('KNOWLEDGE_DOCUMENT_CHUNKS_MISSING')
-      const records = chunks.map((text, chunkIndex) => ({ ...previous[0], id: randomUUID(), text, chunkIndex, totalChunks: chunks.length }))
-      writeRegistry(projectPath, registryWithNoActiveGeneration(registry))
-      for (const { table } of vectors) await table.delete(filter)
-      await canonical.table.mergeInsert('id').whenNotMatchedInsertAll()
-        .whenNotMatchedBySourceDelete({ where: filter })
-        .execute(recordsForSchema(records, await canonical.table.schema()))
-      await documents.table.update({ where: `id = '${docId.replace(/'/g, "''")}'`, values: { chunkCount: chunks.length } })
-      writeKnowledgeCopy(getProjectDataRoot(projectPath), docId, { ...copy, indexedHash: contentHash(copy.content), indexDirty: false })
+      await changeTablesOrRestore(db, [TABLE_NAME, DOCS_TABLE_NAME, ...names.filter(name => name.startsWith(EMBEDDING_TABLE_PREFIX))], async ([canonical, documents, ...vectors]) => {
+        const previous = await canonical.query().filter(filter).toArray()
+        if (!previous.length || !validateChunks(chunks)) throw new Error('KNOWLEDGE_DOCUMENT_CHUNKS_MISSING')
+        const records = chunks.map((text, chunkIndex) => ({ ...previous[0], id: randomUUID(), text, chunkIndex, totalChunks: chunks.length }))
+        writeRegistry(projectPath, registryWithNoActiveGeneration(registry))
+        for (const table of vectors) await table.delete(filter)
+        await canonical.mergeInsert('id').whenNotMatchedInsertAll()
+          .whenNotMatchedBySourceDelete({ where: filter })
+          .execute(recordsForSchema(records, await canonical.schema()))
+        await documents.update({ where: `id = '${docId.replace(/'/g, "''")}'`, values: { chunkCount: chunks.length } })
+        writeKnowledgeCopy(getProjectDataRoot(projectPath), docId, { ...copy, indexedHash: contentHash(copy.content), indexDirty: false })
+      })
       return { success: true, chunkCount: chunks.length }
     } catch (error) {
-      for (const { table, version } of opened.reverse()) {
-        try { await table.checkout(version); await table.restore() }
-        catch (rollbackError) { console.error('[AI Novel VectorStore] 恢复重建前索引失败:', rollbackError) }
-      }
       return { success: false, chunkCount: 0, error: knowledgeFailureCode(error) }
-    } finally { for (const { table } of opened) table.close() }
+    }
   })
 }
 
@@ -1274,45 +1282,23 @@ async function removeDocumentInternal(projectPath: string, docId: string): Promi
     const db = await getConnection(projectPath)
     const tableNames = await db.tableNames()
     const registry = await loadOrRegisterLegacyRegistry(projectPath, db, tableNames)
+    const known = new Set([TABLE_NAME, DOCS_TABLE_NAME, ...registry.spaces.map(space => space.tableName)])
+    const targets = tableNames.filter(name => known.has(name) || name.startsWith(EMBEDDING_TABLE_PREFIX))
     const escapedId = docId.replace(/'/g, "''")
-    const targets = new Set<string>([
-      TABLE_NAME,
-      ...tableNames.filter(tableName => tableName.startsWith(EMBEDDING_TABLE_PREFIX)),
-      ...registry.spaces.map(space => space.tableName),
-    ])
-    for (const tableName of targets) {
-      if (tableNames.includes(tableName)) await (await db.openTable(tableName)).delete(`\`docId\` = '${escapedId}'`)
-    }
-    const remainingTableNames = await db.tableNames()
-    const remainingTargets = new Set<string>([
-      TABLE_NAME,
-      ...remainingTableNames.filter(tableName => tableName.startsWith(EMBEDDING_TABLE_PREFIX)),
-      ...registry.spaces.map(space => space.tableName),
-    ])
-    for (const tableName of remainingTargets) {
-      if (!remainingTableNames.includes(tableName)) continue
-      const rows = await (await db.openTable(tableName)).query()
-        .filter(`\`docId\` = '${escapedId}'`)
-        .limit(1)
-        .toArray()
-      if (rows.length > 0) return false
-    }
-    if (remainingTableNames.includes(DOCS_TABLE_NAME)) {
-      await (await db.openTable(DOCS_TABLE_NAME)).delete(`id = '${escapedId}'`)
-    }
-    if (remainingTableNames.includes(DOCS_TABLE_NAME)) {
-      const rows = await (await db.openTable(DOCS_TABLE_NAME)).query()
-        .filter(`id = '${escapedId}'`)
-        .limit(1)
-        .toArray()
-      if (rows.length > 0) return false
-    }
-    fs.rmSync(knowledgeCopyPath(getProjectDataRoot(projectPath), docId), { force: true })
-    return true
+    await changeTablesOrRestore(db, targets, async tables => {
+      for (const [index, table] of tables.entries()) {
+        const filter = targets[index] === DOCS_TABLE_NAME ? `id = '${escapedId}'` : `\`docId\` = '${escapedId}'`
+        await table.delete(filter)
+        if (await table.countRows(filter) > 0) throw new Error('KNOWLEDGE_DOCUMENT_ROWS_REMAIN')
+      }
+    })
   } catch (error) {
     console.error('[AI Novel VectorStore] 删除失败:', error)
     return false
   }
+  try { fs.rmSync(knowledgeCopyPath(getProjectDataRoot(projectPath), docId), { force: true }) }
+  catch (error) { console.warn('[AI Novel VectorStore] 资料已删除，副本文件没删掉:', error) }
+  return true
 }
 
 export async function clearAll(projectPath: string): Promise<boolean> {
@@ -1453,6 +1439,10 @@ async function searchInternal(
     console.error('[AI Novel VectorStore] 检索失败:', error)
     return []
   } finally { documentsTable?.close() }
+}
+
+export async function readDocuments(projectPath: string): Promise<DocumentInfo[]> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => readDocumentsInternal(projectPath))
 }
 
 export async function listDocuments(projectPath: string): Promise<DocumentInfo[]> {
@@ -1681,22 +1671,32 @@ export async function verifyPortableKnowledgeSnapshot(projectStorageRoot: string
   ))
 }
 
+interface DocumentRow { id: string; fileName: string; importedAt: string; chunkCount: number; filePath?: string; corpusKind?: KnowledgeCorpusKind; materialRole?: unknown }
+
+function documentFromRow(row: DocumentRow): DocumentInfo {
+  return {
+    id: row.id,
+    fileName: row.fileName,
+    importedAt: row.importedAt,
+    chunkCount: row.chunkCount,
+    filePath: row.filePath || '',
+    corpusKind: row.corpusKind ?? 'unknown',
+    ...(isKnowledgeMaterialRole(row.materialRole) ? { materialRole: row.materialRole } : {}),
+  }
+}
+
+async function readDocumentsInternal(projectPath: string): Promise<DocumentInfo[]> {
+  const db = await getConnection(projectPath)
+  if (!(await db.tableNames()).includes(DOCS_TABLE_NAME)) return []
+  const table = await db.openTable(DOCS_TABLE_NAME)
+  await ensureCorpusKindColumn(table)
+  const rows = await table.query().toArray()
+  return rows.map(documentFromRow)
+}
+
 async function listDocumentsInternal(projectPath: string): Promise<DocumentInfo[]> {
   try {
-    const db = await getConnection(projectPath)
-    if (!(await db.tableNames()).includes(DOCS_TABLE_NAME)) return []
-    const table = await db.openTable(DOCS_TABLE_NAME)
-    await ensureCorpusKindColumn(table)
-    const rows = await table.query().toArray()
-    return rows.map((row: { id: string; fileName: string; importedAt: string; chunkCount: number; filePath?: string; corpusKind?: KnowledgeCorpusKind; materialRole?: unknown }) => ({
-      id: row.id,
-      fileName: row.fileName,
-      importedAt: row.importedAt,
-      chunkCount: row.chunkCount,
-      filePath: row.filePath || '',
-      corpusKind: row.corpusKind ?? 'unknown',
-      ...(isKnowledgeMaterialRole(row.materialRole) ? { materialRole: row.materialRole } : {}),
-    }))
+    return await readDocumentsInternal(projectPath)
   } catch {
     return []
   }

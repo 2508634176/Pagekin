@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
+import { cdp } from 'vitest/browser'
 import type { StoreApi } from 'zustand'
 
 import '../../../../index.css'
@@ -73,6 +74,7 @@ beforeEach(() => {
     if (channel === 'db:blueprint-get-all') return []
     if (channel === 'dialog:select-knowledge-files') return [{ grantId: 'grant-1', displayName: '守塔人小传.txt' }]
     if (channel === 'fs:grant-read-file') return { success: true, content: '守塔人姓周，在灯塔守了三十年。' }
+    if (channel === 'kb:planning-import-conflicts') return []
     throw new Error(`未配置调用：${channel}`)
   })
   Object.defineProperty(window, 'aiNovelAPI', { configurable: true, value: { invoke, on: () => () => {} } })
@@ -1130,6 +1132,217 @@ describe('知识库', () => {
     await vi.waitFor(() => expect(button(/检查并重建/)).toBeTruthy())
     await click(/检查并重建/)
     await vi.waitFor(() => expect(invoke.mock.calls.map(([channel]) => channel)).toContain('kb:backfill-vectors'))
+  })
+})
+
+describe('导入同名资料', () => {
+  const imports = () => invoke.mock.calls.filter(([channel]) => channel === 'kb:import-planning-text').map(([, text, name, , replaces]) => [text, name, replaces])
+  const opened = () => document.querySelector('[role="dialog"]')
+
+  async function importSameName(edited = false, importText: (fileName: string, replaces: Array<{ id: string }>) => unknown = (_fileName, replaces) =>
+    ({ success: true, docId: 'imported', chunkCount: 1, replaced: replaces.map(({ id }) => id) })) {
+    const plain = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'dialog:select-knowledge-files') return [{ grantId: 'new', displayName: '新资料.txt' }, { grantId: 'same', displayName: '车站档案.md' }]
+      if (channel === 'fs:grant-read-file') return { success: true, content: args[0] === 'same' ? '车站另一份档案' : '新的' }
+      if (channel === 'kb:planning-import-conflicts') return [{ materialIndex: 1, fileName: '车站档案.md', documents: [{ id: 'station', contentHash: 'station-1', importedAt: '2026-12-15T06:03:00.000Z', edited }] }]
+      if (channel === 'kb:import-planning-text') return importText(String(args[1]), args[3] as Array<{ id: string }>)
+      if (channel === 'skills:list-user') return []
+      if (channel === 'fs:check-exists') return false
+      return plain(channel, ...args)
+    })
+  }
+  const startImport = async () => {
+    await click('导入创作资料')
+    await vi.waitFor(() => expect(opened()?.textContent).toContain('知识库里已有同名资料'))
+  }
+
+  it('默认按钮是两份都留：不带替换指令', async () => {
+    await importSameName()
+    await renderPage()
+    await startImport()
+    expect(opened()!.querySelector('.pi-btn--primary')?.textContent).toBe('两份都留')
+    expect(opened()!.textContent).not.toContain('改过')
+    await click('两份都留')
+    await vi.waitFor(() => expect(imports()).toEqual([['新的', '新资料.txt', []], ['车站另一份档案', '车站档案.md', []]]))
+  })
+
+  it('替换旧的：只有撞名的那份带上旧资料的 id；正开着的旧资料收起，未保存的修改事先标出', async () => {
+    await importSameName()
+    await renderPage()
+    await click(/车站档案/)
+    await type(await editorArea(), `${copies.station}站台已封闭。`)
+    await startImport()
+    expect(opened()!.textContent).toContain('改过')
+    expect(opened()!.textContent).toContain('无法恢复')
+    await click('替换旧的')
+    await vi.waitFor(() => expect(imports()).toEqual([['新的', '新资料.txt', []], ['车站另一份档案', '车站档案.md', [{ id: 'station', contentHash: 'station-1' }]]]))
+    await vi.waitFor(() => expect(useEditorStore.getState().tabs.find(tab => tab.id === KB_TAB)?.knowledgeDraft?.docId ?? null).toBeNull())
+  })
+
+  it('两份都留时，正在改的旧资料和未保存的修改都还在', async () => {
+    await importSameName()
+    await renderPage()
+    await click(/车站档案/)
+    await type(await editorArea(), '改到一半')
+    await startImport()
+    await click('两份都留')
+    await vi.waitFor(() => expect(imports()).toHaveLength(2))
+    expect((await editorArea()).value).toBe('改到一半')
+  })
+
+  const openDraft = () => useEditorStore.getState().tabs.find(tab => tab.id === KB_TAB)?.knowledgeDraft
+
+  it('旧资料没删成时，打开的副本和未保存的修改都留着，并告诉作者没替换', async () => {
+    await importSameName(false, () => ({ success: true, docId: 'imported', chunkCount: 1, replaced: [] }))
+    const shown = vi.spyOn(toast, 'warning').mockImplementation(() => '')
+    await renderPage()
+    await click(/车站档案/)
+    await type(await editorArea(), '改到一半')
+    await startImport()
+    await click('替换旧的')
+    await vi.waitFor(() => expect(shown).toHaveBeenCalledWith('没能替换「车站档案.md」，两份都留着。'))
+    expect((await editorArea()).value).toBe('改到一半')
+  })
+
+  async function replaceWhileHeld() {
+    let finish!: (result: unknown) => void
+    await importSameName(false, fileName => fileName === '车站档案.md'
+      ? new Promise(resolve => { finish = resolve })
+      : { success: true, docId: 'imported', chunkCount: 1, replaced: [] })
+    await renderPage()
+    await click(/车站档案/)
+    await editorArea()
+    await startImport()
+    await click('替换旧的')
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+    return finish
+  }
+
+  it('替换进行中，正要被替换的那份不能改，离开再回来也一样；替换完就收起', async () => {
+    const finish = await replaceWhileHeld()
+    await vi.waitFor(async () => expect((await editorArea()).disabled).toBe(true))
+    await act(async () => root!.render(null))
+    await renderPage()
+    expect((await editorArea()).disabled).toBe(true)
+    await act(async () => finish({ success: true, docId: 'imported', chunkCount: 1, replaced: ['station'] }))
+    await vi.waitFor(() => expect(openDraft()?.docId ?? null).toBeNull())
+  })
+
+  for (const [outcome, result] of [
+    ['没替换成', { success: true, docId: 'imported', chunkCount: 1, replaced: [] }],
+    ['导入失败', { success: false, error: 'KNOWLEDGE_BASE_OPERATION_FAILED' }],
+  ] as const) {
+    it(`替换进行中锁住的那份，${outcome}后恢复可改`, async () => {
+      const finish = await replaceWhileHeld()
+      await vi.waitFor(async () => expect((await editorArea()).disabled).toBe(true))
+      await act(async () => finish(result))
+      await vi.waitFor(async () => expect((await editorArea()).disabled).toBe(false))
+    })
+  }
+
+  it('替换进行中，不在替换名单里的资料照常能改', async () => {
+    const finish = await replaceWhileHeld()
+    await click(/林舟人物小传/)
+    await vi.waitFor(() => expect(openDraft()?.copy).toBeTruthy())
+    expect((await editorArea()).disabled).toBe(false)
+    await act(async () => finish({ success: true, docId: 'imported', chunkCount: 1, replaced: ['station'] }))
+  })
+
+  it('一批里后面的失败时，前面已替换的旧资料不再开着', async () => {
+    await importSameName(false, fileName => fileName === '新资料.txt'
+      ? { success: true, docId: 'imported', chunkCount: 1, replaced: ['station'] }
+      : { success: false, error: 'KNOWLEDGE_BASE_OPERATION_FAILED' })
+    await renderPage()
+    await click(/车站档案/)
+    await editorArea()
+    await startImport()
+    await click('替换旧的')
+    await vi.waitFor(() => expect(button('导入创作资料')!.disabled).toBe(false))
+    expect(openDraft()?.docId ?? null).toBeNull()
+  })
+
+  it('查同名还没回来就离开知识库页，按取消处理', async () => {
+    await importSameName()
+    const plain = invoke.getMockImplementation()!
+    let answer!: () => void
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'kb:planning-import-conflicts') await new Promise<void>(resolve => { answer = resolve })
+      return plain(channel, ...args)
+    })
+    await renderPage()
+    await click('导入创作资料')
+    await vi.waitFor(() => expect(answer).toBeTypeOf('function'))
+    await act(async () => root!.render(null))
+    await act(async () => answer())
+    await renderPage()
+    expect(opened()).toBeNull()
+    expect(imports()).toEqual([])
+  })
+
+  it('导入的内容和打开的旧资料相同时，重读它的检索状态', async () => {
+    await importSameName(false, () => ({ success: true, docId: 'station', chunkCount: 1 }))
+    const plain = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => channel === 'kb:planning-import-conflicts' ? [] : plain(channel, ...args))
+    await renderPage()
+    await click(/车站档案/)
+    await editorArea()
+    const before = reads().length
+    await click('导入创作资料')
+    await vi.waitFor(() => expect(reads().length).toBeGreaterThan(before))
+    expect(openDraft()?.docId).toBe('station')
+  })
+
+  for (const leave of ['取消', 'Escape']) {
+    it(`用${leave}离开确认框：什么都不导入，还能再点导入`, async () => {
+      await importSameName()
+      await renderPage()
+      await startImport()
+      if (leave === 'Escape') await act(async () => { opened()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })) })
+      else await click('取消')
+      await vi.waitFor(() => expect(opened()).toBeNull())
+      await vi.waitFor(() => expect(button('导入创作资料')!.disabled).toBe(false))
+      expect(imports()).toEqual([])
+    })
+  }
+
+  it('日文界面的导入时间用日文写法', async () => {
+    await cdp().send('Emulation.setTimezoneOverride', { timezoneId: 'Asia/Shanghai' })
+    try {
+      await importSameName(true)
+      await renderPage()
+      await act(async () => useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'ja-JP' }))
+      await click('創作資料をインポート')
+      await vi.waitFor(() => expect(opened()?.querySelector('li')?.textContent).toBe('车站档案.md12/15 14:03にインポート · 編集済み'))
+    } finally {
+      await cdp().send('Emulation.setTimezoneOverride', { timezoneId: '' })
+    }
+  })
+
+  it('查同名失败时说明原因，什么都不导入，还能再点导入', async () => {
+    await importSameName()
+    const plain = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => channel === 'kb:planning-import-conflicts'
+      ? { success: false, error: 'PROJECT_STORAGE_PATH_UNSUPPORTED', errorCode: 'PROJECT_STORAGE_PATH_UNSUPPORTED' }
+      : plain(channel, ...args))
+    const shown = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    await renderPage()
+    await click('导入创作资料')
+    await vi.waitFor(() => expect(shown).toHaveBeenCalledWith(expect.stringContaining('文件夹路径太长')))
+    expect(opened()).toBeNull()
+    expect(imports()).toEqual([])
+    expect(button('导入创作资料')!.disabled).toBe(false)
+  })
+
+  it('从备份恢复的旧资料没有导入时间，不显示假日期', async () => {
+    await importSameName(true)
+    const plain = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => channel === 'kb:planning-import-conflicts'
+      ? [{ materialIndex: 1, fileName: '车站档案.md', documents: [{ id: 'station', contentHash: 'station-1', importedAt: '1970-01-01T00:00:00.000Z', edited: true }] }]
+      : plain(channel, ...args))
+    await renderPage()
+    await startImport()
+    expect(opened()!.querySelector('li')?.textContent).toBe('车站档案.md改过')
   })
 })
 

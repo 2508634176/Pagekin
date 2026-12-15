@@ -12,6 +12,7 @@ import { embeddingBaseUrlFor } from '../llm/openai-responses-provider'
 import type { EmbeddingModel } from '../../src/shared/embedding-options'
 import { resolveRerankConfig, type RerankConfig } from '../../src/shared/rerank-config'
 import { knowledgeDocumentRole } from '../../src/shared/knowledge-document-role'
+import type { PlanningReplacement } from '../../src/shared/planning-import'
 import { isRerankFailure } from '../../src/shared/knowledge-ranking'
 import { rankPassages, rerankRecallCount } from '../rerank'
 import type { ImportRunExecutionAuthority } from '../../src/shared/import-run'
@@ -183,22 +184,30 @@ export function registerKBController() {
     const embConfig = getEmbeddingConfig()
     const protocol = embConfig?.protocol ?? 'openai'
     const model = embConfig?.model ?? UNCONFIGURED_EMBEDDING_MODEL
-    return knowledgeBaseLoader.run((kb) => kb.importText(text, fileName, projectPath, protocol, model, 'finalized-chapter'))
+    const chapters = FinalizationRepository.knowledgeDocumentChapters()
+    return knowledgeBaseLoader.run((kb) => kb.importText(text, fileName, projectPath, protocol, model, 'finalized-chapter', {
+      supersedes: document => document.fileName === fileName && knowledgeDocumentRole(document, chapters) === 'finalized-chapter',
+    }))
   })
 
-  registerKnowledgeBaseHandler('kb:import-planning-text', async (_event, text: string, fileName: string, expectedProjectPath: string) => {
+  registerKnowledgeBaseHandler('kb:planning-import-conflicts', async (_event, materials: Array<{ fileName: string; text: string }>, expectedProjectPath: string) => {
+    const projectPath = requireProjectPath(expectedProjectPath)
+    return knowledgeBaseLoader.run((kb) => kb.planningImportConflicts(materials, projectPath, FinalizationRepository.knowledgeDocumentChapters()))
+  })
+
+  registerKnowledgeBaseHandler('kb:import-planning-text', async (_event, text: string, fileName: string, expectedProjectPath: string, replaces: readonly PlanningReplacement[] = []) => {
     const projectPath = requireProjectPath(expectedProjectPath)
     const embConfig = getEmbeddingConfig()
     const protocol = embConfig?.protocol ?? 'openai'
     const model = embConfig?.model ?? UNCONFIGURED_EMBEDDING_MODEL
-    return knowledgeBaseLoader.run((kb) => kb.importText(
+    return knowledgeBaseLoader.run((kb) => kb.importPlanningMaterial(
       text,
       fileName,
       projectPath,
       protocol,
       model,
-      'author-material',
-      { mode: 'fts-only' },
+      FinalizationRepository.knowledgeDocumentChapters(),
+      replaces,
     ))
   })
 
