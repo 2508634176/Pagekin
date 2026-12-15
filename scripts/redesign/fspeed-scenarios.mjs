@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url'
 import { chooseProjectDirectoryGrant } from '../project-directory-grant.mjs'
 import { FAKE_MODEL, streamingProse } from './fake-model.mjs'
 import { QUALITY_CAST, QUALITY_CHAPTERS } from './finalize-quality-fixture.mjs'
+import * as blueprint from './pages/blueprint.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
 import * as stage from './pages/stage.mjs'
 import { openChapter, runsStarted, untilRunEnds } from './real-scenarios.mjs'
@@ -211,7 +212,8 @@ function queuedCharacterState(prompt) {
 
 const promptText = chat => (chat.messages ?? []).map(message => typeof message.content === 'string' ? message.content : JSON.stringify(message.content)).join('\n')
 
-async function stillProcessing(context) {
+async function stillProcessing(context, from = 'chapter') {
+  const shot = from === 'chapter' ? 'fspeed-still-processing' : 'fspeed-still-processing-blueprint'
   const { app, page, fake } = context
   fake.replyCharacterState(queuedCharacterState)
   fake.replyReview(queuedNotes)
@@ -219,8 +221,11 @@ async function stillProcessing(context) {
   await chapterView.prose(page).filter({ hasText: /\S/ }).first().waitFor({ state: 'visible', timeout: 30_000 })
   fake.gate.hold()
   await chapterView.finalize(page, 3)
-  await openChapter(page, 4)
-  const write = chapterView.view(page).getByRole('button', { name: '写作此章', exact: true })
+  if (from === 'chapter') await openChapter(page, 4)
+  else await blueprint.open(page)
+  const write = from === 'chapter'
+    ? chapterView.view(page).getByRole('button', { name: '写作此章', exact: true })
+    : page.getByRole('button', { name: '写第 4 章', exact: true })
   const runsBeforeWrite = await runsStarted(page)
   await write.click()
   const queued = stage.root(page).getByRole('status').filter({ hasText: '第 3 章整理完就开始写' })
@@ -228,7 +233,7 @@ async function stillProcessing(context) {
   assert.equal(await write.isDisabled(), true, '排队期间「写作此章」不能再点')
   assert.equal(await page.getByText('请稍后再试', { exact: false }).count(), 0, '不再要作者稍后再试')
   await page.waitForTimeout(400)
-  await context.shoot('fspeed-still-processing-queued')
+  await context.shoot(`${shot}-queued`)
   assert.equal(await page.evaluate(b => window.__realRunsStarted.count > b, runsBeforeWrite), false, '上一章还在整理时不起写作运行')
 
   const chatsBeforeRelease = fake.chats.length
@@ -243,23 +248,21 @@ async function stillProcessing(context) {
   const autoStartMs = Date.now() - releasedAt
   await queued.waitFor({ state: 'detached', timeout: 10_000 })
   await page.getByText('第 4 章 · 写稿', { exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
-  await context.shoot('fspeed-still-processing-autostarted')
+  await context.shoot(`${shot}-autostarted`)
   await page.getByText('运行已完成', { exact: true }).first().waitFor({ state: 'visible', timeout: 60_000 })
 
+  const [firstWrite] = writePrompts()
+  assert.ok(firstWrite.includes('【定稿原文 · 第3章'), '第 4 章第一条写作请求带上了靠第 3 章新要点定位的定稿原文')
+  assert.ok(firstWrite.includes('定稿记录·位置（第3章'), '第 4 章第一条写作请求带上了第 3 章刚整理的角色状态')
   const session = await uiSession(app)
-  const notes = (await context.invoke(page, 'db:blueprint-get', 3, session.projectPath, session))?.notes?.trim()
-  assert.ok(notes?.includes(QUEUED_NOTE), '第 3 章整理出了要点')
-  const firstWrite = released().findIndex(isWrite)
-  assert.ok(released().slice(0, firstWrite).some(chat => queuedNotes(chat.prompt)), '第 3 章的要点请求在第 4 章写作请求之前')
-  assert.ok(released().slice(0, firstWrite).some(chat => chat.kind === 'character-state'), '第 3 章的角色状态请求在第 4 章写作请求之前')
-  for (let waited = 0; waited < 60_000 && !writePrompts().some(text => text.includes('定稿记录·位置（第3章')); waited += 500) await page.waitForTimeout(500)
-  assert.ok(writePrompts().some(text => text.includes('定稿记录·位置（第3章')), '第 4 章写作提示词含第 3 章刚整理的角色状态')
+  assert.ok((await context.invoke(page, 'db:blueprint-get', 3, session.projectPath, session))?.notes?.includes(QUEUED_NOTE), '第 3 章的要点已落库')
   return { autoStartMs, writeRequests: writePrompts().length }
 }
 
 export const FSPEED_SCENARIOS = {
   'fspeed-finalize': { model: true, setup: context => seed(context, true, chapterList([3, 4, 5, 6])), run: context => finalizeAll(context, chapterList([3, 4, 5, 6])) },
-  'fspeed-still-processing': { model: true, setup: context => seed(context, true, [3]), run: stillProcessing },
+  'fspeed-still-processing': { model: true, setup: context => seed(context, true, [3]), run: context => stillProcessing(context) },
+  'fspeed-still-processing-blueprint': { model: true, setup: context => seed(context, true, [3]), run: context => stillProcessing(context, 'blueprint') },
   'real-fspeed-finalize': { real: true, setup: context => seed(context, false, chapterList(Object.keys(QUALITY_CHAPTERS).map(Number))),
     run: context => finalizeAll(context, chapterList(Object.keys(QUALITY_CHAPTERS).map(Number))) },
 }
