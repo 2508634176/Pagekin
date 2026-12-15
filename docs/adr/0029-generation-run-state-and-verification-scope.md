@@ -51,6 +51,15 @@ C07 要求开库顺序由单一 schema lane 掌握：未知的较高版本只读
   - 第三个 PR 把 `binding_json` 移出进门清单（ADR-0030 决定 1、4、7）。打开作品只查没静止的树的绑定，选树的条件和启动恢复共用一条查询。静止树里一条绑定坏了，打开时不封存、不提示，只有读写那一次生成的操作报「记录已损坏」。导出与备份前对全部记录再查一次，坏的照常封存，书仍能导出。
 - **S3 打开作品去掉重复劳动：** 打开时的快照与哈希只保留必要的几遍（ADR-0001 的打开前探测）。由 S3 的 PR 补写。
 
+## 知识库快照的复核范围（#1312）
+
+2026-12-15。在途运行冻结的知识库快照，复核范围按快照版本区分：
+
+- version 1 快照仍按 `chunks`、`documents` 两张表的版本号复核，这两张表的任何一次写入都会让运行失效。
+- version 2 快照只复核它冻结的段落、这些段落所属的文档，以及文档的定稿关联。与它们无关的写入不影响运行。
+
+复核的具体条件见 ADR-0063「快照 version 2 逐段复核」。
+
 ## 修稿和复验停下之后再点一次（#1300）
 
 2026-12-15。审稿、按意见修稿、合并后复验共用审稿那次建的根：最多 32 次请求，累计 1 小时。此前根一旦被取消或满 1 小时，作者再点修稿就被拒绝，只能重新审稿。
@@ -212,7 +221,7 @@ C07 要求开库顺序由单一 schema lane 掌握：未知的较高版本只读
 
 - `assertGenerationSourcesCurrent`：生成来源复核必须同步执行，并与正式效果位于同一 SQLite 事务。（原文：Called synchronously inside the same SQLite transaction as the formal effect.）
 - `laterFinalizedDocuments`：补写中间章时，本章及以后章节的定稿正文不能进取材，否则模型会提前写出或照抄后文。
-- `admitPreparedDraft`：定稿后处理先导入、再登记文档身份，登记走另一条 IPC，不经过知识库门闩。 准备之后才登记的后文章节要拦下，所以查登记和放行必须在同一个同步块里，中间不能有 await。
+- `admitPreparedDraft`：定稿后处理先导入、再登记文档身份，登记走另一条 IPC，不经过知识库门闩。 准备之后才登记的后文章节要拦下，所以查登记和放行必须在同一个同步块里，中间不能有 await。 这里只查 version 1 快照；version 2 的道与章号由 `guardKnowledge` 按同样的方式查（ADR-0063）。
 - `started`：调度启动即释放知识库短锁，生成期间允许作者继续编辑。（原文：Release the short KB guard after dispatch starts; author edits during generation remain possible.）
 
 ### `electron/llm/provider.interface.ts`

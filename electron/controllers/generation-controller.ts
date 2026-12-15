@@ -29,7 +29,7 @@ import { readPortableCurrentAuthority } from '../services/portable-current-autho
 import { FinalizationRepository } from '../repositories/finalization-repository'
 import type { MainGenerationRunHandle } from '../../src/services/generation/generation-runtime'
 import type { BlueprintRangeCommitReceipt } from '../repositories/blueprint-repository'
-import type { GenerationKnowledgeSnapshot } from '../../src/shared/generation-knowledge'
+import { knowledgeLanesCurrent, type GenerationKnowledgeSnapshot } from '../../src/shared/generation-knowledge'
 import { withKnowledgeSourceGate } from '../services/knowledge-source-gate'
 import { KnowledgeBaseUnavailableError, knowledgeBaseLoader } from '../services/knowledge-base-loader'
 import { getEmbeddingConfig, getRerankConfig } from './kb-controller'
@@ -181,6 +181,7 @@ export function registerGenerationController(options: {
       const { verifyGenerationKnowledge } = await import('../services/generation-knowledge-source')
       await verifyGenerationKnowledge({ projectStorageRoot, snapshot })
       projectAccess.assertCurrentProjectContext(session, getCurrentProjectPath())
+      if (snapshot.version === 2 && !knowledgeLanesCurrent(snapshot, FinalizationRepository.knowledgeDocumentChapters())) throw new Error('GENERATION_KNOWLEDGE_SOURCE_STALE')
       return operation()
     })
   }
@@ -208,8 +209,10 @@ export function registerGenerationController(options: {
   const admitPreparedDraft = <T>(owner: Owner, request: { operation: string; chapterNumber?: number; preparationId?: string }, admit: () => T) => {
     const knowledge = request.preparationId ? owner.preparedKnowledge(request.preparationId) : undefined
     return guardKnowledge(owner, knowledge, () => {
-      const later = knowledge && request.operation === 'chapter-draft' && request.chapterNumber !== undefined ? laterFinalizedDocuments(request.chapterNumber) : new Set<string>()
-      if (knowledge?.items.some(item => later.has(item.documentId))) throw new Error('GENERATION_KNOWLEDGE_SOURCE_STALE')
+      if (knowledge?.version === 1 && request.operation === 'chapter-draft' && request.chapterNumber !== undefined) {
+        const later = laterFinalizedDocuments(request.chapterNumber)
+        if (knowledge.items.some(item => later.has(item.documentId))) throw new Error('GENERATION_KNOWLEDGE_SOURCE_STALE')
+      }
       return admit()
     })
   }
