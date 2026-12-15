@@ -30,7 +30,7 @@ afterEach(async () => {
 
 it('keeps chapter identity and scoped metadata across reindex and exact deletion, preserving a same-name reference', async () => {
   const projectPath = workspace()
-  const first = await importText('chapter before', '第1章.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' })
+  const first = await importText('chapter before', '第1章.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' }, 'finalized-chapter')
   await addChunks(projectPath, 'reference', '第1章.txt', ['reference survives'], undefined, undefined, { corpusKind: 'reference' })
   const before = await readDocumentCopy(first.docId!, projectPath)
   await saveDocumentCopy(first.docId!, 'chapter after', before.contentHash!, projectPath)
@@ -47,7 +47,7 @@ it('keeps chapter identity and scoped metadata across reindex and exact deletion
 it('restores native tables on reindex failure while a concurrent import waits for the same gate', async () => {
   const projectPath = workspace()
   generateEmbeddings.mockResolvedValue([[1, 0]])
-  const first = await importText('chapter before', 'chapter.txt', projectPath, 'openai', { provider: 'openai', baseUrl: 'fixture', apiKey: 'fixture' })
+  const first = await importText('chapter before', 'chapter.txt', projectPath, 'openai', { provider: 'openai', baseUrl: 'fixture', apiKey: 'fixture' }, 'author-material')
   const before = await readDocumentCopy(first.docId!, projectPath)
   const integrity = await getDocumentIntegrity(projectPath, first.docId!)
   await saveDocumentCopy(first.docId!, 'chapter after', before.contentHash!, projectPath)
@@ -88,10 +88,10 @@ it('restores native tables on reindex failure while a concurrent import waits fo
 
 it('reports the committed import as successful when superseded copy cleanup fails', async () => {
   const projectPath = workspace()
-  await importText('old text', 'same.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' })
+  await importText('old text', 'same.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' }, 'author-material')
   const remove = vi.spyOn(fs, 'rmSync').mockImplementation(() => { throw new Error('EBUSY') })
   const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
-  const current = await importText('new text', 'same.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' })
+  const current = await importText('new text', 'same.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' }, 'author-material')
   expect(current).toMatchObject({ success: true, chunkCount: 1 })
   expect(warning).toHaveBeenCalledWith(expect.stringContaining('旧文档清理未完成'), expect.any(Error))
   remove.mockRestore()
@@ -136,13 +136,13 @@ it('removes stale canonical and vector rows on same-name reimport before search 
   prepareCanonicalStorageFixture(projectPath)
   const model = { provider: 'openai', baseUrl: 'https://embedding.example/v1', apiKey: 'test-only', modelName: 'fixture' }
   generateEmbeddings.mockResolvedValue([[1, 0]])
-  const first = await importText('旧梦镇源句', '同名资料.txt', projectPath, 'openai', model)
+  const first = await importText('旧梦镇源句', '同名资料.txt', projectPath, 'openai', model, 'author-material')
   expect(first.success).toBe(true)
   const before = await readDocumentCopy(first.docId!, projectPath)
   const oldSnapshot = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '旧梦镇' })
   expect(await saveDocumentCopy(first.docId!, '已编辑但未重建', before.contentHash!, projectPath)).toEqual({ success: true })
 
-  const second = await importText('新雾城源句', '同名资料.txt', projectPath, 'openai', model)
+  const second = await importText('新雾城源句', '同名资料.txt', projectPath, 'openai', model, 'author-material')
   expect(second.success).toBe(true)
   expect(await listDocuments(projectPath)).toEqual([expect.objectContaining({ id: second.docId })])
   expect(await getDocumentIntegrity(projectPath, first.docId!)).toBeNull()
@@ -168,7 +168,7 @@ it('edits only the project copy and excludes stale text from search and generati
   generateEmbeddings.mockResolvedValue([[1, 0]])
   fs.writeFileSync(external, original)
   try {
-    const imported = await importText(original, path.basename(external), projectPath, 'openai', model)
+    const imported = await importText(original, path.basename(external), projectPath, 'openai', model, 'author-material')
     expect(imported.success).toBe(true)
     const docId = imported.docId!
     const opened = await readDocumentCopy(docId, projectPath)
@@ -220,7 +220,7 @@ it('reads unchanged copies once across searches yet still excludes a copy edited
   const projectPath = workspace()
   const model = { provider: 'openai', baseUrl: '', apiKey: '' }
   const ids: string[] = []
-  for (const name of ['甲', '乙', '丙']) ids.push((await importText(`${name}卷星图`, `${name}.txt`, projectPath, 'openai', model)).docId!)
+  for (const name of ['甲', '乙', '丙']) ids.push((await importText(`${name}卷星图`, `${name}.txt`, projectPath, 'openai', model, 'author-material')).docId!)
   const storage = getProjectDataRoot(projectPath)
   const copyFile = (docId: string) => path.join(storage, 'knowledge-copies', `${createHash('sha256').update(docId, 'utf8').digest('hex')}.json`)
   const readSync = vi.spyOn(fs, 'readFileSync')
@@ -249,7 +249,7 @@ it('reads unchanged copies once across searches yet still excludes a copy edited
 
 it('treats a copy edited in the app as stale even when the file system reports an unchanged signature', async () => {
   const projectPath = workspace()
-  const imported = await importText('粗粒度星图', '粗.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' })
+  const imported = await importText('粗粒度星图', '粗.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' }, 'author-material')
   const storage = getProjectDataRoot(projectPath)
   const lstat = fs.promises.lstat
   vi.spyOn(fs.promises, 'lstat').mockImplementation(async (...args: Parameters<typeof lstat>) => {
@@ -265,7 +265,7 @@ it('treats a copy edited in the app as stale even when the file system reports a
 
 it('notices an outside edit that keeps the modified time, size and file id of a copy', async () => {
   const projectPath = workspace()
-  const imported = await importText('留时星图', '留时.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' })
+  const imported = await importText('留时星图', '留时.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' }, 'author-material')
   const storage = getProjectDataRoot(projectPath)
   const lstat = fs.promises.lstat
   vi.spyOn(fs.promises, 'lstat').mockImplementation(async (...args: Parameters<typeof lstat>) => {
@@ -283,7 +283,7 @@ it('notices an outside edit that keeps the modified time, size and file id of a 
 it('keeps only a few copy reads in flight when many copies are checked cold', async () => {
   const projectPath = workspace()
   const model = { provider: 'openai', baseUrl: '', apiKey: '' }
-  for (let index = 0; index < 24; index++) await importText(`第${index}份星图`, `${index}.txt`, projectPath, 'openai', model)
+  for (let index = 0; index < 24; index++) await importText(`第${index}份星图`, `${index}.txt`, projectPath, 'openai', model, 'author-material')
   const readFile = fs.promises.readFile
   let inFlight = 0, peak = 0
   vi.spyOn(fs.promises, 'readFile').mockImplementation(async (...args: Parameters<typeof readFile>) => {

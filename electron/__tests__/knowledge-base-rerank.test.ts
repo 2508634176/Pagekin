@@ -25,7 +25,7 @@ beforeEach(async () => {
   projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), 'ai-novel-kb-rerank-'))
   openCanonicalProjectFixture(projectPath)
   for (const [index, text] of PASSAGES.entries()) {
-    await expect(importText(text, `第${index + 1}章.md`, projectPath, 'openai', MODEL, { mode: 'fts-only' })).resolves.toMatchObject({ success: true })
+    await expect(importText(text, `第${index + 1}章.md`, projectPath, 'openai', MODEL, 'finalized-chapter', { mode: 'fts-only' })).resolves.toMatchObject({ success: true })
   }
   fetchMock.mockReset()
   vi.stubGlobal('fetch', fetchMock)
@@ -79,7 +79,7 @@ describe('writing knowledge snapshot ranking', () => {
 
   it('recalls at most 40 candidates for the reranker', async () => {
     const extra = Array.from({ length: 38 }, (_, index) => `第${index + 8}段：潮位表又添一行。${'记'.repeat(300)}`).join('\n\n')
-    await expect(importText(extra, '补充.md', projectPath, 'openai', MODEL, { mode: 'fts-only' })).resolves.toMatchObject({ success: true, chunkCount: 38 })
+    await expect(importText(extra, '补充.md', projectPath, 'openai', MODEL, 'author-material', { mode: 'fts-only' })).resolves.toMatchObject({ success: true, chunkCount: 38 })
     fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
       const { top_n } = JSON.parse(String(init.body)) as { top_n: number }
       return new Response(JSON.stringify({ results: Array.from({ length: top_n }, (_, index) => ({ index, relevance_score: 1 - index / 10 })) }))
@@ -92,7 +92,7 @@ describe('writing knowledge snapshot ranking', () => {
   })
 
   it('freezes the reranked five even when a candidate the reranker dropped belongs to a damaged document', async () => {
-    const damaged = await importText(`残卷：潮位表的旧抄本。${'旧'.repeat(700)}`, '残卷.md', projectPath, 'openai', MODEL, { mode: 'fts-only' })
+    const damaged = await importText(`残卷：潮位表的旧抄本。${'旧'.repeat(700)}`, '残卷.md', projectPath, 'openai', MODEL, 'author-material', { mode: 'fts-only' })
     const chunks = await (await getConnection(projectPath)).openTable('chunks')
     await chunks.delete(`\`docId\` = '${damaged.docId}' AND \`chunkIndex\` = 1`)
     chunks.close()
@@ -110,7 +110,7 @@ describe('writing knowledge snapshot ranking', () => {
 
   it('takes the original five from the new source when the knowledge base changes during the rerank request', async () => {
     fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
-      await importText('第99段：潮位表被人改过。', '第99章.md', projectPath, 'openai', MODEL, { mode: 'fts-only' })
+      await importText('第99段：潮位表被人改过。', '第99章.md', projectPath, 'openai', MODEL, 'finalized-chapter', { mode: 'fts-only' })
       const { top_n } = JSON.parse(String(init.body)) as { top_n: number }
       return new Response(JSON.stringify({ results: Array.from({ length: top_n }, (_, index) => ({ index, relevance_score: 1 - index / 10 })) }))
     })
@@ -141,7 +141,7 @@ describe('writing knowledge snapshot ranking', () => {
   })
 
   it('still fails when the reranker selects a passage from a damaged document', async () => {
-    const damaged = await importText(`残卷：潮位表的旧抄本。${'旧'.repeat(700)}`, '残卷.md', projectPath, 'openai', MODEL, { mode: 'fts-only' })
+    const damaged = await importText(`残卷：潮位表的旧抄本。${'旧'.repeat(700)}`, '残卷.md', projectPath, 'openai', MODEL, 'author-material', { mode: 'fts-only' })
     const chunks = await (await getConnection(projectPath)).openTable('chunks')
     await chunks.delete(`\`docId\` = '${damaged.docId}' AND \`chunkIndex\` = 1`)
     chunks.close()

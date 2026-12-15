@@ -63,7 +63,7 @@ describe.each(LOCAL_MODELS)('keyless $provider embedding model at $baseUrl', (mo
   const embeddingsUrl = `${model.baseUrl}/embeddings`
 
   it('embeds imported text, the search query and the writing snapshot query', async () => {
-    await expect(importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model)).resolves.toMatchObject({ success: true })
+    await expect(importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model, 'finalized-chapter')).resolves.toMatchObject({ success: true })
     await searchKnowledge('潮位', projectPath, 'openai', model)
     await captureWritingKnowledgeSnapshot('潮位', projectPath, { protocol: 'openai', model })
 
@@ -71,7 +71,7 @@ describe.each(LOCAL_MODELS)('keyless $provider embedding model at $baseUrl', (mo
   })
 
   it('rebuilds vectors for text that was indexed without them', async () => {
-    await importText('守塔人记得每一次钟声。', '人物.md', projectPath, 'openai', model, { mode: 'fts-only' })
+    await importText('守塔人记得每一次钟声。', '人物.md', projectPath, 'openai', model, 'author-material', { mode: 'fts-only' })
     expect(fetchMock).not.toHaveBeenCalled()
 
     await expect(backfillVectors(projectPath, 'openai', model)).resolves.toMatchObject({ success: true, failed: 0 })
@@ -91,7 +91,7 @@ describe.each(LOCAL_MODELS)('keyless $provider embedding model at $baseUrl', (mo
 
 describe('keyless cloud embedding model', () => {
   it('never sends text to the provider and reports the model as not configured for a rebuild', async () => {
-    await expect(importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', CLOUD_MODEL)).resolves.toMatchObject({ success: true })
+    await expect(importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', CLOUD_MODEL, 'finalized-chapter')).resolves.toMatchObject({ success: true })
     await searchKnowledge('潮位', projectPath, 'openai', CLOUD_MODEL)
     await captureWritingKnowledgeSnapshot('潮位', projectPath, { protocol: 'openai', model: CLOUD_MODEL })
     await expect(backfillVectors(projectPath, 'openai', CLOUD_MODEL)).resolves.toMatchObject({ success: false, error: 'EMBEDDING_MODEL_NOT_CONFIGURED' })

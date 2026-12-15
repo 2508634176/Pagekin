@@ -137,6 +137,7 @@ export async function runReleaseVectorSmoke(token: string): Promise<ReleaseVecto
       projectA,
       'openai',
       model768,
+      'author-material',
     )
     assertSmokeResult(importedA.success && importedA.chunkCount === 1, '768-dimensional importText did not complete')
     reportReleaseVectorSmokeStage('fts-a')
@@ -157,6 +158,7 @@ export async function runReleaseVectorSmoke(token: string): Promise<ReleaseVecto
       projectB,
       'openai',
       modelB768,
+      'author-material',
     )
     assertSmokeResult(initialImportB.success && initialImportB.chunkCount === 1, 'same-fingerprint 768-dimensional importText did not complete')
     const registryBeforeB = await getEmbeddingSpaces(projectB)

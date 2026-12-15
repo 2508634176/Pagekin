@@ -32,6 +32,7 @@ export function plotLanes(page) {
   })))
 }
 
+export const knowledgeHelp = page => page.locator('.stage-kb-docs .stage-kb-help')
 export const materials = page => page.getByRole('navigation', { name: '资料' })
 export const materialButton = (page, name) => materials(page).getByRole('button', { name })
 export const copyEditor = page => page.getByRole('textbox', { name: '项目副本内容' })

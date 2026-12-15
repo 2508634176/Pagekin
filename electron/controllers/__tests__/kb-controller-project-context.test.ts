@@ -125,17 +125,26 @@ beforeEach(() => {
 })
 
 describe('knowledge-base controller project context guard', () => {
-  it('marks documents that a finalization linked as finalized chapters, leaving imported copies unmarked', async () => {
+  it('tells the page which shelf each document belongs to and which chapter a finalization linked', async () => {
+    const document = (id: string, extra: Record<string, unknown>) => ({ id, fileName: `${id}.txt`, importedAt: '', chunkCount: 1, filePath: '', corpusKind: 'project-knowledge', ...extra })
     const listDocuments = vi.fn(async () => [
-      { id: 'chapter-doc', fileName: '第2章 旧照片.txt', importedAt: '', chunkCount: 4, filePath: 'knowledge-copy:chapter-doc' },
-      { id: 'notes-doc', fileName: '人物小传.txt', importedAt: '', chunkCount: 2, filePath: 'knowledge-copy:notes-doc' },
+      document('old-chapter', {}),
+      document('old-notes', {}),
+      document('unlinked-chapter', { materialRole: 'finalized-chapter' }),
+      document('notes', { materialRole: 'author-material' }),
+      document('novel', { corpusKind: 'reference' }),
     ])
     mocks.run.mockImplementation(async (operation: (kb: { listDocuments: typeof listDocuments }) => unknown) => operation({ listDocuments }))
-    mocks.knowledgeDocumentChapters.mockReturnValue(new Map([['chapter-doc', 2]]))
+    mocks.knowledgeDocumentChapters.mockReturnValue(new Map([['old-chapter', 2]]))
 
-    await expect(handler('kb:list-documents')({}, 'C:/projects/A')).resolves.toEqual([
-      { id: 'chapter-doc', fileName: '第2章 旧照片.txt', importedAt: '', chunkCount: 4, filePath: 'knowledge-copy:chapter-doc', finalizedChapter: 2 },
-      { id: 'notes-doc', fileName: '人物小传.txt', importedAt: '', chunkCount: 2, filePath: 'knowledge-copy:notes-doc' },
+    const listed = await handler('kb:list-documents')({}, 'C:/projects/A') as Array<{ id: string; role: string; finalizedChapter?: number }>
+
+    expect(listed.map(({ id, role, finalizedChapter }) => [id, role, finalizedChapter])).toEqual([
+      ['old-chapter', 'finalized-chapter', 2],
+      ['old-notes', 'author-material', undefined],
+      ['unlinked-chapter', 'finalized-chapter', undefined],
+      ['notes', 'author-material', undefined],
+      ['novel', 'reference', undefined],
     ])
   })
 
@@ -246,8 +255,18 @@ describe('knowledge-base controller project context guard', () => {
       'C:/projects/A',
       'openai',
       expect.any(Object),
+      'author-material',
       { mode: 'fts-only' },
     )
+  })
+
+  it('files a finalized chapter under the finalized-chapter shelf when it enters the knowledge base', async () => {
+    const importText = vi.fn().mockResolvedValue({ success: true, docId: 'chapter-doc' })
+    mocks.run.mockImplementation(async operation => operation({ importText }))
+
+    await handler('kb:import-text')({}, '林岚登上灯塔。', '第1章 雾钟.txt', 'C:/projects/A')
+
+    expect(importText).toHaveBeenCalledWith('林岚登上灯塔。', '第1章 雾钟.txt', 'C:/projects/A', 'openai', expect.any(Object), 'finalized-chapter')
   })
 
   it('reports no rebuild action and makes no knowledge-base call without a usable embedding configuration', async () => {
@@ -432,6 +451,7 @@ describe('knowledge-base controller project context guard', () => {
       'C:/projects/A',
       'openai',
       expect.objectContaining({ provider: '', baseUrl: '', apiKey: '' }),
+      'finalized-chapter',
     )
   })
 

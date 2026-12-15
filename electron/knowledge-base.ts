@@ -5,6 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { chunkText, generateEmbeddings } from './embedding'
 import { normalizeEmbeddingOptions, type EmbeddingModel } from '../src/shared/embedding-options'
 import type { ImportRunExecutionAuthority } from '../src/shared/import-run'
+import type { KnowledgeMaterialRole } from '../src/shared/knowledge-document-role'
 import { EmbeddingResponseValidationError } from './services/embedding-response-error'
 import { hasRequiredApiKey } from '../src/shared/provider-presets'
 import { connectionFailureCode } from '../src/shared/connection-failure'
@@ -44,7 +45,7 @@ import { withKnowledgeSourceGate } from './services/knowledge-source-gate'
 import { rankPassages } from './rerank'
 import type { RerankConfig } from '../src/shared/rerank-config'
 import { RERANK_CANDIDATE_COUNT, WRITING_KNOWLEDGE_COUNT, type KnowledgeRanking, type KnowledgeRankingFallback } from '../src/shared/knowledge-ranking'
-import type { GenerationKnowledgeSnapshot } from '../src/shared/generation-knowledge'
+import type { GenerationKnowledgeSnapshotV1 } from '../src/shared/generation-knowledge'
 import type { WireFailure } from '../src/shared/failure'
 
 export { LEGACY_VECTOR_MIGRATION_BLOCKED, LegacyVectorMigrationBlockedError }
@@ -88,7 +89,7 @@ async function canWriteIncrementalVectors(projectPath: string): Promise<boolean>
 
 export async function captureWritingKnowledgeSnapshot(query: string, projectPath: string,
   configuration: { protocol: 'openai' | 'gemini'; model: EmbeddingModel } | null, excludedDocumentIds: readonly string[] = [],
-  rerankConfig: RerankConfig = { kind: 'none', reason: 'not-configured' }): Promise<GenerationKnowledgeSnapshot> {
+  rerankConfig: RerankConfig = { kind: 'none', reason: 'not-configured' }): Promise<GenerationKnowledgeSnapshotV1> {
   await ensureMigration(projectPath)
   let queryVector: number[] | undefined
   if (configuration && hasRequiredApiKey(configuration.model) && query.trim()) {
@@ -110,7 +111,7 @@ export async function captureWritingKnowledgeSnapshot(query: string, projectPath
         return search({ projectStorageRoot, query, topK, excludedDocumentIds })
       }
     })
-  const withRanks = (snapshot: GenerationKnowledgeSnapshot, ranking: KnowledgeRanking): GenerationKnowledgeSnapshot =>
+  const withRanks = (snapshot: GenerationKnowledgeSnapshotV1, ranking: KnowledgeRanking): GenerationKnowledgeSnapshotV1 =>
     ({ ...snapshot, items: snapshot.items.map((item, index) => ({ ...item, rank: index + 1 })), ranking })
   const original = async (reason: KnowledgeRankingFallback) => {
     const snapshot = await read(captureGenerationKnowledge, WRITING_KNOWLEDGE_COUNT)
@@ -242,6 +243,7 @@ async function importTextInternal(
   projectPath: string,
   protocol: 'openai' | 'gemini',
   model: EmbeddingModel,
+  materialRole: KnowledgeMaterialRole,
   options?: { mode: 'fts-only' },
 ): Promise<{ success: boolean; docId?: string; chunkCount?: number; error?: string; errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED }> {
   try {
@@ -281,7 +283,7 @@ async function importTextInternal(
       chunks,
       vectors ? { vectors, embeddingSpace: embeddingSpaceFor(protocol, model) } : undefined,
       `${KNOWLEDGE_COPY_MARKER}${docId}`,
-      { ...(chapterMeta ?? {}), corpusKind: 'project-knowledge' },
+      { ...(chapterMeta ?? {}), corpusKind: 'project-knowledge', materialRole },
     )
     if (!result.success) {
       return { success: false, error: result.error }
@@ -298,6 +300,7 @@ export async function importText(
   projectPath: string,
   protocol: 'openai' | 'gemini',
   model: EmbeddingModel,
+  materialRole: KnowledgeMaterialRole,
   options?: { mode: 'fts-only' },
 ): Promise<{ success: boolean; docId?: string; chunkCount?: number; error?: string; errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED }> {
   return importTextInternal(
@@ -306,6 +309,7 @@ export async function importText(
     projectPath,
     protocol,
     model,
+    materialRole,
     options,
   )
 }
