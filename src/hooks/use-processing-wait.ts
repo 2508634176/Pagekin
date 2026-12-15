@@ -42,11 +42,14 @@ export function useProcessingWait() {
     current.current = own
     setWaitingFor(chapterNumber)
     const end = await waitUntilChapterProcessed(session, chapterNumber, own.signal)
-    const unfinished = end === 'stopped' ? null
-      : end === 'cancelled' ? cancelledProcessingNote(chapterNumber)
-        : await unlessAborted(unfinishedProcessingNote(session, chapterNumber, end === 'failed'), own.signal)
+    if (end === 'stopped') {
+      if (current.current === own) setWaitingFor(null)
+      return null
+    }
+    let unfinished: AuthorNote | null = cancelledProcessingNote(chapterNumber)
+    if (end !== 'cancelled') unfinished = await unlessAborted(unfinishedProcessingNote(session, chapterNumber, end === 'failed'), own.signal)
     if (current.current === own) setWaitingFor(null)
-    if (end === 'stopped' || own.signal.aborted) return null
+    if (own.signal.aborted) return null
     return unfinished ? { unfinished } : { signal: own.signal }
   }, [])
 

@@ -947,6 +947,17 @@ describe('写作此章弹层', () => {
     expect(startWorkflow).not.toHaveBeenCalled()
   })
 
+  it('批量创作：打开对话框后起始章变了，点开始时停下显示新的起始章', async () => {
+    await render(<BatchWriteDialog isOpen startChapterNumber={5} onClose={vi.fn()} />)
+    const dialog = page.getByRole('dialog', { name: '批量创作' })
+    await act(async () => dialog.getByLabelText(/写几章/).fill('1'))
+    await expect.element(dialog.getByRole('button', { name: '开始写 1 章' })).toBeEnabled()
+    authority = { ...CONTINUOUS_AUTHORITY, lastChapterNumber: 5, nextChapterNumber: 6 }
+    await act(async () => dialog.getByRole('button', { name: '开始写 1 章' }).click())
+    await expect.element(dialog.getByRole('alert')).toHaveTextContent('起始章已变成第 6 章，请确认后再开始。')
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
   it('批量创作：排队期间起始章变了，停下来显示新的起始章，不按旧确认开写', async () => {
     processingChapterFour()
     await render(<BatchWriteDialog isOpen startChapterNumber={5} onClose={vi.fn()} />)

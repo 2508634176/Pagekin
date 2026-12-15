@@ -257,7 +257,9 @@ async function stillProcessing(context, from = 'chapter') {
   await page.getByText('运行已完成', { exact: true }).first().waitFor({ state: 'visible', timeout: 60_000 })
 
   const ipcLog = await app.evaluate(() => globalThis.__fspeedIpc)
-  const draftStart = Math.min(...ipcLog.filter(entry => entry.channel === 'generation:prepare-draft-context').map(entry => entry.t0))
+  const draftStarts = ipcLog.filter(entry => entry.channel === 'generation:prepare-draft-context').map(entry => entry.t0)
+  assert.ok(draftStarts.length > 0, '放行后记到了第 4 章准备写作上下文')
+  const draftStart = Math.min(...draftStarts)
   const stepsDone = ipcLog.filter(entry => entry.channel === 'db:post-process-mark-step-ok' || entry.channel === 'db:post-process-mark-step-failed')
   assert.ok(stepsDone.length > 0, '放行后记到了第 3 章整理步骤落库')
   assert.ok(Math.max(...stepsDone.map(entry => entry.t1)) <= draftStart, '第 3 章各整理步骤落库之后，第 4 章才开始准备写作上下文')

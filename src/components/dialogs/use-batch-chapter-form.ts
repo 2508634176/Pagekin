@@ -134,10 +134,11 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
     try {
       const { next: frozenStart, gaps: frozenGaps } = await readWritableChapters(projectSession, locale)
       if (gone()) return
+      const shownStart = queued?.start ?? authoritativeStart
       setAuthoritativeStart(frozenStart)
       setGaps(frozenGaps)
       setAuthorityError(null)
-      if (queued && frozenStart !== queued.start) {
+      if (shownStart !== null && frozenStart !== shownStart) {
         setConfirmingAutoFinalize(false)
         setError(text(
           `起始章已变成第 ${frozenStart} 章，请确认后再开始。`,
