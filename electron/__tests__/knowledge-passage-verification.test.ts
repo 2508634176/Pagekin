@@ -1,10 +1,10 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GenerationKnowledgeSnapshot, GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
 import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-project-fixture'
 import { asVersion2 } from '../../test/helpers/knowledge-snapshot-v2'
-import { listTemporaryDirectory } from '../../test/helpers/temporary-directory'
 import { clearKnowledgeBase, importText, readDocumentCopy, reindexDocumentCopy, removeDocument, saveDocumentCopy } from '../knowledge-base'
 import { captureGenerationKnowledge, verifyGenerationKnowledge } from '../services/generation-knowledge-source'
 import { getProjectDataRoot } from '../services/project-data-locator'
@@ -93,20 +93,17 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
     await importMaterial('潮钟每逢大潮自鸣三声。', USED)
     await importMaterial('潮钟之外另有一口哑钟。', OTHER)
     const captured = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '潮钟' })
-    expect(new Set(captured.items.map(item => item.documentId)).size).toBe(2)
+    const [first, second] = captured.items.map(item => path.join(getProjectDataRoot(projectPath), 'knowledge-copies', `${createHash('sha256').update(item.documentId, 'utf8').digest('hex')}.json`))
+    expect([first, second].map(file => fs.existsSync(file!))).toEqual([true, true])
     const lstat = fs.promises.lstat
-    let checked = 0
     const spy = vi.spyOn(fs.promises, 'lstat').mockImplementation((async (file: fs.PathLike) => {
       const stat = await lstat(file)
-      if (String(file).endsWith('.json') && checked++ === 0) {
-        const others = listTemporaryDirectory(path.dirname(String(file))).filter(name => name !== path.basename(String(file)))
-        expect(others).toHaveLength(1)
-        fs.rmSync(path.join(path.dirname(String(file)), others[0]!))
-      }
+      if (file === first) fs.rmSync(second!, { force: true })
       return stat
     }) as typeof fs.promises.lstat)
     try {
       await expect(verify(version === 1 ? captured : asVersion2(captured, 3))).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')
+      expect(fs.existsSync(second!)).toBe(false)
     } finally { spy.mockRestore() }
   })
 
