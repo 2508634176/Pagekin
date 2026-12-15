@@ -904,7 +904,7 @@ describe('写作此章弹层', () => {
     expect(launched().chapterInfo).toMatchObject({ chapterNumber: 5, keyEvents: '林舟把车票撕成两半。' })
   })
 
-  it('上一章关键步骤过了、角色状态没整理成：不自动开写，说明哪步没完成，再点一次照旧能写', async () => {
+  it('上一章关键步骤过了、角色状态没整理成：不自动开写，说明整理没全部完成，再点一次照旧能写', async () => {
     processingChapterFour()
     await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
     const main = page.getByRole('button', { name: '写第 5 章' })
@@ -912,21 +912,20 @@ describe('写作此章弹层', () => {
     await expect.element(queuedNote()).toBeVisible()
     await finishChapterFour('character-failed')
     const alert = page.getByRole('dialog', { name: '本次写作选项' }).getByRole('alert')
-    await expect.element(alert).toHaveTextContent('第 4 章有整理没完成，没有自动开写')
-    await expect.element(alert).toHaveTextContent('角色')
+    await expect.element(alert).toHaveTextContent('第 4 章的整理没全部完成，没有自动开写')
     expect(startWorkflow).not.toHaveBeenCalled()
 
     await act(async () => main.click())
     await vi.waitFor(() => expect(startWorkflow).toHaveBeenCalledOnce())
   })
 
-  it('上一章的整理运行以失败结束、步骤记录却都过了：不自动开写，说明整理没跑完', async () => {
+  it('上一章的整理运行以失败结束、步骤记录却都过了：不自动开写，说明整理没全部完成', async () => {
     processingChapterFour()
     await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
     await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
     await expect.element(queuedNote()).toBeVisible()
     await finishChapterFour('run-failed')
-    await expect.element(page.getByRole('dialog', { name: '本次写作选项' }).getByRole('alert')).toHaveTextContent('第 4 章的整理没跑完，没有自动开写')
+    await expect.element(page.getByRole('dialog', { name: '本次写作选项' }).getByRole('alert')).toHaveTextContent('第 4 章的整理没全部完成，没有自动开写')
     expect(startWorkflow).not.toHaveBeenCalled()
   })
 

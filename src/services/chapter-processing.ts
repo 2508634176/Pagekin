@@ -1,11 +1,10 @@
 import { isProjectSessionCurrent } from '../components/project-session-gate'
-import type { InterfaceLocale } from '../i18n/types'
-import { authorOwned, note, type AuthorNote } from '../shared/failure'
+import { note, type AuthorNote } from '../shared/failure'
 import type { ProjectSessionContext } from '../shared/ipc-channels'
 import { sameProjectPathKey } from '../shared/project-session-context'
 import { useProjectStore } from '../stores/project-store'
 import { useWorkflowStore, workflowResourceKey, type WorkflowRun } from '../stores/workflow-store'
-import { getChapterFinalizeScope, getFailedStepLabels, readPostProcessStatus } from './workflows/workflow-utils'
+import { getChapterFinalizeScope, readPostProcessStatus } from './workflows/workflow-utils'
 
 const holdsChapter = (run: WorkflowRun, projectPath: string, chapterNumber: number) =>
   sameProjectPathKey(run.projectPath, projectPath) && Boolean(run.resourceKeys?.includes(workflowResourceKey('chapter', chapterNumber)))
@@ -58,21 +57,12 @@ export const cancelledProcessingNote = (chapterNumber: number): AuthorNote => no
 export async function unfinishedProcessingNote(session: ProjectSessionContext, chapterNumber: number, runFailed: boolean): Promise<AuthorNote | null> {
   const status = await readPostProcessStatus(session.projectPath, getChapterFinalizeScope(chapterNumber), session)
   if (status && !status.allCriticalPassed) return null
-  const failed = status ? Object.values(status.steps).some(step => !step.ok) : false
-  if (failed && status) {
-    const labels = (locale: InterfaceLocale) => authorOwned(getFailedStepLabels(status, locale).map(label => `• ${label}`).join('\n'))
-    return note(
-      '第 {chapterNumber} 章有整理没完成，没有自动开写；仍要写就再点一次：\n{zhLabels}',
-      'Chapter {chapterNumber} was not fully processed, so writing did not start. Click again to write anyway:\n{enLabels}',
-      '第{chapterNumber}章の整理が終わらなかったため、執筆は始めていません。書く場合はもう一度押してください：\n{jaLabels}',
-      { chapterNumber, zhLabels: labels('zh-CN'), enLabels: labels('en-US'), jaLabels: labels('ja-JP') },
-    )
-  }
-  if (!runFailed) return null
+  const stepFailed = status ? Object.values(status.steps).some(step => !step.ok) : false
+  if (!stepFailed && !runFailed) return null
   return note(
-    '第 {chapterNumber} 章的整理没跑完，没有自动开写；仍要写就再点一次。',
-    'Processing for Chapter {chapterNumber} did not finish, so writing did not start. Click again to write anyway.',
-    '第{chapterNumber}章の整理が最後まで終わらなかったため、執筆は始めていません。書く場合はもう一度押してください。',
+    '第 {chapterNumber} 章的整理没全部完成，没有自动开写；仍要写就再点一次。',
+    'Chapter {chapterNumber} was not fully processed, so writing did not start. Click again to write anyway.',
+    '第{chapterNumber}章の整理が終わりきらなかったため、執筆は始めていません。書く場合はもう一度押してください。',
     { chapterNumber },
   )
 }
