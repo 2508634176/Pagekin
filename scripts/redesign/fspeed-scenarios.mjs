@@ -5,7 +5,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { chooseProjectDirectoryGrant } from '../project-directory-grant.mjs'
-import { FAKE_MODEL } from './fake-model.mjs'
+import { FAKE_MODEL, streamingProse } from './fake-model.mjs'
 import { QUALITY_CAST, QUALITY_CHAPTERS } from './finalize-quality-fixture.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
 import * as stage from './pages/stage.mjs'
@@ -196,26 +196,65 @@ async function finalizeAll(context, chapters) {
   }
 }
 
+const QUEUED_LOCATION = '北堤尽头的石屋'
+const QUEUED_NOTE = '林岚发现钟锤最近被人换过'
+const queuedNotes = prompt => prompt.includes('【结构化章节要点】') && prompt.includes('第3章 钟楼')
+  ? `# 第3章 要点\n\n## 剧情节点\n- ${QUEUED_NOTE}，钟绳上系着「别在涨潮时敲钟」的纸条。\n`
+  : null
+
+function queuedCharacterState(prompt) {
+  const id = /"characterId": "([^"]+)",\s*"name": "林岚"/u.exec(prompt)?.[1]
+  const evidence = `${chapterText(3).split('。').find(sentence => sentence.includes('林岚'))}。`
+  if (!id || !prompt.includes(evidence)) return '{"updates":[]}'
+  return JSON.stringify({ updates: [{ characterId: id, currentState: { location: QUEUED_LOCATION }, evidence: { text: evidence } }] })
+}
+
+const promptText = chat => (chat.messages ?? []).map(message => typeof message.content === 'string' ? message.content : JSON.stringify(message.content)).join('\n')
+
 async function stillProcessing(context) {
-  const { page, fake } = context
+  const { app, page, fake } = context
+  fake.replyCharacterState(queuedCharacterState)
+  fake.replyReview(queuedNotes)
   await openChapter(page, 3)
   await chapterView.prose(page).filter({ hasText: /\S/ }).first().waitFor({ state: 'visible', timeout: 30_000 })
   fake.gate.hold()
-  const before = await runsStarted(page)
   await chapterView.finalize(page, 3)
   await openChapter(page, 4)
+  const write = chapterView.view(page).getByRole('button', { name: '写作此章', exact: true })
   const runsBeforeWrite = await runsStarted(page)
-  await chapterView.view(page).getByRole('button', { name: '写作此章', exact: true }).click()
-  const notice = page.getByText('第 3 章已定稿，后台还在整理这一章，很快就好，请稍后再试。')
-  await notice.waitFor({ state: 'visible', timeout: 10_000 })
+  await write.click()
+  const queued = stage.root(page).getByRole('status').filter({ hasText: '第 3 章整理完就开始写' })
+  await queued.waitFor({ state: 'visible', timeout: 10_000 })
+  assert.equal(await write.isDisabled(), true, '排队期间「写作此章」不能再点')
+  assert.equal(await page.getByText('请稍后再试', { exact: false }).count(), 0, '不再要作者稍后再试')
   await page.waitForTimeout(400)
-  await context.shoot('fspeed-still-processing-notice')
-  const newRun = await page.evaluate(b => window.__realRunsStarted.count > b, runsBeforeWrite)
-    || await page.locator('.stage-capsule').filter({ hasText: '项运行中' }).count() > 0
-  assert.equal(newRun, false, '上一章后处理在跑时不起写作运行')
+  await context.shoot('fspeed-still-processing-queued')
+  assert.equal(await page.evaluate(b => window.__realRunsStarted.count > b, runsBeforeWrite), false, '上一章还在整理时不起写作运行')
+
+  const chatsBeforeRelease = fake.chats.length
+  const released = () => fake.chats.slice(chatsBeforeRelease).map(chat => ({ kind: chat.kind, prompt: promptText(chat) }))
+  const isWrite = chat => chat.prompt.includes('林岚继续追查（北堤刻痕）')
+  const writePrompts = () => released().filter(isWrite).map(chat => chat.prompt)
+  fake.streamProse({ chunks: streamingProse(40, 40), intervalMs: 250 })
+  const releasedAt = Date.now()
   fake.gate.release()
-  await untilRunEnds(page, before, '第 3 章定稿')
-  return { notice: await notice.innerText().catch(() => '（提示已关）'), newRun }
+  for (let waited = 0; waited < 60_000 && writePrompts().length === 0; waited += 50) await page.waitForTimeout(50)
+  assert.ok(writePrompts().length > 0, '第 3 章整理完后不用再点就开始写第 4 章')
+  const autoStartMs = Date.now() - releasedAt
+  await queued.waitFor({ state: 'detached', timeout: 10_000 })
+  await page.getByText('第 4 章 · 写稿', { exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
+  await context.shoot('fspeed-still-processing-autostarted')
+  await page.getByText('运行已完成', { exact: true }).first().waitFor({ state: 'visible', timeout: 60_000 })
+
+  const session = await uiSession(app)
+  const notes = (await context.invoke(page, 'db:blueprint-get', 3, session.projectPath, session))?.notes?.trim()
+  assert.ok(notes?.includes(QUEUED_NOTE), '第 3 章整理出了要点')
+  const firstWrite = released().findIndex(isWrite)
+  assert.ok(released().slice(0, firstWrite).some(chat => queuedNotes(chat.prompt)), '第 3 章的要点请求在第 4 章写作请求之前')
+  assert.ok(released().slice(0, firstWrite).some(chat => chat.kind === 'character-state'), '第 3 章的角色状态请求在第 4 章写作请求之前')
+  for (let waited = 0; waited < 60_000 && !writePrompts().some(text => text.includes('定稿记录·位置（第3章')); waited += 500) await page.waitForTimeout(500)
+  assert.ok(writePrompts().some(text => text.includes('定稿记录·位置（第3章')), '第 4 章写作提示词含第 3 章刚整理的角色状态')
+  return { autoStartMs, writeRequests: writePrompts().length }
 }
 
 export const FSPEED_SCENARIOS = {
