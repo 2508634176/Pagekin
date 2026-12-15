@@ -27,6 +27,8 @@ const mocks = vi.hoisted(() => ({
   projectCoreUpdate: vi.fn(),
   closeProjectDatabase: vi.fn(),
   stopPortableExports: vi.fn<(projectPath?: string) => Promise<void>>(async () => {}),
+  stopKnowledgeTidy: vi.fn<(projectPath: string) => Promise<void>>(async () => {}),
+  closeVectorConnection: vi.fn(),
   transaction: vi.fn((operation: () => void) => operation),
   writeJsonFile: vi.fn(),
   recentProjects: [] as Array<{ name: string; path: string; updatedAt: string; projectId?: string }>,
@@ -117,7 +119,7 @@ vi.mock('../../database', () => ({
 }))
 
 vi.mock('../../vector-store', () => ({
-  closeConnection: vi.fn(),
+  closeConnection: mocks.closeVectorConnection,
 }))
 
 vi.mock('../../utils/remove-directory', () => ({
@@ -207,6 +209,7 @@ vi.mock('../../repositories/finalization-repository', () => ({
 }))
 
 vi.mock('../../services/portable-export-host', () => ({ stopPortableExports: mocks.stopPortableExports }))
+vi.mock('../../services/knowledge-tidy', () => ({ stopKnowledgeTidy: mocks.stopKnowledgeTidy }))
 vi.mock('../../services/project-data-locator', () => ({ verifyCanonicalProjectData: mocks.verifyCanonicalProjectData }))
 
 import { registerProjectController } from '../project-controller'
@@ -1369,6 +1372,21 @@ describe('project controller project identity', () => {
     })
     expect(mocks.removeDirectoryWithWindowsRetry).not.toHaveBeenCalled()
     expect(mocks.closeProjectDatabase).not.toHaveBeenCalled()
+  })
+
+  it('删除作品时先等正在整理知识库的那一步停下，再关知识库', async () => {
+    let settle!: () => void
+    mocks.closeVectorConnection.mockClear()
+    mocks.removeDirectoryWithWindowsRetry.mockImplementationOnce((target: string) => { mocks.existingPaths.delete(path.resolve(target)) })
+    mocks.stopKnowledgeTidy.mockImplementationOnce(() => new Promise<void>(resolve => { settle = resolve }))
+
+    const deleting = handler('project:delete')({}, projectA, 'project-A', 'lease-project-A', projectSession())
+    await vi.waitFor(() => expect(mocks.stopKnowledgeTidy).toHaveBeenCalledWith(projectA))
+    expect(mocks.closeVectorConnection).not.toHaveBeenCalled()
+
+    settle()
+    await expect(deleting).resolves.toMatchObject({ success: true })
+    expect(mocks.closeVectorConnection).toHaveBeenCalledWith(projectA)
   })
 
   it('reopens the active database and reports failure when the project directory remains', async () => {

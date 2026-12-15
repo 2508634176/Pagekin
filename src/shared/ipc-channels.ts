@@ -182,6 +182,17 @@ export interface WritingStatsEvents {
   'writing-stats:changed': WritingStatsSnapshot
 }
 
+export interface KnowledgeTidyProgress {
+  projectPath: string
+  step: number
+  total: number
+  stopping: boolean
+}
+
+export interface KnowledgeTidyEvents {
+  'kb:tidy-progress': KnowledgeTidyProgress | null
+}
+
 export interface UserSurveyChannels {
   'user-survey:open': {
     args: []
@@ -1236,6 +1247,7 @@ export interface KnowledgeBaseChannels {
       activeVectorDimension: number
     }>
   }
+  'kb:tidy-stop': { args: [expectedProjectPath: string]; return: { success: boolean } }
   'kb:backfill-vectors': { args: [expectedProjectPath: string]; return: { success: boolean; processed: number; failed: number; error?: string; errorCode?: AppErrorCode; failure?: Failure } }
 }
 
@@ -1357,7 +1369,7 @@ export interface MCPChannels {
 }
 
 export type AllInvokeChannels = LegacyRosterGenerationChannels & CharacterAvatarChannels & CloudBackupChannels & GraphGenerationChannels & FinalizationGenerationChannels & EditorInlineGenerationChannels & ImportGenerationChannels & ReviewRevisionGenerationInvokeChannels & FinalizedCharacterGenerationChannels & CharacterProposalChannels & GenerationOwnerChannels & StartupChannels & WindowChannels & OfficialHomepageChannels & UserSurveyChannels & ModelProviderResourceChannels & ConfigChannels & UpdateChannels & ProjectChannels & FileChannels & AppDataChannels & LLMChannels & DatabaseChannels & KnowledgeBaseChannels & ChapterLifecycleChannels & ImportChannels & MCPChannels & WritingStatsChannels & UsageStatsChannels & UnsavedEditsChannels
-export type AllEventChannels = GenerationOwnerEvents & UpdateStateEvents & WindowEvents & PortableExportEvents & WritingStatsEvents
+export type AllEventChannels = GenerationOwnerEvents & UpdateStateEvents & WindowEvents & PortableExportEvents & WritingStatsEvents & KnowledgeTidyEvents
 
 export type InvokeChannel = keyof AllInvokeChannels
 
