@@ -16,7 +16,7 @@ import type { GenerationAuthorInput, GenerationBatchIntent, MaterialBudget, Mate
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, materialBudgetFrom, MATERIAL_BUDGET_WINDOW_SOURCES,MATERIAL_DECISION_CATEGORIES, MATERIAL_DECISION_MAX_INPUT_UNITS,
     MATERIAL_DECISION_OMISSION_REASONS, MATERIAL_DECISION_RECEIPT_VERSION, MATERIAL_DECISION_SOURCE_ID,
     MATERIAL_DECISION_UNIT_METHOD_VERSION } from '../../src/shared/generation-owner-contract';
-import { knowledgeSourceId, type GenerationKnowledgeSnapshot } from '../../src/shared/generation-knowledge';
+import { knowledgeSources, type GenerationKnowledgeSnapshot } from '../../src/shared/generation-knowledge';
 import { MAIN_GENERATION_POLICY } from './main-generation-plan';
 import type { ReviewRevisionContext } from '../../src/shared/review-revision-generation';
 import { reviewRevisionAuthorMaterial, reviewRevisionAiBrief } from '../../src/shared/review-revision-generation';
@@ -337,7 +337,8 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
     const materialDecision = input.materialDecision === undefined ? undefined : freezeMaterialDecision(input.materialDecision);
     if (materialDecision && !['chapter-draft', 'review-chapter', 'refine-draft', 'refine-from-review'].includes(input.operation))
         fail('GENERATION_MATERIAL_DECISION_INVALID');
-    const frozenKnowledge = new Set(input.knowledgeSnapshot?.items.map(knowledgeSourceId));
+    const frozenSources = input.knowledgeSnapshot ? knowledgeSources(input.knowledgeSnapshot) : [];
+    const frozenKnowledge = new Set(frozenSources.map(source => source.sourceId));
     const unfrozenKnowledge = (item: { sourceId: string }) => item.sourceId.startsWith('kb:') && !frozenKnowledge.has(item.sourceId);
     if (materialDecision && input.operation === 'chapter-draft') {
         if (!materialDecision.included.some(item => item.sourceId === 'author:required')
@@ -571,7 +572,7 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
     if (input.operation === 'chapter-draft' && !isDeepStrictEqual(selectedGuidance, guidanceNames())) fail('GENERATION_ASSET_CHANGED_DURING_SNAPSHOT');
     if (input.knowledgeSnapshot) {
         add('knowledge-selection', 0, stable(input.knowledgeSnapshot), 'unconfirmed-continuity', 'main-verified immutable knowledge selection and source identities');
-        for (const item of input.knowledgeSnapshot.items) add(knowledgeSourceId(item), item.revision, item.text, 'unconfirmed-continuity', 'verified original knowledge passage');
+        for (const source of frozenSources) add(source.sourceId, source.revision, source.text, 'unconfirmed-continuity', 'verified original knowledge passage');
     }
     const outlinePolicy = plotOutlinePolicy({ operation: input.operation, policy: input.policy });
     const plotOutlineSource = outlinePolicy ? input.plotOutlineSource ?? { version: 1 as const, core: facts.core as PlotOutlineSource['core'] } : undefined;

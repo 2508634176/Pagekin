@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { assertCheckpointDbMirrorCurrent, synopsisFactsFingerprint } from '../../shared/plot-outline-checkpoint'
 import { describeFinalizationStepError } from '../../shared/finalization-step-error'
-import { authorError } from '../app-errors'
+import { appErrorMessage, authorError } from '../app-errors'
 import { translate } from '../core'
 import { shown } from './shown-locale'
 
@@ -26,6 +26,15 @@ describe('报错改短后，影响作者判断的信息三种语言都在', () =
   it.each(LOCALES)('磁盘放不了知识库：%s 的定稿步骤说明写明退出书童、移到哪里、再重试', locale => {
     const text = describeFinalizationStepError('KNOWLEDGE_BASE_VOLUME_UNSUPPORTED', (zh, en, ja) => ({ 'zh-CN': zh, 'en-US': en, 'ja-JP': ja })[locale])
     expect(text).toMatch({ 'zh-CN': /退出书童.*NTFS\/APFS.*重试/u, 'en-US': /Quit Pagekin.*NTFS or APFS.*retry/u, 'ja-JP': /アプリを終了.*NTFS か APFS.*再試行/u }[locale])
+  })
+
+  it.each([
+    ['zh-CN', /没有保存.*知识库.*重新生成/u],
+    ['en-US', /Not saved.*knowledge base.*Generate again/u],
+    ['ja-JP', /保存されていません.*ナレッジベース.*もう一度生成/u],
+  ] as const)('知识库资料在生成途中变了：%s 说明没保存、是知识库变了、要重新生成', (locale, expected) => {
+    const raw = "Error invoking remote method 'project-session:invoke': Error: GENERATION_KNOWLEDGE_SOURCE_STALE"
+    expect(appErrorMessage(shown(locale), new Error(raw))).toMatch(expected)
   })
 
   it.each([

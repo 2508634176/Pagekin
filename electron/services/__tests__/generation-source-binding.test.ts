@@ -752,6 +752,13 @@ describe('material decision receipt binding (S10B step 3)', () => {
                 fileName: '世界观.md', score: 0.5, corpusKind: 'project-knowledge', contentHash: hash(`设定 ${chunkId}`),
                 documentChunkCount: chunks.length, documentChunkSetHash: hash(documentId) })),
         });
+        const snapshotV2 = (...chunks: [string, string][]): GenerationKnowledgeSnapshot => ({
+            version: 2, purpose: 'chapter-draft', chapterNumber: 2, outcome: { kind: 'searched' }, lanes: [{ lane: 'author', documents: 1, staleDocuments: 0 }],
+            query: { version: 2, fields: [{ kind: 'title', text: '旧城' }, { kind: 'names', text: '主角' }] },
+            passages: chunks.map(([documentId, chunkId], chunkIndex) => ({ lane: 'author', documentId, chunkId, chunkIndex, fileName: '世界观.md',
+                text: `设定 ${chunkId}`, contentHash: hash(`设定 ${chunkId}`), documentChunkCount: chunks.length, documentChunkSetHash: hash(documentId),
+                rank: chunkIndex + 1, matchedBy: 'words' })),
+        });
         const DOC = '6f1c2a9e-1b7d-4c3e-9a51-0d2f8e4b7c10', OTHER_DOC = '0b9e7d41-5c2a-4f8e-b3d6-7a1e9c2f4d58';
         const CHUNK = `portable:${hash('设定段落')}`, OTHER_CHUNK = '3c5a8f20-9d4b-4e71-a6c2-1f8b0e7d9a34';
         const passage = (sourceId: string, over: Partial<MaterialDecisionIncludedSource> = {}): MaterialDecisionIncludedSource => ({
@@ -772,7 +779,22 @@ describe('material decision receipt binding (S10B step 3)', () => {
             expect(compareGenerationSourceBindings(original.binding, resumed)).toBe(true);
         });
 
+        it('freezes version 2 passages at a fixed revision, admits them in the receipt and resumes unchanged', () => {
+            const f = receiptFixture();
+            f.input.knowledgeSnapshot = snapshotV2([DOC, OTHER_CHUNK], [DOC, CHUNK]);
+            f.input.materialDecision = chapterReceipt(passage(`kb:${DOC}:${CHUNK}`));
+            const original = f.build();
+            expect(decisionOf(original.binding)).toEqual(f.input.materialDecision);
+            expect(original.binding.sourceRefs.filter(ref => ref.sourceId.startsWith('kb:')).map(ref => [ref.sourceId, ref.revision, ref.contentHash])).toEqual([
+                [`kb:${DOC}:${OTHER_CHUNK}`, 1, hash(`设定 ${OTHER_CHUNK}`)],
+                [`kb:${DOC}:${CHUNK}`, 1, hash(`设定 ${CHUNK}`)],
+            ]);
+            const persisted = JSON.parse(JSON.stringify(original.binding)) as typeof original.binding;
+            expect(compareGenerationSourceBindings(original.binding, rebuildGenerationSourceBinding(f.deps, persisted, 'next-epoch').binding)).toBe(true);
+        });
+
         it.each<[string, () => Partial<GenerationSourceBindingInput>]>([
+            ['a passage the version 2 snapshot never froze', () => ({ knowledgeSnapshot: snapshotV2([DOC, CHUNK]), materialDecision: chapterReceipt(passage(`kb:${DOC}:${OTHER_CHUNK}`)) })],
             ['a passage the snapshot never froze', () => ({ knowledgeSnapshot: snapshot([DOC, CHUNK]), materialDecision: chapterReceipt(passage(`kb:${DOC}:${OTHER_CHUNK}`)) })],
             ['a passage from another document with the same chunk id', () => ({ knowledgeSnapshot: snapshot([DOC, CHUNK]), materialDecision: chapterReceipt(passage(`kb:${OTHER_DOC}:${CHUNK}`)) })],
             ['a passage with no snapshot at all', () => ({ materialDecision: chapterReceipt(passage(`kb:${DOC}:${CHUNK}`)) })],
