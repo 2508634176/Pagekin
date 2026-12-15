@@ -244,7 +244,7 @@ export const jaJP = {
   'error.importEffectModelChanged': 'モデルが変わったため、このバッチは保存されていません。「小説の分析と模倣」で取り込みを再開してください。',
   'error.importEffectStale': 'このバッチは保存されていません。「小説の分析と模倣」で取り込みを再開してください。',
   'error.generationBusy': '別の生成がまだ実行中です。終わるまで待ってから、もう一度お試しください。',
-  'error.generationKnowledgeChanged': '保存されていません。ナレッジベースの資料が変わりました。もう一度生成してください。',
+  'error.generationKnowledgeChanged': '保存されていません。使った資料が変わりました。もう一度生成してください。',
   'error.generationKnowledgeBusy': 'ナレッジベースを更新しています。少し待ってから、もう一度生成してください。',
   'error.generationInputTooLarge': '生成されていません。内容が長すぎて AI に渡せません。短くしてお試しください。',
   'error.reviewContextOverLimit': '生成されていませんが、本文はそのままです。本文と要望が長すぎます。短くしてお試しください。',

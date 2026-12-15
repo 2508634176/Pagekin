@@ -5,9 +5,10 @@ import { createHash } from 'node:crypto'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { closeProjectDatabase } from '../database'
-import { backfillVectors, captureWritingKnowledgeSnapshot, importReferenceText, importText, searchKnowledge } from '../knowledge-base'
+import { backfillVectors, captureKnowledge, importReferenceText, importText, searchKnowledge } from '../knowledge-base'
 import { ImportRunRepository } from '../repositories/import-run-repository'
 import { closeConnection } from '../vector-store'
+import { authorKnowledgeQuery } from '../../src/shared/knowledge-query'
 
 let projectPath = ''
 const fetchMock = vi.fn(async (_url: string, init: RequestInit) => {
@@ -21,6 +22,9 @@ const LOCAL_MODELS = [
   { provider: 'custom', baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '', modelName: 'local-embed' },
 ]
 const CLOUD_MODEL = { provider: 'openai', baseUrl: 'https://api.openai.com/v1', apiKey: '', modelName: 'text-embedding-3-small' }
+
+const captureChapterKnowledge = (model: typeof CLOUD_MODEL) => captureKnowledge({ projectPath, purpose: { kind: 'chapter-draft', chapterNumber: 2 }, query: authorKnowledgeQuery('潮位'),
+  linkedChapters: new Map(), embedding: { protocol: 'openai', model }, rerank: { kind: 'none', reason: 'not-configured' } })
 
 function embeddingRequests() {
   return fetchMock.mock.calls.map(([url]) => String(url))
@@ -65,7 +69,7 @@ describe.each(LOCAL_MODELS)('keyless $provider embedding model at $baseUrl', (mo
   it('embeds imported text, the search query and the writing snapshot query', async () => {
     await expect(importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model, 'finalized-chapter')).resolves.toMatchObject({ success: true })
     await searchKnowledge('潮位', projectPath, 'openai', model)
-    await captureWritingKnowledgeSnapshot('潮位', projectPath, { protocol: 'openai', model })
+    await captureChapterKnowledge(model)
 
     expect(embeddingRequests()).toEqual([embeddingsUrl, embeddingsUrl, embeddingsUrl])
   })
@@ -93,7 +97,7 @@ describe('keyless cloud embedding model', () => {
   it('never sends text to the provider and reports the model as not configured for a rebuild', async () => {
     await expect(importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', CLOUD_MODEL, 'finalized-chapter')).resolves.toMatchObject({ success: true })
     await searchKnowledge('潮位', projectPath, 'openai', CLOUD_MODEL)
-    await captureWritingKnowledgeSnapshot('潮位', projectPath, { protocol: 'openai', model: CLOUD_MODEL })
+    await captureChapterKnowledge(CLOUD_MODEL)
     await expect(backfillVectors(projectPath, 'openai', CLOUD_MODEL)).resolves.toMatchObject({ success: false, error: 'EMBEDDING_MODEL_NOT_CONFIGURED' })
 
     expect(fetchMock).not.toHaveBeenCalled()

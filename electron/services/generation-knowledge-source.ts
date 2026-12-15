@@ -4,13 +4,14 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Connection, Table } from '@lancedb/lancedb'
 import type { EmbeddingSpaceIdentity, KnowledgeCorpusKind } from '../vector-store'
-import { currentCopyHits, staleCopyDocuments, tableSupportsField, withoutDocuments } from '../vector-store'
+import { staleCopyDocuments } from '../vector-store'
 
-import { firstOfEach, fullTextFilter, fullTextTerms, rankFullText } from '../../src/shared/full-text-search'
+import { firstOfEach, fullTextFilter, rankFullText } from '../../src/shared/full-text-search'
 import { fuseRecall } from '../../src/shared/knowledge-recall'
-import type { GenerationKnowledgeItem, GenerationKnowledgeSnapshot, GenerationKnowledgeSnapshotV1, GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
+import { knowledgeTerms, type KnowledgeQuery } from '../../src/shared/knowledge-query'
+import { KNOWLEDGE_LANE_LIMITS, knowledgeLaneOf } from '../../src/shared/generation-knowledge'
+import type { GenerationKnowledgeItem, GenerationKnowledgeSnapshot, GenerationKnowledgeSnapshotV1, GenerationKnowledgeSnapshotV2, KnowledgeLane, KnowledgeLaneLimits, KnowledgeLaneResult, KnowledgePassage } from '../../src/shared/generation-knowledge'
 import { isKnowledgeMaterialRole, type KnowledgeMaterialRole, type KnowledgeRoleEvidence } from '../../src/shared/knowledge-document-role'
-export type { GenerationKnowledgeItem, GenerationKnowledgeSnapshot } from '../../src/shared/generation-knowledge'
 
 type Row = Record<string, unknown>
 const fail = (code: string): never => { throw new Error(`GENERATION_KNOWLEDGE_${code}`) }
@@ -99,6 +100,7 @@ async function sourceDocuments(reader: Reader, documentIds: readonly unknown[]):
   const read = new Map<string, SourceDocument | 'incomplete'>()
   return async documentId => {
     const docs = documents.get(documentId)!
+    if (!docs.length) return 'stale'
     if (docs.length === 1 && (await staleCopyDocuments(reader.root, docs.map(doc => ({ id: doc.id, filePath: doc.filePath })))).length) return 'stale'
     const document = read.get(documentId) ?? sourceDocument(docs, chunks.get(documentId)!)
     read.set(documentId, document)
@@ -115,122 +117,186 @@ function sourceDocument(docs: Row[], chunks: Row[]): SourceDocument | 'incomplet
   const materialRole = isKnowledgeMaterialRole(docs[0].materialRole) ? docs[0].materialRole : null
   return { kind, materialRole, fileName, ordered, chunkSetHash: hash(JSON.stringify(ordered.map(item => item.text))) }
 }
-async function sourceItem(reader: Reader, documents: SourceDocuments, row: Row, score: number): Promise<GenerationKnowledgeItem> {
-  const chunkId = string(row.id), documentId = string(row.docId), text = string(row.text), fileName = string(row.fileName)
-  const chunkIndex = integer(row.chunkIndex), kind = corpus(row.corpusKind)
-  if (kind === 'reference' || !Number.isFinite(score)) fail('INELIGIBLE_SOURCE')
+type SourcePassage = Pick<KnowledgePassage, 'documentId' | 'chunkId' | 'chunkIndex' | 'fileName' | 'text' | 'contentHash' | 'documentChunkCount' | 'documentChunkSetHash'>
+async function readDocument(documents: SourceDocuments, documentId: string): Promise<SourceDocument> {
   const document = await documents(documentId)
   if (document === 'stale') return fail('SOURCE_STALE')
   if (document === 'incomplete') return fail('DOCUMENT_INCOMPLETE')
-  const { ordered } = document
-  const same = ordered.filter(item => item.id === chunkId)
-  if (same.length !== 1 || same[0].text !== text || integer(same[0].chunkIndex) !== chunkIndex) fail('SOURCE_MISMATCH')
-  return { revision: reader.canonicalRevision!, chunkId, documentId, chunkIndex, text, fileName, score, corpusKind: kind, contentHash: hash(text),
-    documentChunkCount: ordered.length, documentChunkSetHash: document.chunkSetHash }
+  return document.kind === 'reference' ? fail('INELIGIBLE_SOURCE') : document
 }
-type KnowledgeSearch = {
-  projectStorageRoot: string; query: string; topK?: number; queryVector?: number[]; embeddingSpace?: EmbeddingSpaceIdentity
-  excludedDocumentIds?: readonly string[]
+function sourcePassage(documentId: string, { fileName, ordered, chunkSetHash }: SourceDocument, chunkId: string): SourcePassage | undefined {
+  const chunk = ordered.find(item => item.id === chunkId)
+  if (!chunk) return undefined
+  const text = chunk.text as string
+  return { documentId, chunkId, chunkIndex: integer(chunk.chunkIndex), fileName, text, contentHash: hash(text), documentChunkCount: ordered.length, documentChunkSetHash: chunkSetHash }
 }
-function requestedTopK(input: KnowledgeSearch): number {
-  const topK = input.topK ?? 5
-  if (typeof input.query !== 'string' || !Number.isSafeInteger(topK) || topK < 1 || topK > 100) fail('INVALID_REQUEST')
-  return topK
+export interface KnowledgeSearch {
+  projectStorageRoot: string; query: KnowledgeQuery; lanes: readonly KnowledgeLane[]
+  chapterNumber: number; linkedChapters: ReadonlyMap<string, number>
+  vector?: { queryVector: number[]; embeddingSpace: EmbeddingSpaceIdentity }
+  limits?: Readonly<Record<KnowledgeLane, KnowledgeLaneLimits>>
 }
-function emptySnapshot(reader: Reader, query: string, topK: number): GenerationKnowledgeSnapshotV1 {
-  return { version: 1, state: 'empty', storageState: reader.state, query, topK, canonicalRevision: reader.canonicalRevision, documentsRevision: reader.documentsRevision, items: [] }
-}
-async function searchHits(reader: Reader, input: KnowledgeSearch, topK: number): Promise<{ row: Row; score: number }[]> {
-  if (!reader.chunks) return []
-  const documents = await reader.documents!.query().toArray() as { id: unknown; filePath: unknown }[]
-  const excluded = input.excludedDocumentIds ?? [], documentFilter = withoutDocuments(excluded)
-  const meaning: { row: Row; score: number }[] = []
-  if (input.queryVector) {
-    const bytes = registryBytes(reader.root)
-    if (!bytes) fail('SPACE_NOT_MATCHED')
-    const { validateRegistry } = await import('../vector-store')
-    const registry = validateRegistry(JSON.parse(bytes!))
-    const active = registry.spaces.filter(space => space.generation === registry.activeGeneration && space.status === 'active')
-    if (active.length === 0) fail('SPACE_NOT_MATCHED')
-    if (active.length !== 1 || !reader.names.includes(active[0].tableName)) fail('SPACE_UNPROVEN')
-    if (!input.queryVector.every(Number.isFinite)) fail('INVALID_VECTOR')
-    if (!input.embeddingSpace || active[0].modelFingerprint !== input.embeddingSpace.modelFingerprint
-      || active[0].distanceMetric !== (input.embeddingSpace.distanceMetric ?? 'l2')
-      || input.queryVector.length !== active[0].vectorDimension) fail('SPACE_NOT_MATCHED')
-    const table = await reader.connection!.openTable(active[0].tableName); await reader.pin(table)
-    if (!['l2', 'cosine', 'dot'].includes(active[0].distanceMetric)) fail('SPACE_UNPROVEN')
-    const rows = await currentCopyHits(reader.root, documents, {
-      topK, ranked: (count, stale) => table.vectorSearch(input.queryVector!).distanceType(active[0].distanceMetric as 'l2' | 'cosine' | 'dot')
-        .where(["`corpusKind` != 'reference'", withoutDocuments([...stale, ...excluded])].filter(Boolean).join(' AND ')).limit(count).toArray(),
-      documentId: hit => hit.docId,
-    })
-    const canonicalRows = await rowsBy(reader.chunks!, 'id', rows.map(hit => hit.id))
-    for (const hit of rows) {
-      const canonical = canonicalRows.get(string(hit.id))!
-      if (canonical.length !== 1 || ['docId', 'text', 'fileName', 'chunkIndex', 'totalChunks', 'corpusKind'].some(key => !isDeepStrictEqual(canonical[0][key], hit[key]))) fail('VECTOR_CANONICAL_MISMATCH')
-      const distance = hit._distance
-      if (typeof distance !== 'number' || !Number.isFinite(distance) || distance < 0 && active[0].distanceMetric !== 'dot') fail('INVALID_DISTANCE')
-      meaning.push({ row: canonical[0], score: active[0].distanceMetric === 'dot' ? 1 / (1 + Math.exp(distance)) : 1 / (1 + distance) })
-    }
-  }
-  const terms = fullTextTerms(input.query)
-  let words: { row: Row; score: number }[] = []
-  if (terms.length || !meaning.length) {
-    const rows = await reader.chunks!.query().where(`${fullTextFilter(terms)}${documentFilter ? ` AND ${documentFilter}` : ''}`).toArray()
-    const candidates = rows.filter(row => corpus(row.corpusKind) !== 'reference').map(row => ({ row, text: string(row.text), fileName: string(row.fileName) }))
-    const corpusFilter = await tableSupportsField(reader.chunks!, 'corpusKind') ? "`corpusKind` != 'reference'" : ''
-    const ranked = rankFullText(candidates, terms, await reader.chunks!.countRows([corpusFilter, documentFilter].filter(Boolean).join(' AND ') || undefined))
-    const distinct = firstOfEach(ranked, ({ row }) => JSON.stringify([string(row.row.docId), row.text])).map(({ row }) => row.row)
-    words = (await currentCopyHits(reader.root, documents, {
-      topK, ranked: async (count, stale) => distinct.filter(row => !stale.has(row.docId)).slice(0, count),
-      documentId: row => row.docId,
-    })).map(row => ({ row, score: 0.5 }))
-  }
-  if ([meaning, words].some(hits => new Set(hits.map(hit => hit.row.id)).size !== hits.length)) fail('DUPLICATE_CHUNK')
-  return fuseRecall(meaning, words, hit => string(hit.row.id)).slice(0, topK)
-}
-export async function captureGenerationKnowledge(input: KnowledgeSearch): Promise<GenerationKnowledgeSnapshotV1> {
-  const topK = requestedTopK(input)
-  return readStable(input.projectStorageRoot, async reader => {
-    const snapshot = emptySnapshot(reader, input.query, topK)
-    const hits = await searchHits(reader, input, topK), documents = await sourceDocuments(reader, hits.map(hit => hit.row.docId))
-    for (const hit of hits) snapshot.items.push(await sourceItem(reader, documents, hit.row, hit.score))
-    snapshot.state = snapshot.items.length ? 'stored' : 'empty'
-    return snapshot
+export type KnowledgeCandidate = Pick<KnowledgePassage, 'lane' | 'documentId' | 'chunkId' | 'text' | 'score' | 'matchedBy'>
+export interface RecalledLane extends KnowledgeLaneResult { recall: number; perDocument: number; candidates: KnowledgeCandidate[] }
+interface LaneDocuments { lane: KnowledgeLane; chunks: ReadonlyMap<string, number>; total: number; whole: boolean; recall: number; perDocument: number; pool: { count: number; perDocument: number } }
+const WORDS_SCORE = 0.5
+
+function laneDocuments(documents: readonly Row[], { lanes, chapterNumber, linkedChapters, limits = KNOWLEDGE_LANE_LIMITS }: KnowledgeSearch, reranked: boolean): LaneDocuments[] {
+  return lanes.map(lane => {
+    const { recall, perDocument, candidates } = limits[lane]
+    const chunks = new Map(documents
+      .filter(document => knowledgeLaneOf({ id: string(document.id), corpusKind: corpus(document.corpusKind),
+        materialRole: isKnowledgeMaterialRole(document.materialRole) ? document.materialRole : null }, linkedChapters, chapterNumber) === lane)
+      .map(document => [string(document.id), integer(document.chunkCount)]))
+    const total = [...chunks.values()].reduce((sum, count) => sum + count, 0)
+    const whole = lane === 'author' && total <= recall
+    return { lane, chunks, total, whole, recall, perDocument: whole ? Infinity : perDocument,
+      pool: whole ? { count: total, perDocument: Infinity } : reranked ? { count: candidates, perDocument: perDocument * 2 } : { count: recall, perDocument } }
   })
 }
-export interface GenerationKnowledgeCandidates {
-  canonicalRevision: number | null; documentsRevision: number | null
-  candidates: { chunkId: string; text: string; score: number }[]
+function onlyDocuments(allowed: readonly string[], all: readonly string[]): string {
+  const wanted = new Set(allowed), others = all.filter(id => !wanted.has(id))
+  if (!others.length) return ''
+  return allowed.length <= others.length ? `\`docId\` IN (${allowed.map(quote).join(', ')})` : `\`docId\` NOT IN (${others.map(quote).join(', ')})`
 }
-export async function recallGenerationKnowledgeCandidates(input: KnowledgeSearch): Promise<GenerationKnowledgeCandidates> {
-  const topK = requestedTopK(input)
-  return readStable(input.projectStorageRoot, async reader => ({
-    canonicalRevision: reader.canonicalRevision, documentsRevision: reader.documentsRevision,
-    candidates: (await searchHits(reader, input, topK)).map(hit => ({ chunkId: string(hit.row.id), text: string(hit.row.text), score: hit.score })),
+function staleCopies(reader: Reader, documents: readonly Row[]) {
+  const copies = new Map(documents.map(document => [document.id, { id: document.id, filePath: document.filePath }]))
+  const checks = new Map<unknown, Promise<boolean>>()
+  return (documentId: unknown) => {
+    const check = checks.get(documentId) ?? staleCopyDocuments(reader.root, [copies.get(documentId)!]).then(stale => stale.length > 0)
+    checks.set(documentId, check)
+    return check
+  }
+}
+interface Hit { row: Row; score: number }
+async function currentHits({ chunks, pool }: LaneDocuments, isStale: (documentId: unknown) => Promise<boolean>, stale: Set<string>,
+  ranked: (limit: number, skip: ReadonlySet<string>) => Promise<readonly Hit[]>): Promise<Hit[]> {
+  const wanted = Math.min(pool.count, [...chunks.values()].reduce((sum, count) => sum + Math.min(count, pool.perDocument), 0))
+  const held = new Map<string, Hit>(), taken = new Map<string, number>(), full = new Set<string>()
+  for (let limit = wanted; held.size < wanted; limit *= 2) {
+    const skip = new Set([...full, ...stale])
+    if ([...chunks.keys()].every(id => skip.has(id))) break
+    const hits = await ranked(limit, skip)
+    const documentIds = [...new Set(hits.map(hit => hit.row.docId as string))].filter(id => chunks.has(id))
+    for (const [index, gone] of (await Promise.all(documentIds.map(isStale))).entries()) if (gone) stale.add(documentIds[index]!)
+    for (const hit of hits) {
+      const id = hit.row.id as string, documentId = hit.row.docId as string, count = taken.get(documentId) ?? 0
+      if (held.size >= wanted || held.has(id) || !chunks.has(documentId) || stale.has(documentId) || count >= pool.perDocument) continue
+      held.set(id, hit)
+      taken.set(documentId, count + 1)
+      if (count + 1 >= pool.perDocument) full.add(documentId)
+    }
+    if (hits.length < limit) break
+  }
+  return [...held.values()]
+}
+async function openVectors(reader: Reader, { queryVector, embeddingSpace }: NonNullable<KnowledgeSearch['vector']>) {
+  const bytes = registryBytes(reader.root)
+  if (!bytes) return undefined
+  const { validateRegistry } = await import('../vector-store')
+  const registry = validateRegistry(JSON.parse(bytes))
+  const active = registry.spaces.filter(space => space.generation === registry.activeGeneration && space.status === 'active')
+  if (!active.length) return undefined
+  const [{ tableName, distanceMetric, modelFingerprint, vectorDimension }] = active
+  if (active.length !== 1 || !reader.names.includes(tableName)) fail('SPACE_UNPROVEN')
+  if (!queryVector.every(Number.isFinite)) fail('INVALID_VECTOR')
+  if (modelFingerprint !== embeddingSpace.modelFingerprint || distanceMetric !== (embeddingSpace.distanceMetric ?? 'l2')
+    || queryVector.length !== vectorDimension) return undefined
+  if (!['l2', 'cosine', 'dot'].includes(distanceMetric)) fail('SPACE_UNPROVEN')
+  const table = await reader.connection!.openTable(tableName); await reader.pin(table)
+  return async (filter: string, limit: number): Promise<Hit[]> => {
+    const search = table.vectorSearch(queryVector).distanceType(distanceMetric as 'l2' | 'cosine' | 'dot')
+    const rows = await (filter ? search.where(filter) : search).limit(limit).toArray()
+    return rows.map(row => {
+      const distance = row._distance
+      if (typeof distance !== 'number' || !Number.isFinite(distance) || distance < 0 && distanceMetric !== 'dot') fail('INVALID_DISTANCE')
+      return { row, score: distanceMetric === 'dot' ? 1 / (1 + Math.exp(distance)) : 1 / (1 + distance) }
+    })
+  }
+}
+async function canonicalHits(reader: Reader, hits: readonly Hit[]): Promise<Hit[]> {
+  const canonicalRows = await rowsBy(reader.chunks!, 'id', hits.map(hit => hit.row.id))
+  return hits.map(({ row, score }) => {
+    const canonical = canonicalRows.get(string(row.id))!
+    if (canonical.length !== 1 || ['docId', 'text', 'fileName', 'chunkIndex', 'totalChunks', 'corpusKind'].some(key => !isDeepStrictEqual(canonical[0][key], row[key]))) fail('VECTOR_CANONICAL_MISMATCH')
+    return { row: canonical[0], score }
+  })
+}
+async function recallLanes(reader: Reader, input: KnowledgeSearch, reranked: boolean): Promise<RecalledLane[]> {
+  if (!reader.chunks) return input.lanes.map(lane => ({ lane, documents: 0, staleDocuments: 0, recall: 0, perDocument: 0, candidates: [] }))
+  const documents: Row[] = await reader.documents!.query().toArray()
+  const all = documents.map(document => string(document.id)), lanes = laneDocuments(documents, input, reranked), isStale = staleCopies(reader, documents)
+  const terms = knowledgeTerms(input.query), searched = onlyDocuments(lanes.flatMap(({ chunks }) => [...chunks.keys()]), all)
+  const scanned: Row[] = terms.length && lanes.some(({ total }) => total)
+    ? await reader.chunks.query().where([fullTextFilter(terms), searched].filter(Boolean).join(' AND ')).toArray() : []
+  const vectors = input.vector && await openVectors(reader, input.vector)
+  return Promise.all(lanes.map(async laneDocs => {
+    const { lane, chunks, total, whole, recall, perDocument, pool } = laneDocs, stale = new Set<string>()
+    const ranked = rankFullText(scanned.filter(row => chunks.has(row.docId as string)).map(row => ({ row, text: string(row.text), fileName: string(row.fileName) })), terms, total)
+    const distinct = firstOfEach(ranked, ({ row }) => JSON.stringify([row.row.docId, row.text])).map(({ row }) => ({ row: row.row, score: WORDS_SCORE }))
+    const words = await currentHits(laneDocs, isStale, stale, async (limit, skip) => distinct.filter(({ row }) => !skip.has(row.docId as string)).slice(0, limit))
+    const meaning = vectors ? await canonicalHits(reader, await currentHits(laneDocs, isStale, stale, (limit, skip) =>
+      vectors(onlyDocuments([...chunks.keys()].filter(id => !skip.has(id)), all), limit))) : []
+    const wordIds = new Set(words.map(hit => hit.row.id)), scores = new Map(meaning.map(hit => [hit.row.id, hit.score]))
+    const candidates: KnowledgeCandidate[] = fuseRecall(meaning, words, hit => string(hit.row.id)).map(({ row }) => ({
+      lane, documentId: string(row.docId), chunkId: string(row.id), text: string(row.text), score: scores.get(row.id) ?? WORDS_SCORE,
+      matchedBy: !scores.has(row.id) ? 'words' : wordIds.has(row.id) ? 'both' : 'meaning',
+    }))
+    if (whole) candidates.push(...await unmatchedPassages(reader, [...chunks.keys()], isStale, stale, new Set(candidates.map(candidate => candidate.chunkId))))
+    return { lane, documents: chunks.size, staleDocuments: stale.size, recall, perDocument, candidates: firstPerDocument(candidates, pool.perDocument).slice(0, pool.count) }
   }))
 }
-export async function freezeGenerationKnowledge(input: {
-  projectStorageRoot: string; query: string; topK: number; recalled: GenerationKnowledgeCandidates; picks: readonly { chunkId: string; score: number }[]
-}): Promise<GenerationKnowledgeSnapshotV1 | null> {
-  return readStable(input.projectStorageRoot, async reader => {
-    if (reader.canonicalRevision !== input.recalled.canonicalRevision || reader.documentsRevision !== input.recalled.documentsRevision) return null
-    const snapshot = emptySnapshot(reader, input.query, input.topK)
-    try {
-      const picked = await rowsBy(reader.chunks!, 'id', input.picks.map(pick => pick.chunkId))
-      const documents = await sourceDocuments(reader, [...picked.values()].flat().map(row => row.docId))
-      for (const pick of input.picks) {
-        const rows = picked.get(pick.chunkId)!
-        if (rows.length !== 1) fail('SOURCE_STALE')
-        snapshot.items.push(await sourceItem(reader, documents, rows[0], pick.score))
-      }
-    } catch (error) {
-      if (error instanceof Error && error.message === 'GENERATION_KNOWLEDGE_SOURCE_STALE') return null
-      throw error
+async function unmatchedPassages(reader: Reader, documentIds: readonly string[], isStale: (documentId: unknown) => Promise<boolean>, stale: Set<string>, matched: ReadonlySet<string>): Promise<KnowledgeCandidate[]> {
+  const rows = await rowsBy(reader.chunks!, 'docId', documentIds)
+  const passages: KnowledgeCandidate[] = []
+  for (const documentId of documentIds) {
+    if (await isStale(documentId)) { stale.add(documentId); continue }
+    for (const row of rows.get(documentId)!.sort((a, b) => integer(a.chunkIndex) - integer(b.chunkIndex))) {
+      const chunkId = string(row.id)
+      if (!matched.has(chunkId)) passages.push({ lane: 'author', documentId, chunkId, text: string(row.text), score: WORDS_SCORE, matchedBy: 'whole-library' })
     }
-    snapshot.state = snapshot.items.length ? 'stored' : 'empty'
-    return snapshot
+  }
+  return passages
+}
+function firstPerDocument(candidates: readonly KnowledgeCandidate[], perDocument: number): KnowledgeCandidate[] {
+  const taken = new Map<string, number>()
+  return candidates.filter(({ documentId }) => {
+    const count = taken.get(documentId) ?? 0
+    taken.set(documentId, count + 1)
+    return count < perDocument
   })
+}
+async function freezePassages(reader: Reader, lanes: readonly RecalledLane[]): Promise<KnowledgePassage[]> {
+  const picked = lanes.flatMap(({ candidates, perDocument, recall }) => firstPerDocument(candidates, perDocument).slice(0, recall).map((candidate, index) => ({ ...candidate, rank: index + 1 })))
+  if (!picked.length) return []
+  if (!reader.chunks) return fail('SOURCE_STALE')
+  const documents = await sourceDocuments(reader, [...new Set(picked.map(candidate => candidate.documentId))])
+  const passages: KnowledgePassage[] = []
+  for (const { lane, documentId, chunkId, text, rank, score, matchedBy } of picked) {
+    const passage = sourcePassage(documentId, await readDocument(documents, documentId), chunkId)
+    if (passage?.text !== text) return fail('SOURCE_STALE')
+    passages.push({ lane, ...passage, rank, score, matchedBy })
+  }
+  return passages
+}
+const laneResults = (lanes: readonly RecalledLane[]): KnowledgeLaneResult[] => lanes.map(({ lane, documents, staleDocuments }) => ({ lane, documents, staleDocuments }))
+export async function captureKnowledgePassages(input: KnowledgeSearch): Promise<Pick<GenerationKnowledgeSnapshotV2, 'lanes' | 'passages'>> {
+  return readStable(input.projectStorageRoot, async reader => {
+    const recalled = await recallLanes(reader, input, false)
+    return { lanes: laneResults(recalled), passages: await freezePassages(reader, recalled) }
+  })
+}
+export async function recallKnowledgeCandidates(input: KnowledgeSearch): Promise<RecalledLane[]> {
+  return readStable(input.projectStorageRoot, reader => recallLanes(reader, input, true))
+}
+export async function freezeKnowledgeCandidates(projectStorageRoot: string, recalled: readonly RecalledLane[], ranked: readonly KnowledgeCandidate[]): Promise<Pick<GenerationKnowledgeSnapshotV2, 'lanes' | 'passages'> | null> {
+  const lanes = recalled.map(lane => ({ ...lane, candidates: ranked.filter(candidate => candidate.lane === lane.lane) }))
+  try {
+    return { lanes: laneResults(recalled), passages: await readStable(projectStorageRoot, reader => freezePassages(reader, lanes)) }
+  } catch (error) {
+    if (error instanceof Error && error.message === 'GENERATION_KNOWLEDGE_SOURCE_STALE') return null
+    throw error
+  }
 }
 async function verifyWholeLibrary(projectStorageRoot: string, expected: GenerationKnowledgeSnapshotV1): Promise<void> {
   if (!Array.isArray(expected.items) || typeof expected.query !== 'string'
@@ -246,26 +312,34 @@ async function verifyWholeLibrary(projectStorageRoot: string, expected: Generati
     const documents = await sourceDocuments(reader, [...chunks.values()].flat().map(row => row.docId))
     for (const item of expected.items) {
       const rows = chunks.get(string(item.chunkId))!
-      const current = rows.length === 1 ? await sourceItem(reader, documents, rows[0], item.score) : undefined
-      if (!current || !isDeepStrictEqual(item.rank === undefined ? current : { ...current, rank: item.rank }, item)) fail('SOURCE_STALE')
+      if (rows.length !== 1) return fail('SOURCE_STALE')
+      const documentId = string(rows[0].docId), document = await readDocument(documents, documentId)
+      const current: GenerationKnowledgeItem = { ...sourcePassage(documentId, document, item.chunkId)!, revision: reader.canonicalRevision!, score: item.score, corpusKind: document.kind,
+        ...(item.rank === undefined ? {} : { rank: item.rank }) }
+      if (!isDeepStrictEqual(current, item)) fail('SOURCE_STALE')
     }
   })
 }
+function validPassages(passages: unknown): passages is KnowledgePassage[] {
+  return Array.isArray(passages) && passages.every((passage: Partial<KnowledgePassage> | null) => typeof passage?.documentId === 'string' && typeof passage.chunkId === 'string'
+    && typeof passage.score === 'number' && passage.score >= 0 && passage.score <= 1)
+    && new Set(passages.map(passage => passage.chunkId)).size === passages.length
+}
 async function verifyPassages(projectStorageRoot: string, { passages }: GenerationKnowledgeSnapshotV2): Promise<KnowledgeRoleEvidence[]> {
-  if (!Array.isArray(passages) || new Set(passages.map(passage => passage.chunkId)).size !== passages.length) fail('INVALID_SNAPSHOT')
+  if (!validPassages(passages)) return fail('INVALID_SNAPSHOT')
   if (!passages.length) return []
   return readStable(projectStorageRoot, async reader => {
     if (!reader.chunks) fail('SOURCE_STALE')
-    const documentIds = [...new Set(passages.map(passage => passage.documentId))], read = await sourceDocuments(reader, documentIds)
+    const used = new Map<string, KnowledgePassage[]>()
+    for (const passage of passages) used.set(passage.documentId, [...used.get(passage.documentId) ?? [], passage])
+    const read = await sourceDocuments(reader, [...used.keys()])
     const documents: KnowledgeRoleEvidence[] = []
-    for (const documentId of documentIds) {
+    for (const [documentId, expected] of used) {
       const document = await read(documentId)
       if (typeof document === 'string' || document.kind === 'reference') return fail('SOURCE_STALE')
-      for (const passage of passages.filter(item => item.documentId === documentId)) {
-        const chunk = document.ordered.find(item => item.id === passage.chunkId)
-        if (!chunk || chunk.text !== passage.text || hash(passage.text) !== passage.contentHash
-          || chunk.chunkIndex !== passage.chunkIndex || document.fileName !== passage.fileName
-          || document.ordered.length !== passage.documentChunkCount || document.chunkSetHash !== passage.documentChunkSetHash) fail('SOURCE_STALE')
+      for (const passage of expected) {
+        const current = sourcePassage(documentId, document, passage.chunkId)
+        if (!current || !isDeepStrictEqual({ ...passage, ...current }, passage)) fail('SOURCE_STALE')
       }
       documents.push({ id: documentId, corpusKind: document.kind, materialRole: document.materialRole })
     }

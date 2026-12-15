@@ -117,15 +117,15 @@ async function bundleProduction(workDir) {
   await build({
     stdin: {
       contents: [
-        "export { importText, captureWritingKnowledgeSnapshot } from './electron/knowledge-base.ts'",
+        "export { importText, captureKnowledge } from './electron/knowledge-base.ts'",
         "export { rankPassages } from './electron/rerank.ts'",
         "export { assembleChapterMaterials } from './src/services/workflows/chapter-materials.ts'",
         "export { DEFAULT_MATERIAL_ADMISSION, materialBudgetFrom } from './src/shared/generation-owner-contract.ts'",
         "export { resolveRerankConfig } from './src/shared/rerank-config.ts'",
-        "export { fullTextTerms, rankFullText } from './src/shared/full-text-search.ts'",
-        "export { knowledgeQueryText, writingKnowledgeQuery } from './src/shared/knowledge-query.ts'",
+        "export { rankFullText } from './src/shared/full-text-search.ts'",
+        "export { knowledgeQueryText, knowledgeTerms, writingKnowledgeQuery } from './src/shared/knowledge-query.ts'",
         "export { generateEmbeddings } from './electron/embedding.ts'",
-        "export { captureGenerationKnowledge } from './electron/services/generation-knowledge-source.ts'",
+        "export { captureKnowledgePassages } from './electron/services/generation-knowledge-source.ts'",
         "export { withKnowledgeSourceGate } from './electron/services/knowledge-source-gate.ts'",
         "export { getProjectDataRoot } from './electron/services/project-data-locator.ts'",
         "export { closeConnection, getCanonicalChunksForEmbeddingRebuild, getChunksWithoutVectors, getEmbeddingSpaces } from './electron/vector-store.ts'",
@@ -235,11 +235,15 @@ async function runGroup(groupName, rerankName, outPath) {
     await mkdir(projectPath, { recursive: true })
     production = await bundleProduction(workDir)
     production.prepareCanonicalStorageFixture(projectPath)
+    const linkedChapters = new Map()
     for (const chapter of fixture.corpus.chapters) {
       const result = await production.importText(chapter.paragraphs.join("\n\n"), `第${chapter.number}章 ${chapter.title} 正文.md`,
         projectPath, "openai", model, "finalized-chapter")
       if (!result.success) fail(`导入第 ${chapter.number} 章失败：${result.error}`)
+      linkedChapters.set(result.docId, chapter.number)
     }
+    const chapterNumber = Math.max(...linkedChapters.values()) + 1
+    const widest = { recall: CANDIDATES, perDocument: CANDIDATES, candidates: CANDIDATES }
     const chunks = await production.getCanonicalChunksForEmbeddingRebuild(projectPath)
     const chunkToParagraph = mapChunks(chunks, fixture.paragraphs)
     const space = configuration ? embeddingSpace(model) : undefined
@@ -254,19 +258,21 @@ async function runGroup(groupName, rerankName, outPath) {
     const budgets = promptBudgets(production)
     const rows = []
     for (const { id, chapterInfo } of fixture.queries) {
-      const query = production.knowledgeQueryText(production.writingKnowledgeQuery(chapterInfo))
+      const knowledgeQuery = production.writingKnowledgeQuery(chapterInfo)
+      const query = production.knowledgeQueryText(knowledgeQuery)
       let queryVector
       if (configuration) {
         const [vector] = await production.generateEmbeddings([query], "openai", model, undefined, undefined, AbortSignal.timeout(EMBEDDING_TIMEOUT_MS))
         queryVector = vector
       }
-      const snapshot = await production.withKnowledgeSourceGate(root, () => production.captureGenerationKnowledge({
-        projectStorageRoot: root, query, topK: CANDIDATES, queryVector, ...(space ? { embeddingSpace: space } : {}),
+      const snapshot = await production.withKnowledgeSourceGate(root, () => production.captureKnowledgePassages({
+        projectStorageRoot: root, query: knowledgeQuery, lanes: ["history"], chapterNumber, linkedChapters, limits: { author: widest, history: widest },
+        ...(space ? { vector: { queryVector, embeddingSpace: space } } : {}),
       }))
-      const terms = production.fullTextTerms(query)
+      const terms = production.knowledgeTerms(knowledgeQuery)
       const ftsScores = new Map(production.rankFullText(chunks, terms, chunks.length).map(({ row, score }) => [row.id, score]))
       const judged = fixture.judgments.get(id) ?? new Map()
-      const candidates = snapshot.items.map(item => {
+      const candidates = snapshot.passages.map(item => {
         const paragraphSha256 = chunkToParagraph.get(item.chunkId)
         if (!paragraphSha256) fail(`候选块 ${item.chunkId} 不在导入的块里`)
         const judgment = judged.get(paragraphSha256)
@@ -289,8 +295,9 @@ async function runGroup(groupName, rerankName, outPath) {
         const rerank = reranked ? await coverageOf(reranked) : null
         promptCoverage[budget] = { original, ...(rerank ? { rerank, outcome: outcomeBy(original.coverage, rerank.coverage) } : {}) }
       }
-      const wrapper = await production.captureWritingKnowledgeSnapshot(query, projectPath, configuration)
-      const wrapperTop = wrapper.items.map(item => chunkToParagraph.get(item.chunkId))
+      const wrapper = await production.captureKnowledge({ projectPath, purpose: { kind: "chapter-draft", chapterNumber }, query: knowledgeQuery, linkedChapters,
+        embedding: configuration, rerank: { kind: "none", reason: "not-configured" } })
+      const wrapperTop = wrapper.passages.map(item => chunkToParagraph.get(item.chunkId))
       rows.push({
         id, query, ftsTerms: terms,
         productionTop5: wrapperTop,
@@ -307,7 +314,7 @@ async function runGroup(groupName, rerankName, outPath) {
       sourceCommit: process.env.EVAL_SOURCE_COMMIT ?? null,
       fixture: { id: fixture.corpus.id, sha256: fixture.hashes, chapters: fixture.corpus.chapters.length, paragraphs: fixture.paragraphs.size, chunks: chunks.length, queries: rows.length },
       models: { embedding: group.retrieval === "vector" ? `${SILICONFLOW.baseUrl} ${EMBEDDING_MODEL}` : null, rerank: reranker ? { name: rerankName, model: reranker.model } : null },
-      pipeline: { candidates: CANDIDATES, final: FINAL, retrieval: "captureGenerationKnowledge（真实 LanceDB），前 5 与 captureWritingKnowledgeSnapshot 对照" },
+      pipeline: { candidates: CANDIDATES, final: FINAL, retrieval: "captureKnowledgePassages（真实 LanceDB，定稿章节道，不限每份段数），前 5 与写章用的 captureKnowledge 对照；后者每份最多 2 段，所以两者可以不同" },
       vectorCoverage,
       metricDefinitions: METRIC_DEFINITIONS,
       decisionRules: DECISION_RULES,

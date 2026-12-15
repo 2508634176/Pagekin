@@ -20,11 +20,16 @@ export interface GenerationKnowledgeSnapshotV1 {
 }
 
 export type KnowledgeLane = 'author' | 'history'
+export interface KnowledgeLaneLimits { recall: number; perDocument: number; candidates: number }
+export const KNOWLEDGE_LANE_LIMITS: Readonly<Record<KnowledgeLane, KnowledgeLaneLimits>> = {
+  author: { recall: 16, perDocument: 4, candidates: 28 },
+  history: { recall: 5, perDocument: 2, candidates: 12 },
+}
 export interface KnowledgePassage {
   lane: KnowledgeLane
   documentId: string; chunkId: string; chunkIndex: number; fileName: string; text: string
   contentHash: string; documentChunkCount: number; documentChunkSetHash: string
-  rank: number
+  rank: number; score: number
   matchedBy: 'meaning' | 'words' | 'both' | 'whole-library'
 }
 export interface KnowledgeLaneResult { lane: KnowledgeLane; documents: number; staleDocuments: number }
@@ -47,13 +52,18 @@ export function knowledgeSources(snapshot: GenerationKnowledgeSnapshot): { sourc
   const passages = snapshot.version === 1 ? snapshot.items : snapshot.passages.map(passage => ({ ...passage, revision: 1 }))
   return passages.map(passage => ({ sourceId: knowledgeSourceId(passage), revision: passage.revision, text: passage.text }))
 }
+export function knowledgeLaneOf(
+  document: KnowledgeRoleEvidence, linkedChapters: ReadonlyMap<string, number>, chapterNumber: number,
+): KnowledgeLane | null {
+  const role = knowledgeDocumentRole(document, linkedChapters)
+  if (role === 'author-material') return 'author'
+  if (role === 'reference') return null
+  const chapter = linkedChapters.get(document.id)
+  return chapter !== undefined && chapter < chapterNumber ? 'history' : null
+}
 export function knowledgeLanesCurrent(
   snapshot: GenerationKnowledgeSnapshotV2, documents: readonly KnowledgeRoleEvidence[], linkedChapters: ReadonlyMap<string, number>,
 ): boolean {
-  const roles = new Map(documents.map(document => [document.id, knowledgeDocumentRole(document, linkedChapters)]))
-  return snapshot.passages.every(({ lane, documentId }) => {
-    if (lane === 'author') return roles.get(documentId) === 'author-material'
-    const chapter = linkedChapters.get(documentId)
-    return roles.get(documentId) === 'finalized-chapter' && chapter !== undefined && chapter < snapshot.chapterNumber
-  })
+  const lanes = new Map(documents.map(document => [document.id, knowledgeLaneOf(document, linkedChapters, snapshot.chapterNumber)]))
+  return snapshot.passages.every(({ lane, documentId }) => lanes.get(documentId) === lane)
 }

@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { openCanonicalProjectFixture } from '../../test/helpers/canonical-project-fixture'
 import { closeProjectDatabase } from '../database'
 import { importText, searchKnowledgeFTS } from '../knowledge-base'
-import { captureGenerationKnowledge } from '../services/generation-knowledge-source'
+import { matchedPassages } from '../../test/helpers/captured-knowledge'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { closeConnection } from '../vector-store'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
@@ -22,7 +22,7 @@ async function searchFiles(files: readonly (readonly [fileName: string, text: st
     expect((await importText(text, fileName, projectPath, 'openai', { ...model, embeddingOptions }, 'author-material')).success).toBe(true)
   }
   const search = await searchKnowledgeFTS(query, projectPath, topK)
-  const generation = (await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query, topK })).items
+  const generation = await matchedPassages({ projectStorageRoot: getProjectDataRoot(projectPath), query, topK })
   closeProjectDatabase()
   return { search, generation }
 }

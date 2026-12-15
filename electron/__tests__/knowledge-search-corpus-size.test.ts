@@ -4,7 +4,7 @@ import { afterEach, expect, it } from 'vitest'
 import { openCanonicalProjectFixture } from '../../test/helpers/canonical-project-fixture'
 import { closeProjectDatabase } from '../database'
 import { importText, searchKnowledgeFTS } from '../knowledge-base'
-import { captureGenerationKnowledge } from '../services/generation-knowledge-source'
+import { matchedPassages } from '../../test/helpers/captured-knowledge'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { addChunks, closeConnection } from '../vector-store'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
@@ -27,8 +27,8 @@ afterEach(async () => {
 
 async function rankings(projectPath: string) {
   const search = await searchKnowledgeFTS(QUERY, projectPath, 10, ['reference'])
-  const generation = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: QUERY, topK: 10 })
-  return { search: search.map(hit => hit.text), generation: generation.items.map(item => item.text) }
+  const generation = await matchedPassages({ projectStorageRoot: getProjectDataRoot(projectPath), query: QUERY, topK: 10 })
+  return { search: search.map(hit => hit.text), generation: generation.map(item => item.text) }
 }
 
 it('ranks usable material the same after a long reference novel is imported', async () => {
@@ -37,7 +37,7 @@ it('ranks usable material the same after a long reference novel is imported', as
   roots.push(projectPath)
   openCanonicalProjectFixture(projectPath)
   for (const [index, text] of [FERRIES, LEDGER, COLD, BOAT].entries()) {
-    expect((await importText(text, `第${index + 1}章 正文.md`, projectPath, 'openai', model, 'finalized-chapter')).success).toBe(true)
+    expect((await importText(text, `第${index + 1}章 正文.md`, projectPath, 'openai', model, 'author-material')).success).toBe(true)
   }
   const expected = [LEDGER, FERRIES, COLD, BOAT]
   expect(await rankings(projectPath)).toEqual({ search: expected, generation: expected })

@@ -82,8 +82,8 @@ it('reopen evidence requires the original full draft task only after prose start
 
 it('startup preparation consumes captured sources through production material and outline helpers', async () => {
   const previousWindow = globalThis.window
-  const prepared = { preparationId: 'prepared-native-context', materialBudget: { inputTokens: 1_000_000 }, knowledgeSnapshot: { items: [
-    { documentId: 'knowledge-native-id', fileName: '灯塔.md', score: 1, text: '灯塔在北岸。' },
+  const prepared = { preparationId: 'prepared-native-context', materialBudget: { inputTokens: 1_000_000 }, knowledgeSnapshot: { version: 2, passages: [
+    { documentId: 'knowledge-native-id', chunkId: 'chunk-0', fileName: '灯塔.md', score: 1, text: '灯塔在北岸。' },
   ] }, selectedDrafts: [{ draftId: 7, chapterNumber: 1, version: 3, content: '林岚走到北岸。', contentHash: hash('林岚走到北岸。') }] }
   globalThis.window = { aiNovelAPI: { invoke: async channel => {
     assert.equal(channel, 'generation:prepare-draft-context')
@@ -99,7 +99,7 @@ it('startup preparation consumes captured sources through production material an
     assert.equal(result.outlineTask.purpose, 'chapter-draft-short-outline')
     assert.ok(decision.included.some(item => item.sourceId === 'candidate:7' && item.revision === 3 && item.required))
     assert.ok(decision.included.some(item => item.sourceId === 'author:required'))
-    assert.ok(decision.included.some(item => item.sourceId === 'reference:0'))
+    assert.ok(decision.included.some(item => item.sourceId === 'kb:knowledge-native-id:chunk-0'))
     assert.ok(result.sourcePrompt.includes('林岚走到北岸。'))
     assert.ok(result.sourcePrompt.includes('灯塔在北岸。'))
     const fixtureProse = Array.from({ length: 80 }, (_, index) => `林岚数到第${index + 1}块青石，仍能看见灯塔上的微光。`).join('\n')

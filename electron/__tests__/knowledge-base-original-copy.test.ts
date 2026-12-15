@@ -6,7 +6,8 @@ import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-pro
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { addChunks, closeConnection, getConnection, getDocumentIntegrity, listDocuments, readPortableKnowledgeSnapshot, removeDocument, restorePortableKnowledgeSnapshot } from '../vector-store'
 import { clearKnowledgeBase, importPlanningMaterial, importText, readDocumentCopy, reindexDocumentCopy, saveDocumentCopy, searchKnowledge, searchKnowledgeFTS } from '../knowledge-base'
-import { captureGenerationKnowledge, verifyGenerationKnowledge } from '../services/generation-knowledge-source'
+import { matchedPassages, version1Snapshot } from '../../test/helpers/captured-knowledge'
+import { verifyGenerationKnowledge } from '../services/generation-knowledge-source'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
 
 const { generateEmbeddings } = vi.hoisted(() => ({ generateEmbeddings: vi.fn() }))
@@ -148,7 +149,7 @@ it('removes stale canonical and vector rows when a reimport replaces the named d
   const first = await importText('旧梦镇源句', '同名资料.txt', projectPath, 'openai', model, 'author-material')
   expect(first.success).toBe(true)
   const before = await readDocumentCopy(first.docId!, projectPath)
-  const oldSnapshot = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '旧梦镇' })
+  const oldSnapshot = await version1Snapshot({ projectStorageRoot: getProjectDataRoot(projectPath), query: '旧梦镇' })
   expect(await saveDocumentCopy(first.docId!, '已编辑但未重建', before.contentHash!, projectPath)).toEqual({ success: true })
 
   const second = await importText('新雾城源句', '同名资料.txt', projectPath, 'openai', model, 'author-material', { supersedes: document => document.id === first.docId })
@@ -158,7 +159,7 @@ it('removes stale canonical and vector rows when a reimport replaces the named d
   expect(await searchKnowledgeFTS('旧梦镇', projectPath)).toEqual([])
   expect(await searchKnowledge('旧梦镇', projectPath, 'openai', model))
     .toEqual([expect.objectContaining({ text: '新雾城源句' })])
-  expect((await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '旧梦镇' })).items).toEqual([])
+  expect(await matchedPassages({ projectStorageRoot: getProjectDataRoot(projectPath), query: '旧梦镇' })).toEqual([])
   await expect(verifyGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), snapshot: oldSnapshot })).rejects.toThrow('SOURCE_STALE')
   expect((await readPortableKnowledgeSnapshot(getProjectDataRoot(projectPath))).documents)
     .toEqual([expect.objectContaining({ docId: second.docId, copy: expect.objectContaining({ content: '新雾城源句' }) })])
@@ -182,18 +183,18 @@ it('edits only the project copy and excludes stale text from search and generati
     const docId = imported.docId!
     const opened = await readDocumentCopy(docId, projectPath)
     expect(opened).toMatchObject({ available: true, content: original, edited: false, indexStatus: 'current' })
-    const snapshot = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '星图' })
+    const snapshot = await version1Snapshot({ projectStorageRoot: getProjectDataRoot(projectPath), query: '星图' })
     expect(snapshot.items).toHaveLength(1)
     const vectorRequest = { projectStorageRoot: getProjectDataRoot(projectPath), query: '星图', queryVector: [1, 0], embeddingSpace: { modelFingerprint: 'openai|https://embedding.example/v1|fixture', distanceMetric: 'l2' } }
-    expect((await captureGenerationKnowledge(vectorRequest)).items).toHaveLength(1)
+    expect(await matchedPassages(vectorRequest)).toHaveLength(1)
 
     expect(await saveDocumentCopy(docId, edited, opened.contentHash!, projectPath)).toEqual({ success: true })
     expect(fs.readFileSync(external, 'utf8')).toBe(original)
     expect(await readDocumentCopy(docId, projectPath)).toMatchObject({ content: edited, edited: true, indexStatus: 'stale' })
     expect(await searchKnowledgeFTS('星图', projectPath)).toEqual([])
     expect(await searchKnowledge('星图', projectPath, 'openai', model)).toEqual([])
-    expect((await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '星图' })).items).toEqual([])
-    expect((await captureGenerationKnowledge(vectorRequest)).items).toEqual([])
+    expect(await matchedPassages({ projectStorageRoot: getProjectDataRoot(projectPath), query: '星图' })).toEqual([])
+    expect(await matchedPassages(vectorRequest)).toEqual([])
     await expect(verifyGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), snapshot })).rejects.toThrow('SOURCE_STALE')
 
     const stalePortable = await readPortableKnowledgeSnapshot(getProjectDataRoot(projectPath))
@@ -203,7 +204,7 @@ it('edits only the project copy and excludes stale text from search and generati
     await restorePortableKnowledgeSnapshot(getProjectDataRoot(restoredStale), stalePortable)
     expect(await readDocumentCopy(docId, restoredStale)).toMatchObject({ content: edited, indexStatus: 'stale' })
     expect(await searchKnowledgeFTS('星图', restoredStale)).toEqual([])
-    expect((await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(restoredStale), query: '星图' })).items).toEqual([])
+    expect(await matchedPassages({ projectStorageRoot: getProjectDataRoot(restoredStale), query: '星图' })).toEqual([])
 
     const rebuilt = await reindexDocumentCopy(docId, projectPath)
     expect(rebuilt.success).toBe(true)
@@ -236,7 +237,7 @@ it('reads unchanged copies once across searches yet still excludes a copy edited
   const readAsync = vi.spyOn(fs.promises, 'readFile')
   const copyCalls = (spy: typeof readSync | typeof readAsync) => spy.mock.calls.filter(([file]) => String(file).includes(`${path.sep}knowledge-copies${path.sep}`)).length
   const copyReads = () => copyCalls(readSync) + copyCalls(readAsync)
-  const generationDocs = async () => (await captureGenerationKnowledge({ projectStorageRoot: storage, query: '星图' })).items.map(item => item.documentId).sort()
+  const generationDocs = async () => (await matchedPassages({ projectStorageRoot: storage, query: '星图' })).map(item => item.documentId).sort()
   const searchTexts = async () => (await searchKnowledgeFTS('星图', projectPath, 5)).map(hit => hit.text).sort()
 
   expect(await generationDocs()).toEqual([...ids].sort())
@@ -265,7 +266,7 @@ it('treats a copy edited in the app as stale even when the file system reports a
     const stat = await lstat(...args)
     return String(args[0]).endsWith('.json') ? Object.assign(stat, { mtimeMs: 0, size: 1, ino: 1 }) : stat
   })
-  const generationDocs = async () => (await captureGenerationKnowledge({ projectStorageRoot: storage, query: '星图' })).items.map(item => item.documentId)
+  const generationDocs = async () => (await matchedPassages({ projectStorageRoot: storage, query: '星图' })).map(item => item.documentId)
   expect(await generationDocs()).toEqual([imported.docId])
   const opened = await readDocumentCopy(imported.docId!, projectPath)
   expect(await saveDocumentCopy(imported.docId!, '改过的星图', opened.contentHash!, projectPath)).toEqual({ success: true })
@@ -281,7 +282,7 @@ it('notices an outside edit that keeps the modified time, size and file id of a 
     const stat = await lstat(...args)
     return String(args[0]).endsWith('.json') ? Object.assign(stat, { mtimeMs: 0, size: 1, ino: 1 }) : stat
   })
-  const generationDocs = async () => (await captureGenerationKnowledge({ projectStorageRoot: storage, query: '星图' })).items.map(item => item.documentId)
+  const generationDocs = async () => (await matchedPassages({ projectStorageRoot: storage, query: '星图' })).map(item => item.documentId)
   expect(await generationDocs()).toEqual([imported.docId])
   const file = path.join(storage, 'knowledge-copies', `${createHash('sha256').update(imported.docId!, 'utf8').digest('hex')}.json`)
   const copy = JSON.parse(fs.readFileSync(file, 'utf8'))

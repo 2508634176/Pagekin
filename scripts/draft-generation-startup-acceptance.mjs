@@ -86,18 +86,19 @@ async function close(session) {
     syntheticDispatches += count
   } finally { await session.app.close() }
 }
+const knowledgeQuery = { version: 2, fields: [{ kind: 'author-hint', text: '作者追加关键词' }, { kind: 'title', text: '灯塔' }] }
 export async function prepare(page, context, chapterNumber, selectedDraftIds = []) {
   const { assembleChapterMaterials, draftShortOutlinePrompt, DRAFT_SHORT_OUTLINE_PURPOSE, countDraftUnits } = await helpers()
   const authorInputs = [{ id: 'draft:target-units', text: String(countDraftUnits(visibleText)) },
     { id: 'draft:chapter-info', text: JSON.stringify({ chapterNumber, title: '灯塔', characters: [], keyEvents: '沿岸调查' }) }]
   const promptKeys = [chapterNumber === 1 ? 'first_chapter_draft' : 'next_chapter_draft']
   const prepared = await invoke(page, 'generation:prepare-draft-context', { chapterNumber, modelId: model.id,
-    promptKeys, skillStages: ['drafting'], authorInputs, query: '作者追加关键词 灯塔', selectedDraftIds }, context)
-  assert.ok(prepared.knowledgeSnapshot.items.length > 0)
+    promptKeys, skillStages: ['drafting'], authorInputs, query: knowledgeQuery, selectedDraftIds }, context)
+  assert.ok(prepared.knowledgeSnapshot.passages.length > 0)
   assert.equal(prepared.selectedDrafts.length, selectedDraftIds.length)
   const materials = await assembleChapterMaterials({ identity: { projectId: context.projectId, epoch: context.leaseId },
     writingLanguage: 'zh-CN', authorProjectFacts: authorInputs.map(input => input.text), characterProfiles: '', futurePlans: '',
-    references: prepared.knowledgeSnapshot.items.map(item => ({ text: item.text, rendered: `[${item.fileName}]\n${item.text}` })),
+    references: prepared.knowledgeSnapshot.passages.map(passage => ({ text: passage.text, rendered: `[${passage.fileName}]\n${passage.text}`, sourceId: `kb:${passage.documentId}:${passage.chunkId}` })),
     finalized: [], candidates: prepared.selectedDrafts, relevanceTerms: ['灯塔', '沿岸调查'], admission: { kind: 'budget', budget: prepared.materialBudget }, nonMaterialUnits: 0 })
   const sourcePrompt = `依据以下材料撰写第 ${chapterNumber} 章合成中文正文。\n\n${materials.text}`
   const outlineTask = { purpose: DRAFT_SHORT_OUTLINE_PURPOSE, output: 'visible-text', reasoningStage: 'planning',
@@ -175,10 +176,10 @@ if (process.argv.includes('--help')) {
       assert.equal((await invoke(session.page, 'llm:save-model', model)).success, true)
       for (const chapterNumber of [1, 2]) assert.equal((await invoke(session.page, 'db:blueprint-upsert',
         { chapterNumber, title: '灯塔', role: '发展', purpose: '沿岸调查', keyEvents: '发现线索', characters: [] }, projectPath, context)).success, true)
-      const imported = await invoke(session.page, 'kb:import-text', '灯塔位于旧城北岸，夜间仍有守塔人巡视。', '合成灯塔资料.md', projectPath, context)
+      const imported = await invoke(session.page, 'kb:import-planning-text', '灯塔位于旧城北岸，夜间仍有守塔人巡视。', '合成灯塔资料.md', projectPath, context)
       assert.equal(imported.success, true, imported.error)
       const prepared = await prepare(session.page, context, 1)
-      assert.equal(prepared.prepared.knowledgeSnapshot.items[0].documentId, imported.docId)
+      assert.equal(prepared.prepared.knowledgeSnapshot.passages[0].documentId, imported.docId)
       firstPlan = await plan(session.page, context, prepared)
       results.push({ name: 'prepare-real-knowledge-and-complete-outline', outcome: 'PASS', originalDocumentIdentity: true,
         rootActionId: firstPlan.handle.rootActionId, outlineArtifactId: firstPlan.expected.artifactId, outlinePromptHash: firstPlan.expected.promptHash })
@@ -216,7 +217,7 @@ if (process.argv.includes('--help')) {
       const context = { projectId, projectPath, leaseId: opened.project.sessionLease }
       assert.notEqual(context.leaseId, firstCommit.handle.epoch)
       const recovery = await invoke(session.page, 'generation:read-context', { handle: firstCommit.handle }, context)
-      assert.equal(recovery.knowledgeSnapshot.query, '作者追加关键词 灯塔')
+      assert.deepEqual(recovery.knowledgeSnapshot.query, knowledgeQuery)
       assert.equal(recovery.composition.text, visibleText)
       assertShortOutlineRecovery(recovery, firstPlan.expected, true)
       const resumed = await invoke(session.page, 'generation:resume', firstCommit.handle, context)

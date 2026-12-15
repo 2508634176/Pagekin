@@ -1,7 +1,6 @@
 import type { RerankUnavailableReason } from './rerank-config'
 
 export const RERANK_CANDIDATE_COUNT = 40
-export const WRITING_KNOWLEDGE_COUNT = 5
 
 const RERANK_FAILURES = ['timeout', 'request-failed', 'http-error', 'invalid-response'] as const
 export type RerankFailure = (typeof RERANK_FAILURES)[number]

@@ -1,11 +1,5 @@
-import { knowledgeTerms, textKnowledgeQuery } from './knowledge-query'
-
 const K1 = 1.2
 const B = 0.75
-
-export function fullTextTerms(query: string): string[] {
-  return knowledgeTerms(textKnowledgeQuery(query))
-}
 
 export function fullTextFilter(terms: readonly string[]): string {
   return terms.length ? `(${terms.map(term => `text LIKE '%${term.replace(/'/g, "''")}%'`).join(' OR ')})` : "text LIKE '%%'"

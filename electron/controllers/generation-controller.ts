@@ -23,7 +23,6 @@ import { ModelExecutionLeaseRegistry } from '../services/model-execution-lease'
 import { createMainGenerationOwner } from '../services/main-generation-owner'
 import { readMainGenerationPolicy, TaskBudgetPreflightError } from '../services/main-generation-plan'
 import { buildGenerationSourceBinding, GenerationPromptInvalidError, rebuildGenerationSourceBinding } from '../services/generation-source-binding'
-import { LegacyVectorMigrationBlockedError } from '../services/knowledge-base-migration-error'
 import { errorStackFrames } from '../services/error-stack-frames'
 import { readPortableCurrentAuthority } from '../services/portable-current-authority'
 import { FinalizationRepository } from '../repositories/finalization-repository'
@@ -31,7 +30,7 @@ import type { MainGenerationRunHandle } from '../../src/services/generation/gene
 import type { BlueprintRangeCommitReceipt } from '../repositories/blueprint-repository'
 import { knowledgeLanesCurrent, type GenerationKnowledgeSnapshot } from '../../src/shared/generation-knowledge'
 import { withKnowledgeSourceGate } from '../services/knowledge-source-gate'
-import { KnowledgeBaseUnavailableError, knowledgeBaseLoader } from '../services/knowledge-base-loader'
+import { captureGenerationKnowledge } from '../services/generation-knowledge-capture'
 import { getEmbeddingConfig, getRerankConfig } from './kb-controller'
 import { handle } from '../ipc/handle'
 import { recordWriting } from '../services/writing-stats-ledger'
@@ -93,7 +92,6 @@ const DIAGNOSTIC_MESSAGE_LIMIT = 200
 export function generationIpcErrorCode(channel: string, error: unknown): string {
   if (error instanceof TaskBudgetPreflightError) return error.message
   if (error instanceof GenerationPromptInvalidError) return `${error.message}:${error.file}`
-  if (error instanceof KnowledgeBaseUnavailableError || error instanceof LegacyVectorMigrationBlockedError) return error.code
   if (error instanceof PlotTreeSourceError || error instanceof PlotTreeSourceLimitError || error instanceof PlotTreeInputLimitError) return error.code
   if (error instanceof ProjectSessionStaleError) {
     console.warn('[generation] stale project session rejected', { channel })
@@ -174,7 +172,7 @@ export function registerGenerationController(options: {
     return sessionOwner({ projectId: active.projectId, projectPath: active.rootPath, leaseId: active.leaseId }).owner
   }
   const guardKnowledge = async <T>(owner: Owner, snapshot: GenerationKnowledgeSnapshot | undefined, operation: () => T | Promise<T>): Promise<T> => {
-    if (!snapshot) return operation()
+    if (!snapshot || snapshot.version === 2 && snapshot.outcome?.kind === 'unavailable') return operation()
     const session = ownerSessions.get(owner)!
     const projectStorageRoot = getProjectDataRoot(session.projectPath)
     return withKnowledgeSourceGate(projectStorageRoot, async () => {
@@ -204,30 +202,20 @@ export function registerGenerationController(options: {
       }
     })
   }
-  const laterFinalizedDocuments = (chapterNumber: number) => new Set([...FinalizationRepository.knowledgeDocumentChapters()]
-    .filter(([, finalizedChapter]) => finalizedChapter >= chapterNumber).map(([documentId]) => documentId))
-  const admitPreparedDraft = <T>(owner: Owner, request: { operation: string; chapterNumber?: number; preparationId?: string }, admit: () => T) => {
-    const knowledge = request.preparationId ? owner.preparedKnowledge(request.preparationId) : undefined
-    return guardKnowledge(owner, knowledge, () => {
-      if (knowledge?.version === 1 && request.operation === 'chapter-draft' && request.chapterNumber !== undefined) {
-        const later = laterFinalizedDocuments(request.chapterNumber)
-        if (knowledge.items.some(item => later.has(item.documentId))) throw new Error('GENERATION_KNOWLEDGE_SOURCE_STALE')
-      }
-      return admit()
-    })
-  }
+  const admitPreparedDraft = <T>(owner: Owner, preparationId: string | undefined, admit: () => T) =>
+    guardKnowledge(owner, preparationId ? owner.preparedKnowledge(preparationId) : undefined, admit)
   register('generation:prepare-draft-context', 1, async (owner, request) => {
     const baseline = owner.draftPreparationBinding(request)
     const session = ownerSessions.get(owner)!
-    const kb = await knowledgeBaseLoader.load()
-    const knowledge = await kb.captureWritingKnowledgeSnapshot(request.query, session.projectPath, getEmbeddingConfig(), [...laterFinalizedDocuments(request.chapterNumber)], getRerankConfig())
+    const knowledge = await captureGenerationKnowledge({ projectPath: session.projectPath, purpose: { kind: 'chapter-draft', chapterNumber: request.chapterNumber }, query: request.query,
+      linkedChapters: FinalizationRepository.knowledgeDocumentChapters(), embedding: getEmbeddingConfig(), rerank: getRerankConfig() })
     return guardKnowledge(owner, knowledge, () => owner.prepareDraftContext(request, knowledge, baseline))
   })
   register('generation:begin', 1, (owner, request) => {
     if (request.operation === 'chapter-draft' && !request.preparationId) throw new Error('GENERATION_DRAFT_PREPARATION_REQUIRED')
     if (request.operation === 'chapter-draft' && !request.materialDecision) throw new Error('GENERATION_MATERIAL_DECISION_REQUIRED')
     if (request.operation !== 'chapter-draft' && request.materialDecision) throw new Error('GENERATION_MATERIAL_DECISION_INVALID')
-    return admitPreparedDraft(owner, request, () => owner.begin(request))
+    return admitPreparedDraft(owner, request.preparationId, () => owner.begin(request))
   })
   register('generation:bind-material-decision', 1, (owner, request) =>
     owner.bindMaterialDecision(request.handle, request.materialDecision))
@@ -315,7 +303,7 @@ export function registerGenerationController(options: {
     if (request.operation === 'chapter-draft' && !request.preparationId) throw new Error('GENERATION_DRAFT_PREPARATION_REQUIRED')
     if (request.operation === 'chapter-draft' && !request.materialDecision) throw new Error('GENERATION_MATERIAL_DECISION_REQUIRED')
     if (request.operation !== 'chapter-draft' && request.materialDecision) throw new Error('GENERATION_MATERIAL_DECISION_INVALID')
-    return admitPreparedDraft(owner, request, () => owner.restart(handle, request))
+    return admitPreparedDraft(owner, request.preparationId, () => owner.restart(handle, request))
   })
   register('generation:discard-candidate', 2, (owner, handle, artifactId) => owner.discardCandidate(handle, artifactId))
 }

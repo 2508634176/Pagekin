@@ -10,7 +10,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { getProjectDataRoot } from './services/project-data-locator'
 import { isKnowledgeMaterialRole, type KnowledgeMaterialRole } from '../src/shared/knowledge-document-role'
 import { CANONICAL_PROJECT_DIRECTORY } from '../src/shared/project-format'
-import { firstOfEach, fullTextFilter, fullTextTerms, rankFullText } from '../src/shared/full-text-search'
+import { firstOfEach, fullTextFilter, rankFullText } from '../src/shared/full-text-search'
+import { authorKnowledgeQuery, knowledgeTerms } from '../src/shared/knowledge-query'
 import { fuseRecall } from '../src/shared/knowledge-recall'
 
 export interface ChunkRecord {
@@ -1446,11 +1447,11 @@ function requestMatchesActiveSpace(space: EmbeddingSpace, { queryVector, embeddi
   return space.modelFingerprint === requested.modelFingerprint && space.distanceMetric === requested.distanceMetric
 }
 
-export async function tableSupportsField(table: lancedb.Table, fieldName: string): Promise<boolean> {
+async function tableSupportsField(table: lancedb.Table, fieldName: string): Promise<boolean> {
   return (await table.schema()).fields.some(field => field.name === fieldName)
 }
 
-export function withoutDocuments(documentIds: Iterable<unknown>): string {
+function withoutDocuments(documentIds: Iterable<unknown>): string {
   const ids = [...documentIds].map(id => `'${String(id).replace(/'/g, "''")}'`)
   return ids.length ? `\`docId\` NOT IN (${ids.join(', ')})` : ''
 }
@@ -1518,7 +1519,7 @@ async function searchInternal(
       }
     }
 
-    const searchTerms = fullTextTerms(queryText)
+    const searchTerms = knowledgeTerms(authorKnowledgeQuery(queryText))
     if (!searchTerms.length && meaning.length) return meaning
     let words: SearchResult[] = []
     let canonicalTable: lancedb.Table | undefined

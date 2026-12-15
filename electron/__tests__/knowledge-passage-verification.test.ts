@@ -4,9 +4,9 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GenerationKnowledgeSnapshot, GenerationKnowledgeSnapshotV1, GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
 import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-project-fixture'
-import { asVersion2 } from '../../test/helpers/knowledge-snapshot-v2'
+import { matchedPassages, textSearch, version1Snapshot, version2Snapshot } from '../../test/helpers/captured-knowledge'
 import { clearKnowledgeBase, importPlanningMaterial, importText, readDocumentCopy, reindexDocumentCopy, removeDocument, saveDocumentCopy } from '../knowledge-base'
-import { captureGenerationKnowledge, freezeGenerationKnowledge, verifyGenerationKnowledge } from '../services/generation-knowledge-source'
+import { freezeKnowledgeCandidates, recallKnowledgeCandidates, verifyGenerationKnowledge, type RecalledLane } from '../services/generation-knowledge-source'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
 import { addChunks, closeConnection } from '../vector-store'
@@ -41,13 +41,13 @@ const rebuild = async (docId: string, text: string) => {
   await editCopy(docId, text)
   expect(await reindexDocumentCopy(docId, projectPath)).toMatchObject({ success: true })
 }
+const search = () => ({ projectStorageRoot: getProjectDataRoot(projectPath), query: '潮钟' })
 const verify = (snapshot: GenerationKnowledgeSnapshot) => verifyGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), snapshot })
 
 async function usedPassage() {
   const used = await importMaterial(USED_TEXT, USED)
   const other = await importMaterial('旧城地图画着三座桥。', OTHER)
-  const captured = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '潮钟' })
-  const snapshot = asVersion2(captured, 3)
+  const snapshot = version2Snapshot(await matchedPassages(search()), 3)
   expect(snapshot.passages.map(passage => [passage.documentId, passage.text])).toEqual([[used, '潮钟每逢大潮自鸣三声。']])
   await expect(verify(snapshot)).resolves.toEqual([{ id: used, corpusKind: 'project-knowledge', materialRole: 'author-material' }])
   return { used, other, snapshot }
@@ -92,7 +92,8 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
   it.each([1, 2] as const)('notices a later material whose copy disappears while an earlier one is being checked (version %s)', async version => {
     await importMaterial('潮钟每逢大潮自鸣三声。', USED)
     await importMaterial('潮钟之外另有一口哑钟。', OTHER)
-    const captured = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '潮钟' })
+    const captured = await version1Snapshot(search())
+    const version2 = version2Snapshot(await matchedPassages(search()), 3)
     const [first, second] = captured.items.map(item => path.join(getProjectDataRoot(projectPath), 'knowledge-copies', `${createHash('sha256').update(item.documentId, 'utf8').digest('hex')}.json`))
     expect([first, second].map(file => fs.existsSync(file!))).toEqual([true, true])
     const lstat = fs.promises.lstat
@@ -102,19 +103,20 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
       return stat
     }) as typeof fs.promises.lstat)
     try {
-      await expect(verify(version === 1 ? captured : asVersion2(captured, 3))).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')
+      await expect(verify(version === 1 ? captured : version2)).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')
       expect(fs.existsSync(second!)).toBe(false)
     } finally { spy.mockRestore() }
   })
 
-  it.each<[string, number, (captured: GenerationKnowledgeSnapshotV1) => Promise<unknown>, (result: Promise<unknown>) => Promise<unknown>]>([
-    ['finding passages', 2, () => captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '潮钟' }), result => expect(result).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')],
-    ['freezing reranked passages', 1, captured => freezeGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '潮钟', topK: 5, recalled: { ...captured, candidates: [] }, picks: captured.items }), result => expect(result).resolves.toBeNull()],
+  it.each<[string, number, (captured: GenerationKnowledgeSnapshotV1, recalled: RecalledLane[]) => Promise<unknown>, (result: Promise<unknown>) => Promise<unknown>]>([
+    ['finding passages', 2, () => matchedPassages(search()), result => expect(result).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')],
+    ['freezing reranked passages', 1, (_captured, recalled) => freezeKnowledgeCandidates(search().projectStorageRoot, recalled, recalled.flatMap(lane => lane.candidates)), result => expect(result).resolves.toBeNull()],
     ['verifying a version 1 snapshot', 1, captured => verify(captured), result => expect(result).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')],
   ])('notices while %s that the copy disappears between two passages of one material', async (_name, checks, run, expectRefused) => {
     const docId = await importMaterial('潮钟每逢大潮自鸣三声。\n\n潮钟之外另有一口哑钟。', USED)
-    const captured = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '潮钟' })
+    const captured = await version1Snapshot(search())
     expect(captured.items.map(item => item.documentId)).toEqual([docId, docId])
+    const recalled = await recallKnowledgeCandidates(textSearch(search()))
     const copy = path.join(getProjectDataRoot(projectPath), 'knowledge-copies', `${createHash('sha256').update(docId, 'utf8').digest('hex')}.json`)
     expect(fs.existsSync(copy)).toBe(true)
     const lstat = fs.promises.lstat
@@ -125,7 +127,7 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
       return stat
     }) as typeof fs.promises.lstat)
     try {
-      await expectRefused(run(captured))
+      await expectRefused(run(captured, recalled))
       expect(fs.existsSync(copy)).toBe(false)
     } finally { spy.mockRestore() }
   })
@@ -143,7 +145,7 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
 
   it('still fails a version 1 snapshot on an unrelated import', async () => {
     await importMaterial(USED_TEXT, USED)
-    const captured = await captureGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), query: '潮钟' })
+    const captured = await version1Snapshot(search())
     await expect(verify(captured)).resolves.toBeUndefined()
     await importMaterial('潮钟之外另有一口哑钟。', '哑钟.md')
     await expect(verify(captured)).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')
@@ -151,6 +153,10 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
 
   it.each<[string, (snapshot: GenerationKnowledgeSnapshotV2) => unknown]>([
     ['has no passage list', snapshot => ({ ...snapshot, passages: undefined })],
+    ['has an empty slot in its passage list', snapshot => ({ ...snapshot, passages: [null] })],
+    ['has a passage without its document', snapshot => ({ ...snapshot, passages: snapshot.passages.map(passage => ({ ...passage, documentId: undefined })) })],
+    ['has a passage without its relevance', snapshot => ({ ...snapshot, passages: snapshot.passages.map(passage => ({ ...passage, score: undefined })) })],
+    ...[Number.NaN, Infinity, -0.1, 1.1, '0.5', null].map(score => [`gives a passage the relevance ${String(score)}`, (snapshot: GenerationKnowledgeSnapshotV2) => ({ ...snapshot, passages: snapshot.passages.map(passage => ({ ...passage, score })) })] as [string, (snapshot: GenerationKnowledgeSnapshotV2) => unknown]),
     ['lists the same passage twice', snapshot => ({ ...snapshot, passages: [...snapshot.passages, ...snapshot.passages] })],
   ])('calls a snapshot that %s invalid instead of stale', async (_name, malform) => {
     const { snapshot } = await usedPassage()

@@ -29,10 +29,10 @@ describe('报错改短后，影响作者判断的信息三种语言都在', () =
   })
 
   it.each([
-    ['zh-CN', /没有保存.*知识库.*重新生成/u],
-    ['en-US', /Not saved.*knowledge base.*Generate again/u],
-    ['ja-JP', /保存されていません.*ナレッジベース.*もう一度生成/u],
-  ] as const)('知识库资料在生成途中变了：%s 说明没保存、是知识库变了、要重新生成', (locale, expected) => {
+    ['zh-CN', /没有保存.*用到的资料.*重新生成/u],
+    ['en-US', /Not saved.*material it used.*Generate again/u],
+    ['ja-JP', /保存されていません.*使った資料.*もう一度生成/u],
+  ] as const)('知识库资料在生成途中变了：%s 说明没保存、是用到的资料改过、要重新生成', (locale, expected) => {
     const raw = "Error invoking remote method 'project-session:invoke': Error: GENERATION_KNOWLEDGE_SOURCE_STALE"
     expect(appErrorMessage(shown(locale), new Error(raw))).toMatch(expected)
   })

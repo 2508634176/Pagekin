@@ -210,6 +210,7 @@ function RunStep({ step, runStatus, runLocale, live, reasoning, open, onToggle, 
       {hasDetail
         ? <button type="button" className="run-step-row pi-focusable" aria-expanded={expanded} onClick={onToggle}>{row}</button>
         : <div className="run-step-row">{row}</div>}
+      {step.knowledgeUse && <p className="run-step-note">{text('这次没查成资料，正文照常写', 'Material lookup failed; writing continues', '資料を検索できませんでしたが、執筆は続けます')}</p>}
       {live && (reviewing ? <ReviewWait step={step} runStatus={runStatus} text={text} /> : <StepWait step={step} runStatus={runStatus} text={text} />)}
       {expanded && (
         <div className="run-step-detail">

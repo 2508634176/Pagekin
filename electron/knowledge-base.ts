@@ -52,8 +52,10 @@ import { getProjectDataRoot } from './services/project-data-locator'
 import { withKnowledgeSourceGate } from './services/knowledge-source-gate'
 import { rankPassages } from './rerank'
 import type { RerankConfig } from '../src/shared/rerank-config'
-import { RERANK_CANDIDATE_COUNT, WRITING_KNOWLEDGE_COUNT, type KnowledgeRanking, type KnowledgeRankingFallback } from '../src/shared/knowledge-ranking'
-import type { GenerationKnowledgeSnapshotV1 } from '../src/shared/generation-knowledge'
+import { RERANK_CANDIDATE_COUNT, type KnowledgeRanking, type KnowledgeRankingFallback } from '../src/shared/knowledge-ranking'
+import type { GenerationKnowledgeSnapshotV2 } from '../src/shared/generation-knowledge'
+import { knowledgeQueryText, type KnowledgeQuery } from '../src/shared/knowledge-query'
+import type { KnowledgeSearch } from './services/generation-knowledge-source'
 import type { WireFailure } from '../src/shared/failure'
 
 export { LEGACY_VECTOR_MIGRATION_BLOCKED, LegacyVectorMigrationBlockedError }
@@ -146,42 +148,43 @@ async function addImportedChunks(
   })
 }
 
-export async function captureWritingKnowledgeSnapshot(query: string, projectPath: string,
-  configuration: { protocol: 'openai' | 'gemini'; model: EmbeddingModel } | null, excludedDocumentIds: readonly string[] = [],
-  rerankConfig: RerankConfig = { kind: 'none', reason: 'not-configured' }): Promise<GenerationKnowledgeSnapshotV1> {
+export interface KnowledgeRequest {
+  projectPath: string
+  purpose: { kind: GenerationKnowledgeSnapshotV2['purpose']; chapterNumber: number }
+  query: KnowledgeQuery
+  linkedChapters: ReadonlyMap<string, number>
+  embedding: { protocol: 'openai' | 'gemini'; model: EmbeddingModel } | null
+  rerank: RerankConfig
+}
+
+export async function captureKnowledge({ projectPath, purpose, query, linkedChapters, embedding, rerank }: KnowledgeRequest): Promise<GenerationKnowledgeSnapshotV2> {
   await ensureMigration(projectPath)
+  const queryText = knowledgeQueryText(query)
   let queryVector: number[] | undefined
-  if (configuration && hasRequiredApiKey(configuration.model) && query.trim()) {
+  if (embedding && hasRequiredApiKey(embedding.model) && queryText.trim()) {
     queryVector = await ignoreFailure('Writing query embedding failed; using full-text search', async () => {
-      const [vector] = await generateEmbeddings([query], configuration.protocol, configuration.model, configuration.model.embeddingOptions?.batchSize)
+      const [vector] = await generateEmbeddings([queryText], embedding.protocol, embedding.model, embedding.model.embeddingOptions?.batchSize)
       return vector?.length ? vector : undefined
     })
   }
-  const { captureGenerationKnowledge, recallGenerationKnowledgeCandidates, freezeGenerationKnowledge } = await import('./services/generation-knowledge-source')
-  const { withKnowledgeSourceGate } = await import('./services/knowledge-source-gate')
+  const { captureKnowledgePassages, recallKnowledgeCandidates, freezeKnowledgeCandidates } = await import('./services/generation-knowledge-source')
   const projectStorageRoot = getProjectDataRoot(projectPath)
-  const vector = queryVector && configuration ? { queryVector, embeddingSpace: embeddingSpaceFor(configuration.protocol, configuration.model) } : {}
-  const read = <T>(search: (input: Parameters<typeof captureGenerationKnowledge>[0]) => Promise<T>, topK: number) =>
-    withKnowledgeSourceGate(projectStorageRoot, async () => {
-      try {
-        return await search({ projectStorageRoot, query, topK, excludedDocumentIds, ...vector })
-      } catch (error) {
-        if (!(error instanceof Error) || error.message !== 'GENERATION_KNOWLEDGE_SPACE_NOT_MATCHED') throw error
-        return search({ projectStorageRoot, query, topK, excludedDocumentIds })
-      }
-    })
-  const withRanks = (snapshot: GenerationKnowledgeSnapshotV1, ranking: KnowledgeRanking): GenerationKnowledgeSnapshotV1 =>
-    ({ ...snapshot, items: snapshot.items.map((item, index) => ({ ...item, rank: index + 1 })), ranking })
-  const original = async (reason: KnowledgeRankingFallback) => {
-    const snapshot = await read(captureGenerationKnowledge, WRITING_KNOWLEDGE_COUNT)
-    return withRanks(snapshot, { method: 'original', candidateCount: snapshot.items.length, reason })
+  const search: KnowledgeSearch = {
+    projectStorageRoot, query, chapterNumber: purpose.chapterNumber, linkedChapters,
+    lanes: purpose.kind === 'chapter-draft' ? ['author', 'history'] : ['author'],
+    ...(queryVector && embedding ? { vector: { queryVector, embeddingSpace: embeddingSpaceFor(embedding.protocol, embedding.model) } } : {}),
   }
-  if (rerankConfig.kind === 'none') return original(rerankConfig.reason)
-  const recalled = await read(recallGenerationKnowledgeCandidates, RERANK_CANDIDATE_COUNT)
-  const { items, ranking } = await rankPassages(query, recalled.candidates, rerankConfig, WRITING_KNOWLEDGE_COUNT)
-  const frozen = await withKnowledgeSourceGate(projectStorageRoot, () =>
-    freezeGenerationKnowledge({ projectStorageRoot, query, topK: WRITING_KNOWLEDGE_COUNT, recalled, picks: items }))
-  return frozen ? withRanks(frozen, ranking) : original('source-changed')
+  const snapshot = (captured: Pick<GenerationKnowledgeSnapshotV2, 'lanes' | 'passages'>, ranking: KnowledgeRanking): GenerationKnowledgeSnapshotV2 =>
+    ({ version: 2, purpose: purpose.kind, chapterNumber: purpose.chapterNumber, query, outcome: { kind: 'searched' }, ...captured, ranking })
+  const original = async (reason: KnowledgeRankingFallback) => {
+    const captured = await withKnowledgeSourceGate(projectStorageRoot, () => captureKnowledgePassages(search))
+    return snapshot(captured, { method: 'original', candidateCount: captured.passages.length, reason })
+  }
+  if (rerank.kind === 'none') return original(rerank.reason)
+  const recalled = await withKnowledgeSourceGate(projectStorageRoot, () => recallKnowledgeCandidates(search))
+  const { items, ranking } = await rankPassages(queryText, recalled.flatMap(lane => lane.candidates), rerank, RERANK_CANDIDATE_COUNT)
+  const frozen = await withKnowledgeSourceGate(projectStorageRoot, () => freezeKnowledgeCandidates(projectStorageRoot, recalled, items))
+  return frozen ? snapshot(frozen, ranking) : original('source-changed')
 }
 
 export async function searchKnowledge(

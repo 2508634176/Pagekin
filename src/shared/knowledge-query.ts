@@ -1,4 +1,5 @@
-export type KnowledgeQueryFieldKind = 'author-hint' | 'names' | 'title' | 'events' | 'author-request'
+const KNOWLEDGE_QUERY_FIELD_KINDS = ['author-hint', 'names', 'title', 'events'] as const
+export type KnowledgeQueryFieldKind = (typeof KNOWLEDGE_QUERY_FIELD_KINDS)[number]
 
 export interface KnowledgeQueryField {
   readonly kind: KnowledgeQueryFieldKind
@@ -12,7 +13,6 @@ export interface KnowledgeQuery {
 
 export const MAX_KNOWLEDGE_TERMS = 48
 const AUTHOR_HINT_TERMS = 24
-const AUTHOR_HINT_END = '\u2029'
 
 const WHOLE_WORD_KINDS: ReadonlySet<KnowledgeQueryFieldKind> = new Set(['author-hint', 'names'])
 
@@ -28,25 +28,21 @@ export function writingKnowledgeQuery(chapter: {
     { kind: 'events', text: chapter.keyEvents },
     { kind: 'names', text: chapter.characters.join(' ') },
   ]
-  return { version: 2, fields: fields
-    .map(field => ({ ...field, text: field.text.replaceAll(AUTHOR_HINT_END, ' ') }))
-    .filter(field => field.text) }
+  return { version: 2, fields: fields.filter(field => field.text) }
 }
 
-export function textKnowledgeQuery(text: string): KnowledgeQuery {
-  const hintEnd = text.indexOf(AUTHOR_HINT_END)
-  if (hintEnd < 0) return { version: 2, fields: [{ kind: 'author-request', text }] }
-  return { version: 2, fields: [
-    { kind: 'author-hint', text: text.slice(0, hintEnd) },
-    { kind: 'author-request', text: text.slice(hintEnd + AUTHOR_HINT_END.length) },
-  ] }
+export function authorKnowledgeQuery(text: string): KnowledgeQuery {
+  return { version: 2, fields: [{ kind: 'author-hint', text }] }
+}
+
+export function isKnowledgeQuery(value: unknown): value is KnowledgeQuery {
+  const query = value as KnowledgeQuery | null | undefined
+  return query?.version === 2 && Array.isArray(query.fields)
+    && query.fields.every(field => KNOWLEDGE_QUERY_FIELD_KINDS.includes(field?.kind) && typeof field.text === 'string')
 }
 
 export function knowledgeQueryText(query: KnowledgeQuery): string {
-  const textOf = (fields: readonly KnowledgeQueryField[]) => fields.map(field => field.text).filter(Boolean).join(' ')
-  const hint = textOf(query.fields.filter(field => field.kind === 'author-hint'))
-  const rest = textOf(query.fields.filter(field => field.kind !== 'author-hint'))
-  return hint ? hint + AUTHOR_HINT_END + rest : rest
+  return query.fields.map(field => field.text).join(' ')
 }
 
 function wordTerms(word: string, kind: KnowledgeQueryFieldKind): string[] {
