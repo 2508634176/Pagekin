@@ -170,6 +170,14 @@ it('重新定稿和失败重试照旧换掉同名的旧定稿，包括没有声�
   expect(documents.map(document => document.id)).not.toContain(unlinked.docId)
 })
 
+it('旧版留下的同名文档分不清是定稿还是资料时，重新定稿不删它', async () => {
+  await addChunks(mocks.projectPath, 'unlinked-legacy', '第1章 雾钟.txt', ['来历不明'], undefined, undefined, { corpusKind: 'project-knowledge' })
+  const chapter = await importChapter('定稿正文', '第1章 雾钟.txt')
+
+  const documents = await call<ListedDocument[]>('kb:list-documents', mocks.projectPath)
+  expect(documents.map(({ id, role }) => [id, role]).sort()).toEqual([[chapter.docId, 'finalized-chapter'], ['unlinked-legacy', 'author-material']].sort())
+})
+
 it('导入前列出会撞上的旧资料：只列同名、内容不同的创作资料，并标出改过的', async () => {
   const people = await importMaterial('人物原文', '人物.txt')
   await editCopy(people.docId, '人物改过')

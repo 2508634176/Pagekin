@@ -1202,6 +1202,29 @@ describe('导入同名资料', () => {
     })
   }
 
+  it('日文界面的导入时间用日文写法', async () => {
+    await importSameName(true)
+    await renderPage()
+    await act(async () => useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'ja-JP' }))
+    await click('創作資料をインポート')
+    await vi.waitFor(() => expect(opened()?.querySelector('li')?.textContent).toMatch(/^车站档案\.md12\/15 \d{2}:\d{2}にインポート · 編集済み$/u))
+  })
+
+  it('查同名失败时说明原因，什么都不导入，还能再点导入', async () => {
+    await importSameName()
+    const plain = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => channel === 'kb:planning-import-conflicts'
+      ? { success: false, error: 'PROJECT_STORAGE_PATH_UNSUPPORTED', errorCode: 'PROJECT_STORAGE_PATH_UNSUPPORTED' }
+      : plain(channel, ...args))
+    const shown = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    await renderPage()
+    await click('导入创作资料')
+    await vi.waitFor(() => expect(shown).toHaveBeenCalledWith(expect.stringContaining('文件夹路径太长')))
+    expect(opened()).toBeNull()
+    expect(imports()).toEqual([])
+    expect(button('导入创作资料')!.disabled).toBe(false)
+  })
+
   it('从备份恢复的旧资料没有导入时间，不显示假日期', async () => {
     await importSameName(true)
     const plain = invoke.getMockImplementation()!

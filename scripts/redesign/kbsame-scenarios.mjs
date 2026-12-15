@@ -105,20 +105,23 @@ export const KBSAME_SCENARIOS = {
     await editCopy(page, '人物', EDITED)
     const before = await library(context)
     await context.app.evaluate(({ dialog }, filePaths) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths }) }, [sourceFile(context, '旧城', '人物.txt', CITY)])
-    for (const locale of ['en-US', 'ja-JP', 'zh-CN']) {
+    for (const locale of Object.keys(DIALOG_WORDS)) {
       const { start, title, buttons, edited } = DIALOG_WORDS[locale]
-      await switchInterface(page, locale)
+      if (locale !== 'zh-CN') await switchInterface(page, locale)
       await page.getByRole('button', { name: start, exact: true }).click()
       const conflict = dialogTitled(page, title)
       await conflict.waitFor({ state: 'visible' })
-      assert.deepEqual(await conflict.locator('footer button, .pi-btn').allInnerTexts().then(texts => texts.filter(text => buttons.includes(text))), buttons)
+      assert.deepEqual((await conflict.getByRole('button').allInnerTexts()).slice(-3), buttons)
       assert.match(await conflict.getByRole('listitem').innerText(), new RegExp(edited, 'u'))
       await shoot(`kbsame-dialog-${locale}`)
       await page.keyboard.press('Escape')
       await conflict.waitFor({ state: 'detached' })
       assert.deepEqual(await library(context), before, `${locale} 关掉确认框，资料没有变`)
     }
-    await importFiles(context, [sourceFile(context, '旧城', '人物.txt', CITY)], '替换旧的')
+    const { start, title, buttons: [cancel, replace] } = DIALOG_WORDS['ja-JP']
+    await page.getByRole('button', { name: start, exact: true }).click()
+    await dialogTitled(page, title).getByRole('button', { name: replace, exact: true }).click()
+    await refs.dialog(page).filter({ hasNot: page.getByRole('heading', { name: title }) }).getByRole('button', { name: cancel, exact: true }).click()
     const documents = await library(context)
     assert.deepEqual(documents.map(document => [document.fileName, document.content]), [['人物.txt', CITY]], '替换后只剩新的一份，沿用原名')
     return { before, documents }

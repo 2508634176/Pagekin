@@ -1,5 +1,5 @@
 import type { PlanningImportConflict, SameNameChoice } from '../../../shared/planning-import'
-import { useLocaleStore } from '../../../stores/locale-store'
+import { activeInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
 import { Button } from '../../ui/Button'
 import { InkDialog } from '../InkDialog'
 
@@ -10,10 +10,10 @@ interface SameNameDialogProps {
 
 export function SameNameDialog({ conflicts, onChoose }: SameNameDialogProps) {
   const text = useLocaleStore(s => s.text)
-  const locale = useLocaleStore(s => s.locale)
+  const locale = useLocaleStore(activeInterfaceLocale)
   const details = ({ importedAt, edited }: PlanningImportConflict['documents'][number]) => {
     const at = new Date(importedAt)
-    const when = at.toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    const when = at.toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
     return [
       at.getTime() > 0 && text(`${when} 导入`, `Imported ${when}`, `${when}にインポート`),
       edited && text('改过', 'Edited', '編集済み'),
