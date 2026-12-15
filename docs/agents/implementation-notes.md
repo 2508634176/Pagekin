@@ -98,6 +98,12 @@
 - 等待中的卡片只换一圈强调色细边，深度不靠发光；`.run-badge` 是一行语气色的字，不是胶囊。
 - 已取消的步骤不用危险色：它只交代停在哪里、保住了什么，不是错误。
 
+### 写完一章后的刷新（#1307）
+
+- 流程脊什么时候重读，见 ADR-0050 的 `workflowRefreshKey`。
+- `src/services/project-service.ts` 的 `WORKFLOW_COMPLETE` 不再为 `chapter_creation` 重读草稿和角色。草稿由运行结束时的流程脊刷新重读。这类工作流里只有定稿后处理会改角色，它在 `character_cards` 成功时发 `characterCards` 刷新。以后新加的写章类命令如果改了角色，要自己发这个刷新。
+- `GenerateDraftCommand.publishSavedDraft` 里的 `loadAllDrafts` 要留：新稿要在运行标为完成之前进 store。去掉的话，从运行结束到流程脊刷新读完这段时间里，这一章会闪回「写作此章」。
+
 ## 各阶段页面样式
 
 ### 共同口径
