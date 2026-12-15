@@ -122,7 +122,7 @@ it.each<[InterfaceLocale, string]>([['zh-CN', '这次没查成资料，正文照
   unavailable.steps[0]!.knowledgeUse = { kind: 'unavailable' }
   useWorkflowStore.setState({ history: [unavailable] })
   await render()
-  expect(host!.querySelector('.run-step-note')?.textContent).toBe(expected)
+  expect(host!.querySelector('.run-step-note[role="status"]')?.textContent).toBe(expected)
   await act(async () => useWorkflowStore.setState({ history: [run('6', 'completed')] }))
   expect(host!.querySelector('.run-step-note')).toBeNull()
 })
