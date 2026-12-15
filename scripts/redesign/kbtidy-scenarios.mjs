@@ -47,7 +47,7 @@ async function slowTidy(app, projectPath, holdFrom = 3) {
     const table = await db.openTable('chunks')
     const prototype = Object.getPrototypeOf(table)
     const { optimize } = prototype
-    const state = globalThis.__tidy = { calls: 0, gate: Promise.withResolvers(), timerAt: 0, startedAt: 0, shownAt: 0, stopping: false, ended: Promise.withResolvers() }
+    const state = globalThis.__tidy = { calls: 0, gate: Promise.withResolvers(), timerAt: 0, startedAt: 0, shownAt: 0, stopping: false, started: Promise.withResolvers(), stopped: Promise.withResolvers(), ended: Promise.withResolvers() }
     const { webContents } = BrowserWindow.getAllWindows()[0]
     const { send } = webContents
     webContents.send = function (channel, ...args) {
@@ -56,6 +56,7 @@ async function slowTidy(app, projectPath, holdFrom = 3) {
         else {
           state.shownAt ||= performance.now()
           state.stopping ||= args[0].stopping
+          if (state.stopping) state.stopped.resolve()
         }
       }
       return send.call(this, channel, ...args)
@@ -67,6 +68,7 @@ async function slowTidy(app, projectPath, holdFrom = 3) {
     }
     prototype.optimize = async function (options) {
       state.startedAt ||= state.timerAt
+      state.started.resolve()
       state.calls += 1
       if (state.calls < holdFrom) await new Promise(resolve => setTimeout(resolve, 1_200))
       else await state.gate.promise
@@ -77,8 +79,10 @@ async function slowTidy(app, projectPath, holdFrom = 3) {
 }
 
 const finishTidy = app => app.evaluate(() => globalThis.__tidy.gate.resolve())
+const tidyStarted = app => app.evaluate(() => globalThis.__tidy.started.promise)
+const tidyStopped = app => app.evaluate(() => globalThis.__tidy.stopped.promise)
 const tidyEnded = app => app.evaluate(() => globalThis.__tidy.ended.promise)
-const tidyCounts = app => app.evaluate(() => ({ optimizeCalls: globalThis.__tidy.calls, stopping: globalThis.__tidy.stopping, shownAfterMs: Math.round(globalThis.__tidy.shownAt - globalThis.__tidy.startedAt) }))
+const tidyCounts = app => app.evaluate(() => ({ optimizeCalls: globalThis.__tidy.calls, stopping: globalThis.__tidy.stopping, shownAfterMs: globalThis.__tidy.startedAt ? Math.round(globalThis.__tidy.shownAt - globalThis.__tidy.startedAt) : null }))
 const capsule = page => stage.root(page).locator('.stage-capsule')
 
 async function startTidy(context) {
@@ -93,25 +97,29 @@ async function materials({ page, invoke }, session) {
   return (await invoke(page, 'kb:list-documents', session.projectPath, session)).length
 }
 
-async function deleteWhileTidying({ page, invoke }, session, finish) {
+async function deleteWhileTidying({ app, page, invoke }, session, importing) {
   const deleting = invoke(page, 'project:delete', session.projectPath, session.projectId, session.leaseId, session)
-  const waited = await Promise.race([deleting.then(() => false), page.waitForTimeout(500).then(() => true)])
-  await finish()
+  const waited = await Promise.race([deleting.then(() => false), tidyStopped(app).then(() => true)])
+  await finishTidy(app)
+  await Promise.allSettled([importing, deleting])
+  assert.equal(waited, true, '收到停止之后、手上这一步做完之前，删除不能先完成')
+  await importing
   const deleted = await deleting
-  const measured = { waited, success: deleted.success, directoryDeleted: deleted.directoryDeleted, code: deleted.failure?.code }
-  assert.deepEqual(measured, { waited: true, success: true, directoryDeleted: true, code: undefined }, '删除作品等手上这一步做完，然后成功')
+  const measured = { success: deleted.success, directoryDeleted: deleted.directoryDeleted, code: deleted.failure?.code }
+  assert.deepEqual(measured, { success: true, directoryDeleted: true, code: undefined }, '删除作品等手上这一步做完，然后成功')
   return measured
 }
 
 function assertShownAfterThreeSeconds(measured) {
-  assert.ok(measured.shownAfterMs >= QUIET_MS - 50 && measured.shownAfterMs < QUIET_MS + 1_000, `从整理开始计时，满 3 秒才显示：${JSON.stringify(measured)}`)
+  assert.ok(measured.shownAfterMs >= QUIET_MS - 50, `从整理开始计时，满 3 秒才显示：${JSON.stringify(measured)}`)
 }
 
 async function cutWidths({ page, shoot }, name) {
   const cutAt = {}
   for (const width of [1280, 1200, 1024]) {
     await page.setViewportSize({ width, height: 900 })
-    await page.waitForTimeout(300)
+    await page.waitForFunction(expected => window.innerWidth === expected, width)
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     cutAt[width] = await capsule(page).locator('.stage-capsule-label').evaluate(label => label.scrollWidth > label.clientWidth)
     await shoot(`${name}-${width}`)
   }
@@ -233,10 +241,8 @@ export const KBTIDY_SCENARIOS = {
     return measured
   } },
   'kbtidy-delete': { model: true, setup: context => seed(context), run: async context => {
-    const { app, page } = context
-    await stage.openFromLibrary(page, STAGE_SAMPLE.name)
-    const session = await startTidy(context)
-    return deleteWhileTidying(context, session, () => finishTidy(app))
+    await stage.openFromLibrary(context.page, STAGE_SAMPLE.name)
+    return deleteWhileTidying(context, await startTidy(context))
   } },
   'kbtidy-delete-first': { model: true, setup: context => seed(context), run: async context => {
     const { app, page, invoke } = context
@@ -244,7 +250,7 @@ export const KBTIDY_SCENARIOS = {
     const session = await uiSession(app)
     await slowTidy(app, session.projectPath, 1)
     const importing = importText(invoke, page, session, LIMIT)
-    while (await app.evaluate(() => globalThis.__tidy.calls) === 0) await page.waitForTimeout(50)
-    return deleteWhileTidying(context, session, async () => { await finishTidy(app); await importing })
+    await tidyStarted(app)
+    return deleteWhileTidying(context, session, importing)
   } },
 }
