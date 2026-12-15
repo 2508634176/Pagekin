@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 type IpcHandler = (...args: unknown[]) => Promise<unknown>
 
-const mocks = vi.hoisted(() => ({ handlers: new Map<string, IpcHandler>(), projectPath: '', openProject: '', apiKey: '' }))
+const mocks = vi.hoisted(() => ({ handlers: new Map<string, IpcHandler>(), projectPath: '', openProject: '', apiKey: '', afterShelfRead: async () => {} }))
 
 vi.mock('electron', () => ({
   app: { getLocale: vi.fn(() => 'zh-CN') },
@@ -16,6 +16,17 @@ vi.mock('../../database', async importOriginal => ({
   ...await importOriginal<typeof import('../../database')>(),
   getCurrentProjectPath: () => mocks.openProject,
 }))
+vi.mock('../../vector-store', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../vector-store')>()
+  return {
+    ...actual,
+    readDocuments: async (projectPath: string) => {
+      const documents = await actual.readDocuments(projectPath)
+      await mocks.afterShelfRead()
+      return documents
+    },
+  }
+})
 vi.mock('../../services/project-access', () => ({
   projectAccess: { assertCurrentProjectContext: vi.fn(() => ({ rootPath: mocks.projectPath })) },
 }))
@@ -63,6 +74,7 @@ beforeEach(() => {
   mocks.projectPath = fs.mkdtempSync(path.resolve('.runtime/.cache/import-cancel-'))
   mocks.openProject = mocks.projectPath
   mocks.apiKey = 'test-key'
+  mocks.afterShelfRead = async () => {}
   prepareCanonicalStorageFixture(mocks.projectPath)
   registerKBController()
   answer = deferred<void>()
@@ -127,12 +139,48 @@ it.each([['服务商已配好', 'test-key'], ['没有 Key，只存文本', '']])
   expect(await imported()).toEqual([])
 })
 
+async function storeOldPlaces(): Promise<PlanningReplacement[]> {
+  await importMaterial('first', '旧的地名表。', '旧地点.txt')
+  const [old] = await listDocuments(mocks.projectPath)
+  return [{ id: old.id, contentHash: createHash('sha256').update('旧的地名表。').digest('hex') }]
+}
+
+function cancelOnSecondShelfRead() {
+  let reads = 0
+  mocks.afterShelfRead = async () => {
+    reads += 1
+    if (reads === 2) await cancelImport()
+  }
+}
+
+it('拿到写锁后还在读已有资料时取消，这一份不写入', async () => {
+  mocks.apiKey = ''
+  cancelOnSecondShelfRead()
+
+  expect(await importMaterial()).toMatchObject({ success: false })
+
+  expect(await imported()).toEqual([])
+})
+
+it.each([
+  ['新资料要替换旧的', false],
+  ['资料已存过、只清理旧的', true],
+])('%s，拿到写锁后还在读已有资料时取消，旧资料不动', async (_name, alreadyStored) => {
+  mocks.apiKey = ''
+  const replaces = await storeOldPlaces()
+  if (alreadyStored) await importMaterial()
+  const before = await imported()
+  cancelOnSecondShelfRead()
+
+  expect(await importMaterial('places', undefined, undefined, replaces)).toMatchObject({ success: false })
+
+  expect(await imported()).toEqual(before)
+})
+
 it('资料已存过、要替换旧的时，等知识库空出来时取消，旧资料不清理', async () => {
   mocks.apiKey = ''
-  await importMaterial('first', '旧的地名表。', '旧地点.txt')
+  const replaces = await storeOldPlaces()
   await importMaterial()
-  const old = (await listDocuments(mocks.projectPath)).find(({ fileName }) => fileName === '旧地点.txt')!
-  const replaces = [{ id: old.id, contentHash: createHash('sha256').update('旧的地名表。').digest('hex') }]
 
   expect(await whileWaitingForGate(() => importMaterial('places', undefined, undefined, replaces), cancelImport)).toMatchObject({ success: false })
 

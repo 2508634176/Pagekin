@@ -424,6 +424,7 @@ export async function importPlanningMaterial(
         .filter(({ document, readable, contentHash }) => readable && replaces.some(confirmed => confirmed.id === document.id && confirmed.contentHash === contentHash))
         .map(({ document }) => document.id))
       const same = shelf.stored(fileName, text)
+      assertStillWanted(guard)
       if (same) {
         const { id, chunkCount } = same.document
         const kept = same.copy && knowledgeCopyIndexed(same.copy)
