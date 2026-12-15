@@ -729,33 +729,101 @@ describe('写作此章弹层', () => {
     expect(startWorkflow).not.toHaveBeenCalled()
   })
 
-  it('上一章定稿后还在整理时点写作：说明还在处理，不说处理失败', async () => {
+  const processingChapterFour = () => {
     previousPostProcess = 'running'
     useWorkflowStore.setState({ activeRuns: [{ id: 'finalize-4', projectPath: PROJECT_PATH, resourceKeys: ['chapter:4'], title: '第 4 章 · 定稿', status: 'running' } as never] })
+  }
+  const finishChapterFour = async (result: 'done' | 'failed') => {
+    previousPostProcess = result === 'done' ? null : 'failed'
+    await act(async () => useWorkflowStore.setState({ activeRuns: [] }))
+  }
+  const queuedNote = () => page.getByRole('status').filter({ hasText: '第 4 章整理完就开始写' })
+
+  it('上一章还在整理时点写作：按钮旁说明整理完就开始写，整理完自动开写一次，不用再点', async () => {
+    processingChapterFour()
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    const main = page.getByRole('button', { name: '写第 5 章' })
+    await act(async () => main.click())
+
+    await expect.element(queuedNote()).toBeVisible()
+    expect(page.getByRole('dialog', { name: '本次写作选项' }).query()).toBeNull()
+    expect(page.getByRole('alert').query()).toBeNull()
+    await expect.element(main).toBeDisabled()
+    expect(main.element().getAttribute('aria-busy')).toBe('true')
+    expect(startWorkflow).not.toHaveBeenCalled()
+
+    await finishChapterFour('done')
+    await vi.waitFor(() => expect(startWorkflow).toHaveBeenCalledOnce())
+    expect(launched().chapterInfo).toMatchObject({ chapterNumber: 5 })
+    await expect.element(queuedNote()).not.toBeInTheDocument()
+    await vi.waitFor(() => expect(main.element().getAttribute('aria-busy')).toBeNull())
+    expect(startWorkflow).toHaveBeenCalledOnce()
+  })
+
+  it('排队后上一章整理失败：不开写，排队提示消失，照旧用错误样式指向失败的步骤', async () => {
+    processingChapterFour()
     await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
     await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
-    const dialog = page.getByRole('dialog', { name: '本次写作选项' })
-    const note = dialog.getByRole('status')
-    await expect.element(note).toHaveTextContent('第 4 章已定稿，后台还在整理这一章，很快就好，请稍后再试。')
-    await expect.element(note).not.toHaveTextContent('失败')
-    expect(dialog.getByRole('alert').query()).toBeNull()
-    expect(textColor(note.element())).toBe(textColor(dialog.getByText('这些选项只用于本次写作').element()))
-    expect(textColor(note.element())).not.toBe(dangerColor())
+    await expect.element(queuedNote()).toBeVisible()
+
+    await finishChapterFour('failed')
+    const alert = page.getByRole('dialog', { name: '本次写作选项' }).getByRole('alert')
+    await expect.element(alert).toHaveTextContent('处理没完成的步骤')
+    expect(textColor(alert.element())).toBe(dangerColor())
+    await expect.element(queuedNote()).not.toBeInTheDocument()
     expect(startWorkflow).not.toHaveBeenCalled()
   })
 
-  it('批量创作：上一章还在整理时也说明还在处理，不用错误样式', async () => {
-    previousPostProcess = 'running'
-    useWorkflowStore.setState({ activeRuns: [{ id: 'finalize-4', projectPath: PROJECT_PATH, resourceKeys: ['chapter:4'], title: '第 4 章 · 定稿', status: 'running' } as never] })
+  it('排队后作者点取消：提示消失、按钮恢复，整理完也不开写', async () => {
+    processingChapterFour()
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    const main = page.getByRole('button', { name: '写第 5 章' })
+    await act(async () => main.click())
+    await expect.element(queuedNote()).toBeVisible()
+
+    await act(async () => queuedNote().getByRole('button', { name: '取消' }).click())
+    await expect.element(queuedNote()).not.toBeInTheDocument()
+    await expect.element(main).toBeEnabled()
+    await finishChapterFour('done')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
+  it('排队后离开这一章或换了作品：整理完也不开写', async () => {
+    processingChapterFour()
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
+    await expect.element(queuedNote()).toBeVisible()
+    await act(async () => root?.render(<div className="paper-ink" />))
+    await finishChapterFour('done')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(startWorkflow).not.toHaveBeenCalled()
+
+    processingChapterFour()
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
+    await expect.element(queuedNote()).toBeVisible()
+    await act(async () => setActiveProjectSessionContext({ ...SESSION, leaseId: 'another-lease' }))
+    await act(async () => useProjectStore.setState({ currentProject: { ...project(), sessionLease: 'another-lease' } }))
+    await expect.element(queuedNote()).not.toBeInTheDocument()
+    await finishChapterFour('done')
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
+  it('批量创作：上一章还在整理时对话框说明整理完就开始写，整理完自动开写', async () => {
+    processingChapterFour()
     await render(<BatchWriteDialog isOpen startChapterNumber={5} onClose={vi.fn()} />)
     const dialog = page.getByRole('dialog', { name: '批量创作' })
     await act(async () => dialog.getByLabelText(/写几章/).fill('1'))
     await act(async () => dialog.getByRole('button', { name: '开始写 1 章' }).click())
-    const note = dialog.getByRole('status')
-    await expect.element(note).toHaveTextContent('第 4 章已定稿，后台还在整理这一章，很快就好，请稍后再试。')
+    await expect.element(dialog.getByRole('status').filter({ hasText: '第 4 章整理完就开始写' })).toBeVisible()
     expect(dialog.getByRole('alert').query()).toBeNull()
-    expect(textColor(note.element())).toBe(textColor(dialog.getByText('将写第 5～5 章').element()))
+    await expect.element(dialog.getByRole('button', { name: '取消' })).toBeEnabled()
     expect(startWorkflow).not.toHaveBeenCalled()
+
+    await finishChapterFour('done')
+    await vi.waitFor(() => expect(startWorkflow).toHaveBeenCalledOnce())
   })
 
   it('上一章定稿后处理真失败了：照旧用错误样式指向失败的步骤', async () => {
