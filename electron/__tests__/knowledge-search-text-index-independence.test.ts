@@ -38,7 +38,7 @@ async function addLegacyTextIndex(root: string): Promise<void> {
 }
 
 async function seedProjectWithLegacyTextIndex(): Promise<string> {
-  const seeded = await importText(LIGHTHOUSE, CHAPTER_1, projectPath, 'openai', model)
+  const seeded = await importText(LIGHTHOUSE, CHAPTER_1, projectPath, 'openai', model, 'author-material')
   expect(seeded.success).toBe(true)
   await addLegacyTextIndex(projectPath)
   return seeded.docId!
@@ -85,7 +85,7 @@ afterEach(async () => {
 describe('knowledge search does not depend on a full-text index', () => {
   it('finalized-chapter import on a table with a leftover text index keeps text search and ranking', async () => {
     await seedProjectWithLegacyTextIndex()
-    expect((await importText(BELL_TOWER, CHAPTER_2, projectPath, 'openai', model)).success).toBe(true)
+    expect((await importText(BELL_TOWER, CHAPTER_2, projectPath, 'openai', model, 'author-material')).success).toBe(true)
 
     expect(await searchKnowledgeFTS('灯塔', projectPath)).toEqual([hit(LIGHTHOUSE, CHAPTER_1)])
     expect(await searchKnowledgeFTS('钟楼 钥匙', projectPath)).toEqual([hit(BELL_TOWER, CHAPTER_2)])
@@ -113,7 +113,7 @@ describe('knowledge search does not depend on a full-text index', () => {
 
   it('a restored portable knowledge snapshot answers text queries like its source', async () => {
     await seedProjectWithLegacyTextIndex()
-    expect((await importText(BELL_TOWER, CHAPTER_2, projectPath, 'openai', model)).success).toBe(true)
+    expect((await importText(BELL_TOWER, CHAPTER_2, projectPath, 'openai', model, 'author-material')).success).toBe(true)
     const snapshot = await readPortableKnowledgeSnapshot(getProjectDataRoot(projectPath))
 
     const restored = newRoot('kb-text-index-restored-')

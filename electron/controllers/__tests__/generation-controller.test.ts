@@ -324,7 +324,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
   }
   async function importKnowledgeText(content: string, fileName: string) {
     const kb = await knowledgeBaseLoader.load()
-    return kb.importText(content, fileName, session.projectPath, 'openai', { provider: '', baseUrl: '', apiKey: '' })
+    return kb.importText(content, fileName, session.projectPath, 'openai', { provider: '', baseUrl: '', apiKey: '' }, 'author-material')
   }
   async function finalizeIntoKnowledge(chapterNumber: number, title: string, content: string, link = true) {
     const draftId = DraftRepository.create({ chapterNumber, source: 'write', content, wordCount: content.length })
