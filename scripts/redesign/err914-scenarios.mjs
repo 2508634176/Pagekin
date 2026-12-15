@@ -21,6 +21,7 @@ export async function switchInterface(page, locale) {
   await page.getByLabel(/^(界面语言|Interface language|表示言語)$/).selectOption(locale)
   await page.waitForFunction(expected => document.documentElement.lang === expected, locale)
   await page.keyboard.press('Escape')
+  await nav.waitFor({ state: 'detached' })
 }
 
 async function showRunSheet(page) {
