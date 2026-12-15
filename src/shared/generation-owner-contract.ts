@@ -60,7 +60,7 @@ export const MATERIAL_DECISION_OMISSION_REASONS = [
 ] as const
 export type MaterialDecisionOmissionReason = typeof MATERIAL_DECISION_OMISSION_REASONS[number]
 
-export const MATERIAL_DECISION_SOURCE_ID = /^(?:author:required|(?:finalized|candidate|review:confirmed):[1-9]\d*|reference:(?:0|[1-9]\d*))$/u
+export const MATERIAL_DECISION_SOURCE_ID = /^(?:author:required|(?:finalized|candidate|review:confirmed):[1-9]\d*|reference:(?:0|[1-9]\d*)|kb:[\s\S]+)$/u
 
 export const MATERIAL_BYTES_PER_TOKEN = 3
 export const DEFAULT_CONTEXT_WINDOW_TOKENS = 32_768

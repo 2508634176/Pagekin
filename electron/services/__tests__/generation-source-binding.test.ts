@@ -16,7 +16,8 @@ import { currentDerivedCharacterFields } from '../current-character-projection';
 import { readPortableCurrentAuthority } from '../portable-current-authority';
 import { createPortableTransferAuthority, mapPortableTransferAuthority, serializePortableTransferAuthority } from '../portable-transfer-authority';
 import { SummaryRepository, invalidateContinuityProjectionFrom } from '../../repositories/summary-repository';
-import { DEFAULT_MATERIAL_ADMISSION, MATERIAL_DECISION_MAX_INPUT_UNITS, MATERIAL_DECISION_RECEIPT_VERSION, type MaterialDecisionReceipt } from '../../../src/shared/generation-owner-contract';
+import { DEFAULT_MATERIAL_ADMISSION, MATERIAL_DECISION_MAX_INPUT_UNITS, MATERIAL_DECISION_RECEIPT_VERSION, type MaterialDecisionIncludedSource, type MaterialDecisionReceipt } from '../../../src/shared/generation-owner-contract';
+import type { GenerationKnowledgeSnapshot } from '../../../src/shared/generation-knowledge';
 import { captureReviewRevisionContext } from '../review-revision-context';
 import { textHash } from '../../repositories/generation-run-repository';
 import { knownAppErrorMessage } from '../../../src/i18n/app-errors';
@@ -742,6 +743,91 @@ describe('material decision receipt binding (S10B step 3)', () => {
         const restored = rebuildGenerationSourceBinding(f.deps, binding, 'reopened').binding;
         expect(compareGenerationSourceBindings(binding, restored)).toBe(true);
         expect(decisionOf(restored)).toEqual(input.materialDecision);
+    });
+
+    describe('knowledge passages in the receipt must come from the frozen snapshot (#1312)', () => {
+        const snapshot = (...chunks: [string, string][]): GenerationKnowledgeSnapshot => ({
+            version: 1, state: 'stored', storageState: 'present', query: '主角 旧城', topK: 5, canonicalRevision: 3, documentsRevision: 3,
+            items: chunks.map(([documentId, chunkId], chunkIndex) => ({ revision: 3, chunkId, documentId, chunkIndex, text: `设定 ${chunkId}`,
+                fileName: '世界观.md', score: 0.5, corpusKind: 'project-knowledge', contentHash: hash(`设定 ${chunkId}`),
+                documentChunkCount: chunks.length, documentChunkSetHash: hash(documentId) })),
+        });
+        const DOC = '6f1c2a9e-1b7d-4c3e-9a51-0d2f8e4b7c10', OTHER_DOC = '0b9e7d41-5c2a-4f8e-b3d6-7a1e9c2f4d58';
+        const CHUNK = `portable:${hash('设定段落')}`, OTHER_CHUNK = '3c5a8f20-9d4b-4e71-a6c2-1f8b0e7d9a34';
+        const passage = (sourceId: string, over: Partial<MaterialDecisionIncludedSource> = {}): MaterialDecisionIncludedSource => ({
+            sourceId, revision: 1, contentHash: hash(`[1] ${sourceId}`), category: 'reference', required: false, units: 7, ...over });
+        const withIncluded = (base: MaterialDecisionReceipt, ...extra: MaterialDecisionIncludedSource[]): MaterialDecisionReceipt => {
+            const included = [...base.included, ...extra].sort((a, b) => a.sourceId < b.sourceId ? -1 : a.sourceId > b.sourceId ? 1 : 0);
+            return { ...base, included, capacity: { ...base.capacity, admittedUnits: included.reduce((sum, item) => sum + item.units, 0) } };
+        };
+        const chapterReceipt = (...extra: MaterialDecisionIncludedSource[]) => withIncluded(decision(), ...extra);
+
+        it('admits a chapter receipt whose knowledge passage is in the snapshot and resumes it unchanged', () => {
+            const f = receiptFixture();
+            f.input.knowledgeSnapshot = snapshot([DOC, OTHER_CHUNK], [DOC, CHUNK]);
+            f.input.materialDecision = chapterReceipt(passage(`kb:${DOC}:${CHUNK}`));
+            const original = f.build();
+            expect(decisionOf(original.binding)).toEqual(f.input.materialDecision);
+            const resumed = rebuildGenerationSourceBinding(f.deps, original.binding, 'next-epoch').binding;
+            expect(compareGenerationSourceBindings(original.binding, resumed)).toBe(true);
+        });
+
+        it.each<[string, () => Partial<GenerationSourceBindingInput>]>([
+            ['a passage the snapshot never froze', () => ({ knowledgeSnapshot: snapshot([DOC, CHUNK]), materialDecision: chapterReceipt(passage(`kb:${DOC}:${OTHER_CHUNK}`)) })],
+            ['a passage from another document with the same chunk id', () => ({ knowledgeSnapshot: snapshot([DOC, CHUNK]), materialDecision: chapterReceipt(passage(`kb:${OTHER_DOC}:${CHUNK}`)) })],
+            ['a passage with no snapshot at all', () => ({ materialDecision: chapterReceipt(passage(`kb:${DOC}:${CHUNK}`)) })],
+            ['an omitted passage the snapshot never froze', () => ({ knowledgeSnapshot: snapshot([DOC, CHUNK]), materialDecision: decision({ omitted: [{
+                sourceId: `kb:${DOC}:${OTHER_CHUNK}`, revision: 1, contentHash: hash('x'), reason: 'budget', category: 'reference', required: false }] }) })],
+            ['a passage claimed as required', () => ({ knowledgeSnapshot: snapshot([DOC, CHUNK]), materialDecision: chapterReceipt(passage(`kb:${DOC}:${CHUNK}`, { required: true })) })],
+            ['a passage outside the reference category', () => ({ knowledgeSnapshot: snapshot([DOC, CHUNK]), materialDecision: chapterReceipt(passage(`kb:${DOC}:${CHUNK}`, { category: 'finalized-history' })) })],
+            ['a passage with a revision it could not carry', () => ({ knowledgeSnapshot: snapshot([DOC, CHUNK]), materialDecision: chapterReceipt(passage(`kb:${DOC}:${CHUNK}`, { revision: 3 })) })],
+        ])('rejects a chapter receipt with %s', (_name, over) => {
+            const f = receiptFixture();
+            Object.assign(f.input, over());
+            expect(() => f.build()).toThrow('GENERATION_MATERIAL_DECISION_INVALID');
+        });
+
+        it('still admits a reference:N receipt next to a snapshot', () => {
+            const f = receiptFixture();
+            f.input.knowledgeSnapshot = snapshot([DOC, CHUNK]);
+            f.input.materialDecision = chapterReceipt(passage('reference:0'));
+            const original = f.build();
+            expect(decisionOf(original.binding)).toEqual(f.input.materialDecision);
+            expect(compareGenerationSourceBindings(original.binding, rebuildGenerationSourceBinding(f.deps, original.binding, 'next-epoch').binding)).toBe(true);
+        });
+
+        const reviewInput = async (knowledgeSnapshot: GenerationKnowledgeSnapshot | undefined, ...extra: MaterialDecisionIncludedSource[]) => {
+            const f = receiptFixture();
+            const { frozen: context, materials } = captureReviewRevisionContext(f.db, { operation: 'review-chapter', draftId: 1,
+                expectedDraft: { chapterNumber: 2, version: 1, status: 'draft', contentHash: textHash('原文\r\n汉字。') },
+                authorInputs: [], uiLocale: 'zh-CN' }, f.input.projectId);
+            const admission = await selectFrozenReviewRevisionMaterials(materials, { projectId: f.input.projectId, epoch: f.input.epoch }, DEFAULT_MATERIAL_ADMISSION, 0);
+            const input: GenerationSourceBindingInput = { ...f.input, operation: 'review-chapter',
+                selectedDraftIds: [1], selectedFinalizedDraftIds: [], promptKeys: ['consistency_check'], skillStages: ['review'],
+                reviewRevisionContext: context, ...(knowledgeSnapshot ? { knowledgeSnapshot } : {}),
+                materialDecision: withIncluded({ ...admission.decision, promptHash: hash('完整审稿提示词') }, ...extra) };
+            return { f, input };
+        };
+
+        it('admits a review receipt whose knowledge passage is in the snapshot', async () => {
+            const { f, input } = await reviewInput(snapshot([DOC, CHUNK]), passage(`kb:${DOC}:${CHUNK}`));
+            const binding = buildGenerationSourceBinding(f.deps, input).binding;
+            expect(decisionOf(binding)).toEqual(input.materialDecision);
+            expect(compareGenerationSourceBindings(binding, rebuildGenerationSourceBinding(f.deps, binding, 'reopened').binding)).toBe(true);
+        });
+
+        it.each<[string, GenerationKnowledgeSnapshot | undefined]>([
+            ['a snapshot that froze a different passage', snapshot([DOC, OTHER_CHUNK])],
+            ['no snapshot', undefined],
+        ])('rejects a review receipt whose knowledge passage has %s', async (_name, knowledgeSnapshot) => {
+            const { f, input } = await reviewInput(knowledgeSnapshot, passage(`kb:${DOC}:${CHUNK}`));
+            expect(() => buildGenerationSourceBinding(f.deps, input)).toThrow('GENERATION_MATERIAL_DECISION_INVALID');
+        });
+
+        it('still rejects a review receipt that claims a reference block the review never froze', async () => {
+            const { f, input } = await reviewInput(snapshot([DOC, CHUNK]), passage('reference:0'));
+            expect(() => buildGenerationSourceBinding(f.deps, input)).toThrow('GENERATION_MATERIAL_DECISION_INVALID');
+        });
     });
 });
 
