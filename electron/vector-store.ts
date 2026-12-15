@@ -10,6 +10,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { getProjectDataRoot } from './services/project-data-locator'
 import { CANONICAL_PROJECT_DIRECTORY } from '../src/shared/project-format'
 import { firstOfEach, fullTextFilter, fullTextTerms, rankFullText } from '../src/shared/full-text-search'
+import { fuseRecall } from '../src/shared/knowledge-recall'
 
 export interface ChunkRecord {
   [key: string]: unknown
@@ -1386,6 +1387,7 @@ async function searchInternal(
       ? staleDocIds.map(id => `\`docId\` != '${id.replace(/'/g, "''")}'`).join(' AND ')
       : undefined
 
+    let meaning: SearchResult[] = []
     if (vector && vectorIsUsable(vector.queryVector)) {
       try {
         const registry = await loadOrRegisterLegacyRegistry(projectPath, db, tableNames)
@@ -1402,24 +1404,24 @@ async function searchInternal(
           if (currentCopyFilter) vectorFilters.push(currentCopyFilter)
           if (vectorFilters.length > 0) query = query.where(vectorFilters.join(' AND '))
           const results = await query.toArray()
-          if (results.length > 0) {
-            return results.map((row: { text: string; _distance?: number; fileName: string }) => ({
-              text: row.text,
-              score: row._distance != null ? 1 / (1 + row._distance) : 0.5,
-              fileName: row.fileName,
-            }))
-          }
+          meaning = results.map((row: { text: string; _distance?: number; fileName: string }) => ({
+            text: row.text,
+            score: row._distance != null ? 1 / (1 + row._distance) : 0.5,
+            fileName: row.fileName,
+          }))
           } finally { vectorTable.close() }
         }
       } catch (error) {
-        console.warn('[AI Novel VectorStore] 向量检索降级为全文检索:', error)
+        console.warn('[AI Novel VectorStore] 向量检索失败，只用全文检索结果:', error)
       }
     }
 
+    const searchTerms = fullTextTerms(queryText)
+    if (!searchTerms.length && meaning.length) return meaning
+    let words: SearchResult[] = []
     let canonicalTable: lancedb.Table | undefined
     try {
       canonicalTable = await db.openTable(TABLE_NAME)
-      const searchTerms = fullTextTerms(queryText)
       const scope: string[] = []
       const corpusFilter = excludedCorpusFilter(excludedCorpusKinds)
       if (corpusFilter && await tableSupportsField(canonicalTable, 'corpusKind')) {
@@ -1428,15 +1430,15 @@ async function searchInternal(
       if (currentCopyFilter) scope.push(currentCopyFilter)
       const results = await canonicalTable.query().filter([fullTextFilter(searchTerms), ...scope].join(' AND ')).toArray()
       const ranked = rankFullText(results as Array<{ text: string; fileName: string }>, searchTerms, await canonicalTable.countRows(scope.join(' AND ') || undefined))
-      return firstOfEach(ranked, ({ row }) => JSON.stringify([row.fileName, row.text]))
+      words = firstOfEach(ranked, ({ row }) => JSON.stringify([row.fileName, row.text]))
         .slice(0, topK)
         .map(({ row }) => ({ text: row.text, score: 0.5, fileName: row.fileName }))
     } catch (error) {
       console.warn('[AI Novel VectorStore] 纯文本检索失败:', error)
-      return []
     } finally {
       canonicalTable?.close()
     }
+    return fuseRecall(meaning, words, row => JSON.stringify([row.fileName, row.text])).slice(0, topK)
   } catch (error) {
     console.error('[AI Novel VectorStore] 检索失败:', error)
     return []
