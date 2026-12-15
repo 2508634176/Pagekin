@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GenerationKnowledgeSnapshot, GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
 import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-project-fixture'
 import { asVersion2 } from '../../test/helpers/knowledge-snapshot-v2'
+import { listTemporaryDirectory } from '../../test/helpers/temporary-directory'
 import { clearKnowledgeBase, importText, readDocumentCopy, reindexDocumentCopy, removeDocument, saveDocumentCopy } from '../knowledge-base'
 import { captureGenerationKnowledge, verifyGenerationKnowledge } from '../services/generation-knowledge-source'
 import { getProjectDataRoot } from '../services/project-data-locator'
@@ -98,7 +99,7 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
     const spy = vi.spyOn(fs.promises, 'lstat').mockImplementation((async (file: fs.PathLike) => {
       const stat = await lstat(file)
       if (String(file).endsWith('.json') && checked++ === 0) {
-        const others = fs.readdirSync(path.dirname(String(file))).filter(name => name !== path.basename(String(file)))
+        const others = listTemporaryDirectory(path.dirname(String(file))).filter(name => name !== path.basename(String(file)))
         expect(others).toHaveLength(1)
         fs.rmSync(path.join(path.dirname(String(file)), others[0]!))
       }
