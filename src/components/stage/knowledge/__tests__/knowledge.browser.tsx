@@ -1283,7 +1283,7 @@ describe('导入同名资料', () => {
     await renderPage()
     await act(async () => useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'ja-JP' }))
     await click('創作資料をインポート')
-    await vi.waitFor(() => expect(opened()?.querySelector('li')?.textContent).toMatch(/^车站档案\.md12\/15 \d{2}:\d{2}にインポート · 編集済み$/u))
+    await vi.waitFor(() => expect(opened()?.querySelector('li')?.textContent).toMatch(/^车站档案\.md\d{2}\/\d{2} \d{2}:\d{2}にインポート · 編集済み$/u))
   })
 
   it('查同名失败时说明原因，什么都不导入，还能再点导入', async () => {
