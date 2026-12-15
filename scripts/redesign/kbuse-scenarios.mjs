@@ -8,8 +8,9 @@ import { FAKE_MODEL, FIXTURE_PROSE } from './fake-model.mjs'
 import { trackOpenedSession, uiSession } from './opened-session.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
+import * as stage from './pages/stage.mjs'
 import { seedBook, writeChapter } from './real-scenarios.mjs'
-import { firstLine, seedStageSample } from './scenarios.mjs'
+import { firstLine, seedStageSample, untilGateHolds } from './scenarios.mjs'
 import { countUnits, STAGE_SAMPLE, stageChapterTitle } from './stage-sample.mjs'
 
 const EMBEDDING_MODEL = Object.freeze({ ...FAKE_MODEL, id: 'kbuse-embedding', name: '驱动检索模型', modelName: 'text-embedding-3-small', purposes: ['embedding'] })
@@ -105,7 +106,6 @@ function measure(prompt, fileName) {
     materialInPrompt: passages.some(line => line.includes(`(${fileName},`)),
     materials: passages.filter(line => !/\(第\d+章/u.test(line)).length,
     chapters: passages.filter(line => /\(第\d+章/u.test(line)).length,
-    unrelatedInPrompt: prompt.includes('玄冰丹'),
     passages,
   }
 }
@@ -124,10 +124,14 @@ const realCell = (name, materials, keyEvents) => ({ real: true, setup: context =
   const session = await uiSession(context.app)
   for (const number of [1, 2, 3]) await importFinalizedChapter(context, number, session)
   for (const material of materials) await importMaterial(context, material, session)
-  if (keyEvents) assert.equal((await context.invoke(context.page, 'db:blueprint-upsert', { chapterNumber: 4, title: stageChapterTitle(4), role: '发展', purpose: '推进灯塔与沉船的线索',
-    keyEvents, characters: ['林岚'] }, session.projectPath, session)).success, true)
+  if (keyEvents) {
+    assert.equal((await context.invoke(context.page, 'db:blueprint-upsert', { chapterNumber: 4, title: stageChapterTitle(4), role: '发展', purpose: '推进灯塔与沉船的线索',
+      keyEvents, characters: ['林岚'] }, session.projectPath, session)).success, true)
+    await context.reload()
+    await stage.openFromLibrary(context.page, STAGE_SAMPLE.name)
+  }
   const written = await writeChapter(context, 4, [])
-  const { content } = await chapterView.savedDraft(context, session, 4)
+  const { content } = await chapterView.savedDraft(context, await uiSession(context.app), 4)
   await context.shoot(name)
   return { ...written, leaked: UNRELATED.flatMap(([, marks]) => marks).filter(mark => content.includes(mark)), usedBell: /白鹭号|船钉/u.test(content), content }
 } })
@@ -147,9 +151,10 @@ export const KBUSE_SCENARIOS = {
     const before = fake.chats.length
     fake.gate.hold()
     await startWriting(context, 5)
-    for (let tick = 0; fake.gate.waiting === 0; tick++) { assert.ok(tick < 600, '写章请求停在假模型的门上'); await page.waitForTimeout(100) }
-    await importMaterial(context, CULTIVATION, await uiSession(context.app))
-    fake.gate.release()
+    try {
+      await untilGateHolds(fake.gate, 60_000)
+      await importMaterial(context, CULTIVATION, await uiSession(context.app))
+    } finally { fake.gate.release() }
     const measured = measure(await finishWriting(context, before), FERRY[0])
     await runSheet.openFromPalette(page)
     await shoot('kbuse-import-midway')

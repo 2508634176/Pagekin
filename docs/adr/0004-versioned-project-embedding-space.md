@@ -86,10 +86,10 @@
 ### `electron/services/generation-knowledge-source.ts`
 
 - `readStable`：稳定读取自管并关闭句柄，不得回退定位器、迁移、建表、建索引或写注册表。（原文：Owns and closes every handle. No locator fallback, migration, createTable, index, or registry write.）
-- `excluded`：一个扁平的 NOT IN：逐个 `!=` 再用 AND 串起来，长篇补写时上千项会让 LanceDB 原生栈溢出，直接崩掉主进程。
-- `recallGenerationKnowledgeCandidates`：只读候选的 id、正文和分数，不做整篇文档的完整性核对：重排丢掉的候选不该让取材失败。
-- `freezeGenerationKnowledge`：按选中的 id 冻结快照；召回之后知识库变过（含作者保存了选中文档的副本）就返回 null，由调用方重新取材。
-- `searchHits`：写作快照的召回把向量名次与字词名次按块 id 融合，两边各自先查重块（`DUPLICATE_CHUNK`）。
+- `onlyDocuments`：一个扁平的 IN 或 NOT IN，取短的一边：逐个 `!=` 再用 AND 串起来，长篇补写时上千项会让 LanceDB 原生栈溢出，直接崩掉主进程。
+- `recallKnowledgeCandidates`：只读候选的 id、正文和分数，不做整篇文档的完整性核对：重排丢掉的候选不该让取材失败。
+- `freezeKnowledgeCandidates`：按选中的 id 冻结段落；召回之后选中的段落变过（含作者保存了选中文档的副本）就返回 null，由调用方重新取材。
+- `recallLanes`：每一道各把向量名次与字词名次按块 id 融合。分道的规则见 ADR-0063。
 - `verifyGenerationKnowledge`：复核须重读精确 ID，不能重新检索或按名称追随替代文档。（原文：Re-read exact IDs, never re-search or follow a replacement by name.）
 
 ### `electron/services/knowledge-base-migration-error.ts`
