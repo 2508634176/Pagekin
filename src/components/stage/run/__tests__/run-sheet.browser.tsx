@@ -21,6 +21,7 @@ import { useWorkflowStore, type WorkflowRun } from '../../../../stores/workflow-
 import RunSheet from '../RunSheet'
 import { toast } from '../../../ui/Toast'
 import { createProjectArchTabId } from '../../../editor/arch-file-refresh-policy'
+import type { KnowledgeUse } from '../../../../shared/knowledge-use'
 import { globalEventBus } from '../../../../shared/event-bus'
 import { failureOf, note, type Failure } from '../../../../shared/failure'
 import { catalogNote } from '../../../../i18n/app-errors'
@@ -146,13 +147,63 @@ it('资料说明的位置一直在，只换文字；没有说明时不占高度'
   const step = note.closest<HTMLElement>('.run-step')!
   const quiet = step.getBoundingClientRect().height
   expect(getComputedStyle(note).display).toBe('block')
-  note.remove()
-  expect(step.getBoundingClientRect().height).toBe(quiet)
-  step.querySelector('.run-step-row')!.after(note)
+  expect(quiet).toBe(step.querySelector('.run-step-row')!.getBoundingClientRect().height)
   await act(async () => useWorkflowStore.setState({ history: [{ ...running, steps: [{ ...running.steps[0]!, knowledgeUse: { kind: 'unavailable' } }, ...running.steps.slice(1)] }] }))
   expect(host!.querySelector('.run-step-note')).toBe(note)
   expect(note.textContent).toBe('这次没查成资料，正文照常写')
   expect(step.getBoundingClientRect().height).toBeGreaterThan(quiet)
+})
+
+const FERRY_AND_BELL: KnowledgeUse = { kind: 'used', leftOut: 1, staleDocuments: 0, materials: [
+  { name: '雾隐渡设定', openings: ['雾隐渡：石碑背面刻着暗号。', '渡口每逢初七不开船。'] }, { name: '雾钟来历', openings: ['雾钟的钟舌是用船钉熔铸的。'] }] }
+
+it.each<[InterfaceLocale, string, string, string]>([
+  ['zh-CN', '用了 3 段创作资料，1 段没放下', '查看用到的创作资料', '用到的创作资料'],
+  ['en-US', 'Used 3 passages of planning material; 1 didn’t fit', 'View the planning material used', 'Planning material used'],
+  ['ja-JP', '創作資料を3か所使いました。1か所は入りきりませんでした', '使った創作資料を表示', '使った創作資料'],
+])('用了几段资料写在步骤下面，点开列出哪几份和每段开头，清单不在状态区里：%s', async (locale, summary, toggleName, listName) => {
+  useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) })
+  const written = run('5', 'completed')
+  written.steps[0]!.knowledgeUse = FERRY_AND_BELL
+  useWorkflowStore.setState({ history: [written] })
+  await render()
+  const note = host!.querySelector('.run-step-note[role="status"]')!
+  expect(note.textContent).toBe(summary)
+  const toggle = page.getByRole('button', { name: toggleName, exact: true })
+  const list = page.getByRole('list', { name: listName, exact: true })
+  await expect.element(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(list.elements()).toHaveLength(0)
+  await act(async () => { (toggle.element() as HTMLElement).focus(); await userEvent.keyboard('{Enter}') })
+  await expect.element(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect([...list.element().children].map(item => [...item.children].map(line => line.textContent))).toEqual([
+    ['雾隐渡设定', '雾隐渡：石碑背面刻着暗号。', '渡口每逢初七不开船。'], ['雾钟来历', '雾钟的钟舌是用船钉熔铸的。']])
+  expect(note.textContent).toBe(summary)
+  expect(note.contains(list.element())).toBe(false)
+  await act(async () => toggle.click())
+  expect(list.elements()).toHaveLength(0)
+})
+
+it('没用上创作资料时只有一句说明，没有可点开的清单', async () => {
+  const written = run('5', 'completed')
+  written.steps[0]!.knowledgeUse = { kind: 'no-match' }
+  useWorkflowStore.setState({ history: [written] })
+  await render()
+  expect(host!.querySelector('.run-step-note')!.textContent).toBe('创作资料里没找到相关内容')
+  expect(page.getByRole('button', { name: '查看用到的创作资料' }).elements()).toHaveLength(0)
+})
+
+it('资料名很长、段数很多时，清单自己滚动，不撑宽侧页', async () => {
+  const written = run('5', 'completed')
+  written.steps[0]!.knowledgeUse = { kind: 'used', leftOut: 0, staleDocuments: 0, materials: Array.from({ length: 8 }, (_, index) => (
+    { name: `${'很长的资料名'.repeat(12)}${index}`, openings: ['很长的段首'.repeat(16), 'UnbrokenOpening'.repeat(6)] })) }
+  useWorkflowStore.setState({ history: [written] })
+  await render()
+  await act(async () => page.getByRole('button', { name: '查看用到的创作资料' }).click())
+  const list = host!.querySelector<HTMLElement>('.run-step-materials')!
+  const step = list.closest<HTMLElement>('.run-step')!
+  expect(list.scrollWidth).toBe(list.clientWidth)
+  expect(list.scrollHeight).toBeGreaterThan(list.clientHeight)
+  expect(list.getBoundingClientRect().right).toBeLessThanOrEqual(step.getBoundingClientRect().right)
 })
 
 describe('运行侧页', () => {
