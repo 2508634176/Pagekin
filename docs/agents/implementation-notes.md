@@ -100,7 +100,7 @@
 
 ### 写完一章后的刷新（#1307）
 
-- `src/components/stage/use-stage-work.ts` 的 `workflowRefreshKey` 只在步骤离开运行中（完成、失败、跳过、取消）或运行结束时变化。运行加入、步骤开始时还没有写入；运行中的章由 `runningKey` 直接从运行记录派生，不靠这次刷新。失败、取消的步骤也可能已经落盘，所以算进来。流程脊每刷新一次就读一遍名单、草稿列表、核心设定和蓝图，150 章的书里主进程同步约 0.1 s。
+- `src/components/stage/use-stage-work.ts` 的 `workflowRefreshKey` 只在步骤离开运行中（完成、失败、跳过、取消）或运行结束时变化。运行加入、步骤开始时还没有写入；运行中的章由 `runningKey` 直接从运行记录派生，不靠这次刷新。失败、取消的步骤也可能已经落盘，所以算进来。流程脊每刷新一次就读一遍名单、草稿列表、核心设定和蓝图，150 章的书里每次约占主进程同步 50 ms。
 - `src/services/project-service.ts` 的 `WORKFLOW_COMPLETE` 不再为 `chapter_creation` 重读草稿和角色。草稿由运行结束时的流程脊刷新重读。这类工作流里只有定稿后处理会改角色，它在 `character_cards` 成功时发 `characterCards` 刷新。以后新加的写章类命令如果改了角色，要自己发这个刷新。
 - `GenerateDraftCommand.publishSavedDraft` 里的 `loadAllDrafts` 要留：新稿要在运行标为完成之前进 store。去掉的话，从运行结束到流程脊刷新读完这段时间里，这一章会闪回「写作此章」。
 

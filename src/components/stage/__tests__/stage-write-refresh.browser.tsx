@@ -1,3 +1,4 @@
+/* eslint-disable react-refresh/only-export-components */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StoreApi } from 'zustand'
 import { act } from 'react'
@@ -12,7 +13,7 @@ import { useLocaleStore } from '../../../stores/locale-store'
 import { useStageStore } from '../../../stores/navigation/stage-store'
 import { useProjectStore } from '../../../stores/project-store'
 import { useWorkflowStore, type WorkflowDefinition } from '../../../stores/workflow-store'
-import { useStageView, useStageWorkRefresh, type StageView } from '../use-stage-work'
+import { useStageView, useStageWorkRefresh } from '../use-stage-work'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -34,20 +35,20 @@ const restores = [snapshot(useDraftStore), snapshot(useStageStore), snapshot(use
 
 let drafts: DraftMeta[]
 let reads: string[]
-let view: StageView | null
 let root: Root | undefined
 let host: HTMLDivElement | undefined
 
 function Probe() {
   useStageWorkRefresh()
-  view = useStageView()
-  return null
+  const row = useStageView().chapters.find(chapter => chapter.number === 1)
+  return <output data-phase={row?.phase ?? ''} data-draft={row?.draft?.id ?? ''} />
 }
 
 const elapse = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
 const watchedReads = () => reads.filter(channel => (WATCHED as readonly string[]).includes(channel))
 const count = (channel: typeof WATCHED[number]) => reads.filter(read => read === channel).length
-const chapterOne = () => view?.chapters.find(row => row.number === 1)
+const shown = () => host!.querySelector<HTMLElement>('output')!.dataset
+const chapterOne = () => ({ phase: shown().phase, draftId: shown().draft })
 
 function writeChapterRun(runId: string, write: () => Promise<void>): WorkflowDefinition {
   return {
@@ -64,7 +65,6 @@ async function commitDraftLikeTheWriteCommand() {
 beforeEach(async () => {
   drafts = []
   reads = []
-  view = null
   const invoke = async (channel: string) => {
     reads.push(channel)
     switch (channel) {
@@ -97,7 +97,7 @@ beforeEach(async () => {
   await act(async () => root!.render(<Probe />))
   await vi.waitFor(async () => {
     await elapse(20)
-    expect(chapterOne()?.phase).toBe('todo')
+    expect(chapterOne().phase).toBe('todo')
   })
   await elapse(200)
   reads = []
@@ -125,7 +125,7 @@ describe('写一章时渲染端的重复读取（#1307）', () => {
     })
     await elapse(300)
     expect(watchedReads()).toEqual([])
-    expect(chapterOne()?.phase).toBe('todo')
+    expect(chapterOne().phase).toBe('todo')
 
     await act(async () => {
       release()
@@ -133,8 +133,8 @@ describe('写一章时渲染端的重复读取（#1307）', () => {
     })
     await vi.waitFor(async () => {
       await elapse(20)
-      expect(chapterOne()?.draft?.id).toBe(NEW_DRAFT.id)
-      expect(chapterOne()?.phase).toBe('draft')
+      expect(chapterOne().draftId).toBe(String(NEW_DRAFT.id))
+      expect(chapterOne().phase).toBe('draft')
     })
     await elapse(300)
     expect(count('db:draft-list-all')).toBeLessThanOrEqual(2)
@@ -151,7 +151,7 @@ describe('写一章时渲染端的重复读取（#1307）', () => {
     })
     await vi.waitFor(async () => {
       await elapse(20)
-      expect(chapterOne()?.draft?.id).toBe(NEW_DRAFT.id)
+      expect(chapterOne().draftId).toBe(String(NEW_DRAFT.id))
     })
     expect(useWorkflowStore.getState().history[0]?.status).toBe('failed')
   })
