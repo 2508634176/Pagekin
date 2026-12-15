@@ -4,6 +4,16 @@ import type { ProjectSessionContext } from '../shared/ipc-channels'
 import type { AuthorNote } from '../shared/failure'
 import type { LocalizedText } from '../i18n/core'
 
+const unlessAborted = <T,>(work: Promise<T>, signal: AbortSignal) => new Promise<T | null>((resolve, reject) => {
+  if (signal.aborted) return resolve(null)
+  const abort = () => resolve(null)
+  signal.addEventListener('abort', abort, { once: true })
+  work.then(
+    value => { signal.removeEventListener('abort', abort); resolve(value) },
+    error => { signal.removeEventListener('abort', abort); reject(error) },
+  )
+})
+
 export type ProcessingWait = { signal: AbortSignal } | { unfinished: AuthorNote } | null
 
 export function useProcessingWait() {
@@ -34,7 +44,7 @@ export function useProcessingWait() {
     const end = await waitUntilChapterProcessed(session, chapterNumber, own.signal)
     const unfinished = end === 'stopped' ? null
       : end === 'cancelled' ? cancelledProcessingNote(chapterNumber)
-        : await unfinishedProcessingNote(session, chapterNumber, end === 'failed')
+        : await unlessAborted(unfinishedProcessingNote(session, chapterNumber, end === 'failed'), own.signal)
     if (current.current === own) setWaitingFor(null)
     if (end === 'stopped' || own.signal.aborted) return null
     return unfinished ? { unfinished } : { signal: own.signal }

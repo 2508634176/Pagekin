@@ -893,6 +893,24 @@ describe('写作此章弹层', () => {
     expect(startWorkflow).not.toHaveBeenCalled()
   })
 
+  it('整理完、读整理状态卡住时点取消：写作按钮立刻可用，读完也不开写', async () => {
+    processingChapterFour()
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    const main = page.getByRole('button', { name: '写第 5 章' })
+    await act(async () => main.click())
+    await expect.element(queuedNote()).toBeVisible()
+    const read = held()
+    postProcessRead = read.gate
+    await finishChapterFour('done')
+    await settle()
+    await act(async () => page.getByRole('button', { name: '取消', exact: true }).click())
+    await expect.element(main).toBeEnabled()
+    expect(queuedNote().query()).toBeNull()
+    read.release()
+    await settle()
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
   it('排队时在蓝图里改了关键事件：开写用改后的蓝图', async () => {
     processingChapterFour()
     await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
