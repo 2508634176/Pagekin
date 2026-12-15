@@ -114,7 +114,7 @@ export type ChapterWriteOutcome =
   | { kind: 'stale' }
   | { kind: 'authority-error'; message: string }
   | { kind: 'blocked'; message: string }
-  | { kind: 'pending'; message: string }
+  | { kind: 'processing'; chapterNumber: number }
   | { kind: 'preflight'; preflight: ConsistencyPreflightResult }
   | { kind: 'started' }
 
@@ -152,8 +152,9 @@ export async function launchChapterWrite({
   if (!isProjectSessionCurrent(session)) return { kind: 'stale' }
   const lostModelError = liveModelError()
   if (lostModelError) return { kind: 'blocked', message: lostModelError }
+  if (guard.processing) return { kind: 'processing', chapterNumber: guard.processing }
   if (!guard.ok) {
-    return { kind: guard.pending ? 'pending' : 'blocked', message: failureText(currentInterfaceLocale(), { note: guard.note ?? note('前置条件未满足', 'Prerequisites are not met.', '執筆を開始する条件が揃っていません。') }) }
+    return { kind: 'blocked', message: failureText(currentInterfaceLocale(), { note: guard.note ?? note('前置条件未满足', 'Prerequisites are not met.', '執筆を開始する条件が揃っていません。') }) }
   }
 
   if (!ignoreFindingsOnce) {

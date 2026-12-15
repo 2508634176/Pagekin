@@ -122,6 +122,14 @@
   color: var(--ink-3);
 }
 
+.stage-write-queued {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  font-size: var(--fs-13);
+  color: var(--ink-2);
+}
+
 .stage-write-error {
   margin: 0;
   font-size: var(--fs-12);

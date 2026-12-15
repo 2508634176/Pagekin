@@ -31,6 +31,7 @@ import {
 } from '../../services/chapter-write-launch'
 import { failureText, displayedErrorMessage } from '../../i18n/app-errors'
 import { translate } from '../../i18n/core'
+import { useProcessingWait } from '../stage/write/use-processing-wait'
 
 export interface BatchChapterProps {
   isOpen: boolean
@@ -51,8 +52,8 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
     normalizeChapterWordsTarget(currentProject?.novelConfig.wordsPerChapter)
   ))
   const [error, setError] = useState<string | null>(null)
-  const [pendingNote, setPendingNote] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
+  const processing = useProcessingWait()
   const [completionMode, setCompletionMode] = useState<BatchChapterCompletionMode>('draft_review')
   const [confirmingAutoFinalize, setConfirmingAutoFinalize] = useState(false)
   const [authoritativeStart, setAuthoritativeStart] = useState<number | null>(null)
@@ -115,7 +116,6 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
     const projectSession = captureProjectSession(currentProject)
     if (!projectSession) return
     const projectPath = projectSession.projectPath
-    setPendingNote(null)
     if (completionMode === 'auto_finalize' && !confirmingAutoFinalize) {
       setConfirmingAutoFinalize(true)
       setError(null)
@@ -189,9 +189,9 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
       if (!isProjectSessionCurrent(projectSession)) return
       const guard = await guardChapterWriting(frozenStart, projectPath, projectSession)
       if (!isProjectSessionCurrent(projectSession)) return
-      if (guard.pending) {
+      if (guard.processing) {
         setError(null)
-        setPendingNote(guard.note ? failureText(currentInterfaceLocale(), { note: guard.note }) : null)
+        if (await processing.waitFor(projectSession, guard.processing)) await handleStart(ignoreFindingsOnce)
         return
       }
       if (!guard.ok) {
@@ -283,7 +283,7 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
   }
 
   return {
-    text, currentProject, chapterCount, setChapterCount, chapterWordsTarget, setChapterWordsTarget, error, setError, pendingNote, starting,
+    text, currentProject, chapterCount, setChapterCount, chapterWordsTarget, setChapterWordsTarget, error, setError, waitingFor: processing.waitingFor, starting,
     completionMode, setCompletionMode, confirmingAutoFinalize, setConfirmingAutoFinalize, authorityError, authorityLoading,
     consistencyPreflight, generationModels, selectedGenerationModelId, setGenerationModelId, modelSelectionError,
     normalizedCount, start, end, gaps, handleStart, saveArrangement, revokeArrangement,

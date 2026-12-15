@@ -43,12 +43,13 @@ function BatchWriteDialogSession(props: BatchChapterProps) {
   const showPreflight = form.consistencyPreflight
     && (form.consistencyPreflight.findings.length > 0 || form.consistencyPreflight.exemptions.some(item => !item.revoked))
   const changed = () => form.setConfirmingAutoFinalize(false)
+  const closable = !starting || form.waitingFor !== null
 
   return (
     <InkDialog
       open={props.isOpen}
       onOpenChange={open => {
-        if (open || starting) return
+        if (open || !closable) return
         form.setError(null)
         props.onClose()
       }}
@@ -57,7 +58,7 @@ function BatchWriteDialogSession(props: BatchChapterProps) {
       footer={(
         <>
           <span className="stage-bp-dialog-note">{text('进度在顶栏「运行」里查看', 'Follow progress from Run in the top bar', '進捗は上部の「実行」で確認できます。')}</span>
-          <Button variant="secondary" disabled={starting} onClick={props.onClose}>{text('取消', 'Cancel', 'キャンセル')}</Button>
+          <Button variant="secondary" disabled={!closable} onClick={props.onClose}>{text('取消', 'Cancel', 'キャンセル')}</Button>
           <Button
             variant="primary"
             disabled={starting || form.authorityLoading || Boolean(form.authorityError) || Boolean(form.modelSelectionError)}
@@ -166,7 +167,11 @@ function BatchWriteDialogSession(props: BatchChapterProps) {
         )}
 
         {message && <p className="stage-dialog-error stage-bp-prewrap" role="alert">{message}</p>}
-        {!message && form.pendingNote && <p className="stage-bp-dialog-hint stage-bp-prewrap" role="status">{form.pendingNote}</p>}
+        {!message && form.waitingFor !== null && (
+          <p className="stage-bp-dialog-hint" role="status">
+            {text(`第 ${form.waitingFor} 章整理完就开始写`, `Starts once Chapter ${form.waitingFor} is processed`, `第${form.waitingFor}章の整理が終わると執筆を始めます`)}
+          </p>
+        )}
       </div>
     </InkDialog>
   )
