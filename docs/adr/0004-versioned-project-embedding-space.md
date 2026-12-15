@@ -9,7 +9,14 @@
 - 每段的分数沿用它的来源：向量命中保留原来的距离分（写作快照对 l2、cosine 是 1/(1+距离)，对 dot 是 1/(1+e^距离)；知识库页查找一律 1/(1+距离)，两处对 dot 的差异是原有的，本次不动），只有字词命中的仍是 0.5。提示词里「相关度」的写法因此不变；排序以融合名次为准，下游不按分数重排。
 - 查询切不出任何字词、而向量已有结果时，字词一侧不参与，免得「全部匹配」的空条件把全库按文本序混进来。
 - 两个读点的失败语义不变：写作快照对空间不匹配照旧报 `SPACE_NOT_MATCHED`，由调用方改用纯字词重试；知识库页查找向量出错时只用字词结果，字词出错时只用向量结果。
-- 本次只改读法。无向量写入撤销 active 的降级规则（下文 `registryWithNoActiveGeneration` 等条）暂不动，由后续 PR 删除。
+
+写入不再让整库退回字词检索（#1312，2026-12-16 修订）。一个向量代要覆盖全部规范块并通过查询探测，才能**成为** active；成为之后，规范文本的增、改、删都不改 active 指针。没有向量的块只走字词，不算缺陷。此前「纯文本写入先撤销 active」的规则依赖「active 必须一直全覆盖」，融合读取之后这个前提已经不成立。
+
+- 导入创作资料、定稿入库、拆书参考共用一份只读计划（`planIncrementalEmbedding`）：有 active 且模型身份一致，或知识库还是空的，才为这一份请求嵌入；否则只存文本，不联系服务商。身份里含服务地址，所以正文只发往建索引时用的那个地址。
+- 请求在知识来源门闩外发。写入时在同一次持锁里重新算一遍计划，身份或维度对不上就丢掉这批向量，只存文本。
+- 嵌入失败（连不上、报错、返回的不是合法向量）不让导入失败，这一份先按字词查，缺的向量由设置页补全。无效响应此前会让导入失败；界面导入原先不请求模型，照旧会让资料存不进去。
+- 补全分两种：active 身份一致且只是缺几段时，只为缺的段请求并追加（`append`）；换过模型、维度变了或代里有多余的行时，仍整库重建。没有任何路径在作者没触发时对整库嵌入。
+- 取消导入会中止在途请求，这一份不写入。等待途中作品已经切走时也不写入。
 
 ## 界面组件口径（注释清理 #852 第 5 个 PR，src/components）
 
@@ -54,11 +61,11 @@
 
 - `ensureMigration`：每次知识库操作都要重查待迁移状态，不能沿用上次许可，也不能隐式启动迁移。（原文：Recheck every operation; an earlier successful read cannot authorize a newly appeared pending migration. This check never launches a migration.）
 - 只持久化可公开比较的模型身份，绝不写入 API key。
-- 向量代必须覆盖全部规范分块才能激活，纯全文库的增量导入维持现状直到显式全量重建。（原文：A vector generation must cover every canonical chunk before it can become active. If an FTS-only corpus already exists, keep incremental imports in FTS until the user runs the existing explicit full rebuild.）
+- 向量代必须覆盖全部规范分块才能激活；激活之后不要求持续全覆盖。已有文本却没有 active 的知识库，增量导入只存文本，直到作者显式全量重建。
 - `captureWritingKnowledgeSnapshot`：One initial retrieval; later generation guards re-read identities without another embedding request. 重排请求在门闩外发，最长 10 秒的网络等待不挡知识库写入；门内先只读候选，重排后只对选中的段落做完整性核对。
 - `reindexDocumentCopy`：显式重建全文索引只使用最新项目副本，不触发模型调用。（原文：Explicit local FTS rebuild from the latest project copy; no model request.）
 - 直接将文本字符串内容导入知识库 用于定稿后自动导入、按章推演等无文件场景
-- `backfillVectors`：批量回填向量（为无向量的块生成 Embedding 并写回） 单次全量加载→生成→写回，避免循环中的 schema 状态问题
+- `backfillVectors`：补全向量。只缺几段时只为缺的段请求；否则单次全量加载、生成、写回，避免循环中的 schema 状态问题。探测优先用缺向量的段，不多请求一段。
 - `probeVectors`：选择向量代须先用规范行的真实响应确认维数，指纹和距离度量不足以授权写表。（原文：Do not select a generation from fingerprint/metric alone. A real response for one canonical row establishes the only safe dimension for this operation before any table or registry write may happen.）
 - `searchKnowledgeFTS`：FTS-only 检索（不需要 Embedding 配置） 用于 IPC 层在无 Embedding 模型时直接调用
 
@@ -109,7 +116,7 @@
 - `VectorQuery`：查询向量只在生成它的嵌入空间里有意义，所以必须和那个空间的身份一起传。
 - `EmbeddingVectors`：写入的向量同样只属于生成它的嵌入空间。
 - `EmbeddingSpace`：一个可比较的向量集合及其物理表。
-- `EmbeddingRebuildMode`：重建须先据真实响应确定维数，再把完整规范分块写入隔离的新代，不能追加到活动表。（原文：A rebuild is deliberately planned only after a real embedding response has supplied its dimension. `rebuild` always receives every canonical chunk and writes an isolated generation; it never appends to the current active table.）
+- `EmbeddingRebuildMode`：先据真实响应确定维数再规划。`rebuild` 收到全部规范分块，写入隔离的新代；`append` 只收到缺向量的分块，追加到活动代。
 - `connectionExposure`：连接可派生出独立表句柄，关闭连接池并不能证明全部释放，迁移要求全新进程。（原文：Exposing a Connection also permits independently owned Tables. Closing the pool cannot prove those handles were released; migration requires a fresh process.）
 - `LINK_UNSUPPORTED_CODES`：能证明卷不支持硬链接的码。Windows 上 CreateHardLinkW 在 exFAT 报 ERROR_INVALID_FUNCTION，libuv 映射成 EISDIR， ERROR_NOT_SUPPORTED 映射成 ENOTSUP（win/error.c）；macOS 的 msdosfs 没有 link 操作，返回 ENOTSUP。 其余码（权限、磁盘满、句柄用尽等）与卷无关，原样报出，不引导作者搬书。
 - `knowledgeStoreSupportsCommits`：LanceDB 本地提交靠硬链接（object_store 的 LocalFileSystem），exFAT、FAT32 等卷建不了硬链接，每次提交都会失败（#571）。 探测文件放在 temp：备份导出不收它，删不掉留下来也不挡导出。
@@ -118,13 +125,14 @@
 - 原生建表失败可留下未登记空目录，仅清理精确且为空的候选，以便重试同代并保全已有数据。（原文：A native createTable failure can leave an empty unregistered directory. Removing only an empty exact candidate is safe and lets the same generation be retried without deleting any table that contains data.）
 - `compensateEmbeddingWrite`：回滚只撤销本次物理写入，新代可整表清除，既有代仅删本次追加的确切行。（原文：Compensate only the physical embedding write owned by the failed operation. A newly-created generation can be dropped wholesale; a pre-existing generation must keep its table and all rows except the exact IDs appended by this operation. Keeping ownership explicit prevents cleanup from ever dropping an old or active generation.）
 - 用真实向量做一次最小查询，确保“可读行”不是只有 Arrow schema 表面成立。
-- `registryWithNoActiveGeneration`：纯全文增写前须先持久降级状态，崩溃可损失加速但不能留下漏行的活动向量代。（原文：Canonical text can outgrow every existing vector generation when an import falls back to FTS-only. Persist this conservative transition before any canonical write: a crash may lose vector acceleration, but never exposes an active generation that omits newly committed canonical rows.）
 - 仅在表已写入、可重新打开且完整性已验证后切换 active 指针。
 - `getCanonicalChunksForEmbeddingRebuild`：先从规范文本取一行做真实服务商探测，再决定可写入的向量代。（原文：Return canonical text without selecting an embedding generation. The knowledge-base layer uses one of these rows as an actual-provider probe before deciding which generation may receive a write.）
 - 发服务商请求前只读校验已存元数据，不能顺带推断或登记历史空间。（原文：Validate persisted metadata before the caller makes any provider request. This is intentionally read-only and does not infer/register legacy state.）
 - `planEmbeddingRebuild`：重建规划必须基于实际响应维数，只读探测或规划失败不得改变任何注册表或向量表。（原文：Plan an explicit rebuild only after a real response established the actual vector dimension. This is read-only: invalid probes and failed planning leave the existing registry and every vector table untouched.）
 - `registry`：重建探测失败不得给旧表创建注册表，仅在验证后成功切换时才持久登记。（原文：Unlike ordinary reads, a failed probe/planning pass must not create a registry for a legacy table. A registry is persisted only with a verified, successful switch below.）
-- 不原地修补缺行或维数冲突的代，隔离建表使旧活动代可继续查询。（原文：An incomplete or dimension-incompatible generation is never amended in place by this flow. A separate table lets the prior active generation continue serving queries until every canonical row is verified.）
+- `append` 只用于身份与维度一致、且现有行都是规范块的活动代。有孤儿行、重复行、坏向量或维数冲突时不原地修补，隔离建新代，旧活动代可继续查询。
+- `appendPlannedEmbeddings`：持锁写入前重新核对活动代没换。计划里已删掉或改过的段跳过，不整批作废。
+- `planIncrementalEmbedding`：只读，不登记历史空间。知识库为空但留着别的模型的代时，也只存文本。
 - `activatePlannedEmbeddingSpace`：激活既有完整代前须重验其表并原子改指针，失败时保留原活动代。（原文：Atomically select a previously complete generation. It re-verifies the table before changing the registry, so a failed activation cannot demote an old active generation.）
 - `rebuildPlannedEmbeddingSpace`：从完整冻结分块重建，新表失败即清除，通过完整性及查询验证后才更新原注册表。（原文：Build a fresh generation from a full, frozen canonical snapshot. Every validation happens before creating the new table; after creation the table is removed on every unsuccessful path. The prior registry is only written after the new generation has passed completeness and query probes.）
 - `existing`：并发重建已完成时重新规划，未完成的代保持隔离，不能顺便追加或修改。（原文：A concurrent completed rebuild should be observed and replanned rather than appended to. An incomplete generation is intentionally left alone; this operation creates another isolated table instead of mutating it.）
@@ -132,7 +140,8 @@
 - `chunkId`：以本次生成的 chunk id 精确删除，避免触碰同一 docId 的历史数据。
 - `addChunks`：写入文档块到 LanceDB。 文本先后均可独立检索；带向量时仅写入匹配的版本化嵌入空间。
 - 普通导入不能把新模型当作“顺手重建”。存在任何已知空间，或已有仅全文 文本但尚未显式回填时，调用方必须进入明确的 rebuild/backfill 流程。
-- 写文档或规范文本前先调整活动指针，失败也不恢复可能漏行的旧指针，全文仍为权威。（原文：This must precede document/canonical writes. Do not restore the old active pointer on a later write failure: it may no longer cover a committed canonical row, whereas FTS remains authoritative and safe.）
+- `addChunks` 写入成功后的收尾（清理被替换的旧文档）只有一处，仍在同一次持锁里；`replaceDocumentChunks` 另有自己的成功位置。
+- `replaceDocumentChunks`：删掉这份文档的旧向量，其余文档和活动指针不动；这份先走字词，等补全。
 - 新文档已持久后不能因旧文档部分清理失败而撤销，以免丢掉唯一完整副本。（原文：The new document is durable. A partial old-document cleanup must not roll it back and leave the user with no complete copy.）
 - `replaceDocumentChunks`：重建索引必须保留原文档身份，确保章节 outbox 引用持续有效。（原文：Reindex the existing identity so chapter outbox references remain valid.）
 - `removeDocument`：删除文档及其在所有嵌入空间中的块，不删除任何表。

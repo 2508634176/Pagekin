@@ -475,7 +475,7 @@
 - `restored`：标签切回来时重读所选资料，刷新检索状态；有未保存改动就原样留着，保存时由副本校验发现冲突。 保存或更新检索在途时也不重读：这一格归在途的那次，它返回时自己重读并结算 busy。
 - `search`：查找。只有最后一次查找写结果、结束「查找中」，先发的晚到不算。
 - `changeLimit`：改「最多显示」：按最近一次提交的词（还在查的也算）与新的条数重查，不用已显示结果的旧词。
-- `importPlanningMaterials`：导入创作资料：先只存进本地知识库；配置了生成模型时，再经 confirmExtraction 征得同意，把选中的文本发给模型提取角色卡。
+- `importPlanningMaterials`：导入创作资料：存进本地知识库；配了检索模型且索引匹配时，同时把这份正文发给检索模型建向量（ADR-0004）。配置了生成模型时，再经 confirmExtraction 征得同意，把选中的文本发给模型提取角色卡。
 
 ### `src/components/stage/plot/use-plot-threads.ts`
 

@@ -175,7 +175,7 @@
 
 ### `electron/vector-store.ts`
 
-- `getDocumentIntegrity`：稳定导入须同时复核文档提交行及每个规范分块。（原文：Validate both the document commit row and every canonical chunk for a stable import.）
+- `getDocumentIntegrity`：稳定导入须同时复核文档提交行及每个规范分块。没有向量行也算完整，有向量行时才逐行核对。
 
 ## 工作流与组件余下口径（注释清理 #852 第 7 个 PR，src/services/workflows 与 src/components 余下文件）
 
