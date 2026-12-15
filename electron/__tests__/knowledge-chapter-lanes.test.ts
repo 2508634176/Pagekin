@@ -107,16 +107,26 @@ it('一道报错时，等另一道也结束才关表、放开知识库', async (
   await vectors.update({ where: `\`docId\` = '${note}'`, values: { text: '和正文对不上。' } })
   const events: string[] = []
   const tableKind = Object.getPrototypeOf(vectors) as typeof vectors
-  const { close, vectorSearch } = tableKind
+  const { close, query, vectorSearch } = tableKind
   vi.spyOn(tableKind, 'close').mockImplementation(function (this: typeof vectors) { events.push('关表'); close.call(this) })
-  let reached!: () => void
+  let reached!: () => void, release!: () => void, compared!: () => void
   const historySearching = new Promise<void>(resolve => { reached = resolve })
+  const historyReleased = new Promise<void>(resolve => { release = resolve })
+  const authorCompared = new Promise<void>(resolve => { compared = resolve })
+  vi.spyOn(tableKind, 'query').mockImplementation(function (this: typeof vectors) {
+    const read = query.call(this), { where, toArray } = read
+    read.where = filter => {
+      if (filter.startsWith('`id` IN')) read.toArray = () => toArray.call(read).finally(compared)
+      return where.call(read, filter)
+    }
+    return read
+  })
   vi.spyOn(tableKind, 'vectorSearch').mockImplementation(function (this: typeof vectors, vector) {
     const search = vectorSearch.call(this, vector), { where, toArray } = search
     search.where = filter => {
       if (filter.includes(chapter)) search.toArray = async () => {
         reached()
-        await new Promise(resolve => setTimeout(resolve, 300))
+        await historyReleased
         const rows = await toArray.call(search)
         events.push('定稿道查完')
         return rows
@@ -128,7 +138,12 @@ it('一道报错时，等另一道也结束才关表、放开知识库', async (
 
   const searching = found(2, { title: '夜探', keyEvents: '找钥匙。' }).then(({ snapshot }) => snapshot.outcome, (error: Error) => error.message)
   await historySearching
-  await withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => { events.push('放开知识库') })
+  const gateOpened = withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => { events.push('放开知识库') })
+  await authorCompared
+  await new Promise(resolve => setImmediate(resolve))
+  expect(events).toEqual([])
+  release()
+  await gateOpened
 
   expect(await searching).toBe('GENERATION_KNOWLEDGE_VECTOR_CANONICAL_MISMATCH')
   expect(events[0]).toBe('定稿道查完')
