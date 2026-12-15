@@ -16,3 +16,6 @@ export interface GenerationKnowledgeSnapshot {
   items: GenerationKnowledgeItem[]
   ranking?: KnowledgeRanking
 }
+export function knowledgeSourceId(passage: Pick<GenerationKnowledgeItem, 'documentId' | 'chunkId'>): string {
+  return `kb:${passage.documentId}:${passage.chunkId}`
+}
