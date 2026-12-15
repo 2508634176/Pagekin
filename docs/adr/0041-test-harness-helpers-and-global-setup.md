@@ -280,7 +280,7 @@
 ### `src/components/stage/knowledge/__tests__/knowledge.browser.tsx`
 
 - `PAGE_LANG`：应用切换界面语言时会改 <html lang>，按钮的字距跟着 :lang() 变；量宽度的用例要照样设，结束后还原。
-- 定稿经 kb:import-text 收入，和导入资料一样有项目副本；只有定稿登记里的章号能把它认出来。
+- 定稿经 kb:import-text 收入，和导入资料一样有项目副本；属于哪个书架看 `role`（ADR-0063）。
 - `visibleWords`：页面上作者能读到的全部文字：正文、可访问名称、提示与占位。
 - `wordCollector`：作者在页面与提示里读到的全部文字：每一步收一次页面，再加上弹过的提示。
 - `expectExplained`：主进程只交错误码（#474 B3）：更新检索、保存副本与检查重建被拒时，提示按界面语言说明，不露码。

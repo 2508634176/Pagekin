@@ -55,7 +55,7 @@ const REFS_CONTRAST = [
   ['.stage-hist-version[aria-pressed="true"] .stage-hist-meta', 4.5],
 ]
 
-const seedRefs = context => seedStageSample(context, { beforeReload: async ({ page, invoke, path: projectPath, session }) => {
+export const seedRefs = context => seedStageSample(context, { beforeReload: async ({ page, invoke, path: projectPath, session }) => {
   const plan = await invoke(page, 'db:narrative-thread-plan-create', THREAD, projectPath, session)
   assert.equal(plan.success, true, JSON.stringify(plan.failure))
   const draft = await invoke(page, 'db:draft-create', { chapterNumber: 3, version: 2, source: 'write', content: SECOND_DRAFT,
@@ -200,9 +200,9 @@ export const REFS_SCENARIOS = {
     await chapterView.finalize(page, 3, { untilReadOnly: false })
     await runSheet.waitForRunDone(page)
     await refs.open(page, 'knowledge')
-    const shelves = page.getByRole('group', { name: '资料来源' })
+    const shelves = page.getByRole('group', { name: '资料书架' })
     await shelves.getByRole('button', { name: '定稿章节 1' }).waitFor({ state: 'visible', timeout: 30_000 })
-    assert.equal(await shelves.getByRole('button', { name: /^我导入的/ }).innerText(), '我导入的 0', '定稿章节不进「我导入的」')
+    assert.equal(await shelves.getByRole('button', { name: /^创作资料/ }).innerText(), '创作资料 0', '定稿章节不进「创作资料」')
     await shelves.getByRole('button', { name: '定稿章节 1' }).click()
     await refs.materialButton(page, /雾钟/).click()
     await page.getByText('这一章由定稿自动收入').waitFor({ state: 'visible' })
