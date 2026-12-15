@@ -1,4 +1,5 @@
 import fs from 'node:fs'
+import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-project-fixture'
@@ -213,4 +214,35 @@ it('edits only the project copy and excludes stale text from search and generati
     expect(await clearKnowledgeBase(projectPath)).toBe(true)
     expect(fs.existsSync(path.join(getProjectDataRoot(projectPath), 'knowledge-copies'))).toBe(false)
   } finally { fs.rmSync(external, { force: true }) }
+})
+
+it('reads unchanged copies once across searches yet still excludes a copy edited or deleted outside the app', async () => {
+  const projectPath = workspace()
+  const model = { provider: 'openai', baseUrl: '', apiKey: '' }
+  const ids: string[] = []
+  for (const name of ['甲', '乙', '丙']) ids.push((await importText(`${name}卷星图`, `${name}.txt`, projectPath, 'openai', model)).docId!)
+  const storage = getProjectDataRoot(projectPath)
+  const copyFile = (docId: string) => path.join(storage, 'knowledge-copies', `${createHash('sha256').update(docId, 'utf8').digest('hex')}.json`)
+  const readSync = vi.spyOn(fs, 'readFileSync')
+  const readAsync = vi.spyOn(fs.promises, 'readFile')
+  const copyCalls = (spy: typeof readSync | typeof readAsync) => spy.mock.calls.filter(([file]) => String(file).includes(`${path.sep}knowledge-copies${path.sep}`)).length
+  const copyReads = () => copyCalls(readSync) + copyCalls(readAsync)
+  const generationDocs = async () => (await captureGenerationKnowledge({ projectStorageRoot: storage, query: '星图' })).items.map(item => item.documentId).sort()
+  const searchTexts = async () => (await searchKnowledgeFTS('星图', projectPath, 5)).map(hit => hit.text).sort()
+
+  expect(await generationDocs()).toEqual([...ids].sort())
+  expect([copyCalls(readSync), copyCalls(readAsync)]).toEqual([0, 3])
+  readSync.mockClear(); readAsync.mockClear()
+  expect(await generationDocs()).toEqual([...ids].sort())
+  expect(await searchTexts()).toEqual(['丙卷星图', '乙卷星图', '甲卷星图'])
+  expect(copyReads()).toBe(0)
+
+  const edited = JSON.parse(fs.readFileSync(copyFile(ids[0]), 'utf8'))
+  fs.writeFileSync(copyFile(ids[0]), JSON.stringify({ ...edited, content: `${edited.content}，外部改过` }))
+  fs.rmSync(copyFile(ids[1]))
+  expect(await generationDocs()).toEqual([ids[2]])
+  expect(await searchTexts()).toEqual(['丙卷星图'])
+
+  fs.writeFileSync(copyFile(ids[0]), JSON.stringify(edited))
+  expect(await generationDocs()).toEqual([ids[0], ids[2]].sort())
 })
