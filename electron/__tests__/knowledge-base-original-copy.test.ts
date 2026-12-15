@@ -246,3 +246,19 @@ it('reads unchanged copies once across searches yet still excludes a copy edited
   fs.writeFileSync(copyFile(ids[0]), JSON.stringify(edited))
   expect(await generationDocs()).toEqual([ids[0], ids[2]].sort())
 })
+
+it('treats a copy edited in the app as stale even when the file system reports an unchanged signature', async () => {
+  const projectPath = workspace()
+  const imported = await importText('粗粒度星图', '粗.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' })
+  const storage = getProjectDataRoot(projectPath)
+  const lstat = fs.promises.lstat
+  vi.spyOn(fs.promises, 'lstat').mockImplementation(async (...args: Parameters<typeof lstat>) => {
+    const stat = await lstat(...args)
+    return String(args[0]).endsWith('.json') ? Object.assign(stat, { mtimeMs: 0, size: 1, ino: 1 }) : stat
+  })
+  const generationDocs = async () => (await captureGenerationKnowledge({ projectStorageRoot: storage, query: '星图' })).items.map(item => item.documentId)
+  expect(await generationDocs()).toEqual([imported.docId])
+  const opened = await readDocumentCopy(imported.docId!, projectPath)
+  expect(await saveDocumentCopy(imported.docId!, '改过的星图', opened.contentHash!, projectPath)).toEqual({ success: true })
+  expect(await generationDocs()).toEqual([])
+})
