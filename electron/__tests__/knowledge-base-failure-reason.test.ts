@@ -38,6 +38,7 @@ beforeEach(() => {
   openCanonicalProjectFixture(projectPath)
   vi.spyOn(console, 'warn').mockImplementation(() => {})
   vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('fetch failed') }))
 })
 
 afterEach(() => {

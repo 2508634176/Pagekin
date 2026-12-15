@@ -87,4 +87,7 @@ it('导入途中取消：通知主进程停下，后面的资料不再导入，�
 
   await expect(running).resolves.toBeUndefined()
   expect(invokeWithProjectSession.mock.calls.map(([, channel]) => channel)).toEqual(['kb:import-planning-text', 'kb:cancel-planning-import'])
+  const [imported, cancelled] = invokeWithProjectSession.mock.calls
+  expect(imported.at(-1)).toEqual(expect.any(String))
+  expect(cancelled.at(-1)).toBe(imported.at(-1))
 })

@@ -797,10 +797,10 @@ export async function getCanonicalChunksForEmbeddingRebuild(
   return canonicalReferences(await canonicalRecordsForEmbeddingRebuild(db))
 }
 
-export async function getEmbeddingProbeChunk(
+export async function getEmbeddingProbe(
   projectPath: string,
   embeddingSpace: KnownEmbeddingSpace,
-): Promise<{ id: string; text: string } | undefined> {
+): Promise<{ chunk: { id: string; text: string }; missing: number } | undefined> {
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
     const registry = readRegistry(projectPath)
     const db = await getConnection(projectPath)
@@ -808,7 +808,8 @@ export async function getEmbeddingProbeChunk(
     if (!tableNames.includes(TABLE_NAME)) return undefined
     const space = registry && indexedSpaceForIdentity(registry, embeddingSpace)
     const missing = await missingCanonicalRows(db, space && tableNames.includes(space.tableName) ? space : undefined)
-    return missing[0] ?? canonicalReferences(await canonicalRecordsForEmbeddingRebuild(db))[0]
+    const chunk = missing[0] ?? canonicalReferences(await canonicalRecordsForEmbeddingRebuild(db))[0]
+    return chunk && { chunk, missing: missing.length }
   })
 }
 
@@ -918,7 +919,7 @@ export async function appendPlannedEmbeddings(
   projectPath: string,
   plan: EmbeddingRebuildPlan,
   updates: Array<{ id: string; vector: number[] }>,
-): Promise<{ success: boolean; count: number; error?: string }> {
+): Promise<{ success: boolean; count: number; stillMissing?: number; error?: string }> {
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
     if (plan.mode !== 'append') return { success: false, count: 0, error: 'EMBEDDING_SPACE_PLAN_MODE_INVALID' }
     const validation = validateVectorsForChunks(plan.chunks, updates.map(update => update.vector))
@@ -935,11 +936,12 @@ export async function appendPlannedEmbeddings(
       const plannedText = new Map(plan.chunks.map(chunk => [chunk.id, chunk.text]))
       const vectors = new Map(updates.map((update, index) => [update.id, validation.vectors![index]]))
       const vectorised = await vectorisedIdsForSpace(db, active)
-      const records = (await canonicalRecordsForEmbeddingRebuild(db))
-        .filter(record => vectors.has(record.id) && plannedText.get(record.id) === record.text && !vectorised.has(record.id))
+      const lacking = (await canonicalRecordsForEmbeddingRebuild(db)).filter(record => !vectorised.has(record.id))
+      const records = lacking
+        .filter(record => vectors.has(record.id) && plannedText.get(record.id) === record.text)
         .map(record => ({ ...record, vector: vectors.get(record.id)! }))
       await appendCompatibleRecords(await db.openTable(active.tableName), records)
-      return { success: true, count: records.length }
+      return { success: true, count: records.length, stillMissing: lacking.length - records.length }
     } catch (error) {
       return { success: false, count: 0, error: knowledgeFailureCode(error) }
     }

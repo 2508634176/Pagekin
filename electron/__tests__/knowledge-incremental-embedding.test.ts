@@ -274,10 +274,30 @@ describe('补全', () => {
     await addChunks(projectPath, 'replacement', '资料.txt', ['新的资料。'], undefined, undefined, { supersedes: document => document.id === 'missing' })
     request.answered.resolve()
 
-    await expect(filling).resolves.toEqual({ success: true, processed: 0, failed: 0 })
+    await expect(filling).resolves.toEqual({ success: true, processed: 0, failed: 1 })
     expect(await activeGeneration()).toBe(generation)
     expect(await missing()).toBe(1)
     expect(await byMeaning('锻造兵刃')).toEqual(['第一章写到铁匠开炉。'])
+  })
+
+  it('补全途中又存进一份没有向量的资料，请求回来的照样写入，并报出还缺几段', async () => {
+    await projectMissingTwo()
+    const request = holdSecondRequest()
+    const filling = backfillVectors(projectPath, 'openai', MODEL)
+    await request.held()
+    await addChunks(projectPath, 'late', '新资料.txt', ['新的资料。'])
+    request.answered.resolve()
+
+    await expect(filling).resolves.toEqual({ success: true, processed: 2, failed: 1 })
+    expect(await missing()).toBe(1)
+    expect(await byMeaning('歇脚饮水')).toEqual(['渡口开着一家茶馆。'])
+  })
+
+  it('检查时服务商返回的向量不能用，报的是真实的缺失段数', async () => {
+    await projectMissingTwo()
+    respond = () => new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
+
+    await expect(backfillVectors(projectPath, 'openai', MODEL)).resolves.toMatchObject({ success: false, processed: 0, failed: 2, error: 'EMBEDDING_RESPONSE_INVALID' })
   })
 
   it('补全途中索引换成了别的模型，这批向量不写入，新索引不动', async () => {
@@ -302,4 +322,18 @@ it('没有向量的拆书参考算导入完整，重复导入认得出是同一�
   expect(await importReference()).toMatchObject({ success: true, idempotent: false })
   expect(await importReference()).toMatchObject({ success: true, idempotent: true })
   expect(await byWords('灯塔')).toEqual(['参考书里也有灯塔。'])
+})
+
+it('拆书参考碰上返回格式不对的服务商，文本照样存下，算进缺失段数，之后补全会补上', async () => {
+  await indexedProject()
+  respond = () => new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } })
+  const importReference = reference('参考书里也有灯塔。', 'reference-invalid-response')
+
+  expect(await importReference()).toMatchObject({ success: true, idempotent: false })
+  expect(await missing()).toBe(1)
+  expect(await importReference()).toMatchObject({ success: true, idempotent: true })
+
+  respond = vectorsFor
+  await expect(backfillVectors(projectPath, 'openai', MODEL)).resolves.toEqual({ success: true, processed: 1, failed: 0 })
+  expect(await missing()).toBe(0)
 })

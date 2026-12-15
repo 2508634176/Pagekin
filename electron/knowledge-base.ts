@@ -25,7 +25,7 @@ import {
   listDocuments as storeListDocuments,
   getStats as storeGetStats,
   getChunksWithoutVectors as storeGetChunksWithoutVectors,
-  getEmbeddingProbeChunk,
+  getEmbeddingProbe,
   getDocumentIntegrity,
   hashCanonicalChunkSet,
   planEmbeddingRebuild,
@@ -94,6 +94,18 @@ export interface KnowledgeImportGuard {
   signal?: AbortSignal
 }
 
+function assertStillWanted({ assertActive, signal }: KnowledgeImportGuard): void {
+  signal?.throwIfAborted()
+  assertActive?.()
+}
+
+function withImportGate<T>(projectPath: string, guard: KnowledgeImportGuard, write: () => Promise<T>): Promise<T> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => {
+    assertStillWanted(guard)
+    return write()
+  })
+}
+
 async function embedImportedChunks(
   projectPath: string,
   chunks: string[],
@@ -104,15 +116,14 @@ async function embedImportedChunks(
   if (!hasRequiredApiKey(model)) return undefined
   const embeddingSpace = embeddingSpaceFor(protocol, model)
   if ((await planIncrementalEmbedding(projectPath, embeddingSpace)).mode === 'text-only') return undefined
-  let vectors: number[][] | undefined
   try {
-    vectors = await generateEmbeddings(chunks, protocol, model, model.embeddingOptions?.batchSize, assertActive, signal)
+    const vectors = await generateEmbeddings(chunks, protocol, model, model.embeddingOptions?.batchSize, assertActive, signal)
+    return { vectors, embeddingSpace }
   } catch (error) {
-    if (!signal?.aborted) console.warn('[AI Novel KB] 资料没建上向量，只存文本:', error)
+    assertStillWanted({ assertActive, signal })
+    console.warn('[AI Novel KB] 资料没建上向量，只存文本:', error)
+    return undefined
   }
-  signal?.throwIfAborted()
-  assertActive?.()
-  return vectors && { vectors, embeddingSpace }
 }
 
 function vectorsFitPlan({ vectors }: EmbeddingVectors, plan: IncrementalEmbeddingPlan): boolean {
@@ -333,7 +344,7 @@ export async function importText(
     if (failure) return failure
     const chunks = importedChunks(text, model)
     const embedding = await embedImportedChunks(projectPath, chunks, protocol, model, options)
-    return await writeImportedText(text, fileName, projectPath, chunks, embedding, materialRole, options.supersedes ?? (() => false))
+    return await withImportGate(projectPath, options, () => writeImportedText(text, fileName, projectPath, chunks, embedding, materialRole, options.supersedes ?? (() => false)))
   } catch (error) {
     return { success: false, ...knowledgeFailureDetails(error) }
   }
@@ -399,16 +410,15 @@ export async function importPlanningMaterial(
   model: EmbeddingModel,
   linkedChapters: ReadonlyMap<string, number>,
   replaces: readonly PlanningReplacement[],
-  guard?: KnowledgeImportGuard,
+  guard: KnowledgeImportGuard = {},
 ): Promise<KnowledgeImportResult> {
   try {
     const failure = await importFailure(text, projectPath)
     if (failure) return failure
-    const root = getProjectDataRoot(projectPath)
-    const alreadyStored = await withKnowledgeSourceGate(root, async () => (await planningMaterialShelf(projectPath, linkedChapters)).stored(fileName, text))
+    const alreadyStored = await withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => (await planningMaterialShelf(projectPath, linkedChapters)).stored(fileName, text))
     const chunks = importedChunks(text, model)
     const embedding = alreadyStored ? undefined : await embedImportedChunks(projectPath, chunks, protocol, model, guard)
-    return await withKnowledgeSourceGate(root, async () => {
+    return await withImportGate(projectPath, guard, async () => {
       const shelf = await planningMaterialShelf(projectPath, linkedChapters)
       const superseded = new Set(shelf.copies(document => replaces.some(({ id }) => id === document.id))
         .filter(({ document, readable, contentHash }) => readable && replaces.some(confirmed => confirmed.id === document.id && confirmed.contentHash === contentHash))
@@ -607,9 +617,10 @@ async function performReferenceTextImport(
       WHERE document_id = ?
     `).run(documentId)
 
-    const embedding = await embedImportedChunks(projectPath, chunks, protocol, model, { assertActive: assertAuthority })
-    const result = await addImportedChunks(projectPath, documentId, fileName, chunks, embedding, undefined,
-      { ...parseChapterMetaFromFileName(fileName), corpusKind: 'reference' })
+    const guard = { assertActive: assertAuthority }
+    const embedding = await embedImportedChunks(projectPath, chunks, protocol, model, guard)
+    const result = await withImportGate(projectPath, guard, () => addImportedChunks(projectPath, documentId, fileName, chunks, embedding, undefined,
+      { ...parseChapterMetaFromFileName(fileName), corpusKind: 'reference' }))
     if (!result.success) return { success: false, error: result.error }
     try {
       assertAuthority()
@@ -718,27 +729,29 @@ export async function backfillVectors(
   error?: string
   errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED
 }> {
+  let pending = 0
   try {
     await ensureMigration(projectPath)
     if (!hasRequiredApiKey(model) || !model.baseUrl.trim()) {
       return { success: false, processed: 0, failed: 0, error: 'EMBEDDING_MODEL_NOT_CONFIGURED' }
     }
     const space = embeddingSpaceFor(protocol, model)
-    const probe = await getEmbeddingProbeChunk(projectPath, space)
+    const probe = await getEmbeddingProbe(projectPath, space)
     if (!probe) return { success: true, processed: 0, failed: 0 }
+    pending = probe.missing
 
     const probeVectors = await generateEmbeddings(
-      [probe.text],
+      [probe.chunk.text],
       protocol,
       model,
       model.embeddingOptions?.batchSize,
     )
     if (probeVectors.length !== 1) {
-      return { success: false, processed: 0, failed: 1, error: 'EMBEDDING_RESPONSE_INVALID' }
+      return { success: false, processed: 0, failed: pending, error: 'EMBEDDING_RESPONSE_INVALID' }
     }
     const planned = await planEmbeddingRebuild(projectPath, space, probeVectors[0])
     if (!planned.success) {
-      return { success: false, processed: 0, failed: 1, error: planned.error }
+      return { success: false, processed: 0, failed: pending, error: planned.error }
     }
 
     const { plan } = planned
@@ -752,8 +765,9 @@ export async function backfillVectors(
         : { success: false, processed: 0, failed: 0, error: activated.error }
     }
 
+    pending = plan.chunks.length
     const vectorsById = new Map<string, number[]>()
-    const probeTarget = plan.chunks.find(chunk => chunk.id === probe.id)
+    const probeTarget = plan.chunks.find(chunk => chunk.id === probe.chunk.id)
     if (probeTarget) vectorsById.set(probeTarget.id, probeVectors[0])
     const remaining = plan.chunks.filter(chunk => !vectorsById.has(chunk.id))
     if (remaining.length > 0) {
@@ -764,36 +778,25 @@ export async function backfillVectors(
         model.embeddingOptions?.batchSize,
       )
       if (vectors.length !== remaining.length) {
-        return {
-          success: false,
-          processed: 0,
-          failed: plan.chunks.length,
-          error: 'EMBEDDING_RESPONSE_INVALID',
-        }
+        return { success: false, processed: 0, failed: pending, error: 'EMBEDDING_RESPONSE_INVALID' }
       }
       for (const [index, vector] of vectors.entries()) vectorsById.set(remaining[index].id, vector)
     }
 
-    const write = plan.mode === 'append' ? appendPlannedEmbeddings : rebuildPlannedEmbeddingSpace
-    const result = await write(
-      projectPath,
-      plan,
-      plan.chunks.map(chunk => ({ id: chunk.id, vector: vectorsById.get(chunk.id)! })),
-    )
+    const updates = plan.chunks.map(chunk => ({ id: chunk.id, vector: vectorsById.get(chunk.id)! }))
+    const result = plan.mode === 'append'
+      ? await appendPlannedEmbeddings(projectPath, plan, updates)
+      : { stillMissing: 0, ...await rebuildPlannedEmbeddingSpace(projectPath, plan, updates) }
     if (!result.success) {
-      return { success: false, processed: 0, failed: plan.chunks.length, error: result.error }
+      return { success: false, processed: 0, failed: pending, error: result.error }
     }
-    return {
-      success: true,
-      processed: result.count,
-      failed: 0,
-    }
+    return { success: true, processed: result.count, failed: result.stillMissing ?? 0 }
   } catch (error) {
     console.error('[AI Novel KB] 向量回填异常:', error)
     return {
       success: false,
       processed: 0,
-      failed: 0,
+      failed: pending,
       ...knowledgeFailureDetails(error),
     }
   }

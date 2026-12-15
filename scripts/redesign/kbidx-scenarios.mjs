@@ -9,7 +9,7 @@ import * as refs from './pages/refs.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
 import { trackOpenedSession, uiSession } from './opened-session.mjs'
-import { firstLine, seedStageSample } from './scenarios.mjs'
+import { firstLine, seedStageSample, untilGateHolds } from './scenarios.mjs'
 import { countUnits, STAGE_SAMPLE, stageChapterTitle } from './stage-sample.mjs'
 import { HARBOR, seedHarbor } from './x1-scenarios.mjs'
 
@@ -77,17 +77,6 @@ const ALL_FILES = [...EXISTING_FILES, `${FERRY[0]}.txt`].sort()
 
 const INDEXED = { activeVectorDimension: 3, vectorlessCount: 0 }
 
-function holdEmbeddings({ fake, page }) {
-  fake.gate.hold({ embeddings: true })
-  return async () => {
-    const deadline = Date.now() + 30_000
-    while (fake.gate.waiting === 0) {
-      assert.ok(Date.now() < deadline, '导入没有请求检索模型')
-      await page.waitForTimeout(50)
-    }
-  }
-}
-
 async function searchByMeaning({ app, page, invoke }) {
   const session = await uiSession(app)
   return (await invoke(page, 'kb:search', '密语', 5, session.projectPath, session)).map(hit => hit.fileName)
@@ -126,6 +115,7 @@ export const KBIDX_SCENARIOS = {
       return true
     })
     await importOne(context, FERRY)
+    const refusedOnImport = refused
     const offline = await library(context)
     await refs.search(page, '守夜人')
     const foundByWords = await refs.results(page).innerText()
@@ -136,8 +126,8 @@ export const KBIDX_SCENARIOS = {
     const filled = await invoke(page, 'kb:backfill-vectors', session.projectPath, session)
     const requests = embeddingCount(fake) - requestsBefore
     const afterFill = await library(context)
-    const measured = { refused, offline, foundByWords, filled, requests, afterFill }
-    assert.ok(refused > 0, '导入时请求过检索模型')
+    const measured = { refusedOnImport, offline, foundByWords, filled, requests, afterFill }
+    assert.equal(refusedOnImport, 1, '导入时请求过检索模型')
     assert.deepEqual(offline, { names: ALL_FILES, activeVectorDimension: 3, vectorlessCount: 1, totalChunks: 3 }, `连不上时资料照样存下，原来的索引还在用：${JSON.stringify(measured)}`)
     assert.match(foundByWords, /守夜人/u)
     assert.equal(filled.success, true, filled.error)
@@ -145,11 +135,50 @@ export const KBIDX_SCENARIOS = {
     assert.deepEqual(afterFill, { names: ALL_FILES, ...INDEXED, totalChunks: 3 })
     return measured
   } },
+  'kbidx-partial': { model: true, setup: context => seed(context), run: async context => {
+    const { app, page, invoke, fake, shoot } = context
+    const session = await uiSession(app)
+    const refuse = (request, response) => {
+      if (request.url !== '/v1/embeddings') return false
+      response.destroy()
+      return true
+    }
+    const importText = async (name, content) => {
+      const imported = await invoke(page, 'kb:import-planning-text', content, `${name}.txt`, session.projectPath, session)
+      assert.equal(imported.success, true, imported.error)
+    }
+    fake.setScenarioRequestHandler(refuse)
+    await importText(...FERRY)
+    await importText('码头', '码头夜里点三盏灯。')
+    let asked = 0
+    fake.setScenarioRequestHandler(request => {
+      if (request.url === '/v1/embeddings' && ++asked === 2) fake.gate.hold({ embeddings: true })
+      return false
+    })
+    await stage.openSettings(page)
+    await stage.showSettingsPage(page, '检索模型')
+    const index = stage.root(page).getByRole('region', { name: '当前作品的检索索引' })
+    await index.getByRole('button', { name: '检查并重建向量索引' }).click()
+    await untilGateHolds(fake.gate)
+    fake.setScenarioRequestHandler(refuse)
+    await importText('潮汐表', '初一十五是大潮。')
+    fake.setScenarioRequestHandler(null)
+    fake.gate.release()
+    const toast = stage.toastStack(page).locator(stage.LIVE_TOAST).filter({ hasText: '没补上' })
+    await toast.waitFor({ state: 'visible', timeout: 15_000 })
+    const shown = (await toast.innerText()).trim()
+    await index.getByText('当前作品有 1 段资料').waitFor({ state: 'visible' })
+    await shoot('kbidx-partial')
+    const measured = { shown, ...await library(context) }
+    assert.equal(shown, '补了 2 段，还有 1 段没补上，请再检查一次。', JSON.stringify(measured))
+    assert.deepEqual([measured.activeVectorDimension, measured.vectorlessCount, measured.totalChunks], [3, 1, 5], JSON.stringify(measured))
+    return measured
+  } },
   'kbidx-cancel': { model: true, setup: context => seed(context), run: async context => {
     const { page, fake, shoot } = context
-    const requestWaiting = holdEmbeddings(context)
+    fake.gate.hold({ embeddings: true })
     await chooseFile(context, FERRY)
-    await requestWaiting()
+    await untilGateHolds(fake.gate)
     await runSheet.openFromPalette(page)
     const startedAt = Date.now()
     await importRun(page).getByRole('button', { name: '取消「导入创作资料」' }).click()
@@ -170,9 +199,9 @@ export const KBIDX_SCENARIOS = {
   } },
   'kbidx-switch': { model: true, setup: async context => { await seedHarbor(context); await seed(context) }, run: async context => {
     const { page, fake, shoot } = context
-    const requestWaiting = holdEmbeddings(context)
+    fake.gate.hold({ embeddings: true })
     await chooseFile(context, FERRY)
-    await requestWaiting()
+    await untilGateHolds(fake.gate)
     const startedAt = Date.now()
     await stage.backToLibrary(page, STAGE_SAMPLE.name)
     await stage.previewBook(page, HARBOR)

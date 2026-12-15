@@ -76,10 +76,12 @@ export function useKnowledgeIndex() {
     try {
       const result = await ipc.invokeWithProjectSession(projectSession, 'kb:backfill-vectors', expectedProjectPath)
       if (!isProjectSessionCurrent(projectSession)) return
-      if (result.success) {
+      if (result.success && result.failed > 0) {
+        toast.warning(text(`补了 ${result.processed} 段，还有 ${result.failed} 段没补上，请再检查一次。`, `${result.processed} ${pluralEn(result.processed, 'passage')} indexed, ${result.failed} still missing. Run the check again.`, `${result.processed}件を補いました。残り${result.failed}件は、もう一度確認してください。`))
+      } else if (result.success) {
         toast.success(result.processed === 0
           ? text('检查完成，当前检索模型不需要重建', 'Check complete. The current retrieval model needs no rebuild.', '確認が完了しました。現在の検索モデルではインデックスの再構築は不要です。')
-          : text(`检索已重建：处理了 ${result.processed} 段资料${result.failed > 0 ? `，${result.failed} 段失败` : ''}`, `Search rebuilt: ${result.processed} ${pluralEn(result.processed, 'passage')} processed${result.failed > 0 ? `, ${result.failed} failed` : ''}`, `検索インデックスを再構築しました。資料の${result.processed}件を処理しました${result.failed > 0 ? `（${result.failed}件は失敗）` : ''}。`))
+          : text(`检索已重建：处理了 ${result.processed} 段资料`, `Search rebuilt: ${result.processed} ${pluralEn(result.processed, 'passage')} processed`, `検索インデックスを再構築しました。資料の${result.processed}件を処理しました。`))
       } else {
         toast.error(knowledgeFailureMessage(result, note('重建检索失败', 'Could not rebuild search.', '検索を再構築できませんでした。')))
       }

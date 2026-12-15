@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 type IpcHandler = (...args: unknown[]) => Promise<unknown>
 
-const mocks = vi.hoisted(() => ({ handlers: new Map<string, IpcHandler>(), projectPath: '', openProject: '' }))
+const mocks = vi.hoisted(() => ({ handlers: new Map<string, IpcHandler>(), projectPath: '', openProject: '', apiKey: '' }))
 
 vi.mock('electron', () => ({
   app: { getLocale: vi.fn(() => 'zh-CN') },
@@ -25,7 +26,7 @@ vi.mock('../../utils/config-utils', async importOriginal => {
     readJsonFile: vi.fn((file: string, fallback: unknown) => file === actual.GLOBAL_CONFIG_PATH
       ? { defaultEmbeddingModelId: 'embedding' }
       : file === actual.MODELS_CONFIG_PATH
-        ? [{ id: 'embedding', name: '检索', provider: 'custom', protocol: 'openai', baseUrl: 'https://embedding.example/v1', apiKey: 'test-key', modelName: 'model-a', purposes: ['embedding'] }]
+        ? [{ id: 'embedding', name: '检索', provider: 'custom', protocol: 'openai', baseUrl: 'https://embedding.example/v1', apiKey: mocks.apiKey, modelName: 'model-a', purposes: ['embedding'] }]
         : fallback),
   }
 })
@@ -33,14 +34,19 @@ vi.mock('../../repositories/finalization-repository', () => ({
   FinalizationRepository: { knowledgeDocumentChapters: () => new Map() },
 }))
 
+import type { PlanningReplacement } from '../../../src/shared/planning-import'
 import { prepareCanonicalStorageFixture } from '../../../test/helpers/canonical-project-fixture'
 import { removeDirectoryWithWindowsRetry } from '../../utils/remove-directory'
+import { withKnowledgeSourceGate } from '../../services/knowledge-source-gate'
 import { closeConnection, listDocuments } from '../../vector-store'
+import { getProjectDataRoot } from '../../services/project-data-locator'
 import { registerKBController } from '../kb-controller'
 
 const call = (channel: string, ...args: unknown[]) => mocks.handlers.get(channel)!({ sender: { id: 1, once: vi.fn() } }, ...args,
   { projectId: 'project', leaseId: 'lease', projectPath: mocks.projectPath }) as Promise<{ success: boolean }>
-const importMaterial = () => call('kb:import-planning-text', '海岬上有一座灯塔。', '地点.txt', mocks.projectPath)
+const importMaterial = (importId = 'places', text = '海岬上有一座灯塔。', fileName = '地点.txt', replaces: readonly PlanningReplacement[] = []) => call('kb:import-planning-text', text, fileName, mocks.projectPath, replaces, importId)
+const importChapter = () => call('kb:import-text', '第一章写到灯塔。', '第1章 灯塔.txt', mocks.projectPath)
+const cancelImport = (importId = 'places') => call('kb:cancel-planning-import', mocks.projectPath, importId)
 const imported = async () => (await listDocuments(mocks.projectPath)).map(({ fileName }) => fileName)
 
 function deferred<T = void>() {
@@ -56,6 +62,7 @@ beforeEach(() => {
   fs.mkdirSync(path.resolve('.runtime/.cache'), { recursive: true })
   mocks.projectPath = fs.mkdtempSync(path.resolve('.runtime/.cache/import-cancel-'))
   mocks.openProject = mocks.projectPath
+  mocks.apiKey = 'test-key'
   prepareCanonicalStorageFixture(mocks.projectPath)
   registerKBController()
   answer = deferred<void>()
@@ -78,7 +85,7 @@ it('取消导入时不等服务商返回，这一份不写入，之后还能再�
   const importing = importMaterial()
   await vi.waitFor(() => expect(requests).toBe(1))
 
-  expect(await call('kb:cancel-planning-import', mocks.projectPath)).toEqual({ success: true })
+  expect(await cancelImport()).toEqual({ success: true })
 
   expect(await importing).toMatchObject({ success: false })
   expect(await imported()).toEqual([])
@@ -87,9 +94,65 @@ it('取消导入时不等服务商返回，这一份不写入，之后还能再�
   expect(await imported()).toEqual(['地点.txt'])
 })
 
+it('同一部作品里同时有两次导入，取消一次不影响另一次', async () => {
+  const cancelled = importMaterial()
+  const kept = importMaterial('people', '渡口住着摆渡人。', '人物.txt')
+  await vi.waitFor(() => expect(requests).toBe(2))
+
+  await cancelImport()
+  expect(await cancelled).toMatchObject({ success: false })
+  answer.resolve()
+
+  expect(await kept).toMatchObject({ success: true })
+  expect(await imported()).toEqual(['人物.txt'])
+})
+
+async function whileWaitingForGate(start: () => Promise<{ success: boolean }>, interrupt: () => unknown) {
+  const busy = deferred()
+  const holding = withKnowledgeSourceGate(getProjectDataRoot(mocks.projectPath), () => busy.promise)
+  const importing = start()
+  answer.resolve()
+  await new Promise(resolve => setTimeout(resolve, 50))
+  await interrupt()
+  busy.resolve()
+  await holding
+  return importing
+}
+
+it.each([['服务商已配好', 'test-key'], ['没有 Key，只存文本', '']])('%s，等知识库空出来时取消，这一份不写入', async (_name, apiKey) => {
+  mocks.apiKey = apiKey
+
+  expect(await whileWaitingForGate(importMaterial, cancelImport)).toMatchObject({ success: false })
+
+  expect(await imported()).toEqual([])
+})
+
+it('资料已存过、要替换旧的时，等知识库空出来时取消，旧资料不清理', async () => {
+  mocks.apiKey = ''
+  await importMaterial('first', '旧的地名表。', '旧地点.txt')
+  await importMaterial()
+  const old = (await listDocuments(mocks.projectPath)).find(({ fileName }) => fileName === '旧地点.txt')!
+  const replaces = [{ id: old.id, contentHash: createHash('sha256').update('旧的地名表。').digest('hex') }]
+
+  expect(await whileWaitingForGate(() => importMaterial('places', undefined, undefined, replaces), cancelImport)).toMatchObject({ success: false })
+
+  expect((await imported()).sort()).toEqual(['地点.txt', '旧地点.txt'])
+})
+
 it.each([
-  ['创作资料', importMaterial],
-  ['定稿章节', () => call('kb:import-text', '第一章写到灯塔。', '第1章 灯塔.txt', mocks.projectPath)],
+  ['创作资料', () => importMaterial()],
+  ['定稿章节', () => importChapter()],
+])('没有 Key，等知识库空出来时切走了作品，%s不写入', async (_name, start) => {
+  mocks.apiKey = ''
+
+  expect(await whileWaitingForGate(start, () => { mocks.openProject = 'C:\\novels\\another' })).toMatchObject({ success: false })
+
+  expect(await imported()).toEqual([])
+})
+
+it.each([
+  ['创作资料', () => importMaterial()],
+  ['定稿章节', importChapter],
 ])('等服务商返回时切走了作品，%s不写入', async (_name, start) => {
   const importing = start()
   await vi.waitFor(() => expect(requests).toBe(1))

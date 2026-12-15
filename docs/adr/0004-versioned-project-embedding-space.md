@@ -12,11 +12,11 @@
 
 写入不再让整库退回字词检索（#1312，2026-12-16 修订）。一个向量代要覆盖全部规范块并通过查询探测，才能**成为** active；成为之后，规范文本的增、改、删都不改 active 指针。没有向量的块只走字词，不算缺陷。此前「纯文本写入先撤销 active」的规则依赖「active 必须一直全覆盖」，融合读取之后这个前提已经不成立。
 
-- 导入创作资料、定稿入库、拆书参考共用一份只读计划（`planIncrementalEmbedding`）：有 active 且模型身份一致，或知识库还是空的，才为这一份请求嵌入；否则只存文本，不联系服务商。身份里含服务地址，所以正文只发往建索引时用的那个地址。
+- 导入创作资料、定稿入库、拆书参考共用一份只读计划（`planIncrementalEmbedding`）：有 active 且模型身份一致，或知识库还是空的且没登记过任何向量代，才为这一份请求嵌入；否则只存文本，不联系服务商。身份里含服务地址，所以正文只发往建索引时用的那个地址。
 - 请求在知识来源门闩外发。写入时在同一次持锁里重新算一遍计划，身份或维度对不上就丢掉这批向量，只存文本。
-- 嵌入失败（连不上、报错、返回的不是合法向量）不让导入失败，这一份先按字词查，缺的向量由设置页补全。无效响应此前会让导入失败；界面导入原先不请求模型，照旧会让资料存不进去。
+- 嵌入失败（连不上、报错、返回的不是合法向量）不让导入失败，这一份先按字词查，缺的向量由设置页补全。无效响应此前会让导入失败；界面导入原先不请求模型，从不碰上这个报错；现在也请求了，若沿用旧规则，服务商返回一次坏结果就会让资料存不进去。原先重新抛出（859727db7，2026-07-31）是为了不让坏向量写进 LanceDB；现在坏向量同样不写入。拆书参考的重试去重靠收据里的内容哈希和完整性核对，不依赖这个报错；只存了文本的参考再导入时认作同一份，不重新请求，向量由补全补上。这些段计入知识库页和设置页的缺失段数。
 - 补全分两种：active 身份一致且只是缺几段时，只为缺的段请求并追加（`append`）；换过模型、维度变了或代里有多余的行时，仍整库重建。没有任何路径在作者没触发时对整库嵌入。
-- 取消导入会中止在途请求，这一份不写入。等待途中作品已经切走时也不写入。
+- 取消导入会中止在途请求，这一份不写入；三个导入入口都在拿到写锁之后、第一次写入之前统一再查一次（`withImportGate`），所以没请求模型、或还在等写锁时取消也不写入；已经开始写就写完。取消按导入编号认，同一部作品的另一次导入不受影响。等待途中作品已经切走时也不写入。
 
 ## 界面组件口径（注释清理 #852 第 5 个 PR，src/components）
 
@@ -126,12 +126,13 @@
 - `compensateEmbeddingWrite`：回滚只撤销本次物理写入，新代可整表清除，既有代仅删本次追加的确切行。（原文：Compensate only the physical embedding write owned by the failed operation. A newly-created generation can be dropped wholesale; a pre-existing generation must keep its table and all rows except the exact IDs appended by this operation. Keeping ownership explicit prevents cleanup from ever dropping an old or active generation.）
 - 用真实向量做一次最小查询，确保“可读行”不是只有 Arrow schema 表面成立。
 - 仅在表已写入、可重新打开且完整性已验证后切换 active 指针。
-- `getCanonicalChunksForEmbeddingRebuild`：先从规范文本取一行做真实服务商探测，再决定可写入的向量代。（原文：Return canonical text without selecting an embedding generation. The knowledge-base layer uses one of these rows as an actual-provider probe before deciding which generation may receive a write.）
+- `getCanonicalChunksForEmbeddingRebuild`：取全部规范文本，不选向量代；只有评测脚本 `scripts/eval/knowledge-rerank.mjs` 在用。
+- `getEmbeddingProbe`：补全前取一段做真实服务商探测，优先取缺向量的段，同时给出缺失段数，供失败时如实上报。
 - 发服务商请求前只读校验已存元数据，不能顺带推断或登记历史空间。（原文：Validate persisted metadata before the caller makes any provider request. This is intentionally read-only and does not infer/register legacy state.）
 - `planEmbeddingRebuild`：重建规划必须基于实际响应维数，只读探测或规划失败不得改变任何注册表或向量表。（原文：Plan an explicit rebuild only after a real response established the actual vector dimension. This is read-only: invalid probes and failed planning leave the existing registry and every vector table untouched.）
 - `registry`：重建探测失败不得给旧表创建注册表，仅在验证后成功切换时才持久登记。（原文：Unlike ordinary reads, a failed probe/planning pass must not create a registry for a legacy table. A registry is persisted only with a verified, successful switch below.）
 - `append` 只用于身份与维度一致、且现有行都是规范块的活动代。有孤儿行、重复行、坏向量或维数冲突时不原地修补，隔离建新代，旧活动代可继续查询。
-- `appendPlannedEmbeddings`：持锁写入前重新核对活动代没换。计划里已删掉或改过的段跳过，不整批作废。
+- `appendPlannedEmbeddings`：持锁写入前重新核对活动代没换。计划里已删掉或改过的段跳过，不整批作废：请求回来的照样写入，并返回写完后还缺的段数，界面据此提示再检查一次，不说已经补全。
 - `planIncrementalEmbedding`：只读，不登记历史空间。知识库为空但留着别的模型的代时，也只存文本。
 - `activatePlannedEmbeddingSpace`：激活既有完整代前须重验其表并原子改指针，失败时保留原活动代。（原文：Atomically select a previously complete generation. It re-verifies the table before changing the registry, so a failed activation cannot demote an old active generation.）
 - `rebuildPlannedEmbeddingSpace`：从完整冻结分块重建，新表失败即清除，通过完整性及查询验证后才更新原注册表。（原文：Build a fresh generation from a full, frozen canonical snapshot. Every validation happens before creating the new table; after creation the table is removed on every unsuccessful path. The prior registry is only written after the new generation has passed completeness and query probes.）
