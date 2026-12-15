@@ -11,6 +11,7 @@ import { HARBOR, seedHarbor } from './x1-scenarios.mjs'
 
 const EMBEDDING_MODEL = Object.freeze({ ...FAKE_MODEL, id: 'kbtidy-embedding', name: '驱动检索模型', modelName: 'text-embedding-3-small', purposes: ['embedding'] })
 const LIMIT = 50
+const QUIET_MS = 3_000
 const COPY = {
   'zh-CN': { open: stage.openFromLibrary, spine: '创作流程', write: '写作此章', capsule: '正在整理知识库，可以照常写第 2/5 步', card: ['正在整理知识库，可以照常写', '第 2 步，共 5 步'], lookup: '正在查资料', stop: '停止整理知识库', stopping: '做完这一步就停，以后会再整理', firstCapsule: '资料已存好，正在整理知识库第 1/5 步', firstCard: ['资料已存好，正在整理知识库', '第 1 步，共 5 步'] },
   'en-US': { open: stage.openFromLibraryEn, spine: 'Writing flow', write: 'Write this chapter', capsule: 'Tidying knowledge base, keep writing2/5', card: ['Tidying the knowledge base. You can keep writing', 'Step 2 of 5'], lookup: 'Looking up reference material', stop: 'Stop tidying the knowledge base', stopping: 'Stops after this step and tidies again later', firstCapsule: 'Material saved, tidying knowledge base1/5', firstCard: ['Your material is saved. Tidying the knowledge base', 'Step 1 of 5'] },
@@ -38,7 +39,7 @@ function seed(context, locale = 'zh-CN') {
 }
 
 async function slowTidy(app, projectPath, holdFrom = 3) {
-  await app.evaluate(async ({ app: electronApp, BrowserWindow }, [directory, holdFrom]) => {
+  await app.evaluate(async ({ app: electronApp, BrowserWindow }, [directory, holdFrom, quietMs]) => {
     const { createRequire } = process.getBuiltinModule('module')
     const { join } = process.getBuiltinModule('path')
     const lance = createRequire(join(electronApp.getAppPath(), 'package.json'))('@lancedb/lancedb')
@@ -46,7 +47,7 @@ async function slowTidy(app, projectPath, holdFrom = 3) {
     const table = await db.openTable('chunks')
     const prototype = Object.getPrototypeOf(table)
     const { optimize } = prototype
-    const state = globalThis.__tidy = { calls: 0, gate: Promise.withResolvers(), startedAt: 0, shownAt: 0, stopping: false, ended: Promise.withResolvers() }
+    const state = globalThis.__tidy = { calls: 0, gate: Promise.withResolvers(), timerAt: 0, startedAt: 0, shownAt: 0, stopping: false, ended: Promise.withResolvers() }
     const { webContents } = BrowserWindow.getAllWindows()[0]
     const { send } = webContents
     webContents.send = function (channel, ...args) {
@@ -59,15 +60,20 @@ async function slowTidy(app, projectPath, holdFrom = 3) {
       }
       return send.call(this, channel, ...args)
     }
+    const { setTimeout: startTimer } = globalThis
+    globalThis.setTimeout = function (callback, delay, ...args) {
+      if (delay === quietMs) state.timerAt = performance.now()
+      return startTimer.call(this, callback, delay, ...args)
+    }
     prototype.optimize = async function (options) {
-      state.startedAt ||= performance.now()
+      state.startedAt ||= state.timerAt
       state.calls += 1
       if (state.calls < holdFrom) await new Promise(resolve => setTimeout(resolve, 1_200))
       else await state.gate.promise
       return optimize.call(this, options)
     }
     table.close()
-  }, [projectPath, holdFrom])
+  }, [projectPath, holdFrom, QUIET_MS])
 }
 
 const finishTidy = app => app.evaluate(() => globalThis.__tidy.gate.resolve())
@@ -98,7 +104,7 @@ async function deleteWhileTidying({ page, invoke }, session, finish) {
 }
 
 function assertShownAfterThreeSeconds(measured) {
-  assert.ok(measured.shownAfterMs >= 2_950 && measured.shownAfterMs < 4_000, `从第一步开始算满 3 秒才显示：${JSON.stringify(measured)}`)
+  assert.ok(measured.shownAfterMs >= QUIET_MS - 50 && measured.shownAfterMs < QUIET_MS + 1_000, `从整理开始计时，满 3 秒才显示：${JSON.stringify(measured)}`)
 }
 
 async function cutWidths({ page, shoot }, name) {
