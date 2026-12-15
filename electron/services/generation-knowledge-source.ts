@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type { Connection, Table } from '@lancedb/lancedb'
 import type { EmbeddingSpaceIdentity, KnowledgeCorpusKind } from '../vector-store'
-import { isDocumentCopyIndexCurrent, tableSupportsField } from '../vector-store'
+import { staleCopyDocuments, tableSupportsField } from '../vector-store'
 
 import { firstOfEach, fullTextFilter, fullTextTerms, rankFullText } from '../../src/shared/full-text-search'
 import type { GenerationKnowledgeItem, GenerationKnowledgeSnapshot } from '../../src/shared/generation-knowledge'
@@ -88,7 +88,7 @@ async function sourceItem(reader: Reader, row: Row, score: number): Promise<Gene
   const chunkIndex = integer(row.chunkIndex), kind = corpus(row.corpusKind)
   if (kind === 'reference' || !Number.isFinite(score)) fail('INELIGIBLE_SOURCE')
   const docs = await reader.documents!.query().where(`id = ${quote(documentId)}`).toArray()
-  if (docs.length === 1 && !isDocumentCopyIndexCurrent(reader.root, documentId, docs[0].filePath)) fail('SOURCE_STALE')
+  if (docs.length === 1 && (await staleCopyDocuments(reader.root, docs)).length) fail('SOURCE_STALE')
   const chunks = await reader.chunks!.query().where(`\`docId\` = ${quote(documentId)}`).toArray()
   const ordered = chunks.sort((a, b) => integer(a.chunkIndex) - integer(b.chunkIndex))
   if (docs.length !== 1 || !ordered.length || integer(docs[0].chunkCount) !== ordered.length
@@ -115,9 +115,7 @@ function emptySnapshot(reader: Reader, query: string, topK: number): GenerationK
 }
 async function searchHits(reader: Reader, input: KnowledgeSearch, topK: number): Promise<{ row: Row; score: number }[]> {
   if (!reader.chunks) return []
-  const staleDocIds = (await reader.documents!.query().toArray())
-    .filter(doc => !isDocumentCopyIndexCurrent(reader.root, String(doc.id), doc.filePath))
-    .map(doc => string(doc.id))
+  const staleDocIds = (await staleCopyDocuments(reader.root, await reader.documents!.query().toArray())).map(doc => string(doc.id))
   const excluded = [...new Set([...staleDocIds, ...(input.excludedDocumentIds ?? [])])]
   const documentFilter = excluded.length ? `\`docId\` NOT IN (${excluded.map(quote).join(', ')})` : ''
   let hits: { row: Row; score: number }[] = []
