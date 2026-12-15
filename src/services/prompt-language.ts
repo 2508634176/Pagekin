@@ -542,7 +542,7 @@ If nothing changed and no important character was introduced, return {"updates":
 
 [Boundaries]
 - Analyze craft only: narrative rhythm, structure, sentence patterns, descriptive balance, scene movement, and dialogue organization.
-- Do not repeat plot events, character names, place names, proprietary settings, signature scenes, or source sentences.
+- Do not repeat plot events, character names, place names, proprietary settings, signature scenes, or source sentences. Do not use or paraphrase the sample's dialogue, actions, objects, or events as examples; describe only techniques that would work in a different story.
 - Extract only effective, transferable techniques; do not turn sample flaws or incidental patterns into drafting requirements.
 - Do not turn sample plot events, action or object quotas, per-scene allocations, or sample length into drafting requirements.
 - Use concise, specific, optional observations instead of general literary commentary.
@@ -556,22 +556,19 @@ If nothing changed and no important character was introduced, return {"updates":
 6. Emotional tone and modulation.
 7. Opening hooks, escalation, reversals, and chapter-end hooks.
 8. Narrative voice: point of view, narrator distance, and the share and tone of interior monologue (restrained, snarky, exaggerated).
-9. Comedy and romantic beats, only when the sample actually has humor or a romance line: what makes a joke land (self-deprecation, banter, misunderstanding, contrast, exaggerated interiority), whether punchlines close a sentence or a paragraph, the gap between setup and payoff; how a heart-flutter moment lands (gesture, a pause in dialogue, inner reaction) and when a joke cuts off sentiment.
+9. Comedy and romantic beats: judge humor and romance separately and analyze only what the sample actually has. If it has humor: what makes a joke land (self-deprecation, banter, misunderstanding, contrast, exaggerated interiority), whether punchlines close a sentence or a paragraph, the gap between setup and payoff. If it has a romance line: how a heart-flutter moment lands (gesture, a pause in dialogue, inner reaction) and when sentiment gets cut off. If only one is present, write only that one.
 10. Likely imitation failures and concrete corrections.
 
-Output plain text with these headings. Give three to six concise suggestions in total and at most one per field; omit a field when there is no clear effective technique instead of inventing a rule.
+Output plain text with these headings. Give three to six concise suggestions in total and at most one per heading; when there is no clear effective technique, leave the whole line out. If the sample has humor or a romance line, add one line at the end of Style Profile: "Comedy beats:" for humor only, "Romantic beats:" for romance only, or "Comedy and romantic beats:" for both; add nothing if it has neither. Write exactly one Imitation Guide line, headed by whichever of "Optional effective techniques", "Use with caution", or "Applicability boundary" is most needed.
 
 Style Profile:
 - Rhythm and structure:
 - Sentences and scenes:
 - Dialogue and emotion:
 - Narrative voice:
-- Comedy and romantic beats:
 
 Imitation Guide:
-- Optional effective techniques:
-- Use with caution:
-- Applicability boundary:
+- (one of "Optional effective techniques", "Use with caution", or "Applicability boundary" as the heading):
 
 Add no preface, courtesy language, or unrelated explanation.`,
   },
