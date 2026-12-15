@@ -12,9 +12,9 @@ import { HARBOR, seedHarbor } from './x1-scenarios.mjs'
 const EMBEDDING_MODEL = Object.freeze({ ...FAKE_MODEL, id: 'kbtidy-embedding', name: '驱动检索模型', modelName: 'text-embedding-3-small', purposes: ['embedding'] })
 const LIMIT = 50
 const COPY = {
-  'zh-CN': { open: stage.openFromLibrary, spine: '创作流程', write: '写作此章', capsule: '正在整理知识库，可以照常写第 2/5 步', card: ['正在整理知识库，可以照常写', '第 2 步，共 5 步'], lookup: '正在查资料', stop: '停止整理知识库', stopping: '做完这一步就停，下次存资料时接着整理' },
-  'en-US': { open: stage.openFromLibraryEn, spine: 'Writing flow', write: 'Write this chapter', capsule: 'Tidying knowledge base, keep writing2/5', card: ['Tidying the knowledge base. You can keep writing', 'Step 2 of 5'], lookup: 'Looking up reference material', stop: 'Stop tidying the knowledge base', stopping: 'Stops after this step and resumes the next time material is saved' },
-  'ja-JP': { open: stage.openFromLibraryJa, spine: '執筆工程', write: 'この章を執筆', capsule: 'ナレッジベース整理中、執筆は続けられます2/5', card: ['ナレッジベースを整理しています。執筆は続けられます', '全5手順中の2番目'], lookup: '資料を調べています', stop: 'ナレッジベースの整理を停止', stopping: 'この手順が終わると停止し、次に資料を保存したときに再開します' },
+  'zh-CN': { open: stage.openFromLibrary, spine: '创作流程', write: '写作此章', capsule: '正在整理知识库，可以照常写第 2/5 步', card: ['正在整理知识库，可以照常写', '第 2 步，共 5 步'], lookup: '正在查资料', stop: '停止整理知识库', stopping: '做完这一步就停，以后会再整理' },
+  'en-US': { open: stage.openFromLibraryEn, spine: 'Writing flow', write: 'Write this chapter', capsule: 'Tidying knowledge base, keep writing2/5', card: ['Tidying the knowledge base. You can keep writing', 'Step 2 of 5'], lookup: 'Looking up reference material', stop: 'Stop tidying the knowledge base', stopping: 'Stops after this step and tidies again later' },
+  'ja-JP': { open: stage.openFromLibraryJa, spine: '執筆工程', write: 'この章を執筆', capsule: 'ナレッジベース整理中、執筆は続けられます2/5', card: ['ナレッジベースを整理しています。執筆は続けられます', '全5手順中の2番目'], lookup: '資料を調べています', stop: 'ナレッジベースの整理を停止', stopping: 'この手順が終わると停止します。整理はまた後で行います' },
 }
 
 async function importText(invoke, page, session, index) {
@@ -91,7 +91,7 @@ const shown = locale => ({ model: true, setup: context => seed(context, locale),
   const wide = await capsule(page).innerText()
   await shoot(`kbtidy-${suffix}-capsule`)
   const cutAt = {}
-  for (const width of [1280, 1024]) {
+  for (const width of [1280, 1200, 1024]) {
     await page.setViewportSize({ width, height: 900 })
     await page.waitForTimeout(300)
     cutAt[width] = await capsule(page).locator('.stage-capsule-label').evaluate(label => label.scrollWidth > label.clientWidth)
@@ -143,6 +143,23 @@ export const KBTIDY_SCENARIOS = {
     await page.waitForTimeout(1_000)
     const measured = { dialogs, capsules, optimizeCalls: await app.evaluate(() => globalThis.__tidy.calls) }
     assert.deepEqual(measured, { dialogs: 0, capsules: 0, optimizeCalls: 3 }, '切走时不拦、不提示，做完这一步就停')
+    return measured
+  } },
+  'kbtidy-quit': { model: true, setup: context => seed(context), run: async context => {
+    await stage.openFromLibrary(context.page, STAGE_SAMPLE.name)
+    await startTidy(context)
+    await capsule(context.page).waitFor({ state: 'visible', timeout: 10_000 })
+    const startedAt = Date.now()
+    await context.restart()
+    const restartedInMs = Date.now() - startedAt
+    await trackOpenedSession(context.app)
+    await stage.openAfterRestart(context.page, STAGE_SAMPLE.name)
+    const session = await uiSession(context.app)
+    const kept = await materials(context, session)
+    const found = (await context.invoke(context.page, 'kb:search', '守塔人', 5, session.projectPath, session)).length
+    await importText(context.invoke, context.page, session, LIMIT + 1)
+    const measured = { restartedInMs, kept, found, afterImport: await materials(context, session) }
+    assert.deepEqual([kept, found, measured.afterImport], [LIMIT, 5, LIMIT + 1], JSON.stringify(measured))
     return measured
   } },
   'kbtidy-delete': { model: true, setup: context => seed(context), run: async context => {

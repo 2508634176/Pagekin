@@ -27,11 +27,12 @@
 - 合并 `chunks`、`documents` 会改版本号，version 1 的取材快照（`verifyWholeLibrary`、`freezeGenerationKnowledge`）认版本号，所以这一步只跟着触发它的写入做：那次写入本来就改了版本，在途写作不多失效一次。向量表的版本快照不看。
 - 清理也会顺手合并：表里又攒下两份以上片段时，`optimize` 照样合并并改版本号。两步之间别的导入可以插进来，所以清理 `chunks`、`documents` 之前核对版本，和合并完的那一版不同就跳过，留到下次。补全向量之后只整理向量表，同样是为了不动这两个版本号。
 - 整理不放进 `changeTablesOrRestore` 的回调：那里失败要退回写入前的版本，整理失败只该记日志，资料已经存好。清掉旧版本之后也就退不回去了。
-- 中途停下、换作品、退出或被强杀都不用补救：每一步提交后库都是完整的，没做的步骤等下次满 50 份再做。换作品、关作品时做完手上这一步就停；删除作品要等这一步停下，否则 `closeConnection` 会因为锁被占报 `GENERATION_KNOWLEDGE_BUSY`。
+- 中途停下、换作品、退出或被强杀都不用补救：每一步提交后库都是完整的，没做的步骤等下次满 50 份再做。合并完、还没清旧版本时停下，旧文件会留到那时，多占一份磁盘。换作品、关作品时做完手上这一步就停；删除作品要等这一步停下，否则 `closeConnection` 会因为锁被占报 `GENERATION_KNOWLEDGE_BUSY`。
 - 整理不检查段落有没有向量，也不动 `active`。
 - 后台要先脱离写入的持锁上下文（`outsideKnowledgeSourceGate`）再排队，否则被当成重入，锁放掉以后还在改表。
 - 以后给表建了索引，单独清理也会改版本号。到时文字表的合并和清理要放在触发写入的同一次持锁里、用一次 `optimize` 做完。
-- 核对哪些段有向量时只读 `id`：维度看表结构，空值用 `vector IS NOT NULL` 排除。向量里的非有限数在写入前已经拦下，这里不再逐个读出来查。
+- 核对哪些段有向量时只读 `id`：维度看表结构，空值用 `vector IS NOT NULL` 排除。向量里的非有限数在写入前已经拦下，这里不再逐个读出来查；此前读到这种行会当作缺向量，另建新代。
+- 打不开的向量表跳过，不挡其余的表：建表失败会留下空的 `.lance` 目录，LanceDB 照样把它列成一张表。
 
 ## 界面组件口径（注释清理 #852 第 5 个 PR，src/components）
 
@@ -146,7 +147,7 @@
 - 发服务商请求前只读校验已存元数据，不能顺带推断或登记历史空间。（原文：Validate persisted metadata before the caller makes any provider request. This is intentionally read-only and does not infer/register legacy state.）
 - `planEmbeddingRebuild`：重建规划必须基于实际响应维数，只读探测或规划失败不得改变任何注册表或向量表。（原文：Plan an explicit rebuild only after a real response established the actual vector dimension. This is read-only: invalid probes and failed planning leave the existing registry and every vector table untouched.）
 - `registry`：重建探测失败不得给旧表创建注册表，仅在验证后成功切换时才持久登记。（原文：Unlike ordinary reads, a failed probe/planning pass must not create a registry for a legacy table. A registry is persisted only with a verified, successful switch below.）
-- `append` 只用于身份与维度一致、且现有行都是规范块的活动代。有孤儿行、重复行、坏向量或维数冲突时不原地修补，隔离建新代，旧活动代可继续查询。
+- `append` 只用于身份与维度一致、且现有行都是规范块的活动代。有孤儿行、重复行、缺向量的行或维数冲突时不原地修补，隔离建新代，旧活动代可继续查询。
 - `appendPlannedEmbeddings`：持锁写入前重新核对活动代没换。计划里已删掉或改过的段跳过，不整批作废：请求回来的照样写入，并返回写完后还缺的段数，界面据此提示再检查一次，不说已经补全。
 - `planIncrementalEmbedding`：只读，不登记历史空间。知识库为空但留着别的模型的代时，也只存文本。
 - `activatePlannedEmbeddingSpace`：激活既有完整代前须重验其表并原子改指针，失败时保留原活动代。（原文：Atomically select a previously complete generation. It re-verifies the table before changing the registry, so a failed activation cannot demote an old active generation.）

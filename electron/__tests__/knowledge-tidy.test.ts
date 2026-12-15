@@ -128,6 +128,19 @@ describe('写满一定份数后自动整理知识库', () => {
     expect(Math.max(...Object.values(await fragments()))).toBe(1)
   }, 60_000)
 
+  it('库里留着打不开的向量表时，其余的表照样整理', async () => {
+    await write(1, LIMIT - 2)
+    const broken = path.join(storage(), 'lancedb', 'chunks__space_0.lance')
+    fs.mkdirSync(broken)
+    expect(await db.tableNames()).toContain('chunks__space_0')
+
+    await write(LIMIT)
+    await knowledgeTidySettled(projectPath)
+
+    fs.rmdirSync(broken)
+    expect(await fragments()).toEqual({ chunks: 1, documents: 1, chunks__space_1: 1 })
+  }, 60_000)
+
   it('整理之后删除失败，资料一行不少', async () => {
     await write(1, LIMIT - 1)
     await knowledgeTidySettled(projectPath)

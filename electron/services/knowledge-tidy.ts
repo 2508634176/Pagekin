@@ -1,4 +1,5 @@
 import type { Connection, Table } from '@lancedb/lancedb'
+import { ignoreFailure } from '../../src/shared/ignore-failure'
 import type { KnowledgeTidyProgress } from '../../src/shared/ipc-channels'
 import { projectPathKey } from '../../src/shared/project-session-context'
 import { getProjectDataRoot } from './project-data-locator'
@@ -51,19 +52,28 @@ function tidySteps({ text, vectors }: KnowledgeTables): TidyStep[] {
   ]
 }
 
-async function needsTidy(db: Connection, { text, vectors }: KnowledgeTables): Promise<boolean> {
-  for (const name of [...text, ...vectors]) {
-    if (await withTable(db, name, async table => (await table.stats()).fragmentStats.numFragments) >= FRAGMENTS_BEFORE_TIDY) return true
+const countFragments = (db: Connection, name: string) =>
+  withTable(db, name, async table => (await table.stats()).fragmentStats.numFragments)
+
+async function tablesToTidy(db: Connection, { text, vectors }: KnowledgeTables): Promise<KnowledgeTables | undefined> {
+  const readable: string[] = []
+  let most = 0
+  for (const name of text) most = Math.max(most, await countFragments(db, name))
+  for (const name of vectors) {
+    const fragments = await ignoreFailure(`向量表 ${name} 打不开，不整理这一张`, () => countFragments(db, name))
+    if (fragments === undefined) continue
+    readable.push(name)
+    most = Math.max(most, fragments)
   }
-  return false
+  return most >= FRAGMENTS_BEFORE_TIDY ? { text, vectors: readable } : undefined
 }
 
 export async function tidyKnowledgeTables(projectPath: string, connect: () => Promise<Connection>, tablesIn: (names: readonly string[]) => KnowledgeTables): Promise<void> {
   if (jobs.has(projectPathKey(projectPath)!)) return
   try {
     const db = await connect()
-    const tables = tablesIn(await db.tableNames())
-    if (!await needsTidy(db, tables)) return
+    const tables = await tablesToTidy(db, tablesIn(await db.tableNames()))
+    if (!tables) return
     const steps = tidySteps(tables)
     const startedAt = performance.now()
     let done = 0
