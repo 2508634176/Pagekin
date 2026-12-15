@@ -965,12 +965,12 @@ export class GenerationRunRepository {
             AND json_extract(action_json,'$.status')='active' AND json_extract(action_json,'$.operation') IS NOT 'batch-chapters'
             AND NOT EXISTS (SELECT 1 FROM generation_runs r WHERE r.root_action_id=g.root_action_id
                 AND (EXISTS (SELECT 1 FROM generation_attempts a WHERE a.run_id=r.run_id AND json_extract(a.attempt_json,'$.status') IN ('reserved','dispatch-marked'))
-                    OR r.status<>'cancelled'
+                    OR (r.status<>'cancelled'
                     AND NOT EXISTS (SELECT 1 FROM generation_attempts a WHERE a.run_id=r.run_id
                         AND (json_type(a.usage_receipt_json,'$.draftCommit')='object' OR json_type(a.usage_receipt_json,'$.finalizationEffect')='object'))
                     AND NOT EXISTS (SELECT 1 FROM generation_runs n WHERE n.root_action_id=? AND n.rowid>r.rowid
                         AND CASE WHEN ${readableLedgerJson('n.binding_json')} AND ${readableLedgerJson('r.binding_json')}
-                            THEN json_extract(n.binding_json,'$.sourceManifest.finalizationGenerationSlotKey')=json_extract(r.binding_json,'$.sourceManifest.finalizationGenerationSlotKey') ELSE 0 END)))`).pluck().all(rootId, rootId) as string[]));
+                            THEN json_extract(n.binding_json,'$.sourceManifest.finalizationGenerationSlotKey')=json_extract(r.binding_json,'$.sourceManifest.finalizationGenerationSlotKey') ELSE 0 END))))`).pluck().all(rootId, rootId) as string[]));
     }
     private settleTrees(rootIds: string[]): void {
         if (!rootIds.length) return;
