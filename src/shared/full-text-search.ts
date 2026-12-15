@@ -1,15 +1,10 @@
-const MAX_TERMS = 48
+import { knowledgeTerms, textKnowledgeQuery } from './knowledge-query'
+
 const K1 = 1.2
 const B = 0.75
 
 export function fullTextTerms(query: string): string[] {
-  const words = query.match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}-])+/gu) ?? []
-  const terms = words.flatMap(word => {
-    const chars = Array.from(word)
-    return /\p{Script=Han}/u.test(word) && chars.length > 2 ? chars.slice(1).map((char, index) => chars[index] + char) : [word]
-  })
-  const meaningful = terms.filter(term => Array.from(term).length >= 2)
-  return [...new Set(meaningful.length ? meaningful : terms)].slice(0, MAX_TERMS)
+  return knowledgeTerms(textKnowledgeQuery(query))
 }
 
 export function fullTextFilter(terms: readonly string[]): string {
