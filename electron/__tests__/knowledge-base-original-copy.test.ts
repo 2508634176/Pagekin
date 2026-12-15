@@ -262,3 +262,35 @@ it('treats a copy edited in the app as stale even when the file system reports a
   expect(await saveDocumentCopy(imported.docId!, '改过的星图', opened.contentHash!, projectPath)).toEqual({ success: true })
   expect(await generationDocs()).toEqual([])
 })
+
+it('notices an outside edit that keeps the modified time, size and file id of a copy', async () => {
+  const projectPath = workspace()
+  const imported = await importText('留时星图', '留时.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' })
+  const storage = getProjectDataRoot(projectPath)
+  const lstat = fs.promises.lstat
+  vi.spyOn(fs.promises, 'lstat').mockImplementation(async (...args: Parameters<typeof lstat>) => {
+    const stat = await lstat(...args)
+    return String(args[0]).endsWith('.json') ? Object.assign(stat, { mtimeMs: 0, size: 1, ino: 1 }) : stat
+  })
+  const generationDocs = async () => (await captureGenerationKnowledge({ projectStorageRoot: storage, query: '星图' })).items.map(item => item.documentId)
+  expect(await generationDocs()).toEqual([imported.docId])
+  const file = path.join(storage, 'knowledge-copies', `${createHash('sha256').update(imported.docId!, 'utf8').digest('hex')}.json`)
+  const copy = JSON.parse(fs.readFileSync(file, 'utf8'))
+  fs.writeFileSync(file, JSON.stringify({ ...copy, content: '留时星图改' }))
+  expect(await generationDocs()).toEqual([])
+})
+
+it('keeps only a few copy reads in flight when many copies are checked cold', async () => {
+  const projectPath = workspace()
+  const model = { provider: 'openai', baseUrl: '', apiKey: '' }
+  for (let index = 0; index < 24; index++) await importText(`第${index}份星图`, `${index}.txt`, projectPath, 'openai', model)
+  const readFile = fs.promises.readFile
+  let inFlight = 0, peak = 0
+  vi.spyOn(fs.promises, 'readFile').mockImplementation(async (...args: Parameters<typeof readFile>) => {
+    peak = Math.max(peak, ++inFlight)
+    try { return await readFile(...args) } finally { inFlight-- }
+  })
+  expect(await searchKnowledgeFTS('星图', projectPath, 30)).toHaveLength(24)
+  expect(peak).toBeGreaterThan(1)
+  expect(peak).toBeLessThanOrEqual(8)
+})
