@@ -93,7 +93,7 @@ it('reports the committed import as successful when superseded copy cleanup fail
   const warning = vi.spyOn(console, 'warn').mockImplementation(() => {})
   const current = await importText('new text', 'same.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' }, 'author-material', { supersedes: document => document.id === old.docId })
   expect(current).toMatchObject({ success: true, chunkCount: 1, replaced: [old.docId] })
-  expect(warning).toHaveBeenCalledWith(expect.stringContaining('旧文档清理未完成'), expect.any(Error))
+  expect(warning).toHaveBeenCalledWith(expect.stringContaining('副本文件没删掉'), expect.any(Error))
   remove.mockRestore()
   expect(await readDocumentCopy(current.docId!, projectPath)).toMatchObject({ available: true, content: 'new text' })
   expect((await readPortableKnowledgeSnapshot(getProjectDataRoot(projectPath))).documents).toEqual([expect.objectContaining({ docId: current.docId })])

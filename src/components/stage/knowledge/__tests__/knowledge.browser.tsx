@@ -1205,7 +1205,7 @@ describe('导入同名资料', () => {
     expect((await editorArea()).value).toBe('改到一半')
   })
 
-  it('确认之后、替换完成之前又写的字不丢', async () => {
+  async function replaceWhileHeld() {
     let finish!: (result: unknown) => void
     await importSameName(false, fileName => fileName === '车站档案.md'
       ? new Promise(resolve => { finish = resolve })
@@ -1216,10 +1216,37 @@ describe('导入同名资料', () => {
     await startImport()
     await click('替换旧的')
     await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
-    await type(await editorArea(), '确认之后才写的')
+    return finish
+  }
+
+  it('替换进行中，正要被替换的那份不能改，离开再回来也一样；替换完就收起', async () => {
+    const finish = await replaceWhileHeld()
+    await vi.waitFor(async () => expect((await editorArea()).disabled).toBe(true))
+    await act(async () => root!.render(null))
+    await renderPage()
+    expect((await editorArea()).disabled).toBe(true)
     await act(async () => finish({ success: true, docId: 'imported', chunkCount: 1, replaced: ['station'] }))
-    await vi.waitFor(() => expect(button('导入创作资料')!.disabled).toBe(false))
-    expect((await editorArea()).value).toBe('确认之后才写的')
+    await vi.waitFor(() => expect(openDraft()?.docId ?? null).toBeNull())
+  })
+
+  for (const [outcome, result] of [
+    ['没替换成', { success: true, docId: 'imported', chunkCount: 1, replaced: [] }],
+    ['导入失败', { success: false, error: 'KNOWLEDGE_BASE_OPERATION_FAILED' }],
+  ] as const) {
+    it(`替换进行中锁住的那份，${outcome}后恢复可改`, async () => {
+      const finish = await replaceWhileHeld()
+      await vi.waitFor(async () => expect((await editorArea()).disabled).toBe(true))
+      await act(async () => finish(result))
+      await vi.waitFor(async () => expect((await editorArea()).disabled).toBe(false))
+    })
+  }
+
+  it('替换进行中，不在替换名单里的资料照常能改', async () => {
+    const finish = await replaceWhileHeld()
+    await click(/林舟人物小传/)
+    await vi.waitFor(() => expect(openDraft()?.copy).toBeTruthy())
+    expect((await editorArea()).disabled).toBe(false)
+    await act(async () => finish({ success: true, docId: 'imported', chunkCount: 1, replaced: ['station'] }))
   })
 
   it('一批里后面的失败时，前面已替换的旧资料不再开着', async () => {

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -35,7 +36,7 @@ import { prepareCanonicalStorageFixture } from '../../../test/helpers/canonical-
 import { importText, readDocumentCopy } from '../../knowledge-base'
 import { getProjectDataRoot } from '../../services/project-data-locator'
 import { removeDirectoryWithWindowsRetry } from '../../utils/remove-directory'
-import { addChunks, closeConnection, readKnowledgeCopy, removeDocument, writeKnowledgeCopy, readPortableKnowledgeSnapshot, restorePortableKnowledgeSnapshot } from '../../vector-store'
+import { addChunks, closeConnection, getConnection, readKnowledgeCopy, removeDocument, writeKnowledgeCopy, readPortableKnowledgeSnapshot, restorePortableKnowledgeSnapshot } from '../../vector-store'
 import { registerKBController } from '../kb-controller'
 
 const roots: string[] = []
@@ -61,6 +62,7 @@ const importMaterial = (text: string, fileName: string, ...replaces: [Version[]?
 const asConfirmed = (...ids: string[]) => Promise.all(ids.map(async (id): Promise<Version> =>
   ({ id, contentHash: (await call<{ contentHash?: string }>('kb:read-document-copy', id, mocks.projectPath)).contentHash ?? null })))
 const importChapter = (text: string, fileName: string) => call<Imported>('kb:import-text', text, fileName, mocks.projectPath)
+const copyFileOf = (id: string) => path.join(getProjectDataRoot(mocks.projectPath), 'knowledge-copies', `${createHash('sha256').update(id, 'utf8').digest('hex')}.json`)
 const conflicts = (...materials: Array<{ fileName: string; text: string }>) =>
   call<unknown[]>('kb:planning-import-conflicts', materials, mocks.projectPath)
 
@@ -74,6 +76,24 @@ async function library(): Promise<Array<[string, string, string | undefined]>> {
   const rows = await Promise.all(documents.map(async ({ id, role, fileName }): Promise<[string, string, string | undefined]> =>
     [role, fileName, (await call<{ content?: string }>('kb:read-document-copy', id, mocks.projectPath)).content]))
   return rows.sort()
+}
+
+function breakDocumentListing(db: Awaited<ReturnType<typeof getConnection>>): void {
+  const openTable = db.openTable
+  vi.spyOn(db, 'openTable').mockImplementation(async (...args) => {
+    const table = await Reflect.apply(openTable, db, args)
+    if (args[0] === 'documents') {
+      const query = table.query.bind(table)
+      vi.spyOn(table, 'query').mockImplementation(() => {
+        const filtered = query()
+        const listing = query()
+        vi.spyOn(listing, 'toArray').mockRejectedValue(new Error('EIO'))
+        vi.spyOn(listing, 'filter').mockImplementation(condition => filtered.filter(condition))
+        return listing
+      })
+    }
+    return table
+  })
 }
 
 beforeEach(() => {
@@ -165,6 +185,54 @@ it('副本内容和检索记录对不上时，再导入相同内容会重建检�
   await importMaterial('改成了钟楼', '人物.txt')
 
   expect(await readDocumentCopy(first.docId, mocks.projectPath)).toMatchObject({ indexStatus: 'current' })
+})
+
+it('补删时副本文件被占用，也如实报告旧资料已删', async () => {
+  const old = await importMaterial('港口', '人物.txt')
+  const unfinished = await importText('旧城', '人物.txt', mocks.projectPath, 'openai', { provider: '', baseUrl: '', apiKey: '' }, 'author-material', { mode: 'fts-only' })
+  const confirmed = await asConfirmed(old.docId)
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  const remove = vi.spyOn(fs, 'rmSync').mockImplementation(() => { throw new Error('EBUSY') })
+  const result = await importMaterial('旧城', '人物.txt', confirmed)
+  remove.mockRestore()
+
+  expect(result).toMatchObject({ success: true, docId: unfinished.docId, replaced: [old.docId] })
+  expect(await library()).toEqual([['author-material', '人物.txt', '旧城']])
+})
+
+it('清理之后读不出文档表，也如实报告删掉了哪份', async () => {
+  const db = await getConnection(mocks.projectPath)
+  const old = await importMaterial('港口', '人物.txt')
+  const result = await addChunks(mocks.projectPath, 'current', '人物.txt', ['旧城'], undefined, undefined, {
+    corpusKind: 'project-knowledge',
+    supersedes: document => {
+      if (document.id !== old.docId) return false
+      breakDocumentListing(db)
+      return true
+    },
+  })
+  vi.restoreAllMocks()
+
+  expect(result).toMatchObject({ success: true, removed: [old.docId] })
+  expect((await library()).map(([, , content]) => content)).toEqual([undefined])
+})
+
+it('没有副本的旧版资料，选替换就替换', async () => {
+  await addChunks(mocks.projectPath, 'legacy', '人物.txt', ['旧版资料'], undefined, undefined, { corpusKind: 'project-knowledge' })
+
+  expect(await conflicts({ fileName: '人物.txt', text: '旧城' })).toEqual([expect.objectContaining({ documents: [expect.objectContaining({ id: 'legacy', contentHash: null })] })])
+  expect(await importMaterial('旧城', '人物.txt', [{ id: 'legacy', contentHash: null }])).toMatchObject({ success: true, replaced: ['legacy'] })
+  expect(await library()).toEqual([['author-material', '人物.txt', '旧城']])
+})
+
+it('副本在、但读不出时，选替换也留着旧的', async () => {
+  const old = await importMaterial('港口', '人物.txt')
+  fs.writeFileSync(copyFileOf(old.docId), '坏掉的副本')
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+  expect(await importMaterial('旧城', '人物.txt', [{ id: old.docId, contentHash: null }])).toMatchObject({ success: true, replaced: [] })
+  const documents = await call<ListedDocument[]>('kb:list-documents', mocks.projectPath)
+  expect(documents.map(({ fileName }) => fileName).sort()).toEqual(['人物 (2).txt', '人物.txt'])
 })
 
 it('编号中间缺了一份时，后面的相同内容仍认得出', async () => {

@@ -345,9 +345,9 @@ describe('知识库向量维度', () => {
     await expect(removeDocument(projectPath, 'postcondition-document')).resolves.toBe(false)
     vi.restoreAllMocks()
     await expect(getDocumentIntegrity(projectPath, 'postcondition-document')).resolves.toMatchObject({
-      complete: false,
-      chunkCount: 0,
-      embeddingGenerations: [expect.objectContaining({ chunkCount: 1, complete: false })],
+      complete: true,
+      chunkCount: 1,
+      embeddingGenerations: [expect.objectContaining({ chunkCount: 1, complete: true })],
     })
     await expect(removeDocument(projectPath, 'postcondition-document')).resolves.toBe(true)
     await expect(getDocumentIntegrity(projectPath, 'postcondition-document')).resolves.toBeNull()
