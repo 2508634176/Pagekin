@@ -14,7 +14,7 @@ export function isChapterProcessing(projectPath: string, chapterNumber: number):
   return useWorkflowStore.getState().activeRuns.some(run => holdsChapter(run, projectPath, chapterNumber))
 }
 
-export type ProcessingEnd = 'processed' | 'failed' | 'stopped'
+export type ProcessingEnd = 'processed' | 'failed' | 'cancelled' | 'stopped'
 
 export function waitUntilChapterProcessed(session: ProjectSessionContext, chapterNumber: number, signal: AbortSignal): Promise<ProcessingEnd> {
   return new Promise(resolve => {
@@ -34,7 +34,7 @@ export function waitUntilChapterProcessed(session: ProjectSessionContext, chapte
       active.forEach(run => holders.add(run.id))
       if (active.length > 0) return
       const ended = history.filter(run => holders.has(run.id))
-      if (ended.some(run => run.status === 'cancelled')) settle('stopped')
+      if (ended.some(run => run.status === 'cancelled')) settle('cancelled')
       else settle(ended.some(run => run.status === 'failed') ? 'failed' : 'processed')
     }
     const abort = () => settle('stopped')
@@ -47,6 +47,13 @@ export function waitUntilChapterProcessed(session: ProjectSessionContext, chapte
     check()
   })
 }
+
+export const cancelledProcessingNote = (chapterNumber: number): AuthorNote => note(
+  '第 {chapterNumber} 章的整理已取消，没有自动开写；仍要写就再点一次。',
+  'Processing for Chapter {chapterNumber} was cancelled, so writing did not start. Click again to write anyway.',
+  '第{chapterNumber}章の整理が取り消されたため、執筆は始めていません。書く場合はもう一度押してください。',
+  { chapterNumber },
+)
 
 export async function unfinishedProcessingNote(session: ProjectSessionContext, chapterNumber: number, runFailed: boolean): Promise<AuthorNote | null> {
   const status = await readPostProcessStatus(session.projectPath, getChapterFinalizeScope(chapterNumber), session)

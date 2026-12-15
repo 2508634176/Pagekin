@@ -798,7 +798,7 @@ describe('写作此章弹层', () => {
     await act(async () => main.click())
     await expect.element(queuedNote()).toBeVisible()
 
-    await act(async () => queuedNote().getByRole('button', { name: '取消' }).click())
+    await act(async () => page.getByRole('button', { name: '取消', exact: true }).click())
     await expect.element(queuedNote()).not.toBeInTheDocument()
     await expect.element(main).toBeEnabled()
     await finishChapterFour('done')
@@ -814,6 +814,7 @@ describe('写作此章弹层', () => {
 
     await finishChapterFour('cancelled')
     await expect.element(queuedNote()).not.toBeInTheDocument()
+    await expect.element(page.getByRole('dialog', { name: '本次写作选项' }).getByRole('alert')).toHaveTextContent('第 4 章的整理已取消，没有自动开写')
     await expect.element(page.getByRole('button', { name: '写第 5 章' })).toBeEnabled()
     expect(startWorkflow).not.toHaveBeenCalled()
   })

@@ -28,8 +28,8 @@ import { Button } from '../../ui/Button'
 import { useAnchoredLayer } from '../../ui/use-anchored-layer'
 import SplitAction from './SplitAction'
 import { useChapterThreadTasks } from './use-chapter-thread-tasks'
-import { useProcessingWait } from './use-processing-wait'
 import WritePreflight from './WritePreflight'
+import { queuedWriteHint, useProcessingWait } from '../../../hooks/use-processing-wait'
 import WriteThreadTasks from './WriteThreadTasks'
 
 interface WriteChapterPopoverProps {
@@ -192,8 +192,8 @@ export default function WriteChapterPopover({ chapterNumber, blueprint, label, a
   const showPreflight = preflight && (preflight.findings.length > 0 || preflight.exemptions.some(item => !item.revoked))
   const taskCount = threads.panel.taskCount
   const queued = processing.waitingFor !== null && (
-    <span className="stage-write-queued" role="status">
-      {text(`第 ${processing.waitingFor} 章整理完就开始写`, `Starts once Chapter ${processing.waitingFor} is processed`, `第${processing.waitingFor}章の整理が終わると執筆を始めます`)}
+    <span className="stage-write-queued">
+      <span role="status">{queuedWriteHint(text, processing.waitingFor)}</span>
       <Button variant="text" size="sm" onClick={processing.cancel}>{text('取消', 'Cancel', 'キャンセル')}</Button>
     </span>
   )

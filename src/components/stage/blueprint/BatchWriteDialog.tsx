@@ -15,6 +15,7 @@ import { Button } from '../../ui/Button'
 import { Notice } from '../../ui/Notice'
 import { InkDialog } from '../InkDialog'
 import WritePreflight from '../write/WritePreflight'
+import { queuedWriteHint } from '../../../hooks/use-processing-wait'
 
 function gapHint(gaps: readonly ChapterGap[]): [string, string, string] {
   const ranges = (dash: string) => gaps.map(gap => gap.from === gap.to ? `${gap.from}` : `${gap.from}${dash}${gap.to}`)
@@ -169,7 +170,7 @@ function BatchWriteDialogSession(props: BatchChapterProps) {
         {message && <p className="stage-dialog-error stage-bp-prewrap" role="alert">{message}</p>}
         {!message && form.waitingFor !== null && (
           <p className="stage-bp-dialog-hint" role="status">
-            {text(`第 ${form.waitingFor} 章整理完就开始写`, `Starts once Chapter ${form.waitingFor} is processed`, `第${form.waitingFor}章の整理が終わると執筆を始めます`)}
+            {queuedWriteHint(text, form.waitingFor)}
           </p>
         )}
       </div>

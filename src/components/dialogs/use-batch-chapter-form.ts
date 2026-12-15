@@ -31,7 +31,7 @@ import {
 } from '../../services/chapter-write-launch'
 import { failureText, displayedErrorMessage } from '../../i18n/app-errors'
 import { translate } from '../../i18n/core'
-import { useProcessingWait } from '../stage/write/use-processing-wait'
+import { useProcessingWait } from '../../hooks/use-processing-wait'
 
 export interface BatchChapterProps {
   isOpen: boolean

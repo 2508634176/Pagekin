@@ -199,7 +199,7 @@ async function finalizeAll(context, chapters) {
 
 const QUEUED_LOCATION = '北堤尽头的石屋'
 const QUEUED_NOTE = '林岚发现钟锤最近被人换过'
-const queuedNotes = prompt => prompt.includes('【结构化章节要点】') && prompt.includes('第3章 钟楼')
+const queuedNotes = prompt => prompt.includes('【结构化章节要点】') && prompt.includes(`第3章 ${QUALITY_CHAPTERS[3].title}`)
   ? `# 第3章 要点\n\n## 剧情节点\n- ${QUEUED_NOTE}，钟绳上系着「别在涨潮时敲钟」的纸条。\n`
   : null
 
@@ -226,7 +226,7 @@ async function stillProcessing(context, from = 'chapter') {
   else await blueprint.open(page)
   const write = from === 'chapter'
     ? chapterView.view(page).getByRole('button', { name: '写作此章', exact: true })
-    : page.getByRole('button', { name: '写第 4 章', exact: true })
+    : blueprint.writeButton(page)
   const runsBeforeWrite = await runsStarted(page)
   await write.click()
   const queued = stage.root(page).getByRole('status').filter({ hasText: '第 3 章整理完就开始写' })
