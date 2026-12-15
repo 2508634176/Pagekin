@@ -244,6 +244,7 @@ export const zhCN = {
   'error.importEffectModelChanged': '换过模型，这批没有保存。请到「小说拆解与仿写」继续导入。',
   'error.importEffectStale': '这批没有保存。请到「小说拆解与仿写」继续导入。',
   'error.generationBusy': '还有生成正在进行，请等它结束后再试。',
+  'error.generationKnowledgeChanged': '没有保存，知识库资料有变动。请重新生成。',
   'error.generationKnowledgeBusy': '知识库正在更新，请稍后再生成。',
   'error.generationInputTooLarge': '内容太长，AI 放不下，没有生成。请精简后重试。',
   'error.reviewContextOverLimit': '没有生成，正文没变。正文加要求太长，请缩短后重试。',

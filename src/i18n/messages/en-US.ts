@@ -242,6 +242,7 @@ export const enUS = {
   'error.importEffectModelChanged': 'The model changed, so this batch was not saved. Continue the import in Novel breakdown & imitation.',
   'error.importEffectStale': 'This batch was not saved. Continue the import in Novel breakdown & imitation.',
   'error.generationBusy': 'Another generation is still running. Wait for it to finish, then try again.',
+  'error.generationKnowledgeChanged': 'Not saved: the knowledge base changed meanwhile. Generate again.',
   'error.generationKnowledgeBusy': 'The knowledge base is updating. Wait a moment, then generate again.',
   'error.generationInputTooLarge': 'Nothing was generated: there is too much text for the AI. Shorten it and try again.',
   'error.reviewContextOverLimit': 'Nothing was generated, and the chapter is unchanged. The chapter and your request are too long. Shorten them and try again.',
