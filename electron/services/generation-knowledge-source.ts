@@ -237,7 +237,7 @@ async function recallLanes(reader: Reader, input: KnowledgeSearch, reranked: boo
   const scanned: Row[] = terms.length && lanes.some(({ total }) => total)
     ? await reader.chunks.query().where([fullTextFilter(terms), searched].filter(Boolean).join(' AND ')).toArray() : []
   const vectors = input.vector && await openVectors(reader, input.vector)
-  return Promise.all(lanes.map(async laneDocs => {
+  const settled = await Promise.allSettled(lanes.map(async laneDocs => {
     const { lane, chunks, total, whole, recall, perDocument, pool } = laneDocs, stale = new Set<string>()
     const ranked = rankFullText(scanned.filter(row => chunks.has(row.docId as string)).map(row => ({ row, text: string(row.text), fileName: string(row.fileName) })), terms, total)
     const distinct = firstOfEach(ranked, ({ row }) => JSON.stringify([row.row.docId, row.text])).map(({ row }) => ({ row: row.row, score: WORDS_SCORE }))
@@ -252,6 +252,10 @@ async function recallLanes(reader: Reader, input: KnowledgeSearch, reranked: boo
     if (whole) candidates.push(...await unmatchedPassages(reader, [...chunks.keys()], staleAmong, stale, new Set(candidates.map(candidate => candidate.chunkId))))
     return { lane, documents: chunks.size, staleDocuments: stale.size, recall, perDocument, candidates: firstPerDocument(candidates, pool.perDocument).slice(0, pool.count) }
   }))
+  return settled.map(lane => {
+    if (lane.status === 'rejected') throw lane.reason
+    return lane.value
+  })
 }
 async function unmatchedPassages(reader: Reader, documentIds: readonly string[], staleAmong: StaleAmong, stale: Set<string>, matched: ReadonlySet<string>): Promise<KnowledgeCandidate[]> {
   const rows = await rowsBy(reader.chunks!, 'docId', documentIds)

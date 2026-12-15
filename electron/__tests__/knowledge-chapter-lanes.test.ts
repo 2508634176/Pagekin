@@ -5,7 +5,9 @@ import { openCanonicalProjectFixture } from '../../test/helpers/canonical-projec
 import { writingKnowledgeQuery } from '../../src/shared/knowledge-query'
 import { closeProjectDatabase } from '../database'
 import { captureKnowledge, importText } from '../knowledge-base'
-import { closeConnection } from '../vector-store'
+import { withKnowledgeSourceGate } from '../services/knowledge-source-gate'
+import { getProjectDataRoot } from '../services/project-data-locator'
+import { closeConnection, getConnection } from '../vector-store'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
 
 const MODEL = { provider: 'openai', baseUrl: 'https://embedding.example/v1', apiKey: 'test-only', modelName: 'fixture' }
@@ -94,4 +96,42 @@ it('两道资料都很多时，同时核对的资料副本不超过八份', asyn
   expect([author.length, history.length]).toEqual([16, 5])
   expect(most).toBeGreaterThan(1)
   expect(most).toBeLessThanOrEqual(8)
+})
+
+it('一道报错时，等另一道也结束才关表、放开知识库', async () => {
+  const note = (await add(KEY_NOTE, '门规.md')).docId!
+  const chapter = (await add('铜锁挂在塔里。', '第1章 入塔.txt', 1)).docId!
+  const connection = await getConnection(projectPath)
+  const vectorTable = (await connection.tableNames()).find(name => !['chunks', 'documents'].includes(name))!
+  const vectors = await connection.openTable(vectorTable)
+  await vectors.update({ where: `\`docId\` = '${note}'`, values: { text: '和正文对不上。' } })
+  const events: string[] = []
+  const tableKind = Object.getPrototypeOf(vectors) as typeof vectors
+  const { close, vectorSearch } = tableKind
+  vi.spyOn(tableKind, 'close').mockImplementation(function (this: typeof vectors) { events.push('关表'); close.call(this) })
+  let reached!: () => void
+  const historySearching = new Promise<void>(resolve => { reached = resolve })
+  vi.spyOn(tableKind, 'vectorSearch').mockImplementation(function (this: typeof vectors, vector) {
+    const search = vectorSearch.call(this, vector), { where, toArray } = search
+    search.where = filter => {
+      if (filter.includes(chapter)) search.toArray = async () => {
+        reached()
+        await new Promise(resolve => setTimeout(resolve, 300))
+        const rows = await toArray.call(search)
+        events.push('定稿道查完')
+        return rows
+      }
+      return where.call(search, filter)
+    }
+    return search
+  })
+
+  const searching = found(2, { title: '夜探', keyEvents: '找钥匙。' }).then(({ snapshot }) => snapshot.outcome, (error: Error) => error.message)
+  await historySearching
+  await withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => { events.push('放开知识库') })
+
+  expect(await searching).toBe('GENERATION_KNOWLEDGE_VECTOR_CANONICAL_MISMATCH')
+  expect(events[0]).toBe('定稿道查完')
+  expect(events.indexOf('关表')).toBeGreaterThan(0)
+  expect(events.at(-1)).toBe('放开知识库')
 })
