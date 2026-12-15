@@ -3,6 +3,7 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { preparedWithoutKnowledge } from '../../../../../test/helpers/prepared-draft'
 
 import { closeProjectDatabase, getProjectDb } from '../../../../../electron/database'
 import { insertContinuityBaseline } from '../../../../../electron/migrations/m08-continuity-foundation'
@@ -90,7 +91,7 @@ function installIpc(): void {
       case 'db:continuity-list-before': return SummaryRepository.listFinalizedContinuityBefore(Number(args[0]))
       case 'db:continuity-read-source': return SummaryRepository.readFinalizedSource(Number(args[0]))
       case 'db:draft-get-finalized': return db().prepare("SELECT id FROM drafts WHERE chapter_number=? AND status='finalized'").get(Number(args[0])) ?? null
-      case 'kb:search-writing-context': return { success: true, value: [] }
+      case 'generation:prepare-draft-context': return preparedWithoutKnowledge()
       case 'db:character-roster-read': return CharacterRosterRepository.read()
       case 'db:character-continuity-nodes': return nodesRead(args[0] as string[])
       default: throw new Error(`unexpected IPC: ${channel}`)

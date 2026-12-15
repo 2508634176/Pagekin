@@ -1,7 +1,8 @@
 import type { GenerationTask } from '../services/generation/generation-harness'
 import type { MainGenerationExecuteReceipt, MainGenerationRunHandle, MainGenerationRunSummary, MainGenerationRunView, MainGenerationSnapshot, MainGenerationReasoningEvent } from '../services/generation/generation-runtime'
 import type { WritingSkillStage } from './writing-skills'
-import type { GenerationKnowledgeSnapshotV1 } from './generation-knowledge'
+import type { GenerationKnowledgeSnapshot, GenerationKnowledgeSnapshotV2 } from './generation-knowledge'
+import type { KnowledgeQuery } from './knowledge-query'
 import type { ImportGenerationSlot } from './import-generation'
 import type { ImportRunExecutionAuthority } from './import-run'
 
@@ -162,7 +163,7 @@ export interface GenerationRecoveryContext {
   attemptedPurposes: string[]
   draftSave: GenerationDraftSaveState
   batchId?: string
-  knowledgeSnapshot?: GenerationKnowledgeSnapshotV1
+  knowledgeSnapshot?: GenerationKnowledgeSnapshot
   draftReconciliation?: { artifactIds: string[]; completedOutput: string | null }
   draftShortOutline?: { artifactIds: string[]; completedOutput: string | null; promptHash: string; initialDraftTask?: GenerationTask; retry: ShortOutlineRetry }
   selectedDrafts?: PreparedDraftContext['selectedDrafts']
@@ -211,7 +212,7 @@ export interface PrepareDraftContextRequest {
   promptKeys: string[]
   skillStages: WritingSkillStage[]
   authorInputs: GenerationAuthorInput[]
-  query: string
+  query: KnowledgeQuery
   selectedDraftIds: number[]
   batchId?: string
   contextWindowRetryOf?: MainGenerationRunHandle
@@ -219,7 +220,7 @@ export interface PrepareDraftContextRequest {
 }
 export interface PreparedDraftContext {
   preparationId: string
-  knowledgeSnapshot: GenerationKnowledgeSnapshotV1
+  knowledgeSnapshot: GenerationKnowledgeSnapshotV2
   selectedDrafts: { draftId: number; chapterNumber: number; version: number; contentHash: string; content: string; required?: boolean }[]
   materialBudget: MaterialBudget
 }

@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-project-fixture'
 import { importText } from '../knowledge-base'
 import { getProjectDataRoot } from '../services/project-data-locator'
-import { captureGenerationKnowledge, verifyGenerationKnowledge } from '../services/generation-knowledge-source'
+import { version1Snapshot } from '../../test/helpers/captured-knowledge'
+import { verifyGenerationKnowledge } from '../services/generation-knowledge-source'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
 import {
   addChunks, closeConnection, getConnection, listDocuments, readPortableKnowledgeSnapshot,
@@ -53,7 +54,7 @@ describe('知识库文档的角色声明', () => {
   it('列出旧作品的资料不改文档表，正在写的章用到的资料仍能通过复核', async () => {
     await addChunks(projectPath, 'old', '旧笔记.txt', ['旧港的灯塔。'], undefined, undefined, { corpusKind: 'project-knowledge' })
     const projectStorageRoot = getProjectDataRoot(projectPath)
-    const snapshot = await captureGenerationKnowledge({ projectStorageRoot, query: '灯塔' })
+    const snapshot = await version1Snapshot({ projectStorageRoot, query: '灯塔' })
     expect(snapshot.items).toHaveLength(1)
 
     expect(await listDocuments(projectPath)).toHaveLength(1)

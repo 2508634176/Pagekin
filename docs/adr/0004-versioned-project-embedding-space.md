@@ -4,11 +4,11 @@
 
 检索一律把字词名次和向量名次融合（#1312，2026-12-15 修订）。规范块表是字词检索的唯一来源，查询切得出字词时总会参与；向量只对 active 且身份匹配的空间使用，是加速层，不再是「有结果就不查字词」的完整答案。只靠字词命中的段落（专有名词、人名、作者自造的词）因此不会被向量前几名挤掉，没有向量的块也照样能被查到。
 
-- 融合用名次倒数和（RRF），k = 60，写在 `src/shared/knowledge-recall.ts`，写作快照（`searchHits`）和知识库页查找（`searchInternal`）共用。用名次而不用分数，是因为向量距离分与字词的 BM25 分不在同一尺度上。
+- 融合用名次倒数和（RRF），k = 60，写在 `src/shared/knowledge-recall.ts`，写作快照（`recallLanes`）和知识库页查找（`searchInternal`）共用。用名次而不用分数，是因为向量距离分与字词的 BM25 分不在同一尺度上。
 - 同分时字词命中的排前。两边各取 topK 段再融合，所以字词第一名一定留在结果里：能排到它前面的只有两边都命中的段，而这些段最多 topK − 1 个。
 - 每段的分数沿用它的来源：向量命中保留原来的距离分（写作快照对 l2、cosine 是 1/(1+距离)，对 dot 是 1/(1+e^距离)；知识库页查找一律 1/(1+距离)，两处对 dot 的差异是原有的，本次不动），只有字词命中的仍是 0.5。提示词里「相关度」的写法因此不变；排序以融合名次为准，下游不按分数重排。
 - 查询切不出任何字词、而向量已有结果时，字词一侧不参与，免得「全部匹配」的空条件把全库按文本序混进来。
-- 两个读点的失败语义不变：写作快照对空间不匹配照旧报 `SPACE_NOT_MATCHED`，由调用方改用纯字词重试；知识库页查找向量出错时只用字词结果，字词出错时只用向量结果。
+- 两个读点的失败语义不变：写作检索遇到空间不匹配时不走向量，只用字词；知识库页查找向量出错时只用字词结果，字词出错时只用向量结果。
 
 写入不再让整库退回字词检索（#1312，2026-12-16 修订）。一个向量代要覆盖全部规范块并通过查询探测，才能**成为** active；成为之后，规范文本的增、改、删都不改 active 指针。没有向量的块只走字词，不算缺陷。此前「纯文本写入先撤销 active」的规则依赖「active 必须一直全覆盖」，融合读取之后这个前提已经不成立。
 
@@ -24,7 +24,7 @@
 
 - 步骤固定为：`chunks` 和 `documents` 同时合并、每张向量表合并、`chunks` 和 `documents` 清旧版本、每张向量表清旧版本。合并和清理分开调用 `optimize`：合并时 `cleanupOlderThan` 传 1970 年，清理时传现在。
 - 触发写入的那次持锁里至少做第一步，没到 1 秒就接着做，到了 1 秒把剩下的交给后台，每步单独排队拿锁。日常每 50 次写入整理一次，通常一次做完；老用户升级后的第一次自动分步，不为老库写特例。
-- 合并 `chunks`、`documents` 会改版本号，version 1 的取材快照（`verifyWholeLibrary`、`freezeGenerationKnowledge`）认版本号，所以这一步只跟着触发它的写入做：那次写入本来就改了版本，在途写作不多失效一次。向量表的版本快照不看。
+- 合并 `chunks`、`documents` 会改版本号，升级前开出、还没写完的运行带着 version 1 的取材快照，恢复时 `verifyWholeLibrary` 认版本号，所以这一步只跟着触发它的写入做：那次写入本来就改了版本，在途写作不多失效一次。向量表的版本快照不看。version 2 的快照逐段核对，不认版本号，整理不影响它（ADR-0063）。
 - 清理也会顺手合并：表里又攒下两份以上片段时，`optimize` 照样合并并改版本号。两步之间别的导入可以插进来，所以清理 `chunks`、`documents` 之前核对版本，和合并完的那一版不同就跳过，留到下次。补全向量之后只整理向量表，同样是为了不动这两个版本号。
 - 整理不放进 `changeTablesOrRestore` 的回调：那里失败要退回写入前的版本，整理失败只该记日志，资料已经存好。清掉旧版本之后也就退不回去了。
 - 中途停下、换作品、退出或被强杀都不用补救：每一步提交后库都是完整的，没做的步骤等下次满 50 份再做。合并完、还没清旧版本时停下，旧文件会留到那时，多占一份磁盘。换作品、关作品时做完手上这一步就停；删除作品用 `stopKnowledgeTidy`：先让整理停下，再排队拿一次锁，存资料时持锁里的第一步和还没写完的资料也一起等完，否则 `closeConnection` 会因为锁被占报 `GENERATION_KNOWLEDGE_BUSY`。它自己要拿锁，不能在持锁时调用。
@@ -80,7 +80,7 @@
 - `ensureMigration`：每次知识库操作都要重查待迁移状态，不能沿用上次许可，也不能隐式启动迁移。（原文：Recheck every operation; an earlier successful read cannot authorize a newly appeared pending migration. This check never launches a migration.）
 - 只持久化可公开比较的模型身份，绝不写入 API key。
 - 向量代必须覆盖全部规范分块才能激活；激活之后不要求持续全覆盖。已有文本却没有 active 的知识库，增量导入只存文本，直到作者显式全量重建。
-- `captureWritingKnowledgeSnapshot`：One initial retrieval; later generation guards re-read identities without another embedding request. 重排请求在门闩外发，最长 10 秒的网络等待不挡知识库写入；门内先只读候选，重排后只对选中的段落做完整性核对。
+- `captureKnowledge`：One initial retrieval; later generation guards re-read identities without another embedding request. 重排请求在门闩外发，最长 10 秒的网络等待不挡知识库写入；门内先只读候选，重排后只对选中的段落做完整性核对。
 - `reindexDocumentCopy`：显式重建全文索引只使用最新项目副本，不触发模型调用。（原文：Explicit local FTS rebuild from the latest project copy; no model request.）
 - 直接将文本字符串内容导入知识库 用于定稿后自动导入、按章推演等无文件场景
 - `backfillVectors`：补全向量。只缺几段时只为缺的段请求；否则单次全量加载、生成、写回，避免循环中的 schema 状态问题。探测优先用缺向量的段，不多请求一段。
@@ -102,10 +102,10 @@
 ### `electron/services/generation-knowledge-source.ts`
 
 - `readStable`：稳定读取自管并关闭句柄，不得回退定位器、迁移、建表、建索引或写注册表。（原文：Owns and closes every handle. No locator fallback, migration, createTable, index, or registry write.）
-- `excluded`：一个扁平的 NOT IN：逐个 `!=` 再用 AND 串起来，长篇补写时上千项会让 LanceDB 原生栈溢出，直接崩掉主进程。
-- `recallGenerationKnowledgeCandidates`：只读候选的 id、正文和分数，不做整篇文档的完整性核对：重排丢掉的候选不该让取材失败。
-- `freezeGenerationKnowledge`：按选中的 id 冻结快照；召回之后知识库变过（含作者保存了选中文档的副本）就返回 null，由调用方重新取材。
-- `searchHits`：写作快照的召回把向量名次与字词名次按块 id 融合，两边各自先查重块（`DUPLICATE_CHUNK`）。
+- `onlyDocuments`：一个扁平的 IN 或 NOT IN，取短的一边。不能改成逐个 `!=` 再用 AND 串起来：长篇补写时上千项会让 LanceDB 原生栈溢出，直接崩掉主进程。
+- `recallKnowledgeCandidates`：只读候选的 id、正文和分数，不做整篇文档的完整性核对：重排丢掉的候选不该让取材失败。
+- `freezeKnowledgeCandidates`：按选中的 id 冻结段落；召回之后选中的段落变过（含作者保存了选中文档的副本）就返回 null，由调用方重新取材。
+- `recallLanes`：每一道各把向量名次与字词名次按块 id 融合。分道的规则见 ADR-0063。
 - `verifyGenerationKnowledge`：复核须重读精确 ID，不能重新检索或按名称追随替代文档。（原文：Re-read exact IDs, never re-search or follow a replacement by name.）
 
 ### `electron/services/knowledge-base-migration-error.ts`

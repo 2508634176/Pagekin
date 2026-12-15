@@ -44,6 +44,7 @@ import { stageNotice, type BackgroundNotice } from '../services/workflows/stage-
 import { ipc } from '../services/ipc-client'
 import type { WritingSkillStage } from '../shared/writing-skills'
 import { runStepName, type RunStepName } from '../shared/run-step-names'
+import type { KnowledgeUse } from '../shared/knowledge-use'
 
 const PROMPT_BUDGET_EXCEEDED = note(
   '内容太长，没有发出。请缩短设定、步骤指导或生成范围。',
@@ -75,6 +76,7 @@ export interface WorkflowStep {
   failure?: Failure
   failureCode?: WorkflowFailureCode
   promptBudgetReport?: PromptBudgetReport
+  knowledgeUse?: KnowledgeUse
   generationActivity?: { operation: string; diagnostics?: GenerationTransportDiagnostics }
   startedAt?: string
   completedAt?: string
@@ -155,6 +157,7 @@ export interface StepCallbacks {
   setProgress: (progress: number) => void
   setActivityText?: (activityText: string | undefined) => void
   setPromptBudgetReport?: (report: PromptBudgetReport) => void
+  setKnowledgeUse?: (use: KnowledgeUse | undefined) => void
   setGenerationActivity?: (activity: NonNullable<WorkflowStep['generationActivity']>) => void
   appendText: (text: string) => void
   replaceText?: (text: string) => void
@@ -652,6 +655,9 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
         },
         setProgress: (progress) => {
           updateStepById(set, run.id, i, { progress })
+        },
+        setKnowledgeUse: (knowledgeUse) => {
+          updateStepById(set, run.id, i, { knowledgeUse })
         },
         setPromptBudgetReport: (report) => {
           promptBudgetAttemptCount += 1

@@ -153,6 +153,8 @@ export function selectChapterSources(input: SourceSelectionInput): SourceSelecti
     if (!left.required) {
       const delta = relevanceOf(right.text, input.relevanceTerms) - relevanceOf(left.text, input.relevanceTerms)
       if (delta !== 0) return delta
+      const passagesLast = Number(left.knowledgeRank !== undefined) - Number(right.knowledgeRank !== undefined)
+      if (passagesLast !== 0) return passagesLast
     }
     return compareCandidate(left, right)
   })

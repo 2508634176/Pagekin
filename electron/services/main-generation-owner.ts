@@ -34,7 +34,8 @@ import { GenerationDraftEffects, assertGenerationBatchIntent } from './generatio
 import { CharacterProposalService } from './character-proposal-service'
 import { proveCharacterProposal } from './generation-character-proposal-proof'
 import { compareGenerationSourceBindings, planningBlueprintSourceHash, PROJECT_CORE_NON_SOURCE_COLUMNS, recordedModelName } from './generation-source-binding'
-import type { GenerationKnowledgeSnapshot, GenerationKnowledgeSnapshotV1 } from '../../src/shared/generation-knowledge'
+import { isKnowledgeQuery } from '../../src/shared/knowledge-query'
+import { knowledgeInPrompt, type GenerationKnowledgeSnapshot, type GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
 import type { PrepareDraftContextRequest, PreparedDraftContext } from '../../src/shared/generation-owner-contract'
 import { FinalizedCharacterGeneration } from './finalized-character-generation'
 import type { FinalizedCharacterGenerationCommit } from '../../src/shared/finalized-character-generation'
@@ -150,7 +151,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   const runLeases = new Map<string, string>()
   const volatileReceipts = new Map<string, GenerationExecutionReceipt>()
   const pending = new Map<string, { hash: string; promise: Promise<MainGenerationExecuteReceipt> }>()
-  const preparations = new Map<string, { binding: RunBinding; knowledgeSnapshot: GenerationKnowledgeSnapshotV1 }>()
+  const preparations = new Map<string, { binding: RunBinding; knowledgeSnapshot: GenerationKnowledgeSnapshotV2 }>()
   const learnedWindows = new Map<string, number>()
   let closed = false
   const assertCurrent = () => {
@@ -425,9 +426,9 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     if (!prepared) throw new Error('GENERATION_DRAFT_PREPARATION_REQUIRED')
     return structuredClone(prepared.knowledgeSnapshot)
   }
-  const draftPreparation = (request: PrepareDraftContextRequest, knowledgeSnapshot?: GenerationKnowledgeSnapshotV1): { binding: RunBinding; model: ModelProfile } => {
+  const draftPreparation = (request: PrepareDraftContextRequest, knowledgeSnapshot?: GenerationKnowledgeSnapshotV2): { binding: RunBinding; model: ModelProfile } => {
     assertCurrent()
-    if (!request || typeof request.query !== 'string' || knowledgeSnapshot && request.query !== knowledgeSnapshot.query
+    if (!request || !isKnowledgeQuery(request.query) || knowledgeSnapshot && !isDeepStrictEqual(request.query, knowledgeSnapshot.query)
       || Object.keys(request).some(key => !['chapterNumber', 'modelId', 'promptKeys', 'skillStages', 'authorInputs', 'query', 'selectedDraftIds', 'batchId', 'characterRosterRevision', 'contextWindowRetryOf'].includes(key))) throw new Error('GENERATION_DRAFT_PREPARATION_INVALID')
     if (request.characterRosterRevision !== undefined
       && request.characterRosterRevision !== deps.database.prepare("SELECT revision FROM character_roster_meta WHERE id='main'").pluck().get()) throw new Error('GENERATION_DRAFT_PREPARATION_CHANGED')
@@ -442,8 +443,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       : newMainGenerationPolicy(selection, model)
     return { binding: deps.buildBinding(selection, receipt, policy), model }
   }
-  const draftPreparationBinding = (request: PrepareDraftContextRequest, knowledgeSnapshot?: GenerationKnowledgeSnapshotV1): RunBinding => draftPreparation(request, knowledgeSnapshot).binding
-  const prepareDraftContext = (request: PrepareDraftContextRequest, knowledgeSnapshot: GenerationKnowledgeSnapshotV1, beforeKnowledgeRead?: RunBinding): PreparedDraftContext => {
+  const draftPreparationBinding = (request: PrepareDraftContextRequest, knowledgeSnapshot?: GenerationKnowledgeSnapshotV2): RunBinding => draftPreparation(request, knowledgeSnapshot).binding
+  const prepareDraftContext = (request: PrepareDraftContextRequest, knowledgeSnapshot: GenerationKnowledgeSnapshotV2, beforeKnowledgeRead?: RunBinding): PreparedDraftContext => {
     const { binding, model, selectedDrafts } = deps.database.transaction(() => {
       const { binding, model } = draftPreparation(request, knowledgeSnapshot)
       if (beforeKnowledgeRead && !preparationMatches(beforeKnowledgeRead, binding, true)) throw new Error('GENERATION_DRAFT_PREPARATION_CHANGED')
@@ -1003,6 +1004,10 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const model = deps.loadModel(modelReceipt(run.binding).modelId)
     return model ? { kind: 'budget', budget: resolveMaterialBudget(model, (manifest.policy as MainGenerationPolicy).budget.maxOutputPerRequest) } : undefined
   }
+  const readKnowledgeInPrompt = (handle: MainGenerationRunHandle): GenerationKnowledgeSnapshot | undefined => {
+    const { knowledgeSnapshot, materialDecision } = requireRun(handle).binding.sourceManifest
+    return knowledgeSnapshot ? knowledgeInPrompt(knowledgeSnapshot as GenerationKnowledgeSnapshot, (materialDecision as MaterialDecisionReceipt | undefined)?.included) : undefined
+  }
   const readContext = (handle: MainGenerationRunHandle): GenerationRecoveryContext => {
     const run = requireRun(handle), manifest = run.binding.sourceManifest, composition = repository.isPrivatePlanningHistory(run.runId) ? null : repository.readVisibleComposition(run.runId)
     const plotOutline = repository.readPlotOutline(run.runId)
@@ -1051,7 +1056,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
           return !firstDraft || JSON.parse(firstDraft.usage_receipt_json).reconciliationInjected === true ? completedReconciliationOutput(run.runId) : null
         })() } } : {}),
       draftSave,
-      ...(manifest.knowledgeSnapshot ? { knowledgeSnapshot: structuredClone(manifest.knowledgeSnapshot) as GenerationKnowledgeSnapshotV1 } : {}),
+      ...(manifest.knowledgeSnapshot ? { knowledgeSnapshot: structuredClone(manifest.knowledgeSnapshot) as GenerationKnowledgeSnapshot } : {}),
       ...(selectedDrafts.every(item => item !== null) ? { selectedDrafts } : {}),
       ...(manifest.batchId ? { batchId: manifest.batchId as string } : {}),
       ...(materialAdmission ? { materialAdmission } : {}) }
@@ -1686,7 +1691,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     commitReview: (request: ReviewGenerationCommitRequest) => reviewRevisions.commitReview(request, assertSourcesCurrent),
     commitRevision: (request: RevisionGenerationCommitRequest) => reviewRevisions.commitRevision(request, assertSourcesCurrent),
     readReviewRevisionRecovery, listRecovery, findBlueprintRecovery, setRecoveryAbandoned,
-    readContext, readBatch, prepareDraftContext, preparedKnowledge, draftPreparationBinding, retryDraftShortOutline,
+    readContext, knowledgeInPrompt: readKnowledgeInPrompt, readBatch, prepareDraftContext, preparedKnowledge, draftPreparationBinding, retryDraftShortOutline,
     beginBatch: (request: BeginGenerationBatchRequest) => {
       assertGenerationBatchIntent(request)
       const { mode, range, targetUnits, ...intent } = request

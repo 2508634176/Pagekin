@@ -55,6 +55,7 @@ export interface ChapterMaterialReference {
   readonly rendered: string
   readonly deduplicateAgainstFinalized?: boolean
   readonly knowledgeRank?: number
+  readonly sourceId?: string
 }
 
 export interface ChapterMaterialBundle {
@@ -565,8 +566,9 @@ export async function assembleChapterMaterials(input: {
   }
 
   for (const [referenceIndex, reference] of input.references.entries()) {
+    const sourceId = reference.sourceId ?? `reference:${referenceIndex}`
     const candidate = await push({ family: 'reference', locatedEvidence: 0, passages: [] }, {
-      sourceId: `reference:${referenceIndex}`,
+      sourceId,
       revision: 1,
       text: reference.rendered,
       category: 'reference',
@@ -577,7 +579,7 @@ export async function assembleChapterMaterials(input: {
     if (candidate) referenceCandidates.push({ candidate, reference })
     else {
       await recordDecisionOmission({
-        sourceId: `reference:${referenceIndex}`,
+        sourceId,
         revision: 1,
         text: reference.rendered,
         reason: 'no-relevant-passage',

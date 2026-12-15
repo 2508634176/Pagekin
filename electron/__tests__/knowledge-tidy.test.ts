@@ -5,10 +5,11 @@ import type { Connection, Table } from '@lancedb/lancedb'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { openCanonicalProjectFixture } from '../../test/helpers/canonical-project-fixture'
+import { matchedPassages, version1Snapshot, version2Snapshot } from '../../test/helpers/captured-knowledge'
 import type { KnowledgeTidyUpdate } from '../../src/shared/ipc-channels'
 import { closeProjectDatabase } from '../database'
 import { backfillVectors, importPlanningMaterial, searchKnowledge } from '../knowledge-base'
-import { captureGenerationKnowledge, verifyGenerationKnowledge } from '../services/generation-knowledge-source'
+import { verifyGenerationKnowledge } from '../services/generation-knowledge-source'
 import { knowledgeTidySettled, onKnowledgeTidyProgress, requestKnowledgeTidyStop, stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { withKnowledgeSourceGate } from '../services/knowledge-source-gate'
 import { getProjectDataRoot } from '../services/project-data-locator'
@@ -49,9 +50,11 @@ const revision = () => inspect(opened => opened.version())
 const textRevision = async () => Object.entries(await revision()).filter(([name]) => TEXT_TABLES.includes(name))
 
 const storage = () => getProjectDataRoot(projectPath)
-const capture = () => withKnowledgeSourceGate(storage(), () => captureGenerationKnowledge({ projectStorageRoot: storage(), query: '灯塔 守塔人', topK: 10 }))
+const search = () => ({ projectStorageRoot: storage(), query: '灯塔 守塔人', topK: 10 })
+const capture = () => withKnowledgeSourceGate(storage(), async () => [await version1Snapshot(search()), version2Snapshot(await matchedPassages(search()), 1)] as const)
+const verify = async (snapshots: Awaited<ReturnType<typeof capture>>) => { for (const snapshot of snapshots) await verifyGenerationKnowledge({ projectStorageRoot: storage(), snapshot }) }
 const results = async () => ({
-  words: (await capture()).items.map(item => ({ ...item, revision: undefined })),
+  words: await matchedPassages(search()),
   meaning: await searchKnowledge('灯塔', projectPath, 'openai', MODEL, 10),
 })
 
@@ -182,11 +185,12 @@ describe('一次整理不完时', () => {
     const capturing = capture()
     held.release()
     await inserted
-    const snapshot = await capturing
-    expect(snapshot.canonicalRevision).toBe((await revision()).chunks)
+    const snapshots = await capturing
+    expect(snapshots[0].canonicalRevision).toBe((await revision()).chunks)
+    expect(snapshots[1].passages).toHaveLength(10)
     await knowledgeTidySettled(projectPath)
 
-    await expect(verifyGenerationKnowledge({ projectStorageRoot: storage(), snapshot })).resolves.toBeUndefined()
+    await expect(verify(snapshots)).resolves.toBeUndefined()
   }, 60_000)
 
   it('停止后做完手上这一步就停，之后能关库', async () => {
@@ -316,7 +320,7 @@ describe('只补向量时', () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response('busy', { status: 503 }))
     expect(await importPlanningMaterial('海岬上还有一座茶馆。', '茶馆.txt', projectPath, 'openai', MODEL, new Map(), [])).toMatchObject({ success: true })
     expect(await fragments()).toEqual({ chunks: 2, documents: 2, chunks__space_1: LIMIT - 1 })
-    const snapshot = await capture()
+    const snapshots = await capture()
     const before = await textRevision()
 
     expect(await backfillVectors(projectPath, 'openai', MODEL)).toMatchObject({ success: true, processed: 1 })
@@ -324,6 +328,6 @@ describe('只补向量时', () => {
 
     expect((await fragments()).chunks__space_1).toBe(1)
     expect(await textRevision()).toEqual(before)
-    await verifyGenerationKnowledge({ projectStorageRoot: storage(), snapshot })
+    await verify(snapshots)
   }, 60_000)
 })

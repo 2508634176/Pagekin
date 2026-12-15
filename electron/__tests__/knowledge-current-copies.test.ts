@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-project-fixture'
-import { captureGenerationKnowledge } from '../services/generation-knowledge-source'
+import { matchedPassages } from '../../test/helpers/captured-knowledge'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
 import { addChunks, closeConnection, currentCopyHits, getConnection, KNOWLEDGE_COPY_MARKER, search, writeKnowledgeCopy } from '../vector-store'
@@ -34,9 +34,9 @@ async function library(materials: readonly Material[]) {
 
 type Find = (project: string, query: string, topK: number, byMeaning: boolean) => Promise<string[]>
 const surfaces: [string, Find][] = [
-  ['写章取材', async (project, query, topK, byMeaning) => (await captureGenerationKnowledge({
+  ['写章取材', async (project, query, topK, byMeaning) => (await matchedPassages({
     projectStorageRoot: getProjectDataRoot(project), query, topK, ...(byMeaning ? { queryVector: [0, 0], embeddingSpace: space } : {}),
-  })).items.map(item => item.fileName)],
+  })).map(item => item.fileName)],
   ['知识库页查找', async (project, query, topK, byMeaning) =>
     (await search(project, query, byMeaning ? { queryVector: [0, 0], embeddingSpace: space } : undefined, topK)).map(item => item.fileName)],
 ]

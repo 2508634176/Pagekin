@@ -51,6 +51,13 @@ describe('S10A source selection contract', () => {
     expect(included([ranked, unranked, other])).toEqual(['排名靠前的片段', '重复片段'])
   })
 
+  it('相关度相同时，资料段落排在其他材料后面', () => {
+    const passage = material({ ref: ref('kb:doc:chunk', hash('d')), text: '无关的资料段落', knowledgeRank: 1 })
+    const threads = material({ ref: ref('reference:0', hash('e')), text: '活跃叙事线索' })
+    const { included } = expectDecision(selectChapterSources({ current, capacity, relevanceTerms: [], candidates: [passage, threads] }), 'ready')
+    expect(included.map(item => item.text)).toEqual(['活跃叙事线索', '无关的资料段落'])
+  })
+
   it('never admits the plot tree as manuscript material', () => {
     const result = selectChapterSources({ current, capacity, relevanceTerms: [],
       candidates: [material({ ref: ref('plot-tree:snapshot'), category: 'reference', provenance: 'derived', text: '剧情树' })] })

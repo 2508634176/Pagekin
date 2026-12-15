@@ -4,7 +4,7 @@ import type { KnowledgeRoleEvidence } from '../knowledge-document-role'
 
 const snapshotOf = (lane: KnowledgeLane): GenerationKnowledgeSnapshotV2 => ({
   version: 2, purpose: 'chapter-draft', chapterNumber: 3, query: { version: 2, fields: [] }, outcome: { kind: 'searched' }, lanes: [],
-  passages: [{ lane, documentId: 'doc', chunkId: 'doc-0', chunkIndex: 0, fileName: '资料.txt', text: '潮钟', contentHash: '', documentChunkCount: 1, documentChunkSetHash: '', rank: 1, matchedBy: 'words' }],
+  passages: [{ lane, documentId: 'doc', chunkId: 'doc-0', chunkIndex: 0, fileName: '资料.txt', text: '潮钟', contentHash: '', documentChunkCount: 1, documentChunkSetHash: '', rank: 1, score: 0.5, matchedBy: 'words' }],
 })
 const declared = (materialRole: KnowledgeRoleEvidence['materialRole']): KnowledgeRoleEvidence[] => [{ id: 'doc', corpusKind: 'project-knowledge', materialRole }]
 
