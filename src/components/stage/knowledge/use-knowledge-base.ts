@@ -15,14 +15,14 @@ import { globalEventBus } from '../../../shared/event-bus'
 import type { ModelProfile, ProjectSessionContext } from '../../../shared/ipc-channels'
 import { LatestRequestGate } from '../../../shared/latest-request-gate'
 import type { PlanningImportConflict, PlanningReplacement, SameNameChoice } from '../../../shared/planning-import'
-import { sameProjectSessionContext } from '../../../shared/project-session-context'
+import { sameProjectPathKey, sameProjectSessionContext } from '../../../shared/project-session-context'
 import { knowledgeDraftDirty, type KnowledgeDraft } from '../../../stores/editor-store'
 import { useLLMStore } from '../../../stores/llm-store'
 import { routeModelId } from '../../../services/model-routing'
 import { currentInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
 import { navigate } from '../../../stores/navigation/navigation-intents'
 import { useProjectStore } from '../../../stores/project-store'
-import { useWorkflowStore, workflowResourceConflictMessage } from '../../../stores/workflow-store'
+import { useWorkflowStore, workflowResourceConflictMessage, workflowResourceKey } from '../../../stores/workflow-store'
 import { captureProjectSession, isProjectSessionCurrent } from '../../project-session-gate'
 import { toast } from '../../ui/Toast'
 import { markUsed } from '../../usage-stats/usage-stats-store'
@@ -144,7 +144,9 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
   const selectedDocId = draft.docId
   const documentCopy = draft.copy
   const draftContent = draft.content
-  const documentBusy = Boolean(draft.busy)
+  const beingReplaced = useWorkflowStore(s => selectedDocId !== null && s.activeRuns.some(run =>
+    sameProjectPathKey(run.projectPath, projectPath) && run.resourceKeys?.includes(workflowResourceKey('knowledge-document', selectedDocId))))
+  const documentBusy = Boolean(draft.busy) || beingReplaced
 
   const replaceDraft = (expected: KnowledgeDraft, next: KnowledgeDraft) => {
     if (readDraft() === expected) setDraft(next)
@@ -363,17 +365,14 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
       const replacements = new Map<number, PlanningReplacement[]>(choice === 'replace'
         ? conflicts.map(({ materialIndex, documents }) => [materialIndex, documents.map(({ id, contentHash }) => ({ id, contentHash }))])
         : [])
-      const confirmedDraft = readDraft()
       const notReplaced: string[] = []
       const onImported = (index: number, { docId, replaced = [] }: { docId?: string; replaced?: readonly string[] }) => {
         if (replacements.get(index)?.some(({ id }) => !replaced.includes(id))) notReplaced.push(materials[index].fileName)
         if (!isProjectSessionCurrent(projectSession)) return
         const open = readDraft()
         if (!open.docId) return
-        const unseenEdits = knowledgeDraftDirty(open) && open.content !== confirmedDraft.content
-        if (replaced.includes(open.docId)) {
-          if (!unseenEdits) setDraft(EMPTY_DRAFT)
-        } else if (open.docId === docId && !open.busy && !knowledgeDraftDirty(open)) {
+        if (replaced.includes(open.docId)) setDraft(EMPTY_DRAFT)
+        else if (open.docId === docId && !open.busy && !knowledgeDraftDirty(open)) {
           void openDocument(open.docId, true)
         }
       }

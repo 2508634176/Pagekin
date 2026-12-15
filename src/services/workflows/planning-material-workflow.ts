@@ -44,6 +44,7 @@ export function createPlanningMaterialWorkflow(
     projectPath: projectSession.projectPath,
     projectSession,
     uiLocale,
+    resourceKeys: [...params.replacements?.values() ?? []].flat().map(({ id }) => workflowResourceKey('knowledge-document', id)),
     steps: [
       {
         name: { key: 'planning.add-to-knowledge' },

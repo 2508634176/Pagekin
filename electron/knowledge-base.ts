@@ -338,15 +338,15 @@ async function planningMaterialShelf(projectPath: string, linkedChapters: Readon
   const documents = (await readDocuments(projectPath))
     .filter(document => knowledgeDocumentRole(document, linkedChapters) === 'author-material')
   const readCopy = (document: DocumentInfo) => {
-    try { return readKnowledgeCopy(root, document.id) }
+    try { return { copy: readKnowledgeCopy(root, document.id), readable: true } }
     catch (error) {
       console.warn('[AI Novel KB] 读不出资料副本，按内容不同处理:', error)
-      return null
+      return { copy: null, readable: false }
     }
   }
   const copies = (matches: (document: DocumentInfo) => boolean) => documents.filter(matches).map(document => {
-    const copy = readCopy(document)
-    return { document, copy, contentHash: copy ? copyHash(copy.content) : null }
+    const { copy, readable } = readCopy(document)
+    return { document, copy, readable, contentHash: copy ? copyHash(copy.content) : null }
   })
   const stored = (fileName: string, text: string) =>
     copies(document => document.fileName === fileName || isNumberedCopyOf(document.fileName, fileName)).find(({ copy }) => copy?.content === text)
@@ -389,7 +389,7 @@ export async function importPlanningMaterial(
     return await withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
       const shelf = await planningMaterialShelf(projectPath, linkedChapters)
       const superseded = new Set(shelf.copies(document => replaces.some(({ id }) => id === document.id))
-        .filter(({ document, contentHash }) => replaces.some(confirmed => confirmed.id === document.id && confirmed.contentHash === contentHash))
+        .filter(({ document, readable, contentHash }) => readable && replaces.some(confirmed => confirmed.id === document.id && confirmed.contentHash === contentHash))
         .map(({ document }) => document.id))
       const same = shelf.stored(fileName, text)
       if (same) {
