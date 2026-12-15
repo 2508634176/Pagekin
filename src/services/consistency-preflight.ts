@@ -1,3 +1,4 @@
+import type { LocalizedText } from '../i18n/core'
 import type { ProjectSessionContext } from '../shared/ipc-channels'
 import type { BlueprintForPreflight, ConsistencyExemption, ConsistencyFinding } from '../shared/consistency-preflight'
 import { pendingRelationFactKey } from '../shared/blueprint-relation-conflict'
@@ -5,7 +6,6 @@ import { findBlueprintContinuityRisks } from '../shared/consistency-preflight'
 import type { PendingFinalizedRelationCandidate } from '../shared/finalized-continuity'
 import { ipc } from './ipc-client'
 
-/** 同一节点在批量里可能出现在多章，按章豁免要靠 chapterNumber 区分。 */
 export type PreflightFinding = ConsistencyFinding & { chapterNumber: number; characterId?: string }
 
 export interface ConsistencyPreflightResult {
@@ -23,11 +23,11 @@ export function saveFindingExemption(
   session: ProjectSessionContext,
   finding: ExemptableFinding,
   scope: ExemptionScope,
-  text: (zh: string, en: string) => string,
+  text: LocalizedText,
 ) {
   const reason = scope === 'book'
-    ? text('作者确认全书都是有意安排', 'The author confirmed this is intentional throughout the book.')
-    : text('作者确认是有意安排', 'The author confirmed this is intentional.')
+    ? text('作者确认全书都是有意安排', 'The author confirmed this is intentional throughout the book.', '作品全体で意図した設定であると作者が確認しました。')
+    : text('作者确认是有意安排', 'The author confirmed this is intentional.', '意図した設定であると作者が確認しました。')
   return ipc.invokeWithProjectSession(session, 'db:consistency-exemption-save', finding.stableFactKey, reason, exemptionChapter(finding, scope), session.projectPath)
 }
 
@@ -38,7 +38,6 @@ export async function readConsistencyPreflight(
   const exemptions = await ipc.invokeWithProjectSession(
     session, 'db:consistency-exemption-list', session.projectPath,
   )
-  // 回执和关系节点读不出来时只少一类提示，不影响其他提示，也不影响写作。
   const hints = await ipc.invokeWithProjectSession(
     session, 'db:blueprint-relationship-hints', [...blueprints], session.projectPath,
   ).catch((): Record<number, unknown> => ({}))

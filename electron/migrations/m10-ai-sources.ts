@@ -1,7 +1,6 @@
 import type Database from 'better-sqlite3'
 import type { MigrationImplementation, SchemaReader } from './registry'
 
-/** 旧作品得到空标记，全部按作者内容显示。 */
 export const M10_AI_SOURCES_SQL = `ALTER TABLE project_core ADD COLUMN ai_sources TEXT NOT NULL DEFAULT '{}';`
 export const M10_PROJECT_CORE_COLUMNS = ['ai_sources'] as const
 

@@ -102,9 +102,6 @@ function migrateImportSources(db: BetterSqlite3.Database): number {
   `)
   let changed = 0
   for (const row of rows) {
-    // Preserve legacy or interrupted source aggregates when their complete
-    // frozen chapter set is unavailable. Reconstructing from a partial subset
-    // would silently undercount a resumable import.
     if (row.snapshot_count !== row.chapter_count) continue
     if (row.word_count === row.calculated_word_count) continue
     update.run(row.calculated_word_count, row.run_id, row.source_id)
@@ -142,10 +139,6 @@ function completeRunWordCount(
     }
   }
 
-  // Some author-manuscript runs intentionally persist only newly committed
-  // chapters while the manifest also includes exact duplicates. Those missing
-  // immutable source snapshots cannot be reconstructed safely; preserve the
-  // existing aggregate instead of inventing a new value.
   return null
 }
 
@@ -172,11 +165,6 @@ function migrateImportRuns(db: BetterSqlite3.Database): number {
   return changed
 }
 
-/**
- * Recalculate every reconstructable cached prose count exactly once per
- * algorithm version. The migration is transactional and fail-closed: the
- * version marker is written only after all count updates succeed.
- */
 export function migrateDraftUnitCounts(db: BetterSqlite3.Database): DraftUnitMigrationStats {
   db.exec(`
     CREATE TABLE IF NOT EXISTS text_metric_versions (

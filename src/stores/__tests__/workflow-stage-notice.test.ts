@@ -34,7 +34,7 @@ beforeEach(() => {
     throw new Error(`测试未配置桌面调用：${channel}`)
   })
   vi.stubGlobal('window', { aiNovelAPI: { invoke, on: vi.fn(() => () => {}), once: vi.fn() } })
-  useWorkflowStore.setState({ activeRuns: [], history: [], globalLogs: [], waitingRuns: {}, currentRun: null, waitingForConfirm: false, waitingAfterStepIndex: -1 })
+  useWorkflowStore.setState({ activeRuns: [], history: [], globalLogs: [], waitingRuns: {} })
   useProjectStore.setState({ currentProject: { id: 'test-project', name: 'Test', path: projectPath, sessionLease: 'lease-test-project', novelConfig: {} } as never })
   useLocaleStore.setState({ locale: 'zh-CN', initialized: true })
 })
@@ -44,7 +44,7 @@ function withStep(definition: WorkflowDefinition, executor: () => Promise<string
 }
 
 const review = () => createReviewOnlyWorkflow({
-  projectPath, chapterNumber: 3, chapterTitle: '雨夜', draftPath: 'ai-novel://draft/ch3/v1', draftContent: '正文',
+  projectPath, chapterNumber: 3, draftPath: 'ai-novel://draft/ch3/v1', draftContent: '正文',
   sourceDraft: { id: 1, chapterNumber: 3, version: 1, status: 'draft', contentRevision: 0 },
 }, session)
 

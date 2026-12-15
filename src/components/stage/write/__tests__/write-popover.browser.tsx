@@ -7,8 +7,9 @@ import '../../../../index.css'
 import type { ModelProfile, ProjectData } from '../../../../shared/ipc-channels'
 import type { NarrativeThreadAssignmentInput, NarrativeThreadView } from '../../../../shared/narrative-thread'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
-import { blueprintWritePrefill } from '../../../../services/workflows/chapter-write-launch'
+import { blueprintWritePrefill } from '../../../../services/chapter-write-launch'
 import type { ChapterBlueprint } from '../../../../services/workflows/directory-workflow'
+import { useLayoutStore } from '../../../../stores/layout-store'
 import { useLLMStore } from '../../../../stores/llm-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { useProjectStore } from '../../../../stores/project-store'
@@ -18,7 +19,6 @@ import BatchWriteDialog from '../../blueprint/BatchWriteDialog'
 import WriteChapterPopover from '../WriteChapterPopover'
 
 const createChapterWorkflow = vi.hoisted(() => vi.fn())
-// 用以 /src 开头的路径：检出路径含空格时（本机 Vibe Coding Project），浏览器模式匹配不到相对路径的模拟。
 vi.mock('/src/services/workflows/chapter-workflow.ts', async importOriginal => {
   const actual = await importOriginal<typeof import('../../../../services/workflows/chapter-workflow')>()
   createChapterWorkflow.mockImplementation(actual.createChapterWorkflow)
@@ -37,16 +37,16 @@ const originalStage = useStageStore.getState()
 let root: Root | undefined
 let container: HTMLDivElement | undefined
 let startWorkflow: ReturnType<typeof vi.fn>
-let writtenLogs: unknown[]
 let continuityProjections: unknown[]
 let exemptions: { stableFactKey: string; reason: string; revoked: boolean; chapterNumber: number | null }[]
-let exemptionSave: () => Promise<{ success: boolean; error?: string }>
+let exemptionSave: () => Promise<{ success: boolean; failure?: unknown }>
 let continuityGate: Promise<void> | null = null
 let authority: unknown
 let committedHints: Record<number, unknown>
 let persistedBlueprint: ChapterBlueprint
 let threadViews: NarrativeThreadView[]
 let threadIpc: (channel: string, ...args: unknown[]) => Promise<unknown>
+let previousPostProcess: 'running' | 'failed' | null
 
 const storedThreadIpc = async (channel: string, ...args: unknown[]): Promise<unknown> => {
   if (channel === 'db:narrative-thread-list') return threadViews
@@ -145,7 +145,8 @@ function installIpc() {
     if (channel === 'finalized-character:list-relation-candidates') return pendingRelations
     if (channel === 'db:character-get-all') return [{ id: 1 }]
     if (channel === 'db:draft-get-finalized') return { chapterNumber: Number(args[0]) }
-    if (channel === 'db:post-process-get-latest-run') return null
+    if (channel === 'db:post-process-get-latest-run') return previousPostProcess && { id: 'post-4', sourceLabel: '第4章定稿', allCriticalPassed: false, createdAt: '', updatedAt: '' }
+    if (channel === 'db:post-process-get-steps') return [{ stepKey: 'chapter_notes', label: '章节剧情要点', critical: true, ok: false, errorMsg: previousPostProcess === 'failed' ? '模型返回的格式不对' : '', lastAttemptAt: '', attemptCount: previousPostProcess === 'failed' ? 3 : 0 }]
     if (channel === 'db:continuity-list-before') {
       await continuityGate
       return continuityProjections
@@ -161,11 +162,6 @@ function installIpc() {
       return { success: true }
     }
     if (channel.startsWith('db:narrative-thread-')) return threadIpc(channel, ...args)
-    if (channel === 'fs:read-json') return { success: false }
-    if (channel === 'fs:write-json') {
-      writtenLogs.push(args[1])
-      return { success: true }
-    }
     throw new Error(`unexpected IPC ${channel}`)
   })
   Object.defineProperty(window, 'aiNovelAPI', {
@@ -174,34 +170,40 @@ function installIpc() {
   })
 }
 
-/** 一次启动交给工作流的全部输入：ChapterInfo、选项，以及工作流定义里可比较的字段。 */
 function launched() {
   expect(createChapterWorkflow).toHaveBeenCalledOnce()
   expect(startWorkflow).toHaveBeenCalledOnce()
   const [chapterInfo, session, options] = createChapterWorkflow.mock.calls[0]
   const definition = startWorkflow.mock.calls[0][0] as WorkflowDefinition
   const { steps, onComplete, projectSession, ...fields } = definition
-  const [log] = writtenLogs as { lastUsed: unknown }[]
+  const invoke = (window as unknown as { aiNovelAPI: { invoke: ReturnType<typeof vi.fn> } }).aiNovelAPI.invoke
   return {
     chapterInfo, session, options, fields, projectSession,
     steps: steps.map(step => step.name), onComplete: onComplete?.message,
     stepByStep: startWorkflow.mock.calls[0][1],
-    savedParams: log?.lastUsed,
+    projectFileCalls: invoke.mock.calls.map(([channel]) => String(channel)).filter(channel => channel.startsWith('fs:')),
   }
 }
 
-/** 写作按钮与页面里一样靠右，弹层向左展开。 */
+const textColor = (element: Element) => getComputedStyle(element).color
+
+function dangerColor() {
+  const probe = document.querySelector('.paper-ink')!.appendChild(document.createElement('span'))
+  probe.style.color = 'var(--danger)'
+  const color = textColor(probe)
+  probe.remove()
+  return color
+}
+
 async function render(node: React.ReactNode) {
   await act(async () => root?.render(<div className="paper-ink"><div style={{ display: 'flex', justifyContent: 'flex-end' }}>{node}</div></div>))
 }
 
 beforeEach(async () => {
   await page.viewport(1280, 900)
-  // 视口变化的 resize 事件可能晚于渲染才到，浮层收到 resize 会关闭：先等它派发完。
   await vi.waitFor(() => expect([window.innerWidth, window.innerHeight]).toEqual([1280, 900]))
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   createChapterWorkflow.mockClear()
-  writtenLogs = []
   continuityProjections = []
   exemptions = []
   exemptionSave = async () => ({ success: true })
@@ -211,6 +213,7 @@ beforeEach(async () => {
   persistedBlueprint = BLUEPRINT
   threadViews = []
   threadIpc = storedThreadIpc
+  previousPostProcess = null
   startWorkflow = vi.fn(async () => 'write-popover-run')
   useLocaleStore.setState({ locale: 'zh-CN' })
   pendingRelations = []
@@ -238,14 +241,13 @@ afterEach(async () => {
   useStageStore.setState(originalStage)
 })
 
-/** 旧的章节创作对话框在同一蓝图下交给工作流的全部输入（RD-10 删除对话框前从它取得），弹层必须与它一致。 */
 function expectedLaunch(changes: { generationModelId: string; userGuidance: string; knowledgeQueryHint?: string }) {
   const { generationModelId, userGuidance, knowledgeQueryHint } = changes
   return {
     chapterInfo: {
       projectPath: PROJECT_PATH, chapterNumber: 5, title: '不要回头', role: '转折', purpose: '让林舟第一次违背信上的警告。',
       characters: ['林舟', '老周', '阿满'], keyEvents: '阅读灯熄灭三次；老周查票时叫出林舟母亲的名字。',
-      userGuidance, wordsTarget: 2600, knowledgeQueryHint,
+      suspenseHook: '座位上放着一张 1998 年的车票。', userGuidance, wordsTarget: 2600, knowledgeQueryHint,
     },
     session: SESSION,
     options: { generationModelId },
@@ -253,13 +255,88 @@ function expectedLaunch(changes: { generationModelId: string; userGuidance: stri
       resourceKeys: ['chapter:5'], readResourceKeys: ['novel-config', 'architecture', 'blueprints'], title: '第 5 章 · 写稿',
       backgroundNotice: { stage: 'draft', chapterNumber: 5 } },
     projectSession: SESSION,
-    steps: ['写稿'],
+    steps: [{ key: 'chapter.draft' }],
     onComplete: '第5章草稿已生成',
     stepByStep: false,
-    savedParams: { chapterNumber: 5, title: '不要回头', role: '转折', purpose: '让林舟第一次违背信上的警告。',
-      keyEvents: '阅读灯熄灭三次；老周查票时叫出林舟母亲的名字。', characters: '林舟、老周、阿满', userGuidance, wordsTarget: 2600 },
+    projectFileCalls: [],
   }
 }
+
+it('没有模型时点写作：提示只出现一次，「去设置」打开添加模型', async () => {
+  const layout = useLayoutStore.getState()
+  try {
+    useLLMStore.setState({ models: [], defaultModelId: null })
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
+    const popover = page.getByRole('dialog', { name: '本次写作选项' })
+    await expect.element(popover).toBeVisible()
+    expect([...popover.element().querySelectorAll('[role="alert"]')].map(node => node.textContent)).toEqual(['没有可用模型，请到「设置 → AI 模型」添加或设为默认。'])
+    expect(startWorkflow).not.toHaveBeenCalled()
+
+    await act(async () => popover.getByRole('button', { name: '去设置' }).click())
+    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: true })
+    expect(popover.query()).toBeNull()
+  } finally {
+    useLayoutStore.setState(layout, true)
+  }
+})
+
+it('没有模型时点过写作，配好模型后提示消失', async () => {
+  useLLMStore.setState({ models: [], defaultModelId: null })
+  await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+  await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
+  const popover = page.getByRole('dialog', { name: '本次写作选项' })
+  await expect.element(popover.getByRole('alert')).toBeVisible()
+
+  await act(async () => useLLMStore.setState({ models: [model('grok')], defaultModelId: 'grok' }))
+  expect(popover.element().querySelector('[role="alert"]')).toBeNull()
+})
+
+async function deleteModelWhileStarting(remaining: ModelProfile[], resume: () => void, switchTo?: string) {
+  useLLMStore.setState({ models: [model('grok'), model('glm')], defaultModelId: 'grok' })
+  await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+  await act(async () => page.getByRole('button', { name: '本次写作选项' }).click())
+  const popover = page.getByRole('dialog', { name: '本次写作选项' })
+  await act(async () => popover.getByLabelText(/本次模型/).selectOptions('glm'))
+  const start = page.getByRole('button', { name: '写第 5 章' })
+  await act(async () => start.click())
+  if (switchTo) await act(async () => popover.getByLabelText(/本次模型/).selectOptions(switchTo))
+  await act(async () => useLLMStore.setState({ models: remaining, defaultModelId: remaining[0]?.id ?? null }))
+  await act(async () => resume())
+  await vi.waitFor(() => expect(start.element()).toBeEnabled())
+  expect(startWorkflow).not.toHaveBeenCalled()
+  return [...popover.element().querySelectorAll('[role="alert"]')].map(node => node.textContent)
+}
+
+it.each([
+  ['还有别的模型', [model('grok')]],
+  ['一个不剩', []],
+])('等待期间选中的模型被删，%s：只提示一次', async (_, remaining) => {
+  let release: (value: typeof CONTINUOUS_AUTHORITY) => void = () => {}
+  authority = new Promise<typeof CONTINUOUS_AUTHORITY>(resolve => { release = resolve })
+  expect(await deleteModelWhileStarting(remaining, () => release(CONTINUOUS_AUTHORITY))).toHaveLength(1)
+})
+
+it('等待期间模型全被删，加回模型后旧提示不再出现', async () => {
+  let release: (value: typeof CONTINUOUS_AUTHORITY) => void = () => {}
+  authority = new Promise<typeof CONTINUOUS_AUTHORITY>(resolve => { release = resolve })
+  expect(await deleteModelWhileStarting([], () => release(CONTINUOUS_AUTHORITY))).toHaveLength(1)
+
+  await act(async () => useLLMStore.setState({ models: [model('glm')], defaultModelId: 'glm' }))
+  expect(page.getByRole('dialog', { name: '本次写作选项' }).element().querySelector('[role="alert"]')).toBeNull()
+})
+
+it('等待期间模型被删，又读不到章节：两个原因都显示', async () => {
+  let fail: (error: Error) => void = () => {}
+  authority = new Promise((_, reject) => { fail = reject })
+  expect(await deleteModelWhileStarting([model('grok')], () => fail(new Error('offline')))).toHaveLength(2)
+})
+
+it('等待期间换了模型、原来的模型又被删：仍说明为什么没开始', async () => {
+  let release: (value: typeof CONTINUOUS_AUTHORITY) => void = () => {}
+  authority = new Promise<typeof CONTINUOUS_AUTHORITY>(resolve => { release = resolve })
+  expect(await deleteModelWhileStarting([model('grok')], () => release(CONTINUOUS_AUTHORITY), 'grok')).toHaveLength(1)
+})
 
 describe('写前的线索：延后与指定本章推进', () => {
   const popover = page.getByRole('dialog', { name: '本次写作选项' })
@@ -299,6 +376,27 @@ describe('写前的线索：延后与指定本章推进', () => {
     await expect.element(threadRow('青铜钥匙')).toHaveTextContent('本章到期')
     expect(threadCalls('db:narrative-thread-assignment-remove')[0]!.slice(1, 4)).toEqual([1, 6, 5])
     await expect.element(hint(1)).toBeVisible()
+  })
+
+  it('打开弹层时发出的列表读取在延后之后才回来：这一行仍是已延后', async () => {
+    threadViews = [threadView(1, '青铜钥匙', 1, 5)]
+    const beforeDefer = threadViews
+    let finishOpenList: (() => void) | null = null
+    let lists = 0
+    threadIpc = async (channel, ...args) => {
+      if (channel === 'db:narrative-thread-list' && ++lists === 2) return new Promise(resolve => { finishOpenList = () => resolve(beforeDefer) })
+      return storedThreadIpc(channel, ...args)
+    }
+    await renderPopover()
+    await act(async () => hint(1).click())
+    await vi.waitFor(() => expect(finishOpenList).toBeTypeOf('function'))
+    await act(async () => threadRow('青铜钥匙').getByRole('button', { name: '延后一章' }).click())
+    await expect.element(threadRow('青铜钥匙')).toHaveTextContent('已延到第 6 章')
+
+    await act(async () => finishOpenList!())
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+
+    await expect.element(threadRow('青铜钥匙')).toHaveTextContent('已延到第 6 章')
   })
 
   it('延后三章从正在写的章算，撤销后回到原来的逾期章数', async () => {
@@ -375,7 +473,7 @@ describe('写前的线索：延后与指定本章推进', () => {
   it('延后没保存上：一句人话，线索仍在任务里，再点能成功', async () => {
     threadViews = [threadView(1, '青铜钥匙', 1, 5)]
     threadIpc = async (channel, ...args) => channel === 'db:narrative-thread-assignment-set'
-      ? { success: false, error: 'Error: NARRATIVE_THREAD_PLAN_NOT_FOUND' } : storedThreadIpc(channel, ...args)
+      ? { success: false, failure: { code: 'PLOT_THREAD_WRITE_FAILED', note: { key: 'error.plotThreadWriteFailed' } } } : storedThreadIpc(channel, ...args)
     await renderPopover()
     await act(async () => hint(1).click())
     await act(async () => threadRow('青铜钥匙').getByRole('button', { name: '延后一章' }).click())
@@ -631,6 +729,45 @@ describe('写作此章弹层', () => {
     expect(startWorkflow).not.toHaveBeenCalled()
   })
 
+  it('上一章定稿后还在整理时点写作：说明还在处理，不说处理失败', async () => {
+    previousPostProcess = 'running'
+    useWorkflowStore.setState({ activeRuns: [{ id: 'finalize-4', projectPath: PROJECT_PATH, resourceKeys: ['chapter:4'], title: '第 4 章 · 定稿', status: 'running' } as never] })
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
+    const dialog = page.getByRole('dialog', { name: '本次写作选项' })
+    const note = dialog.getByRole('status')
+    await expect.element(note).toHaveTextContent('第 4 章已定稿，后台还在整理这一章，很快就好，请稍后再试。')
+    await expect.element(note).not.toHaveTextContent('失败')
+    expect(dialog.getByRole('alert').query()).toBeNull()
+    expect(textColor(note.element())).toBe(textColor(dialog.getByText('这些选项只用于本次写作').element()))
+    expect(textColor(note.element())).not.toBe(dangerColor())
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
+  it('批量创作：上一章还在整理时也说明还在处理，不用错误样式', async () => {
+    previousPostProcess = 'running'
+    useWorkflowStore.setState({ activeRuns: [{ id: 'finalize-4', projectPath: PROJECT_PATH, resourceKeys: ['chapter:4'], title: '第 4 章 · 定稿', status: 'running' } as never] })
+    await render(<BatchWriteDialog isOpen startChapterNumber={5} onClose={vi.fn()} />)
+    const dialog = page.getByRole('dialog', { name: '批量创作' })
+    await act(async () => dialog.getByLabelText(/写几章/).fill('1'))
+    await act(async () => dialog.getByRole('button', { name: '开始写 1 章' }).click())
+    const note = dialog.getByRole('status')
+    await expect.element(note).toHaveTextContent('第 4 章已定稿，后台还在整理这一章，很快就好，请稍后再试。')
+    expect(dialog.getByRole('alert').query()).toBeNull()
+    expect(textColor(note.element())).toBe(textColor(dialog.getByText('将写第 5～5 章').element()))
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
+  it('上一章定稿后处理真失败了：照旧用错误样式指向失败的步骤', async () => {
+    previousPostProcess = 'failed'
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
+    const alert = page.getByRole('dialog', { name: '本次写作选项' }).getByRole('alert')
+    await expect.element(alert).toHaveTextContent('处理没完成的步骤')
+    expect(textColor(alert.element())).toBe(dangerColor())
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
   it('删掉中间的章后，缺口第一章可以写，缺口里其余的章被拦下并列出能写的章（#564）', async () => {
     authority = {
       status: 'gapped', lastChapterNumber: 4, nextChapterNumber: 5, gaps: [{ from: 2, to: 3, cause: 'deleted' }],
@@ -777,9 +914,11 @@ describe('写作此章弹层', () => {
     expect(main.disabled).toBe(false)
   })
 
+  const WRITE_FAILED = { success: false, failure: { code: 'CONSISTENCY_EXEMPTION_WRITE_FAILED', note: { key: 'error.consistencyExemptionWriteFailed' } } }
+
   it('保存安排时按钮不可再点；保存失败写明原因，不开始写', async () => {
     continuityProjections = DEAD_KEEPER
-    let finishSave: (result: { success: boolean; error?: string }) => void = () => {}
+    let finishSave: (result: typeof WRITE_FAILED) => void = () => {}
     exemptionSave = () => new Promise(resolve => { finishSave = resolve })
     await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
     await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
@@ -791,8 +930,8 @@ describe('写作此章弹层', () => {
     expect(main.disabled).toBe(true)
     expect(main.getAttribute('aria-busy')).toBeNull()
     expect(main.closest('.pi-split')!.classList.contains('pi-split--main-off')).toBe(true)
-    await act(async () => finishSave({ success: false, error: '数据库只读' }))
-    await expect.element(popover.getByRole('alert')).toHaveTextContent('数据库只读')
+    await act(async () => finishSave(WRITE_FAILED))
+    await expect.element(popover.getByRole('alert')).toHaveTextContent('一致性安排没有改动。这次修改没能写进作品，请再试一次。')
     await expect.element(popover.getByRole('button', { name: '这是有意安排' })).toBeEnabled()
     expect(startWorkflow).not.toHaveBeenCalled()
   })
@@ -820,7 +959,7 @@ describe('写作此章弹层', () => {
     await act(async () => page.getByRole('button', { name: 'Write chapter 5' }).click())
     const popover = page.getByRole('dialog', { name: 'Options for this run' })
     await act(async () => popover.getByRole('button', { name: 'This is intentional' }).click())
-    await expect.element(popover.getByRole('alert')).toHaveTextContent(/^Could not save the consistency arrangement.$/)
+    await expect.element(popover.getByRole('alert')).toHaveTextContent(/^Could not save the consistency arrangement. Something unexpected went wrong. Try again.$/)
     expect(startWorkflow).not.toHaveBeenCalled()
   })
 
@@ -843,7 +982,7 @@ describe('写作此章弹层', () => {
 
   it('批量创作的预检里保存安排失败也写明原因，保存中不可再点', async () => {
     continuityProjections = DEAD_KEEPER
-    let finishSave: (result: { success: boolean; error?: string }) => void = () => {}
+    let finishSave: (result: typeof WRITE_FAILED) => void = () => {}
     exemptionSave = () => new Promise(resolve => { finishSave = resolve })
     await render(<BatchWriteDialog isOpen startChapterNumber={5} onClose={vi.fn()} />)
     const dialog = page.getByRole('dialog', { name: '批量创作' })
@@ -852,8 +991,8 @@ describe('写作此章弹层', () => {
     await expect.element(dialog.getByRole('region', { name: '一致性预检' })).toBeVisible()
     await act(async () => dialog.getByRole('button', { name: '这是有意安排' }).click())
     await expect.element(dialog.getByRole('button', { name: '这是有意安排' })).toBeDisabled()
-    await act(async () => finishSave({ success: false, error: '数据库只读' }))
-    await expect.element(dialog.getByRole('alert')).toHaveTextContent('数据库只读')
+    await act(async () => finishSave(WRITE_FAILED))
+    await expect.element(dialog.getByRole('alert')).toHaveTextContent('一致性安排没有改动。这次修改没能写进作品，请再试一次。')
     await expect.element(dialog.getByRole('button', { name: '这是有意安排' })).toBeEnabled()
     expect(startWorkflow).not.toHaveBeenCalled()
   })

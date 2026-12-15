@@ -92,7 +92,6 @@ export interface M05CharacterAssetVerificationInput extends Omit<M05CharacterAss
   receipt: M05CharacterAssetReceipt
 }
 
-/** The central schema runner owns this transaction and PRAGMA user_version. */
 export function applyM05CharacterAssets(db: Database.Database): void {
   if (!db.inTransaction) throw new Error('CHARACTER_ASSET_MIGRATION_TRANSACTION_REQUIRED')
   if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='character_identity_origins'").get()) {
@@ -152,7 +151,6 @@ function assertSafeDirectory(directory: string): void {
   }
 }
 
-/** Windows exposes junctions as reparse points; realpath differs even when lstat is not a symlink. */
 function isWindowsReparseDirectory(directory: string): boolean {
   if (process.platform !== 'win32') return false
   const normalize = (value: string) => path.normalize(value).replace(/^\\\\\\?\\/, '').toLowerCase()
@@ -221,10 +219,6 @@ function referenceOnlyReceipt(sourceRelativePath: string, candidateCharacterIds:
     disposition: 'reference-only', candidateCharacterIds }
 }
 
-/**
- * S04-only file capability. It reads exclusively through sourceSnapshot and writes
- * exclusively under stagingTargetRoot; no runtime locator or live DB is reachable.
- */
 export async function migrateM05CharacterAssets(input: M05CharacterAssetMigrationInput): Promise<M05CharacterAssetReceipt> {
   const root = path.resolve(input.stagingTargetRoot)
   const databasePath = path.resolve(input.stagingDatabasePath)

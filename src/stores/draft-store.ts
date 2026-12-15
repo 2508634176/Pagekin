@@ -1,19 +1,10 @@
-import { formatResourceUri } from '../shared/project-paths'
 import { parseResourceUri, resourceWriteAllowed } from '../shared/project-paths'
-import { readResourceContent } from '../services/resource-protocol'
-/**
- * 草稿状态管理 — 管理各章节草稿列表、定稿操作等
- *
- * 数据来源：drafts/ch{N}/index.json（md+json 分离方案）
- * .md 文件保持纯正文，元数据全部由 index.json 管理
- */
 import { create } from 'zustand'
 import { ipc } from '../services/ipc-client'
-import {
-  type DraftMeta,
-} from '../services/draft-index'
+import { ignoreFailure } from '../shared/ignore-failure'
+import type { DraftMeta } from '../../electron/repositories/draft-repository'
 import type { DraftStatus } from '../shared/draft-status'
-import type { AllInvokeChannels, ProjectSessionContext } from '../shared/ipc-channels'
+import type { ProjectSessionContext } from '../shared/ipc-channels'
 import {
   projectSessionContextFromProject,
   sameProjectPathKey,
@@ -23,7 +14,9 @@ import { useProjectStore } from './project-store'
 import { requireIpcSuccess } from '../services/ipc-result'
 import { countDraftUnits } from '../shared/draft-units'
 import { useEditorStore } from './editor-store'
-import { useLocaleStore } from './locale-store'
+import { currentInterfaceLocale } from './locale-store'
+import { authorError, catalogNote, caughtFailure } from '../i18n/app-errors'
+import { note, type Failure } from '../shared/failure'
 
 let loadAllDraftsRequestSequence = 0
 
@@ -49,17 +42,10 @@ function isDraftProjectSessionCurrent(projectSession: ProjectSessionContext): bo
   )
 }
 
-function toDraftMetas(list: AllInvokeChannels['db:draft-list']['return']): DraftMeta[] {
-  return list.map((m) => ({
-    ...m,
-    status: m.status as DraftStatus,
-    source: m.source as DraftMeta['source'],
-    fileName: `draft_v${m.version}.md`,
-    filePath: formatResourceUri({ kind: 'draft', id: m.id })
-  })).sort((a, b) => b.version - a.version)
+function toDraftMetas(list: DraftMeta[]): DraftMeta[] {
+  return [...list].sort((a, b) => b.version - a.version)
 }
 
-/** 直接读一章的草稿列表，不写入 store，不受 loadAllDrafts 请求序号影响。 */
 export async function fetchChapterDrafts(chapterNumber: number, projectSession: ProjectSessionContext): Promise<DraftMeta[]> {
   return toDraftMetas(await ipc.invokeWithProjectSession(projectSession, 'db:draft-list', chapterNumber, projectSession.projectPath))
 }
@@ -68,54 +54,36 @@ function staleProjectError(): { success: false; error: string } {
   return { success: false, error: '项目会话已变化，已拒绝继续操作' }
 }
 
-// ===== 类型定义 =====
-
-/** 单章下的草稿列表（key = chapterNumber） */
 export type DraftsByChapter = Record<number, DraftMeta[]>
 
 interface DraftState {
-  /** 各章草稿列表（内存缓存），key = chapterNumber */
   draftsByChapter: DraftsByChapter
-  /** 是否正在加载 */
   loading: boolean
-  /** Project whose data is currently bound to draftsByChapter. */
   dataProjectKey: string | null
-  /** Exact lease whose data is currently bound to draftsByChapter. */
   dataProjectSession: ProjectSessionContext | null
-  /** Project currently being loaded, if any. */
   loadingProjectKey: string | null
-  /** Exact lease currently loading, if known. */
   loadingProjectSession: ProjectSessionContext | null
 
-  // ===== Actions =====
-  /** Unbind old project data before publishing a newly opened project. */
   beginProjectLoad: (projectPath: string) => void
-  /** 重置为初始状态（项目关闭时由 ProjectService 调用） */
   reset: () => void
-  /** 加载某章的所有草稿 */
   loadChapterDrafts: (
     chapterNumber: number,
     expectedProjectPath?: string,
     expectedProjectSession?: ProjectSessionContext,
   ) => Promise<void>
-  /** 加载全部章节草稿（扫描 drafts/ 目录下所有 ch{NNN} 子目录） */
   loadAllDrafts: (
     expectedProjectPath?: string,
     expectedProjectSession?: ProjectSessionContext,
   ) => Promise<void>
 
-  /** 手动标记草稿状态（修稿/审稿后更新用） */
   markDraftStatus: (
     draftPath: string,
     chapterNumber: number,
     status: DraftStatus,
     expectedProjectSession?: ProjectSessionContext,
   ) => Promise<void>
-  /** 清除指定章节的缓存（下次访问时重新加载） */
   invalidateChapter: (chapterNumber: number) => void
-  /** 应用合并后的修稿，更新文件和各类状态 */
   applyMergedRevision: (
-    chapterDir: string,
     chapterNumber: number | undefined,
     filePath: string,
     revPath: string,
@@ -124,7 +92,7 @@ interface DraftState {
     expectedProjectPath: string,
     expectedProjectSession?: ProjectSessionContext,
   ) => Promise<{ success: boolean; receipt?: Awaited<ReturnType<typeof ipc.invoke<'db:revision-merge'>>>['receipt'];
-    error?: string; postCommitError?: string }>
+    failure?: Failure; postCommitError?: string }>
 }
 
 export const useDraftStore = create<DraftState>()((set, get) => ({
@@ -166,8 +134,7 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
     const projectPath = expectedProjectPath ?? project.path
     const requestId = loadAllDraftsRequestSequence
 
-    try {
-      // 直接调用后端 DB 获取列表，返回的结构已经转换为兼容的 DraftMeta 格式
+    await ignoreFailure(`chapter draft list unavailable: ${chapterNumber}`, async () => {
       const list = await ipc.invokeWithProjectSession(projectSession, 'db:draft-list', chapterNumber, projectPath)
       if (
         requestId !== loadAllDraftsRequestSequence
@@ -186,9 +153,7 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
         dataProjectKey: projectPath,
         dataProjectSession: projectSession,
       }))
-    } catch {
-      // 出错或不存在时跳过
-    }
+    })
   },
 
   loadAllDrafts: async (expectedProjectPath, expectedProjectSession) => {
@@ -218,13 +183,7 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
 
       for (const draft of drafts) {
         const chapterDrafts = newDraftsByChapter[draft.chapterNumber] ?? []
-        chapterDrafts.push({
-          ...draft,
-          status: draft.status as DraftStatus,
-          source: draft.source as DraftMeta['source'],
-          fileName: `draft_v${draft.version}.md`,
-          filePath: formatResourceUri({ kind: 'draft', id: draft.id })
-        })
+        chapterDrafts.push(draft)
         newDraftsByChapter[draft.chapterNumber] = chapterDrafts
       }
 
@@ -275,10 +234,9 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
         undefined,
         project.path,
       ),
-      '更新草稿状态',
+      ['更新草稿状态', 'update the draft status', '草稿の状態の更新'],
     )
     if (!isDraftProjectSessionCurrent(projectSession)) return
-    // 重新加载该章草稿以刷新缓存
     await get().loadChapterDrafts(chapterNumber, project.path, projectSession)
   },
 
@@ -291,7 +249,6 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
   },
 
   applyMergedRevision: async (
-    chapterDir,
     chapterNumber,
     filePath,
     revPath,
@@ -300,15 +257,12 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
     expectedProjectPath,
     expectedProjectSession,
   ) => {
-    void chapterDir // Compatibility argument; typed DB identities now determine the merge target.
     let committedReceipt: Awaited<ReturnType<typeof ipc.invoke<'db:revision-merge'>>>['receipt'] | undefined
     try {
       const projectSession = currentDraftProjectSession(expectedProjectPath, expectedProjectSession)
       if (!projectSession) {
-        return { success: false, error: '项目已切换，已拒绝跨项目合并' }
+        return { success: false, failure: { note: catalogNote('error.mergeProjectSwitched') } }
       }
-      // 必须在第一次 await 前冻结标签；否则动态导入/身份解析期间的新输入
-      // 会被误当成提交基准，并在完成回执到达时被覆盖。
       const editorState = useEditorStore.getState()
       const targetTab = editorState.tabs.find(t =>
         t.projectKey === expectedProjectPath && t.filePath === filePath
@@ -323,8 +277,8 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
       const draftResource = parseResourceUri(filePath)
       const revisionResource = parseResourceUri(revPath)
       if (!resourceWriteAllowed(filePath) || draftResource?.kind !== 'draft'
-        || revisionResource?.kind !== 'revision' || revisionResource.legacy) {
-        return { success: false, error: '资源只读或无法确定草稿与修订身份' }
+        || revisionResource?.kind !== 'revision') {
+        return { success: false, failure: { note: catalogNote('error.mergeTargetUnresolved') } }
       }
       const targetDraftId = draftResource.id
       const revisionId = revisionResource.id
@@ -342,7 +296,7 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
           },
           expectedProjectPath,
         ),
-        '提交合并后的修订稿',
+        ['提交合并后的修订稿', 'submit the merged revision', '統合した改稿の確定'],
       )
       committedReceipt = merged.receipt
       if (!isDraftProjectSessionCurrent(projectSession)) {
@@ -372,7 +326,6 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
         const definition = createReviewOnlyWorkflow({
           projectPath: expectedProjectPath,
           chapterNumber: merged.receipt.chapterNumber,
-          chapterTitle: `第${merged.receipt.chapterNumber}章`,
           draftPath: filePath,
           draftContent: mergedText,
           sourceDraft: { id: merged.receipt.targetDraftId, chapterNumber: merged.receipt.chapterNumber,
@@ -383,35 +336,16 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
         definition.onStarted = started
         await Promise.race([admission, useWorkflowStore.getState().startWorkflow(definition, false).then(runId => {
           const run = useWorkflowStore.getState().history.find(item => item.id === runId)
-          if (run?.status === 'failed') throw new Error(run.error)
+          if (run?.status === 'failed') throw authorError(currentInterfaceLocale(), run.failure ?? { note: note('合并后复验没有启动。', 'The post-merge recheck did not start.', 'マージ後の再検証を開始できませんでした。') })
         })])
       }
 
       return { success: true, receipt: committedReceipt }
     } catch (e) {
       if (committedReceipt) return { success: true, receipt: committedReceipt, postCommitError: String(e) }
-      // 交出 message 而不是 String(e)：再套一层「Error: 」会盖住 Electron 的通道前缀，显示处就认不出主进程的错误码。
-      return { success: false, error: e instanceof Error ? e.message : String(e) }
+      return { success: false, failure: caughtFailure(e) }
     }
   },
 }))
 
-// ===== 辅助工具导出 =====
-
-/**
- * 读取草稿文件正文（委托给 resource-protocol 统一路由）
- * @deprecated 建议直接使用 readResourceContent()
- */
-export async function readDraftBody(
-  filePath: string,
-  expectedProjectPath: string,
-  expectedProjectSession?: ProjectSessionContext,
-): Promise<string> {
-  const projectSession = currentDraftProjectSession(expectedProjectPath, expectedProjectSession)
-  if (!projectSession) throw new Error(useLocaleStore.getState().text('读取草稿时缺少匹配的冻结项目会话', 'The draft was not read because the book session changed.'))
-
-  const content = await readResourceContent(filePath, projectSession)
-  return isDraftProjectSessionCurrent(projectSession) ? content : ''
-}
-
-export type { DraftMeta, DraftStatus }
+export type { DraftStatus }

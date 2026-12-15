@@ -26,8 +26,8 @@ export function planningTargetInstruction(kind: 'outline' | 'blueprint', targetU
   const english = language === 'en-US'
   const field = kind === 'outline' ? english ? 'outline body' : '大纲正文' : english ? 'keyEvents narrative' : 'keyEvents 叙述'
   return english
-    ? `Aim for about ${targetUnits} words per chapter in the ${field}. This is a soft target, excluding JSON, field names, identities and relationship metadata. Complete content above or below the target is accepted; do not truncate content to meet it. Keep supporting fields concise.`
-    : `每章${field}目标约 ${targetUnits} 字。此值是软目标，不包括 JSON、字段名、身份及关系元数据。完整内容可以高于或低于目标，不得为凑字数截断内容。辅助字段可简写。`
+    ? `Aim for about ${targetUnits} words per chapter in the ${field}. This is a soft target, excluding JSON, field names, identities and relationship metadata. Complete content above or below the target is accepted; do not truncate content to meet it. Keep supporting fields${kind === 'blueprint' ? ' other than title' : ''} concise.`
+    : `每章${field}目标约 ${targetUnits} 字。此值是软目标，不包括 JSON、字段名、身份及关系元数据。完整内容可以高于或低于目标，不得为凑字数截断内容。${kind === 'blueprint' ? '除 title 外，' : ''}辅助字段可简写。`
 }
 
 export const PLOT_OUTLINE_PROTOCOL = 'chapter-outline-v3'
@@ -55,13 +55,10 @@ export interface PlotOutlineRecovery {
   sourceHandle: MainGenerationRunHandle
   leaseEpoch: string
   draft: string
+  rejectedReply: string | null
   completeChapters: number[]
   writeState: { kind: 'ready' } | { kind: 'blocked'; reason: 'in-flight' | 'source-changed' | 'author-saved' | 'source-invalid' }
   saved: PlotOutlineAuthorEditReceipt | null
-  /**
-   * 本批生成完的整段内容现在原样在正式大纲里。来源变了以后，正常保存过的一批与正式保存被拒的一批在游标和写回状态上一模一样，
-   * 只有看正式大纲才知道作者要不要从本批起始章重新生成；只比章号不够，重写已有的章时旧大纲早就写到了那里。
-   */
   inFormalOutline: boolean
 }
 export interface PlotOutlineSource {
@@ -72,7 +69,6 @@ export type PlotOutlineCursor =
   | { kind: 'request'; chapterNumber: number; attempt: PlotOutlineAttemptKind }
   | { kind: 'accept'; chapterNumber: number; artifactIds: string[]; text: string }
   | { kind: 'complete' }
-  /** source-invalid：开跑时冻结的大纲按现行规则无效（升级前开跑、章节乱序或重复），只能读出与复制，不能续写或写回。 */
   | { kind: 'stopped'; chapterNumber: number; reason: 'in-flight' | 'unknown-completion' | 'attempts-exhausted' | 'source-invalid' }
 export interface PlotOutlineProgress {
   protocol: typeof PLOT_OUTLINE_PROTOCOL
@@ -81,7 +77,6 @@ export interface PlotOutlineProgress {
   targetUnits: number
   cursor: PlotOutlineCursor
   sourceExpected: ProjectCoreSynopsisExpected
-  /** 冻结大纲按现行规则无效（cursor 为 stopped/source-invalid）时为 null：没有可续写的前缀。 */
   confirmedPrefix: string | null
   composition: VisibleCompositionReceipt | null
 }
@@ -176,7 +171,8 @@ export function derivePlotOutlineCursor(range: PlotOutlineRange, acceptedCount: 
     const attempt = matching[0]!
     if (attempt.status === 'reserved' || attempt.status === 'dispatch-marked') return { kind: 'stopped', chapterNumber: chapter, reason: 'in-flight' }
     if (attempt.finishReason !== 'stop' && attempt.finishReason !== 'length') return { kind: 'stopped', chapterNumber: chapter, reason: 'unknown-completion' }
-    if (attempt.finishReason === 'stop' && attempt.artifact && validPlotOutlineEntry(attempt.artifact.text, chapter))
+    if (attempt.finishReason === 'stop' && attempt.artifact && validPlotOutlineEntry(attempt.artifact.text, chapter)
+      && !attempt.artifact.text.split('\n').some(line => isPlotOutlineCoverageNote(line.trimEnd())))
       return { kind: 'accept', chapterNumber: chapter, artifactIds: [attempt.artifact.artifactId], text: attempt.artifact.text }
   }
   return { kind: 'stopped', chapterNumber: chapter, reason: 'attempts-exhausted' }
@@ -191,13 +187,11 @@ const COVERAGE_NOTE: Record<WritingLanguage, (coveredTo: string, totalChapters: 
   'en-US': (coveredTo, totalChapters) => `> This outline covers chapters 1-${coveredTo} of ${totalChapters}; the remaining chapters will be generated in later batches.`,
 }
 
-/** 分批生成没写满全书时，应用写在大纲末尾的覆盖说明。写入、续批校验与清理旧说明都从这一句出发。 */
 export function plotOutlineCoverageNote(coveredTo: number, totalChapters: number, writingLanguage: WritingLanguage): string {
   return COVERAGE_NOTE[writingLanguage](String(coveredTo), String(totalChapters))
 }
 
 const NUMBER_SLOT = '\u0000'
-/** 任意章数的一行覆盖说明，由 COVERAGE_NOTE 生成：改措辞时清理与识别随之更新。 */
 const COVERAGE_NOTE_LINE = new RegExp(`^(?:${Object.values(COVERAGE_NOTE)
   .map(note => note(NUMBER_SLOT, NUMBER_SLOT).replace(/[.*+?^${}()|[\]\\]/gu, '\\$&').replaceAll(NUMBER_SLOT, '\\d+'))
   .join('|')})$`, 'u')
@@ -212,14 +206,12 @@ export function renderPlotOutlineSynopsis(body: string, coveredTo: number, expec
   return `# ${english ? 'Plot Outline' : '情节大纲'}\n\n${joinPlotOutlineEntries(body, tail)}`.trim()
 }
 
-/** 正式大纲里决定一批范围能否开跑、会替换哪几章的三项事实；主进程 begin 时取自 project_core。 */
 export type PlotOutlineRangeSource = Pick<ProjectCoreSynopsisExpected, 'synopsis' | 'totalChapters' | 'writingLanguage'>
 
-/** 章节条目要按章号严格递增：同一章出现两次，或作者调乱了顺序，按位置截取的前缀与尾部会丢章或重复。 */
 export type PlotOutlineOrderIssue = { kind: 'duplicate'; chapter: number } | { kind: 'unordered' }
 
 function chapterOrderIssue(entries: ReturnType<typeof headings>): PlotOutlineOrderIssue | null {
-  let reach = -1 // 第 0 章（序章）也是合法章号
+  let reach = -1
   for (const entry of [...entries].sort((left, right) => left.from - right.from)) {
     if (entry.from <= reach) return { kind: 'duplicate', chapter: entry.from }
     reach = Math.max(reach, entry.to)
@@ -231,7 +223,6 @@ export function plotOutlineOrderIssue(synopsis: string): PlotOutlineOrderIssue |
   return chapterOrderIssue(headings(synopsis))
 }
 
-/** 开跑时冻结的大纲来源无效、任务不能续写时给作者的说明；恢复稿入口与「断点续写」共用同一份措辞。 */
 export function plotOutlineSourceInvalidText(synopsis: string, locale: Locale): string {
   const t = (zh: string, en: string) => locale === 'en-US' ? en : zh
   const issue = plotOutlineOrderIssue(synopsis)
@@ -244,34 +235,100 @@ export function plotOutlineSourceInvalidText(synopsis: string, locale: Locale): 
 }
 
 export function plotOutlineConfirmedPrefix(expected: PlotOutlineRangeSource, range: PlotOutlineRange): string {
+  return confirmedOutline(expected, range).prefix
+}
+
+function confirmedOutline(expected: PlotOutlineRangeSource, range: PlotOutlineRange): { source: PlotOutlineRangeSource; prefix: string } {
+  try { return { source: expected, prefix: documentConfirmedPrefix(expected, range) } } catch (error) {
+    const appended = withAuthorAppendedChapters(expected)?.source
+    if (!appended) throw error
+    return { source: appended, prefix: documentConfirmedPrefix(appended, range) }
+  }
+}
+
+function appendAfterCoverage(accepted: PlotOutlineRangeSource, covered: number, body: string, to: number): string {
+  const tail = (chapter: number) => chapter < accepted.totalChapters ? plotOutlineCoverageNote(chapter, accepted.totalChapters, accepted.writingLanguage) : ''
+  return [accepted.synopsis.slice(0, -tail(covered).length).trimEnd(), body.trim(), tail(to)].filter(Boolean).join('\n\n')
+}
+
+type ContinuableDocument =
+  | { source: PlotOutlineRangeSource; via: 'as-is' | 'trailing-note' }
+  | { source: PlotOutlineRangeSource; via: 'middle-note'; covered: number }
+
+function withAuthorAppendedChapters(source: PlotOutlineRangeSource): ContinuableDocument | null {
+  const note = (chapter: number) => plotOutlineCoverageNote(chapter, source.totalChapters, source.writingLanguage)
+  const text = source.synopsis.replaceAll('\r\n', '\n').trimEnd()
+  const all = headings(text), lastChapter = lastEntryChapter(all)
+  const trailing = all.find(entry => entry.to < lastChapter && text.endsWith(`\n\n${note(entry.to)}`))
+  const middle = splitAuthorAppendedChapters(source, text, null)
+  if (middle) return { ...middle, via: 'middle-note' }
+  const fromTrailing = trailing ? splitAuthorAppendedChapters(source, text.slice(0, -note(trailing.to).length).trimEnd(), trailing) : null
+  return fromTrailing && { source: fromTrailing.source, via: 'trailing-note' }
+}
+
+function splitAuthorAppendedChapters(source: PlotOutlineRangeSource, text: string, trailing: { to: number } | null): { source: PlotOutlineRangeSource; covered: number } | null {
+  const note = (chapter: number) => plotOutlineCoverageNote(chapter, source.totalChapters, source.writingLanguage)
+  const entries = headings(text)
+  for (let index = entries.length - 1; index > 0; index--) {
+    const covered = entries[index].from - 1
+    if (trailing && covered !== trailing.to) continue
+    const head = text.slice(0, entries[index].index).trimEnd()
+    const base = { ...source, synopsis: trailing ? `${head}\n\n${note(covered)}` : head }
+    if (!base.synopsis.endsWith(note(covered))) continue
+    const appended = entries.slice(index)
+    const chapters = appended.map((entry, offset) => text.slice(entry.index, appended[offset + 1]?.index).trim())
+    const last = covered + appended.length
+    if (covered < 1 || last > source.totalChapters || lastEntryChapter(headings(base.synopsis)) !== covered || !appended.every((entry, offset) => entry.from === covered + 1 + offset
+      && validPlotOutlineEntry(chapters[offset], entry.from) && !/本大纲未完成|This outline is incomplete/u.test(chapters[offset]))) return null
+    try {
+      documentConfirmedPrefix(base, { from: covered + 1, to: covered + 1 })
+      return { source: { ...source, synopsis: appendAfterCoverage(base, covered, chapters.join('\n\n'), last) }, covered }
+    } catch { return null }
+  }
+  return null
+}
+
+function contiguousChaptersEnd(entries: ReturnType<typeof headings>): number | null {
+  let next = entries[0]?.from === 0 ? 0 : 1
+  for (const entry of entries) {
+    if (entry.from !== next || entry.to < entry.from) return null
+    next = entry.to + 1
+  }
+  return next
+}
+
+export function plotOutlineCoversBook(source: Pick<PlotOutlineRangeSource, 'synopsis' | 'totalChapters'>): boolean {
+  const entries = headings(source.synopsis), next = contiguousChaptersEnd(entries)
+  return next !== null && next > 1 && next > source.totalChapters
+    && entries.every((entry, index) => source.synopsis.slice(entry.end, entries[index + 1]?.index).split('\n')
+      .some(line => line.trim() && !isPlotOutlineCoverageNote(line.trim())))
+}
+
+export function plotOutlineLastEntryText(synopsis: string): string {
+  return synopsis.slice(headings(synopsis).at(-1)?.index ?? 0)
+}
+
+function documentConfirmedPrefix(expected: PlotOutlineRangeSource, range: PlotOutlineRange): string {
   const entries = headings(expected.synopsis)
   if (chapterOrderIssue(entries)) throw new Error('GENERATION_PLOT_OUTLINE_PREFIX_INVALID')
   if (entries.some(entry => entry.from < range.from && entry.to >= range.from || entry.from <= range.to && entry.to > range.to))
     throw new Error('GENERATION_PLOT_OUTLINE_PREFIX_INVALID')
   if (range.from === 1) return ''
   const before = entries.filter(entry => entry.to < range.from)
-  // 开头的第 0 章（序章）是合法前缀；chapterOrderIssue 已保证它只出现一次且在最前。
-  let next = before[0]?.from === 0 ? 0 : 1
-  for (const entry of before) {
-    if (entry.from !== next || entry.to < entry.from) throw new Error('GENERATION_PLOT_OUTLINE_PREFIX_INVALID')
-    next = entry.to + 1
-  }
-  if (next !== range.from || !before.length) throw new Error('GENERATION_PLOT_OUTLINE_PREFIX_INVALID')
+  if (contiguousChaptersEnd(before) !== range.from || !before.length) throw new Error('GENERATION_PLOT_OUTLINE_PREFIX_INVALID')
   const following = entries.find(entry => entry.from >= range.from)
   if (following) return expected.synopsis.slice(before[0].index, following.index).trim()
   const title = `# ${expected.writingLanguage === 'en-US' ? 'Plot Outline' : '情节大纲'}\n\n`
   const suffix = renderPlotOutlineSynopsis('', range.from - 1, expected).slice(title.length)
-  if (!expected.synopsis.startsWith(title) || !suffix || !expected.synopsis.endsWith(suffix)) throw new Error('GENERATION_PLOT_OUTLINE_PREFIX_INVALID')
-  const prefix = expected.synopsis.slice(title.length, -suffix.length).trim()
-  if (!prefix || renderPlotOutlineSynopsis(prefix, range.from - 1, expected) !== expected.synopsis) throw new Error('GENERATION_PLOT_OUTLINE_PREFIX_INVALID')
-  return prefix
+  if (!suffix) throw new Error('GENERATION_PLOT_OUTLINE_PREFIX_INVALID')
+  const head = expected.synopsis.slice(0, before[0].index), entriesText = expected.synopsis.slice(before[0].index)
+  const chapters = entriesText.slice(0, -suffix.length).trimEnd()
+  if (`${chapters}
+
+${suffix}` !== entriesText) throw new Error('GENERATION_PLOT_OUTLINE_PREFIX_INVALID')
+  return `${head.startsWith(title) ? head.slice(title.length) : head}${chapters}`.trim()
 }
 
-/**
- * 这一批交给主进程会怎样：invalid 为 begin 时 plotOutlineConfirmedPrefix 会拒绝；overwrite 为替换已有的第 from–to 章
- * （没有按章标题时 whole 为整份替换），其余章节由 renderPlotOutlineRange 原样保留，prologue 为开头有第 0 章序章（同样保留）；
- * continue 为紧接已有章节往后写，after 为 0 即接在序章之后。
- */
 export type PlotOutlineRangeEffect =
   | { kind: 'invalid'; lastChapter: number; hasEntries: boolean; orderIssue: PlotOutlineOrderIssue | null }
   | { kind: 'new' }
@@ -290,7 +347,6 @@ export function plotOutlineRangeEffect(source: PlotOutlineRangeSource, range: Pl
   return { kind: 'overwrite', whole: false, from: replaced[0].from, to: replaced[replaced.length - 1].to, lastChapter, prologue }
 }
 
-/** 已有大纲按章标题写到的最后一章；没有按章标题时为 null。只有第 0 章序章时为 0。 */
 export function plotOutlineLastChapter(synopsis: string): number | null {
   const entries = headings(synopsis)
   return entries.length ? lastEntryChapter(entries) : null
@@ -300,33 +356,61 @@ function lastEntryChapter(entries: ReturnType<typeof headings>): number {
   return entries.reduce((last, entry) => Math.max(last, entry.to), 0)
 }
 
-/** 下一批的默认起始章：已有大纲能紧接着往后写时取最后一章的下一章，否则从第 1 章起。 */
 export function plotOutlineNextChapter(source: PlotOutlineRangeSource): number {
   const next = lastEntryChapter(headings(source.synopsis)) + 1
   return next > 1 && next <= source.totalChapters && plotOutlineRangeEffect(source, { from: next, to: next }).kind === 'continue' ? next : 1
 }
 
-/**
- * 去掉末尾应用写的覆盖说明（章数不限：大纲改过章数或删过章节后留下的旧说明），可连续多条，说明不会是第一行。
- * 逐行从末尾往前看，不用跨行正则：大量空行时正则回溯按平方增长。
- */
-function stripStaleCoverageNotes(text: string): string {
-  let rest = text
-  for (let cut = rest.lastIndexOf('\n'); cut >= 0 && isPlotOutlineCoverageNote(rest.slice(cut + 1)); cut = rest.lastIndexOf('\n')) {
-    rest = rest.slice(0, cut).trimEnd()
-  }
-  return rest
+function trailingBlockCount(text: string, block: string): number {
+  const blocks = text.split(/\n[ \t\r]*\n/).map(item => item.replace(/^(?:[ \t\r]*\n)+/, '').trimEnd()).filter(Boolean)
+  let count = 0
+  while (blocks.at(-1 - count) === block) count++
+  return count
 }
 
-/** 去掉第一个章节标题之前的那一行标准标题（可能写在作者前言之后、可能是 CRLF 换行）；其余前置文字原样保留。 */
+export function withPlotOutlineCoverageNote(synopsis: string, to: number, progress: PlotOutlineProgress, opened: PlotOutlineProgress = progress): string {
+  const expected = progress.sourceExpected
+  const title = renderPlotOutlineSynopsis('', expected.totalChapters, expected)
+  const note = (chapter: number) => plotOutlineCoverageNote(chapter, expected.totalChapters, expected.writingLanguage)
+  const draft = recoveryDraft(opened)
+  const drafted = note(Math.max(lastEntryChapter(headings(draft.text)), draft.to))
+  const draftedCount = trailingBlockCount(draft.text, drafted)
+  let text = synopsis.trimEnd()
+  if (draftedCount >= 1 && trailingBlockCount(text, drafted) >= draftedCount) text = text.slice(0, text.lastIndexOf(drafted)).trimEnd()
+  return text + renderPlotOutlineSynopsis('', to, expected).slice(title.length)
+}
+
 function stripStandardTitle(text: string, title: string): string {
   const firstEntry = headings(text)[0]?.index ?? text.length
   return text.slice(0, firstEntry).replace(new RegExp(`^${title}[\\t \\r]*(?:\\n|$)(?:[\\t \\r]*\\n)*`, 'mu'), '') + text.slice(firstEntry)
 }
 
-/** Replace only the explicitly committed chapter range; keep the surrounding source text. */
-export function renderPlotOutlineRange(body: string, range: PlotOutlineRange, expected: PlotOutlineRangeSource): string {
-  plotOutlineConfirmedPrefix(expected, range)
+function continuableDocument(source: PlotOutlineRangeSource): ContinuableDocument | null {
+  const next = lastEntryChapter(headings(source.synopsis)) + 1
+  try { documentConfirmedPrefix(source, { from: next, to: next }); return { source, via: 'as-is' } } catch { return withAuthorAppendedChapters(source) }
+}
+
+function rewritesCoverageBoundary(original: ContinuableDocument | null, range: PlotOutlineRange): original is Extract<ContinuableDocument, { via: 'middle-note' }> {
+  return original?.via === 'middle-note' && range.from <= original.covered && original.covered <= range.to
+}
+
+export function renderPlotOutlineRange(body: string, range: PlotOutlineRange, expected: PlotOutlineRangeSource, runRange: PlotOutlineRange = range): string {
+  const original = continuableDocument(expected)
+  if (rewritesCoverageBoundary(original, runRange)) return writePlotOutlineRange(body, range, original.source)
+  const written = writePlotOutlineRange(body, range, expected)
+  if (!original || original.via === 'as-is') return written
+  const result = { ...expected, synopsis: written }
+  return continuableDocument(result) || plotOutlineCoversBook(result) ? written : writePlotOutlineRange(body, range, original.source)
+}
+
+function plotOutlineRangeWrites(body: string, range: PlotOutlineRange, expected: PlotOutlineRangeSource, runRange: PlotOutlineRange): string[] {
+  const original = continuableDocument(expected)
+  if (rewritesCoverageBoundary(original, runRange)) return [writePlotOutlineRange(body, range, original.source)]
+  return [writePlotOutlineRange(body, range, expected), ...original && original.via !== 'as-is' ? [writePlotOutlineRange(body, range, original.source)] : []]
+}
+
+function writePlotOutlineRange(body: string, range: PlotOutlineRange, expected: PlotOutlineRangeSource): string {
+  const accepted = confirmedOutline(expected, range).source
   const entries = headings(expected.synopsis)
   if (!entries.length) return renderPlotOutlineSynopsis(body, range.to, expected)
   const start = entries.find(entry => entry.from >= range.from)
@@ -338,18 +422,17 @@ export function renderPlotOutlineRange(body: string, range: PlotOutlineRange, ex
     if (after) return `${before}${body.trim()}\n\n${expected.synopsis.slice(after.index)}`
     return `${before}${body.trim()}${suffix ? `\n\n${suffix}` : ''}`
   }
-  // 已有章节都在第 1 章之前，只能是第 0 章序章：作者原文逐字留在前面、新章接在后面，按续批要求的形式重建标准标题与覆盖说明。
-  // 自定义顶层标题与其他前置文字一样算作者原文保留；原有的标准标题行和应用写的旧覆盖说明不再带入。
   if (range.from === 1) {
-    const authored = stripStaleCoverageNotes(stripStandardTitle(expected.synopsis.trim(), title.trim()))
+    const authored = stripStandardTitle(expected.synopsis.trim(), title.trim())
     return renderPlotOutlineSynopsis(joinPlotOutlineEntries(authored, body), range.to, expected)
   }
-  return renderPlotOutlineSynopsis(joinPlotOutlineEntries(plotOutlineConfirmedPrefix(expected, range), body), range.to, expected)
+  return appendAfterCoverage(accepted, range.from - 1, body, range.to)
 }
 
 export function validPlotOutlineAuthorPrefix(synopsis: string, progress: Pick<PlotOutlineProgress, 'range' | 'sourceExpected' | 'confirmedPrefix'>, range: PlotOutlineRange): boolean {
   if (!range || range.from !== progress.range.from || !Number.isSafeInteger(range.to) || range.to < range.from || range.to > progress.range.to) return false
   const expected = progress.sourceExpected
+  try { plotOutlineConfirmedPrefix(expected, range) } catch { return false }
   const all = headings(synopsis), entries = all.filter(entry => entry.from >= range.from && entry.from <= range.to)
   if (entries.length !== range.to - range.from + 1) return false
   const after = all.find(entry => entry.from > range.to)
@@ -359,38 +442,61 @@ export function validPlotOutlineAuthorPrefix(synopsis: string, progress: Pick<Pl
   const authored = synopsis.slice(entries[0].index, end).trim()
   const authoredEntries = headings(authored)
   return authoredEntries.every((entry, index) => validPlotOutlineEntry(authored.slice(entry.index, authoredEntries[index + 1]?.index).trim(), range.from + index))
-    && renderPlotOutlineRange(authored, range, expected) === synopsis
+    && plotOutlineRangeWrites(authored, range, expected, progress.range).includes(synopsis)
 }
 
 export function plotOutlineSourceInvalid(progress: Pick<PlotOutlineProgress, 'cursor'>): boolean {
   return progress.cursor.kind === 'stopped' && progress.cursor.reason === 'source-invalid'
 }
 
-export function plotOutlineRecoveryDraft(progress: PlotOutlineProgress, failedCandidate?: string): string {
-  // 来源无效时拼不回正式大纲，只留已生成的章节与失败的候选供复制。
-  if (plotOutlineSourceInvalid(progress)) return joinPlotOutlineEntries(progress.composition?.text ?? '', failedCandidate ?? '')
+function mergedEntryCutAt(synopsis: string, chapter: number) {
+  return headings(synopsis).find(entry => entry.from <= chapter && entry.to > chapter)
+}
+
+export function plotOutlineRecoveryDraft(progress: PlotOutlineProgress): string {
+  return recoveryDraft(progress).text
+}
+
+function recoveryDraft(progress: PlotOutlineProgress): { text: string; to: number } {
+  if (plotOutlineSourceInvalid(progress)) return { text: progress.composition?.text ?? '', to: 0 }
   const completed = progress.composition?.chapters?.length ?? 0
   const chapter = progress.range.from + completed
   let body = progress.composition?.text ?? ''
+  let to = Math.min(chapter, progress.range.to)
+  const heading = progress.sourceExpected.writingLanguage === 'en-US' ? `## Chapter ${chapter}:` : `## 第${chapter}章：`
   if (progress.cursor.kind === 'accept') body = joinPlotOutlineEntries(body, progress.cursor.text)
   else if (progress.cursor.kind !== 'complete') {
-    const heading = progress.sourceExpected.writingLanguage === 'en-US' ? `## Chapter ${chapter}: ` : `## 第${chapter}章：`
-    body = joinPlotOutlineEntries(body, failedCandidate?.trim() || `${heading}\n`)
+    if (completed) to = chapter - 1
+    else body = heading
   }
-  return renderPlotOutlineRange(body, { from: progress.range.from, to: Math.min(chapter, progress.range.to) }, progress.sourceExpected)
+  const group = mergedEntryCutAt(progress.sourceExpected.synopsis, to)
+  if (group) {
+    if (completed && (progress.cursor.kind === 'stopped' || progress.cursor.kind === 'request')) body = joinPlotOutlineEntries(body, heading)
+    to = Math.min(group.to, progress.range.to)
+  }
+  return { text: renderPlotOutlineRange(body, { from: progress.range.from, to }, progress.sourceExpected, progress.range), to }
 }
 
-/** 开头的第 0 章序章条目（到下一章标题或末尾的覆盖说明为止）；没有序章时为空串。 */
 function plotOutlinePrologue(synopsis: string): string {
   const [first, second] = headings(synopsis)
   if (first?.from !== 0 || first.to !== 0) return ''
-  return stripStaleCoverageNotes(synopsis.slice(first.index, second?.index).trim())
+  return synopsis.slice(first.index, second?.index).trim()
+}
+
+function modelConfirmedPrefix(prefix: string, expected: PlotOutlineRangeSource, range: PlotOutlineRange): string {
+  const following = headings(expected.synopsis).find(entry => entry.from >= range.from)
+  if (!following) return prefix
+  const before = continuableDocument({ ...expected, synopsis: expected.synopsis.slice(0, following.index).replaceAll('\r\n', '\n').trimEnd() })
+  const covered = before?.via === 'as-is' ? range.from - 1 : before?.via === 'middle-note' ? before.covered : null
+  if (covered === null) return prefix
+  const boundary = headings(prefix).find(entry => entry.from === covered + 1)?.index ?? prefix.length
+  const noteStart = prefix.slice(0, boundary).trimEnd().length - plotOutlineCoverageNote(covered, expected.totalChapters, expected.writingLanguage).length
+  return boundary < prefix.length ? prefix.slice(0, noteStart) + prefix.slice(boundary) : prefix.slice(0, noteStart).trimEnd()
 }
 
 export function plotOutlineRequestContract(progress: PlotOutlineProgress, chapter: number, attempt: PlotOutlineAttemptKind): string {
   if (progress.confirmedPrefix === null) throw new Error('GENERATION_PLOT_OUTLINE_PREFIX_INVALID')
-  // 从第 1 章起的一批没有已确认前缀，但序章原样保留在最前（renderPlotOutlineRange），模型写第 1 章时要看到它。
-  const accepted = progress.range.from === 1 ? plotOutlinePrologue(progress.sourceExpected.synopsis) : progress.confirmedPrefix
+  const accepted = progress.range.from === 1 ? plotOutlinePrologue(progress.sourceExpected.synopsis) : modelConfirmedPrefix(progress.confirmedPrefix, progress.sourceExpected, progress.range)
   const prefix = joinPlotOutlineEntries(accepted, progress.composition?.text ?? '')
   const english = progress.sourceExpected.writingLanguage === 'en-US'
   return english

@@ -22,13 +22,12 @@ import { readWritableChapters } from '../../services/authoritative-chapter-seque
 import { ipc } from '../../services/ipc-client'
 import { assertPlanningActionRange, DEFAULT_PLANNING_ACTION_CHAPTERS, DEFAULT_PLANNING_TARGET_UNITS, parsePlanningTargetUnits, PLANNING_ACTION_CHAPTER_LIMIT, PLANNING_TARGET_UNITS_LIMIT } from '../../shared/plot-outline-contract'
 import { displayedErrorMessage } from '../../i18n/app-errors'
+import { pluralEn } from '../../shared/plural-en'
 
 export interface DirectoryConfigProps {
   isOpen: boolean
   onClose: () => void
-  /** 已有蓝图章节数（影响「追加」模式的默认值） */
   existingCount: number
-  /** 返回是否已启动；作者在确认环节取消时返回 false，对话框保持原样、不提示。 */
   onConfirm: (params: DirectoryWorkflowParams) => Promise<boolean>
 }
 
@@ -63,18 +62,12 @@ async function readHighestBlueprintChapter(
 }
 
 
-/**
- * 生成章节蓝图对话框的表单：范围、每章目标、追加或覆盖、节奏指导、继续未完成的范围、重试角色同步。
- * 生成蓝图对话框用它；没有打开作品时返回 null。
- */
 export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfirm }: DirectoryConfigProps) {
   const text = useLocaleStore(s => s.text)
   const locale = useLocaleStore(s => s.locale)
   const currentProject = useProjectStore(s => s.currentProject)
 
-  // 范围选择
   const [rangeMode, setRangeMode] = useState<'front' | 'range' | 'full'>('front')
-  // 覆盖/追加模式选择 (仅当 existingCount > 0 时有效)
   const [overwriteMode, setOverwriteMode] = useState<'append' | 'full'>('append')
 
   const [frontN, setFrontN] = useState<number | ''>(DEFAULT_PLANNING_ACTION_CHAPTERS)
@@ -82,7 +75,6 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
   const [rangeEnd, setRangeEnd] = useState<number | ''>(existingCount + DEFAULT_PLANNING_ACTION_CHAPTERS)
   const [targetUnits, setTargetUnits] = useState(String(DEFAULT_PLANNING_TARGET_UNITS))
   const [preferenceLoading, setPreferenceLoading] = useState(true)
-  // 节奏指导
   const [pacingGuidance, setPacingGuidance] = useState('')
   const [isConfirming, setIsConfirming] = useState(false)
   const [launchError, setLaunchError] = useState<string | null>(null)
@@ -97,7 +89,6 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
   const [directoryCatalog, setDirectoryCatalog] = useState<DirectoryGenerationCatalog>({ progress: [], diagnostics: [] })
   const [progressError, setProgressError] = useState<string | null>(null)
   const [progressSessionKey, setProgressSessionKey] = useState('')
-  // 范围默认值按哪次打开、从哪一章接着算出；这两者没变时（取消确认或启动失败后重开）保留作者填的起止章。
   const rangeDefaultsFor = useRef<string | null>(null)
   useEffect(() => {
     if (!isOpen) return
@@ -136,6 +127,7 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
         setRecoveryError(text(
           '项目会话已切换，无法读取角色同步待办。',
           'The project session changed, so pending character syncs cannot be loaded.',
+          'プロジェクトのセッションが切り替わり、人物の同期待ち項目を読み込めません。',
         ))
         setIsRecoveryLoading(false)
         return
@@ -237,7 +229,7 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
       if (!isProjectSessionCurrent(projectSession)) return
       setPendingCharacterSyncs(remaining)
       setRecoveryError(null)
-      toast.info(text('角色同步修复完成，无需重新生成蓝图。', 'Character sync repaired without regenerating blueprints.'))
+      toast.info(text('角色同步修复完成，无需重新生成蓝图。', 'Character sync repaired without regenerating blueprints.', '人物の同期を修復しました。ブループリントを再生成する必要はありません。'))
     } catch (error) {
       setRecoveryError(displayedErrorMessage(currentInterfaceLocale(), error))
     } finally {
@@ -251,6 +243,7 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
       toast.warning(text(
         '项目会话已切换，已取消生成蓝图。',
         'The project session changed, so blueprint generation was cancelled.',
+        'プロジェクトのセッションが切り替わったため、ブループリントの生成をキャンセルしました。',
       ))
       return
     }
@@ -286,12 +279,20 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
       assertPlanningActionRange({ from: start, to: end })
       if (end > total || (rangeMode === 'range' && start < frozenAppendStart)) throw new Error('range')
     } catch {
-      setLaunchError(text(`请选择有效的连续 1–${PLANNING_ACTION_CHAPTER_LIMIT} 章。全量范围过大时请改选数量或范围。`, `Select 1-${PLANNING_ACTION_CHAPTER_LIMIT} valid consecutive chapters. If the full range is larger, choose a quantity or range.`))
+      setLaunchError(frozenAppendStart > total && (start >= frozenAppendStart || rangeMode === 'range')
+        ? text('已排到最后一章。要加章，请先到「设定」调大总章数。', 'The last chapter is already planned. To add chapters, raise Total chapters in Setup first.', '最終章まで計画済みです。章を増やすには、先に「作品設定」で総章数を増やしてください。')
+        : (rangeMode === 'front' ? Number(frontN) : end - start + 1) > PLANNING_ACTION_CHAPTER_LIMIT
+        ? text(`一次最多 ${PLANNING_ACTION_CHAPTER_LIMIT} 章。请改「接着生成」的章数，或填起止章。`, `Generate up to ${PLANNING_ACTION_CHAPTER_LIMIT} ${pluralEn(PLANNING_ACTION_CHAPTER_LIMIT, 'chapter')} at a time. Set a number under Next, or enter a first and last chapter.`, `一度に生成できるのは${PLANNING_ACTION_CHAPTER_LIMIT}章までです。「続きから生成」の章数か、開始章と終了章を指定してください。`)
+        : rangeMode === 'range' && start >= 1 && start < frozenAppendStart && end >= start
+        ? text(`前 ${frozenAppendStart - 1} 章已有蓝图或定稿，请选第 ${frozenAppendStart}–${total} 章里的。`, `Everything before chapter ${frozenAppendStart} already has a blueprint or final text. Choose within chapters ${frozenAppendStart}–${total}.`, `第${frozenAppendStart - 1}章まではブループリントか定稿があります。第${frozenAppendStart}–${total}章から選んでください。`)
+        : rangeMode === 'range' && end > total && end >= start
+        ? text(`全书只有 ${total} 章，请选第 ${frozenAppendStart}–${total} 章里的。`, `The book has only ${total} ${pluralEn(total, 'chapter')}. Choose within chapters ${frozenAppendStart}–${total}.`, `作品は全${total}章です。第${frozenAppendStart}–${total}章から選んでください。`)
+        : text(`请选连续的 1–${PLANNING_ACTION_CHAPTER_LIMIT} 章。`, `Select 1–${PLANNING_ACTION_CHAPTER_LIMIT} consecutive chapters.`, `連続する1–${PLANNING_ACTION_CHAPTER_LIMIT}章を選んでください。`))
       return
     }
     let target: number
     try { target = parsePlanningTargetUnits(Number(targetUnits)) } catch {
-      setLaunchError(text(`每章蓝图目标须为 1–${PLANNING_TARGET_UNITS_LIMIT} 的整数。`, `The blueprint target must be an integer from 1 to ${PLANNING_TARGET_UNITS_LIMIT}.`))
+      setLaunchError(text(`每章蓝图目标须为 1–${PLANNING_TARGET_UNITS_LIMIT} 的整数。`, `The blueprint target must be an integer from 1 to ${PLANNING_TARGET_UNITS_LIMIT}.`, `1章あたりのブループリントの目標は1–${PLANNING_TARGET_UNITS_LIMIT}の整数にしてください。`))
       return
     }
     const params: DirectoryWorkflowParams = {
@@ -304,11 +305,9 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
     if (!isProjectSessionCurrent(projectSession)) return
     setIsConfirming(true)
     try {
-      try {
-        const saved = await ipc.invoke('config:set', { blueprintTargetUnits: target })
-        if (!saved.success) throw new Error(saved.error)
-      } catch {
-        setLaunchError(text('目标字数偏好保存失败。请重试，输入已保留。', 'Could not save the target preference. Your input is retained. Please retry.'))
+      const saved = await ipc.invoke('config:set', { blueprintTargetUnits: target }).then(result => result.success, () => false)
+      if (!saved) {
+        setLaunchError(text('目标篇幅偏好保存失败。请重试，输入已保留。', 'Could not save the target preference. Your input is retained. Please retry.', '目標の長さの設定を保存できませんでした。入力内容は残っているので、再試行してください。'))
         return
       }
       if (!isProjectSessionCurrent(projectSession)) return
@@ -316,7 +315,7 @@ export function useDirectoryConfigForm({ isOpen, onClose, existingCount, onConfi
       setLaunchError(null)
       if (!started) return
       onClose()
-      toast.info(text('已提交：正在生成章节蓝图...', 'Submitted: generating chapter blueprints...'))
+      toast.info(text('已提交：正在生成章节蓝图...', 'Submitted: generating chapter blueprints...', '受け付けました。章のブループリントを生成しています。'))
     } catch (error) {
       setLaunchError(displayedErrorMessage(currentInterfaceLocale(), error))
     } finally {

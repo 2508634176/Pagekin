@@ -12,17 +12,17 @@ describe('model settings contract', () => {
 
     for (const field of [
       ['model（模型名称）', 'model'],
-      ['base_url', 'base_url'],
+      ['Base URL', 'Base URL'],
       ['API Key', 'API Key'],
       ["上下文窗口", 'Context Window'],
     ]) {
-      expect(settingsModal).toContain(`text('${field[0]}', '${field[1]}')`)
+      expect(settingsModal).toContain(`text('${field[0]}', '${field[1]}'`)
     }
 
-    expect(settingsModal).toContain("text('高级设置', 'Advanced settings')")
-    expect(settingsModal).toContain("text('温度', 'Temperature')")
-    expect(settingsModal).toContain("text('最大输出 Tokens', 'Max output tokens')")
-    expect(settingsModal).toContain("text('恢复默认值', 'Restore defaults')")
+    expect(settingsModal).toContain("text('高级设置', 'Advanced settings'")
+    expect(settingsModal).toContain("text('温度', 'Temperature'")
+    expect(settingsModal).toContain("text('最大输出 Tokens', 'Max output tokens'")
+    expect(settingsModal).toContain("text('恢复默认值', 'Restore defaults'")
   })
 
   it('creates new embedding profiles from the SiliconFlow preset and opens only fixed provider resources through IPC', () => {

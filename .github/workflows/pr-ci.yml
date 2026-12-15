@@ -1,6 +1,8 @@
 name: PR CI
 
 on:
+  push:
+    branches: [master]
   pull_request:
     branches: [master]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -13,7 +15,6 @@ on:
         default: '4'
         options: ['1', '4']
 
-# Test untrusted PR code without repository write access or model credentials.
 permissions:
   contents: read
 
@@ -22,10 +23,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Branch protection requires the desktop check on every PR, so prose-only
-  # changes skip the Windows shards here instead of skipping the workflow.
   changes:
     name: Detect docs-only changes
+    if: ${{ github.event_name != 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -38,8 +38,6 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
-      # HEAD is the PR merge commit; its first parent is the base branch tip.
-      # A PR that changes the classifier must not be judged by its own copy.
       - name: Classify changed files
         id: detect
         if: ${{ github.event_name == 'pull_request' }}
@@ -53,10 +51,20 @@ jobs:
           fi
           echo "docs_only=$docs_only" | tee -a "$GITHUB_OUTPUT"
 
+      - name: Check that baselines only shrink
+        if: ${{ github.event_name == 'pull_request' }}
+        run: |
+          if git cat-file -e HEAD^1:scripts/check-baseline-shrink.mjs 2>/dev/null; then
+            git show HEAD^1:scripts/check-baseline-shrink.mjs > "$RUNNER_TEMP/check-baseline-shrink.mjs"
+          else
+            cp scripts/check-baseline-shrink.mjs "$RUNNER_TEMP/check-baseline-shrink.mjs"
+          fi
+          node "$RUNNER_TEMP/check-baseline-shrink.mjs" HEAD^1
+
   desktop-tests:
     name: Windows tests (${{ matrix.shard }}/${{ strategy.job-total }})
     needs: changes
-    if: ${{ needs.changes.outputs.docs_only != 'true' }}
+    if: ${{ github.event_name != 'push' && needs.changes.outputs.docs_only != 'true' }}
     runs-on: windows-2022
     timeout-minutes: 45
     strategy:
@@ -69,15 +77,14 @@ jobs:
     env:
       CI: 'true'
       TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+      pnpm_config_package_import_method: copy
 
     steps:
-      # Default PR checkout tests the proposed merge, not an unrelated branch.
       - name: Check out source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
 
-      # Keep the toolchain aligned with the existing Windows release workflow.
       - name: Set up pnpm
         uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda
         with:
@@ -99,7 +106,6 @@ jobs:
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
-      # GitHub 的发布文件下载偶发 5xx。跳过安装脚本，让重试只包这一次下载，lockfile 错误不重试。
       - name: Download Electron binary
         timeout-minutes: 5
         run: |
@@ -129,6 +135,10 @@ jobs:
       - name: Lint
         if: ${{ matrix.shard == 1 }}
         run: pnpm run lint
+
+      - name: Check that code has no explanatory comments
+        if: ${{ matrix.shard == 1 }}
+        run: node scripts/check-comments.mjs
 
       - name: Check translation coverage
         if: ${{ matrix.shard == 1 }}
@@ -187,18 +197,46 @@ jobs:
         if: ${{ matrix.shard == 1 }}
         run: pnpm run test:browser
 
-      # Compile only: do not rebuild for Electron, package installers, or publish.
       - name: Compile renderer and Electron sources
         if: ${{ matrix.shard == 1 }}
         run: pnpm run build
 
-      # Intentionally no artifact uploads or dependency cache: keep this daily
-      # gate separate from retained, release-qualified Windows/macOS packages.
+  linux-tests:
+    name: Linux tests
+    needs: changes
+    if: ${{ github.event_name != 'push' && needs.changes.outputs.docs_only != 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda
+        with:
+          version: 11.11.0
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.1
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run file layer and controller tests
+        env:
+          LINUX_REPORT: ${{ runner.temp }}/linux-results.json
+        run: |
+          node node_modules/vitest/vitest.mjs run electron/security/ electron/controllers/ electron/services/__tests__/project-prompt-normalization.test.ts --reporter=default --reporter=json --outputFile.json="$LINUX_REPORT"
+          jq -e '[.testResults[] | select(.name | endswith("/linux-safe-file-system.test.ts")) | .assertionResults[].status] | length > 0 and all(. == "passed")' "$LINUX_REPORT"
 
   docs-tests:
     name: Docs content tests
     needs: changes
-    if: ${{ needs.changes.outputs.docs_only == 'true' }}
+    if: ${{ github.event_name != 'push' && needs.changes.outputs.docs_only == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -220,22 +258,53 @@ jobs:
       - name: Install locked dependencies
         run: pnpm install --frozen-lockfile --ignore-scripts
 
+      - name: Check design values and links
+        run: node scripts/brand/paper-ink-tokens.mjs --check
+
       - name: Run README content tests
         run: node node_modules/vitest/vitest.mjs run scripts/__tests__/release-version.test.ts scripts/__tests__/readme-localization.test.ts src/components/settings/__tests__/settings-branding.test.ts
 
   desktop:
     name: Desktop PR CI (Windows)
-    if: ${{ always() }}
-    needs: [changes, desktop-tests, docs-tests]
+    if: ${{ always() && github.event_name != 'push' }}
+    needs: [changes, desktop-tests, linux-tests, docs-tests]
     runs-on: ubuntu-latest
     steps:
-      - name: Require every Windows shard to pass unless the PR only changes docs
+      - name: Require the Windows shards and Linux tests to pass unless the PR only changes docs
         env:
           CHANGES_RESULT: ${{ needs.changes.result }}
           DOCS_ONLY: ${{ needs.changes.outputs.docs_only }}
           SHARD_RESULT: ${{ needs.desktop-tests.result }}
+          LINUX_RESULT: ${{ needs.linux-tests.result }}
           DOCS_TESTS_RESULT: ${{ needs.docs-tests.result }}
         run: |
-          echo "changes=$CHANGES_RESULT docs_only=$DOCS_ONLY shards=$SHARD_RESULT docs_tests=$DOCS_TESTS_RESULT"
-          test "$SHARD_RESULT" = success && exit 0
-          test "$CHANGES_RESULT" = success && test "$DOCS_ONLY" = true && test "$SHARD_RESULT" = skipped && test "$DOCS_TESTS_RESULT" = success
+          echo "changes=$CHANGES_RESULT docs_only=$DOCS_ONLY shards=$SHARD_RESULT linux=$LINUX_RESULT docs_tests=$DOCS_TESTS_RESULT"
+          test "$SHARD_RESULT" = success && test "$LINUX_RESULT" = success && exit 0
+          test "$CHANGES_RESULT" = success && test "$DOCS_ONLY" = true && test "$SHARD_RESULT" = skipped && test "$LINUX_RESULT" = skipped && test "$DOCS_TESTS_RESULT" = success
+
+  master-guards:
+    name: Master guard tests
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@a7487c7e89a18df4991f7f222e4898a00d66ddda
+        with:
+          version: 11.11.0
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.1
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Run guard tests
+        run: pnpm test:guards

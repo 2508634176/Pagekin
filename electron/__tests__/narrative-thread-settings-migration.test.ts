@@ -10,8 +10,6 @@ import {
 } from '../../src/shared/narrative-thread'
 import { closeLegacyNormalizationFixture as closeProjectDatabase, getLegacyNormalizationFixtureDb as getProjectDb, openLegacyNormalizationFixture } from '../../test/helpers/legacy-baseline-fixture'
 
-// Historical normalization regressions use an explicit fixture handle. Production
-// rejects these unqualified old roots; canonical activation is tested separately.
 vi.mock('../database', async () => {
   const actual = await vi.importActual<typeof import('../database')>('../database')
   const fixture = await import('../../test/helpers/legacy-baseline-fixture')

@@ -7,22 +7,30 @@ import { discardAllEditorChanges } from '../../stores/editor-discard'
 import { sameProjectPathKey } from '../../shared/project-session-context'
 import { ipc } from '../../services/ipc-client'
 import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
-import { displayedErrorMessage } from '../../i18n/app-errors'
+import { displayedErrorMessage, authorError } from '../../i18n/app-errors'
+import { note } from '../../shared/failure'
 
 export interface ExitRequest {
   requestId: string
   workflowBlocked?: boolean
 }
 
-/**
- * 主进程关窗前发来 window:close-requested，渲染端必须回复，否则窗口关不掉。
- * App 在外壳之外调用一次，外壳渲染出错时也照样回复；外壳只负责呈现确认对话框。
- */
 export function useWindowCloseGuard() {
-  const text = useLocaleStore(s => s.text)
   const [exitRequest, setExitRequest] = useState<ExitRequest | null>(null)
   const [exitBusy, setExitBusy] = useState(false)
   const [exitError, setExitError] = useState<string | null>(null)
+
+  const hasDirtyTab = useEditorStore(s => s.tabs.some(tab => tab.dirty))
+  const draftLedgers = useEditorStore(s => s.draftLedgers)
+  const unsaved = hasDirtyTab || countUnsavedEditorItems([], draftLedgers) > 0
+  const unsavedReason = useLocaleStore(s => s.text('有未保存的修改', 'You have unsaved changes', '未保存の変更があります'))
+  useEffect(() => {
+    if (!unsaved) return
+    const hold = (reason: string | null) => void ipc.invoke('window:hold-session-end', reason)
+      .catch(error => console.error('[WindowCloseGuard] 登记未保存提醒失败:', error))
+    hold(unsavedReason)
+    return () => hold(null)
+  }, [unsaved, unsavedReason])
 
   useEffect(() => ipc.on('window:close-requested', ({ requestId }) => {
     const projectPath = useProjectStore.getState().currentProject?.path
@@ -51,7 +59,7 @@ export function useWindowCloseGuard() {
     setExitBusy(true)
     try {
       const result = await ipc.invoke('window:resolve-close', request.requestId, 'cancel')
-      if (!result.success) throw new Error(text('退出请求已失效，请重试', 'The exit request expired. Try again.'))
+      if (!result.success) throw authorError(currentInterfaceLocale(), { note: note('退出请求已失效，请重试', 'The exit request expired. Try again.', '終了の要求が無効になりました。もう一度お試しください。') })
       setExitRequest(null)
       setExitError(null)
     } catch (error) {
@@ -68,7 +76,7 @@ export function useWindowCloseGuard() {
     setExitError(null)
     try {
       const result = await ipc.invoke('window:resolve-close', request.requestId, 'proceed')
-      if (!result.success) throw new Error(text('退出请求已失效，请重试', 'The exit request expired. Try again.'))
+      if (!result.success) throw authorError(currentInterfaceLocale(), { note: note('退出请求已失效，请重试', 'The exit request expired. Try again.', '終了の要求が無効になりました。もう一度お試しください。') })
       discardAllEditorChanges()
       setExitRequest(null)
     } catch (error) {
@@ -86,7 +94,7 @@ export function useWindowCloseGuard() {
     try {
       await saveDirtyEditorChangesForExit(useProjectStore.getState().currentProject?.path)
       const result = await ipc.invoke('window:resolve-close', request.requestId, 'proceed')
-      if (!result.success) throw new Error(text('退出请求已失效，请重试', 'The exit request expired. Try again.'))
+      if (!result.success) throw authorError(currentInterfaceLocale(), { note: note('退出请求已失效，请重试', 'The exit request expired. Try again.', '終了の要求が無効になりました。もう一度お試しください。') })
     } catch (error) {
       setExitError(displayedErrorMessage(currentInterfaceLocale(), error))
     } finally {

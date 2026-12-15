@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { page, userEvent } from 'vitest/browser'
 import { act, type ReactElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import '../../../index.css'
 import '../../../styles/paper-ink/index.css'
 import type { ProjectData } from '../../../shared/ipc-channels'
+import type { WritingStatsSnapshot } from '../../../shared/writing-stats'
 import { useEditorStore, type EditorTab } from '../../../stores/editor-store'
 import { useProjectStore } from '../../../stores/project-store'
 import { ChevronDown } from 'lucide-react'
@@ -19,6 +20,14 @@ import StageTopBar from '../StageTopBar'
 
 let root: Root | undefined
 let host: HTMLDivElement | undefined
+const win = window as unknown as { aiNovelAPI?: { invoke: (channel: string) => Promise<WritingStatsSnapshot | undefined>; on: () => () => void } }
+
+beforeEach(() => {
+  win.aiNovelAPI = {
+    invoke: async channel => (channel === 'writing-stats:read' ? { today: '2026-12-10', recent: [] } : undefined),
+    on: () => () => undefined,
+  }
+})
 
 async function mount(element: ReactElement) {
   host = document.createElement('div')
@@ -34,9 +43,9 @@ afterEach(async () => {
   host?.remove()
   root = undefined
   host = undefined
+  delete win.aiNovelAPI
 })
 
-/** 返回一个函数：截 element 的图，数接近 --accent 的像素（每通道差之和不超过 60）。 */
 function accentPixels(element: HTMLElement) {
   const probe = document.createElement('span')
   probe.style.color = 'var(--accent)'
@@ -76,7 +85,7 @@ describe('新外壳的外观细节', () => {
       tab({ id: 'draft', type: 'chapter', name: '第 3 章 · 雾钟' }),
       tab({ id: 'recovery', type: 'chapter-card', name: '蓝图恢复草稿', planningRecovery: {} as EditorTab['planningRecovery'] }),
     ]
-    const container = await mount(<StageTabs tabs={tabs} activeTabId="draft" onSelect={() => undefined} onClose={() => undefined}
+    const container = await mount(<StageTabs tabs={tabs} activeTabId="draft" onSelect={() => undefined} onClose={() => undefined} onMove={() => undefined}
       tabDomId={id => `tab-${id}`} panelId="panel" />)
     expect([...container.querySelectorAll('[role="tab"]')].map(node => node.textContent))
       .toEqual(['设定', '架构', '蓝图', '剧情与伏笔', '第 3 章 · 雾钟', '蓝图恢复草稿'])
@@ -114,7 +123,7 @@ describe('新外壳的外观细节', () => {
 
   it('Tab 到激活标签时焦点环套住整个标签（含关闭按钮），画在标签内侧，离开底边接缝；鼠标点标签不出环', async () => {
     const tabs = [tab({ id: 'a', type: 'chapter', name: '第 1 章' }), tab({ id: 'b', type: 'chapter', name: '第 2 章' })]
-    const container = await mount(<StageTabs tabs={tabs} activeTabId="b" onSelect={() => undefined} onClose={() => undefined} tabDomId={id => `tab-${id}`} panelId="panel" />)
+    const container = await mount(<StageTabs tabs={tabs} activeTabId="b" onSelect={() => undefined} onClose={() => undefined} onMove={() => undefined} tabDomId={id => `tab-${id}`} panelId="panel" />)
     await userEvent.tab()
     const label = container.querySelector<HTMLElement>('#tab-b')!
     const whole = label.parentElement!
@@ -165,7 +174,6 @@ describe('新外壳的外观细节', () => {
     )
     const [current, other] = container.querySelectorAll<HTMLElement>('.stage-bp-plan-item')
     const accent = accentPixels(container)
-    // 截图按测试页缩放，像素数不是固定值：拿同一时刻去掉列表项 content-visibility（不裁）的截图当整圈的参照
     const ringShown = async () => {
       const shown = await accent()
       container.querySelectorAll('li').forEach(item => { item.style.contentVisibility = 'visible' })
@@ -187,8 +195,8 @@ describe('新外壳的外观细节', () => {
   it('旧面板用旧按钮做的标签页：选中的那个除了强调色边线，底边还有一道强调色线，不只靠颜色区分', async () => {
     const container = await mount(
       <div role="tablist" aria-label="剧情编辑器视图">
-        <Button size="sm" variant="default" role="tab" aria-selected>剧情树</Button>
-        <Button size="sm" variant="outline" role="tab" aria-selected={false}>计划清单</Button>
+        <Button size="sm" variant="secondary" role="tab" aria-selected>剧情树</Button>
+        <Button size="sm" variant="secondary" role="tab" aria-selected={false}>计划清单</Button>
       </div>,
     )
     const [selected, other] = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].map(tab => getComputedStyle(tab).boxShadow)
@@ -218,7 +226,6 @@ describe('新外壳的外观细节', () => {
         </div>,
       )
       const cover = container.querySelector<HTMLElement>('.stage-book-cover')!
-      // 指针可能还停在上一条用例留下的位置，先挪到别处
       await userEvent.hover(page.getByRole('button', { name: '别处' }))
       await new Promise(resolve => setTimeout(resolve, 300))
       const resting = getComputedStyle(cover).boxShadow
@@ -247,13 +254,12 @@ describe('新外壳的外观细节', () => {
     )
     const button = container.querySelector('button')!.getBoundingClientRect()
     const icon = container.querySelector('svg')!.getBoundingClientRect()
-    // 按钮与图标宽度奇偶不同时居中差半像素
     expect(Math.abs((icon.left + icon.right) / 2 - (button.left + button.right) / 2)).toBeLessThanOrEqual(0.5)
   })
 
   it('激活标签在标签条可视区外时滚进来', async () => {
     const tabs = Array.from({ length: 24 }, (_, index) => tab({ id: `t${index}`, type: 'chapter', name: `第 ${index + 1} 章 · 很长很长的章节名` }))
-    const props = { tabs, onSelect: () => undefined, onClose: () => undefined, tabDomId: (id: string) => `tab-${id}`, panelId: 'panel' }
+    const props = { tabs, onSelect: () => undefined, onClose: () => undefined, onMove: () => undefined, tabDomId: (id: string) => `tab-${id}`, panelId: 'panel' }
     const container = await mount(<div style={{ width: 640 }}><StageTabs {...props} activeTabId="t0" /></div>)
     const strip = container.querySelector<HTMLElement>('.stage-tabs')!
     const visible = (id: string) => {

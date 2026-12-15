@@ -1,7 +1,7 @@
 import { characterProposalMaterialChunks as materialChunks, parseMaterialExtraction as parseExtraction, type MaterialExtraction, type MaterialChunk } from '../../../shared/character-proposal-parser'
 import type { CharacterProposalBatch } from '../../../shared/character-proposal'
 import { adoptedRelationships, type CharacterProposalChoices } from '../../character-proposal-choices'
-import { defaultCharacterProposalSelections, formatCharacterProposalPreview } from '../character-proposal-preview'
+import { defaultCharacterProposalSelections, formatCharacterProposalPreview } from '../../../shared/character-proposal-preview'
 import type { MainGenerationRunHandle } from '../../generation/generation-runtime'
 import { composePromptSystemRole, resolvePromptTemplate, renderPrompt } from '../../prompt-templates'
 import type { PlanningMaterial } from '../../knowledge-service'
@@ -25,11 +25,12 @@ import {
   type CommandExecuteParams,
   type WorkflowGenerationRuntimeDependencies,
 } from './base-command'
+import { authorError } from '../../../i18n/app-errors'
+import { note } from '../../../shared/failure'
 
 const MATERIAL_EXTRACTION_BATCH_SIZE = 2
 const PLANNING_MATERIAL_CHARACTER_CANDIDATES = 'planningMaterialCharacterCandidates'
 
-/** Each extraction record keeps its source-local identity; equal names are not evidence of sameness. */
 export function planningMaterialCharacterRecords(results: readonly MaterialExtraction[]) {
   return results.flatMap(result => result.characterCards.map((card, index) => ({
     sourceId: result.sourceId,
@@ -61,7 +62,7 @@ export class ExtractPlanningMaterialCharactersCommand extends BaseWorkflowComman
     if (!sameProjectSessionContext(
       projectSession,
       projectSessionContextFromProject(useProjectStore.getState().currentProject),
-    )) throw new Error(text('当前项目已切换，角色提取已停止', 'The project changed, so character extraction stopped.'))
+    )) throw authorError(context.interfaceLocale, { note: note('当前项目已切换，角色提取已停止', 'The project changed, so character extraction stopped.', 'プロジェクトが切り替わったため、登場人物の抽出を停止しました。') })
 
     const chunks = materialChunks(this.materials)
     if (chunks.length === 0) {
@@ -116,11 +117,8 @@ export class ExtractPlanningMaterialCharactersCommand extends BaseWorkflowComman
     })
     if (!extraction.ok) {
       if (extraction.failure.terminal) throw extraction.failure.terminal
-      const reason = extraction.failure.reason ?? 'unknown'
-      throw new Error(text(
-        `角色卡提取失败（code=${extraction.failure.code}；reason=${reason}）。`,
-        `Character-card extraction failed (code=${extraction.failure.code}; reason=${reason}).`,
-      ))
+      console.warn('[planning-material] 角色卡提取失败：', extraction.failure.code, extraction.failure.reason)
+      throw authorError(context.interfaceLocale, { note: note('角色卡提取失败。', 'Character-card extraction failed.', 'キャラクターカードを抽出できませんでした。') })
     }
 
     const records = planningMaterialCharacterRecords(extraction.items)
@@ -129,7 +127,7 @@ export class ExtractPlanningMaterialCharactersCommand extends BaseWorkflowComman
     const entries = characterRosterEntriesFromCards(cards)
     this.assertNotCancelled(context)
     const handle = context.data.planningMaterialGenerationHandle as MainGenerationRunHandle | undefined
-    const artifacts = (extraction.receipt.acceptedArtifacts ?? []).map(({ artifact }) => ({ artifactId: artifact.artifactId, revision: artifact.revision, textHash: artifact.textHash }))
+    const artifacts = extraction.receipt.acceptedArtifacts.map(({ artifact }) => ({ artifactId: artifact.artifactId, revision: artifact.revision, textHash: artifact.textHash }))
     if (!handle || artifacts.length === 0) throw new Error('CHARACTER_PROPOSAL_GENERATION_ARTIFACT_REQUIRED')
     const batch = await ipc.invokeWithProjectSession(projectSession, 'character-proposal:stage', {
       source: { kind: 'generation', inputKind: 'planning-material', handle, artifacts },
@@ -158,14 +156,11 @@ export class CommitPlanningMaterialCharactersCommand extends BaseWorkflowCommand
     if (!sameProjectSessionContext(
       projectSession,
       projectSessionContextFromProject(useProjectStore.getState().currentProject),
-    )) throw new Error(text('当前项目已切换，角色导入已停止', 'The project changed, so character import stopped.'))
+    )) throw authorError(context.interfaceLocale, { note: note('当前项目已切换，角色导入已停止', 'The project changed, so character import stopped.', 'プロジェクトが切り替わったため、登場人物の取り込みを停止しました。') })
 
     this.assertNotCancelled(context)
     const entries = context.data[PLANNING_MATERIAL_CHARACTER_CANDIDATES] as CharacterRosterEntry[] | undefined
-    if (!entries) throw new Error(text(
-      '缺少已预览的角色卡候选，未写入角色名单',
-      'No reviewed character-card candidates are available; the character roster was not changed.',
-    ))
+    if (!entries) throw authorError(context.interfaceLocale, { note: note('缺少已预览的角色卡候选，未写入角色名单', 'No reviewed character-card candidates are available; the character roster was not changed.', 'プレビュー済みのキャラクターカード候補がないため、登場人物一覧を更新しませんでした。') })
     if (entries.length === 0) {
       callbacks.setProgress(100)
       callbacks.log(text('没有待导入的角色卡', 'There are no character cards to import.'))

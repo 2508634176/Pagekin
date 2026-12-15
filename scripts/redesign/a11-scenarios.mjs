@@ -14,7 +14,6 @@ const PLANS = Object.freeze([
   { title: '父亲的旧信', type: '伏笔', targetStartChapter: 3, targetEndChapter: 5, authorIntent: '第五章林岚读到父亲的旧信。' },
 ])
 
-/** 只给线索硬任务场景加的一条：夹具正文写了林岚对照父亲的地图找灯塔，审稿判已回收有引文可依。 */
 const MAP_PLAN = Object.freeze({ title: '父亲的地图', type: '伏笔', targetStartChapter: 3, targetEndChapter: 5, authorIntent: '林岚对照父亲的地图找到灯塔。' })
 
 const ECHO_PLAN = Object.freeze({ title: '灯塔的回声', type: '支线', targetStartChapter: 4, targetEndChapter: 9, authorIntent: '后文交代回声的来源。' })
@@ -24,10 +23,10 @@ const seedWith = plans => context => seedStageSample(context, { landOnChapter3: 
     const content = STAGE_SAMPLE.drafts[number].text
     return { chapterNumber: number, title: stageChapterTitle(number), content, wordCount: countUnits(content) }
   }) }, path, session)
-  assert.equal(imported.success, true, imported.error)
+  assert.equal(imported.success, true, imported.failure?.code)
   for (const plan of plans) {
     const created = await invoke(page, 'db:narrative-thread-plan-create', plan, path, session)
-    assert.equal(created.success, true, created.error)
+    assert.equal(created.success, true, JSON.stringify(created.failure))
   }
 } })
 const seed = seedWith(PLANS)
@@ -36,7 +35,7 @@ const contractOf = chat => chat.messages.map(message => typeof message.content =
   .split('\n').filter(text => text.startsWith('- 本章推进或回收：'))
 
 export const A11_SCENARIOS = {
-  'a11-thread-defer': { model: true, shell: 'stage', setup: seedWith([...PLANS, ECHO_PLAN]), run: async ({ page, fake, shoot }) => {
+  'a11-thread-defer': { model: true, setup: seedWith([...PLANS, ECHO_PLAN]), run: async ({ page, fake, shoot }) => {
     const popover = page.getByRole('dialog', { name: '本次写作选项' })
     const hint = count => chapterView.view(page).getByRole('button', { name: `本章要处理 ${count} 条线索` })
     const row = title => popover.getByRole('listitem').filter({ hasText: title })
@@ -93,7 +92,6 @@ export const A11_SCENARIOS = {
     await hint(2).click()
     await row('父亲的旧信').getByText('本章到期').waitFor({ state: 'visible' })
     await page.keyboard.press('Escape')
-    // 假模型每章回同一段正文，第 6 章开头会被判成重演而不落稿；这里只看发出去的合同。
     const proseBefore = fake.chats.filter(chat => chat.kind === 'prose').length
     await chapterView.view(page).getByRole('button', { name: '写作此章', exact: true }).click()
     for (const deadline = Date.now() + 60_000; fake.chats.filter(chat => chat.kind === 'prose').length === proseBefore;) {
@@ -112,7 +110,7 @@ export const A11_SCENARIOS = {
     await shoot('a11-thread-defer-trace')
     return { contract5, letterLine, contract6 }
   } },
-  'a11-thread-left-out': { model: true, shell: 'stage', setup: seedWith([
+  'a11-thread-left-out': { model: true, setup: seedWith([
     ...Array.from({ length: 7 }, (_, index) => ({ title: `旧线索${index + 1}`, type: '伏笔', targetStartChapter: 1, targetEndChapter: 2, authorIntent: '尽快收束。' })),
     { title: '远方的来信', type: '支线', targetStartChapter: 3, targetEndChapter: 14, authorIntent: '续写时交代来信人。' },
   ]), run: async ({ page, shoot }) => {
@@ -138,7 +136,7 @@ export const A11_SCENARIOS = {
     await shoot('a11-thread-left-out-plot')
     return { leftOut: leftOutTitles }
   } },
-  'a11-thread-defer-edit': { model: true, shell: 'stage', setup: seed, run: async ({ page, shoot }) => {
+  'a11-thread-defer-edit': { model: true, setup: seed, run: async ({ page, shoot }) => {
     const popover = page.getByRole('dialog', { name: '本次写作选项' })
     const hint = count => chapterView.view(page).getByRole('button', { name: `本章要处理 ${count} 条线索` })
     const row = title => popover.getByRole('listitem').filter({ hasText: title })
@@ -174,7 +172,7 @@ export const A11_SCENARIOS = {
     await shoot('a11-thread-defer-edit-back')
     return { prefilled }
   } },
-  'a11-overdue-thread-prompt': { model: true, shell: 'stage', setup: seed, run: async ({ page, fake }) => {
+  'a11-overdue-thread-prompt': { model: true, setup: seed, run: async ({ page, fake }) => {
     await chapterView.open(page, 5)
     const proseBefore = fake.chats.filter(chat => chat.kind === 'prose').length
     await chapterView.view(page).getByRole('button', { name: '写作此章', exact: true }).click()
@@ -191,7 +189,7 @@ export const A11_SCENARIOS = {
     await page.getByText('写正文时会参考这里，到期和逾期的排在最前。', { exact: false }).waitFor({ state: 'visible' })
     return measured
   } },
-  'a11-thread-tasks': { model: true, shell: 'stage', setup: seedWith([...PLANS, MAP_PLAN]), run: async ({ page, fake, shoot }) => {
+  'a11-thread-tasks': { model: true, setup: seedWith([...PLANS, MAP_PLAN]), run: async ({ page, fake, shoot }) => {
     await chapterView.open(page, 5)
     const promptOf = chat => chat.messages.map(message => typeof message.content === 'string' ? message.content : JSON.stringify(message.content)).join('\n')
     const proseBefore = fake.chats.filter(chat => chat.kind === 'prose').length
@@ -232,7 +230,7 @@ export const A11_SCENARIOS = {
     await shoot('a11-thread-tasks-review')
     return { contract, threadGoals, sheetText: (await sheet.innerText()).slice(0, 2000) }
   } },
-  'a11-thread-review-candidate': { model: true, shell: 'stage', setup: seedWith([...PLANS, MAP_PLAN]), run: async ({ page, fake, shoot }) => {
+  'a11-thread-review-candidate': { model: true, setup: seedWith([...PLANS, MAP_PLAN]), run: async ({ page, fake, shoot }) => {
     await chapterView.open(page, 5)
     await chapterView.view(page).getByRole('button', { name: '写作此章', exact: true }).click()
     await chapterView.prose(page).getByText(firstLine(FIXTURE_PROSE)).first().waitFor({ state: 'visible', timeout: 90_000 })

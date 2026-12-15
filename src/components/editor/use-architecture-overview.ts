@@ -1,3 +1,4 @@
+import { ignoreFailure } from '../../shared/ignore-failure'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { archOutlineSource, readArchCheckpointWithOutline } from '../../services/architecture-service'
 import { useProjectStore } from '../../stores/project-store'
@@ -12,7 +13,7 @@ import {
   shouldRefreshArchOnWorkflowComplete,
   shouldSyncProjectArchTab,
 } from './arch-file-refresh-policy'
-import { LatestRequestGate } from './latest-request-gate'
+import { LatestRequestGate } from '../../shared/latest-request-gate'
 import {
   canExplicitlyRepairCharacterRoster,
   getCharacterRosterRepairPresentation,
@@ -31,13 +32,13 @@ import { DEFAULT_PLANNING_ACTION_CHAPTERS } from '../../shared/plot-outline-cont
 import type { GenerationRecoveryContext } from '../../shared/generation-owner-contract'
 import type { ArchitectureConfirmFormOptions } from '../dialogs/use-architecture-confirm-form'
 import { openPlanningRecoveryDraft } from '../../stores/editor-store'
-import { outlineSourceChangedBlocked, planningTitle } from '../run/run-recovery'
+import { outlineRecoveryGuide, outlineRecoveryViewOnly, planningTitle } from '../run/run-recovery'
 import { planningRecoverable } from '../../shared/planning-recovery'
 import { outlineProgress, type OutlineProgress } from '../../shared/plot-outline-checkpoint'
 import type { PlotOutlineRangeSource } from '../../shared/plot-outline-contract'
-import { displayedErrorMessage } from '../../i18n/app-errors'
+import { displayedErrorMessage, authorError } from '../../i18n/app-errors'
+import { note } from '../../shared/failure'
 
-/** 架构四节的文档、图标与说明；名字取 ARCH_STEP_NAMES。 */
 export const ARCH_FILES: Array<{
   key: ArchStepKey
   fileName: string
@@ -56,18 +57,14 @@ interface GenerateIntent {
   synopsisRange?: { from: number; to: number }
 }
 
-/**
- * 故事架构总览的数据与操作：四节状态、未完成候选、大纲续写与续批、角色名单修复、打开单节文档与架构生成。
- * 架构阶段用这一份。
- */
 export function useArchitectureOverview(projectKey: string) {
   const currentProject = useProjectStore(s => s.currentProject)
   const text = useLocaleStore(s => s.text)
+  const locale = useLocaleStore(s => s.locale)
   const projectMatches = currentProject?.path === projectKey
   const latestArchitectureTerminalRunId = useWorkflowStore(state => (
     state.history.find(run => run.type === 'architecture_generation' && run.projectPath === projectKey)?.id ?? null
   ))
-  /** 前提、世界观、大纲三节；角色名单一节随名单快照另算，不必等名单读完再读一遍这三节。 */
   const [coreStatus, setCoreStatus] = useState<Record<string, boolean>>({})
   const [planningRecovery, setPlanningRecovery] = useState<GenerationRecoveryContext | null>(null)
   const [coreWordCounts, setCoreWordCounts] = useState<Record<string, number>>({})
@@ -84,11 +81,8 @@ export function useArchitectureOverview(projectKey: string) {
   const [worldBuildingBusy, setWorldBuildingBusy] = useState(false)
   const [showWorldBuildingCandidate, setShowWorldBuildingCandidate] = useState(false)
   const [loading, setLoading] = useState(true)
-  /** 第一次读三节结束（含失败）后置真且不再复位；读取失败时 loading 照旧停在加载态。 */
   const [coreReadEnded, setCoreReadEnded] = useState(false)
-  /** 三节与名单都第一次读完后锁住：名单的 settled 换作品时会复位，这里不跟着复位。 */
   const [firstReadEnded, setFirstReadEnded] = useState(false)
-  /** 生成对话框由哪个入口打开、预选哪几节；null 为关闭。每个入口整体替换，取消后不残留到下一次打开。 */
   const [generateIntent, setGenerateIntent] = useState<GenerateIntent | null>(null)
   const lastCompletedArchitectureRunRef = useRef<string | null>(null)
   const archStatusRequestGate = useRef(new LatestRequestGate())
@@ -101,7 +95,6 @@ export function useArchitectureOverview(projectKey: string) {
     migrate: handleRepairCharacterRoster,
   } = useCharacterRosterRepair({ projectKey, enabled: projectMatches })
 
-  /** 加载各架构文件状态（通过 Service 层获取，不直接调 IPC） */
   const loadStatus = useCallback(async () => {
     await Promise.resolve()
     const projectSession = captureProjectSession(currentProject)
@@ -149,19 +142,18 @@ export function useArchitectureOverview(projectKey: string) {
         ? partial.world_building_partial_result : ''
       recoveredSynopsisCandidate = partial?.synopsis_incomplete === true && typeof partial.synopsis_result === 'string'
         ? partial.synopsis_result : ''
-      // A failed main read must not hide the independently readable legacy candidate.
       for (const kind of ['worldbuilding', 'synopsis'] as const) {
         const handle = architectureRecoveryHandle(partial, kind, projectSession.projectId)
         if (!handle) continue
-        try {
+        await ignoreFailure(`recoverable ${kind} composition unavailable`, async () => {
           if (kind === 'synopsis' && outline?.plotOutlineRecovery) {
             recoveredPlanning = outline
             recoveredSynopsisCandidate = outline.plotOutlineRecovery.draft
             confirmedSynopsisHandle = handle
-            continue
+            return
           }
           const composition = await ipc.invokeWithProjectSession(projectSession, 'generation:read-visible-composition', handle)
-          if (composition?.algorithm !== 'visible-append-v1' || !composition.text) continue
+          if (composition?.algorithm !== 'visible-append-v1' || !composition.text) return
           if (kind === 'worldbuilding') {
             recoveredWorldBuildingCandidate = composition.text
             confirmedWorldHandle = handle
@@ -169,7 +161,7 @@ export function useArchitectureOverview(projectKey: string) {
             recoveredSynopsisCandidate = composition.text
             confirmedSynopsisHandle = handle
           }
-        } catch { /* Preserve the readable mirror; it does not authorize continuation. */ }
+        })
       }
       progress = outlineProgress(dbSynopsis, partial, writingLanguage, totalChapters)
       recoveryFailed = progress.kind === 'unresumable'
@@ -207,15 +199,10 @@ export function useArchitectureOverview(projectKey: string) {
 
   if (!firstReadEnded && coreReadEnded && (!projectMatches || rosterSettled)) setFirstReadEnded(true)
 
-  /** 每节是否已有内容（不论长短）；是否已确认看 confirmed。 */
   const archStatus = useMemo<Record<string, boolean>>(() => ({
     ...coreStatus,
     characters: rosterSnapshot?.status === 'ready',
   }), [coreStatus, rosterSnapshot])
-  /**
-   * 每节是否已确认：架构页徽标、页头计数、主按钮与生成对话框的默认勾选共用；前提、世界观、大纲的判定见 judgeArchCore。
-   * 角色名单要名单就绪且不需要修复。
-   */
   const rosterPresentation = getCharacterRosterRepairPresentation(
     rosterSnapshot,
     text,
@@ -236,7 +223,6 @@ export function useArchitectureOverview(projectKey: string) {
     return () => clearTimeout(timer)
   }, [latestArchitectureTerminalRunId, loadStatus])
 
-  // 监听 EventBus 事件，刷新后处理状态面板
   useEffect(() => {
     const eventMatchesProjectRun = (payload: {
       projectSession: ProjectSessionContext
@@ -249,13 +235,11 @@ export function useArchitectureOverview(projectKey: string) {
           && sameProjectSessionContext(projectSession, payload.projectSession)
       })()
       && payload.runId.length > 0
-    // 每步架构文件写完后实时刷新状态
     const unsub3 = globalEventBus.on('ARCH_FILE_UPDATED', (payload) => {
       if (!eventMatchesProjectRun(payload)) return
       loadStatus()
       loadCharacterRosterStatus()
     })
-    // 整个工作流完成后也刷新一次
     const unsub4 = globalEventBus.on('WORKFLOW_COMPLETE', (payload) => {
       const projectSession = captureProjectSession(currentProject)
       if (!projectSession || !isProjectSessionCurrent(projectSession)) return
@@ -274,7 +258,6 @@ export function useArchitectureOverview(projectKey: string) {
     return () => { unsub3(); unsub4(); unsub5() }
   }, [currentProject, loadCharacterRosterStatus, loadStatus, projectKey])
 
-  /** 打开单个架构文件（arch-file 类型；若 tab 已存在则刷新磁盘内容） */
   const openArchFile = async (f: typeof ARCH_FILES[number]) => {
     const projectSession = captureProjectSession(currentProject)
     if (!projectMatches || !projectSession || !isProjectSessionPath(projectSession, projectKey)) return
@@ -314,8 +297,7 @@ export function useArchitectureOverview(projectKey: string) {
     } else {
       store.openFile({
         id: tabId,
-        // 角色名单的文档是名单的只读全文，与名单页标签区分开。
-        name: f.key === 'characters' ? text('角色名单全文', 'Cast as text') : text(...ARCH_STEP_NAMES[f.key]),
+        name: f.key === 'characters' ? text('角色名单全文', 'Cast as text', '登場人物一覧の全文') : text(...ARCH_STEP_NAMES[f.key]),
         type: 'arch-file',
         filePath,
         content,
@@ -325,7 +307,6 @@ export function useArchitectureOverview(projectKey: string) {
     }
   }
 
-  /** 确认后启动架构工作流 */
   const handleConfirm = async (
     selectedSteps: ArchStepKey[],
     stepGuidance: Record<string, string>,
@@ -333,8 +314,8 @@ export function useArchitectureOverview(projectKey: string) {
     targetUnits?: number,
   ) => {
     const projectSession = captureProjectSession(currentProject)
-    if (!projectMatches || !projectSession || !isProjectSessionPath(projectSession, projectKey)) throw new Error(text('项目会话已切换，未启动架构生成', 'The project session changed, so architecture generation was not started.'))
-    if (!isProjectSessionCurrent(projectSession)) throw new Error(text('项目会话已切换，未启动架构生成', 'The project session changed, so architecture generation was not started.'))
+    if (!projectMatches || !projectSession || !isProjectSessionPath(projectSession, projectKey)) throw authorError(currentInterfaceLocale(), { note: note('项目会话已切换，未启动架构生成', 'The project session changed, so architecture generation was not started.', 'プロジェクトのセッションが切り替わったため、構成の生成を開始しませんでした。') })
+    if (!isProjectSessionCurrent(projectSession)) throw authorError(currentInterfaceLocale(), { note: note('项目会话已切换，未启动架构生成', 'The project session changed, so architecture generation was not started.', 'プロジェクトのセッションが切り替わったため、構成の生成を開始しませんでした。') })
     await launchCreativeWorkflow({
       workflow: 'generate_architecture',
       selectedSteps,
@@ -344,7 +325,6 @@ export function useArchitectureOverview(projectKey: string) {
     }, projectSession)
   }
 
-  /** 从上次输出长度中断的检查点继续生成情节大纲（断点续写当前批） */
   const handleResumeSynopsis = async () => {
     const projectSession = captureProjectSession(currentProject)
     if (!projectMatches || !projectSession || !isProjectSessionPath(projectSession, projectKey)) return
@@ -360,13 +340,12 @@ export function useArchitectureOverview(projectKey: string) {
     } catch (error) {
       const detail = displayedErrorMessage(currentInterfaceLocale(), error)
       const { toast } = await import('../ui/Toast')
-      toast.error(text(`续写启动失败：${detail}`, `Failed to start the continuation: ${detail}`))
+      toast.error(text(`续写启动失败：${detail}`, `Failed to start the continuation: ${detail}`, `続きの執筆を開始できませんでした：${detail}`))
     } finally {
       setSynopsisBusy(false)
     }
   }
 
-  /** 从本项目保存的未完成候选继续生成世界观。 */
   const handleResumeWorldBuilding = async () => {
     const projectSession = captureProjectSession(currentProject)
     if (!projectMatches || !projectSession || !isProjectSessionPath(projectSession, projectKey)) return
@@ -382,7 +361,7 @@ export function useArchitectureOverview(projectKey: string) {
     } catch (error) {
       const detail = displayedErrorMessage(currentInterfaceLocale(), error)
       const { toast } = await import('../ui/Toast')
-      toast.error(text(`续写启动失败：${detail}`, `Failed to start the continuation: ${detail}`))
+      toast.error(text(`续写启动失败：${detail}`, `Failed to start the continuation: ${detail}`, `続きの執筆を開始できませんでした：${detail}`))
     } finally {
       setWorldBuildingBusy(false)
     }
@@ -399,16 +378,14 @@ export function useArchitectureOverview(projectKey: string) {
     try {
       await navigator.clipboard.writeText(candidate)
       const { toast } = await import('../ui/Toast')
-      toast.success(text('未完成候选已复制', 'Incomplete candidate copied.'))
+      toast.success(text('未完成候选已复制', 'Incomplete candidate copied.', '未完成の候補をコピーしました。'))
     } catch (error) {
       const detail = displayedErrorMessage(currentInterfaceLocale(), error)
       const { toast } = await import('../ui/Toast')
-      toast.error(text(`复制失败：${detail}`, `Copy failed: ${detail}`))
+      toast.error(text(`复制失败：${detail}`, `Copy failed: ${detail}`, `コピーに失敗しました：${detail}`))
     }
   }
 
-  /** 续批入口：打开生成弹窗并预填下一批范围（从 coveredTo+1 起，默认带本批上限，
-   * 上限可在弹窗内调整）。避免一次请求剩余全部章节再次触发超长输出。 */
   const handleContinueOutlineBatch = async () => {
     const projectSession = captureProjectSession(currentProject)
     if (!projectMatches || !projectSession || !isProjectSessionPath(projectSession, projectKey)) return
@@ -422,19 +399,14 @@ export function useArchitectureOverview(projectKey: string) {
     })
   }
 
-  /** 普通生成入口；steps 是「AI 生成此节」那一节，不携带续批预填。 */
   const openGenerateDialog = (steps?: ArchStepKey[]) => setGenerateIntent({ steps })
 
-  /**
-   * 恢复稿因来源已变不能写回时，本批的章节范围：作者从它的起始章重新生成；能写回或没有恢复稿时为 null。
-   * 这里的恢复稿只在检查点记着本批未完成时读取，即正式大纲没有写入这一批；候选生成完、正式保存被拒也一样要重新生成。
-   */
-  const outlineRestartRange = planningRecovery && outlineSourceChangedBlocked(planningRecovery) ? planningRecovery.plotOutline?.range ?? null : null
+  const outlineRecovery = planningRecovery ? outlineRecoveryGuide(planningRecovery, undefined, locale) : null
+  const outlineRestartRange = outlineRecovery?.restart ?? null
   const openOutlineRestart = () => {
     if (outlineRestartRange) setGenerateIntent({ steps: ['synopsis'], synopsisRange: { from: outlineRestartRange.from, to: outlineRestartRange.to } })
   }
 
-  /** 情节大纲有可编辑的恢复稿时打开它。 */
   const openRecoveryDraft = () => {
     const session = captureProjectSession(currentProject)
     if (!planningRecovery || !session) return
@@ -444,28 +416,25 @@ export function useArchitectureOverview(projectKey: string) {
       else void loadStatus()
     }).catch(async () => {
       if (!isProjectSessionCurrent(session)) return
-      const [zh, en] = outlineSourceChangedBlocked(planningRecovery) ? ['查看恢复稿', 'View recovery draft'] : ['编辑恢复稿', 'Edit recovery draft']
+      const [zh, en, ja] = outlineRecoveryViewOnly(outlineRecovery) ? ['查看恢复稿', 'View recovery draft', '復元稿を見る'] : ['编辑恢复稿', 'Edit recovery draft', '復元稿を編集']
       const { toast } = await import('../ui/Toast')
-      toast.error(useLocaleStore.getState().text(`恢复稿还在，但没能打开\n\n读取时出错。请再点一次「${zh}」。`,
-        `The recovery draft is still there but did not open.\n\nReading it failed. Click ${en} again.`))
+      toast.error(useLocaleStore.getState().text(`恢复稿还在，没能打开\n\n请再点一次「${zh}」。`,
+        `The recovery draft is still there but did not open.\n\nClick ${en} again.`,
+        `復元稿は残っていますが、開けませんでした。\n\nもう一度「${ja}」を選んでください。`))
     })
   }
 
   return {
     projectMatches,
-    /** 三节正文与名单都读完之前为真；名单读不到时也算读完，按没有名单显示。 */
     loading: loading || (projectMatches && !rosterSettled),
-    /** 第一次读状态已结束（成功或失败）：之前各节还没有真实状态；之后刷新、或读取失败停在加载态时都为真。 */
     firstReadEnded,
     archStatus,
     confirmed,
     wordCounts,
-    /** 故事前提、世界观、情节大纲的正式内容；角色名单以角色卡为准，不在这里。 */
     contents,
     planningRecovery,
     synopsis: {
       progress: synopsisProgress,
-      /** 正文末尾带分批说明、主进程却已不能紧接续写（多半手改过）：续写按钮用不了，只能在对话框里选范围。 */
       recoveryFailed: synopsisRecoveryFailed,
       busy: synopsisBusy,
       candidate: synopsisCandidate,
@@ -487,7 +456,6 @@ export function useArchitectureOverview(projectKey: string) {
       repair: handleRepairCharacterRoster,
       refresh: loadCharacterRosterStatus,
     },
-    /** 生成对话框直接展开这一份：开关、入口预选、大纲进度与提交。 */
     generateDialog: {
       isOpen: generateIntent !== null,
       onClose: () => setGenerateIntent(null),
@@ -508,6 +476,7 @@ export function useArchitectureOverview(projectKey: string) {
     openGenerateDialog,
     openRecoveryDraft,
     outlineRestartRange,
+    outlineRestartNote: outlineRecovery?.restart ? outlineRecovery.note : null,
     openOutlineRestart,
   }
 }

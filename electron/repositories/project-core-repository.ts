@@ -1,9 +1,3 @@
-/**
- * ProjectCoreRepository — 项目主台账 (project_core 表)
- *
- * 合并 NovelConfig + 架构四大件的统一读写。
- * 始终只有一行数据 (id = 'main')。
- */
 import { getProjectDb } from '../database'
 import { CREATIVE_STRATEGIES, type CreativeStrategy } from '../../src/shared/reasoning-types'
 import {
@@ -14,7 +8,6 @@ import {
 import { resolveNarrativeThreadDormantThreshold } from '../../src/shared/narrative-thread'
 import { parseAiSources, type AiSources } from '../../src/shared/novel-config-ai-sources'
 
-/** project_core 表行类型 */
 export interface ProjectCoreRow {
     id: string
     project_name: string
@@ -44,7 +37,6 @@ export interface ProjectCoreRow {
     updated_at: string
 }
 
-/** 前端使用的驼峰命名接口 */
 export interface ProjectCoreData {
     projectName: string
     genre: string
@@ -92,7 +84,6 @@ export interface ProjectCoreSynopsisCommitRequest {
     authorRecovery?: import('../../src/shared/plot-outline-contract').PlotOutlineAuthorEdit
 }
 
-/** 数据库行 → 前端数据 */
 function rowToData(row: ProjectCoreRow): ProjectCoreData {
     return {
         projectName: row.project_name,
@@ -128,7 +119,6 @@ function rowToData(row: ProjectCoreRow): ProjectCoreData {
 }
 
 export class ProjectCoreRepository {
-    /** 获取项目配置（不存在则返回 null） */
     static get(db = getProjectDb()): ProjectCoreData | null {
         if (!db) return null
 
@@ -139,7 +129,6 @@ export class ProjectCoreRepository {
         return row ? rowToData(row) : null
     }
 
-    /** 不在 ProjectCoreData 里：设定整份参与哈希、比对和提示词。 */
     static getAiSources(db = getProjectDb()): AiSources {
         if (!db) return {}
         const row = db.prepare("SELECT ai_sources FROM project_core WHERE id = 'main'").get() as { ai_sources: string } | undefined
@@ -151,7 +140,6 @@ export class ProjectCoreRepository {
         db.prepare("UPDATE project_core SET ai_sources = ? WHERE id = 'main'").run(JSON.stringify(parseAiSources(sources)))
     }
 
-    /** 初始化项目配置（创建项目时调用） */
     static init(
         projectName: string,
         writingLanguage: WritingLanguage = DEFAULT_WRITING_LANGUAGE,
@@ -165,14 +153,12 @@ export class ProjectCoreRepository {
     `).run(projectName, writingLanguage)
     }
 
-    /** 更新项目配置（传入部分字段即可） */
     static update(data: Partial<ProjectCoreData>, db = getProjectDb()): void {
         if (!db) throw new Error('PROJECT_NOT_OPEN')
         if (Object.hasOwn(data, 'charactersArch')) {
             throw new Error('PROJECT_CORE_CHARACTERS_ARCH_READ_ONLY')
         }
 
-        // 构建动态 SET 子句，只更新传入的字段
         const fieldMap: Record<string, string> = {
             projectName: 'project_name',
             genre: 'genre',
@@ -213,7 +199,6 @@ export class ProjectCoreRepository {
 
         if (setClauses.length === 0) return
 
-        // 追加 updated_at
         setClauses.push("updated_at = datetime('now')")
         values.push('main')
 
@@ -257,7 +242,6 @@ export class ProjectCoreRepository {
         return result.changes === 1
     }
 
-    /** 清空由架构/导入/AI 分析生成的创作字段，保留项目名、章节规模与基础偏好 */
     static resetCreativeFields(): void {
         ProjectCoreRepository.update({
             writingStyle: '',

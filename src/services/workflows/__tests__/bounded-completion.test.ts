@@ -1,10 +1,13 @@
 import { composeVisibleContinuation, CONTINUATION_VISIBLE_TAIL_CHARS, VISIBLE_CONTINUATION_VERSION } from '../../../shared/visible-continuation'
 import { assertMechanicallyCompleteVisibleText } from '../../../shared/visible-text-integrity'
 import { describe, expect, it, vi } from 'vitest'
-import { createGenerationHarness } from '../../generation/generation-harness'
+import { createGenerationHarness } from '../../generation/test-harness'
+import type { GenerationTransportDiagnostics } from '../../../shared/generation-contract'
+import { shown } from '../../../i18n/__tests__/shown-locale'
 
 import {
   appendVisibleTextContinuation,
+  type BoundedCompletion,
   BoundedCompletionFailure,
   completeBoundedCompletion,
   createBoundedCompletionError,
@@ -18,7 +21,7 @@ describe('bounded completion', () => {
     const partial = `EARLY_VISIBLE_TEXT\n${'已有世界观规则。'.repeat(800)}\nLATEST_VISIBLE_TEXT`
     const requestContinuation = vi.fn().mockResolvedValue({ content: '新的正文完成了世界观规则。', finishReason: 'stop' })
 
-    const result = await completeBoundedCompletion({
+    const result = await completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
       initial: { content: partial, finishReason: 'length' },
       mode: 'append-visible-text', maxContinuations: 1, originalPrompt, writingLanguage,
       requestContinuation,
@@ -46,7 +49,7 @@ describe('bounded completion', () => {
 
     it('returns the complete prose unchanged without a continuation', async () => {
       const requestContinuation = vi.fn()
-      await expect(completeBoundedCompletion({
+      await expect(completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
         initial: { content, finishReason: 'stop' }, mode: 'append-visible-text', maxContinuations: 3,
         originalPrompt: '输出完整正文', writingLanguage: 'zh-CN', requestContinuation,
       })).resolves.toBe(content)
@@ -57,7 +60,7 @@ describe('bounded completion', () => {
   it('preserves source refrains but rejects newly duplicated prose in a revision', async () => {
     const refrain = '旧城的钟声越过河岸，守夜人举起灯火，等待远方的船回来。'.repeat(6)
     const source = `${refrain}\n\n多年以前。\n\n${refrain}`
-    const request = { initial: { content: source, finishReason: 'stop' as const }, mode: 'append-visible-text' as const,
+    const request = { interfaceLocale: shown('zh-CN'), initial: { content: source, finishReason: 'stop' as const }, mode: 'append-visible-text' as const,
       sourceText: source, maxContinuations: 0, originalPrompt: '修订', writingLanguage: 'zh-CN' as const, requestContinuation: vi.fn() }
     await expect(completeBoundedCompletion(request)).resolves.toBe(source)
     await expect(completeBoundedCompletion({ ...request, initial: { content: `${source}\n\n${refrain}`, finishReason: 'stop' } }))
@@ -89,7 +92,7 @@ describe('bounded completion', () => {
       finishReason: 'stop',
     })
 
-    await completeBoundedCompletion({
+    await completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
       initial: { content: initial, finishReason: 'length' },
       mode,
       maxContinuations: 1,
@@ -109,7 +112,7 @@ describe('bounded completion', () => {
       .mockResolvedValueOnce({ content: '{"chapters":[', finishReason: 'length' })
       .mockResolvedValueOnce({ content: '{"chapters":[{"number":1}]}', finishReason: 'stop' })
 
-    await expect(completeBoundedCompletion({
+    await expect(completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
       initial: { content: '<think>hidden</think>{"chapters":[', finishReason: 'length' },
       mode: 'replace-structured-output',
       maxContinuations: 2,
@@ -127,7 +130,7 @@ describe('bounded completion', () => {
   it('does not apply visible-prose completeness rules to structured replacement output', async () => {
     const fencedJson = '```json\n{"complete":true}\n```'
 
-    await expect(completeBoundedCompletion({
+    await expect(completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
       initial: { content: fencedJson, finishReason: 'stop' },
       mode: 'replace-structured-output',
       maxContinuations: 2,
@@ -140,7 +143,7 @@ describe('bounded completion', () => {
   it('fails closed after the configured structured continuation limit', async () => {
     const requestContinuation = vi.fn().mockResolvedValue({ content: '{"half":', finishReason: 'length' })
 
-    const completion = completeBoundedCompletion({
+    const completion = completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
       initial: { content: '{"half":', finishReason: 'length' },
       mode: 'replace-structured-output',
       maxContinuations: 2,
@@ -150,19 +153,32 @@ describe('bounded completion', () => {
     })
 
     await expect(completion).rejects.toThrow(
-      'AI 输出连续达到本次请求长度限制，已自动续写 2 次，尚未完整生成。',
+      '续写 2 次还没写完。',
     )
     await expect(completion).rejects.not.toThrow(/模型最大长度|结果未被保存/)
 
     expect(requestContinuation).toHaveBeenCalledTimes(2)
   })
 
+  it('没有续写机会时只说内容太长，不说续写了 0 次', async () => {
+    const requestContinuation = vi.fn()
+    await expect(completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
+      initial: { content: '{"half":', finishReason: 'length' },
+      mode: 'replace-structured-output',
+      maxContinuations: 0,
+      originalPrompt: '返回 JSON',
+      writingLanguage: 'zh-CN',
+      requestContinuation,
+    })).rejects.toThrow('内容太长没写完。请改短一些，或分几次生成。')
+    expect(requestContinuation).not.toHaveBeenCalled()
+  })
+
   it('describes provider length as this request limit and retains the failure code', () => {
-    const error = createBoundedCompletionError('length')
+    const error = createBoundedCompletionError('length', undefined, shown('zh-CN'))
 
     expect(error).toMatchObject({
       failureCode: 'length',
-      message: 'AI 输出达到本次请求长度限制，尚未完整生成。请缩短本次任务或拆分为更小批次后重试。',
+      message: '内容太长没写完。请改短一些，或分几次生成。',
     })
     expect(error.message).not.toMatch(/模型最大长度|结果未被保存/)
   })
@@ -173,7 +189,7 @@ describe('bounded completion', () => {
       finishReason: 'length',
     })
 
-    await expect(completeBoundedCompletion({
+    await expect(completeBoundedCompletion({ interfaceLocale: shown('en-US'),
       initial: { content: '{"chapters":[', finishReason: 'length' },
       mode: 'replace-structured-output',
       maxContinuations: 1,
@@ -182,7 +198,7 @@ describe('bounded completion', () => {
       uiLocale: 'en-US',
       requestContinuation,
     })).rejects.toThrow(
-      'Automatic continuation ran 1 time, but the output is not yet complete',
+      'Still unfinished after 1 continuation.',
     )
 
     expect(requestContinuation).toHaveBeenCalledOnce()
@@ -195,7 +211,7 @@ describe('bounded completion', () => {
     async (finishReason) => {
       const requestContinuation = vi.fn()
 
-      await expect(completeBoundedCompletion({
+      await expect(completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
         initial: { content: '不可保存的输出', finishReason },
         mode: 'append-visible-text',
         maxContinuations: 3,
@@ -212,7 +228,7 @@ describe('bounded completion', () => {
     const requestContinuation = vi.fn()
 
     try {
-      await completeBoundedCompletion({
+      await completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
         initial: { content: '不可保存的输出', finishReason: 'content_filter' },
         mode: 'append-visible-text',
         maxContinuations: 3,
@@ -235,7 +251,7 @@ describe('bounded completion', () => {
   it('checks cancellation before requesting a continuation', async () => {
     const requestContinuation = vi.fn()
 
-    await expect(completeBoundedCompletion({
+    await expect(completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
       initial: { content: '半截正文', finishReason: 'length' },
       mode: 'append-visible-text',
       maxContinuations: 3,
@@ -250,7 +266,7 @@ describe('bounded completion', () => {
 
   it('overlap-merges an ordinary visible text continuation', async () => {
     const repeatedTail = '林岚推开办公室的门，屏幕上的航班编号仍在闪烁。'.repeat(3)
-    const text = await completeBoundedCompletion({
+    const text = await completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
       initial: { content: `开头。\n\n${repeatedTail}`, finishReason: 'length' },
       mode: 'append-visible-text',
       maxContinuations: 3,
@@ -273,7 +289,7 @@ describe('bounded completion', () => {
   ])('fails closed when a stop continuation adds %s', async (_label, continuationContent) => {
     const partial = '半截修稿正文。'.repeat(20)
 
-    await expect(completeBoundedCompletion({
+    await expect(completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
       initial: { content: partial, finishReason: 'length' },
       mode: 'append-visible-text',
       maxContinuations: 3,
@@ -283,7 +299,7 @@ describe('bounded completion', () => {
         content: continuationContent,
         finishReason: 'stop',
       }),
-    })).rejects.toThrow('续写未增加新的可见正文')
+    })).rejects.toThrow('续写没有写出新内容')
   })
 
   it.each([
@@ -293,13 +309,13 @@ describe('bounded completion', () => {
     ...['以下是修订后的完整正文：', '以下是修订后的完整章节正文：', 'Here is the revised chapter:', 'Below is the complete text:', 'As requested, here is the revised chapter:']
       .map(opening => ['explicit output introduction', `${opening}\n\n${'完整正文。'.repeat(40)}`, '首段元话术']),
     ['a truncation marker', `${'完整正文。'.repeat(40)}\n\n…[内容已按上下文预算截断]…`, '截断标记'],
-    ['an orphan think fragment', `${'完整正文。'.repeat(40)}\n\n</think`, 'think 标签残片'],
+    ['an orphan think fragment', `${'完整正文。'.repeat(40)}\n\n</think`, 'AI 返回的内容不完整'],
     ['an obvious repeated paragraph', `${'重复段落内容。'.repeat(20)}\n\n${'重复段落内容。'.repeat(20)}`, '重复段落'],
     ['an obvious repeated single-line block', `${'重复段落内容。'.repeat(20)}\n${'重复段落内容。'.repeat(20)}`, '重复段落'],
   ])('fails closed when completed visible text contains %s', async (_label, content, message) => {
     const requestContinuation = vi.fn()
 
-    await expect(completeBoundedCompletion({
+    await expect(completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
       initial: { content, finishReason: 'stop' },
       mode: 'append-visible-text',
       maxContinuations: 3,
@@ -327,14 +343,14 @@ describe('bounded completion', () => {
     async (maxContinuations) => {
       const requestContinuation = vi.fn()
 
-      await expect(completeBoundedCompletion({
+      await expect(completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
         initial: { content: '完整输出', finishReason: 'stop' },
         mode: 'append-visible-text',
         maxContinuations,
         originalPrompt: '写一段正文',
         writingLanguage: 'zh-CN',
         requestContinuation,
-      })).rejects.toThrow('自动续写次数必须是 0 到 7 的整数')
+      })).rejects.toThrow('自动续写次数只能是 0 到 7 的整数')
 
       expect(requestContinuation).not.toHaveBeenCalled()
     },
@@ -346,14 +362,14 @@ describe('bounded completion', () => {
   ])('enforces the $expectedLimit-round $mode policy', async ({ mode, maxContinuations, expectedLimit }) => {
     const requestContinuation = vi.fn()
 
-    await expect(completeBoundedCompletion({
+    await expect(completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
       initial: { content: '完整输出', finishReason: 'stop' },
       mode,
       maxContinuations,
       originalPrompt: '写一段正文',
       writingLanguage: 'zh-CN',
       requestContinuation,
-    })).rejects.toThrow(`当前输出类型最多自动续写 ${expectedLimit} 次`)
+    })).rejects.toThrow(`这类内容最多自动续写 ${expectedLimit} 次`)
 
     expect(requestContinuation).not.toHaveBeenCalled()
   })
@@ -366,7 +382,7 @@ describe('bounded completion', () => {
       finishReason: 'stop',
     })
 
-    await expect(completeBoundedCompletion({
+    await expect(completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
       initial: { content: partial, finishReason: 'length' },
       mode: 'replace-structured-output',
       maxContinuations: 1,
@@ -389,7 +405,7 @@ describe('bounded completion', () => {
       finishReason: 'stop',
     })
 
-    await expect(completeBoundedCompletion({
+    await expect(completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
       initial: { content: partial, finishReason: 'length' },
       mode: 'replace-structured-output',
       maxContinuations: 1,
@@ -432,7 +448,7 @@ describe('bounded completion', () => {
     const onInterrupted = vi.fn()
     const requestContinuation = vi.fn((prompt: string) => session.complete(task(prompt)))
 
-    await expect(completeBoundedCompletion({
+    await expect(completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
       initial, mode: 'append-visible-text', maxContinuations: 3, originalPrompt,
       writingLanguage: 'zh-CN', requestContinuation, onInterrupted,
     })).rejects.toMatchObject({ code })
@@ -466,7 +482,7 @@ describe('bounded completion', () => {
     })
     const onInterrupted = vi.fn()
 
-    await expect(completeBoundedCompletion({
+    await expect(completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
       initial: await session.complete(task(originalPrompt)), mode: 'append-visible-text', maxContinuations: 3, originalPrompt,
       writingLanguage: 'zh-CN', requestContinuation: prompt => session.complete(task(prompt)), onInterrupted,
     })).resolves.toContain('世界观的最后一段。')
@@ -495,4 +511,48 @@ it('pure visible-append-v1 retains original UTF16 overlap and whitespace behavio
     expect(appendVisibleTextContinuation(existing, addition)).toBe(expected)
   }
   expect(appendVisibleTextContinuation('<think>隐藏</think>雨夜', '<think>隐藏</think>来信')).toBe('雨夜\n\n来信')
+})
+
+describe('#702：网络失败时说明真正的原因', () => {
+  const transport = (phase: GenerationTransportDiagnostics['phase'], errorCode?: string): GenerationTransportDiagnostics => ({
+    startedAt: 1, elapsedMs: 10, firstResponseMs: null, lastResponseMs: null, lastOutputMs: null, phase, endReason: 'failed',
+    visibleEvents: 0, reasoningEvents: 0, ...(errorCode ? { errorCode } : {}) })
+  const failed = (receipt: BoundedCompletion['receipt'], content = '') => completeBoundedCompletion({ interfaceLocale: shown('zh-CN'),
+    initial: { content, finishReason: 'error', receipt }, mode: 'append-visible-text', maxContinuations: 1,
+    originalPrompt: '写第 3 章', writingLanguage: 'zh-CN', requestContinuation: vi.fn() })
+
+  it.each([
+    ['没拿到响应头', transport('request'), '连不上 AI 模型，请检查网络或「设置 → 网络代理」。'],
+    ['响应开始后断开', transport('stream'), 'AI 模型中途断开，请检查网络或「设置 → 网络代理」。'],
+    ['连不上设置的代理', transport('request', 'PROXY_UNREACHABLE'), '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。'],
+  ])('%s', async (_case, diagnostics, expected) => {
+    await expect(failed({ failureCode: 'NETWORK_ERROR', diagnostics })).rejects.toThrow(expected)
+  })
+
+  it('自动续写那次请求断开时同样说明（英文界面）', async () => {
+    await expect(completeBoundedCompletion({ interfaceLocale: shown('en-US'),
+      initial: { content: '雾散开一层。', finishReason: 'length' }, mode: 'append-visible-text', maxContinuations: 2,
+      originalPrompt: '写第 3 章', writingLanguage: 'en-US', uiLocale: 'en-US',
+      requestContinuation: async () => ({ content: '', finishReason: 'error', receipt: { failureCode: 'NETWORK_ERROR', diagnostics: transport('stream') } }),
+    })).rejects.toThrow('The AI model disconnected midway. Check your network or Settings > Network proxy.')
+  })
+
+  it('日文界面看日文说明', async () => {
+    await expect(completeBoundedCompletion({
+      initial: { content: '', finishReason: 'error', receipt: { failureCode: 'NETWORK_ERROR', diagnostics: transport('stream') } },
+      mode: 'append-visible-text', maxContinuations: 1, originalPrompt: '写第 3 章', writingLanguage: 'en-US', uiLocale: 'en-US',
+      interfaceLocale: shown('ja-JP'), requestContinuation: vi.fn(),
+    })).rejects.toThrow('AIモデルとの接続が途中で切れました。ネットワークか「設定 → ネットワークプロキシ」を確認してください。')
+  })
+
+  it.each([
+    ['供应商失败', { failureCode: 'GENERATION_PROVIDER_FAILED' as const, diagnostics: transport('response', 'HTTP_ERROR') }],
+    ['没有收据', undefined],
+  ])('其余失败仍用原兜底文案：%s', async (_case, receipt) => {
+    await expect(failed(receipt)).rejects.toThrow('AI 未正常完成生成，结果未被保存。')
+  })
+})
+
+it('日文界面下用日文说明空白正文未被保存', () => {
+  expect(() => assertMechanicallyCompleteVisibleText('', 'ja-JP')).toThrow('AI の出力に本文が見当たらないため、保存しませんでした。')
 })

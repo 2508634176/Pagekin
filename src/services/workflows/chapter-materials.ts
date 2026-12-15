@@ -28,7 +28,6 @@ export interface SelectedCandidateDraft {
   draftId: number
   version: number
   content: string
-  /** Required predecessor for this run. Omitted on the legacy single-candidate path. */
   required?: boolean
 }
 
@@ -48,10 +47,6 @@ export interface FinalizedMaterialSource {
 export interface ChapterMaterialOmission {
   source: 'finalized' | 'candidate' | 'reference'
   chapterNumber?: number
-  /**
-   * `evidence-not-locatable` / `source-invalid` / `no-relevant-passage` 由材料摘取给出，
-   * `budget` / `duplicate-content` 由选择契约的容量与内容唯一性结算给出。
-   */
   reason: 'evidence-not-locatable' | 'source-invalid' | 'no-relevant-passage' | 'budget' | 'duplicate-content'
 }
 
@@ -70,20 +65,11 @@ export interface ChapterMaterialBundle {
   omissions: ChapterMaterialOmission[]
 }
 
-/** 稳定准入需要的项目身份。epoch 与主进程 generation binding 一致，取会话 lease。 */
 export interface ChapterMaterialIdentity {
   projectId: string
   epoch: string
 }
 
-/**
- * 合同省略原因 -> 装配层省略原因。
- *
- * 装配层的联合体比合同窄，这里做一次有损投影：写稿路径上可达的只有 `budget` 与
- * `duplicate-content`（其余原因需要 provenance=unknown、`plot-tree:` 前缀、locatorOnly
- * 或候选准入字段，而本函数从不构造这类候选），它们一律归为 `source-invalid`——都表示
- * 「这条来源不可用」。
- */
 const SELECTION_OMISSION_REASON: Record<SourceOmissionReason, ChapterMaterialOmission['reason']> = {
   budget: 'budget',
   'duplicate-content': 'duplicate-content',
@@ -95,12 +81,6 @@ const SELECTION_OMISSION_REASON: Record<SourceOmissionReason, ChapterMaterialOmi
   'locator-statement-not-evidence': 'source-invalid',
 }
 
-/**
- * 必需材料（作者资料 + 角色档案 + 后续计划）装不下容量时的唯一结果。
- *
- * 它携带合同的原始裁决（谁被阻断、原因、覆盖缺口），调用方据此给出可执行提示；
- * 绝不静默截断、也不静默丢掉必需材料。
- */
 export class ChapterMaterialCapacityError extends Error {
   readonly code = 'CHAPTER_MATERIAL_CAPACITY_CONFLICT' as const
 
@@ -118,31 +98,11 @@ export class ChapterMaterialCapacityError extends Error {
   }
 }
 
-/**
- * S10B-1b：选择契约是提示词材料的唯一权威。渲染、省略清单与依赖清单全部由
- * `selectChapterSources` 的一次裁决推出；传统遍历已经删除，不再存在第二条准入路径。
- */
 export interface ChapterMaterialAssembly extends ChapterMaterialBundle {
   selection: Extract<SourceSelection, { decision: 'ready' }>
-  /** 脱敏准入收据：随主进程冻结上下文一起持久化，并被恢复指纹绑定。 */
   decision: MaterialDecisionDraft
 }
 
-/**
- * 材料准入裁决 -> 脱敏收据（S10B 步骤 3）。
- *
- * 收据只承载**可核对的编号**：来源 id、修订、已渲染材料的内容哈希、类别、是否必需、
- * UTF-8 字节数、省略原因码、必需覆盖计数与容量裁决。正文、作者文字、路径与凭据一律
- * 不进收据——「收据记明确认了什么」与「公开日志不放正文」是同一件事的两面。
- *
- * 只有 `ready` 裁决才配得上收据：容量冲突与拆分在调用方就已显式失败，根本不会开出
- * 运行，也就不存在可绑定的指纹。这里因此对非 `ready` 输入直接抛错，绝不用半份裁决
- * 冒充收据。
- *
- * 同一来源可能拆成多个片段进入材料（stale 定位回读、多段证据窗口），这里按
- * `(sourceId, revision, contentHash)` 合并为一个来源条目并累加字节数，使收据记录的是
- * **来源级**准入，而不是渲染分块。排序用码元比较的稳定全序，不依赖 locale。
- */
 export function buildMaterialDecisionReceipt(
   selection: SourceSelection,
   capacity: { maxInputUnits: number; methodVersion: typeof MATERIAL_DECISION_UNIT_METHOD_VERSION },
@@ -221,13 +181,11 @@ export function buildMaterialDecisionReceipt(
   }
 }
 
-/** 码元比较：与选择契约同一套全序，避免排序依赖 ICU/locale。 */
 function compareCodeUnit(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
 }
 
 const PREVIOUS_ENDING_MAX_CHARS = 1_000
-/** 材料块之间的分隔符和「覆盖缺口」里的一条记录，每个来源最多占这么多字节。 */
 const RENDER_RESERVE_UNITS_PER_SOURCE = 40
 
 function optionalMaterialRule(admission: MaterialAdmission, nonMaterialUnits: number): OptionalMaterialRule {
@@ -236,23 +194,12 @@ function optionalMaterialRule(admission: MaterialAdmission, nonMaterialUnits: nu
     : { kind: 'ceiling', maxUnits: Math.max(0, admission.budget.inputTokens * MATERIAL_BYTES_PER_TOKEN - nonMaterialUnits) }
 }
 const admissionBudget = (admission: MaterialAdmission) => admission.kind === 'budget' ? admission.budget : undefined
-/** `SourceRef.sourceId` 里的家族前缀；渲染与省略清单都按它归类。 */
 const REQUIRED_SOURCE_ID = 'author:required'
 
-// ---- 审稿/修稿入口的准入层（S10B-2）----
-// 写稿路径在 `assembleChapterMaterials` 里把「渲染」和「准入」合在一个函数里，因为材料文本
-// 本身由它生成。审/修入口的材料文本由各自命令按**原有措辞**渲染好后传入，所以这里只做准入。
-// 成员判定的语义与写稿路径完全一致：同一份不可变内容只进一次、未知来源不得进入、
-// 来源与覆盖仍由同一个 selectChapterSources 校验；审修的完整请求容量由 main 准入。
-
-/** 审稿/修稿入口的一条材料：主进程捕获的身份 + 该入口自己的渲染文本。 */
 export interface ReviewRevisionMaterial {
-  /** 主进程捕获的不可变来源身份；渲染层不得自行编造来源。 */
   identity: ReviewMaterialIdentity
   category: MaterialCategory
-  /** 必需材料装不下时整轮显式失败，绝不静默丢弃。 */
   required: boolean
-  /** 该材料在本入口提示词里的文本（块头按各入口原有措辞由调用方给出）。 */
   text: string
   renderedCopies?: number
 }
@@ -260,39 +207,19 @@ export interface ReviewRevisionMaterial {
 export interface ReviewRevisionMaterialAdmission {
   selection: Extract<SourceSelection, { decision: 'ready' }>
   decision: MaterialDecisionDraft
-  /**
-   * 准入的材料，**保持调用方传入顺序**。
-   *
-   * 顺序是刻意的：合同的 `included` 按「必需优先 + 相关度 + 规范全序」排列，那是写稿路径
-   * 的渲染顺序。审/修入口不得因此重排历史（重排会改提示词），所以这里只按身份判定成员，
-   * 再由调用方按原有顺序渲染——准入没有真正改变集合时，提示词逐字节与接入前相同。
-   */
   admitted: readonly ReviewRevisionMaterial[]
 }
 
-/** 材料身份键：只取合同判定「同一份不可变内容」的字段，不含渲染文本。 */
 function materialIdentityKey(identity: { sourceId: string; revision: number; contentHash: string }): string {
   return JSON.stringify([identity.sourceId, identity.revision, identity.contentHash])
 }
 
-/**
- * 审稿/修稿入口共享来源与覆盖校验。合法必需材料保留到现有收据安全上限，
- * 完整模型请求由 main 准入；局部选材额度只限制可选历史，不裁掉必需材料。
- * 来源或安全上限冲突仍抛 ChapterMaterialCapacityError。
- *
- * 会话租约在这里按**当前会话**补上：冻结材料身份是会话无关的（不含 `epoch`），而
- * `SourceRef` 必须带上活跃租约才能通过 `sameProjectEpoch`。重开同一项目后租约变化，
- * 冻结材料仍然合法——这正是把租约放在使用点、而不是冻进来源清单的原因。
- *
- * 本函数不读数据库、不写文件、不发请求。
- */
 export function selectReviewRevisionMaterials(input: {
   current: ChapterMaterialIdentity
   writingLanguage: WritingLanguage
   materials: readonly ReviewRevisionMaterial[]
   relevanceTerms: readonly string[]
   admission: MaterialAdmission
-  /** 提示词里材料以外部分的 UTF-8 字节数。 */
   nonMaterialUnits: number
 }): ReviewRevisionMaterialAdmission {
   const candidates: MaterialCandidate[] = input.materials.map(material => ({
@@ -307,7 +234,6 @@ export function selectReviewRevisionMaterials(input: {
     text: material.text,
     ...(material.renderedCopies === undefined ? {} : { renderedCopies: material.renderedCopies }),
   }))
-  // The receipt limit is already in UTF-8 units; it is not a model window or a character allowance.
   const capacity = {
     maxInputUnits: MATERIAL_DECISION_MAX_INPUT_UNITS,
     methodVersion: MATERIAL_DECISION_UNIT_METHOD_VERSION,
@@ -329,11 +255,6 @@ export function selectReviewRevisionMaterials(input: {
   }
 }
 
-/**
- * 没有主进程身份的历史材料一律按 `unknown` 来源对待：合同会以 `invalid-source-ref` /
- * `unknown-provenance` 排除它，必需项因此显式失败。绝不用渲染层自己编的来源顶替。
- * 这里只给出会话无关的最小身份；活跃租约由 `selectReviewRevisionMaterials` 按当前会话补上。
- */
 export function unknownReviewMaterialIdentity(current: ChapterMaterialIdentity): ReviewMaterialIdentity {
   return { projectId: current.projectId, sourceId: '', revision: 0, contentHash: '', provenance: 'unknown' }
 }
@@ -355,7 +276,6 @@ function mergeWindows(windows: Array<[number, number]>): Array<[number, number]>
   return merged
 }
 
-/** Keep the hit paragraph plus one complete neighbour on each side. */
 export function adjacentEvidencePassages(
   content: string,
   evidence: readonly string[],
@@ -413,22 +333,14 @@ function removeContainedPassages(passages: readonly string[]): string[] {
   )))
 }
 
-/**
- * 定稿来源在本章的材料文本。摘取逻辑只有这一处：两套各自实现一份就会变成两个事实来源。
- */
 function finalizedPassages(source: FinalizedMaterialSource, relevanceTerms: readonly string[]): {
   passages: string[]
   locatedEvidence: number
 } {
   const located = adjacentEvidencePassages(source.content, source.evidence, source.includeEnding)
   const expectedEvidence = source.evidence.filter(value => value.trim()).length
-  // A stale locator is only an index failure. Recover nearby immutable prose from
-  // the same readable source with the existing deterministic term matcher, while
-  // never injecting the old statement itself.
   const recovered = located.locatedEvidence < expectedEvidence
     ? relevantPassages(source.content, relevanceTerms) : []
-  // 上一章结尾是本章续写的时点锚点，必进定稿块，不依赖模型上次定稿时给出的证据位置；
-  // 与 candidatePassages 的必需前驱同一写法。结尾不是证据，不计入 locatedEvidence。
   const ending = source.includeEnding ? [previousChapterEnding(source.content)] : []
   return {
     passages: removeContainedPassages([...located.passages, ...recovered, ...ending].filter(Boolean)),
@@ -436,14 +348,12 @@ function finalizedPassages(source: FinalizedMaterialSource, relevanceTerms: read
   }
 }
 
-/** 未定稿候选在本章的材料文本；同上，只有一处计算。 */
 function candidatePassages(candidate: SelectedCandidateDraft, isRequired: boolean,
   relevanceTerms: readonly string[]): string[] {
   if (isRequired) return candidate.content.trim() ? [candidate.content] : []
   return relevantPassages(candidate.content, relevanceTerms)
 }
 
-/** 每条候选在渲染与账目上额外需要的信息，只能由本函数的构造过程给出。 */
 interface MaterialFamily {
   family: ChapterMaterialOmission['source'] | 'required'
   chapterNumber?: number
@@ -463,7 +373,6 @@ export async function assembleChapterMaterials(input: {
   candidates: readonly SelectedCandidateDraft[]
   relevanceTerms: readonly string[]
   admission: MaterialAdmission
-  /** 提示词里材料以外部分的 UTF-8 字节数。 */
   nonMaterialUnits: number
 }): Promise<ChapterMaterialAssembly> {
   const writingLanguage = input.writingLanguage
@@ -494,8 +403,6 @@ export async function assembleChapterMaterials(input: {
     staleLocator?: false
     knowledgeRank?: number
   }): Promise<MaterialCandidate | undefined> => {
-    // 没有材料文本的来源贡献不了任何东西；如果给它建候选，只会在省略清单里
-    // 冒出一个成本为 0 的假纳入。
     if (!material.text.trim()) return undefined
     const candidate: MaterialCandidate = {
       ref: {
@@ -531,8 +438,6 @@ export async function assembleChapterMaterials(input: {
     })
   }
 
-  // ---- 必需材料（决定 1B）：作者资料 + 角色档案 + 后续计划是单一候选，----
-  // ---- 装不下就整轮失败，绝不静默截断，也绝不让它挤掉别的块。            ----
   const authorFacts = [...new Set(input.authorProjectFacts.map(value => value.trim()).filter(Boolean))]
   const required = promptLanguageText(
     writingLanguage,
@@ -560,13 +465,9 @@ export async function assembleChapterMaterials(input: {
     category: 'finalized-history' as const,
     provenance: source.sourceStatus === 'legacy' ? 'legacy' as const : 'finalized' as const,
     required: isRequired,
-    // stale 定位只说明索引失效：回读到的原文照常计入材料，过时陈述本身从不进入提示词。
-    // 定位状态只留在 consumedFinalizedSources / 决策里，不再印进模型可见的标题。
     ...(source.sourceStatus === 'stale' ? { staleLocator: false as const } : {}),
   })
 
-  // ---- 定稿来源 ----
-  // 摘取顺序仍是新章在前，这样摘取层的省略清单保持稳定；**渲染顺序由合同决定**。
   for (const source of [...input.finalized].sort((left, right) => right.chapterNumber - left.chapterNumber)) {
     if (source.sourceStatus === 'invalid') {
       omissions.push({
@@ -623,7 +524,6 @@ export async function assembleChapterMaterials(input: {
     }
   }
 
-  // ---- 未定稿候选 ----
   let requiredPredecessorMaterial: MaterialCandidate | undefined
   for (const candidate of orderedCandidates) {
     const isRequired = candidate === requiredPredecessor
@@ -664,7 +564,6 @@ export async function assembleChapterMaterials(input: {
     }, writingLanguage)
   }
 
-  // ---- 参考材料 ----
   for (const [referenceIndex, reference] of input.references.entries()) {
     const candidate = await push({ family: 'reference', locatedEvidence: 0, passages: [] }, {
       sourceId: `reference:${referenceIndex}`,
@@ -751,10 +650,6 @@ export async function assembleChapterMaterials(input: {
   }
   if (selection.decision !== 'ready') throw new ChapterMaterialCapacityError(selection, writingLanguage)
 
-  // 渲染：块头沿用各族原有的模板（在构造候选时就已经套好，这里不做二次改写），
-  // 顺序就是合同的顺序——必需材料在前，其后按相关度与规范全序。
-  // 必需材料按**内容哈希**结算覆盖，`ready` 意味着该哈希已被某条 included 材料覆盖，
-  // 所以这里按哈希取回的就是实际进入提示词的那一份（同内容被兄弟来源满足时也一样）。
   const requiredBlock = requiredCandidate
     ? selection.included.find(item => item.ref.contentHash === requiredCandidate.ref.contentHash)?.text ?? ''
     : ''
@@ -796,10 +691,6 @@ export async function assembleChapterMaterials(input: {
   }
 }
 
-/**
- * 合同的省略是全域的，这里只投影回装配层的族（并在必要时带上章号）。
- * `author:required` 的省略只出现在容量/拆分决策里，那时调用方已经抛错，不会走到这里。
- */
 function describeSelectionOmission(
   omission: SourceOmission,
   familyBySourceId: ReadonlyMap<string, MaterialFamily>,

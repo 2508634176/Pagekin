@@ -44,7 +44,7 @@ function createMockDb() {
   const run = vi.fn()
   const all = vi.fn(() => [{ name: 'fact_hash' }])
   const get = vi.fn(() => ({ present: true }))
-  const prepare = vi.fn((sql: string) => ({ sql, run, all, get: sql.includes('character_identity_meta') || sql.includes("name='generation_runs'") ? () => undefined : get }))
+  const prepare = vi.fn((sql: string) => ({ sql, run, all, get: sql.includes('character_identity_meta') || sql.includes("name='generation_runs'") || sql.includes("name='import_runs'") ? () => undefined : get }))
   const transaction = vi.fn((fn: () => void) => () => fn())
   const exec = vi.fn()
   return { prepare, transaction, run, exec }
@@ -95,8 +95,8 @@ describe('project clear repositories', () => {
 
     BlueprintRepository.clearAll()
 
-    expect(db.prepare).toHaveBeenCalledWith('DELETE FROM blueprint_character_sync_operations')
-    expect(db.prepare).toHaveBeenCalledWith('DELETE FROM blueprint_commit_operations')
+    expect(db.prepare).toHaveBeenCalledWith('DELETE FROM blueprint_character_sync_operations WHERE blueprint_commit_operation_id NOT IN (SELECT value FROM json_each(?))')
+    expect(db.prepare).toHaveBeenCalledWith('DELETE FROM blueprint_commit_operations WHERE operation_id NOT IN (SELECT value FROM json_each(?))')
     expect(db.prepare).toHaveBeenCalledWith('DELETE FROM blueprints')
     expect(db.run).toHaveBeenCalledTimes(3)
   })
@@ -153,8 +153,8 @@ describe('project clear repositories', () => {
     expect(db.transaction).toHaveBeenCalledOnce()
     const statements = db.prepare.mock.calls.map(([sql]) => sql)
     expect(statements).toEqual(expect.arrayContaining([
-      'DELETE FROM blueprint_character_sync_operations',
-      'DELETE FROM blueprint_commit_operations',
+      'DELETE FROM blueprint_character_sync_operations WHERE blueprint_commit_operation_id NOT IN (SELECT value FROM json_each(?))',
+      'DELETE FROM blueprint_commit_operations WHERE operation_id NOT IN (SELECT value FROM json_each(?))',
       'DELETE FROM blueprints',
       expect.stringContaining('UPDATE project_core') as unknown as string,
     ]))
@@ -204,6 +204,55 @@ describe('project clear repositories', () => {
     try {
       expect(() => ProjectClearRepository.clearGeneratedData({ generatedText: true })).toThrow('db failed')
       expect(fs.existsSync(generatedFile)).toBe(true)
+    } finally {
+      fs.rmSync(projectPath, { recursive: true, force: true })
+    }
+  })
+
+  it('库清除失败且章节文件挪不回原处时报独立的码，不说「什么都没清」', () => {
+    const db = {
+      prepare: vi.fn((sql: string) => ({ sql, run: vi.fn() })),
+      transaction: vi.fn(() => () => { throw new Error('db failed') }),
+    }
+    const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'writer-clear-restore-'))
+    prepareClearStorageFixture(projectPath)
+    const generatedFile = path.join(projectPath, '第3章 回滚.txt')
+    fs.writeFileSync(generatedFile, 'chapter three')
+    vi.mocked(getProjectDb).mockReturnValue(db as never)
+    vi.mocked(getCurrentProjectPath).mockReturnValue(projectPath)
+    const rename = fs.renameSync.bind(fs)
+    const renameSpy = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      if (String(to) === generatedFile) throw new Error('EBUSY: resource busy or locked')
+      return rename(from, to)
+    })
+
+    try {
+      expect(() => ProjectClearRepository.clearGeneratedData({ generatedText: true })).toThrow('PROJECT_CLEAR_RESTORE_FAILED')
+      expect(fs.existsSync(generatedFile)).toBe(false)
+    } finally {
+      renameSpy.mockRestore()
+      fs.rmSync(projectPath, { recursive: true, force: true })
+    }
+  })
+
+  it('库清除失败时原处已有同名文件、章节文件挪不回去，也报独立的码', () => {
+    const projectPath = fs.mkdtempSync(path.join(os.tmpdir(), 'writer-clear-occupied-'))
+    const generatedFile = path.join(projectPath, '第3章 回滚.txt')
+    const db = {
+      prepare: vi.fn((sql: string) => ({ sql, run: vi.fn() })),
+      transaction: vi.fn(() => () => {
+        fs.writeFileSync(generatedFile, 'written meanwhile')
+        throw new Error('db failed')
+      }),
+    }
+    prepareClearStorageFixture(projectPath)
+    fs.writeFileSync(generatedFile, 'chapter three')
+    vi.mocked(getProjectDb).mockReturnValue(db as never)
+    vi.mocked(getCurrentProjectPath).mockReturnValue(projectPath)
+
+    try {
+      expect(() => ProjectClearRepository.clearGeneratedData({ generatedText: true })).toThrow('PROJECT_CLEAR_RESTORE_FAILED')
+      expect(fs.readFileSync(generatedFile, 'utf8')).toBe('written meanwhile')
     } finally {
       fs.rmSync(projectPath, { recursive: true, force: true })
     }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { CharacterProposalBatch } from '../../../shared/character-proposal'
 import { createCharacterProposalChoices } from '../../character-proposal-choices'
-import { proposalRelations } from '../character-proposal-preview'
+import { proposalRelations } from '../../../shared/character-proposal-preview'
 
 const SHEN = 'shen-id'
 const batch: CharacterProposalBatch = { proposalBatchId: 'batch', revision: 1, status: 'pending-approval', source: { kind: 'directory', operationId: 'source' },

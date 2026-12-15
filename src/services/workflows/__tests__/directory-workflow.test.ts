@@ -22,6 +22,7 @@ import { globalEventBus } from '../../../shared/event-bus'
 import { TerminalProviderFailureError } from '../../generation/generation-harness'
 import { isWorkflowCancellation } from '../workflow-cancellation'
 import { shown } from '../../../i18n/__tests__/shown-locale'
+import { expectEndedWith, shownFailure } from '../../../stores/__tests__/run-failure-expect'
 
 const blueprint: ChapterBlueprint = {
   chapterNumber: 1,
@@ -63,9 +64,6 @@ afterEach(() => {
     history: [],
     globalLogs: [],
     waitingRuns: {},
-    currentRun: null,
-    waitingForConfirm: false,
-    waitingAfterStepIndex: -1,
   })
 })
 
@@ -95,11 +93,11 @@ function project(path: string): ProjectData {
   }
 }
 
-function workflowStep(name: string) {
+function workflowStep(id: string) {
   return {
-    id: name,
-    name,
-    description: name,
+    id,
+    name: { key: 'blueprints.generate' } as const,
+    description: id,
     status: 'running' as const,
     logs: [],
   }
@@ -257,7 +255,7 @@ describe('parseTextBlueprintsStrict', () => {
       1,
       3,
       shown('zh-CN'),
-    )).toThrow('结构化合同诊断 code=unexpected_item path=blueprints field=blueprints')
+    )).toThrow('code=unexpected_item path=blueprints field=blueprints')
   })
 
   it('rejects duplicate chapter numbers instead of hiding them during normalization', () => {
@@ -269,7 +267,7 @@ describe('parseTextBlueprintsStrict', () => {
       1,
       1,
       shown('zh-CN'),
-    )).toThrow('结构化合同诊断 code=duplicate_item path=blueprints field=blueprints')
+    )).toThrow('code=duplicate_item path=blueprints field=blueprints')
   })
 
   it('rejects a structurally valid JSON blueprint when required semantic facts are missing', () => {
@@ -277,7 +275,7 @@ describe('parseTextBlueprintsStrict', () => {
     delete incomplete.relationshipHints
 
     expect(() => parseTextBlueprintsStrict(JSON.stringify([incomplete]), 1, 1, shown('zh-CN')))
-      .toThrow('结构化合同诊断 code=missing_field path=blueprints[0].relationships field=relationships')
+      .toThrow('code=missing_field path=blueprints[0].relationships field=relationships')
   })
 })
 
@@ -285,24 +283,32 @@ describe('blueprint persistence helpers', () => {
   const session = { projectId: 'NovelA', leaseId: 'lease-NovelA', projectPath: 'C:/NovelA' }
 
   it('throws when saving one blueprint returns an IPC failure', async () => {
-    stubIpcInvoke({ success: false, error: 'DB 未打开' })
+    stubIpcInvoke({ success: false, failure: { code: 'PROJECT_NOT_OPEN' } })
 
-    await expect(saveChapterBlueprint(blueprint, 'C:/NovelA', session, shown('zh-CN'))).rejects.toThrow('保存章节蓝图失败：DB 未打开')
+    await expect(saveChapterBlueprint(blueprint, 'C:/NovelA', session, shown('zh-CN'))).rejects.toThrow(/^请先打开项目。$/u)
   })
 
   it('英文界面下主进程拒绝保存蓝图：报英文说明，不转出主进程的中文原文（#471）', async () => {
-    stubIpcInvoke({ success: false, error: 'Error: 项目数据库未打开' })
+    stubIpcInvoke({ success: false, failure: { code: 'BLUEPRINT_WRITE_FAILED', note: { key: 'error.blueprintWriteFailed' } } })
 
-    await expect(saveChapterBlueprint(blueprint, 'C:/NovelA', session, shown('en-US')))
-      .rejects.toThrow(/^Could not save the chapter blueprint\.$/u)
-    await expect(saveAllBlueprints([blueprint], 'C:/NovelA', session, shown('en-US')))
-      .rejects.toThrow(/^Could not save the chapter blueprints\.$/u)
+    const english = /^Your existing chapter blueprints are all still there\. This change could not be saved to the project\. Try again\.$/u
+    await expect(saveChapterBlueprint(blueprint, 'C:/NovelA', session, shown('en-US'))).rejects.toThrow(english)
+    await expect(saveAllBlueprints([blueprint], 'C:/NovelA', session, shown('en-US'))).rejects.toThrow(english)
   })
 
   it('throws when saving many blueprints returns an IPC failure', async () => {
-    stubIpcInvoke({ success: false, error: '写入失败' })
+    stubIpcInvoke({ success: false, failure: { code: 'BLUEPRINT_WRITE_FAILED', note: { key: 'error.blueprintWriteFailed' } } })
 
-    await expect(saveAllBlueprints([blueprint], 'C:/NovelA', session, shown('zh-CN'))).rejects.toThrow('写入失败')
+    await expect(saveAllBlueprints([blueprint], 'C:/NovelA', session, shown('zh-CN'))).rejects.toThrow(/^已有的章节蓝图都还在。这次修改没能写进作品，请再试一次。$/u)
+  })
+
+  it('日文界面下保存蓝图失败用目录里的日文说明；主进程回的原文不显示（#939）', async () => {
+    const japanese = /^既存の章のブループリントはすべて残っています。この変更はプロジェクトに保存できませんでした。もう一度お試しください。$/u
+    stubIpcInvoke({ success: false, failure: { code: 'BLUEPRINT_WRITE_FAILED', note: { key: 'error.blueprintWriteFailed' } } })
+    await expect(saveChapterBlueprint(blueprint, 'C:/NovelA', session, shown('ja-JP'))).rejects.toThrow(japanese)
+
+    stubIpcInvoke({ success: false, error: '数据库已锁定' })
+    await expect(saveAllBlueprints([blueprint], 'C:/NovelA', session, shown('ja-JP'))).rejects.toThrow(japanese)
   })
 
   it('resolves when the IPC save succeeds', async () => {
@@ -357,7 +363,7 @@ describe('blueprint persistence helpers', () => {
   })
 
   it.each([
-    [{ success: false, error: '写入失败' }],
+    [{ success: false, failure: { code: 'BLUEPRINT_WRITE_FAILED', note: { key: 'error.blueprintWriteFailed' } } }],
     [{ success: true }],
   ])('does not announce blueprint refresh without a committed receipt', async (result) => {
     stubIpcInvoke(result)
@@ -378,7 +384,7 @@ describe('blueprint persistence helpers', () => {
   })
 
   it('英文界面下提交蓝图被主进程拒绝：报英文说明（#471）', async () => {
-    stubIpcInvoke({ success: false, error: '写入失败' })
+    stubIpcInvoke({ success: false, failure: { code: 'BLUEPRINT_WRITE_FAILED', note: { key: 'error.blueprintWriteFailed' } } })
 
     await expect(commitDirectoryBlueprintRange(
       [blueprint],
@@ -387,7 +393,7 @@ describe('blueprint persistence helpers', () => {
       'directory-run-1',
       session,
       shown('en-US'),
-    )).rejects.toThrow(/^Could not commit the chapter blueprints\.$/u)
+    )).rejects.toThrow(/^The blueprints were not saved\. Something unexpected went wrong\. Try again\.$/u)
   })
 })
 
@@ -519,7 +525,7 @@ describe('directory workflow project context', () => {
     }
 
     expect(failure).toBeInstanceOf(Error)
-    expect((failure as Error).message).toBe('Chapter-blueprint generation failed. Please try again.')
+    expect((failure as Error).message).toBe('Your existing blueprints are unchanged. Generation failed. Click Generate blueprints to try again.')
     expect((failure as Error).message).not.toContain('provider-secret-directory-failure')
   })
 
@@ -550,7 +556,7 @@ describe('directory workflow project context', () => {
     const failure = await workflow.steps[1].executor(workflowStep('生成蓝图'), context, { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() })
       .then(() => new Error('generation did not fail'), (error: unknown) => error)
     expect(isWorkflowCancellation(failure)).toBe(false)
-    expect((failure as Error).message).toBe('章节蓝图生成失败，请重试。')
+    expect((failure as Error).message).toBe('原有蓝图未改动。蓝图生成失败，请点「AI 生成蓝图」重试。')
   })
 
   it.each(['GENERATION_STORAGE_FAILED', 'ROOT_BUDGET_EXHAUSTED'])('取消请求之后蓝图批次以 %s 失败：运行和这一步都记失败并带原码，说明不转出原文', async code => {
@@ -567,8 +573,98 @@ describe('directory workflow project context', () => {
     await useWorkflowStore.getState().startWorkflow({ ...workflow, runId: 'cancel-window-coded-failure-run', steps: [workflow.steps[1]] })
 
     const finished = useWorkflowStore.getState().history[0]
-    expect(finished).toMatchObject({ status: 'failed', errorCode: code, error: '章节蓝图生成失败，请重试。' })
-    expect(finished.steps[0]).toMatchObject({ status: 'failed', errorCode: code })
+    expectEndedWith(finished, 'failed', code)
+    expect(shownFailure(finished)).toBe('原有蓝图未改动。蓝图生成失败，请点「AI 生成蓝图」重试。')
+    expectEndedWith(finished.steps[0], 'failed', code)
+  })
+
+  describe('一章都没提交时的失败说明写明保住了什么（#903）', () => {
+    const runHandle = { projectId: 'p', rootActionId: 'root-903', runId: 'run-903', epoch: 'lease-903' }
+    const readContext = (draft: string) => ({
+      modelId: 'm', handle: runHandle, operation: 'chapter-blueprint-directory',
+      planningContinuation: { sourceHandle: runHandle, remainingRange: { from: 13, to: 16 }, targetUnits: 1000, state: 'ready' },
+      blueprintRecovery: { sourceHandle: runHandle, leaseEpoch: 'lease-903', draft, editRange: { from: 13, to: 16 }, saved: null, writeState: 'ready' },
+      authorInputs: [], selectedDraftIds: [], selectedFinalizedDraftIds: [], selectedBlueprintChapterNumbers: [], composition: null,
+      lastCompositionFinishReason: null, attemptedPurposes: ['chapter-blueprint-directory'],
+    })
+
+    async function failGeneration(locale: 'zh-CN' | 'en-US' | 'ja-JP', options: { draft?: string; opened?: boolean; committed?: boolean; readFails?: boolean } = {}) {
+      const projectA = project(`C:\\novels\\903-${locale}`)
+      const projectSession = { projectId: projectA.id, leaseId: projectA.sessionLease!, projectPath: projectA.path }
+      useProjectStore.setState({ currentProject: projectA })
+      const invoke = stubIpcInvoke(null).mockImplementation(async (channel: string) => {
+        if (channel === 'generation:read-context' && !options.readFails) return readContext(options.draft ?? '')
+        throw new Error('GENERATION_LEDGER_UNREADABLE')
+      })
+      const context: WorkflowContext = { runId: `903-${locale}`, projectPath: projectA.path, projectSession, writingLanguage: 'zh-CN',
+        uiLocale: locale === 'en-US' ? 'en-US' : 'zh-CN', interfaceLocale: shown(locale), data: {}, cancelled: false }
+      const directoryCommand = await import('../commands/directory.command')
+      vi.spyOn(directoryCommand.GenerateDirectoryCommand.prototype, 'execute').mockImplementation(async () => {
+        if (options.opened !== false) context.mainGenerationRunHandle = runHandle
+        if (options.committed) context.data.blueprintCommitReceipt = { startChapter: 13, endChapter: 16 }
+        throw Object.assign(new Error('provider-secret-blueprint-failure'), { code: 'GENERATION_STORAGE_FAILED' })
+      })
+      const workflow = createDirectoryWorkflow({ mode: 'full' }, projectA.path, projectSession, locale === 'en-US' ? 'en-US' : 'zh-CN')
+      const failure = await workflow.steps[1].executor(workflowStep('生成蓝图'), context, { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() })
+        .then(() => new Error('generation did not fail'), (error: unknown) => error)
+      return { failure: failure as Error & { code?: string }, invoke }
+    }
+
+    it('候选已进恢复稿：写明原有蓝图未改动、内容在恢复稿里，并带上稳定错误码', async () => {
+      const { failure } = await failGeneration('zh-CN', { draft: '{"blueprints":[{"chapterNumber":13' })
+      expect(failure.message).toBe('蓝图没生成完，原蓝图没变。已写的在恢复稿里。')
+      expect(failure.message).not.toContain('provider-secret')
+      expect(failure.code).toBe('GENERATION_STORAGE_FAILED')
+    })
+
+    it('英文、日文界面同样写明内容在恢复稿里', async () => {
+      expect((await failGeneration('en-US', { draft: 'candidate' })).failure.message)
+        .toBe('The blueprint was not finished and the original is unchanged. What was written is in the recovery draft.')
+      expect((await failGeneration('ja-JP', { draft: 'candidate' })).failure.message)
+        .toBe('ブループリントは最後まで生成されませんでした。元の内容はそのままで、書けた分は復元稿にあります。')
+    })
+
+    it('恢复稿里没有内容：只写原有蓝图未改动、可重试，不提恢复稿', async () => {
+      const { failure } = await failGeneration('zh-CN', { draft: '  ' })
+      expect(failure.message).toBe('原有蓝图未改动。蓝图生成失败，请点「AI 生成蓝图」重试。')
+      expect(failure.code).toBe('GENERATION_STORAGE_FAILED')
+      expect((await failGeneration('en-US')).failure.message)
+        .toBe('Your existing blueprints are unchanged. Generation failed. Click Generate blueprints to try again.')
+      expect((await failGeneration('ja-JP')).failure.message)
+        .toBe('既存のブループリントは変更されていません。生成に失敗しました。「AIでブループリントを生成」からもう一度お試しください。')
+    })
+
+    it('运行没开起来：不读恢复稿，只写原有蓝图未改动', async () => {
+      const { failure, invoke } = await failGeneration('zh-CN', { opened: false })
+      expect(failure.message).toBe('原有蓝图未改动。蓝图生成失败，请点「AI 生成蓝图」重试。')
+      expect(invoke).not.toHaveBeenCalled()
+    })
+
+    it('读恢复稿出错：不声称有恢复稿', async () => {
+      const { failure } = await failGeneration('zh-CN', { readFails: true })
+      expect(failure.message).toBe('原有蓝图未改动。蓝图生成失败，请点「AI 生成蓝图」重试。')
+    })
+
+    it('蓝图已提交后才失败：不说原有蓝图未改动', async () => {
+      const { failure } = await failGeneration('zh-CN', { draft: 'candidate', committed: true })
+      expect(failure.message).not.toMatch(/未改动|恢复稿/u)
+      expect(failure.code).toBe('GENERATION_STORAGE_FAILED')
+    })
+
+    it('已部分提交：原样报出已保存的章节，不改写', async () => {
+      const projectA = project('C:\\novels\\903-partial')
+      const projectSession = { projectId: projectA.id, leaseId: projectA.sessionLease!, projectPath: projectA.path }
+      useProjectStore.setState({ currentProject: projectA })
+      stubIpcInvoke(null)
+      const directoryCommand = await import('../commands/directory.command')
+      const partial = new directoryCommand.DirectoryPartialCommitError({ startChapter: 13, endChapter: 14 } as never, { startChapter: 15, endChapter: 16 },
+        {} as never, { code: 'DIRECTORY_PARTIAL_COMMIT' }, '已存到第 14 章，第 15–16 章没写完。请接着生成。')
+      vi.spyOn(directoryCommand.GenerateDirectoryCommand.prototype, 'execute').mockRejectedValue(partial)
+      const workflow = createDirectoryWorkflow({ mode: 'full' }, projectA.path, projectSession, 'zh-CN')
+      await expect(workflow.steps[1].executor(workflowStep('生成蓝图'), { runId: '903-partial', projectPath: projectA.path, projectSession, writingLanguage: 'zh-CN',
+        uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), data: {}, cancelled: false }, { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }))
+        .rejects.toBe(partial)
+    })
   })
 
   it('蓝图已提交后作者取消：运行记已取消，已取消的那一步写明蓝图已保存、角色同步可能未完成', async () => {
@@ -588,7 +684,8 @@ describe('directory workflow project context', () => {
 
     const finished = useWorkflowStore.getState().history[0]
     expect(finished).toMatchObject({ id: 'post-commit-cancel-run', status: 'cancelled' })
-    expect(finished.steps[0]).toMatchObject({ status: 'cancelled', error: '章节蓝图已保存，但任务取消后角色同步可能未完成。' })
+    expect(finished.steps[0]).toMatchObject({ status: 'cancelled' })
+    expect(shownFailure(finished.steps[0])).toBe('章节蓝图已保存，但任务取消后角色同步可能未完成。')
   })
 
   it('freezes English workflow labels and user-visible logs at launch', async () => {
@@ -617,8 +714,7 @@ describe('directory workflow project context', () => {
       title: 'Generate chapter blueprints (all)',
       status: 'completed',
       steps: [{
-        name: 'Read architecture',
-        description: 'Load the project architecture from SQLite',
+        name: { key: 'blueprints.read-architecture' },
         status: 'completed',
         result: 'Architecture loaded (1 section)',
         logs: [expect.stringContaining('Loading project architecture...')],
@@ -678,7 +774,7 @@ describe('directory workflow project context', () => {
       .resolves.toContain('架构加载完成')
     expect(invoke).toHaveBeenCalledWith('db:project-core-get', projectA.path, context.projectSession)
 
-    expect(workflow.steps.map(step => step.name)).toEqual(['读取架构', '生成蓝图'])
+    expect(workflow.steps.map(step => step.name)).toEqual([{ key: 'blueprints.read-architecture' }, { key: 'blueprints.generate' }])
     expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:blueprint-upsert-many')
   })
 })
@@ -721,6 +817,6 @@ describe('durable directory continuation selection', () => {
   it('英文界面下旧进度缺少冻结作者输入：说明是英文（#471）', async () => {
     arrange([{ ...base, authorInputs: [] }])
     await expect(resolveDirectoryContinuation({ mode: 'full', continueDirectoryOperationId: base.operationId }, session, 'en-US'))
-      .rejects.toThrow(/^This older blueprint progress has no frozen author input/u)
+      .rejects.toThrow(/^The old blueprint run can’t be continued/u)
   })
 })

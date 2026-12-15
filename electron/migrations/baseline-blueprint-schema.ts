@@ -1,6 +1,5 @@
 import type BetterSqlite3 from 'better-sqlite3'
 
-/** The legacy lazy tables are installed once by M00 in canonical projects. */
 export function ensureBaselineBlueprintTables(db: BetterSqlite3.Database): void {
     db.exec(`
       CREATE TABLE IF NOT EXISTS blueprint_commit_operations (

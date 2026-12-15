@@ -1,6 +1,8 @@
+import { filledBlueprintBridge, type BlueprintBridge } from './blueprint-bridge-fields'
+
 export type RecoveryCandidateStatus = 'pending' | 'continued' | 'discarded'
 
-export interface RecoveryChapterSource {
+export interface RecoveryChapterSource extends BlueprintBridge {
   chapterNumber: number
   title: string
   role: string
@@ -9,6 +11,20 @@ export interface RecoveryChapterSource {
   characters: string[]
   suspenseHook?: string
   userGuidance?: string
+}
+
+export function recoveryChapterSource(source: RecoveryChapterSource): RecoveryChapterSource {
+  return {
+    chapterNumber: source.chapterNumber,
+    title: source.title,
+    role: source.role,
+    purpose: source.purpose,
+    keyEvents: source.keyEvents,
+    characters: [...source.characters],
+    suspenseHook: source.suspenseHook ?? '',
+    userGuidance: source.userGuidance ?? '',
+    ...filledBlueprintBridge(source),
+  }
 }
 
 export interface RecoveryDraftSource {
@@ -30,7 +46,6 @@ export interface RecoveryCandidateRecordRequest {
   replacesCandidateId?: string
 }
 
-/** Renderer input; project identity is always supplied by the validated main-process lease. */
 export type RecoveryCandidateRecordInput = Omit<RecoveryCandidateRecordRequest, 'projectId'>
 
 export interface RecoveryCandidate {

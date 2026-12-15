@@ -42,7 +42,7 @@ const approved = () => invoke.mock.calls.find(([channel]) => channel === 'charac
 beforeEach(async () => {
   useLocaleStore.setState({ locale: 'zh-CN', initialized: true })
   useProjectStore.setState({ currentProject: { id: session.projectId, path: session.projectPath, sessionLease: session.leaseId, novelConfig: {} } as never })
-  useWorkflowStore.setState({ activeRuns: [], history: [], waitingRuns: {}, currentRun: null })
+  useWorkflowStore.setState({ activeRuns: [], history: [], waitingRuns: {} })
   setActiveProjectSessionContext(session)
   invoke = vi.fn(async (channel: string) => {
     if (channel === 'character-identity:read') return { characters: roster }
@@ -54,8 +54,8 @@ beforeEach(async () => {
   Object.assign(window, { aiNovelAPI: { invoke, on: () => () => {}, once: vi.fn(), send: vi.fn() } })
   host = document.createElement('div'); document.body.append(host); root = createRoot(host)
   pending = useWorkflowStore.getState().startWorkflow({ type: 'architecture_generation', title: '角色', projectPath: session.projectPath, projectSession: session, steps: [
-    { name: '生成角色', description: '', executor: async (_step, context) => { context.data.characterProposalBatch = structuredClone(batch); return '' } },
-    { name: '采用角色', description: '', requiresConfirmation: true, executor: (step, context, callbacks) => new AdoptGeneratedCharactersCommand().execute({ step, context, callbacks }) },
+    { name: { key: 'chapter.draft' }, executor: async (_step, context) => { context.data.characterProposalBatch = structuredClone(batch); return '' } },
+    { name: { key: 'chapter.draft' }, requiresConfirmation: true, executor: (step, context, callbacks) => new AdoptGeneratedCharactersCommand().execute({ step, context, callbacks }) },
   ] })
   await act(async () => root.render(<Card />))
   await vi.waitFor(() => expect(box('林舟 → 韩青：旧识')).toBeTruthy())

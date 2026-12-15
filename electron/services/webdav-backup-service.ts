@@ -1,13 +1,17 @@
+import { ignoreFailure } from '../../src/shared/ignore-failure'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
 import { normalizeWebDavEndpoint } from './cloud-credential-store'
+import { proxyFailureCode } from '../network-proxy'
 
 export type WebDavBackupErrorCode =
   | 'WEBDAV_INPUT_INVALID'
   | 'WEBDAV_AUTH'
   | 'WEBDAV_NETWORK'
+  | 'WEBDAV_PROXY_UNREACHABLE'
+  | 'WEBDAV_PROXY_LOGIN_REQUIRED'
   | 'WEBDAV_NOT_FOUND'
   | 'WEBDAV_REMOTE_CONFLICT'
   | 'WEBDAV_REMOTE_INVALID'
@@ -267,8 +271,17 @@ function generationHrefs(xml: string, generationsUrl: URL): string[] {
   return [...new Set(generations)]
 }
 
+function releaseWebDavResource(resource: Response | fs.promises.FileHandle): Promise<void> | undefined {
+  if ('close' in resource) {
+    const closing = resource.close()
+    return ignoreFailure('Failed to close WebDAV download file', () => closing)
+  }
+  const cancellation = resource.body?.cancel()
+  if (cancellation) return ignoreFailure('Failed to discard WebDAV response body', () => cancellation)
+}
+
 function responseFailure(response: Response): never {
-  response.body?.cancel().catch(() => {})
+  releaseWebDavResource(response)
   if (response.status === 401 || response.status === 403) fail('WEBDAV_AUTH')
   if (response.status === 404) fail('WEBDAV_NOT_FOUND')
   fail('WEBDAV_NETWORK')
@@ -352,7 +365,7 @@ export class WebDavBackupService {
     const response = await this.request(input.account, generationsUrl, {
       method: 'PROPFIND', headers: { Depth: '1', Accept: 'application/xml' },
     }, input.signal)
-    if (response.status === 404) { await response.body?.cancel().catch(() => {}); return [] }
+    if (response.status === 404) { await releaseWebDavResource(response); return [] }
     if (response.status !== 207) responseFailure(response)
     const xmlBytes = await this.readBytes(response, this.maxXmlBytes, input.signal)
     let xmlText: string
@@ -370,7 +383,6 @@ export class WebDavBackupService {
         throw error
       }
     }
-    // 分组键按排序副本计算：父集合相同、点选顺序不同的两个副本仍是同父分支；manifest 与公开字段保持原顺序。
     const siblingKey = (manifest: GenerationManifest) => JSON.stringify([...manifest.parentGenerationIds].sort())
     const siblingGroups = new Map<string, string[]>()
     for (const manifest of manifests) {
@@ -410,20 +422,18 @@ export class WebDavBackupService {
       if (!reader) fail('WEBDAV_REMOTE_INVALID')
       const digest = createHash('sha256')
       let written = 0
-      try {
-        for (;;) {
-          const next = await reader.read()
-          if (next.done) break
-          const chunk = Buffer.from(next.value)
-          written += chunk.length
-          if (written > manifest.archive.byteSize || written > this.maxArchiveBytes) fail('WEBDAV_REMOTE_INVALID')
-          digest.update(chunk)
-          await handle.write(chunk)
+      for (;;) {
+        let next: ReadableStreamReadResult<Uint8Array>
+        try { next = await reader.read() } catch {
+          if (input.signal?.aborted) fail('WEBDAV_CANCELLED')
+          fail('WEBDAV_NETWORK')
         }
-      } catch (error) {
-        if (input.signal?.aborted) fail('WEBDAV_CANCELLED')
-        if (error instanceof WebDavBackupError) throw error
-        fail('WEBDAV_NETWORK')
+        if (next.done) break
+        const chunk = Buffer.from(next.value)
+        written += chunk.length
+        if (written > manifest.archive.byteSize || written > this.maxArchiveBytes) fail('WEBDAV_REMOTE_INVALID')
+        digest.update(chunk)
+        await handle.write(chunk)
       }
       if (written !== manifest.archive.byteSize || digest.digest('hex') !== manifest.archive.sha256) {
         fail('WEBDAV_REMOTE_INVALID')
@@ -438,10 +448,8 @@ export class WebDavBackupService {
       return { generationId: input.generationId, targetArchivePath: target,
         archiveSha256: manifest.archive.sha256, archiveByteSize: manifest.archive.byteSize }
     } finally {
-      if (handle) await handle.close().catch(() => {})
-      try { fs.unlinkSync(temporary) } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') { /* Preserve the operation error. */ }
-      }
+      if (handle) await releaseWebDavResource(handle)
+      try { fs.unlinkSync(temporary) } catch { }
     }
   }
 
@@ -496,16 +504,17 @@ export class WebDavBackupService {
           ...init.headers,
         },
       })
-    } catch {
+    } catch (error) {
       if (signal?.aborted) fail('WEBDAV_CANCELLED')
-      fail('WEBDAV_NETWORK')
+      const proxyFailure = proxyFailureCode(error)
+      fail(proxyFailure ? `WEBDAV_${proxyFailure}` : 'WEBDAV_NETWORK')
     }
   }
 
   private async ensureCollection(account: WebDavAccount, url: URL, signal?: AbortSignal): Promise<void> {
     const response = await this.request(account, url, { method: 'MKCOL', headers: { 'If-None-Match': '*' } }, signal)
     if (![201, 405].includes(response.status)) responseFailure(response)
-    await response.body?.cancel().catch(() => {})
+    await releaseWebDavResource(response)
   }
 
   private async putBytes(account: WebDavAccount, url: URL, bytes: Buffer, signal?: AbortSignal): Promise<void> {
@@ -521,7 +530,7 @@ export class WebDavBackupService {
         if (response.status === 409 || response.status === 412 || response.status === 408 || response.status >= 500) uncertain = true
         else responseFailure(response)
       }
-      await response.body?.cancel().catch(() => {})
+      await releaseWebDavResource(response)
     } catch (error) {
       if (error instanceof WebDavBackupError && error.code === 'WEBDAV_NETWORK' && !signal?.aborted) uncertain = true
       else throw error
@@ -546,7 +555,7 @@ export class WebDavBackupService {
         if (response.status === 409 || response.status === 412 || response.status === 408 || response.status >= 500) uncertain = true
         else responseFailure(response)
       }
-      await response.body?.cancel().catch(() => {})
+      await releaseWebDavResource(response)
     } catch (error) {
       if (error instanceof WebDavBackupError && error.code === 'WEBDAV_NETWORK' && !signal?.aborted) uncertain = true
       else throw error
@@ -559,7 +568,7 @@ export class WebDavBackupService {
   private async existingMatches(account: WebDavAccount, url: URL, expected: { sha256: string; byteSize: number },
     signal?: AbortSignal, allowMissing = true, timeoutMs = this.timeoutMs): Promise<boolean> {
     const response = await this.request(account, url, { method: 'GET' }, signal, timeoutMs)
-    if (response.status === 404 && allowMissing) { await response.body?.cancel().catch(() => {}); return false }
+    if (response.status === 404 && allowMissing) { await releaseWebDavResource(response); return false }
     if (!response.ok) responseFailure(response)
     const actual = await this.hashResponse(response, Math.min(this.maxArchiveBytes, Math.max(expected.byteSize, 1)), signal)
     if (actual.byteSize === expected.byteSize && actual.sha256 === expected.sha256) return true
@@ -591,7 +600,7 @@ export class WebDavBackupService {
     if (verifyArchiveContent) {
       const declared = this.contentLength(archiveResponse)
       if (declared !== null && declared !== manifest.archive.byteSize) {
-        await archiveResponse.body?.cancel().catch(() => {})
+        await releaseWebDavResource(archiveResponse)
         fail('WEBDAV_REMOTE_INVALID')
       }
       const actual = await this.hashResponse(
@@ -604,7 +613,7 @@ export class WebDavBackupService {
       }
     } else {
       const length = this.contentLength(archiveResponse)
-      await archiveResponse.body?.cancel().catch(() => {})
+      await releaseWebDavResource(archiveResponse)
       if (length !== manifest.archive.byteSize) fail('WEBDAV_REMOTE_INVALID')
     }
     return manifest

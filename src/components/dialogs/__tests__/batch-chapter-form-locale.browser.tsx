@@ -17,6 +17,8 @@ const win = window as unknown as { aiNovelAPI?: { invoke: (channel: string) => P
 const replies: Record<string, unknown> = {
   'db:draft-authority-sequence': { status: 'ok', nextChapterNumber: 1, gaps: [], finalizedChapterNumbers: [] },
   'db:consistency-exemption-list': [],
+  'db:consistency-exemption-save': { success: false },
+  'db:consistency-exemption-revoke': { success: false },
   'db:blueprint-get': { chapterNumber: 1, title: 'Arrival' },
   'db:blueprint-get-all': [],
 }
@@ -33,9 +35,9 @@ let root: Root | undefined
 let host: HTMLDivElement | undefined
 const initialLocale = useLocaleStore.getState()
 
-function Probe() {
+function Probe({ run = form => form.handleStart() }: { run?: (form: ReturnType<typeof useBatchChapterForm>) => Promise<void> }) {
   const form = useBatchChapterForm({ isOpen: true, startChapterNumber: 1, onClose: () => undefined })
-  return <><button onClick={() => void form.handleStart()}>start</button><p>{form.error}</p></>
+  return <><button onClick={() => void run(form)}>start</button><p>{form.error}</p></>
 }
 
 beforeEach(() => {
@@ -64,7 +66,7 @@ afterEach(async () => {
   useLocaleStore.setState(initialLocale, true)
 })
 
-it('日文界面下写作前置条件没满足：报出守卫给的具体原因，不换成写死的通用英文', async () => {
+it('日文界面下写作前置条件没满足：报出守卫给的具体原因（日文整句）', async () => {
   useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
   host = document.createElement('div')
   document.body.append(host)
@@ -73,5 +75,23 @@ it('日文界面下写作前置条件没满足：报出守卫给的具体原因�
 
   await act(async () => host!.querySelector('button')!.click())
 
-  await expect.poll(() => host!.querySelector('p')!.textContent).toBe('No chapter blueprints have been generated.\n\nGenerate chapter blueprints first, then return to draft the chapter.')
+  await expect.poll(() => host!.querySelector('p')!.textContent).toBe('ブループリントがまだありません。先に「ブループリント」で生成してください。')
+})
+
+it.each([
+  ['save', '一貫性の調整の保存に失敗しました。もう一度お試しください。'],
+  ['revoke', '一貫性の調整の取り消しに失敗しました。もう一度お試しください。'],
+])('日文一致性安排操作失败时说明动作（%s）', async (action, expected) => {
+  useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
+  const fact = { stableFactKey: 'fact-1', chapterNumber: 1 }
+  const copy = { zhCN: '', enUS: '' }
+  host = document.createElement('div')
+  document.body.append(host)
+  root = createRoot(host)
+  await act(async () => root!.render(<Probe run={form => action === 'save'
+    ? form.saveArrangement({ ...fact, severity: 'warning', sourceChapter: 1, evidence: '', issue: copy, suggestion: copy }, 'chapter')
+    : form.revokeArrangement({ ...fact, reason: '', revoked: false })} />))
+
+  await act(async () => host!.querySelector('button')!.click())
+  expect(host!.querySelector('p')!.textContent).toBe(expected)
 })

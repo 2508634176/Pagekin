@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto'
 import type { MainGenerationRunHandle } from '../../src/services/generation/generation-runtime'
 import { countDraftUnits } from '../../src/shared/draft-units'
+import { importFailureRecord } from '../../src/i18n/app-errors'
+import type { WireFailure } from '../../src/shared/failure'
 
 import {
   AUTHOR_IMPORT_PREVIEW_STALE,
@@ -36,10 +38,12 @@ import type {
 import type { AuthorManuscriptImportPreview } from '../../src/shared/author-manuscript-import'
 import { getCurrentProjectPath, getProjectDb } from '../database'
 import { readPortableRuntimeFreeze } from '../services/portable-runtime-freeze'
-import { candidateRunIds, runIndexOf } from './generation-run-index'
-import { BlueprintRepository, type BlueprintRangeCommitRequest } from './blueprint-repository'
+import { runIndexOf } from './generation-run-index'
+import { importSlotClick } from '../services/import-generation-source'
+import type { ImportGenerationSlot } from '../../src/shared/import-generation'
+import { BlueprintRepository, type BlueprintRangeCommitReceipt, type BlueprintRangeCommitRequest } from './blueprint-repository'
 import { ImportGlobalFactsRepository } from './import-global-facts-repository'
-import type { ImportGlobalFactsMode, ImportGlobalFactsRequest } from '../../src/shared/import-global-facts'
+import type { ImportGlobalFactsRequest } from '../../src/shared/import-global-facts'
 import { planImportFill } from '../../src/shared/import-fill-empty'
 import {
   MAX_IMPORT_CHAPTERS,
@@ -194,13 +198,9 @@ const IMPORT_RUN_STAGE_VALUES = new Set<ImportRunStage>([
   'author-commit', 'author-publish', 'author-postprocess',
   'refresh', 'completed',
 ])
-/**
- * 「同时反推」在作者原稿运行创建时冻结成导入账本里的一行，有这一行即勾选。
- * 它不是进度：completedBatches 不读它。
- */
-const AUTHOR_INFERENCE_LEDGER = { stage: 'prepared', batchId: 'author-inference', effectKey: 'option:author-inference' } as const
+const RUN_OPTION_STAGE = 'prepared'
+const AUTHOR_INFERENCE_LEDGER = { stage: RUN_OPTION_STAGE, batchId: 'author-inference', effectKey: 'option:author-inference' } as const
 
-/** 完成只能走 complete()，所以 refresh 之后没有可推进的阶段。 */
 function nextStageForRun(row: ImportRunRow, stage: ImportRunStage): ImportRunStage | undefined {
   const plan = importStagesFor({ purpose: row.purpose, authorInference: readAuthorInference(row.id) })
   const next = plan[plan.indexOf(stage) + 1]
@@ -236,6 +236,14 @@ function parseJson<T>(source: string, fallback: T): T {
   } catch {
     return fallback
   }
+}
+
+function failureColumn(failure: WireFailure): string {
+  return JSON.stringify({ code: failure.code, ...(failure.note ? { note: failure.note } : {}) })
+}
+
+function storedFailure(column: string): WireFailure | undefined {
+  return importFailureRecord(parseJson<unknown>(column, undefined))
 }
 
 function canonicalize(value: unknown): unknown {
@@ -486,11 +494,12 @@ function assertBlueprintEffectAuthority(
   const authoritativeSync = authoritative.characterSyncOperation
   if (!isRecord(storedSync) || !isRecord(authoritativeSync)) throw new Error()
 
-  const storedOuter: Record<string, unknown> = { ...stored, idempotent: false }
-  const authoritativeOuter: Record<string, unknown> = { ...authoritative, idempotent: false }
-  delete storedOuter.characterSyncOperation
-  delete authoritativeOuter.characterSyncOperation
-  if (!canonicalEqual(storedOuter, authoritativeOuter)) throw new Error()
+  const ledgerBound = (receipt: Record<string, unknown>) => {
+    const bound: Record<string, unknown> = { ...receipt, idempotent: false }
+    for (const key of ['characterSyncOperation', 'snapshot', 'chapterNumbers']) delete bound[key]
+    return bound
+  }
+  if (!canonicalEqual(ledgerBound(stored), ledgerBound(authoritative))) throw new Error()
 
   const syncBinding = (operation: Record<string, unknown>) => ({
     operationId: operation.operationId,
@@ -597,7 +606,6 @@ function rowToEffectReceipt(row: ImportRunEffectReceiptRow, run: ImportRunRow): 
     assertImportRunEffectReceiptMetadata(receipt, rowToSnapshot(run))
     return receipt
   } catch {
-    // 载荷、谱系或元数据任何一项校验不过都按收据损坏处理，不重放。
     return corruptedReceipt()
   }
 }
@@ -639,7 +647,6 @@ function unfinishedSourceDisplay(runId: string): ImportSourceDisplayMetadata[] {
   ))
 }
 
-/** 作者原稿只为还没有蓝图的章反推，已有蓝图的章不归本次运行。 */
 function chaptersMissingBlueprint(runId: string): number {
   return db().prepare(`
     SELECT COUNT(*) FROM import_run_chapters AS chapters
@@ -653,7 +660,9 @@ function completedCheckpointChapters(row: ImportRunRow, stage: 'knowledge' | 'bl
   for (const batchId of completedBatches(row)[stage] ?? []) {
     for (const chapterNumber of checkpointChapterNumbers(row, stage, batchId)) covered.add(chapterNumber)
   }
-  return covered.size
+  if (stage === 'knowledge') return covered.size
+  const present = new Set(db().prepare('SELECT chapter_number FROM blueprints').pluck().all() as number[])
+  return [...covered].filter(chapterNumber => present.has(chapterNumber)).length
 }
 
 function persistedProgress(row: ImportRunRow): {
@@ -690,9 +699,7 @@ function persistedProgress(row: ImportRunRow): {
       ...sources,
       completedChapters,
       progressCompleted,
-      progressTotal: row.purpose === 'author-manuscript'
-        ? progressCompleted + chaptersMissingBlueprint(row.id)
-        : row.total_chapters,
+      progressTotal: progressCompleted + chaptersMissingBlueprint(row.id),
     }
   }
   if (row.stage === 'global' || row.stage === 'style' || row.stage === 'refresh') {
@@ -713,6 +720,7 @@ function persistedProgress(row: ImportRunRow): {
 
 function rowToSnapshot(row: ImportRunRow): ImportRunSnapshot {
   const progress = persistedProgress(row)
+  const lastFailure = storedFailure(row.last_error)
   return {
     id: row.id,
     purpose: row.purpose,
@@ -729,7 +737,7 @@ function rowToSnapshot(row: ImportRunRow): ImportRunSnapshot {
     stage: row.stage,
     status: row.status,
     completedBatches: completedBatches(row),
-    lastError: row.last_error,
+    ...(lastFailure ? { lastFailure } : {}),
     resumable: row.resumable === 1,
     cancelRequested: row.cancel_requested === 1,
     totalChapters: row.total_chapters,
@@ -890,7 +898,7 @@ function completedBatches(row: ImportRunRow): Partial<Record<ImportRunStage, str
     const rows = db().prepare(`
       SELECT stage,batch_id FROM import_effect_ledger
       WHERE run_id=? AND state='complete' AND NOT (stage=? AND batch_id=?) ORDER BY rowid
-    `).all(row.id, AUTHOR_INFERENCE_LEDGER.stage, AUTHOR_INFERENCE_LEDGER.batchId) as Array<{ stage: ImportRunStage; batch_id: string }>
+    `).all(row.id, RUN_OPTION_STAGE, AUTHOR_INFERENCE_LEDGER.batchId) as Array<{ stage: ImportRunStage; batch_id: string }>
     for (const entry of rows) completed[entry.stage] = [...(completed[entry.stage] ?? []), entry.batch_id]
     return completed
   }
@@ -915,6 +923,14 @@ function readAuthorInference(runId: string): boolean {
     .get(runId, AUTHOR_INFERENCE_LEDGER.stage, AUTHOR_INFERENCE_LEDGER.batchId))
 }
 
+function recordAuthorInference(runId: string, effectNamespace: string): void {
+  db().prepare(`INSERT INTO import_effect_ledger(
+    run_id,stage,batch_id,effect_namespace,effect_key,state,evidence_kind,diagnostic_code
+  ) VALUES(?,?,?,?,?,'complete','legacy-checkpoint','')`).run(
+    runId, AUTHOR_INFERENCE_LEDGER.stage, AUTHOR_INFERENCE_LEDGER.batchId, effectNamespace, AUTHOR_INFERENCE_LEDGER.effectKey,
+  )
+}
+
 function hasEffectLedger(): boolean {
   return Boolean(db().prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='import_effect_ledger'").get())
 }
@@ -933,7 +949,6 @@ function assertKnownEffectHistory(row: ImportRunRow, stage: ImportRunStage, batc
       AND (batch_id=? OR batch_id LIKE '__legacy_%') LIMIT 1`
   ).get(row.id, stage, batchId) as { diagnostic_code: string } | undefined
   if (unknown) {
-    // 诊断码说明旧数据为什么无法确认，只进日志；作者看到的是按码写好的说明。
     console.warn('[import-run] effect history unknown', { runId: row.id, stage, batchId, diagnosticCode: unknown.diagnostic_code })
     throw new Error('IMPORT_RUN_EFFECT_HISTORY_UNKNOWN')
   }
@@ -956,6 +971,76 @@ function recordPreparedEffect(row: ImportRunRow, receipt: Pick<ImportRunEffectRe
   ) VALUES(?,?,?,?,?,?,'receipt',?)`).run(row.id, receipt.stage, receipt.batch_id,
     receipt.effect_namespace, receipt.effect_key, expectedState,
     expectedState === 'partial' ? 'EFFECT_PREPARED_NOT_COMMITTED' : '')
+}
+
+const STALE_GENERATION_EFFECT_CODES: ReadonlySet<string> = new Set(['GENERATION_IMPORT_EFFECT_SOURCE_CHANGED', 'GENERATION_IMPORT_EFFECT_MODEL_CHANGED', 'GENERATION_IMPORT_EFFECT_STALE'])
+
+function discardStalePreparedEffects(
+  run: ImportRunRow,
+  assertGenerationSources: (handle: MainGenerationRunHandle, slot: import('../../src/shared/import-generation').ImportGenerationSlot) => void,
+): void {
+  const prepared = db().prepare(`SELECT * FROM import_run_receipts
+    WHERE run_id = ? AND state = 'prepared' AND stage IN ('global', 'style', 'blueprints')`
+  ).all(run.id) as ImportRunEffectReceiptRow[]
+  for (const row of prepared) {
+    try {
+      const handle = (rowToEffectReceipt(row, run).payload as { generationRunHandle?: MainGenerationRunHandle }).generationRunHandle
+      if (handle) assertGenerationSources(handle, { runId: run.id, stage: row.stage as 'global' | 'style' | 'blueprints', batchId: row.batch_id })
+    } catch (error) {
+      if (!(error instanceof Error) || !STALE_GENERATION_EFFECT_CODES.has(error.message)) continue
+      db().prepare("DELETE FROM import_run_receipts WHERE run_id = ? AND stage = ? AND batch_id = ? AND state = 'prepared'").run(run.id, row.stage, row.batch_id)
+      if (hasEffectLedger()) {
+        db().prepare(`DELETE FROM import_effect_ledger
+          WHERE run_id = ? AND stage = ? AND batch_id = ? AND state = 'partial' AND evidence_kind = 'receipt'`).run(run.id, row.stage, row.batch_id)
+      }
+    }
+  }
+}
+
+function forgetRefreshCheckpoint(runId: string): void {
+  if (hasEffectLedger()) {
+    db().prepare("DELETE FROM import_effect_ledger WHERE run_id = ? AND stage = 'refresh' AND state = 'complete'").run(runId)
+    return
+  }
+  const completed = { ...completedBatches(readRunRow(runId)!) }
+  delete completed.refresh
+  db().prepare('UPDATE import_runs SET completed_batches_json = ? WHERE id = ?').run(JSON.stringify(completed), runId)
+}
+
+export function prepareImportsForBlueprintClearWithinTransaction(now = Date.now()): string[] {
+  const freeze = readPortableRuntimeFreeze(getCurrentProjectPath())
+  const runs = (db().prepare(`SELECT id, purpose, stage, status, execution_owner, lease_expires_at FROM import_runs
+    WHERE stage IN ('blueprints', 'refresh') AND status <> 'completed' AND resumable = 1`).all() as Array<Pick<ImportRunRow, 'id' | 'purpose' | 'stage' | 'status' | 'execution_owner' | 'lease_expires_at'>>)
+    .filter(run => !freeze.isFrozen('import_runs', run.id))
+    .filter(run => run.stage === 'blueprints' || importStagesFor({ purpose: run.purpose, authorInference: readAuthorInference(run.id) }).includes('blueprints'))
+  const running = (row: Pick<ImportRunRow, 'status' | 'execution_owner' | 'lease_expires_at'>) => row.status === 'running' && row.execution_owner !== '' && row.lease_expires_at > now
+  if (runs.some(running)) throw new Error('BLUEPRINT_CLEAR_IMPORT_RUNNING')
+  const discardPrepared = db().prepare("DELETE FROM import_run_receipts WHERE run_id = ? AND stage = 'blueprints' AND state = 'prepared'")
+  const discardPartial = hasEffectLedger()
+    ? db().prepare("DELETE FROM import_effect_ledger WHERE run_id = ? AND stage = 'blueprints' AND state = 'partial' AND evidence_kind = 'receipt'")
+    : undefined
+  for (const id of db().prepare('SELECT id FROM import_runs').pluck().all() as string[]) {
+    if (freeze.isFrozen('import_runs', id)) continue
+    discardPrepared.run(id)
+    discardPartial?.run(id)
+  }
+  const rewind = db().prepare(`UPDATE import_runs SET stage = 'blueprints', updated_at = datetime('now') WHERE id = ? AND stage = 'refresh'`)
+  const payloads = db().prepare(`SELECT payload_json FROM import_run_receipts
+    WHERE run_id = ? AND stage = 'blueprints' AND state = 'committed'`).pluck()
+  const kept: string[] = []
+  for (const run of runs) {
+    if (run.stage === 'refresh' && rewind.run(run.id).changes === 1) forgetRefreshCheckpoint(run.id)
+    for (const payload of payloads.all(run.id) as string[]) {
+      const operationId = parseJson<{ operationId?: unknown }>(payload, {}).operationId
+      if (typeof operationId === 'string') kept.push(operationId)
+    }
+  }
+  return kept
+}
+
+export function importBlueprintBatchCommitted(slot: { runId: string; batchId: string }): boolean {
+  return !!db().prepare(`SELECT 1 FROM import_run_receipts
+    WHERE run_id = ? AND stage = 'blueprints' AND batch_id = ? AND state = 'committed'`).get(slot.runId, slot.batchId)
 }
 
 function chapterRowsForRange(
@@ -1114,11 +1199,11 @@ function assertStageCheckpointComplete(row: ImportRunRow, stage: ImportRunStage)
     ) throw new Error('IMPORT_RUN_STAGE_INCOMPLETE')
     return
   }
-  if (stage === 'blueprints' && row.purpose === 'author-manuscript') {
+  if (stage === 'blueprints') {
     if (chaptersMissingBlueprint(row.id) !== 0) throw new Error('IMPORT_RUN_STAGE_INCOMPLETE')
     return
   }
-  if (stage !== 'knowledge' && stage !== 'blueprints') throw new Error('IMPORT_RUN_STAGE_INCOMPLETE')
+  if (stage !== 'knowledge') throw new Error('IMPORT_RUN_STAGE_INCOMPLETE')
 
   const allChapters = chapterRowsForRange(row.id, 1, Number.MAX_SAFE_INTEGER)
   const covered = new Set<number>()
@@ -1354,7 +1439,6 @@ function hasCommittedAuthorFinalizationReceipt(run: ImportRunRow): boolean {
   return true
 }
 
-/** 作者原稿与现有定稿冲突时给作者的说明，带上章节号，按导入运行的语言写。 */
 function authorManuscriptConflictGuidance(preview: AuthorManuscriptImportPreview, locale: ImportRunLocale): string {
   const gap = preview.firstGapChapterNumber ?? '?'
   if (preview.authorityInvalid) {
@@ -1374,13 +1458,8 @@ function authorManuscriptConflictGuidance(preview: AuthorManuscriptImportPreview
 
 function fenceUncommittedAuthorRun(run: ImportRunRow, now = Date.now()): void {
   if (run.status === 'running' && run.execution_owner && run.lease_expires_at > now) {
-    throw new Error(run.locale === 'en-US'
-      ? 'The previous author import is still running. Wait for it to stop, then confirm the latest preview again.'
-      : '之前的作者原稿导入仍在运行，请等待其停止后重新确认最新预览')
+    throw new Error('IMPORT_RUN_AUTHOR_PREVIOUS_RUNNING')
   }
-  const guidance = run.locale === 'en-US'
-    ? 'Author manuscript authority changed. Confirm the latest preview to create a new import run.'
-    : '作者原稿权威状态已变化，请根据最新预览重新确认导入'
   const fenced = db().prepare(`
     UPDATE import_runs
     SET resumable = 0, cancel_requested = 0, last_error = ?,
@@ -1394,11 +1473,9 @@ function fenceUncommittedAuthorRun(run: ImportRunRow, now = Date.now()): void {
         WHERE run_id = import_runs.id
           AND kind = 'author-finalized-batch' AND state = 'committed'
       )
-  `).run(guidance, run.id, now)
+  `).run(failureColumn({ code: 'IMPORT_RUN_AUTHOR_STATE_CHANGED' }), run.id, now)
   if (fenced.changes !== 1) {
-    throw new Error(run.locale === 'en-US'
-      ? 'The author import state changed. Confirm the latest preview again.'
-      : '作者原稿导入状态已变化，请重新确认最新预览')
+    throw new Error('IMPORT_RUN_AUTHOR_STATE_CHANGED')
   }
 }
 
@@ -1434,6 +1511,12 @@ function overlappingResumableSourceRun(runId: string, purpose: ImportPurpose): I
     ORDER BY other_runs.updated_at DESC, other_runs.rowid DESC
     LIMIT 1
   `).get(runId, runId, purpose) as ImportRunRow | undefined
+}
+
+function boundImportSlot(slot: ImportGenerationSlot): boolean {
+  let slotClick: ReturnType<typeof importSlotClick>
+  try { slotClick = importSlotClick(slot) } catch { return false }
+  return runIndexOf(db()).lookup(slotClick).hits.some(entry => !entry.sealed)
 }
 
 export class ImportRunRepository {
@@ -1796,8 +1879,7 @@ export class ImportRunRepository {
     })()
   }
 
-  static failParsedSource(runId: string, sourceId: string, error: string): ImportRunSnapshot {
-    if (typeof error !== 'string' || !error.trim()) throw new Error('IMPORT_RUN_FAILURE_REASON_INVALID')
+  static failParsedSource(runId: string, sourceId: string, failure: WireFailure): ImportRunSnapshot {
     return db().transaction(() => {
       const run = readRunRow(runId)
       if (!run || run.stage !== 'parsing' || !['ready', 'failed'].includes(run.status)) {
@@ -1807,12 +1889,12 @@ export class ImportRunRepository {
         UPDATE import_run_sources
         SET status = 'failed', last_error = ?, updated_at = datetime('now')
         WHERE run_id = ? AND source_id = ? AND status <> 'completed'
-      `).run(error.slice(0, 2_000), runId, sourceId)
+      `).run(failureColumn(failure), runId, sourceId)
       if (changed.changes !== 1) throw new Error('IMPORT_RUN_PARSING_CLOSED')
       db().prepare(`
         UPDATE import_runs SET status = 'failed', last_error = ?, resumable = 1,
           updated_at = datetime('now') WHERE id = ?
-      `).run(error.slice(0, 2_000), runId)
+      `).run(failureColumn(failure), runId)
       return this.get(runId)!
     })()
   }
@@ -1912,9 +1994,7 @@ export class ImportRunRepository {
         }
       }
       if (overlappingResumableSourceRun(runId, run.purpose)) {
-        throw new Error(run.locale === 'en-US'
-          ? 'Another resumable import already contains the same source. Complete or cancel that import, then try again.'
-          : '另一个可恢复导入已包含相同来源，请先完成或取消该导入后重试')
+        throw new Error('IMPORT_RUN_SOURCE_OVERLAP')
       }
       const sourceIds = sources.map(source => source.source_id)
       const completed = latestCompletedRun(run.purpose, run.source_fingerprint)
@@ -2102,13 +2182,7 @@ export class ImportRunRepository {
           manifestContentSize,
           manifestWordCount,
         )
-        if (candidate.authorInference) {
-          // evidence_kind 只能取 M04 的四个值；legacy-checkpoint 是现有直接检查点（无收据）用的那个，校验也认它。
-          db().prepare(`INSERT INTO import_effect_ledger(
-            run_id,stage,batch_id,effect_namespace,effect_key,state,evidence_kind,diagnostic_code
-          ) VALUES(?,?,?,?,?,'complete','legacy-checkpoint','')`).run(runId, AUTHOR_INFERENCE_LEDGER.stage,
-            AUTHOR_INFERENCE_LEDGER.batchId, `import:${candidate.purpose}:${runId}`, AUTHOR_INFERENCE_LEDGER.effectKey)
-        }
+        if (candidate.authorInference) recordAuthorInference(runId, `import:${candidate.purpose}:${runId}`)
         const insertChapter = db().prepare(`
           INSERT INTO import_run_chapters (
             run_id, chapter_number, source_id, source_chapter_number,
@@ -2377,8 +2451,7 @@ export class ImportRunRepository {
       if (request.stage === 'global' || request.stage === 'style' || request.stage === 'blueprints') {
         const handle = (request.payload as { generationRunHandle?: MainGenerationRunHandle }).generationRunHandle
         const hasGenerationTable = db().prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='generation_runs'").pluck().get()
-        const bound = hasGenerationTable && db().prepare("SELECT 1 FROM generation_runs WHERE run_id IN (SELECT value FROM json_each(?)) AND json_extract(binding_json,'$.sourceManifest.importSlot.runId')=? AND json_extract(binding_json,'$.sourceManifest.importSlot.stage')=? AND json_extract(binding_json,'$.sourceManifest.importSlot.batchId')=?")
-          .pluck().get(candidateRunIds(runIndexOf(db()).lookup(click => click.uiActionNonce.startsWith('import:'))), request.runId, request.stage, batchId)
+        const bound = hasGenerationTable && boundImportSlot({ runId: request.runId, stage: request.stage, batchId })
         if ((assertGenerationSources || bound) && !handle) throw new Error('GENERATION_IMPORT_EFFECT_HANDLE_REQUIRED')
         if (assertGenerationSources && handle) assertGenerationSources(handle, { runId: request.runId, stage: request.stage as 'global' | 'style' | 'blueprints', batchId })
       }
@@ -2426,6 +2499,10 @@ export class ImportRunRepository {
       if (!row) throw new Error('IMPORT_RUN_RECEIPT_NOT_FOUND')
       const validatedReceipt = rowToEffectReceipt(row, run)
       if (row.state === 'committed') {
+        if (row.kind === 'chapter-blueprint-range' && run.stage === 'blueprints') {
+          assertExecution(runId, execution, now)
+          BlueprintRepository.fillMissingChapters((validatedReceipt.effectReceipt as BlueprintRangeCommitReceipt).characterSyncInput)
+        }
         recordPreparedEffect(run, row)
         return {
           receipt: validatedReceipt,
@@ -2436,8 +2513,6 @@ export class ImportRunRepository {
       assertExecution(runId, execution, now)
       assertCheckpointCanApply(run, stage, batchId, 'receipt')
       let effectReceipt: unknown
-      // 作者原稿只补空白；模式由运行用途决定，不随载荷传。
-      const fillMode: ImportGlobalFactsMode = run.purpose === 'author-manuscript' ? 'fill-empty' : 'replace'
       const generationRunHandle = (validatedReceipt.payload as { generationRunHandle?: MainGenerationRunHandle }).generationRunHandle
       if (generationRunHandle) {
         if (!assertGenerationSources || !['global', 'style', 'blueprints'].includes(stage)) throw new Error('GENERATION_GUARD_REQUIRED')
@@ -2447,7 +2522,7 @@ export class ImportRunRepository {
         case 'project-global-facts':
           effectReceipt = ImportGlobalFactsRepository.commit(
             parseJson<ImportGlobalFactsRequest>(row.payload_json, {} as ImportGlobalFactsRequest),
-            fillMode,
+            'fill-empty',
           )
           break
         case 'project-writing-style': {
@@ -2456,11 +2531,6 @@ export class ImportRunRepository {
             throw new Error('IMPORT_RUN_RECEIPT_PAYLOAD_INVALID')
           }
           const writingStyle = payload.writingStyle.trim()
-          if (fillMode === 'replace') {
-            ProjectCoreRepository.update({ writingStyle })
-            effectReceipt = { writingStyle }
-            break
-          }
           const fill = planImportFill(['writingStyle'], { writingStyle: ProjectCoreRepository.get()?.writingStyle }, { writingStyle })
           ProjectCoreRepository.update(fill.patch)
           effectReceipt = {
@@ -2475,7 +2545,7 @@ export class ImportRunRepository {
             parseJson<BlueprintRangeCommitRequest>(row.payload_json, {} as BlueprintRangeCommitRequest),
             undefined,
             undefined,
-            fillMode,
+            'fill-empty',
           )
           break
         case 'author-finalized-batch': {
@@ -2524,6 +2594,7 @@ export class ImportRunRepository {
     owner: string,
     now = Date.now(),
     leaseMs = DEFAULT_EXECUTION_LEASE_MS,
+    assertGenerationSources?: (handle: MainGenerationRunHandle, slot: import('../../src/shared/import-generation').ImportGenerationSlot) => void,
   ): ImportRunStartResult {
     const normalizedOwner = owner.trim()
     if (!normalizedOwner || normalizedOwner.length > 160 || leaseMs < 1) throw new Error('IMPORT_RUN_EXECUTOR_INVALID')
@@ -2531,9 +2602,7 @@ export class ImportRunRepository {
     return db().transaction(() => {
       const row = readRunRow(runId)
       if (!row || row.resumable !== 1 || !['ready', 'running', 'failed', 'cancelled'].includes(row.status)) {
-        throw new Error(row?.resumable === 0 && row.last_error
-          ? row.last_error
-          : 'IMPORT_RUN_NOT_STARTABLE')
+        throw new Error('IMPORT_RUN_NOT_STARTABLE')
       }
       if (row.stage === 'parsing') {
         throw new Error('IMPORT_RUN_PARSING_INCOMPLETE')
@@ -2558,6 +2627,7 @@ export class ImportRunRepository {
             updated_at = datetime('now')
         WHERE id = ?
       `).run(normalizedOwner, epoch, expiresAt, runId)
+      if (assertGenerationSources) discardStalePreparedEffects(readRunRow(runId)!, assertGenerationSources)
       return {
         run: this.get(runId)!,
         execution: { owner: normalizedOwner, epoch, expiresAt },
@@ -2590,7 +2660,7 @@ export class ImportRunRepository {
       if (readRunRow(normalizedNextId)) throw new Error('IMPORT_RUN_ID_CONFLICT')
       const fenced = db().prepare(`
         UPDATE import_runs
-        SET resumable = 0, cancel_requested = 0, last_error = 'Restarted by user',
+        SET resumable = 0, cancel_requested = 0,
             execution_owner = '', execution_epoch = execution_epoch + 1, lease_expires_at = 0,
             updated_at = datetime('now')
         WHERE id = ? AND execution_epoch = ?
@@ -2719,17 +2789,16 @@ export class ImportRunRepository {
     })()
   }
 
-  static fail(runId: string, stage: ImportRunStage, error: string, execution: ImportRunExecutionLease): ImportRunSnapshot {
+  static fail(runId: string, stage: ImportRunStage, failure: WireFailure, execution: ImportRunExecutionLease): ImportRunSnapshot {
     return db().transaction(() => {
       const row = assertExecution(runId, execution)
       if (row.status !== 'running' || row.stage !== stage) throw new Error('IMPORT_RUN_STAGE_MISMATCH')
-      if (typeof error !== 'string') throw new Error('IMPORT_RUN_FAILURE_REASON_INVALID')
       const result = db().prepare(`
         UPDATE import_runs
         SET status = 'failed', last_error = ?, resumable = 1,
             execution_owner = '', execution_epoch = execution_epoch + 1, lease_expires_at = 0,
             updated_at = datetime('now') WHERE id = ? AND stage = ? AND status = 'running'
-      `).run(error.slice(0, 2_000), runId, stage)
+      `).run(failureColumn(failure), runId, stage)
       if (result.changes === 0) throw new Error('IMPORT_RUN_STATE_CONFLICT')
       return this.get(runId)!
     })()

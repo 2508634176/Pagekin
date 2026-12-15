@@ -1,18 +1,8 @@
-import { localize } from '../i18n/core'
-import type { Locale } from '../i18n/types'
+import { translate } from '../i18n/core'
+import type { InterfaceLocale } from '../i18n/types'
 
-/** The only renderer-approved external destination. It is never renderer supplied. */
-export const OFFICIAL_HOMEPAGE_URL = 'https://github.com/EthanYoQ/AI-Novel-Writer'
+export const OFFICIAL_HOMEPAGE_URL = 'https://github.com/EthanYoQ/Pagekin'
 
-/**
- * Renderer-facing copy for a failed fixed homepage intent. Keeping this shared
- * lets the packaged qualification prove the exact user-visible fallback rather
- * than reproducing a second string outside the renderer contract.
- */
-export function getOfficialHomepageOpenError(locale: Locale): string {
-  return localize(
-    locale,
-    '无法打开官方主页，请稍后重试。',
-    'Unable to open the official homepage. Please try again later.',
-  )
+export function getOfficialHomepageOpenError(locale: InterfaceLocale): string {
+  return translate(locale, 'error.officialHomepageOpenFailed')
 }

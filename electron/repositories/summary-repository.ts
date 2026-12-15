@@ -49,7 +49,6 @@ interface FinalizedCharacterSnapshot {
   identityRevision: number
   characters: Array<FinalizedCharacterReference & { aliases: string[] }>
 }
-/** A read-only identity receipt, atomically indexed alongside the immutable outbox. */
 export function freezeFinalizedCharacterSnapshot(db: BetterSqlite3.Database, source: FinalizedSourceIdentity): void {
   if (!db.inTransaction) throw new Error('FINALIZED_CHARACTER_TRANSACTION_REQUIRED')
   if (!hasCharacterIdentitySchema(db)) return
@@ -181,7 +180,6 @@ const isAuthorLines = (value: unknown): value is string[] => Array.isArray(value
 interface CharacterStateCandidateStore {
   version: 2
   pending: FinalizedCharacterStateCandidate[]
-  /** 旧版本写的行没有这个键，读出来是空数组。 */
   relationPending: FinalizedRelationCandidate[]
   receipts: StoredCharacterStateDecision[]
 }
@@ -478,7 +476,6 @@ function mergeRelationCandidates(db: BetterSqlite3.Database, source: FinalizedSo
   const stored = new Map(store.relationPending.map(candidate => [candidate.candidateKey, candidate]))
   const byPair = new Map(store.relationPending.map(candidate => [unorderedPairKey(candidate.sourceId, candidate.targetId), candidate]))
   for (const pair of touched) byPair.delete(unorderedPairKey(pair.sourceId, pair.targetId))
-  // 重跑同一份定稿时沿用当初的作者行快照，否则作者后改作废的建议会复活。
   for (const candidate of candidates) {
     const keys = candidateKeysInEitherDirection(source, { sourceId: candidate.sourceId, targetId: candidate.targetId, relation: candidate.value })
     if (keys.some(key => decided.has(key))) continue
@@ -626,7 +623,6 @@ export class SummaryRepository {
     })()
   }
 
-  /** originProjectId must come from readPortableCurrentAuthority for this project; it only lets origin-epoch derived fields advance. */
   static commitFinalizedCharacterStates(context: FinalizedCharacterContext, response: FinalizedCharacterStateResponse, database = getProjectDb(),
     originProjectId?: string): FinalizedCharacterStateCommitReceipt {
     if (!database) throw new Error('PROJECT_NOT_OPEN')
@@ -837,8 +833,6 @@ export class SummaryRepository {
       if (hasCharacterIdentitySchema(db)) {
         const identities = readFrozenCharacterSnapshot(db, snapshot.source)
         for (const fact of normalized) {
-          // Entities also include objects and places. A readable tag is not a
-          // character association; only a source-bound characterRef is one.
           if (fact.characterRefs?.some(ref => !identities?.characters.some(character => character.characterId === ref.characterId
             && character.displayNameSnapshot === ref.displayNameSnapshot))) throw new Error('FINALIZED_CHARACTER_IDENTITY_REQUIRED')
           if (fact.entities.some(entity => {
@@ -1047,7 +1041,6 @@ export class SummaryRepository {
     })
   }
 
-  /** Raw immutable prose is the deterministic fallback when a derived projection is stale. */
   static readFinalizedSource(draftId: number): FinalizedSourceReadResult {
     const db = getProjectDb()
     if (!db) return { status: 'invalid' }

@@ -1,7 +1,10 @@
+import { ignoreFailure } from '../../shared/ignore-failure'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { diff_match_patch, DIFF_DELETE, DIFF_INSERT } from 'diff-match-patch'
 import { Check } from 'lucide-react'
-import { errorCodeOf, knownAppErrorMessage } from '../../i18n/app-errors'
+import { copyLocale, localize } from '../../i18n/core'
+import { errorCodeOf, failureText, reasonOf } from '../../i18n/app-errors'
+import { note } from '../../shared/failure'
 import { createEditorInlineGeneration } from '../../services/editor-inline-generation'
 import { routeModelId } from '../../services/model-routing'
 import { getActiveProjectSessionContext } from '../../shared/project-session-context'
@@ -26,7 +29,6 @@ function splitChanges(before: string, after: string): Piece[] {
     if (kind === DIFF_DELETE) run.before += text
     if (kind === DIFF_INSERT) run.after += text
   }
-  // diff 按 UTF-16 切分，会把扩展区汉字的代理对拆在相同与修改两边。
   runs.forEach((run, i) => {
     if ('same' in run) return
     const prev = runs[i - 1], next = runs[i + 1]
@@ -67,7 +69,9 @@ export default function InlineAnnotationReview({ before, after, annotations, onC
   const rerollClients = useRef(new Set<ReturnType<typeof createEditorInlineGeneration>>())
   useEffect(() => {
     const clients = rerollClients.current
-    return () => { for (const client of clients) void client.cancel().catch(() => {}) }
+    return () => {
+      for (const client of clients) void ignoreFailure('inline rewrite cancellation failed', () => client.cancel())
+    }
   }, [])
   const shownRerolls = useRef(new Set<ReturnType<typeof createEditorInlineGeneration>>())
   useEffect(() => {
@@ -84,12 +88,12 @@ export default function InlineAnnotationReview({ before, after, annotations, onC
     } catch (cause) {
       const code = errorCodeOf(cause)
       setError(code === 'SOURCE_DRAFT_CHANGED'
-        ? text('正文或来源已变化，这次修改不能保存。取消后可重新统一修改。', 'The chapter or its sources changed, so these edits cannot be saved. Cancel and run the revision again.')
+        ? text('正文或来源已变化，这次修改不能保存。取消后可重新统一修改。', 'The chapter or its sources changed, so these edits cannot be saved. Cancel and run the revision again.', '本文または参照元が変わったため、変更を保存できません。「キャンセル」してから、もう一度「一括修正」を選んでください。')
         : code === 'DRAFT_NOT_EDITABLE'
-          ? text('修改还在，但正文现在不能编辑，没有保存。等本章任务结束再点「接受全部」，或点「取消」放弃。', 'Your edits are still here, but the chapter cannot be edited right now, so nothing was saved. Click Accept all once the chapter task finishes, or Cancel to drop them.')
+          ? text('修改还在，没有保存。等任务结束再点「接受全部」。', 'Your edits are kept but not saved yet. Click Accept all after the task finishes.', '変更は残っていますが、まだ保存していません。タスクが終わってから「すべて採用」を選んでください。')
           : code === 'DRAFT_NOT_WRITABLE'
-            ? text('这一稿已定稿或有了新版本，修改没有保存。点「取消」后到当前版本里改。', 'This draft was finalized or replaced by a newer version, so nothing was saved. Click Cancel and edit the current version.')
-            : text('保存版本失败，修改仍在当前页面，请重试。', 'Could not save the version. Your edits are still here; try again.'))
+            ? text('没保存。点「取消」放弃，再改新稿；已定稿先「重新打开修改」。', 'Not saved. Choose Cancel to discard these edits, then edit the newer draft. If this one is final, choose “Reopen to edit” first.', '保存していません。「キャンセル」で変更を破棄し、新しい草稿を編集してください。定稿済みなら先に「開き直して編集」を選んでください。')
+            : text('保存版本失败，修改仍在当前页面，请重试。', 'Could not save the version. Your edits are still here; try again.', 'バージョンを保存できませんでした。変更はこの画面に残っているので、再試行してください。'))
       commitGuard.current = false
     }
     finally { setCommitting(false) }
@@ -111,12 +115,12 @@ export default function InlineAnnotationReview({ before, after, annotations, onC
   const reroll = async (piece: Extract<Piece, { kind: 'change' }>) => {
     const session = getActiveProjectSessionContext()
     const selected = changes[piece.index]?.value || piece.before
-    if (!session || !selected) { update(piece.index, { error: text('没有可重新生成的文字', 'No text to regenerate') }); return }
+    if (!session || !selected) { update(piece.index, { error: text('没有可重新生成的文字', 'No text to regenerate', '再生成するテキストがありません。') }); return }
     const notes = annotations.filter(item => piece.from === piece.to ? item.from <= piece.from && item.to >= piece.from : item.from < piece.to && item.to > piece.from).map(item => item.instruction).join('；')
     const context = `${before.slice(Math.max(0, piece.from - 160), piece.from)}……${before.slice(piece.to, piece.to + 160)}`
-    const instruction = text(`重新改写所选片段，只输出片段。上下文：${context}。作者意见：${notes}`, `Rewrite only the selected passage. Context: ${context}. Author notes: ${notes}`)
+    const instruction = localize(copyLocale(currentInterfaceLocale()), `重新改写所选片段，只输出片段。上下文：${context}。作者意见：${notes}`, `Rewrite only the selected passage. Context: ${context}. Author notes: ${notes}`)
     if (Array.from(instruction).length > EDITOR_INLINE_INSTRUCTION_MAX_LENGTH) {
-      update(piece.index, { error: text('这处的批注太长，没法重新生成。可以点「编辑」直接改。', 'The notes for this change are too long to regenerate it. Use Edit to change it directly.') })
+      update(piece.index, { error: text('这处的批注太长，没法重新生成。可以点「编辑」直接改。', 'The notes for this change are too long to regenerate it. Use Edit to change it directly.', '注釈が長すぎて再生成できません。「編集」で直接修正できます。') })
       return
     }
     update(piece.index, { busy: true, accepted: false, editing: false, error: '' })
@@ -133,30 +137,28 @@ export default function InlineAnnotationReview({ before, after, annotations, onC
         || (preceding?.kind === 'same' && preceding.text.length > 0 && candidate.startsWith(preceding.text.at(-1)!)))
       shownRerolls.current.add(client)
       update(piece.index, { value: candidate, busy: false, editing: false,
-        error: overlap ? text('结果可能与相邻正文重复，请检查或编辑。', 'The result may repeat adjacent text; inspect or edit it.') : '' })
+        error: overlap ? text('结果可能与相邻正文重复，请检查或编辑。', 'The result may repeat adjacent text; inspect or edit it.', '前後の本文と重複している可能性があります。確認して必要な箇所を編集してください。') : '' })
     } catch (cause) {
-      update(piece.index, { busy: false, error: knownAppErrorMessage(currentInterfaceLocale(), cause) ?? text('重新生成失败，请重试', 'Regeneration failed; try again') })
+      update(piece.index, { busy: false, error: failureText(currentInterfaceLocale(), reasonOf(cause), { fallback: note('重新生成失败，请重试', 'Regeneration failed; try again', '再生成に失敗しました。再試行してください。') }) })
     }
     finally { rerollClients.current.delete(client) }
   }
-  return <section className="inline-annotation-review" aria-label={text('批注修改对比', 'Annotation revision comparison')}>
-    <p>{text('红色为删除，绿色为新增。点击标色文字可编辑、重新生成或接受；全部确认后自动保存版本。', 'Red is removed, green is added. Select a change to edit, reroll or accept it; confirming all saves a version.')}</p>
+  return <section className="inline-annotation-review" aria-label={text('批注修改对比', 'Annotation revision comparison', '注釈による変更の比較')}>
+    <p>{text('红色为删除，绿色为新增。点击标色文字可编辑、重新生成或接受；全部确认后自动保存版本。', 'Red is removed, green is added. Select a change to edit, reroll or accept it; confirming all saves a version.', '赤は削除、緑は追加で、色の付いた箇所を選ぶと編集、再生成、採用ができます。すべて確定するとバージョンが自動保存されます。')}</p>
     <div className="inline-annotation-prose">{pieces.map((piece, position) => piece.kind === 'same' ? <span key={position}>{piece.text.slice(closingAfter(position - 1).length)}</span> : <span key={position} className="inline-annotation-change">
-      {/* <button> 是原子行内盒，整段修改无法在中间断行，所以用可聚焦的 span */}
-      <span role="button" tabIndex={0} className="inline-annotation-mark" aria-label={text(`查看修改 ${piece.index + 1}`, `Inspect change ${piece.index + 1}`)} aria-expanded={activeChange === piece.index}
+      <span role="button" tabIndex={0} className="inline-annotation-mark" aria-label={text(`查看修改 ${piece.index + 1}`, `Inspect change ${piece.index + 1}`, `変更${piece.index + 1}を確認`)} aria-expanded={activeChange === piece.index}
         onClick={() => toggle(piece.index)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(piece.index) } }}>
         {piece.before && <del>{wrapAllBut(piece.before, changes[piece.index]!.value ? 0 : 1)}</del>}{changes[piece.index]!.value && <ins>{wrapAllBut(changes[piece.index]!.value, 1)}</ins>}
       </span>
-      {/* 对勾与操作区是原子盒，浏览器会在其前后断行；末字不放进可断区，才能与它们和句读一起换行 */}
-      {changes[piece.index]!.accepted && <Check size={13} aria-label={text('已接受', 'Accepted')} />}
+      {changes[piece.index]!.accepted && <Check size={13} aria-label={text('已接受', 'Accepted', '採用済み')} />}
       {activeChange === piece.index && <span className="inline-annotation-actions">
-        {changes[piece.index]!.editing && <textarea aria-label={text(`编辑修改 ${piece.index + 1}`, `Edit change ${piece.index + 1}`)} value={changes[piece.index]!.value} onChange={event => update(piece.index, { value: event.target.value, accepted: false, error: '' })} />}
-        <Button variant="text" size="sm" disabled={committing || changes[piece.index]!.busy} onClick={() => update(piece.index, { editing: !changes[piece.index]!.editing, accepted: false })}>{text('编辑', 'Edit')}</Button>
-        <Button variant="text" size="sm" disabled={committing || changes[piece.index]!.busy} onClick={() => void reroll(piece)}>{changes[piece.index]!.busy ? text('生成中…', 'Generating…') : text('重新生成', 'Reroll')}</Button>
-        <Button variant="secondary" size="sm" disabled={committing || changes[piece.index]!.busy || changes[piece.index]!.accepted} onClick={() => accept(piece.index)}>{changes[piece.index]!.accepted ? text('已接受', 'Accepted') : text('接受', 'Accept')}</Button>
+        {changes[piece.index]!.editing && <textarea aria-label={text(`编辑修改 ${piece.index + 1}`, `Edit change ${piece.index + 1}`, `変更${piece.index + 1}を編集`)} value={changes[piece.index]!.value} onChange={event => update(piece.index, { value: event.target.value, accepted: false, error: '' })} />}
+        <Button variant="text" size="sm" disabled={committing || changes[piece.index]!.busy} onClick={() => update(piece.index, { editing: !changes[piece.index]!.editing, accepted: false })}>{text('编辑', 'Edit', '編集')}</Button>
+        <Button variant="text" size="sm" disabled={committing || changes[piece.index]!.busy} onClick={() => void reroll(piece)}>{changes[piece.index]!.busy ? text('生成中…', 'Generating…', '生成中…') : text('重新生成', 'Reroll', '再生成')}</Button>
+        <Button variant="secondary" size="sm" disabled={committing || changes[piece.index]!.busy || changes[piece.index]!.accepted} onClick={() => accept(piece.index)}>{changes[piece.index]!.accepted ? text('已接受', 'Accepted', '採用済み') : text('接受', 'Accept', '採用')}</Button>
         {changes[piece.index]!.error && <span role="alert">{changes[piece.index]!.error}</span>}
       </span>}{closingAfter(position)}
     </span>)}</div>
-    <div className="inline-annotation-footer">{error && <p role="alert">{error}</p>}<Button variant="secondary" disabled={committing} onClick={onCancel}>{text('取消', 'Cancel')}</Button><Button variant="primary" disabled={committing || changes.some(item => item.busy)} onClick={acceptAll}>{committing ? text('保存中…', 'Saving…') : text('接受全部', 'Accept all')}</Button></div>
+    <div className="inline-annotation-footer">{error && <p role="alert">{error}</p>}<Button variant="secondary" disabled={committing} onClick={onCancel}>{text('取消', 'Cancel', 'キャンセル')}</Button><Button variant="primary" disabled={committing || changes.some(item => item.busy)} onClick={acceptAll}>{committing ? text('保存中…', 'Saving…', '保存中…') : text('接受全部', 'Accept all', 'すべて採用')}</Button></div>
   </section>
 }

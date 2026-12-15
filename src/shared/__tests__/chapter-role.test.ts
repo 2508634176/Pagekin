@@ -19,8 +19,9 @@ describe('chapter role vocabulary', () => {
       const labels = getChapterRoleLabels(role)
       expect(labels?.zhCN).toBe(role)
       expect(labels?.enUS).toBeTruthy()
+      expect(labels?.jaJP).toBeTruthy()
     }
-    expect(getChapterRoleLabels('建置')).toEqual({ zhCN: '建置', enUS: 'Setup' })
+    expect(getChapterRoleLabels('建置')).toEqual({ zhCN: '建置', enUS: 'Setup', jaJP: '導入' })
   })
 
   it('reports no labels for a custom or non-string value so callers show it verbatim', () => {
@@ -40,7 +41,7 @@ describe('chapter role vocabulary', () => {
   })
 
   it('offers an explicit unset entry only while the field is empty', () => {
-    expect(chapterRoleOptions('')[0]).toEqual({ value: '', labels: { zhCN: '未设定', enUS: 'Not set' } })
+    expect(chapterRoleOptions('')[0]).toEqual({ value: '', labels: { zhCN: '未设定', enUS: 'Not set', jaJP: '未設定' } })
     expect(chapterRoleOptions('   ')[0]?.value).toBe('')
     expect(chapterRoleOptions('高潮').some(option => option.value === '')).toBe(false)
   })

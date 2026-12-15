@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import type { ModelExecutionLeaseReceipt } from '../../../../shared/ipc-channels'
 import type { StepCallbacks, WorkflowContext } from '../../../../stores/workflow-store'
-import type { CompletionPort } from '../../../generation/generation-harness'
+import type { CompletionPort } from '../../../generation/test-harness'
 import {
   BaseWorkflowCommand,
   WORKFLOW_GENERATION_BUDGETS,
@@ -171,7 +171,7 @@ describe('BaseWorkflowCommand completion boundary', () => {
       step: { kind: 'single' } satisfies ProbeStep,
       context,
       callbacks,
-    })).rejects.toThrow('AI 输出达到本次请求长度限制，尚未完整生成')
+    })).rejects.toThrow('内容太长没写完')
 
     expect(complete).toHaveBeenCalledOnce()
     expect(complete.mock.calls[0]?.[0].plan.maxOutputTokens).toBe(2048)
@@ -202,7 +202,7 @@ describe('BaseWorkflowCommand completion boundary', () => {
       step: { kind: 'single' } satisfies ProbeStep,
       context: { ...context, uiLocale: 'en-US', interfaceLocale: shown('en-US'), writingLanguage: 'zh-CN' },
       callbacks,
-    })).rejects.toThrow('AI output reached this request length limit and is not yet complete')
+    })).rejects.toThrow('Too long to finish')
   })
 
   it('shares one frozen lease and budget across a structured continuation after the default changes', async () => {

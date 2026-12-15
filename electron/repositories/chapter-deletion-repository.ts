@@ -1,3 +1,4 @@
+import { ignoreFailureSync } from '../../src/shared/ignore-failure'
 import { getCurrentProjectPath, getProjectDb } from '../database'
 import { readPortableRuntimeFreeze } from '../services/portable-runtime-freeze'
 import { countDraftUnits } from '../../src/shared/draft-units'
@@ -124,11 +125,6 @@ function companionRows(db: ReturnType<typeof requireDatabase>, operationId: stri
   `).all(prefix, prefix) as ChapterDeletionRow[]
 }
 
-/**
- * 删除把本章的定稿和全部被替换的旧定稿原地置为 deleted，进回收站（ADR-0025）。不推连续性水位：
- * 后面各章的要点照常可信，被删章自己的要点与派生物经视图排除。按章号登记的旧后处理记录改记到这份定稿下，
- * 否则缺口期间按章号找「最新后处理」会找到被删的那一份。
- */
 function moveChapterToTrash(
   db: ReturnType<typeof requireDatabase>,
   operationId: string,
@@ -225,7 +221,6 @@ function restoreModeOf(
     : 'into-gap'
 }
 
-/** 一次删除带走的行收成回收站的一项；行不成形时抛错，由调用方决定是单列这一项还是拒绝。 */
 function trashEntryOf(db: ReturnType<typeof requireDatabase>, deletionId: string, rows: readonly TrashRow[]): TrashedChapter {
   const primaries = rows.filter(row => row.deleted_from_status === 'finalized')
   const primary = primaries[0]
@@ -266,12 +261,9 @@ function deleteDraftFacts(
   }
   db.prepare('DELETE FROM drafts_all WHERE id = ?').run(draftId)
   for (const contentId of contentIds) {
-    try {
+    ignoreFailureSync(`chapter content ${contentId} kept, likely still referenced`, () => {
       db.prepare('DELETE FROM contents WHERE id = ?').run(contentId)
-    } catch {
-      // A content row shared by another still-live fact is not a deletion
-      // target. Foreign keys preserve it without weakening this commit.
-    }
+    })
   }
 }
 
@@ -439,7 +431,6 @@ export class ChapterDeletionRepository {
     return operation
   }
 
-  /** 回收站里一项的主定稿收据，恢复前用来选实体稿目标、判定批量。不在回收站时为 null。 */
   static trashedFinal(deletionId: string): {
     draftId: number; chapterNumber: number; chapterTitle: string; finalizationId: string; targetFileName: string; contentSnapshot: string
   } | null {
@@ -452,7 +443,6 @@ export class ChapterDeletionRepository {
     return row ?? null
   }
 
-  /** 回收站全部各项，新删的在前。一项读不全只单列这一项，不挡其余各项。 */
   static listTrash(): { entries: TrashedChapter[]; damaged: DamagedTrashEntry[] } {
     const db = requireDatabase()
     return db.transaction(() => {
@@ -471,11 +461,6 @@ export class ChapterDeletionRepository {
     })()
   }
 
-  /**
-   * 把回收站里的一项放回去，一个事务，全有或全无。恢复方式在事务里重算，与作者确认时看到的不同就拒绝；
-   * 这次删除的清理没完成也拒绝（被冻结的收据除外，它的清理不在本机）。放回原位与作为旧版本放回都删掉
-   * 这次删除的收据，同一章以后才能再删；以被删稿开新稿不动回收站。
-   */
   static restore(
     request: RestoreTrashedChapterRequest,
     republishTargetFileName?: string,
@@ -529,8 +514,6 @@ export class ChapterDeletionRepository {
       `).run(request.deletionId, prefix, prefix)
       if (!intoGap) return { success: true, outcome: 'restored-as-history', chapterNumber, draftId: entry.draftId }
 
-      // 本章要点与角色派生字段绑定的收据没变，水位也没动，仍然可信；只有知识库文档在删除时清掉了，要重导。
-      // 删除时本来就没有知识库文档（旧版章节确认过不在库里），就没有要重导的，导入步骤原样不动。
       const run = removedKnowledge ? PostProcessRepository.getLatestRun('chapter_finalize', String(chapterNumber)) : null
       if (run && PostProcessRepository.getSteps(run.id).some(step => step.stepKey === 'kb_import')) {
         PostProcessRepository.markStepFailed(run.id, 'kb_import', CHAPTER_RESTORED_REPROJECTION_PENDING)
@@ -539,7 +522,6 @@ export class ChapterDeletionRepository {
     }).immediate()
   }
 
-  /** 彻底删除回收站里的项，一个事务。已经不在回收站的原样列为 alreadyGone。收据保留，作删除证明。 */
   static purge(deletionIds: readonly string[] | 'all'): { purged: string[]; alreadyGone: string[] } {
     const db = requireDatabase()
     return db.transaction(() => {
@@ -576,7 +558,6 @@ export class ChapterDeletionRepository {
     return row ? rowToOperation(row) : null
   }
 
-  /** 实体稿还没清理完的删除收据（含旧版本收据）占着的文件名，小写。 */
   static reservedManuscriptTargets(db: ReturnType<typeof requireDatabase> = requireDatabase()): Set<string> {
     const names = db.prepare(`
       SELECT target_file_name FROM chapter_deletion_operations
@@ -585,7 +566,6 @@ export class ChapterDeletionRepository {
     return new Set(names.map(name => name.toLowerCase()))
   }
 
-  /** 这次定稿发布实体稿时用的章号、标题和正文快照；行已彻底删除时为 null。 */
   static publishedSnapshot(finalizationId: string): { chapterNumber: number; chapterTitle: string; content: string } | null {
     if (!finalizationId) return null
     const row = requireDatabase().prepare(`

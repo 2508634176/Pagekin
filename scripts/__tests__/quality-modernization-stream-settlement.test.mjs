@@ -10,6 +10,7 @@ import { createHash } from 'node:crypto'
 import { syncBuiltinESMExports } from 'node:module'
 import { OpenAIProvider } from '../../electron/llm/openai-provider'
 import { safeTransportError } from '../../src/shared/generation-contract'
+import { ignoreFailure } from '../../src/shared/ignore-failure'
 import { createAttemptSupervisor, qualificationBridgeWindows, productionScenario, continuityCaseOperations } from '../quality-modernization-driver.mjs'
 import { forwardReasoningFor, forwardQualificationWindowFor } from '../quality-modernization-run.mjs'
 
@@ -20,7 +21,6 @@ const open = '        streamSettlements.push((async () => {'
 const close = '        })())'
 const start = fixture.indexOf(open), end = fixture.indexOf(close, start) + close.length
 assert.ok(start >= 0 && end > start && fixture.indexOf(open, start + 1) < 0)
-// Execute the production fixture's anonymous consumer, with only its lexical inputs supplied.
 const consume = new Function('ledgerBody', 'supervisor', 'attemptId', 'physicalOutputPath',
   'requestReceipt', 'streamSettlements', 'fs', 'sha', 'dispatchAt', 'request', 'safeTransportError', fixture.slice(start, end))
 const sha = value => createHash('sha256').update(value).digest('hex')
@@ -75,7 +75,7 @@ test('the actual tee consumer settles a complete DONE without waiting for body E
       vi.stubGlobal('fetch', async (_url, options) => {
         if (++fetches !== 1 || String(_url) !== 'https://network-denied.invalid/v1/chat/completions') deny()
         options.signal?.addEventListener('abort', () => {
-          try { streamController.error(new DOMException('Probe deadline', 'AbortError')) } catch { /* closed */ }
+          void ignoreFailure('已关闭的流不再接收中止', async () => streamController.error(new DOMException('Probe deadline', 'AbortError')))
         }, { once: true })
         return new Response(providerBody, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       })

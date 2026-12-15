@@ -34,7 +34,7 @@ beforeEach(() => {
 
 describe('LLM settings mutation boundaries', () => {
   it('keeps the previous default model when persistence fails', async () => {
-    mocks.invoke.mockResolvedValue({ success: false, error: 'disk full' })
+    mocks.invoke.mockResolvedValue({ success: false, failure: { code: 'IPC_HANDLER_FAILED' } })
 
     await expect(useLLMStore.getState().setDefaultModel('new-model')).resolves.toBe(false)
 
@@ -51,7 +51,7 @@ describe('LLM settings mutation boundaries', () => {
   })
 
   it('publishes the default rerank model only after persistence succeeds', async () => {
-    mocks.invoke.mockResolvedValueOnce({ success: false, error: 'disk full' })
+    mocks.invoke.mockResolvedValueOnce({ success: false, failure: { code: 'IPC_HANDLER_FAILED' } })
     await expect(useLLMStore.getState().setDefaultRerankModel('new-rerank')).resolves.toBe(false)
     expect(useLLMStore.getState().defaultRerankModelId).toBeNull()
 
@@ -99,17 +99,18 @@ describe('模型设置失败时给作者看的说明', () => {
   afterEach(() => { useLocaleStore.setState({ locale: originalLocale }) })
 
   it.each([
-    ['zh-CN', '项目已切换或重新打开', '模型删除失败', '删除模型失败'],
-    ['en-US', 'The project was switched or reopened', 'Could not delete the model', 'Could not delete the model.'],
-  ] as const)('%s 界面：删除模型被会话守卫拒绝时显示登记的说明，未登记的原文保留，没有原因时用兜底', async (locale, stale, title, fallback) => {
+    ['zh-CN', '作品切换或重新打开过', '模型删除失败', '删除模型失败：出了意外问题，暂时说不清原因。请再试一次。'],
+    ['en-US', 'the book was switched', 'Could not delete the model', 'Could not delete the model. Something unexpected went wrong. Try again.'],
+  ] as const)('%s 界面：删除模型被会话守卫拒绝时显示登记的说明，未登记的码和没有原因时都用这里的兜底', async (locale, stale, title, fallback) => {
     useLocaleStore.setState({ locale })
     for (const [error, shown] of [
       ['PROJECT_SESSION_STALE', expect.stringContaining(stale)],
-      ['SOMETHING_NEW_FROM_MAIN', 'SOMETHING_NEW_FROM_MAIN'],
+      ['SOMETHING_NEW_FROM_MAIN', fallback],
+      ['IPC_HANDLER_FAILED', fallback],
       [undefined, fallback],
     ] as const) {
       mocks.alertError.mockClear()
-      mocks.invoke.mockResolvedValue({ success: false, error })
+      mocks.invoke.mockResolvedValue({ success: false, ...(error ? { failure: { code: error } } : {}) })
       await expect(useLLMStore.getState().deleteModel('old-model')).resolves.toBe(false)
       expect(mocks.alertError).toHaveBeenCalledWith(shown, { title })
     }
@@ -117,10 +118,10 @@ describe('模型设置失败时给作者看的说明', () => {
 
   it('默认模型保存失败时不把错误码或 "Error: " 前缀交给作者', async () => {
     useLocaleStore.setState({ locale: 'en-US' })
-    mocks.invoke.mockResolvedValue({ success: false, error: 'PROJECT_SESSION_STALE' })
+    mocks.invoke.mockResolvedValue({ success: false, failure: { code: 'PROJECT_SESSION_STALE' } })
     await expect(useLLMStore.getState().setDefaultModel('new-model')).resolves.toBe(false)
     const [message, options] = mocks.alertError.mock.calls[0]
-    expect(message).toMatch(/^The project was switched or reopened/u)
+    expect(message).toMatch(/^Nothing was done: the book was switched or reopened/u)
     expect(options).toEqual({ title: 'Model settings could not be saved' })
   })
 })

@@ -25,24 +25,26 @@ describe('蓝图角色同步重试的失败说明按界面语言显示（#471）
       .rejects.toThrow(/^The pending blueprint character-proposal operation no longer exists\.$/u)
   })
 
-  it('英文界面：主进程拒绝保存回执时只给英文说明，不转出主进程的中文原文', async () => {
-    stubIpc({
-      'db:blueprint-character-sync-list-pending': [{ operationId: 'op-1', status: 'pending' }],
-      'db:blueprint-character-sync-get': { operationId: 'op-1', status: 'pending', characterSyncInput: [] },
-      'db:blueprint-character-sync-complete': { success: false, error: 'Error: 项目数据库未打开' },
+  const writeFailed = { success: false, failure: { code: 'CHARACTER_ROSTER_WRITE_FAILED', note: { key: 'error.characterRosterWriteFailed' } } }
+
+  it.each([['en-US', /^The blueprint character proposals were saved, but their receipt could not be stored\. Something unexpected went wrong\. Try again\.$/u], ['zh-CN', /^蓝图角色提议已保存，但回执未能持久化：出了意外问题，暂时说不清原因。请再试一次。$/u]] as const)(
+    '%s：回执没写进作品时不接「角色卡没有改动」，只给重试提示', async (locale, expected) => {
+      stubIpc({
+        'db:blueprint-character-sync-list-pending': [{ operationId: 'op-1', status: 'pending' }],
+        'db:blueprint-character-sync-get': { operationId: 'op-1', status: 'pending', characterSyncInput: [] },
+        'db:blueprint-character-sync-complete': writeFailed,
+      })
+
+      await expect(retryAllPendingDirectoryCharacterSyncs('C:/NovelA', session, shown(locale))).rejects.toThrow(expected)
     })
 
-    await expect(retryAllPendingDirectoryCharacterSyncs('C:/NovelA', session, shown('en-US')))
-      .rejects.toThrow(/^The blueprint character proposals were saved, but their receipt could not be stored\.$/u)
-  })
-
-  it('中文界面：在说明后附上主进程原文', async () => {
+  it('中文界面：已登记的原因接在说明后面', async () => {
     stubIpc({
       'db:blueprint-character-sync-get': { operationId: 'op-1', status: 'pending', characterSyncInput: [] },
-      'db:blueprint-character-sync-complete': { success: false, error: 'Error: 项目数据库未打开' },
+      'db:blueprint-character-sync-complete': { success: false, failure: { code: 'PROJECT_NOT_OPEN' } },
     })
 
     await expect(retryDirectoryCharacterSync('op-1', 'C:/NovelA', session, shown('zh-CN')))
-      .rejects.toThrow(/^蓝图角色提议已保存，但回执未能持久化：项目数据库未打开$/u)
+      .rejects.toThrow(/^蓝图角色提议已保存，但回执未能持久化：请先打开项目。$/u)
   })
 })

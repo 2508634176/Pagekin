@@ -9,6 +9,8 @@ import { fileURLToPath, pathToFileURL } from "node:url"
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
 const CACHE_ROOT = path.join(ROOT, ".runtime", ".cache")
 const RUNNER = path.join(ROOT, "scripts", "run-continuity-calibration.mjs")
+const SOURCE_SHA = "b96e102657a462b13e579bf2d98cd263e879fd84"
+const B96E102_BASELINE_PROMPT_SHA256 = "bc77b2cbb910a6b77443deef525be4279356e92d367a9e3ef5e4e0bdb1fc01e4"
 
 test("dry prepare 冻结生产 prompt 且不泄露或修改模型配置", () => {
   const scratch = path.join(CACHE_ROOT, "continuity-runner-test-" + randomUUID())
@@ -65,7 +67,6 @@ test("dry prepare 冻结生产 prompt 且不泄露或修改模型配置", () => 
     assert.equal(manifest.requestsPlanned, 2)
     assert.equal(before, after)
 
-    // Child-process fetch is replaced before the runner loads: no network request.
     const mockPath = path.join(scratch, "mock-fetch.mjs")
     const callsPath = path.join(scratch, "mock-calls.txt")
     writeFileSync(mockPath, `
@@ -103,7 +104,6 @@ test("dry prepare 冻结生产 prompt 且不泄露或修改模型配置", () => 
     assert.notEqual(repeated.status, 0)
     assert.equal(readFileSync(callsPath, "utf8").trim().split("\n").length, 2)
 
-    // A failed pair consumes its two attempts, stops later cases and cannot retry.
     fixtures.cases.push({ ...fixtures.cases[0], id: "not-dispatched" })
     writeFileSync(fixturesPath, JSON.stringify(fixtures))
     const failedOutput = path.join(scratch, "failure-prepared")
@@ -169,5 +169,69 @@ test("拒绝 fixtures 中的 gold 字段且不创建 output", () => {
   } finally {
     assert.equal(path.dirname(path.resolve(scratch)), CACHE_ROOT)
     rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+function prepareKeyTransfer(scratch, env = process.env) {
+  const fixturesPath = path.join(scratch, "inputs.json")
+  const modelsPath = path.join(scratch, "models.json")
+  const outputPath = path.join(scratch, "prepared")
+  mkdirSync(scratch)
+  writeFileSync(fixturesPath, JSON.stringify({
+    cases: [{
+      id: "state-transfer",
+      packet: {
+        authorRequirements: "检查钥匙归属。",
+        sources: [{ id: "chapter-1", text: "林岚把钥匙交给周宁。" }],
+        chapter: { id: "chapter-2", text: "周宁把钥匙放进口袋。" },
+      },
+    }],
+  }))
+  writeFileSync(modelsPath, JSON.stringify([{
+    protocol: "openai",
+    modelName: "deepseek-ai/DeepSeek-V4-Flash",
+    apiKey: "test-only",
+    baseUrl: "https://api.siliconflow.cn/v1",
+    temperature: 0.7,
+    maxTokens: 16384,
+  }]))
+  const result = spawnSync(process.execPath, [RUNNER,
+    "--fixtures", fixturesPath, "--models-source", modelsPath, "--output", outputPath],
+  { encoding: "utf8", windowsHide: true, env })
+  return { result, outputPath }
+}
+
+test("基线臂用 b96e102 快照渲染，不随工作树 src 变化", () => {
+  const scratch = path.join(CACHE_ROOT, "continuity-runner-test-" + randomUUID())
+  try {
+    const srcDiff = spawnSync("git", ["-C", ROOT, "diff", "--quiet", SOURCE_SHA, "--", "src"], { windowsHide: true })
+    assert.equal(srcDiff.status, 1, "工作树 src 应已偏离 b96e102，本测试才能证明快照独立")
+    const { result, outputPath } = prepareKeyTransfer(scratch)
+    assert.equal(result.status, 0, result.stderr)
+    const prepared = JSON.parse(readFileSync(path.join(outputPath, "prepared.json"), "utf8"))
+    assert.equal(prepared.cases[0].arms.baseline.promptSha256, B96E102_BASELINE_PROMPT_SHA256)
+  } finally {
+    assert.equal(path.dirname(path.resolve(scratch)), CACHE_ROOT)
+    rmSync(scratch, { recursive: true, force: true })
+  }
+})
+
+test("本地缺少 b96e102 对象时报可读错误，不改用工作树 src", () => {
+  const scratch = path.join(CACHE_ROOT, "continuity-runner-test-" + randomUUID())
+  const emptyGitDir = scratch + "-git"
+  try {
+    const init = spawnSync("git", ["init", "--bare", "-q", emptyGitDir], { windowsHide: true })
+    assert.equal(init.status, 0)
+    const { result, outputPath } = prepareKeyTransfer(scratch, { ...process.env, GIT_DIR: emptyGitDir })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, /b96e102/)
+    assert.match(result.stderr, /git fetch/)
+    assert.equal(existsSync(path.join(outputPath, "baseline-production-prompt.cjs")), false)
+    assert.equal(existsSync(path.join(outputPath, "prepared.json")), false)
+  } finally {
+    for (const dir of [scratch, emptyGitDir]) {
+      assert.equal(path.dirname(path.resolve(dir)), CACHE_ROOT)
+      rmSync(dir, { recursive: true, force: true })
+    }
   }
 })

@@ -144,7 +144,6 @@ it.each(['plan','event'] as const)('旧%s过滤后的已存index和ACK可重放�
  const row=f.db.prepare('SELECT attempt_id,usage_receipt_json FROM generation_attempts').get() as {attempt_id:string;usage_receipt_json:string}
  const original=new GenerationRunRepository(()=>f.db).receipt(row.attempt_id).artifact!
  const artifact={artifactId:original.artifactId,revision:original.revision,textHash:original.textHash}
- // Frozen legacy layout: filtering null made the first valid candidate index 0.
  const saved:GraphGenerationEffect=kind==='plan'
   ?{success:true,index:0,kind,plan:NarrativeThreadRepository.createPlan(candidates[0],f.db)}
   :{success:true,index:0,kind,event:NarrativeThreadRepository.confirmEvent({...candidates[0],planId:1,draftId:1},f.db)}
@@ -164,10 +163,15 @@ it.each(['plan','event'] as const)('旧%s过滤后的已存index和ACK可重放�
  expect(f.db.prepare('SELECT usage_receipt_json FROM generation_attempts').pluck().get()).toBe(sealed)
  expect(new GenerationRunRepository(()=>f.db).receipt(row.attempt_id).artifact).toEqual(original)
  expect(f.spy).toHaveBeenCalledTimes(1)
- // A self-consistent receipt hash cannot move a saved effect to another candidate.
  effect.index=1;effect.receipt={...saved,index:1};effect.receiptHash=textHash(JSON.stringify(effect.receipt))
  f.db.prepare('UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id=?').run(JSON.stringify(usage),row.attempt_id)
  expect(()=>next.readGraphGeneration({handle})).toThrow('GENERATION_GRAPH_EFFECT_INVALID')
+ if(saved.kind==='event'){
+  f.db.prepare('UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id=?').run(sealed,row.attempt_id)
+  f.db.prepare("UPDATE generation_runs SET open_key='{坏' WHERE run_id=?").run(handle.runId)
+  f.reopen()
+  expect(provenGraphOwnEventIds(f.db,opened.context)).toEqual([saved.event.id])
+ }
 })
 
 it('来源变化与伪artifact拒绝采用，写入失败回滚effect和计划',async()=>{

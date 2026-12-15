@@ -10,12 +10,12 @@ const meta = {
   argTypes: {
     variant: {
       control: 'select',
-      options: ['default', 'ai', 'destructive', 'outline', 'ghost', 'success'],
+      options: ['primary', 'secondary', 'text', 'danger', 'danger-solid', 'icon'],
       description: 'Button visual style',
     },
     size: {
       control: 'select',
-      options: ['default', 'sm', 'lg', 'icon'],
+      options: ['sm', 'md', 'lg'],
       description: 'Button size',
     },
     disabled: {
@@ -26,7 +26,7 @@ const meta = {
   parameters: {
     docs: {
       description: {
-        component: 'Vela button component with CVA variants. Supports 6 visual variants and 4 sizes.',
+        component: 'Vela button component. Supports 6 visual variants and 3 sizes.',
       },
     },
   },
@@ -37,8 +37,8 @@ type Story = StoryObj<typeof meta>
 
 export const Default: Story = {
   args: {
-    variant: 'default',
-    size: 'default',
+    variant: 'primary',
+    size: 'sm',
     children: 'Button',
     disabled: false,
   },
@@ -47,12 +47,14 @@ export const Default: Story = {
 export const AllVariants: Story = {
   render: () => (
     <div className="flex flex-wrap gap-4">
-      <Button variant="default">Default</Button>
-      <Button variant="ai">AI</Button>
-      <Button variant="destructive">Destructive</Button>
-      <Button variant="outline">Outline</Button>
-      <Button variant="ghost">Ghost</Button>
-      <Button variant="success">Success</Button>
+      <Button variant="primary">Primary</Button>
+      <Button variant="secondary">Secondary</Button>
+      <Button variant="text">Text</Button>
+      <Button variant="danger">Danger</Button>
+      <Button variant="danger-solid">Danger solid</Button>
+      <Button variant="icon" aria-label="Continue">
+        <ArrowRight size={14} />
+      </Button>
     </div>
   ),
 }
@@ -60,12 +62,9 @@ export const AllVariants: Story = {
 export const AllSizes: Story = {
   render: () => (
     <div className="flex items-center gap-4">
-      <Button size="sm">Small</Button>
-      <Button size="default">Default</Button>
-      <Button size="lg">Large</Button>
-      <Button size="icon" aria-label="Continue">
-        <ArrowRight size={14} />
-      </Button>
+      <Button variant="primary" size="sm">Small</Button>
+      <Button variant="primary">Medium</Button>
+      <Button variant="primary" size="lg">Large</Button>
     </div>
   ),
 }
@@ -73,8 +72,8 @@ export const AllSizes: Story = {
 export const Disabled: Story = {
   render: () => (
     <div className="flex gap-4">
-      <Button disabled>Disabled Button</Button>
-      <Button variant="outline" disabled>Disabled Outline</Button>
+      <Button variant="primary" size="sm" disabled>Disabled Button</Button>
+      <Button variant="secondary" size="sm" disabled>Disabled Outline</Button>
     </div>
   ),
 }

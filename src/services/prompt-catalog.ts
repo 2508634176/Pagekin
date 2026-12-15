@@ -1,22 +1,36 @@
+import { mapBounded, PROMPT_FILE_READ_CONCURRENCY } from '../shared/bounded-map'
 import { CANONICAL_PROJECT_DIRECTORY } from '../shared/project-format'
+import { isValidPromptTemplate } from '../shared/prompt-template-validity'
 import type { PromptLoadDiagnostic, ProjectSessionContext } from '../shared/ipc-channels'
 import { sameProjectSessionContext } from '../shared/project-session-context'
 import { ipc } from './ipc-client'
 import { requireIpcSuccess } from './ipc-result'
-import { useLocaleStore } from '../stores/locale-store'
+import { currentInterfaceLocale } from '../stores/locale-store'
+import { catalogNote, caughtFailure, failureText, authorError, IPC_HANDLER_FAILED, isRegisteredErrorCode, resultFailure } from '../i18n/app-errors'
+import { AuthorError, authorOwned, codeOf, failureCode, note, type Failure } from '../shared/failure'
 import type { PromptTemplate } from './prompt-templates'
 import { resolveWritingLanguage, type WritingLanguage } from '../shared/writing-language'
 
-/** 项目提示词的损坏原因按码缓存，报错时再按当时的界面语言说明：缓存会跨越界面语言切换。 */
-const DIAGNOSTIC_TEXT: Record<string, readonly [zhCN: string, enUS: string]> = {
-  PROMPT_TEMPLATE_INVALID: ['提示词内容结构无效', 'The prompt file has an invalid structure.'],
-  PROMPT_FILENAME_MISMATCH: ['提示词标识或语言与文件名不一致', 'The prompt key or language does not match its file name.'],
+const PROMPT_FILE_UNREADABLE = 'PROMPT_FILE_UNREADABLE'
+const SHOWN_FILES = 3
+const damagedFilesNote = (names: readonly string[]) => {
+  const files = authorOwned(names.slice(0, SHOWN_FILES).join(', '))
+  if (names.length === 1) return catalogNote('error.promptFileDamaged', { file: files })
+  return names.length > SHOWN_FILES ? catalogNote('error.promptFilesDamagedMore', { files, count: names.length }) : catalogNote('error.promptFilesDamaged', { files })
 }
-const diagnosticText = (error: string) => Object.hasOwn(DIAGNOSTIC_TEXT, error)
-  ? useLocaleStore.getState().text(...DIAGNOSTIC_TEXT[error]!)
-  : error
+const diagnosticsFailure = (diagnostics: readonly PromptLoadDiagnostic[]): Failure => {
+  const rejected = diagnostics.find(item => item.failure)?.failure
+  if (rejected) return rejected
+  const names = diagnostics.map(item => item.path.split(/[\\/]/u).at(-1)!)
+  return { code: failureCode(diagnostics[0]!.error) ?? PROMPT_FILE_UNREADABLE, note: damagedFilesNote(names) }
+}
+const FILE_READ_CODES: ReadonlySet<string> = new Set([IPC_HANDLER_FAILED, 'PROJECT_FILE_READ_FAILED', 'PROJECT_FILE_NOT_FOUND', 'PROJECT_FILE_OUTSIDE_PROJECT'])
+const diagnosticOf = (failure: Failure | undefined): Pick<PromptLoadDiagnostic, 'error' | 'failure'> => {
+  const code = failure && codeOf(failure)
+  return { error: code ?? PROMPT_FILE_UNREADABLE, ...(failure && !(code && FILE_READ_CODES.has(code)) && (failure.note || isRegisteredErrorCode(code)) ? { failure } : {}) }
+}
 
-const sessionChangedError = () => new Error(useLocaleStore.getState().text('项目会话已变化，已拒绝读取项目提示词', 'The book session changed, so project prompts were not read.'))
+const sessionChangedError = () => authorError(currentInterfaceLocale(), { note: note('项目会话已变化，已拒绝读取项目提示词', 'The book session changed, so project prompts were not read.', 'プロジェクトのセッションが切り替わったため、プロジェクトのプロンプトを読み込みませんでした。') })
 
 export type PromptSource = 'builtin' | 'global' | 'project'
 
@@ -31,7 +45,6 @@ export type PromptCommit =
   | { action: 'save'; scope: 'project'; projectSession: ProjectSessionContext; template: PromptTemplate }
   | { action: 'delete'; scope: 'project'; projectSession: ProjectSessionContext; key: string; writingLanguage?: WritingLanguage }
 
-/** Persistence is the real seam: Electron IPC in production, an in-memory fake in tests. */
 export interface PromptPersistence {
   loadGlobal(): Promise<PromptLoadReceipt>
   loadProject(projectSession: ProjectSessionContext): Promise<PromptLoadReceipt>
@@ -41,16 +54,31 @@ export interface PromptPersistence {
   deleteProject(projectSession: ProjectSessionContext, key: string, writingLanguage?: WritingLanguage): Promise<void>
 }
 
+export interface PromptListing {
+  prompts: ResolvedPrompt[]
+  globalError?: unknown
+  projectError?: unknown
+}
+
 export interface PromptLoadReceipt {
   templates: PromptTemplate[]
   diagnostics: PromptLoadDiagnostic[]
 }
 
-export class PromptLoadDiagnosticsError extends Error {
+export class PromptLoadDiagnosticsError extends AuthorError {
   constructor(readonly diagnostics: readonly PromptLoadDiagnostic[]) {
-    super(diagnostics.map((item) => `${item.path}: ${diagnosticText(item.error)}`).join('\n'))
+    const failure = diagnosticsFailure(diagnostics)
+    super(failure, failureText(currentInterfaceLocale(), failure))
     this.name = 'PromptLoadDiagnosticsError'
   }
+}
+
+function diagnosticsError(
+  diagnostics: readonly PromptLoadDiagnostic[],
+  writingLanguage: WritingLanguage,
+): PromptLoadDiagnosticsError | undefined {
+  const relevant = diagnostics.filter(item => diagnosticMatchesLanguage(item, writingLanguage))
+  return relevant.length > 0 ? new PromptLoadDiagnosticsError(relevant) : undefined
 }
 
 function freezeSession(projectSession: ProjectSessionContext): ProjectSessionContext {
@@ -61,18 +89,8 @@ function sessionKey(projectSession: ProjectSessionContext): string {
   return `${projectSession.projectId}\u0000${projectSession.leaseId}\u0000${projectSession.projectPath}`
 }
 
-function validTemplate(value: PromptTemplate): boolean {
-  return !!value && typeof value.key === 'string' && value.key.length > 0 && typeof value.content === 'string'
-}
-
-function templateLanguage(template: Pick<PromptTemplate, 'writingLanguage'>): WritingLanguage {
-  // Files written before bilingual overrides had no language marker. They were
-  // authored by the Chinese-only settings surface and therefore migrate to zh-CN.
-  return resolveWritingLanguage(template.writingLanguage)
-}
-
 function localizedKey(key: string, writingLanguage: WritingLanguage): string {
-  return `${key}\u0000${resolveWritingLanguage(writingLanguage)}`
+  return `${key}\u0000${writingLanguage}`
 }
 
 function diagnosticMatchesLanguage(
@@ -80,7 +98,7 @@ function diagnosticMatchesLanguage(
   writingLanguage: WritingLanguage,
 ): boolean {
   return diagnostic.key === undefined
-    || resolveWritingLanguage(diagnostic.writingLanguage) === resolveWritingLanguage(writingLanguage)
+    || resolveWritingLanguage(diagnostic.writingLanguage) === writingLanguage
 }
 
 function keepDiagnosticAfterChange(
@@ -89,14 +107,11 @@ function keepDiagnosticAfterChange(
   writingLanguage: WritingLanguage,
 ): boolean {
   return diagnostic.key !== key
-    || resolveWritingLanguage(diagnostic.writingLanguage) !== resolveWritingLanguage(writingLanguage)
+    || resolveWritingLanguage(diagnostic.writingLanguage) !== writingLanguage
 }
 
 function setLocalizedTemplate(target: Map<string, PromptTemplate>, template: PromptTemplate): void {
-  const key = localizedKey(template.key, templateLanguage(template))
-  const current = target.get(key)
-  // Prefer an explicitly tagged file over its legacy untagged Chinese version.
-  if (!current || template.writingLanguage || !current.writingLanguage) target.set(key, template)
+  target.set(localizedKey(template.key, template.writingLanguage), template)
 }
 
 function promptKeyFromFilename(filename: string): string {
@@ -108,23 +123,20 @@ function promptLanguageFromFilename(filename: string): WritingLanguage | undefin
   return match?.[1] as WritingLanguage | undefined
 }
 
-/**
- * Owns prompt hydration, precedence and durable mutation. Callers never need
- * to know whether a prompt came from disk, cache, a project lease or a built-in.
- */
+interface ProjectLayer {
+  owner: ProjectSessionContext
+  prompts: ReadonlyMap<string, PromptTemplate>
+  diagnostics: readonly PromptLoadDiagnostic[]
+}
+
 export class PromptCatalog {
   private readonly builtins: ReadonlyMap<string, PromptTemplate>
   private globalPrompts = new Map<string, PromptTemplate>()
   private globalDiagnostics: readonly PromptLoadDiagnostic[] = []
   private globalLoad: Promise<void> | null = null
   private globalLoaded = false
-  private projectCache: {
-    key: string
-    owner: ProjectSessionContext
-    prompts: ReadonlyMap<string, PromptTemplate>
-    diagnostics: readonly PromptLoadDiagnostic[]
-  } | null = null
-  private projectLoads = new Map<string, Promise<boolean>>()
+  private projectCache: ProjectLayer | null = null
+  private projectLoads = new Map<string, Promise<void>>()
 
   constructor(
     builtins: readonly PromptTemplate[],
@@ -140,14 +152,13 @@ export class PromptCatalog {
     writingLanguage: WritingLanguage = 'zh-CN',
   ): Promise<ResolvedPrompt | undefined> {
     await this.ensureGlobalLoaded()
-    if (projectSession && !await this.ensureProjectLoaded(projectSession)) {
-      throw sessionChangedError()
-    }
-    const projectPrompts = this.projectPromptsFor(projectSession)
+    if (projectSession) await this.ensureProjectLoaded(projectSession)
+    const projectLayer = this.projectLayerFor(projectSession)
+    if (projectSession && !projectLayer) throw sessionChangedError()
     const localized = localizedKey(key, writingLanguage)
-    const project = projectPrompts?.get(localized)
+    const project = projectLayer?.prompts.get(localized)
     if (project) return { template: project, source: 'project' }
-    this.throwIfTargetDamaged(key, writingLanguage, this.projectCache?.diagnostics ?? [])
+    this.throwIfTargetDamaged(key, writingLanguage, projectLayer?.diagnostics ?? [])
 
     const global = this.globalPrompts.get(localized)
     if (global) return { template: global, source: 'global' }
@@ -160,29 +171,35 @@ export class PromptCatalog {
   async list(
     projectSession?: ProjectSessionContext,
     writingLanguage: WritingLanguage = 'zh-CN',
-  ): Promise<ResolvedPrompt[]> {
-    await this.ensureGlobalLoaded()
-    if (projectSession && !await this.ensureProjectLoaded(projectSession)) {
-      throw sessionChangedError()
-    }
-    const projectDiagnostics = projectSession
-      && this.projectCache
-      && this.isCurrent(projectSession)
-      && sameProjectSessionContext(projectSession, this.projectCache.owner)
-      ? this.projectCache.diagnostics
-      : []
-    const language = resolveWritingLanguage(writingLanguage)
-    const diagnostics = [...this.globalDiagnostics, ...projectDiagnostics]
-      .filter(item => diagnosticMatchesLanguage(item, language))
-    if (diagnostics.length > 0) throw new PromptLoadDiagnosticsError(diagnostics)
-
+  ): Promise<PromptListing> {
+    const [globalError, projectLoadError] = await Promise.all([
+      this.ensureGlobalLoaded().then(
+        () => diagnosticsError(this.globalDiagnostics, writingLanguage),
+        (error: unknown) => error,
+      ),
+      projectSession && this.ensureProjectLoaded(projectSession).then(() => undefined, (error: unknown) => error),
+    ])
+    const projectLayer = this.projectLayerFor(projectSession)
+    const projectError = projectLoadError
+      ?? (projectSession && (projectLayer ? diagnosticsError(projectLayer.diagnostics, writingLanguage) : sessionChangedError()))
+    const projectPrompts = projectLayer?.prompts
     const keys = new Set(this.builtins.keys())
     for (const template of this.globalPrompts.values()) keys.add(template.key)
-    for (const template of this.projectPromptsFor(projectSession)?.values() ?? []) keys.add(template.key)
-    return [...keys].flatMap((key) => {
-      const resolved = this.peek(key, projectSession, writingLanguage)
-      return resolved ? [resolved] : []
+    for (const template of projectPrompts?.values() ?? []) keys.add(template.key)
+    const prompts = [...keys].flatMap((key): ResolvedPrompt[] => {
+      const localized = localizedKey(key, writingLanguage)
+      const project = projectPrompts?.get(localized)
+      if (project) return [{ template: project, source: 'project' }]
+      const global = this.globalPrompts.get(localized)
+      if (global) return [{ template: global, source: 'global' }]
+      const builtin = this.builtins.get(key)
+      return builtin ? [{ template: builtin, source: 'builtin' }] : []
     })
+    return {
+      prompts,
+      ...(globalError === undefined ? {} : { globalError }),
+      ...(projectError === undefined ? {} : { projectError }),
+    }
   }
 
   async commit(change: PromptCommit): Promise<boolean> {
@@ -195,7 +212,7 @@ export class PromptCatalog {
           this.globalDiagnostics = this.globalDiagnostics.filter(item => keepDiagnosticAfterChange(
             item,
             change.template.key,
-            templateLanguage(change.template),
+            change.template.writingLanguage,
           ))
         } else {
           const writingLanguage = resolveWritingLanguage(change.writingLanguage)
@@ -211,31 +228,28 @@ export class PromptCatalog {
       }
 
       const owner = freezeSession(change.projectSession)
-      if (!this.isCurrent(owner)) return false
-      if (!await this.ensureProjectLoaded(owner)) return false
+      await this.ensureProjectLoaded(owner)
+      if (!this.projectLayerFor(owner)) return false
 
       if (change.action === 'save') {
         await this.persistence.saveProject(owner, change.template)
       } else {
         await this.persistence.deleteProject(owner, change.key, resolveWritingLanguage(change.writingLanguage))
       }
-      if (!this.isCurrent(owner)) return false
 
-      const current = this.projectPromptsFor(owner)
-      const currentCache = this.projectCache
-      if (!current || !currentCache) return false
-      const next = new Map(current)
+      const current = this.projectLayerFor(owner)
+      if (!current) return false
+      const next = new Map(current.prompts)
       if (change.action === 'save') setLocalizedTemplate(next, change.template)
       else next.delete(localizedKey(change.key, resolveWritingLanguage(change.writingLanguage)))
       const changedKey = change.action === 'save' ? change.template.key : change.key
       const changedLanguage = change.action === 'save'
-        ? templateLanguage(change.template)
+        ? change.template.writingLanguage
         : resolveWritingLanguage(change.writingLanguage)
       this.projectCache = {
-        key: sessionKey(owner),
         owner,
         prompts: next,
-        diagnostics: currentCache.diagnostics.filter(item => keepDiagnosticAfterChange(
+        diagnostics: current.diagnostics.filter(item => keepDiagnosticAfterChange(
           item,
           changedKey,
           changedLanguage,
@@ -247,41 +261,6 @@ export class PromptCatalog {
     }
   }
 
-  /** Synchronous compatibility read; lifecycle remains owned by this module. */
-  peek(
-    key: string,
-    projectSession?: ProjectSessionContext,
-    writingLanguage: WritingLanguage = 'zh-CN',
-  ): ResolvedPrompt | undefined {
-    const localized = localizedKey(key, writingLanguage)
-    const project = this.projectPromptsFor(projectSession)?.get(localized)
-    if (project) return { template: project, source: 'project' }
-    const global = this.globalPrompts.get(localized)
-    if (global) return { template: global, source: 'global' }
-    const builtin = this.builtins.get(key)
-    return builtin ? { template: builtin, source: 'builtin' } : undefined
-  }
-
-  /** Compatibility hook for project-session lifecycle tests and close events. */
-  clearProject(): void {
-    this.projectCache = null
-    this.projectLoads.clear()
-  }
-
-  /** Compatibility preload; normal callers should use resolve/list. */
-  async loadProject(
-    projectSession: ProjectSessionContext,
-    writingLanguage: WritingLanguage = 'zh-CN',
-  ): Promise<boolean> {
-    const loaded = await this.ensureProjectLoaded(projectSession)
-    const diagnostics = this.projectCache?.diagnostics
-      .filter(item => diagnosticMatchesLanguage(item, writingLanguage)) ?? []
-    if (loaded && diagnostics.length > 0) {
-      throw new PromptLoadDiagnosticsError(diagnostics)
-    }
-    return loaded
-  }
-
   private async ensureGlobalLoaded(): Promise<void> {
     if (this.globalLoaded) return
     if (!this.globalLoad) {
@@ -289,7 +268,7 @@ export class PromptCatalog {
         .then((receipt) => {
           const loaded = new Map<string, PromptTemplate>()
           for (const template of receipt.templates) {
-            if (validTemplate(template)) setLocalizedTemplate(loaded, template)
+            if (isValidPromptTemplate(template)) setLocalizedTemplate(loaded, template)
           }
           this.globalPrompts = loaded
           this.globalDiagnostics = receipt.diagnostics
@@ -300,44 +279,40 @@ export class PromptCatalog {
     await this.globalLoad
   }
 
-  private async ensureProjectLoaded(projectSession: ProjectSessionContext): Promise<boolean> {
+  private async ensureProjectLoaded(projectSession: ProjectSessionContext): Promise<void> {
     const owner = freezeSession(projectSession)
-    if (!this.isCurrent(owner)) return false
+    if (!this.isCurrent(owner) || this.projectLayerFor(owner)) return
     const key = sessionKey(owner)
-    if (this.projectCache?.key === key && this.isCurrent(this.projectCache.owner)) return true
 
     let loading = this.projectLoads.get(key)
     if (!loading) {
       loading = this.persistence.loadProject(owner)
         .then((receipt) => {
-          if (!this.isCurrent(owner)) return false
+          if (!this.isCurrent(owner)) return
           const prompts = new Map<string, PromptTemplate>()
           for (const template of receipt.templates) {
-            if (validTemplate(template)) setLocalizedTemplate(prompts, template)
+            if (isValidPromptTemplate(template)) setLocalizedTemplate(prompts, template)
           }
-          this.projectCache = { key, owner, prompts, diagnostics: receipt.diagnostics }
-          return true
+          this.projectCache = { owner, prompts, diagnostics: receipt.diagnostics }
         })
         .finally(() => { this.projectLoads.delete(key) })
       this.projectLoads.set(key, loading)
     }
-    return loading
+    await loading
   }
 
   private isCurrent(projectSession: ProjectSessionContext): boolean {
     return sameProjectSessionContext(projectSession, this.currentProjectSession())
   }
 
-  private projectPromptsFor(
-    projectSession: ProjectSessionContext | null | undefined,
-  ): ReadonlyMap<string, PromptTemplate> | null {
+  private projectLayerFor(projectSession: ProjectSessionContext | undefined): ProjectLayer | null {
     if (
       !projectSession
       || !this.projectCache
       || !this.isCurrent(projectSession)
       || !sameProjectSessionContext(projectSession, this.projectCache.owner)
     ) return null
-    return this.projectCache.prompts
+    return this.projectCache
   }
 
   private throwIfTargetDamaged(
@@ -353,7 +328,11 @@ export class PromptCatalog {
   }
 }
 
-/** Electron adapter for the PromptCatalog persistence seam. */
+async function retireProjectLegacyPrompt(session: ProjectSessionContext, key: string) {
+  const result = await ipc.invokeWithProjectSession(session, 'fs:retire-legacy-prompt', key, session.projectPath)
+  if (!result.success) throw result.failure
+}
+
 export const ipcPromptPersistence: PromptPersistence = {
   async loadGlobal() {
     if (!ipc.isElectron) return { templates: [], diagnostics: [] }
@@ -376,9 +355,16 @@ export const ipcPromptPersistence: PromptPersistence = {
       dirPath,
       projectSession.projectPath,
     )
-    const prompts: PromptTemplate[] = []
-    const diagnostics: PromptLoadDiagnostic[] = []
-    for (const file of files.filter((entry) => !entry.isDir && entry.name.endsWith('.json'))) {
+    const jsonFiles = files.filter((entry) => !entry.isDir && entry.name.endsWith('.json'))
+    const loaded = await mapBounded(jsonFiles, PROMPT_FILE_READ_CONCURRENCY, async (file): Promise<{ prompt?: PromptTemplate, diagnostic?: PromptLoadDiagnostic }> => {
+      const damaged = (failure: Failure | undefined) => ({ diagnostic: {
+        key: promptKeyFromFilename(file.name),
+        ...(promptLanguageFromFilename(file.name)
+          ? { writingLanguage: promptLanguageFromFilename(file.name) }
+          : {}),
+        path: file.path,
+        ...diagnosticOf(failure),
+      } })
       try {
         const result = await ipc.invokeWithProjectSession(
           projectSession,
@@ -386,34 +372,32 @@ export const ipcPromptPersistence: PromptPersistence = {
           file.path,
           projectSession.projectPath,
         )
-        requireIpcSuccess(result, '读取项目提示词')
-        if (!result.content.trim()) continue
+        if (!result.success) return damaged(resultFailure(result))
+        if (!result.content.trim()) return {}
         const parsed = JSON.parse(result.content) as PromptTemplate
-        if (!validTemplate(parsed)) throw new Error('PROMPT_TEMPLATE_INVALID')
+        if (!isValidPromptTemplate(parsed)) throw new Error('PROMPT_TEMPLATE_INVALID')
         const filenameKey = file.name.slice(0, -'.json'.length)
-        const expectedFilename = parsed.writingLanguage
-          ? `${parsed.key}.${resolveWritingLanguage(parsed.writingLanguage)}`
-          : parsed.key
+        const expectedFilename = `${parsed.key}.${parsed.writingLanguage}`
         if (expectedFilename !== filenameKey) throw new Error('PROMPT_FILENAME_MISMATCH')
-        prompts.push(parsed)
+        return { prompt: parsed }
       } catch (error) {
-        diagnostics.push({
-          key: promptKeyFromFilename(file.name),
-          ...(promptLanguageFromFilename(file.name)
-            ? { writingLanguage: promptLanguageFromFilename(file.name) }
-            : {}),
-          path: file.path,
-          error: error instanceof Error ? error.message : String(error),
-        })
+        return damaged(caughtFailure(error))
       }
+    })
+    const prompts = loaded.flatMap(item => item.prompt ?? [])
+    const diagnostics = loaded.flatMap(item => item.diagnostic ?? [])
+    return {
+      templates: prompts,
+      diagnostics: diagnostics.filter(item => item.writingLanguage || !prompts.some(
+        prompt => prompt.key === item.key && prompt.writingLanguage === 'zh-CN',
+      )),
     }
-    return { templates: prompts, diagnostics }
   },
 
   async saveGlobal(template) {
     requireIpcSuccess(
-      await ipc.invoke('prompt:save-global', template as unknown as { key: string; [key: string]: unknown }),
-      '保存自定义提示词',
+      await ipc.invoke('prompt:save-global', { ...template }),
+      ['保存自定义提示词', 'save the custom prompt', 'カスタムプロンプトの保存'],
     )
   },
 
@@ -431,68 +415,56 @@ export const ipcPromptPersistence: PromptPersistence = {
         'fs:mkdir',
         `${projectSession.projectPath}/${CANONICAL_PROJECT_DIRECTORY}`,
         projectSession.projectPath,
-      ), '创建项目配置目录')
+      ), ['创建项目配置目录', 'create the project settings folder', 'プロジェクト設定フォルダーの作成'])
       requireIpcSuccess(await ipc.invokeWithProjectSession(
         projectSession,
         'fs:mkdir',
         dirPath,
         projectSession.projectPath,
-      ), '创建项目提示词目录')
+      ), ['创建项目提示词目录', 'create the project prompt folder', 'プロジェクトのプロンプトフォルダーの作成'])
     }
-    const writingLanguage = templateLanguage(template)
     requireIpcSuccess(await ipc.invokeWithProjectSession(
       projectSession,
       'fs:write-file',
-      `${dirPath}/${template.key}.${writingLanguage}.json`,
-      JSON.stringify({ ...template, writingLanguage }, null, 2),
+      `${dirPath}/${template.key}.${template.writingLanguage}.json`,
+      JSON.stringify(template, null, 2),
       projectSession.projectPath,
-    ), '保存项目提示词')
-    if (writingLanguage === 'zh-CN') {
-      const legacyPath = `${dirPath}/${template.key}.json`
-      const legacyExists = await ipc.invokeWithProjectSession(
-        projectSession,
-        'fs:check-exists',
-        legacyPath,
-        projectSession.projectPath,
-      )
-      if (legacyExists) {
-        requireIpcSuccess(await ipc.invokeWithProjectSession(
-          projectSession,
-          'fs:write-file',
-          legacyPath,
-          '',
-          projectSession.projectPath,
-        ), '迁移旧版项目提示词')
+    ), ['保存项目提示词', 'save the project prompt', 'プロジェクトのプロンプトの保存'])
+    if (template.writingLanguage === 'zh-CN') {
+      const legacyName = `${template.key}.json`
+      try {
+        await retireProjectLegacyPrompt(projectSession, template.key)
+      } catch (error) {
+        console.error('[prompts] 规整提示词失败:', `${dirPath}/${legacyName}`, error)
       }
     }
   },
 
   async deleteGlobal(key, writingLanguage = 'zh-CN') {
     requireIpcSuccess(
-      await ipc.invoke('prompt:delete-global', key, resolveWritingLanguage(writingLanguage)),
-      '删除自定义提示词',
+      await ipc.invoke('prompt:delete-global', key, writingLanguage),
+      ['删除自定义提示词', 'delete the custom prompt', 'カスタムプロンプトの削除'],
     )
   },
 
   async deleteProject(projectSession, key, writingLanguage = 'zh-CN') {
-    const language = resolveWritingLanguage(writingLanguage)
-    const filePaths = [`${projectSession.projectPath}/${CANONICAL_PROJECT_DIRECTORY}/prompts/${key}.${language}.json`]
-    if (language === 'zh-CN') filePaths.push(`${projectSession.projectPath}/${CANONICAL_PROJECT_DIRECTORY}/prompts/${key}.json`)
-    for (const filePath of filePaths) {
-      const exists = await ipc.invokeWithProjectSession(
-        projectSession,
-        'fs:check-exists',
-        filePath,
-        projectSession.projectPath,
-      )
-      if (!exists) continue
+    const dirPath = `${projectSession.projectPath}/${CANONICAL_PROJECT_DIRECTORY}/prompts`
+    const filePath = `${dirPath}/${key}.${writingLanguage}.json`
+    if (writingLanguage === 'zh-CN') await retireProjectLegacyPrompt(projectSession, key)
+    const exists = await ipc.invokeWithProjectSession(
+      projectSession,
+      'fs:check-exists',
+      filePath,
+      projectSession.projectPath,
+    )
+    if (exists) {
       requireIpcSuccess(await ipc.invokeWithProjectSession(
         projectSession,
         'fs:write-file',
         filePath,
         '',
         projectSession.projectPath,
-      ), '删除项目提示词')
+      ), ['删除项目提示词', 'delete the project prompt', 'プロジェクトのプロンプトの削除'])
     }
   },
 }

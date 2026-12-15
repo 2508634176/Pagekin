@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { execFileSync } from 'node:child_process'
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 type IpcHandler = (...args: unknown[]) => Promise<unknown>
@@ -10,24 +11,29 @@ const mocks = vi.hoisted(() => ({
   showOpenDialog: vi.fn(),
 }))
 
-vi.mock('electron', () => ({
+vi.mock('electron', async () => {
+  const { shownSelectionFailure } = await import('./shown-selection-failure')
+  return {
   app: { getLocale: () => 'zh-CN' },
   dialog: { showOpenDialog: mocks.showOpenDialog },
   ipcMain: {
     handle: vi.fn((channel: string, handler: IpcHandler) => {
-      mocks.handlers.set(channel, handler)
+      mocks.handlers.set(channel, shownSelectionFailure(handler))
     }),
   },
-}))
+  }
+})
 
 import { registerImportController } from '../import-controller'
-import type { WindowsSafeFileSystem } from '../../security/windows-safe-file-system'
+import { createSecureFileSystem, type WindowsSafeFileSystem } from '../../security/windows-safe-file-system'
 import { nodeTestSecureFileSystem } from '../../../test/helpers/node-test-secure-file-system'
+import { READ_FAILURE_TEXT } from '../../../test/helpers/external-file-read-codes'
 import { ExternalFileGrantService } from '../../services/external-file-grant-service'
 import { ImportInspectionStore } from '../../services/import-inspection-store'
 import { storedZip } from '../../services/__tests__/epub-test-fixture'
 import { countDraftUnits } from '../../../src/shared/draft-units'
 
+const UV_FS_O_EXLOCK = 0x10000000
 const temporaryRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-novel-import-secure-'))
 let grants: ExternalFileGrantService
 let inspections: ImportInspectionStore
@@ -73,6 +79,7 @@ function boundedReader(contents: Record<string, string>) {
   })
   const fileSystem = {
     readText,
+    renameWithoutReplacing: vi.fn(),
     writeTextAtomically: vi.fn(),
     mkdir: vi.fn(),
     exists: vi.fn(),
@@ -137,6 +144,7 @@ describe('novel import external-file capability', () => {
     const fileSystem = {
       readBytes,
       readText,
+      renameWithoutReplacing: vi.fn(),
       writeTextAtomically: vi.fn(),
       mkdir: vi.fn(),
       exists: vi.fn(),
@@ -176,7 +184,7 @@ describe('novel import external-file capability', () => {
     {
       fileName: 'damaged.epub',
       archive: Buffer.from('not a zip archive'),
-      error: 'EPUB 文件已损坏，或缺少有效的 container.xml、OPF 与正文阅读顺序。',
+      error: '没有导入，EPUB 读不出正文。请换文件或转成 .txt。',
     },
     {
       fileName: 'protected.epub',
@@ -193,7 +201,7 @@ describe('novel import external-file capability', () => {
           </manifest><spine><itemref idref="chapter"/></spine></package>`,
         'chapter.xhtml': '<html><body><p>Encrypted placeholder</p></body></html>',
       }),
-      error: '该 EPUB 受 DRM 或加密保护，无法导入。请使用无 DRM 的 EPUB 或文本文件。',
+      error: '这个 EPUB 有加密保护，请换没加密的或用文本文件。',
     },
   ])('shows a safe actionable error for $fileName', async ({ fileName, archive, error }) => {
     const selected = path.join(temporaryRoot, fileName)
@@ -201,6 +209,7 @@ describe('novel import external-file capability', () => {
     const fileSystem = {
       readBytes: vi.fn(async () => archive),
       readText: vi.fn(),
+      renameWithoutReplacing: vi.fn(),
       writeTextAtomically: vi.fn(),
       mkdir: vi.fn(),
       exists: vi.fn(),
@@ -302,7 +311,7 @@ describe('novel import external-file capability', () => {
 
     expect(result).toEqual({
       success: false,
-      error: '所选文件总大小超过导入上限（最多 10 字节）。',
+      error: '文件一共超过 10 字节，请分几次导入。',
     })
     expect(readText).not.toHaveBeenCalled()
     expect(grants.activeCount()).toBe(0)
@@ -331,7 +340,7 @@ describe('novel import external-file capability', () => {
 
     expect(result).toEqual({
       success: false,
-      error: '所选文件总大小超过导入上限（最多 10 字节）。',
+      error: '文件一共超过 10 字节，请分几次导入。',
     })
     expect(readText.mock.calls.map(([capability, maxBytes]) => ({
       relativePath: capability.relativePath,
@@ -397,8 +406,99 @@ describe('novel import external-file capability', () => {
   })
 })
 
+describe('拆书导入读不了文件时说出原因（#763）', () => {
+  const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-novel-import-e763-'))
 
-// Main error localization reads admitted global data even for rejected project IO.
+  beforeEach(() => {
+    mocks.handlers.clear()
+    mocks.showOpenDialog.mockReset()
+    grants = new ExternalFileGrantService()
+    inspections = new ImportInspectionStore()
+  })
+
+  afterAll(() => {
+    fs.rmSync(fixtureRoot, { recursive: true, force: true })
+  })
+
+  async function importFailure(file: string, fileSystem: WindowsSafeFileSystem = createSecureFileSystem()) {
+    registerImportController(fileSystem, undefined, {}, grants, inspections, Buffer.alloc(32, 42))
+    mocks.showOpenDialog.mockResolvedValue({ canceled: false, filePaths: [file] })
+    const result = await handler('dialog:select-novel-files')(event())
+    expect(grants.activeCount()).toBe(0)
+    return result
+  }
+
+  function fixture(name: string, content: Buffer | string): string {
+    const file = path.join(fs.mkdtempSync(path.join(fixtureRoot, 'case-')), name)
+    fs.writeFileSync(file, content)
+    return file
+  }
+
+  function withDeniedRead<T>(file: string, rights: string, run: () => Promise<T>): Promise<T> {
+    execFileSync('icacls', [file, '/deny', `${process.env.USERNAME}:(${rights})`], { stdio: 'ignore' })
+    return run().finally(() => execFileSync('icacls', [file, '/remove:d', process.env.USERNAME!], { stdio: 'ignore' }))
+  }
+
+  it.each(Object.entries(READ_FAILURE_TEXT).filter(([code]) => code !== 'generic'))(
+    '读文件报 %s 时显示对应的原因和办法',
+    async (code, error) => {
+      const file = fixture('novel.txt', '第1章 开始\n正文')
+      const fileSystem = { ...nodeTestSecureFileSystem, readText: vi.fn(async () => { throw new Error(code) }) }
+      await expect(importFailure(file, fileSystem)).resolves.toEqual({ success: false, error })
+    },
+  )
+
+  it('超过 128 MB 的选择说出以 MB 计的总量上限', async () => {
+    const file = fixture('huge.txt', '')
+    fs.truncateSync(file, 128 * 1024 * 1024 + 1)
+    await expect(importFailure(file, nodeTestSecureFileSystem)).resolves.toEqual({
+      success: false,
+      error: '文件一共超过 128 MB，请分几次导入。',
+    })
+  })
+
+  describe.runIf(process.platform === 'win32')('真实的 Windows 安全读文件层', () => {
+    it('GBK 编码的 .txt 说不是 UTF-8，办法是另存为 UTF-8', async () => {
+      const gbk = Buffer.from('b5da31d5c220d3eed2b90a', 'hex')
+      await expect(importFailure(fixture('gbk.txt', gbk))).resolves.toEqual({
+        success: false,
+        error: READ_FAILURE_TEXT.SECURE_FS_INVALID_TEXT,
+      })
+    })
+
+    it('超过 64 MB 的单个 .txt 说文件超过 64 MB，不说所选文件总大小超限', async () => {
+      const file = fixture('oversized.txt', '')
+      fs.truncateSync(file, 64 * 1024 * 1024 + 1)
+      await expect(importFailure(file)).resolves.toEqual({
+        success: false,
+        error: READ_FAILURE_TEXT.SECURE_FS_FILE_TOO_LARGE,
+      })
+    })
+
+    it.each(['RD', 'R'])('没有读取权限（拒绝 %s）时说系统不让打开', async (rights) => {
+      const file = fixture('denied.txt', '第1章 开始\n正文')
+      await expect(withDeniedRead(file, rights, () => importFailure(file))).resolves.toEqual({
+        success: false,
+        error: READ_FAILURE_TEXT.SECURE_FS_OPEN_FAILED,
+      })
+    })
+
+    it('文件被别的程序独占打开时说正被占用', async () => {
+      const file = fixture('held.txt', '第1章 开始\n正文')
+      const held = fs.openSync(file, fs.constants.O_RDONLY | UV_FS_O_EXLOCK)
+      try {
+        await expect(importFailure(file)).resolves.toEqual({
+          success: false,
+          error: READ_FAILURE_TEXT.SECURE_FS_FILE_IN_USE,
+        })
+      } finally {
+        fs.closeSync(held)
+      }
+    }, 30_000)
+  })
+})
+
+
 const globalEnvironmentKeys = ['AI_NOVEL_APP_DATA_HOME', 'AI_NOVEL_LEGACY_SOURCE_HOME', 'AI_NOVEL_VELA_HOME'] as const
 let globalFixtureRoot = ''
 const previousGlobalEnvironment = new Map<string, string | undefined>()

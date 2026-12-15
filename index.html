@@ -6,31 +6,20 @@
     <title>书童 Pagekin</title>
   </head>
   <body style="margin: 0;">
-    <!-- 同步读取主题，避免加载页与主界面背景色闪跳 -->
     <script>
       (function() {
-        var bgMap = { light: '#F7F3E8', galaxy: '#0A1628', paper: '#F7F3E8', dark: '#1E1E1E' };
-        var theme = 'paper';
+        var theme = 'light';
         try {
-          var raw = localStorage.getItem('ai-novel-writer-theme');
-          if (raw) {
-            var state = JSON.parse(raw).state || {};
-            var candidate = state.resolvedTheme || state.theme;
-            if (candidate === 'night') candidate = 'dark'; // 兼容旧版
-            if (Object.prototype.hasOwnProperty.call(bgMap, candidate)) {
-              theme = candidate;
-            }
-          }
+          var raw = localStorage.getItem('ai-novel-writer-appearance-v3');
+          if (raw && JSON.parse(raw).colorTheme === 'dark') theme = 'dark';
         } catch(e) {}
-        
-        var bg = bgMap[theme] || bgMap.galaxy;
-        
-        // 提前给 html 注入主题 class，确保所有全局 CSS 变量立即生效
+
+        var bg = theme === 'dark' ? '#1E1E1E' : '#F7F3E8';
+
         document.documentElement.classList.remove('light', 'dark', 'galaxy', 'paper');
         document.documentElement.classList.add(theme);
         
         document.body.style.backgroundColor = bg;
-        /* 将背景色注入 CSS 变量供启动加载器引用 */
         document.documentElement.style.setProperty('--loader-bg', bg);
       })();
     </script>

@@ -1,14 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { OpenAIProvider } from '../openai-provider'
-import { GeminiProvider } from '../gemini-provider'
+import { LLMFactory } from '../llm-factory'
 import type { ModelProfile } from '../../../src/shared/ipc-channels'
 import samples from './provider-context-length-samples.json'
 
-// DeepSeek 与硅基流动 2026-10-25 实测返回的错误体（删去 request_id）；流式与非流式相同。
-// Gemini 没有 key，未实测；取自 Gemini API 对超长输入的公开报错形状。
 const DEEPSEEK_400 = JSON.stringify(samples.deepseek)
 const SILICONFLOW_400 = JSON.stringify(samples.siliconflow)
-// 同一个 32K 模型、短提示词、max_tokens 65,536（2026-10-26 实测）。
 const SILICONFLOW_MAX_TOKENS_400 = JSON.stringify(samples.siliconflowMaxTokens)
 const GEMINI_400 = JSON.stringify(samples.gemini)
 const UNRELATED_400 = '{"error":{"message":"Invalid model name","type":"invalid_request_error","param":null,"code":"invalid_request_error"}}'
@@ -23,7 +20,7 @@ afterEach(() => { vi.unstubAllGlobals() })
 async function streamError(model: ModelProfile, status: number, body: string): Promise<string | undefined> {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(body, { status, headers: { 'Content-Type': 'application/json' } })))
   const onError = vi.fn()
-  const provider = model.protocol === 'gemini' ? new GeminiProvider() : new OpenAIProvider()
+  const provider = LLMFactory.getProvider(model)
   await provider.generateStream(model, [{ role: 'user', content: '写正文' }], { temperature: 0.7, maxTokens: 512,
     signal: new AbortController().signal, visibleOnly: true, onChunk: vi.fn(), onDone: vi.fn(), onError })
   return onError.mock.calls[0]?.[0]
@@ -35,6 +32,7 @@ describe('服务商返回上下文超长时，流式请求报 LLM_CONTEXT_LENGTH
     ['硅基流动', { ...openai, provider: 'siliconflow' as const, baseUrl: 'https://api.siliconflow.cn/v1' }, SILICONFLOW_400],
     ['硅基流动（最大输出超过上下文）', { ...openai, provider: 'siliconflow' as const, baseUrl: 'https://api.siliconflow.cn/v1' }, SILICONFLOW_MAX_TOKENS_400],
     ['Gemini', gemini, GEMINI_400],
+    ['OpenAI Responses 中转站', { ...openai, protocol: 'openai-responses' as const, baseUrl: 'https://relay.example/v1' }, DEEPSEEK_400],
   ])('%s 的 400 错误体', async (_name, model, body) => {
     expect(await streamError(model, 400, body)).toBe('LLM_CONTEXT_LENGTH_EXCEEDED')
   })
@@ -45,6 +43,10 @@ describe('服务商返回上下文超长时，流式请求报 LLM_CONTEXT_LENGTH
   ])('%s 仍报 LLM_REQUEST_FAILED', async (_name, status, body) => {
     expect(await streamError(openai, status, body)).toBe('LLM_REQUEST_FAILED')
     expect(await streamError(gemini, status, body)).toBe('LLM_REQUEST_FAILED')
+  })
+
+  it.each([401, 402, 403])('HTTP %i 是 Key 无效或没余额，报 LLM_AUTH_FAILED', async status => {
+    for (const model of [openai, gemini]) expect(await streamError(model, status, '{"error":{"message":"denied"}}')).toBe('LLM_AUTH_FAILED')
   })
 
   it.each([

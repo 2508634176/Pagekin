@@ -31,16 +31,21 @@ const DARK = { layer: 'rgb(29, 29, 34)', ink: 'rgb(230, 228, 223)', danger: 'rgb
 const LIGHT = { ink: 'rgb(23, 23, 26)', accent: 'rgb(44, 74, 140)' }
 
 const wait = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
-/**
- * 命令式弹窗关掉后先淡出 140ms，内容卸载后才 resolve。分几段等：一个 act 里的状态更新要等 act 结束才提交，
- * 一口气等 350ms 时淡出结束后的卸载会拖到断言之后。
- */
+const elapse = (ms: number) => act(async () => { vi.advanceTimersByTime(ms) })
+async function withFakeClock(run: () => Promise<void>) {
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+  try {
+    await run()
+  } finally {
+    await act(async () => { vi.runAllTimers() })
+    vi.useRealTimers()
+  }
+}
 async function promptClosed() {
   for (let step = 0; step < 7; step++) await wait(50)
 }
 const host = () => document.getElementById('ai-novel-ink-overlay')
 const focused = () => document.activeElement as HTMLElement
-/** 截 element 所在区域的图；返回按视口坐标取像素与数像素的函数（截图可能按测试页缩放）。 */
 async function stackPixels(element: HTMLElement) {
   const box = element.getBoundingClientRect()
   const base64 = await page.screenshot({ element, save: false })
@@ -65,10 +70,8 @@ async function stackPixels(element: HTMLElement) {
 const liveToasts = () => [...document.querySelectorAll<HTMLElement>('.pi-toast:not([data-exiting])')]
 const toastTitles = () => liveToasts().map(item => item.querySelector('.pi-toast-title')!.textContent)
 const buttonNamed = (scope: ParentNode, name: string) => [...scope.querySelectorAll('button')].find(b => b.textContent === name)!
-/** 遮罩在对话框底下，点它的左上角才算点在对话框外。 */
 const clickScrim = () => userEvent.click(document.querySelector<HTMLElement>('.pi-scrim')!, { position: { x: 8, y: 8 } })
 
-/** 动作失败会再推一条出错通知，所以一轮一轮关到栈空。 */
 async function clearToasts() {
   for (let round = 0; round < 8 && liveToasts().length > 0; round++) {
     for (const close of document.querySelectorAll<HTMLButtonElement>('.pi-toast:not([data-exiting]) button[aria-label="关闭通知"]')) await act(async () => close.click())
@@ -86,8 +89,8 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  vi.useRealTimers()
   await clearToasts()
-  // 正在退场的卡片 140ms 后才从栈里拿掉，等它走完再拆宿主
   await wait(200)
   await act(async () => root?.unmount())
   container?.remove()
@@ -182,25 +185,34 @@ describe('命令式弹窗', () => {
 
   it('关掉命令式弹窗时先淡出，淡完才拿到结果；减少动态效果时立即', async () => {
     let answer: boolean | undefined
-    await act(async () => { void confirm('切换项目？').then(value => { answer = value }) })
-    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
-    await userEvent.keyboard('{Escape}')
-    await wait(40)
-    expect(dialog.dataset.state).toBe('closed')
-    expect(dialog.isConnected).toBe(true)
-    expect(answer).toBeUndefined()
-    await promptClosed()
-    expect(dialog.isConnected).toBe(false)
-    expect(answer).toBe(false)
-
-    await withReducedMotion(async () => {
-      answer = undefined
+    const fadeEnds: { state?: string, connected: boolean, answer?: boolean }[] = []
+    const recordFadeEnd = (event: AnimationEvent) => {
+      const target = event.target as HTMLElement
+      if (event.animationName === 'pi-vanish' && target.matches('[role="dialog"]')) {
+        fadeEnds.push({ state: target.dataset.state, connected: target.isConnected, answer })
+      }
+    }
+    document.addEventListener('animationend', recordFadeEnd, true)
+    try {
       await act(async () => { void confirm('切换项目？').then(value => { answer = value }) })
+      const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
       await userEvent.keyboard('{Escape}')
-      await wait(40)
-      expect(answer).toBe(false)
-      expect(document.querySelector('[role="dialog"]')).toBeNull()
-    })
+      await vi.waitFor(async () => { await wait(0); expect(answer).toBe(false) }, { timeout: 5000 })
+      expect(fadeEnds).toEqual([{ state: 'closed', connected: true, answer: undefined }])
+      expect(dialog.isConnected).toBe(false)
+
+      fadeEnds.length = 0
+      await withReducedMotion(async () => {
+        answer = undefined
+        await act(async () => { void confirm('切换项目？').then(value => { answer = value }) })
+        await userEvent.keyboard('{Escape}')
+        await vi.waitFor(async () => { await wait(0); expect(answer).toBe(false) }, { timeout: 5000 })
+        expect(fadeEnds).toEqual([])
+        expect(document.querySelector('[role="dialog"]')).toBeNull()
+      })
+    } finally {
+      document.removeEventListener('animationend', recordFadeEnd, true)
+    }
   })
 
   it('两个 confirm 同时开着：Esc 只关上面那个，各自拿到自己的结果', async () => {
@@ -367,14 +379,17 @@ describe('提示栈', () => {
     await act(async () => {
       for (let i = 1; i <= 4; i++) actionToast.show({ message: `常驻 ${i}`, duration: 0 })
     })
-    await act(async () => {
-      toast.error('关键错误\n\n后到的出错通知', 800)
-      toast.success('已保存')
+    await withFakeClock(async () => {
+      await act(async () => {
+        toast.error('关键错误\n\n后到的出错通知', 800)
+        toast.success('已保存')
+      })
+      expect(toastTitles()).toEqual(['常驻 1', '常驻 2', '常驻 3', '常驻 4', '关键错误', '已保存'])
+      await elapse(700)
+      expect(toastTitles()).toEqual(['常驻 1', '常驻 2', '常驻 3', '常驻 4', '关键错误', '已保存'])
+      await elapse(100)
+      expect(toastTitles()).toEqual(['常驻 1', '常驻 2', '常驻 3', '常驻 4', '已保存'])
     })
-    await wait(200)
-    expect(toastTitles()).toEqual(['常驻 1', '常驻 2', '常驻 3', '常驻 4', '关键错误', '已保存'])
-    await wait(900)
-    expect(toastTitles()).toEqual(['常驻 1', '常驻 2', '常驻 3', '常驻 4', '已保存'])
   })
 
   it('常驻与出错之后连来 6 条普通通知：每条到达时都露面，被挤掉的就此拿掉，不留在暗处排队', async () => {
@@ -397,30 +412,38 @@ describe('提示栈', () => {
   })
 
   it('鼠标停在栈上时已过期的通知最先让位，哪怕它是提醒', async () => {
-    await act(async () => {
-      toast.warning('字数超出限制', 300)
-      toast.info('已复制第 1 章')
-      toast.info('已复制第 2 章')
-      toast.info('已复制第 3 章')
+    await withFakeClock(async () => {
+      await act(async () => {
+        toast.warning('字数超出限制', 300)
+        toast.info('已复制第 1 章')
+        toast.info('已复制第 2 章')
+        toast.info('已复制第 3 章')
+      })
+      await act(async () => userEvent.hover(liveToasts()[3]))
+      await elapse(400)
+      expect(toastTitles()).toEqual(['字数超出限制', '已复制第 1 章', '已复制第 2 章', '已复制第 3 章'])
+      await act(async () => toast.info('已复制第 4 章'))
+      expect(toastTitles()).toEqual(['已复制第 1 章', '已复制第 2 章', '已复制第 3 章', '已复制第 4 章'])
     })
-    await userEvent.hover(liveToasts()[3])
-    await wait(400)
-    await act(async () => toast.info('已复制第 4 章'))
-    await wait(200)
-    expect(toastTitles()).toEqual(['已复制第 1 章', '已复制第 2 章', '已复制第 3 章', '已复制第 4 章'])
     await userEvent.unhover(liveToasts()[3])
   })
 
   it('相同文案的通知合并成一条并重新计时', async () => {
     await userEvent.hover(document.body, { position: { x: 4, y: 4 } })
-    await act(async () => toast.success('已复制安全诊断', 1000))
-    await wait(600)
-    await act(async () => toast.success('已复制安全诊断', 1000))
-    expect(liveToasts()).toHaveLength(1)
-    await wait(600)
-    expect(toastTitles()).toEqual(['已复制安全诊断'])
-    await wait(700)
-    expect(liveToasts()).toHaveLength(0)
+    await withFakeClock(async () => {
+      await act(async () => toast.success('已复制安全诊断', 1000))
+      const [card] = liveToasts()
+      await elapse(600)
+      await act(async () => toast.success('已复制安全诊断', 1000))
+      const cards = document.querySelectorAll('.pi-toast')
+      expect(cards).toHaveLength(1)
+      expect(cards[0]).toBe(card)
+      await elapse(900)
+      expect(liveToasts()).toHaveLength(1)
+      expect(liveToasts()[0]).toBe(card)
+      await elapse(100)
+      expect(liveToasts()).toHaveLength(0)
+    })
   })
 
   it('关掉一条后其上的通知滑下来，而不是瞬移', async () => {
@@ -459,13 +482,15 @@ describe('提示栈', () => {
   })
 
   it('鼠标停在栈上时计时暂停，移开后照常消失；actionToast.show 返回的函数能关掉它', async () => {
-    await act(async () => toast.success('已保存', 1000))
-    await userEvent.hover(liveToasts()[0])
-    await wait(1400)
-    expect(liveToasts()).toHaveLength(1)
-    await userEvent.unhover(liveToasts()[0])
-    await wait(1300)
-    expect(liveToasts()).toHaveLength(0)
+    await withFakeClock(async () => {
+      await act(async () => toast.success('已保存', 1000))
+      await act(async () => userEvent.hover(liveToasts()[0]))
+      await elapse(1400)
+      expect(liveToasts()).toHaveLength(1)
+      await act(async () => userEvent.unhover(liveToasts()[0]))
+      await elapse(1000)
+      expect(liveToasts()).toHaveLength(0)
+    })
 
     let dismiss = () => {}
     await act(async () => { dismiss = actionToast.show({ message: '发现新版本 v1.3', duration: 0 }) })
@@ -474,16 +499,37 @@ describe('提示栈', () => {
     expect(liveToasts()).toHaveLength(0)
   })
 
-  it('动作回调失败时通知照样关闭，失败原因报成一条出错通知', async () => {
+  it('渲染端余下的显示点不把原文交给作者：动作回调失败时通知照样关闭，原因报成通用说明', async () => {
     await act(async () => {
-      actionToast.show({ message: '发现新版本 v1.3', duration: 0, actions: [{ label: '查看更新', onClick: () => Promise.reject(new Error('更新服务不可用')) }] })
+      actionToast.show({ message: '发现新版本 v1.3', duration: 0, actions: [{ label: '查看更新', onClick: () => Promise.reject(new TypeError("Cannot read properties of undefined (reading 'version')")) }] })
     })
     await userEvent.click(page.getByRole('button', { name: '查看更新' }))
     await wait(200)
     expect(toastTitles()).toEqual(['操作失败'])
     const [item] = liveToasts()
-    expect(item.querySelector('.pi-toast-text')!.textContent).toBe('更新服务不可用')
+    expect(item.querySelector('.pi-toast-text')!.textContent).toBe('出了意外问题，暂时说不清原因。请再试一次。')
     expect(item.dataset.tone).toBe('danger')
+  })
+
+  it('动作回调抛出主进程登记过的码时，出错通知说原因，不露码和调用通道（#702）', async () => {
+    await act(async () => {
+      actionToast.show({ message: '已不再恢复「第 3 章」', duration: 0, actions: [{ label: '撤销', onClick: () => Promise.reject(new Error("Error invoking remote method 'generation:set-recovery-abandoned': Error: PROJECT_NOT_OPEN")) }] })
+    })
+    await userEvent.click(page.getByRole('button', { name: '撤销' }))
+    await wait(200)
+    const [item] = liveToasts()
+    expect(item.querySelector('.pi-toast-text')!.textContent).toBe('请先打开项目。')
+  })
+
+  it('动作回调抛出未登记的码时，出错通知不露码（#702）', async () => {
+    await act(async () => {
+      actionToast.show({ message: '已不再恢复「第 3 章」', duration: 0, actions: [{ label: '撤销', onClick: () => Promise.reject(new Error("Error invoking remote method 'generation:set-recovery-abandoned': Error: GENERATION_RECOVERY_SOMETHING_NEW")) }] })
+    })
+    await userEvent.click(page.getByRole('button', { name: '撤销' }))
+    await wait(200)
+    const shown = liveToasts()[0].querySelector('.pi-toast-text')!.textContent ?? ''
+    expect(shown).toMatch(/\p{Script=Han}/u)
+    expect(shown).not.toMatch(/GENERATION_|Error invoking/u)
   })
 
   it('24 条出错通知时栈收在顶栏以下、视口以内可滚动，最新一条露在底部，滚到顶能关掉最早的', async () => {
@@ -524,7 +570,6 @@ describe('提示栈', () => {
 
   it.each(['light', 'dark'] as const)('%s 主题溢出的栈滚到底时，最上面露出半截的卡片仍不透明，页面不从卡片里透出；上沿有提示还有更多的淡出带，滚到顶时消失', async (theme) => {
     await act(async () => useThemeStore.setState({ resolvedTheme: theme }))
-    // 卡片背后铺一层纯红：卡片哪里变透明，截图里那里就带红
     const backdrop = document.createElement('div')
     backdrop.style.cssText = 'position: fixed; inset: 0; background: rgb(255, 0, 0);'
     document.body.prepend(backdrop)
@@ -542,9 +587,7 @@ describe('提示栈', () => {
       expect(card.top).toBeLessThan(stackBox.top + 16)
       const sample = await stackPixels(stack)
       const red = ([r, g, b]: number[]) => r - g > 40 && r - b > 40
-      // 卡片里没有字的一段（标题只有「出错 N」，右边留到关闭按钮之前），上下避开圆角边的抗锯齿；文字的彩色抗锯齿边会被当成红
       const reddish = sample.count(card.left + 160, Math.max(card.top, stackBox.top) + 2, card.right - 48, card.bottom - 2, red)
-      // 栈的上沿（卡片列中间）被淡出带盖着，不是背后的页面
       const bandTop = sample.at((card.left + card.right) / 2, stackBox.top + 3)
       expect([reddish, red(bandTop), getComputedStyle(stack, '::before').opacity], JSON.stringify({ bandTop, card: [card.top, card.bottom], stack: [stackBox.top, stackBox.bottom] }))
         .toEqual([0, false, '1'])
@@ -555,7 +598,6 @@ describe('提示栈', () => {
       const atTop = await stackPixels(stack)
       const firstCard = liveToasts()[0].getBoundingClientRect()
       expect(atTop.count(firstCard.left + 160, firstCard.top + 2, firstCard.right - 48, firstCard.top + 12, red)).toBe(0)
-      // 滚到顶时上面没有卡片，淡出带消失：栈的上沿与最早一条的圆角外都露出背后的页面，卡片顶上没有盖着东西
       expect([getComputedStyle(stack, '::before').opacity, red(atTop.at((firstCard.left + firstCard.right) / 2, stackBox.top + 3)), red(atTop.at(firstCard.left + 1, firstCard.top + 1))])
         .toEqual(['0', true, true])
     } finally {
@@ -668,7 +710,7 @@ describe('Ctrl K 面板', () => {
 })
 
 describe('旧 ui/Dialog 在新外壳下', () => {
-  it('Portal 进纸墨宿主，外壳是浮笺，内容区的旧变量映射到纸墨令牌，尺寸仍听调用方', async () => {
+  it('Portal 进纸墨宿主，外壳是浮笺，尺寸仍听调用方', async () => {
     container = document.createElement('div')
     document.body.append(container)
     root = createRoot(container)
@@ -676,7 +718,7 @@ describe('旧 ui/Dialog 在新外壳下', () => {
       <Dialog open>
         <DialogContent className="max-w-[480px]">
           <DialogHeader><DialogTitle>导出项目</DialogTitle></DialogHeader>
-          <p className="px-6 text-[var(--color-accent)]">正文</p>
+          <p className="px-6">正文</p>
           <DialogFooter className="justify-end"><button type="button">导出</button></DialogFooter>
         </DialogContent>
       </Dialog>,
@@ -685,8 +727,11 @@ describe('旧 ui/Dialog 在新外壳下', () => {
     expect(dialog.closest('.paper-ink')).toBe(host())
     expect(dialog.className).toContain('pi-dialog')
     expect(dialog.getBoundingClientRect().width).toBe(480)
-    expect(getComputedStyle(dialog.querySelector('p')!).color).toBe(LIGHT.accent)
-    expect(getComputedStyle(dialog.querySelector('.pi-dialog-foot')!).justifyContent).toBe('flex-end')
+    const foot = dialog.querySelector<HTMLElement>('.pi-dialog-foot')!
+    const footRect = foot.getBoundingClientRect()
+    const buttonRect = foot.querySelector('button')!.getBoundingClientRect()
+    expect(buttonRect.right).toBeCloseTo(footRect.right - parseFloat(getComputedStyle(foot).paddingRight), 0)
+    expect(buttonRect.left).toBeGreaterThan(footRect.left + parseFloat(getComputedStyle(foot).paddingLeft) + 1)
     expect(dialog.querySelector('.pi-dialog-close')!.className).toContain('pi-btn--icon')
   })
 })
@@ -695,7 +740,7 @@ describe('清除生成内容', () => {
   const project = { id: 'lighthouse', path: 'C:/novels/lighthouse', sessionLease: 'lease-clear' } as ProjectData
   const originalProject = useProjectStore.getState()
   let invoke: ReturnType<typeof vi.fn>
-  let finishClear: (result: { success: boolean; error?: string }) => void = () => {}
+  let finishClear: (result: { success: boolean; failure?: { code: string; note?: { key: string } } }) => void = () => {}
 
   beforeEach(() => {
     invoke = vi.fn((channel: string) => channel === 'db:project-clear-generated-data'
@@ -779,16 +824,15 @@ describe('清除生成内容', () => {
     expect(onClose).not.toHaveBeenCalled()
     expect(dialog.isConnected).toBe(true)
 
-    await act(async () => finishClear({ success: false, error: '磁盘只读' }))
+    await act(async () => finishClear({ success: false, failure: { code: 'PROJECT_CLEAR_FAILED', note: { key: 'error.projectClearFailed' } } }))
     const alert = await vi.waitFor(() => document.querySelector<HTMLElement>('[role="alertdialog"]')!)
     expect(alert.querySelector('.pi-dialog-title')!.textContent).toBe('清除失败')
-    expect(alert.querySelector('.pi-dialog-message')!.textContent).toBe('磁盘只读')
+    expect(alert.querySelector('.pi-dialog-message')!.textContent).toBe('作品内容没有被清除。这次清除没能完成，请再试一次。')
     await userEvent.click(buttonNamed(alert, '确定'))
     await vi.waitFor(() => expect(buttonNamed(dialog, '清除所选').disabled).toBe(false))
     expect(onClose).not.toHaveBeenCalled()
   })
 
-  /** 照顶栏作品菜单的接法：菜单项打开受控的旧对话框与清除确认，都没有 Dialog.Trigger。 */
   function WorkMenu() {
     const [open, setOpen] = useState<'export' | 'clear' | null>(null)
     return (
@@ -896,18 +940,8 @@ describe('新外壳的普通对话框', () => {
   })
 })
 
-describe('新外壳下的旧按钮变体', () => {
-  it('旧 asChild 按钮在新外壳下仍渲染成它包着的元素，带纸墨类名', async () => {
-    container = document.createElement('div')
-    container.className = 'paper-ink'
-    document.body.append(container)
-    root = createRoot(container)
-    await act(async () => root!.render(<Button asChild variant="outline"><a href="#export">导出</a></Button>))
-    const link = container.querySelector('a')!
-    expect([link.textContent, link.classList.contains('pi-btn--secondary'), container.querySelector('button')]).toEqual(['导出', true, null])
-  })
-
-  it('旧对话框与旧面板里的默认、AI、描边、幽灵、危险、图标按钮换成纸墨六种，主按钮与页面同为黛蓝', async () => {
+describe('纸墨按钮变体', () => {
+  it('对话框按钮使用对应的变体与尺寸，主按钮使用页面强调色', async () => {
     container = document.createElement('div')
     container.className = 'paper-ink'
     container.dataset.theme = 'light'
@@ -917,12 +951,12 @@ describe('新外壳下的旧按钮变体', () => {
       <Dialog open onOpenChange={onOpenChange}>
         <DialogContent>
           <DialogHeader><DialogTitle>导出</DialogTitle></DialogHeader>
-          <Button size="lg">导出</Button>
-          <Button variant="ai" size="sm">AI 生成</Button>
-          <Button variant="outline">选择文件夹</Button>
-          <Button variant="ghost">取消</Button>
-          <Button variant="destructive">取消当前云操作</Button>
-          <Button variant="ghost" size="icon" aria-label="折叠">×</Button>
+          <Button variant="primary">导出</Button>
+          <Button variant="primary" size="sm">AI 生成</Button>
+          <Button variant="secondary" size="sm">选择文件夹</Button>
+          <Button variant="text" size="sm">取消</Button>
+          <Button variant="danger-solid" size="sm">取消当前云操作</Button>
+          <Button variant="icon" size="sm" aria-label="折叠">×</Button>
         </DialogContent>
       </Dialog>,
     ))

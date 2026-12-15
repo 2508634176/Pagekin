@@ -8,10 +8,6 @@ import {
   type SecureRootIdentity,
 } from '../security/windows-safe-file-system'
 
-/**
- * 短期外部文件授权由主进程签发并保存在内存中。渲染进程只能携带授权标识，
- * 不能借此传入任意绝对路径。
- */
 export type ExternalFileGrantOperation = 'read' | 'list' | 'write' | 'create' | 'show'
   | 'project-create' | 'project-open' | 'legacy-import'
 
@@ -48,11 +44,6 @@ export interface IssuedExternalFileGrant {
   expiresAt: number
 }
 
-/**
- * This is an opaque main-process capability, not a path approved for Node fs.
- * Controllers must hand it to windowsSafeFileSystem, which opens it from the
- * root handle without following reparse points.
- */
 export interface ResolvedExternalFileGrant extends SecureFileCapability {
   scope: 'file' | 'directory'
 }
@@ -139,10 +130,6 @@ export class ExternalFileGrantService {
     })
   }
 
-  /**
-   * 为用户在保存对话框或“新建文件夹”选择器中选定、可能尚不存在的单一子项签发精确授权。
-   * 授权固定父目录与子项名称，渲染进程既不能改名也不能追加子路径。
-   */
   issueNewChild(options: FileExternalFileGrantOptions): IssuedExternalFileGrant {
     const requestedPath = path.resolve(options.filePath)
     const name = path.basename(requestedPath)
@@ -216,27 +203,22 @@ export class ExternalFileGrantService {
   }
 
   resolve(request: ExternalFileGrantRequest): ResolvedExternalFileGrant {
-    return this.resolveRequest(request, true)
+    const target = this.resolveRequest(request, true)
+    if (target.scope === 'file' && target.relativePath.includes('\\')) {
+      throw new Error('EXTERNAL_FILE_GRANT_PATH_INVALID')
+    }
+    return target
   }
 
-  /**
-   * 仅供主进程在同一次已授权业务操作的临界点复核边界；不会新增一次使用。
-   * 渲染进程从未得到该服务实例，不能借此绕过有限次数约束。
-   */
   revalidate(request: ExternalFileGrantRequest): ResolvedExternalFileGrant {
     return this.resolveRequest(request, false)
   }
 
-  /**
-   * 仅供主进程内仍以路径为入参、并自行做无跟随/防覆盖校验的服务（便携归档导出与恢复）使用：
-   * 把一次精确文件授权解析成路径。目录范围授权不能冒充精确授权（且不会被消费），
-   * 并在交出路径前复核授权时的父目录仍是同一个目录。渲染进程拿不到本服务实例。
-   */
   resolveExactPath(request: Omit<ExternalFileGrantRequest, 'relativePath'>): string {
     if (this.revalidate(request).scope !== 'file') {
       throw new Error('EXTERNAL_FILE_GRANT_SCOPE_MISMATCH')
     }
-    const target = this.resolve(request)
+    const target = this.resolveRequest(request, true)
     const current = captureSecureRootIdentity(target.rootPath)
     if (
       current.volumeSerialNumber !== target.rootIdentity.volumeSerialNumber
@@ -247,7 +229,6 @@ export class ExternalFileGrantService {
     return path.join(target.rootPath, target.relativePath)
   }
 
-  /** Project services own their internal paths; only the selected root crosses this boundary. */
   resolveDirectoryPath(request: Omit<ExternalFileGrantRequest, 'relativePath'>): string {
     const target = this.revalidate(request)
     if (target.scope !== 'directory' || target.relativePath !== '') {
@@ -310,5 +291,4 @@ export class ExternalFileGrantService {
   }
 }
 
-/** 主进程进程内唯一授权登记处；授权绝不落盘。 */
 export const externalFileGrants = new ExternalFileGrantService()

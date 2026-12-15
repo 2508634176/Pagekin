@@ -4,7 +4,7 @@ The `0.1.0` plugin preview is frozen. No short-term feature work is planned. Thi
 
 The plugin adds a local novel workspace to DeepSeek Harness Web. It has its own project format and release. It does not open desktop projects. The desktop app's `1.2.0-Preview` release does not change this plugin's version or maintenance status.
 
-[Desktop app](../../README_en.md) · [npm package](https://www.npmjs.com/package/@ethanyoq/dsh-ai-novel-writer) · [Installation guide](docs/official-dsh-plugin-installation.md)
+[Pagekin desktop app](https://www.orz.md/en/ai-novel-writer/) · [Watch the Grayglass desktop writing demo](https://www.orz.md/en/ai-novel-writer/watch/grayglass/) · [Desktop source and setup](../../README_en.md) · [npm package](https://www.npmjs.com/package/@ethanyoq/dsh-ai-novel-writer) · [Installation guide](docs/official-dsh-plugin-installation.md)
 
 ## Install the plugin
 

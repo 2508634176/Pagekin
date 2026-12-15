@@ -1,4 +1,4 @@
-import { app, ipcMain, dialog } from 'electron'
+import { app, dialog } from 'electron'
 import { showOpenDialogInLastDirectory } from '../utils/remembered-dialog'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -32,20 +32,26 @@ import {
 import { projectAccess, ProjectSessionStaleError, type ProjectSessionLease } from '../services/project-access'
 import { assertExpectedProjectPath, assertRequiredExpectedProjectPath } from '../utils/project-context'
 import { sanitizeProjectName } from './project-path'
+import { stopPortableExports } from '../services/portable-export-host'
 import { projectStoragePreflightFailure } from '../services/project-storage-preflight'
+import { verifyCanonicalProjectData } from '../services/project-data-locator'
+import { normalizeProjectPrompts } from '../services/prompt-file-normalization'
+import type { LedgerAdmission } from '../repositories/generation-ledger-admission'
 import { projectPeekService } from '../services/project-peek'
 import { probeProjectSqlite } from '../services/sqlite-project-migration'
 import { mainText } from '../i18n'
+import { registeredErrorCode } from '../../src/i18n/app-errors'
+import { handle } from '../ipc/handle'
 import { adoptTransferredCharacterContinuityOnOpen } from '../services/transferred-character-continuity'
 import { FinalizationRepository } from '../repositories/finalization-repository'
 import type { FinalizationRepairOnOpen } from '../../src/shared/finalization-repair'
-import { REPLACED_FINAL_CLEANUP_STEP_LABELS } from '../../src/shared/finalization-step-error'
+import { FINALIZE_POST_PROCESS_STEP_NAMES } from '../../src/shared/finalization-step-error'
 
 function repairDuplicateFinalizationsOnOpen(): FinalizationRepairOnOpen {
   try {
     return { status: 'checked', ...FinalizationRepository.repairDuplicateFinalizations({
-      remove_replaced_knowledge: text(...REPLACED_FINAL_CLEANUP_STEP_LABELS.remove_replaced_knowledge),
-      remove_replaced_manuscripts: text(...REPLACED_FINAL_CLEANUP_STEP_LABELS.remove_replaced_manuscripts),
+      remove_replaced_knowledge: mainText(app.getLocale(), ...FINALIZE_POST_PROCESS_STEP_NAMES.remove_replaced_knowledge),
+      remove_replaced_manuscripts: mainText(app.getLocale(), ...FINALIZE_POST_PROCESS_STEP_NAMES.remove_replaced_manuscripts),
     }) }
   } catch (error) {
     console.error('[Project] 遗留重复定稿修复失败:', error)
@@ -53,25 +59,26 @@ function repairDuplicateFinalizationsOnOpen(): FinalizationRepairOnOpen {
   }
 }
 
-/** 按作者保存的界面语言选文案；没保存过时按系统语言，与渲染层一致。 */
-function text(zhCNText: string, enUSText: string): string {
-  return mainText(app.getLocale(), zhCNText, enUSText)
+function text(zhCNText: string, enUSText: string, jaJPText: string): string {
+  return mainText(app.getLocale(), zhCNText, enUSText, jaJPText)
 }
 
-/**
- * 失败后又没能恢复原项目数据库（极少见）：把恢复失败的原因接在首个错误后面一并交出，供反馈定位；
- * 只有一个错误时报错就是它的码，渲染层能按码说明。
- */
-function withRollbackFailure(primary: string, rollbackError: unknown): string {
-  return rollbackError === undefined
-    ? primary
-    : `${primary}${text('；回滚失败：', '; rollback failed: ')}${String(rollbackError)}`
+function projectCreateFailure(error: unknown): string {
+  const registered = registeredErrorCode(error)
+  if (registered) return registered
+  console.error('[Project] 新建失败:', error)
+  const code = systemCode(error)
+  return code === 'EPERM' || code === 'EACCES' ? 'PROJECT_CREATE_ACCESS_DENIED' : 'PROJECT_CREATE_FAILED'
 }
 
-/**
- * 打开项目时被拒的原因都是错误码，渲染层按 app-errors.ts 登记的文案解释。
- * 旧版项目与「选了上级目录」两种还带 errorCode：渲染层据此分流到导入旧项目，或提示改选项目根。
- */
+const codeFailure = (code: string) => ({ error: code, failure: { code } })
+
+function projectFailure(error: unknown, label: string) {
+  const code = registeredErrorCode(error)
+  if (!code) console.error(`[Project] ${label}:`, error)
+  return codeFailure(code ?? 'PROJECT_OPERATION_FAILED')
+}
+
 function projectRootSelectionFailure(error: unknown) {
   if (error instanceof Error && error.message === 'PROJECT_LEGACY_IMPORT_REQUIRED') {
     return { errorCode: 'PROJECT_LEGACY_IMPORT_REQUIRED' as const, error: error.message }
@@ -85,6 +92,38 @@ function projectRootSelectionFailure(error: unknown) {
     return { errorCode: 'PROJECT_ROOT_REQUIRED' as const, error: 'PROJECT_ROOT_REQUIRED' }
   }
   return null
+}
+
+const FILES_BUSY_RETRY_MS = 3_000
+
+function systemCode(error: unknown): string | undefined {
+  const code = error instanceof Error ? (error as { code?: unknown }).code : undefined
+  return typeof code === 'string' ? code : undefined
+}
+
+const DELETE_FAILURE_CODES: Readonly<Record<string, string>> = {
+  EBUSY: 'PROJECT_DELETE_FILES_BUSY',
+  EPERM: 'PROJECT_DELETE_ACCESS_DENIED',
+  EACCES: 'PROJECT_DELETE_ACCESS_DENIED',
+}
+
+const filesStillMapped = (error: unknown) => systemCode(error) === 'SQLITE_IOERR_TRUNCATE'
+
+const PROJECT_FILE_FAILURES = [
+  ['SQLITE_IOERR_TRUNCATE', 'PROJECT_OPEN_FILES_BUSY'],
+  ['SQLITE_IOERR', 'PROJECT_OPEN_IO_FAILED'],
+  ['SQLITE_READONLY', 'PROJECT_OPEN_FILES_LOCKED'],
+  ['SQLITE_CORRUPT', 'PROJECT_OPEN_DAMAGED'],
+  ['SQLITE_NOTADB', 'PROJECT_OPEN_DAMAGED'],
+  ['EBUSY', 'PROJECT_OPEN_FILES_LOCKED'],
+  ['EPERM', 'PROJECT_OPEN_ACCESS_DENIED'],
+  ['EACCES', 'PROJECT_OPEN_ACCESS_DENIED'],
+] as const
+
+function projectFilesFailure(error: unknown) {
+  const code = systemCode(error)
+  const errorCode = code && PROJECT_FILE_FAILURES.find(([prefix]) => code.startsWith(prefix))?.[1]
+  return errorCode ? { errorCode, error: errorCode } : null
 }
 
 export interface RecentProject {
@@ -119,17 +158,17 @@ function yieldToPendingOpenRequests(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve))
 }
 
+async function stopExportsOfClosingProject(): Promise<void> {
+  const closing = getCurrentProjectPath()
+  if (closing) await stopPortableExports(closing)
+}
+
 interface ProjectDatabaseState {
   databaseRestored: boolean
   dbReady: boolean
   activeProjectPath: string | null
 }
 
-/**
- * A rollback boundary may only use authority observed and validated by the
- * main process before this create/open operation changes the database. The
- * renderer's remembered path is response metadata, never restoration input.
- */
 interface TrustedProjectRollbackSnapshot {
   session: ProjectSessionLease
   rootPath: string
@@ -146,8 +185,6 @@ function sameProjectPath(left: string | null, right: string | null): boolean {
   return projectAccess.sameCanonicalProjectRoot(left, right)
 }
 
-// 最近项目是导航元数据，删除后目录可能已经不存在，不能只依赖 realpath。
-// 用主进程 canonical root 优先，失败时退回与渲染端一致的 Windows 词法路径键。
 function sameRecentProjectPath(left: string, right: string): boolean {
   return sameProjectPath(left, right) || sameProjectPathKey(left, right)
 }
@@ -168,7 +205,6 @@ function narrativeThreadSettingsCoreUpdate(
     : { narrativeThreadDormantChapterThreshold: novelConfig.narrativeThreadDormantChapterThreshold }
 }
 
-/** 项目配置读写必须显式携带当前会话租约，路径本身不是授权。 */
 function assertRequiredProjectSession(
   projectId: string,
   data: Partial<ProjectData>,
@@ -207,8 +243,6 @@ function databaseStateFor(expectedProjectPath: string | null): ProjectDatabaseSt
 }
 
 function failedDatabaseState(): ProjectDatabaseState {
-  // 回滚快照缺失、过期或恢复失败时，不能留下指向半切换项目的数据库或租约。
-  // close 先于 invalidate，避免后续 IPC 将旧租约误认为仍可写。
   try {
     closeProjectDatabase()
   } catch (closeError) {
@@ -277,8 +311,6 @@ function captureProjectRollbackBoundary(): ProjectRollbackBoundary {
 function restoreTrustedProjectDatabase(
   snapshot: TrustedProjectRollbackSnapshot,
 ): ProjectDatabaseState {
-  // A matching path is not enough: reopening it creates a fresh lease. Check
-  // the frozen lease before any filesystem/database side effect.
   const activeSession = projectAccess.assertCurrentSession(snapshot.session)
   if (
     !sameProjectPath(activeSession.rootPath, snapshot.rootPath)
@@ -317,8 +349,6 @@ function restoreProjectRollbackBoundary(
     throw new Error('PROJECT_ROLLBACK_UNTRUSTED')
   }
 
-  // 首次启动没有旧项目可恢复。创建只负责落盘，因此显式关闭刚创建的
-  // 数据库并清空租约，保持 renderer 随后调用 project:open 前的中立态。
   closeProjectDatabase()
   projectAccess.invalidateCurrentSession()
   const databaseState = neutralDatabaseState()
@@ -332,7 +362,6 @@ function loadRecentProjects(): RecentProject[] {
   return readJsonFile<RecentProject[]>(RECENT_PROJECTS_PATH, [])
 }
 
-/** 最近项目导航元数据的唯一写入口。 */
 export function registerRecentProject(project: RecentProject): void {
   const list = loadRecentProjects()
   const filtered = list.filter((p) => !sameRecentProjectPath(p.path, project.path))
@@ -347,7 +376,6 @@ function removeRecentProject(projectPath: string) {
 }
 
 export interface ProjectControllerOptions {
-  /** Called only after the project directory is confirmed absent. */
   removeDeletedProjectBinding?(projectId: string): void
 }
 
@@ -360,16 +388,16 @@ export function registerProjectController(options: ProjectControllerOptions = {}
     event.sender.once('destroyed', () => externalFileGrants.revokeWebContents(event.sender.id))
     return { grantId: grant.grantId, displayName: path.basename(directoryPath) }
   }
-  ipcMain.handle('dialog:select-legacy-project', async (event) => {
+  handle('dialog:select-legacy-project', async (event) => {
     const result = await showOpenDialogInLastDirectory('legacy-project', {
-      title: text('选择旧版小说项目文件夹', 'Choose the legacy novel project folder'),
+      title: text('选择旧版小说项目文件夹', 'Choose the legacy novel project folder', '旧版の小説プロジェクトのフォルダーを選択'),
       properties: ['openDirectory'],
     })
     return result.canceled || !result.filePaths[0] ? null
       : issueDirectoryGrant(event, result.filePaths[0], 'legacy-import')
   })
 
-  ipcMain.handle('project:import-legacy-copy', async (
+  handle('project:import-legacy-copy', async (
     event: { sender: { id: number } },
     sourceGrantId: string,
     targetGrantId: string,
@@ -379,20 +407,21 @@ export function registerProjectController(options: ProjectControllerOptions = {}
     }
     const confirmation = await dialog.showMessageBox({
       type: 'warning',
-      buttons: [text('取消', 'Cancel'), text('开始导入', 'Start import')],
+      buttons: [text('取消', 'Cancel', 'キャンセル'), text('开始导入', 'Start import', '取り込みを開始')],
       defaultId: 0,
       cancelId: 0,
       message: text(
         '请先保存并关闭旧版程序，以及正在同步或编辑这个项目的程序。',
         'First save and close the legacy app and any program that is syncing or editing this project.',
+        '先に変更を保存し、旧版のアプリと、このプロジェクトを同期または編集中のアプリを閉じてください。',
       ),
       detail: text(
-        '导入期间不要打开或修改旧项目。导入会建一份独立的新副本，旧项目保留，之后两份的修改不会同步。',
-        'Do not open or change the legacy project during the import. The import creates an independent new copy; the legacy project is kept, and later changes to either do not sync.',
+        '导入时别打开旧项目。旧项目会保留，和导入的那份不会同步。',
+        'Don’t open the old project during the import. It is kept, and the imported copy does not sync with it.',
+        '取り込み中は旧プロジェクトを開かないでください。旧プロジェクトは残り、取り込んだコピーとは同期しません。',
       ),
     })
     if (confirmation.response !== 1) return { state: 'cancelled' as const }
-    // 副本位置只来自 dialog:select-project-restore-target 签发、绑定本窗口的一次性授权。
     let targetRoot: string
     let sourceRoot: string
     try {
@@ -424,7 +453,7 @@ export function registerProjectController(options: ProjectControllerOptions = {}
     return result
   })
 
-  ipcMain.handle('project:get-runtime-context', async () => {
+  handle('project:get-runtime-context', async () => {
     const activeProjectPath = getCurrentProjectPath()
     const database = getProjectDb()
     return {
@@ -433,39 +462,33 @@ export function registerProjectController(options: ProjectControllerOptions = {}
     }
   })
 
-  ipcMain.handle('project:smoke-open-request', async () => {
+  handle('project:smoke-open-request', async () => {
     const projectPath = process.env.AI_NOVEL_SMOKE_OPEN_PROJECT?.trim()
     const markerPath = process.env.AI_NOVEL_SMOKE_PROJECT_MARKER?.trim()
     return projectPath && markerPath ? { projectPath, markerPath } : null
   })
 
-  ipcMain.handle('project:smoke-open-confirm', async (_event, projectPath: string) => {
-    try {
-      const requestedProjectPath = process.env.AI_NOVEL_SMOKE_OPEN_PROJECT?.trim()
-      const markerPath = process.env.AI_NOVEL_SMOKE_PROJECT_MARKER?.trim()
-      const currentProjectPath = getCurrentProjectPath()
-      if (
-        !requestedProjectPath
-        || !markerPath
-        || !currentProjectPath
-        || path.resolve(projectPath) !== path.resolve(requestedProjectPath)
-        || path.resolve(currentProjectPath) !== path.resolve(requestedProjectPath)
-      ) {
-        // i18n-exempt: 只供打包烟测脚本确认项目已打开，不进界面
-        return { success: false, error: '烟测项目未在应用中成功打开' }
-      }
-      fs.writeFileSync(markerPath, JSON.stringify({
-        projectPath: path.resolve(currentProjectPath),
-        openedAt: new Date().toISOString(),
-      }), 'utf8')
-      return { success: true }
-    } catch (error) {
-      return { success: false, error: String(error) }
+  handle('project:smoke-open-confirm', async (_event, projectPath: string) => {
+    const requestedProjectPath = process.env.AI_NOVEL_SMOKE_OPEN_PROJECT?.trim()
+    const markerPath = process.env.AI_NOVEL_SMOKE_PROJECT_MARKER?.trim()
+    const currentProjectPath = getCurrentProjectPath()
+    if (
+      !requestedProjectPath
+      || !markerPath
+      || !currentProjectPath
+      || path.resolve(projectPath) !== path.resolve(requestedProjectPath)
+      || path.resolve(currentProjectPath) !== path.resolve(requestedProjectPath)
+    ) {
+      return { success: false }
     }
+    fs.writeFileSync(markerPath, JSON.stringify({
+      projectPath: path.resolve(currentProjectPath),
+      openedAt: new Date().toISOString(),
+    }), 'utf8')
+    return { success: true }
   })
 
-  // 创建新项目
-  ipcMain.handle('project:create', async (
+  handle('project:create', async (
     event,
     config: CreateProjectConfig,
     requestToken: string,
@@ -473,6 +496,7 @@ export function registerProjectController(options: ProjectControllerOptions = {}
     latestProjectOpenRequestToken = requestToken
     return serializeProjectOpen(async () => {
       await yieldToPendingOpenRequests()
+      await stopExportsOfClosingProject()
       const isLatestRequest = () => latestProjectOpenRequestToken === requestToken
       const rollbackBoundary = captureProjectRollbackBoundary()
       if (!isLatestRequest()) {
@@ -520,7 +544,7 @@ export function registerProjectController(options: ProjectControllerOptions = {}
               requestToken,
               stale: true,
               ...databaseState,
-              error: String(restoreError),
+              ...projectFailure(restoreError, '作废的请求没能回到原来的作品'),
             }
           }
           return {
@@ -538,8 +562,6 @@ export function registerProjectController(options: ProjectControllerOptions = {}
           projectId,
           updatedAt,
         })
-        // 创建只提交磁盘数据；渲染进程随后通过同一串行队列执行打开。
-        // 在此之前恢复旧项目，避免主进程与仍显示旧项目的界面身份分裂。
         const databaseState = requireReadyDatabase(
           restoreProjectRollbackBoundary(rollbackBoundary),
           'PROJECT_ROLLBACK_DATABASE_UNAVAILABLE',
@@ -552,7 +574,6 @@ export function registerProjectController(options: ProjectControllerOptions = {}
           ...databaseState,
         }
       } catch (error) {
-        let rollbackError: unknown
         let databaseState: ProjectDatabaseState
         try {
           databaseState = requireReadyDatabase(
@@ -560,30 +581,31 @@ export function registerProjectController(options: ProjectControllerOptions = {}
             'PROJECT_ROLLBACK_DATABASE_UNAVAILABLE',
           )
         } catch (restoreError) {
-          rollbackError = restoreError
+          console.error('[Project] 新建失败后没能回到原来的作品:', restoreError)
           databaseState = failedDatabaseState()
         }
+        const preflight = projectStoragePreflightFailure(error)
+        const createFailure = projectCreateFailure(error)
         return {
           success: false,
           projectId: '',
           requestToken,
           ...databaseState,
-          ...(projectStoragePreflightFailure(error) ?? {}),
-          error: withRollbackFailure(String(error), rollbackError),
+          ...(preflight ?? {}),
+          error: createFailure,
+          failure: preflight?.failure ?? { code: createFailure },
         }
       }
     })
   })
 
-  // 打开现有项目
-  ipcMain.handle('project:open', async (
+  handle('project:open', async (
     event,
     target: ProjectOpenTarget,
     requestToken: string,
   ) => {
     latestProjectOpenRequestToken = requestToken
     return serializeProjectOpen(async () => {
-      // 让已经发出的后续打开请求先登记身份，避免旧请求抢先切换全局数据库。
       await yieldToPendingOpenRequests()
       const isLatestRequest = () => latestProjectOpenRequestToken === requestToken
       const rollbackBoundary = captureProjectRollbackBoundary()
@@ -599,11 +621,12 @@ export function registerProjectController(options: ProjectControllerOptions = {}
       }
 
       let legacyImportSource: ProjectDirectoryGrant | undefined
+      let currentProjectClosed = false
+      let openStep: 'resolve' | 'verify' | 'connect' | 'load' = 'resolve'
       try {
         const recent = typeof target === 'string'
           ? loadRecentProjects().find(project => project.path === target) : undefined
         const smokePath = process.env.AI_NOVEL_SMOKE_OPEN_PROJECT?.trim()
-        // Persisted recent entries are main-owned project references, not arbitrary path authority.
         const projectPath = typeof target === 'string'
           ? recent?.path ?? (smokePath && target === smokePath ? smokePath : null)
           : externalFileGrants.resolveDirectoryPath({
@@ -628,20 +651,49 @@ export function registerProjectController(options: ProjectControllerOptions = {}
         if (recent?.projectId && recent.projectId !== trustedProject.projectId) {
           throw new Error('PROJECT_OPEN_RECENT_IDENTITY_CHANGED')
         }
-        const { sealedRootCount } = initProjectDatabase(resolvedProjectPath)
+        const staleBeforeSwitch = () =>
+          ({ success: false, project: null, requestToken, stale: true, ...databaseStateForRollbackBoundary(rollbackBoundary) })
+        await normalizeProjectPrompts(resolvedProjectPath)
+        if (!isLatestRequest()) return staleBeforeSwitch()
+        let admission: LedgerAdmission | undefined
+        let busySince: number | undefined
+        for (let attempt = 1; !admission; attempt++) {
+          try {
+            openStep = 'verify'
+            const verified = sameProjectPath(getCurrentProjectPath(), resolvedProjectPath)
+              ? undefined
+              : await verifyCanonicalProjectData(resolvedProjectPath)
+            if (!isLatestRequest()) return staleBeforeSwitch()
+            await stopExportsOfClosingProject()
+            if (!isLatestRequest()) return staleBeforeSwitch()
+            openStep = 'connect'
+            currentProjectClosed = true
+            admission = initProjectDatabase(resolvedProjectPath, verified)
+          } catch (error) {
+            busySince ??= Date.now()
+            if (!filesStillMapped(error) || Date.now() - busySince >= FILES_BUSY_RETRY_MS) throw error
+            if (currentProjectClosed) {
+              requireReadyDatabase(restoreProjectRollbackBoundary(rollbackBoundary), 'PROJECT_ROLLBACK_DATABASE_UNAVAILABLE')
+              currentProjectClosed = false
+            }
+            if (!isLatestRequest()) return staleBeforeSwitch()
+            await new Promise(resolve => setTimeout(resolve, Math.min(25 * attempt, 200)))
+            if (!isLatestRequest()) return staleBeforeSwitch()
+          }
+        }
+        if (busySince !== undefined) console.warn('[Project] 作品文件暂时被占用，等它放开后打开', { waitedMs: Date.now() - busySince })
+        openStep = 'load'
+        const { sealedRootCount } = admission
         const openedDatabase = getProjectDb()
         if (openedDatabase) adoptTransferredCharacterContinuityOnOpen({ database: openedDatabase,
           projectRoot: resolvedProjectPath, projectId: trustedProject.projectId })
 
-        // 从数据库读取配置
         const coreData = ProjectCoreRepository.get()
         if (!coreData) {
-          // 如果是从空目录新建并打开，尝试初始化
           const folderName = path.basename(resolvedProjectPath)
           ProjectCoreRepository.init(folderName)
         }
 
-        // 组装返回给前端的数据结构
         const updatedCoreData = ProjectCoreRepository.get()!
         const projectData: ProjectData = {
           id: trustedProject.projectId,
@@ -668,12 +720,10 @@ export function registerProjectController(options: ProjectControllerOptions = {}
           },
           aiSources: ProjectCoreRepository.getAiSources(),
           characterStates: updatedCoreData.characterStates,
-          createdAt: new Date().toISOString(), // 数据库中实际上有，但这里先提供时间值避免前端报错
+          createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString(),
         }
 
-        // 初始化与读取期间若同步触发了更新请求，旧事务必须恢复渲染进程仍展示的项目。
-        // 此处不再主动让出事件循环，避免其他项目级进程通信观察到尚未提交的数据库连接。
         if (!isLatestRequest()) {
           let databaseState: ProjectDatabaseState
           try {
@@ -689,7 +739,7 @@ export function registerProjectController(options: ProjectControllerOptions = {}
               requestToken,
               stale: true,
               ...databaseState,
-              error: String(restoreError),
+              ...projectFailure(restoreError, '作废的请求没能回到原来的作品'),
             }
           }
           return {
@@ -725,19 +775,20 @@ export function registerProjectController(options: ProjectControllerOptions = {}
           sealedGenerationCount: sealedRootCount,
         }
       } catch (error) {
-        let rollbackError: unknown
         let databaseState: ProjectDatabaseState
         try {
           databaseState = requireReadyDatabase(
-            restoreProjectRollbackBoundary(rollbackBoundary),
+            currentProjectClosed
+              ? restoreProjectRollbackBoundary(rollbackBoundary)
+              : databaseStateForRollbackBoundary(rollbackBoundary),
             'PROJECT_ROLLBACK_DATABASE_UNAVAILABLE',
           )
         } catch (restoreError) {
-          rollbackError = restoreError
+          console.error('[Project] 打开失败后没能回到原来的作品:', restoreError)
           databaseState = failedDatabaseState()
         }
-        const selectionFailure = projectStoragePreflightFailure(error) ?? projectRootSelectionFailure(error)
-        const errorMessage = withRollbackFailure(selectionFailure?.error ?? String(error), rollbackError)
+        if (!legacyImportSource) console.error('[Project] 打开失败', { step: openStep, name: error instanceof Error ? error.name : typeof error, code: systemCode(error) })
+        const selectionFailure = projectStoragePreflightFailure(error) ?? projectRootSelectionFailure(error) ?? projectFilesFailure(error)
         return {
           success: false,
           project: null,
@@ -745,15 +796,14 @@ export function registerProjectController(options: ProjectControllerOptions = {}
           ...databaseState,
           ...(selectionFailure ?? {}),
           ...(legacyImportSource ? { legacyImportSource } : {}),
-          error: errorMessage,
+          ...(selectionFailure ? codeFailure(selectionFailure.errorCode) : projectFailure(error, '打开失败的原因没登记')),
+          ...(selectionFailure && 'failure' in selectionFailure ? { failure: selectionFailure.failure } : {}),
         }
       }
     })
   })
 
-  // 保存/更新项目配置
-  // 注意：这个接口前端可能还传入许多小说配置字段，需要映射到数据库。
-  ipcMain.handle('project:save', async (
+  handle('project:save', async (
     _event,
     _projectId: string,
     data: Partial<ProjectData>,
@@ -761,7 +811,7 @@ export function registerProjectController(options: ProjectControllerOptions = {}
     context?: ProjectSessionContext,
   ) => {
     try {
-      if (!data.path) return { success: false, error: 'PROJECT_CONTEXT_REQUIRED' }
+      if (!data.path) return { success: false, ...codeFailure('PROJECT_CONTEXT_REQUIRED') }
       assertRequiredExpectedProjectPath(getCurrentProjectPath(), expectedProjectPath)
       assertExpectedProjectPath(data.path, expectedProjectPath)
       assertRequiredProjectSession(_projectId, data, getCurrentProjectPath(), context)
@@ -806,8 +856,6 @@ export function registerProjectController(options: ProjectControllerOptions = {}
         if (data.aiSources) ProjectCoreRepository.setAiSources(data.aiSources)
       })()
 
-      // 最近项目是导航便利数据，不属于项目核心提交。写入失败不能把已经
-      // 已提交的数据库保存即使被误报为失败，也不能让渲染进程保留过期草稿。
       try {
         registerRecentProject({
           name: data.name ?? ProjectCoreRepository.get()?.projectName ?? 'Unknown',
@@ -825,12 +873,11 @@ export function registerProjectController(options: ProjectControllerOptions = {}
         }
       }
     } catch (error) {
-      return { success: false, error: String(error) }
+      return { success: false, ...projectFailure(error, '保存作品失败') }
     }
   })
 
-  // 项目配置更新遵循相同规则。
-  ipcMain.handle('project:update-config', async (
+  handle('project:update-config', async (
     _event,
     _projectId: string,
     data: Partial<ProjectData>,
@@ -862,11 +909,11 @@ export function registerProjectController(options: ProjectControllerOptions = {}
       }
       return { success: true }
     } catch (error) {
-      return { success: false, error: String(error) }
+      return { success: false, ...projectFailure(error, '更新小说配置失败') }
     }
   })
 
-  ipcMain.handle('project:recent-list', async () => {
+  handle('project:recent-list', async () => {
     revokeRecentPreviewCapabilities()
     return loadRecentProjects().map(project => {
       const capability = projectPeekService.issueCapability(project.path)
@@ -880,12 +927,12 @@ export function registerProjectController(options: ProjectControllerOptions = {}
     })
   })
 
-  ipcMain.handle('project:peek-overview', async (_event, capabilityId: string) => {
+  handle('project:peek-overview', async (_event, capabilityId: string) => {
     if (!recentPreviewCapabilities.has(capabilityId)) return { state: 'unavailable' as const }
     return projectPeekService.peek(capabilityId)
   })
 
-  ipcMain.handle('project:overview-current', async (_event, context?: ProjectSessionContext) => {
+  handle('project:overview-current', async (_event, context?: ProjectSessionContext) => {
     try {
       const active = projectAccess.assertCurrentProjectContext(context, getCurrentProjectPath())
       const database = getProjectDb()
@@ -896,17 +943,17 @@ export function registerProjectController(options: ProjectControllerOptions = {}
     }
   })
 
-  ipcMain.handle('project:recent-remove', async (_event, projectPath: string) => {
+  handle('project:recent-remove', async (_event, projectPath: string) => {
     try {
       removeRecentProject(projectPath)
       revokeRecentPreviewCapabilities(projectPath)
       return { success: true }
     } catch (error) {
-      return { success: false, error: String(error) }
+      return { success: false, ...projectFailure(error, '移出最近项目失败') }
     }
   })
 
-  ipcMain.handle(
+  handle(
     'project:delete',
     async (
       _event,
@@ -917,6 +964,7 @@ export function registerProjectController(options: ProjectControllerOptions = {}
     ) => {
     let resolvedPath: string
     let deletedProjectId: string
+    let deletedLeaseId: string
     let deletingCurrentProject = false
     let databaseClosed = false
     try {
@@ -925,6 +973,7 @@ export function registerProjectController(options: ProjectControllerOptions = {}
         getCurrentProjectPath(),
       )
       deletedProjectId = activeSession.projectId
+      deletedLeaseId = activeSession.leaseId
       resolvedPath = projectAccess.authorizeDeletion({
         projectId: activeSession.projectId,
         leaseId: activeSession.leaseId,
@@ -936,6 +985,15 @@ export function registerProjectController(options: ProjectControllerOptions = {}
       deletingCurrentProject = true
 
       if (deletingCurrentProject) {
+        await stopPortableExports(resolvedPath)
+        projectAccess.assertCurrentProjectContext(context, getCurrentProjectPath())
+        const reauthorized = projectAccess.authorizeDeletion({
+          projectId: activeSession.projectId,
+          leaseId: activeSession.leaseId,
+        }, projectPath)
+        if (!sameProjectPath(getCurrentProjectPath(), resolvedPath) || !sameProjectPath(reauthorized, resolvedPath)) {
+          throw new ProjectSessionStaleError('PROJECT_SESSION_DATABASE_MISMATCH')
+        }
         closeVectorConnection(resolvedPath)
         closeProjectDatabase()
         databaseClosed = true
@@ -945,7 +1003,7 @@ export function registerProjectController(options: ProjectControllerOptions = {}
         success: false,
         directoryDeleted: false,
         databaseRestored: true,
-        error: String(error),
+        ...projectFailure(error, '删除前的核对没通过'),
       }
     }
 
@@ -956,74 +1014,56 @@ export function registerProjectController(options: ProjectControllerOptions = {}
       deletionError = error
     }
 
-    // 删除目录是不可逆提交点。rmSync 即使抛错也可能已经完成删除，
-    // 因此必须以磁盘事实决定返回语义，而不是只看异常。
     const directoryDeleted = !fs.existsSync(resolvedPath)
+    if (deletionError) console.error('[Project] 删除作品文件夹时出错:', deletionError)
     if (!directoryDeleted) {
-      let restoreError: unknown
       let databaseRestored = !deletingCurrentProject || !databaseClosed
       if (deletingCurrentProject && databaseClosed) {
         try {
           initProjectDatabase(resolvedPath)
           databaseRestored = true
-        } catch (error) {
-          restoreError = error
+        } catch (restoreError) {
+          console.error('[Project] 删除没删完后没能重新打开作品:', restoreError)
           databaseRestored = false
         }
       }
-      const error = withRollbackFailure(deletionError ? String(deletionError) : 'PROJECT_DELETE_FAILED', restoreError)
-      return { success: false, directoryDeleted: false, databaseRestored, error }
+      return { success: false, directoryDeleted: false, databaseRestored, ...codeFailure(DELETE_FAILURE_CODES[systemCode(deletionError) ?? ''] ?? 'PROJECT_DELETE_FAILED') }
     }
 
-    let bindingCleanupWarning: string | undefined
+    let bindingCleared = true
     try {
       options.removeDeletedProjectBinding?.(deletedProjectId)
     } catch {
-      bindingCleanupWarning = text(
-        '项目目录已删除，但本机云备份绑定暂未清理',
-        'The project folder was deleted, but its local cloud backup binding was not cleaned up yet',
-      )
+      bindingCleared = false
     }
-    projectAccess.invalidateCurrentSession()
+    if (projectAccess.captureCurrentSession()?.leaseId === deletedLeaseId) projectAccess.invalidateCurrentSession()
     try {
       removeRecentProject(resolvedPath)
       return {
         success: true,
         directoryDeleted: true,
         databaseRestored: false,
-        ...((deletionError || bindingCleanupWarning) ? {
-          warning: [
-            deletionError
-              ? text(`项目目录已删除：${String(deletionError)}`, `The project folder was deleted: ${String(deletionError)}`)
-              : undefined,
-            bindingCleanupWarning,
-          ].filter(Boolean).join(text('；', '; ')),
-        } : {}),
+        ...(bindingCleared ? {} : { warning: 'PROJECT_DELETE_BINDING_NOT_CLEARED' }),
       }
     } catch (recentProjectError) {
+      console.error('[Project] 作品已删除，但最近项目列表更新失败:', recentProjectError)
       return {
         success: true,
         directoryDeleted: true,
         databaseRestored: false,
-        warning: [
-          bindingCleanupWarning,
-          text(
-            `项目目录已删除，但最近项目列表更新失败：${String(recentProjectError)}`,
-            `The project folder was deleted, but the recent project list could not be updated: ${String(recentProjectError)}`,
-          ),
-        ].filter(Boolean).join(text('；', '; ')),
+        warning: bindingCleared ? 'PROJECT_DELETE_RECENT_LIST_FAILED' : 'PROJECT_DELETE_BINDING_AND_RECENT_LIST_FAILED',
       }
     }
     },
   )
 
-  ipcMain.handle('dialog:select-folder', async (event, purpose: 'project-create' | 'project-open') => {
+  handle('dialog:select-folder', async (event, purpose: 'project-create' | 'project-open') => {
     if (purpose !== 'project-create' && purpose !== 'project-open') throw new Error('PROJECT_DIRECTORY_GRANT_PURPOSE_INVALID')
     const result = await showOpenDialogInLastDirectory(purpose, {
       properties: ['openDirectory', 'createDirectory'],
       title: purpose === 'project-create'
-        ? text('选择项目保存位置', 'Choose where to save the project')
-        : text('选择项目目录', 'Choose the project folder'),
+        ? text('选择项目保存位置', 'Choose where to save the project', 'プロジェクトの保存先を選択')
+        : text('选择项目目录', 'Choose the project folder', 'プロジェクトのフォルダーを選択'),
     })
     if (result.canceled || result.filePaths.length === 0) return null
     return issueDirectoryGrant(event, result.filePaths[0], purpose)

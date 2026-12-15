@@ -80,7 +80,6 @@ class BudgetedGenerationCommand extends BaseWorkflowCommand {
 }
 
 beforeEach(() => {
-  // 工作流夹具显式提供桌面桥接；未知调用仍拒绝，避免掩盖真实 IPC 缺失。
   vi.stubGlobal('window', {
     aiNovelAPI: {
       invoke: vi.fn(async (channel: string) => {
@@ -97,9 +96,6 @@ beforeEach(() => {
     history: [],
     globalLogs: [],
     waitingRuns: {},
-    currentRun: null,
-    waitingForConfirm: false,
-    waitingAfterStepIndex: -1,
   })
   useProjectStore.setState({
     currentProject: {
@@ -131,8 +127,7 @@ describe('workflow generation prompt budget diagnostics', () => {
       projectPath,
       projectSession,
       steps: [{
-        name: 'Generate structured plan',
-        description: 'Generate one protected structured response',
+        name: { key: 'chapter.draft' },
         executor: (step, context, callbacks) => command.execute({ step, context, callbacks }),
       }],
     })
@@ -165,8 +160,7 @@ describe('workflow generation prompt budget diagnostics', () => {
       projectPath,
       projectSession,
       steps: [{
-        name: 'Generate and repair structured plan',
-        description: 'Run two protected generation attempts',
+        name: { key: 'chapter.draft' },
         executor: (step, context, callbacks) => command.execute({ step, context, callbacks }),
       }],
     })

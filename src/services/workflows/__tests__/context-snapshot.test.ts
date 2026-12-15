@@ -63,7 +63,6 @@ describe('S10A deterministic context snapshot', () => {
     const second = await buildChapterContextSnapshot({ current: fixture.current, selection })
 
     expect(first).toEqual(second)
-    // 纳入顺序必须稳定，否则重放会漂移；省略项也要随快照一起解释。
     expect(first.sources.map(source => source.ref.sourceId))
       .toEqual([...first.sources.map(source => source.ref.sourceId)].sort())
     expect(first.omissions.length).toBeGreaterThan(0)
@@ -72,7 +71,6 @@ describe('S10A deterministic context snapshot', () => {
 })
 
 describe('S10A snapshot fingerprint', () => {
-  /** 手工构造一个 ready 选择，用来单独改变正文或省略清单。 */
   const readyWith = (text: string, omissions: SourceOmission[] = []) => ({
     decision: 'ready' as const,
     included: [{ ref: ref('a:1'), category: 'author' as const, text, required: true, reason: 'author material' }],

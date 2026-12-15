@@ -1,10 +1,9 @@
-import { ipcMain, type IpcMainInvokeEvent, type WebContents } from 'electron'
+import type { IpcMainInvokeEvent, WebContents } from 'electron'
 import type Database from 'better-sqlite3'
 import type { GenerationOwnerChannels } from '../../src/shared/generation-owner-contract'
 import type { CharacterProposalChannels } from '../../src/shared/character-proposal'
 import type { FinalizedCharacterGenerationChannels } from '../../src/shared/finalized-character-generation'
 import type { ReviewRevisionGenerationInvokeChannels } from '../../src/shared/review-revision-generation'
-import type { AgentGenerationChannels } from '../../src/shared/agent-generation'
 import type { ImportGenerationChannels } from '../../src/shared/import-generation'
 import type { EditorInlineGenerationChannels } from '../../src/shared/editor-inline-generation'
 import type { FinalizationGenerationChannels } from '../../src/shared/finalization-generation'
@@ -23,7 +22,7 @@ import { projectAccess, ProjectSessionStaleError } from '../services/project-acc
 import { ModelExecutionLeaseRegistry } from '../services/model-execution-lease'
 import { createMainGenerationOwner } from '../services/main-generation-owner'
 import { readMainGenerationPolicy, TaskBudgetPreflightError } from '../services/main-generation-plan'
-import { buildGenerationSourceBinding, rebuildGenerationSourceBinding } from '../services/generation-source-binding'
+import { buildGenerationSourceBinding, GenerationPromptInvalidError, rebuildGenerationSourceBinding } from '../services/generation-source-binding'
 import { LegacyVectorMigrationBlockedError } from '../services/knowledge-base-migration-error'
 import { errorStackFrames } from '../services/error-stack-frames'
 import { readPortableCurrentAuthority } from '../services/portable-current-authority'
@@ -34,12 +33,13 @@ import type { GenerationKnowledgeSnapshot } from '../../src/shared/generation-kn
 import { withKnowledgeSourceGate } from '../services/knowledge-source-gate'
 import { KnowledgeBaseUnavailableError, knowledgeBaseLoader } from '../services/knowledge-base-loader'
 import { getEmbeddingConfig, getRerankConfig } from './kb-controller'
+import { handle } from '../ipc/handle'
+import { recordWriting } from '../services/writing-stats-ledger'
 
 type Owner = ReturnType<typeof createMainGenerationOwner>
-type OwnerChannels = LegacyRosterGenerationChannels & GraphGenerationChannels & GenerationOwnerChannels & CharacterProposalChannels & FinalizedCharacterGenerationChannels & ReviewRevisionGenerationInvokeChannels & AgentGenerationChannels & ImportGenerationChannels & EditorInlineGenerationChannels & FinalizationGenerationChannels
+type OwnerChannels = LegacyRosterGenerationChannels & GraphGenerationChannels & GenerationOwnerChannels & CharacterProposalChannels & FinalizedCharacterGenerationChannels & ReviewRevisionGenerationInvokeChannels & ImportGenerationChannels & EditorInlineGenerationChannels & FinalizationGenerationChannels
 const owners = new Map<Database.Database, { owner: Owner; session: ProjectSessionContext; subscribers: Set<WebContents> }>()
 const ownerSessions = new WeakMap<Owner, ProjectSessionContext>()
-/** Called synchronously inside the same SQLite transaction as the formal effect. */
 export function assertGenerationSourcesCurrent(handle: MainGenerationRunHandle, blueprintRange?: { startChapter: number; endChapter: number }): void {
   const database = getProjectDb()
   const entry = database && owners.get(database)
@@ -76,6 +76,10 @@ export function withGenerationAgentChildEffect<T>(handle: MainGenerationRunHandl
   if (!entry || !database?.inTransaction) throw new Error('GENERATION_OWNER_REQUIRED')
   return entry.owner.withAgentChildEffect(handle, effect)
 }
+let currentSessionOwner: (() => Owner) | undefined
+export function openCurrentGenerationOwner(): void {
+  currentSessionOwner?.()
+}
 export function assertImportGenerationSourcesCurrent(handle: MainGenerationRunHandle, slot?: import('../../src/shared/import-generation').ImportGenerationSlot, allowLegacyStyle = false): void {
   const database = getProjectDb(), entry = database && owners.get(database)
   if (!entry || !database?.inTransaction) throw new Error('GENERATION_OWNER_REQUIRED')
@@ -83,27 +87,23 @@ export function assertImportGenerationSourcesCurrent(handle: MainGenerationRunHa
 }
 
 const GENERATION_ERROR_CODE = /^(?:GENERATION|ROOT_BUDGET|ARTIFACT|MAIN|CHARACTER|FINALIZED_CHARACTER|LEGACY_ROSTER)_[A-Z_]+$/u
+const MODEL_SETUP_CODES: ReadonlySet<string> = new Set(['MODEL_NOT_FOUND', 'MODEL_ENDPOINT_INVALID', 'MODEL_OUTPUT_LIMIT_INVALID', 'LLM_MODEL_CONFIG_CORRUPT'])
 const DIAGNOSTIC_MESSAGE_LIMIT = 200
 
-/**
- * 生成 IPC 只向渲染端返回错误码。没有错误码的异常要先留下主进程诊断，再统一成
- * GENERATION_REQUEST_FAILED；诊断只记通道、异常类型、截断的消息与堆栈，不记请求参数，
- * 因为参数里可能有正文。
- */
 export function generationIpcErrorCode(channel: string, error: unknown): string {
   if (error instanceof TaskBudgetPreflightError) return error.message
+  if (error instanceof GenerationPromptInvalidError) return `${error.message}:${error.file}`
   if (error instanceof KnowledgeBaseUnavailableError || error instanceof LegacyVectorMigrationBlockedError) return error.code
   if (error instanceof PlotTreeSourceError || error instanceof PlotTreeSourceLimitError || error instanceof PlotTreeInputLimitError) return error.code
   if (error instanceof ProjectSessionStaleError) {
     console.warn('[generation] stale project session rejected', { channel })
     return 'GENERATION_PROJECT_SESSION_STALE'
   }
-  if (error instanceof Error && (error.message === 'SOURCE_DRAFT_CHANGED' || GENERATION_ERROR_CODE.test(error.message))) return error.message
+  if (error instanceof Error && (error.message === 'SOURCE_DRAFT_CHANGED' || MODEL_SETUP_CODES.has(error.message) || GENERATION_ERROR_CODE.test(error.message))) return error.message
   console.error('[generation] unmapped failure', {
     channel,
     name: error instanceof Error ? error.name : typeof error,
     message: (error instanceof Error ? error.message : String(error)).slice(0, DIAGNOSTIC_MESSAGE_LIMIT),
-    // stack 开头带着完整消息，只留调用栈帧，免得绕过消息截断。
     stack: error instanceof Error ? errorStackFrames(error, 7) : undefined,
   })
   return 'GENERATION_REQUEST_FAILED'
@@ -113,13 +113,12 @@ export function registerGenerationController(options: {
   modelExecutionLeases: ModelExecutionLeaseRegistry
   loadModel: (id: string) => ModelProfile | null
   rememberContextWindow: (model: ModelProfile, windowTokens: number) => void
-  applyProxyConfig: () => void
 }) {
   onProjectDatabaseBeforeClose(({ database }) => {
     const entry = owners.get(database)
     if (entry) { entry.owner.suspendForProjectClose(); owners.delete(database) }
   })
-  const authorizedOwner = (session: ProjectSessionContext, event: IpcMainInvokeEvent) => {
+  const sessionOwner = (session: ProjectSessionContext) => {
     projectAccess.assertCurrentProjectContext(session, getCurrentProjectPath())
     const database = getProjectDb()
     if (!database) throw new Error('GENERATION_DATABASE_NOT_READY')
@@ -142,7 +141,7 @@ export function registerGenerationController(options: {
       const owner = createMainGenerationOwner({ database, projectId: captured.projectId, epoch: captured.leaseId,
         assertCurrent: () => { projectAccess.assertCurrentProjectContext(captured, getCurrentProjectPath());
           if (getProjectDb() !== database) throw new Error('GENERATION_DATABASE_CHANGED') },
-        leases: options.modelExecutionLeases, loadModel: options.loadModel, rememberContextWindow: options.rememberContextWindow, beforeDispatch: options.applyProxyConfig,
+        leases: options.modelExecutionLeases, loadModel: options.loadModel, rememberContextWindow: options.rememberContextWindow,
         transferOrigin: () => readPortableCurrentAuthority({ database, projectStorageRoot: sourceDependencies.projectStorageRoot,
           projectId: captured.projectId })?.originProjectId,
         buildBinding: (selection, modelReceipt, policy) => buildGenerationSourceBinding(sourceDependencies, { ...selection,
@@ -162,8 +161,17 @@ export function registerGenerationController(options: {
       ownerSessions.set(owner, captured)
       owners.set(database, entry)
     }
+    return entry
+  }
+  const authorizedOwner = (session: ProjectSessionContext, event: IpcMainInvokeEvent) => {
+    const entry = sessionOwner(session)
     entry.subscribers.add(event.sender)
     return entry.owner
+  }
+  currentSessionOwner = () => {
+    const active = projectAccess.captureCurrentSession()
+    if (!active) throw new Error('PROJECT_SESSION_REQUIRED')
+    return sessionOwner({ projectId: active.projectId, projectPath: active.rootPath, leaseId: active.leaseId }).owner
   }
   const guardKnowledge = async <T>(owner: Owner, snapshot: GenerationKnowledgeSnapshot | undefined, operation: () => T | Promise<T>): Promise<T> => {
     if (!snapshot) return operation()
@@ -183,7 +191,7 @@ export function registerGenerationController(options: {
   }
   function register<C extends keyof OwnerChannels>(channel: C, arity: number,
     handler: (owner: Owner, ...args: OwnerChannels[C]['args']) => OwnerChannels[C]['return'] | Promise<OwnerChannels[C]['return']>) {
-    ipcMain.handle(channel, async (event, ...raw: unknown[]) => {
+    handle(channel, async (event, ...raw: unknown[]) => {
       try {
         const session = raw.pop()
         if (!isProjectSessionContext(session) || raw.length !== arity && !(channel === 'generation:compose-visible' && raw.length === 3)) throw new Error('GENERATION_PROJECT_SESSION_REQUIRED')
@@ -195,11 +203,8 @@ export function registerGenerationController(options: {
       }
     })
   }
-  // 补写中间章时，本章及以后章节的定稿正文不能进取材，否则模型会提前写出或照抄后文。
   const laterFinalizedDocuments = (chapterNumber: number) => new Set([...FinalizationRepository.knowledgeDocumentChapters()]
     .filter(([, finalizedChapter]) => finalizedChapter >= chapterNumber).map(([documentId]) => documentId))
-  // 定稿后处理先导入、再登记文档身份，登记走另一条 IPC，不经过知识库门闩。
-  // 准备之后才登记的后文章节要拦下，所以查登记和放行必须在同一个同步块里，中间不能有 await。
   const admitPreparedDraft = <T>(owner: Owner, request: { operation: string; chapterNumber?: number; preparationId?: string }, admit: () => T) => {
     const knowledge = request.preparationId ? owner.preparedKnowledge(request.preparationId) : undefined
     return guardKnowledge(owner, knowledge, () => {
@@ -264,8 +269,6 @@ export function registerGenerationController(options: {
   register('review-revision:commit-review', 1, (owner, request) => owner.commitReview(request))
   register('review-revision:commit-revision', 1, (owner, request) => owner.commitRevision(request))
   register('review-revision:read-recovery', 1, (owner, request) => owner.readReviewRevisionRecovery(request.handle))
-  register('agent-generation:begin', 1, (owner, request) => owner.agents.begin(request))
-  register('agent-generation:read', 1, (owner, request) => owner.agents.read(request.handle))
   register('import-generation:read', 1, (owner, request) => owner.readImportGeneration(request.slot, typeof request.runId === 'string' ? request.runId : undefined))
   register('import-generation:execute', 1, (owner, request) => owner.executeImportGeneration(request))
   register('editor-inline:begin', 1, (owner, request) => owner.beginEditorInline(request))
@@ -273,15 +276,8 @@ export function registerGenerationController(options: {
   register('editor-inline:execute', 1, (owner, request) => owner.executeEditorInline(request.handle))
   register('editor-inline:cancel', 1, (owner, request) => owner.cancelEditorInline(request.handle))
   register('editor-inline:delivered', 1, (owner, request) => owner.acknowledgeEditorInline(request.handle))
-  register('agent-generation:resume', 1, (owner, request) => owner.agents.resume(request.handle))
-  register('agent-generation:round', 1, (owner, request) => owner.agents.executeRound(request))
-  register('agent-generation:claim-tool', 1, (owner, request) => owner.agents.claimTool(request))
-  register('agent-generation:finish-tool', 1, (owner, request) => owner.agents.finishTool(request))
-  register('agent-generation:register-workflow', 1, (owner, request) => owner.agents.registerWorkflow(request.ref))
-  register('agent-generation:commit-domain-tool', 1, (owner, request) => owner.agents.commitDomainTool(request.ref))
   register('generation:execute', 1, async (owner, request) => {
     const context = readActionContext(owner, request.handle)
-    // Release the short KB guard after dispatch starts; author edits during generation remain possible.
     const started = await guardKnowledge(owner, context.knowledgeSnapshot, () => ({ result: owner.execute(request) }))
     return started.result
   })
@@ -292,9 +288,11 @@ export function registerGenerationController(options: {
   })
   register('generation:read', 1, (owner, handle) => owner.read(handle))
   register('generation:compose-visible', 4, (owner, handle, ids, hash, algorithm) => owner.composeVisible(handle, ids, hash, algorithm))
-  register('generation:commit-draft', 1, (owner, request) => {
+  register('generation:commit-draft', 1, async (owner, request) => {
     const context = readActionContext(owner, request.handle)
-    return guardKnowledge(owner, context.draftSave.kind === 'current' ? undefined : context.knowledgeSnapshot, () => owner.commitDraft(request))
+    const receipt = await guardKnowledge(owner, context.draftSave.kind === 'current' ? undefined : context.knowledgeSnapshot, () => owner.commitDraft(request))
+    if (context.draftSave.kind === 'absent') recordWriting({ kind: 'ai-draft', key: `${request.handle.projectId}:run:${request.handle.runId}`, content: receipt.content })
+    return receipt
   })
   register('generation:read-context', 1, (owner, request) => owner.readContext(request.handle))
   register('generation:begin-batch', 1, (owner, request) => owner.beginBatch(request))

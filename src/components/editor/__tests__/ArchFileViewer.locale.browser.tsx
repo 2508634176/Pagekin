@@ -39,7 +39,7 @@ const originalEditorState = useEditorStore.getState()
 
 beforeEach(() => {
   useLocaleStore.setState({ locale: 'en-US', initialized: true })
-  useProjectStore.setState({ currentProject: project, fileTree: [], loading: false })
+  useProjectStore.setState({ currentProject: project, loading: false })
   setActiveProjectSessionContext({
     projectId: project.id,
     leaseId: project.sessionLease!,
@@ -170,12 +170,15 @@ describe('ArchFileViewer locale', () => {
     expect(submit().disabled).toBe(false)
     await setRange(19, 23)
     expect(pill()).toBe('范围无效')
-    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain('请从第 17 章续写')
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain('请从第 17 章或更早开始')
     expect(submit().disabled).toBe(true)
   })
 
-  it('reports a rejected save without clearing the draft and rejects exit-save', async () => {
-    useLocaleStore.setState({ locale: 'zh-CN' })
+  it.each([
+    ['zh-CN', '保存（Cmd+S）', '没能保存架构文件，请再试一次。', '保存失败', '有未保存的修改'],
+    ['ja-JP', '保存（Cmd+S）', '物語の構成の保存に失敗しました。もう一度お試しください。', '保存に失敗しました。', '未保存の変更があります'],
+  ] as const)('reports a rejected save without clearing the draft and rejects exit-save (%s)', async (locale, title, expected, failed, unsaved) => {
+    useLocaleStore.setState({ interfaceLocale: locale, locale: locale === 'ja-JP' ? 'en-US' : 'zh-CN' })
     const errorToast = vi.spyOn(toast, 'error').mockImplementation(() => {})
     invoke.mockResolvedValue({ success: false, error: '磁盘已满' })
     useEditorStore.setState({ tabs: [{
@@ -187,16 +190,35 @@ describe('ArchFileViewer locale', () => {
       <ArchFileViewer tabId="arch-save-error" filePath="ai-novel://core/premise"
         projectKey={PROJECT_PATH} content="未保存的故事前提" savedContent="" />,
     ))
-    await act(async () => (container.querySelector('[title="保存（Cmd+S）"]') as HTMLButtonElement).click())
-    expect(errorToast).toHaveBeenCalledWith(expect.stringContaining('磁盘已满'))
-    expect(container.textContent).toContain('保存失败')
+    await act(async () => container.querySelector<HTMLButtonElement>(`[title="${title}"]`)!.click())
+    expect(errorToast).toHaveBeenCalledWith(expected)
+    expect(container.textContent).toContain(failed)
     expect(container.textContent).toContain('未保存的故事前提')
-    expect(container.querySelector('[title="有未保存的修改"]')).not.toBeNull()
+    expect(container.querySelector(`[title="${unsaved}"]`)).not.toBeNull()
     expect(useEditorStore.getState().tabs[0]).toMatchObject({ dirty: true, savedContent: '' })
     await act(async () => {
-      await expect(saveDirtyEditorChangesForExit(PROJECT_PATH)).rejects.toThrow('磁盘已满')
+      await expect(saveDirtyEditorChangesForExit(PROJECT_PATH)).rejects.toThrow(expected)
     })
     expect(useEditorStore.getState().tabs[0].dirty).toBe(true)
+  })
+
+  it('refuses to save a non-architecture resource instead of writing it as a file path', async () => {
+    useLocaleStore.setState({ locale: 'zh-CN' })
+    const errorToast = vi.spyOn(toast, 'error').mockImplementation(() => {})
+    useEditorStore.setState({ tabs: [{
+      id: 'arch-draft-resource', name: '草稿', type: 'arch-file',
+      projectKey: PROJECT_PATH, filePath: 'ai-novel://draft/7',
+      content: '误开成架构文档的草稿', savedContent: '', dirty: true,
+    }], draftLedgers: {} })
+    await act(async () => root.render(
+      <ArchFileViewer tabId="arch-draft-resource" filePath="ai-novel://draft/7"
+        projectKey={PROJECT_PATH} content="误开成架构文档的草稿" savedContent="" />,
+    ))
+    await act(async () => (container.querySelector('[title="保存（Cmd+S）"]') as HTMLButtonElement).click())
+
+    expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('fs:write-file')
+    expect(errorToast).toHaveBeenCalledWith(expect.stringContaining('这里的内容是只读的，没有保存。'))
+    expect(useEditorStore.getState().tabs[0]).toMatchObject({ dirty: true, savedContent: '' })
   })
 
   it('keeps its exit-save handler while an inactive tab is unmounted', async () => {
@@ -228,7 +250,7 @@ describe('ArchFileViewer locale', () => {
       />,
     ))
 
-    await vi.waitFor(() => expect(container.textContent).toContain('characters'))
+    await vi.waitFor(() => expect(container.textContent).toContain('1 character'))
     expect(container.textContent).toContain('Save')
     expect(container.textContent).toContain('AI Regenerate')
     expect(container.querySelector('[title="Unsaved changes"]')).not.toBeNull()

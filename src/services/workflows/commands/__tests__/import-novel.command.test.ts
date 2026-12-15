@@ -9,12 +9,13 @@ import {
   InferGlobalSettingsCommand as RuntimeInferGlobalSettingsCommand,
 } from '../import-novel.command'
 import { fakeLeaseModelId, useFakeModelStream, workflowRuntimeDependencies, type FakeGenerateStream } from './workflow-generation-runtime.fixture'
-import { importGenerationStopMessage } from '../../../../i18n/app-errors'
+import { failureText, importStopFailure } from '../../../../i18n/app-errors'
 import { contextLengthRejectingDependencies } from './context-length-runtime.fixture'
 import { isWorkflowCancellation } from '../../workflow-cancellation'
 import { GenerationHarnessError } from '../../../generation/generation-harness'
 import { closedNovelConfig, unclosedNovelConfig } from '../../__tests__/import-inference-syntax.fixture'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
+import type { BlueprintRangeCommitReceipt, BlueprintRangeCommitRequest } from '../../../../../electron/repositories/blueprint-repository'
 
 class InferBlueprintsPerChapterCommand extends RuntimeInferBlueprintsPerChapterCommand {
   constructor() { super(workflowRuntimeDependencies) }
@@ -31,7 +32,6 @@ const callbacks: StepCallbacks = {
 }
 const originalGenerateStream = useFakeModelStream.getState().generateStream
 const originalDefaultModelId = useLLMStore.getState().defaultModelId
-const originalRefreshFileTree = useProjectStore.getState().refreshFileTree
 const originalLocale = useLocaleStore.getState().locale
 const CJK_TEXT = /[\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]/u
 
@@ -199,7 +199,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   vi.useRealTimers()
-  useProjectStore.setState({ currentProject: null, refreshFileTree: originalRefreshFileTree })
+  useProjectStore.setState({ currentProject: null })
   useLLMStore.setState({ defaultModelId: originalDefaultModelId })
   useFakeModelStream.setState({ generateStream: originalGenerateStream })
   useLocaleStore.setState({ locale: originalLocale })
@@ -223,7 +223,7 @@ describe('InferBlueprintsPerChapterCommand', () => {
     const malformed = `${valid.slice(0, -1)},}`
     const observed: Array<Array<{ role: string; content: string }>> = []
     stubIpcInvoke((channel) => {
-      if (channel === 'db:blueprint-commit-range') return { success: false, error: 'captured after repair' }
+      if (channel === 'db:blueprint-commit-range') return { success: false, failure: { code: 'BLUEPRINT_WRITE_FAILED', note: { key: 'error.blueprintWriteFailed' } } }
       throw new Error(`unexpected IPC ${channel}`)
     })
     useProjectStore.setState(state => ({
@@ -257,7 +257,7 @@ describe('InferBlueprintsPerChapterCommand', () => {
       step: {},
       context,
       callbacks,
-    })).rejects.toThrow('captured after repair')
+    })).rejects.toThrow('导入的蓝图没保存')
 
     expect(observed).toHaveLength(2)
     expect(observed[0]?.[0]?.content).toContain('professional fiction-structure analyst')
@@ -280,6 +280,88 @@ describe('InferBlueprintsPerChapterCommand', () => {
     expect(callbacks.log).toHaveBeenCalledWith('  正在推演第 1–1 章...')
   })
 
+  it.each([
+    ['zh-CN', '【第1章】\n雨夜来信。', '【第2章 启程】\n渡河之后。'],
+    ['en-US', '[Chapter 1]\n雨夜来信。', '[Chapter 2: 启程]\n渡河之后。'],
+  ] as const)('%s 反推蓝图：没有章名的章只写章号，有章名的照写', async (writingLanguage, untitled, titled) => {
+    const requests: string[] = []
+    stubIpcInvoke(() => { throw new Error('unexpected IPC') })
+    useLLMStore.setState({ defaultModelId: 'model-a' })
+    useFakeModelStream.setState({ generateStream: vi.fn<FakeGenerateStream>(async (messages, streamCallbacks) => {
+      requests.push(messages.map(message => message.content).join('\n'))
+      streamCallbacks.onDone?.('', undefined, 'content_filter')
+      return 'untitled-import'
+    }) })
+    const context = createContext()
+    context.writingLanguage = writingLanguage
+    context.data.chapters = [
+      { number: 1, title: '', content: '雨夜来信。', wordCount: 5 },
+      { number: 2, title: '启程', content: '渡河之后。', wordCount: 5 },
+    ]
+
+    await expect(new InferBlueprintsPerChapterCommand().execute({ step: {}, context, callbacks })).rejects.toThrow()
+
+    expect(requests[0]).toContain(`${untitled}\n\n${titled}`)
+    expect(requests[0]).not.toMatch(/无标题|Untitled/)
+  })
+
+  async function inferTitles(purpose: 'author-manuscript' | 'reference', titles: readonly string[], writingLanguage: 'zh-CN' | 'en-US' = 'zh-CN') {
+    const requests: string[] = []
+    stubIpcInvoke(() => { throw new Error('unexpected IPC') })
+    useLLMStore.setState({ defaultModelId: 'model-a' })
+    useFakeModelStream.setState({ generateStream: vi.fn<FakeGenerateStream>(async (messages, streamCallbacks) => {
+      const prompt = messages.map(message => message.content).join('\n')
+      requests.push(prompt)
+      const numbers = /(?:以下 chapterNumber：|these chapterNumber values: )([\d、, ]+)/u.exec(prompt)![1]!.split(/[、,]/u).map(Number)
+      streamCallbacks.onDone?.(JSON.stringify({ blueprints: numbers.map(chapterNumber => ({
+        chapterNumber, title: `AI 拟名${chapterNumber}`, role: '发展', purpose: '推进', keyEvents: `事件${chapterNumber}`, characters: ['主角'], relationships: [], suspenseHook: '门外有人',
+      })) }), undefined, 'stop')
+      return `titles-${requests.length}`
+    }) })
+    const context = createContext()
+    context.writingLanguage = writingLanguage
+    context.data.importRunPurpose = purpose
+    context.data.chapters = titles.map((title, index) => ({ number: index + 1, title, content: `正文${index + 1}`, wordCount: 3 }))
+    const commit = vi.fn<(request: BlueprintRangeCommitRequest) => Promise<BlueprintRangeCommitReceipt>>().mockRejectedValue(new Error('captured-commit'))
+    await expect(new RuntimeInferBlueprintsPerChapterCommand(workflowRuntimeDependencies, commit).execute({ step: {}, context, callbacks })).rejects.toThrow('captured-commit')
+    return { requests, committed: commit.mock.calls[0]![0].blueprints.map(blueprint => blueprint.title) }
+  }
+
+  it('作者原稿有章名的章写原章名，没有章名的章用 AI 拟的，跨批次也一样', async () => {
+    const { requests, committed } = await inferTitles('author-manuscript',
+      ['匿名信', '', '第3章', '第三章的秘密', '## 第五章', '第6章 茶馆', 'Chapter 7', '  河对岸  '])
+
+    expect(requests).toHaveLength(2)
+    expect(committed).toEqual(['匿名信', 'AI 拟名2', 'AI 拟名3', '第三章的秘密', 'AI 拟名5', '茶馆', 'AI 拟名7', '河对岸'])
+  })
+
+  it('参考小说的章名不写进当前作品的蓝图', async () => {
+    const { requests, committed } = await inferTitles('reference', ['匿名信', '第2章', '第3章 茶馆'])
+
+    expect(committed).toEqual(['AI 拟名1', 'AI 拟名2', 'AI 拟名3'])
+    expect(requests[0]).toContain('【第1章 匿名信】\n正文1\n\n【第2章】\n正文2\n\n【第3章 第3章 茶馆】\n正文3')
+  })
+
+  it.each([
+    ['zh-CN', '第2章', '【第1章 匿名信】', '【第2章】', '第2章 第2章'],
+    ['en-US', 'Chapter 2', '[Chapter 1: 匿名信]', '[Chapter 2]', 'Chapter 2: Chapter 2'],
+  ] as const)('%s 只写章号的章在提示词里只写一次章号，有章名的逐字照写', async (writingLanguage, title, titled, untitled, doubled) => {
+    const { requests } = await inferTitles('author-manuscript', ['匿名信', title], writingLanguage)
+
+    expect(requests[0]).toContain(titled)
+    expect(requests[0]).toContain(untitled)
+    expect(requests[0]).not.toContain(doubled)
+    expect(requests[0]).not.toContain(`匿名信, ${title}`)
+  })
+
+  it('有章名的章发给模型的文字不变：前一批的摘要仍是模型自己的输出', async () => {
+    const { requests } = await inferTitles('author-manuscript', ['匿名信', '茶馆', '河对岸', '雨夜', '第5章 卷宗', '口供'])
+
+    expect(requests[0]).toContain('【第5章 第5章 卷宗】')
+    expect(requests[0]).toContain('匿名信, 茶馆, 河对岸, 雨夜, 第5章 卷宗')
+    expect(requests[1]).toContain('第1章 AI 拟名1：事件1')
+  })
+
   it('fails with the registered code when the provider rejects blueprint inference as too long', async () => {
     stubIpcInvoke(() => ({ success: true }))
     const context = createContext()
@@ -292,7 +374,7 @@ describe('InferBlueprintsPerChapterCommand', () => {
 
   it('performs zero per-chapter writes and throws when the one range commit fails', async () => {
     const invoke = stubIpcInvoke((channel) => {
-      if (channel === 'db:blueprint-commit-range') return { success: false, error: 'DB 写入失败' }
+      if (channel === 'db:blueprint-commit-range') return { success: false, failure: { code: 'BLUEPRINT_WRITE_FAILED', note: { key: 'error.blueprintWriteFailed' } } }
       return { success: true }
     })
     useLLMStore.setState({ defaultModelId: 'model-a' })
@@ -313,7 +395,7 @@ describe('InferBlueprintsPerChapterCommand', () => {
       }) })
     const command = new InferBlueprintsPerChapterCommand()
 
-    await expect(command.execute({ step: {}, context: createContext(), callbacks })).rejects.toThrow(/DB 写入失败/)
+    await expect(command.execute({ step: {}, context: createContext(), callbacks })).rejects.toThrow('导入的蓝图没保存')
     expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:blueprint-upsert')
   })
 
@@ -327,12 +409,11 @@ describe('InferBlueprintsPerChapterCommand', () => {
       .execute({ step: {}, context: createContext(), callbacks: { ...callbacks, log } })
       .catch((error: Error) => error)
 
-    expect((failure as Error).message).toBe(`蓝图推演失败：${importGenerationStopMessage(shown('zh-CN'), 'ROOT_BUDGET_EXHAUSTED')}`)
+    expect((failure as Error).message).toBe(failureText(shown('zh-CN'), importStopFailure('ROOT_BUDGET_EXHAUSTED')))
     expect((failure as Error).message).not.toContain('ROOT_BUDGET_EXHAUSTED')
     expect(log.mock.calls.flat().some(line => String(line).includes('ROOT_BUDGET_EXHAUSTED'))).toBe(true)
   })
 
-  // #587：编排器只把取消本身造成的中止记为取消，蓝图推演的失败包装不能把取消身份丢掉。
   it.each([
     ['主进程拒绝已取消的请求', () => new Error('GENERATION_ACTION_CANCELLED')],
     ['会话因取消中止', () => new GenerationHarnessError('CANCELLED', '生成请求已取消。')],
@@ -360,7 +441,7 @@ describe('InferBlueprintsPerChapterCommand', () => {
       .catch((error: Error) => error)
 
     expect(isWorkflowCancellation(failure)).toBe(false)
-    expect((failure as Error).message).toBe(`蓝图推演失败：${importGenerationStopMessage(shown('zh-CN'), 'ROOT_BUDGET_EXHAUSTED')}`)
+    expect((failure as Error).message).toBe(failureText(shown('zh-CN'), importStopFailure('ROOT_BUDGET_EXHAUSTED')))
   })
 
   it('does not point an English request-limit stop at the token settings', async () => {
@@ -375,7 +456,7 @@ describe('InferBlueprintsPerChapterCommand', () => {
       .execute({ step: {}, context, callbacks })
       .catch((error: Error) => error)
 
-    expect((failure as Error).message).toContain(importGenerationStopMessage(shown('en-US'), 'ROOT_BUDGET_EXHAUSTED'))
+    expect((failure as Error).message).toContain(failureText(shown('en-US'), importStopFailure('ROOT_BUDGET_EXHAUSTED')))
     expect((failure as Error).message).not.toMatch(/token/iu)
   })
 
@@ -389,7 +470,7 @@ describe('InferBlueprintsPerChapterCommand', () => {
       .execute({ step: {}, context: createContext(), callbacks })
       .catch((error: Error) => error)
 
-    expect((failure as Error).message).toBe(`蓝图推演失败：${importGenerationStopMessage(shown('zh-CN'), 'GENERATION_STORAGE_FAILED')}`)
+    expect((failure as Error).message).toBe(failureText(shown('zh-CN'), importStopFailure('GENERATION_STORAGE_FAILED')))
     expect((failure as Error).message).toContain('继续导入')
   })
 
@@ -404,11 +485,28 @@ describe('InferBlueprintsPerChapterCommand', () => {
       .execute({ step: {}, context, callbacks })
       .catch((error: Error) => error)
 
-    expect((failure as Error).message).toBe(`蓝图推演失败：${importGenerationStopMessage(shown('zh-CN'), 'ROOT_BUDGET_EXHAUSTED', false, 'author-manuscript')}`)
+    expect((failure as Error).message).toBe(failureText(shown('zh-CN'), importStopFailure('ROOT_BUDGET_EXHAUSTED', false, 'author-manuscript')))
     expect((failure as Error).message).not.toContain('重新开始')
   })
 
-  it('fails closed with a stable relationship diagnostic when relation is missing', async () => {
+  it('logs the content filter finish reason for a Japanese interface', async () => {
+    stubIpcInvoke(() => ({ success: true }))
+    const receipt = { purpose: 'import-inference', finishReason: 'content_filter', budget: { requestedOutputTokens: 1 } }
+    const session = { complete: vi.fn(async () => ({ status: 'incomplete', finishReason: 'content_filter', content: '', receipt })) }
+    const runtime = { execute: (operation: (scope: { session: typeof session }) => Promise<unknown>) => operation({ session }) }
+    const context = createContext()
+    context.uiLocale = 'en-US'
+    context.interfaceLocale = shown('ja-JP')
+
+    await expect(new RuntimeInferBlueprintsPerChapterCommand({ createRuntime: async () => runtime } as never)
+      .execute({ step: {}, context, callbacks })).rejects.toThrow()
+
+    const lines = vi.mocked(callbacks.log).mock.calls.map(([line]) => line)
+    expect(lines).toContain('Blueprint inference diagnostic: finishReason=content_filter')
+    for (const line of lines) expect(line).not.toMatch(/结构化|蓝图推演/u)
+  })
+
+  function mockBlueprintWithoutRelation() {
     const invoke = stubIpcInvoke((channel) => {
       throw new Error(`unexpected mutation ${channel}`)
     })
@@ -431,17 +529,34 @@ describe('InferBlueprintsPerChapterCommand', () => {
     )
     useLLMStore.setState({ defaultModelId: 'model-a' })
     useFakeModelStream.setState({ generateStream })
+    return { invoke, generateStream }
+  }
+
+  it('fails closed with a stable relationship diagnostic when relation is missing', async () => {
+    const { invoke, generateStream } = mockBlueprintWithoutRelation()
 
     await expect(new InferBlueprintsPerChapterCommand().execute({
       step: {},
       context: createContext(),
       callbacks,
-    })).rejects.toThrow(
-      'code=missing_field path=blueprints[0].relationships[0].relation field=relation',
-    )
+    })).rejects.toThrow(/^已导入的都在，还差蓝图。请到「小说拆解与仿写」继续导入。$/u)
+    expect(vi.mocked(callbacks.log)).toHaveBeenCalledWith(expect.stringContaining('code=missing_field path=blueprints[0].relationships[0].relation field=relation'))
 
     expect(generateStream).toHaveBeenCalledOnce()
     expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:blueprint-commit-range')
+  })
+
+  it('logs the missing relationship field in English without Han characters', async () => {
+    mockBlueprintWithoutRelation()
+    const context = createContext()
+    context.uiLocale = 'en-US'
+    context.interfaceLocale = shown('en-US')
+
+    await expect(new InferBlueprintsPerChapterCommand().execute({ step: {}, context, callbacks })).rejects.toThrow()
+
+    const lines = vi.mocked(callbacks.log).mock.calls.map(([line]) => line)
+    expect(lines).toContain('Blueprint inference diagnostic: code=missing_field path=blueprints[0].relationships[0].relation field=relation')
+    for (const line of lines) expect(line).not.toMatch(/\p{Script=Han}/u)
   })
 
   it('records the atomic commit receipt and completes its durable character-sync operation before success', async () => {
@@ -534,6 +649,8 @@ describe('InferBlueprintsPerChapterCommand', () => {
             characters: ['主角'],
             relationships: [],
             suspenseHook: '门外有人',
+            endState: '主角推门出去',
+            mustAvoid: '不要写门外是谁',
           }],
         }), undefined, 'stop')
         return 'import-blueprint-request'
@@ -550,6 +667,11 @@ describe('InferBlueprintsPerChapterCommand', () => {
     expect(generationPrompt).toContain('relationships 必须是数组')
     expect(generationPrompt).toContain('每项必须含非空 from、to、relation')
     expect(generationPrompt).not.toContain('relationshipHints（无关系时为空数组）')
+    expect(generationPrompt).not.toContain('章节衔接字段')
+    const [imported] = (invoke.mock.calls.find(([channel]) => channel === 'db:blueprint-commit-range')?.[1] as { blueprints: Record<string, unknown>[] }).blueprints
+    expect(imported).toMatchObject({ chapterNumber: 1, suspenseHook: '门外有人' })
+    expect(imported).not.toHaveProperty('endState')
+    expect(imported).not.toHaveProperty('mustAvoid')
     expect(invoke.mock.calls.map(([channel]) => channel)).toContain('db:blueprint-character-sync-complete')
     expect(invoke.mock.calls.map(([channel]) => channel)).toContain('character-proposal:stage')
     expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:character-roster-commit')
@@ -772,7 +894,8 @@ describe('InferGlobalSettingsCommand', () => {
     useFakeModelStream.setState({ generateStream })
 
     await expect(new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks }))
-      .rejects.toThrow('code=missing_field path=architectureFiles.synopsis')
+      .rejects.toThrow('推演没写入')
+    expect(vi.mocked(callbacks.log)).toHaveBeenCalledWith(expect.stringContaining('code=missing_field path=architectureFiles.synopsis'))
     expect(generateStream).toHaveBeenCalledOnce()
     expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([
       'kb:search', 'kb:search', 'kb:search', 'kb:search',
@@ -820,7 +943,7 @@ describe('InferGlobalSettingsCommand', () => {
     useFakeModelStream.setState({ generateStream })
 
     await expect(new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks }))
-      .rejects.toThrow(/本次请求长度限制/)
+      .rejects.toThrow(/内容太长没写完/)
     expect(generateStream).toHaveBeenCalledTimes(2)
     expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([
       'kb:search', 'kb:search', 'kb:search', 'kb:search',
@@ -838,7 +961,7 @@ describe('InferGlobalSettingsCommand', () => {
       .execute({ step: {}, context: createContext(), callbacks: { ...callbacks, log } })
       .catch((error: Error) => error)
 
-    expect((failure as Error).message).toBe(importGenerationStopMessage(shown('zh-CN'), 'GENERATION_STORAGE_FAILED', true))
+    expect((failure as Error).message).toBe(failureText(shown('zh-CN'), importStopFailure('GENERATION_STORAGE_FAILED', true)))
     expect((failure as Error).message).toContain('继续导入')
     expect(log.mock.calls.flat().some(line => String(line).includes('GENERATION_STORAGE_FAILED'))).toBe(true)
   })
@@ -854,7 +977,7 @@ describe('InferGlobalSettingsCommand', () => {
       .execute({ step: {}, context: createContext(), callbacks: { ...callbacks, log } })
       .catch((error: Error) => error)
 
-    expect((failure as Error).message).toBe(importGenerationStopMessage(shown('zh-CN'), 'ROOT_BUDGET_EXHAUSTED', true))
+    expect((failure as Error).message).toBe(failureText(shown('zh-CN'), importStopFailure('ROOT_BUDGET_EXHAUSTED', true)))
     expect(log.mock.calls.flat().some(line => String(line).includes('ROOT_BUDGET_EXHAUSTED'))).toBe(true)
   })
 
@@ -922,7 +1045,8 @@ describe('InferGlobalSettingsCommand', () => {
       }) })
 
     await expect(new InferGlobalSettingsCommand().execute({ step: {}, context: createContext(), callbacks }))
-      .rejects.toThrow('code=invalid_type path=characterCards[0].relationships')
+      .rejects.toThrow('推演没写入')
+    expect(vi.mocked(callbacks.log)).toHaveBeenCalledWith(expect.stringContaining('code=invalid_type path=characterCards[0].relationships'))
 
     expect(invoke.mock.calls.map(([channel]) => channel)).toEqual([
       'kb:search',
@@ -986,7 +1110,7 @@ describe('InferGlobalSettingsCommand', () => {
     stubIpcInvoke((channel) => {
       if (channel === 'kb:search') return []
       if (channel === 'db:character-roster-read') return { status: 'ready', revision: 7, entries: [] }
-      if (channel === 'db:import-global-facts-commit') return { success: false, error: '全局事实事务失败' }
+      if (channel === 'db:import-global-facts-commit') return { success: false, failure: { code: 'IMPORT_RUN_CHECK_FAILED' } }
       throw new Error(`unexpected IPC ${channel}`)
     })
     useLLMStore.setState({ defaultModelId: 'model-a' })
@@ -999,8 +1123,30 @@ describe('InferGlobalSettingsCommand', () => {
       step: {},
       context: createContext(),
       callbacks,
-    })).rejects.toThrow(/全局事实事务失败/)
+    })).rejects.toThrow('导入没能继续，已导入的都在。请重试，还不行请反馈。')
     expect(useProjectStore.getState().currentProject?.novelConfig.genre).toBe('玄幻')
+  })
+
+  it('shows the atomic global-facts commit failure in Japanese for a ja-JP interface', async () => {
+    stubIpcInvoke((channel) => {
+      if (channel === 'kb:search') return []
+      if (channel === 'db:character-roster-read') return { status: 'ready', revision: 7, entries: [] }
+      if (channel === 'db:import-global-facts-commit') return { success: false, failure: { code: 'IMPORT_RUN_CHECK_FAILED' } }
+      throw new Error(`unexpected IPC ${channel}`)
+    })
+    useLLMStore.setState({ defaultModelId: 'model-a' })
+    useFakeModelStream.setState({ generateStream: vi.fn(async (_messages, streamCallbacks) => {
+        streamCallbacks.onDone?.(JSON.stringify(validInference()), undefined, 'stop')
+        return 'request'
+      }) })
+    const context = createContext()
+    context.interfaceLocale = shown('ja-JP')
+
+    const failure = await new InferGlobalSettingsCommand().execute({ step: {}, context, callbacks }).catch((error: unknown) => error)
+
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message).toContain('取り込み済みの内容は残っています。')
+    expect((failure as Error).message).not.toMatch(/[A-Za-z]{4}/u)
   })
 })
 
@@ -1109,7 +1255,6 @@ describe('M02 text-import proposal receipts', () => {
     expect(request.characterEntries).toHaveLength(3)
     expect(request.characterEntries.filter(entry => entry.name === ambiguous.characterCards[0].name)).toHaveLength(2)
     expect(request.characterEntries[0].notes).not.toBe(request.characterEntries[1].notes)
-    // This checks the renderer's synthetic IPC receipt, not SQLite persistence.
     expect(context.data.importGlobalFactsReceipt).toEqual(proposalReceipt(request))
     expect(context.data.importGlobalFactsReceipt).not.toHaveProperty('roster')
     expect(vi.mocked(callbacks.log)).toHaveBeenCalledWith(expect.stringContaining('3 条角色提议已原子保存'))
@@ -1138,7 +1283,7 @@ describe('导入 slot 的输出没通过校验', () => {
   it('蓝图输出缺章被拒：丢弃这个运行的全部候选，「继续导入」才会重新请求这一批', async () => {
     const { runtime, discarded, context } = mainOwnedImport(JSON.stringify({ blueprints: [] }))
     await expect(new RuntimeInferBlueprintsPerChapterCommand({ createRuntime: async () => runtime } as never)
-      .execute({ step: {}, context, callbacks })).rejects.toThrow(/missing_item/)
+      .execute({ step: {}, context, callbacks })).rejects.toThrow(/^已导入的都在，还差蓝图。请到「小说拆解与仿写」继续导入。$/u)
     expect(discarded()).toEqual(['artifact-1', 'artifact-2'])
   })
 
@@ -1169,7 +1314,7 @@ describe('导入 slot 的输出没通过校验', () => {
 
     await expect(new RuntimeInferGlobalSettingsCommand({ createRuntime: async () => runtime } as never)
       .execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('已导入的内容都已保存，只是 AI 推演结果两次格式都不对，没有写入。在导入对话框里点「继续导入」重试。')
+      .rejects.toThrow('推演没写入，已导入的都在。请到「小说拆解与仿写」继续导入。')
 
     expect(purposes()).toEqual([
       'import-inference', 'import-inference:structured-syntax-repair',
@@ -1198,14 +1343,43 @@ describe('导入 slot 的输出没通过校验', () => {
     expect(discarded()).toEqual([])
   })
 
-  it('补卡后去掉悬空关系仍解析不了（后面的角色自指）：丢弃这个运行的全部候选', async () => {
+  it('原稿只有两位主要人物：反推出的两张卡照常提交', async () => {
+    const inference = validInference()
+    inference.characterCards = inference.characterCards.slice(0, 2)
+    const { runtime, invoke, discarded, context } = mainOwnedImport(JSON.stringify(inference), acceptGlobalFacts)
+    await new RuntimeInferGlobalSettingsCommand({ createRuntime: async () => runtime } as never)
+      .execute({ step: {}, context: { ...context, data: { ...context.data, importRunPurpose: 'author-manuscript' } }, callbacks })
+    const commit = invoke.mock.calls.find(([channel]) => channel === 'db:import-global-facts-commit')
+    expect((commit?.[1] as { characterEntries: Array<{ name: string }> }).characterEntries.map(entry => entry.name)).toEqual(['陆舟', '苏绾'])
+    expect(discarded()).toEqual([])
+  })
+
+  it.each([
+    ['author-manuscript', '原稿已保存，反推没写入。请到「小说拆解与仿写」继续导入。'],
+    ['reference', '推演没写入，已导入的都在。请到「小说拆解与仿写」继续导入。'],
+  ])('%s 反推结果不合要求：作者看到能照做的说明，诊断只进日志', async (purpose, expected) => {
+    const inference = validInference()
+    inference.characterCards = inference.characterCards.map(card => ({ ...card, role: 'supporting' as const }))
+    const { runtime, invoke, discarded, context } = mainOwnedImport(JSON.stringify(inference), acceptGlobalFacts)
+    const log = vi.fn()
+    const failure = await new RuntimeInferGlobalSettingsCommand({ createRuntime: async () => runtime } as never)
+      .execute({ step: {}, context: { ...context, data: { ...context.data, importRunPurpose: purpose } }, callbacks: { ...callbacks, log } })
+      .catch((error: Error) => error)
+    expect((failure as Error).message).toBe(expected)
+    expect(log.mock.calls.flat().join('\n')).toContain('code=missing_item path=characterCards.protagonist')
+    expect(discarded()).toEqual(['artifact-1', 'artifact-2'])
+    expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:import-global-facts-commit')
+  })
+
+  it('首轮去掉悬空关系仍解析不了（角色自指）：不再请求补卡，丢弃这个运行的候选', async () => {
     const inference = validInference()
     inference.characterCards[0]!.relationships = [{ target: '无名氏', relation: '旧识' }] as never
     inference.characterCards[1]!.relationships = [{ target: inference.characterCards[1]!.name, relation: '自省' }] as never
     const { runtime, session, discarded, context } = mainOwnedImport(JSON.stringify(inference), channel => channel === 'kb:search' ? [] : { success: true })
     await expect(new RuntimeInferGlobalSettingsCommand({ createRuntime: async () => runtime } as never)
-      .execute({ step: {}, context, callbacks })).rejects.toThrow(/relationship_self_reference/)
-    expect(session.complete).toHaveBeenCalledTimes(2)
+      .execute({ step: {}, context, callbacks })).rejects.toThrow('推演没写入')
+    expect(vi.mocked(callbacks.log)).toHaveBeenCalledWith(expect.stringContaining('relationship_self_reference'))
+    expect(session.complete).toHaveBeenCalledTimes(1)
     expect(discarded()).toEqual(['artifact-1', 'artifact-2'])
   })
 
@@ -1217,16 +1391,17 @@ describe('导入 slot 的输出没通过校验', () => {
       return answer(channel, ...args)
     })
     await expect(new RuntimeInferBlueprintsPerChapterCommand({ createRuntime: async () => runtime } as never)
-      .execute({ step: {}, context, callbacks })).rejects.toThrow(/missing_item/)
+      .execute({ step: {}, context, callbacks })).rejects.toThrow(/^已导入的都在，还差蓝图。请到「小说拆解与仿写」继续导入。$/u)
     expect(discarded()).toEqual(['artifact-1', 'artifact-2'])
-    expect(vi.mocked(callbacks.log)).toHaveBeenCalledWith(expect.stringContaining('IPC 断开'))
+    expect(vi.mocked(callbacks.log)).toHaveBeenCalledWith(expect.stringContaining('丢弃没通过校验的导入输出失败'))
+    expect(vi.mocked(callbacks.log).mock.calls.flat().join('\n')).not.toContain('IPC 断开')
   })
 
   it('输出合法、只是提交失败：不丢弃，「继续导入」复用这次结果', async () => {
     const { runtime, discarded, context } = mainOwnedImport(JSON.stringify({ blueprints: [blueprint] }),
-      channel => channel === 'db:blueprint-commit-range' ? { success: false, error: 'DB 写入失败' } : { success: true })
+      channel => channel === 'db:blueprint-commit-range' ? { success: false, failure: { code: 'BLUEPRINT_WRITE_FAILED', note: { key: 'error.blueprintWriteFailed' } } } : { success: true })
     await expect(new RuntimeInferBlueprintsPerChapterCommand({ createRuntime: async () => runtime } as never)
-      .execute({ step: {}, context, callbacks })).rejects.toThrow(/DB 写入失败/)
+      .execute({ step: {}, context, callbacks })).rejects.toThrow('导入的蓝图没保存')
     expect(discarded()).toEqual([])
   })
 })

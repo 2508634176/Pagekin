@@ -1,9 +1,11 @@
-import { redactVisibleCompletionText } from '../bounded-completion'
+import { redactVisibleCompletionText, type BoundedCompletion } from '../bounded-completion'
+import { reviewTransportNote } from '../../generation/prompt-budget-failure'
 import { reviewTimeContinuity } from '../../../shared/chapter-time-continuity'
 import type { CommandExecuteParams, WorkflowGenerationRuntimeDependencies } from './base-command'
 import type { PreparedReviewRevisionContext, ReviewRevisionRecovery } from '../../../shared/review-revision-generation'
 import { ReviewRevisionCommand, type ReviewRevisionCommandSource } from './review-revision-command'
 import { parseReviewGenerationResult } from '../../../shared/review-generation-report'
+import { recheckResolvedAvoidMayOmitQuote } from '../../../shared/review-cycle'
 import { buildChapterGoalReviewPrompt } from '../../../shared/chapter-goal-review'
 import { resolvePromptTemplate } from '../../prompt-templates'
 import { ReviewPromptBuilder } from '../../prompts/prompt-builder'
@@ -15,6 +17,8 @@ import {
 import { ipc } from '../../ipc-client'
 import { selectFrozenReviewRevisionMaterials } from './review-revision-materials'
 import { requireWorkflowProjectSession, workflowUiText } from '../workflow-project-session'
+import { authorError } from '../../../i18n/app-errors'
+import { note } from '../../../shared/failure'
 
 export interface ReviewChapterParams extends ReviewRevisionCommandSource {
   reviewFocus?: string
@@ -24,7 +28,6 @@ export interface ReviewChapterParams extends ReviewRevisionCommandSource {
 
 export { reviewHistoryMaterials } from './review-revision-materials'
 
-/** Uses the same contract for recovery UI and the zero-request save path. */
 export function canCommitRecoveredReview(recovery: ReviewRevisionRecovery | undefined): boolean {
   if (!recovery?.latestArtifact || recovery.latestArtifactFinishReason !== 'stop') return false
   if (recovery.context.recheck) return true
@@ -38,16 +41,18 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
     }, dependencies)
   }
 
+  protected override readonly receiptFailureNote = (receipt: BoundedCompletion['receipt']) =>
+    this.tooSlowNote(receipt?.failureCode) ?? reviewTransportNote(receipt?.diagnostics)
+
   protected async generateAndCommit(prepared: PreparedReviewRevisionContext, params: CommandExecuteParams) {
     if (canCommitRecoveredReview(this.recovery)) return this.commitReview(prepared, params)
-    const frozen = prepared.context
+    const frozen = prepared.materials
     const language = frozen.writingLanguage
     const text = (zh: string, en: string) => workflowUiText(params.context, zh, en)
     params.callbacks.log(text('准备启动一致性审查引擎...', 'Preparing the continuity review...'))
     const projectSession = requireWorkflowProjectSession(params.context)
     const template = await resolvePromptTemplate('consistency_check', projectSession, language)
-    if (!template) throw new Error(text('未找到审稿模板', 'The review prompt template was not found.'))
-    // 与写稿路径同一套准入：材料成员由合同判定，绝不按「最近/相关」自行拼凑。
+    if (!template) throw authorError(params.context.interfaceLocale, { note: note('未找到审稿模板', 'The review prompt template was not found.', 'レビュー用のテンプレートが見つかりません。') })
     const render = (admitted: ReviewRevisionMaterialAdmission['admitted']) => {
       const builder = new ReviewPromptBuilder(template, language)
         .withChapterContent(frozen.source.content)
@@ -72,6 +77,7 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
           '[Pass evidence] Briefly state the actual subject, source checked and comparison result for a pass; do not expand the historical timing of each problem-free detail. Never copy the format example or substitute unsupported stock conclusions for checking.'),
         buildChapterGoalReviewPrompt(frozen.frozenGoals, language),
       ].join('\n\n')
+      const avoidExempt = Boolean(frozen.recheck && recheckResolvedAvoidMayOmitQuote(frozen.recheck.version))
       const baseReviewPrompt = frozen.recheck ? [
         promptLanguageText(language,
           '【一次性定向复核】只复核下列 finding，不得新增、删除、合并或改写 findingId/targetId。',
@@ -85,14 +91,17 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
         promptLanguageText(language, '【需复核的原始证据锚点】', '[Original evidence anchors to recheck]'),
         JSON.stringify(frozen.recheck.findings, null, 2),
         promptLanguageText(language,
-          '判断 resolved 时必须同时核对每项 problem 与 expected（如有）；正文只是改变、移除原句或换一种错误说法，不代表问题已解决。若 finding 要求当章动作或结果，新增动作或结果本身必须满足目标语义；计划、决定、承诺、保证、签字认责或简单否定翻转都不能证明结果已经实现。对于代价或损失，证据必须写出已经失去、消耗或承受的具体后果，并且后文不得保留相反状态。仅当合并后正文中的唯一新证据确实满足原始问题语义与预期时，才可令 resolved=true。',
-          'When deciding resolved, check each finding\'s problem and expected semantics (when present). Merely changing or removing the old sentence, or restating the same error, does not resolve the finding. If a finding requires a current-chapter action or result, the added action or result must itself satisfy the target meaning; a plan, decision, promise, commitment, signature accepting responsibility, or simple negation flip is not evidence that the result was achieved. For a cost or loss, evidence must show the concrete consequence already lost, spent, or endured, and later prose must not preserve a contradictory state. Set resolved=true only when unique new evidence in the merged draft actually satisfies the original problem and expectation.'),
+          '判断 resolved 时必须同时核对每项 problem 与 expected（如有）；正文只是改变、移除原句或换一种错误说法，不代表问题已解决。若 finding 要求当章动作或结果，新增动作或结果本身必须满足目标语义；计划、决定、承诺、保证、签字认责或简单否定翻转都不能证明结果已经实现。对于代价或损失，证据必须写出已经失去、消耗或承受的具体后果，并且后文不得保留相反状态。仅当合并后正文中的唯一新证据确实满足原始问题语义与预期时，才可令 resolved=true' + (avoidExempt ? '；「本章不要写」finding 见下方例外。' : '。'),
+          'When deciding resolved, check each finding\'s problem and expected semantics (when present). Merely changing or removing the old sentence, or restating the same error, does not resolve the finding. If a finding requires a current-chapter action or result, the added action or result must itself satisfy the target meaning; a plan, decision, promise, commitment, signature accepting responsibility, or simple negation flip is not evidence that the result was achieved. For a cost or loss, evidence must show the concrete consequence already lost, spent, or endured, and later prose must not preserve a contradictory state. Set resolved=true only when unique new evidence in the merged draft actually satisfies the original problem and expectation' + (avoidExempt ? '; see the exception below for "do not write" findings.' : '.')),
         promptLanguageText(language,
           '核对改法是否与上述作者事实、前驱及本章目标冲突；冲突或依据不足时不能标已解决。只裁决原 finding，全章末审仍负责发现新问题。',
           'Check whether the remedy conflicts with author facts, the predecessor or chapter goals above. A conflict or insufficient support cannot be marked resolved. Adjudicate only the original findings; the final whole-chapter review still checks new issues.'),
         promptLanguageText(language,
           '【硬性 JSON 合同】只输出 {"summary":"...","items":[...]}。items 必须对上述每个 finding 恰好一项，字段仅为 findingId、targetId、resolved、evidenceQuote、reason。evidenceQuote 必须逐字来自合并后正文且只能出现一次；无法确认时仍返回该 finding，并令 resolved=false，说明证据不足。不得输出 Markdown、解释或思考过程。',
           '[Strict JSON contract] Output only {"summary":"...","items":[...]}. Include exactly one item for every finding above, with only findingId, targetId, resolved, evidenceQuote, and reason. evidenceQuote must be verbatim from the merged draft and occur exactly once. If uncertain, still return the finding with resolved=false and explain the lack of evidence. No Markdown, explanation, or reasoning.'),
+        ...avoidExempt ? [promptLanguageText(language,
+          '【「本章不要写」例外】targetId 形如 chN:avoid:M 的 finding 要求不写某内容。违规内容已从合并后正文删去、正文没有可引用的新句子时，删去本身就是解决：可令 resolved=true 且 evidenceQuote 为空字符串，这一条交作者核实。其余 finding，以及判 resolved=false 时，evidenceQuote 仍须逐字引用。',
+          '[Exception for "do not write" findings] A finding whose targetId looks like chN:avoid:M asks that something not be written. When the violating content has been removed from the merged draft and no new sentence can be quoted, the removal itself resolves it: set resolved=true with an empty evidenceQuote, and the author will verify it. For every other finding, and whenever resolved=false, evidenceQuote must still be verbatim.')] : [],
       ].join('\n\n') : ordinaryReviewPrompt
       const lengthGuidance = promptLanguageText(language,
         '【篇幅提示】单纯超出约定字数只作非阻断提示，不属于必须修复的内容缺陷，不得仅因此要求修稿或记为 error/warning。完整性和作者事实优先；真实冗余复述、事实冲突和缺失事件仍须按原规则举证并报告。',
@@ -106,17 +115,13 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
       admission = await selectFrozenReviewRevisionMaterials(frozen, { projectId: projectSession.projectId, epoch: projectSession.leaseId },
         await this.materialAdmission(params), this.nonMaterialUnits(params, bare.reviewPrompt, bare.builder.getSystemRole()))
     } catch (error) {
-      // 必需材料装不下：显式失败，绝不静默省略必需事实。
       if (!(error instanceof ChapterMaterialCapacityError)) throw error
       const blocked = error.decision.decision === 'capacity-conflict'
         ? `${error.decision.blockingSourceId}:${error.decision.blockingReason}`
         : error.decision.remainingRequired.join('、')
       params.callbacks.log(text(`  必需材料超出上下文容量（${error.decision.decision}）：${blocked}`,
         `  Required material exceeds the context capacity (${error.decision.decision}): ${blocked}`))
-      throw new Error(text(
-        '本章审稿的必需材料超出上下文容量，已停止审稿。请精简相关作者材料或前驱后重试。',
-        'The required material for this review exceeds the context capacity, so the review stopped. Trim the required author material or predecessor and try again.',
-      ))
+      throw authorError(params.context.interfaceLocale, { note: note('内容太长，没有审稿。请精简设定或前文后再试。', 'Too long to review. Shorten the settings or earlier chapters, then try again.', '長すぎてレビューできません。設定か前の章を短くしてからお試しください。') })
     }
     const { builder, reviewPrompt } = render(admission.admitted)
     await this.bindMaterialDecision(params, admission.decision, reviewPrompt)
@@ -159,11 +164,8 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
         '[Hard requirement] Output one complete review JSON with root fields summary, items and goalReviews: summary within 120 characters; items 1–10 entries in category, quote, description, severity order (error|warning|pass), with evidence and explanation before severity; description within 200 characters; quote is optional only for pass and required (≤160 characters) for error/warning. Use error/warning only when description identifies a specific objective defect in the current draft. If the conclusion is reasonable, meets requirements, or no issue found, use pass or omit the item. If the whole draft has no specific issue, keep one pass item. Still report genuine objective problems as error/warning according to their severity. goalReviews must cover the original frozen checklist above with id, status, description and evidence, without the general items count limit; use only the original draft for evidence. No fields outside these contracts, Markdown, explanation, or reasoning.')
       raw = await generate('review-chapter-rebuild', [instruction,
         promptLanguageText(language, '【原始审稿任务】', '[Original review task]'), reviewPrompt, contract].join('\n\n'))
-      try { parseReviewGenerationResult(raw) } catch (error) {
-        const detail = error instanceof SyntaxError
-          ? text('替代输出仍不是完整 JSON', 'the replacement output is still not complete JSON')
-          : text('替代输出仍不符合审稿报告合同', 'the replacement output still does not match the review-report contract')
-        throw new Error(text(`AI 返回的审稿结果两次均无效（${detail}），因此未保存报告。`, `The AI review response was invalid twice (${detail}), so no report was saved.`))
+      try { parseReviewGenerationResult(raw) } catch {
+        throw authorError(params.context.interfaceLocale, { note: note('AI 两次给的审稿结果都不能用，没有保存。请重试。', 'Both AI review results were unusable, so no report was saved. Try again.', 'AI のレビュー結果が 2 回とも使えず、保存していません。もう一度お試しください。') })
       }
     }
     return this.commitReview(prepared, params)

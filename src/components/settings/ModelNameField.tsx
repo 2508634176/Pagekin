@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { Check, ChevronDown, RefreshCw } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
@@ -7,6 +7,7 @@ import { cn } from '../../lib/utils'
 import { useLocaleStore } from '../../stores/locale-store'
 import { isComposing } from '../stage/shortcut-keys'
 import type { DiscoveredModel } from '../../shared/ipc-channels'
+import { SETTINGS_FIELD } from './settings-field'
 
 function displayName(model: DiscoveredModel): string | undefined {
   return model.name !== model.value && model.name !== model.id ? model.name : undefined
@@ -17,23 +18,27 @@ function matches(model: DiscoveredModel, query: string): boolean {
   return !needle || model.value.toLowerCase().includes(needle) || Boolean(displayName(model)?.toLowerCase().includes(needle))
 }
 
+export interface ModelNameStatus { text: string; tone: 'muted' | 'error'; shownByTest?: boolean }
+
 export function ModelNameField({
-  value, placeholder, candidates, refreshing, status, onInput, onSelect, onOpen, onRefresh,
+  value, placeholder, candidates, refreshing, status, onInput, onSelect, onOpen, onRefresh, inputRef,
 }: {
   value: string
   placeholder: string
   candidates: readonly DiscoveredModel[]
   refreshing: boolean
-  status: { text: string, tone: 'muted' | 'error' } | null
+  status: ModelNameStatus | null
   onInput: (value: string) => void
   onSelect: (candidate: DiscoveredModel) => void
   onOpen: () => void
   onRefresh: () => void
+  inputRef: RefObject<HTMLInputElement | null>
 }) {
   const text = useLocaleStore(s => s.text)
   const inputId = useId()
   const listId = useId()
   const statusId = useId()
+  const hintId = useId()
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState<string | null>(null)
   const [activeValue, setActiveValue] = useState<string | null>(null)
@@ -42,9 +47,8 @@ export function ModelNameField({
   const activeIndex = activeValue === null ? -1 : visible.findIndex(candidate => candidate.value === activeValue)
   const optionId = (index: number) => `${listId}-option-${index}`
   const listShown = open && visible.length > 0
-  // 列表还没拉到时由状态行说明原因；这里只说明输入的名称没有匹配的候选。
   const emptyHint = open && !refreshing && !listShown && candidates.length > 0
-    ? text('没有匹配的候选，将使用输入的名称。', 'No matching suggestions. The typed name will be used.')
+    ? text('没有匹配的候选，将使用输入的名称。', 'No matching suggestions. The typed name will be used.', '一致する候補がないため、入力した名前を使います。')
     : null
 
   const pointerPressed = useRef(false)
@@ -113,28 +117,27 @@ export function ModelNameField({
     <div
       onBlur={(event) => {
         if (event.currentTarget.contains(event.relatedTarget as Node | null)) return
-        // 列表随文档流展开，收起会让下面的控件上移。鼠标按下引起的失焦要等这次点击完成再收起，
-        // 否则按下与松开落在不同位置，点击会丢。
         if (pointerPressed.current) document.addEventListener('pointerup', () => window.setTimeout(hide, 0), { once: true, capture: true })
         else hide()
       }}
     >
-      <Label htmlFor={inputId}>{text('model（模型名称）', 'model')}</Label>
+      <Label htmlFor={inputId}>{text('model（模型名称）', 'model', 'model（モデル名）')}</Label>
       <div className="flex items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <Input
+            ref={inputRef}
             id={inputId}
             role="combobox"
             aria-expanded={listShown}
             aria-controls={listShown ? listId : undefined}
             aria-autocomplete="list"
             aria-activedescendant={open && activeIndex >= 0 && visible[activeIndex] ? optionId(activeIndex) : undefined}
-            aria-describedby={status || emptyHint ? statusId : undefined}
+            aria-describedby={[status && statusId, emptyHint && hintId].filter(Boolean).join(' ') || undefined}
             autoComplete="off"
             spellCheck={false}
             value={value}
             placeholder={placeholder}
-            className="pr-8"
+            className={cn("pr-8", SETTINGS_FIELD)}
             onChange={(event) => {
               onInput(event.target.value)
               show(event.target.value)
@@ -145,7 +148,7 @@ export function ModelNameField({
           <button
             type="button"
             tabIndex={-1}
-            aria-label={listShown ? text('收起候选模型', 'Hide model suggestions') : text('展开候选模型', 'Show model suggestions')}
+            aria-label={listShown ? text('收起候选模型', 'Hide model suggestions', 'モデル候補を折りたたむ') : text('展开候选模型', 'Show model suggestions', 'モデル候補を表示')}
             aria-expanded={listShown}
             aria-controls={listShown ? listId : undefined}
             onMouseDown={event => event.preventDefault()}
@@ -164,13 +167,12 @@ export function ModelNameField({
           variant="secondary"
           size="lg"
           className="w-10 shrink-0 px-0"
-          aria-label={text('获取模型列表', 'Refresh model list')}
-          title={text('获取模型列表', 'Refresh model list')}
+          aria-label={text('获取模型列表', 'Refresh model list', 'モデル一覧を取得')}
+          title={text('获取模型列表', 'Refresh model list', 'モデル一覧を取得')}
           onClick={() => {
             onRefresh()
             show(null, { autoFetch: false })
             setActiveValue(null)
-            // 获取期间按钮会禁用，焦点留在上面会丢。
             document.getElementById(inputId)?.focus()
           }}
           disabled={refreshing}
@@ -179,9 +181,9 @@ export function ModelNameField({
         </Button>
       </div>
       {(status || emptyHint) && (
-        <p id={statusId} role="status" className="mt-1 text-xs text-[var(--ink-3)]">
-          {status && <span className={cn('block', status.tone === 'error' && 'text-[var(--danger)]')}>{status.text}</span>}
-          {emptyHint && <span className="block">{emptyHint}</span>}
+        <p role="status" className="mt-1 text-xs text-[var(--ink-3)]">
+          {status && <span id={statusId} className={cn('block', status.tone === 'error' && 'text-[var(--danger)]', status.shownByTest && 'invisible')}>{status.text}</span>}
+          {emptyHint && <span id={hintId} className="block">{emptyHint}</span>}
         </p>
       )}
       {listShown && (
@@ -189,7 +191,7 @@ export function ModelNameField({
           ref={listRef}
           id={listId}
           role="listbox"
-          aria-label={text('候选模型', 'Model suggestions')}
+          aria-label={text('候选模型', 'Model suggestions', 'モデル候補')}
           aria-busy={refreshing}
           onMouseDown={event => event.preventDefault()}
           className="mt-1 max-h-60 overflow-y-auto overscroll-contain rounded-[var(--radius-lg)] border border-[var(--rule-strong)] bg-[var(--layer)] p-1"

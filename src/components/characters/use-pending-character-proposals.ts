@@ -8,10 +8,8 @@ import { currentInterfaceLocale } from '../../stores/locale-store'
 import { appErrorMessage } from '../../i18n/app-errors'
 import { isProjectSessionCurrent } from '../project-session-gate'
 
-/** 主进程只回错误码（经 Electron 加上通道前缀）：按界面语言说明，不把原码给作者看。 */
 const failureText = (cause: unknown) => appErrorMessage(currentInterfaceLocale(), cause)
 
-/** 定稿或导入产生的待处理角色决策：列出、检查、接受、拒绝。 */
 export function usePendingCharacterProposals(session: ProjectSessionContext) {
   const rosterRevision = useCharacterStore(state => state.rosterRevision)
   const [summaries, setSummaries] = useState<PendingFinalizedCharacterProposalSummary[]>([])
@@ -21,7 +19,6 @@ export function usePendingCharacterProposals(session: ProjectSessionContext) {
   const [error, setError] = useState('')
 
   const loadSummaries = useCallback(async (failure = '') => {
-    // 换开或重开作品后，旧会话的读请求必然被主进程拒绝；新会话会以新的 session 重新读取。
     if (!isProjectSessionCurrent(session)) return
     try {
       const pending = await ipc.invokeWithProjectSession(session, 'character-proposal:list-pending-finalized')
@@ -41,7 +38,6 @@ export function usePendingCharacterProposals(session: ProjectSessionContext) {
   async function read(summary: PendingFinalizedCharacterProposalSummary) {
     setBusy(true); setError(''); setBatch(null); setChoices(null)
     try {
-      // 名单卡片上可能有未保存的改名和草稿，关系目标只按已保存的角色解析。
       const [next, snapshot] = await Promise.all([
         ipc.invokeWithProjectSession(session, 'character-proposal:read-pending-finalized', { proposalBatchId: summary.proposalBatchId }),
         ipc.invokeWithProjectSession(session, 'character-identity:read'),

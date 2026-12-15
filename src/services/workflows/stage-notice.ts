@@ -7,7 +7,6 @@ export type BackgroundNotice =
   | { stage: 'draft' | 'review' | 'revise' | 'finalize'; chapterNumber: number }
   | { stage: 'batch'; startChapter: number; endChapter: number }
 
-/** 定稿执行器把本次后处理的步骤结果放在 context.data 的这个键下。 */
 export const FINALIZE_POST_PROCESS_KEY = 'finalizePostProcess'
 
 const STAGE_NAME = {

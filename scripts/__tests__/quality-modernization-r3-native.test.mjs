@@ -18,6 +18,7 @@ import { removeTemporaryTree } from '../../test/helpers/remove-temporary-tree.mj
 
 const phase = 'r3-native-revision-diagnostic'
 const protocol = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs/research/novel-quality-modernization/protocol.json')))
+fs.mkdirSync(path.join(ROOT, '.runtime/.cache/novel-quality-modernization'), { recursive: true })
 
 test('native bridge checks the configured official path for GLM and retains the DeepSeek path', () => {
   const fixture = fs.readFileSync(path.join(ROOT, 'scripts/fixtures/quality-modernization-production.fixture.mjs'), 'utf8')
@@ -611,7 +612,7 @@ test('saved first-review continuation preserves old files, counts the exact hist
     fs.mkdirSync(adapter)
     for (const name of ['src', 'electron', 'node_modules']) fs.symlinkSync(path.join(ROOT, name), path.join(adapter, name), 'junction')
     fs.mkdirSync(path.join(scripts, 'fixtures'), { recursive: true })
-    for (const name of ['quality-modernization-driver.mjs', 'quality-modernization-run.mjs', 'quality-modernization-receipt.mjs', 'fixtures/quality-modernization-production.fixture.mjs'])
+    for (const name of ['quality-modernization-driver.mjs', 'quality-modernization-run.mjs', 'quality-modernization-receipt.mjs', 'review-proof-read.mjs', 'fixtures/quality-modernization-production.fixture.mjs'])
       fs.copyFileSync(path.join(ROOT, 'scripts', name), path.join(scripts, name))
     const phase = 'saved-native-review-diagnostic', policy = structuredClone(savedPolicy), slot = policy.sources[0]
     delete policy.savedReviewContinuation.controlResume
@@ -1109,7 +1110,6 @@ test.each([
     assert.throws(() => updateLedger(ledger, reserve('ninth', policy.operations[2].id, 'review-chapter-rebuild'), options), /ATTEMPT_UNAVAILABLE/)
     assert.throws(() => updateLedger(ledger, reserve('third-invocation', policy.operations[0].id, 'review-chapter', randomUUID()), options), /ATTEMPT_UNAVAILABLE/)
     assert.ok(fs.readFileSync(ledger, 'utf8').startsWith(original))
-    // A second UNKNOWN neither refunds this registration nor permits continuation.
     fs.writeFileSync(ledger, original)
     updateLedger(ledger, reserve('candidate:unknown', policy.operations[0].id, 'review-chapter'), options)
     updateLedger(ledger, { type: 'dispatch', attemptId: 'candidate:unknown' }, options)

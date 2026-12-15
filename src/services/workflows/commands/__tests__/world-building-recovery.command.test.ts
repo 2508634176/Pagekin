@@ -10,16 +10,13 @@ import {
   type ArchitectureProjectSnapshot,
 } from '../architecture.command'
 import { createWorkflowRuntimeDependencies, useFakeModelStream, type FakeGenerateStream } from './workflow-generation-runtime.fixture'
-import { clearProjectCustomPrompts, getBuiltinPromptTemplate, type PromptTemplate } from '../../../prompt-templates'
+import { getBuiltinPromptTemplate, type PromptTemplate } from '../../../prompt-templates'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
 
 const projectPath = 'C:\\novels\\世界观恢复测试'
 const otherProjectPath = 'C:\\novels\\另一本书'
-const projectSession = Object.freeze({
-  projectId: 'world-recovery',
-  leaseId: 'lease-world-recovery',
-  projectPath,
-})
+let opened = 0
+let projectSession: Readonly<{ projectId: string; leaseId: string; projectPath: string }>
 const premise = '群山围绕的盆地每逢冬至会浮现倒悬古城，年轻测绘师必须查明记忆税令的真相，同时保护沿岸聚落。'.repeat(2)
 const novelConfig: ArchitectureProjectSnapshot['novelConfig'] = {
   writingLanguage: 'zh-CN',
@@ -154,6 +151,8 @@ beforeEach(() => {
   formalWorldbuilding = '# 世界观\n\n作者已经确认的完整世界观。'
   formalWrites = []
   partialWriteCount = 0
+  opened += 1
+  projectSession = Object.freeze({ projectId: 'world-recovery', leaseId: `lease-world-recovery-${opened}`, projectPath })
   useProjectStore.setState({
     currentProject: {
       id: projectSession.projectId,
@@ -172,7 +171,6 @@ afterEach(() => {
   useLLMStore.setState({ defaultModelId: originalDefaultModelId })
   useFakeModelStream.setState({ generateStream: originalGenerateStream })
   useProjectStore.setState({ currentProject: null })
-  clearProjectCustomPrompts()
 })
 
 describe('GenerateWorldBuildingCommand 截断恢复', () => {
@@ -250,7 +248,7 @@ describe('GenerateWorldBuildingCommand 截断恢复', () => {
       createWorkflowRuntimeDependencies(),
       { resumeWorldBuilding: true, resumeHandle: { projectId: projectSession.projectId, epoch: projectSession.leaseId, rootActionId: '合成恢复根', runId: '合成恢复运行' } },
     ).execute({ step: {}, context: { ...context(), data: {} }, callbacks: callbacks() }))
-      .rejects.toThrow('旧候选不能接着生成')
+      .rejects.toThrow('旧候选不能接着写')
 
     expect(resumeCalls).not.toHaveBeenCalled()
     expect(recoverableWorldBuildingCandidate(partialFile)).toBe(savedCandidate)
@@ -316,12 +314,26 @@ describe('GenerateWorldBuildingCommand 截断恢复', () => {
 
     await expect(new GenerateWorldBuildingCommand(snapshot, createWorkflowRuntimeDependencies())
       .execute({ step: {}, context: context(), callbacks: callbacks() }))
-      .rejects.toThrow('模型请求失败')
+      .rejects.toThrow('原因：AI 模型出错了')
 
     expect(requestStartWrites).toEqual([0, 1])
     expect(recoverableWorldBuildingCandidate(partialFile)).toBe('已收到的世界观首段。')
     expect(formalWorldbuilding).toBe(original)
     expect(formalWrites).toHaveLength(0)
+  })
+
+  it('续写请求网络失败时英文说明按码给出原因，码仍是请求失败', async () => {
+    installResponses([
+      { content: '已收到的世界观首段。', finishReason: 'length' },
+      { error: '网络连接中断' },
+    ])
+    const failure = await new GenerateWorldBuildingCommand(snapshot, createWorkflowRuntimeDependencies())
+      .execute({ step: {}, context: { ...context(), uiLocale: 'en-US', interfaceLocale: shown('en-US') }, callbacks: callbacks() })
+      .catch((error: unknown) => error)
+
+    expect(failure).toBeInstanceOf(WorldBuildingResumeAvailableError)
+    expect((failure as Error).message).toBe('The worldbuilding is unfinished; your saved one is unchanged. You can continue from here. Reason: The AI model failed. Test its connection in Settings > AI models.')
+    expect((failure as WorldBuildingResumeAvailableError).code).toBe('PROVIDER_REQUEST_FAILED')
   })
 
   it('新工作流上下文可从持久化候选恢复并在成功后清除候选', async () => {
@@ -391,7 +403,7 @@ describe('GenerateWorldBuildingCommand 截断恢复', () => {
 
     await expect(new GenerateWorldBuildingCommand(snapshot, createWorkflowRuntimeDependencies())
       .execute({ step: {}, context: context(), callbacks: callbacks() }))
-      .rejects.toThrow('故事前提、小说配置、角色图谱或模板变了')
+      .rejects.toThrow('中途改过设定，世界观没有替换')
 
     expect(formalWorldbuilding).toBe(original)
     expect(formalWrites).toHaveLength(0)
@@ -418,7 +430,7 @@ describe('GenerateWorldBuildingCommand 截断恢复', () => {
       createWorkflowRuntimeDependencies(),
       { resumeWorldBuilding: true, resumeHandle: { projectId: projectSession.projectId, epoch: projectSession.leaseId, rootActionId: '合成恢复根', runId: '合成恢复运行' } },
     ).execute({ step: {}, context: { ...context(), data: {} }, callbacks: callbacks() }))
-      .rejects.toThrow('旧候选不能接着生成')
+      .rejects.toThrow('旧候选不能接着写')
 
     expect(resumeCalls).not.toHaveBeenCalled()
     expect(recoverableWorldBuildingCandidate(partialFile)).toBe(savedCandidate)

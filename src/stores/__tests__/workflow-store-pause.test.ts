@@ -5,6 +5,11 @@ import { globalEventBus } from '../../shared/event-bus'
 import { useProjectStore } from '../project-store'
 import { useLocaleStore } from '../locale-store'
 import { createBoundedCompletionError } from '../../services/workflows/bounded-completion'
+import { shown } from '../../i18n/__tests__/shown-locale'
+import { authorError, failureText } from '../../i18n/app-errors'
+import { translate } from '../../i18n/core'
+import { runFailure } from '../../components/run/run-failure'
+import { note } from '../../shared/failure'
 import { PromptBudgetExceededError } from '../../services/generation/generation-harness'
 import { SourceDraftChangedError } from '../../services/workflows/source-draft-changed'
 import { WorkflowCancelledError } from '../../services/workflows/workflow-cancellation'
@@ -20,7 +25,6 @@ function frozenSession(leaseId = 'lease-test-project') {
 }
 
 beforeEach(() => {
-  // 工作流夹具显式提供桌面桥接；未知调用仍拒绝，避免掩盖真实 IPC 缺失。
   vi.stubGlobal('window', {
     aiNovelAPI: {
       invoke: vi.fn(async (channel: string) => {
@@ -37,9 +41,6 @@ beforeEach(() => {
     history: [],
     globalLogs: [],
     waitingRuns: {},
-    currentRun: null,
-    waitingForConfirm: false,
-    waitingAfterStepIndex: -1,
   })
   useProjectStore.setState({
     currentProject: {
@@ -59,7 +60,7 @@ describe('workflow pause at a safe step boundary', () => {
     const pending = useWorkflowStore.getState().startWorkflow({
       runId: 'explicit-adoption', type: 'architecture_generation', title: '采用角色候选', projectPath,
       projectSession: frozenSession(),
-      steps: [{ name: '采用', description: '确认后采用', executor, requiresConfirmation: true }],
+      steps: [{ name: { key: 'chapter.draft' }, executor, requiresConfirmation: true }],
     })
     await vi.waitFor(() => expect(useWorkflowStore.getState().waitingRuns['explicit-adoption']?.waitingForConfirm).toBe(true))
     expect(executor).not.toHaveBeenCalled()
@@ -76,9 +77,9 @@ describe('workflow pause at a safe step boundary', () => {
     const pending = useWorkflowStore.getState().startWorkflow({
       runId: 'cancel-adoption', type: 'architecture_generation', title: '采用角色候选', projectPath,
       projectSession: frozenSession(),
-      steps: [{ name: '生成完成', description: '主运行已结束本次物理请求', executor: async (_step, context) => {
+      steps: [{ name: { key: 'chapter.draft' }, executor: async (_step, context) => {
         context.requestMainGenerationCancellation = cancelMain
-      } }, { name: '采用', description: '确认后采用', executor, requiresConfirmation: true }],
+      } }, { name: { key: 'chapter.draft' }, executor, requiresConfirmation: true }],
     })
     await vi.waitFor(() => expect(useWorkflowStore.getState().waitingRuns['cancel-adoption']?.waitingForConfirm).toBe(true))
     useWorkflowStore.getState().cancelWorkflow('cancel-adoption')
@@ -99,7 +100,7 @@ describe('workflow pause at a safe step boundary', () => {
       title: 'First import',
       projectPath,
       projectSession: frozenSession(),
-      steps: [{ name: 'first', description: 'first', executor: firstExecutor }],
+      steps: [{ name: { key: 'chapter.draft' }, executor: firstExecutor }],
     })
 
     await vi.waitFor(() => expect(firstExecutor).toHaveBeenCalledOnce())
@@ -109,7 +110,7 @@ describe('workflow pause at a safe step boundary', () => {
       title: 'Duplicate import',
       projectPath,
       projectSession: frozenSession('wrong-lease'),
-      steps: [{ name: 'duplicate', description: 'duplicate', executor: secondExecutor }],
+      steps: [{ name: { key: 'chapter.draft' }, executor: secondExecutor }],
     })
 
     expect(duplicateId).toBe('same-import-run')
@@ -133,7 +134,7 @@ describe('workflow pause at a safe step boundary', () => {
       title,
       projectPath,
       projectSession: frozenSession(),
-      steps: [{ name: 'import', description: 'import', executor }],
+      steps: [{ name: { key: 'chapter.draft' }, executor }],
     })
 
     await useWorkflowStore.getState().startWorkflow(definition('First attempt', async () => {
@@ -200,11 +201,11 @@ describe('workflow pause at a safe step boundary', () => {
       onCancelRequested: requested,
       onCancelledAtBoundary: finalized,
       steps: [
-        { name: 'one', description: 'one', executor: async (_step, context) => {
+        { name: { key: 'chapter.draft' }, executor: async (_step, context) => {
           context.requestMainGenerationCancellation = cancelGeneration
           await blocked
         } },
-        { name: 'two', description: 'two', executor: boundary },
+        { name: { key: 'chapter.draft' }, executor: boundary },
       ],
     })
     await vi.waitFor(() => expect(useWorkflowStore.getState().activeRuns[0]?.steps[0]?.status).toBe('running'))
@@ -224,7 +225,6 @@ describe('workflow pause at a safe step boundary', () => {
     expect(terminal).toHaveBeenCalledOnce()
     expect(cancelGeneration).not.toHaveBeenCalled()
     expect(finalized).not.toHaveBeenCalled()
-    // 导入被作者取消：停在已保存进度处的那一步和整次运行都记已取消，不记失败（与其他入口同源）。
     const finished = useWorkflowStore.getState().history[0]
     expect(finished).toMatchObject({ id: 'durable-cancel-run', status: 'cancelled' })
     expect(finished.steps.map(step => step.status)).toEqual(['completed', 'cancelled'])
@@ -241,8 +241,8 @@ describe('workflow pause at a safe step boundary', () => {
       runId: 'cancelled-batch', type: 'batch_generate', title: '批量草稿待审 · 第 3 至 4 章', projectPath,
       projectSession: frozenSession(),
       steps: [
-        { name: '第 3 章', description: '', executor: async () => new Promise<void>(resolve => { finishStep = resolve }) },
-        { name: '第 4 章', description: '', executor: second },
+        { name: { key: 'chapter.draft' }, executor: async () => new Promise<void>(resolve => { finishStep = resolve }) },
+        { name: { key: 'chapter.draft' }, executor: second },
       ],
     })
     await vi.waitFor(() => expect(finishStep).toBeTypeOf('function'))
@@ -260,7 +260,6 @@ describe('workflow pause at a safe step boundary', () => {
     expect(useWorkflowStore.getState().history[0]).toMatchObject({ id: 'cancelled-batch', status: 'cancelled' })
   })
 
-  // 批量创作、单章写作、审稿、修稿、定稿都走同一个步骤循环；执行器看到取消后要么照常返回，要么抛出自己的「已取消」。
   it.each([
     ['批量创作', 'batch_generate', 'returns'],
     ['批量创作', 'batch_generate', 'throws'],
@@ -271,7 +270,7 @@ describe('workflow pause at a safe step boundary', () => {
     const completion = useWorkflowStore.getState().startWorkflow({
       runId: 'cancel-mid-step', type, title: '第 3 章 · 写稿', projectPath,
       projectSession: frozenSession(),
-      steps: [{ name: '写稿', description: '', executor: async (_step, context) => {
+      steps: [{ name: { key: 'chapter.draft' }, executor: async (_step, context) => {
         await new Promise<void>(resolve => { release = resolve })
         if (exit === 'throws' && context.cancelled) throw new WorkflowCancelledError('批量创作已取消')
       } }],
@@ -284,7 +283,7 @@ describe('workflow pause at a safe step boundary', () => {
     const finished = useWorkflowStore.getState().history[0]
     expect(finished).toMatchObject({ id: 'cancel-mid-step', status: 'cancelled' })
     expect(finished.steps[0]).toMatchObject({ status: 'cancelled' })
-    expect(finished.steps[0].error).toBeUndefined()
+    expect(finished.steps[0].failure).toBeUndefined()
     expect(useWorkflowStore.getState().globalLogs.filter(log => log.level === 'error')).toEqual([])
   })
 
@@ -292,12 +291,13 @@ describe('workflow pause at a safe step boundary', () => {
     const completion = useWorkflowStore.getState().startWorkflow({
       runId: 'real-failure', type: 'chapter_creation', title: '第 3 章 · 写稿', projectPath,
       projectSession: frozenSession(),
-      steps: [{ name: '写稿', description: '', executor: async () => { throw new Error('模型服务不可用') } }],
+      steps: [{ name: { key: 'chapter.draft' }, executor: async () => { throw new Error('模型服务不可用') } }],
     })
     await completion
     const finished = useWorkflowStore.getState().history[0]
     expect(finished).toMatchObject({ status: 'failed' })
-    expect(finished.steps[0]).toMatchObject({ status: 'failed', error: '模型服务不可用' })
+    expect(finished.steps[0]).toMatchObject({ status: 'failed' })
+    expect(finished.steps[0]).not.toHaveProperty('error')
     expect(useWorkflowStore.getState().globalLogs.some(log => log.level === 'error')).toBe(true)
   })
   it('freezes the project writing language into both the run and command context', async () => {
@@ -316,8 +316,7 @@ describe('workflow pause at a safe step boundary', () => {
       projectPath,
       projectSession: frozenSession(),
       steps: [{
-        name: 'write',
-        description: 'capture context',
+        name: { key: 'chapter.draft' },
         executor: async (_step, context) => {
           observedLanguages.push(context.writingLanguage)
           const current = useProjectStore.getState().currentProject!
@@ -363,8 +362,7 @@ describe('workflow pause at a safe step boundary', () => {
         projectPath,
         projectSession: frozenSession(),
         steps: [{
-          name: 'capture',
-          description: 'capture frozen language seams',
+          name: { key: 'chapter.draft' },
           executor: async (_step, context) => {
             observed.push({
               writingLanguage: context.writingLanguage,
@@ -411,8 +409,7 @@ describe('workflow pause at a safe step boundary', () => {
       projectPath,
       projectSession: frozenSession(),
       steps: [{
-        name: 'capture',
-        description: 'capture the run locale across an interface switch',
+        name: { key: 'chapter.draft' },
         executor: async (_step, context) => {
           observed.push(context.uiLocale)
           useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
@@ -436,13 +433,11 @@ describe('workflow pause at a safe step boundary', () => {
       projectSession: frozenSession(),
       steps: [
         {
-          name: 'Chapter one',
-          description: 'first step',
+          name: { key: 'chapter.draft' },
           executor: async () => new Promise<void>(resolve => { finishFirstStep = resolve }),
         },
         {
-          name: 'Chapter two',
-          description: 'second step',
+          name: { key: 'chapter.draft' },
           executor: async () => undefined,
         },
       ],
@@ -459,7 +454,7 @@ describe('workflow pause at a safe step boundary', () => {
 
     const messages = useWorkflowStore.getState().globalLogs.map(entry => entry.message).join('\n')
     expect(messages).toContain('[Started] Workflow "Frozen UI copy" started')
-    expect(messages).toContain('[Running] [Frozen UI copy] Step: Chapter one')
+    expect(messages).toContain('[Running] [Frozen UI copy] Step: Draft chapter')
     expect(messages).toContain('[Pause requested] "Frozen UI copy" will pause after the current chapter')
     expect(messages).toContain('[Paused] Workflow "Frozen UI copy" paused after the current step')
     expect(messages).toContain('[Resumed] Workflow "Frozen UI copy" resumed')
@@ -476,8 +471,7 @@ describe('workflow pause at a safe step boundary', () => {
       projectPath,
       projectSession: frozenSession(),
       steps: [{
-        name: 'Draft',
-        description: 'draft step',
+        name: { key: 'chapter.draft' },
         executor: async () => new Promise<void>(resolve => { finishStep = resolve }),
       }],
     })
@@ -486,19 +480,18 @@ describe('workflow pause at a safe step boundary', () => {
 
     useLocaleStore.setState({ locale: 'zh-CN' })
     useWorkflowStore.getState().cancelWorkflow(runId)
-    expect(useWorkflowStore.getState().activeRuns[0]?.error)
-      .toBe('Cancellation requested; waiting for the current operation to exit safely.')
+    expect(useWorkflowStore.getState().activeRuns[0]).toMatchObject({ status: 'cancelling' })
     finishStep!()
     await completion
 
-    expect(useWorkflowStore.getState().history[0]?.error).toBe('Workflow was cancelled.')
+    expect(failureText(shown('en-US'), useWorkflowStore.getState().history[0]?.failure)).toBe('Workflow was cancelled.')
     const messages = useWorkflowStore.getState().globalLogs.map(entry => entry.message).join('\n')
     expect(messages).toContain('[Cancel requested] Waiting for the current operation to exit safely')
-    expect(messages).toContain('[Cancelled] [Frozen cancellation copy] Step: Draft — Workflow was cancelled.')
+    expect(messages).toContain('[Cancelled] [Frozen cancellation copy] Step: Draft chapter — Workflow was cancelled.')
     expect(messages).not.toMatch(/\[(?:取消|失败)\]/u)
   })
 
-  it('keeps the store failure wrapper in the launch UI locale while preserving the original error', async () => {
+  it('keeps the store failure wrapper in the launch UI locale and keeps the unmarked original out of the record', async () => {
     useLocaleStore.setState({ locale: 'en-US' })
 
     await useWorkflowStore.getState().startWorkflow({
@@ -507,8 +500,7 @@ describe('workflow pause at a safe step boundary', () => {
       projectPath,
       projectSession: frozenSession(),
       steps: [{
-        name: 'Draft',
-        description: 'draft step',
+        name: { key: 'chapter.draft' },
         executor: async () => {
           useLocaleStore.setState({ locale: 'zh-CN' })
           throw new Error('provider exploded')
@@ -516,14 +508,15 @@ describe('workflow pause at a safe step boundary', () => {
       }],
     })
 
-    expect(useWorkflowStore.getState().history[0]?.error).toBe('provider exploded')
+    expect(useWorkflowStore.getState().history[0]?.failure).toBeUndefined()
     const messages = useWorkflowStore.getState().globalLogs.map(entry => entry.message).join('\n')
-    expect(messages).toContain('[Failed] [Frozen failure copy] Step: Draft — provider exploded')
+    expect(messages).toContain(`[Failed] [Frozen failure copy] Step: Draft chapter — ${translate(shown('en-US'), 'error.unregisteredCode')}`)
+    expect(messages).not.toContain('provider exploded')
     expect(messages).not.toContain('[失败]')
   })
 
   it('copies a bounded terminal failure code to the failed step and run without changing its message', async () => {
-    const failure = createBoundedCompletionError('content_filter')
+    const failure = createBoundedCompletionError('content_filter', undefined, shown('zh-CN'))
 
     await useWorkflowStore.getState().startWorkflow({
       type: 'chapter_creation',
@@ -531,22 +524,22 @@ describe('workflow pause at a safe step boundary', () => {
       projectPath,
       projectSession: frozenSession(),
       steps: [{
-        name: '写稿',
-        description: '生成正文',
+        name: { key: 'chapter.draft' },
         executor: async () => { throw failure },
       }],
     })
 
     expect(useWorkflowStore.getState().history[0]).toMatchObject({
       status: 'failed',
-      error: 'AI 输出因内容限制而未完成，结果未被保存。',
+      failure: failure.failure,
       failureCode: 'content_filter',
       steps: [expect.objectContaining({
         status: 'failed',
-        error: 'AI 输出因内容限制而未完成，结果未被保存。',
+        failure: failure.failure,
         failureCode: 'content_filter',
       })],
     })
+    expect(failureText(shown('zh-CN'), useWorkflowStore.getState().history[0]?.failure)).toBe('AI 输出因内容限制而未完成，结果未被保存。')
   })
 
   it('preserves a stale-source error code on the failed step and final run', async () => {
@@ -560,20 +553,17 @@ describe('workflow pause at a safe step boundary', () => {
       projectPath,
       projectSession: frozenSession(),
       steps: [{
-        name: 'Refine',
-        description: 'Refine the draft',
+        name: { key: 'chapter.draft' },
         executor: async () => { throw failure },
       }],
     })
 
     expect(useWorkflowStore.getState().history[0]).toMatchObject({
       status: 'failed',
-      error: failure.message,
-      errorCode: 'SOURCE_DRAFT_CHANGED',
+      failure: { code: 'SOURCE_DRAFT_CHANGED' },
       steps: [expect.objectContaining({
         status: 'failed',
-        error: failure.message,
-        errorCode: 'SOURCE_DRAFT_CHANGED',
+        failure: { code: 'SOURCE_DRAFT_CHANGED' },
       })],
     })
   })
@@ -598,8 +588,7 @@ describe('workflow pause at a safe step boundary', () => {
       projectPath,
       projectSession: frozenSession(),
       steps: [{
-        name: '角色图谱',
-        description: '生成角色身份清单',
+        name: { key: 'chapter.draft' },
         executor: async () => { throw failure },
       }],
     })
@@ -614,10 +603,12 @@ describe('workflow pause at a safe step boundary', () => {
         promptBudgetReport: failure.report,
       })],
     })
-    expect(run?.error).toContain('提示词共 13,000 UTF-8 字节')
-    expect(run?.error).toContain('全局指导 12,020')
-    expect(run?.error).toContain('模型：model-a；结果码：PROMPT_BUDGET_EXHAUSTED')
-    expect(run?.error).not.toContain('知识库')
+    const reason = runFailure(run!, shown('zh-CN')).presentation.reason
+    expect(reason).toContain('提示词共 13,000 字节')
+    expect(reason).toContain('全局指导 12,020')
+    expect(reason).toContain('模型：model-a。')
+    expect(reason).not.toContain('PROMPT_BUDGET_EXHAUSTED')
+    expect(reason).not.toContain('知识库')
   })
 
   it('atomically replaces provisional output and reconciles it to the terminal step result', async () => {
@@ -628,8 +619,7 @@ describe('workflow pause at a safe step boundary', () => {
       projectPath,
       projectSession: frozenSession(),
       steps: [{
-        name: 'write',
-        description: 'stream and persist',
+        name: { key: 'chapter.draft' },
         executor: async (_step, _context, callbacks) => {
           callbacks.appendText('过期临时文本')
           expect(callbacks.replaceText).toBeTypeOf('function')
@@ -657,8 +647,7 @@ describe('workflow pause at a safe step boundary', () => {
       projectPath,
       projectSession: frozenSession(),
       steps: [{
-        name: 'write',
-        description: 'stream until cancelled',
+        name: { key: 'chapter.draft' },
         executor: async (_step, _context, callbacks) => {
           callbacksRef = callbacks
           callbacks.replaceText?.('取消前安全预览')
@@ -688,15 +677,15 @@ describe('workflow pause at a safe step boundary', () => {
       type: 'chapter_creation',
       title: 'Legacy workflow without a session',
       projectPath: 'C:\\test-project',
-      steps: [{ name: 'write', description: 'write', executor }],
+      steps: [{ name: { key: 'chapter.draft' }, description: 'write', executor }],
     } as unknown as WorkflowDefinition)
 
     expect(executor).not.toHaveBeenCalled()
     expect(useWorkflowStore.getState().history).toContainEqual(expect.objectContaining({
       id: runId,
       status: 'failed',
-      error: expect.stringContaining('冻结项目会话'),
     }))
+    expect(failureText(shown('zh-CN'), useWorkflowStore.getState().history.find(run => run.id === runId)?.failure)).toContain('冻结项目会话')
   })
 
   it('finishes the current step, pauses before the next one, and resumes without starting it early', async () => {
@@ -709,13 +698,11 @@ describe('workflow pause at a safe step boundary', () => {
       projectSession: frozenSession(),
       steps: [
         {
-          name: '第1章',
-          description: '当前章节',
+          name: { key: 'chapter.draft' },
           executor: async () => new Promise<void>((resolve) => { finishFirstStep = resolve }),
         },
         {
-          name: '第2章',
-          description: '下一章节',
+          name: { key: 'chapter.draft' },
           executor: secondStep,
         },
       ],
@@ -772,7 +759,7 @@ describe('workflow pause at a safe step boundary', () => {
       title: 'A project workflow',
       projectPath,
       projectSession: frozenSession(),
-      steps: [{ name: 'write', description: 'write', executor }],
+      steps: [{ name: { key: 'chapter.draft' }, executor }],
     })
 
     expect(executor).not.toHaveBeenCalled()
@@ -799,15 +786,15 @@ describe('workflow pause at a safe step boundary', () => {
       title: 'Older same-path workflow',
       projectPath,
       projectSession: frozenSession(),
-      steps: [{ name: 'write', description: 'write', executor }],
+      steps: [{ name: { key: 'chapter.draft' }, executor }],
     })
 
     expect(executor).not.toHaveBeenCalled()
     expect(useWorkflowStore.getState().history).toContainEqual(expect.objectContaining({
       id: runId,
       status: 'failed',
-      error: expect.stringContaining('冻结项目会话'),
     }))
+    expect(failureText(shown('zh-CN'), useWorkflowStore.getState().history.find(run => run.id === runId)?.failure)).toContain('冻结项目会话')
   })
 
   it('keeps a cancelling run active until its in-flight executor exits', async () => {
@@ -823,8 +810,7 @@ describe('workflow pause at a safe step boundary', () => {
       projectPath,
       projectSession: frozenSession(),
       steps: [{
-        name: 'write',
-        description: 'in-flight write',
+        name: { key: 'chapter.draft' },
         executor: async () => new Promise<void>((resolve) => { finishExecutor = resolve }),
       }],
     })
@@ -849,8 +835,8 @@ describe('workflow pause at a safe step boundary', () => {
     expect(useWorkflowStore.getState().history[0]).toMatchObject({
       id: runId,
       status: 'cancelled',
-      error: '工作流已取消',
     })
+    expect(failureText(shown('zh-CN'), useWorkflowStore.getState().history[0]?.failure)).toBe('工作流已取消')
     expect(completedPayloads).toHaveLength(0)
     unsubscribe()
   })
@@ -865,8 +851,7 @@ describe('workflow pause at a safe step boundary', () => {
       projectPath,
       projectSession: frozenSession(),
       steps: [{
-        name: '生成目录',
-        description: 'in-flight',
+        name: { key: 'chapter.draft' },
         executor: async (_step, context) => {
           seenLeases.push(context.projectSession?.leaseId ?? 'missing')
           await new Promise<void>((resolve) => { finishExecutor = resolve })
@@ -891,14 +876,13 @@ describe('workflow pause at a safe step boundary', () => {
     expect(seenLeases).toEqual(['lease-test-project'])
     expect(useWorkflowStore.getState().history[0]).toMatchObject({
       status: 'failed',
-      error: expect.stringContaining('项目会话已切换或失效'),
     })
+    expect(failureText(shown('zh-CN'), useWorkflowStore.getState().history[0]?.failure)).toContain('项目会话已切换或失效')
     expect(openResult).not.toHaveBeenCalled()
   })
 })
 
 describe('批量创作刚开始、写作 Skill 快照还在读取时，运行卡片上的按钮已经可点', () => {
-  /** 卡住写作 Skill 快照的读取：运行已经出现在运行侧页（有暂停、取消按钮），执行上下文还没就绪。 */
   function holdSkillSnapshot() {
     let release!: () => void
     const gate = new Promise<void>(resolve => { release = resolve })
@@ -917,8 +901,8 @@ describe('批量创作刚开始、写作 Skill 快照还在读取时，运行卡
       runId: 'early-batch', type: 'batch_generate', title: '批量草稿待审 · 第 3 至 4 章', projectPath,
       projectSession: frozenSession(),
       steps: [
-        { name: '第 3 章 · 生成草稿待审', description: '', executor: chapter3 },
-        { name: '第 4 章 · 生成草稿待审', description: '', executor: chapter4 },
+        { name: { key: 'batch.review-draft', params: { chapter: 3 } }, executor: chapter3 },
+        { name: { key: 'batch.review-draft', params: { chapter: 4 } }, executor: chapter4 },
       ],
     })
   }
@@ -972,7 +956,7 @@ describe('作者点了取消，但中止是真实错误造成的：仍记失败�
     const completion = useWorkflowStore.getState().startWorkflow({
       runId: 'cancel-window-failure', type, title: '第 5 章 · 写稿', projectPath,
       projectSession: frozenSession(),
-      steps: [{ name: '写稿', description: '', executor: async () => {
+      steps: [{ name: { key: 'chapter.draft' }, executor: async () => {
         await new Promise<void>(resolve => { release = resolve })
         throw error
       } }],
@@ -989,9 +973,8 @@ describe('作者点了取消，但中止是真实错误造成的：仍记失败�
     const storageFailure = Object.assign(new Error('章节草稿保存失败：磁盘空间不足'), { code: 'GENERATION_STORAGE_FAILED' })
     const finished = await cancelThenThrow(type, storageFailure)
 
-    expect(finished).toMatchObject({ status: 'failed', errorCode: 'GENERATION_STORAGE_FAILED' })
-    expect(finished.error).toContain('磁盘空间不足')
-    expect(finished.steps[0]).toMatchObject({ status: 'failed', errorCode: 'GENERATION_STORAGE_FAILED' })
+    expect(finished).toMatchObject({ status: 'failed', failure: { code: 'GENERATION_STORAGE_FAILED' } })
+    expect(finished.steps[0]).toMatchObject({ status: 'failed', failure: { code: 'GENERATION_STORAGE_FAILED' } })
     expect(errorLogs()).not.toEqual([])
   })
 
@@ -999,7 +982,7 @@ describe('作者点了取消，但中止是真实错误造成的：仍记失败�
     ['执行器看到取消后停下', new WorkflowCancelledError('批量创作已取消')],
     ['主进程生成被取消（码在 code 上）', Object.assign(new Error('生成请求已取消。'), { code: 'CANCELLED' })],
     ['主进程生成被取消（码就是消息，带调用通道前缀）', new Error("Error invoking remote method 'generation:advance': Error: GENERATION_WORKFLOW_CANCELLED")],
-    ['模型输出因取消没写完', createBoundedCompletionError('cancelled')],
+    ['模型输出因取消没写完', createBoundedCompletionError('cancelled', undefined, shown('zh-CN'))],
   ])('取消造成的中止（%s）：运行和这一步都记已取消', async (_shape, cancellation) => {
     const finished = await cancelThenThrow('batch_generate', cancellation)
 
@@ -1011,13 +994,12 @@ describe('作者点了取消，但中止是真实错误造成的：仍记失败�
   it('取消请求之后抛出的普通错误认不出是取消造成的，也记失败', async () => {
     const finished = await cancelThenThrow('chapter_creation', new Error('知识库索引写入失败'))
 
-    expect(finished).toMatchObject({ status: 'failed', error: '知识库索引写入失败' })
+    expect(finished).toMatchObject({ status: 'failed' })
     expect(finished.steps[0]).toMatchObject({ status: 'failed' })
   })
 })
 
 describe('写作 Skill 快照还在读取时作者点了取消', () => {
-  /** 卡住快照读取；放行后正常读完，给了 rejection 时读取以它被拒绝。 */
   function holdSkillSnapshot(rejection?: Error) {
     let release!: () => void
     const gate = new Promise<void>(resolve => { release = resolve })
@@ -1037,7 +1019,7 @@ describe('写作 Skill 快照还在读取时作者点了取消', () => {
     const completion = useWorkflowStore.getState().startWorkflow({
       runId: 'snapshot-cancel', type: 'batch_generate', title: '批量草稿待审 · 第 3 至 4 章', projectPath,
       projectSession: frozenSession(),
-      steps: [{ name: '第 3 章 · 生成草稿待审', description: '', executor }],
+      steps: [{ name: { key: 'batch.review-draft', params: { chapter: 3 } }, executor }],
     })
     await vi.waitFor(() => expect(useWorkflowStore.getState().activeRuns[0]?.status).toBe('running'))
     useWorkflowStore.getState().cancelWorkflow('snapshot-cancel')
@@ -1074,10 +1056,10 @@ describe('写作 Skill 快照还在读取时作者点了取消', () => {
   })
 
   it('快照读取本身失败了：即使作者点了取消，也记失败并写明原因', async () => {
-    const finished = await startAndCancelDuringSnapshot(holdSkillSnapshot(new Error('写作 Skill 绑定文件已损坏')))
+    const finished = await startAndCancelDuringSnapshot(holdSkillSnapshot(authorError(shown('zh-CN'), { note: note('写作 Skill 绑定文件已损坏', 'The writing Skill binding file is damaged.', '執筆スキルの関連付けファイルが破損しています。') })))
 
     expect(finished).toMatchObject({ id: 'snapshot-cancel', status: 'failed' })
-    expect(finished.error).toContain('写作 Skill 绑定文件已损坏')
+    expect(failureText(shown('zh-CN'), finished.failure)).toContain('写作 Skill 绑定文件已损坏')
     expect(errorLogs()).not.toEqual([])
   })
 
@@ -1091,7 +1073,7 @@ describe('写作 Skill 快照还在读取时作者点了取消', () => {
     const completion = useWorkflowStore.getState().startWorkflow({
       runId: 'snapshot-import-cancel', type: 'novel_import', title: '导入《旧稿》', projectPath,
       projectSession: frozenSession(), onCancelRequested: request.hook,
-      steps: [{ name: '解析', description: '', executor }],
+      steps: [{ name: { key: 'chapter.draft' }, executor }],
     })
     await vi.waitFor(() => expect(useWorkflowStore.getState().activeRuns[0]?.status).toBe('running'))
 
@@ -1123,7 +1105,7 @@ describe('写作 Skill 快照还在读取时作者点了取消', () => {
     const completion = useWorkflowStore.getState().startWorkflow({
       runId: 'snapshot-import-cancel', type: 'novel_import', title: '导入《旧稿》', projectPath,
       projectSession: frozenSession(), onCancelRequested: request.hook,
-      steps: [{ name: '解析', description: '', executor: vi.fn(async () => undefined) }],
+      steps: [{ name: { key: 'chapter.draft' }, executor: vi.fn(async () => undefined) }],
     })
     await vi.waitFor(() => expect(useWorkflowStore.getState().activeRuns[0]?.status).toBe('running'))
 
@@ -1132,7 +1114,7 @@ describe('写作 Skill 快照还在读取时作者点了取消', () => {
     await afterSeveralPolls()
     expect(switching.returned()).toBe(false)
 
-    request.fail(new Error('磁盘写入失败'))
+    request.fail(authorError(shown('zh-CN'), { note: note('磁盘写入失败', 'The disk write failed.', 'ディスクに書き込めませんでした。') }))
     await switching.done
     await completion
     expect(useWorkflowStore.getState().history[0]).toMatchObject({ id: 'snapshot-import-cancel', status: 'cancelled' })
@@ -1147,7 +1129,7 @@ describe('导入写到一半被切换作品取消，随后出了真实错误', (
     const completion = useWorkflowStore.getState().startWorkflow({
       runId: 'mid-step-import-cancel', type: 'novel_import', title: '导入《旧稿》', projectPath,
       projectSession: frozenSession(), onCancelRequested: request.hook,
-      steps: [{ name: '反推蓝图', description: '', executor: async () => {
+      steps: [{ name: { key: 'chapter.draft' }, executor: async () => {
         await new Promise<void>(resolve => { fail = resolve })
         throw Object.assign(new Error('章节蓝图保存失败：磁盘空间不足'), { code: 'GENERATION_STORAGE_FAILED' })
       } }],
@@ -1165,12 +1147,11 @@ describe('导入写到一半被切换作品取消，随后出了真实错误', (
     await switching.done
     await completion
     expect(useWorkflowStore.getState().history[0]).toMatchObject({
-      id: 'mid-step-import-cancel', status: 'failed', errorCode: 'GENERATION_STORAGE_FAILED',
+      id: 'mid-step-import-cancel', status: 'failed', failure: { code: 'GENERATION_STORAGE_FAILED' },
     })
   })
 })
 
-/** 导入的取消请求要落盘：hook 返回的 promise 由测试决定何时保存成功或失败。 */
 function heldCancellationRequest() {
   let save!: () => void
   let fail!: (error: Error) => void
@@ -1178,14 +1159,12 @@ function heldCancellationRequest() {
   return { hook, save: () => save(), fail: (error: Error) => fail(error) }
 }
 
-/** 切换作品前的等待：取消本作品全部运行，等活动列表里没有它们。 */
 function projectSwitchWait() {
   let returned = false
   const done = useWorkflowStore.getState().cancelProjectWorkflowsAndWait(projectPath).then(() => { returned = true })
   return { done, returned: () => returned }
 }
 
-/** 等待按 50ms 轮询活动列表；过几轮还没返回，就是在等。 */
 function afterSeveralPolls() {
   return new Promise<void>(resolve => setTimeout(resolve, 250))
 }

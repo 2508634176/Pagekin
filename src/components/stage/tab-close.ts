@@ -1,15 +1,28 @@
 import { discardAndCloseEditorTab } from '../../stores/editor-discard'
-import { useEditorStore } from '../../stores/editor-store'
+import { useEditorStore, type EditorTab } from '../../stores/editor-store'
+import type { useLocaleStore } from '../../stores/locale-store'
 import { useStageStore } from '../../stores/navigation/stage-store'
 import { useProjectStore } from '../../stores/project-store'
 import { captureProjectSession, isProjectSessionCurrent } from '../project-session-gate'
+import { commandLabel } from './shortcut-keys'
 
 export const STAGE_CONTENT_ID = 'stage-content'
 
-/**
- * 被关掉的标签带走了焦点（标签条可能随之收起），下一帧把焦点交给内容区，键盘不会落到页面之外。
- * 这一帧里焦点已经落到页面里别处（例如又打开了标签菜单）就不抢。
- */
+export function discardAdvice(tabs: readonly EditorTab[], text: ReturnType<typeof useLocaleStore.getState>['text']): { recoverability: string; cancelLabel: string } {
+  const copies = tabs.filter(tab => tab.unsavedCopy).length
+  const save = commandLabel('s')
+  if (copies > 0 && copies === tabs.length) return {
+    recoverability: text('丢弃后无法恢复。副本不能保存，想保留就先复制。', 'This cannot be undone. Copies cannot be saved, so copy what you want to keep first.', '破棄すると復元できません。コピーは保存できないため、残したい部分は先にコピーしてください。'),
+    cancelLabel: text('返回', 'Go back', '戻る'),
+  }
+  return {
+    recoverability: copies > 0
+      ? text(`丢弃后无法恢复。想保留就选「继续编辑」：副本先复制，其他的按 ${save} 保存。`, `This cannot be undone. To keep them, choose “Keep editing”, copy from the unsaved copies, and press ${save} to save the rest.`, `破棄した変更は復元できません。残すには「編集を続ける」を選び、未保存のコピーは内容をコピーし、ほかは${save}で保存してください。`)
+      : text(`丢弃后无法恢复。想保留就选「继续编辑」，再按 ${save} 保存。`, `This cannot be undone. Choose “Keep editing” and press ${save} to keep them.`, `破棄した変更は復元できません。残すには「編集を続ける」を選び、${save}で保存してください。`),
+    cancelLabel: text('继续编辑', 'Keep editing', '編集を続ける'),
+  }
+}
+
 function focusContent(): void {
   requestAnimationFrame(() => {
     const active = document.activeElement
@@ -18,7 +31,6 @@ function focusContent(): void {
   })
 }
 
-/** 关闭标签：没有未保存修改就直接关；有修改时先请作者确认放弃。标签条与 ⌘W / Ctrl W 都走这里。 */
 export function requestCloseTab(tabId: string): void {
   const tab = useEditorStore.getState().tabs.find(candidate => candidate.id === tabId)
   if (!tab || tab.pinned) return
@@ -42,10 +54,6 @@ export function cancelCloseTab(): void {
   useStageStore.setState({ closingTabId: null })
 }
 
-/**
- * 一次关几个标签（标签菜单的关闭其他、右侧、全部）：没有未保存修改的直接关，
- * 返回有未保存修改、要作者确认后才能放弃的那些。
- */
 export function closeCleanTabs(tabIds: readonly string[]): string[] {
   const editor = useEditorStore.getState()
   const dirty: string[] = []
@@ -59,7 +67,6 @@ export function closeCleanTabs(tabIds: readonly string[]): string[] {
   return dirty
 }
 
-/** 作者确认放弃后，丢掉这些标签的未保存修改并关掉；作品已换就什么也不做。 */
 export function discardAndCloseTabs(tabIds: readonly string[]): void {
   const session = captureProjectSession(useProjectStore.getState().currentProject)
   if (!session || !isProjectSessionCurrent(session)) return

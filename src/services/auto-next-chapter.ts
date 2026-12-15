@@ -1,19 +1,17 @@
 import type { ChapterWritePrefill } from '../stores/layout-store'
+import { filledBlueprintBridge, type BlueprintBridge } from '../shared/blueprint-bridge-fields'
 
-export interface NextChapterBlueprint {
+export interface NextChapterBlueprint extends BlueprintBridge {
   chapterNumber: number
   title: string
   role: string
   purpose: string
   keyEvents: string
   characters: string[]
+  suspenseHook?: string
   userGuidance: string
 }
 
-/**
- * 定稿后的自动操作只负责打开紧邻的、尚未开始的章节创作窗口。
- * 它不会直接调用模型，也不会覆盖已有草稿。
- */
 export function getAutoNextChapterPrefill(
   enabled: boolean,
   completedChapter: number,
@@ -30,6 +28,8 @@ export function getAutoNextChapterPrefill(
     purpose: blueprint.purpose,
     keyEvents: blueprint.keyEvents,
     characters: blueprint.characters.join('、'),
+    suspenseHook: blueprint.suspenseHook || '',
     userGuidance: blueprint.userGuidance || '',
+    ...filledBlueprintBridge(blueprint),
   }
 }

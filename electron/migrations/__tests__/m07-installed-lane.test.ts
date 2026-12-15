@@ -20,7 +20,6 @@ function finalize(db: Db, chapter: number, body: string): number {
   return draftId
 }
 
-/** v7 作品：第 1、3 章已定稿，第 2 章已被旧版硬删（只剩删除收据）。 */
 function v7WithHardDeletedMiddleChapter(): Db {
   const db = new Database(':memory:')
   db.pragma('foreign_keys=ON')
@@ -40,7 +39,6 @@ const objectType = (db: Db, name: string) => db.prepare('SELECT type FROM sqlite
 const managedTables = new Set<string>(LIVE_ROW_VIEWS.map(item => item.table))
 const managedViews = new Set<string>(LIVE_ROW_VIEWS.map(item => item.view))
 
-/** 每张表的外键目标与每个触发器挂的表；表名、视图、外键、触发器四者合起来就是 M07 改名后的形态。 */
 function managedShape(db: Db) {
   const objects = rows(db, "SELECT type,name,tbl_name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name")
   const foreignKeys = (db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
@@ -59,7 +57,7 @@ describe('installed M07 lane', () => {
         receipts: rows(db, 'SELECT * FROM chapter_deletion_operations'),
       }
       const result = migrateSchema(new SqliteSchemaAdapter(db), getDesktopMigrationRegistry(), 8)
-      expect(CURRENT_DESKTOP_SCHEMA_VERSION).toBe(11)
+      expect(CURRENT_DESKTOP_SCHEMA_VERSION).toBe(13)
       expect(result.completedSteps).toEqual(['M07'])
       const v8 = getDesktopMigrationRegistry().recognizedSchemas.filter(schema => schema.version === 8).map(schema => schema.fingerprint)
       expect(v8).toContain(sqliteSchemaFingerprint(db))
@@ -197,7 +195,6 @@ describe('M07 deletion columns and live views', () => {
   })
 })
 
-// G6：经外键挂在草稿上的表，要么本身改名为 _all 并在原名上有 live 视图，要么写明为什么暂不需要。
 const LIVE_VIEW_EXEMPT_TABLES: Readonly<Record<string, string>> = {
   annotation_history: '批注历史读取只通过 drafts live 视图定位父稿，删除章节后不显示',
   contents: '只按 id 读，id 取自 drafts、reviews、revisions 的行；本身没有章号与状态',
@@ -210,7 +207,6 @@ const LIVE_VIEW_EXEMPT_TABLES: Readonly<Record<string, string>> = {
   blueprint_continuity_suggestions: '挂在触发它的替换定稿上；读取须 JOIN finalization_outbox 视图，替换章进回收站后建议读不出，接受前还要比对蓝图哈希',
 }
 
-/** 从 drafts_all 与 contents 沿外键反向闭包出的表里，既没有 live 视图也没有豁免理由的。 */
 function uncoveredDraftDependents(db: Db): string[] {
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").pluck().all() as string[]
   const parents = new Map(tables.map(table => [table, db.prepare('SELECT "table" FROM pragma_foreign_key_list(?)').pluck().all(table) as string[]]))

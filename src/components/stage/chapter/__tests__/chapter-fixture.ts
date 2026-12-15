@@ -1,8 +1,10 @@
+import { useLLMStore } from '../../../../stores/llm-store'
 import { vi } from 'vitest'
 import type { ReplacementImpact } from '../../../../shared/chapter-reopen'
 import type { ContinuitySuggestionList } from '../../../../shared/blueprint-continuity-suggest'
 import type { DraftSourceDependency } from '../../../../shared/draft-source-dependency'
 import type { ModelProfile, ProjectData } from '../../../../shared/ipc-channels'
+import type { RecoveryCandidate } from '../../../../shared/recovery-candidate'
 import type { ReviewCycleProjection, ReviewFindingStatus } from '../../../../shared/review-cycle'
 import type { ChapterBlueprint } from '../../../../services/workflows/directory-workflow'
 
@@ -50,20 +52,15 @@ type Status = 'draft' | 'revised' | 'finalized' | 'superseded' | 'archived'
 
 interface Draft {
   id: number; chapterNumber: number; version: number; status: Status; content: string; createdAt: string; updatedAt: string
-  sourceDependencies?: DraftSourceDependency[]; dependenciesStale?: boolean
+  sourceDependencies?: DraftSourceDependency[]; dependenciesStale?: boolean; chapterTitle?: string
 }
 interface Review { id: number; baseDraftId: number; reviewIndex: number; content: string; source: Draft; createdAt: string }
 interface Revision {
   id: number; baseDraftId: number; revisionIndex: number; revisionType: 'refine' | 'review-fix'; status: 'pending' | 'merged' | 'discarded'
   content: string; source: Draft | null; createdAt: string; updatedAt: string
-  /** 修出它的审修循环来自恢复前；unbound 是存档时循环读坏被省略、修稿留着却没有循环。 */
   restoredHistory?: true; unbound?: true
 }
 
-/**
- * 一章的假数据库：草稿、审稿、修稿、复验周期与后处理，按主进程的通道语义回答。
- * 测试改它的状态来摆出各个阶段，再读 calls 里的写入断言界面交给了主进程什么。
- */
 export function createChapterBackend() {
   const state = {
     drafts: [] as Draft[],
@@ -81,10 +78,12 @@ export function createChapterBackend() {
     calls: [] as { channel: string; args: unknown[] }[],
     clock: 0,
     suggestions: null as ContinuitySuggestionList | null,
-    /** 接受时这些建议的蓝图已被改过，主进程判为过期。 */
     staleOnAccept: new Set<string>(),
+    blueprint: { ...BLUEPRINT } as ChapterBlueprint | null,
+    laterBlueprints: [] as ChapterBlueprint[],
+    batchChapters: new Set<number>(),
+    recoveryCandidates: [] as Pick<RecoveryCandidate, 'chapterNumber'>[],
   }
-  /** 和主进程 datetime('now') 同样写法的时间，每次写入往后走一秒，先后可比。 */
   const now = () => {
     state.clock += 1
     return `2026-10-13 21:${String(Math.floor(state.clock / 60)).padStart(2, '0')}:${String(state.clock % 60).padStart(2, '0')}`
@@ -92,7 +91,7 @@ export function createChapterBackend() {
   const meta = (draft: Draft) => ({
     id: draft.id, chapterNumber: draft.chapterNumber, version: draft.version, status: draft.status, source: 'write',
     wordCount: draft.content.length, createdAt: draft.createdAt, updatedAt: draft.updatedAt,
-    sourceDependencies: draft.sourceDependencies ?? [], dependenciesStale: draft.dependenciesStale ?? false,
+    sourceDependencies: draft.sourceDependencies ?? [], dependenciesStale: draft.dependenciesStale ?? false, ...(draft.chapterTitle ? { chapterTitle: draft.chapterTitle } : {}),
   })
   const source = (draft: Draft) => ({ id: draft.id, chapterNumber: draft.chapterNumber, version: draft.version, status: draft.status, content: draft.content })
   const revisionMeta = (revision: Revision) => ({ id: revision.id, baseDraftId: revision.baseDraftId, revisionIndex: revision.revisionIndex, revisionType: revision.revisionType,
@@ -103,8 +102,17 @@ export function createChapterBackend() {
   const invoke = vi.fn(async (channel: string, ...args: unknown[]): Promise<unknown> => {
     state.calls.push({ channel, args })
     switch (channel) {
-      case 'db:blueprint-get-all': return [BLUEPRINT]
-      case 'db:blueprint-get': return Number(args[0]) === BLUEPRINT.chapterNumber ? BLUEPRINT : null
+      case 'db:blueprint-get-all': return [state.blueprint, ...state.laterBlueprints].filter(Boolean)
+      case 'db:blueprint-get': return [state.blueprint, ...state.laterBlueprints].find(blueprint => blueprint?.chapterNumber === Number(args[0])) ?? null
+      case 'db:blueprint-set-title': {
+        const { chapterNumber, expectedTitle, title } = args[0] as { chapterNumber: number; expectedTitle: string; title: string }
+        if (state.batchChapters.has(chapterNumber)) return { success: true, status: 'batch' }
+        if (state.recoveryCandidates.some(candidate => candidate.chapterNumber === chapterNumber)) return { success: true, status: 'recovery' }
+        if (state.blueprint?.chapterNumber !== chapterNumber || state.blueprint.title !== expectedTitle) return { success: true, status: 'changed' }
+        state.blueprint = { ...state.blueprint, title }
+        return { success: true, status: 'updated' }
+      }
+      case 'db:recovery-candidate-list': return state.recoveryCandidates
       case 'db:draft-get-meta': { const draft = byId(args[0]); return draft ? meta(draft) : null }
       case 'db:draft-list': return state.drafts.filter(draft => draft.chapterNumber === Number(args[0])).map(meta)
       case 'db:draft-list-all': return state.drafts.map(meta)
@@ -155,7 +163,6 @@ export function createChapterBackend() {
         const mergedAt = now()
         Object.assign(draft, { content: request.mergedContent, status: 'revised', updatedAt: mergedAt })
         Object.assign(revision, { status: 'merged', updatedAt: mergedAt })
-        // 只有按审稿意见修出的稿属于复验周期；直接修稿合并不动周期，也不复验。
         const reviewFix = revision.revisionType === 'review-fix'
         if (reviewFix) setCycle(revision.baseDraftId, 'merge-committed')
         return { success: true, receipt: {
@@ -176,7 +183,7 @@ export function createChapterBackend() {
         const { chapterNumber, initialDraftId } = args[0] as { chapterNumber: number; initialDraftId?: number }
         await state.reopenGate
         const final = state.drafts.find(draft => draft.chapterNumber === chapterNumber && draft.status === 'finalized')
-        if (!final) return { success: false, error: 'CHAPTER_REOPEN_NOT_FINALIZED' }
+        if (!final) return { success: false, failure: { code: 'CHAPTER_REOPEN_NOT_FINALIZED' } }
         const open = state.drafts.find(draft => draft.chapterNumber === chapterNumber && draft.sourceDependencies?.some(dependency => 'chapterNumber' in dependency && dependency.chapterNumber === chapterNumber)
           && !['finalized', 'superseded', 'archived'].includes(draft.status))
         if (open) return { success: true, created: false, draftId: open.id, version: open.version }
@@ -200,6 +207,7 @@ export function createChapterBackend() {
         return { success: true, impact }
       }
       case 'db:character-get-all': return [{ id: 1 }]
+      case 'llm:list-models': return useLLMStore.getState().models
       case 'db:draft-authority-sequence': return { status: 'continuous', lastChapterNumber: 2, nextChapterNumber: 3, gaps: [], duplicateChapterNumbers: [], authorityFingerprint: 'e'.repeat(64) }
       case 'db:draft-get-finalized': return { chapterNumber: Number(args[0]) }
       case 'db:draft-get-max-finalized-chapter': return Math.max(0, ...state.drafts.filter(draft => draft.status === 'finalized').map(draft => draft.chapterNumber))
@@ -220,7 +228,6 @@ export function createChapterBackend() {
     state.drafts.push(draft)
     return draft
   }
-  /** 和主进程一样：AI 审稿开一个复验周期，修稿生成后为 generated，合并提交后为 merge-committed。 */
   function setCycle(draftId: number, revisionStatus: ReviewCycleProjection['revisionStatus']) {
     const review = state.reviews.find(candidate => candidate.baseDraftId === draftId && state.cycles.has(candidate.id))
     if (review) state.cycles.set(review.id, { ...state.cycles.get(review.id)!, revisionStatus })
@@ -231,10 +238,6 @@ export function createChapterBackend() {
     state.cycles.set(review.id, { cycleId: `cycle-${review.id}`, reviewId: review.id, revisionStatus: 'not-generated', recheckCount: 0, findings: [] })
     return review
   }
-  /**
-   * 和主进程一样：合并后的自动复验另存一份审稿（每项带 findingId，没有自己的复验周期），
-   * 逐项结果写回原审稿的周期，周期记为已复验。
-   */
   const addRecheck = (draft: Draft, review: Review, statuses: ReviewFindingStatus[]): Review => {
     state.cycles.set(review.id, { ...state.cycles.get(review.id)!, revisionStatus: 'merge-committed', recheckCount: 1, recheckDisposition: 'completed',
       findings: statuses.map((status, index) => ({ findingId: `finding-${index}`, reviewItemIndex: index, category: '', kind: 'literary' as const, status })) })

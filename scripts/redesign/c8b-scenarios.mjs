@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import * as chapterView from './pages/chapter-view.mjs'
 import { seedKeeperRelation } from './c6-scenarios.mjs'
 import { openChapter } from './f491-scenarios.mjs'
-import { appendSentence, finalizeReopened, reopen, trackOpenedSession, uiSession } from './reopen-scenarios.mjs'
+import { appendSentence, finalizeReopened, reopen } from './reopen-scenarios.mjs'
+import { trackOpenedSession, uiSession } from './opened-session.mjs'
 import { seedStageSample } from './scenarios.mjs'
 
-// 第 2 章替换后林岚和守塔人反目；第 4 章（有草稿）和第 6 章的蓝图还写两人是好友，其余章不提两人。
 const REPLACED_LINE = '守塔人当着全港的人撕了她父亲的地图，林岚从此和他反目成仇。'
 const NEW_RELATION = '反目成仇'
 const FRIENDLY = '林岚和守塔人是多年的好友，一起修好了雾钟'
@@ -76,7 +76,7 @@ async function blueprintOf(context, chapterNumber) {
 }
 
 export const C8B_SCENARIOS = {
-  'c8b-suggest-accept': { model: true, shell: 'stage', setup, run: async context => {
+  'c8b-suggest-accept': { model: true, setup, run: async context => {
     const section = await replaceChapterTwo(context)
     const measured = {
       cards: await section.locator('.stage-ch-suggest-card h3').allInnerTexts(),
@@ -103,7 +103,7 @@ export const C8B_SCENARIOS = {
     await context.shoot('c8b-2-accepted')
     return measured
   } },
-  'c8b-stale-after-edit': { model: true, shell: 'stage', setup, run: async context => {
+  'c8b-stale-after-edit': { model: true, setup, run: async context => {
     const section = await replaceChapterTwo(context)
     const session = await uiSession(context.app)
     const current = await blueprintOf(context, 6)
@@ -122,7 +122,7 @@ export const C8B_SCENARIOS = {
     await context.shoot('c8b-r2-stale-one-line')
     return measured
   } },
-  'c8b-ack-keeps-cards': { model: true, shell: 'stage', setup, run: async context => {
+  'c8b-ack-keeps-cards': { model: true, setup, run: async context => {
     const { page } = context
     const section = await replaceChapterTwo(context)
     await cardOf(section, 4).getByRole('button', { name: '不用', exact: true }).click()
@@ -146,7 +146,7 @@ export const C8B_SCENARIOS = {
     await context.shoot('c8b-r2-ack-keeps-cards')
     return measured
   } },
-  'c8b-postprocess-failed': { model: true, shell: 'stage', setup, run: async context => {
+  'c8b-postprocess-failed': { model: true, setup, run: async context => {
     const { page, fake } = context
     fake.breakCharacterState()
     await finalizeReplacement(context)

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { chooseProjectDirectoryGrant } from './project-directory-grant.mjs'
+import { ignoreFailure } from './lib/ignore-failure.mjs'
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
 import fs from 'node:fs'
@@ -60,7 +61,6 @@ async function invoke(page, channel, ...args) {
 }
 const productInputs = ['src', 'electron', 'public', 'build', 'package.json', 'pnpm-lock.yaml', 'vite.config.ts', 'tsconfig.json', 'electron-builder.json5']
 
-/** 安装包来源：打包之后产品输入没有再改（用例目录除外），两个哈希对得上。旧外壳时期的历史回执只记录，不再要求。 */
 function provenance() {
   const prior = fs.existsSync(priorPath) ? JSON.parse(fs.readFileSync(priorPath, 'utf8')) : null
   const testedSha = packageSourceSha
@@ -108,7 +108,6 @@ async function quit(app) {
     { code: 0, signal: null })
 }
 
-/* 纸墨外壳的书房：开始一栏有「新建作品」「打开作品」；书架上点封面只预览，概览里的「打开《书名》」才打开；当前作品在书房里仍是当前作品。 */
 async function home(page) {
   await stage.waitForStage(page)
   await stage.dismissMigrationNotice(page)
@@ -119,13 +118,11 @@ async function open(page, name) {
   await stage.openFromLibrary(page, name)
   await stage.waitForWork(page, name)
 }
-/** 预览这本书，再点概览里的「打开《书名》」；当前作品有未保存的修改时，随后出现处理未保存内容的确认。 */
 async function requestOpen(page, name) {
   await home(page)
   await stage.previewBook(page, name)
   await stage.overview(page, name).getByRole('button', { name: `打开《${name}》`, exact: true }).click()
 }
-/** 书房里用书的更多操作「回到作品」回到当前作品。 */
 async function backToWork(page, name) {
   await home(page)
   await stage.bookMenu(page, name, '回到作品')
@@ -162,7 +159,6 @@ function verifyNativeProjectGrants(calls) {
     return { purpose, senderId: choice.senderId, opaqueGrant: true, consumerMatched: true, projectId }
   })
 }
-/** 设定页的核心大纲是旧「小说配置」的创作想法；第 1 章正文在流程脊章节列表里打开。 */
 async function assertProjectFacts(page, projectPath, config, body) {
   assert.equal((await invoke(page, 'project:get-runtime-context')).activeProjectPath, projectPath)
   await stage.stageButton(page, '设定').click()
@@ -278,7 +274,7 @@ async function main() {
       assert.equal(saved.success, true, saved.error)
       const draft = await invoke(session.page, 'db:draft-create', { chapterNumber: 1, version: 1, source: 'write',
         content: fixtureBody[key], wordCount: fixtureBody[key].length }, projects[key], context)
-      assert.equal(draft.success, true, draft.error)
+      assert.equal(draft.success, true, draft.failure?.code)
     }
     const dbA = new Database(path.join(projects.a, '.ai-novel', 'project.db'), { fileMustExist: true })
     const coreOutline = () => dbA.prepare("SELECT core_outline FROM project_core WHERE id = 'main'").get().core_outline
@@ -330,7 +326,6 @@ async function main() {
       const beforeA = dbFacts(aDbPath)
       const beforeB = dbFacts(bDbPath)
       const bProjectHash = hash(path.join(projects.b, '.ai-novel', 'project.json'))
-      // 纸墨外壳里小说拆解在作品菜单的「小说拆解与仿写…」，打开的是同一个导入对话框。
       const openAuthorDialog = async () => {
         await stage.openWorkMenuItem(page, names.a, '小说拆解与仿写…')
         const dialog = page.getByRole('dialog')
@@ -351,7 +346,7 @@ async function main() {
       dialog = await openAuthorDialog()
       await dialog.getByTestId('import-source-choose').click()
       const invalidPickerEvidence = chooseNativeFile(invalidFile)
-      await dialog.getByText(/只有章节标题，没有可导入的正文/).waitFor({ state: 'visible', timeout: 30_000 })
+      await dialog.getByText(/有文件只有标题，没有正文/).waitFor({ state: 'visible', timeout: 30_000 })
       assert.deepEqual(dbFacts(aDbPath), beforeA)
       assert.deepEqual(dbFacts(bDbPath), beforeB)
       assert.equal(hash(invalidFile), invalidSha)
@@ -544,7 +539,6 @@ async function main() {
     await stage.previewBook(page, names.a)
     const previewA = stage.overview(page, names.a)
     assert.equal(await previewA.getByRole('button', { name: `打开《${names.a}》`, exact: true }).isVisible(), true)
-    // 只读预览不露正文：等统计格出现（预览已读完）再数，免得在读取中数到 0
     await previewA.getByLabel('统计', { exact: true }).waitFor({ state: 'visible' })
     assert.equal(await previewA.locator('blockquote').count(), 0, 'read-only preview exposed draft body')
     assert.equal((await invoke(page, 'project:get-runtime-context')).activeProjectPath, projects.b, 'preview switched the active project')
@@ -604,7 +598,7 @@ async function main() {
       await requestOpen(page, names.b)
       await decision(page, true)
       await page.getByRole('dialog', { name: '处理未保存内容' }).waitFor({ state: 'hidden' })
-      const saveError = page.getByRole('alertdialog', { name: '打开项目异常' })
+      const saveError = page.getByRole('alertdialog', { name: '打开作品异常' })
       await saveError.waitFor({ state: 'visible' })
       assert((await saveError.innerText()).includes('项目配置未能写入磁盘'), 'save failure was not visible to the author')
       await saveError.getByRole('button', { name: '确定' }).click()
@@ -647,11 +641,10 @@ async function main() {
         return result
       })
     }, projects.a)
-    // 回包要等后面的步骤做完才读；先挂一个空的 catch，超时时由下面的 await 抛出，不让进程因未处理的拒绝退出。
     const openReply = () => {
       const reply = page.waitForEvent('console', { timeout: 30_000,
         predicate: message => message.text().includes('[ipc-client.invoke] 调用完成: project:open') })
-      reply.catch(() => {})
+      void ignoreFailure('只防未处理的拒绝，等待方会照常收到同一错误', () => reply)
       return reply
     }
     try {
@@ -659,7 +652,6 @@ async function main() {
       await waitForOpenGate(session.app, 'aHeld')
       assert.equal((await invoke(page, 'project:get-runtime-context')).activeProjectPath, projects.a,
         'held A open did not commit in main process')
-      // A 还没回包时 B 仍是当前作品；书房里当前作品的按钮是「继续写作」，不会再打开一次，所以从 Ctrl K 重新打开 B，发出更新的打开请求。
       const newerReply = openReply()
       await stage.openFromPalette(page, names.b)
       await waitForOpenGate(session.app, 'bCommitted')
@@ -743,7 +735,6 @@ async function main() {
       window.webContents.setZoomFactor(1)
       return { windowSize: window.getSize(), contentSize: window.getContentSize(), zoomFactor: window.webContents.getZoomFactor() }
     })
-    // 纸墨书房里删除作品在当前作品封面的更多操作里，确认时要输入作品名。
     const deleteDialog = session.page.getByRole('dialog', { name: `删除《${names.b}》？` })
     const requestDelete = async () => {
       await home(session.page)
@@ -772,7 +763,6 @@ async function main() {
     pass('stage-delete-cancel', 'U01.A12', 'the current-book delete confirmation cancelled without changing B identity, configuration or draft')
 
     currentStep = 'U01.A12-denied'
-    // 用系统目录里的 whoami.exe：从 Git Bash 启动时 PATH 里先找到的是 coreutils 的 whoami，不认 /user。
     const whoami = path.join(process.env.SystemRoot || process.env.windir, 'System32', 'whoami.exe')
     const sid = execFileSync(whoami, ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' }).match(/"(S-1-[\d-]+)"\s*$/)?.[1]
     assert(sid, 'Windows user SID unavailable for the isolated ACL test')
@@ -795,7 +785,7 @@ async function main() {
         await deleteDialog.waitFor({ state: 'visible' })
         await deleteDialog.getByRole('textbox').fill(names.b)
         await deleteDialog.getByRole('button', { name: '删除作品', exact: true }).click()
-        const deleteError = session.page.getByRole('alertdialog', { name: '删除项目失败' })
+        const deleteError = session.page.getByRole('alertdialog', { name: '删除作品失败' })
         await deleteError.waitFor({ state: 'visible' })
         await deleteError.getByRole('button', { name: '确定' }).click()
         const captured = await session.app.evaluate(() => globalThis.__u01DeleteCapture.calls.at(-1))
@@ -815,12 +805,12 @@ async function main() {
       const crossProject = await invoke(session.page, 'project:delete', projects.a, projectIds.a, currentDeleteContext.leaseId, currentDeleteContext)
       assert.equal(crossProject.success, false)
       assert.equal(crossProject.directoryDeleted, false)
-      assert.match(crossProject.error, /删除目标不是当前项目根目录/)
+      assert.equal(crossProject.failure?.code, 'PROJECT_OPERATION_FAILED', '删除目标不是当前项目根目录：原因只进主进程日志')
       const staleContext = { ...currentDeleteContext, leaseId: 'expired-u01-fixture-lease' }
       const staleDelete = await invoke(session.page, 'project:delete', projects.b, projectIds.b, staleContext.leaseId, staleContext)
       assert.equal(staleDelete.success, false)
       assert.equal(staleDelete.directoryDeleted, false)
-      assert.match(staleDelete.error, /会话已失效/)
+      assert.match(staleDelete.failure?.code ?? '', /^PROJECT_SESSION_/, '过期会话按会话失效拒绝')
       await assertProjectFacts(session.page, projects.b, expectedBConfig, fixtureBody.b)
       assert.equal(hash(bProjectFile), bProjectFileHash)
       assert.equal(fs.existsSync(projects.a), true, 'cross-project delete removed A')
@@ -893,7 +883,7 @@ async function main() {
     if (session?.page && !session.page.isClosed()) await session.page.screenshot({ path: path.join(path.dirname(receiptPath), 'failure.png') }).catch(() => {})
     if (session) {
       const closed = await Promise.race([session.app.close().then(() => true).catch(() => false), new Promise(resolve => setTimeout(() => resolve(false), 5_000))])
-      if (!closed) { try { session.app.process()?.kill() } catch { /* already closed */ } }
+      if (!closed) await ignoreFailure('应用进程可能已退出', () => session.app.process()?.kill())
     }
     fs.writeFileSync(receiptPath, JSON.stringify({ outcome: 'FAIL', ...source, driverSha256, shelfScreenshot, deleteEntryScreenshot,
       failedStep: currentStep, steps, nativePickerEvidence, nativeProcessEvidence, error: String(error), diagnostic, modelRequests, rendererLogs: rendererLogs.slice(-20) }, null, 2))

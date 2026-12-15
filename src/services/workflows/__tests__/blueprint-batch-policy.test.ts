@@ -80,5 +80,6 @@ describe('blueprint batch policy', () => {
     expect(getBlueprintBatchAdvice('en-US')).toContain('at most 5 chapters')
     expect(getBlueprintBatchAdvice('en-US')).toContain('more time and API calls')
     expect(getBlueprintBatchAdvice('en-US', 200)).toContain('automatic splitting and recovery: up to 561')
+    expect(getBlueprintBatchAdvice('ja-JP', 7)).toBe('1つのまとまりは最大5章です。モデルの呼び出しは最低2回、自動分割と復元を含めて最大20回の見込みです。章数が多いほど時間と呼び出し回数が増え、出力上限に達すると自動でさらに分割します。')
   })
 })

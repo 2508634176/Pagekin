@@ -20,7 +20,7 @@ vi.mock('electron', () => ({
 
 import { registerOfficialHomepageController } from '../official-homepage-controller'
 
-const OFFICIAL_HOMEPAGE_URL = 'https://github.com/EthanYoQ/AI-Novel-Writer'
+const OFFICIAL_HOMEPAGE_URL = 'https://github.com/EthanYoQ/Pagekin'
 
 function handler(channel: string): IpcHandler {
   const registered = mocks.handlers.get(channel)
@@ -40,7 +40,7 @@ describe('official homepage controller', () => {
 
     await expect(handler('official-homepage:open')(
       {},
-      'https://github.com/EthanYoQ/AI-Novel-Writer/issues/25',
+      'https://github.com/EthanYoQ/Pagekin/issues/25',
     )).resolves.toEqual({ success: true })
 
     expect(mocks.openExternal).toHaveBeenCalledTimes(1)
@@ -52,7 +52,7 @@ describe('official homepage controller', () => {
 
     await expect(handler('official-homepage:open')({})).resolves.toMatchObject({
       success: false,
-      error: expect.any(String),
+      failure: { code: 'OFFICIAL_HOMEPAGE_OPEN_FAILED' },
     })
   })
 })

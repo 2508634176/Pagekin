@@ -9,6 +9,7 @@ import * as stage from './pages/stage.mjs'
 import { characterStateReply, finalizeChapter, openChapter } from './f491-scenarios.mjs'
 import { seedStageSample } from './scenarios.mjs'
 import { STAGE_SAMPLE } from './stage-sample.mjs'
+import { trackOpenedSession, uiSession } from './opened-session.mjs'
 
 const FIRST_EDIT = '她在堤脚多站了一会儿，直到潮水漫过最低的那道刻痕。'
 const REVISED_LINE = '林岚把那道刻痕的高度记进了测绘本。'
@@ -17,19 +18,6 @@ const directRevision = prompt => prompt.includes('以具体、克制的修改') 
 const SECOND_EDIT = '回到旧港时，她在地图背面记下了那道刻痕的高度。'
 const running = page => stage.root(page).locator('.stage-capsule:not([data-tone="ok"])')
 const ownNotice = (page, chapterNumber) => chapterView.view(page).locator('.pi-notice').filter({ hasText: `第 ${chapterNumber} 章已修改` })
-
-export async function trackOpenedSession(app) {
-  await app.evaluate(({ ipcMain }) => {
-    const handlers = ipcMain._invokeHandlers
-    const original = handlers.get('project:open')
-    if (typeof original !== 'function') throw new Error('project:open 未注册，记不下界面会话')
-    handlers.set('project:open', async (event, projectPath, ...rest) => {
-      const result = await original(event, projectPath, ...rest)
-      if (result?.success) globalThis.__driveOpened = { projectId: result.project.id, projectPath, leaseId: result.project.sessionLease }
-      return result
-    })
-  })
-}
 
 async function trackImpactLoads(app) {
   await app.evaluate(({ ipcMain }) => {
@@ -56,12 +44,6 @@ async function impactLoaded(app, page, since, chapterNumber) {
     await new Promise(resolve => setTimeout(resolve, 100))
   }
   await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
-}
-
-export async function uiSession(app) {
-  const session = await app.evaluate(() => globalThis.__driveOpened)
-  assert.ok(session?.leaseId, '记下了界面打开作品的会话')
-  return session
 }
 
 async function seedWithoutChapter4(context) {
@@ -134,7 +116,7 @@ async function readChapter(context, projectPath, chapterNumber) {
 }
 
 export const REOPEN_SCENARIOS = {
-  'reopen-refinalize': { model: true, shell: 'stage', setup: seedWithoutChapter4, run: async context => {
+  'reopen-refinalize': { model: true, setup: seedWithoutChapter4, run: async context => {
     const projectPath = context.samplePath
     context.fake.replyCharacterState(characterStateReply)
     context.fake.replyReview(directRevision)
@@ -259,7 +241,7 @@ export const REOPEN_SCENARIOS = {
     return observed
   } },
 
-  'reopen-refinalize-edited-txt': { model: true, shell: 'stage', setup: seedWithoutChapter4, run: async context => {
+  'reopen-refinalize-edited-txt': { model: true, setup: seedWithoutChapter4, run: async context => {
     const { page } = context
     const projectPath = context.samplePath
     context.fake.replyCharacterState(characterStateReply)
@@ -321,7 +303,7 @@ export const REOPEN_SCENARIOS = {
     return observed
   } },
 
-  'reopen-refinalize-cards-failed': { model: true, shell: 'stage', setup: seedWithoutChapter4, run: async context => {
+  'reopen-refinalize-cards-failed': { model: true, setup: seedWithoutChapter4, run: async context => {
     const { page } = context
     context.fake.replyCharacterState(characterStateReply)
     const observed = {}

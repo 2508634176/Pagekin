@@ -20,25 +20,29 @@ export const Demo: StoryObj = {
   render: () => (
     <div className="flex flex-wrap gap-3">
       <Button
-        variant="default"
+        variant="primary"
+        size="sm"
         onClick={() => toast.success('Document saved successfully')}
       >
         Success Toast
       </Button>
       <Button
-        variant="outline"
+        variant="secondary"
+        size="sm"
         onClick={() => toast.warning('Word count exceeds limit')}
       >
         Warning Toast
       </Button>
       <Button
-        variant="outline"
+        variant="secondary"
+        size="sm"
         onClick={() => toast.info('Tip: Use Ctrl+S to save')}
       >
         Info Toast
       </Button>
       <Button
-        variant="destructive"
+        variant="danger-solid"
+        size="sm"
         onClick={() => toast.error('Failed to connect to server')}
       >
         Error Toast

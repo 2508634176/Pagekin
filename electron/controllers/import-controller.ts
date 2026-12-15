@@ -1,4 +1,6 @@
-import { app, ipcMain } from 'electron'
+import { ignoreFailureSync } from '../../src/shared/ignore-failure'
+import { app } from 'electron'
+import { handle } from '../ipc/handle'
 import { showOpenDialogInLastDirectory } from '../utils/remembered-dialog'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
@@ -14,9 +16,12 @@ import {
 import { ImportSourceIdentityRepository } from '../repositories/import-source-identity-repository'
 import { loadApplicationImportSourceSecret } from '../services/import-source-identity-secret'
 import { mainText } from '../i18n'
-import { importErrorLocale, importRunLocale } from './import-run-failure'
-import { knownAppErrorMessage } from '../../src/i18n/app-errors'
+import { readFailureNote } from './external-file-read-failure'
+import { registeredErrorCode, wireNote } from '../../src/i18n/app-errors'
+import type { MessageKey } from '../../src/i18n/messages/en-US'
+import type { FailureCode, NoteParams, WireFailure } from '../../src/shared/failure'
 import {
+  MAX_TEXT_BYTES,
   windowsSafeFileSystem,
   type WindowsSafeFileSystem,
 } from '../security/windows-safe-file-system'
@@ -28,7 +33,6 @@ import type {
   ImportNovelFileSelectionRequest,
   ImportPurpose,
   ImportRunChapterInput,
-  ImportRunLocale,
   ImportSourceFileIdentity,
 } from '../../src/shared/import-run'
 import type { ProjectSessionContext } from '../../src/shared/ipc-channels'
@@ -44,35 +48,18 @@ import {
   extractEpubChapters,
 } from '../services/epub-extraction-service'
 
-/**
- * 导入小说控制器 — 处理文件选择与章节拆分
- *
- * 拆章策略按优先级顺序尝试匹配：
- * 1. 中文标准格式："第X章 标题" / "第X章：标题"
- * 2. 英文标准格式："Chapter X: Title"
- * 3. Markdown 标题格式："# 第X章 标题"
- * 如果所有正则均不命中，则将整个文件视为单章。
- */
-
-// ===== 拆章正则池 =====
-
-/** 中文"第X章"格式（支持中文数字和阿拉伯数字，冒号可有可无） */
 const RE_CN_CHAPTER = /^第[一二三四五六七八九十百千零\d]+章[\s：:·—-]*(.*)/
 
-/** 英文 "Chapter X" 格式 */
 const RE_EN_CHAPTER = /^Chapter\s+(\d+)[\s：:·—-]*(.*)/i
 
-/** Markdown 标题格式："# 第X章" 或 "## Chapter X" */
 const RE_MD_HEADING = /^#{1,3}\s+(?:第[一二三四五六七八九十百千零\d]+章|Chapter\s+\d+)[\s：:·—-]*(.*)/i
 
-/** 所有候选正则 */
 const CHAPTER_PATTERNS = [RE_CN_CHAPTER, RE_EN_CHAPTER, RE_MD_HEADING]
 
 const IMPORT_GRANT_TTL_MS = 5 * 60 * 1000
 
 export type ImportFileIdentityProvider = (filePath: string) => ImportSourceFileIdentity
 
-/** Raw identities never leave main-process memory; project storage only receives a salted HMAC. */
 function defaultFileIdentity(filePath: string): ImportSourceFileIdentity {
   const canonicalLocation = realpathSync.native(filePath)
   const stats = statSync(canonicalLocation, { bigint: true })
@@ -84,73 +71,59 @@ function defaultFileIdentity(filePath: string): ImportSourceFileIdentity {
   }
 }
 
-function text(zhCNText: string, enUSText: string): string {
-  return mainText(app.getLocale(), zhCNText, enUSText)
+function text(zhCNText: string, enUSText: string, jaJPText: string): string {
+  return mainText(app.getLocale(), zhCNText, enUSText, jaJPText)
 }
 
-function importText(locale: ImportRunLocale | undefined, zhCNText: string, enUSText: string): string {
-  return locale === 'en-US' ? enUSText : locale === 'zh-CN' ? zhCNText : text(zhCNText, enUSText)
+function selectedFileIdentity(fileIdentity: ImportFileIdentityProvider, filePath: string): ImportSourceFileIdentity {
+  try {
+    return fileIdentity(filePath)
+  } catch (error) {
+    const errno = (error as NodeJS.ErrnoException).code
+    throw errno === 'EPERM' || errno === 'EACCES' ? new Error('SECURE_FS_OPEN_FAILED') : error
+  }
 }
 
-function importSelectionErrorMessage(
-  error: unknown,
-  locale: ImportRunLocale | undefined,
-  limits: ImportResourceLimits,
-): string {
+function tooLargeForRemainingTotal(error: unknown, remainingBytes: number): unknown {
+  return remainingBytes < MAX_TEXT_BYTES && error instanceof Error && error.message === 'SECURE_FS_FILE_TOO_LARGE'
+    ? new Error('IMPORT_SOURCE_BYTES_EXCEEDED')
+    : error
+}
+
+type SelectionCopy = { key: MessageKey; params?: NoteParams }
+
+const FIXED_SELECTION_COPY: Record<string, SelectionCopy['key']> = {
+  EPUB_DRM_UNSUPPORTED: 'error.epubDrmUnsupported',
+  EPUB_EXPANSION_LIMIT: 'error.epubExpansionLimit',
+  EPUB_INVALID_ARCHIVE: 'error.epubInvalidArchive',
+}
+
+function selectionCopy(error: unknown, limits: ImportResourceLimits): SelectionCopy | undefined {
   const code = error instanceof Error ? error.message : ''
-  if (code === 'IMPORT_SOURCE_COUNT_EXCEEDED') {
-    return importText(
-      locale,
-      `所选文件数量超过导入上限（最多 ${limits.maxSourceFiles} 个）。`,
-      `The import source-file limit was exceeded (limit: ${limits.maxSourceFiles}).`,
-    )
+  const duplicate = /^AUTHOR_MANUSCRIPT_DUPLICATE_CHAPTER:(\d+)$/u.exec(code)
+  if (duplicate) return { key: 'error.authorManuscriptDuplicateChapter', params: { number: Number(duplicate[1]) } }
+  if (code === 'IMPORT_SOURCE_COUNT_EXCEEDED') return { key: 'error.importSourceCountExceeded', params: { max: limits.maxSourceFiles } }
+  if (code === 'IMPORT_SOURCE_BYTES_EXCEEDED') {
+    const megabytes = limits.maxTotalBytes / (1024 * 1024)
+    return Number.isInteger(megabytes)
+      ? { key: 'error.importSourceBytesExceededMb', params: { megabytes } }
+      : { key: 'error.importSourceBytesExceeded', params: { bytes: limits.maxTotalBytes } }
   }
-  if (code === 'IMPORT_SOURCE_BYTES_EXCEEDED' || code === 'SECURE_FS_FILE_TOO_LARGE') {
-    return importText(
-      locale,
-      `所选文件总大小超过导入上限（最多 ${limits.maxTotalBytes} 字节）。`,
-      `The import source-size limit was exceeded (limit: ${limits.maxTotalBytes} bytes).`,
-    )
-  }
-  if (code === 'IMPORT_CHAPTER_COUNT_EXCEEDED') {
-    return importText(
-      locale,
-      `拆分后的章节数超过导入上限（最多 ${limits.maxChapters} 章）。`,
-      `The import chapter limit was exceeded (limit: ${limits.maxChapters}).`,
-    )
-  }
-  if (code === 'EPUB_DRM_UNSUPPORTED') {
-    return importText(
-      locale,
-      '该 EPUB 受 DRM 或加密保护，无法导入。请使用无 DRM 的 EPUB 或文本文件。',
-      'This EPUB is DRM-protected or encrypted and cannot be imported. Use a DRM-free EPUB or text file.',
-    )
-  }
-  if (code === 'EPUB_EXPANSION_LIMIT') {
-    return importText(
-      locale,
-      '该 EPUB 的条目数或解压后内容超过安全上限，无法导入。',
-      'This EPUB exceeds the safe entry-count or expanded-content limit and cannot be imported.',
-    )
-  }
-  if (code === 'EPUB_INVALID_ARCHIVE') {
-    return importText(
-      locale,
-      'EPUB 文件已损坏，或缺少有效的 container.xml、OPF 与正文阅读顺序。',
-      'The EPUB is damaged or lacks a valid container.xml, OPF package, or textual reading order.',
-    )
-  }
-  // 导入运行与检查里作者能照做的码（#474 B1），例如文件检查过期、待确认的导入太多、补选的文件不一致。
-  const known = knownAppErrorMessage(importErrorLocale(importRunLocale(undefined, locale)), code)
-  if (known) return known
-  return importText(
-    locale,
-    '无法读取所选文件；请重新选择后再试。',
-    'Could not read the selected files. Please choose them again.',
-  )
+  const readFailure = readFailureNote(error)
+  if (readFailure) return readFailure
+  if (code === 'IMPORT_CHAPTER_COUNT_EXCEEDED') return { key: 'error.importChapterCountExceeded', params: { max: limits.maxChapters } }
+  return Object.hasOwn(FIXED_SELECTION_COPY, code) ? { key: FIXED_SELECTION_COPY[code] } : undefined
 }
 
-/** 中文数字到阿拉伯数字的映射 */
+function importSelectionFailure(error: unknown, limits: ImportResourceLimits): WireFailure {
+  const copy = selectionCopy(error, limits)
+  if (copy) return { code: 'IMPORT_SOURCE_SELECTION_FAILED', note: wireNote(copy.key, copy.params) }
+  const code = registeredErrorCode(error) as FailureCode | undefined
+  if (code) return { code }
+  console.error('[AI Novel IPC] dialog:select-novel-files 失败：', error)
+  return { code: 'IMPORT_SOURCE_SELECTION_FAILED' }
+}
+
 function chineseNumToArabic(str: string): number {
   const map: Record<string, number> = {
     '零': 0, '一': 1, '二': 2, '三': 3, '四': 4,
@@ -158,11 +131,9 @@ function chineseNumToArabic(str: string): number {
     '十': 10, '百': 100, '千': 1000,
   }
 
-  // 纯阿拉伯数字
   const n = parseInt(str)
   if (!isNaN(n)) return n
 
-  // 中文数字解析（支持"一百二十三"等简单组合）
   let result = 0
   let current = 0
   for (const ch of str) {
@@ -180,35 +151,28 @@ function chineseNumToArabic(str: string): number {
   return result + current
 }
 
-/** 从章节标题行提取章节号 */
 function extractChapterNumber(line: string): number {
-  // 尝试从"第X章"格式提取
   const cnMatch = line.match(/第([一二三四五六七八九十百千零\d]+)章/)
   if (cnMatch) return chineseNumToArabic(cnMatch[1])
 
-  // 尝试从"Chapter X"格式提取
   const enMatch = line.match(/Chapter\s+(\d+)/i)
   if (enMatch) return parseInt(enMatch[1])
 
   return 0
 }
 
-/** 检测一行是否是章节标题 */
 function isChapterHeading(line: string): boolean {
   const trimmed = line.trim()
   return CHAPTER_PATTERNS.some(re => re.test(trimmed))
 }
 
-/** 从章节标题行提取标题文字（去掉"第X章"前缀） */
 function extractTitle(line: string): string {
   const trimmed = line.trim()
   for (const re of CHAPTER_PATTERNS) {
     const match = trimmed.match(re)
     if (match) {
-      // 取最后一个捕获组（标题部分）
       const title = match[match.length - 1]?.trim()
       if (title) return title
-      // 如果标题为空，返回完整行
       return trimmed
     }
   }
@@ -234,7 +198,6 @@ function sourceMediaType(displayName: string): string {
   return extension === '.md' ? 'text/markdown' : 'text/plain'
 }
 
-/** 将单个文件内容拆分为章节数组 */
 function splitSingleFileContent(content: string, maxChapters: number): ParsedChapter[] {
   const lines = content.split('\n')
   const chapters: ParsedChapter[] = []
@@ -250,7 +213,6 @@ function splitSingleFileContent(content: string, maxChapters: number): ParsedCha
 
   for (const line of lines) {
     if (isChapterHeading(line)) {
-      // 保存上一个章节
       if (currentChapter) {
         autoNumber++
         const num = extractChapterNumber(currentChapter.headerLine) || autoNumber
@@ -264,19 +226,16 @@ function splitSingleFileContent(content: string, maxChapters: number): ParsedCha
           })
         }
       }
-      // 开始新章节
       currentChapter = { headerLine: line, lines: [] }
     } else if (currentChapter) {
       currentChapter.lines.push(line)
     } else {
-      // 在第一个章节标题之前的内容 → 创建前言/序章
       if (!currentChapter) {
         currentChapter = { headerLine: line, lines: [] }
       }
     }
   }
 
-  // 保存最后一个章节
   if (currentChapter) {
     autoNumber++
     const num = extractChapterNumber(currentChapter.headerLine) || autoNumber
@@ -294,7 +253,6 @@ function splitSingleFileContent(content: string, maxChapters: number): ParsedCha
   return chapters
 }
 
-/** 如果内容中没有匹配到任何章节标题，则整文件视为一章 */
 function hasChapterHeadings(content: string): boolean {
   const lines = content.split('\n')
   return lines.some(line => isChapterHeading(line))
@@ -319,9 +277,7 @@ export function registerImportController(
       || value > DEFAULT_IMPORT_RESOURCE_LIMITS[key]
     ) throw new Error('IMPORT_RESOURCE_LIMIT_INVALID')
   }
-  // Selection, bounded reading, and inspection are one main-process operation.
-  // The renderer receives only the final inspection token and safe display facts.
-  ipcMain.handle('dialog:select-novel-files', async (
+  handle('dialog:select-novel-files', async (
     event,
     request?: ImportPurpose | ImportNovelFileSelectionRequest,
     projectSession?: ProjectSessionContext,
@@ -354,11 +310,11 @@ export function registerImportController(
       }
       const result = await showOpenDialogInLastDirectory('import-source', {
         title: purpose === 'author-manuscript'
-          ? text('选择作者原稿文件', 'Choose author manuscript files')
-          : text('选择参考小说文件', 'Choose reference novel files'),
+          ? text('选择作者原稿文件', 'Choose author manuscript files', '作者の原稿ファイルを選択')
+          : text('选择参考小说文件', 'Choose reference novel files', '参考小説のファイルを選択'),
         filters: [
-          { name: text('小说文件', 'Novel files'), extensions: ['txt', 'md', 'text', 'epub'] },
-          { name: text('所有文件', 'All files'), extensions: ['*'] },
+          { name: text('小说文件', 'Novel files', '小説ファイル'), extensions: ['txt', 'md', 'text', 'epub'] },
+          { name: text('所有文件', 'All files', 'すべてのファイル'), extensions: ['*'] },
         ],
         properties: ['openFile', 'multiSelections'],
       })
@@ -369,11 +325,9 @@ export function registerImportController(
         throw new Error('IMPORT_SOURCE_COUNT_EXCEEDED')
       }
 
-      // Count, identity, stat, and aggregate-size preflight all complete before
-      // the first capability is allocated.
       let selectedBytes = 0
       const selected = result.filePaths.map(filePath => {
-        const identity = fileIdentity(filePath)
+        const identity = selectedFileIdentity(fileIdentity, filePath)
         const selectedSize = statSync(identity.canonicalLocation).size
         if (!Number.isSafeInteger(selectedSize) || selectedSize < 0) {
           throw new Error('IMPORT_SOURCE_SIZE_INVALID')
@@ -424,10 +378,6 @@ export function registerImportController(
         : undefined
       const resolvedIdentity = parsingContext?.resolvedIdentity
       const parsingRun = parsingContext?.parsingRun
-      // An ordinary selection may discover an unfinished run by source
-      // identity even when the renderer supplied a fresh run id and a changed
-      // UI locale. From this point onward, the durable run owns user-facing
-      // parsing copy as well as persisted failures.
       responseLocale = parsingRun?.locale ?? responseLocale
 
       let chapterCount = parsingRun?.completedChapters ?? 0
@@ -469,6 +419,7 @@ export function registerImportController(
           continue
         }
         let grantId = ''
+        const remainingBytes = limits.maxTotalBytes - consumedBytes
         try {
           const grant = grantService.issueFile({
             webContentsId: event.sender.id,
@@ -484,7 +435,6 @@ export function registerImportController(
             operation: 'read',
           })
           const sourceFileName = source.displayName
-          const remainingBytes = limits.maxTotalBytes - consumedBytes
           const isEpub = path.extname(sourceFileName).toLowerCase() === '.epub'
           let parsed: ParsedChapter[]
           let contentBytes: number
@@ -521,11 +471,9 @@ export function registerImportController(
               emptySourceFound = true
               if (parsingRun && opaqueSourceId) {
                 assertFrozenProject()
-                ImportRunRepository.failParsedSource(
-                  parsingRun.id,
-                  opaqueSourceId,
-                  importText(responseLocale, '所选来源文件为空', 'Selected source file is empty'),
-                )
+                ImportRunRepository.failParsedSource(parsingRun.id, opaqueSourceId, {
+                  code: 'IMPORT_SOURCE_SELECTION_FAILED', note: wireNote('error.importSelectionEmpty'),
+                })
               }
               continue
             }
@@ -548,15 +496,9 @@ export function registerImportController(
             titleOnlySourceFound = true
             if (parsingRun && opaqueSourceId) {
               assertFrozenProject()
-              ImportRunRepository.failParsedSource(
-                parsingRun.id,
-                opaqueSourceId,
-                importText(
-                  responseLocale,
-                  '所选来源文件只有章节标题，没有可导入的正文',
-                  'The selected source file contains chapter headings but no body text',
-                ),
-              )
+              ImportRunRepository.failParsedSource(parsingRun.id, opaqueSourceId, {
+                code: 'IMPORT_SOURCE_SELECTION_FAILED', note: wireNote('error.importSelectionTitleOnly'),
+              })
             }
             continue
           }
@@ -590,23 +532,16 @@ export function registerImportController(
             ImportRunRepository.commitParsedSource(parsingRun.id, opaqueSourceId, sourceChapters)
           }
           content = ''
-        } catch (error) {
-          let projectStillCurrent = false
-          try {
+        } catch (caught) {
+          const error = tooLargeForRemainingTotal(caught, remainingBytes)
+          const projectStillCurrent = ignoreFailureSync('Failed to confirm the import project is still current', () => {
             assertFrozenProject()
-            projectStillCurrent = true
-          } catch {
-            // A stale project session must not turn a read failure into a write
-            // against the newly active project's database.
-          }
+            return true
+          }) ?? false
           if (projectStillCurrent && parsingRun && opaqueSourceId
             && ImportRunRepository.parsedSourceStatus(parsingRun.id, opaqueSourceId) !== 'completed') {
             assertFrozenProject()
-            ImportRunRepository.failParsedSource(
-              parsingRun.id,
-              opaqueSourceId,
-              importSelectionErrorMessage(error, responseLocale, limits),
-            )
+            ImportRunRepository.failParsedSource(parsingRun.id, opaqueSourceId, importSelectionFailure(error, limits))
           }
           throw error
         } finally {
@@ -614,27 +549,9 @@ export function registerImportController(
         }
       }
 
-      if (emptySourceFound) {
-        const error = responseLocale === 'en-US'
-          ? 'One or more selected files are empty. Add novel text and choose the unfinished files again.'
-          : responseLocale === 'zh-CN'
-            ? '一个或多个所选文件为空。请补充小说正文后，重新选择未完成的文件。'
-            : text(
-                '一个或多个所选文件为空。请补充小说正文后，重新选择未完成的文件。',
-                'One or more selected files are empty. Add novel text and choose the unfinished files again.',
-              )
-        return { success: false, error }
-      }
-
-      if (titleOnlySourceFound) {
-        return {
-          success: false,
-          error: importText(
-            responseLocale,
-            '一个或多个所选文件只有章节标题，没有可导入的正文。请补充小说正文后，重新选择未完成的文件。',
-            'One or more selected files contain chapter headings but no body text. Add novel text and choose the unfinished files again.',
-          ),
-        }
+      if (emptySourceFound || titleOnlySourceFound) {
+        const key = emptySourceFound ? 'error.importSelectionEmpty' : 'error.importSelectionTitleOnly'
+        return { success: false, failure: { code: 'IMPORT_SOURCE_SELECTION_FAILED', note: wireNote(key) }, locale: responseLocale }
       }
 
       if (parsingRun) {
@@ -642,8 +559,6 @@ export function registerImportController(
         return { success: true, preparation: ImportRunRepository.finalizeParsing(parsingRun.id) }
       }
 
-      // Preview numbers are renderer-only. Stable global numbers are assigned
-      // later from (opaque source id, source-local chapter number) in SQLite.
       const numbered = inspectedChapters.map((ch, idx) => ({
         ...ch,
         number: purpose === 'author-manuscript' ? ch.number : idx + 1,
@@ -666,17 +581,7 @@ export function registerImportController(
       }
     } catch (error) {
       inspectionStore.revokeForWebContents(event.sender.id)
-      const message = error instanceof Error ? error.message : String(error)
-      const duplicateChapter = /^AUTHOR_MANUSCRIPT_DUPLICATE_CHAPTER:(\d+)$/u.exec(message)
-      return {
-        success: false,
-        error: duplicateChapter
-          ? text(
-              `作者原稿包含重复的第 ${duplicateChapter[1]} 章；请修正章节号后重新选择。`,
-              `The author manuscript contains duplicate Chapter ${duplicateChapter[1]}. Correct the chapter numbers and choose the files again.`,
-            )
-          : importSelectionErrorMessage(error, responseLocale, limits),
-      }
+      return { success: false, failure: importSelectionFailure(error, limits), locale: responseLocale }
     }
   })
 }

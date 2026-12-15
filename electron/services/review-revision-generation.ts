@@ -1,12 +1,15 @@
 import type Database from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
+import { ignoreFailureSync, parseJsonOrUndefined } from '../../src/shared/ignore-failure'
 import type { MainGenerationRunHandle, MainGenerationSnapshot } from '../../src/services/generation/generation-runtime'
-import type { BeginGenerationRequest } from '../../src/shared/generation-owner-contract'
+import type { BeginGenerationRequest, MaterialDecisionReceipt } from '../../src/shared/generation-owner-contract'
 import type { PrepareReviewRevisionRequest, PreparedReviewRevisionContext, ReviewGenerationCommitRequest,
-  RevisionGenerationCommitRequest, ReviewRevisionCommitReceipt, ReviewRevisionContext, ReviewRevisionRecovery } from '../../src/shared/review-revision-generation'
+  RevisionGenerationCommitRequest, ReviewRevisionCommitReceipt, ReviewRevisionContext, ReviewRevisionMaterials, ReviewRevisionRecovery } from '../../src/shared/review-revision-generation'
+import { reviewWordsPerChapter } from '../../src/shared/review-revision-generation'
 import { buildReviewGenerationReport, type ReviewReportVersion } from '../../src/shared/review-generation-report'
-import { buildReviewCycleRecheckReport, isNoopRevision, recheckCommitPolicy } from '../../src/shared/review-cycle'
+import { readReviewProof } from '../../src/shared/review-proof'
+import { buildReviewCycleRecheckReport, isNoopRevision, isReviewCycleRecheckVersion, recheckCommitPolicy } from '../../src/shared/review-cycle'
 import { countDraftUnits } from '../../src/shared/draft-units'
 import { assertMateriallyCompleteRevision } from '../../src/services/workflows/commands/refinement-completeness'
 import { GenerationRunRepository, textHash, type DurableGenerationRun } from '../repositories/generation-run-repository'
@@ -23,40 +26,42 @@ interface Effect {
 interface AttemptRow { attempt_id: string; run_id: string; usage_receipt_json: string }
 const handleOf = (run: DurableGenerationRun): MainGenerationRunHandle => ({ projectId: run.binding.projectId,
   epoch: run.binding.epoch, rootActionId: run.rootActionId, runId: run.runId })
-const contextHash = (context: ReviewRevisionContext) => textHash(JSON.stringify(context))
 
-/** 审稿或修稿的来源稿已进回收站。恢复列表跳过它，不算读取失败。 */
 export class ReviewSourceDeletedError extends Error {
   constructor() { super('GENERATION_REVIEW_SOURCE_DELETED') }
 }
 
-/** Admission contexts are disposable; recovery and formal-effect truth live in the existing run ledger. */
 export class ReviewRevisionGeneration {
   private readonly contexts = new Map<string, PreparedReviewRevisionContext>()
   constructor(private readonly db: Database.Database, private readonly runs: GenerationRunRepository,
     private readonly scope: { projectId: string; epoch: string }, private readonly assertCurrent: () => void) {}
 
-  private remember(context: ReviewRevisionContext, lineage: { parentRootActionId?: string; modelId?: string } = {}): PreparedReviewRevisionContext {
-    const prepared = { contextId: randomUUID(), context: structuredClone(context), ...lineage }
+  private remember(context: ReviewRevisionContext, materials: ReviewRevisionMaterials,
+    lineage: { parentRootActionId?: string; modelId?: string } = {}): PreparedReviewRevisionContext {
+    const prepared = { contextId: randomUUID(), context: structuredClone(context), materials: structuredClone(materials), ...lineage }
     if (this.contexts.size >= 64) this.contexts.delete(this.contexts.keys().next().value!)
     this.contexts.set(prepared.contextId, prepared)
     return structuredClone(prepared)
   }
-  private context(run: DurableGenerationRun): ReviewRevisionContext {
-    const context = run.binding.sourceManifest.reviewRevisionContext as ReviewRevisionContext | undefined
-    if (!context || context.version !== 1 || context.operation !== run.binding.sourceManifest.operation
-      || !REVIEW_REVISION_OPERATIONS.includes(context.operation)
-      || run.binding.sourceManifest.reviewRevisionContextHash !== contextHash(context)
-      || context.sourceHash !== textHash(context.source.content)
-      || !isDeepStrictEqual(run.binding.sourceManifest.authorInputs, [{ id: 'review-revision-context', text: JSON.stringify(context) }]))
+  private recapture(context: ReviewRevisionContext): ReviewRevisionMaterials {
+    const current = captureReviewRevisionContext(this.db, reviewRevisionRequest(context), this.scope.projectId, context)
+    if (!isDeepStrictEqual(context, current.frozen)) throw new Error('GENERATION_REVIEW_CONTEXT_CHANGED')
+    return current.materials
+  }
+  private proof(run: DurableGenerationRun): { context: ReviewRevisionContext; contextHash: string } {
+    const proof = readReviewProof(run.binding.sourceManifest, textHash)
+    if (proof.kind === 'absent' || proof.kind === 'unproven' || proof.context.operation !== run.binding.sourceManifest.operation
+      || !REVIEW_REVISION_OPERATIONS.includes(proof.context.operation))
       throw new Error('GENERATION_REVIEW_CONTEXT_UNPROVEN')
-    return context
+    return proof
+  }
+  private context(run: DurableGenerationRun): ReviewRevisionContext {
+    return this.proof(run).context
   }
   private attempts(runId?: string): AttemptRow[] {
     return (runId ? this.db.prepare('SELECT attempt_id,run_id,usage_receipt_json FROM generation_attempts WHERE run_id=? ORDER BY rowid').all(runId)
       : this.db.prepare('SELECT attempt_id,run_id,usage_receipt_json FROM generation_attempts ORDER BY rowid').all()) as AttemptRow[]
   }
-  /** Formal effects seal the proof they reference. Retrying their saved ACK remains read-only. */
   assertMutable(runId: string): void {
     if (this.attempts(runId).some(row => JSON.parse(row.usage_receipt_json)?.reviewRevisionEffect))
       throw new Error('GENERATION_REVIEW_ALREADY_SAVED')
@@ -82,12 +87,10 @@ export class ReviewRevisionGeneration {
     const context = this.context(run), { row, artifact } = this.proveArtifact(run, reference)
     if (context.recheck) {
       const attempt = this.attempts(run.runId).find(candidate => candidate.attempt_id === row.attempt_id)
-      let persistedVersion: 1 | 2 | undefined
-      try {
-        const receipt = attempt && JSON.parse(attempt.usage_receipt_json).reviewCycleRecheck
-        if (receipt?.version === 1 || receipt?.version === 2) persistedVersion = receipt.version
-      } catch { /* Invalid persisted receipts fail later proof checks; do not downgrade current policy. */ }
-      const policy = persistedVersion ? { ...context.recheck, version: persistedVersion } : recheckCommitPolicy(context.recheck)
+      const receipt = attempt && parseJsonOrUndefined(attempt.usage_receipt_json,
+        `Failed to parse review recheck receipt for run ${run.runId}, using current policy`) as { reviewCycleRecheck?: { version?: unknown } } | undefined
+      const version = receipt?.reviewCycleRecheck?.version
+      const policy = isReviewCycleRecheckVersion(version) ? { ...context.recheck, version } : recheckCommitPolicy(context.recheck)
       const built = buildReviewCycleRecheckReport(artifact.text, context.source.content, policy, context.uiLocale, reportVersion)
       return JSON.stringify({ summary: built.summary, items: built.items }, null, 2)
     }
@@ -100,10 +103,10 @@ export class ReviewRevisionGeneration {
     if (rows.length > 1) throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
     if (!rows[0]) return undefined
     const effect = JSON.parse(rows[0].usage_receipt_json).reviewRevisionEffect as Effect
-    const context = this.context(run), proof = this.proveArtifact(run, effect.artifact)
+    const { context, contextHash } = this.proof(run), proof = this.proveArtifact(run, effect.artifact)
     if (effect.reportVersion !== undefined && (effect.reportVersion !== 2 || effect.kind !== 'review'))
       throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
-    if (proof.row.attempt_id !== rows[0].attempt_id || effect.contextHash !== contextHash(context)
+    if (proof.row.attempt_id !== rows[0].attempt_id || effect.contextHash !== contextHash
       || effect.kind !== (context.operation === 'review-chapter' ? 'review' : 'revision')) throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
     const row = effect.kind === 'review' ? ReviewRepository.getFull(effect.id, this.db) : RevisionRepository.getFull(effect.id, this.db)
     const index = row && ('reviewIndex' in row ? row.reviewIndex : row.revisionIndex)
@@ -158,8 +161,8 @@ export class ReviewRevisionGeneration {
   prepare(request: PrepareReviewRevisionRequest): PreparedReviewRevisionContext {
     this.assertCurrent()
     return this.db.transaction(() => {
-      const context = captureReviewRevisionContext(this.db, request, this.scope.projectId)
-      return this.remember(context, this.parent(context))
+      const { frozen, materials } = captureReviewRevisionContext(this.db, request, this.scope.projectId)
+      return this.remember(frozen, materials, this.parent(frozen))
     })()
   }
   admit(selection: BeginGenerationRequest): PreparedReviewRevisionContext | undefined {
@@ -181,11 +184,9 @@ export class ReviewRevisionGeneration {
       || !isDeepStrictEqual(selection.authorInputs, [{ id: 'review-revision-context', text: JSON.stringify(context) }])
       || (prepared.parentRootActionId !== undefined && selection.parentRootActionId !== prepared.parentRootActionId)
       || (prepared.parentRootActionId === undefined && selection.parentRootActionId !== undefined)
-      // The confirmed review proves lineage, not the model choice of a new revision stage.
       || !context.confirmation && prepared.modelId && selection.modelId !== prepared.modelId) throw new Error('GENERATION_REVIEW_CONTEXT_MISMATCH')
-    if (!isDeepStrictEqual(context, captureReviewRevisionContext(this.db, reviewRevisionRequest(context), this.scope.projectId,
-      context.recheck?.version))
-      || !isDeepStrictEqual(this.parent(context), prepared.parentRootActionId ? { parentRootActionId: prepared.parentRootActionId, modelId: prepared.modelId } : {}))
+    this.recapture(context)
+    if (!isDeepStrictEqual(this.parent(context), prepared.parentRootActionId ? { parentRootActionId: prepared.parentRootActionId, modelId: prepared.modelId } : {}))
       throw new Error('GENERATION_REVIEW_CONTEXT_CHANGED')
     return structuredClone(prepared)
   }
@@ -196,7 +197,7 @@ export class ReviewRevisionGeneration {
     const proof = this.proveArtifact(run, artifact), row = this.attempts(run.runId).find(row => row.attempt_id === proof.row.attempt_id)!
     const usage = JSON.parse(row.usage_receipt_json)
     this.db.prepare('UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id=?').run(JSON.stringify({ ...usage,
-      reviewRevisionEffect: { ...effect, artifact, contextHash: contextHash(this.context(run)) } }), row.attempt_id)
+      reviewRevisionEffect: { ...effect, artifact, contextHash: this.proof(run).contextHash } }), row.attempt_id)
     return this.saved(run)!.receipt
   }
   commitReview(request: ReviewGenerationCommitRequest, assertSources: (handle: MainGenerationRunHandle) => void): ReviewRevisionCommitReceipt {
@@ -258,7 +259,7 @@ export class ReviewRevisionGeneration {
       this.proveArtifact(run, artifact)
       const content = composition.text.trim()
       if (!content) throw new Error('GENERATION_REVIEW_REVISION_EMPTY')
-      assertMateriallyCompleteRevision(context.source.content, content, context.config.wordsPerChapter, context.uiLocale)
+      assertMateriallyCompleteRevision(context.source.content, content, reviewWordsPerChapter(context), context.uiLocale)
       if (isNoopRevision(context.source.content, content)) throw new Error('GENERATION_REVIEW_REVISION_NOOP')
       const result = RevisionRepository.replacePending({ baseDraftId: context.source.id,
         revisionType: context.operation === 'refine-from-review' ? 'review-fix' : 'refine',
@@ -288,12 +289,9 @@ export class ReviewRevisionGeneration {
   readRecovery(handle: MainGenerationRunHandle, sourcesMatch: (run: DurableGenerationRun) => boolean,
     snapshot: (run: DurableGenerationRun) => MainGenerationSnapshot | undefined): ReviewRevisionRecovery {
     const run = this.requireRun(handle), context = this.context(run)
-    // 源稿进了回收站或被彻底删除（删除收据保留）：它的审稿、修稿不再读出，恢复稿里的原文也不再显示或续写；
-    // 放回原位后照常可读。没有删除收据就消失的是被删的工作稿，照旧按来源冲突恢复。
     if (this.sourceDeleted(context.source.id)) throw new ReviewSourceDeletedError()
     const saved = this.saved(run)?.receipt
-    let current = false
-    try { current = sourcesMatch(run) } catch { /* Original candidate remains available when a source/model/template has changed. */ }
+    const current = ignoreFailureSync(`Failed to check review revision sources for run ${run.runId}, keeping original candidate`, () => sourcesMatch(run)) ?? false
     const composition = this.runs.readVisibleComposition(run.runId) ?? undefined, latestArtifact = snapshot(run)
     const last = composition?.artifactIds.at(-1)
     const finish = (id: string | undefined) => {
@@ -302,20 +300,26 @@ export class ReviewRevisionGeneration {
     }
     const lastCompositionFinishReason = finish(last), latestArtifactFinishReason = finish(latestArtifact?.artifactId)
     const attemptedPurposes = this.attempts(run.runId).map(row => JSON.parse(row.usage_receipt_json).purpose ?? 'unknown')
+    const materialDecision = run.binding.sourceManifest.materialDecision as MaterialDecisionReceipt | undefined
     let canResume = current
     if (!saved && context.operation === 'review-chapter' && latestArtifactFinishReason === 'length'
       && attemptedPurposes.filter(purpose => purpose === 'review-chapter').length >= 2
       && !attemptedPurposes.includes('review-chapter-rebuild')) canResume = false
     if (!saved && context.operation !== 'review-chapter' && composition && lastCompositionFinishReason === 'stop') {
       try {
-        assertMateriallyCompleteRevision(context.source.content, composition.text, context.config.wordsPerChapter, context.uiLocale)
+        assertMateriallyCompleteRevision(context.source.content, composition.text, reviewWordsPerChapter(context), context.uiLocale)
         if (isNoopRevision(context.source.content, composition.text.trim())) canResume = false
       } catch { canResume = false }
     }
     return { handle: handleOf(run), context: structuredClone(context), modelId: (run.binding.sourceManifest.modelReceipt as { modelId: string }).modelId,
       sourceStatus: current ? 'current' : 'conflict', canResume, ...(saved ? { saved } : {}),
-      ...(canResume && !saved ? { contextId: this.remember(context, this.parent(context)).contextId } : {}), ...(composition ? { composition } : {}),
-      lastCompositionFinishReason, ...(latestArtifact ? { latestArtifact, latestArtifactFinishReason } : {}), attemptedPurposes }
+      ...(canResume && !saved ? this.resumable(context) : {}), ...(composition ? { composition } : {}),
+      lastCompositionFinishReason, ...(latestArtifact ? { latestArtifact, latestArtifactFinishReason } : {}), attemptedPurposes,
+      ...(materialDecision ? { boundPrompt: { hash: materialDecision.promptHash, dispatched: this.runs.hasNonCancelledAttempt(run.runId) } } : {}) }
+  }
+  private resumable(context: ReviewRevisionContext): Pick<ReviewRevisionRecovery, 'contextId' | 'materials'> {
+    const materials = this.recapture(context)
+    return { contextId: this.remember(context, materials, this.parent(context)).contextId, materials: structuredClone(materials) }
   }
   close(): void { this.contexts.clear() }
 }

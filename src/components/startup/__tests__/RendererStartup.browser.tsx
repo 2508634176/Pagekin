@@ -8,16 +8,15 @@ import RendererStartup from '../RendererStartup'
 import { useLocaleStore } from '../../../stores/locale-store'
 const originalLocale = useLocaleStore.getState()
 import { useAppearanceStore, type AppearanceBootstrapDependencies } from '../../../stores/appearance-bootstrap'
-import { APPEARANCE_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY, PREVIOUS_APPEARANCE_STORAGE_KEY, INITIAL_APPEARANCE, serializeAppearanceProfile } from '../../../shared/appearance-profile'
+import { APPEARANCE_STORAGE_KEY, INITIAL_APPEARANCE, serializeAppearanceProfile } from '../../../shared/appearance-profile'
 import { registerStartupController, type StartupEvent } from '../../../../electron/controllers/startup-controller'
 import { ipc } from '../../../services/ipc-client'
+import { usePromptLedger } from '../../star-prompt/prompt-ledger'
 
 let host: HTMLDivElement
 let root: Root
 const noticeStorageKey = 'ai-novel-writer-dismissed-migration-generation'
-/** 旧版本单独存的界面版本键：迁移不读也不写。 */
-const OLD_SHELL_STORAGE_KEY = 'ai-novel-writer-ui-version'
-const keys = [APPEARANCE_STORAGE_KEY, PREVIOUS_APPEARANCE_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY, OLD_SHELL_STORAGE_KEY, noticeStorageKey, 'startup-unrelated-model']
+const keys = [APPEARANCE_STORAGE_KEY, noticeStorageKey, 'startup-unrelated-model']
 const dependencies = (overrides: Partial<AppearanceBootstrapDependencies> = {}): AppearanceBootstrapDependencies => ({
   waitForMainReady: async () => ({ state: 'ready', globalGeneration: '启动世代' }),
   acknowledgeReadback: async () => true,
@@ -52,19 +51,15 @@ it('主进程确认前不写偏好、不导入工作台；确认后才加载', a
   expect(load).toHaveBeenCalledTimes(1)
 })
 
-it('损坏偏好保留原字节和无关配置，工作台保持关闭', async () => {
-  localStorage.setItem(LEGACY_THEME_STORAGE_KEY, '{损坏的偏好')
-  localStorage.setItem('startup-unrelated-model', '合成模型选择')
-  const load = vi.fn(async () => ({ default: () => <p>工作台不应加载</p> }))
-  await act(async () => root.render(<RendererStartup dependencies={dependencies()} loadWorkspace={load} />))
-  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull())
-  expect(load).not.toHaveBeenCalled()
-  expect(localStorage.getItem(LEGACY_THEME_STORAGE_KEY)).toBe('{损坏的偏好')
-  expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBeNull()
-  expect(localStorage.getItem('startup-unrelated-model')).toBe('合成模型选择')
+it('工作台加载前，提示台账已换成主进程给的启动编号', async () => {
+  let seen: string | undefined
+  const Workspace = () => { seen ??= usePromptLedger.getState().launchId; return <p>合成工作台</p> }
+  await act(async () => root.render(<RendererStartup loadWorkspace={async () => ({ default: Workspace })}
+    dependencies={dependencies({ waitForMainReady: async () => ({ state: 'ready', globalGeneration: '启动世代', launchId: '主进程编号' }) })} />))
+  await vi.waitFor(() => expect(seen).toBe('主进程编号'))
 })
 
-it('写入后 main 拒绝确认也不加载工作台或删除迁入值', async () => {
+it('写入后 main 拒绝确认也不加载工作台或删除写入值', async () => {
   const load = vi.fn(async () => ({ default: () => <p>工作台不应加载</p> }))
   await act(async () => root.render(<RendererStartup dependencies={dependencies({ acknowledgeReadback: async () => false })} loadWorkspace={load} />))
   await vi.waitFor(() => expect(useAppearanceStore.getState().phase).toBe('blocked'))
@@ -72,29 +67,26 @@ it('写入后 main 拒绝确认也不加载工作台或删除迁入值', async (
   expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).not.toBeNull()
 })
 
-it('无效旧字体由作者重置后仍等待原启动确认，并保留旧键及无关配置', async () => {
-  const legacy = JSON.stringify({ state: { writingFont: 'retired-font' }, version: 1 })
-  localStorage.setItem(LEGACY_THEME_STORAGE_KEY, legacy)
-  localStorage.setItem(OLD_SHELL_STORAGE_KEY, 'v1')
+it('损坏外观受阻后由作者重置，仍等待主进程确认才加载工作台，并保留无关配置', async () => {
+  localStorage.setItem(APPEARANCE_STORAGE_KEY, '{损坏的偏好')
   localStorage.setItem('startup-unrelated-model', '合成模型选择')
   let release!: (accepted: boolean) => void
   const confirmation = new Promise<boolean>(resolve => { release = resolve })
   const acknowledgeReadback = vi.fn(() => confirmation)
   const load = vi.fn(async () => ({ default: () => <p>恢复后的工作台</p> }))
-  const dep = dependencies({ acknowledgeReadback })
-  await act(async () => root.render(<RendererStartup dependencies={dep} loadWorkspace={load} />))
+  await act(async () => root.render(<RendererStartup dependencies={dependencies({ acknowledgeReadback })} loadWorkspace={load} />))
   await vi.waitFor(() => expect(useAppearanceStore.getState().phase).toBe('blocked'))
-  expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBeNull()
+  expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe('{损坏的偏好')
   expect(acknowledgeReadback).not.toHaveBeenCalled()
+  expect(load).not.toHaveBeenCalled()
   await act(async () => page.getByRole('button', { name: '重置外观偏好为默认（不影响其它配置）', exact: true }).click())
   await vi.waitFor(() => expect(acknowledgeReadback).toHaveBeenCalledOnce())
   expect(useAppearanceStore.getState().phase).toBe('pending')
   expect(load).not.toHaveBeenCalled()
+  expect(host.textContent).not.toContain('恢复后的工作台')
   await act(async () => { release(true); await confirmation })
   await vi.waitFor(() => expect(host.textContent).toContain('恢复后的工作台'))
-  expect(useAppearanceStore.getState().profile).toMatchObject({ writingFont: 'lxgw-wenkai', uiFont: 'noto-sans-sc', origin: 'author' })
-  expect(localStorage.getItem(LEGACY_THEME_STORAGE_KEY)).toBe(legacy)
-  expect(localStorage.getItem(OLD_SHELL_STORAGE_KEY)).toBe('v1')
+  expect(useAppearanceStore.getState().profile).toMatchObject({ colorTheme: 'light', writingFont: 'lxgw-wenkai', uiFont: 'noto-sans-sc', origin: 'author' })
   expect(localStorage.getItem('startup-unrelated-model')).toBe('合成模型选择')
 })
 
@@ -108,6 +100,7 @@ it.each(['saved', 'newer', 'newer-dark', 'corrupt', 'removed'])('已确认高版
     getTrustedSender: () => sender, rendererUrl: sender.mainFrame.url,
     getGlobalGeneration: () => '启动世代',
     getBlockedCode: () => undefined,
+    getMissingFileHelper: () => undefined, openFileHelperGuide: async () => {},
   })
   const acknowledgeReadback = vi.fn<AppearanceBootstrapDependencies['acknowledgeReadback']>(async ack =>
     handlers.get('startup:appearance-ack')!(event, ack) === true)
@@ -135,10 +128,7 @@ it.each([
   ['损坏', '{corrupt'],
   ['带外壳偏好', JSON.stringify({ ...JSON.parse(serializeAppearanceProfile({ ...INITIAL_APPEARANCE, revision: 4 })), shellPreference: 'stage' })],
   ['未来版本', JSON.stringify({ ...JSON.parse(serializeAppearanceProfile({ ...INITIAL_APPEARANCE, revision: 4 })), schemaVersion: 4 })],
-])('冷启动时外观配置%s而受阻，点重置后进入工作台，存储写成初始的浅色 v3，RD-10 之前的配置不动', async (_, stored) => {
-  const previous = JSON.stringify({ schemaVersion: 1, revision: 2, shellPreference: 'writer', colorTheme: 'galaxy', zoom: 1,
-    writingFont: 'lxgw-wenkai', uiFont: 'noto-sans-sc', origin: 'author', legacyImportCompleted: true })
-  localStorage.setItem(PREVIOUS_APPEARANCE_STORAGE_KEY, previous)
+])('冷启动时外观配置%s而受阻，点重置后进入工作台，存储写成初始的浅色 v3', async (_, stored) => {
   localStorage.setItem(APPEARANCE_STORAGE_KEY, stored)
   const sender = { id: 1, mainFrame: { url: 'file:///startup/index.html' }, isDestroyed: () => false }
   const event = { sender, senderFrame: sender.mainFrame }
@@ -148,6 +138,7 @@ it.each([
     getTrustedSender: () => sender, rendererUrl: sender.mainFrame.url,
     getGlobalGeneration: () => '启动世代',
     getBlockedCode: () => undefined,
+    getMissingFileHelper: () => undefined, openFileHelperGuide: async () => {},
   })
   const dep = dependencies({ acknowledgeReadback: async ack => handlers.get('startup:appearance-ack')!(event, ack) === true })
   const load = vi.fn(async () => ({ default: () => <p>重置后的工作台</p> }))
@@ -157,7 +148,6 @@ it.each([
   await act(async () => page.getByRole('button', { name: '重置外观偏好为默认（不影响其它配置）', exact: true }).click())
   await vi.waitFor(() => expect(host.textContent).toContain('重置后的工作台'))
   expect(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)!)).toMatchObject({ schemaVersion: 3, colorTheme: 'light', origin: 'author' })
-  expect(localStorage.getItem(PREVIOUS_APPEARANCE_STORAGE_KEY)).toBe(previous)
   expect(useAppearanceStore.getState()).toMatchObject({ phase: 'migrated' })
 })
 
@@ -187,6 +177,7 @@ it.each([
     getTrustedSender: () => sender, rendererUrl: sender.mainFrame.url,
     getGlobalGeneration: () => '启动世代',
     getBlockedCode: () => undefined,
+    getMissingFileHelper: () => undefined, openFileHelperGuide: async () => {},
   })
   const acknowledgements: { revision: number; accepted: boolean }[] = []
   let failReset = false
@@ -304,7 +295,6 @@ it('外观损坏时响应关闭请求，工作台接管后由业务决定未保�
   expect(listeners.size).toBe(1)
   listeners.forEach(callback => callback({ requestId: 'before-editor' }))
   expect(invoke).toHaveBeenLastCalledWith('window:resolve-close', 'before-editor', 'proceed')
-  // Explicit retry after repairing the synthetic preference, without recreating the component.
   localStorage.removeItem(APPEARANCE_STORAGE_KEY)
   await act(async () => (Array.from(host.querySelectorAll('button')).find(button => button.textContent === '重新检查')!).click())
   await vi.waitFor(() => expect(host.querySelector('textarea')).not.toBeNull())
@@ -327,6 +317,20 @@ it('renders pending and blocked startup messages in English', async () => {
   expect(host.textContent).not.toContain('启动尚未完成')
 })
 
+it.each([
+  ['zh-CN', 'GLOBAL_DISK_FULL', '磁盘空间不足'],
+  ['zh-CN', 'GLOBAL_DATA_UNWRITABLE', '没有写入权限或正被占用'],
+  ['zh-CN', 'GLOBAL_DATA_BLOCKED', '工作台暂时无法加载'],
+  ['en-US', 'GLOBAL_DISK_FULL', 'the disk is full'],
+  ['en-US', 'GLOBAL_DATA_UNWRITABLE', 'locked or not writable'],
+] as const)('主进程数据受阻时（%s，%s）说出真正的原因，而不是外观偏好', async (locale, code, reason) => {
+  useLocaleStore.setState({ locale })
+  await act(async () => root.render(<RendererStartup dependencies={dependencies({ waitForMainReady: async () => ({ state: 'blocked', code }) })} />))
+  await vi.waitFor(() => expect(host.querySelector('main [role="alert"]')?.textContent).toContain(reason))
+  expect(host.textContent).not.toMatch(/外观偏好尚未安全加载|Appearance preferences could not be loaded/)
+  expect(host.textContent).not.toContain(code)
+})
+
 it('migration notice excludes its titlebar overlap from native dragging and dismisses without remounting the workspace', async () => {
   const load = vi.fn(async () => ({ default: () => <textarea aria-label="迁移后未保存正文" defaultValue="保留作者正文" /> }))
   const dep = dependencies({ waitForMainReady: async () => ({
@@ -346,7 +350,58 @@ it('migration notice excludes its titlebar overlap from native dragging and dism
   expect(load).toHaveBeenCalledOnce()
 })
 
-/** 计算出的颜色的相对亮度（0 黑 1 白）。先画到画布上换成 sRGB，oklch 等写法也能比。 */
+const helperMissing = (missingFileHelper: 'win32' | 'darwin') => dependencies({ waitForMainReady: async () => ({
+  state: 'ready', globalGeneration: '启动世代', missingFileHelper }) })
+const helperApi = (overrides: Record<string, unknown> = {}) => {
+  const invoke = vi.fn(async (channel: string) => channel in overrides ? overrides[channel] : { success: true })
+  window.aiNovelAPI = { invoke, on: () => () => {}, setZoomFactor: () => {} } as unknown as NonNullable<Window['aiNovelAPI']>
+  return invoke
+}
+
+it('Windows 上文件助手不见了：启动页说清原因和办法，能打开指南，也能先进书房', async () => {
+  const invoke = helperApi({ 'config:get': { locale: 'zh-CN' }, 'startup:open-file-helper-guide': true })
+  await act(async () => root.render(<RendererStartup dependencies={helperMissing('win32')} loadWorkspace={async () => ({ default: () => <p>合成工作台</p> })} />))
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent)
+    .toBe('文件助手可能被杀毒软件隔离了。请恢复并信任它，或重装书童。'))
+  expect(host.textContent).not.toContain('合成工作台')
+  expect(host.textContent).not.toContain('重置外观偏好')
+  await act(async () => page.getByRole('button', { name: '查看解决办法', exact: true }).click())
+  expect(invoke).toHaveBeenCalledWith('startup:open-file-helper-guide', 'zh-CN')
+  await act(async () => page.getByRole('button', { name: '先进书房', exact: true }).click())
+  await vi.waitFor(() => expect(host.textContent).toContain('合成工作台'))
+  expect(host.querySelector('[role="alert"]')).toBeNull()
+})
+
+it.each([
+  ['zh-CN', '书童的文件助手不见了。请重新安装书童。'],
+  ['en-US', 'Pagekin’s file helper is missing. Reinstall Pagekin.'],
+  ['ja-JP', 'Pagekin のファイル補助プログラムが見つかりません。Pagekin を再インストールしてください。'],
+])('macOS 上文件助手不见了：按保存的界面语言 %s 说，不提杀毒软件', async (locale, copy) => {
+  helperApi({ 'config:get': { locale } })
+  await act(async () => root.render(<RendererStartup dependencies={helperMissing('darwin')} loadWorkspace={async () => ({ default: () => <p>合成工作台</p> })} />))
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toBe(copy))
+  expect(host.textContent).not.toMatch(/杀毒|隔离|antivirus|quarantine|ウイルス|隔離/iu)
+})
+
+it('指南打不开时在启动页说出来', async () => {
+  helperApi({ 'config:get': { locale: 'zh-CN' }, 'startup:open-file-helper-guide': false })
+  await act(async () => root.render(<RendererStartup dependencies={helperMissing('win32')} loadWorkspace={async () => ({ default: () => <p>合成工作台</p> })} />))
+  await act(async () => page.getByRole('button', { name: '查看解决办法', exact: true }).click())
+  await vi.waitFor(() => expect(host.querySelector('[role="status"]')?.textContent).toContain('没能打开浏览器'))
+})
+
+it('停在文件助手提示页时，窗口关闭请求照常放行', async () => {
+  const listeners = new Set<(value: { requestId: string }) => void>()
+  const invoke = vi.fn(async () => ({ success: true }))
+  window.aiNovelAPI = { invoke, setZoomFactor: () => {},
+    on: (_channel: string, callback: (value: { requestId: string }) => void) => { listeners.add(callback); return () => listeners.delete(callback) },
+  } as unknown as NonNullable<Window['aiNovelAPI']>
+  await act(async () => root.render(<RendererStartup dependencies={helperMissing('win32')} loadWorkspace={async () => ({ default: () => <p>合成工作台</p> })} />))
+  await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull())
+  listeners.forEach(callback => callback({ requestId: 'helper-page' }))
+  expect(invoke).toHaveBeenLastCalledWith('window:resolve-close', 'helper-page', 'proceed')
+})
+
 const luminance = (color: string) => {
   const context = document.createElement('canvas').getContext('2d')!
   context.fillStyle = color
@@ -370,7 +425,7 @@ it.each(['dark', 'light'] as const)('迁移提示条跟随外观主题用纸墨�
 })
 
 it('启动受阻页在深色系统主题下是深底浅字', async () => {
-  localStorage.setItem(LEGACY_THEME_STORAGE_KEY, '{损坏的偏好')
+  localStorage.setItem(APPEARANCE_STORAGE_KEY, '{损坏的偏好')
   await act(async () => root.render(<RendererStartup dependencies={dependencies({ systemTheme: () => 'dark' })} />))
   await vi.waitFor(() => expect(host.querySelector('[role="alert"]')).not.toBeNull())
   const main = host.querySelector<HTMLElement>('main')!

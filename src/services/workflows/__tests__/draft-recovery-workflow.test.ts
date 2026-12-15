@@ -4,6 +4,7 @@ import type { GenerationRecoveryContext } from '../../../shared/generation-owner
 import { DRAFT_VISIBLE_TEXT_VERSION, composeDraftVisibleContinuation, type DraftVisibleTextVersion } from '../../../shared/draft-visible-text'
 import type { StepCallbacks, WorkflowContext, WorkflowDefinition, WorkflowStep } from '../../../stores/workflow-store'
 import { useProjectStore } from '../../../stores/project-store'
+import { useLocaleStore } from '../../../stores/locale-store'
 import { createDraftRecoveryWorkflow } from '../draft-recovery-workflow'
 import { shown } from '../../../i18n/__tests__/shown-locale'
 
@@ -34,8 +35,7 @@ function bridge(recovery: GenerationRecoveryContext) {
   })
   vi.stubGlobal('window', { aiNovelAPI: { invoke, on: () => () => {} } })
   useProjectStore.setState({ currentProject: { id: session.projectId, path: session.projectPath,
-    sessionLease: session.leaseId, name: '合成恢复测试', novelConfig: {} } as never,
-    refreshFileTree: vi.fn().mockResolvedValue(undefined) })
+    sessionLease: session.leaseId, name: '合成恢复测试', novelConfig: {} } as never })
   return invoke
 }
 
@@ -43,7 +43,7 @@ function execute(workflow: WorkflowDefinition) {
   const context: WorkflowContext = { runId: 'workflow-fixture', projectSession: session, projectPath: session.projectPath,
     data: {}, cancelled: false, generationModelId: 'synthetic-model', writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN') }
   const callbacks: StepCallbacks = { log: vi.fn(), appendText: vi.fn(), replaceText: vi.fn(), setProgress: vi.fn() }
-  const step: WorkflowStep = { id: 'recover', name: '继续正文', description: '', status: 'running', logs: [] }
+  const step: WorkflowStep = { id: 'recover', name: { key: 'chapter.continue-selected-draft' }, status: 'running', logs: [] }
   return { context, result: workflow.steps[0].executor(step, context, callbacks) }
 }
 
@@ -60,6 +60,19 @@ it.each(['failed', 'completed'] as const)('没有正文时可从原入口恢复�
   const invoke = bridge(recovery)
   await expect(createDraftRecoveryWorkflow(session, handle)).resolves.toMatchObject({ generationModelId: 'synthetic-model' })
   expect(invoke.mock.calls.map(([channel]) => channel)).toEqual(['generation:read-context'])
+})
+
+it('英文界面恢复正文时使用英文运行标题', async () => {
+  const { locale } = useLocaleStore.getState()
+  useLocaleStore.setState({ locale: 'en-US' })
+  try {
+    bridge(recoveryFixture())
+    const workflow = await createDraftRecoveryWorkflow(session, handle)
+    expect(workflow.title).toBe('Chapter 2 · Continue draft')
+    expect(workflow.uiLocale).toBe('en-US')
+  } finally {
+    useLocaleStore.setState({ locale })
+  }
 })
 
 it('从原资料快照恢复附加检索词，不发起新的准备或检索', async () => {

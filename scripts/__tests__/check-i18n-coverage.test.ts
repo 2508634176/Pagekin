@@ -56,10 +56,6 @@ describe('i18n coverage boundary scanner', () => {
         import { alertError } from '../components/ui/AlertDialog'
         alertError('无法打开项目', { title: 'Open project failed' })
       `)
-      writeFixture(root, 'src/components/panels/agent/artifact-open.ts', `
-        import { alertError } from '../../ui/AlertDialog'
-        alertError('Cannot open artifact', { title: '无法打开产物' })
-      `)
       writeFixture(root, 'electron/controllers/fs-controller.ts', `
         function failed(error: unknown) {
           const message = String(error)
@@ -71,7 +67,6 @@ describe('i18n coverage boundary scanner', () => {
 
       expect(result.status).toBe(1)
       expect(result.output).toContain('src/stores/project-store.ts')
-      expect(result.output).toContain('src/components/panels/agent/artifact-open.ts')
       expect(result.output).toContain('electron/controllers/fs-controller.ts')
       expect(result.output).toContain('[notification:alertError]')
       expect(result.output).toContain('[main-return:error]')
@@ -137,10 +132,10 @@ describe('i18n coverage boundary scanner', () => {
       writeFixture(root, 'src/components/stage/Gaps.tsx', `
         const text = (zh: string, en: string) => zh || en
         const localize = (locale: string, zh: string, en: string) => locale === 'zh-CN' ? zh : en
-        const stepDesc = (key: string, zh: string, en: string) => key ? zh : en
+        const workflowUiText = (context: unknown, zh: string, en: string) => context ? zh : en
         export function Gaps({ n, locale }: { n: number; locale: string }) {
           return <p title={localize(locale, \`\${n} 章\`, \`\${n} chapters\`)}>
-            {stepDesc('synopsis', \`\${n} 章大纲\`, \`Outline for \${n} chapters\`)}
+            {workflowUiText(locale, \`\${n} 章大纲\`, \`Outline for \${n} chapters\`)}
             {text(\`现有 \${n} 章蓝图\`, \`Replace the \${n} existing blueprints\`)}
             {text(\`\${n} 条事件\`, \`its \${n} confirmed events\`)}
             {text(\`\${n} 段\`, \`\${n} text chunks\`)}
@@ -190,19 +185,19 @@ describe('i18n coverage boundary scanner', () => {
     }
   })
 
-  it('checks have or are after a pluralEn subject, the English fallback of projectError and artifactError, and candidates; points verbs at pluralEn too', () => {
+  it('checks have or are after a pluralEn subject, the English fallback of projectError and localeText, and candidates; points verbs at pluralEn too', () => {
     const root = mkdtempSync(join(tmpdir(), 'ai-novel-i18n-plural-subjects-'))
     try {
       writeFixture(root, 'src/components/stage/Subjects.tsx', `
         const text = (zh: string, en: string) => zh || en
         const pluralEn = (count: number, noun: string) => count === 1 ? noun : noun + 's'
         const projectError = (error: unknown, zh = '出错了。', en = 'Something went wrong.') => error ? String(error) : zh || en
-        const artifactError = (error: unknown, zh = '读取失败。', en = 'Could not read.') => error ? String(error) : zh || en
+        const localeText = (locale: string, zh: string, en: string) => locale === 'zh-CN' ? zh : en
         export function Subjects({ n }: { n: number }) {
           return <p title={text(\`\${n} 个文件有修改\`, \`\${n} \${pluralEn(n, 'file')} have unsaved changes\`)}>
             {text(\`连同 \${n} 条事件\`, \`The thread and its \${n} confirmed \${pluralEn(n, 'event')} are removed.\`)}
             {projectError(null, \`\${n} 章没有保存\`, \`\${n} chapters were not saved\`)}
-            {artifactError(null, \`\${n} 个文件读不出\`, \`Could not read \${n} files\`)}
+            {localeText('en-US', \`\${n} 个文件读不出\`, \`Could not read \${n} files\`)}
             {text(\`\${n} 个角色候选\`, \`\${n} character candidates\`)}
           </p>
         }
@@ -625,13 +620,6 @@ describe('i18n coverage boundary scanner', () => {
           title: text('打开项目失败', 'Open project failed'),
         })
       `)
-      writeFixture(root, 'src/components/panels/agent/artifact-open.ts', `
-        import { alertError } from '../../ui/AlertDialog'
-        const text = (zh: string, en: string) => zh || en
-        alertError(text('无法打开产物', 'Could not open artifact.'), {
-          title: text('无法打开产物', 'Could not open artifact'),
-        })
-      `)
       writeFixture(root, 'electron/controllers/fs-controller.ts', `
         const text = (zh: string, en: string) => zh || en
         function failed() {
@@ -770,7 +758,7 @@ describe('main-process Chinese-only error ratchet (#474)', () => {
   })
 })
 
-describe('Japanese copy coverage report (#722)', () => {
+describe('Japanese copy coverage (#722)', () => {
   function withFixture(files: Record<string, string>, run: (root: string) => void) {
     const root = mkdtempSync(join(tmpdir(), 'ai-novel-i18n-ja-'))
     try {
@@ -781,83 +769,7 @@ describe('Japanese copy coverage report (#722)', () => {
     }
   }
 
-  const area = {
-    'src/components/shelf/Shelf.tsx': [
-      "import { useLocaleStore } from '../../stores/locale-store'",
-      'export function Shelf({ n }: { n: number }) {',
-      '  const text = useLocaleStore(s => s.text)',
-      "  const title = text('书架', 'Shelf', '本棚')",
-      "  const empty = text('空', 'Empty')",
-      '  const count = text(',
-      '    `共 ${n} 本`,',
-      '    `${n} books`,',
-      '    `${n} 冊`,',
-      '  )',
-      "  const nested = text(String('（括号）'), String('(paren)'), { n: Math.max(n, 1) })",
-      '  const pair = PAIR',
-      '  const spread = text(...pair)',
-      "  const loaded = fetch('x').then(response => response.text())",
-      '  return [title, empty, count, nested, spread, loaded]',
-      '}',
-      "const PAIR = ['中', 'en'] as const",
-    ].join('\n'),
-    'src/components/shelf/run-label.ts': [
-      'export function runLabel(locale: string) {',
-      "  const text = (zh: string, en: string) => locale === 'en-US' ? en : zh",
-      "  return text('运行', 'Run')",
-      '}',
-    ].join('\n'),
-    'src/services/notice.ts': [
-      "import { localize } from '../i18n/core'",
-      'export const notice = (uiLocale: string, n: number) => [',
-      "  localize(uiLocale, '{n} 条', '{n} notes', '{n} 件', { n }),",
-      "  localize(uiLocale, '提醒', 'Notice'),",
-      ']',
-    ].join('\n'),
-    'electron/controllers/demo-controller.ts': [
-      "import { mainText } from '../i18n'",
-      "export const label = () => mainText(undefined, '选择文件', 'Choose files')",
-    ].join('\n'),
-    'src/components/shelf/__tests__/Shelf.test.tsx': "text('测试', 'Test')",
-  }
-
-  it('lists calls without Japanese by file and line, with counts per directory, and exits 0', () => {
-    withFixture(area, (root) => {
-      const result = runChecker(root, ['--ja-report'])
-
-      expect(result.status).toBe(0)
-      expect(result.output).toContain('Japanese copy coverage: 8 calls, 3 with Japanese, 4 missing, 1 undetermined; 1 calls to local wrappers skipped')
-      expect(result.output).toContain('  src/components\t2 / 5')
-      expect(result.output).toContain('  src/services\t1 / 2')
-      expect(result.output).toContain('  electron/controllers\t1 / 1')
-      expect(result.output).toContain('  src/components/shelf\t2 / 5')
-      const missing = result.output.split('Missing Japanese:\n')[1].split('\n\n')[0].split('\n')
-      expect([...missing].sort()).toEqual([
-        'electron/controllers/demo-controller.ts:2\tmainText(undefined)',
-        'src/components/shelf/Shelf.tsx:11\ttext',
-        'src/components/shelf/Shelf.tsx:5\ttext',
-        'src/services/notice.ts:4\tlocalize(uiLocale)',
-      ])
-      const undetermined = result.output.split('Undetermined')[1]
-      expect(undetermined).toContain('src/components/shelf/Shelf.tsx:13\ttext')
-      expect(result.output).not.toContain('Shelf.tsx:4\t')
-      expect(result.output).not.toContain('Shelf.tsx:6\t')
-      expect(result.output).not.toContain('run-label.ts')
-      expect(result.output).not.toContain('Shelf.test.tsx')
-    })
-  })
-
-  it('limits the report to one area that a contributor claims', () => {
-    withFixture(area, (root) => {
-      const result = runChecker(root, ['--ja-report', 'src/services'])
-
-      expect(result.status).toBe(0)
-      expect(result.output).toContain('Japanese copy coverage under src/services: 2 calls, 1 with Japanese, 1 missing, 0 undetermined')
-      expect(result.output).not.toContain('Shelf.tsx')
-    })
-  })
-
-  it('fails on Japanese copy written as an empty string, in the report and in the default check', () => {
+  it('fails on Japanese copy written as an empty string in the default check', () => {
     withFixture({
       'src/components/shelf/Shelf.tsx': [
         'export function Shelf({ text }: { text: (zh: string, en: string, ja: string) => string }) {',
@@ -865,11 +777,8 @@ describe('Japanese copy coverage report (#722)', () => {
         '}',
       ].join('\n'),
     }, (root) => {
-      const report = runChecker(root, ['--ja-report'])
       const check = runChecker(root)
 
-      expect(report.status).toBe(1)
-      expect(report.output).toContain('src/components/shelf/Shelf.tsx:2 [empty-ja]')
       expect(check.status).toBe(1)
       expect(check.output).toContain('src/components/shelf/Shelf.tsx:2 [empty-ja]')
     })
@@ -943,21 +852,6 @@ describe('Japanese copy coverage report (#722)', () => {
     })
   })
 
-  it('checks empty Japanese copy only inside the area a contributor claims', () => {
-    withFixture({
-      'src/components/shelf/Shelf.tsx': "export const title = (text: (zh: string, en: string, ja: string) => string) => text('书架', 'Shelf', '')",
-      'src/services/notice.ts': "export const notice = (text: (zh: string, en: string, ja: string) => string) => text('提醒', 'Notice', 'お知らせ')",
-    }, (root) => {
-      const outside = runChecker(root, ['--ja-report', 'src/services'])
-      expect(outside.status, outside.output).toBe(0)
-      expect(outside.output).not.toContain('[empty-ja]')
-
-      const inside = runChecker(root, ['--ja-report', 'src/components'])
-      expect(inside.status).toBe(1)
-      expect(inside.output).toContain('src/components/shelf/Shelf.tsx:1 [empty-ja]')
-    })
-  })
-
   describe('run code under src/services/workflows and src/services/agent (#725: ja-JP never reaches run records)', () => {
     const runCode = {
       'src/services/workflows/chapter-workflow.ts': [
@@ -988,15 +882,33 @@ describe('Japanese copy coverage report (#722)', () => {
         expect(result.output).toMatch(/run language.*run records/)
       })
     })
+  })
 
-    it('leaves run code and frozen copy-locale calls out of the missing count and reports them on their own', () => {
-      withFixture(runCode, (root) => {
-        const result = runChecker(root, ['--ja-report'])
+  describe('author notes, rendered in the interface language when shown', () => {
+    const notes = {
+      'src/services/workflows/commands/save.command.ts': [
+        "import { note } from '../../../shared/failure'",
+        "export const saved = () => note('未保存', 'Not saved.', '保存されませんでした。')",
+      ].join('\n'),
+    }
 
-        expect(result.output).toContain('Japanese copy coverage: 0 calls, 0 with Japanese, 0 missing, 0 undetermined')
-        expect(result.output).toContain('Run code (no Japanese; copy follows the run language and is stored): 4 calls')
-        expect(result.output).toContain('Frozen copy locale (never shows Japanese): 1 calls')
-        expect(result.output).toContain('Missing Japanese:\n\nUndetermined')
+    it('accepts Japanese notes in run code', () => {
+      withFixture(notes, (root) => {
+        expect(runChecker(root).output).not.toContain('[run-code-ja]')
+      })
+    })
+
+    it('flags an empty Japanese note in run code as empty-ja, not run-code-ja', () => {
+      withFixture({
+        'src/services/workflows/commands/save.command.ts': [
+          "import { note } from '../../../shared/failure'",
+          "export const saved = () => note('未保存', 'Not saved.', '')",
+        ].join('\n'),
+      }, (root) => {
+        const check = runChecker(root)
+        expect(check.status).toBe(1)
+        expect(check.output).toContain('src/services/workflows/commands/save.command.ts:2 [empty-ja]')
+        expect(check.output).not.toContain('[run-code-ja]')
       })
     })
   })

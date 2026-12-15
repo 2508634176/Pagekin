@@ -32,7 +32,7 @@ export const Default: StoryObj = {
     return (
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogTrigger asChild>
-          <Button>Open Dialog</Button>
+          <Button variant="primary" size="sm">Open Dialog</Button>
         </DialogTrigger>
         <DialogContent>
           <DialogHeader>
@@ -45,8 +45,8 @@ export const Default: StoryObj = {
             Dialog content goes here. You can put any React content inside.
           </div>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button onClick={() => setOpen(false)}>Confirm</Button>
+            <Button variant="text" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button variant="primary" size="sm" onClick={() => setOpen(false)}>Confirm</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
@@ -61,7 +61,7 @@ export const AlertDialog: StoryObj = {
     return (
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogTrigger asChild>
-          <Button variant="destructive">Delete Item</Button>
+          <Button variant="danger-solid" size="sm">Delete Item</Button>
         </DialogTrigger>
         <DialogContent>
           <DialogHeader>
@@ -71,8 +71,8 @@ export const AlertDialog: StoryObj = {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button>
-            <Button variant="destructive" onClick={() => setOpen(false)}>Delete</Button>
+            <Button variant="text" size="sm" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button variant="danger-solid" size="sm" onClick={() => setOpen(false)}>Delete</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

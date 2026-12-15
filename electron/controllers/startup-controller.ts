@@ -1,4 +1,5 @@
 import { APPEARANCE_STORAGE_KEY } from '../../src/shared/appearance-profile'
+import type { FileHelperPlatform } from '../../src/shared/file-helper'
 import type { StartupState, StartupMigrationNotice, StartupBlockedCode } from '../../src/shared/startup-contract'
 
 export interface StartupSender {
@@ -11,13 +12,13 @@ interface StartupControllerOptions {
   ipc: { handle(channel: string, listener: (event: StartupEvent, input?: unknown) => unknown): void }
   getTrustedSender(): StartupSender | null
   rendererUrl: string
-  /** 全局数据迁移完成后的世代；还没就绪时为 null。 */
   getGlobalGeneration(): string | null
   getBlockedCode(): StartupBlockedCode | undefined
+  getMissingFileHelper(): FileHelperPlatform | undefined
+  openFileHelperGuide(locale: unknown): Promise<void>
   getMigrationNotice?(): StartupMigrationNotice | undefined
 }
 
-/** Only the original renderer document in the main frame can acknowledge its own storage. */
 export function isTrustedStartupSender(event: StartupEvent, sender: StartupSender | null, rendererUrl: string): boolean {
   if (!sender || sender.isDestroyed() || event?.sender !== sender || event.senderFrame !== sender.mainFrame) return false
   try {
@@ -29,6 +30,7 @@ export function isTrustedStartupSender(event: StartupEvent, sender: StartupSende
 }
 
 export function registerStartupController(options: StartupControllerOptions): void {
+  const launchId = crypto.randomUUID()
   const acknowledgedRevisions = new Map<number, number>()
   const generation = () => {
     const value = options.getGlobalGeneration()
@@ -42,10 +44,22 @@ export function registerStartupController(options: StartupControllerOptions): vo
     const globalGeneration = generation()
     if (!globalGeneration) return { state: 'pending' }
     const notice = options.getMigrationNotice?.()
+    const missingFileHelper = options.getMissingFileHelper()
     const appearanceRevisionFloor = acknowledgedRevisions.get(event.sender.id)
-    return { state: 'ready', globalGeneration,
+    return { state: 'ready', globalGeneration, launchId,
       ...(appearanceRevisionFloor !== undefined ? { appearanceRevisionFloor } : {}),
+      ...(missingFileHelper ? { missingFileHelper } : {}),
       ...(notice ? { migrationNotice: { legacySourceIgnored: notice.legacySourceIgnored, preservedUnknownCount: notice.preservedUnknownCount } } : {}) }
+  })
+  options.ipc.handle('startup:open-file-helper-guide', async (event, locale) => {
+    if (!trusted(event)) return false
+    try {
+      await options.openFileHelperGuide(locale)
+      return true
+    } catch (error) {
+      console.warn('[AI Novel Writer] Unable to open the file helper guide.', error)
+      return false
+    }
   })
   options.ipc.handle('startup:appearance-ack', (event, input) => {
     if (!trusted(event) || options.getBlockedCode() || !input || typeof input !== 'object' || Array.isArray(input)) return false

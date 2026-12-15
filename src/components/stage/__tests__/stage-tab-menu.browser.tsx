@@ -79,6 +79,26 @@ describe('标签菜单', () => {
     expect(openTabs()).toEqual(['甲'])
   })
 
+  it('未保存副本存不了：单个和批量关闭都说先复制，有别的未保存标签时再说怎么保存', async () => {
+    const copy = { ...page('副本', true), unsavedCopy: true }
+    const dialogText = () => document.querySelector('[role="dialog"]')?.textContent
+    await render([copy, page('乙', true), page('丙')], '副本')
+    await choose('关闭当前标签')
+    expect(dialogText()).toContain('副本不能保存，想保留就先复制。')
+    await act(async () => dialogButton('返回')!.click())
+    await choose('关闭全部标签')
+    expect(dialogText()).toContain('副本先复制，其他的按')
+    await act(async () => dialogButton('继续编辑')!.click())
+    await choose('关闭右侧标签')
+    expect(dialogText()).not.toContain('副本')
+    await act(async () => dialogButton('继续编辑')!.click())
+    await render([copy, { ...copy, id: '副本二' }], '副本')
+    await choose('关闭全部标签')
+    expect(dialogText()).toContain('副本不能保存，想保留就先复制。')
+    await act(async () => dialogButton('放弃并关闭')!.click())
+    expect(openTabs()).toEqual([])
+  })
+
   it('关闭右侧标签只关当前标签右边的', async () => {
     await render([page('甲'), page('乙'), page('丙'), page('丁')], '乙')
     await choose('关闭右侧标签')
@@ -106,7 +126,6 @@ describe('标签菜单', () => {
   })
 
   it('标签多到横向滚动时激活最右边的标签：「标签操作」按钮露在外面，点那里打开菜单，不关掉标签', async () => {
-    // 下面按坐标找「标签操作」上面压着什么，视口要装得下整条 1280 宽的标签条
     await resizeViewport(1280, 800)
     const many = Array.from({ length: 24 }, (_, index) => page(`第 ${index + 1} 页 · 雾钟与灯塔的来信`))
     await render(many, many[0].id)
@@ -119,7 +138,6 @@ describe('标签菜单', () => {
     const rect = trigger.getBoundingClientRect()
     const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
     expect(trigger.contains(hit), `「标签操作」的位置上是 ${hit?.outerHTML.slice(0, 120)}`).toBe(true)
-    // 落点可能是按钮里的图标（SVG 没有 click()），按真实点击派发冒泡的 click
     await act(async () => { hit!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true })) })
     expect(document.querySelectorAll('[role="menuitem"]').length, '点那里打开标签菜单').toBeGreaterThan(0)
     expect(openTabs()).toHaveLength(24)

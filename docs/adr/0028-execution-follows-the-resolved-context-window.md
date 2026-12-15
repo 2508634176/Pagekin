@@ -43,3 +43,26 @@ ADR-0026 决定 3 没有动租约证据，因为它进收据、恢复时深比�
 - 提示词本身超过半个窗口时，服务商仍可能报超长，按 ADR-0023 处理。这里不读输入估计，不做逐请求贴合。
 - 设置页的「当前有效输出额度」没有计入这一步收紧。它写的是「最多发这么多」，仍然成立。
 - 学到的窗口只收紧。服务商后来放宽限制时，作者手填窗口或换模型身份才会用上更大的值。这是「不增加操作」的代价。
+
+## 主进程口径（注释清理 #852 第 6 个 PR，electron）
+
+### `electron/llm/__tests__/provider-context-length.test.ts`
+
+- `DEEPSEEK_400`：DeepSeek 与硅基流动 2026-10-25 实测返回的错误体（删去 request_id）；流式与非流式相同。 Gemini 没有 key，未实测；取自 Gemini API 对超长输入的公开报错形状。
+- `SILICONFLOW_MAX_TOKENS_400`：同一个 32K 模型、短提示词、max_tokens 65,536（2026-10-26 实测）。
+
+### `electron/llm/provider.interface.ts`
+
+- `onContextWindow`：服务商超长报错里读到的真实窗口；只传数字，错误原文不外传。
+
+### `electron/services/__tests__/main-generation-plan.test.ts`
+
+- o3 的 verified 输出上限是 100000，主控每请求硬边界仍是 32768。
+- SPEC-002：无 budgetDemand 的任务（plot-tree、finalization 提取、agent 等）也必须把 已验证的模型容量、用户 ModelSettings 限额、根预算余量与输入占用合并成同一个输出上限， 与 demand 分支同源；不能只信 lease 里冻结的 capabilityEvidence 数值。
+- `result`：OpenAI 目录里 gpt-4-turbo 已验证输出上限 4096，用户在设置里填了 32768。
+
+### `electron/services/main-generation-plan.ts`
+
+- `capability`：Qwen 实际可用窗口与扩展预留分开计算，较大预留是工程余量而非已验证计费上限。（原文：Qwen's usable capacity remains 256K. Reserve the model card's expanded 1M envelope conservatively under the provider's context truncation policy: https://docs.siliconflow.cn/docs/userguide/capabilities/reasoning https://huggingface.co/Qwen/Qwen3.8-27B This is engineering headroom, not an empirically proven billing maximum.）
+- `totalBounded`：兼容端点的显式预算可估算两类计费输出，不能据此认定服务端强制封顶。（原文：An explicit compatible budget sizes both billed output parts. It does not prove the service enforces a hard limit; preserve estimate settlement.）
+- `reasoningUpperBoundTokens`：硅基流动 max_tokens 不含推理且思考预算未必硬停，须另设预留范围，不能据此认定实际消耗。（原文：SiliconFlow max_tokens excludes reasoning, and thinking_budget is not a hard stop for every model. Reserve the separately selected envelope instead. This is a reservation, never a claim that the model consumed that many tokens.）

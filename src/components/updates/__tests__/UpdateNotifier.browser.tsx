@@ -44,6 +44,21 @@ afterEach(async () => {
 })
 
 describe('UpdateNotifier locale changes', () => {
+  it('shows the update card title and description in the Japanese interface', async () => {
+    const original = useLocaleStore.getState()
+    useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
+    try {
+      const { LibraryUpdateCard } = await import('../../stage/StageUpdate')
+      await act(async () => root.render(<LibraryUpdateCard />))
+      await vi.waitFor(() => expect(container.querySelector('.stage-update-title')?.textContent).toBe('新バージョンが見つかりました'))
+      expect(container.querySelector('.stage-update-text')?.textContent).toBe('v9.8.7を利用できます。「更新をダウンロード」を押すと、バックグラウンドでインストーラーを準備します。')
+      expect(container.textContent).not.toContain('New version found')
+      expect(container.textContent).not.toContain('v9.8.7 is available.')
+    } finally {
+      useLocaleStore.setState(original)
+    }
+  })
+
   it('replaces an active update notice in the newly selected locale', async () => {
     const dismiss = vi.fn()
     const { actionToast } = await import('../../ui/ActionToast')

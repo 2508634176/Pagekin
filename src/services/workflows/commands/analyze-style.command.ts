@@ -1,39 +1,34 @@
-import { assertImportCompletionNotStopped, frozenImportContext, importGenerationSelection } from './import-novel.command'
+import { assertImportCompletionNotStopped, frozenImportContext, importedChapterHeading, importGenerationSelection } from './import-novel.command'
 import type { MainGenerationRunHandle } from '../../generation/generation-runtime'
 import { BaseWorkflowCommand, CommandExecuteParams, type WorkflowGenerationRuntimeDependencies } from './base-command'
 import { useProjectStore } from '../../../stores/project-store'
 import { composePromptSystemRole, resolvePromptTemplate } from '../../prompt-templates'
 import { BasePromptBuilder } from '../../prompts/prompt-builder'
 import { ipc } from '../../ipc-client'
+import { note } from '../../../shared/failure'
+import { specificWriteFailure } from '../../specific-write-failure'
 import { projectSessionContextFromProject, sameProjectSessionContext } from '../../../shared/project-session-context'
 import {
   requireWorkflowProjectSession,
   workflowUiText,
   workflowWritingLanguage,
-  workflowMainProcessError,
 } from '../workflow-project-session'
 import type { ImportedChapter } from './import-novel.command'
-import { promptLanguageText } from '../../prompt-language'
+import type { WorkflowContext } from '../../../stores/workflow-store'
 import type { WritingLanguage } from '../../../shared/writing-language'
+import { authorError, catalogNote, titledFallback } from '../../../i18n/app-errors'
 
 export interface AnalyzeWritingStyleOptions {
   sampleText?: string
   sampleTexts?: string[]
   chapters?: ImportedChapter[]
-  /** 作者原稿导入只补空白：保存结果按库里的值发布，作者还没保存的文风保留。 */
   fillEmpty?: boolean
 }
 
-/**
- * 文风分析命令
- * 从已写章节中采样正文，调用 AI 提炼作者文风特征，
- * 结果写入 NovelConfig.writingStyle 以锚定后续生成/修稿。
- */
 export class AnalyzeWritingStyleCommand extends BaseWorkflowCommand<string> {
   constructor(
     private options: AnalyzeWritingStyleOptions = {},
     generationDependencies?: WorkflowGenerationRuntimeDependencies,
-    /** 返回实际保存下来的文风（作者原稿补空时可能保留原值）；不返回就当作照写。 */
     private readonly persistWritingStyle?: (writingStyle: string, generationRunHandle?: MainGenerationRunHandle) => Promise<string | void>,
   ) {
     super(generationDependencies)
@@ -54,11 +49,11 @@ export class AnalyzeWritingStyleCommand extends BaseWorkflowCommand<string> {
     if (!project || !sameProjectSessionContext(
       projectSession,
       projectSessionContextFromProject(project),
-    )) throw new Error(text('当前项目已切换，文风分析已停止', 'The project changed, so writing-style analysis stopped.'))
+    )) throw authorError(context.interfaceLocale, { note: catalogNote('error.styleAnalysisProjectChanged') })
 
     const expectedConfig = structuredClone(project.novelConfig)
     if (importRuntime && (!frozen || frozen.slot.stage !== 'style')) throw new Error('IMPORT_GENERATION_CONTEXT_REQUIRED')
-    const sampleTexts = frozen ? this.collectProvidedSamples(writingLanguage, { chapters: frozen.chapters }) : this.collectProvidedSamples(writingLanguage)
+    const sampleTexts = frozen ? this.collectProvidedSamples(writingLanguage, context, { chapters: frozen.chapters }) : this.collectProvidedSamples(writingLanguage, context)
     const selectedFinalizedDraftIds: number[] = []
     const authorInputs = this.collectAuthorInputs()
 
@@ -70,7 +65,6 @@ export class AnalyzeWritingStyleCommand extends BaseWorkflowCommand<string> {
     } else {
       callbacks.log(text('正在采样已有章节正文...', 'Sampling existing chapter text...'))
 
-      // 采样策略：取最近 5 章的正文（从数据库查询）
       try {
         const maxChap = await ipc.invokeWithProjectSession(projectSession, 'db:draft-get-max-finalized-chapter', context.projectPath)
         if (maxChap <= 0) {
@@ -106,11 +100,10 @@ export class AnalyzeWritingStyleCommand extends BaseWorkflowCommand<string> {
 
     const template = frozen ? frozen.prompts.analyze_writing_style
       : await resolvePromptTemplate('analyze_writing_style', projectSession, writingLanguage)
-    if (!template) throw new Error(text('未找到文风分析模板', 'The writing-style analysis prompt template was not found.'))
+    if (!template) throw authorError(context.interfaceLocale, { note: catalogNote('error.styleAnalysisTemplateMissing') })
 
     const sampleText = sampleTexts.join('\n\n---\n\n')
     const prompt = new BasePromptBuilder(template, writingLanguage)
-      // 使用 protected variables 需要通过子类或反射，这里使用 build 前手动设置
       ; (prompt as unknown as { variables: { sample_text: string } }).variables = { sample_text: sampleText }
     const finalPrompt = prompt.build()
 
@@ -124,7 +117,7 @@ export class AnalyzeWritingStyleCommand extends BaseWorkflowCommand<string> {
         context,
       )
       if (importRuntime) assertImportCompletionNotStopped(completion, callbacks, context)
-      if (completion.finishReason !== 'stop') throw this.createIncompleteCompletionError(completion.finishReason)
+      if (completion.finishReason !== 'stop') throw this.createIncompleteCompletionError(context, completion.finishReason, completion.receipt)
       const result = completion.content
       this.assertNotCancelled(context)
 
@@ -134,7 +127,6 @@ export class AnalyzeWritingStyleCommand extends BaseWorkflowCommand<string> {
         return ''
       }
 
-      // 先持久化，成功后再更新内存态，避免 DB 保存失败时 UI 残留未落库的文风。
       this.assertNotCancelled(context)
       const mainOwned = this.requireGenerationExecution().mainOwned
       const fillEmpty = this.options.fillEmpty === true && this.persistWritingStyle !== undefined
@@ -154,24 +146,20 @@ export class AnalyzeWritingStyleCommand extends BaseWorkflowCommand<string> {
             return persisted === undefined ? undefined : { writingStyle: persisted }
           } : undefined,
         )
-        if (!saved) throw new Error(text('文风特征保存失败', 'Failed to save the writing-style profile.'))
+        if (!saved) throw authorError(context.interfaceLocale, { note: catalogNote('error.styleAnalysisSaveFailed') })
       } else {
         const saveResult = await ipc.invokeWithProjectSession(projectSession, 'db:project-core-update',
           { writingStyle: cleanResult }, context.projectPath)
-        if (!saveResult.success) throw workflowMainProcessError(context.interfaceLocale, saveResult.error, '文风特征保存失败', 'Failed to save the writing-style profile.')
+        if (!saveResult.success) throw authorError(context.interfaceLocale, titledFallback(note('文风没保存', 'The writing style was not saved.', '文体は保存されていません。'), specificWriteFailure(saveResult)))
       }
       if (!sameProjectSessionContext(
         projectSession,
         projectSessionContextFromProject(useProjectStore.getState().currentProject),
       )) {
-        throw new Error(text(
-          '当前项目已切换，文风分析结果未应用到界面',
-          'The project changed, so the writing-style result was not applied to the interface.',
-        ))
+        throw authorError(context.interfaceLocale, { note: catalogNote('error.styleAnalysisNotApplied') })
       }
       this.assertNotCancelled(context)
       const { publishSavedNovelConfig, updateNovelConfig } = useProjectStore.getState()
-      // 只补空白时作者还没保存的文风不动，只把库里的值记为已保存。
       if (fillEmpty) publishSavedNovelConfig({ writingStyle: savedStyle }, projectSession, 'unsaved-edits')
       else if (!mainOwned) updateNovelConfig({ writingStyle: savedStyle }, projectSession)
       callbacks.log(text(
@@ -197,7 +185,7 @@ export class AnalyzeWritingStyleCommand extends BaseWorkflowCommand<string> {
     return inputs
   }
 
-  private collectProvidedSamples(writingLanguage: WritingLanguage, options = this.options): string[] {
+  private collectProvidedSamples(writingLanguage: WritingLanguage, context: WorkflowContext, options = this.options): string[] {
     const samples: string[] = []
     if (options.sampleText?.trim()) {
       samples.push(options.sampleText.trim().slice(0, 4000))
@@ -211,11 +199,7 @@ export class AnalyzeWritingStyleCommand extends BaseWorkflowCommand<string> {
       const selected = this.pickRepresentativeChapters(options.chapters)
       for (const chapter of selected) {
         if (chapter.content.trim()) {
-          samples.push(promptLanguageText(
-            writingLanguage,
-            `第${chapter.number}章 ${chapter.title}\n${chapter.content.trim().slice(0, 2000)}`,
-            `Chapter ${chapter.number}: ${chapter.title}\n${chapter.content.trim().slice(0, 2000)}`,
-          ))
+          samples.push(`${importedChapterHeading(writingLanguage, chapter, context)}\n${chapter.content.trim().slice(0, 2000)}`)
         }
       }
     }

@@ -10,7 +10,6 @@ import ArchitectureConfirmDialog from '../ArchitectureConfirmDialog'
 import GenerateBlueprintsDialog from '../../stage/blueprint/GenerateBlueprintsDialog'
 import { renderPlotOutlineSynopsis } from '../../../shared/plot-outline-contract'
 
-/** 数据库里还没有大纲。 */
 const NO_OUTLINE = { synopsis: '', totalChapters: 100, writingLanguage: 'zh-CN' as const }
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -40,8 +39,7 @@ beforeEach(() => {
   useLocaleStore.setState({ locale: 'zh-CN' })
   useProjectStore.setState({ currentProject: project as never })
   useWorkflowStore.setState({
-    activeRuns: [], history: [], globalLogs: [], waitingRuns: {}, currentRun: null,
-    waitingForConfirm: false, waitingAfterStepIndex: -1,
+    activeRuns: [], history: [], globalLogs: [], waitingRuns: {},
   })
   container = document.createElement('div')
   document.body.append(container)
@@ -84,7 +82,6 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
-  // 修复角色同步会推一条成功通知；提示栈跨用例保留，关掉它免得盖住下一个用例对话框的按钮
   for (const close of document.querySelectorAll<HTMLButtonElement>('.pi-toast button[aria-label="关闭通知"]')) await act(async () => close.click())
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 200)) })
   await act(async () => root.unmount())
@@ -232,7 +229,8 @@ describe('workflow launch dialogs', () => {
 
     await act(async () => page.getByRole('button', { name: /确认生成/ }).click())
 
-    await expect.element(page.getByText('架构启动被领域门禁拒绝')).toBeVisible()
+    await expect.element(page.getByText('出了意外问题，暂时说不清原因。请再试一次。')).toBeVisible()
+    expect(document.body.textContent).not.toContain('架构启动被领域门禁拒绝')
     expect(onClose).not.toHaveBeenCalled()
     await expect.element(page.getByRole('dialog')).toBeVisible()
   })
@@ -325,7 +323,7 @@ describe('workflow launch dialogs', () => {
     await expect.element(page.getByText('续写', { exact: true })).toBeVisible()
 
     await act(async () => { await from.fill('20'); await to.fill('24') })
-    await expect.element(page.getByRole('alert')).toHaveTextContent('请从第 17 章续写')
+    await expect.element(page.getByRole('alert')).toHaveTextContent('请从第 17 章或更早开始')
     await expect.element(submit).toBeDisabled()
 
     await act(async () => { await from.fill('1'); await to.fill('5') })
@@ -333,6 +331,31 @@ describe('workflow launch dialogs', () => {
     await expect.element(page.getByText('第 1–5 章按本次结果替换，第 6–16 章原样保留。')).toBeVisible()
     await act(async () => submit.click())
     await vi.waitFor(() => expect(onConfirm).toHaveBeenCalledWith(['synopsis'], {}, { from: 1, to: 5 }, 600))
+  })
+
+  it('#1140：AI 写完第 1–16 章后作者在说明后手写第 17–18 章，默认从第 19 章续写且可提交', async () => {
+    useProjectStore.setState({
+      currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 24 } } as never,
+    })
+    const onConfirm = vi.fn().mockResolvedValue(undefined)
+    const source = { synopsis: '', totalChapters: 24, writingLanguage: 'zh-CN' as const }
+    source.synopsis = `${renderPlotOutlineSynopsis(Array.from({ length: 16 }, (_, index) => `## 第${index + 1}章：站${index + 1}\n列车停靠第${index + 1}站。`).join('\n\n'), 16, source)}\n\n## 第17章：作者手写\n作者写的第17章。\n\n## 第18章：作者手写\n作者写的第18章。`
+    await act(async () => root.render(
+      <ArchitectureConfirmDialog
+        isOpen
+        onClose={vi.fn()}
+        archStatus={{ premise: true, characters: true, worldbuilding: true, synopsis: true }}
+        confirmed={{ premise: true, characters: true, worldbuilding: true, synopsis: false }}
+        synopsisSource={source}
+        onConfirm={onConfirm}
+      />,
+    ))
+    await expect.element(page.getByRole('spinbutton', { name: '本次生成范围的起始章' })).toHaveValue(19)
+    await expect.element(page.getByText('续写', { exact: true })).toBeVisible()
+    await expect.element(page.getByText('接在第 18 章之后写第 19–23 章，已有章节不动。')).toBeVisible()
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+    await act(async () => page.getByRole('button', { name: /确认生成/ }).click())
+    await vi.waitFor(() => expect(onConfirm).toHaveBeenCalledWith(['synopsis'], {}, { from: 19, to: 23 }, 600))
   })
 
   it.each(['', '0', '-1', '1.5'])('rejects invalid synopsis range value %s without falling back to the whole book', async invalidFrom => {
@@ -398,7 +421,8 @@ describe('workflow launch dialogs', () => {
 
     await act(async () => page.getByRole('button', { name: '开始生成' }).click())
 
-    await expect.element(page.getByText('故事前提尚未生成')).toBeVisible()
+    await expect.element(page.getByText('出了意外问题，暂时说不清原因。请再试一次。')).toBeVisible()
+    expect(document.body.textContent).not.toContain('故事前提尚未生成')
     expect(onClose).not.toHaveBeenCalled()
     await expect.element(page.getByRole('dialog')).toBeVisible()
   })
@@ -519,8 +543,68 @@ it('rejects a new 200-chapter action while retaining the entered value', async (
   await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
   await act(async () => page.getByRole('button', { name: '开始生成' }).click())
   expect(onConfirm).not.toHaveBeenCalled()
-  await expect.element(page.getByText(/请选择有效的连续 1–10 章/)).toBeVisible()
+  await expect.element(page.getByText(/一次最多 10 章。请改「接着生成」的章数，或填起止章。/)).toBeVisible()
   await expect.element(page.getByRole('spinbutton', { name: '本次蓝图章数' })).toHaveValue(200)
+})
+
+it('选「全部 200 章」时说明一次最多几章、去哪里改', async () => {
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 200 } } as never })
+  const onConfirm = vi.fn(async () => true)
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={0} onConfirm={onConfirm} />))
+  await act(async () => page.getByRole('radio', { name: '全部 200 章' }).click())
+  await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  expect(onConfirm).not.toHaveBeenCalled()
+  await expect.element(page.getByText('一次最多 10 章。请改「接着生成」的章数，或填起止章。')).toBeVisible()
+})
+
+it.each([
+  ['起始章在已有蓝图或定稿里', 5, 1, 5, '前 4 章已有蓝图或定稿，请选第 5–20 章里的。'],
+  ['结束章超出全书', 5, 18, 22, '全书只有 20 章，请选第 5–20 章里的。'],
+  ['结束章在起始章前面', 5, 9, 7, '请选连续的 1–10 章。'],
+  ['已经排到最后一章', 21, 3, 5, '已排到最后一章。要加章，请先到「设定」调大总章数。'],
+])('起止章不能用时说明原因和能选的范围：%s', async (_name, next, from, to, expected) => {
+  authoritativeNextChapter = next
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: 20 } } as never })
+  const onConfirm = vi.fn(async () => true)
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={0} onConfirm={onConfirm} />))
+  await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
+  await act(async () => page.getByRole('spinbutton', { name: '蓝图起始章' }).fill(String(from)))
+  await act(async () => page.getByRole('spinbutton', { name: '蓝图结束章' }).fill(String(to)))
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  await expect.element(page.getByText(expected, { exact: true })).toBeVisible()
+  expect(onConfirm).not.toHaveBeenCalled()
+})
+
+const LIMIT_MESSAGE = '一次最多 10 章。请改「接着生成」的章数，或填起止章。'
+const LAST_CHAPTER_MESSAGE = '已排到最后一章。要加章，请先到「设定」调大总章数。'
+const CONSECUTIVE_MESSAGE = '请选连续的 1–10 章。'
+
+it.each([
+  ['覆盖，章数填 11', { total: 10, next: 11, overwrite: true, count: '11' }, LIMIT_MESSAGE],
+  ['覆盖，章数填 2.5', { total: 10, next: 11, overwrite: true, count: '2.5' }, CONSECUTIVE_MESSAGE],
+  ['覆盖，章数留空', { total: 10, next: 11, overwrite: true, count: '' }, CONSECUTIVE_MESSAGE],
+  ['保留，章数填 5', { total: 10, next: 11, overwrite: false, count: '5' }, LAST_CHAPTER_MESSAGE],
+  ['保留，剩 2 章，章数填 11', { total: 10, next: 9, overwrite: false, count: '11' }, LIMIT_MESSAGE],
+  ['覆盖，填起止章', { total: 10, next: 11, overwrite: true, range: ['3', '5'] }, LAST_CHAPTER_MESSAGE],
+  ['覆盖，起止章超过 10 章', { total: 30, next: 5, overwrite: true, range: ['5', '15'] }, LIMIT_MESSAGE],
+  ['保留，全部章节', { total: 10, next: 11, overwrite: false }, LAST_CHAPTER_MESSAGE],
+  ['覆盖，全部章节超过 10 章', { total: 30, next: 5, overwrite: true }, LIMIT_MESSAGE],
+] as [string, { total: number; next: number; overwrite: boolean; count?: string; range?: [string, string] }, string][])('每种范围选法失败时都说对原因，不给前大后小的范围：%s', async (_name, input, expected) => {
+  authoritativeNextChapter = input.next
+  useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, totalChapters: input.total } } as never })
+  const onConfirm = vi.fn(async () => true)
+  await act(async () => root.render(<GenerateBlueprintsDialog isOpen onClose={() => {}} existingCount={input.next - 1} onConfirm={onConfirm} />))
+  await expect.element(page.getByRole('button', { name: '开始生成' })).toBeEnabled()
+  if (input.overwrite) await act(async () => page.getByRole('button', { name: '覆盖' }).click())
+  if (input.count !== undefined) await act(async () => page.getByRole('spinbutton', { name: '本次蓝图章数' }).fill(input.count!))
+  else if (input.range) {
+    await act(async () => page.getByRole('spinbutton', { name: '蓝图起始章' }).fill(input.range![0]))
+    await act(async () => page.getByRole('spinbutton', { name: '蓝图结束章' }).fill(input.range![1]))
+  } else await act(async () => page.getByRole('radio', { name: `全部 ${input.total} 章` }).click())
+  await act(async () => page.getByRole('button', { name: '开始生成' }).click())
+  await expect.element(page.getByText(expected, { exact: true })).toBeVisible()
+  expect(onConfirm).not.toHaveBeenCalled()
 })
 
 it.each(['outline', 'blueprint'] as const)('persists the %s target independently and accepts ten chapters with target 1000', async kind => {
@@ -558,7 +642,6 @@ it.each(['outline', 'blueprint'] as const)('rejects eleven chapters and target 1
   const count = page.getByRole('spinbutton', { name: kind === 'outline' ? '本次生成范围的结束章' : '本次蓝图章数' })
   const submit = page.getByRole('button', { name: kind === 'outline' ? /确认生成/ : '开始生成' })
   await act(async () => { await count.fill('11') })
-  // 大纲对话框按单批上限当场判无效，提交不可点；蓝图对话框在提交时拦。
   if (kind === 'outline') await expect.element(submit).toBeDisabled()
   else await act(async () => { await submit.click() })
   expect(onConfirm).not.toHaveBeenCalled()
@@ -575,7 +658,7 @@ it.each(['outline', 'blueprint'] as const)('rejects eleven chapters and target 1
 it.each(['outline', 'blueprint'] as const)('retains %s input and does not start generation when saving preferences fails', async kind => {
   const original = invoke.getMockImplementation()!
   invoke.mockImplementation(async (channel, ...args) => {
-    if (channel === 'config:set') return { success: false, error: 'disk unavailable' }
+    if (channel === 'config:set') return { success: false, failure: { code: 'CONFIG_WRITE_FAILED' } }
     return original(channel, ...args)
   })
   const onConfirm = vi.fn().mockResolvedValue(true)
@@ -585,7 +668,7 @@ it.each(['outline', 'blueprint'] as const)('retains %s input and does not start 
     : <GenerateBlueprintsDialog isOpen onClose={onClose} existingCount={0} onConfirm={onConfirm} />))
   const target = page.getByRole('spinbutton', { name: kind === 'outline' ? '每章大纲目标字数' : '每章蓝图目标字数' })
   await act(async () => { await target.fill('900'); await page.getByRole('button', { name: kind === 'outline' ? /确认生成/ : '开始生成' }).click() })
-  await expect.element(page.getByText('目标字数偏好保存失败。请重试，输入已保留。')).toBeVisible()
+  await expect.element(page.getByText('目标篇幅偏好保存失败。请重试，输入已保留。')).toBeVisible()
   await expect.element(target).toHaveValue(900)
   expect(onConfirm).not.toHaveBeenCalled()
   expect(onClose).not.toHaveBeenCalled()
@@ -598,7 +681,7 @@ it('rejects full-book generation above ten chapters and does not normalize an em
   await act(async () => { await page.getByText('全部 20 章').click(); await page.getByRole('button', { name: '开始生成' }).click() })
   expect(onConfirm).not.toHaveBeenCalled()
   await act(async () => {
-    await page.getByText('接着生成').click()
+    await page.getByRole('radio', { name: '接着生成' }).click()
     await page.getByRole('spinbutton', { name: '本次蓝图章数' }).fill('')
     await page.getByRole('button', { name: '开始生成' }).click()
   })

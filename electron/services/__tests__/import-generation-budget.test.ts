@@ -10,7 +10,6 @@ vi.mock('../../database', async importOriginal => ({ ...await importOriginal<typ
 const cleanup: (() => void)[] = []
 afterEach(() => { for (const dispose of cleanup.splice(0)) dispose(); vi.restoreAllMocks() })
 
-/** 默认根：32 次物理请求、1 小时活动时长。导入根应按整个导入运行的工作量放大。 */
 function expectedImportRootBudget(chapterCount: number) {
   const requests = 2 * 32 + planBlueprintGenerationCost(chapterCount).recoveryCallBound
   return { maxPhysicalRequests: requests, maxActiveElapsedMs: 3_600_000 / 32 * requests }

@@ -1,6 +1,5 @@
 import type { ImportGlobalFactsCore } from './import-global-facts'
 
-/** 作者原稿反推只补空白：每个可补字段按类型判空，非空且与反推值不同的进建议。 */
 export type ImportFillField = keyof ImportGlobalFactsCore | 'writingStyle'
 export type ImportFillValues = ImportGlobalFactsCore & { writingStyle: string }
 
@@ -17,17 +16,14 @@ export interface ImportFillPlan<Field extends ImportFillField> {
 
 type FillKind = 'text' | 'count'
 
-/**
- * suggest=false：导入章数不是作者计划的总章数，只在项目没有总章数时补上，不当作建议。
- */
-const FILL_RULES: Record<ImportFillField, { kind: FillKind; suggest: boolean }> = {
+const FILL_RULES: Record<ImportFillField, { kind: FillKind; suggest: boolean; projectDefault?: string | number }> = {
   genre: { kind: 'text', suggest: true },
   subGenre: { kind: 'text', suggest: true },
   targetAudience: { kind: 'text', suggest: true },
-  totalChapters: { kind: 'count', suggest: false },
-  wordsPerChapter: { kind: 'count', suggest: true },
-  plotStructure: { kind: 'text', suggest: true },
-  narrativePov: { kind: 'text', suggest: true },
+  totalChapters: { kind: 'count', suggest: false, projectDefault: 100 },
+  wordsPerChapter: { kind: 'count', suggest: true, projectDefault: 3000 },
+  plotStructure: { kind: 'text', suggest: true, projectDefault: 'three_act' },
+  narrativePov: { kind: 'text', suggest: true, projectDefault: 'third_limited' },
   goldenFinger: { kind: 'text', suggest: true },
   globalGuidance: { kind: 'text', suggest: true },
   coreOutline: { kind: 'text', suggest: true },
@@ -46,6 +42,10 @@ export function isImportFillValueEmpty(field: ImportFillField, value: unknown): 
   return typeof value !== 'string' || value.trim() === ''
 }
 
+function isProjectValueBlank(field: ImportFillField, value: unknown): boolean {
+  return isImportFillValueEmpty(field, value) || value === FILL_RULES[field].projectDefault
+}
+
 function normalized(value: string | number): string | number {
   return typeof value === 'string' ? value.trim() : value
 }
@@ -61,7 +61,7 @@ export function planImportFill<Field extends ImportFillField>(
     const next = normalized(inferred[field])
     if (isImportFillValueEmpty(field, next)) continue
     const existing = current[field]
-    if (isImportFillValueEmpty(field, existing)) {
+    if (isProjectValueBlank(field, existing)) {
       patch[field] = next as ImportFillValues[Field]
       continue
     }

@@ -25,7 +25,7 @@ async function holdDeletes(app) {
 const modelIds = async ({ page, invoke }) => (await invoke(page, 'llm:list-models')).map(model => model.id)
 
 export const SETDEL_SCENARIOS = {
-  'setdel-edit-during-delete': { model: true, shell: 'stage', setup: context => seedStageSample(context, { beforeReload: async ({ page, invoke }) => {
+  'setdel-edit-during-delete': { model: true, setup: context => seedStageSample(context, { beforeReload: async ({ page, invoke }) => {
     assert.equal((await invoke(page, 'llm:save-model', EXTRA)).success, true)
   } }), run: async context => {
     const { app, page, shoot } = context
@@ -44,7 +44,6 @@ export const SETDEL_SCENARIOS = {
     await save.waitFor({ state: 'visible' })
     await shoot('setdel-form-while-deleting')
 
-    // 表单要等删除成功后的模型列表重读结束才关。
     await afterIpc(app, page, 'llm:list-models', async () => {
       await app.evaluate(() => globalThis.__setdelRelease())
       for (const deadline = Date.now() + 10_000; await app.evaluate(() => globalThis.__setdelDone) < 2; await page.waitForTimeout(50))

@@ -21,14 +21,12 @@ export function validateAgentGenerationInput(value: AgentGenerationInput): Agent
       || typeof tool.requiresConfirmation !== 'boolean' || typeof tool.isReadOnly !== 'boolean'
       || !['builtin', 'mcp', 'skill'].includes(tool.source)) fail()
     names.add(tool.name)
-    // The generated action cannot turn workflow registration into an unconfirmed read.
     if (tool.name === 'start_workflow' && (!tool.requiresConfirmation || tool.isReadOnly || tool.source !== 'builtin')) fail()
   }
   if (Buffer.byteLength(JSON.stringify(value), 'utf8') > 2 * 1024 * 1024) fail()
   return structuredClone(value)
 }
 
-/** The identity template and core below were read by main in the binding snapshot. */
 export function buildAgentGenerationContext(input: AgentGenerationInput, core: Record<string, unknown>,
   language: WritingLanguage, selectedPrompt: string, builtinPrompt: string): AgentGenerationContext {
   const frozen = validateAgentGenerationInput(input)

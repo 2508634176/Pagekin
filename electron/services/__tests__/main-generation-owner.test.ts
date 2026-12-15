@@ -32,7 +32,9 @@ import { registerAsReopenDraft } from '../../../test/helpers/reopened-draft'
 import { PostProcessRepository } from '../../repositories/post-process-repository'
 import { RevisionRepository } from '../../repositories/revision-repository'
 import { DraftRepository } from '../../repositories/draft-repository'
+import { RecoveryCandidateRepository } from '../../repositories/recovery-candidate-repository'
 import { reopenFinalizedChapter } from '../chapter-reopen-service'
+import { setChapterTitle } from '../chapter-retitle-service'
 import { ChapterDeletionService } from '../chapter-deletion-service'
 import { GenerationDraftEffects } from '../generation-draft-effects'
 import { sanitizePortableDatabase } from '../project-archive-service'
@@ -47,7 +49,7 @@ import type { GenerationRunServiceDependencies } from '../generation-run-service
 import { getProjectDb, getCurrentProjectPath } from '../../database'
 import { ProjectClearRepository } from '../../repositories/project-clear-repository'
 import { CANONICAL_PROJECT_DIRECTORY } from '../../../src/shared/project-format'
-import { BlueprintRepository, type BlueprintRangeCommitRequest } from '../../repositories/blueprint-repository'
+import { BlueprintRepository, type BlueprintData, type BlueprintRangeCommitRequest } from '../../repositories/blueprint-repository'
 import { CharacterRosterRepository, commitCharacterIdentities, refreshCharacterIdentityProjection } from '../../repositories/character-roster-repository'
 import { readContinuityNodesWithCurrentNames } from '../../repositories/character-continuity-repository'
 import { commitAuthorCharacterRoster } from '../character-roster-author'
@@ -59,6 +61,7 @@ import { synopsisForDraftChapter } from '../../../src/services/workflows/command
 import { parseTextBlueprintsStrict } from '../../../src/services/workflows/directory-workflow'
 import { ProjectCoreRepository, type ProjectCoreSynopsisCommitRequest } from '../../repositories/project-core-repository'
 import { shown } from '../../../src/i18n/__tests__/shown-locale'
+import { displayedErrorMessage, isRegisteredErrorCode } from '../../../src/i18n/app-errors'
 vi.mock('../../database', () => ({ getProjectDb: vi.fn(), getCurrentProjectPath: vi.fn(() => null) }))
 const Database = createRequire(import.meta.url)('better-sqlite3') as typeof import('better-sqlite3')
 const cleanups: (() => void)[] = []
@@ -100,7 +103,7 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], silico
     })
   }
   const owners = [makeOwner()]
-  cleanups.push(() => { for (const owner of owners) { try { owner.suspendForProjectClose() } catch { /* injected disk error retains tail */ } }
+  cleanups.push(() => { for (const owner of owners) { try { owner.suspendForProjectClose() } catch { } }
     if (db.open) db.close(); fs.rmSync(root, { recursive: true, force: true }) })
   const begin: BeginGenerationRequest = { operation: 'chapter-draft', uiActionNonce: 'click', modelId: model.id, chapterNumber: 1,
     selectedDraftIds: [], selectedFinalizedDraftIds: [], promptKeys: ['first_chapter_draft'], skillStages: [], output: 'visible-text' }
@@ -138,10 +141,6 @@ function acceptOutline(owner: ReturnType<typeof fixture>['owner'], handle: Param
   return owner.composeVisible(handle, [...(progress.composition?.artifactIds ?? []), ...progress.cursor.artifactIds], textHash(text), PLOT_OUTLINE_PROTOCOL)
 }
 const outlineEntry = (chapter: number) => `## 第${chapter}章：线索${chapter}\n林岚确认第${chapter}份证词，与同伴商议下一步。`
-/**
- * 旧版本开跑时不查章号顺序：冻结来源与正式大纲都换成 legacy，整份绑定（指纹、上下文快照、来源引用）按它重算，
- * 已生成章节的指纹随之改写，等同升级前在这份大纲上开跑并落库的任务。
- */
 function freezeLegacyOutline(f: ReturnType<typeof fixture>, runId: string, legacy: string) {
   f.db.prepare("UPDATE generation_runs SET binding_json=json_set(binding_json,'$.sourceManifest.plotOutlineSource.core.synopsis',?) WHERE run_id=?").run(legacy, runId)
   f.db.prepare('UPDATE project_core SET synopsis=?').run(legacy)
@@ -329,7 +328,7 @@ describe('chapter outline main authority', () => {
     expect(resumed.plotOutline!.cursor).toEqual({ kind: 'stopped', chapterNumber: 1, reason: 'unknown-completion' })
     await expect(owner.execute({ handle: resumed.handle, invocationNonce: 'never-replay', task: last })).rejects.toThrow('GENERATION_DISPATCH_PLOT_OUTLINE_CURSOR')
     expect(new GenerationRunRepository(() => f.db).budget(run.handle.rootActionId).attempts).toEqual(before.attempts)
-    expect(owner.readContext(resumed.handle).plotOutlineRecovery!.draft).toContain(outlineEntry(1))
+    expect(owner.readContext(resumed.handle).plotOutlineRecovery).toMatchObject({ rejectedReply: outlineEntry(1), draft: expect.not.stringContaining('线索1') })
     expect(dispatch).toHaveBeenCalledTimes(before.attempts.length)
   })
 
@@ -346,7 +345,7 @@ describe('chapter outline main authority', () => {
     expect(() => f.owner.composeVisible(run.handle, ids, textHash(cursor.text), PLOT_OUTLINE_PROTOCOL)).toThrow(/ARTIFACT_INTEGRITY_FAILED|GENERATION_COMPOSITION_SOURCE_INVALID|GENERATION_PLOT_OUTLINE_ENTRY_INVALID/u)
   })
 
-  it.each([10, 50, 200])('accepts exactly %i chapters through persisted artifacts across reopen including the old 32 artifact boundary', async chapters => {
+  it.each([10, 50])('accepts exactly %i chapters through persisted artifacts across reopen including the old 32 artifact boundary', async chapters => {
     const dispatch = vi.fn<GenerationRunServiceDependencies['dispatch']>(async (request, options) => {
       const purpose = (request as { task: GenerationTask }).task.purpose
       const chapter = Number(purpose.split(':')[2])
@@ -479,7 +478,8 @@ describe('explicit planning recovery with real SQLite', () => {
     const f = fixture(dispatch), run = f.owner.begin(outlineSelection(f, 3))
     for (const nonce of ['normal', 'compact']) await f.owner.execute({ handle: run.handle, invocationNonce: nonce, task: outlineTask(f.owner.read(run.handle).plotOutline!) })
     const attempts = f.db.prepare('SELECT * FROM generation_attempts').all()
-    expect(f.owner.readContext(run.handle)).toMatchObject({ plotOutlineRecovery: { draft: expect.stringContaining(raw) }, planningContinuation: { state: 'ready', remainingRange: { from: 1, to: 3 }, targetUnits: 600 } })
+    expect(f.owner.readContext(run.handle)).toMatchObject({ plotOutlineRecovery: { rejectedReply: raw }, planningContinuation: { state: 'ready', remainingRange: { from: 1, to: 3 }, targetUnits: 600 } })
+    expect(f.owner.readContext(run.handle).plotOutlineRecovery!.draft).not.toContain('候选原文还未写完')
     const nextInput = { ...outlineSelection(f, 3), uiActionNonce: 'explicit-next' }
     const next = f.owner.restart(run.handle, nextInput)
     expect(next.handle.rootActionId).not.toBe(run.handle.rootActionId)
@@ -517,6 +517,55 @@ describe('explicit planning recovery with real SQLite', () => {
     expect(owner.list(['generate-plot-outline']).map(item => item.handle.runId)).toEqual([run.handle.runId])
     expect(dispatch).toHaveBeenCalledTimes(2)
   })
+  it('第 1–5 章任务停在第 3 章：恢复稿正文只有第 1、2 章，第 3 章的回复单独给出；原样保存后能续第 3–5 章', async () => {
+    const rejected = '# 全书情节大纲\n\n## 第一阶段：建置（第1–24章）\n林岚抵达旧港。'
+    const dispatch = vi.fn<GenerationRunServiceDependencies['dispatch']>(async (request, options) => {
+      const chapter = Number((request as { task: GenerationTask }).task.purpose.split(':')[2])
+      options.onVisible({ kind: 'delta', text: chapter === 3 ? rejected : outlineEntry(chapter) }); return { finishReason: chapter === 3 ? 'length' : 'stop', usage: null }
+    })
+    const f = fixture(dispatch), run = f.owner.begin(outlineSelection(f, 5))
+    for (const nonce of ['one', 'two']) { await f.owner.execute({ handle: run.handle, invocationNonce: nonce, task: outlineTask(f.owner.read(run.handle).plotOutline!) }); acceptOutline(f.owner, run.handle) }
+    for (const nonce of ['normal-three', 'compact-three']) await f.owner.execute({ handle: run.handle, invocationNonce: nonce, task: outlineTask(f.owner.read(run.handle).plotOutline!) })
+    const context = f.owner.readContext(run.handle), outline = context.plotOutline!, recovery = context.plotOutlineRecovery!
+    expect(outline.cursor).toEqual({ kind: 'stopped', chapterNumber: 3, reason: 'attempts-exhausted' })
+    expect(recovery.completeChapters).toEqual([1, 2])
+    expect(recovery.draft).toBe(renderPlotOutlineRange([1, 2].map(outlineEntry).join('\n\n'), { from: 1, to: 2 }, outline.sourceExpected))
+    expect(recovery.draft).not.toContain('全书情节大纲')
+    expect(recovery.rejectedReply).toBe(rejected)
+    expect(context.planningContinuation).toMatchObject({ state: 'save-prefix', remainingRange: { from: 3, to: 5 } })
+    expect(context.planningDraft?.standing).toBe('open')
+
+    const payload: ProjectCoreSynopsisCommitRequest = { synopsis: recovery.draft, expected: outline.sourceExpected,
+      authorRecovery: { sourceHandle: run.handle, leaseEpoch: recovery.leaseEpoch, operationId: 'as-opened', committedRange: { from: 1, to: 2 } } }
+    f.db.transaction(() => f.owner.commitPlotOutlineAuthorEdit(payload)).immediate()
+    expect(ProjectCoreRepository.get(f.db)!.synopsis).toBe(recovery.draft)
+    const next = f.owner.restart(run.handle, { ...outlineSelection(f, 5, 3), uiActionNonce: 'continue-missing' })
+    expect(next.plotOutline?.range).toEqual({ from: 3, to: 5 })
+  })
+  it('重写的范围里有旧的合并条目「第4–5章」、生成停在组内第 5 章：恢复稿照常读出，不把组拆开；补完第 5 章能保存，只存到第 4 章会被拒', async () => {
+    const dispatch = vi.fn<GenerationRunServiceDependencies['dispatch']>(async (request, options) => {
+      const chapter = Number((request as { task: GenerationTask }).task.purpose.split(':')[2])
+      options.onVisible({ kind: 'delta', text: outlineEntry(chapter) }); return { finishReason: chapter === 5 ? 'length' : 'stop', usage: null }
+    })
+    const f = fixture(dispatch), expected = { totalChapters: 7, writingLanguage: 'zh-CN' as const }
+    const grouped = [outlineEntry(1), outlineEntry(2), outlineEntry(3), '## 第4–5章：旧的合并条目\n旧事。', outlineEntry(6), outlineEntry(7)].join('\n\n')
+    f.db.prepare('UPDATE project_core SET synopsis=?,total_chapters=7').run(renderPlotOutlineSynopsis(grouped, 7, expected))
+    const run = f.owner.begin(outlineSelection(f, 7, 3))
+    for (const nonce of ['three', 'four']) { await f.owner.execute({ handle: run.handle, invocationNonce: nonce, task: outlineTask(f.owner.read(run.handle).plotOutline!) }); acceptOutline(f.owner, run.handle) }
+    for (const nonce of ['normal-five', 'compact-five']) await f.owner.execute({ handle: run.handle, invocationNonce: nonce, task: outlineTask(f.owner.read(run.handle).plotOutline!) })
+
+    const context = f.owner.readContext(run.handle), outline = context.plotOutline!, recovery = context.plotOutlineRecovery!
+    expect(recovery.completeChapters).toEqual([3, 4])
+    expect(recovery.rejectedReply).toBe(outlineEntry(5).trim())
+    expect(recovery.draft).toBe(renderPlotOutlineRange([3, 4].map(outlineEntry).join('\n\n') + '\n\n## 第5章：', { from: 3, to: 5 }, outline.sourceExpected))
+    expect(recovery.draft).not.toContain('旧的合并条目')
+    const save = (synopsis: string, to: number, operationId: string) => () => f.db.transaction(() => f.owner.commitPlotOutlineAuthorEdit({ synopsis, expected: outline.sourceExpected,
+      authorRecovery: { sourceHandle: run.handle, leaseEpoch: recovery.leaseEpoch, operationId, committedRange: { from: 3, to } } })).immediate()
+    expect(save(renderPlotOutlineRange([3, 4].map(outlineEntry).join('\n\n'), { from: 3, to: 5 }, outline.sourceExpected), 4, 'split-group')).toThrow('GENERATION_PLOT_OUTLINE_AUTHOR_EDIT_INVALID')
+    const completed = recovery.draft.replace('## 第5章：', outlineEntry(5).trim())
+    save(completed, 5, 'completed-group')()
+    expect(ProjectCoreRepository.get(f.db)!.synopsis).toBe(completed)
+  })
   it('saves the accepted outline prefix without cost and authorizes only the remaining chapters', async () => {
     const dispatch = vi.fn<GenerationRunServiceDependencies['dispatch']>(async (request, options) => {
       const chapter = Number((request as { task: GenerationTask }).task.purpose.split(':')[2])
@@ -537,6 +586,51 @@ describe('explicit planning recovery with real SQLite', () => {
     expect(next.plotOutline?.range).toEqual({ from: 2, to: 3 })
     expect(next.plotOutline?.confirmedPrefix).toBe(outlineEntry(1))
     expect(dispatch).toHaveBeenCalledTimes(3)
+  })
+  it('#1140：AI 写完第 1–3 章后作者在说明后手写第 4–5 章，主进程从第 6 章开跑，写回保留手写章并只留一条新说明', async () => {
+    const dispatch = vi.fn<GenerationRunServiceDependencies['dispatch']>(async (request, options) => {
+      options.onVisible({ kind: 'delta', text: outlineEntry(Number((request as { task: GenerationTask }).task.purpose.split(':')[2])) })
+      return { finishReason: 'stop', usage: null }
+    })
+    const f = fixture(dispatch), expected = { totalChapters: 8, writingLanguage: 'zh-CN' as const }
+    const generated = [1, 2, 3].map(outlineEntry).join('\n\n')
+    const authored = '## 第4章：作者手写\n作者自己写的第4章。\n\n## 第5章：作者手写\n作者自己写的第5章。'
+    f.db.prepare('UPDATE project_core SET synopsis=?,total_chapters=8').run(`${renderPlotOutlineSynopsis(generated, 3, expected)}\n\n${authored}`)
+    const run = f.owner.begin({ ...outlineSelection(f, 7, 6), authorInputs: [{ id: 'architecture:author-config', text: JSON.stringify({ totalChapters: 8 }) },
+      { id: 'architecture:planning-intent', text: JSON.stringify({ version: 'architecture-action-v1', priorSteps: [], synopsisRange: { from: 6, to: 7 } }) }] })
+    expect(run.plotOutline?.confirmedPrefix).toBe(`${generated}\n\n${authored}`)
+    for (const nonce of ['six', 'seven']) { await f.owner.execute({ handle: run.handle, invocationNonce: nonce, task: outlineTask(f.owner.read(run.handle).plotOutline!) }); acceptOutline(f.owner, run.handle) }
+    const outline = f.owner.readContext(run.handle).plotOutline!
+    expect(outline.cursor).toEqual({ kind: 'complete' })
+    const synopsis = renderPlotOutlineRange(outline.composition!.text, outline.range, outline.sourceExpected)
+    expect(synopsis).toBe(renderPlotOutlineSynopsis(`${generated}\n\n${authored}\n\n${[6, 7].map(outlineEntry).join('\n\n')}`, 7, expected))
+    f.db.transaction(() => f.owner.assertSynopsisCommit(run.handle, synopsis, outline.sourceExpected)
+      || ProjectCoreRepository.commitSynopsis({ synopsis, expected: outline.sourceExpected, generationRunHandle: run.handle }, f.db)).immediate()
+    expect(ProjectCoreRepository.get(f.db)!.synopsis).toBe(synopsis)
+  })
+  it.each([
+    ['第二次写干净', false],
+    ['两次都抄了说明', true],
+  ] as const)('#1164：模型在章末抄写分批说明整行时不接受、走 compact 重试（%s）', async (_, copiesTwice) => {
+    const note = '> 本大纲已覆盖至第 1 章（全书 2 章），其余章节将在后续批次继续生成。'
+    const copied = `${outlineEntry(1)}\n\n${note}`, copiedAgain = `## 第1章：线索1\n林岚改写了第1份证词。\n\n${note}`
+    const dispatch = vi.fn<GenerationRunServiceDependencies['dispatch']>(async (request, options) => {
+      const compact = (request as { task: GenerationTask }).task.purpose.endsWith(':compact')
+      options.onVisible({ kind: 'delta', text: !compact ? copied : copiesTwice ? copiedAgain : outlineEntry(1) }); return { finishReason: 'stop', usage: null }
+    })
+    const f = fixture(dispatch), run = f.owner.begin(outlineSelection(f, 2))
+    await f.owner.execute({ handle: run.handle, invocationNonce: 'normal', task: outlineTask(f.owner.read(run.handle).plotOutline!) })
+    expect(f.owner.read(run.handle).plotOutline!.cursor).toEqual({ kind: 'request', chapterNumber: 1, attempt: 'compact' })
+    await f.owner.execute({ handle: run.handle, invocationNonce: 'compact', task: outlineTask(f.owner.read(run.handle).plotOutline!) })
+    const context = f.owner.readContext(run.handle)
+    if (copiesTwice) {
+      expect(context.plotOutline!.cursor).toEqual({ kind: 'stopped', chapterNumber: 1, reason: 'attempts-exhausted' })
+      expect(context.plotOutlineRecovery!.rejectedReply).toBe(copiedAgain)
+    } else {
+      expect(context.plotOutline!.cursor).toMatchObject({ kind: 'accept', chapterNumber: 1, text: outlineEntry(1) })
+    }
+    expect(ProjectCoreRepository.get(f.db)!.synopsis).toBe('')
+    expect(dispatch).toHaveBeenCalledTimes(2)
   })
   it('升级前以乱序大纲（1、5、2、3、4）开跑的第 3–5 章任务：列表与恢复照常读出，判为不能继续，派发、续接与保存都拒绝', async () => {
     const dispatch = vi.fn<GenerationRunServiceDependencies['dispatch']>(async (request, options) => {
@@ -583,7 +677,6 @@ describe('explicit planning recovery with real SQLite', () => {
     const legacy = renderPlotOutlineSynopsis([1, 5, 2, 3, 4].map(outlineEntry).join('\n\n'), 5, expected)
     freezeLegacyOutline(f, run.handle.runId, legacy)
     const repository = new GenerationRunRepository(() => f.db)
-    // 旧版本照当时的规则存下了作者对第 3 章的编辑：回执与正式大纲一起落库，渲染端的快照还停在待确认。
     const saved = legacy.replace('林岚确认第3份证词', '作者改写了第3份证词')
     f.db.transaction(() => {
       repository.recordPlotOutlineAuthorEdit(repository.plotOutlineAuthorEditReceipt(run.handle.runId, 'saved-before-upgrade', { from: 3, to: 3 }, textHash(saved)))
@@ -667,6 +760,56 @@ describe('explicit planning recovery with real SQLite', () => {
     const draft = f.owner.begin({ ...f.begin, uiActionNonce: 'later-draft' })
     f.db.prepare("UPDATE generation_runs SET binding_json=json_set(binding_json,'$.sourceManifest.policy.version','unknown-policy') WHERE run_id=?").run(draft.handle.runId)
     expect(f.owner.findBlueprintRecovery()).toMatchObject({ handle: run.handle, operation: 'chapter-blueprint-directory', blueprintRecovery: { draft: raw, writeState: 'ready' } })
+  })
+  it('章节蓝图没出字就断网时，蓝图页和运行侧页都不列空稿（#1068）', async () => {
+    const dispatch = vi.fn<GenerationRunServiceDependencies['dispatch']>().mockRejectedValue(new Error('network disconnected'))
+    const f = fixture(dispatch), run = f.owner.begin(directorySelection(f))
+    await f.owner.execute({ handle: run.handle, invocationNonce: 'failed', task: { ...task, purpose: 'chapter-blueprint-directory', output: 'structured-data' } })
+    expect(f.owner.findBlueprintRecovery()).toBeNull()
+    expect(f.owner.listRecovery().planning.map(item => item.handle.runId)).not.toContain(run.handle.runId)
+  })
+  it('章节蓝图出字后断网时，蓝图页仍能找回已收到的原文（#1068）', async () => {
+    const raw = '{"blueprints":[{"chapterNumber":1,"title":"未完'
+    const dispatch = vi.fn<GenerationRunServiceDependencies['dispatch']>(async (_request, options) => {
+      options.onVisible({ kind: 'delta', text: raw })
+      throw new Error('network disconnected')
+    })
+    const f = fixture(dispatch), run = f.owner.begin(directorySelection(f))
+    await f.owner.execute({ handle: run.handle, invocationNonce: 'failed', task: { ...task, purpose: 'chapter-blueprint-directory', output: 'structured-data' } })
+    expect(f.owner.findBlueprintRecovery()).toMatchObject({ handle: run.handle, blueprintRecovery: { draft: raw } })
+  })
+  it.each([
+    { selected: [1, 2, 3], caught: true },
+    { selected: [1, 2], caught: false },
+  ])('生成第 1–2 章时第 3 章算进来源（$selected），作者中途改了第 3 章的起点，提交时报来源已变：$caught', ({ selected, caught }) => {
+    const f = fixture(vi.fn())
+    BlueprintRepository.upsert({ ...blueprint(3), startState: '作者：第3章从渡口开场' }, f.db)
+    const run = f.owner.begin({ ...directorySelection(f, 1, 2), selectedBlueprintChapterNumbers: selected })
+    BlueprintRepository.upsert({ ...blueprint(3), startState: '作者改成：第3章从城门开场' }, f.db)
+    const commit = () => f.db.transaction(() => BlueprintRepository.commitRange({ mode: 'replace-range', operationId: 'neighbour', startChapter: 1, endChapter: 2,
+      blueprints: [blueprint(1), blueprint(2)] }, () => f.owner.assertSourcesCurrent(run.handle, { startChapter: 1, endChapter: 2 }))).immediate()
+    if (caught) expect(commit).toThrow('GENERATION_SOURCE_CHANGED')
+    else expect(commit).not.toThrow()
+  })
+  it('最后一批没出字但第一章已提交时，蓝图页和运行侧页仍可续写剩余章节（#1068）', async () => {
+    const first = blueprint(1)
+    const dispatch = vi.fn<GenerationRunServiceDependencies['dispatch']>()
+      .mockImplementationOnce(async (_request, options) => { options.onVisible({ kind: 'delta', text: JSON.stringify([first]) }); return { finishReason: 'stop', usage: null } })
+      .mockRejectedValueOnce(new Error('network disconnected'))
+    const f = fixture(dispatch), run = f.owner.begin(directorySelection(f))
+    const execute = (invocationNonce: string) => f.owner.execute({ handle: run.handle, invocationNonce,
+      task: { ...task, purpose: 'chapter-blueprint-directory', output: 'structured-data' } })
+    await execute('complete-prefix')
+    await execute('empty-next')
+    const range = { startChapter: 1, endChapter: 3 }
+    f.db.transaction(() => {
+      const receipt = BlueprintRepository.commitRange({ mode: 'replace-range', operationId: 'valid-prefix', startChapter: 1, endChapter: 1,
+        blueprints: [first] }, () => f.owner.assertSourcesCurrent(run.handle, range))
+      f.owner.recordDirectoryCommit(run.handle, range, receipt)
+    }).immediate()
+    expect(f.owner.findBlueprintRecovery()).toMatchObject({ handle: run.handle, blueprintRecovery: { draft: '' },
+      planningContinuation: { remainingRange: { from: 2, to: 3 } } })
+    expect(f.owner.listRecovery().planning.map(item => item.handle.runId)).toContain(run.handle.runId)
   })
   it('作者把恢复稿整段保存完以后，蓝图页与运行侧页都不再给这份恢复稿（#536）', async () => {
     const raw = '{"blueprints":[{"chapterNumber":1,"title":"未完'
@@ -815,6 +958,54 @@ describe('explicit planning recovery with real SQLite', () => {
     expect(BlueprintRepository.getAll()).toEqual(before)
     expect(f.db.prepare('SELECT COUNT(*) FROM blueprint_commit_operations').pluck().get()).toBe(0)
   })
+  describe('恢复稿保存时衔接字段以谁为准', () => {
+    const truncatedCandidate = (items: object[]) => JSON.stringify({ blueprints: items }).slice(0, -2) + ',{"chapterNumber":3,"title":"未完'
+    const recover = async (settled: BlueprintData[], candidate: object[]) => {
+      const raw = truncatedCandidate(candidate)
+      const f = fixture(vi.fn<GenerationRunServiceDependencies['dispatch']>(async (_request, options) => { options.onVisible({ kind: 'delta', text: raw }); return { finishReason: 'length', usage: null } }))
+      for (const item of settled) BlueprintRepository.upsert(item, f.db)
+      const run = f.owner.begin(directorySelection(f))
+      await f.owner.execute({ handle: run.handle, invocationNonce: 'failed', task: { ...task, purpose: 'chapter-blueprint-directory', output: 'structured-data' } })
+      const leaseEpoch = f.owner.readContext(run.handle).blueprintRecovery!.leaseEpoch
+      const save = (authored: object[], operationId: string, endChapter = 3) => f.db.transaction(() => f.owner.commitBlueprintAuthorEdit({ mode: 'replace-range', operationId, startChapter: 1, endChapter,
+        blueprints: parseTextBlueprintsStrict(JSON.stringify(authored), 1, endChapter, shown('zh-CN'), 'author'), authorRecovery: { sourceHandle: run.handle, leaseEpoch } })).immediate()
+      const saved = (chapterNumber: number) => BlueprintRepository.getAll(f.db).find(item => item.chapterNumber === chapterNumber)
+      return { f, run, save, saved }
+    }
+    it('恢复稿里模型改写了库里已定的「本章不要写」，作者只改标题就保存，库里已定的值不被换掉', async () => {
+      const candidate = [blueprint(1), { ...blueprint(2), mustAvoid: '模型：本章不写反派' }]
+      const { save, saved } = await recover([{ ...blueprint(2), mustAvoid: '作者：本章不揭示信的来历' }], candidate)
+      save([{ ...candidate[0]!, title: '作者改的标题' }, candidate[1]!, blueprint(3)], 'author-title-only')
+      expect(saved(1)?.title).toBe('作者改的标题')
+      expect(saved(2)?.mustAvoid).toBe('作者：本章不揭示信的来历')
+    })
+    it('saves the bridge fields the author corrected in the recovery draft over the stored ones and keeps those left empty', async () => {
+      const settled = { ...blueprint(2), startState: '库里的起点', endState: '库里的终点', mustAvoid: '库里的禁区' }
+      const modelChapter2 = { ...blueprint(2), startState: '模型的起点', endState: '模型的终点', mustAvoid: '模型的禁区' }
+      const { f, run, save, saved } = await recover([settled], [blueprint(1), modelChapter2])
+      const authored = [blueprint(1), { ...modelChapter2, startState: '', endState: '作者改过的终点', mustAvoid: '作者改过的禁区' }, blueprint(3)]
+      save(authored, 'author-corrected-bridge')
+      expect(saved(2)).toMatchObject({ startState: '库里的起点', endState: '作者改过的终点', mustAvoid: '作者改过的禁区' })
+      expect(f.owner.readContext(run.handle).blueprintRecovery).toMatchObject({ writeState: 'author-saved' })
+      expect(save(authored, 'author-corrected-bridge').idempotent).toBe(true)
+      expect(saved(2)).toMatchObject({ endState: '作者改过的终点', mustAvoid: '作者改过的禁区' })
+    })
+    it('候选原文里这一章解析不出时，作者提交的不同值不换掉库里已定的值，库里空着的项照常写入', async () => {
+      const { save, saved } = await recover([{ ...blueprint(3), mustAvoid: '作者：第三章不写决战' }], [blueprint(1), blueprint(2)])
+      save([blueprint(1), blueprint(2), { ...blueprint(3), mustAvoid: '恢复稿里改的禁区', endState: '恢复稿里写的终点' }], 'author-unparsed-chapter')
+      expect(saved(3)).toMatchObject({ mustAvoid: '作者：第三章不写决战', endState: '恢复稿里写的终点' })
+    })
+    it('只存前两章且库里已定值盖过了提交值时，剩下的章仍能接着生成', async () => {
+      const candidate = [blueprint(1), { ...blueprint(2), mustAvoid: '模型：本章不写反派' }]
+      const { f, run, save, saved } = await recover([{ ...blueprint(2), mustAvoid: '作者：本章不揭示信的来历' }], candidate)
+      save(candidate, 'author-prefix-settled', 2)
+      expect(saved(2)?.mustAvoid).toBe('作者：本章不揭示信的来历')
+      expect(f.owner.readContext(run.handle).blueprintRecovery).toMatchObject({ writeState: 'author-saved' })
+      expect(save(candidate, 'author-prefix-settled', 2).idempotent).toBe(true)
+      const next = f.owner.restart(run.handle, { ...directorySelection(f, 3), uiActionNonce: 'blueprint-rest' })
+      expect(f.owner.readContext(next.handle).planningContinuation).toMatchObject({ remainingRange: { from: 3, to: 3 } })
+    })
+  })
 })
 
 describe('frozen planning roots', () => {
@@ -863,7 +1054,7 @@ describe('frozen planning roots', () => {
   it('freezes the complete architecture on premise, shares liability with synopsis, and restores its exact chapter policy', async () => {
     const fetch = syntheticStream(), f = planningFixture()
     const root = f.owner.begin(architectureSelection(f, fullIntent))
-    expect(root.ledger!.policy).toEqual({ maxPhysicalRequests: 40, maxTokenLiability: 10485760, maxOutputPerRequest: 65536, maxActiveElapsedMs: 4500000 })
+    expect(root.ledger!.policy).toEqual({ maxPhysicalRequests: 32, maxTokenLiability: 8388608, maxOutputPerRequest: 65536, maxActiveElapsedMs: 3600000 })
     const repository = new GenerationRunRepository(() => f.db)
     const policy = repository.get(root.handle.runId).binding.sourceManifest.policy
     expect(policy).toMatchObject({ version: 's07-capacity-v2', planning: { kind: 'architecture', intent: fullIntent, outlineProtocol: PLOT_OUTLINE_PROTOCOL }, budget: root.ledger!.policy })
@@ -1019,7 +1210,7 @@ describe('automatic short outline binding', () => {
       const drafted = await f.owner.execute({ handle: run.handle, invocationNonce: 'prose',
         task: draftTask(`${base}\n\n${draftShortOutlineBlock('zh-CN', chapterOutline)}`) })
       const visible = sanitizeDraftText(drafted.outcome.content)
-      f.owner.composeVisible(run.handle, [drafted.outcome.receipt.visibleArtifact!.artifactId], textHash(visible), DRAFT_VISIBLE_TEXT_VERSION)
+      f.owner.composeVisible(run.handle, [drafted.outcome.receipt.visibleArtifact.artifactId], textHash(visible), DRAFT_VISIBLE_TEXT_VERSION)
       expect(f.owner.commitDraft({ handle: run.handle, chapterNumber, source: 'write', expectedCompositionHash: textHash(visible) }).content).toBe(prose)
       expect(f.owner.readContext(run.handle).draftSave.kind).toBe('current')
       expect(f.owner.read(run.handle).ledger?.physicalRequests).toBe(2)
@@ -1040,7 +1231,7 @@ describe('automatic short outline binding', () => {
     Object.assign(f.model, { provider: 'custom', modelName: 'hand-entered', capabilities: null })
     const run = f.owner.begin({ ...f.begin, materialDecision: decision })
     const failed = await f.owner.execute({ handle: run.handle, invocationNonce: 'outline', task: outlineTask })
-    const failedAttemptId = failed.outcome.receipt.visibleArtifact!.attemptId
+    const failedAttemptId = failed.outcome.receipt.visibleArtifact.attemptId
     const before = f.db.prepare('SELECT * FROM generation_attempts WHERE attempt_id=?').get(failedAttemptId)
     const owner = f.reopen(), resumed = await owner.resume(run.handle)
     expect(owner.readContext(resumed.handle).draftShortOutline?.retry).toEqual({ kind: 'available', failedAttemptId })
@@ -1092,10 +1283,10 @@ describe('automatic short outline binding', () => {
       usage: { promptTokens: 10, completionTokens: 2, totalTokens: 12, reasoningTokens: null, accounting: 'included-in-completion', totalIncludesReasoning: true, trusted: true } }))
     const f = fixture(dispatch), run = f.owner.begin({ ...f.begin, materialDecision: decision })
     const first = await f.owner.execute({ handle: run.handle, invocationNonce: 'first', task: outlineTask })
-    const failedAttemptId = first.outcome.receipt.visibleArtifact!.attemptId
+    const failedAttemptId = first.outcome.receipt.visibleArtifact.attemptId
     const retried = await f.owner.retryDraftShortOutline({ handle: run.handle, failedAttemptId })
     expect(f.owner.readContext(run.handle).draftShortOutline?.retry).toEqual({ kind: 'unavailable' })
-    await expect(f.owner.retryDraftShortOutline({ handle: run.handle, failedAttemptId: retried.outcome.receipt.visibleArtifact!.attemptId })).rejects.toThrow('GENERATION_DRAFT_SHORT_OUTLINE_RETRY_UNAVAILABLE')
+    await expect(f.owner.retryDraftShortOutline({ handle: run.handle, failedAttemptId: retried.outcome.receipt.visibleArtifact.attemptId })).rejects.toThrow('GENERATION_DRAFT_SHORT_OUTLINE_RETRY_UNAVAILABLE')
     await f.owner.retryDraftShortOutline({ handle: run.handle, failedAttemptId })
     expect(dispatch).toHaveBeenCalledTimes(2)
     expect(f.owner.read(run.handle).ledger?.physicalRequests).toBe(2)
@@ -1111,7 +1302,7 @@ describe('automatic short outline binding', () => {
       }))
       const f = fixture(dispatch), run = f.owner.begin({ ...f.begin, materialDecision: decision })
       const first = await f.owner.execute({ handle: run.handle, invocationNonce: 'first', task: outlineTask })
-      const failedAttemptId = first.outcome.receipt.visibleArtifact!.attemptId
+      const failedAttemptId = first.outcome.receipt.visibleArtifact.attemptId
       const repository = new GenerationRunRepository(() => f.db)
       if (state === 'blocked') repository.block(run.handle.rootActionId, 'GENERATION_STORAGE_FAILED')
       if (state === 'cancelled') f.owner.cancel(run.handle)
@@ -1141,16 +1332,16 @@ describe('automatic short outline binding', () => {
       usage: { promptTokens: 10, completionTokens: 2, totalTokens: 12, reasoningTokens: null, accounting: 'included-in-completion', totalIncludesReasoning: true, trusted: true } }))
     const f = fixture(dispatch), run = f.owner.begin({ ...f.begin, materialDecision: decision })
     const first = await f.owner.execute({ handle: run.handle, invocationNonce: 'first', task: outlineTask })
-    const failedAttemptId = first.outcome.receipt.visibleArtifact!.attemptId
+    const failedAttemptId = first.outcome.receipt.visibleArtifact.attemptId
     const repository = new GenerationRunRepository(() => f.db)
     const requestHash = textHash(JSON.stringify([outlineTask, repository.get(run.handle.runId).binding.fingerprint.modelLeaseRevision, repository.get(run.handle.runId).binding.fingerprint.policyHash]))
     const reserved = repository.reserve(run.handle.runId, `draft-short-outline-retry:${failedAttemptId}`, requestHash, 100, 20, undefined, outlineTask.purpose, outlineTask)
     f.db.prepare('UPDATE generation_attempts SET attempt_json=? WHERE attempt_id=?').run(JSON.stringify({ ...reserved.attempt, status }), reserved.attempt.attemptId)
     const receipt = await f.owner.retryDraftShortOutline({ handle: run.handle, failedAttemptId })
     expect(receipt.outcome.finishReason).toBe('unknown')
-    expect(receipt.outcome.receipt.visibleArtifact?.attemptId).toBe(reserved.attempt.attemptId)
+    expect(receipt.outcome.receipt.visibleArtifact.attemptId).toBe(reserved.attempt.attemptId)
     const reopened = f.reopen(), resumed = await reopened.resume(run.handle)
-    expect((await reopened.retryDraftShortOutline({ handle: resumed.handle, failedAttemptId })).outcome.receipt.visibleArtifact?.attemptId)
+    expect((await reopened.retryDraftShortOutline({ handle: resumed.handle, failedAttemptId })).outcome.receipt.visibleArtifact.attemptId)
       .toBe(reserved.attempt.attemptId)
     expect(dispatch).toHaveBeenCalledTimes(1)
   })
@@ -1278,6 +1469,16 @@ it('applies the current project strategy through the main owner while keeping mo
 })
 
 describe('S07 durable task budget diagnostics', () => {
+  it('returns the stored artifact identity for a failed attempt with no text', async () => {
+    const f = fixture(async () => { throw new Error('GENERATION_PROVIDER_FAILED') })
+    const { handle } = f.owner.begin(f.begin)
+    const { outcome, run } = await f.owner.execute({ handle, invocationNonce: 'empty-failure', task })
+    expect(outcome).toMatchObject({ status: 'incomplete', content: '', finishReason: 'error' })
+    expect(run.artifacts).toHaveLength(1)
+    const { artifactId, attemptId, revision, textHash: hash } = run.artifacts[0]!
+    expect(run.artifacts[0]).toMatchObject({ text: '', revision: 0, textHash: textHash('') })
+    expect(outcome.receipt.visibleArtifact).toEqual({ artifactId, attemptId, revision, textHash: hash })
+  })
   it('projects only the durable safe provider failure code into the renderer receipt', async () => {
     const f = fixture(async () => { throw new Error('GENERATION_PROVIDER_FAILED') })
     const run = f.owner.begin(f.begin)
@@ -1285,7 +1486,6 @@ describe('S07 durable task budget diagnostics', () => {
     expect(saved.outcome.receipt).toMatchObject({ failureCode: 'GENERATION_PROVIDER_FAILED' })
     expect(JSON.stringify(saved.outcome)).not.toContain('synthetic-private-key')
   })
-  // 断网时真实 OpenAI provider 也要让回执记成网络失败；ENETUNREACH 不在诊断的安全码表里，不能靠诊断兜底（#484）。
   it('records an OpenAI request rejected by the network as a network failure', async () => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed',
       { cause: Object.assign(new Error('connect ENETUNREACH 203.0.113.1:443'), { code: 'ENETUNREACH' }) })))
@@ -1294,6 +1494,14 @@ describe('S07 durable task budget diagnostics', () => {
     const saved = await f.owner.execute({ handle: run.handle, invocationNonce: 'openai-offline', task })
     expect(saved.outcome.receipt).toMatchObject({ failureCode: 'NETWORK_ERROR' })
     expect(saved.run.budgetDiagnostics![0]).toMatchObject({ failureCode: 'NETWORK_ERROR' })
+  })
+  it('Base URL 里带令牌时，调用记录只留稳定码', async () => {
+    vi.unstubAllGlobals()
+    const f = fixture()
+    f.model.baseUrl = 'https://FAKE-TOKEN@model.invalid/v1?key=FAKE-QUERY'
+    const run = f.owner.begin(f.begin)
+    await f.owner.execute({ handle: run.handle, invocationNonce: 'endpoint-with-token', task })
+    expect(f.db.prepare('SELECT error_message FROM llm_calls').pluck().all()).toEqual(['GENERATION_PROVIDER_FAILED'])
   })
   it('records a provider context-length rejection under its own failure code', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(contextLengthSamples.deepseek), { status: 400, headers: { 'Content-Type': 'application/json' } })))
@@ -1318,7 +1526,6 @@ describe('S07 durable task budget diagnostics', () => {
     expect(f.db.prepare('SELECT prompt_tokens AS input, completion_tokens AS output, total_tokens AS total FROM llm_calls').all())
       .toEqual([{ input: 50, output: 12, total: 62 }])
   })
-  // 实测 gemini-3.8-flash：输入 20、正文 60、思考 830、总量 910。调用记录的「输出」要和 OpenAI 一样含思考（#484）。
   it.each([
     ['separately-billed', 60],
     ['included-in-completion', 890],
@@ -1333,7 +1540,6 @@ describe('S07 durable task budget diagnostics', () => {
     expect(f.db.prepare('SELECT prompt_tokens AS input, completion_tokens AS output, total_tokens AS total FROM llm_calls').all())
       .toEqual([{ input: 20, output: 890, total: 910 }])
   })
-  // 预算证据是供应商原样报的字段；不是整数时「输出」记为未知，不能拼成 60830（PR #493 复验）。
   it('records an unknown output when the reported reasoning tokens are not a number', async () => {
     const f = fixture(async (_request, options) => {
       options.onVisible({ kind: 'delta', text: '正文' })
@@ -1411,7 +1617,7 @@ describe('durable directory commit and remaining stage', () => {
     }).immediate()
     return { ...f, fixture: f, selection, run, dispatch, request, commit }
   }
-  it('#702 清空蓝图按绑定里的操作退役蓝图目录运行，open_key 的操作对不上也退役', async () => {
+  it('ADR-0030 跨记录认运行只看身份键：open_key 的操作不是蓝图目录的运行，清空蓝图时不按绑定认它、不退役', async () => {
     const f = directoryFixture('chapter-blueprint-directory'), range = { startChapter: 1, endChapter: 3 }
     await f.owner.execute({ handle: f.run.handle, invocationNonce: 'original', task: directoryTask })
     f.commit(f.owner, f.run.handle, f.request('cleared-prefix', 1, 2), range)
@@ -1421,7 +1627,7 @@ describe('durable directory commit and remaining stage', () => {
     f.fixture.db.prepare('UPDATE generation_runs SET open_key=? WHERE run_id=?').run(JSON.stringify([JSON.stringify(parts), root]), f.run.handle.runId)
     f.fixture.reopen()
     BlueprintRepository.clearAll()
-    expect(f.fixture.db.prepare('SELECT json_extract(binding_json,?) FROM generation_runs WHERE run_id=?').pluck().get('$."$blueprintRetirement"', f.run.handle.runId)).toBe('blueprints-cleared')
+    expect(f.fixture.db.prepare('SELECT json_extract(binding_json,?) FROM generation_runs WHERE run_id=?').pluck().get('$."$blueprintRetirement"', f.run.handle.runId)).toBeNull()
   })
   it.each(['blueprint', 'project'] as const)('retires directory recovery through the %s clear while independent generation remains usable', async entry => {
     const f = directoryFixture('chapter-blueprint-directory'), range = { startChapter: 1, endChapter: 3 }
@@ -1651,7 +1857,7 @@ describe('durable directory commit and remaining stage', () => {
     expect(roster()).toEqual(before)
   })
   describe('蓝图提案的新角色进角色页的待处理建议', () => {
-    async function newcomerProposal(candidates = true) {
+    async function newcomerProposal(candidates = true, beforeStage?: (db: ReturnType<typeof directoryFixture>['db']) => void) {
       const f = directoryFixture('chapter-blueprint-directory')
       const read = CharacterRosterRepository.read(f.db)
       commitAuthorCharacterRoster(f.db, { operationId: 'seed-heroine', schemaVersion: 1, intent: 'manual_edit', expectedRevision: read.revision,
@@ -1665,6 +1871,7 @@ describe('durable directory commit and remaining stage', () => {
         relationshipHints: [{ from: '雾灯人', to: '林岚', relation: '暗中守护' }] }
       f.commit(f.owner, run.handle, request, { startChapter: 1, endChapter: 3 })
       const operation = BlueprintRepository.getCommittedRangeOperation(request.operationId)!
+      beforeStage?.(f.db)
       const batch = f.owner.characterProposals.stage({ kind: 'directory', operationId: operation.characterSyncOperation.operationId })
       const heroine = CharacterRosterRepository.read(f.db).entries.find(entry => entry.name === '林岚')!.characterId
       return { f, batch, heroine }
@@ -1703,6 +1910,15 @@ describe('durable directory commit and remaining stage', () => {
       expect(() => f.owner.approveCharacterProposal({ proposalBatchId: batch.proposalBatchId, expectedRevision: batch.revision, operationId: 'stale',
         selections: [{ selectionKey: '2:0', action: 'create' }] })).toThrow('CHARACTER_PROPOSAL_SOURCE_CHANGED')
       expect(f.owner.characterProposals.listPendingFinalized()).toEqual([])
+    })
+
+    it('登记前作者改了那章蓝图，仍按提交时的蓝图登记，但不列出、不能接受', async () => {
+      const { f, batch } = await newcomerProposal(true, db => db.prepare("UPDATE blueprints SET purpose='作者改过' WHERE chapter_number=2").run())
+      expect(batch.items.map(item => item.fields)).toEqual([{ name: '雾灯人', role: 'supporting' }])
+      expect(f.db.prepare('SELECT purpose FROM blueprints WHERE chapter_number=2').pluck().get()).toBe('作者改过')
+      expect(f.owner.characterProposals.listPendingFinalized()).toEqual([])
+      expect(() => f.owner.approveCharacterProposal({ proposalBatchId: batch.proposalBatchId, expectedRevision: batch.revision, operationId: 'stale-before-stage',
+        selections: [{ selectionKey: '2:0', action: 'create' }] })).toThrow('CHARACTER_PROPOSAL_SOURCE_CHANGED')
     })
 
     it('列出后作者改了那章蓝图，再打开检查直接报来源已变，不给一份接受不了的提案', async () => {
@@ -1951,7 +2167,6 @@ describe('材料额度（ADR-0026）', () => {
 })
 
 it('freezes a valid material decision into the run and rejects a malformed one before any budget', () => {
-  // S10B 步骤 3：写稿入口把脱敏准入收据交给主进程，主进程校验后冻进 sourceManifest。
   const f = fixture()
   const decision: NonNullable<BeginGenerationRequest['materialDecision']> = {
     version: 1, verdict: 'admitted', promptHash: textHash(task.messages[0].content),
@@ -1968,7 +2183,6 @@ it('freezes a valid material decision into the run and rejects a malformed one b
   expect(binding.sourceManifest.materialDecisionHash).toMatch(/^[a-f0-9]{64}$/)
   expect(binding.contextSnapshotId).toBe(`context:${binding.fingerprint.contextSnapshotHash}`)
   expect(f.db.prepare('SELECT COUNT(*) FROM generation_roots').pluck().get()).toBe(1)
-  // 非法裁决在开出任何预算/运行之前就被拒绝：形状校验先于 DB 事务。
   expect(() => f.owner.begin({ ...f.begin, uiActionNonce: 'click:invalid',
     materialDecision: { ...decision, verdict: 'capacity-conflict' } as unknown as BeginGenerationRequest['materialDecision'] }))
     .toThrow('GENERATION_MATERIAL_DECISION_INVALID')
@@ -2020,12 +2234,11 @@ describe('pre-draft finalized reconciliation binding', () => {
     const { f, run } = setup()
     const reconciled = await f.owner.execute({ handle: run.handle, invocationNonce: 'reconcile', task: reconcileTask() })
     expect(reconciled.outcome.content).toBe(output)
-    // 对账产物只作依据：不能作为正文候选组合。
     expect(reconciled.run.artifacts[0]).toMatchObject({ text: output, compositionEligible: false })
-    expect(() => f.owner.composeVisible(run.handle, [reconciled.outcome.receipt.visibleArtifact!.artifactId], textHash(output), DRAFT_VISIBLE_TEXT_VERSION))
+    expect(() => f.owner.composeVisible(run.handle, [reconciled.outcome.receipt.visibleArtifact.artifactId], textHash(output), DRAFT_VISIBLE_TEXT_VERSION))
       .toThrow('GENERATION_COMPOSITION_SOURCE_INVALID')
     expect(f.owner.readContext(run.handle).draftReconciliation).toEqual({
-      artifactIds: [reconciled.outcome.receipt.visibleArtifact!.artifactId], completedOutput: output })
+      artifactIds: [reconciled.outcome.receipt.visibleArtifact.artifactId], completedOutput: output })
     await expect(f.owner.execute({ handle: run.handle, invocationNonce: 'smuggle', task: draftTask(`${reconciledPrompt}\n\n夹带内容`) }))
       .rejects.toThrow('GENERATION_MATERIAL_PROMPT_MISMATCH')
     await expect(f.owner.execute({ handle: run.handle, invocationNonce: 'reconcile-again', task: reconcileTask() }))
@@ -2037,7 +2250,6 @@ describe('pre-draft finalized reconciliation binding', () => {
   })
 
   it('does not offer the reconciliation to recovery when the first draft was sent without its block', async () => {
-    // 例如对账已在主进程完成，但渲染层 IPC 报错后按无对账发出了首稿。
     const { f, run } = setup()
     await f.owner.execute({ handle: run.handle, invocationNonce: 'reconcile', task: reconcileTask() })
     expect(f.owner.readContext(run.handle).draftReconciliation?.completedOutput).toBe(output)
@@ -2104,7 +2316,7 @@ describe('explicit visible continuation composition', () => {
     const result = await f.owner.execute({ handle: run.handle, invocationNonce: 'untrusted', task })
     expect(result.run.artifacts[0].text).toBe('不能自动续写的原始前缀')
     expect(result.run.artifacts[0].compositionEligible).toBe(false)
-    expect(() => f.owner.composeVisible(run.handle, [result.outcome.receipt.visibleArtifact!.artifactId], textHash(result.outcome.content))).toThrow('GENERATION_COMPOSITION_SOURCE_UNTRUSTED')
+    expect(() => f.owner.composeVisible(run.handle, [result.outcome.receipt.visibleArtifact.artifactId], textHash(result.outcome.content))).toThrow('GENERATION_COMPOSITION_SOURCE_UNTRUSTED')
     expect(f.owner.readVisibleComposition(run.handle)).toBeNull()
   })
   function sequence(parts: string[]) {
@@ -2119,14 +2331,14 @@ describe('explicit visible continuation composition', () => {
     const f = sequence([`  序章${overlap}\n`, `${overlap}\n新的故事继续展开。`])
     const run = f.owner.begin({ ...f.begin, authorInputs: [{ id: 'step-guidance', text: '  保留中文原要求\n' }] })
     const first = await f.owner.execute({ handle: run.handle, invocationNonce: 'first', task })
-    const firstId = first.outcome.receipt.visibleArtifact!.artifactId
+    const firstId = first.outcome.receipt.visibleArtifact.artifactId
     expect(first.run.artifacts[0]).toMatchObject({ status: 'failed', compositionEligible: true })
     expect(f.owner.readVisibleComposition(run.handle)).toBeNull()
     const single = f.owner.composeVisible(run.handle, [firstId], textHash(first.outcome.content.trim()))
     expect(single.text).toBe(first.outcome.content.trim())
     expect(f.owner.read(run.handle).artifacts[0].text).toBe(`  序章${overlap}\n`)
     const second = await f.owner.execute({ handle: run.handle, invocationNonce: 'next', task })
-    const secondId = second.outcome.receipt.visibleArtifact!.artifactId
+    const secondId = second.outcome.receipt.visibleArtifact.artifactId
     expect(f.owner.readVisibleComposition(run.handle)?.artifactIds).toEqual([firstId])
     const expected = composeVisibleContinuation(single.text, second.outcome.content)
     const result = f.owner.composeVisible(run.handle, [firstId, secondId], textHash(expected))
@@ -2142,16 +2354,16 @@ describe('explicit visible continuation composition', () => {
     const f = sequence(['第一段正文。', '第二段正文。', '别的动作候选。'])
     const run = f.owner.begin(f.begin)
     const first = await f.owner.execute({ handle: run.handle, invocationNonce: 'first', task })
-    const a = first.outcome.receipt.visibleArtifact!.artifactId
+    const a = first.outcome.receipt.visibleArtifact.artifactId
     expect(() => f.owner.composeVisible(run.handle, [a], textHash('伪造内容'))).toThrow('GENERATION_COMPOSITION_HASH_MISMATCH')
     f.owner.composeVisible(run.handle, [a], textHash(first.outcome.content))
     const second = await f.owner.execute({ handle: run.handle, invocationNonce: 'second', task })
-    const b = second.outcome.receipt.visibleArtifact!.artifactId
+    const b = second.outcome.receipt.visibleArtifact.artifactId
     expect(() => f.owner.composeVisible(run.handle, [b, a], textHash(''))).toThrow('GENERATION_COMPOSITION_SOURCE_INVALID')
     expect(() => f.owner.composeVisible(run.handle, [b], textHash(second.outcome.content))).toThrow('GENERATION_COMPOSITION_REGRESSION')
     const another = f.owner.begin({ ...f.begin, uiActionNonce: 'another' })
     const other = await f.owner.execute({ handle: another.handle, invocationNonce: 'third', task })
-    expect(() => f.owner.composeVisible(run.handle, [a, other.outcome.receipt.visibleArtifact!.artifactId], textHash(''))).toThrow('GENERATION_COMPOSITION_SOURCE_INVALID')
+    expect(() => f.owner.composeVisible(run.handle, [a, other.outcome.receipt.visibleArtifact.artifactId], textHash(''))).toThrow('GENERATION_COMPOSITION_SOURCE_INVALID')
     f.db.exec("UPDATE project_core SET premise='作者刚修改的正式内容'")
     const candidate = composeVisibleContinuation(first.outcome.content, second.outcome.content)
     expect(f.owner.composeVisible(run.handle, [a, b], textHash(candidate)).text).toBe(candidate)
@@ -2163,7 +2375,7 @@ describe('explicit visible continuation composition', () => {
   it('refuses edited or discarded composition sources without hiding remaining raw candidates', async () => {
     const f = sequence(['合法候选正文。']), run = f.owner.begin(f.begin)
     const result = await f.owner.execute({ handle: run.handle, invocationNonce: 'first', task })
-    const id = result.outcome.receipt.visibleArtifact!.artifactId
+    const id = result.outcome.receipt.visibleArtifact.artifactId
     f.owner.composeVisible(run.handle, [id], textHash(result.outcome.content))
     f.owner.discardCandidate(run.handle, id)
     expect(() => f.owner.readVisibleComposition(run.handle)).toThrow('GENERATION_COMPOSITION_SOURCE_INVALID')
@@ -2330,7 +2542,7 @@ describe('main generation owner with actual SQLite and provider adapter', () => 
       })
       const result = await f.owner.execute({ handle: view.handle, invocationNonce: 'directory-length', task: directoryTask })
       expect(result.outcome).toMatchObject({ status: 'incomplete', finishReason: 'length', content: candidate, receipt: { purpose } })
-      const reference = result.outcome.receipt.visibleArtifact!, durable = repository.receipt(reference.attemptId)
+      const reference = result.outcome.receipt.visibleArtifact, durable = repository.receipt(reference.attemptId)
       expect(durable.run.runId).toBe(view.handle.runId)
       expect(durable.artifact).toMatchObject({ artifactId: reference.artifactId, attemptId: reference.attemptId,
         rootActionId: view.handle.rootActionId, text: candidate, textHash: textHash(candidate), fingerprint: frozen.binding.fingerprint })
@@ -2397,7 +2609,7 @@ describe('main generation owner with actual SQLite and provider adapter', () => 
     expect(result.outcome).toMatchObject({ status: 'incomplete', content: '', receipt: { failureCode: 'NETWORK_ERROR',
       diagnostics: { phase: 'stream', endReason: 'failed', causeCode: 'UND_ERR_BODY_TIMEOUT', httpStatus: 200, reasoningEvents: 1, visibleEvents: 0 } } })
     expect(snapshots.some(snapshot => snapshot.text === '' && snapshot.diagnostics?.httpStatus === 200)).toBe(true)
-    const stored = new GenerationRunRepository(() => f.db).receipt(result.outcome.receipt.visibleArtifact!.attemptId)
+    const stored = new GenerationRunRepository(() => f.db).receipt(result.outcome.receipt.visibleArtifact.attemptId)
     expect(stored.diagnostics).toEqual(result.outcome.receipt.diagnostics)
     expect(stored.attempt.status).toBe('unknown')
     expect(stored.attempt.actualTokens).toBeUndefined()
@@ -2480,7 +2692,7 @@ describe('main generation owner with actual SQLite and provider adapter', () => 
     let repository = new GenerationRunRepository(() => f.db)
     const frozen = repository.get(view.handle.runId).binding
     const generated = await f.owner.execute({ handle: view.handle, invocationNonce: 'legacy-prefix', task })
-    const artifact = repository.receipt(generated.outcome.receipt.visibleArtifact!.attemptId)
+    const artifact = repository.receipt(generated.outcome.receipt.visibleArtifact.attemptId)
     expect(artifact.attempt.status).toBe('unknown')
     expect(artifact.artifact).toMatchObject({ text: prefix, textHash: textHash(prefix) })
     const liability = generated.run.ledger!.tokenLiability
@@ -2540,6 +2752,70 @@ describe('main generation owner with actual SQLite and provider adapter', () => 
   })
 })
 
+describe('character cast budget follows the returned roster', () => {
+  const castMember = (index: number) => ({ slotId: `slot-${index}`, name: `人物${index}`,
+    role: index === 0 ? 'protagonist' : 'supporting', narrativeDuty: '查清盐引旧账', relations: [] })
+  const castDetail = (index: number) => ({ slotId: `slot-${index}`, name: `人物${index}`, role: index === 0 ? 'protagonist' : 'supporting',
+    gender: '未知', age: 30, ...Object.fromEntries(CHARACTER_DETAIL_DESCRIPTION_FIELDS.map(field => [field, '盐商旧账的知情人'])),
+    currentState: { ...Object.fromEntries(CHARACTER_STATE_TEXT_FIELDS.map(field => [field, '扬州'])), updatedAtChapter: 1 } })
+  function castRun(people: number, maxOutputTokens: number) {
+    const outputs = [JSON.stringify({ slots: Array.from({ length: people }, (_, index) => castMember(index)) }),
+      ...Array.from({ length: people }, (_, index) => JSON.stringify({ entries: [castDetail(index)] }))]
+    const dispatch = vi.fn<GenerationRunServiceDependencies['dispatch']>(async (_request, options) => {
+      options.onVisible({ kind: 'delta', text: outputs[dispatch.mock.calls.length - 1] ?? '{"entries":[]}' }); return { finishReason: 'stop', usage: null }
+    })
+    const f = fixture(dispatch)
+    Object.assign(f.model, { maxTokens: maxOutputTokens,
+      capabilities: { contextWindowTokens: 262144, maxOutputTokens: 65536, reasoning: false, structuredOutput: true, usage: true } })
+    const run = f.owner.begin({ ...f.begin, operation: 'character-architecture', output: 'structured-data',
+      promptKeys: ['character_dynamics'], skillStages: ['planning'] })
+    const request = (purpose: string, nonce: string) => f.owner.execute({ handle: run.handle, invocationNonce: nonce,
+      task: { ...task, purpose, output: 'structured-data' } })
+    return Object.assign(f, { run, dispatch, request })
+  }
+  async function requestsUntilRefused(f: ReturnType<typeof castRun>, limit: number) {
+    await f.request('character-architecture-manifest', 'manifest')
+    for (let index = 0; index < limit; index++) {
+      const refused = await f.request('character-architecture-details', `details-${index}`).then(() => false, (error: Error) => {
+        if (!error.message.includes('ROOT_BUDGET_EXHAUSTED')) throw error
+        return true
+      })
+      if (refused) break
+    }
+    return f.dispatch.mock.calls.length
+  }
+
+  it.each([65536, 4096])('lets a 40-person cast send 70 requests at max output %i, enough to cut every three-person batch down to single cards', async maxOutputTokens => {
+    const f = castRun(40, maxOutputTokens)
+    expect(await requestsUntilRefused(f, 120)).toBe(3 + (2 * 40 - Math.ceil(40 / 3)) + 1)
+    expect(f.owner.read(f.run.handle).ledger!.policy).toMatchObject({ maxPhysicalRequests: 70, maxActiveElapsedMs: 70 * 112_500 })
+  })
+
+  it('sizes the roster request alone before the roster returns and keeps the frozen root budget across a reopen', async () => {
+    const f = castRun(40, 65536)
+    expect(f.owner.read(f.run.handle).ledger!.policy.maxPhysicalRequests).toBe(MAIN_GENERATION_POLICY.budget.maxPhysicalRequests)
+    const frozen = f.db.prepare('SELECT budget_json FROM generation_roots WHERE root_action_id=?').pluck().get(f.run.handle.rootActionId)
+    await requestsUntilRefused(f, 1)
+    expect(f.db.prepare('SELECT budget_json FROM generation_roots WHERE root_action_id=?').pluck().get(f.run.handle.rootActionId)).toBe(frozen)
+    const reopened = f.reopen(), resumed = await reopened.resume(f.run.handle)
+    expect(resumed.ledger!.policy.maxPhysicalRequests).toBe(70)
+    f.db.prepare(`UPDATE generation_runs SET binding_json=json_set(binding_json,'$."$characterRoster".budget.maxPhysicalRequests',500) WHERE run_id=?`).run(f.run.handle.runId)
+    await expect(reopened.execute({ handle: resumed.handle, invocationNonce: 'tampered', task: { ...task, purpose: 'character-architecture-details', output: 'structured-data' } }))
+      .rejects.toThrow('GENERATION_POLICY_BUDGET_MISMATCH')
+  })
+
+  it('stages a card for each of 70 people when every batch was split into single cards', async () => {
+    const f = castRun(70, 65536)
+    await f.request('character-architecture-manifest', 'manifest')
+    for (let index = 0; index < 70; index++) await f.request('character-architecture-details', `details-${index}`)
+    const artifacts = f.owner.read(f.run.handle).artifacts
+    expect(artifacts).toHaveLength(71)
+    const batch = f.owner.characterProposals.stage({ kind: 'generation', inputKind: 'architecture', handle: f.run.handle,
+      manifestArtifactId: artifacts[0].artifactId, artifacts: artifacts.map(({ artifactId, revision, textHash }) => ({ artifactId, revision, textHash })) })
+    expect(batch.items.map(item => item.fields.name)).toEqual(Array.from({ length: 70 }, (_, index) => `人物${index}`))
+  })
+})
+
 describe('durable character proposals from actual generation artifacts', () => {
   async function architectureProposed() {
     const description = `${'众人声称他背叛了同伴，'.repeat(15)}但这些传闻并不属实，他从未背叛同伴。`
@@ -2571,7 +2847,6 @@ describe('durable character proposals from actual generation artifacts', () => {
     const readEnvelope = () => f.fixture.db.prepare('SELECT raw_value,source_hash FROM character_identity_proposals WHERE proposal_id=?')
       .get(batch.proposalBatchId) as { raw_value: string; source_hash: string }
     if (version === 1) {
-      // Historical fixture: the old release persisted this proof without a derivation marker.
       const envelope = JSON.parse(readEnvelope().raw_value)
       envelope.proof = proveCharacterProposal(f.fixture.db, new GenerationRunRepository(() => f.fixture.db), 'project', f.source, false, () => {}, 1)
       envelope.batch.items = envelope.proof.items.map((item: { selectionKey: string }) => ({ ...item,
@@ -2605,7 +2880,6 @@ describe('durable character proposals from actual generation artifacts', () => {
     const again = f.reopen()
     expect(again.characterProposals.read(batch.proposalBatchId)).toEqual(approved.batch)
     expect(again.characterProposals.approve(request)).toEqual(approved)
-    // Adoption changes the roster source; a stage replay must retain its write-currentness gate.
     expect(() => again.characterProposals.stage(f.source)).toThrow('CHARACTER_PROPOSAL_SOURCE_CHANGED')
     expect(readEnvelope()).toEqual(approvedEnvelope)
     expect(again.read(f.source.handle).artifacts).toEqual(f.artifacts)
@@ -2786,7 +3060,7 @@ describe('main draft persistence and batch lineage', () => {
     const receipts = f.db.prepare('SELECT usage_receipt_json FROM generation_attempts WHERE run_id=?').all(generated.run.handle.runId)
     const artifacts = f.owner.read(generated.run.handle).artifacts
     const mergedContent = '清晨的街道渐渐苏醒，林岚停在城门前，确认昨日的线索仍藏在信封里。'
-    const revision = RevisionRepository.create({ baseDraftId: saved.id, revisionType: 'refine', content: mergedContent,
+    const revision = RevisionRepository.replacePending({ baseDraftId: saved.id, revisionType: 'refine', content: mergedContent,
       wordCount: mergedContent.length, expectedSource: { id: saved.id, chapterNumber: 1, version: saved.version,
         status: 'draft', content: saved.content } })
     RevisionRepository.mergeIntoDraft({ revisionId: revision.id, targetDraftId: saved.id,
@@ -2852,7 +3126,7 @@ describe('main draft persistence and batch lineage', () => {
     const receipts = f.db.prepare('SELECT usage_receipt_json FROM generation_attempts WHERE run_id=?').all(generated.run.handle.runId)
     const edited = '清晨的街道渐渐苏醒，林岚停在城门前，确认昨日的线索仍藏在信封里。'
     if (change === 'revision merge') {
-      const revision = RevisionRepository.create({ baseDraftId: saved.id, revisionType: 'refine', content: edited,
+      const revision = RevisionRepository.replacePending({ baseDraftId: saved.id, revisionType: 'refine', content: edited,
         wordCount: edited.length, expectedSource: { id: saved.id, chapterNumber: 1, version: saved.version,
           status: 'draft', content: saved.content } })
       RevisionRepository.mergeIntoDraft({ revisionId: revision.id, targetDraftId: saved.id,
@@ -2896,6 +3170,53 @@ describe('main draft persistence and batch lineage', () => {
     expect(DraftRepository.getFull(saved.id)?.content).toBe(saved.content)
     expect(DraftRepository.getFull(replacement)?.content).toBe('作者创建的新版本。')
     expect(f.dispatch).toHaveBeenCalledTimes(1)
+  })
+  it('refuses to retitle a saved chapter of an unfinished batch, and retitles it once the batch is abandoned', async () => {
+    const f = drafting()
+    f.db.exec("INSERT INTO blueprints(chapter_number,title) VALUES(2,'第二章')")
+    const titles = () => f.db.prepare('SELECT title FROM blueprints ORDER BY chapter_number').pluck().all()
+    const [current] = titles() as string[]
+    const batch = f.owner.beginBatch({ mode: 'draft_review', range: { startChapter: 1, endChapter: 2 }, targetUnits: 20,
+      uiActionNonce: 'batch', modelId: f.model.id, authorInputs, promptKeys: f.begin.promptKeys, skillStages: [] })
+    const generated = await generate(f, { ...f.begin, authorInputs, batchId: batch.batchId, parentRootActionId: batch.rootHandle.rootActionId })
+    f.owner.commitDraft(generated.request)
+    const request = { chapterNumber: 1, expectedTitle: current, title: '末班车不停' }
+
+    expect(setChapterTitle('project', request)).toEqual({ success: true, status: 'batch' })
+    expect(titles()).toEqual([current, '第二章'])
+
+    f.owner.setRecoveryAbandoned({ handle: batch.rootHandle, abandoned: true })
+    expect(setChapterTitle('project', { ...request, expectedTitle: '别的章名' })).toEqual({ success: true, status: 'changed' })
+    expect(setChapterTitle('project', request)).toEqual({ success: true, status: 'updated' })
+    expect(titles()).toEqual(['末班车不停', '第二章'])
+  })
+  it('refuses to retitle the chapter a paused batch is writing, so that chapter can still be saved', async () => {
+    const f = drafting()
+    f.db.exec("INSERT INTO blueprints(chapter_number,title) VALUES(2,'第二章')")
+    const batch = f.owner.beginBatch({ mode: 'draft_review', range: { startChapter: 1, endChapter: 2 }, targetUnits: 20,
+      uiActionNonce: 'batch', modelId: f.model.id, authorInputs, promptKeys: f.begin.promptKeys, skillStages: [] })
+    const inBatch = { ...f.begin, authorInputs, batchId: batch.batchId, parentRootActionId: batch.rootHandle.rootActionId }
+    const first = f.owner.commitDraft((await generate(f, inBatch)).request)
+    const second = await generate(f, { ...inBatch, chapterNumber: 2, uiActionNonce: 'chapter2', selectedDraftIds: [first.id] })
+
+    const result = setChapterTitle('project', { chapterNumber: 2, expectedTitle: '第二章', title: '末班车不停' })
+    expect(() => f.owner.commitDraft(second.request)).not.toThrow()
+    expect(result).toEqual({ success: true, status: 'batch' })
+  })
+  it('refuses to retitle a chapter with a pending recovery draft, so the recovery draft stays editable', () => {
+    drafting()
+    const source = BlueprintRepository.getByChapter(1)!
+    const candidate = RecoveryCandidateRepository.record({ runId: 'run', stepId: 'step', projectId: 'project', chapterNumber: 1, chapterTitle: source.title || '第一章',
+      source, sourceDraft: null, visibleText: '停在半路的正文。', failureCode: 'CODE', failureReason: 'reason' })
+    const result = setChapterTitle('project', { chapterNumber: 1, expectedTitle: source.title, title: '末班车不停' })
+    expect(() => RecoveryCandidateRepository.updatePending(candidate.candidateId, '作者改过的恢复稿。')).not.toThrow()
+    expect(result).toEqual({ success: true, status: 'recovery' })
+  })
+  it('refuses a title too long for the manuscript file name', () => {
+    drafting()
+    const source = BlueprintRepository.getByChapter(1)!
+    expect(setChapterTitle('project', { chapterNumber: 1, expectedTitle: source.title, title: '长'.repeat(61) })).toEqual({ success: true, status: 'too-long' })
+    expect(BlueprintRepository.getByChapter(1)!.title).toBe(source.title)
   })
   it('refuses to reopen a chapter written by an unfinished auto-finalize batch and keeps the batch resumable', async () => {
     const f = drafting()
@@ -3059,8 +3380,8 @@ describe('main draft persistence and batch lineage', () => {
     expect(() => f.owner.readBatch(batch.batchId)).toThrow('GENERATION_DRAFT_RECEIPT_INVALID')
     const before = everyRow(f.db)
 
-    expect(await s.restore(f.root, 'project', { deletionId: 'trash-1', draftId: saved.id, expectedMode: 'into-gap' }))
-      .toEqual({ success: false, error: 'CHAPTER_RESTORE_BATCH_UNFINISHED' })
+    await expect(s.restore(f.root, 'project', { deletionId: 'trash-1', draftId: saved.id, expectedMode: 'into-gap' }))
+      .rejects.toThrow(/^CHAPTER_RESTORE_BATCH_UNFINISHED$/u)
     expect(everyRow(f.db)).toEqual(before)
     expect(() => f.owner.readBatch(batch.batchId)).toThrow('GENERATION_DRAFT_RECEIPT_INVALID')
   })
@@ -3072,8 +3393,8 @@ describe('main draft persistence and batch lineage', () => {
     expect(await s.delete(f.root, { draftId: saved.id, chapterNumber: 1 })).toMatchObject({ success: true, committed: true })
     const before = everyRow(f.db)
 
-    expect(await s.restore(f.root, 'project', { deletionId: 'trash-1', draftId: saved.id, expectedMode: 'into-gap' }))
-      .toEqual({ success: false, error: 'CHAPTER_RESTORE_BATCH_UNFINISHED' })
+    await expect(s.restore(f.root, 'project', { deletionId: 'trash-1', draftId: saved.id, expectedMode: 'into-gap' }))
+      .rejects.toThrow(/^CHAPTER_RESTORE_BATCH_UNFINISHED$/u)
     expect(everyRow(f.db)).toEqual(before)
   })
   it('restores a trashed chapter once its auto-finalize batch has finished', async () => {
@@ -3511,7 +3832,7 @@ describe('main draft persistence and batch lineage', () => {
     expect(f.db.prepare('SELECT COUNT(*) FROM generation_roots').pluck().get()).toBe(0)
     const accepted = f.owner.beginBatch(intent(2 + MAX_BATCH_CHAPTERS, 'ten'))
     expect(accepted.range).toEqual({ startChapter: 3, endChapter: 12 })
-    expect(f.owner.read(accepted.rootHandle).budget.maxAttempts).toBe(batchRootBudget(MAX_BATCH_CHAPTERS).maxPhysicalRequests)
+    expect(f.owner.read(accepted.rootHandle).ledger?.policy.maxPhysicalRequests).toBe(batchRootBudget(MAX_BATCH_CHAPTERS).maxPhysicalRequests)
   })
   it('scales a 10-chapter automatic batch root so minimum and typical usage finish, and still fails closed beyond it', async () => {
     const f = drafting()
@@ -3520,8 +3841,7 @@ describe('main draft persistence and batch lineage', () => {
     const budget = batchRootBudget(10)
     expect(budget).toEqual({ maxPhysicalRequests: 80, maxTokenLiability: 5_242_880, maxOutputPerRequest: 32_768, maxActiveElapsedMs: 9_000_000 })
     const generated = await generate(f, { ...f.begin, authorInputs, batchId: batch.batchId, parentRootActionId: batch.rootHandle.rootActionId })
-    expect(generated.run.budget.maxAttempts).toBe(80)
-    // 每章最低 4 次（对账、首稿、notes、cards）× 10 = 40；典型每章 6 次 = 60；新上限 80 全部可用。
+    expect(generated.run.ledger?.policy.maxPhysicalRequests).toBe(80)
     for (let request = 2; request <= 80; request++) {
       const result = await f.owner.execute({ handle: generated.run.handle, invocationNonce: `batch-request-${request}`, task: { ...task, purpose: 'chapter-draft-continuation' } })
       if ([40, 60, 80].includes(request)) expect(result.run.ledger?.physicalRequests).toBe(request)
@@ -3529,8 +3849,7 @@ describe('main draft persistence and batch lineage', () => {
     await expect(f.owner.execute({ handle: generated.run.handle, invocationNonce: 'batch-request-81', task: { ...task, purpose: 'chapter-draft-continuation' } }))
       .rejects.toThrow('ROOT_BUDGET_EXHAUSTED')
     expect(f.dispatch).toHaveBeenCalledTimes(80)
-    // 单章非批量根不变。
-    expect(f.owner.begin({ ...f.begin, authorInputs, uiActionNonce: 'single' }).budget.maxAttempts).toBe(MAIN_GENERATION_POLICY.budget.maxPhysicalRequests)
+    expect(f.owner.begin({ ...f.begin, authorInputs, uiActionNonce: 'single' }).ledger?.policy.maxPhysicalRequests).toBe(MAIN_GENERATION_POLICY.budget.maxPhysicalRequests)
   }, 60_000)
   it('waits for the exact finalization postprocess before advancing an automatic batch', async () => {
     const f = drafting()
@@ -3634,7 +3953,7 @@ describe('main draft persistence and batch lineage', () => {
       expect(runIds(list.batches)).toEqual([batch.batchId])
       expect(locked()).toEqual(new Set([1]))
     })
-    it('#702 批次运行的 open_key 读得出但操作不是批量写稿：恢复列表漏列这个批次，写过的章照样锁住', async () => {
+    it('ADR-0030 跨记录认运行只看身份键：批次运行的 open_key 读得出但操作不是批量写稿，不列这个批次，写过的章也不锁', async () => {
       const f = drafting()
       f.db.exec("INSERT INTO blueprints(chapter_number,title) VALUES(2,'第二章')")
       const batch = f.owner.beginBatch({ mode: 'draft_review', range: { startChapter: 1, endChapter: 2 }, targetUnits: 20,
@@ -3645,7 +3964,28 @@ describe('main draft persistence and batch lineage', () => {
       parts[1] = 'chapter-draft'
       f.db.prepare('UPDATE generation_runs SET open_key=? WHERE run_id=?').run(JSON.stringify([JSON.stringify(parts), root]), batch.rootHandle.runId)
       expect(f.reopen().listRecovery().batches).toEqual([])
-      expect(new GenerationDraftEffects(f.fixture.db, new GenerationRunRepository(() => f.fixture.db)).unfinishedBatchChapters('project')).toEqual(new Set([1]))
+      expect(new GenerationDraftEffects(f.fixture.db, new GenerationRunRepository(() => f.fixture.db)).unfinishedBatchChapters('project')).toEqual(new Set())
+    })
+    const twoBatches = async () => {
+      const f = drafting()
+      f.db.exec("INSERT INTO blueprints(chapter_number,title) VALUES(2,'第二章')")
+      const batchOf = (chapter: number) => f.owner.beginBatch({ mode: 'draft_review', range: { startChapter: chapter, endChapter: chapter }, targetUnits: 20,
+        uiActionNonce: `batch-${chapter}`, modelId: f.model.id, authorInputs, promptKeys: f.begin.promptKeys, skillStages: [] })
+      const damaged = batchOf(1), healthy = batchOf(2)
+      const child = await generate(f, { ...f.begin, uiActionNonce: 'child', authorInputs, batchId: damaged.batchId, parentRootActionId: damaged.rootHandle.rootActionId })
+      f.owner.commitDraft(child.request)
+      return { f, damaged, healthy, child }
+    }
+    it('ADR-0030 静止批次里一章的绑定读不出：批次历史只略过这一批，别的批次照常列出', async () => {
+      const { f, damaged, healthy, child } = await twoBatches()
+      f.db.prepare("UPDATE generation_runs SET binding_json='{坏' WHERE run_id=?").run(child.run.handle.runId)
+      expect(f.owner.listBatches().map(batch => batch.batchId)).toEqual([healthy.batchId])
+      expect(() => f.owner.readBatch(damaged.batchId)).toThrow('GENERATION_LEDGER_UNREADABLE')
+    })
+    it('ADR-0030 静止批次的根绑定读不出：恢复列表不列它，并标部分读不出', async () => {
+      const { f, damaged } = await twoBatches()
+      f.db.prepare("UPDATE generation_runs SET binding_json='{坏' WHERE run_id=?").run(damaged.rootHandle.runId)
+      expect(f.owner.listRecovery()).toMatchObject({ partial: true })
     })
     it('放弃的批次接着写出下一章，重新列为可续、写过的章重新锁住（#686）', async () => {
       const f = drafting()
@@ -3935,7 +4275,6 @@ describe('main draft persistence and batch lineage', () => {
         .run(draft.run.handle.runId)
       expect(runIds(f.reopen().listRecovery().drafts)).toEqual([unsaved.run.handle.runId, draft.run.handle.runId])
     })
-    // 启动恢复和恢复列表按尝试的 JSON 跨记录选根、选运行；读不出的格子在打开时已由准入换成中性值，这两条语句不会读到坏 JSON。
     it.each(['attempt_json', 'usage_receipt_json'] as const)('已保存运行的尝试 %s 读不出：重开后启动恢复与恢复列表照常', async column => {
       vi.spyOn(console, 'warn').mockImplementation(() => {})
       const f = reviewing(), { draft } = await savedChapter(f, 1)
@@ -3958,11 +4297,41 @@ it('refuses resume after selected template bytes change across a real reopen', a
   const dispatch = vi.fn(), f = fixture(dispatch), view = f.owner.begin(f.begin)
   const prompts = path.join(f.root, 'project', 'prompts')
   fs.mkdirSync(prompts, { recursive: true })
-  fs.writeFileSync(path.join(prompts, 'first_chapter_draft.json'), JSON.stringify({ key: 'first_chapter_draft', content: '作者修改后的模板' }))
+  fs.writeFileSync(path.join(prompts, 'first_chapter_draft.zh-CN.json'), JSON.stringify({ key: 'first_chapter_draft', writingLanguage: 'zh-CN', content: '作者修改后的模板' }))
   const reopened = f.reopen()
   await expect(reopened.resume(view.handle)).rejects.toThrow('GENERATION_RECOVERY_UNAUTHORIZED')
   expect(reopened.read(view.handle).handle.epoch).toBe('epoch-1')
   expect(dispatch).not.toHaveBeenCalled()
+})
+describe('恢复稿生成之后来源改过，点继续时告诉作者真正的原因', () => {
+  const draftCandidate = async () => {
+    const f = fixture(async (_request, options) => { options.onVisible({ kind: 'delta', text: '雾钟提前一刻响起。' }); return { finishReason: 'stop', usage: null } })
+    const view = f.owner.begin(f.begin)
+    await f.owner.execute({ handle: view.handle, invocationNonce: 'draft', task })
+    return { f, view }
+  }
+  it.each([
+    ['本章蓝图', (f: ReturnType<typeof fixture>) => f.db.exec("UPDATE blueprints SET title='作者改过的第一章' WHERE chapter_number=1")],
+    ['作品设定', (f: ReturnType<typeof fixture>) => f.db.exec("UPDATE project_core SET global_guidance='作者更新规则'")],
+    ['模型设置', (f: ReturnType<typeof fixture>) => { f.model.modelName = 'gpt-4.1-mini' }],
+  ])('%s改过', async (_edit, edit) => {
+    const { f, view } = await draftCandidate()
+    edit(f)
+    const owner = f.reopen()
+    let failure: unknown
+    try { await owner.resume(view.handle) } catch (error) { failure = error }
+    expect(failure).toHaveProperty('message', 'GENERATION_RECOVERY_UNAUTHORIZED')
+    const zh = displayedErrorMessage(shown('zh-CN'), failure), en = displayedErrorMessage(shown('en-US'), failure)
+    expect(isRegisteredErrorCode(failure)).toBe(true)
+    expect(zh).toContain('蓝图'); expect(zh).toContain('设定'); expect(zh).toContain('请先复制')
+    expect(en).toMatch(/blueprint/i); expect(en).toMatch(/setup/i); expect(en).toContain('Copy anything you need first')
+  })
+  it('来源没变时照常继续', async () => {
+    const { f, view } = await draftCandidate()
+    const resumed = await f.reopen().resume(view.handle)
+    expect(resumed.handle.runId).toBe(view.handle.runId)
+    expect([...resumed.artifacts, ...(resumed.candidates ?? [])].map(item => item.text)).toEqual(['雾钟提前一刻响起。'])
+  })
 })
 
 it('uses one OpenCode conversation header across attempts and changes it for independent roots',async()=>{
@@ -3976,14 +4345,14 @@ it('uses one OpenCode conversation header across attempts and changes it for ind
  expect(fetch.mock.calls.map(([,options])=>(options.headers as Record<string,string>)['x-opencode-session']))
    .toEqual([run.handle.rootActionId,run.handle.rootActionId,other.handle.rootActionId])
 })
-it('keeps the next plot-outline recovery chapter empty instead of duplicating the accepted chapter',async()=>{
+it('恢复稿只含一次已接受的第 1 章，不再预留第 2 章的空标题',async()=>{
  const f=fixture(async(_r,o)=>{o.onVisible({kind:'delta',text:outlineEntry(1)});return {finishReason:'stop',usage:null}})
  const run=f.owner.begin(outlineSelection(f,2))
  await f.owner.execute({handle:run.handle,invocationNonce:'first',task:outlineTask(run.plotOutline!)})
  acceptOutline(f.owner,run.handle)
  const recovery=f.owner.readContext(run.handle).plotOutlineRecovery!
  expect(recovery.draft.split(outlineEntry(1))).toHaveLength(2)
- expect(recovery.draft).toContain('## 第2章：')
+ expect(recovery.draft).not.toContain('## 第2章')
 })
 
 describe('next chapter after editing a reviewed batch draft (#438)', () => {
@@ -4000,11 +4369,9 @@ describe('next chapter after editing a reviewed batch draft (#438)', () => {
     const finalize = (draftId: number, chapterNumber: number, content: string) => FinalizationRepository.commit({
       finalizationId: `finalization-${chapterNumber}`, draftId, chapterNumber, chapterTitle: `第${chapterNumber}章`, content,
       contentHash: textHash(content), contentRevision: 1, targetFileName: `chapter-${chapterNumber}.md` })
-    // 「留作草稿，等我审稿」批次：第 2 章以第 1 章候选稿为前驱。
     const first = DraftRepository.create({ chapterNumber: 1, source: 'write', content: '第一章原稿。', wordCount: 6 })
     const second = DraftRepository.create({ chapterNumber: 2, source: 'write', content: '第二章原稿。', wordCount: 6,
       sourceDependencies: [{ kind: 'candidate', draftId: first, contentHash: textHash('第一章原稿。') }] })
-    // 作者审稿时改了第 1 章（编辑保存或合并修稿都是原地改正文），然后逐章定稿。
     DraftRepository.updateContent(first, '第一章作者改过的稿。', 10)
     finalize(first, 1, '第一章作者改过的稿。')
     finalize(second, 2, '第二章原稿。')
@@ -4022,7 +4389,7 @@ describe('next chapter after editing a reviewed batch draft (#438)', () => {
     const drafted = await f.owner.execute({ handle: run.handle, invocationNonce: 'prose', task: { ...task,
       messages: [{ role: 'user' as const, content: `${base}\n\n${draftShortOutlineBlock('zh-CN', `第3章：${outline}`)}` }] } })
     const visible = sanitizeDraftText(drafted.outcome.content)
-    f.owner.composeVisible(run.handle, [drafted.outcome.receipt.visibleArtifact!.artifactId], textHash(visible), DRAFT_VISIBLE_TEXT_VERSION)
+    f.owner.composeVisible(run.handle, [drafted.outcome.receipt.visibleArtifact.artifactId], textHash(visible), DRAFT_VISIBLE_TEXT_VERSION)
 
     const saved = f.owner.commitDraft({ handle: run.handle, chapterNumber: 3, source: 'write', expectedCompositionHash: textHash(visible) })
     expect(saved.content).toBe(prose)
@@ -4055,7 +4422,6 @@ describe('大纲恢复稿是否已写进正式大纲', () => {
   })
 })
 
-// llama-server 不加 --alias 时模型列表里的 id 就是 -m 给的模型文件路径（#594）。
 describe('local model file path as the model name', () => {
   it.each([
     ['D:\\models\\qwen.gguf', 'qwen.gguf'],

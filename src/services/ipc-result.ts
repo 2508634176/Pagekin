@@ -1,30 +1,23 @@
-import { errorCodeOf, knownAppErrorMessage } from '../i18n/app-errors'
-import { currentInterfaceLocale, useLocaleStore } from '../stores/locale-store'
+import { authorError, catalogNote, failureOr, resultFailure } from '../i18n/app-errors'
+import { AuthorNote, authorOwned, type Failure } from '../shared/failure'
+import { currentInterfaceLocale } from '../stores/locale-store'
 
 export interface IpcMutationResult {
   success: boolean
   error?: string
+  failure?: Failure
 }
 
-/**
- * IPC mutations report business failures as values rather than rejected
- * promises. Convert them to exceptions so workflows cannot continue after a
- * persistence operation failed.
- *
- * 主进程登记过的码按界面语言说明；主进程没给原因时，用调用方的 fallbackMessage，
- * 没有就用「<action>失败」。action 多是只有中文的动作名，英文界面改用通用说明。
- */
+export type ActionName = readonly [zhCN: string, enUS: string, jaJP: string]
+
 export function requireIpcSuccess<T extends IpcMutationResult>(
   result: T,
-  action: string,
-  fallbackMessage?: string,
+  unexplained: ActionName | AuthorNote,
 ): T {
-  if (!result.success) {
-    const { text } = useLocaleStore.getState()
-    const known = knownAppErrorMessage(currentInterfaceLocale(), result.error)
-    const failure = new Error(known ?? (result.error || fallbackMessage || text(`${action}失败`, 'The operation failed.')))
-    // 冻结了界面语言的调用方（导出、工作流）凭 code 按自己的语言重新说明。
-    throw known ? Object.assign(failure, { code: errorCodeOf(result.error) }) : failure
-  }
-  return result
+  if (result.success) return result
+  const failure = resultFailure(result)
+  const note = AuthorNote.minted(unexplained) ? unexplained : catalogNote('error.actionFailed', {
+    actionZh: authorOwned(unexplained[0]), actionEn: authorOwned(unexplained[1]), actionJa: authorOwned(unexplained[2]),
+  })
+  throw authorError(currentInterfaceLocale(), failureOr(note, failure))
 }

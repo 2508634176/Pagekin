@@ -1,11 +1,10 @@
 import type {
   LLMFinishReason,
   ModelExecutionCapabilityEvidenceSource,
-  ModelProfile,
   TokenUsage,
 } from '../../shared/ipc-channels'
-import type { CreativeStrategy, GenerationReasoningStage } from '../../shared/reasoning-types'
-import { isTerminalProviderFailure } from '../../shared/generation-contract'
+import type { GenerationReasoningStage } from '../../shared/reasoning-types'
+import { isTerminalProviderFailure, type GenerationFailureCode, type TerminalProviderFailureCode } from '../../shared/generation-contract'
 
 export type GenerationOutput = 'visible-text' | 'structured-data'
 
@@ -14,18 +13,13 @@ export interface GenerationMessage {
   content: string
 }
 
-/** A semantic generation contract. Physical provider parameters are deliberately absent. */
 export interface GenerationTask {
   purpose: string
-  /** Semantic extent only; main owns capability checks and physical reservation. */
   budgetDemand?: import('./task-budget-planner').TaskBudgetDemand
-  /** Explicit product semantics; omitted stages derive only from output shape. */
   reasoningStage?: GenerationReasoningStage
   output: GenerationOutput
   messages: readonly GenerationMessage[]
-  /** Optional byte-exact safety policy for protected structured prompts. */
   promptBudget?: PromptBudgetPolicy
-  /** Physical request controls belong exclusively to this module's plan. */
   maxTokens?: never
   maxOutputTokens?: never
   responseFormat?: never
@@ -34,15 +28,10 @@ export interface GenerationTask {
 }
 
 export interface PromptBudgetSection {
-  /** Stable, non-sensitive section name used by receipts and localized diagnostics. */
   sectionName: string
-  /** Index in the final message array where this exact assembled fragment occurs. */
   messageIndex: number
-  /** Exact fragment from the final assembled request; never copied into reports or logs. */
   finalText: string
-  /** Optional independent ceiling for one protected evidence section. */
   limitUtf8Bytes?: number
-  /** Safe human-readable identity for diagnostics; prompt text is never copied here. */
   displayName?: string
 }
 
@@ -59,13 +48,10 @@ export interface PromptBudgetSectionReport {
 
 export type PromptBudgetResultCode = 'OK' | 'PROMPT_BUDGET_EXHAUSTED'
 
-/** Safe prompt diagnostics. Prompt text and provider endpoint details are deliberately absent. */
 export interface PromptBudgetReport {
   totalUtf8Bytes: number
   limitUtf8Bytes: number
-  /** Present on current reports; optional so persisted reports from older releases remain readable. */
   contextWindowTokens?: number | null
-  /** Present on current reports; optional so persisted reports from older releases remain readable. */
   estimatedInputTokens?: number
   reservedOutputTokens: number
   sections: readonly PromptBudgetSectionReport[]
@@ -73,42 +59,12 @@ export interface PromptBudgetReport {
   errorCode: PromptBudgetResultCode
 }
 
-export interface DefaultModelSnapshot {
-  revision: string
-  model: Pick<
-    ModelProfile,
-    'id' | 'provider' | 'protocol' | 'modelName' | 'baseUrl' | 'maxTokens' | 'capabilities'
-  >
-  /** Main-process lease identity; the renderer never receives its model secret snapshot. */
-  modelExecutionLeaseId?: string
-  /** Authoritative non-secret identity supplied by the main-process lease receipt. */
-  endpointFingerprint?: string
-  /** Authoritative non-secret capability evidence supplied by the main-process lease receipt. */
-  resolvedCapabilities?: ResolvedCapabilityEvidence
-}
-
-export interface DefaultModelSource {
-  snapshotDefaultModel(): DefaultModelSnapshot | null
-}
-
 export interface GenerationHarnessPolicy {
   maxAttempts: number
   maxRequestedOutputTokens: number
-  /** Intent-level cost cap for one physical request; independent of model identity. */
   maxRequestedOutputTokensPerAttempt: number
   deadlineMs: number
 }
-
-/**
- * Application-wide safety ceiling. Workflows may choose smaller intent budgets,
- * but no model capability or caller may enlarge one run beyond these bounds.
- */
-export const GENERATION_ABSOLUTE_BUDGET_LIMITS = Object.freeze({
-  maxAttempts: 32,
-  maxRequestedOutputTokens: 147_456,
-  maxRequestedOutputTokensPerAttempt: 32_768,
-  deadlineMs: 60 * 60_000,
-})
 
 export type CapabilityEvidenceSource = ModelExecutionCapabilityEvidenceSource
 
@@ -131,45 +87,9 @@ export interface FrozenGenerationModelIdentity {
   endpointFingerprint: string
 }
 
-export interface PhysicalGenerationPlan {
-  attempt: number
-  output: GenerationOutput
-  maxOutputTokens: number
-  contextWindowTokens: number | null
-  estimatedInputTokens: number
-  deadlineAt: number
-  responseFormat?: { type: 'json_object' }
-}
-
-export interface PhysicalGenerationRequest {
-  /** The only model authorization crossing the completion seam. */
-  modelExecutionLeaseId: string | null
-  purpose: string
-  creativeStrategy: CreativeStrategy
-  reasoningStage: GenerationReasoningStage
-  messages: readonly GenerationMessage[]
-  plan: Readonly<PhysicalGenerationPlan>
-  signal: AbortSignal
-  /** Provisional provider text. Callers must reconcile it with the terminal completion. */
-  onChunk?: (chunk: string) => void
-}
-
-export interface ProviderCompletion {
-  content: string
-  finishReason?: LLMFinishReason
-  usage?: TokenUsage
-}
-
-/** The only true-external seam owned by the generation module. */
-export interface CompletionPort {
-  complete(request: PhysicalGenerationRequest): Promise<ProviderCompletion>
-}
-
 export interface GenerationAttemptReceipt {
   diagnostics?: import('../../shared/generation-contract').GenerationTransportDiagnostics
-  /** Main's immutable durable candidate identity; absent on unmigrated legacy execution. */
-  visibleArtifact?: { artifactId: string; attemptId: string; revision: number; textHash: string }
-  /** Safe semantic task label; never contains prompt, output, endpoint, or credentials. */
+  visibleArtifact: { artifactId: string; attemptId: string; revision: number; textHash: string }
   purpose?: string
   model: FrozenGenerationModelIdentity
   capabilities: ResolvedCapabilityEvidence
@@ -183,8 +103,7 @@ export interface GenerationAttemptReceipt {
     deadlineAt: number
   }
   finishReason: LLMFinishReason
-  /** Main-normalized failure category; never provider response text. */
-  failureCode?: 'GENERATION_PROVIDER_FAILED' | 'NETWORK_ERROR' | 'ROOT_BUDGET_EXHAUSTED' | 'GENERATION_STORAGE_FAILED' | 'GENERATION_CONTEXT_LENGTH_EXCEEDED'
+  failureCode?: GenerationFailureCode
   retryWithLearnedWindow?: true
   usage?: TokenUsage
   promptBudget?: PromptBudgetReport
@@ -192,9 +111,8 @@ export interface GenerationAttemptReceipt {
 
 export { isTerminalProviderFailure }
 
-/** Its message is the registered code, so every failure view can explain it; the receipt keeps the dispatched call on record. */
 export class TerminalProviderFailureError extends Error {
-  constructor(readonly code: 'GENERATION_CONTEXT_LENGTH_EXCEEDED', readonly receipt: GenerationAttemptReceipt) {
+  constructor(readonly code: TerminalProviderFailureCode, readonly receipt: GenerationAttemptReceipt) {
     super(code)
     this.name = 'TerminalProviderFailureError'
   }
@@ -204,10 +122,6 @@ export function throwIfTerminalProviderFailure(receipt: GenerationAttemptReceipt
   if (isTerminalProviderFailure(receipt.failureCode)) throw new TerminalProviderFailureError(receipt.failureCode, receipt)
 }
 
-/**
- * For clients that read a run back instead of its receipt: that run's last attempt decides.
- * The diagnostics list every attempt under the root, including other runs such as child workflows.
- */
 export function throwIfLastAttemptTerminal(diagnostics: readonly { runId?: string; failureCode?: string | null }[] | undefined, runId: string): void {
   const failureCode = diagnostics?.filter(diagnostic => diagnostic.runId === runId).at(-1)?.failureCode
   if (isTerminalProviderFailure(failureCode)) throw new Error(failureCode)
@@ -228,27 +142,13 @@ export type GenerationOutcome =
     }
 
 export interface GenerationExecutionOptions {
-  /** Required by the S05 main-owner facade; repeated values read the same durable attempt. */
   invocationNonce?: string
   signal?: AbortSignal
-  /** Provisional provider text. It is never terminal or persistence evidence. */
   onChunk?: (chunk: string) => void
 }
 
-export interface GenerationSessionBudget {
-  maxAttempts: number
-  maxRequestedOutputTokens: number
-  maxRequestedOutputTokensPerAttempt: number
-  deadlineAt: number
-}
-
 export interface GenerationSession {
-  readonly budget: Readonly<GenerationSessionBudget>
   complete(task: GenerationTask, options?: GenerationExecutionOptions): Promise<GenerationOutcome>
-}
-
-export interface GenerationHarness {
-  openSession(): GenerationSession
 }
 
 export class GenerationHarnessError extends Error {
@@ -271,7 +171,6 @@ export class GenerationHarnessError extends Error {
   }
 }
 
-/** Pre-request failure with a safe report and no physical-attempt receipt. */
 export class PromptBudgetExceededError extends GenerationHarnessError {
   constructor(
     readonly report: PromptBudgetReport,
@@ -282,7 +181,6 @@ export class PromptBudgetExceededError extends GenerationHarnessError {
   }
 }
 
-/** Failed physical attempt with a non-sensitive budget receipt for orchestration and audit. */
 export class GenerationAttemptError extends GenerationHarnessError {
   constructor(
     code: 'CANCELLED' | 'DEADLINE_EXHAUSTED' | 'PROVIDER_REQUEST_FAILED',
@@ -296,437 +194,4 @@ export class GenerationAttemptError extends GenerationHarnessError {
 
 export function safeReceiptPurpose(purpose: string): string {
   return /^[a-z0-9][a-z0-9:_-]{0,127}$/u.test(purpose) ? purpose : 'unknown'
-}
-
-function utf8Bytes(value: string): number {
-  return new TextEncoder().encode(value).byteLength
-}
-
-function safeDiagnosticDisplayName(value: string | undefined): string | undefined {
-  const printable = value && Array.from(value, character => {
-    const code = character.charCodeAt(0)
-    return code < 32 || code === 127 ? ' ' : character
-  }).join('')
-  const normalized = printable?.replace(/\s+/gu, ' ').trim()
-  return normalized ? normalized.slice(0, 128) : undefined
-}
-
-export function createPromptBudgetReport(input: {
-  messages: readonly GenerationMessage[]
-  policy: PromptBudgetPolicy
-  contextWindowTokens: number | null
-  estimatedInputTokens?: number
-  reservedOutputTokens: number
-  modelId: string
-}): PromptBudgetReport {
-  if (!Number.isSafeInteger(input.policy.limitUtf8Bytes) || input.policy.limitUtf8Bytes <= 0) {
-    throw new GenerationHarnessError('INVALID_POLICY', '提示词字节上限必须是正整数。')
-  }
-
-  const cursors = new Map<number, number>()
-  const sectionEvaluations = input.policy.sections.map((section) => {
-    if (
-      !/^[a-z0-9][a-z0-9-]{0,63}$/u.test(section.sectionName)
-      || !Number.isSafeInteger(section.messageIndex)
-      || section.messageIndex < 0
-      || !section.finalText
-      || (section.limitUtf8Bytes !== undefined
-        && (!Number.isSafeInteger(section.limitUtf8Bytes) || section.limitUtf8Bytes <= 0))
-    ) {
-      throw new GenerationHarnessError('INVALID_POLICY', '提示词预算区段定义无效。')
-    }
-    const message = input.messages[section.messageIndex]
-    if (!message) {
-      throw new GenerationHarnessError('INVALID_POLICY', '提示词预算区段未绑定最终请求消息。')
-    }
-    const cursor = cursors.get(section.messageIndex) ?? 0
-    const start = message.content.indexOf(section.finalText, cursor)
-    if (start < 0) {
-      throw new GenerationHarnessError('INVALID_POLICY', '提示词预算区段与最终请求不一致。')
-    }
-    cursors.set(section.messageIndex, start + section.finalText.length)
-    const displayName = section.sectionName === 'writing-skill'
-      ? safeDiagnosticDisplayName(section.displayName)
-      : undefined
-    return {
-      report: Object.freeze({
-        sectionName: section.sectionName,
-        utf8Bytes: utf8Bytes(section.finalText),
-        ...(displayName ? { displayName } : {}),
-      }),
-      limitUtf8Bytes: section.limitUtf8Bytes,
-    }
-  })
-  const sections: PromptBudgetSectionReport[] = sectionEvaluations.map(section => section.report)
-
-  const totalUtf8Bytes = input.messages.reduce(
-    (total, message) => total + utf8Bytes(message.content),
-    0,
-  )
-  const attributedUtf8Bytes = sections.reduce((total, section) => total + section.utf8Bytes, 0)
-  const overheadUtf8Bytes = totalUtf8Bytes - attributedUtf8Bytes
-  if (overheadUtf8Bytes < 0) {
-    throw new GenerationHarnessError('INVALID_POLICY', '提示词预算区段发生重叠。')
-  }
-  if (overheadUtf8Bytes > 0) {
-    sections.push(Object.freeze({
-      sectionName: 'prompt-overhead',
-      utf8Bytes: overheadUtf8Bytes,
-    }))
-  }
-  const exceededSectionLimits = sectionEvaluations.filter(section => (
-    section.limitUtf8Bytes !== undefined
-    && section.report.utf8Bytes > section.limitUtf8Bytes
-  ))
-  const effectiveLimitUtf8Bytes = exceededSectionLimits.length > 0
-    ? Math.min(
-        input.policy.limitUtf8Bytes,
-        ...exceededSectionLimits.map(section => (
-          totalUtf8Bytes - section.report.utf8Bytes + section.limitUtf8Bytes!
-        )),
-      )
-    : input.policy.limitUtf8Bytes
-  const errorCode: PromptBudgetResultCode = totalUtf8Bytes > effectiveLimitUtf8Bytes
-    ? 'PROMPT_BUDGET_EXHAUSTED'
-    : 'OK'
-  return Object.freeze({
-    totalUtf8Bytes,
-    limitUtf8Bytes: effectiveLimitUtf8Bytes,
-    contextWindowTokens: input.contextWindowTokens,
-    ...(input.estimatedInputTokens === undefined ? {} : { estimatedInputTokens: input.estimatedInputTokens }),
-    reservedOutputTokens: input.reservedOutputTokens,
-    sections: Object.freeze(sections),
-    modelId: input.modelId,
-    errorCode,
-  })
-}
-
-function logPromptBudgetReport(report: PromptBudgetReport): void {
-  console.info('[GenerationPromptBudget]', report)
-}
-
-function positiveInteger(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
-    ? value
-    : null
-}
-
-export function assertGenerationHarnessPolicy(policy: GenerationHarnessPolicy): void {
-  if (
-    positiveInteger(policy.maxAttempts) === null
-    || positiveInteger(policy.maxRequestedOutputTokens) === null
-    || positiveInteger(policy.maxRequestedOutputTokensPerAttempt) === null
-    || positiveInteger(policy.deadlineMs) === null
-  ) {
-    throw new GenerationHarnessError('INVALID_POLICY', '生成会话预算必须是正整数。')
-  }
-  if (
-    policy.maxAttempts > GENERATION_ABSOLUTE_BUDGET_LIMITS.maxAttempts
-    || policy.maxRequestedOutputTokens > GENERATION_ABSOLUTE_BUDGET_LIMITS.maxRequestedOutputTokens
-    || policy.maxRequestedOutputTokensPerAttempt
-      > GENERATION_ABSOLUTE_BUDGET_LIMITS.maxRequestedOutputTokensPerAttempt
-    || policy.deadlineMs > GENERATION_ABSOLUTE_BUDGET_LIMITS.deadlineMs
-  ) {
-    throw new GenerationHarnessError('INVALID_POLICY', '生成会话预算超过应用安全上限。')
-  }
-}
-
-type GenerationModelDescriptor = DefaultModelSnapshot['model']
-
-function freezeModel(model: GenerationModelDescriptor): Readonly<GenerationModelDescriptor> {
-  const clone: GenerationModelDescriptor = {
-    id: model.id,
-    provider: model.provider,
-    protocol: model.protocol,
-    modelName: model.modelName,
-    baseUrl: model.baseUrl,
-    maxTokens: model.maxTokens,
-    ...(model.capabilities ? { capabilities: { ...model.capabilities } } : {}),
-  }
-  if (clone.capabilities) Object.freeze(clone.capabilities)
-  return Object.freeze(clone)
-}
-
-function normalizedBaseUrl(baseUrl: string): string {
-  const trimmed = baseUrl.trim().replace(/\/+$/u, '')
-  try {
-    const endpoint = new URL(trimmed)
-    endpoint.username = ''
-    endpoint.password = ''
-    endpoint.hash = ''
-    endpoint.search = ''
-    return endpoint.toString().replace(/\/+$/u, '')
-  } catch {
-    return trimmed
-  }
-}
-
-function endpointFingerprint(model: GenerationModelDescriptor): string {
-  return [
-    model.protocol,
-    model.provider,
-    normalizedBaseUrl(model.baseUrl),
-    model.modelName.trim(),
-  ].join('|')
-}
-
-function resolveInitialCapabilities(model: Readonly<GenerationModelDescriptor>): ResolvedCapabilityEvidence {
-  const legacyMaxOutputTokens = positiveInteger(model.maxTokens)
-  const maxOutputTokens = legacyMaxOutputTokens ?? 1
-  return {
-    contextWindowTokens: null,
-    maxOutputTokens,
-    reasoning: null,
-    structuredOutput: null,
-    usage: null,
-    source: {
-      contextWindowTokens: 'unknown',
-      maxOutputTokens: legacyMaxOutputTokens ? 'legacy-profile' : 'unknown',
-      featureFlags: 'unknown',
-    },
-  }
-}
-
-function estimateInputTokens(messages: readonly GenerationMessage[]): number {
-  return Math.max(1, Math.ceil(messages.reduce((total, message) => total + message.content.length, 0)))
-}
-
-function copyCapabilities(capabilities: ResolvedCapabilityEvidence): ResolvedCapabilityEvidence {
-  return {
-    ...capabilities,
-    source: { ...capabilities.source },
-  }
-}
-
-export function createGenerationHarness(dependencies: {
-  modelSource: DefaultModelSource
-  completionPort: CompletionPort
-  policy: GenerationHarnessPolicy
-  creativeStrategy?: CreativeStrategy
-  now?: () => number
-}): GenerationHarness {
-  const { modelSource, completionPort } = dependencies
-  const policy = Object.freeze({ ...dependencies.policy })
-  const now = dependencies.now ?? Date.now
-  const creativeStrategy = dependencies.creativeStrategy ?? 'auto'
-  assertGenerationHarnessPolicy(policy)
-
-  return {
-    openSession(): GenerationSession {
-      const selected = modelSource.snapshotDefaultModel()
-      if (!selected) {
-        throw new GenerationHarnessError('NO_DEFAULT_MODEL', '未配置默认生成模型。')
-      }
-      if (!selected.revision.trim()) {
-        throw new GenerationHarnessError('INVALID_MODEL_REVISION', '默认模型配置缺少 revision。')
-      }
-
-      const modelExecutionLeaseId = selected.modelExecutionLeaseId?.trim() || null
-      if (selected.resolvedCapabilities && !modelExecutionLeaseId) {
-        throw new GenerationHarnessError(
-          'UNTRUSTED_CAPABILITY_EVIDENCE',
-          '已解析模型能力必须来自主进程执行租约。',
-        )
-      }
-
-      const frozenModel = freezeModel(selected.model)
-      const frozenIdentity = Object.freeze({
-        id: frozenModel.id,
-        configurationRevision: selected.revision,
-        endpointFingerprint: selected.endpointFingerprint ?? endpointFingerprint(frozenModel),
-      })
-      const capabilities = selected.resolvedCapabilities
-        ? copyCapabilities(selected.resolvedCapabilities)
-        : resolveInitialCapabilities(frozenModel)
-      const sessionBudget = Object.freeze({
-        maxAttempts: policy.maxAttempts,
-        maxRequestedOutputTokens: policy.maxRequestedOutputTokens,
-        maxRequestedOutputTokensPerAttempt: policy.maxRequestedOutputTokensPerAttempt,
-        deadlineAt: now() + policy.deadlineMs,
-      })
-      let attempts = 0
-      let cumulativeRequestedOutputTokens = 0
-
-      const attemptReceipt = (
-        purpose: string,
-        attempt: number,
-        requestedOutputTokens: number,
-        finishReason: LLMFinishReason,
-        usage?: TokenUsage,
-        promptBudget?: PromptBudgetReport,
-      ): GenerationAttemptReceipt => ({
-        purpose: safeReceiptPurpose(purpose),
-        model: { ...frozenIdentity },
-        capabilities: copyCapabilities(capabilities),
-        budget: {
-          attempt,
-          maxAttempts: sessionBudget.maxAttempts,
-          requestedOutputTokens,
-          cumulativeRequestedOutputTokens,
-          maxRequestedOutputTokens: sessionBudget.maxRequestedOutputTokens,
-          maxRequestedOutputTokensPerAttempt: sessionBudget.maxRequestedOutputTokensPerAttempt,
-          deadlineAt: sessionBudget.deadlineAt,
-        },
-        finishReason,
-        ...(usage ? { usage: { ...usage } } : {}),
-        ...(promptBudget ? { promptBudget } : {}),
-      })
-
-      return {
-        budget: sessionBudget,
-        async complete(
-          task: GenerationTask,
-          options?: GenerationExecutionOptions,
-        ): Promise<GenerationOutcome> {
-          if (options?.signal?.aborted) {
-            throw new GenerationHarnessError('CANCELLED', '生成请求已取消。')
-          }
-          if (now() >= sessionBudget.deadlineAt) {
-            throw new GenerationHarnessError('DEADLINE_EXHAUSTED', '生成会话已超过截止时间。')
-          }
-          if (attempts >= sessionBudget.maxAttempts) {
-            throw new GenerationHarnessError('ATTEMPT_BUDGET_EXHAUSTED', '生成会话已用尽请求次数。')
-          }
-
-          const remainingRequestedTokens = sessionBudget.maxRequestedOutputTokens
-            - cumulativeRequestedOutputTokens
-          if (remainingRequestedTokens <= 0) {
-            throw new GenerationHarnessError(
-              'REQUESTED_TOKEN_BUDGET_EXHAUSTED',
-              '生成会话已用尽请求输出额度。',
-            )
-          }
-
-          const estimatedInputTokens = estimateInputTokens(task.messages)
-          const maxOutputTokens = Math.min(
-            capabilities.maxOutputTokens,
-            remainingRequestedTokens,
-            sessionBudget.maxRequestedOutputTokensPerAttempt,
-          )
-          const promptBudget = task.promptBudget
-            ? createPromptBudgetReport({
-                messages: task.messages,
-                policy: task.promptBudget,
-                contextWindowTokens: capabilities.contextWindowTokens,
-                estimatedInputTokens,
-                reservedOutputTokens: maxOutputTokens,
-                modelId: frozenIdentity.id,
-              })
-            : undefined
-          if (promptBudget) {
-            logPromptBudgetReport(promptBudget)
-          }
-          if (promptBudget?.errorCode === 'PROMPT_BUDGET_EXHAUSTED') {
-            throw new PromptBudgetExceededError(promptBudget)
-          }
-
-          const attempt = attempts + 1
-          const plan = Object.freeze({
-            attempt,
-            output: task.output,
-            maxOutputTokens,
-            contextWindowTokens: capabilities.contextWindowTokens,
-            estimatedInputTokens,
-            deadlineAt: sessionBudget.deadlineAt,
-            ...(task.output === 'structured-data' && capabilities.structuredOutput === true
-              ? { responseFormat: { type: 'json_object' as const } }
-              : {}),
-          })
-          attempts = attempt
-          cumulativeRequestedOutputTokens += maxOutputTokens
-
-          const controller = new AbortController()
-          const remainingMs = Math.max(1, sessionBudget.deadlineAt - now())
-          let timeoutId: ReturnType<typeof setTimeout> | undefined
-          let termination: 'cancelled' | 'deadline' | null = null
-          let rejectTermination: ((reason: GenerationHarnessError) => void) | undefined
-          const terminationPromise = new Promise<never>((_resolve, reject) => {
-            rejectTermination = reject
-            timeoutId = setTimeout(() => {
-              termination = 'deadline'
-              controller.abort()
-              reject(new GenerationHarnessError('DEADLINE_EXHAUSTED', '生成请求超过会话截止时间。'))
-            }, remainingMs)
-          })
-          const cancel = () => {
-            termination = 'cancelled'
-            controller.abort()
-            rejectTermination?.(new GenerationHarnessError('CANCELLED', '生成请求已取消。'))
-          }
-          options?.signal?.addEventListener('abort', cancel, { once: true })
-
-          let completion: ProviderCompletion
-          try {
-            completion = await Promise.race([
-              completionPort.complete({
-                modelExecutionLeaseId,
-                purpose: task.purpose,
-                creativeStrategy,
-                reasoningStage: task.reasoningStage
-                  ?? (task.output === 'structured-data' ? 'planning' : 'drafting'),
-                messages: task.messages.map(message => Object.freeze({ ...message })),
-                plan,
-                signal: controller.signal,
-                onChunk: options?.onChunk,
-              }),
-              terminationPromise,
-            ])
-          } catch {
-            const cancellationCode = termination === 'cancelled'
-              ? 'CANCELLED'
-              : termination === 'deadline'
-                ? 'DEADLINE_EXHAUSTED'
-                : 'PROVIDER_REQUEST_FAILED'
-            throw new GenerationAttemptError(
-              cancellationCode,
-              cancellationCode === 'CANCELLED'
-                ? '生成请求已取消。'
-                : cancellationCode === 'DEADLINE_EXHAUSTED'
-                  ? '生成请求超过会话截止时间。'
-                  : '模型请求失败。',
-              attemptReceipt(
-                task.purpose,
-                attempt,
-                maxOutputTokens,
-                cancellationCode === 'CANCELLED' ? 'cancelled' : 'error',
-                undefined,
-                promptBudget,
-              ),
-            )
-          } finally {
-            if (timeoutId !== undefined) clearTimeout(timeoutId)
-            options?.signal?.removeEventListener('abort', cancel)
-          }
-
-          // Missing terminal evidence is never equivalent to a completed
-          // creative fact. Provider adapters may preserve omitted values and
-          // this seam normalizes them fail-closed.
-          const finishReason = completion.finishReason ?? 'unknown'
-          const receipt = attemptReceipt(
-            task.purpose,
-            attempt,
-            maxOutputTokens,
-            finishReason,
-            completion.usage,
-            promptBudget,
-          )
-
-          if (finishReason === 'stop') {
-            return {
-              status: 'completed',
-              content: completion.content,
-              finishReason,
-              receipt,
-            }
-          }
-          return {
-            status: 'incomplete',
-            content: completion.content,
-            finishReason,
-            receipt,
-          }
-        },
-      }
-    },
-  }
 }

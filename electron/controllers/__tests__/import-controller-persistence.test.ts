@@ -9,11 +9,14 @@ const mocks = vi.hoisted(() => ({
   showOpenDialog: vi.fn(),
 }))
 
-vi.mock('electron', () => ({
+vi.mock('electron', async () => {
+  const { shownSelectionFailure } = await import('./shown-selection-failure')
+  return {
   app: { getLocale: () => 'en-US' },
   dialog: { showOpenDialog: mocks.showOpenDialog },
-  ipcMain: { handle: vi.fn((channel: string, handler: IpcHandler) => mocks.handlers.set(channel, handler)) },
-}))
+  ipcMain: { handle: vi.fn((channel: string, handler: IpcHandler) => mocks.handlers.set(channel, shownSelectionFailure(handler))) },
+  }
+})
 
 import { closeProjectDatabase, getProjectDb } from '../../database'
 import { openCanonicalProjectFixture as initProjectDatabase } from '../../../test/helpers/canonical-project-fixture'
@@ -25,6 +28,8 @@ import type { WindowsSafeFileSystem } from '../../security/windows-safe-file-sys
 import { nodeTestSecureFileSystem } from '../../../test/helpers/node-test-secure-file-system'
 import { registerImportController } from '../import-controller'
 import { countDraftUnits } from '../../../src/shared/draft-units'
+import { failureText, wireFailure } from '../../../src/i18n/app-errors'
+import { shown } from '../../../src/i18n/__tests__/shown-locale'
 
 let parent = ''
 let projectRoot = ''
@@ -63,8 +68,6 @@ function importRows() {
 beforeEach(() => {
   mocks.handlers.clear()
   mocks.showOpenDialog.mockReset()
-  // Keep the project fixture below the production 85-character storage limit
-  // while respecting the platform's configured temporary directory.
   parent = fs.mkdtempSync(path.join(os.tmpdir(), 'an-'))
   const project = projectAccess.createProject(parent, 'novel')
   const lease = projectAccess.beginSession(project)
@@ -91,11 +94,11 @@ describe('current-project import parsing persistence', () => {
     },
     {
       kind: 'total bytes', locale: 'zh-CN', limits: { maxTotalBytes: 10 },
-      expected: '所选文件总大小超过导入上限（最多 10 字节）。',
+      expected: '文件一共超过 10 字节，请分几次导入。',
     },
     {
       kind: 'total bytes', locale: 'en-US', limits: { maxTotalBytes: 10 },
-      expected: 'The import source-size limit was exceeded (limit: 10 bytes).',
+      expected: 'The files total more than 10 bytes. Import them in parts.',
     },
     {
       kind: 'chapter count', locale: 'zh-CN', limits: { maxChapters: 1 },
@@ -324,8 +327,6 @@ describe('current-project import parsing persistence', () => {
       runId: 'frozen-english-run', purpose: 'reference', locale: 'en-US', expectedProjectPath: projectRoot,
     }, session)).resolves.toEqual({ success: false, error: expectedSafeError })
 
-    // An ordinary re-selection uses a fresh UI run id and current Chinese UI
-    // locale, but matching source identity must resume the durable English run.
     await expect(handler(event, {
       runId: 'fresh-chinese-selection', purpose: 'reference', locale: 'zh-CN', expectedProjectPath: projectRoot,
     }, session)).resolves.toEqual({ success: false, error: expectedSafeError })
@@ -334,8 +335,9 @@ describe('current-project import parsing persistence', () => {
     const snapshots = ImportRunRepository.listResumable()
     expect(snapshots).toHaveLength(1)
     expect(snapshots[0]).toMatchObject({
-      id: 'frozen-english-run', locale: 'en-US', lastError: expectedSafeError,
+      id: 'frozen-english-run', locale: 'en-US', lastFailure: { code: 'IMPORT_SOURCE_SELECTION_FAILED' },
     })
+    expect(failureText(shown('en-US'), wireFailure(snapshots[0]!.lastFailure))).toBe(expectedSafeError)
     expect(JSON.stringify(snapshots)).not.toContain(source)
     expect(JSON.stringify(snapshots)).not.toContain(privateDiagnostic)
   })
@@ -364,7 +366,7 @@ describe('current-project import parsing persistence', () => {
 
     await expect(handler(event, request, session)).resolves.toEqual({
       success: false,
-      error: 'One or more selected files are empty. Add novel text and choose the unfinished files again.',
+      error: 'A file is empty. Add the text, then choose it again.',
     })
     expect(importRows()).toEqual({
       runs: [{ id: 'empty-retry', stage: 'parsing', status: 'failed' }],
@@ -412,7 +414,7 @@ describe('current-project import parsing persistence', () => {
 
     await expect(handler(event, request, session)).resolves.toEqual({
       success: false,
-      error: '一个或多个所选文件为空。请补充小说正文后，重新选择未完成的文件。',
+      error: '有文件是空的。请补上正文，再重新选择。',
     })
     expect(importRows()).toEqual({
       runs: [{ id: 'partial-empty-retry', stage: 'parsing', status: 'failed' }],
@@ -466,7 +468,7 @@ describe('current-project import parsing persistence', () => {
 
     await expect(handler(event, request, session)).resolves.toEqual({
       success: false,
-      error: 'One or more selected files contain chapter headings but no body text. Add novel text and choose the unfinished files again.',
+      error: 'A file has only titles and no text. Add the text, then choose it again.',
     })
     expect(importRows()).toEqual({
       runs: [{ id: 'partial-title-only', stage: 'parsing', status: 'failed' }],
@@ -506,7 +508,7 @@ describe('current-project import parsing persistence', () => {
       session,
     )).resolves.toEqual({
       success: false,
-      error: '一个或多个所选文件只有章节标题，没有可导入的正文。请补充小说正文后，重新选择未完成的文件。',
+      error: '有文件只有标题，没有正文。请补上再重新选择。',
     })
     expect(importRows()).toEqual({
       runs: [{ id: 'all-title-only', stage: 'parsing', status: 'failed' }],
@@ -599,7 +601,6 @@ describe('current-project import parsing persistence', () => {
 })
 
 
-// Main error localization reads admitted global data even for rejected project IO.
 const globalEnvironmentKeys = ['AI_NOVEL_APP_DATA_HOME', 'AI_NOVEL_LEGACY_SOURCE_HOME', 'AI_NOVEL_VELA_HOME'] as const
 let globalFixtureRoot = ''
 const previousGlobalEnvironment = new Map<string, string | undefined>()

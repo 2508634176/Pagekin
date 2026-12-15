@@ -49,12 +49,12 @@ describe('stage model assignments in the model store', () => {
 
   it('keeps the previous assignment and explains the failure when main refuses', async () => {
     useLLMStore.setState({ stageModelIds: { review: 'writer' } })
-    mocks.invoke.mockResolvedValue({ success: false, error: 'Error: LLM_STAGE_MODEL_UNAVAILABLE' })
+    mocks.invoke.mockResolvedValue({ success: false, failure: { code: 'LLM_STAGE_MODEL_UNAVAILABLE' } })
 
     await expect(useLLMStore.getState().setStageModel('review', 'reviewer')).resolves.toBe(false)
 
     expect(useLLMStore.getState().stageModelIds).toEqual({ review: 'writer' })
-    expect(mocks.alertError).toHaveBeenCalledWith(expect.stringContaining('不能用于文本生成'), expect.anything())
+    expect(mocks.alertError).toHaveBeenCalledWith(expect.stringContaining('不能用了'), expect.anything())
   })
 
   it('takes the default and stage assignments that main cleared when a model is deleted', async () => {

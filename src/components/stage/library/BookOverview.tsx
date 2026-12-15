@@ -33,35 +33,36 @@ function StageBars({ bars, label }: { bars: readonly StageBar[]; label: string }
   )
 }
 
-/** 书房右侧的作品概览：阶段进度、统计、最近写下的段落与唯一的主操作。 */
 export default function BookOverview({ mode, name, meta, overview, bars, primary, secondary }: BookOverviewProps) {
   const text = useLocaleStore(s => s.text)
   const locale = useLocaleStore(s => s.locale)
   const ready = overview.state === 'ready' ? overview : null
   return (
-    <section className="stage-ov" aria-label={text(`《${name}》概览`, `“${name}” overview`)} aria-busy={overview.state === 'loading'}>
-      <p className="stage-eyebrow">{mode === 'current' ? text('继续', 'Continue') : text('预览', 'Preview')}</p>
+    <section className="stage-ov" aria-label={text(`《${name}》概览`, `“${name}” overview`, `『${name}』の概要`)} aria-busy={overview.state === 'loading'}>
+      <p className="stage-eyebrow">{mode === 'current' ? text('继续', 'Continue', '続ける') : text('预览', 'Preview', 'プレビュー')}</p>
       <h2 className="stage-ov-title">{name}</h2>
       {meta && <p className="stage-ov-meta">{meta}</p>}
-      {bars && <StageBars bars={bars} label={text('阶段进度', 'Stage progress')} />}
-      {overview.state === 'loading' && <p className="stage-ov-status" role="status">{text('正在读取这部作品…', 'Reading this book…')}</p>}
+      {bars && <StageBars bars={bars} label={text('阶段进度', 'Stage progress', '段階別の進捗')} />}
+      {overview.state === 'loading' && <p className="stage-ov-status" role="status">{text('正在读取这部作品…', 'Reading this book…', '作品を読み込み中…')}</p>}
       {overview.state === 'unavailable' && (
-        <p className="stage-ov-status" role="status">{text('暂时读不到这部作品的概览，打开后就能看到。', 'This book cannot be previewed right now. Open it to see everything.')}</p>
+        <p className="stage-ov-status" role="status">{mode === 'preview'
+          ? text('暂时读不到这部作品的概览。点「打开」查看，打不开时会说明原因。', 'This book cannot be previewed right now. Open it to see more; if it won’t open, you’ll see why.', '作品の概要を読み込めません。「開く」を選んで作品が開けない場合は、理由が表示されます。')
+          : text('暂时读不到这部作品的概览。', 'This book’s overview cannot be read right now.', '作品の概要を読み込めません。')}</p>
       )}
       {ready && (
         <StatGrid
-          label={text('统计', 'Statistics')}
+          label={text('统计', 'Statistics', '統計')}
           items={[
-            { id: 'words', label: text('正文字数', 'Words'), value: count(ready.totalWords, locale) },
-            { id: 'final', label: text('定稿章节', 'Final chapters'), value: count(ready.finalizedChapters, locale) },
-            { id: 'characters', label: text('角色', 'Characters'), value: count(ready.characters, locale) },
+            { id: 'words', label: text('正文篇幅', 'Length', '本文の長さ'), value: count(ready.totalWords, locale) },
+            { id: 'final', label: text('定稿章节', 'Final chapters', '定稿済みの章'), value: count(ready.finalizedChapters, locale) },
+            { id: 'characters', label: text('角色', 'Characters', '人物'), value: count(ready.characters, locale) },
           ]}
         />
       )}
       {ready?.excerpt && (
         <figure className="stage-ov-excerpt">
           <blockquote><p>{ready.excerpt}</p></blockquote>
-          <figcaption>{text('最近写下的一段', 'The latest passage')}</figcaption>
+          <figcaption>{text('最近写下的一段', 'The latest passage', '直近に書いた一節')}</figcaption>
         </figure>
       )}
       <Button variant="primary" size="lg" className="stage-ov-primary" onClick={primary.onClick}>

@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => {
     this.id = windows.length
     this.webContents = {
       isDestroyed: () => false,
+      isCrashed: () => false,
       isLoadingMainFrame: () => false,
       send: vi.fn(),
       setWindowOpenHandler: vi.fn(),
@@ -24,12 +25,15 @@ const mocks = vi.hoisted(() => {
   })
   Object.assign(BrowserWindow, { getAllWindows: vi.fn(() => windows) })
 
+  const ipcHandle = vi.fn()
   return {
     calls,
     userData: '',
     appData: '',
     windows,
     BrowserWindow,
+    ipcHandle,
+    ipcMain: { removeHandler: vi.fn(), handle: ipcHandle as unknown, handleOnce: vi.fn() as unknown },
     registerIPCHandlers: vi.fn(() => calls.push('ipc')),
     registerMCPHandlers: vi.fn(() => calls.push('mcp')),
     startUpdateRuntime: vi.fn((options: unknown) => {
@@ -39,6 +43,7 @@ const mocks = vi.hoisted(() => {
     createGitHubReleaseUpdateBackend: vi.fn(),
     isMacUpdateReminderEnabled: vi.fn(() => false),
     openExternal: vi.fn(async () => undefined),
+    setApplicationMenu: vi.fn(),
     app: {
       commandLine: { appendSwitch: vi.fn(), getSwitchValue: vi.fn(() => '') },
       getPath: vi.fn((name: string) => name === 'appData' ? mocks.appData : mocks.userData),
@@ -60,7 +65,8 @@ const mocks = vi.hoisted(() => {
 vi.mock('electron', () => ({
   app: mocks.app,
   BrowserWindow: mocks.BrowserWindow,
-  ipcMain: { removeHandler: vi.fn(), handle: vi.fn() },
+  ipcMain: mocks.ipcMain,
+  Menu: { buildFromTemplate: (template: unknown) => template, setApplicationMenu: mocks.setApplicationMenu },
   shell: { openExternal: mocks.openExternal },
 }))
 vi.mock('../ipc-handlers', () => ({ registerIPCHandlers: mocks.registerIPCHandlers }))
@@ -68,7 +74,7 @@ vi.mock('../mcp/mcp-ipc-bridge', () => ({ registerMCPHandlers: mocks.registerMCP
 vi.mock('../controllers/update-controller', () => ({ registerUpdateController: vi.fn() }))
 vi.mock('../services/electron-updater-adapter', () => ({ createElectronUpdaterBackend: vi.fn() }))
 vi.mock('../services/github-release-update-backend', () => ({
-  GITHUB_LATEST_RELEASE_PAGE: 'https://github.com/EthanYoQ/AI-Novel-Writer/releases/latest',
+  GITHUB_LATEST_RELEASE_PAGE: 'https://github.com/EthanYoQ/Pagekin/releases/latest',
   createGitHubReleaseUpdateBackend: mocks.createGitHubReleaseUpdateBackend,
 }))
 vi.mock('../services/update-preferences-store', () => ({
@@ -96,6 +102,9 @@ vi.mock('../services/official-homepage-navigation', () => ({
   preventRendererNavigation: vi.fn(),
 }))
 
+interface MenuEntry { role?: string, submenu?: MenuEntry[] }
+const menuRoles = (entries: MenuEntry[]): string[] => entries.flatMap(({ role, submenu }) => [...(role ? [role] : []), ...menuRoles(submenu ?? [])])
+
 describe('interactive Electron startup', () => {
   let fixtureRoot: string
   let legacy: string
@@ -106,10 +115,14 @@ describe('interactive Electron startup', () => {
     mocks.windows.splice(0)
     mocks.registerIPCHandlers.mockClear()
     mocks.registerMCPHandlers.mockClear()
+    mocks.ipcHandle.mockClear()
+    mocks.ipcMain.handle = mocks.ipcHandle
+    mocks.ipcMain.handleOnce = vi.fn()
     mocks.startUpdateRuntime.mockReset()
     mocks.startUpdateRuntime.mockImplementation(() => mocks.calls.push('update-runtime'))
     mocks.isMacUpdateReminderEnabled.mockReturnValue(false)
     mocks.openExternal.mockClear()
+    mocks.setApplicationMenu.mockClear()
     mocks.BrowserWindow.mockClear()
     mocks.app.requestSingleInstanceLock.mockReturnValue(true)
     const fixtureBase = path.resolve('.runtime/.cache/main-startup-tests')
@@ -141,6 +154,51 @@ describe('interactive Electron startup', () => {
     expect(fs.readFileSync(path.join(legacy, 'config.json'), 'utf8')).toBe('{}')
     expect(fs.readFileSync(path.join(mocks.userData, 'retained.json'), 'utf8')).toBe('original Chromium profile')
     expect(mocks.windows[0]?.on).toHaveBeenCalledWith('close', expect.any(Function))
+  })
+
+  it.each([
+    ['win32', []],
+    ['linux', []],
+    ['darwin', ['appMenu']],
+  ])('%s 上的应用菜单没有重新载入和开发者工具，编辑、退出、缩放都在', async (platform, appMenu) => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue(platform as NodeJS.Platform)
+    const { installApplicationMenu } = await import('../application-menu')
+    installApplicationMenu()
+
+    const roles = menuRoles(mocks.setApplicationMenu.mock.calls[0]![0] as MenuEntry[])
+    expect(roles).toEqual([...appMenu, 'fileMenu', 'editMenu', 'resetZoom', 'zoomIn', 'zoomOut', 'togglefullscreen', 'windowMenu', 'help'])
+  })
+
+  it('打开窗口之前换掉 Electron 的默认菜单', async () => {
+    await import('../main')
+    await vi.waitFor(() => expect(mocks.calls).toContain('create-window'))
+    expect(mocks.setApplicationMenu).toHaveBeenCalledOnce()
+    expect(mocks.setApplicationMenu.mock.invocationCallOrder[0]).toBeLessThan(mocks.BrowserWindow.mock.invocationCallOrder[0]!)
+  })
+
+  it('数据目录受阻、只开诊断窗口时也换掉默认菜单', async () => {
+    fs.writeFileSync(path.join(legacy, 'config.json'), '{corrupt')
+    await import('../main')
+    await vi.waitFor(() => expect(mocks.BrowserWindow).toHaveBeenCalledOnce())
+    expect(mocks.setApplicationMenu).toHaveBeenCalledOnce()
+  })
+
+  it('开发模式保留默认菜单，仍可重载和调试', async () => {
+    vi.stubEnv('VITE_DEV_SERVER_URL', 'http://localhost:5173')
+    await import('../main')
+    await vi.waitFor(() => expect(mocks.BrowserWindow).toHaveBeenCalledOnce())
+    expect(mocks.setApplicationMenu).not.toHaveBeenCalled()
+  })
+
+  it('guards IPC registration before the startup controller registers', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    await import('../main')
+    await vi.waitFor(() => expect(mocks.calls).toContain('update-runtime'))
+    const { ipcMain } = await import('electron')
+
+    expect(mocks.ipcHandle).toHaveBeenCalledWith('startup:get-state', expect.any(Function))
+    expect(() => ipcMain.handle('demo:unlisted', () => 1)).toThrow(/handle()/u)
+    expect(mocks.ipcHandle).not.toHaveBeenCalledWith('demo:unlisted', expect.anything())
   })
 
   it.runIf(process.platform === 'win32')('registers the installer appId so Windows notifications show under the app shortcut', async () => {
@@ -235,6 +293,6 @@ describe('interactive Electron startup', () => {
       createBackend: mocks.createGitHubReleaseUpdateBackend,
     })
     await options.openRelease()
-    expect(mocks.openExternal).toHaveBeenCalledWith('https://github.com/EthanYoQ/AI-Novel-Writer/releases/latest')
+    expect(mocks.openExternal).toHaveBeenCalledWith('https://github.com/EthanYoQ/Pagekin/releases/latest')
   })
 })

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 
+import { insertPendingRevision } from './adock-scenarios.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
 import * as stage from './pages/stage.mjs'
 import { seedStageSample } from './scenarios.mjs'
@@ -16,11 +17,11 @@ const seed = context => seedStageSample(context, {
       }
       const content = longText(STAGE_SAMPLE.drafts[chapterNumber].text)
       const created = await invoke(page, 'db:draft-create', { chapterNumber, version: 1, source: 'write', content, wordCount: countUnits(content) }, path, session)
-      assert.equal(created.success, true, created.error)
+      assert.equal(created.success, true, created.failure?.code)
       if (chapterNumber === 3) {
         const expectedSource = { id: created.id, chapterNumber, version: 1, status: 'draft', content }
         const review = await invoke(page, 'db:review-create', { baseDraftId: created.id, content: STAGE_SAMPLE.drafts[3].review, expectedSource }, path, session)
-        assert.equal(review.success, true, review.error)
+        assert.equal(review.success, true, review.failure?.code)
       } else {
         assert.equal((await invoke(page, 'db:draft-update-status', created.id, 'revised', undefined, path, session)).success, true)
       }
@@ -28,7 +29,6 @@ const seed = context => seedStageSample(context, {
   },
 })
 
-/** 合并视图共 9 处改动（每十处涨潮改一句）。 */
 const seedMerge = context => seedStageSample(context, {
   landOnChapter3: false,
   beforeReload: async ({ page, invoke, path, session }) => {
@@ -37,20 +37,17 @@ const seedMerge = context => seedStageSample(context, {
     }
     const content = longText(STAGE_SAMPLE.drafts[3].text)
     const created = await invoke(page, 'db:draft-create', { chapterNumber: 3, version: 1, source: 'write', content, wordCount: countUnits(content) }, path, session)
-    assert.equal(created.success, true, created.error)
+    assert.equal(created.success, true, created.failure?.code)
     const expectedSource = { id: created.id, chapterNumber: 3, version: 1, status: 'draft', content }
     const review = await invoke(page, 'db:review-create', { baseDraftId: created.id, content: STAGE_SAMPLE.drafts[3].review, expectedSource }, path, session)
-    assert.equal(review.success, true, review.error)
+    assert.equal(review.success, true, review.failure?.code)
     const revised = content.replace(/(第 \d*0 次涨潮时，林岚又数了一遍台阶。)雾钟没有响/g, '$1雾钟响了三声')
-    const revision = await invoke(page, 'db:revision-create', { baseDraftId: created.id, revisionType: 'review-fix', reviewSourceId: review.id,
-      content: revised, wordCount: countUnits(revised), expectedSource }, path, session)
-    assert.equal(revision.success, true, revision.error)
+    insertPendingRevision(path, { reviewSourceId: review.id, content: revised, expectedSource })
   },
 })
 
 const scroller = page => chapterView.view(page).locator('.stage-ch-scroll')
 
-/** 编辑器量完行高后正文还会变长，要连续几帧停在底部才算到底。 */
 async function scrollToEnd(page) {
   await scroller(page).evaluate(async element => {
     for (let settled = 0; settled < 3;) {
@@ -73,7 +70,7 @@ const settle = page => page.evaluate(() => new Promise(resolve => requestAnimati
 const bottomOf = locator => locator.evaluate(element => Math.round(element.getBoundingClientRect().bottom))
 
 export const I668_SCENARIOS = {
-  'i668-long-chapter': { model: false, shell: 'stage', setup: seed, run: async ({ page, shoot }) => {
+  'i668-long-chapter': { model: false, setup: seed, run: async ({ page, shoot }) => {
     const revise = chapterView.reviseButton(page)
     await chapterView.reviewSheet(page).waitFor({ state: 'visible' })
     await revise.waitFor({ state: 'visible' })
@@ -98,6 +95,14 @@ export const I668_SCENARIOS = {
     const revisedHit = await hit(finalize)
     await shoot('i668-revised-end')
     assert.equal(revisedHit, true, '已修稿滚到末尾时，定稿按钮仍可点')
+
+    await chapterView.view(page).locator('.stage-ch-actions-sticky button:not(:disabled)').last().evaluate(element => element.focus({ preventScroll: true }))
+    for (let step = 0; step < 6 && !await finalize.evaluate(element => element === document.activeElement); step++) await page.keyboard.press('Shift+Tab')
+    await settle(page)
+    const afterTab = await scrollState(page)
+    await shoot('i668-revised-tab')
+    assert.equal(await finalize.evaluate(element => element === document.activeElement), true, 'Tab 走到了定稿')
+    assert.equal(afterTab.top, revisedEnd.top, 'Tab 聚焦定稿不把页面滚回去')
 
     await finalize.click()
     await chapterView.finalizeDialog(page, 4).waitFor({ state: 'visible' })
@@ -135,9 +140,9 @@ export const I668_SCENARIOS = {
     await page.keyboard.press('Escape')
     await stage.spine(page).waitFor({ state: 'visible' })
 
-    return { reviewEnd, reviewHit, revisedEnd, revisedHit, afterClick, searchMatch, finalizeAfterSearch, focusHit }
+    return { reviewEnd, reviewHit, revisedEnd, revisedHit, afterTab, afterClick, searchMatch, finalizeAfterSearch, focusHit }
   } },
-  'i668-review-1280': { model: false, shell: 'stage', setup: async context => {
+  'i668-review-1280': { model: false, setup: async context => {
     await context.page.setViewportSize({ width: 1280, height: 900 })
     await seed(context)
   }, run: async ({ page, shoot }) => {
@@ -152,7 +157,7 @@ export const I668_SCENARIOS = {
     assert.equal(reviewHit, true, '1280 宽、审稿报告开着、滚到中段时，修稿主按钮仍可点')
     return { reviewHit, barHeight }
   } },
-  'i668-merge-search': { model: false, shell: 'stage', setup: seedMerge, run: async ({ page, shoot }) => {
+  'i668-merge-search': { model: false, setup: seedMerge, run: async ({ page, shoot }) => {
     await chapterView.open(page, 3)
     const merge = chapterView.merge(page)
     const finish = merge.getByRole('button', { name: '完成合并' })

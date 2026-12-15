@@ -2,18 +2,18 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { ADMITTED_LEDGER_CELLS } from '../generation-ledger-admission'
+import { REPO_ROOT, repoSourceFiles } from '../../../test/helpers/repo-source-files'
 
-/**
- * 跨记录（没有主键或外键条件）的账本语句要解析的 JSON 列，必须都在进门清单里：
- * 进门只保证清单里的列读得出，清单外的列坏一格就会让无关的扫描整条失败（ADR-0030）。
- * 这是按字符串字面量做的正则启发式：拼接出来的 SQL、跨几个字面量的语句、子查询里的条件、
- * 以及在 JS 里 JSON.parse 跨记录取出的列都查不到。
- */
 const LEDGER_TABLES = ['generation_roots', 'generation_runs', 'generation_attempts', 'generation_artifacts']
 const LEDGER_JSON_COLUMNS = ['action_json', 'budget_json', 'binding_json', 'attempt_json', 'usage_receipt_json', 'artifact_json', 'open_key', 'idempotency_key']
 const IDENTITY_KEYS = ['open_key', 'idempotency_key']
 const KEYS = ['run_id', 'root_action_id', 'attempt_id', 'artifact_id', 'open_key', 'invocation_nonce', 'reservation_id']
-const ROOT = path.resolve(process.cwd())
+const BINDING_FILES = [
+  'electron/repositories/generation-run-repository.ts', 'electron/repositories/generation-ledger-admission.ts',
+  'electron/migrations/m01-generation-runs.ts', 'electron/migrations/m03-review-cycle.ts',
+  'electron/services/project-archive-service.ts', 'electron/services/portable-project-field-policy.json',
+  'electron/services/review-proof-tidy.ts',
+]
 
 function literals(source: string): { line: number; text: string }[] {
   const out: { line: number; text: string }[] = []
@@ -43,48 +43,68 @@ function literals(source: string): { line: number; text: string }[] {
 
 const parsedColumns = (sql: string) => LEDGER_JSON_COLUMNS.filter(column =>
   new RegExp(`json_[a-z_]+\\([^)]*\\b${column}\\b`, 'iu').test(sql) || new RegExp(`\\b${column}\\s*->`, 'iu').test(sql))
-/** 每张表的唯一键；整个键都等值限定了，才算只取一条记录。 */
 const UNIQUE_KEYS: Record<string, string[][]> = {
   generation_roots: [['root_action_id'], ['idempotency_key']], generation_runs: [['run_id'], ['open_key']],
   generation_attempts: [['attempt_id'], ['reservation_id'], ['run_id', 'invocation_nonce']], generation_artifacts: [['artifact_id']],
 }
 
+function splitSubqueries(sql: string): { outer: string; subqueries: string[] } {
+  const subqueries: string[] = []
+  let outer = '', i = 0
+  while (i < sql.length) {
+    if (sql[i] === '(' && /^\(\s*SELECT\b/iu.test(sql.slice(i))) {
+      let depth = 0, j = i
+      for (; j < sql.length; j++) {
+        if (sql[j] === '(') depth++
+        else if (sql[j] === ')' && --depth === 0) break
+      }
+      subqueries.push(sql.slice(i + 1, j)); outer += '(?)'; i = j + 1; continue
+    }
+    outer += sql[i]; i++
+  }
+  return { outer, subqueries }
+}
+
 function crossRecordLedgerColumns(literal: string): string[] {
-  const sql = literal.replace(/\s+/gu, ' ').trim()
+  const { outer, subqueries } = splitSubqueries(literal.replace(/\s+/gu, ' ').trim())
+  const found = [...subqueries.flatMap(crossRecordLedgerColumns), ...outerLedgerColumns(outer)]
+  return LEDGER_JSON_COLUMNS.filter(column => found.includes(column))
+}
+
+function outerLedgerColumns(sql: string): string[] {
   const touchesLedger = LEDGER_TABLES.some(table => new RegExp(`\\b${table}\\b`, 'u').test(sql))
   if (!touchesLedger && !parsedColumns(sql).length) return []
   if (!/\b(SELECT|INSERT|UPDATE|DELETE|WHERE)\b|\bjson_/iu.test(sql)) return []
   const verb = (/^\s*(SELECT|INSERT|UPDATE|DELETE|CREATE)/iu.exec(sql)?.[1] ?? 'FRAGMENT').toUpperCase()
   if (verb === 'INSERT' || verb === 'CREATE') return []
   const where = / WHERE (.*)$/iu.exec(sql)?.[1]
-  // 主键等值只在没有 OR 时才把语句限定到一条记录上。
   const table = /(?:^UPDATE | FROM )(generation_[a-z]+)/iu.exec(sql)?.[1]
-  const keys = table === undefined ? KEYS.map(key => [key]) : UNIQUE_KEYS[table] ?? []
-  // 联表时主键条件可能只限定了另一张表。
-  const joined = /\bJOIN\b|,/iu.test(/ FROM (.*?)(?: WHERE |$)/iu.exec(sql)?.[1] ?? '')
-  const pinned = (key: string) => new RegExp(`\\b(?:[a-z]+\\.)?${key}\\s*=\\s*(\\?|\\()`, 'iu').test(where ?? '')
-  if (where !== undefined && !joined && !/\bOR\b/iu.test(where) && keys.some(key => key.every(pinned))) return []
+  const keys = [['rowid'], ...table === undefined ? KEYS.map(key => [key]) : UNIQUE_KEYS[table] ?? []]
+  const from = / FROM (.*?)(?: WHERE |$)/iu.exec(sql)?.[1] ?? ''
+  const joined = /\bJOIN\b|,/iu.test(from)
+  const pinned = (key: string) => new RegExp(`\\b(?:[a-z]+\\.)?${key}\\s*=\\s*(\\?|\\(\\?\\)|@[a-z]+)`, 'iu').test(where ?? '')
+  const narrowed = where !== undefined && !/\bOR\b/iu.test(where)
+  if (narrowed && !joined && keys.some(key => key.every(pinned))) return []
+  const runs = /\bgeneration_runs(?: (?:AS )?(?!(?:ON|JOIN|CROSS|LEFT|INNER)\b)([a-z]+))?/iu.exec(from)?.[1]
+  const linked = !joined || (!/\bCROSS JOIN\b|,|\bOR\b/iu.test(from) && runs !== undefined
+    && (new RegExp(`\\b${runs}\\.root_action_id\\s*=\\s*(\\?|\\(\\?\\)|@[a-z]+)`, 'iu').test(where ?? '')
+      || new RegExp(`\\bON\\b.*\\b(?:${runs}\\.(run_id|root_action_id)\\s*=\\s*[a-z]+\\.\\1|[a-z]+\\.(run_id|root_action_id)\\s*=\\s*${runs}\\.\\2)\\b`, 'iu').test(from)))
+  const byRoot = narrowed && linked && pinned('root_action_id')
   const head = /^(.*?) FROM /iu.exec(sql)?.[1] ?? ''
-  // open_key、idempotency_key 是身份字符串，原样取出不算解析。
   const selected = verb !== 'SELECT' ? [] : LEDGER_JSON_COLUMNS.filter(column => !IDENTITY_KEYS.includes(column)).filter(column =>
     new RegExp(`\\b${column}\\b`, 'u').test(head.replace(/json_[a-z_]+\([^)]*\)/gu, '')) || /SELECT (?:[a-z]+\.)?\*/iu.test(head))
-  return LEDGER_JSON_COLUMNS.filter(column => parsedColumns(sql).includes(column) || selected.includes(column))
+  return LEDGER_JSON_COLUMNS.filter(column => (parsedColumns(sql).includes(column) || selected.includes(column))
+    && !(byRoot && column === 'binding_json'))
 }
 
-function* sourceFiles(dir: string): Generator<string> {
-  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-    if (['node_modules', '__tests__', 'dist', 'dist-electron', '.runtime'].includes(entry.name)) continue
-    const full = path.join(dir, entry.name)
-    if (entry.isDirectory()) yield* sourceFiles(full)
-    else if (/\.(ts|tsx|mjs)$/u.test(entry.name) && !/\.(test|spec)\./u.test(entry.name)) yield full
-  }
-}
+const sourceFiles = () => ['electron', 'src'].flatMap(dir => repoSourceFiles(dir))
+  .filter(file => !file.includes('/__tests__/') && /\.(ts|tsx|mjs)$/u.test(file) && !/\.(test|spec)\./u.test(path.posix.basename(file)))
 
 function violations(admitted: readonly string[]): string[] {
-  return [...sourceFiles(path.join(ROOT, 'electron')), ...sourceFiles(path.join(ROOT, 'src'))].flatMap(file =>
-    literals(fs.readFileSync(file, 'utf8')).flatMap(({ line, text }) => {
+  return sourceFiles().flatMap(file =>
+    literals(fs.readFileSync(path.join(REPO_ROOT, file), 'utf8')).flatMap(({ line, text }) => {
       const missing = crossRecordLedgerColumns(text).filter(column => !admitted.includes(column))
-      return missing.length ? [`${path.relative(ROOT, file).replace(/\\/gu, '/')}:${line} ${missing.join(',')}`] : []
+      return missing.length ? [`${file}:${line} ${missing.join(',')}`] : []
     }))
 }
 
@@ -119,6 +139,39 @@ describe('跨记录解析的账本 JSON 列都在进门清单里', () => {
   })
 
   it('某一列退出清单时，跨记录解析它的现有语句会被报出', () => {
-    expect(violations(admitted.filter(column => column !== 'binding_json')).length).toBeGreaterThan(0)
+    expect(violations(admitted.filter(column => column !== 'usage_receipt_json')).length).toBeGreaterThan(0)
+  })
+
+  it('绑定不在清单里：只放过按主键、按 rowid、按根解析绑定的语句', () => {
+    expect(admitted).not.toContain('binding_json')
+    expect(crossRecordLedgerColumns("SELECT json_extract(binding_json,'$.a') FROM generation_runs WHERE root_action_id=?")).toEqual([])
+    expect(crossRecordLedgerColumns('SELECT a.usage_receipt_json, r.binding_json FROM generation_attempts a JOIN generation_runs r ON r.run_id=a.run_id WHERE a.root_action_id=?')).toEqual(['usage_receipt_json'])
+    expect(crossRecordLedgerColumns("UPDATE generation_runs SET binding_json=json_set(binding_json,'$.a',?) WHERE rowid=?")).toEqual([])
+    expect(crossRecordLedgerColumns("SELECT json_extract(binding_json,'$.a') FROM generation_runs WHERE root_action_id=? OR status='running'")).toEqual(['binding_json'])
+    expect(crossRecordLedgerColumns("SELECT r.binding_json FROM generation_attempts a JOIN generation_runs r ON r.run_id=a.run_id WHERE json_extract(a.usage_receipt_json,'$.d')=?")).toEqual(['binding_json', 'usage_receipt_json'])
+    expect(crossRecordLedgerColumns("SELECT json_extract(r.binding_json,'$.a') FROM generation_roots g JOIN generation_runs r ON r.root_action_id=g.root_action_id WHERE g.root_action_id=?")).toEqual([])
+  })
+
+  it('按根豁免要求根条件经联表约束到读绑定的那张表上', () => {
+    expect(crossRecordLedgerColumns('SELECT r.binding_json FROM generation_roots g CROSS JOIN generation_runs r WHERE g.root_action_id=?')).toEqual(['binding_json'])
+    expect(crossRecordLedgerColumns('SELECT r.binding_json FROM generation_roots g, generation_runs r WHERE g.root_action_id=?')).toEqual(['binding_json'])
+    expect(crossRecordLedgerColumns('SELECT r.binding_json FROM generation_roots g JOIN generation_runs r ON g.status=? WHERE g.root_action_id=?')).toEqual(['binding_json'])
+    expect(crossRecordLedgerColumns('SELECT r.binding_json FROM generation_roots g JOIN generation_runs r ON r.status=g.blocked_code WHERE g.root_action_id=?')).toEqual(['binding_json'])
+    expect(crossRecordLedgerColumns('SELECT r.binding_json FROM generation_roots g JOIN generation_runs r ON r.status=g.blocked_code WHERE r.root_action_id=?')).toEqual([])
+    expect(crossRecordLedgerColumns("SELECT r.binding_json FROM generation_roots g JOIN generation_runs r ON r.root_action_id=g.root_action_id OR r.status='running' WHERE g.root_action_id=?")).toEqual(['binding_json'])
+    expect(crossRecordLedgerColumns("SELECT json_extract(binding_json,'$.a') FROM generation_runs WHERE run_id=(run_id)")).toEqual(['binding_json'])
+    expect(crossRecordLedgerColumns("SELECT json_extract(binding_json,'$.a') FROM generation_runs WHERE root_action_id=(root_action_id)")).toEqual(['binding_json'])
+  })
+
+  it('子查询里的主键条件不限定外层语句', () => {
+    expect(crossRecordLedgerColumns("SELECT json_extract(open_key,'$[0]') FROM generation_runs WHERE root_action_id=(SELECT root_action_id FROM generation_runs WHERE run_id=?)")).toEqual(['open_key'])
+    expect(crossRecordLedgerColumns("SELECT run_id FROM generation_runs WHERE run_id=(SELECT run_id FROM generation_runs WHERE json_extract(binding_json,'$.a')=?)")).toEqual(['binding_json'])
+    expect(crossRecordLedgerColumns("SELECT json_extract(binding_json,'$.a') FROM generation_runs WHERE root_action_id=(SELECT root_action_id FROM generation_runs WHERE run_id=?)")).toEqual([])
+  })
+
+  it('binding_json 这个词只出现在仓库、进门、M01、M03、导出投影和打开时的证明整理里', () => {
+    const files = [...sourceFiles(), 'electron/services/portable-project-field-policy.json']
+    const users = files.filter(file => fs.readFileSync(path.join(REPO_ROOT, file), 'utf8').includes('binding_json'))
+    expect(users.filter(file => !BINDING_FILES.includes(file))).toEqual([])
   })
 })

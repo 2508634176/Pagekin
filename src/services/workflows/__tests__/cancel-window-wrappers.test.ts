@@ -8,9 +8,7 @@ import { BaseWorkflowCommand, type CommandExecuteParams, type WorkflowGeneration
 import { requireIpcSuccess } from '../../ipc-result'
 import { POST_PROCESS_INTERRUPTED, describeFinalizationStepError, planFinalizationRetry } from '../../../shared/finalization-step-error'
 import { runPostProcessPipeline } from '../workflow-utils'
-
-// #587 第三轮：包装层只因「取消已请求」就把任何错误改写成取消，store 便把真实失败记成已取消。
-// 这里走真实的包装（callLLMResult、withRetry 与后处理流水线）和真实的 store，看作者最后看到的运行状态。
+import { expectFailedWith, shownFailure } from '../../../stores/__tests__/run-failure-expect'
 
 const projectPath = 'C:\\cancel-window'
 const RUN_ID = 'cancel-window-run'
@@ -53,7 +51,6 @@ beforeEach(() => {
   vi.stubGlobal('window', { aiNovelAPI: { invoke, on: vi.fn(() => () => {}), once: vi.fn() } })
   useWorkflowStore.setState({
     activeRuns: [], history: [], globalLogs: [], waitingRuns: {},
-    currentRun: null, waitingForConfirm: false, waitingAfterStepIndex: -1,
   })
   useProjectStore.setState({
     currentProject: { id: session.projectId, name: '取消窗口', path: projectPath, sessionLease: session.leaseId, novelConfig: {} } as never,
@@ -70,7 +67,7 @@ afterEach(() => {
 async function runOneStep(executor: (context: WorkflowContext, callbacks: StepCallbacks) => Promise<unknown>) {
   await useWorkflowStore.getState().startWorkflow({
     runId: RUN_ID, type: 'batch_generate', title: '批量创作 · 第 5 章', projectPath, projectSession: session,
-    steps: [{ name: '第 5 章', description: '', executor: async (_step, context, callbacks) => {
+    steps: [{ name: { key: 'chapter.draft' }, executor: async (_step, context, callbacks) => {
       await executor(context, callbacks)
       return undefined
     } }],
@@ -88,7 +85,6 @@ class OneCompletionCommand extends BaseWorkflowCommand<string> {
 
 function sessionThat(complete: GenerationSession['complete']): WorkflowGenerationRuntimeDependencies {
   const generation: GenerationSession = {
-    budget: { maxAttempts: 1, maxRequestedOutputTokens: 1024, maxRequestedOutputTokensPerAttempt: 1024, deadlineAt: Date.now() + 60_000 },
     complete,
   }
   return {
@@ -106,8 +102,7 @@ describe('callLLMResult：作者点了取消', () => {
       throw storageFailure()
     })).execute({ step: {}, context, callbacks }))
 
-    expect(finished).toMatchObject({ status: 'failed', errorCode: 'GENERATION_STORAGE_FAILED' })
-    expect(finished.steps[0]).toMatchObject({ status: 'failed', errorCode: 'GENERATION_STORAGE_FAILED' })
+    expectFailedWith(finished, 'GENERATION_STORAGE_FAILED')
   })
 
   it('会话因取消中止：运行和这一步都记已取消', async () => {
@@ -134,7 +129,6 @@ class BoundedCommand extends BaseWorkflowCommand<string> {
   }
 }
 
-// 主进程把失败写进收据后照常返回结果，不抛错；取消截断的请求同样返回，只是收据里没有失败码（主进程不把取消码交给渲染端）。
 function returnedIncomplete(failureCode?: 'GENERATION_STORAGE_FAILED' | 'ROOT_BUDGET_EXHAUSTED') {
   return { status: 'incomplete', content: '第 5 章写到一半', finishReason: 'error',
     receipt: { purpose: 'workflow', ...(failureCode ? { failureCode } : {}) } } as unknown as Awaited<ReturnType<GenerationSession['complete']>>
@@ -150,8 +144,7 @@ describe.each([
       return returnedIncomplete(failureCode)
     })).execute({ step: {}, context, callbacks }))
 
-    expect(finished).toMatchObject({ status: 'failed', errorCode: failureCode })
-    expect(finished.steps[0]).toMatchObject({ status: 'failed', errorCode: failureCode })
+    expectFailedWith(finished, failureCode)
   })
 
   it('取消截断的结果（收据没有失败码）：运行和这一步都记已取消', async () => {
@@ -175,7 +168,7 @@ describe('定稿后处理（withRetry）：作者点了取消', () => {
     const step = storedSteps.find(stored => stored.stepKey === 'character_cards')!
     expect(markedFailed().map(call => call[3])).toEqual([POST_PROCESS_INTERRUPTED])
     expect(step).toMatchObject({ ok: false, errorMsg: POST_PROCESS_INTERRUPTED })
-    expect(describeFinalizationStepError(step.errorMsg, zh => zh)).toBe('后处理中途停了，这一步没做完。点「重试」接着做。')
+    expect(describeFinalizationStepError(step.errorMsg, zh => zh)).toBe('这一步中途停了，请重试。')
     expect(planFinalizationRetry({ character_cards: { ok: false, error: step.errorMsg } }).rows.has('character_cards')).toBe(true)
   }
 
@@ -184,9 +177,9 @@ describe('定稿后处理（withRetry）：作者点了取消', () => {
     const finished = await runOneStep(postProcess(true, executor))
 
     expect(executor).toHaveBeenCalledOnce()
-    expect(markedFailed()).toEqual([['db:post-process-mark-step-failed', 'post-run-1', 'character_cards', '生成记录写入失败：磁盘空间不足', projectPath, session]])
+    expect(markedFailed()).toEqual([['db:post-process-mark-step-failed', 'post-run-1', 'character_cards', 'GENERATION_STORAGE_FAILED', projectPath, session]])
     expect(finished).toMatchObject({ status: 'failed' })
-    expect(finished.error).toContain('角色状态更新')
+    expect(shownFailure(finished)).toContain('角色状态更新')
     expect(finished.steps[0]).toMatchObject({ status: 'failed' })
   })
 
@@ -202,25 +195,25 @@ describe('定稿后处理（withRetry）：作者点了取消', () => {
   it('作者取消后主进程以取消码拒绝写入（requireIpcSuccess）：这一步记为中断、可重试，运行与这一步都记已取消', async () => {
     const finished = await runOneStep(postProcess(true, async () => {
       cancelRun()
-      requireIpcSuccess({ success: false, error: 'GENERATION_WORKFLOW_CANCELLED' }, '写入章节剧情要点')
+      requireIpcSuccess({ success: false, error: 'GENERATION_WORKFLOW_CANCELLED' }, ['写入章节剧情要点', 'write the chapter plot notes', '章のあらすじ要点の書き込み'])
     }))
 
     expectInterruptedWithRetry()
     expect(finished).toMatchObject({ status: 'cancelled' })
     expect(finished.steps[0]).toMatchObject({ status: 'cancelled' })
-    expect(finished.error).toBe('工作流已取消')
+    expect(shownFailure(finished)).toBe('工作流已取消')
   })
 
   it('作者没有取消、主进程却返回取消码：照常记失败并重试，失败提示与重试入口都在', async () => {
     const executor = vi.fn(async () => {
-      requireIpcSuccess({ success: false, error: 'GENERATION_WORKFLOW_CANCELLED' }, '写入章节剧情要点')
+      requireIpcSuccess({ success: false, error: 'GENERATION_WORKFLOW_CANCELLED' }, ['写入章节剧情要点', 'write the chapter plot notes', '章のあらすじ要点の書き込み'])
     })
     const finished = await runOneStep(postProcess(true, executor))
 
     expect(executor).toHaveBeenCalledTimes(3)
     expect(markedFailed()).toHaveLength(1)
     expect(finished).toMatchObject({ status: 'failed' })
-    expect(finished.error).toContain('角色状态更新')
+    expect(shownFailure(finished)).toContain('角色状态更新')
   })
 
   it('这一步因取消中止：这一步记为中断、可重试，运行记已取消', async () => {

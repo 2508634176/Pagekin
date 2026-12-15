@@ -1,4 +1,4 @@
-import type { MainGenerationRunHandle, MainGenerationRunView } from '../services/generation/generation-runtime'
+import type { MainGenerationRunHandle } from '../services/generation/generation-runtime'
 import type { Locale } from '../i18n/types'
 import { assertPlanningActionRange, DEFAULT_PLANNING_ACTION_CHAPTERS, parsePlanningTargetUnits } from './plot-outline-contract'
 
@@ -26,7 +26,6 @@ export interface AgentGenerationInput {
   uiLocale: Locale
   historyMessages: { role: 'user' | 'assistant'; content: string }[]
   userMessage: string
-  /** Explicit editor selection/context, never a replacement for canonical project facts. */
   editorContext?: string
   tools: AgentFrozenTool[]
 }
@@ -50,7 +49,6 @@ export interface AgentToolAction {
   workflow?: AgentWorkflowRegistration
 }
 export interface AgentAuthorBlueprintProposal { name: 'propose_chapter_blueprint'; arguments: Record<string, unknown> }
-export interface AgentToolClaim { action: AgentToolAction; execute: boolean }
 export interface AgentDomainToolReceipt {
   kind: 'config' | 'blueprint'
   toolCallId: string
@@ -58,7 +56,6 @@ export interface AgentDomainToolReceipt {
   chapterNumber?: number
   beforeHash: string
   afterHash: string
-  /** Fresh read projection; historical ACK must not overwrite newer renderer edits. */
   current?: boolean
 }
 export interface AgentWorkflowRegistration {
@@ -77,26 +74,6 @@ export interface AgentGenerationRound {
   attemptId?: string
   status: 'not-started' | 'completed' | 'incomplete' | 'unknown'
   visibleText: string
-  /** Main reconstructs only the accepted protocol; hidden reasoning is never included. */
   protocolText: string
   actions: AgentToolAction[]
-}
-export interface AgentGenerationRecovery {
-  handle: MainGenerationRunHandle
-  modelId: string
-  context: AgentGenerationContext
-  rounds: AgentGenerationRound[]
-  sourceStatus: 'current' | 'conflict'
-  nextRound: number | null
-  run: MainGenerationRunView
-}
-export interface AgentGenerationChannels {
-  'agent-generation:begin': { args: [{ uiActionNonce: string; modelId: string; input: AgentGenerationInput }]; return: AgentGenerationRecovery }
-  'agent-generation:read': { args: [{ handle: MainGenerationRunHandle }]; return: AgentGenerationRecovery }
-  'agent-generation:resume': { args: [{ handle: MainGenerationRunHandle }]; return: AgentGenerationRecovery }
-  'agent-generation:round': { args: [{ handle: MainGenerationRunHandle; index: number }]; return: AgentGenerationRecovery }
-  'agent-generation:claim-tool': { args: [{ ref: AgentToolActionRef; confirmed: boolean; authorBlueprintProposals?: AgentAuthorBlueprintProposal[] }]; return: AgentToolClaim }
-  'agent-generation:finish-tool': { args: [{ ref: AgentToolActionRef; status: 'completed' | 'failed' | 'unknown'; observation: string }]; return: AgentToolAction }
-  'agent-generation:register-workflow': { args: [{ ref: AgentToolActionRef }]; return: AgentWorkflowRegistration }
-  'agent-generation:commit-domain-tool': { args: [{ ref: AgentToolActionRef }]; return: AgentDomainToolReceipt }
 }

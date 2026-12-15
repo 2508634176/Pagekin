@@ -9,6 +9,7 @@ import type { NovelConfig, ProjectData } from '../../../../shared/ipc-channels'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import { useEditorStore } from '../../../../stores/editor-store'
 import { useLayoutStore } from '../../../../stores/layout-store'
+import { useLocaleStore } from '../../../../stores/locale-store'
 import { useLLMStore } from '../../../../stores/llm-store'
 import { useProjectStore } from '../../../../stores/project-store'
 import { useWorkflowStore } from '../../../../stores/workflow-store'
@@ -25,7 +26,7 @@ function snapshot<T>(store: StoreApi<T>): () => void {
   const state = store.getState()
   return () => store.setState(state, true)
 }
-const restores = [snapshot(useLayoutStore), snapshot(useProjectStore), snapshot(useLLMStore), snapshot(useEditorStore), snapshot(useWorkflowStore)]
+const restores = [snapshot(useLayoutStore), snapshot(useProjectStore), snapshot(useLLMStore), snapshot(useEditorStore), snapshot(useWorkflowStore), snapshot(useLocaleStore)]
 
 const PATH = 'C:\\novels\\island'
 const SESSION = { projectId: 'island', leaseId: 'lease-1', projectPath: PATH }
@@ -113,6 +114,19 @@ afterEach(async () => {
 })
 
 describe('设定页', () => {
+  it('日文界面显示日文的基本设定、设定细则和类型选项', async () => {
+    useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
+    project({ genre: '悬疑' })
+    await mount()
+
+    const genre = field(/^ジャンル$/) as HTMLSelectElement
+    expect(genre.selectedOptions[0].textContent).toBe('ミステリー')
+    expect(sheetRow('主人公の設定').querySelector('textarea')).not.toBeNull()
+    expect(host!.textContent).not.toContain('Genre')
+    expect(host!.textContent).not.toContain('Protagonist')
+    expect(host!.textContent).not.toContain('Mystery')
+  })
+
   it('必填未齐时下一步不可用，提示写明还缺哪几项；补齐后才能往下走', async () => {
     project({})
     await mount()
@@ -178,7 +192,6 @@ describe('设定页', () => {
       expect(useEditorStore.getState().tabs.map(tab => tab.type)).toEqual(['config', 'knowledge-base'])
     })
 
-    // 换作品时会话先失效，save 返回 false 就停了，走不到位置比较。
     it('打开了另一部作品', async () => {
       await clickNextWithSlowSave()
       const other = { projectId: 'harbor', leaseId: 'lease-2', projectPath: 'C:\\novels\\harbor' }
@@ -252,8 +265,8 @@ describe('设定页', () => {
     project({ coreOutline: '雾钟提前一刻响起。' })
     await mount()
     const reason = (button: HTMLButtonElement | undefined) => document.getElementById(button!.getAttribute('aria-describedby') ?? '')?.textContent
-    expect(reason(byName('AI 补全其余设定'))).toBe('先在设置里添加 AI 模型')
-    expect(reason(byName('AI 生成「核心大纲」'))).toBe('先在设置里添加 AI 模型')
+    expect(reason(byName('AI 补全其余设定'))).toBe('先到「设置 → AI 模型」配置')
+    expect(reason(byName('AI 生成「核心大纲」'))).toBe('先到「设置 → AI 模型」配置')
     await act(async () => root!.unmount())
     host!.remove()
 
@@ -269,7 +282,7 @@ describe('设定页', () => {
     useLLMStore.setState({ loaded: true, models: [{ id: 'model', purposes: ['refinement'] }] as never, defaultModelId: 'model', stageModelIds: {} })
     project({ coreOutline: '雾钟提前一刻响起。' })
     await mount()
-    expect(reason(byName('AI 生成「核心大纲」'))).toBe('先在设置里添加 AI 模型')
+    expect(reason(byName('AI 生成「核心大纲」'))).toBe('先到「设置 → AI 模型」配置')
     await act(async () => root!.unmount())
     host!.remove()
 
@@ -313,7 +326,7 @@ describe('设定页', () => {
     project({ coreOutline: '雾钟提前一刻响起。' })
     await mount()
     await click(byName('AI 生成「核心大纲」'))
-    await expect.poll(alertText).toBe('「核心大纲」没有生成：桌面接口 aiNovelAPI 未就绪，请重新启动应用。原来的内容没有改动。')
+    await expect.poll(alertText).toBe('「核心大纲」没有生成：出了意外问题，暂时说不清原因。请再试一次。原来的内容没有改动。')
     expect(host!.querySelector('.stage-setup-outline [role="alert"]')).not.toBeNull()
     expect((field(/^核心大纲/) as HTMLTextAreaElement).value).toBe('雾钟提前一刻响起。')
 
@@ -369,14 +382,26 @@ describe('设定页', () => {
     await act(async () => root!.unmount())
     host!.remove()
 
-    useLLMStore.setState({ loaded: true, defaultModelId: null })
+    useLLMStore.setState({ loaded: true, models: [], defaultModelId: null })
     project({ coreOutline: '雾钟提前一刻响起。' })
     await mount()
     expect(byName('AI 补全其余设定')?.disabled).toBe(true)
     expect(byName('AI 生成「核心大纲」')?.disabled).toBe(true)
-    expect(host!.textContent).toContain('还没有连接 AI 模型')
+    expect(host!.textContent).toContain('还没有配置 AI 模型')
     await click(byName('添加模型'))
-    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm' })
+    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: true })
+  })
+
+  it('有模型但没选默认时，提示去选默认，「去设置」不打开添加表单', async () => {
+    const models = useLLMStore.getState().models
+    expect(models.length).toBeGreaterThan(0)
+    useLLMStore.setState({ loaded: true, models, defaultModelId: null })
+    project({ coreOutline: '雾钟提前一刻响起。' })
+    await mount()
+    expect(host!.textContent).toContain('还没有选默认的 AI 模型')
+    expect(host!.textContent).not.toContain('还没有配置 AI 模型')
+    await click(byName('去设置'))
+    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: false })
   })
 
   it('基本设定八项不用点开就能改；叙事视角、故事结构恒有值，不标「未填」', async () => {
@@ -441,7 +466,6 @@ describe('设定页', () => {
     project({ narrativeThreadDormantChapterThreshold: 5 })
     await mount()
     const input = host!.querySelector<HTMLInputElement>('input[aria-label="伏笔沉寂提醒（章）"]')!
-    // 上一条用例留下的提示会挡住指针，直接聚焦后用键盘输入。
     await act(async () => input.focus())
     await userEvent.keyboard('{End}{Backspace}')
     await userEvent.keyboard('7')

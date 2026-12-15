@@ -24,13 +24,14 @@ test('preflight uses the same selector and has no dispatch allowance', () => {
 
 const inputPath = process.env.QUALITY_PLANNING_RESUME_TEST_INPUT
 test.skipIf(!inputPath)('saved-outline continuation uses real owners and SQLite with a synthetic provider', async () => {
+  fs.mkdirSync(path.join(ROOT, '.runtime/.cache/novel-quality-modernization'), { recursive: true })
   const evidence = process.env.QUALITY_PLANNING_RESUME_TEST_EVIDENCE
     ?? fs.mkdtempSync(path.join(ROOT, '.runtime/.cache/novel-quality-modernization/planning-resume-test-'))
   fs.mkdirSync(evidence, { recursive: true })
   const adapter = path.join(evidence, 'adapter')
   fs.mkdirSync(path.join(adapter, 'scripts/fixtures'), { recursive: true })
   for (const name of ['src', 'electron', 'node_modules', 'test']) fs.symlinkSync(path.join(ROOT, name), path.join(adapter, name), 'junction')
-  for (const name of ['quality-modernization-driver.mjs', 'quality-modernization-run.mjs', 'quality-modernization-receipt.mjs'])
+  for (const name of ['quality-modernization-driver.mjs', 'quality-modernization-run.mjs', 'quality-modernization-receipt.mjs', 'review-proof-read.mjs'])
     fs.copyFileSync(path.join(ROOT, 'scripts', name), path.join(adapter, 'scripts', name))
   fs.copyFileSync(path.join(ROOT, 'scripts/fixtures/quality-modernization-production.fixture.mjs'), path.join(adapter, 'scripts/fixtures/quality-modernization-production.fixture.mjs'))
   const protocolFile = path.join(adapter, 'docs/research/novel-quality-modernization/protocol.json')

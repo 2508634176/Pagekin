@@ -1,7 +1,3 @@
-// This helper is deliberately native instead of a Node fs fallback. Every path
-// component is opened from a trusted directory descriptor with openat(2) and
-// O_NOFOLLOW, so a symlink replacement cannot redirect a later operation out
-// of the capability root.
 #import <Foundation/Foundation.h>
 
 #include <dirent.h>
@@ -426,6 +422,30 @@ static NSDictionary *Exists(
   return @{ @"ok": @YES, @"exists": @YES };
 }
 
+static NSDictionary *RenameWithoutReplacing(
+  NSString *rootPath,
+  uint64_t expectedDevice,
+  uint64_t expectedFileIndex,
+  NSArray<NSString *> *source,
+  NSArray<NSString *> *target
+) {
+  NSString *errorCode = nil;
+  NSString *sourceName = nil;
+  NSString *targetName = nil;
+  int sourceParent = OpenParentDirectory(rootPath, expectedDevice, expectedFileIndex, source, &sourceName, &errorCode);
+  if (sourceParent < 0) return Failure(errorCode);
+  int targetParent = OpenParentDirectory(rootPath, expectedDevice, expectedFileIndex, target, &targetName, &errorCode);
+  if (targetParent >= 0) {
+    if (renameatx_np(sourceParent, sourceName.fileSystemRepresentation,
+                     targetParent, targetName.fileSystemRepresentation, RENAME_EXCL) < 0) {
+      errorCode = errno == EEXIST ? @"SECURE_FS_ALREADY_EXISTS" : CodeForErrno(errno);
+    }
+    close(targetParent);
+  }
+  close(sourceParent);
+  return errorCode ? Failure(errorCode) : Success();
+}
+
 static NSDictionary *MakeDirectory(
   NSString *rootPath,
   uint64_t expectedDevice,
@@ -548,12 +568,6 @@ static void WriteAtomically(
     WriteResponse(Failure(@"SECURE_FS_INVALID_TEXT"));
     return;
   }
-  id required = request[@"mustAlreadyExist"];
-  if (required && !IsJsonBoolean(required)) {
-    WriteResponse(Failure(@"SECURE_FS_INVALID_OPERATION"));
-    return;
-  }
-  BOOL mustAlreadyExist = required ? [required boolValue] : NO;
   NSData *content = nil;
   if (!DecodeContent(encoded, &content, &errorCode)) {
     WriteResponse(Failure(errorCode));
@@ -566,69 +580,33 @@ static void WriteAtomically(
     return;
   }
 
-  int existing = -1;
-  struct stat expected;
-  if (mustAlreadyExist) {
-    existing = openat(parent, leaf.fileSystemRepresentation, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
-    if (existing < 0) {
-      WriteResponse(Failure(CodeForErrno(errno)));
-      close(parent);
-      return;
-    }
-    if (!RequireRegularFile(existing, &errorCode) || fstat(existing, &expected) < 0) {
-      WriteResponse(Failure(errorCode ?: kWriteFailed));
-      close(existing);
-      close(parent);
-      return;
-    }
-  }
-
   NSString *temporaryName = nil;
   int temporary = OpenTemporaryFile(parent, &temporaryName, &errorCode);
   if (temporary < 0 || !WriteAll(temporary, content, &errorCode)) {
     if (temporary >= 0) close(temporary);
     if (temporaryName) unlinkat(parent, temporaryName.fileSystemRepresentation, 0);
-    if (existing >= 0) close(existing);
     close(parent);
     WriteResponse(Failure(errorCode));
     return;
   }
   close(temporary);
 
-  // The descriptors remain open while the main process checks the project
-  // lease. This mirrors the ready/commit boundary used by the Windows helper.
   WriteResponse(@{ @"ok": @YES, @"phase": @"ready" });
   NSDictionary *command = ReadRequest(4096, &errorCode);
   if (!command || ![command[@"command"] isKindOfClass:[NSString class]]
       || ![command[@"command"] isEqualToString:@"commit"]) {
     unlinkat(parent, temporaryName.fileSystemRepresentation, 0);
-    if (existing >= 0) close(existing);
     close(parent);
     WriteResponse(Failure(@"SECURE_FS_CANCELLED"));
     return;
   }
 
-  if (mustAlreadyExist) {
-    struct stat actual;
-    int check = fstatat(parent, leaf.fileSystemRepresentation, &actual, AT_SYMLINK_NOFOLLOW);
-    if (check < 0 || S_ISLNK(actual.st_mode)
-        || actual.st_dev != expected.st_dev || actual.st_ino != expected.st_ino) {
-      unlinkat(parent, temporaryName.fileSystemRepresentation, 0);
-      close(existing);
-      close(parent);
-      WriteResponse(Failure(kWriteFailed));
-      return;
-    }
-  }
-
   if (renameat(parent, temporaryName.fileSystemRepresentation, parent, leaf.fileSystemRepresentation) < 0) {
     unlinkat(parent, temporaryName.fileSystemRepresentation, 0);
-    if (existing >= 0) close(existing);
     close(parent);
     WriteResponse(Failure(kWriteFailed));
     return;
   }
-  if (existing >= 0) close(existing);
   close(parent);
   WriteResponse(Success());
 }
@@ -667,6 +645,14 @@ int main(void) {
       WriteResponse(ReadText(rootPath, expectedRootDevice, expectedRootFileIndex, segments, maxBytes));
     } else if ([operation isEqualToString:@"write"]) {
       WriteAtomically(request, rootPath, expectedRootDevice, expectedRootFileIndex, segments);
+    } else if ([operation isEqualToString:@"rename"]) {
+      NSString *targetRelativePath = nil;
+      if (!GetString(request, @"targetRelativePath", &targetRelativePath, &errorCode)) {
+        WriteResponse(Failure(errorCode));
+        return 0;
+      }
+      NSArray<NSString *> *target = SegmentsForRelativePath(targetRelativePath, &errorCode);
+      WriteResponse(target ? RenameWithoutReplacing(rootPath, expectedRootDevice, expectedRootFileIndex, segments, target) : Failure(errorCode));
     } else if ([operation isEqualToString:@"mkdir"]) {
       WriteResponse(MakeDirectory(rootPath, expectedRootDevice, expectedRootFileIndex, segments));
     } else if ([operation isEqualToString:@"exists"]) {

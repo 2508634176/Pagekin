@@ -163,10 +163,6 @@ function lexicalEvidence(source: string): JsonLexicalEvidence | undefined {
   return { scalars, containers }
 }
 
-/**
- * Repair may alter JSON punctuation only. Scalar evidence and container shape
- * must remain identical; the sole exception is appending missing closers.
- */
 export function preservesStructuredJsonEvidence(candidate: string, repaired: string): boolean {
   try {
     JSON.parse(repaired.trim())

@@ -3,9 +3,9 @@ import type { RerankConfig, RerankEndpoint } from '../src/shared/rerank-config'
 
 const RERANK_TIMEOUT_MS = 10_000
 
-class RerankError extends Error {
-  constructor(readonly reason: RerankFailure) {
-    super(`RERANK_${reason}`)
+export class RerankError extends Error {
+  constructor(readonly reason: RerankFailure, options?: ErrorOptions, readonly reply?: { status: number; body: string }) {
+    super(`RERANK_${reason}`, options)
   }
 }
 
@@ -14,7 +14,6 @@ function rerankUrl(baseUrl: string): string {
   return base.endsWith('/rerank') ? base : `${base}/rerank`
 }
 
-/** Jina/Cohere 兼容的 results[].{index, relevance_score}，按分数从高到低返回前 topN 个候选下标；不理 top_n、全部打分的服务也算成功。 */
 function parseOrder(body: unknown, documentCount: number, topN: number): number[] {
   const results = (body as { results?: unknown } | null)?.results
   if (!Array.isArray(results) || results.length < topN) throw new RerankError('invalid-response')
@@ -31,22 +30,24 @@ function parseOrder(body: unknown, documentCount: number, topN: number): number[
 
 const isTimeout = (error: unknown) => error instanceof DOMException && error.name === 'TimeoutError'
 
-async function requestOrder(query: string, documents: string[], endpoint: RerankEndpoint, topN: number): Promise<number[]> {
+export async function requestOrder(query: string, documents: string[], endpoint: RerankEndpoint, topN: number, timeoutMs = RERANK_TIMEOUT_MS): Promise<number[]> {
   let body: unknown
   try {
     const response = await fetch(rerankUrl(endpoint.baseUrl), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(endpoint.apiKey ? { Authorization: `Bearer ${endpoint.apiKey}` } : {}) },
       body: JSON.stringify({ model: endpoint.modelName, query, documents, top_n: topN }),
-      // 跳转后的主机作者没有确认过，Key 不能跟过去。
       redirect: 'error',
-      signal: AbortSignal.timeout(RERANK_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     })
-    if (!response.ok) throw new RerankError('http-error')
+    if (!response.ok) {
+      const status = response.status
+      throw new RerankError('http-error', undefined, { status, body: await response.text().catch(() => '') })
+    }
     body = await response.json().catch((error: unknown) => { throw isTimeout(error) ? error : new RerankError('invalid-response') })
   } catch (error) {
     if (error instanceof RerankError) throw error
-    throw new RerankError(isTimeout(error) ? 'timeout' : 'request-failed')
+    throw new RerankError(isTimeout(error) ? 'timeout' : 'request-failed', { cause: error })
   }
   return parseOrder(body, documents.length, topN)
 }

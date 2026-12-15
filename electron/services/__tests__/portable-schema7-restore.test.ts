@@ -14,7 +14,6 @@ import { exportPortableProject } from '../project-archive-service'
 import { restorePortableProject } from '../project-restore-service'
 import { readPortableCurrentAuthority } from '../portable-current-authority'
 
-// v1.4.0 的 master 代码导出的真实便携包：第 1、3 章已定稿，第 2 章已被硬删，只剩删章收据。
 const SCHEMA7_ARCHIVE = path.resolve('test/fixtures/portable/schema7-hard-deleted-middle.ainovel')
 const roots: string[] = []
 

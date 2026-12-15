@@ -1,3 +1,4 @@
+import { note } from '../../../../shared/failure'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 
@@ -8,6 +9,7 @@ import { useProjectStore } from '../../../../stores/project-store'
 import {
   buildFinalizePostProcessSteps,
   FinalizeChapterCommand,
+  RunFinalizePostProcessCommand,
   type FinalizePostProcessGeneration,
 } from '../finalize-chapter.command'
 import { RefineDraftCommand as RuntimeRefineDraftCommand } from '../refine-draft.command'
@@ -71,7 +73,7 @@ const finalizationClient = vi.hoisted(() => ({
   commitFinalizationSnapshot: vi.fn(),
 }))
 
-vi.mock('../../../finalization-client', () => finalizationClient)
+vi.mock('../../../finalization-client', async importOriginal => ({ ...await importOriginal<object>(), ...finalizationClient }))
 
 const PROJECT_PATH = 'C:\\novels\\A'
 const CONFIRMED_REVIEW_CONTENT = JSON.stringify({
@@ -123,7 +125,7 @@ function testPostProcessGeneration(): FinalizePostProcessGeneration {
             onDone: (content, _usage, finishReason) => {
               const terminalReason = finishReason ?? 'unknown'
               if (terminalReason !== 'stop') {
-                reject(createBoundedCompletionError(terminalReason))
+                reject(createBoundedCompletionError(terminalReason, undefined, shown('zh-CN')))
                 return
               }
               resolve(content)
@@ -348,7 +350,7 @@ describe('workflow mutation failure boundaries', () => {
       contentRevision: 8,
       draftId: 1,
       publicationStatus: 'pending',
-      error: 'Error: MANUSCRIPT_TARGET_CONFLICT',
+      failure: { code: 'MANUSCRIPT_TARGET_CONFLICT' },
     })
     const command = new FinalizeChapterCommand({
       draftPath: 'ai-novel://draft/1',
@@ -375,7 +377,7 @@ describe('workflow mutation failure boundaries', () => {
       step: {},
       context: context(),
       callbacks: callbacks(),
-    })).rejects.toThrow('定稿已提交、实体稿待发布：正文文件夹里已有这一章的文件且内容不同')
+    })).rejects.toThrow('已定稿，正文文件待确认：没有覆盖，正文文件夹里已有不同的同名文件')
     expect(finalizationClient.commitFinalizationSnapshot).toHaveBeenCalledWith(
       expect.objectContaining({ content: '编辑器冻结正文', contentRevision: 8 }),
     )
@@ -392,15 +394,12 @@ describe('workflow mutation failure boundaries', () => {
       PROJECT_PATH,
       { premise_result: 'premise' },
       context().projectSession!,
-      '保存架构生成检查点',
+      ['保存架构生成进度', 'save the architecture-generation progress', 'アーキテクチャ生成の進捗の保存'],
     ))
-      .rejects.toThrow('checkpoint rejected')
+      .rejects.toThrow('没能保存架构生成进度，请再试一次。')
   })
 
-  it.each([
-    ['保存架构生成检查点', '保存架构生成检查点失败'],
-    ['Save architecture-generation checkpoint', 'Failed to save the architecture-generation checkpoint.'],
-  ])('uses the explicit architecture checkpoint fallback when IPC omits an error: %s', async (operationLabel, fallbackMessage) => {
+  it('uses the explicit architecture progress fallback when IPC omits an error', async () => {
     const invoke = vi.fn(async (channel: string) => {
       if (channel === 'fs:write-json') return { success: false }
       throw new Error(`unexpected IPC: ${channel}`)
@@ -411,16 +410,15 @@ describe('workflow mutation failure boundaries', () => {
       PROJECT_PATH,
       { premise_result: 'premise' },
       context().projectSession!,
-      operationLabel,
-      fallbackMessage,
-    )).rejects.toThrow(fallbackMessage)
+      note('保存架构生成进度失败', 'Failed to save the architecture-generation progress.', '構成生成の進捗を保存できませんでした。'),
+    )).rejects.toThrow('保存架构生成进度失败')
   })
 
   it('stops finalization when the atomic SQLite commit reports success=false', async () => {
     finalizationClient.commitFinalizationSnapshot.mockResolvedValue({
       success: false,
       committed: false,
-      error: 'atomic finalization rejected',
+      failure: { code: 'IPC_HANDLER_FAILED' },
     })
     const command = new FinalizeChapterCommand({
       draftPath: 'ai-novel://draft/1',
@@ -448,17 +446,52 @@ describe('workflow mutation failure boundaries', () => {
       step: {},
       context: context(),
       callbacks: stepCallbacks,
-    })).rejects.toThrow('atomic finalization rejected')
+    })).rejects.toThrow('没有定稿')
     expect(finalizationClient.commitFinalizationSnapshot).toHaveBeenCalledWith(
       expect.objectContaining({ content: '编辑器冻结正文', contentRevision: 8 }),
     )
     expect(stepCallbacks.log).not.toHaveBeenCalledWith(expect.stringContaining('发布实体稿'))
   })
 
+  it.each([
+    ['zh-CN', '后处理失败，批量创作已停止：导入知识库、章节剧情要点'],
+    ['en-US', 'Post-processing failed, so batch creation was stopped: Import into knowledge base, Chapter plot notes'],
+    ['ja-JP', '後処理（ナレッジベースに取り込む、章のプロット要点）に失敗したため、一括執筆を停止しました。'],
+  ] as const)('reports failed batch post-processing steps in %s', async (locale, expected) => {
+    stubVelaIpc(async channel => {
+      if (channel === 'db:draft-get-meta') return { id: 1, version: 1, status: 'draft', source: 'write' }
+      throw new Error(`unexpected IPC: ${channel}`)
+    })
+    finalizationClient.commitFinalizationSnapshot.mockResolvedValue({
+      success: true, committed: true, ...finalizedSource(1, 1, '正文'),
+    })
+    const failed = { ok: false, critical: false, lastAttemptAt: '', attemptCount: 1 }
+    vi.spyOn(RunFinalizePostProcessCommand.prototype, 'execute').mockResolvedValue({
+      scope: 'chapter_1_finalize', sourceLabel: '第1章定稿', createdAt: '', updatedAt: '', allCriticalPassed: true,
+      steps: {
+        kb_import: { ...failed, storedLabel: '导入知识库' },
+        chapter_notes: { ...failed, storedLabel: '章节剧情要点' },
+      },
+    })
+    const command = new FinalizeChapterCommand({
+      draftPath: 'ai-novel://draft/1',
+      draftContent: '正文',
+      chapterNumber: 1,
+      chapterInfo: { ...chapterInfo(), characters: ['林岚'] },
+      stopOnPostProcessFailure: true,
+    })
+
+    await expect(command.execute({
+      step: {},
+      context: { ...context(), uiLocale: locale === 'zh-CN' ? 'zh-CN' : 'en-US', interfaceLocale: shown(locale) },
+      callbacks: callbacks(),
+    })).rejects.toMatchObject({ message: expected })
+  })
+
   it('stops the chapter-notes post-process step when blueprint persistence fails', async () => {
     const invoke = vi.fn(async (channel: string) => {
       if (channel === 'db:blueprint-update-notes') {
-        return { success: false, error: 'notes rejected' }
+        return { success: false, failure: { code: 'IPC_HANDLER_FAILED' } }
       }
       throw new Error(`unexpected IPC: ${channel}`)
     })
@@ -479,7 +512,7 @@ describe('workflow mutation failure boundaries', () => {
     const stepCallbacks = callbacks()
 
     await expect(step!.executor(stepCallbacks, context()))
-      .rejects.toThrow('notes rejected')
+      .rejects.toMatchObject({ code: 'IPC_HANDLER_FAILED' })
     expect(stepCallbacks.log).not.toHaveBeenCalledWith(expect.stringContaining('剧情要点提取完成'))
   })
 
@@ -489,7 +522,7 @@ describe('workflow mutation failure boundaries', () => {
       if (channel === 'db:blueprint-update-notes') {
         persistenceAttempts += 1
         return persistenceAttempts === 1
-          ? { success: false, error: 'transient notes failure' }
+          ? { success: false, failure: { code: 'IPC_HANDLER_FAILED' } }
           : { success: true }
       }
       throw new Error(`unexpected IPC: ${channel}`)
@@ -500,7 +533,7 @@ describe('workflow mutation failure boundaries', () => {
       { path: PROJECT_PATH }, 1, '第一章', '正文', { complete },
     ).find(candidate => candidate.key === 'chapter_notes')!
 
-    await expect(step.executor(callbacks(), context())).rejects.toThrow('transient notes failure')
+    await expect(step.executor(callbacks(), context())).rejects.toMatchObject({ code: 'IPC_HANDLER_FAILED' })
     await expect(step.executor(callbacks(), context())).resolves.toBeUndefined()
 
     expect(complete).toHaveBeenCalledOnce()
@@ -578,6 +611,25 @@ describe('workflow mutation failure boundaries', () => {
       PROJECT_PATH,
       expect.objectContaining({ projectId: 'A', leaseId: 'lease-A' }),
     )
+  })
+
+  it('says the import succeeded but the link to the finalized chapter failed when only the link fails', async () => {
+    const invoke = vi.fn(async (channel: string) => {
+      if (channel === 'kb:import-text') return { success: true, docId: 'knowledge-document-41', chunkCount: 1 }
+      if (channel === 'db:finalization-link-knowledge-document') return { success: false }
+      throw new Error(`unexpected IPC: ${channel}`)
+    })
+    stubVelaIpc(invoke)
+    const step = buildFinalizePostProcessSteps(
+      { path: PROJECT_PATH },
+      1,
+      '第一章',
+      '正文',
+      testPostProcessGeneration(),
+      41,
+    ).find(candidate => candidate.key === 'kb_import')
+
+    await expect(step!.executor(callbacks(), context())).rejects.toThrow('没能把已导入的知识库文档关联到定稿章节，请再试一次。')
   })
 
   it('uses an English knowledge-document prefix without rewriting mixed UTF-8 chapter facts', async () => {
@@ -702,7 +754,7 @@ describe('workflow mutation failure boundaries', () => {
       'db:post-process-mark-step-failed',
       'run-1',
       'chapter_notes',
-      expect.stringContaining('输出达到本次请求长度限制'),
+      'POST_PROCESS_STEP_FAILED',
       PROJECT_PATH,
       workflowContext.projectSession,
     )
@@ -728,8 +780,6 @@ describe('workflow mutation failure boundaries', () => {
   })
 
 
-  // Domain field/CAS/identity and same-artifact persistence retry coverage now
-  // runs against actual SQLite in finalized-character-state and consumer suites.
   it('#512 every step finalization runs today can be retried after an ordinary failure, and no other step name can', () => {
     const keys = buildFinalizePostProcessSteps({ path: PROJECT_PATH }, 1, '第一章', '正文', { complete: vi.fn() }).map(step => step.key)
     const plan = planFinalizationRetry(Object.fromEntries([...keys, 'style_analysis'].map(key => [key, { ok: false, error: '模型长时间没有响应' }])))
@@ -760,7 +810,7 @@ describe('workflow mutation failure boundaries', () => {
       streamCallbacks.onDone?.('{"updates":[', undefined, 'length'); return 'request-1'
     }) })
     const step = testFrozenCharacterSteps('正文', testPostProcessGeneration()).find(step => step.key === 'character_cards')!
-    await expect(step.executor(callbacks(), context())).rejects.toThrow('AI 输出达到本次请求长度限制')
+    await expect(step.executor(callbacks(), context())).rejects.toThrow('内容太长没写完')
   })
 
   it.each([
@@ -919,7 +969,6 @@ describe('workflow mutation failure boundaries', () => {
       draftPath: 'ai-novel://draft/1',
       draftContent: '原稿',
       chapterNumber: 1,
-      chapterInfo: chapterInfo(),
     })],
     ['review refinement', () => new RefineFromReviewCommand({
       draftPath: 'ai-novel://draft/1',
@@ -951,7 +1000,7 @@ describe('workflow mutation failure boundaries', () => {
         }
       }
       if (channel === 'db:revision-get-pending') return []
-      if (channel === 'db:revision-create' || channel === 'db:revision-replace-pending') {
+      if (channel === 'RevisionRepository.replacePending') {
         return { success: false, error: 'revision rejected' }
       }
       throw new Error(`unexpected IPC: ${channel}`)
@@ -991,7 +1040,6 @@ describe('workflow mutation failure boundaries', () => {
     let prompt = ''
     const generateStream = vi.fn(async (messages, streamCallbacks) => {
       prompt = messages.map((message: { content: string }) => message.content).join('\n')
-      // A late editor change must not replace the checklist sent with this draft.
       blueprint.keyEvents = '仅准备相册'
       streamCallbacks.onDone?.(JSON.stringify({
         summary: '全部通过',
@@ -1271,7 +1319,7 @@ describe('workflow mutation failure boundaries', () => {
       step: {},
       context: { ...context(), uiLocale: 'en-US', interfaceLocale: shown('en-US'), writingLanguage: 'en-US' },
       callbacks: callbacks(),
-    })).rejects.toThrow('The AI review response was invalid twice')
+    })).rejects.toThrow('Both AI review results were unusable')
 
     expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:review-create')
     expect(useEditorStore.getState().tabs).toEqual([])
@@ -1284,7 +1332,7 @@ describe('workflow mutation failure boundaries', () => {
       writingLanguage: 'zh-CN' as const,
       response: 'not-json',
       expectedLog: 'The review result failed validation (the output does not match the review-report contract (missing, oversized, or extra fields)); requesting one complete replacement...',
-      expectedError: 'The AI review response was invalid twice (the replacement output still does not match the review-report contract)',
+      expectedError: 'Both AI review results were unusable',
       expectedPrompt: '上一轮审稿输出未通过合同校验',
     },
     {
@@ -1293,7 +1341,7 @@ describe('workflow mutation failure boundaries', () => {
       writingLanguage: 'en-US' as const,
       response: '{}',
       expectedLog: '审稿结果未通过校验（输出不符合审稿报告合同（字段缺失、越界或多余）），正在请求一次完整替代输出...',
-      expectedError: 'AI 返回的审稿结果两次均无效（替代输出仍不符合审稿报告合同）',
+      expectedError: 'AI 两次给的审稿结果都不能用',
       expectedPrompt: 'The previous review output failed contract validation',
     },
   ])('keeps $name diagnostics in the UI language while rebuilding in the writing language', async ({
@@ -1323,7 +1371,7 @@ describe('workflow mutation failure boundaries', () => {
 
     await expect(command.execute({
       step: {},
-      context: { ...context(), uiLocale, writingLanguage },
+      context: { ...context(), uiLocale, interfaceLocale: shown(uiLocale), writingLanguage },
       callbacks: stepCallbacks,
     })).rejects.toThrow(expectedError)
 
@@ -1382,8 +1430,6 @@ describe('workflow mutation failure boundaries', () => {
   })
 
   it('recovers a stop-reported truncated review with one complete replacement before persistence', async () => {
-    // 模型/网关在输出上限截断时把 finishReason 报成 stop（而非 length）：
-    // 坏 JSON 直接进入解析 → 命令应自动补一次完整替代输出并成功保存。
     const completeReview = JSON.stringify({
       items: [{ category: '剧情连贯性', severity: 'pass', description: '未发现矛盾' }],
       summary: '审稿完成',
@@ -1449,7 +1495,7 @@ describe('workflow mutation failure boundaries', () => {
     expect(rebuildPrompts[0]).toContain(originalDraft)
     expect(rebuildPrompts[0]).not.toContain('生成期间外部改写的目标')
     expect(saved.goalReview).toMatchObject({ coverage: 'complete', items: [{ text: '归还借书', status: 'completed' }] })
-    expect(saved.items).toHaveLength(2) // 通用项+目标项，只有最终有效响应被归一化一次。
+    expect(saved.items).toHaveLength(2)
     expect(invoke.mock.calls.filter(([channel]) => channel === 'db:review-create')).toHaveLength(1)
   })
 
@@ -1480,7 +1526,7 @@ describe('workflow mutation failure boundaries', () => {
       step: {},
       context: { ...context(), uiLocale: 'en-US', interfaceLocale: shown('en-US') },
       callbacks: callbacks(),
-    })).rejects.toThrow('Automatic continuation ran 1 time, but the output is not yet complete')
+    })).rejects.toThrow('Still unfinished after 1 continuation.')
 
     expect(generateStream).toHaveBeenCalledTimes(2)
     expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:review-create')

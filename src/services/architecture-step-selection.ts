@@ -1,19 +1,14 @@
 import type { OutlineProgress } from '../shared/plot-outline-checkpoint'
+import { runStepCopy } from '../shared/run-step-names'
 
 export type ArchStepKey = 'premise' | 'characters' | 'worldbuilding' | 'synopsis'
 
 type ArchCoreKey = Exclude<ArchStepKey, 'characters'>
 
-/** 一节有没有内容：去掉空白后不为空，作者写的短内容也算（要显示出来，生成时会被覆盖）。 */
 export function archSectionHasContent(value: string | null | undefined): boolean {
   return Boolean(value?.trim())
 }
 
-/**
- * 前提、世界观、情节大纲三节「有内容」与「已确认」的唯一判定，架构页、架构文档页的生成对话框与流程脊共用；角色名单由调用方按名单是否就绪补上。
- * 有内容见 archSectionHasContent。
- * 已确认：有内容，且前提、世界观超过 50 字，情节大纲按分批进度写满全书。
- */
 export function judgeArchCore(
   core: Partial<Record<ArchCoreKey, string | null>> | null | undefined,
   synopsisProgress: OutlineProgress['kind'],
@@ -35,12 +30,13 @@ export function judgeArchCore(
 
 const ARCH_STEP_ORDER: ArchStepKey[] = ['premise', 'characters', 'worldbuilding', 'synopsis']
 
-/** 架构四节的名字（中、英）。架构页、生成对话框、提交提示与单节文档标签共用这一张；名单页的图形视图叫「关系图谱」，不与名单混名。 */
-export const ARCH_STEP_NAMES: Record<ArchStepKey, readonly [string, string]> = {
-  premise: ['故事前提', 'Premise'],
-  characters: ['角色名单', 'Cast'],
-  worldbuilding: ['世界观', 'World'],
-  synopsis: ['情节大纲', 'Outline'],
+const [castZh, castEn, castJa] = runStepCopy('architecture.characters')
+
+export const ARCH_STEP_NAMES: Record<ArchStepKey, readonly [string, string, string]> = {
+  premise: ['故事前提', 'Premise', '物語の前提'],
+  characters: [castZh, castEn, castJa],
+  worldbuilding: ['世界观', 'World', '世界観'],
+  synopsis: ['情节大纲', 'Outline', 'プロットアウトライン'],
 }
 
 export function createDefaultArchitectureSelection(

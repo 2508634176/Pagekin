@@ -28,13 +28,12 @@ const context: WorkflowContext = {
   cancelled: false,
 }
 
-/** 替换这次命令的模型调用：回一段完整（stop）的文风分析。 */
 function modelReply(command: RuntimeAnalyzeWritingStyleCommand) {
   const spy = vi.spyOn(command as unknown as { callLLMResult: (prompt: string) => Promise<unknown> }, 'callLLMResult')
   return { mockResolvedValue: (content: string) => spy.mockResolvedValue({ content, finishReason: 'stop', receipt: {} }) }
 }
 
-function stubIpcInvoke(updateResult: { success: boolean; error?: string } = { success: true }) {
+function stubIpcInvoke(updateResult: { success: boolean; failure?: { code: string; note?: { key: string } } } = { success: true }) {
   const invoke = vi.fn((channel: string) => {
     if (channel === 'prompt:load-global') return Promise.resolve({ templates: [], diagnostics: [] })
     if (channel === 'db:project-core-update') return Promise.resolve(updateResult)
@@ -177,8 +176,27 @@ describe('AnalyzeWritingStyleCommand with imported samples', () => {
     expect(invoke).not.toHaveBeenCalledWith('db:draft-get-max-finalized-chapter')
   })
 
+  it.each([
+    ['zh-CN', '第1章\n雨声很急。', '第2章 启程\n渡河之后。', '第3章', '第3章\n天亮了。'],
+    ['en-US', 'Chapter 1\n雨声很急。', 'Chapter 2: 启程\n渡河之后。', 'Chapter 3', 'Chapter 3\n天亮了。'],
+  ] as const)('%s 文风样本：没有章名的章只写章号，有章名的照写', async (writingLanguage, untitled, titled, numberOnly, numberedOnce) => {
+    stubIpcInvoke()
+    const command = new AnalyzeWritingStyleCommand({ chapters: [
+      { number: 1, title: '', content: '雨声很急。', wordCount: 5 },
+      { number: 2, title: '启程', content: '渡河之后。', wordCount: 5 },
+      { number: 3, title: numberOnly, content: '天亮了。', wordCount: 4 },
+    ] })
+    const callLLM = modelReply(command).mockResolvedValue('冷峻紧凑。')
+
+    await command.execute({ step: {}, context: { ...context, writingLanguage }, callbacks })
+
+    expect(callLLM.mock.calls[0][0]).toContain(untitled)
+    expect(callLLM.mock.calls[0][0]).toContain(titled)
+    expect(callLLM.mock.calls[0][0]).toContain(`\n\n${numberedOnce}`)
+  })
+
   it('does not update in-memory writing style when DB persistence fails', async () => {
-    stubIpcInvoke({ success: false, error: '项目数据库未打开' })
+    stubIpcInvoke({ success: false, failure: { code: 'PROJECT_CORE_WRITE_FAILED', note: { key: 'error.projectCoreWriteFailed' } } })
     const command = new AnalyzeWritingStyleCommand({
       sampleTexts: ['短句密集，动作推进快，对话有压迫感。'],
     })
@@ -186,17 +204,17 @@ describe('AnalyzeWritingStyleCommand with imported samples', () => {
       '节奏偏快，动作描写密集，对话短促有压迫感。',
     )
 
-    await expect(command.execute({ step: {}, context, callbacks })).rejects.toThrow('项目数据库未打开')
+    await expect(command.execute({ step: {}, context, callbacks })).rejects.toThrow(/^文风没保存：出了意外问题，暂时说不清原因。请再试一次。$/u)
     expect(useProjectStore.getState().currentProject?.novelConfig.writingStyle).toBe('')
   })
 
   it('英文界面下主进程拒绝保存文风：报英文说明，不转出主进程的中文原文（#466）', async () => {
-    stubIpcInvoke({ success: false, error: '项目数据库未打开' })
+    stubIpcInvoke({ success: false, failure: { code: 'PROJECT_CORE_WRITE_FAILED', note: { key: 'error.projectCoreWriteFailed' } } })
     const command = new AnalyzeWritingStyleCommand({ sampleTexts: ['短句密集，动作推进快。'] })
     modelReply(command).mockResolvedValue('Tight pacing.')
 
     await expect(command.execute({ step: {}, context: { ...context, uiLocale: 'en-US', interfaceLocale: shown('en-US') }, callbacks }))
-      .rejects.toThrow(/^Failed to save the writing-style profile\.$/u)
+      .rejects.toThrow(/^The writing style was not saved\. Something unexpected went wrong\. Try again\.$/u)
   })
 
   it('does not apply the persisted result to a newly switched project', async () => {

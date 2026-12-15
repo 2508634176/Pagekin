@@ -1,3 +1,4 @@
+import { ignoreFailure } from '../../../shared/ignore-failure'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { displayedErrorMessage, errorCodeOf } from '../../../i18n/app-errors'
 import {
@@ -48,9 +49,11 @@ export function useLaterBlueprintCheck(projectKey: string, finalizationId: strin
     }, (error: unknown) => {
       if (!shown()) return
       const { text } = useLocaleStore.getState()
-      setStatus({ kind: 'failed', message: errorCodeOf(error) === 'GENERATION_GRAPH_BLUEPRINT_REQUIRED'
-        ? text('后面的章都已定稿，没有要检查的蓝图。', 'Every later chapter is finalized, so there is no blueprint to check.')
-        : displayedErrorMessage(currentInterfaceLocale(), error, text('蓝图没有改动。这次没查成，再点“检查后续蓝图”。', 'Your blueprints are unchanged. The check did not finish. Choose Check later blueprints again.')) })
+      const code = errorCodeOf(error)
+      const fallback = text('蓝图没有改动。这次没查成，再点“检查后续蓝图”。', 'Your blueprints are unchanged. The check did not finish. Choose Check later blueprints again.', 'チェックできず、ブループリントは変更されていません。もう一度「後続のブループリントをチェック」を選んでください。')
+      setStatus({ kind: 'failed', message: code === 'GENERATION_GRAPH_BLUEPRINT_REQUIRED'
+        ? text('后面的章都已定稿，没有要检查的蓝图。', 'Every later chapter is finalized, so there is no blueprint to check.', '後続の章はすべて定稿済みで、チェックするブループリントはありません。')
+        : displayedErrorMessage(currentInterfaceLocale(), error, fallback) })
     })
   }, [finalizationId])
 
@@ -60,8 +63,9 @@ export function useLaterBlueprintCheck(projectKey: string, finalizationId: strin
     let active = true
     const pending = pendingLaterBlueprintCheck(session, finalizationId)
     if (pending) void follow(session, pending)
-    void readLaterBlueprintSuggestions(session, finalizationId)
-      .then(latest => { if (active && isProjectSessionCurrent(session) && !pending) setList(latest) }).catch(() => {})
+    void ignoreFailure('later blueprint suggestions unavailable', () =>
+      readLaterBlueprintSuggestions(session, finalizationId)
+        .then(latest => { if (active && isProjectSessionCurrent(session) && !pending) setList(latest) }))
     return () => { active = false }
   }, [projectKey, finalizationId, sessionLease, follow])
 
@@ -71,7 +75,7 @@ export function useLaterBlueprintCheck(projectKey: string, finalizationId: strin
     const modelId = routeStageModel('planning', useLLMStore.getState()).modelId
     if (!modelId) {
       const { text } = useLocaleStore.getState()
-      setStatus({ kind: 'failed', message: text('蓝图没有改动。还没有能用的模型，到“分工模型”选一个，再点“检查后续蓝图”。', 'Your blueprints are unchanged. No model is available. Pick one in Model roles, then choose Check later blueprints again.') })
+      setStatus({ kind: 'failed', message: text('蓝图没有改动。还没有能用的模型，到“分工模型”选一个，再点“检查后续蓝图”。', 'Your blueprints are unchanged. No model is available. Pick one in Model roles, then choose Check later blueprints again.', '使えるモデルがなく、ブループリントは変更されていません。「工程別モデル」でモデルを選び、「後続のブループリントをチェック」を選んでください。') })
       return
     }
     setStatus({ kind: 'running' })
@@ -87,7 +91,7 @@ export function useLaterBlueprintCheck(projectKey: string, finalizationId: strin
       if (!isProjectSessionCurrent(session)) return
       if (!result) {
         const { text } = useLocaleStore.getState()
-        toast.error(text('蓝图没有改动。没处理成，再点一次试试。', 'Your blueprint is unchanged. That did not go through. Try again.'))
+        toast.error(text('蓝图没有改动。没处理成，再点一次试试。', 'Your blueprint is unchanged. That did not go through. Try again.', '処理できず、ブループリントは変更されていません。もう一度お試しください。'))
         return
       }
       setDecided(previous => new Set(previous).add(suggestionId))

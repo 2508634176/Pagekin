@@ -18,7 +18,7 @@ function fixture() {
   const context: WorkflowContext = { runId: '同一作者动作', projectPath: projectSession.projectPath, projectSession, writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), data: {}, cancelled: false }
   useProjectStore.setState({ currentProject: { id: projectSession.projectId, path: projectSession.projectPath, name: '合成小说', sessionLease: projectSession.leaseId, novelConfig: {} } as never })
   useLLMStore.setState({ models: [{ id: '合成模型', purposes: ['generation'] }] as never, defaultModelId: '合成模型' })
-  const view: MainGenerationRunView = { handle: { projectId: projectSession.projectId, epoch: projectSession.leaseId, rootActionId: '主进程根', runId: '主进程运行' }, status: 'running', nonReplayable: false, artifacts: [], budget: { maxAttempts: 32, maxRequestedOutputTokens: 2097152, maxRequestedOutputTokensPerAttempt: 32768, deadlineAt: 9999999999999 } }
+  const view: MainGenerationRunView = { handle: { projectId: projectSession.projectId, epoch: projectSession.leaseId, rootActionId: '主进程根', runId: '主进程运行' }, status: 'running', nonReplayable: false, artifacts: [] }
   const invoke = vi.fn(async (channel: string, ...args: unknown[]): Promise<unknown> => {
     if (channel === 'generation:execute') assertSemanticGenerationTask((args[0] as { task: Parameters<typeof assertSemanticGenerationTask>[0] }).task)
     if (channel === 'prompt:load-global') return { templates: [], diagnostics: [] }
@@ -78,14 +78,24 @@ it('world navigation is persisted before physical calls, and failed navigation b
   const f = fixture(), original = f.invoke.getMockImplementation()!
   f.invoke.mockImplementation(async (channel, ...args) => {
     if (channel === 'fs:read-json') return { success: true, data: {} }
-    if (channel === 'fs:write-json') return { success: false, error: '导航写入失败' }
+    if (channel === 'fs:write-json') return { success: false }
     return original(channel, ...args)
   })
   const snapshot = { expectedProjectPath: projectSession.projectPath, novelConfig: {} } as never
-  await expect(new GenerateWorldBuildingCommand(snapshot).execute({ step: {}, ...f })).rejects.toThrow('导航写入失败')
+  await expect(new GenerateWorldBuildingCommand(snapshot).execute({ step: {}, ...f })).rejects.toThrow(/^保存生成运行记录失败，请重试。$/u)
   const write = f.invoke.mock.calls.find(([channel]) => channel === 'fs:write-json')!
   expect(write[2]).toEqual({ world_building_generation_handle: { projectId: projectSession.projectId, epoch: projectSession.leaseId, rootActionId: '主进程根', runId: '主进程运行' } })
   expect(f.invoke.mock.calls.filter(([channel]) => channel === 'generation:execute')).toHaveLength(0)
+})
+it('plot navigation that fails without a reason says so in the interface language, not the English action', async () => {
+  const f = fixture(), original = f.invoke.getMockImplementation()!
+  f.invoke.mockImplementation(async (channel, ...args) => {
+    if (channel === 'fs:read-json') return { success: true, data: {} }
+    if (channel === 'fs:write-json') return { success: false }
+    return original(channel, ...args)
+  })
+  const snapshot = { expectedProjectPath: projectSession.projectPath, novelConfig: {} } as never
+  await expect(new GeneratePlotArchitectureCommand(['synopsis'], snapshot).execute({ step: {}, ...f })).rejects.toThrow(/^保存生成运行记录失败，请重试。$/u)
 })
 
 
@@ -174,7 +184,7 @@ it.each([false, true])('world first length composes its artifact before continua
   const snapshot = { expectedProjectPath: projectSession.projectPath, novelConfig: {} } as never
   const operation = new GenerateWorldBuildingCommand(snapshot).execute({ step: {}, ...f })
   if (composeFails) await expect(operation).rejects.toThrow('合成拒绝')
-  else await expect(operation).rejects.toThrow('世界观未能完整生成')
+  else await expect(operation).rejects.toThrow('世界观没写完，原来的没变')
   expect(requests).toBe(composeFails ? 1 : 2)
   expect((composition as { text: string } | null)?.text).toBe(composeFails ? undefined : composeVisibleContinuation(first, second))
   if (!composeFails) {
@@ -215,7 +225,7 @@ it('world first stop keeps an inspectable main candidate when its source changes
     return original(channel, ...args)
   })
   const snapshot = { expectedProjectPath: projectSession.projectPath, novelConfig: {} } as never
-  await expect(new GenerateWorldBuildingCommand(snapshot).execute({ step: {}, ...f })).rejects.toThrow('本次结果已保留为候选')
+  await expect(new GenerateWorldBuildingCommand(snapshot).execute({ step: {}, ...f })).rejects.toThrow('结果存成了候选')
   expect(f.invoke.mock.calls.filter(([channel]) => channel === 'generation:begin')).toHaveLength(1)
   expect(f.invoke.mock.calls.filter(([channel]) => channel === 'generation:execute')).toHaveLength(1)
   expect(formalWrites).toEqual([])
@@ -268,7 +278,7 @@ it.each([false, true])('synopsis restart uses only acknowledged composition (ava
     await expect(operation).resolves.toBe(composeVisibleContinuation(durableCandidate, addition))
     expect(formalWrites).toHaveLength(1)
   } else {
-    await expect(operation).rejects.toThrow('中断检查点内容过短')
+    await expect(operation).rejects.toThrow('上次存的内容太短')
     expect(f.invoke.mock.calls.filter(([channel]) => channel === 'generation:execute')).toHaveLength(requestCount)
     expect(formalWrites).toEqual([])
   }

@@ -1,4 +1,4 @@
-# 前端重设计功能保全矩阵
+| 随聊天隐藏（ADR-0008），代码已删除（ADR-0060） || 随聊天隐藏（ADR-0008），代码已删除（ADR-0060） || 随聊天隐藏（ADR-0008），代码已删除（ADR-0060） || 随聊天隐藏（ADR-0008），代码已删除（ADR-0060） || 随聊天隐藏（ADR-0008），代码已删除（ADR-0060） |# 前端重设计功能保全矩阵
 
 本文盘点 1.2.2-Preview 渲染进程中用户可触达的功能与操作，供重设计的每个实施切片和审查者核对“没有丢功能”。前五列只记录 1.2.2-Preview 的现状，不含修改建议；RD-10 收尾时在每张表最后加了「新位置」一列，写明纸墨外壳里的规范入口与验证截图（截图在 `review/RD-10-matrix-*.png`，都在 RD-10 的最终构建 `8e519bc1` 上由 `drive.mjs` 的场景拍摄，场景跑通才算这个入口能完成）。随聊天隐藏的 9 项写明去向，不配截图。
 
@@ -236,7 +236,7 @@
 | F-158 | 外观：主题（4 种） | settings/AppearanceSettings.tsx:112；layout/TitleBar.tsx:321（顶栏循环切换） | 无 | 两处入口（UX-15） | 设置「外观」主题：浅色、深色（RD-10 起只有两套，旧配置 galaxy 迁为深色、paper 与 light 迁为浅色）；[RD-10-matrix-settings-appearance](review/RD-10-matrix-settings-appearance.png) |
 | F-159 | 外观：皮肤（经典/动漫/自定义图片选择、更换、移除）、提示关闭 | settings/AppearanceSettings.tsx:140，settings/AppearanceSettings.tsx:193，settings/AppearanceSettings.tsx:171，settings/AppearanceSettings.tsx:181，settings/AppearanceSettings.tsx:207 | 无 | 皮肤只在设置里 | 按已确认的决定移除（RD-10）：图片皮肤迁为无皮肤，皮肤目录原样保留；[RD-10-matrix-settings-appearance](review/RD-10-matrix-settings-appearance.png) |
 | F-160 | AI 生成模型：新增、设为默认、编辑、删除 | settings/SettingsModal.tsx:286，settings/SettingsModal.tsx:400，settings/SettingsModal.tsx:408，settings/SettingsModal.tsx:415 | 无 | 删除无确认（:339 直接调用 store） | 设置「AI 模型」：新增、设为默认、编辑、删除（危险确认）；[RD-10-matrix-settings-model](review/RD-10-matrix-settings-model.png) |
-| F-161 | 模型表单：名称、服务商、协议、模型名（列表/手动）、base_url、API Key 显隐、获取模型列表、上下文窗口、能力来源与推理覆盖、高级设置（温度、最大输出、输出容量、恢复默认）、测试连接、保存、取消 | settings/SettingsModal.tsx:676，settings/SettingsModal.tsx:722，settings/SettingsModal.tsx:792，settings/SettingsModal.tsx:808，settings/SettingsModal.tsx:885，settings/SettingsModal.tsx:906，settings/SettingsModal.tsx:967，settings/SettingsModal.tsx:1009，settings/SettingsModal.tsx:1017 | 新增或编辑中 | 生成与向量共用表单 | 设置「AI 模型」的模型表单（沿用 ModelForm，纸墨配色）；[RD-10-matrix-first-model](review/RD-10-matrix-first-model.png) |
+| F-161 | 模型表单：名称、服务商、协议、模型名（列表/手动）、Base URL、API Key 显隐、获取模型列表、上下文窗口、能力来源与推理覆盖、高级设置（温度、最大输出、输出容量、恢复默认）、测试连接、保存、取消 | settings/SettingsModal.tsx:676，settings/SettingsModal.tsx:722，settings/SettingsModal.tsx:792，settings/SettingsModal.tsx:808，settings/SettingsModal.tsx:885，settings/SettingsModal.tsx:906，settings/SettingsModal.tsx:967，settings/SettingsModal.tsx:1009，settings/SettingsModal.tsx:1017 | 新增或编辑中 | 生成与向量共用表单 | 设置「AI 模型」的模型表单（沿用 ModelForm，纸墨配色）；[RD-10-matrix-first-model](review/RD-10-matrix-first-model.png) |
 | F-162 | 服务商外链：SiliconFlow 邀请注册、官方控制台、官方文档 | settings/SettingsModal.tsx:305，settings/SettingsModal.tsx:849，settings/SettingsModal.tsx:852，settings/SettingsModal.tsx:855 | 向量模型页或对应服务商 | 外部链接 | 模型表单与检索模型页的服务商外链（免费模型「去注册」等）；[RD-10-matrix-first-model](review/RD-10-matrix-first-model.png)、[RD-10-matrix-index-model](review/RD-10-matrix-index-model.png) |
 | F-163 | 向量模型：同 F-160/F-161，另有低显存参数预设、分块/重叠/批量 | settings/SettingsModal.tsx:164，settings/SettingsModal.tsx:982 | 无 | 无 | 设置「检索模型」；[RD-10-matrix-index-model](review/RD-10-matrix-index-model.png) |
 | F-164 | 网络代理：启用、类型、主机、端口、保存 | settings/SettingsModal.tsx:1091，settings/SettingsModal.tsx:1106，settings/SettingsModal.tsx:1139 | 无 | 无 | 设置「网络代理」（纸墨表单）；[RD-10-matrix-settings-appearance](review/RD-10-matrix-settings-appearance.png) |
@@ -276,19 +276,19 @@
 
 ## 15. 随聊天隐藏的能力
 
-按 `req-hide-ai-chat.md` 决定隐藏，不要求新位置。代码保留。
+按 `req-hide-ai-chat.md` 决定隐藏，不要求新位置。聊天面板及其渲染端引擎与工具的代码后按 ADR-0060 删除。
 
 | ID | 功能 | 当前入口 | 前置条件/状态依赖 | 备注 | 新位置（纸墨外壳规范入口；验证截图） |
 |---|---|---|---|---|---|
 | F-193 | 打开 AI Agent 聊天面板 | layout/RightToolWindowBar.tsx:49；src/stores/layout-store.ts:98（默认 rightView 为 agent）；src/App.tsx:273 | 无 | 需求表第 1、2 项 | 随聊天隐藏（ADR-0008），代码保留 |
 | F-194 | AI 输出“切换回 Agent” | panels/AIOutputPanel.tsx:253 | AI 输出面板 | 需求表第 3 项；它也是 AI 输出头部唯一的关闭样式按钮 | 随聊天隐藏（ADR-0008），代码保留 |
 | F-195 | 助手任务恢复：复制回复、恢复此助手任务（跳回聊天） | panels/AIOutputPanel.tsx:401，panels/AIOutputPanel.tsx:402 | 有中断的助手任务 | 需求表第 4 项 | 随聊天隐藏（ADR-0008），代码保留 |
-| F-196 | 新建对话、历史对话、选择/删除对话 | panels/agent/AgentHeader.tsx:71，panels/agent/AgentHeader.tsx:80，panels/agent/AgentConversation.tsx:279，panels/agent/AgentConversation.tsx:327 | 聊天面板 | 无 | 随聊天隐藏（ADR-0008），代码保留 |
-| F-197 | 更多菜单：MCP 服务器列表、技能列表、清空所有对话 | panels/agent/AgentHeader.tsx:116，panels/agent/AgentHeader.tsx:122，panels/agent/AgentHeader.tsx:128 | 聊天面板 | MCP 只读列表，唯一入口；隐藏后 MCP 仍在启动时初始化（src/App.tsx:131） | 随聊天隐藏（ADR-0008），代码保留 |
+| F-196 | 新建对话、历史对话、选择/删除对话 | panels/agent/AgentHeader.tsx:71，panels/agent/AgentHeader.tsx:80，panels/agent/AgentConversation.tsx:279，panels/agent/AgentConversation.tsx:327 | 聊天面板 | 无 | 随聊天隐藏（ADR-0008），代码已删除（ADR-0060） |
+| F-197 | 更多菜单：MCP 服务器列表、技能列表、清空所有对话 | panels/agent/AgentHeader.tsx:116，panels/agent/AgentHeader.tsx:122，panels/agent/AgentHeader.tsx:128 | 聊天面板 | MCP 只读列表，唯一入口；隐藏后 MCP 仍在启动时初始化（src/App.tsx:131） | 随聊天隐藏（ADR-0008），代码已删除（ADR-0060） |
 | F-198 | 关闭 Agent 面板 | panels/agent/AgentHeader.tsx:162 | 聊天面板 | 无 | 随聊天隐藏；关闭按钮关的是旧外壳右侧面板，RD-10 随该面板状态一起删除 |
-| F-199 | 输入框：添加上下文（媒体文件、@提及、工作流命令）、深度/快速模式、选择模型、发送/停止 | panels/agent/AgentInputBox.tsx:323，panels/agent/AgentInputBox.tsx:277，panels/agent/AgentInputBox.tsx:278，panels/agent/AgentInputBox.tsx:284，panels/agent/AgentInputBox.tsx:379，panels/agent/AgentInputBox.tsx:395，panels/agent/AgentInputBox.tsx:462 | 聊天面板 | `/` 与 `@` 菜单见 SlashCommandMenu、MentionMenu | 随聊天隐藏（ADR-0008），代码保留 |
-| F-200 | 对话内：切换到 AI 输出、回到底部、复制消息、复制工具结果、工具确认卡（确认/拒绝/取消生成）、助手文件产物卡 | panels/agent/AgentConversation.tsx:213，panels/agent/AgentConversation.tsx:162，panels/agent/AgentMessage.tsx:44，panels/agent/ToolCallBlock.tsx:115，panels/agent/ConfirmCard.tsx:90，panels/agent/ArtifactCard.tsx:53 | 聊天面板 | 修改提案预览见 DomainProposalDiff、ConfigImpactPreview | 随聊天隐藏（ADR-0008），代码保留 |
-| F-201 | 助手打开编辑器工具（由对话触发打开标签） | src/services/agent/tools/open-editor.tool.ts:72 | 聊天中调用 | 唯一能打开 `character` 类型标签的路径（待核） | 随聊天隐藏（ADR-0008），代码保留 |
+| F-199 | 输入框：添加上下文（媒体文件、@提及、工作流命令）、深度/快速模式、选择模型、发送/停止 | panels/agent/AgentInputBox.tsx:323，panels/agent/AgentInputBox.tsx:277，panels/agent/AgentInputBox.tsx:278，panels/agent/AgentInputBox.tsx:284，panels/agent/AgentInputBox.tsx:379，panels/agent/AgentInputBox.tsx:395，panels/agent/AgentInputBox.tsx:462 | 聊天面板 | `/` 与 `@` 菜单见 SlashCommandMenu、MentionMenu | 随聊天隐藏（ADR-0008），代码已删除（ADR-0060） |
+| F-200 | 对话内：切换到 AI 输出、回到底部、复制消息、复制工具结果、工具确认卡（确认/拒绝/取消生成）、助手文件产物卡 | panels/agent/AgentConversation.tsx:213，panels/agent/AgentConversation.tsx:162，panels/agent/AgentMessage.tsx:44，panels/agent/ToolCallBlock.tsx:115，panels/agent/ConfirmCard.tsx:90，panels/agent/ArtifactCard.tsx:53 | 聊天面板 | 修改提案预览见 DomainProposalDiff、ConfigImpactPreview | 随聊天隐藏（ADR-0008），代码已删除（ADR-0060） |
+| F-201 | 助手打开编辑器工具（由对话触发打开标签） | src/services/agent/tools/open-editor.tool.ts:72 | 聊天中调用 | 唯一能打开 `character` 类型标签的路径（待核） | 随聊天隐藏（ADR-0008），代码已删除（ADR-0060） |
 
 ## 统计与发现
 

@@ -29,7 +29,6 @@ export type ModelExecutionLeaseErrorCode =
   | 'MODEL_EXECUTION_LEASE_INVALID'
   | 'MODEL_EXECUTION_LEASE_EXPIRED'
 
-/** 消息就是错误码（#474）：经 IPC 的 String(error) 后渲染层仍能按码说明。 */
 export class ModelExecutionLeaseError extends Error {
   constructor(readonly code: ModelExecutionLeaseErrorCode) {
     super(code)
@@ -114,7 +113,6 @@ export function resolveModelExecutionCapabilityEvidence(
     source: {
       contextWindowTokens: WINDOW_EVIDENCE_SOURCE[window.source],
       maxOutputTokens: maxOutputSource,
-      // A separately declared JSON feature does not verify the whole feature group.
       featureFlags: verified ? 'verified-provider-preset' : 'unknown',
     },
     subjectFingerprint,
@@ -147,11 +145,6 @@ export interface CreateModelExecutionLeaseReceiptOptions {
   expiresAt: number
 }
 
-/**
- * Build the authoritative, secret-free execution receipt from one immutable
- * profile snapshot. The registry and in-process qualification adapter both use
- * this factory so capability planning cannot drift between execution seams.
- */
 export function createModelExecutionLeaseReceipt(
   model: ModelProfile,
   options: CreateModelExecutionLeaseReceiptOptions,
@@ -170,7 +163,6 @@ export function createModelExecutionLeaseReceipt(
   }
 }
 
-/** Main-process-only store for immutable model execution snapshots. */
 export class ModelExecutionLeaseRegistry {
   private readonly records = new Map<string, ModelExecutionLeaseRecord>()
   private readonly loadModel: (modelId: string) => ModelProfile | null

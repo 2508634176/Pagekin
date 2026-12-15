@@ -59,7 +59,6 @@ describe('generation run index', () => {
     runs.open(request('chapter-blueprint-directory', 'blueprint-1'))
     expectIndexMatchesLedger(db)
 
-    // 事务里能查到刚插入的行；回滚后同一个 rowid 被另一条运行重用，索引必须看到的是后者。
     let inside: string[] = []
     expect(() => db.transaction(() => {
       const ghost = runs.open(request('agent-round', 'ghost'))

@@ -1,22 +1,26 @@
+import { isGenerationModel } from '../../shared/model-stage-routing'
+import { useLLMStore } from '../../stores/llm-store'
 import { useLocaleStore } from '../../stores/locale-store'
 import { navigate } from '../../stores/navigation/navigation-intents'
 import { Button } from '../ui/Button'
 import { Notice } from '../ui/Notice'
 
-/** 未配置模型时的首次使用引导：书房与设定页同一句说明，并给出去设置添加的入口。 */
 export default function ModelMissingNotice() {
   const text = useLocaleStore(s => s.text)
+  const addModel = useLLMStore(s => !s.models.some(isGenerationModel))
   return (
     <Notice
       tone="info"
-      title={text('还没有连接 AI 模型', 'No AI model connected yet')}
+      title={addModel
+        ? text('还没有配置 AI 模型', 'No AI model yet', 'AIモデルが未設定です')
+        : text('还没有选默认的 AI 模型', 'No default AI model', 'デフォルトのAIモデルが未設定です')}
       actions={(
-        <Button variant="secondary" size="sm" onClick={() => navigate({ kind: 'settings', section: 'llm' })}>
-          {text('添加模型', 'Add a model')}
+        <Button variant="secondary" size="sm" onClick={() => navigate({ kind: 'settings', section: 'llm', addModel })}>
+          {addModel ? text('添加模型', 'Add a model', 'モデルを追加') : text('去设置', 'Open Settings', '設定を開く')}
         </Button>
       )}
     >
-      {text('不用模型也能新建作品、手写设定；写作、审稿、修稿和 AI 填充要用到它。', 'You can start a book and write its setup without one. Writing, reviews, revisions and AI fill need it.')}
+      {addModel && text('AI 写作、审稿、修稿和填充设定都要用到它。', 'AI writing, reviews, revisions, and setup fill all need one.', 'AIでの執筆、レビュー、改稿、設定の自動入力に必要です。')}
     </Notice>
   )
 }

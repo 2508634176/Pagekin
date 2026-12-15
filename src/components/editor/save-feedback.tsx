@@ -13,13 +13,13 @@ export function SaveFeedback({
 }) {
   const text = useLocaleStore(state => state.text)
   const label = saving
-    ? text('保存中...', 'Saving...')
+    ? text('保存中...', 'Saving...', '保存中…')
     : outcome === 'failed'
-      ? text('保存失败', 'Save failed')
+      ? text('保存失败', 'Save failed', '保存に失敗しました。')
       : dirty
-        ? text('未保存', 'Unsaved')
+        ? text('未保存', 'Unsaved', '未保存')
         : outcome === 'saved'
-          ? text('已保存', 'Saved')
+          ? text('已保存', 'Saved', '保存済み')
           : null
   if (!label) return null
 
@@ -29,10 +29,10 @@ export function SaveFeedback({
       className="text-xs"
       style={{
         color: outcome === 'failed'
-          ? 'var(--color-error-text)'
+          ? 'var(--danger)'
           : dirty
-            ? 'var(--color-warning-text)'
-            : 'var(--color-text-muted)',
+            ? 'var(--warn)'
+            : 'var(--ink-3)',
       }}
     >
       {label}

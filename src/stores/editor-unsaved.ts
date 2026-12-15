@@ -1,4 +1,5 @@
 import type { EditorTab } from './editor-store'
+import { parseJsonOrUndefined } from '../shared/ignore-failure'
 
 const LEDGER_TYPE_BY_KEY: Record<string, EditorTab['type']> = {
   'character-editor-drafts': 'character',
@@ -7,10 +8,6 @@ const LEDGER_TYPE_BY_KEY: Record<string, EditorTab['type']> = {
 }
 const BACKGROUND_LEDGER_TYPES = new Set(Object.values(LEDGER_TYPE_BY_KEY))
 
-/**
- * 统计真正独立的未保存编辑项。可见 Tab 与其后台账本采用同一个键去重，
- * 因此更新门禁既不会漏掉暂时不可见的跨项目草稿，也不会重复计数。
- */
 export function countUnsavedEditorItems(
   tabs: readonly EditorTab[],
   draftLedgers: Readonly<Record<string, string>>,
@@ -37,14 +34,12 @@ export function countUnsavedEditorItems(
         }
       }
     } catch {
-      // 损坏账本不能被当作可安全更新；保留一个阻断项。
       dirtyItems.add(`ledger:${ledgerKey}`)
     }
   }
   return dirtyItems.size
 }
 
-/** 只统计关闭指定项目时会被清理的可见 Tab 与后台草稿。 */
 export function countUnsavedEditorItemsForProject(
   tabs: readonly EditorTab[],
   draftLedgers: Readonly<Record<string, string>>,
@@ -63,18 +58,15 @@ export function countUnsavedEditorItemsForProject(
   for (const [ledgerKey, content] of Object.entries(draftLedgers)) {
     const type = LEDGER_TYPE_BY_KEY[ledgerKey]
     if (!type || !content) continue
-    try {
-      const parsed = JSON.parse(content) as { projects?: Array<{ projectKey?: unknown }> }
-      if (
-        Array.isArray(parsed.projects)
-        && parsed.projects.some(project => project.projectKey === projectKey)
-      ) {
-        dirtyItems.add(`${type}:${projectKey}`)
-      }
-    } catch {
-      // clearProjectTabs preserves malformed ledgers, so closing this project
-      // cannot claim that an unattributable ledger will be discarded.
+    if (ledgerProjectKeys(parseJsonOrUndefined(content, `unreadable draft ledger: ${ledgerKey}`))?.includes(projectKey)) {
+      dirtyItems.add(`${type}:${projectKey}`)
     }
   }
   return dirtyItems.size
+}
+
+export function ledgerProjectKeys(ledger: unknown): unknown[] | undefined {
+  const projects = (ledger as { projects?: unknown } | null | undefined)?.projects
+  if (!Array.isArray(projects) || projects.some(project => project === null || project === undefined)) return undefined
+  return projects.map(project => (project as { projectKey?: unknown }).projectKey)
 }

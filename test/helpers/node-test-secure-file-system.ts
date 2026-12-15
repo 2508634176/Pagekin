@@ -85,16 +85,10 @@ export const nodeTestSecureFileSystem: SecureFileSystem = {
     }
   },
 
-  async writeTextAtomically(capability, content, beforeReplace, constraints) {
-    const initialTarget = resolveCapability(capability)
-    if (constraints?.mustAlreadyExist && !fs.existsSync(initialTarget)) {
-      throw secureError('SECURE_FS_NOT_FOUND')
-    }
+  async writeTextAtomically(capability, content, beforeReplace) {
+    resolveCapability(capability)
     await beforeReplace?.()
     const targetPath = resolveCapability(capability)
-    if (constraints?.mustAlreadyExist && !fs.existsSync(targetPath)) {
-      throw secureError('SECURE_FS_NOT_FOUND')
-    }
     fs.mkdirSync(path.dirname(targetPath), { recursive: true })
     const temporaryPath = path.join(
       path.dirname(targetPath),
@@ -106,6 +100,14 @@ export const nodeTestSecureFileSystem: SecureFileSystem = {
     } finally {
       fs.rmSync(temporaryPath, { force: true })
     }
+  },
+
+  async renameWithoutReplacing(capability, targetRelativePath) {
+    const source = resolveCapability(capability)
+    const target = resolveCapability({ ...capability, relativePath: targetRelativePath })
+    if (!fs.existsSync(source)) throw secureError('SECURE_FS_NOT_FOUND')
+    if (fs.existsSync(target)) throw secureError('SECURE_FS_ALREADY_EXISTS')
+    fs.renameSync(source, target)
   },
 
   async mkdir(capability) {

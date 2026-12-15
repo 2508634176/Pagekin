@@ -133,18 +133,21 @@ describe('重新打开已定稿的章', () => {
     expect(document.querySelector('[role="dialog"]')).toBeNull()
   })
 
-  it('重新打开被拒（本章属于没写完的批量写作）：说明原因，标签留在定稿', async () => {
+  it.each([
+    ['CHAPTER_REOPEN_BATCH_UNFINISHED', '请先在「运行」里写完批量创作，再重开这一章。'],
+    ['IPC_HANDLER_FAILED', '：出了意外问题，暂时说不清原因。请再试一次。'],
+  ] as const)('%s 时显示原因并保留定稿', async (code, expected) => {
     const final = backend.addDraft({ status: 'finalized' })
     const plain = backend.invoke.getMockImplementation()!
     backend.invoke.mockImplementation(async (channel, ...args) => channel === 'chapter:reopen'
-      ? { success: false, error: 'CHAPTER_REOPEN_BATCH_UNFINISHED' }
+      ? { success: false, failure: { code } }
       : plain(channel, ...args))
     const shown = vi.spyOn(toast, 'error')
     await mount()
     await openDraft(final.id)
     await click('重新打开修改')
     await act(async () => page.getByRole('dialog', { name: '重新打开第 3 章？' }).getByRole('button', { name: '重新打开', exact: true }).click())
-    await vi.waitFor(() => expect(shown).toHaveBeenCalledWith(expect.stringContaining('这一章属于一次还没写完的批量写作')))
+    await vi.waitFor(() => expect(shown).toHaveBeenCalledWith(expect.stringContaining(expected)))
     expect(activeTab()?.draftId).toBe(final.id)
   })
 

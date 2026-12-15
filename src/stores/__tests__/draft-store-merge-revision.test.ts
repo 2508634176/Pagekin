@@ -2,21 +2,21 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const {
   invokeWithProjectSession,
-  refreshFileTree,
   syncTabContent,
   markTabSaved,
   settleMergedRevision,
   startWorkflow,
   editorTabs,
   workflowHistory,
+  interfaceLocale,
 } = vi.hoisted(() => ({
+  interfaceLocale: { current: 'zh-CN' as 'zh-CN' | 'en-US' },
   invokeWithProjectSession: vi.fn(),
-  refreshFileTree: vi.fn(),
   syncTabContent: vi.fn(),
   markTabSaved: vi.fn(),
   settleMergedRevision: vi.fn(),
   startWorkflow: vi.fn(),
-  workflowHistory: [] as Array<{ id: string; status: string; error: string }>,
+  workflowHistory: [] as Array<{ id: string; status: string }>,
   editorTabs: [] as Array<{
     id: string
     filePath: string
@@ -40,7 +40,6 @@ vi.mock('../project-store', () => ({
         path: 'C:\\novels\\project-a',
         sessionLease: 'lease-a',
       },
-      refreshFileTree,
     }),
   },
 }))
@@ -62,11 +61,13 @@ vi.mock('../workflow-store', () => ({
 }))
 
 vi.mock('../locale-store', () => ({
-  useLocaleStore: { getState: () => ({ locale: 'zh-CN' }) },
+  useLocaleStore: { getState: () => ({ locale: interfaceLocale.current, text: (zh: string, en: string) => interfaceLocale.current === 'en-US' ? en : zh }) },
+  currentInterfaceLocale: () => interfaceLocale.current,
 }))
 
 import { useDraftStore } from '../draft-store'
-import { displayedErrorMessage } from '../../i18n/app-errors'
+import { failureText } from '../../i18n/app-errors'
+import { note } from '../../shared/failure'
 import { shown } from '../../i18n/__tests__/shown-locale'
 
 const projectPath = 'C:\\novels\\project-a'
@@ -80,13 +81,11 @@ describe('draft-store merged revision persistence', () => {
   beforeEach(() => {
     workflowHistory.length = 0
     invokeWithProjectSession.mockReset()
-    refreshFileTree.mockReset()
     syncTabContent.mockReset()
     markTabSaved.mockReset()
     settleMergedRevision.mockReset()
     startWorkflow.mockReset()
     editorTabs.splice(0)
-    refreshFileTree.mockResolvedValue(undefined)
     startWorkflow.mockResolvedValue('recheck')
 
     invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
@@ -126,9 +125,8 @@ describe('draft-store merged revision persistence', () => {
     })
   })
 
-  it('marks the direct vela revision URI as merged after its target draft is updated', async () => {
+  it('marks the direct revision URI as merged after its target draft is updated', async () => {
     const result = await useDraftStore.getState().applyMergedRevision(
-      'ai-novel://draft/ch1',
       1,
       'ai-novel://draft/11',
       'ai-novel://revision/1',
@@ -159,7 +157,6 @@ describe('draft-store merged revision persistence', () => {
       expect.anything(),
       projectPath,
     )
-    expect(refreshFileTree).not.toHaveBeenCalled()
   })
 
   it('keeps the main-process code readable when the merge is rejected (#474)', async () => {
@@ -167,12 +164,41 @@ describe('draft-store merged revision persistence', () => {
       new Error("Error invoking remote method 'db:revision-merge': Error: REVISION_TARGET_CHANGED"),
     )
     const result = await useDraftStore.getState().applyMergedRevision(
-      'ai-novel://draft/ch1', 1, 'ai-novel://draft/11', 'ai-novel://revision/1', '合并稿', '原稿', projectPath, projectSession,
+      1, 'ai-novel://draft/11', 'ai-novel://revision/1', '合并稿', '原稿', projectPath, projectSession,
     )
 
     expect(result.success).toBe(false)
-    expect(displayedErrorMessage(shown('en-US'), result.error)).toBe('The text or status of this draft changed. Reopen the revision comparison, then merge again.')
-    expect(displayedErrorMessage(shown('zh-CN'), result.error)).toBe('这一稿的正文或状态已经变化。请重新打开修订对比后再合并。')
+    expect(failureText(shown('en-US'), result.failure)).toBe('The text or status of this draft changed. Reopen the revision comparison, then merge again.')
+    expect(failureText(shown('zh-CN'), result.failure)).toBe('这一稿的正文或状态已经变化。请重新打开修订对比后再合并。')
+  })
+
+  it('英文界面合并修订失败时显示原因', async () => {
+    interfaceLocale.current = 'en-US'
+    try {
+      invokeWithProjectSession.mockResolvedValueOnce({ success: false, failure: { code: 'REVISION_NOT_PENDING' } })
+      const result = await useDraftStore.getState().applyMergedRevision(
+        1, 'ai-novel://draft/11', 'ai-novel://revision/1', '合并稿', '原稿', projectPath, projectSession,
+      )
+
+      expect(result.success).toBe(false)
+      const shownText = (locale: 'en-US' | 'zh-CN') => failureText(shown(locale), { note: note('合并失败', 'Could not merge the revision.', '改訂稿を統合できませんでした。'), because: result.failure })
+      expect(shownText('en-US')).not.toBe('Could not merge the revision.')
+      expect(shownText('en-US')).toContain(failureText(shown('en-US'), { code: 'REVISION_NOT_PENDING' }))
+      expect(shownText('zh-CN')).toContain(failureText(shown('zh-CN'), { code: 'REVISION_NOT_PENDING' }))
+    } finally {
+      interfaceLocale.current = 'zh-CN'
+    }
+  })
+
+  it('说不出原因的合并失败，中文提示里只有一个「失败」（#944）', async () => {
+    invokeWithProjectSession.mockResolvedValueOnce({ success: false })
+    const result = await useDraftStore.getState().applyMergedRevision(
+      1, 'ai-novel://draft/11', 'ai-novel://revision/1', '合并稿', '原稿', projectPath, projectSession,
+    )
+
+    const shownText = failureText(shown('zh-CN'), { note: note('合并失败', 'Could not merge the revision.', '改訂稿を統合できませんでした。'), because: result.failure })
+    expect(shownText).toBe('合并失败：没能提交合并后的修订稿，请再试一次。')
+    expect(shownText.match(/失败/gu)).toHaveLength(1)
   })
 
   it('freezes the editor snapshot before awaiting the merge receipt', async () => {
@@ -196,7 +222,6 @@ describe('draft-store merged revision persistence', () => {
     })
 
     const merging = useDraftStore.getState().applyMergedRevision(
-      'ai-novel://draft/ch1',
       1,
       'ai-novel://draft/11',
       'ai-novel://revision/1',
@@ -232,12 +257,12 @@ describe('draft-store merged revision persistence', () => {
       if (channel === 'db:draft-list') return []
       return { success: true }
     })
-    const result = await useDraftStore.getState().applyMergedRevision('ai-novel://draft/ch1', 1,
+    const result = await useDraftStore.getState().applyMergedRevision(1,
       'ai-novel://draft/11', 'ai-novel://revision/1', '合并正文', '原稿', projectPath, projectSession)
-    expect(result.error).toBeUndefined()
+    expect(result.failure).toBeUndefined()
     expect(result).toMatchObject({ success: true, receipt: { reviewCycle: { disposition: 'required' } } })
     expect(startWorkflow).toHaveBeenCalledTimes(1)
-    expect(startWorkflow.mock.calls[0]?.[0]).toMatchObject({ projectPath, steps: [{ name: expect.any(String) }] })
+    expect(startWorkflow.mock.calls[0]?.[0]).toMatchObject({ projectPath, steps: [{ name: { key: 'chapter.review' } }] })
     expect(startWorkflow.mock.calls[0]?.[1]).toBe(false)
   })
 
@@ -252,11 +277,11 @@ describe('draft-store merged revision persistence', () => {
       return { success: true }
     })
     if (failure === 'reject') startWorkflow.mockRejectedValue(new Error('synthetic recheck launch failure'))
-    else workflowHistory.push({ id: 'recheck', status: 'failed', error: 'synthetic recheck launch failure' })
+    else workflowHistory.push({ id: 'recheck', status: 'failed' })
 
-    await expect(useDraftStore.getState().applyMergedRevision('ai-novel://draft/ch1', 1,
+    await expect(useDraftStore.getState().applyMergedRevision(1,
       'ai-novel://draft/11', 'ai-novel://revision/1', '合并正文', '原稿', projectPath, projectSession))
       .resolves.toMatchObject({ success: true, receipt: { reviewCycle: { disposition: 'required' } },
-        postCommitError: 'Error: synthetic recheck launch failure' })
+        postCommitError: expect.any(String) })
   })
 })

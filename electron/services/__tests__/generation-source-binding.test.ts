@@ -10,7 +10,8 @@ import { CURRENT_DESKTOP_SCHEMA_VERSION, getDesktopMigrationRegistry } from '../
 import { migrateSchema } from '../../migrations/runner';
 import { M10_AI_SOURCES_SQL } from '../../migrations/m10-ai-sources';
 import { SqliteSchemaAdapter } from '../../migrations/sqlite-schema-adapter';
-import { buildGenerationSourceBinding, rebuildGenerationSourceBinding, compareGenerationSourceBindings, type GenerationSourceBindingInput } from '../generation-source-binding';
+import { GenerationPromptInvalidError, buildGenerationSourceBinding, rebuildGenerationSourceBinding, compareGenerationSourceBindings, type GenerationSourceBindingInput } from '../generation-source-binding';
+import { backupLegacyPrompt } from '../prompt-file-normalization';
 import { currentDerivedCharacterFields } from '../current-character-projection';
 import { readPortableCurrentAuthority } from '../portable-current-authority';
 import { createPortableTransferAuthority, mapPortableTransferAuthority, serializePortableTransferAuthority } from '../portable-transfer-authority';
@@ -18,6 +19,7 @@ import { SummaryRepository, invalidateContinuityProjectionFrom } from '../../rep
 import { DEFAULT_MATERIAL_ADMISSION, MATERIAL_DECISION_MAX_INPUT_UNITS, MATERIAL_DECISION_RECEIPT_VERSION, type MaterialDecisionReceipt } from '../../../src/shared/generation-owner-contract';
 import { captureReviewRevisionContext } from '../review-revision-context';
 import { textHash } from '../../repositories/generation-run-repository';
+import { knownAppErrorMessage } from '../../../src/i18n/app-errors';
 import type { PrepareReviewRevisionRequest } from '../../../src/shared/review-revision-generation';
 import { selectFrozenReviewRevisionMaterials } from '../../../src/services/workflows/commands/review-revision-materials';
 import { FinalizationRepository } from '../../repositories/finalization-repository';
@@ -310,6 +312,22 @@ describe('main rebuilt generation sources', () => {
         const f = fixture(); f.input.authorInputs = value as unknown as GenerationSourceBindingInput['authorInputs'];
         expect(() => f.build()).toThrow('GENERATION_AUTHOR_INPUT_INVALID');
     });
+    it.each([
+        ['review-revision-context', 'GENERATION_REVIEW_CONTEXT_TOO_LARGE'],
+        ['planning-material:0', 'GENERATION_AUTHOR_INPUT_TOO_LARGE'],
+    ])('names the 8 MiB overflow by what overflowed: %s (#702)', (id, code) => {
+        const f = fixture(); f.input.authorInputs = [{ id, text: 'x'.repeat(8 * 1024 * 1024 + 1) }];
+        expect(() => f.build()).toThrow(code);
+    });
+    it('keeps a binding made before the chapter bridge columns existed while they stay empty', () => {
+        const f = fixture(); f.input.selectedBlueprintChapterNumbers = [2, 3];
+        f.db.exec("INSERT INTO blueprints(chapter_number,title) VALUES(3,'第三章')");
+        const beforeUpgrade = f.build();
+        for (const column of ['start_state', 'end_state', 'must_avoid', 'pov_character']) f.db.exec(`ALTER TABLE blueprints ADD COLUMN ${column} TEXT NOT NULL DEFAULT ''`);
+        expect(compareGenerationSourceBindings(beforeUpgrade.binding, f.build().binding)).toBe(true);
+        f.db.exec("UPDATE blueprints SET must_avoid='不要写船名' WHERE chapter_number=3");
+        expect(compareGenerationSourceBindings(beforeUpgrade.binding, f.build().binding)).toBe(false);
+    });
     it('binds explicitly selected blueprint rows and empty planning slots', () => {
         const f = fixture(); f.input.selectedBlueprintChapterNumbers = [2, 3];
         const original = f.build();
@@ -386,23 +404,18 @@ describe('main rebuilt generation sources', () => {
         f.db.prepare("UPDATE project_core SET ai_sources=? WHERE id='main'").run(JSON.stringify({ worldSetting: { kind: 'filled', hash: '0000abcd' } }));
         expect(compareGenerationSourceBindings(before.binding, rebuildGenerationSourceBinding(f.deps, before.binding, 'next').binding)).toBe(true);
     });
-    // 回归（s10b-2）：冻结的审修上下文绝不携带会话租约，否则重开项目（新 epoch）后重建
-    // binding 会以 GENERATION_REVIEW_CONTEXT_CHANGED 假失败，审稿/修稿的续跑随之被破坏。
     it('resumes a review/refine run after a reopen because the frozen review context carries no session lease', () => {
-        // 捕获走现代 schema（审修材料来自 contents/drafts/characters 等表），用迁到当前桌面版本的库。
         const f = fixture(true);
         const request: PrepareReviewRevisionRequest = { operation: 'review-chapter', draftId: 1,
             expectedDraft: { chapterNumber: 2, version: 1, status: 'draft', contentHash: textHash('原文\r\n汉字。') },
             authorInputs: [], uiLocale: 'zh-CN' };
-        // 主进程在**会话-1** 捕获；项目 id 与会话无关，租约不进身份。
-        const reviewRevisionContext = captureReviewRevisionContext(f.db, request, f.input.projectId);
-        expect(reviewRevisionContext.history[0]!.identity).toMatchObject({ projectId: 'p', sourceId: 'finalized:3', revision: 3, provenance: 'finalized' });
-        expect(reviewRevisionContext.history[0]!.identity).not.toHaveProperty('epoch');
+        const { frozen: reviewRevisionContext, materials } = captureReviewRevisionContext(f.db, request, f.input.projectId);
+        expect(materials.history[0]!.identity).toMatchObject({ projectId: 'p', sourceId: 'finalized:3', revision: 3, provenance: 'finalized' });
+        expect(materials.history[0]!.identity).not.toHaveProperty('epoch');
         const input: GenerationSourceBindingInput = { ...f.input, operation: 'review-chapter', chapterNumber: 2,
             selectedDraftIds: [1], selectedFinalizedDraftIds: [], promptKeys: ['consistency_check'], skillStages: ['review'],
             reviewRevisionContext };
         const original = buildGenerationSourceBinding(f.deps, input);
-        // 项目重开：活跃租约改变（会话-2）。重建必须成功，且冻结上下文逐字节不变。
         const resumed = rebuildGenerationSourceBinding(f.deps, original.binding, 'next-epoch');
         expect(resumed.binding.epoch).toBe('next-epoch');
         expect(resumed.binding.sourceManifest.reviewRevisionContext).toEqual(reviewRevisionContext);
@@ -415,8 +428,57 @@ describe('main rebuilt generation sources', () => {
         f.input.modelReceipt = { ...f.input.modelReceipt, modelRevision: hash('new') }; if (kind === 'policy')
         f.input.policy = { version: 'changed' }; if (kind === 'output')
         f.input.outputContract = 'structured-data'; expect(compareGenerationSourceBindings(a.binding, f.build().binding)).toBe(false); });
-    it('resolves project over global over builtin while retaining immutable builtin contract changes', () => { const f = fixture(), a = f.build(); put(f.deps.globalDataRoot, 'prompts/draft.zh-CN.json', JSON.stringify({ key: 'draft', writingLanguage: 'zh-CN', content: 'global' })); const global = f.build(); expect(global.binding.fingerprint.templateHash).not.toBe(a.binding.fingerprint.templateHash); put(f.deps.projectStorageRoot, 'prompts/draft.json', JSON.stringify({ key: 'draft', content: 'project' })); const project = f.build(); put(f.deps.globalDataRoot, 'prompts/draft.zh-CN.json', JSON.stringify({ key: 'draft', writingLanguage: 'zh-CN', content: 'unused global edit' })); expect(f.build().binding.fingerprint.templateHash).toBe(project.binding.fingerprint.templateHash); f.deps.readBuiltinPrompt = () => JSON.stringify({ key: 'draft', content: 'builtin', systemRole: 'changed system contract' }); expect(f.build().binding.fingerprint.templateHash).not.toBe(project.binding.fingerprint.templateHash); });
-    it('hashes raw selected custom prompt bytes including whitespace', () => { const f = fixture(); put(f.deps.projectStorageRoot, 'prompts/draft.json', '{"key":"draft","content":"同文"}'); const a = f.build(); put(f.deps.projectStorageRoot, 'prompts/draft.json', '{ "key":"draft","content":"同文"}'); expect(f.build().binding.fingerprint.templateHash).not.toBe(a.binding.fingerprint.templateHash); });
+    it('resolves project over global over builtin while retaining immutable builtin contract changes', () => { const f = fixture(), a = f.build(); put(f.deps.globalDataRoot, 'prompts/draft.zh-CN.json', JSON.stringify({ key: 'draft', writingLanguage: 'zh-CN', content: 'global' })); const global = f.build(); expect(global.binding.fingerprint.templateHash).not.toBe(a.binding.fingerprint.templateHash); put(f.deps.projectStorageRoot, 'prompts/draft.zh-CN.json', JSON.stringify({ key: 'draft', writingLanguage: 'zh-CN', content: 'project' })); const project = f.build(); put(f.deps.globalDataRoot, 'prompts/draft.zh-CN.json', JSON.stringify({ key: 'draft', writingLanguage: 'zh-CN', content: 'unused global edit' })); expect(f.build().binding.fingerprint.templateHash).toBe(project.binding.fingerprint.templateHash); f.deps.readBuiltinPrompt = () => JSON.stringify({ key: 'draft', content: 'builtin', systemRole: 'changed system contract' }); expect(f.build().binding.fingerprint.templateHash).not.toBe(project.binding.fingerprint.templateHash); });
+    it('hashes raw selected custom prompt bytes including whitespace', () => { const f = fixture(); put(f.deps.projectStorageRoot, 'prompts/draft.zh-CN.json', '{"key":"draft","writingLanguage":"zh-CN","content":"同文"}'); const a = f.build(); put(f.deps.projectStorageRoot, 'prompts/draft.zh-CN.json', '{ "key":"draft","writingLanguage":"zh-CN","content":"同文"}'); expect(f.build().binding.fingerprint.templateHash).not.toBe(a.binding.fingerprint.templateHash); });
+    it.each(['draft.json', 'draft.zh-CN.json'])('rejects an unmarked override in %s', name => {
+        const f = fixture();
+        put(f.deps.projectStorageRoot, `prompts/${name}`, JSON.stringify({ key: 'draft', content: 'custom' }));
+        expect(f.build).toThrow(GenerationPromptInvalidError);
+    });
+    it('binds the saved global Chinese override while its legacy file is still present', () => {
+        const f = fixture();
+        const builtinHash = f.build().binding.fingerprint.templateHash;
+        put(f.deps.globalDataRoot, 'prompts/draft.zh-CN.json', JSON.stringify({ key: 'draft', writingLanguage: 'zh-CN', content: 'global' }));
+        const overrideHash = f.build().binding.fingerprint.templateHash;
+        expect(overrideHash).not.toBe(builtinHash);
+        put(f.deps.globalDataRoot, 'prompts/draft.json', '{作者原文');
+        expect(f.build().binding.fingerprint.templateHash).toBe(overrideHash);
+    });
+    it('rejects a Chinese override without content instead of letting it hide the legacy file', () => {
+        const f = fixture();
+        put(f.deps.globalDataRoot, 'prompts/draft.zh-CN.json', JSON.stringify({ key: 'draft', writingLanguage: 'zh-CN' }));
+        put(f.deps.globalDataRoot, 'prompts/draft.json', '{作者原文');
+        expect(f.build).toThrow(expect.objectContaining({ file: 'draft.zh-CN.json' }));
+    });
+    it('binds the saved global Chinese override after its damaged legacy file is backed up', () => {
+        const f = fixture();
+        const root = f.deps.globalDataRoot;
+        const builtinHash = f.build().binding.fingerprint.templateHash;
+        put(root, 'prompts/draft.json', '{作者原文');
+        expect(f.build).toThrow(GenerationPromptInvalidError);
+        put(root, 'prompts/draft.zh-CN.json', JSON.stringify({ key: 'draft', writingLanguage: 'zh-CN', content: 'global' }));
+        backupLegacyPrompt(path.join(root, 'prompts'), 'draft.json');
+        expect(f.build().binding.fingerprint.templateHash).not.toBe(builtinHash);
+    });
+    it.each(['projectStorageRoot', 'globalDataRoot'] as const)('改坏的自定义提示词 JSON（%s）按登记码拒绝，作者看到去「提示词模板」处理的说明', root => {
+        const f = fixture();
+        put(f.deps[root], 'prompts/draft.zh-CN.json', '{"key":"draft",');
+        const rejected = (() => { try { f.build(); return undefined; } catch (error) { return error as Error; } })();
+        expect(rejected?.message).toBe('GENERATION_PROMPT_INVALID');
+        for (const [locale, page] of [['zh-CN', '提示词模板」'], ['en-US', 'Prompt templates'], ['ja-JP', 'プロンプトテンプレート」']] as const) {
+            const shown = knownAppErrorMessage(locale as never, rejected);
+            expect(shown, locale).toContain(page);
+            expect(shown, locale).not.toMatch(/GENERATION_|SyntaxError|JSON|Unexpected/u);
+        }
+    });
+    it('删掉的项目提示词（渲染端写成空文件）不再挡生成，回退到全局提示词', () => {
+        const f = fixture();
+        put(f.deps.globalDataRoot, 'prompts/draft.zh-CN.json', JSON.stringify({ key: 'draft', writingLanguage: 'zh-CN', content: 'global' }));
+        const global = f.build();
+        put(f.deps.projectStorageRoot, 'prompts/draft.zh-CN.json', '');
+        put(f.deps.projectStorageRoot, 'prompts/draft.json', ' \n');
+        expect(f.build().binding.fingerprint.templateHash).toBe(global.binding.fingerprint.templateHash);
+    });
     it('binds actual selected Skill bytes and rejects a missing binding target', () => { const f = fixture(); put(f.deps.projectStorageRoot, 'writing-skills.json', JSON.stringify({ version: 1, bindings: { drafting: 'project:author' } })); expect(() => f.build()).toThrow(); put(f.deps.projectStorageRoot, 'skills/author/SKILL.md', '---\nname: author\nlanguage: zh-CN\nstage: drafting\n---\n保持作者事实。'); const a = f.build(); put(f.deps.projectStorageRoot, 'skills/author/SKILL.md', '---\nname: author\nlanguage: zh-CN\nstage: drafting\n---\n新作者规则。'); expect(f.build().binding.fingerprint.skillSnapshotHash).not.toBe(a.binding.fingerprint.skillSnapshotHash); });
     const installFolderSkill = (f: ReturnType<typeof fixture>, files: { path: string; content: string }[]) => {
         const skill = '---\nname: voice\nlanguage: zh-CN\n---\n遵循 references/voice.md。';
@@ -517,13 +579,6 @@ it('rejects an empty prompt selection before reading assets', () => {
     expect(() => f.build()).toThrow('GENERATION_PROMPT_SELECTION_REQUIRED');
 });
 
-/**
- * S10B 步骤 3：章节材料准入裁决的脱敏收据必须被**恢复指纹**绑定。
- *
- * 收据由渲染层产出（写稿路径的准入先于运行开启），主进程只校验形状、原样冻进
- * `sourceManifest`，并把它的哈希折进 `contextSnapshotHash`。这样同一份冻结来源配上
- * 另一份准入裁决就得到另一个 `contextSnapshotId`，恢复无法悄悄对着别的材料裁决继续。
- */
 describe('material decision receipt binding (S10B step 3)', () => {
     const decision = (over: Partial<MaterialDecisionReceipt> = {}): MaterialDecisionReceipt => ({
         version: MATERIAL_DECISION_RECEIPT_VERSION, verdict: 'admitted', promptHash: hash('初始用户提示词'),
@@ -549,16 +604,13 @@ describe('material decision receipt binding (S10B step 3)', () => {
         const after = f.build();
         expect(after.binding.contextSnapshotId).not.toBe(before.binding.contextSnapshotId);
         expect(after.binding.fingerprint.contextSnapshotHash).not.toBe(before.binding.fingerprint.contextSnapshotHash);
-        // 只有上下文快照分项改变：模板、Skill、模型租约、策略、输出契约与依赖哈希逐字节不变。
         for (const key of Object.keys(before.binding.fingerprint) as (keyof typeof before.binding.fingerprint)[]) {
             if (key === 'contextSnapshotHash') continue;
             expect(after.binding.fingerprint[key]).toBe(before.binding.fingerprint[key]);
         }
-        // 冻结来源（= 提示词材料的身份）完全不变，收据是旁路证据，不是第二份材料。
         expect(after.binding.sourceRefs).toEqual(before.binding.sourceRefs);
         expect(decisionOf(after.binding)).toEqual(decision());
         expect(after.binding.sourceManifest.materialDecisionHash).toMatch(/^[a-f0-9]{64}$/);
-        // 脱敏：持久化结构里没有材料正文，也没有渲染层没给过的自由文本。
         expect(JSON.stringify(after.binding.sourceManifest)).not.toContain('必需作者资料');
     });
 
@@ -572,7 +624,6 @@ describe('material decision receipt binding (S10B step 3)', () => {
         const f = receiptFixture();
         f.input.materialDecision = decision();
         const original = f.build();
-        // 更窄的准入：可选来源被整条排除。
         f.input.materialDecision = decision({ omitted: [{ sourceId: 'reference:0', revision: 1,
             contentHash: hash('被预算省略的参考材料'), reason: 'budget', category: 'reference', required: false }] });
         const narrower = f.build();
@@ -580,7 +631,6 @@ describe('material decision receipt binding (S10B step 3)', () => {
         expect(narrower.binding.contextSnapshotId).not.toBe(original.binding.contextSnapshotId);
         expect(narrower.binding.sourceManifest.materialDecisionHash).not.toBe(original.binding.sourceManifest.materialDecisionHash);
         expect(compareGenerationSourceBindings(original.binding, narrower.binding)).toBe(false);
-        // 更隐蔽的一种：来源集合与字节数都没变，但纳入的**正文**换了（哈希不同）。
         f.input.materialDecision = decision({ included: [{ sourceId: 'author:required', revision: 1, contentHash: hash('作者改了这段'), category: 'author', required: true, units: 12 }] });
         expect(compareGenerationSourceBindings(original.binding, f.build().binding)).toBe(false);
     });
@@ -677,10 +727,10 @@ describe('material decision receipt binding (S10B step 3)', () => {
     it('binds and restores the complete required review receipt above the former 24k local allowance', async () => {
         const f = receiptFixture();
         f.db.prepare('UPDATE project_core SET global_guidance=?').run('作者独有事实。'.repeat(1_200));
-        const context = captureReviewRevisionContext(f.db, { operation: 'review-chapter', draftId: 1,
+        const { frozen: context, materials } = captureReviewRevisionContext(f.db, { operation: 'review-chapter', draftId: 1,
             expectedDraft: { chapterNumber: 2, version: 1, status: 'draft', contentHash: textHash('原文\r\n汉字。') },
             authorInputs: [], uiLocale: 'zh-CN' }, f.input.projectId);
-        const admission = await selectFrozenReviewRevisionMaterials(context, { projectId: f.input.projectId, epoch: f.input.epoch }, DEFAULT_MATERIAL_ADMISSION, 0);
+        const admission = await selectFrozenReviewRevisionMaterials(materials, { projectId: f.input.projectId, epoch: f.input.epoch }, DEFAULT_MATERIAL_ADMISSION, 0);
         expect(admission.decision.capacity.admittedUnits).toBeGreaterThan(24_000);
         expect(admission.decision.capacity.maxInputUnits).toBe(MATERIAL_DECISION_MAX_INPUT_UNITS);
         expect(admission.decision.coverage.complete).toBe(true);
@@ -708,7 +758,6 @@ it('leaves a draft superseded by a newer reviewed version out of the continuity 
     f.db.exec("INSERT INTO blueprints(chapter_number,title,user_guidance) VALUES(3,'第三章','章指导'); INSERT INTO contents(id,body) VALUES(4,'审过的第二版'); INSERT INTO drafts_all(id,chapter_number,version,status,content_id) VALUES(4,2,2,'reviewed',4)");
     Object.assign(f.input, { operation: 'chapter-draft', chapterNumber: 3, selectedDraftIds: [4], selectedFinalizedDraftIds: [] });
     const before = f.build();
-    // 旧的第一版已被审过的第二版取代：改它不应让使用第二版的运行判定来源变化。
     f.db.exec("UPDATE contents SET body='改过的旧稿' WHERE id=1");
     expect(f.build().binding.contextSnapshotId).toBe(before.binding.contextSnapshotId);
     f.db.exec("UPDATE contents SET body='改过的第二版' WHERE id=4");

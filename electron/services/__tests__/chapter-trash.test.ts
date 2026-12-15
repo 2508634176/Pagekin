@@ -18,8 +18,6 @@ import { FinalizationService } from '../finalization-service'
 import { serializeManuscript } from '../manuscript-publisher'
 import * as portableFreeze from '../portable-runtime-freeze'
 
-// 回收站（#564 PR3）：删除进回收站、恢复（三种方式）、彻底删除，在仓库层与服务层的行为。
-
 let projectRoot = ''
 
 beforeEach(() => {
@@ -40,7 +38,6 @@ function write(chapterNumber: number, content: string): number {
   return DraftRepository.create({ chapterNumber, source: 'write', content, wordCount: countDraftUnits(content) })
 }
 
-/** 定稿并登记带知识库导入步骤的后处理；按章号登记模拟旧定稿，按定稿登记模拟新定稿。 */
 function finalize(draftId: number, knowledgeDocumentId: string, runKey: 'chapter' | 'finalization' = 'finalization') {
   const draft = DraftRepository.getFull(draftId)!
   const record = FinalizationRepository.commit({
@@ -81,7 +78,6 @@ function service(options: { failKnowledge?: Set<string>; id?: string } = {}) {
   return { service: instance, removed, retry }
 }
 
-/** 第 1、2、3 章都已定稿，第 2 章定稿过两次（一份旧定稿）。 */
 function threeChapters() {
   finalize(write(1, '第一章：雾钟。'), 'kb-1')
   const old = write(2, '第二章旧稿：北堤外的沉船。')
@@ -92,7 +88,6 @@ function threeChapters() {
   return { old, oldRecord, current, currentRecord }
 }
 
-/** 停在异步边界上的屏障：reached 在工作走到这里时兑现，release 之前 wait 一直不返回。 */
 function barrier() {
   let release!: () => void, reach!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })
@@ -181,7 +176,23 @@ describe('恢复', () => {
     const again = await s.delete(projectRoot, { draftId: draft, chapterNumber: 2 })
 
     expect(again).toMatchObject({ success: true, committed: true })
-    expect(again.error).toBeUndefined()
+    expect(again.failure).toBeUndefined()
+  })
+
+  it('恢复已提交后重发实体稿返回失败：原因记进主进程控制台，渲染端只拿到标记', async () => {
+    const { current } = threeChapters()
+    const { service: s, retry } = service()
+    await s.delete(projectRoot, { draftId: current, chapterNumber: 2 })
+    retry.mockResolvedValueOnce({ success: false, committed: true, finalizationId: 'x', publicationStatus: 'pending', error: 'EBUSY: manuscript locked' } as never)
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const restored = await s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: current, expectedMode: 'into-gap' })
+      expect(restored).toMatchObject({ outcome: 'restored', publicationStatus: 'pending', publicationFailed: true })
+      expect(JSON.stringify(restored)).not.toContain('EBUSY')
+      expect(warn.mock.calls.some(call => JSON.stringify(call).includes('EBUSY: manuscript locked'))).toBe(true)
+    } finally {
+      warn.mockRestore()
+    }
   })
 
   it('恢复已提交后重发实体稿抛错：仍报恢复成功，实体稿停在待发布，留给章节页的「重试发布」', async () => {
@@ -193,7 +204,7 @@ describe('恢复', () => {
     const restored = await s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: current, expectedMode: 'into-gap' })
 
     expect(restored).toEqual({ success: true, outcome: 'restored', chapterNumber: 2, draftId: current,
-      finalizationId: currentRecord.finalizationId, publicationStatus: 'pending', publicationError: 'PROJECT_CONTEXT_CHANGED' })
+      finalizationId: currentRecord.finalizationId, publicationStatus: 'pending', publicationFailed: true })
     expect(statuses(old, current)).toEqual(['superseded', 'finalized'])
     expect(FinalizationRepository.getByDraftId(current)).toMatchObject({ publicationStatus: 'pending' })
   })
@@ -246,8 +257,8 @@ describe('恢复', () => {
     finalize(rewritten, 'kb-2-rewrite')
     expect(s.listTrash()).toMatchObject({ entries: [{ restoreMode: 'as-history' }] })
 
-    const stale = await s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: current, expectedMode: 'into-gap' })
-    expect(stale).toEqual({ success: false, error: 'CHAPTER_RESTORE_MODE_CHANGED' })
+    await expect(s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: current, expectedMode: 'into-gap' }))
+      .rejects.toThrow(/^CHAPTER_RESTORE_MODE_CHANGED$/u)
     expect(statuses(old, current)).toEqual(['deleted', 'deleted'])
 
     const restored = await s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: current, expectedMode: 'as-history' })
@@ -285,11 +296,11 @@ describe('恢复', () => {
 
     expect(await s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: current, expectedMode: 'into-gap' }))
       .toEqual({ success: true, outcome: 'already-restored', chapterNumber: 2, draftId: current })
-    expect(await s.restore(projectRoot, 'project', { deletionId: 'nope', draftId: write(4, '工作稿'), expectedMode: 'into-gap' }))
-      .toEqual({ success: false, error: 'CHAPTER_RESTORE_NOT_FOUND' })
+    await expect(s.restore(projectRoot, 'project', { deletionId: 'nope', draftId: write(4, '工作稿'), expectedMode: 'into-gap' }))
+      .rejects.toThrow(/^CHAPTER_RESTORE_NOT_FOUND$/u)
     expect(await s.restore(projectRoot, 'project', { deletionId: '', draftId: current, expectedMode: 'into-gap' }))
-      .toEqual({ success: false, error: 'CHAPTER_RESTORE_REQUEST_INVALID' })
-    expect(await s.restore(projectRoot, 'project', null as never)).toEqual({ success: false, error: 'CHAPTER_RESTORE_REQUEST_INVALID' })
+      .toEqual({ success: false, failure: { code: 'CHAPTER_RESTORE_REQUEST_INVALID' } })
+    expect(await s.restore(projectRoot, 'project', null as never)).toEqual({ success: false, failure: { code: 'CHAPTER_RESTORE_REQUEST_INVALID' } })
   })
 
   it('这次删除的清理没完成时先续跑；仍失败就拒绝恢复并带回收据，清理成功后再恢复（G2）', async () => {
@@ -299,7 +310,7 @@ describe('恢复', () => {
     expect(await s.delete(projectRoot, { draftId: current, chapterNumber: 2 })).toMatchObject({ success: false, committed: true })
 
     const refused = await s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: current, expectedMode: 'into-gap' })
-    expect(refused).toMatchObject({ success: false, error: 'CHAPTER_RESTORE_CLEANUP_INCOMPLETE', operation: { status: 'failed' } })
+    expect(refused).toMatchObject({ success: false, failure: { code: 'CHAPTER_RESTORE_CLEANUP_INCOMPLETE' }, operation: { status: 'failed' } })
     expect(statuses(current)).toEqual(['deleted'])
 
     failKnowledge.clear()
@@ -313,7 +324,7 @@ describe('恢复', () => {
     const record = FinalizationRepository.commit({ finalizationId: randomUUID(), draftId: draft, chapterNumber: 2,
       chapterTitle: '沉船', content: '第二章旧式定稿。', contentHash: sha256('第二章旧式定稿。'), contentRevision: 1, targetFileName: '2.txt' })
     const { service: s, removed } = service()
-    expect(await s.delete(projectRoot, { draftId: draft, chapterNumber: 2 })).toMatchObject({ error: 'CHAPTER_DELETE_LEGACY_KNOWLEDGE_CHECK_REQUIRED' })
+    expect(await s.delete(projectRoot, { draftId: draft, chapterNumber: 2 })).toMatchObject({ failure: { code: 'CHAPTER_DELETE_LEGACY_KNOWLEDGE_CHECK_REQUIRED' } })
 
     const result = await s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: draft, expectedMode: 'into-gap' })
 
@@ -362,12 +373,10 @@ describe('恢复', () => {
       db().prepare('SELECT run_id,step_key,ok,error_msg FROM post_process_steps ORDER BY id').all(),
     ])
     const before = snapshot()
-    // 状态与收据都改完、删收据时才失败：前面的写入都必须一起撤销。
     db().exec("CREATE TRIGGER inject_restore_failure BEFORE DELETE ON chapter_deletion_operations BEGIN SELECT RAISE(ABORT, 'INJECTED_RESTORE_FAILURE'); END")
 
-    const result = await s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: current, expectedMode: 'into-gap' })
-
-    expect(result).toEqual({ success: false, error: 'INJECTED_RESTORE_FAILURE' })
+    await expect(s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: current, expectedMode: 'into-gap' }))
+      .rejects.toThrow('INJECTED_RESTORE_FAILURE')
     expect(snapshot()).toBe(before)
     expect(statuses(old, current)).toEqual(['deleted', 'deleted'])
     db().exec('DROP TRIGGER inject_restore_failure')
@@ -381,7 +390,6 @@ describe('恢复', () => {
     await s.delete(projectRoot, { draftId: current, chapterNumber: 2 })
     let reachedRetry!: () => void
     const reached = new Promise<void>(resolve => { reachedRetry = resolve })
-    // 进程停在重发里再也没回来；重启后是一个新的服务实例。
     retry.mockImplementationOnce(() => { reachedRetry(); return new Promise(() => {}) })
 
     void s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: current, expectedMode: 'into-gap' })
@@ -415,7 +423,6 @@ describe('恢复', () => {
 
     await expect(restoring).resolves.toMatchObject({ success: true, outcome: 'restored' })
     await expect(deleting).resolves.toMatchObject({ success: true, operation: { operationId: 'delete-b' } })
-    // 再删一次清理本章两份定稿（当前定稿与旧定稿）的实体稿，都在重发之后。
     expect(order).toEqual(['republish', 'remove-manuscript', 'remove-manuscript'])
   })
 })
@@ -437,8 +444,8 @@ describe('彻底删除', () => {
     expect(ChapterDeletionRepository.getByDraftId(current)).toMatchObject({ status: 'completed' })
     expect(DraftRepository.getMaxFinalizedChapter()).toBe(3)
     expect(await s.purge(projectRoot, { deletionIds: ['delete-a'] })).toEqual({ success: true, purged: [], alreadyGone: ['delete-a'] })
-    expect(await s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: current, expectedMode: 'into-gap' }))
-      .toEqual({ success: false, error: 'CHAPTER_RESTORE_NOT_FOUND' })
+    await expect(s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: current, expectedMode: 'into-gap' }))
+      .rejects.toThrow(/^CHAPTER_RESTORE_NOT_FOUND$/u)
   })
 
   it('清空回收站删掉全部项；请求不合法时什么都不删', async () => {
@@ -450,7 +457,7 @@ describe('彻底删除', () => {
     expect(first).toBe(3)
 
     for (const request of [{ deletionIds: [] }, { deletionIds: [''] }, { all: false }, null, 'all']) {
-      expect(await s.purge(projectRoot, request as never)).toEqual({ success: false, error: 'CHAPTER_TRASH_REQUEST_INVALID' })
+      expect(await s.purge(projectRoot, request as never)).toEqual({ success: false, failure: { code: 'CHAPTER_TRASH_REQUEST_INVALID' } })
     }
     expect((s.listTrash() as { entries: unknown[] }).entries).toHaveLength(2)
 
@@ -466,7 +473,7 @@ describe('彻底删除', () => {
     await s.delete(projectRoot, { draftId: ids[1]!, chapterNumber: 3 })
     db().exec(`CREATE TRIGGER inject_purge_failure BEFORE DELETE ON drafts_all WHEN old.id = ${ids[1]} BEGIN SELECT RAISE(ABORT, 'INJECTED_PURGE_FAILURE'); END`)
 
-    expect(await s.purge(projectRoot, { all: true })).toEqual({ success: false, error: 'INJECTED_PURGE_FAILURE' })
+    await expect(s.purge(projectRoot, { all: true })).rejects.toThrow('INJECTED_PURGE_FAILURE')
     expect(statuses(...ids)).toEqual(['deleted', 'deleted'])
 
     db().exec('DROP TRIGGER inject_purge_failure')
@@ -486,13 +493,12 @@ describe('回收站列表', () => {
     expect(s.listTrash()).toEqual({ success: true,
       entries: [expect.objectContaining({ deletionId: 'delete-b', chapterNumber: 3 })],
       damaged: [{ deletionId: 'delete-a', error: 'CHAPTER_TRASH_RECEIPT_MISSING' }] })
-    expect(await s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: ids[0]!, expectedMode: 'into-gap' }))
-      .toEqual({ success: false, error: 'CHAPTER_TRASH_RECEIPT_MISSING' })
+    await expect(s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: ids[0]!, expectedMode: 'into-gap' }))
+      .rejects.toThrow(/^CHAPTER_TRASH_RECEIPT_MISSING$/u)
   })
 })
 
 describe('删除清理只删属于这份定稿的实体稿', () => {
-  /** 实体稿用默认清理器的删法；知识库清理不涉及。 */
   const fileCleaner: ChapterDeletionProjectionCleaner = {
     removeManuscript: removeDeletedManuscript,
     async removeKnowledgeDocument() {},
@@ -600,7 +606,6 @@ describe('排队的回收站操作跨作品切换', () => {
     }
   })
 
-  /** 另开一部作品 B（模拟复制出来的作品：收据或定稿 ID 与 A 相同），返回它的根目录。 */
   function otherProject(): string {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-novel-trash-b-'))
     others.push(root)
@@ -662,7 +667,7 @@ describe('排队的回收站操作跨作品切换', () => {
     publish.release()
 
     expect(await restoring).toMatchObject({ success: true, outcome: 'restored', publicationStatus: 'pending',
-      publicationError: expect.stringContaining('PROJECT_CONTEXT_CHANGED') })
+      publicationFailed: true })
     expect(FinalizationRepository.get(record.finalizationId)).toEqual(otherBefore)
     initProjectDatabase(projectRoot)
     expect(FinalizationRepository.get(record.finalizationId)).toMatchObject({ publicationStatus: 'pending' })

@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { Readable } from 'node:stream'
 
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   WebDavBackupService,
@@ -32,7 +32,6 @@ async function requestBytes(request: IncomingMessage): Promise<Buffer> {
   return Buffer.concat(chunks)
 }
 
-// The stub echoes request paths into XML; escape them like a real server would.
 function escapeXml(value: string): string {
   return value.replace(/[&<>"']/g, char => `&#${char.charCodeAt(0)};`)
 }
@@ -53,7 +52,7 @@ class DavFixture {
   corruptDroppedPut = false
   redirectSuffix: string | null = null
   redirectLocation = ''
-  slowGetSuffix: string | null = null
+  stallDownload = false
   stallUpload = false
   onUpload?: () => void
   private dropped = false
@@ -115,9 +114,8 @@ class DavFixture {
       if (!body) { response.writeHead(404).end(); return }
       response.writeHead(200, { 'content-length': body.length, 'content-type': 'application/octet-stream' })
       if (method === 'HEAD') { response.end(); return }
-      if (this.slowGetSuffix && url.endsWith(this.slowGetSuffix)) {
+      if (this.stallDownload && url.endsWith('archive.ainovel')) {
         response.write(body.subarray(0, Math.max(1, Math.floor(body.length / 2))))
-        setTimeout(() => response.end(body.subarray(Math.max(1, Math.floor(body.length / 2)))), 150)
         return
       }
       response.end(body)
@@ -168,7 +166,12 @@ function appender(fixture: DavFixture, generationId: string, archivePath: string
     })
 }
 
+function fetchWithArchiveDeadlineOnly(method: 'GET' | 'PUT'): typeof fetch {
+  return (url, init) => fetch(url, init?.method === method && String(url).endsWith('archive.ainovel') ? init : { ...init, signal: undefined })
+}
+
 afterEach(async () => {
+  vi.restoreAllMocks()
   await Promise.all(servers.splice(0).map(server => new Promise<void>(resolve => server.close(() => resolve()))))
   for (const root of roots.splice(0)) fs.rmSync(root, { recursive: true, force: true })
 })
@@ -213,7 +216,7 @@ describe('WebDavBackupService', () => {
     fs.writeFileSync(source.archive, Buffer.alloc(64 * 1024, 7))
     const service = new WebDavBackupService({ generationIdFactory: () => GEN_A, timeoutMs: 300, transferTimeoutMs: 60_000,
       fetchImpl: async (url, init) => {
-        const response = await fetch(url, init)
+        const response = await fetchWithArchiveDeadlineOnly('GET')(url, init)
         if (init?.method !== 'GET' || !String(url).endsWith('archive.ainovel') || !response.body) return response
         const reader = response.body.getReader()
         const slow = new ReadableStream({ async pull(controller) {
@@ -237,7 +240,9 @@ describe('WebDavBackupService', () => {
     dav.stallUpload = true
     const controller = new AbortController()
     if (cancel) dav.onUpload = () => controller.abort()
-    const service = new WebDavBackupService({ generationIdFactory: () => GEN_A, transferTimeoutMs: 100 })
+    const service = new WebDavBackupService(cancel
+      ? { generationIdFactory: () => GEN_A }
+      : { generationIdFactory: () => GEN_A, transferTimeoutMs: 100, fetchImpl: fetchWithArchiveDeadlineOnly('PUT') })
     await expect(service.appendGeneration({ account: account(dav), cloudBookId: BOOK, archivePath: source.archive,
       originProjectId: PROJECT, portableSnapshotGeneration: 'fixture', parentGenerationIds: [], signal: controller.signal,
     })).rejects.toThrow(cancel ? 'WEBDAV_CANCELLED' : 'WEBDAV_NOT_FOUND')
@@ -452,16 +457,27 @@ describe('WebDavBackupService', () => {
     const source = workspace()
     fs.writeFileSync(source.archive, Buffer.alloc(128 * 1024, 7))
     await appender(dav, GEN_A, source.archive)
-    dav.slowGetSuffix = 'archive.ainovel'
     const controller = new AbortController()
-    const service = new WebDavBackupService()
-    const pending = service.downloadGeneration({
+    let temporaryExistedAtAbort = false
+    dav.stallDownload = true
+    const service = new WebDavBackupService({ fetchImpl: async (url, init) => {
+      const response = await fetch(url, init)
+      if (init?.method !== 'GET' || !String(url).endsWith('archive.ainovel') || !response.body) return response
+      const reader = response.body.getReader()
+      return new Response(new ReadableStream({ async pull(stream) {
+        const { done, value } = await reader.read()
+        if (done) { stream.close(); return }
+        stream.enqueue(value)
+        temporaryExistedAtAbort = fs.readdirSync(source.root).some(name => name.includes('.webdav-download-'))
+        controller.abort()
+      } }), { status: response.status, headers: response.headers })
+    } })
+
+    await expect(service.downloadGeneration({
       account: account(dav), cloudBookId: BOOK, generationId: GEN_A,
       targetArchivePath: source.target, signal: controller.signal,
-    })
-    setTimeout(() => controller.abort(), 25)
-
-    await expect(pending).rejects.toThrow('WEBDAV_CANCELLED')
+    })).rejects.toThrow('WEBDAV_CANCELLED')
+    expect(temporaryExistedAtAbort).toBe(true)
     expect(fs.existsSync(source.target)).toBe(false)
     expect(fs.readdirSync(source.root).some(name => name.includes('.webdav-download-'))).toBe(false)
 
@@ -470,5 +486,27 @@ describe('WebDavBackupService', () => {
       account: account(dav), cloudBookId: BOOK, generationId: GEN_A, targetArchivePath: source.target,
     })).rejects.toThrow('WEBDAV_TARGET_EXISTS')
     expect(fs.readFileSync(source.target, 'utf8')).toBe('keep-existing')
+  })
+
+  it('本机盘满写不进下载文件：报本机的写入错误，不说成连不上服务器（#702）', async () => {
+    const dav = new DavFixture(); await dav.listen()
+    const source = workspace()
+    await appender(dav, GEN_A, source.archive)
+    const open = fs.promises.open.bind(fs.promises)
+    vi.spyOn(fs.promises, 'open').mockImplementation(async (...args: Parameters<typeof fs.promises.open>) => {
+      const handle = await open(...args)
+      handle.write = (async () => {
+        throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC', syscall: 'write' })
+      }) as typeof handle.write
+      return handle
+    })
+
+    const failure = await new WebDavBackupService().downloadGeneration({
+      account: account(dav), cloudBookId: BOOK, generationId: GEN_A, targetArchivePath: source.target,
+    }).catch((error: unknown) => error)
+
+    expect(failure).toMatchObject({ code: 'ENOSPC' })
+    expect(fs.existsSync(source.target)).toBe(false)
+    expect(fs.readdirSync(source.root).some(name => name.includes('.webdav-download-'))).toBe(false)
   })
 })

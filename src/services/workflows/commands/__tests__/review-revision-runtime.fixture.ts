@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
 import type { WorkflowGenerationRuntimeDependencies } from '../base-command'
 import type { ReviewRevisionCommandSource } from '../review-revision-command'
-import type { PrepareReviewRevisionRequest, PreparedReviewRevisionContext, ReviewRevisionRecovery } from '../../../../shared/review-revision-generation'
+import { reviewRevisionContextV2, type PrepareReviewRevisionRequest, type PreparedReviewRevisionContext,
+  type ReviewRevisionMaterials, type ReviewRevisionRecovery } from '../../../../shared/review-revision-generation'
 import type { MainGenerationSnapshot } from '../../../generation/generation-runtime'
+import type { GenerationAttemptReceipt } from '../../../generation/generation-harness'
 import { freezeChapterGoals } from '../../../../shared/chapter-goal-review'
 import { buildReviewGenerationReport } from '../../../../shared/review-generation-report'
 import { findBlueprintContinuityRisks } from '../../../../shared/consistency-preflight'
@@ -12,15 +14,13 @@ import { redactVisibleCompletionText } from '../../bounded-completion'
 import { useProjectStore } from '../../../../stores/project-store'
 import type { ExpectedDraftSource } from '../../../../shared/ipc-channels'
 import { DEFAULT_CONTEXT_WINDOW_TOKENS, materialBudgetFrom, type MaterialAdmission, type MaterialDecisionReceipt } from '../../../../shared/generation-owner-contract'
-import { buildReviewCycleRecheckReport, recheckCommitPolicy } from '../../../../shared/review-cycle'
+import { buildReviewCycleRecheckReport, recheckCommitPolicy, type ReviewCycleRecheckContext } from '../../../../shared/review-cycle'
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 type Backend = (channel: string, ...args: unknown[]) => Promise<unknown>
 const FIXTURE_MATERIAL_ADMISSION: MaterialAdmission = { kind: 'budget', budget: materialBudgetFrom({
   contextWindowTokens: DEFAULT_CONTEXT_WINDOW_TOKENS, contextWindowSource: 'default', reservedOutputTokens: 8_192, safetyMarginTokens: 512 }) }
 
-/** Consumer-only transport double. Legacy backend callbacks retain their existing domain assertions;
- * actual main authority/SQLite/ledger tests live in the Electron suites, not in this adapter. */
 export class ReviewRevisionRuntimeFixture {
   selected?: ReviewRevisionCommandSource
   writingLanguage: 'zh-CN' | 'en-US' = 'zh-CN'
@@ -30,8 +30,10 @@ export class ReviewRevisionRuntimeFixture {
   recovery?: ReviewRevisionRecovery
   selections: unknown[] = []
   materialDecisions: MaterialDecisionReceipt[] = []
+  recheckVersion: ReviewCycleRecheckContext['version'] = 1
   calls: Array<{ channel: string; args: unknown[] }> = []
   artifacts = new Map<string, MainGenerationSnapshot>()
+  receiptFailure?: Pick<GenerationAttemptReceipt, 'failureCode' | 'diagnostics'>
   private sequence = 0
   private activeHandle?: ReviewRevisionRecovery['handle']
   constructor(private readonly backend: Backend) {}
@@ -70,14 +72,14 @@ export class ReviewRevisionRuntimeFixture {
       const project = useProjectStore.getState().currentProject!
       const config = structuredClone(currentConfig)
       const core = await this.optional<Record<string, string>>('db:project-core-get', {})
-      const blueprints = await this.optional<PreparedReviewRevisionContext['context']['blueprints']>('db:blueprint-get-all', [])
-      const blueprint = await this.optional<PreparedReviewRevisionContext['context']['blueprints'][number] | null>('db:blueprint-get', null, source.chapterNumber)
+      const blueprints = await this.optional<ReviewRevisionMaterials['blueprints']>('db:blueprint-get-all', [])
+      const blueprint = await this.optional<ReviewRevisionMaterials['blueprints'][number] | null>('db:blueprint-get', null, source.chapterNumber)
       if (!blueprints.length && blueprint) blueprints.push(blueprint)
-      const projections = await this.optional<NonNullable<PreparedReviewRevisionContext['context']['history'][number]['projection']>[]>('db:continuity-list-before', []).catch(() => [])
+      const projections = await this.optional<NonNullable<ReviewRevisionMaterials['history'][number]['projection']>[]>('db:continuity-list-before', []).catch(() => [])
       const exemptions = await this.optional<Parameters<typeof findBlueprintContinuityRisks>[2]>('db:consistency-exemption-list', [])
       const characters = await this.optional<Array<{ name: string; role?: string; currentState?: Record<string, unknown> }>>('db:character-get-all', [])
-      const frozen: PreparedReviewRevisionContext['context'] = {
-        version: 1, operation: request.operation, source, sourceHash: digest(source.content), config,
+      const frozen: ReviewRevisionMaterials = {
+        operation: request.operation, source, sourceHash: digest(source.content), config,
         writingLanguage: config.writingLanguage ?? this.writingLanguage, uiLocale: request.uiLocale,
         authorInputs: request.authorInputs, characterStates: characters.map(c => `${c.name} (${c.role || 'unknown'})`).join('\n'),
         worldbuilding: core.worldbuilding || '', history: projections.map(p => ({ draftId: p.draftId,
@@ -99,14 +101,14 @@ export class ReviewRevisionRuntimeFixture {
         frozen.confirmation = { reviewSourceId: row.id, content: row.content, originalReviewContentHash: 'a'.repeat(64), snapshot }
       }
       if (request.reviewCycleId && request.expectedMergedHash) {
-        frozen.recheck = { version: 1, cycleId: request.reviewCycleId, comparisonVersion: 1,
+        frozen.recheck = { version: this.recheckVersion, cycleId: request.reviewCycleId, comparisonVersion: 1,
           mergedHash: request.expectedMergedHash, findingSetHash: 'b'.repeat(64), findings: [{ findingId: 'finding-1',
             targetId: 'target-1', category: 'continuity', kind: 'objective',
             problem: '门闩仍然敞开', expected: '门闩必须保持关闭',
             sourceSpan: { start: 0, end: 4, unit: 'utf16-code-unit' }, occurrence: 1,
             sourceExcerpt: source.content.slice(0, 4) }] }
       }
-      this.prepared = { contextId: 'fixture-context', context: structuredClone(frozen),
+      this.prepared = { contextId: 'fixture-context', context: reviewRevisionContextV2(frozen, digest(JSON.stringify(frozen))), materials: structuredClone(frozen),
         ...(request.operation === 'refine-from-review' || frozen.recheck
           ? { parentRootActionId: this.parentRootActionId, modelId: this.parentModelId } : {}) }
       this.recovery = undefined
@@ -147,7 +149,7 @@ export class ReviewRevisionRuntimeFixture {
             preflightFindings: frozen.preflightFindings }), null, 2)
         : recovery.composition!.text
       const review = channel === 'review-revision:commit-review'
-      const result = await this.backend(review ? 'db:review-create' : 'db:revision-replace-pending', {
+      const result = await this.backend(review ? 'db:review-create' : 'RevisionRepository.replacePending', {
         baseDraftId: frozen.source.id, content, expectedSource: frozen.source,
         ...(review ? {} : { revisionType: frozen.operation === 'refine-draft' ? 'refine' : 'review-fix', wordCount: content.length,
           ...(frozen.confirmation ? { reviewSourceId: frozen.confirmation.reviewSourceId, userPrompt: frozen.confirmation.snapshot.authorGuidance || undefined } : {}) }),
@@ -180,12 +182,12 @@ export class ReviewRevisionRuntimeFixture {
       this.activeHandle = handle
       main.context.mainGenerationRunHandle = handle
       main.context.mainGenerationRootHandle = handle
-      if (!this.recovery) this.recovery = { handle, context: structuredClone(this.prepared!.context), contextId: this.prepared!.contextId,
+      if (!this.recovery) this.recovery = { handle, context: structuredClone(this.prepared!.context), materials: structuredClone(this.prepared!.materials),
+        contextId: this.prepared!.contextId,
         modelId: options.modelId ?? 'model-a', sourceStatus: 'current', canResume: true, attemptedPurposes: [] }
       await main.selection.onRunOpened?.(handle)
       const runtime = await dependencies.createRuntime(options)
       return { mainOwned: true, close: () => runtime.close(), execute: operation => runtime.execute(({ session }) => operation({ session: {
-        budget: session.budget,
         complete: async (task, executionOptions) => {
           const current = await this.source()
           if (JSON.stringify(current) !== JSON.stringify(this.recovery!.context.source)) throw new Error('源草稿已变化 / source draft changed')
@@ -194,7 +196,7 @@ export class ReviewRevisionRuntimeFixture {
           this.record(outcome.content, outcome.finishReason)
           main.callbacks.appendText(redactVisibleCompletionText(outcome.content))
           const artifact = this.recovery!.latestArtifact!
-          return { ...outcome, receipt: { ...outcome.receipt, visibleArtifact: { artifactId: artifact.artifactId,
+          return { ...outcome, receipt: { ...outcome.receipt, ...this.receiptFailure, visibleArtifact: { artifactId: artifact.artifactId,
             attemptId: artifact.attemptId, revision: artifact.revision, textHash: artifact.textHash } } }
         },
       } })) }

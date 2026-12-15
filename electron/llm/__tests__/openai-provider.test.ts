@@ -87,7 +87,6 @@ it.each(['UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET', 'private-provider-secret'])('
     lastOutputMs: 3000, httpStatus: 200, phase: 'stream', endReason: 'failed', errorName: 'TypeError', visibleEvents: 1, reasoningEvents: 1 })
   expect(snapshots.at(-1)?.causeCode).toBe(causeCode.startsWith('UND_ERR_') ? causeCode : undefined)
   expect(JSON.stringify(snapshots)).not.toContain('private')
-  // 读流被传输层拒绝交出网络失败码，主进程据此按网络失败重试与提示（#484）。
   expect(onError).toHaveBeenCalledExactlyOnceWith('LLM_STREAM_NETWORK_FAILED', '正文', undefined)
   expect(onDone).not.toHaveBeenCalled()
   expect(reader.cancel).toHaveBeenCalledOnce()
@@ -114,7 +113,7 @@ it.each([false, true])('classifies AbortError from the actual caller signal (abo
 
 describe('SiliconFlow explicit reasoning requests', () => {
   it('emits GLM 5.3 max through the existing OpenAI adapter with default enabled thinking', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [] }) })
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({ choices: [] }) })
     vi.stubGlobal('fetch', fetchMock)
     const model: ModelProfile = { ...novelAIModel, provider: 'bigmodel',
       baseUrl: 'https://open.bigmodel.cn/api/paas/v4', modelName: 'glm-5.3',
@@ -128,7 +127,7 @@ describe('SiliconFlow explicit reasoning requests', () => {
   })
 
   it('uses a persisted explicit mapping and keeps switch-only requests free of effort fields', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [] }) })
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({ choices: [] }) })
     vi.stubGlobal('fetch', fetchMock)
     const model: ModelProfile = { ...novelAIModel, provider: 'custom', baseUrl: 'https://unlisted.test/v1', modelName: 'unlisted',
       reasoningOverride: 'xhigh', reasoningMapping: { adapter: 'openai-reasoning-effort',
@@ -156,7 +155,7 @@ describe('SiliconFlow explicit reasoning requests', () => {
       models: [{ name: 'synthetic', maxTokens: 2048, reasoningMapping: { adapter: 'openai-reasoning-effort',
         supportedEfforts: ['xhigh'], providerValues: { xhigh: 'Extra' } } }] })
     try {
-      const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [] }) })
+      const fetchMock = vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({ choices: [] }) })
       vi.stubGlobal('fetch', fetchMock)
       const model: ModelProfile = { ...novelAIModel, provider: 'custom', baseUrl: 'https://effort.test/v1', modelName: 'synthetic', reasoningOverride: 'xhigh' }
       await new OpenAIProvider().generate(model, [], resolveGenerationParameters(model, {}))
@@ -169,7 +168,7 @@ describe('SiliconFlow explicit reasoning requests', () => {
   })
   it('sends independent Qwen thinking and answer budgets through both native transports', async () => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }) })
+      .mockResolvedValueOnce({ ok: true, text: async () => JSON.stringify({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }) })
       .mockResolvedValueOnce({ ok: true, body: { getReader: () => sseReader('data: [DONE]\n\n') } })
     vi.stubGlobal('fetch', fetchMock)
     const model: ModelProfile = { ...novelAIModel, provider: 'siliconflow',
@@ -191,7 +190,7 @@ describe('SiliconFlow explicit reasoning requests', () => {
     baseUrl: 'https://api.siliconflow.cn/v1', modelName: 'deepseek-ai/DeepSeek-V4-Flash' }
 
   it('honors manual numeric budgets, omits the budget when off, and keeps unknown services standard', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [] }) })
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({ choices: [] }) })
     vi.stubGlobal('fetch', fetchMock)
     const profile: ModelProfile = { ...novelAIModel, provider: 'custom', baseUrl: 'https://api.siliconflow.cn/v1',
       modelName: 'Qwen/Qwen3.8-27B', maxTokens: 1024, reasoningOverride: 'medium', reasoningMapping: {
@@ -219,7 +218,7 @@ describe('SiliconFlow explicit reasoning requests', () => {
     { modelName: 'deepseek-ai/DeepSeek-V4-Pro-2026' },
     { protocol: 'gemini' as const },
   ])('does not serialize a SiliconFlow directive for an unmatched profile: %j', async overrides => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [] }) })
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({ choices: [] }) })
     vi.stubGlobal('fetch', fetchMock)
     const model = { ...silicon, ...overrides, reasoningOverride: 'high' as const }
     expect(resolveGenerationParameters(model, {}).reasoning).toBeUndefined()
@@ -233,7 +232,7 @@ describe('SiliconFlow explicit reasoning requests', () => {
 
   it.each(['high', 'max'] as const)('sends explicit %s through production parameters for both transports', async reasoningOverride => {
     const fetchMock = vi.fn()
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }) })
+      .mockResolvedValueOnce({ ok: true, text: async () => JSON.stringify({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }) })
       .mockResolvedValueOnce({ ok: true, body: { getReader: () => sseReader('data: [DONE]\n\n') } })
     vi.stubGlobal('fetch', fetchMock)
     const model = { ...silicon, provider: 'custom' as const, reasoningOverride }
@@ -254,18 +253,35 @@ describe('SiliconFlow explicit reasoning requests', () => {
   })
 
   it.each(['auto', 'off', 'low', 'medium'] as const)('omits unverified %s controls even when the project requests max', async reasoningOverride => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [] }) })
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({ choices: [] }) })
     vi.stubGlobal('fetch', fetchMock)
     const model = { ...silicon, provider: 'custom' as const, reasoningOverride }
     await new OpenAIProvider().generate(model, [], resolveGenerationParameters(model, { creativeStrategy: 'deep-planning', reasoningStage: 'planning' }))
     expect(requestBody(fetchMock)).not.toHaveProperty('enable_thinking')
     expect(requestBody(fetchMock)).not.toHaveProperty('reasoning_effort')
   })
+
+  it.each(['deepseek-ai/DeepSeek-V4-Flash', 'deepseek-ai/DeepSeek-V4.1-Flash'])('定稿后整理在自动档下对 %s 发 enable_thinking:false', async modelName => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({ choices: [] }) })
+    vi.stubGlobal('fetch', fetchMock)
+    const model = { ...silicon, provider: 'siliconflow' as const, modelName, reasoningOverride: 'auto' as const }
+    await new OpenAIProvider().generate(model, [], resolveGenerationParameters(model, { reasoningStage: 'extraction' }))
+    expect(requestBody(fetchMock)).toMatchObject({ model: modelName, enable_thinking: false })
+    expect(requestBody(fetchMock)).not.toHaveProperty('reasoning_effort')
+  })
+
+  it.each(['high', 'max'] as const)('定稿后整理时作者选了 %s，V4.1 Flash 照发思考参数', async reasoningOverride => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({ choices: [] }) })
+    vi.stubGlobal('fetch', fetchMock)
+    const model = { ...silicon, provider: 'siliconflow' as const, modelName: 'deepseek-ai/DeepSeek-V4.1-Flash', reasoningOverride }
+    await new OpenAIProvider().generate(model, [], resolveGenerationParameters(model, { reasoningStage: 'extraction' }))
+    expect(requestBody(fetchMock)).toMatchObject({ enable_thinking: true, reasoning_effort: reasoningOverride })
+  })
 })
 
 describe('OpenAIProvider non-streaming cancellation', () => {
   it('lets the caller cancel the request', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [] }) })
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({ choices: [] }) })
     vi.stubGlobal('fetch', fetchMock)
     const controller = new AbortController()
     await new OpenAIProvider().generate(novelAIModel, [{ role: 'user', content: 'hi' }], { temperature: 0.7, maxTokens: 16, signal: controller.signal })
@@ -294,7 +310,7 @@ describe('OpenAIProvider NovelAI compatibility', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }),
+        text: async () => JSON.stringify({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }),
       })
       .mockResolvedValueOnce({
         ok: true,
@@ -329,7 +345,7 @@ describe('OpenAIProvider NovelAI compatibility', () => {
   it('uses the OpenAI-compatible URL and Bearer token without unsupported JSON response formatting', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }),
+      text: async () => JSON.stringify({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }),
     })
     vi.stubGlobal('fetch', fetchMock)
 
@@ -389,7 +405,7 @@ describe('OpenAIProvider NovelAI compatibility', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ choices: [{ message: { content: '正文' } }] }),
+        text: async () => JSON.stringify({ choices: [{ message: { content: '正文' } }] }),
       })
       .mockResolvedValueOnce({
         ok: true,
@@ -427,7 +443,7 @@ describe('OpenAIProvider NovelAI compatibility', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }),
+        text: async () => JSON.stringify({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }),
       })
       .mockResolvedValueOnce({
         ok: true,
@@ -468,7 +484,7 @@ describe('OpenAIProvider NovelAI compatibility', () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }),
+        text: async () => JSON.stringify({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }),
       })
       .mockResolvedValueOnce({
         ok: true,
@@ -517,7 +533,7 @@ describe('OpenAIProvider NovelAI compatibility', () => {
   ) => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }),
+      text: async () => JSON.stringify({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }),
     })
     vi.stubGlobal('fetch', fetchMock)
     const model = { ...legacyDeepSeekV4Model, reasoningOverride: override }
@@ -537,7 +553,7 @@ describe('OpenAIProvider NovelAI compatibility', () => {
   it('omits Kimi K3 fixed sampling and generic thinking fields for non-stream generation', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ choices: [{ message: { content: '正文' } }] }),
+      text: async () => JSON.stringify({ choices: [{ message: { content: '正文' } }] }),
     })
     vi.stubGlobal('fetch', fetchMock)
 
@@ -579,7 +595,7 @@ describe('OpenAIProvider NovelAI compatibility', () => {
   it('preserves an explicit non-stream length finish reason for downstream rejection', async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({
+      text: async () => JSON.stringify({
         choices: [{ message: { content: '被截断的正文' }, finish_reason: 'length' }],
       }),
     })
@@ -598,7 +614,7 @@ describe('OpenAIProvider NovelAI compatibility', () => {
   it('does not treat an HTTP response without finish_reason as a completed generation', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ choices: [{ message: { content: '传输已结束但完成原因未知' } }] }),
+      text: async () => JSON.stringify({ choices: [{ message: { content: '传输已结束但完成原因未知' } }] }),
     }))
 
     await expect(new OpenAIProvider().generate(novelAIModel, [{ role: 'user', content: '写正文' }], {
@@ -982,7 +998,7 @@ describe('OpenAIProvider opencode Go compatibility', () => {
   function responseMock() {
     return {
       ok: true,
-      json: async () => ({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }),
+      text: async () => JSON.stringify({ choices: [{ message: { content: '正文' }, finish_reason: 'stop' }] }),
     }
   }
 

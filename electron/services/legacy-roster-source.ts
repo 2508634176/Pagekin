@@ -12,7 +12,6 @@ export interface LegacyRosterSource {
   legacyHash: string
   identityRevision: number
   activeIds: string[]
-  /** Actual rows, including retired identities and author state, not stored meta.fact_hash. */
   factsHash: string
   genre: string
   writingLanguage: WritingLanguage
@@ -95,7 +94,6 @@ export function adoptLegacyCards(db: Database.Database, request: AdoptLegacyCard
     refreshCharacterIdentityProjection(db)
     const snapshot = CharacterRosterRepository.read(db)
     if (snapshot.status !== 'ready' || snapshot.migrationState !== 'ready' || snapshot.legacyMarkdown !== (source.rawLegacy || undefined)) throw new Error('LEGACY_ROSTER_ADOPTION_READBACK_INVALID')
-    // Return the same JSON representation on the first ACK and every persisted replay.
     const receipt = JSON.parse(JSON.stringify({ success:true, operationId:request.operationId, snapshot, activeIds:source.activeIds })) as AdoptLegacyCardsReceipt
     const envelope: AdoptionEnvelope = { version:1, kind:'legacy-cards-adoption', request:original, requestHash, receipt, receiptHash:textHash(JSON.stringify(receipt)) }
     db.prepare('INSERT INTO character_identity_approvals(operation_id,payload_hash,receipt_json) VALUES(?,?,?)').run(operationId,requestHash,JSON.stringify(envelope))

@@ -3,8 +3,8 @@ import type Database from 'better-sqlite3'
 import { LIVE_PARENT } from './draft-source-guard'
 import { canonicalM03FindingSetHash, verifyM03ReviewCycleById, type M03FindingDescriptor } from '../migrations/m03-review-cycle'
 import { parseHumanConfirmedReviewSnapshot, type HumanConfirmedReviewSnapshot } from '../../src/shared/human-confirmed-review'
-import { parseChapterGoalReview } from '../../src/shared/chapter-goal-review'
-import { classifyFindingEvidenceChange, unshownMustShowRecheckFindings, type ReviewCycleRecheckContext,
+import { chapterGoalEvidenceFits, parseChapterGoalReview } from '../../src/shared/chapter-goal-review'
+import { classifyFindingEvidenceChange, isReviewCycleRecheckVersion, unshownMustShowRecheckFindings, type ReviewCycleRecheckContext,
   type ReviewCycleRecheckFinding, type ReviewCycleProjection } from '../../src/shared/review-cycle'
 
 const HASH = /^[a-f0-9]{64}$/u
@@ -194,7 +194,7 @@ function parseSavedReport(body: string): SavedReport {
     const item = record(value)
     if (!item || !exactKeys(item, ['id', 'text', 'status', 'description', 'evidence', ...(item.threadOutcome === undefined ? [] : ['threadOutcome'])])
       || !nonempty(item.id) || goalIds.has(item.id) || !nonempty(item.text) || !nonempty(item.description)
-      || !['completed', 'unmet', 'unknown'].includes(String(item.status)) || !Array.isArray(item.evidence)) invalid()
+      || typeof item.status !== 'string' || !['completed', 'unmet', 'unknown'].includes(item.status) || !Array.isArray(item.evidence)) invalid()
     goalIds.add(item.id)
     const evidence = item.evidence.map((entry) => {
       const proof = record(entry)
@@ -202,7 +202,7 @@ function parseSavedReport(body: string): SavedReport {
         || !integer(proof.start) || proof.end !== Number(proof.start) + proof.quote.length) invalid()
       return { quote: proof.quote, start: Number(proof.start), end: Number(proof.end) }
     })
-    if (item.status !== 'unknown' && evidence.length === 0) invalid()
+    if (!chapterGoalEvidenceFits(item.id, item.status, evidence.length)) invalid()
     return { id: item.id, text: item.text, description: item.description,
       status: item.status as SavedGoal['status'], evidence }
   })
@@ -502,13 +502,12 @@ function recheckContext(cycle: RecheckCycleRow, db: Database.Database): ReviewCy
     problemText: row.problem_text, expectedText: row.expected_text,
   }))).filter(finding => classifyFindingEvidenceChange(cycle.source_content!, cycle.merged_body, finding) === 'changed')
   findings.push(...unshown)
-  return { version: 2, cycleId: cycle.cycle_id, comparisonVersion: cycle.comparison_version,
+  return { version: 3, cycleId: cycle.cycle_id, comparisonVersion: cycle.comparison_version,
     mergedHash: cycle.merged_hash!, findingSetHash: cycle.finding_set_hash,
     ...(unshown.length ? { sourceContent: cycle.source_content! } : {}), findings }
 }
 
 export class ReviewCycleRepository {
-  /** 恢复会换新 projectId，以此认出恢复前的循环（ADR-0018 C17）。 */
   static isRestoredHistory(rootActionId: string, projectId: string, db: Database.Database): boolean {
     return Boolean(db.prepare(`SELECT 1 FROM generation_roots WHERE root_action_id=? AND json_valid(action_json)
       AND json_type(action_json,'$.projectId')='text' AND json_extract(action_json,'$.projectId') NOT IN ('', ?)`).get(rootActionId, projectId))
@@ -763,7 +762,7 @@ export class ReviewCycleRepository {
       try { usage = record(attempt && JSON.parse(attempt.usage_receipt_json)) } catch { invalid() }
       const receipt = record(usage?.reviewCycleRecheck)
       if (!attempt || attempt.root_action_id !== plan.rootActionId || !receipt
-        || (receipt.version !== 1 && receipt.version !== 2)
+        || !isReviewCycleRecheckVersion(receipt.version)
         || receipt.cycleId !== cycleId || receipt.comparisonVersion !== plan.context.comparisonVersion
         || receipt.mergedHash !== plan.context.mergedHash || receipt.findingSetHash !== plan.context.findingSetHash
         || !Array.isArray(receipt.findings)) conflict()
@@ -779,7 +778,7 @@ export class ReviewCycleRepository {
       const update = db.prepare(`UPDATE review_findings SET status=?,evidence_hash=?,confirmation_item_index=NULL
         WHERE cycle_id=? AND finding_id=? AND status NOT IN ('resolved','author-waived')`)
       for (const finding of plan.context.findings) {
-        if (finding.mustShow) continue // The old finding has no quote and remains unverified in M03.
+        if (finding.mustShow) continue
         const candidates = mappings.filter(mapping => mapping?.findingId === finding.findingId)
         const mapping = candidates.length === 1 ? candidates[0] : null
         const valid = mapping && mapping.targetId === finding.targetId && integer(mapping.reviewItemIndex)

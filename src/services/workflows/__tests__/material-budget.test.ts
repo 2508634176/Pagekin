@@ -83,7 +83,6 @@ describe('按模型窗口分配可选材料', () => {
 
   it('知识库片段按快照排名取舍：额度不够时先裁排名靠后的，字面命中多也不能插队', async () => {
     const [thread, ...chunks] = MIDDLE.references
-    // 字面命中最多的片段排名最后；没带排名的线索块仍按相关度和片段穿插。
     const ranked = [thread!, ...chunks.map((chunk, index) => ({ ...chunk, knowledgeRank: index + 1 }))]
     const result = await assembleChapterMaterials({ ...MIDDLE, references: ranked, ...withBudget(budget(16_385)) })
     const included = optionalIds(result)

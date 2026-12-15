@@ -48,11 +48,11 @@ async function nextChat(fake, before, kind, timeoutMs = 60_000) {
 }
 
 export const SM517_SCENARIOS = {
-  'sm517-stage-models': { model: true, shell: 'stage', setup: context => seedStageSample(context, { totalChapters: 16 }), run: async context => {
+  'sm517-stage-models': { model: true, setup: context => seedStageSample(context, { totalChapters: 16 }), run: async context => {
     const { page, fake } = context
 
     await openStagePage(page)
-    assert.match(await stage.root(page).innerText(), /只有一个生成模型时，各环节都用它/u)
+    assert.match(await stage.root(page).innerText(), /只有一个 AI 模型时，各环节都用它/u)
     await context.shoot('sm517-one-model')
     await stage.closeSettings(page)
 
@@ -89,7 +89,7 @@ export const SM517_SCENARIOS = {
     await reloadAndOpen(context)
     await openStagePage(page)
     for (const assigned of ['review', 'planning']) {
-      assert.match(await stage.root(page).locator(`[data-stage="${assigned}"]`).innerText(), /现按默认模型运行/u, `${assigned} 行提示按默认运行`)
+      assert.match(await stage.root(page).locator(`[data-stage="${assigned}"]`).innerText(), /现在改用默认模型/u, `${assigned} 行提示按默认运行`)
     }
     await context.shoot('sm517-stale')
     await stage.closeSettings(page)
@@ -98,7 +98,7 @@ export const SM517_SCENARIOS = {
     await invokeOk(context, 'llm:delete-model', FAKE_MODEL.id)
     await context.reload()
     await openStagePage(page)
-    assert.match(await stage.root(page).innerText(), /还没有生成模型/u)
+    assert.match(await stage.root(page).innerText(), /还没有 AI 模型/u)
     await context.shoot('sm517-no-model')
     await stage.closeSettings(page)
 
@@ -117,7 +117,7 @@ export const SM517_SCENARIOS = {
 
     return { proseModel: prose.model, reviewModel: review.model, planningModel: plan.model, planningKind: plan.kind }
   } },
-  'sm517-stage-dialogs': { model: true, shell: 'stage', setup: context => seedStageSample(context, { beforeReload: async ({ page, invoke }) => {
+  'sm517-stage-dialogs': { model: true, setup: context => seedStageSample(context, { beforeReload: async ({ page, invoke }) => {
     for (const [channel, request] of [
       ['llm:save-model', MINI],
       ['llm:set-stage-model', { stage: 'refinement', modelId: MINI.id }],

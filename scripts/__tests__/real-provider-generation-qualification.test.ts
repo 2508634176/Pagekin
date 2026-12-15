@@ -95,10 +95,6 @@ function inMemoryProfiles() {
       {
         id: 'configured-grok',
         name: 'Grok configured',
-        // Existing app profiles created through the OpenAI-compatible form are
-        // persisted as `custom`, even when they target xAI's exact official
-        // endpoint. Qualification may use that profile as an in-memory secret
-        // source, but the frozen execution identity must still be canonical xAI.
         provider: 'custom',
         protocol: 'openai',
         modelName: 'old-grok-model',
@@ -385,6 +381,15 @@ describe('real provider generation qualification contract', () => {
       configuredProfiles,
       geminiApiKey: 'gemini-qualification-secret',
     })).toThrow(/DEEPSEEK_OFFICIAL_PROFILE_REQUIRED/u)
+  })
+
+  it('rejects a malformed endpoint as a target mismatch before any provider request', async () => {
+    const profiles = inMemoryProfiles()
+    profiles[0] = { ...profiles[0], baseUrl: 'https://user:not a url@api.deepseek.com' }
+
+    await expect(runRealProviderGenerationQualification({ mode: 'dry-run', profiles, repositoryRoot }))
+      .rejects.toMatchObject({ code: 'QUALIFICATION_TARGET_MISMATCH' })
+    expect(fetch).not.toHaveBeenCalled()
   })
 
   it('rejects exported budget and fixture overrides before any provider request', async () => {

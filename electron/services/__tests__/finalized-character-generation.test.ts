@@ -179,7 +179,6 @@ describe('finalized character extraction through the main owner', () => {
     const envelope = JSON.parse(f.db.prepare('SELECT raw_value FROM character_identity_proposals WHERE proposal_id=?').pluck().get(batch.proposalBatchId) as string)
     expect(envelope.proof.provenance.kind).toBe('derived')
     expect(f.db.prepare('SELECT cs_location FROM characters WHERE character_id=?').pluck().get(f.characterId)).toBe('')
-    // Explicit identity confirmation must not write the historical label back over a later author rename.
     f.db.transaction(() => {
       commitCharacterIdentities(f.db, { approval: { operationId: 'rename-after-extraction', expectedRevision: batch.revision, action: 'author-edit',
         source: { kind: 'author', source: { projectId: 'project', epoch: 'epoch', sourceId: 'author', revision: 1, contentHash: 'a'.repeat(64) } } },

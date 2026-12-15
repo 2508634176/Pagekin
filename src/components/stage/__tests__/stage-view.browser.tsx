@@ -40,7 +40,7 @@ function Probe() {
 
 function writing(progress: number): WorkflowRun {
   return { id: 'run', projectPath: PATH, status: 'running', title: '写第 2 章', currentStepIndex: 0, resourceKeys: ['chapter:2'],
-    steps: [{ id: 'write', name: '写草稿', status: 'running', progress, logs: [] }] } as unknown as WorkflowRun
+    steps: [{ id: 'write', name: { key: 'chapter.draft' }, status: 'running', progress, logs: [] }] } as unknown as WorkflowRun
 }
 
 beforeEach(async () => {

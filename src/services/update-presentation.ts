@@ -1,8 +1,25 @@
+import type { Failure } from '../shared/failure'
 import type { UpdateChannels } from '../shared/ipc-channels'
+import { resultFailure } from '../i18n/app-errors'
+import { updateFailure } from '../i18n/update-failure'
 
 export type UpdateState = UpdateChannels['update:get-state']['return']
 export type UpdateErrorCode = NonNullable<UpdateState['error']>['code']
 export type UpdateError = NonNullable<UpdateState['error']>
+
+export interface UpdateProblem {
+  readonly failure: Failure
+  readonly retryable: boolean
+}
+
+export function responseProblem(response: { failure?: Failure; retryable?: boolean }): UpdateProblem | undefined {
+  const failure = resultFailure(response)
+  return failure && { failure, retryable: response.retryable === true }
+}
+
+export function stateProblem(error: UpdateError | undefined): UpdateProblem | undefined {
+  return error && { failure: updateFailure(error), retryable: error.retryable }
+}
 
 export type UpdatePresentationKind =
   | 'hidden'
@@ -28,7 +45,7 @@ export interface UpdatePresentation {
 export interface UpdatePresentationInput {
   state?: UpdateState | null
   manualCheckRequested: boolean
-  manualActionError?: UpdateError
+  manualActionError?: UpdateProblem
 }
 
 const hiddenPresentation: UpdatePresentation = {
@@ -54,10 +71,6 @@ function visiblePresentation(
   }
 }
 
-/**
- * 将更新服务的状态转换成书房更新卡与设置「关于与更新」可观察的展示状态。
- * 自动检查始终保持静默；只有用户主动检查时才展示“无更新”或错误反馈。
- */
 export function getUpdatePresentation(input: UpdatePresentationInput): UpdatePresentation {
   const { state } = input
 

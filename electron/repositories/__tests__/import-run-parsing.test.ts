@@ -164,7 +164,7 @@ describe('persisted per-source parsing', () => {
     ImportRunRepository.commitParsedSource('retry-finalize', SOURCE_B, [chapter(1, 'recovered B')])
     const beforeFailedFinalize = getProjectDb()!.serialize()
     expect(() => ImportRunRepository.finalizeParsing('retry-finalize'))
-      .toThrow('Another resumable import already contains the same source. Complete or cancel that import, then try again.')
+      .toThrow('IMPORT_RUN_SOURCE_OVERLAP')
     expect(getProjectDb()!.serialize().equals(beforeFailedFinalize)).toBe(true)
     expect(ImportRunRepository.get('retry-finalize')).toMatchObject({
       stage: 'parsing', status: 'ready', resumable: true,
@@ -184,20 +184,6 @@ describe('persisted per-source parsing', () => {
     ).map(item => item.content)).toEqual(['recovered A', 'recovered B'])
   })
 
-  it('keeps the overlap guidance Chinese for a durable Chinese parsing run', () => {
-    begin('blocking-run', 'zh-CN')
-    ImportRunRepository.commitParsedSource('blocking-run', SOURCE_A, [chapter(1, 'blocking A')])
-    ImportRunRepository.commitParsedSource('blocking-run', SOURCE_B, [chapter(1, 'blocking B')])
-    ImportRunRepository.finalizeParsing('blocking-run')
-
-    begin('retry-finalize', 'zh-CN')
-    ImportRunRepository.commitParsedSource('retry-finalize', SOURCE_A, [chapter(1, 'recovered A')])
-    ImportRunRepository.commitParsedSource('retry-finalize', SOURCE_B, [chapter(1, 'recovered B')])
-
-    expect(() => ImportRunRepository.finalizeParsing('retry-finalize'))
-      .toThrow('另一个可恢复导入已包含相同来源，请先完成或取消该导入后重试')
-  })
-
   it('resumes the stable source set after names and file sizes change and refreshes display metadata', () => {
     begin()
     ImportRunRepository.commitParsedSource('parse-run', SOURCE_A, [chapter(1)])
@@ -215,7 +201,7 @@ describe('persisted per-source parsing', () => {
   it('resumes an explicit parsing run with only its unfinished source selected', () => {
     begin()
     ImportRunRepository.commitParsedSource('parse-run', SOURCE_A, [chapter(1, 'saved first source')])
-    ImportRunRepository.failParsedSource('parse-run', SOURCE_B, 'empty source')
+    ImportRunRepository.failParsedSource('parse-run', SOURCE_B, { code: 'IMPORT_SOURCE_SELECTION_FAILED' })
 
     const failedSnapshot = ImportRunRepository.get('parse-run')
     expect(failedSnapshot).toMatchObject({
@@ -260,7 +246,7 @@ describe('persisted per-source parsing', () => {
   it('rejects injected or already-completed sources from a partial resume without changing the run', () => {
     begin()
     ImportRunRepository.commitParsedSource('parse-run', SOURCE_A, [chapter(1)])
-    ImportRunRepository.failParsedSource('parse-run', SOURCE_B, 'empty source')
+    ImportRunRepository.failParsedSource('parse-run', SOURCE_B, { code: 'IMPORT_SOURCE_SELECTION_FAILED' })
     const before = getProjectDb()!.serialize()
 
     expect(() => reauthorize({
@@ -331,7 +317,7 @@ describe('persisted per-source parsing', () => {
   it('fences a failed parsing run and reparses every source without copying stale snapshots', () => {
     begin()
     ImportRunRepository.commitParsedSource('parse-run', SOURCE_A, [chapter(1)])
-    ImportRunRepository.failParsedSource('parse-run', SOURCE_B, 'read interrupted')
+    ImportRunRepository.failParsedSource('parse-run', SOURCE_B, { code: 'IMPORT_SOURCE_SELECTION_FAILED' })
 
     expect(ImportRunRepository.restart('parse-run', 'parse-restart')).toMatchObject({
       id: 'parse-restart', stage: 'parsing', status: 'ready', completedSources: 0, totalSources: 2,
@@ -347,7 +333,7 @@ describe('persisted per-source parsing', () => {
     ImportRunRepository.commitParsedSource('existing-run', SOURCE_B, [chapter(1, 'second source')])
     ImportRunRepository.finalizeParsing('existing-run')
     const execution = ImportRunRepository.startOrResume('existing-run', 'first-worker').execution
-    ImportRunRepository.fail('existing-run', 'knowledge', 'provider unavailable', execution)
+    ImportRunRepository.fail('existing-run', 'knowledge', { code: 'IMPORT_RUN_FAILED' }, execution)
 
     begin('provisional-run')
     ImportRunRepository.commitParsedSource('provisional-run', SOURCE_A, [chapter(1)])

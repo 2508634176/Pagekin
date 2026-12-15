@@ -117,7 +117,6 @@ function provenKnowledgeCheckpoint(db: Database.Database, runId: string, batchId
   })
 }
 
-/** The central runner owns the transaction and user_version. Old completion fields remain byte-for-byte evidence. */
 export function applyM04ImportEffectLedger(db: Database.Database): void {
   if (!db.inTransaction) throw new Error('IMPORT_EFFECT_LEDGER_MIGRATION_TRANSACTION_REQUIRED')
   for (const table of [

@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   currentProjectPath: 'C:/projects/A',
   handlers: new Map<string, IpcHandler>(),
   closeProjectDatabase: vi.fn(),
+  stopPortableExports: vi.fn<(projectPath?: string) => Promise<void>>(async () => {}),
   invalidateCurrentSession: vi.fn(),
   assertCurrentProjectContext: vi.fn(),
   captureCurrentSession: vi.fn(),
@@ -221,6 +222,7 @@ vi.mock('../../repositories/import-source-identity-repository', () => ({
   },
 }))
 
+vi.mock('../../services/portable-export-host', () => ({ stopPortableExports: mocks.stopPortableExports }))
 vi.mock('../../services/import-source-identity-secret', () => ({
   loadApplicationImportSourceSecret: vi.fn(() => Buffer.alloc(32, 1)),
 }))
@@ -377,7 +379,7 @@ describe('database controller project context guard', () => {
       'C:/projects/A',
     )).resolves.toEqual({
       success: false,
-      error: 'PROJECT_CORE_SYNOPSIS_CHANGED',
+      failure: { code: 'PROJECT_CORE_SYNOPSIS_CHANGED' },
     })
   })
 
@@ -434,7 +436,7 @@ describe('database controller project context guard', () => {
 
       expect(result).toEqual({
         success: false,
-        errorCode: 'AUTHOR_IMPORT_PREVIEW_STALE',
+        failure: { code: 'AUTHOR_IMPORT_PREVIEW_STALE' },
       })
       expect(mocks.importInspectionConsume).not.toHaveBeenCalled()
       expect(mocks.importRunPrepare).not.toHaveBeenCalled()
@@ -497,7 +499,7 @@ describe('database controller project context guard', () => {
       'C:/projects/A',
     )).resolves.toEqual({
       success: false,
-      errorCode: 'AUTHOR_IMPORT_PREVIEW_STALE',
+      failure: { code: 'AUTHOR_IMPORT_PREVIEW_STALE' },
     })
   })
 
@@ -588,125 +590,31 @@ describe('database controller project context guard', () => {
       'C:/projects/A',
     )).resolves.toEqual({
       success: false,
-      errorCode: 'PROJECT_CONTEXT_CHANGED',
-      error: 'The project was switched or reopened, and this action belonged to the earlier session, so it was rejected. Repeat it in the project that is open now.',
+      failure: { code: 'PROJECT_CONTEXT_CHANGED' },
     })
     expect(mocks.importRunFinalizeParsing).not.toHaveBeenCalled()
   })
 
-  describe('import run failures shown in the import dialog and run card (#474)', () => {
-    const han = /\p{Script=Han}/u
+  describe('导入运行的失败记录只存码与目录键（#942）', () => {
+    const execution = { owner: 'renderer', epoch: 1, expiresAt: 1 }
+    const fail = (failure: unknown) => handler('db:import-run-fail')({}, 'run', 'knowledge', failure, execution, 'C:/projects/A')
 
-    it('explains an author-actionable code in the run language and keeps the code', async () => {
-      mocks.importRunRestart.mockImplementation(() => { throw new Error('IMPORT_RUN_AUTHOR_RESTART_FORBIDDEN') })
-      mocks.importRunGet.mockReturnValue({ locale: 'en-US' })
-      const english = await handler('db:import-run-restart')({}, 'author-run', 'next-run', 'C:/projects/A')
-      expect(english).toEqual({
-        success: false,
-        errorCode: 'IMPORT_RUN_AUTHOR_RESTART_FORBIDDEN',
-        error: 'An author-manuscript import cannot be restarted. Resume the original import to finish publishing and post-processing.',
-      })
-
-      mocks.importRunGet.mockReturnValue({ locale: 'zh-CN' })
-      await expect(handler('db:import-run-restart')({}, 'author-run', 'next-run', 'C:/projects/A')).resolves.toEqual({
-        success: false,
-        errorCode: 'IMPORT_RUN_AUTHOR_RESTART_FORBIDDEN',
-        error: '作者原稿导入不能重新开始。请继续原来的这次导入，完成发布和后处理。',
-      })
+    it('登记码与目录键原样存下', async () => {
+      const record = { code: 'IMPORT_RUN_FAILED', note: { key: 'error.importReferenceChapterNotWritten', params: { number: 3 } } }
+      await fail(record)
+      expect(mocks.importRunFail).toHaveBeenLastCalledWith('run', 'knowledge', record, execution)
     })
 
-    it('gives integrity failures a readable sentence that carries the code for feedback', async () => {
-      mocks.importRunRestart.mockImplementation(() => { throw new Error('IMPORT_RUN_ID_CONFLICT') })
-      mocks.importRunGet.mockReturnValue({ locale: 'en-US' })
-      const result = await handler('db:import-run-restart')({}, 'run', 'next-run', 'C:/projects/A') as { error: string; errorCode: string }
-      expect(result.errorCode).toBe('IMPORT_RUN_ID_CONFLICT')
-      expect(result.error).toBe('The import could not continue because a check failed (IMPORT_RUN_ID_CONFLICT). Try again; if it keeps happening, send us this message.')
-      expect(result.error).not.toMatch(han)
+    it.each([
+      ['没登记的码', { code: 'PRIVATE_DIAGNOSTIC_CODE' }, { code: 'IMPORT_RUN_FAILED' }],
+      ['目录里没有的键', { code: 'IMPORT_INSPECTION_LIMIT', note: { key: 'Chapter 3 could not be written.' } }, { code: 'IMPORT_INSPECTION_LIMIT' }],
+      ['旧渲染端交来的句子', "Error invoking remote method 'kb:import-reference-text': Error: Chapter 3 could not be written.", { code: 'IMPORT_RUN_FAILED' }],
+      ['没登记的码带的目录说明', { code: 'PRIVATE_DIAGNOSTIC_CODE', note: { key: 'error.importReferenceChapterNotWritten', params: { number: 3 } } }, { code: 'IMPORT_RUN_FAILED' }],
+      ['超长的说明参数', { code: 'IMPORT_RUN_FAILED', note: { key: 'error.importBlueprintSyncFailed', params: { start: 1, end: 'x'.repeat(5_000) } } }, { code: 'IMPORT_RUN_FAILED' }],
+    ])('%s不进记录', async (_case, failure, stored) => {
+      await fail(failure)
+      expect(mocks.importRunFail).toHaveBeenLastCalledWith('run', 'knowledge', stored, execution)
     })
-
-    it('does not hand a bare generation-source code to the run card', async () => {
-      mocks.importRunPrepareEffectReceipt.mockImplementationOnce(() => { throw new Error('GENERATION_IMPORT_SLOT_AMBIGUOUS') })
-      mocks.importRunGet.mockReturnValue({ locale: 'en-US' })
-      await expect(handler('db:import-run-effect-receipt-prepare')(
-        {}, { runId: 'run', stage: 'style', batchId: 'done' }, { owner: 'renderer', epoch: 1, expiresAt: 1 }, 'C:/projects/A',
-      )).resolves.toEqual({
-        success: false,
-        errorCode: 'GENERATION_IMPORT_SLOT_AMBIGUOUS',
-        error: 'The import could not continue because a check failed (GENERATION_IMPORT_SLOT_AMBIGUOUS). Try again; if it keeps happening, send us this message.',
-      })
-    })
-
-    it('puts the explanation into the thrown message of read channels', async () => {
-      mocks.importRunGetEffectReceipt.mockImplementation(() => { throw new Error('IMPORT_RUN_RECEIPT_CORRUPT') })
-      mocks.importRunGet.mockReturnValue({ locale: 'en-US' })
-      await expect(handler('db:import-run-effect-receipt-get')({}, 'run', 'style', 'done', 'C:/projects/A'))
-        .rejects.toThrow('The import could not continue because a check failed (IMPORT_RUN_RECEIPT_CORRUPT).')
-    })
-
-    it('uses the requested import language before any run exists', async () => {
-      mocks.importInspectionPeek.mockReturnValueOnce({ chapters: [] })
-      mocks.importInspectionConsume.mockImplementationOnce(() => { throw new Error('IMPORT_INSPECTION_EXPIRED') })
-      await expect(handler('db:import-run-prepare-inspection')(
-        { sender: { id: 8 } },
-        { inspectionId: 'gone', runId: 'new-run', purpose: 'reference', locale: 'en-US' },
-        'C:/projects/A',
-      )).resolves.toEqual({
-        success: false,
-        errorCode: 'IMPORT_INSPECTION_EXPIRED',
-        error: 'The file check has expired. Choose the files again.',
-      })
-      expect(mocks.importRunGet).not.toHaveBeenCalled()
-    })
-
-    it('stores a readable failure reason instead of the IPC wrapper or a bare code', async () => {
-      mocks.importRunGet.mockReturnValue({ locale: 'en-US' })
-      const execution = { owner: 'renderer', epoch: 1, expiresAt: 1 }
-      await handler('db:import-run-fail')(
-        {}, 'run', 'knowledge',
-        "Error invoking remote method 'db:import-run-effect-receipt-get': Error: IMPORT_RUN_EXECUTION_STALE",
-        execution, 'C:/projects/A',
-      )
-      expect(mocks.importRunFail).toHaveBeenLastCalledWith('run', 'knowledge', expect.not.stringMatching(/IPC|remote method|IMPORT_RUN_/), execution)
-      const reason = mocks.importRunFail.mock.lastCall?.[2] as string
-      expect(reason).toMatch(/^This import was taken over by another window/)
-
-      await handler('db:import-run-fail')(
-        {}, 'run', 'knowledge',
-        "Error invoking remote method 'kb:import-reference-text': Error: Chapter 3 could not be written.",
-        execution, 'C:/projects/A',
-      )
-      expect(mocks.importRunFail).toHaveBeenLastCalledWith('run', 'knowledge', 'Chapter 3 could not be written.', execution)
-    })
-  })
-
-  it('returns the repository finalization conflict without flattening its reason', async () => {
-    mocks.importRunFinalizeParsing.mockImplementationOnce(() => {
-      throw new Error('另一个可恢复导入已包含相同来源，请先完成或取消该导入后重试')
-    })
-
-    await expect(handler('db:import-run-finalize-parsing')(
-      {},
-      'parse-run',
-      'C:/projects/A',
-    )).resolves.toMatchObject({
-      success: false,
-      error: expect.stringContaining('另一个可恢复导入已包含相同来源'),
-    })
-    expect(mocks.importRunFinalizeParsing).toHaveBeenCalledWith('parse-run')
-  })
-
-  it('returns durable English finalization guidance without replacing it with the UI locale', async () => {
-    const guidance = 'Another resumable import already contains the same source. Complete or cancel that import, then try again.'
-    mocks.importRunFinalizeParsing.mockImplementationOnce(() => {
-      throw new Error(guidance)
-    })
-
-    await expect(handler('db:import-run-finalize-parsing')(
-      {},
-      'english-parse-run',
-      'C:/projects/A',
-    )).resolves.toEqual({ success: false, error: `Error: ${guidance}` })
-    expect(mocks.importRunFinalizeParsing).toHaveBeenCalledWith('english-parse-run')
   })
 
   it('rejects a stale roster commit before the main-process roster module is reached', async () => {
@@ -848,7 +756,7 @@ describe('database controller project context guard', () => {
 
     expect(result).toMatchObject({
       success: false,
-      error: 'Error: PROJECT_SESSION_REQUIRED',
+      failure: { code: 'PROJECT_SESSION_REQUIRED' },
     })
     expect(mocks.authorRosterCommit).not.toHaveBeenCalled()
   })
@@ -1136,7 +1044,7 @@ describe('database controller project context guard', () => {
       'C:/projects/A',
     )).resolves.toEqual({
       success: false,
-      errorCode: 'FINALIZED_DRAFT_DELETE_REQUIRED',
+      failure: { code: 'FINALIZED_DRAFT_DELETE_REQUIRED' },
     })
     expect(mocks.draftDelete).toHaveBeenCalledWith(1)
   })
@@ -1201,6 +1109,40 @@ describe('database controller project context guard', () => {
     expect(mocks.recoveryResolve).toHaveBeenCalledOnce()
   })
 
+  it('关库前等这本书的在途导出停完，等待期间换了书就不关（#702）', async () => {
+    let stopped!: () => void
+    mocks.stopPortableExports.mockImplementationOnce(() => new Promise<void>(resolve => { stopped = resolve }))
+
+    const closing = handler('db:close')({}, 'C:/projects/A')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(mocks.stopPortableExports).toHaveBeenCalledWith('C:/projects/A')
+    expect(mocks.closeProjectDatabase).not.toHaveBeenCalled()
+    stopped()
+    await expect(closing).resolves.toEqual({ success: true })
+    expect(mocks.closeProjectDatabase).toHaveBeenCalledOnce()
+
+    mocks.closeProjectDatabase.mockClear()
+    mocks.stopPortableExports.mockImplementationOnce(async () => { mocks.currentProjectPath = 'C:/projects/B' })
+    await expect(handler('db:close')({}, 'C:/projects/A')).resolves.toMatchObject({ success: false })
+    expect(mocks.closeProjectDatabase).not.toHaveBeenCalled()
+  })
+
+  it('调用方路径大小写和打开时不同：按当前作品的路径停导出，不按调用方的拼写（#702）', async () => {
+    await expect(handler('db:close')({}, 'c:/PROJECTS/a')).resolves.toEqual({ success: true })
+
+    expect(mocks.stopPortableExports).toHaveBeenCalledWith('C:/projects/A')
+    expect(mocks.closeProjectDatabase).toHaveBeenCalledOnce()
+  })
+
+  it('等导出停完后原会话已失效（同一路径被重新打开）就不关库（#702）', async () => {
+    mocks.stopPortableExports.mockImplementationOnce(async () => {
+      mocks.assertCurrentSession.mockImplementationOnce(() => { throw new Error('PROJECT_SESSION_STALE') })
+    })
+
+    await expect(handler('db:close')({}, 'C:/projects/A')).resolves.toMatchObject({ success: false })
+    expect(mocks.closeProjectDatabase).not.toHaveBeenCalled()
+  })
+
   it('closes only the explicitly matched project database', async () => {
     await expect(handler('db:close')({}, 'C:/projects/A'))
       .resolves.toEqual({ success: true })
@@ -1210,9 +1152,9 @@ describe('database controller project context guard', () => {
     mocks.closeProjectDatabase.mockClear()
     mocks.currentProjectPath = 'C:/projects/B'
     await expect(handler('db:close')({}, 'C:/projects/A'))
-      .resolves.toMatchObject({ success: false, error: 'Error: PROJECT_CONTEXT_CHANGED' })
+      .resolves.toMatchObject({ success: false, failure: { code: 'PROJECT_CONTEXT_CHANGED' } })
     await expect(rawHandler('db:close')({}))
-      .resolves.toMatchObject({ success: false, error: 'Error: PROJECT_SESSION_REQUIRED' })
+      .resolves.toMatchObject({ success: false, failure: { code: 'PROJECT_SESSION_REQUIRED' } })
     expect(mocks.closeProjectDatabase).not.toHaveBeenCalled()
     expect(mocks.invalidateCurrentSession).toHaveBeenCalledOnce()
   })

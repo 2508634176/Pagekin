@@ -1,9 +1,3 @@
-# INSTALL: copy <github-desktop-release-skill-root>/scripts/github-desktop-promotion.mjs
-# and validate-release-profile.mjs verbatim to .release/scripts/ with the same
-# filenames. Vendor both Skill scripts;
-# do not rewrite a project-specific promotion engine. Projects supply only the
-# release profile and qualification acceptance adapters.
-# The fixed verifier runtime below is not the application toolchain.
 name: Promote qualified desktop release
 
 on:
@@ -88,7 +82,11 @@ jobs:
           test "$CONFIRMATION" = "PROMOTE_QUALIFIED_DESKTOP_RELEASE"
           test "$(node --version)" = "v22.23.1"
           test -f "$PROFILE_PATH"
+          [[ "$RELEASE_NOTES_PATH" =~ ^\.release/notes/[A-Za-z0-9._-]+\.md$ ]]
           test -f "$RELEASE_NOTES_PATH"
+          test -s .release/release-notes-footer.md
+          { cat "$RELEASE_NOTES_PATH"; printf '\n\n'; cat .release/release-notes-footer.md; } > release-notes-with-footer.md
+          RELEASE_NOTES_PATH=release-notes-with-footer.md
           test -f .release/scripts/github-desktop-promotion.mjs
           test -f .release/scripts/validate-release-profile.mjs
           node .release/scripts/github-desktop-promotion.mjs verify \

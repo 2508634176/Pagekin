@@ -1,5 +1,7 @@
 import path from 'node:path'
-import type { AppFailure } from '../../src/shared/ipc-channels'
+import type { IpcFailure } from '../../src/shared/failure'
+import { wireNote } from '../../src/i18n/app-errors'
+import { translate } from '../../src/i18n/core'
 import { CANONICAL_PROJECT_DIRECTORY, CANONICAL_PROJECT_DATABASE } from '../../src/shared/project-format'
 
 export const PROJECT_STORAGE_PATH_UNSUPPORTED = 'PROJECT_STORAGE_PATH_UNSUPPORTED' as const
@@ -30,29 +32,29 @@ export interface ProjectStoragePreflightOptions {
   maxNativePathCharacters?: number
 }
 
+const TOO_DEEP_KEYS = {
+  project: 'error.projectPathTooDeepForDatabase',
+  'knowledge-base': 'error.projectPathTooDeepForKnowledgeBase',
+} as const
+
 export class ProjectStoragePreflightError extends Error {
   readonly code = PROJECT_STORAGE_PATH_UNSUPPORTED
 
   constructor(
     readonly projectRootLength: number,
     readonly maxProjectRootLength: number,
-    storage: 'project' | 'knowledge-base',
+    readonly storage: 'project' | 'knowledge-base',
   ) {
-    super(
-      storage === 'project'
-        ? `项目路径过深，打不开项目数据库。请把项目文件夹移到靠近磁盘根目录处（例如 D:\\Novels），路径不超过 ${maxProjectRootLength} 个字符。`
-        : `项目路径过深，知识库不可用，项目内容仍可打开和导出。请把项目文件夹移到靠近磁盘根目录处（例如 D:\\Novels），路径不超过 ${maxProjectRootLength} 个字符。`,
-    )
+    super(translate('zh-CN', TOO_DEEP_KEYS[storage], { max: maxProjectRootLength }))
     this.name = 'ProjectStoragePreflightError'
   }
 }
 
-type ProjectStorageFailure = AppFailure & {
+type ProjectStorageFailure = IpcFailure & {
   errorCode: typeof PROJECT_STORAGE_PATH_UNSUPPORTED
   error: string
 }
 
-/** Accept the local class and Errors crossing a module/realm seam, never plain objects. */
 export function isProjectStoragePreflightError(
   error: unknown,
 ): error is Error & { code: typeof PROJECT_STORAGE_PATH_UNSUPPORTED } {
@@ -65,18 +67,17 @@ export function projectStoragePreflightFailure(
   error: unknown,
 ): ProjectStorageFailure | undefined {
   if (!isProjectStoragePreflightError(error)) return undefined
+  const note = error instanceof ProjectStoragePreflightError
+    ? wireNote(TOO_DEEP_KEYS[error.storage], { max: error.maxProjectRootLength })
+    : undefined
   return {
     success: false,
     errorCode: PROJECT_STORAGE_PATH_UNSUPPORTED,
     error: error.message,
+    failure: { code: PROJECT_STORAGE_PATH_UNSUPPORTED, ...(note ? { note } : {}) },
   }
 }
 
-/**
- * Validate every fixed native-storage leaf before any project write occurs.
- * LanceDB currently has the longest derived path, but keeping the full list
- * here prevents SQLite or registry changes from silently weakening the gate.
- */
 function assertDerivedStoragePathsSupported(
   projectRoot: string,
   relativePaths: readonly string[],
@@ -103,7 +104,6 @@ export function assertProjectStoragePathSupported(
   assertDerivedStoragePathsSupported(projectRoot, PROJECT_KNOWLEDGE_STORAGE_RELATIVE_PATHS, 'knowledge-base', options)
 }
 
-/** Temporary and isolated roots can exceed the final layout length on Windows. */
 export function assertProjectMigrationPathsSupported(projectRoot: string, options: ProjectStoragePreflightOptions = {}): void {
   const migrationRoot = path.win32.join('.ai-novel-migration', `${'0'.repeat(36)}.vector-snapshot`)
   assertDerivedStoragePathsSupported(projectRoot, [

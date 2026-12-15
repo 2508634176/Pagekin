@@ -41,6 +41,7 @@ import { captureGenerationKnowledge } from '../generation-knowledge-source'
 import { GenerationRunRepository, textHash } from '../../repositories/generation-run-repository'
 import { createGenerationRunService, type GenerationRunServiceDependencies } from '../generation-run-service'
 import { createMainGenerationOwner } from '../main-generation-owner'
+import { withReFsHardLinkNames } from './refs-hard-link-fixture'
 import { ModelExecutionLeaseRegistry } from '../model-execution-lease'
 import { buildGenerationSourceBinding, rebuildGenerationSourceBinding } from '../generation-source-binding'
 import { readMainGenerationPolicy } from '../main-generation-plan'
@@ -304,14 +305,13 @@ describe('portable project restore service', () => {
     expect(reopened.success && DraftRepository.getFull(reopened.draftId)).toMatchObject({ status: 'draft', content: trashedBody })
 
     const deleting = await service.delete(f.targetRoot, { draftId: keptDraft, chapterNumber: 3 })
-    // 夹具里这份定稿没有后处理记录，先走旧定稿的人工核对再删。
-    expect(deleting).toMatchObject({ success: false, error: 'CHAPTER_DELETE_LEGACY_KNOWLEDGE_CHECK_REQUIRED' })
+    expect(deleting).toMatchObject({ success: false, failure: { code: 'CHAPTER_DELETE_LEGACY_KNOWLEDGE_CHECK_REQUIRED' } })
     expect(await service.confirmLegacyKnowledgeAbsent(f.targetRoot, 'trash-after-import')).toMatchObject({ success: true, committed: true })
     expect(read()?.originProjectId).toBe(f.sourceProjectId)
     expect(service.listTrash()).toMatchObject({ entries: expect.arrayContaining([
       expect.objectContaining({ deletionId: 'trash-after-import', draftId: keptDraft, restoreMode: 'reopen-as-draft' })]) })
-    expect(await service.restore(f.targetRoot, receipt.targetProjectId, { deletionId: 'trash-after-import', draftId: keptDraft, expectedMode: 'into-gap' }))
-      .toEqual({ success: false, error: 'CHAPTER_RESTORE_MODE_CHANGED' })
+    await expect(service.restore(f.targetRoot, receipt.targetProjectId, { deletionId: 'trash-after-import', draftId: keptDraft, expectedMode: 'into-gap' }))
+      .rejects.toThrow(/^CHAPTER_RESTORE_MODE_CHANGED$/u)
     expect(await service.restore(f.targetRoot, receipt.targetProjectId, { deletionId: 'trash-after-import', draftId: keptDraft, expectedMode: 'reopen-as-draft' }))
       .toMatchObject({ success: true, outcome: 'reopened-as-draft', chapterNumber: 3, created: true })
     expect(read()?.originProjectId).toBe(f.sourceProjectId)
@@ -451,7 +451,7 @@ describe('portable project restore service', () => {
       } finally { db.close() }
 
       expect(fs.readFileSync(path.join(f.targetStorage, avatarPath))).toEqual(f.avatarBytes)
-      expect(JSON.parse(fs.readFileSync(path.join(f.targetStorage, 'prompts', 'draft.json'), 'utf8')))
+      expect(JSON.parse(fs.readFileSync(path.join(f.targetStorage, 'prompts', 'draft.zh-CN.json'), 'utf8')))
         .toMatchObject({ content: '第21章必须承接伤势与旧车站车票。' })
       expect(fs.readFileSync(path.join(f.targetStorage, 'skills', 'roundtrip', 'SKILL.md'), 'utf8'))
         .toContain('保留权威正文与连续性来源。')
@@ -778,6 +778,14 @@ describe('portable project restore service', () => {
     expect(fs.readFileSync(path.join(outside, 'keep.txt'), 'utf8')).toBe('keep')
   })
 
+  it('作者选了不是存档的文件：恢复报存档无效（#702）', async () => {
+    const f = fixture()
+    const notArchive = path.join(f.base, '随便一个文件.ainovel')
+    fs.writeFileSync(notArchive, '这不是存档')
+    await expect(restorePortableProject({ archivePath: notArchive, targetProjectRoot: f.targetRoot }))
+      .rejects.toThrow('PORTABLE_ARCHIVE_INVALID')
+  })
+
   it('has no partial final target before commit and a complete project after commit', async () => {
     const f = await exportedFixture()
     await expect(restorePortableProject({
@@ -826,5 +834,333 @@ describe('portable project restore service', () => {
       } },
     })).rejects.toThrow('PORTABLE_RESTORE_INVALID')
     expect(fs.readFileSync(path.join(staging, 'keep.txt'), 'utf8')).toBe('not-owned')
+  })
+})
+
+const fsError = (code: string, syscall: string, file: string) =>
+  Object.assign(new Error(`${code}: ${syscall} '${file}'`), { code, errno: -1, syscall, path: file })
+
+describe('读不了所选存档（#702）', () => {
+  function emptyRoot(): string {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'err-l2-restore-source-'))
+    roots.push(base)
+    return base
+  }
+
+  it('存档被挪走：交出带存档路径的 ENOENT，不新建副本', async () => {
+    const base = emptyRoot()
+    const archivePath = path.join(base, '挪走了.ainovel')
+    const error = await restorePortableProject({ archivePath, targetProjectRoot: path.join(base, 'restored') })
+      .catch((caught: unknown) => caught)
+
+    expect(error).toMatchObject({ code: 'ENOENT', path: archivePath })
+    expect(fs.readdirSync(base)).toEqual([])
+  })
+
+  it.each([
+    ['哈希前看存档', 'lstatSync', 'EPERM'],
+    ['哈希后解包打开存档', 'openSync', 'EACCES'],
+  ] as const)('%s时 %s 报 %s：交出带存档路径的原错误，不新建副本', async (_label, method, errno) => {
+    const base = emptyRoot()
+    const archivePath = path.join(base, '读不了.ainovel')
+    fs.writeFileSync(archivePath, 'archive')
+    const original = fs[method] as (...args: unknown[]) => unknown
+    vi.spyOn(fs, method).mockImplementation(((file: fs.PathLike, ...rest: unknown[]) => {
+      if (path.resolve(String(file)) === archivePath) throw fsError(errno, method.replace('Sync', ''), archivePath)
+      return original(file, ...rest)
+    }) as never)
+    try {
+      const error = await restorePortableProject({ archivePath, targetProjectRoot: path.join(base, 'restored') })
+        .catch((caught: unknown) => caught)
+      expect(error).toMatchObject({ code: errno, path: archivePath })
+    } finally {
+      vi.restoreAllMocks()
+    }
+    expect(fs.readdirSync(base)).toEqual(['读不了.ainovel'])
+  })
+})
+
+describe('副本装到一半出意外（#702）', () => {
+  it('往副本里放文件时被杀毒软件占着（EBUSY）：恢复失败，但所选位置已经有了副本文件夹', async () => {
+    const f = await exportedFixture()
+    const link = fs.linkSync
+    vi.spyOn(fs, 'linkSync').mockImplementation(((from: fs.PathLike, to: fs.PathLike) => {
+      if (path.basename(String(to)) === 'project.db') throw fsError('EBUSY', 'link', String(to))
+      return link(from, to)
+    }) as typeof fs.linkSync)
+    try {
+      await expect(restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot }))
+        .rejects.toMatchObject({ code: 'EBUSY' })
+    } finally {
+      vi.restoreAllMocks()
+    }
+    expect(fs.existsSync(path.join(f.targetRoot, '.ai-novel'))).toBe(true)
+  })
+
+  it('放最后一个文件 project.json 时磁盘满（ENOSPC）：交出副本里的路径，副本文件夹留下了但没装完', async () => {
+    const f = await exportedFixture()
+    const manifest = path.join(f.targetRoot, '.ai-novel', 'project.json')
+    const link = fs.linkSync
+    vi.spyOn(fs, 'linkSync').mockImplementation(((from: fs.PathLike, to: fs.PathLike) => {
+      if (path.resolve(String(to)) === manifest) throw fsError('ENOSPC', 'link', manifest)
+      return link(from, to)
+    }) as typeof fs.linkSync)
+    try {
+      await expect(restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot }))
+        .rejects.toMatchObject({ code: 'ENOSPC', path: manifest })
+    } finally {
+      vi.restoreAllMocks()
+    }
+    expect(fs.existsSync(path.join(f.targetRoot, '.ai-novel', 'project.db'))).toBe(true)
+    expect(fs.existsSync(manifest)).toBe(false)
+  })
+
+  it('建好副本文件夹后放不进安装标记：报所选位置没法安全写入，副本文件夹已经建了', async () => {
+    const f = await exportedFixture()
+    const marker = path.join(f.targetRoot, '.portable-restore-reservation.json')
+    const link = fs.linkSync
+    vi.spyOn(fs, 'linkSync').mockImplementation(((from: fs.PathLike, to: fs.PathLike) => {
+      if (path.resolve(String(to)) === marker) throw fsError('EPERM', 'link', marker)
+      return link(from, to)
+    }) as typeof fs.linkSync)
+    try {
+      await expect(restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot }))
+        .rejects.toMatchObject({ code: 'PORTABLE_RESTORE_UNSAFE_TARGET' })
+    } finally {
+      vi.restoreAllMocks()
+    }
+    expect(fs.existsSync(f.targetRoot)).toBe(true)
+  })
+})
+
+describe('副本已建好后收尾失败（#702）', () => {
+  it('删安装标记时 EPERM：恢复照常返回已建好的副本，不报失败', async () => {
+    const f = await exportedFixture()
+    const marker = path.join(f.targetRoot, '.portable-restore-reservation.json')
+    const unlink = fs.unlinkSync
+    vi.spyOn(fs, 'unlinkSync').mockImplementation(((file: fs.PathLike) => {
+      if (path.resolve(String(file)) === path.resolve(marker)) {
+        throw Object.assign(new Error(`EPERM: operation not permitted, unlink '${marker}'`), { code: 'EPERM' })
+      }
+      return unlink(file)
+    }) as typeof fs.unlinkSync)
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const receipt = await restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot })
+      expect(receipt.targetProjectRoot).toBe(f.targetRoot)
+      expect(logged).toHaveBeenCalled()
+    } finally {
+      vi.restoreAllMocks()
+    }
+    expect(fs.existsSync(path.join(f.targetRoot, '.ai-novel', 'project.db'))).toBe(true)
+
+    const replay = await restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot })
+    expect(replay.targetProjectId).toBeTruthy()
+    expect(fs.existsSync(marker)).toBe(false)
+  })
+
+  it('删掉安装标记、删安装日志时 EPERM：之后再恢复到同一位置，认出已建好的副本并补清日志', async () => {
+    const f = await exportedFixture()
+    const journal = restoreJournalPath(f.targetRoot)
+    const unlink = fs.unlinkSync
+    vi.spyOn(fs, 'unlinkSync').mockImplementation(((file: fs.PathLike) => {
+      if (path.resolve(String(file)) === path.resolve(journal)) throw fsError('EPERM', 'unlink', journal)
+      return unlink(file)
+    }) as typeof fs.unlinkSync)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    let first: Awaited<ReturnType<typeof restorePortableProject>>
+    try {
+      first = await restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot })
+    } finally {
+      vi.restoreAllMocks()
+    }
+    expect(fs.existsSync(path.join(f.targetRoot, '.portable-restore-reservation.json'))).toBe(false)
+    expect(fs.existsSync(journal)).toBe(true)
+
+    const replay = await restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot })
+    expect(replay.targetProjectId).toBe(first.targetProjectId)
+    expect(fs.existsSync(journal)).toBe(false)
+  })
+
+  it('留着安装日志、没有标记，但那个位置的副本被改过：不认它，日志也不删', async () => {
+    const f = await exportedFixture()
+    const journal = restoreJournalPath(f.targetRoot)
+    const unlink = fs.unlinkSync
+    vi.spyOn(fs, 'unlinkSync').mockImplementation(((file: fs.PathLike) => {
+      if (path.resolve(String(file)) === path.resolve(journal)) throw fsError('EPERM', 'unlink', journal)
+      return unlink(file)
+    }) as typeof fs.unlinkSync)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      await restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot })
+    } finally {
+      vi.restoreAllMocks()
+    }
+    fs.appendFileSync(path.join(f.targetRoot, '.ai-novel', 'project.db'), 'x')
+
+    await expect(restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot }))
+      .rejects.toMatchObject({ code: 'PORTABLE_RESTORE_UNSAFE_TARGET' })
+    expect(fs.existsSync(journal)).toBe(true)
+  })
+})
+
+describe('硬链接在 ReFS 上解析成另一条链接的名字（#1005）', () => {
+  it.each(['existing', 'created'] as const)('照常恢复，装完不留安装标记和安装日志（realpath 报 %s 那条链接）', async reports => {
+    const f = await exportedFixture()
+    const restore = withReFsHardLinkNames(reports)
+    try {
+      const receipt = await restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot })
+      expect(receipt.targetProjectRoot).toBe(f.targetRoot)
+    } finally { restore() }
+    expect(fs.existsSync(path.join(f.targetRoot, '.ai-novel', 'project.json'))).toBe(true)
+    expect(fs.existsSync(path.join(f.targetRoot, '.portable-restore-reservation.json'))).toBe(false)
+    expect(fs.existsSync(restoreJournalPath(f.targetRoot))).toBe(false)
+  })
+
+  it.each(['existing', 'created'] as const)('装到一半中断后续做，先清点到目标文件、后清点到临时链接也能接着装完（realpath 报 %s 那条链接）', async reports => {
+    const f = await exportedFixture()
+    const restore = withReFsHardLinkNames(reports)
+    const readdir = fs.readdirSync
+    const reversed = vi.spyOn(fs, 'readdirSync').mockImplementation(((...args: Parameters<typeof fs.readdirSync>) => {
+      const names = readdir(...args)
+      const key = (entry: unknown) => typeof entry === 'string' ? entry : String((entry as fs.Dirent).name)
+      return Array.isArray(names) ? [...names].sort((x, y) => key(y).localeCompare(key(x), 'en')) : names
+    }) as typeof fs.readdirSync)
+    try {
+      let staging = ''
+      await expect(restorePortableProject({
+        archivePath: f.archive,
+        targetProjectRoot: f.targetRoot,
+        __testHooks: {
+          beforeInstall: value => { staging = value },
+          afterTargetReserved: (journal, target) => {
+            const partialStorage = path.join(target, '.ai-novel')
+            fs.mkdirSync(partialStorage)
+            const token = (JSON.parse(fs.readFileSync(journal, 'utf8')) as { reservationToken: string }).reservationToken
+            const temporary = path.join(partialStorage, `.portable-runtime-freeze.json.portable-restore-${token}.tmp`)
+            fs.copyFileSync(path.join(staging, '.ai-novel', 'portable-runtime-freeze.json'), temporary)
+            fs.linkSync(temporary, path.join(partialStorage, 'portable-runtime-freeze.json'))
+            throw new Error('simulated-crash-with-partial-reservation')
+          },
+        },
+      })).rejects.toThrow('simulated-crash-with-partial-reservation')
+      await restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot })
+    } finally { reversed.mockRestore(); restore() }
+    expect(fs.existsSync(path.join(f.targetRoot, '.ai-novel', 'project.json'))).toBe(true)
+    expect(fs.existsSync(path.join(f.targetRoot, '.portable-restore-reservation.json'))).toBe(false)
+    expect(fs.existsSync(restoreJournalPath(f.targetRoot))).toBe(false)
+  })
+
+  it('装完没收到回执时重放：认出已装好的副本，清掉留下的临时链接', async () => {
+    const f = await exportedFixture()
+    const restore = withReFsHardLinkNames()
+    try {
+      await expect(restorePortableProject({
+        archivePath: f.archive,
+        targetProjectRoot: f.targetRoot,
+        __testHooks: { afterInstallCommitted: target => {
+          const journal = JSON.parse(fs.readFileSync(restoreJournalPath(target), 'utf8')) as { reservationToken: string }
+          const manifest = path.join(target, '.ai-novel', 'project.json')
+          fs.linkSync(manifest, path.join(target, '.ai-novel', `.project.json.portable-restore-${journal.reservationToken}.tmp`))
+          throw new Error('response-lost')
+        } },
+      })).rejects.toThrow('response-lost')
+      await restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot })
+    } finally { restore() }
+    expect(fs.existsSync(path.join(f.targetRoot, '.portable-restore-reservation.json'))).toBe(false)
+    expect(fs.existsSync(restoreJournalPath(f.targetRoot))).toBe(false)
+    expect(fs.readdirSync(path.join(f.targetRoot, '.ai-novel')).some(name => name.endsWith('.tmp'))).toBe(false)
+  })
+
+  it('配对链接所在目录解析到别处：续做时按不安全位置拒绝', async () => {
+    const f = await exportedFixture()
+    const moved = new Map<string, string>()
+    const restore = withReFsHardLinkNames('existing', moved)
+    try {
+      await expect(restorePortableProject({
+        archivePath: f.archive,
+        targetProjectRoot: f.targetRoot,
+        __testHooks: { afterTargetReserved: () => { throw new Error('simulated-crash') } },
+      })).rejects.toThrow('simulated-crash')
+      moved.set(path.resolve(path.dirname(f.targetRoot)), `${f.base}-elsewhere`)
+      await expect(restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot }))
+        .rejects.toMatchObject({ code: 'PORTABLE_RESTORE_UNSAFE_TARGET' })
+    } finally { restore() }
+    expect(fs.existsSync(restoreJournalPath(f.targetRoot))).toBe(true)
+  })
+
+  it('安装标记解析到的不是同一个文件：仍按不安全位置拒绝，不装副本', async () => {
+    const f = await exportedFixture()
+    const realpath = fs.realpathSync.native
+    const marker = path.resolve(f.targetRoot, '.portable-restore-reservation.json')
+    const spy = vi.spyOn(fs.realpathSync, 'native').mockImplementation(((file: fs.PathLike, options?: unknown) =>
+      path.resolve(String(file)) === marker ? realpath(f.archive) : realpath(file, options as fs.EncodingOption)
+    ) as typeof fs.realpathSync.native)
+    try {
+      await expect(restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot }))
+        .rejects.toMatchObject({ code: 'PORTABLE_RESTORE_UNSAFE_TARGET' })
+    } finally { spy.mockRestore() }
+    expect(fs.existsSync(path.join(f.targetRoot, '.ai-novel', 'project.json'))).toBe(false)
+  })
+})
+
+describe('续做时副本里有文件硬链接到项目外（#1007 审查）', () => {
+  async function crashWithOutsideLink(f: Fixture): Promise<string> {
+    const outside = path.join(f.base, 'outside-freeze.json')
+    let staging = ''
+    await expect(restorePortableProject({
+      archivePath: f.archive,
+      targetProjectRoot: f.targetRoot,
+      __testHooks: {
+        beforeInstall: value => { staging = value },
+        afterTargetReserved: (_journal, target) => {
+          const partialStorage = path.join(target, '.ai-novel')
+          fs.mkdirSync(partialStorage)
+          fs.copyFileSync(path.join(staging, '.ai-novel', 'portable-runtime-freeze.json'), outside)
+          fs.linkSync(outside, path.join(partialStorage, 'portable-runtime-freeze.json'))
+          throw new Error('simulated-crash-with-outside-link')
+        },
+      },
+    })).rejects.toThrow('simulated-crash-with-outside-link')
+    return outside
+  }
+
+  it('拒绝续做，项目外的文件不变', async () => {
+    const f = await exportedFixture()
+    const outside = await crashWithOutsideLink(f)
+    const before = fs.readFileSync(outside)
+    await expect(restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot }))
+      .rejects.toMatchObject({ code: 'PORTABLE_RESTORE_UNSAFE_TARGET' })
+    expect(fs.readFileSync(outside)).toEqual(before)
+    expect(fs.existsSync(path.join(f.targetRoot, '.ai-novel', 'project.json'))).toBe(false)
+  })
+
+  it('在 ReFS 上同样拒绝', async () => {
+    const f = await exportedFixture()
+    const restore = withReFsHardLinkNames()
+    try {
+      await crashWithOutsideLink(f)
+      await expect(restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot }))
+        .rejects.toMatchObject({ code: 'PORTABLE_RESTORE_UNSAFE_TARGET' })
+    } finally { restore() }
+    expect(fs.existsSync(path.join(f.targetRoot, '.ai-novel', 'project.json'))).toBe(false)
+  })
+})
+
+describe('装完重放时已装副本里的文件硬链接到项目外（#1007 审查）', () => {
+  it('不认这个副本，安装日志也不删', async () => {
+    const f = await exportedFixture()
+    const outside = path.join(f.base, 'outside-project.json')
+    await expect(restorePortableProject({
+      archivePath: f.archive,
+      targetProjectRoot: f.targetRoot,
+      __testHooks: { afterInstallCommitted: target => {
+        fs.linkSync(path.join(target, '.ai-novel', 'project.json'), outside)
+        throw new Error('response-lost')
+      } },
+    })).rejects.toThrow('response-lost')
+    await expect(restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot }))
+      .rejects.toMatchObject({ code: 'PORTABLE_RESTORE_UNSAFE_TARGET' })
+    expect(fs.existsSync(restoreJournalPath(f.targetRoot))).toBe(true)
   })
 })

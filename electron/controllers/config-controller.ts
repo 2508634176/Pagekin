@@ -1,4 +1,3 @@
-import { app, ipcMain } from 'electron'
 import {
   readJsonFile,
   updateGlobalConfig,
@@ -6,28 +5,26 @@ import {
   DEFAULT_GLOBAL_CONFIG,
 } from '../utils/config-utils'
 import { GlobalConfig } from '../../src/shared/ipc-channels'
-import { mainText } from '../i18n'
+import { handle } from '../ipc/handle'
+import { applyNetworkProxy } from '../network-proxy'
 
 export function registerConfigController() {
-  /** 读取全局配置 */
-  ipcMain.handle('config:get', async () => {
+  handle('config:get', async () => {
     return readJsonFile<GlobalConfig>(GLOBAL_CONFIG_PATH, DEFAULT_GLOBAL_CONFIG)
   })
 
-  /** 保存全局配置 */
-  ipcMain.handle('config:set', async (_event, config: Partial<GlobalConfig>) => {
+  handle('config:set', async (_event, config: Partial<GlobalConfig>) => {
+    let undoProxy: (() => void) | undefined
     try {
-      if (updateGlobalConfig(existing => ({ ...existing, ...config, stageModelIds: existing.stageModelIds }))) return { success: true }
-      return {
-        success: false,
-        error: mainText(
-          app.getLocale(),
-          '全局配置文件已损坏，已拒绝覆盖。请修复或删除应用数据目录里的 config.json 后重试。',
-          'The global config file is damaged, so it was not overwritten. Repair or delete config.json in the app data folder, then try again.',
-        ),
-      }
+      undoProxy = config.proxy && applyNetworkProxy(config.proxy)
+      if (updateGlobalConfig(existing => ({ ...existing, ...config, stageModelIds: existing.stageModelIds, usageStats: existing.usageStats }))) return { success: true }
+      undoProxy?.()
+      return { success: false, failure: { code: 'CONFIG_FILE_DAMAGED' } }
     } catch (error) {
-      return { success: false, error: String(error) }
+      undoProxy?.()
+      if (error instanceof Error && error.message === 'NETWORK_PROXY_INVALID') return { success: false, failure: { code: 'NETWORK_PROXY_INVALID' } }
+      console.error('[Config] 全局配置写入失败:', error)
+      return { success: false, failure: { code: 'CONFIG_WRITE_FAILED' } }
     }
   })
 }

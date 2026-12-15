@@ -8,7 +8,6 @@ import { useUpdateState } from './use-update-state'
 
 const notifiedVersions = new Set<string>()
 
-/** Shows one persistent, app-wide notice for each release discovered in this renderer session. */
 export function UpdateNotifier() {
   const text = useLocaleStore(s => s.text)
   const { state } = useUpdateState()
@@ -37,10 +36,10 @@ export function UpdateNotifier() {
     notifiedVersions.add(version)
     const dismiss = actionToast.show({
       type: 'info',
-      message: text(`发现新版本 v${version}`, `New version v${version} is available`),
+      message: text(`发现新版本 v${version}`, `New version v${version} is available`, `新バージョン v${version} が見つかりました。`),
       duration: 0,
       actions: [{
-        label: text('查看更新', 'View update'),
+        label: text('查看更新', 'View update', '更新を表示'),
         onClick: () => leaveSettingsThen(() => useLayoutStore.getState().setSidebarView('home')),
       }],
     })

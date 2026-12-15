@@ -14,7 +14,7 @@ let host: HTMLDivElement | undefined
 
 function Copy() {
   const text = useLocaleStore(s => s.text)
-  return <p>{text('第 {n} 章', 'Chapter {n}', '第 {n} 話', { n: 3 })}|{text('保存', 'Save')}</p>
+  return <p>{text('第 {n} 章', 'Chapter {n}', '第 {n} 話', { n: 3 })}|{text('保存', 'Save', '保存する')}</p>
 }
 
 afterEach(async () => {
@@ -26,7 +26,7 @@ afterEach(async () => {
   useLocaleStore.setState(initial, true)
 })
 
-it('组件里用 hook 取的 text：日文界面显示写了的日文，没写的显示英文；切回中文、英文照旧', async () => {
+it('组件里用 hook 取的 text：切换界面语言时显示对应的日文、中文和英文', async () => {
   win.aiNovelAPI = { invoke: async () => ({ success: true }), on: () => () => undefined }
   host = document.createElement('div')
   document.body.append(host)
@@ -34,7 +34,7 @@ it('组件里用 hook 取的 text：日文界面显示写了的日文，没写�
   await act(async () => root!.render(<Copy />))
 
   await act(async () => useLocaleStore.getState().setLocale('ja-JP'))
-  expect(host.textContent).toBe('第 3 話|Save')
+  expect(host.textContent).toBe('第 3 話|保存する')
   await act(async () => useLocaleStore.getState().setLocale('zh-CN'))
   expect(host.textContent).toBe('第 3 章|保存')
   await act(async () => useLocaleStore.getState().setLocale('en-US'))

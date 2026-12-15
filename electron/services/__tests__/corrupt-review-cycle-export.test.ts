@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { createRequire } from 'node:module'
 import { closeProjectDatabase, getProjectDb, initProjectDatabase } from '../../database'
@@ -22,7 +22,11 @@ import { DraftRepository } from '../../repositories/draft-repository'
 import { FinalizationRepository } from '../../repositories/finalization-repository'
 import { PostProcessRepository } from '../../repositories/post-process-repository'
 import { ChapterDeletionService } from '../chapter-deletion-service'
+import { GenerationRunRepository } from '../../repositories/generation-run-repository'
 import { exportPortableProject, type ExportPortableProjectInput } from '../project-archive-service'
+import { exportPortableProjectInWorker, type PortableExportWorkerOptions } from '../portable-export-host'
+import { portableExportWorkerForTest, projectSqliteWorkerForTest } from '../../../test/helpers/portable-export-worker'
+import { M12_BLUEPRINT_COLUMNS } from '../../migrations/m12-blueprint-bridge'
 
 
 const Database = createRequire(import.meta.url)('better-sqlite3') as typeof import('better-sqlite3')
@@ -30,6 +34,9 @@ const Database = createRequire(import.meta.url)('better-sqlite3') as typeof impo
 let base = ''
 let projectRoot = ''
 let projectId = ''
+let worker: PortableExportWorkerOptions
+
+beforeAll(async () => { worker = await portableExportWorkerForTest() }, 60_000)
 
 const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest('hex')
 const db = () => getProjectDb()!
@@ -106,6 +113,10 @@ async function archiveRows(archivePath: string): Promise<Record<string, Array<Re
   } finally { archived.close() }
 }
 
+function exportInWorker({ sourceProjectRoot, projectSession, targetArchivePath, attemptParentPath, assertCurrentContext }: ExportPortableProjectInput) {
+  return exportPortableProjectInWorker({ sourceProjectRoot, projectSession, targetArchivePath, attemptParentPath, assertCurrentContext }, worker)
+}
+
 async function exportTo(): Promise<{ archivePath: string; receipt: Awaited<ReturnType<typeof exportPortableProject>> }> {
   const input = exportInput()
   return { archivePath: input.targetArchivePath, receipt: await exportPortableProject(input) }
@@ -124,7 +135,6 @@ function reopen() {
 
 const verifyWholeBook = () => verifySchema(new SqliteSchemaAdapter(db()), getDesktopMigrationRegistry(), CURRENT_DESKTOP_SCHEMA_VERSION)
 
-/** 应用写不出同根多循环（每次首审都建新根），只能用 SQL 把第 2 章并到第 1 章的根下。 */
 function shareRoot() {
   db().exec(`UPDATE generation_runs SET root_action_id='root-review-ch1' WHERE root_action_id='root-review-ch2';
     UPDATE generation_attempts SET root_action_id='root-review-ch1',attempt_json=json_set(attempt_json,'$.rootActionId','root-review-ch1')
@@ -230,12 +240,87 @@ describe('封存的根整根不当证据：引用它的循环留在存档外并�
 
     expect(verifyWholeBook).toThrow('MIGRATION_VERIFICATION_FAILED')
   })
+
+  it('静止的审稿树里一条运行的绑定读不出：打开不封存；导出前的全量进门封存它，导出成功并指明章节，同一会话里读这次生成报记录已损坏', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    reviewedBook({ finalized: true })
+    db().exec(SEALED_ROOT_DAMAGES.find(([label]) => label === '带尝试的兄弟运行读不出')![1])
+    db().prepare("UPDATE generation_roots SET action_json=json_set(action_json,'$.status','paused')").run()
+    const runId = 'run-extra'
+    reopen()
+    const blocked = () => db().prepare("SELECT blocked_code FROM generation_roots WHERE root_action_id='root-review-ch2'").pluck().get()
+    const read = () => new GenerationRunRepository(getProjectDb).get(runId)
+    expect(blocked()).toBeNull()
+    expect(read).toThrow('GENERATION_LEDGER_UNREADABLE')
+
+    const input = exportInput()
+    const receipt = await exportInWorker(input)
+    const archivePath = input.targetArchivePath
+    expect(receipt.omittedReviewCycles).toEqual([{ chapterNumber: 2, chapterTitle: '沉船', inTrash: false }])
+    expect(blocked()).toBe('GENERATION_LEDGER_UNREADABLE')
+    expect(read).toThrow('GENERATION_LEDGER_UNREADABLE')
+    const restoredRoot = path.join(base, 'restored')
+    await restorePortableProject({ archivePath, targetProjectRoot: restoredRoot })
+    const restored = new Database(path.join(restoredRoot, CANONICAL_PROJECT_DIRECTORY, CANONICAL_PROJECT_DATABASE), { readonly: true })
+    try {
+      expect(inspectM03ReviewCycles(restored)).toEqual({ structureOk: true, unprovable: [] })
+      expect(restored.prepare('SELECT COUNT(*) FROM review_cycles').pluck().get()).toBe(1)
+    } finally { restored.close() }
+  })
+
+  it.each([
+    ['目标在作品目录内', 'PORTABLE_TARGET_INSIDE_SOURCE', (input: ExportPortableProjectInput) => ({ ...input, targetArchivePath: path.join(projectRoot, 'backup.ainovel') })],
+    ['会话已不是当前作品', 'PORTABLE_CONTEXT_INVALID', (input: ExportPortableProjectInput) => ({ ...input, assertCurrentContext: () => false })],
+    ['会话的作品号与目录里的作品不符', 'PORTABLE_CONTEXT_INVALID', (input: ExportPortableProjectInput) => ({ ...input, projectSession: { ...input.projectSession, projectId: 'other-book' } })],
+    ['目标文件已存在', 'PORTABLE_ARCHIVE_TARGET_EXISTS', (input: ExportPortableProjectInput) => { fs.writeFileSync(input.targetArchivePath, 'old'); return input }],
+  ] as const)('%s：导出被拒，静止树里读不出的绑定不被封存', async (_label, code, reject) => {
+    reviewedBook({ finalized: true })
+    db().exec(SEALED_ROOT_DAMAGES.find(([label]) => label === '带尝试的兄弟运行读不出')![1])
+    db().prepare("UPDATE generation_roots SET action_json=json_set(action_json,'$.status','paused')").run()
+    reopen()
+    const blocked = () => db().prepare("SELECT blocked_code FROM generation_roots WHERE root_action_id='root-review-ch2'").pluck().get()
+
+    await expect(exportInWorker(reject(exportInput()))).rejects.toThrow(code)
+    expect(blocked()).toBeNull()
+    expect(fs.readdirSync(base).filter(name => name.startsWith('.pe-'))).toEqual([])
+  })
 })
 
 describe('有坏审修循环的书照常导出，坏循环留在存档外并指明章节（ADR-0029，#702）', () => {
   it('对照：两章都完好时照常导出，结果里没有省略清单', async () => {
     reviewedBook({ finalized: true })
     expect(await exportPortableProject(exportInput())).not.toHaveProperty('omittedReviewCycles')
+  })
+
+  it('取消过又重新点过修稿的审修循环：导出、恢复都不丢（#1300）', async () => {
+    reviewedBook({ finalized: true })
+    db().prepare("UPDATE generation_roots SET budget_json=json_set(budget_json,'$.maxPhysicalRequests',32)").run()
+    const repository = new GenerationRunRepository(() => db())
+    const review = repository.get(db().prepare("SELECT run_id FROM generation_attempts WHERE attempt_id='attempt-review-ch1'").pluck().get() as string)
+    repository.pause(review.rootActionId, true)
+    const { binding } = review
+    const reopened = repository.open({ ...binding, sourceManifest: { operation: 'refine-from-review' }, operation: 'refine-from-review',
+      uiActionNonce: 'again', frozenInputHash: sha256('again'), budget: repository.budget(review.rootActionId).policy,
+      parentRootActionId: review.rootActionId, reopenParent: true })
+    expect(repository.budget(review.rootActionId).root.status).toBe('active')
+    expect([repository.get(review.runId).status, reopened.status]).toEqual(['cancelled', 'running'])
+
+    const { archivePath, receipt } = await exportTo()
+    expect(receipt.omittedReviewCycles).toBeUndefined()
+    const restoredRoot = path.join(base, 'restored')
+    await restorePortableProject({ archivePath, targetProjectRoot: restoredRoot })
+    const restored = new Database(path.join(restoredRoot, CANONICAL_PROJECT_DIRECTORY, CANONICAL_PROJECT_DATABASE), { readonly: true })
+    try {
+      expect(inspectM03ReviewCycles(restored)).toEqual({ structureOk: true, unprovable: [] })
+      expect(restored.prepare('SELECT COUNT(*) FROM review_cycles').pluck().get()).toBe(2)
+    } finally { restored.close() }
+  })
+
+  it('完好的书经 worker 导出：源库内容不变，结果里没有省略清单', async () => {
+    reviewedBook({ finalized: true })
+    const before = readSqliteContentIdentity(databasePath())
+    expect(await exportInWorker(exportInput())).not.toHaveProperty('omittedReviewCycles')
+    expect(readSqliteContentIdentity(databasePath())).toEqual(before)
   })
 
   it('定稿章的循环坏了：导出成功、源库不变，存档里只少这条循环的证据行，其余逐行与先删掉这条循环的同一本书一致', async () => {
@@ -411,7 +496,7 @@ describe('有坏审修循环的书照常导出，坏循环留在存档外并指�
     const items = reviewedBook({ finalized: true })
     breakReviewProof(db(), items[1]!)
     const reopened = FinalizationRepository.reopen({ chapterNumber: 2 })
-    if (!reopened.success) throw new Error(reopened.error)
+    if (!reopened.success) throw new Error(reopened.failure?.code)
     finalize(reopened.draftId, 2, '暗礁')
     expect(db().prepare('SELECT status FROM drafts_all WHERE id=?').pluck().get(items[1]!.seeded.draftId)).toBe('superseded')
     await expect(trashService().delete(projectRoot, { draftId: reopened.draftId, chapterNumber: 2 }))
@@ -567,14 +652,31 @@ describe('有坏审修循环的书照常导出，坏循环留在存档外并指�
 })
 
 describe('升级通道放行已有的坏循环，不放行新弄坏的（ADR-0029，#702）', () => {
+  const dropBlueprintBridge = M12_BLUEPRINT_COLUMNS.map(column => `ALTER TABLE blueprints DROP COLUMN ${column};`).join(' ')
   function downgradeToV9() {
     closeProjectDatabase()
     const raw = new Database(databasePath())
     try {
-      raw.exec('DROP INDEX idx_annotation_history_draft; DROP TABLE annotation_history; ALTER TABLE project_core DROP COLUMN ai_sources')
+      raw.exec(`DROP INDEX idx_annotation_history_draft; DROP TABLE annotation_history; ALTER TABLE project_core DROP COLUMN ai_sources; ${dropBlueprintBridge}`)
       raw.pragma('user_version = 9')
     } finally { raw.close() }
   }
+
+  it.each([
+    ['没有坏循环', false],
+    ['有坏循环', true],
+  ])('%s的 v11 书打开时升到 13，验不过的循环集合不变', (_label, broken) => {
+    const items = reviewedBook({ finalized: true })
+    if (broken) breakReviewProof(db(), items[1]!)
+    const before = [...unprovableReviewCycleIds(db())]
+    closeProjectDatabase()
+    const raw = new Database(databasePath())
+    try { raw.exec(dropBlueprintBridge); raw.pragma('user_version = 11') } finally { raw.close() }
+
+    initProjectDatabase(projectRoot)
+    expect(db().pragma('user_version', { simple: true })).toBe(13)
+    expect([...unprovableReviewCycleIds(db())]).toEqual(before)
+  })
 
   it('有坏循环的 v9 书打开时升级成功，验不过的循环集合不变', () => {
     const items = reviewedBook({ finalized: true })
@@ -626,15 +728,51 @@ describe('升级通道放行已有的坏循环，不放行新弄坏的（ADR-002
   it.each([
     ['当前版本', false],
     ['v9', true],
-  ])('书库卡片读有坏循环的%s书：照常显示', (_label, older) => {
+  ])('书库卡片读有坏循环的%s书：照常显示', async (_label, older) => {
     const items = reviewedBook({ finalized: true })
     breakReviewProof(db(), items[1]!)
     db().prepare("INSERT INTO project_core(id,project_name) VALUES('main','雾港')").run()
     if (older) downgradeToV9()
     else closeProjectDatabase()
-    const service = new ProjectPeekService({ scratchRoot: path.join(base, 'peek') })
+    const service = new ProjectPeekService({ scratchRoot: path.join(base, 'peek'), worker: await projectSqliteWorkerForTest() })
     const capability = service.issueCapability(projectRoot)!
 
-    expect(service.peek(capability.capabilityId)).toMatchObject({ state: 'ready', finalizedChapters: 2 })
+    expect(await service.peek(capability.capabilityId)).toMatchObject({ state: 'ready', finalizedChapters: 2 })
+  })
+})
+
+describe('审修证明的各读取方：读不出时作者看到的结果不变（#702 PR 1a）', () => {
+  const reviewRunOf = (item: { seeded: { call: { rootActionId: string } } }) => db().prepare(`SELECT run_id FROM generation_attempts
+    WHERE root_action_id=? AND json_extract(usage_receipt_json,'$.reviewRevisionEffect.kind')='review'`).pluck().get(item.seeded.call.rootActionId) as string
+  const editBinding = (runId: string, path: string, value: unknown) => db().prepare(
+    'UPDATE generation_runs SET binding_json=json_set(binding_json,?,json(?)) WHERE run_id=?').run(path, JSON.stringify(value), runId)
+
+  it('M03：已保存审稿的上下文哈希对不上，这条循环验不过；冻结的来源还在，导出省略它时照样指明第 2 章', async () => {
+    const items = reviewedBook({ finalized: true })
+    editBinding(reviewRunOf(items[1]!), '$.sourceManifest.reviewRevisionContextHash', sha256('别的上下文'))
+
+    expect(unprovableReviewCycleIds(db())).toEqual(new Set([cycleOf(items[1]!)]))
+    expect(await omittedOnExport()).toEqual([{ chapterNumber: 2, chapterTitle: '沉船', inTrash: false }])
+  })
+
+  it('M03：已保存审稿的作者输入副本与上下文对不上，这条循环验不过', () => {
+    const items = reviewedBook({ finalized: true })
+    editBinding(reviewRunOf(items[1]!), '$.sourceManifest.authorInputs', [{ id: 'review-revision-context', text: '{}' }])
+
+    expect(unprovableReviewCycleIds(db())).toEqual(new Set([cycleOf(items[1]!)]))
+  })
+
+  it.each([
+    ['读得出', null, 'exported'],
+    ['的上下文哈希对不上', '$.sourceManifest.reviewRevisionContextHash', expect.objectContaining({ code: 'PORTABLE_UNSAFE_PROJECTION' })],
+    ['的作者输入副本对不上', '$.sourceManifest.authorInputs[0].text', expect.objectContaining({ code: 'PORTABLE_UNSAFE_PROJECTION' })],
+  ])('导出：没保存的审稿运行证明%s时，整本导出的结果', async (_label, path, outcome) => {
+    const items = reviewedBook({ finalized: true })
+    db().prepare(`INSERT INTO generation_runs(run_id,root_action_id,binding_json,status,created_at_ms,open_key)
+      SELECT 'run-unsaved',root_action_id,binding_json,status,created_at_ms,'open-unsaved' FROM generation_runs WHERE run_id=?`)
+      .run(reviewRunOf(items[0]!))
+    if (path) editBinding('run-unsaved', path, sha256('别的上下文'))
+
+    expect(await exportBook()).toEqual(outcome)
   })
 })

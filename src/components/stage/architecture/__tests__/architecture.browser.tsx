@@ -48,7 +48,6 @@ const click = async (name: string | RegExp) => {
   await act(async () => target!.click())
 }
 const primary = () => host!.querySelector('.arch-header .pi-btn--primary')?.textContent
-/** 启动的工作流只含勾选的那几节，步骤 key 就是实际交给后台的节。 */
 let started: ReturnType<typeof vi.fn<(definition: { steps: { key: string }[] }) => Promise<string>>>
 const launchedSteps = () => started.mock.calls.map(([definition]) => definition.steps.map(step => step.key))
 const writes = () => invoke.mock.calls.filter(([channel]) => channel === 'db:project-core-update')
@@ -58,12 +57,10 @@ function filledSpine(filled: readonly string[]) {
   useStageStore.setState({ work: { session, architecture, blueprints: [] } })
 }
 
-/** 按章写好的大纲正文，与主进程逐章生成的格式相同。 */
 const outlineBody = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, index) => from + index)
   .map(n => `## 第${n}章：第${n}盏灯\n林舟在第${n}站认出一位失踪者的座位。`).join('\n\n')
 const OUTLINE_SOURCE = { totalChapters: 24, writingLanguage: 'zh-CN' as const }
 
-/** 已有第 1–16 章大纲（全书 24 章），分批检查点可用。 */
 function seedPartialOutline() {
   const body = outlineBody(1, 16)
   core = { ...core, synopsis: renderPlotOutlineSynopsis(body, 16, OUTLINE_SOURCE) }
@@ -195,7 +192,6 @@ describe('架构阶段', () => {
     await act(async () => useCharacterStore.setState({ rosterRevision: 2 }))
     await vi.waitFor(() => expect(rosterReads()).toBe(afterOpen + 1))
     expect(invoke.mock.calls.some(([channel]) => channel === 'legacy-roster:read-source')).toBe(false)
-    // 名单快照换了不必再读一遍另三节：打开时一轮，重读名单后也不加。
     expect(invoke.mock.calls.filter(([channel]) => channel === 'db:project-core-get')).toHaveLength(1)
     expect(started).not.toHaveBeenCalled()
   })
@@ -236,7 +232,6 @@ describe('架构阶段', () => {
 
   it.each([
     ['第 7 章请求前被拒', { kind: 'request', chapterNumber: 7, attempt: 'normal' }, [6]],
-    // 最后一章生成完、候选已齐，正式保存时被来源检查拒绝：检查点仍记着本批未完成，同样只能重新生成。
     ['第 10 章生成完、正式保存被拒', { kind: 'complete' }, [6, 7, 8, 9, 10]],
   ] as const)('第 6–10 章那批途中改了模型（%s）、恢复稿写回被封锁：提示只能查看或复制并从第 6 章重新生成，按钮直接打开从第 6 章起的对话框', async (_case, cursor, completeChapters) => {
     const body = outlineBody(1, 5)
@@ -250,7 +245,7 @@ describe('架构阶段', () => {
     await render()
     const outline = host!.querySelector('[data-section="synopsis"]')!
     expect(outline.textContent).not.toContain('续写从停下的地方')
-    expect(outline.textContent).toContain('只能查看或复制。请从第 6 章重新生成情节大纲')
+    expect(outline.textContent).toContain('只能查看或复制。请从第 6 章重来')
     const restart = [...outline.querySelectorAll('button')].find(item => item.textContent === '从第 6 章重新生成')
     expect(restart?.className).toContain('pi-btn--secondary')
     expect([...outline.querySelectorAll('button')].find(item => item.textContent === '查看恢复稿')?.className).toContain('pi-btn--text')
@@ -279,7 +274,7 @@ describe('架构阶段', () => {
     await render()
     const outline = host!.querySelector('[data-section="synopsis"]')!
     expect(outline.querySelector('.arch-badge')?.textContent).toBe('不完整')
-    expect(outline.textContent).toContain('大纲末尾还留着分批生成的说明，但正文已和它对不上（可能手动改过）。')
+    expect(outline.textContent).toContain('大纲里的分批说明和正文对不上，续写用不了。')
     expect(host!.querySelector('.arch-progress')?.textContent).toBe(' · 3 / 4 已确认')
     expect(primary()).toBe('继续生成架构')
   })
@@ -345,7 +340,7 @@ describe('架构阶段', () => {
 
     await range(20, 24)
     expect(mark('synopsis')).toBe('范围无效')
-    expect(issue()).toContain('请从第 17 章续写')
+    expect(issue()).toContain('请从第 17 章或更早开始')
     expect(submit().disabled).toBe(true)
     await act(async () => submit().click())
     expect(started).not.toHaveBeenCalled()
@@ -410,7 +405,7 @@ describe('架构阶段', () => {
     await openOutlineRegenerate()
     await range(3, 5)
     expect(mark('synopsis')).toBe('范围无效')
-    expect(issue()).toBe('已有大纲的章节没按章号排列，按范围重写会打乱其他章。请先把章节按章号排好。')
+    expect(issue()).toBe('大纲的章节顺序不对，请先按章号排好。')
     expect(effect()).toBeNull()
     expect(submit().disabled).toBe(true)
   })
@@ -422,7 +417,7 @@ describe('架构阶段', () => {
     await openOutlineRegenerate()
     await range(4, 5)
     expect(mark('synopsis')).toBe('范围无效')
-    expect(issue()).toBe('已有大纲里第 2 章出现了不止一次，按范围重写会打乱其他章。请先删掉或改正重复的那一章。')
+    expect(issue()).toBe('大纲里第 2 章重复了，请先删掉多余的。')
     expect(submit().disabled).toBe(true)
   })
 
@@ -451,8 +446,8 @@ describe('架构阶段', () => {
   })
 
   it.each([
-    ['第 0 章出现两次（0、1、2、0）', [0, 1, 2, 0], '已有大纲里第 0 章出现了不止一次，按范围重写会打乱其他章。请先删掉或改正重复的那一章。'],
-    ['第 0 章不在最前（1、0、2）', [1, 0, 2], '已有大纲的章节没按章号排列，按范围重写会打乱其他章。请先把章节按章号排好。'],
+    ['第 0 章出现两次（0、1、2、0）', [0, 1, 2, 0], '大纲里第 0 章重复了，请先删掉多余的。'],
+    ['第 0 章不在最前（1、0、2）', [1, 0, 2], '大纲的章节顺序不对，请先按章号排好。'],
   ])('%s选第 3–4 章：判无效并说明原因', async (_, order, expected) => {
     const body = order.map(n => n === 0 ? PROLOGUE : outlineBody(n, n)).join('\n\n')
     core = { ...core, synopsis: renderPlotOutlineSynopsis(body, 2, OUTLINE_SOURCE) }
@@ -466,7 +461,6 @@ describe('架构阶段', () => {
 
   it('有一批被打断时，范围仍按数据库里的正式大纲判定，不看检查点的进度', async () => {
     seedPartialOutline()
-    // 重写第 1–5 章的那一批被打断：检查点记的进度是开跑前的 0，正式大纲仍是第 1–16 章。
     partial = {
       synopsis_protocol: PLOT_OUTLINE_PROTOCOL, synopsis_incomplete: true, synopsis_covered_to: 0, synopsis_range: { from: 1, to: 5 },
       synopsis_generation_handle: { projectId: session.projectId, epoch: session.leaseId, rootActionId: 'root', runId: 'run' },
@@ -557,6 +551,41 @@ describe('架构阶段', () => {
     expect(shown()).toEqual(['编辑', '「故事前提」的更多操作'])
     await act(async () => release())
     await vi.waitFor(() => expect(host!.querySelector('.arch-page[data-loading]')).toBeNull())
+  })
+
+  it('连着刷新两次状态、先发的那次读取后回来：摘要是后一次读到的前提', async () => {
+    filledSpine(['premise'])
+    await render()
+    const summary = () => host!.querySelector('[data-section="premise"] .arch-section-summary')?.textContent
+    let release!: () => void
+    const held = new Promise<void>(resolve => { release = resolve })
+    const older = { ...core, premise: '旧前提：守夜人把末班车的钟拨慢了一刻。'.repeat(2) }
+    const answer = invoke.getMockImplementation()!
+    let phase: 'first' | 'second' | 'after' = 'first'
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'db:project-core-get') {
+        if (phase === 'after') return new Promise(() => {})
+        if (phase === 'first') {
+          await held
+          return older
+        }
+      }
+      return answer(channel, ...args)
+    })
+    await click('架构的更多操作')
+    await click('刷新状态')
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)) })
+    phase = 'second'
+    core = { ...core, premise: '新前提：林舟在雾里听见第二声汽笛。'.repeat(2) }
+    await click('架构的更多操作')
+    await click('刷新状态')
+    await vi.waitFor(() => expect(summary()).toContain('新前提'))
+
+    phase = 'after'
+    await act(async () => release())
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+
+    expect(summary()).toContain('新前提')
   })
 
   it('四节状态读取失败时动作区照常显示并可聚焦，页头停在加载态、主按钮不可用', async () => {
@@ -667,7 +696,7 @@ ${LONG_PROLOGUE}` }
       expect(effect()).toBe('接在序章之后写第 1–5 章，序章不动。')
       await range(2, 3)
       expect(mark('synopsis')).toBe('范围无效')
-      expect(issue()).toBe('已有大纲只有序章，不能跳到第 2 章开始。请从第 1 章起生成，序章会原样保留。')
+      expect(issue()).toBe('大纲只有序章，请从第 1 章生成。序章会保留。')
       expect(issue()).not.toContain('1–0')
       expect(submit().disabled).toBe(true)
     })
@@ -752,7 +781,6 @@ describe('架构页开着时在运行侧页放弃大纲恢复稿（#608）', () 
       const open = (recoveryContext?.planningDraft as { standing: string } | undefined)?.standing === 'open'
       if (channel === 'generation:list-recovery') return { planning: open ? [recoveryContext] : [], editors: [], reviews: [], drafts: [], batches: [], partial: false }
       if (channel === 'generation:set-recovery-abandoned') {
-        // 主进程收到请求就同步记下放弃，回复晚一点才到渲染端。
         if (!dismissalFails) recoveryContext = { ...recoveryContext, planningDraft: { requestedRange: { from: 6, to: 10 }, createdAtMs: 1, standing: 'dismissed' } }
         return new Promise<void>((resolve, reject) => { reply = { resolve, reject } })
       }
@@ -832,7 +860,7 @@ describe('架构页打开大纲恢复稿时读取失败（#608）', () => {
     })
     await act(async () => edit.click())
     await vi.waitFor(() => expect([...document.querySelectorAll('.pi-toast')].map(toast => toast.textContent))
-      .toContain('恢复稿还在，但没能打开读取时出错。请再点一次「编辑恢复稿」。'))
+      .toContain('恢复稿还在，没能打开请再点一次「编辑恢复稿」。'))
     expect(useEditorStore.getState().tabs.filter(tab => tab.planningRecovery)).toEqual([])
   })
 })
@@ -873,7 +901,6 @@ describe('架构页一次刷新里恢复稿刚好变成不再给作者（#608）
     let previous = ''
     invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
       if (channel === 'generation:read-context') {
-        // 紧接着的第二次读取返回 superseded，模拟刷新中途恢复稿被补齐。
         const repeated = previous === channel
         previous = channel
         return context(repeated ? 'superseded' : 'open')

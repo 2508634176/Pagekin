@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { page, userEvent } from 'vitest/browser'
@@ -18,8 +18,11 @@ import { useStageStore, type StageSheet } from '../../../../stores/navigation/st
 import { useProjectStore } from '../../../../stores/project-store'
 import { useWorkflowStore, type WorkflowRun } from '../../../../stores/workflow-store'
 import RunSheet from '../RunSheet'
+import { toast } from '../../../ui/Toast'
 import { createProjectArchTabId } from '../../../editor/arch-file-refresh-policy'
 import { globalEventBus } from '../../../../shared/event-bus'
+import { failureOf, note, type Failure } from '../../../../shared/failure'
+import { catalogNote } from '../../../../i18n/app-errors'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -43,7 +46,7 @@ function run(id: string, status: WorkflowRun['status'], extra: Partial<WorkflowR
   return {
     id, projectPath: session.projectPath, projectSession: session, status, title: `第 ${id} 章 · 写稿`, currentStepIndex: 0,
     uiLocale: 'zh-CN', writingLanguage: 'zh-CN', type: 'chapter_creation', createdAt: '2026-10-12T08:10:00.000Z',
-    steps: [{ id: `${id}-write`, name: '写稿', description: '', status: status === 'completed' ? 'completed' : 'running', progress: 40, logs: [],
+    steps: [{ id: `${id}-write`, name: { key: 'chapter.draft' }, description: '', status: status === 'completed' ? 'completed' : 'running', progress: 40, logs: [],
       result: '林岚沿着旧港的石阶往下走。' }],
     ...extra,
   } as WorkflowRun
@@ -108,12 +111,43 @@ afterEach(async () => {
   await act(async () => root?.unmount())
   host?.remove()
   setActiveProjectSessionContext(null)
-  localStorage.removeItem(`pagekin:run-recovery-hidden:${session.projectId}`)
   for (const restore of restores) restore()
   vi.restoreAllMocks()
 })
 
 describe('运行侧页', () => {
+  it.each([
+    ['en-US', 'en-US', 'Continue plot outline'],
+    ['ja-JP', 'en-US', 'プロットアウトラインの生成を続ける'],
+    ['ja-JP', 'zh-CN', '继续生成情节大纲'],
+  ] as const)('%s 界面、%s 运行的续写按钮与中断说明中的动作一致', async (interfaceLocale, runLocale, name) => {
+    useLocaleStore.setState({ interfaceLocale, locale: 'en-US' })
+    const outline = run('outline', 'failed', {
+      type: 'architecture_generation', uiLocale: runLocale,
+      failure: { recovery: 'resume-plot-outline', note: note('点「继续生成情节大纲」接着写第 1–3 章。', 'Click “Continue plot outline” to finish chapters 1-3; if the batch is too large, first choose a smaller per-batch range in “Generate story architecture”.', '「プロットアウトラインの生成を続ける」を押して、第1章から第3章までの続きを書いてください。') },
+    })
+    useWorkflowStore.setState({ history: [outline] })
+    await render({ kind: 'run', tab: 'history', runId: outline.id })
+    const reason = host!.querySelector('.pi-notice-text p')!.textContent!
+    expect(reason).toContain(runLocale === 'en-US' && interfaceLocale === 'en-US' ? `“${name}”` : `「${name}」`)
+    expect(page.getByRole('button', { name, exact: true }).elements()).toHaveLength(1)
+  })
+
+  it('日文界面里续写没开始，提示也用日文', async () => {
+    useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
+    const shown = vi.spyOn(toast, 'error').mockImplementation(() => {})
+    const outline = run('outline', 'failed', {
+      type: 'architecture_generation', uiLocale: 'en-US',
+      failure: { recovery: 'resume-plot-outline', note: note('点「继续生成情节大纲」。', 'Click “Continue plot outline”.', '「プロットアウトラインの生成を続ける」を押してください。') },
+    })
+    useWorkflowStore.setState({ history: [outline], startWorkflow: async () => { throw new Error('') } })
+    await render({ kind: 'run', tab: 'history', runId: outline.id })
+    await act(async () => button('プロットアウトラインの生成を続ける')!.click())
+    await vi.waitFor(() => expect(shown).toHaveBeenCalledOnce())
+    expect(shown.mock.calls[0][0]).toMatch(/[ぁ-ん]/u)
+    expect(shown.mock.calls[0][0]).not.toContain('Failed to start')
+  })
+
   it('三个分页：进行中看运行，历史列出结束的运行并展开看步骤，诊断是宽版', async () => {
     useWorkflowStore.setState({ activeRuns: [run('4', 'running')], history: [run('3', 'completed', { completedAt: '2026-10-12T08:00:00.000Z' })] })
     await render()
@@ -137,6 +171,42 @@ describe('运行侧页', () => {
     expect(host!.querySelector('[aria-label="调用统计"]')?.textContent).toContain('1.5万')
     expect(button('复制安全诊断')).toBeTruthy()
     expect(host!.textContent).not.toMatch(/token/i)
+  })
+
+  it('大纲保存被来源检查拒绝：失败卡说明原因并只给「打开架构页」，不露错误码', async () => {
+    const reason = '设定或模型改过，没保存。写好的在恢复稿，请从第 6 章重来。'
+    const failure: Failure = { code: 'GENERATION_SOURCE_CHANGED', note: note(reason, 'The source changed before saving.', '保存前に元のデータが変更されました。'), recovery: 'restart-plot-outline' }
+    useWorkflowStore.setState({ activeRuns: [run('大纲', 'failed', { type: 'architecture_generation', title: '生成故事架构', failure,
+      steps: [{ id: 'synopsis', name: { key: 'architecture.synopsis' }, status: 'failed', progress: 0, logs: [], failure }] })] })
+    await render()
+    const card = host!.querySelector('article')!
+    expect(button('打开架构页')).toBeTruthy()
+    expect(button('继续生成情节大纲')).toBeUndefined()
+    expect(card.textContent).not.toMatch(/错误码|GENERATION_SOURCE_CHANGED/)
+  })
+
+  it.each<[Locale]>([['zh-CN'], ['en-US']])('步骤失败带着主进程的通用码：展开后按运行的语言显示说明，不露码（界面 %s）', async locale => {
+    const failure = failureOf("Error invoking remote method 'kb:backfill-vectors': Error: IPC_HANDLER_FAILED")
+    useWorkflowStore.setState({ activeRuns: [run('检索', 'failed', { title: '重建检索', failure,
+      steps: [{ id: 'backfill', name: { key: 'chapter.draft' }, status: 'failed', progress: 0, logs: [], failure }] })] })
+    useLocaleStore.setState({ locale })
+    await render()
+    const row = host!.querySelector<HTMLButtonElement>('.run-step-row')!
+    if (row.getAttribute('aria-expanded') !== 'true') await act(async () => row.click())
+    expect(host!.querySelector('.run-step-error')?.textContent).toBe('没有完成，出了意外问题。请再试，还不行请反馈给我们。')
+    expect(host!.querySelector('article')!.textContent).not.toContain('IPC_HANDLER_FAILED')
+  })
+
+  it('写正文时代理连不上：失败带 NETWORK_ERROR 码，步骤报错和失败提示都保留代理说明', async () => {
+    const failure: Failure = { code: 'NETWORK_ERROR', note: catalogNote('error.proxyUnreachable') }
+    const error = '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。'
+    useWorkflowStore.setState({ activeRuns: [run('5', 'failed', { failure,
+      steps: [{ id: '5-write', name: { key: 'chapter.draft' }, status: 'failed', progress: 0, logs: [], failure }] })] })
+    await render()
+    const row = host!.querySelector<HTMLButtonElement>('.run-step-row')!
+    if (row.getAttribute('aria-expanded') !== 'true') await act(async () => row.click())
+    expect(host!.querySelector('.run-step-error')?.textContent).toBe(error)
+    expect(host!.querySelector('article .pi-notice')?.textContent).toContain(error)
   })
 
   it('要看的运行已结束时直接在历史里展开它', async () => {
@@ -164,11 +234,11 @@ describe('运行侧页', () => {
   ] as const)('作者取消的运行标为已取消，不显示成失败（%s）', async (locale, label, failure) => {
     useLocaleStore.setState({ locale })
     const cancelled = run('4', 'cancelled', {
-      type: 'batch_generate', title: '批量草稿待审 · 第 3 至 4 章', uiLocale: locale, error: locale === 'en-US' ? 'Workflow was cancelled.' : '工作流已取消',
+      type: 'batch_generate', title: '批量草稿待审 · 第 3 至 4 章', uiLocale: locale, failure: { note: note('工作流已取消', 'Workflow was cancelled.', 'ワークフローをキャンセルしました。') },
       completedAt: '2026-10-12T08:20:00.000Z',
       steps: [
-        { id: 'c3', name: '第 3 章 · 生成草稿待审', description: '', status: 'completed', logs: [], startedAt: '2026-10-12T08:10:00.000Z', completedAt: '2026-10-12T08:15:00.000Z' },
-        { id: 'c4', name: '第 4 章 · 生成草稿待审', description: '', status: 'pending', logs: [] },
+        { id: 'c3', name: { key: 'batch.review-draft', params: { chapter: 3 } }, status: 'completed', logs: [], startedAt: '2026-10-12T08:10:00.000Z', completedAt: '2026-10-12T08:15:00.000Z' },
+        { id: 'c4', name: { key: 'batch.review-draft', params: { chapter: 4 } }, status: 'pending', logs: [] },
       ],
     })
     useWorkflowStore.setState({ history: [cancelled] })
@@ -191,14 +261,14 @@ describe('运行侧页', () => {
     useLocaleStore.setState({ locale })
     const cancelled = run('4', 'cancelled', {
       type: 'batch_generate', title: '批量草稿待审 · 第 3 至 4 章', uiLocale: locale, currentStepIndex: 1,
-      error: locale === 'en-US' ? 'Workflow was cancelled.' : '工作流已取消', completedAt: '2026-10-12T08:20:00.000Z',
+      failure: { note: note('工作流已取消', 'Workflow was cancelled.', 'ワークフローをキャンセルしました。') }, completedAt: '2026-10-12T08:20:00.000Z',
       steps: [
-        { id: 'c3', name: '第 3 章 · 生成草稿待审', description: '', status: 'completed', logs: [], startedAt: '2026-10-12T08:10:00.000Z', completedAt: '2026-10-12T08:15:00.000Z' },
-        { id: 'c4', name: '第 4 章 · 生成草稿待审', description: '', status: 'cancelled', logs: [], startedAt: '2026-10-12T08:15:00.000Z',
+        { id: 'c3', name: { key: 'batch.review-draft', params: { chapter: 3 } }, status: 'completed', logs: [], startedAt: '2026-10-12T08:10:00.000Z', completedAt: '2026-10-12T08:15:00.000Z' },
+        { id: 'c4', name: { key: 'batch.review-draft', params: { chapter: 4 } }, status: 'cancelled', logs: [], startedAt: '2026-10-12T08:15:00.000Z',
           completedAt: '2026-10-12T08:20:00.000Z', result: '林岚沿着旧港的石阶往下走。' },
       ],
     })
-    const chapter4Row = () => [...host!.querySelectorAll('li.run-step')].find(step => step.textContent?.includes('第 4 章'))!
+    const chapter4Row = () => [...host!.querySelectorAll('li.run-step')].find(step => step.textContent?.includes(locale === 'en-US' ? 'Chapter 4' : '第 4 章'))!
     const expectCancelledRow = () => {
       expect(chapter4Row().textContent).toContain(label)
       expect(chapter4Row().textContent).not.toMatch(failure)
@@ -250,13 +320,13 @@ describe('运行侧页', () => {
   it('等你确认：显示下一步，确认后工作流继续到完成', async () => {
     const second = vi.fn(async () => '已写入')
     const pending = useWorkflowStore.getState().startWorkflow({ type: 'post_process', title: '提取角色', projectPath: session.projectPath, projectSession: session, steps: [
-      { name: '读取正文', description: '', executor: async () => '候选' },
-      { name: '写入角色卡', description: '', requiresConfirmation: true, executor: second },
+      { name: { key: 'planning.generate-character-candidates' }, executor: async () => '候选' },
+      { name: { key: 'planning.confirm-character-cards' }, requiresConfirmation: true, executor: second },
     ] })
     await render()
     await vi.waitFor(() => expect(button('确认继续')).toBeTruthy())
     expect(host!.querySelector('article')?.textContent).toContain('等你确认')
-    expect(host!.textContent).toContain('下一步：写入角色卡')
+    expect(host!.textContent).toContain('下一步：确认并导入角色卡')
     expect(second).not.toHaveBeenCalled()
     await click('确认继续')
     await act(async () => { await pending })
@@ -266,8 +336,8 @@ describe('运行侧页', () => {
 
   it('两次运行都等你确认时，侧页只有排在最前的那张卡给主按钮，它确认后主按钮交给下一张', async () => {
     const start = (title: string) => useWorkflowStore.getState().startWorkflow({ type: 'post_process', title, projectPath: session.projectPath, projectSession: session, steps: [
-      { name: '读取正文', description: '', executor: async () => '候选' },
-      { name: '写入角色卡', description: '', requiresConfirmation: true, executor: async () => '已写入' },
+      { name: { key: 'chapter.draft' }, executor: async () => '候选' },
+      { name: { key: 'chapter.draft' }, requiresConfirmation: true, executor: async () => '已写入' },
     ] })
     const first = start('提取角色甲')
     const second = start('提取角色乙')
@@ -286,7 +356,7 @@ describe('运行侧页', () => {
     candidates = [candidate()]
     const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
     await render()
-    await vi.waitFor(() => expect(host!.textContent).toContain('原始候选 · 第3章 雾钟'))
+    await vi.waitFor(() => expect(host!.textContent).toContain('恢复候选 · 第3章 雾钟'))
     await click('复制')
     expect(writeText).toHaveBeenCalledWith('潮水退去，钟声早了一刻。')
 
@@ -298,9 +368,12 @@ describe('运行侧页', () => {
     expect(host!.querySelector('[role="group"]')).toBeNull()
     expect(invoke.mock.calls.some(([channel]) => channel === 'db:recovery-candidate-resolve')).toBe(false)
 
+    const discarded = vi.fn()
+    onTestFinished(globalEventBus.on('CHAPTER_RECOVERY_DISCARDED', discarded))
     await click('放弃…')
     await click('放弃')
-    await vi.waitFor(() => expect(host!.textContent).not.toContain('原始候选 · 第3章 雾钟'))
+    await vi.waitFor(() => expect(host!.textContent).not.toContain('恢复候选 · 第3章 雾钟'))
+    expect(discarded).toHaveBeenCalledExactlyOnceWith({ projectSession: session })
     expect(invoke.mock.calls.find(([channel]) => channel === 'db:recovery-candidate-resolve')).toEqual(
       expect.arrayContaining(['db:recovery-candidate-resolve', '候选甲', 'discarded']))
   })
@@ -351,13 +424,13 @@ describe('运行侧页', () => {
     await render()
     const continueButton = await vi.waitFor(() => { const found = button('继续原选区任务'); expect(found).toBeTruthy(); return found! })
     await act(async () => continueButton.click())
-    await vi.waitFor(() => expect(host!.textContent).toContain('提示词超出了模型能接受的长度'))
+    await vi.waitFor(() => expect(host!.textContent).toContain('内容太长'))
     const lists = () => invoke.mock.calls.filter(([channel]) => channel === 'generation:list-recovery').length
     const before = lists()
     await act(async () => useWorkflowStore.setState({ history: [run('9', 'completed', { completedAt: '2026-10-12T09:00:00.000Z' })] }))
     await vi.waitFor(() => expect(lists()).toBeGreaterThan(before))
     await act(async () => {})
-    expect(host!.textContent).toContain('提示词超出了模型能接受的长度')
+    expect(host!.textContent).toContain('内容太长')
   })
 
   it('审稿候选：卡片显示审稿结论与要点而不是原始 JSON，复制拿到原文', async () => {
@@ -384,7 +457,6 @@ describe('运行侧页', () => {
     expect(card.textContent).toContain('时间线需要核对。')
     expect(card.textContent).toContain('核对钟声提前一刻与潮位的关系。')
     expect(card.textContent).not.toContain('"summary"')
-    // 已经保存的审稿不再标「可恢复」（本批真实模型实测缺陷 4：合并并定稿后仍列为可恢复）。
     expect(card.textContent).toMatch(/^已保存第3章审稿候选/)
     expect(card.textContent).not.toContain('可恢复')
 
@@ -451,7 +523,7 @@ describe('运行侧页', () => {
     const draft = (runId: string, text: string) => ({ view: { handle: run(runId), status: 'cancelled', artifacts: [piece(runId, text)] },
       recovery: { draftSave: { kind: 'absent' }, handle: run(runId), operation: 'chapter-draft', chapterNumber: Number(runId), modelId: '原模型', authorInputs: [], attemptedPurposes: ['chapter-draft'] } })
     const everyKind = {
-      planning: [{ handle: run('蓝图'), operation: 'chapter-blueprint-directory', blueprintRecovery: { writeState: 'ready' },
+      planning: [{ handle: run('蓝图'), operation: 'chapter-blueprint-directory', blueprintRecovery: { writeState: 'ready', draft: '蓝图草稿' },
         planningDraft: { requestedRange: { from: 3, to: 4 }, createdAtMs: new Date(2026, 10, 7, 9, 32).getTime(), standing: 'open' },
         planningContinuation: { state: 'ready', remainingRange: { from: 4, to: 4 } } }],
       editors: [{ view: { handle: run('选区'), status: 'paused', artifacts: [piece('选区', '钟声停在半空', 'failed')], ledger: { physicalRequests: 1 } },
@@ -480,7 +552,6 @@ describe('运行侧页', () => {
       await act(async () => {})
     }
     afterEach(async () => {
-      // 撤销提示条要 8 秒才走，关掉它，下一个用例的提示条才不会并进来
       for (const close of document.querySelectorAll<HTMLButtonElement>('.pi-toast:not([data-exiting]) button[aria-label="关闭通知"]')) await act(async () => close.click())
     })
     beforeEach(() => {
@@ -570,57 +641,26 @@ describe('运行侧页', () => {
       await act(async () => [...retry()!.querySelectorAll('button')].find(item => item.textContent === '撤销')!.click())
       await vi.waitFor(() => expect(titles()).toContain('第7章候选'))
     })
-
-    it('1.4.0 在本机「不再显示」过的卡，升级后迁成「不再恢复」，迁完删掉本机记录', async () => {
-      localStorage.setItem(`pagekin:run-recovery-hidden:${session.projectId}`, JSON.stringify(['7#7片:5', '8#8片:2']))
-      await render()
-      await vi.waitFor(() => expect(abandonCalls()).toEqual([['7', true]]))
-      await vi.waitFor(() => expect(titles()).not.toContain('第7章候选'))
-      expect(titles()).toContain('第8章候选')
-      expect(localStorage.getItem(`pagekin:run-recovery-hidden:${session.projectId}`)).toBeNull()
-    })
-
-    it('列表只读出一部分时先不迁，本机记录留着，读全了再迁', async () => {
-      const key = `pagekin:run-recovery-hidden:${session.projectId}`
-      localStorage.setItem(key, JSON.stringify(['7#7片:5', '8#8片:6']))
-      let partial = true
-      const fallback = invoke.getMockImplementation()!
-      invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
-        const list = await fallback(channel, ...args)
-        return channel === 'generation:list-recovery' && partial ? { ...list as object, drafts: everyKind.drafts.slice(1), partial: true } : list
-      })
-      await render()
-      await vi.waitFor(() => expect(titles()).toContain('第8章候选'))
-      await act(async () => {})
-      expect(abandonCalls()).toEqual([])
-      expect(localStorage.getItem(key)).not.toBeNull()
-
-      partial = false
-      await act(async () => root!.unmount())
-      root = createRoot(host!)
-      await act(async () => useStageStore.setState({ sheet: null }))
-      await render()
-      await vi.waitFor(() => expect(abandonCalls()).toEqual([['7', true], ['8', true]]))
-      await vi.waitFor(() => expect(localStorage.getItem(key)).toBeNull())
-    })
   })
 
-  it('恢复候选：继续编辑或放弃的调用失败时显示错误', async () => {
+  it('恢复候选：继续编辑或放弃的调用失败时显示这一处的说明，主进程原文不进提示', async () => {
     candidates = [candidate()]
+    let opened = false
     const fallback = invoke.getMockImplementation()!
     invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
-      if (channel === 'db:recovery-candidate-update') throw new Error('候选写入失败')
+      if (channel === 'db:recovery-candidate-list' && opened) throw new Error('候选读取失败')
       if (channel === 'db:recovery-candidate-resolve') throw new Error('候选放弃失败')
       return fallback(channel, ...args)
     })
     await render()
-    await vi.waitFor(() => expect(host!.textContent).toContain('原始候选 · 第3章 雾钟'))
+    await vi.waitFor(() => expect(host!.textContent).toContain('恢复候选 · 第3章 雾钟'))
+    opened = true
     await click('继续编辑')
-    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('候选写入失败'))
+    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('恢复候选操作失败：出了意外问题，暂时说不清原因。请再试一次。'))
     await click('放弃…')
     await click('放弃')
-    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('候选放弃失败'))
-    expect(host!.textContent).toContain('原始候选 · 第3章 雾钟')
+    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('恢复候选操作失败：出了意外问题，暂时说不清原因。请再试一次。'))
+    expect(host!.textContent).toContain('恢复候选 · 第3章 雾钟')
   })
 
   it('恢复候选：放弃的结果回来前切到英文，失败提示用英文', async () => {
@@ -631,49 +671,117 @@ describe('运行侧页', () => {
       ? new Promise(resolve => { finish = resolve })
       : fallback(channel, ...args))
     await render()
-    await vi.waitFor(() => expect(host!.textContent).toContain('原始候选 · 第3章 雾钟'))
+    await vi.waitFor(() => expect(host!.textContent).toContain('恢复候选 · 第3章 雾钟'))
     await click('放弃…')
     await click('放弃')
     await act(async () => useLocaleStore.setState({ locale: 'en-US' }))
     await act(async () => finish({ success: false }))
-    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('Recovery candidate action failed'))
+    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('Recovery candidate action failed. Something unexpected went wrong. Try again.'))
+  })
+
+  it('恢复候选：放弃时作品库没写进去，提示用目录说明', async () => {
+    candidates = [candidate()]
+    const fallback = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'db:recovery-candidate-resolve'
+      ? { success: false, failure: { code: 'RECOVERY_CANDIDATE_WRITE_FAILED', note: { key: 'error.recoveryCandidateWriteFailed' } } }
+      : fallback(channel, ...args))
+    await render()
+    await vi.waitFor(() => expect(host!.textContent).toContain('恢复候选 · 第3章 雾钟'))
+    await click('放弃…')
+    await click('放弃')
+    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('原来的内容没有改动。恢复候选没能写进作品，请再试一次。'))
+  })
+
+  it.each([
+    ['读作品库失败，复制卡片里的文字', async () => { throw new Error('候选读取失败') }, '潮水退去，钟声早了一刻。', null, '已复制卡片上的文字，可能不是最新的。'],
+    ['作品库里有更新的文字，复制库里的', async () => [{ ...candidate(), visibleText: '改过的潮声。' }], '改过的潮声。', null, null],
+    ['已不在待处理里，不复制并说明', async () => [], null, '这份恢复候选已经处理过（已采用或已丢弃），请刷新后再看。', null],
+  ] as const)('恢复候选：复制时%s', async (_label, read, copied, alert, notice) => {
+    candidates = [candidate()]
+    let opened = false
+    const fallback = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) =>
+      channel === 'db:recovery-candidate-list' && opened ? read() : fallback(channel, ...args))
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined)
+    const warned = vi.spyOn(toast, 'warning').mockImplementation(() => {})
+    await render()
+    await vi.waitFor(() => expect(button('复制')).toBeTruthy())
+    opened = true
+    await click('复制')
+    if (copied) await vi.waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(copied))
+    if (notice) await vi.waitFor(() => expect(warned).toHaveBeenCalledExactlyOnceWith(notice))
+    else expect(warned).not.toHaveBeenCalled()
+    if (alert) await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toContain(alert))
+    else expect(host!.querySelector('[role="alert"]')).toBeNull()
+    if (!copied) expect(writeText).not.toHaveBeenCalled()
+  })
+
+  it('恢复候选：继续编辑时来源已变，不打开并说明', async () => {
+    candidates = [candidate()]
+    const openFile = vi.fn()
+    useEditorStore.setState({ openFile })
+    await render()
+    await vi.waitFor(() => expect(button('继续编辑')).toBeTruthy())
+    candidates = [{ ...candidate(), sourceCurrent: false }]
+    await click('继续编辑')
+    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toContain('恢复候选用不了，蓝图或草稿改过。请重新生成这一章。'))
+    expect(openFile).not.toHaveBeenCalled()
+  })
+
+  it('恢复候选：点过继续编辑后再到运行侧页，没放弃的候选还在', async () => {
+    candidates = [candidate()]
+    useEditorStore.setState({ openFile: vi.fn() })
+    await render()
+    await vi.waitFor(() => expect(button('继续编辑')).toBeTruthy())
+    await click('继续编辑')
+    await vi.waitFor(() => expect(button('继续编辑')).toBeUndefined())
+    await act(async () => useStageStore.setState({ sheet: { kind: 'run', tab: 'active' } }))
+    await vi.waitFor(() => expect(button('放弃…')).toBeTruthy())
   })
 
   it('恢复候选：继续编辑的结果回来前切到英文，打开的标签用英文标题', async () => {
     candidates = [candidate()]
     let finish!: (value: unknown) => void
+    let opened = false
     const fallback = invoke.getMockImplementation()!
-    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'db:recovery-candidate-update'
-      ? new Promise(resolve => { finish = resolve })
-      : fallback(channel, ...args))
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel !== 'db:recovery-candidate-list' || !opened) return fallback(channel, ...args)
+      opened = false
+      return new Promise(resolve => { finish = resolve })
+    })
     const openFile = vi.fn()
     useEditorStore.setState({ openFile })
     await render()
-    await vi.waitFor(() => expect(host!.textContent).toContain('原始候选 · 第3章 雾钟'))
+    await vi.waitFor(() => expect(host!.textContent).toContain('恢复候选 · 第3章 雾钟'))
+    opened = true
     await click('继续编辑')
     await act(async () => useLocaleStore.setState({ locale: 'en-US' }))
-    await act(async () => finish({ success: true, candidate: candidate() }))
+    await act(async () => finish([candidate()]))
     expect(openFile).toHaveBeenCalledWith(expect.objectContaining({ name: 'Recovery candidate · Chapter 3 雾钟' }))
   })
 
   it('恢复候选：继续编辑的结果回来前换了作品，不在新作品里打开旧候选', async () => {
     candidates = [candidate()]
     let finish!: (value: unknown) => void
+    let opened = false
     const fallback = invoke.getMockImplementation()!
-    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'db:recovery-candidate-update'
-      ? new Promise(resolve => { finish = resolve })
-      : fallback(channel, ...args))
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel !== 'db:recovery-candidate-list' || !opened) return fallback(channel, ...args)
+      opened = false
+      return new Promise(resolve => { finish = resolve })
+    })
     const openFile = vi.fn()
     useEditorStore.setState({ openFile })
     await render()
-    await vi.waitFor(() => expect(host!.textContent).toContain('原始候选 · 第3章 雾钟'))
+    await vi.waitFor(() => expect(host!.textContent).toContain('恢复候选 · 第3章 雾钟'))
+    opened = true
     await click('继续编辑')
     const other = { projectId: '另一部', projectPath: 'C:/novels/other', leaseId: '另一次打开' }
     await act(async () => {
       useProjectStore.setState({ currentProject: { id: other.projectId, path: other.projectPath, sessionLease: other.leaseId, name: '另一部', novelConfig: {} } as unknown as ProjectData })
       setActiveProjectSessionContext(other)
     })
-    await act(async () => finish({ success: true, candidate: candidate() }))
+    await act(async () => finish([candidate()]))
     expect(openFile).not.toHaveBeenCalled()
   })
 
@@ -758,10 +866,10 @@ describe('运行侧页的说明文字', () => {
     }
     useWorkflowStore.setState({
       activeRuns: [run('4', 'running', { steps: [
-        { id: 'a', name: '读设定', description: '', status: 'completed', progress: 100, logs: [], startedAt: '2026-10-12T08:10:00.000Z', completedAt: '2026-10-12T08:10:41.000Z' },
-        { id: 'b', name: '写稿', description: '', status: 'running', progress: 40, logs: [] },
-        { id: 'c', name: '审稿', description: '', status: 'pending', progress: 0, logs: [] },
-        { id: 'd', name: '修稿', description: '', status: 'skipped', progress: 0, logs: [] },
+        { id: 'a', name: { key: 'blueprints.read-architecture' }, status: 'completed', progress: 100, logs: [], startedAt: '2026-10-12T08:10:00.000Z', completedAt: '2026-10-12T08:10:41.000Z' },
+        { id: 'b', name: { key: 'chapter.draft' }, status: 'running', progress: 40, logs: [] },
+        { id: 'c', name: { key: 'chapter.review' }, status: 'pending', progress: 0, logs: [] },
+        { id: 'd', name: { key: 'chapter.revise' }, status: 'skipped', progress: 0, logs: [] },
       ] } as Partial<WorkflowRun>)],
       globalLogs: [{ time: '08:10:00', level: 'info', message: '开始' }],
     })
@@ -1063,7 +1171,7 @@ describe('运行侧页的规划恢复稿（#608）', () => {
   const at = (hour: number) => new Date(2026, 10, 7, hour, 32).getTime()
   const planning = (runId: string, from: number, to: number, hour: number) => ({
     handle: { projectId: session.projectId, epoch: session.leaseId, rootActionId: `根${runId}`, runId }, operation: 'chapter-blueprint-directory',
-    blueprintRecovery: { writeState: 'ready' }, planningDraft: { requestedRange: { from, to }, createdAtMs: at(hour), standing: 'open' },
+    blueprintRecovery: { writeState: 'ready', draft: '蓝图草稿' }, planningDraft: { requestedRange: { from, to }, createdAtMs: at(hour), standing: 'open' },
     planningContinuation: { state: 'ready', remainingRange: { from: to, to } },
   })
   const dismissed = () => invoke.mock.calls.filter(([channel]) => channel === 'generation:set-recovery-abandoned')

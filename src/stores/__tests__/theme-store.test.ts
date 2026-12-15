@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { APPEARANCE_STORAGE_KEY, LEGACY_THEME_STORAGE_KEY } from '../../shared/appearance-profile'
+import { APPEARANCE_STORAGE_KEY } from '../../shared/appearance-profile'
 
 class MemoryStorage {
   private data = new Map<string, string>()
@@ -21,10 +21,9 @@ async function stores() {
   const appearance = createAppearanceStore()
   const theme = createThemeStore(appearance)
   const bootstrap = () => appearance.getState().bootstrap({
-    // Deterministic main handshake fixture; does not assert real desktop startup qualification.
     waitForMainReady: async () => ({ state: 'ready', globalGeneration: 'fixture-generation' }),
     acknowledgeReadback: async () => true,
-    storage: () => localStorage, systemTheme: () => 'light',
+    storage: () => localStorage,
   })
   return { appearance, theme, bootstrap }
 }
@@ -36,18 +35,30 @@ describe('theme projection through the single appearance writer', () => {
     theme.getState().setTheme('dark')
     expect(theme.getState().theme).toBe('light')
     expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBeNull()
-    expect(localStorage.getItem(LEGACY_THEME_STORAGE_KEY)).toBeNull()
   })
-  it.each([['dark', 'dark'], ['paper', 'light'], ['galaxy', 'dark'], ['light', 'light'], ['night', 'dark']])('maps the legacy %s theme to %s and keeps the legacy bytes', async (value, expected) => {
-    const raw = JSON.stringify({ state: { theme: value, zoom: 1, writingFont: 'lxgw-wenkai', uiFont: 'noto-sans-sc' } })
-    localStorage.setItem(LEGACY_THEME_STORAGE_KEY, raw)
+  it('starts in light without reading or changing either old key', async () => {
+    localStorage.setItem('ai-novel-writer-appearance', '{bad appearance')
+    localStorage.setItem('ai-novel-writer-theme', '{bad theme')
     const { theme, bootstrap } = await stores()
+    const getItem = vi.spyOn(localStorage, 'getItem')
     expect(await bootstrap()).toBe(true)
-    theme.getState().initTheme()
-    expect(theme.getState().theme).toBe(expected)
-    expect(localStorage.getItem(LEGACY_THEME_STORAGE_KEY)).toBe(raw)
+    expect(getItem.mock.calls.every(([key]) => key === APPEARANCE_STORAGE_KEY)).toBe(true)
+    expect(theme.getState().theme).toBe('light')
+    expect(localStorage.getItem('ai-novel-writer-appearance')).toBe('{bad appearance')
+    expect(localStorage.getItem('ai-novel-writer-theme')).toBe('{bad theme')
   })
-  it('writes canonical preferences and never resumes the old writer', async () => {
+  it('blocks a corrupt profile; setTheme neither rewrites storage nor changes the projected theme', async () => {
+    localStorage.setItem(APPEARANCE_STORAGE_KEY, '{bad-json')
+    localStorage.setItem('fixture-unrelated', 'preserved')
+    const { appearance, theme, bootstrap } = await stores()
+    expect(await bootstrap()).toBe(false)
+    theme.getState().setTheme('dark')
+    expect(appearance.getState().phase).toBe('blocked')
+    expect(theme.getState().theme).toBe('light')
+    expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBe('{bad-json')
+    expect(localStorage.getItem('fixture-unrelated')).toBe('preserved')
+  })
+  it('writes canonical preferences', async () => {
     const { theme, bootstrap } = await stores()
     await bootstrap()
     theme.getState().setTheme('dark')
@@ -57,18 +68,6 @@ describe('theme projection through the single appearance writer', () => {
     expect(saved).toMatchObject({ schemaVersion: 3, colorTheme: 'dark', writingFont: 'noto-serif-sc', zoom: 1.2 })
     expect(saved).not.toHaveProperty('shellPreference')
     expect(theme.getState().theme).toBe('dark')
-    expect(localStorage.getItem(LEGACY_THEME_STORAGE_KEY)).toBeNull()
-  })
-  it('blocks corrupt preference without overwriting it or resetting unrelated data', async () => {
-    localStorage.setItem(LEGACY_THEME_STORAGE_KEY, '{bad-json')
-    localStorage.setItem('fixture-unrelated', 'preserved')
-    const { appearance, theme, bootstrap } = await stores()
-    expect(await bootstrap()).toBe(false)
-    theme.getState().setTheme('dark')
-    expect(appearance.getState().phase).toBe('blocked')
-    expect(localStorage.getItem(LEGACY_THEME_STORAGE_KEY)).toBe('{bad-json')
-    expect(localStorage.getItem(APPEARANCE_STORAGE_KEY)).toBeNull()
-    expect(localStorage.getItem('fixture-unrelated')).toBe('preserved')
   })
   it('retains zoom steps, bounds, reset and both font projections', async () => {
     const { theme, bootstrap } = await stores()
@@ -91,12 +90,16 @@ describe('theme projection through the single appearance writer', () => {
     expect(document.documentElement.style.setProperty).toHaveBeenCalledWith('--font-sans', expect.stringContaining('Inter'))
     expect(JSON.parse(localStorage.getItem(APPEARANCE_STORAGE_KEY)!)).toMatchObject({ zoom: 1, uiFont: 'inter', writingFont: 'system' })
   })
-  it('resolves legacy system theme during import without rewriting its source', async () => {
-    const raw = JSON.stringify({ state: { theme: 'system' } })
-    localStorage.setItem(LEGACY_THEME_STORAGE_KEY, raw)
-    const { theme, bootstrap } = await stores()
-    expect(await bootstrap()).toBe(true)
-    expect(theme.getState().resolvedTheme).toBe('light')
-    expect(localStorage.getItem(LEGACY_THEME_STORAGE_KEY)).toBe(raw)
+})
+
+describe('font option labels', () => {
+  it('日文名写出实际加载的 Noto SC 字体', async () => {
+    installDomStubs()
+    vi.resetModules()
+    const { FONT_OPTIONS } = await import('../theme-store')
+    for (const id of ['noto-sans-sc', 'noto-serif-sc']) {
+      const option = FONT_OPTIONS.find(candidate => candidate.id === id)!
+      expect(option.family).toContain(option.labelJa)
+    }
   })
 })

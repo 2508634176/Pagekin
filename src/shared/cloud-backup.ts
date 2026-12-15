@@ -1,4 +1,5 @@
 import type { DamagedReviewCycle } from './damaged-review-cycle'
+import type { Failure } from './failure'
 
 export interface CloudBackupProjectSessionContext {
   projectId: string
@@ -60,14 +61,21 @@ export type CloudBackupErrorCode =
   | 'CLOUD_BACKUP_BINDING_READ_ONLY'
   | 'CLOUD_BACKUP_BINDING_CONFLICT'
   | 'CLOUD_BACKUP_OPERATION_CONFLICT'
-  | 'CLOUD_BACKUP_OPERATION_NOT_FOUND'
   | 'CLOUD_BACKUP_AUTH_FAILED'
   | 'CLOUD_BACKUP_NETWORK_FAILED'
+  | 'CLOUD_BACKUP_PROXY_UNREACHABLE'
+  | 'CLOUD_BACKUP_PROXY_LOGIN_REQUIRED'
   | 'CLOUD_BACKUP_REMOTE_INVALID'
+  | 'CLOUD_BACKUP_ENDPOINT_INVALID'
+  | 'CLOUD_BACKUP_CREDENTIAL_INVALID'
+  | 'CLOUD_BACKUP_BOOK_ID_INVALID'
+  | 'CLOUD_BACKUP_GENERATION_DAMAGED'
   | 'CLOUD_BACKUP_ARCHIVE_FAILED'
   | 'CLOUD_BACKUP_SOURCE_CHANGED'
   | 'CLOUD_BACKUP_AVATAR_DAMAGED'
   | 'CLOUD_BACKUP_RESTORE_FAILED'
+  | 'CLOUD_BACKUP_RESTORE_ARCHIVE_NEWER'
+  | 'CLOUD_BACKUP_RESTORE_TARGET_UNWRITABLE'
   | 'CLOUD_BACKUP_LOCAL_STATE_NOT_SAVED'
   | 'CLOUD_BACKUP_CANCELLED'
   | 'CLOUD_BACKUP_FAILED'
@@ -76,6 +84,7 @@ export interface CloudBackupFailure {
   success: false
   state: 'cancelled' | 'failed'
   errorCode: CloudBackupErrorCode
+  failure: Failure
   operationId?: string
   damagedReviewCycle?: DamagedReviewCycle
 }
@@ -109,7 +118,6 @@ export interface CloudBackupListRequest {
 export interface CloudBackupRestoreCopyRequest extends CloudBackupListRequest {
   operationId: string
   generationId: string
-  /** dialog:select-project-restore-target 签发的授权标识；渲染进程不得携带路径。 */
   targetGrantId: string
 }
 
@@ -155,7 +163,6 @@ export interface CloudBackupChannels {
       backupPoint: string
       bindingSaved: boolean
       binding: CloudBackupBindingView | null
-      /** 验不过、没放进这次备份的审修循环所在的章。 */
       omittedReviewCycles?: readonly DamagedReviewCycle[]
     } | CloudBackupFailure
   }

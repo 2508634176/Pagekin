@@ -3,7 +3,6 @@ import type {
   CharacterRosterEntry,
   CharacterRosterRelationship,
 } from '../shared/character-roster'
-import { normalizeCharacterRole } from '../shared/character-role'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
@@ -34,10 +33,6 @@ function parseStructuredRelationships(value: string): CharacterRosterRelationshi
   ))
 }
 
-/**
- * Renderer/workflow 侧只负责把现有角色卡形状送入唯一 roster seam；最终
- * schema、闭包与事务校验都留在主进程 CharacterRosterRepository。
- */
 export function characterRosterEntryFromCard(card: CharacterData): CharacterRosterEntry {
   const relationships = parseStructuredRelationships(card.relationships)
   return {
@@ -65,7 +60,7 @@ export function characterCardFromRosterEntry(entry: CharacterRosterEntry): Chara
   return {
     characterId: entry.characterId,
     name: entry.name,
-    role: normalizeCharacterRole(entry.role),
+    role: entry.role,
     gender: entry.gender,
     age: entry.age,
     appearance: entry.appearance,

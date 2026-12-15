@@ -23,7 +23,6 @@ vi.mock('../../services/project-service', () => ({
 
 const originalLocale = useLocaleStore.getState().locale
 
-/** 主进程打开或创建被拒时的回包：数据库仍在原处，报错是 String(err) 形式的错误码。 */
 function refusal(error: string, requestToken: string) {
   return {
     success: false,
@@ -47,7 +46,7 @@ async function shownError(locale: Locale, run: () => Promise<unknown>): Promise<
 
 beforeEach(() => {
   invoke.mockReset()
-  useProjectStore.setState({ currentProject: null, fileTree: [], loading: false })
+  useProjectStore.setState({ currentProject: null, loading: false })
 })
 
 afterEach(() => {
@@ -62,9 +61,9 @@ describe('project open and create refusals from the main process (#474 B4)', () 
     const open = () => useProjectStore.getState().openProject('C:\\novels\\moved')
 
     expect(await shownError('en-US', open)).toBe(
-      'The project folder could not be found. It may have been moved, renamed, or deleted. Choose the project folder again.',
+      'Can’t find the book folder. It may have been moved or renamed. Choose it again.',
     )
-    expect(await shownError('zh-CN', open)).toBe('找不到这个项目文件夹，它可能已被移动、改名或删除。请重新选择项目文件夹。')
+    expect(await shownError('zh-CN', open)).toBe('找不到作品文件夹，可能移走或改名了。请重新选择。')
   })
 
   it('explains that a new project would overwrite an existing folder', async () => {
@@ -76,9 +75,9 @@ describe('project open and create refusals from the main process (#474 B4)', () 
     })
 
     expect(await shownError('en-US', create)).toBe(
-      'A folder with this name already exists there, so it was not overwritten. Choose another project name or location.',
+      'A folder with this name already exists here and was not overwritten. Choose another name or location.',
     )
-    expect(await shownError('zh-CN', create)).toBe('所选位置已有同名文件夹，已拒绝覆盖。请换一个项目名称或保存位置。')
+    expect(await shownError('zh-CN', create)).toBe('这里已有同名文件夹，没有覆盖。请换个名称或位置。')
   })
 
   it('explains a project session that went stale while the request was in flight', async () => {
@@ -90,8 +89,8 @@ describe('project open and create refusals from the main process (#474 B4)', () 
     const open = () => useProjectStore.getState().openProject('C:\\novels\\A')
 
     expect(await shownError('en-US', open)).toBe(
-      'The project was switched or reopened, and this action belonged to the earlier session, so it was rejected. Repeat it in the project that is open now.',
+      'Nothing was done: the book was switched or reopened. Try again in the current book.',
     )
-    expect(await shownError('zh-CN', open)).toBe('项目已切换或重新打开，这次操作属于之前打开的项目，已拒绝执行。请在当前打开的项目里重新操作。')
+    expect(await shownError('zh-CN', open)).toBe('没有执行，作品切换或重新打开过。请在当前作品里再试。')
   })
 })

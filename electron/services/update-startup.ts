@@ -7,6 +7,7 @@ import {
 
 export interface UpdateStartupDependencies {
   updateRuntimeEnabled: boolean
+  manualDownload?: boolean
   updateConfiguration?: UpdateServiceOptions['updateConfiguration']
   updateAction?: UpdateServiceOptions['updateAction']
   openRelease?: UpdateServiceOptions['openRelease']
@@ -26,12 +27,6 @@ function createDisabledUpdateBackend(): UpdateBackend {
   }
 }
 
-/**
- * 启动更新功能，但绝不让更新器成为应用启动的前置条件。
- *
- * Electron 的窗口已先创建；这里任何依赖加载、配置读取或自动检查失败都会降级为
- * 更新功能不可用，而不是中断作者继续使用本地工作区。
- */
 export function startUpdateRuntime(dependencies: UpdateStartupDependencies): void {
   let updater = createDisabledUpdateBackend()
   let isPackagedRuntime = false
@@ -45,8 +40,6 @@ export function startUpdateRuntime(dependencies: UpdateStartupDependencies): voi
       dependencies.reportFailure('初始化更新器', error)
     }
   } else if (dependencies.updateRuntimeEnabled) {
-    // 保留 packaged 状态，以便手动检查能显示配置缺失的可行动错误；但绝不创建
-    // electron-updater 或进行自动网络检查。
     isPackagedRuntime = true
   }
 
@@ -57,6 +50,7 @@ export function startUpdateRuntime(dependencies: UpdateStartupDependencies): voi
       currentVersion: dependencies.currentVersion,
       isPackaged: isPackagedRuntime,
       updateConfiguration,
+      manualDownload: dependencies.manualDownload,
       preferences: dependencies.createPreferences(),
       ...(dependencies.updateAction ? { updateAction: dependencies.updateAction } : {}),
       ...(dependencies.openRelease ? { openRelease: dependencies.openRelease } : {}),

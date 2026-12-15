@@ -2,6 +2,7 @@ import { parsePlanningTargetUnits, DEFAULT_PLANNING_TARGET_UNITS } from '../../s
 import { isDeepStrictEqual } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
+import type { ProviderReasoningDirective } from '../../src/shared/reasoning-types';
 import type { VisibleCompositionReceipt, VisibleCompositionAlgorithm, DirectoryGenerationProgress, DirectoryGenerationCatalog, BlueprintRecoveryDiagnostic, PlanningContinuationReceipt, BlueprintAuthorEditReceipt, GenerationAuthorInput } from '../../src/shared/generation-owner-contract';
 import { composeVisibleContinuation, VISIBLE_CONTINUATION_VERSION } from '../../src/shared/visible-continuation';
 import { composeDraftVisibleContinuation, DRAFT_CONDENSE_PURPOSE, isDraftVisibleTextVersion, sanitizeDraftText } from '../../src/shared/draft-visible-text';
@@ -9,10 +10,11 @@ import { DRAFT_RECONCILE_PURPOSE } from '../../src/shared/draft-reconciliation';
 import { DRAFT_SHORT_OUTLINE_PURPOSE } from '../../src/shared/draft-short-outline';
 import { countDraftUnits, draftTargetUnitRange } from '../../src/shared/draft-units';
 import { getProjectDb } from '../database';
-import { GENERATION_LEDGER_UNREADABLE } from './generation-ledger-admission';
-import { candidateRunIds, clickOfOpenKey, clickOfRootKey, runIndexOf, uiActionNonceOfOpenKey, type GenerationClick } from './generation-run-index';
+import { GENERATION_LEDGER_UNREADABLE, UNSETTLED_ROOTS, isLedgerUnreadable, parseLedgerObject, readableLedgerJson } from './generation-ledger-admission';
+import { clickOfOpenKey, clickOfRootKey, runIndexOf, type GenerationClick, type RunIndexEntry } from './generation-run-index';
+const byOrder = (a: RunIndexEntry, b: RunIndexEntry) => a.order < b.order ? -1 : a.order > b.order ? 1 : 0;
 import type { PortableRuntimeFreezeTable } from '../services/portable-runtime-freeze';
-import { assertReservation, assertAttemptTransition, rootActionIdempotencyKey, type RootAction, type RootBudget, type PhysicalAttempt, type VisibleArtifact, type ProviderUsagePolicy } from '../../src/shared/generation-contract';
+import { assertReservation, assertAttemptTransition, rootActionIdempotencyKey, rootBudgetExhausted, type RootAction, type RootBudget, type PhysicalAttempt, type VisibleArtifact, type ProviderUsagePolicy } from '../../src/shared/generation-contract';
 import { isContentHash, sameProjectEpoch, type FrozenInputFingerprint, type SourceRef, type ProjectEpoch } from '../../src/shared/source-ref';
 import { PLOT_OUTLINE_PROTOCOL, plotOutlinePolicy, plotOutlineExpected, plotOutlineConfirmedPrefix, plotOutlineSourceInvalid, derivePlotOutlineCursor, parsePlotOutlinePurpose, plotOutlinePurpose, validPlotOutlineEntry, joinPlotOutlineEntries, plotOutlineRequestContract, type PlotOutlineProgress, type PlotOutlineAuthorEditReceipt, type PlotOutlineRange } from '../../src/shared/plot-outline-contract';
 export interface RunBinding extends ProjectEpoch {
@@ -27,12 +29,28 @@ export interface OpenGenerationRunRequest extends RunBinding {
     frozenInputHash: string;
     budget: RootBudget;
     parentRootActionId?: string;
+    reopenParent?: boolean;
+}
+export interface RunIdentity {
+    runId: string;
+    rootActionId: string;
+    status: string;
+    projectId: string | undefined;
+    epoch: string | undefined;
+    operation: string | undefined;
+    batchId: string | null;
+    batchRoot: boolean;
 }
 export interface DurableGenerationRun {
     runId: string;
     rootActionId: string;
     binding: RunBinding;
     status: string;
+}
+export interface CharacterRosterBudget {
+    manifestArtifactId: string;
+    characters: number;
+    budget: RootBudget;
 }
 export interface GenerationBudgetReceipt {
     root: RootAction;
@@ -48,7 +66,6 @@ export interface GenerationUsageReceipt {
     reasoningTokens?: number;
     actualTokens?: number;
     trusted: boolean;
-    /** Main-parsed execution control, never part of the visible novel artifact. */
     agentResponse?: { version: 1; visibleText: string; toolCalls: { name: string; arguments: Record<string, unknown> }[] };
 }
 export interface GenerationExecutionReceipt {
@@ -92,19 +109,7 @@ const receiptSelect = `SELECT t.attempt_id,t.run_id,t.rowid AS ordinal,t.attempt
     a.artifact_id,a.run_id AS artifact_run_id,a.artifact_json,a.revision,a.status AS artifact_status
     FROM generation_attempts t LEFT JOIN generation_artifacts a ON a.attempt_id=t.attempt_id`;
 export const textHash = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex');
-/** 封存的根是终态：列举跳过它，阻断码也不再改写。 */
 export const UNSEALED_ROOT = `blocked_code IS NOT '${GENERATION_LEDGER_UNREADABLE}'`;
-/** 没静止的根：还在 active，或有已预留、已派发的尝试。只有它们在崩溃或关闭时需要落到暂停与终态。 */
-export const UNSETTLED_ROOT = `(json_extract(action_json,'$.status')='active' OR root_action_id IN (SELECT root_action_id FROM generation_attempts
-    WHERE json_extract(attempt_json,'$.status') IN ('reserved','dispatch-marked')))`;
-/** 点击号读不出的运行认不出是不是前驱，所以直接报 conflict。 */
-export function slotRunNonces(rows: readonly { run_id: string; open_key: string }[], conflict: string): { runId: string; nonce: string }[] {
-    return rows.map(row => {
-        const nonce = uiActionNonceOfOpenKey(row.open_key);
-        if (nonce === undefined) fail(conflict);
-        return { runId: row.run_id, nonce };
-    });
-}
 const encode = (value: unknown): string => JSON.stringify(value);
 const authorEffectPath = '$."$runEffects"';
 function fail(code: string): never { throw new Error(code); }
@@ -117,9 +122,8 @@ function binding(request: RunBinding): RunBinding {
         fail('GENERATION_BINDING_INVALID');
     return JSON.parse(encode({ projectId: request.projectId, epoch: request.epoch, fingerprint: request.fingerprint, contextSnapshotId: request.contextSnapshotId, sourceManifest: request.sourceManifest, sourceRefs: request.sourceRefs }));
 }
-/** `$` 开头的键是运行上的记账，不属于冻结绑定；重写冻结绑定时必须带回。 */
-function splitStoredBinding(json: string): { frozen: RunBinding; records: Record<string, unknown> } {
-    const entries = Object.entries(JSON.parse(json) as Record<string, unknown>);
+function splitStoredBinding(json: unknown): { frozen: RunBinding; records: Record<string, unknown> } {
+    const entries = Object.entries(parseLedgerObject(json) ?? fail(GENERATION_LEDGER_UNREADABLE));
     return { frozen: Object.fromEntries(entries.filter(([key]) => !key.startsWith('$'))) as unknown as RunBinding,
         records: Object.fromEntries(entries.filter(([key]) => key.startsWith('$'))) };
 }
@@ -127,8 +131,6 @@ export class GenerationRunRepository {
     private readonly database: Database.Database | null;
     constructor(getDb: () => Database.Database | null = getProjectDb, private readonly now: () => number = Date.now,
         private readonly isFrozen: (table: PortableRuntimeFreezeTable, recordId: string) => boolean = () => false) {
-        // Capture this project's admitted handle once. A later project switch
-        // must never redirect in-flight generation writes into another DB.
         this.database = getDb();
     }
     private db(): Database.Database {
@@ -140,7 +142,7 @@ export class GenerationRunRepository {
         const row = this.db().prepare('SELECT * FROM generation_runs WHERE run_id=?').get(runId) as {
             run_id: string;
             root_action_id: string;
-            binding_json: string;
+            binding_json: unknown;
             status: string;
         } | undefined;
         if (!row)
@@ -148,12 +150,52 @@ export class GenerationRunRepository {
         this.assertUnsealed(row.root_action_id);
         return { runId: row.run_id, rootActionId: row.root_action_id, binding: splitStoredBinding(row.binding_json).frozen, status: row.status };
     }
+    readableRun(runId: string): DurableGenerationRun | undefined {
+        try { return this.get(runId); }
+        catch (error) {
+            if (isLedgerUnreadable(error)) return undefined;
+            throw error;
+        }
+    }
+    runIdentity(runId: string): RunIdentity | undefined {
+        const row = this.db().prepare(`SELECT root_action_id AS rootActionId, status, ${readableLedgerJson('binding_json')} AS ok, json_extract(CASE WHEN ${readableLedgerJson('binding_json')} THEN binding_json END,
+            '$.projectId','$.epoch','$.sourceManifest.operation','$.sourceManifest.batchId','$.sourceManifest.batchIntent') AS identity FROM generation_runs WHERE run_id=?`).get(runId) as
+            { rootActionId: string; status: string; ok: number; identity: string | null } | undefined;
+        if (!row?.ok || this.sealed(row.rootActionId)) return undefined;
+        const [projectId, epoch, operation, batchId, batchIntent] = JSON.parse(row.identity ?? '[]') as unknown[];
+        const text = (value: unknown) => typeof value === 'string' ? value : undefined;
+        return { runId, rootActionId: row.rootActionId, status: row.status, projectId: text(projectId), epoch: text(epoch), operation: text(operation),
+            batchId: text(batchId) ?? null, batchRoot: Boolean(batchIntent) };
+    }
+    recognizedRuns(matches: (click: GenerationClick) => boolean, recognize: (binding: RunBinding) => boolean,
+        unreadable: (entry: RunIndexEntry) => DurableGenerationRun[] = () => []): DurableGenerationRun[] {
+        const { hits, unidentified } = runIndexOf(this.db()).lookup(matches);
+        return [...hits, ...unidentified].sort(byOrder).flatMap(entry => {
+            const run = this.readableRun(entry.runId);
+            if (!run) return unreadable(entry);
+            return entry.click !== undefined || recognize(run.binding) ? [run] : [];
+        });
+    }
+    runsOfOperation(operation: string, projectId?: string): string[] {
+        const { hits, unidentified } = runIndexOf(this.db()).lookup(click => click.operation === operation && (projectId === undefined || click.projectId === projectId));
+        const recognized = unidentified.filter(entry => {
+            const binding = this.readableRun(entry.runId)?.binding;
+            return binding?.sourceManifest?.operation === operation && (projectId === undefined || binding.projectId === projectId);
+        });
+        return [...hits.filter(entry => !entry.sealed), ...recognized].sort(byOrder).map(entry => entry.runId);
+    }
+    private bindingAt(runId: string, path: string): { type: string | null; value: unknown } | undefined {
+        const row = this.db().prepare(`SELECT ${readableLedgerJson('binding_json')} AS ok, json_type(CASE WHEN ${readableLedgerJson('binding_json')} THEN binding_json END,?) AS type,
+            json_extract(CASE WHEN ${readableLedgerJson('binding_json')} THEN binding_json END,?) AS value FROM generation_runs WHERE run_id=?`).get(path, path, runId) as { ok: number; type: string | null; value: unknown } | undefined;
+        if (row && !row.ok) fail(GENERATION_LEDGER_UNREADABLE);
+        return row;
+    }
     private replaceFrozenBinding(runId: string, frozen: RunBinding): void {
         const { records } = splitStoredBinding(this.db().prepare('SELECT binding_json FROM generation_runs WHERE run_id=?').pluck().get(runId) as string);
         this.db().prepare('UPDATE generation_runs SET binding_json=? WHERE run_id=?').run(encode({ ...frozen, ...records }), runId);
     }
     private authorEditedRoot(rootId: string): boolean {
-        return !!this.db().prepare('SELECT 1 FROM generation_runs WHERE root_action_id=? AND json_type(binding_json,?) IS NOT NULL LIMIT 1').get(rootId, authorEffectPath);
+        return this.anyInTree(rootId, authorEffectPath);
     }
     private sealed(rootId: string): boolean {
         return this.db().prepare('SELECT blocked_code FROM generation_roots WHERE root_action_id=?').pluck().get(rootId) === GENERATION_LEDGER_UNREADABLE;
@@ -164,16 +206,11 @@ export class GenerationRunRepository {
     hasSealedRoot(): boolean {
         return !!this.db().prepare(`SELECT 1 FROM generation_roots WHERE NOT (${UNSEALED_ROOT}) LIMIT 1`).get();
     }
-    /**
-     * 封存的树里有没有某次点击：只读身份键两列，不读任何 JSON 内容列。
-     * 身份键也读不出时认不出是哪次点击，按占用处理。`root` 是开这棵树的那次点击。
-     */
     sealedClaims(claims: (click: GenerationClick, root: GenerationClick | undefined) => boolean): boolean {
         const rows = this.db().prepare(`SELECT g.root_action_id AS root_id,g.idempotency_key AS root_key,r.open_key FROM generation_roots g LEFT JOIN generation_runs r ON r.root_action_id=g.root_action_id
             WHERE NOT (g.${UNSEALED_ROOT})`).all() as { root_id: string | null; root_key: string; open_key: string | null }[];
         return rows.some(row => {
             const root = clickOfRootKey(row.root_key);
-            // 主键为 NULL 的根挂不上运行，认不出的键也撞不上新点击的键。
             const unclaimable = row.root_id === null && root === undefined;
             if (unclaimable) return false;
             return [root, ...(row.open_key === null ? [] : [clickOfOpenKey(row.open_key)])].some(click => click === undefined || claims(click, root));
@@ -184,7 +221,15 @@ export class GenerationRunRepository {
         if (this.authorEditedRoot(this.get(runId).rootActionId)) fail('GENERATION_PLOT_OUTLINE_AUTHOR_SAVED');
     }
     isPrivatePlanningHistory(runId: string): boolean {
-        return !!this.db().prepare("SELECT 1 FROM generation_runs WHERE root_action_id=(SELECT root_action_id FROM generation_runs WHERE run_id=?) AND json_extract(binding_json,'$.sourceManifest.policy.planning.outlineProtocol')='chapter-parts-v2' LIMIT 1").get(runId);
+        const rootId = this.db().prepare('SELECT root_action_id FROM generation_runs WHERE run_id=?').pluck().get(runId) as string | undefined;
+        return rootId !== undefined && this.anyInTree(rootId, '$.sourceManifest.policy.planning.outlineProtocol', 'chapter-parts-v2');
+    }
+    private anyInTree(rootId: string, path: string, equals?: string): boolean {
+        const found = this.db().prepare(`SELECT max(CASE WHEN NOT ${readableLedgerJson('binding_json')} THEN 2
+            WHEN @equals IS NULL AND json_type(binding_json,@path) IS NOT NULL OR json_extract(binding_json,@path)=@equals THEN 1 ELSE 0 END)
+            FROM generation_runs WHERE root_action_id=@root`).pluck().get({ path, equals: equals ?? null, root: rootId }) as number | null;
+        if (found === 2) fail(GENERATION_LEDGER_UNREADABLE);
+        return found === 1;
     }
     plotOutlineAuthorEditReceipt(runId: string, operationId: string, committedRange: PlotOutlineRange, synopsisHash: string): PlotOutlineAuthorEditReceipt {
         const run = this.get(runId), policy = plotOutlinePolicy(run.binding.sourceManifest);
@@ -202,7 +247,7 @@ export class GenerationRunRepository {
             synopsisHash, payloadHash: textHash(encode([sourceHandle, operationId, committedRange.from, committedRange.to, synopsisHash, expected])), idempotent: false };
     }
     readPlotOutlineAuthorEdit(runId: string): PlotOutlineAuthorEditReceipt | null {
-        const stored = this.db().prepare('SELECT json_extract(binding_json,?) FROM generation_runs WHERE run_id=?').pluck().get(authorEffectPath, runId);
+        const stored = this.bindingAt(runId, authorEffectPath)?.value;
         if (stored === null || stored === undefined) return null;
         const value = JSON.parse(String(stored)) as { plotOutlineAuthorEdit?: PlotOutlineAuthorEditReceipt; planningContinuation?: PlanningContinuationReceipt };
         const receipt = value?.plotOutlineAuthorEdit;
@@ -225,7 +270,7 @@ export class GenerationRunRepository {
         if (result.changes !== 1) fail('GENERATION_PLOT_OUTLINE_AUTHOR_RECEIPT_CONFLICT');
     }
     readPlanningContinuation(runId: string): PlanningContinuationReceipt | null {
-        const stored = this.db().prepare('SELECT json_extract(binding_json,?) FROM generation_runs WHERE run_id=?').pluck().get(`${authorEffectPath}.planningContinuation`, runId);
+        const stored = this.bindingAt(runId, `${authorEffectPath}.planningContinuation`)?.value;
         if (stored === null || stored === undefined) return null;
         const receipt = JSON.parse(String(stored)) as PlanningContinuationReceipt;
         const source = this.get(runId);
@@ -234,15 +279,15 @@ export class GenerationRunRepository {
             || receipt.sourceHandle.runId !== runId || receipt.sourceHandle.rootActionId !== source.rootActionId
             || receipt.sourceHandle.projectId !== source.binding.projectId || receipt.nextHandle.projectId !== source.binding.projectId
             || receipt.nextHandle.rootActionId === source.rootActionId) fail('GENERATION_PLANNING_CONTINUATION_INVALID');
-        // 续写出的那次生成被封存了：续写确实发生过，回执照存的给出。
         if (this.sealed(receipt.nextHandle.rootActionId)) return receipt;
-        const next = this.get(receipt.nextHandle.runId);
+        const next = this.readableRun(receipt.nextHandle.runId);
+        if (!next) return receipt;
         if (next.rootActionId !== receipt.nextHandle.rootActionId || next.binding.projectId !== source.binding.projectId)
             fail('GENERATION_PLANNING_CONTINUATION_INVALID');
         return { ...receipt, nextHandle: { ...receipt.nextHandle, epoch: next.binding.epoch } };
     }
     readBlueprintAuthorEdit(runId: string): BlueprintAuthorEditReceipt | null {
-        const stored = this.db().prepare('SELECT json_extract(binding_json,?) FROM generation_runs WHERE run_id=?').pluck().get(`${authorEffectPath}.blueprintAuthorEdit`, runId);
+        const stored = this.bindingAt(runId, `${authorEffectPath}.blueprintAuthorEdit`)?.value;
         if (stored === null || stored === undefined) return null;
         const receipt = JSON.parse(String(stored)) as BlueprintAuthorEditReceipt;
         const run = this.get(runId);
@@ -284,6 +329,22 @@ export class GenerationRunRepository {
         if (result.changes !== 1) fail('GENERATION_PLANNING_CONTINUATION_CONFLICT');
         this.readPlanningContinuation(receipt.sourceHandle.runId);
     }
+    frozenBudget(rootId: string): RootBudget {
+        const budget = this.db().prepare('SELECT budget_json FROM generation_roots WHERE root_action_id=?').pluck().get(rootId) as string | undefined;
+        return budget === undefined ? fail('GENERATION_ROOT_MISSING') : JSON.parse(budget);
+    }
+    characterRosters(rootId: string): (CharacterRosterBudget & { runId: string })[] {
+        const rows = this.db().prepare(`SELECT run_id, json_extract(CASE WHEN ${readableLedgerJson('binding_json')} THEN binding_json END,'$."$characterRoster"') AS roster
+            FROM generation_runs WHERE root_action_id=? ORDER BY rowid`).all(rootId) as { run_id: string; roster: string | null }[];
+        return rows.flatMap(row => row.roster === null ? [] : [{ runId: row.run_id, ...JSON.parse(row.roster) as CharacterRosterBudget }]);
+    }
+    recordCharacterRoster(runId: string, roster: CharacterRosterBudget): void {
+        this.transaction(() => {
+            const binding = JSON.parse(this.db().prepare('SELECT binding_json FROM generation_runs WHERE run_id=?').pluck().get(runId) as string);
+            if (binding.$characterRoster) return;
+            this.db().prepare('UPDATE generation_runs SET binding_json=? WHERE run_id=?').run(encode({ ...binding, $characterRoster: roster }), runId);
+        });
+    }
     budget(rootId: string): GenerationBudgetReceipt {
         const row = this.db().prepare('SELECT * FROM generation_roots WHERE root_action_id=?').get(rootId) as {
             action_json: string;
@@ -299,7 +360,12 @@ export class GenerationRunRepository {
         const attempts = this.db().prepare('SELECT attempt_json FROM generation_attempts WHERE root_action_id=? ORDER BY rowid').all(rootId) as {
             attempt_json: string;
         }[];
-        return { root: JSON.parse(row.action_json), policy: JSON.parse(row.budget_json), activeElapsedMs: row.active_elapsed_ms + (row.active_since_ms === null ? 0 : Math.max(0, this.now() - row.active_since_ms)), attempts: attempts.map(row => JSON.parse(row.attempt_json)), blockedCode: row.blocked_code };
+        const frozen = JSON.parse(row.budget_json) as RootBudget;
+        const policy = this.characterRosters(rootId).reduce<RootBudget>((sum, { budget }) => ({ ...sum,
+            maxPhysicalRequests: sum.maxPhysicalRequests + budget.maxPhysicalRequests - frozen.maxPhysicalRequests,
+            maxTokenLiability: sum.maxTokenLiability + budget.maxTokenLiability - frozen.maxTokenLiability,
+            maxActiveElapsedMs: sum.maxActiveElapsedMs + budget.maxActiveElapsedMs - frozen.maxActiveElapsedMs }), frozen);
+        return { root: JSON.parse(row.action_json), policy, activeElapsedMs: row.active_elapsed_ms + (row.active_since_ms === null ? 0 : Math.max(0, this.now() - row.active_since_ms)), attempts: attempts.map(row => JSON.parse(row.attempt_json)), blockedCode: row.blocked_code };
     }
     attemptCount(runId: string): number {
         return this.db().prepare('SELECT COUNT(*) FROM generation_attempts WHERE run_id=?').pluck().get(runId) as number;
@@ -316,7 +382,6 @@ export class GenerationRunRepository {
             const key = rootActionIdempotencyKey(action);
             const openKey = encode([key, request.parentRootActionId ?? null]);
             if (request.operation === 'chapter-blueprint-directory') {
-                // 封存的兄弟不在这里拦：精确命中由 get() 报封存码，新运行由 sealedClaims 拦。
                 const priorRuns = this.db().prepare(`SELECT r.run_id FROM generation_runs r JOIN generation_roots root ON root.root_action_id=r.root_action_id
                     WHERE json_extract(root.action_json,'$.projectId')=? AND json_extract(root.action_json,'$.operation')=?
                     AND json_extract(root.action_json,'$.uiActionNonce')=? AND root.${UNSEALED_ROOT}`).all(request.projectId, request.operation, request.uiActionNonce) as { run_id: string }[];
@@ -329,7 +394,7 @@ export class GenerationRunRepository {
                 this.assertBlueprintRecoveryWritable(existing.run_id);
                 this.assertPlotOutlineWritable(existing.run_id);
                 const prior = this.get(existing.run_id);
-                if (!isDeepStrictEqual(prior.binding.sourceManifest, frozen.sourceManifest) || !isDeepStrictEqual(prior.binding.sourceRefs.map(ref => { const copy: Partial<SourceRef> = { ...ref }; delete copy.epoch; return copy; }), frozen.sourceRefs.map(ref => { const copy: Partial<SourceRef> = { ...ref }; delete copy.epoch; return copy; })) || encode(prior.binding.fingerprint) !== encode(frozen.fingerprint) || prior.binding.contextSnapshotId !== frozen.contextSnapshotId || encode(this.budget(prior.rootActionId).policy) !== encode(request.budget))
+                if (!isDeepStrictEqual(prior.binding.sourceManifest, frozen.sourceManifest) || !isDeepStrictEqual(prior.binding.sourceRefs.map(ref => { const copy: Partial<SourceRef> = { ...ref }; delete copy.epoch; return copy; }), frozen.sourceRefs.map(ref => { const copy: Partial<SourceRef> = { ...ref }; delete copy.epoch; return copy; })) || encode(prior.binding.fingerprint) !== encode(frozen.fingerprint) || prior.binding.contextSnapshotId !== frozen.contextSnapshotId || encode(this.frozenBudget(prior.rootActionId)) !== encode(request.budget))
                     fail('GENERATION_NONCE_CONFLICT');
                 return prior;
             }
@@ -337,6 +402,7 @@ export class GenerationRunRepository {
                 fail(GENERATION_LEDGER_UNREADABLE);
             if (request.parentRootActionId) {
                 if (this.authorEditedRoot(request.parentRootActionId)) fail('GENERATION_PLOT_OUTLINE_AUTHOR_SAVED');
+                if (request.reopenParent) this.reopenRoot(request.parentRootActionId, request);
                 const parent = this.budget(request.parentRootActionId);
                 if (parent.root.projectId !== request.projectId || parent.root.epoch !== request.epoch || parent.root.status !== 'active' || parent.blockedCode)
                     fail('GENERATION_PARENT_INVALID');
@@ -352,7 +418,6 @@ export class GenerationRunRepository {
             return this.get(runId);
         });
     }
-    /** 运行索引按 open_key 里的点击取候选，查询再按绑定的 sourceManifest.operation 筛；两者不一致的绑定不许写进库。 */
     private assertClickOperation(runId: string, next: RunBinding): void {
         const click = clickOfOpenKey(this.db().prepare('SELECT open_key FROM generation_runs WHERE run_id=?').pluck().get(runId));
         if (click && click.operation !== next.sourceManifest.operation) fail('GENERATION_BINDING_INVALID');
@@ -382,7 +447,7 @@ export class GenerationRunRepository {
             fail('GENERATION_INVOCATION_CONFLICT');
         return this.receipt(row.attempt_id);
     }
-    reserve(runId: string, nonce: string, requestHash: string, reservedTokens: number, requestedOutputTokens: number, usagePolicy?: ProviderUsagePolicy, purpose?: string, replayTask?: import('../../src/services/generation/generation-harness').GenerationTask, budgetDecision?: import('../../src/services/generation/task-budget-planner').TaskBudgetDecision, reconciliationInjected?: boolean): GenerationExecutionReceipt {
+    reserve(runId: string, nonce: string, requestHash: string, reservedTokens: number, requestedOutputTokens: number, usagePolicy?: ProviderUsagePolicy, purpose?: string, replayTask?: import('../../src/services/generation/generation-harness').GenerationTask, budgetDecision?: import('../../src/services/generation/task-budget-planner').TaskBudgetDecision, reconciliationInjected?: boolean, reasoning?: ProviderReasoningDirective | null): GenerationExecutionReceipt {
         return this.transaction(() => {
             this.assertBlueprintRecoveryWritable(runId);
             this.assertPlotOutlineWritable(runId);
@@ -392,7 +457,6 @@ export class GenerationRunRepository {
             if (!nonce || !isContentHash(requestHash))
                 fail('GENERATION_INVOCATION_INVALID');
             const run = this.get(runId), budget = this.budget(run.rootActionId);
-            // 根已被阻断时，阻断才是拒绝的原因，哪怕之后又取消了；只有取消挡住的请求才报取消码。
             if (budget.blockedCode)
                 fail('GENERATION_DISPATCH_BLOCKED');
             if (run.status === 'cancelled')
@@ -406,7 +470,7 @@ export class GenerationRunRepository {
             assertReservation(budget.root, budget.policy, budget.attempts, attempt, budget.activeElapsedMs);
             this.db().prepare('INSERT INTO generation_attempts VALUES(?,?,?,?,?,?,?)').run(attempt.attemptId, attempt.reservationId, runId, run.rootActionId, encode(attempt), encode({ requestHash, usagePolicy: usagePolicy ?? null }), nonce);
             const artifact: VisibleArtifact = { artifactId: randomUUID(), attemptId: attempt.attemptId, rootActionId: run.rootActionId, projectId: run.binding.projectId, epoch: run.binding.epoch, fingerprint: run.binding.fingerprint, revision: 0, text: '', textHash: textHash('') };
-            this.db().prepare('UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id=?').run(encode({ requestHash, usagePolicy: usagePolicy ?? null, ...(purpose ? { purpose } : {}), ...(replayTask ? { replayTask } : {}), ...(budgetDecision ? { budgetDecision } : {}), ...(reconciliationInjected ? { reconciliationInjected: true } : {}), artifactIdentity: { artifactId: artifact.artifactId, epoch: artifact.epoch, fingerprint: artifact.fingerprint } }), attempt.attemptId);
+            this.db().prepare('UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id=?').run(encode({ requestHash, usagePolicy: usagePolicy ?? null, ...(purpose ? { purpose } : {}), ...(replayTask ? { replayTask } : {}), ...(budgetDecision ? { budgetDecision } : {}), ...(reconciliationInjected ? { reconciliationInjected: true } : {}), ...(reasoning !== undefined ? { reasoning } : {}), artifactIdentity: { artifactId: artifact.artifactId, epoch: artifact.epoch, fingerprint: artifact.fingerprint } }), attempt.attemptId);
             this.db().prepare('INSERT INTO generation_artifacts VALUES(?,?,?,?,?,?)').run(artifact.artifactId, attempt.attemptId, runId, encode(artifact), 0, 'partial');
             return this.receipt(attempt.attemptId);
         });
@@ -487,9 +551,8 @@ export class GenerationRunRepository {
         if (!policy) return null;
         if (composition === undefined) composition = this.compositionFrom(read);
         const sourceExpected = plotOutlineExpected(run.binding.sourceManifest.plotOutlineSource);
-        // 升级前开跑的任务可能冻结了现行规则判无效的大纲（章节乱序或重复）：读取照常，判为不能继续；开跑与写回仍按现行规则拒绝。
         let confirmedPrefix: string | null = null;
-        try { confirmedPrefix = plotOutlineConfirmedPrefix(sourceExpected, policy.range); } catch { /* source-invalid */ }
+        try { confirmedPrefix = plotOutlineConfirmedPrefix(sourceExpected, policy.range); } catch { }
         const acceptedCount = composition?.chapters?.length ?? 0;
         const chapter = policy.range.from + acceptedCount;
         const rows = this.db().prepare("SELECT attempt_id,json_extract(usage_receipt_json,'$.purpose') AS purpose FROM generation_attempts WHERE run_id=? AND json_extract(usage_receipt_json,'$.purpose') IN (?,?) ORDER BY rowid")
@@ -612,8 +675,7 @@ export class GenerationRunRepository {
         visiting.add(runId);
         try {
             const run = this.get(runId);
-            const marker = this.db().prepare(`SELECT json_type(binding_json,'$."$blueprintRetirement"') AS type,
-                json_extract(binding_json,'$."$blueprintRetirement"') AS value FROM generation_runs WHERE run_id=?`).get(runId) as { type: string | null; value: unknown };
+            const marker = this.bindingAt(runId, '$."$blueprintRetirement"')!;
             if (marker.type !== null) {
                 if (run.binding.sourceManifest.operation !== 'chapter-blueprint-directory' || marker.value !== 'blueprints-cleared')
                     return invalid('GENERATION_DIRECTORY_PROGRESS_INVALID');
@@ -657,30 +719,35 @@ export class GenerationRunRepository {
         return recovery.progress.find(item => item.operationId === operationId) ?? fail('GENERATION_DIRECTORY_PROGRESS_INVALID');
     }
     private blueprintDirectoryCandidates(): string {
-        return candidateRunIds(runIndexOf(this.db()).lookup(click => click.operation === 'chapter-blueprint-directory'));
+        return JSON.stringify(this.runsOfOperation('chapter-blueprint-directory'));
     }
     listDirectoryProgress(): DirectoryGenerationCatalog {
         const rows = this.db().prepare(`SELECT r.run_id FROM generation_runs r WHERE r.root_action_id IN (SELECT root_action_id FROM generation_roots WHERE ${UNSEALED_ROOT})
-            AND (r.run_id IN (SELECT value FROM json_each(?)) AND json_extract(r.binding_json,'$.sourceManifest.operation')='chapter-blueprint-directory'
+            AND (r.run_id IN (SELECT value FROM json_each(?))
             OR EXISTS (SELECT 1 FROM generation_attempts t WHERE t.run_id=r.run_id AND json_type(t.usage_receipt_json,'$.directoryProgress') IS NOT NULL))
             ORDER BY r.rowid`).all(this.blueprintDirectoryCandidates()) as { run_id: string }[];
         const catalog: DirectoryGenerationCatalog = { progress: [], diagnostics: [] };
         for (const row of rows) {
-            const recovery = this.readBlueprintRecovery(row.run_id);
-            if (recovery.kind === 'available') catalog.progress.push(...recovery.progress);
-            else catalog.diagnostics.push(recovery.diagnostic);
+            const recovery = this.readableBlueprintRecovery(row.run_id);
+            if (recovery?.kind === 'available') catalog.progress.push(...recovery.progress);
+            else if (recovery) catalog.diagnostics.push(recovery.diagnostic);
         }
         return catalog;
+    }
+    private readableBlueprintRecovery(runId: string): BlueprintRecoveryRead | undefined {
+        try { return this.readBlueprintRecovery(runId); }
+        catch (error) {
+            if (isLedgerUnreadable(error)) return undefined;
+            throw error;
+        }
     }
     createdAtMs(runId: string): number {
         return this.db().prepare('SELECT created_at_ms FROM generation_runs WHERE run_id=?').pluck().get(runId) as number;
     }
-    /** 作者点「不再恢复」时这次运行列出的输出（artifactId → 字数）；没放弃或已撤销为 null。 */
     recoveryAbandonment(runId: string): Readonly<Record<string, number>> | null {
-        const shown = this.db().prepare(`SELECT json_extract(binding_json,'$."$recoveryAbandonment"') FROM generation_runs WHERE run_id=?`).pluck().get(runId) as string | null;
-        return shown === null ? null : JSON.parse(shown) as Record<string, number>;
+        const shown = this.bindingAt(runId, '$."$recoveryAbandonment"')?.value as string | null | undefined;
+        return shown == null ? null : JSON.parse(shown) as Record<string, number>;
     }
-    /** 只在运行上记一笔，冻结的绑定、尝试、候选原文都不动；从别处导入的冻结历史不写。 */
     recordRecoveryAbandonment(runId: string, shown: Readonly<Record<string, number>>): void {
         if (this.portableFrozenRoot(this.get(runId).rootActionId)) fail('GENERATION_PLANNING_HISTORY_READ_ONLY');
         this.db().prepare(`UPDATE generation_runs SET binding_json=json_set(binding_json,'$."$recoveryAbandonment"',json(?)) WHERE run_id=?`).run(JSON.stringify(shown), runId);
@@ -689,9 +756,8 @@ export class GenerationRunRepository {
         if (this.portableFrozenRoot(this.get(runId).rootActionId)) fail('GENERATION_PLANNING_HISTORY_READ_ONLY');
         this.db().prepare(`UPDATE generation_runs SET binding_json=json_remove(binding_json,'$."$recoveryAbandonment"') WHERE run_id=?`).run(runId);
     }
-    /** 选区建议发出了请求、气泡还没回执显示过。升级前的运行没有这一笔。 */
     editorInlineAwaitingDelivery(runId: string): boolean {
-        return this.db().prepare(`SELECT json_type(binding_json,'$."$editorInlineAwaitingDelivery"') FROM generation_runs WHERE run_id=?`).pluck().get(runId) != null;
+        return this.bindingAt(runId, '$."$editorInlineAwaitingDelivery"')?.type != null;
     }
     markEditorInlineAwaitingDelivery(runId: string): void {
         this.db().prepare(`UPDATE generation_runs SET binding_json=json_set(binding_json,'$."$editorInlineAwaitingDelivery"','awaiting') WHERE run_id=?`).run(runId);
@@ -700,7 +766,7 @@ export class GenerationRunRepository {
         this.db().prepare(`UPDATE generation_runs SET binding_json=json_remove(binding_json,'$."$editorInlineAwaitingDelivery"') WHERE run_id=?`).run(runId);
     }
     plotOutlineCommitted(runId: string): boolean {
-        return this.db().prepare(`SELECT json_type(binding_json,'$."$plotOutlineCommitted"') FROM generation_runs WHERE run_id=?`).pluck().get(runId) != null;
+        return this.bindingAt(runId, '$."$plotOutlineCommitted"')?.type != null;
     }
     recordPlotOutlineCommitWithinTransaction(runId: string): void {
         if (!this.db().inTransaction) fail('GENERATION_PLOT_OUTLINE_TRANSACTION_REQUIRED');
@@ -708,11 +774,24 @@ export class GenerationRunRepository {
     }
     retireBlueprintRecoveryWithinTransaction(): void {
         if (!this.db().inTransaction) fail('GENERATION_DIRECTORY_TRANSACTION_REQUIRED');
-        const rows = this.db().prepare(`SELECT run_id,root_action_id FROM generation_runs WHERE json_extract(binding_json,'$.sourceManifest.operation')='chapter-blueprint-directory'
-            AND root_action_id IN (SELECT root_action_id FROM generation_roots WHERE ${UNSEALED_ROOT})`).all() as { run_id: string; root_action_id: string }[];
-        const available = rows.filter(row => !this.portableFrozenRoot(row.root_action_id) && this.readBlueprintRecovery(row.run_id).kind === 'available');
+        const rows = this.db().prepare('SELECT run_id,root_action_id FROM generation_runs WHERE run_id IN (SELECT value FROM json_each(?))')
+            .all(this.blueprintDirectoryCandidates()) as { run_id: string; root_action_id: string }[];
+        const available = rows.filter(row => !this.portableFrozenRoot(row.root_action_id) && this.readableBlueprintRecovery(row.run_id)?.kind === 'available');
         const retire = this.db().prepare(`UPDATE generation_runs SET binding_json=json_set(binding_json,'$."$blueprintRetirement"','blueprints-cleared') WHERE run_id=?`);
         for (const row of available) retire.run(row.run_id);
+    }
+    retireImportBlueprintRunsWithinTransaction(isBatchCommitted: (slot: { runId: string; batchId: string }) => boolean): void {
+        if (!this.db().inTransaction) fail('GENERATION_DIRECTORY_TRANSACTION_REQUIRED');
+        const runs = this.recognizedRuns(click => click.operation === 'import-blueprints', binding => binding.sourceManifest?.operation === 'import-blueprints');
+        const retire = this.db().prepare(`UPDATE generation_runs SET binding_json=json_set(binding_json,'$."$importRetirement"','blueprints-cleared') WHERE run_id=?`);
+        for (const run of runs) {
+            const slot = run.binding.sourceManifest.importSlot as { runId?: unknown; batchId?: unknown } | undefined;
+            if (typeof slot?.runId !== 'string' || typeof slot.batchId !== 'string' || this.portableFrozenRoot(run.rootActionId)) continue;
+            if (!isBatchCommitted({ runId: slot.runId, batchId: slot.batchId })) retire.run(run.runId);
+        }
+    }
+    importRetired(runId: string): boolean {
+        return this.bindingAt(runId, '$."$importRetirement"')?.type != null;
     }
     recordDirectoryProgress(progress: DirectoryGenerationProgress): void {
         if (!this.db().inTransaction) fail('GENERATION_DIRECTORY_TRANSACTION_REQUIRED');
@@ -739,6 +818,18 @@ export class GenerationRunRepository {
             || budget.attempts.some(attempt => ['reserved', 'dispatch-marked'].includes(attempt.status))) fail('GENERATION_DIRECTORY_CONTINUATION_BLOCKED');
         budget.root.epoch = project.epoch; budget.root.status = 'active';
         this.db().prepare('UPDATE generation_roots SET action_json=? WHERE root_action_id=?').run(encode(budget.root), rootId);
+    }
+    private reopenRoot(rootId: string, project: ProjectEpoch): void {
+        const { root, policy, attempts, blockedCode } = this.budget(rootId);
+        if (root.projectId !== project.projectId || root.status === 'sealed') fail('GENERATION_PARENT_INVALID');
+        if (blockedCode && blockedCode !== 'ROOT_BUDGET_EXHAUSTED') fail(blockedCode);
+        if (attempts.some(attempt => ['reserved', 'dispatch-marked'].includes(attempt.status))) fail('GENERATION_REVIEW_REVISION_IN_FLIGHT');
+        if (rootBudgetExhausted(policy, attempts, 0)) fail('GENERATION_REVIEW_REQUESTS_EXHAUSTED');
+        this.db().prepare('UPDATE generation_roots SET action_json=?,active_elapsed_ms=0,blocked_code=NULL WHERE root_action_id=?')
+            .run(encode({ ...root, epoch: project.epoch, status: 'active' }), rootId);
+        this.db().prepare(`UPDATE generation_runs SET status='cancelled' WHERE root_action_id=? AND status<>'cancelled'
+            AND NOT EXISTS (SELECT 1 FROM generation_attempts a WHERE a.run_id=generation_runs.run_id
+                AND json_extract(a.usage_receipt_json,'$.reviewRevisionEffect') IS NOT NULL)`).run(rootId);
     }
     bindDirectoryContinuation(operationId: string, handle: DirectoryGenerationProgress['sourceHandle']): void {
         if (!this.db().inTransaction) fail('GENERATION_DIRECTORY_TRANSACTION_REQUIRED');
@@ -843,7 +934,7 @@ export class GenerationRunRepository {
                 return;
             budget.root.status = cancel ? 'cancelled' : 'paused';
             this.db().prepare('UPDATE generation_roots SET action_json=?,active_elapsed_ms=?,active_since_ms=NULL WHERE root_action_id=?').run(encode(budget.root), budget.activeElapsedMs, rootId);
-            this.db().prepare('UPDATE generation_runs SET status=? WHERE root_action_id=?').run(cancel ? 'cancelled' : 'paused', rootId);
+            this.db().prepare("UPDATE generation_runs SET status=? WHERE root_action_id=? AND status<>'cancelled'").run(cancel ? 'cancelled' : 'paused', rootId);
             for (const attempt of budget.attempts)
                 if (attempt.status === 'reserved') {
                     attempt.status = 'cancelled-before-dispatch';
@@ -857,7 +948,7 @@ export class GenerationRunRepository {
             this.assertPlotOutlineWritable(runId);
             const run = this.get(runId), budget = this.budget(run.rootActionId);
             this.assertClickOperation(runId, binding(next));
-            if (budget.attempts.some(a => a.status === 'dispatch-marked') || budget.root.status !== 'paused' || budget.blockedCode || next.projectId !== run.binding.projectId)
+            if (budget.attempts.some(a => a.status === 'dispatch-marked') || budget.root.status !== 'paused' || run.status === 'cancelled' || budget.blockedCode || next.projectId !== run.binding.projectId)
                 fail('GENERATION_RESUME_REFUSED');
             budget.root.epoch = next.epoch;
             budget.root.status = 'active';
@@ -868,7 +959,7 @@ export class GenerationRunRepository {
     }
     recoverInterrupted(): void {
         this.transaction(() => {
-            const roots = this.db().prepare(`SELECT root_action_id FROM generation_roots WHERE ${UNSEALED_ROOT} AND ${UNSETTLED_ROOT}`).pluck().all() as string[];
+            const roots = this.db().prepare(UNSETTLED_ROOTS).pluck().all() as string[];
             for (const id of roots) {
                 if (this.frozenRoot(id)) continue;
                 for (const attempt of this.budget(id).attempts)

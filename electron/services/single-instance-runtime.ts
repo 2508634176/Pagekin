@@ -21,11 +21,6 @@ export function focusExistingInstance(window: SingleInstanceWindow | null | unde
   window.focus()
 }
 
-/**
- * Release qualification processes deliberately bypass the interactive lock so
- * architecture-specific smoke jobs can run independently. Ordinary launches
- * are single-instance and the second process exits before startup work begins.
- */
 export function configureSingleInstanceRuntime(options: SingleInstanceRuntimeOptions): boolean {
   if (options.releaseSmokeRequested) return true
   if (!options.requestLock()) {

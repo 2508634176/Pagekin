@@ -10,6 +10,8 @@ import { migrateSchema } from '../../migrations/runner'
 import { SqliteSchemaAdapter } from '../../migrations/sqlite-schema-adapter'
 import { createCanonicalProjectManifest } from '../../../src/shared/project-format'
 import { getProjectDatabasePath, openCanonicalProjectData } from '../project-data-locator'
+import { caughtFailure, projectOpenFailureMessage } from '../../../src/i18n/app-errors'
+import { shown } from '../../../src/i18n/__tests__/shown-locale'
 
 const Database = createRequire(import.meta.url)('better-sqlite3') as typeof import('better-sqlite3')
 const roots: string[] = []
@@ -66,7 +68,6 @@ function damageContentPage(file: string, table = 'contents') {
   try { fs.writeSync(fd, Buffer.alloc(64, 0xff), 0, 64, (rootPage - 1) * pageSize) } finally { fs.closeSync(fd) }
 }
 
-/** Leaves committed rows only in -wal, as a crash before checkpoint would. */
 function commitToWalOnly(file: string, rows: number, sql = '') {
   const crashed = `${file}.crashed`
   const db = new Database(file)
@@ -81,7 +82,6 @@ function commitToWalOnly(file: string, rows: number, sql = '') {
   for (const suffix of ['', '-wal', '-shm']) fs.renameSync(crashed + suffix, file + suffix)
 }
 
-/** Runs the change once the read-only verification handle closes, before the writable handle opens. */
 function afterVerification(file: string, change: () => void): () => boolean {
   const close = Database.prototype.close
   let ran = false
@@ -268,5 +268,33 @@ describe('project open verification', () => {
     expect({ name: (thrown as Error).name, code: (thrown as { code?: string }).code, message: (thrown as Error).message }).toEqual(expected)
     expect(getProjectDb()).toBeNull()
     expect(fs.readFileSync(f.file)).toEqual(bytes)
+  })
+})
+
+function unfinishedProject(database: 'empty' | 'missing') {
+  const base = path.resolve('.runtime/.cache/perf-536/open')
+  fs.mkdirSync(base, { recursive: true })
+  const root = fs.mkdtempSync(path.join(base, 'unfinished-')); roots.push(root)
+  const data = path.join(root, '.ai-novel'); fs.mkdirSync(data)
+  fs.writeFileSync(path.join(data, 'project.json'), JSON.stringify(createCanonicalProjectManifest({ projectId: randomUUID(), createdAt: new Date().toISOString() })))
+  if (database === 'empty') fs.writeFileSync(path.join(data, 'project.db'), '')
+  return root
+}
+
+describe('作品库是空的或不在时，打开说作品文件里没有内容（#702）', () => {
+  it.each(['empty', 'missing'] as const)('库文件 %s：说没有内容并指向「设置 → 项目备份」，不说别的软件建的、不露英文原文', (database) => {
+    const root = unfinishedProject(database)
+
+    let failure: unknown
+    try { openCanonicalProjectData(root) } catch (error) { failure = error }
+
+    expect(failure).toBeDefined()
+    const zh = projectOpenFailureMessage(shown('zh-CN'), caughtFailure(String(failure)))
+    const en = projectOpenFailureMessage(shown('en-US'), caughtFailure(String(failure)))
+    const ja = projectOpenFailureMessage(shown('ja-JP'), caughtFailure(String(failure)))
+    expect(zh).toMatch(/空的[\s\S]*「设置 → 项目备份」/u)
+    expect(en).toMatch(/empty[\s\S]*Project backup/u)
+    expect(ja).toMatch(/空です[\s\S]*プロジェクトのバックアップ/u)
+    for (const text of [zh, en, ja]) expect(text).not.toMatch(/核查创建|which app|ENOENT|no such file|UNRECOGNIZED|SchemaMigrationError|PROJECT_|\.ai-novel/u)
   })
 })

@@ -34,7 +34,7 @@ it('未绑定旧草稿保存拒绝后仍可重试；删除目标同时清理其�
  invoke.mockResolvedValue(snapshot([card('甲id', '甲'), card('乙id', '乙')]))
  await useCharacterStore.getState().load(path)
  useCharacterStore.setState({ characters: [{ ...EMPTY_CARD, name: '旧草稿' }] })
- await expect(useCharacterStore.getState().saveAll(path)).rejects.toThrow('角色身份尚未确认')
+ await expect(useCharacterStore.getState().saveAll(path)).rejects.toThrow('有角色和名单对不上，没有保存，草稿还在。请重新生成。')
  expect(useCharacterStore.getState()).toMatchObject({ saving: false, identityBusy: false })
  useCharacterStore.setState({ characters: [{ ...card('甲id', '甲'), relationships: JSON.stringify([{ target: '乙', targetCharacterId: '乙id', relation: '盟友' }]) }, card('乙id', '乙')] })
  invoke.mockImplementationOnce(async (_session, _channel, request) => {

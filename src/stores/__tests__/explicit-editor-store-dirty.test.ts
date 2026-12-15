@@ -5,6 +5,7 @@ import { aiSourceOf, recordAiSources } from '../../shared/novel-config-ai-source
 import { useCharacterStore, type CharacterCard } from '../character-store'
 import { useEditorStore } from '../editor-store'
 import { useProjectStore } from '../project-store'
+import { stopUnsavedEditsMirror } from '../unsaved-edits-mirror'
 import {
   CHARACTER_DRAFT_TAB,
   CONFIG_DRAFT_TAB,
@@ -138,6 +139,7 @@ function visibleEditor(type: 'character' | 'config') {
 }
 
 beforeEach(() => {
+  stopUnsavedEditsMirror()
   alertError.mockReset()
   invoke.mockReset()
   useEditorStore.setState({
@@ -158,10 +160,9 @@ beforeEach(() => {
     activeTabId: 'config',
     draftLedgers: {},
   })
-  useProjectStore.setState({ currentProject: project(), fileTree: [], loading: false })
+  useProjectStore.setState({ currentProject: project(), loading: false })
   useCharacterStore.setState({
     characters: [character('主角')],
-    selectedName: '主角',
       selectedId: 'id:主角',
     saving: false,
     identityBusy: false,
@@ -254,8 +255,8 @@ describe('explicit editor dirty integration', () => {
     expect(aiSourceOf(config, aiSources, 'goldenFinger')).toBe('filled')
   })
   it('unbinds project A character data before openProject publishes project B and loads B', async () => {
-    const fileTree = deferred<[]>()
-    const fileTreeRequested = deferred<void>()
+    const recentList = deferred<[]>()
+    const recentListRequested = deferred<void>()
     invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
       if (channel === 'project:open') {
         return {
@@ -265,26 +266,22 @@ describe('explicit editor dirty integration', () => {
           activeProjectPath: projectB().path,
         }
       }
-      if (channel === 'fs:list-dir') {
-        expect(args[0]).toBe(projectB().path)
-        fileTreeRequested.resolve()
-        return fileTree.promise
+      if (channel === 'project:recent-list') {
+        recentListRequested.resolve()
+        return recentList.promise
       }
       if (channel === 'db:character-roster-read') {
         expect(args).toEqual([projectB().path])
         return [character('项目 B 角色')]
       }
+      if (channel === 'unsaved-edits:read') return null
       if (channel === 'db:blueprint-get-all') return []
       throw new Error(`unexpected IPC ${channel}`)
     })
 
     const opening = useProjectStore.getState().openProject(projectB().path)
-    await Promise.race([fileTreeRequested.promise, opening])
-    expect(invoke).toHaveBeenCalledWith(
-      'fs:list-dir',
-      projectB().path,
-      projectB().path,
-    )
+    await Promise.race([recentListRequested.promise, opening])
+    expect(invoke).toHaveBeenCalledWith('project:recent-list')
 
     expect(useProjectStore.getState().currentProject?.path).toBe(projectB().path)
     expect(useCharacterStore.getState()).toMatchObject({
@@ -297,10 +294,10 @@ describe('explicit editor dirty integration', () => {
     await expect(useCharacterStore.getState().saveAll(projectB().path))
       .rejects.toThrow(/切换项目/)
 
-    fileTree.resolve([])
+    recentList.resolve([])
     await expect(opening).resolves.toBe(true)
     expect(alertError).toHaveBeenCalledWith(
-      expect.stringContaining('unexpected IPC'),
+      '草稿列表读取失败：出了意外问题，暂时说不清原因。请再试一次。',
       expect.objectContaining({ title: '项目已打开，部分数据加载失败' }),
     )
     expect(useCharacterStore.getState()).toMatchObject({
@@ -384,7 +381,7 @@ describe('explicit editor dirty integration', () => {
     projectAResult.resolve([character('项目 A 的迟到角色')])
     await loadProjectA
     expect(useCharacterStore.getState().characters).toEqual([character('项目 B 角色')])
-    expect(useCharacterStore.getState().selectedName).toBe('项目 B 角色')
+    expect(useCharacterStore.getState().selectedId).toBe('id:项目 B 角色')
   })
 
   it('ignores a stale project A load failure after project B has loaded', async () => {
@@ -410,7 +407,6 @@ describe('explicit editor dirty integration', () => {
   it('does not let a stale project A save block loading project B or expose A in B', async () => {
     useCharacterStore.setState({
       characters: [character('项目 A 角色', '待保存')],
-      selectedName: '项目 A 角色',
       selectedId: 'id:项目 A 角色',
       saving: false,
       loaded: true,
@@ -438,11 +434,10 @@ describe('explicit editor dirty integration', () => {
     expect(useCharacterStore.getState().characters).toEqual([
       character('项目 B 角色', 'B 数据'),
     ])
-    expect(useCharacterStore.getState().selectedName).toBe('项目 B 角色')
+    expect(useCharacterStore.getState().selectedId).toBe('id:项目 B 角色')
     const ledger = parseProjectEditorDraftLedger<CharacterCard[]>(
       draftLedgerContent(CHARACTER_DRAFT_TAB.id),
     )
-    // A 的完成回调已失去 lease，不能替 B 清理或改写 A 的待保存草稿。
     expect(getProjectEditorDraft(ledger, project().path)?.draftValue[0]?.notes)
       .toBe('A 保存快照')
   })
@@ -450,7 +445,6 @@ describe('explicit editor dirty integration', () => {
   it('does not let a delayed project A delete overwrite the loaded project B characters', async () => {
     useCharacterStore.setState({
       characters: [character('项目 A 待删除角色')],
-      selectedName: '项目 A 待删除角色',
       selectedId: 'id:项目 A 待删除角色',
       saving: false,
       loaded: true,
@@ -469,7 +463,6 @@ describe('explicit editor dirty integration', () => {
     useCharacterStore.getState().reset()
     useCharacterStore.setState({
       characters: [character('项目 B 角色')],
-      selectedName: '项目 B 角色',
       selectedId: 'id:项目 B 角色',
       loaded: true,
       dataProjectKey: projectB().path,
@@ -486,7 +479,7 @@ describe('explicit editor dirty integration', () => {
     expect(useCharacterStore.getState().characters).toEqual([
       character('项目 B 角色', 'B 删除等待期间编辑'),
     ])
-    expect(useCharacterStore.getState().selectedName).toBe('项目 B 角色')
+    expect(useCharacterStore.getState().selectedId).toBe('id:项目 B 角色')
     const ledger = parseProjectEditorDraftLedger<CharacterCard[]>(
       draftLedgerContent(CHARACTER_DRAFT_TAB.id),
     )
@@ -501,7 +494,6 @@ describe('explicit editor dirty integration', () => {
         character('待删除角色'),
         character('保留角色', '旧备注'),
       ],
-      selectedName: '待删除角色',
       selectedId: 'id:待删除角色',
       saving: false,
       loaded: true,
@@ -523,7 +515,7 @@ describe('explicit editor dirty integration', () => {
     ).resolves.toBe(false)
     await expect(
       useCharacterStore.getState().saveAll(project().path),
-    ).rejects.toThrow(/身份操作正在进行/)
+    ).rejects.toThrow('正在删除角色，删完后再保存。')
     const refresh = useCharacterStore.getState().load(project().path)
     useCharacterStore.getState().updateField('id:保留角色', 'notes', '删除等待期间编辑')
     await vi.waitFor(() => expect(invoke).toHaveBeenCalledTimes(1))
@@ -550,7 +542,6 @@ describe('explicit editor dirty integration', () => {
   it('rebases local character edits over fresh remote records during reload', async () => {
     useCharacterStore.setState({
       characters: [character('A', '旧 A'), character('B', '旧 B')],
-      selectedName: 'A',
       selectedId: 'id:A',
       saving: false,
       loaded: true,
@@ -584,7 +575,6 @@ describe('explicit editor dirty integration', () => {
   it('aligns a pending rename before merging clean remote character fields', async () => {
     useCharacterStore.setState({
       characters: [character('旧名', '旧备注')],
-      selectedName: '旧名',
       selectedId: 'id:旧名',
       saving: false,
       loaded: true,
@@ -627,7 +617,6 @@ describe('explicit editor dirty integration', () => {
   it('restores the original-to-new character identity after a store reset and reload', async () => {
     useCharacterStore.setState({
       characters: [character('旧名')],
-      selectedName: '旧名',
       selectedId: 'id:旧名',
       saving: false,
       loaded: true,
@@ -654,15 +643,14 @@ describe('explicit editor dirty integration', () => {
   it('keeps rename identity and dirty state when the transaction fails', async () => {
     useCharacterStore.setState({
       characters: [character('旧名')],
-      selectedName: '旧名',
       selectedId: 'id:旧名',
       saving: false,
       loaded: true,
     })
     useCharacterStore.getState().renameCharacter('id:旧名', '冲突名')
-    invoke.mockResolvedValueOnce({ success: false, error: '角色名已存在' })
+    invoke.mockResolvedValueOnce({ success: false, failure: { code: 'CHARACTER_ID_REVISION_CONFLICT' } })
 
-    await expect(useCharacterStore.getState().saveAll(project().path)).rejects.toThrow(/已存在/)
+    await expect(useCharacterStore.getState().saveAll(project().path)).rejects.toThrow(/角色名单刚被改过/)
 
     const ledger = parseProjectEditorDraftLedger<CharacterCard[]>(
       draftLedgerContent(CHARACTER_DRAFT_TAB.id),
@@ -675,7 +663,6 @@ describe('explicit editor dirty integration', () => {
   it('settles a successful rename but keeps field edits made while saving', async () => {
     useCharacterStore.setState({
       characters: [character('旧名', '保存前')],
-      selectedName: '旧名',
       selectedId: 'id:旧名',
       saving: false,
       loaded: true,
@@ -711,7 +698,6 @@ describe('explicit editor dirty integration', () => {
   it('blocks a second rename while the first rename transaction is saving', async () => {
     useCharacterStore.setState({
       characters: [character('旧名')],
-      selectedName: '旧名',
       selectedId: 'id:旧名',
       saving: false,
       loaded: true,
@@ -760,7 +746,6 @@ describe('explicit editor dirty integration', () => {
   it('blocks identity operations and refresh while a character transaction is pending', async () => {
     useCharacterStore.setState({
       characters: [character('旧名', '保存前')],
-      selectedName: '旧名',
       selectedId: 'id:旧名',
       saving: false,
       loaded: true,
@@ -812,7 +797,6 @@ describe('explicit editor dirty integration', () => {
   it('saves a newly added placeholder under its first chosen name without a rename transaction', async () => {
     useCharacterStore.setState({
       characters: [],
-      selectedName: null,
       selectedId: null,
       saving: false,
       loaded: true,

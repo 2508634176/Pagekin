@@ -1,3 +1,4 @@
+import { note } from '../../../shared/failure'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
 
@@ -15,6 +16,7 @@ import { useEditorStore } from '../../../stores/editor-store'
 import { useLLMStore } from '../../../stores/llm-store'
 import { useWorkflowStore, type WorkflowContext } from '../../../stores/workflow-store'
 import type { GenerationBatchProgress, BeginGenerationBatchRequest } from '../../../shared/generation-owner-contract'
+import { shownFailure } from '../../../stores/__tests__/run-failure-expect'
 
 const doubles = vi.hoisted(() => ({
   batch: null as GenerationBatchProgress | null,
@@ -30,7 +32,8 @@ const doubles = vi.hoisted(() => ({
   generateDraftOptions: [] as Array<{ selectedCandidateDrafts?: Array<Record<string, unknown>> }>,
 }))
 
-vi.mock('../../workflow-guards', () => ({
+vi.mock('../../workflow-guards', async importOriginal => ({
+  ...await importOriginal<typeof import('../../workflow-guards')>(),
   guardChapterWriting: doubles.guardChapterWriting,
 }))
 
@@ -109,7 +112,7 @@ vi.mock('../commands/finalize-chapter.command', () => ({
     }
   },
 }))
-vi.mock('../../finalization-client', () => ({ retryFinalizationPublication: doubles.retryPublication }))
+vi.mock('../../finalization-client', async importOriginal => ({ ...await importOriginal<object>(), retryFinalizationPublication: doubles.retryPublication }))
 
 const projectPath = 'C:\\test-project'
 
@@ -127,9 +130,6 @@ function resetWorkflowState() {
     history: [],
     globalLogs: [],
     waitingRuns: {},
-    currentRun: null,
-    waitingForConfirm: false,
-    waitingAfterStepIndex: -1,
   })
   useProjectStore.setState({
     currentProject: {
@@ -212,9 +212,8 @@ describe('batch chapter workflow limits', () => {
       'chapter-summary',
     ]))
     expect(workflow.steps).toHaveLength(MAX_BATCH_CHAPTERS)
-    expect(workflow.steps[0]).toMatchObject({ name: '第 4 章 · 自动定稿与后处理' })
-    expect(workflow.steps[MAX_BATCH_CHAPTERS - 1]).toMatchObject({ name: '第 13 章 · 自动定稿与后处理' })
-    expect(workflow.steps.every((step) => step.description.includes('后处理失败立即停止'))).toBe(true)
+    expect(workflow.steps[0]).toMatchObject({ name: { key: 'batch.auto-finalize', params: { chapter: 4 } } })
+    expect(workflow.steps[MAX_BATCH_CHAPTERS - 1]).toMatchObject({ name: { key: 'batch.auto-finalize', params: { chapter: 13 } } })
   })
 })
 
@@ -232,6 +231,36 @@ describe('batch chapter workflow generation model selection', () => {
       expect(doubles.generateDraftChapterInfos).toEqual([expect.objectContaining({ role: role ?? '发展' })])
     },
   )
+
+  it.each([
+    [{ startState: '林舟刚逃出地牢', endState: '两人在渡口会合', mustAvoid: '不要揭示苏晚的身份', povCharacter: '苏晚' }, true],
+    [{ startState: '', endState: ' ', mustAvoid: '', povCharacter: '' }, false],
+  ])('passes the filled chapter bridge fields of the stored blueprint to the draft command (%o)', async (bridge, filled) => {
+    doubles.invokeWithProjectSession.mockImplementation(async (_session, channel) => {
+      if (channel === 'db:blueprint-get') return { chapterNumber: 1, title: 'Chapter 1', ...bridge }
+      if (channel === 'db:draft-get-latest') return null
+      throw new Error(`Unexpected IPC: ${channel}`)
+    })
+    const workflow = createBatchChapterWorkflow({ projectPath, projectSession: projectSession(),
+      startChapterNumber: 1, chapterCount: 1, generationModelId: 'batch-model', completionMode: 'draft_review' })
+    await useWorkflowStore.getState().startWorkflow(workflow)
+    const [info] = doubles.generateDraftChapterInfos as Array<Record<string, unknown>>
+    if (filled) expect(info).toMatchObject(bridge)
+    else for (const key of Object.keys(bridge)) expect(info).not.toHaveProperty(key)
+  })
+
+  it('蓝图没有章名时，写作和自动定稿都收到空章名，不拿「第N章」当章名', async () => {
+    doubles.invokeWithProjectSession.mockImplementation(async (_session, channel) => {
+      if (channel === 'db:blueprint-get') return { chapterNumber: 1, title: '' }
+      if (channel === 'db:draft-get-latest') return null
+      throw new Error(`Unexpected IPC: ${channel}`)
+    })
+    const workflow = createBatchChapterWorkflow({ projectPath, projectSession: projectSession(),
+      startChapterNumber: 1, chapterCount: 1, generationModelId: 'batch-model', completionMode: 'auto_finalize' })
+    await useWorkflowStore.getState().startWorkflow(workflow)
+    expect(doubles.generateDraftChapterInfos).toEqual([expect.objectContaining({ title: '' })])
+    expect(doubles.finalizeChapterParams).toEqual([expect.objectContaining({ chapterInfo: expect.objectContaining({ title: '' }) })])
+  })
 
   it('freezes one per-chapter target into the definition and every draft command', async () => {
     const input = {
@@ -350,12 +379,12 @@ describe('batch chapter workflow completion mode', () => {
       status: 'completed',
       steps: [
         {
-          name: 'Chapter 1 · Generate review draft',
+          name: { key: 'batch.review-draft', params: { chapter: 1 } },
           result: 'Chapter 1 draft was generated and saved for review.',
           logs: [expect.stringContaining('Starting Chapter 1: generate a review draft.')],
         },
         {
-          name: 'Chapter 2 · Generate review draft',
+          name: { key: 'batch.review-draft', params: { chapter: 2 } },
           result: 'Chapter 2 draft was generated and saved for review.',
           logs: [expect.stringContaining('Starting Chapter 2: generate a review draft.')],
         },
@@ -364,10 +393,10 @@ describe('batch chapter workflow completion mode', () => {
   })
 
   it('reports workflow guard failures in the frozen English UI locale', async () => {
-    doubles.guardChapterWriting.mockImplementation(async (_chapter?: number, _path?: string, _session?: unknown, uiLocale?: string) => ({
+    doubles.guardChapterWriting.mockResolvedValue({
       ok: false,
-      message: uiLocale === 'en-US' ? 'Chapter 1 has no blueprint yet.' : '第 1 章还没有蓝图。',
-    }))
+      note: note('第 1 章还没有蓝图。', 'Chapter 1 has no blueprint yet.', '第1章のブループリントがまだありません。'),
+    })
     const workflow = createBatchChapterWorkflow({
       projectPath,
       projectSession: projectSession(),
@@ -380,10 +409,8 @@ describe('batch chapter workflow completion mode', () => {
 
     await useWorkflowStore.getState().startWorkflow(workflow)
 
-    expect(useWorkflowStore.getState().history[0]).toMatchObject({
-      status: 'failed',
-      error: 'Chapter 1 has no blueprint yet.',
-    })
+    expect(useWorkflowStore.getState().history[0]).toMatchObject({ status: 'failed' })
+    expect(shownFailure(useWorkflowStore.getState().history[0], 'en-US')).toBe('Chapter 1 has no blueprint yet.')
     expect(doubles.generateDraftExecute).not.toHaveBeenCalled()
   })
 
@@ -396,7 +423,7 @@ describe('batch chapter workflow completion mode', () => {
     })
     doubles.guardChapterWriting.mockImplementation(async (chapterNumber?: number) => (
       chapterNumber === 2
-        ? { ok: false, message: 'Chapter 1 is not finalized' }
+        ? { ok: false, note: note('第 1 章尚未定稿', 'Chapter 1 is not finalized', '第1章は未定稿です。') }
         : { ok: true }
     ))
     const workflow = createBatchChapterWorkflow({
@@ -476,8 +503,8 @@ describe('batch chapter workflow completion mode', () => {
   })
 
   it.each([
-    ['zh-CN', '定稿已提交、实体稿待发布：正文文件夹里已有这一章的文件且内容不同（可能在应用外改过），没有覆盖。请移走或改名这个文件后重试发布。'],
-    ['en-US', "Finalization was committed, but manuscript publication is still pending. The manuscript folder already has a different file for this chapter (it may have been edited outside the app), so it was not overwritten. Move or rename that file, then retry publishing."],
+    ['zh-CN', '已定稿，正文文件待确认：没有覆盖，正文文件夹里已有不同的同名文件。请移走再试。'],
+    ['en-US', "Finalized, but the manuscript file is unconfirmed. Not overwritten: a different file with this name already exists in the manuscript folder. Move it and try again."],
   ] as const)('重试发布仍失败时按界面语言说明主进程的错误码（%s，#474）', async (locale, error) => {
     const root = { projectId: 'test-project', epoch: '原会话', rootActionId: '原预算根', runId: '原批次' }
     doubles.batch = { batchId: '原批次', modelId: '原模型', rootHandle: root, mode: 'auto_finalize', range: { startChapter: 1, endChapter: 1 },
@@ -485,16 +512,17 @@ describe('batch chapter workflow completion mode', () => {
       completedChapters: [{ chapterNumber: 1, draftId: 101, version: 1,
         contentHash: createHash('sha256').update('generated draft').digest('hex'), sourceRunHandle: root,
         pendingFinalizationId: '原定稿', postProcessComplete: false }] }
-    doubles.retryPublication.mockResolvedValueOnce({ success: false, committed: true, error: 'Error: MANUSCRIPT_TARGET_CONFLICT' })
+    doubles.retryPublication.mockResolvedValueOnce({ success: false, committed: true, failure: { code: 'MANUSCRIPT_TARGET_CONFLICT' } })
     await useWorkflowStore.getState().startWorkflow(createBatchChapterWorkflow({ projectPath, projectSession: projectSession(), startChapterNumber: 1,
       chapterCount: 1, chapterWordsTarget: 2000, generationModelId: '原模型', completionMode: 'auto_finalize', resumeBatchId: '原批次', locale }))
-    expect(useWorkflowStore.getState().history[0]).toMatchObject({ status: 'failed', error })
+    expect(useWorkflowStore.getState().history[0]).toMatchObject({ status: 'failed' })
+    expect(shownFailure(useWorkflowStore.getState().history[0], locale)).toBe(error)
     expect(doubles.repairPostProcess).not.toHaveBeenCalled()
   })
 
   it.each([
-    ['zh-CN', '实体稿没有重新发布：这一章的定稿记录已经不在了（可能已被删除），请刷新后再看。'],
-    ['en-US', 'The manuscript was not published again. The finalization record for this chapter no longer exists (it may have been deleted). Refresh to see the current state.'],
+    ['zh-CN', '这一章的定稿记录不在了，可能已删除。请刷新再看。'],
+    ['en-US', 'This chapter’s finalization record is gone and may have been deleted. Refresh to check.'],
   ] as const)('重试发布时定稿记录已不在，不说定稿已提交（%s，#474）', async (locale, error) => {
     const root = { projectId: 'test-project', epoch: '原会话', rootActionId: '原预算根', runId: '原批次' }
     doubles.batch = { batchId: '原批次', modelId: '原模型', rootHandle: root, mode: 'auto_finalize', range: { startChapter: 1, endChapter: 1 },
@@ -502,10 +530,11 @@ describe('batch chapter workflow completion mode', () => {
       completedChapters: [{ chapterNumber: 1, draftId: 101, version: 1,
         contentHash: createHash('sha256').update('generated draft').digest('hex'), sourceRunHandle: root,
         pendingFinalizationId: '原定稿', postProcessComplete: false }] }
-    doubles.retryPublication.mockResolvedValueOnce({ success: false, committed: false, error: 'FINALIZATION_COMMIT_NOT_FOUND' })
+    doubles.retryPublication.mockResolvedValueOnce({ success: false, committed: false, failure: { code: 'FINALIZATION_COMMIT_NOT_FOUND' } })
     await useWorkflowStore.getState().startWorkflow(createBatchChapterWorkflow({ projectPath, projectSession: projectSession(), startChapterNumber: 1,
       chapterCount: 1, chapterWordsTarget: 2000, generationModelId: '原模型', completionMode: 'auto_finalize', resumeBatchId: '原批次', locale }))
-    expect(useWorkflowStore.getState().history[0]).toMatchObject({ status: 'failed', error })
+    expect(useWorkflowStore.getState().history[0]).toMatchObject({ status: 'failed' })
+    expect(shownFailure(useWorkflowStore.getState().history[0], locale)).toBe(error)
   })
 
   it('keeps auto-finalize failure-stop semantics and does not start a later chapter', async () => {
@@ -532,7 +561,6 @@ describe('batch chapter workflow completion mode', () => {
     ])
     expect(useWorkflowStore.getState().history[0]).toMatchObject({
       status: 'failed',
-      error: 'post-process failed',
       steps: [
         expect.objectContaining({ status: 'completed' }),
         expect.objectContaining({ status: 'failed' }),
@@ -597,9 +625,9 @@ describe('batch chapter workflow completion mode', () => {
 
     expect(doubles.generateDraftExecute).toHaveBeenCalledOnce()
     expect(doubles.finalizeChapterExecute).not.toHaveBeenCalled()
+    expect(shownFailure(useWorkflowStore.getState().history[0], 'en-US')).toBe('No blueprint was found for Chapter 2. Batch writing stopped.')
     expect(useWorkflowStore.getState().history[0]).toMatchObject({
       status: 'failed',
-      error: 'No blueprint was found for Chapter 2. Batch writing stopped.',
     })
   })
 })

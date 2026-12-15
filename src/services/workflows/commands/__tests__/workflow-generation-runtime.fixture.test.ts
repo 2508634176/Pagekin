@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import type { CompletionPort } from '../../../generation/generation-harness'
+import type { CompletionPort } from '../../../generation/test-harness'
 import { WORKFLOW_GENERATION_BUDGETS } from '../base-command'
 import { fakeRuntimeDependencies } from './workflow-generation-runtime.fixture'
 

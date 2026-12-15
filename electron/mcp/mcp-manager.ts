@@ -1,15 +1,4 @@
-/**
- * MCP（Model Context Protocol）连接管理器
- *
- * 运行在 Electron 主进程，通过 stdio/SSE 管理与外部 MCP Server 的连接。
- * 兼容 Claude Desktop 的配置格式 (claude_desktop_config.json)。
- *
- * 架构：
- * - 主进程负责 MCP 连接的生命周期（启动子进程 / 建立 SSE）
- * - 通过 IPC 将可用 Tool 列表暴露给渲染进程
- * - 渲染进程通过 IPC 调用 MCP Tool
- */
-
+import { parseJsonOrUndefined } from '../../src/shared/ignore-failure'
 import { spawn, type ChildProcess } from 'child_process'
 import { readFile } from 'fs/promises'
 import { join } from 'path'
@@ -25,27 +14,16 @@ import type {
   MCPToolDescription,
 } from '../../src/shared/ipc-channels'
 
-// ===== 类型定义 =====
-
-/** MCP 服务器配置（兼容 Claude Desktop 格式） */
 export interface MCPServerConfig {
-  /** 服务器唯一 ID */
   id: string
-  /** 显示名称 */
   name: string
-  /** 传输协议 */
   transport: 'stdio' | 'sse'
-  /** stdio 模式：要执行的命令 */
   command?: string
-  /** stdio 模式：命令参数 */
   args?: string[]
-  /** stdio 模式：环境变量 */
   env?: Record<string, string>
-  /** SSE 模式：服务器 URL */
   url?: string
 }
 
-/** MCP 配置文件格式（兼容 Claude Desktop） */
 export interface MCPConfig {
   mcpServers: Record<string, {
     command?: string
@@ -55,19 +33,13 @@ export interface MCPConfig {
   }>
 }
 
-/** MCP Tool 描述 */
 export interface MCPToolDesc extends MCPToolDescription {
-  /** 工具名（MCP 原始名称） */
   name: string
-  /** 描述 */
   description: string
-  /** 输入 JSON Schema */
   inputSchema: Record<string, unknown>
-  /** 所属服务器 ID */
   serverId: string
 }
 
-/** MCP 资源描述 */
 export interface MCPResourceDesc extends MCPResourceDescription {
   uri: string
   name: string
@@ -76,8 +48,6 @@ export interface MCPResourceDesc extends MCPResourceDescription {
   serverId: string
 }
 
-/** 服务器连接状态 */
-/** 服务器运行时状态 */
 interface MCPServerRuntime {
   config: MCPServerConfig
   status: MCPConnectionStatus
@@ -85,29 +55,21 @@ interface MCPServerRuntime {
   tools: MCPToolDesc[]
   resources: MCPResourceDesc[]
   error?: string
-  /** 消息缓冲区（用于解析 JSON-RPC） */
   buffer: string
-  /** 请求 ID 计数器 */
   nextRequestId: number
-  /** 待响应的请求回调 */
   pendingRequests: Map<number, {
     resolve: (result: unknown) => void
     reject: (error: Error) => void
   }>
 }
 
-// ===== MCP Manager 实现 =====
-
 class MCPManagerImpl {
   private servers: Map<string, MCPServerRuntime> = new Map()
   private loadedConfigs: Map<string, MCPServerConfig> = new Map()
 
-  /** 状态变更通知回调（通知渲染进程） */
   private onStatusChange?: (serverId: string, status: MCPConnectionStatus, error?: string) => void
-  /** Tool 列表变更回调 */
   private onToolsChange?: (tools: MCPToolDesc[]) => void
 
-  /** 设置状态变更回调 */
   setCallbacks(callbacks: {
     onStatusChange?: (serverId: string, status: MCPConnectionStatus, error?: string) => void
     onToolsChange?: (tools: MCPToolDesc[]) => void
@@ -116,16 +78,11 @@ class MCPManagerImpl {
     this.onToolsChange = callbacks.onToolsChange
   }
 
-  /** 获取 MCP 配置文件默认路径 */
   getDefaultConfigPath(): string {
     assertGlobalDataReady()
     return join(VELA_HOME, 'mcp_config.json')
   }
 
-  /**
-   * 加载 MCP 配置文件
-   * 兼容 Claude Desktop 格式
-   */
   async loadConfig(): Promise<MCPConfigLoadResult> {
     const path = this.getDefaultConfigPath()
     this.loadedConfigs.clear()
@@ -201,9 +158,6 @@ class MCPManagerImpl {
     }
   }
 
-  /**
-   * 连接到 MCP 服务器
-   */
   async connect(serverId: string): Promise<void> {
     const config = this.loadedConfigs.get(serverId)
     if (!config) throw new Error('MCP_SERVER_NOT_CONFIGURED')
@@ -230,13 +184,10 @@ class MCPManagerImpl {
         throw new Error('MCP_SSE_UNSUPPORTED')
       }
 
-      // 初始化 MCP 会话
       await this.initializeSession(runtime)
 
-      // 发现工具
       await this.discoverTools(runtime)
 
-      // 发现资源
       await this.discoverResources(runtime)
 
       runtime.status = 'connected'
@@ -253,7 +204,6 @@ class MCPManagerImpl {
     }
   }
 
-  /** stdio 模式连接 */
   private async connectStdio(runtime: MCPServerRuntime): Promise<void> {
     const { command, args = [], env } = runtime.config
     if (!command) {
@@ -268,18 +218,15 @@ class MCPManagerImpl {
 
     runtime.process = proc
 
-    // 监听 stdout（JSON-RPC 消息）
     proc.stdout?.on('data', (data: Buffer) => {
       runtime.buffer += data.toString()
       this.processBuffer(runtime)
     })
 
-    // 监听 stderr（调试日志）
     proc.stderr?.on('data', (data: Buffer) => {
       console.warn(`[MCP:${runtime.config.id}] stderr:`, data.toString())
     })
 
-    // 监听进程退出
     proc.on('exit', (code) => {
       console.log(`[MCP:${runtime.config.id}] 进程退出，code=${code}`)
       if (runtime.status === 'error') return
@@ -299,44 +246,34 @@ class MCPManagerImpl {
     })
   }
 
-  /** 处理 JSON-RPC 消息缓冲区 */
   private processBuffer(runtime: MCPServerRuntime): void {
-    // MCP 使用 \n 分隔的 JSON-RPC 消息
     const lines = runtime.buffer.split('\n')
-    runtime.buffer = lines.pop() ?? '' // 保留最后一行（可能不完整）
+    runtime.buffer = lines.pop() ?? ''
 
     for (const line of lines) {
       const trimmed = line.trim()
       if (!trimmed) continue
 
-      try {
-        const msg = JSON.parse(trimmed)
-        this.handleMessage(runtime, msg)
-      } catch {
-        // 非 JSON 行，忽略
-      }
+      const msg = parseJsonOrUndefined(trimmed, `MCP server ${runtime.config.id} wrote a non-JSON stdout line`)
+      if (msg && typeof msg === 'object') this.handleMessage(runtime, msg as Record<string, unknown>)
     }
   }
 
-  /** 处理收到的 JSON-RPC 消息 */
   private handleMessage(runtime: MCPServerRuntime, msg: Record<string, unknown>): void {
-    // 响应消息（有 id）
     if ('id' in msg && msg.id != null) {
       const pending = runtime.pendingRequests.get(msg.id as number)
       if (pending) {
         runtime.pendingRequests.delete(msg.id as number)
         if ('error' in msg) {
-          const err = msg.error as { message?: string }
-          pending.reject(new Error(err?.message ?? 'MCP error'))
+          const err = msg.error as { message?: unknown }
+          pending.reject(new Error(typeof err?.message === 'string' ? err.message : 'MCP error'))
         } else {
           pending.resolve(msg.result)
         }
       }
     }
-    // 通知消息（无 id）— 暂时只记录日志
   }
 
-  /** 发送 JSON-RPC 请求 */
   private sendRequest(runtime: MCPServerRuntime, method: string, params?: unknown): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const id = runtime.nextRequestId++
@@ -351,7 +288,6 @@ class MCPManagerImpl {
 
       runtime.process?.stdin?.write(msg + '\n')
 
-      // 超时 10 秒
       setTimeout(() => {
         if (runtime.pendingRequests.has(id)) {
           runtime.pendingRequests.delete(id)
@@ -362,7 +298,6 @@ class MCPManagerImpl {
     })
   }
 
-  /** 初始化 MCP 会话 */
   private async initializeSession(runtime: MCPServerRuntime): Promise<void> {
     await this.sendRequest(runtime, 'initialize', {
       protocolVersion: '2024-11-05',
@@ -373,7 +308,6 @@ class MCPManagerImpl {
       },
     })
 
-    // 发送 initialized 通知
     const msg = JSON.stringify({
       jsonrpc: '2.0',
       method: 'notifications/initialized',
@@ -381,7 +315,6 @@ class MCPManagerImpl {
     runtime.process?.stdin?.write(msg + '\n')
   }
 
-  /** 发现可用工具 */
   private async discoverTools(runtime: MCPServerRuntime): Promise<void> {
     try {
       const result = await this.sendRequest(runtime, 'tools/list') as { tools?: MCPToolDesc[] }
@@ -394,7 +327,6 @@ class MCPManagerImpl {
     }
   }
 
-  /** 发现可用资源 */
   private async discoverResources(runtime: MCPServerRuntime): Promise<void> {
     try {
       const result = await this.sendRequest(runtime, 'resources/list') as { resources?: MCPResourceDesc[] }
@@ -407,9 +339,6 @@ class MCPManagerImpl {
     }
   }
 
-  /**
-   * 调用 MCP Tool
-   */
   async callTool(serverId: string, toolName: string, args: Record<string, unknown>): Promise<{
     success: boolean
     content: string
@@ -437,7 +366,6 @@ class MCPManagerImpl {
     }
   }
 
-  /** 断开服务器连接 */
   async disconnect(serverId: string): Promise<void> {
     const runtime = this.servers.get(serverId)
     if (!runtime) return
@@ -450,14 +378,12 @@ class MCPManagerImpl {
     this.notifyToolsChange()
   }
 
-  /** 断开所有连接 */
   async disconnectAll(): Promise<void> {
     for (const id of this.servers.keys()) {
       await this.disconnect(id)
     }
   }
 
-  /** 获取所有 MCP Tool */
   getAllTools(): MCPToolDesc[] {
     const tools: MCPToolDesc[] = []
     for (const runtime of this.servers.values()) {
@@ -468,7 +394,6 @@ class MCPManagerImpl {
     return tools
   }
 
-  /** 获取所有 MCP 资源 */
   getAllResources(): MCPResourceDesc[] {
     const resources: MCPResourceDesc[] = []
     for (const runtime of this.servers.values()) {
@@ -479,7 +404,6 @@ class MCPManagerImpl {
     return resources
   }
 
-  /** 获取所有服务器状态 */
   getServersStatus(): MCPServerStatus[] {
     return Array.from(this.servers.values()).map(r => ({
       id: r.config.id,
@@ -499,5 +423,4 @@ class MCPManagerImpl {
   }
 }
 
-/** 全局单例 MCP Manager */
 export const mcpManager = new MCPManagerImpl()

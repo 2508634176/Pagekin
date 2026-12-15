@@ -1,16 +1,9 @@
-/**
- * 导出服务 — 将小说项目导出为多种格式
- *
- * 支持：
- * - 合并 Markdown（全书合并为单个 .md）
- * - 分章 Markdown（每章一个 .md）
- * - 纯文本 TXT
- */
 import { ipc } from './ipc-client'
-import { requireIpcSuccess } from './ipc-result'
+import { type ActionName, requireIpcSuccess } from './ipc-result'
 import { useWorkflowStore } from '../stores/workflow-store'
 import { currentInterfaceLocale, useLocaleStore } from '../stores/locale-store'
-import { displayedErrorMessage } from '../i18n/app-errors'
+import { authorError, caughtFailure, failureText } from '../i18n/app-errors'
+import { AuthorError, note } from '../shared/failure'
 import { errorLocaleForRun } from '../i18n/core'
 import type { Locale } from '../i18n/types'
 import type { FileWriteCommitState, ProjectSessionContext } from '../shared/ipc-channels'
@@ -32,13 +25,11 @@ export type ExportFormat = 'merged-md' | 'split-md' | 'txt'
 
 interface ExportOptions {
   format: ExportFormat
-  /** 由主进程选择目录后签发的受限授权，绝不是绝对路径。 */
   grantId: string
   includeOutline?: boolean
   includeCharacters?: boolean
 }
 
-/** 导出任务冻结的项目展示数据；项目路径本身绝不作为访问凭据。 */
 export interface ExportProjectSnapshot {
   id: string
   sessionLease: string
@@ -77,14 +68,13 @@ type ExportWriteFailureCommitState = Exclude<FileWriteCommitState, 'committed'>
 
 function requireExportWriteSuccess(
   result: { success: boolean; commitState?: FileWriteCommitState; error?: string },
-  action: string,
-  fallbackMessage: string,
+  fallback: ActionName,
 ): void {
   try {
-    requireIpcSuccess(result, action, fallbackMessage)
+    requireIpcSuccess(result, fallback)
   } catch (error) {
     throw Object.assign(
-      error instanceof Error ? error : new Error(String(error)),
+      error as AuthorError,
       {
         commitState: result.commitState === 'unknown'
           ? 'unknown'
@@ -167,12 +157,11 @@ function changedFinalizationResult(
 
 function requireFinalizedExportSnapshot(
   value: unknown,
-  text: (zhCNText: string, enUSText: string) => string,
 ): FinalizedDraftExportSnapshot[] {
-  if (!Array.isArray(value)) throw new Error(text('定稿导出快照无效', 'The finalized export snapshot is invalid.'))
+  if (!Array.isArray(value)) throw authorError(currentInterfaceLocale(), { note: note('定稿导出快照无效', 'The finalized export snapshot is invalid.', 'エクスポート用の定稿データが無効です。') })
   const seenChapters = new Set<number>()
   const rows = value.map((candidate) => {
-    if (!candidate || typeof candidate !== 'object') throw new Error(text('定稿导出快照无效', 'The finalized export snapshot is invalid.'))
+    if (!candidate || typeof candidate !== 'object') throw authorError(currentInterfaceLocale(), { note: note('定稿导出快照无效', 'The finalized export snapshot is invalid.', 'エクスポート用の定稿データが無効です。') })
     const row = candidate as Partial<FinalizedDraftExportSnapshot>
     const { draftId, chapterNumber, version, title, content, finalizationId, contentHash } = row
     if (
@@ -185,8 +174,8 @@ function requireFinalizedExportSnapshot(
       || !(finalizationId === null
         || (typeof finalizationId === 'string' && finalizationId.trim().length > 0))
       || typeof contentHash !== 'string' || !/^[a-f0-9]{64}$/u.test(contentHash)
-    ) throw new Error(text('定稿导出快照身份或正文无效', 'A chapter in the finalized export snapshot has an invalid identity or text.'))
-    if (seenChapters.has(chapterNumber)) throw new Error(text(`第 ${chapterNumber} 章存在重复定稿`, `Chapter ${chapterNumber} has more than one finalized version.`))
+    ) throw authorError(currentInterfaceLocale(), { note: note('有一章的定稿数据不完整，没有导出。', "One chapter's finalized data is incomplete, so nothing was exported.", '1 章分の定稿データが不完全なため、エクスポートしませんでした。') })
+    if (seenChapters.has(chapterNumber)) throw authorError(currentInterfaceLocale(), { note: note('第 {chapterNumber} 章存在重复定稿', 'Chapter {chapterNumber} has more than one finalized version.', '第 {chapterNumber} 章の定稿が複数あります。', { chapterNumber }) })
     seenChapters.add(chapterNumber)
     return Object.freeze({
       draftId,
@@ -235,7 +224,6 @@ function renderMarkdownChapter(
   return `${heading}\n\n${content}`
 }
 
-/** 导出全书 */
 export async function exportNovel(
   options: ExportOptions,
   project: ExportProjectSnapshot,
@@ -261,7 +249,7 @@ export async function exportNovel(
       projectSession,
       'db:draft-export-snapshot',
       projectSession.projectPath,
-    ), text)
+    ))
     const authorityReceipt = exportAuthorityReceipt(frozenDrafts)
     if (!isProjectSessionCurrent(projectSession)) return staleExportResult(uiLocale)
     const chapterContents = frozenDrafts.map(draft => ({
@@ -295,11 +283,9 @@ export async function exportNovel(
 
     switch (options.format) {
       case 'merged-md': {
-        // 合并为单个 Markdown
         let content = `# ${project.name}\n\n`
         content += `> ${project.novelConfig.genre} · ${project.novelConfig.targetAudience}\n\n---\n\n`
 
-        // 可选：包含大纲
         if (options.includeOutline) {
           const core = await ipc.invokeWithProjectSession(
             projectSession,
@@ -312,7 +298,6 @@ export async function exportNovel(
           }
         }
 
-        // 章节内容
         for (const ch of chapterContents) {
           content += ch.markdownContent + '\n\n---\n\n'
         }
@@ -328,11 +313,7 @@ export async function exportNovel(
         if (!authorityCurrent) return changedFinalizationResult(uiLocale)
         activeWritePath = outputPath
         const writeResult = await ipc.invoke('fs:grant-write-file', options.grantId, outputPath, content)
-        requireExportWriteSuccess(
-          writeResult,
-          text('写入导出文件', 'Write export file'),
-          text('写入导出文件失败', 'Failed to write the exported file.'),
-        )
+        requireExportWriteSuccess(writeResult, ['写入导出文件', 'write the exported file', 'エクスポート先のファイルへの書き込み'])
         activeWritePath = undefined
         if (!isProjectSessionCurrent(projectSession)) {
           return staleCommittedSingleExportResult(uiLocale, outputPath)
@@ -341,7 +322,6 @@ export async function exportNovel(
       }
 
       case 'split-md': {
-        // 每章一个 Markdown
         const splitDir = `${projectFileStem}-${randomUUID()}`
         const authorityCurrent = await ipc.invokeWithProjectSession(
           projectSession,
@@ -355,8 +335,7 @@ export async function exportNovel(
         if (!isProjectSessionCurrent(projectSession)) return staleExportResult(uiLocale)
         requireIpcSuccess(
           mkdirResult,
-          text('创建导出目录', 'Create export directory'),
-          text('创建导出目录失败', 'Failed to create the export directory.'),
+          ['创建导出目录', 'create the export directory', 'エクスポート先フォルダーの作成'],
         )
 
         for (const ch of chapterContents) {
@@ -372,11 +351,9 @@ export async function exportNovel(
           if (!stillCurrent) return changedFinalizationResult(uiLocale, writtenSplitFiles)
           activeWritePath = `${splitDir}/${ch.name}`
           const writeResult = await ipc.invoke('fs:grant-write-file', options.grantId, activeWritePath, ch.markdownContent)
-          requireExportWriteSuccess(
-            writeResult,
-            text(`导出章节 ${ch.name}`, `Export chapter ${ch.name}`),
-            text(`导出章节 ${ch.name} 失败`, `Failed to export chapter ${ch.name}.`),
-          )
+          requireExportWriteSuccess(writeResult, [
+            `导出章节 chapter_${ch.chapterNumber}.md`, `export chapter chapter_${ch.chapterNumber}.md`, `chapter_${ch.chapterNumber}.md のエクスポート`,
+          ])
           writtenSplitFiles.push(activeWritePath)
           activeWritePath = undefined
           if (!isProjectSessionCurrent(projectSession)) {
@@ -389,17 +366,15 @@ export async function exportNovel(
       }
 
       case 'txt': {
-        // 纯文本（去除 Markdown 格式）
         let content = `${project.name}\n${'='.repeat(project.name.length * 2)}\n\n`
 
         for (const ch of chapterContents) {
-          // 简单去除 Markdown 标记
           const plainText = ch.markdownContent
-            .replace(/^#{1,6}\s+/gm, '')  // 去掉标题标记
-            .replace(/\*\*(.*?)\*\*/g, '$1')  // 去掉加粗
-            .replace(/\*(.*?)\*/g, '$1')  // 去掉斜体
-            .replace(/`(.*?)`/g, '$1')  // 去掉代码标记
-            .replace(/---+/g, '\n')  // 分隔线
+            .replace(/^#{1,6}\s+/gm, '')
+            .replace(/\*\*(.*?)\*\*/g, '$1')
+            .replace(/\*(.*?)\*/g, '$1')
+            .replace(/`(.*?)`/g, '$1')
+            .replace(/---+/g, '\n')
             .trim()
 
           content += `${plainText}\n\n`
@@ -416,11 +391,7 @@ export async function exportNovel(
         if (!authorityCurrent) return changedFinalizationResult(uiLocale)
         activeWritePath = outputPath
         const writeResult = await ipc.invoke('fs:grant-write-file', options.grantId, outputPath, content)
-        requireExportWriteSuccess(
-          writeResult,
-          text('写入导出文件', 'Write export file'),
-          text('写入导出文件失败', 'Failed to write the exported file.'),
-        )
+        requireExportWriteSuccess(writeResult, ['写入导出文件', 'write the exported file', 'エクスポート先のファイルへの書き込み'])
         activeWritePath = undefined
         if (!isProjectSessionCurrent(projectSession)) {
           return staleCommittedSingleExportResult(uiLocale, outputPath)
@@ -461,13 +432,12 @@ export async function exportNovel(
       : activeWritePath && commitState === 'unknown'
         ? unknownSingleWriteDetail(uiLocale, activeWritePath)
         : ''
-    const errorMessage = `${displayedErrorMessage(errorLocale, error)}${partialWriteDetail}`
+    const errorMessage = `${failureText(errorLocale, caughtFailure(error))}${partialWriteDetail}`
     addLog('error', text(`导出失败: ${errorMessage}`, `Export failed: ${errorMessage}`), uiLocale)
     return { success: false, error: errorMessage }
   }
 }
 
-/** Windows 与 POSIX 都安全的导出相对路径段，禁止项目名改变授权目录边界。 */
 function exportFileStem(name: string): string {
   const normalized = Array.from(name, (character) => (
     character.charCodeAt(0) < 32 ? '_' : character

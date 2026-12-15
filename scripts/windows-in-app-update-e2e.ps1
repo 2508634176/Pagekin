@@ -9,8 +9,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-# The companion Node launcher starts monitor-win-release-gate.ps1 before this
-# process is released, preserving its fail-closed NSIS helper classifications.
 $repositoryRoot = Split-Path -Parent $PSScriptRoot
 $resolvedPlanPath = (Resolve-Path -LiteralPath $PlanPath).Path
 $resolvedEvidenceRoot = [System.IO.Path]::GetFullPath($EvidenceRoot)
@@ -973,7 +971,7 @@ try {
   $transcriptStarted = $true
   $plan = Get-Content -LiteralPath $resolvedPlanPath -Raw | ConvertFrom-Json
   Assert-E2eCondition -Condition ($plan.schemaVersion -eq 1) -Message 'Release plan schema is unsupported.'
-  Assert-E2eCondition -Condition ($plan.officialRepository.owner -eq 'EthanYoQ' -and $plan.officialRepository.repo -eq 'AI-Novel-Writer') -Message 'Release plan is not pinned to the official repository.'
+  Assert-E2eCondition -Condition ($plan.officialRepository.owner -eq 'EthanYoQ' -and $plan.officialRepository.repo -eq 'Pagekin') -Message 'Release plan is not pinned to the official repository.'
   Assert-E2eCondition -Condition ($plan.from.tag -match '^v\d+\.\d+\.\d+$') -Message 'from_tag in release plan is not a final semantic version.'
   Assert-E2eCondition -Condition ($plan.expected.tag -match '^v\d+\.\d+\.\d+$') -Message 'expected_tag in release plan is not a final semantic version.'
   Assert-E2eCondition -Condition ($plan.expected.tag -eq $plan.latest.tag) -Message 'expected_tag is not the current latest formal Release.'
@@ -1036,8 +1034,6 @@ try {
     beforeVelaHome = $beforeVelaHome
   }
 
-  # Reuse the existing installer/error-window monitor. Its /S + final /D form
-  # is the existing NSIS silent-install contract; no relaxed helper exception is added here.
   . (Join-Path $PSScriptRoot 'smoke-win-installer.ps1') -InstallerPath $fromInstaller -LoadInstallerLibrary
   $startupWindows = @(Get-AiNovelTopLevelWindowSnapshot)
   $baselineWindows = New-AiNovelWindowIdentitySet -Windows $startupWindows
@@ -1047,7 +1043,6 @@ try {
     [System.IO.Path]::GetFileName($fromInstaller),
     [System.IO.Path]::GetFileNameWithoutExtension($fromInstaller),
     'ai-novel-writer'
-    # from_tag and expected_tag may straddle the product rename (ADR-0022), so track both names.
     Get-AiNovelProductExecutableNames
     Get-AiNovelProductNames
   )) {
@@ -1158,7 +1153,6 @@ try {
     -QuietSeconds $PostExitQuietSeconds `
     -LastWindowSnapshot ([ref]$postOldExitSnapshot)
 
-  # Resolve the updated executable only after the installer exits: the update may rename it (ADR-0022).
   Wait-E2ePendingInstallerRootExit `
     -Identity $pendingInstallerIdentity `
     -ExpectedImagePath $expectedPendingInstallerPath `

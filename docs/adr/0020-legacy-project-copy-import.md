@@ -25,3 +25,36 @@
 取代冻结 S04/S14C 及旧 F05/U10.A11 中的原地切换、旧根退役、迁移后旧版原根必须拒写及其长时排他要求；原 A11 的数据保全能力仍须通过 V3 实际入口验收。[现行规格](../research/novel-quality-modernization/frontend-transition-specs.md)拥有本轮执行与证据出口。
 
 对 [ADR 0018](0018-program-v3-domain-contracts.md) 的 project-storage 仅部分取代：本路径的 journal/staging 在新目标所属范围，源不写 journal、不移动 `.vela`；registry、真实路径授权、来源验证、C17 可读权限转移及故障恢复要求继续有效。应用全局配置迁移、安装更新、同一新版项目的会话保护不在替代范围。冻结文件和历史失败不改写，旧原地迁移不得继续作为自动打开旧项目的回退路径。
+
+## 测试口径
+
+注释清理 M30 第 2 个 PR 从 `test/helpers/` 迁入：
+
+- `canonical-project-fixture.ts`：由测试自己建新作品。重开走真实的生产校验；这个辅助函数从不收养旧根，也不会悄悄规整未知 schema。目录里已有 `.vela` 时直接报错，旧根必须走显式的迁移测试。
+- `legacy-baseline-fixture.ts`：只用于显式的历史 schema 回归。测试把这个句柄注入各仓库；它从不放行生产定位器，也不认证旧作品。
+
+## 共享层口径（注释清理 #852 第 3 个 PR，src/shared）
+
+### `src/shared/legacy-roster-generation-pure.ts`
+
+- `LEGACY_ROSTER_SYSTEM_PROMPT`：旧项目修复的模型契约与新架构生成保持相同的版本化输出形状。旧 Markdown 只作为模型输入证据，绝不由客户端通过标题、编号或排版规则反向解析。
+- 与现有工作流 Base 解析器相同的可接受语法与错误边界（原文：Same accepted syntax and error boundary as the existing workflow Base parser.）
+
+## 主进程口径（注释清理 #852 第 6 个 PR，electron）
+
+### `electron/services/legacy-project-copy-import.ts`
+
+- `captureLegacyCalls`：复制旧项目时保留可读调用历史，不能转移模型配置或原始异常。（原文：A11 keeps readable call history without transferring model configuration or raw errors.）
+- `adoptLegacyKnowledgeOriginals`：只采用已在旧项目副本内且完整的知识库原件。（原文：Adopt only complete originals already inside the copied legacy project.）
+- `adoptCopiedLegacyCards`：只有验证通过的离线副本能用旧主键行作为采用目标的依据。（原文：Only the qualified offline copy has the old primary-key rows as target authority.）
+- v1.0 缺少后来新增的列，只在一次性快照上运行完整名单校验器，防止旧 DDL 写入源副本。（原文：Qualified v1.0 lacks this later column. Reuse the full roster validator on a disposable snapshot so its legacy DDL cannot write the old copy.）
+- `original`：通过验证的 v1.0 适配器须在 M02 之前补入空来源列。（原文：The qualified v1.0 adapter adds this empty provenance column before M02.）
+- `blueprints`：蓝图中的姓名原样保留，只将精确匹配旧名单键的条目绑定到角色。（原文：Chapter planning names are preserved verbatim; only exact old roster keys bind.）
+- 旧卡里的关系在 M08 之后才落表，补它们的基线节点；已有节点被 OR IGNORE 吸收。
+- `importLegacyProjectCopy`：离线导入由调用方确认旧编辑器和同步已停并选择新目标，所有写入限于本次副本，就绪后才登记。（原文：Explicit offline import. Caller prompts the user to close the old editor/sync processes, owns the new target choice, and registers the result only on ready. All SQLite/Lance writes occur inside an attempt-owned copy.）
+- v1.0 和 v1.1 的已核验适配器在备份时逐项校验原库表列。（原文：The qualified v1.0/v1.1 adapter verifies every old table and column inside backupProjectSqlite.）
+- `lineageRootId`：无清单旧项目缺 UUID，应在新目标建立谱系，不能臆测历史记录的源项目。（原文：Manifest-less legacy projects have no project UUID. Start a new lineage at this target identity rather than attributing historical rows to an inferred source.）
+
+### `electron/services/project-format-migration.ts`
+
+- `createdAt`：只有显式采用无清单且已识别的旧来源时，才由调用方提供身份创建时间。（原文：Explicit adoption supplies identity creation time only for a manifest-less recognized source.）

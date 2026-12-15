@@ -3,16 +3,16 @@ import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { installGlobalDataLocator, type GlobalDataRoots } from './app-data-locator'
+import { retryWhileWindowsFileBusy } from '../utils/windows-file-busy-retry'
+import type { StartupBlockedCode } from '../../src/shared/startup-contract'
 
 export const GLOBAL_OBJECTS = ['config.json', 'models.json', 'recent-projects.json', 'mcp_config.json', 'prompts', 'skills', 'skins'] as const
-/** No verified product writer owns arbitrary contents of these shared legacy directories. */
 export const GLOBAL_PRESERVED_OBJECTS = ['logs', 'metadata', 'update'] as const
 type Ready = { state: 'ready'; globalGeneration: string; dataRoot: string; legacySourceIgnored: boolean; preservedUnknownCount: number }
-export type GlobalMigrationResult = Ready | { state: 'blocked'; code: string }
+type Blocked = { state: 'blocked'; code: string; errno?: string }
+export type GlobalMigrationResult = Ready | Blocked
 export interface GlobalMigrationOptions extends GlobalDataRoots {
-  /** Main must hold the unchanged application single-instance lock before calling. */
   exclusiveAccess: boolean
-  /** Deterministic fixture seam; errors model process interruption at durable boundaries. */
   checkpoint?: (step: string) => void
 }
 interface Journal { version: 1; generation: string; phase: 'prepared' | 'verified'; source: 'legacy' | 'canonical' | 'empty' }
@@ -21,22 +21,22 @@ const admitted = new WeakMap<object, string>()
 const temporarySuffix = /\.[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}\.tmp$/
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 function fail(code: string): never { throw new Error(code) }
-function parse(file: string): unknown { try {
+function parse(file: string): unknown {
   const info = fs.lstatSync(file)
   if (!info.isFile() || info.isSymbolicLink() || info.nlink !== 1) fail('GLOBAL_JSON_INVALID')
-  return JSON.parse(fs.readFileSync(file, 'utf8'))
-} catch { return fail('GLOBAL_JSON_INVALID') } }
+  const text = fs.readFileSync(file, 'utf8')
+  try { return JSON.parse(text) } catch { return fail('GLOBAL_JSON_INVALID') }
+}
 function syncDirectory(directory: string): void {
-  // Windows directory handles do not support fsync through Node. Files are flushed
-  // before same-volume rename; restart verifies physical state against the journal.
   if (process.platform === 'win32') return
   const fd = fs.openSync(directory, 'r'); try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
 }
+const rename = (from: string, to: string) => retryWhileWindowsFileBusy(() => fs.renameSync(from, to))
 function durable(file: string, value: unknown): void {
   const temp = `${file}.${randomUUID()}.tmp`
   const fd = fs.openSync(temp, 'wx', 0o600)
   try { fs.writeFileSync(fd, JSON.stringify(value)); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
-  fs.renameSync(temp, file); syncDirectory(path.dirname(file))
+  rename(temp, file); syncDirectory(path.dirname(file))
 }
 function safeRoot(root: string): string {
   const absolute = path.resolve(root)
@@ -87,7 +87,7 @@ function selectedFiles(root: string): string[] {
   }).sort()
 }
 function validate(root: string): void {
-  const names = selectedFiles(root) // Link/type proof precedes every JSON or image read.
+  const names = selectedFiles(root)
   const configPath = path.join(root, 'config.json'), modelsPath = path.join(root, 'models.json')
   const config = fs.existsSync(configPath) ? parse(configPath) : {}
   const models = fs.existsSync(modelsPath) ? parse(modelsPath) : []
@@ -133,12 +133,11 @@ function conflictCode(legacy: string, target: string): string {
     const a = parse(aPath) as Record<string, unknown>[], b = parse(bPath) as Record<string, unknown>[]
     for (const model of a) {
       const other = b.find(item => item.id === model.id)
-      if (other && !isDeepStrictEqual(model.apiKey, other.apiKey)) return 'GLOBAL_MODEL_CREDENTIALS_DIFFER' // No values, IDs, or hashes escape.
+      if (other && !isDeepStrictEqual(model.apiKey, other.apiKey)) return 'GLOBAL_MODEL_CREDENTIALS_DIFFER'
     }
   }
   return 'GLOBAL_DUAL_ROOT_CONFLICT'
 }
-/** Source stays read-only. Receipt, not directory existence, is the cutover authority. */
 export function runGlobalDataMigration(options: GlobalMigrationOptions): GlobalMigrationResult {
   try {
     if (!options.exclusiveAccess) fail('GLOBAL_EXCLUSIVE_ACCESS_REQUIRED')
@@ -185,7 +184,6 @@ export function runGlobalDataMigration(options: GlobalMigrationOptions): GlobalM
       journal = value as unknown as Journal
       if (pendingJournal && journal.phase !== 'prepared') fail('GLOBAL_JOURNAL_INVALID')
     } else {
-      // An unknown half-generation is preserved for explicit adjudication.
       if (fs.existsSync(generations) || fs.existsSync(control)) fail('GLOBAL_PARTIAL_TARGET_UNKNOWN')
       if (fs.existsSync(target) && fs.readdirSync(target).some(name => ![...GLOBAL_OBJECTS, ...GLOBAL_PRESERVED_OBJECTS].includes(name as typeof GLOBAL_OBJECTS[number]))) fail('GLOBAL_TARGET_UNKNOWN')
       journal = { version: 1, generation: randomUUID(), phase: 'prepared', source: legacyFiles.length ? 'legacy' : targetFiles.length ? 'canonical' : 'empty' }
@@ -196,41 +194,38 @@ export function runGlobalDataMigration(options: GlobalMigrationOptions): GlobalM
     if ((journal.source === 'legacy' && targetFiles.length) || (journal.source === 'canonical' && legacyFiles.length)
       || (journal.source === 'empty' && (legacyFiles.length || targetFiles.length))) fail('GLOBAL_SOURCE_CHANGED')
     if (pendingJournal) {
-      fs.renameSync(pendingJournal, journalPath); syncDirectory(control)
+      rename(pendingJournal, journalPath); syncDirectory(control)
       fs.mkdirSync(generations, { recursive: true })
     }
     const staging = path.join(generations, `${journal.generation}.staging`), installed = path.join(generations, journal.generation)
     if (!fs.existsSync(installed)) {
       safeRoot(staging); fs.mkdirSync(staging, { recursive: true })
-      const stagedFiles = files(staging) // Reject links planted in a retained interrupted staging before opening any file.
+      const stagedFiles = files(staging)
       const names = selectedFiles(source)
       for (const name of journal.phase === 'prepared' ? stagedFiles : []) {
         const destination = name.replace(temporarySuffix, '')
         if (names.includes(name) || !names.includes(destination)) continue
         const temporary = path.join(staging, name)
         if (!fs.readFileSync(temporary).equals(fs.readFileSync(path.join(source, destination)))) fail('GLOBAL_STAGING_MISMATCH')
-        fs.renameSync(temporary, path.join(staging, destination)); syncDirectory(path.dirname(temporary))
+        rename(temporary, path.join(staging, destination)); syncDirectory(path.dirname(temporary))
       }
       if (fs.readdirSync(staging).some(name => !GLOBAL_OBJECTS.includes(name as typeof GLOBAL_OBJECTS[number]))) fail('GLOBAL_STAGING_UNKNOWN_OBJECT')
       if (journal.phase === 'verified' && !equalSelected(source, staging)) fail('GLOBAL_VERIFIED_SOURCE_CHANGED')
-      // An interrupted write is retried only for this journal-owned staging.
       for (const name of journal.phase === 'prepared' ? names : []) {
         const destination = path.join(staging, name)
         safeRoot(path.dirname(destination))
         fs.mkdirSync(path.dirname(destination), { recursive: true })
-        // Never truncate a retained inode: it may have acquired another hard link.
-        // Exclusive temp creation + rename also keeps partial writes unobservable.
         const temporary = `${destination}.${randomUUID()}.tmp`
         const bytes = fs.readFileSync(path.join(source, name)), fd = fs.openSync(temporary, 'wx', 0o600)
         try { fs.writeFileSync(fd, bytes); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
-        fs.renameSync(temporary, destination)
+        rename(temporary, destination)
         syncDirectory(path.dirname(destination))
         checkpoint(`object:${name.replace(/\\/g, '/')}`)
       }
       if (!equalSelected(source, staging)) fail('GLOBAL_STAGING_MISMATCH')
       validate(staging)
       journal.phase = 'verified'; durable(journalPath, journal); checkpoint('verified')
-      fs.renameSync(staging, installed); syncDirectory(generations); checkpoint('installed')
+      rename(staging, installed); syncDirectory(generations); checkpoint('installed')
     } else if (journal.phase !== 'verified' || !equalSelected(source, installed)) fail('GLOBAL_INSTALLED_UNVERIFIED')
     const retainedCount = (root: string) => fs.existsSync(root) ? fs.readdirSync(root).filter(name => !GLOBAL_OBJECTS.includes(name as typeof GLOBAL_OBJECTS[number]) && !['.migration', 'generations'].includes(name)).length : 0
     const unknown = retainedCount(legacy) + retainedCount(target)
@@ -240,8 +235,17 @@ export function runGlobalDataMigration(options: GlobalMigrationOptions): GlobalM
     return ready(receipt)
   } catch (error) {
     const message = error instanceof Error ? error.message : ''
-    return { state: 'blocked', code: /^GLOBAL_[A-Z_]+$/.test(message) ? message : 'GLOBAL_MIGRATION_IO_FAILED' }
+    if (/^GLOBAL_[A-Z_]+$/.test(message)) return { state: 'blocked', code: message }
+    console.error('[AI Novel Writer] 全局数据迁移失败，现有配置已保留。', error)
+    const errno = (error as NodeJS.ErrnoException | undefined)?.code
+    return { state: 'blocked', code: 'GLOBAL_MIGRATION_IO_FAILED', ...(typeof errno === 'string' ? { errno } : {}) }
   }
+}
+const UNWRITABLE_ERRNOS = new Set(['EACCES', 'EPERM', 'EBUSY', 'EROFS'])
+export function blockedStartupCode(result: Blocked): StartupBlockedCode {
+  if (result.code === 'GLOBAL_MODEL_CREDENTIALS_DIFFER') return result.code
+  if (result.errno === 'ENOSPC') return 'GLOBAL_DISK_FULL'
+  return result.errno && UNWRITABLE_ERRNOS.has(result.errno) ? 'GLOBAL_DATA_UNWRITABLE' : 'GLOBAL_DATA_BLOCKED'
 }
 export function activateGlobalData(result: GlobalMigrationResult): void {
   if (result.state !== 'ready' || !admitted.has(result)) fail('GLOBAL_RESULT_NOT_VERIFIED')

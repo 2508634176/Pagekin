@@ -10,6 +10,7 @@ import {
 export { MAX_IMPORT_CHAPTERS, MAX_IMPORT_SOURCE_FILES, MAX_IMPORT_TOTAL_BYTES }
 export const IMPORT_INSPECTION_TTL_MS = 10 * 60 * 1_000
 const SHA256 = /^[a-f0-9]{64}$/u
+const PREVIEW_CHAPTER_LIMIT = 8
 const MAX_IMPORT_CHAPTER_BYTES = 16 * 1024 * 1024
 
 export interface InspectedImportChapter {
@@ -120,7 +121,6 @@ export class ImportInspectionStore {
       throw new Error('IMPORT_SOURCE_BYTES_EXCEEDED')
     }
     if (retained.length >= this.maxActive) throw new Error('IMPORT_INSPECTION_LIMIT')
-    // One renderer session owns at most one pending inspection; reselection replaces it.
     this.revokeForWebContents(input.webContentsId)
     const inspectionId = randomUUID()
     const inspection: ImportInspection = {
@@ -142,7 +142,8 @@ export class ImportInspectionStore {
       chapterCount: inspection.chapters.length,
       totalWords: inspection.totalWords,
       totalBytes,
-      preview: inspection.chapters.slice(0, 8).map(chapter => ({
+      previewRemaining: Math.max(0, inspection.chapters.length - PREVIEW_CHAPTER_LIMIT),
+      preview: inspection.chapters.slice(0, PREVIEW_CHAPTER_LIMIT).map(chapter => ({
         number: chapter.number,
         title: chapter.title,
         wordCount: chapter.wordCount,

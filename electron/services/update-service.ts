@@ -1,10 +1,3 @@
-/**
- * 主进程中的更新检查服务。
- *
- * 该文件只依赖一个可替换的更新后端；Electron 的 autoUpdater 适配器位于单独文件，
- * 从而避免把更新器对象或其错误直接暴露给渲染进程。
- */
-
 import type {
   UpdateActionResponse,
   UpdateAction,
@@ -52,7 +45,6 @@ export interface UpdateBackend {
 
 export interface UpdatePreferencesStore {
   read(): UpdatePreferences
-  /** 返回 false 表示偏好未能被安全持久化。 */
   write(preferences: UpdatePreferences): boolean
 }
 
@@ -60,7 +52,7 @@ export interface UpdateServiceOptions {
   updater: UpdateBackend
   currentVersion: string
   isPackaged: boolean
-  /** A packaged test/unpacked build may lack Electron Builder's app-update.yml. */
+  manualDownload?: boolean
   updateConfiguration?: 'available' | 'missing'
   updateAction?: UpdateAction
   openRelease?(): Promise<void>
@@ -148,7 +140,6 @@ function updaterHttpStatus(error: unknown, hints: string): number | undefined {
   return match ? Number(match[1]) : undefined
 }
 
-/** Maps unsafe updater failures to a fixed, renderer-safe classification. */
 function classifyUpdateFailure(phase: Extract<UpdateErrorPhase, 'check' | 'download'>, error: unknown): UpdateError {
   const hints = updaterErrorHints(error)
   const status = updaterHttpStatus(error, hints)
@@ -174,7 +165,6 @@ function classifyUpdateFailure(phase: Extract<UpdateErrorPhase, 'check' | 'downl
   return makeUpdateError(code, phase, 'unknown', true, 'UPDATE_OPERATION_FAILED')
 }
 
-/** 候选必须是正式版；当前预发布版可以升级到同核心版本的正式版。 */
 export function isHigherStableVersion(candidate: string, current: string): boolean {
   const candidateParts = versionParts(candidate)
   const currentParts = versionParts(current)
@@ -188,10 +178,6 @@ export function isHigherStableVersion(candidate: string, current: string): boole
   return currentParts.prerelease
 }
 
-/**
- * 更新服务的最小公共行为：在已打包的应用中，成功自动检查每天最多一次；
- * 用户手动检查始终可以绕过该频率限制。
- */
 export class UpdateService {
   private readonly now: () => Date
   private state: UpdateState
@@ -215,6 +201,7 @@ export class UpdateService {
     this.state = {
       status: options.isPackaged ? (availableUpdate ? 'available' : 'idle') : 'disabled',
       currentVersion: options.currentVersion,
+      ...(options.manualDownload ? { manualDownload: true } : {}),
       ...(availableUpdate ? {
         availableVersion: availableUpdate.version,
         updateAction: options.updateAction ?? 'download',
@@ -238,7 +225,6 @@ export class UpdateService {
     }
   }
 
-  /** 订阅经过净化的更新状态；回调不会接触 autoUpdater 或原始错误对象。 */
   subscribe(listener: (state: UpdateState) => void): () => void {
     this.listeners.add(listener)
     listener(this.getState())
@@ -262,7 +248,6 @@ export class UpdateService {
     const now = this.now()
     const today = localCalendarDate(now)
     const preferences = this.readPreferences()
-    // 无法读取或保存检查日期时，不自动联网，避免每次重启都绕过“每天一次”的上限。
     if (!preferences) return this.response({ success: false, checked: false })
     if (preferences.lastAutomaticCheckDate === today) {
       return this.response({ success: true, checked: false })
@@ -314,8 +299,6 @@ export class UpdateService {
   }
 
   private async performCheck(mode: 'automatic' | 'manual', now: Date): Promise<UpdateCheckResponse> {
-    // Re-check inside the serialized queue: an earlier queued check may have
-    // started or completed the download after this operation passed its public guard.
     if (this.state.status === 'downloading' || this.downloadedVersion) {
       return this.response({ success: true, checked: false, updateAvailable: true })
     }
@@ -368,7 +351,6 @@ export class UpdateService {
     return this.response({ success: true, checked: true, updateAvailable: true })
   }
 
-  /** Windows only: download starts after an explicit renderer request. */
   async downloadUpdate(): Promise<UpdateActionResponse> {
     if (
       !this.options.isPackaged
@@ -414,7 +396,6 @@ export class UpdateService {
     return this.actionResponse(true)
   }
 
-  /** macOS only: the injected closure opens one fixed, trusted Releases URL. */
   async openRelease(): Promise<UpdateActionResponse> {
     if (
       !this.options.isPackaged
@@ -458,7 +439,6 @@ export class UpdateService {
     return this.actionResponse(true)
   }
 
-  /** 只响应渲染进程明确发出的安装请求。 */
   async requestInstall(): Promise<UpdateActionResponse> {
     if (!this.options.isPackaged) {
       return this.actionResponse(false, makeUpdateError('UPDATES_DISABLED', 'configuration', 'not-installed', false, 'UPDATES_DISABLED'))
@@ -520,7 +500,6 @@ export class UpdateService {
     try {
       return this.options.preferences.write(preferences)
     } catch (error) {
-      // 写入失败不能让后台更新或手动检查演变为未处理异常。
       console.warn('[AI Novel Update] 无法保存更新偏好，已继续本次安全更新操作。', error)
       return false
     }
@@ -553,7 +532,6 @@ export class UpdateService {
       return this.response({ success: false, checked, error })
     }
 
-    // 自动检查失败只留在主进程；不向渲染进程提供打扰性错误状态。
     this.setState({ ...this.state, status: automaticStatus, error: undefined })
     return this.response({ success: false, checked })
   }

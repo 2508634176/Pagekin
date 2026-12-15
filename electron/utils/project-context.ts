@@ -18,7 +18,6 @@ export function assertExpectedProjectPath(
   }
 }
 
-/** 对可能修改或读取项目数据的通道，调用方必须显式携带冻结的项目身份。 */
 export function assertRequiredExpectedProjectPath(
   currentProjectPath: string | null,
   expectedProjectPath: string | undefined,
@@ -58,17 +57,11 @@ function canonicalWritableTarget(filePath: string): string {
   return path.resolve(canonicalPath(existingAncestor), ...missingSegments)
 }
 
-/**
- * 使用 realpath 后的项目根与目标比较，拒绝 junction/symlink 指向项目外部。
- * existing 适用于读取/枚举；writable 适用于允许目标尚未存在的写入/建目录。
- */
 export function assertProjectFilePath(
   filePath: string,
   expectedProjectPath: string,
   mode: 'existing' | 'writable' = 'existing',
 ): void {
-  // 先做词法边界检查，避免对明显越界且不存在的路径暴露 ENOENT，
-  // 再通过 realpath 检查项目目录内的 junction/symlink 是否实际指向外部。
   assertContainedPath(path.resolve(expectedProjectPath), path.resolve(filePath))
   const root = canonicalPath(expectedProjectPath)
   const target = mode === 'existing'

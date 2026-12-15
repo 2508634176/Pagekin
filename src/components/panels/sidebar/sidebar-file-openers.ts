@@ -1,4 +1,4 @@
-import { canonicalResourceUri } from '../../../shared/project-paths'
+import { isResourceUri } from '../../../shared/project-paths'
 import type {
   DatabaseChannels,
   ProjectData,
@@ -9,7 +9,7 @@ import { ipc } from '../../../services/ipc-client'
 import { useEditorStore } from '../../../stores/editor-store'
 import { useProjectStore } from '../../../stores/project-store'
 import { currentInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
-import { displayedErrorMessage } from '../../../i18n/app-errors'
+import { displayedErrorMessage, failureText, resultFailure } from '../../../i18n/app-errors'
 import { toast } from '../../ui/Toast'
 import {
   captureProjectSession,
@@ -22,10 +22,6 @@ import {
 
 type SessionProject = Pick<ProjectData, 'id' | 'path' | 'sessionLease'>
 
-/**
- * Freeze the complete project identity before awaiting a destructive confirmation.
- * A confirmation for the same folder is not transferable to a reopened lease.
- */
 export async function confirmCurrentProjectSession(
   project: SessionProject | null | undefined,
   requestConfirmation: () => Promise<boolean>,
@@ -39,28 +35,26 @@ export async function confirmCurrentProjectSession(
     : null
 }
 
-function reportFileReadFailure(error: unknown): void {
+const caughtReason = (error: unknown) => displayedErrorMessage(currentInterfaceLocale(), error)
+
+function reportFileReadFailure(reason: string): void {
   const { text } = useLocaleStore.getState()
-  const reason = displayedErrorMessage(currentInterfaceLocale(), error)
-  toast.error(text(`无法读取文件：${reason}`, `Could not read file: ${reason}`))
+  toast.error(text(`无法读取文件：${reason}`, `Could not read file: ${reason}`, `ファイルを読み込めませんでした（${reason}）。`))
 }
 
-/** 打开架构文件（带 AI 生成工具栏；若 tab 已存在则刷新内容） */
 export async function openArchFile(filePath: string, name: string): Promise<void> {
-  filePath = canonicalResourceUri(filePath) ?? filePath
-  if (filePath.includes('://') && !canonicalResourceUri(filePath)) throw new Error('INVALID_RESOURCE_URI')
+  if (filePath.includes('://') && !isResourceUri(filePath)) throw new Error('INVALID_RESOURCE_URI')
   const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
   if (!projectSession) return
   const projectKey = projectSession.projectPath
   const tabId = createProjectArchTabId(projectKey, filePath)
   let content = ''
-  // 支持 ai-novel://core/ 伪协议路径，从 DB 读取架构字段
   if (filePath.startsWith('ai-novel://core/')) {
     const { readCoreContent } = await import('../../../services/resource-protocol')
     try {
       content = await readCoreContent(filePath, projectSession)
     } catch (error) {
-      if (isProjectSessionCurrent(projectSession)) reportFileReadFailure(error)
+      if (isProjectSessionCurrent(projectSession)) reportFileReadFailure(caughtReason(error))
       return
     }
   } else {
@@ -71,18 +65,16 @@ export async function openArchFile(filePath: string, name: string): Promise<void
       projectKey,
     )
     if (!result.success) {
-      if (isProjectSessionCurrent(projectSession)) reportFileReadFailure(result.error)
+      if (isProjectSessionCurrent(projectSession)) reportFileReadFailure(failureText(currentInterfaceLocale(), resultFailure(result)))
       return
     }
     content = result.content
   }
-  // 读取期间可能切换项目；旧项目结果不能进入新项目的 Tab。
   if (!isProjectSessionCurrent(projectSession)) return
   const store = useEditorStore.getState()
   const existingTab = store.tabs.find(tab => tab.id === tabId)
   if (existingTab) {
     store.setActiveTab(tabId)
-    // 同项目的未保存草稿保持原样；干净 Tab 才接受远端刷新。
     if (shouldSyncProjectArchTab(existingTab, projectKey)) {
       store.syncTabContent(tabId, content)
       store.markTabSaved(tabId, content)
@@ -100,10 +92,8 @@ export async function openArchFile(filePath: string, name: string): Promise<void
   }
 }
 
-/** 打开章节文件 */
 export async function openChapterFile(filePath: string, name: string): Promise<void> {
-  filePath = canonicalResourceUri(filePath) ?? filePath
-  if (filePath.includes('://') && !canonicalResourceUri(filePath)) throw new Error('INVALID_RESOURCE_URI')
+  if (filePath.includes('://') && !isResourceUri(filePath)) throw new Error('INVALID_RESOURCE_URI')
   const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
   if (!projectSession) return
   const projectKey = projectSession.projectPath
@@ -131,13 +121,13 @@ export async function openChapterFile(filePath: string, name: string): Promise<v
         projectKey,
       )
       if (!result.success) {
-        if (isProjectSessionCurrent(projectSession)) reportFileReadFailure(result.error)
+        if (isProjectSessionCurrent(projectSession)) reportFileReadFailure(failureText(currentInterfaceLocale(), resultFailure(result)))
         return
       }
       content = result.content
     }
   } catch (error) {
-    if (isProjectSessionCurrent(projectSession)) reportFileReadFailure(error)
+    if (isProjectSessionCurrent(projectSession)) reportFileReadFailure(caughtReason(error))
     return
   }
   if (!isProjectSessionCurrent(projectSession)) return

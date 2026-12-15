@@ -1,15 +1,8 @@
-/**
- * PostProcessRepository — 后处理跑批 (post_process_runs + post_process_steps)
- *
- * 每次后处理产生一个 Run（UUID 主键），下属多个 Step。
- * 通过 trigger_source_type + trigger_source_id 溯源到业务实体。
- */
 import { getProjectDb } from '../database'
 import { randomUUID } from 'node:crypto'
 import { createHash } from 'node:crypto'
 import type { FinalizedSourceIdentity } from '../../src/shared/finalized-continuity'
 
-/** 跑批实例 */
 export interface PostProcessRunData {
     id: string
     triggerSourceType: string
@@ -20,7 +13,6 @@ export interface PostProcessRunData {
     updatedAt: string
 }
 
-/** 步骤明细 */
 export interface PostProcessStepData {
     id: number
     runId: string
@@ -35,10 +27,6 @@ export interface PostProcessStepData {
 }
 
 export class PostProcessRepository {
-    /**
-     * 创建一个新的跑批实例 + 初始化步骤列表
-     * 返回新建的 run ID
-     */
     static createRun(params: {
         triggerSourceType: string
         triggerSourceId: string
@@ -87,7 +75,6 @@ export class PostProcessRepository {
         return runId
     }
 
-    /** 获取最新的跑批实例（按 sourceType + sourceId 查询） */
     static getLatestRun(sourceType: string, sourceId: string): PostProcessRunData | null {
         const db = getProjectDb()
         if (!db) return null
@@ -115,7 +102,6 @@ export class PostProcessRepository {
         }
     }
 
-    /** 获取跑批实例的所有步骤 */
     static getSteps(runId: string): PostProcessStepData[] {
         const db = getProjectDb()
         if (!db) return []
@@ -138,7 +124,6 @@ export class PostProcessRepository {
         }))
     }
 
-    /** 标记步骤为成功 */
     static markStepOk(runId: string, stepKey: string): void {
         const db = getProjectDb()
         if (!db) return
@@ -154,12 +139,10 @@ export class PostProcessRepository {
                 throw new Error('POST_PROCESS_STEP_NOT_FOUND')
             }
 
-            // 步骤收据和跑批汇总必须在同一事务里切换为成功。
             PostProcessRepository._refreshCriticalStatus(runId)
         })()
     }
 
-    /** 标记步骤为失败 */
     static markStepFailed(runId: string, stepKey: string, errorMsg: string): void {
         const db = getProjectDb()
         if (!db) return
@@ -175,7 +158,6 @@ export class PostProcessRepository {
                 throw new Error('POST_PROCESS_STEP_NOT_FOUND')
             }
 
-            // 全量重跑可能把已成功步骤重新置为失败，汇总不能保留旧 true。
             PostProcessRepository._refreshCriticalStatus(runId)
         })()
     }
@@ -193,12 +175,10 @@ export class PostProcessRepository {
         })()
     }
 
-    /** 重新检查并更新 all_critical_passed 状态 */
     private static _refreshCriticalStatus(runId: string): void {
         const db = getProjectDb()
         if (!db) return
 
-        // 检查是否存在未完成的关键步骤
         const failedCritical = db.prepare(`
       SELECT COUNT(*) as cnt FROM post_process_steps
       WHERE run_id = ? AND critical = 1 AND ok = 0
@@ -212,7 +192,6 @@ export class PostProcessRepository {
     `).run(allPassed, runId)
     }
 
-    /** 获取跑批的失败步骤标签列表 */
     static getFailedStepLabels(runId: string): string[] {
         const db = getProjectDb()
         if (!db) return []
@@ -225,7 +204,6 @@ export class PostProcessRepository {
         return rows.map(r => r.label)
     }
 
-    /** 检查某业务实体的最新跑批是否全部关键步骤通过 */
     static isAllCriticalPassed(sourceType: string, sourceId: string): boolean {
         const run = PostProcessRepository.getLatestRun(sourceType, sourceId)
         return run?.allCriticalPassed ?? false

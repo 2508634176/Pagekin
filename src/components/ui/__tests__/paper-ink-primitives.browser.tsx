@@ -60,7 +60,6 @@ function tokenColor(scope: HTMLElement, name: string) {
   return color
 }
 
-/** 焦点环由令牌 --focus-ring 绘制：外圈为强调色。 */
 function expectFocusRing(element: Element, theme: 'light' | 'dark' = 'light') {
   expect(getComputedStyle(element).boxShadow).toContain(ACCENT[theme])
 }
@@ -125,7 +124,6 @@ describe('Button 纸墨六种', () => {
       expect(ink).toBeGreaterThanOrEqual(4.5)
       expect(ink2).toBeGreaterThanOrEqual(4.5)
       expect(ink3).toBeGreaterThanOrEqual(4.5)
-      // 说明文字提亮后不能贴上次要文字，也不能和占位一样淡：相邻两级的对比度至少差 1.25 倍
       expect(ink / ink2).toBeGreaterThanOrEqual(1.25)
       expect(ink2 / ink3).toBeGreaterThanOrEqual(1.25)
       expect(ink3 / ink4).toBeGreaterThanOrEqual(1.25)
@@ -133,6 +131,13 @@ describe('Button 纸墨六种', () => {
     expect(contrast(value('--accent-ink'), value('--accent'))).toBeGreaterThanOrEqual(4.5)
     expect(contrast(value('--danger-ink'), value('--danger'))).toBeGreaterThanOrEqual(4.5)
     expect(tokens.color).toBe(value('--ink'))
+  })
+
+  it('侧页、弹层、遮罩、对话框、命令式弹窗、提示栈一层高过一层', async () => {
+    const tokens = getComputedStyle(await mount(<p>正文</p>))
+    const layers = ['--z-sheet', '--z-popover', '--z-scrim', '--z-dialog', '--z-prompt', '--z-toast'].map((name) => Number(tokens.getPropertyValue(name)))
+    expect(layers[0]).toBeGreaterThan(0)
+    for (const [index, layer] of layers.entries()) if (index > 0) expect(layer).toBeGreaterThan(layers[index - 1])
   })
 
   it.each(['light', 'dark'] as const)('%s 主题禁用按钮是没上墨的平面：不透明、墨色薄雾底、撤掉受光', async (theme) => {
@@ -315,7 +320,7 @@ describe('Button 纸墨六种', () => {
   })
 
   it('沿用旧变体名的调用方也画成纸墨按钮', async () => {
-    const container = await mount(<Button variant="outline">旧按钮</Button>)
+    const container = await mount(<Button variant="secondary" size="sm">旧按钮</Button>)
     expect(container.querySelector('button')!.className).toBe('pi-btn pi-btn--secondary pi-btn--sm')
   })
 })
@@ -408,7 +413,6 @@ describe('Sheet', () => {
     await userEvent.tab()
     expect(focused()).toBe(tabs[0])
     expectFocusRing(tabs[0])
-    // Tab 若走出测试文档，Shift+Tab 回到哪里取决于外层页面与浏览器，所以在侧页之后放一个可聚焦元素。
     await userEvent.tab()
     expect(focused()).toBe(page.getByRole('button', { name: '侧页之后' }).element())
     await userEvent.tab({ shift: true })
@@ -691,7 +695,6 @@ describe('Popover', () => {
     function ScrolledRightAfterOpen() {
       const layer = useAnchoredLayer('start')
       const scroller = useRef<HTMLDivElement>(null)
-      // 排在 useAnchoredLayer 的定位之后：打开的同一次提交里，弹层按旧位置定好，滚动区才把按钮带走
       useLayoutEffect(() => {
         if (layer.open && scroller.current) scroller.current.scrollTop = 80
       }, [layer.open])
@@ -770,7 +773,6 @@ describe('Popover', () => {
       </div>,
     )
     const trigger = container.querySelector<HTMLButtonElement>('button')!
-    // 用户点的是已经画在屏上的按钮：先等它画出来，展开后按下下沉的过渡才会真的播放
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
     await act(async () => trigger.click())
     const dialog = container.querySelector<HTMLElement>('[role="dialog"]')!
@@ -927,6 +929,35 @@ describe('StatGrid、Notice、Lifecycle', () => {
     expect(getComputedStyle(list.querySelector('.pi-stat-value')!).fontFamily).toContain('Instrument Serif')
   })
 
+  it('审稿报告溢出时，三个统计项的标签和数字完整可见，侧页正文可滚动', async () => {
+    const container = await mount(
+      <div style={{ display: 'flex', height: 360 }}>
+        <Sheet open title="审稿报告" closeLabel="关闭侧页" onClose={() => {}}>
+          <StatGrid label="审稿统计" items={[
+            { id: 'chapters', label: '章节', value: '12' },
+            { id: 'issues', label: '问题', value: '8' },
+            { id: 'suggestions', label: '建议', value: '5' },
+          ]} />
+          <div style={{ height: 800, flex: 'none' }} />
+        </Sheet>
+      </div>,
+    )
+    const stats = container.querySelector('.pi-stats')!
+    const bounds = stats.getBoundingClientRect()
+    expect(bounds.height).toBeGreaterThan(0)
+    const fields = stats.querySelectorAll('.pi-stat-label, .pi-stat-value')
+    expect(fields).toHaveLength(6)
+    for (const field of fields) {
+      const rect = field.getBoundingClientRect()
+      expect(rect.top).toBeGreaterThanOrEqual(bounds.top)
+      expect(rect.bottom).toBeLessThanOrEqual(bounds.bottom)
+      expect(rect.left).toBeGreaterThanOrEqual(bounds.left)
+      expect(rect.right).toBeLessThanOrEqual(bounds.right)
+    }
+    const body = container.querySelector('.pi-sheet-body')!
+    expect(body.scrollHeight).toBeGreaterThan(body.clientHeight)
+  })
+
   it('提示条以 status 播报，按语气取图标与底色，动作可键盘到达', async () => {
     const container = await mount(
       <Notice tone="warn" title="有 2 处与设定冲突" actions={<Button variant="secondary" size="sm">查看</Button>}>可在审稿报告中处理。</Notice>,
@@ -981,7 +1012,6 @@ describe('InlineConfirm', () => {
     expect(onCancel).toHaveBeenCalledTimes(1)
   })
 
-  /** 照运行侧页「清空日志…」：确认条出现期间触发按钮禁用，清空后再也不可用。 */
   function ClearLog() {
     const [lines, setLines] = useState(12)
     const [confirming, setConfirming] = useState(false)

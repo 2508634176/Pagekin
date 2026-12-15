@@ -1,3 +1,4 @@
+import { ignoreFailureSync } from '../../src/shared/ignore-failure'
 import fs, { createReadStream } from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
@@ -7,9 +8,10 @@ import { CHARACTER_STATE_TEXT_FIELDS } from '../../src/shared/character-roster'
 import { validThreadOutcome } from '../../src/shared/chapter-goal-review'
 import { writtenChapterThreadTasks } from '../../src/shared/narrative-thread'
 import { readPortableCurrentAuthority } from './portable-current-authority'
+import { physicalPath } from './physical-path'
 import { parsePortableRuntimeFreeze, readPortableRuntimeFreeze } from './portable-runtime-freeze'
 
-import type { ProjectSessionContext } from '../../src/shared/ipc-channels'
+import type { PortableExportPhase, ProjectSessionContext } from '../../src/shared/ipc-channels'
 import {
   CANONICAL_PROJECT_DATABASE,
   CANONICAL_PROJECT_DIRECTORY,
@@ -23,6 +25,7 @@ import {
   PORTABLE_SOURCE_SCHEMA_VERSION,
   PORTABLE_READABLE_SOURCE_SCHEMA_VERSIONS,
   assertPortableExportSource,
+  assertManuscriptFileName,
   assertPortableSourceSchema,
   getPortableFieldPolicy,
   portablePathKey,
@@ -41,7 +44,11 @@ import { withKnowledgeSourceGate } from './knowledge-source-gate'
 import { sqliteSchemaFingerprint } from '../migrations/sqlite-schema-adapter'
 import { inspectM03ReviewCycles, type UnprovableReviewCycle } from '../migrations/m03-review-cycle'
 import { SchemaMigrationError } from '../migrations/registry'
+import { admitWholeLedgerOfOpenProject } from '../database'
 import type { DamagedReviewCycle } from '../../src/shared/damaged-review-cycle'
+import { readReviewProof, reviewProofFields, sealReviewContext } from '../../src/shared/review-proof'
+import { isReviewCycleRecheckVersion } from '../../src/shared/review-cycle'
+import { BLUEPRINT_BRIDGE_FIELDS } from '../../src/shared/blueprint-bridge-fields'
 import {
   PORTABLE_TRANSFER_AUTHORITY_PATH,
   createPortableTransferAuthority,
@@ -51,6 +58,7 @@ import {
 const require = createRequire(import.meta.url)
 const BetterSqlite = require('better-sqlite3') as typeof import('better-sqlite3')
 const HASH = /^[a-f0-9]{64}$/u
+const BRIDGE_KEYS = BLUEPRINT_BRIDGE_FIELDS.map(({ key }) => key)
 const SAFE_ID = /^[\p{L}\p{N}._:@+-]{1,512}$/u
 const SAFE_CODE = /^[a-z][a-z0-9_.-]{0,63}$/u
 const PROVIDED_DISPOSITIONS = new Set<PortableEntryDisposition>([
@@ -82,7 +90,6 @@ const REQUIRED_JSON_PROJECTORS = new Set([
   'import_runs.source_display_json',
   'recovery_candidates.source_snapshot',
 ])
-/** 导入效果的命名空间与键由运行号和固定字面量拼成，各行互不相同（receipts 表有唯一约束），校验后保留原值。 */
 const PRESERVED_SAFE_ID_FIELDS = new Set([
   'import_run_receipts.effect_namespace',
   'import_run_receipts.effect_key',
@@ -132,6 +139,10 @@ const REVIEW_CONTEXT_FIELDS = [
   'characterStates', 'worldbuilding', 'history', 'blueprints', 'frozenGoals', 'preflightFindings',
   'confirmation', 'recheck', 'predecessor',
 ] as const
+const REVIEW_CONTEXT_V2_FIELDS = [
+  'version', 'operation', 'source', 'sourceHash', 'writingLanguage', 'uiLocale', 'authorInputs',
+  'frozenGoals', 'preflightFindings', 'wordsPerChapter', 'confirmation', 'recheck', 'inputHash', 'rewrittenFrom',
+] as const
 const HISTORY_ID_COLUMNS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   blueprint_character_sync_operations: ['operation_id'],
   blueprint_commit_operations: ['operation_id'],
@@ -166,6 +177,8 @@ export type ProjectArchiveServiceErrorCode =
   | 'PORTABLE_ASSET_UNSAFE'
   | 'PORTABLE_CONTEXT_INVALID'
   | 'PORTABLE_EXPORT_AVATAR_DAMAGED'
+  | 'PORTABLE_EXPORT_UNRESOLVED_AVATAR_DAMAGED'
+  | 'PORTABLE_EXPORT_INTERRUPTED'
   | 'PORTABLE_EXPORT_SOURCE_CHANGED'
   | 'PORTABLE_TARGET_INSIDE_SOURCE'
   | 'PORTABLE_UNSAFE_PROJECTION'
@@ -177,13 +190,11 @@ export class ProjectArchiveServiceError extends Error {
   }
 }
 
-/** 快照时读到的大小与 sha。打包按路径重读并比这份 sha，对不上就整次重来。 */
 export interface PortableSourceDigest {
   byteSize: number
   sha256: string
 }
 
-/** 内容二选一：bytes 是生成的小文件，sourcePath 是作品存储目录里交给 digestFile 算过的文件。 */
 export interface PortableProvidedFile {
   id: string
   archivePath: string
@@ -208,7 +219,6 @@ export interface PortableAssetProvider {
     sourceDatabasePath: string
     projectSession: Readonly<ProjectSessionContext>
     snapshotGeneration: string
-    /** checked 是调用方查过项目根与链接时 lstat 到的身份，打开的文件必须就是它。 */
     digestFile(sourcePath: string, checked: fs.BigIntStats): PortableSourceDigest
   }): PortableAssetSnapshot | Promise<PortableAssetSnapshot>
 }
@@ -218,11 +228,15 @@ export interface ExportPortableProjectInput {
   projectSession: ProjectSessionContext
   targetArchivePath: string
   attemptParentPath: string
+  attemptRoot?: string
   assertCurrentContext(context: Readonly<ProjectSessionContext>, sourceProjectRoot: string): boolean | void | Promise<boolean | void>
   assets: PortableAssetProvider
   now?: () => Date
   snapshotGeneration?: string
-  /** @internal Deterministic mutation/failure injection. */
+  withSourceGate?<T>(projectStorageRoot: string, operation: () => Promise<T>): Promise<T>
+  admitSourceLedger?(sourceProjectRoot: string): Promise<void>
+  onProgress?(phase: PortableExportPhase, round: number): void
+  beforePublish?(): void
   __testHooks?: {
     afterPortableDatabaseCreated?(attemptRoot: string): void
     afterArchiveBuilt?(stagedArchivePath: string): void
@@ -242,7 +256,6 @@ export interface ExportPortableProjectReceipt {
   }
   entryCount: number
   requiresRuntimeFreezeGuard: true
-  /** 验不过、没放进存档的审修循环所在的章（ADR-0029）。 */
   omittedReviewCycles?: readonly DamagedReviewCycle[]
 }
 
@@ -262,6 +275,7 @@ interface OwnedAttempt {
   root: string
   rootIdentity: fs.BigIntStats
   files: Map<string, fs.BigIntStats>
+  callerOwnsRoot: boolean
 }
 
 function fail(code: ProjectArchiveServiceErrorCode): never {
@@ -306,17 +320,17 @@ function regularFile(file: string, missingCode: ProjectArchiveServiceErrorCode):
   } catch (error) {
     if (error instanceof ProjectArchiveServiceError) throw error
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') fail(missingCode)
-    fail('PORTABLE_ASSET_UNSAFE')
+    throw error
   }
 }
 
-function prepareAttempt(parent: string): OwnedAttempt {
-  const root = fs.mkdtempSync(path.join(parent, '.pe-'))
+function prepareAttempt(parent: string, given: string | undefined): OwnedAttempt {
+  const root = given ?? fs.mkdtempSync(path.join(parent, '.pe-'))
   fs.chmodSync(root, 0o700)
   const rootIdentity = fs.lstatSync(root, { bigint: true })
   if (!rootIdentity.isDirectory() || rootIdentity.isSymbolicLink()
     || normalizedPath(fs.realpathSync.native(root)) !== normalizedPath(root)) fail('PORTABLE_ASSET_UNSAFE')
-  return { root, rootIdentity, files: new Map() }
+  return { root, rootIdentity, files: new Map(), callerOwnsRoot: given !== undefined }
 }
 
 function recordOwnedFile(attempt: OwnedAttempt, file: string): void {
@@ -337,20 +351,21 @@ function recordOwnedFileIfPresent(attempt: OwnedAttempt, file: string): void {
   recordOwnedFile(attempt, file)
 }
 
-function cleanupAttempt(attempt: OwnedAttempt): void {
+function cleanupAttempt(attempt: OwnedAttempt, stagedArchivePath: string, targetPath: string): void {
   for (const [file, identity] of [...attempt.files].reverse()) {
-    try {
+    ignoreFailureSync(`Failed to clean up archive file ${file}`, () => {
       const actual = fs.lstatSync(file, { bigint: true })
       if (actual.isFile() && !actual.isSymbolicLink() && sameObject(identity, actual)
-        && normalizedPath(fs.realpathSync.native(file)) === normalizedPath(file)) fs.unlinkSync(file)
-    } catch { /* Preserve missing, replaced, linked, or otherwise unknown content. */ }
+        && physicalPath(file, actual, file === stagedArchivePath ? targetPath : undefined)) fs.unlinkSync(file)
+    })
   }
-  try {
+  if (attempt.callerOwnsRoot) return
+  ignoreFailureSync(`Failed to clean up archive directory ${attempt.root}`, () => {
     const actual = fs.lstatSync(attempt.root, { bigint: true })
     if (actual.isDirectory() && !actual.isSymbolicLink() && sameObject(attempt.rootIdentity, actual)
       && normalizedPath(fs.realpathSync.native(attempt.root)) === normalizedPath(attempt.root)
       && fs.readdirSync(attempt.root).length === 0) fs.rmdirSync(attempt.root)
-  } catch { /* Preserve a replaced or non-empty attempt root. */ }
+  })
 }
 
 function sha256(bytes: Buffer | string): string { return createHash('sha256').update(bytes).digest('hex') }
@@ -375,7 +390,6 @@ function object(value: unknown, keys: readonly string[]): Record<string, unknown
   return result
 }
 
-/** 旧版导出器把这些列清成了空串，从旧存档恢复的副本带着空串，原样保留。 */
 function preservedSafeId(value: unknown): string {
   return value === '' ? '' : safeId(value)
 }
@@ -424,7 +438,7 @@ function projectSourceDependencies(value: unknown): unknown[] {
 
 function projectRecoverySource(value: unknown): Record<string, unknown> {
   const source = object(parseJson(value), [
-    'chapterNumber', 'title', 'role', 'purpose', 'keyEvents', 'characters', 'suspenseHook', 'userGuidance',
+    'chapterNumber', 'title', 'role', 'purpose', 'keyEvents', 'characters', 'suspenseHook', 'userGuidance', ...BRIDGE_KEYS,
   ])
   if (!Array.isArray(source.characters) || source.characters.length > 10_000
     || source.characters.some(item => typeof item !== 'string')) fail('PORTABLE_UNSAFE_PROJECTION')
@@ -438,6 +452,7 @@ function projectRecoverySource(value: unknown): Record<string, unknown> {
   }
   if (source.suspenseHook !== undefined) projected.suspenseHook = safeString(source.suspenseHook)
   if (source.userGuidance !== undefined) projected.userGuidance = safeString(source.userGuidance)
+  for (const key of BRIDGE_KEYS) if (source[key] !== undefined) projected[key] = safeString(source[key])
   return projected
 }
 
@@ -471,7 +486,7 @@ function reviewSource(value: unknown): Record<string, unknown> {
 
 function reviewRecheck(value: unknown): void {
   const recheck = object(value, ['version', 'cycleId', 'comparisonVersion', 'mergedHash', 'findingSetHash', 'findings', 'sourceContent'])
-  if (recheck.version !== 1 && recheck.version !== 2) fail('PORTABLE_UNSAFE_PROJECTION')
+  if (!isReviewCycleRecheckVersion(recheck.version)) fail('PORTABLE_UNSAFE_PROJECTION')
   reviewTextFields(recheck, ['sourceContent'])
   safeId(recheck.cycleId)
   safeInteger(recheck.comparisonVersion, 1)
@@ -565,13 +580,7 @@ function reviewHistoryItem(value: unknown): void {
   }
 }
 
-function assertReviewContext(value: unknown): Record<string, unknown> {
-  const context = object(value, REVIEW_CONTEXT_FIELDS)
-  if (context.version !== 1 || !['review-chapter', 'refine-draft', 'refine-from-review'].includes(String(context.operation))) {
-    fail('PORTABLE_UNSAFE_PROJECTION')
-  }
-  reviewSource(context.source)
-  contentHash(context.sourceHash)
+function reviewV1Materials(context: Record<string, unknown>): void {
   const config = object(context.config, ['writingLanguage', 'creativeStrategy',
     'narrativeThreadDormantChapterThreshold', 'genre', 'subGenre', 'targetAudience', 'totalChapters',
     'wordsPerChapter', 'plotStructure', 'narrativePOV', 'coreOutline', 'worldSetting', 'goldenFinger',
@@ -580,20 +589,35 @@ function assertReviewContext(value: unknown): Record<string, unknown> {
     'plotStructure', 'narrativePOV', 'coreOutline', 'worldSetting', 'goldenFinger', 'protagonistProfile',
     'globalGuidance', 'writingStyle', 'referenceWorks'])
   reviewIntegerFields(config, ['narrativeThreadDormantChapterThreshold', 'totalChapters', 'wordsPerChapter'])
-  reviewTextFields(context, ['writingLanguage', 'uiLocale', 'characterStates', 'worldbuilding'])
-  for (const value of reviewArray(context.authorInputs)) {
-    const input = object(value, ['id', 'text'])
-    reviewTextFields(input, ['id', 'text'])
-  }
+  reviewTextFields(context, ['characterStates', 'worldbuilding'])
   reviewArray(context.history).forEach(reviewHistoryItem)
   if (context.predecessor !== undefined) reviewHistoryItem(context.predecessor)
   for (const value of reviewArray(context.blueprints)) {
     const blueprint = object(value, ['chapterNumber', 'title', 'role', 'purpose', 'keyEvents',
-      'characters', 'suspenseHook', 'userGuidance', 'notes'])
+      'characters', 'suspenseHook', 'userGuidance', ...BRIDGE_KEYS, 'notes'])
     reviewIntegerFields(blueprint, ['chapterNumber'])
-    reviewTextFields(blueprint, ['title', 'role', 'purpose', 'keyEvents', 'suspenseHook', 'userGuidance', 'notes'])
+    reviewTextFields(blueprint, ['title', 'role', 'purpose', 'keyEvents', 'suspenseHook', 'userGuidance', ...BRIDGE_KEYS, 'notes'])
     reviewArray(blueprint.characters).forEach(item => safeString(item))
   }
+}
+
+function assertReviewContext(value: unknown): Record<string, unknown> {
+  const v2 = (value as Record<string, unknown> | null | undefined)?.version === 2
+  const context = object(value, v2 ? REVIEW_CONTEXT_V2_FIELDS : REVIEW_CONTEXT_FIELDS)
+  if (context.version !== 1 && !v2 || !['review-chapter', 'refine-draft', 'refine-from-review'].includes(String(context.operation))) {
+    fail('PORTABLE_UNSAFE_PROJECTION')
+  }
+  reviewSource(context.source)
+  contentHash(context.sourceHash)
+  reviewTextFields(context, ['writingLanguage', 'uiLocale'])
+  for (const value of reviewArray(context.authorInputs)) {
+    const input = object(value, ['id', 'text'])
+    reviewTextFields(input, ['id', 'text'])
+  }
+  if (v2) {
+    reviewIntegerFields(context, ['wordsPerChapter', 'rewrittenFrom'])
+    contentHash(context.inputHash)
+  } else reviewV1Materials(context)
   const goals = object(context.frozenGoals, ['chapterNumber', 'coverage', 'items'])
   reviewIntegerFields(goals, ['chapterNumber'])
   reviewTextFields(goals, ['coverage'])
@@ -641,7 +665,7 @@ function assertReviewContext(value: unknown): Record<string, unknown> {
   return context
 }
 
-function projectReviewBinding(value: unknown): Record<string, unknown> {
+function projectReviewBinding(value: unknown, saved: boolean): Record<string, unknown> {
   const stored = parseJson(value)
   const frozen = stored && typeof stored === 'object'
     ? Object.fromEntries(Object.entries(stored).filter(([key]) => !key.startsWith('$'))) : stored
@@ -653,18 +677,12 @@ function projectReviewBinding(value: unknown): Record<string, unknown> {
     fingerprint: projectReviewFingerprint(binding.fingerprint),
   }
   const manifest = binding.sourceManifest as Record<string, unknown> | undefined
-  if (manifest?.reviewRevisionContext === undefined) return projected
-  const context = assertReviewContext(manifest.reviewRevisionContext)
-  const encoded = JSON.stringify(context)
-  const source = object(context.source, ['id', 'chapterNumber', 'version', 'status', 'content'])
-  if (Buffer.byteLength(encoded, 'utf8') > 16 * 1024 * 1024
-    || contentHash(context.sourceHash) !== sha256(safeString(source.content))
-    || contentHash(manifest.reviewRevisionContextHash) !== sha256(encoded)
-    || JSON.stringify(manifest.authorInputs) !== JSON.stringify([{ id: 'review-revision-context', text: encoded }])) {
-    fail('PORTABLE_UNSAFE_PROJECTION')
-  }
-  projected.sourceManifest = { operation: safeId(manifest.operation), reviewRevisionContext: context,
-    reviewRevisionContextHash: manifest.reviewRevisionContextHash, authorInputs: manifest.authorInputs }
+  const proof = readReviewProof(manifest, sha256)
+  if (proof.kind === 'absent') return projected
+  if (proof.kind === 'unproven' || Buffer.byteLength(proof.contextJson, 'utf8') > 16 * 1024 * 1024) fail('PORTABLE_UNSAFE_PROJECTION')
+  const context = saved && proof.kind === 'recomputable' && proof.context.version === 1
+    ? sealReviewContext(proof.context, proof.contextHash) : proof.context
+  projected.sourceManifest = { operation: safeId(manifest?.operation), ...reviewProofFields(assertReviewContext(context), sha256) }
   return projected
 }
 
@@ -676,7 +694,7 @@ function projectReviewArtifactRef(value: unknown): Record<string, unknown> {
 
 function projectReviewRecheckReceipt(value: unknown): Record<string, unknown> {
   const receipt = object(value, ['version', 'cycleId', 'comparisonVersion', 'mergedHash', 'findingSetHash', 'findings'])
-  if (Object.keys(receipt).length !== 6 || (receipt.version !== 1 && receipt.version !== 2)) fail('PORTABLE_UNSAFE_PROJECTION')
+  if (Object.keys(receipt).length !== 6 || !isReviewCycleRecheckVersion(receipt.version)) fail('PORTABLE_UNSAFE_PROJECTION')
   return { version: receipt.version, cycleId: safeId(receipt.cycleId),
     comparisonVersion: safeInteger(receipt.comparisonVersion, 1), mergedHash: contentHash(receipt.mergedHash),
     findingSetHash: contentHash(receipt.findingSetHash), findings: reviewArray(receipt.findings).map(value => {
@@ -690,7 +708,6 @@ function projectReviewRecheckReceipt(value: unknown): Record<string, unknown> {
 
 function projectReviewSegment(usage: Record<string, unknown>): Record<string, unknown> {
   const identity = object(usage.artifactIdentity, ['artifactId', 'epoch', 'fingerprint'])
-  // 没结算或请求失败的尝试没有结束原因，只带身份。
   const result: Record<string, unknown> = usage.result === undefined ? {} : object(usage.result, ['usage', 'finishReason', 'failureCode', 'diagnostics'])
   return {
     artifactIdentity: { artifactId: safeId(identity.artifactId), epoch: safeId(identity.epoch),
@@ -705,8 +722,6 @@ function projectReviewUsage(value: unknown): Record<string, unknown> | null {
   if (!usage || typeof usage !== 'object' || Array.isArray(usage)) return null
   if (!usage.reviewRevisionEffect) {
     if (!usage.artifactIdentity) return null
-    // 修稿续写时效果收据只落在最后一段，前面各段只有产物身份和结束原因；循环校验会逐段读这两项，所以不能丢。
-    // 投影不过的就不带：没被组合用到的尝试本来就不是证据，被用到的会在副本最后的从严校验里被拦下。
     try { return projectReviewSegment(usage) }
     catch (error) {
       if (error instanceof ProjectArchiveServiceError && error.code === 'PORTABLE_UNSAFE_PROJECTION') return null
@@ -829,10 +844,10 @@ function requiredProjection(key: string, value: unknown): unknown {
 }
 
 function neutralValue(key: string, column: { type: string; notnull: number }, value: unknown,
-  reviewProof = false): unknown {
+  reviewProof = false, savedRun = false): unknown {
   if (reviewProof) {
     if (key === 'generation_roots.action_json') return JSON.stringify(projectGenerationAction(value, true))
-    if (key === 'generation_runs.binding_json') return JSON.stringify(projectReviewBinding(value))
+    if (key === 'generation_runs.binding_json') return JSON.stringify(projectReviewBinding(value, savedRun))
     if (key === 'generation_attempts.usage_receipt_json') {
       const usage = projectReviewUsage(value)
       return usage === null ? null : JSON.stringify(usage)
@@ -889,23 +904,22 @@ function projectionForRow(
   return { projection, excludedFields }
 }
 
-/** 未审稿件的审稿目标要读写稿运行冻结的线索任务（见 review-revision-context.ts 的 draftThreadTasks），导出时别把这两处一并清空。 */
 function draftThreadTaskProofs(db: InstanceType<typeof BetterSqlite>, reviewRoots: ReadonlySet<string>): {
   receipts: Map<string, string>; bindings: Map<string, string>
 } {
-  const rows = db.prepare(`SELECT a.attempt_id,a.run_id,a.root_action_id,r.binding_json,
-      json_extract(a.usage_receipt_json,'$.draftCommit.id') AS draft_id,
-      json_extract(a.usage_receipt_json,'$.draftCommit.chapterNumber') AS chapter_number,
-      json_type(a.usage_receipt_json,'$.draftCommit.id') AS draft_id_type,
-      json_type(a.usage_receipt_json,'$.draftCommit.chapterNumber') AS chapter_number_type
-    FROM generation_attempts a JOIN generation_runs r ON r.run_id=a.run_id
-    WHERE json_valid(a.usage_receipt_json) AND json_extract(a.usage_receipt_json,'$.draftCommit.id') IS NOT NULL`).all() as Array<{
-    attempt_id: string; run_id: string; root_action_id: string; binding_json: string; draft_id: unknown; chapter_number: unknown
+  const rows = db.prepare(`SELECT attempt_id,run_id,root_action_id,
+      json_extract(usage_receipt_json,'$.draftCommit.id') AS draft_id,
+      json_extract(usage_receipt_json,'$.draftCommit.chapterNumber') AS chapter_number,
+      json_type(usage_receipt_json,'$.draftCommit.id') AS draft_id_type,
+      json_type(usage_receipt_json,'$.draftCommit.chapterNumber') AS chapter_number_type
+    FROM generation_attempts WHERE json_valid(usage_receipt_json) AND json_extract(usage_receipt_json,'$.draftCommit.id') IS NOT NULL`).all() as Array<{
+    attempt_id: string; run_id: string; root_action_id: string; draft_id: unknown; chapter_number: unknown
     draft_id_type: string; chapter_number_type: string | null }>
+  const bindingOf = db.prepare('SELECT binding_json FROM generation_runs WHERE run_id=?').pluck()
   const receipts = new Map<string, string>(), bindings = new Map<string, string>()
   for (const row of rows) {
     if (reviewRoots.has(row.root_action_id)) continue
-    const tasks = writtenChapterThreadTasks(row.binding_json)
+    const tasks = writtenChapterThreadTasks(bindingOf.get(row.run_id) as string)
     if (!tasks || row.draft_id_type !== 'integer' || row.chapter_number_type !== 'integer'
       || !Number.isSafeInteger(row.draft_id) || !Number.isSafeInteger(row.chapter_number)) {
       console.warn('[portable-export] 写稿记录里的线索任务读不出，这份稿的线索任务不随副本带走', { draftId: row.draft_id })
@@ -919,13 +933,6 @@ function draftThreadTaskProofs(db: InstanceType<typeof BetterSqlite>, reviewRoot
   return { receipts, bindings }
 }
 
-/**
- * Shared C17 copy-only history projection. Call only on an isolated target staging DB.
- * omitReviewCycles：导出时验不过的审修循环。按根处理，与审修循环的校验同一单位：这些循环所在的根下的全部循环，投影前连同意见与合并快照从副本里删掉；
- * 最后的校验仍从严，证明存档里没有坏循环。删掉以后根仍过不了投影，就带着这个根的定位报 MIGRATION_VERIFICATION_FAILED（指不出章节时定位不带章节）；其他失败原样抛出。
- * 返回的 omittedReviewCycles 每个删掉的根一项，一根下有多条循环时不带章节。
- * verifiedSchema：调用方已对字节相同的库跑过 assertPortableExportSource 时传它的结果，这里不再重验。
- */
 export function sanitizePortableDatabase(databasePath: string, options: {
   omitReviewCycles?: ReadonlyMap<string, DamagedReviewCycle>
   verifiedSchema?: ReturnType<typeof assertPortableSourceSchema>
@@ -942,7 +949,6 @@ export function sanitizePortableDatabase(databasePath: string, options: {
     if (schemaVersion === undefined) throw new Error('PORTABLE_SCHEMA_UNSUPPORTED')
     const omitted = options.omitReviewCycles ?? new Map<string, DamagedReviewCycle>()
     const sourceSchema = options.verifiedSchema ?? assertPortableSourceSchema(db, schemaVersion, () => new Set(omitted.keys()))
-    // 必须在算 reviewRoots 之前删，删掉后这条根才会按普通根投影。验不过的循环自己的链接不可信，只取它的根。
     const omittedRoots = new Map<string, DamagedReviewCycle>()
     if (omitted.size) {
       const rootOf = db.prepare('SELECT root_action_id FROM review_cycles WHERE cycle_id=?').pluck()
@@ -957,12 +963,13 @@ export function sanitizePortableDatabase(databasePath: string, options: {
     const avatarRows = readPortableCharacterAvatarRows(db)
     const reviewRoots = new Set((db.prepare('SELECT root_action_id FROM review_cycles').all() as Array<{
       root_action_id: string }>).map(row => row.root_action_id))
-    // 对不上根的产物不归章，也不按审稿证据投影。
     const artifactRoots = new Map((db.prepare(`SELECT a.artifact_id,t.root_action_id FROM generation_artifacts a
       JOIN generation_attempts t ON t.attempt_id=a.attempt_id AND t.run_id=a.run_id
       JOIN generation_runs r ON r.run_id=a.run_id AND r.root_action_id=t.root_action_id`).all() as Array<{
       artifact_id: string; root_action_id: string }>).map(row => [row.artifact_id, row.root_action_id]))
     const draftProofs = draftThreadTaskProofs(db, reviewRoots)
+    const savedRuns = new Set(db.prepare(`SELECT DISTINCT run_id FROM generation_attempts
+      WHERE json_type(usage_receipt_json,'$.reviewRevisionEffect')='object'`).pluck().all() as string[])
     for (const row of avatarRows) {
       if ('recordId' in row) safeId(row.recordId)
       if ('characterId' in row) safeId(row.characterId)
@@ -1028,7 +1035,7 @@ export function sanitizePortableDatabase(databasePath: string, options: {
             const changed = update?.run(...updates.map(column => {
               const key = `${table}.${column.name}`
               if (draftProof !== undefined && (key === 'generation_attempts.usage_receipt_json' || key === 'generation_runs.binding_json')) return draftProof
-              return neutralValue(key, column, row[column.name], reviewProof)
+              return neutralValue(key, column, row[column.name], reviewProof, savedRuns.has(String(row.run_id)))
             }), BigInt(String(row.__portable_rowid__))).changes
             if (changed !== undefined && changed !== 1) throw new Error('PORTABLE_REDACTION_MISSED_ROW')
           } catch (error) {
@@ -1041,7 +1048,7 @@ export function sanitizePortableDatabase(databasePath: string, options: {
             if (policies[index]!.disposition !== 'validated-relative') continue
             const value = row[column.name]
             if (typeof value !== 'string') fail('PORTABLE_UNSAFE_PROJECTION')
-            portablePathKey(value)
+            assertManuscriptFileName(value)
           }
         }
       }
@@ -1054,7 +1061,6 @@ export function sanitizePortableDatabase(databasePath: string, options: {
   } finally { db.close() }
 }
 
-/** 先建文件并登记再写：写到一半失败（如磁盘满），清理也认得它。 */
 function writeOwnedFile(attempt: OwnedAttempt, file: string, bytes: Buffer): void {
   const descriptor = fs.openSync(file, 'wx', 0o600)
   try {
@@ -1069,7 +1075,6 @@ function sourceChangedDuringExport(): never {
   throw new PortableProjectArchiveError('PORTABLE_ARCHIVE_SOURCE_CHANGED')
 }
 
-/** 打开后再查路径上没有链接、路径指向的仍是打开的这个文件：查过之后父目录被换成联接也拦得下。 */
 function digestCheckedFile(sourcePath: string, checked: fs.BigIntStats): PortableSourceDigest {
   const source = fs.openSync(sourcePath, 'r')
   try {
@@ -1093,7 +1098,6 @@ function digestCheckedFile(sourcePath: string, checked: fs.BigIntStats): Portabl
   } finally { fs.closeSync(source) }
 }
 
-/** 字节与声明的大小、sha 对不上时，打包逐文件流式核对会拒绝，这里只查元数据。 */
 function verifyFile(file: PortableProvidedFile, projectStorageRoot: string): void {
   const content = file.sourcePath === undefined
     ? Buffer.isBuffer(file.bytes) && file.bytes.length === file.byteSize
@@ -1102,7 +1106,6 @@ function verifyFile(file: PortableProvidedFile, projectStorageRoot: string): voi
   portablePathKey(file.archivePath)
 }
 
-/** 打包器查过之后、打开之前资料被删，它报的是原始 ENOENT。 */
 function missingSource(error: unknown, sourcePaths: Iterable<string>): boolean {
   const missing = (error as NodeJS.ErrnoException | undefined)?.code === 'ENOENT' ? (error as NodeJS.ErrnoException).path : undefined
   if (!missing) return false
@@ -1111,14 +1114,12 @@ function missingSource(error: unknown, sourcePaths: Iterable<string>): boolean {
   return false
 }
 
-/** 打包器不查硬链接，这里补上。快照后被删掉的算资料有改动。 */
 function assertSourceStillOwned(sourcePath: string): void {
   const info = fs.lstatSync(sourcePath, { bigint: true, throwIfNoEntry: false })
   if (!info) sourceChangedDuringExport()
   if (info.nlink !== 1n) throw new PortableProjectArchiveError('PORTABLE_ARCHIVE_SOURCE_UNSAFE')
 }
 
-/** 只包住资料阶段的错。库一侧的错不包，所以永远不会被重来。 */
 class AssetPhaseFailure extends Error {
   constructor(readonly failure: unknown) { super('PORTABLE_ASSET_PHASE_FAILED') }
 }
@@ -1128,7 +1129,6 @@ async function assetPhase<T>(work: () => T | Promise<T>): Promise<T> {
   catch (error) { throw new AssetPhaseFailure(error) }
 }
 
-/** 资料阶段里也不重来：重来也不会变。 */
 const NOT_RETRIED = new Set(['PORTABLE_ARCHIVE_LIMIT_EXCEEDED'])
 
 function failureCode(error: unknown): string | undefined {
@@ -1139,6 +1139,10 @@ function failureCode(error: unknown): string | undefined {
 
 function sourceChanged(error: unknown): boolean {
   return error instanceof PortableProjectArchiveError && error.code === 'PORTABLE_ARCHIVE_SOURCE_CHANGED'
+}
+
+function databaseReplaced(error: unknown): boolean {
+  return error instanceof Error && error.message === 'PROJECT_MIGRATION_SOURCE_CHANGED'
 }
 
 
@@ -1164,12 +1168,12 @@ function publishStagedArchive(stagedArchivePath: string, targetPath: string): fs
   }
   const published = fs.lstatSync(targetPath, { bigint: true })
   if (!published.isFile() || published.isSymbolicLink() || !sameObject(staged, published)
-    || normalizedPath(fs.realpathSync.native(targetPath)) !== normalizedPath(targetPath)) {
-    try {
+    || !physicalPath(targetPath, published, stagedArchivePath)) {
+    ignoreFailureSync(`Failed to clean up published archive ${targetPath}`, () => {
       const current = fs.lstatSync(targetPath, { bigint: true })
       if (current.isFile() && !current.isSymbolicLink() && sameObject(staged, current)
-        && normalizedPath(fs.realpathSync.native(targetPath)) === normalizedPath(targetPath)) fs.unlinkSync(targetPath)
-    } catch { /* Preserve an unknown replacement. */ }
+        && physicalPath(targetPath, current, stagedArchivePath)) fs.unlinkSync(targetPath)
+    })
     throw new PortableProjectArchiveError('PORTABLE_ARCHIVE_INVALID')
   }
   return published
@@ -1191,41 +1195,49 @@ async function assertCurrentContext(input: ExportPortableProjectInput, context: 
 const omittable = (cycles: readonly UnprovableReviewCycle[]): ReadonlyMap<string, DamagedReviewCycle> =>
   new Map(cycles.flatMap(item => item.cycleId === null ? [] : [[item.cycleId, item.location] as const]))
 
-/** 资料阶段出错：丢掉这次的临时目录，整次重来一次，仍失败报第二次的错。重来时库文件已被换掉就拒绝。本地导出和云备份都走这里。 */
 export async function exportPortableProject(input: ExportPortableProjectInput): Promise<ExportPortableProjectReceipt> {
   const source: SourceDatabasePin = {}
-  try { return await exportPortableProjectOnce(input, source) }
+  try { return await exportPortableProjectOnce(input, source, 1) }
   catch (error) {
+    if (databaseReplaced(error)) fail('PORTABLE_EXPORT_SOURCE_CHANGED')
     if (!(error instanceof AssetPhaseFailure)) throw error
     const code = failureCode(error.failure)
     if (code && NOT_RETRIED.has(code)) throw error.failure
     console.warn('[portable-export] 资料阶段出错，整次重来一次', { code })
   }
-  try { return await exportPortableProjectOnce(input, source) }
+  try { return await exportPortableProjectOnce(input, source, 2) }
   catch (error) {
     const failure = error instanceof AssetPhaseFailure ? error.failure : error
-    if (sourceChanged(failure)) fail('PORTABLE_EXPORT_SOURCE_CHANGED')
+    if (sourceChanged(failure) || databaseReplaced(failure)) fail('PORTABLE_EXPORT_SOURCE_CHANGED')
     throw failure
   }
 }
 
-/** 只比 dev、ino：写库会改大小和修改时间，不改身份。 */
 interface SourceDatabasePin { database?: fs.BigIntStats }
 
-async function exportPortableProjectOnce(input: ExportPortableProjectInput, source: SourceDatabasePin): Promise<ExportPortableProjectReceipt> {
+export function assertPortableExportPaths(
+  input: Pick<ExportPortableProjectInput, 'sourceProjectRoot' | 'targetArchivePath' | 'attemptParentPath' | 'projectSession'>,
+): void {
+  const sourceRoot = path.resolve(input.sourceProjectRoot)
+  const attemptParent = path.resolve(input.attemptParentPath)
+  assertContextShape(input.projectSession, sourceRoot)
+  if (contained(sourceRoot, path.resolve(input.targetArchivePath)) || contained(sourceRoot, attemptParent)) fail('PORTABLE_TARGET_INSIDE_SOURCE')
+  safeDirectory(sourceRoot)
+  safeDirectory(attemptParent)
+}
+
+async function exportPortableProjectOnce(input: ExportPortableProjectInput, source: SourceDatabasePin, round: number): Promise<ExportPortableProjectReceipt> {
   const sourceRoot = path.resolve(input.sourceProjectRoot)
   const targetPath = path.resolve(input.targetArchivePath)
   const attemptParent = path.resolve(input.attemptParentPath)
-  assertContextShape(input.projectSession, sourceRoot)
-  if (contained(sourceRoot, targetPath) || contained(sourceRoot, attemptParent)) fail('PORTABLE_TARGET_INSIDE_SOURCE')
-  safeDirectory(sourceRoot)
-  safeDirectory(attemptParent)
+  assertPortableExportPaths(input)
   const frozenContext = Object.freeze({ ...input.projectSession })
   await assertCurrentContext(input, frozenContext, sourceRoot)
   const projectStorageRoot = path.join(sourceRoot, CANONICAL_PROJECT_DIRECTORY)
   safeDirectory(projectStorageRoot)
   const sourceDatabasePath = path.join(projectStorageRoot, CANONICAL_PROJECT_DATABASE)
   const checkedDatabase = regularFile(sourceDatabasePath, 'PORTABLE_ASSET_MISSING')
+  const firstAttempt = !source.database
   if (source.database && !sameObject(source.database, checkedDatabase)) throw new Error('PROJECT_MIGRATION_SOURCE_CHANGED')
   source.database = checkedDatabase
   const assertSameDatabase = () => {
@@ -1237,20 +1249,24 @@ async function exportPortableProjectOnce(input: ExportPortableProjectInput, sour
     fs.readFileSync(canonicalManifestPath, 'utf8'),
   ))
   if (canonicalManifest.projectId !== frozenContext.projectId) fail('PORTABLE_CONTEXT_INVALID')
+  if (fs.lstatSync(targetPath, { throwIfNoEntry: false })) throw new PortableProjectArchiveError('PORTABLE_ARCHIVE_TARGET_EXISTS')
+  if (firstAttempt) await (input.admitSourceLedger ?? admitWholeLedgerOfOpenProject)(sourceRoot)
   const snapshotGeneration = input.snapshotGeneration ?? randomUUID()
   const createdAt = (input.now?.() ?? new Date()).toISOString()
-  const attempt = prepareAttempt(attemptParent)
+  const attempt = prepareAttempt(attemptParent, input.attemptRoot)
   const attemptRoot = attempt.root
+  const stagedArchivePath = path.join(attemptRoot, 'portable-project.archive')
   try {
     const sourceSnapshotPath = path.join(attemptRoot, 'source.db')
-    // 知识库的写入都持这把闸门。从取库快照到读完知识库一直持着，存档里的知识库就是库快照那一刻的，不会比库新。
-    const { sourceFreeze, sourceSchema, sourceFingerprint, unprovable, avatarRows, avatarFiles, avatarReferenceProjections, provided } =
-      await withKnowledgeSourceGate(projectStorageRoot, async () => {
-        // 排队等闸门期间作品可能被关掉或换掉，取快照前重查。
+    const gate = input.withSourceGate ?? withKnowledgeSourceGate
+    input.onProgress?.('snapshot', round)
+    const { sourceFreeze, sourceSchema, sourceFingerprint, unprovable, avatarFiles, avatarReferenceProjections, provided } =
+      await gate(projectStorageRoot, async () => {
         await assertCurrentContext(input, frozenContext, sourceRoot)
         assertSameDatabase()
         try { await snapshotProjectSqlite({ sourceDatabasePath, targetDatabasePath: sourceSnapshotPath, sourceIdentity: checkedDatabase }) }
         finally { recordOwnedFileIfPresent(attempt, sourceSnapshotPath) }
+        input.onProgress?.('check', round)
         const sourceFreeze = readPortableRuntimeFreeze(sourceRoot)
         const sourceSnapshot = new BetterSqlite(sourceSnapshotPath, { readonly: true, fileMustExist: true })
         let avatarRows: ReturnType<typeof readPortableCharacterAvatarRows>
@@ -1258,7 +1274,6 @@ async function exportPortableProjectOnce(input: ExportPortableProjectInput, sour
         let sourceFingerprint: string
         let unprovable: readonly UnprovableReviewCycle[] = []
         try {
-          // 校验时才知道有没有验不过的审修循环，有才再扫一遍取清单放行；健康的书只扫一遍。
           const accepted = () => new Set(omittable(unprovable = inspectM03ReviewCycles(sourceSnapshot).unprovable).keys())
           sourceSchema = assertPortableExportSource(sourceSnapshot, accepted)
           sourceFingerprint = sqliteSchemaFingerprint(sourceSnapshot)
@@ -1286,8 +1301,16 @@ async function exportPortableProjectOnce(input: ExportPortableProjectInput, sour
             if (!relativePath) fail('PORTABLE_ASSET_UNSAFE')
             const sourcePath = path.resolve(projectStorageRoot, ...row.relativePath.split('/'))
             if (!contained(projectStorageRoot, sourcePath)) fail('PORTABLE_ASSET_UNSAFE')
-            const digest = digestFile(sourcePath, regularFile(sourcePath, 'PORTABLE_ASSET_MISSING'))
-            if (digest.byteSize !== row.byteSize || digest.sha256 !== row.contentHash) fail('PORTABLE_EXPORT_AVATAR_DAMAGED')
+            const orphan = row.kind === 'unresolved'
+            if (orphan && !fs.lstatSync(sourcePath, { throwIfNoEntry: false })) continue
+            const damaged = orphan ? 'PORTABLE_EXPORT_UNRESOLVED_AVATAR_DAMAGED' : 'PORTABLE_EXPORT_AVATAR_DAMAGED'
+            const checked = regularFile(sourcePath, damaged)
+            if (orphan && checked.size !== BigInt(row.byteSize)) continue
+            const digest = digestFile(sourcePath, checked)
+            if (digest.byteSize !== row.byteSize || digest.sha256 !== row.contentHash) {
+              if (orphan) continue
+              fail(damaged)
+            }
             avatarFiles.push({ entry: { path: row.relativePath, byteSize: row.byteSize, sha256: row.contentHash,
               disposition: 'avatar-asset' }, sourcePath })
           }
@@ -1300,9 +1323,10 @@ async function exportPortableProjectOnce(input: ExportPortableProjectInput, sour
           })
           return { avatarFiles, avatarReferenceProjections, provided }
         })
-        return { sourceFreeze, sourceSchema, sourceFingerprint, unprovable, avatarRows, avatarFiles, avatarReferenceProjections, provided }
+        return { sourceFreeze, sourceSchema, sourceFingerprint, unprovable, avatarFiles, avatarReferenceProjections, provided }
       })
 
+    input.onProgress?.('tidy', round)
     const portableDatabasePath = path.join(attemptRoot, 'project.db')
     fs.copyFileSync(sourceSnapshotPath, portableDatabasePath, fs.constants.COPYFILE_EXCL)
     recordOwnedFile(attempt, portableDatabasePath)
@@ -1390,7 +1414,7 @@ async function exportPortableProjectOnce(input: ExportPortableProjectInput, sour
       semanticCounts: {
         ...(provided.semanticCounts ?? {}),
         ...sanitized.tableCounts,
-        avatars: avatarRows.filter(row => row.kind !== 'unresolved-reference').length,
+        avatars: avatarFiles.length,
         'avatar-references': avatarReferenceProjections.length,
       },
       omittedItems: [
@@ -1405,7 +1429,7 @@ async function exportPortableProjectOnce(input: ExportPortableProjectInput, sour
       transferReceiptIds: [transferAuthority.receiptId, ...(provided.transferReceiptIds ?? [])],
       historyProjectionIds,
     }
-    const stagedArchivePath = path.join(attemptRoot, 'portable-project.archive')
+    input.onProgress?.('package', round)
     const archiveReceipt = await assetPhase(() => {
       for (const sourcePath of projectSources) assertSourceStillOwned(sourcePath)
       return writePortableProjectArchive({ manifest, sources, targetPath: stagedArchivePath })
@@ -1419,6 +1443,7 @@ async function exportPortableProjectOnce(input: ExportPortableProjectInput, sour
 
     await assertCurrentContext(input, frozenContext, sourceRoot)
     assertSameDatabase()
+    input.beforePublish?.()
     const targetInfo = publishStagedArchive(stagedArchivePath, targetPath)
     return {
       originProjectId: canonicalManifest.projectId,
@@ -1436,6 +1461,6 @@ async function exportPortableProjectOnce(input: ExportPortableProjectInput, sour
       ...(sanitized.omittedReviewCycles.length ? { omittedReviewCycles: sanitized.omittedReviewCycles } : {}),
     }
   } finally {
-    cleanupAttempt(attempt)
+    cleanupAttempt(attempt, stagedArchivePath, targetPath)
   }
 }

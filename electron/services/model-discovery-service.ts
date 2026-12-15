@@ -4,7 +4,10 @@ import type {
   ModelDiscoveryRequest,
   ModelDiscoveryResult,
 } from '../../src/shared/ipc-channels'
+import { geminiModelsUrl } from '../llm/gemini-endpoint'
 import { isLocalModelEndpoint } from '../../src/shared/provider-presets'
+import { modelProtocolTraits, responsesApiUrl } from '../../src/shared/model-protocols'
+import { proxyFailureCode } from '../network-proxy'
 
 interface ModelDiscoveryServiceDependencies {
   fetchImpl?: typeof fetch
@@ -16,6 +19,7 @@ type DiscoveryPurpose = 'generation' | 'embedding'
 const DEFAULT_MODEL_DISCOVERY_TIMEOUT_MS = 15_000
 const MAX_DISCOVERED_MODEL_ENTRIES = 500
 const MAX_DISCOVERED_MODEL_TEXT_BYTES = 512
+const REASON_BY_PROXY_FAILURE = { PROXY_UNREACHABLE: 'proxy', PROXY_LOGIN_REQUIRED: 'proxy_login' } as const
 
 function containsControlCharacter(value: string): boolean {
   for (const character of value) {
@@ -27,7 +31,7 @@ function containsControlCharacter(value: string): boolean {
   return false
 }
 
-function resolveOpenAIModelsUrl(baseUrl: string): string {
+function resolveOpenAIChatModelsUrl(baseUrl: string): URL {
   const endpoint = new URL(baseUrl.trim())
   let configuredPath = endpoint.pathname.replace(/\/+$/u, '')
 
@@ -39,6 +43,11 @@ function resolveOpenAIModelsUrl(baseUrl: string): string {
   if (!configuredPath) configuredPath = '/v1'
 
   endpoint.pathname = `${configuredPath}/models`
+  return endpoint
+}
+
+function resolveOpenAIModelsUrl(protocol: unknown, baseUrl: string): string {
+  const endpoint = protocol === 'openai-responses' ? responsesApiUrl(baseUrl, 'models') : resolveOpenAIChatModelsUrl(baseUrl)
   endpoint.search = ''
   endpoint.hash = ''
   endpoint.username = ''
@@ -46,25 +55,14 @@ function resolveOpenAIModelsUrl(baseUrl: string): string {
   return endpoint.toString()
 }
 
-function resolveGeminiModelsUrl(baseUrl: string): string {
-  const endpoint = new URL(baseUrl.trim())
-  const configuredPath = endpoint.pathname.replace(/\/+$/u, '')
-
-  if (configuredPath.endsWith('/v1beta/models')) {
-    endpoint.pathname = configuredPath
-  } else if (configuredPath.endsWith('/v1beta')) {
-    endpoint.pathname = `${configuredPath}/models`
-  } else {
-    endpoint.pathname = `${configuredPath}/v1beta/models`
-  }
-  endpoint.search = ''
+function resolveGeminiModelsUrl(baseUrl: string): URL {
+  const endpoint = geminiModelsUrl(baseUrl)
   endpoint.hash = ''
   endpoint.username = ''
   endpoint.password = ''
-  return endpoint.toString()
+  return endpoint
 }
 
-/** Anthropic Models API：GET {base}/v1/models，默认每页 20 条，显式放宽到接口上限。 */
 function resolveAnthropicModelsUrl(baseUrl: string): string {
   const endpoint = new URL(baseUrl.trim())
   let configuredPath = endpoint.pathname.replace(/\/+$/u, '')
@@ -83,8 +81,8 @@ function resolveAnthropicModelsUrl(baseUrl: string): string {
   return endpoint.toString()
 }
 
-function resolveNativeUrl(baseUrl: string, nativePath: string): string {
-  const endpoint = new URL(resolveOpenAIModelsUrl(baseUrl))
+function resolveNativeUrl(protocol: unknown, baseUrl: string, nativePath: string): string {
+  const endpoint = new URL(resolveOpenAIModelsUrl(protocol, baseUrl))
   endpoint.pathname = `${endpoint.pathname.replace(/(?:\/v1)?\/models$/u, '')}${nativePath}`
   return endpoint.toString()
 }
@@ -110,13 +108,11 @@ function ollamaRunningWindow(payload: Record<string, unknown>, modelName: string
   return windowTokens(running?.context_length)
 }
 
-/** 只认 Modelfile 设过的 num_ctx。model_info 里的 context_length 是模型架构上限，不是实际运行值。 */
 function ollamaConfiguredWindow(payload: Record<string, unknown>): number | undefined {
   const match = typeof payload.parameters === 'string' ? /^\s*num_ctx\s+(\d+)\s*$/mu.exec(payload.parameters) : null
   return match ? windowTokens(Number(match[1])) : undefined
 }
 
-/** 只认已加载实例的运行值。max_context_length 是模型上限，未加载时实际窗口未知。 */
 function lmStudioLoadedWindow(payload: Record<string, unknown>, modelName: string): number | undefined {
   for (const model of records(payload.models)) {
     const instances = records(model.loaded_instances)
@@ -147,12 +143,12 @@ function urlContainsCredential(url: string, credential: string): boolean {
 
 function classifyHttpFailure(status: number): ModelDiscoveryResult {
   if (status === 401 || status === 403) {
-    return { success: false, errorCode: 'auth' }
+    return { success: false, reason: 'auth' }
   }
   if (status === 408 || status === 425 || status === 429 || status >= 500) {
-    return { success: false, errorCode: 'network' }
+    return { success: false, reason: 'network' }
   }
-  return { success: false, errorCode: 'unsupported' }
+  return { success: false, reason: 'unsupported' }
 }
 
 function parseOpenAIModels(payload: unknown, credential: string): DiscoveredModel[] | null {
@@ -189,22 +185,16 @@ function parseOpenAIModels(payload: unknown, credential: string): DiscoveredMode
   return models
 }
 
-/**
- * TTS、图像（Nano Banana）、转写、音乐（Lyria）、音频模型，以及电脑操作、深度研究、Antigravity 与机器人这类代理模型，
- * 在 models 接口里同样声明 generateContent，只能按 Google 的命名区分；它们不是用来写正文的。
- */
 const GEMINI_NON_WRITING_MODEL = /(?:^|[-_.])(?:tts|image|live|transcribe|audio|lyria|nano-banana|computer-use|deep-research|antigravity|robotics)(?:$|[-_.])/iu
 const OPENAI_COMPATIBLE_EMBEDDING_MODEL = /embed|bge/iu
 const OPENAI_COMPATIBLE_RERANK_MODEL = /rerank/iu
 
 function geminiModelServesPurpose(item: object, value: string, purpose: DiscoveryPurpose): boolean {
   const methods = (item as { supportedGenerationMethods?: unknown }).supportedGenerationMethods
-  // 自建网关可能不返回方法字段，这时无法判断用途，保留给作者自己选。
   if (Array.isArray(methods) && !methods.includes(purpose === 'embedding' ? 'embedContent' : 'generateContent')) return false
   return purpose === 'embedding' || !GEMINI_NON_WRITING_MODEL.test(value)
 }
 
-/** listed 是端点列出的模型数，用来区分「端点没有模型」和「没有适合当前用途的模型」。 */
 function parseGeminiModels(payload: unknown, credential: string, purpose: DiscoveryPurpose): { models: DiscoveredModel[], listed: number } | null {
   if (!payload || typeof payload !== 'object' || !Array.isArray((payload as { models?: unknown }).models)) {
     return null
@@ -230,7 +220,6 @@ function parseGeminiModels(payload: unknown, credential: string, purpose: Discov
   return { models, listed: seenValues.size }
 }
 
-/** Anthropic Models 的返回形如 {data: [{id, display_name}]}；只认声明过的文本字段。 */
 function parseAnthropicModels(payload: unknown, credential: string): { models: DiscoveredModel[], listed: number } | null {
   if (!payload || typeof payload !== 'object' || !Array.isArray((payload as { data?: unknown }).data)) {
     return null
@@ -254,20 +243,15 @@ function parseAnthropicModels(payload: unknown, credential: string): { models: D
   return { models, listed: seenValues.size }
 }
 
-/**
- * Main-process model discovery boundary. The current form reaches this trusted
- * boundary without being saved, and provider details are reduced to a fixed result.
- */
 export class ModelDiscoveryService {
   constructor(private readonly dependencies: ModelDiscoveryServiceDependencies = {}) {}
 
-  /** 读失败有意不外抛、不弹错，由 resolveContextWindow 兜底。 */
   async discoverLocalContextWindow(model: LocalContextWindowRequest): Promise<number | null> {
-    if (model.protocol !== 'openai' || !isLocalModelEndpoint(model)) return null
+    if (modelProtocolTraits(model.protocol).family !== 'openai' || !isLocalModelEndpoint(model)) return null
     const abortController = new AbortController()
     const timeout = setTimeout(() => abortController.abort(), this.dependencies.timeoutMs ?? DEFAULT_MODEL_DISCOVERY_TIMEOUT_MS)
     const requestJson = async (nativePath: string, body?: unknown): Promise<Record<string, unknown>> => {
-      const response = await (this.dependencies.fetchImpl ?? fetch)(resolveNativeUrl(model.baseUrl, nativePath), {
+      const response = await (this.dependencies.fetchImpl ?? fetch)(resolveNativeUrl(model.protocol, model.baseUrl, nativePath), {
         method: body === undefined ? 'GET' : 'POST',
         redirect: 'error',
         signal: abortController.signal,
@@ -297,11 +281,12 @@ export class ModelDiscoveryService {
     const abortController = new AbortController()
     const timeout = setTimeout(() => abortController.abort(), timeoutMs)
 
+    const family = modelProtocolTraits(model.protocol).family
     try {
-      if (model.protocol === 'anthropic') {
+      if (family === 'anthropic') {
         const requestUrl = resolveAnthropicModelsUrl(model.baseUrl)
         if (urlContainsCredential(requestUrl, model.apiKey)) {
-          return { success: false, errorCode: 'invalid_response' }
+          return { success: false, reason: 'invalid_response' }
         }
         const response = await (this.dependencies.fetchImpl ?? fetch)(
           requestUrl,
@@ -311,7 +296,6 @@ export class ModelDiscoveryService {
             signal: abortController.signal,
             headers: {
               Accept: 'application/json',
-              // 与 AnthropicProvider 的生成请求同一套鉴权，只认 Bearer 的网关也能拉到列表。
               'x-api-key': model.apiKey,
               Authorization: `Bearer ${model.apiKey}`,
               'anthropic-version': '2023-06-01',
@@ -325,24 +309,23 @@ export class ModelDiscoveryService {
           payload = await response.json()
         } catch {
           return abortController.signal.aborted
-            ? { success: false, errorCode: 'network' }
-            : { success: false, errorCode: 'invalid_response' }
+            ? { success: false, reason: 'network' }
+            : { success: false, reason: 'invalid_response' }
         }
         const parsed = parseAnthropicModels(payload, model.apiKey)
-        if (!parsed) return { success: false, errorCode: 'invalid_response' }
-        if (parsed.listed === 0) return { success: false, errorCode: 'no_models' }
-        // Anthropic Messages 协议没有嵌入端点；列出的都是对话模型。
-        if (purpose === 'embedding') return { success: false, errorCode: 'no_suitable_models' }
+        if (!parsed) return { success: false, reason: 'invalid_response' }
+        if (parsed.listed === 0) return { success: false, reason: 'no_models' }
+        if (purpose === 'embedding') return { success: false, reason: 'no_suitable_models' }
         return { success: true, models: parsed.models }
       }
 
-      if (model.protocol === 'gemini') {
+      if (family === 'gemini') {
         const requestUrl = resolveGeminiModelsUrl(model.baseUrl)
-        if (urlContainsCredential(requestUrl, model.apiKey)) {
-          return { success: false, errorCode: 'invalid_response' }
+        if (urlContainsCredential(`${requestUrl.origin}${requestUrl.pathname}`, model.apiKey)) {
+          return { success: false, reason: 'invalid_response' }
         }
         const response = await (this.dependencies.fetchImpl ?? fetch)(
-          requestUrl,
+          requestUrl.toString(),
           {
             method: 'GET',
             redirect: 'error',
@@ -360,19 +343,19 @@ export class ModelDiscoveryService {
           payload = await response.json()
         } catch {
           return abortController.signal.aborted
-            ? { success: false, errorCode: 'network' }
-            : { success: false, errorCode: 'invalid_response' }
+            ? { success: false, reason: 'network' }
+            : { success: false, reason: 'invalid_response' }
         }
         const parsed = parseGeminiModels(payload, model.apiKey, purpose)
-        if (!parsed) return { success: false, errorCode: 'invalid_response' }
-        if (parsed.listed === 0) return { success: false, errorCode: 'no_models' }
-        if (parsed.models.length === 0) return { success: false, errorCode: 'no_suitable_models' }
+        if (!parsed) return { success: false, reason: 'invalid_response' }
+        if (parsed.listed === 0) return { success: false, reason: 'no_models' }
+        if (parsed.models.length === 0) return { success: false, reason: 'no_suitable_models' }
         return { success: true, models: parsed.models }
       }
 
-      const requestUrl = resolveOpenAIModelsUrl(model.baseUrl)
+      const requestUrl = resolveOpenAIModelsUrl(model.protocol, model.baseUrl)
       if (urlContainsCredential(requestUrl, model.apiKey)) {
-        return { success: false, errorCode: 'invalid_response' }
+        return { success: false, reason: 'invalid_response' }
       }
       const response = await (this.dependencies.fetchImpl ?? fetch)(
         requestUrl,
@@ -393,20 +376,20 @@ export class ModelDiscoveryService {
         payload = await response.json()
       } catch {
         return abortController.signal.aborted
-          ? { success: false, errorCode: 'network' }
-          : { success: false, errorCode: 'invalid_response' }
+          ? { success: false, reason: 'network' }
+          : { success: false, reason: 'invalid_response' }
       }
       const models = parseOpenAIModels(payload, model.apiKey)
-      if (!models) return { success: false, errorCode: 'invalid_response' }
-      if (models.length === 0) return { success: false, errorCode: 'no_models' }
-      // OpenAI 兼容接口不说明模型用途，只能按名字把合用途的模型排前面。
+      if (!models) return { success: false, reason: 'invalid_response' }
+      if (models.length === 0) return { success: false, reason: 'no_models' }
       const fitsPurpose = model.purposes?.includes('rerank') ? OPENAI_COMPATIBLE_RERANK_MODEL
         : purpose === 'embedding' ? OPENAI_COMPATIBLE_EMBEDDING_MODEL : null
       if (!fitsPurpose) return { success: true, models }
       const fits = (candidate: DiscoveredModel) => fitsPurpose.test(candidate.value)
       return { success: true, models: [...models.filter(fits), ...models.filter(candidate => !fits(candidate))] }
-    } catch {
-      return { success: false, errorCode: 'network' }
+    } catch (error) {
+      const proxyFailure = proxyFailureCode(error)
+      return { success: false, reason: proxyFailure ? REASON_BY_PROXY_FAILURE[proxyFailure] : 'network' }
     } finally {
       clearTimeout(timeout)
     }

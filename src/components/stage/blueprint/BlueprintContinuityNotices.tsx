@@ -28,8 +28,8 @@ export default function BlueprintContinuityNotices({ chapterNumber, notice, ai }
             <>
               <PreflightExemptButtons busy={notice.busy} onExempt={scope => void notice.exempt(chapterNumber, finding, scope)} />
               {finding.characterId && (
-                <Button variant="text" size="sm" onClick={() => openCharacter(finding.characterId!, text('角色名单', 'Cast'))}>
-                  {text('去看这个角色', 'View character')}
+                <Button variant="text" size="sm" onClick={() => openCharacter(finding.characterId!, text('角色名单', 'Cast', '登場人物一覧'))}>
+                  {text('去看这个角色', 'View character', 'この人物を見る')}
                 </Button>
               )}
             </>
@@ -42,8 +42,8 @@ export default function BlueprintContinuityNotices({ chapterNumber, notice, ai }
       {exempted && (
         <Notice
           tone="info"
-          title={exempted.scope === 'book' ? text('已记下，全书不再提示。', 'Noted. No more reminders in this book.') : text('已记下，这一章不再提示。', 'Noted. No more reminders for this chapter.')}
-          actions={<Button variant="text" size="sm" disabled={notice.busy} onClick={() => void notice.undo()}>{text('撤销', 'Undo')}</Button>}
+          title={exempted.scope === 'book' ? text('已记下，全书不再提示。', 'Noted. No more reminders in this book.', '記録しました。この作品では以後表示しません。') : text('已记下，这一章不再提示。', 'Noted. No more reminders for this chapter.', '記録しました。この章では以後表示しません。')}
+          actions={<Button variant="text" size="sm" disabled={notice.busy} onClick={() => void notice.undo()}>{text('撤销', 'Undo', '取り消す')}</Button>}
         />
       )}
       <BlueprintAiFindings chapterNumber={chapterNumber} ai={ai} />

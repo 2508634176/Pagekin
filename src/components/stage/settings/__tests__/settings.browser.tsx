@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { page, userEvent } from 'vitest/browser'
 import type { StoreApi } from 'zustand'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -11,6 +12,7 @@ import { useLayoutStore } from '../../../../stores/layout-store'
 import { useLLMStore } from '../../../../stores/llm-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { navigate } from '../../../../stores/navigation/navigation-intents'
+import { land } from '../../../../stores/navigation/stage-navigation'
 import { useStageStore } from '../../../../stores/navigation/stage-store'
 import { useProjectStore } from '../../../../stores/project-store'
 import { useThemeStore } from '../../../../stores/theme-store'
@@ -40,16 +42,15 @@ const LOCAL = { ...MODEL, id: 'local', name: '本机 Ollama', provider: 'ollama'
 let root: Root | undefined
 let host: HTMLDivElement | undefined
 
-/** 与 StageShell 同样接线：外壳的快捷键先于设置页注册，沉浸写作读 stage-store。 */
 function Shortcuts({ library }: { library: boolean }) {
   useStageShortcuts({ library, focus: useStageStore(s => s.focus) })
   return null
 }
 
-async function mount(library = false) {
+async function mount(library = false, width = 1200) {
   host = document.createElement('div')
   host.className = 'paper-ink stage-shell'
-  host.style.cssText = 'width: 1200px; height: 860px; display: flex;'
+  host.style.cssText = `width: ${width}px; height: 860px; display: flex;`
   document.body.append(host)
   root = createRoot(host)
   await act(async () => root!.render(<><Shortcuts library={library} /><StageSettings library={library} /></>))
@@ -85,7 +86,7 @@ beforeEach(() => {
       : channel === 'llm:list-models' ? useLLMStore.getState().models : undefined,
     on: () => () => undefined,
   }
-  useLLMStore.setState({ loaded: true, models: [MODEL, LOCAL], defaultModelId: 'flash', defaultEmbeddingModelId: null, deleteModel: vi.fn(async () => true) })
+  useLLMStore.setState({ loaded: true, models: [MODEL, LOCAL], defaultModelId: 'flash', defaultEmbeddingModelId: null, deleteModel: vi.fn(async () => true), testConnection: async () => ({ success: true }) })
   useLayoutStore.setState({ settingsOpen: true, settingsSection: 'llm' })
 })
 
@@ -121,22 +122,128 @@ describe('设置页', () => {
     expect(heading()).toBe('关于与更新')
   })
 
-  it('AI 模型与检索模型标为必需，没配默认模型时导航和页头都标「未配置」', async () => {
+  it('设置区窄于 680px：分组导航收成内容上方的一行，只留返回和分组下拉；680px 起是 232px 的侧栏', async () => {
+    await mount(false, 679)
+    const nav = () => host!.querySelector<HTMLElement>('.stage-set-nav')!.getBoundingClientRect()
+    const body = () => host!.querySelector<HTMLElement>('.stage-set-body')!.getBoundingClientRect()
+    const pages = page.getByRole('combobox', { name: '切换设置页' })
+    const link = page.getByRole('button', { name: '外观', exact: true })
+
+    await expect.element(pages).toBeVisible()
+    await expect.element(page.getByRole('button', { name: '返回作品' })).toBeVisible()
+    expect(link.query()).toBeNull()
+    expect(Math.round(nav().width)).toBe(679)
+    expect(body().top).toBeGreaterThanOrEqual(nav().bottom)
+    expect(Math.round(body().width)).toBe(679)
+    expect([...pages.element().querySelectorAll('optgroup')].map(group => ({
+      group: group.label,
+      pages: [...group.querySelectorAll('option')].map(option => option.textContent),
+    }))).toEqual([
+      { group: '常用', pages: ['AI 模型 · 必需', '检索模型 · 未配置', '外观'] },
+      { group: '高级', pages: ['分工模型', '网络代理', '提示词模板', '写作 Skills'] },
+      { group: '其他', pages: ['项目备份', '关于与更新'] },
+    ])
+    expect((pages.element() as HTMLSelectElement).value).toBe('llm')
+
+    host!.style.width = '680px'
+    await expect.element(link).toBeVisible()
+    expect(pages.query()).toBeNull()
+    expect(Math.round(nav().width)).toBe(232)
+    expect(Math.round(body().left)).toBe(Math.round(nav().right))
+  })
+
+  it('设置区窄时用分组下拉换页；有没保存的输入时先确认，继续编辑后下拉仍停在当前页，放弃才换页', async () => {
+    useLayoutStore.setState({ settingsSection: 'skills' })
+    await mount(false, 400)
+    const pages = page.getByRole('combobox', { name: '切换设置页' })
+    const value = () => (pages.element() as HTMLSelectElement).value
+    expect(value()).toBe('skills')
+
+    await act(async () => { await pages.selectOptions('proxy') })
+    expect(heading()).toBe('网络代理')
+    expect(value()).toBe('proxy')
+
+    await click(host!.querySelector<HTMLElement>('[role="switch"]')!)
+    await act(async () => { await pages.selectOptions('about') })
+    expect(discardDialog()?.textContent).toContain('这一页有还没保存的修改，离开后会丢失。')
+    await click(dialogButton('继续编辑'))
+    expect(useLayoutStore.getState().settingsSection).toBe('proxy')
+    expect(value()).toBe('proxy')
+
+    await act(async () => { await pages.selectOptions('about') })
+    await click(dialogButton('放弃修改'))
+    expect(heading()).toBe('关于与更新')
+    expect(value()).toBe('about')
+  })
+
+  it('AI 模型与检索模型标为必需；没加模型标「未配置」，加了没选默认标「未选默认」', async () => {
     await mount()
-    const mark = (name: string) => [...host!.querySelectorAll('.stage-set-link')]
-      .find(link => link.querySelector('.stage-set-link-name')?.textContent === name)
-      ?.querySelector('.stage-set-required')?.textContent ?? null
-    expect(mark('AI 模型')).toBe('必需')
-    expect(mark('检索模型')).toBe('未配置')
-    expect(mark('外观')).toBeNull()
+    const shown = (mark: Element | null | undefined) => mark ? `${mark.textContent}${mark.hasAttribute('data-missing') ? '（警告）' : ''}` : null
+    const link = (name: string) => [...host!.querySelectorAll('.stage-set-link')].find(item => item.querySelector('.stage-set-link-name')?.textContent === name)
+    const marks = () => ['AI 模型', '检索模型', '外观'].map(name => shown(link(name)?.querySelector('.stage-set-required')))
+    const head = () => shown(host!.querySelector('.stage-set-head .stage-set-required'))
+    const BGE = { ...MODEL, id: 'bge', name: 'BGE', purposes: ['embedding'] } as ModelProfile
+    expect(marks()).toEqual(['必需', '未配置（警告）', null])
+    expect(link('检索模型')!.getAttribute('aria-description')).toBe('未配置')
+    expect(head()).toBe('必需')
+
+    await act(async () => useLLMStore.setState({ models: [MODEL, BGE], defaultModelId: null }))
+    expect(marks()).toEqual(['未选默认（警告）', '未选默认（警告）', null])
+    expect(head()).toBe('未选默认（警告）')
+
+    await act(async () => useLLMStore.setState({ defaultModelId: '已经不在的模型' }))
+    expect(marks()).toEqual(['未选默认（警告）', '未选默认（警告）', null])
+    expect(byName('将「DeepSeek V4 Flash」设为默认')).toBeTruthy()
+
+    await act(async () => useLLMStore.setState({ models: [], defaultModelId: null }))
+    expect(marks()).toEqual(['未配置（警告）', '未配置（警告）', null])
+
+    await act(async () => useLLMStore.setState({ models: [BGE], defaultEmbeddingModelId: 'bge' }))
+    expect(marks()).toEqual(['未配置（警告）', '必需', null])
+
+    await act(async () => useLLMStore.setState({ models: [], defaultEmbeddingModelId: null, loaded: false }))
+    expect(marks()).toEqual(['必需', '必需', null])
+  })
+
+  it('加了模型没选默认：每行直接有「设为默认」，点一下就选好；选好后按钮收回「…」菜单', async () => {
+    const invoke = win.aiNovelAPI!.invoke
+    win.aiNovelAPI!.invoke = async (channel, ...args) => channel === 'llm:set-default-model' ? { success: true } : invoke(channel, ...args)
+    useLLMStore.setState({ defaultModelId: null })
+    await mount()
+    const rowButtons = () => [...host!.querySelectorAll('.stage-set-model')].map(item => [...item.querySelectorAll('button')].map(button => button.textContent).filter(Boolean))
+    const menuOf = async (name: string) => {
+      await click(byName(`「${name}」更多操作`))
+      const items = [...document.querySelectorAll('[role="menuitem"]')].map(item => item.textContent)
+      await click(byName(`「${name}」更多操作`))
+      return items
+    }
+    expect(rowButtons()).toEqual([['设为默认', '编辑'], ['设为默认', '编辑']])
+    expect(await menuOf('本机 Ollama')).toEqual(['删除模型…'])
+
+    await click(byName('将「本机 Ollama」设为默认'))
+    expect(useLLMStore.getState().defaultModelId).toBe('local')
+    expect(rowButtons()).toEqual([['编辑'], ['编辑']])
+    expect(host!.querySelector('.stage-set-model[data-default] .stage-set-model-name')?.textContent).toBe('本机 Ollama默认')
     expect(host!.querySelector('.stage-set-head .stage-set-required')?.textContent).toBe('必需')
+    expect(await menuOf('DeepSeek V4 Flash')).toEqual(['设为默认', '删除模型…'])
+  })
 
-    await act(async () => useLLMStore.setState({ defaultModelId: null }))
-    expect(mark('AI 模型')).toBe('未配置')
-    expect(host!.querySelector('.stage-set-head .stage-set-required')?.textContent).toBe('未配置')
-
-    await act(async () => useLLMStore.setState({ defaultModelId: 'flash', defaultEmbeddingModelId: 'local' }))
-    expect(mark('检索模型')).toBe('必需')
+  it.each([
+    ['留在按钮上', undefined, '编辑「本机 Ollama」'],
+    ['已经移到别处', '添加模型', '添加模型'],
+  ])('用键盘点「设为默认」，按钮消失时焦点%s', async (_name, moveTo, expected) => {
+    const invoke = win.aiNovelAPI!.invoke
+    let saved = () => {}
+    win.aiNovelAPI!.invoke = (channel, ...args) => channel === 'llm:set-default-model'
+      ? new Promise(resolve => { saved = () => resolve({ success: true }) }) : invoke(channel, ...args)
+    useLLMStore.setState({ defaultModelId: null })
+    await mount()
+    byName('将「本机 Ollama」设为默认')!.focus()
+    await act(async () => { await userEvent.keyboard('{Enter}') })
+    if (moveTo) byName(moveTo)!.focus()
+    await act(async () => saved())
+    expect(byName('将「本机 Ollama」设为默认')).toBeUndefined()
+    expect(document.activeElement).toBe(byName(expected))
   })
 
   it('检索模型页带当前作品的检索索引检查与重建', async () => {
@@ -275,7 +382,8 @@ describe('设置页', () => {
 
     const alert = document.querySelector('[role="alertdialog"]')
     expect(alert?.textContent).toContain('模型设置保存失败')
-    expect(alert?.textContent).toContain('llm:save-model 不可用')
+    expect(alert?.textContent).toContain('出了意外问题，暂时说不清原因。请再试一次。')
+    expect(alert?.textContent).not.toContain('llm:save-model 不可用')
     expect(byName('保存配置')?.disabled).toBe(false)
     await click([...alert!.querySelectorAll('button')].find(button => button.textContent === '确定'))
     await expect.poll(() => document.querySelector('[role="alertdialog"]')).toBeNull()
@@ -283,8 +391,8 @@ describe('设置页', () => {
 
   it('有生成正在用这个模型时，保存前先提示：等它结束再保存就不保存、表单留着；仍然保存才保存；没在用的模型直接保存', async () => {
     const saveModel = vi.fn(async () => true)
-    useLLMStore.setState({ saveModel })
-    // 架构生成没有单独选模型，用的是默认模型 flash。
+    const testConnection = vi.fn(async () => ({ success: true as const }))
+    useLLMStore.setState({ saveModel, testConnection })
     useWorkflowStore.setState({ activeRuns: [{ id: '运行', title: '生成故事架构', type: 'architecture_generation', status: 'running' } as never] })
     await mount()
     await click(byName('编辑「DeepSeek V4 Flash」'))
@@ -295,6 +403,7 @@ describe('设置页', () => {
     await click([...prompt()!.querySelectorAll('button')].find(button => button.textContent === '等生成结束再保存'))
     await expect.poll(() => prompt()).toBeNull()
     expect(saveModel).not.toHaveBeenCalled()
+    expect(testConnection, '没确认之前不发测试请求').not.toHaveBeenCalled()
     expect(byName('保存配置')?.disabled).toBe(false)
 
     await click(byName('保存配置'))
@@ -343,7 +452,7 @@ describe('设置页', () => {
     useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
     useLayoutStore.setState({ settingsSection: 'appearance' })
     await mount()
-    const select = () => host!.querySelector<HTMLSelectElement>('select.stage-select')!
+    const select = () => host!.querySelector<HTMLSelectElement>('.stage-set-body select.stage-select')!
     const choose = async (value: string) => act(async () => {
       Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select(), value)
       select().dispatchEvent(new Event('change', { bubbles: true }))
@@ -354,7 +463,7 @@ describe('设置页', () => {
     expect(saved).toEqual([{ locale: 'ja-JP' }])
     expect(document.documentElement.lang).toBe('ja-JP')
     expect(select().value).toBe('ja-JP')
-    expect(host!.textContent).toContain('Interface language')
+    expect(host!.textContent).toContain('表示言語')
     expect(useLocaleStore.getState().t('error.projectNotOpen')).toBe('先にプロジェクトを開いてください。')
 
     await choose('zh-CN')
@@ -413,7 +522,7 @@ describe('设置页', () => {
   it('下拉框、复选框、单选上的 Esc 照常关闭设置页；有没保存的输入时先确认', async () => {
     useLayoutStore.setState({ settingsSection: 'appearance' })
     await mount()
-    const language = host!.querySelector<HTMLSelectElement>('select')!
+    const language = host!.querySelector<HTMLSelectElement>('.stage-set-body select')!
     language.focus()
     await key('Escape', language)
     expect(useLayoutStore.getState().settingsOpen).toBe(false)
@@ -431,7 +540,7 @@ describe('设置页', () => {
     await act(async () => useLayoutStore.setState({ settingsOpen: true }))
     await click(byName('网络代理'))
     await click(host!.querySelector<HTMLElement>('[role="switch"]')!)
-    const proxyType = host!.querySelector<HTMLSelectElement>('select')!
+    const proxyType = host!.querySelector<HTMLSelectElement>('.stage-set-body select')!
     await key('Escape', proxyType)
     expect(discardDialog()).toBeTruthy()
     expect(useLayoutStore.getState().settingsOpen).toBe(true)
@@ -464,6 +573,25 @@ describe('设置页', () => {
     expect(useLayoutStore.getState().settingsOpen).toBe(true)
     await click(dialogButton('放弃修改'))
     expect(useLayoutStore.getState().settingsOpen).toBe(false)
+  })
+
+  it.each([
+    { locale: 'zh-CN' as const, consequence: '这一页有还没保存的修改，切换后会丢失。', recoverability: '丢弃后无法恢复。想保留就选「继续编辑」，先保存再切换。' },
+    { locale: 'en-US' as const, consequence: 'This page has changes that are not saved yet. Switching discards them.', recoverability: 'This cannot be undone. Choose “Keep editing” and save first to keep them.' },
+    { locale: 'ja-JP' as const, consequence: 'このページには未保存の変更があります。切り替えると失われます。', recoverability: '破棄すると元に戻せません。残すには「編集を続ける」を選び、先に保存してください。' },
+  ])('提示词有草稿时切换写作语言，确认框说切换而不是离开（$locale）', async ({ locale, consequence, recoverability }) => {
+    useLocaleStore.setState({ interfaceLocale: locale, locale: locale === 'zh-CN' ? 'zh-CN' : 'en-US' })
+    const base = win.aiNovelAPI!.invoke
+    win.aiNovelAPI!.invoke = async (channel, ...args) => channel === 'prompt:load-global' ? { templates: [], diagnostics: [] } : base(channel, ...args)
+    useLayoutStore.setState({ settingsSection: 'prompts' })
+    await mount()
+    const row = locale === 'zh-CN' ? '全文配置生成' : locale === 'ja-JP' ? '作品全体の設定を生成' : 'Full configuration'
+    await page.getByRole('button', { name: new RegExp(row) }).first().click()
+    await page.getByRole('textbox').first().fill('只属于这一种语言的草稿')
+    await page.getByRole('combobox', { name: locale === 'zh-CN' ? '编辑的写作语言' : locale === 'ja-JP' ? '編集対象の執筆言語' : 'Writing language to edit' }).selectOptions('en-US')
+    const dialog = () => document.querySelector('[role="dialog"]')
+    await vi.waitFor(() => expect(dialog()?.textContent).toContain(consequence))
+    expect(dialog()?.textContent).toContain(recoverability)
   })
 
   it('代理与写作 Skills 有没保存的输入时，切到别的设置页也先确认', async () => {
@@ -502,12 +630,13 @@ describe('设置页', () => {
     expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'backup' })
   })
 
-  it('打开作品途中的默认落点不收起设置页；去具体的阶段才收起', async () => {
+  it('打开作品后的落点不收起设置页；作者去具体的阶段才收起', async () => {
     setActiveProjectSessionContext({ projectId: 'p', leaseId: 'l', projectPath: 'C:\\novels\\p' })
     useProjectStore.setState({ currentProject: { id: 'p', sessionLease: 'l', name: '灯塔', path: 'C:\\novels\\p', novelConfig: {} } as unknown as ProjectData })
     useEditorStore.setState({ tabs: [], activeTabId: null })
     navigate({ kind: 'settings', section: 'llm' })
-    navigate({ kind: 'stage' })
+    land()
+    land('architecture')
     expect(useLayoutStore.getState().settingsOpen).toBe(true)
     navigate({ kind: 'stage', stage: 'setup' })
     expect(useLayoutStore.getState().settingsOpen).toBe(false)
@@ -532,7 +661,7 @@ describe('设置页', () => {
     await click(dialogButton('继续编辑'))
     expect(useLayoutStore.getState().settingsOpen).toBe(true)
 
-    const write = { title: '夜雨', role: '发展', purpose: '交代来信', keyEvents: '收到密信', characters: '林岚', userGuidance: '' }
+    const write = { title: '夜雨', role: '发展', purpose: '交代来信', keyEvents: '收到密信', characters: '林岚', suspenseHook: '', userGuidance: '' }
     await act(async () => navigate({ kind: 'chapter', chapterNumber: 3, write }))
     expect(discardDialog()).toBeTruthy()
     await click(dialogButton('继续编辑'))

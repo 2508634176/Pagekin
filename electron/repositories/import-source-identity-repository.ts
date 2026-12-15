@@ -139,8 +139,6 @@ export class ImportSourceIdentityRepository {
         const fileRow = source.fileAliasDigest
           ? findAlias.get(source.fileAliasDigest) as SourceAliasRow | undefined
           : undefined
-        // Location is primary so replacing a file in place preserves source
-        // identity. The file alias links a later rename to the same opaque id.
         const sourceId = locationRow?.source_id ?? fileRow?.source_id ?? randomUUID()
         upsertAlias.run(source.locationAliasDigest, 'location', sourceId)
         if (source.fileAliasDigest) upsertAlias.run(source.fileAliasDigest, 'file', sourceId)

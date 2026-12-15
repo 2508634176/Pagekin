@@ -31,7 +31,7 @@ concurrency:
 jobs:
   package-and-qualify:
     runs-on: macos-15-intel
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Check out source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -84,6 +84,8 @@ jobs:
         run: node scripts/release-evidence-v2.mjs record --evidence-root "$AI_NOVEL_RELEASE_EVIDENCE_ROOT" --step install-playwright-chromium -- pnpm exec playwright install chromium
 
       - name: Run renderer browser tests
+        env:
+          AI_NOVEL_RELEASE_EVIDENCE_COMMAND_TIMEOUT_MS: '1800000'
         run: node scripts/release-evidence-v2.mjs record --evidence-root "$AI_NOVEL_RELEASE_EVIDENCE_ROOT" --step renderer-browser-tests -- pnpm run test:browser
 
       - name: Build native secure helper for macOS tests
@@ -96,7 +98,7 @@ jobs:
 
       - name: Run test suite
         env:
-          AI_NOVEL_RELEASE_EVIDENCE_COMMAND_TIMEOUT_MS: '1800000'
+          AI_NOVEL_RELEASE_EVIDENCE_COMMAND_TIMEOUT_MS: '2700000'
         run: node scripts/release-evidence-v2.mjs record --evidence-root "$AI_NOVEL_RELEASE_EVIDENCE_ROOT" --step test-suite -- pnpm test --maxWorkers=1
 
       - name: Build unsigned macOS Intel x64 package

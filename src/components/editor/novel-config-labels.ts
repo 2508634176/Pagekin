@@ -1,1 +1,1 @@
-export { AUDIENCE_EN, GENRE_EN } from '../../shared/novel-config-localization'
+export { AUDIENCE_EN, AUDIENCE_JA, GENRE_EN, GENRE_JA } from '../../shared/novel-config-localization'

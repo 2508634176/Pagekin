@@ -4,7 +4,6 @@ import { getChapterRoleLabels } from '../../../shared/chapter-role'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { Lifecycle } from '../../ui/Lifecycle'
 
-/** 章节头：大号章号、「第 N 章 · 定位」、标题与右侧的版本切换器，下面是生命周期条。沉浸写作时只留标题。 */
 export default function ChapterHead({ chapterNumber, role, title, version, step, focus }: {
   chapterNumber: number
   role?: string
@@ -15,7 +14,7 @@ export default function ChapterHead({ chapterNumber, role, title, version, step,
 }) {
   const text = useLocaleStore(s => s.text)
   const roleLabels = getChapterRoleLabels(role)
-  const roleText = roleLabels ? text(roleLabels.zhCN, roleLabels.enUS) : role
+  const roleText = roleLabels ? text(roleLabels.zhCN, roleLabels.enUS, roleLabels.jaJP) : role
   return (
     <header className="stage-ch-head">
       {!focus && (
@@ -29,7 +28,7 @@ export default function ChapterHead({ chapterNumber, role, title, version, step,
         {version}
       </div>
       {!focus && step !== null && (
-        <Lifecycle label={text(`第 ${chapterNumber} 章进度`, `Chapter ${chapterNumber} progress`)} steps={[text('写作', 'Write'), text('审稿', 'Review'), text('修稿', 'Revise'), text('定稿', 'Finalize')]} current={step} />
+        <Lifecycle label={text(`第 ${chapterNumber} 章进度`, `Chapter ${chapterNumber} progress`, `第${chapterNumber}章の進捗`)} steps={[text('写作', 'Write', '執筆'), text('审稿', 'Review', 'レビュー'), text('修稿', 'Revise', '改稿'), text('定稿', 'Finalize', '定稿')]} current={step} />
       )}
     </header>
   )

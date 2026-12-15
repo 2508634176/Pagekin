@@ -1,18 +1,15 @@
-# 依赖
 node_modules
 
-# 构建输出
 dist
 dist-electron
 release
+electron/security/*.exe
 
-# 日志
 logs
 *.log
 npm-debug.log*
 pnpm-debug.log*
 
-# 编辑器
 .vscode/*
 !.vscode/extensions.json
 .idea
@@ -22,35 +19,31 @@ pnpm-debug.log*
 *.sln
 *.sw?
 
-# 系统文件
 .DS_Store
 Thumbs.db
 
-# 环境变量
 .env
 .env.local
 .env.*.local
+/workers/usage-stats/wrangler.jsonc
+.wrangler/
 
-# 临时文件
 *.local
 dist-ssr
 tailwind.config.js.bak
 
-# 可再生的本地审查、包管理与门禁状态
 .review-temp/
 .pnpm-store/
 .workbuddy/
 .release-gate*.txt
 /.vitest-attachments/
 
-# 本地工具索引与会话
 .codegraph/
 .superpowers/
 .worktrees/
 .runtime/
 .vibe-owner.json
 
-# Never publish internal agent instructions, local review output, or compiler state.
 /AGENTS.md
 /CONTEXT.md
 /.agents/
@@ -66,5 +59,4 @@ tailwind.config.js.bak
 /public/logos/
 *.tsbuildinfo
 
-# 浏览器测试失败时生成的截图，不入库
 __screenshots__/

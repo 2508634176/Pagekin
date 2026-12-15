@@ -1,9 +1,10 @@
+import { ignoreFailureSync } from '../../src/shared/ignore-failure'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
 
-import { ipcMain, safeStorage } from 'electron'
+import { safeStorage } from 'electron'
 
 import type {
   CloudBackupAccountView,
@@ -17,6 +18,7 @@ import { CANONICAL_PROJECT_DATABASE, CANONICAL_PROJECT_DIRECTORY } from '../../s
 import { getCurrentProjectPath } from '../database'
 import {
   CloudCredentialStore,
+  normalizeWebDavEndpoint,
   type CloudCredentialMetadata,
   type CloudCredentialSaveInput,
   type CloudCredentialSaveResult,
@@ -31,14 +33,8 @@ import {
 import { getGlobalDataRoot } from '../services/app-data-locator'
 import { externalFileGrants } from '../services/external-file-grant-service'
 import { projectAccess } from '../services/project-access'
-import {
-  exportPortableProject,
-  ProjectArchiveServiceError,
-  type ExportPortableProjectInput,
-  type ExportPortableProjectReceipt,
-  type PortableAssetProvider,
-} from '../services/project-archive-service'
-import { createPortableProjectAssetProvider } from '../services/portable-project-assets'
+import { ProjectArchiveServiceError, type ExportPortableProjectReceipt } from '../services/project-archive-service'
+import { exportPortableProjectInWorker, type PortableExportInWorkerInput } from '../services/portable-export-host'
 import {
   restorePortableProject,
   type RestorePortableProjectInput,
@@ -54,12 +50,14 @@ import {
   type WebDavGeneration,
 } from '../services/webdav-backup-service'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
+import { handle } from '../ipc/handle'
 import { registerRecentProject, type RecentProject } from './project-controller'
 
 const require = createRequire(import.meta.url)
 const BetterSqlite = require('better-sqlite3') as typeof import('better-sqlite3')
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu
 const STAGING_DIRECTORY = 'cloud-backup-staging'
+const UNWRITABLE_ERRNO = new Set(['EACCES', 'EPERM', 'ENOSPC', 'EROFS'])
 
 interface CloudBackupIpcRegistrar {
   handle(channel: string, handler: (_event: unknown, argument: unknown) => unknown): void
@@ -98,14 +96,12 @@ export interface CloudBackupControllerDependencies {
   credentialStore: CredentialStoreFacade
   bindingStore: BindingStoreFacade
   webDav: WebDavFacade
-  exportPortableProject(input: ExportPortableProjectInput): Promise<ExportPortableProjectReceipt>
+  exportPortableProject(input: PortableExportInWorkerInput): Promise<ExportPortableProjectReceipt>
   restorePortableProject(input: RestorePortableProjectInput): Promise<RestorePortableProjectReceipt>
-  portableAssets: PortableAssetProvider
   assertCurrentProjectContext(context: CloudBackupProjectSessionContext | undefined, currentProjectPath: string | null): ActiveProject
   getCurrentProjectPath(): string | null
   sameCanonicalProjectRoot(left: string, right: string): boolean
   getGlobalDataRoot(): string
-  /** 把选择器签发、绑定调用窗口的恢复副本位置授权解析成主进程持有的路径。 */
   resolveRestoreTargetGrant(event: unknown, grantId: string): string
   readRestoredProjectName(projectRoot: string): string
   registerRecentProject(project: RecentProject): void
@@ -150,21 +146,45 @@ function webDavFailure(code: WebDavBackupError['code']): CloudBackupErrorCode {
   if (code === 'WEBDAV_AUTH') return 'CLOUD_BACKUP_AUTH_FAILED'
   if (code === 'WEBDAV_CANCELLED') return 'CLOUD_BACKUP_CANCELLED'
   if (code === 'WEBDAV_NETWORK') return 'CLOUD_BACKUP_NETWORK_FAILED'
+  if (code === 'WEBDAV_PROXY_UNREACHABLE') return 'CLOUD_BACKUP_PROXY_UNREACHABLE'
+  if (code === 'WEBDAV_PROXY_LOGIN_REQUIRED') return 'CLOUD_BACKUP_PROXY_LOGIN_REQUIRED'
   if (['WEBDAV_NOT_FOUND', 'WEBDAV_REMOTE_CONFLICT', 'WEBDAV_REMOTE_INVALID',
     'WEBDAV_DAV_RESPONSE_INVALID', 'WEBDAV_RESPONSE_TOO_LARGE'].includes(code)) return 'CLOUD_BACKUP_REMOTE_INVALID'
   return 'CLOUD_BACKUP_FAILED'
 }
 
+function webDavInputRejected(error: unknown): boolean {
+  return error instanceof WebDavBackupError && error.code === 'WEBDAV_INPUT_INVALID'
+}
+
 function errorCode(error: unknown): CloudBackupErrorCode {
   if (error instanceof CloudBackupControllerError) return error.code
   if (error instanceof WebDavBackupError) return webDavFailure(error.code)
+  if (stringField(error, 'code') === 'ENOSPC') return 'CLOUD_BACKUP_LOCAL_STATE_NOT_SAVED'
   const message = error instanceof Error ? error.message : ''
   if (message === 'CLOUD_BINDING_REVISION_CONFLICT') return 'CLOUD_BACKUP_BINDING_CONFLICT'
   if (message === 'PORTABLE_RESTORE_CANCELLED') return 'CLOUD_BACKUP_CANCELLED'
   return 'CLOUD_BACKUP_FAILED'
 }
 
-function stringField(error: unknown, key: 'name' | 'code' | 'syscall'): string | undefined {
+function unwritableErrno(error: unknown): boolean {
+  return UNWRITABLE_ERRNO.has(stringField(error, 'code') ?? '')
+}
+
+function failedInside(error: unknown, root: string): boolean {
+  const failedPath = stringField(error, 'path')
+  return failedPath !== undefined && path.resolve(failedPath).startsWith(path.resolve(root) + path.sep)
+}
+
+function restoreTargetErrno(error: unknown, stagingRoot: string): boolean {
+  return unwritableErrno(error) && !failedInside(error, stagingRoot)
+}
+
+function stagingWriteErrno(error: unknown, stagingRoot: string): boolean {
+  return stringField(error, 'code') === 'ENOSPC' || unwritableErrno(error) && failedInside(error, stagingRoot)
+}
+
+function stringField(error: unknown, key: 'name' | 'code' | 'syscall' | 'path'): string | undefined {
   if (!error || typeof error !== 'object') return undefined
   const value = (error as Record<string, unknown>)[key]
   return typeof value === 'string' ? value : undefined
@@ -173,7 +193,6 @@ function stringField(error: unknown, key: 'name' | 'code' | 'syscall'): string |
 function failure(error: unknown, currentOperationId?: string): CloudBackupFailure {
   const code = errorCode(error)
   if (code === 'CLOUD_BACKUP_FAILED') {
-    // 仅记录字符串类型的 name/code/syscall，绝不输出 message、路径或服务端文本。
     console.warn('[cloud-backup] unmapped failure', {
       name: stringField(error, 'name'),
       code: stringField(error, 'code'),
@@ -184,6 +203,7 @@ function failure(error: unknown, currentOperationId?: string): CloudBackupFailur
     success: false,
     state: code === 'CLOUD_BACKUP_CANCELLED' ? 'cancelled' : 'failed',
     errorCode: code,
+    failure: { code },
     ...(currentOperationId ? { operationId: currentOperationId } : {}),
     ...(error instanceof CloudBackupControllerError && error.damagedReviewCycle ? { damagedReviewCycle: error.damagedReviewCycle } : {}),
   }
@@ -198,18 +218,20 @@ function account(store: CredentialStoreFacade, accountId: string): WebDavAccount
 
 function createStagingRoot(dataRoot: string, currentOperationId: string): string {
   const parent = path.join(path.resolve(dataRoot), STAGING_DIRECTORY)
-  fs.mkdirSync(parent, { recursive: true, mode: 0o700 })
-  const parentInfo = fs.lstatSync(parent)
-  if (!parentInfo.isDirectory() || parentInfo.isSymbolicLink()) fail('CLOUD_BACKUP_LOCAL_STATE_NOT_SAVED')
-  const root = fs.mkdtempSync(path.join(parent, `${currentOperationId}-`))
-  try { fs.chmodSync(root, 0o700) } catch { /* Windows may not expose POSIX modes. */ }
+  let root: string
+  try {
+    fs.mkdirSync(parent, { recursive: true, mode: 0o700 })
+    const parentInfo = fs.lstatSync(parent)
+    if (!parentInfo.isDirectory() || parentInfo.isSymbolicLink()) fail('CLOUD_BACKUP_LOCAL_STATE_NOT_SAVED')
+    root = fs.mkdtempSync(path.join(parent, `${currentOperationId}-`))
+  } catch (error) {
+    if (unwritableErrno(error)) fail('CLOUD_BACKUP_LOCAL_STATE_NOT_SAVED')
+    throw error
+  }
+  ignoreFailureSync(`Failed to set staging directory permissions on ${root}`, () => fs.chmodSync(root, 0o700))
   return root
 }
 
-/**
- * 暂存目录清理是尽力而为：远端代与绑定可能已提交，清理失败（如 Windows 上
- * 杀软/索引器短暂占用刚上传的归档导致 EBUSY/EPERM）不得改写已完成的结果。
- */
 async function removeStagingRoot(dataRoot: string, currentOperationId: string, stagingRoot: string): Promise<void> {
   const parent = path.join(path.resolve(dataRoot), STAGING_DIRECTORY)
   const relative = path.relative(parent, stagingRoot)
@@ -241,17 +263,12 @@ function readRestoredProjectName(projectRoot: string): string {
 
 function productionDependencies(): CloudBackupControllerDependencies {
   return {
-    ipc: {
-      handle(channel, handler) {
-        ipcMain.handle(channel, (event, argument) => handler(event, argument))
-      },
-    },
+    ipc: { handle },
     credentialStore: new CloudCredentialStore({ safeStorage }),
     bindingStore: new CloudProjectBindingStore(),
     webDav: new WebDavBackupService(),
-    exportPortableProject,
+    exportPortableProject: input => exportPortableProjectInWorker(input),
     restorePortableProject,
-    portableAssets: createPortableProjectAssetProvider(),
     assertCurrentProjectContext: (context, currentPath) => projectAccess.assertCurrentProjectContext(context, currentPath),
     getCurrentProjectPath,
     sameCanonicalProjectRoot: (left, right) => projectAccess.sameCanonicalProjectRoot(left, right),
@@ -296,6 +313,7 @@ export function registerCloudBackupController(injected?: CloudBackupControllerDe
         username: string(request.username),
         secret: string(request.secret),
       }
+      try { normalizeWebDavEndpoint(candidate.endpoint) } catch { fail('CLOUD_BACKUP_ENDPOINT_INVALID') }
       await deps.webDav.checkConnection(candidate)
       let saved: CloudCredentialSaveResult
       try { saved = deps.credentialStore.save(candidate) }
@@ -307,7 +325,7 @@ export function registerCloudBackupController(injected?: CloudBackupControllerDe
         ...(saved.warning ? { warning: saved.warning } : {}),
       }
     } catch (error) {
-      return failure(error)
+      return failure(webDavInputRejected(error) ? new CloudBackupControllerError('CLOUD_BACKUP_CREDENTIAL_INVALID') : error)
     }
   })
 
@@ -367,7 +385,8 @@ export function registerCloudBackupController(injected?: CloudBackupControllerDe
       return { success: true as const, state: 'configured' as const, binding,
         ...(staleCredentialRetained ? { staleCredentialRetained: true as const } : {}) }
     } catch (error) {
-      return failure(error)
+      return failure(error instanceof Error && error.message === 'CLOUD_BINDING_INPUT_INVALID'
+        ? new CloudBackupControllerError('CLOUD_BACKUP_BOOK_ID_INVALID') : error)
     }
   })
 
@@ -400,7 +419,7 @@ export function registerCloudBackupController(injected?: CloudBackupControllerDe
             projectSession: currentSession,
             targetArchivePath: archivePath,
             attemptParentPath: stagingRoot,
-            assets: deps.portableAssets,
+            signal,
             assertCurrentContext(context, sourceProjectRoot) {
               const checked = deps.assertCurrentProjectContext(context, deps.getCurrentProjectPath())
               return deps.sameCanonicalProjectRoot(checked.rootPath, sourceProjectRoot)
@@ -410,6 +429,7 @@ export function registerCloudBackupController(injected?: CloudBackupControllerDe
           if (signal.aborted) fail('CLOUD_BACKUP_CANCELLED')
           if (error instanceof ProjectArchiveServiceError && error.code === 'PORTABLE_EXPORT_SOURCE_CHANGED') fail('CLOUD_BACKUP_SOURCE_CHANGED')
           if (error instanceof ProjectArchiveServiceError && error.code === 'PORTABLE_EXPORT_AVATAR_DAMAGED') fail('CLOUD_BACKUP_AVATAR_DAMAGED')
+          if (stagingWriteErrno(error, stagingRoot)) fail('CLOUD_BACKUP_LOCAL_STATE_NOT_SAVED')
           throw new CloudBackupControllerError('CLOUD_BACKUP_ARCHIVE_FAILED',
             error instanceof SchemaMigrationError ? error.damagedReviewCycle : undefined)
         }
@@ -483,7 +503,7 @@ export function registerCloudBackupController(injected?: CloudBackupControllerDe
       })
       return { success: true as const, state: 'listed' as const, generations }
     } catch (error) {
-      return failure(error)
+      return failure(webDavInputRejected(error) ? new CloudBackupControllerError('CLOUD_BACKUP_BOOK_ID_INVALID') : error)
     }
   })
 
@@ -496,7 +516,6 @@ export function registerCloudBackupController(injected?: CloudBackupControllerDe
       const accountId = string(request.localEndpointAccountId)
       const cloudBookId = string(request.cloudBookId)
       const generationId = string(request.generationId)
-      // 目标只接受选择器授权；无授权、他窗口、过期或已消费的授权都在下载前被拒绝。
       const targetGrantId = string(request.targetGrantId)
       let targetProjectRoot: string
       try { targetProjectRoot = deps.resolveRestoreTargetGrant(event, targetGrantId) }
@@ -506,13 +525,19 @@ export function registerCloudBackupController(injected?: CloudBackupControllerDe
       const stagingRoot = createStagingRoot(dataRoot, id)
       const archivePath = path.join(stagingRoot, 'restore.ainovel')
       try {
-        await deps.webDav.downloadGeneration({
-          account: remoteAccount,
-          cloudBookId,
-          generationId,
-          targetArchivePath: archivePath,
-          signal,
-        })
+        try {
+          await deps.webDav.downloadGeneration({
+            account: remoteAccount,
+            cloudBookId,
+            generationId,
+            targetArchivePath: archivePath,
+            signal,
+          })
+        } catch (error) {
+          if (error instanceof WebDavBackupError && error.code === 'WEBDAV_REMOTE_INVALID') fail('CLOUD_BACKUP_GENERATION_DAMAGED')
+          if (unwritableErrno(error)) fail('CLOUD_BACKUP_LOCAL_STATE_NOT_SAVED')
+          throw error
+        }
         let receipt: RestorePortableProjectReceipt
         try {
           receipt = await deps.restorePortableProject({ archivePath, targetProjectRoot, signal })
@@ -520,30 +545,30 @@ export function registerCloudBackupController(injected?: CloudBackupControllerDe
           if (signal.aborted || error instanceof Error && error.message === 'PORTABLE_RESTORE_CANCELLED') {
             fail('CLOUD_BACKUP_CANCELLED')
           }
+          const code = stringField(error, 'code')
+          if (code === 'PORTABLE_SCHEMA_UNSUPPORTED') fail('CLOUD_BACKUP_RESTORE_ARCHIVE_NEWER')
+          if (code === 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE' || restoreTargetErrno(error, stagingRoot)) fail('CLOUD_BACKUP_RESTORE_TARGET_UNWRITABLE')
           throw new CloudBackupControllerError('CLOUD_BACKUP_RESTORE_FAILED')
         }
-        let binding: CloudProjectBinding | null = null
-        let bindingSaved = false
-        try {
+        const binding = ignoreFailureSync(`Failed to save cloud binding for ${receipt.targetProjectId}`, () => {
           account(deps.credentialStore, accountId)
-          binding = deps.bindingStore.saveOriginReadonly({
+          return deps.bindingStore.saveOriginReadonly({
             localProjectId: receipt.targetProjectId,
             cloudBookId,
             localEndpointAccountId: accountId,
             lastSelectedParentGenerationIds: [generationId],
           })
-          bindingSaved = true
-        } catch { /* Restored data remains authoritative even if navigation metadata cannot be saved. */ }
-        let recentProjectUpdated = false
-        try {
+        }) ?? null
+        const bindingSaved = binding !== null
+        const recentProjectUpdated = ignoreFailureSync(`Failed to register restored project ${receipt.targetProjectId}`, () => {
           deps.registerRecentProject({
             name: deps.readRestoredProjectName(receipt.targetProjectRoot),
             path: receipt.targetProjectRoot,
             projectId: receipt.targetProjectId,
             updatedAt: deps.now().toISOString(),
           })
-          recentProjectUpdated = true
-        } catch { /* The restored project remains on disk and can be opened explicitly. */ }
+          return true
+        }) ?? false
         return {
           success: true as const,
           state: bindingSaved ? 'restore-complete' as const : 'binding-not-saved' as const,
@@ -563,7 +588,7 @@ export function registerCloudBackupController(injected?: CloudBackupControllerDe
     try {
       const id = operationId(rawId)
       const operation = operations.get(id)
-      if (!operation) fail('CLOUD_BACKUP_OPERATION_NOT_FOUND')
+      if (!operation) return { success: true as const, cancelled: false }
       operation.abort()
       return { success: true as const, cancelled: true }
     } catch (error) {

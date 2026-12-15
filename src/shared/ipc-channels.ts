@@ -1,3 +1,4 @@
+import type { ModelProtocol } from './model-protocols'
 import type { GenerationOwnerChannels, GenerationOwnerEvents } from './generation-owner-contract'
 import type { AiSources } from './novel-config-ai-sources'
 import type { DamagedReviewCycle } from './damaged-review-cycle'
@@ -5,7 +6,6 @@ import type { CharacterProposalChannels } from './character-proposal'
 import type { CharacterContinuityTimeline, ContinuityNode } from './character-continuity'
 import type { FinalizedCharacterGenerationChannels } from './finalized-character-generation'
 import type { ReviewRevisionGenerationInvokeChannels } from './review-revision-generation'
-import type { AgentGenerationChannels } from './agent-generation'
 import type { ImportGenerationChannels } from './import-generation'
 import type { EditorInlineGenerationChannels } from './editor-inline-generation'
 import type { FinalizationGenerationChannels } from './finalization-generation'
@@ -16,10 +16,7 @@ import type { CloudBackupChannels } from './cloud-backup'
 import type { ProjectOverview } from './project-overview'
 import type { ModelStage, StageModelIds } from './model-stage-routing'
 import type { KnowledgeSearchHit } from './knowledge-ranking'
-/**
- * IPC 频道定义 — 渲染进程与主进程的类型安全通信契约
- * 所有 IPC 调用都通过此文件定义频道名和参数/返回值类型
- */
+import type { Failure, WireFailure } from './failure'
 import type { InterfaceLocale } from '../i18n/types'
 import type { StartupChannels } from './startup-contract'
 import type {
@@ -41,7 +38,6 @@ import type {
 import type {
   FinalizedContinuityProjection,
   FinalizedSourceReadResult,
-  SaveFinalizedCharacterStateCandidatesRequest,
   SaveFinalizedContinuityRequest,
 } from './finalized-continuity'
 import type { DraftSourceDependency } from './draft-source-dependency'
@@ -76,6 +72,10 @@ import type {
 } from './chapter-deletion'
 import type { FinalizationRepairOnOpen } from './finalization-repair'
 import type { ReopenChapterRequest, ReopenChapterResult, ReplacementImpact } from './chapter-reopen'
+import type { SetChapterTitleRequest, SetChapterTitleResult } from './chapter-retitle'
+import type { UsageStatsChannels } from './usage-stats'
+import type { UnsavedEditsChannels } from './unsaved-edits'
+import type { WritingStatsSnapshot } from './writing-stats'
 import type {
   ImportRunChapterSnapshot,
   ImportRunEffectCommitResult,
@@ -85,6 +85,7 @@ import type {
   ImportInspectionSummary,
   ImportPurpose,
   ImportNovelFileSelectionRequest,
+  ImportRunLocale,
   ImportRunPreparationResult,
   ImportRunPrepareFromInspectionResult,
   ImportRunPrepareFromInspectionRequest,
@@ -94,19 +95,19 @@ import type {
   ImportRunStage,
 } from './import-run'
 
-// ===== 全局配置 =====
 export interface ConfigChannels {
   'config:get': {
     args: []
     return: GlobalConfig
   }
   'config:set': {
-    args: [config: Partial<Omit<GlobalConfig, 'stageModelIds'>>]
-    return: { success: boolean; error?: string }
+    args: [config: Partial<Omit<GlobalConfig, 'stageModelIds' | 'usageStats'>>]
+    return: { success: boolean; failure?: Failure }
   }
 }
 
-// ===== 应用更新 =====
+export type UpdateIpcResult<T> = Omit<T, 'error'> & { failure?: Failure; retryable?: boolean }
+
 export interface UpdateChannels {
   'update:get-state': {
     args: []
@@ -114,23 +115,23 @@ export interface UpdateChannels {
   }
   'update:check': {
     args: []
-    return: UpdateCheckResponse
+    return: UpdateIpcResult<UpdateCheckResponse>
   }
   'update:download': {
     args: []
-    return: UpdateActionResponse
+    return: UpdateIpcResult<UpdateActionResponse>
   }
   'update:open-release': {
     args: []
-    return: UpdateActionResponse
+    return: UpdateIpcResult<UpdateActionResponse>
   }
   'update:defer-reminder': {
     args: [days: UpdateReminderDelay]
-    return: UpdateActionResponse
+    return: UpdateIpcResult<UpdateActionResponse>
   }
   'update:quit-and-install': {
     args: []
-    return: UpdateActionResponse
+    return: UpdateIpcResult<UpdateActionResponse>
   }
 }
 
@@ -138,7 +139,6 @@ export interface UpdateStateEvents {
   'update:state': UpdateState
 }
 
-// ===== 窗口控制 =====
 export interface WindowChannels {
   'window:minimize': {
     args: []
@@ -156,7 +156,10 @@ export interface WindowChannels {
     args: [requestId: string, decision: 'proceed' | 'cancel']
     return: { success: boolean }
   }
-  /** 写作、审稿、修稿、定稿结束时调用；窗口在后台且设置开着时才弹系统通知。 */
+  'window:hold-session-end': {
+    args: [reason: string | null]
+    return: { success: boolean }
+  }
   'window:notify-stage': {
     args: [notice: StageNotice]
     return: { shown: boolean }
@@ -169,20 +172,32 @@ export interface WindowEvents {
   'window:close-requested': { requestId: string }
 }
 
-// ===== 固定官方主页 =====
-export interface OfficialHomepageChannels {
-  'official-homepage:open': {
+export interface WritingStatsChannels {
+  'writing-stats:read': { args: []; return: WritingStatsSnapshot }
+}
+
+export interface WritingStatsEvents {
+  'writing-stats:changed': WritingStatsSnapshot
+}
+
+export interface UserSurveyChannels {
+  'user-survey:open': {
     args: []
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
 }
 
-// ===== 固定模型服务商外链 =====
+export interface OfficialHomepageChannels {
+  'official-homepage:open': {
+    args: []
+    return: { success: boolean; failure?: Failure }
+  }
+}
+
 export interface ModelProviderResourceChannels {
-  /** 只接受受信任资源 ID，由主进程映射为固定 HTTPS URL。 */
   'model-provider-resource:open': {
     args: [resource: ModelProviderResourceId]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
 }
 
@@ -206,18 +221,16 @@ export interface GlobalConfig {
   locale?: InterfaceLocale
   defaultModelId: string | null
   defaultEmbeddingModelId?: string | null
-  /** 显式选定的重排档案；缺省时按检索档案自动复用。 */
   defaultRerankModelId?: string | null
   stageModelIds?: StageModelIds
-  /** 定稿与后处理成功后，打开下一章的创作窗口（默认关闭）。 */
   autoOpenNextChapterAfterFinalize?: boolean
-  /** 书童在后台时，阶段结束弹系统通知（缺省为开）。 */
   backgroundStageNotifications?: boolean
   editorFontSize: number
   editorFontFamily: string
   autoSaveInterval: number
-  /** 更新检查和提醒延后的本机偏好，持久化到 ~/.vela/config.json。 */
+  dailyWordGoal?: number
   updatePreferences?: UpdatePreferences
+  usageStats?: 'on' | 'off' | 'stopped'
   dialogDirectories?: Partial<Record<DialogDirectoryKind, string>>
   proxy?: {
     enabled: boolean
@@ -235,26 +248,27 @@ export type AppErrorCode =
   | 'PROJECT_STORAGE_PATH_UNSUPPORTED'
   | 'PROJECT_ROOT_REQUIRED'
   | 'PROJECT_LEGACY_IMPORT_REQUIRED'
+  | 'PROJECT_OPEN_FILES_BUSY'
+  | 'PROJECT_OPEN_IO_FAILED'
+  | 'PROJECT_OPEN_DAMAGED'
+  | 'PROJECT_OPEN_FILES_LOCKED'
+  | 'PROJECT_OPEN_ACCESS_DENIED'
 
 export interface AppFailure {
   success: false
   errorCode: AppErrorCode
   error?: string
+  failure?: Failure
 }
 
 export type AppResult<T> = T | AppFailure
 
-/**
- * 一次打开项目时由主进程签发并冻结的跨进程会话身份。
- * projectPath 仅用于主进程的规范根目录校验，不能单独授予访问权限。
- */
 export interface ProjectSessionContext {
   projectId: string
   leaseId: string
   projectPath: string
 }
 
-/** Renderer-captured source draft contract revalidated by the main-process write transaction. */
 export interface ExpectedDraftSource {
   id: number
   chapterNumber: number
@@ -265,7 +279,6 @@ export interface ExpectedDraftSource {
 
 export type SourceDraftGuardErrorCode = 'SOURCE_DRAFT_CHANGED'
 
-// ===== 项目管理 =====
 export interface CreateProjectConfig {
   name: string
   parentGrantId: string
@@ -279,13 +292,18 @@ export interface ProjectDirectoryGrant {
   displayName: string
 }
 
-/** Strings identify main-owned recent projects; new selections require a grant. */
 export type ProjectOpenTarget = string | ProjectDirectoryGrant
 
-/** 目标位置只以 dialog:select-project-archive-export 签发的授权标识表达；渲染进程不得携带路径。 */
 export interface PortableProjectExportRequest {
   targetArchiveGrantId: string
   projectSession: ProjectSessionContext
+  exportId?: string
+}
+
+export type PortableExportPhase = 'snapshot' | 'check' | 'tidy' | 'package'
+
+export interface PortableExportEvents {
+  'portable-export:progress': { exportId?: string; phase: PortableExportPhase; round: number }
 }
 
 export interface PortableProjectExportReceipt {
@@ -301,11 +319,9 @@ export interface PortableProjectExportReceipt {
   }
   entryCount: number
   requiresRuntimeFreezeGuard: true
-  /** 验不过、没放进存档的审修循环所在的章。 */
   omittedReviewCycles?: readonly DamagedReviewCycle[]
 }
 
-/** 归档与恢复副本位置分别来自 dialog:select-project-archive 与 dialog:select-project-restore-target 的授权。 */
 export interface PortableProjectRestoreRequest {
   archiveGrantId: string
   targetGrantId: string
@@ -327,11 +343,15 @@ export type PortableProjectOperationErrorCode =
   | 'PORTABLE_ARCHIVE_SOURCE_UNSAFE'
   | 'PORTABLE_ARCHIVE_PUBLISH_UNSUPPORTED'
   | 'PORTABLE_ARCHIVE_TARGET_EXISTS'
+  | 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE'
   | 'PORTABLE_ASSET_MISSING'
   | 'PORTABLE_ASSET_UNSAFE'
   | 'PORTABLE_CONTEXT_INVALID'
   | 'PORTABLE_EXPORT_AVATAR_DAMAGED'
+  | 'PORTABLE_EXPORT_UNRESOLVED_AVATAR_DAMAGED'
+  | 'PORTABLE_EXPORT_INTERRUPTED'
   | 'PORTABLE_EXPORT_SOURCE_CHANGED'
+  | 'PORTABLE_EXPORT_SOURCE_UNREADABLE'
   | 'PORTABLE_GRANT_INVALID'
   | 'PORTABLE_SCHEMA_UNSUPPORTED'
   | 'PORTABLE_TARGET_INSIDE_SOURCE'
@@ -340,10 +360,13 @@ export type PortableProjectOperationErrorCode =
   | 'PORTABLE_RESTORE_INVALID'
   | 'PORTABLE_RESTORE_TARGET_EXISTS'
   | 'PORTABLE_RESTORE_UNSAFE_TARGET'
+  | 'PORTABLE_RESTORE_ARCHIVE_MISSING'
+  | 'PORTABLE_RESTORE_ARCHIVE_UNREADABLE'
 
 export type PortableProjectOperationFailure = {
   success: false
   error: string
+  failure?: Failure
   errorCode?: PortableProjectOperationErrorCode
   damagedReviewCycle?: DamagedReviewCycle
 }
@@ -382,6 +405,7 @@ export interface ProjectChannels {
       dbReady: boolean
       stale?: boolean
       error?: string
+      failure?: Failure
       errorCode?: AppErrorCode
     }
   }
@@ -396,20 +420,20 @@ export interface ProjectChannels {
       dbReady: boolean
       stale?: boolean
       error?: string
+      failure?: Failure
       legacyImportSource?: ProjectDirectoryGrant
       errorCode?: AppErrorCode
       finalizationRepair?: FinalizationRepairOnOpen
-      /** 这次打开时新封存的生成（根）条数，见 ADR-0030。 */
       sealedGenerationCount?: number
     }
   }
   'project:save': {
     args: [projectId: string, data: Partial<ProjectData>, expectedProjectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; error?: string; failure?: Failure }
   }
   'project:update-config': {
     args: [projectId: string, data: Partial<ProjectData>, expectedProjectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; error?: string; failure?: Failure }
   }
   'project:recent-list': {
     args: []
@@ -431,7 +455,7 @@ export interface ProjectChannels {
   }
   'project:recent-remove': {
     args: [projectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; error?: string; failure?: Failure }
   }
   'project:archive-export': {
     args: [request: PortableProjectExportRequest]
@@ -465,6 +489,7 @@ export interface ProjectChannels {
       directoryDeleted: boolean
       databaseRestored: boolean
       error?: string
+      failure?: Failure
       warning?: string
     }
   }
@@ -474,7 +499,7 @@ export interface ProjectChannels {
   }
   'project:smoke-open-confirm': {
     args: [projectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean }
   }
   'dialog:select-folder': {
     args: [purpose: 'project-create' | 'project-open']
@@ -482,17 +507,16 @@ export interface ProjectChannels {
   }
 }
 
-// ===== 文件系统 =====
 export type FileWriteCommitState = 'not_committed' | 'committed' | 'unknown'
 
 export interface FileChannels {
   'fs:read-file': {
     args: [filePath: string, expectedProjectPath: string]
-    return: { success: boolean; content: string; error?: string }
+    return: { success: boolean; content: string; failure?: Failure }
   }
   'fs:write-file': {
     args: [filePath: string, content: string, expectedProjectPath: string]
-    return: { success: boolean; commitState: FileWriteCommitState; error?: string }
+    return: { success: boolean; commitState: FileWriteCommitState; failure?: Failure }
   }
   'fs:list-dir': {
     args: [dirPath: string, expectedProjectPath: string]
@@ -500,7 +524,11 @@ export interface FileChannels {
   }
   'fs:mkdir': {
     args: [dirPath: string, expectedProjectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
+  }
+  'fs:retire-legacy-prompt': {
+    args: [key: string, expectedProjectPath: string]
+    return: { success: boolean; failure?: Failure }
   }
   'fs:check-exists': {
     args: [filePath: string, expectedProjectPath: string]
@@ -508,26 +536,25 @@ export interface FileChannels {
   }
   'fs:read-json': {
     args: [filePath: string, expectedProjectPath: string]
-    return: { success: boolean; data: unknown; error?: string }
+    return: { success: boolean; data: unknown; failure?: Failure }
   }
   'fs:write-json': {
     args: [filePath: string, data: unknown, expectedProjectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
-  /** 用户选择后签发的授权；渲染进程仅能携带 grantId 与受限相对路径。 */
   'fs:grant-read-file': {
     args: [grantId: string, relativePath?: string]
-    return: { success: boolean; content: string; error?: string }
+    return: { success: boolean; content: string; failure?: Failure }
   }
   'fs:grant-write-file': {
     args: [grantId: string, relativePath: string, content: string]
     return:
       | { success: true }
-      | { success: false; commitState: Exclude<FileWriteCommitState, 'committed'>; error?: string }
+      | { success: false; commitState: Exclude<FileWriteCommitState, 'committed'>; failure?: Failure }
   }
   'fs:grant-mkdir': {
     args: [grantId: string, relativePath: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
   'dialog:select-export-directory': {
     args: []
@@ -535,15 +562,10 @@ export interface FileChannels {
   }
 }
 
-// ===== LLM 调用 =====
 export interface DiscoveredModel {
-  /** Provider-owned model identifier exactly as returned by the list API. */
   id: string
-  /** Provider-owned display name, falling back to the identifier. */
   name: string
-  /** Value that can be saved in ModelProfile.modelName. */
   value: string
-  /** Only explicit, unambiguous declarations from the endpoint response. */
   capabilities?: Partial<ModelCapabilities>
 }
 
@@ -551,15 +573,16 @@ export type ModelDiscoveryErrorCode =
   | 'auth'
   | 'unsupported'
   | 'network'
+  | 'proxy'
+  | 'proxy_login'
   | 'invalid_response'
   | 'no_models'
   | 'no_suitable_models'
 
 export type ModelDiscoveryResult =
   | { success: true; models: DiscoveredModel[] }
-  | { success: false; errorCode: ModelDiscoveryErrorCode }
+  | { success: false; reason: ModelDiscoveryErrorCode }
 
-/** Unsaved endpoint fields required to request a provider's model list; purposes decide which models fit. */
 export type ModelDiscoveryRequest = Pick<
   ModelProfile,
   'provider' | 'protocol' | 'baseUrl' | 'apiKey' | 'purposes'
@@ -580,19 +603,18 @@ export interface LLMChannels {
     return: ModelProfile[]
   }
   'llm:discover-models': {
-    /** Discovery uses the current settings form without persisting it first. */
     args: [request: ModelDiscoveryRequest]
     return: ModelDiscoveryResult
   }
   'llm:save-model': {
     args: [model: ModelProfile]
-    return: { success: boolean }
+    return: { success: boolean; failure?: Failure }
   }
   'llm:delete-model': {
     args: [modelId: string]
     return: {
       success: boolean
-      error?: string
+      failure?: Failure
       defaultModelId?: string | null
       defaultEmbeddingModelId?: string | null
       defaultRerankModelId?: string | null
@@ -605,11 +627,11 @@ export interface LLMChannels {
   }
   'llm:set-stage-model': {
     args: [request: { stage: ModelStage; modelId: string | null }]
-    return: { success: true; stageModelIds: StageModelIds } | { success: false; error: string }
+    return: { success: true; stageModelIds: StageModelIds } | { success: false; failure: Failure }
   }
   'llm:set-default-model': {
     args: [modelId: string | null]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
   'llm:get-default-model': {
     args: []
@@ -617,7 +639,7 @@ export interface LLMChannels {
   }
   'llm:set-default-embedding-model': {
     args: [modelId: string | null]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
   'llm:get-default-embedding-model': {
     args: []
@@ -625,7 +647,7 @@ export interface LLMChannels {
   }
   'llm:set-default-rerank-model': {
     args: [modelId: string | null]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
   'llm:get-default-rerank-model': {
     args: []
@@ -633,19 +655,16 @@ export interface LLMChannels {
   }
   'llm:test-connection': {
     args: [model: ModelProfile, creativeStrategy?: CreativeStrategy]
-    return: { success: boolean; error?: string }
+    return: ConnectionTestResult
   }
 }
 
-// ===== 公共数据类型 =====
 export interface ProjectData {
   id: string
   name: string
   path: string
-  /** 主进程签发；仅与 id 组合为会话凭据，path 不是授权。 */
   sessionLease?: string
   novelConfig: NovelConfig
-  /** 与 novelConfig 并列，只给设定页用。 */
   aiSources?: AiSources
   characterStates: string
   createdAt: string
@@ -653,14 +672,8 @@ export interface ProjectData {
 }
 
 export interface NovelConfig {
-  /**
-   * Project content language; independent from the application UI locale.
-   * Missing only while reading pre-language renderer drafts; project open normalizes it.
-   */
   writingLanguage?: WritingLanguage
-  /** Project-scoped writing intent; independent from the selected model. */
   creativeStrategy?: CreativeStrategy
-  /** Project-scoped chapter count before an active narrative thread is marked dormant. */
   narrativeThreadDormantChapterThreshold?: number
   genre: string
   subGenre: string
@@ -685,7 +698,6 @@ export interface FileNode {
   children?: FileNode[]
 }
 
-/** 只携带用户可展示名称和不透明能力标识；不暴露外部绝对路径。 */
 export interface ExternalFileGrant {
   grantId: string
   displayName: string
@@ -693,20 +705,18 @@ export interface ExternalFileGrant {
 
 export type ExternalDirectoryGrant = ExternalFileGrant
 
-/** 固定 app-data 服务使用的提示词数据；文件位置不由渲染进程决定。 */
 export interface AppPromptTemplate {
   key: string
-  writingLanguage?: WritingLanguage
+  writingLanguage: WritingLanguage
   [key: string]: unknown
 }
 
 export interface PromptLoadDiagnostic {
-  /** Derived from the owned filename when possible; absent means the whole scope is unreadable. */
   key?: string
-  /** Absent on legacy receipts, which retain their original scope-wide behavior. */
   writingLanguage?: WritingLanguage
   path: string
   error: string
+  failure?: Failure
 }
 
 export interface AppPromptLoadReceipt {
@@ -716,47 +726,40 @@ export interface AppPromptLoadReceipt {
 
 export interface AppDataChannels {
   'prompt:load-global': { args: []; return: AppPromptLoadReceipt }
-  'prompt:save-global': { args: [template: AppPromptTemplate]; return: { success: boolean; error?: string } }
-  'prompt:delete-global': { args: [key: string, writingLanguage: WritingLanguage]; return: { success: boolean; error?: string } }
+  'prompt:save-global': { args: [template: AppPromptTemplate]; return: { success: boolean; failure?: Failure } }
+  'prompt:delete-global': { args: [key: string, writingLanguage: WritingLanguage]; return: { success: boolean; failure?: Failure } }
   'skills:list-user': {
     args: []
-    /** bundle：按安装清单读到的附带文本；没有清单的 Skill 为 none，只看 SKILL.md。 */
     return: Array<{ name: string; content: string; baseDir: string; filePath: string; bundle: import('./writing-skills').InstalledWritingSkillBundle }>
   }
   'skills:inspect-github': {
     args: [sourceUrl: string]
-    return: { success: boolean; inspection?: import('./writing-skills').RemoteWritingSkillInspection; error?: string }
+    return: { success: boolean; inspection?: import('./writing-skills').RemoteWritingSkillInspection; failure?: Failure }
   }
   'skills:install-github': {
     args: [sourceUrl: string]
-    return: { success: boolean; skill?: import('./writing-skills').InstalledWritingSkill; error?: string }
+    return: { success: boolean; skill?: import('./writing-skills').InstalledWritingSkill; failure?: Failure }
   }
-  /** 主进程弹出系统对话框选择本机 SKILL.md 或 Skill 文件夹，只读检查后返回候选。 */
   'skills:pick-local': {
     args: [kind: import('./writing-skills').LocalWritingSkillSourceKind]
-    return: { success: boolean; cancelled?: boolean; inspection?: import('./writing-skills').LocalWritingSkillInspection; error?: string }
+    return: { success: boolean; cancelled?: boolean; inspection?: import('./writing-skills').LocalWritingSkillInspection; failure?: Failure }
   }
   'skills:install-local': {
     args: [candidateId: string]
-    return: { success: boolean; skill?: import('./writing-skills').InstalledWritingSkill; error?: string }
+    return: { success: boolean; skill?: import('./writing-skills').InstalledWritingSkill; failure?: Failure }
   }
   'skills:uninstall-user': {
     args: [name: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
 }
 
 export interface LLMRequest {
   modelId: string
-  /** Optional frozen main-process model snapshot; when present it is authoritative. */
   modelExecutionLeaseId?: string
-  /** Stable attribution for per-project call history. */
   purpose?: string
-  /** Project-scoped product intent captured by the renderer for this request. */
   creativeStrategy?: CreativeStrategy
-  /** Controlled semantic stage; never inferred from the diagnostic purpose label. */
   reasoningStage?: GenerationReasoningStage
-  /** Frozen project lease. Missing/stale leases are never written to project statistics. */
   projectSession?: ProjectSessionContext
   messages: Array<{ role: 'system' | 'user' | 'assistant'; content: string }>
   maxTokens?: number
@@ -784,7 +787,6 @@ export interface ModelExecutionCapabilityEvidence {
   usage: boolean | null
 }
 
-/** Non-secret evidence for a complete ModelProfile snapshot retained only in the main process. */
 export interface ModelExecutionLeaseReceipt {
   leaseId: string
   modelId: string
@@ -802,22 +804,27 @@ interface LLMResponseBase {
   content: string
   usage?: TokenUsage
   error?: string
-  /** 供应商返回非 2xx 时的状态码与响应正文；error 为 LLM_REQUEST_FAILED，由连接测试按界面语言写进说明（#474）。 */
   httpFailure?: { status: number; body: string }
 }
 
-/** Every non-stream response carries explicit terminal evidence. */
 export type LLMResponse =
   | (LLMResponseBase & { success: true; finishReason: 'stop' })
   | (LLMResponseBase & {
       success: false
-      finishReason: Exclude<LLMFinishReason, 'stop'>
+      finishReason: LLMFinishReason
+      thinking?: boolean
     })
 
-/**
- * Provider-neutral end state for generated text. `stop` is the only state
- * that downstream workflows and the Agent may treat as a complete response.
- */
+export interface ConnectionTestRequest {
+  url: string
+  status?: number
+  body?: string
+}
+
+export type ConnectionTestResult =
+  | { success: true; thinkingOnly?: boolean }
+  | { success: false; failure?: Failure; request?: ConnectionTestRequest; suggestProxy?: true }
+
 export type LLMFinishReason =
   | 'stop'
   | 'length'
@@ -835,26 +842,19 @@ export interface TokenUsage {
 export interface ModelProfile {
   id: string
   name: string
-  provider: 'openai' | 'gemini' | 'deepseek' | 'ollama' | 'bigmodel' | 'bigmodel-anthropic' | 'novelai' | 'xai' | 'siliconflow' | 'custom'
-  protocol: 'openai' | 'gemini' | 'anthropic'
+  provider: 'openai' | 'gemini' | 'deepseek' | 'ollama' | 'lmstudio' | 'bigmodel' | 'bigmodel-anthropic' | 'novelai' | 'xai' | 'siliconflow' | 'custom'
+  protocol: ModelProtocol
   modelName: string
   apiKey: string
   baseUrl: string
   temperature: number
-  /** 新配置使用的端点能力；旧配置缺失时继续使用 maxTokens。 */
   capabilities?: ModelCapabilities
-  /** Configuration provenance only; never grants verified provider bounds. */
   capabilitySources?: Partial<Record<keyof ModelCapabilities, 'endpoint' | 'preset' | 'manual' | 'unknown'>>
-  /** 服务商超长报错里读到的真实窗口，只由主进程写，不进 modelRevision。模型身份变了就不算数。 */
   learnedContextWindow?: Pick<ModelProfile, 'provider' | 'protocol' | 'baseUrl' | 'modelName'> & { tokens: number }
-  /** 旧配置和当前执行路径使用的输出 token 上限，保持兼容。 */
   maxTokens: number
   purposes: Array<'generation' | 'refinement' | 'summary' | 'embedding' | 'rerank'>
-  /** Profile-scoped advanced request; `auto` defers to project strategy and purpose. */
   reasoningOverride?: ReasoningOverride
-  /** Explicit advanced wire mapping; omitted profiles use endpoint metadata. */
   reasoningMapping?: VerifiedReasoningMapping
-  /** 仅用于 Embedding 模型；旧配置省略时沿用原有默认行为。 */
   embeddingOptions?: EmbeddingOptions
 }
 
@@ -866,7 +866,6 @@ export interface ProjectClearOptions {
 
 export type ProjectClearScope = 'creativeFields' | 'blueprints' | 'generatedText'
 
-// ===== 引入 DB 类型 =====
 import type {
   ProjectCoreData,
   ProjectCoreSynopsisCommitRequest,
@@ -904,32 +903,30 @@ import type {
   ImportGlobalFactsRequest,
 } from './import-global-facts'
 
-// ===== 数据库操作 =====
 export interface DatabaseChannels {
-  'db:close': { args: [expectedProjectPath: string]; return: { success: boolean } }
+  'db:close': { args: [expectedProjectPath: string]; return: { success: boolean; failure?: Failure } }
 
-  // 1. project_core
   'db:project-core-get': {
     args: [expectedProjectPath: string]
     return: ProjectCoreData | null
   }
   'db:project-core-update': {
     args: [data: Partial<ProjectCoreData>, expectedProjectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
   'db:project-core-commit-generated': {
     args: [request: { data: Partial<ProjectCoreData>; aiSources?: AiSources; generationRunHandle: import('../services/generation/generation-runtime').MainGenerationRunHandle }, expectedProjectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
   'db:project-core-synopsis-commit': {
     args: [request: ProjectCoreSynopsisCommitRequest, expectedProjectPath: string]
-    return: { success: boolean; receipt?: import('./plot-outline-contract').PlotOutlineAuthorEditReceipt; error?: string }
+    return: { success: boolean; receipt?: import('./plot-outline-contract').PlotOutlineAuthorEditReceipt; failure?: Failure }
   }
   'db:import-global-facts-commit': {
     args: [request: ImportGlobalFactsRequest, expectedProjectPath: string]
-    return: { success: boolean; receipt?: ImportGlobalFactsReceipt; error?: string }
+    return: { success: boolean; receipt?: ImportGlobalFactsReceipt; failure?: Failure }
   }
-  'db:project-clear-generated-data': { args: [options: ProjectClearOptions, expectedProjectPath: string]; return: { success: boolean; cleared?: ProjectClearScope[]; physicalFilesDeleted?: number; error?: string } }
+  'db:project-clear-generated-data': { args: [options: ProjectClearOptions, expectedProjectPath: string]; return: { success: boolean; cleared?: ProjectClearScope[]; physicalFilesDeleted?: number; failure?: Failure } }
   'db:import-run-prepare-inspection': {
     args: [request: ImportRunPrepareFromInspectionRequest, expectedProjectPath: string]
     return: ImportRunPrepareFromInspectionResult
@@ -940,7 +937,7 @@ export interface DatabaseChannels {
   }
   'db:import-run-finalize-parsing': {
     args: [runId: string, expectedProjectPath: string]
-    return: { success: boolean; preparation?: ImportRunPreparationResult; error?: string }
+    return: { success: boolean; preparation?: ImportRunPreparationResult; failure?: Failure }
   }
   'db:import-run-get': { args: [runId: string, expectedProjectPath: string]; return: ImportRunSnapshot | null }
   'db:import-run-list-resumable': { args: [expectedProjectPath: string]; return: ImportRunSnapshot[] }
@@ -954,39 +951,39 @@ export interface DatabaseChannels {
   }
   'db:import-run-effect-receipt-prepare': {
     args: [request: ImportRunPrepareEffectReceiptRequest, execution: ImportRunExecutionLease, expectedProjectPath: string]
-    return: { success: boolean; receipt?: ImportRunEffectReceipt; error?: string }
+    return: { success: boolean; receipt?: ImportRunEffectReceipt; failure?: Failure }
   }
   'db:import-run-effect-receipt-commit': {
     args: [runId: string, stage: ImportRunStage, batchId: string, execution: ImportRunExecutionLease, expectedProjectPath: string]
-    return: { success: boolean; result?: ImportRunEffectCommitResult; error?: string }
+    return: { success: boolean; result?: ImportRunEffectCommitResult; failure?: Failure }
   }
-  'db:import-run-start-resume': { args: [runId: string, owner: string, expectedProjectPath: string]; return: { success: boolean; start?: ImportRunStartResult; error?: string } }
-  'db:import-run-renew-execution': { args: [runId: string, execution: ImportRunExecutionLease, expectedProjectPath: string]; return: { success: boolean; execution?: ImportRunExecutionLease; error?: string } }
-  'db:import-run-restart': { args: [runId: string, nextRunId: string, expectedProjectPath: string]; return: { success: boolean; run?: ImportRunSnapshot; error?: string } }
-  'db:import-run-request-cancel': { args: [runId: string, execution: ImportRunExecutionLease, expectedProjectPath: string]; return: { success: boolean; run?: ImportRunSnapshot; error?: string } }
-  'db:import-run-cancel-at-boundary': { args: [runId: string, execution: ImportRunExecutionLease, expectedProjectPath: string]; return: { success: boolean; run?: ImportRunSnapshot; error?: string } }
+  'db:import-run-start-resume': { args: [runId: string, owner: string, expectedProjectPath: string]; return: { success: boolean; start?: ImportRunStartResult; failure?: Failure } }
+  'db:import-run-renew-execution': { args: [runId: string, execution: ImportRunExecutionLease, expectedProjectPath: string]; return: { success: boolean; execution?: ImportRunExecutionLease; failure?: Failure } }
+  'db:import-run-restart': { args: [runId: string, nextRunId: string, expectedProjectPath: string]; return: { success: boolean; run?: ImportRunSnapshot; failure?: Failure } }
+  'db:import-run-request-cancel': { args: [runId: string, execution: ImportRunExecutionLease, expectedProjectPath: string]; return: { success: boolean; run?: ImportRunSnapshot; failure?: Failure } }
+  'db:import-run-cancel-at-boundary': { args: [runId: string, execution: ImportRunExecutionLease, expectedProjectPath: string]; return: { success: boolean; run?: ImportRunSnapshot; failure?: Failure } }
   'db:import-run-complete-batch': {
     args: [runId: string, stage: ImportRunStage, batchId: string, execution: ImportRunExecutionLease, expectedProjectPath: string]
-    return: { success: boolean; newlyCompleted?: boolean; cancelApplied?: boolean; run?: ImportRunSnapshot; error?: string }
+    return: { success: boolean; newlyCompleted?: boolean; cancelApplied?: boolean; run?: ImportRunSnapshot; failure?: Failure }
   }
   'db:import-run-advance-stage': {
     args: [runId: string, completedStage: ImportRunStage, nextStage: ImportRunStage, execution: ImportRunExecutionLease, expectedProjectPath: string]
-    return: { success: boolean; run?: ImportRunSnapshot; error?: string }
+    return: { success: boolean; run?: ImportRunSnapshot; failure?: Failure }
   }
   'db:import-run-fail': {
-    args: [runId: string, stage: ImportRunStage, errorMessage: string, execution: ImportRunExecutionLease, expectedProjectPath: string]
-    return: { success: boolean; run?: ImportRunSnapshot; error?: string }
+    args: [runId: string, stage: ImportRunStage, failure: WireFailure, execution: ImportRunExecutionLease, expectedProjectPath: string]
+    return: { success: boolean; run?: ImportRunSnapshot; failure?: Failure }
   }
-  'db:import-run-complete': { args: [runId: string, execution: ImportRunExecutionLease, expectedProjectPath: string]; return: { success: boolean; run?: ImportRunSnapshot; error?: string } }
+  'db:import-run-complete': { args: [runId: string, execution: ImportRunExecutionLease, expectedProjectPath: string]; return: { success: boolean; run?: ImportRunSnapshot; failure?: Failure } }
 
-  // 2. blueprints
   'db:blueprint-get-all': { args: [expectedProjectPath: string]; return: BlueprintData[] }
   'db:blueprint-get': { args: [chapterNumber: number, expectedProjectPath: string]; return: BlueprintData | null }
-  'db:blueprint-upsert': { args: [data: BlueprintData, expectedProjectPath: string]; return: { success: boolean; error?: string } }
-  'db:blueprint-upsert-many': { args: [items: BlueprintData[], expectedProjectPath: string]; return: { success: boolean; error?: string } }
+  'db:blueprint-upsert': { args: [data: BlueprintData, expectedProjectPath: string]; return: { success: boolean; failure?: Failure } }
+  'db:blueprint-set-title': { args: [request: SetChapterTitleRequest, expectedProjectPath: string]; return: SetChapterTitleResult }
+  'db:blueprint-upsert-many': { args: [items: BlueprintData[], expectedProjectPath: string]; return: { success: boolean; failure?: Failure } }
   'db:blueprint-commit-range': {
     args: [request: BlueprintRangeCommitRequest, expectedProjectPath: string]
-    return: { success: boolean; receipt?: BlueprintRangeCommitReceipt; error?: string }
+    return: { success: boolean; receipt?: BlueprintRangeCommitReceipt; failure?: Failure }
   }
   'db:blueprint-character-sync-list-pending': {
     args: [expectedProjectPath: string]
@@ -1001,18 +998,13 @@ export interface DatabaseChannels {
       operationId: string,
       expectedProjectPath: string,
     ]
-    return: { success: boolean; operation?: BlueprintCharacterSyncOperation; error?: string }
+    return: { success: boolean; operation?: BlueprintCharacterSyncOperation; failure?: Failure }
   }
-  'db:blueprint-update-notes': { args: [chapterNumber: number, notes: string, expectedProjectPath: string]; return: { success: boolean; updated?: boolean; error?: string } }
-  'db:blueprint-delete': { args: [chapterNumber: number, expectedProjectPath: string]; return: { success: boolean; error?: string } }
-  'db:blueprint-clear-all': { args: [expectedProjectPath: string]; return: { success: boolean; error?: string } }
+  'db:blueprint-update-notes': { args: [chapterNumber: number, notes: string, expectedProjectPath: string]; return: { success: boolean; updated?: boolean; failure?: Failure } }
+  'db:blueprint-delete': { args: [chapterNumber: number, expectedProjectPath: string]; return: { success: boolean; failure?: Failure } }
+  'db:blueprint-clear-all': { args: [expectedProjectPath: string]; return: { success: boolean; failure?: Failure } }
 
-  // 3. characters
   'db:character-get-all': { args: [expectedProjectPath: string]; return: CharacterData[] }
-  /**
-   * 结构化角色名单的唯一提交 seam。角色条目仍持久化于 characters 表；
-   * 返回的快照经过主进程事务内 read-back 验证。
-   */
   'db:character-roster-read': {
     args: [expectedProjectPath: string]
     return: CharacterRosterSnapshot
@@ -1021,15 +1013,14 @@ export interface DatabaseChannels {
   'db:character-continuity-timeline': { args: [characterId: string, expectedProjectPath: string]; return: CharacterContinuityTimeline }
   'db:character-roster-commit': {
     args: [request: CharacterRosterCommitRequest, expectedProjectPath: string]
-    return: { success: boolean; receipt?: CharacterRosterCommitReceipt; error?: string }
+    return: { success: boolean; receipt?: CharacterRosterCommitReceipt; failure?: Failure }
   }
 
-  // 4. drafts
   'db:draft-import-finalized-batch': {
     args: [request: FinalizedDraftImportRequest, expectedProjectPath: string]
-    return: { success: boolean; receipt?: FinalizedDraftImportReceipt; error?: string }
+    return: { success: boolean; receipt?: FinalizedDraftImportReceipt; failure?: Failure }
   }
-  'db:draft-create': { args: [params: { chapterNumber: number; version: number; source: 'write' | 'rewrite'; content: string; wordCount: number; sourceDependencies?: DraftSourceDependency[] }, expectedProjectPath: string]; return: { success: boolean; id?: number; error?: string } }
+  'db:draft-create': { args: [params: { chapterNumber: number; version: number; source: 'write' | 'rewrite'; content: string; wordCount: number; sourceDependencies?: DraftSourceDependency[] }, expectedProjectPath: string]; return: { success: boolean; id?: number; failure?: Failure } }
   'db:draft-list': { args: [chapterNumber: number, expectedProjectPath: string]; return: DraftMeta[] }
   'db:draft-list-all': { args: [expectedProjectPath: string]; return: DraftMeta[] }
   'db:draft-get-meta': { args: [id: number, expectedProjectPath: string]; return: DraftMeta | null }
@@ -1045,11 +1036,7 @@ export interface DatabaseChannels {
   }
   'db:continuity-save-finalized': {
     args: [request: SaveFinalizedContinuityRequest, expectedProjectPath: string]
-    return: { success: boolean; error?: string }
-  }
-  'db:continuity-save-character-state-candidates': {
-    args: [request: SaveFinalizedCharacterStateCandidatesRequest, expectedProjectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
   'db:continuity-list-before': {
     args: [chapterNumber: number, expectedProjectPath: string]
@@ -1064,11 +1051,11 @@ export interface DatabaseChannels {
   'db:character-continuity-preflight-nodes': { args: [expectedProjectPath: string]; return: ContinuityNode[] }
   'db:consistency-exemption-save': {
     args: [stableFactKey: string, reason: string, chapterNumber: number | null, expectedProjectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
   'db:consistency-exemption-revoke': {
     args: [stableFactKey: string, chapterNumber: number | null, expectedProjectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
   'db:narrative-thread-list': {
     args: [expectedProjectPath: string]
@@ -1084,27 +1071,27 @@ export interface DatabaseChannels {
   }
   'db:narrative-thread-plan-create': {
     args: [input: NarrativeThreadPlanInput, expectedProjectPath: string]
-    return: { success: boolean; plan?: NarrativeThreadPlanRecord; error?: string }
+    return: { success: boolean; plan?: NarrativeThreadPlanRecord; failure?: Failure }
   }
   'db:narrative-thread-plan-update': {
     args: [id: number, input: NarrativeThreadPlanInput, expectedProjectPath: string]
-    return: { success: boolean; plan?: NarrativeThreadPlanRecord; error?: string }
+    return: { success: boolean; plan?: NarrativeThreadPlanRecord; failure?: Failure }
   }
   'db:narrative-thread-plan-delete': {
     args: [id: number, expectedProjectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
   'db:narrative-thread-event-confirm': {
     args: [input: NarrativeThreadEventInput, expectedProjectPath: string]
-    return: { success: boolean; event?: NarrativeThreadEvent; error?: string }
+    return: { success: boolean; event?: NarrativeThreadEvent; failure?: Failure }
   }
   'db:narrative-thread-assignment-set': {
     args: [input: NarrativeThreadAssignmentInput, expectedProjectPath: string]
-    return: { success: boolean; threads?: NarrativeThreadView[]; error?: string }
+    return: { success: boolean; threads?: NarrativeThreadView[]; failure?: Failure }
   }
   'db:narrative-thread-assignment-remove': {
     args: [planId: number, chapterNumber: number, restoreEndChapter: number | null, expectedProjectPath: string]
-    return: { success: boolean; threads?: NarrativeThreadView[]; error?: string }
+    return: { success: boolean; threads?: NarrativeThreadView[]; failure?: Failure }
   }
   'db:plot-tree-read': {
     args: [expectedProjectPath: string]
@@ -1112,24 +1099,20 @@ export interface DatabaseChannels {
   }
   'db:plot-tree-clear': {
     args: [expectedProjectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
   'db:draft-next-version': { args: [chapterNumber: number, expectedProjectPath: string]; return: number }
-  'db:draft-update-status': { args: [id: number, status: string, wordCount: number | undefined, expectedProjectPath: string]; return: { success: boolean; error?: string } }
+  'db:draft-update-status': { args: [id: number, status: string, wordCount: number | undefined, expectedProjectPath: string]; return: { success: boolean; failure?: Failure } }
   'db:annotation-history-list': { args: [draftId: number, expectedProjectPath: string]; return: { id: number; version: number; before: string; after: string; annotations: import('./editor-inline-generation').EditorInlineAnnotation[]; createdAt: string }[] }
-  'db:annotation-commit': { args: [input: { draftId: number; expectedSaved: string; before: string; after: string; annotations: import('./editor-inline-generation').EditorInlineAnnotation[] }, expectedProjectPath: string]; return: { success: boolean; error?: string } }
-  'db:draft-update-content': { args: [id: number, content: string, wordCount: number, expectedProjectPath: string]; return: { success: boolean; error?: string } }
+  'db:annotation-commit': { args: [input: { draftId: number; expectedSaved: string; before: string; after: string; annotations: import('./editor-inline-generation').EditorInlineAnnotation[] }, expectedProjectPath: string]; return: { success: boolean; failure?: Failure } }
+  'db:draft-update-content': { args: [id: number, content: string, wordCount: number, expectedProjectPath: string]; return: { success: boolean; failure?: Failure } }
   'db:draft-delete': {
     args: [id: number, expectedProjectPath: string]
-    return: {
-      success: boolean
-      errorCode?: 'FINALIZED_DRAFT_DELETE_REQUIRED'
-      error?: string
-    }
+    return: { success: boolean; failure?: Failure }
   }
   'db:recovery-candidate-record': {
     args: [request: RecoveryCandidateRecordInput, expectedProjectPath: string]
-    return: { success: boolean; candidate?: RecoveryCandidate; error?: string }
+    return: { success: boolean; candidate?: RecoveryCandidate; failure?: Failure }
   }
   'db:recovery-candidate-list': {
     args: [expectedProjectPath: string]
@@ -1137,24 +1120,20 @@ export interface DatabaseChannels {
   }
   'db:recovery-candidate-update': {
     args: [candidateId: string, visibleText: string, expectedProjectPath: string]
-    return: { success: boolean; candidate?: RecoveryCandidate; error?: string }
+    return: { success: boolean; candidate?: RecoveryCandidate; failure?: Failure }
   }
   'db:recovery-candidate-resolve': {
     args: [candidateId: string, status: 'continued' | 'discarded', expectedProjectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: boolean; failure?: Failure }
   }
   'db:finalization-link-knowledge-document': {
     args: [draftId: number, documentId: string, expectedProjectPath: string]
-    return: { success: boolean; finalization?: { knowledgeDocumentId: string }; error?: string }
+    return: { success: boolean; finalization?: { knowledgeDocumentId: string }; failure?: Failure }
   }
 
-  // 5. revisions
-  'db:revision-create': { args: [params: { baseDraftId: number; revisionType: 'refine' | 'review-fix'; userPrompt?: string; reviewSourceId?: number; content: string; wordCount: number; expectedSource?: ExpectedDraftSource }, expectedProjectPath: string]; return: { success: boolean; id?: number; revisionIndex?: number; errorCode?: SourceDraftGuardErrorCode; error?: string } }
-  'db:revision-replace-pending': { args: [params: { baseDraftId: number; revisionType: 'refine' | 'review-fix'; userPrompt?: string; reviewSourceId?: number; content: string; wordCount: number; expectedSource?: ExpectedDraftSource }, expectedProjectPath: string]; return: { success: boolean; id?: number; revisionIndex?: number; errorCode?: SourceDraftGuardErrorCode; error?: string } }
   'db:revision-list': { args: [baseDraftId: number, expectedProjectPath: string]; return: RevisionMeta[] }
   'db:revision-get-pending': { args: [baseDraftId: number, expectedProjectPath: string]; return: RevisionMeta[] }
   'db:revision-get-full': { args: [id: number, expectedProjectPath: string]; return: RevisionFull | null }
-  'db:revision-next-index': { args: [baseDraftId: number, expectedProjectPath: string]; return: number }
   'db:revision-merge': {
     args: [request: {
       revisionId: number
@@ -1179,30 +1158,25 @@ export interface DatabaseChannels {
           disposition: 'required' | 'not-required' | 'completed'
         }
       }
-      error?: string
+      failure?: Failure
     }
   }
-  'db:revision-mark-merged': { args: [id: number, mergedToDraftId: number, expectedProjectPath: string]; return: { success: boolean; error?: string } }
-  'db:revision-mark-discarded': { args: [id: number, expectedProjectPath: string]; return: { success: boolean; error?: string } }
+  'db:revision-mark-discarded': { args: [id: number, expectedProjectPath: string]; return: { success: boolean; failure?: Failure } }
 
-  // 6. reviews
-  'db:review-create': { args: [params: { baseDraftId: number; reviewIndex?: number; content: string; expectedSource?: ExpectedDraftSource; reviewCycleId?: string }, expectedProjectPath: string]; return: { success: boolean; id?: number; reviewIndex?: number; errorCode?: SourceDraftGuardErrorCode; error?: string } }
+  'db:review-create': { args: [params: { baseDraftId: number; reviewIndex?: number; content: string; expectedSource?: ExpectedDraftSource; reviewCycleId?: string }, expectedProjectPath: string]; return: { success: boolean; id?: number; reviewIndex?: number; failure?: Failure } }
   'db:review-list': { args: [baseDraftId: number, expectedProjectPath: string]; return: ReviewMeta[] }
   'db:review-get-latest': { args: [baseDraftId: number, expectedProjectPath: string]; return: ReviewFull | null }
   'db:review-get-full': { args: [id: number, expectedProjectPath: string]; return: ReviewFull | null }
   'db:review-cycle-get': { args: [reviewId: number, expectedProjectPath: string]; return: ReviewCycleProjection | null }
   'db:review-next-index': { args: [baseDraftId: number, expectedProjectPath: string]; return: number }
 
-  // 7. post_process
-  'db:post-process-create-run': { args: [params: { finalizedSource?: import('./finalized-continuity').FinalizedSourceIdentity; triggerSourceType: string; triggerSourceId: string; sourceLabel: string; steps: Array<{ key: string; label: string; critical: boolean }> }, expectedProjectPath: string]; return: { success: boolean; id?: string; error?: string } }
+  'db:post-process-create-run': { args: [params: { finalizedSource?: import('./finalized-continuity').FinalizedSourceIdentity; triggerSourceType: string; triggerSourceId: string; sourceLabel: string; steps: Array<{ key: string; label: string; critical: boolean }> }, expectedProjectPath: string]; return: { success: boolean; id?: string; failure?: Failure } }
   'db:post-process-get-latest-run': { args: [sourceType: string, sourceId: string, expectedProjectPath: string]; return: PostProcessRunData | null }
   'db:post-process-get-steps': { args: [runId: string, expectedProjectPath: string]; return: PostProcessStepData[] }
-  'db:post-process-mark-step-ok': { args: [runId: string, stepKey: string, expectedProjectPath: string]; return: { success: boolean; error?: string } }
-  'db:post-process-mark-step-failed': { args: [runId: string, stepKey: string, errorMsg: string, expectedProjectPath: string]; return: { success: boolean; error?: string } }
+  'db:post-process-mark-step-ok': { args: [runId: string, stepKey: string, expectedProjectPath: string]; return: { success: boolean; failure?: Failure } }
+  'db:post-process-mark-step-failed': { args: [runId: string, stepKey: string, errorMsg: string, expectedProjectPath: string]; return: { success: boolean; failure?: Failure } }
   'db:post-process-is-all-passed': { args: [sourceType: string, sourceId: string, expectedProjectPath: string]; return: boolean }
 
-  // 沿用旧表
-  'db:log-llm-call': { args: [call: Record<string, unknown>, expectedProjectPath: string]; return: { success: boolean } }
   'db:get-llm-stats': {
     args: [expectedProjectPath: string]
     return: {
@@ -1218,19 +1192,16 @@ export interface DatabaseChannels {
   'db:get-llm-history': { args: [limit: number | undefined, expectedProjectPath: string]; return: unknown[] }
 }
 
-// ===== 知识库频道 =====
 export interface KnowledgeBaseChannels {
-  'kb:import-document': { args: [grantId: string, expectedProjectPath: string]; return: { success: boolean; docId?: string; chunkCount?: number; error?: string; errorCode?: AppErrorCode } }
-  'kb:import-folder': { args: [grantId: string, expectedProjectPath: string]; return: { success: boolean; importedCount: number; failedFiles: string[]; error?: string; errorCode?: AppErrorCode } }
-  'kb:import-text': { args: [text: string, fileName: string, expectedProjectPath: string]; return: { success: boolean; docId?: string; chunkCount?: number; error?: string; errorCode?: AppErrorCode } }
-  'kb:import-planning-text': { args: [text: string, fileName: string, expectedProjectPath: string]; return: { success: boolean; docId?: string; chunkCount?: number; error?: string; errorCode?: AppErrorCode } }
+  'kb:import-text': { args: [text: string, fileName: string, expectedProjectPath: string]; return: { success: boolean; docId?: string; chunkCount?: number; error?: string; errorCode?: AppErrorCode; failure?: Failure } }
+  'kb:import-planning-text': { args: [text: string, fileName: string, expectedProjectPath: string]; return: { success: boolean; docId?: string; chunkCount?: number; error?: string; errorCode?: AppErrorCode; failure?: Failure } }
   'kb:import-reference-text': {
     args: [
       chapterNumber: number,
       runId: string,
       executionAuthority: ImportRunExecutionAuthority,
     ]
-    return: { success: boolean; docId?: string; chunkCount?: number; idempotent?: boolean; error?: string; errorCode?: AppErrorCode }
+    return: { success: boolean; docId?: string; chunkCount?: number; idempotent?: boolean; error?: string; errorCode?: AppErrorCode; failure?: Failure }
   }
   'kb:search': { args: [query: string, topK: number | undefined, expectedProjectPath: string]; return: AppResult<KnowledgeSearchHit[]> }
   'kb:search-writing-context': { args: [query: string, topK: number | undefined, expectedProjectPath: string]; return: AppResult<Array<{ text: string; score: number; fileName: string }>> }
@@ -1247,16 +1218,10 @@ export interface KnowledgeBaseChannels {
     args: [docId: string, expectedProjectPath: string]
     return: AppResult<{ success: boolean; docId?: string; chunkCount?: number; error?: string }>
   }
-  'kb:remove-document': { args: [docId: string, expectedProjectPath: string]; return: { success: boolean; error?: string } }
   'kb:clear-all': { args: [expectedProjectPath: string]; return: { success: boolean; error?: string } }
   'kb:stats': { args: [expectedProjectPath: string]; return: AppResult<{ documentCount: number; totalChunks: number; vectorDimension: number }> }
   'dialog:select-knowledge-files': { args: []; return: ExternalFileGrant[] | null }
-  'dialog:select-knowledge-folder': { args: []; return: ExternalDirectoryGrant | null }
   'kb:get-vectorless-count': { args: [expectedProjectPath: string]; return: AppResult<{ count: number }> }
-  /**
-   * This is a local status read only. It never sends text to an embedding
-   * provider; the renderer uses it to decide whether it may offer a rebuild.
-   */
   'kb:get-vector-rebuild-status': {
     args: [expectedProjectPath: string]
     return: AppResult<{
@@ -1267,10 +1232,9 @@ export interface KnowledgeBaseChannels {
       activeVectorDimension: number
     }>
   }
-  'kb:backfill-vectors': { args: [expectedProjectPath: string]; return: { success: boolean; processed: number; failed: number; error?: string; errorCode?: AppErrorCode } }
+  'kb:backfill-vectors': { args: [expectedProjectPath: string]; return: { success: boolean; processed: number; failed: number; error?: string; errorCode?: AppErrorCode; failure?: Failure } }
 }
 
-  // ===== 导入小说 =====
 export interface ImportChannels {
   'dialog:select-novel-files': {
     args: [request?: ImportPurpose | ImportNovelFileSelectionRequest, projectSession?: ProjectSessionContext]
@@ -1278,12 +1242,12 @@ export interface ImportChannels {
       success: boolean
       inspection?: ImportInspectionSummary
       preparation?: ImportRunPreparationResult
-      error?: string
+      failure?: Failure
+      locale?: ImportRunLocale
     } | null
   }
 }
 
-// ===== 章节生命周期 =====
 export interface ChapterLifecycleChannels {
   'chapter:delete-finalized': {
     args: [request: DeleteFinalizedChapterRequest, expectedProjectPath: string]
@@ -1299,14 +1263,12 @@ export interface ChapterLifecycleChannels {
   }
   'chapter:list-incomplete-deletions': {
     args: [expectedProjectPath: string]
-    return: { success: boolean; operations?: ChapterDeletionOperation[]; error?: string }
+    return: { success: boolean; operations?: ChapterDeletionOperation[]; failure?: Failure }
   }
-  /** 回收站：每次删除一项；拼不成一项的残缺数据列进 damaged，不让整个列表失败。 */
   'chapter:trash-list': {
     args: [expectedProjectPath: string]
     return: ChapterTrashListResult
   }
-  /** expectedMode 是列表给出的恢复方式；事务内复核，变了就返回 CHAPTER_RESTORE_MODE_CHANGED。 */
   'chapter:trash-restore': {
     args: [request: RestoreTrashedChapterRequest, expectedProjectPath: string]
     return: RestoreTrashedChapterResult
@@ -1321,24 +1283,22 @@ export interface ChapterLifecycleChannels {
   }
   'chapter:remove-replaced-knowledge': {
     args: [draftId: number, expectedProjectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: true } | { success: false; failure?: Failure; stepError?: string }
   }
   'chapter:remove-replaced-manuscripts': {
     args: [draftId: number, expectedProjectPath: string]
-    return: { success: boolean; error?: string }
+    return: { success: true } | { success: false; failure?: Failure; stepError?: string }
   }
   'chapter:replacement-impacts': {
     args: [expectedProjectPath: string]
-    return: { success: true; impacts: ReplacementImpact[] } | { success: false; error: string }
+    return: { success: true; impacts: ReplacementImpact[] } | { success: false; failure?: Failure }
   }
-  /** 定稿确认框的预览：这份打开着的重开稿按 content（作者将要定稿的正文，含未保存的修改）定稿后会造成的影响；不是打开着的重开稿时 impact 为 null。 */
   'chapter:replacement-impact-preview': {
     args: [draftId: number, content: string, expectedProjectPath: string]
-    return: { success: true; impact: ReplacementImpact | null } | { success: false; error: string }
+    return: { success: true; impact: ReplacementImpact | null } | { success: false; failure?: Failure }
   }
 }
 
-// ===== MCP =====
 export type MCPConnectionStatus = 'disconnected' | 'connecting' | 'connected' | 'error'
 
 export interface MCPServerSummary {
@@ -1378,26 +1338,23 @@ export type MCPConfigLoadResult =
 export type MCPConfigLoadResponse =
   | ({ status: 'missing'; servers: [] } & { success: true })
   | ({ status: 'loaded'; servers: MCPServerSummary[] } & { success: true })
-  | ({ status: 'error'; servers: []; error: string } & { success: false })
+  | ({ status: 'error'; servers: []; failure: Failure } & { success: false })
 
 export interface MCPChannels {
   'mcp:load-config': { args: []; return: MCPConfigLoadResponse }
-  'mcp:connect': { args: [serverId: string]; return: { success: boolean; error?: string } }
-  'mcp:disconnect': { args: [serverId: string]; return: { success: boolean; error?: string } }
-  'mcp:disconnect-all': { args: []; return: { success: boolean; error?: string } }
+  'mcp:connect': { args: [serverId: string]; return: { success: boolean; failure?: Failure } }
+  'mcp:disconnect': { args: [serverId: string]; return: { success: boolean; failure?: Failure } }
+  'mcp:disconnect-all': { args: []; return: { success: boolean; failure?: Failure } }
   'mcp:list-tools': { args: []; return: MCPToolDescription[] }
   'mcp:list-resources': { args: []; return: MCPResourceDescription[] }
-  'mcp:call-tool': { args: [serverId: string, toolName: string, args: Record<string, unknown>]; return: { success: boolean; content: string; error?: string } }
+  'mcp:call-tool': { args: [serverId: string, toolName: string, args: Record<string, unknown>]; return: { success: boolean; content: string; failure?: Failure } }
   'mcp:get-servers-status': { args: []; return: MCPServerStatus[] }
   'mcp:get-config-path': { args: []; return: string }
 }
 
-// ===== 合并所有频道 =====
-export type AllInvokeChannels = LegacyRosterGenerationChannels & CharacterAvatarChannels & CloudBackupChannels & GraphGenerationChannels & FinalizationGenerationChannels & EditorInlineGenerationChannels & ImportGenerationChannels & AgentGenerationChannels & ReviewRevisionGenerationInvokeChannels & FinalizedCharacterGenerationChannels & CharacterProposalChannels & GenerationOwnerChannels & StartupChannels & WindowChannels & OfficialHomepageChannels & ModelProviderResourceChannels & ConfigChannels & UpdateChannels & ProjectChannels & FileChannels & AppDataChannels & LLMChannels & DatabaseChannels & KnowledgeBaseChannels & ChapterLifecycleChannels & ImportChannels & MCPChannels
-export type AllEventChannels = GenerationOwnerEvents & UpdateStateEvents & WindowEvents
+export type AllInvokeChannels = LegacyRosterGenerationChannels & CharacterAvatarChannels & CloudBackupChannels & GraphGenerationChannels & FinalizationGenerationChannels & EditorInlineGenerationChannels & ImportGenerationChannels & ReviewRevisionGenerationInvokeChannels & FinalizedCharacterGenerationChannels & CharacterProposalChannels & GenerationOwnerChannels & StartupChannels & WindowChannels & OfficialHomepageChannels & UserSurveyChannels & ModelProviderResourceChannels & ConfigChannels & UpdateChannels & ProjectChannels & FileChannels & AppDataChannels & LLMChannels & DatabaseChannels & KnowledgeBaseChannels & ChapterLifecycleChannels & ImportChannels & MCPChannels & WritingStatsChannels & UsageStatsChannels & UnsavedEditsChannels
+export type AllEventChannels = GenerationOwnerEvents & UpdateStateEvents & WindowEvents & PortableExportEvents & WritingStatsEvents
 
-/** 提取 invoke 频道名 */
 export type InvokeChannel = keyof AllInvokeChannels
 
-/** 提取 event 频道名 */
 export type EventChannel = keyof AllEventChannels

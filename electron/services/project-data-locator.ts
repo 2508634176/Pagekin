@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { CANONICAL_PROJECT_DATABASE, CANONICAL_PROJECT_DIRECTORY, parseCanonicalProjectManifest } from '../../src/shared/project-format'
+import { runProjectSqliteJobInWorker, type ProjectSqliteWorkerOptions } from './project-sqlite-host'
 import { openProjectSqlite, verifyProjectSqlite, type SqliteContentIdentity } from './sqlite-project-migration'
 
 const admitted = new Map<string, { root: string; manifestHash: string }>()
@@ -32,16 +33,12 @@ function manifestState(projectPath: string) {
   }
   return { root, manifestHash: createHash('sha256').update(bytes).digest('hex') }
 }
-/** New-project creation checks the canonical identity, but grants no DB access. */
 export function getNewProjectDatabasePath(projectPath: string): string {
   const state = manifestState(projectPath)
   const file = path.join(state.root, CANONICAL_PROJECT_DATABASE)
   if (fs.existsSync(file)) throw new Error('PROJECT_DATABASE_ALREADY_EXISTS')
   return file
 }
-/** Admission always performs the real read-only SQLite verifier; shape-only
- * objects or a forged manifest cannot grant a business storage locator.
- */
 export function activateCanonicalProjectData(projectPath: string): string {
   const before = manifestState(projectPath)
   verifyProjectSqlite({ databasePath: path.join(before.root, CANONICAL_PROJECT_DATABASE) })
@@ -60,12 +57,19 @@ export function getProjectDataRoot(projectPath: string): string {
 export function getProjectDatabasePath(projectPath: string): string { return path.join(getProjectDataRoot(projectPath), CANONICAL_PROJECT_DATABASE) }
 export function deactivateProjectData(projectPath: string): void { admitted.delete(key(projectPath)) }
 
-/** Project open upgrades when needed and admits on that same verified pass. */
-export function openCanonicalProjectData(projectPath: string): SqliteContentIdentity {
-  const before = manifestState(projectPath)
-  const verified = openProjectSqlite({ databasePath: path.join(before.root, CANONICAL_PROJECT_DATABASE) })
+export interface VerifiedProjectData { manifest: ReturnType<typeof manifestState>; identity: SqliteContentIdentity; ledgerNeedsAdmission: boolean }
+
+export async function verifyCanonicalProjectData(projectPath: string, worker?: Partial<ProjectSqliteWorkerOptions>): Promise<VerifiedProjectData> {
+  const manifest = manifestState(projectPath)
+  const opened = await runProjectSqliteJobInWorker({ kind: 'open', databasePath: path.join(manifest.root, CANONICAL_PROJECT_DATABASE) }, worker)
+  return { manifest, ...opened }
+}
+
+export function openCanonicalProjectData(projectPath: string, verified?: VerifiedProjectData): SqliteContentIdentity {
+  const before = verified?.manifest ?? manifestState(projectPath)
+  const identity = verified?.identity ?? openProjectSqlite({ databasePath: path.join(before.root, CANONICAL_PROJECT_DATABASE) })
   const after = manifestState(projectPath)
   if (before.manifestHash !== after.manifestHash) throw new Error('PROJECT_MANIFEST_CHANGED')
   admitted.set(key(projectPath), before)
-  return verified
+  return identity
 }

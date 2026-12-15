@@ -340,8 +340,9 @@ export async function createProjectArchiveRoundtripFixture(): Promise<ProjectArc
   finally { sourceDatabase.close() }
 
   fs.mkdirSync(path.join(sourceStorage, 'prompts'))
-  fs.writeFileSync(path.join(sourceStorage, 'prompts', 'draft.json'), JSON.stringify({
+  fs.writeFileSync(path.join(sourceStorage, 'prompts', 'draft.zh-CN.json'), JSON.stringify({
     key: 'draft',
+    writingLanguage: 'zh-CN',
     content: '第21章必须承接伤势与旧车站车票。',
   }))
   fs.mkdirSync(path.join(sourceStorage, 'skills', 'roundtrip'), { recursive: true })

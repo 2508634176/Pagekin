@@ -89,9 +89,6 @@ function releaseSmokeModel(
     baseUrl: `vela-release-smoke://${token}`,
     apiKey: token,
     modelName,
-    // This test-only selector is accepted solely by the dual-gated provider
-    // in embedding.ts. It is deliberately excluded from the persisted model
-    // fingerprint so this smoke covers a real same-fingerprint dimension drift.
     releaseSmokeDimension: dimension,
   }
 }
@@ -101,8 +98,6 @@ function assertSmokeResult(condition: unknown, detail: string): asserts conditio
 }
 
 function reportReleaseVectorSmokeStage(stage: string): void {
-  // This is qualification-only diagnostics. Keep stdout reserved for the final
-  // evidence JSON and never include the one-time token or temporary paths.
   process.stderr.write(`[AI Novel release vector smoke] stage=${stage}\n`)
 }
 
@@ -110,11 +105,6 @@ function activeDimension(registry: Awaited<ReturnType<typeof getEmbeddingSpaces>
   return registry.spaces.find(space => space.generation === registry.activeGeneration)?.vectorDimension
 }
 
-/**
- * Runs inside the packaged Electron main process. It accepts no filesystem
- * arguments: both projects are newly created under os.tmpdir() and removed
- * after producing the in-memory evidence consumed by the installer gate.
- */
 export async function runReleaseVectorSmoke(token: string): Promise<ReleaseVectorSmokeEvidence> {
   const invocation = parseReleaseVectorSmokeInvocation(
     [`${RELEASE_SMOKE_ARGUMENT_PREFIX}${token}`],

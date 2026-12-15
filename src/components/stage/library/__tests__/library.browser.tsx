@@ -85,7 +85,6 @@ async function type(input: HTMLInputElement, value: string) {
 }
 
 beforeEach(async () => {
-  // 书房按桌面宽度排版。默认 414 宽的视口放不下，对话框关闭后焦点回到菜单按钮会横向滚动页面，晚到的滚动把刚打开的菜单关掉。
   await resizeViewport(1440, 900)
   invoke = vi.fn(async (channel: string) => {
     if (channel === 'project:peek-overview') return READY
@@ -125,12 +124,19 @@ describe('书房', () => {
     await mount()
     expect(host!.querySelector('h1')?.textContent).toBe('书架还是空的')
     expect([...host!.querySelectorAll('.pi-btn--primary')].map(element => element.textContent)).toEqual(['新建作品'])
-    expect(host!.textContent).toContain('还没有连接 AI 模型')
+    expect(host!.textContent).toContain('还没有配置 AI 模型')
 
     await click(button('新建作品'))
     expect(useLayoutStore.getState().newProjectOpen).toBe(true)
     await click(button('添加模型'))
-    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm' })
+    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: true })
+  })
+
+  it('有生成模型但没选默认时，「去设置」打开列表，好把现成的设为默认', async () => {
+    useLLMStore.setState({ loaded: true, defaultModelId: null, models: [{ id: 'flash', purposes: ['generation'] } as never] })
+    await mount()
+    await click(button('去设置'))
+    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'llm', addModelRequested: false })
   })
 
   it('最近项目还没读到时不显示空书房，只显示开始；读到空列表才是空书房', async () => {
@@ -242,7 +248,6 @@ describe('书房', () => {
   })
 
   it('窗口最窄 1024×640 时书房不横向溢出，书架菜单与确认框照常可用', async () => {
-    // 真实应用的最小窗口（electron/main.ts 的 minWidth、minHeight）。
     await resizeViewport(1024, 640)
     openCurrent()
     useProjectStore.setState({ recentProjects: [LIGHTHOUSE, ISLAND] })
@@ -307,13 +312,28 @@ describe('书房', () => {
     expect(useLayoutStore.getState().sidebarView).not.toBe('home')
   })
 
+  it('概览读不到时：预览指向「打开」按钮，当前作品没有这个按钮就不提它', async () => {
+    const answer = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) =>
+      channel === 'project:peek-overview' || channel === 'project:overview-current' ? { state: 'unavailable' } : answer(channel, ...args))
+    openCurrent()
+    useProjectStore.setState({ recentProjects: [LIGHTHOUSE, ISLAND] })
+    await mount()
+    const status = () => host!.querySelector('.stage-ov-status')?.textContent
+    expect(status()).toBe('暂时读不到这部作品的概览。')
+
+    await click(button('预览《雾岛》'))
+    expect(status()).toBe('暂时读不到这部作品的概览。点「打开」查看，打不开时会说明原因。')
+    expect(button('打开《雾岛》')).toBeTruthy()
+  })
+
   it('几章都在写时「继续写作」指向最后一章在写的；只有空稿的章不算开始', async () => {
     openCurrent()
     useProjectStore.setState({ recentProjects: [LIGHTHOUSE] })
     await mount()
     const session = { projectId: 'lighthouse', leaseId: 'lease-1', projectPath: LIGHTHOUSE.path }
     const draft = (chapterNumber: number, wordCount: number) => [{ id: chapterNumber * 10, chapterNumber, version: 1, status: 'draft', wordCount,
-      createdAt: '2026-10-13 20:00:00', updatedAt: '2026-10-13 20:00:00', source: 'write', filePath: `ai-novel://draft/${chapterNumber * 10}`, fileName: 'draft_v1.md' }]
+      createdAt: '2026-10-13 20:00:00', updatedAt: '2026-10-13 20:00:00', source: 'write' }]
     const architecture = { premise: true, characters: true, worldbuilding: true, synopsis: false }
     const primary = () => [...host!.querySelectorAll('.pi-btn--primary')].map(element => element.textContent)
 
@@ -351,12 +371,11 @@ describe('导入旧项目副本被拒时的提示', () => {
     })
   }
 
-  it('选的不是旧项目：说明原因和原文件没动，指向界面上真实存在的入口，不露错误码', async () => {
+  it('选的不是旧项目：说明原因，指向界面上真实存在的入口，不露错误码', async () => {
     answerImport(() => ({ state: 'blocked', code: 'LEGACY_IMPORT_NOT_LEGACY_PROJECT' }))
     const shown = await importAndReadNotice('导入旧项目副本')
     expect(shown).not.toContain('LEGACY_IMPORT')
-    expect(shown).toContain('没有导入，原文件没有改动。')
-    expect(shown).toContain('这个文件夹不是旧版项目')
+    expect(shown).toContain('这不是旧项目')
     for (const entry of ['小说拆解与仿写', '打开作品']) {
       expect(shown).toContain(`「${entry}」`)
       expect(button(entry), `界面上有「${entry}」按钮`).toBeTruthy()
@@ -368,10 +387,9 @@ describe('导入旧项目副本被拒时的提示', () => {
     answerImport(() => ({ state: 'blocked', code: 'LEGACY_IMPORT_NOT_LEGACY_PROJECT' }))
     const shown = await importAndReadNotice('Import an old project copy')
     expect(shown).not.toContain('LEGACY_IMPORT')
-    expect(shown).toContain('Nothing was imported. Your original files were not changed.')
-    expect(shown).toContain('This folder is not an old project')
+    expect(shown).toContain('This is not an old project')
     for (const entry of ['Novel breakdown & imitation', 'Open a book']) {
-      expect(shown).toContain(`“${entry}”`)
+      expect(shown).toContain(entry)
       expect(button(entry), `the "${entry}" button exists`).toBeTruthy()
     }
   })
@@ -380,15 +398,14 @@ describe('导入旧项目副本被拒时的提示', () => {
     answerImport(() => ({ state: 'blocked', code: 'LEGACY_IMPORT_IO_FAILED' }))
     const shown = await importAndReadNotice('导入旧项目副本')
     expect(shown).not.toContain('LEGACY_IMPORT')
-    expect(shown).toContain('没有导入，原文件没有改动。')
-    expect(shown).toContain('写入权限')
-    expect(shown).toContain('「导入旧项目副本」')
+    expect(shown).toContain('没导入，旧项目没动。')
+    expect(shown).toContain('磁盘空间和权限')
   })
 
   it('没登记的错误走兜底说明，异常里的路径不进界面', async () => {
     answerImport(() => { throw new Error("ENOENT: no such file or directory, lstat 'C:/Users/author/私人稿子'") })
     const thrown = await importAndReadNotice('导入旧项目副本')
-    expect(thrown).toContain('没有导入，原文件没有改动。')
+    expect(thrown).toContain('没导入，旧项目没动。')
     expect(thrown).not.toContain('私人稿子')
     expect(thrown).not.toContain('ENOENT')
   })
@@ -396,7 +413,7 @@ describe('导入旧项目副本被拒时的提示', () => {
   it('服务层放行的未知码也走兜底说明，不露码', async () => {
     answerImport(() => ({ state: 'blocked', code: 'PROJECT_MIGRATION_SOMETHING_NEW' }))
     const shown = await importAndReadNotice('导入旧项目副本')
-    expect(shown).toContain('没有导入，原文件没有改动。')
+    expect(shown).toContain('没导入，旧项目没动。')
     expect(shown).not.toContain('PROJECT_MIGRATION')
   })
 })

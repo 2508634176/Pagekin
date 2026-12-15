@@ -19,7 +19,6 @@ function snapshot<T>(store: StoreApi<T>): () => void {
 }
 const restores = [snapshot(useDraftStore), snapshot(useEditorStore), snapshot(useStageStore), snapshot(useProjectStore)]
 
-/** 主进程的草稿接口：每章一份草稿，按章设定返回前的延迟，或直接失败。 */
 function installDrafts(behavior: Record<number, { delayMs?: number; error?: string; empty?: boolean }>) {
   const invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
     if (channel === 'db:draft-list') {
@@ -83,7 +82,7 @@ describe('在新外壳里打开一章', () => {
   it('点「正文」时几章都在写：打开最后一章在写的，只有空稿的章不算', async () => {
     installDrafts({})
     const draft = (chapterNumber: number, wordCount: number) => [{ id: chapterNumber * 10 + 1, chapterNumber, version: 1, status: 'draft', wordCount,
-      createdAt: '2026-10-12 00:00:00', source: 'write', filePath: `ai-novel://draft/${chapterNumber * 10 + 1}`, fileName: 'draft_v1.md' }]
+      createdAt: '2026-10-12 00:00:00', source: 'write' }]
     useDraftStore.setState({ draftsByChapter: { 4: draft(4, 1800), 5: draft(5, 2400), 6: draft(6, 0) } as never, dataProjectSession: SESSION, loading: false })
     navigate({ kind: 'stage', stage: 'manuscript' })
     await vi.waitFor(() => expect(activeTab()?.chapterNumber).toBe(5))
@@ -94,7 +93,7 @@ describe('在新外壳里打开一章', () => {
     installDrafts({ 6: { error: '磁盘读取失败' } })
     const error = vi.spyOn(toast, 'error').mockImplementation(() => undefined)
     navigate({ kind: 'chapter', chapterNumber: 6 })
-    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('打开第 6 章失败：磁盘读取失败'))
+    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('打开第 6 章失败：出了意外问题，暂时说不清原因。请再试一次。'))
     expect(useEditorStore.getState().tabs).toEqual([])
   })
 
@@ -111,8 +110,11 @@ describe('在新外壳里打开一章', () => {
 
   it('草稿已按这次会话载入完时直接用 store 里的草稿，不再单独读', async () => {
     installDrafts({})
-    useDraftStore.setState({ dataProjectSession: SESSION, loading: false, draftsByChapter: { 4: [{ id: 41, chapterNumber: 4, version: 1, status: 'draft',
-      createdAt: '2026-10-12T00:00:00Z', source: 'write', fileName: 'draft_v1.md', filePath: 'ai-novel://draft/41' }] } })
+    useDraftStore.setState({ dataProjectSession: SESSION, loading: false, draftsByChapter: { 4: [{
+      id: 41, chapterNumber: 4, version: 1, status: 'draft', source: 'write', contentId: 41, wordCount: 1,
+      sourceDependencies: [], dependenciesStale: false, finalizationId: null,
+      createdAt: '2026-10-12T00:00:00Z', updatedAt: '2026-10-12T00:00:00Z',
+    }] } })
     navigate({ kind: 'chapter', chapterNumber: 4 })
     await vi.waitFor(() => expect(activeTab()?.chapterNumber).toBe(4))
     const invoke = (window as unknown as { aiNovelAPI: { invoke: ReturnType<typeof vi.fn> } }).aiNovelAPI.invoke

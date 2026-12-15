@@ -8,6 +8,7 @@ import { useLocaleStore } from '../../../stores/locale-store'
 import { useProjectStore } from '../../../stores/project-store'
 import { createChapterWorkflow, createRepairFinalizeWorkflow } from '../chapter-workflow'
 import { shown } from '../../../i18n/__tests__/shown-locale'
+import { shownFailure } from '../../../stores/__tests__/run-failure-expect'
 
 const postProcess = vi.hoisted(() => ({
   params: [] as Array<Record<string, unknown>>,
@@ -76,17 +77,16 @@ function postProcessStatus(characterOk = true, notesOk = true): PostProcessStatu
     allCriticalPassed: notesOk,
     steps: {
       chapter_notes: {
-        label: '章节要点', critical: true, ok: notesOk, lastAttemptAt: '', attemptCount: 1,
+        storedLabel: '章节要点', critical: true, ok: notesOk, lastAttemptAt: '', attemptCount: 1,
       },
       character_cards: {
-        label: '角色状态', critical: false, ok: characterOk, lastAttemptAt: '', attemptCount: 1,
+        storedLabel: '角色状态', critical: false, ok: characterOk, lastAttemptAt: '', attemptCount: 1,
         ...(!characterOk ? { error: '角色状态提取失败' } : {}),
       },
     },
   }
 }
 
-/** 上次后处理留下一个失败的角色状态步骤：整卡重试会选中它。其他通道不该被调用。 */
 function failedCharacterRun(channel: string) {
   if (channel === 'db:post-process-get-latest-run') {
     return { id: 9, triggerSourceType: 'chapter_finalize', triggerSourceId: '3', sourceLabel: '第3章定稿', allCriticalPassed: true, createdAt: '', updatedAt: '' }
@@ -108,11 +108,10 @@ afterEach(() => {
   postProcess.params.length = 0
   postProcess.execute.mockReset()
   useWorkflowStore.setState({
-    activeRuns: [], history: [], globalLogs: [], waitingRuns: {}, currentRun: null,
-    waitingForConfirm: false, waitingAfterStepIndex: -1,
+    activeRuns: [], history: [], globalLogs: [], waitingRuns: {},
   })
   vi.unstubAllGlobals()
-  useLocaleStore.setState({ locale: originalLocale })
+  useLocaleStore.setState({ locale: originalLocale, interfaceLocale: originalLocale })
   useProjectStore.setState({ currentProject: null })
 })
 
@@ -240,7 +239,7 @@ describe('createRepairFinalizeWorkflow', () => {
       const run = useWorkflowStore.getState().history.find(entry => entry.id === runId)
       expect(run).toMatchObject({ status: expectedStatus, steps: [{ status: expectedStatus }] })
       if (expectedStatus === 'failed') {
-        expect(run?.error).toContain('角色状态')
+        expect(shownFailure(run!)).toContain('角色状态')
         expect(completed).not.toHaveBeenCalled()
         expect(openResult).not.toHaveBeenCalled()
       } else {
@@ -252,12 +251,30 @@ describe('createRepairFinalizeWorkflow', () => {
     }
   })
 
+  it.each([
+    ['蓝图的章名清空了，传空', { title: '', characters: [] }, ''],
+    ['没有蓝图，用定稿时的章名', null, '定稿标题'],
+  ])('%s，不拿「第3章」当章名', async (_label, blueprint, chapterTitle) => {
+    useProjectStore.setState({ currentProject: { id: PROJECT_SESSION.projectId, name: 'Repair finalize', path: PROJECT_PATH, sessionLease: PROJECT_SESSION.leaseId } as never })
+    vi.stubGlobal('window', { aiNovelAPI: { invoke: vi.fn(async (channel: string) => {
+      switch (channel) {
+        case 'db:draft-get-finalized': return { id: 17 }
+        case 'db:draft-get-full': return { content: '已定稿正文' }
+        case 'db:continuity-read-source': return finalizedSource('已定稿正文')
+        case 'db:blueprint-get': return blueprint
+        default: return failedCharacterRun(channel)
+      }
+    }) } })
+    await createRepairFinalizeWorkflow(3, PROJECT_PATH, PROJECT_SESSION).steps[0].executor({} as never, context(), callbacks())
+    expect(postProcess.params[0]).toMatchObject({ chapterTitle })
+  })
+
   describe('#502 retry failed steps reruns only the steps a retry can change', () => {
     type Row = { stepKey: string; ok: boolean; errorMsg?: string }
     const statusOf = (rows: Row[]): PostProcessStatus => ({
       scope: 'chapter_3_finalize', sourceLabel: '第3章定稿', createdAt: '', updatedAt: '', allCriticalPassed: true,
       steps: Object.fromEntries(rows.map(row => [row.stepKey, {
-        label: row.stepKey, critical: false, ok: row.ok, lastAttemptAt: '', attemptCount: 1, ...(row.errorMsg ? { error: row.errorMsg } : {}),
+        storedLabel: row.stepKey, critical: false, ok: row.ok, lastAttemptAt: '', attemptCount: 1, ...(row.errorMsg ? { error: row.errorMsg } : {}),
       }])),
     })
 
@@ -352,8 +369,24 @@ describe('createRepairFinalizeWorkflow', () => {
         { stepKey: 'chapter_notes', ok: true },
         { stepKey: 'character_cards', ok: false, errorMsg: 'FINALIZATION_GENERATION_INCOMPLETE' },
         { stepKey: 'remove_replaced_knowledge', ok: false, errorMsg: 'FINALIZATION_REPLACED_KNOWLEDGE_NOT_REMOVED' },
-      ])).rejects.toThrow('remove_replaced_knowledge')
+      ])).rejects.toThrow('删除旧版本的知识库文档')
       expect(postProcess.params.map(params => params.stepKeys)).toEqual([['character_cards', 'remove_replaced_knowledge'], ['chapter_notes', 'character_cards']])
+    })
+
+    it('英文界面时落库的步骤在中文运行里修复失败：报错按中文步骤名列出', async () => {
+      const englishRow = { stepKey: 'kb_import', ok: false, errorMsg: '向量服务没有响应' }
+      postProcess.execute.mockResolvedValue({ ...statusOf([englishRow]), steps: { kb_import: { storedLabel: 'Import into knowledge base', critical: false, ok: false, lastAttemptAt: '', attemptCount: 2, error: '向量服务没有响应' } } })
+      await expect(retryCard([englishRow])).rejects.toThrow('后处理修复失败：导入知识库。')
+    })
+
+    it.each([
+      ['ja-JP', '日文步骤名与「、」', '後処理の修復に失敗しました（ナレッジベースに取り込む、章のプロット要点）。'],
+      ['en-US', '英文步骤名与逗号', 'Post-processing repair failed: Import into knowledge base, Chapter plot notes.'],
+    ] as const)('英文运行在 %s 界面修复失败时使用%s', async (interfaceLocale, _description, expected) => {
+      useLocaleStore.setState({ locale: 'en-US', interfaceLocale })
+      const rows = [{ stepKey: 'kb_import', ok: false, errorMsg: '向量服务没有响应' }, { stepKey: 'chapter_notes', ok: false, errorMsg: '模型长时间没有响应' }]
+      postProcess.execute.mockResolvedValue(statusOf(rows))
+      await expect(retryCard(rows)).rejects.toThrow(expected)
     })
 
     it('reruns only once: a second report that the notes no longer count is left for the author to retry', async () => {
@@ -366,7 +399,7 @@ describe('createRepairFinalizeWorkflow', () => {
         { stepKey: 'kb_import', ok: true },
         { stepKey: 'chapter_notes', ok: true },
         { stepKey: 'character_cards', ok: false, errorMsg: 'FINALIZATION_GENERATION_INCOMPLETE' },
-      ])).rejects.toThrow('character_cards')
+      ])).rejects.toThrow('角色状态更新')
       expect(postProcess.params.map(params => params.stepKeys)).toEqual([['character_cards'], ['chapter_notes', 'character_cards']])
     })
 
@@ -454,8 +487,7 @@ describe('createRepairFinalizeWorkflow', () => {
       uiLocale: 'en-US',
       title: 'Chapter 3 · Repair post-processing',
       steps: [{
-        name: 'Rebuild post-processing',
-        description: 'Regenerate chapter notes, continuity facts, and character state from the finalized manuscript',
+        name: { key: 'chapter.rebuild-post-process' },
       }],
       onComplete: { mode: 'open', message: 'Chapter 3 post-processing repair completed' },
     })
@@ -468,7 +500,7 @@ describe('createRepairFinalizeWorkflow', () => {
     }, { ...context(), uiLocale: workflow.uiLocale!, interfaceLocale: shown(workflow.uiLocale!) }, callbacks())
 
     expect(postProcess.params).toEqual([expect.objectContaining({
-      chapterTitle: 'Chapter 3',
+      chapterTitle: '定稿标题',
       sourceLabel: 'Chapter 3 finalized manuscript',
     })])
   })

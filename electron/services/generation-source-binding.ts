@@ -6,13 +6,14 @@ import type Database from 'better-sqlite3';
 import type { ModelExecutionLeaseReceipt } from '../../src/shared/ipc-channels';
 import type { ContextSnapshot, SourceRef } from '../../src/shared/source-ref';
 import { isContentHash } from '../../src/shared/source-ref';
+import { isValidPromptTemplate } from '../../src/shared/prompt-template-validity';
 import { inspectInstalledWritingSkill, WRITING_SKILL_STAGES, type InstalledWritingSkillBundle, type WritingSkillStage } from '../../src/shared/writing-skills';
 import { readInstalledWritingSkillBundle } from './writing-skill-package';
 import type { WritingLanguage } from '../../src/shared/writing-language';
 import { CURRENT_DRAFT_STATUS_SQL, WORKING_DRAFT_STATUSES } from '../../src/shared/draft-status';
 import type { RunBinding } from '../repositories/generation-run-repository';
 import type { GenerationAuthorInput, GenerationBatchIntent, MaterialBudget, MaterialDecisionIncludedSource, MaterialDecisionOmittedSource, MaterialDecisionReceipt } from '../../src/shared/generation-owner-contract';
-import { DEFAULT_CONTEXT_WINDOW_TOKENS, materialBudgetFrom, MATERIAL_BUDGET_WINDOW_SOURCES,MATERIAL_DECISION_CATEGORIES, MATERIAL_DECISION_MAX_INPUT_UNITS, MATERIAL_DECISION_MAX_SOURCES,
+import { DEFAULT_CONTEXT_WINDOW_TOKENS, materialBudgetFrom, MATERIAL_BUDGET_WINDOW_SOURCES,MATERIAL_DECISION_CATEGORIES, MATERIAL_DECISION_MAX_INPUT_UNITS,
     MATERIAL_DECISION_OMISSION_REASONS, MATERIAL_DECISION_RECEIPT_VERSION, MATERIAL_DECISION_SOURCE_ID,
     MATERIAL_DECISION_UNIT_METHOD_VERSION } from '../../src/shared/generation-owner-contract';
 import type { GenerationKnowledgeSnapshot } from '../../src/shared/generation-knowledge';
@@ -24,7 +25,7 @@ import type { AgentGenerationInput } from '../../src/shared/agent-generation';
 import { buildAgentGenerationContext, validateAgentGenerationInput } from './agent-generation-context';
 import type { ImportGenerationSlot } from '../../src/shared/import-generation';
 import { captureImportGenerationContext, importGenerationSlotKey } from './import-generation-source';
-import type { EditorInlineInput } from '../../src/shared/editor-inline-generation';
+import type { EditorInlineContext, EditorInlineInput } from '../../src/shared/editor-inline-generation';
 import { buildEditorInlineContext, validateEditorInlineInput, editorInlineTask } from './editor-inline-generation';
 import type { FinalizationGenerationContext, FinalizationGenerationSlot } from '../../src/shared/finalization-generation';
 import { captureFinalizationGenerationContext, finalizationSlotKey, finalizationGenerationTask } from './finalization-generation-source';
@@ -36,6 +37,7 @@ import { captureLegacyRosterGenerationContext, legacyRosterGenerationTask } from
 import { readPortableCurrentAuthority } from './portable-current-authority';
 import { currentCharacterProjection } from './current-character-projection';
 import { plotOutlinePolicy, plotOutlineExpected, plotOutlineConfirmedPrefix, type PlotOutlineSource } from '../../src/shared/plot-outline-contract';
+import { BLUEPRINT_BRIDGE_FIELDS } from '../../src/shared/blueprint-bridge-fields';
 export type SafeGenerationModelReceipt = Omit<ModelExecutionLeaseReceipt, 'leaseId' | 'createdAt' | 'expiresAt'>;
 export interface GenerationSourceBindingInput {
     plotOutlineSource?: PlotOutlineSource;
@@ -52,17 +54,15 @@ export interface GenerationSourceBindingInput {
     batchId?: string;
     batchIntent?: GenerationBatchIntent;
     knowledgeSnapshot?: GenerationKnowledgeSnapshot;
-    /** Injected only after the owner admits a main-issued finalized identity context. */
     finalizedCharacterContextHash?: string;
-    /** Main-issued inputs persisted so recovery can revalidate the original selection. */
     reviewRevisionContext?: ReviewRevisionContext;
-    /** Internal Agent admission input; never accepted through generic generation:begin. */
     agentInput?: AgentGenerationInput;
     agentSession?: { key: string; roundIndex: number };
     agentWorkflowRegistrationId?: string;
     importSlot?: ImportGenerationSlot;
     editorInlineInput?: EditorInlineInput;
-    /** Main freezes the initial identity for lost-response navigation across resume. */
+    editorInlineInputTokens?: number;
+    editorInlineContext?: EditorInlineContext;
     editorInlineOriginEpoch?: string;
     finalizationGenerationSlot?: FinalizationGenerationSlot;
     finalizationGenerationContext?: FinalizationGenerationContext;
@@ -74,10 +74,6 @@ export interface GenerationSourceBindingInput {
     modelReceipt: SafeGenerationModelReceipt;
     policy: Readonly<Record<string, unknown>>;
     outputContract: string | Readonly<Record<string, unknown>>;
-    /**
-     * S10B 章节材料准入裁决的脱敏收据。渲染层是唯一作者，主进程只校验形状、
-     * 原样冻进 sourceManifest，并把它的哈希折进 contextSnapshotHash。
-     */
     materialDecision?: MaterialDecisionReceipt;
 }
 export interface GenerationSourceBindingDependencies {
@@ -96,6 +92,12 @@ export interface GenerationSourceBindingResult {
     }[];
 }
 function fail(code: string): never { throw new Error(code); }
+export class GenerationPromptInvalidError extends Error {
+    constructor(readonly file: string) { super('GENERATION_PROMPT_INVALID'); }
+}
+function parsedPrompt(bytes: Buffer): { key?: unknown; writingLanguage?: unknown } | null {
+    try { return JSON.parse(bytes.toString('utf8')); } catch { return null; }
+}
 const hash = (text: string | Buffer) => createHash('sha256').update(text).digest('hex');
 function stable(value: unknown): string {
     const sorted = (v: unknown): unknown => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => a.localeCompare(b)).map(([k, item]) => [k, sorted(item)])) : v;
@@ -118,9 +120,7 @@ function safeMetadata(value: unknown): void {
             safeMetadata(entry);
         }
 }
-/** ai_sources 只给界面用；排除它，升级前开跑的任务才不会被判为来源已变。 */
 export const PROJECT_CORE_NON_SOURCE_COLUMNS = ['created_at', 'updated_at', 'character_states', 'plot_tree_snapshot', 'ai_sources'];
-// llama-server 不加 --alias 时，模型 id 就是模型文件路径。
 export function recordedModelName(modelName: string): string {
     return PRIVATE_PATH.test(modelName) || /^\/\//.test(modelName) ? modelName.split(/[\\/]/).filter(Boolean).pop() ?? '' : modelName;
 }
@@ -156,9 +156,13 @@ function readFile(root: string, relative: string, optional = false): Buffer | nu
     return fs.readFileSync(absolute);
 }
 function without(row: Record<string, unknown>, excluded: readonly string[]): Record<string, unknown> { return Object.fromEntries(Object.entries(row).filter(([key]) => !excluded.includes(key))); }
+const BRIDGE_COLUMNS: readonly string[] = BLUEPRINT_BRIDGE_FIELDS.map(({ column }) => column);
+function blueprintSource(row: Record<string, unknown>, excluded: readonly string[]): Record<string, unknown> {
+    return without(row, [...excluded, ...BRIDGE_COLUMNS.filter(column => row[column] === '')]);
+}
 function planningBlueprintText(db: Database.Database, chapter: number): string {
     const row = db.prepare('SELECT * FROM blueprints WHERE chapter_number=?').get(chapter) as Record<string, unknown> | undefined;
-    return stable(row ? without(row, ['created_at', 'updated_at', 'notes', 'notes_updated_at']) : null);
+    return stable(row ? blueprintSource(row, ['created_at', 'updated_at', 'notes', 'notes_updated_at']) : null);
 }
 export function planningBlueprintSourceHash(db: Database.Database, chapter: number): string {
     return hash(planningBlueprintText(db, chapter));
@@ -176,17 +180,10 @@ function freezeAuthorInputs(value: unknown): GenerationAuthorInput[] {
             fail('GENERATION_AUTHOR_INPUT_INVALID');
         ids.add(item.id);
         bytes += Buffer.byteLength(item.text, 'utf8');
-        if (bytes > 8 * 1024 * 1024) fail('GENERATION_AUTHOR_INPUT_TOO_LARGE');
+        if (bytes > 8 * 1024 * 1024) fail(item.id === 'review-revision-context' ? 'GENERATION_REVIEW_CONTEXT_TOO_LARGE' : 'GENERATION_AUTHOR_INPUT_TOO_LARGE');
         return { id: item.id, text: item.text };
     });
 }
-/**
- * 材料准入收据的边界检查（S10B 步骤 3）。
- *
- * 渲染层是收据的唯一作者，但主进程绝不因此免检：字段名、闭合枚举、来源身份、稳定排序、
- * 去重、容量与覆盖计数逐项闭合，越界一律 `GENERATION_MATERIAL_DECISION_INVALID`。
- * 脱敏来自有限来源 ID/枚举合同，不把“看起来像安全字符串”的正则当成隐私证明。
- */
 function decisionCount(value: unknown, minimum = 0, maximum = Number.MAX_SAFE_INTEGER): number {
     if (!Number.isSafeInteger(value) || (value as number) < minimum || (value as number) > maximum)
         fail('GENERATION_MATERIAL_DECISION_INVALID');
@@ -206,7 +203,7 @@ function decisionFields(value: unknown, allowed: readonly string[]): Record<stri
     return record;
 }
 function decisionSources(value: unknown, kind: 'included' | 'omitted'): (MaterialDecisionIncludedSource | MaterialDecisionOmittedSource)[] {
-    if (!Array.isArray(value) || value.length > MATERIAL_DECISION_MAX_SOURCES)
+    if (!Array.isArray(value))
         fail('GENERATION_MATERIAL_DECISION_INVALID');
     return value.map(entry => {
         const record = decisionFields(entry, kind === 'included'
@@ -290,8 +287,7 @@ function freezeMaterialDecision(value: unknown): MaterialDecisionReceipt {
     const admittedUnits = frozen.included.reduce((sum, item) => sum + item.units, 0);
     const disallowedIntersection = frozen.omitted.some(item => includedIdentities.includes(decisionIdentity(item))
         && item.reason !== 'locator-statement-not-evidence' && item.reason !== 'evidence-not-locatable');
-    if (frozen.included.length + frozen.omitted.length > MATERIAL_DECISION_MAX_SOURCES
-        || new Set(includedIdentities).size !== includedIdentities.length
+    if (new Set(includedIdentities).size !== includedIdentities.length
         || new Set(omittedEvents).size !== omittedEvents.length || disallowedIntersection
         || !isDeepStrictEqual(frozen.included, sortedIncluded) || !isDeepStrictEqual(frozen.omitted, sortedOmitted)
         || admittedUnits !== frozen.capacity.admittedUnits || admittedUnits > frozen.capacity.maxInputUnits
@@ -301,7 +297,6 @@ function freezeMaterialDecision(value: unknown): MaterialDecisionReceipt {
     safeMetadata(frozen);
     return JSON.parse(stable(frozen));
 }
-/** 只决定放多少章，绝不用来拒绝发送（ADR-0026）。 */
 function continuityInputTokens({ capabilityEvidence }: SafeGenerationModelReceipt): number {
     return materialBudgetFrom({ contextWindowTokens: capabilityEvidence.contextWindowTokens ?? DEFAULT_CONTEXT_WINDOW_TOKENS, contextWindowSource: 'default',
         reservedOutputTokens: capabilityEvidence.maxOutputTokens, safetyMarginTokens: MAIN_GENERATION_POLICY.safetyMarginTokens }).inputTokens;
@@ -335,6 +330,9 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
     if (input.promptKeys.some(key => !/^[A-Za-z0-9_-]{1,128}$/.test(key)) || input.skillStages.some(stage => !WRITING_SKILL_STAGES.includes(stage)))
         fail('GENERATION_ASSET_ID_INVALID');
     const dataVersion = deps.db.pragma('data_version', { simple: true }), changes = deps.db.prepare('SELECT total_changes()').pluck().get();
+    const frozenReview = input.reviewRevisionContext;
+    const reviewMaterials = frozenReview && captureReviewRevisionContext(deps.db, reviewRevisionRequest(frozenReview), input.projectId, frozenReview);
+    if (reviewMaterials && !isDeepStrictEqual(frozenReview, reviewMaterials.frozen)) fail('GENERATION_REVIEW_CONTEXT_CHANGED');
     const modelReceipt = modelProjection(input.modelReceipt, verbatimModelName);
     const materialDecision = input.materialDecision === undefined ? undefined : freezeMaterialDecision(input.materialDecision);
     if (materialDecision && !['chapter-draft', 'review-chapter', 'refine-draft', 'refine-from-review'].includes(input.operation))
@@ -348,9 +346,8 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
             fail('GENERATION_MATERIAL_DECISION_INVALID');
     }
     if (materialDecision && ['review-chapter', 'refine-draft', 'refine-from-review'].includes(input.operation)) {
-        const context = input.reviewRevisionContext;
+        const context = reviewMaterials?.materials;
         const reviewSourceId = context?.confirmation?.reviewSourceId;
-        // Historical confirmations had one author-category receipt. Preserve that frozen contract.
         const legacyConfirmation = input.operation === 'refine-from-review' && Number.isSafeInteger(reviewSourceId) && reviewSourceId! > 0
             && materialDecision.included.length === 1 && materialDecision.omitted.length === 0
             && materialDecision.included[0]!.sourceId === `review:confirmed:${reviewSourceId}`
@@ -382,7 +379,6 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
         add(`author-action:${item.id}`, 0, item.text, 'author-constraint', 'explicit immutable author input for this action; not a database or file identity');
     let graphContext: GraphGenerationContext | undefined;
     let legacyContext: LegacyRosterGenerationContext | undefined;
-    // SQLite supplies one read transaction; filesystem selections are read twice below.
     const facts = deps.db.transaction(() => {
         const raw = deps.db.prepare("SELECT * FROM project_core WHERE id='main'").get() as Record<string, unknown> | undefined;
         if (!raw)
@@ -401,13 +397,10 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
         }
         if (agentInput) {
             const blueprints = deps.db.prepare('SELECT * FROM blueprints ORDER BY chapter_number').all() as Record<string, unknown>[];
-            add('agent-blueprints:all', 0, stable(blueprints.map(row => without(row, ['created_at', 'updated_at', 'notes_updated_at']))), 'unconfirmed-continuity', 'actual author plans guarded across Agent tool confirmations');
+            add('agent-blueprints:all', 0, stable(blueprints.map(row => blueprintSource(row, ['created_at', 'updated_at', 'notes_updated_at']))), 'unconfirmed-continuity', 'actual author plans guarded across Agent tool confirmations');
         }
-        if (input.reviewRevisionContext) {
-            const currentContext = captureReviewRevisionContext(deps.db, reviewRevisionRequest(input.reviewRevisionContext), input.projectId, input.reviewRevisionContext.recheck?.version);
-            if (!isDeepStrictEqual(input.reviewRevisionContext, currentContext)) fail('GENERATION_REVIEW_CONTEXT_CHANGED');
-            add('review-revision-context', 0, JSON.stringify(currentContext), 'author-constraint', 'main-verified frozen manuscript, author decisions and review material');
-        }
+        if (reviewMaterials)
+            add('review-revision-context', 0, JSON.stringify(reviewMaterials.frozen), 'author-constraint', 'main-verified frozen manuscript, author decisions and review material');
         if (input.operation === 'chapter-draft') {
             add('characters:all', 0, stable(currentCharacterProjection(deps.db, input.projectId, transferAuthority?.originProjectId)), 'author-constraint', 'current structured character facts consumed by drafting');
             const relationships = deps.db.prepare('SELECT * FROM character_relationships ORDER BY relationship_id').all() as Record<string, unknown>[];
@@ -428,12 +421,11 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
             const row = deps.db.prepare('SELECT * FROM blueprints WHERE chapter_number=?').get(input.chapterNumber) as Record<string, unknown> | undefined;
             if (!row && !input.reviewRevisionContext && !input.finalizationGenerationSlot)
                 fail('GENERATION_CHAPTER_MISSING');
-            brief = row ? without(row, ['created_at', 'updated_at', 'notes', 'notes_updated_at']) : null;
+            brief = row ? blueprintSource(row, ['created_at', 'updated_at', 'notes', 'notes_updated_at']) : null;
             add(`blueprint:${input.chapterNumber}`, 0, stable(brief), 'author-constraint', 'selected chapter brief');
         }
         for (const chapter of blueprintChapters) {
             if (chapter === input.chapterNumber) continue;
-            // A requested empty slot is evidence too: later creation must invalidate this snapshot.
             add(`blueprint:${chapter}`, 0, planningBlueprintText(deps.db, chapter),
                 'author-constraint', 'explicit planning range; current row or absent slot');
         }
@@ -511,18 +503,22 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
         assets.push({ scope: 'builtin', identity: `prompt:${key}:${facts.language}`, hash: hash(builtin) });
         let selected: Buffer | null = null, scope = '';
         for (const [candidateScope, root] of [['project', deps.projectStorageRoot], ['global', deps.globalDataRoot]] as const) {
-            for (const relative of [`prompts/${key}.${facts.language}.json`, ...(facts.language === 'zh-CN' ? [`prompts/${key}.json`] : [])]) {
-                const bytes = observe(root, relative, true);
-                if (!selected && bytes) {
-                    const parsed = JSON.parse(bytes.toString('utf8'));
-                    if (parsed.key !== key || (parsed.writingLanguage ?? 'zh-CN') !== facts.language)
-                        fail('GENERATION_PROMPT_INVALID');
-                    selected = bytes;
-                    scope = candidateScope + ':' + relative;
-                }
+            const relative = `prompts/${key}.${facts.language}.json`;
+            const bytes = observe(root, relative, true);
+            if (bytes?.toString('utf8').trim()) {
+                const parsed = parsedPrompt(bytes);
+                if (!isValidPromptTemplate(parsed) || parsed.key !== key || parsed.writingLanguage !== facts.language)
+                    throw new GenerationPromptInvalidError(path.posix.basename(relative));
+                selected = bytes;
+                scope = candidateScope + ':' + relative;
             }
             if (selected)
                 break;
+            if (facts.language === 'zh-CN') {
+                const legacy = `prompts/${key}.json`;
+                if (observe(root, legacy, true)?.toString('utf8').trim())
+                    throw new GenerationPromptInvalidError(path.posix.basename(legacy));
+            }
         }
         if (selected)
             assets.push({ scope, identity: `prompt:${key}:${facts.language}`, hash: hash(selected) });
@@ -552,7 +548,6 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
         const text = scope === 'builtin' ? deps.readBuiltinSkill?.(name, facts.language) : observe(scope === 'project' ? deps.projectStorageRoot : deps.globalDataRoot, `skills/${name}/SKILL.md`)!.toString('utf8');
         if (!text)
             fail('GENERATION_SKILL_MISSING');
-        // 用户 Skill 按安装清单读附带文件，与设置页列表同一条判定；没有清单时只看 SKILL.md，与旧版逐字节一致。
         const bundle: InstalledWritingSkillBundle = scope === 'user'
             ? readInstalledWritingSkillBundle(relative => observe(deps.globalDataRoot, `skills/${name}/${relative}`, true))
             : { status: 'none' };
@@ -560,8 +555,6 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
             fail('GENERATION_SKILL_BUNDLE_DAMAGED');
         const inspected = inspectInstalledWritingSkill(text, bundle, name);
         const bundled = bundle.status === 'intact' ? bundle.files.flatMap(file => [file.path, file.content]) : [];
-        // Bundled skills are an existing product capability, selected through
-        // the trusted pure getter. External imports retain their stricter gate.
         if (scope !== 'builtin' && !inspected.compatible || !['bilingual', facts.language].includes(inspected.metadata.language))
             fail('GENERATION_SKILL_INCOMPATIBLE');
         skills.push({ stage, identity: id, hash: hash(bundled.length ? JSON.stringify([text, ...bundled]) : text) });
@@ -580,16 +573,17 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
     const plotOutlineSource = outlinePolicy ? input.plotOutlineSource ?? { version: 1 as const, core: facts.core as PlotOutlineSource['core'] } : undefined;
     if (plotOutlineSource && outlinePolicy) {
         const expected = plotOutlineExpected(plotOutlineSource);
-        // 冻结的来源开跑时已按当时的规则判过；重建时再按现行规则判，升级前的任务就连「来源是否未变」都比不了。续写与写回各自按现行规则拒绝。
         if (!input.plotOutlineSource) plotOutlineConfirmedPrefix(expected, outlinePolicy.range);
         add('plot-outline:origin', 0, stable(plotOutlineSource), 'author-constraint', 'main captured original project facts and synopsis for final outline compare-and-set');
     }
     const agentContext = agentInput && agentPrompt ? buildAgentGenerationContext(agentInput, facts.core, facts.language, agentPrompt.selected, agentPrompt.builtin) : undefined;
-    const editorInlineContext = editorInlineInput ? buildEditorInlineContext(editorInlineInput, facts.language, importPrompts.edit_selected_text!) : undefined;
+    const editorInlineContext = editorInlineInput ? buildEditorInlineContext(editorInlineInput, facts.language, importPrompts.edit_selected_text!, input.editorInlineInputTokens, input.editorInlineContext) : undefined;
     const finalizationContext = input.finalizationGenerationSlot ? captureFinalizationGenerationContext(deps.db, input.finalizationGenerationSlot, input, facts.language,
         importPrompts[input.finalizationGenerationSlot.stepKey === 'chapter_notes' ? 'generate_chapter_notes' : 'update_character_cards']!, input.finalizationGenerationContext) : undefined;
     if (finalizationContext) add('finalization-generation-context', 0, JSON.stringify(finalizationContext), 'finalized-fact', 'main captured finalization identity, original field baselines and selected prompt');
     if (editorInlineContext) add('editor-inline:author-draft', 0, JSON.stringify(editorInlineContext), 'author-constraint', 'explicit unsaved author manuscript and UTF16 selection; not a canonical document');
+    for (const block of editorInlineContext?.materials?.included ?? [])
+        add(`editor-context:${block.kind}`, 0, block.text, block.kind === 'characters' || block.kind === 'threads' ? 'unconfirmed-continuity' : 'author-constraint', 'chapter material frozen when the author started this editor run');
     const importContext = input.importSlot ? captureImportGenerationContext(deps.db, input.importSlot) : undefined;
     if (importContext) importContext.prompts = importPrompts;
     if (importContext) add(`import-manifest:${importGenerationSlotKey(importContext.slot)}`, 0, stable(importContext), 'unconfirmed-continuity', 'persisted reference import material for this exact checkpoint');
@@ -631,11 +625,8 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
             slot: 'unconfirmed-continuity', reason: 'restored portable receipt identity; not prose or execution authority' });
     }
     const contextSourcesHash = hash(stable(contextSources.map(({ ref, ...entry }) => ({ ...entry, ref: without(ref as unknown as Record<string, unknown>, ['epoch']) }))));
-    // S10B 步骤 3：准入裁决折进冻结上下文哈希。没有裁决时逐字节保持原来的口径，
-    // 避免改动无关操作的指纹；有裁决时同一份 source 集配上不同准入也必须
-    // 得到不同的 contextSnapshotId，恢复无法悄悄换一份材料裁决继续。
     const contextHash = materialDecisionHash ? hash(stable([contextSourcesHash, materialDecisionHash])) : contextSourcesHash;
-    const context: ContextSnapshot = { projectId: input.projectId, epoch: input.epoch, id: `context:${contextHash}`, hash: contextHash, ...(transferAuthority ? { transferAuthority } : {}), sources: contextSources, omissions: [], estimate: { methodVersion: 'utf8-bytes-v1', inputUnits: materials.reduce((sum, item) => sum + Buffer.byteLength(item.text), 0) } };
+    const context: ContextSnapshot = { projectId: input.projectId, epoch: input.epoch, id: `context:${contextHash}`, hash: contextHash, ...(transferAuthority ? { transferAuthority } : {}), sources: contextSources, omissions: (editorInlineContext?.materials?.omitted ?? []).map(item => ({ sourceId: `editor-context:${item.kind}`, reason: item.reason, required: false })), estimate: { methodVersion: 'utf8-bytes-v1', inputUnits: materials.reduce((sum, item) => sum + Buffer.byteLength(item.text), 0) } };
     const fingerprint = { chapterBriefHash: hash(stable(facts.brief)), authorGuidanceHash: hash(stable(authorInputs.length ? [facts.core, authorInputs] : facts.core)), dependencyHash: hash(stable(materials.filter(item => /^(draft|finalized):/.test(item.ref.sourceId)).map(item => ({ ...item.ref, epoch: undefined })))), contextSnapshotHash: contextHash, templateHash: hash(stable(assets)), skillSnapshotHash: hash(stable(skills)), modelLeaseRevision: hash(stable(modelReceipt)), policyHash: hash(stable(input.policy)), outputContractHash: hash(stable(input.outputContract)) };
     return { binding: { projectId: input.projectId, epoch: input.epoch, fingerprint, contextSnapshotId: context.id, sourceRefs: materials.map(item => item.ref), sourceManifest }, context, materials };
 }

@@ -141,11 +141,11 @@ describe('exportNovel project session ownership', () => {
       projectSession,
     )).resolves.toEqual({
       success: false,
-      error: 'Failed to write the exported file.',
+      error: 'Could not write the exported file. Try again.',
     })
     expect(addLog).toHaveBeenLastCalledWith(
       'error',
-      'Export failed: Failed to write the exported file.',
+      'Export failed: Could not write the exported file. Try again.',
       'en-US',
     )
   })
@@ -287,6 +287,8 @@ describe('exportNovel project session ownership', () => {
   it.each([
     { format: 'merged-md' as const, writingLanguage: 'zh-CN' as const, title: '起航', expectedHeading: '# 第1章 起航' },
     { format: 'split-md' as const, writingLanguage: 'zh-CN' as const, title: '起航', expectedHeading: '# 第1章 起航' },
+    { format: 'merged-md' as const, writingLanguage: 'zh-CN' as const, title: '', expectedHeading: '# 第1章' },
+    { format: 'split-md' as const, writingLanguage: 'en-US' as const, title: '', expectedHeading: '# Chapter 1' },
     { format: 'merged-md' as const, writingLanguage: 'en-US' as const, title: 'Departure', expectedHeading: '# Chapter 1 Departure' },
     { format: 'split-md' as const, writingLanguage: 'en-US' as const, title: 'Departure', expectedHeading: '# Chapter 1 Departure' },
   ])('$format 导出显示 $writingLanguage 项目的权威章标题', async ({

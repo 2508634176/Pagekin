@@ -8,7 +8,7 @@ import * as stage from './pages/stage.mjs'
 import { finalizeChapter } from './f491-scenarios.mjs'
 import { afterIpc, seedStageSample } from './scenarios.mjs'
 
-async function generate(page, fake, from, to) {
+export async function generate(page, fake, from, to) {
   const before = fake.chats.length
   await blueprint.generateRange(page, from, to)
   await runSheet.waitUntilOpen(page)
@@ -37,7 +37,7 @@ async function readProject(projectPath) {
 }
 
 export const PROPREL_SCENARIOS = {
-  'prop-rel-blueprint-relation': { model: true, shell: 'stage', setup: context => seedStageSample(context, { totalChapters: 16 }), run: async ({ page, fake, samplePath, shoot }) => {
+  'prop-rel-blueprint-relation': { model: true, setup: context => seedStageSample(context, { totalChapters: 16 }), run: async ({ page, fake, samplePath, shoot }) => {
     await blueprint.open(page)
     fake.replyDirectoryBlueprints(13)
     await generate(page, fake, 13, 14)
@@ -77,7 +77,7 @@ export const PROPREL_SCENARIOS = {
     await shoot('prop-rel-3-adopted')
     return measured
   } },
-  'prop-rel-stale': { model: true, shell: 'stage', setup: context => seedStageSample(context, { totalChapters: 16 }), run: async ({ app, page, fake, shoot }) => {
+  'prop-rel-stale': { model: true, setup: context => seedStageSample(context, { totalChapters: 16 }), run: async ({ app, page, fake, shoot }) => {
     await blueprint.open(page)
     fake.replyDirectoryBlueprints(13)
     await generate(page, fake, 13, 14)
@@ -98,7 +98,7 @@ export const PROPREL_SCENARIOS = {
     assert.equal(measured.listed, 0, '改过来源蓝图后不再出建议')
     return measured
   } },
-  'prop-rel-after-finalize': { model: true, shell: 'stage', setup: context => seedStageSample(context, { totalChapters: 16 }), run: async ({ page, fake, shoot }) => {
+  'prop-rel-after-finalize': { model: true, setup: context => seedStageSample(context, { totalChapters: 16 }), run: async ({ page, fake, shoot }) => {
     await blueprint.open(page)
     fake.replyDirectoryBlueprints(13)
     await generate(page, fake, 13, 14)

@@ -71,7 +71,7 @@ describe('Agent 主进程上下文与实际 SQLite 来源边界',()=>{
  })
  it('实际SQLite core与实际项目模板进入source hash，renderer editor上下文不替代core',()=>{
   const f=fixture()
-  put(f.deps.projectStorageRoot,'prompts/assistant_writing_identity.zh-CN.json',JSON.stringify({key:'assistant_writing_identity',content:'作者覆盖模板',systemRole:'作者角色'}))
+  put(f.deps.projectStorageRoot,'prompts/assistant_writing_identity.zh-CN.json',JSON.stringify({key:'assistant_writing_identity',writingLanguage:'zh-CN',content:'作者覆盖模板',systemRole:'作者角色'}))
   const result=f.build(), context=result.binding.sourceManifest.agentContext as AgentGenerationContext
   expect(context.initialMessages[0]!.content).toContain('作者覆盖模板')
   expect(context.initialMessages[0]!.content).toContain('作者全局指导')
@@ -83,7 +83,7 @@ describe('Agent 主进程上下文与实际 SQLite 来源边界',()=>{
  it.each(['core','template','tools','user'])('变化 %s 不继承旧来源指纹',kind=>{
   const f=fixture(), initial=f.build()
   if(kind==='core') f.db.exec("UPDATE project_core SET global_guidance='作者后来指导'")
-  if(kind==='template') put(f.deps.projectStorageRoot,'prompts/assistant_writing_identity.zh-CN.json',JSON.stringify({key:'assistant_writing_identity',content:'后来模板'}))
+  if(kind==='template') put(f.deps.projectStorageRoot,'prompts/assistant_writing_identity.zh-CN.json',JSON.stringify({key:'assistant_writing_identity',writingLanguage:'zh-CN',content:'后来模板'}))
   if(kind==='tools') f.input.agentInput!.tools[0]!.description='后来工具定义'
   if(kind==='user') f.input.agentInput!.userMessage='另一作者指令'
   expect(compareGenerationSourceBindings(initial.binding,f.build().binding)).toBe(false)

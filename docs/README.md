@@ -1,22 +1,28 @@
 # 项目文档导航
 
-本目录保存用户说明、领域规则、架构决定和开发证据。桌面版本为 `1.2.0-Preview`，属于公开测试。插件独立发布，不使用桌面版本号。
+本目录保存用户说明、领域规则、架构决定和开发证据。桌面版的当前版本和安装包见[最新发行页](https://github.com/EthanYoQ/Pagekin/releases/latest)。插件独立发布，使用自己的版本号。
 
 ## 先找到需要的文档
 
 - [中文使用说明](../README.md)介绍安装、写作、模型配置、旧项目导入和备份。[中文副本](../README_zh.md)保持相同内容。
 
+- [使用指南](guide/)分四篇：功能（[中文](guide/features.zh.md)、[English](guide/features.en.md)）、安装（[中文](guide/install.zh.md)、[English](guide/install.en.md)）、模型（[中文](guide/models.zh.md)、[English](guide/models.en.md)）、数据与常见问题（[中文](guide/faq.zh.md)、[English](guide/faq.en.md)）。
+
 - [English user guide](../README_en.md) covers the same desktop behavior in English.
 
-- [Preview 更新说明](../.release/notes/v1.2.0-Preview.md)列出本次用户可见变化。精确发布资产以对应 Release 为准。
+- [1.2.0 预览版更新说明](../.release/notes/v1.2.0-Preview.md)记录该历史版本的变化。
 
 - [产品领域词汇](product-domain.md)定义项目事实、草稿、定稿、恢复候选和更新行为。
 
-- [品牌包](brand/README.md)汇总书童的名称、Logo、配色、字体和设计稿。
+- [设计规则](../DESIGN.md)说明书童的界面该长什么样、为什么。改界面、样式、文案或动效之前先读它，改动要遵守它。
+
+- [品牌包](brand/README.md)列出书童的名称、Logo、图标文件、完整令牌表和设计稿。
 
 - [架构决定记录](adr/)保存难以逆转的设计决定。新决定必须说明取代范围。
 
 - [Agent 执行规则](agents/)介绍任务分流、Issue 标签、领域文档和开发协作。
+
+- [实现说明](agents/implementation-notes.md)按子系统记录代码为什么这么写、改了会出什么事，并收录内部脚本的用法。代码里不写说明性注释，原因写在这里或 ADR。
 
 - [实施计划](plans/)保存受审范围、依赖和验收条件。冻结文件中的旧状态不代表当前进度。
 

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -17,6 +17,7 @@ import {
   createOfficialUpdatePlan,
   normalizeFinalReleaseTag,
   parseWindowsInAppUpdateE2eCli,
+  waitForChild,
 } from '../windows-in-app-update-e2e.mjs'
 
 const temporaryRoots: string[] = []
@@ -122,13 +123,13 @@ function fixtureFetcher(fromTag: string, expectedTag: string, options: { latestT
     const value = String(url)
     requests.push(value)
     authorizations.push(`${new URL(value).host} ${new Headers(init?.headers).get('authorization') ?? '(none)'}`)
-    if (value === 'https://api.github.com/repos/EthanYoQ/AI-Novel-Writer/releases/latest') {
+    if (value === 'https://api.github.com/repos/EthanYoQ/Pagekin/releases/latest') {
       return response({ ...expected.release, tag_name: latestTag })
     }
-    if (value === `https://api.github.com/repos/EthanYoQ/AI-Novel-Writer/releases/tags/${fromTag}`) {
+    if (value === `https://api.github.com/repos/EthanYoQ/Pagekin/releases/tags/${fromTag}`) {
       return response(from.release)
     }
-    if (value === `https://api.github.com/repos/EthanYoQ/AI-Novel-Writer/releases/tags/${expectedTag}`) {
+    if (value === `https://api.github.com/repos/EthanYoQ/Pagekin/releases/tags/${expectedTag}`) {
       return response(expected.release)
     }
     const bytes = from.files.get(value) ?? expected.files.get(value)
@@ -187,7 +188,7 @@ describe('Windows official in-app update E2E contract', () => {
   })
 
   it('pins the official repository and accepts final semantic release tags only', () => {
-    expect(OFFICIAL_UPDATE_REPOSITORY).toEqual({ owner: 'EthanYoQ', repo: 'AI-Novel-Writer' })
+    expect(OFFICIAL_UPDATE_REPOSITORY).toEqual({ owner: 'EthanYoQ', repo: 'Pagekin' })
     expect(normalizeFinalReleaseTag('v0.5.2', 'from_tag')).toBe('v0.5.2')
     expect(normalizeFinalReleaseTag('0.6.0', 'expected_tag')).toBe('v0.6.0')
 
@@ -217,11 +218,11 @@ describe('Windows official in-app update E2E contract', () => {
     expect(plan.expected.assets.installer.name).toBe('ai-novel-writer-setup-0.6.0.exe')
     expect(readFileSync(join(evidenceRoot, 'release-plan.json'), 'utf8')).toContain('sha256:')
     expect(requests).toEqual(expect.arrayContaining([
-      'https://api.github.com/repos/EthanYoQ/AI-Novel-Writer/releases/latest',
-      'https://api.github.com/repos/EthanYoQ/AI-Novel-Writer/releases/tags/v0.5.2',
-      'https://api.github.com/repos/EthanYoQ/AI-Novel-Writer/releases/tags/v0.6.0',
+      'https://api.github.com/repos/EthanYoQ/Pagekin/releases/latest',
+      'https://api.github.com/repos/EthanYoQ/Pagekin/releases/tags/v0.5.2',
+      'https://api.github.com/repos/EthanYoQ/Pagekin/releases/tags/v0.6.0',
     ]))
-    expect(requests.every(url => url.includes('EthanYoQ/AI-Novel-Writer') || url.startsWith('https://downloads.example.test/'))).toBe(true)
+    expect(requests.every(url => url.includes('EthanYoQ/Pagekin') || url.startsWith('https://downloads.example.test/'))).toBe(true)
   })
 
   it('authenticates only GitHub API metadata requests and downloads assets anonymously', async () => {
@@ -279,6 +280,19 @@ describe('Windows official in-app update E2E contract', () => {
       { command: "'powershell.exe'", env: 'childProcessEnvironment' },
       { command: 'process.execPath', env: 'childProcessEnvironment' },
     ])
+  })
+
+  it('resolves waitForChild even when the launch gate process already exited', async () => {
+    const exited = spawn(process.execPath, ['-e', 'process.exitCode = 7'], { stdio: 'ignore' })
+    await new Promise<void>((resolvePromise, rejectPromise) => {
+      exited.once('exit', () => resolvePromise())
+      exited.once('error', rejectPromise)
+    })
+    expect(exited.exitCode).toBe(7)
+    await expect(waitForChild(exited)).resolves.toEqual({ code: 7, signal: null })
+
+    const live = spawn(process.execPath, ['-e', 'setTimeout(() => { process.exitCode = 3 }, 25)'], { stdio: 'ignore' })
+    await expect(waitForChild(live)).resolves.toEqual({ code: 3, signal: null })
   })
 
   it('rejects a non-latest expected tag and any mismatched GitHub asset digest', async () => {
@@ -376,7 +390,7 @@ describe('Windows official in-app update E2E contract', () => {
     expect(workflow).toContain('v0.6.0')
 
     expect(powershell).toContain('smoke-win-installer.ps1')
-    expect(powershell).toContain('monitor-win-release-gate.ps1')
+    expect(orchestration).toContain('monitor-win-release-gate.ps1')
     expect(powershell).toContain('AI_NOVEL_VELA_HOME')
     expect(powershell).toContain('Get-FileHash')
     expect(powershell).toContain('--remote-debugging-port')

@@ -133,20 +133,11 @@ describe('RevisionRepository.replacePending', () => {
   })
 
   it('creates the replacement and discards every previous pending revision in one transaction', () => {
-    const first = RevisionRepository.create({
-      baseDraftId: 1,
-      revisionType: 'refine',
-      content: '旧修订一',
-      wordCount: 5,
-      expectedSource,
-    })
-    const second = RevisionRepository.create({
-      baseDraftId: 1,
-      revisionType: 'review-fix',
-      content: '旧修订二',
-      wordCount: 5,
-      expectedSource,
-    })
+    const insertOldPending = (revisionIndex: number, content: string) => ({ id: Number(db.prepare(`INSERT INTO revisions
+      (base_draft_id, revision_index, revision_type, content_id, word_count) VALUES (1, ?, 'refine', ?, 5)`)
+      .run(revisionIndex, ContentRepository.create(content)).lastInsertRowid) })
+    const first = insertOldPending(1, '旧修订一')
+    const second = insertOldPending(2, '旧修订二')
 
     const replacement = RevisionRepository.replacePending({
       baseDraftId: 1,
@@ -167,7 +158,7 @@ describe('RevisionRepository.replacePending', () => {
   })
 
   it('rolls back discards and content allocation when replacement creation fails', () => {
-    const original = RevisionRepository.create({
+    const original = RevisionRepository.replacePending({
       baseDraftId: 1,
       revisionType: 'refine',
       content: '仍需保留的修订',
@@ -209,7 +200,7 @@ describe('RevisionRepository.mergeIntoDraft', () => {
   }
 
   it('atomically persists the merged body, revised status, and revision relationship', () => {
-    const revision = RevisionRepository.create({
+    const revision = RevisionRepository.replacePending({
       baseDraftId: 1,
       revisionType: 'refine',
       content: 'AI 修订候选',
@@ -248,7 +239,7 @@ describe('RevisionRepository.mergeIntoDraft', () => {
     ['草稿状态写入', 'drafts_all'],
     ['修订关系写入', 'revisions'],
   ])('rolls back every fact when %s fails', (_label, table) => {
-    const revision = RevisionRepository.create({
+    const revision = RevisionRepository.replacePending({
       baseDraftId: 1,
       revisionType: 'refine',
       content: 'AI 修订候选',
@@ -274,7 +265,7 @@ describe('RevisionRepository.mergeIntoDraft', () => {
   })
 
   it('returns the same read-back result after a lost receipt without writing again', () => {
-    const revision = RevisionRepository.create({
+    const revision = RevisionRepository.replacePending({
       baseDraftId: 1,
       revisionType: 'refine',
       content: 'AI 修订候选',
@@ -301,7 +292,7 @@ describe('RevisionRepository.mergeIntoDraft', () => {
   })
 
   it('rejects a stale base, foreign revision, and finalized target without changing data', () => {
-    const revision = RevisionRepository.create({
+    const revision = RevisionRepository.replacePending({
       baseDraftId: 1,
       revisionType: 'refine',
       content: 'AI 修订候选',
@@ -333,7 +324,7 @@ describe('RevisionRepository.mergeIntoDraft', () => {
   })
 
   it('reports missing and already-handled revisions with stable codes (#474)', () => {
-    const revision = RevisionRepository.create({
+    const revision = RevisionRepository.replacePending({
       baseDraftId: 1,
       revisionType: 'refine',
       content: 'AI 修订候选',
@@ -348,7 +339,7 @@ describe('RevisionRepository.mergeIntoDraft', () => {
   })
 
   it('rejects rebasing an old revision onto a newly saved draft even when the renderer calls that body expected', () => {
-    const revision = RevisionRepository.create({
+    const revision = RevisionRepository.replacePending({
       baseDraftId: 1,
       revisionType: 'refine',
       content: '基于 A 的 AI 修订候选',

@@ -31,7 +31,7 @@ const cleanup: (() => void)[] = []
 afterEach(() => { for (const dispose of cleanup.splice(0)) dispose(); vi.restoreAllMocks() })
 const prose = '林岚走进了北塔。'
 
-function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], options: { content?: string; writingLanguage?: 'en-US'; builtinPrompts?: boolean; seed?: (db: import('better-sqlite3').Database) => void; transferOrigin?: () => string | undefined; secondCharacter?: boolean } = {}) {
+function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], options: { content?: string; chapterTitle?: string; writingLanguage?: 'en-US'; builtinPrompts?: boolean; seed?: (db: import('better-sqlite3').Database) => void; transferOrigin?: () => string | undefined; secondCharacter?: boolean; model?: Partial<ModelProfile> } = {}) {
   const content = options.content ?? prose
   const base = path.resolve('.runtime/.cache/novel-quality-modernization/finalization-generation-tests')
   fs.mkdirSync(base, { recursive: true })
@@ -43,13 +43,13 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], option
   if (options.secondCharacter) db.exec("INSERT INTO characters(name,character_id,cs_provenance) VALUES('沈砚','character-shen','{}')")
   db.exec("INSERT INTO project_core(id,project_name) VALUES('main','合成定稿'); INSERT INTO blueprints(chapter_number,title) VALUES(1,'北塔'); INSERT INTO contents(id,body) VALUES(1,'旧稿'); INSERT INTO drafts_all(id,chapter_number,version,status,content_id,word_count) VALUES(1,1,1,'draft',1,2)")
   if (options.writingLanguage) db.prepare("UPDATE project_core SET writing_language=? WHERE id='main'").run(options.writingLanguage)
-  FinalizationRepository.commit({ finalizationId: 'finalized-1', draftId: 1, chapterNumber: 1, chapterTitle: '北塔',
+  FinalizationRepository.commit({ finalizationId: 'finalized-1', draftId: 1, chapterNumber: 1, chapterTitle: options.chapterTitle ?? '北塔',
     content, contentHash: textHash(content), contentRevision: 1, targetFileName: '第一章.txt' })
   const characterId = db.prepare("SELECT character_id FROM characters WHERE name='林岚'").pluck().get() as string
   options.seed?.(db)
   const model: ModelProfile = { id: 'synthetic', name: '合成模型', provider: 'openai', protocol: 'openai', modelName: 'gpt-4.1',
     apiKey: 'synthetic-fixture-key', baseUrl: 'https://api.openai.com/v1', temperature: 0.7, maxTokens: 2048, purposes: ['generation'],
-    capabilities: { contextWindowTokens: 32768, maxOutputTokens: 2048, reasoning: false, structuredOutput: true, usage: true } }
+    capabilities: { contextWindowTokens: 32768, maxOutputTokens: 2048, reasoning: false, structuredOutput: true, usage: true }, ...options.model }
   const response = (updates = [{ characterId, currentState: { location: '北塔' }, evidence: { start: 0, end: content.length, text: content } }]) => JSON.stringify({ updates })
   const dispatchSpy = vi.fn<GenerationRunServiceDependencies['dispatch']>(dispatch ?? (async (_request, options) => {
     options.onVisible({ kind: 'delta', text: response() }); return { finishReason: 'stop', usage: null }
@@ -57,8 +57,12 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], option
   const deps = { db, projectStorageRoot: root, globalDataRoot: root, readBuiltinPrompt: (key: string) => JSON.stringify(options.builtinPrompts
     ? getBuiltinPromptTemplate(key, options.writingLanguage ?? 'zh-CN')
     : {key,systemRole:'合成定稿编辑',content:'正文：{{chapter_content}} 角色：{{existing_cards_json}}'}) }
-  // 「synthetic-b」是作者换上的第二个分工模型，其余 id 都按原夹具模型处理。
-  const byId = (id: string): ModelProfile => id === 'synthetic-b' ? { ...model, id, name: '合成模型 B', modelName: 'gpt-4.1-mini' } : model
+  const removedModels = new Set<string>()
+  let modelSettingsReadable = true
+  const byId = (id: string): ModelProfile | null => {
+    if (!modelSettingsReadable) throw new Error('LLM_MODEL_CONFIG_CORRUPT')
+    return removedModels.has(id) ? null : id === 'synthetic-b' ? { ...model, id, name: '合成模型 B', modelName: 'gpt-4.1-mini' } : model
+  }
   let current = true
   const makeOwner = (epoch: string) => createMainGenerationOwner({ database: db, projectId: 'project', epoch,
     assertCurrent: () => { if (!current) throw new Error('GENERATION_EPOCH_STALE') },
@@ -85,7 +89,7 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], option
     const receipt = await owner.execute({ handle: view.handle, invocationNonce: 'extract-1', task })
     return { handle: view.handle, artifact: artifactOf(receipt), contextId: prepared.contextId }
   }
-  return { owner, get db(){return db}, reopen, selection, prepared, characterId, dispatch: dispatchSpy, response, run, task, artifactOf, invalidate: () => { current = false } }
+  return { owner, get db(){return db}, reopen, selection, prepared, characterId, dispatch: dispatchSpy, response, run, task, artifactOf, removeModel: (id: string) => { removedModels.add(id) }, restoreModel: (id: string) => { removedModels.delete(id) }, setModelSettingsReadable: (readable: boolean) => { modelSettingsReadable = readable }, invalidate: () => { current = false } }
 }
 
 it('准备fixture：实际outbox和冻结角色来源，不调用模型',()=>{
@@ -119,10 +123,23 @@ it.each([undefined, 'en-US'] as const)('notes源文支持合同随完整冻结�
   expect(prompt).toContain(writingLanguage ? 'Leave a section empty or omit it when the manuscript states no corresponding fact' : '栏目没有对应的明示事实时可留空或省略')
   expect(prompt).toContain(writingLanguage ? 'Co-occurrence does not establish ownership, causation, responsibility, or narrative purpose' : '共现不构成归属、因果、责任或叙事用途的依据')
   expect(prompt).toContain(writingLanguage ? 'Preserve the original predicates and modality where possible' : '尽量保留原文谓词和模态')
-  // Deterministic output proves the existing save path only, not model interpretation.
   expect(f.owner.commitFinalizationGeneration({ handle: recovery.view.handle, artifact: f.artifactOf(receipt) })).toMatchObject({ chapterNotes: notes })
   expect(f.db.prepare('SELECT content_snapshot FROM finalization_outbox').pluck().get()).toBe(content)
   expect(f.dispatch).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  ['中文', undefined, '', /^第1章 *$/mu],
+  ['中文', undefined, '北塔', /^第1章 北塔$/mu],
+  ['英文', 'en-US', '', /^Chapter 1 *$/mu],
+  ['英文', 'en-US', 'North Tower', /^Chapter 1 North Tower$/mu],
+] as const)('章节要点提示词的章头（%s，%s，章名「%s」）：没有章名时只写章号，不留标点', async (_label, writingLanguage, chapterTitle, heading) => {
+  const f = fixture(async (_request, options) => {
+    options.onVisible({ kind: 'delta', text: '# 要点' }); return { finishReason: 'stop', usage: null }
+  }, { writingLanguage, chapterTitle, builtinPrompts: true })
+  const recovery = f.owner.beginFinalizationGeneration({ slot: { source: f.prepared.context.source, stepKey: 'chapter_notes' }, modelId: 'synthetic' })
+  await f.owner.executeFinalizationGeneration({ handle: recovery.view.handle })
+  expect(lastUserMessage(f.dispatch.mock.calls[0]![0])).toMatch(heading)
 })
 
 it('notes提交和重开回读保留长事实末尾更正，不重算原ACK或覆盖作者后改', async () => {
@@ -184,7 +201,6 @@ it('characters原ACK跨重开保持计数，作者后改不被回读覆盖',asyn
 })
 it('恢复副本重新定稿：经验证origin epoch的derived字段被当前项目推进，无授权仍source-conflict',async()=>{
  const seed=(db:import('better-sqlite3').Database)=>{
-  // 原项目在 generation 0 派生；恢复副本复制同一计数器，重新定稿后绑定更大的 generation。
   db.exec("UPDATE continuity_projection_meta SET generation=generation+1 WHERE id='main'; UPDATE summary_snapshots_all SET projection_generation=(SELECT generation FROM continuity_projection_meta WHERE id='main') WHERE draft_id=1")
   const generation=db.prepare("SELECT generation FROM continuity_projection_meta WHERE id='main'").pluck().get() as number
   const source={draftId:1,finalizationId:'origin-finalized-1',chapterNumber:1,contentHash:textHash('原项目定稿')}
@@ -434,7 +450,6 @@ it('characters连续三次坏JSON封顶，重开保留三候选不再请求',asy
  expect(f.db.prepare('SELECT invocation_nonce FROM generation_attempts ORDER BY rowid').pluck().all()).toEqual(['finalization:0','finalization:1','finalization:2'])
  const next=f.reopen(),cached=await next.executeFinalizationGeneration({handle})
  expect(cached.run.artifacts).toEqual(result.run.artifacts)
- // #552：提交时坏 JSON 也报合同码，后处理面板才能给出说明，而不是露出 SyntaxError 原文。
  expect(()=>next.commitFinalizationGeneration({handle,artifact:f.artifactOf(cached)})).toThrow(/^FINALIZED_CHARACTER_UPDATES_INVALID$/)
  expect(next.readFinalizationGeneration({slot})?.effect).toBeUndefined()
  expect(f.dispatch).toHaveBeenCalledTimes(3)
@@ -486,7 +501,6 @@ it.each(['same-project', 'authorized-origin', 'unknown-origin'] as const)('cards
    currentState: { recentEvents: '撤回核查安排，等待新的通行许可。' }, evidence: { text: '林岚撤回先前核查安排，等待新的通行许可。' } }] }) })
   return { finishReason: 'stop', usage: null }
  }, { content, transferOrigin: () => authorized ? 'origin-project' : undefined, seed: db => {
-  // C17-B shape: prior revision 3 / generation 2, new revision 4 / generation 3.
   db.exec("UPDATE drafts_all SET version=4 WHERE id=1; UPDATE continuity_projection_meta SET generation=3 WHERE id='main'; UPDATE summary_snapshots_all SET projection_generation=3 WHERE draft_id=1")
   const provenance = { recentEvents: { kind: 'derived', source: { draftId: 3, chapterNumber: 1, finalizationId: 'previous-finalization', contentHash: textHash('previous prose') }, revision: 3,
    sourceOrder: { continuityEpoch: `${origin === 'same-project' ? 'project' : 'origin-project'}:2`, chapterNumber: 1, authoritativeFinalizationRevision: 3 } },
@@ -507,7 +521,6 @@ it.each(['same-project', 'authorized-origin', 'unknown-origin'] as const)('cards
  expect(f.owner.readFinalizationGeneration({ slot })?.context.identity).toEqual(frozen)
  expect(frozen.characters[0]!.fields).toContainEqual(expect.objectContaining({ field: 'recentEvents', value: previous, revision: 3 }))
  const request = { handle: recovery.view.handle, artifact: f.artifactOf(receipt) }
- // Filtering the prompt must not erase the old comparison baseline or bypass a concurrent author edit.
  f.db.prepare('UPDATE characters SET cs_recent_events=? WHERE character_id=?').run('作者运行中修改', f.characterId)
  expect(() => f.owner.commitFinalizationGeneration(request)).toThrow(origin === 'unknown-origin' ? 'FINALIZED_CHARACTER_SOURCE_CONFLICT' : 'FINALIZED_CHARACTER_FIELD_CONFLICT')
  f.db.prepare('UPDATE characters SET cs_recent_events=? WHERE character_id=?').run(previous, f.characterId)
@@ -561,14 +574,76 @@ it('characters三次跨段拼接证据仍封顶拒写，事实门不放宽',asyn
  expect(f.db.prepare('SELECT cs_location FROM characters WHERE character_id=?').pluck().get(f.characterId)).not.toBe('记录室')
 })
 
-it('characters JSON结构错误仍给通用修复说明',async()=>{
- const f=await splitEvidenceRun(undefined,[()=>'{"updates": [',single])
- const repair=lastUserMessage(f.dispatch.mock.calls[1]![0])
- expect(repair).toContain('上一份回答未满足要求的 JSON 结构或原文证据校验')
- expect(repair).not.toContain('不得跨段落或空行拼接')
+const unclosedState=(characterId:string)=>JSON.stringify(single(characterId)).replace('"location":"记录室"}','"location":"记录室"')
+const sentMessages=(request:unknown)=>(request as {task:{messages:{role:string;content:string}[]}}).task.messages
+const FORMAT_NOTE='【上次回答的格式问题】上次返回的内容不是合法 JSON，程序无法解析。'
+const expectRegeneration=(f:Awaited<ReturnType<typeof splitEvidenceRun>>,call:number,note=FORMAT_NOTE)=>{
+ const [system,user]=sentMessages(f.dispatch.mock.calls[0]![0]),sent=sentMessages(f.dispatch.mock.calls[call]![0])
+ expect(sent.map(message=>message.role)).toEqual(['system','user'])
+ expect(sent[0]).toEqual(system)
+ expect(sent[1]!.content.startsWith(`${user!.content}\n\n${note}`)).toBe(true)
+ expect(JSON.stringify(sent)).not.toContain(JSON.stringify(unclosedState(f.characterId)).slice(1,-1))
+}
+
+it('characters少一个右花括号：重试不带坏回复、按原任务重做，合法后提交',async()=>{
+ const f=await splitEvidenceRun(undefined,[unclosedState,single])
+ expect(()=>JSON.parse(unclosedState(f.characterId))).toThrow(SyntaxError)
+ expect(f.dispatch).toHaveBeenCalledTimes(2)
+ expectRegeneration(f,1)
+ expect(f.owner.commitFinalizationGeneration({handle:f.handle,artifact:f.artifactOf(f.result)})).toMatchObject({success:true,applied:1})
+ expect(f.db.prepare('SELECT cs_location FROM characters WHERE character_id=?').pluck().get(f.characterId)).toBe('记录室')
 })
 
-// Replays the observed template-following shape: name instead of characterId, no evidence, all fields, newCharacters.
+it('characters三次都少右花括号：封顶停下，角色卡不变；作者再试也不带坏回复',async()=>{
+ const f=await splitEvidenceRun(undefined,[unclosedState,unclosedState,unclosedState,single])
+ expect(f.dispatch).toHaveBeenCalledTimes(3)
+ expectRegeneration(f,1)
+ expectRegeneration(f,2)
+ const artifact=f.artifactOf(f.result)
+ expect(()=>f.owner.commitFinalizationGeneration({handle:f.handle,artifact})).toThrow(/^FINALIZED_CHARACTER_UPDATES_INVALID$/)
+ expect(f.owner.readFinalizationGeneration({slot:f.slot})?.effect).toBeUndefined()
+ expect(f.db.prepare('SELECT cs_location FROM characters WHERE character_id=?').pluck().get(f.characterId)).not.toBe('记录室')
+ const retried=await f.owner.executeFinalizationGeneration({handle:f.handle,retryOf:artifact})
+ expect(f.dispatch).toHaveBeenCalledTimes(4)
+ expectRegeneration(f,3)
+ expect(f.owner.commitFinalizationGeneration({handle:f.handle,artifact:f.artifactOf(retried)})).toMatchObject({success:true,applied:1})
+})
+
+it('characters英文项目少右花括号：重试说明为英文',async()=>{
+ const f=await splitEvidenceRun('en-US',[unclosedState,single])
+ expectRegeneration(f,1,'[Format problem in the previous response] The previous response was not valid JSON and could not be parsed.')
+})
+
+it.each([
+ ['缺 updates',()=>({characters:[]})],
+ ['字段类型不对',(characterId:string)=>({updates:[{characterId,currentState:{location:1},evidence:{text:'林岚更正记录：核查仍未开始，原定安排等待雨停。'}}]})],
+] as const)('characters能解析但不合规（%s）：仍带上一份回答请求修正',async(_label,reply)=>{
+ const f=await splitEvidenceRun(undefined,[reply,single])
+ const sent=sentMessages(f.dispatch.mock.calls[1]![0])
+ expect(sent.map(message=>message.role)).toEqual(['system','user','assistant','user'])
+ expect(sent[2]!.content).toBe(JSON.stringify(reply(f.characterId)))
+ expect(sent[3]!.content).toContain('上一份回答未满足要求的 JSON 结构或原文证据校验')
+})
+
+it.each([1,2])('characters旧版已存 %i 份坏回复的暂停运行：重开只补余下的请求，指纹不冲突',async stored=>{
+ const f=fixture(undefined,{content:splitProse})
+ for(let index=0;index<stored;index++)f.dispatch.mockImplementationOnce(async(_request,options)=>{
+  if(index===stored-1)f.removeModel('synthetic')
+  options.onVisible({kind:'delta',text:unclosedState(f.characterId)});return {finishReason:'stop',usage:null}})
+ const slot:FinalizationGenerationSlot={source:f.prepared.context.source,stepKey:'character_cards'}
+ const handle=f.owner.beginFinalizationGeneration({slot,modelId:'synthetic'}).view.handle
+ await expect(f.owner.executeFinalizationGeneration({handle})).rejects.toThrow()
+ expect(f.db.prepare('SELECT COUNT(*) FROM generation_attempts').pluck().get()).toBe(stored)
+ f.db.prepare("UPDATE generation_attempts SET usage_receipt_json=json_set(usage_receipt_json,'$.requestHash',?) WHERE invocation_nonce='finalization:1'").run(textHash('old repair prompt'))
+ f.restoreModel('synthetic')
+ f.dispatch.mockImplementationOnce(async(_request,options)=>{options.onVisible({kind:'delta',text:JSON.stringify(single(f.characterId))});return {finishReason:'stop',usage:null}})
+ const next=f.reopen(),result=await next.executeFinalizationGeneration({handle})
+ expect(f.dispatch).toHaveBeenCalledTimes(stored+1)
+ expect(f.db.prepare('SELECT invocation_nonce FROM generation_attempts ORDER BY rowid').pluck().all()).toEqual(['finalization:0','finalization:1','finalization:2'].slice(0,stored+1))
+ expect(sentMessages(f.dispatch.mock.calls[stored]![0]).map(message=>message.role)).toEqual(['system','user'])
+ expect(next.commitFinalizationGeneration({handle:result.run.handle,artifact:f.artifactOf(result)})).toMatchObject({success:true,applied:1})
+})
+
 const templateShaped=()=>({updates:[{name:'林岚',currentState:{location:'记录室',powerLevel:'未变',physicalState:'疲惫',mentalState:'警觉',keyItems:'记录本',recentEvents:'更正记录',updatedAtChapter:1}}],newCharacters:[{name:'守夜人',role:'minor',currentState:{location:'北塔'}}]})
 
 it('characters缺evidence按独立错误码拒绝，结构错误码不变',async()=>{
@@ -630,7 +705,6 @@ it.each([undefined, 'en-US'] as const)('末次安排合同保留原snapshot并�
   { content: '林岚决定雨停后核查北塔，核查尚未开始。\n\n顾砚撤回巡河安排，等待许可。', current: '林岚决定雨停后核查北塔，核查尚未开始。' },
  ]
  for (const { content, current } of cases) {
-  // The double supplies the extraction: this verifies prompt/source/persistence wiring, not model understanding.
   const f = fixture(async (_request, options) => {
    options.onVisible({ kind: 'delta', text: JSON.stringify({ updates: [{ characterId: f.characterId,
     currentState: { recentEvents: current }, evidence: { text: current } }] }) })
@@ -722,7 +796,7 @@ it('显式重试三份坏引用只追加第四次，同 run/root 保留历史；
  const retryOf = f.artifactOf(f.result)
  expect(() => f.owner.commitFinalizationGeneration({ handle: f.handle, artifact: retryOf })).toThrow('FINALIZED_CHARACTER_EVIDENCE_NOT_UNIQUE')
  const recovered = await f.owner.executeFinalizationGeneration({ handle: f.handle })
- expect(recovered.outcome.receipt?.visibleArtifact?.artifactId).toBe(retryOf.artifactId)
+ expect(recovered.outcome.receipt.visibleArtifact.artifactId).toBe(retryOf.artifactId)
  expect(f.dispatch).toHaveBeenCalledTimes(3)
  const request = { handle: f.handle, retryOf }
  const fixed = await f.owner.executeFinalizationGeneration(request)
@@ -733,8 +807,8 @@ it('显式重试三份坏引用只追加第四次，同 run/root 保留历史；
  expect(lastUserMessage(f.dispatch.mock.calls[3]![0])).toContain('updates[0].evidence.text')
  expect(lastUserMessage(f.dispatch.mock.calls[3]![0])).toContain('精确匹配 0 次')
  expect(f.owner.commitFinalizationGeneration({ handle: f.handle, artifact: f.artifactOf(fixed) })).toMatchObject({ success: true, applied: 1 })
- expect((await f.owner.executeFinalizationGeneration(request)).outcome.receipt?.visibleArtifact).toEqual(fixed.outcome.receipt?.visibleArtifact)
- expect((await f.owner.executeFinalizationGeneration({ handle: f.handle })).outcome.receipt?.visibleArtifact).toEqual(fixed.outcome.receipt?.visibleArtifact)
+ expect((await f.owner.executeFinalizationGeneration(request)).outcome.receipt.visibleArtifact).toEqual(fixed.outcome.receipt.visibleArtifact)
+ expect((await f.owner.executeFinalizationGeneration({ handle: f.handle })).outcome.receipt.visibleArtifact).toEqual(fixed.outcome.receipt.visibleArtifact)
  expect(f.dispatch).toHaveBeenCalledTimes(4)
 })
 
@@ -743,17 +817,17 @@ it('同 retryOf 并发与 ACK 丢失重开只追加一次，普通恢复和旧 r
  const request = { handle: f.handle, retryOf: f.artifactOf(f.result) }
  const next = f.reopen()
  const [a, b] = await Promise.all([next.executeFinalizationGeneration(request), next.executeFinalizationGeneration(request)])
- expect(a.outcome.receipt?.visibleArtifact).toEqual(b.outcome.receipt?.visibleArtifact)
+ expect(a.outcome.receipt.visibleArtifact).toEqual(b.outcome.receipt.visibleArtifact)
  expect(f.dispatch).toHaveBeenCalledTimes(4)
- expect((await next.executeFinalizationGeneration({ handle: a.run.handle })).outcome.receipt?.visibleArtifact).toEqual(a.outcome.receipt?.visibleArtifact)
+ expect((await next.executeFinalizationGeneration({ handle: a.run.handle })).outcome.receipt.visibleArtifact).toEqual(a.outcome.receipt.visibleArtifact)
  expect(f.dispatch).toHaveBeenCalledTimes(4)
- const failed = a.outcome.receipt!.visibleArtifact!
+ const failed = a.outcome.receipt.visibleArtifact
  const fixed = await next.executeFinalizationGeneration({ handle: a.run.handle, retryOf: { artifactId: failed.artifactId, revision: failed.revision, textHash: failed.textHash } })
  expect(f.dispatch).toHaveBeenCalledTimes(5)
  const oldReplay = await next.executeFinalizationGeneration(request)
- expect(oldReplay.outcome.receipt?.visibleArtifact).toEqual(a.outcome.receipt?.visibleArtifact)
- expect(oldReplay.outcome.receipt?.visibleArtifact).not.toEqual(fixed.outcome.receipt?.visibleArtifact)
- expect((await next.executeFinalizationGeneration({ handle: a.run.handle })).outcome.receipt?.visibleArtifact).toEqual(fixed.outcome.receipt?.visibleArtifact)
+ expect(oldReplay.outcome.receipt.visibleArtifact).toEqual(a.outcome.receipt.visibleArtifact)
+ expect(oldReplay.outcome.receipt.visibleArtifact).not.toEqual(fixed.outcome.receipt.visibleArtifact)
+ expect((await next.executeFinalizationGeneration({ handle: a.run.handle })).outcome.receipt.visibleArtifact).toEqual(fixed.outcome.receipt.visibleArtifact)
  expect(f.dispatch).toHaveBeenCalledTimes(5)
 })
 
@@ -761,13 +835,13 @@ it('历史 finalization:1/2 的旧提示 hash 只回放原 receipt，不与新�
  const f = await splitEvidenceRun(undefined, [joined(false), joined(false), joined(false), single])
  f.db.prepare("UPDATE generation_attempts SET usage_receipt_json=json_set(usage_receipt_json,'$.requestHash',?) WHERE invocation_nonce IN ('finalization:1','finalization:2')").run(textHash('old repair prompt'))
  const replay = await f.owner.executeFinalizationGeneration({ handle: f.handle })
- expect(replay.outcome.receipt?.visibleArtifact).toEqual(f.result.outcome.receipt?.visibleArtifact)
+ expect(replay.outcome.receipt.visibleArtifact).toEqual(f.result.outcome.receipt.visibleArtifact)
  expect(f.dispatch).toHaveBeenCalledTimes(3)
  const fixed = await f.owner.executeFinalizationGeneration({ handle: f.handle, retryOf: f.artifactOf(f.result) })
  expect(f.dispatch).toHaveBeenCalledTimes(4)
  const retry = f.db.prepare("SELECT attempt_id FROM generation_attempts WHERE invocation_nonce LIKE 'finalization:retry:%'").pluck().get()
  f.db.prepare("UPDATE generation_attempts SET usage_receipt_json=json_set(usage_receipt_json,'$.requestHash',?) WHERE attempt_id=?").run(textHash('prior explicit repair prompt'), retry)
- expect((await f.owner.executeFinalizationGeneration({ handle: f.handle, retryOf: f.artifactOf(f.result) })).outcome.receipt?.visibleArtifact).toEqual(fixed.outcome.receipt?.visibleArtifact)
+ expect((await f.owner.executeFinalizationGeneration({ handle: f.handle, retryOf: f.artifactOf(f.result) })).outcome.receipt.visibleArtifact).toEqual(fixed.outcome.receipt.visibleArtifact)
  expect(f.dispatch).toHaveBeenCalledTimes(4)
 })
 
@@ -776,7 +850,7 @@ it('有效角色候选写入失败时显式重试仍只提交同一 artifact', a
  f.db.exec("CREATE TRIGGER reject_character BEFORE UPDATE OF cs_location ON characters BEGIN SELECT RAISE(ABORT,'synthetic-write-failure'); END")
  expect(() => f.owner.commitFinalizationGeneration(f.commitRequest)).toThrow('synthetic-write-failure')
  const replay = await f.owner.executeFinalizationGeneration({ handle: f.commitRequest.handle, retryOf: f.commitRequest.artifact })
- expect(replay.outcome.receipt?.visibleArtifact).toEqual(f.receipt.outcome.receipt?.visibleArtifact)
+ expect(replay.outcome.receipt.visibleArtifact).toEqual(f.receipt.outcome.receipt.visibleArtifact)
  expect(f.dispatch).toHaveBeenCalledTimes(1)
  f.db.exec('DROP TRIGGER reject_character')
  expect(f.owner.commitFinalizationGeneration(f.commitRequest)).toMatchObject({ applied: 1 })
@@ -839,14 +913,19 @@ it('ADR-0030 已提交角色卡的运行绑定被封存后，同槽位换模型�
 it('ADR-0030 同槽位第一条运行的 open_key 读不出：报槽位冲突，不当作可用的前驱', async () => {
  const f = await generated('chapter_notes')
  f.db.prepare("UPDATE generation_runs SET open_key='{坏' WHERE run_id=?").run(f.commitRequest.handle.runId)
- expect(() => f.owner.beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic' })).toThrow('GENERATION_FINALIZATION_SLOT_CONFLICT')
  expect(() => f.reopen().beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic' })).toThrow('GENERATION_FINALIZATION_SLOT_CONFLICT')
 })
 
-it("#702 同槽位后面一条运行的点击号读得出但属于别的槽位：仍报槽位冲突", async () => {
+it("ADR-0030 跨记录认运行只看身份键：点击号属于别的槽位的运行不算这个槽位的，绑定里写的槽位不看", async () => {
   const f = await generated("chapter_notes")
   forgeSlotRetry(f.db, f.commitRequest.handle.runId, "finalization:另一个槽位")
-  expect(() => f.reopen().beginFinalizationGeneration({ slot: f.slot, modelId: "synthetic" })).toThrow("GENERATION_FINALIZATION_SLOT_CONFLICT")
+  expect(() => f.reopen().beginFinalizationGeneration({ slot: f.slot, modelId: "synthetic" })).not.toThrow("GENERATION_FINALIZATION_SLOT_CONFLICT")
+})
+
+it("ADR-0030 跨记录认运行只看身份键：点击号同槽位、操作不是这一步定稿的运行不算前驱", async () => {
+  const f = await generated("chapter_notes")
+  forgeOtherOperation(f.db, f.commitRequest.handle.runId, "chapter-draft")
+  expect(f.reopen().beginFinalizationGeneration({ slot: f.slot, modelId: "synthetic" }).view.handle).toEqual(f.commitRequest.handle)
 })
 
 it('#569 请求超时把根阻断后又取消了后处理：作者重试另开新根，真正发出请求并可提交', async () => {
@@ -1137,7 +1216,6 @@ it('ADR-0030 取消后没提交效果的要点运行 budget_json 读不出：同
  expect(rootCount(f.db)).toBe(roots)
 })
 
-/** 照抄一条运行，open_key 里的点击号换成别的槽位：绑定的槽位不变，键仍读得出。 */
 function forgeSlotRetry(db: import("better-sqlite3").Database, runId: string, nonce: string) {
   const columns = (db.prepare("SELECT name FROM pragma_table_info('generation_runs')").pluck().all() as string[]).filter(name => name !== "run_id" && name !== "open_key")
   const [click, root] = JSON.parse(db.prepare("SELECT open_key FROM generation_runs WHERE run_id=?").pluck().get(runId) as string) as [string, string]
@@ -1146,3 +1224,166 @@ function forgeSlotRetry(db: import("better-sqlite3").Database, runId: string, no
   db.prepare(`INSERT INTO generation_runs(run_id,open_key,${columns.join(",")}) SELECT ?,?,${columns.join(",")} FROM generation_runs WHERE run_id=?`)
     .run(`${runId}-forged`, JSON.stringify([JSON.stringify(parts), root]), runId)
 }
+
+function forgeOtherOperation(db: import("better-sqlite3").Database, runId: string, operation: string) {
+  const columns = (db.prepare("SELECT name FROM pragma_table_info('generation_runs')").pluck().all() as string[]).filter(name => !["run_id", "open_key", "binding_json"].includes(name))
+  const [click, root] = JSON.parse(db.prepare("SELECT open_key FROM generation_runs WHERE run_id=?").pluck().get(runId) as string) as [string, string]
+  const parts = JSON.parse(click) as string[]
+  parts[1] = operation
+  db.prepare(`INSERT INTO generation_runs(run_id,open_key,binding_json,${columns.join(",")}) SELECT ?,?,json_remove(json_set(binding_json,'$.sourceManifest.operation',?),'$.sourceManifest.finalizationGenerationSlotKey'),${columns.join(",")} FROM generation_runs WHERE run_id=?`)
+    .run(`${runId}-other`, JSON.stringify([JSON.stringify(parts), root]), operation, runId)
+}
+
+const SILICON_V41 = { provider: 'siliconflow', baseUrl: 'https://api.siliconflow.cn/v1', modelName: 'deepseek-ai/DeepSeek-V4.1-Flash' } as const
+const sentReasoning = (request: unknown) => (request as { plan: { options: { reasoning?: unknown } } }).plan.options.reasoning
+it.each(['chapter_notes', 'character_cards'] as const)('%s：硅基 V4.1 Flash 自动档关思考，生成记录记下这次的推理参数', async stepKey => {
+  const f = fixture(stepKey === 'chapter_notes' ? async (_r, o) => { o.onVisible({ kind: 'delta', text: '林岚进入北塔。' }); return { finishReason: 'stop', usage: null } } : undefined,
+    { model: { ...SILICON_V41, reasoningOverride: 'auto' } })
+  const recovery = f.owner.beginFinalizationGeneration({ slot: { source: f.prepared.context.source, stepKey }, modelId: 'synthetic' })
+  await f.owner.executeFinalizationGeneration({ handle: recovery.view.handle })
+  const off = { adapter: 'siliconflow-v4-thinking', reasoningEffort: 'off' }
+  expect(f.dispatch).toHaveBeenCalledOnce()
+  expect(sentReasoning(f.dispatch.mock.calls[0]![0])).toEqual(off)
+  expect(JSON.parse(f.db.prepare('SELECT usage_receipt_json FROM generation_attempts').pluck().get() as string).reasoning).toEqual(off)
+})
+it.each(['high', 'max'] as const)('作者选了 %s：定稿后整理照发思考参数并记进生成记录', async reasoningOverride => {
+  const f = fixture(undefined, { model: { ...SILICON_V41, reasoningOverride } })
+  const recovery = f.owner.beginFinalizationGeneration({ slot: { source: f.prepared.context.source, stepKey: 'character_cards' }, modelId: 'synthetic' })
+  await f.owner.executeFinalizationGeneration({ handle: recovery.view.handle })
+  const chosen = { adapter: 'siliconflow-v4-thinking', reasoningEffort: reasoningOverride }
+  expect(sentReasoning(f.dispatch.mock.calls[0]![0])).toEqual(chosen)
+  expect(JSON.parse(f.db.prepare('SELECT usage_receipt_json FROM generation_attempts').pluck().get() as string).reasoning).toEqual(chosen)
+})
+
+const dispatchedModels = (f: ReturnType<typeof fixture>) => f.dispatch.mock.calls.map(([request]) => (request as { model: ModelProfile }).model.id)
+const reply = (text: string): GenerationRunServiceDependencies['dispatch'] => async (_request, options) => { options.onVisible({ kind: 'delta', text }); return { finishReason: 'stop', usage: null } }
+
+it('#1293 章节要点请求失败后模型被删：作者重试用现在选的模型另开一份预算，要点和角色状态都能写入', async () => {
+ const f = fixture(async () => { throw new Error('GENERATION_PROVIDER_AUTH_FAILED') }, { model: { maxTokens: 1024, capabilities: { contextWindowTokens: 16384, maxOutputTokens: 1024, reasoning: false, structuredOutput: true, usage: true } } })
+ const notes: FinalizationGenerationSlot = { source: f.prepared.context.source, stepKey: 'chapter_notes' }
+ const failed = f.owner.beginFinalizationGeneration({ slot: notes, modelId: 'synthetic' }).view.handle
+ await f.owner.executeFinalizationGeneration({ handle: failed })
+ f.removeModel('synthetic')
+ const owner = f.reopen()
+ f.dispatch.mockClear()
+ f.dispatch.mockImplementation(reply('林岚进入北塔。'))
+
+ const retry = owner.beginFinalizationGeneration({ slot: notes, modelId: 'synthetic-b', retryRunId: failed.runId })
+ expect(retry).toMatchObject({ modelId: 'synthetic-b', sourceStatus: 'current' })
+ expect(retry.view.handle.rootActionId).not.toBe(failed.rootActionId)
+ const written = await owner.executeFinalizationGeneration({ handle: retry.view.handle })
+ owner.commitFinalizationGeneration({ handle: retry.view.handle, artifact: f.artifactOf(written) })
+ f.dispatch.mockImplementation(reply(f.response()))
+ const cards = owner.beginFinalizationGeneration({ slot: { ...notes, stepKey: 'character_cards' }, modelId: 'synthetic-b' })
+ expect(cards.view.handle.rootActionId).toBe(retry.view.handle.rootActionId)
+ const states = await owner.executeFinalizationGeneration({ handle: cards.view.handle })
+ expect(owner.commitFinalizationGeneration({ handle: cards.view.handle, artifact: f.artifactOf(states) })).toMatchObject({ success: true, applied: 1 })
+ expect(dispatchedModels(f)).toEqual(['synthetic-b', 'synthetic-b'])
+})
+
+it('#1293 章节要点已写入后模型被删：角色状态用现在选的模型另开一份预算', async () => {
+ const f = await generated('chapter_notes')
+ f.owner.commitFinalizationGeneration(f.commitRequest)
+ f.removeModel('synthetic')
+ const owner = f.reopen()
+ f.dispatch.mockClear()
+ f.dispatch.mockImplementation(reply(f.response()))
+ const cards = owner.beginFinalizationGeneration({ slot: { ...f.slot, stepKey: 'character_cards' }, modelId: 'synthetic-b' })
+ expect(cards.modelId).toBe('synthetic-b')
+ expect(cards.view.handle.rootActionId).not.toBe(f.commitRequest.handle.rootActionId)
+ const states = await owner.executeFinalizationGeneration({ handle: cards.view.handle })
+ expect(owner.commitFinalizationGeneration({ handle: cards.view.handle, artifact: f.artifactOf(states) })).toMatchObject({ success: true, applied: 1 })
+ expect(dispatchedModels(f)).toEqual(['synthetic-b'])
+})
+
+it.each(['chapter_notes', 'character_cards'] as const)('#1293 %s 已生成还没写入时模型被删：来源没变就照常写入，不发请求', async stepKey => {
+ const f = await generated(stepKey)
+ f.removeModel('synthetic')
+ const owner = f.reopen()
+ f.dispatch.mockClear()
+ const read = owner.readFinalizationGeneration({ slot: f.slot })!
+ expect(read.sourceStatus).toBe('current')
+ const opened = owner.beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic-b', retryRunId: read.view.handle.runId })
+ expect(opened.view.handle.runId).toBe(f.commitRequest.handle.runId)
+ expect(owner.commitFinalizationGeneration({ handle: opened.view.handle, artifact: f.commitRequest.artifact })).toMatchObject({ success: true })
+ expect(f.dispatch).not.toHaveBeenCalled()
+})
+
+it('#1293 章节要点已生成还没写入时模型被删、正文也改过：仍按来源变化拒绝写入', async () => {
+ const f = await generated('chapter_notes')
+ f.removeModel('synthetic')
+ f.db.prepare("UPDATE project_core SET writing_language='en-US' WHERE id='main'").run()
+ const owner = f.reopen()
+ const read = owner.readFinalizationGeneration({ slot: f.slot })!
+ expect(read.sourceStatus).toBe('conflict')
+ expect(() => owner.commitFinalizationGeneration({ handle: read.view.handle, artifact: f.commitRequest.artifact })).toThrow('GENERATION_SOURCE_CHANGED')
+})
+
+it('#1293 章节要点开了运行还没发请求时模型被删：换现在选的模型另开运行', async () => {
+ const f = fixture(reply('林岚进入北塔。'))
+ const slot: FinalizationGenerationSlot = { source: f.prepared.context.source, stepKey: 'chapter_notes' }
+ const opened = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' }).view.handle
+ f.removeModel('synthetic')
+ const owner = f.reopen()
+ const next = owner.beginFinalizationGeneration({ slot, modelId: 'synthetic-b' })
+ expect(next.view.handle.runId).not.toBe(opened.runId)
+ const written = await owner.executeFinalizationGeneration({ handle: next.view.handle })
+ expect(owner.commitFinalizationGeneration({ handle: next.view.handle, artifact: f.artifactOf(written) })).toMatchObject({ success: true })
+ expect(dispatchedModels(f)).toEqual(['synthetic-b'])
+})
+
+it('#1293 模型被删、现在也没有可用模型：开不了新运行，报没有模型', async () => {
+ const f = fixture(async () => { throw new Error('GENERATION_PROVIDER_AUTH_FAILED') })
+ const slot: FinalizationGenerationSlot = { source: f.prepared.context.source, stepKey: 'chapter_notes' }
+ const failed = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' }).view.handle
+ await f.owner.executeFinalizationGeneration({ handle: failed })
+ f.removeModel('synthetic')
+ expect(() => f.reopen().beginFinalizationGeneration({ slot, modelId: '', retryRunId: failed.runId })).toThrow('GENERATION_MODEL_REQUIRED')
+ expect(f.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck().get()).toBe(1)
+})
+
+it('#1293 批量写作里的定稿后处理不放宽：模型被删后仍按来源变化处理', async () => {
+ const f = await generated('chapter_notes')
+ f.db.prepare("UPDATE generation_roots SET action_json=json_set(action_json,'$.operation','batch-chapters') WHERE root_action_id=?").run(f.commitRequest.handle.rootActionId)
+ expect(f.owner.readFinalizationGeneration({ slot: f.slot })?.sourceStatus).toBe('current')
+ f.removeModel('synthetic')
+ expect(f.owner.readFinalizationGeneration({ slot: f.slot })?.sourceStatus).toBe('conflict')
+ expect(() => f.owner.commitFinalizationGeneration(f.commitRequest)).toThrow('GENERATION_MODEL_MISSING')
+ const runs = f.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck()
+ const before = runs.get()
+ const parentRootActionId = f.commitRequest.handle.rootActionId
+ expect(f.owner.beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic-b', parentRootActionId })).toMatchObject({ modelId: 'synthetic', sourceStatus: 'conflict' })
+ expect(runs.get()).toBe(before)
+})
+
+it('#1293 批量写作里的章节要点已写入后模型被删：角色状态不换成别的模型', async () => {
+ const f = await generated('chapter_notes')
+ f.owner.commitFinalizationGeneration(f.commitRequest)
+ f.db.prepare("UPDATE generation_roots SET action_json=json_set(action_json,'$.operation','batch-chapters') WHERE root_action_id=?").run(f.commitRequest.handle.rootActionId)
+ f.removeModel('synthetic')
+ expect(() => f.owner.beginFinalizationGeneration({ slot: { ...f.slot, stepKey: 'character_cards' }, modelId: 'synthetic-b' })).toThrow('MODEL_NOT_FOUND')
+})
+
+it('#1293 章节要点用完根的额度后模型被删：角色状态不靠换模型绕过，报额度用完', async () => {
+ const f = await generated('chapter_notes')
+ f.owner.commitFinalizationGeneration(f.commitRequest)
+ f.db.prepare("UPDATE generation_roots SET blocked_code='ROOT_BUDGET_EXHAUSTED' WHERE root_action_id=?").run(f.commitRequest.handle.rootActionId)
+ f.removeModel('synthetic')
+ const owner = f.reopen()
+ const roots = f.db.prepare('SELECT COUNT(*) FROM generation_roots').pluck()
+ const before = roots.get()
+ expect(() => owner.beginFinalizationGeneration({ slot: { ...f.slot, stepKey: 'character_cards' }, modelId: 'synthetic-b' })).toThrow('ROOT_BUDGET_EXHAUSTED')
+ expect(roots.get()).toBe(before)
+})
+
+it('#1293 读不到模型设置：没写入的要点报模型设置坏了，不说来源变了；恢复后照常写入，写入后读不到也能回放', async () => {
+ const f = await generated('chapter_notes')
+ f.setModelSettingsReadable(false)
+ expect(() => f.owner.readFinalizationGeneration({ slot: f.slot })).toThrow('LLM_MODEL_CONFIG_CORRUPT')
+ expect(() => f.owner.beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic' })).toThrow('LLM_MODEL_CONFIG_CORRUPT')
+ f.setModelSettingsReadable(true)
+ expect(f.owner.readFinalizationGeneration({ slot: f.slot })?.sourceStatus).toBe('current')
+ f.owner.commitFinalizationGeneration(f.commitRequest)
+ f.setModelSettingsReadable(false)
+ expect(f.owner.readFinalizationGeneration({ slot: f.slot })?.effect).toMatchObject({ success: true, stepKey: 'chapter_notes' })
+})

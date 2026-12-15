@@ -60,6 +60,16 @@ describe('ModelDiscoveryService', () => {
     expect(resolveContextWindow(selected)).toEqual({ tokens: window, source: 'endpoint' })
   })
 
+  it.each([
+    ['https://relay.example.com?key=relay-param', 'https://relay.example.com/v1beta/models?key=relay-param'],
+    ['https://relay.example.com/v1beta/?key=relay-key', 'https://relay.example.com/v1beta/models?key=relay-key'],
+    ['https://relay.example.com/gemini/v1beta/models', 'https://relay.example.com/gemini/v1beta/models'],
+  ])('Gemini 拉列表保留 Base URL 的查询串：%s', async (baseUrl, requested) => {
+    const fetchImpl = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ models: [{ name: 'models/gemini-next', supportedGenerationMethods: ['generateContent'] }] }) })
+    const result = await new ModelDiscoveryService({ fetchImpl }).discoverModels(profile({ protocol: 'gemini', baseUrl, apiKey: 'relay-key' }))
+    expect([result.success, fetchImpl.mock.calls[0]![0]]).toEqual([true, requested])
+  })
+
   it('Gemini 的输出上限不随窗口写入档案', async () => {
     const fetchImpl = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ models: [{ name: 'models/gemini-next', displayName: 'Next', inputTokenLimit: 1_048_576, outputTokenLimit: 65_536, supportedGenerationMethods: ['generateContent'] }] }) })
     const result = await new ModelDiscoveryService({ fetchImpl }).discoverModels(profile({ protocol: 'gemini', baseUrl: 'https://generativelanguage.googleapis.com' }))
@@ -135,6 +145,12 @@ describe('ModelDiscoveryService', () => {
       }
     })
 
+    it('Responses 协议的本机档案存成 /v1/responses 时，照样从同一台本机取运行窗口', async () => {
+      const fetchImpl = routed({ '/api/ps': { models: [{ name: 'qwen2.5:latest', model: 'qwen2.5:latest', context_length: 8_192 }] } })
+      await expect(service(fetchImpl).discoverLocalContextWindow(ollama({ protocol: 'openai-responses', baseUrl: 'http://localhost:11434/v1/responses' }))).resolves.toBe(8_192)
+      expect(fetchImpl.mock.calls[0][0]).toBe('http://localhost:11434/api/ps')
+    })
+
     it('云端服务商和非 OpenAI 协议的档案不发请求', async () => {
       const fetchImpl = routed({})
       await expect(service(fetchImpl).discoverLocalContextWindow(profile({ baseUrl: 'https://example.test/v1' }))).resolves.toBeNull()
@@ -157,7 +173,7 @@ describe('ModelDiscoveryService', () => {
     expect(result.models[1]).not.toHaveProperty('capabilities')
     const selected = applyModelProfileSelection(profile({ baseUrl: 'https://example.test/v1', maxTokens: 16000 }),
       { modelName: result.models[0].value }, result.models[0].capabilities)
-    const post = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ choices: [] }) })
+    const post = vi.fn().mockResolvedValue({ ok: true, text: async () => JSON.stringify({ choices: [] }) })
     vi.stubGlobal('fetch', post)
     await new OpenAIProvider().generate(selected, [], resolveGenerationParameters(selected, {}))
     const body = JSON.parse(post.mock.calls[0][1].body)
@@ -199,6 +215,27 @@ describe('ModelDiscoveryService', () => {
     })
     expect(JSON.stringify(result)).not.toContain(credential)
     expect(JSON.stringify([log.mock.calls, warn.mock.calls, error.mock.calls])).not.toContain(credential)
+  })
+
+  it.each([
+    ['', '/v1/models'],
+    ['/v1', '/v1/models'],
+    ['/v1/responses', '/v1/models'],
+    ['/relay/v1/responses/', '/relay/v1/models'],
+    ['/responses', '/models'],
+  ])('lists Responses-protocol models at the same /models endpoint (base path "%s")', async (path, expectedPath) => {
+    const credential = crypto.randomUUID()
+    const requests: Array<{ url: string; authorization: string }> = []
+    const baseUrl = await listen(createServer((request, response) => {
+      requests.push({ url: request.url ?? '', authorization: String(request.headers.authorization ?? '') })
+      response.writeHead(200, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ data: [{ id: 'gpt-5.5' }] }))
+    }))
+
+    const result = await new ModelDiscoveryService().discoverModels(profile({ protocol: 'openai-responses', apiKey: credential, baseUrl: `${baseUrl}${path}` }))
+
+    expect(requests).toEqual([{ url: expectedPath, authorization: `Bearer ${credential}` }])
+    expect(result).toEqual({ success: true, models: [{ id: 'gpt-5.5', name: 'gpt-5.5', value: 'gpt-5.5' }] })
   })
 
   it('uses the current Gemini form and keeps its credential in the request header', async () => {
@@ -280,7 +317,7 @@ describe('ModelDiscoveryService', () => {
 
     const result = await new ModelDiscoveryService().discoverModels(saved)
 
-    expect(result).toEqual({ success: false, errorCode: 'network' })
+    expect(result).toEqual({ success: false, reason: 'network' })
     expect(redirectedRequests).toBe(0)
     const observableOutput = JSON.stringify({
       result,
@@ -311,27 +348,13 @@ describe('ModelDiscoveryService', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {})
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const waitForAbortOrFallback = (signal: AbortSignal | null) => new Promise<void>((resolve, reject) => {
-      const fallback = setTimeout(resolve, 100)
-      signal?.addEventListener('abort', () => {
-        clearTimeout(fallback)
-        reject(new Error(providerDetail))
-      }, { once: true })
+    const waitForAbort = (signal: AbortSignal | null) => new Promise<never>((_resolve, reject) => {
+      signal?.addEventListener('abort', () => reject(new Error(providerDetail)), { once: true })
     })
-    const payload = protocol === 'gemini'
-      ? { models: [{ name: 'models/safe-model' }] }
-      : { data: [{ id: 'safe-model' }] }
     const fetchImpl: typeof fetch = async (_input, init) => {
       const signal = init?.signal ?? null
-      if (phase === 'fetch') await waitForAbortOrFallback(signal)
-      return {
-        ok: true,
-        status: 200,
-        json: async () => {
-          if (phase === 'body') await waitForAbortOrFallback(signal)
-          return payload
-        },
-      } as Response
+      if (phase === 'fetch') await waitForAbort(signal)
+      return { ok: true, status: 200, json: () => waitForAbort(signal) } as unknown as Response
     }
 
     const result = await new ModelDiscoveryService({
@@ -339,7 +362,7 @@ describe('ModelDiscoveryService', () => {
       timeoutMs: 25,
     }).discoverModels(saved)
 
-    expect(result).toEqual({ success: false, errorCode: 'network' })
+    expect(result).toEqual({ success: false, reason: 'network' })
     const observableOutput = JSON.stringify({
       result,
       logs: [log.mock.calls, warn.mock.calls, error.mock.calls],
@@ -372,7 +395,7 @@ describe('ModelDiscoveryService', () => {
 
     const result = await new ModelDiscoveryService().discoverModels(saved)
 
-    expect(result).toEqual({ success: false, errorCode: 'auth' })
+    expect(result).toEqual({ success: false, reason: 'auth' })
     const observableOutput = JSON.stringify({
       result,
       logs: [log.mock.calls, warn.mock.calls, error.mock.calls],
@@ -398,7 +421,7 @@ describe('ModelDiscoveryService', () => {
     })
 
     await expect(new ModelDiscoveryService().discoverModels(saved))
-      .resolves.toEqual({ success: false, errorCode: 'invalid_response' })
+      .resolves.toEqual({ success: false, reason: 'invalid_response' })
   })
 
   it.each([
@@ -414,7 +437,7 @@ describe('ModelDiscoveryService', () => {
     const saved = profile({ id: `unsupported-${protocol}-${status}`, provider, protocol, baseUrl })
 
     await expect(new ModelDiscoveryService().discoverModels(saved))
-      .resolves.toEqual({ success: false, errorCode: 'unsupported' })
+      .resolves.toEqual({ success: false, reason: 'unsupported' })
   })
 
   it.each([
@@ -436,7 +459,7 @@ describe('ModelDiscoveryService', () => {
     const saved = profile({ id: `empty-${protocol}`, provider, protocol, baseUrl })
 
     await expect(new ModelDiscoveryService().discoverModels(saved))
-      .resolves.toEqual({ success: false, errorCode: 'no_models' })
+      .resolves.toEqual({ success: false, reason: 'no_models' })
   })
 
   it('tells a list with no model for this purpose apart from an empty list', async () => {
@@ -450,7 +473,7 @@ describe('ModelDiscoveryService', () => {
     const saved = profile({ id: 'unsuitable-gemini', provider: 'gemini', protocol: 'gemini', baseUrl, purposes: ['generation'] })
 
     await expect(new ModelDiscoveryService().discoverModels(saved))
-      .resolves.toEqual({ success: false, errorCode: 'no_suitable_models' })
+      .resolves.toEqual({ success: false, reason: 'no_suitable_models' })
   })
 
   it.each([
@@ -472,7 +495,7 @@ describe('ModelDiscoveryService', () => {
     const saved = profile({ id: `oversized-list-${protocol}`, provider, protocol, baseUrl })
 
     await expect(new ModelDiscoveryService().discoverModels(saved))
-      .resolves.toEqual({ success: false, errorCode: 'invalid_response' })
+      .resolves.toEqual({ success: false, reason: 'invalid_response' })
   })
 
   it.each([
@@ -513,7 +536,7 @@ describe('ModelDiscoveryService', () => {
 
     const result = await new ModelDiscoveryService().discoverModels(saved)
 
-    expect(result).toEqual({ success: false, errorCode: 'invalid_response' })
+    expect(result).toEqual({ success: false, reason: 'invalid_response' })
     expect(JSON.stringify(result)).not.toContain(invalidText)
     expect(JSON.stringify(result)).not.toContain('safe-model')
   })
@@ -574,7 +597,7 @@ describe('ModelDiscoveryService', () => {
 
     const result = await new ModelDiscoveryService({ fetchImpl }).discoverModels(saved)
 
-    expect(result).toEqual({ success: false, errorCode: 'network' })
+    expect(result).toEqual({ success: false, reason: 'network' })
     const observableOutput = JSON.stringify({
       result,
       logs: [log.mock.calls, warn.mock.calls, error.mock.calls],
@@ -585,7 +608,6 @@ describe('ModelDiscoveryService', () => {
   })
 
   describe('按用途筛选端点返回的模型', () => {
-    // 节选自 2026-10-24 真实 Gemini models 接口：TTS、图像、转写、音乐与实时模型同样声明 generateContent。
     const geminiCatalog = {
       models: [
         { name: 'models/gemini-3.8-flash', displayName: 'Gemini 3.8 Flash', supportedGenerationMethods: ['generateContent', 'countTokens'] },
@@ -687,7 +709,7 @@ describe('ModelDiscoveryService', () => {
 
       const embedding = await new ModelDiscoveryService().discoverModels(
         profile({ provider: 'bigmodel-anthropic', protocol: 'anthropic', apiKey: credential, baseUrl: `${baseUrl}/api/anthropic`, purposes: ['embedding'] }))
-      expect(embedding).toEqual({ success: false, errorCode: 'no_suitable_models' })
+      expect(embedding).toEqual({ success: false, reason: 'no_suitable_models' })
     })
 
     it('Anthropic 协议的网关只认 Bearer 时，模型列表与生成用同一套鉴权', async () => {
@@ -723,7 +745,7 @@ describe('ModelDiscoveryService', () => {
 
     const result = await new ModelDiscoveryService().discoverModels(saved)
 
-    expect(result).toEqual({ success: false, errorCode: 'invalid_response' })
+    expect(result).toEqual({ success: false, reason: 'invalid_response' })
     expect(requestCount).toBe(0)
     expect(JSON.stringify(result)).not.toContain(credential)
   })

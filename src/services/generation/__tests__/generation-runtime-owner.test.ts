@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import { createMainOwnedGenerationRuntime as createGenerationRuntime, readMainGenerationRun, type MainGenerationRunHandle, type MainGenerationRunView, type MainGenerationSnapshot, type MainGenerationTransport } from '../generation-runtime'
 import type { GenerationOutcome, GenerationTask } from '../generation-harness'
@@ -7,8 +8,10 @@ const handle: MainGenerationRunHandle = { projectId: '项目甲', epoch: '打开
 const task: GenerationTask = { purpose: '正文', output: 'visible-text', messages: [{ role: 'user', content: '续写铜钥匙的故事' }] }
 function fixture() {
   let listener: ((snapshot: MainGenerationSnapshot) => void) | undefined
-  const view: MainGenerationRunView = { handle, budget: { maxAttempts: 4, maxRequestedOutputTokens: 10000, maxRequestedOutputTokensPerAttempt: 2000, deadlineAt: 50000 }, status: 'running', nonReplayable: false, artifacts: [] }
-  const outcome: GenerationOutcome = { status: 'incomplete', content: '雨夜来信', finishReason: 'unknown', receipt: {
+  const view: MainGenerationRunView = { handle, status: 'running', nonReplayable: false, artifacts: [] }
+  const content = '雨夜来信'
+  const outcome: GenerationOutcome = { status: 'incomplete', content, finishReason: 'unknown', receipt: {
+    visibleArtifact: { artifactId: '候选甲', attemptId: '请求甲', revision: 1, textHash: createHash('sha256').update(content).digest('hex') },
     model: { id: '模型甲', configurationRevision: 'a'.repeat(64), endpointFingerprint: 'b'.repeat(64) },
     capabilities: { contextWindowTokens: null, maxOutputTokens: 2000, reasoning: null, structuredOutput: null, usage: null, source: { contextWindowTokens: 'unknown', maxOutputTokens: 'legacy-profile', featureFlags: 'unknown' } },
     budget: { attempt: 1, maxAttempts: 4, requestedOutputTokens: 2000, cumulativeRequestedOutputTokens: 2000, maxRequestedOutputTokens: 10000, maxRequestedOutputTokensPerAttempt: 2000, deadlineAt: 50000 }, finishReason: 'unknown',

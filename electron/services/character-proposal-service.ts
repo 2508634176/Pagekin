@@ -9,13 +9,13 @@ import { GenerationRunRepository, textHash } from '../repositories/generation-ru
 import { SummaryRepository } from '../repositories/summary-repository'
 import { normalizeFinalizedCharacterProposalSource } from './finalized-character-generation-proof'
 import { readLegacyRosterGenerationProof } from './legacy-roster-generation-proof'
+import { assertDirectoryBlueprintsUnchanged } from './generation-character-proposal-proof'
 import type { ArchitectureDerivationVersion } from '../../src/shared/character-proposal-parser'
 import type { ImportPurpose } from '../../src/shared/import-run'
 
 export interface CharacterProposalProof {
   items: Omit<CharacterProposalItem, 'resolution'>[]
   sourceHash: string
-  /** An unproven legacy/import candidate remains readable; it cannot be silently adopted. */
   provenance: CharacterStaticProvenance | null
 }
 interface Envelope {
@@ -35,7 +35,6 @@ export class CharacterProposalService {
   constructor(private readonly db: Database.Database, private readonly projectId: string,
     private readonly prove: (source: CharacterProposalSource, forWrite: boolean, version: ArchitectureDerivationVersion) => CharacterProposalProof) {}
   private sourceProof(source: CharacterProposalSource, forWrite: boolean, version: ArchitectureDerivationVersion): CharacterProposalProof {
-    // The source and durable envelope share one JSON representation, including omitted optional fields.
     return JSON.parse(JSON.stringify(this.prove(source, forWrite, version))) as CharacterProposalProof
   }
   private revision(): number { return (this.db.prepare("SELECT revision FROM character_identity_meta WHERE id='main'").get() as { revision: number }).revision }
@@ -123,7 +122,6 @@ export class CharacterProposalService {
       return structuredClone(envelope.batch)
     }).immediate()
   }
-  /** 导入角色提议的操作号是 novel-import-global-<导入运行号>；找不到这次运行时分不出用途，界面用通用说法。 */
   private importPurpose(operationId: string): ImportPurpose | undefined {
     const runId = /^novel-import-global-(.+)$/u.exec(operationId)?.[1]
     if (!runId) return undefined
@@ -144,8 +142,8 @@ export class CharacterProposalService {
         }
         if (envelope.batch.source.kind === 'directory') {
           if (!envelope.batch.items.length) return []
-          // 提出它的蓝图或生成来源变了，接受必然失败；这里抛错就不列出。
           this.sourceProof(envelope.batch.source, true, envelope.architectureDerivationVersion ?? 1)
+          assertDirectoryBlueprintsUnchanged(this.db, envelope.batch.source.operationId)
           const chapters = envelope.batch.items.map(item => directoryProposalChapter(item.selectionKey))
           return [{ proposalBatchId: proposal_id, revision: envelope.batch.revision,
             blueprintChapters: { from: Math.min(...chapters), to: Math.max(...chapters) }, itemCount: envelope.batch.items.length }]
@@ -159,7 +157,10 @@ export class CharacterProposalService {
     const batch = this.read(proposalBatchId)
     if (batch.status !== 'pending-approval' || !['finalized-generation', 'import', 'directory'].includes(batch.source.kind))
       throw new Error('CHARACTER_PROPOSAL_NOT_PENDING_FINALIZED')
-    if (batch.source.kind === 'directory') this.sourceProof(batch.source, true, 1)
+    if (batch.source.kind === 'directory') {
+      this.sourceProof(batch.source, true, 1)
+      assertDirectoryBlueprintsUnchanged(this.db, batch.source.operationId)
+    }
     return batch
   }
   evidence(proposalBatchId: string) {
@@ -176,7 +177,6 @@ export class CharacterProposalService {
       if (source?.kind === 'finalized-generation') {
         const normalized = normalizeFinalizedCharacterProposalSource(this.db, new GenerationRunRepository(() => this.db), this.projectId, source)
         source = normalized.source
-        // Only the dedicated main context supports historical ACKs. Legacy kinds keep their write gate.
         if (normalized.stableFinalizationSource) {
           const proposalBatchId = `cpb:${textHash(JSON.stringify([this.projectId, source]))}`
           if (this.db.prepare('SELECT 1 FROM character_identity_proposals WHERE proposal_id=?').get(proposalBatchId)) return this.read(proposalBatchId)
@@ -248,6 +248,7 @@ export class CharacterProposalService {
         throw new Error('CHARACTER_AUTHOR_ROSTER_NOT_READY')
       if (request.expectedRevision !== batch.revision || this.revision() !== batch.revision) throw new Error('CHARACTER_ID_REVISION_CONFLICT')
       const proof = this.sourceProof(batch.source, true, envelope.architectureDerivationVersion ?? 1)
+      if (batch.source.kind === 'directory') assertDirectoryBlueprintsUnchanged(this.db, batch.source.operationId)
       if (!proof.provenance || !['generated', 'derived'].includes(proof.provenance.kind)) throw new Error('CHARACTER_PROPOSAL_PROVENANCE_REQUIRED')
       if (request.selections.length !== byKey.size || new Set(request.selections.map(item => item.selectionKey)).size !== byKey.size) throw new Error('CHARACTER_APPROVAL_SELECTION_INVALID')
       if (edits?.some(edit => !request.selections.some(selection => selection.selectionKey === edit.selectionKey && selection.action !== 'keep-unresolved')))
@@ -263,7 +264,6 @@ export class CharacterProposalService {
         if (!item || !['create', 'map', 'keep-unresolved'].includes(selection.action)
           || Object.keys(selection).some(key => !['selectionKey', 'action', ...(selection.action === 'map' ? ['characterId'] : [])].includes(key))) throw new Error('CHARACTER_APPROVAL_SELECTION_INVALID')
         if (selection.action === 'create') identityRequest.creations.push({ selectionKey: item.selectionKey, fields: item.fields })
-        // A finalized occurrence carries a historical display label, not permission to rename an existing identity.
         if (selection.action === 'map' && batch.source.kind !== 'finalized-generation') {
           const existing = existingCharacters.find(character => character.characterId === selection.characterId && !character.retired)
           if (!existing) throw new Error('CHARACTER_ID_UNKNOWN')
@@ -344,7 +344,6 @@ export class CharacterProposalService {
   }
 }
 
-/** Find an exact durable source, never a latest-name or latest-proposal fallback. */
 export function findCharacterProposalEvidence(db: Database.Database, source: CharacterProposalSource,
   prove: (projectId: string, source: CharacterProposalSource) => CharacterProposalProof) {
   if (source.kind === 'finalized-generation') source = normalizeFinalizedCharacterProposalSource(

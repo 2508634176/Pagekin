@@ -1,6 +1,11 @@
+import type { LocalizedText } from '../../../i18n/core'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ChevronRight, CircleCheck, CircleDashed, CircleMinus, CircleX, Pause, Play } from 'lucide-react'
+import { failureText } from '../../../i18n/app-errors'
+import { formatPromptBudgetFailure, PROMPT_BUDGET_FAILURE_CODE } from '../../../services/generation/prompt-budget-failure'
+import { copyLocale, errorLocaleForRun, localize } from '../../../i18n/core'
 import { pluralEn } from '../../../shared/plural-en'
+import { runStepName } from '../../../shared/run-step-names'
 import { useLLMStore } from '../../../stores/llm-store'
 import { activeInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
 import { useProjectStore } from '../../../stores/project-store'
@@ -20,33 +25,26 @@ import { ProgressRing } from '../ProgressRing'
 import { ImportSuggestions } from './ImportSuggestions'
 import { clockTime, durationText, stepDuration } from './run-format'
 
-type Text = (zh: string, en: string) => string
-
-const STATUS_TEXT: Record<WorkflowRun['status'], [string, string]> = {
-  idle: ['未开始', 'Not started'],
-  running: ['运行中', 'Running'],
-  waiting: ['等你确认', 'Needs you'],
-  paused: ['已暂停', 'Paused'],
-  cancelling: ['正在取消，等当前操作退出', 'Cancelling; waiting for the current operation'],
-  completed: ['已完成', 'Complete'],
-  failed: ['失败', 'Failed'],
-  cancelled: ['已取消', 'Cancelled'],
+const STATUS_TEXT: Record<WorkflowRun['status'], [string, string, string]> = {
+  idle: ['未开始', 'Not started', '未着手'],
+  running: ['运行中', 'Running', '実行中'],
+  waiting: ['等你确认', 'Needs you', '確認待ち'],
+  paused: ['已暂停', 'Paused', '一時停止中'],
+  cancelling: ['正在取消，等当前操作退出', 'Cancelling; waiting for the current operation', 'キャンセル中、現在の操作の終了待ち'],
+  completed: ['已完成', 'Complete', '完了'],
+  failed: ['失败', 'Failed', '失敗'],
+  cancelled: ['已取消', 'Cancelled', 'キャンセル済み'],
 }
 
-function runMeta(run: WorkflowRun, model: string | undefined, text: Text, locale: Parameters<typeof clockTime>[1]): string {
-  const started = text(`${clockTime(run.createdAt, locale)} 开始`, `Started ${clockTime(run.createdAt, locale)}`)
+function runMeta(run: WorkflowRun, model: string | undefined, text: LocalizedText, locale: Parameters<typeof clockTime>[1]): string {
+  const started = text(`${clockTime(run.createdAt, locale)} 开始`, `Started ${clockTime(run.createdAt, locale)}`, `${clockTime(run.createdAt, locale)}開始`)
   const percent = `${Math.round(runProgress(run) * 100)}%`
-  const status = run.status === 'running' && run.pauseRequested ? text('本章写完后暂停', 'Pausing after this chapter')
+  const status = run.status === 'running' && run.pauseRequested ? text('本章写完后暂停', 'Pausing after this chapter', 'この章の執筆後に一時停止')
     : run.status === 'running' || run.status === 'waiting' ? percent
       : text(...STATUS_TEXT[run.status])
   return [started, model, status].filter(Boolean).join(' · ')
 }
 
-/**
- * 运行侧页里的一次运行。进行中的运行默认展开当前步骤，实时输出持续追加；
- * 步骤日志不在这里重复，工作流把每条步骤日志同时写进了诊断分页的日志。
- * primary：侧页同一时刻只有一个主按钮，由侧页交给最需要作者处理的那张卡，其余卡的确认与续写是次按钮。
- */
 export function RunCard({ run, caption, focused, primary = false }: { run: WorkflowRun; caption?: string; focused?: boolean; primary?: boolean }) {
   const text = useLocaleStore(s => s.text)
   const locale = useLocaleStore(s => s.locale)
@@ -68,7 +66,7 @@ export function RunCard({ run, caption, focused, primary = false }: { run: Workf
         <div className="run-card-heading">
           {caption && <p className="run-card-kicker">{caption}</p>}
           <div className="run-card-titleline">
-            {confirmation && <span className="run-badge" data-tone="accent">{text('等你确认', 'Needs you')}</span>}
+            {confirmation && <span className="run-badge" data-tone="accent">{text('等你确认', 'Needs you', '確認待ち')}</span>}
             <h3 id={titleId} className="run-card-title">{run.title}</h3>
           </div>
           <p className="run-card-meta">{runMeta(run, model, text, locale)}</p>
@@ -76,19 +74,19 @@ export function RunCard({ run, caption, focused, primary = false }: { run: Workf
         {live && (
           <div className="run-card-actions">
             {batch && run.status === 'running' && !run.pauseRequested && (
-              <Button variant="icon" size="sm" aria-label={text('暂停批量创作', 'Pause batch writing')}
-                title={text('写完当前这一章后暂停', 'Pause after the current chapter')} onClick={() => store().pauseWorkflow(run.id)}>
+              <Button variant="icon" size="sm" aria-label={text('暂停批量创作', 'Pause batch writing', '一括執筆を一時停止')}
+                title={text('写完当前这一章后暂停', 'Pause after the current chapter', 'この章を書き終えたら一時停止')} onClick={() => store().pauseWorkflow(run.id)}>
                 <Pause size={14} aria-hidden />
               </Button>
             )}
             {batch && run.status === 'paused' && (
-              <Button variant="icon" size="sm" aria-label={text('继续批量创作', 'Resume batch writing')} onClick={() => store().resumeWorkflow(run.id)}>
+              <Button variant="icon" size="sm" aria-label={text('继续批量创作', 'Resume batch writing', '一括執筆を再開')} onClick={() => store().resumeWorkflow(run.id)}>
                 <Play size={14} aria-hidden />
               </Button>
             )}
             {run.status !== 'cancelling' && (
-              <Button variant="text" size="sm" aria-label={text(`取消「${run.title}」`, `Cancel “${run.title}”`)} onClick={() => store().cancelWorkflow(run.id)}>
-                {text('取消', 'Cancel')}
+              <Button variant="text" size="sm" aria-label={text(`取消「${run.title}」`, `Cancel “${run.title}”`, `「${run.title}」をキャンセル`)} onClick={() => store().cancelWorkflow(run.id)}>
+                {text('取消', 'Cancel', 'キャンセル')}
               </Button>
             )}
           </div>
@@ -100,7 +98,6 @@ export function RunCard({ run, caption, focused, primary = false }: { run: Workf
   )
 }
 
-/** 一次运行的步骤与失败提示；历史里一次只展开一条，展开的这条就是主操作所在。 */
 export function RunDetails({ run, primary = true }: { run: WorkflowRun; primary?: boolean }) {
   const text = useLocaleStore(s => s.text)
   return (
@@ -112,13 +109,14 @@ export function RunDetails({ run, primary = true }: { run: WorkflowRun; primary?
   )
 }
 
-function RunConfirmation({ confirmation, primary, text }: { confirmation: WorkflowConfirmation; primary: boolean; text: Text }) {
+function RunConfirmation({ confirmation, primary, text }: { confirmation: WorkflowConfirmation; primary: boolean; text: LocalizedText }) {
   const { proposal, blocked, ready, nextStepName } = confirmation
+  const interfaceLocale = useLocaleStore(activeInterfaceLocale)
   return (
-    <section className="run-confirm" aria-label={text('需要你确认', 'Needs your confirmation')}>
+    <section className="run-confirm" aria-label={text('需要你确认', 'Needs your confirmation', '確認が必要です')}>
       {proposal && (
         <>
-          <p className="run-confirm-summary">{text(`${proposal.batch.items.length} 个角色候选`, `${proposal.batch.items.length} character ${pluralEn(proposal.batch.items.length, 'candidate')}`)}</p>
+          <p className="run-confirm-summary">{text(`${proposal.batch.items.length} 个角色候选`, `${proposal.batch.items.length} character ${pluralEn(proposal.batch.items.length, 'candidate')}`, `人物の候補${proposal.batch.items.length}人`)}</p>
           <div className="run-proposals">
             <CharacterProposalSelectionPanel batch={proposal.batch} choices={proposal.choices}
               disabled={!ready} onChange={proposal.onChange} />
@@ -126,7 +124,7 @@ function RunConfirmation({ confirmation, primary, text }: { confirmation: Workfl
         </>
       )}
       {blocked && <p className="run-note" role="status">{blocked}</p>}
-      <p className="run-confirm-next">{text('下一步：', 'Next: ')}{nextStepName}</p>
+      <p className="run-confirm-next">{text('下一步：', 'Next: ', '次のステップ：')}{runStepName(interfaceLocale, nextStepName)}</p>
       <Button variant={primary ? 'primary' : 'secondary'} className="run-confirm-button" disabled={!ready} onClick={confirmation.confirm}>
         {confirmation.confirmLabel}
       </Button>
@@ -134,11 +132,11 @@ function RunConfirmation({ confirmation, primary, text }: { confirmation: Workfl
   )
 }
 
-function RunSteps({ run, live, text }: { run: WorkflowRun; live: boolean; text: Text }) {
+function RunSteps({ run, live, text }: { run: WorkflowRun; live: boolean; text: LocalizedText }) {
   const reasoning = useWorkflowReasoningStore(s => live ? s.entries[run.id]?.text ?? '' : '')
   const [open, setOpen] = useState<Record<string, boolean>>({})
   return (
-    <ol className="run-steps" aria-label={text('步骤', 'Steps')}>
+    <ol className="run-steps" aria-label={text('步骤', 'Steps', 'ステップ')}>
       {run.steps.map((step, index) => {
         const current = live && index === run.currentStepIndex
         const openByDefault = current && step.status === 'running'
@@ -147,6 +145,7 @@ function RunSteps({ run, live, text }: { run: WorkflowRun; live: boolean; text: 
             key={step.id}
             step={step}
             runStatus={run.status}
+            runLocale={run.uiLocale}
             live={live && step.status === 'running'}
             reasoning={current ? reasoning : ''}
             open={open[step.id] ?? openByDefault}
@@ -169,34 +168,39 @@ function StepIcon({ step }: { step: WorkflowStep }) {
   }
 }
 
-function stepMeta(step: WorkflowStep, text: Text): string {
+function stepMeta(step: WorkflowStep, text: LocalizedText): string {
   if (step.status === 'completed') return stepDuration(step.startedAt, step.completedAt, text)
-  if (step.status === 'skipped') return text('已跳过', 'Skipped')
-  if (step.status === 'failed') return text('失败', 'Failed')
-  if (step.status === 'cancelled') return text('已取消', 'Cancelled')
+  if (step.status === 'skipped') return text('已跳过', 'Skipped', 'スキップ済み')
+  if (step.status === 'failed') return text('失败', 'Failed', '失敗')
+  if (step.status === 'cancelled') return text('已取消', 'Cancelled', 'キャンセル済み')
   if (step.status === 'running' && step.progress !== undefined && step.generationActivity?.operation !== 'review-chapter') return `${step.progress}%`
   return ''
 }
 
-function RunStep({ step, runStatus, live, reasoning, open, onToggle, text }: {
+function RunStep({ step, runStatus, runLocale, live, reasoning, open, onToggle, text }: {
   step: WorkflowStep
   runStatus: WorkflowRun['status']
-  /** 这一步正在运行：输出持续追加，自动滚到最新。 */
+  runLocale: WorkflowRun['uiLocale']
   live: boolean
   reasoning: string
   open: boolean
   onToggle: () => void
-  text: Text
+  text: LocalizedText
 }) {
   const output = useMemo(() => splitThinking(step.result), [step.result])
+  const interfaceLocale = useLocaleStore(activeInterfaceLocale)
+  const locale = errorLocaleForRun(runLocale, interfaceLocale)
   const thinking = reasoning || output.thinking
-  const hasDetail = Boolean(output.raw || thinking || step.error)
+  const failed = step.failureCode === PROMPT_BUDGET_FAILURE_CODE && step.promptBudgetReport
+    ? formatPromptBudgetFailure(step.promptBudgetReport, copyLocale(locale))
+    : step.failure || step.status === 'failed' ? failureText(locale, step.failure) : undefined
+  const hasDetail = Boolean(output.raw || thinking || failed)
   const expanded = hasDetail && open
   const reviewing = runStatus === 'running' && step.generationActivity?.operation === 'review-chapter'
   const row = (
     <>
       <StepIcon step={step} />
-      <span className="run-step-name">{step.name}</span>
+      <span className="run-step-name">{runStepName(interfaceLocale, step.name)}</span>
       <span className="run-step-meta">{stepMeta(step, text)}</span>
       {hasDetail && <ChevronRight className="run-step-chevron" size={14} aria-hidden />}
     </>
@@ -211,31 +215,31 @@ function RunStep({ step, runStatus, live, reasoning, open, onToggle, text }: {
         <div className="run-step-detail">
           {thinking && (
             <details className="run-thinking" open={!output.content}>
-              <summary>{live && !output.content ? text('思考中', 'Thinking') : text('思考过程', 'Thinking')}</summary>
+              <summary>{live && !output.content ? text('思考中', 'Thinking', '思考中') : text('思考过程', 'Thinking', '思考過程')}</summary>
               <p className="run-thinking-text">{thinking}</p>
             </details>
           )}
           {output.content && <StepOutput content={output.content} live={live} text={text} />}
-          {step.error && <p className="run-step-error">{step.error}</p>}
+          {failed && <p className="run-step-error">{failed}</p>}
         </div>
       )}
     </li>
   )
 }
 
-function waitLine(wait: StepWait, text: Text): string {
+function waitLine(wait: StepWait, text: LocalizedText): string {
   const waited = durationText(wait.waitedMs, text)
   return wait.on === 'model'
-    ? text(`正在等模型回复，已等 ${waited}`, `Waiting for the model, ${waited} so far`)
-    : text(`这一步还在进行，已等 ${waited}`, `This step is still running, ${waited} so far`)
+    ? text(`正在等模型回复，已等 ${waited}`, `Waiting for the model, ${waited} so far`, `モデルの応答待ち（${waited}経過）`)
+    : text(`这一步还在进行，已等 ${waited}`, `This step is still running, ${waited} so far`, `このステップを実行中（${waited}経過）`)
 }
 
-function ReviewWait({ step, runStatus, text }: { step: WorkflowStep; runStatus: WorkflowRun['status']; text: Text }) {
+function ReviewWait({ step, runStatus, text }: { step: WorkflowStep; runStatus: WorkflowRun['status']; text: LocalizedText }) {
   const locale = useLocaleStore(s => s.locale)
   return <StepWait step={step} runStatus={runStatus} text={text} more={useReviewWaitLines(step, locale)} />
 }
 
-function StepWait({ step, runStatus, text, more = [] }: { step: WorkflowStep; runStatus: WorkflowRun['status']; text: Text; more?: WaitLine[] }) {
+function StepWait({ step, runStatus, text, more = [] }: { step: WorkflowStep; runStatus: WorkflowRun['status']; text: LocalizedText; more?: WaitLine[] }) {
   const wait = stepWait(step, runStatus, useNow())
   const lines: WaitLine[] = [
     ...(runStatus === 'running' && step.activityText ? [{ key: 'activity', text: step.activityText }] : []),
@@ -246,8 +250,7 @@ function StepWait({ step, runStatus, text, more = [] }: { step: WorkflowStep; ru
   return <div className="run-step-wait">{lines.map(line => <p key={line.key} role={line.ticking ? undefined : 'status'}>{line.text}</p>)}</div>
 }
 
-/** 输出框贴着底部时随新内容滚动；作者往上翻看时不打断。 */
-function StepOutput({ content, live, text }: { content: string; live: boolean; text: Text }) {
+function StepOutput({ content, live, text }: { content: string; live: boolean; text: LocalizedText }) {
   const ref = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
   useEffect(() => {
@@ -256,7 +259,7 @@ function StepOutput({ content, live, text }: { content: string; live: boolean; t
   }, [content, live])
   return (
     <div className="run-output-frame">
-      {live && <p className="run-output-label">{text('实时输出', 'Live output')}</p>}
+      {live && <p className="run-output-label">{text('实时输出', 'Live output', 'リアルタイム出力')}</p>}
       <div
         ref={ref}
         className="run-output"
@@ -272,32 +275,32 @@ function StepOutput({ content, live, text }: { content: string; live: boolean; t
 }
 
 function RunFailureNotice({ run, primary }: { run: WorkflowRun; primary: boolean }) {
-  const text = (zh: string, en: string) => run.uiLocale === 'en-US' ? en : zh
   const interfaceLocale = useLocaleStore(activeInterfaceLocale)
-  const { presentation, errorCode, canResumeOutline, canRestartOutline } = runFailure(run, interfaceLocale)
+  const noticeLocale = errorLocaleForRun(run.uiLocale, interfaceLocale)
+  const text = (zh: string, en: string, ja: string) => localize(noticeLocale, zh, en, ja)
+  const { presentation, canResumeOutline, canRestartOutline } = runFailure(run, interfaceLocale)
   const current = useProjectStore(() => isCurrentSessionRun(run))
   const outline = useResumePlotOutline(run)
   const openConfig = presentation.action === 'open-novel-config' && presentation.actionLabel
   return (
     <Notice tone="danger" title={presentation.heading}>
       <p>{presentation.reason}</p>
-      {errorCode && <p className="run-note">{text('错误码：', 'Error code: ')}{errorCode}</p>}
       {presentation.persistence && <p>{presentation.persistence}</p>}
       {presentation.guidance && <p>{presentation.guidance}</p>}
       {canResumeOutline && (
-        <p>{text('已完成的部分已保存为不完整大纲，不会被覆盖；续写会让模型接着上次的末尾写。',
-          'The completed part is saved as an incomplete outline and will not be lost; continuing picks up where it stopped.')}</p>
+        <p>{text('写好的部分已保存，可以接着写。',
+          'The finished part is saved. You can continue from there.', '書き終えた部分は保存済みです。続きから書けます。')}</p>
       )}
       {(openConfig || canResumeOutline || canRestartOutline) && (
         <div className="run-notice-actions">
           {canResumeOutline && (
             <Button variant={primary ? 'primary' : 'secondary'} size="sm" disabled={!current || outline.resuming} onClick={() => void outline.resume()}>
-              {outline.resuming ? text('正在从断点续写…', 'Resuming…') : text('继续生成情节大纲', 'Continue the plot outline')}
+              {outline.resuming ? text('正在从断点续写…', 'Resuming…', '中断箇所から再開中…') : text('继续生成情节大纲', 'Continue plot outline', 'プロットアウトラインの生成を続ける')}
             </Button>
           )}
           {canRestartOutline && (
             <Button variant={primary ? 'primary' : 'secondary'} size="sm" disabled={!current} onClick={() => openArchitectureFor(run)}>
-              {text('打开架构页', 'Open Architecture')}
+              {text('打开架构页', 'Open Architecture', '物語の構成を開く')}
             </Button>
           )}
           {openConfig && (
@@ -308,7 +311,7 @@ function RunFailureNotice({ run, primary }: { run: WorkflowRun; primary: boolean
         </div>
       )}
       {(openConfig || canResumeOutline || canRestartOutline) && !current && (
-        <p className="run-note">{text('这次运行属于另一次打开的作品，回到那部作品后才能继续。', 'This run belongs to another open session of the book. Switch back to it to continue.')}</p>
+        <p className="run-note">{text('这次运行属于另一次打开的作品，回到那部作品后才能继续。', 'This run belongs to another open session of the book. Switch back to it to continue.', 'この実行は別のセッションに属しています。元の作品に戻って続けてください。')}</p>
       )}
     </Notice>
   )

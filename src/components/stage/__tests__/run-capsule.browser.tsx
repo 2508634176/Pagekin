@@ -26,7 +26,7 @@ let host: HTMLDivElement | undefined
 function run(id: string, status: WorkflowRun['status'], projectPath = HERE): WorkflowRun {
   return {
     id, projectPath, status, title: `运行 ${id}`, currentStepIndex: 0,
-    steps: [{ id: 'write', name: '写草稿', status: status === 'running' ? 'running' : 'completed', progress: 40, logs: [] }],
+    steps: [{ id: 'write', name: { key: 'chapter.draft' }, status: status === 'running' ? 'running' : 'completed', progress: 40, logs: [] }],
     ...(status === 'running' ? {} : { completedAt: new Date().toISOString() }),
   } as unknown as WorkflowRun
 }

@@ -6,7 +6,6 @@ import type { CharacterProposalBatch, CharacterProposalSource } from '../../../.
 import { parseArchitectureCharacterProposal, parsePlanningMaterialCharacterProposal, parseMaterialExtraction } from '../../../../shared/character-proposal-parser'
 
 export const proposalFixtureArtifacts = new Map<string, string>()
-/** Test-only adapter: expose the durable identity contract on deterministic stream doubles. */
 export function proposalRuntimeFixture(base = workflowRuntimeDependencies): WorkflowGenerationRuntimeDependencies {
   return { async createRuntime(options, main) {
     const runtime = await base.createRuntime(options, main)
@@ -18,7 +17,7 @@ export function proposalRuntimeFixture(base = workflowRuntimeDependencies): Work
     await main.selection.onRunOpened?.(handle)
     return { ...runtime, async execute(operation) {
       return runtime.execute(({ session }) => operation({ session: {
-        ...session, budget: session.budget,
+        ...session,
         async complete(task, executionOptions) {
           const outcome = await session.complete(task, executionOptions)
           const artifactId = `fixture-artifact-${proposalFixtureArtifacts.size + 1}`

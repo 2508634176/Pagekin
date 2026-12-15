@@ -36,7 +36,6 @@ interface Reader {
   chunks?: Table; documents?: Table; connection?: Connection; names: string[]
   pin(table: Table): Promise<void>
 }
-/** Owns and closes every handle. No locator fallback, migration, createTable, index, or registry write. */
 async function readStable<T>(root: string, read: (reader: Reader) => Promise<T>): Promise<T> {
   if (!path.isAbsolute(root)) fail('ABSOLUTE_ROOT_REQUIRED')
   const directory = path.join(root, 'lancedb')
@@ -119,7 +118,6 @@ async function searchHits(reader: Reader, input: KnowledgeSearch, topK: number):
   const staleDocIds = (await reader.documents!.query().toArray())
     .filter(doc => !isDocumentCopyIndexCurrent(reader.root, String(doc.id), doc.filePath))
     .map(doc => string(doc.id))
-  // 一个扁平的 NOT IN：逐个 `!=` 再用 AND 串起来，长篇补写时上千项会让 LanceDB 原生栈溢出，直接崩掉主进程。
   const excluded = [...new Set([...staleDocIds, ...(input.excludedDocumentIds ?? [])])]
   const documentFilter = excluded.length ? `\`docId\` NOT IN (${excluded.map(quote).join(', ')})` : ''
   let hits: { row: Row; score: number }[] = []
@@ -170,7 +168,6 @@ export interface GenerationKnowledgeCandidates {
   canonicalRevision: number | null; documentsRevision: number | null
   candidates: { chunkId: string; text: string; score: number }[]
 }
-/** 只读候选的 id、正文和分数，不做整篇文档的完整性核对：重排丢掉的候选不该让取材失败。 */
 export async function recallGenerationKnowledgeCandidates(input: KnowledgeSearch): Promise<GenerationKnowledgeCandidates> {
   const topK = requestedTopK(input)
   return readStable(input.projectStorageRoot, async reader => ({
@@ -178,7 +175,6 @@ export async function recallGenerationKnowledgeCandidates(input: KnowledgeSearch
     candidates: (await searchHits(reader, input, topK)).map(hit => ({ chunkId: string(hit.row.id), text: string(hit.row.text), score: hit.score })),
   }))
 }
-/** 按选中的 id 冻结快照；召回之后知识库变过（含作者保存了选中文档的副本）就返回 null，由调用方重新取材。 */
 export async function freezeGenerationKnowledge(input: {
   projectStorageRoot: string; query: string; topK: number; recalled: GenerationKnowledgeCandidates; picks: readonly { chunkId: string; score: number }[]
 }): Promise<GenerationKnowledgeSnapshot | null> {
@@ -199,7 +195,6 @@ export async function freezeGenerationKnowledge(input: {
     return snapshot
   })
 }
-/** Re-read exact IDs, never re-search or follow a replacement by name. */
 export async function verifyGenerationKnowledge(input: { projectStorageRoot: string; snapshot: GenerationKnowledgeSnapshot }): Promise<void> {
   const expected = input.snapshot
   if (expected.version !== 1 || !Array.isArray(expected.items) || typeof expected.query !== 'string'

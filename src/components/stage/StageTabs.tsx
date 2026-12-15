@@ -1,29 +1,35 @@
-import { useEffect, useRef, type KeyboardEvent } from 'react'
+import { useEffect, type KeyboardEvent } from 'react'
+import { flushSync } from 'react-dom'
 import { X } from 'lucide-react'
 import type { EditorTab } from '../../stores/editor-store'
 import { useLocaleStore } from '../../stores/locale-store'
 import { stageTabName } from './stage-text'
+import { useTabDrag } from './use-tab-drag'
 
 interface StageTabsProps {
   tabs: readonly EditorTab[]
   activeTabId: string | null
   onSelect: (tabId: string) => void
   onClose: (tabId: string) => void
+  onMove: (tabId: string, index: number) => void
   tabDomId: (tabId: string) => string
   panelId: string
 }
 
-/** 内容区标签条。只有一个标签时由外壳收起；←→ 在标签间移动，Delete 关闭当前聚焦的标签。 */
-export default function StageTabs({ tabs, activeTabId, onSelect, onClose, tabDomId, panelId }: StageTabsProps) {
+export default function StageTabs({ tabs, activeTabId, onSelect, onClose, onMove, tabDomId, panelId }: StageTabsProps) {
   const text = useLocaleStore(s => s.text)
-  const list = useRef<HTMLDivElement>(null)
+  const { strip, revealActive, labelHandlers } = useTabDrag({ tabIds: tabs.map(tab => tab.id), onSelect, onMove })
 
-  // 标签条隐藏了滚动条，激活标签在可视区外时作者看不到它，也没有可拖的滚动条
-  useEffect(() => {
-    list.current?.querySelector('[aria-selected="true"]')?.parentElement?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  }, [activeTabId])
+  useEffect(() => revealActive(), [activeTabId, revealActive])
 
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (event.ctrlKey && event.shiftKey && (event.key === 'PageUp' || event.key === 'PageDown')) {
+      event.preventDefault()
+      const moved = event.currentTarget.parentElement
+      flushSync(() => onMove(tabs[index].id, event.key === 'PageUp' ? index - 1 : index + 1))
+      moved?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+      return
+    }
     const target = event.key === 'ArrowRight' ? tabs[(index + 1) % tabs.length]
       : event.key === 'ArrowLeft' ? tabs[(index - 1 + tabs.length) % tabs.length]
         : event.key === 'Home' ? tabs[0]
@@ -32,7 +38,7 @@ export default function StageTabs({ tabs, activeTabId, onSelect, onClose, tabDom
     if (target) {
       event.preventDefault()
       onSelect(target.id)
-      list.current?.querySelector<HTMLElement>(`#${CSS.escape(tabDomId(target.id))}`)?.focus()
+      strip.current?.querySelector<HTMLElement>(`#${CSS.escape(tabDomId(target.id))}`)?.focus()
     } else if (event.key === 'Delete') {
       event.preventDefault()
       onClose(tabs[index].id)
@@ -40,7 +46,7 @@ export default function StageTabs({ tabs, activeTabId, onSelect, onClose, tabDom
   }
 
   return (
-    <div className="stage-tabs" role="tablist" aria-label={text('已打开的页面', 'Open pages')} ref={list}>
+    <div className="stage-tabs" role="tablist" aria-label={text('已打开的页面', 'Open pages', '開いているページ')} ref={strip}>
       {tabs.map((tab, index) => {
         const active = tab.id === activeTabId
         const name = stageTabName(tab, text)
@@ -54,7 +60,7 @@ export default function StageTabs({ tabs, activeTabId, onSelect, onClose, tabDom
               aria-selected={active}
               aria-controls={active ? panelId : undefined}
               tabIndex={active ? 0 : -1}
-              onClick={() => onSelect(tab.id)}
+              {...labelHandlers(tab.id)}
               onKeyDown={event => onKeyDown(event, index)}
             >
               {name}
@@ -64,8 +70,8 @@ export default function StageTabs({ tabs, activeTabId, onSelect, onClose, tabDom
               className="stage-tab-close"
               tabIndex={-1}
               aria-label={tab.dirty
-                ? text(`关闭「${name}」，有未保存的修改`, `Close “${name}” (unsaved changes)`)
-                : text(`关闭「${name}」`, `Close “${name}”`)}
+                ? text(`关闭「${name}」，有未保存的修改`, `Close “${name}” (unsaved changes)`, `「${name}」を閉じる（未保存の変更あり）`)
+                : text(`关闭「${name}」`, `Close “${name}”`, `「${name}」を閉じる`)}
               onClick={() => onClose(tab.id)}
             >
               <span className="stage-tab-dirty" aria-hidden="true" />

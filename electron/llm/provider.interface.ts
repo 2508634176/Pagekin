@@ -6,47 +6,29 @@ import type {
 } from '../../src/shared/ipc-channels'
 import type { ProviderReasoningDirective } from '../../src/shared/reasoning-types'
 import type { GenerationTransportDiagnostics } from '../../src/shared/generation-contract'
+import type { ModelProtocol } from '../../src/shared/model-protocols'
 
-/** A provider may report success only with explicit semantic stop evidence. */
 export type LLMResponse = SharedLLMResponse
 
 export interface LLMGenerateOptions {
-  /** `undefined` means the provider must omit temperature from its payload. */
   temperature: number | undefined
   maxTokens: number
-  /** Main-owner verified OpenAI total output cap, including reasoning. */
   outputTokenParameter?: 'max_completion_tokens'
   responseFormat?: { type: string }
   reasoning?: ProviderReasoningDirective
-  /**
-   * Caller-scoped logical session identity, forwarded verbatim to gateways
-   * that require per-conversation routing affinity (opencode Go). Providers
-   * must treat a missing value as a single-request scope, never a shared
-   * process default.
-   */
   conversationId?: string
   signal?: AbortSignal
 }
 
 export interface LLMStreamOptions extends LLMGenerateOptions {
   onDiagnostics?: (diagnostics: GenerationTransportDiagnostics) => void
-  /** 服务商超长报错里读到的真实窗口；只传数字，错误原文不外传。 */
   onContextWindow?: (tokens: number) => void
   signal: AbortSignal
-  /** The durable owner receives only visible content, preserving its exact whitespace. */
   visibleOnly?: boolean
-  /** Protocol metadata is evidence, not permission to release a reservation. */
   onUsageEvidence?: (evidence: ProviderUsageEvidence) => void
-  /** Ephemeral provider text only; never append it to a durable visible candidate. */
   onReasoning?: (chunk: string) => void
   onChunk: (chunk: string) => void
-  /**
-   * Signals transport termination and always carries provider-normalized model
-   * completion evidence. `unknown` keeps text inspectable but is never proof
-   * that a creative workflow may commit it.
-   */
   onDone: (fullText: string, usage: TokenUsage | undefined, finishReason: LLMFinishReason) => void
-  /** Optional content is the already-delivered visible candidate, never hidden reasoning. */
   onError: (error: string, content?: string, usage?: TokenUsage) => void
 }
 
@@ -55,18 +37,18 @@ export interface ProviderUsageEvidence {
   reasoningTokens: number | null
   accounting: 'included-in-completion' | 'separately-billed' | 'unknown'
   totalIncludesReasoning: boolean
-  protocol: 'openai' | 'gemini' | 'anthropic'
+  protocol: ModelProtocol
 }
 
 export interface ILLMProvider {
-  /** 非流式生成 */
+  requestUrl(model: ModelProfile): string
+
   generate(
     model: ModelProfile,
     messages: Array<{ role: string; content: string }>,
     opts: LLMGenerateOptions
   ): Promise<LLMResponse>
 
-  /** 流式生成 */
   generateStream(
     model: ModelProfile,
     messages: Array<{ role: string; content: string }>,
@@ -74,7 +56,6 @@ export interface ILLMProvider {
   ): Promise<void>
 }
 
-/** Mirrors the visible filter's tag boundary so split in-band thoughts remain private. */
 export class InBandReasoningStream {
   private pending = ''
   private depth = 0

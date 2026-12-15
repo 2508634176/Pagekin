@@ -11,10 +11,6 @@ export function isWindowsFileBusyError(error: unknown): boolean {
   return typeof code === 'string' && BUSY_CODES.has(code)
 }
 
-/**
- * Windows Defender、索引服务可能短暂占住刚写过的文件：只对占用类错误按固定间隔重试几次。
- * 其他错误、其他平台、重试用完都把原错误抛出。
- */
 export function retryWhileWindowsFileBusy<T>(operation: () => T): T {
   for (let attempt = 0; ; attempt += 1) {
     try {

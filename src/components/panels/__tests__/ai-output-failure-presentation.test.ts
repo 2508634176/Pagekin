@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 
 import { presentWorkflowFailure } from '../ai-output-failure-presentation'
 import { shown } from '../../../i18n/__tests__/shown-locale'
@@ -69,9 +69,9 @@ describe('AI output failure presentation', () => {
 
   it.each([
     ['architecture', 'Shorten the related story-architecture content or reduce this generation scope, then try again.'],
-    ['validated-prefix', 'Reduce this structured batch and try again; validated content will not be silently truncated.'],
-    ['repair-contract', 'The structured repair contract cannot be safely edited in the interface. Reduce this task scope; if the problem persists, report the result code.'],
-    ['repair-candidate', 'Shorten the structured content being repaired, or split this import or generation into smaller batches, then try again.'],
+    ['validated-prefix', 'Generate fewer items at once and try again. Content already generated will not be truncated.'],
+    ['repair-contract', 'Reduce this task scope and try again.'],
+    ['repair-candidate', 'Shorten the content being fixed, or split this import or generation into smaller parts, then try again.'],
   ])('provides safe non-configuration guidance for %s without an unrelated action', (sectionName, guidance) => {
     const presentation = presentWorkflowFailure(
       'prompt_budget_exhausted',
@@ -84,13 +84,20 @@ describe('AI output failure presentation', () => {
     expect(presentation.guidance).toBe(guidance)
     expect(presentation).not.toHaveProperty('action')
   })
+
+  it.each(['repair-contract', 'unlisted-section'])('预算不足的建议不让作者去记结果码：%s', sectionName => {
+    const zh = presentWorkflowFailure('prompt_budget_exhausted', 'safe report summary', shown('zh-CN'), false, promptBudgetReport(sectionName))
+    const en = presentWorkflowFailure('prompt_budget_exhausted', 'safe report summary', shown('en-US'), false, promptBudgetReport(sectionName))
+    expect(zh.guidance).toBe(sectionName === 'repair-contract' ? '请缩小本次任务范围后重试。' : '请缩小本次生成范围后重试。')
+    expect(en.guidance).toBe(sectionName === 'repair-contract' ? 'Reduce this task scope and try again.' : 'Reduce this generation scope and try again.')
+  })
 })
 
 
 it.each([
-  ['UND_ERR_BODY_TIMEOUT', '读取响应流超时'],
-  ['UND_ERR_SOCKET', '响应连接中断'],
-  [undefined, '具体原因未知'],
+  ['UND_ERR_BODY_TIMEOUT', 'AI 模型中途停住了'],
+  ['UND_ERR_SOCKET', 'AI 模型中途断开'],
+  [undefined, 'AI 模型出错了'],
 ] as const)('explains safe review transport diagnostics without inferring the upstream cause: %s', (causeCode, reason) => {
   const presentation = presentWorkflowFailure(undefined, 'generic provider failure', shown('zh-CN'), false, undefined, {
     operation: 'review-chapter', diagnostics: { startedAt: 0, elapsedMs: 478000, firstResponseMs: 3000, lastResponseMs: 171000,
@@ -122,12 +129,30 @@ describe('generation error codes on the run card', () => {
     expect(presentWorkflowFailure(undefined, 'LEGACY_ROSTER_GENERATION_CANCELLED', shown('en-US'), false).reason)
       .toBe('Generation was cancelled.')
     expect(presentWorkflowFailure(undefined, "Error invoking remote method 'character-proposal:approve': Error: CHARACTER_PROPOSAL_SOURCE_CHANGED", shown('en-US'), false).reason)
-      .toBe('The settings, blueprint, or earlier text this generation relied on changed while it ran, so the result was not saved. Generate it again.')
+      .toBe('Not saved: the setup, blueprint, or earlier text changed meanwhile. Generate again.')
     expect(presentWorkflowFailure(undefined, 'NO_DEFAULT_MODEL', shown('en-US'), false).reason)
-      .toBe('The model for this generation could not be found. Select or add a model in Settings, then try again.')
+      .toBe('No usable AI model. Add one or set a default in Settings > AI models.')
+    expect(presentWorkflowFailure(undefined, 'GENERATION_MODEL_MISSING', shown('en-US'), false).reason)
+      .toBe('The chosen AI model is unavailable. Choose another.')
   })
 
   it('keeps an uncoded reason as written', () => {
     expect(presentWorkflowFailure(undefined, '模型服务返回 HTTP 429', shown('zh-CN'), false).reason).toBe('模型服务返回 HTTP 429')
+  })
+})
+
+describe('没登记的码不显示给作者，只进日志（#859）', () => {
+  const GENERIC = { 'zh-CN': '出了意外问题，暂时说不清原因。请再试一次。', 'en-US': 'Something unexpected went wrong', 'ja-JP': '予期しない問題' } as const
+  it.each([
+    ['工作流未完成', 'zh-CN', 'MADE_UP_RUN_CODE', undefined],
+    ['IPC 包着的码', 'en-US', "Error invoking remote method 'db:save': Error: MADE_UP_WRAPPED_CODE", undefined],
+    ['审稿未完成', 'ja-JP', 'MADE_UP_REVIEW_CODE', { operation: 'review-chapter' }],
+  ] as const)('%s（%s）', (_name, locale, raw, activity) => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const reason = presentWorkflowFailure(undefined, raw, shown(locale), false, undefined, activity as never).reason
+    expect(reason).not.toMatch(/MADE_UP_/u)
+    expect(reason).toContain(GENERIC[locale])
+    expect(warn.mock.calls.flat().join(' ')).toContain(raw.replace(/^.*Error: /u, ''))
+    warn.mockRestore()
   })
 })

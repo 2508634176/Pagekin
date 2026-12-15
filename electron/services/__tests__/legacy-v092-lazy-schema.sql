@@ -1,5 +1,3 @@
--- Official 0.9.2 initializer at 5c6e73e522a4499d1c90d389b548e2906fe820ef, followed by its lazy blueprint tables.
--- Exact SQLite DDL fingerprint: 7a34ee78ddace39804d64ce8a42c054f11d9d27a559ff99cbd345921088ba050
 CREATE TABLE blueprint_character_sync_operations (
         operation_id TEXT PRIMARY KEY,
         blueprint_commit_operation_id TEXT NOT NULL UNIQUE,

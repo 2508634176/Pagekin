@@ -3,6 +3,7 @@ import path from 'node:path'
 import os from 'node:os'
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
+import { isDeepStrictEqual } from 'node:util'
 import type BetterSqlite3 from 'better-sqlite3'
 import { CURRENT_DESKTOP_SCHEMA_VERSION, getDesktopMigrationRegistry } from '../migrations/desktop-registry'
 import { migrateSchema, probeSchema, verifySchema } from '../migrations/runner'
@@ -13,6 +14,7 @@ import { M03_REVIEW_CYCLE_TABLES, priorReviewCycleFailures } from '../migrations
 import { M07_DRAFT_COLUMNS, logicalTableName, verifyM07ChapterRecycle } from '../migrations/m07-chapter-recycle'
 import { M08_EXEMPTION_COLUMNS, M08_TABLES } from '../migrations/m08-continuity-foundation'
 import { M10_PROJECT_CORE_COLUMNS } from '../migrations/m10-ai-sources'
+import { M12_BLUEPRINT_COLUMNS } from '../migrations/m12-blueprint-bridge'
 import { initializeLegacyBaselineSchema } from '../migrations/baseline-schema'
 import { ensureBaselineBlueprintTables } from '../migrations/baseline-blueprint-schema'
 import { initializeCharacterRosterMetadata } from '../repositories/character-roster-schema'
@@ -52,10 +54,10 @@ export interface ProjectSqliteEvidence {
   preContinuityDomain?: { tableCounts: Record<string, number>; authorContentHash: string }
   preAnnotationDomain?: { tableCounts: Record<string, number>; authorContentHash: string }
   preAiSourcesDomain?: { tableCounts: Record<string, number>; authorContentHash: string }
+  preBlueprintBridgeDomain?: { tableCounts: Record<string, number>; authorContentHash: string }
 }
-/** 跨版本比对用的内容哈希。每个变体都要全书读一遍，调用方只要它用到的。 */
-type DomainVariant = 'preIdentityDomain' | 'preAssetDomain' | 'preRecycleDomain' | 'preContinuityDomain' | 'preAnnotationDomain' | 'preAiSourcesDomain'
-const ALL_DOMAIN_VARIANTS: readonly DomainVariant[] = ['preIdentityDomain', 'preAssetDomain', 'preRecycleDomain', 'preContinuityDomain', 'preAnnotationDomain', 'preAiSourcesDomain']
+type DomainVariant = 'preIdentityDomain' | 'preAssetDomain' | 'preRecycleDomain' | 'preContinuityDomain' | 'preAnnotationDomain' | 'preAiSourcesDomain' | 'preBlueprintBridgeDomain'
+const ALL_DOMAIN_VARIANTS: readonly DomainVariant[] = ['preIdentityDomain', 'preAssetDomain', 'preRecycleDomain', 'preContinuityDomain', 'preAnnotationDomain', 'preAiSourcesDomain', 'preBlueprintBridgeDomain']
 
 function regular(file: string): void {
   const info = fs.lstatSync(file)
@@ -84,14 +86,8 @@ function sourceIdentity(file: string): Record<string, string> {
   return Object.fromEntries(sqliteSuffixes.filter(suffix => fs.existsSync(file + suffix)).map(suffix =>
     [suffix, createHash('sha256').update(fs.readFileSync(file + suffix)).digest('hex')]))
 }
-/** SQLite readonly handles may still write original -shm reader marks. Copy the
- * physical DB/WAL/SHM set using filesystem reads, then connect only this copy.
- * The coordinator owns source writer exclusion; double hashes detect drift.
- */
 function physicalSnapshot(source: string) {
   const identity = sourceIdentity(source)
-  // Installed apps may have a read-only working directory. Every external
-  // snapshot owns its scratch directory and removes it after all handles close.
   const base = path.join(fs.realpathSync(process.env.LOCALAPPDATA || os.tmpdir()), 'VibeCodingScratch', 'ai-novel-writer')
   safeDirectory(base, true)
   fs.mkdirSync(base, { recursive: true })
@@ -114,9 +110,8 @@ function physicalSnapshot(source: string) {
 type DomainColumns = { name: string; columns: string[] }[]
 const quoteIdentifier = (value: string) => '"' + value.replaceAll('"', '""') + '"'
 const M05_ASSET_TABLES = ['character_avatar_assets', 'character_avatar_unresolved'] as const
-// 跨版本比对正文时，后来迁移加的表和列不算，M08 补的基线节点同理。
 function domainColumns(db: BetterSqlite3.Database, preIdentity = false, preAsset = false, preRecycle = preIdentity,
-  preContinuity = preRecycle, preAnnotation = preContinuity, preAiSources = preAnnotation): DomainColumns {
+  preContinuity = preRecycle, preAnnotation = preContinuity, preAiSources = preAnnotation, preBlueprintBridge = preAiSources): DomainColumns {
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]
   const postLegacyTables = [...M02_AUXILIARY_TABLES, ...M03_REVIEW_CYCLE_TABLES, ...M05_ASSET_TABLES] as readonly string[]
   return tables.filter(({ name }) => (!preAnnotation || name !== 'annotation_history')
@@ -127,26 +122,26 @@ function domainColumns(db: BetterSqlite3.Database, preIdentity = false, preAsset
       .filter(column => !preIdentity || name !== 'characters' || !(M02_ADDED_CHARACTER_COLUMNS as readonly string[]).includes(column))
       .filter(column => !preRecycle || logicalTableName(name) !== 'drafts' || !(M07_DRAFT_COLUMNS as readonly string[]).includes(column))
       .filter(column => !preContinuity || name !== 'consistency_exemptions' || !(M08_EXEMPTION_COLUMNS as readonly string[]).includes(column))
-      .filter(column => !preAiSources || name !== 'project_core' || !(M10_PROJECT_CORE_COLUMNS as readonly string[]).includes(column)),
+      .filter(column => !preAiSources || name !== 'project_core' || !(M10_PROJECT_CORE_COLUMNS as readonly string[]).includes(column))
+      .filter(column => !preBlueprintBridge || name !== 'blueprints' || !(M12_BLUEPRINT_COLUMNS as readonly string[]).includes(column)),
   }))
 }
 function domain(db: BetterSqlite3.Database, selection = domainColumns(db)): ProjectSqliteEvidence['domain'] {
   const tableCounts: Record<string, number> = {}, digest = createHash('sha256')
   for (const { name, columns } of selection) {
-    const rows = db.prepare(`SELECT ${columns.map(quoteIdentifier).join(',')} FROM ${quoteIdentifier(name)}`).safeIntegers().raw().all()
-    const encoded = rows.map(row => JSON.stringify(row, (_key, value: unknown) =>
-      typeof value === 'bigint' ? { integer: value.toString() } : value)).sort()
-    if (encoded.length) {
-      tableCounts[logicalTableName(name)] = encoded.length
-      digest.update(JSON.stringify([logicalTableName(name), encoded]))
+    const encoded: string[] = []
+    for (const row of db.prepare(`SELECT ${columns.map(quoteIdentifier).join(',')} FROM ${quoteIdentifier(name)}`).safeIntegers().raw().iterate()) {
+      encoded.push(JSON.stringify(row, (_key, value: unknown) => typeof value === 'bigint' ? { integer: value.toString() } : value))
     }
+    if (!encoded.length) continue
+    encoded.sort()
+    tableCounts[logicalTableName(name)] = encoded.length
+    digest.update(`[${JSON.stringify(logicalTableName(name))},[`)
+    encoded.forEach((row, index) => digest.update((index ? ',' : '') + JSON.stringify(row)))
+    digest.update(']]')
   }
   return { tableCounts, authorContentHash: digest.digest('hex') }
 }
-/**
- * 迁移通道对审修循环证据的要求（ADR-0029）。strict：任何一条验不过就整本拒绝，导入、恢复用它。
- * no-new-failures：迁移前已经验不过的循环放行，迁移不许新弄坏一条；打开作品时的升级、导出与备份用它。
- */
 export type ReviewCycleEvidence = 'strict' | 'no-new-failures'
 const priorFailures = (db: BetterSqlite3.Database, evidence: ReviewCycleEvidence | undefined) =>
   evidence === 'no-new-failures' ? priorReviewCycleFailures(db) : undefined
@@ -161,7 +156,8 @@ function inspect(db: BetterSqlite3.Database, registry: MigrationRegistry, target
     ...(want('preRecycleDomain', 8) ? { preRecycleDomain: domain(db, domainColumns(db, false, false, true)) } : {}),
     ...(want('preContinuityDomain', 9) ? { preContinuityDomain: domain(db, domainColumns(db, false, false, false, true)) } : {}),
     ...(want('preAnnotationDomain', 10) ? { preAnnotationDomain: domain(db, domainColumns(db, false, false, false, false, true)) } : {}),
-    ...(want('preAiSourcesDomain', 11) ? { preAiSourcesDomain: domain(db, domainColumns(db, false, false, false, false, false, true)) } : {}) }
+    ...(want('preAiSourcesDomain', 11) ? { preAiSourcesDomain: domain(db, domainColumns(db, false, false, false, false, false, true)) } : {}),
+    ...(want('preBlueprintBridgeDomain', 13) ? { preBlueprintBridgeDomain: domain(db, domainColumns(db, false, false, false, false, false, false, true)) } : {}) }
 }
 function qualifiedLegacySource(db: BetterSqlite3.Database): string | null {
   const adapter = new SqliteSchemaAdapter(db)
@@ -221,13 +217,13 @@ function copyQualifiedLegacy(source: BetterSqlite3.Database, staging: BetterSqli
     if ((staging.pragma('foreign_key_check') as unknown[]).length) throw new Error('PROJECT_MIGRATION_SQLITE_CONTENT_CHANGED')
   })()
 }
-export function probeProjectSqlite(options: { databasePath: string; registry?: MigrationRegistry }): ProjectSqliteEvidence {
+export function probeProjectSqlite(options: { databasePath: string; registry?: MigrationRegistry; variants?: readonly DomainVariant[] }): ProjectSqliteEvidence {
   const snapshot = physicalSnapshot(options.databasePath)
   try {
     const db = new Database(snapshot.file, { readonly: true, fileMustExist: true })
     db.pragma('foreign_keys = ON')
     try {
-      const result = inspectSource(db, options.registry ?? getDesktopMigrationRegistry(), !options.registry); snapshot.unchanged(); return result
+      const result = inspectSource(db, options.registry ?? getDesktopMigrationRegistry(), !options.registry, options.variants); snapshot.unchanged(); return result
     } finally { db.close() }
   } finally { snapshot.close() }
 }
@@ -245,9 +241,6 @@ export function verifyProjectSqlite(options: {
     } finally { db.close() }
   } finally { snapshot.close() }
 }
-/** Caller has already proved exclusive access and owns an empty staging root.
- * SQLite backup captures committed WAL pages. No business DB/session is exposed.
- */
 export async function backupProjectSqlite(options: {
   sourceDatabasePath: string; targetDatabasePath: string; registry?: MigrationRegistry; targetVersion?: number; evidence?: ReviewCycleEvidence
 }): Promise<ProjectSqliteEvidence> {
@@ -266,7 +259,6 @@ export async function backupProjectSqlite(options: {
     const before = inspectSource(source, registry, !options.registry, [])
     const legacySchema = !options.registry && QUALIFIED_LEGACY_SCHEMAS.includes(before.fingerprint)
     const accepted = priorFailures(source, options.evidence)?.accepted
-    // Reserve a new inode before the backup API can open it.
     const fd = fs.openSync(targetPath, 'wx', 0o600); fs.closeSync(fd)
     if (!legacySchema) await source.backup(targetPath)
     regular(targetPath)
@@ -277,10 +269,8 @@ export async function backupProjectSqlite(options: {
         copyQualifiedLegacy(source, staging, columnsBefore, before.fingerprint)
         inspect(staging, registry, 0)
       }
-      // 已在目标版本就没有迁移可做，迁移前后的两遍校验与下面 inspect 的那一遍验的是同一份内容。
       if (before.schemaVersion !== targetVersion) migrateSchema(new SqliteSchemaAdapter(staging, accepted), registry, targetVersion)
       if (JSON.stringify(before.domain) !== JSON.stringify(domain(staging, columnsBefore))) throw new Error('PROJECT_MIGRATION_SQLITE_CONTENT_CHANGED')
-      // Missing legacy metadata is derived only after every source row was verified.
       if (legacySchema) {
         initializeCharacterRosterMetadata(staging)
         staging.exec("INSERT OR IGNORE INTO continuity_projection_meta (id) VALUES ('main')")
@@ -294,12 +284,6 @@ export async function backupProjectSqlite(options: {
   } finally { source?.close(); snapshot.close() }
 }
 
-/**
- * 导出用的源库快照：只读连接一步备份完。这一步持着读事务，拷到的是那一刻已提交的内容，期间别的连接写入也不影响它。
- * 不迁移、不算内容哈希：导出源是打开时已升级的当前版本，由调用方校验快照。快照只在导出的临时目录里读一遍，不 fsync。
- * SQLite 按路径打开源库，打开前后主库文件必须是同一个（dev、ino），否则打开的可能是被换进来的另一本书。
- * 不比大小：导出期间应用自己写库、检查点会改它。
- */
 export async function snapshotProjectSqlite(options: {
   sourceDatabasePath: string
   targetDatabasePath: string
@@ -321,9 +305,6 @@ export async function snapshotProjectSqlite(options: {
   regular(targetPath)
 }
 
-/** Bytes a reader of the main file and WAL sees. -shm is excluded because opening
- * a handle rewrites it, and an absent WAL reads the same as an empty one.
- */
 export interface SqliteContentIdentity { database: string; wal: string }
 const EMPTY_SHA256 = createHash('sha256').digest('hex')
 const contentIdentity = (hashes: Record<string, string>): SqliteContentIdentity =>
@@ -335,14 +316,16 @@ function currentSnapshotIdentity(databasePath: string): SqliteContentIdentity | 
   try {
     const db = new Database(snapshot.file, { readonly: true, fileMustExist: true })
     try {
-      if (new SqliteSchemaAdapter(db).readUserVersion() !== CURRENT_DESKTOP_SCHEMA_VERSION) return undefined
+      if (new SqliteSchemaAdapter(db).readUserVersion() !== CURRENT_DESKTOP_SCHEMA_VERSION) {
+        if (db.prepare('SELECT 1 FROM sqlite_master LIMIT 1').get() === undefined) throw new Error('PROJECT_OPEN_EMPTY')
+        return undefined
+      }
       snapshot.unchanged()
       return contentIdentity(snapshot.identity)
     } finally { db.close() }
   } finally { snapshot.close() }
 }
 
-/** 与 v10 迁移校验的差别仅在不跑全书 M03（随章数增长），仓库读写改为逐条校验（ADR-0029）。 */
 export function verifyOpenedSchema(db: BetterSqlite3.Database): void {
   const probe = probeSchema(new SqliteSchemaAdapter(db), getDesktopMigrationRegistry())
   if (probe.version !== CURRENT_DESKTOP_SCHEMA_VERSION) throw new SchemaMigrationError('SCHEMA_VERSION_MISMATCH')
@@ -351,10 +334,6 @@ export function verifyOpenedSchema(db: BetterSqlite3.Database): void {
   }
 }
 
-/** A read-only handle on the source reads WAL frames through the live -shm
- * index, which a snapshot rebuilds and may drop, and closing it never
- * checkpoints a WAL that verification refuses.
- */
 function verifyLiveSchema(databasePath: string): void {
   const reader = new Database(databasePath, { readonly: true, fileMustExist: true })
   try {
@@ -363,13 +342,8 @@ function verifyLiveSchema(databasePath: string): void {
   } finally { reader.close() }
 }
 
-/** Opening reads the schema version from one private snapshot. Content
- * fingerprints exist only to gate a migration, so a current schema skips them
- * and an older one takes the full upgrade lane. Either way the live source is
- * verified before returning; the identity lets the caller prove its writable
- * handle sees the verified bytes.
- */
 export function openProjectSqlite(options: { databasePath: string }): SqliteContentIdentity {
+  if (!fs.existsSync(options.databasePath)) throw new Error('PROJECT_OPEN_EMPTY')
   let identity = currentSnapshotIdentity(options.databasePath)
   if (!identity) {
     upgradeProjectSqlite({ databasePath: options.databasePath, evidence: 'no-new-failures' })
@@ -380,12 +354,9 @@ export function openProjectSqlite(options: { databasePath: string }): SqliteCont
   return identity
 }
 
-/** Canonical-only upgrade seam. Caller validates its manifest and excludes business
- * writers first. Probe never opens the source; the single lane owns the transaction.
- */
 export function upgradeProjectSqlite(options: { databasePath: string; registry?: MigrationRegistry; evidence?: ReviewCycleEvidence }): ProjectSqliteEvidence {
   const registry = options.registry ?? getDesktopMigrationRegistry()
-  const before = probeProjectSqlite({ databasePath: options.databasePath, registry })
+  const before = probeProjectSqlite({ databasePath: options.databasePath, registry, variants: [] })
   if (before.schemaVersion === CURRENT_DESKTOP_SCHEMA_VERSION) return verifyProjectSqlite({ ...options, registry })
   if (before.schemaVersion < 1) throw new Error('CANONICAL_SCHEMA_UPGRADE_UNSUPPORTED')
   sourceFile(options.databasePath)
@@ -393,15 +364,15 @@ export function upgradeProjectSqlite(options: { databasePath: string; registry?:
   try {
     database.pragma('foreign_keys = ON')
     const prior = priorFailures(database, options.evidence), accepted = prior?.accepted
-    // Revalidate the source identity after acquiring the writable connection.
-    const current = inspect(database, registry, before.schemaVersion, accepted)
+    const current = inspect(database, registry, before.schemaVersion, accepted, [])
     prior?.freezeIfUnread()
     if (current.fingerprint !== before.fingerprint || JSON.stringify(current.domain) !== JSON.stringify(before.domain)) throw new Error('PROJECT_MIGRATION_SOURCE_CHANGED')
     return database.transaction(() => {
       const columnsBefore = domainColumns(database)
       migrateSchema(new SqliteSchemaAdapter(database, accepted), registry, CURRENT_DESKTOP_SCHEMA_VERSION)
-      const after = inspect(database, registry, CURRENT_DESKTOP_SCHEMA_VERSION, accepted)
-      if (JSON.stringify(before.domain) !== JSON.stringify(domain(database, columnsBefore))) throw new Error('PROJECT_MIGRATION_SQLITE_CONTENT_CHANGED')
+      const after = inspect(database, registry, CURRENT_DESKTOP_SCHEMA_VERSION, accepted, [])
+      const unchanged = isDeepStrictEqual(columnsBefore, domainColumns(database)) ? after.domain : domain(database, columnsBefore)
+      if (JSON.stringify(before.domain) !== JSON.stringify(unchanged)) throw new Error('PROJECT_MIGRATION_SQLITE_CONTENT_CHANGED')
       return after
     }).immediate()
   } finally { database.close() }

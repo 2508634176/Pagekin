@@ -213,13 +213,10 @@ describe('knowledge-base controller project context guard', () => {
   })
 
   it.each([
-    ['kb:import-document', ['book.txt']],
-    ['kb:import-folder', ['folder']],
     ['kb:import-text', ['text', 'book.txt']],
     ['kb:import-planning-text', ['text', 'planning.md']],
     ['kb:search', ['query', 5]],
     ['kb:list-documents', []],
-    ['kb:remove-document', ['doc-1']],
     ['kb:clear-all', []],
     ['kb:stats', []],
     ['kb:get-vectorless-count', []],
@@ -311,6 +308,34 @@ describe('knowledge-base controller project context guard', () => {
     })
   })
 
+  it.each([
+    ['model-b', 12],
+    ['model-a', 0],
+  ])('counts passages missing an index for the configured model %s', async (modelName, vectorlessCount) => {
+    mocks.readJsonFile.mockImplementation((filePath: string, fallback: unknown) => {
+      if (filePath === 'global.json') return { defaultEmbeddingModelId: 'embedding-model' }
+      if (filePath === 'models.json') {
+        return [{ id: 'embedding-model', protocol: 'openai', baseUrl: 'https://embedding.example/v1', apiKey: 'configured-key', modelName }]
+      }
+      return fallback
+    })
+    mocks.run.mockImplementation(async (operation: (kb: unknown) => unknown) => operation({
+      getKnowledgeStats: async () => ({ totalChunks: 12, vectorDimension: 768 }),
+      getVectorlessCount: async (_projectPath: string, protocol?: string, model?: { baseUrl: string; modelName?: string }) => ({
+        count: protocol === 'openai' && model?.baseUrl === 'https://embedding.example/v1' && model.modelName === 'model-a' ? 0 : 12,
+      }),
+    }))
+
+    await expect(handler('kb:get-vector-rebuild-status')({}, 'C:/projects/A')).resolves.toMatchObject({ totalChunks: 12, vectorlessCount })
+    await expect(handler('kb:get-vectorless-count')({}, 'C:/projects/A')).resolves.toEqual({ count: vectorlessCount })
+  })
+
+  it('refuses the vectorless count without a usable embedding model', async () => {
+    await expect(handler('kb:get-vectorless-count')({}, 'C:/projects/A'))
+      .resolves.toMatchObject({ success: false, errorCode: 'EMBEDDING_MODEL_NOT_CONFIGURED' })
+    expect(mocks.run).not.toHaveBeenCalled()
+  })
+
   function useEmbeddingModel(provider: string, baseUrl: string) {
     mocks.readJsonFile.mockImplementation((filePath: string, fallback: unknown) => {
       if (filePath === 'global.json') return { defaultEmbeddingModelId: 'embedding-model' }
@@ -340,12 +365,13 @@ describe('knowledge-base controller project context guard', () => {
   })
 
   it.each([
-    ['ollama', true],
-    ['openai', false],
-  ] as const)('reads a legacy %s embedding profile saved without an apiKey field', async (provider, configured) => {
+    ['ollama', 'http://192.168.1.20:11434/v1', true],
+    ['custom', 'http://192.168.1.20:11434/v1', true],
+    ['openai', 'https://api.openai.com/v1', false],
+  ] as const)('reads a legacy %s embedding profile at %s saved without an apiKey field', async (provider, baseUrl, configured) => {
     mocks.readJsonFile.mockImplementation((filePath: string, fallback: unknown) => {
       if (filePath === 'global.json') return { defaultEmbeddingModelId: 'embedding-model' }
-      if (filePath === 'models.json') return [{ id: 'embedding-model', provider, protocol: 'openai', baseUrl: 'http://192.168.1.20:11434/v1', modelName: 'nomic-embed-text' }]
+      if (filePath === 'models.json') return [{ id: 'embedding-model', provider, protocol: 'openai', baseUrl, modelName: 'nomic-embed-text' }]
       return fallback
     })
     mocks.run.mockImplementation(async (operation: (kb: unknown) => unknown) => operation({
@@ -364,10 +390,6 @@ describe('knowledge-base controller project context guard', () => {
     expect(backfillVectors).not.toHaveBeenCalled()
   })
 
-  /**
-   * #520: 没显式配置检索模型时，只有声明了 embedding 用途的模型才允许被回退选中。
-   * 纯生成模型（例如只配了 DeepSeek 官方）没有嵌入接口，回退只会让每次写作前多一次注定失败的请求。
-   */
   function useDefaultGenerationModel(purposes?: string[]) {
     const importText = vi.fn(async () => ({ success: true, docId: 'generation-only-doc' }))
     mocks.readJsonFile.mockImplementation((filePath: string, fallback: unknown) => {
@@ -402,7 +424,6 @@ describe('knowledge-base controller project context guard', () => {
     })
     expect(mocks.run).not.toHaveBeenCalled()
 
-    // 导入路径同样不能带上生成模型：没有可用检索模型时应当以「未配置」的模型导入（纯 FTS）。
     await expect(handler('kb:import-text')({}, 'text', 'book.txt', 'C:/projects/A'))
       .resolves.toEqual({ success: true, docId: 'generation-only-doc' })
     expect(importText).toHaveBeenCalledWith(
@@ -422,17 +443,47 @@ describe('knowledge-base controller project context guard', () => {
     })
   })
 
-  it('keeps the legacy fallback for profiles saved without a purposes field (#520)', async () => {
+  it.each([
+    ['openai-responses', 'openai'],
+    ['openai', 'openai'],
+    ['gemini', 'gemini'],
+    ['anthropic', null],
+  ])('embeds with a %s profile through the %s embeddings protocol', (protocol, expected) => {
+    mocks.readJsonFile.mockImplementation((filePath: string, fallback: unknown) => {
+      if (filePath === 'global.json') return { defaultEmbeddingModelId: 'embedding-model' }
+      if (filePath === 'models.json') {
+        return [{ id: 'embedding-model', provider: 'custom', protocol, baseUrl: 'https://relay.example/v1', apiKey: 'k', modelName: 'embed', purposes: ['embedding'] }]
+      }
+      return fallback
+    })
+
+    expect(getEmbeddingConfig()?.protocol ?? null).toBe(expected)
+  })
+
+  it.each([
+    ['https://relay.example/v1/responses', 'https://relay.example/v1'],
+    ['https://relay.example', 'https://relay.example/v1'],
+  ])('hands the embeddings client the API root of a Responses profile saved as %s', (baseUrl, expected) => {
+    mocks.readJsonFile.mockImplementation((filePath: string, fallback: unknown) => {
+      if (filePath === 'global.json') return { defaultEmbeddingModelId: 'embedding-model' }
+      if (filePath === 'models.json') {
+        return [{ id: 'embedding-model', provider: 'custom', protocol: 'openai-responses', baseUrl, apiKey: 'k', modelName: 'embed', purposes: ['embedding'] }]
+      }
+      return fallback
+    })
+
+    expect(getEmbeddingConfig()?.model.baseUrl).toBe(expected)
+  })
+
+  it('reports embeddings as unconfigured for a default profile saved without purposes', async () => {
     useDefaultGenerationModel()
 
     await expect(handler('kb:get-vector-rebuild-status')({}, 'C:/projects/A')).resolves.toMatchObject({
-      embeddingConfigured: true,
+      embeddingConfigured: false,
     })
   })
 
   it('does not clear project B when a confirmation opened for project A resolves later', async () => {
-    // The renderer freezes A before showing the confirmation. By the time the
-    // user accepts, the main-process database is already bound to B.
     const confirmedProjectPath = 'C:/projects/A'
     mocks.currentProjectPath = 'C:/projects/B'
 
@@ -441,72 +492,13 @@ describe('knowledge-base controller project context guard', () => {
     expect(mocks.run).not.toHaveBeenCalled()
   })
 
-  it('waits for a delayed knowledge-base removal before reporting success', async () => {
-    let resolveRemoval!: (success: boolean) => void
-    const removeDocument = vi.fn(() => new Promise<boolean>((resolve) => {
-      resolveRemoval = resolve
-    }))
-    mocks.run.mockImplementation(async (operation: (kb: {
-      removeDocument: typeof removeDocument
-    }) => unknown) => operation({ removeDocument }))
-
-    const removal = handler('kb:remove-document')({}, 'doc-1', 'C:/projects/A')
-    let settled = false
-    void removal.then(
-      () => { settled = true },
-      () => { settled = true },
-    )
-    await new Promise<void>((resolve) => setImmediate(resolve))
-
-    expect(removeDocument).toHaveBeenCalledWith('doc-1', 'C:/projects/A')
-    expect(settled).toBe(false)
-
-    resolveRemoval(true)
-    await expect(removal).resolves.toEqual({ success: true })
-  })
-
-  it('returns an explicit public failure when knowledge-base removal returns false', async () => {
-    const removeDocument = vi.fn(async () => false)
-    mocks.run.mockImplementation(async (operation: (kb: {
-      removeDocument: typeof removeDocument
-    }) => unknown) => operation({ removeDocument }))
-
-    const result = await handler('kb:remove-document')({}, 'doc-1', 'C:/projects/A')
-    const nestedSuccess = (result as { success?: unknown }).success
-    if (nestedSuccess instanceof Promise) await nestedSuccess.catch(() => undefined)
-
-    expect(result).toEqual({
-      success: false,
-      error: '删除知识库文档失败',
-    })
-  })
-
-  it('converts a rejected knowledge-base removal into a public failure result', async () => {
-    const removeDocument = vi.fn(async () => {
-      throw new Error('native vector delete rejected')
-    })
-    mocks.run.mockImplementation(async (operation: (kb: {
-      removeDocument: typeof removeDocument
-    }) => unknown) => operation({ removeDocument }))
-
-    const result = await handler('kb:remove-document')({}, 'doc-1', 'C:/projects/A')
-    const nestedSuccess = (result as { success?: unknown }).success
-    if (nestedSuccess instanceof Promise) await nestedSuccess.catch(() => undefined)
-
-    expect(result).toEqual({
-      success: false,
-      error: '删除知识库文档失败',
-    })
-  })
 })
-
-// 参照导入失败时运行卡片原样显示 result.error：主进程按导入运行的界面语言说明知识库错误码，码另放在 errorCode（#474 B3）。
 describe('reference import failures', () => {
   it.each([
-    ['en-US', 'EMBEDDING_RESPONSE_INVALID', 'returned an unusable result'],
-    ['zh-CN', 'EMBEDDING_RESPONSE_INVALID', '返回的结果不对'],
+    ['en-US', 'EMBEDDING_RESPONSE_INVALID', 'result is unusable'],
+    ['zh-CN', 'EMBEDDING_RESPONSE_INVALID', '结果不能用'],
     ['en-US', 'KNOWLEDGE_BASE_TEXT_EMPTY', 'The material is empty'],
-    ['zh-CN', 'EMBEDDING_SPACE_REINDEX_REQUIRED', '检查并重建索引'],
+    ['zh-CN', 'EMBEDDING_SPACE_REINDEX_REQUIRED', '重建索引'],
   ])('explains %s %s in the run language', async (locale, code, expected) => {
     mocks.getRun.mockReturnValue({ locale })
     mocks.run.mockImplementation(async (operation: (kb: { importReferenceText: () => Promise<unknown> }) => unknown) =>
@@ -514,28 +506,25 @@ describe('reference import failures', () => {
     const result = await rawHandler('kb:import-reference-text')({}, 1, 'run-1', { owner: 'renderer-a', epoch: 3 }, {
       projectId: 'project-A', leaseId: 'lease-A', projectPath: mocks.currentProjectPath,
     }) as { success: boolean; error: string; errorCode: string }
-    expect(result).toMatchObject({ success: false, errorCode: code })
+    expect(result).toMatchObject({ success: false, errorCode: code, failure: { code } })
     expect(result.error).toContain(expected)
     expect(result.error).not.toMatch(locale === 'en-US' ? /[A-Z]{3,}_|\p{Script=Han}/u : /[A-Z]{3,}_/u)
     expect(mocks.commitReferenceImportReceipt).not.toHaveBeenCalled()
   })
-  // 参照导入的幂等收据与完整性校验码没有作者能照做的建议：给按运行语言的说明，码附在后面供反馈定位。
   it.each([
-    ['en-US', 'KNOWLEDGE_BASE_REFERENCE_RECEIPT_CONFLICT', 'could not be written to the knowledge base'],
-    ['zh-CN', 'KNOWLEDGE_BASE_REFERENCE_VERIFY_FAILED', '未能写入知识库'],
-  ])('summarizes %s %s in the run language and keeps the code', async (locale, code, expected) => {
+    ['en-US', 'KNOWLEDGE_BASE_REFERENCE_RECEIPT_CONFLICT', 'This chapter was not imported'],
+    ['zh-CN', 'KNOWLEDGE_BASE_REFERENCE_VERIFY_FAILED', '这一章没导入'],
+  ])('summarizes %s %s in the run language without showing the code', async (locale, code, expected) => {
     mocks.getRun.mockReturnValue({ locale })
     mocks.run.mockImplementation(async (operation: (kb: { importReferenceText: () => Promise<unknown> }) => unknown) =>
       operation({ importReferenceText: async () => ({ success: false, error: code }) }))
     const result = await rawHandler('kb:import-reference-text')({}, 1, 'run-1', { owner: 'renderer-a', epoch: 3 }, {
       projectId: 'project-A', leaseId: 'lease-A', projectPath: mocks.currentProjectPath,
     }) as { success: boolean; error: string; errorCode: string }
-    expect(result).toMatchObject({ success: false, errorCode: code })
+    expect(result).toMatchObject({ success: false, errorCode: code, failure: { code } })
     expect(result.error).toContain(expected)
-    expect(result.error).toContain(code)
-    if (locale === 'en-US') expect(result.error).not.toMatch(/\p{Script=Han}/u)
+    expect(result.error).not.toMatch(locale === 'en-US' ? /[A-Z]{3,}_|\p{Script=Han}/u : /[A-Z]{3,}_/u)
   })
-  // 导入运行的授权与收据校验（#474 B1）：先于写入抛出的与知识库交回的码都按导入运行的语言说明。
   it('explains an expired import execution in the run language before anything is written', async () => {
     mocks.getRun.mockReturnValue({ locale: 'en-US' })
     mocks.resolveReferenceImportAuthority.mockImplementationOnce(() => { throw new Error('IMPORT_RUN_EXECUTION_STALE') })
@@ -545,23 +534,20 @@ describe('reference import failures', () => {
     expect(result).toEqual({
       success: false,
       errorCode: 'IMPORT_RUN_EXECUTION_STALE',
-      error: 'This import was taken over by another window, or it paused after going unresponsive, so this window can no longer write to it. Resume the import from the import dialog.',
+      failure: { code: 'IMPORT_RUN_EXECUTION_STALE' },
+      error: 'This window’s import stopped; another window may be running it. Check Novel breakdown & imitation.',
     })
     expect(mocks.run).not.toHaveBeenCalled()
   })
 
-  it('explains an import-run code returned by the knowledge base in the run language', async () => {
+  it('hides an unregistered import-run code returned by the knowledge base behind the generic code', async () => {
     mocks.getRun.mockReturnValue({ locale: 'zh-CN' })
     mocks.run.mockImplementation(async (operation: (kb: { importReferenceText: () => Promise<unknown> }) => unknown) =>
       operation({ importReferenceText: async () => ({ success: false, error: 'IMPORT_RUN_REFERENCE_UNBOUND' }) }))
     const result = await rawHandler('kb:import-reference-text')({}, 1, 'run-1', { owner: 'renderer-a', epoch: 3 }, {
       projectId: 'project-A', leaseId: 'lease-A', projectPath: mocks.currentProjectPath,
     })
-    expect(result).toEqual({
-      success: false,
-      errorCode: 'IMPORT_RUN_REFERENCE_UNBOUND',
-      error: '导入没能继续：校验没有通过（IMPORT_RUN_REFERENCE_UNBOUND）。请重试；如果仍然出现，请把这段说明反馈给我们。',
-    })
+    expect(result).toEqual({ success: false, errorCode: 'IPC_HANDLER_FAILED', error: 'IPC_HANDLER_FAILED' })
   })
 })
 
@@ -573,13 +559,26 @@ describe('embedding config fallback by protocol', () => {
   const withModel = (model: Record<string, unknown>) => mocks.readJsonFile.mockImplementation((file: string, fallback: unknown) =>
     file === 'global.json' ? { defaultModelId: 'default' } : file === 'models.json' ? [model] : fallback)
 
-  it('keeps the OpenAI-compatible fallback for a legacy profile without a protocol field', () => {
+  it('uses OpenAI for an embedding profile without a protocol field', () => {
+    withModel({ ...generationModel, purposes: ['embedding'] })
+    expect(getEmbeddingConfig()).toMatchObject({ protocol: 'openai', model: { modelName: 'm', baseUrl: 'https://gateway.example/v1' } })
+  })
+
+  it('passes the same embedding space inputs for missing and explicit OpenAI protocols', () => {
+    const model = { ...generationModel, purposes: ['embedding'] }
+    withModel(model)
+    const implicit = getEmbeddingConfig()
+    withModel({ ...model, protocol: 'openai' })
+    expect(getEmbeddingConfig()).toEqual(implicit)
+  })
+
+  it('does not fall back to a default profile without purposes', () => {
     withModel(generationModel)
-    expect(getEmbeddingConfig()).toMatchObject({ model: { modelName: 'm', baseUrl: 'https://gateway.example/v1' } })
+    expect(getEmbeddingConfig()).toBeNull()
   })
 
   it('never falls back to an Anthropic-protocol profile, which has no embedding endpoint', () => {
-    withModel({ ...generationModel, protocol: 'anthropic' })
+    withModel({ ...generationModel, protocol: 'anthropic', purposes: ['embedding'] })
     expect(getEmbeddingConfig()).toBeNull()
   })
 })
@@ -608,7 +607,6 @@ describe('rerank config from the saved global config', () => {
     expect(getRerankConfig()).toEqual({ kind: 'none', reason: 'not-configured' })
   })
 
-  // 默认关闭自动复用的原因见 src/shared/rerank-config.ts 的 AUTO_REUSE_EMBEDDING（#632）。
   it('does not yet reuse the SiliconFlow retrieval endpoint and key for rerank', () => {
     saved({ defaultModelId: null, defaultEmbeddingModelId: 'embedding' }, [embeddingProfile])
     expect(getRerankConfig()).toEqual({ kind: 'none', reason: 'auto-reuse-not-enabled' })
@@ -688,7 +686,6 @@ describe('kb:search reranking', () => {
     expect(JSON.parse(String(init.body))).toMatchObject({ documents: candidates.map(item => item.text), top_n: 3 })
   })
 
-  // 默认关闭自动复用的原因见 src/shared/rerank-config.ts 的 AUTO_REUSE_EMBEDDING（#632）。
   it.each([
     ['kb:search', []],
     ['kb:search-writing-context', ['reference']],

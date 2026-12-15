@@ -4,7 +4,8 @@ import type { ProjectCoreData } from '../../electron/repositories/project-core-r
 import type { PromptTemplate } from '../services/prompt-templates'
 import type { ImportRunExecutionAuthority } from './import-run'
 
-/** A durable import checkpoint, never a renderer-selected generation root. */
+export const IMPORT_SLOT_MAX_REQUESTS = 32
+
 export interface ImportGenerationSlot {
   runId: string
   stage: 'global' | 'style' | 'blueprints'

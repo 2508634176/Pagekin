@@ -1,8 +1,9 @@
+import { selectCopy } from '../../../i18n/core'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CharacterProposalBatch } from '../../../shared/character-proposal'
 import type { WorkflowContext, StepCallbacks } from '../../../stores/workflow-store'
 import { useProjectStore } from '../../../stores/project-store'
-import { defaultCharacterProposalSelections, formatCharacterProposalPreview } from '../character-proposal-preview'
+import { defaultCharacterProposalSelections, formatCharacterProposalPreview } from '../../../shared/character-proposal-preview'
 import { createCharacterProposalChoices } from '../../character-proposal-choices'
 import { AdoptGeneratedCharactersCommand } from '../commands/architecture.command'
 import { createArchitectureWorkflow } from '../architecture-workflow'
@@ -64,4 +65,9 @@ describe('explicit character proposal adoption', () => {
     const material = createPlanningMaterialCharacterExtractionWorkflow({ projectSession: session, generationModelId: 'model', materials: [{ fileName: '人物.md', text: '作者资料' }] })
     expect(material.steps[1].requiresConfirmation).toBe(true)
   })
+})
+
+it('没有明确角色时用日文说明名单未变', () => {
+  expect(formatCharacterProposalPreview({ ...batch(), items: [] }, selectCopy.bind(null, 'ja-JP')))
+    .toBe('明確に特定できる登場人物がいないため、登場人物一覧は元のままです。')
 })

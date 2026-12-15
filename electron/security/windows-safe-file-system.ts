@@ -1,23 +1,16 @@
 import { spawn } from 'node:child_process'
-import { existsSync, realpathSync, statSync } from 'node:fs'
+import { constants as fsConstants, existsSync, realpathSync, statSync } from 'node:fs'
+import * as fsp from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import path from 'node:path'
 import * as electron from 'electron'
+import { FILE_HELPER_UNAVAILABLE, type FileHelperPlatform } from '../../src/shared/file-helper'
 
-/**
- * Windows exposes these as the volume serial number and 64-bit file index of
- * the root directory handle. The values are captured when authority is issued,
- * never re-sampled when the helper performs I/O.
- */
 export interface SecureRootIdentity {
   readonly volumeSerialNumber: string
   readonly fileIndex: string
 }
 
-/**
- * A path capability is intentionally root-relative. Callers must never turn it
- * back into a host path for I/O: the platform helper opens every component from
- * a root directory handle without following symlinks or reparse points.
- */
 export interface SecureFileCapability {
   rootPath: string
   relativePath: string
@@ -29,14 +22,6 @@ export interface SecureDirectoryEntry {
   isDirectory: boolean
 }
 
-export interface AtomicWriteConstraints {
-  /**
-   * Require an existing target through commit. The platform helper must fail
-   * closed when it cannot preserve that invariant.
-   */
-  mustAlreadyExist?: boolean
-}
-
 export interface SecureFileSystem {
   readBytes(capability: SecureFileCapability, maxBytes?: number): Promise<Buffer>
   readText(capability: SecureFileCapability, maxBytes?: number): Promise<string>
@@ -44,20 +29,16 @@ export interface SecureFileSystem {
     capability: SecureFileCapability,
     content: string,
     beforeReplace?: () => void | Promise<void>,
-    constraints?: AtomicWriteConstraints,
   ): Promise<void>
+  renameWithoutReplacing(capability: SecureFileCapability, targetRelativePath: string): Promise<void>
   mkdir(capability: SecureFileCapability): Promise<void>
   exists(capability: SecureFileCapability): Promise<boolean>
   listDirectory(capability: SecureFileCapability): Promise<SecureDirectoryEntry[]>
 }
 
-/**
- * Historical compatibility name. New production code should use
- * `SecureFileSystem`, which is implemented by both Windows and Darwin helpers.
- */
 export type WindowsSafeFileSystem = SecureFileSystem
 
-type HelperOperation = 'read' | 'write' | 'mkdir' | 'exists' | 'list'
+type HelperOperation = 'read' | 'write' | 'rename' | 'mkdir' | 'exists' | 'list'
 
 interface HelperRequest {
   operation: HelperOperation
@@ -65,8 +46,8 @@ interface HelperRequest {
   relativePath: string
   rootIdentity: SecureRootIdentity
   contentBase64?: string
-  mustAlreadyExist?: boolean
   maxBytes?: number
+  targetRelativePath?: string
 }
 
 interface HelperResponse {
@@ -79,7 +60,6 @@ interface HelperResponse {
 }
 
 export interface WindowsSafeFileSystemOptions {
-  /** Test seam. Production always launches the bundled helper. */
   invoke?: (request: HelperRequest) => Promise<HelperResponse>
   helperPath?: string
   timeoutMs?: number
@@ -91,7 +71,7 @@ export interface WindowsSafeFileSystemOptions {
 
 const MAX_PATH_CHARACTERS = 32_000
 const MAX_SEGMENTS = 256
-const MAX_TEXT_BYTES = 64 * 1024 * 1024
+export const MAX_TEXT_BYTES = 64 * 1024 * 1024
 const MAX_DIRECTORY_ENTRIES = 16_384
 const MAX_HELPER_RESPONSE_BYTES = Math.ceil(MAX_TEXT_BYTES * 1.4) + (2 * 1024 * 1024)
 const DEFAULT_TIMEOUT_MS = 30_000
@@ -150,11 +130,6 @@ function validateRootIdentity(identity: unknown): SecureRootIdentity {
   return Object.freeze({ volumeSerialNumber, fileIndex })
 }
 
-/**
- * Snapshot the resolved root directory's Windows identity at the authorization
- * boundary. A later junction substitution can resolve the same rootPath to a
- * different directory, but cannot forge this handle identity.
- */
 export function captureSecureRootIdentity(rootPath: string): SecureRootIdentity {
   try {
     const canonicalRoot = realpathSync.native(rootPath)
@@ -188,10 +163,6 @@ function assertSafeSegment(segment: string): void {
   }
 }
 
-/**
- * Keeps the lexical component of the capability deliberately boring. The
- * helper repeats this validation because its JSON input is a security boundary.
- */
 export function normalizeSecureRelativePath(relativePath: string): string {
   if (
     typeof relativePath !== 'string'
@@ -257,16 +228,16 @@ function validateCapability(capability: SecureFileCapability): SecureFileCapabil
   }
 }
 
-type SecureFileSystemPlatform = Extract<NodeJS.Platform, 'win32' | 'darwin'>
+const helperUnavailable = (platform: FileHelperPlatform): Error => secureError(FILE_HELPER_UNAVAILABLE[platform])
 
-function helperFileName(platform: SecureFileSystemPlatform): string {
+function helperFileName(platform: FileHelperPlatform): string {
   return platform === 'win32'
-    ? 'windows-safe-file-system.ps1'
+    ? 'windows-safe-file-system.exe'
     : 'darwin-safe-file-system'
 }
 
 function defaultHelperPath(options: {
-  platform: SecureFileSystemPlatform
+  platform: FileHelperPlatform
   isPackaged: boolean
   resourcesPath: string | undefined
   cwd: string
@@ -275,22 +246,28 @@ function defaultHelperPath(options: {
     ? path.join(options.resourcesPath, 'security', helperFileName(options.platform))
     : null
   if (packagedPath && existsSync(packagedPath)) return packagedPath
-  if (options.isPackaged) throw secureError('SECURE_FS_HELPER_UNAVAILABLE')
+  if (options.isPackaged) throw helperUnavailable(options.platform)
 
-  // Development and tests may execute directly from the source tree.
   const sourcePath = path.resolve(options.cwd, 'electron', 'security', helperFileName(options.platform))
   if (existsSync(sourcePath)) return sourcePath
-  throw secureError('SECURE_FS_HELPER_UNAVAILABLE')
+  throw helperUnavailable(options.platform)
 }
 
 function electronAppIsPackaged(): boolean {
-  // Vitest/Node do not expose Electron's main-process `app` export. The
-  // production Electron namespace does, and app.isPackaged is authoritative.
   try {
     return electron.app.isPackaged === true
   } catch {
     return false
   }
+}
+
+export function missingFileHelper({
+  platform = process.platform,
+  isPackaged = electronAppIsPackaged(),
+  resourcesPath = process.resourcesPath,
+}: { platform?: NodeJS.Platform; isPackaged?: boolean; resourcesPath?: string } = {}): FileHelperPlatform | undefined {
+  if (!isPackaged || (platform !== 'win32' && platform !== 'darwin')) return undefined
+  return existsSync(path.join(resourcesPath, 'security', helperFileName(platform))) ? undefined : platform
 }
 
 function parseResponse(raw: string): HelperResponse {
@@ -309,12 +286,8 @@ function parseResponse(raw: string): HelperResponse {
   return parsed as HelperResponse
 }
 
-function spawnPlatformHelper(platform: SecureFileSystemPlatform, helperPath: string) {
-  const command = platform === 'win32' ? 'powershell.exe' : helperPath
-  const args = platform === 'win32'
-    ? ['-NoLogo', '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', helperPath]
-    : []
-  return spawn(command, args, {
+function spawnPlatformHelper(platform: FileHelperPlatform, helperPath: string) {
+  return spawn(helperPath, [], {
     windowsHide: platform === 'win32',
     shell: false,
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -323,7 +296,7 @@ function spawnPlatformHelper(platform: SecureFileSystemPlatform, helperPath: str
 
 async function invokeBundledHelper(
   request: HelperRequest,
-  platform: SecureFileSystemPlatform,
+  platform: FileHelperPlatform,
   helperPath: string,
   timeoutMs: number,
 ): Promise<HelperResponse> {
@@ -334,7 +307,8 @@ async function invokeBundledHelper(
 
   return new Promise<HelperResponse>((resolve, reject) => {
     const child = spawnPlatformHelper(platform, helperPath)
-    let output = ''
+    const chunks: Buffer[] = []
+    let received = 0
     let settled = false
     const finish = (callback: () => void) => {
       if (settled) return
@@ -347,21 +321,20 @@ async function invokeBundledHelper(
       finish(() => reject(secureError('SECURE_FS_HELPER_TIMEOUT')))
     }, timeoutMs)
 
-    child.once('error', () => finish(() => reject(secureError('SECURE_FS_HELPER_UNAVAILABLE'))))
+    child.once('error', () => finish(() => reject(helperUnavailable(platform))))
     child.stdout.on('data', (chunk: Buffer) => {
       if (settled) return
-      output += chunk.toString('utf8')
-      if (Buffer.byteLength(output, 'utf8') > MAX_HELPER_RESPONSE_BYTES) {
+      chunks.push(chunk)
+      received += chunk.length
+      if (received > MAX_HELPER_RESPONSE_BYTES) {
         child.kill()
         finish(() => reject(secureError('SECURE_FS_HELPER_INVALID_RESPONSE')))
       }
     })
-    // stderr is intentionally not surfaced: it may contain host paths or
-    // provider-specific diagnostics that must not travel back to the renderer.
     child.stderr.resume()
     child.once('close', () => finish(() => {
       try {
-        resolve(parseResponse(output.trim()))
+        resolve(parseResponse(Buffer.concat(chunks).toString('utf8').trim()))
       } catch (error) {
         reject(error)
       }
@@ -370,14 +343,9 @@ async function invokeBundledHelper(
   })
 }
 
-/**
- * The helper keeps the temporary file and both directory handles open while
- * this callback runs. That preserves the project-lease revalidation point
- * immediately before replacement without reopening a path by name.
- */
 async function invokeBundledAtomicWrite(
   request: HelperRequest,
-  platform: SecureFileSystemPlatform,
+  platform: FileHelperPlatform,
   helperPath: string,
   timeoutMs: number,
   beforeReplace: (() => void | Promise<void>) | undefined,
@@ -437,7 +405,7 @@ async function invokeBundledAtomicWrite(
     }
 
     child.once('error', () => finish(() => reject(atomicWriteError(
-      secureError('SECURE_FS_HELPER_UNAVAILABLE'),
+      helperUnavailable(platform),
       commitSent ? 'unknown' : 'not_committed',
     ))))
     child.stdout.on('data', (chunk: Buffer) => {
@@ -513,6 +481,161 @@ function parseDirectoryEntries(entries: unknown): SecureDirectoryEntry[] {
   })
 }
 
+function linuxErrorCode(error: unknown, fallback: string): string {
+  if (error instanceof Error && /^SECURE_FS_[A-Z0-9_]+$/.test(error.message)) return error.message
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
+  if (code === 'EEXIST') return 'SECURE_FS_ALREADY_EXISTS'
+  if (code === 'ENOENT' || code === 'ENOTDIR') return 'SECURE_FS_NOT_FOUND'
+  return fallback
+}
+
+async function resolveLinuxRoot(rootPath: string, expected: SecureRootIdentity): Promise<string> {
+  const identity = captureSecureRootIdentity(rootPath)
+  if (identity.volumeSerialNumber !== expected.volumeSerialNumber || identity.fileIndex !== expected.fileIndex) {
+    throw secureError('SECURE_FS_ROOT_CHANGED')
+  }
+  return fsp.realpath(rootPath)
+}
+
+async function resolveLinuxTarget(root: string, relativePath: string): Promise<string> {
+  const segments = relativePath.split('\\').filter(Boolean)
+  let current = root
+  for (const [index, segment] of segments.entries()) {
+    current = path.join(current, segment)
+    try {
+      if ((await fsp.lstat(current)).isSymbolicLink()) throw secureError('SECURE_FS_INVALID_PATH')
+    } catch (error) {
+      if (linuxErrorCode(error, '') !== 'SECURE_FS_NOT_FOUND') throw error
+      return path.join(current, ...segments.slice(index + 1))
+    }
+  }
+  return current
+}
+
+async function readLinuxFile(target: string, limit: number): Promise<Buffer> {
+  const handle = await fsp.open(target, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK)
+  try {
+    if (!(await handle.stat()).isFile()) throw secureError('SECURE_FS_OPEN_FAILED')
+    const chunks: Buffer[] = []
+    let total = 0
+    for (;;) {
+      const chunk = Buffer.allocUnsafe(Math.min(limit + 1 - total, 64 * 1024))
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null)
+      if (bytesRead === 0) return Buffer.concat(chunks, total)
+      total += bytesRead
+      if (total > limit) throw secureError('SECURE_FS_FILE_TOO_LARGE')
+      chunks.push(chunk.subarray(0, bytesRead))
+    }
+  } finally {
+    await handle.close()
+  }
+}
+
+function isLinuxNameUsable(name: string): boolean {
+  if (/[\\\uFFFD]/.test(name)) return false
+  try {
+    assertSafeSegment(name)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function renameLinuxFileWithoutReplacing(source: string, destination: string): Promise<void> {
+  await fsp.link(source, destination)
+  const moved = path.join(path.dirname(source), `.pagekin-${randomUUID()}.tmp`)
+  await fsp.rename(source, moved)
+  const { ino } = await fsp.lstat(moved, { bigint: true })
+  const unchanged = await fsp.lstat(destination, { bigint: true }).then(backup => backup.ino === ino, () => false)
+  if (!unchanged) await fsp.link(moved, source)
+  await fsp.rm(moved)
+  if (!unchanged) throw secureError('SECURE_FS_WRITE_FAILED')
+}
+
+async function listLinuxDirectory(target: string): Promise<SecureDirectoryEntry[]> {
+  const entries: SecureDirectoryEntry[] = []
+  for await (const entry of await fsp.opendir(target)) {
+    if (!isLinuxNameUsable(entry.name)) continue
+    if (entries.length >= MAX_DIRECTORY_ENTRIES) throw secureError('SECURE_FS_DIRECTORY_TOO_LARGE')
+    entries.push({ name: entry.name, isDirectory: entry.isDirectory() })
+  }
+  return entries
+}
+
+async function writeLinuxFileAtomically(
+  capability: SecureFileCapability,
+  content: Buffer,
+  beforeReplace: (() => void | Promise<void>) | undefined,
+): Promise<void> {
+  let temporary: string | undefined
+  let parent: string
+  let beforeReplaceError: unknown
+  try {
+    if (!capability.relativePath) throw secureError('SECURE_FS_INVALID_PATH')
+    const root = await resolveLinuxRoot(capability.rootPath, capability.rootIdentity)
+    const target = await resolveLinuxTarget(root, capability.relativePath)
+    parent = path.dirname(target)
+    const mode = await fsp.stat(target).then(existing => existing.mode & 0o777, () => 0o600)
+    temporary = path.join(parent, `.pagekin-${randomUUID()}.tmp`)
+    const staged = await fsp.open(temporary, 'wx', 0o600)
+    try {
+      await staged.writeFile(content)
+      await staged.sync()
+    } finally {
+      await staged.close()
+    }
+    try {
+      await beforeReplace?.()
+    } catch (error) {
+      beforeReplaceError = error
+      throw error
+    }
+    await fsp.chmod(temporary, mode)
+    await fsp.rename(temporary, target)
+  } catch (error) {
+    if (temporary) await fsp.rm(temporary, { force: true }).catch(() => undefined)
+    if (beforeReplaceError !== undefined) throw beforeReplaceError
+    throw secureError(linuxErrorCode(error, 'SECURE_FS_WRITE_FAILED'))
+  }
+  try {
+    const directory = await fsp.open(parent)
+    try { await directory.sync() } finally { await directory.close() }
+  } catch {
+    throw atomicWriteError(secureError('SECURE_FS_WRITE_FAILED'), 'unknown')
+  }
+}
+
+async function runLinuxOperation(request: HelperRequest): Promise<HelperResponse> {
+  const root = await resolveLinuxRoot(request.rootPath, request.rootIdentity)
+  const target = await resolveLinuxTarget(root, request.relativePath)
+  switch (request.operation) {
+    case 'read':
+      return { ok: true, contentBase64: (await readLinuxFile(target, normalizeReadByteLimit(request.maxBytes))).toString('base64') }
+    case 'list':
+      return { ok: true, entries: await listLinuxDirectory(target) }
+    case 'exists':
+      return { ok: true, exists: await fsp.lstat(target).then(() => true, (error: unknown) => {
+        if (linuxErrorCode(error, '') === 'SECURE_FS_NOT_FOUND') return false
+        throw error
+      }) }
+    case 'mkdir':
+      await fsp.mkdir(target, { recursive: true })
+      return { ok: true }
+    case 'rename':
+      await renameLinuxFileWithoutReplacing(target, await resolveLinuxTarget(root, request.targetRelativePath ?? ''))
+      return { ok: true }
+    case 'write':
+      throw secureError('SECURE_FS_INVALID_OPERATION')
+  }
+}
+
+async function invokeLinux(request: HelperRequest): Promise<HelperResponse> {
+  const fallback = request.operation === 'mkdir' || request.operation === 'rename'
+    ? 'SECURE_FS_WRITE_FAILED'
+    : 'SECURE_FS_OPEN_FAILED'
+  return runLinuxOperation(request).catch((error: unknown) => ({ ok: false, code: linuxErrorCode(error, fallback) }))
+}
+
 export function createSecureFileSystem(
   options: WindowsSafeFileSystemOptions = {},
 ): WindowsSafeFileSystem {
@@ -525,7 +648,8 @@ export function createSecureFileSystem(
   )
   const cwd = options.cwd ?? process.cwd()
   const usingTestInvoke = options.invoke !== undefined
-  const securePlatform = (): SecureFileSystemPlatform => {
+  const usingLinuxFiles = !usingTestInvoke && platform === 'linux'
+  const securePlatform = (): FileHelperPlatform => {
     if (platform === 'win32' || platform === 'darwin') return platform
     throw secureError('SECURE_FS_UNSUPPORTED_PLATFORM')
   }
@@ -548,14 +672,14 @@ export function createSecureFileSystem(
         )
         || !existsSync(packagedPath)
       ) {
-        throw secureError('SECURE_FS_HELPER_UNAVAILABLE')
+        throw helperUnavailable(supportedPlatform)
       }
       return packagedPath
     }
-    if (!existsSync(helperPath)) throw secureError('SECURE_FS_HELPER_UNAVAILABLE')
+    if (!existsSync(helperPath)) throw helperUnavailable(supportedPlatform)
     return helperPath
   }
-  const invoke = options.invoke ?? ((request: HelperRequest) => {
+  const invoke = options.invoke ?? (usingLinuxFiles ? invokeLinux : (request: HelperRequest) => {
     const supportedPlatform = securePlatform()
     return invokeBundledHelper(request, supportedPlatform, resolveHelperPath(), timeoutMs)
   })
@@ -563,8 +687,7 @@ export function createSecureFileSystem(
   const run = async (
     operation: HelperOperation,
     capability: SecureFileCapability,
-    contentBase64?: string,
-    maxBytes?: number,
+    fields: Pick<HelperRequest, 'maxBytes' | 'targetRelativePath'> = {},
   ): Promise<HelperResponse> => {
     const safeCapability = validateCapability(capability)
     const response = await invoke({
@@ -572,8 +695,7 @@ export function createSecureFileSystem(
       rootPath: safeCapability.rootPath,
       relativePath: safeCapability.relativePath,
       rootIdentity: safeCapability.rootIdentity,
-      ...(contentBase64 === undefined ? {} : { contentBase64 }),
-      ...(maxBytes === undefined ? {} : { maxBytes }),
+      ...fields,
     })
     if (!response.ok) responseError(response)
     return response
@@ -581,7 +703,7 @@ export function createSecureFileSystem(
 
   const readBytes = async (capability: SecureFileCapability, maxBytes?: number): Promise<Buffer> => {
     const readByteLimit = normalizeReadByteLimit(maxBytes)
-    const response = await run('read', capability, undefined, readByteLimit)
+    const response = await run('read', capability, { maxBytes: readByteLimit })
     if (typeof response.contentBase64 !== 'string') {
       throw secureError('SECURE_FS_HELPER_INVALID_RESPONSE')
     }
@@ -606,18 +728,18 @@ export function createSecureFileSystem(
       }
     },
 
-    async writeTextAtomically(capability, content, beforeReplace, constraints) {
+    async writeTextAtomically(capability, content, beforeReplace) {
       if (typeof content !== 'string') throw secureError('SECURE_FS_INVALID_TEXT')
       const buffer = Buffer.from(content, 'utf8')
       if (buffer.length > MAX_TEXT_BYTES) throw secureError('SECURE_FS_FILE_TOO_LARGE')
       const safeCapability = validateCapability(capability)
+      if (usingLinuxFiles) return writeLinuxFileAtomically(safeCapability, buffer, beforeReplace)
       const request: HelperRequest = {
         operation: 'write',
         rootPath: safeCapability.rootPath,
         relativePath: safeCapability.relativePath,
         rootIdentity: safeCapability.rootIdentity,
         contentBase64: buffer.toString('base64'),
-        mustAlreadyExist: constraints?.mustAlreadyExist === true,
       }
       if (usingTestInvoke) {
         const response = await invoke(request)
@@ -634,6 +756,12 @@ export function createSecureFileSystem(
         beforeReplace,
       )
       if (!response.ok) responseError(response)
+    },
+
+    async renameWithoutReplacing(capability, targetRelativePath) {
+      const target = normalizeSecureRelativePath(targetRelativePath)
+      if (!target) throw secureError('SECURE_FS_INVALID_PATH')
+      await run('rename', capability, { targetRelativePath: target })
     },
 
     async mkdir(capability) {
@@ -653,10 +781,8 @@ export function createSecureFileSystem(
   }
 }
 
-/** Historical compatibility factory; prefer createSecureFileSystem in new code. */
 export const createWindowsSafeFileSystem = createSecureFileSystem
 
-/** The only production implementation. There is intentionally no Node fs fallback. */
 export const windowsSafeFileSystem = createSecureFileSystem({
   isPackaged: electronAppIsPackaged(),
 })

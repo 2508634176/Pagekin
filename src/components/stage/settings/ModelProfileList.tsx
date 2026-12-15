@@ -10,6 +10,13 @@ function providerName(model: ModelProfile): string {
   return preset?.displayName ?? model.provider
 }
 
+function passFocusOnRemoval(button: HTMLButtonElement | null) {
+  const next = button?.nextElementSibling
+  return () => {
+    if (button === document.activeElement && next instanceof HTMLElement) next.focus()
+  }
+}
+
 export default function ModelProfileList({ models, defaultId, label, onEdit, onSetDefault, onDelete }: {
   models: ModelProfile[]
   defaultId: string | null
@@ -19,6 +26,7 @@ export default function ModelProfileList({ models, defaultId, label, onEdit, onS
   onDelete: (model: ModelProfile) => void
 }) {
   const text = useLocaleStore(s => s.text)
+  const unpicked = !models.some(model => model.id === defaultId)
   return (
     <ul className="stage-set-models" aria-label={label}>
       {models.map(model => {
@@ -30,18 +38,19 @@ export default function ModelProfileList({ models, defaultId, label, onEdit, onS
             <div className="stage-set-model-text">
               <div className="stage-set-model-name">
                 <span>{name}</span>
-                {isDefault && <span className="stage-badge">{text('默认', 'Default')}</span>}
+                {isDefault && <span className="stage-badge">{text('默认', 'Default', 'デフォルト')}</span>}
               </div>
               <p className="stage-set-model-meta">{providerName(model)} · {model.modelName}</p>
             </div>
-            <Button variant="text" size="sm" onClick={() => onEdit(model)} aria-label={text(`编辑「${name}」`, `Edit “${name}”`)}>{text('编辑', 'Edit')}</Button>
+            {unpicked && <Button ref={passFocusOnRemoval} variant="secondary" size="sm" onClick={() => onSetDefault(model.id)} aria-label={text(`将「${name}」设为默认`, `Make default: “${name}”`, `「${name}」をデフォルトに設定`)}>{text('设为默认', 'Make default', 'デフォルトに設定')}</Button>}
+            <Button variant="text" size="sm" onClick={() => onEdit(model)} aria-label={text(`编辑「${name}」`, `Edit “${name}”`, `「${name}」を編集`)}>{text('编辑', 'Edit', '編集')}</Button>
             <Menu
-              label={text(`「${name}」更多操作`, `More for “${name}”`)}
+              label={text(`「${name}」更多操作`, `More for “${name}”`, `「${name}」のその他の操作`)}
               icon={<MoreHorizontal size={16} aria-hidden="true" />}
               align="end"
               groups={[
-                ...(isDefault ? [] : [{ id: 'default', items: [{ id: 'default', label: text('设为默认', 'Make default'), onSelect: () => onSetDefault(model.id) }] }]),
-                { id: 'danger', tone: 'danger' as const, items: [{ id: 'delete', label: text('删除模型…', 'Delete model…'), onSelect: () => onDelete(model) }] },
+                ...(isDefault || unpicked ? [] : [{ id: 'default', items: [{ id: 'default', label: text('设为默认', 'Make default', 'デフォルトに設定'), onSelect: () => onSetDefault(model.id) }] }]),
+                { id: 'danger', tone: 'danger' as const, items: [{ id: 'delete', label: text('删除模型…', 'Delete model…', 'モデルを削除…'), onSelect: () => onDelete(model) }] },
               ]}
             />
           </li>

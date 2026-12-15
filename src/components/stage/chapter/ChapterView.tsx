@@ -1,14 +1,16 @@
+import { ignoreFailure } from '../../../shared/ignore-failure'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { chapterTitleOf } from '../../../shared/chapter-label'
 import { DRAFT_STATUS_INFO } from '../../../shared/draft-status'
 import { countDraftUnits } from '../../../shared/draft-units'
 import { formatResourceUri } from '../../../shared/project-paths'
 import type { EditorTab } from '../../../stores/editor-store'
-import { readDraftBody } from '../../../stores/draft-store'
+import { readResourceContent } from '../../../services/resource-protocol'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { chapterPhase } from '../../../stores/navigation/stage-progress'
 import { useStageStore, type StageSheet } from '../../../stores/navigation/stage-store'
 import { useProjectStore } from '../../../stores/project-store'
-import type { ReviewEntry } from '../../../services/draft-index'
+import type { ReviewMeta } from '../../../../electron/repositories/review-repository'
 import { ipc } from '../../../services/ipc-client'
 import type { ReviewCycleProjection } from '../../../shared/review-cycle'
 import { confirmationSourceReviewId, parseHumanConfirmedReviewSnapshot } from '../../../shared/human-confirmed-review'
@@ -26,16 +28,11 @@ import ChapterPlan from './ChapterPlan'
 import { STAGE_STEP } from './chapter-lifecycle'
 import VersionSwitcher from './VersionSwitcher'
 import AnnotationRevisionHistory from './AnnotationRevisionHistory'
-import { pluralEn } from '../../../shared/plural-en'
+import { useDraftUnits } from '../../../hooks/useDraftUnits'
 
 interface ShownReview { key: string; id: number; content: string; cycle: ReviewCycleProjection | null }
 
-/**
- * 这一稿显示哪份审稿与原文：最新一份有复验周期的审稿（确认后的清单按它指向的原审稿算），都没有周期（旧审稿）时取最新一份。
- * 合并后的自动复验另存一份审稿，它没有自己的周期，逐项结果写回原审稿的周期；显示原审稿才看得到复验完成几项与逐项结果。
- * 审稿记录或 refreshKey 变化时重读。某份审稿的周期读失败就停，不往更旧的找：先前显示的正是这一份就原样留着，否则显示最新一份、不带周期。
- */
-function useShownReview(reviews: readonly ReviewEntry[], projectKey: string, refreshKey: string) {
+function useShownReview(reviews: readonly ReviewMeta[], projectKey: string, refreshKey: string) {
   const key = reviews.map(review => review.id).join(',')
   const [report, setReport] = useState<ShownReview | null>(null)
   useEffect(() => {
@@ -47,11 +44,11 @@ function useShownReview(reviews: readonly ReviewEntry[], projectKey: string, ref
     void (async () => {
       let shown: Omit<ShownReview, 'key'> | null = null
       for (const entry of [...reviews].reverse()) {
-        // 读不出原文时按空报告处理：动作条照常出现，侧页里没有可勾选的意见，作者可以重新审稿。
-        const content = await readDraftBody(formatResourceUri({ kind: 'review', id: entry.id }), projectKey, session).catch(() => '')
+        const content = await readResourceContent(formatResourceUri({ kind: 'review', id: entry.id }), session).catch(() => '')
         if (!live()) return
         const cycleReviewId = confirmationSourceReviewId(parseHumanConfirmedReviewSnapshot(content), entry.id)
-        const cycle = await ipc.invokeWithProjectSession(session, 'db:review-cycle-get', cycleReviewId, session.projectPath).catch(() => undefined)
+        const cycle = await ignoreFailure('review cycle unavailable', () =>
+          ipc.invokeWithProjectSession(session, 'db:review-cycle-get', cycleReviewId, session.projectPath))
         if (!live()) return
         if (cycle === undefined) {
           const fallback = shown ?? { id: entry.id, content, cycle: null }
@@ -73,7 +70,6 @@ function useShownReview(reviews: readonly ReviewEntry[], projectKey: string, ref
 
 const stickyActionsHeight = (inside: HTMLElement) => inside.closest('.stage-ch-scroll')?.querySelector<HTMLElement>('.stage-ch-actions-sticky')?.offsetHeight ?? 0
 
-/** 条高会随审稿读完出现、纸面宽窄变化；chapter.css 的 scroll-padding-top 与搜索面板 top 读这个变量。 */
 const syncStickyTopVar = (scroller: HTMLDivElement | null) => {
   if (!scroller) return
   const observer = new ResizeObserver(() => scroller.style.setProperty('--stage-ch-sticky-top', `${stickyActionsHeight(scroller)}px`))
@@ -81,10 +77,6 @@ const syncStickyTopVar = (scroller: HTMLDivElement | null) => {
   return () => observer.disconnect()
 }
 
-/**
- * 正文单章视图：章节头、生命周期、章节动作条、版本切换器与纸面正文。待写章显示本章蓝图与写作此章。
- * 审稿报告是视图里的侧页，修稿合并在纸面上逐段选择，定稿后显示后处理四步；全程不需要离开这个标签。
- */
 export default function ChapterView({ tab }: { tab: EditorTab }) {
   const project = useProjectStore(s => s.currentProject)
   const session = captureProjectSession(project)
@@ -106,29 +98,23 @@ function DraftChapter({ tab, filePath, projectKey }: { tab: EditorTab; filePath:
   const chapterNumber = draft.meta?.chapterNumber ?? tab.chapterNumber
   const { blueprint } = useChapterBlueprint(chapterNumber, projectKey)
   const latest = useShownReview(draft.reviews, projectKey,
-    // 修稿生成、合并提交会改审修循环而审稿报告不变，周期随之重读。
     `${draft.status}:${draft.pendingRevisions.map(revision => revision.id).join(',')}`)
   const review = reviewSession(latest?.content ?? '', latest?.id, projectKey)
   const [charCount, setCharCount] = useState(() => countDraftUnits(tab.content ?? ''))
   const [annotationHistoryRevision, setAnnotationHistoryRevision] = useState(0)
-  // 沉浸写作底部的字数进度，目标取设定里的每章字数。
   const target = useProjectStore(s => s.currentProject?.novelConfig.wordsPerChapter) || 0
   const [sheetSlot, setSheetSlot] = useState<HTMLDivElement | null>(null)
   const sheetFree = useStageStore(s => s.focus || s.sheet === null || (s.sheet.kind === 'review' && (s.sheet.filePath !== filePath || latest === null)))
-  // 批注坞顶掉的侧页，批注用完放回；作者已另开别的则不动。
   const sheetBeforeDock = useRef<StageSheet | null>(null)
 
   const facts = useStageStore(s => draft.meta && s.chapterFacts && session && sameProjectSessionContext(s.chapterFacts.session, session)
     ? s.chapterFacts.byDraft[draft.meta.id]
     : undefined)
-  // 数据没读全就摆动作条会闪别的主按钮，还会重置清单状态。
   const reviewReady = draft.loaded && (draft.reviews.length === 0 || latest !== null)
   const stage = draft.loaded && draft.meta
     ? draft.status === 'archived' || draft.status === 'superseded' ? draft.status : chapterPhase(draft.status, facts)
     : null
 
-  // 审稿或修稿刚在别处生成：重读这一稿的数据，并收起跟着工作流打开的运行侧页。新审稿换掉动作条的会话键，
-  // 审稿侧页按「已审稿」默认展开；待合并修稿直接摆出合并视图。
   const { reload } = draft
   useEffect(() => {
     if (!request || request.filePath !== filePath || !sameProjectSessionContext(request.session, captureProjectSession(useProjectStore.getState().currentProject))) return
@@ -137,10 +123,8 @@ function DraftChapter({ tab, filePath, projectKey }: { tab: EditorTab; filePath:
     reload()
   }, [request, filePath, reload])
 
-  // 请求只交给看得见的编辑器；被合并视图或批注审阅盖住时留在 store，露出后再交。交接后清掉，重挂不会重开气泡。
   const [annotationRevision, setAnnotationRevision] = useState<AnnotationRevision | null>(null)
   const covered = draft.mergeData !== null || annotationRevision?.phase === 'review'
-  // 换稿从点击到新稿换上之间锁住正文：期间发起的批注修改会随旧稿一起卸载。
   const [switching, setSwitching] = useState(false)
   const whileSwitching = useCallback(async (run: () => Promise<void>) => {
     setSwitching(true)
@@ -163,12 +147,13 @@ function DraftChapter({ tab, filePath, projectKey }: { tab: EditorTab; filePath:
     return () => useStageStore.setState({ coveredProseFile: null })
   }, [covered, filePath])
 
-  const title = blueprint?.title || draft.meta?.chapterTitle || ''
-  const units = charCount.toLocaleString(locale)
-  const [labelZh, labelEn] = DRAFT_STATUS_INFO[stage === 'archived' || stage === 'superseded' || stage === 'revised' ? stage : 'draft'].label
-  const versionLabel = !draft.meta ? text('读取中…', 'Loading…')
-    : stage === 'final' ? text(`定稿 · ${units} 字`, `Final · ${units} ${pluralEn(charCount, 'word')}`)
-      : text(`${labelZh} v${draft.meta.version} · ${units} 字`, `${labelEn} v${draft.meta.version} · ${units} ${pluralEn(charCount, 'word')}`)
+  const title = chapterTitleOf(blueprint, draft.meta?.chapterTitle)
+  const draftUnits = useDraftUnits()
+  const units = draftUnits.amount(charCount)
+  const [labelZh, labelEn, labelJa] = DRAFT_STATUS_INFO[stage === 'archived' || stage === 'superseded' || stage === 'revised' ? stage : 'draft'].label
+  const versionLabel = !draft.meta ? text('读取中…', 'Loading…', '読み込み中…')
+    : stage === 'final' ? text(`定稿 · ${units}`, `Final · ${units}`, `定稿 · ${units}`)
+      : text(`${labelZh} v${draft.meta.version} · ${units}`, `${labelEn} v${draft.meta.version} · ${units}`, `${labelJa} v${draft.meta.version} · ${units}`)
   const editable = !draft.isReadonly && !draft.isChapterBusy
 
   return (
@@ -195,6 +180,7 @@ function DraftChapter({ tab, filePath, projectKey }: { tab: EditorTab; filePath:
               stage={stage}
               chapterNumber={chapterNumber}
               title={title}
+              blueprintTitle={blueprint?.title}
               draft={draft}
               facts={facts}
               review={latest ? { report: latest.content, reviewId: latest.id, snapshot: review.snapshot, cycle: latest.cycle } : null}
@@ -221,6 +207,7 @@ function DraftChapter({ tab, filePath, projectKey }: { tab: EditorTab; filePath:
                 paragraphIndent
                 content={tab.content ?? ''}
                 filePath={filePath}
+                chapterNumber={chapterNumber}
                 recoveryHandle={recovery?.handle}
                 recoveryNonce={recovery?.nonce}
                 editable={editable && !switching}
@@ -255,17 +242,17 @@ function DraftChapter({ tab, filePath, projectKey }: { tab: EditorTab; filePath:
       </div>
       <div ref={setSheetSlot} className="stage-ch-sheet-slot" />
       {focus && (
-        <footer className="stage-ch-focusbar" aria-label={text('写作状态', 'Writing status')}>
+        <footer className="stage-ch-focusbar" aria-label={text('写作状态', 'Writing status', '執筆状況')}>
           {target ? (
             <>
-              <span>{text(`${units} / ${target.toLocaleString(locale)} 字`, `${units} / ${target.toLocaleString(locale)} ${pluralEn(target, 'word')}`)}</span>
-              <span className="stage-ch-focus-progress" role="progressbar" aria-label={text('本章目标字数进度', 'Progress toward the chapter target')}
+              <span>{`${charCount.toLocaleString(locale)} / ${draftUnits.amount(target)}`}</span>
+              <span className="stage-ch-focus-progress" role="progressbar" aria-label={text(`本章目标${draftUnits.name()}数进度`, 'Progress toward the chapter target', `この章の目標${draftUnits.name()}数に対する進捗`)}
                 aria-valuemin={0} aria-valuemax={target} aria-valuenow={Math.min(charCount, target)}>
                 <span style={{ width: `${Math.min(100, charCount / target * 100)}%` }} />
               </span>
             </>
-          ) : <span>{text(`${units} 字`, `${units} ${pluralEn(charCount, 'word')}`)}</span>}
-          <span>{tab.dirty ? text('有未保存的修改', 'Unsaved changes') : text('已保存', 'Saved')}</span>
+          ) : <span>{units}</span>}
+          <span>{tab.dirty ? text('有未保存的修改', 'Unsaved changes', '未保存の変更あり') : text('已保存', 'Saved', '保存済み')}</span>
         </footer>
       )}
     </div>

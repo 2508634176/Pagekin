@@ -1,22 +1,33 @@
 import { describe, expect, it } from 'vitest'
 
 import type { ModelProfile } from '../ipc-channels'
+import { BUILTIN_PRESETS } from '../provider-presets'
 import { applyModelProfileSelection, clearContextWindowOverride, createModelProfileDraft, DEFAULT_GENERATION_OUTPUT_TOKENS, resolveContextWindow, withLearnedContextWindow } from '../model-profile-draft'
 
 describe('model profile drafts', () => {
   it('starts a generation draft on the OpenAI endpoint with no model name and the default output limit', () => {
     expect(DEFAULT_GENERATION_OUTPUT_TOKENS).toBe(65536)
-    const draft = createModelProfileDraft({id:'new-generation',purposes:['generation']})
+    const draft = createModelProfileDraft({id:'new-generation',purposes:['generation'], locale: 'en-US'})
     expect(draft).toMatchObject({ provider:'openai', baseUrl:'https://api.openai.com', modelName:'', maxTokens:65536 })
     expect(draft.capabilities).toBeUndefined()
   })
+  it('zh-CN 的第一个生成模型是 DeepSeek，模型名填好，和在 DeepSeek 下选这个模型的结果一样', () => {
+    const draft = createModelProfileDraft({ id: 'first', purposes: ['generation'], locale: 'zh-CN' })
+    expect(draft).toMatchObject({ provider: 'deepseek', protocol: 'openai', baseUrl: 'https://api.deepseek.com', modelName: 'deepseek-v4-flash', apiKey: '', maxTokens: 65536 })
+    expect(BUILTIN_PRESETS.find(preset => preset.provider === 'deepseek')!.models.map(model => model.name)).toContain(draft.modelName)
+    expect(applyModelProfileSelection({ ...draft, modelName: '', capabilities: undefined, capabilitySources: undefined }, { modelName: draft.modelName })).toEqual(draft)
+  })
+  it.each(['en-US', 'ja-JP'] as const)('%s 的第一个生成模型仍是 OpenAI', locale => {
+    expect(createModelProfileDraft({ id: 'first', purposes: ['generation'], locale }))
+      .toMatchObject({ provider: 'openai', baseUrl: 'https://api.openai.com', modelName: '' })
+  })
   it.each([16384,32768,65536])('leaves an existing explicit %i output limit unchanged', maxTokens => {
-    const profile={...createModelProfileDraft({id:'old-generation',purposes:['generation']}),maxTokens,
+    const profile={...createModelProfileDraft({id:'old-generation',purposes:['generation'], locale: 'en-US'}),maxTokens,
       capabilities:{contextWindowTokens:262144,maxOutputTokens:maxTokens,reasoning:false,structuredOutput:true,usage:true}}
     expect(applyModelProfileSelection(profile,{modelName:profile.modelName})).toEqual(profile)
   })
   it('preserves manual fields for the same identity and clears automatic fields on endpoint or protocol changes', () => {
-    const initial = createModelProfileDraft({ id: 'sources', purposes: ['generation'] })
+    const initial = createModelProfileDraft({ id: 'sources', purposes: ['generation'], locale: 'en-US' })
     const endpoint = applyModelProfileSelection(initial, { modelName: 'new', baseUrl: 'https://new.test/v1' },
       { contextWindowTokens: 64000, maxOutputTokens: 12000 })
     expect(endpoint.capabilitySources).toMatchObject({ contextWindowTokens: 'endpoint', maxOutputTokens: 'endpoint', reasoning: 'unknown' })
@@ -35,7 +46,7 @@ describe('model profile drafts', () => {
     }
   })
   it('matches selected models by endpoint while preserving the author output limit', () => {
-    const draft = { ...createModelProfileDraft({ id: 'choice', purposes: ['generation'] }),
+    const draft = { ...createModelProfileDraft({ id: 'choice', purposes: ['generation'], locale: 'en-US' }),
       provider: 'custom' as const, maxTokens: 2048, reasoningOverride: 'high' as const }
     const selected = applyModelProfileSelection(draft, { baseUrl: 'https://api.x.ai/v1', modelName: 'grok-4.5' })
     expect(selected).toMatchObject({ maxTokens: 2048, capabilities: { contextWindowTokens: 500000, maxOutputTokens: 8192 }, reasoningOverride: 'auto' })
@@ -45,7 +56,7 @@ describe('model profile drafts', () => {
       .toMatchObject({ modelName: 'unlisted', maxTokens: 1024, capabilities: undefined, reasoningOverride: 'auto' })
   })
   it('starts a rerank draft on SiliconFlow with its reranker, no API key and no generation or embedding fields', () => {
-    const draft = createModelProfileDraft({ id: 'new-rerank', purposes: ['rerank'] })
+    const draft = createModelProfileDraft({ id: 'new-rerank', purposes: ['rerank'], locale: 'en-US' })
     expect(draft).toMatchObject({
       name: 'SiliconFlow BAAI/bge-reranker-v2-m3',
       provider: 'siliconflow',
@@ -61,7 +72,7 @@ describe('model profile drafts', () => {
   it('creates a complete SiliconFlow bge-m3 embedding profile without an API key', () => {
     const draft = createModelProfileDraft({
       id: 'new-embedding-profile',
-      purposes: ['embedding'],
+      purposes: ['embedding'], locale: 'en-US',
     })
 
     expect(draft).toMatchObject({
@@ -84,7 +95,7 @@ describe('model profile drafts', () => {
   })
 
   describe('上下文窗口取值：手填 > 拉取 > 预设 > 默认', () => {
-    const draft = () => createModelProfileDraft({ id: 'window', purposes: ['generation'] })
+    const draft = () => createModelProfileDraft({ id: 'window', purposes: ['generation'], locale: 'en-US' })
     const custom = (overrides: Partial<ModelProfile> = {}): ModelProfile => ({ ...draft(), provider: 'custom', baseUrl: 'https://future.example.com/v1', modelName: 'future', ...overrides })
     const official = (overrides: Partial<ModelProfile> = {}): ModelProfile => ({ ...draft(), provider: 'deepseek', baseUrl: 'https://api.deepseek.com', modelName: 'deepseek-v4-flash', ...overrides })
     const catalogued = () => resolveContextWindow(applyModelProfileSelection(official({ modelName: '' }), { modelName: 'deepseek-v4-flash' }))
@@ -116,6 +127,14 @@ describe('model profile drafts', () => {
       const lmStudio = { baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '', modelName: 'gemma-3' }
       expect(resolveContextWindow(custom(lmStudio))).toEqual({ tokens: 4_096, source: 'default' })
       expect(resolveContextWindow(custom({ ...lmStudio, ...stored(8_192, 'endpoint') }))).toEqual({ tokens: 8_192, source: 'endpoint' })
+    })
+
+    it.each([['http://192.168.1.20:8000/v1', 32_768], ['http://gpu-box.local:8000/v1', 32_768]])('局域网自定义模型 %s 读不到窗口时仍按 %i', (baseUrl, tokens) => {
+      expect(resolveContextWindow(custom({ baseUrl, apiKey: '' }))).toEqual({ tokens, source: 'default' })
+    })
+
+    it('LM Studio 服务商读不到窗口时按 4,096，换成局域网地址也一样', () => {
+      expect(resolveContextWindow(custom({ provider: 'lmstudio', baseUrl: 'http://192.168.1.20:1234/v1' }))).toEqual({ tokens: 4_096, source: 'default' })
     })
 
     it('旧档案没有来源记录：等于预设的算内置资料，不同的算手填，没有数的看预设或默认', () => {

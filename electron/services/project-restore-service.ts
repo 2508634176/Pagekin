@@ -1,3 +1,4 @@
+import { ignoreFailureSync } from '../../src/shared/ignore-failure'
 import fs, { createReadStream } from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
@@ -11,6 +12,7 @@ import {
 } from '../../src/shared/project-format'
 import { PORTABLE_SOURCE_SCHEMA_VERSION, assertPortableSourceSchema, portablePathKey } from './portable-project-format'
 import { extractPortableProjectArchive } from './portable-project-archive'
+import { physicalPath } from './physical-path'
 import { PORTABLE_RUNTIME_HISTORY_MAX_BYTES, parsePortableRuntimeFreeze, readPortableRuntimeFreeze } from './portable-runtime-freeze'
 import { upgradeProjectSqlite, verifyProjectSqlite } from './sqlite-project-migration'
 import {
@@ -58,7 +60,6 @@ export interface RestorePortableProjectInput {
   signal?: AbortSignal
   now?: () => Date
   newProjectId?: () => string
-  /** @internal Deterministic trust-boundary tests. */
   __testHooks?: {
     afterStagingCaptured?(stagingPath: string): void
     beforeInstall?(stagingProjectRoot: string, targetProjectRoot: string): void
@@ -137,35 +138,35 @@ function exactOwned(owned: OwnedPath): fs.BigIntStats {
   const actual = fs.lstatSync(owned.path, { bigint: true })
   const rightKind = owned.kind === 'file' ? actual.isFile() : actual.isDirectory()
   if (!rightKind || actual.isSymbolicLink() || !same(owned.identity, actual)
-    || normalized(fs.realpathSync.native(owned.path)) !== normalized(owned.path)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
+    || !physicalPath(owned.path, actual)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
   return actual
 }
 
-function readPhysicalFile(file: string, maxBytes = 4 * 1024 * 1024): { bytes: Buffer; identity: fs.BigIntStats } {
+function readPhysicalFile(file: string, maxBytes = 4 * 1024 * 1024, pairedLink?: string): { bytes: Buffer; identity: fs.BigIntStats } {
   let descriptor: number
   try { descriptor = fs.openSync(file, 'r') } catch { return fail('PORTABLE_RESTORE_UNSAFE_TARGET') }
   try {
     const opened = fs.fstatSync(descriptor, { bigint: true })
     const current = fs.lstatSync(file, { bigint: true })
     if (!opened.isFile() || opened.size > BigInt(maxBytes) || !current.isFile() || current.isSymbolicLink()
-      || !same(opened, current) || normalized(fs.realpathSync.native(file)) !== normalized(file)) {
+      || !same(opened, current) || !physicalPath(file, current, pairedLink)) {
       fail('PORTABLE_RESTORE_UNSAFE_TARGET')
     }
     const bytes = fs.readFileSync(descriptor)
     const finalOpened = fs.fstatSync(descriptor, { bigint: true })
     const final = fs.lstatSync(file, { bigint: true })
     if (bytes.length !== Number(opened.size) || !same(opened, finalOpened) || !same(opened, final)
-      || final.isSymbolicLink() || normalized(fs.realpathSync.native(file)) !== normalized(file)) {
+      || final.isSymbolicLink() || !physicalPath(file, final, pairedLink)) {
       fail('PORTABLE_RESTORE_UNSAFE_TARGET')
     }
     return { bytes, identity: opened }
   } finally { fs.closeSync(descriptor) }
 }
 
-function unlinkIdentity(file: string, identity: fs.BigIntStats): void {
+function unlinkIdentity(file: string, identity: fs.BigIntStats, pairedLink?: string): void {
   const actual = fs.lstatSync(file, { bigint: true })
   if (!actual.isFile() || actual.isSymbolicLink() || !same(identity, actual)
-    || normalized(fs.realpathSync.native(file)) !== normalized(file)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
+    || !physicalPath(file, actual, pairedLink)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
   fs.unlinkSync(file)
 }
 
@@ -182,7 +183,7 @@ function captureAttempt(root: string, archivePaths: readonly string[]): OwnedAtt
     }
     const info = fs.lstatSync(candidate, { bigint: true })
     if (info.isSymbolicLink() || !contained(absolute, candidate)
-      || normalized(fs.realpathSync.native(candidate)) !== normalized(candidate)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
+      || !physicalPath(candidate, info)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
     const kind = info.isFile() ? 'file' : info.isDirectory() ? 'directory' : fail('PORTABLE_RESTORE_UNSAFE_TARGET')
     if (kind !== expectedKind || kind === 'file' && info.nlink !== 1n) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
     paths.set(resolved, { path: resolved, kind, identity: info })
@@ -210,13 +211,13 @@ function cleanupAttempt(attempt: OwnedAttempt | undefined): void {
   if (!attempt) return
   const ordered = [...attempt.paths.values()].sort((left, right) => right.path.length - left.path.length)
   for (const owned of ordered) {
-    try {
+    ignoreFailureSync(`Failed to clean up restore path ${owned.path}`, () => {
       const actual = fs.lstatSync(owned.path, { bigint: true })
       if (actual.isSymbolicLink() || !same(owned.identity, actual)
-        || normalized(fs.realpathSync.native(owned.path)) !== normalized(owned.path)) continue
+        || !physicalPath(owned.path, actual)) return
       if (owned.kind === 'file' && actual.isFile()) fs.unlinkSync(owned.path)
       if (owned.kind === 'directory' && actual.isDirectory()) fs.rmdirSync(owned.path)
-    } catch { /* Preserve missing, replaced, or non-empty paths. */ }
+    })
   }
 }
 
@@ -274,7 +275,7 @@ function captureGeneratedFileIfPresent(attempt: OwnedAttempt, file: string): voi
   if (attempt.paths.has(absolute)) fail('PORTABLE_RESTORE_INVALID')
   const identity = fs.lstatSync(absolute, { bigint: true })
   if (!identity.isFile() || identity.isSymbolicLink() || identity.nlink !== 1n
-    || !contained(attempt.root, absolute) || normalized(fs.realpathSync.native(absolute)) !== normalized(absolute)) {
+    || !contained(attempt.root, absolute) || !physicalPath(absolute, identity)) {
     fail('PORTABLE_RESTORE_UNSAFE_TARGET')
   }
   attempt.paths.set(absolute, { path: absolute, kind: 'file', identity })
@@ -285,7 +286,7 @@ function captureGeneratedTree(attempt: OwnedAttempt, root: string): void {
     const absolute = path.resolve(entry)
     if (!contained(attempt.root, absolute) || attempt.paths.has(absolute)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
     const identity = fs.lstatSync(absolute, { bigint: true })
-    if (identity.isSymbolicLink() || normalized(fs.realpathSync.native(absolute)) !== normalized(absolute)) {
+    if (identity.isSymbolicLink() || !physicalPath(absolute, identity)) {
       fail('PORTABLE_RESTORE_UNSAFE_TARGET')
     }
     const kind = identity.isDirectory() ? 'directory' : identity.isFile() && identity.nlink === 1n
@@ -350,7 +351,7 @@ function readInstallJournal(targetRoot: string): ReadInstallJournal | null {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
     fail('PORTABLE_RESTORE_UNSAFE_TARGET')
   }
-  const read = readPhysicalFile(journal)
+  const read = readPhysicalFile(journal, undefined, path.join(targetRoot, INSTALL_MARKER_NAME))
   return { document: parseInstallJournal(read.bytes, targetRoot), path: journal, identity: read.identity }
 }
 
@@ -409,16 +410,25 @@ function createInstallJournal(
 
 function releaseInstallJournal(journal: ReadInstallJournal, targetRoot: string, removeMarker: boolean): void {
   const marker = path.join(targetRoot, INSTALL_MARKER_NAME)
-  if (removeMarker) unlinkIdentity(marker, journal.identity)
-  unlinkIdentity(journal.path, journal.identity)
+  if (removeMarker) unlinkIdentity(marker, journal.identity, journal.path)
+  unlinkIdentity(journal.path, journal.identity, marker)
   activeInstallJournals.delete(normalized(journal.path))
+}
+
+function releaseCommittedInstallJournal(journal: ReadInstallJournal, targetRoot: string, removeMarker = true): void {
+  try {
+    releaseInstallJournal(journal, targetRoot, removeMarker)
+  } catch (error) {
+    activeInstallJournals.delete(normalized(journal.path))
+    console.error('[project-restore] 副本已建好，清理安装标记失败；下次恢复到同一位置会补清', error)
+  }
 }
 
 function reservationOwned(journal: ReadInstallJournal, targetRoot: string): fs.BigIntStats {
   const root = fs.lstatSync(targetRoot, { bigint: true })
   if (!root.isDirectory() || root.isSymbolicLink()
     || normalized(fs.realpathSync.native(targetRoot)) !== normalized(targetRoot)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
-  const marker = readPhysicalFile(path.join(targetRoot, INSTALL_MARKER_NAME))
+  const marker = readPhysicalFile(path.join(targetRoot, INSTALL_MARKER_NAME), undefined, journal.path)
   if (!same(marker.identity, journal.identity)
     || !sameJournal(parseInstallJournal(marker.bytes, targetRoot), journal.document)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
   return root
@@ -433,12 +443,12 @@ function cleanupInstallTemporaries(journal: ReadInstallJournal, targetRoot: stri
     for (const name of fs.readdirSync(directory)) {
       const entry = path.join(directory, name)
       const info = fs.lstatSync(entry, { bigint: true })
-      if (info.isSymbolicLink() || normalized(fs.realpathSync.native(entry)) !== normalized(entry)) {
+      const finalName = name.startsWith('.') && name.endsWith(suffix) ? name.slice(1, -suffix.length) : undefined
+      if (info.isSymbolicLink() || !physicalPath(entry, info, path.join(directory, finalName ?? `.${name}${suffix}`))) {
         fail('PORTABLE_RESTORE_UNSAFE_TARGET')
       }
       if (info.isDirectory()) { visit(entry); continue }
-      if (!info.isFile() || !name.startsWith('.') || !name.endsWith(suffix)) continue
-      const finalName = name.slice(1, -suffix.length)
+      if (!info.isFile() || finalName === undefined) continue
       if (!finalName) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
       const finalPath = path.join(directory, finalName)
       if (fs.existsSync(finalPath)) {
@@ -490,11 +500,11 @@ async function hashFile(file: string): Promise<string> {
 async function hashPhysicalFile(file: string): Promise<string> {
   const before = fs.lstatSync(file, { bigint: true })
   if (!before.isFile() || before.isSymbolicLink()
-    || normalized(fs.realpathSync.native(file)) !== normalized(file)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
+    || !physicalPath(file, before)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
   const digest = await hashFile(file)
   const after = fs.lstatSync(file, { bigint: true })
   if (!after.isFile() || after.isSymbolicLink() || !same(before, after)
-    || normalized(fs.realpathSync.native(file)) !== normalized(file)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
+    || !physicalPath(file, after)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
   return digest
 }
 
@@ -527,6 +537,7 @@ async function installedReceipt(
   const projectManifestPath = path.join(storage, PROJECT_MANIFEST_NAME)
   if (!fs.existsSync(projectManifestPath)) return null
   physicalDirectory(storage)
+  try { listPhysicalTree(storage) } catch { return null }
   let targetProjectId: string
   let installedAuthority: PortableTransferAuthority
   try {
@@ -574,19 +585,24 @@ function relativeKey(value: string): string {
   return portablePathKey(value.split(path.sep).join('/'))
 }
 
-function listPhysicalTree(root: string): { files: Set<string>; directories: Set<string> } {
+function listPhysicalTree(root: string): { files: Set<string>; directories: Map<string, string> } {
   const files = new Set<string>()
-  const directories = new Set<string>()
+  const directories = new Map<string, string>()
   const visit = (directory: string) => {
     for (const name of fs.readdirSync(directory)) {
       const entry = path.join(directory, name)
       const info = fs.lstatSync(entry, { bigint: true })
-      if (info.isSymbolicLink() || normalized(fs.realpathSync.native(entry)) !== normalized(entry)) {
+      if (info.isSymbolicLink() || !physicalPath(entry, info)) {
         fail('PORTABLE_RESTORE_UNSAFE_TARGET')
       }
-      const key = relativeKey(path.relative(root, entry))
-      if (info.isDirectory()) { directories.add(key); visit(entry) }
-      else if (info.isFile()) files.add(key)
+      const relative = path.relative(root, entry)
+      const key = relativeKey(relative)
+      if (info.isDirectory()) {
+        if (directories.has(key)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
+        directories.set(key, relative)
+        visit(entry)
+      }
+      else if (info.isFile() && info.nlink === 1n) files.add(key)
       else fail('PORTABLE_RESTORE_UNSAFE_TARGET')
     }
   }
@@ -611,11 +627,11 @@ async function installStagedProject(
   const sources = [...attempt.paths.values()].filter(item => item.kind === 'file' && contained(storage, item.path))
   const byKey = new Map(sources.map(item => [relativeKey(path.relative(storage, item.path)), item]))
   const expectedFiles = new Set(byKey.keys())
-  const expectedDirectories = new Set<string>()
+  const expectedDirectories = new Map<string, string>()
   for (const source of sources) {
     let relative = path.dirname(path.relative(storage, source.path))
     while (relative !== '.') {
-      expectedDirectories.add(relativeKey(relative))
+      expectedDirectories.set(relativeKey(relative), relative)
       const parent = path.dirname(relative)
       if (parent === relative) break
       relative = parent
@@ -629,9 +645,9 @@ async function installStagedProject(
     const temporary = temporaryPath(source)
     if (!fs.existsSync(temporary)) continue
     const temporaryInfo = fs.lstatSync(temporary, { bigint: true })
-    if (!temporaryInfo.isFile() || temporaryInfo.isSymbolicLink()
-      || normalized(fs.realpathSync.native(temporary)) !== normalized(temporary)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
     const target = path.join(targetStorage, path.relative(storage, source.path))
+    if (!temporaryInfo.isFile() || temporaryInfo.isSymbolicLink()
+      || !physicalPath(temporary, temporaryInfo)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
     if (fs.existsSync(target)) {
       const targetInfo = fs.lstatSync(target, { bigint: true })
       if (!targetInfo.isFile() || targetInfo.isSymbolicLink() || !same(temporaryInfo, targetInfo)) {
@@ -642,11 +658,15 @@ async function installStagedProject(
   }
   const existing = listPhysicalTree(targetStorage)
   if ([...existing.files].some(key => !expectedFiles.has(key))
-    || [...existing.directories].some(key => !expectedDirectories.has(key))) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
+    || [...existing.directories.keys()].some(key => !expectedDirectories.has(key))) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
   if (existing.files.has(portablePathKey(PROJECT_MANIFEST_NAME))) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
 
-  for (const key of [...expectedDirectories].sort((left, right) => left.split('/').length - right.split('/').length)) {
-    const directory = path.join(targetStorage, ...key.split('/'))
+  for (const relative of [...expectedDirectories.values()].sort((left, right) => left.length - right.length)) {
+    const directory = path.join(targetStorage, relative)
+    const leftover = existing.directories.get(relativeKey(relative))
+    if (leftover !== undefined && path.basename(leftover) !== path.basename(relative)) {
+      fs.renameSync(path.join(path.dirname(directory), path.basename(leftover)), directory)
+    }
     if (!fs.existsSync(directory)) fs.mkdirSync(directory, { mode: 0o700 })
     physicalDirectory(directory)
   }
@@ -687,7 +707,7 @@ async function installStagedProject(
   }
   const finalTree = listPhysicalTree(targetStorage)
   if ([...finalTree.files].some(key => key !== portablePathKey(PROJECT_MANIFEST_NAME) && !expectedFiles.has(key))
-    || [...finalTree.directories].some(key => !expectedDirectories.has(key))) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
+    || [...finalTree.directories].some(([key, relative]) => expectedDirectories.get(key) !== relative)) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
   const manifest = byKey.get(portablePathKey(PROJECT_MANIFEST_NAME))
   if (!manifest) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
   await installFile(manifest)
@@ -784,7 +804,6 @@ export async function restorePortableProject(input: RestorePortableProjectInput)
     const freeze = parsePortableRuntimeFreeze(freezeBytes)
     const sourceSchemaVersion = extracted.manifest.sourceSchemaVersion
     if (sourceSchemaVersion !== PORTABLE_SOURCE_SCHEMA_VERSION) {
-      // 旧版本导出的包：先按它自己的版本校验，再在解出的副本上迁到当前版本；包里的原件不动。
       verifyProjectSqlite({ databasePath, targetVersion: sourceSchemaVersion })
       const source = new BetterSqlite(databasePath, { readonly: true, fileMustExist: true })
       try { assertPortableSourceSchema(source, sourceSchemaVersion) } finally { source.close() }
@@ -792,7 +811,6 @@ export async function restorePortableProject(input: RestorePortableProjectInput)
         for (const suffix of ['-wal', '-shm', '-journal']) captureGeneratedFileIfPresent(attempt, databasePath + suffix)
       }
     }
-    // 迁移后的库与包里的原件字节不同；已装好的项目按迁移后的哈希认领。迁移是确定的，重试得到同样的字节。
     const installedDatabaseSha256 = await hashFile(databasePath)
     verifyProjectSqlite({ databasePath })
     const database = new BetterSqlite(databasePath, { readonly: true, fileMustExist: true })
@@ -815,7 +833,8 @@ export async function restorePortableProject(input: RestorePortableProjectInput)
       else fail('PORTABLE_RESTORE_UNSAFE_TARGET')
     }
     if (targetExists) {
-      if (journal) {
+      const markerPresent = fs.existsSync(path.join(targetRoot, INSTALL_MARKER_NAME))
+      if (journal && markerPresent) {
         reservationOwned(journal, targetRoot)
         cleanupInstallTemporaries(journal, targetRoot)
       }
@@ -825,7 +844,7 @@ export async function restorePortableProject(input: RestorePortableProjectInput)
           if (journal.document.targetProjectId !== installed.targetProjectId) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
           activeInstallJournals.add(normalized(journal.path))
           heldJournalPath = journal.path
-          releaseInstallJournal(journal, targetRoot, true)
+          releaseCommittedInstallJournal(journal, targetRoot, markerPresent)
           heldJournalPath = undefined
         } else if (fs.existsSync(path.join(targetRoot, INSTALL_MARKER_NAME))) {
           fail('PORTABLE_RESTORE_UNSAFE_TARGET')
@@ -910,7 +929,7 @@ export async function restorePortableProject(input: RestorePortableProjectInput)
     const installed = await installedReceipt(targetRoot, authority, extracted.manifest.entries, installedDatabaseSha256)
     if (!installed || installed.targetProjectId !== targetProjectId) fail('PORTABLE_RESTORE_UNSAFE_TARGET')
     input.__testHooks?.afterInstallCommitted?.(targetRoot)
-    releaseInstallJournal(journal, targetRoot, true)
+    releaseCommittedInstallJournal(journal, targetRoot)
     heldJournalPath = undefined
     return installed
   } finally {

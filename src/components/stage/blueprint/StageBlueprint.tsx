@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { BookOpen, ListChecks, MoreHorizontal, ScanSearch, Sparkles } from 'lucide-react'
-import { blueprintWritePrefill } from '../../../services/workflows/chapter-write-launch'
+import { blueprintWritePrefill } from '../../../services/chapter-write-launch'
 import type { DirectoryWorkflowParams } from '../../../services/workflows/directory-workflow'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { useStageStore } from '../../../stores/navigation/stage-store'
@@ -26,7 +26,6 @@ import GenerateBlueprintsDialog from './GenerateBlueprintsDialog'
 import { pluralEn } from '../../../shared/plural-en'
 import type { ChapterGap } from '../../../shared/chapter-sequence'
 
-/** 缺口段里章号最小的那一项回收站记录；段里任何一章都可能是被删进回收站的那章。 */
 function trashedInGap(gap: ChapterGap, trash: ChapterTrash | null): GapTrash {
   if (!trash) return 'unknown'
   for (let chapterNumber = gap.from; chapterNumber <= gap.to; chapterNumber++) {
@@ -36,16 +35,11 @@ function trashedInGap(gap: ChapterGap, trash: ChapterTrash | null): GapTrash {
   return trash.stale ? 'unknown' : null
 }
 
-/** 等作者确认的一步：覆盖已有蓝图、生成前的架构警告、清空全部、删除此章、清除误导入正文。 */
 type Ask =
   | { kind: 'overwrite' | 'warning'; message?: string; resolve: (ok: boolean) => void }
   | { kind: 'delete'; chapterNumber: number }
   | { kind: 'clear' | 'legacy' }
 
-/**
- * 蓝图阶段：章节规划列表与单章蓝图编辑。主操作是写下一章（拆分按钮带写作弹层）；没有可写的章时主操作是 AI 生成蓝图。
- * 数据来自 useChapterBlueprints；未保存提示只在顶栏，⌘S 走同一个退出前保存。
- */
 export default function StageBlueprint({ projectKey, initialChapterNumber, selectRequest }: {
   projectKey: string
   initialChapterNumber?: number
@@ -70,12 +64,10 @@ export default function StageBlueprint({ projectKey, initialChapterNumber, selec
   const writable = useMemo(() => new Set(plan.writableChapters), [plan.writableChapters])
   const firstUnexplainedGap = plan.chapterGaps.find(gap => gap.cause === 'unexplained')
 
-  // 「已记下」和它的撤销只属于当前这一章，换章后不再显示。
   const { clearExempted } = continuity
   const clearAiExempted = ai.clearExempted
   useEffect(() => { clearExempted(); clearAiExempted() }, [clearExempted, clearAiExempted, selected?.chapterNumber])
 
-  // 写作请求只由那一章的写作按钮接手：下一章在本页，缺口章在它的单章视图。那一章现在写不了时丢掉请求，免得以后突然弹出。
   useEffect(() => {
     if (plan.loading || !writeRequest || writable.has(writeRequest.chapterNumber)) return
     useStageStore.setState({ writeRequest: null })
@@ -89,7 +81,6 @@ export default function StageBlueprint({ projectKey, initialChapterNumber, selec
     setAsk(null)
   }
 
-  // 确认框不叠在生成对话框上：先收起对话框再问。作者取消时对话框原样回来，不当作错误；启动失败时回来并写明原因。
   const generate = async (params: DirectoryWorkflowParams) => {
     setGenerateOpen(false)
     try {
@@ -104,17 +95,16 @@ export default function StageBlueprint({ projectKey, initialChapterNumber, selec
     }
   }
 
-  // 只有第一次读取（含换作品）才整页换成读取中；之后的重新加载保留页面、打开的弹层与对话框，作者的输入不丢。
   if (plan.loading && !plan.projectDataReady) {
-    return <div className="stage-bp-loading" role="status">{text('正在读取章节蓝图…', 'Loading chapter blueprints…')}</div>
+    return <div className="stage-bp-loading" role="status">{text('正在读取章节蓝图…', 'Loading chapter blueprints…', '章のブループリントを読み込み中…')}</div>
   }
 
   if (!plan.projectMatches) {
     return (
       <EmptyState
         icon={<BookOpen aria-hidden />}
-        heading={text('这个标签属于另一部作品', 'This tab belongs to another book')}
-        description={text('切回原来的作品后继续编辑蓝图。', 'Switch back to that book to keep editing its blueprints.')}
+        heading={text('这个标签属于另一部作品', 'This tab belongs to another book', 'このタブは別の作品のものです')}
+        description={text('切回原来的作品后继续编辑蓝图。', 'Switch back to that book to keep editing its blueprints.', '元の作品に戻ると、ブループリントの編集を続けられます。')}
         action={null}
       />
     )
@@ -126,7 +116,7 @@ export default function StageBlueprint({ projectKey, initialChapterNumber, selec
       disabled={!plan.projectDataReady || Boolean(plan.authorityError)}
       onClick={() => setGenerateOpen(true)}
     >
-      <Sparkles size={15} aria-hidden />{text('AI 生成蓝图', 'Generate blueprints')}
+      <Sparkles size={15} aria-hidden />{text('AI 生成蓝图', 'Generate blueprints', 'AIでブループリントを生成')}
     </Button>
   )
 
@@ -136,42 +126,42 @@ export default function StageBlueprint({ projectKey, initialChapterNumber, selec
         <div className="stage-bp-heading">
           <div className="stage-bp-kicker">
             <span className="stage-bp-numeral" aria-hidden="true">iii</span>
-            <span className="stage-bp-eyebrow">{text('第三步 · 蓝图', 'Step three · Blueprint')}</span>
+            <span className="stage-bp-eyebrow">{text('第三步 · 蓝图', 'Step three · Blueprint', 'ステップ3 · ブループリント')}</span>
           </div>
-          <h1 className="stage-bp-h1">{text('逐章规划', 'Chapter by chapter')}</h1>
+          <h1 className="stage-bp-h1">{text('逐章规划', 'Chapter by chapter', '章ごとの計画')}</h1>
         </div>
         <div className="stage-bp-actions">
           <Menu
-            label={text('更多蓝图操作', 'More blueprint actions')}
+            label={text('更多蓝图操作', 'More blueprint actions', 'ブループリントのその他の操作')}
             icon={<MoreHorizontal size={16} aria-hidden />}
             align="end"
             groups={[
               { id: 'edit', items: [
-                { id: 'add', label: text('新建章节', 'New chapter'), onSelect: plan.addChapter,
+                { id: 'add', label: text('新建章节', 'New chapter', '章を新規作成'), onSelect: plan.addChapter,
                   disabled: !plan.projectDataReady || plan.nextWriteChapter === null || Boolean(plan.authorityError) },
-                { id: 'save-all', label: text('保存全部', 'Save all'), onSelect: () => void plan.saveAll(), disabled: !plan.dirty || plan.saving },
-                { id: 'reload', label: text('重新加载蓝图', 'Reload blueprints'), onSelect: () => void plan.reload() },
+                { id: 'save-all', label: text('保存全部', 'Save all', 'すべて保存'), onSelect: () => void plan.saveAll(), disabled: !plan.dirty || plan.saving },
+                { id: 'reload', label: text('重新加载蓝图', 'Reload blueprints', 'ブループリントを再読み込み'), onSelect: () => void plan.reload() },
               ] },
-              { id: 'danger', tone: 'danger', label: text('危险', 'Danger'), items: [
-                { id: 'clear', label: text('清空全部蓝图…', 'Clear all blueprints…'), onSelect: () => setAsk({ kind: 'clear' }),
+              { id: 'danger', tone: 'danger', label: text('危险', 'Danger', '危険な操作'), items: [
+                { id: 'clear', label: text('清空全部蓝图…', 'Clear all blueprints…', 'ブループリントをすべて消去…'), onSelect: () => setAsk({ kind: 'clear' }),
                   disabled: plan.saving || count === 0 || !plan.projectDataReady },
               ] },
             ]}
           />
           {count > 0 && (ai.hasTimeline ? plan.dirty : true) && (
             <span className="stage-bp-ai-note">{ai.hasTimeline
-              ? text('先保存蓝图，再做 AI 检查', 'Save your blueprints before an AI check')
-              : text('先定稿一章，才有可对照的人物时间线', 'Finalize a chapter first to build the character timeline')}</span>
+              ? text('先保存蓝图，再做 AI 检查', 'Save your blueprints before an AI check', 'ブループリントを保存してから「AIチェック」を選んでください。')
+              : text('先定稿一章，才有可对照的人物时间线', 'Finalize a chapter first to build the character timeline', 'まず1章を定稿すると、比較に使える人物のタイムラインができます。')}</span>
           )}
           {count > 0 && (
             <Button variant="secondary" disabled={!plan.projectDataReady || !ai.hasTimeline || plan.dirty || ai.status.kind === 'running'} onClick={() => void ai.run()}>
-              <ScanSearch size={15} aria-hidden />{ai.status.kind === 'running' ? text('检查中…', 'Checking…') : text('AI 检查', 'AI check')}
+              <ScanSearch size={15} aria-hidden />{ai.status.kind === 'running' ? text('检查中…', 'Checking…', 'チェック中…') : text('AI 检查', 'AI check', 'AIチェック')}
             </Button>
           )}
           {count > 0 && generateButton}
           {next && (
             <Button variant="secondary" onClick={() => setBatchOpen(true)}>
-              <ListChecks size={15} aria-hidden />{text('批量创作', 'Batch write')}
+              <ListChecks size={15} aria-hidden />{text('批量创作', 'Batch write', '一括執筆')}
             </Button>
           )}
           {next && (
@@ -179,7 +169,7 @@ export default function StageBlueprint({ projectKey, initialChapterNumber, selec
               key={next.chapterNumber}
               chapterNumber={next.chapterNumber}
               blueprint={blueprintWritePrefill(next)}
-              label={text(`写第 ${next.chapterNumber} 章`, `Write chapter ${next.chapterNumber}`)}
+              label={text(`写第 ${next.chapterNumber} 章`, `Write chapter ${next.chapterNumber}`, `第${next.chapterNumber}章を執筆`)}
             />
           )}
         </div>
@@ -188,11 +178,12 @@ export default function StageBlueprint({ projectKey, initialChapterNumber, selec
       {plan.planningRecovery && (
         <Notice
           tone="info"
-          title={text('有一份蓝图恢复稿', 'A blueprint recovery draft is available')}
-          actions={<Button variant="secondary" size="sm" onClick={plan.openPlanningRecovery}>{text('编辑恢复稿', 'Edit recovery draft')}</Button>}
+          title={text('有一份蓝图恢复稿', 'A blueprint recovery draft is available', 'ブループリントの復元稿があります')}
+          actions={<Button variant="secondary" size="sm" onClick={plan.openPlanningRecovery}>{text('编辑恢复稿', 'Edit recovery draft', '復元稿を編集')}</Button>}
         >
           {text('上次生成蓝图时中断，恢复出了一部分。保存恢复稿才会替换现有蓝图，也可以在恢复稿里接着生成缺的章节。',
-            'The last blueprint generation stopped partway. Saving the recovery draft replaces the current blueprints; you can also generate the missing chapters from it.')}
+            'The last blueprint generation stopped partway. Saving the recovery draft replaces the current blueprints; you can also generate the missing chapters from it.',
+            '前回の生成が中断し、ブループリントの一部を復元しました。既存のブループリントは復元稿を保存した時点で置き換わり、不足分は復元稿から続けて生成できます。')}
         </Notice>
       )}
 
@@ -207,14 +198,14 @@ export default function StageBlueprint({ projectKey, initialChapterNumber, selec
           onAddBlueprint={plan.addGapBlueprint}
           clearAction={gap === firstUnexplainedGap && (
             <Button variant="text" size="sm" disabled={plan.recoveringLegacyImportedText} onClick={() => setAsk({ kind: 'legacy' })}>
-              {plan.recoveringLegacyImportedText ? text('清除中…', 'Clearing…') : text('清除误导入正文…', 'Clear imported text…')}
+              {plan.recoveringLegacyImportedText ? text('清除中…', 'Clearing…', '消去中…') : text('清除误导入正文…', 'Clear imported text…', '誤って取り込んだ本文を消去…')}
             </Button>
           )}
         />
       ))}
 
       {plan.projectDataReady && plan.authorityError && (
-        <Notice tone="warn" title={text('暂时无法确定下一章', 'The next chapter cannot be determined')}>{plan.authorityError}</Notice>
+        <Notice tone="warn" title={text('暂时无法确定下一章', 'The next chapter cannot be determined', '次の章をまだ特定できません')}>{plan.authorityError}</Notice>
       )}
 
       <BlueprintAiSummary ai={ai} onSelectChapter={chapter => plan.setSelectedIdx(plan.blueprints.findIndex(blueprint => blueprint.chapterNumber === chapter))} />
@@ -225,9 +216,10 @@ export default function StageBlueprint({ projectKey, initialChapterNumber, selec
         <div className="stage-bp-empty">
           <EmptyState
             icon={<BookOpen aria-hidden />}
-            heading={text('还没有章节蓝图', 'No chapter blueprints yet')}
+            heading={text('还没有章节蓝图', 'No chapter blueprints yet', '章のブループリントはまだありません')}
             description={text('按情节大纲让 AI 逐章规划；也可以在「更多蓝图操作」里自己新建第一章。',
-              'Let AI plan each chapter from the plot outline, or add the first chapter yourself from “More blueprint actions”.')}
+              'Let AI plan each chapter from the plot outline, or add the first chapter yourself from “More blueprint actions”.',
+              'プロットのアウトラインに沿ってAIに章ごとの計画を任せるか、「ブループリントのその他の操作」から第1章を自分で作成できます。')}
             action={generateButton}
           />
         </div>
@@ -243,6 +235,7 @@ export default function StageBlueprint({ projectKey, initialChapterNumber, selec
           {selected && (
             <BlueprintCard
               blueprint={selected}
+              previous={plan.blueprints.find(item => item.chapterNumber === selected.chapterNumber - 1)}
               row={rows.get(selected.chapterNumber)}
               saving={plan.saving}
               onField={plan.updateField}
@@ -268,55 +261,57 @@ export default function StageBlueprint({ projectKey, initialChapterNumber, selec
       <DangerConfirm
         open={ask?.kind === 'overwrite'}
         onOpenChange={open => { if (!open) settle(false) }}
-        title={text('覆盖已有蓝图？', 'Overwrite existing blueprints?')}
+        title={text('覆盖已有蓝图？', 'Overwrite existing blueprints?', '既存のブループリントを上書きしますか？')}
         consequence={text(`将从第 1 章起重新生成，已有的 ${count} 章蓝图会被新蓝图替换。草稿与正文不受影响。`,
-          `Generation restarts from chapter 1 and replaces the ${count} existing ${pluralEn(count, 'blueprint')}. Drafts and manuscript chapters are not affected.`)}
-        recoverability={text('被替换的蓝图无法恢复。只想补空缺时，选「保留，只补空缺」。', 'Replaced blueprints cannot be recovered. To fill gaps only, keep existing blueprints instead.')}
-        confirmLabel={text('覆盖并生成', 'Overwrite and generate')}
-        cancelLabel={text('取消', 'Cancel')}
+          `Generation restarts from chapter 1 and replaces the ${count} existing ${pluralEn(count, 'blueprint')}. Drafts and manuscript chapters are not affected.`,
+          `第1章から再生成し、既存の${count}章分のブループリントを置き換えます。草稿と本文はそのまま残ります。`)}
+        recoverability={text('被替换的蓝图无法恢复。只想补空缺时，选「保留，只补空缺」。', 'Replaced blueprints cannot be recovered. To fill gaps only, keep existing blueprints instead.', '置き換えたブループリントは復元できません。不足分だけを補うには「既存分を残して不足分だけ生成」を選んでください。')}
+        confirmLabel={text('覆盖并生成', 'Overwrite and generate', '上書きして生成')}
+        cancelLabel={text('取消', 'Cancel', 'キャンセル')}
         onConfirm={() => settle(true)}
       />
       <InkDialog
         open={ask?.kind === 'warning'}
         onOpenChange={open => { if (!open) settle(false) }}
-        title={text('架构还不完整', 'The architecture is incomplete')}
+        title={text('架构还不完整', 'The architecture is incomplete', '物語の構成がまだ完成していません')}
         description={<span className="stage-bp-prewrap">{ask?.kind === 'warning' ? ask.message : ''}</span>}
         footer={(
           <>
-            <Button variant="secondary" onClick={() => settle(false)}>{text('取消', 'Cancel')}</Button>
-            <Button variant="primary" onClick={() => settle(true)}>{text('继续生成', 'Continue')}</Button>
+            <Button variant="secondary" onClick={() => settle(false)}>{text('取消', 'Cancel', 'キャンセル')}</Button>
+            <Button variant="primary" onClick={() => settle(true)}>{text('继续生成', 'Continue', '生成を続ける')}</Button>
           </>
         )}
       />
       <DangerConfirm
         open={ask?.kind === 'clear'}
         onOpenChange={open => { if (!open) setAsk(null) }}
-        title={text('清空全部蓝图？', 'Clear all blueprints?')}
-        consequence={text(`将删除全部 ${count} 章蓝图。草稿与正文章节会保留。`, `The ${count} chapter ${pluralEn(count, 'blueprint')} will be deleted. Drafts and manuscript chapters remain.`)}
-        recoverability={text('清空后无法恢复。想留底请先在设置的「项目备份」里导出存档。', 'This cannot be undone. Export an archive from Project backup in Settings first if you may need them.')}
-        confirmLabel={text('清空全部', 'Clear all')}
-        cancelLabel={text('取消', 'Cancel')}
+        title={text('清空全部蓝图？', 'Clear all blueprints?', 'ブループリントをすべて消去しますか？')}
+        consequence={text(`将删除全部 ${count} 章蓝图。草稿与正文章节会保留。`, `The ${count} chapter ${pluralEn(count, 'blueprint')} will be deleted. Drafts and manuscript chapters remain.`, `全${count}章のブループリントを削除します。草稿と各章の本文はそのまま残ります。`)}
+        recoverability={text('清空后无法恢复。想留底请先在设置的「项目备份」里导出存档。', 'This cannot be undone. Export an archive from Project backup in Settings first if you may need them.', '消去後は復元できません。控えが必要な場合は、先に設定の「プロジェクトのバックアップ」から書き出してください。')}
+        confirmLabel={text('清空全部', 'Clear all', 'すべて消去')}
+        cancelLabel={text('取消', 'Cancel', 'キャンセル')}
         onConfirm={() => void plan.clearAll()}
       />
       <DangerConfirm
         open={deleting !== null}
         onOpenChange={open => { if (!open) setAsk(null) }}
-        title={text(`删除第 ${deleting ?? ''} 章蓝图？`, `Delete the chapter ${deleting ?? ''} blueprint?`)}
-        consequence={text('只删除这一章的蓝图，草稿与正文保留。', 'Only this chapter’s blueprint is deleted. Drafts and manuscript text remain.')}
-        recoverability={text('删除后无法恢复。', 'This cannot be undone.')}
-        confirmLabel={text('删除此章', 'Delete chapter')}
-        cancelLabel={text('取消', 'Cancel')}
+        title={text(`删除第 ${deleting ?? ''} 章蓝图？`, `Delete the chapter ${deleting ?? ''} blueprint?`, `第${deleting ?? ''}章のブループリントを削除しますか？`)}
+        consequence={text('只删除这一章的蓝图，草稿与正文保留。', 'Only this chapter’s blueprint is deleted. Drafts and manuscript text remain.', 'この章のブループリントだけを削除します。草稿と本文はそのまま残ります。')}
+        recoverability={text('删除后无法恢复。', 'This cannot be undone.', '削除後は復元できません。')}
+        confirmLabel={text('删除此章', 'Delete chapter', 'この章を削除')}
+        cancelLabel={text('取消', 'Cancel', 'キャンセル')}
         onConfirm={() => { if (deleting !== null) void plan.deleteChapter(deleting) }}
       />
       <DangerConfirm
         open={ask?.kind === 'legacy'}
         onOpenChange={open => { if (!open) setAsk(null) }}
-        title={text('清除误导入正文？', 'Clear incorrectly imported text?')}
+        title={text('清除误导入正文？', 'Clear incorrectly imported text?', '誤って取り込んだ本文を消去しますか？')}
         consequence={text('会清空全书所有章节的正文，包括回收站里的，不只是缺的那一章。角色、架构、蓝图和知识库保留。只是删了某一章的话，请取消，从回收站恢复它。',
-          'This clears the text of every chapter, including the trash, not just the missing one. Characters, architecture, blueprints and the knowledge base are kept. If you only deleted a chapter, cancel and restore it from the trash.')}
-        recoverability={text('清除后无法恢复。', 'This cannot be undone.')}
-        confirmLabel={text('清除误导入正文', 'Clear imported text')}
-        cancelLabel={text('取消', 'Cancel')}
+          'This clears the text of every chapter, including the trash, not just the missing one. Characters, architecture, blueprints and the knowledge base are kept. If you only deleted a chapter, cancel and restore it from the trash.',
+          'ゴミ箱内を含む全章の本文を消去しますが、人物、物語の構成、ブループリント、ナレッジベースは残ります。特定の章を削除しただけなら、キャンセルしてゴミ箱から復元してください。')}
+        recoverability={text('清除后无法恢复。', 'This cannot be undone.', '消去後は復元できません。')}
+        confirmLabel={text('清除误导入正文', 'Clear imported text', '誤って取り込んだ本文を消去')}
+        cancelLabel={text('取消', 'Cancel', 'キャンセル')}
         onConfirm={() => void plan.clearLegacyImportedText()}
       />
     </div>

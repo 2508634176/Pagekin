@@ -29,7 +29,6 @@ export interface ReviewCycleProjection {
   mergedHash?: string
   recheckCount: 0 | 1
   recheckDisposition?: 'required' | 'not-required' | 'completed'
-  /** 循环是作品从备份恢复前做的，只能看（ADR-0018 C17）。 */
   restoredHistory?: true
   findings: ReviewCycleFindingProjection[]
 }
@@ -39,25 +38,34 @@ export interface ReviewCycleRecheckFinding {
   targetId: string
   category: string
   kind: 'objective' | 'literary'
-  /** Immutable human-readable problem statement from the original saved review. */
   problem: string
-  /** Optional original goal semantics that the merged draft must actually satisfy. */
   expected?: string
   sourceSpan?: { start: number; end: number; unit: 'utf16-code-unit' }
   occurrence?: number
   sourceExcerpt?: string
-  /** Author-applied explicit goal with no old-draft quote; the original row remains unverified. */
   mustShow?: true
 }
 
+const RECHECK_CONTRACTS = {
+  1: { authorVerifiesResolved: false, resolvedAvoidMayOmitQuote: false },
+  2: { authorVerifiesResolved: true, resolvedAvoidMayOmitQuote: false },
+  3: { authorVerifiesResolved: true, resolvedAvoidMayOmitQuote: true },
+} as const
+export type ReviewCycleRecheckVersion = keyof typeof RECHECK_CONTRACTS
+export const isReviewCycleRecheckVersion = (value: unknown): value is ReviewCycleRecheckVersion =>
+  typeof value === 'number' && Object.hasOwn(RECHECK_CONTRACTS, value)
+export const recheckAuthorVerifiesResolved = (version: ReviewCycleRecheckVersion): boolean =>
+  RECHECK_CONTRACTS[version].authorVerifiesResolved
+export const recheckResolvedAvoidMayOmitQuote = (version: ReviewCycleRecheckVersion): boolean =>
+  RECHECK_CONTRACTS[version].resolvedAvoidMayOmitQuote
+const AVOID_TARGET = /^ch\d+:avoid:\d+$/u
+
 export interface ReviewCycleRecheckContext {
-  /** v1 trusted a model's positive semantic judgment after quote anchoring; v2 keeps it pending author verification. */
-  version: 1 | 2
+  version: ReviewCycleRecheckVersion
   cycleId: string
   comparisonVersion: number
   mergedHash: string
   findingSetHash: string
-  /** Present only for unshown mustShow goals, to reject evidence already in the original draft. */
   sourceContent?: string
   findings: readonly ReviewCycleRecheckFinding[]
 }
@@ -89,7 +97,6 @@ export function isNoopRevision(before: string, after: string): boolean {
   return visible(before) === visible(after)
 }
 
-/** A narrow projection from the original saved goal and author confirmation, never a fabricated old quote. */
 export function unshownMustShowRecheckFindings(rawReport: unknown, snapshot: HumanConfirmedReviewSnapshot | null,
   rows: readonly { findingId: string; kind: string; status: string; targetId: string | null;
     problemText: string; expectedText: string | null }[]): ReviewCycleRecheckFinding[] {
@@ -130,7 +137,6 @@ function countOccurrences(text: string, excerpt: string): number {
 
 const objectiveText = (value: string): string => value.replace(/[^\p{L}\p{N}]/gu, '')
 
-/** Deterministic admission only: unchanged or ambiguous evidence never spends a model request. */
 export function classifyFindingEvidenceChange(source: string, merged: string,
   finding: ReviewCycleRecheckFinding): 'changed' | 'unchanged' | 'ambiguous' {
   if (finding.mustShow) return objectiveText(source) === objectiveText(merged) ? 'unchanged' : 'changed'
@@ -149,7 +155,8 @@ export function classifyFindingEvidenceChange(source: string, merged: string,
   return merged.includes(excerpt) ? 'unchanged' : 'changed'
 }
 
-function parseRecheckItems(content: string, reportVersion: ReviewReportVersion): { summary: string; items: ReviewCycleRecheckModelItem[] } | null {
+function parseRecheckItems(content: string, reportVersion: ReviewReportVersion,
+  { version, findings }: Pick<ReviewCycleRecheckContext, 'version' | 'findings'>): { summary: string; items: ReviewCycleRecheckModelItem[] } | null {
   try {
     const trimmed = content.trim()
     const fenced = /^```json[ \t]*\r?\n([\s\S]*?)\r?\n```$/iu.exec(trimmed)
@@ -157,6 +164,8 @@ function parseRecheckItems(content: string, reportVersion: ReviewReportVersion):
       : extractSingleCompleteJsonObject(content, true)) as Record<string, unknown>
     if (!parsed || Array.isArray(parsed) || Object.keys(parsed).some(key => !['summary', 'items'].includes(key))
       || typeof parsed.summary !== 'string' || !parsed.summary.trim() || !Array.isArray(parsed.items)) return null
+    const avoidTargets = new Map(findings.filter(finding => AVOID_TARGET.test(finding.targetId))
+      .map(finding => [finding.findingId, finding.targetId]))
     const items: ReviewCycleRecheckModelItem[] = []
     for (const item of parsed.items) {
       if (!item || typeof item !== 'object' || Array.isArray(item)) return null
@@ -164,27 +173,24 @@ function parseRecheckItems(content: string, reportVersion: ReviewReportVersion):
       if (Object.keys(row).some(key => !['findingId', 'targetId', 'resolved', 'evidenceQuote', 'reason'].includes(key))
         || typeof row.findingId !== 'string' || !row.findingId.trim()
         || typeof row.targetId !== 'string' || !row.targetId.trim()
-        || typeof row.resolved !== 'boolean' || typeof row.evidenceQuote !== 'string' || !row.evidenceQuote.trim()
+        || typeof row.resolved !== 'boolean' || typeof row.evidenceQuote !== 'string'
+        || !row.evidenceQuote.trim() && !(recheckResolvedAvoidMayOmitQuote(version) && row.resolved
+          && avoidTargets.get(row.findingId) === row.targetId)
         || typeof row.reason !== 'string' || !row.reason.trim()) return null
       items.push({ findingId: row.findingId, targetId: row.targetId, resolved: row.resolved,
-        evidenceQuote: row.evidenceQuote, reason: row.reason })
+        evidenceQuote: row.evidenceQuote.trim() ? row.evidenceQuote : '', reason: row.reason })
     }
     return { summary: parsed.summary.trim(), items }
   } catch { return null }
 }
 
-/**
- * 新提交的复核一律按第 2 版语义判定，冻结在旧任务里的第 1 版也不例外：模型判为已解决的仍待作者核实。
- * 保存路径与恢复卡摘要共用这一口径，摘要才不会比保存结果更乐观。
- */
 export function recheckCommitPolicy(context: ReviewCycleRecheckContext): ReviewCycleRecheckContext {
-  return { ...context, version: 2 }
+  return { ...context, version: 3 }
 }
 
-/** Preserves saved parsing by reportVersion; context.version independently governs semantic resolution. */
 export function buildReviewCycleRecheckReport(content: string, merged: string,
   context: ReviewCycleRecheckContext, uiLocale: 'zh-CN' | 'en-US', reportVersion: ReviewReportVersion = 2): ReviewCycleRecheckReport {
-  const parsed = parseRecheckItems(content, reportVersion)
+  const parsed = parseRecheckItems(content, reportVersion, context)
   const counts = new Map<string, number>()
   for (const item of parsed?.items ?? []) counts.set(item.findingId, (counts.get(item.findingId) ?? 0) + 1)
   const items: Array<Record<string, unknown>> = []
@@ -197,6 +203,14 @@ export function buildReviewCycleRecheckReport(content: string, merged: string,
       && (!finding.mustShow || typeof context.sourceContent === 'string'
         && !objectiveText(context.sourceContent).includes(objectiveText(candidate.evidenceQuote)))
     const reviewItemIndex = items.length
+    if (candidate?.targetId === finding.targetId && !candidate.evidenceQuote) {
+      items.push({ category: finding.category, severity: 'unknown', findingId: finding.findingId,
+        targetId: finding.targetId, description: uiLocale === 'en-US'
+          ? `The model reports the content was removed and cites no text; author verification is still required. ${candidate.reason}`
+          : `模型判断违规内容已删去，没有可引用的原文，是否解决仍需作者核实。${candidate.reason}`, resolved: false })
+      decisions.push({ findingId: finding.findingId, targetId: finding.targetId, status: 'unknown', reviewItemIndex })
+      continue
+    }
     if (!valid || !candidate) {
       items.push({ category: finding.category, severity: 'unknown', findingId: finding.findingId,
         targetId: finding.targetId, description: uiLocale === 'en-US'
@@ -204,7 +218,7 @@ export function buildReviewCycleRecheckReport(content: string, merged: string,
       decisions.push({ findingId: finding.findingId, targetId: finding.targetId, status: 'unknown', reviewItemIndex })
       continue
     }
-    if (context.version === 2 && candidate.resolved) {
+    if (recheckAuthorVerifiesResolved(context.version) && candidate.resolved) {
       items.push({ category: finding.category, severity: 'unknown', findingId: finding.findingId,
         targetId: finding.targetId, description: uiLocale === 'en-US'
           ? `The model supplied anchored evidence, but semantic resolution still requires author verification. ${candidate.reason}`

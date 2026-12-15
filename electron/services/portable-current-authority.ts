@@ -55,12 +55,10 @@ function readRegular(file: string, afterOpen?: (file: string) => void): Buffer {
   } finally { fs.closeSync(descriptor) }
 }
 
-/** Returns only receipt identity; it never grants old execution authority or source prose. */
 export function readPortableCurrentAuthority(input: {
   database: Database.Database
   projectStorageRoot: string
   projectId: string
-  /** @internal deterministic replacement-race test seam. */
   __testHooks?: { afterOpen?(file: string): void }
 }): PortableCurrentAuthority | null {
   const storageRoot = path.resolve(input.projectStorageRoot)

@@ -40,7 +40,6 @@ function fixture(dispatch: GenerationRunServiceDependencies['dispatch']) {
   initializeLegacyBaselineSchema(db)
   migrateSchema(new SqliteSchemaAdapter(db), getDesktopMigrationRegistry(), CURRENT_DESKTOP_SCHEMA_VERSION)
   db.exec("INSERT INTO project_core(id,project_name,global_guidance) VALUES('main','合成小说','保持原文')")
-  // 与用户现场一致：硅基流动的同一个模型条目，途中只改了模型名。
   const model: ModelProfile = { id: 'model', name: '硅基流动', provider: 'openai', protocol: 'openai',
     modelName: 'deepseek-ai/DeepSeek-V4-Flash', apiKey: 'synthetic-private-key', baseUrl: 'https://api.siliconflow.cn/v1',
     temperature: 0.7, maxTokens: 2048, purposes: ['generation'],
@@ -94,7 +93,6 @@ it('作者途中在设置里改了模型名：下一章拒绝发送，并明确�
   await expect(f.owner.execute({ handle, invocationNonce: 'chapter-2', task: outlineTask(next) }))
     .rejects.toThrow(/^GENERATION_SOURCE_CHANGED_MODEL$/)
   expect(dispatch).toHaveBeenCalledTimes(1)
-  // 已接受的第 1 章仍在恢复稿里，不会因为拒绝而丢失。
   expect(f.owner.readContext(handle).plotOutlineRecovery!.draft).toContain('线索1')
 })
 
@@ -141,7 +139,6 @@ it('主进程每发出一次模型请求，运行侧页的 AI 调用记录就多
   expect(history.find(call => call.purpose === 'plot-outline:chapter:2:normal')).toMatchObject({ success: 0 })
 })
 
-/** 请求发出后一直挂起，直到生成被中止才以 GENERATION_CANCELLED 结束。 */
 function hangingDispatch() {
   let markStarted!: () => void
   const started = new Promise<void>(resolve => { markStarted = resolve })
@@ -184,7 +181,6 @@ it('生成途中切换作品会话（库不关）：中断的请求只记一次�
   expect(callRows(f.db)).toEqual([{ purpose: 'plot-outline:chapter:1:normal', success: 0 }])
 })
 
-/** 与真实 dispatchProvider 一致：请求被中止时服务商回调 onError，再以 GENERATION_PROVIDER_FAILED 拒绝。 */
 function providerLikeDispatch(onStart?: (options: Parameters<GenerationRunServiceDependencies['dispatch']>[1]) => void) {
   let markStarted!: () => void
   const started = new Promise<void>(resolve => { markStarted = resolve })

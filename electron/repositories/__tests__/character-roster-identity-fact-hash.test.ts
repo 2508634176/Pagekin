@@ -16,7 +16,6 @@ const cleanups: (() => void)[] = []
 afterEach(() => cleanups.splice(0).forEach(dispose => dispose()))
 const scope = { projectId: '同名事实哈希项目', epoch: '原会话' }
 
-/** 两个同名角色加一个观察者，用来证明公开 factHash 以稳定 ID 而不是显示名取事实。 */
 function fixture() {
   const base = path.resolve('.runtime/.cache/novel-quality-modernization/s09c-author-tests')
   fs.mkdirSync(base, { recursive: true })
@@ -49,7 +48,6 @@ function fixture() {
   }
 }
 
-/** 观察者指向某个同名目标，显示名在两次提交中完全相同。 */
 function retarget(request: CharacterRosterCommitRequest, targetCharacterId: string): CharacterRosterCommitRequest {
   request.entries.find(entry => entry.characterId === '观察者')!.relationships = [
     { target: '沈砺', targetCharacterId, relation: '监视' },
@@ -62,7 +60,6 @@ it('同名关系目标重指向会改变公开 factHash', () => {
   const first = commitAuthorCharacterRoster(f.db, retarget(f.request('指向甲'), '同名甲'), scope, () => {})
   const second = commitAuthorCharacterRoster(f.db, retarget(f.request('指向乙'), '同名乙'), scope, () => {})
 
-  // 两次提交的可见事实在显示名层面完全相同，只有稳定目标 ID 不同。
   const observer = (receipt: typeof first) => receipt.snapshot.entries.find(entry => entry.characterId === '观察者')!
   expect(observer(first).relationships).toMatchObject([{ target: '沈砺', targetCharacterId: '同名甲', relation: '监视' }])
   expect(observer(second).relationships).toMatchObject([{ target: '沈砺', targetCharacterId: '同名乙', relation: '监视' }])

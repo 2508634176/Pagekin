@@ -5,24 +5,18 @@ import { useProjectStore } from '../../../../stores/project-store'
 import type { StepCallbacks, WorkflowContext } from '../../../../stores/workflow-store'
 import {
   GeneratePlotArchitectureCommand,
-  PLOT_OUTLINE_RESUME_ERROR_CODE,
   PlotOutlineResumeAvailableError,
 } from '../architecture.command'
 import { synopsisFactsFingerprint } from '../../../../shared/plot-outline-checkpoint'
 import { createWorkflowRuntimeDependencies, useFakeModelStream, type FakeGenerateStream } from './workflow-generation-runtime.fixture'
-import { clearProjectCustomPrompts, getBuiltinPromptTemplate } from '../../../prompt-templates'
+import { getBuiltinPromptTemplate } from '../../../prompt-templates'
 import { composeVisibleContinuation } from '../../../../shared/visible-continuation'
 import type { GenerationRecoveryContext, VisibleCompositionReceipt } from '../../../../shared/generation-owner-contract'
 import { PLOT_OUTLINE_CONTENT, PLOT_OUTLINE_PROTOCOL, type PlotOutlineProgress } from '../../../../shared/plot-outline-contract'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
-
-/**
- * 情节大纲批次状态机：
- * - 完成必须有本批完整正文覆盖；可选进度行不得与本批冲突；
- * - 断点续写 fail-closed（无有效检查点 / 指纹不符绝不退化为覆盖生成）；
- * - 分批连续续写（from = coveredTo+1），已确认前缀永不覆盖；
- * - 检查点绑定源事实指纹。
- */
+import { displayedErrorMessage } from '../../../../i18n/app-errors'
+import { runFailure } from '../../../../components/run/run-failure'
+import { useWorkflowStore } from '../../../../stores/workflow-store'
 
 const projectAPath = 'C:\\novels\\plot-batch'
 const originalGenerateStream = useFakeModelStream.getState().generateStream
@@ -165,7 +159,7 @@ interface IpcHarness {
 }
 
 interface HarnessOptions {
-  commitResult?: { success: boolean; error?: string }
+  commitResult?: { success: boolean; failure?: { code: string } }
   concurrentPartialUpdate?: Record<string, unknown>
   afterPartialWrite?: (
     checkpoint: CheckpointSnapshot,
@@ -218,6 +212,7 @@ function harnessWith(
       return { success: true }
     }
     if (channel === 'fs:write-file') return { success: true }
+    if (channel === 'skills:list-user') return []
     throw new Error(`Unexpected IPC channel: ${channel}`)
   })
   vi.stubGlobal('window', {
@@ -303,7 +298,6 @@ afterEach(() => {
   useLLMStore.setState({ models: [], defaultModelId: originalDefaultModelId })
   useFakeModelStream.setState({ generateStream: originalGenerateStream })
   useProjectStore.setState({ currentProject: null })
-  clearProjectCustomPrompts()
 })
 
 describe('GeneratePlotArchitectureCommand 批次状态机', () => {
@@ -386,7 +380,6 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
   })
 
   it('P0：全量输出被截断（stop 且无进度行）绝不当成功——保存部分并抛可续写错误', async () => {
-    // 模拟网关在输出上限把截断报成 stop：内容只写了两章，没有批次完成进度行。
     const truncated = `## 第一卷\n\n第一章：旧铁锤\n${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉追查家人的下落。'.repeat(4)}\n\n第二章：宗门封锁\n林舟被迫改变追查路线。`
     useLLMStore.setState({ defaultModelId: 'model-1' })
     useFakeModelStream.setState({ generateStream: responseStream([truncated]) })
@@ -395,9 +388,8 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
 
     const failure = await command.execute({ step: {}, context, callbacks }).catch((error: unknown) => error)
     expect(failure).toBeInstanceOf(PlotOutlineResumeAvailableError)
-    expect(failure).toMatchObject({ code: PLOT_OUTLINE_RESUME_ERROR_CODE })
+    expect((failure as PlotOutlineResumeAvailableError).failure.recovery).toBe('resume-plot-outline')
 
-    // 部分内容已自动保存（检查点 incomplete=true + 范围 + 指纹；DB 带未完成标记）
     const checkpointWrite = harness.partialWrites[harness.partialWrites.length - 1]
     expect(checkpointWrite).toEqual(expect.objectContaining({
       synopsis_incomplete: true,
@@ -407,6 +399,50 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
     }))
     const synopsisUpdate = harness.coreUpdates.find(update => typeof update.synopsis === 'string')
     expect(String(synopsisUpdate!.synopsis)).toContain('本大纲未完成')
+  })
+
+  it('情节大纲截断后仍可续写', async () => {
+    const truncated = `## 第一卷
+
+第一章：旧铁锤
+${'宗门封锁前夜，林舟发现了旧铁锤里的秘密，并沿着灵脉追查家人的下落。'.repeat(4)}
+
+第二章：宗门封锁
+林舟被迫改变追查路线。`
+    useLLMStore.setState({ defaultModelId: 'model-1' })
+    useFakeModelStream.setState({ generateStream: responseStream([truncated]) })
+    harnessWith()
+    const thrown = await makeCommand().execute({ step: {}, context, callbacks }).catch((error: unknown) => error)
+    const runId = await useWorkflowStore.getState().startWorkflow({
+      type: 'architecture_generation', title: '生成故事架构', projectPath: projectAPath, projectSession: context.projectSession,
+      steps: [{ name: { key: 'architecture.synopsis' }, executor: async () => { throw thrown } }],
+    })
+    const run = useWorkflowStore.getState().history.find(item => item.id === runId)!
+    const shownFailure = runFailure(run, shown('zh-CN'))
+    expect([shownFailure.canResumeOutline, shownFailure.canRestartOutline]).toEqual([true, false])
+    expect(shownFailure.presentation.reason).toBe((thrown as Error).message)
+    expect(shownFailure.presentation.reason).toContain('点「继续生成情节大纲」')
+  })
+
+  it.each(['zh-CN', 'en-US'] as const)('情节大纲请求中途失败仍可续写，码是中断原因（%s）', async locale => {
+    const body = `第1–20章：核对记录\n${'周岚核对记录并据此推进调查，确认各条线索的来源。'.repeat(6)}`
+    useLLMStore.setState({ defaultModelId: 'model-1' })
+    useFakeModelStream.setState({ generateStream: lengthThenNetworkFailure(body) })
+    harnessWith()
+    Object.assign(context, { uiLocale: locale, interfaceLocale: shown(locale) })
+    const thrown = await makeCommand({ synopsisRange: { from: 1, to: 20 } }).execute({ step: {}, context, callbacks }).catch((error: unknown) => error)
+    expect(thrown).toBeInstanceOf(PlotOutlineResumeAvailableError)
+    expect((thrown as PlotOutlineResumeAvailableError).code).toBe('PROVIDER_REQUEST_FAILED')
+    const runId = await useWorkflowStore.getState().startWorkflow({
+      type: 'architecture_generation', title: '生成故事架构', projectPath: projectAPath, projectSession: context.projectSession, uiLocale: locale,
+      steps: [{ name: { key: 'architecture.synopsis' }, executor: async () => { throw thrown } }],
+    })
+    const run = useWorkflowStore.getState().history.find(item => item.id === runId)!
+    const shownFailure = runFailure(run, shown(locale))
+    expect([shownFailure.canResumeOutline, shownFailure.canRestartOutline]).toEqual([true, false])
+    expect(shownFailure.presentation.reason).toBe((thrown as Error).message)
+    if (locale === 'zh-CN') expect((thrown as Error).message).toMatch(/中断原因：AI 模型出错了，请到「设置 → AI 模型」测试连接。$/u)
+    else expect((thrown as Error).message).toMatch(/“Continue plot outline”\.\nReason: The AI model failed\. Test its connection in Settings > AI models\.$/u)
   })
 
   it('uses writing language, not UI locale, for the visible incomplete note', async () => {
@@ -465,14 +501,14 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
   })
 
   it('fail-closed：没有中断检查点却请求续写 → 拒绝且不发起任何模型调用', async () => {
-    const harness = harnessWith({}) // 无检查点
+    const harness = harnessWith({})
     const generateStream = vi.fn()
     useLLMStore.setState({ defaultModelId: 'model-1' })
     useFakeModelStream.setState({ generateStream })
     const command = makeCommand({ resumeSynopsis: true })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('未找到中断的情节大纲检查点')
+      .rejects.toThrow('没有可续写的情节大纲')
     expect(generateStream).not.toHaveBeenCalled()
     expect(harness.partialWrites).toHaveLength(0)
     expect(harness.coreUpdates).toHaveLength(0)
@@ -491,7 +527,7 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
     const command = makeCommand({ resumeSynopsis: true })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('在中断后变了，不能接着生成')
+      .rejects.toThrow('不能接着写。重新生成会盖掉，请先复制。')
     expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
   })
 
@@ -524,7 +560,7 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
       ? makeCommand({ resumeSynopsis: true })
       : makeCommand({ synopsisRange: requestedRange })
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('缺少生成时的输入记录')
+      .rejects.toThrow('旧版大纲不能接着写')
 
     expect(generateStream).not.toHaveBeenCalled()
     expect(harness.partialWrites).toHaveLength(0)
@@ -551,7 +587,6 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
 
     const result = await command.execute({ step: {}, context, callbacks })
 
-    // 前缀保留、新段追加、最终覆盖到全书
     expect(result).toContain('第21章：破门')
     expect(result.split('大纲批次进度').length - 1).toBe(0)
     const checkpointWrite = harness.partialWrites[harness.partialWrites.length - 1]
@@ -612,7 +647,7 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
     const harness = harnessWith(prior, dbOutline)
     mainOwnedResponses(harness, prefixBody)
 
-    await expect(makeCommand({ synopsisRange: { from: 21, to: 100 } }, true).execute({ step: {}, context, callbacks })).rejects.toThrow('本批没有新增情节大纲内容')
+    await expect(makeCommand({ synopsisRange: { from: 21, to: 100 } }, true).execute({ step: {}, context, callbacks })).rejects.toThrow('这一批没有写出新的情节大纲')
 
     expect(harness.partialWrites.at(-1)).toMatchObject(prior)
     expect(harness.synopsisCommits).toHaveLength(0)
@@ -626,7 +661,7 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
     const harness = harnessWith(prior, dbOutline)
     mainOwnedResponses(harness, `第20章：重复旧章\n${'此标题越界，不应覆盖已确认前缀。'.repeat(6)}\n\n${progressLine(21, 100, 100)}`)
 
-    await expect(makeCommand({ synopsisRange: { from: 21, to: 100 } }, true).execute({ step: {}, context, callbacks })).rejects.toThrow('越界')
+    await expect(makeCommand({ synopsisRange: { from: 21, to: 100 } }, true).execute({ step: {}, context, callbacks })).rejects.toThrow('大纲缺章或顺序乱了')
 
     expect(harness.partialWrites.at(-1)).toMatchObject(prior)
     expect(harness.synopsisCommits).toHaveLength(0)
@@ -658,7 +693,7 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
     const harness = harnessWith({ synopsis_result: prefixBody, synopsis_covered_to: 20, synopsis_range: { from: 1, to: 20 }, synopsis_facts_fingerprint: '旧源指纹', synopsis_db_hash: dbHashOf(dbOutline), synopsis_step_guidance: '' }, dbOutline)
     const generation = mainOwnedResponses(harness, '不会发送')
 
-    await expect(makeCommand({ synopsisRange: { from: 21, to: 100 } }, true).execute({ step: {}, context, callbacks })).rejects.toThrow('在上次生成后变了，已有大纲接不上')
+    await expect(makeCommand({ synopsisRange: { from: 21, to: 100 } }, true).execute({ step: {}, context, callbacks })).rejects.toThrow('接不上。从第 1 章重来会盖掉，请先复制。')
 
     expect(generation.execute).not.toHaveBeenCalled()
     expect(harness.synopsisCommits).toHaveLength(0)
@@ -741,7 +776,37 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
     const command = makeCommand({ synopsisRange: { from: 10, to: 30 } })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('已包含在已确认大纲中')
+      .rejects.toThrow('已有大纲')
+    expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['写满后从中间写', 100, { from: 10, to: 30 }, '大纲已写满，只能从第 1 章重来。会盖掉原来的，请先复制。'],
+    ['还没有分章大纲时从中间写', 0, { from: 5, to: 10 }, '还没有分章大纲，请从第 1 章开始。'],
+    ['写满后只重写前几章', 100, { from: 1, to: 5 }, '没有生成，会丢掉第 6–100 章大纲。要改请直接编辑大纲。'],
+    ['没写满时只重写前几章', 20, { from: 1, to: 5 }, '没有生成，会丢掉第 6–20 章大纲。请从第 21 章接着写。'],
+  ] as const)('%s：给的章号在全书范围内', async (_, coveredTo, synopsisRange, message) => {
+    useLLMStore.setState({ defaultModelId: 'model-1' })
+    useFakeModelStream.setState({ generateStream: responseStream(['never']) })
+    harnessWith({
+      synopsis_result: 'already confirmed prefix content that is long enough for the checkpoint'.repeat(2),
+      synopsis_covered_to: coveredTo,
+      synopsis_range: { from: 1, to: coveredTo },
+      synopsis_facts_fingerprint: currentFingerprint({ from: 1, to: coveredTo }),
+      synopsis_step_guidance: '',
+    })
+
+    await expect(makeCommand({ synopsisRange }).execute({ step: {}, context, callbacks })).rejects.toThrow(message)
+    expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
+  })
+
+  it('有大纲但没有生成进度时从中间写：不说还没有大纲，提醒先复制', async () => {
+    useLLMStore.setState({ defaultModelId: 'model-1' })
+    useFakeModelStream.setState({ generateStream: responseStream(['never']) })
+    harnessWith({}, '# 情节大纲\n\n第1–20章：作者自己写的大纲')
+
+    await expect(makeCommand({ synopsisRange: { from: 21, to: 40 } }).execute({ step: {}, context, callbacks }))
+      .rejects.toThrow('没有生成进度，接不上。从第 1 章重来会盖掉，请先复制。')
     expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
   })
 
@@ -759,7 +824,7 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
     const command = makeCommand({ synopsisRange: { from: 41, to: 60 } })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('先完成该批次')
+      .rejects.toThrow('请先接着写完')
     expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
   })
 
@@ -790,10 +855,9 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
     expect(prompt).toContain('不得使用“第N章”或“第N–M章”标题')
   })
 
-  it('P1：续批时 DB 大纲已被手动修改 → 拒绝续批（不覆盖用户修改）', async () => {
+  it('P1：续批时 DB 大纲手动改过 → 拒绝续批（不覆盖用户修改）', async () => {
     const prefixBody = '## 第一卷\n\n第一章至第二十章已确认大纲内容（长度足够的已确认前缀）。'.repeat(3)
     const dbOutline = `# 情节大纲\n\n${prefixBody}\n\n> 本大纲已覆盖至第 20 章（全书 100 章），其余章节将在后续批次继续生成。\n`
-    // 用户随后在编辑器里手动改写了第 5 章的内容并保存（DB 与镜像指纹不一致）
     const editedDbOutline = dbOutline.replace('第一章', '第一章（手动修订后的新表述）')
     useLLMStore.setState({ defaultModelId: 'model-1' })
     useFakeModelStream.setState({ generateStream: responseStream(['should never run']) })
@@ -808,13 +872,12 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
     const command = makeCommand({ synopsisRange: { from: 21, to: 100 } })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('已被手动修改')
+      .rejects.toThrow('手动改过')
     expect(useFakeModelStream.getState().generateStream).not.toHaveBeenCalled()
     expect(harness.coreUpdates).toHaveLength(0)
   })
 
   it('P1：完成进度行的 from 与本批不一致 → 视为未完成并保存为可续写检查点', async () => {
-    // 请求 1–100 章，模型正文只写了一小段却谎报 80–100：严格校验 from/to 后必须拒绝。
     const shortBody = `## 第一卷\n\n第一章：铁砧镇\n${'铁砧镇的学徒追查宗门封锁背后的灵脉异变。'.repeat(6)}\n\n第二章：宗门封锁\n林舟改变追查路线。`
     const wrongMarkBody = `${shortBody}\n\n${progressLine(80, 100, 100)}`
     useLLMStore.setState({ defaultModelId: 'model-1' })
@@ -846,7 +909,7 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
 
     expect(failure).toBeInstanceOf(Error)
     expect(failure).not.toBeInstanceOf(PlotOutlineResumeAvailableError)
-    expect(String((failure as Error).message)).toContain('不能自动续写')
+    expect(String((failure as Error).message)).toContain('大纲缺章或顺序乱了，没有保存')
     expect(harness.partialWrites).toHaveLength(0)
     expect(harness.synopsisCommits).toHaveLength(0)
   })
@@ -869,7 +932,7 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
       expect(harness.coreUpdates.at(-1)?.synopsis).toContain('本大纲未完成')
     } else {
       expect(failure).not.toBeInstanceOf(PlotOutlineResumeAvailableError)
-      expect(String((failure as Error).message)).toContain('不能自动续写')
+      expect(String((failure as Error).message)).toContain('大纲缺章或顺序乱了，没有保存')
       expect(harness.partialWrites).toHaveLength(0)
       expect(harness.coreUpdates).toHaveLength(0)
     }
@@ -885,7 +948,7 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
 
     expect(failure).toBeInstanceOf(Error)
     expect(failure).not.toBeInstanceOf(PlotOutlineResumeAvailableError)
-    expect(String((failure as Error).message)).toContain('不能自动续写')
+    expect(String((failure as Error).message)).toContain('大纲缺章或顺序乱了，没有保存')
     expect(harness.partialWrites).toHaveLength(0)
     expect(harness.coreUpdates).toHaveLength(0)
   })
@@ -907,7 +970,7 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
     useFakeModelStream.setState({ generateStream })
 
     await expect(makeCommand({ resumeSynopsis: true }).execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('检查点正文与数据库原文不一致')
+      .rejects.toThrow('和保存的进度对不上')
     expect(generateStream).not.toHaveBeenCalled()
     expect(harness.partialWrites).toHaveLength(0)
   })
@@ -924,7 +987,7 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
       synopsis_facts_fingerprint: 'old-fingerprint',
       world_building_result: 'old world phase',
     }, '', {
-      commitResult: { success: false, error: 'PROJECT_CORE_SYNOPSIS_CHANGED' },
+      commitResult: { success: false, failure: { code: 'PROJECT_CORE_SYNOPSIS_CHANGED' } },
       concurrentPartialUpdate: { world_building_result: 'concurrent world phase' },
     })
     const body = `第1–100章：完整终局\n${'主角遵循明确条件行动，结果逐章承接至终局。'.repeat(5)}`
@@ -953,7 +1016,7 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
       synopsis_range: { from: 1, to: 100 },
       synopsis_facts_fingerprint: 'old-fingerprint',
     }, '', {
-      commitResult: { success: false, error: 'PROJECT_CORE_SYNOPSIS_CHANGED' },
+      commitResult: { success: false, failure: { code: 'PROJECT_CORE_SYNOPSIS_CHANGED' } },
     })
     const body = `第1–100章：完整终局\n${'主角遵循明确条件行动，结果逐章承接至终局。'.repeat(5)}`
     useLLMStore.setState({ defaultModelId: 'model-1' })
@@ -962,6 +1025,7 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
     const failure = makeCommand().execute({ step: {}, context, callbacks })
     await expect(failure).rejects.toThrow('项目数据已变化，已拒绝覆盖情节大纲。')
     await expect(failure).rejects.not.toThrow('PROJECT_CORE_SYNOPSIS_CHANGED')
+    expect(displayedErrorMessage(shown('zh-CN'), await failure.catch((caught: unknown) => caught))).toBe('项目数据已变化，已拒绝覆盖情节大纲。')
   })
 
   it.each([
@@ -1046,14 +1110,12 @@ describe('GeneratePlotArchitectureCommand 批次状态机', () => {
 
     expect(failure).toBeInstanceOf(Error)
     expect(failure).not.toBeInstanceOf(PlotOutlineResumeAvailableError)
-    expect(String((failure as Error).message)).toContain('不能自动续写')
+    expect(String((failure as Error).message)).toContain('大纲缺章或顺序乱了，没有保存')
     expect(harness.partialWrites).toHaveLength(0)
     expect(harness.synopsisCommits).toHaveLength(0)
   })
 
   it('P1：续写请求本身失败时，首轮收到的超限正文仍被保存为检查点', async () => {
-    // 第一轮返回了超过阈值的有效正文且 finishReason=length；第二轮（自动续写）
-    // 请求抛网络错误。此前会丢掉首轮内容，现在应保存并可断点续写。
     const firstBody = `## 第一卷\n\n第一章：铁砧镇的学徒\n${'宗门封锁前夜，林舟发现了旧铁锤里的秘密。'.repeat(8)}\n\n第二章：被长度上限截断`
     const generateStream = lengthThenNetworkFailure(firstBody)
     useLLMStore.setState({ defaultModelId: 'model-1' })

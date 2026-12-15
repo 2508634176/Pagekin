@@ -66,7 +66,7 @@ async function fillAndSave(page, chapterNumber, boxOf, value) {
 }
 
 export const BPG_SCENARIOS = {
-  'bpg-regenerate-keeps-guidance': { model: true, shell: 'stage', setup: withEmptyAuthorFields, run: async ({ page, fake }) => {
+  'bpg-regenerate-keeps-guidance': { model: true, setup: withEmptyAuthorFields, run: async ({ page, fake }) => {
     await blueprint.open(page)
     await fillAndSave(page, 1, blueprint.notesBox, NOTES)
     await fillAndSave(page, 2, guidanceBox, GUIDANCE)

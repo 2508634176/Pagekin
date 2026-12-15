@@ -1,3 +1,4 @@
+import { ignoreFailure } from '../../../shared/ignore-failure'
 import { useEffect, useState } from 'react'
 import { characterTimeline, type CharacterContinuityTimeline, type CharacterTimelineChapter, type StateChapterRange } from '../../../shared/character-continuity'
 import { ipc } from '../../../services/ipc-client'
@@ -19,9 +20,9 @@ export function useCharacterTimeline(characterId: string | undefined, enabled: b
     const session = captureProjectSession(useProjectStore.getState().currentProject)
     if (!enabled || !characterId || !session) return
     let latest = true
-    void ipc.invokeWithProjectSession(session, 'db:character-continuity-timeline', characterId, session.projectPath)
-      .catch(() => null)
-      .then(timeline => { if (latest && isProjectSessionCurrent(session)) setLoaded({ characterId, timeline }) })
+    void ignoreFailure('character timeline unavailable', () =>
+      ipc.invokeWithProjectSession(session, 'db:character-continuity-timeline', characterId, session.projectPath))
+      .then(timeline => { if (latest && isProjectSessionCurrent(session)) setLoaded({ characterId, timeline: timeline ?? null }) })
     return () => { latest = false }
   }, [enabled, characterId, rosterRevision, rosterLoads])
 

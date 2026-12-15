@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { format } from 'node:util'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -16,7 +17,7 @@ let fixtureRoot = ''
 let velaHome = ''
 let mcpManager: Manager
 
-function createMcpProcess(options: { initializeError?: string; failToStart?: boolean; neverRespond?: boolean } = {}) {
+function createMcpProcess(options: { initializeError?: unknown; failToStart?: boolean; neverRespond?: boolean } = {}) {
   const processEmitter = new EventEmitter()
   const stdout = new EventEmitter()
   const stderr = new EventEmitter()
@@ -257,6 +258,20 @@ describe('MCP trusted configuration boundary', () => {
     })
   })
 
+  it('logs a non-JSON stdout line without echoing its content', async () => {
+    writeConfig({ mcpServers: { noisy: { command: 'node' } } })
+    const child = createMcpProcess()
+    spawnMock.mockReturnValue(child)
+    await mcpManager.loadConfig()
+    await mcpManager.connect('noisy')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+
+    child.stdout.emit('data', Buffer.from('sk-live-SECRET_STDOUT_MARKER\n"sk-live-SECRET_JSON_STRING"\n'))
+
+    expect(warn).toHaveBeenCalledOnce()
+    expect(format(...warn.mock.calls[0])).not.toContain('sk-live')
+  })
+
   it('rejects when MCP session initialization fails and preserves an error status', async () => {
     writeConfig({ mcpServers: { broken: { command: 'node' } } })
     spawnMock.mockReturnValue(createMcpProcess({ initializeError: 'SECRET_INITIALIZE_ERROR_MARKER' }))
@@ -267,6 +282,14 @@ describe('MCP trusted configuration boundary', () => {
       expect.objectContaining({ id: 'broken', status: 'error', error: 'MCP_CONNECT_FAILED' }),
     ])
     expect(JSON.stringify(mcpManager.getServersStatus())).not.toContain('SECRET_INITIALIZE_ERROR_MARKER')
+  })
+
+  it('rejects an error response whose message cannot become text without throwing from the stdout handler', async () => {
+    writeConfig({ mcpServers: { odd: { command: 'node' } } })
+    spawnMock.mockReturnValue(createMcpProcess({ initializeError: { toString: null } }))
+    await mcpManager.loadConfig()
+
+    await expect(mcpManager.connect('odd')).rejects.toThrow('MCP_CONNECT_FAILED')
   })
 
   it('settles once with a safe error when the child process fails to start', async () => {

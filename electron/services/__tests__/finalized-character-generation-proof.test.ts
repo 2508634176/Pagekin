@@ -69,9 +69,6 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch']) {
   const run = async () => {
     const opened = owner.beginFinalizationGeneration({ slot: { source: prepared.context.source, stepKey: 'character_cards' }, modelId: model.id })
     const receipt = await owner.executeFinalizationGeneration({ handle: opened.view.handle })
-    // Historical fixture only: public generic admission is intentionally closed.
-    // Retain the actual persisted artifact, then remove dedicated metadata to
-    // exercise the legacy proof's exact-epoch rules independently of admission.
     const binding = JSON.parse(db.prepare('SELECT binding_json FROM generation_runs WHERE run_id=?').pluck().get(opened.view.handle.runId) as string)
     for (const key of Object.keys(binding.sourceManifest)) if (key.startsWith('finalizationGeneration')) delete binding.sourceManifest[key]
     db.prepare('UPDATE generation_runs SET binding_json=? WHERE run_id=?').run(JSON.stringify(binding), opened.view.handle.runId)
@@ -97,9 +94,8 @@ async function occurrence(dedicated = true) {
   const request = await f.run(), runs = new GenerationRunRepository(() => f.db)
   const context: FinalizationGenerationContext = { slot: { source: f.prepared.context.source, stepKey: 'character_cards' },
     identity: f.prepared.context, chapterTitle: '北塔', chapterEntities: ['林岚'], writingLanguage: 'zh-CN',
-    template: { key: 'character_state_update', name: '合成角色状态', description: '测试冻结模板', variables: {}, content: '合成冻结模板' },
+    template: { key: 'character_state_update', writingLanguage: 'zh-CN', name: '合成角色状态', description: '测试冻结模板', variables: {}, content: '合成冻结模板' },
     notesBaseline: { blueprint: { exists: true, notes: '' }, continuityHash: textHash('') } }
-  // Simulate only the new main-issued manifest and stored resume identity. The owner admission/transition is tested separately.
   const updateBinding = (update: (binding: ReturnType<typeof runs.get>['binding']) => void) => {
     const binding = runs.get(request.handle.runId).binding
     update(binding)

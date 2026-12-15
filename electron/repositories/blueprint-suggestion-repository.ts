@@ -19,7 +19,6 @@ function evidenceInForce(db: Database.Database, blueprint: Parameters<typeof con
   return eventIds.every(id => inForce.has(id))
 }
 
-/** 建议表没有运行号列：suggestion_id 取「运行号:章号」，同一次检查重放时只补缺的行，作者处理过的行不会被改回。 */
 export class BlueprintSuggestionRepository {
   static materialize(db: Database.Database, finalizationId: string, runId: string, chapters: readonly ContinuityCheckChapter[],
     result: ContinuitySuggestResult): Map<number, SuggestionStatus> | null {

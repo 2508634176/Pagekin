@@ -1,4 +1,7 @@
 import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { storedInterfaceLocale } from '../src/i18n/core'
+import { fileHelperGuideUrl } from '../src/shared/file-helper'
+import { missingFileHelper } from './security/windows-safe-file-system'
 import { registerIPCHandlers } from './ipc-handlers'
 import { registerMCPHandlers } from './mcp/mcp-ipc-bridge'
 import { mainT } from './i18n'
@@ -32,20 +35,22 @@ import {
   preventRendererNavigation,
 } from './services/official-homepage-navigation'
 import { configureSingleInstanceRuntime } from './services/single-instance-runtime'
+import { installApplicationMenu } from './application-menu'
 import { installWindowCloseGuard } from './controllers/window-controller'
 import { registerStartupController } from './controllers/startup-controller'
 import { installIpcSlowCallLog } from './services/ipc-slow-call-log'
+import { guardIpcRegistration, handle, rejectUnlistedIpc } from './ipc/handle'
 import { resolveDefaultUserData, resolveGlobalDataRoots } from './services/app-data-locator'
-import { runGlobalDataMigration, activateGlobalData } from './services/global-data-migration'
-import { ensureVelaHome } from './utils/config-utils'
+import { runGlobalDataMigration, activateGlobalData, blockedStartupCode } from './services/global-data-migration'
+import { normalizeGlobalPrompts } from './services/prompt-file-normalization'
+import { ensureVelaHome, VELA_HOME } from './utils/config-utils'
 import type { StartupBlockedCode, StartupMigrationNotice } from '../src/shared/startup-contract'
 import { APP_BRAND, APP_ID } from '../src/shared/brand'
 
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import path from 'node:path'
+import { applySavedNetworkProxy } from './network-proxy'
 
-// Electron 41 在部分 Windows 环境中无法启动受限 GPU 子进程（0xC0000135），
-// 随后会触发 Chromium 的致命检查。仅放宽 GPU 子进程，保持 renderer 隔离策略不变。
 if (process.platform === 'win32') {
   app.commandLine.appendSwitch('disable-gpu-sandbox')
 }
@@ -53,7 +58,6 @@ if (process.platform === 'win32') app.setAppUserModelId(APP_ID)
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
-// 构建产物目录结构
 process.env.APP_ROOT = path.join(__dirname, '..')
 
 export const VITE_DEV_SERVER_URL = process.env['VITE_DEV_SERVER_URL']
@@ -71,20 +75,14 @@ let startupHasSettled = false
 let ownsInstanceLock = false
 let startupMigrationNotice: StartupMigrationNotice | undefined
 
-// Qualification already supplies this Chromium profile flag. Keep the same profile
-// in Electron's locator too; ordinary launches retain their existing userData path.
 const explicitUserData = app.commandLine.getSwitchValue('user-data-dir')
 if (explicitUserData) {
   if (!path.isAbsolute(explicitUserData)) throw new Error('USER_DATA_PATH_MUST_BE_ABSOLUTE')
   app.setPath('userData', explicitUserData)
 } else {
-  // 必须早于下面的单实例锁：锁按 userData 路径区分，新旧版本要锁同一处才会互斥。
   app.setPath('userData', resolveDefaultUserData(app.getPath('appData')))
 }
 
-// The installed-package vector qualification is deliberately opt-in and
-// fail-closed. A command-line request without the matching environment token
-// must never turn into a normal interactive application launch.
 const releaseVectorSmokeRequested = releaseVectorSmokeWasRequested(process.argv)
 const releaseHomepageSmokeRequested = releaseOfficialHomepageSmokeWasRequested(process.argv)
 const releaseSmokeRequested = releaseVectorSmokeRequested || releaseHomepageSmokeRequested
@@ -142,35 +140,28 @@ function createWindow() {
     minHeight: 640,
     title: startupBlockedCode ? APP_BRAND.enName : mainT(app.getLocale(), 'app.windowTitle'),
     icon: path.join(process.env.APP_ROOT!, 'build', 'icon.png'),
-    // 使用应用内自绘标题栏，避免 Windows 原生标题栏与棕色标题栏重复显示。
     frame: Boolean(startupBlockedCode),
     backgroundColor: '#1e1e1e',
     webPreferences: {
       preload: path.join(__dirname, 'preload.mjs'),
-      // 安全性设置
       nodeIntegration: false,
       contextIsolation: true,
     },
   })
-  // A diagnostic-only window has no editor and no business close responder.
   if (!startupBlockedCode) installWindowCloseGuard(win)
 
-  // 打包后的 Dock 图标来自 icon.icns（按 macOS 网格留了边）；icon.png 是满版的，只在开发时顶上。
   if (process.platform === 'darwin' && !app.isPackaged) {
     app.dock?.setIcon(path.join(process.env.APP_ROOT!, 'build', 'icon.png'))
   }
 
-  // 隐藏默认菜单栏（Windows/Linux）
   win.setMenuBarVisibility(false)
 
-  // 所有新窗口都留在应用外；仅精确匹配的官方仓库可交给系统浏览器。
   win.webContents.setWindowOpenHandler(createOfficialHomepageWindowOpenHandler({
     openExternal: url => shell.openExternal(url),
     onOpenExternalError: error => {
       console.warn('[AI Novel Writer] Unable to open official homepage from a window request.', error)
     },
   }))
-  // 渲染进程不能把现有主窗口导航到外部内容。
   win.webContents.on('will-navigate', preventRendererNavigation)
 
   if (VITE_DEV_SERVER_URL) {
@@ -200,7 +191,6 @@ async function runPackagedOfficialHomepageSmoke(token: string) {
   })
 }
 
-// macOS: 关闭所有窗口不退出
 app.on('window-all-closed', () => {
   if (!applicationInstanceAccepted) return
   if (process.platform !== 'darwin') {
@@ -209,7 +199,6 @@ app.on('window-all-closed', () => {
   }
 })
 
-// macOS: 点击 dock 图标重新创建窗口
 app.on('activate', () => {
   if (!applicationInstanceAccepted || releaseSmokeRequested || !startupHasSettled) return
   if (BrowserWindow.getAllWindows().length === 0) {
@@ -219,6 +208,7 @@ app.on('activate', () => {
 
 app.whenReady().then(async () => {
   if (!applicationInstanceAccepted) return
+  if (!VITE_DEV_SERVER_URL) installApplicationMenu()
   reportReleaseSmokeStage('electron-ready')
   if (releaseSmokeRequested) {
     const requestedSmokeModeCount = Number(releaseVectorSmokeRequested)
@@ -232,7 +222,6 @@ app.whenReady().then(async () => {
       || !(process.env.AI_NOVEL_LEGACY_SOURCE_HOME || process.env.AI_NOVEL_VELA_HOME)) {
       throw new Error('GLOBAL_SMOKE_ISOLATION_REQUIRED')
     }
-    // The profile is isolated, but competing writers to that profile still require exclusion.
     ownsInstanceLock = app.requestSingleInstanceLock()
     if (!prepareGlobalRuntime()) throw new Error('GLOBAL_SMOKE_STARTUP_BLOCKED')
     reportReleaseSmokeStage(releaseVectorSmokeInvocation ? 'vector-invocation-valid' : 'official-homepage-invocation-valid')
@@ -247,24 +236,29 @@ app.whenReady().then(async () => {
   }
 
   installIpcSlowCallLog(ipcMain)
+  guardIpcRegistration(ipcMain, rejectUnlistedIpc(app.isPackaged))
   registerStartupController({
-    ipc: ipcMain,
+    ipc: { handle },
     getTrustedSender: () => win?.webContents ?? null,
     rendererUrl: VITE_DEV_SERVER_URL || pathToFileURL(path.join(RENDERER_DIST, 'index.html')).href,
     getGlobalGeneration: () => startupGeneration,
     getBlockedCode: () => startupBlockedCode,
     getMigrationNotice: () => startupMigrationNotice,
+    getMissingFileHelper: () => missingFileHelper(),
+    openFileHelperGuide: locale => shell.openExternal(fileHelperGuideUrl(
+      process.platform === 'darwin' ? 'darwin' : 'win32',
+      storedInterfaceLocale(locale) ?? 'en-US',
+    )),
   })
-  // No ordinary renderer, default config writer, or business controller precedes this gate.
   if (!prepareGlobalRuntime()) {
     startupHasSettled = true
     createWindow()
     return
   }
+  applySavedNetworkProxy()
   registerIPCHandlers()
   registerMCPHandlers()
   startupHasSettled = true
-  // 更新功能失败不能阻断作者进入应用；窗口先于更新运行时创建。
   createWindow()
   const windowsUpdateEnabled = isWindowsUpdateRuntimeEnabled(app.isPackaged, VITE_DEV_SERVER_URL)
   const macUpdateReminderEnabled = isMacUpdateReminderEnabled(app.isPackaged, VITE_DEV_SERVER_URL)
@@ -274,6 +268,7 @@ app.whenReady().then(async () => {
     : 'available'
   startUpdateRuntime({
     updateRuntimeEnabled,
+    manualDownload: process.platform === 'linux' && app.isPackaged,
     updateConfiguration,
     currentVersion: app.getVersion(),
     updateAction: windowsUpdateEnabled ? 'download' : 'open-release',
@@ -283,7 +278,7 @@ app.whenReady().then(async () => {
       : createGitHubReleaseUpdateBackend,
     createPreferences: () => new GlobalConfigUpdatePreferencesStore(),
     registerController: updateService => {
-      registerUpdateController(updateService, { ipc: ipcMain, publish: publishUpdateState })
+      registerUpdateController(updateService, { ipc: { handle }, publish: publishUpdateState })
     },
     reportFailure: (operation, error) => {
       console.warn(`[AI Novel Update] ${operation}失败，已降级并继续启动应用。`, error)
@@ -293,7 +288,6 @@ app.whenReady().then(async () => {
   clearReleaseSmokeTimeout()
   console.error('[AI Novel Writer] Electron 启动失败，现有配置已保留。')
   if (releaseSmokeRequested) {
-    // Controlled qualification errors have safe fixed codes; never print config values.
     if (error instanceof Error && /^[A-Z_]+$/.test(error.message)) console.error(error.message)
     app.exit(1)
     return
@@ -309,11 +303,12 @@ function prepareGlobalRuntime(): boolean {
     exclusiveAccess: ownsInstanceLock,
   })
   if (migrated.state !== 'ready') {
-    startupBlockedCode = migrated.code === 'GLOBAL_MODEL_CREDENTIALS_DIFFER' ? migrated.code : 'GLOBAL_DATA_BLOCKED'
+    startupBlockedCode = blockedStartupCode(migrated)
     return false
   }
   activateGlobalData(migrated)
   ensureVelaHome()
+  normalizeGlobalPrompts(path.join(VELA_HOME, 'prompts'))
   startupGeneration = migrated.globalGeneration
   startupMigrationNotice = { legacySourceIgnored: migrated.legacySourceIgnored, preservedUnknownCount: migrated.preservedUnknownCount }
   startupBlockedCode = undefined

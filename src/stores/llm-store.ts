@@ -2,9 +2,11 @@ import { create } from 'zustand'
 import { ipc } from '../services/ipc-client'
 import { requireIpcSuccess } from '../services/ipc-result'
 import { alertError } from '../components/ui/AlertDialog'
-import { displayedErrorMessage } from '../i18n/app-errors'
+import { authorError, caughtFailure, failureText, resultFailure, titledFallback } from '../i18n/app-errors'
+import { note } from '../shared/failure'
 import { currentInterfaceLocale, useLocaleStore } from './locale-store'
 import type {
+  ConnectionTestResult,
   LocalContextWindowRequest,
   ModelDiscoveryResult,
   ModelDiscoveryRequest,
@@ -14,38 +16,27 @@ import { removeModelFromStages, type ModelStage, type StageModelIds } from '../s
 import { useProjectStore } from './project-store'
 
 interface LLMState {
-  /** 已配置的模型列表 */
   models: ModelProfile[]
-  /** 当前默认生成模型 ID */
   defaultModelId: string | null
-  /** 当前默认向量模型 ID */
   defaultEmbeddingModelId: string | null
   defaultRerankModelId: string | null
   stageModelIds: StageModelIds
-  /** 是否已加载模型配置 */
   loaded: boolean
 
-  // ===== Actions =====
-  /** 初始化（加载模型列表 + 默认模型 ID） */
   init: () => Promise<void>
-  /** 加载模型列表 */
   loadModels: () => Promise<void>
-  /** 保存模型 */
   saveModel: (model: ModelProfile) => Promise<boolean>
-  /** 删除模型 */
   deleteModel: (modelId: string) => Promise<boolean>
-  /** 设置默认生成模型（持久化到 ~/.vela/config.json） */
   setDefaultModel: (modelId: string) => Promise<boolean>
-  /** 设置默认向量模型（持久化到 ~/.vela/config.json） */
   setDefaultEmbeddingModel: (modelId: string) => Promise<boolean>
   setDefaultRerankModel: (modelId: string) => Promise<boolean>
   setStageModel: (stage: ModelStage, modelId: string | null) => Promise<boolean>
-  /** 测试模型连接 */
-  testConnection: (model: ModelProfile) => Promise<{ success: boolean; error?: string }>
-  /** 以当前表单中的端点和凭据主动发现 provider 模型。 */
+  testConnection: (model: ModelProfile) => Promise<ConnectionTestResult>
   discoverModels: (request: ModelDiscoveryRequest) => Promise<ModelDiscoveryResult>
   discoverLocalContextWindow: (request: LocalContextWindowRequest) => Promise<number | null>
 }
+
+const modelSettingsSaveFailed = note('模型设置没能保存，请再试一次。', 'The model settings were not saved. Try again.', 'モデル設定を保存できませんでした。もう一度お試しください。')
 
 let initializationFlight: Promise<void> | null = null
 
@@ -100,8 +91,8 @@ export const useLLMStore = create<LLMState>()((set, get) => ({
       await get().loadModels()
     } else {
       const { text } = useLocaleStore.getState()
-      alertError(text('保存模型失败', 'Could not save the model.'), {
-        title: text('模型设置保存失败', 'Model settings could not be saved'),
+      alertError(failureText(currentInterfaceLocale(), titledFallback(note('保存模型失败', 'Could not save the model.', 'モデルを保存できませんでした。'), resultFailure(result))), {
+        title: text('模型设置保存失败', 'Model settings could not be saved', 'モデル設定を保存できませんでした'),
       })
     }
     return result.success
@@ -111,8 +102,8 @@ export const useLLMStore = create<LLMState>()((set, get) => ({
     const result = await ipc.invoke('llm:delete-model', modelId)
     if (!result.success) {
       const { text } = useLocaleStore.getState()
-      alertError(displayedErrorMessage(currentInterfaceLocale(), result.error, text('删除模型失败', 'Could not delete the model.')), {
-        title: text('模型删除失败', 'Could not delete the model'),
+      alertError(failureText(currentInterfaceLocale(), titledFallback(note('删除模型失败', 'Could not delete the model.', 'モデルを削除できませんでした。'), resultFailure(result))), {
+        title: text('模型删除失败', 'Could not delete the model', 'モデルを削除できませんでした'),
       })
       return false
     }
@@ -128,12 +119,14 @@ export const useLLMStore = create<LLMState>()((set, get) => ({
 
   setDefaultModel: async (modelId) => {
     try {
-      requireIpcSuccess(await ipc.invoke('llm:set-default-model', modelId), '保存默认模型')
+      requireIpcSuccess(await ipc.invoke('llm:set-default-model', modelId), ['保存默认模型', 'save the default model', '既定モデルの保存'])
       set({ defaultModelId: modelId })
       return true
     } catch (error) {
       const { text } = useLocaleStore.getState()
-      alertError(displayedErrorMessage(currentInterfaceLocale(), error), { title: text('模型设置保存失败', 'Model settings could not be saved') })
+      alertError(failureText(currentInterfaceLocale(), caughtFailure(error), { fallback: modelSettingsSaveFailed }), {
+        title: text('模型设置保存失败', 'Model settings could not be saved', 'モデル設定を保存できませんでした'),
+      })
       return false
     }
   },
@@ -142,25 +135,29 @@ export const useLLMStore = create<LLMState>()((set, get) => ({
     try {
       requireIpcSuccess(
         await ipc.invoke('llm:set-default-embedding-model', modelId),
-        '保存默认向量模型',
+        ['保存默认向量模型', 'save the default embedding model', '既定の埋め込みモデルの保存'],
       )
       set({ defaultEmbeddingModelId: modelId })
       return true
     } catch (error) {
       const { text } = useLocaleStore.getState()
-      alertError(displayedErrorMessage(currentInterfaceLocale(), error), { title: text('模型设置保存失败', 'Model settings could not be saved') })
+      alertError(failureText(currentInterfaceLocale(), caughtFailure(error), { fallback: modelSettingsSaveFailed }), {
+        title: text('模型设置保存失败', 'Model settings could not be saved', 'モデル設定を保存できませんでした'),
+      })
       return false
     }
   },
 
   setDefaultRerankModel: async (modelId) => {
     try {
-      requireIpcSuccess(await ipc.invoke('llm:set-default-rerank-model', modelId), '保存默认重排模型')
+      requireIpcSuccess(await ipc.invoke('llm:set-default-rerank-model', modelId), ['保存默认重排模型', 'save the default rerank model', '既定のリランクモデルの保存'])
       set({ defaultRerankModelId: modelId })
       return true
     } catch (error) {
       const { text } = useLocaleStore.getState()
-      alertError(displayedErrorMessage(currentInterfaceLocale(), error), { title: text('模型设置保存失败', 'Model settings could not be saved') })
+      alertError(failureText(currentInterfaceLocale(), caughtFailure(error), { fallback: modelSettingsSaveFailed }), {
+        title: text('模型设置保存失败', 'Model settings could not be saved', 'モデル設定を保存できませんでした'),
+      })
       return false
     }
   },
@@ -168,12 +165,14 @@ export const useLLMStore = create<LLMState>()((set, get) => ({
   setStageModel: async (stage, modelId) => {
     try {
       const result = await ipc.invoke('llm:set-stage-model', { stage, modelId })
-      if (!result.success) throw new Error(result.error)
+      if (!result.success) throw authorError(currentInterfaceLocale(), result.failure)
       set({ stageModelIds: result.stageModelIds })
       return true
     } catch (error) {
       const { text } = useLocaleStore.getState()
-      alertError(displayedErrorMessage(currentInterfaceLocale(), error), { title: text('分工设置没有保存', 'The stage setting was not saved') })
+      alertError(failureText(currentInterfaceLocale(), caughtFailure(error), { fallback: note('分工设置没能保存，请再试一次。', 'The stage setting was not saved. Try again.', '工程別モデルの設定を保存できませんでした。もう一度お試しください。') }), {
+        title: text('分工设置没有保存', 'The stage setting was not saved', '工程別モデルの設定を保存できませんでした'),
+      })
       return false
     }
   },

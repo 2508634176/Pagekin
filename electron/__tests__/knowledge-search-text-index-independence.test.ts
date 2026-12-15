@@ -127,11 +127,11 @@ describe('knowledge search does not depend on a full-text index', () => {
 
   it('vector search through an active embedding space is unaffected by a leftover text index', async () => {
     const space = { modelFingerprint: 'text-index-independence', distanceMetric: 'l2' }
-    expect((await addChunks(projectPath, 'doc-1', CHAPTER_1, [LIGHTHOUSE], [[1, 0, 0]], undefined, { chapterNumber: 1 }, space)).success).toBe(true)
+    expect((await addChunks(projectPath, 'doc-1', CHAPTER_1, [LIGHTHOUSE], { vectors: [[1, 0, 0]], embeddingSpace: space }, undefined, { chapterNumber: 1 })).success).toBe(true)
     await addLegacyTextIndex(projectPath)
-    expect((await addChunks(projectPath, 'doc-2', CHAPTER_2, [BELL_TOWER], [[0, 1, 0]], undefined, { chapterNumber: 2 }, space)).success).toBe(true)
+    expect((await addChunks(projectPath, 'doc-2', CHAPTER_2, [BELL_TOWER], { vectors: [[0, 1, 0]], embeddingSpace: space }, undefined, { chapterNumber: 2 })).success).toBe(true)
 
-    const nearest = await search(projectPath, '', [0, 1, 0], 5, space)
+    const nearest = await search(projectPath, '', { queryVector: [0, 1, 0], embeddingSpace: space }, 5)
     expect(nearest.map(result => result.text)).toEqual([BELL_TOWER, LIGHTHOUSE])
     expect(nearest[0].score).toBe(1)
   })

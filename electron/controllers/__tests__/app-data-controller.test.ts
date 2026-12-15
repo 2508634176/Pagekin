@@ -24,7 +24,6 @@ vi.mock('../../utils/config-utils', () => ({
   VELA_HOME: 'C:\\vela-app-data',
   writeJsonFile: mocks.writeJsonFile,
 }))
-// This boundary-only fixture supplies an already admitted coordinator gate.
 vi.mock('../../services/app-data-locator', () => ({ assertGlobalDataReady: vi.fn() }))
 
 import { registerAppDataController } from '../app-data-controller'
@@ -45,7 +44,7 @@ describe('fixed app-data IPC boundary', () => {
   it('passes the template argument after the Electron event and writes only beneath VELA_HOME', async () => {
     await expect(handler('prompt:save-global')(
       { sender: { id: 7 } },
-      { key: 'style-guide', content: 'keep this prompt' },
+      { key: 'style-guide', content: 'keep this prompt', writingLanguage: 'zh-CN' },
     )).resolves.toEqual({ success: true })
 
     expect(mocks.writeJsonFile).toHaveBeenCalledWith(

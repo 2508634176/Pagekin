@@ -3,8 +3,9 @@ import { page, userEvent } from 'vitest/browser'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
-import { blueprintWritePrefill } from '../../../../services/workflows/chapter-write-launch'
+import { blueprintWritePrefill } from '../../../../services/chapter-write-launch'
 import { countDraftUnits } from '../../../../shared/draft-units'
+import { translate } from '../../../../i18n/core'
 import { formatResourceUri } from '../../../../shared/project-paths'
 import { toast } from '../../../ui/Toast'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
@@ -113,13 +114,16 @@ describe('版本切换器', () => {
     await expect.element(page.getByText('已归档，只读')).toBeVisible()
   })
 
-  it('保存时主进程按码拒绝（这一稿已在别处定稿）：提示写明原因，不显示错误码', async () => {
+  it.each([
+    ['DRAFT_FINALIZED_READ_ONLY', '这一章已经定稿，定稿正文是只读的，本次修改没有保存。'],
+    ['IPC_HANDLER_FAILED', '草稿保存失败：出了意外问题，暂时说不清原因。请再试一次。'],
+  ])('保存时主进程按码拒绝（%s）：显示作者可读的提示', async (code, message) => {
     backend.addDraft({ status: 'archived', version: 1 })
     const v2 = backend.addDraft({ status: 'draft', version: 2 })
     const error = vi.spyOn(toast, 'error').mockImplementation(() => undefined)
     const answer = backend.invoke.getMockImplementation()!
     backend.invoke.mockImplementation(async (channel, ...args) => channel === 'db:draft-update-content'
-      ? { success: false, error: 'Error: DRAFT_FINALIZED_READ_ONLY' }
+      ? { success: false, failure: { code } }
       : answer(channel, ...args))
     await mount()
     await openDraft(v2.id)
@@ -128,8 +132,8 @@ describe('版本切换器', () => {
     await act(async () => page.getByRole('menuitemcheckbox', { name: /显示已归档/ }).click())
     await act(async () => page.getByRole('menuitemradio', { name: /已归档 v1/ }).click())
     await click('保存并切换')
-    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('这一章已经定稿，定稿正文是只读的，本次修改没有保存。'))
-    expect(error.mock.calls.flat().join('')).not.toContain('DRAFT_')
+    await vi.waitFor(() => expect(error).toHaveBeenCalledWith(message))
+    expect(error.mock.calls.flat().join('')).not.toMatch(/DRAFT_|IPC_/u)
   })
 
   it('放弃修改并切换：不写入，换上那一稿', async () => {
@@ -204,7 +208,7 @@ describe('标签与外壳', () => {
       id: `review-${sourcePath}-1`, name: '审稿报告：第3章', type: 'review-report', content: AI_REVIEW, filePath: sourcePath,
       reviewReport: AI_REVIEW, chapterNumber: 3, chapterDir: 'ai-novel://draft/ch3', reviewId: review.id, projectKey: SESSION.projectPath,
     }))
-    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('打开第 3 章失败：数据库忙'))
+    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('打开第 3 章失败：出了意外问题，暂时说不清原因。请再试一次。'))
   })
 
   it.each([
@@ -391,7 +395,8 @@ describe('标签与外壳', () => {
     await mount()
     await act(async () => openChapterPlan(3, BLUEPRINT.title, SESSION))
     await expect.element(page.getByText('删除正文后的清理没有完成')).toBeVisible()
-    await expect.element(page.getByText('正文文件被占用')).toBeVisible()
+    await expect.element(page.getByText(translate('zh-CN', 'error.unregisteredCode'), { exact: false })).toBeVisible()
+    expect(document.body.textContent).not.toContain('正文文件被占用')
     const success = vi.spyOn(toast, 'success')
     await click('重试清理')
     await vi.waitFor(() => expect(backend.writes('chapter:retry-deletion').map(args => args[0])).toEqual(['deletion-1']))
@@ -412,9 +417,9 @@ describe('标签与外壳', () => {
   })
 
   it.each([
-    ['zh-CN', '删除正文后的清理没有完成', '知识库没有确认这一章的资料已删除。请稍后在这一章的页面里重试清理。', '知识库不可用：Windows 原生组件加载失败。'],
-    ['en-US', 'Cleanup after deleting the manuscript is unfinished', "The knowledge base did not confirm that this chapter's entry was removed.", 'The knowledge base is unavailable because'],
-  ] as const)('删除清理提示把主进程记下的错误码按界面语言说明（%s，#474）', async (locale, title, knowledgeReason, nativeReason) => {
+    ['zh-CN', '删除正文后的清理没有完成', '这一章的知识库资料没确认删掉，请过会儿重试清理。', '知识库用不了，书童缺少组件。请重新安装书童。'],
+    ['en-US', 'Cleanup after deleting the manuscript is unfinished', "Could not confirm that this chapter’s knowledge base entries were removed. Retry the cleanup later.", 'The knowledge base is unavailable: a component is missing. Reinstall Pagekin.'],
+  ] as const)('删除清理提示把主进程记下的错误码按界面语言说明，系统原文不显示（%s，#474）', async (locale, title, knowledgeReason, nativeReason) => {
     useLocaleStore.setState({ locale })
     backend.state.incompleteDeletions = [
       { operationId: 'deletion-1', chapterNumber: 3, draftId: 9, chapterTitle: '雨夜车站', status: 'failed',
@@ -426,9 +431,20 @@ describe('标签与外壳', () => {
     await act(async () => openChapterPlan(3, BLUEPRINT.title, SESSION))
     await expect.element(page.getByText(title).first()).toBeVisible()
     await expect.element(page.getByText(knowledgeReason, { exact: false })).toBeVisible()
-    await expect.element(page.getByText('EBUSY: resource busy or locked', { exact: false })).toBeVisible()
+    await expect.element(page.getByText(translate(locale, 'error.unregisteredCode'), { exact: false })).toBeVisible()
     await expect.element(page.getByText(nativeReason, { exact: false })).toBeVisible()
-    expect(document.body.textContent).not.toMatch(/CHAPTER_DELETE_|KNOWLEDGE_BASE_NATIVE_UNAVAILABLE/u)
+    expect(document.body.textContent).not.toMatch(/CHAPTER_DELETE_|KNOWLEDGE_BASE_NATIVE_UNAVAILABLE|EBUSY|resource busy/u)
+  })
+
+  it.each(['zh-CN', 'en-US'] as const)('删除清理记下的系统原文带着中文路径也不显示（%s）', async locale => {
+    useLocaleStore.setState({ locale })
+    backend.state.incompleteDeletions = [{ operationId: 'deletion-1', chapterNumber: 3, draftId: 9, chapterTitle: '雨夜车站', status: 'failed',
+      manuscriptStatus: 'failed', manuscriptError: "EBUSY: resource busy or locked, unlink 'D:\\小说\\第3章.md'",
+      knowledgeStatus: 'done', legacyKnowledgeAuthorization: 'not-required' }]
+    await mount()
+    await act(async () => openChapterPlan(3, BLUEPRINT.title, SESSION))
+    await expect.element(page.getByText(translate(locale, 'error.unregisteredCode'), { exact: false })).toBeVisible()
+    expect(document.body.textContent).not.toMatch(/EBUSY|resource busy|小说\\第3章/u)
   })
 
   it('删除正文后清理没做完、这一章另有未定稿的稿：那一稿的单章视图也提示并可以重试清理', async () => {
@@ -530,8 +546,8 @@ describe('批量创作占着这一章时定稿、审稿与修稿（本批真实�
     resourceKeys: ['chapter:3', 'chapter:4'], readResourceKeys: ['novel-config', 'architecture', 'blueprints'],
     uiLocale: 'zh-CN', writingLanguage: 'zh-CN', createdAt: '2026-11-05T08:00:00.000Z', currentStepIndex,
     steps: [
-      { id: 's3', name: '第 3 章 · 生成草稿待审', description: '', status: currentStepIndex > 0 ? 'completed' : 'pending', logs: [] },
-      { id: 's4', name: '第 4 章 · 生成草稿待审', description: '', status: 'pending', logs: [] },
+      { id: 's3', name: { key: 'batch.review-draft', params: { chapter: 3 } }, description: '', status: currentStepIndex > 0 ? 'completed' : 'pending', logs: [] },
+      { id: 's4', name: { key: 'batch.review-draft', params: { chapter: 4 } }, description: '', status: 'pending', logs: [] },
     ],
   })
   const blockedToast = () => [...document.querySelectorAll('.pi-toast')].find(card => card.textContent?.includes('还不能定稿'))
@@ -593,7 +609,6 @@ describe('批量创作占着这一章时定稿、审稿与修稿（本批真实�
     expect(useWorkflowStore.getState().startWorkflow).not.toHaveBeenCalled()
   })
 
-  // CodeRabbit（#587）：有未保存修改时，审稿和修稿曾先把修改写盘、再说「正文保持原样」。
   const occupiedToast = (verb: string) => [...document.querySelectorAll('.pi-toast')].find(card => card.textContent?.includes(`还不能${verb}`))
   const startRefine = async () => {
     await click('更多操作')
@@ -638,14 +653,13 @@ describe('批量创作占着这一章时定稿、审稿与修稿（本批真实�
     expect(useWorkflowStore.getState().startWorkflow).not.toHaveBeenCalled()
   })
 
-  // OCR 意见（#587 第 3 条）：第 5–6 章批量自动定稿不占第 3 章，只占定稿要更新的全书共用资料。
   const AUTO_FINALIZE_TITLE = '批量自动定稿 · 第 5 至 6 章'
   const autoFinalizeBatch = (status: 'running' | 'paused') => ({
     ...batch(status, 1), title: AUTO_FINALIZE_TITLE,
     resourceKeys: ['chapter:5', 'chapter:6', 'character-roster', 'continuity', 'chapter-summary'],
     steps: [
-      { id: 's5', name: '第 5 章 · 写稿并定稿', description: '', status: 'completed', logs: [] },
-      { id: 's6', name: '第 6 章 · 写稿并定稿', description: '', status: status === 'running' ? 'running' : 'pending', logs: [] },
+      { id: 's5', name: { key: 'batch.auto-finalize', params: { chapter: 5 } }, description: '', status: 'completed', logs: [] },
+      { id: 's6', name: { key: 'batch.auto-finalize', params: { chapter: 6 } }, description: '', status: status === 'running' ? 'running' : 'pending', logs: [] },
     ],
   })
   const sharedToast = () => [...document.querySelectorAll('.pi-toast')].find(card => card.textContent?.includes(AUTO_FINALIZE_TITLE))
@@ -655,7 +669,6 @@ describe('批量创作占着这一章时定稿、审稿与修稿（本批真实�
     expect(toastText).toMatch(/角色状态/)
     expect(toastText).toMatch(/章节要点/)
     expect(toastText).toContain('取消它就能定稿')
-    // 批次正在写第 6 章时只是预留了共用资料，定稿还没开始。
     expect(toastText).not.toContain('正在给别的章节定稿')
   }
 

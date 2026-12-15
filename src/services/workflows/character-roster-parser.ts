@@ -442,11 +442,6 @@ type NumberedCharacterBlocks = {
   handled: boolean
 }
 
-/**
- * `character_dynamics` explicitly permits numbered/list paragraphs such as
- * `1. 姓名/代号：...` under a role section. Treat only those explicit name-field
- * boundaries as cards; free-form prose stays outside the roster.
- */
 function collectNumberedCharacterBlocks(
   lines: readonly string[],
   start: number,

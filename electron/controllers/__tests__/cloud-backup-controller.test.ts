@@ -3,29 +3,35 @@ import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import type { CloudBackupFailure, CloudBackupProjectSessionContext } from '../../../src/shared/cloud-backup'
-import { damagedReviewCycleMessage, displayedErrorMessage } from '../../../src/i18n/app-errors'
+import { damagedReviewCycleMessage, displayedErrorMessage, failureText, receivedIpcResult, resultFailure } from '../../../src/i18n/app-errors'
+import type { Failure } from '../../../src/shared/failure'
+import { publicIpcResult } from '../../ipc/handle'
 import { shown } from '../../../src/i18n/__tests__/shown-locale'
-import type { CloudProjectBinding } from '../../services/cloud-project-binding-store'
 import { ExternalFileGrantService } from '../../services/external-file-grant-service'
-import { WebDavBackupError } from '../../services/webdav-backup-service'
+import { WebDavBackupError, WebDavBackupService } from '../../services/webdav-backup-service'
+import { CloudProjectBindingStore, type CloudProjectBinding } from '../../services/cloud-project-binding-store'
 import {
   registerCloudBackupController,
   type CloudBackupControllerDependencies,
 } from '../cloud-backup-controller'
 import { removeDirectoryWithWindowsRetry } from '../../utils/remove-directory'
-import { exportPortableProject, ProjectArchiveServiceError } from '../../services/project-archive-service'
+import { ProjectArchiveServiceError } from '../../services/project-archive-service'
+import { exportPortableProjectInWorker, portableExportsRunning, type PortableExportWorkerOptions } from '../../services/portable-export-host'
+import { portableExportWorkerForTest } from '../../../test/helpers/portable-export-worker'
 import { restorePortableProject } from '../../services/project-restore-service'
 import { closeProjectDatabase, getProjectDb, initProjectDatabase } from '../../database'
+import { importText } from '../../knowledge-base'
+import { closeConnection } from '../../vector-store'
+import { resolveManuscriptTarget } from '../../services/manuscript-publisher'
 import { CURRENT_DESKTOP_SCHEMA_VERSION } from '../../migrations/desktop-registry'
 import { SchemaMigrationError } from '../../migrations/registry'
 import { continuityBaseline, SCHEMA8_CONTINUITY_ARCHIVE, SCHEMA8_EXPECTED_BASELINE } from '../../../test/helpers/schema8-continuity-archive'
-import { createPortableProjectAssetProvider } from '../../services/portable-project-assets'
 import { createProjectArchiveRoundtripFixture } from '../../../test/desktop/project-archive.fixture'
 import { breakReviewProof, seedReviewedBook } from '../../../test/helpers/review-cycle-fixture'
-import { extractPortableProjectArchive } from '../../services/portable-project-archive'
+import { extractPortableProjectArchive, PortableProjectArchiveError } from '../../services/portable-project-archive'
 
 vi.mock('../../utils/remove-directory', async importOriginal => {
   const actual = await importOriginal<typeof import('../../utils/remove-directory')>()
@@ -145,7 +151,6 @@ function fixture(overrides: Partial<CloudBackupControllerDependencies> = {}) {
         requiresRuntimeFreezeGuard: true as const,
       }
     }),
-    portableAssets: { snapshot: vi.fn() },
     assertCurrentProjectContext: vi.fn(() => ({ projectId: PROJECT, leaseId: 'lease-a', rootPath: session.projectPath })),
     getCurrentProjectPath: vi.fn(() => session.projectPath),
     sameCanonicalProjectRoot: vi.fn(() => true),
@@ -163,7 +168,6 @@ function fixture(overrides: Partial<CloudBackupControllerDependencies> = {}) {
   const invoke = async (channel: string, argument: unknown, senderId = SENDER_ID) => (
     handlers.get(channel)!({ sender: { id: senderId } }, argument)
   )
-  /** 与主进程选择器签发的恢复副本位置授权同形：单次、绑定窗口、精确到用户选定的子目录。 */
   const restoreTarget = (name: string, options: { senderId?: number; operations?: Array<'read' | 'create'> } = {}) => {
     const grant = grants.issueNewChild({
       webContentsId: options.senderId ?? SENDER_ID,
@@ -176,6 +180,9 @@ function fixture(overrides: Partial<CloudBackupControllerDependencies> = {}) {
   }
   return { deps, invoke, order, root, grants, clock, restoreTarget }
 }
+
+let worker: PortableExportWorkerOptions
+beforeAll(async () => { worker = await portableExportWorkerForTest() }, 60_000)
 
 afterEach(() => {
   vi.restoreAllMocks()
@@ -215,9 +222,50 @@ describe('registerCloudBackupController', () => {
       endpoint: 'https://dav.example.test/root/', username: 'writer', secret: 'top-secret',
     })
 
-    expect(result).toEqual({ success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_AUTH_FAILED' })
+    expect(result).toEqual({ success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_AUTH_FAILED', failure: { code: 'CLOUD_BACKUP_AUTH_FAILED' } })
     expect(f.deps.credentialStore.save).not.toHaveBeenCalled()
     expect(JSON.stringify(result)).not.toContain('top-secret')
+  })
+
+  it.each(['http://dav.example.test/root/', 'dav.example.test/root', 'https://dav.example.test/root/?token=1', 'https://writer:pw@dav.example.test/root/'])(
+    '作者填的 WebDAV 地址不合规（%s）：说清地址要求，不露原码（#702）', async endpoint => {
+      const fetchImpl = vi.fn()
+      const f = fixture({ webDav: new WebDavBackupService({ fetchImpl }) })
+
+      const result = await f.invoke('cloud-backup:connect', { endpoint, username: 'writer', secret: 'top-secret' }) as CloudBackupFailure
+
+      expect(displayedErrorMessage(shown('zh-CN'), new Error(result.errorCode)))
+        .toBe('地址要以 https:// 开头，不带 ?、# 和账号密码。')
+      expect(fetchImpl).not.toHaveBeenCalled()
+      expect(f.deps.credentialStore.save).not.toHaveBeenCalled()
+    })
+
+  it('作者粘贴的密码带了制表符：说是用户名或密码的问题，不叫作者改地址（#702）', async () => {
+    const fetchImpl = vi.fn()
+    const f = fixture({ webDav: new WebDavBackupService({ fetchImpl }) })
+
+    const result = await f.invoke('cloud-backup:connect', { endpoint: 'https://dav.example.test/root/', username: 'writer', secret: 'top-secret	' }) as CloudBackupFailure
+
+    expect(displayedErrorMessage(shown('zh-CN'), new Error(result.errorCode)))
+      .toBe('用户名或密码里有看不见的字符，请手动输入。')
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('作者填的云书标识有中文：绑定和刷新云端世代都说清标识要求，不露原码（#702）', async () => {
+    const fetchImpl = vi.fn()
+    const storeRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cloud-binding-store-'))
+    roots.push(storeRoot)
+    const f = fixture({ webDav: new WebDavBackupService({ fetchImpl }), bindingStore: new CloudProjectBindingStore(storeRoot) })
+    const expected = '云书标识只能用英文、数字和 ._:@+-，开头不能是符号。'
+
+    const bound = await f.invoke('cloud-backup:confirm-binding', {
+      projectSession: session, localEndpointAccountId: ACCOUNT, cloudBookId: '我的书', lastSelectedParentGenerationIds: [], expectedRevision: null,
+    }) as CloudBackupFailure
+    const listed = await f.invoke('cloud-backup:list', { localEndpointAccountId: ACCOUNT, cloudBookId: '我的书' }) as CloudBackupFailure
+
+    expect(displayedErrorMessage(shown('zh-CN'), new Error(bound.errorCode))).toBe(expected)
+    expect(displayedErrorMessage(shown('zh-CN'), new Error(listed.errorCode))).toBe(expected)
+    expect(fetchImpl).not.toHaveBeenCalled()
   })
 
   it('revalidates the current project for view and explicit binding confirmation', async () => {
@@ -307,7 +355,7 @@ describe('registerCloudBackupController', () => {
     await expect(f.invoke('cloud-backup:backup', {
       operationId: OPERATION, projectSession: session, disclosureConfirmed: true,
     })).resolves.toEqual({
-      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_BINDING_READ_ONLY', operationId: OPERATION,
+      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_BINDING_READ_ONLY', failure: { code: 'CLOUD_BACKUP_BINDING_READ_ONLY' }, operationId: OPERATION,
     })
     expect(f.deps.bindingStore.saveWritable).not.toHaveBeenCalled()
     expect(f.deps.exportPortableProject).not.toHaveBeenCalled()
@@ -341,14 +389,35 @@ describe('registerCloudBackupController', () => {
     expect(fs.readdirSync(path.join(f.root, 'cloud-backup-staging'))).toEqual([])
   })
 
+  it('导出途中取消：worker 终止，不上传，暂存目录里不留临时目录（#702）', async () => {
+    const project = await createProjectArchiveRoundtripFixture()
+    try {
+      const f = fixture({
+        exportPortableProject: input => exportPortableProjectInWorker({
+          ...input,
+          onProgress: phase => { if (phase === 'snapshot') void f.invoke('cloud-backup:cancel', OPERATION) },
+        }, worker),
+        assertCurrentProjectContext: vi.fn(() => ({ projectId: PROJECT, leaseId: session.leaseId, rootPath: project.sourceRoot })),
+        getCurrentProjectPath: vi.fn(() => project.sourceRoot),
+      })
+
+      const result = await f.invoke('cloud-backup:backup', { operationId: OPERATION,
+        projectSession: { ...session, projectPath: project.sourceRoot }, disclosureConfirmed: true })
+
+      expect(result).toMatchObject({ success: false, errorCode: 'CLOUD_BACKUP_CANCELLED', failure: { code: 'CLOUD_BACKUP_CANCELLED' } })
+      expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
+      expect(fs.readdirSync(path.join(f.root, 'cloud-backup-staging'))).toEqual([])
+      expect(portableExportsRunning()).toBe(0)
+    } finally { project.dispose() }
+  })
+
   it('backs up a real project whose author import left several effect receipts (#607)', async () => {
     const project = await createProjectArchiveRoundtripFixture()
     try {
       expect(project.sourceProjectId).toBe(PROJECT)
       const projectSession = { ...session, projectPath: project.sourceRoot }
       const f = fixture({
-        exportPortableProject,
-        portableAssets: createPortableProjectAssetProvider(),
+        exportPortableProject: input => exportPortableProjectInWorker(input, worker),
         assertCurrentProjectContext: vi.fn(() => ({ projectId: PROJECT, leaseId: session.leaseId, rootPath: project.sourceRoot })),
         getCurrentProjectPath: vi.fn(() => project.sourceRoot),
       })
@@ -357,6 +426,36 @@ describe('registerCloudBackupController', () => {
 
       expect(result).toMatchObject({ success: true, state: 'backup-complete', operationId: OPERATION })
       expect(f.deps.webDav.appendGeneration).toHaveBeenCalledWith(expect.objectContaining({ originProjectId: project.sourceProjectId }))
+    } finally { project.dispose() }
+  })
+
+  it('章名含全角「？：」的定稿：稿件名和知识库文档名都带标点，照常上传（#723）', async () => {
+    const project = await createProjectArchiveRoundtripFixture()
+    try {
+      const title = '为什么？真相：开始'
+      const fileName = resolveManuscriptTarget({ projectRoot: project.sourceRoot, chapterNumber: 20, chapterTitle: title,
+        finalizationId: project.chapter20FinalizationId, reserved: new Set() }).fileName
+      const db = new Sqlite(project.sourceDatabasePath)
+      try {
+        db.prepare('UPDATE finalization_outbox_all SET chapter_title=?, target_file_name=? WHERE finalization_id=?')
+          .run(title, fileName, project.chapter20FinalizationId)
+      } finally { db.close() }
+      initProjectDatabase(project.sourceRoot)
+      try {
+        await importText(project.chapter20Body, `第20章 ${title}.txt`, project.sourceRoot, 'openai',
+          { provider: 'custom', baseUrl: 'http://127.0.0.1:9/v1', apiKey: '', modelName: 'none' }, { mode: 'fts-only' })
+      } finally { closeProjectDatabase(); closeConnection(project.sourceRoot) }
+      const f = fixture({
+        exportPortableProject: input => exportPortableProjectInWorker(input, worker),
+        assertCurrentProjectContext: vi.fn(() => ({ projectId: PROJECT, leaseId: session.leaseId, rootPath: project.sourceRoot })),
+        getCurrentProjectPath: vi.fn(() => project.sourceRoot),
+      })
+
+      const result = await f.invoke('cloud-backup:backup', { operationId: OPERATION,
+        projectSession: { ...session, projectPath: project.sourceRoot }, disclosureConfirmed: true })
+
+      expect(result).toMatchObject({ success: true, state: 'backup-complete', operationId: OPERATION })
+      expect(f.deps.webDav.appendGeneration).toHaveBeenCalledOnce()
     } finally { project.dispose() }
   })
 
@@ -372,8 +471,7 @@ describe('registerCloudBackupController', () => {
       closeProjectDatabase()
       const projectSession = { ...session, projectPath: project.sourceRoot }
       const f = fixture({
-        exportPortableProject,
-        portableAssets: createPortableProjectAssetProvider(),
+        exportPortableProject: input => exportPortableProjectInWorker(input, worker),
         assertCurrentProjectContext: vi.fn(() => ({ projectId: PROJECT, leaseId: session.leaseId, rootPath: project.sourceRoot })),
         getCurrentProjectPath: vi.fn(() => project.sourceRoot),
       })
@@ -408,8 +506,7 @@ describe('registerCloudBackupController', () => {
       db.prepare('UPDATE reviews SET source_draft_version=source_draft_version+1 WHERE id=?').run(items[1]!.seeded.reviewId)
       closeProjectDatabase()
       const f = fixture({
-        exportPortableProject,
-        portableAssets: createPortableProjectAssetProvider(),
+        exportPortableProject: input => exportPortableProjectInWorker(input, worker),
         assertCurrentProjectContext: vi.fn(() => ({ projectId: PROJECT, leaseId: session.leaseId, rootPath: project.sourceRoot })),
         getCurrentProjectPath: vi.fn(() => project.sourceRoot),
       })
@@ -417,9 +514,9 @@ describe('registerCloudBackupController', () => {
       const result = await f.invoke('cloud-backup:backup', { operationId: OPERATION,
         projectSession: { ...session, projectPath: project.sourceRoot }, disclosureConfirmed: true }) as CloudBackupFailure
 
-      expect(result).toMatchObject({ success: false, errorCode: 'CLOUD_BACKUP_ARCHIVE_FAILED' })
+      expect(result).toMatchObject({ success: false, errorCode: 'CLOUD_BACKUP_ARCHIVE_FAILED', failure: { code: 'CLOUD_BACKUP_ARCHIVE_FAILED' } })
       expect(result.damagedReviewCycle && damagedReviewCycleMessage(shown('zh-CN'), result.damagedReviewCycle))
-        .toBe('作品没有改动。有一项数据无法安全打包，存档没有生成。请把这条提示反馈给我们。')
+        .toBe('没有完成，作品没变。有项数据放不进存档，请反馈给我们。')
       expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
     } finally { closeProjectDatabase(); project.dispose() }
   })
@@ -435,8 +532,7 @@ describe('registerCloudBackupController', () => {
       getProjectDb()!.prepare("UPDATE generation_roots SET action_json='{}' WHERE root_action_id=?").run(items[1]!.seeded.call.rootActionId)
       closeProjectDatabase()
       const f = fixture({
-        exportPortableProject,
-        portableAssets: createPortableProjectAssetProvider(),
+        exportPortableProject: input => exportPortableProjectInWorker(input, worker),
         assertCurrentProjectContext: vi.fn(() => ({ projectId: PROJECT, leaseId: session.leaseId, rootPath: project.sourceRoot })),
         getCurrentProjectPath: vi.fn(() => project.sourceRoot),
       })
@@ -444,9 +540,9 @@ describe('registerCloudBackupController', () => {
       const result = await f.invoke('cloud-backup:backup', { operationId: OPERATION,
         projectSession: { ...session, projectPath: project.sourceRoot }, disclosureConfirmed: true }) as CloudBackupFailure
 
-      expect(result).toMatchObject({ success: false, errorCode: 'CLOUD_BACKUP_ARCHIVE_FAILED' })
+      expect(result).toMatchObject({ success: false, errorCode: 'CLOUD_BACKUP_ARCHIVE_FAILED', failure: { code: 'CLOUD_BACKUP_ARCHIVE_FAILED' } })
       expect(result.damagedReviewCycle && damagedReviewCycleMessage(shown('zh-CN'), result.damagedReviewCycle))
-        .toBe('作品没有改动。有一项数据无法安全打包，存档没有生成。请把这条提示反馈给我们。')
+        .toBe('没有完成，作品没变。有项数据放不进存档，请反馈给我们。')
       expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
     } finally { closeProjectDatabase(); project.dispose() }
   })
@@ -479,7 +575,7 @@ describe('registerCloudBackupController', () => {
     await expect(f.invoke('cloud-backup:backup', {
       operationId: OPERATION, projectSession: session, disclosureConfirmed: false,
     })).resolves.toEqual({
-      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_DISCLOSURE_CONFIRMATION_REQUIRED', operationId: OPERATION,
+      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_DISCLOSURE_CONFIRMATION_REQUIRED', failure: { code: 'CLOUD_BACKUP_DISCLOSURE_CONFIRMATION_REQUIRED' }, operationId: OPERATION,
     })
     vi.mocked(f.deps.credentialStore.resolveSecret).mockReturnValue({
       metadata: { accountId: ACCOUNT, endpoint: 'https://dav.example.test/root/', username: 'writer', persistence: 'os-backed' },
@@ -488,7 +584,7 @@ describe('registerCloudBackupController', () => {
     await expect(f.invoke('cloud-backup:backup', {
       operationId: OTHER_OPERATION, projectSession: session, disclosureConfirmed: true,
     })).resolves.toEqual({
-      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_CREDENTIAL_UNAVAILABLE', operationId: OTHER_OPERATION,
+      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_CREDENTIAL_UNAVAILABLE', failure: { code: 'CLOUD_BACKUP_CREDENTIAL_UNAVAILABLE' }, operationId: OTHER_OPERATION,
     })
     expect(f.deps.exportPortableProject).toHaveBeenCalledOnce()
     expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
@@ -519,7 +615,7 @@ describe('registerCloudBackupController', () => {
 
     finishExport()
     await expect(pending).resolves.toEqual({
-      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_NOT_CONFIGURED', operationId: OPERATION,
+      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_NOT_CONFIGURED', failure: { code: 'CLOUD_BACKUP_NOT_CONFIGURED' }, operationId: OPERATION,
     })
     expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
     expect(f.deps.assertCurrentProjectContext).toHaveBeenCalledTimes(2)
@@ -554,7 +650,7 @@ describe('registerCloudBackupController', () => {
 
     finishExport()
     await expect(pending).resolves.toEqual({
-      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_BINDING_CONFLICT', operationId: OPERATION,
+      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_BINDING_CONFLICT', failure: { code: 'CLOUD_BACKUP_BINDING_CONFLICT' }, operationId: OPERATION,
     })
     expect(f.deps.credentialStore.resolveSecret).not.toHaveBeenCalled()
     expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
@@ -599,11 +695,11 @@ describe('registerCloudBackupController', () => {
     await expect(f.invoke('cloud-backup:backup', {
       operationId: OPERATION, projectSession: session, disclosureConfirmed: true,
     })).resolves.toEqual({
-      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_OPERATION_CONFLICT', operationId: OPERATION,
+      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_OPERATION_CONFLICT', failure: { code: 'CLOUD_BACKUP_OPERATION_CONFLICT' }, operationId: OPERATION,
     })
     finishExport()
     await expect(pending).resolves.toEqual({
-      success: false, state: 'cancelled', errorCode: 'CLOUD_BACKUP_CANCELLED', operationId: OPERATION,
+      success: false, state: 'cancelled', errorCode: 'CLOUD_BACKUP_CANCELLED', failure: { code: 'CLOUD_BACKUP_CANCELLED' }, operationId: OPERATION,
     })
     expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
   })
@@ -617,7 +713,7 @@ describe('registerCloudBackupController', () => {
     await expect(f.invoke('cloud-backup:backup', {
       operationId: OPERATION, projectSession: session, disclosureConfirmed: true,
     })).resolves.toEqual({
-      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_ARCHIVE_FAILED', operationId: OPERATION, damagedReviewCycle,
+      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_ARCHIVE_FAILED', failure: { code: 'CLOUD_BACKUP_ARCHIVE_FAILED' }, operationId: OPERATION, damagedReviewCycle,
     })
     expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
   })
@@ -630,9 +726,9 @@ describe('registerCloudBackupController', () => {
       operationId: OPERATION, projectSession: session, disclosureConfirmed: true,
     }) as CloudBackupFailure
 
-    expect(result).toMatchObject({ success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_SOURCE_CHANGED' })
+    expect(result).toMatchObject({ success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_SOURCE_CHANGED', failure: { code: 'CLOUD_BACKUP_SOURCE_CHANGED' } })
     expect(displayedErrorMessage(shown('zh-CN'), new Error(result.errorCode)))
-      .toBe('作品没有改动。备份时资料被改了，没有上传。请再点「立即云备份」。')
+      .toBe('没有上传，备份时资料被改了。请再备份一次。')
     expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
   })
 
@@ -644,9 +740,9 @@ describe('registerCloudBackupController', () => {
       operationId: OPERATION, projectSession: session, disclosureConfirmed: true,
     }) as CloudBackupFailure
 
-    expect(result).toMatchObject({ success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_AVATAR_DAMAGED' })
+    expect(result).toMatchObject({ success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_AVATAR_DAMAGED', failure: { code: 'CLOUD_BACKUP_AVATAR_DAMAGED' } })
     expect(displayedErrorMessage(shown('zh-CN'), new Error(result.errorCode)))
-      .toBe('作品没有改动。有个角色头像文件损坏了，没有上传。请在人物页给头像没显示的角色「选择头像」，再点「立即云备份」。')
+      .toBe('没有上传，作品没变。有角色头像坏了，请到角色名单重选。')
     expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
   })
 
@@ -672,6 +768,20 @@ describe('registerCloudBackupController', () => {
       account: { endpoint: 'https://dav.example.test/root/', username: 'writer', secret: 'top-secret' },
       cloudBookId: BOOK,
     })
+  })
+
+  it('所选云端世代的存档文件对不上校验：说世代坏了、换一个世代，不叫作者改地址（#702）', async () => {
+    const f = fixture()
+    const target = f.restoreTarget('damaged-generation')
+    vi.mocked(f.deps.webDav.downloadGeneration).mockRejectedValue(new WebDavBackupError('WEBDAV_REMOTE_INVALID'))
+
+    const result = await f.invoke('cloud-backup:restore-copy', {
+      operationId: OTHER_OPERATION, localEndpointAccountId: ACCOUNT, cloudBookId: BOOK, generationId: GENERATION, targetGrantId: target.grantId,
+    }) as CloudBackupFailure
+
+    expect(displayedErrorMessage(shown('zh-CN'), new Error(result.errorCode)))
+      .toBe('没有恢复，这份云端存档坏了。请选另一份。')
+    expect(f.deps.restorePortableProject).not.toHaveBeenCalled()
   })
 
   it('restores a copy without switching sessions and reports independent binding and recent-list failures', async () => {
@@ -733,7 +843,7 @@ describe('registerCloudBackupController', () => {
       ...(targetGrantId === undefined ? {} : { targetGrantId }),
       ...extra,
     })
-    const refused = { success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_INPUT_INVALID', operationId: OTHER_OPERATION }
+    const refused = { success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_INPUT_INVALID', failure: { code: 'CLOUD_BACKUP_INPUT_INVALID' }, operationId: OTHER_OPERATION }
 
     function expectNothingReached(f: ReturnType<typeof fixture>) {
       expect(f.deps.webDav.downloadGeneration).not.toHaveBeenCalled()
@@ -842,7 +952,7 @@ describe('registerCloudBackupController', () => {
     vi.mocked(f.deps.credentialStore.clear).mockImplementation(() => { f.order.push('clear'); return true })
 
     await expect(f.invoke('cloud-backup:clear-credential', ACCOUNT)).resolves.toEqual({
-      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_LOCAL_STATE_NOT_SAVED',
+      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_LOCAL_STATE_NOT_SAVED', failure: { code: 'CLOUD_BACKUP_LOCAL_STATE_NOT_SAVED' },
     })
     expect(f.order).toEqual(['unbind'])
     expect(f.deps.credentialStore.clear).not.toHaveBeenCalled()
@@ -854,14 +964,11 @@ describe('registerCloudBackupController', () => {
     expect(f.order.slice(-2)).toEqual(['unbind', 'clear'])
   })
 
-  it('rejects malformed or unknown cancellation identifiers without creating operation state', async () => {
+  it('rejects malformed cancellation identifiers without creating operation state', async () => {
     const f = fixture()
 
     await expect(f.invoke('cloud-backup:cancel', 'not-a-uuid')).resolves.toEqual({
-      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_INPUT_INVALID',
-    })
-    await expect(f.invoke('cloud-backup:cancel', OPERATION)).resolves.toEqual({
-      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_OPERATION_NOT_FOUND',
+      success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_INPUT_INVALID', failure: { code: 'CLOUD_BACKUP_INPUT_INVALID' },
     })
   })
 
@@ -920,7 +1027,7 @@ describe('registerCloudBackupController', () => {
       operationId: OPERATION, projectSession: session, disclosureConfirmed: true,
     })
 
-    expect(result).toEqual({ success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_FAILED', operationId: OPERATION })
+    expect(result).toEqual({ success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_FAILED', failure: { code: 'CLOUD_BACKUP_FAILED' }, operationId: OPERATION })
     expect(f.deps.bindingStore.saveWritable).not.toHaveBeenCalled()
     expect(warn).toHaveBeenCalledTimes(1)
     expect(warn).toHaveBeenCalledWith('[cloud-backup] unmapped failure', { name: 'Error', code: 'EACCES', syscall: 'open' })
@@ -936,7 +1043,178 @@ describe('registerCloudBackupController', () => {
       localEndpointAccountId: ACCOUNT, cloudBookId: BOOK,
     })
 
-    expect(result).toEqual({ success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_FAILED' })
+    expect(result).toEqual({ success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_FAILED', failure: { code: 'CLOUD_BACKUP_FAILED' } })
     expect(JSON.stringify(result)).not.toMatch(/top-secret|private\.example/u)
+  })
+})
+
+describe('云备份报错说出真正的原因（#702）', () => {
+  const zh = (result: unknown) => displayedErrorMessage(shown('zh-CN'), (result as CloudBackupFailure).errorCode)
+  const backup = (f: ReturnType<typeof fixture>) => f.invoke('cloud-backup:backup', {
+    operationId: OPERATION, projectSession: session, disclosureConfirmed: true,
+  })
+  const restoreCopy = (f: ReturnType<typeof fixture>) => f.invoke('cloud-backup:restore-copy', {
+    operationId: OPERATION, localEndpointAccountId: ACCOUNT, cloudBookId: BOOK, generationId: GENERATION,
+    targetGrantId: f.restoreTarget('restored').grantId,
+  })
+  const diskFull = (file?: string) => Object.assign(new Error('ENOSPC: no space left on device, write'), {
+    code: 'ENOSPC', syscall: 'write', ...(file ? { path: file } : {}),
+  })
+
+  it('书童数据文件夹盘满、建不了暂存目录：说数据文件夹写不进，不说意外错误', async () => {
+    const f = fixture()
+    vi.spyOn(fs, 'mkdtempSync').mockImplementation(() => { throw diskFull() })
+
+    const result = await backup(f)
+
+    expect(zh(result)).toBe('书童的数据文件夹写不进去，请检查磁盘空间和权限再试。')
+    expect(f.deps.exportPortableProject).not.toHaveBeenCalled()
+  })
+
+  it('打包写进暂存目录时盘满：说数据文件夹写不进，不叫作者去「导出本地存档」看原因', async () => {
+    const f = fixture()
+    vi.mocked(f.deps.exportPortableProject).mockImplementation(async input => {
+      throw diskFull(path.join(input.attemptParentPath, 'attempt', 'project.db'))
+    })
+
+    const result = await backup(f)
+
+    expect(zh(result)).toContain('数据文件夹写不进去')
+    expect(zh(result)).not.toContain('导出本地存档')
+    expect(f.deps.webDav.appendGeneration).not.toHaveBeenCalled()
+  })
+
+  it('下载云端世代时本机盘满：说数据文件夹写不进，不说连不上服务器', async () => {
+    const f = fixture()
+    vi.mocked(f.deps.webDav.downloadGeneration).mockRejectedValue(diskFull())
+
+    const result = await restoreCopy(f)
+
+    expect(zh(result)).toContain('数据文件夹写不进去')
+    expect(f.deps.restorePortableProject).not.toHaveBeenCalled()
+  })
+
+  const denied = (code: string, file?: string) => Object.assign(new Error(`${code}: denied`), {
+    code, ...(file ? { path: file } : {}),
+  })
+
+  it.each(['EACCES', 'EPERM', 'EROFS'])('书童数据文件夹没有写权限（%s）：建暂存目录、打包、下载都说数据文件夹写不进', async code => {
+    const mkdtemp = fixture()
+    vi.spyOn(fs, 'mkdtempSync').mockImplementationOnce(() => { throw denied(code) })
+    expect(zh(await backup(mkdtemp))).toContain('数据文件夹写不进去')
+
+    const pack = fixture()
+    vi.mocked(pack.deps.exportPortableProject).mockImplementation(async input => {
+      throw denied(code, path.join(input.attemptParentPath, 'attempt', 'project.db'))
+    })
+    expect(zh(await backup(pack))).toContain('数据文件夹写不进去')
+
+    const download = fixture()
+    vi.mocked(download.deps.webDav.downloadGeneration).mockRejectedValue(denied(code))
+    expect(zh(await restoreCopy(download))).toContain('数据文件夹写不进去')
+  })
+
+  it('打包时读作品文件被拒（路径不在暂存目录）：仍叫作者去「导出本地存档」看原因，不怪数据文件夹', async () => {
+    const f = fixture()
+    vi.mocked(f.deps.exportPortableProject).mockRejectedValue(denied('EPERM', path.join(os.tmpdir(), 'my-book', 'chapters', '1.md')))
+
+    const result = await backup(f)
+
+    expect(result).toMatchObject({ errorCode: 'CLOUD_BACKUP_ARCHIVE_FAILED', failure: { code: 'CLOUD_BACKUP_ARCHIVE_FAILED' } })
+  })
+
+  it('云端世代来自更新版本的书童：说先升级，没有新建副本', async () => {
+    const f = fixture()
+    vi.mocked(f.deps.restorePortableProject).mockRejectedValue(new PortableProjectArchiveError('PORTABLE_SCHEMA_UNSUPPORTED'))
+
+    const result = await restoreCopy(f)
+
+    expect(zh(result)).toBe('没有恢复，这份存档来自新版书童。请先升级。')
+  })
+
+  it.each([
+    ['解包暂存写不进', () => new PortableProjectArchiveError('PORTABLE_ARCHIVE_TARGET_UNWRITABLE')],
+    ['装副本时盘满', () => diskFull(path.join(os.tmpdir(), 'restored', '.ai-novel', 'project.db'))],
+  ])('恢复时所选文件夹写不进（%s）：说换个文件夹，提醒可能留下没恢复完的副本', async (_label, error) => {
+    const f = fixture()
+    vi.mocked(f.deps.restorePortableProject).mockRejectedValue(error())
+
+    const result = await restoreCopy(f)
+
+    expect(zh(result)).toBe('这里写不进去，请换个文件夹。没恢复完的副本可以删掉。')
+  })
+
+  it.each([
+    ['所选位置不安全', async () => { throw new Error('PORTABLE_RESTORE_UNSAFE_TARGET') }],
+    ['暂存目录里下载的存档被占用', async (input: { archivePath: string }) => {
+      throw Object.assign(new Error('EPERM: operation not permitted, open'), { code: 'EPERM', path: input.archivePath })
+    }],
+  ])('其余恢复失败（%s）仍按装到一半处理：不说没有新建副本，也不怪所选文件夹', async (_label, restore) => {
+    const f = fixture()
+    vi.mocked(f.deps.restorePortableProject).mockImplementation(restore)
+
+    const result = await restoreCopy(f)
+
+    expect(result).toMatchObject({ errorCode: 'CLOUD_BACKUP_RESTORE_FAILED', failure: { code: 'CLOUD_BACKUP_RESTORE_FAILED' } })
+    expect(zh(result)).toContain('没恢复完的副本')
+  })
+
+  it('云操作刚结束时点取消：回报已无法取消，不当成失败', async () => {
+    const f = fixture()
+    await backup(f)
+
+    await expect(f.invoke('cloud-backup:cancel', OPERATION)).resolves.toEqual({ success: true, cancelled: false })
+  })
+
+  it('清凭据半途失败后面板仍显示可写、点立即云备份：说还没绑定好，不说意外问题', async () => {
+    const f = fixture()
+    vi.mocked(f.deps.bindingStore.get).mockReturnValue({ ...writable, mode: 'unconfigured', revision: 8 })
+
+    const result = await backup(f)
+
+    expect(zh(result)).toBe('没有上传，云备份还没绑定。请点「连接并绑定」。')
+  })
+
+  it('绑定刚被别处改过：说没有上传，请重新打开设置', async () => {
+    const f = fixture()
+    vi.mocked(f.deps.bindingStore.saveWritable).mockImplementation(() => { throw new Error('CLOUD_BINDING_REVISION_CONFLICT') })
+
+    const result = await f.invoke('cloud-backup:confirm-binding', {
+      projectSession: session, localEndpointAccountId: ACCOUNT, cloudBookId: BOOK,
+      lastSelectedParentGenerationIds: [], expectedRevision: 7,
+    })
+
+    expect(zh(result)).toBe('没有上传，云备份绑定刚改过。请重新打开设置再试。')
+  })
+
+  it('连上了但本机存不下凭据：说数据文件夹写不进', async () => {
+    const f = fixture()
+    vi.mocked(f.deps.credentialStore.save).mockImplementation(() => { throw diskFull() })
+
+    const result = await f.invoke('cloud-backup:connect', {
+      endpoint: 'https://dav.example.test/root/', username: 'writer', secret: 'top-secret',
+    })
+
+    expect(zh(result)).toContain('数据文件夹写不进去')
+  })
+})
+
+describe('作品、归档、更新与云备份失败的说明与 master 逐字相同', () => {
+  it.each(['zh-CN', 'en-US'] as const)('%s', async locale => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const f = fixture()
+    const shownText = async (raw: unknown) => {
+      const result = receivedIpcResult(publicIpcResult(await raw)) as { success: boolean; failure?: Failure; errorCode?: string }
+      expect(result.success).toBe(false)
+      return failureText(shown(locale), resultFailure(result))
+    }
+    vi.mocked(f.deps.webDav.checkConnection).mockRejectedValueOnce(new WebDavBackupError('WEBDAV_AUTH'))
+    expect({
+      connectAuth: await shownText(f.invoke('cloud-backup:connect', { endpoint: 'https://dav.example.test/root/', username: 'writer', secret: 'top-secret' })),
+      connectInputInvalid: await shownText(f.invoke('cloud-backup:connect', null)),
+      cancelInputInvalid: await shownText(f.invoke('cloud-backup:cancel', 'not-a-uuid')),
+      backupWithoutDisclosure: await shownText(f.invoke('cloud-backup:backup', { operationId: '33333333-3333-4333-8333-333333333333', disclosureConfirmed: false })),
+      listCredentialUnavailable: await shownText(f.invoke('cloud-backup:list', { localEndpointAccountId: 'missing', cloudBookId: 'book' })),
+    }).toMatchSnapshot()
   })
 })

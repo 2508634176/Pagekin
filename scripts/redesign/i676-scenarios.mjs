@@ -8,7 +8,7 @@ const secondDraft = `${STAGE_SAMPLE.drafts[4].text}\n\n这是改写的第二稿�
 
 const seedTwoDrafts = context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
   const created = await invoke(page, 'db:draft-create', { chapterNumber: 4, version: 2, source: 'rewrite', content: secondDraft, wordCount: countUnits(secondDraft) }, path, session)
-  assert.equal(created.success, true, created.error)
+  assert.equal(created.success, true, created.failure?.code)
 } })
 
 const openVersionMenu = async (page, { hoverSecond }) => {
@@ -31,9 +31,9 @@ const openVersionMenu = async (page, { hoverSecond }) => {
 }
 
 export const I676_SCENARIOS = {
-  'i676-version-menu': { model: false, shell: 'stage', setup: seedTwoDrafts, run: ({ page }) => openVersionMenu(page, { hoverSecond: true }) },
-  'i676-version-menu-idle': { model: false, shell: 'stage', setup: seedTwoDrafts, run: ({ page }) => openVersionMenu(page, { hoverSecond: false }) },
-  'i676-tab-menu': { model: false, shell: 'stage', setup: seedTwoDrafts, run: async ({ page }) => {
+  'i676-version-menu': { model: false, setup: seedTwoDrafts, run: ({ page }) => openVersionMenu(page, { hoverSecond: true }) },
+  'i676-version-menu-idle': { model: false, setup: seedTwoDrafts, run: ({ page }) => openVersionMenu(page, { hoverSecond: false }) },
+  'i676-tab-menu': { model: false, setup: seedTwoDrafts, run: async ({ page }) => {
     await chapterView.open(page, 4)
     await page.getByRole('button', { name: '标签操作' }).click()
     const items = page.getByRole('menu', { name: '标签操作' }).getByRole('menuitem')

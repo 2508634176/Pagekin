@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ProjectData } from '../../../shared/ipc-channels'
-import type { DraftMeta } from '../../../services/draft-index'
+import type { DraftMeta } from '../../../../electron/repositories/draft-repository'
 import { useDraftStore } from '../../draft-store'
 import { useEditorStore } from '../../editor-store'
 import { useLayoutStore } from '../../layout-store'
@@ -11,7 +11,7 @@ import { useStageStore } from '../stage-store'
 
 const PROJECT_PATH = 'C:\\novels\\stage'
 const SESSION = { projectId: 'stage', leaseId: 'lease-1', projectPath: PROJECT_PATH }
-const WRITE = { title: '夜雨', role: '发展', purpose: '交代来信', keyEvents: '收到密信', characters: '林岚', userGuidance: '' }
+const WRITE = { title: '夜雨', role: '发展', purpose: '交代来信', keyEvents: '收到密信', characters: '林岚', suspenseHook: '', userGuidance: '' }
 
 const originalLayout = useLayoutStore.getState()
 const originalDrafts = useDraftStore.getState()
@@ -84,11 +84,14 @@ describe('新外壳下 navigate 的落点，调用方与旧外壳相同', () => 
   })
 
   it('写作此章落到已经有稿的章：切到这一稿的标签，写作请求清掉，不留到蓝图页再弹', async () => {
-    const draft = { id: 31, chapterNumber: 3, version: 1, status: 'draft', createdAt: '2026-10-13T08:00:00.000Z',
-      source: 'write', filePath: 'draft:31', fileName: '第3章.md' } satisfies DraftMeta
+    const draft = {
+      id: 31, chapterNumber: 3, version: 1, status: 'draft', source: 'write', contentId: 31, wordCount: 1,
+      sourceDependencies: [], dependenciesStale: false, finalizationId: null,
+      createdAt: '2026-10-13T08:00:00.000Z', updatedAt: '2026-10-13T08:00:00.000Z',
+    } satisfies DraftMeta
     useDraftStore.setState({ draftsByChapter: { 3: [draft] } })
     useEditorStore.setState({ tabs: [
-      { id: 'draft-tab', name: '第 3 章', type: 'chapter', chapterNumber: 3, filePath: 'draft:31', projectKey: PROJECT_PATH },
+      { id: 'draft-tab', name: '第 3 章', type: 'chapter', chapterNumber: 3, filePath: 'ai-novel://draft/31', projectKey: PROJECT_PATH },
       { id: 'plan-tab', name: '蓝图', type: 'chapter-card', projectKey: PROJECT_PATH },
     ], activeTabId: 'plan-tab' })
     navigate({ kind: 'chapter', chapterNumber: 3, write: WRITE })

@@ -5,11 +5,6 @@ import { APP_BRAND } from '../brand'
 
 const visibleBrandSurfaces = [
   'index.html',
-  'src/components/panels/agent/AgentHeader.tsx',
-  'src/services/agent/context-builder.ts',
-  'src/services/agent/tools/open-editor.tool.ts',
-  'src/services/agent/tools/start-workflow.tool.ts',
-  'src/stores/agent-store.ts',
   'src/services/safe-call-diagnostic.ts',
   'src/i18n/messages/zh-CN.ts',
   'src/i18n/messages/en-US.ts',
@@ -29,7 +24,6 @@ describe('APP_BRAND', () => {
   })
 
   it('原名与旧版实际发布的产品名逐字一致', () => {
-    // v1.3.0 正式安装包里 exe 的 VersionInfo ProductName（ADR-0022 取证）；1.3.0 之后 productName 改为书童。
     const lastReleasedProductName = 'AI小说作家'
     const legacyNames = readFileSync(resolve(process.cwd(), 'scripts/product-identity.mjs'), 'utf8')
 

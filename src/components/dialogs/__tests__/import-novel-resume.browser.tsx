@@ -23,7 +23,6 @@ let invoke: ReturnType<typeof vi.fn>
 let startWorkflow: ReturnType<typeof vi.fn>
 let preparation: ImportRunPreparationResult
 let authorPreview: AuthorManuscriptImportPreview
-let prepareError = ''
 let prepareErrorCode = ''
 let durableAuthorChapters: Record<string, number[]>
 
@@ -64,7 +63,7 @@ function importRun(overrides: Partial<ImportRunSnapshot> = {}): ImportRunSnapsho
     id: 'persisted-import', purpose: 'reference', rootRunId: 'persisted-import',
     effectNamespace: 'import:reference:persisted-import',
     sourceDisplay: [{ displayName: 'reference.txt', mediaType: 'text/plain', size: 20 }],
-    locale: 'zh-CN', stage: 'knowledge', status: 'ready', completedBatches: {}, lastError: '',
+    locale: 'zh-CN', stage: 'knowledge', status: 'ready', completedBatches: {},
     resumable: true, cancelRequested: false, totalChapters: 1, totalContentSize: 20,
     manifestChapterCount: 1, manifestContentSize: 20, manifestWordCount: 16,
     completedChapters: 0, createdAt: '2026-01-01', updatedAt: '2026-01-01',
@@ -78,7 +77,7 @@ function activeRun(definition: WorkflowDefinition): WorkflowRun {
     writingLanguage: 'zh-CN', uiLocale: definition.uiLocale ?? 'zh-CN', type: definition.type,
     title: definition.title, status: 'running', currentStepIndex: 0, createdAt: '2026-01-01',
     steps: definition.steps.map((step, index) => ({
-      id: `${definition.runId}-${index}`, name: step.name, description: step.description,
+      id: `${definition.runId}-${index}`, name: step.name,
       status: index === 0 ? 'running' : 'pending', progress: index === 0 ? 10 : 0,
       logs: index === 0 ? ['参照章节 1 正在写入知识库'] : [],
     })),
@@ -92,11 +91,10 @@ async function chooseCurrentSource() {
 }
 
 beforeEach(async () => {
-  useLocaleStore.setState({ locale: 'zh-CN' })
+  useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
   useEditorStore.getState().clearTabs()
   useProjectStore.setState({
     currentProject: project as never,
-    refreshFileTree: vi.fn().mockResolvedValue(undefined),
   })
   useDraftStore.setState({ draftsByChapter: {}, loadAllDrafts: vi.fn().mockResolvedValue(undefined) })
   useWorkflowStore.setState({ activeRuns: [], history: [], globalLogs: [], waitingRuns: {} })
@@ -104,7 +102,6 @@ beforeEach(async () => {
     classification: 'new', run: importRun(), newChapterNumbers: [1],
     conflictChapterNumbers: [], duplicateChapterNumbers: [],
   }
-  prepareError = ''
   prepareErrorCode = ''
   durableAuthorChapters = { 'persisted-import': [1] }
   authorPreview = {
@@ -124,20 +121,20 @@ beforeEach(async () => {
           inspectionId: 'inspection-1', purpose: 'author-manuscript',
           sourceCount: 1, sourceDisplayNames: ['manuscript.txt'],
           chapterCount: 1, totalWords: 16, totalBytes: 16,
+          previewRemaining: 0,
           preview: [{ number: 1, title: 'Start', wordCount: 16 }],
         },
       }
       return { success: true, preparation }
     }
-    if (channel === 'db:import-run-prepare-inspection') return prepareError || prepareErrorCode
-      ? { success: false, error: prepareError || undefined, errorCode: prepareErrorCode || undefined }
+    if (channel === 'db:import-run-prepare-inspection') return prepareErrorCode
+      ? { success: false, failure: { code: prepareErrorCode } }
       : { success: true, preparation }
     if (channel === 'db:import-run-author-preview') return authorPreview
     if (channel === 'db:import-run-list-chapters') return durableAuthorChapterPage(args)
     if (channel === 'db:project-core-get') return null
     if (channel === 'db:blueprint-get-all') return []
     if (channel === 'db:draft-list') return []
-    // 运行侧页读恢复项：这里都没有。
     if (channel === 'generation:list-recovery') return { planning: [], editors: [], reviews: [], batches: [], drafts: [], partial: false }
     if (['db:recovery-candidate-list', 'generation:list', 'skills:list-user'].includes(channel)) return []
     if (channel === 'fs:check-exists') return false
@@ -215,6 +212,34 @@ describe('current-project reference import', () => {
       .not.toBe((selectionCalls[0][1] as { runId: string }).runId)
   })
 
+  it('新建项目后取消选文件再选，不会再建一个项目', async () => {
+    const created = { ...project, id: 'created-project', sessionLease: 'lease-created', path: 'C:\\novels\\created' }
+    const createProject = vi.fn(async () => {
+      useProjectStore.setState({ currentProject: created as never })
+      return true
+    })
+    useProjectStore.setState({ createProject: createProject as never })
+    const answer = invoke.getMockImplementation() as (channel: string, ...args: unknown[]) => Promise<unknown>
+    let pickerOpened = 0
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'dialog:select-folder') return { grantId: 'folder-grant', displayName: '书稿文件夹' }
+      if (channel === 'dialog:select-novel-files' && pickerOpened++ === 0) return null
+      return answer(channel, ...args)
+    })
+    await act(async () => page.getByPlaceholder('拆解后创建的新项目名称').fill('新书'))
+    await act(async () => document.querySelector<HTMLInputElement>('input[placeholder="选择项目保存目录"]')!.parentElement!.querySelector('button')!.click())
+    await expect.element(page.getByPlaceholder('选择项目保存目录')).toHaveValue('书稿文件夹')
+
+    await act(async () => page.getByTestId('import-source-choose').click())
+    await expect.element(page.getByTestId('import-target-current')).toHaveAttribute('aria-pressed', 'true')
+    await act(async () => page.getByTestId('import-source-choose').click())
+    await expect.element(page.getByText('共 1 章')).toBeVisible()
+
+    expect(createProject).toHaveBeenCalledTimes(1)
+    const selectionCalls = invoke.mock.calls.filter(([channel]) => channel === 'dialog:select-novel-files')
+    expect(selectionCalls.map(call => (call[1] as { expectedProjectPath: string }).expectedProjectPath)).toEqual([created.path, created.path])
+  })
+
   it('shows the title-only error and keeps the persisted run id while retrying the corrected source', async () => {
     const parsing = importRun({
       id: 'title-only-source-run', stage: 'parsing', status: 'failed',
@@ -230,7 +255,7 @@ describe('current-project reference import', () => {
         selectionCount += 1
         if (selectionCount === 1) return {
           success: false,
-          error: '一个或多个所选文件只有章节标题，没有可导入的正文。请补充小说正文后，重新选择未完成的文件。',
+          failure: { code: 'IMPORT_SOURCE_SELECTION_FAILED', note: { key: 'error.importSelectionTitleOnly' } },
         }
         return {
           success: true,
@@ -252,7 +277,7 @@ describe('current-project reference import', () => {
       .toHaveTextContent('需要重新选择：title-only.txt')
     await act(async () => page.getByRole('button', { name: '继续导入' }).click())
     await expect.element(page.getByText(
-      '一个或多个所选文件只有章节标题，没有可导入的正文。请补充小说正文后，重新选择未完成的文件。',
+      '有文件只有标题，没有正文。请补上再重新选择。',
     )).toBeVisible()
     await act(async () => page.getByRole('button', { name: '继续导入' }).click())
     await expect.element(page.getByText('共 1 章')).toBeVisible()
@@ -283,7 +308,7 @@ describe('current-project reference import', () => {
     })
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'db:import-run-list-resumable') return [parsing]
-      if (channel === 'dialog:select-novel-files') return { success: false, error: 'retry interrupted' }
+      if (channel === 'dialog:select-novel-files') return { success: false, failure: { code: 'IMPORT_SOURCE_SELECTION_FAILED', note: { key: 'error.importSelectionEmpty' } }, locale: 'en-US' }
       if (channel === 'db:project-core-get') return null
       if (channel === 'db:blueprint-get-all') return []
       return { success: true }
@@ -305,9 +330,10 @@ describe('current-project reference import', () => {
       locale: 'en-US',
       expectedProjectPath: project.path,
     })
+    await expect.element(page.getByText('A file is empty. Add the text, then choose it again.')).toBeVisible()
   })
 
-  it('shows only the persisted safe parsing failure after reopen', async () => {
+  it('never shows the stored parsing reason after reopen, only the generic text and the files to choose again', async () => {
     const privateDiagnostic = "ENOENT: open 'C:\\Users\\Private\\secret-novel.txt'"
     const safeFailure = 'Could not read the selected files. Please choose them again.'
     const parsing = importRun({
@@ -315,7 +341,7 @@ describe('current-project reference import', () => {
       locale: 'en-US',
       stage: 'parsing',
       status: 'failed',
-      lastError: safeFailure,
+      lastFailure: safeFailure as never,
       unfinishedSourceDisplay: [{ displayName: 'secret-novel.txt', mediaType: 'text/plain', size: 20 }],
       completedSources: 0,
       totalSources: 1,
@@ -331,9 +357,66 @@ describe('current-project reference import', () => {
     await act(async () => useProjectStore.setState({ currentProject: { ...project } as never }))
     await act(async () => page.getByTestId('import-target-current').click())
 
-    await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent(safeFailure)
+    await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent('出了意外问题，暂时说不清原因。请再试一次。')
+    await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent('secret-novel.txt')
+    expect(container.textContent).not.toContain(safeFailure)
     expect(container.textContent).not.toContain(privateDiagnostic)
     expect(container.textContent).not.toContain('C:\\Users\\Private')
+  })
+
+  describe('续导入面板里的上次失败', () => {
+    const OLD_RECORD = "ENOENT: open 'C:\\Users\\Private\\secret-novel.txt' PRIVATE_DIAGNOSTIC_123"
+    const NEW_RECORD = 'author-safe:v1:zh-CN:PRIVATE_DIAGNOSTIC_123'
+
+    async function openWith(run: ImportRunSnapshot) {
+      invoke.mockImplementation(async (channel: string) => {
+        if (channel === 'db:import-run-list-resumable') return [run]
+        if (channel === 'db:project-core-get') return null
+        if (channel === 'db:blueprint-get-all') return []
+        return { success: true }
+      })
+      await act(async () => useProjectStore.setState({ currentProject: { ...project } as never }))
+      await act(async () => page.getByTestId('import-target-current').click())
+      await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent('进度：0/1')
+      return page.getByTestId('import-resumable-run').element().textContent ?? ''
+    }
+
+    it.each([['旧', OLD_RECORD], ['新', NEW_RECORD]])('取消的%s记录不写上次失败', async (_kind, lastError) => {
+      const shown = await openWith(importRun({ stage: 'global', status: 'cancelled', lastFailure: lastError as never }))
+      expect(shown).not.toContain('上次失败')
+    })
+
+    it.each([['旧', OLD_RECORD], ['新', NEW_RECORD]])('失败的%s记录只显示通用说明，不带存下的内容', async (_kind, lastError) => {
+      const shown = await openWith(importRun({ stage: 'global', status: 'failed', lastFailure: lastError as never }))
+      expect(shown).toContain('上次失败：出了意外问题，暂时说不清原因。请再试一次。')
+      expect(shown).not.toContain('PRIVATE_DIAGNOSTIC_123')
+    })
+
+    it('失败记录存了码时显示这次失败的具体原因（#942）', async () => {
+      const shown = await openWith(importRun({ stage: 'global', status: 'failed', lastFailure: { code: 'IMPORT_INSPECTION_LIMIT' } as never }))
+      expect(shown).toContain('上次失败：等待确认的导入太多。请先完成或取消已打开的导入，再选择文件。')
+      expect(shown).not.toContain('IMPORT_INSPECTION_LIMIT')
+    })
+
+    it('失败记录存了目录键和参数时按参数显示（#942）', async () => {
+      const lastFailure = { code: 'IMPORT_SOURCE_SELECTION_FAILED', note: { key: 'error.authorManuscriptDuplicateChapter', params: { number: 3 } } } as never
+      const shown = await openWith(importRun({ stage: 'global', status: 'failed', lastFailure }))
+      expect(shown).toContain('上次失败：作者原稿包含重复的第 3 章；请修正章节号后重新选择。')
+    })
+
+    it('切换界面语言后，上次失败的原因跟着换语言（#942）', async () => {
+      await openWith(importRun({ stage: 'global', status: 'failed', lastFailure: { code: 'IMPORT_INSPECTION_LIMIT' } as never }))
+      await act(async () => useLocaleStore.setState({ locale: 'en-US' }))
+      const panel = page.getByTestId('import-resumable-run')
+      await expect.element(panel).toHaveTextContent('Too many imports are waiting to be confirmed. Finish or cancel the open imports, then choose files again.')
+      expect(panel.element().textContent).not.toContain('等待确认的导入太多')
+    })
+
+    it('存的码没登记时显示通用说明，不露码（#942）', async () => {
+      const shown = await openWith(importRun({ stage: 'global', status: 'failed', lastFailure: { code: 'PRIVATE_DIAGNOSTIC_123' } as never }))
+      expect(shown).toContain('上次失败：没有完成，出了意外问题。请再试，还不行请反馈给我们。')
+      expect(shown).not.toContain('PRIVATE_DIAGNOSTIC_123')
+    })
   })
 
   it.each([
@@ -356,10 +439,10 @@ describe('current-project reference import', () => {
   })
 
   it.each([
-    ['zh-CN', 'IMPORT_RUN_EXECUTION_STALE', '上次失败：这次导入已由别的窗口接手'],
-    ['en-US', '导入已取消，停在了已保存的进度处。', 'Stage: global; progress: 0/1'],
-  ] as const)('shows the resumable run failure in the %s UI language (#484)', async (locale, lastError, expected) => {
-    const failed = importRun({ id: 'failed-run', stage: 'global', status: 'failed', lastError })
+    ['zh-CN', 'IMPORT_RUN_EXECUTION_STALE', '上次失败：出了意外问题，暂时说不清原因。请再试一次。'],
+    ['en-US', '导入已取消，停在了已保存的进度处。', 'Stage: Infer settings, architecture, and characters; progress: 0/1'],
+  ] as const)('shows the generic failure of a resumable run in the %s UI language, never its stored reason (#484)', async (locale, lastError, expected) => {
+    const failed = importRun({ id: 'failed-run', stage: 'global', status: 'failed', lastFailure: lastError as never })
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'db:import-run-list-resumable') return [failed]
       if (channel === 'db:project-core-get') return null
@@ -375,6 +458,27 @@ describe('current-project reference import', () => {
     const shown = resumable.element().textContent ?? ''
     expect(shown).not.toContain('IMPORT_RUN_EXECUTION_STALE')
     if (locale === 'en-US') expect(shown).not.toMatch(/\p{Script=Han}/u)
+  })
+
+  it.each([
+    ['zh-CN', 'parsing', '阶段：读取文件；'],
+    ['en-US', 'parsing', 'Stage: Read files;'],
+    ['ja-JP', 'parsing', '工程：ファイルの読み込み、'],
+    ['zh-CN', 'prepared', '阶段：等待导入；'],
+    ['en-US', 'prepared', 'Stage: Waiting to import;'],
+    ['ja-JP', 'prepared', '工程：取り込み待ち、'],
+    ['ja-JP', 'blueprints', '工程：ブループリントのない章のブループリントを推定、'],
+  ] as const)('%s 界面的可继续导入：停在 %s 时写界面上的叫法', async (interfaceLocale, stage, expected) => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'db:import-run-list-resumable') return [importRun({ stage, status: 'cancelled' })]
+      if (channel === 'db:project-core-get') return null
+      if (channel === 'db:blueprint-get-all') return []
+      return { success: true }
+    })
+    await act(async () => useLocaleStore.setState({ interfaceLocale, locale: interfaceLocale === 'zh-CN' ? 'zh-CN' : 'en-US' }))
+    await act(async () => useProjectStore.setState({ currentProject: { ...project } as never }))
+    await act(async () => page.getByTestId('import-target-current').click())
+    await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent(expected)
   })
 
   it('does not reuse an ordinary selection run after the dialog closes and reopens', async () => {
@@ -538,10 +642,9 @@ describe('current-project reference import', () => {
 
     expect(startWorkflow).toHaveBeenCalledOnce()
     const workflow = startWorkflow.mock.calls[0][0] as WorkflowDefinition
-    expect(workflow.steps.map(step => step.name)).toEqual([
-      '提交权威定稿快照', '发布实体正文', '更新连续性事实', '刷新项目状态',
+    expect(workflow.steps.map(step => step.name.key)).toEqual([
+      'import.author-commit', 'import.author-publish', 'import.author-postprocess', 'import.refresh',
     ])
-    expect(workflow.steps.map(step => step.name).join('\n')).not.toMatch(/知识库|文风|蓝图/)
     const prepareCall = invoke.mock.calls.find(([channel]) => channel === 'db:import-run-prepare-inspection')
     expect(prepareCall?.[1]).toMatchObject({
       purpose: 'author-manuscript',
@@ -632,6 +735,7 @@ describe('current-project reference import', () => {
           inspectionId: 'incremental-inspection', purpose: 'author-manuscript',
           sourceCount: 1, sourceDisplayNames: ['manuscript.txt'], chapterCount: 3,
           totalWords: 31, totalBytes: 31,
+          previewRemaining: 0,
           preview: fullPreview.chapters.map(({ number, title, wordCount }) => ({ number, title, wordCount })),
         },
       }
@@ -676,7 +780,6 @@ describe('current-project reference import', () => {
       purpose: 'author-manuscript',
       stage: 'author-commit',
       status: 'failed',
-      lastError: 'pre-commit interruption',
       authorityFingerprint: 'a'.repeat(64),
       manifestFingerprint: 'f'.repeat(64),
       completedBatches: {},
@@ -723,6 +826,7 @@ describe('current-project reference import', () => {
           chapterCount: 3,
           totalWords: 30,
           totalBytes: 30,
+          previewRemaining: 0,
           preview: freshPreview.chapters.map(({ number, title, wordCount }) => ({ number, title, wordCount })),
         },
       }
@@ -828,7 +932,7 @@ describe('current-project reference import', () => {
   })
 
   it('discovers a failed run after reopen and continues the same persisted run id', async () => {
-    const resumable = importRun({ status: 'failed', stage: 'style', lastError: 'provider unavailable' })
+    const resumable = importRun({ status: 'failed', stage: 'style' })
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'db:import-run-list-resumable') return [resumable]
       if (channel === 'db:project-core-get') return null
@@ -837,7 +941,8 @@ describe('current-project reference import', () => {
     })
     await act(async () => useProjectStore.setState({ currentProject: { ...project } as never }))
     await act(async () => page.getByTestId('import-target-current').click())
-    await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent('provider unavailable')
+    await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent('出了意外问题，暂时说不清原因。请再试一次。')
+    expect(container.textContent).not.toContain('provider unavailable')
     await act(async () => {
       useWorkflowStore.setState({
         activeRuns: [{
@@ -881,7 +986,7 @@ describe('current-project reference import', () => {
     })
     await act(async () => page.getByTestId('import-target-current').click())
     await expect.element(page.getByRole('button', { name: '继续导入' })).toBeDisabled()
-    await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent(/阶段：blueprints；进度：\d+\/\d+/)
+    await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent(/阶段：为没有蓝图的章反推蓝图；进度：\d+\/\d+/)
     expect(startWorkflow).not.toHaveBeenCalled()
   })
 
@@ -892,7 +997,6 @@ describe('current-project reference import', () => {
       effectNamespace: 'import:author-manuscript:failed-author-postprocess',
       stage: 'author-postprocess',
       status: 'failed',
-      lastError: 'continuity unavailable',
       completedBatches: { 'author-commit': ['done'], 'author-publish': ['chapter:1'] },
     })
     durableAuthorChapters[resumable.id] = [1]
@@ -907,7 +1011,8 @@ describe('current-project reference import', () => {
     await act(async () => page.getByTestId('import-target-current').click())
     await act(async () => page.getByTestId('import-purpose-author').click())
 
-    await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent('continuity unavailable')
+    await expect.element(page.getByTestId('import-resumable-run')).toHaveTextContent('出了意外问题，暂时说不清原因。请再试一次。')
+    expect(container.textContent).not.toContain('continuity unavailable')
     await expect.element(page.getByTestId('author-import-continue-guidance'))
       .toHaveTextContent('继续同一导入')
     expect(page.getByRole('button', { name: '重新开始' }).query()).toBeNull()
@@ -978,10 +1083,7 @@ describe('current-project reference import', () => {
         finalizeAttempts += 1
         expect(args[0]).toBe(parsing.id)
         if (finalizeAttempts === 1) {
-          return {
-            success: false,
-            error: '另一个可恢复导入已包含相同来源，请先完成或取消该导入后重试',
-          }
+          return { success: false, failure: { code: 'IMPORT_RUN_SOURCE_OVERLAP' } }
         }
         return {
           success: true,
@@ -1036,7 +1138,7 @@ describe('current-project reference import', () => {
     })
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'db:import-run-list-resumable') return [parsing]
-      if (channel === 'db:import-run-finalize-parsing') return { success: false, error: guidance }
+      if (channel === 'db:import-run-finalize-parsing') return { success: false, failure: { code: 'IMPORT_RUN_SOURCE_OVERLAP' } }
       if (channel === 'db:project-core-get') return null
       if (channel === 'db:blueprint-get-all') return []
       return { success: true }
@@ -1185,7 +1287,6 @@ describe('current-project reference import', () => {
       sourceDisplay: [{ displayName: '雨城.txt', mediaType: 'text/plain', size: 40 }],
       status: 'failed',
       stage: 'parsing',
-      lastError: 'source read interrupted',
       completedChapters: 3,
       totalChapters: 8,
     })
@@ -1298,7 +1399,6 @@ describe('新外壳里的导入对话框', () => {
     const restore = useThemeStore.getState()
     useThemeStore.setState({ resolvedTheme: theme })
     try {
-      // 先卸掉 beforeEach 在浅色下开的对话框，按这个主题重新打开，量的才是打开时的颜色而不是换主题的过渡
       await act(async () => root.render(<div />))
       await act(async () => root.render(<div className="paper-ink"><ImportNovelDialog open onClose={vi.fn()} /></div>))
       const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!
@@ -1315,7 +1415,6 @@ describe('新外壳里的导入对话框', () => {
         edge: contrast(style.borderTopColor, layer) >= 3,
         text: contrast(style.color, fill) >= 4.5,
       }).toEqual({ layer: INK[theme].layer, border: INK[theme].accent, check: true, offCheck: false, edge: true, text: true })
-      // 选中项只露对勾，不与「参考小说」的书本图标挤在一起；没选中的露自己的图标
       const shownIcons = (button: Element) => [...button.querySelectorAll('svg')].filter(icon => getComputedStyle(icon).display !== 'none')
         .map(icon => [...icon.classList].find(name => name.startsWith('lucide-') && name !== 'lucide-icon'))
       expect([shownIcons(on), shownIcons(off)]).toEqual([['lucide-check'], ['lucide-file-text']])
@@ -1323,5 +1422,45 @@ describe('新外壳里的导入对话框', () => {
     } finally {
       useThemeStore.setState(restore, true)
     }
+  })
+})
+
+describe('导入预览的字数单位跟作品写作语言走', () => {
+  it.each([
+    ['en-US', 'zh-CN', 'zh-CN', '选择', ['80,000 词', '平均每章 16 词', '10 词']],
+    ['zh-CN', 'en-US', 'en-US', 'Choose', ['80,000 characters', 'Average 16 characters/chapter', '10 characters']],
+    ['zh-CN', 'ja-JP', 'en-US', '選択', ['80,000字', '平均16字/章', '10字']],
+  ] as const)('%s 作品在 %s 界面', async (writingLanguage, interfaceLocale, locale, choose, shown) => {
+    useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, writingLanguage } } as never })
+    useLocaleStore.setState({ interfaceLocale, locale })
+    preparation = {
+      classification: 'new', newChapterNumbers: [1], duplicateChapterNumbers: [], conflictChapterNumbers: [],
+      inspection: {
+        inspectionId: 'unit-preview', purpose: 'reference', sourceCount: 1, sourceDisplayNames: ['a.txt'],
+        chapterCount: 5_000, totalWords: 80_000, totalBytes: 90_000, previewRemaining: 4_999,
+        preview: [{ number: 1, title: 'One', wordCount: 10, targetStatus: 'new' }],
+      },
+    }
+    await act(async () => page.getByTestId('import-target-current').click())
+    await act(async () => page.getByRole('button', { name: choose, exact: true }).click())
+    for (const text of shown) await expect.element(page.getByText(text, { exact: true })).toBeVisible()
+  })
+
+  it('切换到另一种写作语言的作品后，已有预览仍按被检查作品的单位显示', async () => {
+    useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, writingLanguage: 'en-US' } } as never })
+    useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
+    preparation = {
+      classification: 'new', newChapterNumbers: [1], duplicateChapterNumbers: [], conflictChapterNumbers: [],
+      inspection: {
+        inspectionId: 'unit-preview-switch', purpose: 'reference', sourceCount: 1, sourceDisplayNames: ['a.txt'],
+        chapterCount: 1, totalWords: 10, totalBytes: 90, previewRemaining: 0,
+        preview: [{ number: 1, title: 'One', wordCount: 10, targetStatus: 'new' }],
+      },
+    }
+    await act(async () => page.getByTestId('import-target-current').click())
+    await act(async () => page.getByRole('button', { name: '选择', exact: true }).click())
+    await expect.element(page.getByText('平均每章 10 词', { exact: true })).toBeVisible()
+    await act(async () => useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, writingLanguage: 'zh-CN' } } as never }))
+    await expect.element(page.getByText('平均每章 10 词', { exact: true })).toBeVisible()
   })
 })

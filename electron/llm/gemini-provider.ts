@@ -3,6 +3,9 @@ import type { LLMFinishReason, ModelProfile, TokenUsage } from '../../src/shared
 import { VisibleStreamFilter } from './visible-stream'
 import { StreamTransportDiagnostics } from './transport-diagnostics'
 import { providerFailureCode } from './provider-context-length'
+import { readProviderJson } from './provider-http-failure'
+import { modelFetch } from './model-fetch'
+import { geminiModelUrl } from './gemini-endpoint'
 
 function assertVisibleStreamPayload(value: unknown): void {
   const record = (input: unknown): input is Record<string, unknown> =>
@@ -35,12 +38,7 @@ interface GeminiUsageMetadata {
   totalTokenCount?: number
 }
 
-/**
- * 交给调用记录的用量与 OpenAI 一致：输出含思考消耗（OpenAI 的 completion_tokens 本就含 reasoning_tokens）。
- * Gemini 的 candidatesTokenCount 只算正文，思考在 thoughtsTokenCount 里另报。
- */
 function geminiTokenUsage(metadata: GeminiUsageMetadata): TokenUsage {
-  // usageMetadata 是未校验的 JSON，只认非负整数；没报的分项按 0 计，报了却不是数字就整项不记。
   const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
   const part = (value: unknown) => value === undefined ? 0 : count(value)
   const candidates = part(metadata.candidatesTokenCount), thoughts = part(metadata.thoughtsTokenCount)
@@ -89,78 +87,62 @@ export class GeminiProvider implements ILLMProvider {
     }
     return { contents, systemInstruction }
   }
+
+  requestUrl(model: ModelProfile): string {
+    return geminiModelUrl(model.baseUrl, model.modelName, 'generateContent')
+  }
+
   async generate(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMGenerateOptions): Promise<LLMResponse> {
-    try {
-      const baseUrl = model.baseUrl.replace(/\/$/, '')
-      const url = `${baseUrl}/v1beta/models/${model.modelName}:generateContent`
+    const { contents, systemInstruction } = this.toGeminiContents(messages)
 
-      const { contents, systemInstruction } = this.toGeminiContents(messages)
-
-      const generationConfig: Record<string, unknown> = {
-        maxOutputTokens: opts.maxTokens ?? model.maxTokens,
-      }
-      if (opts.temperature !== undefined) {
-        generationConfig.temperature = opts.temperature
-      }
-      if (opts.responseFormat?.type === 'json_object') {
-        generationConfig.responseMimeType = 'application/json'
-      }
-      this.applyReasoning(generationConfig, opts)
-
-      const body: Record<string, unknown> = {
-        contents,
-        generationConfig,
-      }
-      if (systemInstruction) {
-        body.systemInstruction = { parts: [{ text: systemInstruction }] }
-      }
-
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': model.apiKey,
-        },
-        body: JSON.stringify(body),
-        signal: opts.signal,
-      })
-
-      if (!res.ok) {
-        const text = await res.text()
-        return { success: false, content: '', finishReason: 'error', error: 'LLM_REQUEST_FAILED', httpFailure: { status: res.status, body: text } }
-      }
-
-      const data = await res.json() as {
-        candidates?: Array<{
-          content?: { parts?: Array<{ text?: string }> }
-          finishReason?: string | null
-        }>
-        usageMetadata?: GeminiUsageMetadata
-      }
-
-      const text = data.candidates?.[0]?.content?.parts?.[0]?.text ?? ''
-      const finishReason = this.normalizeFinishReason(data.candidates?.[0]?.finishReason)
-      const usage = data.usageMetadata ? geminiTokenUsage(data.usageMetadata) : undefined
-
-      if (finishReason === 'stop') {
-        return {
-          success: true,
-          content: text,
-          usage,
-          finishReason,
-        }
-      }
-
-      return {
-        success: false,
-        content: text,
-        usage,
-        finishReason,
-        error: 'LLM_RESPONSE_INCOMPLETE',
-      }
-    } catch (error) {
-      return { success: false, content: '', finishReason: 'error', error: String(error) }
+    const generationConfig: Record<string, unknown> = {
+      maxOutputTokens: opts.maxTokens ?? model.maxTokens,
     }
+    if (opts.temperature !== undefined) {
+      generationConfig.temperature = opts.temperature
+    }
+    if (opts.responseFormat?.type === 'json_object') {
+      generationConfig.responseMimeType = 'application/json'
+    }
+    this.applyReasoning(generationConfig, opts)
+
+    const body: Record<string, unknown> = {
+      contents,
+      generationConfig,
+    }
+    if (systemInstruction) {
+      body.systemInstruction = { parts: [{ text: systemInstruction }] }
+    }
+
+    const res = await modelFetch(this.requestUrl(model), {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': model.apiKey,
+      },
+      body: JSON.stringify(body),
+      redirect: 'error',
+      signal: opts.signal,
+    })
+
+    const read = await readProviderJson(res, model)
+    if (!read.ok) return read.failure
+
+    const data = read.data as {
+      candidates?: Array<{
+        content?: { parts?: Array<{ text?: string; thought?: boolean }> }
+        finishReason?: string | null
+      }>
+      usageMetadata?: GeminiUsageMetadata
+    }
+
+    const parts = data.candidates?.[0]?.content?.parts ?? []
+    const text = parts.filter(part => !part.thought).map(part => part.text ?? '').join('')
+    const finishReason = this.normalizeFinishReason(data.candidates?.[0]?.finishReason)
+    const usage = data.usageMetadata ? geminiTokenUsage(data.usageMetadata) : undefined
+
+    const thinking = parts.some(part => part.thought) || Boolean(data.usageMetadata?.thoughtsTokenCount)
+    return read.settle({ content: text, finishReason, usage, thinking })
   }
 
   async generateStream(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMStreamOptions): Promise<void> {
@@ -170,8 +152,7 @@ export class GeminiProvider implements ILLMProvider {
     const inBandReasoning = new InBandReasoningStream(reasoning)
     let visibleUsage: TokenUsage | undefined
     try {
-      const baseUrl = model.baseUrl.replace(/\/$/, '')
-      const url = `${baseUrl}/v1beta/models/${model.modelName}:streamGenerateContent?alt=sse`
+      const url = geminiModelUrl(model.baseUrl, model.modelName, 'streamGenerateContent', { alt: 'sse' })
 
       const { contents, systemInstruction } = this.toGeminiContents(messages)
 
@@ -194,13 +175,14 @@ export class GeminiProvider implements ILLMProvider {
         body.systemInstruction = { parts: [{ text: systemInstruction }] }
       }
 
-      const res = await transport.response(fetch(url, {
+      const res = await transport.response(modelFetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'x-goog-api-key': model.apiKey,
         },
         body: JSON.stringify(body),
+        redirect: 'error',
         signal: opts.signal,
       }))
 
@@ -239,7 +221,6 @@ export class GeminiProvider implements ILLMProvider {
           parsed = JSON.parse(json)
           if (opts.visibleOnly) assertVisibleStreamPayload(parsed)
         } catch (error) {
-          // Ignore non-data SSE lines and malformed keepalives unless the owner needs a valid stream.
           if (!opts.visibleOnly) return
           transport.errorCode(error instanceof Error && error.message === 'LLM_STREAM_PROVIDER_ERROR' ? 'PROVIDER_STREAM_ERROR' : 'STREAM_INVALID')
           throw error
@@ -268,7 +249,6 @@ export class GeminiProvider implements ILLMProvider {
             const metadata = parsed.usageMetadata
             usage = geminiTokenUsage(metadata)
             visibleUsage = usage
-            // 预算结算按 Gemini 的计费方式：正文与思考分开报，总量含思考。
             opts.onUsageEvidence?.({ usage: { promptTokens: metadata.promptTokenCount ?? null,
               completionTokens: metadata.candidatesTokenCount ?? null, totalTokens: metadata.totalTokenCount ?? null },
             reasoningTokens: metadata.thoughtsTokenCount ?? null,

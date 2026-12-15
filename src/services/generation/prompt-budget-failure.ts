@@ -1,7 +1,10 @@
 import type { ErrorDisplayLocale, Locale } from '../../i18n/types'
-import { knownAppErrorMessage } from '../../i18n/app-errors'
+import { catalogNote, failureText, knownAppErrorMessage } from '../../i18n/app-errors'
+import { note, type AuthorNote } from '../../shared/failure'
+import type { GenerationTransportDiagnostics } from '../../shared/generation-contract'
 import {
   PromptBudgetExceededError,
+  type GenerationAttemptReceipt,
   type PromptBudgetReport,
 } from './generation-harness'
 import type {
@@ -22,14 +25,14 @@ const SECTION_LABELS: Readonly<Record<string, readonly [string, string]>> = Obje
   'story-premise': ['故事前提', 'Story premise'],
   genre: ['作品类型', 'Genre'],
   'protagonist-profile': ['主角设定', 'Protagonist profile'],
-  'identity-manifest': ['角色身份清单', 'Character identity manifest'],
+  'identity-manifest': ['角色清单', 'Character list'],
   'validated-prefix': ['已验证角色详情', 'Validated character details'],
-  'batch-slot-ids': ['本批角色标识', 'Batch character identifiers'],
+  'batch-slot-ids': ['本批角色', 'Characters in this batch'],
   architecture: ['故事架构', 'Story architecture'],
   'previous-blueprints': ['已有章节蓝图', 'Previous chapter blueprints'],
   'target-chapter': ['目标章节', 'Target chapter'],
   'project-chapter-count': ['项目章节数', 'Project chapter count'],
-  'repair-contract': ['结构化修复合同', 'Structured repair contract'],
+  'repair-contract': ['格式修复要求', 'Format-repair instructions'],
   'repair-candidate': ['待修复候选', 'Repair candidate'],
   'system-instructions': ['系统指令', 'System instructions'],
   'continuation-request': ['续写请求', 'Continuation request'],
@@ -48,7 +51,7 @@ function sectionLabel(
       : `${generic}: ${section.displayName}`
   }
   const labels = SECTION_LABELS[section.sectionName]
-  if (!labels) return locale === 'zh-CN' ? '其他结构化上下文' : 'Other structured context'
+  if (!labels) return locale === 'zh-CN' ? '其他上下文' : 'Other context'
   return locale === 'zh-CN' ? labels[0] : labels[1]
 }
 
@@ -61,6 +64,7 @@ export type GenerationFailureCategory =
   | 'budget-exhausted'
   | 'provider-length'
   | 'provider-context'
+  | 'provider-auth'
   | 'network'
   | 'storage'
   | 'cancelled'
@@ -68,7 +72,6 @@ export type GenerationFailureCategory =
 
 const CAPACITY_FAILURES = new Set([
   'PROMPT_BUDGET_EXHAUSTED',
-  // ADR-0023 之前的版本写下的失败，读回旧记录时仍归到容量预检。
   'GENERATION_INPUT_CAPACITY_EXCEEDED',
 ])
 const BUDGET_FAILURES = new Set([
@@ -104,16 +107,13 @@ export function classifyGenerationFailure(
   const finish = finishReason?.trim().toLowerCase() ?? ''
   if (finish === 'length' || finish === 'max_tokens' || finish === 'max_output_tokens') return 'provider-length'
   if (finish === 'cancelled' || CANCELLED_FAILURES.has(code)) return 'cancelled'
-  // IPC may wrap a stable code in an invocation prefix, and the budget owner
-  // appends a non-sensitive reason after a colon. Both remain preflight facts.
-  // The main preflight emits `TASK_BUDGET_SCOPE_SPLIT_REQUIRED`; the batch
-  // executor consumes that exact spelling, so accept both here.
   if (
     code.includes('TASK_BUDGET_CAPACITY_CONFLICT')
     || code.includes('TASK_BUDGET_SPLIT_REQUIRED')
     || code.includes('TASK_BUDGET_SCOPE_SPLIT_REQUIRED')
   ) return 'capacity-preflight'
   if (code.includes('GENERATION_CONTEXT_LENGTH_EXCEEDED')) return 'provider-context'
+  if (code.includes('GENERATION_PROVIDER_AUTH_FAILED')) return 'provider-auth'
   if (CAPACITY_FAILURES.has(code)) return 'capacity-preflight'
   if (BUDGET_FAILURES.has(code)) return 'budget-exhausted'
   if (NETWORK_FAILURES.has(code)) return 'network'
@@ -121,13 +121,64 @@ export function classifyGenerationFailure(
   return 'unknown'
 }
 
-/** Registered guidance when the provider rejected the request as too long; undefined for any other failure. */
-export function providerContextFailureText(error: unknown, locale: ErrorDisplayLocale): string | undefined {
+export function isTerminalProviderCategory(category: GenerationFailureCategory): boolean {
+  return category === 'provider-context' || category === 'provider-auth'
+}
+
+export function terminalProviderFailureText(error: unknown, locale: ErrorDisplayLocale): string | undefined {
   let message = ''
   if (error instanceof Error) message = error.message
   else if (typeof error === 'string') message = error
-  if (classifyGenerationFailure(message, null) !== 'provider-context') return undefined
+  if (!isTerminalProviderCategory(classifyGenerationFailure(message, null))) return undefined
   return knownAppErrorMessage(locale, message)
+}
+
+function proxyOrRedirectNote(diagnostics: GenerationTransportDiagnostics | undefined): AuthorNote | undefined {
+  if (diagnostics?.errorCode === 'PROXY_UNREACHABLE') return catalogNote('error.proxyUnreachable')
+  if (diagnostics?.errorCode === 'PROXY_LOGIN_REQUIRED') return catalogNote('error.proxyLoginRequired')
+  if (diagnostics?.errorCode === 'CONNECTION_REDIRECTED') return catalogNote('error.connectionRedirected')
+  return undefined
+}
+
+export function networkFailureNote(
+  receipt: Pick<GenerationAttemptReceipt, 'failureCode' | 'diagnostics'> | undefined,
+): AuthorNote | undefined {
+  if (receipt?.failureCode !== 'NETWORK_ERROR') return undefined
+  const diagnostics = receipt.diagnostics
+  const refused = proxyOrRedirectNote(diagnostics)
+  if (refused) return refused
+  if (!diagnostics) return catalogNote('error.generationNetworkFailed')
+  return catalogNote(diagnostics.phase === 'request' ? 'error.generationUnreachable' : 'error.generationConnectionInterrupted')
+}
+
+const TIMED_OUT = new Set(['UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_CONNECT_TIMEOUT', 'ETIMEDOUT'])
+const INTERRUPTED = new Set(['UND_ERR_SOCKET', 'ECONNRESET', 'ERR_STREAM_PREMATURE_CLOSE', 'STREAM_INCOMPLETE'])
+
+export function timeoutNote(diagnostics: GenerationTransportDiagnostics | undefined): AuthorNote | undefined {
+  if (proxyOrRedirectNote(diagnostics)) return undefined
+  const code = diagnostics?.causeCode ?? diagnostics?.errorCode ?? ''
+  if (code === 'UND_ERR_BODY_TIMEOUT') return note('AI 模型中途停住了，请检查网络后重试。', 'The AI model stalled midway. Check your network, then try again.', 'AIモデルの応答が途中で止まりました。ネットワークを確認して、もう一度お試しください。')
+  if (TIMED_OUT.has(code)) return catalogNote('error.generationNoResponse')
+  return undefined
+}
+
+export function reviewTransportNote(diagnostics: GenerationTransportDiagnostics | undefined): AuthorNote | undefined {
+  if (diagnostics?.endReason !== 'failed') return undefined
+  const knownCause = proxyOrRedirectNote(diagnostics) ?? timeoutNote(diagnostics)
+  if (knownCause) return knownCause
+  if (INTERRUPTED.has(diagnostics.causeCode ?? diagnostics.errorCode ?? '')) return catalogNote('error.generationConnectionInterrupted')
+  const status = diagnostics.httpStatus ?? 0
+  if (status === 429 || status >= 500) return catalogNote('error.generationProviderBusy', { status })
+  if (status >= 400) return catalogNote('error.generationProviderHttp', { status })
+  return catalogNote('error.generationProviderFailed')
+}
+
+export function networkFailureText(
+  receipt: Pick<GenerationAttemptReceipt, 'failureCode' | 'diagnostics'> | undefined,
+  locale: ErrorDisplayLocale,
+): string | undefined {
+  const note = networkFailureNote(receipt)
+  return note && failureText(locale, { note })
 }
 
 const REASON_LABELS: Readonly<Record<TaskBudgetReasonCode, readonly [string, string]> & Partial<Record<LegacyTaskBudgetReasonCode, readonly [string, string]>>> = Object.freeze({
@@ -162,6 +213,7 @@ function failureCategoryLabel(category: GenerationFailureCategory, locale: Local
     'budget-exhausted': ['父任务预算', 'Parent task budget'],
     'provider-length': ['服务商长度终止', 'Provider length stop'],
     'provider-context': ['服务商上下文超长', 'Provider context limit'],
+    'provider-auth': ['服务商拒绝 API Key', 'Provider rejected API key'],
     network: ['网络', 'Network'],
     storage: ['保存', 'Storage'],
     cancelled: ['已取消', 'Cancelled'],
@@ -170,7 +222,6 @@ function failureCategoryLabel(category: GenerationFailureCategory, locale: Local
   return locale === 'zh-CN' ? labels[category][0] : labels[category][1]
 }
 
-/** Formats only safe accounting fields. Prompt text, endpoint details and keys are absent by type. */
 export function formatGenerationBudgetDiagnostic(
   diagnostic: GenerationBudgetDiagnostic,
   locale: Locale,
@@ -233,7 +284,6 @@ export function formatGenerationBudgetDiagnostic(
     : `${categoryText}; ${output}, total reserved allowance ${reserved}; actual total usage ${total} (${parts}). ${reasonSuffix}`.trim()
 }
 
-/** Formats only the safe byte report; prompt fragments never cross this boundary. */
 export function formatPromptBudgetFailure(report: PromptBudgetReport, locale: Locale): string {
   const contributors = [...report.sections]
     .sort((left, right) => right.utf8Bytes - left.utf8Bytes)
@@ -249,10 +299,10 @@ export function formatPromptBudgetFailure(report: PromptBudgetReport, locale: Lo
       ? '未知'
       : formatInteger(report.estimatedInputTokens, locale)
     return [
-      `提示词共 ${formatInteger(report.totalUtf8Bytes, locale)} UTF-8 字节，超过上限 ${formatInteger(report.limitUtf8Bytes, locale)} 字节；输出预留额度为 ${formatInteger(report.reservedOutputTokens, locale)}。`,
+      `提示词共 ${formatInteger(report.totalUtf8Bytes, locale)} 字节，超过上限 ${formatInteger(report.limitUtf8Bytes, locale)} 字节；输出预留额度为 ${formatInteger(report.reservedOutputTokens, locale)}。`,
       `模型上下文：${contextWindow}；估算输入：${estimatedInput}。`,
       `主要占用：${contributors}。`,
-      `模型：${report.modelId}；结果码：${report.errorCode}。`,
+      `模型：${report.modelId}。`,
     ].join('')
   }
 
@@ -263,10 +313,10 @@ export function formatPromptBudgetFailure(report: PromptBudgetReport, locale: Lo
     ? 'unknown'
     : formatInteger(report.estimatedInputTokens, locale)
   return [
-    `The prompt uses ${formatInteger(report.totalUtf8Bytes, locale)} UTF-8 bytes, exceeding the ${formatInteger(report.limitUtf8Bytes, locale)}-byte limit; the reserved output allowance is ${formatInteger(report.reservedOutputTokens, locale)}. `,
+    `The prompt uses ${formatInteger(report.totalUtf8Bytes, locale)} bytes, exceeding the ${formatInteger(report.limitUtf8Bytes, locale)}-byte limit; the reserved output allowance is ${formatInteger(report.reservedOutputTokens, locale)}. `,
     `Model context: ${contextWindow}; estimated input: ${estimatedInput}. `,
     `Top contributors: ${contributors}. `,
-    `Model: ${report.modelId}; result code: ${report.errorCode}.`,
+    `Model: ${report.modelId}.`,
   ].join('')
 }
 

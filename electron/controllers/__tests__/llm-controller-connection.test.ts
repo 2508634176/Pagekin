@@ -9,7 +9,6 @@ const mocks = vi.hoisted(() => ({
   generate: vi.fn(),
   models: [] as ModelProfile[],
   locale: 'en-US',
-  storedLocale: undefined as string | undefined,
   configUnreadable: false,
 }))
 
@@ -30,7 +29,7 @@ vi.mock('../../utils/config-utils', () => ({
     if (filePath === 'config.json' && mocks.configUnreadable) throw new Error('EACCES: config.json')
     return filePath === 'models.json'
       ? mocks.models
-      : filePath === 'config.json' && mocks.storedLocale ? { ...fallback as object, locale: mocks.storedLocale } : fallback
+      : fallback
   }),
   tryReadJsonFile: vi.fn(() => ({ status: 'missing' })),
   writeJsonFile: vi.fn(),
@@ -38,12 +37,13 @@ vi.mock('../../utils/config-utils', () => ({
 
 vi.mock('../../llm/llm-factory', () => ({
   LLMFactory: {
-    getProvider: vi.fn(() => ({ generate: mocks.generate })),
+    getProvider: vi.fn(() => ({ generate: mocks.generate, requestUrl: () => 'https://api.deepseek.com/v1/chat/completions' })),
   },
 }))
 
 import { translate } from '../../../src/i18n/core'
 import { registerLLMController } from '../llm-controller'
+import { rendered } from './rendered-failure'
 
 const deepSeekModel: ModelProfile = {
   id: 'deepseek-reasoner',
@@ -95,7 +95,7 @@ const legacyDeepSeekV4Model: ModelProfile = {
 function connectionHandler(): IpcHandler {
   const handler = mocks.handlers.get('llm:test-connection')
   if (!handler) throw new Error('Missing llm:test-connection handler')
-  return handler
+  return (...args) => Promise.resolve(handler(...args)).then(result => rendered(result, mocks.locale))
 }
 
 beforeAll(() => {
@@ -184,6 +184,18 @@ describe('llm connection test', () => {
       vi.restoreAllMocks()
     })
 
+    it.each([
+      ['http://192.168.1.20:8000/v1', 120_000],
+      ['https://rerank.example/v1', 30_000],
+    ])('the reranking test at %s waits %i ms', async (baseUrl, waited) => {
+      const deadline = vi.spyOn(AbortSignal, 'timeout')
+      fetchMock.mockResolvedValue(new Response(JSON.stringify({ results: [{ index: 0, relevance_score: 1 }] })))
+
+      await connectionHandler()({}, { ...rerankModel, baseUrl })
+
+      expect(deadline).toHaveBeenCalledWith(waited)
+    })
+
     it('probes the rerank endpoint with the profile key instead of the chat endpoint', async () => {
       fetchMock.mockImplementation(async (_url: string, init: RequestInit) => {
         const { documents } = JSON.parse(String(init.body)) as { documents: string[] }
@@ -212,9 +224,13 @@ describe('llm connection test', () => {
 
     it.each([
       ['timeout', () => Promise.reject(new DOMException('timed out', 'TimeoutError')), 'timed out'],
-      ['request-failed', () => Promise.reject(new TypeError('fetch failed')), 'Check the base_url'],
-      ['http-error', async () => new Response('{}', { status: 401 }), 'Check the API key and model name'],
-      ['invalid-response', async () => new Response('{}'), 'supports reranking'],
+      ['request-failed', () => Promise.reject(new TypeError('fetch failed')), 'Cannot reach the reranking service'],
+      ['401', async () => new Response('{}', { status: 401 }), 'This API key does not work'],
+      ['402', async () => new Response('{}', { status: 402 }), 'Not enough balance'],
+      ['404', async () => new Response('404 page not found', { status: 404 }), 'The Base URL is wrong'],
+      ['404 naming the model', async () => new Response('{"error":"model not found"}', { status: 404 }), 'This model does not exist'],
+      ['500', async () => new Response('{}', { status: 500 }), 'returned an error (HTTP 500)'],
+      ['invalid-response', async () => new Response('{}'), 'Choose another reranking model'],
     ] as const)('explains a %s probe failure with its own advice', async (_reason, respond, advice) => {
       fetchMock.mockImplementation(respond)
 
@@ -268,18 +284,17 @@ describe('connection probe conversation scope', () => {
   })
 })
 
-// 检索模型的连接测试：embedding 只交错误码（#474 B3），这里按系统语言换回可读说明，HTTP 状态与建议地址留着。
 describe('retrieval model connection test', () => {
   const retrievalModel: ModelProfile = { ...deepSeekModel, id: 'bge', modelName: 'bge-m3', baseUrl: 'https://embedding.example/v1', purposes: ['embedding'] }
 
   it.each([
-    ['en-US', 'Retrieval model request failed (HTTP 401)'],
-    ['zh-CN', '检索模型请求失败（HTTP 401）'],
+    ['en-US', 'The retrieval model returned an error (HTTP 401)'],
+    ['zh-CN', '检索模型报错（HTTP 401）'],
   ])('explains an HTTP failure in %s', async (locale, expected) => {
     mocks.locale = locale
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('denied', { status: 401 })))
     try {
-      const result = await mocks.handlers.get('llm:test-connection')!({}, retrievalModel) as { success: boolean; error: string }
+      const result = await connectionHandler()({}, retrievalModel) as { success: boolean; error: string }
       expect(result.success).toBe(false)
       expect(result.error).toContain(expected)
       expect(result.error).not.toMatch(/EMBEDDING_|Error:/u)
@@ -289,13 +304,13 @@ describe('retrieval model connection test', () => {
   })
 
   it.each([
-    ['en-US', 'returned an unusable result', /\p{Script=Han}|EMBEDDING_|Error:/u],
-    ['zh-CN', '检索模型返回的结果不对', /EMBEDDING_|Error:/u],
+    ['en-US', 'result is unusable', /\p{Script=Han}|EMBEDDING_|Error:/u],
+    ['zh-CN', '检索模型的结果不能用', /EMBEDDING_|Error:/u],
   ])('explains an unusable embedding response in %s', async (locale, expected, forbidden) => {
     mocks.locale = locale
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: [] }), { status: 200 })))
     try {
-      const result = await mocks.handlers.get('llm:test-connection')!({}, retrievalModel) as { success: boolean; error: string }
+      const result = await connectionHandler()({}, retrievalModel) as { success: boolean; error: string }
       expect(result.success).toBe(false)
       expect(result.error).toContain(expected)
       expect(result.error).not.toMatch(forbidden)
@@ -304,15 +319,32 @@ describe('retrieval model connection test', () => {
     }
   })
 
-  it('explains a registered code in Japanese when the interface language is Japanese', async () => {
+  it.each([
+    ['https://embedding.example/v1', 'https://embedding.example/v1/embeddings'],
+    ['https://embedding.example/v1/responses', 'https://embedding.example/v1/embeddings'],
+    ['https://embedding.example', 'https://embedding.example/v1/embeddings'],
+    ['https://embedding.example/openai/v1/responses', 'https://embedding.example/openai/v1/embeddings'],
+    ['https://embedding.example/responses', 'https://embedding.example/embeddings'],
+  ])('probes a Responses-protocol retrieval model saved as %s at %s', async (baseUrl, expected) => {
     mocks.locale = 'en-US'
-    mocks.storedLocale = 'ja-JP'
+    const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: [{ index: 0, embedding: [0.1, 0.2] }] }), { status: 200 }))
+    vi.stubGlobal('fetch', fetch)
+    try {
+      const result = await connectionHandler()({}, { ...retrievalModel, protocol: 'openai-responses', baseUrl }) as { success: boolean }
+      expect(result.success).toBe(true)
+      expect(String(fetch.mock.calls[0]?.[0])).toBe(expected)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('explains a registered code in Japanese when the interface language is Japanese', async () => {
+    mocks.locale = 'ja-JP'
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ data: [] }), { status: 200 })))
     try {
-      const result = await mocks.handlers.get('llm:test-connection')!({}, retrievalModel) as { success: boolean; error: string }
-      expect(result.error).toContain('検索モデルが使えない結果')
+      const result = await connectionHandler()({}, retrievalModel) as { success: boolean; error: string }
+      expect(result.error).toContain('検索モデルの結果が使えない')
     } finally {
-      mocks.storedLocale = undefined
       vi.unstubAllGlobals()
     }
   })
@@ -324,8 +356,8 @@ describe('retrieval model connection test', () => {
       return new Response(JSON.stringify({ data: [] }), { status: 200 })
     }))
     try {
-      const result = await mocks.handlers.get('llm:test-connection')!({}, retrievalModel) as { success: boolean; error: string }
-      expect(result).toEqual({ success: false, error: translate('en-US', 'error.embeddingResponseInvalid') })
+      const result = await connectionHandler()({}, retrievalModel) as { success: boolean; error: string }
+      expect(result).toMatchObject({ success: false, error: translate('en-US', 'error.embeddingResponseInvalid') })
     } finally {
       mocks.configUnreadable = false
       vi.unstubAllGlobals()
@@ -337,7 +369,7 @@ describe('retrieval model connection test', () => {
     const fetchMock = vi.fn()
     vi.stubGlobal('fetch', fetchMock)
     try {
-      const result = await mocks.handlers.get('llm:test-connection')!({}, {
+      const result = await connectionHandler()({}, {
         ...retrievalModel, provider: 'bigmodel-anthropic', protocol: 'anthropic', baseUrl: 'https://open.bigmodel.cn/api/anthropic',
       }) as { success: boolean; error: string }
       expect(result.success).toBe(false)
@@ -351,43 +383,42 @@ describe('retrieval model connection test', () => {
 
   it('keeps the suggested OpenAI-compatible Ollama address', async () => {
     mocks.locale = 'en-US'
-    const result = await mocks.handlers.get('llm:test-connection')!({}, { ...retrievalModel, baseUrl: 'http://localhost:11434/api' }) as { success: boolean; error: string }
+    const result = await connectionHandler()({}, { ...retrievalModel, baseUrl: 'http://localhost:11434/api' }) as { success: boolean; error: string }
     expect(result).toMatchObject({ success: false })
     expect(result.error).toContain('http://localhost:11434/v1')
     expect(result.error).not.toMatch(/EMBEDDING_|\p{Script=Han}/u)
   })
 })
 
-// 模型表单原样显示连接测试的 error（#474 B6）：provider 只交码，主进程按界面语言写成说明，HTTP 状态与服务返回留着。
 describe('generation model connection test failures', () => {
   it.each([
-    ['en-US', 'Model request failed (HTTP 401)', /\p{Script=Han}|LLM_/u],
-    ['zh-CN', '模型请求失败（HTTP 401）', /LLM_/u],
-  ])('explains an HTTP failure in %s with the service response', async (locale, expected, forbidden) => {
+    ['en-US', 'This API key does not work', /\p{Script=Han}|LLM_/u],
+    ['zh-CN', 'API Key 不可用', /LLM_/u],
+  ])('explains an HTTP failure in %s and hands over the service response beside it', async (locale, expected, forbidden) => {
     mocks.locale = locale
     mocks.generate.mockResolvedValueOnce({
       success: false, content: '', finishReason: 'error', error: 'LLM_REQUEST_FAILED',
       httpFailure: { status: 401, body: '{"error":"invalid api key"}' },
     })
     const result = await connectionHandler()({}, deepSeekModel) as { success: boolean; error: string }
-    expect(result.success).toBe(false)
+    expect(result).toMatchObject({ success: false, request: { url: 'https://api.deepseek.com/v1/chat/completions', status: 401, body: '{"error":"invalid api key"}' } })
     expect(result.error).toContain(expected)
-    expect(result.error).toContain('invalid api key')
-    expect(result.error.replace('{"error":"invalid api key"}', '')).not.toMatch(forbidden)
+    expect(result.error).not.toContain('invalid api key')
+    expect(result.error).not.toMatch(forbidden)
   })
 
   it('names the finish reason when the probe reply was cut short', async () => {
     mocks.locale = 'en-US'
     mocks.generate.mockResolvedValueOnce({ success: false, content: '', finishReason: 'length', error: 'LLM_RESPONSE_INCOMPLETE' })
-    await expect(connectionHandler()({}, deepSeekModel)).resolves.toEqual({
+    await expect(connectionHandler()({}, deepSeekModel)).resolves.toMatchObject({
       success: false,
-      error: 'The model did not finish its reply (finish reason: length).',
+      error: 'The model stopped before finishing (length). Try another model.',
     })
   })
 
   it.each([
     ['en-US', 'only accepts a temperature from 0 to 1'],
-    ['zh-CN', '温度必须在 0 到 1 之间'],
+    ['zh-CN', '温度只能填 0 到 1'],
   ])('explains an out-of-range Kimi temperature in %s before any request', async (locale, expected) => {
     mocks.locale = locale
     const result = await connectionHandler()({}, { ...fixedTemperatureKimiModel, modelName: 'kimi-future-preview', temperature: 1.1 }) as { success: boolean; error: string }
@@ -410,8 +441,8 @@ describe('connection test timeout', () => {
   })
 
   it.each([
-    ['en-US', 'did not finish within 30 seconds', /\p{Script=Han}|LLM_|AbortError/u],
-    ['zh-CN', '连接测试 30 秒内没有完成', /LLM_|AbortError/u],
+    ['en-US', 'The test timed out', /\p{Script=Han}|LLM_|AbortError/u],
+    ['zh-CN', '测试超时', /LLM_|AbortError/u],
   ])('cancels a hanging generation probe after 30 seconds and explains it in %s', async (locale, expected, forbidden) => {
     mocks.locale = locale
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -441,6 +472,8 @@ describe('connection test timeout', () => {
     ['127.0.0.1', { baseUrl: 'http://127.0.0.1:8080/v1' }],
     ['[::1]', { baseUrl: 'http://[::1]:11434/v1' }],
     ['the Ollama provider', { provider: 'ollama', baseUrl: 'http://gpu-box.lan:11434/v1' }],
+    ['the LM Studio provider', { provider: 'lmstudio', baseUrl: 'http://gpu-box.lan:1234/v1' }],
+    ['a home network address without a key', { apiKey: '', baseUrl: 'http://192.168.1.20:8000/v1' }],
   ] as const)('gives %s 120 seconds before cancelling the probe', async (_label, endpoint) => {
     mocks.locale = 'zh-CN'
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
@@ -456,7 +489,7 @@ describe('connection test timeout', () => {
 
     const result = await pending
     expect(signal?.aborted).toBe(true)
-    expect(result).toEqual({ success: false, error: '连接测试 120 秒内没有完成，已停止等待。请检查网络或代理设置后重试。' })
+    expect(result).toMatchObject({ success: false, error: '测试超时。请检查网络或代理，本地模型等启动完再试。' })
   })
 
   it('cancels a hanging retrieval probe request after 30 seconds', async () => {
@@ -473,7 +506,7 @@ describe('connection test timeout', () => {
     const result = await pending
     expect(requestSignal?.aborted).toBe(true)
     expect(result).toMatchObject({ success: false })
-    expect(result.error).toContain('did not finish within 30 seconds')
+    expect(result.error).toContain('The test timed out')
   })
 
 })
@@ -496,7 +529,7 @@ describe('connection test failures when the language setting cannot be read', ()
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('denied', { status: 401 })))
     const result = await connectionHandler()({}, retrievalModel) as { success: boolean; error: string }
     expect(result.success).toBe(false)
-    expect(result.error).toContain('Retrieval model request failed (HTTP 401)')
+    expect(result.error).toContain('The retrieval model returned an error (HTTP 401)')
   })
 
   it('keeps the suggested OpenAI-compatible Ollama address', async () => {
@@ -511,9 +544,8 @@ describe('connection test failures when the language setting cannot be read', ()
       httpFailure: { status: 401, body: 'invalid api key' },
     })
     const result = await connectionHandler()({}, deepSeekModel) as { success: boolean; error: string }
-    expect(result.success).toBe(false)
-    expect(result.error).toContain('Model request failed (HTTP 401)')
-    expect(result.error).toContain('invalid api key')
+    expect(result).toMatchObject({ success: false, request: { status: 401, body: 'invalid api key' } })
+    expect(result.error).toContain('This API key does not work')
   })
 
   it('still says the probe timed out', async () => {
@@ -523,19 +555,19 @@ describe('connection test failures when the language setting cannot be read', ()
     }))
     const pending = connectionHandler()({}, deepSeekModel) as Promise<{ success: boolean; error: string }>
     await vi.advanceTimersByTimeAsync(30_000)
-    await expect(pending).resolves.toEqual({ success: false, error: translate('en-US', 'error.connectionTestTimeout', { seconds: 30 }) })
+    await expect(pending).resolves.toMatchObject({ success: false, error: translate('en-US', 'error.connectionTestTimeout', { seconds: 30 }) })
   })
 })
 
-describe('generation model connection test with an empty error body', () => {
-  it('ends the explanation without a dangling service response', async () => {
+describe('generation model connection test with a status that has no advice of its own', () => {
+  it('falls back to the general explanation', async () => {
     mocks.locale = 'en-US'
     mocks.generate.mockResolvedValueOnce({
-      success: false, content: '', finishReason: 'error', error: 'LLM_REQUEST_FAILED', httpFailure: { status: 403, body: '' },
+      success: false, content: '', finishReason: 'error', error: 'LLM_REQUEST_FAILED', httpFailure: { status: 407, body: '' },
     })
-    await expect(connectionHandler()({}, deepSeekModel)).resolves.toEqual({
+    await expect(connectionHandler()({}, deepSeekModel)).resolves.toMatchObject({
       success: false,
-      error: 'Model request failed (HTTP 403). Check the Base URL, API key, and model name.',
+      error: 'The provider returned an error. Check each field. If they are right, try again in a few minutes.',
     })
   })
 })

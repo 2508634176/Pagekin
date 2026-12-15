@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { createRequire } from 'node:module'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { closeProjectDatabase, createProjectDatabase, getProjectDb, initProjectDatabase } from '../../database'
 import { BlueprintRepository } from '../../repositories/blueprint-repository'
@@ -28,6 +28,7 @@ import { logicalTableName } from '../../migrations/m07-chapter-recycle'
 import { restorePortableProject } from '../project-restore-service'
 import { readPortableRuntimeFreeze } from '../portable-runtime-freeze'
 import { createPortableProjectAssetProvider } from '../portable-project-assets'
+import { withReFsHardLinkNames } from './refs-hard-link-fixture'
 import { ReviewRevisionGeneration } from '../review-revision-generation'
 import { GenerationRunRepository, textHash } from '../../repositories/generation-run-repository'
 import { captureReviewRevisionContext } from '../review-revision-context'
@@ -249,7 +250,7 @@ function seedProject(f: Fixture, secret = 'token-绝不外带'): { body: string;
 }
 
 function seedMergedCycle(f: Fixture, config: Record<string, unknown> = {}, recheckReceipt?: Record<string, unknown>,
-  reportOptions: { longReport?: boolean; reportVersion?: 2; recheckReportVersion?: 1 | 2;
+  reportOptions: { longReport?: boolean; reportVersion?: 2; recheckReportVersion?: 1 | 2; recheckReceiptVersion?: 3;
     diagnostics?: GenerationTransportDiagnostics } = {}): {
   cycleId: string; body: string; mergedHash: string; reviewBody: string; recheckBody?: string
 } {
@@ -294,7 +295,7 @@ function seedMergedCycle(f: Fixture, config: Record<string, unknown> = {}, reche
     const operation = kind === 'review' ? 'review-chapter' : 'refine-from-review'
     const context = { version: 1, operation, sourceHash: hash(frozenSource),
       source: { id: draftId, chapterNumber: 1, version: 1, status: recheck ? 'revised' : 'draft', content: frozenSource },
-      config, writingLanguage: 'zh-CN', uiLocale: 'zh-CN', authorInputs: [], characterStates: '（暂无）',
+      config: { wordsPerChapter: 3000, ...config }, writingLanguage: 'zh-CN', uiLocale: 'zh-CN', authorInputs: [], characterStates: '（暂无）',
       worldbuilding: '', history: [], blueprints: [],
       frozenGoals: { chapterNumber: 1, coverage: 'not_configured', items: [] }, preflightFindings: [],
       ...(confirmation ? { confirmation } : {}), ...(recheck ? { recheck } : {}) }
@@ -323,7 +324,7 @@ function seedMergedCycle(f: Fixture, config: Record<string, unknown> = {}, reche
       JSON.stringify({ artifactIdentity: { artifactId, epoch: 'epoch', fingerprint }, result: { usage: null, finishReason: 'stop',
         ...(reportOptions.diagnostics ? { diagnostics: reportOptions.diagnostics } : {}) },
         reviewRevisionEffect: effect, ...(kind === 'review' && (recheck || recheckReceipt)
-          ? { reviewCycleRecheck: recheck ?? recheckReceipt } : {}),
+          ? { reviewCycleRecheck: recheck ? { ...recheck, version: reportOptions.recheckReceiptVersion ?? recheck.version } : recheckReceipt } : {}),
         ...(kind === 'revision' ? { visibleComposition: { algorithm: 'visible-append-v1',
           textHash: hash(content), artifactIds: [artifactId], sources: [artifactRef] } } : {}) }), `nonce-${label}`)
     db.prepare('INSERT INTO generation_artifacts(artifact_id,attempt_id,run_id,artifact_json,revision,status) VALUES(?,?,?,?,1,?)')
@@ -500,19 +501,39 @@ describe('portable project export service', () => {
     const exportLog = (warn: { mock: { calls: unknown[][] } }) =>
       warn.mock.calls.filter(call => String(call[0]).startsWith('[portable-export]')).map(call => JSON.stringify(call))
 
-    it('提示词被原子替换：重来一次并记一行日志，存档里是完整的新内容', async () => {
+    it('提示词被原子替换：重来一次并记一行日志，阶段带着第几轮从头再报一遍，存档里是完整的新内容', async () => {
       const f = fixture()
       const file = prompt(f, '{"提示":"快照时"}')
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
       let replaced = false
+      const progress: string[] = []
 
-      await exportPortableProject(input(f, createPortableProjectAssetProvider(), { __testHooks: { afterPortableDatabaseCreated: () => {
+      await exportPortableProject(input(f, createPortableProjectAssetProvider(), { onProgress: (phase, round) => progress.push(`${round}:${phase}`), __testHooks: { afterPortableDatabaseCreated: () => {
         if (replaced) return
         replaced = true
         replaceAtomically(file, '{"提示":"导出期间改的"}')
       } } }))
 
+      expect(progress).toEqual(['1:snapshot', '1:check', '1:tidy', '1:package', '2:snapshot', '2:check', '2:tidy', '2:package'])
       expect(exportLog(warn)).toEqual([expect.stringContaining('PORTABLE_ARCHIVE_SOURCE_CHANGED')])
+      const unpacked = await extract(f)
+      expect(fs.readFileSync(path.join(unpacked.stagingPath, 'prompts', '章节.json'), 'utf8')).toBe('{"提示":"导出期间改的"}')
+    })
+
+    it('调用方给了临时目录（worker 宿主）：重来也用它，不再往下建一层，结束后目录留给调用方且已清空', async () => {
+      const f = fixture()
+      const file = prompt(f, '{"提示":"快照时"}')
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const attemptRoot = fs.mkdtempSync(path.join(f.attemptParent, '.pe-'))
+      const roots: string[] = []
+
+      await exportPortableProject(input(f, createPortableProjectAssetProvider(), { attemptRoot, __testHooks: { afterPortableDatabaseCreated: root => {
+        roots.push(root)
+        if (roots.length === 1) replaceAtomically(file, '{"提示":"导出期间改的"}')
+      } } }))
+
+      expect(roots).toEqual([attemptRoot, attemptRoot])
+      expect(fs.readdirSync(attemptRoot)).toEqual([])
       const unpacked = await extract(f)
       expect(fs.readFileSync(path.join(unpacked.stagingPath, 'prompts', '章节.json'), 'utf8')).toBe('{"提示":"导出期间改的"}')
     })
@@ -531,7 +552,7 @@ describe('portable project export service', () => {
         replaceAtomically(file, '{"提示":"导出期间改的"}')
         fs.renameSync(f.databasePath, path.join(f.base, '原书.db'))
         fs.copyFileSync(other.databasePath, f.databasePath)
-      } } }))).rejects.toThrow('PROJECT_MIGRATION_SOURCE_CHANGED')
+      } } }))).rejects.toThrow('PORTABLE_EXPORT_SOURCE_CHANGED')
       expect(fs.existsSync(f.target)).toBe(false)
       expect(fs.readdirSync(f.attemptParent)).toEqual([])
     })
@@ -546,7 +567,7 @@ describe('portable project export service', () => {
         fs.renameSync(f.databasePath, path.join(f.base, '原书.db'))
         fs.copyFileSync(other.databasePath, f.databasePath)
         return assets.snapshot(request)
-      } }))).rejects.toThrow('PROJECT_MIGRATION_SOURCE_CHANGED')
+      } }))).rejects.toThrow('PORTABLE_EXPORT_SOURCE_CHANGED')
       expect(fs.existsSync(f.target)).toBe(false)
     })
 
@@ -628,7 +649,7 @@ describe('portable project export service', () => {
 
       await exportPortableProject(input(f))
 
-      expect(exportLog(warn)).toEqual([expect.stringContaining('PORTABLE_ASSET_MISSING')])
+      expect(exportLog(warn)).toEqual([expect.stringContaining('PORTABLE_EXPORT_AVATAR_DAMAGED')])
       await swap.expectNewAvatar()
     })
 
@@ -705,6 +726,114 @@ describe('portable project export service', () => {
       expect(fs.readdirSync(f.attemptParent)).toEqual([])
     })
 
+    it('角色头像文件不见了：报头像损坏，作者能在人物页重选（#702）', async () => {
+      const f = fixture()
+      seedProject(f)
+      const db = new Database(f.databasePath, { readonly: true })
+      const relativePath = db.prepare('SELECT relative_path FROM character_avatar_assets').pluck().get() as string
+      db.close()
+      fs.rmSync(path.join(f.storage, ...relativePath.split('/')))
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+      await expect(exportPortableProject(input(f))).rejects.toThrow('PORTABLE_EXPORT_AVATAR_DAMAGED')
+    })
+
+    it.each(['坏了', '不见了', '被写成超过单条上限的大文件'])('没归到任何角色的旧头像文件%s：照常导出，存档里没有它，恢复成功（#702）', async damage => {
+      archiveLimits.current.maxEntryBytes = 2 * 1024 * 1024
+      onTestFinished(() => { Object.assign(archiveLimits.current, archiveLimits.defaults) })
+      const f = fixture()
+      seedProject(f)
+      const db = new Database(f.databasePath)
+      db.exec(`INSERT INTO character_avatar_unresolved(record_id,disposition,source_reference,source_relative_path,
+        preserved_relative_path,content_hash,mime,byte_size,candidate_character_ids_json)
+        SELECT 'orphan-1','orphan','character-delete:'||character_id,relative_path,relative_path,content_hash,mime,byte_size,'[]'
+        FROM character_avatar_assets`)
+      db.exec('DELETE FROM character_avatar_assets')
+      const relativePath = db.prepare('SELECT preserved_relative_path FROM character_avatar_unresolved').pluck().get() as string
+      db.close()
+      const file = path.join(f.storage, ...relativePath.split('/'))
+      if (damage === '坏了') fs.writeFileSync(file, Buffer.alloc(fs.statSync(file).size, 0))
+      else if (damage === '不见了') fs.rmSync(file)
+      else fs.writeFileSync(file, Buffer.alloc(3 * 1024 * 1024, 1))
+
+      await exportPortableProject(input(f))
+
+      const unpacked = await extract(f)
+      expect(unpacked.manifest.entries.map(entry => entry.path)).not.toContain(relativePath)
+      const restoredRoot = path.join(f.base, 'restored-orphan')
+      await restorePortableProject({ archivePath: f.target, targetProjectRoot: restoredRoot })
+      expect(fs.existsSync(path.join(restoredRoot, '.ai-novel', ...relativePath.split('/')))).toBe(false)
+    })
+
+    it('作品目录里有系统自动生成的 desktop.ini、Thumbs.db、.DS_Store：照常导出，存档里没有它们，恢复成功（#702）', async () => {
+      const f = fixture()
+      prompt(f, '{"提示":"留着"}')
+      const systemFiles = ['desktop.ini', 'Thumbs.db', '.DS_Store']
+      for (const name of systemFiles) {
+        fs.writeFileSync(path.join(f.storage, name), '系统写的')
+        fs.writeFileSync(path.join(f.storage, 'prompts', name), '系统写的')
+      }
+
+      await exportPortableProject(input(f, createPortableProjectAssetProvider()))
+
+      const paths = (await extract(f)).manifest.entries.map(entry => entry.path)
+      expect(paths).toContain('prompts/章节.json')
+      expect(paths.filter(item => systemFiles.includes(path.posix.basename(item)))).toEqual([])
+      const restoredRoot = path.join(f.base, 'restored-system-files')
+      await restorePortableProject({ archivePath: f.target, targetProjectRoot: restoredRoot })
+      expect(fs.readFileSync(path.join(restoredRoot, '.ai-novel', 'prompts', '章节.json'), 'utf8')).toBe('{"提示":"留着"}')
+    })
+
+    it('作者建了和系统文件同名的文件夹：文件夹里的资料照常进存档，恢复后还在（#702）', async () => {
+      const f = fixture()
+      const skill = path.join(f.storage, 'skills', 'Thumbs.db', '技能.md')
+      fs.mkdirSync(path.dirname(skill), { recursive: true })
+      fs.writeFileSync(skill, '作者的技能')
+
+      await exportPortableProject(input(f, createPortableProjectAssetProvider()))
+
+      const restoredRoot = path.join(f.base, 'restored-system-named-folder')
+      await restorePortableProject({ archivePath: f.target, targetProjectRoot: restoredRoot })
+      expect(fs.readFileSync(path.join(restoredRoot, '.ai-novel', 'skills', 'Thumbs.db', '技能.md'), 'utf8')).toBe('作者的技能')
+    })
+
+    it.each([
+      ['直接恢复', false],
+      ['旧版恢复到一半留下小写、半角的文件夹，升级后再恢复到同一位置', true],
+    ])('恢复后作者的文件夹名一字不改：大写字母、全角字符都原样保留（%s，#702）', async (_case, resumeOldLeftover) => {
+      const f = fixture()
+      const folders = ['MyStyle', '第１卷']
+      for (const folder of folders) {
+        fs.mkdirSync(path.join(f.storage, 'skills', folder), { recursive: true })
+        fs.writeFileSync(path.join(f.storage, 'skills', folder, '技能.md'), folder)
+      }
+
+      await exportPortableProject(input(f, createPortableProjectAssetProvider()))
+
+      const restoredRoot = path.join(f.base, 'restored-folder-names')
+      if (resumeOldLeftover) {
+        await expect(restorePortableProject({ archivePath: f.target, targetProjectRoot: restoredRoot, __testHooks: {
+          afterTargetReserved: (_journal, target) => {
+            for (const folder of ['mystyle', '第1卷']) fs.mkdirSync(path.join(target, '.ai-novel', 'skills', folder), { recursive: true })
+            throw new Error('old-build-stopped')
+          },
+        } })).rejects.toThrow('old-build-stopped')
+      }
+      await restorePortableProject({ archivePath: f.target, targetProjectRoot: restoredRoot })
+      const skills = path.join(restoredRoot, '.ai-novel', 'skills')
+      expect(fs.readdirSync(skills).sort()).toEqual([...folders].sort())
+      for (const folder of folders) expect(fs.readFileSync(path.join(skills, folder, '技能.md'), 'utf8')).toBe(folder)
+    })
+
+    it.runIf(process.platform === 'win32')('Windows 上系统文件名大小写不同也照常导出（#702）', async () => {
+      const f = fixture()
+      for (const name of ['DESKTOP.INI', 'thumbs.db', '.ds_store']) fs.writeFileSync(path.join(f.storage, name), '系统写的')
+
+      await exportPortableProject(input(f, createPortableProjectAssetProvider()))
+
+      expect(fs.existsSync(f.target)).toBe(true)
+    })
+
     it('作者删掉一份技能文件：重来一次，存档里没有它', async () => {
       const f = fixture()
       prompt(f, '{"提示":"留着"}')
@@ -757,6 +886,26 @@ describe('portable project export service', () => {
       expect(fs.readdirSync(f.attemptParent)).toEqual([])
     })
 
+    it('两轮打包时资料都恰好被删：报资料有改动，不说不安全（#702）', async () => {
+      const f = fixture()
+      const file = prompt(f, '{"提示":"同步软件来回删"}')
+      vi.spyOn(console, 'warn').mockImplementation(() => {})
+      const lstatSync = fs.lstatSync.bind(fs) as (...args: unknown[]) => unknown
+      let packaging = false
+      vi.spyOn(fs, 'lstatSync').mockImplementation(((target: fs.PathLike, options?: { throwIfNoEntry?: boolean }) => {
+        if (!packaging || path.resolve(String(target)) !== path.resolve(file) || options?.throwIfNoEntry === false) return lstatSync(target, options)
+        packaging = false
+        fs.rmSync(file)
+        try { return lstatSync(target, options) }
+        finally { fs.writeFileSync(file, '{"提示":"同步软件来回删"}') }
+      }) as typeof fs.lstatSync)
+
+      await expect(exportPortableProject(input(f, createPortableProjectAssetProvider(), {
+        onProgress: phase => { packaging = phase === 'package' },
+      }))).rejects.toThrow('PORTABLE_EXPORT_SOURCE_CHANGED')
+      expect(fs.existsSync(f.target)).toBe(false)
+    })
+
     it('打包前资料被换成指向项目外文件的硬链接（字节相同）：拒绝导出', async () => {
       const f = fixture()
       const file = prompt(f, '{"提示":"作者自己的"}')
@@ -769,6 +918,14 @@ describe('portable project export service', () => {
         fs.rmSync(file)
         fs.linkSync(outside, file)
       } } }))).rejects.toThrow('PORTABLE_ASSET_UNSAFE')
+      expect(fs.existsSync(f.target)).toBe(false)
+    })
+
+    it('作品的 project.json 另有硬链接：拒绝导出，报文件不安全', async () => {
+      const f = fixture()
+      fs.linkSync(path.join(f.storage, 'project.json'), path.join(f.base, '项目外.json'))
+
+      await expect(exportPortableProject(input(f))).rejects.toThrow('PORTABLE_ASSET_UNSAFE')
       expect(fs.existsSync(f.target)).toBe(false)
     })
 
@@ -922,7 +1079,7 @@ describe('portable project export service', () => {
     it('目标文件已存在', async () => {
       const f = fixture()
       fs.writeFileSync(f.target, '作者原有的文件')
-      await expectSingleRun(f, {}, 'PORTABLE_ARCHIVE_TARGET_EXISTS', 1)
+      await expectSingleRun(f, {}, 'PORTABLE_ARCHIVE_TARGET_EXISTS', 0)
       expect(fs.readFileSync(f.target, 'utf8')).toBe('作者原有的文件')
     })
 
@@ -966,7 +1123,7 @@ describe('portable project export service', () => {
         fs.copyFileSync(other.databasePath, f.databasePath)
       })
 
-      try { await expect(exportPortableProject(input(f))).rejects.toThrow('PROJECT_MIGRATION_SOURCE_CHANGED') }
+      try { await expect(exportPortableProject(input(f))).rejects.toThrow('PORTABLE_EXPORT_SOURCE_CHANGED') }
       finally { gateRequests.onRequest = undefined }
       await gate.held
       expect(fs.existsSync(f.target)).toBe(false)
@@ -990,7 +1147,7 @@ describe('portable project export service', () => {
         }) as typeof fs.lstatSync)
       })
 
-      try { await expect(exportPortableProject(input(f))).rejects.toThrow('PROJECT_MIGRATION_SOURCE_CHANGED') }
+      try { await expect(exportPortableProject(input(f))).rejects.toThrow('PORTABLE_EXPORT_SOURCE_CHANGED') }
       finally { gateRequests.onRequest = undefined }
       await gate.held
       expect(fs.existsSync(f.target)).toBe(false)
@@ -1102,19 +1259,41 @@ describe('portable project export service', () => {
 
   it.each(['character-delete', 'runtime-replace', 'runtime-remove'])('exports %s avatar provenance with its retained asset', async provenance => {
     const f = fixture()
-    seedProject(f)
+    const { avatar } = seedProject(f)
     const db = new Database(f.databasePath)
     db.exec(`INSERT INTO character_avatar_unresolved(record_id,disposition,source_reference,source_relative_path,
       preserved_relative_path,content_hash,mime,byte_size,candidate_character_ids_json)
       SELECT 'orphan-1','orphan','${provenance}:'||character_id,relative_path,relative_path,content_hash,mime,byte_size,'[]'
       FROM character_avatar_assets`)
+    const relativePath = db.prepare('SELECT preserved_relative_path FROM character_avatar_unresolved').pluck().get() as string
     db.exec('DELETE FROM character_avatar_assets'); db.close()
     await exportPortableProject(input(f))
     const restoredRoot = path.join(f.base, 'restored-avatar')
     await restorePortableProject({ archivePath: f.target, targetProjectRoot: restoredRoot })
+    expect(fs.readFileSync(path.join(restoredRoot, '.ai-novel', ...relativePath.split('/')))).toEqual(avatar)
     const restored = new Database(path.join(restoredRoot, '.ai-novel', 'project.db'), { readonly: true })
     try { expect(restored.prepare('SELECT source_reference FROM character_avatar_unresolved').pluck().get()).toMatch(new RegExp(`^${provenance}:`)) }
     finally { restored.close() }
+  })
+
+  it('导出再导入带第 3 版复验收据的项目，收据版本和保存结果不变（#1192 第 3 项）', async () => {
+    const f = fixture(), seeded = seedMergedCycle(f, {}, undefined, { recheckReportVersion: 2, recheckReceiptVersion: 3 })
+    await exportPortableProject(input(f))
+    const targetRoot = path.join(f.base, 'restored-recheck-v3')
+    await restorePortableProject({ archivePath: f.target, targetProjectRoot: targetRoot })
+    const restored = new Database(path.join(targetRoot, '.ai-novel', 'project.db'), { readonly: true })
+    try {
+      const usage = JSON.parse(restored.prepare("SELECT usage_receipt_json FROM generation_attempts WHERE attempt_id='attempt-recheck'")
+        .pluck().get() as string)
+      expect(usage.reviewCycleRecheck.version).toBe(3)
+      expect(verifyM03ReviewCycle(restored)).toBe(true)
+      const runs = new GenerationRunRepository(() => restored), run = runs.get('run-recheck')
+      const scope = { projectId: run.binding.projectId, epoch: run.binding.epoch }
+      const saved = new ReviewRevisionGeneration(restored, runs, scope, () => {}).commitReview({ contextId: 'saved-replay',
+        handle: { ...scope, rootActionId: run.rootActionId, runId: run.runId }, artifact: usage.reviewRevisionEffect.artifact },
+      () => { throw new Error('SAVED_REPLAY_MUST_NOT_RESUME') })
+      expect(saved.content).toBe(seeded.recheckBody)
+    } finally { restored.close() }
   })
 
   it.each([1, 2] as const)('roundtrips a wrapped recheck with report derivation v%i and unchanged saved ACK', async version => {
@@ -1220,19 +1399,30 @@ describe('portable project export service', () => {
     expect(fs.existsSync(f.target)).toBe(false)
   })
 
-  it.each([
+  const configSecrets = [
     ['secretRef', 'private-credential-sentinel'],
     ['machinePath', 'C:\\Users\\EthanQ\\private-machine-sentinel'],
-  ])('fails closed for a merged cycle context containing %s', async (key, sentinel) => {
+    ['text', 'private-credential-sentinel'],
+  ] as const
+
+  it.each(configSecrets)('seals saved proofs, so a %s hidden in their config never reaches the archive', async (key, sentinel) => {
     const f = fixture()
     seedMergedCycle(f, { [key]: sentinel })
-    await expect(exportPortableProject(input(f))).rejects.toMatchObject({ code: 'PORTABLE_UNSAFE_PROJECTION' })
-    expect(fs.existsSync(f.target)).toBe(false)
+    await exportPortableProject(input(f))
+    const targetRoot = path.join(f.base, 'restored-sealed')
+    await restorePortableProject({ archivePath: f.target, targetProjectRoot: targetRoot })
+    const restored = fs.readFileSync(path.join(targetRoot, '.ai-novel', 'project.db'))
+    expect(restored.includes(Buffer.from(sentinel.split('\\').at(-1)!))).toBe(false)
   })
 
-  it('rejects a secret hidden in the wrong config field while the source cycle remains valid', async () => {
+  it.each(configSecrets)('fails closed for an unsaved run whose v1 context config contains %s', async (key, sentinel) => {
     const f = fixture()
-    seedMergedCycle(f, { text: 'private-credential-sentinel' })
+    seedMergedCycle(f, { [key]: sentinel })
+    const db = new Database(f.databasePath)
+    try {
+      db.prepare(`INSERT INTO generation_runs(run_id,root_action_id,binding_json,status,created_at_ms,open_key)
+        SELECT 'run-unsaved',root_action_id,binding_json,status,3,'open-unsaved' FROM generation_runs WHERE run_id='run-review'`).run()
+    } finally { db.close() }
     await expect(exportPortableProject(input(f))).rejects.toMatchObject({ code: 'PORTABLE_UNSAFE_PROJECTION' })
     expect(fs.existsSync(f.target)).toBe(false)
   })
@@ -1258,7 +1448,7 @@ describe('portable project export service', () => {
       const unpacked = await extractPortableProjectArchive({ archivePath: f.archivePath, stagingParentPath: extractParent })
       expect(unpacked.manifest.entries.map(entry => entry.path)).toEqual(expect.arrayContaining([
         'project.db', 'portable-runtime-freeze.json', '.ai-novel/portable-transfer-authority.json',
-        'portable-knowledge-source.json', 'prompts/draft.json', 'skills/roundtrip/SKILL.md',
+        'portable-knowledge-source.json', 'prompts/draft.zh-CN.json', 'skills/roundtrip/SKILL.md',
         'writing-skills.json', 'partial_arch/history.json', expect.stringMatching(/^avatars\//u),
       ]))
       const portable = new Database(path.join(unpacked.stagingPath, 'project.db'), { readonly: true })
@@ -1409,7 +1599,7 @@ describe('portable project export service', () => {
       originProjectId: f.projectId,
       snapshotGeneration: 'generation-test-1',
       requiresRuntimeFreezeGuard: true,
-      sourceEvidence: { schemaVersion: 11, tableCount: 55, fieldCount: 521 },
+      sourceEvidence: { schemaVersion: 13, tableCount: 55, fieldCount: 525 },
     })
     expect(contextCalls).toEqual(['lease-current', 'lease-current', 'lease-current'])
     expect(fs.readFileSync(f.databasePath)).toEqual(before)
@@ -1436,7 +1626,7 @@ describe('portable project export service', () => {
     })
     const portable = new Database(path.join(unpacked.stagingPath, 'project.db'), { readonly: true })
     try {
-      expect(portable.pragma('user_version', { simple: true })).toBe(11)
+      expect(portable.pragma('user_version', { simple: true })).toBe(13)
       expect(portable.prepare('SELECT COUNT(*) FROM review_cycle_merges').pluck().get()).toBe(0)
       expect(portable.prepare('SELECT body FROM contents WHERE id=1').pluck().get()).toBe(seeded.body)
       expect(portable.prepare('SELECT relation FROM character_relationships').pluck().get()).toBe('盟友')
@@ -1469,20 +1659,47 @@ describe('portable project export service', () => {
     const before = fs.readFileSync(f.databasePath)
 
     const receipt = await exportPortableProject(input(f))
-    expect(receipt.sourceEvidence).toMatchObject({ schemaVersion: 11, tableCount: 55, fieldCount: 522 })
+    expect(receipt.sourceEvidence).toMatchObject({ schemaVersion: 13, tableCount: 55, fieldCount: 526 })
     const targetProjectRoot = path.join(f.base, 'restored-donor')
     await restorePortableProject({ archivePath: f.target, targetProjectRoot })
 
     const restoredStorage = path.join(targetProjectRoot, '.ai-novel')
     const restored = new Database(path.join(restoredStorage, 'project.db'), { readonly: true })
     try {
-      expect(restored.pragma('user_version', { simple: true })).toBe(11)
+      expect(restored.pragma('user_version', { simple: true })).toBe(13)
       expect(restored.prepare('SELECT avatar FROM characters').pluck().all()).toEqual(['', ''])
       expect(restored.prepare('SELECT body FROM contents WHERE id=1').pluck().get()).toBe(seeded.body)
       const avatarPath = restored.prepare('SELECT relative_path FROM character_avatar_assets').pluck().get() as string
       expect(fs.readFileSync(path.join(restoredStorage, avatarPath))).toEqual(seeded.avatar)
     } finally { restored.close() }
     expect(fs.readFileSync(f.databasePath)).toEqual(before)
+  })
+
+  it('restores the four chapter bridge fields of blueprints and recovery sources exactly', async () => {
+    const f = fixture()
+    seedProject(f)
+    const bridge = { startState: '林舟刚逃出地牢', endState: '两人在渡口会合', mustAvoid: '不要揭示苏晚的身份', povCharacter: '林澈' }
+    const db = new Database(f.databasePath)
+    try {
+      db.prepare(`INSERT INTO blueprints(chapter_number,title,start_state,end_state,must_avoid,pov_character) VALUES(2,'第二章',?,?,?,?)`)
+        .run(bridge.startState, bridge.endState, bridge.mustAvoid, bridge.povCharacter)
+      const sourceSnapshot = JSON.stringify({
+        chapterNumber: 2, title: '第二章', role: '推进', purpose: '追踪', keyEvents: '发现线索', characters: ['林澈'], ...bridge,
+      })
+      db.prepare("UPDATE recovery_candidates SET source_snapshot=?, source_hash=? WHERE candidate_id='candidate-1'").run(sourceSnapshot, hash(sourceSnapshot))
+    } finally { db.close() }
+
+    await exportPortableProject(input(f))
+    const targetProjectRoot = path.join(f.base, 'restored-bridge')
+    await restorePortableProject({ archivePath: f.target, targetProjectRoot })
+
+    const restored = new Database(path.join(targetProjectRoot, '.ai-novel', 'project.db'), { readonly: true })
+    try {
+      expect(restored.prepare('SELECT start_state,end_state,must_avoid,pov_character FROM blueprints WHERE chapter_number=2').get())
+        .toEqual({ start_state: bridge.startState, end_state: bridge.endState, must_avoid: bridge.mustAvoid, pov_character: bridge.povCharacter })
+      expect(JSON.parse(restored.prepare("SELECT source_snapshot FROM recovery_candidates WHERE candidate_id='candidate-1'").pluck().get() as string))
+        .toMatchObject(bridge)
+    } finally { restored.close() }
   })
 
   it('never carries X values, secretRef, raw sensitive receipts or their digests while preserving author path-like text bytes', async () => {
@@ -1550,7 +1767,7 @@ describe('portable project export service', () => {
       character_id,asset_revision,relative_path,content_hash,mime,byte_size,source_reference
     ) VALUES(?,1,'avatars/missing.png',?,'image/png',32,'missing.png')`).run(characterId, 'a'.repeat(64))
     missingDb.close()
-    await expect(exportPortableProject(input(missing))).rejects.toThrow('PORTABLE_ASSET_MISSING')
+    await expect(exportPortableProject(input(missing))).rejects.toThrow('PORTABLE_EXPORT_AVATAR_DAMAGED')
     expect(fs.existsSync(missing.target)).toBe(false)
   })
 
@@ -1574,7 +1791,6 @@ describe('portable project export service', () => {
     expect(fs.existsSync(f.target)).toBe(false)
   })
 
-  // 依据维护者 2026-11-19 原话：「目标是生成的内容可以被正确导出就可以了」。
   it.each(['afterPortableDatabaseCreated', 'afterArchiveBuilt'] as const)(
     '导出期间（%s）写库：导出照常成功，存档里的库是快照那一刻的', async (hook) => {
       const f = fixture()
@@ -1678,14 +1894,14 @@ describe('写稿时冻结的线索任务跟着便携副本走（#623 后续）',
     } finally { db.close() }
   }
 
-  function reviewGoals(databasePath: string, draftId: number): ReturnType<typeof captureReviewRevisionContext>['frozenGoals'] {
+  function reviewGoals(databasePath: string, draftId: number): ReturnType<typeof captureReviewRevisionContext>['materials']['frozenGoals'] {
     const db = new Database(databasePath)
     try {
       const draft = db.prepare('SELECT d.chapter_number AS chapterNumber,d.version,d.status,c.body FROM drafts d JOIN contents c ON c.id=d.content_id WHERE d.id=?')
         .get(draftId) as { chapterNumber: number; version: number; status: 'draft'; body: string }
       return captureReviewRevisionContext(db, { operation: 'review-chapter', draftId, authorInputs: [], uiLocale: 'zh-CN',
         expectedDraft: { chapterNumber: draft.chapterNumber, version: draft.version, status: draft.status, contentHash: textHash(draft.body) } },
-      'project').frozenGoals
+      'project').materials.frozenGoals
     } finally { db.close() }
   }
 
@@ -1883,7 +2099,6 @@ it('导出再恢复，设定细则的 AI 来源标记照样带上', async () => 
 describe('存档导入仍跑全书审修循环校验（#702）', () => {
   const REVIEW_PROOF = "json_extract(usage_receipt_json,'$.reviewRevisionEffect.kind')='review'"
 
-  /** 改了包里的库就要重签转移凭据，否则导入在 M03 之前就因凭据不符被拒。 */
   async function rewriteArchiveDatabase(f: Fixture, change: (db: import('better-sqlite3').Database) => void): Promise<string> {
     const unpackParent = path.join(f.base, `variant-${randomUUID()}`)
     fs.mkdirSync(unpackParent)
@@ -1954,8 +2169,6 @@ describe('修稿续写过一次的审修循环照样能导出（#702）', () => 
     coverage: { required: included.length, included: included.length, complete: true }, included, omitted: [],
   })
 
-  // 走真实的审修 owner，保证续写分段的落库形态与线上一致。
-  // failedFirst：修稿首个请求失败且没有结束原因，作者重试；返回修稿各段的尝试编号。
   async function seedOwnerCycle(f: Fixture, segments: 1 | 2, failedFirst = false): Promise<{ attemptIds: string[]; revised: string }> {
     initProjectDatabase(f.root)
     const db = getProjectDb()!
@@ -2093,5 +2306,42 @@ describe('修稿续写过一次的审修循环照样能导出（#702）', () => 
       expect(projected).not.toBeNull()
       expect(JSON.parse(projected!)).toEqual({ artifactIdentity: original.artifactIdentity, result: { finishReason: 'length' } })
     } finally { portable.close() }
+  })
+})
+
+describe('导出到 ReFS 卷：硬链接解析成另一条链接的名字（#1014）', () => {
+  it.each(['existing', 'created'] as const)('导出位置只留导出文件，存档完整（realpath 报 %s 那条链接）', async reports => {
+    const f = fixture()
+    const exportDirectory = path.join(f.base, '导出位置')
+    fs.mkdirSync(exportDirectory)
+    const targetArchivePath = path.join(exportDirectory, 'backup.ainovel')
+    const restore = withReFsHardLinkNames(reports)
+    let receipt: Awaited<ReturnType<typeof exportPortableProject>>
+    try {
+      receipt = await exportPortableProject(input(f, provider([providedFile('knowledge/世界观.txt', '城门只在雨夜开启。', 'knowledge-source')]), {
+        attemptParentPath: exportDirectory,
+        targetArchivePath,
+      }))
+    } finally { restore() }
+    expect(fs.readdirSync(exportDirectory)).toEqual(['backup.ainovel'])
+    expect(receipt.targetSha256).toBe(hash(fs.readFileSync(targetArchivePath)))
+    const unpacked = await extractPortableProjectArchive({ archivePath: targetArchivePath, stagingParentPath: f.extractParent })
+    expect(fs.readFileSync(path.join(unpacked.stagingPath, 'knowledge', '世界观.txt'), 'utf8')).toBe('城门只在雨夜开启。')
+    for (const entry of unpacked.manifest.entries) {
+      const bytes = fs.readFileSync(path.join(unpacked.stagingPath, ...entry.path.split('/')))
+      expect({ path: entry.path, byteSize: bytes.length, sha256: hash(bytes) }).toEqual({ path: entry.path, byteSize: entry.byteSize, sha256: entry.sha256 })
+    }
+  })
+
+  it('发布后的存档解析到无关文件：仍按无效拒绝', async () => {
+    const f = fixture()
+    const realpath = fs.realpathSync.native
+    const target = path.resolve(f.target)
+    const spy = vi.spyOn(fs.realpathSync, 'native').mockImplementation(((file: fs.PathLike, options?: unknown) =>
+      path.resolve(String(file)) === target ? realpath(f.databasePath) : realpath(file, options as fs.EncodingOption)
+    ) as typeof fs.realpathSync.native)
+    try {
+      await expect(exportPortableProject(input(f))).rejects.toThrow('PORTABLE_ARCHIVE_INVALID')
+    } finally { spy.mockRestore() }
   })
 })

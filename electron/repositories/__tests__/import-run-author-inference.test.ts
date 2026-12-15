@@ -38,7 +38,7 @@ function globalFacts(): ImportGlobalFactsRequest {
     expectedRosterRevision: 0,
     core: {
       genre: '悬疑', subGenre: '本格', targetAudience: '成人', totalChapters: 3, wordsPerChapter: 2400,
-      plotStructure: 'three_act', narrativePov: 'first_person', goldenFinger: '过目不忘', globalGuidance: '克制',
+      plotStructure: 'heros_journey', narrativePov: 'first_person', goldenFinger: '过目不忘', globalGuidance: '克制',
       coreOutline: '侦探追查旧案', worldSetting: '民国上海', protagonistProfile: '沈默，前巡捕',
       premise: '旧案重启', worldbuilding: '租界与华界', synopsis: '三章查清真相',
     },
@@ -76,7 +76,6 @@ function prepareAuthorRun(authorInference: boolean, runId = RUN_ID) {
   return { preview, prepared }
 }
 
-/** 作者原稿已定稿后，把运行推到某个反推阶段。 */
 function authorRunAt(stage: 'global' | 'style' | 'blueprints'): ImportRunExecutionLease {
   const { preview } = prepareAuthorRun(true)
   const execution = ImportRunRepository.startOrResume(RUN_ID, 'author-inference-runner').execution
@@ -132,6 +131,34 @@ describe('作者原稿运行的反推阶段', () => {
     })
     expect(ImportRunRepository.getEffectReceipt(RUN_ID, 'global', 'done')).toMatchObject({ state: 'committed' })
     expect(ImportRunRepository.getEffectReceipt(RUN_ID, 'author-commit', 'done')).toMatchObject({ state: 'committed' })
+  })
+
+  it('总章数、每章字数、故事结构、叙事视角仍是新建项目的默认值时补上反推值', () => {
+    const execution = authorRunAt('global')
+
+    commitGlobal(execution)
+
+    expect(ProjectCoreRepository.get()).toMatchObject({
+      totalChapters: 3, wordsPerChapter: 2400, plotStructure: 'heros_journey', narrativePov: 'first_person',
+    })
+  })
+
+  it('作者设过的总章数、每章字数、故事结构、叙事视角不动，不同的进建议，总章数不建议', () => {
+    ProjectCoreRepository.update({ totalChapters: 50, wordsPerChapter: 2000, plotStructure: 'freeform', narrativePov: 'multi_pov' })
+    const execution = authorRunAt('global')
+
+    const committed = commitGlobal(execution)
+
+    expect(ProjectCoreRepository.get()).toMatchObject({
+      totalChapters: 50, wordsPerChapter: 2000, plotStructure: 'freeform', narrativePov: 'multi_pov',
+    })
+    const suggestions = (committed.receipt.effectReceipt as { suggestions: Array<{ field: string }> }).suggestions
+    expect(suggestions.filter(item => ['totalChapters', 'wordsPerChapter', 'plotStructure', 'narrativePov'].includes(item.field)))
+      .toEqual([
+        { field: 'wordsPerChapter', current: 2000, inferred: 2400 },
+        { field: 'plotStructure', current: 'freeform', inferred: 'heros_journey' },
+        { field: 'narrativePov', current: 'multi_pov', inferred: 'first_person' },
+      ])
   })
 
   it('文风只在为空时写入，已有文风保留并进建议', () => {

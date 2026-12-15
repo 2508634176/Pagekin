@@ -10,7 +10,6 @@ export interface BlueprintCharacterCandidateSource {
   relationshipHints?: unknown
 }
 
-/** Stage the exact durable directory operation. Renderer names never authorize roster writes. */
 export async function syncBlueprintCharacterCandidates(
   _blueprints: readonly BlueprintCharacterCandidateSource[],
   _expectedProjectPath: string,

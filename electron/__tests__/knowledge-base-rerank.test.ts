@@ -52,7 +52,6 @@ describe('writing knowledge snapshot ranking', () => {
     snapshot.items.forEach((item, index) => expect(item).toMatchObject(expected[index]!))
   })
 
-  // 默认关闭自动复用的原因见 src/shared/rerank-config.ts 的 AUTO_REUSE_EMBEDDING（#632）。
   it('keeps the same five passages without a rerank request when only a SiliconFlow retrieval profile is saved', async () => {
     const expected = await masterTopFive()
     const config = resolveRerankConfig({ defaultRerankModelId: undefined, models: [], embedding: { ...MODEL, apiKey: 'sk-fake-embedding' } })

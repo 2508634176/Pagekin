@@ -3,13 +3,15 @@ import type { NovelConfig } from '../../shared/ipc-channels'
 import type { ProjectCoreData } from '../../../electron/repositories/project-core-repository'
 import type { ImportFillField, ImportFillSuggestion } from '../../shared/import-fill-empty'
 import { ipc } from '../ipc-client'
+import { specificWriteFailure } from '../specific-write-failure'
+import { authorError } from '../../i18n/app-errors'
+import { currentInterfaceLocale } from '../../stores/locale-store'
 import { useProjectStore } from '../../stores/project-store'
 import { useEditorStore } from '../../stores/editor-store'
 import { createProjectArchTabId, shouldSyncProjectArchTab } from '../../components/editor/arch-file-refresh-policy'
 import { isProjectSessionCurrent } from '../../components/project-session-gate'
 import { globalEventBus } from '../../shared/event-bus'
 
-/** 补空导入在 global、style 两个阶段的收据里记下建议。 */
 const SUGGESTION_STAGES = ['global', 'style'] as const
 
 function normalized(value: unknown): unknown {
@@ -21,7 +23,6 @@ function suggestionsOf(effectReceipt: unknown): ImportFillSuggestion[] {
   return receipt?.mode === 'fill-empty' && Array.isArray(receipt.suggestions) ? receipt.suggestions : []
 }
 
-/** 还没采用的建议：当前设定已经等于反推值的（采用过，或作者自己改成了一样的）不再列出。 */
 export async function loadPendingImportSuggestions(
   runId: string,
   session: ProjectSessionContext,
@@ -39,7 +40,6 @@ export async function loadPendingImportSuggestions(
     .filter(item => item.current !== item.inferred)
 }
 
-/** 项目库里与小说设定对应的字段。 */
 export function configFieldsFromCore(core: ProjectCoreData): Partial<NovelConfig> {
   return {
     genre: core.genre,
@@ -60,10 +60,6 @@ export function configFieldsFromCore(core: ProjectCoreData): Partial<NovelConfig
 
 const ARCH_FIELDS = ['premise', 'worldbuilding', 'synopsis'] as const
 
-/**
- * 采用了架构建议：已打开的标签里没改过的显示库里的新内容并算已保存，有未保存改动的保持作者草稿；
- * 再通知架构页与流程脊重读。
- */
 function publishAdoptedArchitecture(core: ProjectCoreData, fields: ReadonlySet<string>, session: ProjectSessionContext, runId: string): void {
   const store = useEditorStore.getState()
   for (const field of ARCH_FIELDS) {
@@ -79,10 +75,6 @@ function publishAdoptedArchitecture(core: ProjectCoreData, fields: ReadonlySet<s
   }
 }
 
-/**
- * 把选中的建议一次写进项目设定。采用的几项按库里的值显示并算已保存；
- * 点击之后作者又改过的项保留界面上的值并仍算未保存，设定页里其他还没保存的改动也保持原样。
- */
 export async function adoptImportSuggestions(
   items: readonly ImportFillSuggestion[],
   session: ProjectSessionContext,
@@ -92,7 +84,7 @@ export async function adoptImportSuggestions(
   const atClick = useProjectStore.getState().currentProject?.novelConfig
   const patch = Object.fromEntries(items.map(item => [item.field, item.inferred])) as Partial<Record<ImportFillField, string | number>>
   const result = await ipc.invokeWithProjectSession(session, 'db:project-core-update', patch as Partial<ProjectCoreData>, projectPath)
-  if (!result.success) throw new Error(result.error || 'PROJECT_CORE_UPDATE_FAILED')
+  if (!result.success) throw authorError(currentInterfaceLocale(), specificWriteFailure(result) ?? { code: 'PROJECT_CORE_UPDATE_FAILED' })
   const core = await ipc.invokeWithProjectSession(session, 'db:project-core-get', projectPath)
   if (core) {
     const keys = new Set<string>(items.map(item => item.field === 'narrativePov' ? 'narrativePOV' : item.field))
@@ -106,6 +98,4 @@ export async function adoptImportSuggestions(
     publish(adopted.filter(editedSinceClick), 'current')
     if (isProjectSessionCurrent(session)) publishAdoptedArchitecture(core, new Set(items.map(item => item.field)), session, runId)
   }
-  // 设定已经写进库；文件树只影响架构文件的显示，刷新失败等下次打开时再读。
-  await useProjectStore.getState().refreshFileTree(projectPath, undefined, session).catch(() => undefined)
 }

@@ -7,8 +7,8 @@ import {
 
 describe('official homepage renderer contract', () => {
   it('keeps the only trusted destination fixed and exposes localized failure copy', () => {
-    expect(OFFICIAL_HOMEPAGE_URL).toBe('https://github.com/EthanYoQ/AI-Novel-Writer')
-    expect(getOfficialHomepageOpenError('zh-CN')).toBe('无法打开官方主页，请稍后重试。')
-    expect(getOfficialHomepageOpenError('en-US')).toBe('Unable to open the official homepage. Please try again later.')
+    expect(OFFICIAL_HOMEPAGE_URL).toBe('https://github.com/EthanYoQ/Pagekin')
+    expect(getOfficialHomepageOpenError('zh-CN')).toBe('无法打开书童的 GitHub 页面，请稍后重试。')
+    expect(getOfficialHomepageOpenError('en-US')).toBe('Unable to open Pagekin on GitHub. Please try again later.')
   })
 })

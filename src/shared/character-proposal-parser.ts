@@ -3,6 +3,7 @@ import { stripDraftThinkingTags as stripThinkingTags } from './draft-visible-tex
 import { StructuredContractDiagnostic } from './structured-contract-diagnostic'
 import { CHARACTER_ROLES } from './character-role'
 import type { CharacterProposalItem } from './character-proposal'
+import { parseJsonOrUndefined } from './ignore-failure'
 
 export interface CharacterProposalArtifact { artifactId: string; text: string }
 export type ArchitectureDerivationVersion = 1 | 2
@@ -12,7 +13,6 @@ function uniqueKeys(keys: readonly string[]): void {
   if (keys.some(key => !key.trim()) || new Set(keys).size !== keys.length) throw new Error('CHARACTER_PROPOSAL_KEYS_INVALID')
 }
 
-/** The caller proves ledger ownership/currentness. This parser proves source-local coverage only. */
 export function parseArchitectureCharacterProposal(input: {
   manifest: CharacterProposalArtifact; details: readonly CharacterProposalArtifact[]
 }, version: ArchitectureDerivationVersion = 2): ParsedProposal[] {
@@ -85,7 +85,6 @@ export interface CharacterDetailOutput extends Omit<CharacterRosterEntry, 'relat
 }
 
 const MIN_CHARACTER_SLOTS = 3
-const MAX_CHARACTER_SLOTS = 8
 export const CHARACTER_DETAIL_DESCRIPTION_MAX_CHARS = 120
 export const CHARACTER_STATE_TEXT_MAX_CHARS = 80
 export const CHARACTER_DETAIL_DESCRIPTION_FIELDS = [
@@ -124,7 +123,6 @@ function findCompleteJsonObjectEnd(source: string, start: number): number | unde
   return undefined
 }
 
-/** Review generation skips whole arrays instead of selecting their inner objects; character defaults stay unchanged. */
 // i18n-exempt: 调用方 catch 后改走重建或给出按语言的说明，不显示这条原文
 export function extractSingleCompleteJsonObject(content: string, excludeArrayRoots = false): string {
   const source = stripThinkingTags(content).trim()
@@ -139,14 +137,7 @@ export function extractSingleCompleteJsonObject(content: string, excludeArrayRoo
     if (end === undefined) throw new Error('AI 返回包含截断 JSON 对象片段')
 
     const candidate = source.slice(start, end + 1)
-    let parsed: unknown
-    try {
-      parsed = JSON.parse(candidate)
-    } catch {
-      // Keep scanning for the one complete JSON object; malformed candidates
-      // are not repaired or accepted.
-    }
-    if (isRecord(parsed)) candidates.push(candidate)
+    if (isRecord(parseJsonOrUndefined(candidate, 'malformed JSON candidate in character proposal'))) candidates.push(candidate)
     searchFrom = end + 1
   }
 
@@ -160,9 +151,7 @@ export function decodeCharacterIdentityManifest(content: string): CharacterIdent
   const parsed = JSON.parse(extractSingleCompleteJsonObject(content)) as { slots?: unknown }
   if (!Array.isArray(parsed.slots)) throw new Error('角色身份清单缺少 slots')
   if (Object.keys(parsed).some(key => key !== 'slots')) throw new Error('角色身份清单包含未知字段')
-  if (parsed.slots.length < MIN_CHARACTER_SLOTS || parsed.slots.length > MAX_CHARACTER_SLOTS) {
-    throw new Error(`角色身份清单必须包含 ${MIN_CHARACTER_SLOTS}–${MAX_CHARACTER_SLOTS} 个角色`)
-  }
+  if (parsed.slots.length < MIN_CHARACTER_SLOTS) throw new Error(`角色身份清单至少要有 ${MIN_CHARACTER_SLOTS} 个角色`)
   const slots = parsed.slots.map((candidate, index) => {
     if (!isRecord(candidate)) throw new Error(`角色身份清单第 ${index + 1} 项无效`)
     if (Object.keys(candidate).some(key => !['slotId', 'name', 'role', 'narrativeDuty', 'relations'].includes(key))) {
@@ -378,8 +367,6 @@ export function decodeCharacterDetails(content: string, version: ArchitectureDer
         ...candidate.currentState,
         keyItems: normalizeDetailStringList(candidate.currentState.keyItems, '、'),
         recentEvents: normalizeDetailStringList(candidate.currentState.recentEvents, '；'),
-        // Architecture generation describes the pre-chapter baseline. A
-        // model-supplied future chapter must never become persisted fact.
         updatedAtChapter: 0,
       }
       for (const field of CHARACTER_STATE_TEXT_FIELDS) {

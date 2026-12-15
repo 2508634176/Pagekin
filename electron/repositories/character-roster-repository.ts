@@ -21,7 +21,7 @@ import { getProjectDb } from '../database'
 import { CharacterRepository, hasCharacterIdentitySchema, type CharacterData } from './character-repository'
 import { insertCharacterRelationship } from './character-continuity-repository'
 import { ensureCharacterRosterSchema } from './character-roster-schema'
-import { CHARACTER_ROLE_LABELS, normalizeCharacterRole } from '../../src/shared/character-role'
+import { CHARACTER_ROLE_LABELS } from '../../src/shared/character-role'
 import { DEFAULT_WRITING_LANGUAGE, type WritingLanguage } from '../../src/shared/writing-language'
 import { ProjectCoreRepository } from './project-core-repository'
 
@@ -56,7 +56,6 @@ function requiredText(value: unknown): string {
   return value.trim()
 }
 
-/** Only fields whose domain explicitly permits numeric scalar expression use this normalizer. */
 function requiredTextOrFiniteNumber(value: unknown): string {
   if (typeof value === 'number' && Number.isFinite(value)) return String(value)
   return requiredText(value)
@@ -119,7 +118,6 @@ function normalizeState(value: unknown): CharacterRosterCharacterState | undefin
     if (Object.hasOwn(rawProvenance, field)) {
       provenance[field] = normalizeFieldProvenance(rawProvenance[field])
     } else if (normalizedValue) {
-      // Pre-v2 and non-manual generation values stay visible but never become author facts.
       provenance[field] = { kind: 'legacy' }
     }
   }
@@ -206,7 +204,6 @@ export function validateLegacyRosterCandidate(value: unknown): CharacterRosterEn
   return entries
 }
 
-/** Shared scalar validation; the author boundary validates relationships by ID separately. */
 export function normalizeAuthorRosterEntry(value: unknown): CharacterRosterEntry {
   if (!isObject(value)) throw new Error('CHARACTER_AUTHOR_ENTRY_INVALID')
   return normalizeEntry({ ...value, relationships: [] }, true)
@@ -223,12 +220,6 @@ function canonicalEntries(entries: CharacterRosterEntry[]): CharacterRosterEntry
     .sort((left, right) => compareText(left.name, right.name))
 }
 
-/**
- * 稳定身份规范化：以 characterId、关系目标 targetCharacterId 为排序主键。
- * 重名角色不会因为显示名相同而互相折叠，关系从同名目标 A 改指向同名目标 B
- * 也会产生不同序列。只用于身份 schema 项目的公开事实哈希，旧项目仍走
- * canonicalEntries 的姓名版本，保证既有 ready 项目的持久哈希不变。
- */
 function canonicalIdentityEntries(entries: CharacterRosterEntry[]): CharacterRosterEntry[] {
   return [...entries]
     .map(entry => ({
@@ -271,7 +262,7 @@ function entryFromCharacter(character: CharacterData): CharacterRosterEntry {
     : []
   return {
     name: character.name,
-    role: normalizeCharacterRole(character.role),
+    role: character.role,
     gender: character.gender,
     age: character.age,
     appearance: character.appearance,
@@ -295,10 +286,6 @@ function fullFactHash(entries: CharacterRosterEntry[]): string {
   return hashText(JSON.stringify(canonicalEntries(entries)))
 }
 
-/**
- * 公开事实哈希。身份 schema 项目从带稳定 ID 的事实派生，因此角色改名、
- * 同名目标重指向都会改变它；旧项目保持 meta.fact_hash 的姓名版本不变。
- */
 function fullIdentityFactHash(entries: CharacterRosterEntry[]): string {
   return hashText(JSON.stringify(canonicalIdentityEntries(entries)))
 }
@@ -309,9 +296,6 @@ function sortedEntries(entries: CharacterRosterEntry[]): CharacterRosterEntry[] 
   ))
 }
 
-/**
- * 只从结构化角色名单生成展示 Markdown。此函数绝不读取或解释旧 Markdown。
- */
 export function renderCharacterRosterMarkdown(
   entries: CharacterRosterEntry[],
   writingLanguage: WritingLanguage = DEFAULT_WRITING_LANGUAGE,
@@ -370,10 +354,6 @@ function readCurrentProjection(db: BetterSqlite3.Database): string {
   ).get() as { characters_arch?: string } | undefined)?.characters_arch ?? ''
 }
 
-/**
- * 严格区分“可安全使用的既有角色卡”和“需要作者显式修复的旧 Markdown”。
- * 所有自动打开/读取路径只做分类，绝不在这里写入或解析旧文本。
- */
 function deriveRosterStatus(
   meta: CharacterRosterMetaRow,
   entries: readonly CharacterRosterEntry[],
@@ -386,8 +366,6 @@ function deriveRosterStatus(
         ? 'empty'
         : 'inconsistent'
     case 'legacy_cards_preserved':
-      // 已有角色卡本身是受保护的结构化事实，但旧项目还未用这些事实重建
-      // 确定性只读图谱。不能在打开项目时自动写入，也不能直接标记 ready。
       return 'inconsistent'
     case 'legacy_markdown_pending':
       return entries.length === 0 && !!meta.legacy_markdown.trim()
@@ -412,13 +390,11 @@ function identityProjectionEntries(db: BetterSqlite3.Database, includeIds = fals
     relationships: relationships.filter(item => item.source_character_id === character.characterId).map(item => ({ target: item.name, relation: item.relation,
       ...(includeIds ? { targetCharacterId: item.target_character_id } : {}) })) })))
 }
-/** 清空故事架构时丢弃升级遗留的角色架构原文，再按当前 ID 事实重建投影。 */
 export function clearLegacyCharacterArchitecture(db: BetterSqlite3.Database): void {
   if (!db.inTransaction) throw new Error('CHARACTER_ID_TRANSACTION_REQUIRED')
   db.prepare("UPDATE character_roster_meta SET legacy_markdown='' WHERE id='main'").run()
   refreshCharacterIdentityProjection(db)
 }
-/** Compatibility prose is derived from ID facts and never acts as an identity write source. */
 export function refreshCharacterIdentityProjection(db: BetterSqlite3.Database): void {
   if (!db.inTransaction || !hasCharacterIdentitySchema(db)) throw new Error('CHARACTER_ID_TRANSACTION_REQUIRED')
   const entries = identityProjectionEntries(db), writingLanguage = db.prepare("SELECT writing_language FROM project_core WHERE id='main'").pluck().get() === 'en-US' ? 'en-US' : DEFAULT_WRITING_LANGUAGE
@@ -426,7 +402,6 @@ export function refreshCharacterIdentityProjection(db: BetterSqlite3.Database): 
   db.prepare("UPDATE project_core SET characters_arch=? WHERE id='main'").run(projection)
   db.prepare("UPDATE character_roster_meta SET revision=revision+1,migration_state='ready',projection_hash=?,fact_hash=?,updated_at=datetime('now') WHERE id='main'").run(hashText(projection), fullFactHash(entries))
 }
-/** Dynamic state refreshes invalidate readers without rewriting author/static compatibility prose. */
 export function refreshCharacterStateProjection(db: BetterSqlite3.Database): void {
   if (!db.inTransaction || !hasCharacterIdentitySchema(db)) throw new Error('CHARACTER_ID_TRANSACTION_REQUIRED')
   db.prepare("UPDATE character_roster_meta SET revision=revision+1,fact_hash=?,updated_at=datetime('now') WHERE id='main'")
@@ -436,8 +411,6 @@ function readSnapshot(db: BetterSqlite3.Database): CharacterRosterSnapshot {
   const meta = readMeta(db)
   const hasIdentitySchema = hasCharacterIdentitySchema(db)
   const entries = hasIdentitySchema ? identityProjectionEntries(db) : sortedEntries(CharacterRepository.getAll(db).map(entryFromCharacter))
-  // 身份 schema 项目额外读取带稳定 ID 的事实，用于公开 DTO 与公开事实哈希。
-  // 持久化 meta.fact_hash 仍是姓名版本，ready 校验不受影响。
   const identityEntries = hasIdentitySchema ? identityProjectionEntries(db, true) : entries
   const writingLanguage = ProjectCoreRepository.get(db)?.writingLanguage ?? DEFAULT_WRITING_LANGUAGE
   const currentProjection = readCurrentProjection(db)
@@ -446,7 +419,6 @@ function readSnapshot(db: BetterSqlite3.Database): CharacterRosterSnapshot {
     entries,
     writingLanguage === 'en-US' ? 'zh-CN' : 'en-US',
   )
-  // 写作语言变更后，已 ready 的名单仍按提交时语言的投影读取。
   const renderedMarkdown = (
     meta.migration_state === 'ready'
     && currentProjection === previousLanguageProjection
@@ -468,9 +440,7 @@ function readSnapshot(db: BetterSqlite3.Database): CharacterRosterSnapshot {
     } : {}),
     renderedMarkdown,
     projectionHash,
-    // 旧项目沿用持久化的姓名版本哈希；身份 schema 项目改为按稳定 ID 派生。
     factHash: hasIdentitySchema ? fullIdentityFactHash(identityEntries) : meta.fact_hash,
-    // 该值始终是持久化的姓名版本哈希，供按姓名写入的历史收据做兼容校验。
     nameOnlyFactHash: meta.fact_hash,
     ...(meta.legacy_markdown ? { legacyMarkdown: meta.legacy_markdown } : {}),
   }
@@ -485,7 +455,6 @@ export class CharacterRosterRepository {
 
 export interface CharacterIdentityChange {
   characterId: string
-  /** Static edits leave all cs_* dynamic provenance untouched. */
   fields: Partial<Pick<CharacterData, 'name' | 'role' | 'gender' | 'age' | 'appearance' | 'personality' | 'background' | 'abilities' | 'motivation' | 'arc' | 'notes'>>
 }
 export interface CharacterIdentityCommitRequest {
@@ -503,7 +472,6 @@ export interface CharacterIdentityCommitReceipt {
   created: { selectionKey: string; characterId: string }[]
   idempotent: boolean
 }
-/** Only the main approval boundary supplies authorize. Legacy name-only commits never reach this API. */
 export function commitCharacterIdentities(
   db: BetterSqlite3.Database,
   request: CharacterIdentityCommitRequest,
@@ -563,7 +531,6 @@ export function commitCharacterIdentities(
       const row = active(change.characterId); validateFields(change.fields)
       const keys = Object.keys(change.fields)
       if (keys.length) {
-        // Field provenance is merged so adopting generated text never relabels untouched author fields.
         const prior = JSON.parse(row.static_provenance as string) as Record<string, unknown>
         const provenance = { ...prior, fields: { ...(prior.fields as Record<string, unknown> | undefined), ...Object.fromEntries(keys.map(key => [key, attributedSource])) } }
         db.prepare(`UPDATE characters SET ${keys.map(key => `${key}=?`).join(',')},static_provenance=?,identity_revision=? WHERE character_id=?`).run(...Object.values(change.fields), JSON.stringify(provenance), revision, change.characterId)
@@ -595,7 +562,6 @@ export function commitCharacterIdentities(
       active(resolution.characterId)
       const proposal = db.prepare('SELECT resolved_character_id,owner_character_id,raw_value,source_key FROM character_identity_proposals WHERE proposal_id=?').get(resolution.proposalId) as { resolved_character_id: string | null; owner_character_id: string | null; raw_value: string; source_key: string } | undefined
       if (!proposal || proposal.resolved_character_id) throw new Error('CHARACTER_PROPOSAL_CONFLICT')
-      // Generic legacy resolution cannot mutate immutable finalization snapshots or versioned proposal envelopes.
       if (!/^legacy:(?:characters:\d+:relationships:\d+|blueprints:\d+:characters:\d+)$/u.test(proposal.source_key))
         throw new Error('CHARACTER_PROPOSAL_KIND_INVALID')
       db.prepare('UPDATE character_identity_proposals SET resolved_character_id=?,approval_id=? WHERE proposal_id=?').run(resolution.characterId, request.approval.operationId, resolution.proposalId)

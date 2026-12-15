@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { useLayoutStore } from '../../stores/layout-store'
 import { useLLMStore } from '../../stores/llm-store'
 import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import { displayedErrorMessage } from '../../i18n/app-errors'
@@ -9,10 +10,6 @@ import { randomUUID } from '../../utils/id'
 import { alertError } from '../ui/AlertDialog'
 import { confirm } from '../ui/Confirm'
 
-/**
- * 每次请求前主进程都拿当前模型设置比对运行开跑时冻结的那份，不一致就停下（GENERATION_SOURCE_CHANGED），
- * 所以有生成正在用这个模型时先问作者：等它结束再保存，或者仍然保存。没选模型的运行用的是默认模型。
- */
 async function confirmSaveWhileGenerating(modelId: string, defaultModelId: string | null): Promise<boolean> {
   const using = useWorkflowStore.getState().activeRuns
     .filter(run => run.status !== 'cancelling' && (run.generationModelId ?? defaultModelId) === modelId)
@@ -23,17 +20,14 @@ async function confirmSaveWhileGenerating(modelId: string, defaultModelId: strin
   return confirm(text(
     `当前有生成在用这个模型（${names}），保存后这次生成会在下一章停下，已生成的会保留。等它结束再保存就没事。`,
     `A generation is using this model (${namesEn}). If you save now, it stops before its next chapter; what it has generated is kept. Saving after it finishes avoids this.`,
+    `このモデルで生成中の${names}は、今保存すると次の章の前で停止しますが、生成済みの内容は残ります。生成が終わってから保存すれば中断せずに済みます。`,
   ), {
-    title: text('这个模型正在生成', 'This model is generating'),
-    confirmText: text('仍然保存', 'Save anyway'),
-    cancelText: text('等生成结束再保存', 'Save after it finishes'),
+    title: text('这个模型正在生成', 'This model is generating', 'このモデルで生成中'),
+    confirmText: text('仍然保存', 'Save anyway', 'このまま保存'),
+    cancelText: text('等生成结束再保存', 'Save after it finishes', '生成終了後に保存'),
   })
 }
 
-/**
- * 一类模型（生成、向量或重排）的列表与编辑：按用途过滤、新增草稿、保存（该类第一个自动设为默认）、删除、设为默认。
- * 设置页的「AI 模型」「检索模型」及其「重排模型」分区用它。
- */
 export function useModelSection(purposes: ModelProfile['purposes']) {
   const models = useLLMStore(s => s.models)
   const defaultModelId = useLLMStore(s => s.defaultModelId)
@@ -45,9 +39,13 @@ export function useModelSection(purposes: ModelProfile['purposes']) {
   const setDefaultModel = useLLMStore(s => s.setDefaultModel)
   const setDefaultEmbeddingModel = useLLMStore(s => s.setDefaultEmbeddingModel)
   const setDefaultRerankModel = useLLMStore(s => s.setDefaultRerankModel)
-  const [editingModel, setEditingModel] = useState<ModelProfile | null>(null)
-  const [editingOriginal, setEditingOriginal] = useState('')
+  const createDraft = () => createModelProfileDraft({ id: randomUUID(), purposes: [...purposes], locale: currentInterfaceLocale() })
+  const [editingModel, setEditingModel] = useState(() => useLayoutStore.getState().addModelRequested ? createDraft() : null)
+  const [editingOriginal, setEditingOriginal] = useState(() => JSON.stringify(editingModel))
   const [saving, setSaving] = useState(false)
+  const saveInFlight = useRef(false)
+  const [saved, setSaved] = useState<{ modelId: string; connected: boolean } | null>(null)
+  useEffect(() => useLayoutStore.setState({ addModelRequested: false }), [])
   useEffect(() => {
     const refresh = () => void loadModels()
     refresh()
@@ -56,51 +54,51 @@ export function useModelSection(purposes: ModelProfile['purposes']) {
   }, [loadModels])
 
   const filtered = models.filter((m) =>
-    m.purposes?.some((p) => purposes.includes(p as ModelProfile['purposes'][number]))
+    m.purposes.some((p) => purposes.includes(p as ModelProfile['purposes'][number]))
   )
   const isEmbeddingSection = purposes.includes('embedding')
   const [defaultId, setDefault] = purposes.includes('rerank') ? [defaultRerankModelId, setDefaultRerankModel] as const
     : isEmbeddingSection ? [defaultEmbeddingModelId, setDefaultEmbeddingModel] as const
       : [defaultModelId, setDefaultModel] as const
 
-  /** 向量和重排模型由工厂选择完整的 SiliconFlow 默认值。 */
   const startEditing = (model: ModelProfile) => {
+    setSaved(null)
     setEditingModel(model)
     setEditingOriginal(JSON.stringify(model))
   }
-  const add = () => {
-    startEditing(createModelProfileDraft({
-      id: randomUUID(),
-      purposes: [...purposes],
-    }))
-  }
 
-  const save = async () => {
-    if (!editingModel) return
-    if (!await confirmSaveWhileGenerating(editingModel.id, defaultModelId)) return
+  const save = async (model: ModelProfile, connected: boolean) => {
+    if (saveInFlight.current) return
+    saveInFlight.current = true
     setSaving(true)
     try {
-      if (!await saveModel(editingModel)) return
-      if (filtered.length === 0 && !await setDefault(editingModel.id)) return
+      if (!await saveModel(model)) return
+      if (filtered.length === 0 && !await setDefault(model.id)) return
       setEditingModel(null)
+      setSaved({ modelId: model.id, connected })
     } catch (error) {
       const { text } = useLocaleStore.getState()
-      void alertError(displayedErrorMessage(currentInterfaceLocale(), error), { title: text('模型设置保存失败', 'Model settings could not be saved') })
+      void alertError(displayedErrorMessage(currentInterfaceLocale(), error), { title: text('模型设置保存失败', 'Model settings could not be saved', 'モデル設定を保存できませんでした。') })
     } finally {
+      saveInFlight.current = false
       setSaving(false)
     }
   }
+
+  const savedModel = filtered.find(model => model.id === saved?.modelId)
 
   return {
     models: filtered,
     defaultId,
     isEmbeddingSection,
     editingModel,
-    /** 编辑表单里的内容与打开时不同。 */
     editingDirty: editingModel !== null && JSON.stringify(editingModel) !== editingOriginal,
     setEditingModel,
     saving,
-    add,
+    confirmSave: (model: ModelProfile) => confirmSaveWhileGenerating(model.id, defaultModelId),
+    savedModel,
+    connectedModel: saved?.connected ? savedModel : undefined,
+    add: () => startEditing(createDraft()),
     edit: (model: ModelProfile) => startEditing({ ...model }),
     cancelEdit: () => setEditingModel(null),
     save,

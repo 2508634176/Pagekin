@@ -25,7 +25,7 @@ const LONG_CONFIG = {
 
 const seedFilled = context => seedStageSample(context, { landOnChapter3: false, beforeReload: async ({ page, invoke, path, session }) => {
   const core = await invoke(page, 'db:project-core-update', LONG_CONFIG, path, session)
-  assert.equal(core.success, true, core.error)
+  assert.equal(core.success, true, core.failure?.code)
 } })
 
 const AUTHOR_STYLE = '少用形容词，多写手上的动作。'
@@ -33,7 +33,7 @@ const AUTHOR_STYLE = '少用形容词，多写手上的动作。'
 const seedNew = context => seedStageSample(context, { landOnChapter3: false, beforeReload: async ({ page, invoke, path, session }) => {
   const core = await invoke(page, 'db:project-core-update', { coreOutline: '', genre: '', targetAudience: '', subGenre: '', worldSetting: '', goldenFinger: '',
     protagonistProfile: '', writingStyle: AUTHOR_STYLE, globalGuidance: '', referenceWorks: '' }, path, session)
-  assert.equal(core.success, true, core.error)
+  assert.equal(core.success, true, core.failure?.code)
 } })
 
 const innerScrolls = (page, selector) => page.locator(selector).evaluateAll(nodes => nodes
@@ -83,7 +83,7 @@ const LONG_BLUEPRINT = {
 
 const MANY = 112
 
-const seedLongBlueprints = context => seedStageSample(context, { landOnChapter3: false, totalChapters: MANY, blueprintCount: MANY, beforeReload: async ({ page, invoke, path, session }) => {
+const seedLongBlueprints = context => seedStageSample(context, { landOnChapter3: false, totalChapters: MANY, beforeReload: async ({ page, invoke, path, session }) => {
   const more = Array.from({ length: MANY - STAGE_SAMPLE.titles.length }, (_, index) => {
     const chapterNumber = STAGE_SAMPLE.titles.length + index + 1
     return { chapterNumber, title: `远航之${chapterNumber}`, role: '发展', purpose: LONG_BLUEPRINT.purpose, keyEvents: LONG_BLUEPRINT.keyEvents,
@@ -111,7 +111,6 @@ async function blueprintFacts(page, number) {
   }, number)
 }
 
-/** commitMs：点击后排的微任务里这一章已提交，不受帧率取整；layoutMs：再读 scrollHeight 强制排版；twoFramesMs：点击到两帧之后，含绘制。 */
 async function measureSwitching(page) {
   return page.evaluate(async () => {
     const items = [...document.querySelectorAll('.stage-bp-plan-item')]
@@ -144,7 +143,7 @@ async function measureSwitching(page) {
 }
 
 export const UXR_SCENARIOS = {
-  'uxr-bp-switch-bench': { model: false, shell: 'stage', setup: seedLongBlueprints, run: async ({ page }) => {
+  'uxr-bp-switch-bench': { model: false, setup: seedLongBlueprints, run: async ({ page }) => {
     await blueprint.open(page)
     await blueprint.planItem(page, LONG_CHAPTER).click()
     await card(page, LONG_CHAPTER).waitFor({ state: 'visible' })
@@ -154,7 +153,7 @@ export const UXR_SCENARIOS = {
     for (const run of [warmup, ...runs]) assert.equal(run.switchedToExpected, 20, '每次点击都换到了点的那一章')
     return { warmup, runs }
   } },
-  'uxr-setup-filled': { model: false, shell: 'stage', setup: seedFilled, run: async ({ page, shoot }) => {
+  'uxr-setup-filled': { model: false, setup: seedFilled, run: async ({ page, shoot }) => {
     await stage.stageButton(page, '设定').click()
     await stage.setupOutline(page).waitFor({ state: 'visible' })
     const top = await setupFacts(page)
@@ -165,7 +164,7 @@ export const UXR_SCENARIOS = {
     await shoot('uxr-setup-filled-bottom')
     return { top, scrolls, expectedOutlineUnits: countUnits(LONG_OUTLINE) }
   } },
-  'uxr-setup-new': { model: true, shell: 'stage', setup: seedNew, run: async context => {
+  'uxr-setup-new': { model: true, setup: seedNew, run: async context => {
     const { page, shoot } = context
     await stage.stageButton(page, '设定').click()
     await stage.setupOutline(page).waitFor({ state: 'visible' })
@@ -197,7 +196,7 @@ export const UXR_SCENARIOS = {
     await context.shoot('uxr-setup-new-reopened')
     return { empty, afterFill, unsavedAfterFill, reopened, scrolls }
   } },
-  'uxr-bp-long': { model: false, shell: 'stage', setup: seedLongBlueprints, run: async ({ page, shoot }) => {
+  'uxr-bp-long': { model: false, setup: seedLongBlueprints, run: async ({ page, shoot }) => {
     await blueprint.open(page)
     await blueprint.planItem(page, LONG_CHAPTER).click()
     await card(page, LONG_CHAPTER).waitFor({ state: 'visible' })
@@ -228,7 +227,7 @@ export const UXR_SCENARIOS = {
     await shoot('uxr-bp-long-notes-edit')
     return { top, reset, bottom: await blueprintFacts(page, LONG_CHAPTER), scrolls, editScrolls: await innerScrolls(page, '.stage-bp-card textarea') }
   } },
-  'uxr-bp-new': { model: false, shell: 'stage', setup: context => seedStageSample(context, { landOnChapter3: false }), run: async ({ page, shoot }) => {
+  'uxr-bp-new': { model: false, setup: context => seedStageSample(context, { landOnChapter3: false }), run: async ({ page, shoot }) => {
     await blueprint.open(page)
     await blueprint.planItem(page, 6).click()
     await card(page, 6).waitFor({ state: 'visible' })

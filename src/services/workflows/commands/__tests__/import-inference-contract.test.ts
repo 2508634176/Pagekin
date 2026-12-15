@@ -79,6 +79,21 @@ describe('decodeImportInferenceJson', () => {
     expect(parsed.novelConfig.coreOutline).toBe('主线包含 {旧案} 与 "选择" 的双重压力。')
   })
 
+  it('只有一位或两位主要人物的原稿：卡数照实接受，不要求凑满三张', () => {
+    const inference = validInference()
+    inference.characterCards = inference.characterCards.slice(0, 2)
+    expect(decodeImportInferenceJson(JSON.stringify(inference)).characterCards.map(card => card.name)).toEqual(['陆舟', '苏绾'])
+    inference.characterCards = inference.characterCards.slice(0, 1)
+    expect(decodeImportInferenceJson(JSON.stringify(inference)).characterCards.map(card => card.name)).toEqual(['陆舟'])
+  })
+
+  it('没有卡或没有主角的输出仍被拒', () => {
+    const inference = validInference()
+    expect(() => decodeImportInferenceJson(JSON.stringify({ ...inference, characterCards: [] }))).toThrow(StructuredContractDiagnostic)
+    const noProtagonist = inference.characterCards.map(card => ({ ...card, role: 'supporting' }))
+    expect(() => decodeImportInferenceJson(JSON.stringify({ ...inference, characterCards: noProtagonist }))).toThrow(StructuredContractDiagnostic)
+  })
+
   it('rejects output with no complete JSON object', () => {
     expectInvalidJson('下面是说明性文字，但没有结构化对象。')
   })

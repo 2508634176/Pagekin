@@ -1,4 +1,3 @@
-/** Canonical aliases shared by roster discovery and persistence normalization. */
 export const CHARACTER_ARRAY_KEYS = [
   'characters', 'characterCards', 'character_cards', 'cards',
   '角色', '角色卡', '角色列表', '人物', '人物列表',

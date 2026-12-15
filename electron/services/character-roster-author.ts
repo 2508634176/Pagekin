@@ -29,7 +29,6 @@ function normalize(candidate: CharacterRosterCommitRequest): AuthorRequest {
     if (!raw || !nonempty(raw.characterId) || !Array.isArray(raw.relationships)) throw new Error('CHARACTER_ID_WRITE_REQUIRED')
     const entry = normalizeAuthorRosterEntry(raw) as AuthorEntry
     entry.characterId = raw.characterId
-    // Validation must not trim unchanged author fields or rewrite preserved legacy text.
     for (const field of fields) if (typeof raw[field] === 'string') Object.assign(entry, { [field]: raw[field] })
     if (raw.legacyRelationshipNotes !== undefined) {
       if (typeof raw.legacyRelationshipNotes !== 'string') throw new Error('CHARACTER_AUTHOR_ENTRY_INVALID')
@@ -59,7 +58,6 @@ function normalize(candidate: CharacterRosterCommitRequest): AuthorRequest {
     expectedIdentityRevision: candidate.expectedIdentityRevision, entries, stateEffectiveChapter: candidate.stateEffectiveChapter }
 }
 
-/** Called only by the captured main project-session author IPC. No generation or name-only admission. */
 export function commitAuthorCharacterRoster(db: Database.Database, candidate: CharacterRosterCommitRequest,
   scope: { projectId: string; epoch: string }, assertCurrent: () => void): CharacterRosterCommitReceipt {
   if (!hasCharacterIdentitySchema(db) || !nonempty(scope.projectId) || !nonempty(scope.epoch)) throw new Error('CHARACTER_AUTHOR_SCOPE_REQUIRED')
@@ -116,7 +114,6 @@ export function commitAuthorCharacterRoster(db: Database.Database, candidate: Ch
     const effectiveChapter = resolveStateEffectiveChapter(request.stateEffectiveChapter, readStateChapterRange(db))
     for (const entry of request.entries) {
       const id = created.get(entry.characterId) ?? entry.characterId, before = original.get(entry.characterId)
-      // 有结构化关系时卡片不显示旧原文；作者没改关系就不能借普通保存清掉这份看不到的原文。
       const relationKeys = (relations: typeof entry.relationships) => relations.map(relation => JSON.stringify([relation.targetCharacterId, relation.relation])).sort().join('\n')
       const hiddenNotes = before?.legacyRelationshipNotes && before.relationships.length > 0
         && relationKeys(before.relationships) === relationKeys(entry.relationships) ? before.legacyRelationshipNotes : ''

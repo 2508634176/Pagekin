@@ -1,4 +1,3 @@
-// 新外壳的正文单章视图（RD-8）：章节头、动作条、版本切换器、审稿侧页、修稿合并、定稿视图。选择器用角色与可访问名称，正文沿用 CodeMirror 的 .cm-content。
 import * as stage from './stage.mjs'
 
 export const view = page => stage.root(page).locator('.stage-ch')
@@ -12,10 +11,14 @@ export const postProcess = page => page.getByRole('region', { name: '定稿后�
 export const finalizeDialog = (page, chapterNumber) => page.getByRole('dialog', { name: `定稿第 ${chapterNumber} 章？` })
 export const hint = page => view(page).locator('.stage-ch-hint')
 
-/** 动作条上的主按钮：纸墨主按钮里第一个（拆分按钮的箭头排在它后面）。 */
 export const primary = page => view(page).locator('.stage-ch-actions .pi-btn--primary').first()
 
-/** 打开这一章：流程脊章节列表里点它，等单章视图出现。 */
+export async function savedDraft({ page, invoke }, session, chapterNumber) {
+  const latest = await invoke(page, 'db:draft-get-latest', chapterNumber, session.projectPath, session)
+  if (!latest) throw new Error(`第 ${chapterNumber} 章没有已存草稿`)
+  return invoke(page, 'db:draft-get-full', latest.id, session.projectPath, session)
+}
+
 export async function open(page, chapterNumber) {
   await stage.chapterButton(page, chapterNumber).click()
   await view(page).waitFor({ state: 'visible' })
@@ -26,6 +29,12 @@ export async function more(page, item) {
   await page.getByRole('menuitem', { name: item }).click()
 }
 
+export async function menuItems(page, label = '更多操作') {
+  await view(page).getByRole('button', { name: label }).click()
+  await page.getByRole('menuitem').first().waitFor({ state: 'visible' })
+  return (await page.getByRole('menuitem').allInnerTexts()).map(item => item.split('\n')[0])
+}
+
 export async function versions(page) {
   await versionButton(page).click()
   const items = await page.getByRole('menu', { name: '本章版本' }).getByRole('menuitemradio').allInnerTexts()
@@ -33,7 +42,6 @@ export async function versions(page) {
   return items.map(item => item.split('\n')[0])
 }
 
-/** AI 审稿并等审稿侧页展开（侧页与「按 N 项意见修稿」只在审稿写回后出现）。 */
 export async function review(page) {
   await view(page).getByRole('button', { name: 'AI 审稿', exact: true }).click()
   await reviewSheet(page).waitFor({ state: 'visible', timeout: 60_000 })
@@ -41,16 +49,25 @@ export async function review(page) {
 
 export const reviseButton = page => view(page).getByRole('button', { name: /^按 \d+ 项意见修稿$/ })
 
-/** 定稿：已修稿时点主按钮，否则从「更多」里点；untilReadOnly 为 false 时不等只读（定稿后会跳到别的页面时）。 */
-export async function finalize(page, chapterNumber, { untilReadOnly = true } = {}) {
+export async function finalize(page, chapterNumber, { untilReadOnly = true, beforeConfirm } = {}) {
   const button = view(page).getByRole('button', { name: '定稿', exact: true })
-  if (await button.count() > 0) await button.click()
-  else await more(page, '定稿…')
-  await finalizeDialog(page, chapterNumber).getByRole('button', { name: '确认定稿', exact: true }).click()
+  const item = page.getByRole('menuitem', { name: '定稿…' })
+  await view(page).getByRole('button', { name: '更多操作' }).click()
+  await item.or(button).first().waitFor({ state: 'visible' })
+  if (await item.isVisible()) await item.click()
+  else {
+    await page.keyboard.press('Escape')
+    await button.click()
+  }
+  const confirm = finalizeDialog(page, chapterNumber).getByRole('button', { name: '确认定稿', exact: true })
+  await confirm.waitFor({ state: 'visible' })
+  beforeConfirm?.()
+  await confirm.click()
   if (untilReadOnly) await view(page).getByText('已定稿，只读', { exact: true }).waitFor({ state: 'visible', timeout: 60_000 })
 }
 
-/** 后处理各步的名字与状态（success / pending / failed）。 */
 export async function postProcessSteps(page) {
   return postProcess(page).locator('li').evaluateAll(rows => rows.map(row => ({ label: row.querySelector('b')?.textContent, state: row.dataset.state })))
 }
+
+export const lineIndents = editorContent => editorContent.locator('.cm-line').evaluateAll(lines => lines.map(line => [line.textContent, getComputedStyle(line).textIndent]))

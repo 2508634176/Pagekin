@@ -1,9 +1,4 @@
-/**
- * DraftRepository — 草稿 (drafts 表 + contents 联动)
- *
- * 草稿是创作栈的主线。status='finalized' 代表定稿。
- * 正文统一存储在 contents 表中，drafts 只持有 content_id 外键。
- */
+import { ignoreFailureSync } from '../../src/shared/ignore-failure'
 import { createHash } from 'node:crypto'
 import type BetterSqlite3 from 'better-sqlite3'
 import { getProjectDb } from '../database'
@@ -20,7 +15,6 @@ const DRAFT_META_SELECT = `
     ON drafts.status IN (${RECEIPTED_DRAFT_STATUS_SQL}) AND finalization_outbox.draft_id = drafts.id
 `
 
-/** 草稿元数据（不含正文，适合列表查询） */
 export interface DraftMeta {
     id: number
     chapterNumber: number
@@ -37,7 +31,6 @@ export interface DraftMeta {
     updatedAt: string
 }
 
-/** 草稿完整数据（含正文） */
 export interface DraftFull extends DraftMeta {
     content: string
 }
@@ -193,11 +186,6 @@ function dependencyIsCurrent(
         && state.receiptContentMatches
 }
 
-/**
- * 当前权威定稿是作者确认过的事实，只按自身正文与收据判定，不再追溯它当初由哪一稿写成。
- * 否则作者在「留作草稿」批次后改过前面某章再逐章定稿，之后每一章都会被早已确认的
- * 历史永久拒绝保存（#438）。候选稿仍沿整条链追溯。
- */
 function sealsLineage(
     dependency: DraftSourceDependency,
 ): dependency is Extract<DraftSourceDependency, { chapterNumber: number }> {
@@ -282,7 +270,6 @@ function rowsToMeta(db: BetterSqlite3.Database, rows: Record<string, unknown>[])
     return parsed.map(({ row, dependencies, valid }) => rowToMeta(row, dependencies, valid, states, memo))
 }
 
-/** DB 行 → DraftMeta */
 function rowToMeta(
     row: Record<string, unknown>,
     sourceDependencies: DraftSourceDependency[],
@@ -346,10 +333,6 @@ function assertChapterAcceptsNewDraft(
 }
 
 export class DraftRepository {
-    /**
-     * 创建草稿（先写 contents 再建 draft 记录）
-     * 返回新建的 draft ID
-     */
     static create(params: {
         chapterNumber: number
         version?: number
@@ -361,7 +344,6 @@ export class DraftRepository {
         const db = capturedDatabase ?? getProjectDb()
         if (!db) throw new Error('PROJECT_NOT_OPEN')
 
-        // 事务内原子分配 version，避免 getNextVersion + create 竞态
         const tx = db.transaction(() => {
             const serializedDependencies = JSON.stringify(params.sourceDependencies ?? [])
             const parsedDependencies = parseDependencies(serializedDependencies)
@@ -402,7 +384,6 @@ export class DraftRepository {
         return openReopenDraft(db, chapterNumber)
     }
 
-    /** 列出章节的所有草稿（不含正文，按版本升序） */
     static listByChapter(chapterNumber: number): DraftMeta[] {
         const db = getProjectDb()
         if (!db) return []
@@ -416,7 +397,6 @@ export class DraftRepository {
         return rowsToMeta(db, rows)
     }
 
-    /** 列出全部章节的草稿元数据（按章节、版本升序） */
     static listAll(): DraftMeta[] {
         const db = getProjectDb()
         if (!db) return []
@@ -429,7 +409,6 @@ export class DraftRepository {
         return rowsToMeta(db, rows)
     }
 
-    /** 获取草稿元数据 */
     static getMeta(id: number): DraftMeta | null {
         const db = getProjectDb()
         if (!db) return null
@@ -442,7 +421,6 @@ export class DraftRepository {
         return row ? rowsToMeta(db, [row])[0] ?? null : null
     }
 
-    /** 获取草稿完整数据（含正文） */
     static getFull(id: number): DraftFull | null {
         const meta = DraftRepository.getMeta(id)
         if (!meta) return null
@@ -451,7 +429,6 @@ export class DraftRepository {
         return { ...meta, content: body ?? '' }
     }
 
-    /** 获取章节最新版本的草稿 */
     static getLatestByChapter(chapterNumber: number): DraftMeta | null {
         const db = getProjectDb()
         if (!db) return null
@@ -465,7 +442,6 @@ export class DraftRepository {
         return row ? rowsToMeta(db, [row])[0] ?? null : null
     }
 
-    /** 获取章节已定稿的草稿 */
     static getFinalizedByChapter(chapterNumber: number): DraftMeta | null {
         const db = getProjectDb()
         if (!db) return null
@@ -479,7 +455,6 @@ export class DraftRepository {
         return row ? rowsToMeta(db, [row])[0] ?? null : null
     }
 
-    /** 获取下一个可用版本号 */
     static getNextVersion(chapterNumber: number): number {
         const db = getProjectDb()
         if (!db) return 1
@@ -487,7 +462,6 @@ export class DraftRepository {
         return nextDraftVersion(db, chapterNumber)
     }
 
-    /** 获取最大的已定稿章节号，如果没有则返回 0 */
     static getMaxFinalizedChapter(): number {
         const db = getProjectDb()
         if (!db) return 0
@@ -499,7 +473,6 @@ export class DraftRepository {
         return row?.maxChapter ?? 0
     }
 
-    /** 更新草稿状态 */
     static updateStatus(id: number, status: string, wordCount?: number): void {
         const db = getProjectDb()
         if (!db) return
@@ -525,7 +498,6 @@ export class DraftRepository {
         }
     }
 
-    /** 更新草稿正文（同时更新 contents 表） */
     static updateContent(id: number, content: string, wordCount: number): void {
         const meta = DraftRepository.getMeta(id)
         if (!meta) return
@@ -544,14 +516,11 @@ export class DraftRepository {
     `).run(wordCount, id)
     }
 
-    /** 删除草稿（级联删除 revisions/reviews，但 contents 需手动清理） */
     static delete(id: number): void {
         const db = getProjectDb()
         if (!db) return
 
         db.transaction(() => {
-            // 状态必须与 DELETE 位于同一权威事务；菜单打开时的 renderer 状态
-            // 不能授权删除在确认期间已经定稿的事实。
             const target = db.prepare(`
               SELECT status, content_id FROM drafts WHERE id = ?
             `).get(id) as { status: string; content_id: number } | undefined
@@ -571,13 +540,10 @@ export class DraftRepository {
 
             db.prepare('DELETE FROM drafts_all WHERE id = ?').run(id)
 
-            // 【DB 迁移备注】：如果 contents.id 仍被 revision 或 review 引用，
-            // SQLite 外键约束会阻止删除；此处保留原有孤立内容兼容策略。
-            try { ContentRepository.delete(target.content_id) } catch { /* 被外键保护 */ }
+            ignoreFailureSync(`draft content ${target.content_id} kept, likely still referenced`, () => ContentRepository.delete(target.content_id))
         })()
     }
 
-    /** 清空所有生成正文与派生产物，不删除角色卡或项目配置 */
     static clearAll(): void {
         const db = getProjectDb()
         if (!db) throw new Error('PROJECT_NOT_OPEN')

@@ -8,6 +8,7 @@ import {
   masterVisibleFields,
   plantLegacyInstalledSkill,
 } from '../../../test/helpers/installed-writing-skill-fixture'
+import { rendered } from './rendered-failure'
 
 type IpcHandler = (...args: unknown[]) => Promise<unknown>
 
@@ -22,7 +23,6 @@ vi.mock('electron', () => ({
   ipcMain: { handle: vi.fn((channel: string, handler: IpcHandler) => mocks.handlers.set(channel, handler)) },
 }))
 vi.mock('../../i18n', () => ({ mainText: (_locale: string, _zh: string, en: string) => en }))
-// 设置页经由 Skill 注册中心读取 skills:list-user；这里把渲染层的 IPC 直接接到主进程处理器上。
 vi.mock('../../../src/services/ipc-client', () => ({
   ipc: { invoke: (channel: string, ...args: unknown[]) => handler(channel)({}, ...args) },
 }))
@@ -36,7 +36,7 @@ let velaHome: string
 function handler(channel: string): IpcHandler {
   const result = mocks.handlers.get(channel)
   if (!result) throw new Error(`Missing IPC handler: ${channel}`)
-  return result
+  return async (...args) => rendered(await result(...args), 'en-US')
 }
 
 function skillResponse(body = `---
@@ -92,7 +92,6 @@ metadata:
 Follow the voice rules in [the voice guide](references/voice.md).
 See also \`references/pacing.md\`.`
 
-/** 设置页看到的已安装 Skill：经注册中心解析 skills:list-user 的结果。 */
 async function settingsView(id: string) {
   const { skillRegistry } = await import('../../../src/services/agent/skill-registry')
   await skillRegistry.loadAll()
@@ -322,7 +321,7 @@ describe('writing skill app-data boundary', () => {
     const result = await installLocal(picked.inspection!.candidateId) as { success: boolean; error?: string }
     expect(result.success).toBe(false)
     expect(result.error).not.toMatch(/EACCES|permission denied|[\\/]/u)
-    expect(result.error).toMatch(/inspect the skill again to retry/iu)
+    expect(result.error).toMatch(/inspect the skill again/iu)
     expect(fs.existsSync(path.join(velaHome, 'skills', 'scene-voice'))).toBe(false)
   })
 
@@ -360,7 +359,7 @@ describe('writing skill app-data boundary', () => {
   it.each([
     ['an oversized SKILL.md', { 'SKILL.md': `---\nname: huge\n---\n${'x'.repeat(65 * 1024)}` }, /64 KiB/u],
     ['a folder without SKILL.md', { 'README.md': 'not a skill' }, /no SKILL\.md/u],
-    ['an invalid skill name', { 'SKILL.md': '---\nname: My Skill\n---\nWrite.' }, /name "My Skill" is invalid/u],
+    ['an invalid skill name', { 'SKILL.md': '---\nname: My Skill\n---\nWrite.' }, /name “My Skill” can’t be used/u],
   ])('rejects %s before anything is written', async (_label, files, message) => {
     const picked = await pickLocal('folder', writeLocalSkill('bad', files))
     expect(picked).toMatchObject({ success: false, error: expect.stringMatching(message) })

@@ -1,7 +1,3 @@
-/*
- * 蓝图阶段。视觉基准是 claude-design/Blueprint.dc.html 的内容面板：页头、左侧章节规划、右侧单章蓝图；
- * 恢复稿提示条、单章操作条与列表标记按 prototype/blueprint.html 补齐。只引用纸墨令牌。
- */
 .stage-bp {
   flex: 1;
   min-height: 0;
@@ -15,7 +11,6 @@
   color: var(--ink-3);
 }
 
-/* ================= 页头 ================= */
 .stage-bp-head {
   flex: none;
   display: flex;
@@ -105,7 +100,6 @@
   place-items: center;
 }
 
-/* ================= 主体 ================= */
 .stage-bp-body {
   flex: 1;
   min-height: 0;
@@ -133,7 +127,6 @@
   list-style: none;
 }
 
-/* 几百章时只排版看得见的行：换章与打开蓝图不为屏幕外的行重新排版。 */
 .stage-bp-plan-list > li {
   content-visibility: auto;
   contain-intrinsic-size: auto 44px;
@@ -159,7 +152,6 @@
   background: color-mix(in srgb, var(--ink) 4%, transparent);
 }
 
-/* 选中边与焦点环都画在行内：列表项的 content-visibility 带绘制包含，画在行外的部分会被裁得只剩四角。 */
 .stage-bp-plan-item[aria-current] {
   background: var(--paper);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent);
@@ -212,7 +204,6 @@
   color: var(--accent);
 }
 
-/* ================= 单章蓝图 ================= */
 .stage-bp-card {
   flex: 1;
   min-width: 0;
@@ -228,7 +219,6 @@
   gap: 22px;
 }
 
-/* 状态与按钮并排放不下时按钮换行，状态文字不被挤成一字一行。长卡片往下读时「保存此章」一直在顶上。 */
 .stage-bp-card-bar {
   position: sticky;
   top: -20px;
@@ -276,12 +266,6 @@
 
 .stage-bp-title:focus-visible {
   box-shadow: var(--focus-ring);
-}
-
-.stage-bp-title::placeholder,
-.stage-bp-person-input::placeholder,
-.stage-bp-ctl::placeholder {
-  color: var(--ink-4);
 }
 
 .stage-bp-role select {
@@ -353,6 +337,55 @@
 .stage-bp-ctl:focus-visible {
   outline: none;
   background: var(--paper);
+  box-shadow: var(--focus-ring);
+}
+
+.stage-write-more.stage-bp-bridge > summary {
+  flex-wrap: wrap;
+  row-gap: 2px;
+  font-size: var(--fs-12);
+  font-weight: 500;
+}
+
+.stage-bp-bridge > summary em {
+  font-style: normal;
+  font-weight: 400;
+  color: var(--ink-3);
+}
+
+.stage-bp-bridge > summary small {
+  flex-basis: 100%;
+  padding-left: 20px;
+  font-weight: 400;
+}
+
+.stage-bp-bridge-body {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  margin-top: var(--s-4);
+}
+
+.stage-bp-carry {
+  align-self: flex-start;
+}
+
+.stage-bp-pov {
+  align-self: flex-start;
+  max-width: 100%;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.stage-bp-pov:focus-visible {
+  outline: none;
   box-shadow: var(--focus-ring);
 }
 
@@ -430,7 +463,6 @@
   border-color: var(--accent);
 }
 
-/* ================= 生成蓝图与批量创作对话框 ================= */
 .stage-dialog:has(.stage-bp-dialog-body) {
   width: 580px;
 }
@@ -566,7 +598,6 @@
   color: var(--ink-3);
 }
 
-/* ================= 蓝图恢复稿 ================= */
 .stage-bp-recovery-end {
   font-size: var(--fs-12);
   color: var(--ink-2);
@@ -574,6 +605,10 @@
 
 .stage-bp-recovery-end-input {
   width: 72px;
+}
+
+.stage-bp-recovery .pi-notice-text {
+  max-width: none;
 }
 
 .stage-bp-recovery-error {
@@ -610,7 +645,6 @@
   background: var(--paper);
 }
 
-/* ================= 窄宽度（按蓝图页自身的宽度，运行侧页并排时也成立） ================= */
 @container (width < 760px) {
   .stage-bp-plan {
     width: 240px;
@@ -621,7 +655,6 @@
   }
 }
 
-/* 章节规划与单章蓝图上下排：规划在上、限高滚动 */
 @container (width < 520px) {
   .stage-bp-head {
     padding: 20px 20px 16px;

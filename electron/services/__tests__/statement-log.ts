@@ -4,7 +4,6 @@ export interface Execution { readonly source: string; readonly params: readonly 
 
 const METHODS = ['run', 'get', 'all', 'iterate'] as const
 
-/** action 期间这个库句柄上执行的每条语句与它的绑定参数；同一条语句执行几次记几次。 */
 export function recordExecutions<T>(db: Database.Database, action: () => T): { result: T; executions: Execution[] } {
   const statement = Object.getPrototypeOf(db.prepare('SELECT 1')) as Record<(typeof METHODS)[number], (...params: unknown[]) => unknown>
   const originals = Object.fromEntries(METHODS.map(method => [method, statement[method]])) as typeof statement
@@ -28,10 +27,6 @@ export function countBySource(executions: readonly Execution[]): Record<string, 
 
 const READS_BINDING = /binding_json|SELECT \*\s+FROM generation_runs/iu
 
-/**
- * 读绑定的语句落在哪些运行或根上：参数里出现的运行号、根号，加上参数里 JSON 数组列出的号。
- * 参数里既没有已知的号、也没有号的列表，按全表算（返回 'all'）。
- */
 export function bindingReads(executions: readonly Execution[], knownIds: ReadonlySet<string>): { source: string; keys: ReadonlySet<string> | 'all' }[] {
   return executions.filter(execution => READS_BINDING.test(execution.source)).map(({ source, params }) => {
     const keys = new Set<string>()

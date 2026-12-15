@@ -19,6 +19,7 @@ import { useProjectStore } from '../../../../stores/project-store'
 import { useWorkflowStore } from '../../../../stores/workflow-store'
 import { openDraftTab } from '../../../../stores/open-draft-tab'
 import { toast } from '../../../ui/Toast'
+import { catalogNote } from '../../../../i18n/app-errors'
 import { commandLabel, IS_MAC } from '../../shortcut-keys'
 import StageSpine from '../../StageSpine'
 import StageWorkspace from '../../StageWorkspace'
@@ -33,7 +34,6 @@ const workflows = vi.hoisted(() => ({
   createFinalizeWorkflow: vi.fn(),
   createRepairFinalizeWorkflow: vi.fn(),
 }))
-// 用以 /src 开头的路径：检出路径含空格时（本机 Vibe Coding Project），浏览器模式匹配不到相对路径的模拟。
 vi.mock('/src/services/workflows/chapter-workflow.ts', async importOriginal => {
   const actual = await importOriginal<typeof import('../../../../services/workflows/chapter-workflow')>()
   for (const [name, spy] of Object.entries(workflows)) spy.mockImplementation(actual[name as keyof typeof workflows] as never)
@@ -61,7 +61,6 @@ async function mount() {
   await act(async () => root!.render(<StageWorkspace library={false} focus={false} />))
 }
 
-/** 按流程脊的方式载入这一章的稿，再打开它的单章视图。 */
 async function openDraft(draftId: number) {
   await act(async () => { await useDraftStore.getState().loadAllDrafts(SESSION.projectPath, SESSION) })
   const draft = Object.values(useDraftStore.getState().draftsByChapter).flat().find(candidate => candidate.id === draftId)!
@@ -70,9 +69,7 @@ async function openDraft(draftId: number) {
 
 const activeTab = () => useEditorStore.getState().tabs.find(tab => tab.id === useEditorStore.getState().activeTabId)
 const click = (name: string | RegExp) => act(async () => page.getByRole('button', { name, exact: typeof name === 'string' }).click())
-/** 勾选框藏在纸墨的方框后面，作者点的是整行标签。 */
 const toggle = (name: RegExp) => act(async () => page.getByRole('checkbox', { name }).element().closest('label')!.click())
-/** 工作流定义里能比较的字段：类型与标题。 */
 const started = () => startWorkflow.mock.calls.map(([definition]) => ({ type: definition.type, title: definition.title }))
 
 beforeEach(async () => {
@@ -81,7 +78,7 @@ beforeEach(async () => {
   backend.install()
   for (const spy of Object.values(workflows)) spy.mockClear()
   startWorkflow = vi.fn(async () => 'chapter-run')
-  useLocaleStore.setState({ locale: 'zh-CN' })
+  useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
   useProjectStore.setState({ currentProject: chapterProject() })
   setActiveProjectSessionContext(SESSION)
   useEditorStore.setState({ tabs: [], activeTabId: null, draftLedgers: {} })
@@ -116,6 +113,16 @@ describe('单章视图的主按钮随五种状态变化', () => {
     expect({ number: chapterInfo.chapterNumber, title: chapterInfo.title, purpose: chapterInfo.purpose, characters: chapterInfo.characters })
       .toEqual({ number: 3, title: '雨夜车站', purpose: BLUEPRINT.purpose, characters: ['林舟', '老周'] })
     expect(started()[0].type).toBe('chapter_creation')
+  })
+
+  it('待写、日文界面：本章蓝图的标题、字段名和内置定位都显示日文', async () => {
+    useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
+    await mount()
+    await act(async () => openChapterPlan(3, BLUEPRINT.title, SESSION))
+    await expect.element(page.getByRole('heading', { name: 'この章のブループリント' })).toBeVisible()
+    const plan = page.getByRole('region', { name: 'この章のブループリント' }).element()
+    const role = [...plan.querySelectorAll('dt')].find(term => term.textContent === '章の役割')
+    expect(role?.nextElementSibling?.textContent).toBe('展開')
   })
 
   it('草稿：主按钮是 AI 审稿，按勾选的检查维度对当前正文启动审稿', async () => {
@@ -202,6 +209,41 @@ describe('单章视图的主按钮随五种状态变化', () => {
     expect(workflows.createRefineFromReviewWorkflow.mock.calls[0][0].generationModelId).toBe(expected)
   })
 
+  it.each([
+    ['zh-CN', '重新审稿', /^按 2 项意见修稿/, '「重新审稿」'],
+    ['en-US', 'Review again', /^Revise with 2 notes/, '“Review again”'],
+    ['ja-JP', 'もう一度レビュー', /^2件の指摘をもとに改稿/, '「もう一度レビュー」'],
+  ] as const)('%s 界面：草稿变了，确认清单或修稿被拒的三处提示都写同屏那个按钮的名字', async (interfaceLocale, reviewAgain, revise, quoted) => {
+    const alert = () => host!.querySelector('[role="alert"]')?.textContent ?? document.querySelector('[role="alert"]')?.textContent ?? ''
+    const reply = backend.invoke.getMockImplementation()!
+    const changes: Record<string, (channel: string, args: unknown[], draft: { content: string }) => Promise<unknown>> = {
+      before: (channel, args) => reply(channel, ...args),
+      during: async (channel, args) => channel === 'db:review-create' ? { success: false, failure: { code: 'SOURCE_DRAFT_CHANGED' } } : reply(channel, ...args),
+      after: async (channel, args, draft) => {
+        const result = await reply(channel, ...args)
+        if (channel === 'db:review-create') draft.content = '确认之后改过的正文。'
+        return result
+      },
+    }
+    useLocaleStore.setState({ interfaceLocale, locale: interfaceLocale === 'zh-CN' ? 'zh-CN' : 'en-US' })
+    await mount()
+    const shown: string[] = []
+    for (const [moment, change] of Object.entries(changes)) {
+      const draft = backend.addDraft({ status: 'draft', version: shown.length + 1 })
+      backend.addReview(draft)
+      await openDraft(draft.id)
+      await expect.element(page.getByRole('button', { name: reviewAgain, exact: true })).toBeVisible()
+      backend.invoke.mockImplementation((channel, ...args) => change(channel, args, draft))
+      if (moment === 'before') draft.content = '审稿之后改过的正文。'
+      await click(revise)
+      await vi.waitFor(() => expect(alert()).toContain(quoted))
+      shown.push(alert())
+      backend.invoke.mockImplementation(reply)
+    }
+    expect(new Set(shown).size).toBe(3)
+    expect(workflows.createRefineFromReviewWorkflow).not.toHaveBeenCalled()
+  })
+
   it('重新审稿后按意见修稿：确认的清单只带新审稿复验周期里的意见，不沿用上一份审稿的', async () => {
     const draft = backend.addDraft({ status: 'draft' })
     const first = backend.addReview(draft)
@@ -211,7 +253,6 @@ describe('单章视图的主按钮随五种状态变化', () => {
     await openDraft(draft.id)
     await expect.element(page.getByRole('button', { name: '按 2 项意见修稿' })).toBeVisible()
 
-    // 第二次审稿留下新的审稿与它自己的复验周期；审稿工作流结束后单章视图重读这一稿的审稿。
     const second = backend.addReview(draft)
     backend.state.cycles.set(second.id, { ...backend.state.cycles.get(second.id)!, findings: [finding('second-cycle-finding')] })
     await act(async () => globalEventBus.emit('WORKFLOW_COMPLETE', { type: 'review', projectPath: SESSION.projectPath, projectSession: SESSION, runId: 'second-review' }))
@@ -299,7 +340,6 @@ describe('单章视图的主按钮随五种状态变化', () => {
   ) => {
     useLocaleStore.setState({ locale })
     const draft = backend.addDraft({ status: 'draft' })
-    // 真实模型给的「未发现客观问题」：几条都是通过或待作者判断，没有一条默认要修。
     backend.addReview(draft, JSON.stringify({ summary: '未发现客观问题。', items: [
       { category: '措辞', severity: 'pass', description: '语言自然。' },
       { category: '节奏', severity: 'pass', description: '节奏合适。' },
@@ -353,19 +393,122 @@ describe('单章视图的主按钮随五种状态变化', () => {
     expect(activeTab()?.content).toBe(REVISED)
   })
 
+  describe('作者的逐段选择跟着这份修稿走（#752）', () => {
+    const choose = (paragraph: number, option: '用修稿' | '手动编辑') =>
+      act(async () => page.getByRole('group', { name: `第 ${paragraph} 段用哪一版` }).getByRole('button', { name: option }).click())
+    const MERGED = [
+      '雨从傍晚开始就没有停过。',
+      '最后一班列车晚点了十七分钟，广播里的道歉一遍遍落进空站台。',
+      '他第三次展开信纸。',
+      '他想起旧报纸上那则很短的消息。',
+    ].join('\n\n')
+    const pick = async () => {
+      await choose(2, '用修稿')
+      await choose(4, '手动编辑')
+      await act(async () => page.getByRole('textbox', { name: '第 4 段的合并文字' }).fill('他想起旧报纸上那则很短的消息。'))
+      await expect.element(page.getByText('2 处改动：已选 1 处用修稿，1 处手动编辑')).toBeVisible()
+    }
+    const mergedContents = () => backend.writes('db:revision-merge').map(args => (args[0] as { mergedContent: string }).mergedContent)
+
+    it('离开这一章再回来：合并视图仍是作者选好的样子，完成合并写入的是这些选择', async () => {
+      const draft = backend.addDraft({ status: 'draft' })
+      backend.addReview(draft)
+      backend.addRevision(draft)
+      await mount()
+      await openDraft(draft.id)
+      await pick()
+      await act(async () => root!.unmount())
+      root = createRoot(host!)
+      await act(async () => root!.render(<StageWorkspace library={false} focus={false} />))
+      await expect.element(page.getByText('2 处改动：已选 1 处用修稿，1 处手动编辑')).toBeVisible()
+      await expect.element(page.getByRole('textbox', { name: '第 4 段的合并文字' })).toHaveValue('他想起旧报纸上那则很短的消息。')
+      await click('完成合并')
+      await vi.waitFor(() => expect(mergedContents()).toEqual([MERGED]))
+    })
+
+    it('稍后再合并后重新打开：选择还在', async () => {
+      const draft = backend.addDraft({ status: 'draft' })
+      backend.addReview(draft)
+      backend.addRevision(draft)
+      await mount()
+      await openDraft(draft.id)
+      await pick()
+      await click('稍后再合并')
+      await click('打开修稿合并')
+      await expect.element(page.getByText('2 处改动：已选 1 处用修稿，1 处手动编辑')).toBeVisible()
+      await click('完成合并')
+      await vi.waitFor(() => expect(mergedContents()).toEqual([MERGED]))
+    })
+
+    it('合并完再修出一份新修稿：新修稿从原稿开始选，不带上一份的选择', async () => {
+      const draft = backend.addDraft({ status: 'draft' })
+      backend.addReview(draft)
+      backend.addRevision(draft)
+      await mount()
+      await openDraft(draft.id)
+      await choose(2, '用修稿')
+      await click('完成合并')
+      await expect.element(page.getByRole('button', { name: '定稿', exact: true })).toBeVisible()
+      backend.addRevision(draft, 'refine')
+      await act(async () => useStageStore.setState({ chapterRequest: { session: SESSION, filePath: activeTab()!.filePath! } }))
+      await expect.element(page.getByText('1 处改动：已选 0 处用修稿，0 处手动编辑')).toBeVisible()
+    })
+  })
+
   it('合并后自动复验成功：写明复验完成几项，审稿报告打开的是原审稿与逐项复验结果', async () => {
     const draft = backend.addDraft({ status: 'revised' })
     const review = backend.addReview(draft)
     backend.addRecheck(draft, review, ['resolved', 'unresolved', 'resolved'])
     await mount()
     await openDraft(draft.id)
-    await expect.element(page.getByText('复验完成：2 / 3 项意见已解决')).toBeVisible()
+    await expect.element(page.getByText('复验完成：2 项已解决，1 项未解决')).toBeVisible()
     await click('更多操作')
     await act(async () => page.getByRole('menuitem', { name: '审稿报告' }).click())
     const sheet = page.getByRole('complementary', { name: /审稿/ })
     await expect.element(sheet.getByText('第 2 章写明母亲在他出生前离开。').first()).toBeVisible()
     expect(sheet.getByText('复验：已解决').elements()).toHaveLength(2)
     expect(sheet.getByText('复验：未解决').elements()).toHaveLength(1)
+  })
+
+  it.each([
+    { locale: 'zh-CN', statuses: ['unknown'], hint: '复验完成：1 项待核实' },
+    { locale: 'en-US', statuses: ['unknown'], hint: 'Recheck: 1 unknown' },
+    { locale: 'ja-JP', statuses: ['unknown'], hint: '再検証：要確認1件' },
+    { locale: 'zh-CN', statuses: ['unknown', 'unverified', 'unresolved', 'author-waived', 'unknown'], hint: '复验完成：1 项未解决，2 项待核实，1 项未验证，1 项不修改' },
+    { locale: 'en-US', statuses: ['unknown', 'unverified', 'unresolved', 'author-waived', 'unknown'], hint: 'Recheck: 1 unresolved, 2 unknown, 1 unverified, 1 waived' },
+    { locale: 'ja-JP', statuses: ['unknown', 'unverified', 'unresolved', 'author-waived', 'unknown'], hint: '再検証：未解決1件、要確認2件、未検証1件、修正なし1件' },
+  ] as const)('复验提示按状态分开计数，1280 宽和按钮同一行：$hint', async ({ locale, statuses, hint }) => {
+    const draft = backend.addDraft({ status: 'revised' })
+    const review = backend.addReview(draft)
+    backend.addRecheck(draft, review, [...statuses])
+    useLocaleStore.setState({ interfaceLocale: locale, locale: locale === 'zh-CN' ? 'zh-CN' : 'en-US' })
+    await mount()
+    await openDraft(draft.id)
+    await expect.element(page.getByText(hint, { exact: true })).toBeVisible()
+    const line = document.querySelector('.stage-ch-hint')!.getBoundingClientRect()
+    const button = document.querySelector('.stage-ch-actions .pi-btn--primary')!.getBoundingClientRect()
+    expect({ oneLine: line.height < 24, sameRow: line.top > button.top && line.bottom < button.bottom }).toEqual({ oneLine: true, sameRow: true })
+  })
+
+  it('复验后点「不修改此项」再点「重新选择」：提示跟着审稿报告变，作者自己加的意见不计入', async () => {
+    const draft = backend.addDraft({ status: 'revised' })
+    const review = backend.addReview(draft)
+    backend.addRecheck(draft, review, ['unresolved', 'unknown'])
+    await mount()
+    await openDraft(draft.id)
+    const hint = () => expect.element(page.getByText(/^复验完成：/))
+    await hint().toHaveTextContent('复验完成：1 项未解决，1 项待核实')
+    await click('更多操作')
+    await act(async () => page.getByRole('menuitem', { name: '审稿报告' }).click())
+    const sheet = page.getByRole('complementary', { name: /审稿/ })
+    await act(async () => sheet.getByRole('button', { name: '不修改此项' }).first().click())
+    await expect.element(sheet.getByText('作者选择不修改')).toBeVisible()
+    await hint().toHaveTextContent('复验完成：1 项待核实，1 项不修改')
+    await act(async () => sheet.getByRole('button', { name: '添加我的意见' }).click())
+    await hint().toHaveTextContent('复验完成：1 项待核实，1 项不修改')
+    await act(async () => sheet.getByRole('button', { name: '重新选择' }).click())
+    await expect.element(sheet.getByText('复验：未解决')).toBeVisible()
+    await hint().toHaveTextContent('复验完成：1 项未解决，1 项待核实')
   })
 
   it('已修稿：主按钮是定稿，确认后以当前正文（含未保存修改）提交定稿', async () => {
@@ -437,8 +580,8 @@ describe('单章视图的主按钮随五种状态变化', () => {
   })
 
   it.each([
-    ['zh-CN', '生成期间', 'Retry'],
-    ['en-US', 'while this step was running', '重试'],
+    ['zh-CN', '角色状态中途变过，没有覆盖', 'Retry'],
+    ['en-US', 'This character’s state changed in the meantime, so it was kept', '重试'],
   ] as const)('#484 角色状态提交时字段已被改动：步骤详情用 %s 说明原因和作者能做什么，不显示错误码', async (locale, hint, otherLanguage) => {
     const draft = backend.addDraft({ status: 'finalized' })
     backend.state.postProcess = { steps: [
@@ -458,7 +601,6 @@ describe('单章视图的主按钮随五种状态变化', () => {
 
   describe('#502 只给重试有用的失败步骤摆重试', () => {
     const IPC = "Error invoking remote method 'project-session:invoke': Error: "
-    /** 带重试按钮的行（按步骤名），以及卡片右上角的整卡重试按钮。 */
     const retryRows = () => [...host!.querySelectorAll('.stage-ch-post-step')]
       .filter(row => row.querySelector('button')).map(row => row.querySelector('b')!.textContent)
     const cardRetry = () => host!.querySelector('.stage-ch-post-head button')?.textContent ?? null
@@ -545,9 +687,8 @@ describe('单章视图的主按钮随五种状态变化', () => {
       expect(cardRetry()).toBe('重试失败步骤')
       const detail = host!.querySelector('.stage-ch-post-step[data-state="failed"] .stage-ch-post-detail')!.textContent!
       expect(detail).not.toMatch(/GENERATION_|Error invoking/u)
-      expect(detail).toContain('改动已保留')
-      expect(detail).toContain('想留就先复制一份')
-      expect(detail).toContain(`点「${cardRetry()}」`)
+      expect(detail).toContain('中途变过，已保留')
+      expect(detail).toContain('请先复制')
       expect(detail).not.toContain('不要重试')
     })
 
@@ -628,7 +769,6 @@ describe('单章视图的主按钮随五种状态变化', () => {
   })
 })
 
-/** 单章视图旁边摆上真实的流程脊，两边读的是同一份作品数据。 */
 async function mountWithSpine() {
   const SpineBeside = () => {
     const view = useStageView()
@@ -642,7 +782,6 @@ async function mountWithSpine() {
   await act(async () => root!.render(<><SpineBeside /><StageWorkspace library={false} focus={false} /></>))
 }
 
-/** 流程脊上第 3 章那一行。 */
 const spineRow = () => page.getByRole('list', { name: '章节' }).getByRole('button', { name: /雨夜车站/ })
 
 describe('流程脊与单章视图同一个阶段', () => {
@@ -693,8 +832,35 @@ describe('流程脊与单章视图同一个阶段', () => {
     await mountWithSpine()
     await openDraft(draft.id)
     await expect.element(page.getByText('有 1 份修稿不能再合并')).toBeVisible()
-    await expect.element(page.getByText('较早的修稿没有记下生成时依据的正文，无法确认合并会不会覆盖之后的修改。可以查看修稿手动摘取，或丢弃后重新修稿。')).toBeVisible()
+    await expect.element(page.getByText('旧修稿没记下原文，合并可能盖掉你后来的修改。可以查看修稿手动摘取，或丢弃后重新修稿。')).toBeVisible()
     await expect.element(page.getByRole('button', { name: '完成合并' })).not.toBeInTheDocument()
+  })
+
+  it('先点「查看修稿」读旧修稿、没读完又点「打开修稿合并」：旧修稿晚到也不换掉正在合并的修稿', async () => {
+    const draft = backend.addDraft({ status: 'draft' })
+    const old = backend.addRevision(draft, 'refine')
+    old.source = null
+    backend.addRevision(draft, 'refine')
+    await mountWithSpine()
+    await openDraft(draft.id)
+    await expect.element(page.getByRole('button', { name: '完成合并' })).toBeVisible()
+    await click('稍后再合并')
+    const answer = backend.invoke.getMockImplementation()!
+    let releaseOld!: () => void
+    const heldOld = new Promise<void>(resolve => { releaseOld = resolve })
+    backend.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'db:revision-get-full' && args[0] === old.id) await heldOld
+      return answer(channel, ...args)
+    })
+    await click('查看修稿')
+    await click('打开修稿合并')
+    await expect.element(page.getByRole('button', { name: '完成合并' })).toBeVisible()
+
+    await act(async () => releaseOld())
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+
+    await expect.element(page.getByRole('button', { name: '完成合并' })).toBeVisible()
+    await expect.element(page.getByText('修订仍可查看但不能合并', { exact: false })).not.toBeInTheDocument()
   })
 
   it('有两份能合并的修稿：合并视图摆的是最新的一份', async () => {
@@ -732,7 +898,6 @@ describe('确认审稿清单的往返期间换了作品，回来的结果不碰�
   const HARBOR = { projectId: 'harbor', leaseId: 'harbor-lease', projectPath: 'C:\\novels\\harbor' }
   const RUN_SHEET = { kind: 'run' as const, tab: 'active' as const }
 
-  /** 卡住确认清单读审稿原文的那次 db:review-get-full，返回放行函数。 */
   function holdReviewRead() {
     const answer = backend.invoke.getMockImplementation()!
     let release = () => {}
@@ -748,7 +913,6 @@ describe('确认审稿清单的往返期间换了作品，回来的结果不碰�
     return { held, release }
   }
 
-  /** 换到另一次打开：作品与会话一起换，作者在新作品里开着运行侧页。 */
   async function switchTo(session: { projectId: string; leaseId: string; projectPath: string }, project: ProjectData) {
     setActiveProjectSessionContext(session)
     await act(async () => useProjectStore.setState({ currentProject: project }))
@@ -811,7 +975,6 @@ describe('确认审稿清单的往返期间换了作品，回来的结果不碰�
 describe('长章节读到底，章节动作条仍在眼前', () => {
   const LONG = Array.from({ length: 160 }, (_, index) => `第 ${index + 1} 段。雨还在下，站台的灯一盏接一盏地熄了，他把信纸折好又展开。`).join('\n\n')
 
-  /** 合并视图共 16 处改动（每十段改一处）。 */
   async function openLongMerge() {
     const draft = backend.addDraft({ status: 'draft', content: LONG })
     backend.addReview(draft)
@@ -822,7 +985,6 @@ describe('长章节读到底，章节动作条仍在眼前', () => {
 
   async function scrollToEndAndHit(name: string) {
     const scroller = document.querySelector<HTMLElement>('.stage-ch-scroll')!
-    // 编辑器量完行高、侧页挤窄纸面后正文还会变长，每次重试都重新滚到底。
     await vi.waitFor(() => {
       scroller.scrollTop = scroller.scrollHeight
       expect(scroller.scrollTop + scroller.clientHeight).toBeGreaterThanOrEqual(scroller.scrollHeight - 1)
@@ -841,6 +1003,24 @@ describe('长章节读到底，章节动作条仍在眼前', () => {
     expect(await scrollToEndAndHit('定稿')).toBe(true)
     await click('定稿')
     await expect.element(page.getByRole('dialog', { name: '定稿第 3 章？' })).toBeVisible()
+  })
+
+  it('读到章末用 Shift+Tab 在动作条里走到定稿：纸面停在章末，不跳回去', async () => {
+    const draft = backend.addDraft({ status: 'revised', content: LONG })
+    await mount()
+    await openDraft(draft.id)
+    const finalize = page.getByRole('button', { name: '定稿', exact: true })
+    await expect.element(finalize).toBeVisible()
+    expect(await scrollToEndAndHit('定稿')).toBe(true)
+    const scroller = document.querySelector<HTMLElement>('.stage-ch-scroll')!
+    const end = scroller.scrollTop
+    const buttons = [...document.querySelectorAll<HTMLButtonElement>('.stage-ch-actions-sticky button:not(:disabled)')]
+    buttons.at(-1)!.focus({ preventScroll: true })
+    for (let step = 1; step < buttons.length; step++) {
+      await userEvent.keyboard('{Shift>}{Tab}{/Shift}')
+      expect(scroller.scrollTop).toBe(end)
+    }
+    expect(document.activeElement).toBe(finalize.element())
   })
 
   it('已审稿且审稿报告开着：滚到正文末尾，修稿主按钮仍在视口里', async () => {
@@ -898,9 +1078,7 @@ describe('长章节读到底，章节动作条仍在眼前', () => {
     const oneRow = bar.offsetHeight
     host!.style.width = '1028px'
     await vi.waitFor(() => expect(bar.offsetHeight).toBeGreaterThan(oneRow))
-    // 把下一个焦点摆在旧条高之下、新条高之内：只按旧条高让位时浏览器认为它已可见，不滚动
     scroller.scrollTop += target.getBoundingClientRect().top - (scroller.getBoundingClientRect().top + oneRow + 10)
-    // 作者按键前至少过了两帧，条高的变化已经画出来
     for (let frame = 0; frame < 2; frame++) await new Promise(requestAnimationFrame)
     await userEvent.keyboard('{Shift>}{Tab}{/Shift}')
     expect(document.activeElement).toBe(target)
@@ -977,7 +1155,7 @@ describe('长章节读到底，章节动作条仍在眼前', () => {
 })
 
 describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => {
-  const RESTORED = '审稿内容都还在，但它是作品从备份恢复前做的，不能接着按它修稿或复验。点「重新审稿」，再按新意见修稿。'
+  const RESTORED = '这份审稿是恢复备份前做的，修稿前请重新审稿。'
   const restoredReview = (draft: ReturnType<typeof backend.addDraft>, patch: Partial<ReviewCycleProjection> = {}) => {
     const review = backend.addReview(draft)
     backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, restoredHistory: true, ...patch })
@@ -1158,8 +1336,30 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
       return 'recheck-run'
     })
     await click('重试合并后复验')
-    await expect.element(page.getByText('复验完成：1 / 2 项意见已解决')).toBeVisible()
+    await expect.element(page.getByText('复验完成：1 项已解决，1 项未解决')).toBeVisible()
     expect(page.getByText('合并后复验还没完成，可在审稿报告里重试').elements()).toEqual([])
+  })
+
+  describe('复验失败的提示不变', () => {
+    const proxy = '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。'
+    it.each([
+      ['没有原因', {}, '复验任务未完成；可在修复模型或资源问题后再次重试。'],
+      ['已登记码', { failure: { code: 'PROJECT_NOT_OPEN' } }, '请先打开项目。'],
+      ['码加说明', { failure: { code: 'NETWORK_ERROR', note: catalogNote('error.proxyUnreachable') } }, proxy],
+    ] as const)('%s', async (_name, run, expected) => {
+      const draft = backend.addDraft({ status: 'revised' })
+      const review = backend.addReview(draft)
+      backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...recheckPending })
+      await mount()
+      await openDraft(draft.id)
+      await openReport()
+      startWorkflow.mockImplementation(async () => {
+        useWorkflowStore.setState({ history: [{ id: 'recheck-run', status: 'failed', ...run } as never] })
+        return 'recheck-run'
+      })
+      await click('重试合并后复验')
+      await expect.element(page.getByText(expected, { exact: true })).toBeVisible()
+    })
   })
 
   it('最新审稿的循环读失败、更早的审稿有循环：仍显示最新一份，不退回更早的', async () => {
@@ -1213,7 +1413,6 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     await expect.element(page.getByText(/合并后会自动复验/)).toBeVisible()
   })
 
-  /** 之后的审修循环读都失败；给了审稿 id 时只让那份审稿的读失败。 */
   function failCycleReads(only?: number) {
     const answer = backend.invoke.getMockImplementation()!
     const failed = { count: 0 }

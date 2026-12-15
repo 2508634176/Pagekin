@@ -13,7 +13,7 @@ vi.mock('../../ipc-client', () => ({ ipc: { invokeWithProjectSession: mocks.invo
 
 const session: ProjectSessionContext = { projectId: 'novel', leaseId: 'lease', projectPath: 'C:/novel' }
 const handle = { projectId: session.projectId, epoch: session.leaseId, rootActionId: 'root', runId: 'generation' }
-const view: MainGenerationRunView = { handle, budget: { maxAttempts: 1, maxRequestedOutputTokens: 100, maxRequestedOutputTokensPerAttempt: 100, deadlineAt: 1000 }, status: 'running', nonReplayable: false, artifacts: [] }
+const view: MainGenerationRunView = { handle, status: 'running', nonReplayable: false, artifacts: [] }
 const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
 const review: WorkflowMainGenerationSelection = { operation: 'review-chapter', chapterNumber: 1, promptKeys: [], skillStages: [], output: 'structured-data' }
 const originalLLM = useLLMStore.getState()
@@ -149,6 +149,34 @@ describe('stage routing at the workflow generation seam', () => {
     const main = transport()
     await expect(createWorkflowMainGenerationRuntime({ context: context(), callbacks, selection: review }, main.value)).rejects.toThrow('GENERATION_MODEL_REQUIRED')
     expect(main.begin).not.toHaveBeenCalled()
+  })
+})
+
+describe('#1293 导入时回放出来的旧运行用的模型已被删', () => {
+  const importSelection = (batchId: string): WorkflowMainGenerationSelection => ({ operation: 'import-blueprints', promptKeys: [], skillStages: [], output: 'structured-data',
+    importSlot: { runId: 'import', stage: 'blueprints', batchId }, importExecution: { owner: 'importer', epoch: 1 } })
+  const stored = (modelId: string) => ({ view, modelId, frozenContext: {} })
+
+  async function replayThenBegin(replayedModelId: string) {
+    mocks.invoke.mockImplementation(async (_session: unknown, channel: string, request: { slot: { batchId: string }; runId?: string }) => {
+      if (channel !== 'import-generation:read') return undefined
+      if (request.slot.batchId === 'replayed') return stored(replayedModelId)
+      return request.runId ? stored('reviewer') : null
+    })
+    const main = transport()
+    const workflowContext = context()
+    await open(workflowContext, importSelection('replayed'), main.value)
+    expect(main.begin).not.toHaveBeenCalled()
+    await open(workflowContext, importSelection('next'), main.value)
+    return main.begin.mock.calls.map(([, request]) => request.modelId)
+  }
+
+  it('下一批的新请求带现在选的模型，不带已删的编号', async () => {
+    expect(await replayThenBegin('gone')).toEqual(['reviewer'])
+  })
+
+  it('旧运行的模型还在时，下一批照旧沿用它', async () => {
+    expect(await replayThenBegin('writer')).toEqual(['writer'])
   })
 })
 

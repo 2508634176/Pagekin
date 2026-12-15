@@ -34,7 +34,7 @@ fnm exec --using=22.23.1 -- pnpm build
 ## 命令
 
 ```bash
-fnm exec --using=22.23.1 -- node scripts/redesign/drive.mjs --scenario <名称> [--theme light|dark] [--out <目录>] [--dump-dom] [--console] [--video] [--app-root <目录>] [--shell writer|stage] [--real-model]
+fnm exec --using=22.23.1 -- node scripts/redesign/drive.mjs --scenario <名称> [--theme light|dark] [--out <目录>] [--dump-dom] [--console] [--video] [--app-root <目录>] [--real-model]
 ```
 
 - 参考文件里的命令都省略了前缀，运行时补上：`node …` 前加 `fnm exec --using=22.23.1 --`；`pnpm …` 在 Windows 的 Git Bash 里加 `fnm exec --using=22.23.1 -- cmd //c`（`fnm exec` 找不到 `pnpm.cmd`，直接写 `pnpm` 会报 program not found），macOS 加 `fnm exec --using=22.23.1 --`。
@@ -43,8 +43,7 @@ fnm exec --using=22.23.1 -- node scripts/redesign/drive.mjs --scenario <名称> 
 - `--out` 默认 `.runtime/redesign-baseline/`。batch 线按任务书指定的截图目录传。
 - `--dump-dom` 在每个截图点另写 `.dom.html` 与 `.aria.yml`。`--console` 写渲染进程、主进程与假模型的日志。排查时两个一起开。
 - `--video` 录屏，要本机有 `ffmpeg`。
-- `--app-root` 指向另一个已构建的工作树，用同一个驱动测 trunk 与 head。
-- `--shell` 只对 RD-10 之前的 trunk 有意义。当前构建只有纸墨外壳，不要传。
+- `--app-root` 指向另一个已构建的工作树，用同一个驱动测 trunk 与 head。只支持 RD-10 起的构建。
 - `--real-model` 只用于 `real-*` 场景，密钥从环境变量 `SILICONFLOW_API_KEY` 读，不要打印。
 
 ## 输出
@@ -60,6 +59,7 @@ fnm exec --using=22.23.1 -- node scripts/redesign/drive.mjs --scenario <名称> 
 - 0：全部通过。
 - 1：有场景失败，或会话结束检查没过。检查三项：主进程没有放出外部请求（`externalRequests`），应用关闭后没有残留进程（`residualProcesses`），真实配置目录没有新写入（`externalWrites`）。
 - 2：参数错误、场景名不对，或目标工作树没构建。
+- 3：未跑。场景声明的前置（平台、夹具环境变量、主题）不齐，没有启动应用；stderr 写了缺什么、怎么设。哪些场景有前置见 `references/driver.md`。
 
 退出码 1 先看结果 JSON 的 `error`，再看 `.failure.png` 和 `.console.log`。不要只凭退出码 0 宣称验证通过，还要看截图。
 
@@ -79,11 +79,16 @@ fnm exec --using=22.23.1 -- node scripts/redesign/drive.mjs --scenario <名称> 
 | 查参数细节、结果 JSON 每个字段、会话结束检查的范围、只读诊断、改页面对象或假模型 | `references/driver.md` |
 | 找纸墨外壳某一页的现成场景（流程脊、运行侧页、书房、设置、架构、角色、蓝图、正文、作品资料页） | `references/rd-stage-scenarios.md` |
 | 键盘、英文界面、宽度、对比度、标签菜单这类横跨页面的场景 | `references/rd-review-scenarios.md` |
-| 某个已修 issue 的回归场景（#382 起） | `references/issue-scenarios.md` |
+| 某个已修 issue 的回归场景（#382 起） | `references/issue-scenarios/<短名>.md`，用法见 `references/issue-scenarios.md` |
 | 截图可重复性、启动耗时、空闲内存、页面内计时 | `references/measurement.md` |
-| RD-10 之前的旧外壳基线场景，只对 trunk 跑 | `references/baseline-scenarios.md` |
+| `baseline-all` 的 8 个基线场景 | `references/baseline-scenarios.md` |
 
-参考里没写到的场景，以 `scripts/redesign/*-scenarios.mjs` 的源码为准。新加场景时，在对应参考文件里补一行。
+参考里没写到的场景，以 `scripts/redesign/*-scenarios.mjs` 的源码为准。
+
+新加场景时只新建文件，不改共享文件：
+- 场景写进新的 `scripts/redesign/<短名>-scenarios.mjs`，导出名以 `_SCENARIOS` 结尾。驱动自动收进同目录的场景文件，不用改 `drive.mjs`。两个文件定义同名场景时，驱动报错并写出两个文件名。
+- 修 issue 的场景，说明写进新的 `references/issue-scenarios/<短名>.md`，每个场景一行。旧的单文件说明已拆分，不再往 `references/issue-scenarios.md` 里加场景条目。
+- 场景的前提写进 `requires`：只能在某个平台跑写 `platform`（`process.platform` 的值，如 `'win32'`），要环境变量写 `env`，要主题写 `theme`。不在 `setup`、`run`、`after` 里自己判断平台再报错，否则驱动在别的平台上会启动应用后算失败，而不是列为未跑。说明行同样写明这些前提。两条约定由 `scripts/redesign/__tests__/` 下的测试检查，细则见 `references/issue-scenarios.md`。
 
 ## 提交本 skill 的改动
 

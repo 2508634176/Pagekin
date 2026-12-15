@@ -3,9 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const { freezeWritingSkillsSnapshot } = vi.hoisted(() => ({ freezeWritingSkillsSnapshot: vi.fn() }))
 vi.mock('../../services/agent/writing-skill-bindings', () => ({ freezeWritingSkillsSnapshot }))
 
+import { authorError, failureText } from '../../i18n/app-errors'
+import { shown } from '../../i18n/__tests__/shown-locale'
+import { authorOwned, note } from '../../shared/failure'
 import { useLocaleStore } from '../locale-store'
 import { useProjectStore } from '../project-store'
 import { useWorkflowStore, type WorkflowContext } from '../workflow-store'
+import { createChapterWorkflow, createFinalizeWorkflow, createRepairFinalizeWorkflow } from '../../services/workflows/chapter-workflow'
 
 const projectPath = 'C:\\novels\\skill-snapshot'
 const projectSession = {
@@ -17,8 +21,7 @@ const projectSession = {
 beforeEach(() => {
   freezeWritingSkillsSnapshot.mockReset()
   useWorkflowStore.setState({
-    activeRuns: [], history: [], globalLogs: [], waitingRuns: {}, currentRun: null,
-    waitingForConfirm: false, waitingAfterStepIndex: -1,
+    activeRuns: [], history: [], globalLogs: [], waitingRuns: {},
   })
   useProjectStore.setState({
     currentProject: {
@@ -34,7 +37,7 @@ beforeEach(() => {
 
 describe('workflow writing skill snapshot', () => {
   it('fails before step execution when configured writing skills cannot be frozen', async () => {
-    freezeWritingSkillsSnapshot.mockRejectedValue(new Error('Writing skill binding target is missing: user:gone'))
+    freezeWritingSkillsSnapshot.mockRejectedValue(authorError(shown('en-US'), { note: note('写作 Skill 绑定目标不存在：{skillId}', 'The bound writing Skill is missing: {skillId}', '関連付けた執筆スキルが見つかりません：{skillId}', { skillId: authorOwned('user:gone') }) }))
     const executor = vi.fn().mockResolvedValue(undefined)
 
     await useWorkflowStore.getState().startWorkflow({
@@ -42,15 +45,15 @@ describe('workflow writing skill snapshot', () => {
       title: 'Fail closed skill workflow',
       projectPath,
       projectSession,
-      steps: [{ name: 'write', description: 'write', executor }],
+      steps: [{ name: { key: 'chapter.draft' }, executor }],
     })
 
     expect(executor).not.toHaveBeenCalled()
     expect(useWorkflowStore.getState().activeRuns).toHaveLength(0)
     expect(useWorkflowStore.getState().history[0]).toMatchObject({
       status: 'failed',
-      error: expect.stringContaining('user:gone'),
     })
+    expect(failureText(shown('zh-CN'), useWorkflowStore.getState().history[0]?.failure)).toContain('user:gone')
   })
 
   it('reserves resource claims before the asynchronous snapshot load', async () => {
@@ -67,7 +70,7 @@ describe('workflow writing skill snapshot', () => {
       projectPath,
       projectSession,
       resourceKeys: ['chapter:1'],
-      steps: [{ name: 'write', description: 'write', executor: firstExecutor }],
+      steps: [{ name: { key: 'chapter.draft' }, executor: firstExecutor }],
     })
     expect(useWorkflowStore.getState().activeRuns).toHaveLength(1)
 
@@ -77,7 +80,7 @@ describe('workflow writing skill snapshot', () => {
       projectPath,
       projectSession,
       resourceKeys: ['chapter:1'],
-      steps: [{ name: 'write', description: 'write', executor: duplicateExecutor }],
+      steps: [{ name: { key: 'chapter.draft' }, executor: duplicateExecutor }],
     })
 
     expect(duplicateExecutor).not.toHaveBeenCalled()
@@ -108,8 +111,8 @@ describe('workflow writing skill snapshot', () => {
       projectPath,
       projectSession,
       steps: [
-        { name: 'one', description: 'one', executor: async (_step, context) => { contexts.push(context) } },
-        { name: 'two', description: 'two', executor: async (_step, context) => { contexts.push(context) } },
+        { name: { key: 'chapter.draft' }, executor: async (_step, context) => { contexts.push(context) } },
+        { name: { key: 'chapter.draft' }, executor: async (_step, context) => { contexts.push(context) } },
       ],
     })
 
@@ -121,5 +124,28 @@ describe('workflow writing skill snapshot', () => {
     expect(useWorkflowStore.getState().history[0].writingSkills).toEqual([{
       stage: 'drafting', skillId: 'user:scene-craft', name: 'Scene craft', source: 'user', utf8Bytes: 21,
     }])
+  })
+
+  it.each([
+    ['定稿', () => createFinalizeWorkflow({ projectPath, chapterNumber: 3, chapterTitle: '三', draftPath: 'd', draftContent: '正文' }, projectSession)],
+    ['修复后处理', () => createRepairFinalizeWorkflow(3, projectPath, projectSession, 'chapter_notes')],
+  ])('%s不等写作 Skill 快照就开始第一步', async (_name, definition) => {
+    freezeWritingSkillsSnapshot.mockReturnValue(new Promise(() => {}))
+    const executor = vi.fn().mockResolvedValue(undefined)
+
+    await useWorkflowStore.getState().startWorkflow({ ...definition(), steps: [{ name: { key: 'chapter.draft' }, executor }] })
+
+    expect(executor).toHaveBeenCalledOnce()
+    expect(freezeWritingSkillsSnapshot).not.toHaveBeenCalled()
+  })
+
+  it('写稿仍先冻快照再开始第一步', async () => {
+    freezeWritingSkillsSnapshot.mockRejectedValue(new Error('Writing skill binding target is missing: user:gone'))
+    const executor = vi.fn().mockResolvedValue(undefined)
+    const definition = createChapterWorkflow({ projectPath, chapterNumber: 3, title: '三', role: '', purpose: '', characters: [], keyEvents: '' }, projectSession)
+
+    await useWorkflowStore.getState().startWorkflow({ ...definition, steps: [{ name: { key: 'chapter.draft' }, executor }] })
+
+    expect(executor).not.toHaveBeenCalled()
   })
 })

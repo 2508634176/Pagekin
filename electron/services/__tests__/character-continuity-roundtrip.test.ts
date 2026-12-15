@@ -53,7 +53,6 @@ function createSourceProject(base: string): OpenProject {
   return { root, projectId }
 }
 
-/** release 为 '1.3.2' 时模拟旧版本打开：不做续写纪元改记。 */
 function openProject(root: string, projectId: string, release: 'fixed' | '1.3.2' = 'fixed'): OpenProject {
   initProjectDatabase(root)
   const database = getProjectDb()!
@@ -263,11 +262,10 @@ describe('#491 角色状态来源经过多次备份往返', () => {
   })
 })
 
-/** 走界面删除定稿章节的同一服务；正文文件与知识库投影换成空操作。 */
 async function deleteFinalizedChapter(project: OpenProject, draftId: number, chapterNumber: number): Promise<void> {
   const service = new ChapterDeletionService({ cleaner: { removeManuscript: async () => undefined, removeKnowledgeDocument: async () => undefined } })
   let result = await service.delete(project.root, { draftId, chapterNumber })
-  if (result.error === 'CHAPTER_DELETE_LEGACY_KNOWLEDGE_CHECK_REQUIRED') result = await service.confirmLegacyKnowledgeAbsent(project.root, result.operation!.operationId)
+  if (result.failure?.code === 'CHAPTER_DELETE_LEGACY_KNOWLEDGE_CHECK_REQUIRED') result = await service.confirmLegacyKnowledgeAbsent(project.root, result.operation!.operationId)
   expect(result).toMatchObject({ success: true, committed: true })
   expect(getProjectDb()!.prepare('SELECT COUNT(*) FROM finalization_outbox WHERE draft_id=?').pluck().get(draftId)).toBe(0)
 }
@@ -327,7 +325,6 @@ describe('#484 写入派生字段的章节已删除后再定稿后面的章节',
 
 type Attempt = number | string
 
-/** 定稿一章并提交地点；成功返回改写的字段数，被拒返回错误码。 */
 function finalizeLocation(project: OpenProject, chapterNumber: number, body: string, location: string): Attempt {
   finalizeChapter(project, chapterNumber, chapterNumber, body)
   try {

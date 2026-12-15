@@ -1,4 +1,3 @@
-// RD-9 作品资料页（剧情与伏笔、知识库、版本历史）的实机场景：对应计划 RD-9 的 live lane 1～10、perf 的 refs-timing 与评审视频。
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -6,11 +5,12 @@ import path from 'node:path'
 import * as chapterView from './pages/chapter-view.mjs'
 import * as refs from './pages/refs.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
-import * as shell from './pages/shell.mjs'
 import * as stage from './pages/stage.mjs'
 import { chromeContrastFailures, msFromClickToProse, seedStageSample } from './scenarios.mjs'
 import { countUnits, STAGE_SAMPLE } from './stage-sample.mjs'
 import { FAKE_MODEL, FIXTURE_ENDPOINT_MODELS } from './fake-model.mjs'
+
+const EMBEDDING_MODEL = Object.freeze({ ...FAKE_MODEL, id: 'refs-embedding', name: '驱动检索模型', modelName: 'text-embedding-3-small', purposes: ['embedding'] })
 
 async function openFixtureModelSuggestions({ page, fake }, locale) {
   await stage.openSettings(page)
@@ -22,7 +22,7 @@ async function openFixtureModelSuggestions({ page, fake }, locale) {
   }
   await page.getByRole('button', { name: english ? `Edit “${FAKE_MODEL.name}”` : `编辑「${FAKE_MODEL.name}」`, exact: true }).click()
   await page.getByRole('button', { name: english ? 'Show model suggestions' : '展开候选模型', exact: true }).click()
-  const status = page.getByText(english ? /^Fetched \d+ models from the endpoint\.$/u : /^已从端点获取 \d+ 个模型。$/u)
+  const status = page.getByText(english ? /^Fetched \d+ models\.$/u : /^已获取 \d+ 个模型。$/u)
   await status.waitFor({ state: 'visible', timeout: 15_000 })
   const listbox = page.getByRole('listbox', { name: english ? 'Model suggestions' : '候选模型' })
   await listbox.evaluate(element => element.scrollIntoView({ block: 'center' }))
@@ -34,6 +34,7 @@ async function openFixtureModelSuggestions({ page, fake }, locale) {
 async function openNewModelForm(page) {
   await stage.openSettings(page)
   await stage.root(page).getByRole('button', { name: '添加模型', exact: true }).first().click()
+  await stage.providerSelect(page).selectOption('openai')
 }
 
 const THREAD = Object.freeze({ title: '雾钟为何提前', type: '主线', targetStartChapter: 1, targetEndChapter: 6, authorIntent: '钟声提前一刻与三十年前的沉船有关。' })
@@ -44,10 +45,6 @@ export const MATERIALS = Object.freeze({
   '沉船名录.txt': '三十年前北堤外沉没的货船名叫启明号，船上的测绘员姓林。',
 })
 
-/**
- * 资料页的文字与它实际落在的底色之间的对比度：标题与正文 4.5:1，说明 3:1。
- * 选中行的底色更深，选中章的序号与选中稿的说明是小字，按 4.5:1 查；对比里删去的字与正文同字号，也按 4.5:1。
- */
 const REFS_CONTRAST = [
   ['.stage-plot-title', 4.5], ['.stage-plot-note', 4.5], ['.stage-plot-lane b', 4.5], ['.stage-plot-event[data-state="occurred"]', 4.5],
   ['.stage-plot-event[data-state="planned"]', 4.5], ['.stage-plot-chapter', 4.5], ['.stage-plot-help', 4.5], ['.stage-plot-stamp', 4.5],
@@ -58,23 +55,20 @@ const REFS_CONTRAST = [
   ['.stage-hist-version[aria-pressed="true"] .stage-hist-meta', 4.5],
 ]
 
-/** 示例作品加一条伏笔线索与第 3 章的第二稿（v1 已审稿，v2 是新草稿）。 */
 const seedRefs = context => seedStageSample(context, { beforeReload: async ({ page, invoke, path: projectPath, session }) => {
   const plan = await invoke(page, 'db:narrative-thread-plan-create', THREAD, projectPath, session)
-  assert.equal(plan.success, true, plan.error)
+  assert.equal(plan.success, true, JSON.stringify(plan.failure))
   const draft = await invoke(page, 'db:draft-create', { chapterNumber: 3, version: 2, source: 'write', content: SECOND_DRAFT,
     wordCount: countUnits(SECOND_DRAFT) }, projectPath, session)
-  assert.equal(draft.success, true, draft.error)
+  assert.equal(draft.success, true, draft.failure?.code)
 } })
 
-/** 系统打开对话框直接返回这些文件，不弹窗。 */
 async function stubOpenFiles(app, files) {
   await app.evaluate(({ dialog }, selected) => {
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: selected })
   }, files)
 }
 
-/** 记下界面发给主进程的最近一次带项目会话的调用参数，驱动用同一会话读数据库，不必重开作品。 */
 async function watchSession(app) {
   await app.evaluate(({ ipcMain }) => {
     for (const [channel, handler] of ipcMain._invokeHandlers) {
@@ -89,7 +83,6 @@ async function watchSession(app) {
 
 const lastSession = app => app.evaluate(() => globalThis.__driveSession ?? null)
 
-/** 整个窗口里的可见文字，加上可访问名称、提示与占位。 */
 function everyWord(page) {
   return page.evaluate(() => [document.body.innerText, ...[...document.querySelectorAll('[aria-label], [title], [placeholder]')]
     .map(node => `${node.getAttribute('aria-label') ?? ''} ${node.getAttribute('title') ?? ''} ${node.getAttribute('placeholder') ?? ''}`)].join('\n'))
@@ -123,46 +116,35 @@ async function assertComparisonReadOnly(page) {
   assert.equal(await page.getByText('完成合并').count(), 0, '不再打开修稿合并')
 }
 
-/**
- * perf 的 refs-timing 用：100 章，第 1、2 章是示例作品的定稿、各 1 稿，其余每章 5 稿；再用夹具模型整理出剧情树（剧情树只能经生成保存）。
- * 两种外壳都停在剧情树页上，计时从别的资料页点回来开始。
- */
 async function seedHundred(context) {
   await seedHundredChapters(context)
   const { page, fake } = context
   fake.replyPlotTree()
-  if (await stage.root(page).count() > 0) {
-    await refs.open(page, 'plot')
-    await refs.buildPlotTree(page)
-  } else {
-    await shell.clickRail(page, '剧情')
-    await page.getByRole('button', { name: '生成剧情树' }).click()
-  }
+  await refs.open(page, 'plot')
+  await refs.buildPlotTree(page)
   await page.getByRole('button', { name: '刷新剧情树' }).waitFor({ state: 'visible', timeout: 60_000 })
 }
 
-const seedHundredChapters = context => seedStageSample(context, { totalChapters: 100, blueprintCount: 100, landOnChapter3: false, beforeReload: async ({ page, invoke, path: projectPath, session }) => {
+const seedHundredChapters = context => seedStageSample(context, { totalChapters: 100, landOnChapter3: false, beforeReload: async ({ page, invoke, path: projectPath, session }) => {
   for (let chapterNumber = STAGE_SAMPLE.titles.length + 1; chapterNumber <= 100; chapterNumber++) {
     const upserted = await invoke(page, 'db:blueprint-upsert', { chapterNumber, title: `潮汐第${chapterNumber}夜`, role: '发展', purpose: '推进灯塔与沉船的线索',
       keyEvents: '林岚在灯塔里找到新的线索', characters: [] }, projectPath, session)
-    assert.equal(upserted.success, true, upserted.error)
+    assert.equal(upserted.success, true, upserted.failure?.code)
   }
   for (let chapterNumber = 1; chapterNumber <= 100; chapterNumber++) {
     const drafts = await invoke(page, 'db:draft-list', chapterNumber, projectPath, session)
-    // 已定稿的章不能再新建稿（db:draft-create 回 CHAPTER_FINALIZED_REOPEN_REQUIRED），只能重开，所以定稿章停在 1 稿。
     if (drafts.some(draft => draft.status === 'finalized')) continue
     const existing = drafts.length
     const content = STAGE_SAMPLE.drafts[chapterNumber]?.text ?? STAGE_SAMPLE.drafts[4].text
     for (let version = existing + 1; version <= 5; version++) {
       const created = await invoke(page, 'db:draft-create', { chapterNumber, version, source: 'write', content, wordCount: countUnits(content) }, projectPath, session)
-      assert.equal(created.success, true, created.error)
+      assert.equal(created.success, true, created.failure?.code)
     }
   }
 } })
 
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-/** 元素里的文字排成了几行；标签与标题在窄宽度下不该逐字折行。 */
 function lineCount(locator) {
   return locator.evaluate(node => {
     const range = document.createRange()
@@ -171,10 +153,6 @@ function lineCount(locator) {
   })
 }
 
-/**
- * 运行侧页开着时资料页的布局（计划 RD-9 的窄内容宽度）：1440 宽时内容区约 770px，1280 宽时约 620px。
- * 导入资料会让侧页自动展开；之后确认侧页仍开着，再看各页有没有被挤坏。
- */
 const narrowSetup = width => async context => {
   await context.page.setViewportSize({ width, height: 900 })
   await seedRefs(context)
@@ -183,7 +161,7 @@ const narrowSetup = width => async context => {
 }
 
 const NARROW = Object.fromEntries([1280, 1440].flatMap(width => [
-  [`refs-narrow-plot-${width}`, { model: true, shell: 'stage', setup: narrowSetup(width), run: async ({ page, fake }) => {
+  [`refs-narrow-plot-${width}`, { model: true, setup: narrowSetup(width), run: async ({ page, fake }) => {
     fake.replyPlotTree()
     await refs.open(page, 'plot')
     await refs.buildPlotTree(page)
@@ -196,7 +174,7 @@ const NARROW = Object.fromEntries([1280, 1440].flatMap(width => [
     assert.ok(Math.abs((route.y + route.height / 2) - (more.y + more.height / 2)) < route.height, '「更多」与线索路线在同一行')
     return { contentWidth: await page.locator('.stage-content').evaluate(node => node.clientWidth) }
   } }],
-  [`refs-narrow-kb-${width}`, { model: true, shell: 'stage', setup: narrowSetup(width), run: async ({ page }) => {
+  [`refs-narrow-kb-${width}`, { model: true, setup: narrowSetup(width), run: async ({ page }) => {
     await refs.open(page, 'knowledge')
     await refs.materialButton(page, '守塔人小传').click()
     await refs.copyEditor(page).waitFor({ state: 'visible' })
@@ -205,7 +183,7 @@ const NARROW = Object.fromEntries([1280, 1440].flatMap(width => [
     assert.ok(editor.width >= 300, `原文编辑区有可读的宽度：${editor.width}`)
     return { contentWidth: await page.locator('.stage-content').evaluate(node => node.clientWidth), editorWidth: Math.round(editor.width) }
   } }],
-  [`refs-narrow-history-${width}`, { model: true, shell: 'stage', setup: narrowSetup(width), run: async ({ page }) => {
+  [`refs-narrow-history-${width}`, { model: true, setup: narrowSetup(width), run: async ({ page }) => {
     await openChapterThreeVersions(page)
     await refs.versionButton(page, '草稿 v1').click()
     await refs.diffPage(page).waitFor({ state: 'visible' })
@@ -218,7 +196,7 @@ const NARROW = Object.fromEntries([1280, 1440].flatMap(width => [
 
 export const REFS_SCENARIOS = {
   ...NARROW,
-  'refs-kb-finalized': { model: true, shell: 'stage', setup: seedRefs, run: async ({ page }) => {
+  'refs-kb-finalized': { model: true, setup: seedRefs, run: async ({ page }) => {
     await chapterView.finalize(page, 3, { untilReadOnly: false })
     await runSheet.waitForRunDone(page)
     await refs.open(page, 'knowledge')
@@ -233,20 +211,15 @@ export const REFS_SCENARIOS = {
   'refs-regression': { model: true, setup: seedRefs, run: async ({ app, page, fake, invoke }) => {
     fake.replyPlotTree()
     await watchSession(app)
-    if (await stage.root(page).count() > 0) {
-      await refs.open(page, 'plot')
-      await refs.buildPlotTree(page)
-    } else {
-      await shell.clickRail(page, '剧情')
-      await page.getByRole('button', { name: '生成剧情树' }).click()
-    }
+    await refs.open(page, 'plot')
+    await refs.buildPlotTree(page)
     await page.getByRole('button', { name: '刷新剧情树' }).waitFor({ state: 'visible', timeout: 60_000 })
     const session = await lastSession(app)
     const { snapshot } = await invoke(page, 'db:plot-tree-read', session.projectPath, session)
     assert.ok(snapshot, '剧情树已保存')
     return { tracks: snapshot.tracks }
   } },
-  'refs-plot': { model: true, shell: 'stage', setup: seedRefs, run: async ({ page, fake }) => {
+  'refs-plot': { model: true, setup: seedRefs, run: async ({ page, fake }) => {
     fake.replyPlotTree()
     await refs.open(page, 'plot')
     await refs.buildPlotTree(page)
@@ -257,7 +230,7 @@ export const REFS_SCENARIOS = {
     await refs.plotTable(page).getByRole('button', { name: '旧港' }).click()
     await page.getByRole('button', { name: '打开来源：第 1 章定稿' }).waitFor({ state: 'visible' })
   } },
-  'refs-clear': { model: true, shell: 'stage', setup: seedRefs, run: async ({ page, fake }) => {
+  'refs-clear': { model: true, setup: seedRefs, run: async ({ page, fake }) => {
     fake.replyPlotTree()
     await refs.open(page, 'plot')
     await refs.buildPlotTree(page)
@@ -268,7 +241,7 @@ export const REFS_SCENARIOS = {
     await refs.dialog(page).getByRole('button', { name: '取消', exact: true }).click()
     await refs.plotTable(page).waitFor({ state: 'visible' })
   } },
-  'refs-threads': { model: false, shell: 'stage', setup: seedRefs, run: async ({ page }) => {
+  'refs-threads': { model: false, setup: seedRefs, run: async ({ page }) => {
     await refs.open(page, 'plot')
     await refs.plotView(page, '伏笔线索').click()
     assert.deepEqual(await refs.routeStates(page, THREAD.title), ['todo', 'none', 'todo'])
@@ -281,8 +254,7 @@ export const REFS_SCENARIOS = {
     await page.getByRole('list', { name: '已确认的定稿事件' }).waitFor({ state: 'visible' })
     assert.deepEqual(await refs.routeStates(page, THREAD.title), ['done', 'none', 'todo'], '确认后埋设一站变成已发生')
   } },
-  /** 版本历史点一稿时它已被删掉（列表还没刷新）：对比区说明这一稿已不存在，列表重读后去掉它（#414）。 */
-  'refs-history-missing': { model: false, shell: 'stage', setup: seedRefs, run: async ({ app, page, invoke }) => {
+  'refs-history-missing': { model: false, setup: seedRefs, run: async ({ app, page, invoke }) => {
     await watchSession(app)
     await openChapterThreeVersions(page)
     const session = await lastSession(app)
@@ -290,15 +262,14 @@ export const REFS_SCENARIOS = {
     const first = (await invoke(page, 'db:draft-list', 3, session.projectPath, session)).find(draft => draft.version === 1)
     assert.ok(first, '第 3 章预置了 v1 稿')
     const deleted = await invoke(page, 'db:draft-delete', first.id, session.projectPath, session)
-    assert.equal(deleted.success, true, deleted.error)
+    assert.equal(deleted.success, true, deleted.failure?.code)
     await refs.versionButton(page, '草稿 v1').click()
     await refs.comparison(page).getByText('这一稿已不存在，可能已被删除，请另选一稿。').waitFor({ state: 'visible' })
     await refs.versionButton(page, '草稿 v1').waitFor({ state: 'detached' })
     await refs.versionButton(page, '草稿 v2').waitFor({ state: 'visible' })
     await refs.historyChapters(page).getByRole('button', { name: /雾钟/ }).getByText('1 稿').waitFor({ state: 'visible' })
   } },
-  // #474 B2：主进程只交 NARRATIVE_THREAD_EVIDENCE_NOT_IN_SOURCE，英文界面在记录表单里按码说明，不带汉字与错误码。
-  'refs-thread-evidence-en': { model: false, shell: 'stage', setup: seedRefs, run: async ({ page, shoot }) => {
+  'refs-thread-evidence-en': { model: false, setup: seedRefs, run: async ({ page, shoot }) => {
     await refs.open(page, 'plot')
     await refs.plotView(page, '伏笔线索').click()
     await stage.openSettings(page)
@@ -321,9 +292,7 @@ export const REFS_SCENARIOS = {
     assert.equal(await page.getByLabel('Quote from the final').inputValue(), '这句话不在定稿里', '表单留着作者的输入，改完能直接重试')
     return observed
   } },
-  // #474 B3：主进程只交知识库错误码。英文界面下项目副本在别处被改后保存、检索索引登记文件损坏时读状态，
-  // 提示都是英文、不带汉字与错误码。
-  'refs-kb-errors-en': { model: true, shell: 'stage', setup: seedRefs, run: async context => {
+  'refs-kb-errors-en': { model: true, setup: seedRefs, run: async context => {
     const { page, shoot } = context
     const englishOnly = (observed, key) => assert.doesNotMatch(observed[key], /[A-Z]{3,}_|\p{Script=Han}/u, JSON.stringify(observed))
     await importMaterials(context)
@@ -350,9 +319,11 @@ export const REFS_SCENARIOS = {
     const saved = { toast: await toast.innerText(), lang: await page.evaluate(() => document.documentElement.lang) }
     await shoot('refs-kb-copy-changed-en')
     assert.equal(saved.lang, 'en-US')
-    assert.match(saved.toast, /The project copy was changed elsewhere/)
+    assert.match(saved.toast, /this entry was changed elsewhere/)
     englishOnly(saved, 'toast')
 
+    assert.equal((await context.invoke(page, 'llm:save-model', EMBEDDING_MODEL)).success, true)
+    assert.equal((await context.invoke(page, 'llm:set-default-embedding-model', EMBEDDING_MODEL.id)).success, true)
     fs.writeFileSync(path.join(context.samplePath, '.ai-novel', 'embedding-spaces.json'), '{ "damaged": ')
     await stage.root(page).getByRole('button', { name: 'Settings', exact: true }).first().click()
     await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Retrieval model', exact: true }).click()
@@ -360,13 +331,11 @@ export const REFS_SCENARIOS = {
     await alert.waitFor({ state: 'visible', timeout: 15_000 })
     const index = { alert: await alert.innerText() }
     await shoot('refs-kb-index-damaged-en')
-    assert.match(index.alert, /search index records of this book are damaged/)
+    assert.match(index.alert, /The search index is damaged/)
     englishOnly(index, 'alert')
     return { saved, index }
   } },
-  // #474 B6：provider 只交 LLM_REQUEST_FAILED 与 HTTP 状态，连接测试由主进程按界面语言写成说明。
-  // 英文界面把夹具模型的 API Key 改错后测试连接，假服务回 403，模型表单的结果是英文、不带汉字与错误码。
-  'models-test-connection-en': { model: true, shell: 'stage', setup: seedStageSample, run: async ({ page, fake, shoot }) => {
+  'models-test-connection-en': { model: true, setup: seedStageSample, run: async ({ page, fake, shoot }) => {
     await stage.openSettings(page)
     await stage.showSettingsPage(page, '外观')
     await page.getByLabel('界面语言').selectOption('en-US')
@@ -376,33 +345,33 @@ export const REFS_SCENARIOS = {
     await page.getByPlaceholder('sk-...').fill('wrong-key-for-connection-test')
     const before = fake.requests.length
     await page.getByRole('button', { name: 'Test connection', exact: true }).click()
-    const result = page.getByText(/^Connection failed: /u)
+    const result = stage.connectionFailure(page)
     await result.waitFor({ state: 'visible', timeout: 15_000 })
     const observed = { result: await result.innerText(), lang: await page.evaluate(() => document.documentElement.lang) }
     await shoot('models-test-connection-en')
     assert.equal(observed.lang, 'en-US')
-    assert.equal(observed.result, 'Connection failed: Model request failed (HTTP 403). Check the Base URL, API key, and model name.')
+    assert.equal(observed.result, 'This API key does not work. Check it or use another one.')
     assert.doesNotMatch(observed.result, /[A-Z]{3,}_|\p{Script=Han}/u)
     assert.equal(fake.requests.length, before, '假服务在鉴权前就回 403，不算一次模型请求')
     return observed
   } },
-  'models-name-empty': { model: true, shell: 'stage', setup: seedStageSample, run: async ({ page, fake, shoot }) => {
+  'models-name-empty': { model: true, setup: seedStageSample, run: async ({ page, fake, shoot }) => {
     await openNewModelForm(page)
     const combobox = page.locator('input[role="combobox"]')
     const fieldOrder = await combobox.evaluate(input => {
-      const form = input.closest('.rounded-xl')
+      const form = input.closest('div:has(> h3)')
       return Array.from(form?.querySelectorAll('label') ?? []).map(label => label.textContent?.trim())
-        .filter(label => ['服务商', '调用协议', 'base_url', 'API Key', 'model（模型名称）'].includes(label))
+        .filter(label => ['服务商', '调用协议', 'Base URL', 'API Key', 'model（模型名称）'].includes(label))
     })
-    await combobox.evaluate(element => element.closest('.rounded-xl')?.scrollIntoView({ block: 'start' }))
+    await combobox.evaluate(element => element.closest('div:has(> h3)')?.scrollIntoView({ block: 'start' }))
     const draft = { modelName: await combobox.inputValue(), saveHint: await page.getByText(/^保存前还需填写：/u).innerText() }
     await shoot('models-name-new')
-    assert.deepEqual(fieldOrder, ['服务商', '调用协议', 'base_url', 'API Key', 'model（模型名称）'])
+    assert.deepEqual(fieldOrder, ['服务商', '调用协议', 'Base URL', 'API Key', 'model（模型名称）'])
     assert.equal(draft.modelName, '', '新建配置的模型名留空')
     assert.equal(draft.saveHint, '保存前还需填写：API Key、模型名称。')
     await page.getByRole('button', { name: '展开候选模型', exact: true }).click()
     await page.getByRole('status').filter({ hasText: '获取模型列表' }).waitFor({ state: 'visible' })
-    await combobox.evaluate(element => element.closest('.rounded-xl')?.scrollIntoView({ block: 'start' }))
+    await combobox.evaluate(element => element.closest('div:has(> h3)')?.scrollIntoView({ block: 'start' }))
     await page.mouse.move(0, 0)
     const observed = { fieldOrder, ...draft, options: await page.getByRole('listbox', { name: '候选模型' }).getByRole('option').count(),
       status: await page.getByRole('status').filter({ hasText: '获取模型列表' }).innerText(),
@@ -410,13 +379,13 @@ export const REFS_SCENARIOS = {
     await shoot('models-name-empty')
     assert.equal(observed.requests, 0, '没填 API Key 不请求端点模型列表')
     assert.equal(observed.options, 0, '没拉取前没有任何候选')
-    assert.equal(observed.status, '填写 base_url 和 API Key 后获取模型列表。')
+    assert.equal(observed.status, '填写 Base URL 和 API Key 后获取模型列表。')
     return observed
   } },
-  'models-name-auto': { model: true, shell: 'stage', setup: seedStageSample, run: async ({ page, fake, shoot }) => {
+  'models-name-auto': { model: true, setup: seedStageSample, run: async ({ page, fake, shoot }) => {
     await openNewModelForm(page)
     await page.getByPlaceholder('sk-...').fill(FAKE_MODEL.apiKey)
-    const status = page.getByText(/^已从端点获取 \d+ 个模型。$/u)
+    const status = page.getByText(/^已获取 \d+ 个模型。$/u)
     await status.waitFor({ state: 'visible', timeout: 15_000 })
     const combobox = page.locator('input[role="combobox"]')
     const beforeOpen = { expanded: await combobox.getAttribute('aria-expanded'), requests: fake.requests.filter(kind => kind === 'models').length }
@@ -430,16 +399,16 @@ export const REFS_SCENARIOS = {
     assert.deepEqual(beforeOpen, { expanded: 'false', requests: 1 }, '填好 Key 就自动获取一次，不需要展开')
     assert.equal(observed.requests, 1, '展开不重复获取')
     assert.deepEqual(observed.options.map(text => text.trim()), [...FIXTURE_ENDPOINT_MODELS], '候选只来自端点，按端点顺序')
-    assert.equal(observed.status, `已从端点获取 ${FIXTURE_ENDPOINT_MODELS.length} 个模型。`)
+    assert.equal(observed.status, `已获取 ${FIXTURE_ENDPOINT_MODELS.length} 个模型。`)
     return observed
   } },
-  'models-name-failed': { model: true, shell: 'stage', setup: seedStageSample, run: async ({ page, shoot }) => {
+  'models-name-failed': { model: true, setup: seedStageSample, run: async ({ page, shoot }) => {
     await openNewModelForm(page)
     await page.getByPlaceholder('sk-...').fill('wrong-key-for-model-list')
-    const status = page.getByText('鉴权失败：请检查 API Key。手工模型 ID 仍可使用。', { exact: true })
+    const status = page.getByText('API Key 不可用，请检查或换一个。', { exact: true })
     await status.waitFor({ state: 'visible', timeout: 15_000 })
     await page.getByRole('button', { name: '展开候选模型', exact: true }).click()
-    await page.locator('input[role="combobox"]').evaluate(element => element.closest('.rounded-xl')?.scrollIntoView({ block: 'start' }))
+    await page.locator('input[role="combobox"]').evaluate(element => element.closest('div:has(> h3)')?.scrollIntoView({ block: 'start' }))
     await page.mouse.move(0, 0)
     const observed = { status: await status.innerText(),
       options: await page.getByRole('listbox', { name: '候选模型' }).getByRole('option').count() }
@@ -447,35 +416,35 @@ export const REFS_SCENARIOS = {
     assert.equal(observed.options, 0, '获取失败时没有候选')
     return observed
   } },
-  'models-name-endpoint': { model: true, shell: 'stage', setup: seedStageSample, run: async context => {
+  'models-name-endpoint': { model: true, setup: seedStageSample, run: async context => {
     const observed = await openFixtureModelSuggestions(context, 'zh-CN')
     await context.shoot('models-name-endpoint')
     assert.equal(observed.requests, 1, '展开时自动获取一次')
     assert.equal(observed.options[0].trim(), FIXTURE_ENDPOINT_MODELS[0], JSON.stringify(observed))
     assert.ok(observed.options.some(text => text.startsWith('gateway/novel-writer-pro')), JSON.stringify(observed))
     assert.ok(observed.options.every(text => !/推荐/u.test(text)), JSON.stringify(observed))
-    assert.equal(observed.status, `已从端点获取 ${FIXTURE_ENDPOINT_MODELS.length} 个模型。`)
+    assert.equal(observed.status, `已获取 ${FIXTURE_ENDPOINT_MODELS.length} 个模型。`)
     await context.page.getByRole('button', { name: '收起候选模型', exact: true }).click()
     await context.page.getByRole('button', { name: '展开候选模型', exact: true }).click()
     await context.page.getByRole('listbox', { name: '候选模型' }).getByRole('option').first().waitFor({ state: 'visible' })
     assert.equal(context.fake.requests.filter(kind => kind === 'models').length, 1, '再次展开不重复获取')
     return observed
   } },
-  'models-name-en': { model: true, shell: 'stage', setup: seedStageSample, run: async context => {
+  'models-name-en': { model: true, setup: seedStageSample, run: async context => {
     const observed = await openFixtureModelSuggestions(context, 'en-US')
     await context.shoot('models-name-en')
     assert.equal(observed.options[0].trim(), FIXTURE_ENDPOINT_MODELS[0], JSON.stringify(observed))
     assert.ok(observed.options.every(text => !/Recommended/u.test(text)), JSON.stringify(observed))
-    assert.equal(observed.status, `Fetched ${FIXTURE_ENDPOINT_MODELS.length} models from the endpoint.`)
+    assert.equal(observed.status, `Fetched ${FIXTURE_ENDPOINT_MODELS.length} models.`)
     return observed
   } },
-  'models-name-narrow': { model: true, shell: 'stage', setup: seedStageSample, run: async context => {
+  'models-name-narrow': { model: true, setup: seedStageSample, run: async context => {
     await context.page.setViewportSize({ width: 1024, height: 700 })
     const observed = await openFixtureModelSuggestions(context, 'zh-CN')
     const layout = await context.page.evaluate(() => {
       const list = document.querySelector('[role="listbox"]')?.getBoundingClientRect()
       const input = document.querySelector('input[role="combobox"]')
-      const form = input?.closest('.rounded-xl')?.getBoundingClientRect()
+      const form = input?.closest('div:has(> h3)')?.getBoundingClientRect()
       const refresh = document.querySelector('button[aria-label="获取模型列表"]')
       const option = document.querySelector('[role="option"]')
       return { listRight: list?.right, listHeight: list?.height, formRight: form?.right, pageScrollWidth: document.documentElement.scrollWidth,
@@ -505,8 +474,7 @@ export const REFS_SCENARIOS = {
     assert.ok(Number.parseFloat(layout.optionFontSize) >= 13, '列表行字号不小于 13px')
     return { ...observed, layout, afterDrag }
   } },
-  // 没填 Key 的新配置切到 Gemini，不会去请求 Google；手填与预设同名的模型，仍带上 Gemini 3 的思考映射。
-  'models-gemini-thinking-off': { model: true, shell: 'stage', setup: seedStageSample, run: async ({ page, shoot }) => {
+  'models-gemini-thinking-off': { model: true, setup: seedStageSample, run: async ({ page, shoot }) => {
     await openNewModelForm(page)
     await page.locator('select').filter({ has: page.locator('option[value="gemini"]') }).first().selectOption('gemini')
     assert.equal(await page.locator('input[role="combobox"]').inputValue(), '', '切换服务商后模型名留空')
@@ -524,21 +492,21 @@ export const REFS_SCENARIOS = {
     assert.equal(observed.wire, 'thinking_level=low')
     return observed
   } },
-  'models-test-connection-timeout': { model: true, shell: 'stage', setup: seedStageSample, run: async ({ page, fake, shoot }) => {
+  'models-test-connection-timeout': { model: true, setup: seedStageSample, run: async ({ page, fake, shoot }) => {
     fake.gate.hold()
     await stage.openSettings(page)
     await page.getByRole('button', { name: `编辑「${FAKE_MODEL.name}」`, exact: true }).click()
     const started = Date.now()
     await page.getByRole('button', { name: '测试连接', exact: true }).click()
-    const result = page.getByText(/^连接失败：/u)
+    const result = stage.connectionFailure(page)
     await result.waitFor({ state: 'visible', timeout: 60_000 })
     const observed = { result: await result.innerText(), elapsedMs: Date.now() - started, waiting: fake.gate.waiting }
     await shoot('models-test-connection-timeout')
-    assert.equal(observed.result, '连接失败：连接测试 30 秒内没有完成，已停止等待。请检查网络或代理设置后重试。')
+    assert.equal(observed.result, '测试超时。请检查网络或代理，本地模型等启动完再试。')
     assert.ok(observed.elapsedMs >= 29_000 && observed.elapsedMs < 45_000, JSON.stringify(observed))
     return observed
   }, after: async ({ fake }) => { fake.gate.release() } },
-  'refs-delete': { model: false, shell: 'stage', setup: seedRefs, run: async ({ page }) => {
+  'refs-delete': { model: false, setup: seedRefs, run: async ({ page }) => {
     await refs.open(page, 'plot')
     await refs.plotView(page, '伏笔线索').click()
     await refs.threadMore(page, THREAD.title).click()
@@ -548,7 +516,7 @@ export const REFS_SCENARIOS = {
     await refs.dialog(page).getByRole('button', { name: '取消', exact: true }).click()
     await refs.threadRoute(page, THREAD.title).waitFor({ state: 'visible' })
   } },
-  'refs-kb': { model: true, shell: 'stage', setup: seedRefs, run: async context => {
+  'refs-kb': { model: true, setup: seedRefs, run: async context => {
     const { page } = context
     await importMaterials(context)
     await refs.materialButton(page, '守塔人小传').click()
@@ -557,7 +525,7 @@ export const REFS_SCENARIOS = {
     assert.ok((await refs.results(page).locator('mark').allInnerTexts()).includes('雾钟'), '结果片段里标出了查找词')
     assert.doesNotMatch(await everyWord(page), IMPLEMENTATION_TERMS, '知识库页不出现实现术语')
   } },
-  'refs-kb-dirty': { model: true, shell: 'stage', setup: seedRefs, run: async context => {
+  'refs-kb-dirty': { model: true, setup: seedRefs, run: async context => {
     const { page } = context
     await importMaterials(context)
     await refs.materialButton(page, '守塔人小传').click()
@@ -571,11 +539,11 @@ export const REFS_SCENARIOS = {
     await page.keyboard.press('ControlOrMeta+S')
     await page.getByText('有未保存的修改').waitFor({ state: 'detached' })
   } },
-  'refs-diff': { model: false, shell: 'stage', setup: seedRefs, run: async ({ page }) => {
+  'refs-diff': { model: false, setup: seedRefs, run: async ({ page }) => {
     await openChapterThreeVersions(page)
     await assertComparisonReadOnly(page)
   } },
-  'refs-revert': { model: false, shell: 'stage', setup: seedRefs, run: async ({ page }) => {
+  'refs-revert': { model: false, setup: seedRefs, run: async ({ page }) => {
     await openChapterThreeVersions(page)
     await refs.versionButton(page, '草稿 v1').click()
     await page.getByRole('button', { name: '回退到此版本…' }).click()
@@ -586,7 +554,7 @@ export const REFS_SCENARIOS = {
     await refs.versionButton(page, '草稿 v3').click()
     await page.getByText('与当前稿相同').waitFor({ state: 'visible' })
   } },
-  'refs-dark': { model: true, shell: 'stage', setup: seedRefs, run: async context => {
+  'refs-dark': { model: true, setup: seedRefs, run: async context => {
     const { page, fake } = context
     fake.replyPlotTree()
     await importMaterials(context)
@@ -601,7 +569,7 @@ export const REFS_SCENARIOS = {
     assert.deepEqual(await chromeContrastFailures(page, REFS_CONTRAST), [], '剧情树对比度不足')
     assert.deepEqual(await chromeContrastFailures(page), [], '外壳对比度不足')
   } },
-  'refs-tour': { model: true, shell: 'stage', setup: seedRefs, run: async context => {
+  'refs-tour': { model: true, setup: seedRefs, run: async context => {
     const { page, fake } = context
     fake.replyPlotTree()
     await refs.open(page, 'plot')
@@ -634,11 +602,8 @@ export const REFS_SCENARIOS = {
     await pause(3000)
   } },
   'refs-timing': { model: true, setup: seedHundred, run: async ({ page }) => {
-    const onStage = await stage.root(page).count() > 0
-    const rail = name => page.locator('.writer-left-rail').getByRole('button', { name: new RegExp(`^${name}`) })
-    const historyOpenMs = await msFromClickToProse(page, onStage ? refs.resourceButton(page, 'history') : rail('历史'),
-      '.stage-hist-chapter, .cursor-pointer', '潮汐第100夜')
-    const plotOpenMs = await msFromClickToProse(page, onStage ? refs.resourceButton(page, 'plot') : rail('剧情'), 'table button', STAGE_SAMPLE.titles[0])
+    const historyOpenMs = await msFromClickToProse(page, refs.resourceButton(page, 'history'), '.stage-hist-chapter', '潮汐第100夜')
+    const plotOpenMs = await msFromClickToProse(page, refs.resourceButton(page, 'plot'), 'table button', STAGE_SAMPLE.titles[0])
     return { plotOpenMs, historyOpenMs }
   } },
 }

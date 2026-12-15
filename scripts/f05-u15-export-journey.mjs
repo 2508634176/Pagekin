@@ -56,7 +56,6 @@ const profile = Object.fromEntries(['canonical', 'legacy', 'userData', 'home', '
 const exportRoot = path.join(scratch, 'exports')
 const projectName = '合成导出'
 const chapters = [
-  // Independent fixture expectations for persisted draft-unit algorithm v3.
   { chapterNumber: 1, title: '雾站', content: '# 第1章 雾站\n\n**铜钥匙**在`旧信`旁。\n\n*雨声*未停。', wordCount: 16 },
   { chapterNumber: 2, title: '归途', content: '列车---驶入\n# 内文标题\n结尾', wordCount: 10 },
 ]
@@ -152,7 +151,6 @@ async function openProject(page) {
   await stage.waitForWork(page, projectName)
 }
 
-/** 导出在顶栏作品菜单的「导出…」里，打开的是同一个导出对话框。 */
 async function exportThroughWriter(page, label, observationId) {
   await stage.waitForStage(page)
   await stage.openWorkMenuItem(page, projectName, '导出…')
@@ -215,7 +213,7 @@ async function main() {
       operationId: `u15-export-${runId}`,
       chapters: chapters.map(chapter => ({ ...chapter })),
     }, projectPath, projectSession)
-    assert.equal(imported.success, true, imported.error)
+    assert.equal(imported.success, true, imported.failure?.code)
     await quit()
 
     phase = 'writer-merged-md'
@@ -290,24 +288,24 @@ async function main() {
       chapterNumber: 4, title: '来源追踪', role: '', purpose: '', keyEvents: '', characters: [],
       suspenseHook: '', userGuidance: '', notes: '', notesUpdatedAt: '',
     }, projectPath, historySession)
-    assert.equal(blueprint.success, true, blueprint.error)
+    assert.equal(blueprint.success, true, blueprint.failure?.code)
     const sourceBody = '旧港来信'
     const sourceDraft = await invoke(session.page, 'db:draft-create', {
       chapterNumber: 3, version: 1, source: 'write', content: sourceBody, wordCount: sourceBody.length,
     }, projectPath, historySession)
-    assert.equal(sourceDraft.success, true, sourceDraft.error)
+    assert.equal(sourceDraft.success, true, sourceDraft.failure?.code)
     const dependentBody = '依照旧港来信'
     const dependentDraft = await invoke(session.page, 'db:draft-create', {
       chapterNumber: 4, version: 1, source: 'write', content: dependentBody, wordCount: dependentBody.length,
       sourceDependencies: [{ draftId: sourceDraft.id, contentHash: hashBytes(Buffer.from(sourceBody, 'utf8')) }],
     }, projectPath, historySession)
-    assert.equal(dependentDraft.success, true, dependentDraft.error)
+    assert.equal(dependentDraft.success, true, dependentDraft.failure?.code)
     const beforeChange = await invoke(session.page, 'db:draft-list', 4, projectPath, historySession)
     assert.equal(beforeChange.find(draft => draft.id === dependentDraft.id)?.dependenciesStale, false)
     const changedSource = `${sourceBody}已改`
     const updatedSource = await invoke(session.page, 'db:draft-update-content', sourceDraft.id,
       changedSource, changedSource.length, projectPath, historySession)
-    assert.equal(updatedSource.success, true, updatedSource.error)
+    assert.equal(updatedSource.success, true, updatedSource.failure?.code)
     const afterChange = await invoke(session.page, 'db:draft-list', 4, projectPath, historySession)
     assert.equal(afterChange.find(draft => draft.id === dependentDraft.id)?.dependenciesStale, true)
     const dependentV2Body = `${dependentBody}（第二版）`
@@ -315,19 +313,18 @@ async function main() {
       chapterNumber: 4, version: 2, source: 'rewrite', content: dependentV2Body,
       wordCount: dependentV2Body.length,
     }, projectPath, historySession)
-    assert.equal(dependentV2Draft.success, true, dependentV2Draft.error)
+    assert.equal(dependentV2Draft.success, true, dependentV2Draft.failure?.code)
     await quit()
 
     phase = 'writer-history-stale-reopen'
     session = await launch()
     app = session.opened
     await openProject(session.page)
-    // 版本历史是作品资料里的一页：左列章节，中列这一章的各稿（时间线），右列与当前稿的对比。
     await refs.open(session.page, 'history')
     await refs.historyChapters(session.page).getByRole('button', { name: /来源追踪/ }).click()
     const staleBadge = refs.versionButton(session.page, '草稿 v1').getByText('来源已过期', { exact: true })
     await staleBadge.waitFor({ state: 'visible' })
-    assert.match(await staleBadge.getAttribute('title'), /草稿会保留.*连续性需要复核/u)
+    assert.match(await staleBadge.getAttribute('title'), /这一稿可能接不上。请核对前后文/u)
     await session.page.screenshot({ path: path.join(receiptDir, 'writer-version-history-stale.png') })
     addPass('writer-history-stale-reopen', 'U15.A01',
       'A visible Writer V3 history entry reopened the project and showed the persisted dependency-stale draft without discarding it.',
@@ -337,7 +334,6 @@ async function main() {
         screenshot: path.relative(repository, path.join(receiptDir, 'writer-version-history-stale.png')) })
 
     phase = 'writer-history-diff'
-    // 点一稿就在右列与当前稿逐字对比：只读，旧文字划掉、新文字标出，不再打开修稿合并。
     await refs.versionButton(session.page, '草稿 v1').click()
     const diffPage = refs.diffPage(session.page)
     await diffPage.waitFor({ state: 'visible' })

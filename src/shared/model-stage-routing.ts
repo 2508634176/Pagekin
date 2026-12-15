@@ -28,6 +28,7 @@ export const MODEL_STAGE_BY_OPERATION = {
   'review-chapter': 'review',
   'refine-draft': 'refinement',
   'refine-from-review': 'refinement',
+  'retitle-chapter': 'refinement',
   'finalized-chapter-notes': 'finalization',
   'finalized-character-state': 'finalization',
 } as const satisfies Record<string, ModelStage>
@@ -47,7 +48,6 @@ export function isModelStage(value: unknown): value is ModelStage {
   return typeof value === 'string' && (MODEL_STAGES as readonly string[]).includes(value)
 }
 
-/** 只存 id，不复制模型档案：档案含明文 API Key（#518）。 */
 export type StageModelIds = Readonly<Partial<Record<ModelStage, string>>>
 
 export function parseStageModelIds(raw: unknown): StageModelIds {
@@ -73,11 +73,11 @@ export function removeModelFromStages(current: StageModelIds, modelId: string): 
 
 export interface RoutableModel {
   readonly id: string
-  readonly purposes?: readonly string[]
+  readonly purposes: readonly string[]
 }
 
 export function isGenerationModel(model: RoutableModel): boolean {
-  return model.purposes?.includes('generation') === true
+  return model.purposes.includes('generation')
 }
 
 export function availableGenerationModelId(models: readonly RoutableModel[], modelId: string | null | undefined): string | null {
@@ -96,7 +96,6 @@ export type StageModelRoute = { readonly stage: ModelStage; readonly staleAssign
   | { readonly source: 'none'; readonly modelId: null }
 )
 
-/** 不退到「第一个模型」：那会把正文发给作者从没选过的端点。 */
 export function routeStageModel(stage: ModelStage, state: ModelRoutingState): StageModelRoute {
   const assigned = state.stageModelIds[stage] ?? null
   const stageModelId = availableGenerationModelId(state.models, assigned)

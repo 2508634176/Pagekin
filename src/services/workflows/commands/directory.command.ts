@@ -1,4 +1,5 @@
-import { displayedErrorMessage } from '../../../i18n/app-errors'
+import { authorError, failureText, titledFailure } from '../../../i18n/app-errors'
+import { AuthorError, note, type Failure } from '../../../shared/failure'
 import { parsePlanningTargetUnits, planningTargetInstruction, assertPlanningActionRange, DEFAULT_PLANNING_ACTION_CHAPTERS } from '../../../shared/plot-outline-contract'
 import type { MainGenerationRunHandle } from '../../generation/generation-runtime'
 import {
@@ -8,7 +9,8 @@ import {
   type WorkflowGenerationRuntimeDependencies,
 } from './base-command'
 import type { BlueprintRangeCommitReceipt } from '../../../../electron/repositories/blueprint-repository'
-import { composePromptSystemRole, resolvePromptTemplate } from '../../prompt-templates'
+import { composePromptSystemRole, renderPromptTaskGuidance, resolvePromptTemplate } from '../../prompt-templates'
+import { CHAPTER_TITLE_RULES_EN, CHAPTER_TITLE_RULES_ZH } from '../../chapter-title-rules'
 import { DirectoryPromptBuilder } from '../../prompts/prompt-builder'
 import { type GenerationTask } from '../../generation/generation-harness'
 import {
@@ -20,15 +22,18 @@ import {
   DirectoryWorkflowParams,
   ChapterBlueprint,
   commitDirectoryBlueprintRange,
+  loadDirectoryBlueprints,
   parseTextBlueprintsStrict,
   type DirectoryWorkflowProjectSnapshot,
 } from '../directory-workflow'
 import {
+  blueprintBridgeGenerationContract,
   blueprintSemanticGenerationContract,
   validateBlueprintSemanticItem,
 } from '../../../shared/blueprint-semantic-contract'
+import { settledBridgesOf, withSettledBridge } from '../../../shared/blueprint-bridge-fields'
 import { requireWorkflowProjectSession, workflowUiText, workflowWritingLanguage } from '../workflow-project-session'
-import { promptLanguageText } from '../../prompt-language'
+import { promptChapterHeading, promptLanguageText } from '../../prompt-language'
 import { retryDirectoryCharacterSync } from '../directory-character-sync-recovery'
 import { WorkflowCancelledError } from '../workflow-cancellation'
 export {
@@ -51,11 +56,9 @@ export interface GenerateDirectoryCommandDependencies {
   createRuntime?: CreateDirectoryGenerationRuntime
 }
 
-/** A failed run may still have one atomically adopted, fully validated prefix. */
-export class DirectoryPartialCommitError extends Error {
-  readonly code = 'DIRECTORY_PARTIAL_COMMIT'
-  constructor(readonly commitReceipt: BlueprintRangeCommitReceipt, readonly remainingRange: { startChapter: number; endChapter: number }, readonly generationFailure: StructuredBatchFailure, message: string) {
-    super(message)
+export class DirectoryPartialCommitError extends AuthorError {
+  constructor(readonly commitReceipt: BlueprintRangeCommitReceipt, readonly remainingRange: { startChapter: number; endChapter: number }, readonly generationFailure: StructuredBatchFailure, failure: Failure, renderedMessage: string) {
+    super(failure, renderedMessage)
     this.name = 'DirectoryPartialCommitError'
   }
 }
@@ -108,18 +111,14 @@ export class DirectoryBlueprintContractError extends Error {
       maxCharacters?: number
     },
     readonly generationSummary?: string,
-    uiLocale: CommandExecuteParams['context']['uiLocale'] = 'zh-CN',
   ) {
     const characterCounts = diagnostic.actualCharacters !== undefined
       && diagnostic.maxCharacters !== undefined
       ? ` actualCharacters=${diagnostic.actualCharacters} maxCharacters=${diagnostic.maxCharacters}`
       : ''
     super(
-      uiLocale === 'en-US'
-        ? `Structured contract diagnostic code=${diagnostic.code} path=${diagnostic.path} field=${diagnostic.field}${characterCounts}`
-          + (generationSummary ? `; ${generationSummary}` : '')
-        : `结构化合同诊断 code=${diagnostic.code} path=${diagnostic.path} field=${diagnostic.field}${characterCounts}`
-          + (generationSummary ? `；${generationSummary}` : ''),
+      `code=${diagnostic.code} path=${diagnostic.path} field=${diagnostic.field}${characterCounts}`
+        + (generationSummary ? `; ${generationSummary}` : ''),
     )
     this.name = 'DirectoryBlueprintContractError'
   }
@@ -135,8 +134,6 @@ function directoryGenerationFailureSummary(
   )).join('; ')
 }
 
-// Match the existing protected structured-planning input envelope. Main still
-// checks the actual model context before dispatch; no source facts are clipped.
 const COMPACT_RECENT_BLUEPRINTS = 3
 
 function blueprintCapacityGenerationContract(
@@ -163,6 +160,9 @@ function buildCompactBlueprintTask(input: {
   pacingGuidance: string
   systemRole: string
   writingLanguage: NonNullable<CommandExecuteParams['context']['writingLanguage']>
+  bridgeContract: string
+  titleRules: string
+  creativeGuidance: string
   diagnostic?: { code: string; path: string; field: string }
 }): GenerationTask {
   const facts = {
@@ -186,10 +186,12 @@ function buildCompactBlueprintTask(input: {
     JSON.stringify(facts),
     promptLanguageText(input.writingLanguage, '【输出合同】', '[Output contract]'),
     blueprintSemanticGenerationContract(input.writingLanguage),
+    input.bridgeContract,
+    ...[input.titleRules, input.creativeGuidance].filter(Boolean),
     promptLanguageText(
       input.writingLanguage,
-      `【精确 JSON 形状】{"blueprints":[{"chapterNumber":${input.chapterNumber},"title":"短标题","role":"简短结构标签","purpose":"一句简洁陈述","keyEvents":"简洁事件摘要","characters":["完整姓名"],"relationships":[],"suspenseHook":"一句简洁陈述"}]}`,
-      `[Exact JSON shape] {"blueprints":[{"chapterNumber":${input.chapterNumber},"title":"short title","role":"short structural label","purpose":"one concise sentence","keyEvents":"concise event summary","characters":["full name"],"relationships":[],"suspenseHook":"one concise sentence"}]}`,
+      `【精确 JSON 形状】{"blueprints":[{"chapterNumber":${input.chapterNumber},"title":"章名","role":"简短结构标签","purpose":"一句简洁陈述","keyEvents":"简洁事件摘要","characters":["完整姓名"],"relationships":[],"suspenseHook":"一句简洁陈述"}]}`,
+      `[Exact JSON shape] {"blueprints":[{"chapterNumber":${input.chapterNumber},"title":"chapter title","role":"short structural label","purpose":"one concise sentence","keyEvents":"concise event summary","characters":["full name"],"relationships":[],"suspenseHook":"one concise sentence"}]}`,
     ),
     ...(input.diagnostic
       ? [promptLanguageText(
@@ -251,7 +253,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
     const modelFacts = localizeNovelConfigFacts(novelConfig, writingLanguage)
     const totalChapters = novelConfig.totalChapters
     const wordsPerChapter = normalizeChapterWordsTarget(novelConfig.wordsPerChapter)
-    const { next: authoritativeNextChapter } = await readWritableChapters(projectSession, writingLanguage)
+    const { next: authoritativeNextChapter } = await readWritableChapters(projectSession, context.uiLocale)
     let startChapter = 1
     if (!context.data.directoryResumeHandle && this.params.count !== undefined
       && (!Number.isSafeInteger(this.params.count) || this.params.count < 1)) throw new Error('GENERATION_PLANNING_RANGE_INVALID')
@@ -275,11 +277,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
       || startChapter > totalChapters
       || endChapter < startChapter
     ) {
-      throw new Error(workflowUiText(
-        context,
-        `章节范围无效：第 ${startChapter}–${endChapter} 章`,
-        `Invalid chapter range: chapters ${startChapter}–${endChapter}.`,
-      ))
+      throw authorError(context.interfaceLocale, { note: note('选的章节超出范围，原蓝图没变。请重选章节。', 'Those chapters are out of range; your blueprints are unchanged. Choose other chapters.', '選んだ章は範囲外です。ブループリントは元のままです。章を選び直してください。') })
     }
 
     if (!context.data.directoryResumeHandle) assertPlanningActionRange({ from: startChapter, to: endChapter })
@@ -296,9 +294,31 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
       (_, index) => startChapter + index,
     )
     const template = await resolvePromptTemplate('chapter_blueprint_chunk', projectSession, writingLanguage)
-    if (!template) throw new Error(workflowUiText(context, '章节蓝图模板丢失', 'The chapter blueprint template is missing.'))
+    if (!template) throw authorError(context.interfaceLocale, { note: note('缺蓝图提示词，原蓝图没变。请到设置的「提示词模板」恢复。', 'The blueprint prompt is missing; your blueprints are unchanged. Restore it in Settings > Prompt templates.', 'ブループリントのプロンプトがありません。ブループリントは元のままです。設定の「プロンプトテンプレート」で復元してください。') })
 
+    const titleRules = promptLanguageText(writingLanguage, CHAPTER_TITLE_RULES_ZH, CHAPTER_TITLE_RULES_EN)
     let activeRange = { startChapter, endChapter }
+
+    return this.executeWithGenerationRuntime('structured', { context, callbacks, step }, async () => {
+    const settled = settledBridgesOf(await loadDirectoryBlueprints(expectedProjectPath, projectSession))
+    const bridgeContract = (validatedPrefix: readonly ChapterBlueprint[], items: readonly number[]) => {
+      const before = items[0]! - 1
+      const after = items.at(-1)! + 1
+      const previousEnd = (validatedPrefix.find(item => item.chapterNumber === before) ?? settled.get(before))?.endState
+      const nextStart = settled.get(after)?.startState
+      return blueprintBridgeGenerationContract(writingLanguage, [
+        ...(previousEnd ? [{ chapterNumber: before, endState: previousEnd }] : []),
+        ...items.map(chapterNumber => ({ chapterNumber, ...settled.get(chapterNumber) })),
+        ...(nextStart ? [{ chapterNumber: after, startState: nextStart }] : []),
+      ])
+    }
+    const chapterListOf = (validatedPrefix: readonly ChapterBlueprint[], limit: number) => [...existingBlueprints, ...validatedPrefix].slice(-limit)
+      .map(chapter => promptLanguageText(
+        writingLanguage,
+        `${promptChapterHeading(writingLanguage, chapter.chapterNumber, chapter.title)}：${chapter.keyEvents}`,
+        `${promptChapterHeading(writingLanguage, chapter.chapterNumber, chapter.title, ' — ')}: ${chapter.keyEvents}`,
+      ))
+      .join('\n') || promptLanguageText(writingLanguage, '（首批生成，尚无前置章节）', '(first batch; no preceding chapters)')
     const compactTaskFor = (
       item: number,
       validatedPrefix: readonly ChapterBlueprint[],
@@ -316,6 +336,18 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         pacingGuidance: (context.data.pacingGuidance as string) || '',
         systemRole: template.systemRole || promptLanguageText(writingLanguage, '你是一位经验丰富的小说架构师。', 'You are an experienced fiction architect.'),
         writingLanguage,
+        bridgeContract: bridgeContract(validatedPrefix, [item]),
+        titleRules: template.content.includes(titleRules) ? titleRules : '',
+        creativeGuidance: renderPromptTaskGuidance(template, {
+          novel_architecture: architecture,
+          chapter_list: chapterListOf(validatedPrefix, COMPACT_RECENT_BLUEPRINTS),
+          number_of_chapters: String(totalChapters),
+          n: String(item),
+          m: String(item),
+          global_guidance: novelConfig.globalGuidance || '',
+          genre: modelFacts.genre,
+          pacing_guidance: (context.data.pacingGuidance as string) || '',
+        }, writingLanguage),
         diagnostic,
       })
     )
@@ -324,7 +356,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         const batchStart = items[0]
         const batchEnd = items.at(-1)
         if (batchStart === undefined || batchEnd === undefined) {
-          throw new Error(workflowUiText(context, '章节蓝图批次不能为空', 'The chapter blueprint batch cannot be empty.'))
+          throw authorError(context.interfaceLocale, { note: note('章节蓝图批次不能为空', 'The chapter blueprint batch cannot be empty.', '一度に生成する章のブループリントを 1 件以上指定してください。') })
         }
         activeRange = { startChapter: batchStart, endChapter: batchEnd }
         callbacks.log(workflowUiText(
@@ -335,17 +367,9 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         callbacks.setProgress(Math.round(
           ((batchStart - startChapter) / chapterNumbers.length) * 90,
         ))
-        const previous = [...existingBlueprints, ...validatedPrefix]
-        const chapterList = previous.slice(-100)
-          .map(chapter => promptLanguageText(
-            writingLanguage,
-            `第${chapter.chapterNumber}章 ${chapter.title}：${chapter.keyEvents}`,
-            `Chapter ${chapter.chapterNumber} — ${chapter.title}: ${chapter.keyEvents}`,
-          ))
-          .join('\n')
         const prompt = new DirectoryPromptBuilder(template, writingLanguage)
           .withNovelArchitecture(architecture)
-          .withChapterList(chapterList || promptLanguageText(writingLanguage, '（首批生成，尚无前置章节）', '(first batch; no preceding chapters)'))
+          .withChapterList(chapterListOf(validatedPrefix, 100))
           .withNumberOfChapters(totalChapters)
           .withN(batchStart)
           .withM(batchEnd)
@@ -354,6 +378,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
           .withPacingGuidance((context.data.pacingGuidance as string) || '')
           .build()
           + `\n\n${blueprintSemanticGenerationContract(writingLanguage)}`
+          + `\n\n${bridgeContract(validatedPrefix, items)}`
           + `\n\n${blueprintCapacityGenerationContract(writingLanguage, wordsPerChapter)}`
 
         return {
@@ -380,10 +405,11 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         activeRange.startChapter,
         activeRange.endChapter,
         context.interfaceLocale,
-      ),
+      ).map(item => withSettledBridge(item, settled.get(item.chapterNumber))),
       validateItem: validateBlueprintSemanticItem,
-      syntaxRepairContract: ({ items }) => (
+      syntaxRepairContract: ({ items, validatedPrefix }) => (
         `${blueprintSemanticGenerationContract(writingLanguage)}\n`
+        + `${bridgeContract(validatedPrefix, items)}\n`
         + promptLanguageText(
           writingLanguage,
           `本次必须且只能完整返回以下 chapterNumber：${items.join('、')}。`,
@@ -391,8 +417,6 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         )
       ),
     }
-
-    return this.executeWithGenerationRuntime('structured', { context, callbacks, step }, async () => {
     const cancellation = observeWorkflowCancellation(context)
     try {
       const batchResult = await (async () => {
@@ -421,7 +445,6 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         })
       })()
       if (!batchResult.ok) {
-        // 只有取消造成的中止才按取消抛出；作者已取消后的真实失败照常报出原因和错误码，只是不再写入已校验的前缀。
         if (batchResult.failure.terminal instanceof WorkflowCancelledError) throw batchResult.failure.terminal
         const prefix = context.cancelled ? [] : [...batchResult.validatedItems]
         if (prefix.length) {
@@ -437,14 +460,19 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
           try {
             await retryDirectoryCharacterSync(receipt.characterSyncOperation.operationId, expectedProjectPath, context.projectSession, context.interfaceLocale)
           } catch { throw new DirectoryPostCommitSyncError(receipt) }
-          const remaining = `${prefixEnd + 1}–${endChapter}`
-          throw new DirectoryPartialCommitError(receipt, { startChapter: prefixEnd + 1, endChapter }, batchResult.failure, batchResult.failure.terminal
-            ? workflowUiText(context,
-              `已保存第 ${startChapter}–${prefixEnd} 章完整蓝图。第 ${remaining} 章的请求超出了模型能接受的长度，这几章没有生成。请换用上下文更长的模型、调低最大输出 Tokens 或精简要求，再生成这几章。`,
-              `Saved complete blueprints for chapters ${startChapter}–${prefixEnd}. The request for chapters ${remaining} was longer than the model accepts, so those chapters were not generated. Switch to a model with a longer context, lower Max output tokens, or shorten the request, then generate them again.`)
-            : workflowUiText(context,
-              `已保存第 ${startChapter}–${prefixEnd} 章完整蓝图；第 ${remaining} 章未完成。原运行的候选与失败原因已保留。`,
-              `Saved complete blueprints for chapters ${startChapter}–${prefixEnd}; chapters ${remaining} remain incomplete. The original run retains its candidates and failure reason.`))
+          const chapters = { end: prefixEnd, from: prefixEnd + 1, to: endChapter }
+          const partial: Failure = { code: 'DIRECTORY_PARTIAL_COMMIT', note: batchResult.failure.reason === 'authentication'
+            ? note('已存到第 {end} 章。API Key 无效或没余额，请查设置。',
+              'Saved through chapter {end}. The API key is invalid or the account is out of credit. Check Settings.',
+              '第 {end} 章まで保存しました。API Key が無効か、残高が足りません。設定で確認してください。', chapters)
+            : batchResult.failure.reason === 'context_length'
+            ? note('已存到第 {end} 章。后面太长，请精简要求或换长上下文模型。',
+              'Saved through chapter {end}. The rest is too long; shorten your guidance or use a model with a longer context.',
+              '第 {end} 章まで保存しました。続きは長すぎます。要望を短くするか、より長い入力に対応するモデルに変えてください。', chapters)
+            : note('已存到第 {end} 章，第 {from}–{to} 章没写完。请接着生成。',
+              'Saved through chapter {end}; chapters {from}–{to} are unfinished. Generate them next.',
+              '第 {end} 章まで保存しました。第 {from}–{to} 章は未完成です。続けて生成してください。', chapters) }
+          throw new DirectoryPartialCommitError(receipt, { startChapter: prefixEnd + 1, endChapter }, batchResult.failure, partial, failureText(context.interfaceLocale, partial))
         }
         const generationSummary = directoryGenerationFailureSummary(batchResult.receipt.attempts)
         callbacks.log(workflowUiText(
@@ -456,16 +484,10 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
           throw new DirectoryBlueprintContractError(
             batchResult.failure.diagnostic,
             generationSummary,
-            context.uiLocale,
           )
         }
         if (batchResult.failure.terminal) throw batchResult.failure.terminal
-        const { errorCode } = batchResult.failure
-        throw Object.assign(new Error(workflowUiText(
-          context,
-          `${displayedErrorMessage(context.interfaceLocale, batchResult.failure.message)}；${generationSummary}`,
-          `Blueprint generation failed: code=${batchResult.failure.code} reason=${batchResult.failure.reason ?? 'unknown'}; ${generationSummary}`,
-        )), errorCode ? { code: errorCode } : {})
+        throw authorError(context.interfaceLocale, titledFailure(note('蓝图生成失败', 'Blueprint generation failed.', 'ブループリントを生成できませんでした。'), batchResult.failure.failure))
       }
 
       this.assertNotCancelled(context)
@@ -517,7 +539,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
       continueDirectoryOperationId: this.params.continueDirectoryOperationId,
       resumeHandle: context.data.directoryResumeHandle as MainGenerationRunHandle | undefined,
       restartHandle: this.params.restartFrom,
-      selectedBlueprintChapterNumbers: [...new Set([...chapterNumbers, ...existingBlueprints.map(item => item.chapterNumber)])],
+      selectedBlueprintChapterNumbers: [...new Set([...chapterNumbers, ...existingBlueprints.map(item => item.chapterNumber), ...[startChapter - 1, endChapter + 1].filter(chapter => chapter >= 1 && chapter <= totalChapters)])],
       operation: 'chapter-blueprint-directory', promptKeys: ['chapter_blueprint_chunk'], skillStages: ['planning'], output: 'structured-data',
       authorInputs: [{ id: 'planning:target-units', text: String(targetUnits) }, { id: 'directory:pacing-guidance', text: typeof context.data.pacingGuidance === 'string' ? context.data.pacingGuidance : '' }, { id: 'directory:author-config', text: JSON.stringify(novelConfig) }, { id: 'directory:requested-range', text: JSON.stringify({ mode: this.params.mode, startChapter, endChapter }) }],
     })

@@ -1,5 +1,3 @@
-// 把 .cpuprofile 归约成按函数的自耗时与含子调用耗时表，供 #702 诊断比较 10、50、112 章。
-// 用法：node scripts/redesign/perf702-profile-summary.mjs <a.cpuprofile> [更多文件] [--top 25]
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -21,7 +19,6 @@ function summarize(file) {
   const deltas = profile.timeDeltas
   let sampled = 0
   let idle = 0
-  // 同 DevTools：第 i 个样本的栈持续到下一个样本，即 deltas[i + 1]；deltas[0] 是第一个样本之前，没有栈；最后一个样本持续到 endTime。
   const tail = Math.max(profile.endTime - profile.startTime - deltas.reduce((sum, delta) => sum + delta, 0), 0)
   profile.samples.forEach((id, index) => {
     const ms = (deltas[index + 1] ?? tail) / 1000

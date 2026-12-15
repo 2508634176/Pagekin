@@ -34,7 +34,7 @@ const originalWorkflow = useWorkflowStore.getState()
 
 beforeEach(() => {
   vi.clearAllMocks()
-  useLocaleStore.setState({ locale: 'zh-CN' })
+  useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
   useProjectStore.setState({ currentProject: project })
   setActiveProjectSessionContext({ projectId: project.id, projectPath: project.path, leaseId: project.sessionLease! })
   invoke = vi.fn().mockResolvedValue({ grantId: 'export-grant', displayName: '导出目录' })
@@ -107,11 +107,11 @@ describe('ExportDialog failure handling', () => {
       }]
       if (channel === 'db:project-core-get') return { synopsis: '' }
       if (channel === 'db:draft-export-authority-current') return true
-      if (channel === 'fs:grant-write-file') return { success: false, commitState: 'not_committed', error: '磁盘空间不足' }
+      if (channel === 'fs:grant-write-file') return { success: false, commitState: 'not_committed', failure: { code: 'SECURE_FS_TARGET_IN_USE', note: { key: 'error.exportTargetInUse' } } }
       return { success: true }
     })
     await act(async () => page.getByRole('button', { name: '选择目录并导出' }).click())
-    await expect.element(page.getByText(/磁盘空间不足/)).toBeVisible()
+    await expect.element(page.getByText(/没有导出，文件正被别的程序打开。请关掉它再试。/)).toBeVisible()
   })
 
   it('does not report success after the picker session expires', async () => {

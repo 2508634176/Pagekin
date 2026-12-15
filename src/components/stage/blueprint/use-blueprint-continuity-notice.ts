@@ -18,7 +18,6 @@ interface Exempted { session: ProjectSessionContext; chapterNumber: number; find
 interface LatestCheck { session: ProjectSessionContext; blueprint: BlueprintForPreflight }
 interface Notices { session: ProjectSessionContext; byChapter: ReadonlyMap<number, { findings: PreflightFinding[] }> }
 
-/** 保存蓝图之后的提示。自动预检失败不出声：提示读不出来，保存已经成功了。 */
 export function useBlueprintContinuityNotice() {
   const [notices, setNotices] = useState<Notices | null>(null)
   const [exempted, setExempted] = useState<Exempted | null>(null)
@@ -58,7 +57,7 @@ export function useBlueprintContinuityNotice() {
     try {
       const saved = await saveFindingExemption(session, finding, scope, text).catch(() => null)
       if (!saved?.success) {
-        toast.error(text('没记下，提示还在。再点一次试试。', 'Not saved. The reminder stays. Try again.'))
+        toast.error(text('没记下，提示还在。再点一次试试。', 'Not saved. The reminder stays. Try again.', '記録できず、引き続き表示されます。もう一度お試しください。'))
         return
       }
       for (const [number, entry] of latestChecks.current) {
@@ -83,7 +82,7 @@ export function useBlueprintContinuityNotice() {
         exemptionChapter(finding, scope), session.projectPath).catch(() => null)
       if (!revoked?.success) {
         const { text } = useLocaleStore.getState()
-        toast.error(text('没撤销，这条还是不提示。再点一次试试。', 'Not undone. This stays dismissed. Try again.'))
+        toast.error(text('没撤销，这条还是不提示。再点一次试试。', 'Not undone. This stays dismissed. Try again.', '取り消せなかったため、引き続き表示されません。もう一度お試しください。'))
         return
       }
       setExempted(null)

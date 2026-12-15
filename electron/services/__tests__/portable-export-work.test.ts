@@ -68,7 +68,6 @@ it('导出只取一次源库快照，不算内容哈希', async () => {
   await exportBook()
   expect(backups).toBe(1)
   expect(contentReads()).toBe(0)
-  // 同一计数器看得见内容哈希：备份通道要读全书内容。
   await backupProjectSqlite({ sourceDatabasePath: databasePath(), targetDatabasePath: path.join(base, 'backup.db') })
   expect(contentReads()).toBeGreaterThan(0)
 })

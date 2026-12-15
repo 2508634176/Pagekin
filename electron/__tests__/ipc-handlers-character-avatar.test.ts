@@ -51,11 +51,15 @@ vi.mock('../controllers/import-controller', () => ({ registerImportController: v
 vi.mock('../controllers/window-controller', () => ({ registerWindowController: vi.fn() }))
 vi.mock('../controllers/stage-notification-controller', () => ({ registerStageNotificationController: vi.fn() }))
 vi.mock('../controllers/official-homepage-controller', () => ({ registerOfficialHomepageController: vi.fn() }))
+vi.mock('../controllers/user-survey-controller', () => ({ registerUserSurveyController: vi.fn() }))
 vi.mock('../controllers/model-provider-resource-controller', () => ({ registerModelProviderResourceController: vi.fn() }))
 vi.mock('../controllers/finalization-controller', () => ({ registerFinalizationController: vi.fn() }))
 vi.mock('../controllers/chapter-lifecycle-controller', () => ({ registerChapterLifecycleController: vi.fn() }))
 vi.mock('../controllers/external-file-grant-controller', () => ({ registerExternalFileGrantController: vi.fn() }))
 vi.mock('../controllers/app-data-controller', () => ({ registerAppDataController: vi.fn() }))
+vi.mock('../controllers/writing-stats-controller', () => ({ registerWritingStatsController: vi.fn() }))
+vi.mock('../controllers/usage-stats-controller', () => ({ registerUsageStatsController: vi.fn() }))
+vi.mock('../controllers/unsaved-edits-controller', () => ({ registerUnsavedEditsController: vi.fn() }))
 
 import { registerIPCHandlers } from '../ipc-handlers'
 import { M05_CHARACTER_ASSET_SQL } from '../migrations/m05-character-assets'

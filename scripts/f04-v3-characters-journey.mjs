@@ -155,7 +155,6 @@ async function closeAppBounded(app) {
   catch (error) { throw new Error(`ELECTRON_CLOSE_FAILED pid=${pid}: ${error?.message}`) }
 }
 
-/* 纸墨外壳的角色名单：从书房打开作品，架构阶段「角色名单」一节进入；左边名单、右边档案。 */
 async function openProject(page) {
   await stage.dismissMigrationNotice(page)
   await stage.showLibrary(page)
@@ -174,7 +173,6 @@ const castRow = (page, characterId) => arch.castRoster(page).locator(`[data-char
 const rosterIds = page => arch.castRoster(page).locator('[data-character-id]')
   .evaluateAll(rows => rows.map(row => row.getAttribute('data-character-id')))
 const profileField = (page, label) => stage.root(page).getByLabel(label, { exact: true })
-/** 当前状态各字段标签旁的来源：定稿派生、作者输入等。 */
 const fieldSource = (page, label) => stage.root(page).locator('.cast-field')
   .filter({ has: page.getByText(label, { exact: true }) }).locator('.cast-field-hint')
 const profileAvatar = page => stage.root(page).locator('img.cast-profile-avatar')
@@ -183,13 +181,11 @@ async function showProfileView(page, name) {
   const button = stage.root(page).getByRole('group', { name: '档案视图' }).getByRole('button', { name, exact: true })
   if (await button.getAttribute('aria-pressed') !== 'true') await button.click()
 }
-/** 档案有改动时写「未保存」；从它等到「已保存」，不会读到上一次保存留下的状态。 */
 async function saveCharacter(page) {
   await saveState(page, '未保存').waitFor({ state: 'visible' })
   await stage.root(page).getByRole('button', { name: '保存角色', exact: true }).click()
   await saveState(page, '已保存').waitFor({ state: 'visible', timeout: 20_000 })
 }
-/** 名单里新建一位：新草稿自动选中，填姓名后保存，等名单里出现它的稳定 ID。 */
 async function addCharacter(page, name) {
   const before = new Set(await rosterIds(page))
   await arch.castRoster(page).getByRole('button', { name: '新建角色', exact: true }).click()
@@ -203,13 +199,11 @@ async function addCharacter(page, name) {
   assert(id, `stable ID missing for ${name}`)
   return id
 }
-/** 运行侧页：这次定稿进了「历史」（成功或失败都算结束），「进行中」里没有别的运行。 */
 async function waitRunsQuiet(page, title) {
   await runSheet.openFromPalette(page)
   await runSheet.tab(page, '历史').click()
   const history = page.getByRole('list', { name: '运行历史' })
   await history.locator('.run-history-title').filter({ hasText: new RegExp(`^${title}$`) }).first().waitFor({ state: 'visible', timeout: 90_000 })
-  // 运行历史只在「历史」页挂载，切到「进行中」之前读。
   const historyTitles = await history.locator('.run-history-title').allTextContents()
   await runSheet.tab(page, '进行中').click()
   let active = []
@@ -227,7 +221,6 @@ async function waitRunCompleted(page, title) {
     .filter({ has: page.locator('.run-history-title', { hasText: new RegExp(`^${title}$`) }) }).first()
     .locator('.run-history-row').filter({ hasText: '已完成，' }).waitFor({ state: 'visible', timeout: 90_000 })
 }
-/** 打开第 number 章，核对正文是夹具写进去的那一份，然后定稿。 */
 async function finalizeChapter(page, number, prose) {
   await stage.openChapter(page, number)
   assert((await chapterView.prose(page).innerText()).includes(prose), `chapter ${number} draft differs from fixture source`)
@@ -286,10 +279,10 @@ async function main() {
       assert(session.leaseId, 'stale source fixture session missing')
       const blueprint = await invoke(rolePage, 'db:blueprint-upsert', { chapterNumber: 1, title: '南站', role: '发展',
         purpose: '核对旧来源拒写', keyEvents: lateProse, characters: [] }, projectPath, session)
-      assert.equal(blueprint.success, true, blueprint.error)
+      assert.equal(blueprint.success, true, blueprint.failure?.code)
       const draft = await invoke(rolePage, 'db:draft-create', { chapterNumber: 1, version: 1, source: 'write',
         content: lateProse, wordCount: lateProse.length }, projectPath, session)
-      assert.equal(draft.success, true, draft.error)
+      assert.equal(draft.success, true, draft.failure?.code)
       await closeAppBounded(app); app = null
 
       launched = await launch()
@@ -310,11 +303,11 @@ async function main() {
       const newerText = `${lateProse}新版定稿。`
       const newer = await invoke(stalePage, 'db:draft-create', { chapterNumber: 1, version: 2, source: 'write',
         content: newerText, wordCount: newerText.length }, projectPath, currentSession)
-      assert.equal(newer.success, true, newer.error)
+      assert.equal(newer.success, true, newer.failure?.code)
       const committed = await invoke(stalePage, 'finalization:commit', { tabId: 'u09-stale-v2', projectPath,
         projectSession: currentSession, draftId: newer.id, chapterNumber: 1, chapterTitle: '南站新版',
         content: newerText, contentRevision: 0 }, currentSession)
-      assert.equal(committed.success, true, committed.error)
+      assert.equal(committed.success, true, committed.failure?.code)
       assert.equal(importDb.prepare("SELECT id FROM drafts WHERE chapter_number=1 AND status='finalized' ORDER BY version DESC LIMIT 1").get().id,
         newer.id, 'newer version did not become authoritative')
       releaseLateModel(); releaseLateModel = undefined
@@ -364,10 +357,10 @@ async function main() {
       assert(session.leaseId, 'finalized fixture session missing')
       const blueprint = await invoke(sourcePage, 'db:blueprint-upsert', { chapterNumber: 1, title: '北塔', role: '发展',
         purpose: '核对角色状态', keyEvents: finalizedProse, characters: [] }, projectPath, session)
-      assert.equal(blueprint.success, true, blueprint.error)
+      assert.equal(blueprint.success, true, blueprint.failure?.code)
       const draft = await invoke(sourcePage, 'db:draft-create', { chapterNumber: 1, version: 1, source: 'write',
         content: finalizedProse, wordCount: finalizedProse.length }, projectPath, session)
-      assert.equal(draft.success, true, draft.error)
+      assert.equal(draft.success, true, draft.failure?.code)
       const draftId = draft.id
       assert(Number.isSafeInteger(draftId) && draftId > 0)
       await closeAppBounded(app); app = null
@@ -437,7 +430,6 @@ async function main() {
       app = launched.app
       const proposalPage = launched.page
       await openRolePage(proposalPage)
-      // 纸墨外壳把状态建议与定稿角色决策合成角色名单页顶上的一条提示条，各占一行。
       await suggestions(proposalPage).locator('li[data-kind="state"]').waitFor({ state: 'visible' })
       await suggestions(proposalPage).locator('li[data-kind="decision"]').waitFor({ state: 'visible' })
       steps.push({ stepId: currentStep, actionId: 'U09.A06', outcome: 'PASS',
@@ -532,10 +524,10 @@ async function main() {
       assert(secondSession.leaseId, 'second finalized fixture session missing')
       const secondBlueprint = await invoke(secondSourcePage, 'db:blueprint-upsert', { chapterNumber: 2, title: '南站', role: '发展',
         purpose: '核对迟到的角色状态', keyEvents: lateProse, characters: [] }, projectPath, secondSession)
-      assert.equal(secondBlueprint.success, true, secondBlueprint.error)
+      assert.equal(secondBlueprint.success, true, secondBlueprint.failure?.code)
       const secondDraft = await invoke(secondSourcePage, 'db:draft-create', { chapterNumber: 2, version: 1, source: 'write',
         content: lateProse, wordCount: lateProse.length }, projectPath, secondSession)
-      assert.equal(secondDraft.success, true, secondDraft.error)
+      assert.equal(secondDraft.success, true, secondDraft.failure?.code)
       await closeAppBounded(app); app = null
 
       launched = await launch()
@@ -624,7 +616,6 @@ async function main() {
         `【大纲】${importNames[0]}负责调查失踪案。`,
         `【世界观】旧港有严格的夜航禁令。`,
       ].join('\n')
-      // 提取的候选停在运行侧页「需要你确认」里，同一张运行卡片上有「取消」。
       const panel = runSheet.sheet(rolePage).getByRole('region', { name: '需要你确认' })
       const importButton = arch.castRoster(rolePage).getByRole('button', { name: '粘贴 / 导入角色卡', exact: true })
       const importSource = rolePage.getByRole('dialog').getByRole('textbox', { name: '角色卡全文' })
@@ -723,7 +714,7 @@ async function main() {
     const context = { projectId: created.projectId, projectPath, leaseId: opened.project?.sessionLease }
     assert(context.leaseId, 'project session lease missing')
     const avatar = await invoke(rolePage, 'character-avatar:commit', firstId, avatarBase64, context)
-    assert.equal(avatar.success, true, JSON.stringify(avatar.error))
+    assert.equal(avatar.success, true, JSON.stringify(avatar.failure))
     const avatarRoot = path.join(projectPath, '.ai-novel', 'avatars')
     const persistedAvatarFiles = fs.readdirSync(avatarRoot, { recursive: true })
       .map(name => path.join(avatarRoot, name)).filter(file => fs.statSync(file).isFile())
@@ -872,7 +863,7 @@ async function main() {
     const reopenedContext = { projectId: created.projectId, projectPath, leaseId: reopened.project?.sessionLease }
     assert(reopenedContext.leaseId, 'reopened project session lease missing')
     const batch = await invoke(profilePage, 'character-avatar:read-batch', [firstId], reopenedContext)
-    assert.equal(batch.success, true, JSON.stringify(batch.error))
+    assert.equal(batch.success, true, JSON.stringify(batch.failure))
     assert.equal(batch.avatars.length, 1)
     assert.equal(batch.avatars[0].characterId, firstId)
     assert(Buffer.from(batch.avatars[0].base64, 'base64').equals(persistedAvatarBytes), 'read-batch bytes differ from persisted asset')

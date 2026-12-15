@@ -1,4 +1,3 @@
-/* ================= 外框与流程脊 ================= */
 .stage-frame {
   flex: 1;
   min-height: 0;
@@ -86,12 +85,10 @@
   color: var(--ink-2);
 }
 
-/* 未开始的阶段整行退后；名称是正文类文字，取 ink-2 保证 4.5:1（画板的 ink-3 在外框上只有 3.16:1） */
 .stage-row[data-state='todo'] {
   color: var(--ink-2);
 }
 
-/* 说明放到名称下一行：未开始时说明较长，设定进行中时写「还差 N 项」，与设定画板一致 */
 .stage-row:is([data-state='todo'], [data-stage='setup'][data-state='active']) .stage-row-meta {
   grid-column: 2 / 4;
   white-space: normal;
@@ -153,7 +150,6 @@
   padding-top: 8px;
 }
 
-/* 章节列表底部的回收站入口：和章节行同一缩进，图标占章号那一列。 */
 .stage-spine-trash {
   margin: 2px 0 0 21px;
   padding-left: 12px;

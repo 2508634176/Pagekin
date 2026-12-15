@@ -43,7 +43,7 @@ const openRetrievalSettings = async page => {
 const summary = page => rerankSection(page).locator('.stage-set-rerank-head')
 
 export const R3_SCENARIOS = {
-  'r3-rerank-fallback': { model: true, shell: 'stage', setup: seedRerank, run: async context => {
+  'r3-rerank-fallback': { model: true, setup: seedRerank, run: async context => {
     const { page, fake, shoot } = context
     fake.failRerank()
     const measured = await searchWithRerank(context)
@@ -53,7 +53,7 @@ export const R3_SCENARIOS = {
     return measured
   } },
 
-  'r3-rerank-ok': { model: true, shell: 'stage', setup: seedRerank, run: async context => {
+  'r3-rerank-ok': { model: true, setup: seedRerank, run: async context => {
     const { page, shoot } = context
     const measured = await searchWithRerank(context)
     assert.equal(await fallbackNote(page).count(), 0, '重排成功时不显示小字')
@@ -61,7 +61,7 @@ export const R3_SCENARIOS = {
     return measured
   } },
 
-  'r3-settings-collapsed': { model: true, shell: 'stage', setup: seedStageSample, run: async ({ page, shoot }) => {
+  'r3-settings-collapsed': { model: true, setup: seedStageSample, run: async ({ page, shoot }) => {
     await openRetrievalSettings(page)
     assert.equal(await summary(page).getAttribute('aria-expanded'), 'false')
     assert.match(await rerankSection(page).innerText(), /提升取材精度/)
@@ -70,7 +70,7 @@ export const R3_SCENARIOS = {
     return { text: await summary(page).innerText() }
   } },
 
-  'r3-settings-enabled': { model: true, shell: 'stage', setup: seedRerank, run: async ({ page, shoot }) => {
+  'r3-settings-enabled': { model: true, setup: seedRerank, run: async ({ page, shoot }) => {
     await openRetrievalSettings(page)
     assert.match(await rerankSection(page).innerText(), new RegExp(`已启用：${RERANK_NAME}`))
     await summary(page).click()
@@ -81,7 +81,7 @@ export const R3_SCENARIOS = {
     return { text: await summary(page).innerText() }
   } },
 
-  'r3-settings-form': { model: true, shell: 'stage', setup: seedStageSample, run: async ({ page, shoot }) => {
+  'r3-settings-form': { model: true, setup: seedStageSample, run: async ({ page, shoot }) => {
     await openRetrievalSettings(page)
     await summary(page).click()
     await rerankSection(page).getByRole('button', { name: '添加重排模型' }).click()

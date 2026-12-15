@@ -14,7 +14,6 @@ const AUTHOR_64K = Object.freeze({ ...FAKE_MODEL, id: 'd77-author-64k', name: '�
 
 const SENTENCES = ['港务局的档案按潮期装订，任何不在潮期里的事都会被当作没有发生过。', '北堤外的航道每逢大潮便改一次形状，老船工靠钟声而不是海图认路。',
   '灯塔由三代守塔人轮流看管，每一代都在值班簿的最后一页留下一句没人看懂的话。', '旧港的商会与港务局互不往来，账目却总在同一天对上。']
-// 只看世界观就超过作者填的 64K：主进程的输入上界按 UTF-8 字节计。
 const WORLDBUILDING_BYTES = 96 * 1024
 const longWorldbuilding = () => {
   let text = STAGE_SAMPLE.core.worldbuilding, bytes = Buffer.byteLength(text, 'utf8')
@@ -34,7 +33,7 @@ const setup = context => seedStageSample(context, { landOnChapter3: false, befor
   }
   const core = await invoke(page, 'db:project-core-update', { ...STAGE_SAMPLE.core, worldbuilding: longWorldbuilding(),
     totalChapters: STAGE_SAMPLE.totalChapters, wordsPerChapter: STAGE_SAMPLE.wordsPerChapter }, path, session)
-  assert.equal(core.success, true, core.error)
+  assert.equal(core.success, true, core.failure?.code)
   assert.equal((await invoke(page, 'llm:save-model', AUTHOR_64K)).success, true)
   assert.equal((await invoke(page, 'llm:set-default-model', AUTHOR_64K.id)).success, true)
 } })
@@ -49,7 +48,7 @@ const startDraft = async page => {
 }
 
 export const D77_SCENARIOS = {
-  'd77-capacity': { model: true, shell: 'stage', setup, run: async ({ page, fake }) => {
+  'd77-capacity': { model: true, setup, run: async ({ page, fake }) => {
     const before = fake.requests.length
     await startDraft(page)
     await runSheet.waitForRunDone(page)
@@ -62,12 +61,12 @@ export const D77_SCENARIOS = {
     await chapterView.prose(page).getByText(firstLine(FIXTURE_PROSE)).first().waitFor({ state: 'visible', timeout: 30_000 })
     return { context: AUTHOR_64K.capabilities.contextWindowTokens, promptBytes, chats }
   } },
-  'd77-context-length': { model: true, shell: 'stage', setup, run: async ({ page, fake }) => {
+  'd77-context-length': { model: true, setup, run: async ({ page, fake }) => {
     fake.rejectContextLength()
     const before = fake.requests.length
     await startDraft(page)
     const failure = runSheet.anyCard(page).filter({ hasText: /^上一次运行/ })
-    await failure.getByText(/换用上下文更长的模型/).waitFor({ state: 'visible', timeout: 90_000 })
+    await failure.getByText(/换上下文更长的模型/).waitFor({ state: 'visible', timeout: 90_000 })
     const text = await failure.innerText()
     assert.doesNotMatch(text, /上下文窗口/)
     assert.doesNotMatch(text, /请调整章节要求/)
@@ -77,8 +76,7 @@ export const D77_SCENARIOS = {
     assert.deepEqual(chats, ['context-length'], `服务商拒绝后不自动重发：${chats.join('、')}`)
     return { card: text, chats }
   } },
-  // 拉取的窗口比真实窗口大、输出上限比真实窗口还大：学到的窗口落进档案，开新运行时输出上限自动收紧。
-  'ctx-lease-learned-window': { model: true, shell: 'stage', setup, run: async ({ page, fake, invoke, shoot, reload }) => {
+  'ctx-lease-learned-window': { model: true, setup, run: async ({ page, fake, invoke, shoot, reload }) => {
     const reported = { ...AUTHOR_64K, maxTokens: 65_536,
       capabilities: { ...AUTHOR_64K.capabilities, contextWindowTokens: 1_048_576, maxOutputTokens: 65_536 },
       capabilitySources: { ...AUTHOR_64K.capabilitySources, contextWindowTokens: 'endpoint', maxOutputTokens: 'endpoint' } }
@@ -93,7 +91,7 @@ export const D77_SCENARIOS = {
     assert.equal(stored.capabilities.contextWindowTokens, 1_048_576, '拉取到的数不被改写')
     const maxTokens = fake.chats.slice(before).map(chat => chat.maxTokens)
     assert.ok(maxTokens.length > 0 && maxTokens.every(value => value === 16_384), `学到后每个请求的 max_tokens 都收紧到 16,384：${maxTokens.join('、')}`)
-    assert.equal(await runSheet.anyCard(page).filter({ hasText: /^上一次运行/ }).filter({ hasText: /换用上下文更长的模型/ }).count(), 0, '作者看不到超长失败卡片')
+    assert.equal(await runSheet.anyCard(page).filter({ hasText: /^上一次运行/ }).filter({ hasText: /换上下文更长的模型/ }).count(), 0, '作者看不到超长失败卡片')
     await shoot('ctx-lease-learned-window')
     await reload()
     await stage.openSettings(page)
@@ -108,8 +106,7 @@ export const D77_SCENARIOS = {
     await shoot('ctx-lease-learned-window-settings')
     return { maxTokens, learnedWindow: stored.learnedContextWindow.tokens, storedWindow: stored.capabilities.contextWindowTokens, conflictPrompts }
   } },
-  // 手填窗口比真实窗口大：第一次超长带窗口，软件换材料重试一次，作者看不到失败，手填的数不变。
-  'ctx-retry-learned-window': { model: true, shell: 'stage', setup, run: async ({ page, fake, invoke, shoot }) => {
+  'ctx-retry-learned-window': { model: true, setup, run: async ({ page, fake, invoke, shoot }) => {
     const large = { ...AUTHOR_64K, capabilities: { ...AUTHOR_64K.capabilities, contextWindowTokens: 1_048_576 } }
     assert.equal((await invoke(page, 'llm:save-model', large)).success, true)
     fake.rejectContextLength(true, { sample: 'siliconflow', times: 1 })
@@ -119,19 +116,17 @@ export const D77_SCENARIOS = {
     const chats = modelCallKindsSince(fake, before)
     assert.deepEqual(chats, ['context-length', 'outline', 'prose'], `第一次超长后只多一次，换材料重试成功：${chats.join('、')}`)
     await chapterView.prose(page).getByText(firstLine(FIXTURE_PROSE)).first().waitFor({ state: 'visible', timeout: 30_000 })
-    assert.equal(await runSheet.anyCard(page).filter({ hasText: /^上一次运行/ }).filter({ hasText: /换用上下文更长的模型/ }).count(), 0, '作者看不到超长失败卡片')
+    assert.equal(await runSheet.anyCard(page).filter({ hasText: /^上一次运行/ }).filter({ hasText: /换上下文更长的模型/ }).count(), 0, '作者看不到超长失败卡片')
     const stored = (await invoke(page, 'llm:list-models')).find(model => model.id === large.id)
     assert.equal(stored.capabilities.contextWindowTokens, 1_048_576, '手填窗口不被改写')
     await shoot('ctx-retry-learned-window')
     return { chats, storedWindow: stored.capabilities.contextWindowTokens }
   } },
-  // 模型设置的「有效输出额度」：有值时说明新开始的生成每次最多发这么多、旧运行可能按 32,768 封顶；
-  // 把作者设置和模型输出容量清成 0 后，这句改说还没有额度，不出现「为 未设置」。不保存。
-  'd77-output-allowance': { model: true, shell: 'stage', setup, run: async ({ page, shoot }) => {
+  'd77-output-allowance': { model: true, setup, run: async ({ page, shoot }) => {
     await stage.openSettings(page)
     await page.getByRole('button', { name: `编辑「${AUTHOR_64K.name}」`, exact: true }).click()
     await page.getByRole('button', { name: '高级设置', exact: true }).click()
-    const allowance = page.locator('p').filter({ hasText: /有效输出额度/u }).first()
+    const allowance = page.locator('p').filter({ hasText: /有效输出额度|请填写最大输出 Tokens/u }).first()
     await allowance.evaluate(element => element.scrollIntoView({ block: 'center' }))
     const set = await allowance.innerText()
     await shoot('d77-output-allowance-set')
@@ -142,7 +137,7 @@ export const D77_SCENARIOS = {
     await shoot('d77-output-allowance-unset')
     assert.match(set, /新开始的生成每次请求最多发这么多/u)
     assert.match(set, /32,768/u)
-    assert.match(unset, /还没有有效输出额度/u)
+    assert.match(unset, /请填写最大输出 Tokens/u)
     assert.doesNotMatch(unset, /未设置/u)
     return { set, unset }
   } },

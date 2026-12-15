@@ -91,8 +91,7 @@ describe('workflow launch language seams', () => {
     useLocaleStore.setState({ locale: 'zh-CN', initialized: true })
     useProjectStore.setState({ currentProject })
     useWorkflowStore.setState({
-      activeRuns: [], history: [], globalLogs: [], waitingRuns: {}, currentRun: null,
-      waitingForConfirm: false, waitingAfterStepIndex: -1,
+      activeRuns: [], history: [], globalLogs: [], waitingRuns: {},
     })
     setActiveProjectSessionContext(projectSession)
     Object.defineProperty(window, 'aiNovelAPI', {
@@ -170,7 +169,7 @@ describe('workflow launch language seams', () => {
     const body = Array.from({ length: 16 }, (_, index) => `## 第${index + 1}章：第${index + 1}盏灯\n林舟在第${index + 1}站认出一位失踪者的座位。`).join('\n\n')
     useLocaleStore.setState({ locale: 'zh-CN', initialized: true })
     useProjectStore.setState({ currentProject })
-    useWorkflowStore.setState({ activeRuns: [], history: [], globalLogs: [], waitingRuns: {}, currentRun: null, waitingForConfirm: false, waitingAfterStepIndex: -1 })
+    useWorkflowStore.setState({ activeRuns: [], history: [], globalLogs: [], waitingRuns: {} })
     setActiveProjectSessionContext(projectSession)
     Object.defineProperty(window, 'aiNovelAPI', {
       configurable: true,
@@ -227,9 +226,6 @@ describe('workflow launch language seams', () => {
         history: [],
         globalLogs: [],
         waitingRuns: {},
-        currentRun: null,
-        waitingForConfirm: false,
-        waitingAfterStepIndex: -1,
       })
       setActiveProjectSessionContext(projectSession)
       Object.defineProperty(window, 'aiNovelAPI', {
@@ -275,7 +271,6 @@ describe('workflow launch language seams', () => {
                 view = {
                   handle: { projectId: projectSession.projectId, epoch: projectSession.leaseId, rootActionId: 'language-root', runId: 'language-run' },
                   status: 'running', nonReplayable: false, artifacts: [],
-                  budget: { maxAttempts: 4, maxRequestedOutputTokens: 32768, maxRequestedOutputTokensPerAttempt: 8192, deadlineAt: Date.now() + 60_000 },
                 }
                 return structuredClone(view)
               }
@@ -302,9 +297,9 @@ describe('workflow launch language seams', () => {
                         source: { contextWindowTokens: 'unknown', maxOutputTokens: 'user-operational-cap', featureFlags: 'unknown' },
                       },
                       budget: {
-                        attempt: 1, maxAttempts: view!.budget.maxAttempts, requestedOutputTokens: 8192,
-                        cumulativeRequestedOutputTokens: 8192, maxRequestedOutputTokens: view!.budget.maxRequestedOutputTokens,
-                        maxRequestedOutputTokensPerAttempt: view!.budget.maxRequestedOutputTokensPerAttempt, deadlineAt: view!.budget.deadlineAt,
+                        attempt: 1, maxAttempts: 4, requestedOutputTokens: 8192,
+                        cumulativeRequestedOutputTokens: 8192, maxRequestedOutputTokens: 32768,
+                        maxRequestedOutputTokensPerAttempt: 8192, deadlineAt: Date.now() + 60_000,
                       },
                       finishReason: 'stop',
                       visibleArtifact: { artifactId: artifact.artifactId, attemptId: artifact.attemptId, revision: artifact.revision, textHash: artifact.textHash },
@@ -343,7 +338,7 @@ describe('workflow launch language seams', () => {
       })
 
       const completedRun = useWorkflowStore.getState().history[0]
-      expect(completedRun, completedRun.error).toMatchObject({
+      expect(completedRun, JSON.stringify(completedRun.failure)).toMatchObject({
         type: 'architecture_generation',
         writingLanguage,
         uiLocale,

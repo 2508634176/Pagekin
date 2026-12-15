@@ -1,11 +1,12 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { spawnSync, type SpawnSyncReturns } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   createSecureFileCapability,
   createWindowsSafeFileSystem,
+  missingFileHelper,
   type SecureFileCapability,
 } from '../windows-safe-file-system'
 
@@ -32,13 +33,6 @@ function replaceRootWithOutsideJunction(rootPath: string, outsidePath: string): 
   fs.symlinkSync(outsidePath, rootPath, 'junction')
 }
 
-function runExternalNode(script: string, ...args: string[]): SpawnSyncReturns<string> {
-  return spawnSync(process.execPath, ['-e', script, ...args], {
-    encoding: 'utf8',
-    windowsHide: true,
-  })
-}
-
 function buildDarwinHelper(fixture: string): string {
   const output = path.join(fixture, 'darwin-safe-file-system')
   const source = path.resolve('electron/security/darwin-safe-file-system.m')
@@ -55,6 +49,8 @@ function buildDarwinHelper(fixture: string): string {
   expect(result.status, result.stderr).toBe(0)
   return output
 }
+
+const builtWindowsHelper = path.resolve('electron/security/windows-safe-file-system.exe')
 
 afterEach(() => {
   for (const root of temporaryRoots.splice(0)) {
@@ -135,11 +131,64 @@ describe('Darwin handle-bound secure file system', () => {
     })
 
     await expect(safeFileSystem.exists(capability(selectedRoot, 'chapter.txt')))
-      .rejects.toThrow('SECURE_FS_HELPER_UNAVAILABLE')
+      .rejects.toThrow(/^SECURE_FS_HELPER_UNAVAILABLE_MACOS$/u)
   })
 })
 
+describe('打包版有没有带上文件助手', () => {
+  const packaged = (platform: NodeJS.Platform, resourcesPath: string) => ({ platform, isPackaged: true, resourcesPath })
+
+  it.each([
+    ['win32', 'windows-safe-file-system.exe'],
+    ['darwin', 'darwin-safe-file-system'],
+  ] as const)('%s 缺文件时报告平台，放回去就不再报告', (platform, name) => {
+    const resources = fixtureRoot()
+    expect(missingFileHelper(packaged(platform, resources))).toBe(platform)
+    fs.mkdirSync(path.join(resources, 'security'))
+    fs.writeFileSync(path.join(resources, 'security', name), '')
+    expect(missingFileHelper(packaged(platform, resources))).toBeUndefined()
+  })
+
+  it('Linux 不用文件助手，开发版不检查', () => {
+    const resources = fixtureRoot()
+    expect(missingFileHelper(packaged('linux', resources))).toBeUndefined()
+    expect(missingFileHelper({ platform: 'win32', isPackaged: false, resourcesPath: resources })).toBeUndefined()
+  })
+})
+
+function testRenameWithoutReplacing(helperPath: (root: string) => string) {
+  it('moves a file into an existing subdirectory without changing its content', async () => {
+    const root = fixtureRoot()
+    const fileSystem = createWindowsSafeFileSystem({ helperPath: helperPath(root) })
+    const source = capability(root, 'draft.json')
+    const target = capability(root, '.legacy/draft.json.bak')
+    fs.mkdirSync(path.join(root, '.legacy'))
+    fs.writeFileSync(path.join(root, 'draft.json'), '作者原文')
+
+    await fileSystem.renameWithoutReplacing(source, target.relativePath)
+    await expect(fileSystem.exists(source)).resolves.toBe(false)
+    await expect(fileSystem.readText(target)).resolves.toBe('作者原文')
+    await expect(fileSystem.renameWithoutReplacing(source, target.relativePath)).rejects.toThrow('SECURE_FS_NOT_FOUND')
+  })
+
+  it('reports a name collision and preserves both files', async () => {
+    const root = fixtureRoot()
+    const fileSystem = createWindowsSafeFileSystem({ helperPath: helperPath(root) })
+    const source = capability(root, 'draft.json')
+    const target = capability(root, '.legacy/draft.json.bak')
+    fs.mkdirSync(path.join(root, '.legacy'))
+    fs.writeFileSync(path.join(root, 'draft.json'), 'new')
+    fs.writeFileSync(path.join(root, '.legacy', 'draft.json.bak'), 'original')
+
+    await expect(fileSystem.renameWithoutReplacing(source, target.relativePath)).rejects.toThrow('SECURE_FS_ALREADY_EXISTS')
+    await expect(fileSystem.readText(source)).resolves.toBe('new')
+    await expect(fileSystem.readText(target)).resolves.toBe('original')
+  })
+}
+
 describe.runIf(process.platform === 'win32')('Windows handle-bound secure file system', () => {
+  testRenameWithoutReplacing(() => builtWindowsHelper)
+
   it('rejects a selected file that grows past the caller byte budget', async () => {
     const fixture = fixtureRoot()
     const selectedRoot = path.join(fixture, 'selected')
@@ -158,14 +207,10 @@ describe.runIf(process.platform === 'win32')('Windows handle-bound secure file s
     const selectedRoot = path.join(fixture, 'selected')
     const fakeCwd = path.join(fixture, 'working-directory')
     const missingResources = path.join(fixture, 'packaged-resources')
-    const fakeSourceHelper = path.join(fakeCwd, 'electron', 'security', 'windows-safe-file-system.ps1')
+    const fakeSourceHelper = path.join(fakeCwd, 'electron', 'security', 'windows-safe-file-system.exe')
     fs.mkdirSync(selectedRoot)
     fs.mkdirSync(path.dirname(fakeSourceHelper), { recursive: true })
-    fs.writeFileSync(
-      fakeSourceHelper,
-      "$null = [Console]::In.ReadLine(); [Console]::Out.WriteLine('{\"ok\":true,\"exists\":false}')",
-      'utf8',
-    )
+    fs.copyFileSync(builtWindowsHelper, fakeSourceHelper)
 
     const originalCwd = process.cwd()
     const originalResourcesPath = Object.getOwnPropertyDescriptor(process, 'resourcesPath')
@@ -200,14 +245,10 @@ describe.runIf(process.platform === 'win32')('Windows handle-bound secure file s
     const selectedRoot = path.join(fixture, 'selected')
     const fakeCwd = path.join(fixture, 'working-directory')
     const missingResources = path.join(fixture, 'development-resources')
-    const fakeSourceHelper = path.join(fakeCwd, 'electron', 'security', 'windows-safe-file-system.ps1')
+    const fakeSourceHelper = path.join(fakeCwd, 'electron', 'security', 'windows-safe-file-system.exe')
     fs.mkdirSync(selectedRoot)
     fs.mkdirSync(path.dirname(fakeSourceHelper), { recursive: true })
-    fs.writeFileSync(
-      fakeSourceHelper,
-      "$null = [Console]::In.ReadLine(); [Console]::Out.WriteLine('{\"ok\":true,\"exists\":false}')",
-      'utf8',
-    )
+    fs.copyFileSync(builtWindowsHelper, fakeSourceHelper)
     const safeFileSystem = createWindowsSafeFileSystem({
       platform: 'win32',
       isPackaged: false,
@@ -229,9 +270,6 @@ describe.runIf(process.platform === 'win32')('Windows handle-bound secure file s
     fs.writeFileSync(legacyTarget, 'inside', 'utf8')
     fs.writeFileSync(path.join(outsideRoot, 'secret.txt'), 'outside', 'utf8')
 
-    // This mirrors the old controller flow: it validates a string path, then
-    // performs a separate path-based read. The validation succeeds before the
-    // attacker swaps the guarded segment.
     expect(fs.realpathSync.native(legacyTarget)).toContain('selected')
     replaceWithOutsideJunction(selectedRoot, outsideRoot)
 
@@ -348,15 +386,68 @@ describe.runIf(process.platform === 'win32')('Windows handle-bound secure file s
     const safeFileSystem = createWindowsSafeFileSystem()
     const output = capability(selectedRoot, 'nested/chapter.txt')
 
-    // This deliberately starts four real PowerShell helpers (mkdir, write,
-    // read, list). Each helper compiles the native C# boundary, and concurrent
-    // full-suite load can exceed Vitest's 5 second unit-test default.
     await safeFileSystem.mkdir(capability(selectedRoot, 'nested'))
     await safeFileSystem.writeTextAtomically(output, '正常内容')
 
     await expect(safeFileSystem.readText(output)).resolves.toBe('正常内容')
     await expect(safeFileSystem.listDirectory(capability(selectedRoot, 'nested')))
       .resolves.toEqual([{ name: 'chapter.txt', isDirectory: false }])
+  })
+
+  it('reads a 64 MiB file and rejects a file one byte larger', async () => {
+    const fixture = fixtureRoot()
+    const selectedRoot = path.join(fixture, 'selected')
+    const targetPath = path.join(selectedRoot, 'large.txt')
+    const limit = 64 * 1024 * 1024
+    fs.mkdirSync(selectedRoot)
+    fs.writeFileSync(targetPath, Buffer.alloc(limit, 0x61))
+    const safeFileSystem = createWindowsSafeFileSystem()
+
+    const readBack = await safeFileSystem.readBytes(capability(selectedRoot, 'large.txt'))
+    expect(readBack.equals(Buffer.alloc(limit, 0x61))).toBe(true)
+
+    fs.appendFileSync(targetPath, 'a')
+    await expect(safeFileSystem.readBytes(capability(selectedRoot, 'large.txt')))
+      .rejects.toThrow('SECURE_FS_FILE_TOO_LARGE')
+  })
+
+  it('lists 16384 entries with non-ASCII names and rejects a directory with one more', async () => {
+    const fixture = fixtureRoot()
+    const selectedRoot = path.join(fixture, 'selected')
+    const limit = 16_384
+    fs.mkdirSync(selectedRoot)
+    fs.mkdirSync(path.join(selectedRoot, '第一卷'))
+    for (let index = 1; index < limit; index += 1) {
+      fs.writeFileSync(path.join(selectedRoot, `章节-${index}.md`), '')
+    }
+    const safeFileSystem = createWindowsSafeFileSystem()
+
+    const entries = await safeFileSystem.listDirectory(capability(selectedRoot, ''))
+    expect(entries.map(entry => entry.name).sort()).toEqual(fs.readdirSync(selectedRoot).sort())
+    expect(entries).toContainEqual({ name: '第一卷', isDirectory: true })
+
+    fs.writeFileSync(path.join(selectedRoot, `章节-${limit}.md`), '')
+    await expect(safeFileSystem.listDirectory(capability(selectedRoot, '')))
+      .rejects.toThrow('SECURE_FS_DIRECTORY_TOO_LARGE')
+  })
+
+  it('reports helper failures as bare codes without the host path', async () => {
+    const fixture = fixtureRoot()
+    const selectedRoot = path.join(fixture, 'selected-私密目录')
+    fs.mkdirSync(selectedRoot)
+    const safeFileSystem = createWindowsSafeFileSystem()
+    const failures = await Promise.all([
+      safeFileSystem.readText(capability(selectedRoot, 'missing.txt')),
+      safeFileSystem.listDirectory(capability(selectedRoot, 'missing')),
+      safeFileSystem.writeTextAtomically(capability(selectedRoot, 'missing/chapter.txt'), 'content'),
+    ].map(operation => operation.then(() => undefined, (error: unknown) => error)))
+
+    for (const failure of failures) {
+      expect(failure).toBeInstanceOf(Error)
+      expect((failure as Error).message).toMatch(/^SECURE_FS_[A-Z0-9_]+$/)
+      expect(JSON.stringify(failure)).not.toContain(fixture)
+      expect(String((failure as Error).stack)).not.toContain('私密目录')
+    }
   })
 
   it('cancels a prepared atomic replacement when the main-process commit guard rejects it', async () => {
@@ -374,141 +465,6 @@ describe.runIf(process.platform === 'win32')('Windows handle-bound secure file s
     expect(fs.readFileSync(path.join(selectedRoot, 'chapter.txt'), 'utf8')).toBe('old content')
   })
 
-  it('does not recreate a write-only target deleted before helper preparation', async () => {
-    const fixture = fixtureRoot()
-    const selectedRoot = path.join(fixture, 'selected')
-    const targetPath = path.join(selectedRoot, 'chapter.txt')
-    fs.mkdirSync(selectedRoot)
-    fs.writeFileSync(targetPath, 'old content', 'utf8')
-    const output = capability(selectedRoot, 'chapter.txt')
-    fs.rmSync(targetPath)
-    const safeFileSystem = createWindowsSafeFileSystem()
-    let reachedCommitGuard = false
-
-    await expect(safeFileSystem.writeTextAtomically(
-      output,
-      'new content',
-      () => {
-        reachedCommitGuard = true
-      },
-      { mustAlreadyExist: true },
-    )).rejects.toThrow('SECURE_FS_NOT_FOUND')
-
-    expect(reachedCommitGuard).toBe(false)
-    expect(fs.existsSync(targetPath)).toBe(false)
-    expect(fs.readdirSync(selectedRoot)).not.toEqual(expect.arrayContaining([
-      expect.stringMatching(/^\.ai-novel-.*\.tmp$/),
-    ]))
-  })
-
-  it('holds a write-only target against deletion by another process from ready through commit', async () => {
-    const fixture = fixtureRoot()
-    const selectedRoot = path.join(fixture, 'selected')
-    const targetPath = path.join(selectedRoot, 'chapter.txt')
-    fs.mkdirSync(selectedRoot)
-    fs.writeFileSync(targetPath, 'old content', 'utf8')
-    const output = capability(selectedRoot, 'chapter.txt')
-    const safeFileSystem = createWindowsSafeFileSystem()
-
-    let writeError: unknown
-    try {
-      await safeFileSystem.writeTextAtomically(
-        output,
-        'new content',
-        () => {
-          const deletion = runExternalNode(
-            "require('node:fs').rmSync(process.argv[1], { force: true })",
-            targetPath,
-          )
-          expect(deletion.status, deletion.stderr).not.toBe(0)
-          expect(fs.readFileSync(targetPath, 'utf8')).toBe('old content')
-        },
-        { mustAlreadyExist: true },
-      )
-    } catch (error) {
-      writeError = error
-    }
-
-    if (writeError) {
-      expect(writeError).toMatchObject({ message: 'SECURE_FS_WRITE_FAILED' })
-      expect(fs.readFileSync(targetPath, 'utf8')).toBe('old content')
-    } else {
-      expect(fs.readFileSync(targetPath, 'utf8')).toBe('new content')
-    }
-  })
-
-  it('holds a write-only target against replacement by another process from ready through commit', async () => {
-    const fixture = fixtureRoot()
-    const selectedRoot = path.join(fixture, 'selected')
-    const targetPath = path.join(selectedRoot, 'chapter.txt')
-    const attackerPath = path.join(selectedRoot, 'attacker.txt')
-    fs.mkdirSync(selectedRoot)
-    fs.writeFileSync(targetPath, 'old content', 'utf8')
-    fs.writeFileSync(attackerPath, 'attacker content', 'utf8')
-    const output = capability(selectedRoot, 'chapter.txt')
-    const safeFileSystem = createWindowsSafeFileSystem()
-
-    let writeError: unknown
-    try {
-      await safeFileSystem.writeTextAtomically(
-        output,
-        'new content',
-        () => {
-          const replacement = runExternalNode(
-            "require('node:fs').renameSync(process.argv[1], process.argv[2])",
-            attackerPath,
-            targetPath,
-          )
-          expect(replacement.status, replacement.stderr).not.toBe(0)
-          expect(fs.readFileSync(targetPath, 'utf8')).toBe('old content')
-          expect(fs.readFileSync(attackerPath, 'utf8')).toBe('attacker content')
-        },
-        { mustAlreadyExist: true },
-      )
-    } catch (error) {
-      writeError = error
-    }
-
-    if (writeError) {
-      expect(writeError).toMatchObject({ message: 'SECURE_FS_WRITE_FAILED' })
-      expect(fs.readFileSync(targetPath, 'utf8')).toBe('old content')
-    } else {
-      expect(fs.readFileSync(targetPath, 'utf8')).toBe('new content')
-    }
-    expect(fs.readFileSync(attackerPath, 'utf8')).toBe('attacker content')
-  })
-
-  it('fails closed without an older rename fallback when rename-ex is unsupported', async () => {
-    const fixture = fixtureRoot()
-    const selectedRoot = path.join(fixture, 'selected')
-    const targetPath = path.join(selectedRoot, 'chapter.txt')
-    const unsupportedHelper = path.join(fixture, 'windows-safe-file-system-unsupported.ps1')
-    const sourceHelper = path.resolve('electron/security/windows-safe-file-system.ps1')
-    const helperSource = fs.readFileSync(sourceHelper, 'utf8')
-    const unsupportedSource = helperSource.replace(
-      'private const int FileRenameInformationEx = 65;',
-      'private const int FileRenameInformationEx = 0x7fffffff;',
-    )
-    expect(unsupportedSource).not.toBe(helperSource)
-    fs.mkdirSync(selectedRoot)
-    fs.writeFileSync(targetPath, 'old content', 'utf8')
-    fs.writeFileSync(unsupportedHelper, unsupportedSource, 'utf8')
-    const safeFileSystem = createWindowsSafeFileSystem({
-      helperPath: unsupportedHelper,
-      platform: 'win32',
-      isPackaged: false,
-    })
-
-    await expect(safeFileSystem.writeTextAtomically(
-      capability(selectedRoot, 'chapter.txt'),
-      'new content',
-      undefined,
-      { mustAlreadyExist: true },
-    )).rejects.toThrow('SECURE_FS_WRITE_FAILED')
-
-    expect(fs.readFileSync(targetPath, 'utf8')).toBe('old content')
-  })
-
   it('allows a create-capable atomic write to create the target at commit', async () => {
     const fixture = fixtureRoot()
     const selectedRoot = path.join(fixture, 'selected')
@@ -522,14 +478,69 @@ describe.runIf(process.platform === 'win32')('Windows handle-bound secure file s
       output,
       'new content',
       () => fs.rmSync(targetPath),
-      { mustAlreadyExist: false },
     )
 
     expect(fs.readFileSync(targetPath, 'utf8')).toBe('new content')
   })
+
+  it('reports a target another program holds open as in use and leaves it unchanged', async () => {
+    const fixture = fixtureRoot()
+    const selectedRoot = path.join(fixture, 'selected')
+    const targetPath = path.join(selectedRoot, 'chapter.txt')
+    fs.mkdirSync(selectedRoot)
+    fs.writeFileSync(targetPath, 'old content', 'utf8')
+    const holder = fs.openSync(targetPath, 'r+')
+    try {
+      await expect(createWindowsSafeFileSystem().writeTextAtomically(capability(selectedRoot, 'chapter.txt'), 'new content'))
+        .rejects.toThrow('SECURE_FS_TARGET_IN_USE')
+    } finally {
+      fs.closeSync(holder)
+    }
+
+    expect(fs.readFileSync(targetPath, 'utf8')).toBe('old content')
+    expect(fs.readdirSync(selectedRoot)).toEqual(['chapter.txt'])
+  })
+
+  it('keeps the generic open failure for a read-only target that nobody holds open', async () => {
+    const fixture = fixtureRoot()
+    const selectedRoot = path.join(fixture, 'selected')
+    const targetPath = path.join(selectedRoot, 'chapter.txt')
+    fs.mkdirSync(selectedRoot)
+    fs.writeFileSync(targetPath, 'old content', 'utf8')
+    fs.chmodSync(targetPath, 0o444)
+    try {
+      await expect(createWindowsSafeFileSystem().writeTextAtomically(capability(selectedRoot, 'chapter.txt'), 'new content'))
+        .rejects.toThrow('SECURE_FS_OPEN_FAILED')
+    } finally {
+      fs.chmodSync(targetPath, 0o666)
+    }
+
+    expect(fs.readFileSync(targetPath, 'utf8')).toBe('old content')
+  })
+
+  it('keeps the generic open failure for a read-only target that another program also holds open', async () => {
+    const fixture = fixtureRoot()
+    const selectedRoot = path.join(fixture, 'selected')
+    const targetPath = path.join(selectedRoot, 'chapter.txt')
+    fs.mkdirSync(selectedRoot)
+    fs.writeFileSync(targetPath, 'old content', 'utf8')
+    fs.chmodSync(targetPath, 0o444)
+    const holder = fs.openSync(targetPath, 'r')
+    try {
+      await expect(createWindowsSafeFileSystem().writeTextAtomically(capability(selectedRoot, 'chapter.txt'), 'new content'))
+        .rejects.toThrow('SECURE_FS_OPEN_FAILED')
+    } finally {
+      fs.closeSync(holder)
+      fs.chmodSync(targetPath, 0o666)
+    }
+
+    expect(fs.readFileSync(targetPath, 'utf8')).toBe('old content')
+  })
 })
 
 describe.runIf(process.platform === 'darwin')('Darwin handle-bound secure file system', () => {
+  testRenameWithoutReplacing(buildDarwinHelper)
+
   it('rejects read, list, and write after the selected root is replaced by an ordinary directory', async () => {
     const fixture = fixtureRoot()
     const selectedRoot = path.join(fixture, 'selected')
@@ -626,75 +637,5 @@ describe.runIf(process.platform === 'darwin')('Darwin handle-bound secure file s
       throw new Error('lease-revalidation-rejected')
     })).rejects.toThrow('lease-revalidation-rejected')
     expect(fs.readFileSync(path.join(selectedRoot, 'nested', 'chapter.txt'), 'utf8')).toBe('normal content')
-  })
-
-  it('does not recreate a must-exist target that was removed before preparation', async () => {
-    const fixture = fixtureRoot()
-    const selectedRoot = path.join(fixture, 'selected')
-    const targetPath = path.join(selectedRoot, 'chapter.txt')
-    fs.mkdirSync(selectedRoot)
-    fs.writeFileSync(targetPath, 'old content', 'utf8')
-    fs.rmSync(targetPath)
-    const safeFileSystem = createWindowsSafeFileSystem({
-      platform: 'darwin',
-      helperPath: buildDarwinHelper(fixture),
-    })
-    let reachedCommitGuard = false
-
-    await expect(safeFileSystem.writeTextAtomically(
-      capability(selectedRoot, 'chapter.txt'),
-      'new content',
-      () => {
-        reachedCommitGuard = true
-      },
-      { mustAlreadyExist: true },
-    )).rejects.toThrow('SECURE_FS_NOT_FOUND')
-
-    expect(reachedCommitGuard).toBe(false)
-    expect(fs.existsSync(targetPath)).toBe(false)
-  })
-
-  it('fails closed when a must-exist target changes during the commit guard', async () => {
-    const fixture = fixtureRoot()
-    const selectedRoot = path.join(fixture, 'selected')
-    const targetPath = path.join(selectedRoot, 'chapter.txt')
-    fs.mkdirSync(selectedRoot)
-    fs.writeFileSync(targetPath, 'old content', 'utf8')
-    const safeFileSystem = createWindowsSafeFileSystem({
-      platform: 'darwin',
-      helperPath: buildDarwinHelper(fixture),
-    })
-
-    await expect(safeFileSystem.writeTextAtomically(
-      capability(selectedRoot, 'chapter.txt'),
-      'new content',
-      () => fs.rmSync(targetPath),
-      { mustAlreadyExist: true },
-    )).rejects.toThrow('SECURE_FS_WRITE_FAILED')
-
-    expect(fs.existsSync(targetPath)).toBe(false)
-  })
-
-  it('does not replace a must-exist target substituted during the commit guard', async () => {
-    const fixture = fixtureRoot()
-    const selectedRoot = path.join(fixture, 'selected')
-    const targetPath = path.join(selectedRoot, 'chapter.txt')
-    const attackerPath = path.join(selectedRoot, 'attacker.txt')
-    fs.mkdirSync(selectedRoot)
-    fs.writeFileSync(targetPath, 'old content', 'utf8')
-    fs.writeFileSync(attackerPath, 'attacker content', 'utf8')
-    const safeFileSystem = createWindowsSafeFileSystem({
-      platform: 'darwin',
-      helperPath: buildDarwinHelper(fixture),
-    })
-
-    await expect(safeFileSystem.writeTextAtomically(
-      capability(selectedRoot, 'chapter.txt'),
-      'new content',
-      () => fs.renameSync(attackerPath, targetPath),
-      { mustAlreadyExist: true },
-    )).rejects.toThrow('SECURE_FS_WRITE_FAILED')
-
-    expect(fs.readFileSync(targetPath, 'utf8')).toBe('attacker content')
   })
 })

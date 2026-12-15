@@ -10,13 +10,8 @@ import { formatRelationshipsForEditor } from '../../shared/relationship-presenta
 import { captureProjectSession, isProjectSessionCurrent, isProjectSessionPath } from '../project-session-gate'
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
 import type { SaveOutcome } from './save-feedback'
-import { displayedErrorMessage, englishWithReason } from '../../i18n/app-errors'
+import { displayedErrorMessage } from '../../i18n/app-errors'
 
-/**
- * 角色档案的数据与操作：当前选中的角色、保存（含退出时保存）、删除一位、删除全部、改字段与改名。
- * 确认由调用方负责（角色档案页用危险确认对话框）。调用方在弹出确认前用 beginDelete 冻结项目会话，
- * 确认期间换了项目时删除不会落到新项目上。
- */
 export function useCharacterProfile(projectKey: string) {
   const currentProject = useProjectStore(s => s.currentProject)
   const addLog = useWorkflowStore(s => s.addLog)
@@ -61,7 +56,6 @@ export function useCharacterProfile(projectKey: string) {
     ? formatRelationshipsForEditor(selectedCard.relationships, { locale, identities: characters })
     : ''
 
-  /** 删除前冻结项目会话；没有可删的角色或项目不匹配时为 null。 */
   const beginDelete = (scope: 'selected' | 'all') => {
     const projectSession = captureProjectSession(currentProject)
     if (!projectSession || !isProjectSessionPath(projectSession, projectKey)) return null
@@ -69,7 +63,6 @@ export function useCharacterProfile(projectKey: string) {
     return dataReady && characters.length > 0 ? projectSession : null
   }
 
-  /** 删除选中的角色；调用前已由作者确认。 */
   const deleteSelected = async (projectSession: ProjectSessionContext) => {
     if (!isProjectSessionCurrent(projectSession)) return
     const deleted = await deleteCharacter(selectedId!, projectKey)
@@ -80,6 +73,7 @@ export function useCharacterProfile(projectKey: string) {
         text(
           '角色删除失败：项目可能已切换，请刷新后重试',
           'Could not delete the character. The project may have changed; refresh and try again.',
+          '人物を削除できませんでした。プロジェクトが切り替わった可能性があるため、更新して再試行してください。',
         ),
       )
     }
@@ -93,7 +87,7 @@ export function useCharacterProfile(projectKey: string) {
     try {
       await saveAll(projectKey)
       if (!isProjectSessionCurrent(projectSession)) return
-      addLog('info', text(`已保存 ${characters.length} 个角色卡`, `Saved ${characters.length} character cards`))
+      addLog('info', text(`已保存 ${characters.length} 个角色卡`, `Saved ${characters.length} character cards`, `人物カードを${characters.length}件保存しました。`))
       const stillDirty = useEditorStore.getState().tabs.some(
         tab => tab.type === 'character' && tab.projectKey === projectKey && tab.dirty,
       )
@@ -103,7 +97,7 @@ export function useCharacterProfile(projectKey: string) {
         setSaveOutcome('failed')
         const reason = displayedErrorMessage(currentInterfaceLocale(), error)
         setSaveError(reason)
-        addLog('error', text(`角色卡保存失败：${reason}`, englishWithReason(currentInterfaceLocale(), 'Could not save character cards.', reason)))
+        addLog('error', text(`角色卡保存失败：${reason}`, `Could not save character cards. ${reason}`, `人物カードを保存できませんでした：${reason}`))
       }
       if (propagateFailure) throw error
     }
@@ -121,7 +115,6 @@ export function useCharacterProfile(projectKey: string) {
     })
   }, [projectKey])
 
-  /** 删除全部角色与关系；调用前已由作者确认。 */
   const deleteAll = async (projectSession: ProjectSessionContext) => {
     if (!isProjectSessionCurrent(projectSession)) return
     const cleared = await clearAllCharacters(projectKey, projectSession)
@@ -129,8 +122,8 @@ export function useCharacterProfile(projectKey: string) {
     addLog(
       cleared ? 'info' : 'error',
       cleared
-        ? text('已删除全部角色及关系', 'Deleted all characters and relationships')
-        : text('删除全部角色失败，请刷新后重试', 'Could not delete all characters. Refresh and try again.'),
+        ? text('已删除全部角色及关系', 'Deleted all characters and relationships', 'すべての人物と関係を削除しました。')
+        : text('删除全部角色失败，请刷新后重试', 'Could not delete all characters. Refresh and try again.', 'すべての人物を削除できませんでした。更新して再試行してください。'),
     )
   }
 

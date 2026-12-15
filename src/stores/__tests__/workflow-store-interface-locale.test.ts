@@ -23,7 +23,7 @@ beforeEach(() => {
   useProjectStore.setState({
     currentProject: { id: projectSession.projectId, sessionLease: projectSession.leaseId, name: 'Lighthouse', path: projectSession.projectPath, novelConfig: {} } as never,
   })
-  useWorkflowStore.setState({ activeRuns: [], history: [], globalLogs: [], waitingRuns: {}, currentRun: null, waitingForConfirm: false, waitingAfterStepIndex: -1 })
+  useWorkflowStore.setState({ activeRuns: [], history: [], globalLogs: [], waitingRuns: {} })
 })
 
 it('日文界面下步骤因登记错误失败，日志里的原因是日文，运行记录的语言仍是 en-US', async () => {
@@ -33,7 +33,7 @@ it('日文界面下步骤因登记错误失败，日志里的原因是日文，�
     title: 'Chapter 1',
     projectPath: projectSession.projectPath,
     projectSession,
-    steps: [{ name: 'Write', description: 'Write', executor: async (_step, context) => {
+    steps: [{ name: { key: 'chapter.draft' }, executor: async (_step, context) => {
       seen = context
       throw new Error('PROJECT_NOT_OPEN')
     } }],
@@ -54,7 +54,7 @@ it('日文界面启动的运行：带日文的文案按运行冻结的文案语�
     title: 'Chapter 1',
     projectPath: projectSession.projectPath,
     projectSession,
-    steps: [{ name: 'Write', description: 'Write', executor: async (_step, context, callbacks) => {
+    steps: [{ name: { key: 'chapter.draft' }, executor: async (_step, context, callbacks) => {
       callbacks.log(localize(context.uiLocale, '已写好第 {n} 章', 'Chapter {n} written', '第 {n} 章を書きました', { n: 1 }))
       return localize(context.uiLocale, '写稿完成', 'Draft finished', '下書き完成')
     } }],

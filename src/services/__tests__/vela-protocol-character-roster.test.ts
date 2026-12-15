@@ -84,10 +84,9 @@ describe('structured character roster static contract', () => {
       expect(controller).not.toContain(channel)
     }
     expect(protocol).toContain("'db:character-roster-commit'")
-    expect(controller).toContain("ipcMain.handle('db:character-roster-commit'")
+    expect(controller).toContain("roster.handle('db:character-roster-commit'")
     expect(projectCore).toContain("Object.hasOwn(data, 'charactersArch')")
     expect(projectCore).not.toContain("charactersArch: 'characters_arch'")
-    // 清空创作字段经作者退休路径删除角色卡，不直接写 roster 表或 characters_arch 投影。
     expect(projectClear).not.toContain('characters_arch')
     expect(projectClear).not.toContain('DELETE FROM character')
     expect(workflow).not.toContain('runArchCharacterExtract')

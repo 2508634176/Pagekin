@@ -34,6 +34,7 @@ const originalLocale = useLocaleStore.getState()
 let container: HTMLDivElement
 let root: Root
 let invoke: ReturnType<typeof vi.fn>
+let listeners: Map<string, (payload: unknown) => void>
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -77,7 +78,12 @@ beforeEach(() => {
   invoke = vi.fn(async (channel: string) => channel === 'cloud-backup:view'
     ? { success: true, state: 'unconfigured', binding: null, account: null }
     : { success: true })
-  Object.defineProperty(window, 'aiNovelAPI', { configurable: true, value: { invoke } })
+  listeners = new Map()
+  const on = vi.fn((channel: string, callback: (payload: unknown) => void) => {
+    listeners.set(channel, callback)
+    return () => { listeners.delete(channel) }
+  })
+  Object.defineProperty(window, 'aiNovelAPI', { configurable: true, value: { invoke, on } })
   container = document.createElement('div')
   document.body.append(container)
   root = createRoot(container)
@@ -92,6 +98,100 @@ afterEach(async () => {
 })
 
 describe('ProjectBackupPanel', () => {
+  const receipt = { targetProjectId: 'internal-copy-id', targetProjectRoot: 'C:\\novels\\copy' }
+  const restoreLabels = {
+    'zh-CN': ['从本地存档恢复副本', '刷新云端世代', '恢复所选云端世代为副本'],
+    'en-US': ['Restore a copy from local archive', 'Refresh cloud generations', 'Restore selected cloud generation as a copy'],
+    'ja-JP': ['ローカルアーカイブからコピーを復元', 'クラウド世代を更新', '選んだクラウド世代をコピーとして復元'],
+  } as const
+
+  async function openRestorePanel(locale: keyof typeof restoreLabels) {
+    useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) })
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'cloud-backup:view') return { success: true, state: 'configured', binding: BINDING, account: ACCOUNT }
+      if (channel === 'cloud-backup:list') return { success: true, generations: [GENERATION] }
+      if (channel === 'dialog:select-project-archive') return { grantId: 'archive' }
+      if (channel === 'dialog:select-project-restore-target') return { grantId: 'target' }
+      if (channel === 'project:archive-restore' || channel === 'cloud-backup:restore-copy') return { success: true, receipt, bindingSaved: true }
+      throw new Error(`Unexpected IPC: ${channel}`)
+    })
+    await renderPanel()
+  }
+
+  async function restoreGeneration(locale: keyof typeof restoreLabels) {
+    await act(async () => button(restoreLabels[locale][1]).click())
+    await act(async () => container.querySelector<HTMLInputElement>('input[value="generation-1"]')!.click())
+    await act(async () => button(restoreLabels[locale][2]).click())
+  }
+
+  it.each([
+    ['en-US', '第一部小说-Restored copy'],
+    ['ja-JP', '第一部小说-復元したコピー'],
+  ] as const)('%s 的本地与云端恢复都建议使用本界面语言的副本名', async (locale, name) => {
+    await openRestorePanel(locale)
+    await act(async () => button(restoreLabels[locale][0]).click())
+    await restoreGeneration(locale)
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'dialog:select-project-restore-target'))
+      .toEqual([['dialog:select-project-restore-target', name], ['dialog:select-project-restore-target', name]])
+  })
+
+  it.each([
+    ['zh-CN', '已恢复新副本：'], ['en-US', 'Restored copy: '], ['ja-JP', '新しいコピーとして復元しました：'],
+  ] as const)('%s 本地恢复成功提示只显示副本路径', async (locale, prefix) => {
+    await openRestorePanel(locale)
+    await act(async () => button(restoreLabels[locale][0]).click())
+    const notice = container.querySelector('p[role="status"]')?.textContent
+    expect(notice).not.toContain(receipt.targetProjectId)
+    expect(notice).toBe(prefix + receipt.targetProjectRoot)
+  })
+
+  it.each([
+    ['zh-CN', '云端世代已恢复为新副本：'], ['en-US', 'Cloud generation restored as copy: '], ['ja-JP', 'クラウド世代を新しいコピーとして復元しました：'],
+  ] as const)('%s 云端恢复成功提示只显示副本路径', async (locale, prefix) => {
+    await openRestorePanel(locale)
+    await restoreGeneration(locale)
+    const notice = container.querySelector('p[role="status"]')?.textContent
+    expect(notice).not.toContain(receipt.targetProjectId)
+    expect(notice).toBe(prefix + receipt.targetProjectRoot)
+  })
+
+  it('导出时显示当前阶段，晚到的旧阶段不往回跳，资料被改整次重来时从读取作品重新显示，导出结束后不再显示（#702）', async () => {
+    const exported = deferred<unknown>()
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'cloud-backup:view') return { success: true, state: 'unconfigured', binding: null, account: null }
+      if (channel === 'dialog:select-project-archive-export') return { grantId: 'export-grant', displayName: 'book.anovel' }
+      if (channel === 'project:archive-export') return exported.promise
+      throw new Error(`Unexpected IPC: ${channel}`)
+    })
+    await renderPanel()
+    const phase = () => container.querySelector('[data-testid="project-backup-panel"] section [role="status"]')?.textContent
+    const exportId = () => (invoke.mock.calls.find(([channel]) => channel === 'project:archive-export')?.[1] as { exportId?: string } | undefined)?.exportId
+    const emit = async (value: string, id = exportId(), round = 1) => act(async () => listeners.get('portable-export:progress')?.({ exportId: id, phase: value, round }))
+
+    await act(async () => button('导出本地存档').click())
+    expect(phase()).toBe('正在读取作品…')
+    expect(exportId()).toEqual(expect.any(String))
+    await emit('package', 'another-export')
+    expect(phase()).toBe('正在读取作品…')
+    await emit('check')
+    expect(phase()).toBe('正在检查资料…')
+    await emit('snapshot')
+    expect(phase()).toBe('正在检查资料…')
+    await emit('package')
+    expect(phase()).toBe('正在打包存档…')
+    await emit('snapshot', exportId(), 2)
+    expect(phase()).toBe('正在读取作品…')
+    await emit('check', exportId(), 2)
+    expect(phase()).toBe('正在检查资料…')
+    await emit('package', exportId(), 1)
+    expect(phase()).toBe('正在检查资料…')
+
+    await act(async () => exported.resolve({ success: true, receipt: { targetSha256: 'export-hash' } }))
+    expect(phase()).toBeUndefined()
+    expect(listeners.has('portable-export:progress')).toBe(false)
+    expect(container.textContent).toContain('export-hash')
+  })
+
   it('restores a local archive with no open project', async () => {
     useProjectStore.setState({ currentProject: null })
     invoke.mockImplementation(async (channel: string) => {
@@ -106,7 +206,7 @@ describe('ProjectBackupPanel', () => {
     await act(async () => button('从本地存档恢复副本').click())
     expect(invoke).toHaveBeenCalledWith('dialog:select-project-restore-target', '恢复副本')
     expect(invoke).toHaveBeenCalledWith('project:archive-restore', { archiveGrantId: 'archive-grant', targetGrantId: 'restore-grant' })
-    expect(container.textContent).toContain('restored-copy')
+    expect(container.textContent).toContain('C:\\novels\\copy')
     expect(useProjectStore.getState().currentProject).toBeNull()
   })
 
@@ -164,6 +264,24 @@ describe('ProjectBackupPanel', () => {
     }))
   })
 
+  it('reads the backup view once per project session across re-renders and locale changes', async () => {
+    await renderPanel()
+    await fill('WebDAV 地址', ACCOUNT.endpoint)
+    await act(async () => { useProjectStore.setState({ currentProject: { ...(PROJECT as object) } as never }) })
+    await act(async () => { useLocaleStore.setState({ interfaceLocale: 'en-US', locale: 'en-US' }) })
+    await act(async () => new Promise(resolve => setTimeout(resolve, 0)))
+
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'cloud-backup:view')).toEqual([['cloud-backup:view', SESSION]])
+
+    await act(async () => { useProjectStore.setState({ currentProject: { ...(PROJECT as object), sessionLease: 'lease-2' } as never }) })
+    await act(async () => new Promise(resolve => setTimeout(resolve, 0)))
+
+    expect(invoke.mock.calls.filter(([channel]) => channel === 'cloud-backup:view')).toEqual([
+      ['cloud-backup:view', SESSION],
+      ['cloud-backup:view', { ...SESSION, leaseId: 'lease-2' }],
+    ])
+  })
+
   it('guides an unconfigured project and connects before explicit binding', async () => {
     invoke.mockImplementation(async (channel: string, request?: unknown) => {
       if (channel === 'cloud-backup:view') return { success: true, state: 'unconfigured', binding: null, account: null }
@@ -213,20 +331,26 @@ describe('ProjectBackupPanel', () => {
     expect(container.textContent).toContain('旧凭据未能清理')
   })
 
-  it('clears the staged account when binding confirmation conflicts', async () => {
-    const rotatedAccount = { ...ACCOUNT, accountId: 'account-2' }
+  const CONFLICT_SHOWN = '没有上传，云备份绑定刚改过。请重新打开设置再试。'
+  const NOT_CLEARED = { success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_LOCAL_STATE_NOT_SAVED' }
+  it.each([
+    ['清掉了', 'os-backed', { success: true, state: 'unconfigured', affectedBindings: 0 }, CONFLICT_SHOWN],
+    ['也没清掉', 'os-backed', NOT_CLEARED, `${CONFLICT_SHOWN}刚填的密码没能从这台电脑上删掉，仍加密存在书童的数据文件夹里。`],
+    ['也没清掉、密码只记在本次运行里', 'session-only', NOT_CLEARED, `${CONFLICT_SHOWN}刚填的密码没能清掉，还记在书童里，退出书童后就不在了。`],
+  ] as const)('绑定确认撞上别处的改动、暂存账号%s：说出绑定刚被改过，没删掉的密码在哪也说清，不露码（#702）', async (_label, persistence, cleared, expected) => {
+    const rotatedAccount = { ...ACCOUNT, accountId: 'account-2', persistence }
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'cloud-backup:view') return { success: true, state: 'configured', binding: BINDING, account: ACCOUNT }
       if (channel === 'cloud-backup:connect') return { success: true, state: 'connected', account: rotatedAccount }
       if (channel === 'cloud-backup:confirm-binding') return { success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_BINDING_CONFLICT' }
-      if (channel === 'cloud-backup:clear-credential') return { success: true, state: 'unconfigured', affectedBindings: 0 }
+      if (channel === 'cloud-backup:clear-credential') return cleared
       throw new Error(`Unexpected IPC: ${channel}`)
     })
     await renderPanel()
     await fill('密码或应用密钥', 'replacement-secret')
     await act(async () => button('连接并绑定').click())
     expect(invoke).toHaveBeenCalledWith('cloud-backup:clear-credential', rotatedAccount.accountId)
-    expect(container.textContent).toContain('CLOUD_BACKUP_BINDING_CONFLICT')
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(expected)
   })
 
   it('exports and restores a local copy with exact payloads without opening it', async () => {
@@ -246,7 +370,7 @@ describe('ProjectBackupPanel', () => {
     await act(async () => button('导出本地存档').click())
     expect(invoke).toHaveBeenCalledWith('dialog:select-project-archive-export', '第一部小说')
     expect(invoke).toHaveBeenCalledWith('project:archive-export', {
-      targetArchiveGrantId: 'export-grant', projectSession: SESSION,
+      targetArchiveGrantId: 'export-grant', projectSession: SESSION, exportId: expect.any(String),
     })
     expect(container.textContent).toContain('export-hash')
 
@@ -256,10 +380,9 @@ describe('ProjectBackupPanel', () => {
     expect(invoke).toHaveBeenCalledWith('project:archive-restore', {
       archiveGrantId: 'archive-grant', targetGrantId: 'restore-target-grant',
     })
-    expect(container.textContent).toContain('copy-1')
+    expect(container.textContent).toContain('C:\\novels\\book-restored')
     expect(openProject).not.toHaveBeenCalled()
     expect(useProjectStore.getState().currentProject).toBe(PROJECT)
-    // 渲染进程从不持有也不回传外部路径：归档 IPC 的载荷里只有授权标识，没有路径字段。
     const archiveCalls = invoke.mock.calls.filter(([channel]) => String(channel).startsWith('project:archive-'))
     expect(archiveCalls).toHaveLength(2)
     for (const [channel, payload] of archiveCalls) {
@@ -274,14 +397,144 @@ describe('ProjectBackupPanel', () => {
     invoke.mockImplementation(async (channel: string) => {
       if (channel === 'cloud-backup:view') return { success: true, state: 'unconfigured', binding: null, account: null }
       if (channel === 'dialog:select-project-archive-export') return { grantId: 'export-grant', displayName: 'book.anovel' }
-      if (channel === 'project:archive-export') return { success: false, error: 'MIGRATION_VERIFICATION_FAILED', damagedReviewCycle }
+      if (channel === 'project:archive-export') return { success: false, errorCode: 'PORTABLE_UNSAFE_PROJECTION', error: 'PORTABLE_UNSAFE_PROJECTION', failure: { code: 'PORTABLE_UNSAFE_PROJECTION' }, damagedReviewCycle }
       throw new Error(`Unexpected IPC: ${channel}`)
     })
     await renderPanel()
 
     await act(async () => button('导出本地存档').click())
     expect(container.querySelector('[role="alert"]')?.textContent)
-      .toBe(`作品没有改动。${chapter}有条审稿记录损坏，存档没生成。请把这条提示反馈给我们。`)
+      .toBe(`没有完成，作品没变。${chapter}有条审稿记录坏了，请反馈给我们。`)
+  })
+
+  it.each([
+    [{ errorCode: 'PORTABLE_CONTEXT_INVALID', error: 'PORTABLE_CONTEXT_INVALID' },
+      '没有导出，中途换了作品。请重新打开作品再导出。'],
+    [{ errorCode: 'PORTABLE_ASSET_UNSAFE', error: 'PORTABLE_ASSET_UNSAFE' },
+      '没完成，作品没变。作品文件夹有链接或陌生文件，请反馈给我们。'],
+    [{ errorCode: 'PORTABLE_ARCHIVE_SOURCE_UNSAFE', error: 'PORTABLE_ARCHIVE_SOURCE_UNSAFE' },
+      '没完成，作品没变。作品文件夹有链接或陌生文件，请反馈给我们。'],
+    [{ errorCode: 'PORTABLE_UNSAFE_PROJECTION', error: 'PORTABLE_UNSAFE_PROJECTION', failure: { code: 'PORTABLE_UNSAFE_PROJECTION' } },
+      '没有完成，作品没变。有项数据放不进存档，请反馈给我们。'],
+    [{ errorCode: 'PORTABLE_EXPORT_AVATAR_DAMAGED', error: 'PORTABLE_EXPORT_AVATAR_DAMAGED' },
+      '没有导出，作品没变。有角色头像坏了，请到角色名单重选。'],
+    [{ errorCode: 'PORTABLE_EXPORT_UNRESOLVED_AVATAR_DAMAGED', error: 'PORTABLE_EXPORT_UNRESOLVED_AVATAR_DAMAGED' },
+      '没有导出，作品没变。有张旧头像坏了，请反馈给我们。'],
+    [{ error: 'PORTABLE_PATH_UNSAFE' },
+      '没有导出，作品没变。有个文件名放不进存档，请反馈给我们。'],
+    [{ error: 'PORTABLE_KNOWLEDGE_INVALID' },
+      '没有导出，作品没变。知识库有资料坏了，请反馈给我们。'],
+  ])('导出存档失败时说出原因，不露原码：%o（#702）', async (failure, expected) => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'cloud-backup:view') return { success: true, state: 'unconfigured', binding: null, account: null }
+      if (channel === 'dialog:select-project-archive-export') return { grantId: 'export-grant', displayName: 'book.anovel' }
+      if (channel === 'project:archive-export') return { success: false, ...failure }
+      throw new Error(`Unexpected IPC: ${channel}`)
+    })
+    await renderPanel()
+
+    await act(async () => button('导出本地存档').click())
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(expected)
+  })
+
+  it.each(['PORTABLE_ARCHIVE_SOURCE_CHANGED', 'PORTABLE_ARCHIVE_SOURCE_UNSAFE'])('从本地存档恢复时存档被改动或移走（%s）：说出原因，不露原码（#702）', async errorCode => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'cloud-backup:view') return { success: true, state: 'unconfigured', binding: null, account: null }
+      if (channel === 'dialog:select-project-archive') return { grantId: 'archive-grant', displayName: 'book.anovel' }
+      if (channel === 'dialog:select-project-restore-target') return { grantId: 'restore-target-grant', displayName: 'book-restored' }
+      if (channel === 'project:archive-restore') return { success: false, errorCode, error: errorCode }
+      throw new Error(`Unexpected IPC: ${channel}`)
+    })
+    await renderPanel()
+
+    await act(async () => button('从本地存档恢复副本').click())
+    expect(container.querySelector('[role="alert"]')?.textContent)
+      .toBe('没有恢复，存档被改动或移走了。请重新选择存档。')
+  })
+
+  it('恢复失败带着坏审稿循环的位置：仍说恢复的原因，不说「存档没生成」', async () => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'cloud-backup:view') return { success: true, state: 'unconfigured', binding: null, account: null }
+      if (channel === 'dialog:select-project-archive') return { grantId: 'archive-grant', displayName: 'book.anovel' }
+      if (channel === 'dialog:select-project-restore-target') return { grantId: 'restore-target-grant', displayName: 'book-restored' }
+      if (channel === 'project:archive-restore') return {
+        success: false, errorCode: 'PORTABLE_ARCHIVE_INVALID', error: 'PORTABLE_ARCHIVE_INVALID', failure: { code: 'PORTABLE_ARCHIVE_INVALID' },
+        damagedReviewCycle: { chapterNumber: 2, chapterTitle: '沉船', inTrash: false },
+      }
+      throw new Error(`Unexpected IPC: ${channel}`)
+    })
+    await renderPanel()
+
+    await act(async () => button('从本地存档恢复副本').click())
+    expect(container.querySelector('[role="alert"]')?.textContent)
+      .toBe('没有恢复，存档坏了或没下载完。请换一个存档。')
+  })
+
+  it.each([
+    ['PORTABLE_ARCHIVE_INVALID', '没有恢复，存档坏了或没下载完。请换一个存档。'],
+    ['PORTABLE_SCHEMA_UNSUPPORTED', '没有恢复，这份存档来自新版书童。请先升级。'],
+    ['PORTABLE_ARCHIVE_TARGET_UNWRITABLE', '这里写不进去，请换个文件夹。没恢复完的副本可以删掉。'],
+  ])('从本地存档恢复失败（%s）：说出原因，不露原码（#702）', async (errorCode, expected) => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'cloud-backup:view') return { success: true, state: 'unconfigured', binding: null, account: null }
+      if (channel === 'dialog:select-project-archive') return { grantId: 'archive-grant', displayName: 'book.anovel' }
+      if (channel === 'dialog:select-project-restore-target') return { grantId: 'restore-target-grant', displayName: 'book-restored' }
+      if (channel === 'project:archive-restore') return { success: false, errorCode, error: errorCode }
+      throw new Error(`Unexpected IPC: ${channel}`)
+    })
+    await renderPanel()
+
+    await act(async () => button('从本地存档恢复副本').click())
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(expected)
+  })
+
+  it.each([
+    ['CLOUD_BACKUP_AUTH_FAILED', 'WebDAV 用户名或密码不对，请重新填写。'],
+    ['CLOUD_BACKUP_NETWORK_FAILED', '连不上 WebDAV 服务器，请检查地址和网络。'],
+    ['CLOUD_BACKUP_PROXY_UNREACHABLE', '连不上代理，请到「设置 → 网络代理」检查或关闭。'],
+    ['CLOUD_BACKUP_REMOTE_INVALID', '这个地址不是 WebDAV 服务，请检查地址。'],
+    ['CLOUD_BACKUP_CREDENTIAL_UNAVAILABLE', '没有这个 WebDAV 账号的密码，请重新填写。'],
+    ['CLOUD_BACKUP_CANCELLED', '已取消，作品没有改动。'],
+    ['CLOUD_BACKUP_RESTORE_FAILED', '恢复没完成，请反馈给我们。没恢复完的副本可以删掉。'],
+    ['CLOUD_BACKUP_FAILED', '云备份出错，作品没变。请再试，还不行请反馈给我们。'],
+    ['CLOUD_BACKUP_ENDPOINT_INVALID', '地址要以 https:// 开头，不带 ?、# 和账号密码。'],
+    ['CLOUD_BACKUP_BOOK_ID_INVALID', '云书标识只能用英文、数字和 ._:@+-，开头不能是符号。'],
+  ])('云备份操作失败（%s）：说出原因，不露原码（#702）', async (errorCode, expected) => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'cloud-backup:view') return { success: true, state: 'configured', binding: BINDING, account: ACCOUNT }
+      if (channel === 'cloud-backup:list') return { success: false, state: 'failed', errorCode }
+      throw new Error(`Unexpected IPC: ${channel}`)
+    })
+    await renderPanel()
+
+    await act(async () => button('刷新云端世代').click())
+    expect(container.querySelector('[role="alert"]')?.textContent).toBe(expected)
+  })
+
+  it('读取云备份配置失败：说出原因，不露原码（#702）', async () => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'cloud-backup:view') return { success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_FAILED' }
+      throw new Error(`Unexpected IPC: ${channel}`)
+    })
+    await renderPanel()
+
+    expect(container.querySelector('[role="alert"]')?.textContent)
+      .toBe('云备份出错，作品没变。请再试，还不行请反馈给我们。')
+  })
+
+  it('云备份打包失败、指不出原因：说明没上传，并指向能看到具体原因的本地导出（#702）', async () => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'cloud-backup:view') return { success: true, state: 'configured', binding: BINDING, account: ACCOUNT }
+      if (channel === 'cloud-backup:backup') return { success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_ARCHIVE_FAILED', operationId: 'op-1' }
+      throw new Error(`Unexpected IPC: ${channel}`)
+    })
+    await renderPanel()
+
+    const disclosure = container.querySelector<HTMLInputElement>('input[type="checkbox"][name="cloud-disclosure"]')!
+    await act(async () => disclosure.click())
+    await act(async () => button('立即云备份').click())
+    expect(container.querySelector('[role="alert"]')?.textContent)
+      .toBe('没有上传，打包作品时出错。可点「导出本地存档」看原因。')
   })
 
   it('云备份遇到坏审修循环：英文界面指明章号并请作者反馈，不给删除办法（#702）', async () => {
@@ -298,7 +551,7 @@ describe('ProjectBackupPanel', () => {
     await act(async () => disclosure.click())
     await act(async () => button('Back up now').click())
     expect(container.querySelector('[role="alert"]')?.textContent)
-      .toBe('Your book is unchanged. A review record in Chapter 2 is damaged, so no archive was made. Please report this message to us.')
+      .toBe('Not completed, and your book is unchanged. Chapter 2 has a damaged review record. Please report this to us.')
   })
 
   it.each([
@@ -307,7 +560,7 @@ describe('ProjectBackupPanel', () => {
     ['en-US', [{ chapterNumber: 2, chapterTitle: '沉船', inTrash: false }],
       'Local archive exported: sha-1. A damaged review record in Chapter 2 "沉船" was left out of the archive. The text and other reviews are included.'],
     ['ja-JP', [{ chapterNumber: 2, chapterTitle: '沉船', inTrash: true }],
-      'Local archive exported: sha-1. ゴミ箱の第2章「沉船」のレビュー記録が破損していたため、アーカイブに含めませんでした。本文とその他のレビュー内容は含まれています。'],
+      'ローカルアーカイブをエクスポートしました：sha-1。ゴミ箱の第2章「沉船」のレビュー記録が破損していたため、アーカイブに含めませんでした。本文とその他のレビュー内容は含まれています。'],
   ] as const)('导出存档有坏循环没放进去（%s）：成功提示后面指明章节（#702）', async (locale, omittedReviewCycles, expected) => {
     useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) })
     invoke.mockImplementation(async (channel: string) => {
@@ -318,7 +571,7 @@ describe('ProjectBackupPanel', () => {
     })
     await renderPanel()
 
-    await act(async () => button(locale === 'zh-CN' ? '导出本地存档' : 'Export local archive').click())
+    await act(async () => button({ 'zh-CN': '导出本地存档', 'en-US': 'Export local archive', 'ja-JP': 'ローカルアーカイブをエクスポート' }[locale]).click())
     expect(container.querySelector('[role="status"]')?.textContent).toBe(expected)
   })
 
@@ -396,7 +649,7 @@ describe('ProjectBackupPanel', () => {
     await renderPanel()
 
     await act(async () => button('刷新云端世代').click())
-    expect(container.textContent).toContain('CLOUD_BACKUP_NETWORK_FAILED')
+    expect(container.textContent).toContain('连不上 WebDAV 服务器')
     expect(useProjectStore.getState().currentProject).toBe(PROJECT)
 
     await act(async () => button('刷新云端世代').click())
@@ -407,7 +660,7 @@ describe('ProjectBackupPanel', () => {
       operationId: expect.any(String), localEndpointAccountId: 'account-1', cloudBookId: 'cloud-book',
       generationId: 'generation-1', targetGrantId: 'cloud-target-grant',
     })
-    expect(container.textContent).toContain('CLOUD_BACKUP_RESTORE_FAILED')
+    expect(container.textContent).toContain('恢复没完成')
     expect(useProjectStore.getState().currentProject).toBe(PROJECT)
   })
 
@@ -519,5 +772,51 @@ describe('ProjectBackupPanel', () => {
     await renderPanel()
 
     expect(container.textContent).toContain('尚未配置 WebDAV')
+  })
+
+  it('清凭据后刷新绑定状态失败：说明里不带码（#702）', async () => {
+    let viewCount = 0
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'cloud-backup:view') {
+        viewCount += 1
+        return viewCount === 1
+          ? { success: true, state: 'configured', binding: BINDING, account: ACCOUNT }
+          : { success: false, state: 'failed', errorCode: 'CLOUD_BACKUP_FAILED' }
+      }
+      if (channel === 'cloud-backup:clear-credential') return { success: true, state: 'unconfigured', affectedBindings: 1 }
+      throw new Error(`Unexpected IPC: ${channel}`)
+    })
+    await renderPanel()
+
+    await act(async () => button('清除本机凭据').click())
+    await act(async () => button('确认清除本机凭据').click())
+
+    expect(container.textContent).toContain('本机凭据已清除')
+    expect(container.textContent).not.toContain('CLOUD_BACKUP_')
+  })
+
+  it('云备份刚完成时点取消：完成的提示留着，不被取消的回报盖掉（#702）', async () => {
+    const backup = deferred<unknown>()
+    const cancel = deferred<unknown>()
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'cloud-backup:view') return { success: true, state: 'configured', binding: BINDING, account: ACCOUNT }
+      if (channel === 'cloud-backup:backup') return backup.promise
+      if (channel === 'cloud-backup:cancel') return cancel.promise
+      throw new Error(`Unexpected IPC: ${channel}`)
+    })
+    await renderPanel()
+    await act(async () => container.querySelector<HTMLInputElement>('input[name="cloud-disclosure"]')!.click())
+    await act(async () => button('立即云备份').click())
+    await vi.waitFor(() => expect(button('取消当前云操作')).toBeTruthy())
+    await act(async () => button('取消当前云操作').click())
+
+    await act(async () => backup.resolve({
+      success: true, state: 'backup-complete', operationId: 'op', generation: GENERATION, backupPoint: 'snapshot-7',
+      bindingSaved: true, binding: { ...BINDING, revision: 4 },
+    }))
+    await act(async () => cancel.resolve({ success: true, cancelled: false }))
+
+    expect(container.textContent).toContain('云备份完成')
+    expect(container.textContent).not.toContain('无法取消')
   })
 })

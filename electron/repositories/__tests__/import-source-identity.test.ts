@@ -144,7 +144,6 @@ describe('project-scoped opaque import source identity', () => {
     )`)
     offline.prepare('INSERT INTO import_source_identity (id, salt_hex) VALUES (?, ?)')
       .run('main', oldSalt.toString('hex'))
-    // Explicit legacy normalization regression; ordinary reopen never runs it.
     dropLiveRowViews(offline)
     initializeLegacyBaselineSchema(offline, applicationSecret)
     offline.exec('DROP TABLE annotation_history')

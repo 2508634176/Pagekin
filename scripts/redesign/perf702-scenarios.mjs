@@ -1,12 +1,3 @@
-// #702 大部头卡顿的实机计时：N 章已定稿正文（每章约 3000 字）、200 章蓝图、12 位角色，正文按模板生成。
-// 环境变量：
-//   PERF702_PROFILE_DIR  录 CPU profile 的目录；PERF702_PROFILE 是标签的正则，只录匹配的操作（不设时全录）。报出的耗时只取不录 profile 的会话。
-//   PERF702_LOG          每个计时操作追加一行 JSON，场景中途失败也不丢已量到的数。
-//   PERF702_SAVE         批量造书时在 PERF702_CHECKPOINTS（默认 10,50,112）章处退出应用，把作品存到 <SAVE>/<章数>/projects/盐湖。
-//   PERF702_FIXTURE      perf702-reuse 复制这份作品（<FIXTURE>/projects/盐湖）进隔离目录再计时；PERF702_FINALIZED 是它的定稿章数。
-//   PERF702_BLUEPRINTS   新造作品的蓝图条数，默认 200。
-//   perf702-review-cycle 每章审稿、按意见修稿、合并、复核、定稿各一轮，写到 PERF702_FINALIZED（默认 112）章；存档同 PERF702_SAVE。
-//   PERF702_SQL=0        不包 SQL 账本（对照账本本身的开销）。
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
@@ -23,7 +14,6 @@ export const BOOK = '盐湖'
 const BLUEPRINTS = Number(process.env.PERF702_BLUEPRINTS ?? 200)
 const CHAPTER_UNITS = 3000
 const CHARACTERS = ['林岚', '守塔人', '沈默', '许青', '老周', '阿禾', '程远', '苏梅', '韩九', '小满', '陆川', '白鹭']
-/** 每句都带章号与段号：相邻两章没有相同的句子，过得了「新章节开头重演上一章结尾」的检查。 */
 const SENTENCES = [
   (chapter, paragraph) => `风从盐湖的北岸吹过来，第${chapter}夜第${paragraph}阵带着铁锈和旧木头的气味。`,
   (chapter, paragraph) => `她把地图摊在膝头，一格一格数过去，数到第${chapter + paragraph}条堤时停了下来。`,
@@ -35,7 +25,6 @@ const SENTENCES = [
 export const PROSE_PROBE = '风从盐湖的北岸吹过来'
 
 export const chapterTitle = number => `远航之${number}`
-/** 每章开头带章号，计时与角色状态的引文据此认出是哪一章。 */
 export const chapterMarker = number => `第${number}夜的潮水退得很慢。`
 
 export function chapterText(number, units = CHAPTER_UNITS) {
@@ -50,7 +39,6 @@ export function chapterText(number, units = CHAPTER_UNITS) {
 const SEED_CORE = { coreOutline: '测绘师追查父亲留下的失踪地图。', premise: '一座本该停用的灯塔仍在夜里报时。',
   worldbuilding: '旧港靠潮汐与灯塔维持秩序。', synopsis: '三幕：抵达、追查、风暴前夜。' }
 
-/** 新建作品并写满：设定、角色、BLUEPRINTS 章蓝图、前 finalized 章定稿。落在书房，作品没打开。 */
 export async function seedLargeBook(context, finalized, { blueprints: withBlueprints = true, core = SEED_CORE } = {}) {
   const { app, page, roots, invoke, reload } = context
   const created = await invoke(page, 'project:create', { parentGrantId: (await chooseProjectDirectoryGrant(app, page, roots.projects)).grantId,
@@ -68,9 +56,9 @@ export async function seedLargeBook(context, finalized, { blueprints: withBluepr
     entries: CHARACTERS.map((name, index) => ({ characterId: `draft:${randomUUID()}`, name, role: index === 0 ? 'protagonist' : 'supporting',
       gender: '', age: '', appearance: '', personality: '', background: `${name}在旧港长大。`, abilities: '', motivation: '查明沉船的来历。',
       relationships: [], arc: '', notes: '' })) }, projectPath, session)
-  assert.equal(committed.success, true, committed.error)
+  assert.equal(committed.success, true, committed.failure?.code)
   const updated = await invoke(page, 'db:project-core-update', { ...core, totalChapters: BLUEPRINTS, wordsPerChapter: CHAPTER_UNITS }, projectPath, session)
-  assert.equal(updated.success, true, updated.error)
+  assert.equal(updated.success, true, updated.failure?.code)
   const blueprints = Array.from({ length: BLUEPRINTS }, (_, index) => ({ chapterNumber: index + 1, title: chapterTitle(index + 1), role: '发展',
     purpose: '推进灯塔与沉船的线索', keyEvents: '林岚在灯塔里找到新的线索', characters: CHARACTERS.slice(0, 3), suspenseHook: '', userGuidance: '', notes: '' }))
   if (withBlueprints) assert.equal((await invoke(page, 'db:blueprint-upsert-many', blueprints, projectPath, session)).success, true)
@@ -80,7 +68,7 @@ export async function seedLargeBook(context, finalized, { blueprints: withBluepr
       return { chapterNumber: start + index, title: chapterTitle(start + index), content, wordCount: countUnits(content) }
     })
     const imported = await invoke(page, 'db:draft-import-finalized-batch', { operationId: randomUUID(), chapters }, projectPath, session)
-    assert.equal(imported.success, true, imported.error)
+    assert.equal(imported.success, true, imported.failure?.code)
   }
   await reload()
   return { projectPath, session }
@@ -88,7 +76,6 @@ export async function seedLargeBook(context, finalized, { blueprints: withBluepr
 
 const profileFilter = process.env.PERF702_PROFILE ? new RegExp(process.env.PERF702_PROFILE, 'u') : null
 
-/** 录一段操作期间渲染进程与主进程的 CPU profile，写成可用 DevTools 打开的 .cpuprofile。 */
 async function profiled({ app, page }, label, action) {
   const directory = process.env.PERF702_PROFILE_DIR
   if (!directory || (profileFilter && !profileFilter.test(label))) return action()
@@ -117,23 +104,19 @@ async function profiled({ app, page }, label, action) {
   }
 }
 
-/**
- * 主进程账本：每个 invoke 通道的调用次数与累计耗时；child_process.spawn 的次数与子进程存活总时长（安全文件层每次读写都起一个 PowerShell）；
- * 每条 SQL 的执行次数、返回行数与耗时；事件循环最长一次阻塞。渲染进程记 longtask。
- * 次数与机器快慢无关，章数翻倍时它涨不涨，比毫秒更能说明问题。每次启动后都要重装。
- */
-async function installLedger(app, page) {
+export async function installLedger(app, page) {
   await app.evaluate(({ ipcMain, app: electronApp }, wrapSql) => {
     if (globalThis.__perfLedger) return
-    const ledger = globalThis.__perfLedger = { channels: {}, spawns: { calls: 0, ms: 0, kinds: {} }, sql: {}, late: { calls: 0, ms: 0 } }
-    // 跨过快照才结束的调用和子进程：起始窗口已经报出，时长记进当前窗口的 late，不混进当前窗口的各通道。
+    const ledger = globalThis.__perfLedger = { channels: {}, spawns: { calls: 0, ms: 0, kinds: {} }, sql: {}, late: { calls: 0, ms: 0 }, inflight: 0 }
     const settle = (current, ms) => { if (current) return true; ledger.late.calls += 1; ledger.late.ms += ms; return false }
     const wrap = (channel, handler) => async (...args) => {
       const session = args.at(-1)
       if (session && typeof session === 'object' && typeof session.leaseId === 'string') globalThis.__perfSession = { event: args[0], session }
       const startedAt = performance.now()
       const channels = ledger.channels
+      ledger.inflight += 1
       try { return await handler(...args) } finally {
+        ledger.inflight -= 1
         const ms = performance.now() - startedAt
         if (settle(channels === ledger.channels, ms)) {
           const entry = channels[channel] ??= { calls: 0, ms: 0 }
@@ -160,15 +143,16 @@ async function installLedger(app, page) {
       return child
     }
     process.getBuiltinModule('node:module').syncBuiltinESMExports()
-    const histogram = ledger.loop = process.getBuiltinModule('node:perf_hooks').monitorEventLoopDelay({ resolution: 5 })
-    histogram.enable()
+    const loop = ledger.loop = { last: performance.now(), max: 0 }
+    setInterval(() => { const now = performance.now(); loop.max = Math.max(loop.max, now - loop.last); loop.last = now }, 5).unref()
     if (!wrapSql) return
     const require = process.getBuiltinModule('node:module').createRequire(process.getBuiltinModule('node:path').join(electronApp.getAppPath(), 'package.json'))
     const Database = require('better-sqlite3')
     const scratch = new Database(':memory:')
     const statement = Object.getPrototypeOf(scratch.prepare('SELECT 1'))
     scratch.close()
-    const sqlEntry = source => ledger.sql[source] ??= { calls: 0, rows: 0, ms: 0 }
+    const sqlEntry = source => ledger.sql[source] ??= { calls: 0, rows: 0, ms: 0, maxMs: 0 }
+    const charge = (entry, ms) => { entry.ms += ms; entry.maxMs = Math.max(entry.maxMs, ms) }
     for (const method of ['run', 'get', 'all']) {
       const original = statement[method]
       statement[method] = function (...args) {
@@ -176,7 +160,7 @@ async function installLedger(app, page) {
         const result = original.apply(this, args)
         const entry = sqlEntry(this.source)
         entry.calls += 1
-        entry.ms += performance.now() - startedAt
+        charge(entry, performance.now() - startedAt)
         entry.rows += method === 'all' ? result.length : method === 'get' ? (result === undefined ? 0 : 1) : result.changes
         return result
       }
@@ -191,21 +175,20 @@ async function installLedger(app, page) {
         next() {
           const startedAt = performance.now()
           const step = inner.next()
-          entry.ms += performance.now() - startedAt
+          charge(entry, performance.now() - startedAt)
           if (!step.done) entry.rows += 1
           return step
         },
         return(value) { return inner.return ? inner.return(value) : { done: true, value } },
       }
     }
-    // exec 不经过 prepare（如蓝图提交的建表补数），整段算一次调用，行数不计。
     const exec = Database.prototype.exec
     Database.prototype.exec = function (source) {
       const startedAt = performance.now()
       const result = exec.call(this, source)
       const entry = sqlEntry(source)
       entry.calls += 1
-      entry.ms += performance.now() - startedAt
+      charge(entry, performance.now() - startedAt)
       return result
     }
   }, process.env.PERF702_SQL !== '0')
@@ -222,13 +205,18 @@ async function installLedger(app, page) {
   })
 }
 
-async function takeLedger(app, page) {
-  const main = await app.evaluate(() => {
+async function takeLedger(app, page, stallBeforeMs = 0) {
+  const main = await app.evaluate((_electron, stallBeforeMs) => {
+    const stalledAt = performance.now()
+    while (performance.now() - stalledAt < stallBeforeMs) continue
     const { channels, spawns, sql, loop, late } = globalThis.__perfLedger
     Object.assign(globalThis.__perfLedger, { channels: {}, spawns: { calls: 0, ms: 0, kinds: {} }, sql: {}, late: { calls: 0, ms: 0 } })
-    const maxBlockMs = Math.round(loop.max / 1e6)
-    loop.reset()
-    const round = ([key, { calls, ms, rows }]) => [key, { calls, ms: Math.round(ms), ...rows === undefined ? {} : { rows } }]
+    const now = performance.now()
+    const maxBlockMs = Math.round(Math.max(loop.max, now - loop.last))
+    loop.max = 0
+    loop.last = now
+    const round = ([key, { calls, ms, rows, maxMs }]) => [key, { calls, ms: Math.round(ms), ...rows === undefined ? {} : { rows },
+      ...maxMs === undefined ? {} : { maxMs: Math.round(maxMs) } }]
     const sqlEntries = Object.entries(sql)
     return {
       ipcCalls: Object.values(channels).reduce((sum, entry) => sum + entry.calls, 0),
@@ -238,10 +226,11 @@ async function takeLedger(app, page) {
       sqlRows: sqlEntries.reduce((sum, [, entry]) => sum + entry.rows, 0),
       sqlMs: Math.round(sqlEntries.reduce((sum, [, entry]) => sum + entry.ms, 0)),
       sqlTop: Object.fromEntries(sqlEntries.sort(([, a], [, b]) => b.ms - a.ms).slice(0, 12).map(round)),
+      sqlMaxCallMs: Math.round(sqlEntries.reduce((max, [, entry]) => Math.max(max, entry.maxMs), 0)),
       mainMaxBlockMs: maxBlockMs,
       lateCalls: late.calls, lateMs: Math.round(late.ms),
     }
-  })
+  }, stallBeforeMs)
   const renderer = await page.evaluate(() => {
     const value = window.__perfLong
     if (!value) return { longTasks: null }
@@ -251,7 +240,6 @@ async function takeLedger(app, page) {
   return { ...main, ...renderer }
 }
 
-/** 每类模型请求的次数与提示词字符数（假模型立即作答，模型耗时为零；提示词变长只影响真实模型）。 */
 function promptStats(fake, since) {
   const stats = {}
   for (const chat of fake.chats.slice(since)) {
@@ -267,7 +255,6 @@ function log(record) {
   return record
 }
 
-/** 一次计时操作：耗时、这段时间主进程与渲染进程的账本、模型请求，按需录 profile。 */
 async function operation(context, label, action) {
   await takeLedger(context.app, context.page)
   const since = context.fake.chats.length
@@ -277,10 +264,8 @@ async function operation(context, label, action) {
 
 const prose = '.stage-content .cm-content'
 const SPINE = 'nav[aria-label="创作流程"]'
-/** 打开作品与点「正文」都落在第一章待写：定稿章之后那一章。 */
 const EMPTY_CHAPTER = '这一章还是空白'
 
-/** 从点击 target 到每个 [选择器, 文字] 依次出现在画面上的毫秒数；同时记点击后渲染进程最长一帧的间隔。 */
 async function msFromClickTo(page, target, marks, deadlineMs = 60_000) {
   const handle = await target.elementHandle()
   await page.evaluate(({ element, marks, deadlineMs }) => {
@@ -314,10 +299,6 @@ async function msFromClickTo(page, target, marks, deadlineMs = 60_000) {
   return page.evaluate(() => window.__perfMarks)
 }
 
-/**
- * 冷启动后的一轮：打开作品、进蓝图页、回正文、换到最后一章定稿（正文与定稿后处理卡片各计一次）。
- * 从点击到目标内容出现在画面上；每项另记主进程与渲染进程账本。
- */
 async function timeOnce(context, finalized, round, suffix = '') {
   const { app, page } = context
   await installLedger(app, page)
@@ -336,9 +317,8 @@ async function timeOnce(context, finalized, round, suffix = '') {
   return { open, blueprints, manuscript, finalChapter }
 }
 
-const RUNNING = '.stage-capsule:not([data-tone="ok"])'
+export const RUNNING = '.stage-capsule:not([data-tone="ok"])'
 
-/** 门关着时点 target，到第一个模型请求卡在门上（模型之前的软件耗时）；放行后等 done() 返回，记总耗时。 */
 async function timeModelAction(context, label, click, done) {
   const { fake } = context
   return operation(context, label, async () => {
@@ -360,7 +340,6 @@ async function timeModelAction(context, label, click, done) {
   })
 }
 
-/** 单章三步：写作此章、AI 审稿、定稿（到后处理全部结束）。这会把第 finalized+1 章写成定稿，所以放在最后。 */
 async function timeSingleChapter(context, finalized, prefix = String(finalized)) {
   const { page } = context
   const next = finalized + 1
@@ -400,7 +379,6 @@ async function timeLargeBook(context, finalized, { rounds = Number(process.env.P
   return { finalized, blueprints: BLUEPRINTS, runs, single: process.env.PERF702_SINGLE === '0' ? null : await timeSingleChapter(context, finalized) }
 }
 
-/** 定稿后处理的角色状态更新：提示里的前三位角色各记一处位置与心绪，时间线随章数增长。 */
 function characterStates(prompt) {
   const ids = [...new Set([...prompt.matchAll(/"characterId":\s*"([^"\s]+)"/gu)].map(match => match[1]))].slice(0, 3)
   const chapter = /【本章内容（第(\d+)章）】/u.exec(prompt)?.[1] ?? '0'
@@ -410,7 +388,6 @@ function characterStates(prompt) {
     currentState: { recentEvents: `第${chapter}章守在北堤`, location: `第${chapter}章的北堤` }, evidence: { text: quote } })) })
 }
 
-/** 写作请求回这一章的模板正文（章号取自本章蓝图），其余请求交给假模型照常作答。 */
 function draftReply(prompt) {
   if (prompt.includes('只写短细纲') || prompt.includes('{"updates"')) return null
   const task = /(?:【本章写作方向与核心任务】|【本章信息】)[\s\S]*?(?:"chapterNumber"\s*:\s*(\d+)|第\s*(\d+)\s*章)/u.exec(prompt)
@@ -418,14 +395,13 @@ function draftReply(prompt) {
   return chapterText(Number(task[1] ?? task[2]))
 }
 
-function installReplies(fake) {
+export function installReplies(fake) {
   fake.replyCharacterState(characterStates)
   fake.replyReview(draftReply)
 }
 
 const checkpoints = () => (process.env.PERF702_CHECKPOINTS ?? '10,50,112').split(',').map(Number)
 
-/** 退出应用后把作品存一份到 <PERF702_SAVE>/<章数>，再冷启动打开它接着写。 */
 async function saveCheckpoint(context, finalized) {
   const save = process.env.PERF702_SAVE
   if (!save || !checkpoints().includes(finalized)) return
@@ -434,11 +410,6 @@ async function saveCheckpoint(context, finalized) {
   await stage.openFromLibrary(context.page, BOOK)
 }
 
-/**
- * 按作者真实的写法造书：BLUEPRINTS 章蓝图之后，用批量创作「自动定稿」每次 10 章写到 finalized 章，
- * 每章都走写作、定稿与后处理（知识库、章节要点、角色状态）。正文每章约 3000 字，由假模型按模板流出。
- * 每一批记墙钟与账本，这就是「批量写多章」随全书章数的曲线。写完重启应用，计时从冷启动后的书房开始。
- */
 async function buildByBatch(context, finalized) {
   await seedLargeBook(context, 0)
   const { page } = context
@@ -462,7 +433,6 @@ async function buildByBatch(context, finalized) {
       await reached.or(failed).first().waitFor({ state: 'visible', timeout: 600_000 })
       assert.equal(await failed.count(), 0, `第 ${done + 1}～${done + count} 章的批量创作没有完成`)
       const finalizedMs = Math.round(performance.now() - startedAt)
-      // 运行侧页开着时胶囊是展开态，stage.capsule 找不到它；按胶囊的色调等到全部后处理结束。
       await stage.root(context.page).locator(RUNNING).waitFor({ state: 'detached', timeout: 120_000 })
       return { chapters: count, finalizedMs, totalMs: Math.round(performance.now() - startedAt) }
     }))
@@ -473,10 +443,6 @@ async function buildByBatch(context, finalized) {
   return batches
 }
 
-/**
- * 按手动作者的写法造书：每章在单章视图里点写作此章、AI 审稿、定稿，三步各记一次（见 timeSingleChapter）。
- * 与批量造书不同，每章留下一个不属于批次的写稿运行和一个审稿运行，「可恢复」列表要逐个读它们。
- */
 async function buildByHand(context, finalized) {
   await seedLargeBook(context, 0)
   installReplies(context.fake)
@@ -495,7 +461,6 @@ const REVISION_NOTE = '林岚把这句话记进日志，又核对了一遍潮位
 const issueQuote = chapter => `守塔人说第${chapter}夜的钟声又早了1刻`
 const goalQuote = chapter => `远处的航标灯亮了1盏，一路亮到第${chapter}号海湾。`
 
-/** 带引文的意见加一条有正文证据的目标未达成：只有有证据的目标意见才进合并后复核。 */
 function reviewReply(chapter) {
   return JSON.stringify({ summary: '本章目标还没落地。', items: [
     { category: '连续性', severity: 'warning', description: '核对钟声提前与潮位的关系。', quote: issueQuote(chapter) },
@@ -503,17 +468,15 @@ function reviewReply(chapter) {
     evidence: [{ quote: goalQuote(chapter) }] }] })
 }
 
-/** 修稿改掉两处被引的原文（证据变了，合并后才会复核），并补一句复核引用的话。 */
 function revisedText(chapter) {
   return chapterText(chapter).replace(issueQuote(chapter), `守塔人说第${chapter}夜的钟声准了`)
     .replace(goalQuote(chapter), `远处的航标灯亮了1盏。${REVISION_NOTE}`)
 }
 
-function installReviewCycleReplies(fake) {
+export function installReviewCycleReplies(fake) {
   const sent = { write: 0, review: 0, revision: 0, recheck: 0 }
   fake.replyCharacterState(characterStates)
   fake.replyReview(prompt => {
-    // 复核提示里也带着确认的修稿清单，先按复核锚点认出它。
     const anchors = prompt.split('【需复核的原始证据锚点】')[1]
     if (anchors) {
       sent.recheck++
@@ -535,7 +498,7 @@ function installReviewCycleReplies(fake) {
   return sent
 }
 
-async function reviewCycleChapter(context, chapter, sent) {
+export async function reviewCycleChapter(context, chapter, sent) {
   const { page } = context
   const before = { ...sent }
   const settled = async kind => {
@@ -573,8 +536,6 @@ async function reviewCycleChapter(context, chapter, sent) {
     await settled('recheck')
   })
   const finalize = await step('finalize', async () => {
-    // 复核结果写回时动作条会重绘，等主按钮重新出现再点，否则 finalize 会走进「更多」菜单。
-    await chapterView.view(page).getByRole('button', { name: '定稿', exact: true }).waitFor({ state: 'visible', timeout: 120_000 })
     await chapterView.finalize(page, chapter)
     await chapterView.postProcess(page).waitFor({ state: 'visible', timeout: 120_000 })
     await stage.root(page).locator(RUNNING).waitFor({ state: 'detached', timeout: 120_000 })
@@ -584,7 +545,6 @@ async function reviewCycleChapter(context, chapter, sent) {
   return { write, review, revise, merge, finalize }
 }
 
-/** 比 buildByHand 每章多一个修稿运行和一个复核运行，库的增长接近真实作品。 */
 export async function buildByReviewCycle(context, finalized, { saveCheckpoints = true, beforeLaunch } = {}) {
   await seedLargeBook(context, 0)
   const sent = installReviewCycleReplies(context.fake)
@@ -600,14 +560,10 @@ export async function buildByReviewCycle(context, finalized, { saveCheckpoints =
   return chapters
 }
 
-const written = finalized => ({ model: true, shell: 'stage', setup: async context => { context.batches = await buildByBatch(context, finalized) },
+const written = finalized => ({ model: true, setup: async context => { context.batches = await buildByBatch(context, finalized) },
   run: async context => ({ batches: context.batches, ...await timeLargeBook(context, finalized) }) })
 
-/**
- * 复用一份已造好的书：把 PERF702_FIXTURE 里的作品复制进本轮隔离目录再打开。
- * 112 章批量造书要十几分钟，计时、录 profile、新旧构建对比都从同一份数据出发。
- */
-async function reuseBuilt(context) {
+export async function reuseBuilt(context) {
   const { app, page, roots, invoke, reload } = context
   const source = path.join(process.env.PERF702_FIXTURE ?? assert.fail('PERF702_FIXTURE 未设置'), 'projects', BOOK)
   const target = path.join(roots.projects, BOOK)
@@ -620,12 +576,7 @@ async function reuseBuilt(context) {
   await reload()
 }
 
-/**
- * 用「AI 生成蓝图」一次生成第 1～BLUEPRINTS 章蓝图（假模型立即作答），记生成耗时；之后重启，蓝图页计时同 timeBlueprintsOnly。
- * 社群用户的 200 章蓝图是这样生成的，蓝图页挂载时要读这次规划运行的恢复稿。
- */
 async function generateBlueprints(context) {
-  // 生成蓝图要求架构已有故事前提等内容，用样例作品的完整核心设定。
   await seedLargeBook(context, 0, { blueprints: false, core: STAGE_SAMPLE.core })
   context.fake.replyDirectoryBlueprints()
   await installLedger(context.app, context.page)
@@ -633,11 +584,9 @@ async function generateBlueprints(context) {
   await blueprint.open(context.page)
   const generated = await operation(context, `bpgen${BLUEPRINTS}-generate`, async () => {
     const startedAt = performance.now()
-    // 一次最多生成连续 10 章（「全部 N 章」也受这个限制），按作者的做法反复「接着生成 10 章」。
     for (let done = 0; done < BLUEPRINTS; done += 10) {
       await blueprint.openGenerate(context.page)
       const dialog = blueprint.generateDialog(context.page)
-      // 聚焦章数输入框即选中「接着生成」。
       await dialog.getByLabel('本次蓝图章数').fill(String(Math.min(10, BLUEPRINTS - done)))
       await dialog.getByRole('button', { name: '开始生成' }).click()
       await blueprint.continuePastArchitectureWarning(context.page)
@@ -650,10 +599,6 @@ async function generateBlueprints(context) {
   return generated
 }
 
-/**
- * 证明「假死」的机制：渲染端每 20 ms 发一次轻量 IPC（config:get），记它的最长往返；
- * 先空跑 2 秒作基线，再在主进程里直接调一次 channel 的处理函数（用打开作品时截下的真实会话），看轻量 IPC 被它挡住多久。
- */
 async function contention(context, channel) {
   const { app, page } = context
   const probe = () => page.evaluate(async durationMs => {
@@ -670,7 +615,6 @@ async function contention(context, channel) {
   const baseline = await probe()
   const during = probe()
   const label = `contention-${channel.replace(':', '-')}-${context.contentionRuns = (context.contentionRuns ?? 0) + 1}`
-  // 结果只留形状（数组记条数、文字记字数，不写正文），对照两边时快却失败的一次一眼能看出来。
   const { handlerMs, result } = await profiled(context, label, () => app.evaluate(async ({ ipcMain }, name) => {
     const { event, session } = globalThis.__perfSession
     const startedAt = performance.now()
@@ -684,7 +628,6 @@ async function contention(context, channel) {
   return log({ label, baseline, during: await during, handlerMs, result })
 }
 
-/** 只有蓝图、没有正文的作品：蓝图页耗时随蓝图条数（PERF702_BLUEPRINTS）的曲线。 */
 async function timeBlueprintsOnly(context, rounds = Number(process.env.PERF702_ROUNDS ?? 3), mark = chapterTitle(BLUEPRINTS)) {
   const runs = []
   for (let round = 1; round <= rounds; round++) {
@@ -700,23 +643,278 @@ async function timeBlueprintsOnly(context, rounds = Number(process.env.PERF702_R
   return { blueprints: BLUEPRINTS, runs }
 }
 
+async function blockControls(context) {
+  const { app, page, invoke } = context
+  await installLedger(app, page)
+  const results = { idle: await operation(context, 'control-idle', () => page.waitForTimeout(1000)) }
+  const sqlRows = await app.evaluate(({ app: electronApp }) => {
+    const require = process.getBuiltinModule('node:module').createRequire(process.getBuiltinModule('node:path').join(electronApp.getAppPath(), 'package.json'))
+    const Database = require('better-sqlite3')
+    const db = globalThis.__perfControlDb ??= new Database(':memory:')
+    const count = db.prepare('WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x + 1 FROM c WHERE x < ?) SELECT count(*) AS n FROM c')
+    const startedAt = performance.now()
+    count.get(1_000_000)
+    return Math.round(1_000_000 * 500 / (performance.now() - startedAt))
+  })
+  const blockInHandler = kind => app.evaluate(({ ipcMain }, { kind, sqlRows }) => {
+    const original = ipcMain._invokeHandlers.get('config:get')
+    globalThis.__perfControlRestore = () => ipcMain._invokeHandlers.set('config:get', original)
+    ipcMain._invokeHandlers.set('config:get', async (...args) => {
+      globalThis.__perfControlRestore()
+      const startedAt = performance.now()
+      if (kind === 'sql') globalThis.__perfControlDb.prepare('WITH RECURSIVE c(x) AS (VALUES(1) UNION ALL SELECT x + 1 FROM c WHERE x < ?) SELECT count(*) AS n FROM c').get(sqlRows)
+      else while (performance.now() - startedAt < 500) continue
+      globalThis.__perfControlBlockedMs = Math.round(performance.now() - startedAt)
+      return original(...args)
+    })
+  }, { kind, sqlRows })
+  for (const kind of ['js', 'sql']) {
+    await blockInHandler(kind)
+    results[`ipc-${kind}`] = await operation(context, `control-ipc-${kind}`, async () => {
+      await invoke(page, 'config:get')
+      return { blockedMs: await app.evaluate(() => globalThis.__perfControlBlockedMs) }
+    })
+  }
+  await takeLedger(app, page, 300)
+  const idleAfterStall = await profiled(context, 'control-stall-before-window', () => page.waitForTimeout(500))
+  results.stallBeforeWindow = log({ label: 'control-stall-before-window', ms: idleAfterStall, ...await takeLedger(app, page), prompts: {} })
+  results.timer = await operation(context, 'control-timer-js', async () => {
+    await app.evaluate(() => new Promise(resolve => setTimeout(() => {
+      const startedAt = performance.now()
+      while (performance.now() - startedAt < 500) continue
+      resolve()
+    }, 0)))
+    return { blockedMs: 500 }
+  })
+  return results
+}
+
+async function waitForQuietIpc(app, quietMs = 2_000, deadlineMs = 60_000) {
+  const total = () => app.evaluate(() => globalThis.__perfLedger.inflight > 0 ? -1
+    : Object.values(globalThis.__perfLedger.channels).reduce((sum, entry) => sum + entry.calls, 0))
+  const deadline = Date.now() + deadlineMs
+  let last = await total(), since = Date.now()
+  while (Date.now() - since < quietMs) {
+    assert.ok(Date.now() < deadline, `${deadlineMs} ms 内界面一直在调主进程`)
+    await new Promise(resolve => setTimeout(resolve, 250))
+    const now = await total()
+    if (now !== last || now === -1) { last = now; since = Date.now() }
+  }
+}
+
+async function timeExport(context, finalized, { rounds = Number(process.env.PERF702_ROUNDS ?? 1), writes = false } = {}) {
+  const { app, page, roots, invoke } = context
+  await installLedger(app, page)
+  await stage.spine(page).or(stage.cover(page, BOOK)).first().waitFor({ state: 'visible', timeout: 60_000 })
+  if (!await stage.spine(page).isVisible()) await stage.openFromLibrary(page, BOOK)
+  await stage.spine(page).waitFor({ state: 'visible', timeout: 60_000 })
+  const session = await app.evaluate(() => globalThis.__perfSession?.session)
+  assert.ok(session?.leaseId, '记下了界面打开作品的会话')
+  const draft = writes ? await invoke(page, 'db:draft-create', { chapterNumber: finalized + 1, version: 1, source: 'write',
+    content: chapterMarker(finalized + 1), wordCount: 10 }, session.projectPath, session) : null
+  if (writes) assert.equal(draft.success, true, draft.failure?.code)
+  const runs = []
+  for (let round = 1; round <= rounds; round++) {
+    const archive = path.join(roots.projects, `export-${round}-${randomUUID()}.ainovel`)
+    await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }) }, archive)
+    const grant = await invoke(page, 'dialog:select-project-archive-export', BOOK)
+    await waitForQuietIpc(app)
+    runs.push(await operation(context, `${finalized}-export-r${round}${writes ? '-writing' : ''}`, async () => {
+      const result = await page.evaluate(async ({ grantId, session, draftId, writes }) => {
+        let done = false, saves = 0, saveFailures = 0, probes = 0, probeMaxMs = 0
+        const probe = (async () => {
+          while (!done) {
+            const startedAt = performance.now()
+            await window.aiNovelAPI.invoke('config:get')
+            probeMaxMs = Math.max(probeMaxMs, performance.now() - startedAt)
+            probes += 1
+            await new Promise(resolve => setTimeout(resolve, 20))
+          }
+        })()
+        const startedAt = performance.now()
+        const exporting = window.aiNovelAPI.invoke('project:archive-export', { targetArchiveGrantId: grantId, projectSession: session })
+        let totalMs = 0
+        const settled = exporting.finally(() => { totalMs = Math.round(performance.now() - startedAt); done = true })
+        const writer = (async () => {
+          while (writes && !done) {
+            const saved = await window.aiNovelAPI.invoke('db:draft-update-content', draftId, `边写边导第 ${saves + saveFailures + 1} 次保存。`, 12, session.projectPath, session)
+            if (done) break
+            if (saved?.success) saves += 1
+            else saveFailures += 1
+            await new Promise(resolve => setTimeout(resolve, 150))
+          }
+        })()
+        const exported = await settled
+        await Promise.all([probe, writer])
+        return { totalMs, success: exported.success, errorCode: exported.success ? undefined : exported.errorCode ?? exported.error,
+          sha256: exported.success ? exported.receipt.targetSha256 : undefined, probes, probeMaxMs: Math.round(probeMaxMs),
+          ...writes ? { saves, saveFailures } : {} }
+      }, { grantId: grant.grantId, session, draftId: draft?.id, writes })
+      assert.equal(result.success, true, `导出失败：${result.errorCode}`)
+      assert.ok(fs.existsSync(archive), '导出报成功但存档不在')
+      if (writes) assert.ok(result.saves > 0 && result.saveFailures === 0, `导出期间的保存：成功 ${result.saves}，失败 ${result.saveFailures}`)
+      return { ...result, archiveExists: true, archiveBytes: fs.statSync(archive).size, leftovers: fs.readdirSync(roots.projects).filter(name => name.startsWith('.pe-')) }
+    }))
+  }
+  return { finalized, runs }
+}
+
+export async function timeSplitExport(context, finalized) {
+  const { app, page, roots } = context
+  await stage.spine(page).or(stage.cover(page, BOOK)).first().waitFor({ state: 'visible', timeout: 60_000 })
+  if (!await stage.spine(page).isVisible()) await stage.openFromLibrary(page, BOOK)
+  await stage.spine(page).waitFor({ state: 'visible', timeout: 60_000 })
+  const target = path.join(roots.projects, `split-export-${randomUUID()}`)
+  fs.mkdirSync(target)
+  await app.evaluate(({ dialog }, directory) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] }) }, target)
+  await stage.openWorkMenuItem(page, BOOK, '导出…')
+  const dialog = page.getByRole('dialog', { name: '导出项目' })
+  await dialog.getByText('分章 Markdown', { exact: true }).click()
+  const startedAt = Date.now()
+  await dialog.getByRole('button', { name: '选择目录并导出', exact: true }).click()
+  await dialog.locator('label:has(input[type="checkbox"]) + div')
+    .waitFor({ state: 'visible', timeout: 20 * 60_000 })
+  const totalMs = Date.now() - startedAt
+  const dialogText = await dialog.innerText()
+  assert.match(dialogText, /已导出到：/u, `分章导出没有成功：${dialogText}`)
+  const folders = fs.readdirSync(target)
+  assert.equal(folders.length, 1, `导出目录里应只有这次的分章文件夹：${folders.join('、')}`)
+  const files = fs.readdirSync(path.join(target, folders[0])).filter(name => name.endsWith('.md'))
+  assert.equal(files.length, finalized, `每章一个文件：${files.length} / ${finalized}`)
+  for (let number = 1; number <= finalized; number++) {
+    const content = fs.readFileSync(path.join(target, folders[0], `chapter_${number}.md`), 'utf8')
+    assert.ok(content.includes(chapterMarker(number)), `chapter_${number}.md 是第 ${number} 章的正文`)
+  }
+  return log({ label: `${finalized}-split-export`, totalMs, files: files.length })
+}
+
+async function exportPhases(context) {
+  const { app, page, roots, shoot } = context
+  await stage.spine(page).or(stage.cover(page, BOOK)).first().waitFor({ state: 'visible', timeout: 60_000 })
+  if (!await stage.spine(page).isVisible()) await stage.openFromLibrary(page, BOOK)
+  await stage.openSettings(page)
+  await stage.showSettingsPage(page, '项目备份')
+  const archive = path.join(roots.projects, `phases-${randomUUID()}.ainovel`)
+  await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }) }, archive)
+  const panel = stage.root(page).getByTestId('project-backup-panel')
+  await page.evaluate(labels => {
+    const seen = window.__exportPhases = []
+    const record = () => {
+      for (const [phase, label] of labels) {
+        if (!seen.includes(phase) && [...document.querySelectorAll('[data-testid="project-backup-panel"] [role="status"]')].some(node => node.textContent?.includes(label))) seen.push(phase)
+      }
+    }
+    new MutationObserver(record).observe(document.body, { subtree: true, childList: true, characterData: true })
+  }, [['snapshot', '正在读取作品…'], ['package', '正在打包存档…']])
+  await panel.getByRole('button', { name: '导出本地存档', exact: true }).click()
+  const done = panel.locator('p[role="status"]').filter({ hasText: /^本地存档已导出：[0-9a-f]{64}$/u })
+  const shot = []
+  const deadline = Date.now() + 120_000
+  while (!await done.isVisible()) {
+    assert.ok(Date.now() < deadline, '导出 120 s 内没有完成')
+    for (const phase of await page.evaluate(() => window.__exportPhases)) {
+      if (!shot.includes(phase)) { shot.push(phase); await shoot(`export-phase-${phase}`) }
+    }
+    await page.waitForTimeout(50)
+  }
+  const seen = await page.evaluate(() => window.__exportPhases)
+  assert.deepEqual(seen, ['snapshot', 'package'], '读取与打包两个阶段都要依次出现')
+  assert.equal(await panel.getByRole('status').filter({ hasText: /^正在/u }).count(), 0, '导出完不再显示阶段')
+  return { seen, archiveExists: fs.existsSync(archive), leftovers: fs.readdirSync(roots.projects).filter(name => name.startsWith('.pe-')) }
+}
+
+async function exportThenClose(context) {
+  const { app, page, roots, invoke } = context
+  await installLedger(app, page)
+  await stage.spine(page).or(stage.cover(page, BOOK)).first().waitFor({ state: 'visible', timeout: 60_000 })
+  if (!await stage.spine(page).isVisible()) await stage.openFromLibrary(page, BOOK)
+  await stage.spine(page).waitFor({ state: 'visible', timeout: 60_000 })
+  const session = await app.evaluate(() => globalThis.__perfSession?.session)
+  assert.ok(session?.leaseId, '记下了界面打开作品的会话')
+  const archive = path.join(roots.projects, `close-${randomUUID()}.ainovel`)
+  await app.evaluate(({ dialog }, filePath) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath }) }, archive)
+  const grant = await invoke(page, 'dialog:select-project-archive-export', BOOK)
+  const leftovers = () => fs.readdirSync(roots.projects).filter(name => name.startsWith('.pe-'))
+  await page.evaluate(({ grantId, session }) => {
+    window.__closeExport = window.aiNovelAPI.invoke('project:archive-export', { targetArchiveGrantId: grantId, projectSession: session })
+  }, { grantId: grant.grantId, session })
+  const deadline = Date.now() + 30_000
+  while (leftovers().length === 0) {
+    assert.ok(Date.now() < deadline, '30 s 内没见到导出的临时目录')
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  const closed = await invoke(page, 'db:close', session.projectPath, session)
+  const leftoversWhenClosed = leftovers()
+  const exported = await page.evaluate(() => window.__closeExport)
+  await context.restart()
+  await stage.spine(context.page).or(stage.cover(context.page, BOOK)).first().waitFor({ state: 'visible', timeout: 60_000 })
+  if (!await stage.spine(context.page).isVisible()) await stage.openFromLibrary(context.page, BOOK)
+  await stage.spine(context.page).waitFor({ state: 'visible', timeout: 60_000 })
+  const result = { closed, leftoversWhenClosed, exportSuccess: exported.success, exportError: exported.success ? undefined : exported.errorCode ?? exported.error,
+    archiveExists: fs.existsSync(archive), leftoversAfterRestart: leftovers(), reopened: true }
+  assert.equal(closed?.success, true, `关库成功：${JSON.stringify(closed)}`)
+  assert.deepEqual(leftoversWhenClosed, [], '关库返回时临时目录已删')
+  assert.equal(result.archiveExists, exported.success, '导出成功才有存档，失败不留存档')
+  return result
+}
+
+async function exportHeldTarget(context) {
+  const { app, page, roots, shoot } = context
+  await stage.spine(page).or(stage.cover(page, BOOK)).first().waitFor({ state: 'visible', timeout: 60_000 })
+  if (!await stage.spine(page).isVisible()) await stage.openFromLibrary(page, BOOK)
+  await stage.spine(page).waitFor({ state: 'visible', timeout: 60_000 })
+  const target = path.join(roots.projects, `held-export-${randomUUID()}`)
+  fs.mkdirSync(target)
+  const exported = path.join(target, `${BOOK}.md`)
+  fs.writeFileSync(exported, '上一次导出的内容', 'utf8')
+  await app.evaluate(({ dialog }, directory) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [directory] }) }, target)
+  await stage.openWorkMenuItem(page, BOOK, '导出…')
+  const dialog = page.getByRole('dialog', { name: '导出项目' })
+  await dialog.getByText('合并 Markdown', { exact: true }).click()
+  const result = dialog.locator('label:has(input[type="checkbox"]) + div')
+  const holder = fs.openSync(exported, 'r+')
+  let heldText
+  try {
+    await dialog.getByRole('button', { name: '选择目录并导出', exact: true }).click()
+    await result.waitFor({ state: 'visible', timeout: 60_000 })
+    heldText = (await result.innerText()).trim()
+    await shoot('held-target')
+  } finally {
+    fs.closeSync(holder)
+  }
+  assert.equal(heldText, '没有导出，文件正被别的程序打开。请关掉它再试。')
+  assert.equal(fs.readFileSync(exported, 'utf8'), '上一次导出的内容', '被占用时原文件不变')
+  assert.deepEqual(fs.readdirSync(target), [`${BOOK}.md`], '没有留下临时文件')
+  await dialog.getByRole('button', { name: '选择目录并导出', exact: true }).click()
+  await dialog.getByText(new RegExp(`^已导出到：.*${BOOK}\\.md$`, 'u')).waitFor({ state: 'visible', timeout: 60_000 })
+  await shoot('released-target')
+  assert.ok(fs.readFileSync(exported, 'utf8').includes(chapterMarker(1)), '关掉后再导出写进了第 1 章')
+  return { heldText, retried: true }
+}
+
+export const NEEDS_FIXTURE = { env: { PERF702_FIXTURE: `指向 112 章夹具目录（里面有 projects/${BOOK}）。用 perf702-112 加 PERF702_SAVE 造一份，取 <SAVE>/112；定稿章数不是 112 时同时设 PERF702_FINALIZED` } }
+
+const REUSED = { model: true, requires: NEEDS_FIXTURE, setup: async context => { installReplies(context.fake); await reuseBuilt(context); await context.restart() } }
+
 export const PERF702_SCENARIOS = {
-  'perf702-reuse': { model: true, shell: 'stage', setup: async context => { installReplies(context.fake); await reuseBuilt(context); await context.restart() },
-    run: context => timeLargeBook(context, Number(process.env.PERF702_FINALIZED ?? 112)) },
-  'perf702-contention': { model: true, shell: 'stage', setup: async context => { installReplies(context.fake); await reuseBuilt(context); await context.restart() },
+  'perf702-export-phases': { ...REUSED, run: exportPhases },
+  'perf702-block-control': { model: true, run: blockControls },
+  'perf702-export-close': { ...REUSED, run: exportThenClose },
+  'perf702-export': { ...REUSED, run: context => timeExport(context, Number(process.env.PERF702_FINALIZED ?? 112)) },
+  'perf702-export-writing': { ...REUSED, run: context => timeExport(context, Number(process.env.PERF702_FINALIZED ?? 112), { writes: true }) },
+  'perf702-split-export': { ...REUSED, run: context => timeSplitExport(context, Number(process.env.PERF702_FINALIZED ?? 112)) },
+  'perf702-reuse': { ...REUSED, run: context => timeLargeBook(context, Number(process.env.PERF702_FINALIZED ?? 112)) },
+  'perf702-contention': { ...REUSED,
     run: async context => {
       const opened = await timeOnce(context, Number(process.env.PERF702_FINALIZED ?? 112), 1)
       const results = []
       for (let round = 0; round < 3; round++) for (const channel of ['generation:list-recovery', 'generation:find-blueprint-recovery']) results.push(await contention(context, channel))
-      // 回书房放在最后：争用调用用的是打开时截下的会话。回书房不关库（关库在打开别的作品、删除作品时）。
       const { page } = context, finalized = Number(process.env.PERF702_FINALIZED ?? 112)
       await stage.root(page).getByRole('banner').getByRole('button', { name: `《${BOOK}》作品菜单` }).click()
       const closed = await operation(context, `${finalized}-r1-return-to-library`, () =>
         msFromClickTo(page, page.getByRole('menuitem', { name: '回到书房' }), [['[aria-label="最近的作品"]', BOOK]]))
-      // 第一轮进蓝图页时已把生成记录落到暂停与终态；重启后再走一轮，量的是静止以后的打开与启动恢复。
       await context.restart()
       const quiesced = await timeOnce(context, finalized, 2, '-quiesced')
-      // 再打开同一本书会先关上一次的库：关库前生成拥有者要把记录落到暂停与终态，这就是关闭作品的恢复。
       const grant = await chooseProjectDirectoryGrant(context.app, context.page, path.join(context.roots.projects, BOOK), 'project-open')
       const switched = await operation(context, `${finalized}-r2-reopen-same-quiesced`, async () => {
         const startedAt = performance.now()
@@ -724,18 +922,19 @@ export const PERF702_SCENARIOS = {
         assert.equal(reopened.success, true, reopened.error)
         return { totalMs: Math.round(performance.now() - startedAt) }
       })
-      // 直接调 project:open 换了会话，渲染端要重载才认新会话（同 reuseBuilt）。
       await context.reload()
       await stage.spine(context.page).or(stage.cover(context.page, BOOK)).first().waitFor({ state: 'visible', timeout: 60_000 })
       return { opened, results, closed, quiesced, switched }
     } },
-  'perf702-blueprints': { model: true, shell: 'stage', setup: async context => { await seedLargeBook(context, 0); await context.restart() },
+  'perf702-export-held': { model: true, requires: { platform: 'win32' }, setup: async context => { await seedLargeBook(context, 1, { blueprints: false }) },
+    run: exportHeldTarget },
+  'perf702-blueprints': { model: true, setup: async context => { await seedLargeBook(context, 0); await context.restart() },
     run: context => timeBlueprintsOnly(context) },
-  'perf702-bpgen': { model: true, shell: 'stage', setup: async context => { context.generated = await generateBlueprints(context); context.bpLabel = 'bpgen' },
+  'perf702-bpgen': { model: true, setup: async context => { context.generated = await generateBlueprints(context); context.bpLabel = 'bpgen' },
     run: async context => ({ generated: context.generated, ...await timeBlueprintsOnly(context, undefined, String(BLUEPRINTS)) }) },
-  'perf702-hand-112': { model: true, shell: 'stage', setup: async context => { context.chapters = await buildByHand(context, 112) },
+  'perf702-hand-112': { model: true, setup: async context => { context.chapters = await buildByHand(context, 112) },
     run: async context => ({ chapters: context.chapters.length, ...await timeLargeBook(context, 112) }) },
-  'perf702-review-cycle': { model: true, shell: 'stage', setup: async context => {
+  'perf702-review-cycle': { model: true, setup: async context => {
     context.chapters = await buildByReviewCycle(context, Number(process.env.PERF702_FINALIZED ?? 112))
   }, run: async context => ({ chapters: context.chapters.length, ...await timeLargeBook(context, context.chapters.length) }) },
   'perf702-10': written(10),

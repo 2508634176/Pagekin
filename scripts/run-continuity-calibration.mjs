@@ -3,8 +3,9 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync } from "node:fs"
-import { mkdir, readFile, realpath, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
+import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
@@ -225,10 +226,25 @@ function currentSourceSha() {
   }
 }
 
-async function bundleProductionPrompt(outputPath) {
-  verifyProductionBaseline()
-  const bundlePath = path.join(outputPath, "baseline-production-prompt.cjs")
+function extractSourceSnapshot(snapshotPath) {
+  const env = { ...process.env, GIT_INDEX_FILE: path.join(snapshotPath, ".index") }
   try {
+    execFileSync("git", ["-C", ROOT, "read-tree", "--prefix=src/", SOURCE_SHA + ":src"], {
+      env, stdio: "ignore", windowsHide: true,
+    })
+  } catch {
+    reject("SOURCE_SNAPSHOT_MISSING", "本地 git 缺少批准的源码快照 b96e102，请先 git fetch --unshallow 补全历史")
+  }
+  execFileSync("git", ["-C", ROOT, "checkout-index", "-a", "--prefix=" + snapshotPath + "/"], {
+    env, stdio: "ignore", windowsHide: true,
+  })
+}
+
+async function bundleProductionPrompt(outputPath) {
+  const bundlePath = path.join(outputPath, "baseline-production-prompt.cjs")
+  const snapshotPath = await mkdtemp(path.join(os.tmpdir(), "continuity-b96e102-"))
+  try {
+    extractSourceSnapshot(snapshotPath)
     await build({
       stdin: {
         contents: [
@@ -236,7 +252,7 @@ async function bundleProductionPrompt(outputPath) {
           "export { getBuiltinPromptTemplate } from './src/services/prompt-templates.ts'",
         ].join("\n"),
         loader: "ts",
-        resolveDir: ROOT,
+        resolveDir: snapshotPath,
         sourcefile: "continuity-calibration-production-entry.ts",
       },
       outfile: bundlePath,
@@ -253,16 +269,8 @@ async function bundleProductionPrompt(outputPath) {
   } catch (error) {
     if (error instanceof PublicError) throw error
     reject("BASELINE_BUILD", "无法从生产源码构建 baseline prompt")
-  }
-}
-
-function verifyProductionBaseline() {
-  try {
-    execFileSync("git", ["-C", ROOT, "diff", "--exit-code", SOURCE_SHA, "--", "src"], {
-      stdio: "ignore", windowsHide: true,
-    })
-  } catch {
-    reject("SOURCE_DRIFT", "生产 src 与批准的 b96e102 基线不同")
+  } finally {
+    await rm(snapshotPath, { recursive: true, force: true })
   }
 }
 
@@ -557,7 +565,6 @@ async function callArm(input) {
 
 async function execute(args, fixturesRead, fixtures, modelsRead, profile) {
   const outputPath = await requireOutputBoundary(args.outputPath, true)
-  verifyProductionBaseline()
   const preparedRead = await readJson(path.join(outputPath, "prepared.json"), "prepared")
   const manifestRead = await readJson(path.join(outputPath, "manifest.json"), "manifest")
   const manifest = manifestRead.value
@@ -632,8 +639,8 @@ async function execute(args, fixturesRead, fixtures, modelsRead, profile) {
   let modelsAfter = null
   try {
     modelsAfter = sha256(await readFile(args.modelsPath))
-  } catch {
-    // The unchanged check fails closed without exposing the raw filesystem error.
+  } catch (error) {
+    manifest.modelsSourceReadFailure = error?.code ?? "READ_FAILED"
   }
   manifest.modelsSourceHashAfter = modelsAfter
   manifest.modelsSourceUnchanged = modelsAfter === modelsHash

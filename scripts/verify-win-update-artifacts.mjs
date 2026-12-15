@@ -11,7 +11,7 @@ const semanticVersionPattern = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-(?:
 const expectedGithubSource = Object.freeze({
   provider: 'github',
   owner: 'EthanYoQ',
-  repo: 'AI-Novel-Writer',
+  repo: 'Pagekin',
   releaseType: 'release',
   channel: 'latest',
   tagNamePrefix: 'v',

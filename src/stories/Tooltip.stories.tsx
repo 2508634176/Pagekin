@@ -21,7 +21,7 @@ export const Default: StoryObj = {
     <TooltipProvider>
       <Tooltip>
         <TooltipTrigger asChild>
-          <Button variant="outline">Hover me</Button>
+          <Button variant="secondary" size="sm">Hover me</Button>
         </TooltipTrigger>
         <TooltipContent>Tooltip content</TooltipContent>
       </Tooltip>
@@ -35,25 +35,25 @@ export const AllPositions: StoryObj = {
       <div className="flex gap-4 flex-wrap">
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="outline" size="sm">Top</Button>
+            <Button variant="secondary" size="sm">Top</Button>
           </TooltipTrigger>
           <TooltipContent side="top">Top tooltip</TooltipContent>
         </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="outline" size="sm">Bottom</Button>
+            <Button variant="secondary" size="sm">Bottom</Button>
           </TooltipTrigger>
           <TooltipContent side="bottom">Bottom tooltip</TooltipContent>
         </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="outline" size="sm">Left</Button>
+            <Button variant="secondary" size="sm">Left</Button>
           </TooltipTrigger>
           <TooltipContent side="left">Left tooltip</TooltipContent>
         </Tooltip>
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="outline" size="sm">Right</Button>
+            <Button variant="secondary" size="sm">Right</Button>
           </TooltipTrigger>
           <TooltipContent side="right">Right tooltip</TooltipContent>
         </Tooltip>

@@ -2,32 +2,34 @@ import type { WritingLanguage } from './writing-language'
 
 type LocalizedLabel = Readonly<{ zhCN: string; enUS: string }>
 
-const GENRE_LABELS: Readonly<Record<string, LocalizedLabel>> = {
-  玄幻: { zhCN: '玄幻', enUS: 'Eastern fantasy' },
-  仙侠: { zhCN: '仙侠', enUS: 'Xianxia' },
-  都市: { zhCN: '都市', enUS: 'Urban' },
-  科幻: { zhCN: '科幻', enUS: 'Science fiction' },
-  历史: { zhCN: '历史', enUS: 'Historical' },
-  军事: { zhCN: '军事', enUS: 'Military' },
-  游戏: { zhCN: '游戏', enUS: 'Game' },
-  末世: { zhCN: '末世', enUS: 'Post-apocalyptic' },
-  悬疑: { zhCN: '悬疑', enUS: 'Mystery' },
-  灵异: { zhCN: '灵异', enUS: 'Supernatural' },
-  言情: { zhCN: '言情', enUS: 'Romance' },
-  古言: { zhCN: '古言', enUS: 'Historical romance' },
-  现言: { zhCN: '现言', enUS: 'Contemporary romance' },
-  奇幻: { zhCN: '奇幻', enUS: 'Fantasy' },
-  武侠: { zhCN: '武侠', enUS: 'Wuxia' },
-  轻小说: { zhCN: '轻小说', enUS: 'Light novel' },
-  同人: { zhCN: '同人', enUS: 'Fan fiction' },
-  职场: { zhCN: '职场', enUS: 'Workplace' },
+type InterfaceLabel = LocalizedLabel & Readonly<{ jaJP: string }>
+
+const GENRE_LABELS: Readonly<Record<string, InterfaceLabel>> = {
+  玄幻: { zhCN: '玄幻', enUS: 'Eastern fantasy', jaJP: '東洋ファンタジー' },
+  仙侠: { zhCN: '仙侠', enUS: 'Xianxia', jaJP: '仙俠' },
+  都市: { zhCN: '都市', enUS: 'Urban', jaJP: '現代' },
+  科幻: { zhCN: '科幻', enUS: 'Science fiction', jaJP: 'SF' },
+  历史: { zhCN: '历史', enUS: 'Historical', jaJP: '歴史' },
+  军事: { zhCN: '军事', enUS: 'Military', jaJP: 'ミリタリー' },
+  游戏: { zhCN: '游戏', enUS: 'Game', jaJP: 'ゲーム' },
+  末世: { zhCN: '末世', enUS: 'Post-apocalyptic', jaJP: '終末もの' },
+  悬疑: { zhCN: '悬疑', enUS: 'Mystery', jaJP: 'ミステリー' },
+  灵异: { zhCN: '灵异', enUS: 'Supernatural', jaJP: '怪奇' },
+  言情: { zhCN: '言情', enUS: 'Romance', jaJP: '恋愛' },
+  古言: { zhCN: '古言', enUS: 'Historical romance', jaJP: '時代恋愛' },
+  现言: { zhCN: '现言', enUS: 'Contemporary romance', jaJP: '現代恋愛' },
+  奇幻: { zhCN: '奇幻', enUS: 'Fantasy', jaJP: 'ファンタジー' },
+  武侠: { zhCN: '武侠', enUS: 'Wuxia', jaJP: '武俠' },
+  轻小说: { zhCN: '轻小说', enUS: 'Light novel', jaJP: 'ライトノベル' },
+  同人: { zhCN: '同人', enUS: 'Fan fiction', jaJP: '二次創作' },
+  职场: { zhCN: '职场', enUS: 'Workplace', jaJP: 'お仕事もの' },
 }
 
-const AUDIENCE_LABELS: Readonly<Record<string, LocalizedLabel>> = {
-  男频: { zhCN: '男频', enUS: 'Male-oriented' },
-  女频: { zhCN: '女频', enUS: 'Female-oriented' },
-  双性向: { zhCN: '双性向', enUS: 'All audiences' },
-  全龄: { zhCN: '全龄', enUS: 'All ages' },
+const AUDIENCE_LABELS: Readonly<Record<string, InterfaceLabel>> = {
+  男频: { zhCN: '男频', enUS: 'Male-oriented', jaJP: '男性向け' },
+  女频: { zhCN: '女频', enUS: 'Female-oriented', jaJP: '女性向け' },
+  双性向: { zhCN: '双性向', enUS: 'All audiences', jaJP: '男女向け' },
+  全龄: { zhCN: '全龄', enUS: 'All ages', jaJP: '全年齢向け' },
 }
 
 const PLOT_STRUCTURE_LABELS: Readonly<Record<string, LocalizedLabel>> = {
@@ -71,5 +73,13 @@ function englishLabels(labels: Readonly<Record<string, LocalizedLabel>>): Readon
   ))
 }
 
+function japaneseLabels(labels: Readonly<Record<string, InterfaceLabel>>): Readonly<Record<string, string>> {
+  return Object.freeze(Object.fromEntries(
+    Object.entries(labels).map(([value, label]) => [value, label.jaJP]),
+  ))
+}
+
 export const GENRE_EN = englishLabels(GENRE_LABELS)
 export const AUDIENCE_EN = englishLabels(AUDIENCE_LABELS)
+export const GENRE_JA = japaneseLabels(GENRE_LABELS)
+export const AUDIENCE_JA = japaneseLabels(AUDIENCE_LABELS)

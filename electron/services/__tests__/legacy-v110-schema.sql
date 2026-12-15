@@ -1,6 +1,3 @@
--- v1.1.0 real old writer schema0 only; no author rows or secrets.
--- Source DB SHA256: 7c9c3c62828c1340def2feae027529a9da8364967879136414be0039bc87a3ad
--- sqlite_master fingerprint: 1207fd8203e31503e3cd09ba5b60a959c606ded34a8c8c7774a9e15edc8271ba
 CREATE TABLE blueprints (
       chapter_number INTEGER PRIMARY KEY,
       title TEXT NOT NULL DEFAULT '',

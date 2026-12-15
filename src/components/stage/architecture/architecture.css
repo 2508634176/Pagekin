@@ -1,7 +1,3 @@
-/*
- * 架构阶段。Claude Design 没有架构专属画板，版式取 prototype/architecture.html 与 architecture-confirm.html 的结构，
- * 外观按 design-system.md 与外壳已有的做法（纸面卡片、0 0 0 1px 的令牌描边、Instrument Serif 编号）外推。只引用纸墨令牌。
- */
 .arch-page {
   flex: 1;
   min-height: 0;
@@ -18,7 +14,6 @@
   gap: 28px;
 }
 
-/* 标题旁留不出 240px（「故事的骨架」一行约 180px）时动作换到下一行，标题不被挤断；留得出时与标题同一行、靠右 */
 .arch-header {
   display: flex;
   flex-wrap: wrap;
@@ -63,7 +58,6 @@
   gap: 12px;
 }
 
-/* ================= 编号分节卡 ================= */
 .arch-section {
   border-radius: 12px;
   background: var(--paper);
@@ -165,7 +159,6 @@
   padding: 0 20px 18px 72px;
 }
 
-/* 没有要提示的情况时不占位：旧角色修复面板与大纲提示在多数状态下什么也不渲染。 */
 .arch-notes-collapsible:not(:has(.pi-notice, section)) {
   display: none;
 }
@@ -198,15 +191,10 @@
   opacity: 0.6;
 }
 
-/*
- * 第一次读到状态之前各节按「没有内容」渲染，动作会先闪一下「自己写 / AI 生成此节」再变成「编辑」。先占位不画：
- * 那一帧的次按钮描边会让 GPU 现编一个着色器（冷启动约 20ms），排在架构页第一帧之前。之后刷新状态时不隐藏。
- */
 .arch-page[data-status-unread] .arch-section-actions {
   visibility: hidden;
 }
 
-/* ================= 生成架构对话框 ================= */
 .arch-dialog {
   display: flex;
   flex-direction: column;
@@ -365,13 +353,11 @@
   font-size: var(--fs-12);
 }
 
-/* ================= 窄宽度（按架构页自身的宽度，运行侧页并排时也成立） ================= */
 @container (width < 560px) {
   .arch-inner {
     padding: 36px 24px 48px;
   }
 
-  /* 分节卡的动作换到标题与摘要下面 */
   .arch-section-actions {
     grid-column: 2;
   }

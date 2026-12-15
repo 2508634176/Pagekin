@@ -41,6 +41,17 @@ describe('ImportInspectionStore bounds', () => {
     expect(() => store.consume(expiring.inspectionId, 7)).toThrow('IMPORT_INSPECTION_EXPIRED')
   })
 
+  it('previews eight of ten chapters and reports two remaining', () => {
+    const summary = new ImportInspectionStore().create({
+      webContentsId: 7,
+      purpose: 'reference',
+      sources: [{ locationAliasDigest: 'a'.repeat(64), displayName: 'book.txt', mediaType: 'text/plain', size: 10 }],
+      chapters: Array.from({ length: 10 }, (_, index) => chapter(index + 1)),
+    })
+    expect(summary.preview).toHaveLength(8)
+    expect(summary.previewRemaining).toBe(2)
+  })
+
   it('rejects 5001 chapters and aggregate bytes before caching any inspection', () => {
     const store = new ImportInspectionStore({ maxAggregateBytes: 10 })
     expect(() => store.create({

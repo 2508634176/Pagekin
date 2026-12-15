@@ -1,3 +1,4 @@
+import { fixtureGenerationOutcome } from '../../../../../test/helpers/generation-outcome'
 import { WORKFLOW_GENERATION_BUDGETS } from '../base-command'
 import { TerminalProviderFailureError } from '../../../generation/generation-harness'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -5,15 +6,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useWorkflowStore, type StepCallbacks, type WorkflowContext } from '../../../../stores/workflow-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { useProjectStore } from '../../../../stores/project-store'
+import { getBuiltinPromptTemplate, promptCatalog } from '../../../prompt-templates'
 import {
   GenerationAttemptError,
   GenerationHarnessError,
   type GenerationAttemptReceipt,
+  type GenerationOutcome,
   type GenerationSession,
   type GenerationTask,
 } from '../../../generation/generation-harness'
 import type { GenerationRuntime } from '../../../generation/generation-runtime'
 import {
+  DirectoryPartialCommitError,
   DirectoryPostCommitCancellationError,
   DirectoryPostCommitSyncError,
   GenerateDirectoryCommand,
@@ -21,6 +25,7 @@ import {
 } from '../directory.command'
 import { listPendingDirectoryCharacterSyncs } from '../../directory-character-sync-recovery'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
+import { expectEndedWith } from '../../../../stores/__tests__/run-failure-expect'
 
 type Blueprint = {
   chapterNumber: number
@@ -35,6 +40,10 @@ type Blueprint = {
   notes: string
   notesUpdatedAt: string
   relationshipHints: unknown
+  startState?: string
+  endState?: string
+  mustAvoid?: string
+  povCharacter?: string
 }
 
 const projectSnapshot = {
@@ -117,12 +126,13 @@ function blueprintJson(chapterNumbers: readonly number[]): string {
   return JSON.stringify({ blueprints: chapterNumbers.map(chapterNumber => modelBlueprint(chapterNumber)) })
 }
 
-function generationReceipt(
+function directoryOutcome(
+  content: string,
   attempt: number,
   finishReason: GenerationAttemptReceipt['finishReason'],
   purpose?: string,
-): GenerationAttemptReceipt {
-  return {
+): GenerationOutcome {
+  return fixtureGenerationOutcome(content, {
     ...(purpose ? { purpose } : {}),
     model: {
       id: 'model-1',
@@ -151,19 +161,13 @@ function generationReceipt(
       deadlineAt: Number.MAX_SAFE_INTEGER,
     }),
     finishReason,
-  }
+  })
 }
 
 function generationSession(
   complete: GenerationSession['complete'],
 ): GenerationSession {
   return {
-    budget: Object.freeze({
-      maxAttempts: 20,
-      maxRequestedOutputTokens: 100_000,
-      maxRequestedOutputTokensPerAttempt: 4096,
-      deadlineAt: Number.MAX_SAFE_INTEGER,
-    }),
     complete,
   }
 }
@@ -210,6 +214,7 @@ function stubIpcInvoke(handler: (channel: string, ...args: unknown[]) => unknown
 
 function successfulCommitHandler(overrides: {
   snapshot?: readonly Blueprint[]
+  stored?: readonly Blueprint[]
   other?: (channel: string, ...args: unknown[]) => unknown
 } = {}) {
   const syncOperations = new Map<string, Record<string, unknown>>()
@@ -284,6 +289,7 @@ function successfulCommitHandler(overrides: {
       syncOperations.set(operationId, completed)
       return { success: true, operation: completed }
     }
+    if (channel === 'db:blueprint-get-all') return [...(overrides.stored ?? [])]
     return overrides.other?.(channel, ...args) ?? { success: true }
   }
 }
@@ -331,6 +337,28 @@ afterEach(() => {
   useProjectStore.setState({ currentProject: null })
 })
 
+async function requestsFor(writingLanguage: 'zh-CN' | 'en-US', existing: readonly Blueprint[] = []) {
+  const chapter = existing.length + 1
+  const base = workflowContext()
+  const tasks: GenerationTask[] = []
+  const session = generationSession(async task => {
+    tasks.push(task)
+    return task.purpose.includes(':compact-single:')
+      ? directoryOutcome(blueprintJson([chapter]), tasks.length, 'stop', task.purpose)
+      : directoryOutcome('{"blueprints":[', tasks.length, 'length', task.purpose)
+  })
+  await new GenerateDirectoryCommand(
+    { mode: 'append', startChapter: chapter, count: 1 },
+    { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: chapter } },
+    { createRuntime: vi.fn(async () => testRuntime(session)) },
+  ).execute({ step: {}, context: { ...base, writingLanguage, data: { ...base.data, existingBlueprints: existing } }, callbacks: stepCallbacks() })
+  expect(tasks.map(task => task.purpose)).toEqual([
+    'chapter-blueprint-directory',
+    `chapter-blueprint-directory:compact-single:chapter-${chapter}`,
+  ])
+  return tasks.map(task => task.messages.map(message => message.content).join('\n'))
+}
+
 describe('GenerateDirectoryCommand', () => {
   it('uses finalized authority as the default append start when no explicit range is supplied', async () => {
     authoritySequenceResult = {
@@ -342,12 +370,7 @@ describe('GenerateDirectoryCommand', () => {
       authorityFingerprint: 'a'.repeat(64),
     }
     const invoke = stubIpcInvoke(successfulCommitHandler())
-    const session = generationSession(async () => ({
-      status: 'completed',
-      content: blueprintJson([10]),
-      finishReason: 'stop',
-      receipt: generationReceipt(1, 'stop'),
-    }))
+    const session = generationSession(async () => directoryOutcome(blueprintJson([10]), 1, 'stop'))
     const command = new GenerateDirectoryCommand(
       { mode: 'append', count: 1 },
       { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 10 } },
@@ -370,12 +393,7 @@ describe('GenerateDirectoryCommand', () => {
       authorityFingerprint: 'a'.repeat(64),
     }
     const invoke = stubIpcInvoke(successfulCommitHandler())
-    const session = generationSession(async () => ({
-      status: 'completed',
-      content: blueprintJson([10]),
-      finishReason: 'stop',
-      receipt: generationReceipt(1, 'stop'),
-    }))
+    const session = generationSession(async () => directoryOutcome(blueprintJson([10]), 1, 'stop'))
     const command = new GenerateDirectoryCommand(
       { mode: 'append', count: 1 },
       { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 10 } },
@@ -426,18 +444,13 @@ describe('GenerateDirectoryCommand', () => {
     const session = generationSession(async task => {
       observedTasks.push(task)
       const compact = task.purpose.includes(':compact-single:')
-      return {
-        status: 'completed',
-        content: JSON.stringify({
-          blueprints: [modelBlueprint(1, {
-            relationshipHints: forceCompact && !compact
-              ? [{ from: '主角', to: '未声明角色', relation: '对手' }]
-              : [],
-          })],
-        }),
-        finishReason: 'stop',
-        receipt: generationReceipt(observedTasks.length, 'stop', task.purpose),
-      }
+      return directoryOutcome(JSON.stringify({
+        blueprints: [modelBlueprint(1, {
+          relationshipHints: forceCompact && !compact
+            ? [{ from: '主角', to: '未声明角色', relation: '对手' }]
+            : [],
+        })],
+      }), observedTasks.length, 'stop', task.purpose)
     })
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
@@ -478,20 +491,15 @@ describe('GenerateDirectoryCommand', () => {
       observedTasks.push(task)
       const prompt = task.messages.find(message => message.role === 'user')?.content ?? ''
       const diagnosticRebuild = prompt.includes('[Previous contract violation]')
-      return {
-        status: 'completed',
-        content: JSON.stringify({
-          blueprints: [modelBlueprint(1, {
-            role: 'inciting incident',
-            relationshipHints: diagnosticRebuild
-              ? []
-              : [{ from: '主角', to: 'Unknown character', relation: 'rival' }],
-            suspenseHook: 'A sealed letter names the next suspect.',
-          })],
-        }),
-        finishReason: 'stop',
-        receipt: generationReceipt(observedTasks.length, 'stop', task.purpose),
-      }
+      return directoryOutcome(JSON.stringify({
+        blueprints: [modelBlueprint(1, {
+          role: 'inciting incident',
+          relationshipHints: diagnosticRebuild
+            ? []
+            : [{ from: '主角', to: 'Unknown character', relation: 'rival' }],
+          suspenseHook: 'A sealed letter names the next suspect.',
+        })],
+      }), observedTasks.length, 'stop', task.purpose)
     })
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
@@ -550,12 +558,7 @@ describe('GenerateDirectoryCommand', () => {
     const session = generationSession(async task => {
       attempt += 1
       if (attempt === 1) {
-        return {
-          status: 'completed',
-          content: malformedBlueprint,
-          finishReason: 'stop',
-          receipt: generationReceipt(attempt, 'stop', task.purpose),
-        }
+        return directoryOutcome(malformedBlueprint, attempt, 'stop', task.purpose)
       }
 
       const system = task.messages.find(message => message.role === 'system')?.content ?? ''
@@ -567,12 +570,7 @@ describe('GenerateDirectoryCommand', () => {
       expect(system).not.toContain('你是结构化 JSON 语法修复器')
       expect(user).toContain(malformedBlueprint)
       expect(user).toContain('Café 夜航')
-      return {
-        status: 'completed',
-        content: completeBlueprint,
-        finishReason: 'stop',
-        receipt: generationReceipt(attempt, 'stop', task.purpose),
-      }
+      return directoryOutcome(completeBlueprint, attempt, 'stop', task.purpose)
     })
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
@@ -615,12 +613,7 @@ describe('GenerateDirectoryCommand', () => {
         ? [operation]
         : commitHandler(channel, ...args)
     ))
-    const session = generationSession(async () => ({
-      status: 'completed',
-      content: blueprintJson([1]),
-      finishReason: 'stop',
-      receipt: generationReceipt(1, 'stop'),
-    }))
+    const session = generationSession(async () => directoryOutcome(blueprintJson([1]), 1, 'stop'))
     const createRuntime = vi.fn(async () => testRuntime(session))
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
@@ -650,12 +643,7 @@ describe('GenerateDirectoryCommand', () => {
         { length: range[1] - range[0] + 1 },
         (_, index) => range[0] + index,
       )
-      return {
-        status: 'completed',
-        content: blueprintJson(chapters),
-        finishReason: 'stop',
-        receipt: generationReceipt(observedRanges.length, 'stop'),
-      }
+      return directoryOutcome(blueprintJson(chapters), observedRanges.length, 'stop')
     })
     const createRuntime = vi.fn(async () => testRuntime(session))
     const command = new GenerateDirectoryCommand(
@@ -693,12 +681,7 @@ describe('GenerateDirectoryCommand', () => {
         { length: range[1] - range[0] + 1 },
         (_, index) => range[0] + index,
       )
-      return {
-        status: 'completed',
-        content: blueprintJson(chapters),
-        finishReason: 'stop',
-        receipt: generationReceipt(observedRanges.length, 'stop'),
-      }
+      return directoryOutcome(blueprintJson(chapters), observedRanges.length, 'stop')
     })
     const createRuntime = vi.fn(async () => testRuntime(session))
     const command = new GenerateDirectoryCommand(
@@ -723,12 +706,7 @@ describe('GenerateDirectoryCommand', () => {
     const invoke = stubIpcInvoke(successfulCommitHandler())
     const session = generationSession(async task => {
       const range = taskRange(task)
-      return {
-        status: 'completed',
-        content: blueprintJson([range[0], range[1]]),
-        finishReason: 'stop',
-        receipt: generationReceipt(1, 'stop'),
-      }
+      return directoryOutcome(blueprintJson([range[0], range[1]]), 1, 'stop')
     })
     const command = new GenerateDirectoryCommand(
       { mode: 'append', startChapter: 2, count: 2 },
@@ -751,23 +729,157 @@ describe('GenerateDirectoryCommand', () => {
       })
   })
 
+  it('AI 一次生成多章时产出衔接字段，下一批拿到上一章的终点和作者已填的内容，提交带上 AI 写的值', async () => {
+    const invoke = stubIpcInvoke(successfulCommitHandler({ stored: [blueprint(6, { mustAvoid: '作者：本章不揭示信的来历' })] }))
+    const prompts: string[] = []
+    const session = generationSession(async task => {
+      prompts.push(task.messages.find(message => message.role === 'user')?.content ?? '')
+      const [from, to] = taskRange(task)
+      const chapters = Array.from({ length: to - from + 1 }, (_, index) => from + index)
+      return directoryOutcome(JSON.stringify({ blueprints: chapters.map(chapter => ({
+        ...modelBlueprint(chapter),
+        ...(chapter > 1 ? { startState: `第${chapter - 1}章结尾：主角站在第${chapter}座桥头` } : {}),
+        endState: `第${chapter}章结尾：主角站在第${chapter + 1}座桥头`,
+        mustAvoid: [`第${chapter}章不写反派`],
+        povCharacter: '主角',
+      })) }), prompts.length, 'stop')
+    })
+    const context = workflowContext()
+    const command = new GenerateDirectoryCommand(
+      { mode: 'full', count: 7 },
+      { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 7 } },
+      { createRuntime: vi.fn(async () => testRuntime(session)) },
+    )
+
+    await command.execute({ step: {}, context, callbacks: stepCallbacks() })
+
+    expect(prompts).toHaveLength(2)
+    for (const prompt of prompts) expect(prompt).toContain('【章节衔接字段】')
+    expect(prompts[0]).not.toContain('已经定下的衔接内容')
+    expect(prompts[1]).toContain(JSON.stringify([
+      { chapterNumber: 5, endState: '第5章结尾：主角站在第6座桥头' },
+      { chapterNumber: 6, mustAvoid: '作者：本章不揭示信的来历' },
+    ]))
+    const committed = (invoke.mock.calls.find(([channel]) => channel === 'db:blueprint-commit-range')?.[1] as { blueprints: Blueprint[] }).blueprints
+    expect(committed.map(item => item.chapterNumber)).toEqual([1, 2, 3, 4, 5, 6, 7])
+    for (const [index, item] of committed.entries()) {
+      expect(item).toMatchObject({ endState: `第${item.chapterNumber}章结尾：主角站在第${item.chapterNumber + 1}座桥头`, mustAvoid: item.chapterNumber === 6 ? '作者：本章不揭示信的来历' : `第${item.chapterNumber}章不写反派`, povCharacter: '主角' })
+      if (index > 0) expect(item.startState).toBe(committed[index - 1]!.endState)
+    }
+  })
+
+  it('作者定下了下一章的起点时，生成本批最后一章的终点之前就交给模型', async () => {
+    stubIpcInvoke(successfulCommitHandler({ stored: [blueprint(6, { startState: '作者：第6章从渡口开场' })] }))
+    const prompts: string[] = []
+    const session = generationSession(async task => {
+      prompts.push(task.messages.find(message => message.role === 'user')?.content ?? '')
+      const [from, to] = taskRange(task)
+      return directoryOutcome(blueprintJson(Array.from({ length: to - from + 1 }, (_, index) => from + index)), prompts.length, 'stop')
+    })
+    const context = workflowContext()
+    const command = new GenerateDirectoryCommand(
+      { mode: 'full', count: 7 },
+      { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 7 } },
+      { createRuntime: vi.fn(async () => testRuntime(session)) },
+    )
+
+    await command.execute({ step: {}, context, callbacks: stepCallbacks() })
+
+    expect(prompts[0]).toContain(JSON.stringify([{ chapterNumber: 6, startState: '作者：第6章从渡口开场' }]))
+  })
+
+  it('后一批进语法修复时，修复提示词带着本次运行前一批刚生成的上一章终点', async () => {
+    stubIpcInvoke(successfulCommitHandler())
+    const repairPrompts: string[] = []
+    let batches = 0
+    const generated = (from: number, to: number) => JSON.stringify({ blueprints: Array.from({ length: to - from + 1 }, (_, index) => ({
+      ...modelBlueprint(from + index),
+      endState: `本次运行：第${from + index}章停在渡口`,
+    })) })
+    const session = generationSession(async task => {
+      const user = task.messages.find(message => message.role === 'user')?.content ?? ''
+      if (task.purpose === 'chapter-blueprint-directory:structured-syntax-repair') {
+        repairPrompts.push(user)
+        return directoryOutcome(generated(6, 7), batches, 'stop', task.purpose)
+      }
+      batches += 1
+      const [from, to] = taskRange(task)
+      const content = generated(from, to)
+      return directoryOutcome(from === 6 ? content.slice(0, -2) : content, batches, 'stop', task.purpose)
+    })
+    const command = new GenerateDirectoryCommand(
+      { mode: 'full', count: 7 },
+      { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 7 } },
+      { createRuntime: vi.fn(async () => testRuntime(session)) },
+    )
+
+    await command.execute({ step: {}, context: workflowContext(), callbacks: stepCallbacks() })
+
+    expect(repairPrompts).toHaveLength(1)
+    expect(repairPrompts[0]).toContain(JSON.stringify({ chapterNumber: 5, endState: '本次运行：第5章停在渡口' }))
+  })
+
+  it('生成第 1–5 章时把用到起点的第 6 章也交给运行作为生成来源', async () => {
+    stubIpcInvoke(successfulCommitHandler({ stored: [blueprint(6, { startState: '作者：第6章从渡口开场' })] }))
+    const session = generationSession(async task => {
+      const [from, to] = taskRange(task)
+      return directoryOutcome(blueprintJson(Array.from({ length: to - from + 1 }, (_, index) => from + index)), 1, 'stop')
+    })
+    const createRuntime = vi.fn(async () => testRuntime(session))
+    const command = new GenerateDirectoryCommand(
+      { mode: 'full', count: 5 },
+      { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 7 } },
+      { createRuntime },
+    )
+
+    await command.execute({ step: {}, context: workflowContext(), callbacks: stepCallbacks() })
+
+    expect(createRuntime).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      selection: expect.objectContaining({ selectedBlueprintChapterNumbers: [1, 2, 3, 4, 5, 6] }),
+    }))
+  })
+
+  it('模型收到的已定衔接值与提交里保留的值，都是生成开始时库里存的那一份', async () => {
+    const invoke = stubIpcInvoke(successfulCommitHandler({ stored: [
+      blueprint(6, { title: '旧的第六章', endState: '作者：第6章停在渡口', povCharacter: '林岚' }),
+      blueprint(7, { title: '旧的第七章' }),
+    ] }))
+    const prompts: string[] = []
+    const session = generationSession(async task => {
+      prompts.push(task.messages.find(message => message.role === 'user')?.content ?? '')
+      const [from, to] = taskRange(task)
+      return directoryOutcome(JSON.stringify({ blueprints: Array.from({ length: to - from + 1 }, (_, index) => ({
+        ...modelBlueprint(from + index),
+        endState: `AI：第${from + index}章的终点`,
+      })) }), prompts.length, 'stop')
+    })
+    const command = new GenerateDirectoryCommand(
+      { mode: 'full', count: 7 },
+      { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 7 } },
+      { createRuntime: vi.fn(async () => testRuntime(session)) },
+    )
+
+    await command.execute({ step: {}, context: workflowContext(), callbacks: stepCallbacks() })
+
+    expect(prompts[1]).toContain(JSON.stringify({ chapterNumber: 6, endState: '作者：第6章停在渡口', povCharacter: '林岚' }))
+    for (const prompt of prompts) expect(prompt).not.toMatch(/旧的第[六七]章/u)
+    const committed = (invoke.mock.calls.find(([channel]) => channel === 'db:blueprint-commit-range')?.[1] as { blueprints: Blueprint[] }).blueprints
+    expect(committed.find(item => item.chapterNumber === 6)).toMatchObject({ endState: '作者：第6章停在渡口', povCharacter: '林岚' })
+    expect(committed.find(item => item.chapterNumber === 7)).toMatchObject({ endState: 'AI：第7章的终点' })
+  })
+
   it('commits only the validated prefix when a later five-item semantic batch fails', async () => {
     const invoke = stubIpcInvoke(successfulCommitHandler())
     let attempt = 0
     const session = generationSession(async () => {
       attempt += 1
       if (attempt === 1) {
-        return {
-          status: 'completed',
-          content: blueprintJson([1, 2, 3, 4, 5]),
-          finishReason: 'stop',
-          receipt: generationReceipt(attempt, 'stop'),
-        }
+        return directoryOutcome(blueprintJson([1, 2, 3, 4, 5]), attempt, 'stop')
       }
       throw new GenerationAttemptError(
         'PROVIDER_REQUEST_FAILED',
         '模型请求失败。',
-        generationReceipt(attempt, 'error'),
+        directoryOutcome('', attempt, 'error').receipt,
       )
     })
     const command = new GenerateDirectoryCommand(
@@ -780,7 +892,7 @@ describe('GenerateDirectoryCommand', () => {
       step: {},
       context: workflowContext(),
       callbacks: stepCallbacks(),
-    })).rejects.toThrow(/已保存第 1–5 章完整蓝图/u)
+    })).rejects.toThrow(/已存到第 5 章/u)
 
     expect(invoke.mock.calls.filter(([channel]) => channel === 'db:blueprint-commit-range')).toHaveLength(1)
     expect(invoke.mock.calls.find(([channel]) => channel === 'db:blueprint-commit-range')?.[1]).toMatchObject({ mode: 'replace-range', startChapter: 1, endChapter: 5 })
@@ -794,7 +906,7 @@ describe('GenerateDirectoryCommand', () => {
       const range = taskRange(task)
       ranges.push(range)
       if (ranges.length > 32) throw new Error('ROOT_BUDGET_EXHAUSTED')
-      return { status: 'completed', content: blueprintJson(Array.from({ length: range[1] - range[0] + 1 }, (_, i) => range[0] + i)), finishReason: 'stop', receipt: generationReceipt(ranges.length, 'stop') }
+      return directoryOutcome(blueprintJson(Array.from({ length: range[1] - range[0] + 1 }, (_, i) => range[0] + i)), ranges.length, 'stop')
     })
     const createRuntime = vi.fn(async () => testRuntime(session))
     const command = new GenerateDirectoryCommand({ mode: 'full', count }, { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: count } }, { createRuntime })
@@ -830,10 +942,21 @@ describe('GenerateDirectoryCommand', () => {
       step: {},
       context: workflowContext(),
       callbacks: stepCallbacks(),
-    })).rejects.toThrow(/章节范围无效/u)
+    })).rejects.toThrow(/^选的章节超出范围，原蓝图没变。请重选章节。$/u)
 
     expect(createRuntime).not.toHaveBeenCalled()
     expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:blueprint-commit-range')
+  })
+
+  it('日文界面用日文说明无效的蓝图章节范围', async () => {
+    stubIpcInvoke(successfulCommitHandler())
+    const command = new GenerateDirectoryCommand({ mode: 'append', startChapter: 6, count: 1 }, projectSnapshot)
+
+    await expect(command.execute({
+      step: {},
+      context: { ...workflowContext(), interfaceLocale: shown('ja-JP') },
+      callbacks: stepCallbacks(),
+    })).rejects.toMatchObject({ message: '選んだ章は範囲外です。ブループリントは元のままです。章を選び直してください。' })
   })
 
   it('splits a five-chapter length outcome into ordered 2+3 batches and commits once', async () => {
@@ -848,23 +971,13 @@ describe('GenerateDirectoryCommand', () => {
       observedRanges.push(range)
       observedPrompts.push(task.messages.find(message => message.role === 'user')?.content ?? '')
       if (attempt === 1) {
-        return {
-          status: 'incomplete',
-          content: '{"blueprints":[',
-          finishReason: 'length',
-          receipt: generationReceipt(attempt, 'length'),
-        }
+        return directoryOutcome('{"blueprints":[', attempt, 'length')
       }
       const chapters = Array.from(
         { length: range[1] - range[0] + 1 },
         (_, index) => range[0] + index,
       )
-      return {
-        status: 'completed',
-        content: blueprintJson(chapters),
-        finishReason: 'stop',
-        receipt: generationReceipt(attempt, 'stop'),
-      }
+      return directoryOutcome(blueprintJson(chapters), attempt, 'stop')
     })
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 5 },
@@ -908,23 +1021,13 @@ describe('GenerateDirectoryCommand', () => {
         expect(task.promptBudget).toBeUndefined()
       }
       if (attempt <= 2) {
-        return {
-          status: 'incomplete',
-          content: '{"blueprints":[',
-          finishReason: 'length',
-          receipt: generationReceipt(attempt, 'length'),
-        }
+        return directoryOutcome('{"blueprints":[', attempt, 'length')
       }
       const chapters = Array.from(
         { length: range[1] - range[0] + 1 },
         (_, index) => range[0] + index,
       )
-      return {
-        status: 'completed',
-        content: blueprintJson(chapters),
-        finishReason: 'stop',
-        receipt: generationReceipt(attempt, 'stop'),
-      }
+      return directoryOutcome(blueprintJson(chapters), attempt, 'stop')
     })
     const createRuntime = vi.fn(async () => testRuntime(session))
     const command = new GenerateDirectoryCommand(
@@ -971,12 +1074,9 @@ describe('GenerateDirectoryCommand', () => {
     const session = generationSession(async task => {
       physicalDispatch(task)
       if (task.purpose.includes(':compact-single:')) {
-        return { status: 'completed', content: blueprintJson([1]), finishReason: 'stop', receipt: generationReceipt(2, 'stop', task.purpose) }
+        return directoryOutcome(blueprintJson([1]), 2, 'stop', task.purpose)
       }
-      return {
-        status: 'incomplete', content: '{"blueprints":[', finishReason: 'length',
-        receipt: generationReceipt(1, 'length', task.purpose),
-      }
+      return directoryOutcome('{"blueprints":[', 1, 'length', task.purpose)
     })
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
@@ -994,18 +1094,87 @@ describe('GenerateDirectoryCommand', () => {
     expect(invoke.mock.calls.filter(([channel]) => channel === 'db:blueprint-commit-range')).toHaveLength(1)
   })
 
+  describe('章节标题要求', () => {
+    const rulesHeading = { 'zh-CN': '【章节标题要求】', 'en-US': '[Chapter title requirements]' } as const
+
+    it.each(['zh-CN', 'en-US'] as const)('%s 的成批请求和单章兜底请求都只带一份标题要求，不再要求短标题', async writingLanguage => {
+      stubIpcInvoke(successfulCommitHandler())
+      for (const request of await requestsFor(writingLanguage)) {
+        expect(request.split(`${rulesHeading[writingLanguage]}\n`)).toHaveLength(2)
+        expect(request).not.toMatch(/短标题|引人入胜的标题|short title/u)
+        expect(request).not.toMatch(/(?<!除 title 外，)辅助字段可简写|Keep supporting fields concise/u)
+        expect(request).not.toMatch(/\{\{\w+\}\}/u)
+      }
+    })
+
+    it.each([
+      ['zh-CN', 'global'], ['zh-CN', 'project'], ['en-US', 'global'], ['en-US', 'project'],
+    ] as const)('%s 作者自己存的%s蓝图提示词没写标题要求时，两种请求都不加', async (writingLanguage, scope) => {
+      stubIpcInvoke(successfulCommitHandler())
+      const template = {
+        ...getBuiltinPromptTemplate('chapter_blueprint_chunk', writingLanguage)!,
+        content: '作者自己的写法：第{{n}}章 到 第{{m}}章，章名一律两个字。{{novel_architecture}}',
+      }
+      const projectSession = workflowContext().projectSession!
+      const owner = scope === 'global' ? { scope } as const : { scope, projectSession } as const
+      await promptCatalog.commit({ action: 'save', ...owner, template })
+      try {
+        const requests = await requestsFor(writingLanguage)
+        expect(requests[0]).toContain('章名一律两个字')
+        for (const request of requests) expect(request).not.toContain(rulesHeading[writingLanguage])
+      } finally {
+        await promptCatalog.commit({ action: 'delete', ...owner, key: template.key, writingLanguage })
+      }
+    })
+  })
+
+  it.each([
+    ['zh-CN', '章名一律两个字，只写到第{{m}}章', '章名一律两个字，只写到第1章'],
+    ['en-US', 'Two-word titles only, up to chapter {{m}}', 'Two-word titles only, up to chapter 1'],
+  ] as const)('%s 作者写的创作指导在成批请求和单章兜底请求里都有', async (writingLanguage, taskGuidance, rendered) => {
+    stubIpcInvoke(successfulCommitHandler())
+    const template = { ...getBuiltinPromptTemplate('chapter_blueprint_chunk', writingLanguage)!, taskGuidance }
+    await promptCatalog.commit({ action: 'save', scope: 'global', template })
+    try {
+      for (const request of await requestsFor(writingLanguage)) expect(request).toContain(rendered)
+    } finally {
+      await promptCatalog.commit({ action: 'delete', scope: 'global', key: template.key, writingLanguage })
+    }
+  })
+
+  it('创作指导引用前面各章时，成批请求给全部前章，单章兜底请求只给最近三章', async () => {
+    stubIpcInvoke(successfulCommitHandler())
+    const template = { ...getBuiltinPromptTemplate('chapter_blueprint_chunk', 'zh-CN')!, taskGuidance: '前面的章名：{{chapter_list}}' }
+    await promptCatalog.commit({ action: 'save', scope: 'global', template })
+    try {
+      const [batch, compact] = await requestsFor('zh-CN', [1, 2, 3, 4, 5].map(number => blueprint(number, { title: `前章${number}号` })))
+      expect(batch).toContain('前章1号')
+      expect(compact).not.toContain('前章2号')
+      for (const title of ['前章3号', '前章4号', '前章5号']) expect(compact.split('前面的章名：')[1]).toContain(title)
+    } finally {
+      await promptCatalog.commit({ action: 'delete', scope: 'global', key: template.key, writingLanguage: 'zh-CN' })
+    }
+  })
+
+  it.each([
+    ['zh-CN', '第1章：事件一\n第2章 启程：事件二'],
+    ['en-US', 'Chapter 1: 事件一\nChapter 2 — 启程: 事件二'],
+  ] as const)('%s 前面各章的清单：没有章名的章只写章号，有章名的照写', async (writingLanguage, list) => {
+    stubIpcInvoke(successfulCommitHandler())
+    const [batch] = await requestsFor(writingLanguage, [
+      blueprint(1, { title: '', keyEvents: '事件一' }),
+      blueprint(2, { title: '启程', keyEvents: '事件二' }),
+    ])
+    expect(batch).toContain(list)
+  })
+
   it('commits no directory facts when the single-item replacement is also length-truncated', async () => {
     const invoke = stubIpcInvoke(successfulCommitHandler())
     const callbacks = stepCallbacks()
     let attempt = 0
     const session = generationSession(async (task) => {
       attempt += 1
-      return {
-        status: 'incomplete',
-        content: '{"blueprints":[',
-        finishReason: 'length',
-        receipt: generationReceipt(attempt, 'length', task.purpose),
-      }
+      return directoryOutcome('{"blueprints":[', attempt, 'length', task.purpose)
     })
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
@@ -1020,10 +1189,7 @@ describe('GenerateDirectoryCommand', () => {
     }).then(() => null, error => error as Error)
 
     expect(failure?.message).not.toMatch(/[\u3400-\u9fff]/u)
-    expect(failure?.message).toContain('Blueprint generation failed: code=limit_exceeded reason=output_limit')
-    expect(failure?.message).toContain(
-      'purpose=chapter-blueprint-directory:compact-single:chapter-1 finishReason=length requestedTokens=4096',
-    )
+    expect(failure?.message).toBe("Blueprint generation failed. Too long for the model. In Settings, raise its max output or use another model.")
     expect(attempt).toBe(2)
     expect(callbacks.log).toHaveBeenCalledWith(expect.stringContaining(
       'purpose=chapter-blueprint-directory:compact-single:chapter-1 finishReason=length requestedTokens=4096',
@@ -1032,10 +1198,67 @@ describe('GenerateDirectoryCommand', () => {
     expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:blueprint-upsert-many')
   })
 
+  it('蓝图生成失败的英文说明不含 code= 和 reason=', async () => {
+    stubIpcInvoke(successfulCommitHandler())
+    const callbacks = stepCallbacks()
+    const session = generationSession(async task => directoryOutcome('{"blueprints":[', 1, 'length', task.purpose))
+    const command = new GenerateDirectoryCommand({ mode: 'full', count: 1 }, projectSnapshot,
+      { createRuntime: vi.fn(async () => testRuntime(session)) })
+    const run = (uiLocale: 'zh-CN' | 'en-US') => command.execute({
+      step: {}, context: { ...workflowContext(), uiLocale, interfaceLocale: shown(uiLocale) }, callbacks,
+    }).then(() => null, error => error as Error)
+
+    const english = await run('en-US')
+    expect(english?.message).not.toMatch(/code=|reason=|finishReason|[㐀-鿿]/u)
+    expect(english?.message).toBe("Blueprint generation failed. Too long for the model. In Settings, raise its max output or use another model.")
+    expect((await run('zh-CN'))?.message).toBe('蓝图生成失败：内容太长写不下。请到设置调大最大输出，或换个模型。')
+    expect(callbacks.log).toHaveBeenCalledWith(expect.stringMatching(/^Blueprint generation failure receipt: attempt=1 .*finishReason=length/u))
+  })
+
+  it.each([
+    ['zh-CN', '蓝图生成失败：出了意外问题，暂时说不清原因。请再试一次。'],
+    ['en-US', 'Blueprint generation failed. Something unexpected went wrong. Try again.'],
+  ] as const)('蓝图生成失败说不清原因时接重试句（%s）', async (uiLocale, expected) => {
+    stubIpcInvoke(successfulCommitHandler())
+    const session = generationSession(async () => { throw Object.assign(new Error('handler crashed'), { code: 'IPC_HANDLER_FAILED' }) })
+    const command = new GenerateDirectoryCommand({ mode: 'full', count: 1 }, projectSnapshot,
+      { createRuntime: vi.fn(async () => testRuntime(session)) })
+    const failure = await command.execute({
+      step: {}, context: { ...workflowContext(), uiLocale, interfaceLocale: shown(uiLocale) }, callbacks: stepCallbacks(),
+    }).then(() => null, error => error as Error)
+    expect(failure?.message).toBe(expected)
+  })
+
+  it.each([
+    ['zh-CN', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', '已存到第 2 章。后面太长，请精简要求或换长上下文模型。'],
+    ['en-US', 'GENERATION_CONTEXT_LENGTH_EXCEEDED', 'Saved through chapter 2. The rest is too long; shorten your guidance or use a model with a longer context.'],
+    ['zh-CN', 'GENERATION_PROVIDER_AUTH_FAILED', '已存到第 2 章。API Key 无效或没余额，请查设置。'],
+    ['en-US', 'GENERATION_PROVIDER_AUTH_FAILED', 'Saved through chapter 2. The API key is invalid or the account is out of credit. Check Settings.'],
+    ['zh-CN', 'PROVIDER_REQUEST_FAILED', '已存到第 2 章，第 3–5 章没写完。请接着生成。'],
+    ['en-US', 'PROVIDER_REQUEST_FAILED', 'Saved through chapter 2; chapters 3–5 are unfinished. Generate them next.'],
+  ] as const)('蓝图部分保存后的失败说明保住了什么和缺哪几章（%s，%s）', async (uiLocale, cause, expected) => {
+    stubIpcInvoke(successfulCommitHandler())
+    let attempt = 0
+    const session = generationSession(async task => {
+      attempt += 1
+      if (attempt === 1) return directoryOutcome('{"blueprints":[', attempt, 'length')
+      if (attempt === 2) return directoryOutcome(blueprintJson([1, 2]), attempt, 'stop')
+      if (cause === 'GENERATION_CONTEXT_LENGTH_EXCEEDED' || cause === 'GENERATION_PROVIDER_AUTH_FAILED') throw new TerminalProviderFailureError(cause, directoryOutcome('', attempt, 'error', task.purpose).receipt)
+      throw new GenerationAttemptError(cause, '模型请求失败。', directoryOutcome('', attempt, 'error').receipt)
+    })
+    const command = new GenerateDirectoryCommand({ mode: 'full', count: 5 }, projectSnapshot,
+      { createRuntime: vi.fn(async () => testRuntime(session)) })
+    const failure = await command.execute({ step: {}, context: { ...workflowContext(), uiLocale, interfaceLocale: shown(uiLocale) }, callbacks: stepCallbacks() })
+      .then(() => null, error => error as Error & { code?: string })
+    expect(failure).toBeInstanceOf(DirectoryPartialCommitError)
+    expect(failure?.message).toBe(expected)
+    expect(failure?.code).toBe('DIRECTORY_PARTIAL_COMMIT')
+  })
+
   it('fails with the registered code when the provider rejects the request as too long', async () => {
     stubIpcInvoke(successfulCommitHandler())
     const session = generationSession(async task => {
-      throw new TerminalProviderFailureError('GENERATION_CONTEXT_LENGTH_EXCEEDED', generationReceipt(1, 'error', task.purpose))
+      throw new TerminalProviderFailureError('GENERATION_CONTEXT_LENGTH_EXCEEDED', directoryOutcome('', 1, 'error', task.purpose).receipt)
     })
     const command = new GenerateDirectoryCommand({ mode: 'full', count: 1 }, projectSnapshot,
       { createRuntime: vi.fn(async () => testRuntime(session)) })
@@ -1053,12 +1276,7 @@ describe('GenerateDirectoryCommand', () => {
       const range = taskRange(task)
       observed.push({ range, purpose: task.purpose })
       if (lengthAttempts.has(attempt)) {
-        return {
-          status: 'incomplete',
-          content: '{"blueprints":[{"chapterNumber":18,"keyEvents":"不可信截断片段',
-          finishReason: 'length',
-          receipt: generationReceipt(attempt, 'length', task.purpose),
-        }
+        return directoryOutcome('{"blueprints":[{"chapterNumber":18,"keyEvents":"不可信截断片段', attempt, 'length', task.purpose)
       }
       if (task.purpose.includes(':compact-single:')) {
         const prompt = task.messages.find(message => message.role === 'user')?.content ?? ''
@@ -1069,12 +1287,7 @@ describe('GenerateDirectoryCommand', () => {
         { length: range[1] - range[0] + 1 },
         (_, index) => range[0] + index,
       )
-      return {
-        status: 'completed',
-        content: blueprintJson(chapters),
-        finishReason: 'stop',
-        receipt: generationReceipt(attempt, 'stop', task.purpose),
-      }
+      return directoryOutcome(blueprintJson(chapters), attempt, 'stop', task.purpose)
     })
     const command = new GenerateDirectoryCommand(
       { mode: 'append', startChapter: 10, count: 11 },
@@ -1108,20 +1321,20 @@ describe('GenerateDirectoryCommand', () => {
   })
 
   it.each([
-    ['zh-CN', '已保存第 1–2 章完整蓝图。第 3–5 章的请求超出了模型能接受的长度，这几章没有生成。'],
-    ['en-US', 'Saved complete blueprints for chapters 1–2. The request for chapters 3–5 was longer than the model accepts, so those chapters were not generated.'],
+    ['zh-CN', '已存到第 2 章。后面太长，请精简要求或换长上下文模型。'],
+    ['en-US', 'Saved through chapter 2. The rest is too long; shorten your guidance or use a model with a longer context.'],
   ] as const)('says which chapters were saved and which were not generated when a later split is rejected as too long (%s)', async (uiLocale, expected) => {
     stubIpcInvoke(successfulCommitHandler())
     let attempt = 0
     const session = generationSession(async task => {
       attempt += 1
-      if (attempt === 1) return { status: 'incomplete', content: '{"blueprints":[', finishReason: 'length', receipt: generationReceipt(attempt, 'length') }
-      if (attempt === 2) return { status: 'completed', content: blueprintJson([1, 2]), finishReason: 'stop', receipt: generationReceipt(attempt, 'stop') }
-      throw new TerminalProviderFailureError('GENERATION_CONTEXT_LENGTH_EXCEEDED', generationReceipt(attempt, 'error', task.purpose))
+      if (attempt === 1) return directoryOutcome('{"blueprints":[', attempt, 'length')
+      if (attempt === 2) return directoryOutcome(blueprintJson([1, 2]), attempt, 'stop')
+      throw new TerminalProviderFailureError('GENERATION_CONTEXT_LENGTH_EXCEEDED', directoryOutcome('', attempt, 'error', task.purpose).receipt)
     })
     const command = new GenerateDirectoryCommand({ mode: 'full', count: 5 }, projectSnapshot,
       { createRuntime: vi.fn(async () => testRuntime(session)) })
-    const failure = await command.execute({ step: {}, context: { ...workflowContext(), uiLocale }, callbacks: stepCallbacks() })
+    const failure = await command.execute({ step: {}, context: { ...workflowContext(), uiLocale, interfaceLocale: shown(uiLocale) }, callbacks: stepCallbacks() })
       .then(() => null, error => error as Error)
     expect(failure?.message).toContain(expected)
     expect(failure?.message).not.toMatch(/没有生成内容|nothing was generated/u)
@@ -1133,25 +1346,15 @@ describe('GenerateDirectoryCommand', () => {
     const session = generationSession(async () => {
       attempt += 1
       if (attempt === 1) {
-        return {
-          status: 'incomplete',
-          content: '{"blueprints":[',
-          finishReason: 'length',
-          receipt: generationReceipt(attempt, 'length'),
-        }
+        return directoryOutcome('{"blueprints":[', attempt, 'length')
       }
       if (attempt === 2) {
-        return {
-          status: 'completed',
-          content: blueprintJson([1, 2]),
-          finishReason: 'stop',
-          receipt: generationReceipt(attempt, 'stop'),
-        }
+        return directoryOutcome(blueprintJson([1, 2]), attempt, 'stop')
       }
       throw new GenerationAttemptError(
         'PROVIDER_REQUEST_FAILED',
         '模型请求失败。',
-        generationReceipt(attempt, 'error'),
+        directoryOutcome('', attempt, 'error').receipt,
       )
     })
     const command = new GenerateDirectoryCommand(
@@ -1164,7 +1367,7 @@ describe('GenerateDirectoryCommand', () => {
       step: {},
       context: workflowContext(),
       callbacks: stepCallbacks(),
-    })).rejects.toThrow(/已保存第 1–2 章完整蓝图/u)
+    })).rejects.toThrow(/已存到第 2 章/u)
 
     expect(invoke.mock.calls.filter(([channel]) => channel === 'db:blueprint-commit-range')).toHaveLength(1)
     expect(invoke.mock.calls.find(([channel]) => channel === 'db:blueprint-commit-range')?.[1]).toMatchObject({ mode: 'replace-range', startChapter: 1, endChapter: 2 })
@@ -1173,12 +1376,7 @@ describe('GenerateDirectoryCommand', () => {
 
   it('requires exact chapter coverage before any database write', async () => {
     const invoke = stubIpcInvoke(successfulCommitHandler())
-    const session = generationSession(async () => ({
-      status: 'completed',
-      content: blueprintJson([1, 3]),
-      finishReason: 'stop',
-      receipt: generationReceipt(1, 'stop'),
-    }))
+    const session = generationSession(async () => directoryOutcome(blueprintJson([1, 3]), 1, 'stop'))
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 3 },
       projectSnapshot,
@@ -1197,14 +1395,9 @@ describe('GenerateDirectoryCommand', () => {
   it('saves a complete long hook including its final cancellation without an extra model request', async () => {
     const invoke = stubIpcInvoke(successfulCommitHandler())
     const overlongHook = `${'h'.repeat(160)}但上述计划已撤销`
-    const complete = vi.fn(async (task: GenerationTask) => ({
-      status: 'completed',
-      content: JSON.stringify({ blueprints: [modelBlueprint(1, {
-        suspenseHook: task.purpose.includes(':compact-single:') ? '上述计划已撤销' : overlongHook,
-      })] }),
-      finishReason: 'stop',
-      receipt: generationReceipt(complete.mock.calls.length, 'stop', task.purpose),
-    } as const))
+    const complete = vi.fn(async (task: GenerationTask) => directoryOutcome(JSON.stringify({ blueprints: [modelBlueprint(1, {
+      suspenseHook: task.purpose.includes(':compact-single:') ? '上述计划已撤销' : overlongHook,
+    })] }), complete.mock.calls.length, 'stop', task.purpose))
     const session = generationSession(complete)
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
@@ -1228,14 +1421,9 @@ describe('GenerateDirectoryCommand', () => {
     const invoke = stubIpcInvoke(successfulCommitHandler())
     const complete = vi.fn(async (task: GenerationTask) => {
       if (task.purpose.includes(':compact-single:')) throw new Error('ROOT_BUDGET_EXHAUSTED')
-      return {
-        status: 'completed',
-        content: JSON.stringify({ blueprints: [modelBlueprint(1, {
+      return directoryOutcome(JSON.stringify({ blueprints: [modelBlueprint(1, {
           keyEvents: `${'事'.repeat(1_200)}但主角已撤销该行动`,
-        })] }),
-        finishReason: 'stop',
-        receipt: generationReceipt(1, 'stop', task.purpose),
-      } as const
+        })] }), 1, 'stop', task.purpose)
     })
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
@@ -1259,17 +1447,12 @@ describe('GenerateDirectoryCommand', () => {
         : { success: true },
     }))
     const overlongRelation = `${'r'.repeat(80)}但盟约已解除`
-    const complete = vi.fn(async (task: GenerationTask) => ({
-      status: 'completed',
-      content: JSON.stringify({
-        blueprints: [modelBlueprint(1, {
-          characters: ['主角', '盟友'],
-          relationshipHints: [{ from: '主角', to: '盟友', relation: overlongRelation }],
-        })],
-      }),
-      finishReason: 'stop',
-      receipt: generationReceipt(complete.mock.calls.length, 'stop', task.purpose),
-    } as const))
+    const complete = vi.fn(async (task: GenerationTask) => directoryOutcome(JSON.stringify({
+      blueprints: [modelBlueprint(1, {
+        characters: ['主角', '盟友'],
+        relationshipHints: [{ from: '主角', to: '盟友', relation: overlongRelation }],
+      })],
+    }), complete.mock.calls.length, 'stop', task.purpose))
     const session = generationSession(complete)
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
@@ -1302,12 +1485,7 @@ describe('GenerateDirectoryCommand', () => {
     delete candidate.relationships
     const longRelation = `${'r'.repeat(105)}但盟约已解除`
     candidate.relationshipHints = [{ from: '主角', to: '盟友', relation: longRelation }]
-    const complete = vi.fn(async (task: GenerationTask) => ({
-      status: 'completed',
-      content: JSON.stringify({ blueprints: [candidate] }),
-      finishReason: 'stop',
-      receipt: generationReceipt(complete.mock.calls.length, 'stop', task.purpose),
-    } as const))
+    const complete = vi.fn(async (task: GenerationTask) => directoryOutcome(JSON.stringify({ blueprints: [candidate] }), complete.mock.calls.length, 'stop', task.purpose))
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
       { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 1 } },
@@ -1333,12 +1511,7 @@ describe('GenerateDirectoryCommand', () => {
     const invoke = stubIpcInvoke(successfulCommitHandler())
     const missingTitle: Record<string, unknown> = modelBlueprint(1)
     delete missingTitle.title
-    const session = generationSession(async () => ({
-      status: 'completed',
-      content: JSON.stringify({ blueprints: [missingTitle] }),
-      finishReason: 'stop',
-      receipt: generationReceipt(1, 'stop'),
-    }))
+    const session = generationSession(async () => directoryOutcome(JSON.stringify({ blueprints: [missingTitle] }), 1, 'stop'))
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
       { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 1 } },
@@ -1354,33 +1527,29 @@ describe('GenerateDirectoryCommand', () => {
     expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:blueprint-commit-range')
   })
 
-  it('does not commit when generated blueprint relationship facts are omitted', async () => {
+  it.each(['zh-CN', 'en-US', 'ja-JP'] as const)('does not commit when generated blueprint relationship facts are omitted (%s)', async locale => {
     const invoke = stubIpcInvoke(successfulCommitHandler())
     const incomplete = modelBlueprint(1)
     delete incomplete.relationships
-    const session = generationSession(async () => ({
-      status: 'completed',
-      content: JSON.stringify({ blueprints: [incomplete] }),
-      finishReason: 'stop',
-      receipt: generationReceipt(1, 'stop'),
-    }))
+    const session = generationSession(async () => directoryOutcome(JSON.stringify({ blueprints: [incomplete] }), 1, 'stop'))
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
       { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 1 } },
       { createRuntime: vi.fn(async () => testRuntime(session)) },
     )
 
-    const context = { ...workflowContext(), uiLocale: 'en-US' as const, interfaceLocale: shown('en-US') }
+    const callbacks = stepCallbacks()
     const failure = await command.execute({
       step: {},
-      context,
-      callbacks: stepCallbacks(),
+      context: { ...workflowContext(), uiLocale: locale === 'ja-JP' ? 'en-US' : locale, interfaceLocale: shown(locale) },
+      callbacks,
     }).then(() => null, error => error as Error & { diagnostic?: unknown })
 
-    expect(failure?.message).not.toMatch(/[\u3400-\u9fff]/u)
-    expect(failure?.message).toContain('Structured contract diagnostic')
-    expect(failure?.message).toContain('code=missing_field')
-    expect(failure?.message).toContain('path=blueprints[0].relationships')
+    expect(failure?.message).not.toMatch(/\p{Script=Han}/u)
+    expect(failure?.message).toMatch(/^code=missing_field path=blueprints\[0\]\.relationships field=relationships/u)
+    if (locale !== 'zh-CN') {
+      for (const [line] of vi.mocked(callbacks.log).mock.calls) expect(line).not.toMatch(/\p{Script=Han}/u)
+    }
     expect(failure?.diagnostic).toMatchObject({ code: 'missing_field', path: 'blueprints[0].relationships' })
 
     expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:blueprint-commit-range')
@@ -1391,12 +1560,7 @@ describe('GenerateDirectoryCommand', () => {
       title: `第${chapterNumber}章（事务回读）`,
     }))
     const invoke = stubIpcInvoke(successfulCommitHandler({ snapshot: readback }))
-    const session = generationSession(async () => ({
-      status: 'completed',
-      content: blueprintJson([1, 2, 3]),
-      finishReason: 'stop',
-      receipt: generationReceipt(1, 'stop'),
-    }))
+    const session = generationSession(async () => directoryOutcome(blueprintJson([1, 2, 3]), 1, 'stop'))
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 3 },
       projectSnapshot,
@@ -1427,12 +1591,7 @@ describe('GenerateDirectoryCommand', () => {
     const context = workflowContext()
     const session = generationSession(async () => {
       context.cancelled = true
-      return {
-        status: 'completed',
-        content: blueprintJson([1, 2, 3]),
-        finishReason: 'stop',
-        receipt: generationReceipt(1, 'stop'),
-      }
+      return directoryOutcome(blueprintJson([1, 2, 3]), 1, 'stop')
     })
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 3 },
@@ -1471,12 +1630,7 @@ describe('GenerateDirectoryCommand', () => {
         return { success: true }
       },
     }))
-    const session = generationSession(async () => ({
-      status: 'completed',
-      content: JSON.stringify({ blueprints: [modelBlueprint(1, committed)] }),
-      finishReason: 'stop',
-      receipt: generationReceipt(1, 'stop'),
-    }))
+    const session = generationSession(async () => directoryOutcome(JSON.stringify({ blueprints: [modelBlueprint(1, committed)] }), 1, 'stop'))
     const context = workflowContext()
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
@@ -1515,12 +1669,7 @@ describe('GenerateDirectoryCommand', () => {
         return { success: true }
       },
     }))
-    const session = generationSession(async () => ({
-      status: 'completed',
-      content: JSON.stringify({ blueprints: [modelBlueprint(1, committed)] }),
-      finishReason: 'stop',
-      receipt: generationReceipt(1, 'stop'),
-    }))
+    const session = generationSession(async () => directoryOutcome(JSON.stringify({ blueprints: [modelBlueprint(1, committed)] }), 1, 'stop'))
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
       { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 1 } },
@@ -1574,12 +1723,7 @@ describe('GenerateDirectoryCommand', () => {
         return { success: true }
       },
     }))
-    const complete = vi.fn<GenerationSession['complete']>(async () => ({
-      status: 'completed',
-      content: JSON.stringify({ blueprints: [modelBlueprint(1, committed)] }),
-      finishReason: 'stop',
-      receipt: generationReceipt(1, 'stop'),
-    }))
+    const complete = vi.fn<GenerationSession['complete']>(async () => directoryOutcome(JSON.stringify({ blueprints: [modelBlueprint(1, committed)] }), 1, 'stop'))
     const context = workflowContext()
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
@@ -1626,12 +1770,7 @@ describe('GenerateDirectoryCommand', () => {
       if (channel === 'db:blueprint-commit-range') context.cancelled = true
       return result
     })
-    const session = generationSession(async () => ({
-      status: 'completed',
-      content: blueprintJson([1]),
-      finishReason: 'stop',
-      receipt: generationReceipt(1, 'stop'),
-    }))
+    const session = generationSession(async () => directoryOutcome(blueprintJson([1]), 1, 'stop'))
     const command = new GenerateDirectoryCommand(
       { mode: 'full', count: 1 },
       { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 1 } },
@@ -1647,7 +1786,6 @@ describe('GenerateDirectoryCommand', () => {
   })
 })
 
-// #587 第八轮：作者点了取消之后，蓝图批次以真实的存储或预算失败结束，运行要记失败并带原码；只有取消造成的中止才记已取消。
 describe('GenerateDirectoryCommand：作者点了取消，批次随后失败（真实 workflow-store）', () => {
   const RUN_ID = 'directory-cancel-window-run'
   const storageFailure = () => Object.assign(new Error('生成记录写入失败：磁盘空间不足'), { code: 'GENERATION_STORAGE_FAILED' })
@@ -1656,7 +1794,6 @@ describe('GenerateDirectoryCommand：作者点了取消，批次随后失败（�
   beforeEach(() => {
     useWorkflowStore.setState({
       activeRuns: [], history: [], globalLogs: [], waitingRuns: {},
-      currentRun: null, waitingForConfirm: false, waitingAfterStepIndex: -1,
     })
     useLocaleStore.setState({ locale: 'zh-CN', initialized: true })
   })
@@ -1676,7 +1813,7 @@ describe('GenerateDirectoryCommand：作者点了取消，批次随后失败（�
     const context = workflowContext()
     await useWorkflowStore.getState().startWorkflow({
       runId: RUN_ID, type: 'directory', title: '生成章节蓝图', projectPath: context.projectPath, projectSession: context.projectSession,
-      steps: [{ name: '章节蓝图', description: '', executor: async (_step, runContext, callbacks) => {
+      steps: [{ name: { key: 'blueprints.generate' }, executor: async (_step, runContext, callbacks) => {
         runContext.data.architecture = context.data.architecture
         await command.execute({ step: {}, context: runContext, callbacks })
         return undefined
@@ -1686,9 +1823,7 @@ describe('GenerateDirectoryCommand：作者点了取消，批次随后失败（�
     return { finished: useWorkflowStore.getState().history[0], commits }
   }
 
-  const firstBatch = (attempt: number) => ({
-    status: 'completed' as const, content: blueprintJson([1, 2, 3, 4, 5]), finishReason: 'stop' as const, receipt: generationReceipt(attempt, 'stop'),
-  })
+  const firstBatch = (attempt: number) => directoryOutcome(blueprintJson([1, 2, 3, 4, 5]), attempt, 'stop')
 
   it.each([
     ['GENERATION_STORAGE_FAILED', storageFailure],
@@ -1699,8 +1834,8 @@ describe('GenerateDirectoryCommand：作者点了取消，批次随后失败（�
       throw failure()
     })
 
-    expect(finished).toMatchObject({ status: 'failed', errorCode: code })
-    expect(finished.steps[0]).toMatchObject({ status: 'failed', errorCode: code })
+    expectEndedWith(finished, 'failed', code)
+    expectEndedWith(finished.steps[0], 'failed', code)
     expect(commits).toEqual([])
   })
 
@@ -1714,14 +1849,14 @@ describe('GenerateDirectoryCommand：作者点了取消，批次随后失败（�
       throw failure()
     })
 
-    expect(finished).toMatchObject({ status: 'failed', errorCode: code })
+    expectEndedWith(finished, 'failed', code)
     expect(commits).toEqual([])
   })
 
   it('没有取消时唯一一批存储失败：运行同样记失败，带原码', async () => {
     const { finished } = await runDirectory(3, async () => { throw storageFailure() })
 
-    expect(finished).toMatchObject({ status: 'failed', errorCode: 'GENERATION_STORAGE_FAILED' })
+    expectEndedWith(finished, 'failed', 'GENERATION_STORAGE_FAILED')
   })
 
   it('批次因取消中止：运行和这一步都记已取消，不写入', async () => {

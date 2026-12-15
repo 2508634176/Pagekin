@@ -9,12 +9,6 @@ import { CharacterRosterRepository, refreshCharacterIdentityProjection } from '.
 import { ImportGlobalFactsRepository } from '../import-global-facts-repository'
 import type { ImportGlobalFactsCore, ImportGlobalFactsReceipt } from '../../../src/shared/import-global-facts'
 
-/**
- * 旧项目先用按姓名写入的角色事实记录了一条导入回执，之后项目才升级出身份
- * schema（M02 只重建 characters，不动 character_roster_meta）。此时公开
- * factHash 会从姓名版本变成 ID 版本，历史回执只能与保留的姓名版本哈希比较，
- * 否则一次合法的幂等 ACK 重试会被误报成「导入角色事实已被后续修改」。
- */
 let root = ''
 
 function coreSnapshot(): ImportGlobalFactsCore {
@@ -30,7 +24,6 @@ function coreSnapshot(): ImportGlobalFactsCore {
   }
 }
 
-/** 历史回执的 payroll 哈希是姓名版本，正是旧 legacy commit 写入的那个值。 */
 function seedLegacyReceipt(operationId: string, rosterFactHash: string): void {
   ImportGlobalFactsRepository.getCommittedOperation('seed-probe-missing')
   const snapshot = CharacterRosterRepository.read()
@@ -69,7 +62,6 @@ afterEach(() => {
 describe('legacy import receipt survives gaining the identity schema', () => {
   it('keeps the public hash distinct from the persisted name-only hash', () => {
     const snapshot = CharacterRosterRepository.read()
-    // 身份 schema 项目里两者必须真的不同，否则本文件的区分就没有意义。
     expect(snapshot.factHash).not.toBe(snapshot.nameOnlyFactHash)
     expect(snapshot.nameOnlyFactHash).toMatch(/^[a-f0-9]{64}$/u)
   })

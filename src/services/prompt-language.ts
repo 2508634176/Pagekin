@@ -1,3 +1,5 @@
+import { CHAPTER_RETITLE_SUPPLEMENT_EN } from './chapter-retitle-rules'
+import { CHAPTER_TITLE_RULES_EN } from './chapter-title-rules'
 import { writingLanguageText, type WritingLanguage } from '../shared/writing-language'
 
 export interface PromptLanguageTemplate {
@@ -10,7 +12,7 @@ export interface CharacterArchitecturePromptSet {
   manifestSystem: string
   detailSystem: string
   detailContract: string
-  manifestTask(context: string, minimum: number, maximum: number): string
+  manifestTask(context: string, minimum: number): string
   detailTask(input: {
     context: string
     manifest: string
@@ -19,11 +21,6 @@ export interface CharacterArchitecturePromptSet {
   }): string
 }
 
-/**
- * Built-in templates used by the forward-writing lifecycle. Every key in this
- * list must provide an English overlay; commands may not silently fall back to
- * the historical Chinese template for an English project.
- */
 export const CORE_LOCALIZED_BUILTIN_PROMPT_KEYS = Object.freeze([
   'generate_novel_config_field',
   'edit_selected_text',
@@ -46,6 +43,7 @@ export const CORE_LOCALIZED_BUILTIN_PROMPT_KEYS = Object.freeze([
   'extract_initial_characters',
   'infer_novel_config_with_vectors',
   'infer_single_chapter_blueprint',
+  'retitle_chapter',
 ] as const)
 
 export type CoreLocalizedBuiltinPromptKey = typeof CORE_LOCALIZED_BUILTIN_PROMPT_KEYS[number]
@@ -70,11 +68,11 @@ currentState 必填，必须包含 location、powerLevel、physicalState、menta
 appearance、personality、background、abilities、motivation、arc、notes 每项不超过 120 字符；currentState 的文本字段每项不超过 80 字符。
 keyItems 可为非空字符串或非空字符串数组；recentEvents 可为非空字符串或非空字符串数组。数组每项必须是非空字符串，不得混入数字、对象或 null；没有内容时使用字符串“无”，不得输出空数组。
 禁止输出 relationships、schemaVersion、角色图谱 Markdown、解释、代码围栏或思考过程。`,
-    manifestTask: (context, minimum, maximum) => `【身份规划上下文】
+    manifestTask: (context, minimum) => `【身份规划上下文】
 ${context}
 
 【身份清单合同】
-只输出 {"slots":[...]}，角色数量必须为 ${minimum}–${maximum}。每项必须含 slotId、name、role、narrativeDuty、relations；relations 每项含 targetSlotId、relation。slotId 与 targetSlotId 必须是 JSON 字符串；slotId/name 必须唯一，role 仅 protagonist/antagonist/supporting/minor，且至少一个 protagonist；关系只能引用本清单其他 slotId。`,
+只输出 {"slots":[...]}，角色数量不少于 ${minimum}，不设上限；作者设定里点名的人物必须全部列入。每项必须含 slotId、name、role、narrativeDuty、relations；relations 每项含 targetSlotId、relation。slotId 与 targetSlotId 必须是 JSON 字符串；slotId/name 必须唯一，role 仅 protagonist/antagonist/supporting/minor，且至少一个 protagonist；关系只能引用本清单其他 slotId。`,
     detailTask: input => `【角色详情上下文】
 ${input.context}
 
@@ -103,11 +101,11 @@ currentState is required and must contain location, powerLevel, physicalState, m
 Keep appearance, personality, background, abilities, motivation, arc, and notes within 120 characters each, and each currentState text field within 80 characters.
 keyItems and recentEvents may each be a non-empty string or an array of non-empty strings. Use the string "none" when empty; never output an empty array.
 Do not output relationships, schemaVersion, a rendered character map, explanations, code fences, or reasoning.`,
-    manifestTask: (context, minimum, maximum) => `[Identity-planning context]
+    manifestTask: (context, minimum) => `[Identity-planning context]
 ${context}
 
 [Identity manifest contract]
-Output {"slots":[...]} only, with ${minimum}–${maximum} characters. Every item must contain slotId, name, role, narrativeDuty, and relations; every relation must contain targetSlotId and relation. slotId and targetSlotId must be JSON strings; slotId and name must be unique. role must be protagonist, antagonist, supporting, or minor, with at least one protagonist. Relationships may reference only another slotId in this manifest.`,
+Output {"slots":[...]} only, with at least ${minimum} characters and no upper limit; include every character the author names in the settings. Every item must contain slotId, name, role, narrativeDuty, and relations; every relation must contain targetSlotId and relation. slotId and targetSlotId must be JSON strings; slotId and name must be unique. role must be protagonist, antagonist, supporting, or minor, with at least one protagonist. Relationships may reference only another slotId in this manifest.`,
     detailTask: input => `[Character-detail context]
 ${input.context}
 
@@ -133,10 +131,6 @@ export function characterArchitecturePrompts(language: WritingLanguage): Charact
   return CHARACTER_ARCHITECTURE_PROMPTS[language]
 }
 
-/**
- * Model-facing built-in prompt translations. UI copy is deliberately absent:
- * the project writing language, not the application locale, selects this map.
- */
 export const EN_US_BUILTIN_PROMPTS = Object.freeze({
   edit_selected_text: {
     systemRole: 'You are an experienced fiction editor. Revise only the selected prose according to the author request while preserving its facts, viewpoint, and intent.',
@@ -384,6 +378,8 @@ Return JSON only, with no Markdown, preface, analysis, plan, code fence, or reas
 4. Give every chapter a material event change; do not add filler.
 5. Return exactly one JSON object with a blueprints array and no analysis, plan, explanation, Markdown, or code fence.
 
+${CHAPTER_TITLE_RULES_EN}
+
 [Author pacing and style guidance]
 {{pacing_guidance}}`,
   },
@@ -481,7 +477,7 @@ severity must be error (a serious objective problem in the review scope), warnin
     content: `Generate precise structured chapter notes for the following manuscript.
 
 [Chapter manuscript]
-Chapter {{chapter_number}}: {{chapter_title}}
+Chapter {{chapter_number}} {{chapter_title}}
 {{chapter_content}}
 
 Organize explicitly supported manuscript facts under the following Markdown headings, with no additional explanation. Leave a section empty or omit it when the manuscript states no corresponding fact; do not invent content to fill the structure:
@@ -666,6 +662,27 @@ The runtime appends the authoritative immutable JSON contract. Follow that contr
 
 Output JSON only, with no Markdown, explanation, or reasoning.`,
   },
+  retitle_chapter: {
+    systemRole: 'You are an experienced fiction editor with a gift for chapter titles. Work only from the supplied text and the author’s guidance. Do not rewrite the text and do not reveal reasoning.',
+    content: `${CHAPTER_TITLE_RULES_EN}
+
+${CHAPTER_RETITLE_SUPPLEMENT_EN}
+
+[Current title]
+{{current_title}}
+
+[Neighbouring titles]
+{{neighbor_titles}}
+
+[Author's project-wide writing guidance]
+{{global_guidance}}
+
+[Author's guidance for this chapter]
+{{user_guidance}}
+
+[Chapter text]
+{{chapter_content}}`,
+  },
   first_chapter_draft: {
     systemRole: 'You are an experienced fiction writer. Preserve author facts and advance causality through concrete scenes, action, sensory detail, and distinct dialogue. Never reveal reasoning or meta commentary.',
     content: `Write the opening chapter of this novel.
@@ -763,4 +780,10 @@ export function promptLanguageText(
   enUSText: string,
 ): string {
   return writingLanguageText(language, zhCNText, enUSText)
+}
+
+export function promptChapterHeading(language: WritingLanguage, chapterNumber: number, title: string, enUSSeparator = ': '): string {
+  return title.trim()
+    ? promptLanguageText(language, `第${chapterNumber}章 ${title}`, `Chapter ${chapterNumber}${enUSSeparator}${title}`)
+    : promptLanguageText(language, `第${chapterNumber}章`, `Chapter ${chapterNumber}`)
 }

@@ -121,7 +121,6 @@ describe('writing skill registry identity and tool exposure', () => {
 
     expect(skillRegistry.getById('builtin:writing-coach')?.source).toBe('builtin')
     expect(skillRegistry.getById('user:writing-coach')?.source).toBe('user')
-    expect(skillRegistry.get('writing-coach')?.source).toBe('builtin')
     expect(toolRegistry.get('skill__scene-craft')).toBeUndefined()
   })
 

@@ -120,10 +120,9 @@ beforeEach(() => {
     return result
   })
   useEditorStore.setState({ tabs: [], activeTabId: null, draftLedgers: {} })
-  useProjectStore.setState({ currentProject: project('A'), fileTree: [], loading: false })
+  useProjectStore.setState({ currentProject: project('A'), loading: false })
   useCharacterStore.setState({
     characters: [character('旧名')],
-    selectedName: '旧名',
       selectedId: 'id:旧名',
     saving: false,
     identityBusy: false,
@@ -145,7 +144,6 @@ describe('editor discard semantics', () => {
     useProjectStore.setState({ currentProject: project('B') })
     useCharacterStore.setState({
       characters: [character('角色 B')],
-      selectedName: '角色 B',
       selectedId: 'id:角色 B',
       dataProjectKey: project('B').path,
       dataProjectSession: projectSession('B'),
@@ -156,7 +154,6 @@ describe('editor discard semantics', () => {
     useProjectStore.setState({ currentProject: project('A') })
     useCharacterStore.setState({
       characters: [{ ...character('新名'), characterId: 'id:旧名' }],
-      selectedName: '新名',
       selectedId: 'id:旧名',
       dataProjectKey: project('A').path,
       dataProjectSession: projectSession('A'),
@@ -185,7 +182,7 @@ describe('editor discard semantics', () => {
     discardAndCloseEditorTab('character-a', projectSession('A'))
 
     expect(useCharacterStore.getState().characters.map(card => card.name)).toEqual(['旧名'])
-    expect(useCharacterStore.getState().selectedName).toBe('旧名')
+    expect(useCharacterStore.getState().selectedId).toBe('id:旧名')
     expect(useEditorStore.getState().tabs.map(tab => tab.id)).toEqual(['character-b'])
     const ledger = parseProjectEditorDraftLedger<CharacterCard[]>(
       useEditorStore.getState().draftLedgers[CHARACTER_DRAFT_TAB.id],
@@ -295,7 +292,6 @@ describe('editor discard semantics', () => {
     })
     const before = useEditorStore.getState().draftLedgers[CHARACTER_DRAFT_TAB.id]
 
-    // 取消按钮只关闭确认对话框，不调用 discardAndCloseEditorTab。
     expect(useEditorStore.getState().draftLedgers[CHARACTER_DRAFT_TAB.id]).toBe(before)
     expect(useCharacterStore.getState().characters[0]?.name).toBe('新名')
     expect(useEditorStore.getState().tabs[0]?.id).toBe('character-a')
@@ -500,6 +496,19 @@ describe('project-scoped unsaved counting', () => {
     expect(countUnsavedEditorItemsForProject(tabs, draftLedgers, projectA)).toBe(1)
     expect(countUnsavedEditorItemsForProject(tabs, draftLedgers, projectB)).toBe(1)
     expect(countUnsavedEditorItems(tabs, draftLedgers)).toBe(2)
+  })
+
+  it.each([
+    { entry: null, counted: 0, discardedOnClose: false },
+    { entry: 42, counted: 1, discardedOnClose: true },
+  ])('counts a hidden draft beside a $entry ledger entry exactly when closing the project would discard it', ({ entry, counted, discardedOnClose }) => {
+    const projectA = 'C:/novels/A'
+    const ledger = JSON.stringify({ version: 1, projects: [entry, { projectKey: projectA, baseValue: {}, draftValue: { genre: 'A' } }] })
+
+    expect(countUnsavedEditorItemsForProject([], { config: ledger }, projectA)).toBe(counted)
+    useEditorStore.setState({ tabs: [], draftLedgers: { config: ledger } })
+    useEditorStore.getState().clearProjectTabs(projectA)
+    expect(useEditorStore.getState().draftLedgers.config !== ledger).toBe(discardedOnClose)
   })
 })
 

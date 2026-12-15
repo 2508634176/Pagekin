@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { translate } from '../../../../i18n/core'
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
@@ -36,21 +37,21 @@ afterEach(() => { useLocaleStore.setState({ locale: originalLocale }) })
 
 describe('删除定稿失败时的说明', () => {
   it.each([
-    ['zh-CN', '删除失败', '项目已切换或重新打开', '未知错误'],
-    ['en-US', 'Delete failed', 'The project was switched or reopened', 'Unknown error'],
-  ] as const)('%s 界面：会话失效码显示登记的说明，未登记的原文保留，没有原因时用兜底', async (locale, heading, stale, fallback) => {
+    ['zh-CN', '删除失败', '没有执行，作品切换或重新打开过'],
+    ['en-US', 'Delete failed', 'Nothing was done: the book was switched or reopened'],
+  ] as const)('%s 界面：会话失效码显示登记的说明，未登记的码和没有原因时用通用说明', async (locale, heading, stale) => {
     useLocaleStore.setState({ locale })
     for (const [error, detail] of [
       ['PROJECT_SESSION_STALE', stale],
-      ['SOMETHING_NEW_FROM_MAIN', 'SOMETHING_NEW_FROM_MAIN'],
-      [undefined, fallback],
+      ['SOMETHING_NEW_FROM_MAIN', translate(locale, 'error.unregisteredCode')],
+      [undefined, translate(locale, 'error.unregisteredCode')],
     ] as const) {
       mocks.toast.error.mockClear()
-      mocks.invoke.mockResolvedValue({ committed: false, success: false, error })
+      mocks.invoke.mockResolvedValue({ committed: false, success: false, ...(error ? { failure: { code: error } } : {}) })
       await deleteFinalizedChapter(input)
       const [message] = mocks.toast.error.mock.calls[0] as [string]
       expect(message.startsWith(`${heading}\n\n${detail}`)).toBe(true)
-      expect(message).not.toContain('PROJECT_SESSION_STALE')
+      expect(message).not.toMatch(/PROJECT_SESSION_STALE|SOMETHING_NEW_FROM_MAIN/)
     }
   })
 })
@@ -66,13 +67,13 @@ describe('删除定稿章之后的提示用作者看得懂的话', () => {
     ['zh-CN', 'draft', '重试清理'],
     ['en-US', 'manuscript', 'Retry cleanup'],
     ['en-US', 'draft', 'Retry cleanup'],
-  ] as const)('%s 界面的 %s 入口：清理没做完时说明哪些还没清理、去哪里重试，不出现内部术语', async (locale, surface, retry) => {
+  ] as const)('%s 界面的 %s 入口：清理没做完时说明章节已进回收站、去哪里重试，不出现内部术语', async (locale, surface, retry) => {
     useLocaleStore.setState({ locale })
-    committed({ success: false, error: 'EBUSY: resource busy or locked' })
+    committed({ success: false, failure: { code: 'CHAPTER_DELETE_CLEANUP_INCOMPLETE' } })
     await deleteFinalizedChapter({ ...input, surface })
     const [message] = mocks.toast.warning.mock.calls[0] as [string]
     expect(message).toContain(retry)
-    expect(message).toContain('EBUSY')
+    expect(message).toMatch(/已进回收站，正文文件或知识库没清完|Moved to the trash, but the manuscript file or knowledge base is not fully cleaned up/u)
     expect(message).not.toMatch(JARGON)
   })
 

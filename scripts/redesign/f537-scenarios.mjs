@@ -1,4 +1,3 @@
-// #537 实机场景：长篇参考小说导入一次跑完，导入根按章数定额；活动时长在请求途中用完时，运行卡片说明原因与下一步、不露错误码，码在「诊断」日志里。
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import { createRequire } from 'node:module'
@@ -55,10 +54,6 @@ async function failedStepError(page) {
   return stepError.innerText()
 }
 
-/**
- * 卡住第 nth 次序号 0 的导入蓝图派发（假模型输出上限小，每批先被按单章拆开，第 2 次才真正发出），
- * 卡在主进程处理函数之前：这时没有在途请求，改库不会和请求计时打架。
- */
 export async function holdBlueprintDispatch(app, nth) {
   assert.ok(await app.evaluate(({ ipcMain }, nth) => {
     const handlers = ipcMain._invokeHandlers
@@ -88,7 +83,6 @@ export async function holdBlueprintDispatch(app, nth) {
   }
 }
 
-/** 活动时长在请求进行中用完：派发前把根的活动时长推到只差 300 毫秒，并卡住假模型，让主进程的计时到点中止请求、阻断根。 */
 export async function stopOnActiveTime(context, shots = 'f537-stop-time', chapters = 15) {
   const { app, page, roots, fake, shoot } = context
   fake.replyImport()
@@ -116,14 +110,13 @@ export async function stopOnActiveTime(context, shots = 'f537-stop-time', chapte
   await page.waitForTimeout(400)
   await shoot(`${shots}-diagnostics`)
   assert.equal(root.blocked_code, 'ROOT_BUDGET_EXHAUSTED')
-  assert.match(stepError, /模型请求累计时长已到上限/u, stepError)
-  assert.match(stepError, /在导入对话框里点「继续导入」，已提交的批次不会重做/u, stepError)
+  assert.match(stepError, /导入超时，已导入的都在。/u, stepError)
+  assert.match(stepError, /请到「小说拆解与仿写」继续导入。/u, stepError)
   assert.doesNotMatch(stepError, /[A-Z]{3,}_[A-Z]/u, '运行卡片的说明不露错误码')
   const diagnostic = await logLine.innerText()
   return { stepError, diagnostic, blockedCode: root.blocked_code }
 }
 
-/** 发送前根预算已用完：派发前把根的活动时长推到上限，预留时被拒，运行卡片给中性的预算说明。 */
 async function stopBeforeSend(context) {
   const { app, page, roots, shoot } = context
   context.fake.replyImport()
@@ -142,13 +135,12 @@ async function stopBeforeSend(context) {
   const stepError = await failedStepError(page)
   await page.waitForTimeout(400)
   await shoot('f537-stop-before-send-card')
-  assert.match(stepError, /这次导入的请求次数或运行时长已到上限，这一批没有发送/u, stepError)
-  assert.match(stepError, /在导入对话框里点「继续导入」，已提交的批次不会重做/u, stepError)
+  assert.match(stepError, /次数或时长用完，已导入的都在。/u, stepError)
+  assert.match(stepError, /到「小说拆解与仿写」继续导入。/u, stepError)
   assert.doesNotMatch(stepError, /[A-Z]{3,}_[A-Z]/u, '运行卡片的说明不露错误码')
   return { stepError }
 }
 
-/** 作者原稿反推在蓝图阶段发送前被根预算拒绝：说明写正文已保存、可手动补齐，不指向点不了的「重新开始」。 */
 async function stopAuthorInference(context) {
   const { app, page, roots, fake, shoot } = context
   fake.replyReview(inferenceReply)
@@ -172,16 +164,15 @@ async function stopAuthorInference(context) {
   const stepError = await failedStepError(page)
   await page.waitForTimeout(400)
   await shoot('f537-author-stop-card')
-  assert.match(stepError, /这次导入的请求次数或运行时长已到上限，这一批没有发送/u, stepError)
-  assert.match(stepError, /原稿正文已经导入并保存，只是 AI 反推的设定、文风或蓝图没有做完，可以在设定页和蓝图页手动补齐/u, stepError)
+  assert.match(stepError, /原稿已保存，反推到上限。/u, stepError)
+  assert.match(stepError, /请到「小说拆解与仿写」继续导入。/u, stepError)
   assert.doesNotMatch(stepError, /重新开始/u, '作者原稿不指向重新开始')
   assert.doesNotMatch(stepError, /[A-Z]{3,}_[A-Z]/u, '运行卡片的说明不露错误码')
   return { stepError }
 }
 
 export const F537_SCENARIOS = {
-  // 252 章参考小说导入当前作品：知识库、全局、文风、全部蓝图一次跑完，导入根按 252 章定额（770 次、86 625 000 毫秒）。
-  'f537-import-252': { model: true, shell: 'stage', setup: seedStageSample, run: async context => {
+  'f537-import-252': { model: true, setup: seedStageSample, run: async context => {
     const { app, page, roots, fake, shoot } = context
     fake.replyImport()
     await startImport(app, page, referenceNovel(roots, 252), 252)
@@ -209,13 +200,12 @@ export const F537_SCENARIOS = {
     assert.deepEqual({ maxPhysicalRequests: measured.budget.maxPhysicalRequests, maxActiveElapsedMs: measured.budget.maxActiveElapsedMs },
       { maxPhysicalRequests: 770, maxActiveElapsedMs: 86_625_000 })
     assert.equal(measured.blockedCode, null)
-    // 假模型的输出上限只有 4096，每批 5 章先被按单章拆开，所以蓝图实际是每章 1 次，共 252 次；旧的 32 次根在第 30 章左右就会用完。
     assert.equal(measured.physicalRequests, 2 + measured.blueprintRequests)
     assert.ok(measured.blueprintRequests >= 51, `蓝图请求 ${measured.blueprintRequests} 次`)
     assert.equal(measured.blueprints, 252)
     return measured
   } },
-  'f537-stop-time': { model: true, shell: 'stage', setup: seedStageSample, run: stopOnActiveTime },
-  'f537-stop-before-send': { model: true, shell: 'stage', setup: seedStageSample, run: stopBeforeSend },
-  'f537-author-stop': { model: true, shell: 'stage', setup: seedEmptyBook, run: stopAuthorInference },
+  'f537-stop-time': { model: true, setup: seedStageSample, run: stopOnActiveTime },
+  'f537-stop-before-send': { model: true, setup: seedStageSample, run: stopBeforeSend },
+  'f537-author-stop': { model: true, setup: seedEmptyBook, run: stopAuthorInference },
 }

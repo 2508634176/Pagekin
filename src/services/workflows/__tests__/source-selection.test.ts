@@ -13,7 +13,6 @@ function material(over: Partial<MaterialCandidate> & { ref: SourceRef }): Materi
 }
 const capacity = { maxInputUnits: 1000, methodVersion: 'utf8-bytes-v1' }
 const current = { projectId: '项目', epoch: '会话' }
-/** Narrows the decision union after asserting it, so variant fields stay typed. */
 function expectDecision<S extends SourceSelection['decision']>(
   result: SourceSelection, decision: S,
 ): Extract<SourceSelection, { decision: S }> {
@@ -173,12 +172,10 @@ describe('S10A ordering does not depend on locale or input order', () => {
   it('orders non-ASCII identifiers by code unit, not by locale collation', () => {
     const ids = ['人物:阿', '人物:波', '人物:测']
     const byId = new Map(ids.map((id, index) => [id, index]))
-    // 事实必须绑定到来源本身，不能绑定到数组下标，否则换序就等于换了材料。
     const candidatesOf = (order: readonly string[]) => order.map(id =>
       material({ ref: ref(id, hash(String(byId.get(id)))), text: `t${byId.get(id)}` }))
     const forward = select(candidatesOf(ids))
     const backward = select(candidatesOf([...ids].reverse()))
-    // 同一组输入换序必须得到同一个结果，且顺序是码元升序。
     expect(JSON.stringify(backward)).toBe(JSON.stringify(forward))
     expect(expectDecision(forward, 'ready').included.map(item => item.ref.sourceId))
       .toEqual([...ids].sort(codeUnit))
@@ -187,7 +184,6 @@ describe('S10A ordering does not depend on locale or input order', () => {
   it('stays deterministic when identifiers are collation-equivalent', () => {
     const composed = 'é'
     const decomposed = 'é'
-    // 记录触发条件：localeCompare 会把这两个不同字符串判成相等，因而它不是全序。
     expect(composed.localeCompare(decomposed)).toBe(0)
     const a = material({ ref: ref(`x:${composed}`, hash('b')), text: '甲', required: true })
     const b = material({ ref: ref(`x:${decomposed}`, hash('c')), text: '乙' })
@@ -195,20 +191,16 @@ describe('S10A ordering does not depend on locale or input order', () => {
   })
 
   it('stays deterministic when two records differ only in fields the sort must still order', () => {
-    // 同 ID、同内容哈希，只差 locatorOnly：比较器若只看前几个字段就会退回输入顺序，
-    // 这条曾经能让决策在 ready 与 capacity-conflict 之间翻转。
     const a = material({ ref: ref('dup', hash('b')), text: '甲', required: true, locatorOnly: true })
     const b = material({ ref: ref('dup', hash('b')), text: '甲', required: true })
     expect(JSON.stringify(select([b, a]))).toBe(JSON.stringify(select([a, b])))
 
-    // 同 ID、同内容，只差 revision：revision 参与快照哈希，因此也必须是排序键。
     const c = material({ ref: { ...ref('dup', hash('b')), revision: 1 }, text: '甲' })
     const d = material({ ref: { ...ref('dup', hash('b')), revision: 2 }, text: '甲' })
     expect(JSON.stringify(select([d, c]))).toBe(JSON.stringify(select([c, d])))
   })
 
   it('lets a required source with no material of its own be satisfied by a sibling of the same content', () => {
-    // 需求顺序不应决定结果：必需来源自己产不出材料，但同内容的可选来源进得来。
     const coverer = material({ ref: ref('a:1', hash('b')), text: '定稿原文' })
     const requiredLocator = material({ ref: ref('a:2', hash('b')), category: 'derived-locator', provenance: 'derived',
       required: true, locatorOnly: true, text: '只可定位' })
@@ -219,14 +211,12 @@ describe('S10A ordering does not depend on locale or input order', () => {
 
   it('attributes the blocking reason to the source that actually blocked when an id repeats', () => {
     const fits = material({ ref: ref('a:0', hash('9')), text: '甲', required: true })
-    // 同一 sourceId 的另一个 revision：一个装不下，一个来源不可用。
     const budgetBlocked = material({ ref: { ...ref('s', hash('b')), revision: 1 }, text: '乙乙乙', required: true })
     const unusable = material({ ref: { ...ref('s', hash('c')), revision: 2 }, provenance: 'unknown',
       text: '来路不明', required: true })
     const result = selectChapterSources({ current, capacity: { maxInputUnits: 6, methodVersion: 'utf8-bytes-v1' },
       relevanceTerms: [], candidates: [fits, budgetBlocked, unusable] })
 
-    // 真正阻断的是「装不下」那个候选，不是同 ID 的另一个 revision，所以应当可拆分。
     const split = expectDecision(result, 'split-required')
     expect(split.remainingRequired).toEqual(['s', 's'])
     expect(split.omissions).toEqual(expect.arrayContaining([
@@ -237,8 +227,6 @@ describe('S10A ordering does not depend on locale or input order', () => {
 
   it('keeps the blocker reason when a shared identity is rejected by an earlier rule', () => {
     const fits = material({ ref: ref('a:0', hash('9')), text: '甲', required: true })
-    // 同一条源修订被引用了两次，一条来源未知、一条来源正常。前者先被前置规则拒绝，
-    // 后者进入容量判定；阻断原因必须取自前者自己，而不是后者。
     const rejected = material({ ref: { ...ref('s', hash('b')), revision: 1 }, provenance: 'unknown',
       text: '甲甲甲', required: true })
     const admitted = material({ ref: { ...ref('s', hash('b')), revision: 1 }, category: 'derived-locator',
@@ -274,7 +262,6 @@ describe('S10A ordering does not depend on locale or input order', () => {
     const result = selectChapterSources({ current, capacity: { maxInputUnits: 9, methodVersion: 'utf8-bytes-v1' },
       relevanceTerms: [], candidates: [fits, stale] })
 
-    // 该来源本身可用（能回读原文），只是装不下：应当可拆分，不是「来源不可用」的硬冲突。
     const split = expectDecision(result, 'split-required')
     expect(split.omissions).toEqual(expect.arrayContaining([
       expect.objectContaining({ sourceId: 'st', reason: 'locator-statement-not-evidence', category: 'derived-locator', required: true }),

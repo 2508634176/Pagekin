@@ -1,4 +1,3 @@
-// 真实模型模式（--real-model）：应用的生成与嵌入请求发往硅基流动，凭据只发往这一个端点。
 import { Buffer } from 'node:buffer'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -8,36 +7,29 @@ export const REAL_ORIGIN = 'https://api.siliconflow.cn'
 const REAL_BASE_URL = `${REAL_ORIGIN}/v1`
 export const REAL_GENERATION_MODEL = 'deepseek-ai/DeepSeek-V4.1-Flash'
 export const REAL_MODEL_ENV = 'SILICONFLOW_GENERATION_MODEL'
+export const REAL_REASONING_ENV = 'SILICONFLOW_REASONING_OVERRIDE'
 export const REAL_EMBEDDING_MODEL = 'BAAI/bge-m3'
+export const REFUSED_ORIGIN = 'http://127.0.0.1:99'
 
-/** 与设置页新建的硅基流动模型同形：生成模型按预设的输出上限，检索模型用预设的 bge-m3 与默认切块。 */
 export function realModelProfiles(apiKey, generationModel = process.env[REAL_MODEL_ENV]?.trim() || REAL_GENERATION_MODEL) {
   const common = { provider: 'siliconflow', protocol: 'openai', baseUrl: REAL_BASE_URL, apiKey, temperature: 0.7 }
   return {
     generation: { ...common, id: 'realtest-generation', name: '真实测试生成模型', modelName: generationModel,
-      maxTokens: 16_384, purposes: ['generation'], reasoningOverride: 'auto' },
+      maxTokens: 16_384, purposes: ['generation'], reasoningOverride: process.env[REAL_REASONING_ENV]?.trim() || 'auto' },
     embedding: { ...common, id: 'realtest-embedding', name: '真实测试检索模型', modelName: REAL_EMBEDDING_MODEL,
       maxTokens: 0, purposes: ['embedding'], embeddingOptions: { chunkSize: 500, chunkOverlap: 50, batchSize: 50 } },
   }
 }
 
-/**
- * 主进程 fetch 的去向：pass 原样发出，fake 改道本机假服务，refuse 拒绝。
- * 源码会被送进 Electron 主进程重建，函数体不能引用外部变量。
- */
-export function fetchRoute(href, { fakePort, realOrigin }) {
+export function fetchRoute(href, { fakePort, realOrigin, refusedOrigin }) {
   const url = new URL(href)
   if (fakePort !== null && url.origin === `http://127.0.0.1:${fakePort}`) return 'pass'
   if (realOrigin !== null) return url.origin === realOrigin && url.pathname.startsWith('/v1/') ? 'pass' : 'refuse'
+  if (fakePort !== null && url.origin === refusedOrigin) return 'pass'
   if (fakePort !== null && url.origin === 'https://api.openai.com' && url.pathname.startsWith('/v1/')) return 'fake'
   return 'refuse'
 }
 
-/**
- * 包住主进程的 fetch：按 route 的去向放行、改道或拒绝，拒绝的源记进 sink.externalRequests。
- * 真实模式不跟随重定向，遇到 3xx 记下目标源并拒绝：模型输入与凭据只发往确认过的端点。
- * 源码会被送进 Electron 主进程重建，函数体不能引用外部变量。
- */
 export function guardFetch(originalFetch, route, policy, sink) {
   return async (input, options) => {
     const url = new URL(String(input instanceof Request ? input.url : input))
@@ -57,7 +49,47 @@ export function guardFetch(originalFetch, route, policy, sink) {
       record(String(error?.name ?? 'error'))
       throw error
     }
-    record(response.status)
+    if (response.status === 200) record(200)
+    else {
+      const ms = Date.now() - started
+      const secret = (new Headers(options?.headers ?? (input instanceof Request ? input.headers : undefined)).get('authorization') ?? '')
+        .replace(/^Bearer\s+/i, '')
+      const escaped = JSON.stringify(secret).slice(1, -1)
+      const forms = secret ? [...new Set([secret, escaped, escaped.replaceAll('/', '\\/')])] : []
+      const mask = text => forms.reduce((masked, form) => masked.split(form).join('[已遮蔽]'), text)
+      const headers = {}
+      for (const name of ['x-siliconcloud-trace-id', 'x-request-id', 'server', 'content-type', 'via', 'date']) {
+        const value = response.headers.get(name)
+        if (value !== null) headers[name] = mask(value)
+      }
+      const chunks = []
+      let size = 0
+      let timer
+      const reader = response.clone().body?.getReader()
+      const reading = (async () => {
+        while (reader && size < 300 + Math.max(0, ...forms.map(form => new TextEncoder().encode(form).length))) {
+          const { done, value } = await reader.read()
+          if (done) break
+          chunks.push(value)
+          size += value.length
+        }
+      })().catch(error => String(error?.name ?? 'error'))
+      const bodyError = await Promise.race([reading, new Promise(resolve => { timer = setTimeout(resolve, 2000, 'timeout') })])
+      clearTimeout(timer)
+      reader?.cancel().catch(() => {})
+      const bytes = new Uint8Array(size)
+      chunks.reduce((offset, chunk) => { bytes.set(chunk, offset); return offset + chunk.length }, 0)
+      const clip = (text, limit) => new TextDecoder().decode(new TextEncoder().encode(text).subarray(0, limit), { stream: true })
+      let bodyHead = clip(mask(new TextDecoder().decode(bytes, { stream: true })), 300)
+      let fragment = 0
+      for (const form of forms) {
+        for (let length = form.length - 1; length >= 4 && length > fragment; length--) {
+          if (bodyHead.endsWith(form.slice(0, length))) fragment = length
+        }
+      }
+      if (fragment) bodyHead = `${clip(bodyHead.slice(0, -fragment), 300 - new TextEncoder().encode('[已遮蔽]').length)}[已遮蔽]`
+      sink.modelRequests.push({ path: url.pathname, status: response.status, ms, headers, bodyHead, ...(bodyError ? { bodyError } : {}) })
+    }
     if ([301, 302, 303, 307, 308].includes(response.status)) {
       const location = response.headers.get('location')
       sink.externalRequests.push(location ? new URL(location, url).origin : `${url.origin}（重定向没有 Location）`)
@@ -67,7 +99,6 @@ export function guardFetch(originalFetch, route, policy, sink) {
   }
 }
 
-/** 模型请求日志的汇总：只有路径、状态与到响应头的毫秒数，没有请求内容。 */
 export function summarizeModelRequests(log) {
   const byPath = {}
   for (const entry of log) {
@@ -82,7 +113,6 @@ export function summarizeModelRequests(log) {
 
 const reasonOf = error => error?.code ?? error?.name ?? 'error'
 
-/** 目录下的全部文件。给了 problems 时，读不了的路径记进去并跳过，不抛。 */
 function filesUnder(target, problems = null) {
   try {
     const stat = fs.lstatSync(target)
@@ -96,23 +126,18 @@ function filesUnder(target, problems = null) {
   }
 }
 
-// 读不了的文件记为 null：与运行前的记录不同，算作本次改过，交给扫描去记下读不了的原因。
 const stamp = file => { try { const stat = fs.statSync(file); return `${stat.mtimeMs}:${stat.size}` } catch { return null } }
 
-// 产出目录可能是目录链接（如 Windows junction），lstat 看到的是链接本身；先解析到真实路径再遍历，免得当成空目录。
 const resolvedRoot = target => { try { return fs.realpathSync(target) } catch { return target } }
 
-/** 目录下各文件的修改时间与大小，运行前取一次，交给 changedFiles。 */
 export function fileStamps(target) {
   return new Map(filesUnder(resolvedRoot(target)).map(file => [file, stamp(file)]))
 }
 
-/** 运行后新建或改过的文件。事先就有且没动过的文件不归本次运行，不查也不删。遍历不了的路径记进 problems，由调用方判扫描不完整。 */
 export function changedFiles(target, before, problems = []) {
   return filesUnder(resolvedRoot(target), problems).filter(file => before.get(file) !== stamp(file))
 }
 
-/** 结果里出现 secret 就把它整体换成占位文字，redacted 标出来，由调用方判失败。 */
 export function redactSecret(value, secret) {
   const text = JSON.stringify(value)
   const escaped = JSON.stringify(secret).slice(1, -1)
@@ -120,7 +145,6 @@ export function redactSecret(value, secret) {
   return { value: JSON.parse(text.split(escaped).join('[已遮蔽]')), redacted: true }
 }
 
-/** targets（文件或目录）下逐字节含 secret 的文件。读不了的文件逐个记进 unreadable，其余照查；调用方据此判扫描不完整。 */
 export function filesContaining(targets, secret, read = fs.readFileSync) {
   if (!secret) throw new Error('要查找的密钥为空')
   const needle = Buffer.from(secret, 'utf8')
@@ -137,10 +161,6 @@ export function filesContaining(targets, secret, read = fs.readFileSync) {
   return { scanned: files.length, hits, unreadable }
 }
 
-/**
- * 驱动里所有删除都走这里：带有限重试，应对 Windows 上短暂占用的 EBUSY、EPERM（maxRetries 只在 recursive 为 true 时生效）。
- * 失败返回错误码，不抛：清理失败不能打断后面的结果写出与密钥扫描。
- */
 export function removePath(target) {
   try {
     fs.rmSync(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
@@ -148,7 +168,6 @@ export function removePath(target) {
   } catch (error) { return reasonOf(error) }
 }
 
-/** 应用把模型档案（含明文 Key）写在数据目录（含各代 generations/<id>/）的 models.json，写入时经同目录的临时文件。 */
 export function removeModelConfigs(canonical, remove = removePath) {
   const removed = []
   const failures = []

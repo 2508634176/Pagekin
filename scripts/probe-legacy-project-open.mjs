@@ -146,18 +146,19 @@ if (writeProof) {
 }
 
 const deadline = Date.now() + 20_000
-let page
+let page, lastListError
 while (Date.now() < deadline) {
   try {
-    const targets = await fetch(`http://127.0.0.1:${port}/json/list`).then(response => response.json())
+    const targets = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(Math.max(deadline - Date.now(), 0)) })
+      .then(response => response.json())
     page = targets.find(target => target.type === 'page' && target.webSocketDebuggerUrl)
     if (page) break
-  } catch {
-    // The legacy Electron debugger endpoint may not be ready yet.
+  } catch (error) {
+    lastListError = error
   }
   await new Promise(resolvePromise => setTimeout(resolvePromise, 100))
 }
-if (!page) throw new Error('Legacy Electron DevTools endpoint did not expose a renderer page')
+if (!page) throw new Error('Legacy Electron DevTools endpoint did not expose a renderer page', { cause: lastListError })
 if (rosterProof) {
   const current = listener()
   if (current?.pid !== processProof.pid || current.startedAt !== processProof.startedAt) throw new Error('Roster proof CDP listener changed before renderer connection')
@@ -165,7 +166,7 @@ if (rosterProof) {
 
 const socket = new WebSocket(page.webSocketDebuggerUrl)
 await new Promise((resolvePromise, rejectPromise) => {
-  const timer = setTimeout(() => rejectPromise(new Error('Timed out connecting to legacy renderer')), 10_000)
+  const timer = setTimeout(() => rejectPromise(new Error('Timed out connecting to legacy renderer')), Math.max(deadline - Date.now(), 0))
   socket.addEventListener('open', () => {
     clearTimeout(timer)
     resolvePromise()
@@ -175,6 +176,40 @@ await new Promise((resolvePromise, rejectPromise) => {
     rejectPromise(new Error('Could not connect to legacy renderer'))
   }, { once: true })
 })
+
+let requestId = 0
+function evaluate(params, timeoutMilliseconds, timeoutMessage) {
+  const id = ++requestId
+  return new Promise((resolvePromise, rejectPromise) => {
+    const onMessage = event => {
+      const message = JSON.parse(String(event.data))
+      if (message.id !== id) return
+      clearTimeout(timer)
+      socket.removeEventListener('message', onMessage)
+      resolvePromise(message)
+    }
+    const timer = setTimeout(() => rejectPromise(new Error(timeoutMessage)), timeoutMilliseconds)
+    socket.addEventListener('message', onMessage)
+    socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params }))
+  })
+}
+
+const rendererStateExpression = `({
+  url: location.href,
+  applicationPage: location.pathname.endsWith('/index.html'),
+  loaded: document.readyState === 'complete',
+  preloadApi: typeof window.velaAPI?.invoke === 'function',
+})`
+let rendererState, rendererError
+const notReadyMessage = () => `Legacy renderer did not finish loading the application page: ${JSON.stringify({ lastState: rendererState, lastError: rendererError?.message })}`
+while (!(rendererState?.applicationPage && rendererState.loaded && rendererState.preloadApi)) {
+  if (rendererState || rendererError) await new Promise(resolvePromise => setTimeout(resolvePromise, 100))
+  const remaining = deadline - Date.now()
+  if (remaining <= 0) throw new Error(notReadyMessage())
+  const { error, result } = await evaluate({ expression: rendererStateExpression, returnByValue: true }, remaining, notReadyMessage())
+  rendererError = error
+  rendererState = result?.result.value ?? rendererState
+}
 
 const draftContent = writeProof ? `A11_OLD_WRITER_${randomUUID()}` : null
 const globalProof = process.env.AI_NOVEL_V110_GLOBAL_PROOF === '1'
@@ -202,7 +237,7 @@ const draftWrite = writeProof ? `
     { chapterNumber: 43, version: 1, source: 'write', content, wordCount: content.length },
     ${JSON.stringify(resolve(projectPath))}, context)
   if (!created || !created.success || !Number.isInteger(created.id)) {
-    throw new Error(created && created.error ? created.error : 'legacy draft-create failed')
+    throw new Error(created?.failure?.code || 'legacy draft-create failed')
   }
   const readBack = await window.velaAPI.invoke('db:draft-get-full', created.id, ${JSON.stringify(resolve(projectPath))}, context)
   if (!readBack || readBack.id !== created.id || readBack.content !== content) {
@@ -271,7 +306,7 @@ const rosterWrite = rosterWriteProof ? `
     ],
   }, result.project.path, context)
   if (saved?.success !== true || saved.receipt?.operationId !== operationId || saved.receipt.idempotent !== false) {
-    throw new Error(saved?.error || 'legacy roster manual_edit did not return a fresh save receipt')
+    throw new Error(saved?.failure?.code || 'legacy roster manual_edit did not return a fresh save receipt')
   }
   const after = await window.velaAPI.invoke('db:character-roster-read', result.project.path, context)
   if (after?.status !== 'ready' || !Array.isArray(after.entries) || after.entries.length !== 2
@@ -367,28 +402,28 @@ const completeReader = completeWriteProof || completeReadProof ? `
 const completeWrite = completeWriteProof ? `
   const seed = ${JSON.stringify(completeSourceSeed)}
   const blueprintSaved = await window.velaAPI.invoke('db:blueprint-upsert', seed.blueprint, result.project.path, context)
-  if (blueprintSaved?.success !== true) throw new Error(blueprintSaved?.error || 'complete source blueprint save failed')
+  if (blueprintSaved?.success !== true) throw new Error(blueprintSaved?.failure?.code || 'complete source blueprint save failed')
   const first = await window.velaAPI.invoke('db:draft-create',
     { chapterNumber: 1, version: 1, source: 'write', content: seed.draft1, wordCount: seed.draft1.length }, result.project.path, context)
-  if (first?.success !== true || !Number.isInteger(first.id)) throw new Error(first?.error || 'complete source first draft save failed')
+  if (first?.success !== true || !Number.isInteger(first.id)) throw new Error(first?.failure?.code || 'complete source first draft save failed')
   const firstDraft = await window.velaAPI.invoke('db:draft-get-full', first.id, result.project.path, context)
   if (firstDraft?.content !== seed.draft1 || firstDraft.version !== 1) throw new Error('complete source first draft immediate read-back failed')
   const second = await window.velaAPI.invoke('db:draft-create',
     { chapterNumber: 1, version: 2, source: 'rewrite', content: seed.draft2, wordCount: seed.draft2.length }, result.project.path, context)
-  if (second?.success !== true || !Number.isInteger(second.id)) throw new Error(second?.error || 'complete source second draft save failed')
+  if (second?.success !== true || !Number.isInteger(second.id)) throw new Error(second?.failure?.code || 'complete source second draft save failed')
   const secondDraft = await window.velaAPI.invoke('db:draft-get-full', second.id, result.project.path, context)
   if (secondDraft?.content !== seed.draft2 || secondDraft.version !== 2) throw new Error('complete source second draft immediate read-back failed')
   const secondSource = { id: second.id, chapterNumber: 1, version: 2, status: secondDraft.status, content: seed.draft2 }
   const reviewSaved = await window.velaAPI.invoke('db:review-create',
     { baseDraftId: second.id, content: seed.review, expectedSource: secondSource }, result.project.path, context)
-  if (reviewSaved?.success !== true || !Number.isInteger(reviewSaved.id)) throw new Error(reviewSaved?.error || 'complete source review save failed')
+  if (reviewSaved?.success !== true || !Number.isInteger(reviewSaved.id)) throw new Error(reviewSaved?.failure?.code || 'complete source review save failed')
   const reviewed = await window.velaAPI.invoke('db:draft-update-status', second.id, 'reviewed', seed.draft2.length, result.project.path, context)
-  if (reviewed?.success !== true) throw new Error(reviewed?.error || 'complete source reviewed status save failed')
+  if (reviewed?.success !== true) throw new Error(reviewed?.failure?.code || 'complete source reviewed status save failed')
   const revisionSaved = await window.velaAPI.invoke('db:revision-create',
     { baseDraftId: second.id, revisionType: 'review-fix', reviewSourceId: reviewSaved.id,
       content: seed.revision, wordCount: seed.revision.length,
       expectedSource: { ...secondSource, status: 'reviewed' } }, result.project.path, context)
-  if (revisionSaved?.success !== true || !Number.isInteger(revisionSaved.id)) throw new Error(revisionSaved?.error || 'complete source revision save failed')
+  if (revisionSaved?.success !== true || !Number.isInteger(revisionSaved.id)) throw new Error(revisionSaved?.failure?.code || 'complete source revision save failed')
   const merged = await window.velaAPI.invoke('db:revision-merge', {
     revisionId: revisionSaved.id, targetDraftId: second.id, expectedDraftContent: seed.draft2,
     mergedContent: seed.revision, wordCount: seed.revision.length,
@@ -403,7 +438,7 @@ const completeWrite = completeWriteProof ? `
     content: seed.revision, contentRevision: 0,
   }, context)
   if (finalized?.success !== true || finalized.committed !== true || finalized.publicationStatus !== 'published'
-    || !finalized.finalizationId) throw new Error(finalized?.error || 'complete source finalization failed')
+    || !finalized.finalizationId) throw new Error(finalized?.failure?.code || 'complete source finalization failed')
   const updated = { ...result.project, novelConfig: { ...result.project.novelConfig, ...seed.config } }
   const configSaved = await window.velaAPI.invoke('project:save', result.project.id, updated, result.project.path, context)
   if (configSaved?.success !== true) throw new Error(configSaved?.error || 'complete source author config save failed')
@@ -438,9 +473,6 @@ const completeRead = completeReadProof ? `
   return { ...rosterEvidence, completeSource }
 ` : ''
 const expression = `(async () => {
-  if (!window.velaAPI || typeof window.velaAPI.invoke !== 'function') {
-    throw new Error('legacy preload API is unavailable')
-  }
   ${completeReader}
   ${globalRead}
   ${rosterCreate}
@@ -468,25 +500,7 @@ const expression = `(async () => {
   return { projectPath: result.project.path, projectName: result.project.name${globalProof ? ', globalSeedRead: true' : ''} }
 })()`
 
-const response = await new Promise((resolvePromise, rejectPromise) => {
-  const requestId = 1
-  const timer = setTimeout(() => rejectPromise(new Error('Legacy project:open IPC timed out')), 20_000)
-  socket.addEventListener('message', event => {
-    const message = JSON.parse(String(event.data))
-    if (message.id !== requestId) return
-    clearTimeout(timer)
-    resolvePromise(message)
-  })
-  socket.send(JSON.stringify({
-    id: requestId,
-    method: 'Runtime.evaluate',
-    params: {
-      expression,
-      awaitPromise: true,
-      returnByValue: true,
-    },
-  }))
-})
+const response = await evaluate({ expression, awaitPromise: true, returnByValue: true }, 20_000, 'Legacy project:open IPC timed out')
 socket.close()
 
 if (response.error) throw new Error(response.error.message || 'Legacy renderer evaluation failed')

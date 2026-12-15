@@ -1,22 +1,21 @@
 import { create, type StateCreator } from 'zustand'
 import { ipc } from '../services/ipc-client'
 import { copyLocale, localize, resolveInterfaceLocale, selectCopy, storedInterfaceLocale, translate, type LocalizedText, type MessageKey, type MessageParams } from '../i18n/core'
-import { displayedErrorMessage } from '../i18n/app-errors'
+import { authorErrorOr, displayedErrorMessage, resultFailure } from '../i18n/app-errors'
 import type { ErrorDisplayLocale, InterfaceLocale, Locale } from '../i18n/types'
 import type { GlobalConfig } from '../shared/ipc-channels'
+import { note, type Failure } from '../shared/failure'
 
 export interface LocaleDependencies {
   loadConfig: () => Promise<Partial<GlobalConfig>>
-  saveLocale: (locale: InterfaceLocale) => Promise<{ success: boolean; error?: string }>
+  saveLocale: (locale: InterfaceLocale) => Promise<{ success: boolean; failure?: Failure }>
   systemLocale: () => string | undefined
   setDocumentLanguage: (locale: InterfaceLocale) => void
   reportError?: (message: string, title: string) => void | Promise<void>
 }
 
 export interface LocaleState {
-  /** Language chosen for the interface, including languages that colocated copy does not have yet. */
   interfaceLocale: InterfaceLocale
-  /** 界面语言对应的文案语言（ja-JP 读 en-US），运行冻结的就是它。 */
   locale: Locale
   initialized: boolean
   init: () => Promise<void>
@@ -29,10 +28,6 @@ function localeFields(interfaceLocale: InterfaceLocale): Pick<LocaleState, 'inte
   return { interfaceLocale, locale: copyLocale(interfaceLocale) }
 }
 
-/**
- * Interface language in effect. Code that sets only `locale` (as tests do with setState) leaves
- * `interfaceLocale` behind; then `locale` wins, so the catalog and the colocated copy never disagree.
- */
 export function activeInterfaceLocale(state: Pick<LocaleState, 'interfaceLocale' | 'locale'>): ErrorDisplayLocale {
   return (copyLocale(state.interfaceLocale) === state.locale ? state.interfaceLocale : state.locale) as ErrorDisplayLocale
 }
@@ -64,13 +59,10 @@ function createLocaleSaveLedger(initiallySaved: InterfaceLocale) {
 export function createLocaleState(dependencies: LocaleDependencies): StateCreator<LocaleState> {
   return (set, get) => {
     const ledger = createLocaleSaveLedger(resolveInterfaceLocale(dependencies.systemLocale()))
-    // Components commonly select only `t` or `text`. Refreshing these reader
-    // identities with the locale makes those subscriptions reactive while the
-    // functions still resolve the latest locale when called from callbacks.
     const localeReaders = () => ({
       t: (key: MessageKey, params?: MessageParams) => translate(activeInterfaceLocale(get()), key, params),
-      text: (zhCNText: string, enUSText: string, jaJPTextOrParams?: string | MessageParams, params?: MessageParams) => (
-        selectCopy(activeInterfaceLocale(get()), zhCNText, enUSText, jaJPTextOrParams, params)
+      text: (zhCNText: string, enUSText: string, jaJPText: string, params?: MessageParams) => (
+        selectCopy(activeInterfaceLocale(get()), zhCNText, enUSText, jaJPText, params)
       ),
     })
 
@@ -92,7 +84,7 @@ export function createLocaleState(dependencies: LocaleDependencies): StateCreato
         dependencies.setDocumentLanguage(locale)
         try {
           const result = await dependencies.saveLocale(locale)
-          if (!result.success) throw new Error(result.error ?? 'Failed to persist locale')
+          if (!result.success) throw authorErrorOr(activeInterfaceLocale(get()), resultFailure(result), note('界面语言没能保存，请再试一次。', 'The interface language was not saved. Try again.', '表示言語を保存できませんでした。もう一度お試しください。'))
           ledger.succeeded(save, locale)
         } catch (error) {
           ledger.failed(error)
@@ -102,11 +94,10 @@ export function createLocaleState(dependencies: LocaleDependencies): StateCreato
         const { error, saved: fallback } = unsaved
         set({ ...localeFields(fallback), ...localeReaders() })
         dependencies.setDocumentLanguage(fallback)
-        const fallbackCopyLocale = copyLocale(fallback)
         const reason = displayedErrorMessage(activeInterfaceLocale(get()), error)
         await dependencies.reportError?.(
-          localize(fallbackCopyLocale, `语言设置保存失败：${reason}`, `Could not save the language setting: ${reason}`),
-          localize(fallbackCopyLocale, '语言设置保存失败', 'Could not save language setting'),
+          localize(fallback, `语言设置保存失败：${reason}`, `Could not save the language setting: ${reason}`, `言語設定を保存できませんでした：${reason}`),
+          localize(fallback, '语言设置保存失败', 'Could not save language setting', '言語設定を保存できませんでした'),
         )
       },
     }

@@ -66,12 +66,10 @@ const click = async (name: string | RegExp) => {
   await act(async () => target!.click())
 }
 const banner = () => host!.querySelector('[aria-label="待处理的角色建议"]')
-/** 纸墨对话框标题下的说明，也是对话框的无障碍描述。 */
 const dialogDescription = () => {
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')
   return dialog ? document.getElementById(dialog.getAttribute('aria-describedby') ?? '')?.textContent ?? null : null
 }
-/** 外发确认这一步作者读到的全文：发什么、发给哪个模型与端点、确认前不写名单。 */
 const fixtureConsent = [
   '粘贴和选中文件的全部文本会发到下面的模型端点，用来提取角色卡。提取后要你预览确认，才写入角色名单。',
   '',
@@ -86,7 +84,6 @@ async function render() {
 }
 
 beforeEach(async () => {
-  // 宿主 1200 宽；视口比它窄时焦点移到屏外按钮会滚动页面，滚动事件晚一帧到达时会关掉刚打开的菜单。
   await resizeViewport(1280, 960)
   pendingStates = []
   pendingDecisions = 0
@@ -156,6 +153,26 @@ describe('角色名单', () => {
     expect([foot.textContent, foot.title]).toEqual([count, count])
   })
 
+  it('日文界面的名单与档案用角色导入候选同一套日文角色名', async () => {
+    useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
+    await render()
+    const shown = (selector: string) => [...host!.querySelectorAll(selector)].map(node => node.textContent)
+    expect(shown('.cast-row-role')).toEqual(['主人公', '脇役'])
+    expect(shown('.cast-role-badge')).toEqual(['主人公'])
+  })
+
+  it('日文界面用日文显示名单页标题和档案中的状态字段', async () => {
+    useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
+    await render()
+    expect(host!.querySelector('.cast-page')?.getAttribute('aria-label')).toBe('登場人物一覧')
+    expect(host!.querySelector('[aria-label="Cast"]')).toBeNull()
+
+    await click('現在の状態')
+    const labels = [...host!.querySelectorAll('.cast-profile-body label')].map(label => label.textContent)
+    expect(labels).toContain('現在地／陣営')
+    expect(labels).not.toContain('Location / faction')
+  })
+
   it('英文名单页两个按钮不重叠，底栏人数与页码不折行', async () => {
     useLocaleStore.setState({ locale: 'en-US' })
     useCharacterStore.setState({ characters: [linzhou] })
@@ -171,7 +188,6 @@ describe('角色名单', () => {
     expect({ overlap, clipped, lines, footClipped }).toEqual({ overlap: false, clipped: [], lines: 1, footClipped: false })
   })
 
-  // 740 与 994 是 1024、1280 宽窗口里角色名单页实测的宽度，600 是 1280 宽窗口开着运行侧页时的宽度（#465）。
   const fitCases = (['en-US', 'zh-CN'] as const).flatMap(locale => [600, 740, 994].map(width => ({ locale, width })))
   it.each(fitCases)('$locale 界面、名单页 $width 宽：按钮不超出名单栏，定位下拉框放得下每个选项，档案首行的输入框都留得出写字的地方', async ({ locale, width }) => {
     useLocaleStore.setState({ locale })
@@ -182,7 +198,6 @@ describe('角色名单', () => {
     const overflowing = [...host!.querySelectorAll<HTMLElement>('.cast-roster-actions .pi-btn')]
       .filter(button => button.getBoundingClientRect().right > roster.right)
       .map(button => button.textContent)
-    // 原生下拉框的箭头画在内容区里：同样样式、只含这一个选项、按内容取宽的副本有多宽，选中它时就要多宽才放得下。
     const select = host!.querySelector<HTMLSelectElement>('.cast-select')!
     const clippedRoles = [...select.options].filter(option => {
       const probe = select.cloneNode(false) as HTMLSelectElement
@@ -193,7 +208,6 @@ describe('角色名单', () => {
       probe.remove()
       return needed > select.getBoundingClientRect().width
     }).map(option => option.textContent)
-    // 至少放得下三个汉字。
     const crampedInputs = [...host!.querySelectorAll<HTMLInputElement>('.cast-row-fields input')].filter(input => {
       const style = getComputedStyle(input)
       return input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) < 3 * parseFloat(style.fontSize)
@@ -258,7 +272,6 @@ describe('角色名单', () => {
     expect(banner()?.textContent).toContain('关键物品')
   })
 
-  /** Electron 把主进程的异常包成这样交给页面。 */
   const ipcError = (channel: string) => new Error(`Error invoking remote method '${channel}': Error: 项目会话已失效`)
 
   it('两份待处理列表都读取失败：标题写读取失败，说明可以重新读取，不露原始报错', async () => {
@@ -429,7 +442,6 @@ describe('角色名单', () => {
     expect(button('选择头像')).toBeTruthy()
   })
 
-  // 角色名单页宽：1024 宽窗口约 738px，1280 宽约 994px（窗口宽减去流程脊与边距）。
   const profileHeadCases = (['zh-CN', 'en-US'] as const).flatMap(locale => ([[1024, 738], [1280, 994]] as const)
     .flatMap(([windowWidth, pageWidth]) => [
       { locale, windowWidth, pageWidth, name: '林舟', expected: { clipped: false, wrapped: false } },
@@ -446,7 +458,6 @@ describe('角色名单', () => {
     const avatarBox = host!.querySelector<HTMLElement>('.cast-profile-avatar')!.getBoundingClientRect()
     const overlap = titleBox.left < saveBox.right && saveBox.left < titleBox.right && titleBox.top < saveBox.bottom && saveBox.top < titleBox.bottom
     const observed = { clipped: title.scrollWidth > title.clientWidth + 1, wrapped: saveBox.top >= titleBox.bottom }
-    // 名字总和头像在同一行，不会自己掉到头像下面。
     const besideAvatar = titleBox.top < avatarBox.bottom && titleBox.left >= avatarBox.right
     expect({ text: title.textContent, overlap, besideAvatar, ...('clipped' in expected ? observed : { wrapped: observed.wrapped }) })
       .toEqual({ text: name, overlap: false, besideAvatar: true, ...expected })
@@ -463,13 +474,11 @@ describe('角色名单', () => {
   })
 
   it('1024 宽窗口里的关系图谱：工具条与人物侧栏的控件都在图谱框里、点得到；宽时显示中心人物', async () => {
-    // 1024 宽窗口去掉流程脊与边距，角色名单页约 738px：名单 272，档案两侧各留 40，图谱框只剩约 385。
     host!.style.width = '738px'
     await render()
     await click('关系图谱')
     const graph = host!.querySelector<HTMLElement>('.cast-graph')!
     const controls = ['缩小关系图谱', '放大关系图谱', '适合视图', '重置图谱布局', '折叠人物侧栏', '搜索图谱人物', '下一页人物']
-    // 只看名单页自己的层：被裁掉的控件在那个点上不会出现，被页内元素盖住时最上面的是别人。别的用例留下的全局通知不算。
     const unreachable = () => controls.filter(label => {
       const control = graph.querySelector<HTMLElement>(`[aria-label="${label}"]`)
       if (!control) return true

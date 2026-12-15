@@ -24,6 +24,20 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+it.each([
+  ['http://192.168.1.20:11434', 'lan-key', 'http://192.168.1.20:11434/v1/embeddings'],
+  ['http://localhost:11434/', '', 'http://localhost:11434/v1/embeddings'],
+  ['http://192.168.1.20:8000/v1', 'lan-key', 'http://192.168.1.20:8000/v1/embeddings'],
+])('%s 的检索请求照旧带着填过的 Key，Ollama 根地址补 /v1', async (baseUrl, apiKey, requested) => {
+  const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<unknown>>(async () => successfulResponse({ data: [openAIEmbedding(0)] }))
+  vi.stubGlobal('fetch', fetchMock)
+
+  await embedOpenAI(['第一段'], { ...model, baseUrl, apiKey })
+
+  const [url, init] = fetchMock.mock.calls[0]!
+  expect([url, new Headers(init.headers).get('authorization')]).toEqual([requested, `Bearer ${apiKey}`.trim()])
+})
+
 describe('embedding batch response contract', () => {
   it('reports a bounded actionable error when OpenAI returns 2xx HTML instead of JSON', async () => {
     const bodyMarker = 'DO-NOT-EXPOSE-THIS-LONG-UPSTREAM-HTML-BODY'
@@ -154,7 +168,6 @@ describe('embedding batch response contract', () => {
       50,
     )).rejects.toThrow(/OpenAI Embedding 响应.*数量.*49.*50/)
 
-    // The later 51-item response cannot mask the first batch's missing item.
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 

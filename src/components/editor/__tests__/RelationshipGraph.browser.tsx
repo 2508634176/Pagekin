@@ -45,6 +45,7 @@ beforeEach(() => {
   translateCalls = vi.fn()
   scaleCalls = vi.fn()
   container = document.createElement('div')
+  container.className = 'paper-ink'
   document.body.append(container)
   root = createRoot(container)
 
@@ -80,7 +81,7 @@ beforeEach(() => {
 afterEach(async () => {
   await act(async () => root.unmount())
   container.remove()
-  document.documentElement.classList.remove('dark')
+  delete document.documentElement.dataset.theme
   useLocaleStore.setState(originalLocaleState)
   setActiveProjectSessionContext(null)
   delete window.aiNovelAPI
@@ -98,15 +99,14 @@ describe('RelationshipGraph readable theme text', () => {
   })
 
   it.each([
-    ['light', 'rgb(43, 42, 38)'],
-    ['dark', 'rgb(212, 212, 212)'],
+    ['light', 'rgb(23, 23, 26)'],
+    ['dark', 'rgb(230, 228, 223)'],
   ])('renders character names with the %s theme text semantic', async (theme, expectedTextColor) => {
-    container.className = theme
+    container.dataset.theme = theme
 
     await act(async () => root.render(
       <RelationshipGraph characters={[{
         characterId: 'id:' + '林墨', name: '林墨',
-        // 修复前该角色姓名固定使用 #54666E，在深色面板上测得的对比度低于 3:1。
         role: 'antagonist',
         relationships: '',
       }]} />,
@@ -123,10 +123,10 @@ describe('RelationshipGraph readable theme text', () => {
   })
 
   it.each([
-    ['light', '#6E6A5F'],
-    ['dark', '#A0A0A0'],
+    ['light', '#55555E'],
+    ['dark', '#A3A2AB'],
   ])('renders relationship labels with the readable %s secondary-text semantic', async (theme, expectedTextColor) => {
-    container.className = theme
+    container.dataset.theme = theme
 
     await act(async () => root.render(
       <RelationshipGraph characters={[
@@ -377,15 +377,15 @@ describe('RelationshipGraph readable theme text', () => {
     const canvas = container.querySelector('canvas')
     expect(canvas).not.toBeNull()
     expect(fillTextCalls.filter((call) => call.text === '林墨').at(-1)?.fillStyle)
-      .toBe('rgb(43, 42, 38)')
+      .toBe('rgb(23, 23, 26)')
 
     fillTextCalls = []
-    document.documentElement.classList.add('dark')
+    document.documentElement.dataset.theme = 'dark'
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 
     expect(container.querySelector('canvas')).toBe(canvas)
     expect(fillTextCalls.filter((call) => call.text === '林墨').at(-1)?.fillStyle)
-      .toBe('rgb(212, 212, 212)')
+      .toBe('rgb(230, 228, 223)')
   })
 
   it('redraws the mounted canvas when the paper-ink root switches theme inside the stage shell', async () => {
@@ -408,10 +408,10 @@ describe('RelationshipGraph readable theme text', () => {
     const canvas = container.querySelector('canvas')!
     const inkOf = (token: string) => getComputedStyle(canvas).getPropertyValue(token).trim()
     const lightName = getComputedStyle(canvas).color
-    const lightLabel = inkOf('--color-text-secondary')
+    const lightLabel = inkOf('--ink-2')
     expect(fillTextCalls.find((call) => call.text === '林墨')?.fillStyle).toBe(lightName)
     expect(fillTextCalls.find((call) => call.text === '共同追查')?.fillStyle).toBe(lightLabel)
-    expect(lightLabel).toBe(inkOf('--ink-2'))
+    expect(lightLabel).toBe('#55555E')
 
     await waitForAnimationFrames(125)
     fillTextCalls = []
@@ -419,7 +419,7 @@ describe('RelationshipGraph readable theme text', () => {
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
 
     const darkName = getComputedStyle(canvas).color
-    const darkLabel = inkOf('--color-text-secondary')
+    const darkLabel = inkOf('--ink-2')
     expect(darkName).not.toBe(lightName)
     expect(darkLabel).not.toBe(lightLabel)
     expect(container.querySelector('canvas')).toBe(canvas)

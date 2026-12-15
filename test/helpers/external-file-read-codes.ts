@@ -9,12 +9,9 @@ function codesIn(files: string[], pattern: RegExp): string[] {
   return [...codes].sort()
 }
 
-export function secureFileSystemCodes(): string[] {
-  const directory = path.resolve('electron/security')
-  const files = fs.readdirSync(directory)
-    .filter(name => /\.(ts|m|ps1)$/.test(name))
-    .map(name => path.join(directory, name))
-  return codesIn(files, /SECURE_FS_[A-Z0-9_]+/g)
+export function secureFileSystemCodes(files: readonly string[]): string[] {
+  const sources = files.filter(file => path.posix.dirname(file) === 'electron/security' && /\.(ts|m|cs|ps1)$/.test(file))
+  return codesIn([...sources, 'src/shared/file-helper.ts'].map(file => path.resolve(file)), /SECURE_FS_[A-Z0-9_]+/g)
 }
 
 export function externalFileGrantCodes(): string[] {
@@ -22,9 +19,13 @@ export function externalFileGrantCodes(): string[] {
 }
 
 export const READ_FAILURE_TEXT = {
-  SECURE_FS_INVALID_TEXT: '这个文件不是 UTF-8 编码的文本。请用文本编辑器另存为 UTF-8 后重新导入。',
-  SECURE_FS_FILE_TOO_LARGE: '这个文件太大，读不进来。请拆成几个小文件后重新导入。',
-  SECURE_FS_OPEN_FAILED: '系统不让打开这个文件。请把它复制到桌面等普通文件夹，再重新导入。',
+  SECURE_FS_INVALID_TEXT: '文件编码不对，请用文本编辑器另存为 UTF-8 再导入。',
+  SECURE_FS_FILE_TOO_LARGE: '文件超过 64 MB，请拆小后重新导入。',
+  SECURE_FS_OPEN_FAILED: '系统不让打开这个文件，请复制到桌面再导入。',
+  SECURE_FS_FILE_IN_USE: '这个文件正被别的程序占用。请关掉打开它的程序，再重新导入。',
+  SECURE_FS_HELPER_UNAVAILABLE: '作品还在。文件助手用不了，到杀毒软件恢复并信任，或重装书童。',
+  SECURE_FS_HELPER_UNAVAILABLE_MACOS: '作品还在。书童的文件助手用不了，请重新安装书童。',
+  SECURE_FS_HELPER_TIMEOUT: '文件助手没回应，操作可能没完成。作品还在，请重启书童。',
   generic: '无法读取所选文件；请重新选择后再试。',
 } as const
 

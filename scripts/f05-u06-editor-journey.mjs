@@ -13,6 +13,7 @@ import { assertEditorReceipt, checkEditorReceipt, isEditorEnvironmentInvalid,
 import * as chapterView from './redesign/pages/chapter-view.mjs'
 import * as stage from './redesign/pages/stage.mjs'
 import { documentStartKey, documentEndKey, redoKey } from './redesign/keys.mjs'
+import { installEditorInteractionProbe } from './f05-u06-editor-probe.mjs'
 
 const repository = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const performanceMode = process.argv.includes('--performance')
@@ -35,8 +36,6 @@ const option = name => {
   assert(index !== -1 && process.argv[index + 1] && !process.argv[index + 1].startsWith('--'), `--${name} is required`)
   return process.argv[index + 1]
 }
-// 纸墨外壳（RD-10）起，正文、输入法与性能三种模式都用同一组固定安装包参数；旧外壳时期写死的历史包与 U16 新构建回执链去掉。
-// 历史 Classic 基线测的是另一份旧源码打出的旧包，参数另算，不在这里。
 const packageOptions = ['package-dir', 'source-sha', 'exe-sha256', 'asar-sha256']
 assert(historicalClassicMode || packageOptions.every(name => process.argv.includes(`--${name}`)),
   'pass --package-dir <win-unpacked> --source-sha <sha> --exe-sha256 <hash> --asar-sha256 <hash>')
@@ -55,10 +54,11 @@ const asarPath = packageDir && path.join(packageDir, 'resources', 'app.asar')
 const testedSha = historicalClassicMode ? null : option('source-sha')
 const expectedExe = historicalClassicMode ? null : option('exe-sha256')
 const expectedAsar = historicalClassicMode ? null : option('asar-sha256')
-/** 纸墨正文单章视图里的 CodeMirror。 */
 const PROSE_EDITOR = '.stage-ch-prose .cm-content[contenteditable="true"]'
 const scriptPath = fileURLToPath(import.meta.url)
+const probePath = fileURLToPath(new URL('./f05-u06-editor-probe.mjs', import.meta.url))
 const fileHash = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex')
+const driverHash = () => createHash('sha256').update(fs.readFileSync(scriptPath)).update('\0').update(fs.readFileSync(probePath)).digest('hex')
 const git = (...args) => execFileSync('git', args, { cwd: repository, encoding: 'utf8' }).trim()
 const Database = createRequire(import.meta.url)('better-sqlite3')
 const runId = randomUUID()
@@ -86,7 +86,6 @@ const storedBody = (projectPath, draftId, historicalClassic = false) => {
 }
 
 const productInputs = ['src', 'electron', 'public', 'build', 'package.json', 'pnpm-lock.yaml', 'vite.config.ts', 'tsconfig.json', 'electron-builder.json5']
-/** 安装包来源：两个哈希对得上，打包之后产品输入没有再改（提交与工作区都算，用例目录除外）。 */
 function verifyFixedPackage() {
   assert.equal(git('rev-parse', `${testedSha}^{commit}`), testedSha, 'package source SHA is unavailable')
   assert.equal(fileHash(executablePath), expectedExe, 'executable hash changed')
@@ -111,7 +110,6 @@ async function launch() {
   return { app, page }
 }
 
-/** 从书房打开作品，再从流程脊打开第 1 章，返回纸墨纸面上的正文编辑区。 */
 async function openChapterOne(page, name) {
   await stage.dismissMigrationNotice(page)
   await stage.showLibrary(page)
@@ -122,7 +120,6 @@ async function openChapterOne(page, name) {
   await body.waitFor({ state: 'visible' })
   return body
 }
-/** 章节头的版本按钮写着「草稿 v1 · N 字」；字数随正文实时更新。 */
 const wordCount = (page, units) => chapterView.view(page).getByRole('button', { name: `本章版本：草稿 v1 · ${units} 字`, exact: true })
 
 async function quit(app) {
@@ -249,115 +246,7 @@ async function measureEditorAction(page, action, editorSelector = PROSE_EDITOR, 
 }
 
 async function measureEditorInteractionV2(page, action, expectedDocument, editorSelector = PROSE_EDITOR, diagnostic = false, cpuProfileTitle = null) {
-  await page.evaluate(({ action, expectedDocument, editorSelector, diagnostic, cpuProfileTitle }) => {
-    const editor = document.querySelector(editorSelector)
-    if (!editor) throw new Error('PERF_EDITOR_MISSING')
-    const view = editor.cmTile?.root?.view
-    if (!view?.state?.doc || !view.state.selection?.main) throw new Error('PERF_EDITOR_STATE_UNAVAILABLE')
-    const firstLine = () => {
-      const line = editor.querySelector('.cm-line')?.cloneNode(true)
-      line?.querySelector('.cm-lp-paperhead')?.remove()
-      return line?.textContent ?? ''
-    }
-    const before = view.state.selection.main
-    const nativeSelection = window.getSelection()
-    if (!document.hasFocus()) throw new Error('PERF_WINDOW_NOT_FOCUSED')
-    if (view.state.doc.toString() !== expectedDocument || before.anchor !== 0 || before.head !== 0 || nativeSelection?.toString()) {
-      throw new Error('PERF_PRESTATE_MISMATCH')
-    }
-    let settle, fail
-    window.__u06EditorProbe = new Promise((resolve, reject) => { settle = resolve; fail = reject })
-    const longTasks = []
-    const observer = PerformanceObserver.supportedEntryTypes.includes('longtask')
-      ? new PerformanceObserver(list => longTasks.push(...list.getEntries())) : null
-    observer?.observe({ entryTypes: ['longtask'] })
-    let start = null
-    let firstVisibleAt = null
-    let frameChecks = 0
-    let profileStarted = false
-    const eventType = action === 'input' ? 'beforeinput' : 'keydown'
-    const terminal = () => {
-      const selection = view.state.selection.main
-      const browserSelection = window.getSelection()
-      const documentMatches = action === 'input'
-        ? view.state.doc.toString() === `测${expectedDocument}`
-        : view.state.doc.toString() === expectedDocument
-      const caretOrSelectionMatches = action === 'input'
-        ? selection.anchor === 1 && selection.head === 1 && !!browserSelection?.isCollapsed
-        : selection.anchor === 0 && selection.head === 1 && view.state.sliceDoc(0, 1) === '春' && browserSelection?.toString() === '春'
-      const line = editor.querySelector('.cm-line')
-      const lineText = firstLine()
-      const editorRect = editor.getBoundingClientRect()
-      const lineRect = line?.getBoundingClientRect()
-      const browserRange = browserSelection?.rangeCount ? browserSelection.getRangeAt(0) : null
-      const rangeRect = browserRange?.getBoundingClientRect()
-      let nativeAnchor = null, nativeHead = null, nativeRangeStart = null, nativeRangeEnd = null
-      if (browserSelection?.anchorNode && browserSelection.focusNode) {
-        try {
-          nativeAnchor = view.posAtDOM(browserSelection.anchorNode, browserSelection.anchorOffset)
-          nativeHead = view.posAtDOM(browserSelection.focusNode, browserSelection.focusOffset)
-          if (browserRange) {
-            nativeRangeStart = view.posAtDOM(browserRange.startContainer, browserRange.startOffset)
-            nativeRangeEnd = view.posAtDOM(browserRange.endContainer, browserRange.endOffset)
-          }
-        } catch { /* an unmappable native selection is a failed terminal state */ }
-      }
-      const focused = document.hasFocus()
-      const visible = document.visibilityState === 'visible'
-      const editorStyle = getComputedStyle(editor)
-      const lineInViewport = !!lineRect && lineRect.top < innerHeight && lineRect.bottom > 0 && lineRect.left < innerWidth && lineRect.right > 0
-      const visibleDomMatches = visible && editorStyle.visibility !== 'hidden' && Number(editorStyle.opacity) > 0 &&
-        editorRect.width > 0 && editorRect.height > 0 && lineInViewport && lineRect.width > 0 && lineRect.height > 0 &&
-        (action === 'input' ? lineText.startsWith('测') : lineText.startsWith('春') && !!rangeRect && rangeRect.height > 0)
-      return { documentMatches, caretOrSelectionMatches, visibleDomMatches, secondRaf:true, nativeAnchor, nativeHead,
-        nativeRangeStart, nativeRangeEnd, focused, visible,
-        documentLength: view.state.doc.length, anchor: selection.anchor, head: selection.head, visiblePrefix: lineText.slice(0, 8) }
-    }
-    const finish = (error, end, observation) => {
-      clearTimeout(timeout)
-      document.removeEventListener(eventType, onEvent, true)
-      if (observer) {
-        longTasks.push(...observer.takeRecords())
-        observer.disconnect()
-      }
-      if (error && profileStarted) console.profileEnd(cpuProfileTitle)
-      if (error) fail(error)
-      else settle({ elapsedMs: end - start, longTasksMs: longTasks.filter(entry =>
-        entry.startTime <= end && entry.startTime + entry.duration >= start).map(entry => entry.duration),
-        trusted: true, eventType, observation,
-        ...(diagnostic ? { phase: action === 'input' ? { totalMs: end - start,
-          beforeInputToVisibleFrameMs: firstVisibleAt - start,
-          visibleFrameToNextFrameMs: end - firstVisibleAt, frameChecks } : { totalMs: end - start,
-          eventToFirstVisibleRafMs: firstVisibleAt - start,
-          firstVisibleToNextRafMs: end - firstVisibleAt, frameChecks } } : {}) })
-    }
-    const nextFrame = () => requestAnimationFrame(() => {
-      if (diagnostic) frameChecks++
-      const observed = terminal()
-      if (!observed.focused || !observed.visible) return finish(new Error('PERF_WINDOW_NOT_FOCUSED_AFTER_EVENT'))
-      if (!observed.documentMatches || !observed.caretOrSelectionMatches || !observed.visibleDomMatches) return nextFrame()
-      if (diagnostic) firstVisibleAt = performance.now()
-      if (profileStarted) { console.profileEnd(cpuProfileTitle); profileStarted = false }
-      requestAnimationFrame(() => {
-        const finalState = terminal()
-        if (!finalState.focused || !finalState.visible) return finish(new Error('PERF_WINDOW_NOT_FOCUSED_AFTER_EVENT'))
-        if (!finalState.documentMatches || !finalState.caretOrSelectionMatches || !finalState.visibleDomMatches) return nextFrame()
-        finish(null, performance.now(), { eventCapturedInRenderer:true, trustedEvent:true, targetIsEditor:true,
-          capturePhase:true, preStateMatched:true, terminal:finalState })
-      })
-    })
-    const onEvent = event => {
-      const expectedEvent = action === 'input' ? event.type === 'beforeinput' && event.data === '测' && event.inputType === 'insertText'
-        : event.type === 'keydown' && event.key === 'ArrowRight' && event.shiftKey
-      if (start !== null || !event.isTrusted || !editor.contains(event.target) || !expectedEvent) return
-      start = performance.now()
-      if (cpuProfileTitle) { console.profile(cpuProfileTitle); profileStarted = true }
-      nextFrame()
-    }
-    const timeout = setTimeout(() => finish(new Error(start === null ? `PERF_${action.toUpperCase()}_EVENT_NOT_CAPTURED`
-      : `PERF_${action.toUpperCase()}_TERMINAL_STATE_TIMEOUT`)), 10_000)
-    document.addEventListener(eventType, onEvent, true)
-  }, { action, expectedDocument, editorSelector, diagnostic, cpuProfileTitle })
+  await page.evaluate(installEditorInteractionProbe, { action, expectedDocument, editorSelector, diagnostic, cpuProfileTitle })
   if (action === 'input') await page.keyboard.insertText('测')
   else await page.keyboard.press('Shift+ArrowRight')
   const result = await page.evaluate(() => window.__u06EditorProbe)
@@ -474,7 +363,7 @@ async function performanceMain() {
       assert.equal(previous.artifact.executableSha256, expectedExe)
       assert.equal(previous.artifact.asarSha256, expectedAsar)
       assert.equal(previous.testedSha, testedSha)
-      assert.equal(previous.driver.sha256, fileHash(scriptPath), 'driver changed since invalid sample')
+      assert.equal(previous.driver.sha256, driverHash(), 'driver changed since invalid sample')
     }
     const launched = await launch()
     app = launched.app
@@ -493,7 +382,7 @@ async function performanceMain() {
       const context = { projectId: created.projectId, projectPath: created.projectPath, leaseId: opened.project.sessionLease }
       const draft = await invoke(page, 'db:draft-create', { chapterNumber: 1, version: 1, source: 'write',
         content: body, wordCount: units }, created.projectPath, context)
-      assert.equal(draft.success, true, draft.error)
+      assert.equal(draft.success, true, draft.failure?.code)
       const draftId = draft.id ?? draft.draft?.id
       assert(Number.isInteger(draftId))
       assert.equal(storedBody(created.projectPath, draftId), body)
@@ -548,7 +437,7 @@ async function performanceMain() {
       assert.equal(fontLoaded, true, 'default writing font LXGW WenKai not loaded')
       if (previous) assert.equal(font, previous.environment.font)
       if (!measurementConditions) {
-        measurementConditions = { protocolId:protocol.protocolId, testedSha, driverSha256:fileHash(scriptPath),
+        measurementConditions = { protocolId:protocol.protocolId, testedSha, driverSha256:driverHash(),
           executableSha256:expectedExe, asarSha256:expectedAsar, window:environment.window, display:environment.display, font, fontLoaded }
         if (previous) {
           const sameConditions = JSON.stringify(previous.measurementConditions) === JSON.stringify(measurementConditions)
@@ -619,12 +508,14 @@ async function performanceMain() {
       await cpuProfiler?.session?.detach()
       assert.equal(createHash('sha256').update(storedBody(fixtures[units].projectPath, fixtures[units].draftId)).digest('hex'),
         fixtures[units].bodySha256, 'unsaved measurements changed SQLite')
-      // 撤销把正文改回原样；顶栏仍写「未保存」时按 Ctrl S 保存，保存后正文与夹具逐字相同。
       if (await stage.saveStatus(page).filter({ hasText: /^未保存$/ }).count() > 0) await stage.saveProse(page)
       await stage.saveStatus(page).filter({ hasText: /^已保存$/ }).waitFor({ state: 'visible' })
       assert.equal(createHash('sha256').update(storedBody(fixtures[units].projectPath, fixtures[units].draftId)).digest('hex'),
         fixtures[units].bodySha256, 'post-measurement save changed the fixed fixture')
       await stage.showLibrary(page)
+    }
+    if (measurementConditions) {
+      assert.equal(driverHash(), measurementConditions.driverSha256, 'driver changed during measurement')
     }
     if (!phaseDiagnostic) {
       const sameConditions = !!previous && JSON.stringify(previous.measurementConditions) === JSON.stringify(measurementConditions)
@@ -658,7 +549,7 @@ async function performanceMain() {
       packageProvenance, shell: 'stage', executionHead: git('rev-parse', 'HEAD'),
       measurement: 'trusted beforeinput handler to first rAF with visible .cm-line text to next rAF; DOM check, not painted pixels',
       artifact: { executablePath, executableSha256: fileHash(executablePath), asarPath, asarSha256: fileHash(asarPath) },
-      driver: { path: scriptPath, sha256: fileHash(scriptPath) }, profile: { ...profile, scratch },
+      driver: { path: scriptPath, sha256: measurementConditions?.driverSha256 ?? driverHash() }, profile: { ...profile, scratch },
       fixtures, environment, phaseSamples, cpuProfiles, failure, exit } : {
       outcome: failure ? (invalidReason ? 'INVALID' : 'FAIL') : environment.checker?.ok ? 'PASS' : 'FAIL',
       qualification: 'F05_U06_EDITOR_INTERACTION_V2_RESPONSIVENESS',
@@ -669,7 +560,7 @@ async function performanceMain() {
       sourceDirty: git('status', '--porcelain').split('\n').filter(Boolean),
       measurementConditions, invalidReason,
       artifact: { executablePath, executableSha256: fileHash(executablePath), asarPath, asarSha256: fileHash(asarPath) },
-      driver: { path: scriptPath, sha256: fileHash(scriptPath) }, profile: { ...profile, scratch },
+      driver: { path: scriptPath, sha256: measurementConditions?.driverSha256 ?? driverHash() }, profile: { ...profile, scratch },
       measurement: 'trusted user input at renderer capture to full document and caret or selection plus visible DOM state after the second rAF; conservative readiness proxy, not painted pixels',
       fixtures, environment, samples, sampleAttempts, activeSample:currentSample, steps, unverifiedActions: ['U06.A03'], failure, exit }
     const receiptPath = path.join(receiptDir, phaseDiagnostic ? 'phase-diagnostic-receipt.json' : 'receipt.json')
@@ -747,7 +638,7 @@ async function historicalClassicMain() {
     assert.match(asarSha256, /^[0-9a-f]{64}$/)
     assert.equal(fileHash(historicalExe), executableSha256, 'historical executable hash mismatch')
     assert.equal(fileHash(historicalAsar), asarSha256, 'historical asar hash mismatch')
-    assert.equal(fileHash(scriptPath), driverSha256, 'U06 driver hash mismatch')
+    assert.equal(driverHash(), driverSha256, 'U06 driver hash mismatch')
     environment.protocolSha256 = fileHash(protocolPath)
     environment.host = { computerName: process.env.COMPUTERNAME ?? null, platform: process.platform,
       arch: process.arch, node: process.version }
@@ -769,7 +660,7 @@ async function historicalClassicMain() {
       const context = { projectId: opened.project.id, projectPath: opened.project.path, leaseId: opened.project.sessionLease }
       const draft = await invokeClassic(page, 'db:draft-create', { chapterNumber: 1, version: 1, source: 'write',
         content: body, wordCount: units }, created.projectPath, context)
-      assert.equal(draft.success, true, draft.error)
+      assert.equal(draft.success, true, draft.failure?.code)
       const draftId = draft.id ?? draft.draft?.id
       assert(Number.isInteger(draftId))
       assert.equal(storedBody(created.projectPath, draftId, true), body)
@@ -889,7 +780,7 @@ async function historicalClassicMain() {
     assertSourceClean()
     assert.equal(fileHash(historicalExe), executableSha256, 'historical executable changed during measurement')
     assert.equal(fileHash(historicalAsar), asarSha256, 'historical asar changed during measurement')
-    assert.equal(fileHash(scriptPath), driverSha256, 'U06 driver changed during measurement')
+    assert.equal(driverHash(), driverSha256, 'U06 driver changed during measurement')
     environment.measuredUntil = new Date().toISOString()
   } catch (error) {
     failure = { step: currentStep, name: error?.name, message: error?.message }
@@ -904,7 +795,7 @@ async function historicalClassicMain() {
       artifact: { executablePath: historicalExe, executableSha256: fs.existsSync(historicalExe) ? fileHash(historicalExe) : null,
         expectedExecutableSha256: executableSha256, asarPath: historicalAsar,
         asarSha256: fs.existsSync(historicalAsar) ? fileHash(historicalAsar) : null, expectedAsarSha256: asarSha256 },
-      driver: { path: scriptPath, sha256: fileHash(scriptPath), expectedSha256: driverSha256 },
+      driver: { path: scriptPath, sha256: driverHash(), expectedSha256: driverSha256 },
       protocol: { id: protocol.id, sha256: fileHash(protocolPath) }, profile: { ...profile, scratch }, fixtures, environment,
       pairedSelectionSamples, failure, exit } : selectionDiagnostic ? { outcome: failure ? 'FAIL' : 'DIAGNOSTIC_ONLY', qualification: 'DIAGNOSTIC_ONLY',
       checker: 'NOT_RUN', sampleUse: 'NOT_ELIGIBLE_FOR_EDITOR_GATE',
@@ -914,7 +805,7 @@ async function historicalClassicMain() {
       artifact: { executablePath: historicalExe, executableSha256: fs.existsSync(historicalExe) ? fileHash(historicalExe) : null,
         expectedExecutableSha256: executableSha256, asarPath: historicalAsar,
         asarSha256: fs.existsSync(historicalAsar) ? fileHash(historicalAsar) : null, expectedAsarSha256: asarSha256 },
-      driver: { path: scriptPath, sha256: fileHash(scriptPath), expectedSha256: driverSha256 },
+      driver: { path: scriptPath, sha256: driverHash(), expectedSha256: driverSha256 },
       protocol: { id: protocol.id, sha256: fileHash(protocolPath) }, profile: { ...profile, scratch }, fixtures, environment,
       selectionSamples, failure, exit } : phaseDiagnostic ? { outcome: failure ? 'FAIL' : 'DIAGNOSTIC_ONLY', qualification: 'DIAGNOSTIC_ONLY',
       checker: 'NOT_RUN', sampleUse: 'NOT_ELIGIBLE_FOR_EDITOR_GATE',
@@ -924,7 +815,7 @@ async function historicalClassicMain() {
       artifact: { executablePath: historicalExe, executableSha256: fs.existsSync(historicalExe) ? fileHash(historicalExe) : null,
         expectedExecutableSha256: executableSha256, asarPath: historicalAsar,
         asarSha256: fs.existsSync(historicalAsar) ? fileHash(historicalAsar) : null, expectedAsarSha256: asarSha256 },
-      driver: { path: scriptPath, sha256: fileHash(scriptPath), expectedSha256: driverSha256 },
+      driver: { path: scriptPath, sha256: driverHash(), expectedSha256: driverSha256 },
       protocol: { id: protocol.id, sha256: fileHash(protocolPath) }, profile: { ...profile, scratch }, fixtures, environment,
       phaseSamples, cpuProfiles, failure, exit } : { outcome: failure ? 'FAIL' : 'PARTIAL', qualification: 'HISTORICAL_CLASSIC_BASELINE_CANDIDATE_ONLY',
       relativeGate: 'NOT_EVALUATED', source: { root: sourceRoot, testedSha: sourceSha,
@@ -932,7 +823,7 @@ async function historicalClassicMain() {
       candidateExecutionHead: git('rev-parse', 'HEAD'), artifact: { executablePath: historicalExe,
         executableSha256: fs.existsSync(historicalExe) ? fileHash(historicalExe) : null, expectedExecutableSha256: executableSha256,
         asarPath: historicalAsar, asarSha256: fs.existsSync(historicalAsar) ? fileHash(historicalAsar) : null,
-        expectedAsarSha256: asarSha256 }, driver: { path: scriptPath, sha256: fileHash(scriptPath), expectedSha256: driverSha256 },
+        expectedAsarSha256: asarSha256 }, driver: { path: scriptPath, sha256: driverHash(), expectedSha256: driverSha256 },
       protocol: { id: protocol.id, sha256: fileHash(protocolPath) }, profile: { ...profile, scratch }, fixtures, environment,
       samples, failure, exit }
     const receiptPath = path.join(receiptDir, pairedSelectionDiagnostic ? 'paired-selection-diagnostic-receipt.json' : selectionDiagnostic ? 'selection-diagnostic-receipt.json' : phaseDiagnostic ? 'phase-diagnostic-receipt.json' : 'receipt.json')
@@ -972,7 +863,7 @@ async function imeMain() {
     const context = { projectId: created.projectId, projectPath, leaseId: opened.project.sessionLease }
     const draft = await invoke(page, 'db:draft-create', { chapterNumber: 1, version: 1, source: 'write',
       content: imeFixtureBody, wordCount: 13 }, projectPath, context)
-    assert.equal(draft.success, true, draft.error)
+    assert.equal(draft.success, true, draft.failure?.code)
     draftId = draft.id ?? draft.draft?.id
     assert(Number.isInteger(draftId))
     assert.equal(storedBody(projectPath, draftId), imeFixtureBody)
@@ -1033,7 +924,7 @@ async function imeMain() {
       testedSha, packageProvenance, shell: 'stage', executionHead: git('rev-parse', 'HEAD'), changedPaths: git('diff', '--name-only', `${testedSha}..HEAD`).split('\n').filter(Boolean),
       sourceDirty: git('status', '--porcelain').split('\n').filter(Boolean),
       artifact: { executablePath, executableSha256: fileHash(executablePath), asarPath, asarSha256: fileHash(asarPath) },
-      driver: { path: scriptPath, sha256: fileHash(scriptPath) }, profile: { ...profile, scratch }, projectPath, draftId,
+      driver: { path: scriptPath, sha256: driverHash() }, profile: { ...profile, scratch }, projectPath, draftId,
       inputMethod: '@oai/sky target-window OS key presses for IME, selection, undo, redo and save; Playwright only fixture, navigation and readback',
       events, steps, unverifiedActions: [...(steps.some(step => step.actionId === 'U06.A03' && step.stepId === 'os-ime-save') ? [] : ['U06.A03']), 'U06.A08', 'U06.A09'], failure, exit }
     fs.writeFileSync(path.join(receiptDir, 'receipt.json'), JSON.stringify(receipt, null, 2))
@@ -1066,10 +957,10 @@ async function main() {
     const context = { projectId: created.projectId, projectPath, leaseId: opened.project.sessionLease }
     const blueprint = await invoke(page, 'db:blueprint-upsert', { chapterNumber: 1, title: '雨夜', role: '发展',
       purpose: '前往旧港', keyEvents: '发现灯火', characters: [] }, projectPath, context)
-    assert.equal(blueprint.success, true, blueprint.error)
+    assert.equal(blueprint.success, true, blueprint.failure?.code)
     const draft = await invoke(page, 'db:draft-create', { chapterNumber: 1, version: 1, source: 'write',
       content: fixtureBody, wordCount: 13 }, projectPath, context)
-    assert.equal(draft.success, true, draft.error)
+    assert.equal(draft.success, true, draft.failure?.code)
     draftId = draft.id ?? draft.draft?.id
     assert(Number.isInteger(draftId))
     exit = await quit(app)
@@ -1094,7 +985,6 @@ async function main() {
     pass('live-markdown-preview', 'U06.A01', 'the stage chapter CodeMirror rendered newly typed Markdown emphasis before saving')
 
     currentStep = 'U06.A02'
-    // 纸墨外壳的纸面头是章节头：章号与蓝图标题在正文之上；画板的纸面正文没有首字下沉，首字与正文同样大小。
     assert.equal(await chapterView.title(page).innerText(), '雨夜')
     const numeral = chapterView.view(page).locator('.stage-ch-numeral')
     assert.equal(await numeral.innerText(), '1')
@@ -1145,7 +1035,6 @@ async function main() {
     const proseFont = () => page.locator('.stage-ch-prose .cm-scroller').evaluate(element => getComputedStyle(element).fontFamily)
     const defaultFont = await proseFont()
     assert.match(defaultFont, /LXGW WenKai/, 'default writing font is not LXGW WenKai')
-    // 写作字体在设置的「外观」页；设置是外壳里的一页，返回作品后这一章与未保存的改动都还在。
     await stage.openSettings(page)
     await stage.showSettingsPage(page, '外观')
     await stage.root(page).getByLabel('写作字体', { exact: true }).selectOption('noto-serif-sc')
@@ -1182,7 +1071,7 @@ async function main() {
       testedSha, packageProvenance, shell: 'stage', executionHead: git('rev-parse', 'HEAD'), changedPaths: git('diff', '--name-only', `${testedSha}..HEAD`).split('\n').filter(Boolean),
       sourceDirty: git('status', '--porcelain').split('\n').filter(Boolean),
       artifact: { executablePath, executableSha256: fileHash(executablePath), asarPath, asarSha256: fileHash(asarPath) },
-      driver: { path: scriptPath, sha256: fileHash(scriptPath) }, profile: { ...profile, scratch }, projectPath, draftId,
+      driver: { path: scriptPath, sha256: driverHash() }, profile: { ...profile, scratch }, projectPath, draftId,
       steps, unverifiedActions: ['U06.A03', 'U06.A08', 'U06.A09'], failure, exit }
     fs.writeFileSync(path.join(receiptDir, 'receipt.json'), JSON.stringify(receipt, null, 2))
     process.stdout.write(`${path.join(receiptDir, 'receipt.json')}\n`)

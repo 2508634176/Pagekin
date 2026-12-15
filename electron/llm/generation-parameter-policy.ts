@@ -9,7 +9,6 @@ import type {
 } from '../../src/shared/reasoning-types'
 
 export interface ResolvedGenerationParameters {
-  /** `undefined` means the provider must omit this request field. */
   temperature: number | undefined
   maxTokens: number
   responseFormat?: { type: 'json_object' | 'text' }
@@ -29,7 +28,6 @@ const KIMI_FIXED_TEMPERATURE_MODEL_PREFIXES = [
   'kimi-k2.5',
 ]
 
-// 这些模型对非默认 temperature/top_p/top_k 回 400（官方 Thinking 文档「Sampling parameters」一节）。
 const CLAUDE_NO_SAMPLING_MODEL_PREFIXES = [
   'claude-fable-5',
   'claude-mythos',
@@ -66,11 +64,6 @@ function positiveInteger(value: unknown): number | null {
     : null
 }
 
-/**
- * Separates verified provider capability from user operational limits. The S07
- * planner may narrow a verified limit with the latter, but never treats a large
- * user-entered number as proof that an endpoint can serve it.
- */
 export function resolveGenerationCapabilityConstraints(
   model: ModelProfile,
 ): TaskBudgetCapabilityConstraints {
@@ -89,11 +82,6 @@ export function resolveGenerationCapabilityConstraints(
   })
 }
 
-/**
- * Resolves the effective provider request parameters from one model profile.
- * Model-profile temperature is the only user-visible sampling input; callers
- * may select workflow features and output budget but cannot override it.
- */
 export function resolveGenerationParameters(
   model: ModelProfile,
   request: GenerationParameterRequest,
@@ -118,7 +106,6 @@ export function resolveGenerationParameters(
 
   return {
     temperature: usesFixedKimiTemperature || rejectsSampling ? undefined
-      // Anthropic Messages 的 temperature 文档范围是 0–1，设置页允许到 2。
       : model.protocol === 'anthropic' ? Math.min(model.temperature, 1) : model.temperature,
     maxTokens: Math.min(request.maxTokens ?? Infinity, limits.userMaxOutputTokens ?? Infinity,
       limits.modelMaxOutputTokens ?? Infinity),

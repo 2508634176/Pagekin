@@ -9,7 +9,6 @@ import type { GenerationAuthorInput } from '../../src/shared/generation-owner-co
 import type { SafeGenerationModelReceipt } from './generation-source-binding'
 import { GenerationRunRepository, textHash } from '../repositories/generation-run-repository'
 
-/** 坏 JSON 报合同码 FINALIZED_CHARACTER_UPDATES_INVALID，后处理面板据此给出说明；其他错误原样抛出。 */
 function parseCharacterArtifact(text: string, context: FinalizedCharacterContext) {
   try { return parseFinalizedCharacterStateResponse(text, context) } catch (error) {
     if (error instanceof SyntaxError) throw new Error('FINALIZED_CHARACTER_UPDATES_INVALID')
@@ -17,7 +16,6 @@ function parseCharacterArtifact(text: string, context: FinalizedCharacterContext
   }
 }
 
-/** All generated values are read from the immutable artifact; the request carries references only. */
 export function proveFinalizedCharacterGeneration(db: Database.Database, runs: GenerationRunRepository,
   projectId: string, handle: MainGenerationRunHandle, reference: FinalizedCharacterArtifact) {
   if (!handle || Object.keys(handle).some(key => !['projectId', 'epoch', 'rootActionId', 'runId'].includes(key)))
@@ -70,7 +68,6 @@ export function proveFinalizedCharacterGeneration(db: Database.Database, runs: G
   return { context, response, model, run, artifact, currentHandle, sourceHandle, stableFinalizationSource: dedicated }
 }
 
-/** Stable evidence identity is not live write authority; callers must separately check currentHandle. */
 export function normalizeFinalizedCharacterProposalSource(db: Database.Database, runs: GenerationRunRepository, projectId: string,
   source: Extract<CharacterProposalSource, { kind: 'finalized-generation' }>) {
   if (!source || source.kind !== 'finalized-generation' || Object.keys(source).some(key => !['kind', 'handle', 'artifact'].includes(key)))

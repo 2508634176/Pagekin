@@ -10,7 +10,7 @@ import { shown } from '../../../i18n/__tests__/shown-locale'
 
 const session: ProjectSessionContext = { projectId: 'novel', leaseId: 'lease', projectPath: 'C:/novel' }
 const handle = { projectId: session.projectId, epoch: session.leaseId, rootActionId: 'root', runId: 'generation' }
-const view: MainGenerationRunView = { handle, budget: { maxAttempts: 1, maxRequestedOutputTokens: 100, maxRequestedOutputTokensPerAttempt: 100, deadlineAt: 1000 }, status: 'running', nonReplayable: false, artifacts: [] }
+const view: MainGenerationRunView = { handle, status: 'running', nonReplayable: false, artifacts: [] }
 const originalProject = useProjectStore.getState()
 const originalReasoning = useWorkflowReasoningStore.getState()
 

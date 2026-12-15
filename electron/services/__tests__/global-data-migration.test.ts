@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { runGlobalDataMigration, activateGlobalData, GLOBAL_OBJECTS, type GlobalMigrationOptions } from '../global-data-migration'
+import { runGlobalDataMigration, activateGlobalData, blockedStartupCode, GLOBAL_OBJECTS, type GlobalMigrationOptions } from '../global-data-migration'
 import { resolveDefaultUserData, resolveGlobalDataRoots } from '../app-data-locator'
 
 const created: string[] = []
@@ -156,7 +156,8 @@ describe('single global generation cutover using synthetic roots only', () => {
       }
       rename(source, target)
     })
-    expect(runGlobalDataMigration(roots)).toEqual({ state: 'blocked', code: 'GLOBAL_MIGRATION_IO_FAILED' })
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    expect(runGlobalDataMigration(roots)).toEqual({ state: 'blocked', code: 'GLOBAL_MIGRATION_IO_FAILED', errno: 'EIO' })
     failure.mockRestore()
     expect(temporary).not.toBe('')
     expect(fs.existsSync(temporary)).toBe(true)
@@ -172,7 +173,6 @@ describe('single global generation cutover using synthetic roots only', () => {
   it('accepts canonical-only data and empty installations with a receipt, not directory inference', () => {
     for (const mode of ['canonical', 'empty']) {
       const roots = fixture(); if (mode === 'canonical') populate(roots.canonicalTarget)
-      // Unknown canonical objects require explicit adjudication even when known config is valid.
       if (mode === 'canonical') fs.rmSync(path.join(roots.canonicalTarget, 'shared-other-tool'), { recursive: true })
       const result = runGlobalDataMigration(roots); expect(result.state).toBe('ready')
     }
@@ -182,6 +182,10 @@ describe('single global generation cutover using synthetic roots only', () => {
     expect(runGlobalDataMigration(roots).state).toBe('blocked')
     expect(fs.existsSync(roots.canonicalTarget)).toBe(false)
     expect(fs.readFileSync(path.join(roots.legacySource, name), 'utf8')).toBe('{broken')
+  })
+  it('starts with malformed retired prompt backups kept in prompts/.legacy', () => {
+    const roots = fixture(); populate(roots.legacySource); put(roots.legacySource, 'prompts/.legacy/author.json.bak', '{broken')
+    expect(runGlobalDataMigration(roots).state).toBe('ready')
   })
   it('blocks missing default model references and duplicate IDs', () => {
     for (const mode of ['reference', 'duplicate']) {
@@ -219,6 +223,92 @@ describe('single global generation cutover using synthetic roots only', () => {
     const before = snapshot(roots.canonicalTarget)
     expect(runGlobalDataMigration(roots)).toEqual({ state: 'blocked', code: 'GLOBAL_MODEL_CREDENTIALS_DIFFER' })
     expect(snapshot(roots.canonicalTarget)).toEqual(before)
+    expect(blockedStartupCode({ state: 'blocked', code: 'GLOBAL_MODEL_CREDENTIALS_DIFFER' })).toBe('GLOBAL_MODEL_CREDENTIALS_DIFFER')
+  })
+  type RenameMatch = (source: string, target: string) => boolean
+  const replacedJournal: RenameMatch = (_source, target) => path.basename(target) === 'journal.json' && fs.existsSync(target)
+  function holdRename(times: number, matches: RenameMatch, code = 'EPERM') {
+    const rename = fs.renameSync
+    let held = 0
+    vi.spyOn(fs, 'renameSync').mockImplementation((source, target) => {
+      if (held < times && matches(String(source), String(target))) {
+        held++
+        throw Object.assign(new Error(`${code}: fixture rename failure`), { code, syscall: 'rename' })
+      }
+      rename(source, target)
+    })
+    return () => held
+  }
+  it.runIf(process.platform === 'win32').each([
+    ['the journal it replaces', replacedJournal],
+    ['a file it stages', ((_source, target) => path.basename(target) === 'config.json') as RenameMatch],
+    ['the staging folder it installs', ((source: string) => source.endsWith('.staging')) as RenameMatch],
+  ])('finishes when another program briefly holds %s', (_name, matches) => {
+    const roots = fixture(); populate(roots.legacySource)
+    const held = holdRename(2, matches)
+    const result = runGlobalDataMigration(roots)
+    expect(result).toMatchObject({ state: 'ready' })
+    expect(held()).toBe(2)
+    if (result.state !== 'ready') throw new Error('fixture migration failed')
+    expect(fs.readFileSync(path.join(result.dataRoot, 'config.json'))).toEqual(fs.readFileSync(path.join(roots.legacySource, 'config.json')))
+  })
+  it.runIf(process.platform === 'win32')('finishes recovering a pending journal that another program briefly holds', () => {
+    const roots = fixture(); populate(roots.legacySource)
+    const interrupted = holdRename(1, (_source, target) => path.basename(target) === 'journal.json', 'EIO')
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    expect(runGlobalDataMigration(roots)).toMatchObject({ state: 'blocked', code: 'GLOBAL_MIGRATION_IO_FAILED' })
+    expect(interrupted()).toBe(1)
+    vi.mocked(fs.renameSync).mockRestore()
+    const held = holdRename(2, (source, target) => path.basename(target) === 'journal.json' && source.endsWith('.tmp') && !fs.existsSync(target))
+    expect(runGlobalDataMigration(roots)).toMatchObject({ state: 'ready' })
+    expect(held()).toBe(2)
+  })
+  it('still blocks with the file-system cause when the replaced journal stays held', () => {
+    const roots = fixture(); populate(roots.legacySource)
+    holdRename(Number.POSITIVE_INFINITY, replacedJournal)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    expect(runGlobalDataMigration(roots)).toEqual({ state: 'blocked', code: 'GLOBAL_MIGRATION_IO_FAILED', errno: 'EPERM' })
+  })
+  it.each([
+    ['ENOSPC', 'GLOBAL_DISK_FULL'],
+    ['EACCES', 'GLOBAL_DATA_UNWRITABLE'],
+    ['EPERM', 'GLOBAL_DATA_UNWRITABLE'],
+    ['EBUSY', 'GLOBAL_DATA_UNWRITABLE'],
+    ['EROFS', 'GLOBAL_DATA_UNWRITABLE'],
+    ['EIO', 'GLOBAL_DATA_BLOCKED'],
+  ])('keeps the file-system cause %s, logs the original error, and tells startup %s', (errno, expected) => {
+    const roots = fixture(); populate(roots.legacySource); const before = snapshot(roots.legacySource)
+    const diskError = Object.assign(new Error(`${errno}: fixture failure, mkdir`), { code: errno, syscall: 'mkdir' })
+    vi.spyOn(fs, 'mkdirSync').mockImplementation(() => { throw diskError })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const result = runGlobalDataMigration(roots)
+    expect(result).toEqual({ state: 'blocked', code: 'GLOBAL_MIGRATION_IO_FAILED', errno })
+    expect(log.mock.calls.some(args => args.includes(diskError))).toBe(true)
+    if (result.state !== 'blocked') throw new Error('fixture migration was expected to block')
+    expect(blockedStartupCode(result)).toBe(expected)
+    vi.mocked(fs.mkdirSync).mockRestore()
+    expect(snapshot(roots.legacySource)).toEqual(before)
+  })
+  it('reports a corrupt source as a general block without logging a file-system cause', () => {
+    const roots = fixture(); populate(roots.legacySource); put(roots.legacySource, 'config.json', '{corrupt')
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const result = runGlobalDataMigration(roots)
+    expect(result).toEqual({ state: 'blocked', code: 'GLOBAL_JSON_INVALID' })
+    if (result.state === 'blocked') expect(blockedStartupCode(result)).toBe('GLOBAL_DATA_BLOCKED')
+    expect(log).not.toHaveBeenCalled()
+  })
+  it('reports a config file that cannot be read as a file-system cause, not as corrupt JSON', () => {
+    const roots = fixture(); populate(roots.legacySource)
+    const read = fs.readFileSync
+    const locked = Object.assign(new Error('EBUSY: resource busy or locked, open'), { code: 'EBUSY', syscall: 'open' })
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((file: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+      if (path.basename(String(file)) === 'config.json') throw locked
+      return (read as (...args: unknown[]) => unknown)(file, ...rest)
+    }) as typeof fs.readFileSync)
+    const log = vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    const result = runGlobalDataMigration(roots)
+    expect(result).toEqual({ state: 'blocked', code: 'GLOBAL_MIGRATION_IO_FAILED', errno: 'EBUSY' })
+    expect(log.mock.calls.some(args => args.includes(locked))).toBe(true)
   })
   it('ignores later corrupt legacy changes after receipt and uses current canonical config', () => {
     const roots = fixture(); populate(roots.legacySource); const result = runGlobalDataMigration(roots)

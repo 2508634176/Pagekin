@@ -10,14 +10,16 @@ import type { CharacterProposalProof } from './character-proposal-service'
 import type { ImportGlobalFactsReceipt } from '../../src/shared/import-global-facts'
 import { proveFinalizedCharacterGeneration } from './finalized-character-generation-proof'
 import { readLegacyRosterGenerationProof } from './legacy-roster-generation-proof'
-import { decodeRecoveredImportInference, IMPORT_INFERENCE_ROUNDS } from '../../src/services/workflows/commands/import-inference-contract'
+import { decodeRecoveredImportInference, IMPORT_CARD_RECOVERY_PURPOSE, IMPORT_INFERENCE_ROUNDS } from '../../src/services/workflows/commands/import-inference-contract'
 import { preservesStructuredJsonEvidence } from '../../src/services/workflows/structured-syntax-repair'
 
 function importCharacterEntriesFromArtifacts(db: Database.Database, runs: GenerationRunRepository, runId: string) {
   const rows = db.prepare(`SELECT t.attempt_id,json_extract(t.usage_receipt_json,'$.purpose') AS purpose
     FROM generation_attempts t JOIN generation_artifacts a ON a.attempt_id=t.attempt_id
     WHERE t.run_id=? AND a.status<>'discarded' ORDER BY t.rowid`).all(runId) as { attempt_id: string; purpose: string }[]
-  const endpoint = rows.filter(row => row.purpose === 'import-inference:endpoint-card-recovery')
+  const endpoint = rows.filter(row => row.purpose === IMPORT_CARD_RECOVERY_PURPOSE)
+  const last = endpoint.at(-1) && runs.receipt(endpoint.at(-1)!.attempt_id)
+  if (last && (last.failureCode || last.result?.finishReason !== 'stop')) endpoint.pop()
   const output = (row: typeof rows[number]) => {
     const receipt = runs.receipt(row.attempt_id), artifact = receipt.artifact
     if (!artifact || receipt.failureCode || receipt.result?.finishReason !== 'stop'
@@ -35,14 +37,24 @@ function importCharacterEntriesFromArtifacts(db: Database.Database, runs: Genera
   }
   const accepted = rounds.map(round => round.repair === undefined ? round.inference
     : preservesStructuredJsonEvidence(round.inference, round.repair) ? round.repair : null)
-  if (!rounds.length || rounds.length > IMPORT_INFERENCE_ROUNDS || endpoint.length > 1
+  if (!rounds.length || rounds.length > IMPORT_INFERENCE_ROUNDS
     || accepted.slice(0, -1).some(text => text !== null)) return null
   const original = accepted.at(-1)
   if (!original) return null
-  const delta = endpoint[0] ? output(endpoint[0]) : null
   try {
-    return decodeRecoveredImportInference(original, delta, (_zh, en) => en).result.characterCards
+    return decodeRecoveredImportInference(original, endpoint.map(output), (_zh, en) => en).result.characterCards
   } catch { return null }
+}
+
+export function assertDirectoryBlueprintsUnchanged(db: Database.Database, operationId: string): void {
+  const input = db.prepare(`SELECT c.character_sync_input FROM blueprint_character_sync_operations s
+    JOIN blueprint_commit_operations c ON c.operation_id=s.blueprint_commit_operation_id WHERE s.operation_id=?`).pluck().get(operationId) as string | undefined
+  if (input === undefined) throw new Error('CHARACTER_PROPOSAL_SOURCE_MISSING')
+  for (const blueprint of JSON.parse(input) as BlueprintData[]) {
+    const current = db.prepare('SELECT title,role,purpose,key_events,characters,suspense_hook,user_guidance FROM blueprints WHERE chapter_number=?').get(blueprint.chapterNumber) as Record<string, string> | undefined
+    if (!current || JSON.stringify([current.title, current.role, current.purpose, current.key_events, JSON.parse(current.characters), current.suspense_hook, current.user_guidance])
+      !== JSON.stringify([blueprint.title, blueprint.role, blueprint.purpose, blueprint.keyEvents, blueprint.characters, blueprint.suspenseHook, blueprint.userGuidance])) throw new Error('CHARACTER_PROPOSAL_SOURCE_CHANGED')
+  }
 }
 
 export function proveCharacterProposal(db: Database.Database, runs: GenerationRunRepository, projectId: string,
@@ -116,11 +128,6 @@ export function proveCharacterProposal(db: Database.Database, runs: GenerationRu
     if (operation.blueprint_commit_payload_hash !== operation.payload_hash || operation.sync_input !== operation.character_sync_input) throw new Error('CHARACTER_PROPOSAL_SOURCE_INVALID')
     const blueprints = JSON.parse(operation.character_sync_input) as BlueprintData[]
     if (!Array.isArray(blueprints)) throw new Error('CHARACTER_PROPOSAL_SOURCE_INVALID')
-    if (forWrite) for (const blueprint of blueprints) {
-      const current = db.prepare('SELECT title,role,purpose,key_events,characters,suspense_hook,user_guidance FROM blueprints WHERE chapter_number=?').get(blueprint.chapterNumber) as Record<string, string> | undefined
-      if (!current || JSON.stringify([current.title, current.role, current.purpose, current.key_events, JSON.parse(current.characters), current.suspense_hook, current.user_guidance])
-        !== JSON.stringify([blueprint.title, blueprint.role, blueprint.purpose, blueprint.keyEvents, blueprint.characters, blueprint.suspenseHook, blueprint.userGuidance])) throw new Error('CHARACTER_PROPOSAL_SOURCE_CHANGED')
-    }
     const items: Omit<CharacterProposalItem, 'resolution'>[] = blueprints.flatMap(blueprint => (blueprint.newCharacterCandidates ?? []).map((candidate, index) => {
       if (!candidate || !candidate.name?.trim() || !['protagonist', 'antagonist', 'supporting', 'minor'].includes(candidate.role)
         || !blueprint.characters.includes(candidate.name)) throw new Error('CHARACTER_PROPOSAL_SOURCE_INVALID')
@@ -140,7 +147,7 @@ export function proveCharacterProposal(db: Database.Database, runs: GenerationRu
   }
   if (source.kind !== 'generation' || !['architecture', 'planning-material'].includes(source.inputKind)
     || Object.keys(source).some(key => !['kind', 'inputKind', 'handle', 'artifacts', 'manifestArtifactId'].includes(key))
-    || !Array.isArray(source.artifacts) || !source.artifacts.length || source.artifacts.length > 64
+    || !Array.isArray(source.artifacts) || !source.artifacts.length
     || new Set(source.artifacts.map(item => item.artifactId)).size !== source.artifacts.length) throw new Error('CHARACTER_PROPOSAL_SOURCE_INVALID')
   const run = runs.get(source.handle.runId)
   if (run.binding.projectId !== projectId || source.handle.projectId !== projectId || run.rootActionId !== source.handle.rootActionId)

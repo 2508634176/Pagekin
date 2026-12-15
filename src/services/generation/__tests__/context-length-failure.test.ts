@@ -1,7 +1,8 @@
+import { fixtureArtifact } from '../../../../test/helpers/generation-outcome'
 import { describe, expect, it, vi } from 'vitest'
 import { createMainOwnedGenerationRuntime, type MainGenerationRunHandle, type MainGenerationRunView, type MainGenerationTransport } from '../generation-runtime'
 import type { GenerationOutcome, GenerationTask } from '../generation-harness'
-import { knownAppErrorMessage } from '../../../i18n/app-errors'
+import { knownAppErrorMessage, reasonOf } from '../../../i18n/app-errors'
 import { runFailure } from '../../../components/run/run-failure'
 import type { WorkflowContext, WorkflowRun } from '../../../stores/workflow-store'
 import { createStructuredBatchExecutor } from '../../workflows/structured-batch-executor'
@@ -9,7 +10,7 @@ import { createWorkflowMainGenerationRuntime } from '../../workflows/workflow-ma
 import type { createMainGenerationTransport } from '../main-generation-transport'
 import { runFinalizationGeneration } from '../../finalization-generation'
 import { describeFinalizationStepError, planFinalizationRetry } from '../../../shared/finalization-step-error'
-import { classifyGenerationFailure, formatGenerationBudgetDiagnostic, providerContextFailureText } from '../prompt-budget-failure'
+import { classifyGenerationFailure, formatGenerationBudgetDiagnostic, terminalProviderFailureText } from '../prompt-budget-failure'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { presentWorkflowFailure } from '../../../components/panels/ai-output-failure-presentation'
 import { shown } from '../../../i18n/__tests__/shown-locale'
@@ -17,9 +18,10 @@ import { shown } from '../../../i18n/__tests__/shown-locale'
 const handle: MainGenerationRunHandle = { projectId: '项目', epoch: '会话', rootActionId: '动作', runId: '运行' }
 const task: GenerationTask = { purpose: 'chapter-draft', output: 'visible-text', messages: [{ role: 'user', content: '写第 9 章' }] }
 
-const view: MainGenerationRunView = { handle, budget: { maxAttempts: 32, maxRequestedOutputTokens: 10000, maxRequestedOutputTokensPerAttempt: 2000, deadlineAt: 50000 },
+const view: MainGenerationRunView = { handle,
   status: 'running', nonReplayable: false, artifacts: [] }
 const failedOutcome = (failureCode?: string) => ({ status: 'incomplete', content: '', finishReason: 'error', receipt: {
+  visibleArtifact: fixtureArtifact(1, ''),
   model: { id: '模型', configurationRevision: 'a'.repeat(64), endpointFingerprint: 'b'.repeat(64) },
   capabilities: { contextWindowTokens: null, maxOutputTokens: 2000, reasoning: null, structuredOutput: null, usage: null, source: { contextWindowTokens: 'unknown', maxOutputTokens: 'legacy-profile', featureFlags: 'unknown' } },
   budget: { attempt: 1, maxAttempts: 32, requestedOutputTokens: 2000, cumulativeRequestedOutputTokens: 2000, maxRequestedOutputTokens: 10000, maxRequestedOutputTokensPerAttempt: 2000, deadlineAt: 50000 },
@@ -49,14 +51,13 @@ describe('讨论区 #77：上下文超长码在每条消费路径上都保留', 
 
   it('蓝图等结构化批次以登记码失败，并保留已发出的那次调用', async () => {
     const runtime = await createMainOwnedGenerationRuntime({ runHandle: handle }, transport(CODE))
-    // 工作流会话替执行器补上调用编号；这里直接接主进程运行时，同样补一个。
     const result = await runtime.execute(({ session }) => createStructuredBatchExecutor<number, { chapterNumber: number }>({ writingLanguage: 'zh-CN',
       session: { complete: (input, options) => session.complete(input, { ...options, invocationNonce: 'call' }) },
       contract: { buildTask: ({ items }) => ({ purpose: 'chapter-blueprints', output: 'structured-data', messages: [{ role: 'user', content: JSON.stringify(items) }] }),
         inputKey: item => item, outputKey: item => item.chapterNumber, decode: content => JSON.parse(content), validateItem: () => undefined },
     }).execute({ items: [1], limits: { maxBatchItems: 10 } }))
     await runtime.close()
-    expect(result).toMatchObject({ ok: false, failure: { reason: 'context_length', message: CODE }, receipt: { calls: 1 } })
+    expect(result).toMatchObject({ ok: false, failure: { reason: 'context_length', failure: { code: CODE } }, receipt: { calls: 1 } })
   })
 
   it('导入阶段直接取回执的路径同样以登记码失败，并上报这次请求的传输诊断', async () => {
@@ -85,7 +86,7 @@ describe('讨论区 #77：上下文超长码在每条消费路径上都保留', 
   it('导入阶段请求成功后也上报诊断，界面才知道模型请求已经结束', async () => {
     const diagnostics = { startedAt: 1, elapsedMs: 20, httpStatus: 200, phase: 'complete', endReason: 'completed', visibleEvents: 1, reasoningEvents: 0 }
     const setGenerationActivity = vi.fn()
-    const completed = { status: 'completed', content: '{}', finishReason: 'stop', receipt: { ...failedOutcome().receipt, finishReason: 'stop', diagnostics } }
+    const completed = { status: 'completed', content: '{}', finishReason: 'stop', receipt: { ...failedOutcome().receipt, visibleArtifact: fixtureArtifact(1, '{}'), finishReason: 'stop', diagnostics } }
     const invoke = vi.fn(async (channel: string) => {
       if (channel === 'import-generation:read') return { view, modelId: 'model', frozenContext: {} }
       if (channel === 'import-generation:execute') return { run: view, outcome: completed }
@@ -103,7 +104,7 @@ describe('讨论区 #77：上下文超长码在每条消费路径上都保留', 
     vi.unstubAllGlobals()
   })
 
-  it('定稿后处理以登记码失败，说明换模型或调低最大输出，且不再提供重试', async () => {
+  it('定稿后处理以登记码失败，说明换模型，且不再提供重试', async () => {
     const source = { finalizationId: '定稿', draftId: 1, chapterNumber: 1, contentHash: 'a'.repeat(64) }
     const slot = { source, stepKey: 'chapter_notes' as const }
     const stored = { view: { handle, artifacts: [], status: 'running', ledger: { physicalRequests: 0 } }, attemptCount: 0, modelId: '模型', context: { slot }, sourceStatus: 'current' }
@@ -116,7 +117,7 @@ describe('讨论区 #77：上下文超长码在每条消费路径上都保留', 
     vi.stubGlobal('window', { aiNovelAPI: { invoke, on: () => () => {} } })
     await expect(runFinalizationGeneration({ session: project, slot, modelId: () => '模型', cancelled: () => false })).rejects.toThrow(CODE)
     vi.unstubAllGlobals()
-    expect(describeFinalizationStepError(CODE, zh => zh)).toContain('调低最大输出 Tokens')
+    expect(describeFinalizationStepError(CODE, zh => zh)).toContain('内容太长。请给「定稿后处理」换上下文更长的模型，再重新定稿。')
     expect(planFinalizationRetry({ chapter_notes: { ok: false, error: CODE } }).rows.size).toBe(0)
   })
 
@@ -125,10 +126,13 @@ describe('讨论区 #77：上下文超长码在每条消费路径上都保留', 
   })
 })
 
-const failedDraft = (error: string, result = ''): WorkflowRun => ({ id: '运行', title: '第 9 章 · 写稿', type: 'chapter_creation', status: 'failed',
-  uiLocale: 'zh-CN', writingLanguage: 'zh-CN', projectPath: 'C:/projects/旧港', projectSession: null, chapterWordsTarget: 4000,
-  currentStepIndex: 0, createdAt: '2026-10-25T00:00:00.000Z', error, errorCode: error,
-  steps: [{ id: 'draft', name: '写稿', description: '', status: 'failed', logs: [], error, errorCode: error, result }] }) as WorkflowRun
+const failedDraft = (error: string, result = ''): WorkflowRun => {
+  const failure = reasonOf(new Error(error))
+  return { id: '运行', title: '第 9 章 · 写稿', type: 'chapter_creation', status: 'failed',
+    uiLocale: 'zh-CN', writingLanguage: 'zh-CN', projectPath: 'C:/projects/旧港', projectSession: null, chapterWordsTarget: 4000,
+    currentStepIndex: 0, createdAt: '2026-10-25T00:00:00.000Z', ...(failure ? { failure } : {}),
+    steps: [{ id: 'draft', name: { key: 'chapter.draft' }, status: 'failed', logs: [], ...(failure ? { failure } : {}), result }] }
+}
 
 describe('讨论区 #77：服务商上下文超长', () => {
   it('主进程回执带上下文超长码时，运行以该码失败，不当作普通未完成', async () => {
@@ -137,9 +141,9 @@ describe('讨论区 #77：服务商上下文超长', () => {
   })
 
   it.each([
-    ['zh-CN', ['作品内容没有变动', '换用上下文更长的模型', '调低最大输出 Tokens', '「设置」', '再重新生成'], '上下文窗口'],
-    ['en-US', ['Your work is unchanged', 'model with a longer context', 'lower Max output tokens', 'In Settings', 'then generate again'], 'Context Window'],
-  ] as const)('%s 文案建议换模型、调低最大输出，不指向上下文窗口设置', (locale, advice, stale) => {
+    ['zh-CN', ['内容太长', '「设置 → AI 模型」', '换上下文更长的模型'], '上下文窗口'],
+    ['en-US', ['too long', 'Settings > AI models', 'switch to a model with a longer context'], 'Context Window'],
+  ] as const)('%s 文案建议换上下文更长的模型，不指向上下文窗口设置', (locale, advice, stale) => {
     const message = knownAppErrorMessage(shown(locale), new Error('GENERATION_CONTEXT_LENGTH_EXCEEDED'))
     for (const phrase of advice) expect(message).toContain(phrase)
     expect(message).not.toContain(stale)
@@ -147,7 +151,7 @@ describe('讨论区 #77：服务商上下文超长', () => {
 
   it('写稿卡片说明超长原因，不再让作者调整章节要求', () => {
     const { presentation } = runFailure(failedDraft("Error invoking remote method 'generation:execute': Error: GENERATION_CONTEXT_LENGTH_EXCEEDED"), shown('zh-CN'))
-    expect(presentation.reason).toContain('换用上下文更长的模型')
+    expect(presentation.reason).toContain('换上下文更长的模型')
     expect(presentation.reason).not.toContain('上下文窗口')
     expect(presentation.persistence).toBe('本次未保存草稿或正文章节。')
   })
@@ -158,17 +162,17 @@ describe('讨论区 #77：服务商上下文超长', () => {
       useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
       const english = runFailure({ ...failedDraft(CODE), uiLocale: 'en-US' }, shown('ja-JP'))
       expect(english.presentation.heading).toBe('Workflow did not finish')
-      expect(english.presentation.reason).toContain('コンテキストの長いモデル')
-      expect(runFailure(failedDraft(CODE), shown('ja-JP')).presentation.reason).toContain('换用上下文更长的模型')
+      expect(english.presentation.reason).toContain('より長い入力に対応するモデル')
+      expect(runFailure(failedDraft(CODE), shown('ja-JP')).presentation.reason).toContain('换上下文更长的模型')
     } finally {
       useLocaleStore.setState(restore, true)
     }
   })
 
   it('服务商拒收超长请求时的说明按传入的界面语言写', () => {
-    expect(providerContextFailureText(new Error(CODE), shown('ja-JP'))).toContain('コンテキストの長いモデル')
-    expect(providerContextFailureText(new Error(CODE), shown('zh-CN'))).toContain('换用上下文更长的模型')
-    expect(providerContextFailureText(new Error('HTTP 500'), shown('ja-JP'))).toBeUndefined()
+    expect(terminalProviderFailureText(new Error(CODE), shown('ja-JP'))).toContain('より長い入力に対応するモデル')
+    expect(terminalProviderFailureText(new Error(CODE), shown('zh-CN'))).toContain('换上下文更长的模型')
+    expect(terminalProviderFailureText(new Error('HTTP 500'), shown('ja-JP'))).toBeUndefined()
   })
 
   it('写稿步骤已有主进程保存的正文时，卡片不说未保存', () => {
@@ -180,7 +184,7 @@ describe('讨论区 #77：上下文超长说明不被其他展示覆盖', () => 
   it('审稿卡片优先显示登记说明，不被 HTTP 400 诊断覆盖', () => {
     const presentation = presentWorkflowFailure(undefined, `Error invoking remote method 'generation:execute': Error: ${CODE}`, shown('zh-CN'), false, undefined,
       { operation: 'review-chapter', diagnostics: { startedAt: 1, elapsedMs: 20, httpStatus: 400, phase: 'response', endReason: 'failed', errorCode: 'HTTP_ERROR', visibleEvents: 0, reasoningEvents: 0, firstResponseMs: 20, lastResponseMs: 20, lastOutputMs: null } })
-    expect(presentation.reason).toContain('换用上下文更长的模型')
+    expect(presentation.reason).toContain('换上下文更长的模型')
   })
 
   it('预算诊断认得经 IPC 包装的码', () => {

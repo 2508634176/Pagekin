@@ -1,5 +1,5 @@
 import type { ApproveCharacterProposalRequest, CharacterProposalBatch } from '../shared/character-proposal'
-import { adoptableRelationships, defaultCharacterProposalSelections, proposalRelations, sameRelationship } from './workflows/character-proposal-preview'
+import { adoptableRelationships, defaultCharacterProposalSelections, proposalRelations, sameRelationship } from '../shared/character-proposal-preview'
 
 export interface CharacterProposalChoices {
   proposalBatchId: string

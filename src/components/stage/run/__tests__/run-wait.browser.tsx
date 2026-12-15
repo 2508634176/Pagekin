@@ -43,7 +43,7 @@ async function start(title = '拆书') {
   let release = () => {}
   const held = new Promise<string>(resolve => { release = () => resolve('完成') })
   const pending = useWorkflowStore.getState().startWorkflow({ type: 'post_process', title, projectPath: session.projectPath, projectSession: session, steps: [
-    { name: '分析章节', description: '', executor: async (_step, _context, stepCallbacks) => { callbacks = stepCallbacks; return held } },
+    { name: { key: 'chapter.draft' }, executor: async (_step, _context, stepCallbacks) => { callbacks = stepCallbacks; return held } },
   ] })
   finishers.push(async () => { release(); await pending })
   await vi.waitFor(() => expect(callbacks).toBeTruthy())

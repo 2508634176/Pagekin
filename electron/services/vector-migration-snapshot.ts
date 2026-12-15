@@ -4,7 +4,6 @@ import { createHash } from 'node:crypto'
 import { openLanceDatabase } from '../lance-database'
 import { createRequire } from 'node:module'
 import type { Table as ArrowTable, Field as ArrowField } from 'apache-arrow'
-// LanceDB returns CommonJS Arrow instances; use that same runtime for IPC serialization.
 const { tableFromIPC, tableToIPC } = createRequire(import.meta.url)('apache-arrow') as typeof import('apache-arrow')
 
 export interface VectorMigrationSummary { documents: number; chunks: number; tableCount: number; logicalHash: string }
@@ -29,7 +28,6 @@ function disjoint(a: string, b: string): boolean {
   const inside = (root: string, child: string) => { const relative = path.relative(root, child); return relative === '' || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative)) }
   return !inside(a, b) && !inside(b, a)
 }
-/** Only vector-owned assets. SQLite consistency and all other assets remain coordinator-owned. */
 function physicalManifest(root: string): string {
   const files: Array<[string, string]> = []
   const walk = (relative: string) => {
@@ -160,7 +158,6 @@ async function readSnapshot(storageRoot: string): Promise<VectorMigrationSnapsho
   const summary = validateTables({ tables, registryBytes })
   return { version: 1, tables, registryBytes, summary }
 }
-/** The coordinator owns exclusion and creates a physical copy before this call. Never connects to originalSourceRoot. */
 export async function exportVectorStoreForMigration({ storageRoot, originalSourceRoot }: { storageRoot: string; originalSourceRoot: string }): Promise<VectorMigrationSnapshot> {
   const copy = checkedRoot(storageRoot), source = checkedRoot(originalSourceRoot)
   if (!disjoint(copy, source)) fail('VECTOR_MIGRATION_COPY_REQUIRED')
@@ -170,7 +167,6 @@ export async function exportVectorStoreForMigration({ storageRoot, originalSourc
     if (physicalManifest(source) !== before) fail('VECTOR_MIGRATION_SOURCE_CHANGED')
   }
 }
-/** Reads only attempt-owned staging, not the author's source. */
 export async function verifyVectorStoreForMigration({ storageRoot, snapshot }: { storageRoot: string; snapshot: VectorMigrationSnapshot }): Promise<VectorMigrationSummary> {
   checkedRoot(storageRoot); physicalManifest(storageRoot)
   const expected = validateTables(snapshot)
@@ -179,7 +175,6 @@ export async function verifyVectorStoreForMigration({ storageRoot, snapshot }: {
   if (actual.summary.logicalHash !== expected.logicalHash) fail('VECTOR_MIGRATION_VERIFY_FAILED')
   return actual.summary
 }
-/** Writes only a pre-created staging root and never overwrites vector-owned objects. No embedding provider is used. */
 export async function importVectorStoreForMigration({ targetStorageRoot, snapshot }: { targetStorageRoot: string; snapshot: VectorMigrationSnapshot }): Promise<VectorMigrationSummary> {
   const root = checkedRoot(targetStorageRoot)
   const expected = validateTables(snapshot)

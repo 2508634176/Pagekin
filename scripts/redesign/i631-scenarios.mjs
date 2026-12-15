@@ -26,14 +26,14 @@ async function finish({ page, fake }) {
 }
 
 export const I631_SCENARIOS = {
-  'i631-wait-sheet': { model: true, shell: 'stage', setup: seedStageSample, run: async ({ page, fake }) => {
+  'i631-wait-sheet': { model: true, setup: seedStageSample, run: async ({ page, fake }) => {
     await waitOnHeldModel(page, fake)
     const first = await note(page).innerText()
     await page.waitForFunction(([selector, seen]) => document.querySelector(selector)?.textContent !== seen, ['.run-step-wait', first], { timeout: 5_000 })
     return { first, later: await note(page).innerText(), capsule: await capsule(page).innerText() }
   }, after: finish },
 
-  'i631-wait-capsule': { model: true, shell: 'stage', setup: seedStageSample, run: async ({ page, fake }) => {
+  'i631-wait-capsule': { model: true, setup: seedStageSample, run: async ({ page, fake }) => {
     await waitOnHeldModel(page, fake)
     await capsule(page).click()
     await runSheet.sheet(page).waitFor({ state: 'hidden' })
@@ -46,7 +46,7 @@ export const I631_SCENARIOS = {
     await capsule(page).waitFor({ state: 'detached', timeout: 90_000 })
   } },
 
-  'i631-wait-review': { model: true, shell: 'stage', setup: seedStageSample, run: async ({ page, fake }) => {
+  'i631-wait-review': { model: true, setup: seedStageSample, run: async ({ page, fake }) => {
     fake.gate.hold()
     await chapterView.open(page, 4)
     await chapterView.view(page).getByRole('button', { name: 'AI 审稿', exact: true }).click()
@@ -67,7 +67,7 @@ export const I631_SCENARIOS = {
     await capsule(page).waitFor({ state: 'detached', timeout: 90_000 })
   } },
 
-  'i631-wait-resumed': { model: true, shell: 'stage', setup: seedStageSample, run: async ({ page, fake }) => {
+  'i631-wait-resumed': { model: true, setup: seedStageSample, run: async ({ page, fake }) => {
     fake.streamProse({ chunks: streamingProse(60, 50), intervalMs: 800 })
     await waitOnHeldModel(page, fake)
     fake.gate.release()

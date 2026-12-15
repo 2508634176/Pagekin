@@ -1,5 +1,7 @@
 import { chapterTimeContinuity } from '../../../shared/chapter-time-continuity'
-import { appErrorMessage, displayedErrorMessage, englishWithReason } from '../../../i18n/app-errors'
+import { ignoreFailure } from '../../../shared/ignore-failure'
+import { authorError, displayedErrorMessage, resultFailure, titledFallback } from '../../../i18n/app-errors'
+import { authorOwned, failureCode, note } from '../../../shared/failure'
 import { sanitizeDraftText, composeDraftVisibleContinuation, DRAFT_CONDENSE_PURPOSE, DRAFT_VISIBLE_TEXT_VERSION, isDraftVisibleTextVersion, type DraftVisibleTextVersion } from '../../../shared/draft-visible-text'
 import { DRAFT_RECONCILE_PURPOSE, draftReconciliationBlock } from '../../../shared/draft-reconciliation'
 import { DEFAULT_MATERIAL_ADMISSION } from '../../../shared/generation-owner-contract'
@@ -9,6 +11,7 @@ export { sanitizeDraftText } from '../../../shared/draft-visible-text'
 import { createWorkflowMainGenerationRuntime, type WorkflowMainGenerationRequest } from '../workflow-main-generation'
 import type { MainGenerationRunHandle } from '../../generation/generation-runtime'
 import { formatResourceUri } from '../../../shared/project-paths'
+import { chapterTabName } from '../../../shared/chapter-label'
 import {
   BaseWorkflowCommand,
   injectWritingSkillIntoSession,
@@ -19,6 +22,7 @@ import {
 } from './base-command'
 import { routeModelId } from '../../model-routing'
 import { useProjectStore } from '../../../stores/project-store'
+import { useLocaleStore } from '../../../stores/locale-store'
 import { hashAuthorText } from '../../../shared/source-ref'
 import { resolvePromptTemplate } from '../../prompt-templates'
 import { ChapterPromptBuilder } from '../../prompts/prompt-builder'
@@ -30,7 +34,6 @@ import {
   requireWorkflowProjectSession,
   workflowUiText,
   workflowWritingLanguage,
-  workflowMainProcessError,
 } from '../workflow-project-session'
 import {
   DIR_PROMPTS
@@ -42,20 +45,25 @@ import {
   type GenerationRuntime,
 } from '../../generation/generation-runtime'
 import {
+  isTerminalProviderFailure,
   throwIfTerminalProviderFailure,
   type GenerationAttemptReceipt,
   type GenerationOutcome,
   type GenerationSession,
   TerminalProviderFailureError,
 } from '../../generation/generation-harness'
+import { networkFailureNote } from '../../generation/prompt-budget-failure'
+import { draftWriteFailure } from '../../draft-write-failure'
+import { createBoundedCompletionError } from '../bounded-completion'
 import type { WritingLanguage } from '../../../shared/writing-language'
 import type { FinalizedContinuityProjection } from '../../../shared/finalized-continuity'
-import { chapterThreadTasks, isChapterThreadTaskSchedule, narrativeThreadSchedule, parseChapterThreadTasks, type ChapterThreadTask, type NarrativeThreadView } from '../../../shared/narrative-thread'
+import { chapterThreadTasks, parseChapterThreadTasks, type ChapterThreadTask } from '../../../shared/narrative-thread'
+import { activeNarrativeThreadBlock, listRelevantNarrativeThreads, readCharacterProfiles, threadScheduleNote } from '../chapter-context-readers'
 import { promptLanguageText } from '../../prompt-language'
-import { countDraftUnits, draftTargetUnitRange } from '../../../shared/draft-units'
-import type { RecoveryChapterSource } from '../../../shared/recovery-candidate'
-import { CHARACTER_STATE_TEXT_FIELDS, type CharacterRosterEntry } from '../../../shared/character-roster'
-import { characterTimelinePromptLines, type CharacterTimelinePromptLines } from '../../../shared/character-timeline-prompt'
+import { countDraftUnits, DRAFT_UNIT_NAMES, draftTargetUnitRange } from '../../../shared/draft-units'
+import { recoveryChapterSource } from '../../../shared/recovery-candidate'
+import { BLUEPRINT_BRIDGE_FIELDS, filledBlueprintBridge, type BlueprintBridge } from '../../../shared/blueprint-bridge-fields'
+import type { CharacterTimelinePromptLines } from '../../../shared/character-timeline-prompt'
 import {
   assembleChapterMaterials,
   ChapterMaterialCapacityError,
@@ -75,8 +83,6 @@ const NEXT_CHAPTER_HEAD_MAX_CHARS = 1200
 const CROSS_CHAPTER_REUSE_CJK_NGRAM_CHARS = 8
 const CROSS_CHAPTER_REUSE_ENGLISH_NGRAM_CHARS = 20
 const CROSS_CHAPTER_REUSE_LONG_RUN_CHARS = 80
-const ACTIVE_THREAD_CONTEXT_MAX_CHARS = 1200
-const ACTIVE_THREAD_CONTEXT_MAX_ITEMS = 6
 const STREAM_PREVIEW_INTERVAL_MS = 250
 
 type ChapterHeading = Readonly<{
@@ -89,7 +95,6 @@ type ChapterHeading = Readonly<{
 function parseChapterHeading(line: string, lineIndex: number): ChapterHeading | null {
   const match = /^\s*(?:(#{1,6})[\t ]+)?(?:第\s*([1-9]\d*)(?:\s*[–—-]\s*([1-9]\d*))?\s*章|Chapters?[\t ]+([1-9]\d*)(?:[\t ]*[–—-][\t ]*([1-9]\d*))?)(?=[\t ]*(?:[:：.．—-]|$))/iu.exec(line)
   if (!match) return null
-  // Bare headings must use the production outline's explicit title separator.
   if (!match[1] && !/^[\t ]*[:：]\s*\S/u.test(line.slice(match[0].length))) return null
   const from = Number(match[2] ?? match[4])
   const to = Number(match[3] ?? match[5] ?? from)
@@ -101,13 +106,7 @@ function parseChapterHeading(line: string, lineIndex: number): ChapterHeading | 
   }
 }
 
-/**
- * Project an explicitly chapter-structured synopsis onto one chapter without
- * cutting any selected section. Ambiguous or unlocatable structures stay
- * verbatim so author facts are never discarded on a guess.
- */
 export function synopsisForDraftChapter(synopsis: string, chapterNumber: number): string {
-  // Quoted examples can contain chapter-like headings; do not interpret them.
   if (/^\s*(?:`{3,}|~{3,})/mu.test(synopsis)) return synopsis.trim()
   const lines = synopsis.trim().split(/\r?\n/u)
   const headings = lines
@@ -165,11 +164,6 @@ function withoutExactParagraphDuplicates(content: string, duplicates: ReadonlySe
 
 const THINKING_TAGS = ['<think>', '</think>'] as const
 
-/**
- * Convert the cumulative raw stream into safe provisional prose. A suffix that
- * could still become a thinking tag is withheld so split tags never flash in
- * the writing panel before the next chunk arrives.
- */
 export function visibleDraftStreamText(rawText: string): string {
   const lower = rawText.toLowerCase()
   let safeEnd = rawText.length
@@ -239,7 +233,6 @@ export interface GenerateDraftCommandDependencies {
 }
 
 export interface GenerateDraftCommandOptions {
-  /** Exact saved draft versions selected by this batch; never inferred as finalized history. */
   readonly selectedCandidateDrafts?: readonly SelectedCandidateDraft[]
   readonly resumeHandle?: MainGenerationRunHandle
   readonly batchId?: string
@@ -263,9 +256,8 @@ type WriterChapterInfo = Pick<ChapterInfo,
   | 'suspenseHook'
   | 'userGuidance'
   | 'threadTasks'
->
+> & BlueprintBridge
 
-/** Keep workflow metadata out of both initial and continuation writer prompts. */
 function toWriterChapterInfo(chapterInfo: ChapterInfo, threadTasks: readonly ChapterThreadTask[]): WriterChapterInfo {
   return {
     chapterNumber: chapterInfo.chapterNumber,
@@ -276,11 +268,11 @@ function toWriterChapterInfo(chapterInfo: ChapterInfo, threadTasks: readonly Cha
     keyEvents: chapterInfo.keyEvents,
     suspenseHook: chapterInfo.suspenseHook,
     userGuidance: chapterInfo.userGuidance,
+    ...filledBlueprintBridge(chapterInfo),
     ...(threadTasks.length ? { threadTasks } : {}),
   }
 }
 
-/** 恢复只认开跑时记下的任务；记录里没有这一项的旧运行不补任务。 */
 function recordedThreadTasks(authorInputs: readonly { id: string; text: string }[]): ChapterThreadTask[] | null {
   const text = authorInputs.find(input => input.id === 'draft:chapter-info')?.text
   if (text === undefined) return null
@@ -290,19 +282,9 @@ function recordedThreadTasks(authorInputs: readonly { id: string; text: string }
 
 const CHARACTER_TIMELINE_INPUT_ID = 'draft:character-timeline'
 
-/** 恢复只认开跑时记下的时间线；旧运行没有这一项，所有角色沿用档案原来的行，提示词才对得上当初的哈希。 */
 function recordedCharacterTimeline(authorInputs: readonly { id: string; text: string }[]): CharacterTimelinePromptLines {
   const text = authorInputs.find(input => input.id === CHARACTER_TIMELINE_INPUT_ID)?.text
   return text === undefined ? {} : JSON.parse(text) as CharacterTimelinePromptLines
-}
-
-function threadScheduleNote(schedule: ChapterThreadTask['schedule']): { zhCN: string; enUS: string } {
-  if (schedule.kind === 'overdue') {
-    return { zhCN: `已逾期 ${schedule.chaptersOverdue} 章`, enUS: `overdue by ${schedule.chaptersOverdue} ${pluralEn(schedule.chaptersOverdue, 'chapter')}` }
-  }
-  return schedule.kind === 'assigned'
-    ? { zhCN: '作者指定本章推进', enUS: 'assigned by the author to this chapter' }
-    : { zhCN: '本章到期', enUS: 'due this chapter' }
 }
 
 function threadTaskLines(tasks: readonly ChapterThreadTask[]): { zhCN: string[]; enUS: string[] } {
@@ -410,13 +392,15 @@ function draftTooShortError(
   units: number,
   targetUnits: number,
 ): Error {
-  return new Error(workflowUiText(
-    context,
-    `模型已声明生成结束，但正文仅约 ${units}/${targetUnits} 字，明显未达到章节目标，结果未保存。` +
-      '请提高最大输出 Tokens、降低本章目标字数，或改用输出能力更强的模型后重试。',
-    `The model reported completion, but the draft is only about ${units}/${targetUnits} units and clearly misses the chapter target, so it was not saved. ` +
-      'Increase the maximum output tokens, lower the chapter target, or use a model with greater output capacity and try again.',
-  ))
+  return authorError(context.interfaceLocale, { note: workflowWritingLanguage(context) === 'en-US'
+    ? note(
+      '只写了 {units}/{targetUnits} 词，没有保存。请到设置调大最大输出或换模型。',
+      'Only {units} of {targetUnits} words were written, so nothing was saved. In Settings, raise the max output or change the model.',
+      '{targetUnits}語のうち{units}語しか書けず、保存していません。設定で最大出力を増やすか、モデルを替えてください。', { units, targetUnits })
+    : note(
+      '只写了 {units}/{targetUnits} 字，没有保存。请到设置调大最大输出或换模型。',
+      'Only {units} of {targetUnits} characters were written, so nothing was saved. In Settings, raise the max output or change the model.',
+      '{targetUnits}字のうち{units}字しか書けず、保存していません。設定で最大出力を増やすか、モデルを替えてください。', { units, targetUnits }) })
 }
 
 function chapterLengthContractText(writingLanguage: WritingLanguage, targetUnits: number): string {
@@ -429,10 +413,6 @@ function chapterLengthContractText(writingLanguage: WritingLanguage, targetUnits
   )
 }
 
-/**
- * 固定解释规则与作者原文分开角色；规则只由写作语言、是否有前驱、有无线索任务决定，不随作者原文变化。
- * 首稿、续写、压缩和历史恢复共用规则，但不扩大各次请求的操作范围。
- */
 function chapterExecutionContractText(writingLanguage: WritingLanguage, chapterInfo: WriterChapterInfo): {
   rules: string
   authorItems: string
@@ -441,6 +421,7 @@ function chapterExecutionContractText(writingLanguage: WritingLanguage, chapterI
     { zhCN: '必需事件', enUS: 'Required events', value: chapterInfo.keyEvents },
     { zhCN: '章节钩子', enUS: 'Chapter hook', value: chapterInfo.suspenseHook },
     { zhCN: '作者本章指导', enUS: 'Author guidance for this chapter', value: chapterInfo.userGuidance },
+    ...BLUEPRINT_BRIDGE_FIELDS.map(({ key, contract }) => ({ ...contract, value: chapterInfo[key] })),
   ]
   const threadTasks = threadTaskLines(chapterInfo.threadTasks ?? [])
   const zhItems = [...executionItems.flatMap(item => item.value?.trim() ? [`- ${item.zhCN}: ${item.value}`] : []), ...threadTasks.zhCN].join('\n')
@@ -473,14 +454,12 @@ ${chapterTimeContinuity('en-US')}` : ''}
   return { rules, authorItems: promptLanguageText(writingLanguage, zhItems, enItems) }
 }
 
-/** 自动续写与压缩修订共用的作者资料块：本章蓝图、全局写作要求、文风、小说配置事实与章节材料。 */
 function draftAuthorMaterialBlock(writingLanguage: WritingLanguage, material: {
   chapterInfo: WriterChapterInfo
   globalGuidance: string
   writingStyle: string
   novelConfigFacts: string
   chapterMaterials: string
-  /** 生成前定稿对账注入块；无对账时为空。 */
   reconciliation?: string
 }): string {
   const reconciliation = material.reconciliation ? `${material.reconciliation}\n\n` : ''
@@ -527,36 +506,18 @@ ${reconciliation}${chapterExecutionContractText(writingLanguage, material.chapte
   )
 }
 
-function recoveryChapterSource(chapter: ChapterInfo): RecoveryChapterSource {
-  return {
-    chapterNumber: chapter.chapterNumber,
-    title: chapter.title,
-    role: chapter.role,
-    purpose: chapter.purpose,
-    keyEvents: chapter.keyEvents,
-    characters: [...chapter.characters],
-    suspenseHook: chapter.suspenseHook ?? '',
-    userGuidance: chapter.userGuidance ?? '',
-  }
-}
-
 async function sha256Hex(value: string): Promise<string> {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
   return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-/** Join a visible continuation without allowing a repeated prompt tail to count as new prose. */
 export function appendVisibleDraftContinuation(draft: string, continuation: string,
   version: DraftVisibleTextVersion = DRAFT_VISIBLE_TEXT_VERSION): string {
   return composeDraftVisibleContinuation(draft, continuation, version)
 }
 
-/**
- * 拼进日志与失败说明的原因：只看 message，裸码（含 IPC 前缀）按界面语言说明。不看 error.code，
- * 因为带码的错误（workflowMainProcessError）message 里已经写好了概述，按码替换会丢掉它。
- */
 function shownReason(context: Pick<CommandExecuteParams['context'], 'interfaceLocale'>, error: unknown): string {
-  return displayedErrorMessage(context.interfaceLocale, error instanceof Error ? error.message : error)
+  return displayedErrorMessage(context.interfaceLocale, error)
 }
 
 export class GenerateDraftCommand extends BaseWorkflowCommand {
@@ -582,7 +543,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       return await this.generate(params)
     } catch (error) {
       const failed = context.mainGenerationRunHandle
-      if (!failed || this.resumeHandle || this.batchId || context.agentWorkflowRegistrationId || context.cancelled
+      if (!failed || this.resumeHandle || this.batchId || context.cancelled
         || !(error instanceof TerminalProviderFailureError && error.receipt.retryWithLearnedWindow)) throw error
       callbacks.log(workflowUiText(context,
         '  模型的实际窗口比预计小，已收缩可选材料，自动重试一次。',
@@ -590,7 +551,10 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       try {
         return await this.generate(params, failed)
       } catch (retryError) {
-        if (context.cancelled) await ipc.invokeWithProjectSession(requireWorkflowProjectSession(context), 'generation:cancel', failed).catch(() => undefined)
+        if (context.cancelled) {
+          const session = requireWorkflowProjectSession(context)
+          await ignoreFailure('draft generation cancellation failed', () => ipc.invokeWithProjectSession(session, 'generation:cancel', failed))
+        }
         throw retryError
       }
     }
@@ -605,10 +569,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       projectSession,
       projectSessionContextFromProject(project),
     )) {
-      throw new Error(uiText(
-        '当前项目已切换，章节生成已停止',
-        'The project changed, so chapter generation was stopped.',
-      ))
+      throw authorError(context.interfaceLocale, { note: note('当前项目已切换，章节生成已停止', 'The project changed, so chapter generation was stopped.', 'プロジェクトが切り替わったため、章の生成を停止しました。') })
     }
     const novelConfig = Object.freeze({ ...project.novelConfig })
     const writingLanguage = workflowWritingLanguage(context)
@@ -632,7 +593,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
         cleanDraftText: saved.content, id: saved.id, nextVersion: saved.version, mergedGuidance: '',
         targetChars: Number(earlyRecovery.authorInputs.find(input => input.id === 'draft:target-units')?.text) })
     }
-    const threadsAtStart = this.resumeHandle ? undefined : await this.listRelevantNarrativeThreads(expectedProjectPath, projectSession)
+    const threadsAtStart = this.resumeHandle ? undefined : await listRelevantNarrativeThreads(expectedProjectPath, projectSession, this.chapterInfo)
     if (threadsAtStart === null) callbacks.log(uiText(
       '  伏笔线索没能读取：本章不列线索硬任务，正文照常写；可到「剧情与伏笔」查看线索。',
       '  Narrative threads could not be read: this chapter has no thread tasks and is written as usual. Check them under Plot & threads.',
@@ -650,11 +611,12 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     }
     if (defaultMain) context.generationModelId = workflowGenerationModelId(context) || routeModelId('chapter-draft') || undefined
     const prepareFromCurrentRoster = async () => {
-      const characterMaterial = await this.readCharacterProfiles(
+      const characterMaterial = await readCharacterProfiles(
         expectedProjectPath,
         projectSession,
         writingLanguage,
-        this.chapterInfo.characters,
+        this.chapterInfo.chapterNumber,
+        [...this.chapterInfo.characters, this.chapterInfo.povCharacter ?? ''],
         this.resumeHandle ? recordedCharacterTimeline(earlyRecovery?.authorInputs ?? []) : undefined,
       )
       const authorInputs = [{ id: 'draft:chapter-info', text: JSON.stringify(writerChapterInfo) },
@@ -670,8 +632,8 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           ...(this.batchId ? { batchId: this.batchId } : {}),
           ...(contextWindowRetryOf ? { contextWindowRetryOf } : {}),
         }).catch(error => {
-          const code = error instanceof Error ? /(?:^|:\s)(KNOWLEDGE_BASE_NATIVE_UNAVAILABLE|LEGACY_VECTOR_MIGRATION_BLOCKED)$/u.exec(error.message)?.[1] : undefined
-          if (code) throw Object.assign(new Error(appErrorMessage(context.interfaceLocale, { code })), { code })
+          const code = error instanceof Error ? failureCode(/(?:^|:\s)(KNOWLEDGE_BASE_NATIVE_UNAVAILABLE|LEGACY_VECTOR_MIGRATION_BLOCKED)$/u.exec(error.message)?.[1]) : undefined
+          if (code) throw authorError(context.interfaceLocale, { code })
           throw error
         }) : null
       return { characterMaterial, authorInputs, prepared }
@@ -685,7 +647,6 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       '  Character timeline could not be read: this chapter uses the latest profile states and is written as usual.',
     ))
     const knowledgeSnapshot = prepared?.knowledgeSnapshot ?? earlyRecovery?.knowledgeSnapshot
-    // Recovery uses the original main snapshot, including retrieval hints outside the writer prompt.
     if (defaultMain && (!knowledgeSnapshot || prepared && knowledgeSnapshot.query !== searchQuery))
       throw new Error('GENERATION_DRAFT_KNOWLEDGE_SNAPSHOT_REQUIRED')
     const sourceDraft = await ipc.invokeWithProjectSession(
@@ -724,7 +685,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       '（无后续蓝图）',
       '(no future chapter blueprints)',
     )
-    try {
+    await ignoreFailure('future blueprints unavailable for drafting', async () => {
       const { loadDirectoryBlueprints } = await import('../directory-workflow')
       const allBlueprints = await loadDirectoryBlueprints(expectedProjectPath, projectSession)
       const futureBlueprintsArr = allBlueprints.filter(
@@ -737,18 +698,11 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           `Chapter ${b.chapterNumber}: ${b.title} — ${b.keyEvents}`,
         )).join('\n')
       }
-    } catch { /* 忽略 */ }
+    })
 
     const template = await resolvePromptTemplate(templateKey, projectSession, writingLanguage)
-    if (!template) throw new Error(uiText(
-      `未找到模板: ${templateKey}`,
-      `Template not found: ${templateKey}`,
-    ))
+    if (!template) throw authorError(context.interfaceLocale, { note: note('未找到模板: {templateKey}', 'Template not found: {templateKey}', 'テンプレート「{templateKey}」が見つかりません。', { templateKey: authorOwned(templateKey) }) })
 
-    // ==========================================
-    // Prompt 构建——按「稳定前缀 → 可变后缀」排列
-    // 以最大化 LLM 上下文缓存命中率
-    // ==========================================
     const writingStyle = novelConfig.writingStyle?.trim() || ''
     const promptOnlyConfigKeys = new Set([
       'globalGuidance',
@@ -802,13 +756,11 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     }
     const chapterLengthContract = chapterLengthContractText(writingLanguage, targetChars)
     const promptBuilder = new ChapterPromptBuilder(template, writingLanguage)
-      // ---- 缓存命中区（跨章稳定，前缀对齐）----
       .withArchitecture(architecture)
       .withGlobalGuidance(mergedGuidance)
       .withWritingStyle(writingStyle)
       .withNovelConfig(novelConfigFactsJson)
       .withWordNumber(targetChars)
-      // ---- 章节公共区（首章与后续章都必须完整注入）----
       .withChapterInfo(writerChapterInfo)
       .withCharacterStates('')
       .withFutureBlueprints('')
@@ -833,14 +785,12 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
         `  Located finalized continuity excerpts (${finalized.locatedFactCandidates} ${pluralEn(finalized.locatedFactCandidates, 'candidate')})`,
       ))
       promptBuilder
-        // Old summaries, currentState and previous-ending slots stay empty. One
-        // source-labelled material package is appended below.
         .withGlobalSummary('')
         .withPreviousEnding('')
         .withShortSummary('')
     }
-    const activeThreads = this.activeNarrativeThreadBlock(threadsAtStart !== undefined ? threadsAtStart ?? []
-      : await this.listRelevantNarrativeThreads(expectedProjectPath, projectSession) ?? [], writingLanguage)
+    const activeThreads = activeNarrativeThreadBlock(threadsAtStart !== undefined ? threadsAtStart ?? []
+      : await listRelevantNarrativeThreads(expectedProjectPath, projectSession, this.chapterInfo) ?? [], this.chapterInfo.chapterNumber, writingLanguage)
 
     if (defaultMain && earlyRecovery?.selectedDraftIds.length && !earlyRecovery.selectedDrafts)
       throw new Error('GENERATION_DRAFT_SOURCE_CHANGED')
@@ -862,10 +812,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       && Boolean(source.content.trim())
     ))
     if (!isFirstChapter && !hasRequiredPreviousCandidate && !requiredFinalizedSource) {
-      throw new Error(uiText(
-        `无法固定第 ${previousChapterNumber} 章的必需定稿来源，已停止生成。请修复或重新定稿该章后再试。`,
-        `The required finalized source for Chapter ${previousChapterNumber} could not be fixed, so generation stopped. Repair or re-finalize that chapter and try again.`,
-      ))
+      throw authorError(context.interfaceLocale, { note: note('第 {previousChapterNumber} 章的定稿用不了，没有生成。请重新定稿那一章。', 'Chapter {previousChapterNumber}’s finalized text can’t be used, so nothing was generated. Finalize that chapter again.', '第{previousChapterNumber}章の定稿を使えないため、生成していません。その章を定稿し直してください。', { previousChapterNumber }) })
     }
     const chapterExecutionContract = chapterExecutionContractText(writingLanguage, writerChapterInfo)
     const systemRole = `${promptBuilder.getSystemRole()}\n\n${chapterExecutionContract.rules}`
@@ -882,7 +829,6 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
         identity: { projectId: projectSession.projectId, epoch: projectSession.leaseId },
         writingLanguage,
         admission: prepared ? { kind: 'budget', budget: prepared.materialBudget } : earlyRecovery?.materialAdmission ?? DEFAULT_MATERIAL_ADMISSION,
-        // 短细纲是首稿提示词里后追加的生成内容，按它的目标字数预留。时间线有自己的条数上限，不占可选材料的额度。
         nonMaterialUnits: utf8Units(withSkill(composeInitialPrompt('', ''))) + utf8Units(systemRole)
           + utf8Units(draftShortOutlineBlock(writingLanguage, '字'.repeat(DRAFT_SHORT_OUTLINE_UNITS)))
           - characterMaterial.timelineUnits,
@@ -910,10 +856,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
         `  必需材料超出上下文容量（${error.decision.decision}）：${blocked}`,
         `  Required material exceeds the context capacity (${error.decision.decision}): ${blocked}`,
       ))
-      throw new Error(uiText(
-        '本章必需材料（作者资料、角色档案、后续计划、上一章正文）超出上下文容量，已停止生成。请精简这些内容后重试。',
-        'The required material for this chapter (author facts, character profiles, future plans, previous chapter prose) exceeds the context capacity, so generation stopped. Trim it and try again.',
-      ))
+      throw authorError(context.interfaceLocale, { note: note('参考内容太长，没有生成。请精简设定、角色或后续计划。', 'The reference material is too long, so nothing was generated. Shorten the settings, characters, or later plans.', '参照する内容が長すぎるため、生成していません。設定、人物、今後の計画を短くしてください。') })
     }
     const admittedCandidateSourceIds = new Set(chapterMaterials.selection.included
       .map(material => material.ref.sourceId)
@@ -951,7 +894,6 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
         `  Optional material coverage gaps: ${chapterMaterials.omissions.length}`,
       ))
     }
-    // 仅历史恢复沿用已记录的对账块；新 run 直接使用作者材料与定稿事实。
     const prompt = composeInitialPrompt(chapterMaterials.text, '')
     const outlinePrompt = draftShortOutlinePrompt(writingLanguage, prompt)
     const materialDecision = { ...chapterMaterials.decision, promptHash: await hashAuthorText(withSkill(prompt)),
@@ -982,7 +924,6 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       let acknowledgedPreview = ''
       let replacingPreview = false
       let compositionVersion: DraftVisibleTextVersion = DRAFT_VISIBLE_TEXT_VERSION
-      // 对账输出不是正文：对账请求进行期间不把它的快照显示到写作面板。
       const mainCallbacks = { ...callbacks,
         appendText: (text: string) => { if (!planning) callbacks.appendText(text) },
         ...(callbacks.replaceText ? { replaceText: (text: string) => {
@@ -1010,7 +951,6 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           selectedDraftIds: [...new Set(selectedCandidateDrafts.map(item => item.draftId))],
           selectedFinalizedDraftIds: [...new Set(chapterMaterials.consumedFinalizedSources.map(item => item.draftId))],
           selectedBlueprintChapterNumbers: Array.from({ length: 6 }, (_, index) => this.chapterInfo.chapterNumber + index),
-          // S10B 步骤 3：本次准入的脱敏收据随冻结上下文一起进主进程，并被恢复指纹绑定。
           materialDecision,
           authorInputs,
           ...(this.resumeHandle ? { resumeHandle: this.resumeHandle } : {}),
@@ -1027,7 +967,6 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           const retryOutline = recovery?.draftShortOutline?.retry?.kind === 'available'
           const outlinedOnly = !!recovery?.draftShortOutline?.completedOutput && !recovery.composition
             && recovery.attemptedPurposes.every(purpose => purpose === DRAFT_SHORT_OUTLINE_PURPOSE)
-          // 对账已完成而首稿尚未发出（如进程在两者之间中断）：沿用记录的对账结果直接生成首稿。
           const reconciledOnly = !!recovery && !recovery.composition && recovery.draftSave.kind === 'absent' && recovery.attemptedPurposes.length > 0
             && recovery.attemptedPurposes.every(purpose => purpose === DRAFT_RECONCILE_PURPOSE)
           const failedBatchView = recovery && this.batchId && recovery.batchId === this.batchId
@@ -1038,7 +977,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           const retryFailedBatch = !!failedBatchView && failedBatchView.status === 'running' && !failedBatchView.nonReplayable
             && failedBatchView.handle.runId === this.resumeHandle?.runId && (failedBatchView.ledger?.physicalRequests ?? 0) > 0
             && !failedBatchView.ledger?.blockedCode && lastAttempt?.finishReason === null
-            && (lastAttempt.failureCode === 'GENERATION_PROVIDER_FAILED' || lastAttempt.failureCode === 'NETWORK_ERROR')
+            && (lastAttempt.failureCode === 'GENERATION_PROVIDER_FAILED' || lastAttempt.failureCode === 'GENERATION_PROVIDER_AUTH_FAILED' || lastAttempt.failureCode === 'NETWORK_ERROR')
             && ![...failedBatchView.artifacts, ...(failedBatchView.candidates ?? [])].some(artifact => !reconciliationArtifactIds.has(artifact.artifactId) && artifact.text.trim())
             && !failedBatchView.unsavedTails?.some(tail => tail.text.trim())
           if (recovery && (recovery.operation !== 'chapter-draft'
@@ -1063,7 +1002,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
             if (!mainOwned || !text || !['stop', 'length'].includes(outcome.finishReason)) return
             const handle = context.mainGenerationRunHandle
             const artifact = outcome.receipt.visibleArtifact
-            if (!handle || !artifact) throw new Error('GENERATION_COMPOSITION_ARTIFACT_REQUIRED')
+            if (!handle) throw new Error('GENERATION_COMPOSITION_ARTIFACT_REQUIRED')
             if (reconciliationArtifactIds.has(artifact.artifactId)) throw new Error('GENERATION_COMPOSITION_SOURCE_INVALID')
             const hash = await sha256Hex(text)
             const expectedIds = [...acknowledgedIds, artifact.artifactId]
@@ -1109,23 +1048,22 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
               recovery = await ipc.invokeWithProjectSession(projectSession, 'generation:read-context', { handle: context.mainGenerationRunHandle! })
               if (recovery.draftSave.kind === 'changed') throw new Error('GENERATION_DRAFT_RECEIPT_INVALID')
               shortOutline = recovery.draftShortOutline?.completedOutput ?? ''
-              if (shortOutline !== outlined.content || !outlined.receipt.visibleArtifact
+              if (shortOutline !== outlined.content
                 || !recovery.draftShortOutline?.artifactIds.includes(outlined.receipt.visibleArtifact.artifactId))
                 throw new Error('GENERATION_DRAFT_SHORT_OUTLINE_FAILED')
               reconciliationArtifactIds = new Set([...(recovery.draftReconciliation?.artifactIds ?? []), ...recovery.draftShortOutline.artifactIds])
             }
           }
           if (outlined && (outlined.status !== 'completed' || outlined.finishReason !== 'stop' || !outlined.content.trim())) {
-            // 作者取消时请求会被截断着返回，主进程不把取消码交给渲染端；带失败码的是真实失败，照常报短细纲失败。
-            // 重试结果直接来自 IPC，不经过 keepReceiptFailuresOnCancel，所以这里自己分辨。
             if (!outlined.receipt.failureCode) this.assertNotCancelled(context)
-            const reason = outlined.finishReason === 'length'
-              ? uiText('模型输出被截断', 'the model output was truncated')
-              : !outlined.content.trim() ? uiText('模型未返回可见内容', 'the model returned no visible content')
-                : uiText('模型未正常完成输出', 'the model did not complete the output normally')
-            const diagnostic = `(GENERATION_DRAFT_SHORT_OUTLINE_FAILED; status=${outlined.status}; finishReason=${outlined.finishReason})`
-            throw new Error(uiText(`短细纲生成失败：${reason}。正文尚未开始。${diagnostic}`,
-              `The short chapter outline failed: ${reason}. Drafting has not started. ${diagnostic}`))
+            const network = networkFailureNote(outlined.receipt)
+            if (network) throw authorError(context.interfaceLocale, { note: network })
+            callbacks.log(`  GENERATION_DRAFT_SHORT_OUTLINE_FAILED; status=${outlined.status}; finishReason=${outlined.finishReason}`)
+            throw authorError(context.interfaceLocale, { note: outlined.finishReason === 'length'
+              ? note('短细纲生成失败：模型输出被截断。正文尚未开始。', 'The short chapter outline failed: the model output was truncated. Drafting has not started.', 'モデルの出力が途中で切れたため、章の短いアウトラインを生成できませんでした。本文の執筆はまだ始まっていません。')
+              : !outlined.content.trim()
+                ? note('短细纲生成失败：模型未返回可见内容。正文尚未开始。', 'The short chapter outline failed: the model returned no visible content. Drafting has not started.', 'モデルの応答に表示できる内容がなく、章の短いアウトラインを生成できませんでした。本文の執筆はまだ始まっていません。')
+                : note('短细纲生成失败：模型未正常完成输出。正文尚未开始。', 'The short chapter outline failed: the model did not complete the output normally. Drafting has not started.', 'モデルの出力が正常に終了せず、章の短いアウトラインを生成できませんでした。本文の執筆はまだ始まっていません。') })
           }
           if (recovery?.draftShortOutline && !shortOutline) throw new Error('GENERATION_DRAFT_SHORT_OUTLINE_FAILED')
           const reconciliationBlock = [recordedReconciliation ? draftReconciliationBlock(writingLanguage, recordedReconciliation) : '',
@@ -1147,7 +1085,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           )
           let initialVisibleDraft: string
           let initialFinishReason: LLMCompletion['finishReason']
-          let initialFailureCode: GenerationAttemptReceipt['failureCode']
+          let initialReceipt: GenerationAttemptReceipt | undefined
           let initialReasoning = true
           if (recovery?.composition) {
             initialVisibleDraft = recovery.composition!.text
@@ -1191,7 +1129,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
             ))
             initialVisibleDraft = sanitizeDraftText(this.stripThinkingTags(initialCompletion.content), compositionVersion)
             initialFinishReason = initialCompletion.finishReason
-            initialFailureCode = initialOutcome.receipt.failureCode
+            initialReceipt = initialOutcome.receipt
             initialReasoning = initialOutcome.receipt.capabilities.reasoning === true
             await acknowledge(initialOutcome, initialVisibleDraft)
             }
@@ -1211,7 +1149,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
             signal: cancellation.signal,
             initialDraft: initialVisibleDraft,
             initialFinishReason,
-            initialFailureCode,
+            initialReceipt,
             initialRounds: recovery?.attemptedPurposes.filter(purpose => purpose === 'chapter-draft-continuation' || purpose === 'chapter-draft-no-progress-recovery').length,
             noProgressRecoveryUsed: recovery?.attemptedPurposes.includes('chapter-draft-no-progress-recovery'),
             targetChars,
@@ -1259,7 +1197,8 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       } finally {
         cancellation.dispose()
         if (runtime) {
-          try { await runtime.close() } catch { /* execute close failure already fails before persistence */ }
+          const closing = runtime
+          await ignoreFailure('draft generation runtime close failed', () => closing.close())
         }
       }
       this.assertNotCancelled(context)
@@ -1269,21 +1208,14 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
         if (units < range.minimum) throw draftTooShortError(context, units, targetChars)
       }
       if (!alreadySaved && hasSubstantialPreviousChapterReuse(previousEnding, cleanDraftText, writingLanguage)) {
-        throw new Error(uiText(
-          '新章节开头与上一章结尾存在大段重演，结果未保存。请重新生成，并让本章从上一章已完成事件之后继续。',
-          'The new chapter substantially replays the previous ending, so it was not saved. Regenerate it and continue after the events already completed in the previous chapter.',
-        ))
+        throw authorError(context.interfaceLocale, { note: note('开头重复了上一章结尾，没有保存。请重新生成。', 'The opening repeats the last chapter’s ending, so it was not saved. Generate it again.', '冒頭が前章の結末の繰り返しだったため、保存していません。もう一度生成してください。') })
       }
 
-      // 落于数据库
       if (!sameProjectSessionContext(
         projectSession,
         projectSessionContextFromProject(useProjectStore.getState().currentProject),
       )) {
-        throw new Error(uiText(
-          '当前项目已切换，已拒绝保存章节草稿',
-          'The project changed, so saving the chapter draft was refused.',
-        ))
+        throw authorError(context.interfaceLocale, { note: note('当前项目已切换，已拒绝保存章节草稿', 'The project changed, so saving the chapter draft was refused.', 'プロジェクトが切り替わったため、章の草稿を保存しませんでした。') })
       }
       this.assertNotCancelled(context)
       if (mainOwned && !alreadySaved
@@ -1346,7 +1278,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       })()
       const nextVersion = createResult.version
       if (!createResult.success || !createResult.id) {
-        throw workflowMainProcessError(context.interfaceLocale, 'error' in createResult ? createResult.error : undefined, '章节草稿保存失败', 'Failed to save the chapter draft.')
+        throw authorError(context.interfaceLocale, titledFallback(note('草稿没保存', 'The draft was not saved.', '草稿は保存されていません。'), 'failure' in createResult ? draftWriteFailure(createResult) : undefined))
       }
       this.assertNotCancelled(context)
       draftPersisted = true
@@ -1375,24 +1307,25 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
             expectedProjectPath,
           )
           if (!result.success || !result.candidate) {
-            throw workflowMainProcessError(context.interfaceLocale, result.error, '存储层拒绝写入', 'Storage rejected the write.')
+            throw authorError(context.interfaceLocale, titledFallback(note('草稿没保存', 'The draft was not saved.', '草稿は保存されていません。'), resultFailure(result)))
           }
           callbacks.log(uiText(
             '生成未能安全完成；已收到的可见正文已保存为项目恢复候选，未进入草稿库。',
             'Generation could not complete safely. The visible prose was saved as a project recovery candidate and was not added to the draft library.',
           ))
         } catch (persistenceError) {
-          // failureReason 原样进恢复记录供定位；给作者看的说明按界面语言解释登记过的码。
           const failureDetail = shownReason(context, error)
           const persistenceDetail = shownReason(context, persistenceError)
           callbacks.log(uiText(
             `恢复候选保存失败；可见正文仍保留在当前步骤中：${persistenceDetail}`,
-            englishWithReason(context.interfaceLocale, 'Saving the recovery candidate failed. The visible prose remains in the current step', persistenceDetail, ': '),
+            `Saving the recovery candidate failed. The visible prose remains in the current step: ${persistenceDetail}`,
           ))
-          throw new Error(uiText(
-            `${failureDetail}；恢复候选保存失败：${persistenceDetail}`,
-            englishWithReason(context.interfaceLocale, `${failureDetail}; saving the recovery candidate failed`, persistenceDetail, ': '),
-          ))
+          throw authorError(context.interfaceLocale, { note: note(
+            '{failure}；恢复候选保存失败：{persistence}',
+            '{failure}; saving the recovery candidate failed: {persistence}',
+            '{failure}（復元候補の保存にも失敗しました：{persistence}）。',
+            { failure: authorOwned(failureDetail), persistence: authorOwned(persistenceDetail) },
+          ) })
         }
       } else if (!mainOwned && !draftPersisted) {
         callbacks.replaceText?.('')
@@ -1422,42 +1355,37 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     context.data.mergedGuidance = mergedGuidance
     context.data.shortSummary = ''
 
-    await useProjectStore.getState().refreshFileTree(expectedProjectPath, undefined, projectSession)
-    try {
+    await ignoreFailure('draft list refresh failed after saving', async () => {
       const { useDraftStore } = await import('../../../stores/draft-store')
       await useDraftStore.getState().loadAllDrafts(expectedProjectPath, projectSession)
-    } catch { /* 忽略 */ }
+    })
 
-    try {
+    await ignoreFailure('saved draft could not be opened in the editor', async () => {
       if (!sameProjectSessionContext(
         projectSession,
         projectSessionContextFromProject(useProjectStore.getState().currentProject),
-      )) throw new Error(uiText(
-        '当前项目已切换，已拒绝打开旧草稿',
-        'The project changed, so opening the old draft was refused.',
-      ))
+      )) return
       const { useEditorStore } = await import('../../../stores/editor-store')
       useEditorStore.getState().openFile({
         id: pseudoPath,
-        name: uiText(
-        `第${this.chapterInfo.chapterNumber}章 ${this.chapterInfo.title} v${nextVersion}`,
-        `Chapter ${this.chapterInfo.chapterNumber} ${this.chapterInfo.title} v${nextVersion}`,
-        ),
+        name: chapterTabName(this.chapterInfo.chapterNumber, this.chapterInfo.title, useLocaleStore.getState().text),
         type: 'chapter',
+        chapterNumber: this.chapterInfo.chapterNumber,
         filePath: pseudoPath,
         content: cleanDraftText,
         savedContent: cleanDraftText,
         projectKey: expectedProjectPath,
       })
-    } catch { /* 忽略 */ }
+    })
 
-    callbacks.log(uiText(
-      `草稿已自动入库保存为版本 v${nextVersion}（${countDraftUnits(cleanDraftText)} 字）`,
-      `Draft saved automatically as version v${nextVersion} (${countDraftUnits(cleanDraftText)} ${pluralEn(countDraftUnits(cleanDraftText), 'unit')})`,
-    ))
     const units = countDraftUnits(cleanDraftText), { maximum } = draftTargetUnitRange(targetChars)
+    const unit = DRAFT_UNIT_NAMES[workflowWritingLanguage(context)]
+    callbacks.log(uiText(
+      `草稿已自动入库保存为版本 v${nextVersion}（${units} ${unit.zh}）`,
+      `Draft saved automatically as version v${nextVersion} (${units} ${pluralEn(units, unit.en)})`,
+    ))
     if (units > maximum) callbacks.log(uiText(
-      `第${this.chapterInfo.chapterNumber}章字数超过约定`,
+      `第${this.chapterInfo.chapterNumber}章${unit.zh}数超过约定`,
       `Chapter ${this.chapterInfo.chapterNumber} exceeds the agreed length.`,
     ))
     return cleanDraftText
@@ -1488,7 +1416,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     initialRounds?: number
     noProgressRecoveryUsed?: boolean
     initialFinishReason: LLMCompletion['finishReason']
-    initialFailureCode?: GenerationAttemptReceipt['failureCode']
+    initialReceipt?: GenerationAttemptReceipt
     targetChars: number
     callbacks: CommandExecuteParams['callbacks']
     context: CommandExecuteParams['context']
@@ -1511,7 +1439,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     let draft = params.initialDraft
     let rounds = params.initialRounds ?? 0
     let lastFinishReason = params.initialFinishReason
-    let lastFailureCode = params.initialFailureCode
+    let lastReceipt = params.initialReceipt
     let noProgressRecoveryUsed = params.noProgressRecoveryUsed ?? false
     let recoveryPending = false
 
@@ -1520,26 +1448,22 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       && lastFinishReason === 'length'
       && countDraftUnits(draft) < 100
     ) {
-      throw new Error(
-        uiText(
-          '模型的输出预算主要消耗在推理阶段，尚未产生足够正文。无法安全续接隐藏推理过程；' +
-            '请关闭模型思考模式、提高最大输出 Tokens，或改用更适合正文创作的非推理模型。',
-          'The model spent most of its output budget on reasoning and did not produce enough prose. Hidden reasoning cannot be continued safely. ' +
-            'Disable reasoning mode, increase the maximum output tokens, or use a non-reasoning model better suited to drafting.',
-        ),
-      )
+      throw authorError(params.context.interfaceLocale, { note: note(
+        '思考用光了输出额度。请到设置关掉思考，或调大最大输出。',
+        'Thinking used up the output limit. In Settings, turn off thinking or raise the max output.',
+        '思考で出力の上限を使い切りました。設定で思考をオフにするか、最大出力を増やしてください。',
+      ) })
     }
 
     while (this.shouldAutoContinue(draft, params.targetChars, rounds, lastFinishReason)) {
       if (params.context.cancelled) break
       rounds += 1
-      const currentChars = countDraftUnits(draft)
+      const currentChars = countDraftUnits(draft), unit = DRAFT_UNIT_NAMES[params.writingLanguage]
       params.callbacks.log(uiText(
-        `  自动续写第 ${rounds} 段：当前约 ${currentChars}/${params.targetChars} 字`,
-        `  Auto-continuation ${rounds}: currently about ${currentChars}/${params.targetChars} units`,
+        `  自动续写第 ${rounds} 段：当前约 ${currentChars}/${params.targetChars} ${unit.zh}`,
+        `  Auto-continuation ${rounds}: currently about ${currentChars}/${params.targetChars} ${pluralEn(params.targetChars, unit.en)}`,
       ))
 
-      // 续写额度：未到目标时补足剩余篇幅；已到目标（长度截断）时只允许补完断句并收束。两者都不得越过门禁上限。
       const range = draftTargetUnitRange(params.targetChars)
       const remaining = Math.max(0, params.targetChars - currentChars)
       const ceiling = Math.max(0, range.maximum - currentChars)
@@ -1635,7 +1559,7 @@ ${visibleDraft}`,
         preview.stop()
       }
       const addition = completionFromOutcome(outcome)
-      lastFailureCode = outcome.receipt.failureCode
+      lastReceipt = outcome.receipt
       logDraftAttempt(
         params.callbacks,
         params.context,
@@ -1667,10 +1591,7 @@ ${visibleDraft}`,
       if (addition.finishReason === 'length' && mergedDelta < 300) {
         params.callbacks.replaceText?.(draft)
         if (noProgressRecoveryUsed) {
-          throw new Error(uiText(
-            '唯一一次无进展恢复请求仍未增加足够的新正文，结果未保存。请缩短章节目标后重试。',
-            'The single no-progress recovery request still did not add enough new prose, so the result was not saved. Shorten the chapter target and try again.',
-          ))
+          throw authorError(params.context.interfaceLocale, { note: note('续写没写出多少新内容，没有保存。请减少目标字数再试。', 'Continuing added little new text, so nothing was saved. Lower the target length and try again.', '続きがほとんど書けず、保存していません。目標の長さを減らしてお試しください。') })
         }
         noProgressRecoveryUsed = true
         recoveryPending = true
@@ -1694,22 +1615,15 @@ ${visibleDraft}`,
     if (lastFinishReason === 'length'
       && countDraftUnits(draft) > draftTargetUnitRange(params.targetChars).maximum) return { text: draft, finishReason: lastFinishReason }
     if (lastFinishReason !== 'stop') {
-      const error = this.createIncompleteCompletionError(lastFinishReason)
-      if (lastFailureCode === 'GENERATION_PROVIDER_FAILED' || lastFailureCode === 'NETWORK_ERROR')
-        Object.assign(error, { code: lastFailureCode })
-      error.message = uiText(error.message, (() => {
-        switch (lastFinishReason) {
-          case 'length':
-            return 'AI output reached the model maximum length and is incomplete. Increase the maximum output tokens or shorten the task, then try again.'
-          case 'content_filter':
-            return 'AI output was stopped by content restrictions, so the result was not saved.'
-          case 'cancelled':
-            return 'AI generation was cancelled, so the result was not saved.'
-          default:
-            return 'AI generation did not complete normally, so the result was not saved.'
-        }
-      })())
-      throw error
+      const lastFailureCode = lastReceipt?.failureCode
+      throw createBoundedCompletionError(lastFinishReason, lastReceipt, params.context.interfaceLocale, {
+        ...(lastFailureCode === 'GENERATION_PROVIDER_FAILED' || lastFailureCode === 'NETWORK_ERROR' ? { code: lastFailureCode } : {}),
+        ...(lastFinishReason === 'length' ? { note: note(
+          '内容太长没写完。请改短一些，或分几次生成。',
+          'Too long to finish. Shorten it, or generate it in parts.',
+          '長すぎて書き終えられませんでした。短くするか、分けて生成してください。',
+        ) } : {}),
+      })
     }
 
     const lowerBound = draftTargetUnitRange(params.targetChars).minimum
@@ -1742,21 +1656,19 @@ ${visibleDraft}`,
     const range = draftTargetUnitRange(params.targetChars)
     const original = () => {
       this.assertNotCancelled(params.context)
-      if (params.candidate.finishReason !== 'stop') throw this.createIncompleteCompletionError(params.candidate.finishReason)
+      if (params.candidate.finishReason !== 'stop') throw this.createIncompleteCompletionError(params.context, params.candidate.finishReason)
       params.callbacks.replaceText?.(params.candidate.text)
       return params.candidate.text
     }
     const originalUnits = countDraftUnits(params.candidate.text)
     if (originalUnits <= range.maximum || params.alreadyAttempted) return original()
+    const unit = DRAFT_UNIT_NAMES[params.writingLanguage]
     params.callbacks.log(uiText(
-      `  正文约 ${originalUnits} 字，超出参考上限 ${range.maximum} 字，执行唯一一次压缩修订`,
-      `  Draft is about ${originalUnits} units, above the reference maximum of ${range.maximum}; running the single condense revision`,
+      `  正文约 ${originalUnits} ${unit.zh}，超出参考上限 ${range.maximum} ${unit.zh}，执行唯一一次压缩修订`,
+      `  Draft is about ${originalUnits} ${pluralEn(originalUnits, unit.en)}, above the reference maximum of ${range.maximum}; running the single condense revision`,
     ))
-    // 顺序：任务与硬性要求 → 作者资料块 → 篇幅合同 → 待压缩正文；固定执行规则在 system。
     const authorMaterial = draftAuthorMaterialBlock(params.writingLanguage, params)
     const lengthContract = chapterLengthContractText(params.writingLanguage, params.targetChars)
-    // 篇幅现状：告知模型待压缩正文当前长度与需删量（只说“须落入区间”时，模型常原样返回而压缩不足）。
-    // 压缩仅在 originalUnits > range.maximum 时触发，故 cutUnits > 0；ceilUnits 不超过 range.maximum 且必大于 aimUnits。
     const aimUnits = Math.round(params.targetChars * 0.89)
     const ceilUnits = Math.min(range.maximum, Math.max(Math.round(params.targetChars * 1.05), aimUnits + 1))
     const cutUnits = originalUnits - aimUnits
@@ -1811,16 +1723,16 @@ ${params.candidate.text}`,
     } catch (error) {
       if (params.context.cancelled || params.signal.aborted) throw error
       const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined
-      if (code !== 'GENERATION_PROVIDER_FAILED' && code !== 'NETWORK_ERROR' && code !== 'GENERATION_CONTEXT_LENGTH_EXCEEDED') throw error
+      if (code !== 'GENERATION_PROVIDER_FAILED' && code !== 'NETWORK_ERROR' && !isTerminalProviderFailure(code)) throw error
       const detail = shownReason(params.context, error)
       params.callbacks.log(uiText(
         `  压缩修订未完成，保留原稿：${detail}`,
-        englishWithReason(params.context.interfaceLocale, '  Condense revision did not complete; keeping the original draft', detail, ': '),
+        `  Condense revision did not complete; keeping the original draft: ${detail}`,
       ))
       return original()
     }
     this.assertNotCancelled(params.context)
-    if (outcome.finishReason === 'cancelled') throw this.createIncompleteCompletionError('cancelled')
+    if (outcome.finishReason === 'cancelled') throw this.createIncompleteCompletionError(params.context, 'cancelled')
     logDraftAttempt(params.callbacks, params.context, { zhCN: '压缩修订', enUS: 'Condense revision' }, outcome.receipt)
     const condensed = sanitizeDraftText(this.stripThinkingTags(outcome.content), params.compositionVersion)
     const units = countDraftUnits(condensed)
@@ -1835,7 +1747,6 @@ ${params.candidate.text}`,
     return condensed
   }
 
-  // --- 抽取自原文件的辅助方法 ---
   private async readArchitecture(
     projectPath: string,
     projectSession: ProjectSessionContext,
@@ -1885,106 +1796,6 @@ ${params.candidate.text}`,
     } catch { return '' }
   }
 
-  private async readCharacterProfiles(
-    projectPath: string,
-    projectSession: ProjectSessionContext,
-    writingLanguage: WritingLanguage,
-    relevantCharacterNames: readonly string[],
-    recordedTimeline: CharacterTimelinePromptLines | undefined,
-  ): Promise<{ text: string; timeline: CharacterTimelinePromptLines; timelineUnits: number; timelineUnavailable: boolean; rosterRevision?: number }> {
-    const unavailable = (text: string, rosterRevision?: number) => ({ text, timeline: {}, timelineUnits: 0, timelineUnavailable: false, rosterRevision })
-    try {
-      const roster = await ipc.invokeWithProjectSession(projectSession, 'db:character-roster-read', projectPath)
-      if (roster.status !== 'ready' && roster.status !== 'empty') {
-        return unavailable(promptLanguageText(
-          writingLanguage,
-          '（角色资料来源未知或待修复；未作为作者事实注入）',
-          '(character-profile provenance is unknown or needs repair; it was not injected as author fact)',
-        ), roster.revision)
-      }
-      const profiles: string[] = []
-      const relevantNames = new Set(relevantCharacterNames.map(name => name.trim()).filter(Boolean))
-      const selected = new Set<typeof roster.entries[number]>()
-      for (const name of relevantNames) {
-        const named = roster.entries.filter(card => card.name === name)
-        const renamed = roster.entries.filter(card => card.name !== name && card.characterId
-          && roster.aliases?.some(alias => alias.name === name && alias.characterId === card.characterId))
-        // 旧名被另一角色复用时无法判断蓝图指谁，宁可不注入也不注入错的档案或中断写稿。
-        if (renamed.length === 0) for (const card of named) selected.add(card)
-        else if (named.length === 0 && renamed.length === 1) selected.add(renamed[0])
-      }
-      const read = recordedTimeline ?? await this.readCharacterTimeline(projectPath, projectSession, writingLanguage, roster.entries, selected)
-      const timeline = read ?? {}
-      let timelineUnits = 0
-      for (const card of selected) {
-        const timelineLines = card.characterId ? timeline[card.characterId] : undefined
-        const facts = [
-          card.gender && `gender: ${card.gender}`,
-          card.age && `age: ${card.age}`,
-          card.appearance && `appearance: ${card.appearance}`,
-          card.personality && `personality: ${card.personality}`,
-          card.background && `background: ${card.background}`,
-          card.abilities && `abilities: ${card.abilities}`,
-          card.motivation && `motivation: ${card.motivation}`,
-          card.arc && `arc: ${card.arc}`,
-          card.notes && `notes: ${card.notes}`,
-        ].filter(Boolean)
-        if (!timelineLines) for (const relationship of card.relationships ?? []) {
-          const target = relationship.target?.trim()
-          const relation = relationship.relation?.trim()
-          if (target && relation) facts.push(`relationship: ${target} (${relation})`)
-        }
-        const legacyRelationshipNotes = card.legacyRelationshipNotes?.trim()
-        if (legacyRelationshipNotes) {
-          facts.push(promptLanguageText(
-            writingLanguage,
-            `relationship（legacy 来源未知）: ${legacyRelationshipNotes}`,
-            `relationship (legacy provenance unknown): ${legacyRelationshipNotes}`,
-          ))
-        }
-        if (timelineLines) {
-          facts.push(...timelineLines)
-          timelineUnits += new TextEncoder().encode(timelineLines.map(line => ` | ${line}`).join('')).length
-        } else for (const field of CHARACTER_STATE_TEXT_FIELDS) {
-          const provenance = card.currentState?.provenance?.[field]
-          const value = card.currentState?.[field]?.trim()
-          if (provenance?.kind === 'author' && value) {
-            facts.push(`${field}@chapter${provenance.chapterNumber}: ${value}`)
-          }
-        }
-        profiles.push(`${card.name} (${card.role || 'unknown'})${facts.length ? ` | ${facts.join(' | ')}` : ''}`)
-      }
-      return { text: profiles.length > 0 ? profiles.join('\n') : '', timeline, timelineUnits, timelineUnavailable: read === null, rosterRevision: roster.revision }
-    } catch {
-      return unavailable(promptLanguageText(
-        writingLanguage,
-        '（角色资料读取失败；未把旧 currentState 或 characters_arch 当作作者事实）',
-        '(character profiles unavailable; legacy currentState and characters_arch were not treated as author facts)',
-      ))
-    }
-  }
-
-  private async readCharacterTimeline(
-    projectPath: string,
-    projectSession: ProjectSessionContext,
-    language: WritingLanguage,
-    entries: readonly CharacterRosterEntry[],
-    selected: ReadonlySet<CharacterRosterEntry>,
-  ): Promise<CharacterTimelinePromptLines | null> {
-    const characterIds = [...selected].flatMap(card => card.characterId ?? [])
-    try {
-      return characterTimelinePromptLines({
-        nodes: await ipc.invokeWithProjectSession(projectSession, 'db:character-continuity-nodes', characterIds, projectPath),
-        chapter: this.chapterInfo.chapterNumber,
-        characterIds,
-        currentNames: new Map(entries.flatMap(card => card.characterId ? [[card.characterId, card.name] as const] : [])),
-        language,
-      })
-    } catch {
-      return null
-    }
-  }
-
   private async readFinalizedMaterials(
     projectPath: string,
     currentChapter: number,
@@ -1992,15 +1803,10 @@ ${params.candidate.text}`,
     currentEntities: readonly string[],
   ): Promise<{ sources: FinalizedMaterialSource[]; locatedFactCandidates: number }> {
     const FULL_WINDOW = 5
-    let finalizedContinuity: FinalizedContinuityProjection[] = []
-    try {
-      finalizedContinuity = await ipc.invokeWithProjectSession(
-        projectSession,
-        'db:continuity-list-before',
-        currentChapter,
-        projectPath,
-      )
-    } catch { /* Optional derived index may be unavailable; finalized prose still loads below. */ }
+    const finalizedContinuity: FinalizedContinuityProjection[] = await ignoreFailure(
+      'finalized continuity index unavailable',
+      () => ipc.invokeWithProjectSession(projectSession, 'db:continuity-list-before', currentChapter, projectPath),
+    ) ?? []
 
     const selected = finalizedContinuity.flatMap(projection => {
       const isRecent = projection.chapterNumber >= currentChapter - FULL_WINDOW
@@ -2079,7 +1885,7 @@ ${params.candidate.text}`,
       && source.sourceStatus !== 'invalid'
       && Boolean(source.content.trim())
     ))) {
-      try {
+      await ignoreFailure('previous finalized chapter unavailable', async () => {
         const meta = await ipc.invokeWithProjectSession(
           projectSession,
           'db:draft-get-finalized',
@@ -2134,66 +1940,8 @@ ${params.candidate.text}`,
             })
           }
         }
-      } catch { /* Existing guard owns absence; do not invent a source identity. */ }
+      })
     }
     return { sources, locatedFactCandidates: selected.reduce((sum, item) => sum + item.evidence.length, 0) }
-  }
-
-  /** 读取失败返回 null，与没有相关线索区分开。 */
-  private async listRelevantNarrativeThreads(
-    projectPath: string,
-    projectSession: ProjectSessionContext,
-  ): Promise<NarrativeThreadView[] | null> {
-    try {
-      return await ipc.invokeWithProjectSession(
-        projectSession,
-        'db:narrative-thread-list-relevant',
-        {
-          chapterNumber: this.chapterInfo.chapterNumber,
-          title: this.chapterInfo.title,
-          keyEvents: this.chapterInfo.keyEvents,
-          characters: [...this.chapterInfo.characters],
-        },
-        projectPath,
-      )
-    } catch {
-      return null
-    }
-  }
-
-  private activeNarrativeThreadBlock(
-    threads: readonly NarrativeThreadView[],
-    writingLanguage: WritingLanguage,
-  ): { text: string; count: number; leftOut: number } {
-    const header = promptLanguageText(
-      writingLanguage,
-      '【当前相关活跃叙事线索】',
-      '[Relevant active narrative threads]',
-    )
-    const lines: string[] = []
-    let usedChars = header.length + 1
-    for (const thread of threads) {
-      if (lines.length === ACTIVE_THREAD_CONTEXT_MAX_ITEMS) break
-      const source = thread.events.at(-1)
-      const schedule = narrativeThreadSchedule(thread, this.chapterInfo.chapterNumber)
-      const note = schedule && isChapterThreadTaskSchedule(schedule) ? threadScheduleNote(schedule) : null
-      const mark = note ? promptLanguageText(writingLanguage, `${note.zhCN}；`, `${note.enUS}; `) : ''
-      const line = promptLanguageText(
-        writingLanguage,
-        `- ${thread.title} [${thread.status}]（${mark}目标第${thread.targetStartChapter}–${thread.targetEndChapter}章；作者意图：${thread.authorIntent}${source ? `；来源第${source.chapterNumber}章：${source.evidence}` : ''}）`,
-        `- ${thread.title} [${thread.status}] (${mark}target Chapters ${thread.targetStartChapter}–${thread.targetEndChapter}; author intent: ${thread.authorIntent}${source ? `; source Chapter ${source.chapterNumber}: ${source.evidence}` : ''})`,
-      )
-      const nextLength = line.length + (lines.length > 0 ? 1 : 0)
-      if (usedChars + nextLength > ACTIVE_THREAD_CONTEXT_MAX_CHARS) continue
-      lines.push(line)
-      usedChars += nextLength
-    }
-    const leftOut = threads.length - lines.length
-    if (lines.length === 0) return { text: '', count: 0, leftOut }
-    return {
-      text: `${header}\n${lines.join('\n')}`,
-      count: lines.length,
-      leftOut,
-    }
   }
 }

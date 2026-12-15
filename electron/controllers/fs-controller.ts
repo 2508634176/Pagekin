@@ -1,10 +1,15 @@
-import { ipcMain } from 'electron'
 import path from 'node:path'
+import { wireNote } from '../../src/i18n/app-errors'
+import { failureCode, type FailureCode, type WireFailure } from '../../src/shared/failure'
+import { fileHelperFailure } from '../../src/shared/file-helper'
 import { FileNode, type FileWriteCommitState, type ProjectSessionContext } from '../../src/shared/ipc-channels'
 import { isProjectSessionContext } from '../../src/shared/project-session-context'
+import { CANONICAL_PROJECT_DIRECTORY } from '../../src/shared/project-format'
 import { getCurrentProjectPath } from '../database'
+import { handle } from '../ipc/handle'
 import { projectAccess } from '../services/project-access'
-import { mainText } from '../i18n'
+import { retireProjectLegacyPrompt } from '../services/prompt-file-normalization'
+import { parsePromptKey } from '../../src/shared/prompt-key'
 import {
   assertProjectFilePath,
   assertRequiredExpectedProjectPath,
@@ -24,15 +29,12 @@ function assertProjectFileOperation(
   expectedProjectPath: string,
   mode: 'existing' | 'writable',
 ): SecureFileCapability {
-  // 每次真正触碰文件系统前都以调用时冻结的完整租约重新认证。不能只比较
-  // 路径：同一路径重新打开会得到新 lease，旧请求必须在 mutex 中失败。
   const active = projectAccess.assertCurrentProjectContext(context, getCurrentProjectPath())
   assertRequiredExpectedProjectPath(active.rootPath, expectedProjectPath)
   assertProjectFilePath(filePath, active.rootPath, mode)
   return createSecureFileCapability(active.rootPath, filePath)
 }
 
-// 全局文件操作锁（按文件绝对路径分配 Mutex 队列）
 const fileMutexMap = new Map<string, Promise<void>>()
 
 type ProjectFilesystemHandler<Args extends unknown[] = unknown[]> = (
@@ -41,12 +43,9 @@ type ProjectFilesystemHandler<Args extends unknown[] = unknown[]> = (
   ...args: Args
 ) => unknown
 
-function text(zhCNText: string, enUSText: string): string {
-  // This controller also runs in isolated IPC tests where Electron's `app`
-  // singleton is intentionally absent. The persisted locale remains the
-  // source of truth for both production and tests.
-  return mainText(undefined, zhCNText, enUSText)
-}
+type FailureKey = Parameters<typeof wireNote>[0]
+
+const failed = (code: FailureCode, key: FailureKey): WireFailure => ({ code, note: wireNote(key) })
 
 function isMissingFileError(error: unknown): boolean {
   const code = typeof error === 'object'
@@ -60,68 +59,50 @@ function isMissingFileError(error: unknown): boolean {
     || message === 'SECURE_FS_NOT_FOUND'
 }
 
-/** 项目会话与路径守卫（project-access、project-context）的错误码按码说明；其他错误不在这里解释。 */
-function projectAccessMessage(error: unknown): string | undefined {
-  switch (error instanceof Error ? error.message : undefined) {
-    case 'PROJECT_SESSION_STALE':
-    case 'PROJECT_SESSION_ROOT_MISMATCH':
-    case 'PROJECT_SESSION_DATABASE_MISMATCH':
-      return text(
-        '项目租约已失效，已拒绝操作。',
-        'The project lease has expired; the operation was rejected.',
-      )
-    case 'PROJECT_SESSION_REQUIRED':
-    case 'PROJECT_CONTEXT_REQUIRED':
-      return text(
-        '缺少项目会话上下文，已拒绝操作。',
-        'Project session context is missing; the operation was rejected.',
-      )
-    case 'PROJECT_FILE_OUTSIDE_PROJECT':
-      return text(
-        '目标超出当前项目范围，已拒绝操作。',
-        'The target is outside the current project; the operation was rejected.',
-      )
-    case 'PROJECT_CONTEXT_CHANGED':
-      return text(
-        '检测到跨项目读写，已拒绝操作。',
-        'Cross-project file access was rejected.',
-      )
-    default:
-      return undefined
-  }
+const ACCESS_CODES: ReadonlySet<FailureCode> = new Set([
+  'PROJECT_SESSION_STALE',
+  'PROJECT_SESSION_ROOT_MISMATCH',
+  'PROJECT_SESSION_DATABASE_MISMATCH',
+  'PROJECT_SESSION_REQUIRED',
+  'PROJECT_CONTEXT_REQUIRED',
+  'PROJECT_FILE_OUTSIDE_PROJECT',
+  'PROJECT_CONTEXT_CHANGED',
+])
+
+function accessFailure(error: unknown): WireFailure | undefined {
+  const helper = fileHelperFailure(error)
+  if (helper) return helper
+  const code = error instanceof Error ? failureCode(error.message) : undefined
+  return code && ACCESS_CODES.has(code) ? { code } : undefined
 }
 
-/** Do not expose filesystem paths or raw Node errors across the IPC boundary. */
 function projectFilesystemFailure(
   channel: string,
   error: unknown,
   commitState: FileWriteCommitState = 'not_committed',
 ): unknown {
-  const accessMessage = projectAccessMessage(error)
+  const access = accessFailure(error)
   if (channel === 'fs:read-file') {
-    const missingFileMessage = isMissingFileError(error)
-      ? text(
-        '项目文件不存在。请检查文件路径；故事架构保存在项目数据中，请使用 read_architecture 工具读取。',
-        'The project file does not exist. Check the file path; story architecture is stored in project data and must be read with the read_architecture tool.',
-      )
-      : undefined
     return {
       success: false,
       content: '',
-      error: accessMessage ?? missingFileMessage ?? text('无法读取项目文件。', 'Could not read the project file.'),
+      failure: access ?? (isMissingFileError(error)
+        ? failed('PROJECT_FILE_NOT_FOUND', 'error.projectFileMissing')
+        : failed('PROJECT_FILE_READ_FAILED', 'error.projectFileReadFailed')),
     }
   }
   if (channel === 'fs:read-json') {
-    return { success: false, data: null, error: accessMessage ?? text('无法读取项目数据。', 'Could not read the project data.') }
+    return { success: false, data: null, failure: access ?? failed('PROJECT_DATA_READ_FAILED', 'error.projectDataReadFailed') }
   }
   if (
     channel === 'fs:write-file'
     || channel === 'fs:mkdir'
+    || channel === 'fs:retire-legacy-prompt'
     || channel === 'fs:write-json'
   ) return {
     success: false,
     ...(channel === 'fs:write-file' ? { commitState } : {}),
-    error: accessMessage ?? text('无法写入项目文件。', 'Could not write the project file.'),
+    failure: access ?? failed('PROJECT_FILE_WRITE_FAILED', 'error.projectFileWriteFailed'),
   }
   throw error
 }
@@ -130,7 +111,7 @@ function registerFilesystemHandler<Args extends unknown[]>(
   channel: string,
   handler: ProjectFilesystemHandler<Args>,
 ): void {
-  ipcMain.handle(channel, async (event, ...args: unknown[]) => {
+  handle(channel, async (event, ...args: unknown[]) => {
     const candidate = args.at(-1)
     const context = isProjectSessionContext(candidate) ? candidate : undefined
     if (context) args.pop()
@@ -146,27 +127,23 @@ function registerFilesystemHandler<Args extends unknown[]>(
   })
 }
 
-/** 互斥锁执行器：确保同一文件的读写完全串行排队 */
 async function withFileMutex<T>(filePath: string, task: () => Promise<T>): Promise<T> {
-  // Normalize path across OS
   const normalPath = path.resolve(filePath)
   const previousTask = fileMutexMap.get(normalPath) || Promise.resolve()
   
   const currentTask = (async () => {
     try {
       await previousTask
-    } catch { /* 前置任务错误不影响后续任务启动 */ }
+    } catch { }
     return task()
   })()
 
-  // 缓存 stored promise 引用，供 finally 比较用
   const stored = currentTask.then(() => {}).catch(() => {})
   fileMutexMap.set(normalPath, stored)
   
   try {
     return await currentTask
   } finally {
-    // 垃圾回收防御：如果当前任务是最后在等待的，则移除记录
     if (fileMutexMap.get(normalPath) === stored) {
       fileMutexMap.delete(normalPath)
     }
@@ -216,10 +193,8 @@ async function readDirRecursive(
 export function registerFSController(
   fileSystem: WindowsSafeFileSystem = windowsSafeFileSystem,
 ) {
-  // 所有项目 fs:* 通道统一以当前租约与 canonical 项目根为权限边界。
-  const ipcMain = { handle: registerFilesystemHandler }
-  // 安全的异步读取
-  ipcMain.handle('fs:read-file', async (
+  const project = { handle: registerFilesystemHandler }
+  project.handle('fs:read-file', async (
     _event,
     context: ProjectSessionContext,
     filePath: string,
@@ -238,8 +213,7 @@ export function registerFSController(
     }
   })
 
-  // 跨平台绝对安全异步写入（防踩空）
-  ipcMain.handle('fs:write-file', async (
+  project.handle('fs:write-file', async (
     _event,
     context: ProjectSessionContext,
     filePath: string,
@@ -251,13 +225,9 @@ export function registerFSController(
         assertProjectFileOperation(context, filePath, expectedProjectPath, 'writable')
         return await withFileMutex(filePath, async () => {
           const target = assertProjectFileOperation(context, filePath, expectedProjectPath, 'writable')
-          // Both mkdir and replacement operate from the same type of bound
-          // directory handle. Revalidate the full lease after each await.
           await fileSystem.mkdir(parentCapability(target))
           assertProjectFileOperation(context, filePath, expectedProjectPath, 'writable')
           await fileSystem.writeTextAtomically(target, content, () => {
-            // The helper has the temp file and parent directory handles open at
-            // this exact commit point; an old lease must not replace a file.
             assertProjectFileOperation(context, filePath, expectedProjectPath, 'writable')
           })
           outcome.commitState = 'committed'
@@ -272,20 +242,24 @@ export function registerFSController(
     }
   })
 
-  ipcMain.handle('fs:list-dir', async (
+  project.handle('fs:list-dir', async (
     _event,
     context: ProjectSessionContext,
     dirPath: string,
     expectedProjectPath: string,
   ): Promise<FileNode[]> => {
-    // 不把生产读取错误伪装成“空目录”；调用方需要区分真实空项目与读取失败。
-    const directory = assertProjectFileOperation(context, dirPath, expectedProjectPath, 'existing')
-    const tree = await readDirRecursive(fileSystem, directory)
-    assertProjectFileOperation(context, dirPath, expectedProjectPath, 'existing')
-    return tree
+    try {
+      const directory = assertProjectFileOperation(context, dirPath, expectedProjectPath, 'existing')
+      const tree = await readDirRecursive(fileSystem, directory)
+      assertProjectFileOperation(context, dirPath, expectedProjectPath, 'existing')
+      return tree
+    } catch (error) {
+      if (isMissingFileError(error)) throw new Error('PROJECT_FILE_NOT_FOUND')
+      throw error
+    }
   })
 
-  ipcMain.handle('fs:mkdir', async (
+  project.handle('fs:mkdir', async (
     _event,
     context: ProjectSessionContext,
     dirPath: string,
@@ -299,24 +273,57 @@ export function registerFSController(
         assertProjectFileOperation(context, dirPath, expectedProjectPath, 'existing')
         return { success: true }
       })
-    } catch {
-      return { success: false, error: text('无法创建项目目录。', 'Could not create the project directory.') }
+    } catch (error) {
+      return { success: false, failure: fileHelperFailure(error) ?? failed('PROJECT_DIRECTORY_CREATE_FAILED', 'error.projectDirectoryCreateFailed') }
     }
   })
 
-  ipcMain.handle('fs:check-exists', async (
+  project.handle('fs:retire-legacy-prompt', async (
+    _event,
+    context: ProjectSessionContext,
+    key: unknown,
+    expectedProjectPath: string,
+  ) => {
+    const promptKey = parsePromptKey(key)
+    if (!promptKey) throw new Error('PROJECT_FILE_OUTSIDE_PROJECT')
+    const name = `${promptKey}.json`
+    const filePath = path.join(context.projectPath, CANONICAL_PROJECT_DIRECTORY, 'prompts', name)
+    assertProjectFileOperation(context, filePath, expectedProjectPath, 'writable')
+    return withFileMutex(filePath, async () => {
+      const target = assertProjectFileOperation(context, filePath, expectedProjectPath, 'writable')
+      const content = await fileSystem.readText(target).catch((error: unknown) => {
+        if (isMissingFileError(error)) return ''
+        throw error
+      })
+      if (content.trim()) {
+        await retireProjectLegacyPrompt(target.rootPath, name, fileSystem, () => {
+          assertProjectFileOperation(context, filePath, expectedProjectPath, 'writable')
+        })
+      }
+      assertProjectFileOperation(context, filePath, expectedProjectPath, 'writable')
+      return { success: true }
+    })
+  })
+
+  project.handle('fs:check-exists', async (
     _event,
     context: ProjectSessionContext,
     filePath: string,
     expectedProjectPath: string,
   ) => {
-    const target = assertProjectFileOperation(context, filePath, expectedProjectPath, 'writable')
-    const exists = await fileSystem.exists(target)
-    assertProjectFileOperation(context, filePath, expectedProjectPath, exists ? 'existing' : 'writable')
-    return exists
+    try {
+      const target = assertProjectFileOperation(context, filePath, expectedProjectPath, 'writable')
+      const exists = await fileSystem.exists(target)
+      assertProjectFileOperation(context, filePath, expectedProjectPath, exists ? 'existing' : 'writable')
+      return exists
+    } catch (error) {
+      if (accessFailure(error)) throw error
+      if (isMissingFileError(error)) return false
+      throw new Error('PROJECT_FILE_READ_FAILED')
+    }
   })
 
-  ipcMain.handle('fs:read-json', async (
+  project.handle('fs:read-json', async (
     _event,
     context: ProjectSessionContext,
     filePath: string,
@@ -330,12 +337,12 @@ export function registerFSController(
           assertProjectFileOperation(context, filePath, expectedProjectPath, 'existing')
           return { success: true, data: JSON.parse(content) }
         })
-    } catch {
-      return { success: false, data: null, error: text('无法读取项目数据。', 'Could not read the project data.') }
+    } catch (error) {
+      return { success: false, data: null, failure: fileHelperFailure(error) ?? failed('PROJECT_DATA_READ_FAILED', 'error.projectDataReadFailed') }
     }
   })
 
-  ipcMain.handle('fs:write-json', async (
+  project.handle('fs:write-json', async (
     _event,
     context: ProjectSessionContext,
     filePath: string,
@@ -354,8 +361,8 @@ export function registerFSController(
           assertProjectFileOperation(context, filePath, expectedProjectPath, 'existing')
           return { success: true }
         })
-    } catch {
-      return { success: false, error: text('无法写入项目数据。', 'Could not write the project data.') }
+    } catch (error) {
+      return { success: false, failure: fileHelperFailure(error) ?? failed('PROJECT_DATA_WRITE_FAILED', 'error.projectDataWriteFailed') }
     }
   })
 

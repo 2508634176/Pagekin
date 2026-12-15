@@ -1,31 +1,21 @@
+import { ignoreFailure } from '../../src/shared/ignore-failure'
 import { InBandReasoningStream, ILLMProvider, LLMGenerateOptions, LLMResponse, LLMStreamOptions } from './provider.interface'
 import type { LLMFinishReason, ModelProfile, TokenUsage } from '../../src/shared/ipc-channels'
 import { VisibleStreamFilter } from './visible-stream'
 import { StreamTransportDiagnostics } from './transport-diagnostics'
 import { providerFailureCode } from './provider-context-length'
+import { readProviderJson } from './provider-http-failure'
+import { modelFetch } from './model-fetch'
+import { parseModelUrl } from '../../src/shared/model-url'
 
 const ANTHROPIC_VERSION = '2023-06-01'
 
-/**
- * 单个 SSE 事件允许保留的最大字符数（半行缓冲与 data 行合计共用此上限）。
- * 正常事件远小于该值；超过即视为异常或恶意端点，按无效流终止，避免内存被无限占住。
- */
 export const MAX_STREAM_EVENT_CHARS = 4_000_000
 
 export function resolveAnthropicMessagesUrl(baseUrl: string): string {
-  const endpoint = new URL(baseUrl.trim())
-  let configuredPath = endpoint.pathname.replace(/\/+$/u, '')
-
-  if (configuredPath.endsWith('/v1/messages')) {
-    // 已是完整请求路径，保持原样
-  } else if (configuredPath.endsWith('/messages')) {
-    configuredPath = `${configuredPath.slice(0, -'/messages'.length)}/v1/messages`
-  } else if (configuredPath.endsWith('/v1')) {
-    configuredPath = `${configuredPath}/messages`
-  } else {
-    configuredPath = `${configuredPath || ''}/v1/messages`
-  }
-  endpoint.pathname = configuredPath || '/v1/messages'
+  const endpoint = parseModelUrl(baseUrl)
+  const prefix = endpoint.pathname.replace(/\/+$/u, '').replace(/\/v1\/messages$|\/messages$|\/v1$/u, '')
+  endpoint.pathname = `${prefix}/v1/messages`
   endpoint.search = ''
   endpoint.hash = ''
   endpoint.username = ''
@@ -43,7 +33,6 @@ interface AnthropicUsage {
 const tokenCount = (value: unknown): number | null =>
   typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
 
-/** input_tokens 不含提示缓存的写入与命中，三者之和才是本次输入；缓存栏缺省按 0 计。 */
 function anthropicInputTokens(usage: AnthropicUsage): number | null {
   const uncached = tokenCount(usage.input_tokens)
   const cacheWrite = usage.cache_creation_input_tokens == null ? 0 : tokenCount(usage.cache_creation_input_tokens)
@@ -51,7 +40,6 @@ function anthropicInputTokens(usage: AnthropicUsage): number | null {
   return uncached === null || cacheWrite === null || cacheRead === null ? null : uncached + cacheWrite + cacheRead
 }
 
-/** 输出栏已含思考块，总量按输入与输出之和回填。 */
 function anthropicTokenUsage(usage: AnthropicUsage | undefined): TokenUsage | undefined {
   if (!usage) return undefined
   const inputTokens = anthropicInputTokens(usage)
@@ -63,10 +51,6 @@ function anthropicTokenUsage(usage: AnthropicUsage | undefined): TokenUsage | un
   }
 }
 
-/**
- * Anthropic Messages 要求 user/assistant 交替出现；相邻同角色的消息按段落合并，
- * system 消息抽出来走顶层 system 字段。空消息一律丢弃，端点不接受空 content。
- */
 function toAnthropicTurns(messages: Array<{ role: string; content: string }>): {
   system: string | undefined
   messages: Array<{ role: 'user' | 'assistant'; content: string }>
@@ -115,7 +99,6 @@ export class AnthropicProvider implements ILLMProvider {
     return 'unknown'
   }
 
-  /** 剥离网关在正文里内联输出的 <think> 段，与 OpenAI 兼容协议保持一致。 */
   private stripThinking(content: string): string {
     return content
       .replace(/<think>[\s\S]*?(?:<\/think>|$)/gi, '')
@@ -124,11 +107,6 @@ export class AnthropicProvider implements ILLMProvider {
       .trim()
   }
 
-  /**
-   * x-api-key 是 Anthropic Messages 的标准鉴权头；同时带 Bearer 以兼容
-   * 只认 Authorization 的 Anthropic 兼容网关，两者都取同一把 Key。
-   * 跨源重定向只剥掉 Authorization、不剥 x-api-key，所以两处请求都带 redirect: 'error'。
-   */
   private buildRequestHeaders(model: ModelProfile): Record<string, string> {
     return {
       'Content-Type': 'application/json',
@@ -147,7 +125,6 @@ export class AnthropicProvider implements ILLMProvider {
     const { system, messages: turns } = toAnthropicTurns(messages)
     const body: Record<string, unknown> = {
       model: model.modelName,
-      // Anthropic 要求 max_tokens 必填，且不接受 0。
       max_tokens: Math.max(1, opts.maxTokens ?? model.maxTokens),
       messages: turns,
       stream,
@@ -156,60 +133,45 @@ export class AnthropicProvider implements ILLMProvider {
     if (opts.temperature !== undefined) {
       body.temperature = opts.temperature
     }
-    // Anthropic Messages 没有 response_format 等价参数；JSON 输出依赖提示词约束。
     return body
   }
 
+  requestUrl(model: ModelProfile): string {
+    return resolveAnthropicMessagesUrl(model.baseUrl)
+  }
+
   async generate(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMGenerateOptions): Promise<LLMResponse> {
-    try {
-      const url = resolveAnthropicMessagesUrl(model.baseUrl)
-      const body = this.buildRequestBody(model, messages, opts, false)
+    const url = this.requestUrl(model)
+    const body = this.buildRequestBody(model, messages, opts, false)
 
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: this.buildRequestHeaders(model),
-        body: JSON.stringify(body),
-        signal: opts.signal,
-        redirect: 'error',
-      })
+    const res = await modelFetch(url, {
+      method: 'POST',
+      headers: this.buildRequestHeaders(model),
+      body: JSON.stringify(body),
+      signal: opts.signal,
+      redirect: 'error',
+    })
 
-      if (!res.ok) {
-        const text = await res.text()
-        return { success: false, content: '', finishReason: 'error', error: 'LLM_REQUEST_FAILED', httpFailure: { status: res.status, body: text } }
-      }
+    const read = await readProviderJson(res, model)
+    if (!read.ok) return read.failure
 
-      const data = await res.json() as {
-        content?: Array<{ type?: string; text?: string }>
-        stop_reason?: string | null
-        usage?: AnthropicUsage
-      }
-
-      const finalContent = this.stripThinking((data.content ?? [])
-        .filter(block => typeof block?.text === 'string' && (block.type === undefined || block.type === 'text'))
-        .map(block => block.text)
-        .join(''))
-      const finishReason = this.normalizeStopReason(data.stop_reason)
-      const usage = anthropicTokenUsage(data.usage)
-
-      if (finishReason === 'stop') {
-        return {
-          success: true,
-          content: finalContent,
-          finishReason,
-          usage,
-        }
-      }
-
-      return {
-        success: false,
-        content: finalContent,
-        finishReason,
-        error: 'LLM_RESPONSE_INCOMPLETE',
-        usage,
-      }
-    } catch (error) {
-      return { success: false, content: '', finishReason: 'error', error: String(error) }
+    const data = read.data as {
+      content?: Array<{ type?: string; text?: string }>
+      stop_reason?: string | null
+      usage?: AnthropicUsage
     }
+
+    const blocks = data.content ?? []
+    const visibleText = blocks
+      .filter(block => typeof block?.text === 'string' && (block.type === undefined || block.type === 'text'))
+      .map(block => block.text)
+      .join('')
+    const finalContent = this.stripThinking(visibleText)
+    const finishReason = this.normalizeStopReason(data.stop_reason)
+    const usage = anthropicTokenUsage(data.usage)
+
+    const thinking = blocks.some(block => block?.type === 'thinking' || block?.type === 'redacted_thinking') || /<think>/iu.test(visibleText)
+    return read.settle({ content: finalContent, finishReason, usage, thinking })
   }
 
   async generateStream(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMStreamOptions): Promise<void> {
@@ -238,17 +200,16 @@ export class AnthropicProvider implements ILLMProvider {
       }
       opts.onUsageEvidence?.({
         usage: usage,
-        // Anthropic 不单列思考 token；output_tokens 已含思考块。
         reasoningTokens: null,
         accounting: 'included-in-completion', totalIncludesReasoning: true, protocol: 'anthropic',
       })
     }
 
     try {
-      const url = resolveAnthropicMessagesUrl(model.baseUrl)
+      const url = this.requestUrl(model)
       const body = this.buildRequestBody(model, messages, opts, true)
 
-      const res = await transport.response(fetch(url, {
+      const res = await transport.response(modelFetch(url, {
         method: 'POST',
         headers: this.buildRequestHeaders(model),
         body: JSON.stringify(body),
@@ -289,7 +250,6 @@ export class AnthropicProvider implements ILLMProvider {
           parsed = JSON.parse(json)
           if (opts.visibleOnly) assertVisibleStreamEvent(parsed)
         } catch (error) {
-          // 与 OpenAI 兼容协议一致：坏事件在两种模式下都终止流，不能丢掉中间的正文后仍报完成。
           fatalError = error instanceof Error && error.message === 'LLM_STREAM_PROVIDER_ERROR'
             ? 'LLM_STREAM_PROVIDER_ERROR' : 'LLM_STREAM_INVALID'
           return
@@ -417,7 +377,6 @@ export class AnthropicProvider implements ILLMProvider {
         if (field !== 'data') return
         let value = colon === -1 ? '' : line.slice(colon + 1)
         if (value.startsWith(' ')) value = value.slice(1)
-        // 每行多计一个字符：合并时的换行符，也让空 data 行同样计入上限。
         eventChars += value.length + 1
         if (eventChars > MAX_STREAM_EVENT_CHARS) {
           fatalError = 'LLM_STREAM_INVALID'
@@ -491,7 +450,8 @@ export class AnthropicProvider implements ILLMProvider {
         fail(protocolError ?? (transport.networkFailure ? 'LLM_STREAM_NETWORK_FAILED' : 'LLM_STREAM_FAILED'))
       }
     } finally {
-      void reader?.cancel?.().catch(() => {})
+      const cancellation = reader?.cancel?.()
+      if (cancellation) void ignoreFailure('Failed to cancel Anthropic stream reader', () => cancellation)
       reader?.releaseLock?.()
     }
   }

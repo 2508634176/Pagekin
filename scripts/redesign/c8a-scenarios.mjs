@@ -34,7 +34,7 @@ const openBlueprintsAt = async (page, chapterNumber) => {
 }
 
 export const C8A_SCENARIOS = {
-  'c8a-check-rejoin': { model: true, shell: 'stage', setup: context => seedStageSample(context, { beforeReload: seedConflict }), run: async ({ page, fake, shoot }) => {
+  'c8a-check-rejoin': { model: true, setup: context => seedStageSample(context, { beforeReload: seedConflict }), run: async ({ page, fake, shoot }) => {
     fake.replyReview(twoPointReply)
     await openBlueprintsAt(page, CHAPTER)
     fake.gate.hold()

@@ -45,15 +45,15 @@ export function importGenerationFixture(cleanup: (() => void)[], chapterCount: n
   const spy = vi.fn<Dispatch>((request, options) => current.dispatch(request, options))
   const deps = { db, projectStorageRoot: root, globalDataRoot: root, readBuiltinPrompt: (key: string) => JSON.stringify({ key, content: '冻结的合成提示词', systemRole: '写作助手' }) }
   const owners: Owner[] = []
-  const openOwner = (epoch: string) => {
-    const owner = createMainGenerationOwner({ database: db, projectId: project.projectId, epoch, assertCurrent: () => {}, leases: new ModelExecutionLeaseRegistry({ loadModel: () => model }), loadModel: () => model, dispatch: spy,
+  const openOwner = (epoch: string, loadModel: (id: string) => ModelProfile | null = () => model) => {
+    const owner = createMainGenerationOwner({ database: db, projectId: project.projectId, epoch, assertCurrent: () => {}, leases: new ModelExecutionLeaseRegistry({ loadModel }), loadModel, dispatch: spy,
       buildBinding: (selection, modelReceipt, policy) => buildGenerationSourceBinding(deps, { ...selection, projectId: project.projectId, epoch, modelReceipt, policy, outputContract: generationOutputContract(selection) }).binding,
       rebuildBinding: (previous, modelReceipt) => rebuildGenerationSourceBinding(deps, previous, epoch, modelReceipt, readMainGenerationPolicy(previous.sourceManifest.policy)).binding })
     owners.push(owner)
     return owner
   }
   const f = { db, spy, current, openOwner, owner: openOwner('epoch-1'), chapters: Array.from({ length: chapterCount }, (_, index) => chapter(index + 1)) }
-  cleanup.push(() => { for (const owner of owners) { try { owner.suspendForProjectClose() } catch { /* 已模拟崩溃的 owner 不再收尾 */ } } db.close(); fs.rmSync(root, { recursive: true, force: true }) })
+  cleanup.push(() => { for (const owner of owners) { try { owner.suspendForProjectClose() } catch { } } db.close(); fs.rmSync(root, { recursive: true, force: true }) })
   ImportRunRepository.prepare({ runId: '长篇导入', purpose: 'reference', sourceFingerprint: 'a'.repeat(64), locale: 'zh-CN', sourceDisplay: [{ displayName: '参考小说.txt', mediaType: 'text/plain', size: 1 }], chapters: f.chapters })
   db.prepare("UPDATE import_runs SET stage='global' WHERE id='长篇导入'").run()
   return f

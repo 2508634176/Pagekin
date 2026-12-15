@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest'
 
-import { getBuiltinPromptTemplate, getPromptTemplate } from '../prompt-templates'
+import { getBuiltinPromptTemplate } from '../prompt-templates'
 
 describe('reference style imitation prompt contract', () => {
   it('turns imported novel samples into actionable imitation guidance', () => {
-    const template = getPromptTemplate('analyze_writing_style')
+    const template = getBuiltinPromptTemplate('analyze_writing_style', 'zh-CN')
 
     expect(template?.content).toContain('风格档案')
     expect(template?.content).toContain('仿写指南')

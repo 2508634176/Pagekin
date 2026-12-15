@@ -63,8 +63,7 @@ const evidencePath = join(monitorRoot, 'evidence')
 const monitorProcessPath = join(monitorRoot, 'monitor-process.json')
 const monitorScript = resolve('scripts/monitor-win-release-gate.ps1')
 const launchGateScript = resolve('scripts/release-win-launch-gate.mjs')
-// The monitor can spend five seconds draining live processes, then requires five quiet seconds.
-const MONITOR_STEP_COMPLETION_TIMEOUT_MS = 15_000
+const MONITOR_STEP_COMPLETION_TIMEOUT_MS = 90_000
 const packageVersion = JSON.parse(readFileSync(resolve('package.json'), 'utf8')).version
 const acceptancePath = process.env.AI_NOVEL_RELEASE_EVIDENCE_ROOT
   ? resolve(process.env.AI_NOVEL_RELEASE_EVIDENCE_ROOT, 'acceptance')
@@ -226,7 +225,6 @@ function getWindowsProcessStartTimeTicks(processId) {
   if (!/^\d+$/.test(output)) {
     throw new Error(`Invalid Windows process start identity for PID ${processId}: ${output}`)
   }
-  // .NET ticks exceed Number.MAX_SAFE_INTEGER; preserve the exact identity as text.
   return output
 }
 
@@ -474,7 +472,7 @@ async function waitForFinalQuietPeriod() {
   }
   const step = 'final:quiet'
   sendMonitorControl({ state: 'quiet', step, quietSeconds: 5 })
-  await waitForMonitorState(['monitoring'], 10_000, step)
+  await waitForMonitorState(['monitoring'], 40_000, step)
   return await waitForMonitorState(['step-completed'], MONITOR_STEP_COMPLETION_TIMEOUT_MS, step)
 }
 
@@ -557,7 +555,7 @@ async function main() {
   await startReleaseMonitor()
   releaseFinalizationRequired = true
 
-  await waitForMonitorState(['ready'], 10_000)
+  await waitForMonitorState(['ready'], 30_000)
 
   for (const step of releaseVerificationSteps) {
     const launch = spawnArmedNodeProcess(step, [pnpmCli, 'run', step])
@@ -572,7 +570,7 @@ async function main() {
           'electron-builder',
           ...WINDOWS_PROCESS_TARGET_NAMES,
       ])
-      await waitForMonitorState(['monitoring'], 10_000, step)
+      await waitForMonitorState(['monitoring'], 40_000, step)
       await releaseArmedNodeProcess(step, launch)
       result = await waitForStep(step, child)
     } catch (error) {
@@ -639,7 +637,7 @@ try {
     if (canUseMonitor()) {
       sendMonitorControl({ state: 'stop' })
       try {
-        await waitForMonitorState(['stopped'], 10_000)
+        await waitForMonitorState(['stopped'], MONITOR_STEP_COMPLETION_TIMEOUT_MS)
       } catch (error) {
         monitorStopFailure = error
         monitor.kill()

@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
-import { closeProjectDatabase } from '../../database'
+import { closeProjectDatabase, getProjectDb } from '../../database'
 import { openCanonicalProjectFixture as initProjectDatabase } from '../../../test/helpers/canonical-project-fixture'
 import { searchKnowledge } from '../../knowledge-base'
 import { BlueprintRepository } from '../blueprint-repository'
@@ -55,6 +55,21 @@ afterEach(() => {
 })
 
 describe('RecoveryCandidateRepository project-local seam', () => {
+  it('写入后回读失败时整次写入撤回，不留半截恢复稿', () => {
+    const request = { runId: 'run-readback', stepId: 'generate-draft', projectId: 'project-recovery', chapterNumber: 3,
+      chapterTitle: source.title, source, sourceDraft: null, visibleText: '原来的恢复正文', failureCode: 'NETWORK_ERROR', failureReason: 'readback' }
+    const kept = RecoveryCandidateRepository.record(request)
+    const db = getProjectDb()!
+    db.exec(`CREATE TRIGGER corrupt_after_write AFTER INSERT ON recovery_candidates BEGIN
+      UPDATE recovery_candidates SET content_hash = 'corrupt' WHERE candidate_id = NEW.candidate_id; END;
+      CREATE TRIGGER corrupt_after_update AFTER UPDATE OF visible_text ON recovery_candidates BEGIN
+      UPDATE recovery_candidates SET content_hash = 'corrupt' WHERE candidate_id = NEW.candidate_id; END;`)
+    expect(() => RecoveryCandidateRepository.record({ ...request, runId: 'run-readback-2' })).toThrow('RECOVERY_CANDIDATE_INTEGRITY_FAILED')
+    expect(() => RecoveryCandidateRepository.updatePending(kept.candidateId, '改过的恢复正文')).toThrow('RECOVERY_CANDIDATE_INTEGRITY_FAILED')
+    db.exec('DROP TRIGGER corrupt_after_write; DROP TRIGGER corrupt_after_update;')
+    expect(RecoveryCandidateRepository.listPending()).toEqual([expect.objectContaining({ candidateId: kept.candidateId, visibleText: '原来的恢复正文' })])
+  })
+
   it('keeps imported pending history visible but refuses every old-state mutation', () => {
     const old = RecoveryCandidateRepository.record({ runId: 'old-run', stepId: 'generate-draft', projectId: 'project-recovery', chapterNumber: 3,
       chapterTitle: source.title, source, sourceDraft: null, visibleText: '历史恢复正文', failureCode: 'NETWORK_ERROR', failureReason: 'old' })
@@ -269,12 +284,10 @@ describe('RecoveryCandidateRepository project-local seam', () => {
     RecoveryCandidateRepository.resolve(replacement.candidateId, 'continued')
 
     expect(RecoveryCandidateRepository.listPending()).toEqual([])
-    // 已处理的恢复稿再保存或再处理：稳定码，界面按语言说明（#474）。
     expect(() => RecoveryCandidateRepository.resolve(original.candidateId, 'discarded')).toThrow(/^RECOVERY_CANDIDATE_NOT_PENDING$/u)
     expect(() => RecoveryCandidateRepository.updatePending(replacement.candidateId, '再改一次')).toThrow(/^RECOVERY_CANDIDATE_NOT_PENDING$/u)
   })
 
-  // 重复点击或两个窗口各采用一次：第二次要说「已处理」，不能说来源变了、让作者重新生成（#484）。
   it.each(['continued', 'discarded'] as const)('reports an already-%s candidate as handled when it is continued again', first => {
     const recorded = RecoveryCandidateRepository.record({
       runId: `run-repeat-${first}`,
@@ -293,9 +306,36 @@ describe('RecoveryCandidateRepository project-local seam', () => {
     let failure: unknown
     try { RecoveryCandidateRepository.resolve(recorded.candidateId, 'continued') } catch (error) { failure = error }
 
-    // db:recovery-candidate-resolve 把报错按 String(error) 交给界面。
     expect(String(failure)).toBe('Error: RECOVERY_CANDIDATE_NOT_PENDING')
-    expect(displayedErrorMessage(shown('zh-CN'), String(failure))).toBe('这份恢复稿已经处理过（已采用或已丢弃），请刷新后再看。')
-    expect(displayedErrorMessage(shown('en-US'), String(failure))).toBe('This recovered draft was already handled (used or discarded). Refresh to see the current state.')
+    expect(displayedErrorMessage(shown('zh-CN'), String(failure))).toBe('这份恢复候选已经处理过（已采用或已丢弃），请刷新后再看。')
+    expect(displayedErrorMessage(shown('en-US'), String(failure))).toBe('This recovery candidate was already handled (used or discarded). Refresh to see the current state.')
+  })
+})
+
+describe('RecoveryCandidateRepository chapter bridge fields', () => {
+  const bridge = { startState: '林岚刚登上列车', endState: '列车冲出隧道', mustAvoid: '不要让司机现身', povCharacter: '林岚' }
+  const record = (recordedSource: typeof source & Partial<typeof bridge>, runId: string) => RecoveryCandidateRepository.record({
+    runId, stepId: 'generate-draft', projectId: 'project-recovery', chapterNumber: 3, chapterTitle: source.title,
+    source: recordedSource, sourceDraft: null, visibleText: '候选正文', failureCode: 'NETWORK_ERROR', failureReason: 'bridge',
+  })
+
+  it('keeps the filled fields in the frozen source, and an edit to one of them makes the candidate stale', () => {
+    BlueprintRepository.upsert({ ...source, ...bridge, notes: '', notesUpdatedAt: '' })
+    const recorded = record({ ...source, ...bridge }, 'run-bridge')
+    const db = getProjectDb()!
+    expect(JSON.parse(db.prepare('SELECT source_snapshot FROM recovery_candidates WHERE candidate_id=?').pluck().get(recorded.candidateId) as string))
+      .toMatchObject(bridge)
+    expect(recorded.sourceCurrent).toBe(true)
+
+    BlueprintRepository.upsert({ ...source, ...bridge, endState: '列车停在隧道里', notes: '', notesUpdatedAt: '' })
+    expect(RecoveryCandidateRepository.listPending()[0]?.sourceCurrent).toBe(false)
+  })
+
+  it('a candidate saved before the upgrade stays current while the chapter leaves the fields empty', () => {
+    const old = record(source, 'run-before-upgrade')
+    const db = getProjectDb()!
+    expect(Object.keys(JSON.parse(db.prepare('SELECT source_snapshot FROM recovery_candidates WHERE candidate_id=?').pluck().get(old.candidateId) as string)))
+      .toEqual(['chapterNumber', 'title', 'role', 'purpose', 'keyEvents', 'characters', 'suspenseHook', 'userGuidance'])
+    expect(RecoveryCandidateRepository.listPending()[0]?.sourceCurrent).toBe(true)
   })
 })

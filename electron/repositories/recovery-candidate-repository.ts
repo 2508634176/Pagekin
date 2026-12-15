@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 
-import type {
-  RecoveryCandidate,
-  RecoveryCandidateRecordRequest,
-  RecoveryCandidateStatus,
-  RecoveryChapterSource,
+import {
+  recoveryChapterSource,
+  type RecoveryCandidate,
+  type RecoveryCandidateRecordRequest,
+  type RecoveryCandidateStatus,
+  type RecoveryChapterSource,
 } from '../../src/shared/recovery-candidate'
 import { getCurrentProjectPath, getProjectDb } from '../database'
 import { readPortableRuntimeFreeze } from '../services/portable-runtime-freeze'
@@ -43,21 +44,8 @@ function sha256(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex')
 }
 
-function sourceSnapshot(source: RecoveryChapterSource): RecoveryChapterSource {
-  return {
-    chapterNumber: source.chapterNumber,
-    title: source.title,
-    role: source.role,
-    purpose: source.purpose,
-    keyEvents: source.keyEvents,
-    characters: [...source.characters],
-    suspenseHook: source.suspenseHook ?? '',
-    userGuidance: source.userGuidance ?? '',
-  }
-}
-
 function serializedSource(source: RecoveryChapterSource): string {
-  return JSON.stringify(sourceSnapshot(source))
+  return JSON.stringify(recoveryChapterSource(source))
 }
 
 function visibleOnly(text: string): string {
@@ -82,16 +70,7 @@ function sourceIsCurrent(row: RecoveryCandidateRow): boolean {
   if (row.source_draft_identity_captured !== 1) return false
   const current = BlueprintRepository.getByChapter(row.chapter_number)
   if (!current) return false
-  const blueprintCurrent = sha256(serializedSource({
-    chapterNumber: current.chapterNumber,
-    title: current.title,
-    role: current.role,
-    purpose: current.purpose,
-    keyEvents: current.keyEvents,
-    characters: current.characters,
-    suspenseHook: current.suspenseHook,
-    userGuidance: current.userGuidance,
-  })) === row.source_hash
+  const blueprintCurrent = sha256(serializedSource(current)) === row.source_hash
   if (!blueprintCurrent) return false
 
   const currentDraft = DraftRepository.getLatestByChapter(row.chapter_number)
@@ -167,35 +146,35 @@ export class RecoveryCandidateRepository {
       ) throw new Error('RECOVERY_CANDIDATE_REPLACEMENT_INVALID')
     }
 
-    db.prepare(`
-      INSERT INTO recovery_candidates (
-        candidate_id, run_id, step_id, project_id, chapter_number,
-        chapter_title, source_snapshot, source_hash, source_draft_id,
-        source_draft_version, source_draft_identity_captured, visible_text,
-        content_hash, failure_code, failure_reason, replaces_candidate_id
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
-    `).run(
-      candidateId,
-      runId,
-      stepId,
-      projectId,
-      request.chapterNumber,
-      request.chapterTitle.trim(),
-      serialized,
-      sha256(serialized),
-      request.sourceDraft?.id ?? null,
-      request.sourceDraft?.version ?? null,
-      visibleText,
-      sha256(visibleText),
-      request.failureCode.trim().slice(0, 160),
-      request.failureReason.trim().slice(0, 2_000),
-      request.replacesCandidateId ?? null,
-    )
-
-    const row = db.prepare(`
-      SELECT * FROM recovery_candidates WHERE candidate_id = ?
-    `).get(candidateId) as RecoveryCandidateRow
-    return toCandidate(row)
+    return db.transaction(() => {
+      db.prepare(`
+        INSERT INTO recovery_candidates (
+          candidate_id, run_id, step_id, project_id, chapter_number,
+          chapter_title, source_snapshot, source_hash, source_draft_id,
+          source_draft_version, source_draft_identity_captured, visible_text,
+          content_hash, failure_code, failure_reason, replaces_candidate_id
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+      `).run(
+        candidateId,
+        runId,
+        stepId,
+        projectId,
+        request.chapterNumber,
+        request.chapterTitle.trim(),
+        serialized,
+        sha256(serialized),
+        request.sourceDraft?.id ?? null,
+        request.sourceDraft?.version ?? null,
+        visibleText,
+        sha256(visibleText),
+        request.failureCode.trim().slice(0, 160),
+        request.failureReason.trim().slice(0, 2_000),
+        request.replacesCandidateId ?? null,
+      )
+      return toCandidate(db.prepare(`
+        SELECT * FROM recovery_candidates WHERE candidate_id = ?
+      `).get(candidateId) as RecoveryCandidateRow)
+    })()
   }
 
   static listPending(): RecoveryCandidate[] {
@@ -222,15 +201,16 @@ export class RecoveryCandidateRepository {
     const visibleText = visibleOnly(text)
     if (!visibleText) throw new Error('RECOVERY_CANDIDATE_TEXT_EMPTY')
 
-    db.prepare(`
-      UPDATE recovery_candidates
-      SET visible_text = ?, content_hash = ?
-      WHERE candidate_id = ? AND status = 'pending'
-    `).run(visibleText, sha256(visibleText), id)
-
-    return toCandidate(db.prepare(`
-      SELECT * FROM recovery_candidates WHERE candidate_id = ?
-    `).get(id) as RecoveryCandidateRow)
+    return db.transaction(() => {
+      db.prepare(`
+        UPDATE recovery_candidates
+        SET visible_text = ?, content_hash = ?
+        WHERE candidate_id = ? AND status = 'pending'
+      `).run(visibleText, sha256(visibleText), id)
+      return toCandidate(db.prepare(`
+        SELECT * FROM recovery_candidates WHERE candidate_id = ?
+      `).get(id) as RecoveryCandidateRow)
+    })()
   }
 
   static resolve(candidateId: string, status: Exclude<RecoveryCandidateStatus, 'pending'>): void {

@@ -1,6 +1,3 @@
-/** Incremental filtering for the main owner's visible-only stream. Protocol
- * reasoning fields never enter this filter. A partial tag is held until it can
- * be classified, so a split opening tag cannot leak a reasoning prefix. */
 export class VisibleStreamFilter {
   private pending = ''
   private depth = 0
@@ -37,6 +34,5 @@ export class VisibleStreamFilter {
     return emitted
   }
 
-  /** Pending partial markup and an unfinished thought stay undisclosed. */
   get text(): string { return this.visible }
 }

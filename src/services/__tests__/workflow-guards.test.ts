@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
-import { useLocaleStore } from '../../stores/locale-store'
+import { failureText } from '../../i18n/app-errors'
+import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import {
+  type GuardResult,
   guardArchitectureGeneration,
   guardChapterWriting,
   guardCharacterRegeneration,
@@ -16,6 +18,10 @@ vi.mock('../ipc-client', () => ({
     invokeWithProjectSession: vi.fn(),
   },
 }))
+
+function displayed(guard: GuardResult) {
+  return { ...guard, message: guard.note && failureText(currentInterfaceLocale(), { note: guard.note }) }
+}
 
 const projectPath = 'C:/novels/guard-directory'
 const projectSession: ProjectSessionContext = {
@@ -35,13 +41,14 @@ let currentProject: typeof project | null = project
 vi.mock('../../stores/project-store', () => ({
   useProjectStore: {
     getState: vi.fn(() => ({ currentProject })),
+    subscribe: vi.fn(() => () => {}),
   },
 }))
 
 afterEach(() => {
   currentProject = project
   project.novelConfig = {}
-  useLocaleStore.setState({ locale: 'zh-CN' })
+  useLocaleStore.setState({ locale: 'zh-CN', interfaceLocale: 'zh-CN' })
 })
 
 describe('architecture workflow guard locale', () => {
@@ -49,7 +56,7 @@ describe('architecture workflow guard locale', () => {
     currentProject = null
     useLocaleStore.setState({ locale: 'en-US' })
 
-    const result = guardArchitectureGeneration(projectPath, projectSession)
+    const result = displayed(guardArchitectureGeneration(projectPath, projectSession))
 
     expect(result).toMatchObject({ ok: false, message: 'Open or create a project first.' })
   })
@@ -57,11 +64,11 @@ describe('architecture workflow guard locale', () => {
   it('returns a missing-config guard in English', () => {
     useLocaleStore.setState({ locale: 'en-US' })
 
-    const result = guardArchitectureGeneration(projectPath, projectSession)
+    const result = displayed(guardArchitectureGeneration(projectPath, projectSession))
 
     expect(result).toMatchObject({
       ok: false,
-      message: expect.stringContaining('Fill in the core outline or protagonist profile'),
+      message: expect.stringContaining('Fill in the core outline or the main character'),
     })
     expect(result.message).not.toMatch(/[\u4e00-\u9fff]/u)
   })
@@ -88,9 +95,9 @@ describe('directory workflow guard', () => {
   })
 
   it('hard-blocks an empty character roster before optional architecture warnings', async () => {
-    await expect(guardDirectoryGeneration(projectPath, projectSession)).resolves.toMatchObject({
+    expect(displayed(await guardDirectoryGeneration(projectPath, projectSession))).toMatchObject({
       ok: false,
-      message: expect.stringContaining('角色卡不存在'),
+      message: expect.stringContaining('还没有角色'),
     })
     expect(vi.mocked(ipc.invokeWithProjectSession).mock.calls.map(([, channel]) => channel))
       .toEqual(['db:project-core-get', 'db:character-get-all'])
@@ -100,7 +107,7 @@ describe('directory workflow guard', () => {
     {
       label: 'story premise',
       core: null,
-      expected: 'There is no story premise yet',
+      expected: 'Generate the story premise',
     },
     {
       label: 'character roster',
@@ -110,7 +117,7 @@ describe('directory workflow guard', () => {
         worldbuilding: 'w'.repeat(60),
         synopsis: 's'.repeat(60),
       },
-      expected: 'No character cards exist',
+      expected: 'There are no characters yet',
     },
   ])('returns a missing-$label guard in English', async ({ core, expected }) => {
     useLocaleStore.setState({ locale: 'en-US' })
@@ -123,7 +130,7 @@ describe('directory workflow guard', () => {
       throw new Error(`Unexpected channel: ${channel}`)
     }) as never)
 
-    const result = await guardDirectoryGeneration(projectPath, projectSession)
+    const result = displayed(await guardDirectoryGeneration(projectPath, projectSession))
 
     expect(result).toMatchObject({ ok: false, message: expect.stringContaining(expected) })
     expect(result.message).not.toMatch(/[\u4e00-\u9fff]/u)
@@ -142,7 +149,7 @@ describe('directory workflow guard', () => {
     await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
     useLocaleStore.setState({ locale: 'en-US' })
     finish([{ id: 1 }])
-    const result = await pending
+    const result = displayed(await pending)
 
     expect(result).toMatchObject({ ok: true, message: expect.stringContaining('Worldbuilding') })
     expect(result.message).not.toMatch(/\p{Script=Han}/u)
@@ -154,9 +161,9 @@ describe('chapter workflow guard locale', () => {
     vi.mocked(ipc.invokeWithProjectSession).mockResolvedValueOnce([])
     useLocaleStore.setState({ locale: 'en-US' })
 
-    await expect(guardChapterWriting(1, projectPath, projectSession)).resolves.toMatchObject({
+    expect(displayed(await guardChapterWriting(1, projectPath, projectSession))).toMatchObject({
       ok: false,
-      message: expect.stringContaining('No chapter blueprints have been generated'),
+      message: expect.stringContaining('There are no blueprints yet'),
     })
   })
 })
@@ -165,18 +172,18 @@ describe('character regeneration guard locale', () => {
   it('returns both character-regeneration failures in English', async () => {
     useLocaleStore.setState({ locale: 'en-US' })
     currentProject = null
-    await expect(guardCharacterRegeneration()).resolves.toMatchObject({
+    expect(displayed(await guardCharacterRegeneration())).toMatchObject({
       ok: false,
       message: 'Open or create a project first.',
     })
 
     currentProject = project
     vi.mocked(ipc.invokeWithProjectSession).mockResolvedValueOnce([{ chapterNumber: 1 }])
-    const blocked = await guardCharacterRegeneration(projectSession)
+    const blocked = displayed(await guardCharacterRegeneration(projectSession))
 
     expect(blocked).toMatchObject({
       ok: false,
-      message: expect.stringContaining('Character cards cannot be regenerated while chapter blueprints exist'),
+      message: expect.stringContaining('Blueprints exist, so character cards can’t be regenerated'),
     })
     expect(blocked.message).not.toMatch(/[\u4e00-\u9fff]/u)
   })
@@ -190,9 +197,9 @@ describe('character regeneration guard locale', () => {
     useLocaleStore.setState({ locale: 'en-US' })
     finish([{ chapterNumber: 1 }])
 
-    await expect(pending).resolves.toMatchObject({
+    expect(displayed(await pending)).toMatchObject({
       ok: false,
-      message: expect.stringContaining('Character cards cannot be regenerated while chapter blueprints exist'),
+      message: expect.stringContaining('Blueprints exist, so character cards can’t be regenerated'),
     })
   })
 })
@@ -228,11 +235,11 @@ describe('repair post-processing guard', () => {
   it('refuses an earlier chapter whose post-processing all succeeded, in the interface language', async () => {
     chapterTwoRun([{ stepKey: 'kb_import', ok: true }, { stepKey: 'chapter_notes', ok: true }, { stepKey: 'character_cards', ok: true }])
 
-    await expect(guardRepairPostProcess(2, projectPath, projectSession)).resolves.toEqual({
+    expect(displayed(await guardRepairPostProcess(2, projectPath, projectSession))).toMatchObject({
       ok: false, message: '第 2 章的定稿后处理已经全部完成，没有需要修复的步骤。',
     })
     useLocaleStore.setState({ locale: 'en-US' })
-    const english = await guardRepairPostProcess(2, projectPath, projectSession)
+    const english = displayed(await guardRepairPostProcess(2, projectPath, projectSession))
     expect(english).toMatchObject({ ok: false, message: expect.stringContaining('Chapter 2') })
     expect(english.message).not.toMatch(/[\u4e00-\u9fff]/u)
   })
@@ -263,22 +270,45 @@ describe('写第 3 章前第 2 章没准备好时，提示指向现在能点到�
 
   it.each(['not-finalized', 'post-process-failed'] as const)('%s：中文提示让作者去「正文」打开第 2 章，不提已删除的草稿箱', async state => {
     chapterTwo(state)
-    const result = await guardChapterWriting(3, projectPath, projectSession)
+    const result = displayed(await guardChapterWriting(3, projectPath, projectSession))
 
     expect(result.ok).toBe(false)
-    expect(result.message).toContain('「正文」打开第 2 章')
+    expect(result.message).toMatch(/「正文」(?:打开|定稿)第 2 章/u)
     expect(result.message).not.toContain('草稿箱')
-    if (state === 'post-process-failed') expect(result.message).toContain('「定稿后处理」')
+    if (state === 'post-process-failed') expect(result.message).toContain('处理没完成的步骤')
+  })
+
+  it('日文界面：提示与失败的后处理步骤名均为日文', async () => {
+    chapterTwo('post-process-failed')
+    useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'ja-JP' })
+    const result = displayed(await guardChapterWriting(3, projectPath, projectSession))
+
+    expect(result.message).toBe('先に「本文」で第2章を開き、終わっていない処理を済ませてください。\n• 章のプロット要点')
+  })
+
+  it('批量运行占着第 2 章、第 2 章关键步骤已记失败：照旧说失败，不说还在整理', async () => {
+    chapterTwo('post-process-failed')
+    const { useWorkflowStore } = await import('../../stores/workflow-store')
+    useWorkflowStore.setState({ activeRuns: [{ id: 'batch', projectPath, resourceKeys: ['chapter:2', 'chapter:3'], title: '批量自动定稿', status: 'running' } as never] })
+    try {
+      const result = displayed(await guardChapterWriting(3, projectPath, projectSession))
+
+      expect(result.message).toContain('处理没完成的步骤')
+      expect(result.message).not.toContain('后台还在整理')
+      expect(result.pending).toBeUndefined()
+    } finally {
+      useWorkflowStore.setState({ activeRuns: [] })
+    }
   })
 
   it.each(['not-finalized', 'post-process-failed'] as const)('%s: the English message points to Manuscript, not the removed Drafts entry', async state => {
     chapterTwo(state)
     useLocaleStore.setState({ locale: 'en-US' })
-    const result = await guardChapterWriting(3, projectPath, projectSession)
+    const result = displayed(await guardChapterWriting(3, projectPath, projectSession))
 
     expect(result.ok).toBe(false)
-    expect(result.message).toContain('Open Chapter 2 in Manuscript')
+    expect(result.message).toMatch(/(?:Open|Finalize) chapter 2 in Manuscript/u)
     expect(result.message).not.toMatch(/\bDrafts\b/u)
-    if (state === 'post-process-failed') expect(result.message).toContain('After finalization')
+    if (state === 'post-process-failed') expect(result.message).toContain('fix these unfinished steps')
   })
 })

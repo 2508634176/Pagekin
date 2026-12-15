@@ -10,6 +10,10 @@ import type {
   PortableProjectRestoreRequest,
   ProjectChannels,
 } from '../../../src/shared/ipc-channels'
+import { archiveFailureMessage, receivedIpcResult, resultFailure } from '../../../src/i18n/app-errors'
+import { codeOf, type Failure } from '../../../src/shared/failure'
+import type { DamagedReviewCycle } from '../../../src/shared/damaged-review-cycle'
+import { shown } from '../../../src/i18n/__tests__/shown-locale'
 import { SchemaMigrationError } from '../../migrations/registry'
 
 type IpcHandler = (...args: unknown[]) => Promise<unknown>
@@ -28,8 +32,6 @@ const mocks = vi.hoisted(() => ({
   },
   exportPortableProject: vi.fn(),
   restorePortableProject: vi.fn(),
-  portableAssets: { snapshot: vi.fn() },
-  createPortableProjectAssetProvider: vi.fn(),
   registerRecentProject: vi.fn(),
   assertCurrentProjectContext: vi.fn(),
   sameCanonicalProjectRoot: vi.fn(),
@@ -42,7 +44,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('electron', () => ({
-  app: { getLocale: () => 'zh-CN' },
+  app: { getLocale: () => 'zh-CN', on: vi.fn() },
   ipcMain: {
     handle: vi.fn((channel: string, handler: IpcHandler) => mocks.handlers.set(channel, handler)),
   },
@@ -53,6 +55,7 @@ vi.mock('electron', () => ({
 }))
 vi.mock('../../database', () => ({
   getCurrentProjectPath: () => mocks.currentProjectPath,
+  onProjectDatabaseBeforeClose: vi.fn(),
   getProjectDb: () => mocks.database,
   initProjectDatabase: mocks.initProjectDatabase,
   createProjectDatabase: mocks.createProjectDatabase,
@@ -69,15 +72,11 @@ vi.mock('../../i18n', () => ({
   mainText: (_locale: unknown, zhCNText: string) => zhCNText,
 }))
 
-vi.mock('../../services/project-archive-service', () => ({
-  exportPortableProject: mocks.exportPortableProject,
+vi.mock('../../services/portable-export-host', () => ({
+  exportPortableProjectInWorker: mocks.exportPortableProject,
 }))
 vi.mock('../../services/project-restore-service', () => ({
   restorePortableProject: mocks.restorePortableProject,
-}))
-vi.mock('../../services/portable-project-assets', () => ({
-  createPortableProjectAssetProvider: mocks.createPortableProjectAssetProvider
-    .mockReturnValue(mocks.portableAssets),
 }))
 vi.mock('../project-controller', () => ({
   registerRecentProject: mocks.registerRecentProject,
@@ -109,13 +108,17 @@ function handler(channel: keyof ProjectChannels): IpcHandler {
 }
 
 function event(webContentsId = SENDER_ID) {
-  return { sender: { id: webContentsId, once: vi.fn() } }
+  return { sender: { id: webContentsId, once: vi.fn(), send: vi.fn(), isDestroyed: () => false } }
 }
 
 function tempRoot(prefix: string): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
   roots.push(root)
   return root
+}
+
+function fsError(code: string, syscall: string, file: string): NodeJS.ErrnoException {
+  return Object.assign(new Error(`${code}: ${syscall} '${file}'`), { code, errno: -1, syscall, path: file })
 }
 
 function projectSession() {
@@ -162,7 +165,7 @@ function restoreReceipt(targetProjectRoot: string) {
   }
 }
 
-const GRANT_REFUSAL = { success: false, error: 'PORTABLE_GRANT_INVALID', errorCode: 'PORTABLE_GRANT_INVALID' }
+const GRANT_REFUSAL = { success: false, error: 'PORTABLE_GRANT_INVALID', failure: { code: 'PORTABLE_GRANT_INVALID' }, errorCode: 'PORTABLE_GRANT_INVALID' }
 
 beforeAll(() => {
   registerProjectArchiveController(grants)
@@ -292,6 +295,7 @@ describe('project archive choosers issue sender-bound grants instead of raw path
     expectTypeOf<PortableProjectExportRequest>().toEqualTypeOf<{
       targetArchiveGrantId: string
       projectSession: PortableProjectExportRequest['projectSession']
+      exportId?: string
     }>()
     expectTypeOf<PortableProjectRestoreRequest>().toEqualTypeOf<{
       archiveGrantId: string
@@ -307,21 +311,25 @@ describe('project archive choosers issue sender-bound grants instead of raw path
 })
 
 describe('project:archive-export', () => {
-  it('binds export to the current session, the chooser grant, and the production asset provider', async () => {
+  it('binds export to the current session and the chooser grant, and forwards phases to the asking window', async () => {
     const root = tempRoot('b01-export-flow-')
     mocks.showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: path.join(root, 'current.ainovel') })
     const selected = await handler('dialog:select-project-archive-export')(event(), '项目') as ExternalFileGrant
     mocks.exportPortableProject.mockImplementation(async (input) => {
       expect(await input.assertCurrentContext(input.projectSession, input.sourceProjectRoot)).toBe(true)
+      input.onProgress('snapshot', 1)
+      input.onProgress('package', 2)
       return archiveReceipt
     })
+    const asking = event()
     const sessionBefore = { ...mocks.activeSession }
     const databaseBefore = mocks.database
     const targetArchivePath = path.join(fs.realpathSync.native(root), 'current.ainovel')
 
-    await expect(handler('project:archive-export')(event(), {
+    await expect(handler('project:archive-export')(asking, {
       targetArchiveGrantId: selected.grantId,
       projectSession: projectSession(),
+      exportId: 'export-1',
     })).resolves.toEqual({ success: true, receipt: archiveReceipt })
 
     expect(mocks.exportPortableProject).toHaveBeenCalledTimes(1)
@@ -329,9 +337,11 @@ describe('project:archive-export', () => {
       sourceProjectRoot: mocks.activeSession.rootPath,
       targetArchivePath,
       attemptParentPath: path.dirname(targetArchivePath),
-      assets: mocks.portableAssets,
     }))
-    expect(mocks.createPortableProjectAssetProvider).toHaveBeenCalledTimes(1)
+    expect(asking.sender.send.mock.calls).toEqual([
+      ['portable-export:progress', { exportId: 'export-1', phase: 'snapshot', round: 1 }],
+      ['portable-export:progress', { exportId: 'export-1', phase: 'package', round: 2 }],
+    ])
     expect(mocks.assertCurrentProjectContext).toHaveBeenCalledTimes(2)
     expect(mocks.activeSession).toEqual(sessionBefore)
     expect(mocks.database).toBe(databaseBefore)
@@ -387,7 +397,7 @@ describe('project:archive-export', () => {
     await expect(handler('project:archive-export')(event(), {
       targetArchiveGrantId: grantId,
       projectSession: projectSession(),
-    })).resolves.toEqual({ success: false, error: 'MIGRATION_VERIFICATION_FAILED', damagedReviewCycle })
+    })).resolves.toEqual({ success: false, error: 'PORTABLE_UNSAFE_PROJECTION', errorCode: 'PORTABLE_UNSAFE_PROJECTION', failure: { code: 'PORTABLE_UNSAFE_PROJECTION' }, damagedReviewCycle })
   })
 
   const invalidGrantCases: Array<{
@@ -460,6 +470,7 @@ describe('project:archive-export', () => {
     })).resolves.toMatchObject({
       success: false,
       error: 'PROJECT_SESSION_STALE',
+      failure: { code: 'PROJECT_SESSION_STALE' },
     })
     expect(mocks.exportPortableProject).not.toHaveBeenCalled()
     expect(grants.activeCount()).toBe(1)
@@ -476,6 +487,7 @@ describe('project:archive-export', () => {
     })).resolves.toMatchObject({
       success: false,
       error: 'PROJECT_SESSION_STALE',
+      failure: { code: 'PROJECT_SESSION_STALE' },
     })
     expect(mocks.exportPortableProject).not.toHaveBeenCalled()
   })
@@ -493,6 +505,7 @@ describe('project:archive-export', () => {
     })).resolves.toEqual({
       success: false,
       error: 'PORTABLE_TARGET_INSIDE_SOURCE',
+      failure: { code: 'PORTABLE_TARGET_INSIDE_SOURCE' },
       errorCode: 'PORTABLE_TARGET_INSIDE_SOURCE',
     })
   })
@@ -507,8 +520,62 @@ describe('project:archive-export', () => {
     })).resolves.toEqual({
       success: false,
       error: 'PORTABLE_SCHEMA_UNSUPPORTED',
+      failure: { code: 'PORTABLE_SCHEMA_UNSUPPORTED' },
       errorCode: 'PORTABLE_SCHEMA_UNSUPPORTED',
     })
+  })
+
+  it.each([
+    ['SqliteError', new Error('UNIQUE constraint failed: chapters.id'), 'PORTABLE_EXPORT_FAILED', undefined],
+    ['EPERM', Object.assign(new Error("EPERM: operation not permitted, mkdtemp 'D:\\备份\\.pe-'"), { code: 'EPERM' }), 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE', 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE'],
+  ])('不带码的系统报错（%s）不把英文原文和路径交给界面，原错误写进主进程日志（#702）', async (_name, thrown, code, errorCode) => {
+    const root = tempRoot('err-l2-export-raw-')
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.exportPortableProject.mockRejectedValueOnce(thrown)
+
+    await expect(handler('project:archive-export')(event(), {
+      targetArchiveGrantId: newTargetGrant(path.join(root, 'current.ai-novel-project')),
+      projectSession: projectSession(),
+    })).resolves.toEqual({ success: false, error: code, failure: { code }, ...(errorCode ? { errorCode } : {}) })
+    expect(logged).toHaveBeenCalledWith(expect.any(String), thrown)
+    logged.mockRestore()
+  })
+
+  function exportBesideBook(root: string) {
+    mocks.currentProjectPath = path.join(root, '我的书')
+    mocks.activeSession = { ...mocks.activeSession, projectPath: mocks.currentProjectPath, rootPath: mocks.currentProjectPath }
+    return handler('project:archive-export')(event(), {
+      targetArchiveGrantId: newTargetGrant(path.join(root, '备份.ainovel')),
+      projectSession: projectSession(),
+    })
+  }
+
+  it.each(['EACCES', 'EPERM', 'EBUSY'])('读作品文件 %s（同步盘或杀毒软件占着）：报作品文件读不了，不叫作者换位置（#702）', async errno => {
+    const root = tempRoot('err-l2-export-source-')
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.exportPortableProject.mockRejectedValueOnce(fsError(errno, 'open', path.join(root, '我的书', '.ai-novel', 'project.json')))
+
+    await expect(exportBesideBook(root)).resolves.toEqual({
+      success: false,
+      error: 'PORTABLE_EXPORT_SOURCE_UNREADABLE',
+      failure: { code: 'PORTABLE_EXPORT_SOURCE_UNREADABLE' },
+      errorCode: 'PORTABLE_EXPORT_SOURCE_UNREADABLE',
+    })
+    logged.mockRestore()
+  })
+
+  it('存档放在作品旁边、往那里写临时目录 EPERM：仍报所选位置写不进（#702）', async () => {
+    const root = tempRoot('err-l2-export-target-')
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.exportPortableProject.mockRejectedValueOnce(fsError('EPERM', 'mkdtemp', path.join(root, '.pe-XXXXXX')))
+
+    await expect(exportBesideBook(root)).resolves.toEqual({
+      success: false,
+      error: 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE',
+      failure: { code: 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE' },
+      errorCode: 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE',
+    })
+    logged.mockRestore()
   })
 })
 
@@ -654,11 +721,64 @@ describe('project:archive-restore', () => {
     ))
 
     await expect(handler('project:archive-restore')(event(), request)).resolves.toEqual({
-      success: false, error: 'PORTABLE_RESTORE_INVALID', errorCode: 'PORTABLE_RESTORE_INVALID',
+      success: false, error: 'PORTABLE_RESTORE_INVALID', failure: { code: 'PORTABLE_RESTORE_INVALID' }, errorCode: 'PORTABLE_RESTORE_INVALID',
     })
     await expect(handler('project:archive-restore')(event(), request)).resolves.toEqual(GRANT_REFUSAL)
 
     expect(mocks.restorePortableProject).toHaveBeenCalledTimes(1)
+  })
+
+  it('恢复时不带码的系统报错只交出恢复失败的码，原错误写进主进程日志（#702）', async () => {
+    const root = tempRoot('err-l2-restore-raw-')
+    const thrown = Object.assign(new Error("ENOENT: no such file or directory, open 'D:\\备份\\copy\\project.db'"), { code: 'ENOENT' })
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.restorePortableProject.mockRejectedValueOnce(thrown)
+
+    await expect(handler('project:archive-restore')(event(), {
+      archiveGrantId: archiveFileGrant(path.join(root, 'a.ainovel')),
+      targetGrantId: newTargetGrant(path.join(root, 'copy')),
+    })).resolves.toEqual({ success: false, error: 'PORTABLE_RESTORE_FAILED', failure: { code: 'PORTABLE_RESTORE_FAILED' } })
+    expect(logged).toHaveBeenCalledWith(expect.any(String), thrown)
+    logged.mockRestore()
+  })
+
+  it.each([
+    ['PORTABLE_RESTORE_ARCHIVE_MISSING', 'ENOENT', 'lstat'],
+    ['PORTABLE_RESTORE_ARCHIVE_UNREADABLE', 'EPERM', 'lstat'],
+    ['PORTABLE_RESTORE_ARCHIVE_UNREADABLE', 'EACCES', 'open'],
+  ])('读所选存档失败（%s，%s %s）交出自己的码，原错误写进主进程日志（#702）', async (code, errno, syscall) => {
+    const root = tempRoot('err-l2-restore-source-')
+    const archive = path.join(root, 'a.ainovel')
+    const thrown = fsError(errno, syscall, archive)
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.restorePortableProject.mockRejectedValueOnce(thrown)
+
+    await expect(handler('project:archive-restore')(event(), {
+      archiveGrantId: archiveFileGrant(archive),
+      targetGrantId: newTargetGrant(path.join(root, 'copy')),
+    })).resolves.toEqual({ success: false, error: code, errorCode: code, failure: { code } })
+    expect(logged).toHaveBeenCalledWith(expect.any(String), thrown)
+    logged.mockRestore()
+  })
+
+  it.each([
+    ['恢复到存档所在的文件夹、建副本', 'EPERM', 'mkdir', ['copy']],
+    ['副本装到一半磁盘满', 'ENOSPC', 'link', ['copy', '.ai-novel', 'project.json']],
+  ])('%s %s：报目标文件夹写不进（#702）', async (_label, errno, syscall, segments) => {
+    const root = tempRoot('err-l2-restore-target-')
+    const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.restorePortableProject.mockRejectedValueOnce(fsError(errno, syscall, path.join(root, ...segments)))
+
+    await expect(handler('project:archive-restore')(event(), {
+      archiveGrantId: archiveFileGrant(path.join(root, 'a.ainovel')),
+      targetGrantId: newTargetGrant(path.join(root, 'copy')),
+    })).resolves.toEqual({
+      success: false,
+      error: 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE',
+      failure: { code: 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE' },
+      errorCode: 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE',
+    })
+    logged.mockRestore()
   })
 
   it('keeps restored data and returns a warning when recent registration fails', async () => {
@@ -684,5 +804,49 @@ describe('project:archive-restore', () => {
       warning: 'PROJECT_RECENT_LIST_UPDATE_FAILED',
     })
     expect(fs.readFileSync(restoredMarker, 'utf8')).toBe('restored')
+  })
+})
+
+describe('作品、归档、更新与云备份失败的说明与 master 逐字相同', () => {
+  const shownArchiveFailure = async (operation: 'export' | 'restore', raw: unknown, locale: 'zh-CN' | 'en-US') => {
+    const result = receivedIpcResult(await raw) as { success: boolean; failure?: Failure; error?: string; errorCode?: string; damagedReviewCycle?: DamagedReviewCycle }
+    expect(result.success).toBe(false)
+    return archiveFailureMessage(shown(locale), operation, codeOf(resultFailure(result)!) ?? '', result.damagedReviewCycle)
+  }
+  const exportWith = (thrown: unknown, root: string) => {
+    mocks.exportPortableProject.mockRejectedValueOnce(thrown)
+    return handler('project:archive-export')(event(), { targetArchiveGrantId: newTargetGrant(path.join(root, 'a.ainovel')), projectSession: projectSession() })
+  }
+  const restoreWith = (thrown: unknown, root: string) => {
+    mocks.restorePortableProject.mockRejectedValueOnce(thrown)
+    return handler('project:archive-restore')(event(), { archiveGrantId: archiveFileGrant(path.join(root, 'a.ainovel')), targetGrantId: newTargetGrant(path.join(root, 'copy')) })
+  }
+
+  it.each(['zh-CN', 'en-US'] as const)('%s', async locale => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const root = tempRoot('m33-proj-archive-copy-')
+    const shownText = {
+      exportSqlite: await shownArchiveFailure('export', exportWith(new Error('UNIQUE constraint failed: chapters.id'), root), locale),
+      exportUnwritable: await shownArchiveFailure('export', exportWith(Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' }), root), locale),
+      exportUnverified: await shownArchiveFailure('export', exportWith(new Error('MIGRATION_VERIFICATION_FAILED'), root), locale),
+      exportDamagedCycle: await shownArchiveFailure('export', exportWith(new SchemaMigrationError('MIGRATION_VERIFICATION_FAILED', { chapterNumber: 2, chapterTitle: '沉船', inTrash: false }), root), locale),
+      exportStale: await shownArchiveFailure('export', handler('project:archive-export')(event(), { targetArchiveGrantId: newTargetGrant(path.join(root, 'b.ainovel')), projectSession: { ...projectSession(), leaseId: 'stale' } }), locale),
+      restoreRaw: await shownArchiveFailure('restore', restoreWith(Object.assign(new Error('ENOENT: no such file'), { code: 'ENOENT' }), root), locale),
+      restoreNewer: await shownArchiveFailure('restore', restoreWith(new Error('PORTABLE_SCHEMA_UNSUPPORTED'), root), locale),
+      restoreUnwritable: await shownArchiveFailure('restore', restoreWith(Object.assign(new Error('PORTABLE_ARCHIVE_TARGET_UNWRITABLE'), { code: 'PORTABLE_ARCHIVE_TARGET_UNWRITABLE' }), root), locale),
+      restoreTargetExists: await shownArchiveFailure('restore', restoreWith(new Error('PORTABLE_RESTORE_TARGET_EXISTS'), root), locale),
+      restoreGrantInvalid: await shownArchiveFailure('restore', handler('project:archive-restore')(event(), { archiveGrantId: 'missing', targetGrantId: 'missing' }), locale),
+    }
+    expect(shownText).toMatchSnapshot()
+  })
+
+  it.each([
+    ['MIGRATION_VERIFICATION_FAILED', new SchemaMigrationError('MIGRATION_VERIFICATION_FAILED')],
+    ['SCHEMA_DOWNGRADE_REFUSED', new SchemaMigrationError('SCHEMA_DOWNGRADE_REFUSED')],
+  ])('恢复时库校验报没登记的码（%s）：仍说「说不清原因」，不换成通用句', async (_code, thrown) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const root = tempRoot('m33-proj-archive-unregistered-')
+    expect(await shownArchiveFailure('restore', restoreWith(thrown, root), 'zh-CN'))
+      .toBe('出了意外问题，暂时说不清原因。请再试一次。')
   })
 })

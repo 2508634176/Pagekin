@@ -12,10 +12,6 @@ function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
-/**
- * 来源在本库留有证明：定稿收据还在，或者这一章已经删除、删章记录与来源对得上。
- * 删章记录离开 authorization_required 时稿件和收据已在同一事务里删掉，原项目照常允许后面的章节覆盖这类字段（#484）。
- */
 function localSourceProof(db: Database.Database): (source: FinalizedSourceIdentity) => boolean {
   const receipt = db.prepare(`SELECT 1 FROM finalization_outbox_all o JOIN drafts_all d ON d.id=o.draft_id
     WHERE o.finalization_id=? AND o.draft_id=? AND o.chapter_number=? AND d.chapter_number=? AND o.content_hash=?`)
@@ -27,13 +23,6 @@ function localSourceProof(db: Database.Database): (source: FinalizedSourceIdenti
     || !!deletion.get(source.finalizationId, source.draftId, source.chapterNumber)
 }
 
-/**
- * 派生字段的续写纪元写成「写下它的项目 ID:投影代数」。项目每经一次备份恢复就换一个新 ID，
- * 而当前项目只认自己和上一个来源项目，隔两次恢复以上的字段就会被当成历史记录、定稿时报来源冲突（#491）。
- * 同一个数据库文件里的投影代数是随文件一路复制下来的同一个计数器，所以前缀只说明是谁写的。
- * 这里只改写前缀：字段的来源必须在本库留有证明，代数不超过本库的当前代数；值、来源与章节顺序都不动。
- * 返回改写的字段数；再次执行不再改动。调用方必须先确认本项目来自经验证的转移。
- */
 export function adoptTransferredCharacterContinuity(db: Database.Database, projectId: string): number {
   if (!projectId) throw new Error('CHARACTER_CONTINUITY_PROJECT_REQUIRED')
   return db.transaction(() => {
@@ -67,7 +56,6 @@ export function adoptTransferredCharacterContinuity(db: Database.Database, proje
   }).immediate()
 }
 
-/** 打开项目时调用。转移凭据缺失或无效时什么也不改，派生字段照旧按历史记录显示，打开项目不受影响。 */
 export function adoptTransferredCharacterContinuityOnOpen(input: {
   database: Database.Database
   projectRoot: string

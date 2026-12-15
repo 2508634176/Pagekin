@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { appErrorMessage } from '../../../i18n/app-errors'
+import { appErrorMessage, failureText, resultFailure, titledFailure } from '../../../i18n/app-errors'
 import { ipc } from '../../../services/ipc-client'
 import {
   selectPlanningMaterials,
@@ -12,6 +12,7 @@ import {
 } from '../../../services/workflows/planning-material-workflow'
 import { globalEventBus } from '../../../shared/event-bus'
 import type { ModelProfile, ProjectSessionContext } from '../../../shared/ipc-channels'
+import { LatestRequestGate } from '../../../shared/latest-request-gate'
 import { sameProjectSessionContext } from '../../../shared/project-session-context'
 import { knowledgeDraftDirty, type KnowledgeDraft } from '../../../stores/editor-store'
 import { useLLMStore } from '../../../stores/llm-store'
@@ -20,50 +21,37 @@ import { currentInterfaceLocale, useLocaleStore } from '../../../stores/locale-s
 import { navigate } from '../../../stores/navigation/navigation-intents'
 import { useProjectStore } from '../../../stores/project-store'
 import { useWorkflowStore, workflowResourceConflictMessage } from '../../../stores/workflow-store'
-import { workflowMainProcessError } from '../../../services/workflows/workflow-project-session'
 import { captureProjectSession, isProjectSessionCurrent } from '../../project-session-gate'
 import { toast } from '../../ui/Toast'
+import { markUsed } from '../../usage-stats/usage-stats-store'
 import { pluralEn } from '../../../shared/plural-en'
+import { note, type AuthorNote, type Failure } from '../../../shared/failure'
 
 const EMPTY_STATS: KBStatsData = { documentCount: 0, totalChunks: 0, vectorDimension: 0 }
 export const EMPTY_DRAFT: KnowledgeDraft = { docId: null, copy: null, content: '' }
 
-/**
- * kb 通道返回的失败结果：主进程交的是错误码（#474），按 workflowMainProcessError 的约定接在说明后面。
- * errorCode 优先，因为同一结果里的 error 可能是按系统语言写好的说明。
- */
-function knowledgeFailureMessage(result: { error?: string; errorCode?: string }, zhCNSummary: string, enUSSummary: string): string {
-  return workflowMainProcessError(currentInterfaceLocale(), result.errorCode ?? result.error, zhCNSummary, enUSSummary).message
+function knowledgeFailureMessage(result: { error?: string; errorCode?: string; failure?: Failure }, summary: AuthorNote): string {
+  return failureText(currentInterfaceLocale(), titledFailure(summary, resultFailure(result)))
 }
 
-/**
- * 所选资料与改动存放的位置：知识库标签上，换页再回来不丢。
- * 第三项读此刻的值：读写返回时页面可能已换了实例，只认这一格里现在放着的。
- */
 export type KnowledgeDraftSlot = readonly [KnowledgeDraft, (next: KnowledgeDraft) => void, () => KnowledgeDraft]
 
-/** 定稿章节由定稿自动收入，要改就改正文；其余都是作者导入的资料。 */
 export function isImportedDocument(document: KBDocument): boolean {
   return document.finalizedChapter === undefined
 }
 
-/**
- * 检索索引的状态与检查重建，放在设置的检索模型页；
- * 状态检查只读本地数据，重建会按当前检索模型补全或重建。
- */
 export function useKnowledgeIndex() {
   const text = useLocaleStore(s => s.text)
   const [status, setStatus] = useState<VectorRebuildStatus | null>(null)
   const [statusError, setStatusError] = useState('')
   const [backfilling, setBackfilling] = useState(false)
-  // 只有最后一次读取写状态：连改两次检索模型时，先发的那次晚到也不会写回过时的提示。
-  const statusRequest = useRef(0)
+  const statusReads = useRef(new LatestRequestGate())
 
   const loadStatus = useCallback(async () => {
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
     if (!projectSession) return
-    const request = ++statusRequest.current
-    const latest = () => request === statusRequest.current && isProjectSessionCurrent(projectSession)
+    const request = statusReads.current.begin()
+    const latest = () => statusReads.current.isLatest(request) && isProjectSessionCurrent(projectSession)
     try {
       const result = await ipc.invokeWithProjectSession(projectSession, 'kb:get-vector-rebuild-status', projectSession.projectPath)
       if (!latest()) return
@@ -74,8 +62,6 @@ export function useKnowledgeIndex() {
     }
   }, [])
 
-  // 状态检查的唯一自动触发：挂载、换了作品或重新打开，以及模型配置变了（设置里保存或删除检索模型只改模型仓库，
-  // 设置页与后台挂着的知识库页都不会重新挂载）。资料增删由各自的操作与资源刷新事件显式重读。
   const projectPath = useProjectStore(s => s.currentProject?.path)
   const sessionLease = useProjectStore(s => s.currentProject?.sessionLease)
   const models = useLLMStore(s => s.models)
@@ -94,10 +80,10 @@ export function useKnowledgeIndex() {
       if (!isProjectSessionCurrent(projectSession)) return
       if (result.success) {
         toast.success(result.processed === 0
-          ? text('检查完成，当前检索模型不需要重建', 'Check complete. The current retrieval model needs no rebuild.')
-          : text(`检索已重建：处理了 ${result.processed} 段资料${result.failed > 0 ? `，${result.failed} 段失败` : ''}`, `Search rebuilt: ${result.processed} ${pluralEn(result.processed, 'passage')} processed${result.failed > 0 ? `, ${result.failed} failed` : ''}`))
+          ? text('检查完成，当前检索模型不需要重建', 'Check complete. The current retrieval model needs no rebuild.', '確認が完了しました。現在の検索モデルではインデックスの再構築は不要です。')
+          : text(`检索已重建：处理了 ${result.processed} 段资料${result.failed > 0 ? `，${result.failed} 段失败` : ''}`, `Search rebuilt: ${result.processed} ${pluralEn(result.processed, 'passage')} processed${result.failed > 0 ? `, ${result.failed} failed` : ''}`, `検索インデックスを再構築しました。資料の${result.processed}件を処理しました${result.failed > 0 ? `（${result.failed}件は失敗）` : ''}。`))
       } else {
-        toast.error(knowledgeFailureMessage(result, '重建检索失败', 'Could not rebuild search.'))
+        toast.error(knowledgeFailureMessage(result, note('重建检索失败', 'Could not rebuild search.', '検索を再構築できませんでした。')))
       }
     } catch (error) {
       if (!isProjectSessionCurrent(projectSession)) return
@@ -119,11 +105,6 @@ export function useKnowledgeIndex() {
   return { status, statusError, backfilling, loadStatus, backfill, reset }
 }
 
-/**
- * 知识库的数据：资料列表与统计、资料原文的项目副本（读、改、存、更新本地索引）、检索、清空与导入创作资料。
- * 知识库页用它。确认（切换时放弃修改、清空、外发提取）由页面呈现，
- * 这里只在确认之后执行。
- */
 export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
   const projectPath = useProjectStore(s => s.currentProject?.path)
   const sessionLease = useProjectStore(s => s.currentProject?.sessionLease)
@@ -131,24 +112,20 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
   const index = useKnowledgeIndex()
   const { loadStatus, reset: resetIndex } = index
   const [documents, setDocuments] = useState<KBDocument[]>([])
-  // 这次打开的资料列表读过一次（成功或失败）之前，空列表不等于知识库是空的。
   const [documentsLoaded, setDocumentsLoaded] = useState(false)
   const [stats, setStats] = useState<KBStatsData>(EMPTY_STATS)
   const [searchQuery, setSearchQuery] = useState('')
   const [searchResults, setSearchResults] = useState<SearchResult[]>([])
-  // 当前结果是按哪个词查出来的；结果被保存、更新检索、清空或换作品清掉时一起清，查找出错时也清，「没有找到」只说真查过的词。
   const [searchedQuery, setSearchedQuery] = useState('')
   const [searching, setSearching] = useState(false)
-  // 每次查找与清除都作废之前还没返回的查找：只有最新的一次写结果、结束「查找中」。submittedQuery 是最近一次提交的词（可能还在查）。
-  const searchRequest = useRef(0)
+  const searchReads = useRef(new LatestRequestGate())
   const submittedQuery = useRef('')
   const resetResults = useCallback(() => {
     setSearchResults([])
     setSearchedQuery('')
   }, [])
-  /** 清掉查找结果，并作废还没返回的查找。 */
   const clearResults = useCallback(() => {
-    searchRequest.current++
+    searchReads.current.begin()
     submittedQuery.current = ''
     setSearching(false)
     resetResults()
@@ -171,7 +148,6 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
   const draftContent = draft.content
   const documentBusy = Boolean(draft.busy)
 
-  /** 读写在途时作者可能换了资料、改了字，或另一个页面实例接手了这一格；只有它仍是发起时那一份才写回。 */
   const replaceDraft = (expected: KnowledgeDraft, next: KnowledgeDraft) => {
     if (readDraft() === expected) setDraft(next)
   }
@@ -196,7 +172,6 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
     setDocumentsLoaded(true)
   }, [])
 
-  /** 打开一份资料的项目副本。有未保存的修改时调用方须先征得作者同意。 */
   const openDocument = async (docId: string, reload = false) => {
     const session = captureProjectSession(useProjectStore.getState().currentProject)
     if (!session) return
@@ -208,7 +183,6 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
       if (isProjectSessionCurrent(session)) replaceDraft(loading, { docId, copy: result, content: result.content ?? '' })
     } catch (error) {
       if (!isProjectSessionCurrent(session) || readDraft() !== loading) return
-      // 读不出来就回到没选资料的样子：不留「正在读取」，作者再点这一份会重读。
       setDraft(EMPTY_DRAFT)
       toast.error(appErrorMessage(currentInterfaceLocale(), error))
     }
@@ -216,7 +190,6 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
   const openDocumentRef = useRef(openDocument)
   useEffect(() => { openDocumentRef.current = openDocument })
 
-  // 只在换了作品或重新打开时清空；同一次打开里作品数据换成新对象（后台写回设定）不清，未保存的改动留着。
   useEffect(() => {
     if (!projectPath || !sessionLease) return
     const sessionKey = JSON.stringify([projectPath, sessionLease])
@@ -235,8 +208,6 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
         setLoadError('')
         setClearing(false)
       } else if (restoredDraft.current) {
-        // 标签切回来时重读所选资料，刷新检索状态；有未保存改动就原样留着，保存时由副本校验发现冲突。
-        // 保存或更新检索在途时也不重读：这一格归在途的那次，它返回时自己重读并结算 busy。
         const restored = restoredDraft.current
         if (restored.docId && !restored.busy && !knowledgeDraftDirty(restored)) void openDocumentRef.current(restored.docId, true)
       }
@@ -268,11 +239,9 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
     return () => { offRefresh(); offFinalize() }
   }, [loadData, loadStatus])
 
-  /** 项目副本改过但还没保存。 */
   const dirty = knowledgeDraftDirty(draft)
   const setDraftContent = (content: string) => setDraft({ ...draft, content })
 
-  /** 保存项目副本。Ctrl S 与退出前保存在页面卸载后也会调到这里；正在保存时再调不重复发送。 */
   const saveDocument = async () => {
     const session = captureProjectSession(useProjectStore.getState().currentProject)
     const current = readDraft()
@@ -283,10 +252,10 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
     try {
       const result = unwrapKnowledgeValue(await ipc.invokeWithProjectSession(session, 'kb:save-document-copy', docId, current.content, copy.contentHash, session.projectPath))
       if (!isProjectSessionCurrent(session)) return
-      if (!result.success) { toast.error(knowledgeFailureMessage(result, '保存失败', 'Save failed.')); return }
+      if (!result.success) { toast.error(knowledgeFailureMessage(result, note('保存失败', 'Save failed.', '保存できませんでした。'))); return }
       if (readDraft() === saving) await openDocument(docId, true)
       clearResults()
-      toast.success(text('项目副本已保存；更新检索后，写作时才能查到新内容', 'Project copy saved. Update search so writing can find the new text.'))
+      toast.success(text('项目副本已保存；更新检索后，写作时才能查到新内容', 'Project copy saved. Update search so writing can find the new text.', 'プロジェクト内のコピーを保存しました。新しい内容を執筆時に検索するには、検索インデックスを更新してください。'))
     } catch (error) {
       if (isProjectSessionCurrent(session)) toast.error(appErrorMessage(currentInterfaceLocale(), error))
     } finally {
@@ -303,12 +272,12 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
     try {
       const result = unwrapKnowledgeValue(await ipc.invokeWithProjectSession(session, 'kb:reindex-document-copy', current.docId, session.projectPath))
       if (!isProjectSessionCurrent(session)) return
-      if (!result.success || !result.docId) { toast.error(knowledgeFailureMessage(result, '更新检索失败', 'Could not update search.')); return }
+      if (!result.success || !result.docId) { toast.error(knowledgeFailureMessage(result, note('更新检索失败', 'Could not update search.', '検索を更新できませんでした。'))); return }
       await loadData()
       await loadStatus()
       if (readDraft() === reindexing) await openDocument(result.docId, true)
       clearResults()
-      toast.success(text('检索已更新，写作时能查到新内容', 'Search updated. Writing can now find the new text.'))
+      toast.success(text('检索已更新，写作时能查到新内容', 'Search updated. Writing can now find the new text.', '検索インデックスを更新しました。新しい内容を執筆時に検索できます。'))
     } catch (error) {
       if (isProjectSessionCurrent(session)) toast.error(appErrorMessage(currentInterfaceLocale(), error))
     } finally {
@@ -316,18 +285,19 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
     }
   }
 
-  /** 查找。只有最后一次查找写结果、结束「查找中」，先发的晚到不算。 */
   const search = async (query = searchQuery, limit = topK) => {
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
     if (!projectSession) return
-    const request = ++searchRequest.current
+    const request = searchReads.current.begin()
     submittedQuery.current = query
-    const latest = () => request === searchRequest.current && isProjectSessionCurrent(projectSession)
+    const latest = () => searchReads.current.isLatest(request) && isProjectSessionCurrent(projectSession)
     setSearching(true)
     try {
       const result = await ipc.invokeWithProjectSession(projectSession, 'kb:search', query, limit, projectSession.projectPath)
+      const hits = unwrapKnowledgeValue(result)
+      markUsed('usedKnowledgeSearch')
       if (!latest()) return
-      setSearchResults(unwrapKnowledgeValue(result))
+      setSearchResults(hits)
       setSearchedQuery(query)
     } catch (error) {
       if (!latest()) return
@@ -338,16 +308,14 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
     }
   }
 
-  /** 改「最多显示」：按最近一次提交的词（还在查的也算）与新的条数重查，不用已显示结果的旧词。 */
   const changeLimit = (limit: number) => {
     setTopK(limit)
     if (submittedQuery.current) void search(submittedQuery.current, limit)
   }
 
-  /** 清空当前作品的知识库。session 是作者确认前取下的会话；确认期间换了作品就不清。 */
   const clearAll = async (projectSession: ProjectSessionContext) => {
     if (!isProjectSessionCurrent(projectSession)) {
-      toast.error(text('项目已切换，本次清空操作已取消', 'The project changed, so the clear operation was cancelled'))
+      toast.error(text('项目已切换，本次清空操作已取消', 'The project changed, so the clear operation was cancelled', 'プロジェクトが切り替わったため、今回の消去をキャンセルしました。'))
       return
     }
     const expectedProjectPath = projectSession.projectPath
@@ -362,9 +330,9 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
         clearResults()
         resetIndex()
         globalEventBus.emit('REFRESH_RESOURCE', { resources: ['all'], projectPath: expectedProjectPath, projectSession })
-        toast.success(text('知识库已清空', 'Knowledge base cleared'))
+        toast.success(text('知识库已清空', 'Knowledge base cleared', 'ナレッジベースを空にしました。'))
       } else {
-        toast.error(knowledgeFailureMessage(result, '清空知识库失败', 'Could not clear the knowledge base.'))
+        toast.error(knowledgeFailureMessage(result, note('清空知识库失败', 'Could not clear the knowledge base.', 'ナレッジベースを消去できませんでした。')))
       }
     } catch (error) {
       if (!isProjectSessionCurrent(projectSession)) return
@@ -374,9 +342,6 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
     }
   }
 
-  /**
-   * 导入创作资料：先只存进本地知识库；配置了生成模型时，再经 confirmExtraction 征得同意，把选中的文本发给模型提取角色卡。
-   */
   const importPlanningMaterials = async (confirmExtraction: (model: ModelProfile) => Promise<boolean>) => {
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
     if (!projectSession || importing) return
@@ -393,8 +358,9 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
       const model = useLLMStore.getState().models.find(candidate => candidate.id === modelId)
       if (!model) {
         toast.success(text(
-          '创作资料已仅导入本地知识库；配置生成模型后可提取角色卡',
-          'Planning material was imported only into the local knowledge base. Configure a generation model to extract character cards.',
+          '资料已导入。要提取角色卡，先到「设置 → AI 模型」配置。',
+          'Material imported. To extract character cards, set up a model in Settings > AI models.',
+          '資料をインポートしました。人物カードを抽出するには「設定 → AIモデル」で設定してください。',
         ))
         return
       }
@@ -416,7 +382,6 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
     }
   }
 
-  /** 「刷新资料」：资料列表与索引状态一起重读。 */
   const reload = useCallback(async () => {
     await Promise.all([loadData(), loadStatus()])
   }, [loadData, loadStatus])

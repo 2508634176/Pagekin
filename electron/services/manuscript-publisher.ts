@@ -1,3 +1,4 @@
+import { ignoreFailureSync } from '../../src/shared/ignore-failure'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -19,7 +20,6 @@ export interface ManuscriptTargetInput {
   chapterNumber: number
   chapterTitle: string
   finalizationId: string
-  /** 还没清理完的删除收据占着的文件名（小写）。文件可能还在也可能不在，都不能拿来发布，否则续跑清理会删掉它。 */
   reserved: ReadonlySet<string>
 }
 
@@ -62,10 +62,6 @@ function containedDirectChild(projectRoot: string, fileName: string): Manuscript
   return { fileName, absolutePath }
 }
 
-/**
- * 生成仅属于受信项目根目录的实体稿路径。目标名称会在 SQLite outbox 中冻结，
- * 重试绝不重新接受渲染进程提供的路径或标题。
- */
 export function resolveManuscriptTarget(input: ManuscriptTargetInput): ManuscriptTarget {
   if (!Number.isInteger(input.chapterNumber) || input.chapterNumber < 1) {
     throw new Error('MANUSCRIPT_CHAPTER_NUMBER_INVALID')
@@ -93,22 +89,15 @@ function resolveStoredManuscriptTarget(projectRoot: string, targetFileName: stri
   return containedDirectChild(projectRoot, targetFileName)
 }
 
-/**
- * 重新发布一份已冻结目标的定稿（从回收站恢复）。目标空着或已是同一内容就沿用；作者在删除后放了同名的
- * 其他东西（文件、文件夹、读不了的文件），原目标还被没清理完的删除收据占着，或旧收据的目标名不合法时，换一个不撞名的目标，
- * 否则发布永远失败，这一章也就放不回去。
- */
 export function republishTarget(input: PublishManuscriptInput & Pick<ManuscriptTargetInput, 'finalizationId' | 'reserved'>): string {
   let stored: ManuscriptTarget
   try { stored = resolveStoredManuscriptTarget(input.projectRoot, input.targetFileName) }
   catch { return resolveManuscriptTarget(input).fileName }
   if (input.reserved.has(stored.fileName.toLowerCase())) return resolveManuscriptTarget(input).fileName
   if (!fs.existsSync(stored.absolutePath)) return stored.fileName
-  try {
-    if (fs.statSync(stored.absolutePath).isFile() && fs.readFileSync(stored.absolutePath, 'utf8') === serializeManuscript(input)) {
-      return stored.fileName
-    }
-  } catch { /* 读不了的占位与不同内容一样，换目标。 */ }
+  const matches = ignoreFailureSync(`Failed to read manuscript target ${stored.absolutePath}`, () =>
+    fs.statSync(stored.absolutePath).isFile() && fs.readFileSync(stored.absolutePath, 'utf8') === serializeManuscript(input))
+  if (matches) return stored.fileName
   return resolveManuscriptTarget(input).fileName
 }
 
@@ -120,10 +109,6 @@ export function serializeManuscript(input: Omit<PublishManuscriptInput, 'project
   return header + input.content.replace(/^#+ .*\r?\n*/, '')
 }
 
-/**
- * 临时文件写入后在同一目录原位 rename。若重试时发现同内容目标已存在，视为
- * 上次 rename 成功但状态回写中断，保持幂等；不同内容则永不覆盖。
- */
 export async function publishManuscript(input: PublishManuscriptInput): Promise<void> {
   const target = resolveStoredManuscriptTarget(input.projectRoot, input.targetFileName)
   const serialized = serializeManuscript(input)
@@ -147,9 +132,6 @@ export async function publishManuscript(input: PublishManuscriptInput): Promise<
   }
 }
 
-/**
- * 删除 outbox 中已冻结的实体稿目标。缺失文件表示投影已经清理，按幂等成功处理。
- */
 export async function removePublishedManuscript(
   projectRoot: string,
   targetFileName: string,

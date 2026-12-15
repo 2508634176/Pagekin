@@ -3,16 +3,42 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import process from 'node:process'
+import { spawnSync } from 'node:child_process'
 import { afterEach, it, vi } from 'vitest'
 vi.mock('playwright', () => ({ _electron: { launch: () => { throw new Error('UNIT_TEST_MUST_NOT_LAUNCH_ELECTRON') } } }))
-import { appearanceWrite, assertBuilt, captureFailure, driveSessions, finishRealSession, harvestModelLog, idleMemory, createIsolatedRoots, isolatedEnvironment, launchArgs, parseArgs,
+import { appearanceWrite, assertBuilt, captureFailure, driveSessions, finishRealSession, harvestModelLog, idleMemory, createIsolatedRoots, isolatedEnvironment, launchArgs, loadScenarios, missingPrerequisites, parseArgs,
   releaseSessionRoot, scanRunForSecret, sessionIsClean, writeConsoleLog } from '../drive.mjs'
 import { fileStamps } from '../real-model.mjs'
 import { BASELINE_SESSIONS, SCENARIOS } from '../scenarios.mjs'
+import { PERF702_SCENARIOS } from '../perf702-scenarios.mjs'
 
 const parents = []
 afterEach(() => { for (const parent of parents.splice(0)) fs.rmSync(parent, { recursive: true, force: true }) })
 const tempParent = () => { const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'drive-args-')); parents.push(parent); return parent }
+
+const writeModules = (files) => {
+  const directory = tempParent()
+  for (const [name, source] of Object.entries(files)) fs.writeFileSync(path.join(directory, name), source)
+  return directory
+}
+
+it('同目录新建的 *-scenarios.mjs 不用登记就收进场景表，别的文件和导出不收', async () => {
+  const directory = writeModules({
+    'scenarios.mjs': "export const SCENARIOS = { base: {} }\nexport const EXTRA_SCENARIOS = { extra: {} }\nexport const BASELINE_SESSIONS = { all: ['base'] }\n",
+    'new-line-scenarios.mjs': "export const NEW_LINE_SCENARIOS = { fresh: {} }\nexport const HELPERS = { helper: {} }\n",
+    'notes.mjs': "export const NOTES_SCENARIOS = { stray: {} }\n",
+  })
+  assert.deepEqual(Object.keys(await loadScenarios(directory)).sort(), ['base', 'extra', 'fresh'])
+})
+
+it('两个文件定义同名场景时报错，写出两个文件名', async () => {
+  const directory = writeModules({
+    'a-scenarios.mjs': 'export const A_SCENARIOS = { shared: {} }\n',
+    'b-scenarios.mjs': 'export const B_SCENARIOS = { shared: {} }\n',
+  })
+  await assert.rejects(loadScenarios(directory), error => error.message.includes('shared')
+    && error.message.includes('a-scenarios.mjs') && error.message.includes('b-scenarios.mjs'))
+})
 
 it('pnpm 透传的 -- 与全部参数都能解析', () => {
   const options = parseArgs(['--', '--scenario', 'baseline-all', '--theme', 'dark', '--out', 'shots/x', '--dump-dom', '--console', '--app-root', '../trunk'])
@@ -101,22 +127,13 @@ it('启动失败的取证：截图失败也照样写 DOM 与无障碍树，且�
   await captureFailure(undefined, base)
 })
 
-it('外观写入跟着被测构建走：head 只有 v3 键，只改主题；trunk 只有旧键，照旧写外壳偏好与 v1、v2', () => {
+it('外观写入只改 v3 键里的主题，记为作者改动', () => {
   const v3 = { schemaVersion: 3, revision: 4, colorTheme: 'light', zoom: 1, writingFont: 'lxgw-wenkai', uiFont: 'noto-sans-sc', origin: 'legacy-import', legacyImportCompleted: true }
-  assert.deepEqual(appearanceWrite({ v3: JSON.stringify(v3), previous: JSON.stringify({ schemaVersion: 1 }) }, { theme: 'dark', shell: 'stage' }), {
-    key: 'ai-novel-writer-appearance-v3',
-    value: { ...v3, colorTheme: 'dark', revision: 5, origin: 'author' },
-  })
-  assert.throws(() => appearanceWrite({ v3: JSON.stringify(v3), previous: null }, { theme: 'dark', shell: 'writer' }), /只有纸墨外壳/)
+  assert.deepEqual(appearanceWrite(JSON.stringify(v3), 'dark'), { ...v3, colorTheme: 'dark', revision: 5, origin: 'author' })
+})
 
-  const previous = { schemaVersion: 1, revision: 2, shellPreference: 'unset', colorTheme: 'light', zoom: 1 }
-  assert.deepEqual(appearanceWrite({ v3: null, previous: JSON.stringify(previous) }, { theme: 'dark', shell: 'stage' }), {
-    key: 'ai-novel-writer-appearance',
-    value: { ...previous, schemaVersion: 2, shellPreference: 'stage', colorTheme: 'dark', revision: 3, origin: 'author' },
-  })
-  assert.deepEqual(appearanceWrite({ v3: null, previous: JSON.stringify(previous) }, { theme: 'light', shell: null }).value,
-    { ...previous, revision: 3, origin: 'author' })
-  assert.equal(appearanceWrite({ v3: null, previous: null }, { theme: 'light', shell: null }), null)
+it('不再接受 --shell', () => {
+  assert.throws(() => parseArgs(['--scenario', 'settings', '--shell', 'stage']), /未知参数 --shell/)
 })
 
 it('空闲内存取各次采样全部进程合计的中位数，按进程类型分列，单位 KB', () => {
@@ -299,4 +316,68 @@ it('本次产出里有目录遍历不了时记进 keyScan.unreadable，退出码
   assert.equal(exitCode, 1)
   const [result] = JSON.parse(fs.readFileSync(path.join(out, 'real-x-light.json'), 'utf8'))
   assert.deepEqual(result.keyScan.unreadable, [{ file: sub, reason: 'EACCES' }])
+})
+
+it('会话启动前按场景顺序向 stderr 打印夹具模型，stdout 只含结果 JSON', async () => {
+  const out = tempParent()
+  const names = ['write-chapter', 'new-project', 'real-main', 'startup-timing']
+  const results = names.map(scenario => ({ scenario, residualProcesses: [], externalWrites: [] }))
+  const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+  const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+  let stderrBeforeRun
+  try {
+    await driveSessions({
+      sessions: [['mixed', names]],
+      options: { out, theme: 'light', scenario: 'mixed' },
+      realKey: null,
+      makeRoots: () => ({ root: out }),
+      run: async () => {
+        stderrBeforeRun = stderr.mock.calls.map(([chunk]) => chunk).join('')
+        return results
+      },
+    })
+    assert.equal(stderrBeforeRun, [
+      '场景 write-chapter 夹具模型：是',
+      '场景 new-project 夹具模型：否',
+      '场景 real-main 夹具模型：否（真实模型）',
+      '场景 startup-timing 夹具模型：否',
+    ].join('\n') + '\n')
+    const output = stdout.mock.calls.map(([chunk]) => chunk).join('')
+    assert.deepEqual(output.trimEnd().split('\n').map(line => JSON.parse(line)), results)
+  } finally {
+    stdout.mockRestore()
+    stderr.mockRestore()
+  }
+})
+
+it('场景声明的前置不齐时不启动应用：退出码 3，逐项写出缺什么、怎么设，结果 JSON 记 notRun', () => {
+  const appRoot = tempParent()
+  fs.mkdirSync(path.join(appRoot, 'dist-electron'))
+  fs.writeFileSync(path.join(appRoot, 'dist-electron', 'main.js'), '')
+  const out = path.join(appRoot, 'out')
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key !== 'PERF702_FIXTURE' && key !== 'NODE_OPTIONS'))
+  const drive = (...args) => spawnSync(process.execPath, ['scripts/redesign/drive.mjs', '--app-root', appRoot, '--out', out, ...args], { encoding: 'utf8', env })
+
+  const fixture = drive('--scenario', 'perf702-export')
+  assert.equal(fixture.status, 3, fixture.stderr)
+  assert.match(fixture.stderr, /未跑 perf702-export：\n缺环境变量 PERF702_FIXTURE，设置方法：指向 112 章夹具目录/)
+  const [result] = JSON.parse(fs.readFileSync(path.join(out, 'perf702-export-light.json'), 'utf8'))
+  assert.equal(result.notRun.length, 1)
+  assert.deepEqual(JSON.parse(fixture.stdout), result, 'stdout 与结果 JSON 报同一条未跑记录')
+
+  const light = drive('--scenario', 'arch-dark')
+  assert.equal(light.status, 3, light.stderr)
+  assert.match(light.stderr, /缺 --theme dark，设置方法：命令加 --theme dark/)
+})
+
+it('前置齐全时没有缺项', () => {
+  const requires = { env: { PERF702_FIXTURE: '设置方法' }, theme: 'dark' }
+  assert.deepEqual(missingPrerequisites({ requires }, { theme: 'dark' }, { PERF702_FIXTURE: 'C:/fixture' }), [])
+  assert.deepEqual(missingPrerequisites({}, { theme: 'light' }, {}), [])
+})
+
+it('目标被占用的导出场景只在 Windows 上跑', () => {
+  const held = PERF702_SCENARIOS['perf702-export-held']
+  assert.deepEqual(missingPrerequisites(held, { theme: 'light' }, {}, 'win32'), [])
+  assert.deepEqual(missingPrerequisites(held, { theme: 'light' }, {}, 'darwin'), ['只在 win32 上跑，当前平台 darwin'])
 })

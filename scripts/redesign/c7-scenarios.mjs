@@ -41,7 +41,7 @@ const openBlueprintsAt = async (page, chapterNumber) => {
 const checkButton = page => page.getByRole('button', { name: 'AI 检查', exact: true })
 
 export const C7_SCENARIOS = {
-  'c7-check-finds-conflicts': { model: true, shell: 'stage', setup: context => seedStageSample(context, { beforeReload: seedConflicts }), run: async ({ page, fake, shoot, reload }) => {
+  'c7-check-finds-conflicts': { model: true, setup: context => seedStageSample(context, { beforeReload: seedConflicts }), run: async ({ page, fake, shoot, reload }) => {
     fake.replyReview(conflictReply)
     await openBlueprintsAt(page, 5)
     assert.equal(checkRequests(fake), 0, '不点按钮不发请求')
@@ -68,7 +68,7 @@ export const C7_SCENARIOS = {
     assert.equal(await summary.count(), 0, '重开后不出这次点击的总结')
     assert.equal(checkRequests(fake), 1, '重开取回不发请求')
   } },
-  'c7-check-clean': { model: true, shell: 'stage', setup: context => seedStageSample(context, { beforeReload: seedKeeperRelation }), run: async ({ page, fake }) => {
+  'c7-check-clean': { model: true, setup: context => seedStageSample(context, { beforeReload: seedKeeperRelation }), run: async ({ page, fake }) => {
     fake.replyReview(cleanReply)
     await openBlueprintsAt(page, 5)
     await checkButton(page).click()

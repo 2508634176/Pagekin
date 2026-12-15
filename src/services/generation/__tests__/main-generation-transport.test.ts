@@ -6,7 +6,7 @@ import type { BeginGenerationRequest } from '../../../shared/generation-owner-co
 
 const session: ProjectSessionContext = { projectId: '项目甲', leaseId: '会话甲', projectPath: 'C:/合成项目甲' }
 const handle: MainGenerationRunHandle = { projectId: '项目甲', epoch: '会话甲', rootActionId: '根甲', runId: '运行甲' }
-const view: MainGenerationRunView = { handle, budget: { maxAttempts: 2, maxRequestedOutputTokens: 100, maxRequestedOutputTokensPerAttempt: 50, deadlineAt: 1000 }, status: 'running', nonReplayable: false, artifacts: [] }
+const view: MainGenerationRunView = { handle, status: 'running', nonReplayable: false, artifacts: [] }
 const intent: BeginGenerationRequest = { operation: '正文', uiActionNonce: '点击甲', modelId: '模型甲', selectedDraftIds: [], selectedFinalizedDraftIds: [], promptKeys: [], skillStages: [], output: 'visible-text' }
 function fixture() {
   let active: ProjectSessionContext | null = { ...session }

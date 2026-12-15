@@ -1,8 +1,3 @@
-/**
- * CharacterRepository — 角色卡 (characters 表)
- *
- * currentState 子结构已拍平为 cs_* 前缀列，杜绝 JSON 大字段。
- */
 import { getProjectDb } from '../database'
 import type Database from 'better-sqlite3'
 export function hasCharacterIdentitySchema(db: Database.Database): boolean {
@@ -18,7 +13,6 @@ import type {
     CharacterStateTextField,
 } from '../../src/shared/character-roster'
 
-/** 角色卡动态状态 */
 export type CharacterStateData = CharacterRosterCharacterState
 
 function parseProvenance(value: unknown): Partial<Record<CharacterStateTextField, CharacterStateFieldProvenance>> {
@@ -33,7 +27,6 @@ function parseProvenance(value: unknown): Partial<Record<CharacterStateTextField
     }
 }
 
-/** 角色卡完整数据（前端驼峰接口） */
 export interface CharacterData {
     characterId?: string
     name: string
@@ -74,7 +67,6 @@ function rowToData(row: Record<string, unknown>): CharacterData {
         notes: (row.notes as string) || '',
     }
 
-    // currentState 存在与否由列是否为 NULL 决定（chapter 0 为合法状态）
     const updatedChapter = row.cs_updated_at_chapter as number | null
     if (updatedChapter !== null && updatedChapter !== undefined) {
         const provenance = parseProvenance(row.cs_provenance)
@@ -86,8 +78,6 @@ function rowToData(row: Record<string, unknown>): CharacterData {
             keyItems: (row.cs_key_items as string) || '',
             recentEvents: (row.cs_recent_events as string) || '',
             updatedAtChapter: updatedChapter,
-            // Pre-provenance ready rosters hashed the state without this key.
-            // Keep an empty migrated column serialized in that legacy shape.
             ...(Object.keys(provenance).length > 0 ? { provenance } : {}),
         }
     }
@@ -103,7 +93,6 @@ export class CharacterRepository {
         return row ? rowToData(row) : null
     }
 
-    /** 获取所有角色（按角色定位排序：主角→配角→反派→龙套） */
     static getAll(capturedDatabase?: import('better-sqlite3').Database): CharacterData[] {
         const db = capturedDatabase ?? getProjectDb()
         if (!db) return []
@@ -124,7 +113,6 @@ export class CharacterRepository {
         return rows.map(rowToData)
     }
 
-    /** 获取单个角色 */
     static getByName(name: string, sourceKey?: string): CharacterData | null {
         const db = getProjectDb()
         if (!db) return null
@@ -141,7 +129,6 @@ export class CharacterRepository {
         return row ? rowToData(row) : null
     }
 
-    /** 获取角色数量 */
     static count(): number {
         const db = getProjectDb()
         if (!db) return 0

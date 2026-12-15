@@ -8,7 +8,6 @@ interface NativeUpdateCheckResult {
   updateInfo?: unknown
 }
 
-/** 仅描述本项目实际使用的 electron-updater 表面，便于在单测中替换。 */
 export interface ElectronUpdaterLike {
   autoDownload: boolean
   autoInstallOnAppQuit: boolean
@@ -33,11 +32,6 @@ function mapReleaseInfo(value: unknown): UpdateReleaseInfo | undefined {
   }
 }
 
-/**
- * 配置 GitHub 正式版更新器。
- * 更新源由 Electron Builder 写入 app-update.yml；下载由 UpdateService 显式驱动，
- * 安装只允许由 `requestInstall` 调用。
- */
 export function configureElectronUpdater(updater: ElectronUpdaterLike): UpdateBackend {
   updater.autoDownload = false
   updater.autoInstallOnAppQuit = false
@@ -51,8 +45,6 @@ export function configureElectronUpdater(updater: ElectronUpdaterLike): UpdateBa
       return updateInfo ? { updateInfo } : null
     },
     downloadUpdate: () => updater.downloadUpdate(),
-    // “立即重启更新”应当完成无人值守替换并自动拉起新版本；Electron
-    // 默认参数会打开 assisted NSIS 向导并且安装后不重启应用。
     quitAndInstall: () => updater.quitAndInstall(true, true),
     on: (event, listener) => {
       updater.on(event, listener)
@@ -60,11 +52,6 @@ export function configureElectronUpdater(updater: ElectronUpdaterLike): UpdateBa
   }
 }
 
-/**
- * 仅由已安装的 Electron 主进程调用。
- * electron-updater 保持为 package.json 中的真实运行时依赖；这里的 createRequire
- * 只是让纯服务单测不加载 Electron 运行时。
- */
 export function createElectronUpdaterBackend(): UpdateBackend {
   const { autoUpdater } = nodeRequire('electron-updater') as { autoUpdater: ElectronUpdaterLike }
   return configureElectronUpdater(autoUpdater)

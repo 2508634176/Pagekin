@@ -3,9 +3,12 @@ import { randomBytes } from 'node:crypto'
 import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, rmdirSync, symlinkSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
-import { join, resolve, win32 } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { basename, dirname, join, resolve, win32 } from 'node:path'
+import { finished } from 'node:stream/promises'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { closeConnection, getEmbeddingSpaces, search } from '../../electron/vector-store'
+import { OFFICIAL_HOMEPAGE_URL } from '../../src/shared/official-homepage'
 import { assertProjectStoragePathSupported } from '../../electron/services/project-storage-preflight'
 
 const windowsIt = process.platform === 'win32' ? it : it.skip
@@ -14,8 +17,6 @@ const installerScript = resolve('scripts/smoke-win-installer.ps1')
 const releaseMonitorScript = resolve('scripts/monitor-win-release-gate.ps1')
 const upgradeFixtureScript = resolve('scripts/upgrade-data-fixture.mjs')
 const electronNodeRunner = resolve('node_modules/electron/dist/electron.exe')
-// A job's first WinForms child has needed about 4.8 s on CI, where a 5 s bound failed.
-// 20 s is about 4x that, and with the 5 s close timeout still fits the integration budget.
 const WINFORMS_WINDOW_READY_SECONDS = 20
 const oldWriterIt = process.platform === 'win32' && process.env.AI_NOVEL_A11_OLD_EXE && process.env.AI_NOVEL_A11_FIXTURE_PROJECT
   ? it : it.skip
@@ -102,10 +103,10 @@ describe('packaged vector qualification wiring', () => {
     expect(installer).toContain('--ai-novel-release-homepage-smoke=')
     expect(installer).toContain('packaged-official-homepage-smoke.json')
     expect(installer).toContain("$result.kind -eq 'packaged-official-homepage-smoke'")
-    expect(installer).toContain("$result.trustedIntent.url -eq 'https://github.com/EthanYoQ/AI-Novel-Writer'")
+    expect(installer).toContain(`$result.trustedIntent.url -eq '${OFFICIAL_HOMEPAGE_URL}'`)
     expect(installer).toContain('$result.trustedIntent.success -eq $true')
     expect(installer).toContain('$result.failedOpenExternal.success -eq $false')
-    expect(installer).toContain('$result.failedOpenExternal.rendererError.enUS -eq \'Unable to open the official homepage. Please try again later.\'')
+    expect(installer).toContain('$result.failedOpenExternal.rendererError.enUS -eq \'Unable to open Pagekin on GitHub. Please try again later.\'')
   })
 
   it('no longer runs a packaged skin qualification once image skins are gone', () => {
@@ -130,7 +131,7 @@ describe('Windows PowerShell smoke script encoding', () => {
     expect(installer).toContain('function Get-AiNovelUtf8NonEmptyLines')
     expect(installer).toContain('[System.IO.File]::ReadAllBytes($Path)')
     expect(installer).toContain('[System.Text.UTF8Encoding]::new($false, $true)')
-    expect(installer).toContain("$result.failedOpenExternal.rendererError.zhCN -eq '无法打开官方主页，请稍后重试。'")
+    expect(installer).toContain("$result.failedOpenExternal.rendererError.zhCN -eq '无法打开书童的 GitHub 页面，请稍后重试。'")
     expect(installer).toContain('if ($evidenceSucceeded)')
   })
 })
@@ -257,6 +258,61 @@ function runProbeLibrary(script: string): string {
   )
 }
 
+function deleteWithLegacySemantics(path: string): void {
+  execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', `
+Add-Type -TypeDefinition @'
+using System; using System.ComponentModel; using System.Runtime.InteropServices; using Microsoft.Win32.SafeHandles;
+public static class LegacyDelete {
+  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+  static extern SafeFileHandle CreateFileW(string path, uint access, uint share, IntPtr security, uint disposition, uint flags, IntPtr template);
+  [DllImport("kernel32.dll", SetLastError = true)]
+  static extern bool SetFileInformationByHandle(SafeFileHandle handle, int infoClass, ref byte deleteFile, int size);
+  public static void Run(string path) {
+    using (var handle = CreateFileW(path, 0x10000, 7, IntPtr.Zero, 3, 0, IntPtr.Zero)) {
+      if (handle.IsInvalid) throw new Win32Exception();
+      byte deleteFile = 1;
+      if (!SetFileInformationByHandle(handle, 4, ref deleteFile, 1)) throw new Win32Exception();
+    }
+  }
+}
+'@
+[LegacyDelete]::Run(${quotePowerShell(path)})`], { encoding: 'utf8' })
+}
+
+async function removeFixtureTree(root: string, executable: string): Promise<void> {
+  const deadline = Date.now() + 30_000
+  let retriedWithoutExecutable = false
+  for (;;) {
+    try {
+      rmSync(root, { recursive: true, force: true })
+      return
+    } catch (error) {
+      const executableListed = isListed(executable)
+      if ((!executableListed && retriedWithoutExecutable) || Date.now() > deadline) {
+        throw new Error(`Fixture cleanup failed: ${(error as Error).message}; residue: ${listResidue(root)}`, { cause: error })
+      }
+      retriedWithoutExecutable = !executableListed
+      if (executableListed) await sleep(100)
+    }
+  }
+}
+
+function isListed(path: string): boolean {
+  try {
+    return readdirSync(dirname(path)).includes(basename(path))
+  } catch {
+    return false
+  }
+}
+
+function listResidue(root: string): string {
+  try {
+    return readdirSync(root, { recursive: true }).join(', ')
+  } catch (error) {
+    return `unreadable (${(error as NodeJS.ErrnoException).code})`
+  }
+}
+
 function runInstallerLibrary(script: string): string {
   return execFileSync(
     'powershell.exe',
@@ -269,8 +325,6 @@ function runInstallerLibrary(script: string): string {
 . ${quotePowerShell(installerScript)} -InstallerPath $installer -InstallerTimeoutSeconds 12 -PostExitQuietSeconds 5 -LoadInstallerLibrary
 ${script}`,
     ],
-    // The scratch-reuse case's intended EEXIST would otherwise reach the CI log;
-    // a failing call still carries stderr in its error message.
     { encoding: 'utf8', stdio: 'pipe' },
   )
 }
@@ -299,6 +353,7 @@ windowsIt('reads the installed asar version and rejects a different package with
   const cacheRoot = resolve('.runtime/.cache')
   mkdirSync(cacheRoot, { recursive: true })
   const fixtureRoot = mkdtempSync(join(cacheRoot, 'installed-version-'))
+  onTestFinished(() => removeFixtureTree(fixtureRoot, join(fixtureRoot, 'installed', 'electron.exe')))
   const installed = join(fixtureRoot, 'installed')
   const source = join(fixtureRoot, 'package')
   const archive = join(installed, 'resources', 'app.asar')
@@ -308,52 +363,49 @@ windowsIt('reads the installed asar version and rejects a different package with
   const electronVersion = JSON.parse(readFileSync(resolve('node_modules/electron/package.json'), 'utf8')).version
   const previewVersion = `${electronVersion}-Preview`
   const executable = join(installed, 'electron.exe')
-  try {
-    mkdirSync(join(installed, 'resources'), { recursive: true })
-    mkdirSync(source)
-    for (const entry of readdirSync(resolve('node_modules/electron/dist'), { withFileTypes: true })) {
-      if (entry.isFile()) linkSync(resolve('node_modules/electron/dist', entry.name), join(installed, entry.name))
-    }
-    const writePackage = async (version: string) => {
-      writeFileSync(join(source, 'package.json'), JSON.stringify({ version }))
-      await createPackage(source, archive)
-    }
-    await writePackage(previewVersion)
-    const accepted = parseLastJsonLine(runProbeLibrary(`
+  mkdirSync(join(installed, 'resources'), { recursive: true })
+  mkdirSync(source)
+  for (const entry of readdirSync(resolve('node_modules/electron/dist'), { withFileTypes: true })) {
+    if (entry.isFile()) linkSync(resolve('node_modules/electron/dist', entry.name), join(installed, entry.name))
+  }
+  const writePackage = async (version: string) => {
+    writeFileSync(join(source, 'package.json'), JSON.stringify({ version }))
+    await finished(await createPackage(source, archive))
+  }
+  await writePackage(previewVersion)
+  const accepted = parseLastJsonLine(runProbeLibrary(`
 $env:ELECTRON_RUN_AS_NODE = 'before-probe'
 $version = Get-AiNovelInstalledVersion -ExePath ${quotePowerShell(executable)} -ExpectedVersion ${quotePowerShell(previewVersion)}
 [pscustomobject]@{ packageVersion = $version.packageVersion; productVersion = $version.productVersion; environmentRestored = $env:ELECTRON_RUN_AS_NODE -eq 'before-probe' } | ConvertTo-Json -Compress
 `))
-    expect(accepted).toMatchObject({ packageVersion: previewVersion, environmentRestored: true })
-    expect([electronVersion, `${electronVersion}.0`]).toContain(accepted.productVersion)
+  expect(accepted).toMatchObject({ packageVersion: previewVersion, environmentRestored: true })
+  expect([electronVersion, `${electronVersion}.0`]).toContain(accepted.productVersion)
 
-    for (const [version, expectedError] of [
-      [electronVersion, 'Installed package version mismatch'],
-      [`${electronVersion}-preview`, 'Installed package version mismatch'],
-      [`${electronVersion}-01`, 'valid semantic version'],
-      ['0.0.1-Preview', 'Installed product version mismatch'],
-    ]) {
-      await writePackage(version)
-      const expected = version === '0.0.1-Preview' ? version : previewVersion
-      const rejected = parseLastJsonLine(runProbeLibrary(`
+  for (const [version, expectedError] of [
+    [electronVersion, 'Installed package version mismatch'],
+    [`${electronVersion}-preview`, 'Installed package version mismatch'],
+    [`${electronVersion}-01`, 'valid semantic version'],
+    ['0.0.1-Preview', 'Installed product version mismatch'],
+  ]) {
+    await writePackage(version)
+    const expected = version === '0.0.1-Preview' ? version : previewVersion
+    const rejected = parseLastJsonLine(runProbeLibrary(`
 $env:ELECTRON_RUN_AS_NODE = 'before-probe'
 try { Get-AiNovelInstalledVersion -ExePath ${quotePowerShell(executable)} -ExpectedVersion ${quotePowerShell(expected)}; throw 'unexpected success' }
 catch { [pscustomobject]@{ error = $_.Exception.Message; environmentRestored = $env:ELECTRON_RUN_AS_NODE -eq 'before-probe' } | ConvertTo-Json -Compress }
 `))
-      expect(rejected.error).toContain(expectedError)
-      expect(rejected.environmentRestored).toBe(true)
-    }
-    rmSync(archive)
-    const failedRead = parseLastJsonLine(runProbeLibrary(`
+    expect(rejected.error).toContain(expectedError)
+    expect(rejected.environmentRestored).toBe(true)
+  }
+  deleteWithLegacySemantics(archive)
+  expect(readdirSync(join(installed, 'resources'))).not.toContain('app.asar')
+  const failedRead = parseLastJsonLine(runProbeLibrary(`
 $env:ELECTRON_RUN_AS_NODE = 'before-probe'
 try { Get-AiNovelInstalledVersion -ExePath ${quotePowerShell(executable)} -ExpectedVersion ${quotePowerShell(previewVersion)}; throw 'unexpected success' }
 catch { [pscustomobject]@{ error = $_.Exception.Message; environmentRestored = $env:ELECTRON_RUN_AS_NODE -eq 'before-probe' } | ConvertTo-Json -Compress }
 `))
-    expect(failedRead.error).toContain('Installed package version reader failed')
-    expect(failedRead.environmentRestored).toBe(true)
-  } finally {
-    rmSync(fixtureRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 300 })
-  }
+  expect(failedRead.error).toContain('Installed package version reader failed')
+  expect(failedRead.environmentRestored).toBe(true)
 })
 
 function runWinFormsGracefulCloseProbe(rejectClose: boolean, timeoutSeconds: number): Record<string, unknown> {
@@ -544,14 +596,14 @@ describe('Windows installer smoke contract', () => {
     expect(script).toContain('Installer smoke cannot start while an existing product error dialog is open')
     expect(script).toContain('Add-AiNovelTrackedProcessTree')
     expect(script).toContain('-RequireSuccessfulTerminalRefresh')
-    expect(script).toContain('Take one final desktop snapshot')
+    expect(script).toMatch(/PostExitQuietSeconds\) \{\s*break[\s\S]{0,600}?\r?\n {4}\}\s*Assert-NoNewInstallerErrorWindow `[\s\S]{0,400}?\$process\.WaitForExit\(\)/)
     expect(script).toContain('Invoke-AiNovelUpgradeDataFixture')
     expect(script).toContain('upgrade-data-fixture.mjs')
     expect(script).toContain("[ValidateSet('seed', 'validate-legacy', 'validate')]")
     expect(script).toContain('ELECTRON_RUN_AS_NODE')
     expect(script).toContain('[string]$SettingsPath')
     expect(script).toContain('-SettingsPath $globalConfig')
-    expect(script).toContain('.vela\\vela.db')
+    expect(readFileSync(upgradeFixtureScript, 'utf8')).toContain("join(resolve(projectRoot), '.vela', 'vela.db')")
     expect(script).toContain('recent-projects.json')
     expect(script).toContain('$upgradeFixtureRoot')
     expect(script).toContain('$result.legacyTableCount -eq 11')
@@ -728,9 +780,6 @@ describe('Windows installer smoke contract', () => {
         modelFingerprint: 'upgrade-fixture/non-2048-768',
         distanceMetric: 'l2',
       }
-      // The standalone legacy fixture still validates native queries before and
-      // after its explicit normalization. Ordinary canonical business APIs must
-      // refuse this unqualified old root instead of granting migration authority.
       expect(JSON.parse(readFileSync(join(projectRoot, '.vela', 'embedding-spaces.json'), 'utf8'))).toMatchObject({
         activeGeneration: 1,
         spaces: [expect.objectContaining({
@@ -741,8 +790,7 @@ describe('Windows installer smoke contract', () => {
         })],
       })
       await expect(getEmbeddingSpaces(projectRoot)).rejects.toThrow('PROJECT_DATA_NOT_READY')
-      // Canonical search keeps the same unqualified-project boundary as its registry read.
-      await expect(search(projectRoot, '升级夹具知识库', vector, 5, identity)).rejects.toThrow('PROJECT_DATA_NOT_READY')
+      await expect(search(projectRoot, '升级夹具知识库', { queryVector: vector, embeddingSpace: identity }, 5)).rejects.toThrow('PROJECT_DATA_NOT_READY')
       closeConnection(projectRoot)
 
       applyExpectedDraftUnitMigration(projectRoot)
@@ -1183,10 +1231,12 @@ $childProcess = $null
 try {
   $parentProcess = Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Milliseconds 250; exit 0') -PassThru
   $parentStartTimeTicks = $parentProcess.StartTime.ToUniversalTime().Ticks
-  $childProcess = Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 30') -PassThru
+  $childProcess = Start-Process -FilePath powershell.exe -WindowStyle Hidden -ArgumentList @('-NoProfile', '-Command', 'while ($true) { Start-Sleep -Seconds 1 }') -PassThru
   $childStartTimeTicks = $childProcess.StartTime.ToUniversalTime().Ticks
-  [void]$parentProcess.WaitForExit(5000)
+  if (-not $parentProcess.WaitForExit(45000)) { throw 'root process never exited, so the premise of this case was not established' }
   $parentProcess.Refresh()
+  $childProcess.Refresh()
+  if ($childProcess.HasExited) { throw 'tracked child exited before cleanup, so the premise of this case was not established' }
 
   $processIds = [System.Collections.Generic.HashSet[int]]::new()
   [void]$processIds.Add($parentProcess.Id)
@@ -1195,13 +1245,11 @@ try {
     ([string]$parentProcess.Id) = $parentStartTimeTicks
     ([string]$childProcess.Id) = $childStartTimeTicks
   }
-  $parentExitedBeforeCleanup = $parentProcess.HasExited
   Stop-AiNovelProcessTree -Process $parentProcess -ProcessIds $processIds -StartTimeTicks $startTimeTicks
   [void]$childProcess.WaitForExit(5000)
   $childProcess.Refresh()
 
   [pscustomobject]@{
-    ParentExitedBeforeCleanup = $parentExitedBeforeCleanup
     ChildExitedAfterCleanup = $childProcess.HasExited
   } | ConvertTo-Json -Compress
 } finally {
@@ -1222,7 +1270,6 @@ try {
     const result = parseLastJsonLine(output)
 
     expect(result).toEqual({
-      ParentExitedBeforeCleanup: true,
       ChildExitedAfterCleanup: true,
     })
   })
@@ -1463,7 +1510,7 @@ try {
 $probeRoot = Join-Path ([System.IO.Path]::GetTempPath()) ('ai-novel-utf8-evidence-' + [guid]::NewGuid().ToString('N'))
 try {
   New-Item -ItemType Directory -Path $probeRoot -Force | Out-Null
-  $payload = '{"failedOpenExternal":{"rendererError":{"zhCN":"无法打开官方主页，请稍后重试。","enUS":"Unable to open the official homepage. Please try again later."}}}'
+  $payload = '{"failedOpenExternal":{"rendererError":{"zhCN":"无法打开书童的 GitHub 页面，请稍后重试。","enUS":"Unable to open Pagekin on GitHub. Please try again later."}}}'
   $withoutBom = Join-Path $probeRoot 'electron-no-bom.jsonl'
   $withBom = Join-Path $probeRoot 'electron-with-bom.jsonl'
   [System.IO.File]::WriteAllText($withoutBom, $payload, [System.Text.UTF8Encoding]::new($false))
@@ -1484,10 +1531,10 @@ try {
     const result = parseLastJsonLine(output)
 
     expect(result.PowerShellMajor).toBeGreaterThanOrEqual(5)
-    expect(result.NoBomZhCN).toBe('无法打开官方主页，请稍后重试。')
-    expect(result.WithBomZhCN).toBe('无法打开官方主页，请稍后重试。')
-    expect(result.NoBomEnUS).toBe('Unable to open the official homepage. Please try again later.')
-    expect(result.WithBomEnUS).toBe('Unable to open the official homepage. Please try again later.')
+    expect(result.NoBomZhCN).toBe('无法打开书童的 GitHub 页面，请稍后重试。')
+    expect(result.WithBomZhCN).toBe('无法打开书童的 GitHub 页面，请稍后重试。')
+    expect(result.NoBomEnUS).toBe('Unable to open Pagekin on GitHub. Please try again later.')
+    expect(result.WithBomEnUS).toBe('Unable to open Pagekin on GitHub. Please try again later.')
   })
 
   windowsIt('fails the release gate for every nonzero or abnormal job-contained descendant exit', () => {
@@ -3764,8 +3811,6 @@ try {
         draftCount: 2,
         revisionCount: 1,
       })
-      // Mirror schema-only app upgrades first so this assertion keeps testing
-      // the independent Unicode count migration rather than stopping at a new column.
       applyExpectedSchemaMigration(fixtureRoot)
       const beforeMigration = validateUpgradeFixtureWithNode(fixtureRoot)
       expect(beforeMigration.status).not.toBe(0)

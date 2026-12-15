@@ -1,3 +1,4 @@
+import type { LocalizedText } from '../../../i18n/core'
 import { ChevronRight, X } from 'lucide-react'
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { countDraftUnits } from '../../../shared/draft-units'
@@ -10,11 +11,8 @@ import type { RunRecovery } from '../../run/use-run-recovery'
 import { Button } from '../../ui/Button'
 import { Check } from '../../ui/Check'
 import { InlineConfirm } from '../../ui/InlineConfirm'
-import { pluralEn } from '../../../shared/plural-en'
+import { useDraftUnits } from '../../../hooks/useDraftUnits'
 
-type Text = (zh: string, en: string) => string
-
-/** liveRuns：这部作品进行中的运行，它们推进的工作已经显示为运行卡片，不再列为可恢复。 */
 export function RunRecoveryList({ recovery, liveRuns }: { recovery: RunRecovery; liveRuns: readonly WorkflowRun[] }) {
   const text = useLocaleStore(s => s.text)
   const leaseId = useProjectStore(s => s.currentProject?.sessionLease)
@@ -22,14 +20,14 @@ export function RunRecoveryList({ recovery, liveRuns }: { recovery: RunRecovery;
   const errors = [recovery.generationError, recovery.candidateError].filter(Boolean)
   if (!entries.length && !errors.length) return null
   return (
-    <section className="run-recovery" aria-label={text('可恢复的内容', 'Recoverable work')}>
+    <section className="run-recovery" aria-label={text('可恢复的内容', 'Recoverable work', '復元できる内容')}>
       {errors.map(error => <p key={error} className="run-note" data-tone="danger" role="alert">{error}</p>)}
       {entries.map(entry => <RecoveryCard key={`${entry.kind}:${entry.key}`} entry={entry} recovery={recovery} text={text} />)}
     </section>
   )
 }
 
-function RecoveryCard({ entry, recovery, text }: { entry: RecoveryEntry; recovery: RunRecovery; text: Text }) {
+function RecoveryCard({ entry, recovery, text }: { entry: RecoveryEntry; recovery: RunRecovery; text: LocalizedText }) {
   const locale = useLocaleStore(s => s.locale)
   const { busy } = recovery
   const abandon = abandonHandle(entry) && <AbandonButton disabled={busy} onClick={() => recovery.abandon(entry)} text={text} />
@@ -72,16 +70,15 @@ function RecoveryCard({ entry, recovery, text }: { entry: RecoveryEntry; recover
   }
 }
 
-/** 可在提示条里撤销，所以不用危险色，也不先确认。 */
-function AbandonButton({ disabled, onClick, text }: { disabled: boolean; onClick: () => void; text: Text }) {
-  return <Button variant="text" size="sm" className="run-card-abandon" disabled={disabled} onClick={onClick}><X aria-hidden />{text('不再恢复', 'Dismiss')}</Button>
+function AbandonButton({ disabled, onClick, text }: { disabled: boolean; onClick: () => void; text: LocalizedText }) {
+  return <Button variant="text" size="sm" className="run-card-abandon" disabled={disabled} onClick={onClick}><X aria-hidden />{text('不再恢复', 'Dismiss', '復元を見送る')}</Button>
 }
 
 function RecoveryShell({ title, meta, text, abandon, saved = false, notes = [], budget, actions, children, after }: {
   title: string
   abandon?: ReactNode
   meta?: string
-  text: Text
+  text: LocalizedText
   saved?: boolean
   notes?: (string | undefined)[]
   budget?: ReactNode
@@ -94,7 +91,7 @@ function RecoveryShell({ title, meta, text, abandon, saved = false, notes = [], 
     <article className="run-card" data-state="recoverable" aria-labelledby={titleId}>
       <header className="run-card-head">
         <div className="run-card-heading">
-          <p className="run-card-kicker">{saved ? text('已保存', 'Saved') : text('可恢复', 'Recoverable')}</p>
+          <p className="run-card-kicker">{saved ? text('已保存', 'Saved', '保存済み') : text('可恢复', 'Recoverable', '復元可能')}</p>
           <h3 id={titleId} className="run-card-title">{title}</h3>
           {meta && <p className="run-card-meta">{meta}</p>}
         </div>
@@ -109,7 +106,7 @@ function RecoveryShell({ title, meta, text, abandon, saved = false, notes = [], 
   )
 }
 
-function PlanningCard({ entry, recovery, text, abandon }: { entry: PlanningEntry; recovery: RunRecovery; text: Text; abandon: ReactNode }) {
+function PlanningCard({ entry, recovery, text, abandon }: { entry: PlanningEntry; recovery: RunRecovery; text: LocalizedText; abandon: ReactNode }) {
   return (
     <RecoveryShell title={entry.title} meta={entry.meta} text={text} abandon={abandon} notes={[entry.note]}
       actions={<Button variant="secondary" size="sm" disabled={recovery.busy} onClick={() => recovery.openPlanning(entry)}>{entry.actionLabel}</Button>}
@@ -143,7 +140,7 @@ function Excerpt({ text, note, copyLabel, onCopy }: { text: string; note?: strin
   )
 }
 
-function DraftCard({ entry, recovery, text, abandon }: { entry: DraftEntry; recovery: RunRecovery; text: Text; abandon: ReactNode }) {
+function DraftCard({ entry, recovery, text, abandon }: { entry: DraftEntry; recovery: RunRecovery; text: LocalizedText; abandon: ReactNode }) {
   const locale = useLocaleStore(s => s.locale)
   const picked = recovery.picked(entry)
   return (
@@ -167,28 +164,28 @@ function DraftCard({ entry, recovery, text, abandon }: { entry: DraftEntry; reco
   )
 }
 
-/** 旧恢复候选：放弃前就地确认，写明放弃的字数无法找回。 */
-function CandidateCard({ entry, recovery, text }: { entry: CandidateEntry; recovery: RunRecovery; text: Text }) {
+function CandidateCard({ entry, recovery, text }: { entry: CandidateEntry; recovery: RunRecovery; text: LocalizedText }) {
   const [confirming, setConfirming] = useState(false)
   const discardButton = useRef<HTMLButtonElement>(null)
-  const units = countDraftUnits(entry.text)
+  const count = countDraftUnits(entry.text)
+  const units = useDraftUnits().amount(count, String(count))
   return (
     <RecoveryShell title={entry.title} text={text} notes={[entry.staleNote]}
       actions={confirming
         ? (
           <InlineConfirm
-            message={text(`放弃后这 ${units} 字无法找回。`, `Discarding loses the ${units} ${pluralEn(units, 'word')} for good.`)}
-            confirmLabel={text('放弃', 'Discard')}
-            cancelLabel={text('保留', 'Keep')}
+            message={text(`放弃后这 ${units}无法找回。`, `Discarding loses this draft (${units}) for good.`, `破棄すると、この${units}は復元できません。`)}
+            confirmLabel={text('放弃', 'Discard', '破棄')}
+            cancelLabel={text('保留', 'Keep', '残す')}
             onConfirm={() => { setConfirming(false); recovery.discardCandidate(entry) }}
             onCancel={() => setConfirming(false)}
             returnFocusRef={discardButton}
           />
         )
         : <>
-          <Button variant="secondary" size="sm" disabled={!entry.canContinue} onClick={() => recovery.continueCandidate(entry)}>{text('继续编辑', 'Continue editing')}</Button>
-          <Button variant="text" size="sm" onClick={() => recovery.copyCandidate(entry)}>{text('复制', 'Copy')}</Button>
-          <Button ref={discardButton} variant="danger" size="sm" onClick={() => setConfirming(true)}>{text('放弃…', 'Discard…')}</Button>
+          <Button variant="secondary" size="sm" disabled={!entry.canContinue} onClick={() => recovery.continueCandidate(entry)}>{text('继续编辑', 'Continue editing', '編集を続ける')}</Button>
+          <Button variant="text" size="sm" onClick={() => recovery.copyCandidate(entry)}>{text('复制', 'Copy', 'コピー')}</Button>
+          <Button ref={discardButton} variant="danger" size="sm" onClick={() => setConfirming(true)}>{text('放弃…', 'Discard…', '破棄…')}</Button>
         </>}>
       <Excerpt text={entry.text} />
     </RecoveryShell>

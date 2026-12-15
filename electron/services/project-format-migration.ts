@@ -1,3 +1,4 @@
+import { ignoreFailure } from '../../src/shared/ignore-failure'
 import { CURRENT_DESKTOP_SCHEMA_VERSION } from '../migrations/desktop-registry'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -15,6 +16,7 @@ export interface ProjectSqliteEvidence {
   preContinuityDomain?: { tableCounts: Record<string, number>; authorContentHash: string }
   preAnnotationDomain?: { tableCounts: Record<string, number>; authorContentHash: string }
   preAiSourcesDomain?: { tableCounts: Record<string, number>; authorContentHash: string }
+  preBlueprintBridgeDomain?: { tableCounts: Record<string, number>; authorContentHash: string }
 }
 export interface ProjectAssetSourceEntry {
   readonly relativePath: string
@@ -24,7 +26,6 @@ export interface ProjectAssetSourceEntry {
 export interface ProjectAssetSourceSnapshot {
   readonly fingerprint: string
   readonly entries: readonly ProjectAssetSourceEntry[]
-  /** Reads only a file frozen in entries and rechecks its size/hash. */
   read(relativePath: string): Buffer
 }
 export interface CharacterAssetMigrationAdapter<Receipt = unknown> {
@@ -51,7 +52,6 @@ export interface ProjectMigrationDependencies<VectorSnapshot = unknown, Characte
   verifyVectors(storageRoot: string, snapshot: VectorSnapshot): Promise<boolean>
   characterAssets: CharacterAssetMigrationAdapter<CharacterAssetReceipt>
   writeManifest(storageRoot: string, projectId: string, createdAt: string): void
-  /** Validated canonical manifest/DB locator, supplied by the single central owner. */
   databaseName: string
 }
 export type ProjectMigrationPhase = 'prepared' | 'verified' | 'legacy-isolated' | 'target-installed' | 'switched' | 'restored'
@@ -89,7 +89,6 @@ function safeDirectory(location: string): void {
     if (!info.isDirectory() || info.isSymbolicLink()) fail('PROJECT_MIGRATION_UNSAFE_DIRECTORY')
   }
 }
-/** No production permit exists until old-binary and writer-exclusion qualification. */
 export function authorizeSyntheticProjectMigration(fixtureRoot: string): SyntheticProjectMigrationPermit {
   const root = path.resolve(fixtureRoot), allowed = path.resolve('.runtime/.cache/novel-quality-modernization')
   if (!contained(allowed, root) || root === allowed) fail('PROJECT_MIGRATION_FIXTURE_ROOT_REQUIRED')
@@ -105,7 +104,7 @@ function entryExists(file: string): boolean {
   try { fs.lstatSync(file); return true } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false; throw error }
 }
 function syncDirectory(directory: string): void {
-  if (process.platform === 'win32') return // File fsync + rename; power-loss qualification is separate.
+  if (process.platform === 'win32') return
   const fd = fs.openSync(directory, 'r'); try { fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
 }
 function writeJson(file: string, value: unknown): void {
@@ -115,7 +114,6 @@ function writeJson(file: string, value: unknown): void {
   try { fs.writeFileSync(fd, JSON.stringify(value)); fs.fsyncSync(fd) } finally { fs.closeSync(fd) }
   fs.renameSync(temporary, file); syncDirectory(path.dirname(file))
 }
-/** Private local journal fingerprint, never a portable/public receipt digest. Unknown links are not traversed. */
 function treeFingerprint(root: string): string {
   const digest = createHash('sha256')
   const walk = (directory: string) => {
@@ -199,7 +197,6 @@ function readJournal(file: string): Journal {
 }
 export async function migrateProjectFormat<V, A = unknown>(options: {
   projectRoot: string; projectId: string; permit?: SyntheticProjectMigrationPermit
-  /** Explicit adoption supplies identity creation time only for a manifest-less recognized source. */
   createdAt?: string
   preflightOptions?: ProjectStoragePreflightOptions
   exclusiveWriterCheck: () => boolean
@@ -266,7 +263,6 @@ export async function migrateProjectFormat<V, A = unknown>(options: {
     }
     if (journal.phase === 'prepared') {
       if (!fs.existsSync(source) || fs.existsSync(backup) || fs.existsSync(target) || treeFingerprint(source) !== journal.sourceFingerprint) fail('PROJECT_MIGRATION_SOURCE_CHANGED')
-      // Quarantine only this journal's unverified output; never truncate/reuse its inodes.
       for (const partial of [staging, vectorCopy]) if (fs.existsSync(partial)) {
         fs.renameSync(partial, `${partial}.abandoned-${randomUUID()}`); syncDirectory(control)
       }
@@ -277,7 +273,8 @@ export async function migrateProjectFormat<V, A = unknown>(options: {
           : journal.sourceSchema.schemaVersion < 8 ? targetSchema.preRecycleDomain
             : journal.sourceSchema.schemaVersion < 9 ? targetSchema.preContinuityDomain
               : journal.sourceSchema.schemaVersion < 10 ? targetSchema.preAnnotationDomain
-                : journal.sourceSchema.schemaVersion < 11 ? targetSchema.preAiSourcesDomain : targetSchema.domain,
+                : journal.sourceSchema.schemaVersion < 11 ? targetSchema.preAiSourcesDomain
+                  : journal.sourceSchema.schemaVersion < 13 ? targetSchema.preBlueprintBridgeDomain : targetSchema.domain,
         journal.sourceSchema.domain,
       )) fail('PROJECT_MIGRATION_SQLITE_CONTENT_CHANGED')
       checkpoint('sqlite-backed-up')
@@ -335,7 +332,7 @@ export async function migrateProjectFormat<V, A = unknown>(options: {
     journal.phase = 'switched'; writeJson(journalFile, journal); checkpoint('switched')
     return admit({ state: 'ready', projectId: journal.projectId, migrationId: journal.migrationId, storageRoot: target, backupOnlyCount: journal.backupOnlyCount })
   } catch (error) {
-    try { await deps.closeHandles() } catch { /* Fail closed; no root is opened for business. */ }
+    await ignoreFailure(`Failed to close migration handles for ${options.projectId}`, () => deps.closeHandles())
     const code = error instanceof Error && /^PROJECT_MIGRATION_[A-Z_]+$/.test(error.message) ? error.message : 'PROJECT_MIGRATION_IO_FAILED'
     return { state: 'blocked', code }
   }

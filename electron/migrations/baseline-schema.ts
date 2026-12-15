@@ -1,3 +1,4 @@
+import { ignoreFailureSync } from '../../src/shared/ignore-failure'
 import type BetterSqlite3 from 'better-sqlite3'
 import { createCipheriv, createHash, randomBytes } from 'node:crypto'
 import { loadApplicationImportSourceSecret } from '../services/import-source-identity-secret'
@@ -5,7 +6,6 @@ import { countDraftUnits } from '../../src/shared/draft-units'
 import { migrateDraftUnitCounts } from '../services/draft-unit-migration'
 import { ensureCharacterRosterSchema } from '../repositories/character-roster-schema'
 
-/** Single source of baseline tables; no data backfill or session fencing. */
 export function applyBaselineTables(db: BetterSqlite3.Database): void {
   db.exec(`
     -- ============================================================
@@ -537,7 +537,6 @@ export function applyBaselineTables(db: BetterSqlite3.Database): void {
 
 }
 
-/** Legacy normalization is used only for new empty databases and explicit legacy fixtures. */
 export function initializeLegacyBaselineSchema(db: BetterSqlite3.Database, importSourceSecret?: Buffer) {
   applyBaselineTables(db)
   const draftColumns = db.prepare('PRAGMA table_info(drafts)').all() as Array<{ name: string }>
@@ -545,8 +544,6 @@ export function initializeLegacyBaselineSchema(db: BetterSqlite3.Database, impor
     db.exec("ALTER TABLE drafts ADD COLUMN source_dependencies TEXT NOT NULL DEFAULT '[]'")
   }
 
-  // Legacy candidates did not freeze the draft identity. Keep them marked
-  // unknown so update/continue fails closed instead of rebinding to today's draft.
   const recoveryCandidateColumns = new Set(
     (db.prepare('PRAGMA table_info(recovery_candidates)').all() as Array<{ name: string }>).map(column => column.name),
   )
@@ -560,8 +557,6 @@ export function initializeLegacyBaselineSchema(db: BetterSqlite3.Database, impor
     db.exec('ALTER TABLE recovery_candidates ADD COLUMN source_draft_identity_captured INTEGER NOT NULL DEFAULT 0')
   }
 
-  // Legacy rows cannot be safely rebound to today's mutable draft body. Add
-  // nullable columns and leave old source identity unknown so merge/refine can fail closed.
   for (const table of ['revisions', 'reviews'] as const) {
     const columns = new Set(
       (db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(column => column.name),
@@ -575,9 +570,6 @@ export function initializeLegacyBaselineSchema(db: BetterSqlite3.Database, impor
     addSourceColumn('source_content', 'TEXT')
   }
 
-  // Durable continuity facts were added to the existing summary projection so
-  // older projects keep their legacy snapshots while new rows bind to a
-  // finalized draft identity.
   const summaryColumns = new Set(
     (db.prepare('PRAGMA table_info(summary_snapshots)').all() as Array<{ name: string }>).map(column => column.name),
   )
@@ -626,8 +618,6 @@ export function initializeLegacyBaselineSchema(db: BetterSqlite3.Database, impor
     )
   `)
 
-  // Import-run columns were introduced incrementally during pre-release development.
-  // Existing project databases must receive the same lease and manifest invariants.
   const importRunColumns = new Set(
     (db.prepare('PRAGMA table_info(import_runs)').all() as Array<{ name: string }>).map(column => column.name),
   )
@@ -900,16 +890,9 @@ export function initializeLegacyBaselineSchema(db: BetterSqlite3.Database, impor
     }
     db.exec('DROP TABLE import_source_identity')
   }
-  // Opening a project database is a process/session boundary. Any persisted
-  // running owner belonged to the previous handle and must be fenced before a
-  // new renderer can resume the run.
 
-  // 角色事实继续存放于 characters；这里仅建立 revision、迁移与幂等元数据。
-  // 旧角色图谱原文在首次打开时只归档，不自动解析或改写。
   ensureCharacterRosterSchema(db)
 
-  // 兼容早期 #23 预览数据库：该表一旦已经存在，CREATE TABLE IF NOT EXISTS
-  // 不会补列。正文快照必须留在 outbox，重试时不能再从可变 contents.body 回读。
   const outboxColumns = db.prepare('PRAGMA table_info(finalization_outbox)').all() as Array<{ name: string }>
   const addedContentSnapshotColumn = !outboxColumns.some(column => column.name === 'content_snapshot')
   if (addedContentSnapshotColumn) {
@@ -917,8 +900,6 @@ export function initializeLegacyBaselineSchema(db: BetterSqlite3.Database, impor
       ALTER TABLE finalization_outbox
       ADD COLUMN content_snapshot TEXT NOT NULL DEFAULT ''
     `)
-    // 只在本次确实新增列时回填旧行。之后空正文也可能是合法冻结快照，绝不能在
-    // 每次项目重开时又把它替换为可变 contents.body。
     db.exec(`
       UPDATE finalization_outbox
       SET content_snapshot = COALESCE((
@@ -949,9 +930,6 @@ export function initializeLegacyBaselineSchema(db: BetterSqlite3.Database, impor
   addDeletionTextColumn('legacy_knowledge_authorization', 'not_required')
   addDeletionTextColumn('legacy_knowledge_authorized_at', '')
 
-  // 旧项目把作者配置字段映射到架构字段，导致重开漂移。新列保持独立事实：
-  // 大纲和世界设定可从旧显示来源无损继承；主角档案绝不复制 characters_arch，
-  // 因为后者是结构化角色名单的派生投影。
   const projectCoreColumns = new Set(
     (db.prepare('PRAGMA table_info(project_core)').all() as Array<{ name: string }>).map(column => column.name),
   )
@@ -985,8 +963,7 @@ export function initializeLegacyBaselineSchema(db: BetterSqlite3.Database, impor
     db.exec("ALTER TABLE characters ADD COLUMN cs_provenance TEXT NOT NULL DEFAULT '{}'")
   }
 
-  // 兼容旧库：将「无 currentState」的哨兵 0 迁移为 NULL（chapter 0 合法状态不受影响）
-  try {
+  ignoreFailureSync('Failed to migrate legacy character state sentinel', () => {
     db.prepare(`
       UPDATE characters SET cs_updated_at_chapter = NULL
       WHERE cs_updated_at_chapter = 0
@@ -997,9 +974,7 @@ export function initializeLegacyBaselineSchema(db: BetterSqlite3.Database, impor
         AND IFNULL(cs_key_items, '') = ''
         AND IFNULL(cs_recent_events, '') = ''
     `).run()
-  } catch {
-    // 旧库结构差异时忽略
-  }
+  })
 
   migrateDraftUnitCounts(db)
 }

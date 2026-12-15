@@ -2,22 +2,37 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ipc } from '../../../services/ipc-client'
 import { launchCreativeWorkflow } from '../../../services/workflows/creative-workflow-launcher'
 import { parseTextBlueprintsStrict } from '../../../services/workflows/directory-workflow'
-import { workflowMainProcessError } from '../../../services/workflows/workflow-project-session'
-import { displayedErrorMessage } from '../../../i18n/app-errors'
+import { specificWriteFailure } from '../../../services/specific-write-failure'
+import { authorError, displayedErrorMessage, titledFallback } from '../../../i18n/app-errors'
+import { note } from '../../../shared/failure'
 import { copyLocale } from '../../../i18n/core'
 import { structuredContractDiagnostic, structuredContractDiagnosticText } from '../../../shared/structured-contract-diagnostic'
 import { projectSessionContextFromProject, sameProjectSessionContext } from '../../../shared/project-session-context'
 import { registerEditorExitSaveHandler, useEditorStore, type EditorTab, type PlanningRecoverySaveSnapshot } from '../../../stores/editor-store'
-import { currentInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
+import { currentInterfaceLocale } from '../../../stores/locale-store'
 import { useProjectStore } from '../../../stores/project-store'
 import { currentProjectSessionForPath, isCurrentProjectSession } from '../../editor/use-chapter-blueprints'
+import { useDraftUnits } from '../../../hooks/useDraftUnits'
+import { BLUEPRINT_BRIDGE_FIELDS, recoveryBridgeOrigins, type BlueprintBridge } from '../../../shared/blueprint-bridge-fields'
+import { candidateBlueprintsByChapter } from '../../../shared/blueprint-semantic-contract'
 
-/**
- * 蓝图恢复稿标签的数据与两项操作：保存恢复蓝图（只写本地，按冻结的提交快照重试）与继续生成缺少的章节。
- * 会话在标签挂载时冻结：作品换了或重新打开后，保存与继续都拒绝，提示作者重新打开恢复稿。
- */
+type ChapterBridge = { chapterNumber: number } & BlueprintBridge
+
+function keptSettledBridges(submitted: readonly ChapterBridge[], persisted: readonly ChapterBridge[], draft: string): PlanningRecoverySaveSnapshot['keptBridges'] {
+  const model = candidateBlueprintsByChapter(draft)
+  const saved = new Map(persisted.map(item => [item.chapterNumber, item] as const))
+  return submitted.flatMap(item => {
+    const origins = recoveryBridgeOrigins(item, model.get(item.chapterNumber))
+    const fields = BLUEPRINT_BRIDGE_FIELDS.flatMap(({ key }) => {
+      const kept = saved.get(item.chapterNumber)?.[key]?.trim() ?? '', mine = item[key]?.trim() ?? ''
+      return kept && kept !== mine && (mine || origins[key] !== 'model') ? [key] : []
+    })
+    return fields.length ? [{ chapterNumber: item.chapterNumber, fields }] : []
+  })
+}
+
 export function useBlueprintRecovery(tab: EditorTab, projectKey: string) {
-  const text = useLocaleStore(state => state.text)
+  const draftUnits = useDraftUnits()
   const [session] = useState(() => currentProjectSessionForPath(projectKey))
   const currentProject = useProjectStore(state => state.currentProject)
   const sessionCurrent = sameProjectSessionContext(session, projectSessionContextFromProject(currentProject))
@@ -28,7 +43,6 @@ export function useBlueprintRecovery(tab: EditorTab, projectKey: string) {
   const busyRef = useRef(false)
   const [error, setError] = useState('')
   const currentTab = useEditorStore(state => state.tabs.find(item => item.id === tab.id)) ?? tab
-  /** 作者稿不合蓝图契约时说明哪个字段出了什么问题；主进程经 IPC 拒绝时按登记的码说明。 */
   const failureText = useCallback((reason: unknown) => {
     const shown = currentInterfaceLocale()
     const diagnostic = structuredContractDiagnostic(reason)
@@ -38,33 +52,33 @@ export function useBlueprintRecovery(tab: EditorTab, projectKey: string) {
   const refresh = useCallback(async () => {
     const expectedSession = session
     const original = tab.planningRecovery
-    if (!expectedSession || !isCurrentProjectSession(expectedSession) || !original) throw new Error(text('项目会话已切换，请重新打开恢复稿', 'The project session changed. Reopen the recovery draft.'))
+    if (!expectedSession || !isCurrentProjectSession(expectedSession) || !original) throw authorError(currentInterfaceLocale(), { note: note('项目会话已切换，请重新打开恢复稿', 'The project session changed. Reopen the recovery draft.', 'プロジェクトのセッションが切り替わりました。復元稿を開き直してください。') })
     const next = await ipc.invokeWithProjectSession(expectedSession, 'generation:read-context', { handle: original.handle })
-    if (!isCurrentProjectSession(expectedSession)) throw new Error(text('项目会话已切换', 'The project session changed.'))
+    if (!isCurrentProjectSession(expectedSession)) throw authorError(currentInterfaceLocale(), { note: note('项目会话已切换', 'The project session changed.', 'プロジェクトのセッションが切り替わりました。') })
     setContext(next)
     return next
-  }, [session, tab.planningRecovery, text])
+  }, [session, tab.planningRecovery])
   useEffect(() => { void Promise.resolve().then(refresh).catch(reason => setError(failureText(reason))) }, [failureText, refresh])
 
   const save = useCallback(async (propagate = false) => {
-    if (busyRef.current) { if (propagate) throw new Error(text('保存仍在进行', 'Saving is still in progress.')); return }
+    if (busyRef.current) { if (propagate) throw authorError(currentInterfaceLocale(), { note: note('保存仍在进行', 'Saving is still in progress.', 'まだ保存中です。') }); return }
     busyRef.current = true
     setBusy(true)
     const snapshot = useEditorStore.getState().tabs.find(item => item.id === tab.id)
     try {
-      if (!session) throw new Error(text('项目会话已切换', 'The project session changed.'))
+      if (!session) throw authorError(currentInterfaceLocale(), { note: note('项目会话已切换', 'The project session changed.', 'プロジェクトのセッションが切り替わりました。') })
       const fresh = await refresh()
       const candidate = fresh.blueprintRecovery
-      if (candidate?.writeState === 'unavailable') throw new Error(text('旧恢复稿不能保存或续接，可继续编辑或复制', 'This recovery draft cannot be saved or continued. You can still edit or copy it.'))
+      if (candidate?.writeState === 'unavailable') throw authorError(currentInterfaceLocale(), { note: note('旧恢复稿不能保存或续接，可继续编辑或复制', 'This recovery draft cannot be saved or continued. You can still edit or copy it.', '古い復元稿は保存も続行もできません。編集やコピーはできます。') })
       const originalRange = tab.planningRecovery?.blueprintRecovery?.editRange
       if (!snapshot || !candidate || candidate.leaseEpoch !== session.leaseId || !originalRange || !snapshot.planningSaveOperationId
-        || candidate.writeState !== 'ready' && !candidate.saved) throw new Error(text('当前无法保存，请等待生成结束或检查来源变化', 'Wait for generation to finish or check changed sources before saving.'))
+        || candidate.writeState !== 'ready' && !candidate.saved) throw authorError(currentInterfaceLocale(), { note: note('当前无法保存，请等待生成结束或检查来源变化', 'Wait for generation to finish or check changed sources before saving.', '今は保存できません。生成の終了を待つか、元の内容の変更を確認してください。') })
       const pending = useEditorStore.getState().tabs.find(item => item.id === tab.id)?.planningSaveSnapshot
-      if (pending?.status === 'saved' || candidate.saved && !pending) throw new Error(text('本次恢复已保存，后续修改仅供复制。', 'This recovery is saved. Further edits can only be copied.'))
+      if (pending?.status === 'saved' || candidate.saved && !pending) throw authorError(currentInterfaceLocale(), { note: note('本次恢复已保存，后续修改仅供复制。', 'This recovery is saved. Further edits can only be copied.', 'この復元は保存済みです。以降の編集はコピー用です。') })
       let submission = pending
       if (!submission) {
         const authorEnd = Number(endRef.current)
-        if (!Number.isSafeInteger(authorEnd) || authorEnd < originalRange.from || authorEnd > originalRange.to) throw new Error(text('请选择连续完整章节的终点', 'Choose the last complete consecutive chapter.'))
+        if (!Number.isSafeInteger(authorEnd) || authorEnd < originalRange.from || authorEnd > originalRange.to) throw authorError(currentInterfaceLocale(), { note: note('请选择连续完整章节的终点', 'Choose the last complete consecutive chapter.', '連続した完全な章の終点を選んでください。') })
         const blueprints = parseTextBlueprintsStrict(snapshot.content ?? '', originalRange.from, authorEnd, currentInterfaceLocale(), 'author')
         submission = {
           content: snapshot.content ?? '', contentRevision: snapshot.contentRevision ?? 0,
@@ -80,15 +94,16 @@ export function useBlueprintRecovery(tab: EditorTab, projectKey: string) {
         ...submission.request, authorRecovery: { ...submission.request.authorRecovery, leaseEpoch: candidate.leaseEpoch },
       }, projectKey)
       if (!result.success && !pending && isCurrentProjectSession(session)) useEditorStore.getState().setPlanningSaveSnapshot(tab.id, undefined)
-      if (!result.success) throw workflowMainProcessError(currentInterfaceLocale(), result.error, '保存恢复蓝图失败', 'Could not save the recovered blueprints.')
+      if (!result.success) throw authorError(currentInterfaceLocale(), titledFallback(note('恢复的蓝图没保存', 'The recovered blueprints were not saved.', '復元したブループリントは保存されていません。'), specificWriteFailure(result)))
       if (!isCurrentProjectSession(session)) return
-      useEditorStore.getState().setPlanningSaveSnapshot(tab.id, { ...submission, status: 'saved' })
+      useEditorStore.getState().setPlanningSaveSnapshot(tab.id, { ...submission, status: 'saved',
+        keptBridges: keptSettledBridges(submission.request.blueprints, result.receipt?.snapshot ?? [], candidate.draft) })
       useEditorStore.getState().settleTabSave(tab.id, submission)
       setError('')
       await refresh()
     } catch (reason) { setError(failureText(reason)); if (propagate) throw reason }
     finally { busyRef.current = false; setBusy(false) }
-  }, [failureText, projectKey, refresh, session, tab.id, tab.planningRecovery, text])
+  }, [failureText, projectKey, refresh, session, tab.id, tab.planningRecovery])
   useEffect(() => {
     registerEditorExitSaveHandler({ tabId: tab.id, type: 'chapter-card', save: () => save(true) })
   }, [save, tab.id])
@@ -97,10 +112,10 @@ export function useBlueprintRecovery(tab: EditorTab, projectKey: string) {
     if (busyRef.current) return
     busyRef.current = true; setBusy(true)
     try {
-      if (!session) throw new Error(text('项目会话已切换', 'The project session changed.'))
+      if (!session) throw authorError(currentInterfaceLocale(), { note: note('项目会话已切换', 'The project session changed.', 'プロジェクトのセッションが切り替わりました。') })
       const fresh = await refresh()
       const continuation = fresh.planningContinuation
-      if (!continuation?.remainingRange || !['ready', 'continued'].includes(continuation.state)) throw new Error(text('当前不能继续，请等待生成结束或检查来源变化', 'Wait for generation to finish or check changed sources before continuing.'))
+      if (!continuation?.remainingRange || !['ready', 'continued'].includes(continuation.state)) throw authorError(currentInterfaceLocale(), { note: note('当前不能继续，请等待生成结束或检查来源变化', 'Wait for generation to finish or check changed sources before continuing.', '今は続行できません。生成の終了を待つか、元の内容の変更を確認してください。') })
       await launchCreativeWorkflow({ workflow: 'generate_blueprint', params: { mode: 'append',
         startChapter: continuation.remainingRange.from, count: continuation.remainingRange.to - continuation.remainingRange.from + 1,
         targetUnits: continuation.targetUnits, restartFrom: continuation.sourceHandle,
@@ -111,7 +126,6 @@ export function useBlueprintRecovery(tab: EditorTab, projectKey: string) {
     finally { busyRef.current = false; setBusy(false) }
   }
 
-  /** 保存终点随标签保留：页面卸载再挂载（切标签）后仍是作者上次选的那一章。 */
   const setEnd = (value: string) => {
     endRef.current = value
     setEndState(value)
@@ -120,6 +134,6 @@ export function useBlueprintRecovery(tab: EditorTab, projectKey: string) {
 
   return {
     context, currentTab, sessionCurrent, busy, error, end, setEnd, save, continuePlanning,
-    planningTargetUnit: currentProject?.novelConfig.writingLanguage === 'en-US' ? text('词', 'words') : text('字', 'characters'),
+    planningTarget: (count: number) => draftUnits.amount(count, String(count)),
   }
 }

@@ -1,0 +1,117 @@
+name: Append the Linux deb to a published release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Run ID of the successful Linux x64 deb build
+        required: true
+        type: string
+      run_attempt:
+        description: Attempt number of that run
+        required: true
+        type: string
+      artifact_id:
+        description: Artifact ID of the verified deb
+        required: true
+        type: string
+      source_sha:
+        description: Full commit SHA the deb was built from
+        required: true
+        type: string
+      release_tag:
+        description: Tag of the published release
+        required: true
+        type: string
+      publish:
+        description: Write to the release page. Leave off to verify only
+        required: true
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: append-linux-release
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    name: Verify without writing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      verified_artifact_id: ${{ steps.upload-verified.outputs.artifact-id }}
+    steps:
+      - name: Require dispatch from the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: test "$GITHUB_REF" = "refs/heads/$DEFAULT_BRANCH"
+
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.1
+
+      - name: Download the qualified artifact and verify everything
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+          RUN_ATTEMPT: ${{ inputs.run_attempt }}
+          ARTIFACT_ID: ${{ inputs.artifact_id }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          [[ "$ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ARTIFACT_ID/zip" > artifact.zip
+          unzip -q artifact.zip -d package
+          node scripts/append-linux-release.mjs verify --archive artifact.zip --package package
+
+      - name: Keep the verified package for this run
+        id: upload-verified
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: verified-linux-release-${{ github.run_attempt }}
+          path: package
+          if-no-files-found: error
+          retention-days: 2
+
+  publish:
+    name: Append to the release and read it back
+    needs: verify
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Check out source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22.23.1
+
+      - name: Download the package verified in this run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: ${{ needs.verify.outputs.verified_artifact_id }}
+          path: package
+          merge-multiple: true
+
+      - name: Append the deb and its checksum
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/append-linux-release.mjs publish --package package

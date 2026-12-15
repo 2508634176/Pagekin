@@ -96,7 +96,6 @@ describe('删除再定稿过的章节', () => {
         { draft_id: old, finalization_id: oldRecord.finalizationId },
         { draft_id: current, finalization_id: currentRecord.finalizationId },
       ],
-      // 两份被删定稿的后处理留在回收站里（改记到各自定稿名下），彻底删除时一起删。
       runs: [1, old, current].map(id => `finalization:${getProjectDb()!.prepare('SELECT finalization_id FROM finalization_outbox_all WHERE draft_id=?').pluck().get(id)}`).sort(),
       manuscripts: [oldRecord.targetFileName, currentRecord.targetFileName].sort(),
       knowledge: ['kb-2-new', 'kb-2-old'],

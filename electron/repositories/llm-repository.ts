@@ -2,7 +2,6 @@ import type Database from 'better-sqlite3'
 import { getProjectDb } from '../database'
 
 export class LLMHistoryRepository {
-  /** 记录一次 LLM 调用 */
   static logCall(call: {
     modelId: string
     modelName: string
@@ -26,7 +25,6 @@ export class LLMHistoryRepository {
     )
   }
 
-  /** 获取调用统计 */
   static getStats(): {
     totalCalls: number
     successfulCalls: number
@@ -75,7 +73,6 @@ export class LLMHistoryRepository {
     }
   }
 
-  /** 获取最近 LLM 调用记录 */
   static getHistory(limit: number = 50): unknown[] {
     const db = getProjectDb()
     if (!db) return []

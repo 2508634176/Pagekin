@@ -9,6 +9,7 @@ import type { DamagedTrashEntry, RestoreTrashedChapterResult, TrashedChapter } f
 import type { ProjectData } from '../../../../shared/ipc-channels'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import { globalEventBus } from '../../../../shared/event-bus'
+import { translate } from '../../../../i18n/core'
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { useProjectStore } from '../../../../stores/project-store'
 import { toast } from '../../../ui/Toast'
@@ -27,7 +28,6 @@ let entries: TrashedChapter[]
 let damaged: DamagedTrashEntry[]
 let restoreResult: RestoreTrashedChapterResult
 let invoke: ReturnType<typeof vi.fn>
-/** 这条通道的 IPC 调用直接 reject，模拟主进程没回话。 */
 let broken: string | null
 let listFails: boolean
 
@@ -52,7 +52,6 @@ function project(): ProjectData {
 }
 
 async function render() {
-  // 换了作品后回收站变成未知，这里仍挂着对话框，用来测它自己的会话检查。
   const Harness = () => <TrashDialog open onOpenChange={() => undefined} trash={useChapterTrash() ?? { entries: [], damaged: [], byChapter: new Map(), stale: false }} />
   host = document.createElement('div')
   host.className = 'paper-ink'
@@ -62,7 +61,6 @@ async function render() {
 }
 
 beforeEach(async () => {
-  // 前面用例留下的提示条叠在小视口的对话框上会挡住按钮，给足高度。
   await page.viewport(1280, 900)
   entries =[entry(3), entry(5, { cleanup: 'failed', versionCount: 1, wordCount: 1200 })]
   damaged = [{ deletionId: 'del-broken', error: 'CHAPTER_TRASH_ENTRY_INVALID' }]
@@ -74,7 +72,7 @@ beforeEach(async () => {
   listFails = false
   invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
     if (channel === broken) throw new Error('IPC 断开：EBUSY')
-    if (channel === 'chapter:trash-list' && listFails) return { success: false, error: 'CHAPTER_TRASH_REQUEST_INVALID' }
+    if (channel === 'chapter:trash-list' && listFails) return { success: false, failure: { code: 'CHAPTER_TRASH_REQUEST_INVALID' } }
     if (channel === 'chapter:trash-list') return { success: true, entries, damaged }
     if (channel === 'chapter:trash-restore') {
       if (restoreResult.success) entries = entries.filter(item => item.deletionId !== (args[0] as { deletionId: string }).deletionId)
@@ -130,10 +128,18 @@ describe('回收站对话框（#564）', () => {
     expect([...fifth.querySelectorAll('button')].map(button => button.textContent)).toEqual(['重试清理', '恢复', '彻底删除…'])
 
     const broken = item('有一项读不全')
-    expect(broken.textContent).toContain('记录不完整，没法恢复')
+    expect(broken.textContent).toContain('这项坏了，没法恢复，其他章没事')
     expect(broken.textContent).not.toContain('CHAPTER_TRASH_ENTRY_INVALID')
     await expect.element(dialog()).toHaveTextContent('随备份和导出一起带走')
     await expect.element(dialog().getByRole('button', { name: '清空回收站…' })).toBeEnabled()
+  })
+
+  it('读不全的一项记下的是系统原文时，只给通用说明', async () => {
+    damaged = [{ deletionId: 'del-broken', error: "Unexpected token '}' in JSON at position 12" }]
+    await render()
+    const broken = item('有一项读不全')
+    expect(broken.textContent).toContain(translate('zh-CN', 'error.unregisteredCode'))
+    expect(broken.textContent).not.toMatch(/Unexpected token|JSON/u)
   })
 
   it('删除时间按作者所在时区显示：库里记的 UTC 2026-11-05 23:30 在东八区是 11 月 6 日 07:30', async () => {
@@ -165,11 +171,11 @@ describe('回收站对话框（#564）', () => {
   })
 
   it('恢复被拒（批次没写完）：写明正文还在、为什么不能放回、去哪里结束批量，不露错误码', async () => {
-    restoreResult = { success: false, error: 'CHAPTER_RESTORE_BATCH_UNFINISHED' }
+    restoreResult = { success: false, failure: { code: 'CHAPTER_RESTORE_BATCH_UNFINISHED' } }
     await render()
     await expect.element(dialog()).toHaveAccessibleName('回收站（3）')
     await act(async () => item('第 3 章').querySelector('button')!.click())
-    await expect.element(page.getByText(/正文还在，但这一章属于一次没写完的批量创作/)).toBeVisible()
+    await expect.element(page.getByText(/正文还在。等批量创作写完或取消/)).toBeVisible()
     expect(document.body.textContent).not.toContain('CHAPTER_RESTORE_BATCH_UNFINISHED')
     await expect.element(dialog()).toHaveAccessibleName('回收站（3）')
   })
@@ -232,6 +238,39 @@ describe('回收站对话框（#564）', () => {
     await vi.waitFor(() => expect(error.mock.calls[0]?.[0]).toMatch(expected))
     expect(error.mock.calls[0][0]).not.toMatch(/EBUSY|IPC 断开/)
     await expect.element(dialog().getByRole('button', { name: '彻底删除…' }).first()).toBeEnabled()
+  })
+
+  it('回收站操作失败不显示异常原文', async () => {
+    const raw = 'database is locked'
+    const base = invoke.getMockImplementation() as (channel: string, ...args: unknown[]) => Promise<unknown>
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) =>
+      ['chapter:trash-restore', 'chapter:trash-purge', 'chapter:retry-deletion'].includes(channel) ? { success: false, error: raw } : base(channel, ...args))
+    const error = vi.spyOn(toast, 'error')
+    await render()
+    await expect.element(dialog()).toHaveAccessibleName('回收站（3）')
+    await act(async () => item('第 3 章').querySelector('button')!.click())
+    await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(1))
+    await act(async () => dialog().getByRole('button', { name: '重试清理' }).click())
+    await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(2))
+    await act(async () => dialog().getByRole('button', { name: '彻底删除…' }).first().click())
+    await act(async () => page.getByRole('dialog', { name: '彻底删除第 3 章「灯塔3」？' }).getByRole('button', { name: '彻底删除' }).click())
+    await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(3))
+    expect(error.mock.calls.map(call => call[0])).toEqual([
+      '第 3 章「灯塔3」没有恢复\n\n出了意外问题，暂时说不清原因。请再试一次。',
+      '重试清理没有完成\n\n出了意外问题，暂时说不清原因。请再试一次。',
+      '彻底删除没有完成\n\n出了意外问题，暂时说不清原因。请再试一次。',
+    ])
+  })
+
+  it('回收站操作失败带已登记的码时，说明与 master 相同', async () => {
+    restoreResult = { success: false, failure: { code: 'CHAPTER_RESTORE_CLEANUP_INCOMPLETE' } } as RestoreTrashedChapterResult
+    const error = vi.spyOn(toast, 'error')
+    await render()
+    await expect.element(dialog()).toHaveAccessibleName('回收站（3）')
+    await act(async () => item('第 3 章').querySelector('button')!.click())
+    await vi.waitFor(() => expect(error).toHaveBeenCalledTimes(1))
+    expect(error.mock.calls[0][0]).toMatch(/^第 3 章「灯塔3」没有恢复\n\n/u)
+    expect(error.mock.calls[0][0]).not.toMatch(/CHAPTER_RESTORE|出了意外问题/u)
   })
 
   it('恢复后重读草稿列表 reject：恢复照常报成功，不留未处理的 rejection（#592）', async () => {
@@ -345,9 +384,9 @@ describe('回收站对话框（#564）', () => {
     await render()
     const trash = page.getByRole('dialog', { name: 'Trash (3)' })
     await expect.element(trash).toBeVisible()
-    expect(item('Chapter 3').textContent).toMatch(/Deleted .* · 3,120 words · 2 versions/)
+    expect(item('Chapter 3').textContent).toMatch(/Deleted .* · 3,120 characters · 2 versions/)
     await expect.element(trash.getByRole('button', { name: 'Retry cleanup' })).toBeVisible()
     await expect.element(trash.getByRole('button', { name: 'Empty trash…' })).toBeVisible()
-    expect(item('An item could not be read').textContent).toContain('record is incomplete')
+    expect(item('An item could not be read').textContent).toContain('This item is damaged')
   })
 })

@@ -6,14 +6,14 @@ import { resolveGenerationParameters, resolveGenerationCapabilityConstraints } f
 import { planTaskBudget, S07_TASK_BUDGET_POLICY, type TaskBudgetDecision } from '../../src/services/generation/task-budget-planner'
 import type { LLMGenerateOptions } from '../llm/provider.interface'
 import type { CreativeStrategy, GenerationReasoningStage } from '../../src/shared/reasoning-types'
-import { CREATIVE_STRATEGIES } from '../../src/shared/reasoning-types'
+import { CREATIVE_STRATEGIES, REASONING_STAGES } from '../../src/shared/reasoning-types'
+import { modelProtocolTraits } from '../../src/shared/model-protocols'
 import { isDeepStrictEqual } from 'node:util'
 import { materialBudgetFrom, type ArchitecturePlanningIntent, type BeginGenerationRequest, type MaterialBudget, type PlanningGenerationScope } from '../../src/shared/generation-owner-contract'
 import { contextWindowOutputCap, resolveContextWindow } from '../../src/shared/model-profile-draft'
 import { planBlueprintGenerationCost } from '../../src/services/workflows/blueprint-batch-policy'
 import { PLOT_OUTLINE_CONTENT, PLOT_OUTLINE_PROTOCOL, assertPlanningActionRange, parsePlanningTargetUnits, DEFAULT_PLANNING_ACTION_CHAPTERS } from '../../src/shared/plot-outline-contract'
 
-/** Finite root ceilings and semantic sizing are frozen into each source binding. */
 export const MAIN_GENERATION_POLICY = Object.freeze({
   version: 's07-task-and-liability-v1',
   taskBudgetPolicy: S07_TASK_BUDGET_POLICY,
@@ -105,13 +105,25 @@ export function planningGenerationScope(selection: Pick<BeginGenerationRequest, 
   return Object.freeze({ kind: 'architecture', intent, outlineProtocol: PLOT_OUTLINE_PROTOCOL, outlineContent: PLOT_OUTLINE_CONTENT })
 }
 
-/**
- * 一个导入运行的所有 slot 共用第一个 slot 建的根，所以根按整个运行的工作量定额：
- * global 与 style 各按单个导入 slot 的请求序号上限计，蓝图沿用目录路径的 recoveryCallBound。
- * 这是兜底上限，不是预留；正常用量约为每 5 章 1 次加 global、style 各 1 次。
- */
 export function importRunRequestBound(chapterCount: number): number {
   return 2 * MAIN_GENERATION_POLICY.budget.maxPhysicalRequests + planBlueprintGenerationCost(chapterCount).recoveryCallBound
+}
+
+function characterStepRequestBound(characters: number): number {
+  return 3 + (2 * characters - Math.ceil(characters / 3)) + 1
+}
+
+function architectureRequestBound(intent: ArchitecturePlanningIntent, characters: number): number {
+  return intent.priorSteps.reduce((sum, step) => sum + (step === 'premise' ? 1 : step === 'worldbuilding' ? 2 : characterStepRequestBound(characters)), 0)
+    + (intent.synopsisRange ? 2 * (intent.synopsisRange.to - intent.synopsisRange.from + 1) : 0)
+}
+
+export function characterRosterBudget(root: MainGenerationPolicy, run: MainGenerationPolicy, characters: number): RootBudget {
+  if (run.planning?.kind !== 'architecture') throw new Error('GENERATION_PLANNING_BUDGET_INVALID')
+  const { budget } = root
+  const requests = root.planning ? architectureRequestBound(run.planning.intent, characters)
+    : budget.maxPhysicalRequests + characterStepRequestBound(characters) - characterStepRequestBound(0)
+  return scaledRootBudget(Math.max(budget.maxPhysicalRequests, requests), budget.maxOutputPerRequest, budget.maxTokenLiability / budget.maxPhysicalRequests)
 }
 
 export function newMainGenerationPolicy(selection: BeginGenerationRequest, model: ModelProfile, importChapterCount?: number): MainGenerationPolicy {
@@ -128,11 +140,9 @@ export function newMainGenerationPolicy(selection: BeginGenerationRequest, model
     : selection.batchIntent ? selection.batchIntent.range.endChapter - selection.batchIntent.range.startChapter + 1
     : planning?.kind === 'directory'
     ? planBlueprintGenerationCost(planning.requestedRange.endChapter - planning.requestedRange.startChapter + 1).recoveryCallBound
-    : planning?.kind === 'architecture' ? planning.intent.priorSteps.reduce((sum, step) => sum + (step === 'premise' ? 1 : step === 'worldbuilding' ? 2
-      : 3 + (2 * 8 - Math.ceil(8 / 3)) + 1), 0)
-      + (planning.intent.synopsisRange ? 2 * (planning.intent.synopsisRange.to - planning.intent.synopsisRange.from + 1) : 0)
+    : planning?.kind === 'architecture' ? architectureRequestBound(planning.intent, 0)
     : MAIN_GENERATION_POLICY.budget.maxPhysicalRequests
-  const liability = Math.max(...(['drafting', 'planning', 'review', 'general'] as const).flatMap(stage =>
+  const liability = Math.max(...REASONING_STAGES.flatMap(stage =>
     CREATIVE_STRATEGIES.map(strategy => resolvePhysicalLiability(model, strategy, stage).reservationCeiling)))
   return Object.freeze({ ...MAIN_GENERATION_POLICY, version: 's07-capacity-v2', ...(planning ? { planning } : {}),
     budget: scaledRootBudget(selection.batchIntent ? requests * BATCH_ROOT_PHYSICAL_REQUESTS_PER_CHAPTER : requests, cap, liability) })
@@ -163,17 +173,6 @@ export function readMainGenerationPolicy(value: unknown): MainGenerationPolicy {
   return value as MainGenerationPolicy
 }
 
-/**
- * 批量根预算按章数缩放（线程 10 复用原有写前调用余量）。
- *
- * 批量创作的所有子运行（每章首稿、auto_finalize 的 notes/cards）共用批次根的一份预算。短细纲让 auto_finalize 每章最低物理请求从 3 次（首稿、notes、cards）变为 4 次，10 章最低 40 次，
- * 超过单根的 32 次上限，第 9 章起会确定性 ROOT_BUDGET_EXHAUSTED。
- *
- * 每章预算 8 次 = 最低 4 次（细纲、首稿、notes、cards）+ 4 次余量，足够覆盖典型的一次压缩或续写
- * 加两次角色卡修复；余量在整批内共享。单章理论上限（细纲 1 + 首稿 1 + 续写/无进展恢复 7 + 压缩 1
- * + notes 1 + cards 3 = 14 次）不按章预留：超出仍 fail-closed。token 责任上限与活动时长按每次
- * 请求的同一比例（65 536 tokens、112.5 秒）缩放，使批量每次请求可用的额度与单根一致；单章非批量根不变。
- */
 export const BATCH_ROOT_PHYSICAL_REQUESTS_PER_CHAPTER = 8
 export function batchRootBudget(chapterCount: number): RootBudget {
   if (!Number.isSafeInteger(chapterCount) || chapterCount < 1) throw new Error('GENERATION_BATCH_INTENT_INVALID')
@@ -191,7 +190,6 @@ export interface MainGenerationPlan {
   requestedOutputTokens: number
 }
 
-/** Only main-created semantic decisions may cross the IPC error filter. */
 export class TaskBudgetPreflightError extends Error {
   constructor(readonly decision: TaskBudgetDecision) {
     super(`TASK_BUDGET_SCOPE_SPLIT_REQUIRED:${decision.selectedQuantity}`)
@@ -205,7 +203,7 @@ export function assertSemanticGenerationTask(task: GenerationTask): void {
     || task.messages.some(message => !message || !['system', 'user', 'assistant'].includes(message.role)
       || typeof message.content !== 'string')
     || Object.keys(task).some(key => !['purpose', 'output', 'messages', 'reasoningStage', 'promptBudget', 'budgetDemand'].includes(key))
-    || task.reasoningStage !== undefined && !['drafting', 'planning', 'review', 'general'].includes(task.reasoningStage)) {
+    || task.reasoningStage !== undefined && !REASONING_STAGES.includes(task.reasoningStage)) {
     throw new Error('GENERATION_SEMANTIC_TASK_INVALID')
   }
   if (task.budgetDemand !== undefined) {
@@ -226,7 +224,7 @@ function resolvePhysicalLiability(model: ModelProfile, creativeStrategy: Creativ
   const endpoint = new URL(model.baseUrl)
   const official = endpoint.protocol === 'https:' && !endpoint.username && !endpoint.password && !endpoint.port
   const host = official ? endpoint.hostname : ''
-  const openai = host === 'api.openai.com' && model.protocol === 'openai'
+  const openai = host === 'api.openai.com' && modelProtocolTraits(model.protocol).family === 'openai'
   const deepseek = host === 'api.deepseek.com' && model.protocol === 'openai'
   const gemini = host === 'generativelanguage.googleapis.com' && model.protocol === 'gemini'
   const siliconV4 = ['api.siliconflow.cn', 'api.siliconflow.com'].includes(host) && model.protocol === 'openai'
@@ -234,11 +232,6 @@ function resolvePhysicalLiability(model: ModelProfile, creativeStrategy: Creativ
   const siliconQwen = host === 'api.siliconflow.cn' && model.protocol === 'openai'
     && endpoint.pathname.replace(/\/+$/u, '') === '/v1' && !endpoint.search && !endpoint.hash
     && model.modelName === 'Qwen/Qwen3.8-27B'
-  // Qwen's usable capacity remains 256K. Reserve the model card's expanded 1M
-  // envelope conservatively under the provider's context truncation policy:
-  // https://docs.siliconflow.cn/docs/userguide/capabilities/reasoning
-  // https://huggingface.co/Qwen/Qwen3.8-27B
-  // This is engineering headroom, not an empirically proven billing maximum.
   const capability = resolveGenerationCapabilityConstraints(model)
   const { modelContextWindowTokens: modelContext, modelMaxOutputTokens: modelOutput } = capability
   const knownCapacity = modelContext !== null && modelOutput !== null
@@ -246,11 +239,7 @@ function resolvePhysicalLiability(model: ModelProfile, creativeStrategy: Creativ
   const parameters = resolveGenerationParameters(model, { creativeStrategy, reasoningStage: stage })
   const geminiReasoning = parameters.reasoning?.adapter === 'gemini-thinking-budget' ? parameters.reasoning.thinkingBudget : null
   const compatibleReasoning = parameters.reasoning?.adapter === 'openai-thinking-budget' ? parameters.reasoning.thinkingBudget : null
-  // An explicit compatible budget sizes both billed output parts. It does not
-  // prove the service enforces a hard limit; preserve estimate settlement.
   const totalBounded = compatibleReasoning === null && knownCapacity && (siliconV4 || siliconQwen)
-  // The catalog supplies bounds, not permission to use a compatible model.
-  // Missing bounds produce an operational estimate and remain unknown.
   const canBound = compatibleReasoning === null && !model.reasoningMapping && knownCapacity && (openai || deepseek || siliconV4 || gemini && geminiReasoning !== null && geminiReasoning >= 0)
   const separateReasoning = compatibleReasoning ?? geminiReasoning ?? 0
   const usagePolicy: ProviderUsagePolicy = { estimatorVersion: MAIN_GENERATION_POLICY.estimatorVersion,
@@ -301,8 +290,6 @@ export function buildMainGenerationPlan(model: ModelProfile, receipt: Pick<Model
           : gemini ? { mode: 'separate-bounded', reasoningUpperBoundTokens: separateReasoning } : { mode: 'included-in-output' },
       safetyMarginTokens: safety,
     })
-    // No reservation or dispatch occurs for a larger semantic scope. The caller
-    // rebuilds an exact smaller scope, preserving every required input byte.
     if (decision.decision !== 'ready') throw new TaskBudgetPreflightError(decision)
     return {
       budgetDecision: decision,
@@ -313,9 +300,6 @@ export function buildMainGenerationPlan(model: ModelProfile, receipt: Pick<Model
     }
   }
   const requestedOutputTokens = requestedOutputLimit(capability, maxOutputPerRequest)
-  // SiliconFlow max_tokens excludes reasoning, and thinking_budget is not a hard
-  // stop for every model. Reserve the separately selected envelope instead.
-  // This is a reservation, never a claim that the model consumed that many tokens.
   const reasoningUpperBoundTokens = totalBounded
     ? Math.max(0, TOTAL_LIABILITY_UPPER_BOUND_TOKENS - inputUpperBoundTokens - requestedOutputTokens - safety) : separateReasoning
   const reservedTokens = inputUpperBoundTokens + requestedOutputTokens + reasoningUpperBoundTokens + safety

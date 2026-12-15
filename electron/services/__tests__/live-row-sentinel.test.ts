@@ -17,8 +17,6 @@ import { removeDirectoryWithWindowsRetry } from '../../utils/remove-directory'
 import { buildGenerationSourceBinding, type GenerationSourceBindingInput } from '../generation-source-binding'
 import { ProjectPeekService } from '../project-peek'
 
-// 回收站（#564）G7：被删行原地留在原表，任何读取路径都不能看见它。
-// 走真实的删除路径造出被删行；正文、要点、线索证据、审稿与修稿都带哨兵串。
 const SENTINEL = '回收站哨兵串-7f3c9e'
 const DELETED_BODY = `第二章：${SENTINEL}，沉船里的铜钟响了。`
 const sha256 = (value: string) => createHash('sha256').update(value).digest('hex')
@@ -120,8 +118,9 @@ describe('被删行对读取路径不可见（哨兵串）', () => {
       RevisionRepository.listByDraft(2), RevisionRepository.getPending(2), RevisionRepository.getFull(21)])
     expect(reads).not.toContain(SENTINEL)
     expect(reads).toBe('[[],null,null,[],[],null]')
-    expect(() => RevisionRepository.markMerged(21, 2)).toThrow('REVISION_NOT_PENDING')
     expect(() => RevisionRepository.markDiscarded(21)).toThrow('REVISION_NOT_PENDING')
+    expect(() => RevisionRepository.mergeIntoDraft({ revisionId: 21, targetDraftId: 2, expectedDraftContent: DELETED_BODY,
+      mergedContent: '合并正文', wordCount: 4 })).toThrow('DRAFT_NOT_FOUND')
     expect(getProjectDb()!.prepare('SELECT status FROM revisions WHERE id=21').pluck().get()).toBe('pending')
   })
 })

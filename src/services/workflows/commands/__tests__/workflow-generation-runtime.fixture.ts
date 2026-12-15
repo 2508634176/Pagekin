@@ -3,7 +3,8 @@ import { useLLMStore } from '../../../../stores/llm-store'
 import type { LLMFinishReason, ModelExecutionLeaseReceipt, TokenUsage } from '../../../../shared/ipc-channels'
 import type { CreativeStrategy, GenerationReasoningStage } from '../../../../shared/reasoning-types'
 import type { GenerationRuntime } from '../../../generation/generation-runtime'
-import { createGenerationHarness, type CompletionPort, type GenerationMessage } from '../../../generation/generation-harness'
+import type { GenerationMessage } from '../../../generation/generation-harness'
+import { createGenerationHarness, type CompletionPort } from '../../../generation/test-harness'
 import type { WorkflowGenerationRuntimeDependencies } from '../base-command'
 
 export type FakeGenerateStream = (
@@ -31,7 +32,7 @@ export const useFakeModelStream = create<{ generateStream: FakeGenerateStream }>
   },
 }))
 
-const DEFAULT_CAPABILITY_EVIDENCE: ModelExecutionLeaseReceipt['capabilityEvidence'] = {
+export const DEFAULT_CAPABILITY_EVIDENCE: ModelExecutionLeaseReceipt['capabilityEvidence'] = {
   source: {
     contextWindowTokens: 'unknown',
     maxOutputTokens: 'user-operational-cap',
@@ -118,5 +119,4 @@ export function createWorkflowRuntimeDependencies(
   }
 }
 
-/** Default test adapter for ordinary workflow-command fixtures. */
 export const workflowRuntimeDependencies = createWorkflowRuntimeDependencies()

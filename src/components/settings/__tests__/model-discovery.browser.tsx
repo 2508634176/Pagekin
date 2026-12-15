@@ -62,7 +62,7 @@ const modelNameInput = () => {
   return input
 }
 const apiKeyInput = () => {
-  const input = modelNameInput().closest('.rounded-xl')?.querySelector('input[type="password"]')
+  const input = modelNameInput().closest('div:has(> h3)')?.querySelector('input[type="password"]')
   if (!(input instanceof HTMLInputElement)) throw new Error('Missing API key input')
   return input
 }
@@ -74,7 +74,6 @@ const baseUrlInput = (value: string) => {
 const statusText = () => document.getElementById(modelNameInput().getAttribute('aria-describedby') ?? '')?.textContent ?? undefined
 const endpointModels = (...values: string[]) => values.map(value => ({ id: value, name: value, value }))
 const listed = (...values: string[]) => vi.fn<(request: ModelDiscoveryRequest) => Promise<ModelDiscoveryResult>>(async () => ({ success: true, models: endpointModels(...values) }))
-/** 比自动获取的防抖多等一点，确认这段时间里确实没有发请求。 */
 const AUTO_DISCOVERY_WAIT_MS = 800
 const DEEPSEEK_MODELS = ['deepseek-v4-flash', 'deepseek-v4-pro']
 const OLLAMA_MODELS = ['qwen2.5', 'llama3.3', 'llama3.2']
@@ -104,6 +103,11 @@ async function typeInto(input: HTMLInputElement | HTMLSelectElement, value: stri
   })
 }
 
+async function addOpenAIModel(name = '添加模型') {
+  await act(async () => { await page.getByRole('button', { name, exact: true }).click() })
+  await typeInto(document.querySelector<HTMLSelectElement>('select:has(option[value="deepseek"])')!, 'openai')
+}
+
 let root: Root | undefined
 let container: HTMLDivElement | undefined
 
@@ -124,6 +128,7 @@ async function renderSettings(
     defaultModelId: model.id,
     saveModel,
     setDefaultModel,
+    testConnection: async () => ({ success: true }),
     discoverModels,
   })
   ;(window as unknown as { aiNovelAPI: TestVelaApi }).aiNovelAPI = {
@@ -145,7 +150,6 @@ async function renderSettings(
   return { saveModel, setDefaultModel }
 }
 
-/** 打开一份已保存、条件齐全的配置，展开列表，等端点模型列出来。 */
 async function renderFetched(values: readonly string[], overrides: Partial<ModelProfile> = {}) {
   const discoverModels = vi.fn<(request: ModelDiscoveryRequest) => Promise<ModelDiscoveryResult>>(async () => ({ success: true, models: endpointModels(...values) }))
   const rendered = await renderSettings(savedProfile({ provider: 'deepseek', baseUrl: 'https://api.deepseek.com', modelName: 'deepseek-v4-flash', ...overrides }), discoverModels)
@@ -330,7 +334,7 @@ describe('model discovery settings flow', () => {
       await vi.waitFor(() => expect(suggestionValues()).toContain('qwen2.5'))
       await chooseSuggestion('qwen2.5')
       expect(sourceTag()).toBe('默认值')
-      expect(statusText()).toContain('已从端点获取')
+      expect(statusText()).toContain('已获取')
       expect(container?.querySelector('[role="alert"]')).toBeNull()
       await act(async () => { await page.getByRole('button', { name: '保存配置', exact: true }).click() })
       expect(saveModel).toHaveBeenCalledWith(expect.objectContaining({ modelName: 'qwen2.5' }))
@@ -555,7 +559,7 @@ describe('model discovery settings flow', () => {
           'list-late': () => settle(listReplies, 'oldest', listResponse(listWindow)),
           'list-lower': () => settle(listReplies, 'newest', listResponse(64_000)),
           'list-without-window': () => settle(listReplies, 'newest', listResponse()),
-          'list-failed': () => settle(listReplies, 'newest', { success: false, errorCode: 'network' }),
+          'list-failed': () => settle(listReplies, 'newest', { success: false, reason: 'network' }),
           'list-without-target': () => settle(listReplies, 'newest', { success: true, models: endpointModels('other') }),
           refresh: () => act(async () => { await page.getByRole('button', { name: '获取模型列表', exact: true }).click() }),
           'await-list': () => vi.waitFor(() => expect(listReplies.length).toBeGreaterThan(0), { timeout: 3_000 }),
@@ -596,7 +600,7 @@ describe('model discovery settings flow', () => {
         function Form() {
           const [model, setModel] = useState(savedProfile(START[start]))
           return (
-            <ModelForm model={model} onChange={next => { onChange(next); setModel(next) }} onSave={() => {}} onCancel={() => {}}
+            <ModelForm model={model} onChange={next => { onChange(next); setModel(next) }} confirmSave={async () => true} onSave={() => {}} onCancel={() => {}}
               saving={false} purposeOptions={['generation']} presets={BUILTIN_PRESETS} />
           )
         }
@@ -648,7 +652,7 @@ describe('model discovery settings flow', () => {
       await act(async () => { await new Promise(resolve => setTimeout(resolve, AUTO_DISCOVERY_WAIT_MS)) })
       expect(discoverModels).not.toHaveBeenCalled()
       await typeInto(apiKeyInput(), 'late-key')
-      await vi.waitFor(() => expect(statusText()).toContain('已从端点获取'), { timeout: 3_000 })
+      await vi.waitFor(() => expect(statusText()).toContain('已获取'), { timeout: 3_000 })
       await vi.waitFor(() => expect(windowElement().value).toBe('128000'))
       expect(sourceTag()).toBe('来自服务商')
       expect(discoverModels).toHaveBeenCalledTimes(1)
@@ -716,6 +720,16 @@ describe('model discovery settings flow', () => {
       await vi.waitFor(() => expect(windowElement().value).toBe('128000'))
       expect(sourceTag()).toBe('来自服务商')
       expect(discoverModels).toHaveBeenCalledWith(discoveryRequest(model))
+    })
+
+    it('局域网自定义服务没有 LM Studio 接口：重新打开后清空手填，仍用列表声明的窗口', async () => {
+      const discoverModels = vi.fn(async () => ({ success: true as const, models: [{ id: 'gateway', name: 'gateway', value: 'gateway', capabilities: { contextWindowTokens: 128_000 } }] }))
+      await renderSettings(savedProfile({ baseUrl: 'http://192.168.1.20:8000/v1', modelName: 'gateway', ...stored(20_000, 'manual') }), discoverModels)
+      useLLMStore.setState({ discoverLocalContextWindow: vi.fn(async () => null) })
+      await openEditor()
+      await act(async () => { await windowInput().fill('') })
+      await vi.waitFor(() => expect(windowElement().value).toBe('128000'))
+      expect(sourceTag()).toBe('来自服务商')
     })
 
     it.each<['endpoint' | 'manual', string, string, string]>([
@@ -881,9 +895,7 @@ describe('model discovery settings flow', () => {
       models: [{ id: 'fresh-model', name: 'Fresh model', value: 'fresh-model' }],
     }))
     await renderSettings(model, discoverModels, 'zh-CN', [], false)
-    await act(async () => {
-      await page.getByRole('button', { name: '添加模型', exact: true }).click()
-    })
+    await addOpenAIModel()
 
     const editedBaseUrl = 'https://edited-provider.invalid/v1'
     const editedApiKey = `edited-${crypto.randomUUID()}`
@@ -984,7 +996,7 @@ describe('model discovery settings flow', () => {
     const model = savedProfile()
     const discoverModels = vi.fn(async () => ({
       success: false as const,
-      errorCode: 'unsupported' as const,
+      reason: 'unsupported' as const,
     }))
     const { saveModel } = await renderSettings(model, discoverModels)
     await act(async () => {
@@ -992,7 +1004,7 @@ describe('model discovery settings flow', () => {
       await page.getByRole('button', { name: '获取模型列表', exact: true }).click()
     })
 
-    await expect.element(page.getByText('该端点不支持标准模型列表接口。请继续手工填写模型 ID。', { exact: true })).toBeVisible()
+    await expect.element(page.getByText('取不到模型列表，请直接填写模型名称。', { exact: true })).toBeVisible()
     const manualModelInput = Array.from(document.querySelectorAll('input'))
       .find(input => input.value === model.modelName)
     if (!(manualModelInput instanceof HTMLInputElement)) throw new Error('Missing manual model input')
@@ -1133,66 +1145,76 @@ describe('model discovery settings flow', () => {
     {
       errorCode: 'auth' as const,
       locale: 'zh-CN' as const,
-      expected: '鉴权失败：请检查 API Key。手工模型 ID 仍可使用。',
+      expected: 'API Key 不可用，请检查或换一个。',
     },
     {
       errorCode: 'auth' as const,
       locale: 'en-US' as const,
-      expected: 'Authentication failed. Check the API key. Manual model IDs remain available.',
+      expected: 'This API key does not work. Check it or use another one.',
     },
     {
       errorCode: 'unsupported' as const,
       locale: 'zh-CN' as const,
-      expected: '该端点不支持标准模型列表接口。请继续手工填写模型 ID。',
+      expected: '取不到模型列表，请直接填写模型名称。',
     },
     {
       errorCode: 'unsupported' as const,
       locale: 'en-US' as const,
-      expected: 'This endpoint does not support the standard model-list API. Continue with a manual model ID.',
+      expected: 'No model list here. Enter the model name yourself.',
     },
     {
       errorCode: 'network' as const,
       locale: 'zh-CN' as const,
-      expected: '网络请求失败，请检查端点或网络后重试。手工模型 ID 仍可使用。',
+      expected: '取不到模型列表，请检查网络，或直接填写模型名称。',
     },
     {
       errorCode: 'network' as const,
       locale: 'en-US' as const,
-      expected: 'The network request failed. Check the endpoint or network and retry. Manual model IDs remain available.',
+      expected: 'Could not get the model list. Check your network, or enter the model name yourself.',
+    },
+    {
+      errorCode: 'proxy' as const,
+      locale: 'zh-CN' as const,
+      expected: '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。',
+    },
+    {
+      errorCode: 'proxy' as const,
+      locale: 'en-US' as const,
+      expected: 'Cannot reach the proxy. Start your proxy app, or turn it off in Settings > Network proxy.',
     },
     {
       errorCode: 'invalid_response' as const,
       locale: 'zh-CN' as const,
-      expected: '端点返回了无法识别的模型列表。请继续手工填写模型 ID。',
+      expected: '取不到模型列表，请直接填写模型名称。',
     },
     {
       errorCode: 'invalid_response' as const,
       locale: 'en-US' as const,
-      expected: 'The endpoint returned an invalid model list. Continue with a manual model ID.',
+      expected: 'No model list here. Enter the model name yourself.',
     },
     {
       errorCode: 'no_models' as const,
       locale: 'zh-CN' as const,
-      expected: '端点没有返回任何模型。请继续手工填写模型 ID。',
+      expected: '取不到模型列表，请直接填写模型名称。',
     },
     {
       errorCode: 'no_models' as const,
       locale: 'en-US' as const,
-      expected: 'The endpoint returned no models. Continue with a manual model ID.',
+      expected: 'No model list here. Enter the model name yourself.',
     },
     {
       errorCode: 'no_suitable_models' as const,
       locale: 'zh-CN' as const,
-      expected: '端点返回的模型都不适合当前用途。请继续手工填写模型 ID。',
+      expected: '列表里没有合适的模型，请直接填写模型名称。',
     },
     {
       errorCode: 'no_suitable_models' as const,
       locale: 'en-US' as const,
-      expected: 'None of the endpoint models fit this purpose. Continue with a manual model ID.',
+      expected: 'No suitable model in the list. Enter the model name yourself.',
     },
   ])('renders $locale $errorCode guidance', async ({ errorCode, locale, expected }) => {
     const model = savedProfile()
-    const discoverModels = vi.fn(async () => ({ success: false as const, errorCode }))
+    const discoverModels = vi.fn(async () => ({ success: false as const, reason: errorCode }))
     await renderSettings(model, discoverModels, locale)
     await act(async () => {
       await page.getByRole('button', { name: locale === 'zh-CN' ? /^编辑「/ : /^Edit “/ }).click()
@@ -1213,18 +1235,18 @@ describe('model discovery settings flow', () => {
       await page.getByRole('button', { name: '获取模型列表', exact: true }).click()
     })
 
-    await expect.element(page.getByText('网络请求失败，请检查端点或网络后重试。手工模型 ID 仍可使用。', { exact: true })).toBeVisible()
+    await expect.element(page.getByText('取不到模型列表，请检查网络，或直接填写模型名称。', { exact: true })).toBeVisible()
     expect(document.body.textContent).not.toContain(sensitiveDetail)
     await expect.element(page.getByRole('button', { name: '获取模型列表', exact: true })).toBeEnabled()
   })
 
   it.each([
-    { locale: 'zh-CN' as const, add: '添加模型', hint: '填写 base_url 和 API Key 后获取模型列表。' },
-    { locale: 'en-US' as const, add: 'Add model', hint: 'Enter the base_url and API key to fetch the model list.' },
-  ])('offers no suggestions and asks for the base_url and key in $locale before they are filled', async ({ locale, add, hint }) => {
+    { locale: 'zh-CN' as const, add: '添加模型', hint: '填写 Base URL 和 API Key 后获取模型列表。' },
+    { locale: 'en-US' as const, add: 'Add model', hint: 'Enter the Base URL and API key to fetch the model list.' },
+  ])('offers no suggestions and asks for the Base URL and key in $locale before they are filled', async ({ locale, add, hint }) => {
     const discoverModels = listed('gpt-5.5-mini')
     await renderSettings(savedProfile(), discoverModels, locale, [], false)
-    await act(async () => { await page.getByRole('button', { name: add, exact: true }).click() })
+    await addOpenAIModel(add)
     expect(statusText()).toBe(hint)
     await openSuggestions(locale)
     expect(suggestionOptions()).toHaveLength(0)
@@ -1238,7 +1260,7 @@ describe('model discovery settings flow', () => {
 
   it('starts a new configuration with an empty model name and says what is missing before saving', async () => {
     await renderSettings(savedProfile(), vi.fn(), 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
+    await addOpenAIModel()
     expect(modelNameInput().value).toBe('')
     const save = page.getByRole('button', { name: '保存配置', exact: true })
     await expect.element(save).toBeDisabled()
@@ -1252,15 +1274,15 @@ describe('model discovery settings flow', () => {
   it('asks for the endpoint and key before the model name, and fetches once the key is filled without opening the list', async () => {
     const discoverModels = listed('gpt-5.5-mini')
     await renderSettings(savedProfile(), discoverModels, 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
-    const form = modelNameInput().closest('.rounded-xl')
+    await addOpenAIModel()
+    const form = modelNameInput().closest('div:has(> h3)')
     const labels = Array.from(form?.querySelectorAll('label') ?? []).map(label => label.textContent?.trim())
-    const order = ['服务商', '调用协议', 'base_url', 'API Key', 'model（模型名称）'].map(label => labels.indexOf(label))
+    const order = ['服务商', '调用协议', 'Base URL', 'API Key', 'model（模型名称）'].map(label => labels.indexOf(label))
     expect(order.every(index => index >= 0)).toBe(true)
     expect(order).toEqual([...order].sort((left, right) => left - right))
 
     for (const partial of ['s', 'sk-', 'sk-new-key']) await typeInto(apiKeyInput(), partial)
-    await vi.waitFor(() => expect(statusText()).toBe('已从端点获取 1 个模型。'))
+    await vi.waitFor(() => expect(statusText()).toBe('已获取 1 个模型。'))
     expect(discoverModels).toHaveBeenCalledTimes(1)
     expect(discoverModels).toHaveBeenCalledWith({ provider: 'openai', protocol: 'openai', baseUrl: 'https://api.openai.com',
       apiKey: 'sk-new-key', purposes: ['generation', 'refinement', 'summary'] })
@@ -1274,14 +1296,14 @@ describe('model discovery settings flow', () => {
     const discoverModels = vi.fn(async ({ apiKey }: { apiKey: string }) => ({ success: true as const,
       models: endpointModels(apiKey === 'sk-second' ? 'second-key-model' : 'first-key-model') }))
     await renderSettings(savedProfile(), discoverModels, 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
+    await addOpenAIModel()
     await typeInto(apiKeyInput(), 'sk-first')
-    await vi.waitFor(() => expect(statusText()).toBe('已从端点获取 1 个模型。'))
+    await vi.waitFor(() => expect(statusText()).toBe('已获取 1 个模型。'))
     await typeInto(apiKeyInput(), 'sk-second')
     expect(statusText()).toBeUndefined()
     await vi.waitFor(() => expect(discoverModels).toHaveBeenCalledTimes(2))
     expect(discoverModels.mock.calls[1][0]).toMatchObject({ apiKey: 'sk-second' })
-    await vi.waitFor(() => expect(statusText()).toBe('已从端点获取 1 个模型。'))
+    await vi.waitFor(() => expect(statusText()).toBe('已获取 1 个模型。'))
     await openSuggestions()
     expect(suggestionValues()).toEqual(['second-key-model'])
   })
@@ -1289,7 +1311,7 @@ describe('model discovery settings flow', () => {
   it('fetches, tests and saves a generation model on a local address without a key', async () => {
     const discoverModels = listed('local-model')
     const { saveModel } = await renderSettings(savedProfile(), discoverModels, 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
+    await addOpenAIModel()
     await typeInto(baseUrlInput('https://api.openai.com'), 'http://127.0.0.1:1234/v1')
     await vi.waitFor(() => expect(discoverModels).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: 'http://127.0.0.1:1234/v1', apiKey: '' })))
     await typeInto(modelNameInput(), 'local-model')
@@ -1322,7 +1344,7 @@ describe('model discovery settings flow', () => {
 
   it('keeps the connection test off until a model name is filled', async () => {
     await renderSettings(savedProfile(), vi.fn(), 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
+    await addOpenAIModel()
     await typeInto(apiKeyInput(), 'sk-new-key')
     const test = page.getByRole('button', { name: '测试连接', exact: true })
     await expect.element(test).toBeDisabled()
@@ -1331,12 +1353,12 @@ describe('model discovery settings flow', () => {
   })
 
   it('saves a typed model name on a new configuration whose endpoint has no model list', async () => {
-    const discoverModels = vi.fn(async () => ({ success: false as const, errorCode: 'unsupported' as const }))
+    const discoverModels = vi.fn(async () => ({ success: false as const, reason: 'unsupported' as const }))
     const { saveModel } = await renderSettings(savedProfile(), discoverModels, 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
+    await addOpenAIModel()
     await typeInto(baseUrlInput('https://api.openai.com'), 'https://gateway.invalid/v1')
     await typeInto(apiKeyInput(), 'sk-gateway')
-    await expect.element(page.getByText('该端点不支持标准模型列表接口。请继续手工填写模型 ID。', { exact: true })).toBeVisible()
+    await expect.element(page.getByText('取不到模型列表，请直接填写模型名称。', { exact: true })).toBeVisible()
     await typeInto(modelNameInput(), 'gateway/private-model')
     await act(async () => { await page.getByRole('button', { name: '保存配置', exact: true }).click() })
     expect(saveModel).toHaveBeenCalledWith(expect.objectContaining({ baseUrl: 'https://gateway.invalid/v1', modelName: 'gateway/private-model' }))
@@ -1398,10 +1420,10 @@ describe('model discovery settings flow', () => {
     expect(saveModel).toHaveBeenCalledWith(expect.objectContaining({ modelName: 'Qwen/Qwen3-Embedding-8B', capabilities: undefined }))
   })
 
-  it('does not fetch while the base_url is not yet an http address', async () => {
+  it('does not fetch while the Base URL is not yet an http address', async () => {
     const discoverModels = listed('gpt-5.5-mini')
     await renderSettings(savedProfile(), discoverModels, 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
+    await addOpenAIModel()
     await typeInto(apiKeyInput(), 'sk-new-key')
     await typeInto(baseUrlInput('https://api.openai.com'), 'api.example')
     await new Promise(resolve => setTimeout(resolve, AUTO_DISCOVERY_WAIT_MS))
@@ -1442,13 +1464,13 @@ describe('model discovery settings flow', () => {
     expect(saveModel).toHaveBeenCalledWith(expect.objectContaining({ capabilities, capabilitySources: { contextWindowTokens: 'manual' } }))
   })
 
-  it('keeps the base_url and key hint instead of requesting when refresh is pressed too early', async () => {
+  it('keeps the Base URL and key hint instead of requesting when refresh is pressed too early', async () => {
     const discoverModels = listed('gpt-5.5-mini')
     await renderSettings(savedProfile(), discoverModels, 'zh-CN', [], false)
-    await act(async () => { await page.getByRole('button', { name: '添加模型', exact: true }).click() })
+    await addOpenAIModel()
     await act(async () => { await page.getByRole('button', { name: '获取模型列表', exact: true }).click() })
     expect(discoverModels).not.toHaveBeenCalled()
-    expect(statusText()).toBe('填写 base_url 和 API Key 后获取模型列表。')
+    expect(statusText()).toBe('填写 Base URL 和 API Key 后获取模型列表。')
   })
 
   it('fetches once when a saved configuration first opens its list and shows the endpoint order', async () => {
@@ -1462,7 +1484,7 @@ describe('model discovery settings flow', () => {
     await openSuggestions()
     await vi.waitFor(() => expect(suggestionValues()).toEqual(['deepseek-chat-next', 'deepseek-v4-flash']))
     expect(discoverModels).toHaveBeenCalledWith(discoveryRequest(model))
-    await expect.element(page.getByText('已从端点获取 2 个模型。', { exact: true })).toBeVisible()
+    await expect.element(page.getByText('已获取 2 个模型。', { exact: true })).toBeVisible()
 
     await openSuggestions()
     await openSuggestions()
@@ -1493,7 +1515,6 @@ describe('model discovery settings flow', () => {
     if (!cancel) throw new Error('Missing cancel button')
     const pressedAt = cancel.getBoundingClientRect().top
 
-    // 浏览器的顺序：pointerdown，按下的默认动作让输入框失焦，pointerup，再 click。
     await act(async () => {
       cancel.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
       cancel.focus({ preventScroll: true })
@@ -1541,11 +1562,11 @@ describe('model discovery settings flow', () => {
     expect(input.value).toBe('deepseek-v4-flash')
   })
 
-  it('asks Ollama users only for the base_url', async () => {
+  it('asks Ollama users only for the Base URL', async () => {
     const model = savedProfile({ provider: 'ollama', baseUrl: '', modelName: 'qwen2.5', apiKey: '' })
     await renderSettings(model, vi.fn())
     await act(async () => { await page.getByRole('button', { name: /^编辑「/ }).click() })
-    expect(statusText()).toBe('填写 base_url 后获取模型列表。')
+    expect(statusText()).toBe('填写 Base URL 后获取模型列表。')
   })
 
   it('collapses the list when focus leaves it with the keyboard', async () => {
@@ -1594,9 +1615,8 @@ describe('model discovery settings flow', () => {
 
   it('links the model name to a status line between the input and the list that also reads out empty results', async () => {
     await renderFetched(OLLAMA_MODELS, { provider: 'ollama', baseUrl: 'http://localhost:11434/v1', modelName: 'qwen2.5', apiKey: '' })
-    const status = () => document.getElementById(modelNameInput().getAttribute('aria-describedby') ?? '')
-    expect(status()?.getAttribute('role')).toBe('status')
-    expect(status()?.textContent).toBe(`已从端点获取 ${OLLAMA_MODELS.length} 个模型。`)
+    const status = () => modelNameInput().getAttribute('aria-describedby')!.split(' ').map(id => document.getElementById(id)!.closest('[role="status"]')!).at(0)
+    expect(status()?.textContent).toBe(`已获取 ${OLLAMA_MODELS.length} 个模型。`)
 
     const listbox = document.querySelector('[role="listbox"]')!
     expect(status()!.compareDocumentPosition(listbox) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -1622,7 +1642,7 @@ describe('model discovery settings flow', () => {
     await renderSettings(savedProfile(), discoverModels)
     await act(async () => { await page.getByRole('button', { name: /^编辑「/ }).click() })
     await openSuggestions()
-    expect(statusText()).toBe('正在获取端点模型列表…')
+    expect(statusText()).toBe('正在获取模型列表…')
   })
 
   it('marks only the current model with a check', async () => {
@@ -1664,14 +1684,14 @@ describe('model discovery settings flow', () => {
     await typeInto(providerSelect, 'gemini')
     expect(modelNameInput().value).toBe('')
     expect(apiKeyInput().value).toBe('')
-    expect(statusText()).toBe('填写 base_url 和 API Key 后获取模型列表。')
+    expect(statusText()).toBe('填写 Base URL 和 API Key 后获取模型列表。')
     await new Promise(resolve => setTimeout(resolve, AUTO_DISCOVERY_WAIT_MS))
     expect(discoverModels).toHaveBeenCalledTimes(1)
     await typeInto(apiKeyInput(), 'gemini-key')
     await vi.waitFor(() => expect(discoverModels).toHaveBeenCalledTimes(2))
     expect(discoverModels.mock.calls[1][0]).toMatchObject({ provider: 'gemini', protocol: 'gemini',
       baseUrl: 'https://generativelanguage.googleapis.com', apiKey: 'gemini-key' })
-    await vi.waitFor(() => expect(statusText()).toBe('已从端点获取 1 个模型。'))
+    await vi.waitFor(() => expect(statusText()).toBe('已获取 1 个模型。'))
     await openSuggestions()
     expect(suggestionValues()).toEqual(['gemini-3.8-flash'])
   })

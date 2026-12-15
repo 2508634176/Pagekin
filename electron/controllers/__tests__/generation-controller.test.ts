@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
-import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import type { GenerationOwnerChannels, BeginGenerationRequest } from '../../../src/shared/generation-owner-contract'
 import type { FinalizedCharacterGenerationChannels } from '../../../src/shared/finalized-character-generation'
 import type { FinalizationGenerationChannels } from '../../../src/shared/finalization-generation'
@@ -16,7 +16,7 @@ import type { ModelProfile, ProjectSessionContext, NovelConfig } from '../../../
 type Handler = (event: unknown, ...args: unknown[]) => Promise<unknown>
 const mocks = vi.hoisted(() => ({ handlers: new Map<string, Handler>(), globalRoot: '' }))
 vi.mock('electron', () => ({ ipcMain: { handle: (channel: string, handler: Handler) => mocks.handlers.set(channel, handler) } }))
-vi.mock('../../services/app-data-locator', () => ({ getGlobalDataRoot: () => mocks.globalRoot }))
+vi.mock('../../services/app-data-locator', async importOriginal => ({ ...await importOriginal<typeof import('../../services/app-data-locator')>(), getGlobalDataRoot: () => mocks.globalRoot }))
 vi.mock('../kb-controller', () => ({ getEmbeddingConfig: () => null, getRerankConfig: () => ({ kind: 'none', reason: 'not-configured' }) }))
 import { generationIpcErrorCode, registerGenerationController } from '../generation-controller'
 import { registerDatabaseController } from '../db-controller'
@@ -38,12 +38,15 @@ import { useLocaleStore } from '../../../src/stores/locale-store'
 import type { MainGenerationRunHandle } from '../../../src/services/generation/generation-runtime'
 import { GenerationRunRepository } from '../../repositories/generation-run-repository'
 import { PLOT_OUTLINE_PROTOCOL, renderPlotOutlineSynopsis } from '../../../src/shared/plot-outline-contract'
-import { clearProjectCustomPrompts } from '../../../src/services/prompt-templates'
 import { exportPortableProject } from '../../services/project-archive-service'
 import { restorePortableProject } from '../../services/project-restore-service'
 import { readPortableRuntimeFreeze } from '../../services/portable-runtime-freeze'
 import { runIndexOf } from '../../repositories/generation-run-index'
 import { shown } from '../../../src/i18n/__tests__/shown-locale'
+import { expectLoggedCode } from './logged-ipc-code'
+import { expectEndedWith } from '../../../src/stores/__tests__/run-failure-expect'
+import { WritingStatsLedger, installWritingStatsLedger } from '../../services/writing-stats-ledger'
+import { countDraftUnits } from '../../../src/shared/draft-units'
 
 const model: ModelProfile = { id: 'fixture', name: '合成模型', provider: 'openai', protocol: 'openai', modelName: 'gpt-4.1',
   baseUrl: 'https://api.openai.com/v1', apiKey: 'synthetic-only', maxTokens: 1024, temperature: 0.7, purposes: ['generation'] }
@@ -60,10 +63,11 @@ const materialDecision = (prompt = '合成初始提示词'): NonNullable<BeginGe
   omitted: [],
 })
 beforeAll(() => {
-  registerGenerationController({ modelExecutionLeases: new ModelExecutionLeaseRegistry({ loadModel: () => model }), loadModel: () => model, rememberContextWindow: () => {}, applyProxyConfig: () => {} })
+  registerGenerationController({ modelExecutionLeases: new ModelExecutionLeaseRegistry({ loadModel: () => model }), loadModel: () => model, rememberContextWindow: () => {} })
   registerDatabaseController()
 })
 beforeEach(() => {
+  vi.spyOn(console, 'error')
   const cache = path.resolve('.runtime/.cache/t12c')
   fs.mkdirSync(cache, { recursive: true })
   root = fs.mkdtempSync(path.join(cache, 'ipc-'))
@@ -76,7 +80,7 @@ beforeEach(() => {
   session = { projectId: project.projectId, projectPath: project.rootPath, leaseId: lease.leaseId }
   sender.send.mockClear()
 })
-afterEach(() => { closeProjectDatabase(); projectAccess.invalidateCurrentSession(); useProjectStore.setState({ currentProject: null }); clearProjectCustomPrompts(); vi.unstubAllGlobals(); vi.restoreAllMocks(); fs.rmSync(root, { recursive: true, force: true }) })
+afterEach(() => { closeProjectDatabase(); projectAccess.invalidateCurrentSession(); useProjectStore.setState({ currentProject: null }); vi.unstubAllGlobals(); vi.restoreAllMocks(); fs.rmSync(root, { recursive: true, force: true }) })
 type TestedChannels = GenerationOwnerChannels & FinalizedCharacterGenerationChannels & ReviewRevisionGenerationInvokeChannels & FinalizationGenerationChannels
 function invoke<C extends keyof TestedChannels>(channel: C, ...args: TestedChannels[C]['args']) {
   return mocks.handlers.get(channel)!({ sender }, ...args, { ...session }) as Promise<TestedChannels[C]['return']>
@@ -123,7 +127,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
       expect((await ipc.invokeWithProjectSession(session, 'generation:bind-material-decision', { handle: run.handle, materialDecision: decision })).handle)
         .toEqual(bound.handle)
       await expect(ipc.invokeWithProjectSession(session, 'generation:bind-material-decision', { handle: run.handle,
-        materialDecision: { ...decision, promptHash: textHash('被替换的提示词') } })).rejects.toThrow('GENERATION_MATERIAL_DECISION_CONFLICT')
+        materialDecision: { ...decision, promptHash: textHash('被替换的提示词') } })).rejects.toThrow('IPC_HANDLER_FAILED'); expectLoggedCode('GENERATION_MATERIAL_DECISION_CONFLICT')
       const result = await ipc.invokeWithProjectSession(session, 'generation:execute', { handle: run.handle, invocationNonce: `实际请求:${op}`, task: {
         purpose: op, output: op === 'review-chapter' ? 'structured-data' : 'visible-text', messages: [{ role: 'user', content: prompt }],
       } })
@@ -185,8 +189,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     const context: WorkflowContext = { runId: 'stale-review-source', projectPath: session.projectPath, projectSession: session,
       writingLanguage: 'zh-CN', uiLocale, interfaceLocale: shown(uiLocale), cancelled: false, data: {} }
     const callbacks: StepCallbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
-    const commands = [new ReviewChapterCommand(source), new RefineDraftCommand({ ...source,
-      chapterInfo: { projectPath: session.projectPath, chapterNumber: 1, title: '', role: '', purpose: '', keyEvents: '', characters: [] } })]
+    const commands = [new ReviewChapterCommand(source), new RefineDraftCommand(source)]
     const messages = uiLocale === 'zh-CN'
       ? ['源草稿在 AI 审稿期间已变化。审稿报告未保存，请重新打开当前草稿后再次执行 AI 审稿。',
         '源草稿在 AI 修稿期间已变化。修订未保存，请重新打开当前草稿后再次执行 AI 修稿。']
@@ -211,7 +214,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
   }
   it('commits finalized character state through the registered context, generation and effect IPC', async () => {
     const f = await finalizedCharacterFixture()
-    await expect(invoke('generation:begin', { ...f.selection, finalizedCharacterContextId: 'forged' })).rejects.toThrow('GENERATION_FINALIZATION_ADMISSION_REQUIRED')
+    await expect(invoke('generation:begin', { ...f.selection, finalizedCharacterContextId: 'forged' })).rejects.toThrow('IPC_HANDLER_FAILED'); expectLoggedCode('GENERATION_FINALIZATION_ADMISSION_REQUIRED')
     expect(f.fetch).not.toHaveBeenCalled()
     const { view: run } = await invoke('finalization-generation:begin', { slot: f.slot, modelId: model.id })
     const receipt = await invoke('finalization-generation:execute', { handle: run.handle })
@@ -285,7 +288,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     const run = await invoke('generation:begin', selection)
     const failed = await invoke('generation:execute', { handle: run.handle, invocationNonce: 'original',
       task: { purpose: 'chapter-draft-short-outline', output: 'visible-text', messages: [{ role: 'user', content: prompt }] } })
-    const failedAttemptId = failed.outcome.receipt.visibleArtifact!.attemptId
+    const failedAttemptId = failed.outcome.receipt.visibleArtifact.attemptId
     await invoke('generation:pause', run.handle)
     const resumed = await invoke('generation:resume', run.handle)
     const before = getProjectDb()!.prepare('SELECT * FROM generation_attempts WHERE attempt_id=?').get(failedAttemptId)
@@ -323,7 +326,6 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     const kb = await knowledgeBaseLoader.load()
     return kb.importText(content, fileName, session.projectPath, 'openai', { provider: '', baseUrl: '', apiKey: '' })
   }
-  /** 照定稿后处理的顺序：先提交定稿，再导入知识库，最后登记文档身份。 */
   async function finalizeIntoKnowledge(chapterNumber: number, title: string, content: string, link = true) {
     const draftId = DraftRepository.create({ chapterNumber, source: 'write', content, wordCount: content.length })
     const targetFileName = `第${chapterNumber}章 ${title}.txt`
@@ -390,10 +392,6 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     expect(getProjectDb()!.prepare('SELECT COUNT(*) FROM generation_roots').pluck().get()).toBe(0)
     expect(fetch).not.toHaveBeenCalled()
   })
-  /**
-   * 写正文的请求停在知识库门闩上时作者点了取消：取消照产品里的路径走（store 取消 → 主进程取消生成根），
-   * inWindow 是同一时刻主进程里发生的事。请求放行后的拒绝原样交给 store，看运行最后记成什么。
-   */
   async function draftRejectedAfterCancel(inWindow: (handle: MainGenerationRunHandle) => Promise<unknown>) {
     await seedKnowledge()
     const fetch = stream()
@@ -414,7 +412,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     await holding
     let rejection: unknown
     await useWorkflowStore.getState().startWorkflow({ runId: '取消窗口', type: 'chapter_creation', title: '写第 1 章', projectPath: session.projectPath, projectSession: session,
-      steps: [{ name: '写正文', description: '', executor: async (_step, context) => {
+      steps: [{ name: { key: 'chapter.draft' }, executor: async (_step, context) => {
         let mainSide: Promise<unknown> | undefined
         context.requestMainGenerationCancellation = async () => { mainSide = inWindow(run.handle) }
         const executing = ipc.invokeWithProjectSession(session, 'generation:execute', { handle: run.handle, invocationNonce: '正文',
@@ -448,8 +446,8 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     })
 
     expect(rejection).toMatchObject({ message: 'GENERATION_DISPATCH_BLOCKED' })
-    expect(ended).toMatchObject({ status: 'failed', error: 'GENERATION_DISPATCH_BLOCKED' })
-    expect(ended.steps[0]).toMatchObject({ status: 'failed', error: 'GENERATION_DISPATCH_BLOCKED' })
+    expectEndedWith(ended, 'failed', 'GENERATION_DISPATCH_BLOCKED')
+    expectEndedWith(ended.steps[0], 'failed', 'GENERATION_DISPATCH_BLOCKED')
     expect(fetch).not.toHaveBeenCalled()
   })
   it.each([new KnowledgeBaseUnavailableError(new Error('native missing')),new LegacyVectorMigrationBlockedError('untrusted details')])('preserves known knowledge failure code before drafting',async error=>{
@@ -460,9 +458,9 @@ describe('generation public IPC with actual project authority and SQLite', () =>
   })
   it('requires an issued preparation and rejects source changes before opening a drafting root', async () => {
     const fetch = stream()
-    await expect(invoke('generation:begin', { ...request, operation: 'chapter-draft', chapterNumber: 1 })).rejects.toThrow('GENERATION_DRAFT_PREPARATION_REQUIRED')
+    await expect(invoke('generation:begin', { ...request, operation: 'chapter-draft', chapterNumber: 1 })).rejects.toThrow('IPC_HANDLER_FAILED'); expectLoggedCode('GENERATION_DRAFT_PREPARATION_REQUIRED')
     const { selection } = await prepareDraft()
-    await expect(invoke('generation:begin', { ...selection, preparationId: '伪造凭据' })).rejects.toThrow('GENERATION_DRAFT_PREPARATION_REQUIRED')
+    await expect(invoke('generation:begin', { ...selection, preparationId: '伪造凭据' })).rejects.toThrow('IPC_HANDLER_FAILED'); expectLoggedCode('GENERATION_DRAFT_PREPARATION_REQUIRED')
     getProjectDb()!.exec("UPDATE project_core SET global_guidance='作者修改后的指导'")
     await expect(invoke('generation:begin', selection)).rejects.toThrow('GENERATION_DRAFT_PREPARATION_CHANGED')
     expect(fetch).not.toHaveBeenCalled()
@@ -480,8 +478,6 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     expect(fetch).not.toHaveBeenCalled()
   })
   it('admits a chapter draft that carries the sanitized material decision of its own admission', async () => {
-    // S10B 步骤 3：写稿入口在 prepare 之后才拿到准入裁决，所以收据必须能与已签发的
-    // preparation 并存——它不属于「准备期冻结源」，但必须被冻进运行并折进上下文指纹。
     const fetch = stream(), fixture = await selectedSourceFixture()
     const prepared = await invoke('generation:prepare-draft-context', fixture.prepareRequest)
     const decision = materialDecision()
@@ -500,7 +496,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     const prepared = await invoke('generation:prepare-draft-context', fixture.prepareRequest)
     const selection = fixture.selectionFor(prepared.preparationId)
     delete selection.materialDecision
-    await expect(invoke('generation:begin', selection)).rejects.toThrow('GENERATION_MATERIAL_DECISION_REQUIRED')
+    await expect(invoke('generation:begin', selection)).rejects.toThrow('IPC_HANDLER_FAILED'); expectLoggedCode('GENERATION_MATERIAL_DECISION_REQUIRED')
     expect(getProjectDb()!.prepare('SELECT COUNT(*) FROM generation_roots').pluck().get()).toBe(0)
     expect(fetch).not.toHaveBeenCalled()
   })
@@ -548,8 +544,8 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     const { selection } = await prepareDraft()
     const beforeRoots = getProjectDb()!.prepare('SELECT * FROM generation_roots').all()
     if (old) {
-      await expect(invoke('generation:restart', old.handle, { ...selection, uiActionNonce: '重新开始', preparationId: undefined })).rejects.toThrow('GENERATION_DRAFT_PREPARATION_REQUIRED')
-      await expect(invoke('generation:restart', old.handle, { ...selection, uiActionNonce: '重新开始', preparationId: '伪造凭据' })).rejects.toThrow('GENERATION_DRAFT_PREPARATION_REQUIRED')
+      await expect(invoke('generation:restart', old.handle, { ...selection, uiActionNonce: '重新开始', preparationId: undefined })).rejects.toThrow('IPC_HANDLER_FAILED'); expectLoggedCode('GENERATION_DRAFT_PREPARATION_REQUIRED')
+      await expect(invoke('generation:restart', old.handle, { ...selection, uiActionNonce: '重新开始', preparationId: '伪造凭据' })).rejects.toThrow('IPC_HANDLER_FAILED'); expectLoggedCode('GENERATION_DRAFT_PREPARATION_REQUIRED')
     }
     const lance = await import('@lancedb/lancedb')
     const connection = await lance.connect(path.join(getProjectDataRoot(session.projectPath), 'lancedb'))
@@ -560,6 +556,22 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     await expect(operation).rejects.toThrow('GENERATION_KNOWLEDGE_SOURCE_STALE')
     expect(getProjectDb()!.prepare('SELECT * FROM generation_roots').all()).toEqual(beforeRoots)
     expect(fetch).not.toHaveBeenCalled()
+  })
+  it('counts a saved chapter draft into today AI words once when the same commit is delivered again', async () => {
+    const statsPath = path.join(root, 'writing-stats.json')
+    installWritingStatsLedger(new WritingStatsLedger(statsPath))
+    onTestFinished(() => installWritingStatsLedger(null))
+    stream('林岚沿旧城门走向灯塔。')
+    const { selection } = await prepareDraft()
+    const run = await invoke('generation:begin', selection)
+    const result = await invoke('generation:execute', { handle: run.handle, invocationNonce: '正文', task: { purpose: 'chapter-draft',
+      output: 'visible-text', messages: [{ role: 'user', content: '合成初始提示词' }] } })
+    await invoke('generation:compose-visible', run.handle, [result.run.artifacts[0].artifactId], textHash(result.outcome.content), 'draft-visible-v1')
+    const commit = { handle: run.handle, expectedCompositionHash: textHash(result.outcome.content), chapterNumber: 1, source: 'write' as const }
+    const saved = await invoke('generation:commit-draft', commit)
+    expect(await invoke('generation:commit-draft', commit)).toEqual(saved)
+    expect(countDraftUnits(saved.content)).toBeGreaterThan(0)
+    expect(new WritingStatsLedger(statsPath).snapshot().recent.at(-1)).toMatchObject({ author: 0, ai: countDraftUnits(saved.content) })
   })
   it('persists the main knowledge snapshot and reads a saved acknowledgement without new generation after reopen', async () => {
     await seedKnowledge()
@@ -602,11 +614,11 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     db.prepare('UPDATE contents SET body=? WHERE id=(SELECT content_id FROM drafts WHERE id=?)').run('作者修改后的当前正文。', saved.id)
     const attempts = db.prepare('SELECT * FROM generation_attempts').all()
     expect((await invoke('generation:read-context', { handle: run.handle })).draftSave).toEqual({ kind: 'changed' })
-    await expect(invoke('generation:execute', { ...execution, invocationNonce: '不得重发' })).rejects.toThrow('GENERATION_DRAFT_RECEIPT_INVALID')
+    await expect(invoke('generation:execute', { ...execution, invocationNonce: '不得重发' })).rejects.toThrow('IPC_HANDLER_FAILED'); expectLoggedCode('GENERATION_DRAFT_RECEIPT_INVALID')
     await expect(invoke('generation:retry-draft-short-outline', { handle: run.handle, failedAttemptId: result.run.artifacts[0].attemptId }))
-      .rejects.toThrow('GENERATION_DRAFT_RECEIPT_INVALID')
-    await expect(invoke('generation:commit-draft', commit)).rejects.toThrow('GENERATION_DRAFT_RECEIPT_INVALID')
-    await expect(invoke('generation:resume', run.handle)).rejects.toThrow('GENERATION_DRAFT_RECEIPT_INVALID')
+      .rejects.toThrow('IPC_HANDLER_FAILED'); expectLoggedCode('GENERATION_DRAFT_RECEIPT_INVALID')
+    await expect(invoke('generation:commit-draft', commit)).rejects.toThrow('IPC_HANDLER_FAILED'); expectLoggedCode('GENERATION_DRAFT_RECEIPT_INVALID')
+    await expect(invoke('generation:resume', run.handle)).rejects.toThrow('IPC_HANDLER_FAILED'); expectLoggedCode('GENERATION_DRAFT_RECEIPT_INVALID')
     expect(db.prepare('SELECT * FROM generation_attempts').all()).toEqual(attempts)
     expect(db.prepare('SELECT body FROM contents JOIN drafts ON drafts.content_id=contents.id WHERE drafts.id=?').pluck().get(saved.id))
       .toBe('作者修改后的当前正文。')
@@ -633,25 +645,25 @@ describe('generation public IPC with actual project authority and SQLite', () =>
   })
   it.each(['core', 'template'])('rejects a changed %s at the actual formal commit channel and keeps the candidate', async source => {
     stream()
-    const template = path.join(getProjectDataRoot(session.projectPath), 'prompts/first_chapter_draft.json')
+    const template = path.join(getProjectDataRoot(session.projectPath), 'prompts/first_chapter_draft.zh-CN.json')
     fs.mkdirSync(path.dirname(template), { recursive: true })
-    fs.writeFileSync(template, JSON.stringify({ key: 'first_chapter_draft', content: '作者模板原文' }))
+    fs.writeFileSync(template, JSON.stringify({ key: 'first_chapter_draft', writingLanguage: 'zh-CN', content: '作者模板原文' }))
     const run = await invoke('generation:begin', request)
     await invoke('generation:execute', { handle: run.handle, invocationNonce: 'candidate', task: { purpose: 'draft', output: 'visible-text', messages: [{ role: 'user', content: '中文正文' }] } })
     if (source === 'core') getProjectDb()!.exec("UPDATE project_core SET global_guidance='作者更新约束'")
-    else fs.writeFileSync(template, JSON.stringify({ key: 'first_chapter_draft', content: '作者新模板' }))
+    else fs.writeFileSync(template, JSON.stringify({ key: 'first_chapter_draft', writingLanguage: 'zh-CN', content: '作者新模板' }))
     const before = ProjectCoreRepository.get()
     const result = await mocks.handlers.get('db:project-core-commit-generated')!({ sender },
       { data: { worldbuilding: '不得覆盖的生成设定' }, aiSources: { worldSetting: { kind: 'filled', hash: '0000abcd' } }, generationRunHandle: run.handle }, session.projectPath, session)
-    expect(result).toMatchObject({ success: false, error: expect.stringContaining('GENERATION_SOURCE_CHANGED') })
+    expect(result).toMatchObject({ success: false, failure: { code: 'GENERATION_SOURCE_CHANGED' } })
     expect(ProjectCoreRepository.get()).toEqual(before)
     expect(ProjectCoreRepository.getAiSources()).toEqual({})
     expect((await invoke('generation:read', run.handle)).candidates?.[0].text).toBe('中文候选')
   })
   it('checks live source bytes and writes once in the same actual SQLite transaction', async () => {
-    const template = path.join(getProjectDataRoot(session.projectPath), 'prompts/first_chapter_draft.json')
+    const template = path.join(getProjectDataRoot(session.projectPath), 'prompts/first_chapter_draft.zh-CN.json')
     fs.mkdirSync(path.dirname(template), { recursive: true })
-    fs.writeFileSync(template, JSON.stringify({ key: 'first_chapter_draft', content: '原始模板' }))
+    fs.writeFileSync(template, JSON.stringify({ key: 'first_chapter_draft', writingLanguage: 'zh-CN', content: '原始模板' }))
     const run = await invoke('generation:begin', request), database = getProjectDb()!
     const originalRead = fs.readFileSync, sourceTransactions: boolean[] = []
     vi.spyOn(fs, 'readFileSync').mockImplementation((...args: Parameters<typeof fs.readFileSync>) => {
@@ -684,7 +696,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     expect(await handler({ sender }, { synopsis: '正式大纲', expected, generationRunHandle: run.handle }, session.projectPath, session)).toEqual({ success: true })
     expect(ProjectCoreRepository.get()?.synopsis).toBe('正式大纲')
     commit.mockClear()
-    expect(await handler({ sender }, { synopsis: '重复旧候选', expected, generationRunHandle: run.handle }, session.projectPath, session)).toMatchObject({ success: false, error: expect.stringContaining('GENERATION_SOURCE_CHANGED') })
+    expect(await handler({ sender }, { synopsis: '重复旧候选', expected, generationRunHandle: run.handle }, session.projectPath, session)).toMatchObject({ success: false, failure: { code: 'GENERATION_SOURCE_CHANGED' } })
     expect(commit).not.toHaveBeenCalled()
   })
   it('exposes begin, execute, read, list and durable snapshot without leaking model credentials', async () => {
@@ -706,6 +718,17 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     await expect(mocks.handlers.get('graph-generation:begin')!({ sender },
       { input: { kind: 'plot' }, modelId: model.id, uiActionNonce: 'plot-empty' }, { ...session })).rejects.toThrow(/^NO_EVENT_SOURCES$/u)
   })
+  it('主进程生成准入读到改坏的提示词时，作者看到的说明写出是哪个文件', async () => {
+    const prompts = path.join(getProjectDataRoot(session.projectPath), 'prompts')
+    fs.mkdirSync(prompts, { recursive: true })
+    fs.writeFileSync(path.join(prompts, 'first_chapter_draft.json'), '{"key": "first_chapter_draft",')
+    const rejected = await invoke('generation:begin', request).then(() => undefined, (error: Error) => error)
+    const received = new Error(`Error invoking remote method 'generation:begin': ${String(rejected)}`)
+    const { displayedErrorMessage, failureText, reasonOf } = await import('../../../src/i18n/app-errors')
+    expect(displayedErrorMessage('zh-CN' as never, received)).toContain('「first_chapter_draft.json」')
+    expect(failureText('zh-CN' as never, reasonOf(received))).toBe('没有生成，请到「设置 → 提示词模板」修好「first_chapter_draft.json」。')
+    expect(failureText('en-US' as never, reasonOf(received))).toBe('Nothing was generated. Fix “first_chapter_draft.json” in Settings > Prompt templates.')
+  })
   it('logs an uncoded failure without request arguments before returning the generic code', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {})
     expect(generationIpcErrorCode('generation:commit-draft', new TypeError(`坏收据${'长'.repeat(400)}`))).toBe('GENERATION_REQUEST_FAILED')
@@ -721,6 +744,26 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     expect(stack).not.toContain('第二行正文')
     expect(stack.split('\n').every(line => /^\s+at /u.test(line))).toBe(true)
   })
+  it('要用的模型已删掉时把原因带给界面', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const leases = new ModelExecutionLeaseRegistry({ loadModel: () => null })
+    let failure: unknown
+    try { leases.begin('deleted') } catch (caught) { failure = caught }
+    expect(generationIpcErrorCode('generation:begin', failure)).toBe('MODEL_NOT_FOUND')
+    expect(error).not.toHaveBeenCalled()
+  })
+  it.each([
+    ['模型地址填错', { baseUrl: '不是网址' }, 'MODEL_ENDPOINT_INVALID'],
+    ['最大输出 Tokens 不对', { maxTokens: 0 }, 'MODEL_OUTPUT_LIMIT_INVALID'],
+  ])('%s时把原因带给界面', (_label, changes, code) => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const broken = { id: 'broken', name: 'broken', provider: 'custom', protocol: 'openai', modelName: 'm', apiKey: 'k', baseUrl: 'https://model.example/v1', temperature: 0.7, maxTokens: 8192, purposes: ['generation'], ...changes } as ModelProfile
+    const leases = new ModelExecutionLeaseRegistry({ loadModel: () => broken })
+    let failure: unknown
+    try { leases.begin('broken') } catch (caught) { failure = caught }
+    expect(generationIpcErrorCode('generation:begin', failure)).toBe(code)
+    expect(error).not.toHaveBeenCalled()
+  })
   it('rejects missing, stale, foreign-root and forged handle authority before touching an owner', async () => {
     const fetch = stream()
     await expect(mocks.handlers.get('generation:begin')!({ sender }, request)).rejects.toThrow('GENERATION_PROJECT_SESSION_REQUIRED')
@@ -730,7 +773,7 @@ describe('generation public IPC with actual project authority and SQLite', () =>
     }
     expect(warn).toHaveBeenCalledWith('[generation] stale project session rejected', { channel: 'generation:begin' })
     const run = await invoke('generation:begin', request)
-    await expect(invoke('generation:read', { ...run.handle, rootActionId: 'foreign' })).rejects.toThrow('GENERATION_RUN_IDENTITY_MISMATCH')
+    await expect(invoke('generation:read', { ...run.handle, rootActionId: 'foreign' })).rejects.toThrow('IPC_HANDLER_FAILED'); expectLoggedCode('GENERATION_RUN_IDENTITY_MISMATCH')
     expect(fetch).not.toHaveBeenCalled()
   })
   it('requires source revalidation for public resume and leaves stale candidates readable', async () => {
@@ -771,7 +814,7 @@ describe('chapter outline command through registered main IPC and formal CAS', (
     if (options.customTemplate) {
       const dir = path.join(getProjectDataRoot(session.projectPath), 'prompts')
       fs.mkdirSync(dir, { recursive: true })
-      fs.writeFileSync(path.join(dir, 'synopsis.json'), JSON.stringify({ key: 'synopsis', name: '作者自定义', content: '以行动和后果组织当前章。', variables: {} }))
+      fs.writeFileSync(path.join(dir, 'synopsis.zh-CN.json'), JSON.stringify({ key: 'synopsis', writingLanguage: 'zh-CN', name: '作者自定义', content: '以行动和后果组织当前章。', variables: {} }))
     }
     const syncProject = () => useProjectStore.setState({ currentProject: { id: session.projectId, path: session.projectPath,
       name: '合成小说', sessionLease: session.leaseId, novelConfig: config, characterStates: '', createdAt: '', updatedAt: '' } })
@@ -885,7 +928,7 @@ describe('chapter outline command through registered main IPC and formal CAS', (
 
   it('saves an author recovery prefix under the current lease without model calls or changing the old responsibility', async () => {
     const f = outlineFixture({ chapters: 3, compact: 'fails' })
-    await expect(f.execute()).rejects.toThrow('attempts-exhausted')
+    await expect(f.execute()).rejects.toThrow('第 1 章两次没写好，原大纲没变')
     const handle = f.navigation().synopsis_generation_handle
     const attempts = getProjectDb()!.prepare('SELECT attempt_json FROM generation_attempts ORDER BY rowid').all()
     f.reopen()
@@ -893,13 +936,14 @@ describe('chapter outline command through registered main IPC and formal CAS', (
     const context = await invoke('generation:read-context', { handle })
     expect(context.plotOutlineRecovery).toMatchObject({ sourceHandle: handle, leaseEpoch: session.leaseId,
       completeChapters: [], writeState: { kind: 'ready' } })
-    expect(context.plotOutlineRecovery!.draft).toContain('FAILED-CANDIDATE')
+    expect(context.plotOutlineRecovery!.rejectedReply).toContain('FAILED-CANDIDATE')
+    expect(context.plotOutlineRecovery!.draft).not.toContain('FAILED-CANDIDATE')
     const synopsis = renderPlotOutlineSynopsis('## 第1章：作者补齐\n作者核对证词，归还钥匙。', 1, context.plotOutline!.sourceExpected)
     const payload = { synopsis, expected: context.plotOutline!.sourceExpected,
       authorRecovery: { sourceHandle: handle, leaseEpoch: session.leaseId, operationId: 'author-recovery-1', committedRange: { from: 1, to: 1 } } }
     const commit = mocks.handlers.get('db:project-core-synopsis-commit')!
     expect(await commit({ sender }, { ...payload, authorRecovery: { ...payload.authorRecovery, leaseEpoch: handle.epoch } }, session.projectPath, session))
-      .toMatchObject({ success: false, error: expect.stringContaining('GENERATION_EPOCH_STALE') })
+      .toMatchObject({ success: false, failure: { code: 'GENERATION_EPOCH_STALE' } })
     const saved = await commit({ sender }, payload, session.projectPath, session)
     expect(saved).toMatchObject({ success: true, receipt: { kind: 'author-edit', committedRange: { from: 1, to: 1 }, remainingRange: { from: 2, to: 3 }, idempotent: false } })
     expect(await commit({ sender }, payload, session.projectPath, session)).toMatchObject({ success: true, receipt: { idempotent: true } })
@@ -924,7 +968,6 @@ describe('chapter outline command through registered main IPC and formal CAS', (
       expect(ProjectCoreRepository.get(restored)!.synopsis).toBe(synopsis)
       expect(restored.prepare('SELECT binding_json FROM generation_runs WHERE run_id=?').pluck().get(handle.runId)).toBe('{}')
       expect(readPortableRuntimeFreeze(restoredRoot).isFrozen('generation_runs', handle.runId)).toBe(true)
-      // 导入后的冻结历史原样带着原作品号：只有原作品号能在索引里认出它。
       const index = runIndexOf(restored)
       expect(index.lookup(click => click.projectId === session.projectId).hits.map(entry => entry.runId)).toEqual([handle.runId])
       expect(index.lookup(click => click.projectId !== session.projectId).hits).toEqual([])
@@ -965,7 +1008,8 @@ describe('chapter outline command through registered main IPC and formal CAS', (
 
   it('keeps both failed whole-chapter candidates and the formal original after double LENGTH', async () => {
     const f = outlineFixture({ compact: 'fails' }), commit = vi.spyOn(ProjectCoreRepository, 'commitSynopsis')
-    await expect(f.execute()).rejects.toThrow('attempts-exhausted')
+    const failure: Error = await f.execute().catch(error => error)
+    expect(failure.message).toBe('第 1 章两次没写好，原大纲没变。请到恢复稿接着生成。')
     expect(ProjectCoreRepository.get()?.synopsis).toBe('旧正式大纲')
     expect(commit).not.toHaveBeenCalled()
     const handle = f.navigation().synopsis_generation_handle
@@ -974,7 +1018,7 @@ describe('chapter outline command through registered main IPC and formal CAS', (
     expect(view.plotOutline!.composition).toBeNull()
     expect(f.navigationWrites).toHaveLength(2)
     f.reopen()
-    await expect(f.execute(handle)).rejects.toThrow('attempts-exhausted')
+    await expect(f.execute(handle)).rejects.toThrow(failure.message)
     expect(f.fetch).toHaveBeenCalledTimes(2)
     expect(ProjectCoreRepository.get()?.synopsis).toBe('旧正式大纲')
   })
@@ -1021,7 +1065,7 @@ describe('chapter outline command through registered main IPC and formal CAS', (
     if (changed === 'other-core') getProjectDb()!.prepare('UPDATE project_core SET worldbuilding=?').run('作者更新世界观')
     if (changed === 'prompt') {
       const dir = path.join(getProjectDataRoot(session.projectPath), 'prompts')
-      fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'synopsis.json'), JSON.stringify({ key: 'synopsis', content: '新模板' }))
+      fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(path.join(dir, 'synopsis.zh-CN.json'), JSON.stringify({ key: 'synopsis', writingLanguage: 'zh-CN', content: '新模板' }))
     }
     if (changed === 'model') model.temperature = 0.1
     const saved = ProjectCoreRepository.get()!

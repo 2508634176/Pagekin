@@ -38,7 +38,6 @@ const TRASHED: TrashedChapter = {
 let root: Root | undefined
 let host: HTMLDivElement | undefined
 
-/** 像 openProject 一样换上这次打开：主进程签发的会话、新的项目对象，正文阶段的标签。 */
 async function open(context: ProjectSessionContext, name: string) {
   await act(async () => {
     setActiveProjectSessionContext(context)
@@ -52,6 +51,7 @@ beforeEach(async () => {
   const invoke = vi.fn(async (channel: string) => {
     if (channel === 'chapter:trash-list') return { success: true, entries: [TRASHED], damaged: [] }
     if (channel === 'project:overview-current') return { state: 'unavailable' }
+    if (channel === 'writing-stats:read') return { today: '2026-12-10', recent: [] }
     if (channel === 'update:get-state') return { status: 'idle', currentVersion: '1.4.0', isReminderDeferred: false }
     return channel.endsWith('-list') || channel.endsWith('get-all') ? [] : undefined
   })

@@ -15,13 +15,11 @@ import { MATERIAL_BYTES_PER_TOKEN, MATERIAL_DECISION_MAX_INPUT_UNITS, estimateMa
 import type { ReviewMaterialIdentity } from '../../../shared/review-revision-generation'
 
 const ROOMY_INPUT_TOKENS = 1_000_000
-/** 只看选材：把整个额度都给材料，不计提示词其余部分。 */
 const fit = (inputTokens: number) => ({
   admission: { kind: 'budget', budget: materialBudgetFrom({ contextWindowTokens: inputTokens, contextWindowSource: 'manual', reservedOutputTokens: 0, safetyMarginTokens: 0 }) } as MaterialAdmission,
   nonMaterialUnits: 0,
 })
 
-/** S10B-1a：该接缝现在需要项目身份并额外返回差异清单，测试里用固定身份。 */
 const assemble = (input: Omit<Parameters<typeof assembleChapterMaterials>[0], 'identity' | 'admission' | 'nonMaterialUnits'> & Partial<ReturnType<typeof fit>>) =>
   assembleChapterMaterials({ identity: { projectId: '项目', epoch: '会话' }, ...fit(ROOMY_INPUT_TOKENS), ...input })
 
@@ -120,7 +118,6 @@ describe('chapter materials', () => {
   })
 
   it('keeps required author material inside the budget and reports optional gaps', async () => {
-    // 决定 1B：必需材料也计入预算，先占容量；可选块只能竞争剩下的部分。
     const bundle = await assemble({
       writingLanguage: 'zh-CN',
       authorProjectFacts: ['AUTHOR_REQUIRED_SENTINEL'],
@@ -207,7 +204,6 @@ describe('chapter materials', () => {
     expect(bundle.decision.capacity.admittedUnits).toBeGreaterThan(400 * 3)
   })
 
-  /** 定稿来源在提示词里的那一块（标题 + 摘取出的段落）。 */
   const finalizedBlock = (bundle: Awaited<ReturnType<typeof assemble>>, draftId: number): string => {
     if (bundle.selection.decision !== 'ready') throw new Error('unreachable')
     return bundle.selection.included.find(item => item.ref.sourceId === `finalized:${draftId}`)?.text ?? ''
@@ -234,10 +230,8 @@ describe('chapter materials', () => {
     const withEnding = await withFinalized(previousFinalized(content, { evidence, includeEnding: true }))
     expect(finalizedBlock(withEnding, 11)).toBe(`【定稿原文 · 第1章 · draft 11】\n${content}`)
     expect(withEnding.previousEnding).toBe(content)
-    // 结尾不是证据：命中数只来自证据定位。
     expect(withEnding.includedFinalizedFacts).toBe(1)
 
-    // 其它路径不变：includeEnding 缺省/为假时仍只有证据窗口（命中段 ± 1 段）。
     for (const includeEnding of [false, undefined]) {
       const without = await withFinalized(previousFinalized(content, { evidence, includeEnding }))
       expect(finalizedBlock(without, 11)).toBe(`【定稿原文 · 第1章 · draft 11】\n${paragraphs.slice(2).join('\n\n')}`)
@@ -308,7 +302,6 @@ describe('chapter materials', () => {
       characterProfiles: '', futurePlans: '（无）', references, finalized: [predecessor], candidates: [],
       relevanceTerms: ['林岚'], ...fit(8_000),
     })
-    /** 必需材料块的字节数随作者资料字数线性增长（每个「设」3 字节），据此算出各档的剩余容量。 */
     const remainingOptionalRoom = async (authorFactChars: number) => {
       const base = await withAuthorFacts(1)
       const baseUnits = base.decision.included.find(item => item.sourceId === 'author:required')!.units
@@ -352,11 +345,6 @@ describe('chapter materials', () => {
       expectReceiptSelfConsistent(bundle.decision)
     })
 
-    /**
-     * 收据在装配层就必须自洽。规则与主进程 `freezeMaterialDecision` 同源：同一身份
-     * （sourceId + revision + contentHash）不得既入选又被省略（定位类原因除外）、省略事件唯一、
-     * 必需覆盖按内容哈希闭合。
-     */
     const expectReceiptSelfConsistent = (decision: MaterialDecisionDraft, label = '') => {
       const identity = (item: { sourceId: string; revision: number; contentHash: string }) =>
         JSON.stringify([item.sourceId, item.revision, item.contentHash])
@@ -535,7 +523,6 @@ describe('chapter materials', () => {
 
     expect(bundle.text).toContain('伤口不是坠落造成的，而是铁钩划伤。')
     expect(bundle.text).not.toContain(staleStatement)
-    // 定位状态是内部决策信息：标题里不再出现，但已消费来源仍记录 stale。
     expect(bundle.text).toContain('【定稿原文 · 第2章 · draft 22】')
     expect(bundle.text).not.toContain('定位索引')
     expect(bundle.text).not.toContain('stale')
@@ -657,8 +644,6 @@ describe('chapter materials', () => {
       }],
       candidates: [],
       relevanceTerms: [],
-      // 预算只够必需材料：定稿块整体被省略，因此它的段落没有进入提示词，
-      // 参考材料族的子串规则也就没有理由跳过这条参考。
       ...fit(400),
     })
 
@@ -717,8 +702,6 @@ describe('chapter materials', () => {
   })
 
   it('orders optional blocks by the contract and reports budget exclusions in that same order', async () => {
-    // 切换权威后不再是「新章优先」：必需材料在最前，其后按相关度、再按 sourceId 的规范全序，
-    // 预算也按同一顺序结算。这里没有相关词，所以顺序就是 sourceId 的码元顺序。
     const bundle = await assemble({
       writingLanguage: 'zh-CN',
       authorProjectFacts: [],
@@ -942,10 +925,6 @@ describe('chapter materials', () => {
   })
 })
 
-/**
- * S10B-2：审稿/修稿入口与写稿路径共用同一条准入。这些断言钉住的是**共享语义**，
- * 不是「各自能跑」：成员判定、失败码、固定内容哈希与项目会话校验都走同一个合同。
- */
 describe('审稿/修稿入口的共享准入（selectReviewRevisionMaterials）', () => {
   const CURRENT = { projectId: '项目', epoch: '会话' }
   const hash = (seed: string) => seed.repeat(64).slice(0, 64)
@@ -959,8 +938,6 @@ describe('审稿/修稿入口的共享准入（selectReviewRevisionMaterials）'
     selectReviewRevisionMaterials({ current: CURRENT, writingLanguage: 'zh-CN', relevanceTerms: [], materials, ...fit(inputTokens) })
 
   it('admits in the caller order so each entry point keeps its own rendering', () => {
-    // 合同的 included 顺序是「必需优先 + 相关度 + 规范全序」，那是写稿路径的渲染顺序。
-    // 审/修入口只按身份判定成员：这里传入逆序，admitted 必须保持逆序，不能重排历史。
     const admission = select([
       material('finalized:9', hash('a'), '第九章'),
       material('finalized:1', hash('b'), '第一章'),
@@ -1036,9 +1013,6 @@ describe('审稿/修稿入口的共享准入（selectReviewRevisionMaterials）'
   })
 
   it('attaches the live session lease instead of any lease frozen into the material', () => {
-    // 冻结材料身份是会话无关的（不含 epoch）；活跃租约由 selectReviewRevisionMaterials 按
-    // **当前会话**补上。于是重开项目（租约必然改变）后同一份材料仍然合法：一条遗留的陈旧
-    // 租约字段不再把材料误判成 `invalid-source-ref`（这正是 s10b-2 回归）。
     const staleLease = Object.assign(identity('finalized:1', hash('a')), { epoch: '别的会话' })
     const admission = select([material('finalized:1', hash('a'), '别的会话里的历史', { identity: staleLease })])
     expect(admission.admitted.map(item => item.identity.sourceId)).toEqual(['finalized:1'])
@@ -1057,8 +1031,6 @@ describe('审稿/修稿入口的共享准入（selectReviewRevisionMaterials）'
   })
 
   it('reports the same required-coverage settlement the write path uses', () => {
-    // 必需锚点缺身份（主进程没给出）时按 `invalid-source-ref` 处理并整体失败，
-    // 绝不退回「静默省略必需材料」。
     let error: unknown
     try {
       select([material('finalized:1', hash('a'), '前一章', { identity: identity('', '', 'unknown'), required: true })])
@@ -1068,13 +1040,6 @@ describe('审稿/修稿入口的共享准入（selectReviewRevisionMaterials）'
   })
 })
 
-/**
- * S10B 步骤 3：准入裁决的**脱敏收据**。
- *
- * 收据是「本次到底放行了什么、排除了什么、必需覆盖是否完整、容量怎么判的」的唯一持久
- * 记录。它必须只含编号、id、原因码与内容哈希——正文、作者文字、路径、凭据一律不进。
- * 这些用例把收据的内容、顺序与脱敏性质钉死。
- */
 describe('材料准入的脱敏收据（MaterialDecisionReceipt）', () => {
   const asciiOnly = (value: unknown) => JSON.stringify(value)
 
@@ -1105,7 +1070,6 @@ describe('材料准入的脱敏收据（MaterialDecisionReceipt）', () => {
     expect(receipt.verdict).toBe('admitted')
     expect(receipt.capacity).toEqual({ maxInputUnits: MATERIAL_DECISION_MAX_INPUT_UNITS, methodVersion: 'utf8-bytes-v1', admittedUnits: receipt.included.reduce((sum, item) => sum + item.units, 0) })
     expect(receipt.coverage).toEqual({ required: 2, included: 2, complete: true })
-    // 收据是来源级记录，按 (sourceId, revision, contentHash) 的码元全序排列。
     expect(receipt.included.map(item => item.sourceId)).toEqual(['author:required', 'candidate:30', 'finalized:1', 'reference:0'])
     expect(receipt.included.map(item => [item.sourceId, item.revision, item.required, item.category])).toEqual([
       ['author:required', 1, true, 'author'],
@@ -1114,7 +1078,6 @@ describe('材料准入的脱敏收据（MaterialDecisionReceipt）', () => {
       ['reference:0', 1, false, 'reference'],
     ])
     expect(receipt.omitted).toEqual([])
-    // 哈希与字节数逐条来自**真正纳入的那份材料**，不是另算一遍。
     if (bundle.selection.decision !== 'ready') throw new Error('unreachable')
     const selectionById = new Map(bundle.selection.included.map(item => [item.ref.sourceId, item]))
     for (const item of receipt.included) {
@@ -1123,7 +1086,6 @@ describe('材料准入的脱敏收据（MaterialDecisionReceipt）', () => {
       expect(item.contentHash).toBe(await hashAuthorText(material.text))
       expect(item.units).toBe(new TextEncoder().encode(material.text).length)
     }
-    // 来源级记录：同一份不可变来源在收据里只出现一次。
     expect(new Set(receipt.included.map(item => JSON.stringify([item.sourceId, item.revision, item.contentHash]))).size)
       .toBe(receipt.included.length)
   })
@@ -1133,15 +1095,12 @@ describe('材料准入的脱敏收据（MaterialDecisionReceipt）', () => {
     const serialized = asciiOnly(bundle.decision)
     for (const sentence of ['必需作者资料甲', '第三章：北塔揭晓', '参考材料正文', '第一章正文。', '林岚抵达海港。', '第三章草稿。', '她走向北塔。'])
       expect(serialized).not.toContain(sentence)
-    // 这里只做生产者格式回归；真正的脱敏边界来自 main 对 sourceId/枚举闭集的逐字段校验，
-    // 不能把“看起来像 ASCII”的正则当成隐私证明。
     expect(serialized).toMatch(/^[\x20-\x7e]+$/)
   })
 
   it('reports every omission with the contract reason code and the capacity verdict it settled', async () => {
     const bundle = await assemble({
       ...receiptFixture(),
-      // 超预算的可选参考材料被**整条**省略，不是截断。
       references: [{ text: '参', rendered: '参'.repeat(7_000) }],
       ...fit(6_000),
     })
@@ -1239,7 +1198,6 @@ describe('材料准入的脱敏收据（MaterialDecisionReceipt）', () => {
   })
 
   it('has no receipt at all for a decision that never reached a run', () => {
-    // 容量冲突在装配处就显式失败，根本没有运行被开出——不允许拿半份裁决冒充收据。
     expect(() => buildMaterialDecisionReceipt(
       { decision: 'capacity-conflict', blockingSourceId: 'author:required', blockingReason: 'budget', omissions: [], coverage: { required: 1, included: 0, complete: false } },
       { maxInputUnits: 18_000, methodVersion: 'utf8-bytes-v1' },

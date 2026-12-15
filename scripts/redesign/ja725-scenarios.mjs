@@ -9,7 +9,7 @@ const settle = page => page.waitForTimeout(400)
 const BOOK = '雾岛'
 
 export const JA725_SCENARIOS = {
-  'ja725-interface-language': { model: false, shell: 'stage', run: async context => {
+  'ja725-interface-language': { model: false, run: async context => {
     const { app, roots, invoke, shoot } = context
     let { page } = context
     await app.evaluate(({ dialog }, selected) => {
@@ -22,9 +22,9 @@ export const JA725_SCENARIOS = {
     await stage.openSettings(page)
     await stage.showSettingsPage(page, '外观')
     await page.getByLabel('界面语言').selectOption('ja-JP')
-    const select = page.getByLabel('Interface language')
+    const select = page.getByLabel('表示言語')
     await select.waitFor({ state: 'visible' })
-    await stage.root(page).getByRole('heading', { level: 1, name: 'Appearance', exact: true }).waitFor({ state: 'visible' })
+    await stage.root(page).getByRole('heading', { level: 1, name: '外観', exact: true }).waitFor({ state: 'visible' })
     const observed = {
       lang: await page.evaluate(() => document.documentElement.lang),
       selected: await select.evaluate(element => element.selectedOptions[0]?.textContent),
@@ -33,18 +33,17 @@ export const JA725_SCENARIOS = {
     await settle(page)
     await shoot('settings-ja')
     await page.keyboard.press('Escape')
-    await page.getByRole('navigation', { name: 'Settings sections' }).waitFor({ state: 'detached' })
+    await page.getByRole('navigation', { name: '設定グループ' }).waitFor({ state: 'detached' })
 
-    // 驱动的重启按中文书房判断就绪，所以重启前先切回中文，重启后再写回日语。
     assert.equal((await invoke(page, 'config:set', { locale: 'zh-CN' })).success, true)
     await context.restart()
     page = context.page
     fs.rmSync(path.join(roots.projects, BOOK), { recursive: true, force: true })
     assert.equal((await invoke(page, 'config:set', { locale: 'ja-JP' })).success, true)
     await context.reload()
-    await page.getByRole('list', { name: 'Recent books' }).waitFor({ state: 'visible' })
+    await page.getByRole('list', { name: '最近の作品' }).waitFor({ state: 'visible' })
     observed.langAfterReload = await page.evaluate(() => document.documentElement.lang)
-    await stage.openFromLibraryEn(page, BOOK)
+    await stage.openFromLibraryJa(page, BOOK)
     const alert = page.getByRole('alertdialog')
     await alert.waitFor({ state: 'visible' })
     observed.missing = await alert.innerText()
@@ -54,9 +53,9 @@ export const JA725_SCENARIOS = {
     await alert.waitFor({ state: 'hidden' })
     await page.keyboard.press('Escape')
 
-    await stage.root(page).getByRole('banner').getByRole('button', { name: 'Settings', exact: true }).click()
-    await page.getByRole('navigation', { name: 'Settings sections' }).getByRole('button', { name: 'Appearance', exact: true }).click()
-    await page.getByLabel('Interface language').selectOption('zh-CN')
+    await stage.root(page).getByRole('banner').getByRole('button', { name: '設定', exact: true }).click()
+    await page.getByRole('navigation', { name: '設定グループ' }).getByRole('button', { name: '外観', exact: true }).click()
+    await page.getByLabel('表示言語').selectOption('zh-CN')
     await stage.root(page).getByRole('heading', { level: 1, name: '外观', exact: true }).waitFor({ state: 'visible' })
     observed.back = {
       lang: await page.evaluate(() => document.documentElement.lang),
@@ -69,7 +68,7 @@ export const JA725_SCENARIOS = {
       { lang: observed.lang, selected: observed.selected, saved: observed.saved, langAfterReload: observed.langAfterReload },
       { lang: 'ja-JP', selected: '日本語', saved: 'ja-JP', langAfterReload: 'ja-JP' },
     )
-    assert.match(observed.missing, /プロジェクトフォルダーが見つかりません/u, '已登记错误码按日文目录说明')
+    assert.match(observed.missing, /作品フォルダーが見つかりません/u, '已登记错误码按日文目录说明')
     assert.doesNotMatch(observed.missing, /[A-Z]{3,}_[A-Z]/u, '报错不露错误码')
     assert.deepEqual(observed.back, { lang: 'zh-CN', saved: 'zh-CN' })
     return observed

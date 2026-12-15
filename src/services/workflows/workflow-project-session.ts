@@ -3,23 +3,13 @@ import { sameProjectPathKey } from '../../shared/project-session-context'
 import type { WorkflowContext } from '../../stores/workflow-store'
 import type { WritingLanguage } from '../../shared/writing-language'
 import type { ErrorDisplayLocale, Locale } from '../../i18n/types'
-import { knownAppErrorMessage } from '../../i18n/app-errors'
-import { copyLocale } from '../../i18n/core'
+import { authorError, titledFailure } from '../../i18n/app-errors'
+import { AuthorNote, note, type AuthorError, type Failure, type Literal, type NoteParams } from '../../shared/failure'
 
-/**
- * 取出工作流启动时冻结的项目会话。
- *
- * 工作流中的项目 IPC 不能重新向 renderer 的 currentProject 借用租约；
- * 即使路径文字相同，重新打开同一项目也会得到不同的 leaseId。
- */
 export function requireWorkflowProjectSession(context: WorkflowContext): ProjectSessionContext {
   const session = context.projectSession
   if (!session || !sameProjectPathKey(session.projectPath, context.projectPath)) {
-    throw new Error(workflowUiText(
-      context,
-      '工作流缺少匹配的冻结项目会话，已拒绝项目数据访问',
-      'The workflow is missing a matching frozen project session, so project data access was denied.',
-    ))
+    throw authorError(context.interfaceLocale, { note: note('工作流缺少匹配的冻结项目会话，已拒绝项目数据访问', 'The workflow is missing a matching frozen project session, so project data access was denied.', '開始時のプロジェクトのセッションを確認できず、ワークフローからプロジェクトデータにアクセスできませんでした。') })
   }
   return session
 }
@@ -40,25 +30,14 @@ export function workflowUiText(
   return workflowUiLocale(context) === 'en-US' ? enUSText : zhCNText
 }
 
-const errorCode = /^[A-Z][A-Z0-9_]*$/u
-
-/**
- * 主进程拒绝时只回 String(err)：多是只有中文的原文，也可能是错误码。登记过的码按界面语言说明；
- * 未登记的码原样附上供反馈定位，并挂在 code 上；其余原文只附在中文说明后面，英文界面只给英文说明。
- */
-export function workflowMainProcessError(
+export function workflowMainProcessError<const Z extends string, const E extends string, const J extends string>(
   interfaceLocale: ErrorDisplayLocale,
-  error: unknown,
-  zhCNSummary: string,
-  enUSSummary: string,
-): Error {
-  const english = copyLocale(interfaceLocale) === 'en-US'
-  const summary = english ? enUSSummary : zhCNSummary
-  // String(err) 的前缀是错误类名：多数是 "Error: "，带名字的错误类（ProjectSessionStaleError）是它自己的类名。
-  const raw = typeof error === 'string' ? error.trim().replace(/^[A-Za-z]*Error: /u, '') : ''
-  if (!raw) return new Error(summary)
-  const code = errorCode.test(raw) ? raw : undefined
-  const reason = knownAppErrorMessage(interfaceLocale, raw) ?? (code || !english ? raw : undefined)
-  const failure = new Error(reason ? `${summary}${english ? ' ' : '：'}${reason}` : summary)
-  return code ? Object.assign(failure, { code }) : failure
+  error: Failure | undefined,
+  zhCNSummary: Literal<Z>,
+  enUSSummary: Literal<E>,
+  jaJPSummary: Literal<J>,
+  params?: NoteParams,
+): AuthorError {
+  const summary = AuthorNote.copyOf(zhCNSummary, enUSSummary, jaJPSummary, params)
+  return authorError(interfaceLocale, titledFailure(summary, error))
 }

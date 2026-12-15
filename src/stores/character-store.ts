@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import { ipc } from '../services/ipc-client'
 import type { ProjectSessionContext } from '../shared/ipc-channels'
+import { LatestRequestGate } from '../shared/latest-request-gate'
 import {
   projectSessionContextFromProject,
   sameProjectPathKey,
@@ -10,17 +11,18 @@ import type {
   CharacterData,
   CharacterStateData,
 } from '../../electron/repositories/character-repository'
-import { normalizeCharacterRole } from '../shared/character-role'
 import type { CharacterStateTextField } from '../shared/character-roster'
 import {
   characterCardFromRosterEntry,
   characterRosterEntriesFromCards,
 } from '../services/character-roster-client'
 import { randomUUID } from '../utils/id'
+import { parseJsonOrUndefined } from '../shared/ignore-failure'
 import { useEditorStore } from './editor-store'
 import { useProjectStore } from './project-store'
-import { currentInterfaceLocale, useLocaleStore } from './locale-store'
-import { displayedErrorMessage } from '../i18n/app-errors'
+import { currentInterfaceLocale } from './locale-store'
+import { displayedErrorMessage, resultFailure, authorError, authorErrorOr } from '../i18n/app-errors'
+import { note } from '../shared/failure'
 import { workflowMainProcessError } from '../services/workflows/workflow-project-session'
 import {
   CHARACTER_DRAFT_TAB,
@@ -43,7 +45,6 @@ export type CharacterCard = CharacterData
 export type CharacterAvatarDraft = { kind: 'image'; base64: string; mime: string } | { kind: 'remove' }
 export const characterAvatarChanges = new EventTarget()
 
-/** Unbound draft selection keys are local UI addresses, never persisted character identities. */
 export function characterSelectionKey(card: CharacterCard, index: number): string {
   return card.characterId ?? `unbound:${index}`
 }
@@ -99,9 +100,6 @@ export function readCharacterDraftLedger(
           }
         : project
     )),
-    // The ledger is heterogeneous on disk. Only the requested project is ever
-    // read through the typed editor helpers; foreign payloads stay opaque and
-    // are carried through byte-for-byte at the value level.
   } as ReturnType<typeof parseProjectEditorDraftLedger<CharacterCard[]>>
 }
 
@@ -118,7 +116,6 @@ function normalizeCharacterCards(value: unknown): CharacterCard[] {
     const normalizedCard = {
       ...card,
       name: card.name as string,
-      role: normalizeCharacterRole(card.role),
       gender: textField(card, 'gender'),
       age: textField(card, 'age'),
       appearance: textField(card, 'appearance'),
@@ -194,30 +191,23 @@ interface SessionOperation<T> {
 
 let characterSaveInFlight: SessionOperation<void> | null = null
 let characterIdentityMutationInFlight: SessionOperation<unknown> | null = null
-let characterLoadSequence = 0
+const characterReads = new LatestRequestGate()
 
 interface CharacterState {
   characters: CharacterCard[]
   avatarDrafts: Record<string, CharacterAvatarDraft>
   stageAvatar: (characterId: string, draft: CharacterAvatarDraft | null, session: ProjectSessionContext) => void
   commitAvatarDrafts: (session: ProjectSessionContext) => Promise<void>
-  /** IPC-verified display grant; raw cards remain the author edit and history source. */
   currentDerivedFields: Record<string, CharacterStateTextField[]>
   stateEffectiveChapter: number | undefined
   setStateEffectiveChapter: (chapter: number | undefined) => void
   selectedId: string | null
-  /** Display-only compatibility; writes always receive characterId. */
-  selectedName: string | null
   saving: boolean
   identityBusy: boolean
   loaded: boolean
-  /** 当前 characters 数组实际归属的项目；为空时禁止任何角色写操作。 */
   dataProjectKey: string | null
-  /** Exact lease whose character data is currently mounted. */
   dataProjectSession: ProjectSessionContext | null
-  /** 当前角色卡来自的 roster revision；所有保存都必须带回这一乐观并发令牌。 */
   rosterRevision: number | null
-  /** 定稿发现的建议不改名单版本，建议列表靠这个计数重读。 */
   rosterLoads: number
   identityRevision: number | null
   loadingProjectKey: string | null
@@ -252,8 +242,6 @@ interface CharacterState {
     operationKind?: 'delete',
   ) => Promise<void>
 
-  // 兼容旧接口
-  loadCharacters: (projectPath: string, expectedProjectSession?: ProjectSessionContext) => Promise<void>
 }
 
 export const useCharacterStore = create<CharacterState>()((set, get) => ({
@@ -278,10 +266,11 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
           ? await ipc.invokeWithProjectSession(session, 'character-avatar:commit', characterId, draft.base64)
           : await ipc.invokeWithProjectSession(session, 'character-avatar:remove', characterId)
       } catch (error) {
-        const text = useLocaleStore.getState().text
-        throw new Error(text('头像保存失败，档案其它内容已保存。', 'The avatar could not be saved. Other profile changes were saved.'), { cause: error })
+        throw authorError(currentInterfaceLocale(), { note: note('头像保存失败，档案其它内容已保存。', 'The avatar could not be saved. Other profile changes were saved.', 'アバターを保存できませんでした。プロフィールの他の変更は保存しました。') }, { cause: error })
       }
-      if (!response.success) throw new Error(response.error.message)
+      if (!response.success) {
+        throw authorErrorOr(currentInterfaceLocale(), resultFailure(response), note('头像保存失败，档案其它内容已保存。', 'The avatar could not be saved. Other profile changes were saved.', 'アバターを保存できませんでした。プロフィールの他の変更は保存しました。'))
+      }
       characterAvatarChanges.dispatchEvent(new CustomEvent('changed', { detail: { context: session, characterId } }))
       if (isCharacterProjectSessionCurrent(session) && get().avatarDrafts[characterId] === draft) get().stageAvatar(characterId, null, session)
     }
@@ -289,7 +278,7 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
   currentDerivedFields: {},
   stateEffectiveChapter: undefined,
   setStateEffectiveChapter: chapter => set({ stateEffectiveChapter: chapter }),
-  selectedId: null, selectedName: null,
+  selectedId: null,
   saving: false,
   identityBusy: false,
   loaded: false,
@@ -305,14 +294,13 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
     const projectSession = currentCharacterProjectSession(projectPath, expectedProjectSession)
     if (!projectSession) return
     const requestedProjectKey = projectSession.projectPath
-    const requestSequence = ++characterLoadSequence
+    const requestSequence = characterReads.begin()
     if (!sameProjectSessionContext(get().dataProjectSession, projectSession)) {
       set({
         avatarDrafts: {},
         characters: [],
         currentDerivedFields: {},
         stateEffectiveChapter: undefined,
-        selectedId: null, selectedName: null,
         loaded: false,
         dataProjectKey: null,
         dataProjectSession: null,
@@ -333,14 +321,10 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
       pendingIdentityMutation
       && sameProjectSessionContext(pendingIdentityMutation.projectSession, projectSession)
     ) {
-      try {
-        await pendingIdentityMutation.promise
-      } catch {
-        // 身份操作失败不应永久阻断后续项目加载。
-      }
+      await Promise.allSettled([pendingIdentityMutation.promise])
       if (
         !isCharacterProjectSessionCurrent(projectSession)
-        || requestSequence !== characterLoadSequence
+        || !characterReads.isLatest(requestSequence)
       ) return
     }
     try {
@@ -351,7 +335,7 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
       )
       if (
         !isCharacterProjectSessionCurrent(projectSession)
-        || requestSequence !== characterLoadSequence
+        || !characterReads.isLatest(requestSequence)
       ) return
 
       const draftLedger = readCharacterDraftLedger(requestedProjectKey)
@@ -371,7 +355,7 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
         : { ledger: draftLedger, value: cards }
       if (
         !isCharacterProjectSessionCurrent(projectSession)
-        || requestSequence !== characterLoadSequence
+        || !characterReads.isLatest(requestSequence)
       ) return
       const visibleCards = normalizeCharacterCards(restored.value)
 
@@ -390,7 +374,6 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
         loadingProjectSession: null,
         lastError: null,
         selectedId: selected ? characterSelectionKey(selected, visibleCards.indexOf(selected)) : null,
-        selectedName: selected?.name ?? null,
       })
       if (requestedProjectKey && getProjectEditorDraft(draftLedger, requestedProjectKey)) {
         persistCharacterDraftLedger(restored.ledger)
@@ -398,12 +381,12 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
     } catch (error) {
       if (
         !isCharacterProjectSessionCurrent(projectSession)
-        || requestSequence !== characterLoadSequence
+        || !characterReads.isLatest(requestSequence)
       ) return
       set({
         characters: [],
         currentDerivedFields: {},
-        selectedId: null, selectedName: null,
+        selectedId: null,
         loaded: false,
         dataProjectKey: requestedProjectKey,
         dataProjectSession: projectSession,
@@ -415,18 +398,14 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
     }
   },
 
-  loadCharacters: async (projectPath, expectedProjectSession) => {
-    await get().load(projectPath, expectedProjectSession)
-  },
-
   beginProjectLoad: (projectPath) => {
-    characterLoadSequence += 1
+    characterReads.begin()
     set({
       avatarDrafts: {},
       characters: [],
       currentDerivedFields: {},
       stateEffectiveChapter: undefined,
-      selectedId: null, selectedName: null,
+      selectedId: null,
       saving: false,
       identityBusy: false,
       loaded: false,
@@ -440,13 +419,13 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
   },
 
   reset: () => {
-    characterLoadSequence += 1
+    characterReads.begin()
     set({
       avatarDrafts: {},
       characters: [],
       currentDerivedFields: {},
       stateEffectiveChapter: undefined,
-      selectedId: null, selectedName: null,
+      selectedId: null,
       saving: false,
       identityBusy: false,
       loaded: false,
@@ -462,14 +441,12 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
   setSelectedId: (id) => {
     const projectSession = currentCharacterProjectSession()
     const state = get()
-    if (
-      !projectSession
-      || !sameProjectSessionContext(state.dataProjectSession, projectSession)
+    if (!projectSession) return
+    const card = state.characters.find((c, index) => characterSelectionKey(c, index) === id)
+    const pending = !sameProjectSessionContext(state.dataProjectSession, projectSession)
       || state.loadingProjectSession !== null
       || state.lastError !== null
-    ) return
-    const card = state.characters.find((c, index) => characterSelectionKey(c, index) === id)
-    set({ selectedId: card ? id : null, selectedName: card?.name ?? null })
+    set({ selectedId: card || pending ? id : null })
   },
 
   setSelectedName: name => {
@@ -500,7 +477,7 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
     }
     set((s) => ({
       characters: [...s.characters, newCard],
-      selectedId: newCard.characterId!, selectedName: newCard.name,
+      selectedId: newCard.characterId!,
     }))
     persistCharacterDraftLedger(recordProjectEditorEdit(
       readCharacterDraftLedger(projectKey),
@@ -531,19 +508,16 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
     const selectedIndex = characters.findIndex((card, index) => characterSelectionKey(card, index) === get().selectedId)
     const removedIndex = characters.findIndex((card, index) => characterSelectionKey(card, index) === name)
     const selected = remaining[selectedIndex === removedIndex ? 0 : selectedIndex - Number(selectedIndex > removedIndex)] ?? remaining[0]
-    const nextRenames = renames // Historical metadata is preserved, never used as identity.
+    const nextRenames = renames
     set({
       characters: remaining,
       avatarDrafts: Object.fromEntries(Object.entries(get().avatarDrafts).filter(([id]) => id !== name)),
       selectedId: selected ? characterSelectionKey(selected, remaining.indexOf(selected)) : null,
-      selectedName: selected?.name ?? null,
     })
     let nextLedger = recordProjectEditorEdit(ledger, projectKey, characters, remaining)
     nextLedger = setCharacterDraftRenames(nextLedger, projectKey, nextRenames)
     persistCharacterDraftLedger(nextLedger)
 
-    // 删除同样是完整手工名单保存：由 roster seam 在一次事务中清理关系、
-    // 蓝图引用、投影、revision 与 receipt。失败时草稿仍在本地可重试。
     return get().saveAll(projectKey, projectSession, 'delete')
       .then(() => isCharacterProjectSessionCurrent(projectSession))
       .catch(() => false)
@@ -567,12 +541,11 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
     if (characters.length === 0) return Promise.resolve(true)
 
     const ledger = readCharacterDraftLedger(projectKey)
-    set({ characters: [], avatarDrafts: {}, selectedId: null, selectedName: null })
+    set({ characters: [], avatarDrafts: {}, selectedId: null })
     let nextLedger = recordProjectEditorEdit(ledger, projectKey, characters, [])
     nextLedger = setCharacterDraftRenames(nextLedger, projectKey, [])
     persistCharacterDraftLedger(nextLedger)
 
-    // 空名单仍通过既有 roster 原子提交；主进程据此同步删除角色、关系和投影。
     return get().saveAll(projectKey, projectSession, 'delete')
       .then(() => isCharacterProjectSessionCurrent(projectSession))
       .catch(() => false)
@@ -602,10 +575,7 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
     const characters = before.map((character, index) => (
       index === targetIndex ? { ...character, name: newName } : character
     ))
-    set({
-      characters,
-      selectedName: get().selectedId === name ? newName : get().selectedName,
-    })
+    set({ characters })
 
     let nextLedger = recordProjectEditorEdit(ledger, projectKey, before, characters)
     nextLedger = setCharacterDraftRenames(nextLedger, projectKey, nextRenames)
@@ -635,7 +605,7 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
     ) {
       const restored = projectDraft.baseValue
       const selected = restored.find((card, index) => characterSelectionKey(card, index) === get().selectedId) ?? restored[0]
-      set({ characters: restored, avatarDrafts: {}, selectedId: selected ? characterSelectionKey(selected, restored.indexOf(selected)) : null, selectedName: selected?.name ?? null })
+      set({ characters: restored, avatarDrafts: {}, selectedId: selected ? characterSelectionKey(selected, restored.indexOf(selected)) : null })
     }
 
     persistCharacterDraftLedger(discardProjectEditorDraft(ledger, projectPath))
@@ -678,14 +648,14 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
       || get().lastError !== null
       || get().rosterRevision === null
     ) {
-      return Promise.reject(new Error(useLocaleStore.getState().text('角色数据仍在切换项目，已拒绝跨项目保存', 'Character data is still switching books, so the save was refused.')))
+      return Promise.reject(authorError(currentInterfaceLocale(), { note: note('角色数据仍在切换项目，已拒绝跨项目保存', 'Character data is still switching books, so the save was refused.', '登場人物のデータを切り替えている最中のため、保存を中止しました。') }))
     }
     if (
       characterSaveInFlight
       && sameProjectSessionContext(characterSaveInFlight.projectSession, projectSession)
     ) {
       if (characterSaveInFlight.kind === 'delete') {
-        return Promise.reject(new Error(useLocaleStore.getState().text('角色身份操作正在进行（删除中），请等待完成后再保存', 'A character is being deleted. Wait for it to finish, then save.')))
+        return Promise.reject(authorError(currentInterfaceLocale(), { note: note('正在删除角色，删完后再保存。', 'A character is being deleted. Wait for it to finish, then save.', '登場人物を削除しています。削除が終わってから保存してください。') }))
       }
       return characterSaveInFlight.promise
     }
@@ -693,15 +663,15 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
       characterIdentityMutationInFlight
       && sameProjectSessionContext(characterIdentityMutationInFlight.projectSession, projectSession)
     ) {
-      return Promise.reject(new Error(useLocaleStore.getState().text('角色身份操作正在进行，请稍后再保存', 'Another character change is in progress. Save again in a moment.')))
+      return Promise.reject(authorError(currentInterfaceLocale(), { note: note('角色正在改动，请稍后再保存。', 'Another character change is in progress. Save again in a moment.', '登場人物の情報を変更しています。しばらくしてから保存してください。') }))
     }
     const { characters, stateEffectiveChapter } = get()
     const expectedRevision = get().rosterRevision
     const expectedIdentityRevision = get().identityRevision
     if (expectedRevision === null) {
-      return Promise.reject(new Error(useLocaleStore.getState().text('角色名单尚未完成安全读取，已拒绝保存', 'The cast has not finished loading, so the save was refused.')))
+      return Promise.reject(authorError(currentInterfaceLocale(), { note: note('角色名单尚未完成安全读取，已拒绝保存', 'The cast has not finished loading, so the save was refused.', '登場人物一覧の読み込みが終わっていないため、保存できません。') }))
     }
-    if (characters.some(c => !c.characterId) || new Set(characters.map(c => c.characterId)).size !== characters.length) return Promise.reject(new Error(useLocaleStore.getState().text('角色身份尚未确认；旧草稿已保留，不按名字自动绑定。', 'Some character identities are not confirmed. The earlier draft is kept and is not matched by name.')))
+    if (characters.some(c => !c.characterId) || new Set(characters.map(c => c.characterId)).size !== characters.length) return Promise.reject(authorError(currentInterfaceLocale(), { note: note('有角色和名单对不上，没有保存，草稿还在。请重新生成。', 'Some characters don’t match the cast, so nothing was saved. Your draft is kept. Generate again.', '一部の人物が登場人物一覧と一致せず、保存していません。草稿は残っています。もう一度生成してください。') }))
     set({ saving: true, identityBusy: true })
     const saveLedger = readCharacterDraftLedger(projectKey)
     const renames = getCharacterDraftRenames(saveLedger, projectKey)
@@ -717,8 +687,6 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
       ?? (savedRenames.length > 0 ? 'rename' : 'save')
 
     const save = async () => {
-      // 角色主键改名、删除、蓝图结构化引用、角色图谱、revision 和 receipt
-      // 都由主进程 roster seam 在同一事务内完成。
       const payload = {
         expectedRevision, expectedIdentityRevision: expectedIdentityRevision ?? undefined,
         schemaVersion: 1 as const, intent: 'manual_edit' as const,
@@ -730,7 +698,7 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
       if (!isCharacterProjectSessionCurrent(projectSession)) return
       const result = await ipc.invokeWithProjectSession(projectSession, 'db:character-roster-commit', { ...payload, operationId }, projectKey)
       if (!result.success || !result.receipt) {
-        throw workflowMainProcessError(currentInterfaceLocale(), result.error, '角色卡保存失败', 'Could not save the character cards.')
+        throw workflowMainProcessError(currentInterfaceLocale(), resultFailure(result), '角色卡保存失败', 'Could not save the character cards.', 'キャラクターカードを保存できませんでした。')
       }
       if (!isCharacterProjectSessionCurrent(projectSession)) return
       const savedRosterCards = result.receipt.snapshot.entries.map(characterCardFromRosterEntry)
@@ -742,11 +710,9 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
       const createdIds = new Map((result.receipt.created ?? []).map(item => [item.selectionKey, item.characterId]))
       const remapCreated = (card: CharacterCard): CharacterCard => {
         let relationships = card.relationships
-        try {
-          const parsed: unknown = JSON.parse(relationships)
-          if (Array.isArray(parsed)) relationships = JSON.stringify(parsed.map(value => value && typeof value === 'object'
-            ? { ...value, ...(typeof value.targetCharacterId === 'string' ? { targetCharacterId: createdIds.get(value.targetCharacterId) ?? value.targetCharacterId } : {}) } : value))
-        } catch { /* Free-form author notes remain unchanged. */ }
+        const parsed = parseJsonOrUndefined(relationships, 'character relationships are free-form text')
+        if (Array.isArray(parsed)) relationships = JSON.stringify(parsed.map(value => value && typeof value === 'object'
+          ? { ...value, ...(typeof value.targetCharacterId === 'string' ? { targetCharacterId: createdIds.get(value.targetCharacterId) ?? value.targetCharacterId } : {}) } : value))
         return { ...card, characterId: createdIds.get(card.characterId ?? '') ?? card.characterId, relationships }
       }
       const currentValue = projectSaveInputStillCurrent
@@ -769,14 +735,10 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
       ) {
         const previousId = get().selectedId
         const selectedId = result.receipt.created?.find(item => item.selectionKey === previousId)?.characterId ?? previousId
-        const selectedIndex = savedRosterCards.findIndex(character => character.characterId === selectedId)
         set({
           characters: savedRosterCards,
           selectedId, identityRevision: result.receipt.snapshot.identityRevision ?? null,
           rosterRevision: result.receipt.revision,
-          selectedName: selectedIndex >= 0
-            ? savedRosterCards[selectedIndex].name
-            : get().selectedName,
         })
       } else if (isCharacterProjectSessionCurrent(projectSession)) {
         set({ characters: currentValue, selectedId: createdIds.get(get().selectedId ?? '') ?? get().selectedId, rosterRevision: result.receipt.revision, identityRevision: result.receipt.snapshot.identityRevision ?? null })

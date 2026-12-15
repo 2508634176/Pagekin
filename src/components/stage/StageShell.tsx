@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { LocalizedText } from '../../i18n/core'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useProjectStore } from '../../stores/project-store'
 import { useLayoutStore } from '../../stores/layout-store'
 import { useLocaleStore } from '../../stores/locale-store'
@@ -26,24 +27,21 @@ import { CHAPTER_PHASE_TEXT, CHAPTER_RUNNING_TEXT, RESOURCE_NAMES, STAGE_NAMES, 
 import { refreshStageWork, useLandingPage, useStageView, useStageWorkRefresh, type StageView } from './use-stage-work'
 import { useStageShortcuts } from './use-stage-shortcuts'
 
-type Text = (zh: string, en: string) => string
-
 const backToLibrary = () => leaveSettingsThen(() => useLayoutStore.getState().setSidebarView('home'))
 const newBook = () => leaveSettingsThen(() => useLayoutStore.getState().openNewProject())
 const importNovel = () => leaveSettingsThen(() => useLayoutStore.getState().openImportNovel())
 
-function crumbsFor(view: StageView, library: boolean, activeName: string | undefined, text: Text): string[] {
+function crumbsFor(view: StageView, library: boolean, activeName: string | undefined, text: LocalizedText): string[] {
   if (library) return []
   const location = view.location
   if (!location) return []
-  if (location.kind === 'resource') return [text('作品资料', 'Reference'), text(...RESOURCE_NAMES[location.page])]
+  if (location.kind === 'resource') return [text('作品资料', 'Reference', '作品の資料'), text(...RESOURCE_NAMES[location.page])]
   const stage = text(...STAGE_NAMES[location.stage])
   if (location.stage === 'manuscript' && location.chapter !== undefined) return [stage, chapterLabel(location.chapter, text)]
   if (location.stage === 'architecture' && activeName && activeName !== stage) return [stage, activeName]
   return [stage]
 }
 
-/** 这一次打开的作品；同一路径重开会换租约，也算另一次。 */
 function openedWork(project: Pick<ProjectData, 'id' | 'sessionLease'> | null): string | null {
   return project ? `${project.id}:${project.sessionLease ?? ''}` : null
 }
@@ -61,11 +59,9 @@ export default function StageShell({ theme }: { theme: Theme }) {
     return tab ? stageTabName(tab, text) : undefined
   })
   const [root, setRoot] = useState<HTMLDivElement | null>(null)
-  // 清除生成内容与回收站只对打开它们时的那次作品生效：换了作品就关掉，回收站里的确认框随之作废。
   const work = useProjectStore(s => openedWork(s.currentProject))
   const [clearFor, setClearFor] = useState<string | null>(null)
   const [trashFor, setTrashFor] = useState<string | null>(null)
-  // 去了书房就算关掉回收站，回来不再自己弹出。
   if (library && trashFor !== null) setTrashFor(null)
   const view = useStageView()
   const trash = useChapterTrash()
@@ -83,30 +79,23 @@ export default function StageShell({ theme }: { theme: Theme }) {
     return () => cancelIdleCallback(handle)
   }, [])
 
-  // 设置页属于打开它时的书房或作品；在书房与作品之间切换时收起。
   const settingsOpen = useLayoutStore(s => s.settingsOpen)
   const settingsSection = useLayoutStore(s => s.settingsSection)
-  const wasLibrary = useRef(library)
-  useEffect(() => {
-    if (wasLibrary.current !== library && useLayoutStore.getState().settingsOpen) useLayoutStore.getState().closeSettings()
-    wasLibrary.current = library
-  }, [library])
-
   const toggleFocus = useCallback(() => useStageStore.setState(state => ({ focus: !state.focus, palette: null })), [])
 
   const workMenu = useMemo<MenuGroupSpec[]>(() => [
     { id: 'work', items: [
-      { id: 'library', label: text('回到书房', 'Back to library'), onSelect: backToLibrary },
-      { id: 'open', label: text('打开其他作品…', 'Open another book…'), onSelect: openProjectFolder },
-      { id: 'new', label: text('新建作品…', 'New book…'), onSelect: newBook },
+      { id: 'library', label: text('回到书房', 'Back to library', '本棚に戻る'), onSelect: backToLibrary },
+      { id: 'open', label: text('打开其他作品…', 'Open another book…', '他の作品を開く…'), onSelect: openProjectFolder },
+      { id: 'new', label: text('新建作品…', 'New book…', '作品を新規作成…'), onSelect: newBook },
     ] },
     { id: 'files', items: [
-      { id: 'export', label: text('导出…', 'Export…'), onSelect: () => useLayoutStore.getState().openExport() },
-      { id: 'backup', label: text('项目备份', 'Project backup'), onSelect: () => navigate({ kind: 'settings', section: 'backup' }) },
-      { id: 'import', label: text('小说拆解与仿写…', 'Novel breakdown & imitation…'), onSelect: importNovel },
+      { id: 'export', label: text('导出…', 'Export…', '書き出し…'), onSelect: () => useLayoutStore.getState().openExport() },
+      { id: 'backup', label: text('项目备份', 'Project backup', 'プロジェクトのバックアップ'), onSelect: () => navigate({ kind: 'settings', section: 'backup' }) },
+      { id: 'import', label: text('小说拆解与仿写…', 'Novel breakdown & imitation…', '小説の分析と模倣…'), onSelect: importNovel },
     ] },
     { id: 'danger', tone: 'danger', items: [
-      { id: 'clear', label: text('清除生成内容…', 'Clear generated content…'), onSelect: () => setClearFor(openedWork(useProjectStore.getState().currentProject)) },
+      { id: 'clear', label: text('清除生成内容…', 'Clear generated content…', '生成内容を消去…'), onSelect: () => setClearFor(openedWork(useProjectStore.getState().currentProject)) },
     ] },
   ], [text])
 
@@ -126,31 +115,31 @@ export default function StageShell({ theme }: { theme: Theme }) {
         id: `resource-${page}`, label: text(...RESOURCE_NAMES[page]),
         run: () => navigate({ kind: 'resource', page }),
       })),
-      paletteItem('reference', { id: 'characters', label: text('角色名单', 'Cast'), keywords: 'roster characters 角色',
-        run: () => leaveSettingsThen(() => openBuiltinEditor('character-editor', text('角色名单', 'Cast'), 'character')) }),
+      paletteItem('reference', { id: 'characters', label: text('角色名单', 'Cast', '登場人物一覧'), keywords: 'roster characters 角色',
+        run: () => leaveSettingsThen(() => openBuiltinEditor('character-editor', text('角色名单', 'Cast', '登場人物一覧'), 'character')) }),
     ] : []
     const books = recentProjects.map(project => paletteItem('action', {
-      id: `book-${project.path}`, label: text(`打开《${project.name}》`, `Open “${project.name}”`), keywords: project.name,
+      id: `book-${project.path}`, label: text(`打开《${project.name}》`, `Open “${project.name}”`, `『${project.name}』を開く`), keywords: project.name,
       run: () => leaveSettingsThen(() => void useProjectStore.getState().openProject(project.path)),
     }))
     const actions = [
-      paletteItem('action', { id: 'new', label: text('新建作品', 'New book'), run: newBook }),
-      paletteItem('action', { id: 'open', label: text('打开作品', 'Open a book'), run: openProjectFolder }),
-      paletteItem('action', { id: 'import', label: text('小说拆解与仿写', 'Novel breakdown & imitation'), run: importNovel }),
+      paletteItem('action', { id: 'new', label: text('新建作品', 'New book', '作品を新規作成'), run: newBook }),
+      paletteItem('action', { id: 'open', label: text('打开作品', 'Open a book', '作品を開く'), run: openProjectFolder }),
+      paletteItem('action', { id: 'import', label: text('小说拆解与仿写', 'Novel breakdown & imitation', '小説の分析と模倣'), run: importNovel }),
       ...(hasProject ? [
-        paletteItem('action', { id: 'library', label: text('回到书房', 'Back to library'), run: backToLibrary }),
-        paletteItem('action', { id: 'run', label: text('运行侧页', 'Run sheet'), keywords: 'AI 输出 任务 日志', run: () => navigate({ kind: 'run', facet: 'output' }) }),
-        paletteItem('action', { id: 'export', label: text('导出', 'Export'), run: () => useLayoutStore.getState().openExport() }),
-        paletteItem('action', { id: 'backup', label: text('项目备份', 'Project backup'), run: () => navigate({ kind: 'settings', section: 'backup' }) }),
+        paletteItem('action', { id: 'library', label: text('回到书房', 'Back to library', '本棚に戻る'), run: backToLibrary }),
+        paletteItem('action', { id: 'run', label: text('运行侧页', 'Run sheet', '実行パネル'), keywords: 'AI 输出 任务 日志', run: () => navigate({ kind: 'run', facet: 'output' }) }),
+        paletteItem('action', { id: 'export', label: text('导出', 'Export', '書き出し'), run: () => useLayoutStore.getState().openExport() }),
+        paletteItem('action', { id: 'backup', label: text('项目备份', 'Project backup', 'プロジェクトのバックアップ'), run: () => navigate({ kind: 'settings', section: 'backup' }) }),
       ] : []),
-      ...(hasProject && !library ? [paletteItem('action', { id: 'focus', label: text('沉浸写作', 'Focus mode'), run: toggleFocus })] : []),
-      paletteItem('action', { id: 'settings', label: text('设置', 'Settings'), run: () => navigate({ kind: 'settings', section: 'llm' }) }),
+      ...(hasProject && !library ? [paletteItem('action', { id: 'focus', label: text('沉浸写作', 'Focus mode', '集中モード'), run: toggleFocus })] : []),
+      paletteItem('action', { id: 'settings', label: text('设置', 'Settings', '設定'), run: () => navigate({ kind: 'settings', section: 'llm' }) }),
     ]
     return [...go, ...chapters, ...references, ...actions, ...(library ? books : [])]
   }, [view.stages, view.chapters, hasProject, library, text, toggleFocus, recentProjects])
 
   const settingsName = SETTINGS_PAGES.find(page => page.id === settingsSection)?.name
-  const crumbs = settingsOpen && settingsName ? [text('设置', 'Settings'), text(...settingsName)] : crumbsFor(view, library, activeName, text)
+  const crumbs = settingsOpen && settingsName ? [text('设置', 'Settings', '設定'), text(...settingsName)] : crumbsFor(view, library, activeName, text)
   const focusChapter = view.location?.kind === 'stage' ? view.location.chapter : undefined
   const focusRow = view.chapters.find(row => row.number === focusChapter)
   const focusTitle = focusRow ? { chapter: focusRow.number, title: focusRow.title || chapterLabel(focusRow.number, text) } : { title: activeName ?? '' }

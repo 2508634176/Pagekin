@@ -3,7 +3,7 @@ import type { ModelProfile } from '../../../src/shared/ipc-channels'
 import type { GenerationTask } from '../../../src/services/generation/generation-harness'
 import type { GenerationBudgetReceipt } from '../../repositories/generation-run-repository'
 import { createModelExecutionLeaseReceipt } from '../model-execution-lease'
-import { batchRootBudget, buildMainGenerationPlan, MAIN_GENERATION_POLICY, newMainGenerationPolicy } from '../main-generation-plan'
+import { batchRootBudget, buildMainGenerationPlan, characterRosterBudget, MAIN_GENERATION_POLICY, newMainGenerationPolicy } from '../main-generation-plan'
 import { CREATIVE_STRATEGIES } from '../../../src/shared/reasoning-types'
 import type { BeginGenerationRequest } from '../../../src/shared/generation-owner-contract'
 import { settleProviderUsage } from '../generation-run-service'
@@ -158,6 +158,18 @@ describe('main generation physical liability planning without provider calls', (
   it('keeps the temporary S05 policy finite and explicit', () => {
     expect(MAIN_GENERATION_POLICY.budget).toEqual({ maxPhysicalRequests: 32, maxTokenLiability: 2097152, maxOutputPerRequest: 32768, maxActiveElapsedMs: 3600000 })
   })
+  it.each([14, 40, 70])('sizes a whole architecture action for a %i-person cast whose every batch is cut down to single cards', people => {
+    const selection: BeginGenerationRequest = { operation: 'generate-core-seed', uiActionNonce: 'cast', modelId: '合成模型',
+      selectedDraftIds: [], selectedFinalizedDraftIds: [], promptKeys: ['premise'], skillStages: ['planning'], output: 'visible-text',
+      authorInputs: [{ id: 'architecture:author-config', text: '{"totalChapters":200}' }, { id: 'architecture:planning-intent', text: JSON.stringify({
+        version: 'architecture-action-v1', priorSteps: ['premise', 'characters', 'worldbuilding'], synopsisRange: { from: 1, to: 10 } }) }] }
+    const policy = newMainGenerationPolicy(selection, silicon())
+    const batches = Array.from({ length: Math.ceil(people / 3) }, (_, index) => Math.min(3, people - index * 3))
+    const castRequests = 1 + 2 + batches.reduce((sum, size) => sum + 2 * size - 1, 0) + 1
+    const requests = Math.max(policy.budget.maxPhysicalRequests, 1 + 2 + 2 * 10 + castRequests)
+    expect(characterRosterBudget(policy, policy, people)).toEqual({ maxPhysicalRequests: requests, maxOutputPerRequest: policy.budget.maxOutputPerRequest,
+      maxTokenLiability: policy.budget.maxTokenLiability / policy.budget.maxPhysicalRequests * requests, maxActiveElapsedMs: requests * 112_500 })
+  })
   it('scales batch roots by chapter count without shrinking below the single-root policy', () => {
     expect(batchRootBudget(1)).toEqual(MAIN_GENERATION_POLICY.budget)
     expect(batchRootBudget(4)).toEqual(MAIN_GENERATION_POLICY.budget)
@@ -227,17 +239,13 @@ it.each([
   expect(receipt.capabilityEvidence.source.featureFlags).toBe('unknown')
   expect(receipt.capabilityEvidence.reasoning).toBeNull()
   expect(receipt.capabilityEvidence.usage).toBeNull()
-  // 兼容请求可按运行估算发送，官方 host 不会补成已验证型号能力。
   expect(buildMainGenerationPlan(profile, receipt, task, ledger()).usagePolicy.canBoundTotalLiability).toBe(false)
 })
 
 it('caps output at the main per-request policy even when the profile permits more', () => {
-  // o3 的 verified 输出上限是 100000，主控每请求硬边界仍是 32768。
   expect(plan(model({ modelName: 'o3', maxTokens: 100000 })).requestedOutputTokens).toBe(32768)
 })
 
-// 准入要求 verified provider 容量，所以随应用发布的每个 OpenAI 目录模型都必须
-// 带官方预算 metadata；否则用户能从设置里选中它、却无法生成。
 it.each(['gpt-4.1', 'gpt-4.1-2025-04-14', 'o3', 'gpt-4o', 'gpt-4o-mini', 'gpt-4-turbo', 'gpt-3.5-turbo'])(
   'admits every shipped OpenAI catalog model: %s', modelName => {
     const result = plan(model({ modelName, maxTokens: 2048 }))
@@ -245,9 +253,13 @@ it.each(['gpt-4.1', 'gpt-4.1-2025-04-14', 'o3', 'gpt-4o', 'gpt-4o-mini', 'gpt-4-
     expect(result.usagePolicy.canBoundTotalLiability).toBe(true)
   })
 
-// SPEC-002：无 budgetDemand 的任务（plot-tree、finalization 提取、agent 等）也必须把
-// 已验证的模型容量、用户 ModelSettings 限额、根预算余量与输入占用合并成同一个输出上限，
-// 与 demand 分支同源；不能只信 lease 里冻结的 capabilityEvidence 数值。
+it('treats the official OpenAI endpoint over the Responses protocol like the chat protocol', () => {
+  const responses = plan(model({ protocol: 'openai-responses', maxTokens: 2048 }))
+  expect(responses.usagePolicy).toEqual(plan(model({ maxTokens: 2048 })).usagePolicy)
+  expect(responses.usagePolicy).toMatchObject({ canBoundTotalLiability: true, reasoning: 'included-in-completion' })
+  expect(plan(model({ protocol: 'openai-responses', baseUrl: 'https://relay.example/v1' })).usagePolicy.canBoundTotalLiability).toBe(false)
+})
+
 describe('no-demand tasks merge verified capability, user limits and input occupancy (SPEC-002)', () => {
   const plot = (content = '合成情节数据'): GenerationTask => ({ purpose: 'plot-tree-snapshot', output: 'structured-data',
     reasoningStage: 'planning', messages: [{ role: 'user', content }] })
@@ -257,7 +269,6 @@ describe('no-demand tasks merge verified capability, user limits and input occup
     modelName: 'deepseek-v4-flash', reasoningOverride: 'off', ...overrides })
 
   it('never requests more than the verified model output limit when the user limit is larger', () => {
-    // OpenAI 目录里 gpt-4-turbo 已验证输出上限 4096，用户在设置里填了 32768。
     const result = plan(model({ modelName: 'gpt-4-turbo', maxTokens: 32768, reasoningOverride: 'off',
       capabilities: userCaps(128000, 32768) }), plot())
     expect(result.requestedOutputTokens).toBe(4096)

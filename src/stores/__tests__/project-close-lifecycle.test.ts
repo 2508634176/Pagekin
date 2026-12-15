@@ -1,7 +1,9 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import type { ProjectData } from '../../shared/ipc-channels'
-import { registerProjectTransitionDraft } from '../../services/project-transition'
 import {
   registerEditorExitSaveHandler,
   useEditorStore,
@@ -9,14 +11,18 @@ import {
 import { translate } from '../../i18n/core'
 import { useLocaleStore } from '../locale-store'
 import { useProjectStore } from '../project-store'
+import { flushUnsavedEdits, stopUnsavedEditsMirror } from '../unsaved-edits-mirror'
 import { useWorkflowStore } from '../workflow-store'
 import { confirmLeaveSettings } from '../../components/settings/unsaved-settings'
+import { installGlobalDataLocator } from '../../../electron/services/app-data-locator'
+import { readUnsavedEdits, writeUnsavedEdits } from '../../../electron/services/unsaved-edits-store'
 
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
   alertError: vi.fn(),
   confirm: vi.fn(async () => true),
   openInkPrompt: vi.fn<(options: { message: string; title?: string; signal?: AbortSignal }) => Promise<boolean>>(async () => true),
+  readUnsavedEdits: vi.fn(),
   onProjectOpening: vi.fn(),
   onProjectOpened: vi.fn(async (): Promise<{ warnings: string[] } | undefined> => undefined),
   disableProjectBindingsPreservingDrafts: vi.fn(),
@@ -29,7 +35,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../services/ipc-client', () => ({
   ipc: {
-    invoke: mocks.invoke,
+    invoke: (channel: string, ...args: unknown[]) => channel === 'unsaved-edits:read' ? mocks.readUnsavedEdits(...args) : mocks.invoke(channel, ...args),
     invokeWithProjectSession: (_context: unknown, channel: string, ...args: unknown[]) => (
       channel === 'fs:check-exists' ? Promise.resolve(false) : mocks.invoke(channel, ...args)
     ),
@@ -84,11 +90,6 @@ function project(key: 'A' | 'B' | 'C'): ProjectData {
   }
 }
 
-/**
- * Opening work must receive the same immutable identity that later IPC and
- * event handlers use.  A matching path alone would allow a same-directory
- * reopen with a newer lease to accept stale work.
- */
 function projectSession(key: 'A' | 'B' | 'C') {
   const value = project(key)
   return {
@@ -136,12 +137,13 @@ const LOAD_ERROR_TITLE = '项目已打开，部分数据加载失败'
 const SEALED_TITLE = '有 AI 生成记录读不出'
 
 beforeEach(() => {
+  stopUnsavedEditsMirror()
   vi.clearAllMocks()
+  mocks.readUnsavedEdits.mockResolvedValue(null)
   useEditorStore.getState().clearTabs()
   useLocaleStore.setState({ locale: 'zh-CN' })
   useProjectStore.setState({
     currentProject: project('A'),
-    fileTree: [{ name: 'A', path: 'A', isDir: true }],
     loading: false,
     projectSessionEpoch: 0,
   })
@@ -161,13 +163,97 @@ beforeEach(() => {
     history: [],
     globalLogs: [],
     waitingRuns: {},
-    currentRun: null,
-    waitingForConfirm: false,
-    waitingAfterStepIndex: -1,
   })
 })
 
+const GENERIC = '出了意外问题，暂时说不清原因。请再试一次。'
+
 describe('project close lifecycle', () => {
+  describe('重新打开作品时的未保存内容', () => {
+    const draft = { id: 3, chapterNumber: 3, status: 'draft', content: '原文' }
+    const tab = { kind: 'resource', uri: 'ai-novel://draft/3', name: '第 3 章', content: '原文加一段', savedContent: '原文' }
+    const config = { baseValue: project('B').novelConfig, draftValue: { ...project('B').novelConfig, genre: '悬疑' } }
+
+    function openWith(read: () => unknown) {
+      mocks.readUnsavedEdits.mockImplementation(async () => read())
+      mocks.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+        if (channel === 'project:open') return {
+          success: true, project: project('B'), requestToken: args[1], activeProjectPath: project('B').path,
+          databaseRestored: true, dbReady: true,
+        }
+        if (channel === 'project:recent-list') return []
+        if (channel === 'unsaved-edits:write') return { success: true }
+        if (channel === 'db:draft-get-full') return draft
+        throw new Error(`Unexpected channel ${channel}`)
+      })
+      return useProjectStore.getState().openProject(project('B').path)
+    }
+    const writes = () => mocks.invoke.mock.calls.filter(([channel]) => channel === 'unsaved-edits:write')
+
+    it('没有留存时照常打开并接管', async () => {
+      await expect(openWith(() => null)).resolves.toBe(true)
+      await vi.waitFor(() => expect(writes()).toEqual([['unsaved-edits:write', 'B', null]]))
+    })
+
+    it('读留存期间又在原来的作品里打了字，字不会丢，走停用路径', async () => {
+      const read = deferred<null>()
+      const opening = openWith(() => read.promise)
+      await vi.waitFor(() => expect(mocks.readUnsavedEdits).toHaveBeenCalledWith('B'))
+      useEditorStore.getState().openFile({ id: 'a-draft', name: '第 1 章', type: 'chapter', content: '切换时打的字', savedContent: '', dirty: true, projectKey: project('A').path })
+      read.resolve(null)
+      await expect(opening).resolves.toBe(false)
+      expect(useEditorStore.getState().tabs).toContainEqual(expect.objectContaining({ content: '切换时打的字', dirty: true }))
+      expect(useProjectStore.getState().currentProject).toBeNull()
+      expect(mocks.alertError).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ title: '项目切换期间内容发生变化，已停用项目' }))
+      expect(writes()).toEqual([])
+    })
+
+    it('正文和设定接回后仍标未保存，恢复完才接管，留存不会先被清空', async () => {
+      await expect(openWith(() => ({ version: 1, tabs: [tab], ledgers: [{ key: 'config', entry: config }] }))).resolves.toBe(true)
+      const { tabs, activeTabId } = useEditorStore.getState()
+      expect(tabs).toEqual([expect.objectContaining({ filePath: tab.uri, type: 'chapter', content: '原文加一段', savedContent: '原文', dirty: true, draftId: 3, chapterNumber: 3, projectSessionLease: 'lease-B' })])
+      expect(activeTabId).toBe(tabs[0].id)
+      expect(useProjectStore.getState().currentProject?.novelConfig.genre).toBe('悬疑')
+      await vi.waitFor(() => expect(writes()).toHaveLength(1))
+      expect(writes()[0][2]).toMatchObject({ tabs: [tab], ledgers: [{ key: 'config', entry: config }] })
+    })
+  })
+
+  it('放弃未保存的正文和设定后重开同一部作品，放弃的内容不回来，留存也删掉', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-novel-discard-reopen-'))
+    onTestFinished(() => fs.rmSync(root, { recursive: true, force: true }))
+    installGlobalDataLocator(root, 'test', path.join(root, 'legacy'))
+    const book = { ...project('B'), id: '0d4ad7a6-6f0c-4a53-9d8b-0a4f4b8c1e11' }
+    const kept = path.join(root, 'unsaved-edits', `${book.id}.json`)
+    const renderer = {} as Parameters<typeof readUnsavedEdits>[0]
+    mocks.readUnsavedEdits.mockImplementation(async (projectId: string) => readUnsavedEdits(renderer, projectId))
+    mocks.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'project:open') return {
+        success: true, project: book, requestToken: args[1], activeProjectPath: book.path, databaseRestored: true, dbReady: true,
+      }
+      if (channel === 'project:recent-list') return []
+      if (channel === 'unsaved-edits:write') return { success: writeUnsavedEdits(renderer, args[0] as string, args[1] as Parameters<typeof writeUnsavedEdits>[2]) }
+      if (channel === 'db:draft-get-full') return { id: 3, chapterNumber: 3, status: 'draft', content: '原文' }
+      throw new Error(`Unexpected channel ${channel}`)
+    })
+    const open = () => useProjectStore.getState().openProject(book.path)
+    await expect(open()).resolves.toBe(true)
+    useProjectStore.getState().updateNovelConfig({ coreOutline: '要放弃的大纲' })
+    useEditorStore.getState().openFile({
+      id: 'draft-3', name: '第 3 章', type: 'chapter', filePath: 'ai-novel://draft/3', draftId: 3, chapterNumber: 3,
+      content: '要放弃的正文', savedContent: '原文', dirty: true, projectKey: book.path,
+    })
+    await flushUnsavedEdits()
+    expect(fs.readFileSync(kept, 'utf8')).toMatch(/要放弃的正文[^]*要放弃的大纲/)
+
+    mocks.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+    await expect(open()).resolves.toBe(true)
+    await flushUnsavedEdits()
+    expect(useProjectStore.getState().currentProject?.novelConfig.coreOutline).toBe('')
+    expect(useEditorStore.getState().tabs.filter(tab => tab.projectKey === book.path)).toEqual([])
+    expect(fs.existsSync(kept)).toBe(false)
+  })
+
   it('imports a recognized shelf project through its source grant and opens only the new copy', async () => {
     mocks.confirm.mockResolvedValueOnce(true)
     mocks.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
@@ -182,7 +268,7 @@ describe('project close lifecycle', () => {
         success: true, project: project('C'), requestToken: args[1], activeProjectPath: project('C').path,
         databaseRestored: true, dbReady: true,
       }
-      if (channel === 'project:recent-list' || channel === 'fs:list-dir') return []
+      if (channel === 'project:recent-list') return []
       throw new Error(`Unexpected channel ${channel}`)
     })
     await expect(useProjectStore.getState().openProject(project('B').path)).resolves.toBe(true)
@@ -240,7 +326,7 @@ describe('project close lifecycle', () => {
         success: true, project: project('C'), requestToken: args[1], activeProjectPath: project('C').path,
         databaseRestored: true, dbReady: true,
       }
-      if (channel === 'project:recent-list' || channel === 'fs:list-dir') return []
+      if (channel === 'project:recent-list') return []
       throw new Error(`Unexpected channel ${channel}`)
     })
     const opening = useProjectStore.getState().openProject(project('B').path)
@@ -483,7 +569,6 @@ describe('project close lifecycle', () => {
           dbReady: true,
         }
       }
-      if (channel === 'fs:list-dir') return []
       throw new Error(`unexpected IPC: ${channel}`)
     })
 
@@ -505,8 +590,7 @@ describe('project close lifecycle', () => {
       projectPath: project('A').path,
       projectSession: projectSession('A'),
       steps: [{
-        name: 'blocked',
-        description: 'blocked',
+        name: { key: 'chapter.draft' },
         executor: async () => executor.promise,
       }],
     })
@@ -568,15 +652,14 @@ describe('project close lifecycle', () => {
     await expect(useProjectStore.getState().closeProject()).resolves.toBe(true)
 
     expect(useProjectStore.getState().currentProject).toBeNull()
-    expect(useProjectStore.getState().fileTree).toEqual([])
     expect(mocks.alertError).toHaveBeenCalledWith(
-      expect.stringContaining('renderer cleanup failed'),
+      expect.stringContaining(GENERIC),
       expect.objectContaining({ title: '项目已关闭，界面清理未完成' }),
     )
   })
 
   it('keeps project state and tabs when database close reports a business failure', async () => {
-    mocks.invoke.mockResolvedValue({ success: false, error: 'database busy' })
+    mocks.invoke.mockResolvedValue({ success: false, failure: { code: 'IPC_HANDLER_FAILED' } })
 
     await expect(useProjectStore.getState().closeProject()).resolves.toBe(false)
 
@@ -584,7 +667,7 @@ describe('project close lifecycle', () => {
     expect(useEditorStore.getState().tabs).toHaveLength(1)
     expect(mocks.onProjectClosed).not.toHaveBeenCalled()
     expect(mocks.alertError).toHaveBeenCalledWith(
-      expect.stringContaining('database busy'),
+      '没能关闭项目，请再试一次。',
       expect.objectContaining({ title: '关闭项目失败' }),
     )
   })
@@ -594,7 +677,7 @@ describe('project close lifecycle', () => {
       tabs: state.tabs.map(tab => ({ ...tab, content: '仍需保留', dirty: true })),
     }))
     mocks.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
-    mocks.invoke.mockResolvedValue({ success: false, error: 'database busy' })
+    mocks.invoke.mockResolvedValue({ success: false, failure: { code: 'IPC_HANDLER_FAILED' } })
 
     await expect(useProjectStore.getState().closeProject()).resolves.toBe(false)
 
@@ -610,16 +693,6 @@ describe('project close lifecycle', () => {
       project: ProjectData
       activeProjectPath: string
     }>()
-    let input = '打开前的助手输入'
-    let savedInput = ''
-    let inputVersion = 0
-    const unregister = registerProjectTransitionDraft({
-      projectKey: project('A').path,
-      isDirty: () => input !== savedInput,
-      version: () => inputVersion,
-      save: () => { savedInput = input },
-      discard: () => { input = '' },
-    })
     mocks.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
       if (channel === 'project:open') {
         return openResult.promise.then(result => ({ ...result, requestToken: args[1] }))
@@ -627,76 +700,52 @@ describe('project close lifecycle', () => {
       throw new Error(`unexpected IPC: ${channel}`)
     })
 
-    try {
-      const opening = useProjectStore.getState().openProject(project('B').path)
-      await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith(
-        'project:open',
-        project('B').path,
-        expect.any(String),
-        project('A').path,
-      ))
-      useEditorStore.getState().updateTabContent('a-tab', '打开等待期间的新正文')
-      input = '打开等待期间的新助手输入'
-      inputVersion += 1
-      openResult.resolve({
-        success: true,
-        project: project('B'),
-        activeProjectPath: project('B').path,
-      })
+    const opening = useProjectStore.getState().openProject(project('B').path)
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith(
+      'project:open',
+      project('B').path,
+      expect.any(String),
+      project('A').path,
+    ))
+    useEditorStore.getState().updateTabContent('a-tab', '打开等待期间的新正文')
+    openResult.resolve({
+      success: true,
+      project: project('B'),
+      activeProjectPath: project('B').path,
+    })
 
-      await expect(opening).resolves.toBe(false)
-      expect(useProjectStore.getState().currentProject).toBeNull()
-      expect(useEditorStore.getState().tabs).toEqual([
-        expect.objectContaining({ id: 'a-tab', content: '打开等待期间的新正文', dirty: true }),
-      ])
-      expect(input).toBe('打开等待期间的新助手输入')
-      expect(mocks.disableProjectBindingsPreservingDrafts).toHaveBeenCalledWith(project('A').path)
-      expect(mocks.onProjectOpening).not.toHaveBeenCalled()
-      expect(mocks.onProjectClosed).not.toHaveBeenCalled()
-    } finally {
-      unregister()
-    }
+    await expect(opening).resolves.toBe(false)
+    expect(useProjectStore.getState().currentProject).toBeNull()
+    expect(useEditorStore.getState().tabs).toEqual([
+      expect.objectContaining({ id: 'a-tab', content: '打开等待期间的新正文', dirty: true }),
+    ])
+    expect(mocks.disableProjectBindingsPreservingDrafts).toHaveBeenCalledWith(project('A').path)
+    expect(mocks.onProjectOpening).not.toHaveBeenCalled()
+    expect(mocks.onProjectClosed).not.toHaveBeenCalled()
   })
 
   it('detaches without clearing drafts when new edits arrive while db:close is pending', async () => {
     const closeResult = deferred<{ success: boolean }>()
-    let input = '关闭前的助手输入'
-    let savedInput = ''
-    let inputVersion = 0
-    const unregister = registerProjectTransitionDraft({
-      projectKey: project('A').path,
-      isDirty: () => input !== savedInput,
-      version: () => inputVersion,
-      save: () => { savedInput = input },
-      discard: () => { input = '' },
-    })
     mocks.invoke.mockImplementation(async (channel: string) => {
       if (channel === 'db:close') return closeResult.promise
       throw new Error(`unexpected IPC: ${channel}`)
     })
 
-    try {
-      const closing = useProjectStore.getState().closeProject()
-      await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith(
-        'db:close',
-        project('A').path,
-      ))
-      useEditorStore.getState().updateTabContent('a-tab', '关闭等待期间的新正文')
-      input = '关闭等待期间的新助手输入'
-      inputVersion += 1
-      closeResult.resolve({ success: true })
+    const closing = useProjectStore.getState().closeProject()
+    await vi.waitFor(() => expect(mocks.invoke).toHaveBeenCalledWith(
+      'db:close',
+      project('A').path,
+    ))
+    useEditorStore.getState().updateTabContent('a-tab', '关闭等待期间的新正文')
+    closeResult.resolve({ success: true })
 
-      await expect(closing).resolves.toBe(false)
-      expect(useProjectStore.getState().currentProject).toBeNull()
-      expect(useEditorStore.getState().tabs).toEqual([
-        expect.objectContaining({ id: 'a-tab', content: '关闭等待期间的新正文', dirty: true }),
-      ])
-      expect(input).toBe('关闭等待期间的新助手输入')
-      expect(mocks.disableProjectBindingsPreservingDrafts).toHaveBeenCalledWith(project('A').path)
-      expect(mocks.onProjectClosed).not.toHaveBeenCalled()
-    } finally {
-      unregister()
-    }
+    await expect(closing).resolves.toBe(false)
+    expect(useProjectStore.getState().currentProject).toBeNull()
+    expect(useEditorStore.getState().tabs).toEqual([
+      expect.objectContaining({ id: 'a-tab', content: '关闭等待期间的新正文', dirty: true }),
+    ])
+    expect(mocks.disableProjectBindingsPreservingDrafts).toHaveBeenCalledWith(project('A').path)
+    expect(mocks.onProjectClosed).not.toHaveBeenCalled()
   })
 
   it('quiesces project A workflows before switching the main-process database to B', async () => {
@@ -712,7 +761,6 @@ describe('project close lifecycle', () => {
           activeProjectPath: project('B').path,
         }
       }
-      if (channel === 'fs:list-dir') return []
       throw new Error(`unexpected IPC: ${channel}`)
     })
     const workflow = useWorkflowStore.getState().startWorkflow({
@@ -721,8 +769,7 @@ describe('project close lifecycle', () => {
       projectPath: project('A').path,
       projectSession: projectSession('A'),
       steps: [{
-        name: 'blocked',
-        description: 'blocked',
+        name: { key: 'chapter.draft' },
         executor: async () => executor.promise,
       }],
     })
@@ -764,7 +811,6 @@ describe('project close lifecycle', () => {
           activeProjectPath: project('B').path,
         }
       }
-      if (channel === 'fs:list-dir') return []
       throw new Error(`unexpected IPC: ${channel}`)
     })
     const workflow = useWorkflowStore.getState().startWorkflow({
@@ -773,8 +819,7 @@ describe('project close lifecycle', () => {
       projectPath: project('A').path,
       projectSession: projectSession('A'),
       steps: [{
-        name: 'blocked',
-        description: 'blocked',
+        name: { key: 'chapter.draft' },
         executor: async () => executor.promise,
       }],
     })
@@ -820,7 +865,6 @@ describe('project close lifecycle', () => {
           requestToken: args[1] as string,
         }))
       }
-      if (channel === 'fs:list-dir') return []
       throw new Error(`unexpected IPC: ${channel}`)
     })
     const workflow = useWorkflowStore.getState().startWorkflow({
@@ -829,8 +873,7 @@ describe('project close lifecycle', () => {
       projectPath: project('A').path,
       projectSession: projectSession('A'),
       steps: [{
-        name: 'blocked',
-        description: 'blocked',
+        name: { key: 'chapter.draft' },
         executor: async () => executor.promise,
       }],
     })
@@ -928,7 +971,6 @@ describe('project close lifecycle', () => {
       await expect(openingB).resolves.toBe(false)
 
       expect(useProjectStore.getState().currentProject).toBeNull()
-      expect(useProjectStore.getState().fileTree).toEqual([])
       expect(useEditorStore.getState().tabs).toHaveLength(1)
       expect(mocks.disableProjectBindingsPreservingDrafts).toHaveBeenCalledWith(project('A').path)
       expect(mocks.onProjectClosed).not.toHaveBeenCalled()
@@ -984,7 +1026,6 @@ describe('project close lifecycle', () => {
       await expect(openingB).resolves.toBe(false)
 
       expect(useProjectStore.getState().currentProject).toBeNull()
-      expect(useProjectStore.getState().fileTree).toEqual([])
       expect(useEditorStore.getState().tabs).toHaveLength(1)
       expect(mocks.disableProjectBindingsPreservingDrafts).toHaveBeenCalledWith(project('A').path)
       expect(mocks.onProjectClosed).not.toHaveBeenCalled()
@@ -1029,7 +1070,6 @@ describe('project close lifecycle', () => {
         return { activeProjectPath: project('C').path, dbReady: true }
       }
       if (channel === 'project:recent-list') return []
-      if (channel === 'fs:list-dir') return []
       throw new Error(`unexpected IPC: ${channel}`)
     })
 
@@ -1093,7 +1133,6 @@ describe('project close lifecycle', () => {
       }
       if (channel === 'project:get-runtime-context') return runtimeContext.promise
       if (channel === 'project:recent-list') return []
-      if (channel === 'fs:list-dir') return []
       throw new Error(`unexpected IPC: ${channel}`)
     })
 
@@ -1166,7 +1205,7 @@ describe('project close lifecycle', () => {
 
       expect(mocks.alertError).toHaveBeenCalledWith(
         expect.stringContaining(translate('ja-JP', 'error.projectNotOpen')),
-        expect.objectContaining({ title: 'Could not verify project database state; the project was disabled' }),
+        expect.objectContaining({ title: 'データベースの状態を確認できず、プロジェクトを無効にしました' }),
       )
     } finally {
       cancelSpy.mockRestore()
@@ -1273,7 +1312,7 @@ describe('project close lifecycle', () => {
       expect(mocks.disableProjectBindingsPreservingDrafts).toHaveBeenCalledWith(project('A').path)
       expect(mocks.onProjectClosed).not.toHaveBeenCalled()
       expect(mocks.alertError).toHaveBeenCalledWith(
-        expect.stringContaining('runtime context unavailable'),
+        expect.stringContaining(GENERIC),
         expect.objectContaining({ title: '无法确认项目数据库状态，已停用项目' }),
       )
     } finally {
@@ -1343,7 +1382,6 @@ describe('project close lifecycle', () => {
       await expect(creating).resolves.toBe(false)
 
       expect(useProjectStore.getState().currentProject).toBeNull()
-      expect(useProjectStore.getState().fileTree).toEqual([])
       expect(useEditorStore.getState().tabs).toHaveLength(1)
       expect(mocks.disableProjectBindingsPreservingDrafts).toHaveBeenCalledWith(project('A').path)
       expect(mocks.onProjectClosed).not.toHaveBeenCalled()
@@ -1366,7 +1404,7 @@ describe('project close lifecycle', () => {
           activeProjectPath: project('A').path,
           databaseRestored: true,
           dbReady: true,
-          error: 'cannot initialize new database',
+          error: 'PROJECT_CREATE_FAILED',
         }
       }
       throw new Error(`unexpected IPC: ${channel}`)
@@ -1383,8 +1421,8 @@ describe('project close lifecycle', () => {
     expect(useEditorStore.getState().tabs).toHaveLength(1)
     expect(mocks.onProjectOpening).not.toHaveBeenCalled()
     expect(mocks.alertError).toHaveBeenCalledWith(
-      expect.stringContaining('cannot initialize'),
-      expect.objectContaining({ title: '创建项目失败' }),
+      expect.stringContaining('没能新建作品'),
+      expect.objectContaining({ title: '新建作品失败' }),
     )
   })
 
@@ -1413,8 +1451,8 @@ describe('project close lifecycle', () => {
     })).resolves.toBe(false)
 
     expect(mocks.alertError).toHaveBeenCalledWith(
-      expect.stringContaining('请把项目文件夹移到靠近磁盘根目录的位置'),
-      expect.objectContaining({ title: '创建项目失败' }),
+      expect.stringContaining('D:\\Novels'),
+      expect.objectContaining({ title: '新建作品失败' }),
     )
   })
 
@@ -1428,7 +1466,7 @@ describe('project close lifecycle', () => {
           activeProjectPath: project('B').path,
           databaseRestored: false,
           dbReady: false,
-          error: 'create failed; rollback failed',
+          error: 'PROJECT_CREATE_FAILED',
         }
       }
       throw new Error(`unexpected IPC: ${channel}`)
@@ -1442,14 +1480,13 @@ describe('project close lifecycle', () => {
     })).resolves.toBe(false)
 
     expect(useProjectStore.getState().currentProject).toBeNull()
-    expect(useProjectStore.getState().fileTree).toEqual([])
     expect(useEditorStore.getState().tabs).toHaveLength(1)
     expect(mocks.disableProjectBindingsPreservingDrafts).toHaveBeenCalledWith(project('A').path)
     expect(mocks.onProjectClosed).not.toHaveBeenCalled()
-    expect(mocks.alertError).toHaveBeenCalledWith(
-      expect.stringContaining('已解除项目界面的可编辑状态'),
-      expect.objectContaining({ title: '创建失败，项目数据库不可用' }),
-    )
+    const [message, options] = mocks.alertError.mock.calls.at(-1)!
+    expect(message).toMatch(/没能新建作品[\s\S]*原来开着的《A》已关闭/u)
+    expect(message).not.toMatch(/PROJECT_|主进程|可编辑状态|数据库/u)
+    expect(options).toEqual(expect.objectContaining({ title: '新建作品失败' }))
   })
 
   it('detaches the renderer when project open cannot restore the old database', async () => {
@@ -1471,14 +1508,33 @@ describe('project close lifecycle', () => {
     await expect(useProjectStore.getState().openProject(project('B').path)).resolves.toBe(false)
 
     expect(useProjectStore.getState().currentProject).toBeNull()
-    expect(useProjectStore.getState().fileTree).toEqual([])
     expect(useEditorStore.getState().tabs).toHaveLength(1)
     expect(mocks.disableProjectBindingsPreservingDrafts).toHaveBeenCalledWith(project('A').path)
     expect(mocks.onProjectClosed).not.toHaveBeenCalled()
     expect(mocks.alertError).toHaveBeenCalledWith(
-      expect.stringContaining('已解除项目界面的可编辑状态'),
-      expect.objectContaining({ title: '打开失败，项目数据库不可用' }),
+      expect.stringContaining('原来开着的《A》已关闭。'),
+      expect.objectContaining({ title: '打开作品失败' }),
     )
+  })
+
+  it('打开失败且原来那本书没能恢复：说打开失败的原因，再说原来那本书已关闭，不露码和内部说法', async () => {
+    mocks.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'project:open') {
+        return {
+          success: false, project: null, requestToken: args[1], activeProjectPath: null,
+          databaseRestored: false, dbReady: false, errorCode: 'PROJECT_OPEN_DAMAGED', error: 'PROJECT_OPEN_DAMAGED',
+        }
+      }
+      throw new Error(`unexpected IPC: ${channel}`)
+    })
+
+    await expect(useProjectStore.getState().openProject(project('B').path)).resolves.toBe(false)
+
+    expect(useProjectStore.getState().currentProject).toBeNull()
+    const [message, options] = mocks.alertError.mock.calls.at(-1)!
+    expect(message).toMatch(/坏了[\s\S]*「设置 → 项目备份」[\s\S]*原来开着的《A》已关闭/u)
+    expect(message).not.toMatch(/PROJECT_|主进程|可编辑状态|数据库/u)
+    expect(options).toEqual(expect.objectContaining({ title: '打开作品失败' }))
   })
 
   it('keeps the old renderer project bound when project open fails but rollback succeeds', async () => {
@@ -1491,7 +1547,8 @@ describe('project close lifecycle', () => {
           activeProjectPath: project('A').path,
           databaseRestored: true,
           dbReady: true,
-          error: 'target project is invalid',
+          error: 'PROJECT_OPERATION_FAILED',
+          failure: { code: 'PROJECT_OPERATION_FAILED' },
         }
       }
       throw new Error(`unexpected IPC: ${channel}`)
@@ -1500,14 +1557,50 @@ describe('project close lifecycle', () => {
     await expect(useProjectStore.getState().openProject(project('B').path)).resolves.toBe(false)
 
     expect(useProjectStore.getState().currentProject?.path).toBe(project('A').path)
-    expect(useProjectStore.getState().fileTree).toEqual([
-      { name: 'A', path: 'A', isDir: true },
-    ])
     expect(useEditorStore.getState().tabs).toHaveLength(1)
     expect(mocks.onProjectClosed).not.toHaveBeenCalled()
     expect(mocks.alertError).toHaveBeenCalledWith(
-      expect.stringContaining('target project is invalid'),
-      expect.objectContaining({ title: '打开项目失败' }),
+      '出了意外问题，暂时说不清原因。请再试一次。',
+      expect.objectContaining({ title: '打开作品失败' }),
+    )
+  })
+
+  it('作品文件暂时被占用时，说保住了什么，并指出再点「打开《书名》」，不露 SqliteError', async () => {
+    const failure = (args: unknown[]) => ({
+      success: false, project: null, requestToken: args[1], activeProjectPath: project('A').path,
+      databaseRestored: true, dbReady: true, errorCode: 'PROJECT_OPEN_FILES_BUSY', error: 'PROJECT_OPEN_FILES_BUSY',
+    })
+    mocks.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'project:open') return failure(args)
+      throw new Error(`unexpected IPC: ${channel}`)
+    })
+    useProjectStore.setState({ recentProjects: [{ name: '灯塔', path: project('B').path, updatedAt: '' }] as never })
+
+    await expect(useProjectStore.getState().openProject(project('B').path)).resolves.toBe(false)
+
+    expect(mocks.alertError).toHaveBeenLastCalledWith(
+      '打不开，文件正被占用。内容都在。请过几秒再打开《灯塔》。',
+      expect.objectContaining({ title: '打开作品失败' }),
+    )
+  })
+
+  it('经「打开作品」选文件夹打开时书架上没有书名，下一步不提按钮里的书名', async () => {
+    mocks.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'project:open') {
+        return {
+          success: false, project: null, requestToken: args[1], activeProjectPath: project('A').path,
+          databaseRestored: true, dbReady: true, errorCode: 'PROJECT_OPEN_IO_FAILED', error: 'PROJECT_OPEN_IO_FAILED',
+        }
+      }
+      throw new Error(`unexpected IPC: ${channel}`)
+    })
+    useProjectStore.setState({ recentProjects: [] })
+
+    await expect(useProjectStore.getState().openProject({ grantId: 'picked', displayName: 'B' })).resolves.toBe(false)
+
+    expect(mocks.alertError).toHaveBeenLastCalledWith(
+      '这次没能读取作品文件。请过几秒再打开。',
+      expect.objectContaining({ title: '打开作品失败' }),
     )
   })
 
@@ -1522,7 +1615,6 @@ describe('project close lifecycle', () => {
           activeProjectPath: project('B').path,
         }
       }
-      if (channel === 'fs:list-dir') return []
       throw new Error(`unexpected IPC: ${channel}`)
     })
 
@@ -1530,9 +1622,26 @@ describe('project close lifecycle', () => {
 
     expect(useProjectStore.getState().currentProject?.path).toBe(project('B').path)
     expect(mocks.alertError).toHaveBeenCalledWith(
-      expect.stringContaining('draft index unavailable'),
+      expect.stringContaining(GENERIC),
       expect.objectContaining({ title: '项目已打开，部分数据加载失败' }),
     )
+  })
+
+  it('打开作品不列作品根目录', async () => {
+    mocks.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'project:open') {
+        return { success: true, project: project('B'), requestToken: args[1], activeProjectPath: project('B').path }
+      }
+      if (channel === 'project:recent-list') return []
+      throw new Error(`unexpected IPC: ${channel}`)
+    })
+
+    await expect(useProjectStore.getState().openProject(project('B').path)).resolves.toBe(true)
+
+    const channels = mocks.invoke.mock.calls.map(([channel]) => channel)
+    expect(channels).toContain('project:open')
+    expect(channels).not.toContain('fs:list-dir')
+    expect(mocks.alertError).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -1550,7 +1659,7 @@ describe('project close lifecycle', () => {
           sealedGenerationCount,
         }
       }
-      if (channel === 'fs:list-dir' || channel === 'project:recent-list') return []
+      if (channel === 'project:recent-list') return []
       throw new Error(`unexpected IPC: ${channel}`)
     })
 
@@ -1576,7 +1685,7 @@ describe('project close lifecycle', () => {
           sealedGenerationCount,
         }
       }
-      if (channel === 'fs:list-dir' || channel === 'project:recent-list') return []
+      if (channel === 'project:recent-list') return []
       throw new Error(`unexpected IPC: ${channel}`)
     })
 
@@ -1602,15 +1711,14 @@ describe('project close lifecycle', () => {
           sealedGenerationCount: 2,
         }
       }
-      if (channel === 'fs:list-dir') throw new Error('tree unavailable')
-      if (channel === 'project:recent-list') return []
+      if (channel === 'project:recent-list') throw new Error('recent list unavailable')
       throw new Error(`unexpected IPC: ${channel}`)
     })
 
     await expect(useProjectStore.getState().openProject(project('B').path)).resolves.toBe(true)
 
     expect(mocks.alertError).toHaveBeenCalledWith(
-      expect.stringContaining('tree unavailable'),
+      expect.stringContaining(GENERIC),
       expect.objectContaining({ title: '项目已打开，部分数据加载失败' }),
     )
     await new Promise(resolve => setTimeout(resolve, 0))
@@ -1637,8 +1745,7 @@ describe('project close lifecycle', () => {
           sealedGenerationCount: 2,
         }
       }
-      if (channel === 'fs:list-dir') throw new Error('tree unavailable')
-      if (channel === 'project:recent-list') return []
+      if (channel === 'project:recent-list') throw new Error('recent list unavailable')
       throw new Error(`unexpected IPC: ${channel}`)
     })
 
@@ -1652,6 +1759,7 @@ describe('project close lifecycle', () => {
   })
 
   function openBookWithLoadErrorAndSealed(otherBook: () => Promise<unknown>) {
+    let recentListFails = true
     mocks.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
       if (channel === 'project:open') {
         if (args[0] === project('C').path) return otherBook().then(result => ({ requestToken: args[1], ...result as object }))
@@ -1663,11 +1771,13 @@ describe('project close lifecycle', () => {
           sealedGenerationCount: 2,
         }
       }
-      if (channel === 'fs:list-dir') {
-        if (args[0] === project('B').path) throw new Error('tree unavailable')
+      if (channel === 'project:recent-list') {
+        if (recentListFails) {
+          recentListFails = false
+          throw new Error('recent list unavailable')
+        }
         return []
       }
-      if (channel === 'project:recent-list') return []
       throw new Error(`unexpected IPC: ${channel}`)
     })
   }
@@ -1716,7 +1826,7 @@ describe('project close lifecycle', () => {
     releaseC.resolve()
     await expect(openingC).resolves.toBe(false)
     expect(useProjectStore.getState().currentProject?.path).toBe(project('B').path)
-    expect([...prompts.openTitles]).toEqual([SEALED_TITLE, '打开项目失败'])
+    expect([...prompts.openTitles]).toEqual([SEALED_TITLE, '打开作品失败'])
   })
 
   it("keeps this book's notices while the same session saves a new project snapshot", async () => {
@@ -1759,7 +1869,7 @@ describe('project close lifecycle', () => {
           sealedGenerationCount: 2,
         }
       }
-      if (channel === 'fs:list-dir' || channel === 'project:recent-list') return []
+      if (channel === 'project:recent-list') return []
       throw new Error(`unexpected IPC: ${channel}`)
     })
 
@@ -1785,7 +1895,6 @@ describe('project close lifecycle', () => {
           finalizationRepair: { status: 'failed', error: 'SQLITE_BUSY: database is locked' },
         }
       }
-      if (channel === 'fs:list-dir') return []
       throw new Error(`unexpected IPC: ${channel}`)
     })
 
@@ -1794,12 +1903,13 @@ describe('project close lifecycle', () => {
     expect(useProjectStore.getState().currentProject?.path).toBe(project('B').path)
     expect(mocks.alertError).toHaveBeenCalledOnce()
     expect(mocks.alertError).toHaveBeenCalledWith(
-      expect.stringMatching(/重复的定稿没能修复[\s\S]*SQLITE_BUSY: database is locked/),
+      expect.stringMatching(/重复的定稿没能修复，后面的章节可能写不了；下次打开项目会再试一次。$/u),
       expect.objectContaining({ title: '项目已打开，部分数据加载失败' }),
     )
+    expect(mocks.alertError.mock.calls[0]![0]).not.toMatch(/SQLITE_BUSY|database is locked|原因：/u)
   })
 
-  it('keeps the committed project open and continues Layer 2 when file-tree refresh fails', async () => {
+  it('keeps the committed project open and continues Layer 2 when the recent-project list fails', async () => {
     mocks.onProjectOpened.mockResolvedValueOnce({ warnings: ['角色卡加载失败'] })
     mocks.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
       if (channel === 'project:open') {
@@ -1810,17 +1920,16 @@ describe('project close lifecycle', () => {
           activeProjectPath: project('B').path,
         }
       }
-      if (channel === 'fs:list-dir') throw new Error('tree unavailable')
+      if (channel === 'project:recent-list') throw new Error('recent list unavailable')
       throw new Error(`unexpected IPC: ${channel}`)
     })
 
     await expect(useProjectStore.getState().openProject(project('B').path)).resolves.toBe(true)
 
     expect(useProjectStore.getState().currentProject?.path).toBe(project('B').path)
-    expect(useProjectStore.getState().fileTree).toEqual([])
     expect(mocks.onProjectOpened).toHaveBeenCalledOnce()
     expect(mocks.alertError).toHaveBeenCalledWith(
-      expect.stringMatching(/tree unavailable[\s\S]*角色卡加载失败/),
+      expect.stringMatching(/出了意外问题[\s\S]*角色卡加载失败/),
       expect.objectContaining({ title: '项目已打开，部分数据加载失败' }),
     )
   })
@@ -1830,19 +1939,35 @@ describe('project close lifecycle', () => {
       success: false,
       directoryDeleted: false,
       databaseRestored: false,
-      error: 'directory locked; database restore failed',
+      error: 'PROJECT_DELETE_FAILED',
     })
 
     await expect(useProjectStore.getState().deleteProject(project('A').path)).resolves.toBe(false)
 
     expect(useProjectStore.getState().currentProject).toBeNull()
-    expect(useProjectStore.getState().fileTree).toEqual([])
     expect(mocks.onProjectClosed).toHaveBeenCalledWith(project('A').path)
     expect(useEditorStore.getState().tabs).toEqual([])
-    expect(mocks.alertError).toHaveBeenCalledWith(
-      expect.stringContaining('已关闭当前项目'),
-      expect.objectContaining({ title: '删除失败，项目已停用' }),
-    )
+    const [message, options] = mocks.alertError.mock.calls.at(-1)!
+    expect(message).toMatch(/没删完[\s\S]*《A》已关闭，请手动删文件夹，再点「从最近项目移除…」/u)
+    expect(message).not.toMatch(/PROJECT_|数据库|继续写入|已停用/u)
+    expect(options).toEqual(expect.objectContaining({ title: '删除作品失败' }))
+  })
+
+  it('删除没删完、作品恢复回来：说没删完、作品还开着、关掉占用的程序再删一次', async () => {
+    mocks.invoke.mockResolvedValueOnce({
+      success: false,
+      directoryDeleted: false,
+      databaseRestored: true,
+      error: 'PROJECT_DELETE_FILES_BUSY',
+    })
+
+    await expect(useProjectStore.getState().deleteProject(project('A').path)).resolves.toBe(false)
+
+    expect(useProjectStore.getState().currentProject?.path).toBe(project('A').path)
+    const [message, options] = mocks.alertError.mock.calls.at(-1)!
+    expect(message).toMatch(/没删完[\s\S]*作品还开着[\s\S]*再删一次/u)
+    expect(message).not.toMatch(/PROJECT_|数据库|已关闭/u)
+    expect(options).toEqual(expect.objectContaining({ title: '删除作品失败' }))
   })
 })
 
@@ -1854,7 +1979,7 @@ describe('project character-state persistence boundary', () => {
 
     expect(useProjectStore.getState().currentProject?.characterStates).toBe('')
     expect(mocks.alertError).toHaveBeenCalledWith(
-      expect.stringContaining('disk full'),
+      '没能保存角色状态，请再试一次。',
       expect.objectContaining({ title: '保存角色状态失败' }),
     )
   })
@@ -1888,7 +2013,6 @@ it('reopens the saved config after discarding edits to the same project', async 
   mocks.confirm.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
   mocks.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
     if (channel === 'project:open') return { success: true, project: project('A'), requestToken: args[1], activeProjectPath: project('A').path, databaseRestored: true, dbReady: true }
-    if (channel === 'fs:list-dir') return []
     return { success: true }
   })
   await expect(useProjectStore.getState().openProject(project('A').path)).resolves.toBe(true)

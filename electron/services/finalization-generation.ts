@@ -4,8 +4,9 @@ import type { FinalizationGenerationEffect, FinalizationGenerationSlot } from '.
 import type { FinalizedCharacterArtifact } from '../../src/shared/finalized-character-generation'
 import type { MainGenerationRunHandle } from '../../src/services/generation/generation-runtime'
 import type { GenerationTask } from '../../src/services/generation/generation-harness'
-import { GenerationRunRepository, slotRunNonces, textHash, type DurableGenerationRun } from '../repositories/generation-run-repository'
-import { finalizationSlotKey, readFinalizationGenerationContext, finalizationNotesBaseline } from './finalization-generation-source'
+import { GenerationRunRepository, textHash, type DurableGenerationRun } from '../repositories/generation-run-repository'
+import { runIndexOf } from '../repositories/generation-run-index'
+import { finalizationSlotClick, finalizationSlotKey, readFinalizationGenerationContext, finalizationNotesBaseline } from './finalization-generation-source'
 import { SummaryRepository } from '../repositories/summary-repository'
 import { BlueprintRepository } from '../repositories/blueprint-repository'
 import { parseDependencies } from '../repositories/draft-repository'
@@ -14,7 +15,6 @@ import { buildFinalizedContinuityFacts } from '../../src/shared/finalized-contin
 import { proveFinalizedCharacterGeneration } from './finalized-character-generation-proof'
 import type { CharacterProposalService } from './character-proposal-service'
 
-/** 重开会新建一稿，新稿还没有要点快照，只按本稿取会把作者改过的蓝图要点当成没改而覆盖。 */
 function notesGeneratedAlongReopenChain(db: Database.Database, draftId: number, chapterNumber: number): string | undefined {
   const notesOf = db.prepare("SELECT chapter_notes FROM summary_snapshots WHERE draft_id=? AND trim(chapter_notes)<>''").pluck()
   const dependenciesOf = db.prepare('SELECT source_dependencies FROM drafts WHERE id=?').pluck()
@@ -34,12 +34,15 @@ export class FinalizationGeneration {
   find(slot: FinalizationGenerationSlot): DurableGenerationRun | undefined {
     const key = finalizationSlotKey(slot), nonce = `finalization:${key}`
     if (this.runs.sealedClaims(click => click.projectId === this.projectId && (click.uiActionNonce === nonce || click.uiActionNonce.startsWith(`${nonce}:retry:`)))) throw new Error('GENERATION_LEDGER_UNREADABLE')
-    const rows = slotRunNonces(this.db.prepare("SELECT run_id,open_key FROM generation_runs WHERE json_extract(binding_json,'$.sourceManifest.finalizationGenerationSlotKey')=? ORDER BY rowid").all(key) as { run_id: string; open_key: string }[], 'GENERATION_FINALIZATION_SLOT_CONFLICT')
+    const slotClick = finalizationSlotClick(slot)
+    const { hits, unidentified } = runIndexOf(this.db).lookup(click => click.projectId === this.projectId && slotClick(click))
+    if (unidentified.some(entry => this.runs.get(entry.runId).binding.sourceManifest?.finalizationGenerationSlotKey === key))
+      throw new Error('GENERATION_FINALIZATION_SLOT_CONFLICT')
     let previous: DurableGenerationRun | undefined
-    for (const row of rows) {
-      const run = this.runs.get(row.runId)
-      if (run.binding.projectId !== this.projectId || !isDeepStrictEqual(readFinalizationGenerationContext(run).slot, slot)
-        || previous && (this.effectInForce(previous) || row.nonce !== `finalization:${key}:retry:${previous.runId}`))
+    for (const entry of hits) {
+      const run = this.runs.get(entry.runId)
+      if (!isDeepStrictEqual(readFinalizationGenerationContext(run).slot, slot)
+        || previous && (this.effectInForce(previous) || entry.click!.uiActionNonce !== `finalization:${key}:retry:${previous.runId}`))
         throw new Error('GENERATION_FINALIZATION_SLOT_CONFLICT')
       previous = run
     }
@@ -128,7 +131,6 @@ export class FinalizationGeneration {
         receipt = { success: true, stepKey: 'chapter_notes', chapterNotes, factCount: facts.length, blueprintUpdated }
       } else {
         const characterProof = proveFinalizedCharacterGeneration(this.db, this.runs, this.projectId, handle, reference)
-        // transferOrigin 同步读取已验证的转移凭据，与本事务同属一次同步执行；凭据被篡改只会读出 null/抛错，趋向冲突而非放行。
         const applied = SummaryRepository.commitFinalizedCharacterStates(characterProof.context, characterProof.response, this.db, this.transferOrigin())
         const batch = characterProof.response.unresolved.some(item => item.displayName.trim())
           ? characters.stage({ kind: 'finalized-generation', handle: characterProof.currentHandle, artifact: reference }) : undefined

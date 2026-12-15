@@ -1,13 +1,4 @@
-/**
- * Vela 知识库管理 — 主进程使用
- *
- * 管理文档导入、向量化和检索
- * 底层存储已从 vectors.json 迁移至 LanceDB（{projectPath}/.vela/lancedb/）
- *
- * 检索模式：
- * - 默认：BM25 全文检索（FTS），零配置即可用
- * - 增强：FTS + 向量近邻混合检索（需配置 Embedding 模型）
- */
+import { ignoreFailure } from '../src/shared/ignore-failure'
 import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
@@ -16,6 +7,9 @@ import { normalizeEmbeddingOptions, type EmbeddingModel } from '../src/shared/em
 import type { ImportRunExecutionAuthority } from '../src/shared/import-run'
 import { EmbeddingResponseValidationError } from './services/embedding-response-error'
 import { hasRequiredApiKey } from '../src/shared/provider-presets'
+import { connectionFailureCode } from '../src/shared/connection-failure'
+import { proxyFailureCode } from './network-proxy'
+import { knowledgeFailureCode } from './services/knowledge-base-failure'
 import {
   LEGACY_VECTOR_MIGRATION_BLOCKED,
   LegacyVectorMigrationBlockedError,
@@ -51,13 +45,10 @@ import { rankPassages } from './rerank'
 import type { RerankConfig } from '../src/shared/rerank-config'
 import { RERANK_CANDIDATE_COUNT, WRITING_KNOWLEDGE_COUNT, type KnowledgeRanking, type KnowledgeRankingFallback } from '../src/shared/knowledge-ranking'
 import type { GenerationKnowledgeSnapshot } from '../src/shared/generation-knowledge'
-
-// ===== 迁移状态跟踪 =====
+import type { WireFailure } from '../src/shared/failure'
 
 export { LEGACY_VECTOR_MIGRATION_BLOCKED, LegacyVectorMigrationBlockedError }
 
-/** Recheck every operation; an earlier successful read cannot authorize a newly
- * appeared pending migration. This check never launches a migration. */
 async function ensureMigration(projectPath: string): Promise<void> {
   const root = getProjectDataRoot(projectPath)
   if (['vectors.json', 'vectors.json.migration-journal.json'].some(name => fs.existsSync(path.join(root, name)))) {
@@ -65,23 +56,24 @@ async function ensureMigration(projectPath: string): Promise<void> {
   }
 }
 
-function knowledgeFailureDetails(error: unknown): { error: string; errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED } {
+function knowledgeFailureDetails(error: unknown): { error: string; errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED; failure?: WireFailure } {
   if (error instanceof LegacyVectorMigrationBlockedError) {
-    return { error: error.code, errorCode: error.code }
+    return { error: error.code, errorCode: error.code, failure: { code: error.code } }
   }
   if (error instanceof EmbeddingResponseValidationError) {
     console.warn('[AI Novel KB] 检索模型响应无效:', error.message)
     return { error: error.code }
   }
-  // 界面按登记的码说明；其余异常保留消息（不带 "Error:" 外壳），供反馈定位。
-  return { error: error instanceof Error ? error.message : String(error) }
+  if (error instanceof TypeError && error.message === 'fetch failed') {
+    return { error: proxyFailureCode(error) ?? connectionFailureCode(error) ?? 'EMBEDDING_CONNECTION_FAILED' }
+  }
+  return { error: knowledgeFailureCode(error) }
 }
 
 function embeddingSpaceFor(
   protocol: 'openai' | 'gemini',
   model: { baseUrl: string; modelName?: string },
-): EmbeddingSpaceIdentity {
-  // 只持久化可公开比较的模型身份，绝不写入 API key。
+): Required<EmbeddingSpaceIdentity> {
   return {
     modelFingerprint: `${protocol}|${model.baseUrl.trim().replace(/\/+$/, '')}|${model.modelName?.trim() || 'default'}`,
     distanceMetric: 'l2',
@@ -89,28 +81,21 @@ function embeddingSpaceFor(
 }
 
 async function canWriteIncrementalVectors(projectPath: string): Promise<boolean> {
-  // A vector generation must cover every canonical chunk before it can become
-  // active. If an FTS-only corpus already exists, keep incremental imports in
-  // FTS until the user runs the existing explicit full rebuild.
   if (!fs.existsSync(path.join(getProjectDataRoot(projectPath), 'lancedb'))) return true
   const stats = await storeGetStats(projectPath)
   return stats.totalChunks === 0 || stats.hasVectors
 }
 
-// ===== 导出函数（保持旧签名，IPC 层零改动） =====
-
-/** One initial retrieval; later generation guards re-read identities without another embedding request.
- * 重排请求在门闩外发，最长 10 秒的网络等待不挡知识库写入；门内先只读候选，重排后只对选中的段落做完整性核对。 */
 export async function captureWritingKnowledgeSnapshot(query: string, projectPath: string,
   configuration: { protocol: 'openai' | 'gemini'; model: EmbeddingModel } | null, excludedDocumentIds: readonly string[] = [],
   rerankConfig: RerankConfig = { kind: 'none', reason: 'not-configured' }): Promise<GenerationKnowledgeSnapshot> {
   await ensureMigration(projectPath)
   let queryVector: number[] | undefined
   if (configuration && hasRequiredApiKey(configuration.model) && query.trim()) {
-    try {
+    queryVector = await ignoreFailure('Writing query embedding failed; using full-text search', async () => {
       const [vector] = await generateEmbeddings([query], configuration.protocol, configuration.model, configuration.model.embeddingOptions?.batchSize)
-      if (vector?.length) queryVector = vector
-    } catch { /* The established no-embedding path still uses canonical full-text search. */ }
+      return vector?.length ? vector : undefined
+    })
   }
   const { captureGenerationKnowledge, recallGenerationKnowledgeCandidates, freezeGenerationKnowledge } = await import('./services/generation-knowledge-source')
   const { withKnowledgeSourceGate } = await import('./services/knowledge-source-gate')
@@ -139,11 +124,6 @@ export async function captureWritingKnowledgeSnapshot(query: string, projectPath
   return frozen ? withRanks(frozen, ranking) : original('source-changed')
 }
 
-/**
- * 检索知识库
- * 有 Embedding 配置时 → 混合检索（FTS + 向量）
- * 无 Embedding 配置时 → 纯 FTS 检索
- */
 export async function searchKnowledge(
   query: string,
   projectPath: string,
@@ -154,39 +134,29 @@ export async function searchKnowledge(
 ): Promise<Array<{ text: string; score: number; fileName: string }>> {
   await ensureMigration(projectPath)
 
-  // 可选：生成查询向量
   let queryVector: number[] | undefined
   if (hasRequiredApiKey(model) && query.trim()) {
-    try {
+    queryVector = await ignoreFailure('Knowledge search embedding failed; using full-text search', async () => {
       const [vec] = await generateEmbeddings([query], protocol, model, model.embeddingOptions?.batchSize)
-      if (vec && vec.length > 0) {
-        queryVector = vec
-      }
-    } catch {
-      // Embedding 不可用，降级为 FTS
-    }
+      return vec && vec.length > 0 ? vec : undefined
+    })
   }
 
   return storeSearch(
     projectPath,
     query,
-    queryVector,
+    queryVector && { queryVector, embeddingSpace: embeddingSpaceFor(protocol, model) },
     topK,
-    embeddingSpaceFor(protocol, model),
     excludedCorpusKinds,
   )
 }
 
-/**
- * 列出已导入文档
- */
 export function listDocuments(projectPath: string) {
   return ensureMigration(projectPath).then(() => storeListDocuments(projectPath))
 }
 
 const copyHash = (content: string) => createHash('sha256').update(content, 'utf8').digest('hex')
 
-/** A legacy chunk-only document has no recoverable full original. */
 export async function readDocumentCopy(docId: string, projectPath: string): Promise<{
   available: boolean; content?: string; contentHash?: string; edited?: boolean; indexStatus: 'current' | 'stale' | 'unavailable'
 }> {
@@ -217,7 +187,6 @@ export async function saveDocumentCopy(docId: string, content: string, expectedC
   })
 }
 
-/** Explicit local FTS rebuild from the latest project copy; no model request. */
 export async function reindexDocumentCopy(docId: string, projectPath: string): Promise<{ success: boolean; docId?: string; chunkCount?: number; error?: string }> {
   await ensureMigration(projectPath)
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
@@ -232,25 +201,16 @@ export async function reindexDocumentCopy(docId: string, projectPath: string): P
   })
 }
 
-/**
- * 删除文档
- */
 export async function removeDocument(docId: string, projectPath: string): Promise<boolean> {
   await ensureMigration(projectPath)
   return removeDocFromStore(projectPath, docId)
 }
 
-/**
- * 清空项目知识库。
- */
 export async function clearKnowledgeBase(projectPath: string): Promise<boolean> {
   await ensureMigration(projectPath)
   return clearKnowledgeStore(projectPath)
 }
 
-/**
- * 获取知识库统计
- */
 export async function getKnowledgeStats(projectPath: string): Promise<{
   documentCount: number
   totalChunks: number
@@ -265,14 +225,6 @@ export async function getKnowledgeStats(projectPath: string): Promise<{
   }
 }
 
-/**
- * 直接将文本字符串内容导入知识库
- * 用于定稿后自动导入、按章推演等无文件场景
- */
-/**
- * 从文件名解析章节元数据
- * 支持格式：第{N}章 {title} xxx.md
- */
 function parseChapterMetaFromFileName(fileName: string): { chapterNumber?: number; chapterTitle?: string } | undefined {
   const match = fileName.match(/^第(\d+)章\s+(.+?)\s+(正文|要点|蓝图)\.md$/)
   if (match) {
@@ -300,13 +252,10 @@ async function importTextInternal(
 
     const docId = randomUUID()
 
-    // 分块
     const embeddingOptions = normalizeEmbeddingOptions(model.embeddingOptions)
     const chunks = chunkText(text, embeddingOptions.chunkSize, embeddingOptions.chunkOverlap)
-    // 解析章节元数据（从文件名提取）
     const chapterMeta = parseChapterMetaFromFileName(fileName)
 
-    // 可选：生成向量
     let vectors: number[][] | undefined
     if (
       hasRequiredApiKey(model)
@@ -330,10 +279,9 @@ async function importTextInternal(
       docId,
       fileName,
       chunks,
-      vectors,
+      vectors ? { vectors, embeddingSpace: embeddingSpaceFor(protocol, model) } : undefined,
       `${KNOWLEDGE_COPY_MARKER}${docId}`,
       { ...(chapterMeta ?? {}), corpusKind: 'project-knowledge' },
-      embeddingSpaceFor(protocol, model),
     )
     if (!result.success) {
       return { success: false, error: result.error }
@@ -558,14 +506,13 @@ async function performReferenceTextImport(
       documentId,
       fileName,
       chunks,
-      vectors,
+      vectors ? { vectors, embeddingSpace: embeddingSpaceFor(protocol, model) } : undefined,
       undefined,
       {
         ...parseChapterMetaFromFileName(fileName),
         corpusKind: 'reference',
         replacementMode: 'stable-id',
       },
-      embeddingSpaceFor(protocol, model),
     )
     if (!result.success) return { success: false, error: result.error }
     try {
@@ -602,7 +549,6 @@ async function performReferenceTextImport(
   }
 }
 
-/** Reference-import-only seam with a stable identity; ordinary/finalized text keeps legacy behavior. */
 export async function importReferenceText(
   text: string,
   fileName: string,
@@ -656,20 +602,15 @@ export async function importReferenceText(
   }
 }
 
-// ===== 向量回填相关 =====
-
-/**
- * 获取缺少向量的块数量
- */
-export async function getVectorlessCount(projectPath: string): Promise<{ count: number }> {
+export async function getVectorlessCount(
+  projectPath: string,
+  protocol: 'openai' | 'gemini',
+  model: EmbeddingModel,
+): Promise<{ count: number }> {
   await ensureMigration(projectPath)
-  return storeGetChunksWithoutVectors(projectPath)
+  return storeGetChunksWithoutVectors(projectPath, embeddingSpaceFor(protocol, model))
 }
 
-/**
- * 批量回填向量（为无向量的块生成 Embedding 并写回）
- * 单次全量加载→生成→写回，避免循环中的 schema 状态问题
- */
 export async function backfillVectors(
   projectPath: string,
   protocol: 'openai' | 'gemini',
@@ -692,9 +633,6 @@ export async function backfillVectors(
       return { success: true, processed: 0, failed: 0 }
     }
 
-    // Do not select a generation from fingerprint/metric alone.  A real
-    // response for one canonical row establishes the only safe dimension for
-    // this operation before any table or registry write may happen.
     const probeVectors = await generateEmbeddings(
       [canonical[0].text],
       protocol,
@@ -771,10 +709,6 @@ export async function backfillVectors(
   }
 }
 
-/**
- * FTS-only 检索（不需要 Embedding 配置）
- * 用于 IPC 层在无 Embedding 模型时直接调用
- */
 export async function searchKnowledgeFTS(
   query: string,
   projectPath: string,
@@ -782,12 +716,5 @@ export async function searchKnowledgeFTS(
   excludedCorpusKinds: readonly KnowledgeCorpusKind[] = [],
 ): Promise<Array<{ text: string; score: number; fileName: string }>> {
   await ensureMigration(projectPath)
-  return storeSearch(
-    projectPath,
-    query,
-    undefined,
-    topK,
-    undefined,
-    excludedCorpusKinds,
-  )
+  return storeSearch(projectPath, query, undefined, topK, excludedCorpusKinds)
 }

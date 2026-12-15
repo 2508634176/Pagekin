@@ -12,7 +12,6 @@ function readValidSecret(secretPath: string): Buffer {
   return secret
 }
 
-/** Application-level HMAC key. The project DB never receives this value. */
 export function loadApplicationImportSourceSecret(): Buffer {
   const secretPath = path.join(app.getPath('userData'), SECRET_FILE_NAME)
   try {

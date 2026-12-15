@@ -1,4 +1,7 @@
-import { app, BrowserWindow, ipcMain, type IpcMainInvokeEvent } from 'electron'
+import { app, BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { handle } from '../ipc/handle'
+import { holdSessionEnd } from '../services/session-end-hold'
+import { forgetUnsavedEditsClaims, settleUnsavedEditsOnClose } from '../services/unsaved-edits-store'
 
 interface WindowCloseGuardState {
   approved: boolean
@@ -24,10 +27,19 @@ export function installWindowCloseGuard(win: BrowserWindow): void {
   const noteQuitRequest = () => { state.quitRequested = true }
   app.on('before-quit', noteQuitRequest)
   win.on('closed', () => app.off('before-quit', noteQuitRequest))
+  const forgetRenderer = () => {
+    state.pendingRequestId = null
+    state.quitRequested = false
+    holdSessionEnd(null)
+    forgetUnsavedEditsClaims(win.webContents)
+  }
+  win.webContents.on('did-navigate', forgetRenderer)
+  win.webContents.on('render-process-gone', forgetRenderer)
   win.on('close', (event) => {
     if (
       state.approved
       || win.webContents.isDestroyed()
+      || win.webContents.isCrashed()
       || win.webContents.isLoadingMainFrame()
     ) return
     event.preventDefault()
@@ -38,13 +50,13 @@ export function installWindowCloseGuard(win: BrowserWindow): void {
 }
 
 export function registerWindowController() {
-  ipcMain.handle('window:minimize', async (event) => {
+  handle('window:minimize', async (event) => {
     const win = getSenderWindow(event)
     win?.minimize()
     return { success: !!win }
   })
 
-  ipcMain.handle('window:toggle-maximize', async (event) => {
+  handle('window:toggle-maximize', async (event) => {
     const win = getSenderWindow(event)
     if (!win) return { success: false }
 
@@ -57,13 +69,18 @@ export function registerWindowController() {
     return { success: true, maximized: win.isMaximized() }
   })
 
-  ipcMain.handle('window:close', async (event) => {
+  handle('window:close', async (event) => {
     const win = getSenderWindow(event)
     win?.close()
     return { success: !!win }
   })
 
-  ipcMain.handle('window:resolve-close', async (event, requestId: unknown, decision: unknown) => {
+  handle('window:hold-session-end', async (_event, reason: string | null) => {
+    holdSessionEnd(reason)
+    return { success: true }
+  })
+
+  handle('window:resolve-close', async (event, requestId: unknown, decision: unknown) => {
     const win = getSenderWindow(event)
     const state = win ? closeGuardStates.get(win) : undefined
     if (
@@ -81,6 +98,7 @@ export function registerWindowController() {
     }
 
     state.approved = true
+    settleUnsavedEditsOnClose(win.webContents)
     if (state.quitRequested) app.quit()
     else win.close()
     return { success: true }

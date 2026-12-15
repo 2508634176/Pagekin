@@ -4,14 +4,12 @@ import {
   sameProjectSessionContext,
 } from '../shared/project-session-context'
 import type { EditorTab } from '../stores/editor-store'
-import { useLocaleStore } from '../stores/locale-store'
+import { currentInterfaceLocale } from '../stores/locale-store'
+import { authorError } from '../i18n/app-errors'
+import { note } from '../shared/failure'
 
 export type FinalizationPublicationStatus = 'pending' | 'published'
 
-/**
- * 定稿输入在用户确认时冻结：后续异步流程只能消费这里的内容与会话，
- * 不允许回读数据库正文来替换编辑器可见内容。
- */
 export interface FinalizationSnapshot {
   tabId: string
   projectPath: string
@@ -33,7 +31,6 @@ export interface FinalizationCompletion {
   publicationStatus: FinalizationPublicationStatus
 }
 
-/** Editor revisions are zero-based; persisted finalization source revisions start at one. */
 export function finalizationContentRevision(editorRevision: number | undefined): number {
   return (editorRevision ?? 0) + 1
 }
@@ -45,13 +42,13 @@ export function captureFinalizationSnapshot(input: {
 }): FinalizationSnapshot {
   const { tab, projectSession, chapterTitle } = input
   if (!tab.projectKey || !sameProjectPathKey(tab.projectKey, projectSession.projectPath)) {
-    throw new Error(useLocaleStore.getState().text('定稿目标不属于当前项目会话', 'This chapter does not belong to the open book session.'))
+    throw authorError(currentInterfaceLocale(), { note: note('定稿目标不属于当前项目会话', 'This chapter does not belong to the open book session.', '定稿の対象は現在のプロジェクトのセッションに属していません。') })
   }
   if (!Number.isInteger(tab.draftId) || tab.draftId === undefined) {
-    throw new Error(useLocaleStore.getState().text('定稿目标缺少草稿身份', 'This chapter tab is not linked to a saved draft.'))
+    throw authorError(currentInterfaceLocale(), { note: note('找不到已保存的草稿，无法定稿。请重新打开草稿再试。', 'This tab is not linked to a saved draft. Reopen the draft and try again.', '保存済みの草稿が見つからないため、定稿できません。草稿を開き直してください。') })
   }
   if (!Number.isInteger(tab.chapterNumber) || tab.chapterNumber === undefined) {
-    throw new Error(useLocaleStore.getState().text('定稿目标缺少章节身份', 'This chapter tab has no chapter number.'))
+    throw authorError(currentInterfaceLocale(), { note: note('这份草稿没有章号，无法定稿。请重新打开草稿再试。', "This draft has no chapter number, so it can't be finalized. Reopen it and try again.", '章番号がないため定稿できません。草稿を開き直してください。') })
   }
 
   const frozenSession = Object.freeze({ ...projectSession })
@@ -67,10 +64,6 @@ export function captureFinalizationSnapshot(input: {
   })
 }
 
-/**
- * 纯 reconciliation seam：只有仍是同一个项目会话、同一草稿、同一修订且正文未变
- * 的 tab 才能被旧完成事件结算为已定稿。否则保留用户后续输入并记录冲突。
- */
 export function reconcileFinalizationCompletion(
   tab: EditorTab,
   snapshot: FinalizationSnapshot,

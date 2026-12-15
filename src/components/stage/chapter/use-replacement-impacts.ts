@@ -1,6 +1,8 @@
+import { ignoreFailure, ignoreFailureSync } from '../../../shared/ignore-failure'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReplacementImpact } from '../../../shared/chapter-reopen'
 import { globalEventBus } from '../../../shared/event-bus'
+import { LatestRequestGate } from '../../../shared/latest-request-gate'
 import type { ProjectSessionContext } from '../../../shared/ipc-channels'
 import { ipc } from '../../../services/ipc-client'
 import { useProjectStore } from '../../../stores/project-store'
@@ -20,9 +22,9 @@ function readSeen(projectId: string): ReadonlySet<string> {
 }
 
 function markSeen(projectId: string, finalizationId: string): void {
-  try {
+  ignoreFailureSync('replacement impact acknowledgement not saved', () => {
     localStorage.setItem(seenKey(projectId), JSON.stringify([...new Set(readSeen(projectId)).add(finalizationId)]))
-  } catch { /* 存不下时提示照旧显示。 */ }
+  })
   seenVersion++
   for (const listener of listeners) listener()
 }
@@ -42,13 +44,14 @@ export function useReplacementImpacts(projectKey: string): {
   const current = session && isProjectSessionPath(session, projectKey) ? session : null
   const sessionKey = current ? `${current.projectId}:${current.leaseId}` : ''
   const [loaded, setLoaded] = useState<{ sessionKey: string; impacts: ReplacementImpact[] }>({ sessionKey: '', impacts: [] })
-  const loadSequence = useRef(0)
+  const impactReads = useRef(new LatestRequestGate())
   useSyncExternalStore(subscribe, () => seenVersion)
 
   const load = useCallback(async (projectSession: ProjectSessionContext) => {
-    const request = ++loadSequence.current
-    const result = await ipc.invokeWithProjectSession(projectSession, 'chapter:replacement-impacts', projectSession.projectPath).catch(() => null)
-    if (request !== loadSequence.current || !isProjectSessionCurrent(projectSession)) return
+    const request = impactReads.current.begin()
+    const result = await ignoreFailure('chapter replacement impacts unavailable', () =>
+      ipc.invokeWithProjectSession(projectSession, 'chapter:replacement-impacts', projectSession.projectPath))
+    if (!impactReads.current.isLatest(request) || !isProjectSessionCurrent(projectSession)) return
     setLoaded({ sessionKey: `${projectSession.projectId}:${projectSession.leaseId}`, impacts: result?.success ? result.impacts : [] })
   }, [])
 
@@ -85,8 +88,8 @@ export function useReplacementImpactPreview(draftId: number, content: string, en
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
     if (!enabled || !projectSession) return
     let cancelled = false
-    void ipc.invokeWithProjectSession(projectSession, 'chapter:replacement-impact-preview', draftId, content, projectSession.projectPath)
-      .catch(() => null)
+    void ignoreFailure('replacement impact preview unavailable', () =>
+      ipc.invokeWithProjectSession(projectSession, 'chapter:replacement-impact-preview', draftId, content, projectSession.projectPath))
       .then(result => {
         if (!cancelled && isProjectSessionCurrent(projectSession)) setPreview({ draftId, content, impact: result?.success ? result.impact : null })
       })

@@ -18,7 +18,7 @@ import {
   ImportRunOrchestrator,
   type ImportRunOrchestratorDependencies,
 } from '../../../src/services/workflows/import-run-orchestrator'
-import { importStagesFor, type ImportRunChapterSnapshot } from '../../../src/shared/import-run'
+import { createImportRunChapterBatchCheckpointId, importStagesFor, type ImportRunChapterSnapshot } from '../../../src/shared/import-run'
 import type { FinalizedDraftImportReceipt } from '../../../src/shared/finalized-draft-import'
 import type { ImportGlobalFactsRequest } from '../../../src/shared/import-global-facts'
 import { countDraftUnits } from '../../../src/shared/draft-units'
@@ -99,6 +99,7 @@ interface Trace {
   blueprintCalls: number[][]
   failSecondBlueprintBatchOnce: boolean
   beforeBlueprintCommit?: () => void
+  blueprintTitle?: (chapter: { number: number; title: string }) => string
 }
 
 function newTrace(): Trace {
@@ -144,7 +145,7 @@ function dependencies(trace: Trace): ImportRunOrchestratorDependencies {
         operationId: `import-blueprints-${run.id}-${chapters[0]!.number}-${chapters.at(-1)!.number}`,
         startChapter: chapters[0]!.number,
         endChapter: chapters.at(-1)!.number,
-        blueprints: chapters.map(item => inferredBlueprint(item.number)),
+        blueprints: chapters.map(item => ({ ...inferredBlueprint(item.number), ...(trace.blueprintTitle ? { title: trace.blueprintTitle(item) } : {}) })),
       }) as BlueprintRangeCommitReceipt
       completeBlueprintCharacterSync(receipt)
     },
@@ -178,7 +179,6 @@ function dependencies(trace: Trace): ImportRunOrchestratorDependencies {
 
 const callbacks = () => ({ log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() })
 
-/** 照导入对话框建的工作流，按运行冻结的阶段表从当前阶段一路跑到完成。 */
 async function runRemainingStages(trace: Trace, owner: string): Promise<void> {
   const orchestrator = new ImportRunOrchestrator(dependencies(trace))
   for (const stage of importStagesFor(ImportRunRepository.get(RUN_ID)!)) {
@@ -272,6 +272,27 @@ describe('勾选反推的作者原稿走完八个阶段', () => {
     })
     expect(BlueprintRepository.getByChapter(2)).toMatchObject({ title: '作者写的第2章蓝图', userGuidance: '作者的微操' })
     expect(BlueprintRepository.getAll().map(item => item.title)).toEqual(['反推蓝图1', '作者写的第2章蓝图', '反推蓝图3'])
+  })
+})
+
+describe('旧版本停在半路的作者原稿反推', () => {
+  it.each(['已准备、没提交', '已提交'] as const)('第 1 章的旧收据%s：继续导入照用存下的章名，后面的章写原章名', async state => {
+    BlueprintRepository.upsert({ ...inferredBlueprint(2), title: '作者写的第2章蓝图' })
+    prepareAuthorRun(true)
+    const trace = { ...newTrace(), failSecondBlueprintBatchOnce: state === '已提交' }
+    if (state === '已准备、没提交') {
+      const commitRange = BlueprintRepository.commitRange.bind(BlueprintRepository)
+      vi.spyOn(BlueprintRepository, 'commitRange').mockImplementationOnce(() => { throw new Error('提交前进程退出') }).mockImplementation(commitRange)
+    }
+    await expect(runRemainingStages(trace, 'renderer-before-upgrade')).rejects.toThrow(state === '已提交' ? '第二批蓝图模型调用失败' : '提交前进程退出')
+    expect(ImportRunRepository.getEffectReceipt(RUN_ID, 'blueprints', createImportRunChapterBatchCheckpointId([CHAPTERS[0]!]))?.state).toBe(state === '已提交' ? 'committed' : 'prepared')
+    closeProjectDatabase()
+    initProjectDatabase(root)
+
+    await runRemainingStages(Object.assign(trace, { blueprintTitle: (chapter: { title: string }) => chapter.title }), 'renderer-after-upgrade')
+
+    expect(ImportRunRepository.get(RUN_ID)).toMatchObject({ status: 'completed' })
+    expect(BlueprintRepository.getAll().map(item => item.title)).toEqual(['反推蓝图1', '作者写的第2章蓝图', CHAPTERS[2]!.title])
   })
 })
 

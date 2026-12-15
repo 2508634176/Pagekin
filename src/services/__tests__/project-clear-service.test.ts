@@ -1,9 +1,10 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 import { clearProjectData } from '../project-clear-service'
 import { ipc } from '../ipc-client'
 import { useDraftStore } from '../../stores/draft-store'
 import { useEditorStore } from '../../stores/editor-store'
+import { useLocaleStore } from '../../stores/locale-store'
 import { useProjectStore } from '../../stores/project-store'
 import { useWorkflowStore } from '../../stores/workflow-store'
 import { setActiveProjectSessionContext } from '../../shared/project-session-context'
@@ -35,7 +36,6 @@ function project(leaseId = projectSession.leaseId, path = projectPath) {
 }
 
 const openProject = vi.fn()
-const refreshFileTree = vi.fn()
 const draftReset = vi.fn()
 const loadAllDrafts = vi.fn()
 const clearTabs = vi.fn()
@@ -47,7 +47,6 @@ vi.mock('../../stores/project-store', () => ({
     getState: vi.fn(() => ({
       currentProject: project(),
       openProject,
-      refreshFileTree,
     })),
   },
 }))
@@ -96,7 +95,6 @@ beforeEach(() => {
   vi.mocked(useProjectStore.getState).mockReturnValue({
     currentProject: project(),
     openProject,
-    refreshFileTree,
   } as never)
   vi.mocked(useDraftStore.getState).mockReturnValue({
     reset: draftReset,
@@ -135,7 +133,6 @@ describe('clearProjectData', () => {
     expect(clearTabs).not.toHaveBeenCalled()
     expect(draftReset).toHaveBeenCalledOnce()
     expect(openProject).not.toHaveBeenCalled()
-    expect(refreshFileTree).toHaveBeenCalledWith(projectPath, undefined, projectSession)
   })
 
   it('清除正文后通知回收站重读：回收站里的章节也一并清掉了（#592）', async () => {
@@ -164,9 +161,9 @@ describe('clearProjectData', () => {
   })
 
   it('surfaces failed clear operations', async () => {
-    vi.mocked(ipc.invokeWithProjectSession).mockResolvedValueOnce({ success: false, error: '数据库忙' } as never)
+    vi.mocked(ipc.invokeWithProjectSession).mockResolvedValueOnce({ success: false, failure: { code: 'PROJECT_CLEAR_FAILED', note: { key: 'error.projectClearFailed' } } } as never)
 
-    await expect(clearProjectData({ generatedText: true }, projectSession)).rejects.toThrow('数据库忙')
+    await expect(clearProjectData({ generatedText: true }, projectSession)).rejects.toThrow('作品内容没有被清除。这次清除没能完成，请再试一次。')
     expect(openProject).not.toHaveBeenCalled()
   })
 
@@ -184,7 +181,13 @@ describe('clearProjectData', () => {
     expect(ipc.invokeWithProjectSession).not.toHaveBeenCalled()
   })
 
-  it('blocks clear when affected tabs have unsaved edits', async () => {
+  it.each([
+    ['zh-CN', '以下内容有未保存修改，请先保存或放弃草稿后再清除：小说配置、角色A'],
+    ['ja-JP', '小说配置、角色A に未保存の変更があります。草稿を保存するか破棄してから消去してください。'],
+  ] as const)('lists unsaved tab names before clearing (%s)', async (locale, expected) => {
+    const original = useLocaleStore.getState()
+    onTestFinished(() => useLocaleStore.setState(original))
+    useLocaleStore.setState({ interfaceLocale: locale, locale: locale === 'ja-JP' ? 'en-US' : 'zh-CN' })
     vi.mocked(useEditorStore.getState).mockReturnValue({
       tabs: [
         { id: 'config', name: '小说配置', type: 'config', projectKey: projectPath, dirty: true },
@@ -195,7 +198,7 @@ describe('clearProjectData', () => {
       closeTab,
     } as never)
 
-    await expect(clearProjectData({ creativeFields: true }, projectSession)).rejects.toThrow('未保存')
+    await expect(clearProjectData({ creativeFields: true }, projectSession)).rejects.toMatchObject({ message: expected })
     expect(ipc.invokeWithProjectSession).not.toHaveBeenCalled()
   })
 
@@ -214,6 +217,25 @@ describe('clearProjectData', () => {
 
     await expect(clearProjectData({ creativeFields: true }, projectSession)).rejects.toThrow(/小说配置/)
     expect(ipc.invokeWithProjectSession).not.toHaveBeenCalled()
+  })
+
+  it('leaves a draft ledger with malformed project entries to the existing recovery path', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    vi.mocked(useEditorStore.getState).mockReturnValue({
+      tabs: [],
+      draftLedgers: {
+        config: JSON.stringify({ version: 1, projects: [null, { projectKey: projectPath, baseValue: {}, draftValue: { genre: 'unsaved' } }] }),
+        'character-editor-drafts': '{"version":1,"projects":',
+      },
+      clearTabs,
+      closeTab,
+    } as never)
+
+    await expect(clearProjectData({ creativeFields: true }, projectSession)).resolves.toEqual({
+      cleared: ['generatedText'],
+    })
+    expect(warn).toHaveBeenCalledWith('[ignored] unreadable draft ledger: character-editor-drafts')
+    warn.mockRestore()
   })
 
   it('ignores hidden drafts from other projects or unselected clear scopes', async () => {
@@ -307,14 +329,12 @@ describe('clearProjectData', () => {
     vi.mocked(useProjectStore.getState).mockReturnValue({
       currentProject: project('lease-b'),
       openProject,
-      refreshFileTree,
     } as never)
     resolveClear!({ success: true, cleared: ['generatedText'] })
     await clearing
 
     expect(draftReset).not.toHaveBeenCalled()
     expect(openProject).not.toHaveBeenCalled()
-    expect(refreshFileTree).not.toHaveBeenCalled()
     expect(closeTab).not.toHaveBeenCalled()
   })
 })

@@ -8,7 +8,6 @@ export interface SchemaProbe {
   readonly fingerprint: string
 }
 
-/** Read-only probe. A familiar version number alone never authorizes writes. */
 export function probeSchema(db: SchemaReader, registry: MigrationRegistry): SchemaProbe {
   const version = db.readUserVersion()
   if (!Number.isInteger(version) || version < 0) throw new SchemaMigrationError('INVALID_SCHEMA_VERSION')
@@ -21,7 +20,6 @@ export function probeSchema(db: SchemaReader, registry: MigrationRegistry): Sche
   return Object.freeze({ version, fingerprint })
 }
 
-/** Separate read-only verification; does not acquire a session or reopen repositories. */
 export function verifySchema(db: SchemaReader, registry: MigrationRegistry, target: number): SchemaProbe {
   const probe = probeSchema(db, registry)
   if (probe.version !== target) throw new SchemaMigrationError('SCHEMA_VERSION_MISMATCH')
@@ -40,16 +38,11 @@ export interface MigrationResult extends SchemaProbe {
   readonly repositoriesOpened: false
 }
 
-/** One transaction per step; a committed preceding step is retained after later failure.
- * Restart re-probes the actual version/fingerprint and never reruns an already committed step.
- * S04 closes source/staging handles and coordinates physical cutover separately.
- */
 export function migrateSchema(
   db: SchemaWriter,
   suppliedRegistry: MigrationRegistry,
   target = LATEST_SCHEMA_VERSION,
 ): MigrationResult {
-  // Revalidate even if a caller constructed an object instead of using the constructor.
   const registry = createMigrationRegistry(suppliedRegistry.implementations, suppliedRegistry.recognizedSchemas)
   if (!Number.isInteger(target) || target < 0 || target > LATEST_SCHEMA_VERSION) {
     throw new SchemaMigrationError('INVALID_TARGET_VERSION')
@@ -58,7 +51,6 @@ export function migrateSchema(
   if (target < current.version) throw new SchemaMigrationError('SCHEMA_DOWNGRADE_REFUSED')
   current = verifySchema(db, registry, current.version)
   const pending = MIGRATION_LANE.filter(step => step.from >= current.version && step.to <= target)
-  // Discover every missing function before the first transaction, never stamp an empty step.
   const installed = pending.map(slot => {
     const implementation = registry.implementations.find(item => item.id === slot.id)
     if (!implementation) throw new SchemaMigrationError('MIGRATION_NOT_INSTALLED')
@@ -76,7 +68,6 @@ export function migrateSchema(
         throw new SchemaMigrationError('SCHEMA_CHANGED_SINCE_PROBE')
       }
       step.migrate(db)
-      // The runner alone owns version advancement; business functions cannot skip the lane.
       if (db.readUserVersion() !== step.from) throw new SchemaMigrationError('MIGRATION_CHANGED_VERSION')
       if (!db.integrityCheck() || !db.foreignKeyCheck() || !step.verify(db)) {
         throw new SchemaMigrationError('MIGRATION_VERIFICATION_FAILED')

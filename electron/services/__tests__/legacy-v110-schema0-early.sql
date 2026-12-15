@@ -1,4 +1,3 @@
--- Exact schema0 DDL from the v1.1.0 old writer binary; no project rows.
 CREATE TABLE blueprints (
       chapter_number INTEGER PRIMARY KEY,
       title TEXT NOT NULL DEFAULT '',

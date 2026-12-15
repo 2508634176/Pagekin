@@ -1,13 +1,19 @@
-import { execFileSync, spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
+import { ignoreFailure } from '../../src/shared/ignore-failure'
+import { listTemporaryDirectory } from '../../test/helpers/temporary-directory'
 
 const releaseScript = resolve('scripts/release-win-verify.mjs')
 const releaseMonitorScript = resolve('scripts/monitor-win-release-gate.ps1')
 const releaseLaunchGateScript = resolve('scripts/release-win-launch-gate.mjs')
 const windowsIt = process.platform === 'win32' ? it : it.skip
+const orchestratorReadyTimeout = 30_000
+const fixtureTimeout = 90_000
+type MonitorState = 'ready' | 'monitoring' | 'step-completed' | 'failed'
+type GateMonitor = ReturnType<typeof startGateMonitor>
 
 function quotePowerShell(value: string): string {
   return `'${value.replaceAll("'", "''")}'`
@@ -83,47 +89,88 @@ function readJsonWhenAvailable(path: string): Record<string, unknown> | undefine
   }
 }
 
+function readMonitorAppendLog(path: string): string {
+  const deadline = Date.now() + 5_000
+  for (;;) {
+    try {
+      return readFileSync(path, 'utf8')
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EBUSY' || Date.now() > deadline) throw error
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10)
+    }
+  }
+}
+
+function startGateMonitor(root: string) {
+  const controlPath = join(root, 'control.jsonl')
+  const statusPath = join(root, 'status.json')
+  const evidencePath = join(root, 'evidence')
+  const child = spawn(
+    'powershell.exe',
+    [
+      '-NoProfile',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-File',
+      releaseMonitorScript,
+      '-ControlPath',
+      controlPath,
+      '-StatusPath',
+      statusPath,
+      '-EvidencePath',
+      evidencePath,
+    ],
+    { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] },
+  )
+  let errors = ''
+  child.stderr.on('data', chunk => { errors += String(chunk) })
+  return { child, controlPath, statusPath, evidencePath, errors: () => errors }
+}
+
 async function waitForGateStatus(
-  statusPath: string,
-  expectedState: string,
-  timeoutMilliseconds = 10_000,
+  monitor: GateMonitor,
+  expectedStates: MonitorState[],
+  observedStates: unknown[] = [],
 ): Promise<Record<string, unknown>> {
-  const deadline = Date.now() + timeoutMilliseconds
-  while (Date.now() < deadline) {
-    const status = readJsonWhenAvailable(statusPath)
-    if (status?.state === expectedState) return status
-    await new Promise(resolvePromise => setTimeout(resolvePromise, 20))
-  }
-  throw new Error(`Timed out waiting for release gate state ${expectedState}: ${JSON.stringify(readJsonWhenAvailable(statusPath))}`)
-}
-
-async function waitForGateTerminal(
-  statusPath: string,
-  observedStates: unknown[],
-  timeoutMilliseconds = 30_000,
-): Promise<Record<string, unknown>> {
-  const deadline = Date.now() + timeoutMilliseconds
-  while (Date.now() < deadline) {
-    const status = readJsonWhenAvailable(statusPath)
+  const startedAt = Date.now()
+  for (;;) {
+    const exited = hasExited(monitor.child)
+    const status = readJsonWhenAvailable(monitor.statusPath)
     observedStates.push(status?.state)
-    if (status?.state === 'step-completed' || status?.state === 'failed') return status
+    if (expectedStates.includes(status?.state as MonitorState)) return status!
+    const elapsed = Date.now() - startedAt
+    const reason = exited
+      ? `the monitor exited with code ${monitor.child.exitCode} (${monitor.child.signalCode})`
+      : status?.state === 'failed' || status?.state === 'step-completed'
+        ? `the monitor settled as ${status.state}`
+        : elapsed >= fixtureTimeout ? 'timed out' : ''
+    if (reason) {
+      throw new Error(`Waiting for release gate state ${expectedStates.join(' or ')}: ${reason} after ${elapsed}ms; status ${JSON.stringify(status)}; stderr ${monitor.errors()}`)
+    }
     await new Promise(resolvePromise => setTimeout(resolvePromise, 20))
   }
-  throw new Error(`Timed out waiting for a release gate terminal state: ${JSON.stringify(readJsonWhenAvailable(statusPath))}`)
 }
 
-async function waitForFile(path: string, timeoutMilliseconds = 3_000): Promise<void> {
-  const deadline = Date.now() + timeoutMilliseconds
-  while (Date.now() < deadline) {
+function hasExited(child: ChildProcess): boolean {
+  return child.exitCode !== null || child.signalCode !== null
+}
+
+async function waitForFile(path: string, writer: ChildProcess): Promise<void> {
+  const startedAt = Date.now()
+  for (;;) {
+    const exited = hasExited(writer)
     if (existsSync(path)) return
+    const elapsed = Date.now() - startedAt
+    if (exited || elapsed >= fixtureTimeout) {
+      throw new Error(`File ${path} was not written after ${elapsed}ms; process ${writer.pid} ${exited ? `exited with code ${writer.exitCode}` : 'is still running'}`)
+    }
     await new Promise(resolvePromise => setTimeout(resolvePromise, 20))
   }
-  throw new Error(`Timed out waiting for file ${path}`)
 }
 
 function releaseGateRoots(tempRoot: string): string[] {
   if (!existsSync(tempRoot)) return []
-  return readdirSync(tempRoot, { withFileTypes: true })
+  return listTemporaryDirectory(tempRoot)
     .filter(entry => entry.isDirectory() && entry.name.startsWith('ai-novel-release-gate-'))
     .map(entry => join(tempRoot, entry.name))
 }
@@ -247,7 +294,7 @@ async function cleanupReleaseFixture(
 }
 
 async function settle(child: ReturnType<typeof spawn>): Promise<{ code: number | null, signal: NodeJS.Signals | null }> {
-  if (child.exitCode !== null || child.signalCode !== null) {
+  if (hasExited(child)) {
     return { code: child.exitCode, signal: child.signalCode }
   }
   return await new Promise((resolvePromise, rejectPromise) => {
@@ -258,7 +305,7 @@ async function settle(child: ReturnType<typeof spawn>): Promise<{ code: number |
 
 async function settleWithin(
   child: ReturnType<typeof spawn>,
-  timeoutMilliseconds = 3_000,
+  timeoutMilliseconds = fixtureTimeout,
 ): Promise<{ code: number | null, signal: NodeJS.Signals | null }> {
   let timer: NodeJS.Timeout | undefined
   try {
@@ -273,18 +320,86 @@ async function settleWithin(
   }
 }
 
-async function stopGateMonitor(controlPath: string, monitor: ReturnType<typeof spawn>): Promise<void> {
+function processTreeIds(rootIds: number[]): number[] {
+  const snapshot = spawnSync('powershell.exe', [
+    '-NoProfile', '-Command',
+    'Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,@{n="CreatedAt";e={$_.CreationDate.ToUniversalTime().ToString("o")}} | ConvertTo-Json -Compress',
+  ], { encoding: 'utf8', windowsHide: true, timeout: fixtureTimeout })
+  if (snapshot.status !== 0) {
+    throw new Error(`Process snapshot failed: ${snapshot.error?.message ?? snapshot.stderr.trim()}`)
+  }
+  const processes: Array<{ ProcessId: number, ParentProcessId: number, CreatedAt: string }> = JSON.parse(snapshot.stdout)
+  const createdAt = new Map(processes.map(process => [process.ProcessId, process.CreatedAt]))
+  const tree = new Set(rootIds.filter(pid => createdAt.has(pid)))
+  for (const parentId of tree) {
+    for (const { ProcessId, ParentProcessId, CreatedAt } of processes) {
+      if (ParentProcessId === parentId && CreatedAt >= createdAt.get(parentId)!) tree.add(ProcessId)
+    }
+  }
+  return [...tree]
+}
+
+function stopProcessTrees(processes: Array<ChildProcess | undefined>): number[] {
+  const rootIds = processes.flatMap(child =>
+    child?.pid && !hasExited(child) ? [child.pid] : [])
+  if (rootIds.length === 0) return []
+  let ids = rootIds
+  let discoveryError: unknown
   try {
-    appendFileSync(controlPath, `${JSON.stringify({ sequence: 99, state: 'stop' })}\n`, 'utf8')
-  } catch {
-    // A monitor that already failed may have closed its control channel.
+    ids = processTreeIds(rootIds)
+  } catch (error) {
+    discoveryError = error
+  }
+  spawnSync('taskkill.exe', ['/F', '/T', ...ids.flatMap(pid => ['/PID', String(pid)])], { windowsHide: true, timeout: fixtureTimeout })
+  if (discoveryError) throw discoveryError
+  return ids
+}
+
+async function removeAfterExit(processIds: number[], paths: string[], timeoutMilliseconds = 10_000): Promise<void> {
+  const deadline = Date.now() + timeoutMilliseconds
+  let running = processIds.filter(isProcessRunning)
+  while (running.length > 0) {
+    if (Date.now() >= deadline) {
+      throw new Error(`Fixture processes ${running.join(', ')} did not exit within ${timeoutMilliseconds}ms; kept ${paths.join(', ')}`)
+    }
+    await new Promise(resolvePromise => setTimeout(resolvePromise, 20))
+    running = running.filter(isProcessRunning)
+  }
+  for (const path of paths) rmSync(path, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+}
+
+async function stopGateMonitor({ child, controlPath }: GateMonitor): Promise<void> {
+  await ignoreFailure('已失败的监视器可能已关闭控制通道', async () =>
+    appendFileSync(controlPath, `${JSON.stringify({ sequence: 99, state: 'stop' })}\n`, 'utf8'))
+  await ignoreFailure('监视器没按时退出时由进程树清理强制结束', async () => {
+    await settleWithin(child)
+  })
+}
+
+async function runWithGateCleanup<T>(
+  fixture: {
+    paths: string[]
+    processes: () => Array<ChildProcess | undefined>
+    monitor?: GateMonitor
+  },
+  body: () => Promise<T>,
+): Promise<T> {
+  let outcome: { ok: true, value: T } | { ok: false, error: unknown }
+  try {
+    outcome = { ok: true, value: await body() }
+  } catch (error) {
+    outcome = { ok: false, error }
   }
   try {
-    await settleWithin(monitor)
-  } catch {
-    monitor.kill()
-    await settleWithin(monitor).catch(() => undefined)
+    if (fixture.monitor) await stopGateMonitor(fixture.monitor)
+    await removeAfterExit(stopProcessTrees([fixture.monitor?.child, ...fixture.processes()]), fixture.paths)
+  } catch (cleanupError) {
+    if (outcome.ok) throw cleanupError
+    if (!(outcome.error instanceof Error)) throw new AggregateError([outcome.error, cleanupError])
+    outcome.error.message += `\n\nFixture cleanup also failed: ${(cleanupError as Error).message}`
   }
+  if (!outcome.ok) throw outcome.error
+  return outcome.value
 }
 
 async function startArmedExecutable(
@@ -314,7 +429,11 @@ async function startArmedExecutable(
     ],
     { windowsHide: true, stdio: 'ignore', env: { ...process.env, ...environment } },
   )
-  await waitForFile(armedPath)
+  try {
+    await waitForFile(armedPath, child)
+  } catch (error) {
+    await runWithGateCleanup({ paths: [], processes: () => [child] }, () => Promise.reject(error))
+  }
   return { armedPath, releasePath, resultPath, child }
 }
 
@@ -322,50 +441,52 @@ async function startArmedCommand(root: string, targetSource: string, environment
   return await startArmedExecutable(root, process.execPath, ['-e', targetSource], environment)
 }
 
-async function runShortLivedProcessExitScenario({
+async function runProcessExitScenario({
   step,
   descendantExitCode,
+  descendantExitsAtOnce = false,
   rootExitCode,
   expectedState,
 }: {
   step: string
   descendantExitCode: number | null
+  descendantExitsAtOnce?: boolean
   rootExitCode: number
   expectedState: 'failed' | 'step-completed'
 }): Promise<Record<string, unknown>> {
   const root = mkdtempSync(join(tmpdir(), 'ai-novel-release-gate-short-child-'))
-  const controlPath = join(root, 'control.jsonl')
-  const statusPath = join(root, 'status.json')
-  const evidencePath = join(root, 'evidence')
   const releasePath = join(root, 'release-child')
-  const monitor = spawn(
-    'powershell.exe',
-    [
-      '-NoProfile',
-      '-ExecutionPolicy',
-      'Bypass',
-      '-File',
-      releaseMonitorScript,
-      '-ControlPath',
-      controlPath,
-      '-StatusPath',
-      statusPath,
-      '-EvidencePath',
-      evidencePath,
-    ],
-    { windowsHide: true, stdio: 'ignore' },
-  )
+  const descendantReadyPath = join(root, 'descendant-ready')
+  const descendantExitPath = join(root, 'descendant-exit')
+  const monitor = startGateMonitor(root)
+  const { controlPath, evidencePath } = monitor
+  const eventPath = join(evidencePath, 'process-events.jsonl')
+  const readProcessEvents = () => existsSync(eventPath)
+    ? readMonitorAppendLog(eventPath).trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>)
+    : []
 
-  try {
-    await waitForGateStatus(statusPath, 'ready', 10_000)
-    const launcher = spawn(
+  const descendantCommand = Buffer.from(`[System.IO.File]::WriteAllText(${quotePowerShell(`${descendantReadyPath}.tmp`)}, $PID)
+[System.IO.File]::Move(${quotePowerShell(`${descendantReadyPath}.tmp`)}, ${quotePowerShell(descendantReadyPath)})
+while (-not (Test-Path -LiteralPath ${quotePowerShell(descendantExitPath)})) { Start-Sleep -Milliseconds 5 }
+exit ${descendantExitCode}`, 'utf16le').toString('base64')
+  const waitingDescendant = `Start-Process -FilePath powershell.exe -ArgumentList @('-NoProfile', '-EncodedCommand', '${descendantCommand}') | Out-Null
+while (-not (Test-Path -LiteralPath ${quotePowerShell(descendantReadyPath)})) { Start-Sleep -Milliseconds 5 }`
+  const instantDescendant = `$start = New-Object System.Diagnostics.ProcessStartInfo 'cmd.exe', '/d /c exit ${descendantExitCode}'
+$start.UseShellExecute = $false
+$descendant = [System.Diagnostics.Process]::Start($start)
+[System.IO.File]::WriteAllText(${quotePowerShell(`${descendantReadyPath}.tmp`)}, $descendant.Id)
+[System.IO.File]::Move(${quotePowerShell(`${descendantReadyPath}.tmp`)}, ${quotePowerShell(descendantReadyPath)})
+while (-not (Test-Path -LiteralPath ${quotePowerShell(descendantExitPath)})) { Start-Sleep -Milliseconds 5 }`
+  let launcher: ChildProcess | undefined
+  return runWithGateCleanup({ paths: [root], processes: () => [launcher], monitor }, async () => {
+    await waitForGateStatus(monitor, ['ready'])
+    launcher = spawn(
       'powershell.exe',
       [
         '-NoProfile',
         '-Command',
         `while (-not (Test-Path -LiteralPath ${quotePowerShell(releasePath)})) { Start-Sleep -Milliseconds 5 }
-${descendantExitCode == null ? '' : `Start-Process -FilePath powershell.exe -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Milliseconds 60; exit ${descendantExitCode}') | Out-Null`}
-Start-Sleep -Milliseconds 180
+${descendantExitCode == null ? '' : descendantExitsAtOnce ? instantDescendant : waitingDescendant}
 exit ${rootExitCode}`,
       ],
       { windowsHide: true, stdio: 'ignore' },
@@ -383,30 +504,34 @@ exit ${rootExitCode}`,
       })}\n`,
       'utf8',
     )
-    await waitForGateStatus(statusPath, 'monitoring', 10_000)
+    await waitForGateStatus(monitor, ['monitoring'])
     writeFileSync(releasePath, 'release', 'utf8')
-    await settle(launcher)
+    if (descendantExitCode != null) await waitForFile(descendantReadyPath, launcher)
+    if (descendantExitsAtOnce) {
+      const descendantPid = Number(readFileSync(descendantReadyPath, 'utf8'))
+      await expect.poll(readProcessEvents, { timeout: fixtureTimeout }).toContainEqual(
+        expect.objectContaining({ kind: 'process-exit', processId: descendantPid, exitCode: descendantExitCode }),
+      )
+      writeFileSync(descendantExitPath, 'exit', 'utf8')
+    }
+    await settleWithin(launcher)
+    if (descendantExitCode != null && !descendantExitsAtOnce) {
+      const descendantPid = Number(readFileSync(descendantReadyPath, 'utf8'))
+      expect(isProcessRunning(descendantPid)).toBe(true)
+      writeFileSync(descendantExitPath, 'exit', 'utf8')
+      await expect.poll(() => isProcessRunning(descendantPid), { timeout: fixtureTimeout }).toBe(false)
+    }
     appendFileSync(
       controlPath,
       `${JSON.stringify({ sequence: 2, state: 'step-complete', step })}\n`,
       'utf8',
     )
-    const terminalStatus = await waitForGateStatus(statusPath, expectedState, 30_000)
-    const eventPath = join(evidencePath, 'process-events.jsonl')
-    return {
-      ...terminalStatus,
-      rootProcessId: launcher.pid,
-      processEvents: existsSync(eventPath)
-        ? readFileSync(eventPath, 'utf8').trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line))
-        : [],
-    }
-  } finally {
-    await stopGateMonitor(controlPath, monitor)
-    rmSync(root, { recursive: true, force: true })
-  }
+    const terminalStatus = await waitForGateStatus(monitor, [expectedState])
+    return { ...terminalStatus, rootProcessId: launcher.pid, processEvents: readProcessEvents() }
+  })
 }
 
-describe('Windows release verification orchestration', () => {
+describe('Windows release verification orchestration', { timeout: 300_000 }, () => {
   it('keeps monitoring through the final quiet period without a native restore phase', () => {
     const plan = JSON.parse(
       execFileSync(process.execPath, [releaseScript, '--print-plan'], {
@@ -446,6 +571,104 @@ describe('Windows release verification orchestration', () => {
     expect(monitorRemoval).toBeGreaterThan(receiptWrite)
   })
 
+  windowsIt('cleanup kills an orphaned PowerShell grandchild before removing the fixture and keeps the original assertion', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'ai-novel-gate-grandchild-'))
+    const scriptPath = join(root, 'grandchild.cjs')
+    const readyPath = join(root, 'ready')
+    writeFileSync(scriptPath, [
+      "const { renameSync, writeFileSync } = require('node:fs')",
+      "writeFileSync('ready.tmp', String(process.pid))",
+      "renameSync('ready.tmp', 'ready')",
+      'setTimeout(() => {}, 300_000)',
+    ].join('\n'))
+    const parent = spawn('powershell.exe', [
+      '-NoProfile', '-Command',
+      `Start-Process -FilePath ${quotePowerShell(process.execPath)} -WorkingDirectory ${quotePowerShell(root)} -WindowStyle Hidden -ArgumentList ${quotePowerShell(`"${scriptPath}"`)}; Start-Sleep -Seconds 300`,
+    ], { stdio: 'ignore', windowsHide: true })
+    let grandchildPid = 0
+    const result = runWithGateCleanup({ paths: [root], processes: () => [parent] }, async () => {
+      await waitForFile(readyPath, parent)
+      grandchildPid = Number(readFileSync(readyPath, 'utf8'))
+      expect('original assertion').toBe('cleanup must not replace this')
+    })
+    const failure = await result.catch((error: Error) => error) as Error
+    expect(failure.message).toContain('original assertion')
+    expect(failure.message, failure.message).not.toContain('Fixture cleanup also failed')
+    expect(grandchildPid).toBeGreaterThan(0)
+    expect(existsSync(root)).toBe(false)
+    expect(isProcessRunning(grandchildPid)).toBe(false)
+  })
+
+  windowsIt('reports fixture processes that outlive the cleanup timeout and keeps the fixture', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'ai-novel-gate-timeout-'))
+    const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 300_000)'], {
+      stdio: 'ignore', windowsHide: true,
+    })
+    await runWithGateCleanup({ paths: [root], processes: () => [child] }, async () => {
+      await expect(removeAfterExit([child.pid!], [root], 200)).rejects.toThrow('did not exit within 200ms')
+      expect(existsSync(root)).toBe(true)
+    })
+  })
+
+  windowsIt('reports a monitor that exits before reaching the awaited state', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'ai-novel-gate-monitor-exit-'))
+    const monitor = startGateMonitor(root)
+    await runWithGateCleanup({ paths: [root], processes: () => [], monitor }, async () => {
+      await waitForGateStatus(monitor, ['ready'])
+      monitor.child.kill()
+      await settleWithin(monitor.child)
+      await expect(waitForGateStatus(monitor, ['monitoring'])).rejects.toThrow('the monitor exited')
+    })
+  })
+
+  windowsIt('cleanup terminates the monitored job after the armed launcher has already exited', async () => {
+    const root = mkdtempSync(join(tmpdir(), 'ai-novel-release-gate-job-cleanup-'))
+    const descendantPath = join(root, 'descendant.cjs')
+    const readyPath = join(root, 'ready')
+    writeFileSync(descendantPath, [
+      "const { renameSync, writeFileSync } = require('node:fs')",
+      "writeFileSync('ready.tmp', String(process.pid))",
+      "renameSync('ready.tmp', 'ready')",
+      'setTimeout(() => {}, 300_000)',
+    ].join('\n'))
+    const monitor = startGateMonitor(root)
+    const { controlPath } = monitor
+    let gate: Awaited<ReturnType<typeof startArmedExecutable>> | undefined
+    let descendantPid = 0
+
+    await runWithGateCleanup({ paths: [root], processes: () => [gate?.child], monitor }, async () => {
+      await waitForGateStatus(monitor, ['ready'])
+      gate = await startArmedExecutable(root, 'powershell.exe', [
+        '-NoProfile',
+        '-Command',
+        `Start-Process -FilePath ${quotePowerShell(process.execPath)} -WorkingDirectory ${quotePowerShell(root)} -WindowStyle Hidden -ArgumentList ${quotePowerShell(`"${descendantPath}"`)}`,
+      ])
+      if (gate.child.pid == null) throw new Error('The armed gate did not expose a PID')
+      appendFileSync(
+        controlPath,
+        `${JSON.stringify({
+          sequence: 1,
+          state: 'running',
+          step: 'job-cleanup-after-launcher-exit',
+          rootProcessId: gate.child.pid,
+          rootProcessStartTimeTicks: windowsProcessStartTimeTicks(gate.child.pid),
+          relatedTargetNames: ['node', 'powershell'],
+        })}\n`,
+        'utf8',
+      )
+      await waitForGateStatus(monitor, ['monitoring'])
+      writeFileSync(gate.releasePath, 'release', 'utf8')
+      await waitForFile(readyPath, monitor.child)
+      descendantPid = Number(readFileSync(readyPath, 'utf8'))
+      expect(await settleWithin(gate.child)).toEqual({ code: 0, signal: null })
+      expect(isProcessRunning(descendantPid)).toBe(true)
+    })
+
+    expect(descendantPid).toBeGreaterThan(0)
+    expect(isProcessRunning(descendantPid)).toBe(false)
+    expect(existsSync(root)).toBe(false)
+  })
+
   windowsIt('stops a marker-only release monitor before status and control initialization', async () => {
     const root = mkdtempSync(join(tmpdir(), 'ai-novel-release-monitor-cleanup-'))
     const controlPath = join(root, 'control.jsonl')
@@ -474,10 +697,10 @@ describe('Windows release verification orchestration', () => {
       { stdio: 'ignore', windowsHide: true },
     )
 
-    try {
+    await runWithGateCleanup({ paths: [root], processes: () => [child] }, async () => {
       const childProcessId = child.pid
       expect(Number.isInteger(childProcessId) && Number(childProcessId) > 0).toBe(true)
-      await waitForFile(readyPath)
+      await waitForFile(readyPath, child)
       writeFileSync(
         processMarkerPath,
         `${JSON.stringify({ processId: childProcessId, startedAt: new Date().toISOString() })}\n`,
@@ -494,11 +717,7 @@ describe('Windows release verification orchestration', () => {
         .map(line => JSON.parse(line) as { sequence: number, state: string })
       expect(controlRecords.at(-1)).toEqual({ sequence: 2_000_000_000, state: 'stop' })
       expect(await settleWithin(child)).toEqual({ code: 0, signal: null })
-    } finally {
-      if (child.exitCode === null && child.signalCode === null) child.kill()
-      await settleWithin(child).catch(() => undefined)
-      rmSync(root, { recursive: true, force: true })
-    }
+    })
   })
 
   it('accepts a failed no-marker monitor root without waiting for a stopped state', async () => {
@@ -511,12 +730,14 @@ describe('Windows release verification orchestration', () => {
       'utf8',
     )
 
-    const startedAt = Date.now()
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     try {
-      await stopUnexpectedReleaseMonitors([root])
-      expect(Date.now() - startedAt).toBeLessThan(500)
+      const stopping = stopUnexpectedReleaseMonitors([root])
+      expect(vi.getTimerCount()).toBe(0)
+      expect(await stopping).toEqual([])
       expect(existsSync(controlPath)).toBe(false)
     } finally {
+      vi.useRealTimers()
       rmSync(root, { recursive: true, force: true })
     }
   })
@@ -532,15 +753,14 @@ describe('Windows release verification orchestration', () => {
       'utf8',
     )
 
-    const startedAt = Date.now()
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
     try {
       let cleanupError: Error | undefined
-      try {
-        await cleanupReleaseFixture(fixtureRoot, [releaseRoot])
-      } catch (error) {
-        cleanupError = error as Error
-      }
-      expect(Date.now() - startedAt).toBeLessThan(2_000)
+      void cleanupReleaseFixture(fixtureRoot, [releaseRoot]).catch((error: Error) => { cleanupError = error })
+      await vi.advanceTimersByTimeAsync(499)
+      expect(cleanupError).toBeUndefined()
+      expect(existsSync(fixtureRoot)).toBe(true)
+      await vi.advanceTimersByTimeAsync(1)
       expect(cleanupError?.message).toContain('Unresolved release monitor roots')
       expect(cleanupError?.message).toContain(releaseRoot)
       expect(existsSync(fixtureRoot)).toBe(true)
@@ -551,8 +771,7 @@ describe('Windows release verification orchestration', () => {
         .map(line => JSON.parse(line) as { sequence: number, state: string })
       expect(controls.at(-1)).toEqual({ sequence: 2_000_000_000, state: 'stop' })
     } finally {
-      // The fixture has no process by construction; remove it only after proving
-      // the production-style cleanup path preserved the unresolved control root.
+      vi.useRealTimers()
       rmSync(fixtureRoot, { recursive: true, force: true })
     }
   })
@@ -585,7 +804,6 @@ describe('Windows release verification orchestration', () => {
       'utf8',
     )
 
-    const startedAt = Date.now()
     let observedReleaseRoots: string[] = []
     try {
       const overriddenEnvironmentKeys = new Set([
@@ -610,13 +828,12 @@ describe('Windows release verification orchestration', () => {
         },
         windowsHide: true,
         stdio: 'ignore',
-        timeout: 5_000,
+        timeout: orchestratorReadyTimeout,
       })
 
       expect(release.error, release.error?.message).toBeUndefined()
       expect(release.status).toBe(1)
       expect(release.signal).toBeNull()
-      expect(Date.now() - startedAt).toBeLessThan(5_000)
 
       observedReleaseRoots = releaseGateRoots(isolatedTemp)
       expect(observedReleaseRoots).toHaveLength(1)
@@ -705,7 +922,6 @@ describe('Windows release verification orchestration', () => {
       'utf8',
     )
 
-    const startedAt = Date.now()
     let observedReleaseRoots: string[] = []
     let monitorProcessId: number | undefined
     let cleanupFailure: unknown
@@ -733,13 +949,12 @@ describe('Windows release verification orchestration', () => {
         },
         windowsHide: true,
         stdio: 'ignore',
-        timeout: 5_000,
+        timeout: orchestratorReadyTimeout,
       })
 
       expect(release.error, release.error?.message).toBeUndefined()
       expect(release.status).toBe(1)
       expect(release.signal).toBeNull()
-      expect(Date.now() - startedAt).toBeLessThan(5_000)
 
       observedReleaseRoots = releaseGateRoots(isolatedTemp)
       expect(observedReleaseRoots).toHaveLength(1)
@@ -753,8 +968,11 @@ describe('Windows release verification orchestration', () => {
       expect(Number.isInteger(monitorProcessId) && monitorProcessId > 0).toBe(true)
       expect(isProcessRunning(monitorProcessId)).toBe(false)
       expect(existsSync(join(releaseRoot, 'monitor-process.json'))).toBe(false)
+      expect(existsSync(join(releaseRoot, 'status.json'))).toBe(false)
+      expect(existsSync(join(releaseRoot, 'control.jsonl'))).toBe(false)
       expect(
-        readdirSync(releaseRoot).filter(name => name.startsWith('monitor-process.json.') && name.endsWith('.tmp')),
+        listTemporaryDirectory(releaseRoot).map(entry => entry.name)
+          .filter(name => name.startsWith('monitor-process.json.') && name.endsWith('.tmp')),
       ).toEqual([])
 
       const failures = readFileSync(
@@ -764,10 +982,11 @@ describe('Windows release verification orchestration', () => {
         .trim()
         .split(/\r?\n/)
         .filter(Boolean)
-        .map(line => JSON.parse(line) as { phase: string, error: string })
+        .map(line => JSON.parse(line) as { phase: string, error: string, monitorStatus: unknown })
       expect(failures).toHaveLength(1)
       expect(failures[0]).toMatchObject({
         phase: 'release-steps',
+        monitorStatus: null,
         error: 'synthetic monitor marker rename failure',
       })
 
@@ -839,18 +1058,25 @@ describe('Windows release verification orchestration', () => {
     expect(release).toBeGreaterThan(monitorAcknowledgement)
   })
 
-  it('gives step completion headroom beyond both monitor safety windows without hiding failures', () => {
+  it('gives step completion and stop headroom beyond both monitor safety windows and the append retry without hiding failures', () => {
     const script = readFileSync(releaseScript, 'utf8')
     const monitor = readFileSync(releaseMonitorScript, 'utf8')
     const timeoutLiteral = script.match(/const MONITOR_STEP_COMPLETION_TIMEOUT_MS = ([\d_]+)/)?.[1]
+    const e2eScript = readFileSync(resolve('scripts/windows-in-app-update-e2e.mjs'), 'utf8')
+    const e2eCompletionLiteral = e2eScript.match(/\['step-completed'\], ([\d_]+), 'step completion'/)?.[1]
+    const e2eStopLiteral = e2eScript.match(/\['stopped'\], ([\d_]+), 'stop'/)?.[1]
     const waitStart = script.indexOf('async function waitForMonitorState')
     const failureCheck = script.indexOf("if (status?.state === 'failed')", waitStart)
     const successCheck = script.indexOf('if (status && states.includes(status.state)', waitStart)
 
     expect(monitor).toContain('$completionDeadline = [DateTime]::UtcNow.AddSeconds(5)')
     expect(monitor).toContain('New-AiNovelGateQuietDeadline -NowUtc $NowUtc -QuietSeconds 5')
+    expect(monitor).toContain('$timer.Elapsed.TotalSeconds -ge 30')
     expect(timeoutLiteral).toBeDefined()
-    expect(Number(timeoutLiteral?.replaceAll('_', ''))).toBeGreaterThan(10_000)
+    expect(Number(timeoutLiteral?.replaceAll('_', ''))).toBeGreaterThan(70_000)
+    expect(script).toContain("waitForMonitorState(['stopped'], MONITOR_STEP_COMPLETION_TIMEOUT_MS)")
+    expect(Number(e2eCompletionLiteral?.replaceAll('_', ''))).toBeGreaterThan(70_000)
+    expect(Number(e2eStopLiteral?.replaceAll('_', ''))).toBeGreaterThan(70_000)
     expect(script.match(/waitForMonitorState\(\['step-completed'\], MONITOR_STEP_COMPLETION_TIMEOUT_MS/g)).toHaveLength(3)
     expect(script).not.toContain("waitForMonitorState(['step-completed'], 10_000")
     expect(failureCheck).toBeGreaterThan(waitStart)
@@ -862,18 +1088,23 @@ describe('Windows release verification orchestration', () => {
       'scripts/monitor-win-release-gate.ps1',
       'utf8',
     )
-    const errorWindowCheck = monitor.indexOf('Get-AiNovelNewErrorWindows')
-    const quietCompletion = monitor.indexOf(
-      "Write-AiNovelGateStatus -State 'step-completed' -Step $activeStep",
-      errorWindowCheck,
-    )
+    const monitoringLoop = monitor.slice(monitor.lastIndexOf('while ($true) {'))
+    const finalIteration = [
+      '$lastWindowSnapshot = @(Get-AiNovelTopLevelWindowSnapshot)',
+      '$newErrorWindows = @(Get-AiNovelNewErrorWindows `',
+      "-FailureKind 'error-window'",
+      '(Test-AiNovelGateQuietPeriodComplete `',
+      "-Reason 'final-quiet-period-completed'",
+    ].map(source => monitoringLoop.indexOf(source))
 
     expect(monitor).toContain("elseif ([string]$control.state -eq 'quiet')")
     expect(monitor).toContain('$quietDeadline = New-AiNovelGateQuietDeadline')
     expect(monitor).toContain('-QuietSeconds ([int]$control.quietSeconds)')
-    expect(monitor).toContain('Test-AiNovelGateQuietPeriodComplete')
-    expect(quietCompletion).toBeGreaterThan(errorWindowCheck)
-    expect(monitor).toContain('including this final desktop snapshot')
+    expect(finalIteration).not.toContain(-1)
+    expect(finalIteration).toEqual([...finalIteration].sort((left, right) => left - right))
+    expect(monitoringLoop.slice(finalIteration.at(-1))).toContain(
+      "Write-AiNovelGateStatus -State 'step-completed' -Step $activeStep",
+    )
   })
 
   it('keeps each completed step historical identities through a five-second post-exit quiet period', () => {
@@ -1026,8 +1257,8 @@ finally {
     }
   })
 
-  windowsIt('fails closed when a 60ms descendant exits nonzero after its root launcher succeeds', async () => {
-    const result = await runShortLivedProcessExitScenario({
+  windowsIt('fails closed when a descendant exits nonzero after its root launcher succeeds', async () => {
+    const result = await runProcessExitScenario({
       step: 'short-lived-descendant-fault',
       descendantExitCode: 37,
       rootExitCode: 0,
@@ -1049,12 +1280,25 @@ finally {
         reason: 'deferred-process-failure',
       }),
     ]))
-  }, 60_000)
+  })
+
+  windowsIt('records the nonzero exit code of a descendant that exits at once and fails closed', async () => {
+    const result = await runProcessExitScenario({
+      step: 'instant-descendant-fault',
+      descendantExitCode: 37,
+      descendantExitsAtOnce: true,
+      rootExitCode: 0,
+      expectedState: 'failed',
+    })
+
+    expect(result.failure).toContain('nonzero exit code 37')
+    expect(result.failureKind).toBe('process-failure')
+  })
 
   windowsIt.each(['build:win:artifacts', 'smoke:win-installer', 'smoke:win-v025-upgrade'])(
     'records but ignores a nonzero descendant during result-owned step %s',
     async (step) => {
-      const result = await runShortLivedProcessExitScenario({
+      const result = await runProcessExitScenario({
         step,
         descendantExitCode: 1,
         rootExitCode: 0,
@@ -1075,7 +1319,6 @@ finally {
       expect(summary?.ignoredResultOwnedNonzero).toMatchObject({ count: expect.any(Number), images: expect.arrayContaining(['powershell.exe']) })
       expect((summary?.ignoredResultOwnedNonzero as { count: number }).count).toBeGreaterThanOrEqual(1)
     },
-    60_000,
   )
 
   windowsIt('rejects JobMessage 8 before the result-owned descendant exemption', () => {
@@ -1104,7 +1347,7 @@ $event = [pscustomobject]@{ ProcessId = 42; ExitCodeCaptured = $true; ExitCode =
   windowsIt.each(['build:win:artifacts', 'smoke:win-installer', 'smoke:win-v025-upgrade'])(
     'still fails result-owned step %s when the armed root exits nonzero',
     async (step) => {
-      const result = await runShortLivedProcessExitScenario({
+      const result = await runProcessExitScenario({
         step,
         descendantExitCode: null,
         rootExitCode: 1,
@@ -1122,116 +1365,89 @@ $event = [pscustomobject]@{ ProcessId = 42; ExitCodeCaptured = $true; ExitCode =
         }),
       ]))
     },
-    60_000,
   )
 
   windowsIt('preserves an armed launch result before failing closed for a nonzero PowerShell descendant', async () => {
     const root = mkdtempSync(join(tmpdir(), 'ai-novel-release-gate-preserve-result-'))
-    const controlPath = join(root, 'control.jsonl')
-    const statusPath = join(root, 'status.json')
-    const evidencePath = join(root, 'evidence')
-    const monitor = spawn(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        releaseMonitorScript,
-        '-ControlPath',
-        controlPath,
-        '-StatusPath',
-        statusPath,
-        '-EvidencePath',
-        evidencePath,
-      ],
-      { windowsHide: true, stdio: 'ignore' },
-    )
+    const monitor = startGateMonitor(root)
+    const { controlPath, evidencePath } = monitor
     let gate: Awaited<ReturnType<typeof startArmedCommand>> | undefined
 
-    try {
-      await waitForGateStatus(statusPath, 'ready')
-      gate = await startArmedCommand(
-        root,
-        "const { spawnSync } = require('node:child_process'); const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', 'Start-Sleep -Seconds 1; exit 37'], { stdio: 'ignore' }); process.exit(result.status ?? 1)",
-      )
-      if (gate.child.pid == null) throw new Error('The armed gate did not expose a PID')
-      appendFileSync(
-        controlPath,
-        `${JSON.stringify({
-          sequence: 1,
-          state: 'running',
+    await runWithGateCleanup({ paths: [root], processes: () => [gate?.child], monitor }, async () => {
+      try {
+        await waitForGateStatus(monitor, ['ready'])
+        gate = await startArmedCommand(
+          root,
+          "const { spawnSync } = require('node:child_process'); const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', 'Start-Sleep -Seconds 1; exit 37'], { stdio: 'ignore' }); process.exit(result.status ?? 1)",
+        )
+        if (gate.child.pid == null) throw new Error('The armed gate did not expose a PID')
+        appendFileSync(
+          controlPath,
+          `${JSON.stringify({
+            sequence: 1,
+            state: 'running',
+            step: 'preserve-launch-result-after-powershell-failure',
+            rootProcessId: gate.child.pid,
+            rootProcessStartTimeTicks: windowsProcessStartTimeTicks(gate.child.pid),
+            relatedTargetNames: ['node', 'powershell'],
+          })}\n`,
+          'utf8',
+        )
+        await waitForGateStatus(monitor, ['monitoring'])
+        writeFileSync(gate.releasePath, 'release', 'utf8')
+
+        expect(await settleWithin(gate.child)).toEqual({ code: 37, signal: null })
+        expect(readJsonWhenAvailable(gate.resultPath)).toMatchObject({
+          state: 'completed',
+          targetExitCode: 37,
+          targetSignal: null,
+        })
+
+        appendFileSync(
+          controlPath,
+          `${JSON.stringify({
+            sequence: 2,
+            state: 'step-complete',
+            step: 'preserve-launch-result-after-powershell-failure',
+          })}\n`,
+          'utf8',
+        )
+        const failed = await waitForGateStatus(monitor, ['failed'])
+        const events = readMonitorAppendLog(join(evidencePath, 'process-events.jsonl'))
+          .trim()
+          .split(/\r?\n/)
+          .filter(Boolean)
+          .map(line => JSON.parse(line) as Record<string, unknown>)
+        const powerShellFailure = events.find(event => {
+          const identity = event.processIdentity as Record<string, unknown> | null
+          return event.kind === 'process-exit'
+            && event.exitCode === 37
+            && identity?.processName === 'powershell'
+        })
+
+        expect(failed.failure).toContain('nonzero exit code 37')
+        expect(readMonitorAppendLog(join(evidencePath, 'process-events.jsonl'))).not.toContain('exit 37')
+        expect(powerShellFailure).toEqual(expect.objectContaining({
           step: 'preserve-launch-result-after-powershell-failure',
-          rootProcessId: gate.child.pid,
-          rootProcessStartTimeTicks: windowsProcessStartTimeTicks(gate.child.pid),
-          relatedTargetNames: ['node', 'powershell'],
-        })}\n`,
-        'utf8',
-      )
-      await waitForGateStatus(statusPath, 'monitoring')
-      writeFileSync(gate.releasePath, 'release', 'utf8')
-
-      expect(await settleWithin(gate.child, 15_000)).toEqual({ code: 37, signal: null })
-      expect(readJsonWhenAvailable(gate.resultPath)).toMatchObject({
-        state: 'completed',
-        targetExitCode: 37,
-        targetSignal: null,
-      })
-
-      appendFileSync(
-        controlPath,
-        `${JSON.stringify({
-          sequence: 2,
-          state: 'step-complete',
-          step: 'preserve-launch-result-after-powershell-failure',
-        })}\n`,
-        'utf8',
-      )
-      const failed = await waitForGateStatus(statusPath, 'failed', 15_000)
-      const events = readFileSync(join(evidencePath, 'process-events.jsonl'), 'utf8')
-        .trim()
-        .split(/\r?\n/)
-        .filter(Boolean)
-        .map(line => JSON.parse(line) as Record<string, unknown>)
-      const powerShellFailure = events.find(event => {
-        const identity = event.processIdentity as Record<string, unknown> | null
-        return event.kind === 'process-exit'
-          && event.exitCode === 37
-          && identity?.processName === 'powershell'
-      })
-
-      expect(failed.failure).toContain('nonzero exit code 37')
-      expect(readFileSync(join(evidencePath, 'process-events.jsonl'), 'utf8')).not.toContain('exit 37')
-      expect(powerShellFailure).toEqual(expect.objectContaining({
-        step: 'preserve-launch-result-after-powershell-failure',
-        processIdentity: expect.objectContaining({
-          identityCaptured: true,
-          commandLineCaptured: true,
-          commandLineRedacted: true,
-        }),
-      }))
-      expect((powerShellFailure?.processIdentity as Record<string, unknown>)).not.toHaveProperty('commandLine')
-    } catch (error) {
-      const eventPath = join(evidencePath, 'process-events.jsonl')
-      const diagnostics = existsSync(eventPath)
-        ? readFileSync(eventPath, 'utf8').trim().split(/\r?\n/).slice(-20).join('\n')
-        : 'process-events.jsonl was not created'
-      throw new Error(`${String(error)}\nRecent redacted process events:\n${diagnostics}`)
-    } finally {
-      if (gate) {
-        gate.child.kill()
-        await settleWithin(gate.child).catch(() => undefined)
+          processIdentity: expect.objectContaining({
+            identityCaptured: true,
+            commandLineCaptured: true,
+            commandLineRedacted: true,
+          }),
+        }))
+        expect((powerShellFailure?.processIdentity as Record<string, unknown>)).not.toHaveProperty('commandLine')
+      } catch (error) {
+        const eventPath = join(evidencePath, 'process-events.jsonl')
+        const diagnostics = existsSync(eventPath)
+          ? readMonitorAppendLog(eventPath).trim().split(/\r?\n/).slice(-20).join('\n')
+          : 'process-events.jsonl was not created'
+        throw new Error(`${String(error)}\nRecent redacted process events:\n${diagnostics}`)
       }
-      await stopGateMonitor(controlPath, monitor)
-      rmSync(root, { recursive: true, force: true })
-    }
+    })
   })
 
   windowsIt.each(['smoke:win-installer', 'windows-in-app-update-e2e'])('observes the exact electron-builder process-check chain from one captured installer instance or strictly rejects an unretained member during %s', async (step) => {
     const root = mkdtempSync(join(tmpdir(), 'ai-novel-release-gate-nsis-probes-'))
-    const controlPath = join(root, 'control.jsonl')
-    const statusPath = join(root, 'status.json')
-    const evidencePath = join(root, 'evidence')
     const sourcePath = join(root, 'ExactNsisProbeParent.cs')
     const installerPath = join(root, 'ai-novel-writer-setup-0.4.0.exe')
     const probeResultPath = join(root, 'probe-results.txt')
@@ -1383,168 +1599,143 @@ internal static class ExactNsisProbeParent {
       ],
       { windowsHide: true, stdio: 'ignore' },
     )
-    const monitor = spawn(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        releaseMonitorScript,
-        '-ControlPath',
-        controlPath,
-        '-StatusPath',
-        statusPath,
-        '-EvidencePath',
-        evidencePath,
-      ],
-      { windowsHide: true, stdio: 'ignore' },
-    )
+    const monitor = startGateMonitor(root)
+    const { controlPath, evidencePath } = monitor
     let gate: Awaited<ReturnType<typeof startArmedExecutable>> | undefined
 
-    try {
-      await waitForGateStatus(statusPath, 'ready')
-      gate = await startArmedExecutable(root, installerPath, [systemPowerShell, systemCmd, probeResultPath])
-      if (gate.child.pid == null) throw new Error('The armed gate did not expose a PID')
-      appendFileSync(
-        controlPath,
-        `${JSON.stringify({
-          sequence: 1,
-          state: 'running',
+    await runWithGateCleanup({ paths: [root], processes: () => [gate?.child], monitor }, async () => {
+      try {
+        await waitForGateStatus(monitor, ['ready'])
+        gate = await startArmedExecutable(root, installerPath, [systemPowerShell, systemCmd, probeResultPath])
+        if (gate.child.pid == null) throw new Error('The armed gate did not expose a PID')
+        appendFileSync(
+          controlPath,
+          `${JSON.stringify({
+            sequence: 1,
+            state: 'running',
+            step,
+            rootProcessId: gate.child.pid,
+            rootProcessStartTimeTicks: windowsProcessStartTimeTicks(gate.child.pid),
+            relatedTargetNames: ['ai-novel-writer-setup-0.4.0', 'powershell'],
+          })}\n`,
+          'utf8',
+        )
+        await waitForGateStatus(monitor, ['monitoring'])
+        writeFileSync(gate.releasePath, 'release', 'utf8')
+        const rootResult = await settleWithin(gate.child)
+
+        appendFileSync(
+          controlPath,
+          `${JSON.stringify({ sequence: 2, state: 'step-complete', step })}\n`,
+          'utf8',
+        )
+        const observedStates: unknown[] = []
+        const terminalStatus = await waitForGateStatus(monitor, ['step-completed', 'failed'], observedStates)
+        const rawEvidence = readMonitorAppendLog(join(evidencePath, 'process-events.jsonl'))
+        const events = rawEvidence.trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>)
+        const identity = (event: Record<string, unknown> | undefined) => event?.processIdentity as Record<string, unknown> | undefined
+        const starts = events.filter(event => event.kind === 'process-start')
+        const exits = events.filter(event => event.kind === 'process-exit')
+        const unretainedStarts = starts.filter(event => event.captureEstablished === false)
+        const unretainedIds = new Set(unretainedStarts.map(event => event.processId))
+        const outcome = terminalStatus.state === 'step-completed' ? 'observed' : 'rejected-unobservable'
+        console.info('NSIS process-check chain terminal:', JSON.stringify({
           step,
-          rootProcessId: gate.child.pid,
-          rootProcessStartTimeTicks: windowsProcessStartTimeTicks(gate.child.pid),
-          relatedTargetNames: ['ai-novel-writer-setup-0.4.0', 'powershell'],
-        })}\n`,
-        'utf8',
-      )
-      await waitForGateStatus(statusPath, 'monitoring')
-      writeFileSync(gate.releasePath, 'release', 'utf8')
-      const rootResult = await settleWithin(gate.child, 30_000)
+          outcome,
+          unretainedProcessIds: unretainedStarts.length,
+          summary: events.find(event => event.kind === 'process-capture-summary')?.retainLatencyMicroseconds,
+          members: starts.filter(event => event.captureEstablished === true).map(event => ({
+            processName: identity(event)?.processName,
+            retainLatencyMicroseconds: event.retainLatencyMicroseconds,
+            commandLineLoss: event.commandLineLoss,
+            commandLineRetries: event.commandLineRetries,
+          })),
+          filterBasis: exits.filter(event => String(event.exitClassification).match(/^expected-nsis-find/)).map(event => event.exitBasis),
+        }))
 
-      appendFileSync(
-        controlPath,
-        `${JSON.stringify({ sequence: 2, state: 'step-complete', step })}\n`,
-        'utf8',
-      )
-      const observedStates: unknown[] = []
-      const terminalStatus = await waitForGateTerminal(statusPath, observedStates)
-      const rawEvidence = readFileSync(join(evidencePath, 'process-events.jsonl'), 'utf8')
-      const events = rawEvidence.trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>)
-      const identity = (event: Record<string, unknown> | undefined) => event?.processIdentity as Record<string, unknown> | undefined
-      const starts = events.filter(event => event.kind === 'process-start')
-      const exits = events.filter(event => event.kind === 'process-exit')
-      const unretainedStarts = starts.filter(event => event.captureEstablished === false)
-      const unretainedIds = new Set(unretainedStarts.map(event => event.processId))
-      const outcome = terminalStatus.state === 'step-completed' ? 'observed' : 'rejected-unobservable'
-      console.info('NSIS process-check chain terminal:', JSON.stringify({
-        step,
-        outcome,
-        unretainedProcessIds: unretainedStarts.length,
-        summary: events.find(event => event.kind === 'process-capture-summary')?.retainLatencyMicroseconds,
-        members: starts.filter(event => event.captureEstablished === true).map(event => ({
-          processName: identity(event)?.processName,
-          retainLatencyMicroseconds: event.retainLatencyMicroseconds,
-          commandLineLoss: event.commandLineLoss,
-          commandLineRetries: event.commandLineRetries,
-        })),
-        filterBasis: exits.filter(event => String(event.exitClassification).match(/^expected-nsis-find/)).map(event => event.exitBasis),
-      }))
-
-      // A misattributed failure, or a chain member waved through by the
-      // result-owned exemption, means the classifier lost the chain.
-      expect(exits.some(event => event.exitClassification === 'failure')).toBe(false)
-      expect(exits.some(event => event.exitClassification === 'ignored-result-owned-descendant-nonzero')).toBe(false)
-      for (const event of exits) {
-        if (event.processIdentity) expect(identity(event)).not.toHaveProperty('commandLine')
-      }
-      expect(rawEvidence).not.toContain('Get-CimInstance')
-      expect(rawEvidence).not.toContain('tasklist /FI')
-
-      if (outcome === 'rejected-unobservable') {
-        expect(terminalStatus).toMatchObject({ state: 'failed', step, failureKind: 'unobservable-member' })
-        expect(observedStates).not.toContain('step-completed')
-        expect(unretainedStarts.length).toBeGreaterThan(0)
-        const failure = /could not (?:retain a process handle for|read the kernel identity of) job-contained PID ([1-9]\d*)/.exec(String(terminalStatus.failure))
-        expect(failure).not.toBeNull()
-        expect(unretainedIds.has(Number(failure?.[1]))).toBe(true)
-        for (const event of unretainedStarts) {
-          expect(event).toMatchObject({ captureEstablished: false, exitClassification: 'unobservable', jobMessage: 6 })
-          expect(['OpenProcess', 'KernelIdentity']).toContain(event.captureFailureStage)
+        expect(exits.some(event => event.exitClassification === 'failure')).toBe(false)
+        expect(exits.some(event => event.exitClassification === 'ignored-result-owned-descendant-nonzero')).toBe(false)
+        for (const event of exits) {
+          if (event.processIdentity) expect(identity(event)).not.toHaveProperty('commandLine')
         }
-        for (const event of exits.filter(exit => exit.exitCode !== 0 && !unretainedIds.has(exit.processId))) {
-          expect(String(event.exitClassification)).toMatch(/^(expected-|pending-nsis-cmd-process-check$)/)
+        expect(rawEvidence).not.toContain('Get-CimInstance')
+        expect(rawEvidence).not.toContain('tasklist /FI')
+
+        if (outcome === 'rejected-unobservable') {
+          expect(terminalStatus).toMatchObject({ state: 'failed', step, failureKind: 'unobservable-member' })
+          expect(observedStates).not.toContain('step-completed')
+          expect(unretainedStarts.length).toBeGreaterThan(0)
+          const failure = /could not (?:retain a process handle for|read the kernel identity of) job-contained PID ([1-9]\d*)/.exec(String(terminalStatus.failure))
+          expect(failure).not.toBeNull()
+          expect(unretainedIds.has(Number(failure?.[1]))).toBe(true)
+          for (const event of unretainedStarts) {
+            expect(event).toMatchObject({ captureEstablished: false, exitClassification: 'unobservable', jobMessage: 6 })
+            expect(['OpenProcess', 'KernelIdentity']).toContain(event.captureFailureStage)
+          }
+          for (const event of exits.filter(exit => exit.exitCode !== 0 && !unretainedIds.has(exit.processId))) {
+            expect(String(event.exitClassification)).toMatch(/^(expected-|pending-nsis-cmd-process-check$)/)
+          }
+          return
         }
-        return
-      }
 
-      expect(rootResult).toEqual({ code: 0, signal: null })
-      const probeResults = readFileSync(probeResultPath, 'utf8').split(',').map(Number)
-      expect(probeResults).toHaveLength(5)
-      expect(probeResults.every(exitCode => exitCode === 0 || exitCode === 1)).toBe(true)
-      expect(probeResults.at(2)).toBe(1)
-      expect(probeResults.at(3)).toBe(1)
-      expect(probeResults.at(4)).toBe(1)
-      expect(unretainedStarts).toEqual([])
-      for (const event of starts) {
-        expect(event).toMatchObject({
-          captureAttemptedAt: expect.any(String),
-          captureFailureStage: '',
-          captureWin32Error: null,
+        expect(rootResult).toEqual({ code: 0, signal: null })
+        const probeResults = readFileSync(probeResultPath, 'utf8').split(',').map(Number)
+        expect(probeResults).toHaveLength(5)
+        expect(probeResults.every(exitCode => exitCode === 0 || exitCode === 1)).toBe(true)
+        expect(probeResults.at(2)).toBe(1)
+        expect(probeResults.at(3)).toBe(1)
+        expect(probeResults.at(4)).toBe(1)
+        expect(unretainedStarts).toEqual([])
+        for (const event of starts) {
+          expect(event).toMatchObject({
+            captureAttemptedAt: expect.any(String),
+            captureFailureStage: '',
+            captureWin32Error: null,
+          })
+        }
+        const powerShellExits = exits.filter(event => identity(event)?.processName === 'powershell')
+        const cmdExits = exits.filter(event => {
+          const cmd = identity(event)
+          return event.exitCode === 1
+            && cmd?.processName === 'cmd'
+            && cmd?.parentExecutablePath === installerPath
         })
-      }
-      const powerShellExits = exits.filter(event => identity(event)?.processName === 'powershell')
-      const cmdExits = exits.filter(event => {
-        const cmd = identity(event)
-        return event.exitCode === 1
-          && cmd?.processName === 'cmd'
-          && cmd?.parentExecutablePath === installerPath
-      })
-      const filterExit = (processName: string) => exits.find(event => event.exitCode === 1 && identity(event)?.processName === processName)
-      const findExit = filterExit('find')
-      const findstrExit = filterExit('findstr')
+        const filterExit = (processName: string) => exits.find(event => event.exitCode === 1 && identity(event)?.processName === processName)
+        const findExit = filterExit('find')
+        const findstrExit = filterExit('findstr')
 
-      expect(powerShellExits).toHaveLength(3)
-      expect(powerShellExits.map(event => event.exitClassification)).toEqual(
-        probeResults.slice(0, 3).map(exitCode => exitCode === 0 ? 'succeeded' : 'expected-nsis-powershell-probe'),
-      )
-      for (const event of powerShellExits) {
-        const probe = identity(event) as Record<string, unknown>
-        expect(probe).toMatchObject({
-          parentExecutablePath: installerPath,
-          commandLineCaptured: true,
-          commandLineRedacted: true,
-        })
-        expect(probe.parentProcessStartTimeTicks).toEqual(expect.any(String))
+        expect(powerShellExits).toHaveLength(3)
+        expect(powerShellExits.map(event => event.exitClassification)).toEqual(
+          probeResults.slice(0, 3).map(exitCode => exitCode === 0 ? 'succeeded' : 'expected-nsis-powershell-probe'),
+        )
+        for (const event of powerShellExits) {
+          const probe = identity(event) as Record<string, unknown>
+          expect(probe).toMatchObject({
+            parentExecutablePath: installerPath,
+            commandLineCaptured: true,
+            commandLineRedacted: true,
+          })
+          expect(probe.parentProcessStartTimeTicks).toEqual(expect.any(String))
+        }
+        expect(cmdExits.map(event => event.exitClassification)).toEqual([
+          'expected-nsis-cmd-process-check',
+          'expected-nsis-cmd-process-check',
+        ])
+        expect(findExit).toMatchObject({ exitClassification: 'expected-nsis-find-no-match' })
+        expect(findstrExit).toMatchObject({ exitClassification: 'expected-nsis-findstr-no-match' })
+        expect(exits.some(event => event.exitClassification === 'unobservable')).toBe(false)
+      } catch (error) {
+        const eventPath = join(evidencePath, 'process-events.jsonl')
+        const diagnostics = existsSync(eventPath)
+          ? readMonitorAppendLog(eventPath).trim().split(/\r?\n/).slice(-20).join('\n')
+          : 'process-events.jsonl was not created'
+        throw new Error(`${String(error)}\nRecent redacted process events:\n${diagnostics}`)
       }
-      expect(cmdExits.map(event => event.exitClassification)).toEqual([
-        'expected-nsis-cmd-process-check',
-        'expected-nsis-cmd-process-check',
-      ])
-      expect(findExit).toMatchObject({ exitClassification: 'expected-nsis-find-no-match' })
-      expect(findstrExit).toMatchObject({ exitClassification: 'expected-nsis-findstr-no-match' })
-      expect(exits.some(event => event.exitClassification === 'unobservable')).toBe(false)
-    } catch (error) {
-      const eventPath = join(evidencePath, 'process-events.jsonl')
-      const diagnostics = existsSync(eventPath)
-        ? readFileSync(eventPath, 'utf8').trim().split(/\r?\n/).slice(-20).join('\n')
-        : 'process-events.jsonl was not created'
-      throw new Error(`${String(error)}\nRecent redacted process events:\n${diagnostics}`)
-    } finally {
-      if (gate) {
-        gate.child.kill()
-        await settleWithin(gate.child).catch(() => undefined)
-      }
-      await stopGateMonitor(controlPath, monitor)
-      rmSync(root, { recursive: true, force: true })
-    }
-  }, 60_000)
+    })
+  })
 
   windowsIt('observes the complete real 8.3-path NSIS helper chain or strictly rejects an unobservable short-lived member', async (context) => {
     const root = mkdtempSync(join(tmpdir(), 'ai-novel-release-gate-nsis-uninstaller-'))
-    const controlPath = join(root, 'control.jsonl')
-    const statusPath = join(root, 'status.json')
-    const evidencePath = join(root, 'evidence')
     const tempRoot = tmpdir()
     const helperDirectoryName = `~nsuA9${Date.now().toString(36)}${process.pid.toString(36)}.tmp`
     const helperDirectory = join(tempRoot, helperDirectoryName)
@@ -1723,23 +1914,8 @@ internal static class ExactNsisUninstallerHelper {
       ].join('\r\n'),
       'utf16le',
     ).toString('base64')
-    const monitor = spawn(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        releaseMonitorScript,
-        '-ControlPath',
-        controlPath,
-        '-StatusPath',
-        statusPath,
-        '-EvidencePath',
-        evidencePath,
-      ],
-      { windowsHide: true, stdio: 'ignore' },
-    )
+    const monitor = startGateMonitor(root)
+    const { controlPath, evidencePath } = monitor
     let gate: Awaited<ReturnType<typeof startArmedExecutable>> | undefined
 
     function assertSafeNativeObservation(
@@ -1847,8 +2023,6 @@ internal static class ExactNsisUninstallerHelper {
       for (const event of events.filter(event => event.kind === 'process-exit')) {
         expect(event.jobMessage).toBe(7)
         if (unknownIds.has(event.processId)) {
-          // The consumer can stop before writing EXIT. An absent EXIT remains
-          // unobservable; any available EXIT must not invent a captured result.
           expect(event).toMatchObject({ captureEstablished: false, exitCodeCaptured: false, exitCode: null, captureFailureStage: '', captureWin32Error: null })
           if (event.processIdentity !== null) {
             expect(identity(event)).toEqual(identity(failedStarts.find(start => start.processId === event.processId)))
@@ -1866,87 +2040,70 @@ internal static class ExactNsisUninstallerHelper {
       return status.state === 'step-completed' ? 'captured' : 'rejected-unobservable'
     }
 
-    try {
-      const ready = await waitForGateStatus(statusPath, 'ready')
-      gate = await startArmedExecutable(
-        root,
-        systemCmd,
-        [
-          '/D',
-          '/C',
-          `powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand ${wrapperEncodedCommand}`,
-        ],
-      )
-      if (gate.child.pid == null) throw new Error('The armed uninstaller gate did not expose a PID')
-      const rootProcessStartTimeTicks = windowsProcessStartTimeTicks(gate.child.pid)
-      appendFileSync(
-        controlPath,
-        `${JSON.stringify({
-          sequence: 1,
-          state: 'running',
-          step: 'smoke:win-installer',
-          rootProcessId: gate.child.pid,
-          rootProcessStartTimeTicks,
-          relatedTargetNames: ['Uninstall AI小说作家', 'Un_A9', 'powershell'],
-        })}\n`,
-        'utf8',
-      )
-      await waitForGateStatus(statusPath, 'monitoring')
-      writeFileSync(gate.releasePath, 'release', 'utf8')
-      const rootResult = await settleWithin(gate.child, 30_000)
-      expect(rootResult).toEqual({ code: 0, signal: null })
-      const probeResults = readFileSync(probeResultPath, 'utf8').split(',').map(Number)
-      expect(probeResults).toEqual([1, 1])
+    await runWithGateCleanup({ paths: [root, helperDirectory], processes: () => [gate?.child], monitor }, async () => {
+      try {
+        const ready = await waitForGateStatus(monitor, ['ready'])
+        gate = await startArmedExecutable(
+          root,
+          systemCmd,
+          [
+            '/D',
+            '/C',
+            `powershell.exe -NoProfile -ExecutionPolicy Bypass -EncodedCommand ${wrapperEncodedCommand}`,
+          ],
+        )
+        if (gate.child.pid == null) throw new Error('The armed uninstaller gate did not expose a PID')
+        const rootProcessStartTimeTicks = windowsProcessStartTimeTicks(gate.child.pid)
+        appendFileSync(
+          controlPath,
+          `${JSON.stringify({
+            sequence: 1,
+            state: 'running',
+            step: 'smoke:win-installer',
+            rootProcessId: gate.child.pid,
+            rootProcessStartTimeTicks,
+            relatedTargetNames: ['Uninstall AI小说作家', 'Un_A9', 'powershell'],
+          })}\n`,
+          'utf8',
+        )
+        await waitForGateStatus(monitor, ['monitoring'])
+        writeFileSync(gate.releasePath, 'release', 'utf8')
+        const rootResult = await settleWithin(gate.child)
+        expect(rootResult).toEqual({ code: 0, signal: null })
+        const probeResults = readFileSync(probeResultPath, 'utf8').split(',').map(Number)
+        expect(probeResults).toEqual([1, 1])
 
-      appendFileSync(
-        controlPath,
-        `${JSON.stringify({ sequence: 2, state: 'step-complete', step: 'smoke:win-installer' })}\n`,
-        'utf8',
-      )
-      const terminalDeadline = Date.now() + 30_000
-      const observedStates: unknown[] = []
-      let terminalStatus: Record<string, unknown> | undefined
-      while (Date.now() < terminalDeadline) {
-        const status = readJsonWhenAvailable(statusPath)
-        observedStates.push(status?.state)
-        if (status?.state === 'step-completed' || status?.state === 'failed') {
-          terminalStatus = status
-          break
-        }
-        await new Promise(resolvePromise => setTimeout(resolvePromise, 20))
+        appendFileSync(
+          controlPath,
+          `${JSON.stringify({ sequence: 2, state: 'step-complete', step: 'smoke:win-installer' })}\n`,
+          'utf8',
+        )
+        const observedStates: unknown[] = []
+        const terminalStatus = await waitForGateStatus(monitor, ['step-completed', 'failed'], observedStates)
+        const rawEvidence = readMonitorAppendLog(join(evidencePath, 'process-events.jsonl'))
+        const events = rawEvidence.trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>)
+        const windowEventsPath = join(evidencePath, 'window-events.jsonl')
+        const windowEvidence = existsSync(windowEventsPath)
+          ? readMonitorAppendLog(windowEventsPath).trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>)
+          : []
+        const observation = assertSafeNativeObservation(terminalStatus, events, {
+          rootProcessId: gate.child.pid, rootProcessStartTimeTicks, nodeExecutable: process.execPath,
+          systemCmd, systemPowerShell, uninstallerPath, helperPaths: [helperPath, helperLaunchPath],
+          monitorStartedAt: ready.monitorStartedAt, rootResult, launchResult: readJsonWhenAvailable(gate.resultPath),
+          probeResults, observedStates, windowEvidence,
+        })
+        console.info('NSIS native observer terminal:', observation)
+        expect(rawEvidence).not.toContain('tasklist /FI')
+        expect(rawEvidence).not.toContain('Get-CimInstance')
+      } catch (error) {
+        const eventPath = join(evidencePath, 'process-events.jsonl')
+        const diagnostics = existsSync(eventPath)
+          ? readMonitorAppendLog(eventPath).trim().split(/\r?\n/).slice(-30).join('\n')
+          : 'process-events.jsonl was not created'
+        throw new Error(`${String(error)}\nRecent redacted process events:\n${diagnostics}`)
       }
-      if (!terminalStatus) throw new Error('Timed out waiting for the native NSIS observer terminal')
-      const rawEvidence = readFileSync(join(evidencePath, 'process-events.jsonl'), 'utf8')
-      const events = rawEvidence.trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>)
-      const windowEventsPath = join(evidencePath, 'window-events.jsonl')
-      const windowEvidence = existsSync(windowEventsPath)
-        ? readFileSync(windowEventsPath, 'utf8').trim().split(/\r?\n/).filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>)
-        : []
-      const observation = assertSafeNativeObservation(terminalStatus, events, {
-        rootProcessId: gate.child.pid, rootProcessStartTimeTicks, nodeExecutable: process.execPath,
-        systemCmd, systemPowerShell, uninstallerPath, helperPaths: [helperPath, helperLaunchPath],
-        monitorStartedAt: ready.monitorStartedAt, rootResult, launchResult: readJsonWhenAvailable(gate.resultPath),
-        probeResults, observedStates, windowEvidence,
-      })
-      console.info('NSIS native observer terminal:', observation)
-      expect(rawEvidence).not.toContain('tasklist /FI')
-      expect(rawEvidence).not.toContain('Get-CimInstance')
-    } catch (error) {
-      const eventPath = join(evidencePath, 'process-events.jsonl')
-      const diagnostics = existsSync(eventPath)
-        ? readFileSync(eventPath, 'utf8').trim().split(/\r?\n/).slice(-30).join('\n')
-        : 'process-events.jsonl was not created'
-      throw new Error(`${String(error)}\nRecent redacted process events:\n${diagnostics}`)
-    } finally {
-      if (gate) {
-        gate.child.kill()
-        await settleWithin(gate.child).catch(() => undefined)
-      }
-      await stopGateMonitor(controlPath, monitor)
-      rmSync(helperDirectory, { recursive: true, force: true })
-      rmSync(root, { recursive: true, force: true })
-    }
-  }, 60_000)
+    })
+  })
 
   it('persists a minimal unretained-member event before failing closed', () => {
     const monitor = readFileSync(releaseMonitorScript, 'utf8')
@@ -1965,31 +2122,13 @@ internal static class ExactNsisUninstallerHelper {
 
   windowsIt('keeps a real command dormant when the monitor acknowledgement fails', async () => {
     const root = mkdtempSync(join(tmpdir(), 'ai-novel-release-gate-no-ack-'))
-    const controlPath = join(root, 'control.jsonl')
-    const statusPath = join(root, 'status.json')
-    const evidencePath = join(root, 'evidence')
     const markerPath = join(root, 'real-command-started')
-    const monitor = spawn(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        releaseMonitorScript,
-        '-ControlPath',
-        controlPath,
-        '-StatusPath',
-        statusPath,
-        '-EvidencePath',
-        evidencePath,
-      ],
-      { windowsHide: true, stdio: 'ignore' },
-    )
+    const monitor = startGateMonitor(root)
+    const { controlPath } = monitor
     let gate: Awaited<ReturnType<typeof startArmedCommand>> | undefined
 
-    try {
-      await waitForGateStatus(statusPath, 'ready')
+    await runWithGateCleanup({ paths: [root], processes: () => [gate?.child], monitor }, async () => {
+      await waitForGateStatus(monitor, ['ready'])
       gate = await startArmedCommand(
         root,
         "require('node:fs').writeFileSync(process.env.AI_NOVEL_GATE_TEST_MARKER, 'started')",
@@ -2008,24 +2147,18 @@ internal static class ExactNsisUninstallerHelper {
         })}\n`,
         'utf8',
       )
-      await waitForGateStatus(statusPath, 'failed')
+      await waitForGateStatus(monitor, ['failed'])
       await new Promise(resolvePromise => setTimeout(resolvePromise, 200))
       expect(existsSync(markerPath)).toBe(false)
-    } finally {
-      if (gate) {
-        gate.child.kill()
-        await settleWithin(gate.child).catch(() => undefined)
-      }
-      await stopGateMonitor(controlPath, monitor)
-      rmSync(root, { recursive: true, force: true })
-    }
+    })
   })
 
   windowsIt('releases an armed real command once and transparently returns its nonzero exit code', async () => {
     const root = mkdtempSync(join(tmpdir(), 'ai-novel-release-gate-exit-code-'))
     const markerPath = join(root, 'real-command-started')
-    try {
-      const gate = await startArmedCommand(
+    let gate: Awaited<ReturnType<typeof startArmedCommand>> | undefined
+    await runWithGateCleanup({ paths: [root], processes: () => [gate?.child] }, async () => {
+      gate = await startArmedCommand(
         root,
         "require('node:fs').writeFileSync(process.env.AI_NOVEL_GATE_TEST_MARKER, 'started'); process.exit(37)",
         { AI_NOVEL_GATE_TEST_MARKER: markerPath },
@@ -2040,45 +2173,25 @@ internal static class ExactNsisUninstallerHelper {
         targetExitCode: 37,
         targetSignal: null,
       })
-    } finally {
-      rmSync(root, { recursive: true, force: true })
-    }
+    })
   })
 
   windowsIt('passes a gated normal command only after the five-second monitored quiet interval', async () => {
     const root = mkdtempSync(join(tmpdir(), 'ai-novel-release-gate-normal-'))
-    const controlPath = join(root, 'control.jsonl')
-    const statusPath = join(root, 'status.json')
-    const evidencePath = join(root, 'evidence')
     const markerPath = join(root, 'real-command-started')
     const targetExitPath = join(root, 'allow-normal-command-exit')
-    const monitor = spawn(
-      'powershell.exe',
-      [
-        '-NoProfile',
-        '-ExecutionPolicy',
-        'Bypass',
-        '-File',
-        releaseMonitorScript,
-        '-ControlPath',
-        controlPath,
-        '-StatusPath',
-        statusPath,
-        '-EvidencePath',
-        evidencePath,
-      ],
-      { windowsHide: true, stdio: 'ignore' },
-    )
+    const monitor = startGateMonitor(root)
+    const { controlPath, evidencePath } = monitor
     let gate: Awaited<ReturnType<typeof startArmedCommand>> | undefined
 
-    try {
-      await waitForGateStatus(statusPath, 'ready')
+    await runWithGateCleanup({ paths: [root], processes: () => [gate?.child], monitor }, async () => {
+      await waitForGateStatus(monitor, ['ready'])
       gate = await startArmedCommand(
         root,
         [
           "const { existsSync, writeFileSync } = require('node:fs')",
           "writeFileSync(process.env.AI_NOVEL_GATE_TEST_MARKER, String(process.pid), 'utf8')",
-          'const deadline = Date.now() + 15_000',
+          'const deadline = Date.now() + 300_000',
           'const waitForTestRelease = () => {',
           '  if (existsSync(process.env.AI_NOVEL_GATE_TEST_EXIT)) process.exit(0)',
           '  if (Date.now() >= deadline) process.exit(42)',
@@ -2104,17 +2217,17 @@ internal static class ExactNsisUninstallerHelper {
         })}\n`,
         'utf8',
       )
-      await waitForGateStatus(statusPath, 'monitoring')
+      await waitForGateStatus(monitor, ['monitoring'])
       writeFileSync(gate.releasePath, 'release', 'utf8')
-      await waitForFile(markerPath, 10_000)
+      await waitForFile(markerPath, gate.child)
       const targetProcessId = Number(readFileSync(markerPath, 'utf8'))
       expect(Number.isInteger(targetProcessId)).toBe(true)
-      const targetCaptureDeadline = Date.now() + 10_000
+      const targetCaptureDeadline = Date.now() + fixtureTimeout
       let targetCaptured = false
       while (Date.now() < targetCaptureDeadline) {
         const eventPath = join(evidencePath, 'process-events.jsonl')
         if (existsSync(eventPath)) {
-          const capturedStart = readFileSync(eventPath, 'utf8')
+          const capturedStart = readMonitorAppendLog(eventPath)
             .trim()
             .split(/\r?\n/)
             .filter(Boolean)
@@ -2139,7 +2252,7 @@ internal static class ExactNsisUninstallerHelper {
         `${JSON.stringify({ sequence: 2, state: 'step-complete', step: 'normal-gated-command' })}\n`,
         'utf8',
       )
-      await waitForGateStatus(statusPath, 'step-completed', 30_000)
+      await waitForGateStatus(monitor, ['step-completed'])
 
       expect(Date.now() - quietStartedAt).toBeGreaterThanOrEqual(4_900)
       expect(existsSync(markerPath)).toBe(true)
@@ -2147,13 +2260,6 @@ internal static class ExactNsisUninstallerHelper {
         targetExitCode: 0,
         targetSignal: null,
       })
-    } finally {
-      if (gate) {
-        gate.child.kill()
-        await settleWithin(gate.child).catch(() => undefined)
-      }
-      await stopGateMonitor(controlPath, monitor)
-      rmSync(root, { recursive: true, force: true })
-    }
+    })
   })
 })

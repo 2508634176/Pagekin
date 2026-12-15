@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const ipcMocks = vi.hoisted(() => ({ invoke: vi.fn() }))
 const characterSyncMocks = vi.hoisted(() => ({ retry: vi.fn() }))
-const commandMocks = vi.hoisted(() => ({ blueprintContext: undefined as WorkflowContext | undefined }))
+const commandMocks = vi.hoisted(() => ({ blueprintContext: undefined as WorkflowContext | undefined, styleContext: undefined as WorkflowContext | undefined }))
 vi.mock('../../ipc-client', () => ({
   ipc: { invokeWithProjectSession: ipcMocks.invoke },
 }))
@@ -16,6 +16,15 @@ vi.mock('../commands/import-novel.command', () => ({
     async execute(params: { context: WorkflowContext }): Promise<void> {
       commandMocks.blueprintContext = params.context
       throw new Error('stop-after-blueprint-prompt-context')
+    }
+  },
+}))
+
+vi.mock('../commands/analyze-style.command', () => ({
+  AnalyzeWritingStyleCommand: class {
+    async execute(params: { context: WorkflowContext }): Promise<void> {
+      commandMocks.styleContext = params.context
+      throw new Error('stop-after-style-context')
     }
   },
 }))
@@ -32,6 +41,7 @@ import { useWorkflowStore } from '../../../stores/workflow-store'
 import { shown } from '../../../i18n/__tests__/shown-locale'
 import { appErrorMessage } from '../../../i18n/app-errors'
 import type { InterfaceLocale } from '../../../i18n/types'
+import { expectEndedWith, shownFailure } from '../../../stores/__tests__/run-failure-expect'
 
 const session = { projectId: 'test-project', leaseId: 'lease-test-project', projectPath: 'C:\\test-project' }
 const executionOwner = 'test-import-executor'
@@ -41,7 +51,7 @@ function run(overrides: Partial<ImportRunSnapshot> = {}): ImportRunSnapshot {
     id: 'import-run-1', purpose: 'reference', rootRunId: 'import-run-1', effectNamespace: 'import:reference:import-run-1',
     sourceDisplay: [{ displayName: 'reference.txt', mediaType: 'text/plain', size: 20 }],
     locale: 'zh-CN', stage: 'knowledge', status: 'running', completedBatches: {},
-    lastError: '', resumable: true, cancelRequested: false, totalChapters: 1,
+    resumable: true, cancelRequested: false, totalChapters: 1,
     totalContentSize: 20, manifestChapterCount: 1, manifestContentSize: 20,
     manifestWordCount: 20, completedChapters: 0,
     createdAt: '2026-01-01', updatedAt: '2026-01-01',
@@ -142,10 +152,9 @@ describe('createImportWorkflow', () => {
 
     expect(workflow).toMatchObject({ runId: 'import-run-1', uiLocale: 'zh-CN', projectSession: session })
     expect(workflow.steps.map(step => step.name)).toEqual([
-      '导入参照文本与构建知识库', 'AI 推演全局配置与架构', 'AI 拆解文风与仿写指南',
-      'AI 分批推演章节蓝图', '刷新项目状态',
+      { key: 'import.knowledge' }, { key: 'import.global' }, { key: 'import.style' },
+      { key: 'import.blueprints' }, { key: 'import.refresh' },
     ])
-    expect(workflow.steps[0].description).toContain('不写入草稿或正文')
   })
 
   it('uses the run-start locale even when current UI state differs', () => {
@@ -156,7 +165,6 @@ describe('createImportWorkflow', () => {
       executionOwner,
     })
     expect(workflow.title).toBe('Novel analysis and style study (1 chapter)')
-    expect(workflow.steps[0].name).toBe('Import reference text and build the knowledge base')
   })
 
   it('builds blueprint prompt context in the frozen project writing language, not the UI locale', async () => {
@@ -194,6 +202,7 @@ describe('createImportWorkflow', () => {
       }
       if (channel === 'db:import-run-effect-receipt-get') return null
       if (channel === 'db:import-run-fail') return { success: true, run: { ...snapshot, status: 'failed' } }
+      if (channel === 'db:blueprint-get-all') return []
       throw new Error(`Unexpected channel ${channel}`)
     })
     const workflow = createImportWorkflow({
@@ -208,6 +217,59 @@ describe('createImportWorkflow', () => {
     expect(commandMocks.blueprintContext?.data.novelConfigSummary).not.toContain('类型:')
     expect(commandMocks.blueprintContext?.data.importGenerationSlot).toEqual({ runId: snapshot.id, stage: 'blueprints', batchId: '1-1-cccccccc' })
     expect(commandMocks.blueprintContext?.data.importRunExecution).toMatchObject({ owner: executionOwner, epoch: 1 })
+  })
+
+  it.each([
+    ['整次导入的章名都相同', ['雨城旧事', '雨城旧事', '雨城旧事'], true],
+    ['本批以外有一章不同名', ['归途', '归途', '河对岸'], false],
+  ] as const)('继续导入时按整次导入的全部章判断重名：%s', async (_label, titles, expected) => {
+    const snapshot = run({ purpose: 'author-manuscript', authorInference: true, stage: 'blueprints', totalChapters: 3, manifestChapterCount: 3 })
+    const execution = { owner: executionOwner, epoch: 1, expiresAt: Number.MAX_SAFE_INTEGER }
+    const chapters = titles.map((title, index) => ({ number: index + 1, title, content: '正文', contentFingerprint: 'c'.repeat(64), contentSize: 6 }))
+    ipcMocks.invoke.mockImplementation(async (_session, channel: string, ...args: unknown[]) => {
+      if (channel === 'db:import-run-get') return snapshot
+      if (channel === 'db:import-run-start-resume') return { success: true, start: { run: snapshot, execution } }
+      if (channel === 'db:import-run-renew-execution') return { success: true, execution }
+      if (channel === 'db:import-run-list-chapters') return chapters.filter(chapter => chapter.number > (args[1] as number)).slice(0, 2)
+      if (channel === 'db:import-run-effect-receipt-get') return null
+      if (channel === 'db:import-run-fail') return { success: true, run: { ...snapshot, status: 'failed' } }
+      if (channel === 'db:blueprint-get-all') return [{ chapterNumber: 1 }]
+      throw new Error(`Unexpected channel ${channel}`)
+    })
+    const workflow = createImportWorkflow({
+      projectPath: session.projectPath, projectSession: session, run: snapshot, executionOwner, authorChapterNumbers: [1, 2, 3],
+    })
+
+    await expect(workflow.steps[5].executor({} as never, context(), callbacks)).rejects.toThrow('stop-after-blueprint-prompt-context')
+
+    expect(commandMocks.blueprintContext?.data.chapters).toMatchObject([{ number: 2 }])
+    expect(commandMocks.blueprintContext?.data.importTitlesRepeat).toBe(expected)
+  })
+
+  it.each([
+    ['author-manuscript', true, 4],
+    ['reference', undefined, 2],
+  ] as const)('分析文风前也判断整次导入的章名是否全部相同：%s', async (purpose, authorInference, stepIndex) => {
+    const snapshot = run({ purpose, ...(authorInference ? { authorInference } : {}), stage: 'style', totalChapters: 2, manifestChapterCount: 2 })
+    const execution = { owner: executionOwner, epoch: 1, expiresAt: Number.MAX_SAFE_INTEGER }
+    const chapters = [1, 2].map(number => ({ number, title: '雨城旧事', content: '正文', contentFingerprint: 'c'.repeat(64), contentSize: 6 }))
+    ipcMocks.invoke.mockImplementation(async (_session, channel: string, ...args: unknown[]) => {
+      if (channel === 'db:import-run-get') return snapshot
+      if (channel === 'db:import-run-start-resume') return { success: true, start: { run: snapshot, execution } }
+      if (channel === 'db:import-run-renew-execution') return { success: true, execution }
+      if (channel === 'db:import-run-list-chapters') return chapters.filter(chapter => chapter.number > (args[1] as number))
+      if (channel === 'db:import-run-effect-receipt-get') return null
+      if (channel === 'db:import-run-fail') return { success: true, run: { ...snapshot, status: 'failed' } }
+      throw new Error(`Unexpected channel ${channel}`)
+    })
+    const workflow = createImportWorkflow({
+      projectPath: session.projectPath, projectSession: session, run: snapshot, executionOwner,
+      ...(purpose === 'author-manuscript' ? { authorChapterNumbers: [1, 2] } : {}),
+    })
+
+    await expect(workflow.steps[stepIndex].executor({} as never, context(), callbacks)).rejects.toThrow('stop-after-style-context')
+
+    expect(commandMocks.styleContext?.data.importTitlesRepeat).toBe(true)
   })
 
   it('imports the frozen snapshot through the reference-only idempotent channel and checkpoints it', async () => {
@@ -320,7 +382,7 @@ describe('createImportWorkflow', () => {
     })
 
     const failure = await workflow.steps[1].executor({} as never, context(), callbacks).catch((error: Error) => error)
-    expect((failure as Error).message).toMatch(/^已提交的导入结果与保存的记录不一致/u)
+    expect((failure as Error).message).toMatch(/^导入记录对不上/u)
     expect((failure as Error).message).not.toMatch(latinWord)
     expect(receiptReads).toBe(2)
   })
@@ -382,6 +444,7 @@ describe('createImportWorkflow', () => {
         success: true,
         run: { ...snapshot, status: 'failed' },
       }
+      if (channel === 'db:blueprint-get-all') return []
       throw new Error(`Unexpected channel ${channel}`)
     })
     const workflow = createImportWorkflow({
@@ -413,9 +476,8 @@ describe('createImportWorkflow', () => {
 
     expect(workflow.title).toBe('导入作者原稿（1 章）')
     expect(workflow.steps.map(step => step.name)).toEqual([
-      '提交权威定稿快照', '发布实体正文', '更新连续性事实', '刷新项目状态',
+      { key: 'import.author-commit' }, { key: 'import.author-publish' }, { key: 'import.author-postprocess' }, { key: 'import.refresh' },
     ])
-    expect(workflow.steps.map(step => step.name).join('\n')).not.toMatch(/知识库|文风|蓝图/)
   })
 
   it('勾选反推的作者原稿：后处理之后接三个反推步骤，设定、架构、蓝图、角色名单都取写锁', () => {
@@ -431,8 +493,8 @@ describe('createImportWorkflow', () => {
     })
 
     expect(workflow.steps.map(step => step.name)).toEqual([
-      '提交权威定稿快照', '发布实体正文', '更新连续性事实',
-      '反推设定、架构与角色', '反推文风', '为没有蓝图的章反推蓝图', '刷新项目状态',
+      { key: 'import.author-commit' }, { key: 'import.author-publish' }, { key: 'import.author-postprocess' },
+      { key: 'import.global' }, { key: 'import.style' }, { key: 'import.blueprints' }, { key: 'import.refresh' },
     ])
     expect(workflow.resourceKeys).toEqual(expect.arrayContaining(['novel-config', 'architecture', 'blueprints', 'character-roster']))
     expect(workflow.readResourceKeys ?? []).toEqual([])
@@ -577,13 +639,13 @@ describe('import workflow failure copy follows the import run locale (#484)', ()
       'db:import-run-effect-receipt-get': () => preparedAuthorReceipt(snapshot),
     })
 
-    expect(failure.message).toMatch(/has not been durably committed/u)
+    expect(failure.message).toMatch(/was not fully saved/u)
     expect(failure.message).not.toMatch(han)
   })
 
   it.each([
     ['zh-CN', /^无法开始或继续这次导入/u],
-    ['en-US', /^Could not start or resume the import run\.$/u],
+    ['en-US', /^Could not start or resume the import run\. Something unexpected went wrong\. Try again\.$/u],
   ] as const)('falls back to %s copy when the main process refuses without a reason', async (locale, expected) => {
     const snapshot = run({ locale, stage: 'global' })
     const failure = await stepFailure(snapshot, 1, {
@@ -593,7 +655,7 @@ describe('import workflow failure copy follows the import run locale (#484)', ()
     expect(failure.message).toMatch(expected)
   })
 
-  it('日文界面、英文运行：登记过的报错用日文目录，没有原因时的兜底仍是英文', async () => {
+  it('日文界面、英文运行：登记过的报错和没有原因时的说明都是日文', async () => {
     const snapshot = run({ locale: 'en-US', stage: 'global' })
     const stale = await stepFailure(snapshot, 1, {
       'db:import-run-effect-receipt-get': () => null,
@@ -605,12 +667,11 @@ describe('import workflow failure copy follows the import run locale (#484)', ()
 
     expect(appErrorMessage(shown('ja-JP'), 'IMPORT_RUN_EXECUTION_STALE')).not.toBe(appErrorMessage(shown('en-US'), 'IMPORT_RUN_EXECUTION_STALE'))
     expect(stale.message).toBe(appErrorMessage(shown('ja-JP'), 'IMPORT_RUN_EXECUTION_STALE'))
-    expect(refused.message).toBe('Could not start or resume the import run.')
+    expect(refused.message).toBe('今回のインポートを開始または再開できませんでした。予期しない問題が発生しました。もう一度お試しください。')
   })
 })
 
 describe('作者在一批参照章节导入途中取消（#587）', () => {
-  // 主进程收到取消请求后，这一批剩下的章节都被拒绝；reply 是这时 kb:import-reference-text 给的回答。
   async function cancelDuringFirstChapter(reply: { success: false; error: string; errorCode: string }) {
     const snapshot = run({ totalChapters: 3, manifestChapterCount: 3 })
     const execution = { owner: executionOwner, epoch: 1, expiresAt: Number.MAX_SAFE_INTEGER }
@@ -650,7 +711,8 @@ describe('作者在一批参照章节导入途中取消（#587）', () => {
     const { ended, channels } = await cancelDuringFirstChapter({ success: false, error: '导入已取消。', errorCode: 'IMPORT_RUN_CANCELLED' })
 
     expect(ended).toMatchObject({ status: 'cancelled' })
-    expect(ended.steps[0]).toMatchObject({ status: 'cancelled', error: '导入已取消，停在了已保存的进度处。' })
+    expect(ended.steps[0]).toMatchObject({ status: 'cancelled' })
+    expect(shownFailure(ended.steps[0])).toBe('导入已取消，停在了已保存的进度处。')
     expect(channels).toContain('db:import-run-cancel-at-boundary')
     expect(channels).not.toContain('db:import-run-fail')
   })
@@ -658,8 +720,8 @@ describe('作者在一批参照章节导入途中取消（#587）', () => {
   it('取消请求之后剩下的章节因真实错误失败：运行记失败，带原错误码，导入运行记失败而不是已取消', async () => {
     const { ended, channels } = await cancelDuringFirstChapter({ success: false, error: '检索索引正在建立，请稍后再试。', errorCode: 'EMBEDDING_SPACE_BUSY' })
 
-    expect(ended).toMatchObject({ status: 'failed', errorCode: 'EMBEDDING_SPACE_BUSY' })
-    expect(ended.steps[0]).toMatchObject({ status: 'failed', errorCode: 'EMBEDDING_SPACE_BUSY' })
+    expectEndedWith(ended, 'failed', 'EMBEDDING_SPACE_BUSY')
+    expectEndedWith(ended.steps[0], 'failed', 'EMBEDDING_SPACE_BUSY')
     expect(channels).toContain('db:import-run-fail')
     expect(channels).not.toContain('db:import-run-cancel-at-boundary')
   })

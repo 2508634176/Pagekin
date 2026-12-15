@@ -10,8 +10,6 @@ function quotePowerShell(value: string): string {
   return `'${value.replaceAll("'", "''")}'`
 }
 
-// execFileSync blocks the event loop, so its own timeout must end a stuck
-// probe before the Vitest case timeout would.
 function runMonitorLibrary(script: string, timeoutMilliseconds: number): Record<string, unknown> {
   const output = execFileSync(
     'powershell.exe',
@@ -140,6 +138,43 @@ function expectSameImagePaths(rows: Array<Record<string, unknown>>, names: strin
 }
 
 describe('Windows release gate process capture', () => {
+  windowsIt('appends a complete record after a reader releases the evidence log', () => {
+    const result = runMonitorLibrary(String.raw`
+$path = [IO.Path]::GetTempFileName()
+$reader = [IO.File]::OpenRead($path)
+$worker = [PowerShell]::Create()
+try {
+  [void]$worker.AddScript('param($reader) Start-Sleep -Milliseconds 500; $reader.Dispose()').AddArgument($reader)
+  $pending = $worker.BeginInvoke()
+  '{"kind":"process"}' | Add-AiNovelGateEvidenceContent -Path $path
+  [void]$worker.EndInvoke($pending)
+  $lines = [IO.File]::ReadAllLines($path)
+  @{ count = $lines.Length; kind = ($lines[0] | ConvertFrom-Json).kind } | ConvertTo-Json -Compress
+} finally {
+  $worker.Dispose()
+  $reader.Dispose()
+  [IO.File]::Delete($path)
+}
+`, 60_000)
+    expect(result).toEqual({ count: 1, kind: 'process' })
+  }, 65_000)
+
+  windowsIt('appends evidence while a reader that shares writes keeps the log open', () => {
+    const result = runMonitorLibrary(String.raw`
+$path = [IO.Path]::GetTempFileName()
+$reader = [IO.FileStream]::new($path, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+try {
+  '{"kind":"window"}' | Add-AiNovelGateEvidenceContent -Path $path
+  $lines = [IO.StreamReader]::new($reader).ReadToEnd().Trim() -split "\r?\n"
+  @{ count = $lines.Length; kind = ($lines[0] | ConvertFrom-Json).kind } | ConvertTo-Json -Compress
+} finally {
+  $reader.Dispose()
+  [IO.File]::Delete($path)
+}
+`, 60_000)
+    expect(result).toEqual({ count: 1, kind: 'window' })
+  }, 65_000)
+
   windowsIt('reads the same image path through NT class 27 as QueryFullProcessImageName on live processes', () => {
     const result = compareImagePaths(false)
     expectSameImagePaths(result.results as Array<Record<string, unknown>>, [

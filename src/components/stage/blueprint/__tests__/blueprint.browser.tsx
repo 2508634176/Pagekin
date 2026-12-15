@@ -10,11 +10,12 @@ import type { ConsistencyExemption } from '../../../../shared/consistency-prefli
 import type { ProjectData } from '../../../../shared/ipc-channels'
 import { continuityCheckChapter, continuityFindingKey } from '../../../../shared/blueprint-continuity-check'
 import { globalEventBus } from '../../../../shared/event-bus'
+import { translate } from '../../../../i18n/core'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import { disposeProjectService, initProjectService } from '../../../../services/project-service'
 import type { ChapterBlueprint } from '../../../../services/workflows/directory-workflow'
 import { editorSaveHandler, useEditorStore } from '../../../../stores/editor-store'
-import { useCharacterStore } from '../../../../stores/character-store'
+import { EMPTY_CARD, useCharacterStore } from '../../../../stores/character-store'
 import { useLLMStore } from '../../../../stores/llm-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { useStageStore } from '../../../../stores/navigation/stage-store'
@@ -23,7 +24,6 @@ import RunSheet from '../../run/RunSheet'
 import StageBlueprint from '../StageBlueprint'
 
 const writableOverride = vi.hoisted(() => ({ value: null as number[] | null }))
-// 用以 /src 开头的路径：检出路径含空格时（本机 Vibe Coding Project），浏览器模式匹配不到相对路径的模拟。
 vi.mock('/src/services/authoritative-chapter-sequence.ts', async importOriginal => {
   const actual = await importOriginal<typeof import('../../../../services/authoritative-chapter-sequence')>()
   return {
@@ -148,6 +148,10 @@ function installIpc() {
     if (channel === 'db:blueprint-character-sync-list-pending') return []
     if (channel === 'db:project-core-get') return projectCore
     if (channel === 'db:character-get-all') return [{ id: 1 }]
+    if (channel === 'db:character-roster-read') return {
+      revision: 1, identityRevision: 1, status: 'ready',
+      entries: [{ ...EMPTY_CARD, characterId: 'z', name: '路人', relationships: [] }, { ...EMPTY_CARD, characterId: 'a', name: '林岚', relationships: [] }],
+    }
     throw new Error(`unexpected IPC ${channel}`)
   })
   Object.defineProperty(window, 'aiNovelAPI', {
@@ -163,7 +167,6 @@ async function renderPage(initialChapterNumber?: number) {
   await expect.element(page.getByRole('complementary', { name: '章节规划' })).toBeVisible()
 }
 
-/** 后台生成提交一段蓝图、定稿、删除或清空之后，蓝图页都会收到这条刷新。 */
 async function refreshBlueprints() {
   const before = calls('db:blueprint-get-all').length
   await act(async () => globalEventBus.emit('REFRESH_RESOURCE', { resources: ['blueprints'], projectPath: PROJECT_PATH,
@@ -174,7 +177,6 @@ async function refreshBlueprints() {
 
 beforeEach(async () => {
   await page.viewport(1280, 900)
-  // 视口变化的 resize 事件可能晚于渲染才到，浮层收到 resize 会关闭：先等它派发完。
   await vi.waitFor(() => expect([window.innerWidth, window.innerHeight]).toEqual([1280, 900]))
   await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))
   stored = [blueprint(1, '旧港'), blueprint(2, '北堤'), blueprint(3, '灯室')]
@@ -204,7 +206,6 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  // 「不再恢复」的撤销提示条 8 秒后才消失，留着会和下一个用例的「撤销」重名
   const toasts = document.querySelectorAll<HTMLButtonElement>('.pi-toast:not([data-exiting]) button[aria-label="关闭通知"]')
   for (const close of toasts) await act(async () => close.click())
   if (toasts.length) await vi.waitFor(() => expect(document.querySelector('.pi-toast')).toBeNull())
@@ -272,7 +273,7 @@ describe('蓝图阶段', () => {
 
     await expect.element(page.getByRole('button', { name: '写第 3 章' })).toBeVisible()
     const notice = page.getByText('第 1 章的正文已删除').element().closest('.pi-notice')
-    expect(notice?.textContent).toContain('后面的章节都还在，照常可写')
+    expect(notice?.textContent).toContain('点「写第 1 章」补上')
     await vi.waitFor(() => expect(page.getByText('第 1 章的正文已删除').element().closest('.pi-notice')?.textContent).toContain('删掉的正文找不回来'))
     await expect.element(page.getByRole('button', { name: '写第 1 章' })).toBeVisible()
     expect(page.getByRole('button', { name: '清除误导入正文…' }).query()).toBeNull()
@@ -296,7 +297,7 @@ describe('蓝图阶段', () => {
     await expect.element(notice).toBeVisible()
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)) })
     const body = notice.element().closest('.pi-notice')?.textContent
-    expect(body).toContain('后面的章节都还在，照常可写')
+    expect(body).toContain('点「写第 1 章」补上')
     expect(body).not.toContain('找不回来')
     await expect.element(page.getByRole('button', { name: '写第 1 章' })).toBeVisible()
 
@@ -479,7 +480,7 @@ describe('蓝图阶段', () => {
     await renderPage()
 
     const notice = page.getByText('第 1～2 章还没写，后面却已有正文').element().closest('.pi-notice')
-    expect(notice?.textContent).toContain('只是缺这几章时，要从第 1 章起逐章写，前一章定稿后才能写下一章。点「写第 1 章」在原位置重写。')
+    expect(notice?.textContent).toContain('请从第 1 章起逐章写。点「写第 1 章」补上。')
     expect(notice?.textContent).not.toContain('这一章')
     await expect.element(page.getByRole('button', { name: '写第 1 章' })).toBeVisible()
     expect(page.getByRole('button', { name: '写第 2 章' }).query()).toBeNull()
@@ -495,7 +496,7 @@ describe('蓝图阶段', () => {
     await act(async () => useLocaleStore.setState({ locale: 'en-US' }))
 
     const notice = page.getByText('Chapters 1–2 were deleted').element().closest('.pi-notice')
-    expect(notice?.textContent).toContain('Write them one at a time from Chapter 1; each opens once the one before it is finalized.')
+    expect(notice?.textContent).toContain('Write them one at a time from chapter 1.')
     expect(notice?.textContent).toContain('Chapter 1’s blueprint is gone too. Choose “Add chapter 1 blueprint”')
     expect(notice?.textContent).not.toContain('Its blueprint')
     await expect.element(page.getByRole('button', { name: 'Add chapter 1 blueprint' })).toBeVisible()
@@ -555,6 +556,145 @@ describe('蓝图阶段', () => {
     await act(async () => { await save!() })
     const [[, saved]] = calls('db:blueprint-upsert-many')
     expect((saved as ChapterBlueprint[]).find(item => item.chapterNumber === 2)).toMatchObject({ title: '北堤夜雨', userGuidance: '节奏放慢，只写声音。' })
+  })
+
+  it('账本记着改动前已保存的蓝图，存过之后以存进去的那份为准', async () => {
+    const savedTitles = () => (JSON.parse(useEditorStore.getState().draftLedgers['chapter-card-editor']).projects[0]?.savedBlueprints as ChapterBlueprint[] | undefined)?.map(item => item.title)
+    const retitle = (title: string) => act(async () => page.getByRole('textbox', { name: '章节标题' }).fill(title))
+    await renderPage()
+    await act(async () => page.getByRole('button', { name: /^2\D/ }).click())
+    await retitle('北堤夜雨')
+    await retitle('北堤夜雨二')
+    expect(savedTitles()).toEqual(['北堤'])
+    await act(async () => page.getByRole('button', { name: '保存此章' }).click())
+    await vi.waitFor(() => expect(savedTitles()).toBeUndefined())
+    await retitle('北堤夜雨三')
+    expect(savedTitles()).toEqual(['北堤夜雨二'])
+    await act(async () => { await editorSaveHandler({ id: 'chapter-card-editor', type: 'chapter-card', projectKey: PROJECT_PATH })!() })
+    await retitle('北堤夜雨四')
+    expect(savedTitles()).toEqual(['北堤夜雨三'])
+  })
+
+  it('生成途中改了标题，生成完刷新后账本里仍是改动前的原值；别处删掉这章也一样', async () => {
+    const savedTitles = () => (JSON.parse(useEditorStore.getState().draftLedgers['chapter-card-editor']).projects[0].savedBlueprints as ChapterBlueprint[]).map(item => item.title)
+    await renderPage()
+    await act(async () => page.getByRole('button', { name: /^2\D/ }).click())
+    await act(async () => page.getByRole('textbox', { name: '章节标题' }).fill('我改的'))
+    stored = stored.map(item => item.chapterNumber === 2 ? blueprint(2, '生成出来的') : item)
+    const before = calls('db:blueprint-get-all').length
+    await act(async () => globalEventBus.emit('WORKFLOW_COMPLETE', { type: 'directory', projectSession: SESSION } as never))
+    await vi.waitFor(() => expect(calls('db:draft-authority-sequence').length).toBeGreaterThan(before))
+    expect(savedTitles()).toEqual(['北堤'])
+    stored = stored.filter(item => item.chapterNumber !== 2)
+    await refreshBlueprints()
+    expect(savedTitles()).toEqual(['北堤'])
+    await act(async () => page.getByRole('textbox', { name: '章节标题' }).fill('我又改的'))
+    expect(savedTitles()).toEqual(['北堤'])
+  })
+
+  it('衔接字段只写了空白，存过之后记下的原值和库里一样不带它', async () => {
+    await renderPage()
+    await act(async () => page.getByRole('button', { name: /^2\D/ }).click())
+    await act(async () => document.querySelector<HTMLDetailsElement>('.stage-bp-bridge')!.querySelector('summary')!.click())
+    for (const save of ['保存此章', '全部']) {
+      await act(async () => page.getByRole('textbox', { name: /^本章起点/ }).fill('  '))
+      await act(async () => page.getByRole('textbox', { name: '章节标题' }).fill(`${save.slice(-1)}前`))
+      if (save === '保存此章') await act(async () => page.getByRole('button', { name: save }).click())
+      else await act(async () => { await editorSaveHandler({ id: 'chapter-card-editor', type: 'chapter-card', projectKey: PROJECT_PATH })!() })
+      await vi.waitFor(() => expect(JSON.parse(useEditorStore.getState().draftLedgers['chapter-card-editor']).projects).toEqual([]))
+      await act(async () => page.getByRole('textbox', { name: '章节标题' }).fill(`${save.slice(-1)}后`))
+      const [draft] = JSON.parse(useEditorStore.getState().draftLedgers['chapter-card-editor']).projects
+      expect(draft.savedBlueprints).toEqual([expect.objectContaining({ title: `${save.slice(-1)}前` })])
+      expect(draft.savedBlueprints[0]).not.toHaveProperty('startState')
+    }
+  })
+
+  describe('前后衔接与视角', () => {
+    const group = () => document.querySelector<HTMLDetailsElement>('.stage-bp-bridge')!
+    const toggle = () => act(async () => group().querySelector('summary')!.click())
+    const mark = (chapter: number) => page.getByRole('button', { name: new RegExp(`^${chapter}\\D`) }).getByRole('img', { name: '已写前后衔接' })
+
+    it('都没填时收起，列表不加标记；展开填写后上一章的终点可以一键沿用为下一章的起点', async () => {
+      await renderPage()
+      await act(async () => page.getByRole('button', { name: /^1\D/ }).click())
+      expect(group().open).toBe(false)
+      await expect.element(mark(1)).not.toBeInTheDocument()
+
+      await toggle()
+      await act(async () => page.getByRole('textbox', { name: /^本章终点/ }).fill('林岚在旧港登船'))
+      await expect.element(mark(1)).toBeVisible()
+      await act(async () => page.getByRole('button', { name: /^2\D/ }).click())
+      await toggle()
+      await act(async () => page.getByRole('button', { name: '沿用第 1 章的终点' }).click())
+
+      await expect.element(page.getByRole('textbox', { name: /^本章起点/ })).toHaveValue('林岚在旧港登船')
+      await expect.element(page.getByRole('button', { name: '沿用第 1 章的终点' })).not.toBeInTheDocument()
+      await act(async () => page.getByRole('button', { name: '保存此章' }).click())
+      await vi.waitFor(() => expect(calls('db:blueprint-upsert').map(call => call[1])).toMatchObject([{ chapterNumber: 2, startState: '林岚在旧港登船' }]))
+    })
+
+    it('上一章没写终点、或本章已写起点时，不出现沿用按钮', async () => {
+      stored = [blueprint(1, '旧港'), { ...blueprint(2, '北堤'), startState: '自己写的起点' }, blueprint(3, '灯室')]
+      await renderPage()
+      await act(async () => page.getByRole('button', { name: /^2\D/ }).click())
+      await expect.element(page.getByRole('textbox', { name: /^本章起点/ })).toHaveValue('自己写的起点')
+      expect(page.getByRole('button', { name: /沿用第/ }).elements()).toHaveLength(0)
+      await act(async () => page.getByRole('button', { name: /^3\D/ }).click())
+      await toggle()
+      expect(page.getByRole('button', { name: /沿用第/ }).elements()).toHaveLength(0)
+    })
+
+    it('中间缺章时不拿更早一章的终点当上一章', async () => {
+      stored = [{ ...blueprint(1, '旧港'), endState: '林岚在旧港登船' }, blueprint(3, '灯室')]
+      await renderPage()
+      await act(async () => page.getByRole('button', { name: /^3\D/ }).click())
+      await toggle()
+      await expect.element(page.getByRole('textbox', { name: /^本章起点/ })).toBeVisible()
+      expect(page.getByRole('button', { name: /沿用第/ }).elements()).toHaveLength(0)
+    })
+
+    it('填过的章默认展开，清空内容时不收起；切到别的章再回来值还在', async () => {
+      stored = [blueprint(1, '旧港'), { ...blueprint(2, '北堤'), mustAvoid: '守塔人不露面' }, blueprint(3, '灯室')]
+      await renderPage()
+      await act(async () => page.getByRole('button', { name: /^2\D/ }).click())
+      expect(group().open).toBe(true)
+      await expect.element(mark(2)).toBeVisible()
+      await act(async () => page.getByRole('textbox', { name: /^本章不要写/ }).fill(''))
+      expect(group().open).toBe(true)
+      await act(async () => page.getByRole('textbox', { name: /^本章不要写/ }).fill('钟声不响'))
+      await act(async () => page.getByRole('button', { name: /^1\D/ }).click())
+      await act(async () => page.getByRole('button', { name: /^2\D/ }).click())
+      await expect.element(page.getByRole('textbox', { name: /^本章不要写/ })).toHaveValue('钟声不响')
+    })
+
+    it('视角人物只能选不指定或本章出场人物；旧值不在出场人物里时照样显示并注明', async () => {
+      stored = [blueprint(1, '旧港'), { ...blueprint(2, '北堤'), povCharacter: '周砚' }, blueprint(3, '灯室')]
+      await renderPage()
+      await act(async () => page.getByRole('button', { name: /^2\D/ }).click())
+      const pov = page.getByRole('combobox', { name: /^视角人物/ })
+      await expect.element(pov).toHaveValue('周砚')
+      expect([...(pov.element() as HTMLSelectElement).options].map(option => option.text))
+        .toEqual(['不指定（沿用全书视角）', '林岚', '守塔人', '周砚（不在出场人物中）'])
+      await act(async () => pov.selectOptions('林岚'))
+      expect([...(pov.element() as HTMLSelectElement).options].map(option => option.text)).toEqual(['不指定（沿用全书视角）', '林岚', '守塔人'])
+      await act(async () => page.getByRole('button', { name: '保存此章' }).click())
+      await vi.waitFor(() => expect(calls('db:blueprint-upsert').map(call => call[1])).toMatchObject([{ chapterNumber: 2, povCharacter: '林岚' }]))
+    })
+
+    it.each([
+      ['en-US', 'Continuity and point of view', /^Chapter end/],
+      ['ja-JP', '前後のつながりと視点', /^この章の終わり/],
+    ] as const)('%s 界面的分组标题与字段名', async (interfaceLocale, heading, endLabel) => {
+      stored = [blueprint(1, '旧港'), { ...blueprint(2, '北堤'), endState: '登船' }]
+      useLocaleStore.setState({ interfaceLocale, locale: 'en-US' })
+      try {
+        await act(async () => root?.render(<div className="paper-ink"><StageBlueprint projectKey={PROJECT_PATH} initialChapterNumber={2} /></div>))
+        await vi.waitFor(() => expect(group().querySelector('summary')!.textContent).toContain(heading))
+        await expect.element(page.getByRole('textbox', { name: endLabel })).toHaveValue('登船')
+      } finally {
+        useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
+      }
+    })
   })
 
   describe('保存后的连续性提示', () => {
@@ -903,6 +1043,22 @@ describe('蓝图阶段', () => {
       }
     })
 
+    it('角色名单还在随打开作品读取时点按钮，读完选中的仍是关系所属的人', async () => {
+      planned()
+      const original = useCharacterStore.getState()
+      useCharacterStore.getState().beginProjectLoad(PROJECT_PATH)
+      try {
+        await renderPage()
+        await save()
+        await act(async () => page.getByRole('button', { name: '去看这个角色' }).click())
+        await act(async () => useCharacterStore.getState().load(PROJECT_PATH, SESSION))
+        const { characters, selectedId } = useCharacterStore.getState()
+        expect(characters.find(card => card.characterId === selectedId)?.name).toBe('林岚')
+      } finally {
+        useCharacterStore.setState(original)
+      }
+    })
+
     it('蓝图列了已死的角色：保存成功，提示写明依据，不带去角色的按钮', async () => {
       projections = [{
         draftId: 1, chapterNumber: 1, chapterTitle: '旧港', chapterNotes: '',
@@ -986,7 +1142,7 @@ describe('蓝图阶段', () => {
 
       const base = invoke.getMockImplementation() as (channel: string, ...args: unknown[]) => Promise<unknown>
       invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'db:blueprint-upsert'
-        ? { success: false, error: '磁盘已满' } : base(channel, ...args))
+        ? { success: false, failure: { code: 'BLUEPRINT_WRITE_FAILED', note: { key: 'error.blueprintWriteFailed' } } } : base(channel, ...args))
       await act(async () => page.getByRole('button', { name: '保存此章' }).click())
       await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
       expect(refreshes).toHaveLength(2)
@@ -1113,7 +1269,7 @@ describe('蓝图阶段', () => {
     await act(async () => dialog.getByLabelText('蓝图起始章').fill('5'))
     await act(async () => dialog.getByLabelText('蓝图结束章').fill('7'))
     await act(async () => dialog.getByRole('button', { name: '开始生成' }).click())
-    await expect.element(dialog.getByRole('alert')).toHaveTextContent('还没有「故事前提」')
+    await expect.element(dialog.getByRole('alert')).toHaveTextContent('请先到「架构」生成故事前提')
     await expect.element(dialog.getByLabelText('蓝图起始章')).toHaveValue(5)
     await expect.element(dialog.getByLabelText('蓝图结束章')).toHaveValue(7)
   })
@@ -1180,7 +1336,6 @@ describe('蓝图阶段', () => {
     await act(async () => page.getByRole('group', { name: '危险' }).getByRole('menuitem', { name: '删除此章…' }).click())
     await expect.element(page.getByRole('dialog', { name: '删除第 3 章蓝图？' })).toBeVisible()
     await refreshBlueprints()
-    // 确认框是模态的，页面其余部分对辅助技术隐藏，直接读选中的那一行。
     expect(container?.querySelector('.stage-bp-plan-item[aria-current] .stage-bp-plan-no')?.textContent).toBe('3')
     const confirm = page.getByRole('dialog', { name: /^删除第 \d+ 章蓝图？$/ })
     await expect.element(confirm).toHaveAccessibleName('删除第 3 章蓝图？')
@@ -1213,6 +1368,65 @@ describe('蓝图阶段', () => {
   })
 })
 
+describe('批量创作的每章目标标签跟作品写作语言走', () => {
+  it.each([
+    ['en-US', 'zh-CN', 'zh-CN', '批量创作', '每章目标词数'],
+    ['zh-CN', 'en-US', 'en-US', 'Batch write', 'Target characters'],
+  ] as const)('%s 作品在 %s 界面写 %s', async (writingLanguage, interfaceLocale, locale, open, label) => {
+    useProjectStore.setState({ currentProject: { ...project(), novelConfig: { ...project().novelConfig, writingLanguage } } })
+    useLocaleStore.setState({ interfaceLocale, locale })
+    try {
+      await act(async () => root?.render(<div className="paper-ink"><StageBlueprint projectKey={PROJECT_PATH} /></div>))
+      await act(async () => page.getByRole('button', { name: open }).click())
+      await expect.element(page.getByRole('dialog', { name: open }).getByLabelText(label, { exact: true })).toBeVisible()
+    } finally {
+      useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
+    }
+  })
+})
+
+describe('日文界面的批量创作', () => {
+  it('每章目标的标签不写死「字数」，英文作品按词计也说得对', async () => {
+    useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
+    try {
+      await act(async () => root?.render(<div className="paper-ink"><StageBlueprint projectKey={PROJECT_PATH} /></div>))
+      await act(async () => page.getByRole('button', { name: '一括執筆' }).click())
+      const dialog = page.getByRole('dialog', { name: '一括執筆' })
+      await expect.element(dialog.getByLabelText('1章あたりの目標の長さ')).toBeVisible()
+      expect(document.body.textContent).not.toContain('目標字数')
+    } finally {
+      useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
+    }
+  })
+})
+
+describe('保存此章被主进程拒绝时按界面语言说明（#939）', () => {
+  it.each([
+    ['zh-CN', '保存此章', '保存失败'],
+    ['en-US', 'Save chapter', 'Could not save the blueprint.'],
+    ['ja-JP', 'この章を保存', 'ブループリントを保存できませんでした。'],
+  ] as const)('%s', async (locale, saveLabel, summary) => {
+    useLocaleStore.setState({ interfaceLocale: locale, locale: locale === 'zh-CN' ? 'zh-CN' : 'en-US' })
+    try {
+      await act(async () => root?.render(<div className="paper-ink"><StageBlueprint projectKey={PROJECT_PATH} /></div>))
+      const save = page.getByRole('button', { name: saveLabel })
+      await expect.element(save).toBeVisible()
+      const base = invoke.getMockImplementation() as (channel: string, ...args: unknown[]) => Promise<unknown>
+      invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'db:blueprint-upsert'
+        ? { success: false, failure: { code: 'BLUEPRINT_WRITE_FAILED', note: { key: 'error.blueprintWriteFailed' } } } : base(channel, ...args))
+
+      await act(async () => save.click())
+
+      await vi.waitFor(() => expect([...document.querySelectorAll('.pi-toast')].map(toast => toast.textContent))
+        .toEqual([`${summary}${translate(locale, 'error.blueprintWriteFailed')}`]))
+    } finally {
+      for (const close of document.querySelectorAll<HTMLButtonElement>('.pi-toast:not([data-exiting]) button[aria-label]')) await act(async () => close.click())
+      await vi.waitFor(() => expect(document.querySelector('.pi-toast')).toBeNull())
+      useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
+    }
+  })
+})
+
 describe('蓝图页开着时在运行侧页放弃蓝图恢复稿（#608）', () => {
   const recovery = (runId: string, createdAtMs: number) => ({
     handle: { projectId: SESSION.projectId, epoch: SESSION.leaseId, rootActionId: `根${runId}`, runId }, operation: 'chapter-blueprint-directory',
@@ -1233,7 +1447,6 @@ describe('蓝图页开着时在运行侧页放弃蓝图恢复稿（#608）', () 
       if (channel === 'generation:list-recovery') return { planning: open, editors: [], reviews: [], drafts: [], batches: [], partial: false }
       if (channel === 'generation:find-blueprint-recovery') return [...open].sort((a, b) => b.planningDraft.createdAtMs - a.planningDraft.createdAtMs)[0] ?? null
       if (channel === 'generation:set-recovery-abandoned') {
-        // 主进程收到请求就同步记下放弃，回复晚一点才到渲染端。
         const runId = (args[0] as { handle: { runId: string } }).handle.runId
         if (!dismissalFails) open = open.filter(item => item.handle.runId !== runId)
         return new Promise<void>((resolve, reject) => { reply = { resolve, reject } })
@@ -1321,7 +1534,7 @@ describe('蓝图页打开蓝图恢复稿时读取失败（#608）', () => {
     findFails = true
     await act(async () => page.getByRole('button', { name: '编辑恢复稿' }).click())
     await vi.waitFor(() => expect([...document.querySelectorAll('.pi-toast')].map(toast => toast.textContent))
-      .toContain('恢复稿还在，但没能打开读取时出错。请再点一次「编辑恢复稿」。'))
+      .toContain('恢复稿还在，没能打开请再点一次「编辑恢复稿」。'))
     expect(useEditorStore.getState().tabs.filter(tab => tab.planningRecovery)).toEqual([])
   })
 })
@@ -1454,7 +1667,7 @@ describe('AI 检查（蓝图正文对照时间线）', () => {
     read = { ...checked([]), result: { ...checked([]).result, droppedFindings: 2 } }
     await renderPage(2)
     await check()
-    await expect.element(page.getByText('蓝图没有改动。有 2 条结论的依据不成立，没有显示，再点一次“AI 检查”。')).toBeVisible()
+    await expect.element(page.getByText('蓝图没改动。2 条结论没依据，未显示。请再点“AI 检查”。')).toBeVisible()
     expect(document.body.textContent).not.toContain('没发现和时间线矛盾的地方')
   })
 
@@ -1481,6 +1694,63 @@ describe('AI 检查（蓝图正文对照时间线）', () => {
     await check()
     await expect.element(page.getByText('蓝图在检查时改过，这次结果不算数。再点一次“AI 检查”。')).toBeVisible()
     await expect.element(page.getByText('第 2 章矛盾。')).not.toBeInTheDocument()
+  })
+
+  it('蓝图连着刷新两次、先发的那次列表读取后回来：列表是后一次读到的', async () => {
+    stored = [blueprint(1, '旧港')]
+    await renderPage()
+    await expect.element(page.getByText('旧港').first()).toBeVisible()
+    let releaseFirst!: () => void
+    const held = new Promise<void>(resolve => { releaseFirst = resolve })
+    const older = [blueprint(1, '旧港')]
+    const base = invoke.getMockImplementation() as (channel: string, ...args: unknown[]) => Promise<unknown>
+    let reads = 0
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'db:blueprint-get-all' && ++reads === 1) {
+        await held
+        return older
+      }
+      return base(channel, ...args)
+    })
+    const before = calls('db:blueprint-get-all').length
+    await act(async () => globalEventBus.emit('REFRESH_RESOURCE', { resources: ['blueprints'], projectPath: PROJECT_PATH, projectSession: SESSION }))
+    await vi.waitFor(() => expect(calls('db:blueprint-get-all').length).toBe(before + 1))
+    stored = [blueprint(1, '回潮')]
+    await act(async () => globalEventBus.emit('REFRESH_RESOURCE', { resources: ['blueprints'], projectPath: PROJECT_PATH, projectSession: SESSION }))
+    await expect.element(page.getByText('回潮').first()).toBeVisible()
+
+    await act(async () => releaseFirst())
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+
+    await expect.element(page.getByText('旧港')).not.toBeInTheDocument()
+    await expect.element(page.getByText('回潮').first()).toBeVisible()
+  })
+
+  it('蓝图连着刷新两次、先发的结论读取后回来：显示后一次读到的结论', async () => {
+    await renderPage(2)
+    await vi.waitFor(() => expect(calls('graph-generation:latest-continuity').length).toBeGreaterThan(0))
+    const stale = checked([finding(2, '先发那次读到的旧结论。')])
+    let releaseFirst!: () => void
+    const held = new Promise<void>(resolve => { releaseFirst = resolve })
+    const base = invoke.getMockImplementation() as (channel: string, ...args: unknown[]) => Promise<unknown>
+    let reads = 0
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'graph-generation:latest-continuity' && ++reads === 1) {
+        await held
+        return fromEarlier(stale)
+      }
+      return base(channel, ...args)
+    })
+    await refreshAndRecover(1)
+    latest = read
+    await refreshAndRecover(1)
+    await expect.element(page.getByText('第 2 章写两人并肩，节点说已决裂。')).toBeVisible()
+
+    await act(async () => releaseFirst())
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+
+    await expect.element(page.getByText('先发那次读到的旧结论。')).not.toBeInTheDocument()
+    await expect.element(page.getByText('第 2 章写两人并肩，节点说已决裂。')).toBeVisible()
   })
 
   it('检查期间别章被改、之后蓝图又刷新：这次不算数，原来的结论留着', async () => {
@@ -1581,11 +1851,23 @@ describe('AI 检查（蓝图正文对照时间线）', () => {
     await renderPage(2)
     await expect.element(page.getByText('第 2 章写两人并肩，节点说已决裂。')).toBeVisible()
     await check()
-    await expect.element(page.getByText('网络断了')).toBeVisible()
+    await expect.element(page.getByText('蓝图没有改动。这次没查成，再点一次“AI 检查”。')).toBeVisible()
+    expect(document.body.textContent).not.toContain('网络断了')
     stored = original
     latest = read
     await refreshAndRecover()
     await expect.element(page.getByText('第 2 章写两人并肩，节点说已决裂。')).toBeVisible()
+  })
+
+  it('主进程只说出了意外时，显示这里的兜底句，不显示通用句', async () => {
+    const base = invoke.getMockImplementation() as (channel: string, ...args: unknown[]) => Promise<unknown>
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'graph-generation:execute') throw new Error("Error invoking remote method 'graph-generation:execute': Error: IPC_HANDLER_FAILED")
+      return base(channel, ...args)
+    })
+    await renderPage(2)
+    await check()
+    await expect.element(page.getByText('蓝图没有改动。这次没查成，再点一次“AI 检查”。')).toBeVisible()
   })
 
   it('改了某章蓝图后只有该章结论消失', async () => {
@@ -1705,7 +1987,7 @@ describe('AI 检查（蓝图正文对照时间线）', () => {
     })
 
     it.each([
-      ['请求失败', '网络断了'],
+      ['请求失败', '蓝图没有改动。这次没查成，再点一次“AI 检查”。'],
       ['结果读不出来', '蓝图没有改动。这次结果没读出来，再点一次“AI 检查”。'],
     ])('离开期间这次检查%s：回来仍看到上次成功的结论，并提示这次没查成', async (kind, notice) => {
       latest = read
@@ -1802,7 +2084,7 @@ describe('AI 检查（蓝图正文对照时间线）', () => {
     it('说明待检查章还没有生效的时间线，按钮仍可点，不发检查请求', async () => {
       await renderPage(2)
       await check()
-      await expect.element(page.getByText('蓝图没有改动。待检查的章节还没有生效的人物时间线，暂时没有可对照的。')).toBeVisible()
+      await expect.element(page.getByText('待检查的章还没有适用的人物时间线，暂时没法对照。')).toBeVisible()
       await expect.element(page.getByText('先定稿一章，才有可对照的人物时间线')).not.toBeInTheDocument()
       await expect.element(page.getByRole('button', { name: 'AI 检查', exact: true })).toBeEnabled()
       expect(calls('graph-generation:execute')).toHaveLength(0)
@@ -1812,7 +2094,7 @@ describe('AI 检查（蓝图正文对照时间线）', () => {
       await renderPage(2)
       await act(async () => useLocaleStore.setState({ locale: 'en-US' }))
       await act(async () => page.getByRole('button', { name: 'AI check', exact: true }).click())
-      await expect.element(page.getByText('Your blueprints are unchanged. No character timeline applies to the chapters to check yet, so there is nothing to compare.')).toBeVisible()
+      await expect.element(page.getByText('No character timeline applies to these chapters yet, so there is nothing to check against.')).toBeVisible()
       await expect.element(page.getByRole('button', { name: 'AI check', exact: true })).toBeEnabled()
     })
   })
@@ -1897,6 +2179,7 @@ describe('单章蓝图的字段直接可读（#702）', () => {
   const NOTES = ['## 剧情节点', '- [转折] 潮汐表被整册拆走', '- **林岚**：认出父亲的字迹'].join('\n')
   const long = (chapterNumber: number, title: string): ChapterBlueprint => ({
     ...blueprint(chapterNumber, title), purpose: LONG, keyEvents: LONG, suspenseHook: LONG, userGuidance: LONG, notes: NOTES,
+    startState: LONG, endState: LONG, mustAvoid: LONG,
   })
   const innerScrolls = () => [...document.querySelectorAll<HTMLTextAreaElement>('.stage-bp-card textarea')]
     .filter(node => node.scrollHeight > node.clientHeight + 1).map(node => node.id)
@@ -1907,7 +2190,7 @@ describe('单章蓝图的字段直接可读（#702）', () => {
     await expect.element(page.getByRole('region', { name: '第 1 章蓝图' })).toBeVisible()
     const editNotes = document.querySelector<HTMLButtonElement>('button[aria-label="编辑章节要点"]')
     if (editNotes) await act(async () => editNotes.click())
-    expect(document.querySelectorAll('.stage-bp-card textarea')).toHaveLength(5)
+    expect(document.querySelectorAll('.stage-bp-card textarea')).toHaveLength(8)
     expect(innerScrolls()).toEqual([])
     const conflict = page.getByRole('textbox', { name: '冲突与转折' }).element().getBoundingClientRect()
     const hook = page.getByRole('textbox', { name: '悬念钩子' }).element().getBoundingClientRect()

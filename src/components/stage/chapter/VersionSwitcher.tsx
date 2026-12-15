@@ -1,6 +1,9 @@
+import type { LocalizedText } from '../../../i18n/core'
+import { ignoreFailure } from '../../../shared/ignore-failure'
+import { draftResourceUri } from '../../../shared/project-paths'
 import { useEffect, useState, type KeyboardEvent } from 'react'
 import { ChevronDown } from 'lucide-react'
-import type { DraftMeta } from '../../../services/draft-index'
+import type { DraftMeta } from '../../../../electron/repositories/draft-repository'
 import { DRAFT_STATUS_INFO } from '../../../shared/draft-status'
 import { sameProjectSessionContext } from '../../../shared/project-session-context'
 import { sqliteTime } from '../../../shared/sqlite-time'
@@ -13,32 +16,25 @@ import { Button } from '../../ui/Button'
 import { useAnchoredLayer } from '../../ui/use-anchored-layer'
 import { InkDialog } from '../InkDialog'
 import { openDraftInChapterView, swapChapterTab } from './chapter-tab-routing'
-import { pluralEn } from '../../../shared/plural-en'
+import { useDraftUnits } from '../../../hooks/useDraftUnits'
 
-type Text = (zh: string, en: string) => string
-
-function versionName(draft: DraftMeta, text: Text): string {
-  const [zh, en] = DRAFT_STATUS_INFO[draft.status].label
-  return text(`${zh} v${draft.version}`, `${en} v${draft.version}`)
+function versionName(draft: DraftMeta, text: LocalizedText): string {
+  const [zh, en, ja] = DRAFT_STATUS_INFO[draft.status].label
+  return text(`${zh} v${draft.version}`, `${en} v${draft.version}`, `${ja} v${draft.version}`)
 }
 
-/**
- * 章节标题旁的版本切换器：列出这一章的各稿，已归档的收在「显示已归档」后面。
- * 选中另一稿时在当前标签的位置换上那一稿；这一稿有未保存的修改时先问作者保存还是放弃，不会静默丢掉。
- */
 export default function VersionSwitcher({ tab, current, label, title, disabled, whileSwitching, onSave }: {
   tab: EditorTab
   current: DraftMeta
   label: string
   title: string
-  /** 批注修改还在等作者处理，或正在换稿：换稿会卸载正文，审阅里的修改会丢。 */
   disabled: boolean
   whileSwitching: (run: () => Promise<void>) => Promise<void>
-  /** 保存这一稿的修改；失败时抛出，切换随之取消。 */
   onSave: () => Promise<void>
 }) {
   const text = useLocaleStore(s => s.text)
   const locale = useLocaleStore(s => s.locale)
+  const draftUnits = useDraftUnits()
   const project = useProjectStore(s => s.currentProject)
   const draftSession = useDraftStore(s => s.dataProjectSession)
   const chapterDrafts = useDraftStore(s => s.draftsByChapter[current.chapterNumber])
@@ -66,9 +62,10 @@ export default function VersionSwitcher({ tab, current, label, title, disabled, 
 
   const choose = (draft: DraftMeta) => {
     close(true)
-    if (draft.filePath === tab.filePath) return
+    const filePath = draftResourceUri(draft.id)
+    if (filePath === tab.filePath) return
     const editor = useEditorStore.getState()
-    const opened = editor.tabs.find(candidate => candidate.type === 'chapter' && candidate.projectKey === tab.projectKey && candidate.filePath === draft.filePath)
+    const opened = editor.tabs.find(candidate => candidate.type === 'chapter' && candidate.projectKey === tab.projectKey && filePath === candidate.filePath)
     if (opened) {
       editor.setActiveTab(opened.id)
       return
@@ -82,19 +79,15 @@ export default function VersionSwitcher({ tab, current, label, title, disabled, 
     const draft = pending
     if (!draft) return
     setBusy(true)
-    try {
+    await ignoreFailure('draft save or version switch failed', async () => {
       if (save) {
         await onSave()
-        // 保存期间又有输入，或保存被会话守卫跳过：修改还没落盘，不切换。
         if (useEditorStore.getState().tabs.find(candidate => candidate.id === tab.id)?.dirty) return
       }
       setPending(null)
       await swapTo(draft)
-    } catch {
-      // 保存失败的原因已由保存提示给出；留在这一稿，修改还在。
-    } finally {
-      setBusy(false)
-    }
+    })
+    setBusy(false)
   }
 
   const moveFocus = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -118,9 +111,9 @@ export default function VersionSwitcher({ tab, current, label, title, disabled, 
       tabIndex={-1}
       onClick={() => choose(draft)}
     >
-      <span>{versionName(draft, text)}{draft.id === current.id && <span className="stage-ch-version-current">{text(' · 当前', ' · open')}</span>}</span>
+      <span>{versionName(draft, text)}{draft.id === current.id && <span className="stage-ch-version-current">{text(' · 当前', ' · open', ' · 表示中')}</span>}</span>
       <small>
-        {draft.wordCount !== undefined ? text(`${draft.wordCount.toLocaleString(locale)} 字 · `, `${draft.wordCount.toLocaleString(locale)} ${pluralEn(draft.wordCount, 'word')} · `) : ''}
+        {draft.wordCount !== undefined ? `${draftUnits.amount(draft.wordCount)} · ` : ''}
         {sqliteTime(draft.updatedAt ?? draft.createdAt).toLocaleString(locale, { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' })}
       </small>
     </button>
@@ -136,15 +129,15 @@ export default function VersionSwitcher({ tab, current, label, title, disabled, 
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? layerId : undefined}
-        aria-label={text(`本章版本：${label}`, `Chapter versions: ${label}`)}
+        aria-label={text(`本章版本：${label}`, `Chapter versions: ${label}`, `この章のバージョン：${label}`)}
         disabled={disabled}
         onClick={toggle}
       >
         {label}<ChevronDown size={13} aria-hidden />
       </Button>
       {open && renderLayer(
-        <div id={layerId} ref={layerRef} role="menu" aria-label={text('本章版本', 'Chapter versions')} className="pi-menu stage-ch-versions" onKeyDown={moveFocus}>
-          <div className="pi-menu-label" aria-hidden>{text('本章版本', 'Chapter versions')}</div>
+        <div id={layerId} ref={layerRef} role="menu" aria-label={text('本章版本', 'Chapter versions', 'この章のバージョン')} className="pi-menu stage-ch-versions" onKeyDown={moveFocus}>
+          <div className="pi-menu-label" aria-hidden>{text('本章版本', 'Chapter versions', 'この章のバージョン')}</div>
           {shown.map(row)}
           {archived.length > 0 && (
             <>
@@ -157,7 +150,7 @@ export default function VersionSwitcher({ tab, current, label, title, disabled, 
                 tabIndex={-1}
                 onClick={() => setShowArchived(value => !value)}
               >
-                {text(`显示已归档（${archived.length}）`, `Show archived (${archived.length})`)}
+                {text(`显示已归档（${archived.length}）`, `Show archived (${archived.length})`, `アーカイブ済みを表示（${archived.length}件）`)}
               </button>
             </>
           )}
@@ -166,16 +159,17 @@ export default function VersionSwitcher({ tab, current, label, title, disabled, 
       <InkDialog
         open={pending !== null}
         onOpenChange={next => { if (!next && !busy) setPending(null) }}
-        title={text('切换前保存修改？', 'Save changes before switching?')}
+        title={text('切换前保存修改？', 'Save changes before switching?', '切り替える前に変更を保存しますか？')}
         description={text(
           `「${label}」有未保存的修改。保存后再打开${pending ? versionName(pending, text) : ''}，或放弃这些修改。`,
           `“${label}” has unsaved changes. Save them before opening ${pending ? versionName(pending, text) : ''}, or discard them.`,
+          `「${label}」に未保存の変更があります。${pending ? versionName(pending, text) : ''}を開く前に、変更を保存するか破棄してください。`,
         )}
         footer={(
           <>
-            <Button variant="secondary" disabled={busy} onClick={() => setPending(null)}>{text('继续编辑', 'Keep editing')}</Button>
-            <Button variant="danger" disabled={busy} onClick={() => void settle(false)}>{text('放弃修改并切换', 'Discard and switch')}</Button>
-            <Button variant="primary" disabled={busy} onClick={() => void settle(true)}>{text('保存并切换', 'Save and switch')}</Button>
+            <Button variant="secondary" disabled={busy} onClick={() => setPending(null)}>{text('继续编辑', 'Keep editing', '編集を続ける')}</Button>
+            <Button variant="danger" disabled={busy} onClick={() => void settle(false)}>{text('放弃修改并切换', 'Discard and switch', '変更を破棄して切り替え')}</Button>
+            <Button variant="primary" disabled={busy} onClick={() => void settle(true)}>{text('保存并切换', 'Save and switch', '保存して切り替え')}</Button>
           </>
         )}
       />

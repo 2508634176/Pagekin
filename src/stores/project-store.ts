@@ -8,14 +8,15 @@ import type {
   ProjectData,
   ProjectSessionContext,
   NovelConfig,
-  FileNode,
 } from '../shared/ipc-channels'
 import type { AiSources } from '../shared/novel-config-ai-sources'
+import { LatestRequestGate } from '../shared/latest-request-gate'
 import { alertError } from '../components/ui/AlertDialog'
 import { showFinalizationRepairNotice } from '../components/finalization-repair-notice'
 import { showLedgerSealedNotice } from '../components/ledger-sealed-notice'
 import { confirm } from '../components/ui/Confirm'
-import { appErrorMessage, displayedErrorMessage, englishWithReason, legacyImportFailureMessage } from '../i18n/app-errors'
+import { pushToast } from '../components/ui/ToastStack'
+import { appErrorMessage, displayedErrorMessage, failureText, legacyImportFailureMessage, projectDeleteFailureMessage, projectOpenFailureMessage, resultFailure, authorError, catalogNote } from '../i18n/app-errors'
 import { saveDirtyEditorChangesForExit, useEditorStore } from './editor-store'
 import { countUnsavedEditorItemsForProject } from './editor-unsaved'
 import { useLayoutStore } from './layout-store'
@@ -39,18 +40,12 @@ import {
   recordProjectEditorEdit,
   settleProjectEditorSave,
 } from './project-editor-draft-ledger'
-import {
-  captureProjectTransitionDraftSnapshot,
-  discardProjectTransitionDrafts,
-  hasProjectTransitionDrafts,
-  isProjectTransitionDraftSnapshotCurrent,
-  saveProjectTransitionDrafts,
-  type ProjectTransitionDraftSnapshot,
-} from '../services/project-transition'
+import { note } from '../shared/failure'
+import type { MessageKey } from '../i18n/core'
+import type { UnsavedEditsProblem } from '../shared/unsaved-edits'
 
-let refreshFileTreeRequestSequence = 0
 let openProjectRequestSequence = 0
-let recentProjectsRequestSequence = 0
+const recentProjectsReads = new LatestRequestGate()
 let closeProjectInFlight: Promise<boolean> | null = null
 let projectRecoveryInFlight: Promise<void> | null = null
 
@@ -58,7 +53,6 @@ type ProjectTransitionDecision = 'clean' | 'saved' | 'discard'
 type PreparedProjectTransition = Readonly<{
   decision: ProjectTransitionDecision
   draftLedgers: Record<string, string>
-  draftSnapshot: ProjectTransitionDraftSnapshot
   tabs: ReturnType<typeof useEditorStore.getState>['tabs']
 }>
 
@@ -71,25 +65,62 @@ let createOpenTransitionAuthorization: {
 type LocalizedProjectCopy = Readonly<{
   zhCNText: string
   enUSText: string
+  jaJPText: string
 }>
 
-function projectText(zhCNText: string, enUSText: string): string {
-  return useLocaleStore.getState().text(zhCNText, enUSText)
+const UNSAVED_EDITS_NOTICES = {
+  damaged: 'error.unsavedEditsDamaged',
+  newer: 'error.unsavedEditsNewer',
+  unreadable: 'error.unsavedEditsUnreadable',
+} as const satisfies Record<UnsavedEditsProblem, MessageKey>
+
+function projectText(zhCNText: string, enUSText: string, jaJPText: string): string {
+  return useLocaleStore.getState().text(zhCNText, enUSText, jaJPText)
+}
+
+let pendingOpens = 0
+let openingNoticeTimer: ReturnType<typeof setTimeout> | undefined
+let closeOpeningNotice: (() => void) | undefined
+
+async function withOpeningNotice<T>(opening: Promise<T>): Promise<T> {
+  if (pendingOpens++ === 0) openingNoticeTimer = setTimeout(() => {
+    closeOpeningNotice = pushToast({ tone: 'info', duration: 0, message: projectText(
+      '正在打开作品…\n\n长篇要多等一会儿，第一次在新版打开会更久。',
+      'Opening the book…\n\nLong books take a moment, longer the first time in this version.',
+      '作品を開いています…\n\n長編は開くまでに時間がかかり、新版で初めて開くときはさらに時間がかかります。',
+    ) })
+  }, 500)
+  try {
+    return await opening
+  } finally {
+    if (--pendingOpens === 0) {
+      clearTimeout(openingNoticeTimer)
+      closeOpeningNotice?.()
+      closeOpeningNotice = undefined
+    }
+  }
 }
 
 function importedCopyNotOpenedNotice(targetRoot: string): string {
-  return projectText(`副本已建立，但未能自动打开。请用“打开作品”选择：${targetRoot}`, `The copy was created but could not be opened. Use “Open a book” to select: ${targetRoot}`)
+  return projectText(`副本已建立，但未能自动打开。请用“打开作品”选择：${targetRoot}`, `The copy was created but could not be opened. Use “Open a book” to select: ${targetRoot}`, `コピーは作成できましたが、自動で開けませんでした。「作品を開く」で「${targetRoot}」を選んでください。`)
 }
 
-function projectCopy(zhCNText: string, enUSText: string): LocalizedProjectCopy {
-  return { zhCNText, enUSText }
+function projectCopy(zhCNText: string, enUSText: string, jaJPText: string): LocalizedProjectCopy {
+  return { zhCNText, enUSText, jaJPText }
 }
 
-/** 停用项目的提示要等清理结束才弹出，弹出时才按当时的界面语言写。 */
 type ProjectNotice = () => string
 
-function projectNotice(zhCNText: string, enUSText: string): ProjectNotice {
-  return () => projectText(zhCNText, enUSText)
+const OPEN_FAILED_TITLE = ['打开作品失败', 'Couldn’t open the book', '作品を開けませんでした'] as const
+const CREATE_FAILED_TITLE = ['新建作品失败', 'Couldn’t create the book', '作品を作成できませんでした'] as const
+const DELETE_FAILED_TITLE = ['删除作品失败', 'Couldn’t delete the book', '作品を削除できませんでした'] as const
+
+function projectNotice(zhCNText: string, enUSText: string, jaJPText: string): ProjectNotice {
+  return () => projectText(zhCNText, enUSText, jaJPText)
+}
+
+function closedBookNotices(name: string | undefined): ProjectNotice[] {
+  return name ? [projectNotice(`原来开着的《${name}》已关闭。`, `“${name}”, which was open, has been closed.`, `開いていた『${name}』を閉じました。`)] : []
 }
 
 function joinProjectNotices(separator: string, ...notices: ProjectNotice[]): ProjectNotice {
@@ -98,23 +129,22 @@ function joinProjectNotices(separator: string, ...notices: ProjectNotice[]): Pro
 
 function projectError(
   error: unknown,
-  fallbackZhCN = '发生未知错误。',
-  fallbackEnUS = 'Something went wrong.',
+  fallback: readonly [string, string, string] = ['发生未知错误。', 'Something went wrong.', '不明なエラーが発生しました。'],
 ): string {
   if (error === undefined || error === null || error === '') {
-    return projectText(fallbackZhCN, fallbackEnUS)
+    return projectText(...fallback)
   }
   return appErrorMessage(currentInterfaceLocale(), error)
 }
 
-function projectErrorNotice(error: unknown, fallbackZhCN: string, fallbackEnUS: string): ProjectNotice {
-  return () => projectError(error, fallbackZhCN, fallbackEnUS)
+function projectErrorNotice(error: unknown, fallbackZhCN: string, fallbackEnUS: string, fallbackJaJP: string): ProjectNotice {
+  return () => projectError(error, [fallbackZhCN, fallbackEnUS, fallbackJaJP])
 }
 
 function projectOperationCopy(operation: 'create' | 'open'): LocalizedProjectCopy {
   return operation === 'create'
-    ? projectCopy('创建', 'create')
-    : projectCopy('打开', 'open')
+    ? projectCopy('创建', 'create', '作成')
+    : projectCopy('打开', 'open', '開く')
 }
 
 async function confirmAndCancelProjectWorkflows(
@@ -128,18 +158,19 @@ async function confirmAndCancelProjectWorkflows(
   )).length
   if (activeCount > 0) {
     const operationCopy = operation === 'create'
-      ? projectCopy('新建项目', 'create a project')
+      ? projectCopy('新建项目', 'create a project', 'プロジェクトを新規作成する')
       : operation === 'open'
-        ? projectCopy('打开其他项目', 'open another project')
-        : projectCopy('关闭项目', 'close the project')
+        ? projectCopy('打开其他项目', 'open another project', '別のプロジェクトを開く')
+        : projectCopy('关闭项目', 'close the project', 'プロジェクトを閉じる')
     const approved = await confirm(
       projectText(
         `当前项目有 ${activeCount} 个创作任务。继续${operationCopy.zhCNText}将取消并等待这些任务停止。`,
         `This project has ${activeCount} active creative task${activeCount === 1 ? '' : 's'}. Continuing to ${operationCopy.enUSText} will cancel and wait for them to stop.`,
+        `このプロジェクトには実行中の執筆タスクが${activeCount}件あります。${operationCopy.jaJPText}前に、タスクをキャンセルして停止を待ちます。`,
       ),
       {
-        title: projectText('创作任务仍在运行', 'Creative tasks are still running'),
-        confirmText: projectText('取消任务并继续', 'Cancel tasks and continue'),
+        title: projectText('创作任务仍在运行', 'Creative tasks are still running', '執筆タスクが実行中です'),
+        confirmText: projectText('取消任务并继续', 'Cancel tasks and continue', 'タスクをキャンセルして続行'),
         danger: true,
       },
     )
@@ -151,7 +182,6 @@ async function confirmAndCancelProjectWorkflows(
 }
 
 function capturePreparedProjectTransition(
-  project: ProjectData,
   decision: ProjectTransitionDecision,
 ): PreparedProjectTransition {
   const editor = useEditorStore.getState()
@@ -159,7 +189,6 @@ function capturePreparedProjectTransition(
     decision,
     tabs: editor.tabs,
     draftLedgers: editor.draftLedgers,
-    draftSnapshot: captureProjectTransitionDraftSnapshot(project.path),
   }
 }
 
@@ -171,7 +200,6 @@ function isPreparedProjectTransitionCurrent(
   return sameRendererProject(project, useProjectStore.getState().currentProject)
     && editor.tabs === prepared.tabs
     && editor.draftLedgers === prepared.draftLedgers
-    && isProjectTransitionDraftSnapshotCurrent(project.path, prepared.draftSnapshot)
 }
 
 async function prepareProjectTransition(project: ProjectData): Promise<PreparedProjectTransition | null> {
@@ -179,7 +207,7 @@ async function prepareProjectTransition(project: ProjectData): Promise<PreparedP
   for (const content of Object.values(editor.draftLedgers)) {
     if (!content) continue
     try { JSON.parse(content) } catch {
-      throw new Error(projectText('存在无法识别的未保存编辑内容，请先恢复该编辑器', 'An unsaved editor draft could not be read. Restore that editor before continuing.'))
+      throw authorError(currentInterfaceLocale(), { note: note('存在无法识别的未保存编辑内容，请先恢复该编辑器', 'An unsaved editor draft could not be read. Restore that editor before continuing.', '未保存の編集内容を特定できません。先に該当するエディターを復元してください。') })
     }
   }
   const hasEditorDrafts = countUnsavedEditorItemsForProject(
@@ -187,40 +215,41 @@ async function prepareProjectTransition(project: ProjectData): Promise<PreparedP
     editor.draftLedgers,
     project.path,
   ) > 0
-  if (!hasEditorDrafts && !hasProjectTransitionDrafts(project.path)) {
-    return capturePreparedProjectTransition(project, 'clean')
+  if (!hasEditorDrafts) {
+    return capturePreparedProjectTransition('clean')
   }
 
   const save = await confirm(
     projectText(
       '当前项目有未保存内容。保存后再继续切换吗？',
       'This project has unsaved changes. Save them before continuing?',
+      'このプロジェクトには未保存の変更があります。保存してから切り替えますか？',
     ),
     {
-      title: projectText('处理未保存内容', 'Handle unsaved changes'),
-      confirmText: projectText('保存并继续', 'Save and continue'),
-      cancelText: projectText('其他选项', 'Other options'),
+      title: projectText('处理未保存内容', 'Handle unsaved changes', '未保存の変更の処理'),
+      confirmText: projectText('保存并继续', 'Save and continue', '保存して続行'),
+      cancelText: projectText('其他选项', 'Other options', 'その他の選択肢'),
     },
   )
   if (save) {
     await saveDirtyEditorChangesForExit(project.path, 'project')
-    await saveProjectTransitionDrafts(project.path)
-    return capturePreparedProjectTransition(project, 'saved')
+    return capturePreparedProjectTransition('saved')
   }
 
   const discard = await confirm(
     projectText(
       '只有项目切换成功后才会放弃这些修改。要继续吗？',
       'These changes will be discarded only after the project transition succeeds. Continue?',
+      '変更はプロジェクトの切り替えに成功した場合だけ破棄されます。続けますか？',
     ),
     {
-      title: projectText('放弃未保存内容', 'Discard unsaved changes'),
-      confirmText: projectText('放弃并继续', 'Discard and continue'),
-      cancelText: projectText('取消', 'Cancel'),
+      title: projectText('放弃未保存内容', 'Discard unsaved changes', '未保存の変更を破棄'),
+      confirmText: projectText('放弃并继续', 'Discard and continue', '破棄して続行'),
+      cancelText: projectText('取消', 'Cancel', 'キャンセル'),
       danger: true,
     },
   )
-  return discard ? capturePreparedProjectTransition(project, 'discard') : null
+  return discard ? capturePreparedProjectTransition('discard') : null
 }
 
 function readConfigDraftLedger() {
@@ -233,10 +262,6 @@ function persistConfigDraftLedger(ledger: ReturnType<typeof readConfigDraftLedge
   persistProjectEditorDraftLedger(useEditorStore.getState(), CONFIG_DRAFT_TAB, ledger)
 }
 
-/**
- * 从 currentProject 中提取纯净的 ProjectData 字段，
- * 防止 Zustand 状态中混入非序列化属性导致 Electron IPC structured clone 挂起。
- */
 function toPlainProjectData(p: ProjectData): ProjectData {
   return {
     id: p.id,
@@ -251,7 +276,6 @@ function toPlainProjectData(p: ProjectData): ProjectData {
   }
 }
 
-/** 给 Promise 包裹超时保护，防止 IPC 调用永远不返回 */
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     const timer = setTimeout(() => {
@@ -263,7 +287,6 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
     )
   })
 }
-// 延迟导入 ProjectService，避免循环依赖
 let _onProjectOpened: ((projectSession: ProjectSessionContext) => Promise<{ warnings: string[] }>) | null = null
 let _onProjectOpening: ((projectSession: ProjectSessionContext) => void | Promise<void>) | null = null
 let _onProjectClosed: ((projectPath: string | null) => Promise<void>) | null = null
@@ -320,8 +343,9 @@ async function detachProjectBindings(options: {
   const title = options.title()
   alertError(
     `${message}\n${projectText(
-      '未保存的编辑和草稿已保留；重新打开正确项目后可以继续处理。',
-      'Unsaved edits and drafts were kept. Reopen the correct project to continue.',
+      '未保存的编辑和草稿已保留；重新打开作品后可以继续处理。',
+      'Unsaved edits and drafts were kept. Reopen the book to continue.',
+      '未保存の編集内容と草稿は保持されています。作品を開き直すと編集を続けられます。',
     )}`,
     { title },
   )
@@ -337,7 +361,6 @@ function projectDatabaseMatchesRenderer(
   )
 }
 
-/** UI 身份比较可容忍 Windows 路径表现差异；写入授权仍必须依赖 frozen lease。 */
 function sameRendererProject(
   left: ProjectData | null | undefined,
   right: ProjectData | null | undefined,
@@ -369,12 +392,14 @@ async function reconcileStaleProjectResponse(options: {
         projectNotice(
           `无法确认过期项目${operation.zhCNText}后的主进程数据库状态。`,
           `Could not verify the main-process database after an obsolete ${operation.enUSText} request.`,
+          `すでに無効になった「${operation.jaJPText}」要求の完了後、メインプロセスのデータベースの状態を確認できませんでした。`,
         ),
-        projectErrorNotice(error, '项目数据库状态未知。', 'The project database state is unknown.'),
+        projectErrorNotice(error, '项目数据库状态未知。', 'The project database state is unknown.', 'プロジェクトのデータベースの状態が不明です。'),
       ),
       title: projectNotice(
         '无法确认项目数据库状态，已停用项目',
         'Could not verify project database state; the project was disabled',
+        'データベースの状態を確認できず、プロジェクトを無効にしました',
       ),
     })
     return true
@@ -387,85 +412,55 @@ async function reconcileStaleProjectResponse(options: {
     message: projectNotice(
       `过期的项目${operation.zhCNText}结果表明主进程数据库与当前界面项目不一致。`,
       `The obsolete ${operation.enUSText} result indicates that the main-process database does not match the current project.`,
+      `すでに無効になった「${operation.jaJPText}」要求の結果では、メインプロセスのデータベースと画面上のプロジェクトが一致していません。`,
     ),
     title: projectNotice(
       '项目数据库状态不一致，已停用项目',
       'Project database state does not match; the project was disabled',
+      'データベースの状態が一致せず、プロジェクトを無効にしました',
     ),
   })
   return true
 }
 
 interface ProjectState {
-  /** 当前打开的项目 */
   currentProject: ProjectData | null
-  /** 项目文件树 */
-  fileTree: FileNode[]
-  /** 最近项目列表 */
   recentProjects: ProjectChannels['project:recent-list']['return']
-  /** 这次启动已经读到过一次最近项目；读到之前空列表不代表书架是空的。 */
   recentProjectsLoaded: boolean
-  /** 是否正在加载 */
   loading: boolean
+  opening: boolean
   legacyImportNotice: string
   legacyImportBusy: boolean
-  /** 每次成功打开项目都递增；同一路径重开也属于新的渲染进程项目会话。 */
   projectSessionEpoch: number
 
-  // ===== 操作 =====
-  /** 新建项目 */
   createProject: (config: CreateProjectConfig) => Promise<boolean>
-  /** 打开项目 */
   openProject: (target: ProjectOpenTarget) => Promise<boolean>
   importLegacyProject: (source?: ProjectDirectoryGrant) => Promise<boolean>
-  /** 保存项目 */
   saveProject: (expectedProjectSession?: ProjectSessionContext) => Promise<boolean>
-  /** 更新小说配置 */
   updateNovelConfig: (config: Partial<NovelConfig>, expectedProjectSession?: ProjectSessionContext) => void
-  /** 下次保存时随设定落库。 */
   setAiSources: (sources: AiSources, expectedProjectSession: ProjectSessionContext) => void
-  /**
-   * 主进程已经写进库的设定字段，发布到界面并记为已保存。
-   * keepUnsavedEdits：作者在设定页改过、还没保存的字段保持作者的值（仍算未保存）；否则一律换成库里的值。
-   */
-  /** keep：'none' 全按库里的值；'unsaved-edits' 作者改过还没保存的字段保留作者的值；'current' 这些字段都保留界面上的值，只把它们记为已保存基准。 */
   publishSavedNovelConfig: (saved: Partial<NovelConfig>, expectedProjectSession: ProjectSessionContext, keep: 'none' | 'unsaved-edits' | 'current') => void
-  /** Main validates frozen sources and writes before publishing generated fields to the UI. */
   commitGeneratedNovelConfig: (config: Partial<NovelConfig>, expectedConfig: NovelConfig, expectedProjectSession: ProjectSessionContext,
     generationRunHandle: import('../services/generation/generation-runtime').MainGenerationRunHandle,
-    /** Existing guarded main effect, such as an import receipt; replaces the direct core write and may return the fields it actually saved. */
     persistEffect?: () => Promise<Partial<NovelConfig> | void>,
-    /** AI 写入后的来源标记，与设定在同一事务里落库。 */
     aiSources?: AiSources) => Promise<boolean>
-  /** 放弃指定项目的配置草稿并恢复到已保存基准。 */
   discardNovelConfigDraft: (
     projectPath: string,
     expectedProjectSession: ProjectSessionContext,
   ) => void
-  /** 刷新文件树 */
-  refreshFileTree: (
-    expectedProjectPath?: string,
-    expectedProjectSessionEpoch?: number,
-    expectedProjectSession?: ProjectSessionContext,
-  ) => Promise<void>
-  /** 加载最近项目 */
   loadRecentProjects: () => Promise<void>
-  /** 只移除最近项目记录，不删除项目目录或数据 */
   removeRecentProject: (projectPath: string) => Promise<boolean>
-  /** 删除项目目录和项目数据 */
   deleteProject: (projectPath: string) => Promise<boolean>
-  /** 关闭项目 */
   closeProject: () => Promise<boolean>
-  /** 更新角色状态（内存 + 持久化） */
   updateCharacterStates: (states: string) => Promise<void>
 }
 
 export const useProjectStore = create<ProjectState>()((set, get) => ({
   currentProject: null,
-  fileTree: [],
   recentProjects: [],
   recentProjectsLoaded: false,
   loading: false,
+  opening: false,
   legacyImportNotice: '',
   legacyImportBusy: false,
   projectSessionEpoch: 0,
@@ -497,8 +492,6 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         )) return false
         if (!isPreparedProjectTransitionCurrent(rendererProject, preparedTransition)) return false
       }
-      // 创建与打开共享同一渲染进程请求序列。若等待工作流退出期间已有更新的
-      // 打开/创建请求提交，或当前项目已经变化，旧创建请求不得再切换主进程数据库。
       if (
         !isLatestRequest()
         || !sameRendererProject(rendererProject, get().currentProject)
@@ -517,7 +510,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       ) {
         await reconcileStaleProjectResponse({
           getRendererProjectPath: () => get().currentProject?.path ?? null,
-          detachRenderer: () => set({ currentProject: null, fileTree: [] }),
+          detachRenderer: () => set({ currentProject: null }),
           operation: 'create',
         })
         return false
@@ -526,23 +519,13 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         const unsafeProjectPath = get().currentProject?.path ?? rendererProjectPath
         await detachProjectBindings({
           projectPath: unsafeProjectPath,
-          detachRenderer: () => set({ currentProject: null, fileTree: [] }),
+          detachRenderer: () => set({ currentProject: null }),
           message: joinProjectNotices(
             '\n',
-            projectErrorNotice(
-              result.error,
-              '新项目创建后未能恢复原项目数据库。',
-              'Could not restore the previous project database after creating the new project.',
-            ),
-            projectNotice(
-              '已解除项目界面的可编辑状态以防止继续写入。',
-              'The project editor was disabled to prevent further writes.',
-            ),
+            () => failureText(currentInterfaceLocale(), resultFailure(result)),
+            ...closedBookNotices(rendererProject?.name),
           ),
-          title: projectNotice(
-            '创建失败，项目数据库不可用',
-            'Project creation failed; the project database is unavailable',
-          ),
+          title: projectNotice(...CREATE_FAILED_TITLE),
           shouldNotify: isLatestRequest,
         })
         return false
@@ -550,14 +533,13 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       if (!result.success) {
         console.error('[Project] 创建失败:', result.error)
         alertError(
-          projectError(result.errorCode ? result : result.error),
-          { title: projectText('创建项目失败', 'Failed to create project') },
+          failureText(currentInterfaceLocale(), resultFailure(result)),
+          { title: projectText(...CREATE_FAILED_TITLE) },
         )
         return false
       }
-      // 使用主进程返回的实际项目路径（跨平台安全，避免路径分隔符问题）
       const projectDir = result.projectPath
-      if (!projectDir) throw new Error(projectText('创建结果缺少项目路径', 'The created project did not report its folder.'))
+      if (!projectDir) throw authorError(currentInterfaceLocale(), { note: note('创建结果缺少项目路径', 'The created project did not report its folder.', '作成したプロジェクトのフォルダーを取得できませんでした。') })
       if (rendererProject && preparedTransition) {
         if (!isPreparedProjectTransitionCurrent(rendererProject, preparedTransition)) return false
         createOpenTransitionAuthorization = {
@@ -578,19 +560,17 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       console.error('[Project] createProject 异常:', e)
       alertError(
         projectError(e),
-        { title: projectText('创建项目异常', 'Unexpected project creation error') },
+        { title: projectText('新建作品异常', 'Unexpected error while creating the book', '作品の新規作成中にエラーが発生しました') },
       )
       return false
     } finally {
-      if (isLatestRequest()) set({ loading: false })
+      if (isLatestRequest()) set({ loading: false, opening: false })
     }
   },
 
 
   openProject: async (target) => {
     const projectPath = typeof target === 'string' ? target : ''
-    // 作者点的入口已先确认并收起设置页；外部打开请求、新建后自动打开到这里时设置页可能还开着，换作品会卸载它、丢掉输入。
-    // 确认完才领请求序号：确认框开着时被拒的请求不能让还在等确认的那个失效。
     if (useLayoutStore.getState().settingsOpen) {
       const { confirmLeaveSettings } = await import('../components/settings/unsaved-settings')
       if (await confirmLeaveSettings() !== 'left') return false
@@ -598,11 +578,34 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
     const requestSequence = ++openProjectRequestSequence
     const requestToken = `${Date.now()}-${requestSequence}-${Math.random().toString(36).slice(2)}`
     const isLatestRequest = () => requestSequence === openProjectRequestSequence
+    const openFailureMessage = (result: { errorCode?: string, error?: string }) => {
+      const failure = resultFailure(result)
+      if (!failure) return projectError(failure)
+      const title = get().recentProjects.find(project => sameProjectPathKey(project.path, projectPath))?.name
+      return projectOpenFailureMessage(currentInterfaceLocale(), failure, title)
+    }
     let rendererProject = get().currentProject
     let rendererProjectPath = rendererProject?.path ?? null
     let mainOpenWasAccepted = false
     let preparedTransition: PreparedProjectTransition | null = null
-    set({ loading: true })
+    const stopForNewEdits = async () => {
+      await detachProjectBindings({
+        projectPath: rendererProjectPath,
+        detachRenderer: () => set({ currentProject: null }),
+        message: projectNotice(
+          '项目打开期间检测到新的编辑。主进程已切换项目，当前界面已停用以避免使用旧会话继续写入。',
+          'New edits were detected while the project was opening. The main process switched projects, so the editor was disabled to prevent writes through the old session.',
+          '作品を開く間に新たな編集がありました。メインプロセスはすでに切り替わっているため、旧セッションで書き込まないようこの画面を無効にしました。',
+        ),
+        title: projectNotice(
+          '项目切换期间内容发生变化，已停用项目',
+          'Project content changed during the transition; the project was disabled',
+          '切り替え中に内容が変わったため、プロジェクトを無効にしました',
+        ),
+        shouldNotify: isLatestRequest,
+      })
+    }
+    set({ loading: true, opening: true })
     try {
       if (closeProjectInFlight) {
         const closed = await closeProjectInFlight
@@ -618,7 +621,6 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         rendererProjectPath = rendererProject?.path ?? null
       }
       const activeProjectPath = get().currentProject?.path
-      // 同一路径重开同样会签发新 lease；旧工作流必须先退出，不能因路径相同而漏掉。
       if (activeProjectPath) {
         const authorization = createOpenTransitionAuthorization
         const authorized = Boolean(
@@ -641,11 +643,11 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
           || !isPreparedProjectTransitionCurrent(rendererProject, preparedTransition)
         ) return false
       }
-      const result = await ipc.invoke('project:open', target, requestToken, rendererProjectPath)
+      const result = await withOpeningNotice(ipc.invoke('project:open', target, requestToken, rendererProjectPath))
       if (!isLatestRequest() || result.stale || result.requestToken !== requestToken) {
         await reconcileStaleProjectResponse({
           getRendererProjectPath: () => get().currentProject?.path ?? null,
-          detachRenderer: () => set({ currentProject: null, fileTree: [] }),
+          detachRenderer: () => set({ currentProject: null }),
           operation: 'open',
         })
         return false
@@ -663,23 +665,20 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         const unsafeProjectPath = get().currentProject?.path ?? rendererProjectPath
         await detachProjectBindings({
           projectPath: unsafeProjectPath,
-          detachRenderer: () => set({ currentProject: null, fileTree: [] }),
+          detachRenderer: () => set({ currentProject: null }),
           message: joinProjectNotices(
             '\n',
-            projectErrorNotice(
-              result.error,
-              '主进程项目数据库与打开结果不一致。',
-              'The main-process project database does not match the open result.',
-            ),
-            projectNotice(
-              '已解除项目界面的可编辑状态以防止继续写入。',
-              'The project editor was disabled to prevent further writes.',
-            ),
+            resultFailure(result)
+              ? () => openFailureMessage(result)
+              : projectErrorNotice(
+                undefined,
+                '主进程项目数据库与打开结果不一致。',
+                'The main-process project database does not match the open result.',
+                'メインプロセスのプロジェクトデータベースと、作品を開いた結果が一致しません。',
+              ),
+            ...closedBookNotices(rendererProject?.name),
           ),
-          title: projectNotice(
-            '打开失败，项目数据库不可用',
-            'Project opening failed; the project database is unavailable',
-          ),
+          title: projectNotice(...OPEN_FAILED_TITLE),
           shouldNotify: isLatestRequest,
         })
         return false
@@ -691,29 +690,14 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         && preparedTransition
         && !isPreparedProjectTransitionCurrent(rendererProject, preparedTransition)
       ) {
-        await detachProjectBindings({
-          projectPath: rendererProjectPath,
-          detachRenderer: () => set({ currentProject: null, fileTree: [] }),
-          message: projectNotice(
-            '项目打开期间检测到新的编辑。主进程已切换项目，当前界面已停用以避免使用旧会话继续写入。',
-            'New edits were detected while the project was opening. The main process switched projects, so the editor was disabled to prevent writes through the old session.',
-          ),
-          title: projectNotice(
-            '项目切换期间内容发生变化，已停用项目',
-            'Project content changed during the transition; the project was disabled',
-          ),
-          shouldNotify: isLatestRequest,
-        })
+        await stopForNewEdits()
         return false
       }
       if (result.success && result.project) {
         mainOpenWasAccepted = true
         const openedProjectSession = projectSessionContextFromProject(result.project)
         if (!openedProjectSession) {
-          throw new Error(projectText(
-            '主进程未返回有效项目会话，已拒绝绑定项目数据。',
-            'The main process did not return a valid project session, so project data was not bound.',
-          ))
+          throw authorError(currentInterfaceLocale(), { note: note('主进程未返回有效项目会话，已拒绝绑定项目数据。', 'The main process did not return a valid project session, so project data was not bound.', '有効なプロジェクトセッションを取得できず、プロジェクトのデータを関連付けられませんでした。') })
         }
         const draftLedger = readConfigDraftLedger()
         const restored = rebaseProjectEditorDraft(
@@ -725,83 +709,68 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         if (getProjectEditorDraft(draftLedger, result.project.path)) {
           persistConfigDraftLedger(restored.ledger)
         }
-        // 必须先解除第二层数据与旧项目的绑定，再向界面发布新项目身份。
+        const openingTransition = preparedTransition && capturePreparedProjectTransition(preparedTransition.decision)
         await callProjectOpening(openedProjectSession)
         if (!isLatestRequest()) {
           await reconcileStaleProjectResponse({
             getRendererProjectPath: () => get().currentProject?.path ?? null,
-            detachRenderer: () => set({ currentProject: null, fileTree: [] }),
+            detachRenderer: () => set({ currentProject: null }),
             operation: 'open',
           })
           return false
         }
         if (!sameRendererProject(rendererProject, get().currentProject)) return false
-        const { navigate } = await import('./navigation/navigation-intents')
+        const { land } = await import('./navigation/stage-navigation')
+        const { claimRestoredEdits, readUnsavedEditsToRestore, restoreUnsavedEdits } = await import('./unsaved-edits-restore')
+        const partialLoadWarnings: string[] = []
+        const unsaved = await readUnsavedEditsToRestore(result.project, openedProjectSession)
         if (!isLatestRequest() || !sameRendererProject(rendererProject, get().currentProject)) return false
+        if (rendererProject && openingTransition && !isPreparedProjectTransitionCurrent(rendererProject, openingTransition)) {
+          await stopForNewEdits()
+          return false
+        }
         if (rendererProjectPath) {
-          if (preparedTransition?.decision === 'discard') {
-            discardProjectTransitionDrafts(rendererProjectPath)
-          }
           useEditorStore.getState().clearProjectTabs(rendererProjectPath)
         }
+        const restoredEdits = restoreUnsavedEdits(unsaved)
         set((state) => ({
-          currentProject: { ...result.project!, novelConfig: preparedTransition?.decision === 'discard'
+          currentProject: { ...result.project!, novelConfig: restoredEdits.config ?? (preparedTransition?.decision === 'discard'
             && rendererProjectPath && sameProjectPathKey(rendererProjectPath, result.project!.path)
-            ? result.project!.novelConfig : restored.value },
+            ? result.project!.novelConfig : restored.value) },
           projectSessionEpoch: state.projectSessionEpoch + 1,
         }))
-        // 默认落点与提交同步落下：之后读文件树、最近项目期间作者的导航（回书房、开运行侧页、换侧栏）都在它之后，不会被改回。
-        navigate({ kind: 'stage' })
-        const partialLoadWarnings: string[] = []
-        // Opening a project revokes old shelf preview capabilities in main.
-        // Refresh the visible shelf handles without turning a successful open into a failure.
+        restoredEdits.openTabs()
+        const claiming = claimRestoredEdits(openedProjectSession, restoredEdits)
+        land()
+        const problem = await claiming
+        if (problem) partialLoadWarnings.push(useLocaleStore.getState().t(UNSAVED_EDITS_NOTICES[problem]))
         try {
           await get().loadRecentProjects()
         } catch (recentError) {
           set({ recentProjects: [] })
-          partialLoadWarnings.push(String(recentError))
+          partialLoadWarnings.push(projectError(recentError))
         }
-        // 核心项目身份已经提交。文件树属于可降级的第二层视图，
-        // 失败不能再把这个已打开的项目报告成整体打开失败。
-        try {
-          await get().refreshFileTree(result.project.path)
-        } catch (fileTreeError) {
-          if (
-            !isLatestRequest()
-            || !sameRendererProject(get().currentProject, result.project)
-          ) {
-            // 已返回项目已经提交到渲染进程；旧请求不再拥有后续视图刷新，
-            // 但主进程与当前界面已由当前请求或更新请求负责保持一致。
-            return false
-          }
-          console.error('[Project] 项目文件树加载失败:', fileTreeError)
-          partialLoadWarnings.push(String(fileTreeError))
-          set({ fileTree: [] })
-        }
-        // 此后渲染进程已经提交返回项目；过期状态只影响派生视图，可以安全退出。
         if (!isLatestRequest()) return false
-        // 统一初始化第二层状态仓库（角色卡、草稿等）
         let layer2Warnings: string[] = []
         try {
           const layer2Result = await callProjectOpened(openedProjectSession)
           layer2Warnings = layer2Result?.warnings ?? []
         } catch (layer2Error) {
           console.error('[Project] 项目资源初始化失败:', layer2Error)
-          layer2Warnings = [String(layer2Error)]
+          layer2Warnings = [projectError(layer2Error)]
         }
         if (!isLatestRequest()) return false
         const warnings = [...partialLoadWarnings, ...layer2Warnings]
-          .map(warning => projectError(warning))
         const repair = result.finalizationRepair
         if (repair?.status === 'failed') {
-          const reason = displayedErrorMessage(currentInterfaceLocale(), repair.error)
+          const failure = resultFailure({ error: repair.error })
+          const reason = failure ? failureText(currentInterfaceLocale(), failure) : ''
           warnings.push(projectText(
-            `重复的定稿没能修复，后面的章节可能写不了；下次打开项目会再试一次。原因：${reason}`,
-            englishWithReason(currentInterfaceLocale(), 'Duplicate final versions could not be repaired, so later chapters may stay blocked. Opening the project again will retry.', reason),
+            `重复的定稿没能修复，后面的章节可能写不了；下次打开项目会再试一次。${reason && `原因：${reason}`}`,
+            `Duplicate final versions could not be repaired, so later chapters may stay blocked. Opening the project again will retry.${reason && ` ${reason}`}`,
+            `定稿の重複を修復できず、後続の章を執筆できない可能性があります${reason && `（理由：${reason}）`}。次にプロジェクトを開くと再試行します。`,
           ))
         }
-        // 每个提示框都画在先弹的上面，所以等作者关掉前一个再弹下一个：报错最先看到。
-        // 按会话比：换书失败也会推进请求序号而这本书仍开着，同一会话保存也会换对象。
         const leftThisProject = new AbortController()
         const abortIfLeft = () => {
           if (!sameProjectSessionContext(openedProjectSession, projectSessionContextFromProject(get().currentProject))) {
@@ -815,7 +784,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
           try {
             if (warnings.length > 0) {
               await alertError(warnings.join('\n'), {
-                title: projectText('项目已打开，部分数据加载失败', 'Project opened with some data unavailable'),
+                title: projectText('项目已打开，部分数据加载失败', 'Project opened with some data unavailable', '作品を開きましたが、一部のデータを読み込めませんでした'),
                 signal,
               })
             }
@@ -833,10 +802,11 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
           projectText(
             '这是旧版项目。继续操作将创建独立的新版副本，旧项目会保留。两份项目的后续修改不会自动同步。',
             'This is a legacy project. Continue by creating an independent copy for this version. The original is kept, and future changes do not sync between the two projects.',
+            '続行すると旧プロジェクトを残して、新版用の独立したコピーを作成します。以降の変更は両者の間で自動同期されません。',
           ),
           {
-            title: projectText('导入旧项目', 'Import legacy project'),
-            confirmText: projectText('创建新版副本', 'Create new copy'),
+            title: projectText('导入旧项目', 'Import legacy project', '旧プロジェクトを取り込む'),
+            confirmText: projectText('创建新版副本', 'Create new copy', '新版用のコピーを作成'),
           },
         )
         if (!approved || !isLatestRequest()) return false
@@ -844,15 +814,15 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       }
       console.error('[Project] 打开失败:', result.error)
       alertError(
-        projectError(result.errorCode ? result : result.error),
-        { title: projectText('打开项目失败', 'Failed to open project') },
+        openFailureMessage(result),
+        { title: projectText(...OPEN_FAILED_TITLE) },
       )
       return false
     } catch (e) {
       if (mainOpenWasAccepted) {
         const detached = await reconcileStaleProjectResponse({
           getRendererProjectPath: () => get().currentProject?.path ?? null,
-          detachRenderer: () => set({ currentProject: null, fileTree: [] }),
+          detachRenderer: () => set({ currentProject: null }),
           operation: 'open',
         })
         if (detached) return false
@@ -862,11 +832,11 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       if (!isLatestRequest()) return false
       alertError(
         projectError(e),
-        { title: projectText('打开项目异常', 'Unexpected project opening error') },
+        { title: projectText('打开作品异常', 'Unexpected error while opening the book', '作品を開く際にエラーが発生しました') },
       )
       return false
     } finally {
-      if (isLatestRequest()) set({ loading: false })
+      if (isLatestRequest()) set({ loading: false, opening: false })
     }
   },
 
@@ -879,8 +849,8 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
     try {
       const sourceRoot = source ?? await ipc.invoke('dialog:select-legacy-project')
       if (!sourceRoot || !isCurrent()) return false
-      const sourceName = sourceRoot.displayName || projectText('旧项目', 'Legacy project')
-      const target = await ipc.invoke('dialog:select-project-restore-target', `${sourceName}-${projectText('新版副本', 'new copy')}`)
+      const sourceName = sourceRoot.displayName || projectText('旧项目', 'Legacy project', '旧プロジェクト')
+      const target = await ipc.invoke('dialog:select-project-restore-target', `${sourceName}-${projectText('新版副本', 'new copy', '新版用のコピー')}`)
       if (!target || !isCurrent()) return false
       const result = await ipc.invoke('project:import-legacy-copy', sourceRoot.grantId, target.grantId)
       if (result.state === 'cancelled') return false
@@ -893,11 +863,11 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       const leave = isCurrent() ? await confirmLeaveSettings() : 'left'
       const opened = leave === 'left' && isCurrent() && await get().openProject(result.targetRoot).catch(() => false)
       set({ legacyImportNotice: opened
-        ? projectText('旧项目已导入为独立副本。两份项目的后续修改不会自动同步。', 'Legacy project imported as an independent copy. Future changes do not sync between the two projects.')
+        ? projectText('旧项目已导入为独立副本。两份项目的后续修改不会自动同步。', 'Legacy project imported as an independent copy. Future changes do not sync between the two projects.', '旧プロジェクトを独立したコピーとして取り込みました。今後の変更は両者の間で自動同期されません。')
         : leave === 'stayed'
-          ? projectText(`副本已建立。你选了继续编辑设置，所以没有自动打开；之后可用“打开作品”选择：${result.targetRoot}`, `The copy was created. You chose to keep editing settings, so it was not opened. Use “Open a book” to select it later: ${result.targetRoot}`)
+          ? projectText(`副本已建立。你选了继续编辑设置，所以没有自动打开；之后可用“打开作品”选择：${result.targetRoot}`, `The copy was created. You chose to keep editing settings, so it was not opened. Use “Open a book” to select it later: ${result.targetRoot}`, `コピーは作成しましたが、設定の編集を続けるため自動では開いていません。後で「作品を開く」から「${result.targetRoot}」を選べます。`)
           : leave === 'busy'
-            ? projectText(`副本已建立。另一个「放弃未保存的修改？」确认还开着，所以没有自动打开；之后可用“打开作品”选择：${result.targetRoot}`, `The copy was created. Another “Discard unsaved changes?” confirmation was still open, so it was not opened. Use “Open a book” to select it later: ${result.targetRoot}`)
+            ? projectText(`副本已建立。另一个「放弃未保存的修改？」确认还开着，所以没有自动打开；之后可用“打开作品”选择：${result.targetRoot}`, `The copy was created. Another “Discard unsaved changes?” confirmation was still open, so it was not opened. Use “Open a book” to select it later: ${result.targetRoot}`, `コピーは作成しましたが、「未保存の変更を破棄しますか？」が開いていたため自動では開いていません。後で「作品を開く」から「${result.targetRoot}」を選べます。`)
             : importedCopyNotOpenedNotice(result.targetRoot) })
       return opened
     } catch (error) {
@@ -928,7 +898,6 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       return false
     }
     try {
-      // 提取纯净数据，防止 structured clone 序列化异常属性
       const plainData = toPlainProjectData(project)
       console.log('[project-store.saveProject] 准备调用 IPC，数据大小:', JSON.stringify(plainData).length)
       const result = await withTimeout(
@@ -974,12 +943,11 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
     else {
       const result = await ipc.invokeWithProjectSession(expectedProjectSession, 'db:project-core-commit-generated',
         { data, aiSources, generationRunHandle }, project.path)
-      if (!result.success) throw new Error(result.error || 'GENERATION_FORMAL_COMMIT_FAILED')
+      requireIpcSuccess(result, catalogNote('error.projectCoreWriteFailed'))
     }
     const current = get().currentProject
     if (!current || !sameProjectSessionContext(expectedProjectSession, projectSessionContextFromProject(current))) return false
     const ledger = readConfigDraftLedger()
-    // Only the submitted fields became formal data; unrelated author edits stay dirty.
     const saved = { ...(getProjectEditorDraft(ledger, project.path)?.baseValue ?? expectedConfig), ...config }
     const unchanged = JSON.stringify(current.novelConfig) === JSON.stringify(expectedConfig)
     const next = unchanged ? { ...expectedConfig, ...config } : { ...current.novelConfig }
@@ -990,8 +958,6 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
     }
     set({ currentProject: { ...current, novelConfig: next, ...(aiSources ? { aiSources } : {}) } })
     persistConfigDraftLedger(settleProjectEditorSave(ledger, project.path, saved, next))
-    // The formal effect succeeded. A concurrent author edit remains a dirty draft,
-    // and callers must not run callbacks that replace it with an older full config.
     if (!unchanged) throw new Error('GENERATION_SAVED_WITH_NEWER_AUTHOR_DRAFT')
     return true
   },
@@ -1065,54 +1031,16 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
     persistConfigDraftLedger(discardProjectEditorDraft(ledger, projectPath))
   },
 
-  refreshFileTree: async (expectedProjectPath, expectedProjectSessionEpoch, expectedProjectSession) => {
-    const state = get()
-    const project = state.currentProject
-    if (
-      !project
-      || (expectedProjectPath && !sameProjectPathKey(project.path, expectedProjectPath))
-      || (
-        expectedProjectSessionEpoch !== undefined
-        && state.projectSessionEpoch !== expectedProjectSessionEpoch
-      )
-    ) return
-    const projectSession = projectSessionContextFromProject(project)
-    if (!projectSession) return
-    if (
-      expectedProjectSession
-      && !sameProjectSessionContext(expectedProjectSession, projectSession)
-    ) return
-    const projectPath = project.path
-    const projectSessionEpoch = expectedProjectSessionEpoch ?? state.projectSessionEpoch
-    const requestId = ++refreshFileTreeRequestSequence
-    const tree = await ipc.invokeWithProjectSession(
-      projectSession,
-      'fs:list-dir',
-      projectPath,
-      projectPath,
-    )
-    if (
-      requestId !== refreshFileTreeRequestSequence
-      || !sameProjectSessionContext(
-        projectSession,
-        projectSessionContextFromProject(get().currentProject),
-      )
-      || get().projectSessionEpoch !== projectSessionEpoch
-    ) return
-    set({ fileTree: tree })
-  },
-
   loadRecentProjects: async () => {
-    const requestId = ++recentProjectsRequestSequence
+    const requestId = recentProjectsReads.begin()
     let list: ProjectChannels['project:recent-list']['return']
     try {
       list = await ipc.invoke('project:recent-list')
     } catch (error) {
-      // 读不到也算读过：书房据此显示空书房，而不是一直停在等待里。
-      if (requestId === recentProjectsRequestSequence) set({ recentProjectsLoaded: true })
+      if (recentProjectsReads.isLatest(requestId)) set({ recentProjectsLoaded: true })
       throw error
     }
-    if (requestId !== recentProjectsRequestSequence) return
+    if (!recentProjectsReads.isLatest(requestId)) return
     const seenProjectPaths = new Set<string>()
     const recentProjects = list.filter((project) => {
       const key = projectPathKey(project.path) ?? project.path
@@ -1128,8 +1056,8 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       const result = await ipc.invoke('project:recent-remove', projectPath)
       if (!result.success) {
         alertError(
-          projectError(result.error),
-          { title: projectText('移除最近项目失败', 'Failed to remove recent project') },
+          failureText(currentInterfaceLocale(), resultFailure(result)),
+          { title: projectText('移除最近项目失败', 'Failed to remove recent project', '最近のプロジェクトから削除できませんでした') },
         )
         return false
       }
@@ -1142,7 +1070,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
     } catch (error) {
       alertError(
         projectError(error),
-        { title: projectText('移除最近项目异常', 'Unexpected recent-project removal error') },
+        { title: projectText('移除最近项目异常', 'Unexpected recent-project removal error', '最近のプロジェクトから削除する際にエラーが発生しました') },
       )
       return false
     }
@@ -1157,8 +1085,8 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       || !projectSession
     ) {
       alertError(
-        projectText('只能删除当前已验证项目；请先打开目标项目。', 'Only the currently verified project can be deleted. Open the target project first.'),
-        { title: projectText('删除项目失败', 'Failed to delete project') },
+        projectText('只能删除当前已验证项目；请先打开目标项目。', 'Only the currently verified project can be deleted. Open the target project first.', '削除できるのは現在開いている確認済みのプロジェクトだけです。先に対象のプロジェクトを開いてください。'),
+        { title: projectText(...DELETE_FAILED_TITLE) },
       )
       return false
     }
@@ -1189,50 +1117,41 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
             projectSessionContextFromProject(get().currentProject),
           )
         ) {
-          // 删除失败后主进程数据库也未能恢复，继续保留可写界面会制造
-          // “看似打开、实际无数据库”的危险半状态。先解除所有项目绑定。
-          set({ currentProject: null, fileTree: [] })
+          set({ currentProject: null })
           try {
             await callProjectClosed(projectPath)
           } catch (cleanupError) {
             console.error('[project-store.deleteProject] 数据库恢复失败后的界面清理失败:', cleanupError)
           }
-          alertError(`${projectError(
-            result.error,
-            '项目目录删除失败。',
-            'Could not delete the project directory.',
-          )}\n${projectText(
-            '项目数据库未能恢复，已关闭当前项目以防止继续写入。',
-            'The project database could not be restored. The current project was closed to prevent further writes.',
-          )}`, {
-            title: projectText('删除失败，项目已停用', 'Deletion failed; the project was disabled'),
-          })
+          alertError(
+            projectDeleteFailureMessage(currentInterfaceLocale(), resultFailure(result), activeProject.name),
+            { title: projectText(...DELETE_FAILED_TITLE) },
+          )
           return false
         }
         alertError(
-          projectError(result.error),
-          { title: projectText('删除项目失败', 'Failed to delete project') },
+          projectDeleteFailureMessage(currentInterfaceLocale(), resultFailure(result)),
+          { title: projectText(...DELETE_FAILED_TITLE) },
         )
         return false
       }
       if (result.warning) {
-        // 主进程已按界面语言写好清理未完成的说明（带原始文件系统错误），不再套「发生错误」。
         alertError(
           displayedErrorMessage(currentInterfaceLocale(), result.warning),
-          { title: projectText('项目已删除，部分清理未完成', 'Project deleted with some cleanup incomplete') },
+          { title: projectText('项目已删除，部分清理未完成', 'Project deleted with some cleanup incomplete', 'プロジェクトは削除しましたが、一部の片付けが完了していません') },
         )
       }
 
       const currentProject = get().currentProject
       if (sameProjectSessionContext(projectSession, projectSessionContextFromProject(currentProject))) {
-        set({ currentProject: null, fileTree: [] })
+        set({ currentProject: null })
         try {
           await callProjectClosed(projectPath)
         } catch (cleanupError) {
           console.error('[project-store.deleteProject] 项目已删除，但界面清理失败:', cleanupError)
           alertError(
             projectError(cleanupError),
-            { title: projectText('项目已删除，界面清理未完成', 'Project deleted with editor cleanup incomplete') },
+            { title: projectText('项目已删除，界面清理未完成', 'Project deleted with editor cleanup incomplete', 'プロジェクトは削除しましたが、画面の片付けが完了していません') },
           )
         }
       }
@@ -1243,14 +1162,14 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         console.error('[project-store.deleteProject] 项目已删除，但刷新最近项目失败:', recentProjectError)
         alertError(
           projectError(recentProjectError),
-            { title: projectText('项目已删除，最近项目列表刷新失败', 'Project deleted with recent-project refresh failed') },
+            { title: projectText('项目已删除，最近项目列表刷新失败', 'Project deleted with recent-project refresh failed', 'プロジェクトは削除しましたが、最近のプロジェクト一覧を更新できませんでした') },
         )
       }
       return true
     } catch (e) {
       alertError(
         projectError(e),
-        { title: projectText('删除项目异常', 'Unexpected project deletion error') },
+        { title: projectText('删除作品异常', 'Unexpected error while deleting the book', '作品を削除する際にエラーが発生しました') },
       )
       return false
     } finally {
@@ -1265,8 +1184,8 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
     if (closeProjectInFlight) return closeProjectInFlight
     if (get().loading) {
       alertError(
-        projectText('项目正在切换，请稍后再关闭。', 'The project is switching. Try closing it again shortly.'),
-        { title: projectText('暂时无法关闭项目', 'Cannot close project yet') },
+        projectText('项目正在切换，请稍后再关闭。', 'The project is switching. Try closing it again shortly.', 'プロジェクトを切り替えています。切り替えが終わってから閉じてください。'),
+        { title: projectText('暂时无法关闭项目', 'Cannot close project yet', '今はプロジェクトを閉じられません') },
       )
       return false
     }
@@ -1279,8 +1198,9 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         projectText(
           '当前项目缺少有效会话，已拒绝关闭数据库。',
           'The current project has no valid session, so its database was not closed.',
+          '有効なセッションがないため、プロジェクトのデータベースを閉じませんでした。',
         ),
-        { title: projectText('关闭项目失败', 'Failed to close project') },
+        { title: projectText('关闭项目失败', 'Failed to close project', 'プロジェクトを閉じられませんでした') },
       )
       return false
     }
@@ -1292,24 +1212,23 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         if (!preparedTransition || !isPreparedProjectTransitionCurrent(project, preparedTransition)) return false
         if (!await confirmAndCancelProjectWorkflows(projectPath, 'close')) return false
         if (!isPreparedProjectTransitionCurrent(project, preparedTransition)) {
-          throw new Error(projectText(
-            '项目上下文已变化，关闭操作已取消。',
-            'The project context changed, so the close operation was cancelled.',
-          ))
+          throw authorError(currentInterfaceLocale(), { note: note('项目上下文已变化，关闭操作已取消。', 'The project context changed, so the close operation was cancelled.', 'プロジェクトの状態が変わったため、閉じる操作をキャンセルしました。') })
         }
         const result = await ipc.invokeWithProjectSession(projectSession, 'db:close', projectPath)
-        requireIpcSuccess(result, '关闭项目数据库')
+        requireIpcSuccess(result, ['关闭项目', 'close the project', 'プロジェクトのクローズ'])
         if (!isPreparedProjectTransitionCurrent(project, preparedTransition)) {
           await detachProjectBindings({
             projectPath,
-            detachRenderer: () => set({ currentProject: null, fileTree: [] }),
+            detachRenderer: () => set({ currentProject: null }),
             message: projectNotice(
               '项目数据库关闭期间检测到新的编辑。数据库已关闭，当前界面已停用。',
               'New edits were detected while the project database was closing. The database is closed, so the editor was disabled.',
+              'データベースを閉じる間に新たな編集がありました。データベースを閉じたため、この画面を無効にしました。',
             ),
             title: projectNotice(
               '项目关闭期间内容发生变化，已停用项目',
               'Project content changed during close; the project was disabled',
+              '終了時に内容が変わったため、プロジェクトを無効にしました',
             ),
           })
           return false
@@ -1318,15 +1237,14 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
           projectSession,
           projectSessionContextFromProject(get().currentProject),
         )) return false
-        if (preparedTransition.decision === 'discard') discardProjectTransitionDrafts(projectPath)
-        set({ currentProject: null, fileTree: [] })
+        set({ currentProject: null })
         try {
           await callProjectClosed(projectPath)
         } catch (cleanupError) {
           console.error('[project-store.closeProject] 项目已关闭，但界面清理失败:', cleanupError)
           alertError(
             projectError(cleanupError),
-            { title: projectText('项目已关闭，界面清理未完成', 'Project closed with editor cleanup incomplete') },
+            { title: projectText('项目已关闭，界面清理未完成', 'Project closed with editor cleanup incomplete', 'プロジェクトは閉じましたが、画面の片付けが完了していません') },
           )
         }
         return true
@@ -1334,7 +1252,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         console.error('[project-store.closeProject] 关闭失败:', error)
         alertError(
           projectError(error),
-          { title: projectText('关闭项目失败', 'Failed to close project') },
+          { title: projectText('关闭项目失败', 'Failed to close project', 'プロジェクトを閉じられませんでした') },
         )
         return false
       } finally {
@@ -1370,7 +1288,7 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
         15_000,
         'project:save(characterStates)',
       )
-      requireIpcSuccess(result, '保存角色状态')
+      requireIpcSuccess(result, ['保存角色状态', 'save the character states', 'キャラクター状態の保存'])
       if (sameProjectSessionContext(
         projectSession,
         projectSessionContextFromProject(get().currentProject),
@@ -1381,13 +1299,12 @@ export const useProjectStore = create<ProjectState>()((set, get) => ({
       console.error('[project-store.updateCharacterStates] 持久化失败:', err)
       alertError(
         projectError(err),
-        { title: projectText('保存角色状态失败', 'Failed to save character states') },
+        { title: projectText('保存角色状态失败', 'Failed to save character states', '人物の状態を保存できませんでした') },
       )
     }
   },
 }))
 
-// 任何 currentProject 提交都会同步刷新 IPC 的默认会话；工作流另行持有自己的冻结副本。
 useProjectStore.subscribe((state) => {
   setActiveProjectSessionContext(projectSessionContextFromProject(state.currentProject))
 })

@@ -108,10 +108,8 @@ function record(value: unknown): { table: PortableRuntimeFreezeTable; recordId: 
   return { table: item.table as PortableRuntimeFreezeTable, recordId: item.recordId }
 }
 
-/** Reads the portable history sidecar at the project trust boundary. No marker means a normal project. */
 export function readPortableRuntimeFreeze(
   projectRoot: string | null,
-  /** @internal Deterministic replacement-race test seam. */
   __testHooks?: { afterOpen?(file: string): void },
 ): PortableRuntimeFreezeGuard {
   if (!projectRoot) return inactive

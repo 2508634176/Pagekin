@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import type BetterSqlite3 from 'better-sqlite3'
 import type { CharacterApproval } from '../../src/shared/character-identity'
-import { withoutRelationRestatements, type CharacterContinuityTimeline, type ContinuityNode, type ContinuityProvenance, type StateChapterRange } from '../../src/shared/character-continuity'
-import type { CharacterStateTextField } from '../../src/shared/character-roster'
+import { withoutRelationRestatements, type CharacterContinuityTimeline, type CharacterStateNode, type ContinuityNode, type ContinuityProvenance, type StateChapterRange } from '../../src/shared/character-continuity'
+import { CHARACTER_STATE_TEXT_FIELDS, type CharacterStateTextField } from '../../src/shared/character-roster'
 import type { FinalizedCharacterEvidence, FinalizedSourceIdentity } from '../../src/shared/finalized-continuity'
 
 export const CHARACTER_STATE_COLUMNS: Readonly<Record<CharacterStateTextField, string>> = Object.freeze({
@@ -13,7 +13,6 @@ export const CHARACTER_STATE_COLUMNS: Readonly<Record<CharacterStateTextField, s
 export type StateWriteOrigin =
   | { kind: 'author'; operationId: string; effectiveChapter: number }
   | { kind: 'adopted'; operationId: string; source: FinalizedSourceIdentity; quote?: FinalizedCharacterEvidence }
-  /** fieldRevision 进节点号：同一份定稿重跑时模型可能给出新值，那是一个新节点，不是重复。 */
   | { kind: 'derived'; source: FinalizedSourceIdentity; quote: FinalizedCharacterEvidence; fieldRevision: number }
 
 export interface CharacterStateWrite {
@@ -32,7 +31,6 @@ export interface CharacterRelationshipLine {
   targetName: string
 }
 
-/** 作者的改动从下一章开始算，下一章指已定稿的最大章之后。 */
 function nextChapter(db: BetterSqlite3.Database): number {
   return (db.prepare("SELECT COALESCE(MAX(chapter_number),0) FROM drafts WHERE status='finalized'").pluck().get() as number) + 1
 }
@@ -56,25 +54,23 @@ interface NodeWrite {
   evidence: { quote?: FinalizedCharacterEvidence; relationshipId?: string; matchedAuthor?: true }
 }
 
-/** 业务写入和节点要一起成败，放在写业务列之前检查。 */
 function requireTransaction(db: BetterSqlite3.Database): void {
   if (!db.inTransaction) throw new Error('CHARACTER_CONTINUITY_TRANSACTION_REQUIRED')
 }
 
 function appendNode(db: BetterSqlite3.Database, node: NodeWrite): void {
-  const position = `SELECT
-      MAX(CASE WHEN e.draft_id IS NULL OR d.status='finalized' THEN e.effective_chapter END) AS chapter,
-      COALESCE(MAX(json_extract(e.evidence_json,'$.seq')),0) AS seq
-    FROM character_continuity_events e LEFT JOIN drafts d ON d.id=e.draft_id`
-  const series = (node.target
-    ? db.prepare(`${position} WHERE e.subject_id IN (?,?) AND e.aspect='relation' AND json_extract(e.evidence_json,'$.relationshipId')=?`)
-      .get(node.subjectId, node.target.id, node.evidence.relationshipId)
-    : db.prepare(`${position} WHERE e.subject_id=? AND e.aspect=? AND e.target_id IS NULL`).get(node.subjectId, node.aspect)) as { chapter: number | null; seq: number }
-  // 不早于同系列已有节点：否则按章折叠会读到更早写入的值，与当前列分叉。派生关系没有当前列，按章记。
-  const effectiveChapter = node.provenance.kind === 'derived' && node.target ? node.effectiveChapter : Math.max(node.effectiveChapter, series.chapter ?? 0)
+  const series = `SELECT e.*,(e.draft_id IS NULL OR d.status='finalized') AS valid FROM character_continuity_events e LEFT JOIN drafts d ON d.id=e.draft_id`
+  const rows = (node.target
+    ? db.prepare(`${series} WHERE e.subject_id IN (?,?) AND e.aspect='relation' AND json_extract(e.evidence_json,'$.relationshipId')=?`)
+      .all(node.subjectId, node.target.id, node.evidence.relationshipId)
+    : db.prepare(`${series} WHERE e.subject_id=? AND e.aspect=? AND e.target_id IS NULL`).all(node.subjectId, node.aspect)) as (NodeRow & { valid: number })[]
+  const existing = rows.map(row => ({ node: parseNode(row), valid: row.valid === 1 }))
+  const chapter = Math.max(0, ...existing.filter(item => item.valid).map(item => item.node.effectiveChapter))
+  const seq = Math.max(0, ...existing.map(item => item.node.seq))
+  const effectiveChapter = node.provenance.kind === 'derived' && node.target ? node.effectiveChapter : Math.max(node.effectiveChapter, chapter)
   db.prepare(`INSERT INTO character_continuity_events(event_id,subject_id,subject_name,target_id,target_name,aspect,value,effective_chapter,provenance_json,draft_id,evidence_json)
     VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(node.eventId, node.subjectId, node.subjectName, node.target?.id ?? null, node.target?.name ?? null,
-    node.aspect, node.value, effectiveChapter, JSON.stringify(node.provenance), node.draftId, JSON.stringify({ ...node.evidence, seq: series.seq + 1 }))
+    node.aspect, node.value, effectiveChapter, JSON.stringify(node.provenance), node.draftId, JSON.stringify({ ...node.evidence, seq: seq + 1 }))
 }
 
 function stateNodePlacement(write: CharacterStateWrite): Pick<NodeWrite, 'eventId' | 'effectiveChapter' | 'provenance' | 'draftId' | 'evidence'> {
@@ -92,7 +88,6 @@ function stateNodePlacement(write: CharacterStateWrite): Pick<NodeWrite, 'eventI
   }
 }
 
-/** 写 cs_* 值列的唯一入口。返回 false 表示角色已不在名单上，什么也没写。 */
 export function writeCharacterStateField(db: BetterSqlite3.Database, write: CharacterStateWrite): boolean {
   requireTransaction(db)
   const updated = db.prepare(`UPDATE characters SET ${CHARACTER_STATE_COLUMNS[write.field]}=? WHERE character_id=? AND retired=0`).run(write.value, write.characterId)
@@ -115,7 +110,6 @@ export function insertCharacterRelationship(db: BetterSqlite3.Database, line: Ch
     draftId: null, evidence: { relationshipId: line.relationshipId } })
 }
 
-/** 删除 character_relationships 的唯一入口。节点的值为空，靠 relationshipId 指出删的是哪一行。 */
 export function deleteCharacterRelationship(db: BetterSqlite3.Database, line: CharacterRelationshipLine, operationId: string, effectiveChapter = nextChapter(db)): void {
   requireTransaction(db)
   db.prepare('DELETE FROM character_relationships WHERE relationship_id=?').run(line.relationshipId)
@@ -123,7 +117,6 @@ export function deleteCharacterRelationship(db: BetterSqlite3.Database, line: Ch
     aspect: 'relation', value: '', effectiveChapter, provenance: { kind: 'author', operationId }, draftId: null, evidence: { relationshipId: line.relationshipId } })
 }
 
-/** 派生关系与作者关系行分开记，派生值不会盖掉作者设定。 */
 export const derivedRelationSeries = (sourceId: string, targetId: string) => `derived:${JSON.stringify([sourceId, targetId].sort())}`
 
 export interface DerivedRelationWrite {
@@ -137,7 +130,6 @@ export interface DerivedRelationWrite {
   matchedAuthor: boolean
 }
 
-/** 只进事件表，不碰 character_relationships（ADR-0007）。节点绑定定稿稿，稿被替换后随之失效（ADR-0024、ADR-0025）。 */
 export function appendDerivedRelationNode(db: BetterSqlite3.Database, write: DerivedRelationWrite): void {
   requireTransaction(db)
   appendNode(db, { eventId: `derived:${write.source.finalizationId}:relation:${randomUUID()}`, subjectId: write.sourceId, subjectName: write.sourceName,
@@ -157,7 +149,8 @@ function parseNode(row: NodeRow): ContinuityNode {
   const stored = JSON.parse(row.provenance_json) as ContinuityProvenance
   const provenance: ContinuityProvenance = stored.kind === 'legacy' && evidence.fieldProvenance?.kind === 'author' && typeof evidence.fieldProvenance.chapterNumber === 'number'
     ? { kind: 'legacy', authorChapter: evidence.fieldProvenance.chapterNumber } : stored
-  const base = { eventId: row.event_id, subjectId: row.subject_id, subjectName: row.subject_name, value: row.value, effectiveChapter: row.effective_chapter,
+  const effectiveChapter = provenance.kind === 'legacy' && provenance.authorChapter !== undefined ? provenance.authorChapter : row.effective_chapter
+  const base = { eventId: row.event_id, subjectId: row.subject_id, subjectName: row.subject_name, value: row.value, effectiveChapter,
     provenance, draftId: row.draft_id, seq: evidence.seq ?? 0, quote: evidence.quote ?? null }
   return row.target_id === null
     ? { ...base, aspect: row.aspect as CharacterStateTextField }
@@ -165,11 +158,6 @@ function parseNode(row: NodeRow): ContinuityNode {
       ...(evidence.matchedAuthor === true && { matchedAuthor: true as const }) }
 }
 
-/**
- * 读有效节点，喂给 latestNodesBefore。挂稿的节点要求稿仍是定稿，被替换和进回收站的稿不再算数。
- * 退休角色不产生删除节点，这里统一排除，迁移基线里早已退休的角色也一并覆盖。
- * characterIds 筛主语或关系对象的节点，null 不筛。
- */
 export function readCharacterContinuityNodes(db: BetterSqlite3.Database, characterIds: readonly string[] | null = null): ContinuityNode[] {
   return (db.prepare(`SELECT e.* FROM character_continuity_events e LEFT JOIN drafts d ON d.id=e.draft_id
     WHERE (e.draft_id IS NULL OR d.status='finalized')
@@ -178,7 +166,12 @@ export function readCharacterContinuityNodes(db: BetterSqlite3.Database, charact
     ORDER BY e.subject_id,e.aspect,e.effective_chapter,e.event_id`).all({ ids: characterIds && JSON.stringify(characterIds) }) as NodeRow[]).map(parseNode)
 }
 
-/** 节点里的名字是写入时的快照，改名后对不上蓝图。给预检用的读取换成角色现在的名字。 */
+export function readCharacterStateNodes(db: BetterSqlite3.Database, activeCharacterIds: readonly string[]): CharacterStateNode[] {
+  return (db.prepare(`SELECT e.* FROM character_continuity_events e LEFT JOIN drafts d ON d.id=e.draft_id
+    WHERE e.subject_id IN (SELECT value FROM json_each(?)) AND e.aspect IN (SELECT value FROM json_each(?)) AND (e.draft_id IS NULL OR d.status='finalized')`)
+    .all(JSON.stringify(activeCharacterIds), JSON.stringify(CHARACTER_STATE_TEXT_FIELDS)) as NodeRow[]).map(parseNode) as CharacterStateNode[]
+}
+
 export function readContinuityNodesWithCurrentNames(db: BetterSqlite3.Database): ContinuityNode[] {
   const names = new Map((db.prepare('SELECT character_id,name FROM characters').all() as { character_id: string; name: string }[])
     .map(row => [row.character_id, row.name]))

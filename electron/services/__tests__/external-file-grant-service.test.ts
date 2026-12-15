@@ -407,7 +407,6 @@ describe('ExternalFileGrantService 精确路径授权（供仍以路径为入参
     expect(fs.existsSync(target)).toBe(false)
     expect(grants.resolveExactPath({ grantId: grant.grantId, webContentsId: 17, operation: 'create' }))
       .toBe(path.join(fs.realpathSync.native(root), 'backup.ainovel'))
-    // 单次授权：消费后即删除，不能重放。
     expect(grants.activeCount()).toBe(0)
     expect(() => grants.resolveExactPath({ grantId: grant.grantId, webContentsId: 17, operation: 'create' }))
       .toThrow('EXTERNAL_FILE_GRANT_NOT_FOUND')
@@ -424,6 +423,22 @@ describe('ExternalFileGrantService 精确路径授权（供仍以路径为入参
 
     expect(grants.resolveExactPath({ grantId: grant.grantId, webContentsId: 17, operation: 'read' }))
       .toBe(path.join(fs.realpathSync.native(root), 'selected.ainovel'))
+  })
+
+  it.skipIf(process.platform === 'win32')('文件名里有反斜杠时拒绝，不会读到同名子目录里的文件', () => {
+    const root = tempRoot()
+    fs.mkdirSync(path.join(root, '第一卷'))
+    fs.writeFileSync(path.join(root, '第一卷', '第1章.txt'), '子目录里的')
+    const selected = path.join(root, '第一卷\\第1章.txt')
+    fs.writeFileSync(selected, '用户选的')
+    const grants = new ExternalFileGrantService()
+    const request = () => ({
+      grantId: grants.issueFile({ webContentsId: 17, filePath: selected, operations: ['read'], ttlMs: 60_000 }).grantId,
+      webContentsId: 17,
+      operation: 'read' as const,
+    })
+    expect(() => grants.resolve(request())).toThrow('EXTERNAL_FILE_GRANT_PATH_INVALID')
+    expect(fs.readFileSync(grants.resolveExactPath(request()), 'utf8')).toBe('用户选的')
   })
 
   it('拒绝伪造标识、其他窗口、错误操作与过期授权，且拒绝不会消费合法授权', () => {

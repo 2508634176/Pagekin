@@ -10,12 +10,14 @@ import {
   BlueprintRepository,
   type BlueprintData,
   type BlueprintRangeCommitReceipt,
+  type BlueprintRangeCommitRequest,
 } from '../blueprint-repository'
 import { CharacterProposalService } from '../../services/character-proposal-service'
 import { proveCharacterProposal } from '../../services/generation-character-proposal-proof'
 import { GenerationRunRepository } from '../generation-run-repository'
 import { projectAccess } from '../../services/project-access'
 import { ImportRunRepository } from '../import-run-repository'
+import { ProjectClearRepository } from '../project-clear-repository'
 import {
   ImportRunOrchestrator,
   type ImportRunOrchestratorDependencies,
@@ -78,12 +80,15 @@ interface RecoveryTrace {
   failSecondBlueprintBatchOnce: boolean
 }
 
-function completeBlueprintCharacterSync(receipt: BlueprintRangeCommitReceipt): void {
+function characterProposals(): CharacterProposalService {
   const db = getProjectDb()!, project = projectAccess.probeExistingProject(root)
   if (project.kind !== 'manifest') throw new Error('test project identity missing')
-  new CharacterProposalService(db, project.projectId, (source, forWrite) => proveCharacterProposal(db,
+  return new CharacterProposalService(db, project.projectId, (source, forWrite) => proveCharacterProposal(db,
     new GenerationRunRepository(() => db), project.projectId, source, forWrite, () => {}))
-    .stage({ kind: 'directory', operationId: receipt.characterSyncOperation.operationId })
+}
+
+function completeBlueprintCharacterSync(receipt: BlueprintRangeCommitReceipt): void {
+  characterProposals().stage({ kind: 'directory', operationId: receipt.characterSyncOperation.operationId })
   BlueprintRepository.completeCharacterSyncOperation(
     receipt.characterSyncOperation.operationId,
   )
@@ -187,6 +192,7 @@ function fullRecoveryDependencies(trace: RecoveryTrace): ImportRunOrchestratorDe
       }) as BlueprintRangeCommitReceipt
       completeBlueprintCharacterSync(receipt)
     },
+    listBlueprintChapterNumbers: async () => new Set(BlueprintRepository.getAll().map(item => item.chapterNumber)),
     isAuthorDraftReplaced: async () => false,
     refresh: async () => undefined,
     completeBatch: async (runId, stage, batchId, execution) => (
@@ -240,6 +246,7 @@ function realDependencies(
         blueprints: chapters.map(item => blueprint(item.number)),
       })
     },
+    listBlueprintChapterNumbers: async () => new Set(BlueprintRepository.getAll().map(item => item.chapterNumber)),
     isAuthorDraftReplaced: async () => false,
     refresh: async () => { throw new Error('unexpected refresh stage') },
     completeBatch: async (runId, stage, batchId, execution) => (
@@ -354,7 +361,7 @@ describe('ImportRunOrchestrator with the real import repository', () => {
     expect(failedRun).toMatchObject({
       stage: 'blueprints',
       status: 'failed',
-      lastError: 'injected crash after durable blueprint commit',
+      lastFailure: { code: 'IMPORT_RUN_FAILED' },
       completedBatches: { blueprints: [expect.stringMatching(/^1-2-[a-f0-9]{8}\.[a-f0-9]{8}$/u)] },
     })
     const checkpoint = failedRun.completedBatches.blueprints![0]!
@@ -386,7 +393,7 @@ describe('ImportRunOrchestrator with the real import repository', () => {
     expect(commitSpy).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps author guidance and chapter notes on existing blueprints across import inference and its replay', async () => {
+  it('leaves an existing blueprint, author guidance and chapter notes included, untouched across import inference and its replay', async () => {
     const authored = { userGuidance: 'Keep Mara silent in this chapter.', notes: 'Finalized: Mara found the signal.', notesUpdatedAt: '2026-10-20 08:00:00' }
     BlueprintRepository.upsert({ ...blueprint(1), title: 'Hand-tuned 1', ...authored })
     const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
@@ -401,7 +408,233 @@ describe('ImportRunOrchestrator with the real import repository', () => {
     )
 
     expect(ImportRunRepository.get('integration-run')).toMatchObject({ stage: 'refresh' })
-    expect(BlueprintRepository.getAll()).toEqual([{ ...blueprint(1), ...authored }, blueprint(2)])
+    expect(BlueprintRepository.getAll()).toEqual([{ ...blueprint(1), title: 'Hand-tuned 1', ...authored }, blueprint(2)])
+  })
+
+  it.each([
+    ['blueprint page', () => BlueprintRepository.clearAll()],
+    ['project clear', () => { ProjectClearRepository.clearGeneratedData({ blueprints: true }) }],
+  ])('re-imports every chapter from scratch when the author clears all blueprints through the %s and resumes', async (_entry, clearAll) => {
+    const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
+    await expect(new ImportRunOrchestrator(realDependencies([], { current: true })).executeStage(
+      'integration-run', 'blueprints', 'renderer-before-crash', { cancelled: false }, callbacks,
+    )).rejects.toThrow('injected crash after durable blueprint commit')
+    clearAll()
+    expect(BlueprintRepository.getAll()).toEqual([])
+    const resumedModelCalls: number[][] = []
+
+    await new ImportRunOrchestrator(realDependencies(resumedModelCalls, { current: false })).executeStage(
+      'integration-run', 'blueprints', 'renderer-after-clear', { cancelled: false }, callbacks,
+    )
+
+    expect(ImportRunRepository.get('integration-run')).toMatchObject({ stage: 'refresh', status: 'running' })
+    expect(BlueprintRepository.getAll()).toEqual([blueprint(1), blueprint(2)])
+    expect(resumedModelCalls).toEqual([])
+  })
+
+  it('goes back to the blueprint stage and fills every chapter back when the import stopped at refresh before the author cleared all blueprints', async () => {
+    const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
+    const modelCalls: number[][] = []
+    const orchestrator = new ImportRunOrchestrator(realDependencies(modelCalls, { current: false }))
+    await orchestrator.executeStage('integration-run', 'blueprints', 'renderer-first', { cancelled: false }, callbacks)
+    await expect(orchestrator.executeStage('integration-run', 'refresh', 'renderer-first', { cancelled: false }, callbacks))
+      .rejects.toThrow('unexpected refresh stage')
+    expect(ImportRunRepository.get('integration-run')).toMatchObject({ stage: 'refresh', status: 'failed' })
+    BlueprintRepository.clearAll()
+
+    expect(ImportRunRepository.get('integration-run')).toMatchObject({ stage: 'blueprints' })
+    await orchestrator.executeStage('integration-run', 'blueprints', 'renderer-after-clear', { cancelled: false }, callbacks)
+
+    expect(ImportRunRepository.get('integration-run')).toMatchObject({ stage: 'refresh', status: 'running' })
+    expect(BlueprintRepository.getAll()).toEqual([blueprint(1), blueprint(2)])
+    expect(modelCalls).toEqual([[1, 2]])
+  })
+
+  it('refreshes the project again after filling the blueprints back when the earlier refresh had finished before the import stopped', async () => {
+    const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
+    const refreshed = vi.fn(async () => undefined)
+    const stopsBeforeComplete = { ...realDependencies([], { current: false }), refresh: refreshed, complete: async () => { throw new Error('injected stop before completion') } }
+    await new ImportRunOrchestrator(stopsBeforeComplete).executeStage('integration-run', 'blueprints', 'renderer-first', { cancelled: false }, callbacks)
+    await expect(new ImportRunOrchestrator(stopsBeforeComplete).executeStage('integration-run', 'refresh', 'renderer-first', { cancelled: false }, callbacks))
+      .rejects.toThrow('injected stop before completion')
+    expect(ImportRunRepository.get('integration-run')!.completedBatches.refresh).toEqual(['done'])
+    BlueprintRepository.clearAll()
+
+    expect(ImportRunRepository.get('integration-run')!.completedBatches.refresh).toBeUndefined()
+    const resumed = new ImportRunOrchestrator({ ...realDependencies([], { current: false }), refresh: refreshed })
+    await resumed.executeStage('integration-run', 'blueprints', 'renderer-after-clear', { cancelled: false }, callbacks)
+    await resumed.executeStage('integration-run', 'refresh', 'renderer-after-clear', { cancelled: false }, callbacks)
+
+    expect(ImportRunRepository.get('integration-run')).toMatchObject({ stage: 'completed', status: 'completed' })
+    expect(BlueprintRepository.getAll()).toEqual([blueprint(1), blueprint(2)])
+    expect(refreshed).toHaveBeenCalledTimes(2)
+  })
+
+  it('re-imports the chapter an earlier pass skipped for an author blueprint once clear-all removed that blueprint', async () => {
+    BlueprintRepository.upsert({ ...blueprint(1), title: 'Author original 1' })
+    const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
+    await expect(new ImportRunOrchestrator(realDependencies([], { current: true })).executeStage(
+      'integration-run', 'blueprints', 'renderer-before-crash', { cancelled: false }, callbacks,
+    )).rejects.toThrow('injected crash after durable blueprint commit')
+    expect(BlueprintRepository.getAll()).toEqual([{ ...blueprint(1), title: 'Author original 1' }, blueprint(2)])
+    BlueprintRepository.clearAll()
+
+    await new ImportRunOrchestrator(realDependencies([], { current: false })).executeStage(
+      'integration-run', 'blueprints', 'renderer-after-clear', { cancelled: false }, callbacks,
+    )
+
+    expect(ImportRunRepository.get('integration-run')).toMatchObject({ stage: 'refresh', status: 'running' })
+    expect(BlueprintRepository.getAll()).toEqual([blueprint(1), blueprint(2)])
+  })
+
+  it('re-imports after clear-all when one batch committed and synced before the next failed, and syncs the re-imported batch again', async () => {
+    const runId = 'clear-all-run'
+    ImportRunRepository.prepare({
+      runId,
+      purpose: 'reference',
+      sourceFingerprint: 'd'.repeat(64),
+      sourceDisplay: [{ displayName: 'clear-all.txt', mediaType: 'text/plain', size: 66 }],
+      locale: 'en-US',
+      chapters: Array.from({ length: 6 }, (_, index) => chapter(index + 1)),
+    })
+    getProjectDb()!.prepare("INSERT INTO project_core (id, project_name) VALUES ('main', 'Clear-all integration')").run()
+    const chapterNumbers = ImportRunRepository.listChapterBatch(runId, { afterChapterNumber: 0, limit: 100 }).map(item => item.number)
+    const trace: RecoveryTrace = {
+      knowledgeCalls: [], globalCalls: 0, styleCalls: 0, blueprintModelCalls: [], replayedBlueprintBatches: [], failSecondBlueprintBatchOnce: true,
+    }
+    const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
+    const orchestrator = new ImportRunOrchestrator(fullRecoveryDependencies(trace))
+    for (const stage of ['knowledge', 'global', 'style'] as const) {
+      await orchestrator.executeStage(runId, stage, 'renderer-first', { cancelled: false }, callbacks)
+    }
+    await expect(orchestrator.executeStage(runId, 'blueprints', 'renderer-first', { cancelled: false }, callbacks))
+      .rejects.toThrow('injected later blueprint model failure')
+    expect(BlueprintRepository.count()).toBe(5)
+    BlueprintRepository.clearAll()
+
+    await orchestrator.executeStage(runId, 'blueprints', 'renderer-after-clear', { cancelled: false }, callbacks)
+
+    expect(ImportRunRepository.get(runId)).toMatchObject({ stage: 'refresh', status: 'running' })
+    expect(BlueprintRepository.getAll()).toEqual(chapterNumbers.map(number => ({ ...blueprint(number), characters: ['Mara'] })))
+    expect(BlueprintRepository.listPendingCharacterSyncOperations()).toEqual([])
+    expect(trace.blueprintModelCalls).toEqual([chapterNumbers.slice(0, 5), chapterNumbers.slice(5), chapterNumbers.slice(5)])
+    expect(trace.replayedBlueprintBatches).toHaveLength(1)
+  })
+
+  it('resumes after the author deletes one committed blueprint and rewrites another, filling only the deleted chapter back', async () => {
+    const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
+    await expect(new ImportRunOrchestrator(realDependencies([], { current: true })).executeStage(
+      'integration-run', 'blueprints', 'renderer-before-crash', { cancelled: false }, callbacks,
+    )).rejects.toThrow('injected crash after durable blueprint commit')
+    const rewritten = { ...blueprint(1), purpose: 'The author rewrote this purpose.', userGuidance: 'Slow down here.' }
+    BlueprintRepository.upsert(rewritten)
+    BlueprintRepository.delete(2)
+    expect(ImportRunRepository.get('integration-run')).toMatchObject({ progressCompleted: 1, progressTotal: 2 })
+
+    const modelCalls: number[][] = []
+    await new ImportRunOrchestrator(realDependencies(modelCalls, { current: false })).executeStage(
+      'integration-run', 'blueprints', 'renderer-after-delete', { cancelled: false }, callbacks,
+    )
+
+    expect(ImportRunRepository.get('integration-run')).toMatchObject({ stage: 'refresh', status: 'running' })
+    expect(modelCalls).toEqual([])
+    expect(BlueprintRepository.getAll()).toEqual([rewritten, blueprint(2)])
+  })
+
+  it('completes the pending character sync of a batch whose deleted chapter was filled back', async () => {
+    const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
+    await expect(new ImportRunOrchestrator(realDependencies([], { current: true })).executeStage(
+      'integration-run', 'blueprints', 'renderer-before-crash', { cancelled: false }, callbacks,
+    )).rejects.toThrow('injected crash after durable blueprint commit')
+    BlueprintRepository.delete(2)
+    const syncing = realDependencies([], { current: false })
+    syncing.replayCommittedEffect = async receipt => completeBlueprintCharacterSync(receipt.effectReceipt as BlueprintRangeCommitReceipt)
+
+    await new ImportRunOrchestrator(syncing).executeStage(
+      'integration-run', 'blueprints', 'renderer-after-delete', { cancelled: false }, callbacks,
+    )
+
+    const checkpoint = ImportRunRepository.get('integration-run')!.completedBatches.blueprints![0]!
+    const receipt = ImportRunRepository.getEffectReceipt('integration-run', 'blueprints', checkpoint)!.effectReceipt as BlueprintRangeCommitReceipt
+    expect(BlueprintRepository.getCharacterSyncOperation(receipt.characterSyncOperation.operationId)).toMatchObject({ status: 'completed' })
+    expect(BlueprintRepository.getAll()).toEqual([blueprint(1), blueprint(2)])
+  })
+
+  it.each(['before', 'after'] as const)('completes the pending character sync from the committed blueprints when the author rewrote one %s it was staged', async staged => {
+    const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
+    const committed = { ...blueprint(1), characters: ['雾灯人'], newCharacterCandidates: [{ name: '雾灯人', role: 'supporting' as const }] }
+    const proposing = realDependencies([], { current: true })
+    const infer = proposing.inferBlueprints
+    proposing.inferBlueprints = async (chapters, checkpoint, run, commit) => infer(chapters, checkpoint, run,
+      request => commit({ ...(request as BlueprintRangeCommitRequest), blueprints: (request as BlueprintRangeCommitRequest).blueprints.map(item => item.chapterNumber === 1 ? committed : item) }))
+    await expect(new ImportRunOrchestrator(proposing).executeStage(
+      'integration-run', 'blueprints', 'renderer-before-crash', { cancelled: false }, callbacks,
+    )).rejects.toThrow('injected crash after durable blueprint commit')
+    const [{ operationId }] = BlueprintRepository.listPendingCharacterSyncOperations()
+    if (staged === 'after') characterProposals().stage({ kind: 'directory', operationId })
+    const rewritten = { ...blueprint(1), purpose: 'The author rewrote this purpose.', userGuidance: 'Slow down here.', notes: 'Keep the fog.' }
+    BlueprintRepository.upsert(rewritten)
+    const syncing = realDependencies([], { current: false })
+    syncing.replayCommittedEffect = async receipt => completeBlueprintCharacterSync(receipt.effectReceipt as BlueprintRangeCommitReceipt)
+
+    await new ImportRunOrchestrator(syncing).executeStage(
+      'integration-run', 'blueprints', 'renderer-after-rewrite', { cancelled: false }, callbacks,
+    )
+
+    expect(ImportRunRepository.get('integration-run')).toMatchObject({ stage: 'refresh' })
+    expect(BlueprintRepository.getCharacterSyncOperation(operationId)).toMatchObject({ status: 'completed' })
+    expect(BlueprintRepository.getAll()).toEqual([rewritten, blueprint(2)])
+    const batch = characterProposals().stage({ kind: 'directory', operationId })
+    expect(batch.items.map(item => item.fields)).toEqual([{ name: '雾灯人', role: 'supporting' }])
+    expect(() => characterProposals().readPendingFinalized(batch.proposalBatchId)).toThrow('CHARACTER_PROPOSAL_SOURCE_CHANGED')
+  })
+
+  it('fills back the blueprint its batch committed, the author original it kept included, when the author later deletes that chapter', async () => {
+    const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
+    const authorSavesDuringInference = realDependencies([], { current: true })
+    const infer = authorSavesDuringInference.inferBlueprints
+    authorSavesDuringInference.inferBlueprints = async (...args) => {
+      BlueprintRepository.upsert({ ...blueprint(1), title: 'Author original 1' })
+      return infer(...args)
+    }
+    await expect(new ImportRunOrchestrator(authorSavesDuringInference).executeStage(
+      'integration-run', 'blueprints', 'renderer-before-crash', { cancelled: false }, callbacks,
+    )).rejects.toThrow('injected crash after durable blueprint commit')
+    expect(BlueprintRepository.getAll()).toEqual([{ ...blueprint(1), title: 'Author original 1' }, blueprint(2)])
+    BlueprintRepository.delete(1)
+
+    const modelCalls: number[][] = []
+    await new ImportRunOrchestrator(realDependencies(modelCalls, { current: false })).executeStage(
+      'integration-run', 'blueprints', 'renderer-after-delete', { cancelled: false }, callbacks,
+    )
+
+    expect(ImportRunRepository.get('integration-run')).toMatchObject({ stage: 'refresh' })
+    expect(modelCalls).toEqual([])
+    expect(BlueprintRepository.getAll()).toEqual([{ ...blueprint(1), title: 'Author original 1' }, blueprint(2)])
+  })
+
+  it('converges when the author deletes the same chapter again after a resume that crashed past its fill-back', async () => {
+    const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
+    await expect(new ImportRunOrchestrator(realDependencies([], { current: true })).executeStage(
+      'integration-run', 'blueprints', 'renderer-before-crash', { cancelled: false }, callbacks,
+    )).rejects.toThrow('injected crash after durable blueprint commit')
+    BlueprintRepository.delete(2)
+    await expect(new ImportRunOrchestrator(realDependencies([], { current: true })).executeStage(
+      'integration-run', 'blueprints', 'renderer-crash-after-fill', { cancelled: false }, callbacks,
+    )).rejects.toThrow('injected crash after durable blueprint commit')
+    expect(BlueprintRepository.getAll()).toEqual([blueprint(1), blueprint(2)])
+    BlueprintRepository.delete(2)
+    closeProjectDatabase()
+    initProjectDatabase(root)
+
+    const modelCalls: number[][] = []
+    await new ImportRunOrchestrator(realDependencies(modelCalls, { current: false })).executeStage(
+      'integration-run', 'blueprints', 'renderer-after-reopen', { cancelled: false }, callbacks,
+    )
+
+    expect(ImportRunRepository.get('integration-run')).toMatchObject({ stage: 'refresh' })
+    expect(modelCalls).toEqual([])
+    expect(BlueprintRepository.getAll()).toEqual([blueprint(1), blueprint(2)])
   })
 
   it('continues the same failed run after reopen without repeating committed knowledge or blueprint work', async () => {
@@ -454,7 +687,7 @@ describe('ImportRunOrchestrator with the real import repository', () => {
       id: runId,
       stage: 'blueprints',
       status: 'failed',
-      lastError: 'injected later blueprint model failure',
+      lastFailure: { code: 'IMPORT_RUN_FAILED' },
       completedBatches: {
         knowledge: [expect.any(String)],
         global: ['done'],

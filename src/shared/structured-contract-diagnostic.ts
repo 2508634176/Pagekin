@@ -19,11 +19,6 @@ function fieldFromPath(path: string): string {
   return match?.[1] ?? '$'
 }
 
-/**
- * Provider-safe structured output failure. It deliberately carries only a
- * stable code and schema path; candidate values and parser messages never
- * cross this boundary.
- */
 export class StructuredContractDiagnostic extends Error {
   readonly field: string
 
@@ -37,7 +32,7 @@ export class StructuredContractDiagnostic extends Error {
     const characterCounts = actualCharacters !== undefined && maxCharacters !== undefined
       ? ` actualCharacters=${actualCharacters} maxCharacters=${maxCharacters}`
       : ''
-    super(`结构化合同诊断 code=${code} path=${path} field=${field}${characterCounts}`)
+    super(`code=${code} path=${path} field=${field}${characterCounts}`)
     this.name = 'StructuredContractDiagnostic'
     this.field = field
   }
@@ -64,13 +59,11 @@ const DIAGNOSTIC_TEXT: Record<StructuredContractDiagnosticCode, readonly [zhCN: 
   relationship_endpoint_not_in_characters: ['关系指向的角色不在本章角色里', "has a relationship with someone who is not among the chapter's characters"],
 }
 
-/** 作者手写的结构化内容（如蓝图恢复稿）不合契约时，给作者看的说明：哪个位置出了什么问题。 */
 export function structuredContractDiagnosticText(
   locale: Locale,
   diagnostic: Pick<StructuredContractDiagnostic, 'code' | 'path'>,
 ): string {
   const [zhCN, enUS] = DIAGNOSTIC_TEXT[diagnostic.code]
-  // 根路径 `$` 对作者是暗号，说成「整体内容」。
   const root = diagnostic.path === '$'
   return locale === 'en-US'
     ? `The content does not match the expected format: ${root ? 'the whole content' : diagnostic.path} ${enUS}.`

@@ -20,7 +20,6 @@ describe('resolveRerankConfig', () => {
       .toEqual({ kind: 'none', reason: 'embedding-not-siliconflow' })
   })
 
-  // 默认关闭自动复用的原因见 src/shared/rerank-config.ts 的 AUTO_REUSE_EMBEDDING（#632）。
   it('does not yet reuse the SiliconFlow retrieval profile for rerank by default', () => {
     expect(resolveRerankConfig({ defaultRerankModelId: null, models: [], embedding: siliconflowEmbedding }))
       .toEqual({ kind: 'none', reason: 'auto-reuse-not-enabled' })
@@ -79,12 +78,9 @@ describe('resolveRerankConfig', () => {
   })
 
   it('does not rerank with an explicit profile that lacks the rerank purpose', () => {
-    const legacy = { ...explicitProfile, purposes: undefined }
     const generation = { ...explicitProfile, purposes: ['generation'] }
-    for (const profile of [legacy, generation]) {
-      expect(resolveRerankConfig({ defaultRerankModelId: 'rerank-1', models: [profile], embedding: siliconflowEmbedding }))
-        .toEqual({ kind: 'none', reason: 'profile-not-rerank' })
-    }
+    expect(resolveRerankConfig({ defaultRerankModelId: 'rerank-1', models: [generation], embedding: siliconflowEmbedding }))
+      .toEqual({ kind: 'none', reason: 'profile-not-rerank' })
   })
 
   it('treats a non-string stored id as no explicit choice', () => {

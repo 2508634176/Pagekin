@@ -109,7 +109,6 @@ describe('writing skill settings', () => {
     await expect.element(card.getByText(/the model cannot see them: FORMS\.md, image\.png/u)).toBeVisible()
     await expect.element(page.getByRole('button', { name: 'Confirm install' })).toBeEnabled()
 
-    // text 是稳定函数，切换语言不触发重渲染；重新检查一次让卡片按中文重绘。
     useLocaleStore.setState({ locale: 'zh-CN' })
     await act(async () => page.getByRole('button', { name: 'Choose folder' }).click())
     await expect.element(page.getByRole('group', { name: '待安装的 Skill' })
@@ -128,7 +127,7 @@ describe('writing skill settings', () => {
   })
 
   it('drops the candidate the main process discarded when installation fails', async () => {
-    let answerInstall: (result: { success: false; error: string }) => void = () => {}
+    let answerInstall: (result: { success: false; failure: object }) => void = () => {}
     const installRequested = new Promise<void>(requested => {
       invoke.mockImplementation(async (channel: string) => channel === 'skills:install-local'
         ? new Promise(answer => { answerInstall = answer; requested() })
@@ -140,10 +139,10 @@ describe('writing skill settings', () => {
     await installRequested
     await act(async () => answerInstall({
       success: false,
-      error: 'The skill files could not be written, so nothing was installed. Choose the skill again to retry.',
+      failure: { code: 'WRITING_SKILL_REJECTED', note: { key: 'error.writingSkillWriteFailed' } },
     }))
 
-    expect(page.getByRole('alert').element()).toHaveTextContent(/Choose the skill again to retry/u)
+    expect(page.getByRole('alert').element()).toHaveTextContent('Not installed: the files could not be written. Check disk space, then choose or inspect the skill again.')
     expect(page.getByRole('group', { name: 'Skill to install' }).query()).toBeNull()
     const leave = vi.fn()
     leaveSettings(leave)
@@ -159,7 +158,7 @@ describe('writing skill settings', () => {
     expect(page.getByRole('alert').query()).toBeNull()
 
     invoke.mockImplementation(async (channel: string) => channel === 'skills:pick-local'
-      ? { success: false, error: 'The skill contains a symbolic link or junction and was rejected' }
+      ? { success: false, failure: { code: 'WRITING_SKILL_REJECTED', note: { key: 'error.writingSkillSymlink' } } }
       : ipcResult(channel))
     await act(async () => page.getByRole('button', { name: 'Choose folder' }).click())
     await expect.element(page.getByRole('alert')).toHaveTextContent(/symbolic link/u)
@@ -253,5 +252,76 @@ describe('writing skill settings', () => {
 
     expect(library?.textContent).toContain('长篇连续性与场景推进')
     expect(builtinOptions()).toContain('自然语言润色')
+  })
+
+  it('keeps builtin skills listed and shows the error when the project skill folder cannot be checked (#964)', async () => {
+    await act(async () => root?.unmount())
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'fs:check-exists') throw new Error('PROJECT_FILE_READ_FAILED')
+      return ipcResult(channel)
+    })
+    root = createRoot(container!)
+    await act(async () => root?.render(<SkillSettings />))
+
+    await vi.waitFor(() => expect(container?.querySelector('p[role="alert"]')?.textContent).toBeTruthy())
+    const library = container?.querySelector('section[aria-labelledby="writing-skill-library-title"]')
+    expect(library?.textContent).not.toContain('No skills available')
+    expect(container?.querySelector('option[value^="builtin:"]')).not.toBeNull()
+  })
+
+  it('removes the project binding of a user skill uninstalled after the first load failed', async () => {
+    await act(async () => root?.unmount())
+    const bindingFile = 'C:/novels/skill-project/.ai-novel/writing-skills.json'
+    invoke.mockClear()
+    invoke.mockImplementation(async (channel: string, target?: string) => {
+      if (channel === 'skills:list-user') return [{
+        name: 'scene-voice',
+        baseDir: 'managed://skills/scene-voice',
+        filePath: 'managed://skills/scene-voice/SKILL.md',
+        content: '---\nname: scene-voice\ndescription: Keep a steady narrative voice\n---\nKeep the voice steady.',
+      }]
+      if (channel === 'fs:check-exists') {
+        if (target === bindingFile) return true
+        throw new Error('PROJECT_FILE_READ_FAILED')
+      }
+      if (channel === 'fs:read-file' && target === bindingFile) {
+        return { success: true, content: JSON.stringify({ version: 1, bindings: { refinement: 'user:scene-voice' } }) }
+      }
+      if (channel === 'skills:uninstall-user') return { success: true }
+      return ipcResult(channel)
+    })
+    root = createRoot(container!)
+    await act(async () => root?.render(<SkillSettings />))
+    await vi.waitFor(() => expect(container?.querySelector('p[role="alert"]')?.textContent).toBeTruthy())
+
+    await act(async () => page.getByRole('button', { name: /^Uninstall / }).click())
+    await act(async () => page.getByRole('dialog').getByRole('button', { name: 'Confirm' }).click())
+
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('skills:uninstall-user', 'scene-voice'))
+    const bindingWrites = invoke.mock.calls.filter(([channel, target]) => channel === 'fs:write-file' && target === bindingFile)
+    expect(bindingWrites).toHaveLength(1)
+    expect(bindingWrites[0][2]).not.toContain('user:scene-voice')
+  })
+
+  it('keeps a binding saved for the previous book off the book that opened while the save was in flight', async () => {
+    let finishWrite!: () => void
+    invoke.mockImplementation(async (channel: string) => channel === 'fs:write-file'
+      ? new Promise(resolve => { finishWrite = () => resolve({ success: true }) })
+      : ipcResult(channel))
+    const drafting = () => container!.querySelector<HTMLSelectElement>('select[aria-label="Chapter drafting skill"]')!
+    const skillId = [...drafting().options].map(option => option.value).find(value => value.startsWith('builtin:'))!
+    await act(async () => {
+      drafting().value = skillId
+      drafting().dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    await vi.waitFor(() => expect(invoke.mock.calls.some(([channel]) => channel === 'fs:write-file')).toBe(true))
+
+    await act(async () => useProjectStore.setState({
+      currentProject: { id: 'other-project', name: 'Other project', path: 'C:/novels/other-project', sessionLease: 'other-lease', novelConfig: {} } as never,
+    }))
+    await act(async () => finishWrite())
+
+    await vi.waitFor(() => expect(drafting().disabled).toBe(false))
+    expect(drafting().value).toBe('')
   })
 })

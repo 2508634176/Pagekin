@@ -14,31 +14,34 @@ import { registerImportController } from './controllers/import-controller'
 import { registerWindowController } from './controllers/window-controller'
 import { registerStageNotificationController } from './controllers/stage-notification-controller'
 import { registerOfficialHomepageController } from './controllers/official-homepage-controller'
+import { registerUsageStatsController } from './controllers/usage-stats-controller'
+import { registerUserSurveyController } from './controllers/user-survey-controller'
 import { registerModelProviderResourceController } from './controllers/model-provider-resource-controller'
 import { registerFinalizationController } from './controllers/finalization-controller'
 import { registerChapterLifecycleController } from './controllers/chapter-lifecycle-controller'
 import { registerExternalFileGrantController } from './controllers/external-file-grant-controller'
 import { registerAppDataController } from './controllers/app-data-controller'
+import { registerWritingStatsController } from './controllers/writing-stats-controller'
+import { registerUnsavedEditsController } from './controllers/unsaved-edits-controller'
 import { registerCharacterAvatarController } from './controllers/character-avatar-controller'
 import { CharacterAssetService } from './services/character-asset-service'
 import { projectAccess } from './services/project-access'
 import { getProjectDataRoot } from './services/project-data-locator'
 import { CloudProjectBindingStore } from './services/cloud-project-binding-store'
 
-/**
- * 注册所有 IPC 通道 — 在主进程启动时调用
- * (采用多控制器路由模式，解耦各个模块的庞大逻辑)
- */
 export function registerIPCHandlers() {
   assertGlobalDataReady()
 
-  // 挂载控制器路由
+  registerUsageStatsController()
   registerWindowController()
   registerStageNotificationController()
   registerOfficialHomepageController()
+  registerUserSurveyController()
   registerModelProviderResourceController()
   registerConfigController()
   registerAppDataController()
+  registerWritingStatsController()
+  registerUnsavedEditsController()
   const cloudProjectBindings = new CloudProjectBindingStore()
   registerProjectController({
     removeDeletedProjectBinding: projectId => { cloudProjectBindings.removeDeletedProject(projectId) },

@@ -11,22 +11,26 @@ import {
   type PromptBudgetPolicy,
 } from '../../generation/generation-harness'
 import type { GenerationReasoningStage } from '../../../shared/reasoning-types'
+import type { AuthorNote } from '../../../shared/failure'
 import {
   completeBoundedCompletion,
   createBoundedCompletionError,
   redactVisibleCompletionText,
+  type BoundedCompletion,
   type BoundedCompletionMode,
 } from '../bounded-completion'
 import { workflowUiText, workflowWritingLanguage } from '../workflow-project-session'
-import { localize } from '../../../i18n/core'
+import { errorLocaleForRun } from '../../../i18n/core'
 import type { Locale } from '../../../i18n/types'
 import type { WritingSkillStage } from '../../../shared/writing-skills'
 import { ipc } from '../../ipc-client'
-import { displayedErrorMessage } from '../../../i18n/app-errors'
+import { displayedErrorMessage, authorError } from '../../../i18n/app-errors'
 import type { VisibleCompositionReceipt } from '../../../shared/generation-owner-contract'
 import { composeVisibleContinuation } from '../../../shared/visible-continuation'
 import { createWorkflowMainGenerationRuntime, type WorkflowMainGenerationSelection, type WorkflowMainGenerationRequest, type WorkflowMainGenerationRuntime } from '../workflow-main-generation'
 import { isWorkflowCancellation, WorkflowCancelledError } from '../workflow-cancellation'
+import { note } from '../../../shared/failure'
+import { currentInterfaceLocale } from '../../../stores/locale-store'
 export type { WorkflowMainGenerationSelection } from '../workflow-main-generation'
 
 export interface CommandExecuteParams {
@@ -46,7 +50,6 @@ type WorkflowLLMOptions = {
   purpose?: string
   reasoningStage?: GenerationReasoningStage
   promptBudget?: PromptBudgetPolicy
-  /** Explicit workflow-writing stage. Reasoning strategy never selects a writing skill. */
   writingSkillStage?: WritingSkillStage
 }
 
@@ -85,18 +88,14 @@ export function injectWritingSkillIntoTask(
   }
 }
 
-/**
- * 主进程把存储、预算这些失败写进收据后照常返回结果，取消截断的结果则不带失败码（取消码不交给渲染端）。
- * 作者已取消时，带失败码的结果就地抛出带原码的失败，后面任何取消检查点都不会把它改记成取消；没取消时原样返回。
- */
-export function keepReceiptFailuresOnCancel(session: GenerationSession, context: WorkflowContext): GenerationSession {
+export function keepReceiptFailuresOnCancel(session: GenerationSession, context: WorkflowContext,
+  failureNote?: (receipt: GenerationAttemptReceipt) => AuthorNote | undefined): GenerationSession {
   return {
-    budget: session.budget,
     complete: async (task, options) => {
       const outcome = await session.complete(task, options)
       const failureCode = outcome.receipt.failureCode
       if (failureCode && context.cancelled) {
-        throw Object.assign(createBoundedCompletionError(outcome.finishReason, context.uiLocale ?? 'zh-CN'), { code: failureCode })
+        throw createBoundedCompletionError(outcome.finishReason, outcome.receipt, context.interfaceLocale, { code: failureCode, note: failureNote?.(outcome.receipt) })
       }
       return outcome
     },
@@ -109,7 +108,6 @@ export function injectWritingSkillIntoSession(
   stage: WritingSkillStage,
 ): GenerationSession {
   return {
-    budget: session.budget,
     complete: (task, options) => session.complete(
       injectWritingSkillIntoTask(task, context, stage).task,
       options,
@@ -119,10 +117,6 @@ export function injectWritingSkillIntoSession(
 
 export type WorkflowGenerationIntent = 'structured' | 'text' | 'character-architecture'
 
-/**
- * Intent cost ceilings are product policy, never model profiles. The runtime
- * still plans every physical request from the frozen lease capability receipt.
- */
 export const WORKFLOW_GENERATION_BUDGETS = Object.freeze({
   structured: Object.freeze({
     maxAttempts: 16,
@@ -137,8 +131,6 @@ export const WORKFLOW_GENERATION_BUDGETS = Object.freeze({
     deadlineMs: 20 * 60_000,
   }),
   'character-architecture': Object.freeze({
-    // Worst recoverable path: manifest replacements, bounded detail batches,
-    // and one syntax-only repair on a slow provider.
     maxAttempts: 12,
     maxRequestedOutputTokens: 98_304,
     maxRequestedOutputTokensPerAttempt: 8192,
@@ -181,10 +173,6 @@ function observeWorkflowCancellation(context: WorkflowContext): {
   }
 }
 
-/**
- * 工作流执行环节的抽象基类 (Command Pattern)
- * 将原本混乱的 workflow 闭包拆分为可独立测试、状态解耦的命令单元。
- */
 export abstract class BaseWorkflowCommand<TResult = string> {
   private readonly generationDependencies: WorkflowGenerationRuntimeDependencies
   private activeGenerationExecution: ActiveGenerationExecution | null = null
@@ -195,14 +183,8 @@ export abstract class BaseWorkflowCommand<TResult = string> {
     this.generationDependencies = generationDependencies
   }
   
-  /** 抽象执行入口 */
   abstract execute(params: CommandExecuteParams): Promise<TResult>
 
-  /**
-   * One command execute owns one immutable model lease, one attempt/token
-   * budget and one cancellation signal. Nested helpers consume this scope and
-   * cannot reopen or reselect a model.
-   */
   protected async executeWithGenerationRuntime<T>(
     intent: WorkflowGenerationIntent,
     params: CommandExecuteParams,
@@ -210,11 +192,7 @@ export abstract class BaseWorkflowCommand<TResult = string> {
     selection?: WorkflowMainGenerationSelection,
   ): Promise<T> {
     if (this.activeGenerationExecution) {
-      throw new Error(workflowUiText(
-        params.context,
-        '同一个工作流命令不能并发或嵌套启动生成运行时。',
-        'One workflow command cannot start a generation runtime concurrently or inside another one.',
-      ))
+      throw authorError(params.context.interfaceLocale, { note: note('同一个工作流命令不能并发或嵌套启动生成运行时。', 'One workflow command cannot start a generation runtime concurrently or inside another one.', '同じワークフローコマンドで生成を同時に実行したり、生成中に別の生成を開始したりすることはできません。') })
     }
     this.assertNotCancelled(params.context)
     const cancellation = observeWorkflowCancellation(params.context)
@@ -227,7 +205,7 @@ export abstract class BaseWorkflowCommand<TResult = string> {
       return await runtime.execute(async ({ session }) => {
         this.activeGenerationExecution = {
           context: params.context,
-          session: keepReceiptFailuresOnCancel(session, params.context),
+          session: keepReceiptFailuresOnCancel(session, params.context, receipt => this.receiptFailureNote(receipt)),
           signal: cancellation.signal,
           loggedWritingSkillStages: new Set(),
           runtime,
@@ -246,7 +224,6 @@ export abstract class BaseWorkflowCommand<TResult = string> {
     }
   }
 
-  /** Structured orchestrators may consume the same session; they cannot replace its budget. */
   protected requireGenerationExecution(): Readonly<ActiveGenerationExecution> {
     if (!this.activeGenerationExecution) {
       throw new Error('GENERATION_RUNTIME_REQUIRED')
@@ -254,7 +231,6 @@ export abstract class BaseWorkflowCommand<TResult = string> {
     return this.activeGenerationExecution
   }
 
-  /** After a verified formal batch commit, freeze a new stage under the same root. */
   protected async advanceMainGenerationRun(selection: WorkflowMainGenerationSelection): Promise<void> {
     const execution = this.requireGenerationExecution()
     const runtime = execution.runtime as Partial<WorkflowMainGenerationRuntime>
@@ -284,7 +260,6 @@ export abstract class BaseWorkflowCommand<TResult = string> {
     }
   }
 
-  /** 获取 LLM 大模型连接代理（支持取消） */
   protected async callLLM(
     prompt: string, 
     systemPrompt: string, 
@@ -294,15 +269,11 @@ export abstract class BaseWorkflowCommand<TResult = string> {
   ): Promise<string> {
     const completion = await this.callLLMResult(prompt, systemPrompt, callbacks, options, context)
     if (completion.finishReason !== 'stop') {
-      throw this.createIncompleteCompletionError(completion.finishReason)
+      throw this.createIncompleteCompletionError(this.requireGenerationExecution().context, completion.finishReason, completion.receipt)
     }
     return completion.content
   }
 
-  /**
-   * Explicit continuation seam for commands whose product contract permits a
-   * bounded retry. Ordinary callLLM callers remain single-shot and fail-closed.
-   */
   protected async callLLMWithBoundedCompletion(
     prompt: string,
     systemPrompt: string,
@@ -325,10 +296,12 @@ export abstract class BaseWorkflowCommand<TResult = string> {
       originalPrompt: prompt,
       writingLanguage: workflowWritingLanguage(context),
       uiLocale: context.uiLocale ?? 'zh-CN',
+      interfaceLocale: context.interfaceLocale,
       preserveCompleteStructuredPrompt: continuation.mode === 'replace-structured-output'
         && options?.promptBudget !== undefined,
       isCancelled: () => context.cancelled,
       redactVisibleText: text => this.stripThinkingTags(text),
+      failureNote: receipt => this.receiptFailureNote(receipt),
       requestContinuation: async continuationPrompt => {
         continuationCount += 1
         callbacks.log(text(
@@ -351,14 +324,6 @@ export abstract class BaseWorkflowCommand<TResult = string> {
     })
   }
 
-  /**
-   * 追加型文本续写助手：以 seedText（可为空）为基线，在单个模型租约内反复
-   * 请求直到 stop 或自动续写耗尽。seedText 非空时等价于「断点续写」——
-   * 不重发已有内容，只让模型从种子末尾自然追加。自动续写耗尽、无进展或
-   * 机械不完整等仍可能产出可见文本的失败，会在抛出前调用
-   * onPartialAvailable(mergedText)，供调用方把已完成部分落盘后让用户从
-   * 断点手动续写。
-   */
   protected async callLLMWithAppendContinuation(
     options: {
       taskPrompt: string
@@ -366,14 +331,10 @@ export abstract class BaseWorkflowCommand<TResult = string> {
       callbacks: StepCallbacks
       context: WorkflowContext
       llmOptions?: WorkflowLLMOptions
-      /** 已完成可见文本种子；为空时先发起一次全新请求。 */
       seedText?: string
       sourceText?: string
-      /** 自动续写轮数上限（0–7）。 */
       maxContinuations: number
-      /** 部分结果回调：在失败抛出前携带当前合并文本。 */
       onPartialAvailable?: (mergedText: string) => void
-      /** 进度日志用的任务描述。 */
       taskLabel?: string
     },
   ): Promise<string> {
@@ -388,9 +349,8 @@ export abstract class BaseWorkflowCommand<TResult = string> {
       if (!mainOwned || !completion.content.trim() || !['stop', 'length'].includes(completion.finishReason)) return
       const artifact = completion.receipt.visibleArtifact
       const handle = options.context.mainGenerationRunHandle
-      if (!artifact || !handle) throw new Error('GENERATION_COMPOSITION_ARTIFACT_REQUIRED')
+      if (!handle) throw new Error('GENERATION_COMPOSITION_ARTIFACT_REQUIRED')
       const next = composedText ? composeVisibleContinuation(composedText, completion.content) : completion.content.trim()
-      // A repeated response remains an independent artifact and is not acknowledged as continuation progress.
       if (composedText && (next.match(/[\p{L}\p{N}]/gu)?.length ?? 0) <= (composedText.match(/[\p{L}\p{N}]/gu)?.length ?? 0)) return
       const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(next))
       const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('')
@@ -426,8 +386,10 @@ export abstract class BaseWorkflowCommand<TResult = string> {
       originalPrompt: options.taskPrompt,
       writingLanguage: workflowWritingLanguage(options.context),
       uiLocale: options.context.uiLocale ?? 'zh-CN',
+      interfaceLocale: options.context.interfaceLocale,
       isCancelled: () => options.context.cancelled,
       redactVisibleText: redactedText => this.stripThinkingTags(redactedText),
+      failureNote: receipt => this.receiptFailureNote(receipt),
       requestContinuation: async continuationPrompt => {
         continuationCount += 1
         options.callbacks.log(uiText(
@@ -452,11 +414,6 @@ export abstract class BaseWorkflowCommand<TResult = string> {
     })
   }
 
-  /**
-   * Returns partial text together with the provider end state. Commands that
-   * have a bounded continuation policy (draft generation) may consume a
-   * `length` result; all other workflow commands should use callLLM instead.
-   */
   protected async callLLMResult(
     prompt: string,
     systemPrompt: string,
@@ -467,11 +424,7 @@ export abstract class BaseWorkflowCommand<TResult = string> {
     this.assertNotCancelled(context)
     const execution = this.requireGenerationExecution()
     if (context && execution.context !== context) {
-      throw new Error(workflowUiText(
-        execution.context,
-        '生成调用上下文与当前命令执行期不一致。',
-        'The generation call context does not match the current command execution.',
-      ))
+      throw authorError(execution.context.interfaceLocale, { note: note('生成调用上下文与当前命令执行期不一致。', 'The generation call context does not match the current command execution.', '生成リクエストの実行情報が、実行中のコマンドと一致しません。') })
     }
     if (options?.writingSkillStage !== 'review') callbacks.setProgress(10)
     try {
@@ -527,17 +480,16 @@ export abstract class BaseWorkflowCommand<TResult = string> {
     if (receipt.promptBudget) callbacks.setPromptBudgetReport?.(receipt.promptBudget)
   }
 
-  protected createIncompleteCompletionError(finishReason: LLMFinishReason): Error {
-    return createBoundedCompletionError(
-      finishReason,
-      this.activeGenerationExecution?.context.uiLocale ?? 'zh-CN',
-    )
+  protected createIncompleteCompletionError(
+    context: Pick<WorkflowContext, 'interfaceLocale'>,
+    finishReason: LLMFinishReason,
+    receipt?: BoundedCompletion['receipt'],
+  ): Error {
+    return createBoundedCompletionError(finishReason, receipt, context.interfaceLocale)
   }
 
-  /**
-   * 使用 Builder 的 systemRole + prompt 一键调用 LLM
-   * 角色定位由模板自带，command 不再需要硬编码 system message
-   */
+  protected readonly receiptFailureNote: (receipt: BoundedCompletion['receipt']) => AuthorNote | undefined = () => undefined
+
   protected async callLLMWithBuilder(
     builder: BasePromptBuilder,
     callbacks: StepCallbacks,
@@ -556,29 +508,19 @@ export abstract class BaseWorkflowCommand<TResult = string> {
     return this.callLLMResult(builder.build(), builder.getSystemRole(), callbacks, options, context)
   }
 
-  /** 在所有异步边界与落盘前复查取消，避免已取消请求继续污染项目。 */
   protected assertNotCancelled(context?: WorkflowContext): void {
     if (context?.cancelled) {
       throw new WorkflowCancelledError(workflowUiText(context, '工作流已取消', 'Workflow was cancelled.'))
     }
   }
 
-  /**
-   * 去除 DeepSeek 等模型的 <think> 标签，保证落盘纯净
-   */
   protected stripThinkingTags(text: string): string {
     return redactVisibleCompletionText(text)
   }
 
-  /**
-   * 全局容错 JSON 解析器
-   * 自动剥离 Markdown ```json 代码块并处理尾随逗号等常见大模型幻觉
-   */
   protected parseJSON<T>(text: string, uiLocale: Locale): T {
     try {
-      // 1. 剥离 Markdown 块
       let cleanText = text.replace(/```json?\n?/gi, '').replace(/```\n?/gi, '').trim()
-      // 2. 如果存在前序引导语，截取第一把括号到最后一把括号
       const firstBrace = cleanText.indexOf('{')
       const firstBracket = cleanText.indexOf('[')
       const lastBrace = cleanText.lastIndexOf('}')
@@ -592,17 +534,10 @@ export abstract class BaseWorkflowCommand<TResult = string> {
       
       return JSON.parse(cleanText) as T
     } catch {
-      throw new Error(localize(
-        uiLocale,
-        `AI 返回的数据格式乱码，无法解析为有效层级结构。尝试解析内容末端: ${text.slice(-100)}`,
-        `The AI returned malformed data that could not be parsed into a valid structure. End of the attempted content: ${text.slice(-100)}`,
-      ))
+      throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('AI 返回的内容格式不对。请重试，或换个 AI 模型。', 'The AI’s reply was not in a usable format. Try again, or use another AI model.', 'AI の応答の形式が正しくありません。再試行するか、別の AI モデルを使ってください。') })
     }
   }
 
-  /**
-   * 解耦的事件驱动：通知 UI 层去更新资产树，而无需去 import Zustand Store
-   */
   protected notifyRefresh(
     resources: EventPayloadMap['REFRESH_RESOURCE']['resources'],
     projectPath: string,

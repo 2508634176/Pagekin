@@ -8,7 +8,13 @@ import type { GenerationTask } from '../../src/services/generation/generation-ha
 import type { WritingLanguage } from '../../src/shared/writing-language'
 import { SummaryRepository } from '../repositories/summary-repository'
 import { textHash, type DurableGenerationRun } from '../repositories/generation-run-repository'
+import { inNonceChain, type GenerationClick } from '../repositories/generation-run-index'
 
+const finalizationOperation = (slot: FinalizationGenerationSlot) => slot.stepKey === 'chapter_notes' ? 'finalized-chapter-notes' : 'finalized-character-state'
+export function finalizationSlotClick(slot: FinalizationGenerationSlot): (click: GenerationClick) => boolean {
+  const operation = finalizationOperation(slot), inChain = inNonceChain(`finalization:${finalizationSlotKey(slot)}`)
+  return click => click.operation === operation && inChain(click)
+}
 export function finalizationSlotKey(slot: FinalizationGenerationSlot): string {
   if (!slot || Object.keys(slot).some(key => !['source', 'stepKey'].includes(key)) || !['chapter_notes', 'character_cards'].includes(slot.stepKey)
     || !slot.source || Object.keys(slot.source).some(key => !['draftId', 'chapterNumber', 'finalizationId', 'contentHash'].includes(key))
@@ -21,7 +27,6 @@ export function finalizationNotesBaseline(db: Database.Database, slot: Finalizat
   const rows = db.prepare('SELECT chapter_number,chapter_notes,continuity_facts,source_finalization_id,source_content_hash,projection_generation FROM summary_snapshots WHERE draft_id=? ORDER BY id').all(slot.source.draftId)
   return { blueprint: { exists: !!blueprint, notes: blueprint?.notes ?? '' }, continuityHash: textHash(JSON.stringify(rows)) }
 }
-// authorRelationsRevision：#667 合并后的开发版在冻结上下文里存过它，现在不再写，比较时照旧剔除。
 const immutableIdentity = (context: FinalizedCharacterContext) => ({ ...context, authorRelations: undefined, authorRelationsRevision: undefined, characters: context.characters.map(({ fields: _fields, ...identity }) => { void _fields; return identity }) })
 
 export function captureFinalizationGenerationContext(db: Database.Database, slot: FinalizationGenerationSlot, scope: { projectId: string; epoch: string },
@@ -42,7 +47,7 @@ export function readFinalizationGenerationContext(run: DurableGenerationRun): Fi
     || finalizationSlotKey(context.slot) !== manifest.finalizationGenerationSlotKey
     || context.identity.projectId !== run.binding.projectId || context.identity.epoch !== manifest.finalizationGenerationOriginEpoch
     || !isDeepStrictEqual(context.slot.source, context.identity.source) || textHash(context.identity.content) !== context.slot.source.contentHash
-    || manifest.operation !== (context.slot.stepKey === 'chapter_notes' ? 'finalized-chapter-notes' : 'finalized-character-state')) throw new Error('GENERATION_FINALIZATION_CONTEXT_INVALID')
+    || manifest.operation !== finalizationOperation(context.slot)) throw new Error('GENERATION_FINALIZATION_CONTEXT_INVALID')
   return structuredClone(context)
 }
 export function finalizationGenerationTask(context: FinalizationGenerationContext, originProjectId?: string): GenerationTask {
@@ -53,7 +58,7 @@ export function finalizationGenerationTask(context: FinalizationGenerationContex
       fields: character.fields.map(field => ({ field: field.field, value: field.value, provenance: field.provenance })) }))
   const prompt = renderPrompt(context.template, { chapter_content: context.identity.content, chapter_number: String(context.slot.source.chapterNumber), chapter_title: context.chapterTitle,
     existing_cards_json: JSON.stringify(cards, null, 2) }, context.writingLanguage)
-  return { purpose: characters ? 'finalized-character-state' : 'finalized-chapter-notes', reasoningStage: 'review', output: characters ? 'structured-data' : 'visible-text',
+  return { purpose: characters ? 'finalized-character-state' : 'finalized-chapter-notes', reasoningStage: 'extraction', output: characters ? 'structured-data' : 'visible-text',
     messages: [{ role: 'system', content: composePromptSystemRole(context.template, context.writingLanguage) },
       { role: 'user', content: characters ? [prompt, contract, replacedFinalRestatement(context, originProjectId)].filter(Boolean).join('\n\n') : prompt }] }
 }

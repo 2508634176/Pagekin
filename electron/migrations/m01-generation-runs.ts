@@ -1,5 +1,4 @@
 import type { MigrationImplementation, SchemaReader, SchemaWriter } from './registry';
-/** M01 is installed only by the desktop registry; repositories never execute DDL. */
 export const M01_GENERATION_SQL = `
 CREATE TABLE generation_roots (
  root_action_id TEXT PRIMARY KEY, idempotency_key TEXT NOT NULL UNIQUE,

@@ -6,10 +6,8 @@ import { Index, openLanceDatabase } from '../lance-database'
 import { addChunks, closeConnection } from '../vector-store'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
 
-/**
- * Lance 数据文件末 8 字节是 major(u16 LE)、minor(u16 LE)、'LANC'。
- * 2.0 格式按历史编号写成 0.3（legacy 是 0.2，2.1 起写作 2.1），0.22.3 实测如此。
- */
+const TEST_SPACE = { modelFingerprint: 'test/embedding' }
+
 const LANCE_2_0_FOOTER = '0.3'
 const FIXTURE_ROOT = path.resolve('scripts/fixtures/s14c-official-old-sources')
 
@@ -62,7 +60,7 @@ describe('LanceDB 契约', () => {
     projects.push(projectPath)
     prepareCanonicalStorageFixture(projectPath)
 
-    expect(await addChunks(projectPath, 'doc-1', 'chapter.txt', ['第一段', '第二段'], [[1, 0, 0], [0, 1, 0]]))
+    expect(await addChunks(projectPath, 'doc-1', 'chapter.txt', ['第一段', '第二段'], { vectors: [[1, 0, 0], [0, 1, 0]], embeddingSpace: TEST_SPACE }))
       .toEqual({ success: true, chunkCount: 2 })
 
     const directory = path.join(projectPath, '.ai-novel', 'lancedb')

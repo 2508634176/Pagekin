@@ -10,7 +10,6 @@ export function assertKnowledgeSourceIdle(projectStorageRoot: string): void {
   if (tails.has(key) && !held.getStore()?.get(key)?.active) throw new Error('GENERATION_KNOWLEDGE_BUSY')
 }
 
-/** Serializes canonical KB changes with a short source verification/formal-write boundary. */
 export async function withKnowledgeSourceGate<T>(projectStorageRoot: string, operation: () => T | Promise<T>): Promise<T> {
   const key = normalized(projectStorageRoot)
   if (held.getStore()?.get(key)?.active) return operation()
@@ -23,7 +22,6 @@ export async function withKnowledgeSourceGate<T>(projectStorageRoot: string, ope
   try {
     return await held.run(new Map([...(held.getStore() ?? []), [key, token]]), operation)
   } finally {
-    // Detached provider work can inherit this async context, but cannot retain a released lock.
     token.active = false
     release()
     if (tails.get(key) === tail) tails.delete(key)

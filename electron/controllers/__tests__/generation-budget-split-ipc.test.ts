@@ -30,15 +30,10 @@ import { registerDatabaseController } from '../db-controller'
 
 const Database = createRequire(import.meta.url)('better-sqlite3') as typeof import('better-sqlite3')
 
-/**
- * 三个模型都指向官方 OpenAI host。已知模型带 verified 预算，未知模型带同样的
- * 用户上限但没有 provider 容量证据；未知容量不作为调用白名单。
- */
 const known: ModelProfile = { id: 'known', name: '合成模型', provider: 'openai', protocol: 'openai', modelName: 'gpt-4.1',
   baseUrl: 'https://api.openai.com/v1', apiKey: 'synthetic-only', maxTokens: 16_384, temperature: 0.7, purposes: ['generation'] }
 const tiny: ModelProfile = { ...known, id: 'tiny', maxTokens: 1024 }
 const unknown: ModelProfile = { ...known, id: 'unknown', modelName: 'unknown-future-model' }
-/** 目录里只带运维默认值的模型，用来守住「能选中就必须能生成」。 */
 const catalog: ModelProfile = { ...known, id: 'catalog', modelName: 'gpt-4o', maxTokens: 2048 }
 const models: Record<string, ModelProfile> = { known, tiny, unknown, catalog }
 const loadModel = (id: string): ModelProfile | null => models[id] ?? null
@@ -49,7 +44,7 @@ const task: GenerationTask = { purpose: 'chapter-draft', output: 'visible-text',
   messages: [{ role: 'user', content: '保留作者事实，创作中文段落。' }] }
 
 beforeAll(() => {
-  registerGenerationController({ modelExecutionLeases: new ModelExecutionLeaseRegistry({ loadModel }), loadModel, rememberContextWindow: () => {}, applyProxyConfig: () => {} })
+  registerGenerationController({ modelExecutionLeases: new ModelExecutionLeaseRegistry({ loadModel }), loadModel, rememberContextWindow: () => {} })
   registerDatabaseController()
 })
 
@@ -70,7 +65,6 @@ afterEach(() => {
   if (root) fs.rmSync(root, { recursive: true, force: true }); root = ''
 })
 
-/** Synthetic provider stream. Its call count is the physical model-call count. */
 function syntheticProvider(content = '中文候选') {
   const fetch = vi.fn<(url: unknown, init?: RequestInit) => Promise<{ ok: boolean; body: ReadableStream<Uint8Array> }>>(async () => ({ ok: true, body: new ReadableStream({ start(controller) {
     controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`))
@@ -103,7 +97,6 @@ async function begin(modelId: string, extra: Partial<BeginGenerationRequest> = {
 function run(input: GenerationTask, nonce: string, handle: MainGenerationRunHandle) {
   return ipc.invokeWithProjectSession(session, 'generation:execute', { handle, invocationNonce: nonce, task: input })
 }
-/** Asserts rejection and returns the thrown error without widening to the success type. */
 function rejectionOf(promise: Promise<unknown>): Promise<Error> {
   return promise.then(() => { throw new Error('EXPECTED_REJECTION') }, (reason: unknown) => reason as Error)
 }
@@ -121,12 +114,10 @@ describe('S07 budget admission through the actually registered generation IPC', 
     const error = await rejectionOf(run({ purpose: 'chapter:structured', output: 'structured-data', messages: task.messages,
       budgetDemand: { kind: 'structured-items', writingLanguage: 'zh-CN', requestedItems: 10 } }, '超限拆分', handle))
     expect(error.message).toMatch(/^TASK_BUDGET_SCOPE_SPLIT_REQUIRED:\d+$/u)
-    // 这条稳定类别必须被共享分类器识别成 preflight，而不是落到 unknown。
     expect(classifyGenerationFailure(error.message, null)).toBe('capacity-preflight')
 
     expect(fetch).not.toHaveBeenCalled()
     expect(attemptCount()).toBe(0)
-    // dispatch 前不 reserve：根账本没有物理请求，也没有持久化 attempt。
     expect(await ledger(handle)).toBe(0)
   })
 
@@ -180,7 +171,6 @@ describe('S07 budget admission through the actually registered generation IPC', 
     expect(JSON.parse(stored.usage_receipt_json).budgetDecision)
       .toMatchObject({ decision: 'ready', requestedQuantity: 100, policyVersion: 's07-task-budget-v1' })
 
-    // 重开物理数据库读取同一条已落盘决策，证明它不是进程内状态。
     const file = getProjectDb()!.name
     closeProjectDatabase()
     const reopened = new Database(file)

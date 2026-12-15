@@ -1,5 +1,6 @@
 import { memo } from 'react'
-import { NotebookPen, Sparkle } from 'lucide-react'
+import { NotebookPen, Route, Sparkle } from 'lucide-react'
+import { hasBlueprintBridge } from '../../../shared/blueprint-bridge-fields'
 import type { ChapterBlueprint } from '../../../services/workflows/directory-workflow'
 import type { ChapterRow } from '../../../stores/navigation/stage-progress'
 import { useLocaleStore } from '../../../stores/locale-store'
@@ -23,7 +24,6 @@ interface PlanItemProps {
   onSelect: (index: number) => void
 }
 
-/** 单独记忆每一行：换章或改一章时，几百章的列表只重画变了的那几行。 */
 const PlanItem = memo(function PlanItem({ blueprint, row, index, selected, next, onSelect }: PlanItemProps) {
   const text = useLocaleStore(s => s.text)
   const status = row?.running ? 'running' : row?.phase ?? 'todo'
@@ -31,10 +31,11 @@ const PlanItem = memo(function PlanItem({ blueprint, row, index, selected, next,
     <li>
       <button type="button" className="stage-bp-plan-item" aria-current={selected ? 'true' : undefined} onClick={() => onSelect(index)}>
         <span className="stage-bp-plan-no">{blueprint.chapterNumber}</span>
-        <span className="stage-bp-plan-name">{blueprint.title || text('未命名', 'Untitled')}</span>
+        <span className="stage-bp-plan-name">{blueprint.title || text('未命名', 'Untitled', '無題')}</span>
         <span className="stage-bp-plan-marks">
-          {blueprint.userGuidance && <NotebookPen size={13} role="img" aria-label={text('有作者指导', 'Has author guidance')} />}
-          {blueprint.notes && <Sparkle size={13} role="img" aria-label={text('有章节要点', 'Has chapter notes')} />}
+          {hasBlueprintBridge(blueprint) && <Route size={13} role="img" aria-label={text('已写前后衔接', 'Has chapter continuity', '前後のつながりあり')} />}
+          {blueprint.userGuidance && <NotebookPen size={13} role="img" aria-label={text('有作者指导', 'Has author guidance', '作者の指示あり')} />}
+          {blueprint.notes && <Sparkle size={13} role="img" aria-label={text('有章节要点', 'Has chapter notes', '章の要点あり')} />}
         </span>
         <span className="stage-bp-plan-status" data-status={status} data-next={next || undefined}>
           {text(...(row?.running ? CHAPTER_RUNNING_TEXT : CHAPTER_PHASE_TEXT[row?.phase ?? 'todo']))}
@@ -44,12 +45,11 @@ const PlanItem = memo(function PlanItem({ blueprint, row, index, selected, next,
   )
 })
 
-/** 章节规划列表：章号、标题、有作者指导与要点的标记、正文进度。 */
 export default function BlueprintPlanList({ blueprints, rows, selectedIdx, writableChapters, onSelect }: BlueprintPlanListProps) {
   const text = useLocaleStore(s => s.text)
   return (
-    <aside className="stage-bp-plan" aria-label={text('章节规划', 'Chapter plan')}>
-      <div className="stage-bp-plan-top">{text(`${blueprints.length} 章`, `${blueprints.length} ${pluralEn(blueprints.length, 'chapter')}`)}</div>
+    <aside className="stage-bp-plan" aria-label={text('章节规划', 'Chapter plan', '章の計画')}>
+      <div className="stage-bp-plan-top">{text(`${blueprints.length} 章`, `${blueprints.length} ${pluralEn(blueprints.length, 'chapter')}`, `${blueprints.length}章`)}</div>
       <ol className="stage-bp-plan-list">
         {blueprints.map((blueprint, index) => (
           <PlanItem

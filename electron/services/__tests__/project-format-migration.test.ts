@@ -41,7 +41,6 @@ function fixture() {
   const evidence = (database: string, schemaVersion: number): ProjectSqliteEvidence => ({ schemaVersion, fingerprint: `fixture-schema-${schemaVersion}`,
     domain: { tableCounts: { contents: 1 }, authorContentHash: createHash('sha256').update(fs.readFileSync(database)).digest('hex') },
     ...(schemaVersion >= 3 ? { preIdentityDomain: { tableCounts: { contents: 1 }, authorContentHash: createHash('sha256').update(fs.readFileSync(database)).digest('hex') } } : {}) })
-  // This suite validates coordination with deterministic adapters; real SQLite/WAL/Lance tests are separate.
   const dependencies: ProjectMigrationDependencies<{ empty: true }, FixtureCharacterAssetReceipt> = {
     databaseName: 'project.db', closeHandles: async () => {},
     probeSqlite: file => evidence(file, 0),
@@ -238,7 +237,6 @@ it('integrates real WAL SQLite and Lance text while preserving every source byte
     seed.prepare('INSERT INTO contents(body) VALUES (?)').run('作者原文\r\n保留段落。')
     seed.prepare('INSERT INTO drafts(chapter_number,version,content_id,word_count) VALUES (1,1,1,777)').run()
     seed.prepare('INSERT INTO characters(name,avatar) VALUES (?,?)').run('林舟', 'legacy-face.png')
-    // Freeze a physical synthetic WAL set, then release the seed writer. No original-source SQLite handle is opened.
     for (const suffix of ['', '-wal', '-shm']) fs.copyFileSync(seedFile + suffix, path.join(options.legacy, 'vela.db') + suffix)
   } finally { seed.close() }
   const connection = await lance.connect(path.join(options.legacy, 'lancedb'))
@@ -263,7 +261,7 @@ it('integrates real WAL SQLite and Lance text while preserving every source byte
   const before = fingerprints(options.legacy)
   expect(fs.statSync(path.join(options.legacy, 'vela.db-wal')).size).toBeGreaterThan(0)
   const dependencies: ProjectMigrationDependencies<VectorMigrationSnapshot, M05CharacterAssetReceipt> = {
-    databaseName: 'project.db', closeHandles: async () => {}, // All fixture-native handles were explicitly closed above.
+    databaseName: 'project.db', closeHandles: async () => {},
     probeSqlite: databasePath => probeProjectSqlite({ databasePath }),
     backupSqlite: (sourceDatabasePath, targetDatabasePath) => backupProjectSqlite({ sourceDatabasePath, targetDatabasePath }),
     verifySqlite: databasePath => verifyProjectSqlite({ databasePath }),

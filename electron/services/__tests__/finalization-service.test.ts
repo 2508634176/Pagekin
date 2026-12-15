@@ -133,7 +133,6 @@ describe('FinalizationService publication failure seam', () => {
       finalizationId: 'finalization-1',
       publicationStatus: 'pending',
       contentRevision: 8,
-      // 只带原因：「定稿已提交、实体稿待发布」由各显示处按界面语言写（#474）。
       error: 'Error: disk unavailable',
     })
     expect(db.prepare('SELECT body FROM contents WHERE id = 11').get())
@@ -145,7 +144,6 @@ describe('FinalizationService publication failure seam', () => {
     expect(db.prepare('SELECT content_snapshot FROM finalization_outbox').get())
       .toEqual({ content_snapshot: '用户看到的定稿快照' })
 
-    // 即使其他路径随后错误地改写了 contents，重试也只能使用 outbox 的冻结快照。
     db.prepare('UPDATE contents SET body = ? WHERE id = ?').run('后来变动的数据库正文', 11)
 
     const retryPublish = vi.fn(async () => undefined)

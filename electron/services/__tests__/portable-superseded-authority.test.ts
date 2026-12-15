@@ -101,7 +101,7 @@ describe('备份恢复的项目替换一章定稿', { timeout: 60_000 }, () => {
     finalizeChapter(10, 2, '第二章新稿：沉船翻了个身。', 2)
     const service = new ChapterDeletionService({ cleaner: { removeManuscript: async () => undefined, removeKnowledgeDocument: async () => undefined } })
     let result = await service.delete(restored.root, { draftId: 10, chapterNumber: 2 })
-    if (result.error === 'CHAPTER_DELETE_LEGACY_KNOWLEDGE_CHECK_REQUIRED') result = await service.confirmLegacyKnowledgeAbsent(restored.root, result.operation!.operationId)
+    if (result.failure?.code === 'CHAPTER_DELETE_LEGACY_KNOWLEDGE_CHECK_REQUIRED') result = await service.confirmLegacyKnowledgeAbsent(restored.root, result.operation!.operationId)
     expect(result).toMatchObject({ success: true, committed: true })
 
     expect(currentAuthority(restored)).not.toBeNull()
@@ -130,7 +130,7 @@ describe('备份恢复的项目替换一章定稿', { timeout: 60_000 }, () => {
   it.each([7, 8])('收据记 schema %i 的导入作品升到当前版本后，转移授权仍可读', async version => {
     const { restored } = await restoredProject(`v${version}-receipt`)
     const file = path.join(restored.root, '.ai-novel', 'portable-transfer-authority.json')
-    expect(JSON.parse(fs.readFileSync(file, 'utf8')).sourceSchemaVersion).toBe(11)
+    expect(JSON.parse(fs.readFileSync(file, 'utf8')).sourceSchemaVersion).toBe(13)
     fs.writeFileSync(file, JSON.stringify({ ...JSON.parse(fs.readFileSync(file, 'utf8')), sourceSchemaVersion: version }))
     expect(currentAuthority(restored)).not.toBeNull()
   })

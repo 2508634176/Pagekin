@@ -1,4 +1,3 @@
-/* ================= Ctrl K 搜索与跳转 ================= */
 .stage-palette-scrim {
   position: fixed;
   inset: 0;
@@ -50,10 +49,6 @@
   background: transparent;
   color: var(--ink);
   font: 400 15px/1 var(--font-ui);
-}
-
-.stage-palette-input input::placeholder {
-  color: var(--ink-4);
 }
 
 .stage-palette-list {

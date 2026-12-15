@@ -28,7 +28,7 @@ async function backupNotice(page, previous = '正在读取云备份配置') {
 }
 
 export const I607_SCENARIOS = {
-  'i607-archive-after-import': { model: true, shell: 'stage', setup: seedEmptyBook, run: async context => {
+  'i607-archive-after-import': { model: true, setup: seedEmptyBook, run: async context => {
     const { app, page, roots, fake, shoot } = context
     fake.replyReview(inferenceReply)
     const dialog = await openAuthorImport(app, page, EMPTY_BOOK, manuscript(roots, [[1, '匿名信'], [2, '茶馆'], [3, '河对岸']]))
@@ -62,9 +62,10 @@ export const I607_SCENARIOS = {
     await shoot('i607-2-restore')
     assert.equal(restoredNotice.role, 'status', `恢复成功：${restoredNotice.text}`)
     const restoredText = restoredNotice.text
-    const [, restoredProjectId, restoredRoot] = /^已恢复新副本 (\S+)：(.+)$/u.exec(restoredText) ?? []
+    const [, restoredRoot] = /^已恢复新副本：(.+)$/u.exec(restoredText) ?? []
     assert.ok(restoredRoot && fs.existsSync(restoredRoot), `恢复副本路径存在：${restoredText}`)
 
+    const restoredProjectId = JSON.parse(fs.readFileSync(path.join(restoredRoot, '.ai-novel', 'project.json'), 'utf8')).projectId
     const restored = readImportLedger(restoredRoot)
     assert.deepEqual(restored.receipts, source.receipts, '副本的回执命名空间与效果键与原作品一致')
     assert.deepEqual(restored.ledger, source.ledger, '副本的导入账本与原作品一致')

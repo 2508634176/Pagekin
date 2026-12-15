@@ -35,7 +35,6 @@ export interface PortableTransferAuthority {
   originProjectId: string
   targetProjectId: string | null
   snapshotGeneration: string
-  /** 收据记的是导出时的 schema 版本：旧版本包导入的作品升到当前版本后，原收据仍须可读。 */
   sourceSchemaVersion: PortableSourceSchemaVersion
   portableDatabaseSha256: string
   requiresRuntimeFreezeGuard: true
@@ -219,8 +218,6 @@ export function createPortableTransferAuthority(input: {
   return createAuthority(input, currentness(input.database, false, input.freeze))
 }
 
-/** Old finalized prose without an outbox receipt remains readable legacy content;
- * only source-bound receipts become transferred authority. */
 export function createLegacyCopyTransferAuthority(input: {
   database: Database.Database
   originProjectId: string
@@ -281,7 +278,6 @@ export function verifyPortableTransferAuthorityHistory(
       FROM drafts_all d JOIN contents c ON c.id=d.content_id
       LEFT JOIN finalization_outbox_all o ON o.draft_id=d.id WHERE d.id=?
     `).get(item.draftId) as { status: string; chapterNumber: number; body: string; finalizationId: string | null; contentHash: string | null; contentSnapshot: string | null; replaced: number } | undefined
-    /** 本地删除的凭据：一张有效、未被冻结的删除收据。彻底删除后行没了要它，进回收站的行也要它。 */
     const deletionProven = () => {
       if (!freeze?.active) return false
       const deletion = database.prepare(`
@@ -297,7 +293,6 @@ export function verifyPortableTransferAuthorityHistory(
       deleted.add(item.draftId)
       continue
     }
-    // 回收站里的行原样保留正文与 outbox，下面的内容校验照做。
     const stillReceipted = row?.status === 'finalized' || (row?.status === 'deleted' && deletionProven())
       || (row?.status === 'superseded' && row.replaced === 1)
     if (!row || !stillReceipted || row.chapterNumber !== item.chapterNumber

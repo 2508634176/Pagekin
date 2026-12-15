@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 
 import { ArchitecturePromptBuilder, ChapterPromptBuilder } from '../prompts/prompt-builder'
 import { pruneEmptyOptionalPromptSections } from '../builtin-prompt-templates'
-import { BUILTIN_PROMPTS, EDITABLE_PROMPT_KEYS, getBuiltinPromptTemplate, getPromptTemplate, renderPrompt } from '../prompt-templates'
+import { BUILTIN_PROMPTS, EDITABLE_PROMPT_KEYS, getBuiltinPromptTemplate, renderPrompt } from '../prompt-templates'
 
 const expectedPromptVariables: Record<string, string[]> = {
   planning_material_character_extraction: ['requested_ids', 'sources'],
@@ -112,6 +112,7 @@ const expectedPromptVariables: Record<string, string[]> = {
   infer_novel_config: ['sample_content'],
   extract_initial_characters: ['character_dynamics', 'genre'],
   infer_single_chapter_blueprint: ['chapter_content', 'chapter_number', 'chapter_title', 'novel_config_summary'],
+  retitle_chapter: ['chapter_content', 'current_title', 'neighbor_titles', 'global_guidance', 'user_guidance'],
   infer_novel_config_with_vectors: [
     'sampled_worldview',
     'sampled_protagonist',
@@ -218,7 +219,7 @@ const expectedJsonFields: Record<string, string[]> = {
 }
 
 const promptText = (key: string) => {
-  const template = getPromptTemplate(key)
+  const template = getBuiltinPromptTemplate(key, 'zh-CN')
   expect(template, `missing prompt template: ${key}`).toBeTruthy()
   return [template?.systemRole, template?.content, template?.systemSuffix].filter(Boolean).join('\n')
 }
@@ -233,6 +234,7 @@ const optionalGuidanceLabels = [
 
 describe('built-in model-neutral prompt contract', () => {
   it('does not advertise prompt editors that have no production consumer', () => {
+    expect(EDITABLE_PROMPT_KEYS).not.toContain('assistant_writing_identity')
     expect(EDITABLE_PROMPT_KEYS).not.toContain('chapter_blueprint')
     expect(EDITABLE_PROMPT_KEYS).not.toContain('extract_initial_characters')
   })
@@ -297,7 +299,7 @@ describe('built-in model-neutral prompt contract', () => {
 
   it('keeps authoritative project facts in both opening and continuation drafts', () => {
     for (const key of ['first_chapter_draft', 'next_chapter_draft'] as const) {
-      const template = getPromptTemplate(key)
+      const template = getBuiltinPromptTemplate(key, 'zh-CN')
       expect(template).toBeTruthy()
 
       const rendered = new ChapterPromptBuilder(template!, 'zh-CN')
@@ -339,7 +341,7 @@ describe('built-in model-neutral prompt contract', () => {
     }
 
     for (const key of ['first_chapter_draft', 'next_chapter_draft'] as const) {
-      const template = getPromptTemplate(key)!
+      const template = getBuiltinPromptTemplate(key, 'zh-CN')!
       const renderedPrompts = [
         renderPrompt(template, variables, 'zh-CN'),
         new ChapterPromptBuilder(template, 'zh-CN')
@@ -413,6 +415,7 @@ describe('built-in model-neutral prompt contract', () => {
 
   it('appends authoritative facts even when a project customizes the draft body', () => {
     const rendered = new ChapterPromptBuilder({
+      writingLanguage: 'zh-CN',
       key: 'next_chapter_draft',
       name: '自定义后续章',
       description: '测试自定义正文模板',
@@ -468,7 +471,7 @@ describe('built-in model-neutral prompt contract', () => {
   })
 
   it('prunes empty optional guidance labels from rendered prompts', () => {
-    const firstChapter = getPromptTemplate('first_chapter_draft')
+    const firstChapter = getBuiltinPromptTemplate('first_chapter_draft', 'zh-CN')
     expect(firstChapter).toBeTruthy()
 
     const rendered = renderPrompt(firstChapter!, {
@@ -489,7 +492,7 @@ describe('built-in model-neutral prompt contract', () => {
   })
 
   it('keeps PromptBuilder pruning aligned with renderPrompt', () => {
-    const firstChapter = getPromptTemplate('first_chapter_draft')
+    const firstChapter = getBuiltinPromptTemplate('first_chapter_draft', 'zh-CN')
     expect(firstChapter).toBeTruthy()
 
     const rendered = new ChapterPromptBuilder(firstChapter!, 'zh-CN')
@@ -557,7 +560,6 @@ describe('built-in model-neutral prompt contract', () => {
     for (const text of kept) expect(empty).toContain(text)
     expect(empty).not.toMatch(/\n{3,}/u)
 
-    // 有内容的段落及其标题原样保留；只清掉其中的空条目。
     const filled = build(true)
     expect(filled).toContain(language === 'zh-CN' ? '【剧情记忆库与前置断点上下文】\n- [全局剧情进展]：前文进展' : '[Story memory and previous stopping point]\n- Overall progress: 前文进展')
     expect(filled).toContain(language === 'zh-CN' ? '【后续章节大纲预告】（仅供了解后续剧情发力点，请绝对不要在本章提前写出后续内容！）\n- 第3章：后续蓝图' : 'do not reveal or advance them in this chapter]\n- 第3章：后续蓝图')

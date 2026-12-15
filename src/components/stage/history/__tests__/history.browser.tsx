@@ -60,7 +60,6 @@ beforeEach(() => {
     }
     if (channel === 'db:draft-next-version') return Math.max(0, ...drafts.filter(draft => draft.chapterNumber === args[0]).map(draft => draft.version)) + 1
     if (channel === 'db:draft-create') {
-      // 与 DraftRepository.create 一致：版本号在事务里按现有最大版本加一分配，不用调用方传的值。
       const input = args[0] as { chapterNumber: number; content: string }
       beforeCreate?.()
       const id = 100 + drafts.length
@@ -118,6 +117,13 @@ async function openChapterThree() {
 }
 
 describe('版本历史', () => {
+  it('日文界面用日文说明各章保留的版本', async () => {
+    useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
+    await openChapterThree()
+    expect(host!.textContent).toContain('各章の草稿、改稿、定稿の履歴が残ります。')
+    expect(host!.textContent).not.toContain('Every draft, revision and final of each chapter is kept.')
+  })
+
   it('对比是只读的差异视图：标出增删、没有可编辑的地方、不打开修稿合并', async () => {
     await openChapterThree()
     await click(/草稿 v1/)
@@ -167,7 +173,6 @@ describe('版本历史', () => {
     await vi.waitFor(() => expect(button('回退到此版本…')).toBeTruthy())
     await click('回退到此版本…')
     expect(document.querySelector('[role="dialog"]')!.textContent).toContain('新建一份草稿 v3')
-    // 估算出 v3 之后、新建之前，后台运行又给这一章写了一稿 v3。
     beforeCreate = () => { drafts.push({ id: 13, chapterNumber: 3, version: 3, status: 'draft', content: '后台写的一稿' }) }
     await click('新建回滚草稿')
     await vi.waitFor(() => expect(button(/草稿 v4/)).toBeTruthy())
@@ -260,16 +265,19 @@ describe('版本历史', () => {
       expect(success).toHaveBeenCalledWith('已新建草稿 v3，原有各稿都保留')
     })
 
-    it('本章已有一份正在改的重开稿：回退被拒，说明先定稿或放弃它', async () => {
+    it.each([
+      ['CHAPTER_REOPEN_ALREADY_OPEN', '这一章已有重开稿，请先定稿或放弃它。'],
+      ['IPC_HANDLER_FAILED', '回退失败：出了意外问题，暂时说不清原因。请再试一次。'],
+    ] as const)('%s 时显示原因并保留定稿', async (code, expected) => {
       replacedFinal()
       const errors = vi.spyOn(toast, 'error')
       const base = invoke.getMockImplementation()!
       invoke.mockImplementation(async (channel, ...args) => channel === 'chapter:reopen'
-        ? { success: false, error: 'CHAPTER_REOPEN_ALREADY_OPEN' }
+        ? { success: false, failure: { code } }
         : base(channel, ...args))
       await revertToFirst()
       await click('新建回滚草稿')
-      await vi.waitFor(() => expect(errors).toHaveBeenCalledWith(expect.stringContaining('这一章已有一份正在修改的重开稿')))
+      await vi.waitFor(() => expect(errors).toHaveBeenCalledWith(expect.stringContaining(expected)))
       expect(drafts).toHaveLength(2)
     })
 
@@ -338,7 +346,6 @@ describe('版本历史', () => {
     await vi.waitFor(() => expect(versionsColumn()).toContain('这一章还没有稿'))
   })
 
-  /** 作者看得见的「正在读取」：在页面上且不透明。 */
   const loadingShown = () => {
     const loading = host!.querySelector<HTMLElement>('[aria-label="这一章的各稿"] [role="status"]')
     return loading !== null && getComputedStyle(loading).opacity !== '0'
@@ -378,6 +385,28 @@ describe('版本历史', () => {
     expect(button(/草稿 v1/)).toBeUndefined()
   })
 
+  it('连续点两稿对比：先点那稿的正文晚到，对比区仍是后点那稿', async () => {
+    drafts.push({ id: 13, chapterNumber: 3, version: 3, status: 'draft', content: '雨从傍晚开始就没有停过。\n林舟攥着那封信。\n他想起母亲说过的话。' })
+    const answer = invoke.getMockImplementation()!
+    let releaseV1!: () => void
+    const heldV1 = new Promise<void>(resolve => { releaseV1 = resolve })
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'db:draft-get-full' && args[0] === 11) await heldV1
+      return answer(channel, ...args)
+    })
+    await openChapterThree()
+    await click(/草稿 v1/)
+    await click(/草稿 v2/)
+    const deleted = () => [...(host!.querySelector('article[aria-readonly="true"]')?.querySelectorAll('del') ?? [])].map(node => node.textContent).join('')
+    await vi.waitFor(() => expect(deleted()).toContain('没有署名的'))
+
+    await act(async () => releaseV1())
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+
+    expect(deleted()).toContain('没有署名的')
+    expect(deleted()).not.toContain('灰色的')
+  })
+
   it('各稿时间按数据库的 UTC 换成本地时间显示', async () => {
     await openChapterThree()
     const expected = new Date(Date.UTC(2026, 9, 1, 21, 5)).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -412,7 +441,7 @@ describe('版本历史', () => {
     const base = invoke.getMockImplementation()!
     invoke.mockImplementation(async (channel, ...args) => channel === 'db:draft-get-full' ? Promise.reject(new Error('数据库忙')) : base(channel, ...args))
     await click(/草稿 v1/)
-    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('读取这一稿失败：数据库忙'))
+    await vi.waitFor(() => expect(error).toHaveBeenCalledWith('读取这一稿失败：出了意外问题，暂时说不清原因。请再试一次。'))
     expect(document.querySelector('.stage-hist-diff')!.textContent).toBe('选一稿，与当前稿逐字对比。')
   })
 
@@ -524,8 +553,8 @@ describe('版本历史', () => {
   it.each([
     ['zh-CN', { success: false }, '回退失败：没有新建回滚草稿'],
     ['en-US', { success: false }, 'Could not revert: the rollback draft was not created'],
-    ['zh-CN', new Error('数据库只读'), '回退失败：数据库只读'],
-  ] as const)('%s 下新建回滚草稿失败（%o）：提示与界面语言一致，只写原因，不带 Error 前缀', async (locale, outcome, message) => {
+    ['zh-CN', new Error('数据库只读'), '回退失败：出了意外问题，暂时说不清原因。请再试一次。'],
+  ] as const)('%s 下新建回滚草稿失败（%o）：提示与界面语言一致，没标记的报错原文不显示', async (locale, outcome, message) => {
     useLocaleStore.setState({ locale })
     const errors = vi.spyOn(toast, 'error').mockImplementation(() => undefined)
     await act(async () => root!.render(<StageHistory projectKey={session.projectPath} />))

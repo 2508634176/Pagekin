@@ -7,7 +7,6 @@ import * as stage from './pages/stage.mjs'
 import { afterIpc, seedStageSample } from './scenarios.mjs'
 import { finalizeChapter, openChapter } from './f491-scenarios.mjs'
 
-/** 替身：只记录 Notification.show 的标题与正文，不真的弹出。 */
 async function recordNotifications(app) {
   await app.evaluate(({ Notification }) => {
     globalThis.__f685 = []
@@ -48,7 +47,7 @@ async function setNotify(page, on) {
 }
 
 export const F685_SCENARIOS = {
-  'f685-settings': { model: false, shell: 'stage', setup: seedStageSample, run: async ({ page, shoot }) => {
+  'f685-settings': { model: false, setup: seedStageSample, run: async ({ page, shoot }) => {
     await showAppearance(page)
     const checked = await notifySwitch(page).isChecked()
     await shoot('f685-settings')
@@ -56,7 +55,7 @@ export const F685_SCENARIOS = {
     return { checked }
   } },
 
-  'f685-background-notice': { model: true, shell: 'stage', setup: seedStageSample, run: async ({ app, page, shoot }) => {
+  'f685-background-notice': { model: true, setup: seedStageSample, run: async ({ app, page, shoot }) => {
     await recordNotifications(app)
     const before = await windowState(app)
     const switchedOff = await setNotify(page, false)
@@ -76,7 +75,7 @@ export const F685_SCENARIOS = {
     return { before, switchedOff, afterReview, switchedOn, afterFinalize }
   } },
 
-  'f685-finalize-kb-failed': { model: true, shell: 'stage', setup: seedStageSample, run: async ({ app, page, shoot }) => {
+  'f685-finalize-kb-failed': { model: true, setup: seedStageSample, run: async ({ app, page, shoot }) => {
     await recordNotifications(app)
     await app.evaluate(() => {
       const fs = globalThis.process.getBuiltinModule('node:fs')
@@ -102,7 +101,7 @@ export const F685_SCENARIOS = {
     return { notices, steps }
   } },
 
-  'f685-batch-notice': { model: true, shell: 'stage', setup: withoutChapters3And4, run: async ({ app, page, shoot }) => {
+  'f685-batch-notice': { model: true, setup: withoutChapters3And4, run: async ({ app, page, shoot }) => {
     await recordNotifications(app)
     await blueprint.open(page)
     await blueprint.startBatch(page, 1)
@@ -113,7 +112,7 @@ export const F685_SCENARIOS = {
     return { finished, lastRun: await runSheet.lastRun(page).innerText() }
   } },
 
-  'f685-batch-stopped': { model: true, shell: 'stage', setup: withoutChapters3And4, run: async ({ app, page, shoot }) => {
+  'f685-batch-stopped': { model: true, setup: withoutChapters3And4, run: async ({ app, page, shoot }) => {
     await recordNotifications(app)
     await blueprint.open(page)
     await blueprint.startBatch(page, 2)

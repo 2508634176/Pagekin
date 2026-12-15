@@ -1,3 +1,4 @@
+import { ignoreFailure } from '../../../shared/ignore-failure'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { displayedErrorMessage, errorCodeOf } from '../../../i18n/app-errors'
 import {
@@ -12,6 +13,7 @@ import {
 } from '../../../shared/blueprint-continuity-check'
 import type { ContinuityNode } from '../../../shared/character-continuity'
 import { exemptedFactKeys, type ConsistencyExemption } from '../../../shared/consistency-preflight'
+import { LatestRequestGate } from '../../../shared/latest-request-gate'
 import type { ProjectSessionContext } from '../../../shared/ipc-channels'
 import { globalEventBus } from '../../../shared/event-bus'
 import { routeStageModel } from '../../../shared/model-stage-routing'
@@ -21,7 +23,6 @@ import { useProjectStore } from '../../../stores/project-store'
 import { toast } from '../../ui/Toast'
 import { captureProjectSession, isProjectSessionCurrent, isProjectSessionPath } from '../../project-session-gate'
 
-/** 作者这次点按钮后的结果；重开页面取回的旧结果只显示到章，不出总结。 */
 type CheckStatus =
   | { kind: 'idle' | 'running' | 'done' | 'changed' | 'unreadable' | 'no-timeline' }
   | { kind: 'failed'; message: string }
@@ -53,7 +54,7 @@ export function useBlueprintAiCheck(projectKey: string, blueprints: readonly Cha
   const [exempted, setExempted] = useState<Exempted | null>(null)
   const [busy, setBusy] = useState(false)
   const checked = useRef(false)
-  const recovery = useRef(0)
+  const reportReads = useRef(new LatestRequestGate())
   const shownRun = useRef<ContinuityReport['handle'] | null>(null)
   const mounted = useRef(false)
   useEffect(() => {
@@ -69,22 +70,22 @@ export function useBlueprintAiCheck(projectKey: string, blueprints: readonly Cha
     if (isProjectSessionCurrent(session)) { setHasTimeline(nodes.length > 0); setTimeline(nodes) }
   }, [])
 
-  /** 结论记的是读取当时的来源状态；蓝图保存后重读，章改回原样时才不会让整份结论一直判作过期。 */
   const recoverLatest = useCallback((session: ProjectSessionContext, applies: () => boolean, keepShown: boolean) => {
-    const request = ++recovery.current
-    void readLatestContinuityReport(session)
-      .then(async latest => {
-        const shown = keepShown ? shownRun.current : null
-        const next = shown && shown.runId !== latest?.handle.runId ? await readContinuityReport(session, shown) : latest
-        if (applies() && request === recovery.current && !checked.current) setReport(next)
-      }).catch(() => {})
+    const request = reportReads.current.begin()
+    void ignoreFailure('latest continuity report unavailable', () =>
+      readLatestContinuityReport(session)
+        .then(async latest => {
+          const shown = keepShown ? shownRun.current : null
+          const next = shown && shown.runId !== latest?.handle.runId ? await readContinuityReport(session, shown) : latest
+          if (applies() && reportReads.current.isLatest(request) && !checked.current) setReport(next)
+        }))
   }, [])
 
   useEffect(() => globalEventBus.on('REFRESH_RESOURCE', ({ projectSession, resources }) => {
     const session = currentSession()
     if (!session || !isProjectSessionCurrent(projectSession)) return
     if (resources.some(kind => kind === 'drafts' || kind === 'characterCards' || kind === 'all'))
-      void readTimeline(session).catch(() => {})
+      void ignoreFailure('continuity timeline refresh failed', () => readTimeline(session))
     if (!checked.current && resources.some(kind => kind === 'blueprints' || kind === 'all'))
       recoverLatest(session, () => mounted.current && isProjectSessionCurrent(session), true)
   }), [currentSession, readTimeline, recoverLatest])
@@ -103,7 +104,8 @@ export function useBlueprintAiCheck(projectKey: string, blueprints: readonly Cha
     }
     return pending.then(async outcome => {
       if (outcome.status === 'checked' && mounted.current)
-        await Promise.all([readExemptions(session), readTimeline(session)]).catch(() => {})
+        await ignoreFailure('post-check exemptions and timeline refresh failed', () =>
+          Promise.all([readExemptions(session), readTimeline(session)]))
       if (!shown()) return
       if (outcome.status === 'checked') {
         checked.current = true
@@ -116,9 +118,10 @@ export function useBlueprintAiCheck(projectKey: string, blueprints: readonly Cha
       if (!shown()) return
       const code = errorCodeOf(error)
       if (code === 'GENERATION_GRAPH_CONTINUITY_TIMELINE_REQUIRED') { setHasTimeline(false); setStatus({ kind: 'idle' }); return }
+      const fallback = text('蓝图没有改动。这次没查成，再点一次“AI 检查”。', 'Your blueprints are unchanged. The check did not finish. Choose AI check again.', 'ブループリントは元のままです。チェックできなかったため、もう一度「AIチェック」を選んでください。')
       setStatus({ kind: 'failed', message: code === 'GENERATION_GRAPH_BLUEPRINT_REQUIRED'
-        ? text('没有还没定稿的章节要检查。', 'Every chapter is finalized, so there is nothing to check.')
-        : displayedErrorMessage(currentInterfaceLocale(), error, text('蓝图没有改动。这次没查成，再点一次“AI 检查”。', 'Your blueprints are unchanged. The check did not finish. Choose AI check again.')) })
+        ? text('没有还没定稿的章节要检查。', 'Every chapter is finalized, so there is nothing to check.', 'チェック対象の未定稿の章はありません。')
+        : displayedErrorMessage(currentInterfaceLocale(), error, fallback) })
     })
   }, [readExemptions, readTimeline])
 
@@ -127,10 +130,12 @@ export function useBlueprintAiCheck(projectKey: string, blueprints: readonly Cha
     if (!session) return
     let active = true
     const applies = () => active && isProjectSessionCurrent(session)
-    void ipc.invokeWithProjectSession(session, 'db:character-continuity-preflight-nodes', session.projectPath)
-      .then(nodes => { if (applies()) { setHasTimeline(nodes.length > 0); setTimeline(nodes) } }).catch(() => {})
-    void ipc.invokeWithProjectSession(session, 'db:consistency-exemption-list', session.projectPath)
-      .then(list => { if (applies()) setExemptions(list) }).catch(() => {})
+    void ignoreFailure('continuity timeline nodes unavailable', () =>
+      ipc.invokeWithProjectSession(session, 'db:character-continuity-preflight-nodes', session.projectPath)
+        .then(nodes => { if (applies()) { setHasTimeline(nodes.length > 0); setTimeline(nodes) } }))
+    void ignoreFailure('continuity exemptions unavailable', () =>
+      ipc.invokeWithProjectSession(session, 'db:consistency-exemption-list', session.projectPath)
+        .then(list => { if (applies()) setExemptions(list) }))
     const pending = pendingContinuityCheck(session)
     if (pending) void follow(session, pending)
     recoverLatest(session, applies, false)
@@ -143,7 +148,7 @@ export function useBlueprintAiCheck(projectKey: string, blueprints: readonly Cha
     if (!session) return
     const modelId = routeStageModel('planning', useLLMStore.getState()).modelId
     if (!modelId) {
-      setStatus({ kind: 'failed', message: text('蓝图没有改动。还没有能用的模型，到“分工模型”选一个，再点“AI 检查”。', 'Your blueprints are unchanged. No model is available. Pick one in Model roles, then choose AI check again.') })
+      setStatus({ kind: 'failed', message: text('蓝图没有改动。还没有能用的模型，到“分工模型”选一个，再点“AI 检查”。', 'Your blueprints are unchanged. No model is available. Pick one in Model roles, then choose AI check again.', 'ブループリントは元のままです。使えるモデルがないため、「工程別モデル」でモデルを選んでから「AIチェック」を選んでください。') })
       return
     }
     setStatus({ kind: 'running' })
@@ -181,9 +186,9 @@ export function useBlueprintAiCheck(projectKey: string, blueprints: readonly Cha
     setBusy(true)
     try {
       const saved = await saveFindingExemption(session, finding, scope, text).catch(() => null)
-      if (!saved?.success) { toast.error(text('没记下，提示还在。再点一次试试。', 'Not saved. The reminder stays. Try again.')); return }
+      if (!saved?.success) { toast.error(text('没记下，提示还在。再点一次试试。', 'Not saved. The reminder stays. Try again.', '記録できず、引き続き表示されます。もう一度お試しください。')); return }
       setExempted({ session, finding, scope })
-      await readExemptions(session).catch(() => {})
+      await ignoreFailure('exemptions unavailable after save', () => readExemptions(session))
     } finally { setBusy(false) }
   }
 
@@ -195,16 +200,15 @@ export function useBlueprintAiCheck(projectKey: string, blueprints: readonly Cha
       const revoked = await ipc.invokeWithProjectSession(session, 'db:consistency-exemption-revoke', finding.stableFactKey,
         exemptionChapter(finding, scope), session.projectPath).catch(() => null)
       if (!revoked?.success) {
-        toast.error(useLocaleStore.getState().text('没撤销，这条还是不提示。再点一次试试。', 'Not undone. This stays dismissed. Try again.'))
+        toast.error(useLocaleStore.getState().text('没撤销，这条还是不提示。再点一次试试。', 'Not undone. This stays dismissed. Try again.', '取り消せなかったため、引き続き表示されません。もう一度お試しください。'))
         return
       }
       setExempted(null)
-      await readExemptions(session).catch(() => {})
+      await ignoreFailure('exemptions unavailable after revocation', () => readExemptions(session))
     } finally { setBusy(false) }
   }
 
   const chapterFindings = (chapterNumber: number) => findings.filter(finding => finding.chapterNumber === chapterNumber)
-  /** 按章隐藏掉的结论不算「没发现」，只有模型确实没报（或都被豁免）才算安静。 */
   const quiet = status.kind === 'done' && report !== null && !stale && [...report.chapters.keys()].every(unchanged) && report.result.findings.every(finding =>
     exemptedFactKeys(exemptions, finding.chapterNumber).has(continuityFindingKey(finding.eventIds)))
 

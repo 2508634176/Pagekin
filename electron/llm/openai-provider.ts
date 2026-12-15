@@ -1,3 +1,4 @@
+import { ignoreFailure } from '../../src/shared/ignore-failure'
 import { InBandReasoningStream, ILLMProvider, LLMGenerateOptions, LLMResponse, LLMStreamOptions } from './provider.interface'
 import type { LLMFinishReason, ModelProfile, TokenUsage } from '../../src/shared/ipc-channels'
 import { resolveOpenAIChatCompletionsUrl } from './openai-compatible-endpoint'
@@ -6,6 +7,8 @@ import { resolveModelProfileReasoningMapping } from '../../src/shared/provider-p
 import { version as appVersion } from '../../package.json'
 import { StreamTransportDiagnostics } from './transport-diagnostics'
 import { providerFailureCode } from './provider-context-length'
+import { readProviderJson } from './provider-http-failure'
+import { modelFetch } from './model-fetch'
 
 const OPENCODE_GO_USER_AGENT = `ai-novel-writer/${appVersion}`
 
@@ -21,11 +24,6 @@ function isOpencodeGoBaseUrl(baseUrl: string): boolean {
   }
 }
 
-// opencode Go requires a stable per-conversation session id for routing and
-// prompt caching. The caller supplies that conversation scope; a missing scope
-// degrades to a per-request id so one-off operations never share session
-// affinity with creative runs.
-
 type OutputTokenField = 'max_tokens' | 'max_completion_tokens'
 
 const acceptedOutputTokenFields = new Map<string, OutputTokenField>()
@@ -34,7 +32,6 @@ function upstreamRejectsOutputTokenField(responseBody: string, sent: OutputToken
   let error: { param?: unknown; code?: unknown; message?: unknown } | undefined
   try { error = JSON.parse(responseBody).error } catch { return false }
   const message = typeof error?.message === 'string' ? error.message : ''
-  // 拒收文案常把两个字段都写上（Use 'x' instead），排在前面的才是被拒的那个。
   const namesSentField = error?.param === sent || /max_(?:completion_)?tokens/u.exec(message)?.[0] === sent
   const complainsAboutValue = /value/iu.test(`${error?.code} ${message}`)
   return namesSentField && (error?.code === 'unsupported_parameter'
@@ -75,9 +72,6 @@ export class OpenAIProvider implements ILLMProvider {
       stream,
     }
 
-    // Temperature has already been resolved by generation-parameter-policy.
-    // Never fall back to model.temperature here: undefined is an intentional
-    // instruction to omit the field for provider/model combinations that own it.
     if (opts.temperature !== undefined) {
       body.temperature = opts.temperature
     }
@@ -89,14 +83,13 @@ export class OpenAIProvider implements ILLMProvider {
     if (opts.reasoning?.adapter === 'openai-thinking-budget' && !isNovelAI
       && resolveModelProfileReasoningMapping(model)?.adapter === 'openai-thinking-budget') {
       body.enable_thinking = opts.reasoning.thinkingBudget > 0
-      // A disabled request omits the numeric field: zero need not be a legal provider budget.
       if (opts.reasoning.thinkingBudget > 0) body.thinking_budget = opts.reasoning.thinkingBudget
     }
 
     if (opts.reasoning?.adapter === 'siliconflow-v4-thinking'
       && resolveModelProfileReasoningMapping(model)?.adapter === 'siliconflow-v4-thinking') {
-      body.enable_thinking = true
-      body.reasoning_effort = opts.reasoning.reasoningEffort
+      body.enable_thinking = opts.reasoning.reasoningEffort !== 'off'
+      if (body.enable_thinking) body.reasoning_effort = opts.reasoning.reasoningEffort
     }
 
     if (opts.reasoning?.adapter === 'deepseek-v4-thinking'
@@ -111,8 +104,6 @@ export class OpenAIProvider implements ILLMProvider {
       body.response_format = opts.responseFormat
     }
 
-    // The OpenAI streaming API only sends the final usage chunk when this is
-    // explicitly requested. Keep NovelAI's narrower compatibility payload.
     if (stream && !isNovelAI) {
       body.stream_options = { include_usage: true }
     }
@@ -132,15 +123,19 @@ export class OpenAIProvider implements ILLMProvider {
     return headers
   }
 
+  requestUrl(model: ModelProfile): string {
+    return resolveOpenAIChatCompletionsUrl(model.baseUrl, model.provider)
+  }
+
   private async postChatCompletion(
     model: ModelProfile,
     messages: Array<{ role: string; content: string }>,
     opts: LLMGenerateOptions,
     stream: boolean,
   ): Promise<Response> {
-    const url = resolveOpenAIChatCompletionsUrl(model.baseUrl, model.provider)
+    const url = this.requestUrl(model)
     const headers = this.buildRequestHeaders(model, opts.conversationId)
-    const post = (outputTokenField: OutputTokenField) => fetch(url, {
+    const post = (outputTokenField: OutputTokenField) => modelFetch(url, {
       method: 'POST',
       headers,
       body: JSON.stringify(this.buildRequestBody(model, messages, opts, stream, outputTokenField)),
@@ -164,49 +159,29 @@ export class OpenAIProvider implements ILLMProvider {
   }
 
   async generate(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMGenerateOptions): Promise<LLMResponse> {
-    try {
-      const res = await this.postChatCompletion(model, messages, opts, false)
+    const read = await readProviderJson(await this.postChatCompletion(model, messages, opts, false), model)
+    if (!read.ok) return read.failure
 
-      if (!res.ok) {
-        const text = await res.text()
-        return { success: false, content: '', finishReason: 'error', error: 'LLM_REQUEST_FAILED', httpFailure: { status: res.status, body: text } }
-      }
-
-      const data = await res.json() as {
-        choices: Array<{
-          message: { content: string; reasoning_content?: string }
-          finish_reason?: string | null
-        }>
-        usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number }
-      }
-
-      const finalContent = this.stripThinking(data.choices?.[0]?.message?.content ?? '')
-      const finishReason = this.normalizeFinishReason(data.choices?.[0]?.finish_reason)
-      const usage = data.usage ? {
-        promptTokens: data.usage.prompt_tokens,
-        completionTokens: data.usage.completion_tokens,
-        totalTokens: data.usage.total_tokens,
-      } : undefined
-
-      if (finishReason === 'stop') {
-        return {
-          success: true,
-          content: finalContent,
-          finishReason,
-          usage,
-        }
-      }
-
-      return {
-        success: false,
-        content: finalContent,
-        finishReason,
-        error: 'LLM_RESPONSE_INCOMPLETE',
-        usage,
-      }
-    } catch (error) {
-      return { success: false, content: '', finishReason: 'error', error: String(error) }
+    const data = read.data as {
+      choices: Array<{
+        message: { content: string; reasoning_content?: string; reasoning?: string }
+        finish_reason?: string | null
+      }>
+      usage?: { prompt_tokens: number; completion_tokens: number; total_tokens: number; completion_tokens_details?: { reasoning_tokens?: number } | null }
     }
+
+    const message = data.choices?.[0]?.message
+    const finalContent = this.stripThinking(message?.content ?? '')
+    const finishReason = this.normalizeFinishReason(data.choices?.[0]?.finish_reason)
+    const usage = data.usage ? {
+      promptTokens: data.usage.prompt_tokens,
+      completionTokens: data.usage.completion_tokens,
+      totalTokens: data.usage.total_tokens,
+    } : undefined
+
+    const thinking = Boolean(message?.reasoning_content || message?.reasoning || data.usage?.completion_tokens_details?.reasoning_tokens)
+      || /<think>/iu.test(message?.content ?? '')
+    return read.settle({ content: finalContent, finishReason, usage, thinking })
   }
 
   async generateStream(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMStreamOptions): Promise<void> {
@@ -448,8 +423,8 @@ export class OpenAIProvider implements ILLMProvider {
         fail(protocolError ?? (transport.networkFailure ? 'LLM_STREAM_NETWORK_FAILED' : 'LLM_STREAM_FAILED'))
       }
     } finally {
-      // Do not wait for a remote stream to settle before releasing the local task.
-      void reader?.cancel?.().catch(() => {})
+      const cancellation = reader?.cancel?.()
+      if (cancellation) void ignoreFailure('Failed to cancel OpenAI stream reader', () => cancellation)
       reader?.releaseLock?.()
     }
   }

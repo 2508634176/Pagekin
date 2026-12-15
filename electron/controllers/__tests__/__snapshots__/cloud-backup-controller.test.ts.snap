@@ -1,0 +1,21 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`作品、归档、更新与云备份失败的说明与 master 逐字相同 > en-US 1`] = `
+{
+  "backupWithoutDisclosure": "Something unexpected went wrong. Try again.",
+  "cancelInputInvalid": "Something unexpected went wrong. Try again.",
+  "connectAuth": "The WebDAV username or password is wrong. Enter them again.",
+  "connectInputInvalid": "Something unexpected went wrong. Try again.",
+  "listCredentialUnavailable": "No password is saved for this WebDAV account. Enter it again.",
+}
+`;
+
+exports[`作品、归档、更新与云备份失败的说明与 master 逐字相同 > zh-CN 1`] = `
+{
+  "backupWithoutDisclosure": "出了意外问题，暂时说不清原因。请再试一次。",
+  "cancelInputInvalid": "出了意外问题，暂时说不清原因。请再试一次。",
+  "connectAuth": "WebDAV 用户名或密码不对，请重新填写。",
+  "connectInputInvalid": "出了意外问题，暂时说不清原因。请再试一次。",
+  "listCredentialUnavailable": "没有这个 WebDAV 账号的密码，请重新填写。",
+}
+`;

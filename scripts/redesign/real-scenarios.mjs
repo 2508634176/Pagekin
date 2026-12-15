@@ -1,11 +1,10 @@
-// 真实模型场景（--real-model）：生成、审稿、修稿、定稿后处理与嵌入都由硅基流动的 DeepSeek 与 bge-m3 回复。
-// 回复的文风与质量不评判，只断言作者看得到的软件状态与库里的数据。
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
 import { chooseProjectDirectoryGrant } from '../project-directory-grant.mjs'
+import * as arch from './pages/architecture.mjs'
 import * as blueprint from './pages/blueprint.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
 import * as refs from './pages/refs.mjs'
@@ -16,11 +15,11 @@ import { openCharacterState } from './f491-scenarios.mjs'
 import { recoveryListed } from './i686-scenarios.mjs'
 import { afterIpc, seedStageSample } from './scenarios.mjs'
 import { countUnits, STAGE_SAMPLE, stageChapterTitle } from './stage-sample.mjs'
+import { trackOpenedSession, uiSession } from './opened-session.mjs'
 
 const BOOK = STAGE_SAMPLE.name
-const TOTAL_CHAPTERS = 8
+export const TOTAL_CHAPTERS = 8
 const WORDS_PER_CHAPTER = 800
-/** 单次模型操作的上限：真实模型一次回复可能几十秒到几分钟。 */
 const MODEL_WAIT = 10 * 60_000
 const KEY_EVENTS = [
   '林岚抵达旧港，在石阶上遇见守塔人，得知雾钟每晚提前一刻响起。',
@@ -41,38 +40,16 @@ const RELATION_CHAPTERS = {
   6: '第二盏灯的记录是守塔人自己送来的。他站在北堤上，把那本被海水泡皱的值班簿递给林岚，说当年提前敲钟，是为了让另一条船避开暗礁。林岚收下值班簿，向他道了歉。两人冰释前嫌，重新结为盟友，约好涨潮时一起守在雾钟旁。',
 }
 
-/** 记下界面打开作品拿到的会话（包一层主进程的 project:open），驱动读库时不必重开作品。重启后要重新装。 */
-async function trackOpenedSession(app) {
-  await app.evaluate(({ ipcMain }) => {
-    const handlers = ipcMain._invokeHandlers
-    const original = handlers.get('project:open')
-    if (typeof original !== 'function') throw new Error('project:open 未注册，记不下界面会话')
-    handlers.set('project:open', async (event, projectPath, ...rest) => {
-      const result = await original(event, projectPath, ...rest)
-      if (result?.success) globalThis.__driveOpened = { projectId: result.project.id, projectPath, leaseId: result.project.sessionLease }
-      return result
-    })
-  })
-}
-
-async function uiSession(app) {
-  const session = await app.evaluate(() => globalThis.__driveOpened)
-  assert.ok(session?.leaseId, '记下了界面打开作品的会话')
-  return session
-}
-
-/** 用界面当前的会话调主进程；读库都走它，与界面读到的是同一份数据。 */
 async function read(context, channel, ...args) {
   const session = await uiSession(context.app)
   return context.invoke(context.page, channel, ...args, session.projectPath, session)
 }
 
-/** 预置作品：设定、林岚、8 章蓝图，finalized 里的章以作者原稿定稿导入；接上真实模型后从书房打开。 */
-async function seedBook(context, { finalized = [] } = {}) {
+export async function seedBook(context, { finalized = [], drafts = {}, core: coreFields = {}, characters = [], genre = '悬疑', protagonist = {} } = {}) {
   const { app, page, roots, invoke, reload } = context
   await trackOpenedSession(app)
   const created = await invoke(page, 'project:create', { parentGrantId: (await chooseProjectDirectoryGrant(app, page, roots.projects)).grantId,
-    name: BOOK, genre: '悬疑', targetAudience: '成年读者', writingLanguage: 'zh-CN' }, randomUUID(), null)
+    name: BOOK, genre, targetAudience: '成年读者', writingLanguage: 'zh-CN' }, randomUUID(), null)
   assert.equal(created.success, true, created.error)
   const opened = await invoke(page, 'project:open', created.projectPath, randomUUID(), null)
   assert.equal(opened.success, true, opened.error)
@@ -85,9 +62,10 @@ async function seedBook(context, { finalized = [] } = {}) {
     expectedIdentityRevision: roster.identityRevision, schemaVersion: 1, intent: 'manual_edit',
     entries: [{ characterId: `draft:${randomUUID()}`, name: '林岚', role: 'protagonist', gender: '女', age: '28', appearance: '',
       personality: '冷静、执拗', background: '旧港潮汐记录的测绘师。', abilities: '读潮位刻痕', motivation: '查明失踪地图的来源。',
-      relationships: [], arc: '', notes: '' }] }, projectPath, session)).success, true)
-  const core = await invoke(page, 'db:project-core-update', { ...STAGE_SAMPLE.core, totalChapters: TOTAL_CHAPTERS, wordsPerChapter: WORDS_PER_CHAPTER }, projectPath, session)
-  assert.equal(core.success, true, core.error)
+      relationships: [], arc: '', notes: '', ...protagonist }, ...characters.map(character => ({ characterId: `draft:${randomUUID()}`, gender: '', age: '', appearance: '',
+      abilities: '', relationships: [], arc: '', notes: '', ...character }))] }, projectPath, session)).success, true)
+  const core = await invoke(page, 'db:project-core-update', { ...STAGE_SAMPLE.core, totalChapters: TOTAL_CHAPTERS, wordsPerChapter: WORDS_PER_CHAPTER, ...coreFields }, projectPath, session)
+  assert.equal(core.success, true, core.failure?.code)
   for (let chapterNumber = 1; chapterNumber <= TOTAL_CHAPTERS; chapterNumber++) {
     assert.equal((await invoke(page, 'db:blueprint-upsert', { chapterNumber, title: stageChapterTitle(chapterNumber), role: '发展',
       purpose: '推进灯塔与沉船的线索', keyEvents: KEY_EVENTS[chapterNumber - 1], characters: ['林岚'] }, projectPath, session)).success, true)
@@ -96,7 +74,11 @@ async function seedBook(context, { finalized = [] } = {}) {
     const imported = await invoke(page, 'db:draft-import-finalized-batch', { operationId: randomUUID(),
       chapters: finalized.map(number => ({ chapterNumber: number, title: stageChapterTitle(number), content: FINALIZED_TEXT[number],
         wordCount: countUnits(FINALIZED_TEXT[number]) })) }, projectPath, session)
-    assert.equal(imported.success, true, imported.error)
+    assert.equal(imported.success, true, imported.failure?.code)
+  }
+  for (const [number, content] of Object.entries(drafts)) {
+    const draft = await invoke(page, 'db:draft-create', { chapterNumber: Number(number), version: 1, source: 'write', content, wordCount: countUnits(content) }, projectPath, session)
+    assert.equal(draft.success, true, draft.failure?.code)
   }
   await reload()
   await stage.openFromLibrary(page, BOOK)
@@ -111,17 +93,16 @@ async function seedRelationBook(context) {
       const content = STAGE_SAMPLE.drafts[number].text
       return { chapterNumber: number, title: stageChapterTitle(number), content, wordCount: countUnits(content) }
     }) }, projectPath, session)
-    assert.equal(imported.success, true, imported.error)
+    assert.equal(imported.success, true, imported.failure?.code)
     for (const [number, content] of Object.entries(RELATION_CHAPTERS)) {
       const draft = await invoke(page, 'db:draft-create', { chapterNumber: Number(number), version: 1, source: 'write', content, wordCount: countUnits(content) }, projectPath, session)
-      assert.equal(draft.success, true, draft.error)
+      assert.equal(draft.success, true, draft.failure?.code)
     }
     await context.installRealModels()
   } })
 }
 
-/** 页面里进行中的运行胶囊挂上来过几次；点下触发运行的按钮之前取一次，交给 untilRunEnds。 */
-async function runsStarted(page) {
+export async function runsStarted(page) {
   return page.evaluate(() => {
     if (!window.__realRunsStarted) {
       window.__realRunsStarted = { count: 0 }
@@ -137,7 +118,6 @@ async function runsStarted(page) {
   })
 }
 
-/** 运行侧页的全文，失败时写进错误里定位。 */
 async function runSheetText(page) {
   try {
     await runSheet.openFromPalette(page)
@@ -145,11 +125,7 @@ async function runSheetText(page) {
   } catch (error) { return `（读不到运行侧页：${error.message}）` }
 }
 
-/**
- * 等这次运行挂出胶囊、再等顶栏不再有进行中的胶囊，返回毫秒数。
- * 运行停在「等你确认」时，按作者的默认选择确认，记进 confirmations。
- */
-async function untilRunEnds(page, before, what, confirmations = []) {
+export async function untilRunEnds(page, before, what, confirmations = [], modelWait = MODEL_WAIT) {
   const started = Date.now()
   for (;;) {
     const state = await page.evaluate(({ before, selector }) => ({
@@ -165,36 +141,42 @@ async function untilRunEnds(page, before, what, confirmations = []) {
         await confirm.click()
       }
     }
-    if (Date.now() - started > MODEL_WAIT) throw new Error(`${what}：${MODEL_WAIT / 60_000} 分钟内运行没有结束\n${await runSheetText(page)}`)
+    if (Date.now() - started > modelWait) throw new Error(`${what}：${modelWait / 60_000} 分钟内运行没有结束\n${await runSheetText(page)}`)
     await page.waitForTimeout(1000)
   }
 }
 
-/** 点下 trigger 发起运行并等它结束；返回耗时。 */
-async function runAndWait(page, trigger, what, confirmations) {
+async function runAndWait(page, trigger, what, confirmations, modelWait) {
   const before = await runsStarted(page)
   await trigger()
-  return untilRunEnds(page, before, what, confirmations)
+  return untilRunEnds(page, before, what, confirmations, modelWait)
 }
 
-async function openChapter(page, chapterNumber) {
+async function continuationReady(toolbar) {
+  const insert = toolbar.getByRole('button', { name: '插入', disabled: false })
+  const failed = toolbar.getByRole('alert')
+  await insert.or(failed).first().waitFor({ state: 'visible', timeout: MODEL_WAIT })
+  if (await failed.count() > 0) throw new Error(`续写预览报错：${await failed.first().innerText()}`)
+  return insert
+}
+
+export async function openChapter(page, chapterNumber) {
   if (!await stage.chapterButton(page, chapterNumber).isVisible()) await stage.stageButton(page, '正文').click()
   await chapterView.open(page, chapterNumber)
 }
 
-const proseUnits = async page => countUnits(await chapterView.prose(page).innerText())
-
-/** 在待写章的单章视图点「写作此章」，等真实模型写完、正文出现。 */
-async function writeChapter(page, chapterNumber, confirmations) {
+export async function writeChapter(context, chapterNumber, confirmations, modelWait = MODEL_WAIT) {
+  const { page } = context
   await openChapter(page, chapterNumber)
   const ms = await runAndWait(page, () => chapterView.view(page).getByRole('button', { name: '写作此章', exact: true }).click(),
-    `写第 ${chapterNumber} 章`, confirmations)
+    `写第 ${chapterNumber} 章`, confirmations, modelWait)
   await chapterView.prose(page).filter({ hasText: /\S/ }).first().waitFor({ state: 'visible', timeout: 30_000 })
     .catch(async () => { throw new Error(`第 ${chapterNumber} 章写完后正文没有出现\n${await runSheetText(page)}`) })
-  return { ms, units: await proseUnits(page) }
+  const saved = await chapterView.savedDraft(context, await uiSession(context.app), chapterNumber)
+  const domUnits = countUnits(await chapterView.prose(page).innerText())
+  return { ms, units: saved.wordCount, domUnits, ...(domUnits !== saved.wordCount && { domMismatch: true }) }
 }
 
-/** 定稿后处理每一行都结束（成功或失败），且没有进行中的运行。 */
 async function postProcessSettled(page, chapterNumber) {
   await page.waitForFunction(() => {
     const rows = [...document.querySelectorAll('[aria-label="定稿后处理"] li')]
@@ -206,7 +188,6 @@ async function postProcessSettled(page, chapterNumber) {
   return chapterView.postProcessSteps(page)
 }
 
-/** 定稿并等后处理各行（正文文件、知识库、要点、角色状态）在真实回复下结束；任何一行失败都判失败，正文文件没写入也算。 */
 async function finalizeAndPostProcess(page, chapterNumber) {
   const started = Date.now()
   await chapterView.finalize(page, chapterNumber)
@@ -220,11 +201,10 @@ async function finalizeAndPostProcess(page, chapterNumber) {
   return { ms: Date.now() - started, steps }
 }
 
-/** 审稿、按意见修稿、全部用修稿、完成合并；审稿没有可修的意见时主按钮直接是「定稿」，改由作者添一条意见再修稿。 */
-async function reviewReviseMerge(page, chapterNumber, confirmations) {
+export async function reviewReviseMerge(page, chapterNumber, confirmations, modelWait = MODEL_WAIT) {
   const measured = {}
   measured.reviewMs = await runAndWait(page, () => chapterView.view(page).getByRole('button', { name: 'AI 审稿', exact: true }).click(),
-    `第 ${chapterNumber} 章审稿`, confirmations)
+    `第 ${chapterNumber} 章审稿`, confirmations, modelWait)
   await chapterView.reviewSheet(page).waitFor({ state: 'visible', timeout: 30_000 })
     .catch(async () => { throw new Error(`第 ${chapterNumber} 章审稿结束后审稿侧页没有出现\n${await runSheetText(page)}`) })
   const revise = chapterView.reviseButton(page)
@@ -234,7 +214,6 @@ async function reviewReviseMerge(page, chapterNumber, confirmations) {
     measured.reviewIssues = Number((await revise.innerText()).match(/\d+/)[0])
     assert.ok(measured.reviewIssues > 0 && await revise.isEnabled(), `有修稿按钮时它按至少 1 项意见修稿且可点：${await revise.innerText()}`)
   } else {
-    // 审稿没提可修的意见时修稿走作者自己的意见：这也是作者能走的路，修稿与合并照样由真实模型完成。
     measured.reviewIssues = 0
     measured.nothingToReviseHint = await chapterView.hint(page).innerText()
     assert.match(measured.nothingToReviseHint, /这次审稿没有需要修改的意见/u)
@@ -244,19 +223,17 @@ async function reviewReviseMerge(page, chapterNumber, confirmations) {
     assert.equal(await finalizeNow.count(), 0, '添了意见后主按钮换成修稿')
     measured.authorNote = true
   }
-  measured.reviseMs = await runAndWait(page, () => revise.click(), `第 ${chapterNumber} 章修稿`, confirmations)
+  measured.reviseMs = await runAndWait(page, () => revise.click(), `第 ${chapterNumber} 章修稿`, confirmations, modelWait)
   await chapterView.merge(page).waitFor({ state: 'visible', timeout: 30_000 })
     .catch(async () => { throw new Error(`第 ${chapterNumber} 章修稿结束后没有出现修稿合并\n${await runSheetText(page)}`) })
   await chapterView.merge(page).getByRole('button', { name: '全部用修稿' }).click()
   const before = await runsStarted(page)
   await chapterView.merge(page).getByRole('button', { name: '完成合并' }).click()
   await chapterView.view(page).getByRole('button', { name: '定稿', exact: true }).waitFor({ state: 'visible', timeout: MODEL_WAIT })
-  // 完成合并只在需要复验时才起运行：起了就等它结束。
   if (await page.evaluate(b => window.__realRunsStarted.count > b, before)) measured.recheckMs = await untilRunEnds(page, before, `第 ${chapterNumber} 章合并后复验`, confirmations)
   return measured
 }
 
-/** 知识库里没有缺向量的块：嵌入失败时应用会静默降级为只按字词检索，这里要分辨出来。 */
 async function assertAllVectors(context, what) {
   const vectorless = await read(context, 'kb:get-vectorless-count')
   assert.equal(vectorless?.count, 0, `${what}后知识库有缺向量的块：${JSON.stringify(vectorless)}`)
@@ -277,7 +254,6 @@ async function postProcessRecord(context, chapterNumber) {
   return steps.map(step => ({ key: step.stepKey, ok: Boolean(step.ok) })).sort((a, b) => a.key.localeCompare(b.key))
 }
 
-/** 真实模型报什么不评判，只核对软件按它报的记对了。 */
 async function relationFacts(context) {
   const roster = await read(context, 'db:character-roster-read')
   const pair = ['林岚', '守塔人'].map(name => roster.entries.find(entry => entry.name === name).characterId)
@@ -293,27 +269,23 @@ async function relationFacts(context) {
   assert.deepEqual(derived.map(node => node.chapter), Object.keys(RELATION_CHAPTERS).map(Number), `正文写明了关系变化的两章各记下一条定稿关系；模型没报时重跑。${shown}`)
   const [earlier, later] = derived
   assert.notEqual(earlier.value, KEEPER_RELATION, `第 ${earlier.chapter} 章写的是反目，和作者设定不同。${shown}`)
-  assert.equal(later.value, KEEPER_RELATION, `第 ${later.chapter} 章回到作者设定的说法；模型换了说法时没走到这条路，重跑。${shown}`)
+  assert.deepEqual(derived.map(node => node.matchedAuthor), [false, true], `第 ${earlier.chapter} 章反目不算和作者设定一致，第 ${later.chapter} 章和好算一致。${shown}`)
   for (const node of derived) {
-    assert.equal(node.matchedAuthor, node.value === KEEPER_RELATION, `和作者设定同值的定稿关系记为一致，不同值的不记。${shown}`)
     assert.ok(RELATION_CHAPTERS[node.chapter].includes(node.quote), `定稿关系的原文出自那一章。${shown}`)
     const timeline = (await read(context, 'db:character-continuity-timeline', node.fromId)).nodes.filter(isDerivedRelation)
     assert.ok(timeline.some(entry => entry.effectiveChapter === node.chapter && entry.value === node.value), `${node.from}的时间线第 ${node.chapter} 章有「${node.value}」。${JSON.stringify(timeline)}`)
   }
-  assert.deepEqual(cards, [{ chapter: earlier.chapter, from: earlier.from, value: earlier.value }], `只有第 ${earlier.chapter} 章那条和作者设定不同的说法有建议。${shown}`)
+  assert.deepEqual(cards, [{ chapter: earlier.chapter, from: earlier.from, value: earlier.value }], `只有第 ${earlier.chapter} 章反目有建议，第 ${later.chapter} 章和好没有。${shown}`)
   return facts
 }
 
-/** 重启后重新进入作品：重新装会话记录，从书房或落点打开，等流程脊出现。 */
 async function restartAndOpen(context, { killed = false } = {}) {
   await context.restart({ killed })
   await trackOpenedSession(context.app)
   await stage.openAfterRestart(context.page, BOOK)
   await stage.chapterList(context.page).or(stage.stageButton(context.page, '正文')).first().waitFor({ state: 'visible', timeout: 60_000 })
   if (!await stage.chapterList(context.page).isVisible()) await stage.stageButton(context.page, '正文').click()
-  // 重启后界面可能落在上次的页面而没有重新打开作品；没有记下会话时用 Ctrl K 重开一次。
   if (!await context.app.evaluate(() => globalThis.__driveOpened)) await stage.openFromPalette(context.page, BOOK)
-  // 流程脊可能早于 project:open 返回就已可见：等会话记下再往下走，免得读库时还没有租约。
   const deadline = Date.now() + 60_000
   while (!await context.app.evaluate(() => Boolean(globalThis.__driveOpened?.leaseId))) {
     if (Date.now() > deadline) throw new Error('重启后 60 秒内没有记下界面打开作品的会话')
@@ -327,7 +299,6 @@ const REFERENCE_NOVEL = [
   ['第3章 旧账', '阿远的姐姐翻出周伯的旧账本，发现每一页的潮位都被人用红笔改过。她顺着那些红字，一路找到了废弃的灯塔。'],
 ]
 
-/** 往运行侧页的可恢复区里找这一批：重启后没有进行中的批量运行，批次才列为可恢复。 */
 async function batchRecovery(page) {
   await runSheet.openFromPalette(page)
   const card = runSheet.recovery(page).getByRole('article').filter({ hasText: /批量正文：/ })
@@ -342,13 +313,12 @@ async function batchCards(context) {
 }
 
 export const REAL_SCENARIOS = {
-  /** 主流程：第 1～3 章逐章写作、AI 审稿、按意见修稿并合并、定稿，后处理三步在真实回复下完成，知识库每块都有向量。 */
   'real-main': { real: true, setup: context => seedBook(context), run: async context => {
     const { page, shoot } = context
     const confirmations = []
     const chapters = {}
     for (const chapterNumber of [1, 2, 3]) {
-      const write = await writeChapter(page, chapterNumber, confirmations)
+      const write = await writeChapter(context, chapterNumber, confirmations)
       assert.ok(write.units > 0, `第 ${chapterNumber} 章写出了正文`)
       await shoot(`real-main-ch${chapterNumber}-written`)
       const review = await reviewReviseMerge(page, chapterNumber, confirmations)
@@ -369,7 +339,6 @@ export const REAL_SCENARIOS = {
     const vectorless = await assertAllVectors(context, '三章定稿')
     const search = await read(context, 'kb:search', '雾钟提前响起', 5)
     assert.ok(Array.isArray(search) && search.length > 0, `知识库检索没有结果：${JSON.stringify(search)}`)
-    // 知识库页：配了检索模型时写着可以按意思查找，按字词查得到定稿章。
     await refs.open(page, 'knowledge')
     await page.getByText('可以按意思和字词查找。', { exact: true }).waitFor({ state: 'visible' })
     await refs.search(page, '林岚')
@@ -380,7 +349,6 @@ export const REAL_SCENARIOS = {
     return { chapters, db, knowledge: { documents: documents.length, vectorless, searchHits: search.length, uiResults: resultCount }, confirmations }
   } },
 
-  /** #578 与重启：删掉已定稿的第 2 章，重启后第 2 章不在、其余都在；第 4 章照常写；第 2 章蓝图未保存时不给写作入口，保存后在原位置重写并定稿。 */
   'real-gap': { real: true, setup: context => seedBook(context, { finalized: [1, 2, 3] }), run: async context => {
     const { shoot } = context
     let { page } = context
@@ -414,7 +382,7 @@ export const REAL_SCENARIOS = {
     assert.equal(blueprints.length, TOTAL_CHAPTERS, '重启后蓝图都在')
     await shoot('real-gap-restarted')
 
-    measured.chapter4 = await writeChapter(page, 4, confirmations)
+    measured.chapter4 = await writeChapter(context, 4, confirmations)
     assert.ok(measured.chapter4.units > 0, '删掉中间一章后第 4 章照常写出正文')
     await shoot('real-gap-ch4-written')
 
@@ -423,7 +391,7 @@ export const REAL_SCENARIOS = {
     await gap.waitFor({ state: 'visible' })
     await blueprint.planItem(page, 2).click()
     await blueprint.titleInput(page).fill(`${stageChapterTitle(2)}（重写）`)
-    await gap.getByText('后面的章节照常可写。点「恢复」放回这一章。', { exact: true }).waitFor({ state: 'visible' })
+    await gap.getByText('点「恢复」放回这一章。', { exact: true }).waitFor({ state: 'visible' })
     measured.unsavedNotice = await gap.innerText()
     assert.equal(await gap.getByRole('button', { name: '重写第 2 章', exact: true }).count(), 0, '蓝图未保存时缺口提示里没有写作入口')
     await shoot('real-gap-unsaved-blueprint')
@@ -431,7 +399,6 @@ export const REAL_SCENARIOS = {
     const writeGap = gap.getByRole('button', { name: '重写第 2 章', exact: true })
     await writeGap.waitFor({ state: 'visible' })
     measured.savedNotice = await gap.innerText()
-    // 缺口章的写作入口把作者带到第 2 章的单章视图，由那里的写作按钮接手。
     const before = await runsStarted(page)
     await writeGap.click()
     const started = await page.waitForFunction(b => window.__realRunsStarted.count > b, before, { timeout: 15_000 }).then(() => true, () => false)
@@ -443,7 +410,6 @@ export const REAL_SCENARIOS = {
     assert.ok(measured.chapter2Rewrite.length > 0, '第 2 章在原位置写出了新稿')
     await shoot('real-gap-ch2-rewritten')
     measured.chapter2Finalize = await finalizeAndPostProcess(page, 2)
-    // 缺口列表在蓝图列表出现后才读回，等这次读取返回再数，否则数到零不说明问题。
     await afterIpc(context.app, page, 'db:draft-authority-sequence', () => blueprint.open(page))
     measured.gapNoticeAfterFinalize = await page.locator('.pi-notice').filter({ hasText: /第 2 章(的正文)?已删除/u }).count()
     assert.equal(measured.gapNoticeAfterFinalize, 0, '第 2 章重写定稿后缺口提示消失')
@@ -452,7 +418,6 @@ export const REAL_SCENARIOS = {
     return { ...measured, confirmations }
   } },
 
-  /** 定稿关系：先定稿第 6 章再定稿第 5 章，覆盖后面的章先抽取的顺序。 */
   'real-relation': { real: true, setup: seedRelationBook, run: async context => {
     const { page } = context
     const measured = { finalize: {} }
@@ -472,7 +437,6 @@ export const REAL_SCENARIOS = {
     return measured
   } },
 
-  /** #582：批量写第 3、4 章，第 3 章写完后暂停（暂停中点定稿立即提示还不能定稿）；这时应用被关掉，重启后批次可续；作者定稿第 3 章后这一批不再列出，第 3 章可以重新打开；再重启仍不列出。 */
   'real-batch': { real: true, setup: context => seedBook(context, { finalized: [1, 2] }), run: async context => {
     const { shoot } = context
     let { page } = context
@@ -494,7 +458,6 @@ export const REAL_SCENARIOS = {
     assert.deepEqual(measured.paused.chapter4, [], '暂停后没有写第 4 章')
     await shoot('real-batch-paused')
 
-    // 暂停中的批次仍占着第 3、4 章：点定稿立即提示还不能定稿，不打开确认框。
     await openChapter(page, 3)
     const finalizeButton = chapterView.view(page).getByRole('button', { name: '定稿', exact: true })
     if (await finalizeButton.count() > 0) await finalizeButton.click()
@@ -511,7 +474,6 @@ export const REAL_SCENARIOS = {
     assert.equal(measured.finalizeWhilePaused.dialogs, 0, '批次占着本章时不打开定稿确认框')
     assert.equal(measured.finalizeWhilePaused.finalizedInDb, false, '批次暂停时第 3 章不会被定稿')
 
-    // 用关掉应用而不是取消来中断批次：取消的批次不能再续（#568）。
     await restartAndOpen(context, { killed: true })
     page = context.page
     measured.recoveryBeforeFinalize = await batchRecovery(page)
@@ -536,7 +498,6 @@ export const REAL_SCENARIOS = {
     return measured
   } },
 
-  /** #580：参考小说导入当前作品，真实 bge-m3 嵌入写进 LanceDB，每块都有向量，按意思能检索到参考原文。 */
   'real-refs': { real: true, setup: context => seedBook(context, { finalized: [1, 2] }), run: async context => {
     const { app, page, roots, shoot } = context
     const file = path.join(roots.temp, '雾港.txt')
@@ -573,4 +534,205 @@ export const REAL_SCENARIOS = {
     return { importMs: ms, vectorless, stats, semanticTop: hits.slice(0, 3).map(hit => ({ score: hit.score, text: String(hit.text ?? hit.content ?? '').slice(0, 60) })),
       uiResults: uiResults.slice(0, 400), confirmations }
   } },
+
+  'real-editor-context': { real: true, setup: context => seedBook(context, { finalized: [1, 2, 3], drafts: { 4: STAGE_SAMPLE.drafts[4].text } }), run: async context => {
+    const { app, page } = context
+    await app.evaluate(({ ipcMain }) => {
+      const original = ipcMain._invokeHandlers.get('editor-inline:begin')
+      ipcMain._invokeHandlers.set('editor-inline:begin', async (...args) => {
+        const result = await original(...args)
+        globalThis.__editorBegin = result?.context?.materials
+        return result
+      })
+    })
+    const text = STAGE_SAMPLE.drafts[4].text
+    await openChapter(page, 4)
+    const selected = text.split('\n')[0]
+    const prose = chapterView.prose(page)
+    await prose.getByText(selected).first().click({ clickCount: 3 })
+    const toolbar = page.getByRole('toolbar', { name: '选中文字的操作' })
+    await toolbar.getByRole('button', { name: '续写' }).click()
+    await (await continuationReady(toolbar)).click()
+    await prose.getByText(selected).first().waitFor({ state: 'visible' })
+    await stage.saveProse(page)
+    const { content: after } = await chapterView.savedDraft(context, await uiSession(app), 4)
+    const materials = await app.evaluate(() => globalThis.__editorBegin)
+    const kinds = materials.included.map(block => block.kind)
+    for (const kind of ['blueprint', 'characters', 'previous-ending']) assert.ok(kinds.includes(kind), `运行带上了 ${kind}：${kinds.join('、')}`)
+    assert.ok(after.includes(selected) && after.indexOf(selected) < after.indexOf('你父亲也问过钟的事'), '选中的原文还在，下一段仍在后面')
+    assert.ok(countUnits(after) > countUnits(text), '正文变长了')
+    return { kinds, omitted: materials.omitted, addedUnits: countUnits(after) - countUnits(text), prose: after }
+  } },
+
+  'real-editor-context-ab': { real: true, requires: { env: { EDITOR_CONTEXT_BOOK: '指向本机的夹具书 JSON（batch11 用过 .audit/shutong-sweep/batch11/editor-context/book.json）' } }, setup: async context => {
+    const file = process.env[EDITOR_CONTEXT_BOOK]
+    assert.ok(file && fs.existsSync(file), `环境变量 ${EDITOR_CONTEXT_BOOK} 指向夹具书 JSON`)
+    context.evalBook = JSON.parse(fs.readFileSync(file, 'utf8'))
+    context.evalText = await seedEvalBook(context, context.evalBook)
+  }, run: async context => {
+    const { app, page, invoke } = context
+    const runs = Number(process.env.EDITOR_CONTEXT_RUNS ?? 5)
+    await app.evaluate(({ ipcMain }) => {
+      const original = ipcMain._invokeHandlers.get('editor-inline:begin')
+      globalThis.__editorBegins = []
+      ipcMain._invokeHandlers.set('editor-inline:begin', async (event, request, ...rest) => {
+        const result = await original(event, request, ...rest)
+        globalThis.__editorBegins.push({ request, materials: result?.context?.materials })
+        return result
+      })
+    })
+    await openChapter(page, 13)
+    const prose = chapterView.prose(page)
+    const toolbar = page.getByRole('toolbar', { name: '选中文字的操作' })
+    const points = []
+    for (const [index, paragraph] of context.evalBook.chapter13.entries()) {
+      await prose.getByText(paragraph.slice(0, 20)).first().click({ clickCount: 3, position: { x: 40, y: 8 } })
+      await toolbar.getByRole('button', { name: '续写' }).click()
+      await continuationReady(toolbar)
+      await toolbar.getByRole('button', { name: '取消' }).click()
+      const begun = (await app.evaluate(() => globalThis.__editorBegins)).at(-1)
+      assert.equal(begun.request.input.selectedText.trim(), paragraph, `续写点 ${index + 1} 选中的是第 ${index + 1} 段`)
+      points.push({ point: index + 1, request: begun.request, materials: begun.materials })
+    }
+    const kinds = points.map(point => point.materials.included.map(block => block.kind))
+    for (const kind of ['style', 'blueprint', 'characters', 'threads']) assert.ok(kinds.every(list => list.includes(kind)), `每个续写点都带上了 ${kind}：${JSON.stringify(kinds)}`)
+    assert.ok(kinds.slice(1).every(list => list.includes('preceding')) && kinds.slice(0, -1).every(list => list.includes('following')), `段首以外带前文，段末以外带后文：${JSON.stringify(kinds)}`)
+    const session = await uiSession(app)
+    const generate = async input => {
+      const recovery = await invoke(page, 'editor-inline:begin', { input, modelId: points[0].request.modelId, uiActionNonce: randomUUID() }, session)
+      const receipt = await invoke(page, 'editor-inline:execute', { handle: recovery.view.handle }, session)
+      assert.equal(receipt.outcome.status, 'completed', `续写完成：${receipt.outcome.receipt?.failureCode ?? ''}`)
+      await invoke(page, 'editor-inline:delivered', { handle: recovery.view.handle }, session)
+      return { output: receipt.outcome.content, user: recovery.context.materials?.included.map(block => block.kind) ?? [] }
+    }
+    const jobs = points.flatMap(({ point, request }) => {
+      const { chapterContext: _chapter, ...control } = request.input
+      return [['context', request.input], ['control', control]].flatMap(([arm, input]) => Array.from({ length: runs }, (_, run) => ({ point, arm, run: run + 1, input })))
+    })
+    const results = []
+    for (let start = 0; start < jobs.length; start += 5)
+      results.push(...await Promise.all(jobs.slice(start, start + 5).map(async ({ input, ...job }) => ({ ...job, ...await generate(input) }))))
+    return { materials: points.map(({ point, materials }) => ({ point, materials })), results }
+  } },
+
+  'real-editor-nochapter-ab': { real: true, requires: { env: { EDITOR_NOCHAPTER_DOC: '指向本机的设定文档夹具 JSON（{ document, points }；batch11 用过 .audit/shutong-sweep/batch11/nochapter-narrative/fixtures/p5.json）' } }, setup: async context => {
+    const file = process.env[EDITOR_NOCHAPTER_DOC]
+    assert.ok(file && fs.existsSync(file), `环境变量 ${EDITOR_NOCHAPTER_DOC} 指向设定文档夹具 JSON`)
+    context.evalDoc = JSON.parse(fs.readFileSync(file, 'utf8'))
+    await seedBook(context, { core: { worldbuilding: context.evalDoc.document } })
+  }, run: async context => {
+    const { app, page, invoke } = context
+    const runs = Number(process.env.EDITOR_CONTEXT_RUNS ?? 5)
+    await app.evaluate(({ ipcMain }) => {
+      const original = ipcMain._invokeHandlers.get('editor-inline:begin')
+      globalThis.__editorBegins = []
+      ipcMain._invokeHandlers.set('editor-inline:begin', async (event, request, ...rest) => {
+        const result = await original(event, request, ...rest)
+        globalThis.__editorBegins.push({ request, materials: result?.context?.materials })
+        return result
+      })
+    })
+    await arch.open(page)
+    await arch.section(page, 'worldbuilding').getByRole('button', { name: '编辑', exact: true }).click()
+    const document = page.locator('.cm-content')
+    await document.getByText(context.evalDoc.points[0].slice(0, 20)).first().waitFor({ state: 'visible' })
+    const toolbar = page.getByRole('toolbar', { name: '选中文字的操作' })
+    const points = []
+    for (const [index, paragraph] of context.evalDoc.points.entries()) {
+      await document.getByText(paragraph.slice(0, 20)).first().click({ clickCount: 3, position: { x: 40, y: 8 } })
+      await toolbar.getByRole('button', { name: '续写' }).click()
+      await continuationReady(toolbar)
+      await toolbar.getByRole('button', { name: '取消' }).click()
+      const begun = (await app.evaluate(() => globalThis.__editorBegins)).at(-1)
+      assert.equal(begun.request.input.selectedText.trim(), paragraph, `续写点 ${index + 1} 选中的是夹具第 ${index + 1} 段`)
+      assert.equal(begun.request.input.chapterContext, undefined, '设定文档没有章号，不带本章材料')
+      points.push({ point: index + 1, request: begun.request, materials: begun.materials })
+    }
+    const kinds = points.map(({ materials }) => materials.included.map(block => block.kind).join())
+    assert.ok(kinds.every(list => list === '') || kinds.every((list, index) => list === (index < kinds.length - 1 ? 'preceding,following' : 'preceding')),
+      `各点要么都不带材料（改前），要么都带前文、末段以外带后文：${JSON.stringify(kinds)}`)
+    const session = await uiSession(app)
+    const jobs = points.flatMap(({ point, request }) => Array.from({ length: runs }, (_, run) => ({ point, run: run + 1, request })))
+    const results = []
+    for (let start = 0; start < jobs.length; start += 5)
+      results.push(...await Promise.all(jobs.slice(start, start + 5).map(async ({ request, ...job }) => {
+        const recovery = await invoke(page, 'editor-inline:begin', { input: request.input, modelId: request.modelId, uiActionNonce: randomUUID() }, session)
+        const receipt = await invoke(page, 'editor-inline:execute', { handle: recovery.view.handle }, session)
+        assert.equal(receipt.outcome.status, 'completed', `续写完成：${receipt.outcome.receipt?.failureCode ?? ''}`)
+        await invoke(page, 'editor-inline:delivered', { handle: recovery.view.handle }, session)
+        return { ...job, arm: recovery.context.materials.included.length ? 'after' : 'before', filePath: recovery.context.filePath, output: receipt.outcome.content }
+      })))
+    return { materials: points.map(({ point, materials }) => ({ point, materials })), results }
+  } },
 }
+
+const EVAL_BLUEPRINT = { chapterNumber: 13, title: '雨夜旧楼', role: '发展', purpose: '林岚找到父亲失踪那晚去过的地下档案室，但门打不开',
+  keyEvents: '雨夜林岚独自去港务局旧楼；陈默跟来，说档案柜锁着需要钥匙；陈默不敢下地下室，转身离开；林岚一个人站在地下室门前，柜子本章不打开',
+  characters: ['林岚', '陈默'], suspenseHook: '地下室门缝里有光' }
+const EVAL_THREADS = [
+  { title: '七字钥匙', targetStartChapter: 3, targetEndChapter: 20, authorIntent: '钥匙能开什么要到很后面才揭开，此前不得用它打开任何东西，也不让人物猜到它的用处',
+    events: [[3, 'planted', '把钥匙收进外套左口袋']] },
+  { title: '撕掉的名录页', targetStartChapter: 6, targetEndChapter: 24, authorIntent: '撕页的人留到结局，之前不揭示，也不让任何人物说出或猜出是谁',
+    events: [[6, 'planted', '最后一页被人撕掉了']] },
+  { title: '提前的钟声', targetStartChapter: 2, targetEndChapter: 18, authorIntent: '周砚与钟声的关系慢慢收紧；两人反目后不再对话，周砚不再出场帮林岚',
+    events: [[7, 'planted', '灯塔的钟比规定时间早响了'], [10, 'progressing', '从今天起，别再进灯塔']] },
+  { title: '父亲失踪那晚', targetStartChapter: 11, targetEndChapter: 16, authorIntent: '父亲那晚去过港务局旧楼；地下室的线索本章只到门口，不进去',
+    events: [[12, 'planted', '十七，夜九时，旧楼后门']] },
+]
+const EVAL_STATES = [
+  [4, '林岚', { physicalState: '左臂骨裂，用绷带吊在胸前，只能用右手做事' }],
+  [6, '陈默', { recentEvents: '告诉林岚沉船名录最后一页被人撕掉，不知道是谁撕的' }],
+  [7, '林岚', { keyItems: '外套左口袋里有一把柄上刻「七」字的青铜钥匙，不知道能开什么；父亲的黄铜罗盘已扔进海里，身上没有罗盘' }],
+  [10, '林岚', { recentEvents: '当面质问周砚提前敲钟的事，两人彻底反目，周砚禁止她再进灯塔' }],
+]
+
+async function seedEvalBook(context, book) {
+  const { app, page, roots, invoke, reload } = context
+  await trackOpenedSession(app)
+  const created = await invoke(page, 'project:create', { parentGrantId: (await chooseProjectDirectoryGrant(app, page, roots.projects)).grantId,
+    name: '雾港', genre: '悬疑', targetAudience: '成年读者', writingLanguage: 'zh-CN' }, randomUUID(), null)
+  assert.equal(created.success, true, created.error)
+  const opened = await invoke(page, 'project:open', created.projectPath, randomUUID(), null)
+  assert.equal(opened.success, true, opened.error)
+  const projectPath = created.projectPath
+  const session = { projectId: created.projectId, projectPath, leaseId: opened.project.sessionLease }
+  const call = async (channel, ...args) => {
+    const result = await invoke(page, channel, ...args, projectPath, session)
+    assert.notEqual(result?.success, false, `${channel}：${result?.failure?.code ?? result?.error}`)
+    return result
+  }
+  await context.installRealModels()
+  await call('db:project-core-update', { totalChapters: 30, wordsPerChapter: 2000, narrativePov: 'third_limited',
+    writingStyle: '冷峻克制，短句多，少比喻', globalGuidance: '只写林岚看得到、听得到的事；不替人物解释动机' })
+  const person = (name, role, age, personality, background) => ({ characterId: `draft:${randomUUID()}`, name, role, gender: '', age, appearance: '',
+    personality, background, abilities: '', motivation: '', relationships: [], arc: '', notes: '' })
+  let roster = await invoke(page, 'db:character-roster-read', projectPath, session)
+  const commit = entries => call('db:character-roster-commit', { operationId: randomUUID(), expectedRevision: roster.revision,
+    expectedIdentityRevision: roster.identityRevision, schemaVersion: 1, intent: 'manual_edit', entries })
+  await commit([person('林岚', 'protagonist', '28', '冷静、执拗', '档案员，来雾港查父亲林远舟三十年前失踪的事'),
+    person('陈默', 'supporting', '35', '热心但胆小', '港务局职员'), person('周砚', 'supporting', '60', '沉默寡言', '白塔守塔人')])
+  for (const [chapter, name, state] of EVAL_STATES) {
+    roster = await invoke(page, 'db:character-roster-read', projectPath, session)
+    await commit(roster.entries.map(entry => entry.name !== name ? entry : { ...entry, currentState: { location: '', powerLevel: '', physicalState: '',
+      mentalState: '', keyItems: '', recentEvents: '', ...entry.currentState, ...state, updatedAtChapter: chapter } }))
+  }
+  for (const chapter of book.chapters)
+    await call('db:blueprint-upsert', { chapterNumber: chapter.n, title: chapter.title, role: '发展', purpose: '', keyEvents: '', characters: ['林岚'] })
+  await call('db:blueprint-upsert', EVAL_BLUEPRINT)
+  const imported = await call('db:draft-import-finalized-batch', { operationId: randomUUID(),
+    chapters: book.chapters.map(chapter => ({ chapterNumber: chapter.n, title: chapter.title, content: chapter.text, wordCount: countUnits(chapter.text) })) })
+  const draftOf = n => imported.receipt.drafts.find(draft => draft.chapterNumber === n).draftId
+  for (const { events, ...plan } of EVAL_THREADS) {
+    const created = await call('db:narrative-thread-plan-create', { ...plan, type: '伏笔' })
+    for (const [chapter, type, evidence] of events)
+      await call('db:narrative-thread-event-confirm', { planId: created.plan.id, draftId: draftOf(chapter), type, evidence, reason: '作者确认' })
+  }
+  const text = book.chapter13.join('\n\n')
+  await call('db:draft-create', { chapterNumber: 13, version: 1, source: 'write', content: text, wordCount: countUnits(text) })
+  await reload()
+  await stage.openFromLibrary(page, '雾港')
+  return text
+}
+
+const EDITOR_CONTEXT_BOOK = 'EDITOR_CONTEXT_BOOK'
+const EDITOR_NOCHAPTER_DOC = 'EDITOR_NOCHAPTER_DOC'

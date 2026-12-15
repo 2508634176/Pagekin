@@ -29,7 +29,6 @@ export function validateGraphGenerationInput(input: GraphGenerationInput): Graph
   return structuredClone(input)
 }
 
-/** The ignored IDs are supplied only by the main effect owner after validating its ACKs. */
 export function captureGraphGenerationContext(db: Database.Database, input: GraphGenerationInput,
   scope: { projectId: string; epoch: string }, key: string, previous?: GraphGenerationContext,
   ignoredOwnEventIds: readonly number[] = [], continuityInputTokens = Infinity): GraphGenerationContext {
@@ -90,7 +89,6 @@ export function captureGraphGenerationContext(db: Database.Database, input: Grap
     finalizationId: row.finalizationId, contentHash: row.contentHash }, content: row.content, contentRevision: row.contentRevision, projectionGeneration: row.projectionGeneration }
 }
 
-/** 只认这一章现在的定稿；后处理还在把新章的人物状态记进时间线时不能检查，失败或没有记录时照样能查（界面说明可能不全）。 */
 function replacedChapter(db: Database.Database, finalizationId: string): number {
   const chapter = db.prepare(`SELECT d.chapter_number FROM finalization_outbox o JOIN drafts d ON d.id=o.draft_id
     WHERE o.finalization_id=? AND d.status='finalized' AND d.id=(SELECT id FROM drafts WHERE chapter_number=d.chapter_number AND status='finalized' ORDER BY version DESC,id DESC LIMIT 1)`)

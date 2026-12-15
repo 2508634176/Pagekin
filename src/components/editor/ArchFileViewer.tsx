@@ -11,20 +11,25 @@ import { Button } from '../ui/Button'
 import { ipc } from '../../services/ipc-client'
 import { requireIpcSuccess } from '../../services/ipc-result'
 import { CORE_FIELD_MAP, parseCoreField } from '../../services/resource-protocol'
-import { appErrorMessage } from '../../i18n/app-errors'
+import { appErrorMessage, authorError } from '../../i18n/app-errors'
 import { toast } from '../ui/Toast'
 import { CharacterCardImportButton } from '../characters/CharacterCardImportButton'
 import CodeMirrorEditor from './CodeMirrorEditor'
 import { SaveFeedback, type SaveOutcome } from './save-feedback'
 import { useProjectStore } from '../../stores/project-store'
-import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
+import { activeInterfaceLocale, currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
+import { draftUnitsText } from '../../shared/draft-units'
+import { resolveWritingLanguage } from '../../shared/writing-language'
+import { useDraftUnits } from '../../hooks/useDraftUnits'
 import { launchCreativeWorkflow } from '../../services/workflows/creative-workflow-launcher'
 import { createArchitectureWorkflow } from '../../services/workflows/architecture-workflow'
-import { renderPlotOutlineSynopsis, validPlotOutlineAuthorPrefix, type PlotOutlineRangeSource } from '../../shared/plot-outline-contract'
+import { validPlotOutlineAuthorPrefix, withPlotOutlineCoverageNote, type PlotOutlineRangeSource } from '../../shared/plot-outline-contract'
 import { useWorkflowStore } from '../../stores/workflow-store'
 import { outlineProgress } from '../../shared/plot-outline-checkpoint'
 import { archOutlineSource, readArchCheckpoint } from '../../services/architecture-service'
-import { outlineSourceChangedNote, outlineSourceInvalidNote, planningRemainingText } from '../run/run-recovery'
+import { Notice } from '../ui/Notice'
+import { PlanningRecoveryFrame } from '../stage/PlanningRecoveryFrame'
+import { outlineRecoveryView } from './outline-recovery-view'
 import { globalEventBus } from '../../shared/event-bus'
 import {
   ARCH_REFRESH_BLOCKED_MESSAGE,
@@ -49,26 +54,20 @@ import {
   isProjectSessionCurrent,
   isProjectSessionPath,
 } from '../project-session-gate'
+import { note } from '../../shared/failure'
 
 
-/** 与 Sidebar / WorldBuildingEditor 保持一致的架构文件元信息 */
-/** 视图头与生成按钮的名字取 ARCH_STEP_NAMES；角色名单一节在这里看到的是名单的只读全文。 */
-const ARCH_META: Record<ArchStepKey, { iconName: string; view: readonly [string, string]; desc: string; descEn: string }> = {
-  premise: { iconName: 'target', view: ARCH_STEP_NAMES.premise, desc: 'Logline、核心冲突、金手指定位', descEn: 'Logline, central conflict, and story hook' },
-  characters: { iconName: 'users', view: ['角色名单全文', 'Cast as text'], desc: '角色弧光、关系网、矛盾交织', descEn: 'Character arcs, relationships, and conflicts' },
-  worldbuilding: { iconName: 'globe', view: ARCH_STEP_NAMES.worldbuilding, desc: '核心规则、阶层断层、深层危机', descEn: 'Core rules, social divides, and deeper crises' },
-  synopsis: { iconName: 'map', view: ARCH_STEP_NAMES.synopsis, desc: '三幕式情节骨架', descEn: 'Three-act story structure' },
+const ARCH_META: Record<ArchStepKey, { iconName: string; view: readonly [string, string, string]; desc: string; descEn: string; descJa: string }> = {
+  premise: { iconName: 'target', view: ARCH_STEP_NAMES.premise, desc: 'Logline、核心冲突、金手指定位', descEn: 'Logline, central conflict, and story hook', descJa: 'ログライン、中心となる対立、主人公の強みの位置づけ' },
+  characters: { iconName: 'users', view: ['角色名单全文', 'Cast as text', '登場人物一覧の全文'], desc: '角色弧光、关系网、矛盾交织', descEn: 'Character arcs, relationships, and conflicts', descJa: '人物の成長、関係の広がり、絡み合う対立' },
+  worldbuilding: { iconName: 'globe', view: ARCH_STEP_NAMES.worldbuilding, desc: '核心规则、阶层断层、深层危机', descEn: 'Core rules, social divides, and deeper crises', descJa: '基本ルール、階層間の隔たり、潜在的な危機' },
+  synopsis: { iconName: 'map', view: ARCH_STEP_NAMES.synopsis, desc: '三幕式情节骨架', descEn: 'Three-act story structure', descJa: '三幕構成のプロットの骨組み' },
 }
 
-/**
- * 名单全文由主进程按名单生成，开头的「# 角色图谱」标题是持久投影的一部分（改它会让既有作品的投影校验全部失配），
- * 只在查看时去掉，标签与视图头已写明「角色名单全文」。
- */
 function castTextForView(markdown: string): string {
   return markdown.replace(/^# (?:角色图谱|Character graph)\n+/u, '')
 }
 
-/** 从文件路径推断出 ArchStepKey */
 function detectStepKey(filePath: string): ArchStepKey | null {
   const field = parseCoreField(filePath)
   const coreKey = Object.keys(CORE_FIELD_MAP).find(key => CORE_FIELD_MAP[key] === field)
@@ -88,11 +87,6 @@ interface Props {
   savedContent: string
 }
 
-/**
- * 架构文件编辑器（Markdown 文件 WYSIWYG 编辑）
- * - 使用 CodeMirrorEditor（document 模式）+ hideStatusBar，底部栏信息整合到本组件工具栏
- * - 脏状态通过比较内容字符串判断，不依赖 onChange 时机
- */
 export default function ArchFileViewer(props: Props) {
   const currentProject = useProjectStore(s => s.currentProject)
   const projectSession = captureProjectSession(currentProject)
@@ -100,7 +94,6 @@ export default function ArchFileViewer(props: Props) {
     ? `${projectSession.projectId}:${projectSession.leaseId}`
     : `inactive:${props.projectKey}`
 
-  // 同一路径重新打开会产生新 lease；重挂载可隔离旧会话的编辑器临时状态。
   return <ArchFileViewerSession key={sessionKey} {...props} />
 }
 
@@ -116,7 +109,8 @@ function ArchFileViewerSession({
   const meta = stepKey ? ARCH_META[stepKey] : null
   const currentProject = useProjectStore(s => s.currentProject)
   const text = useLocaleStore(s => s.text)
-  const locale = useLocaleStore(s => s.locale)
+  const interfaceLocale = useLocaleStore(activeInterfaceLocale)
+  const draftUnits = useDraftUnits()
   const recoveryTab = useEditorStore(s => s.tabs.find(tab => tab.id === tabId && tab.planningRecovery))
   const [recovery, setRecovery] = useState(recoveryTab?.planningRecovery)
   const [authorEnd, setAuthorEnd] = useState(String(recoveryTab?.planningSaveEnd ?? ''))
@@ -128,7 +122,7 @@ function ArchFileViewerSession({
   const hasRecovery = Boolean(recoveryTab)
   const currentProjectKey = currentProject?.path
   const projectMatches = isArchProjectCurrent(projectKey, currentProjectKey)
-  const planningTargetUnit = recovery?.plotOutline?.sourceExpected.writingLanguage === 'en-US' ? text('词', 'words') : text('字', 'characters')
+  const planningTarget = (count: number) => draftUnitsText(count, resolveWritingLanguage(recovery?.plotOutline?.sourceExpected.writingLanguage), interfaceLocale)
 
   const refreshRecovery = useCallback(async () => {
     const session = recoverySession.current
@@ -143,11 +137,8 @@ function ArchFileViewerSession({
     void refreshRecovery().catch(error => setRecoveryError(appErrorMessage(currentInterfaceLocale(), error)))
   }, [hasRecovery, refreshRecovery])
 
-  // 磁盘上的内容（已保存的基准）
   const savedContentRef = useRef(initialSavedContent)
-  // 编辑器当前内容（用 ref 而非 state，避免每次键入都重渲染导致光标跳末尾）
   const currentContentRef = useRef(initialContent)
-  // 传给 CodeMirrorEditor 的初始内容（只有『外部重载』时才更新，不随用户键入变化）
   const [editorContent, setEditorContent] = useState(initialContent)
 
   const [saving, setSaving] = useState(false)
@@ -171,16 +162,13 @@ function ArchFileViewerSession({
     migrate: handleRepairCharacterRoster,
   } = useCharacterRosterRepair({ projectKey, enabled: isCharacterProjection })
 
-  // 中文字数（由 CodeMirrorEditor 回调更新）
   const [charCount, setCharCount] = useState(0)
 
-  // 脚状态（独立 state，不跟着 content 走）
   const [isDirty, setIsDirty] = useState(initialContent !== initialSavedContent)
   const visibleBlockedMessage = projectMatches
     ? refreshBlockedMessage
     : ARCH_PROJECT_MISMATCH_MESSAGE
 
-  // 外部内容更新时的热重载（拦截 store.syncTabContent 带来的 props.content 更新）
   useEffect(() => {
     if (!projectMatches) return
     const decision = decideArchExternalRefresh({
@@ -197,7 +185,7 @@ function ArchFileViewerSession({
       return
     }
     if (decision.kind === 'apply') {
-      reloadGateRef.current.recordContentChange()
+      reloadGateRef.current.invalidate()
       setLoading(false)
       savedContentRef.current = initialContent
       currentContentRef.current = initialContent
@@ -208,10 +196,9 @@ function ArchFileViewerSession({
   }, [initialContent, projectMatches, tabId])
 
 
-  // 内容变化回调：更新 ref，不触发重渲染，避免 content prop 回传导致光标跳末尾
   const handleChange = useCallback((md: string) => {
     if (isCharacterProjection) return
-    reloadGateRef.current.recordContentChange()
+    reloadGateRef.current.invalidate()
     setLoading(false)
     setSaveOutcome('idle')
     currentContentRef.current = md
@@ -221,11 +208,9 @@ function ArchFileViewerSession({
     })
     const dirty = storeAction === 'update-dirty'
     setIsDirty(dirty)
-    // 同步 editor-store 的 tab.dirty，供标题栏警示灯、Tab 圆点、关闭确认使用
     writeArchEditState(useEditorStore.getState(), tabId, md, storeAction)
   }, [isCharacterProjection, tabId])
 
-  /** 保存（统一走 ai-novel://core/ DB 路径） */
   const handleSave = useCallback(async (md: string, propagateFailure = false) => {
     if (isCharacterProjection) return
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
@@ -239,33 +224,26 @@ function ArchFileViewerSession({
     const savedSnapshot = useEditorStore.getState().tabs.find(tab => tab.id === tabId)
     let submittedSnapshot = { content: md, contentRevision: savedSnapshot?.contentRevision ?? 0 }
     try {
-      if (!resourceWriteAllowed(filePath)) throw new Error(text('资源只读或无效', 'This resource is read-only or invalid.'))
+      if (!resourceWriteAllowed(filePath)) throw authorError(currentInterfaceLocale(), { note: note('这里的内容是只读的，没有保存。', 'This content is read-only, so it was not saved.', 'この内容は読み取り専用のため、保存していません。') })
       if (recoveryRef.current) {
         const original = recoveryRef.current
         const session = recoverySession.current
-        if (!session || !isProjectSessionCurrent(session)) throw new Error(text('项目会话已切换，请重新打开恢复稿', 'The project session changed. Reopen the recovery draft.'))
+        if (!session || !isProjectSessionCurrent(session)) throw authorError(currentInterfaceLocale(), { note: note('项目会话已切换，请重新打开恢复稿', 'The project session changed. Reopen the recovery draft.', 'プロジェクトのセッションが切り替わりました。復元稿を開き直してください。') })
         const fresh = await ipc.invokeWithProjectSession(session, 'generation:read-context', { handle: original.handle })
         const progress = original.plotOutline
         const candidate = fresh.plotOutlineRecovery
         const tab = useEditorStore.getState().tabs.find(tab => tab.id === tabId)
         const operationId = tab?.planningSaveOperationId
-        if (!progress || !candidate || !operationId || candidate.leaseEpoch !== session.leaseId) throw new Error(text('恢复内容暂时无法读取，请重新打开恢复稿', 'Recovery content is unavailable. Reopen the recovery draft.'))
+        if (!progress || !candidate || !operationId || candidate.leaseEpoch !== session.leaseId) throw authorError(currentInterfaceLocale(), { note: note('恢复内容暂时无法读取，请重新打开恢复稿', 'Recovery content is unavailable. Reopen the recovery draft.', '復元内容を読み込めません。復元稿を開き直してください。') })
         const pending = tab?.planningSaveSnapshot
-        if (pending?.status === 'saved' || candidate.saved && !pending) throw new Error(text('本次恢复已保存，后续修改仅供复制。', 'This recovery is saved. Further edits can only be copied.'))
-        if (candidate.writeState.kind !== 'ready' && !candidate.saved) throw new Error(text('当前无法保存，请等待生成结束或检查来源变化', 'Wait for generation to finish or check changed sources before saving.'))
+        if (pending?.status === 'saved' || candidate.saved && !pending) throw authorError(currentInterfaceLocale(), { note: note('本次恢复已保存，后续修改仅供复制。', 'This recovery is saved. Further edits can only be copied.', 'この復元は保存済みです。以降の編集はコピー用です。') })
+        if (candidate.writeState.kind !== 'ready' && !candidate.saved) throw authorError(currentInterfaceLocale(), { note: note('当前无法保存，请等待生成结束或检查来源变化', 'Wait for generation to finish or check changed sources before saving.', '今は保存できません。生成の終了を待つか、元の内容の変更を確認してください。') })
         let submission = pending
         if (!submission) {
           const committedRange = { from: progress.range.from, to: Number(authorEndRef.current) }
           let synopsis = md.trimEnd()
-          if (!validPlotOutlineAuthorPrefix(synopsis, progress, committedRange)) {
-            const expected = progress.sourceExpected
-            const title = renderPlotOutlineSynopsis('', expected.totalChapters, expected)
-            const generatedTo = Math.min(progress.range.from + (progress.composition?.chapters?.length ?? 0), progress.range.to)
-            const oldTail = renderPlotOutlineSynopsis('', generatedTo, expected).slice(title.length)
-            if (oldTail && candidate.draft.endsWith(oldTail) && synopsis.endsWith(oldTail)) synopsis = synopsis.slice(0, -oldTail.length)
-            synopsis = synopsis.trimEnd() + renderPlotOutlineSynopsis('', committedRange.to, expected).slice(title.length)
-          }
-          if (!validPlotOutlineAuthorPrefix(synopsis, progress, committedRange)) throw new Error(text('请保留连续完整章节，并移除所选保存终点之后的未完成内容。原有范围外内容须保持不变。', 'Keep complete consecutive chapters and remove incomplete content after the selected ending chapter. Preserve the original content outside this range.'))
+          if (!validPlotOutlineAuthorPrefix(synopsis, progress, committedRange)) synopsis = withPlotOutlineCoverageNote(synopsis, committedRange.to, progress, tab.planningRecovery?.plotOutline)
+          if (!validPlotOutlineAuthorPrefix(synopsis, progress, committedRange)) throw authorError(currentInterfaceLocale(), { note: note('请选到最后写完的章，只删没写完的，别动分批说明和其他内容。', 'Select the last complete chapter as the end and remove unfinished text after it. Leave the batch notes and everything else unchanged.', '書き終えた最後の章までを選び、その後の未完成部分だけを削除してください。分割生成メモなど、ほかは変えないでください。') })
           submission = {
             ...submittedSnapshot, status: 'pending', channel: 'db:project-core-synopsis-commit',
             request: { synopsis, expected: progress.sourceExpected,
@@ -278,7 +256,7 @@ function ArchFileViewerSession({
           ...submission.request, authorRecovery: { ...submission.request.authorRecovery, leaseEpoch: candidate.leaseEpoch },
         }, projectKey)
         if (!result.success && !pending && isProjectSessionCurrent(session)) useEditorStore.getState().setPlanningSaveSnapshot(tabId, undefined)
-        requireIpcSuccess(result, '保存恢复大纲')
+        requireIpcSuccess(result, ['保存恢复大纲', 'save the recovered outline', '復元したアウトラインの保存'])
         if (!isProjectSessionCurrent(session)) return
         submittedSnapshot = { ...submission, content: submission.request.synopsis }
         const currentTab = useEditorStore.getState().tabs.find(tab => tab.id === tabId)
@@ -291,28 +269,15 @@ function ArchFileViewerSession({
         }
         useEditorStore.getState().setPlanningSaveSnapshot(tabId, { ...submission, status: 'saved' })
         setRecoveryError('')
-      } else if (filePath.startsWith('ai-novel://core/')) {
+      } else {
         const dbField = parseCoreField(filePath)
-        if (!dbField) return
+        if (!dbField) throw authorError(currentInterfaceLocale(), { note: note('这里的内容是只读的，没有保存。', 'This content is read-only, so it was not saved.', 'この内容は読み取り専用のため、保存していません。') })
         requireIpcSuccess(await ipc.invokeWithProjectSession(
           projectSession,
           'db:project-core-update',
           { [dbField]: md },
           projectSession.projectPath,
-        ), '保存架构文件')
-      } else {
-        // DB 化后架构文件不应有物理路径；如果意外触发，尝试 FS 写入兜底
-        console.warn('[ArchFileViewer] 非预期的物理路径保存:', filePath)
-        requireIpcSuccess(
-          await ipc.invokeWithProjectSession(
-            projectSession,
-            'fs:write-file',
-            filePath,
-            md,
-            projectSession.projectPath,
-          ),
-          '保存架构文件',
-        )
+        ), ['保存架构文件', 'save the architecture file', '物語の構成の保存'])
       }
       if (isProjectSessionCurrent(projectSession)) {
         reloadGateRef.current.invalidate()
@@ -341,18 +306,14 @@ function ArchFileViewerSession({
         setSaveOutcome('failed')
         toast.error(appErrorMessage(currentInterfaceLocale(), error))
       }
-      // Exit-save must reject so the caller cannot close an unsaved document.
       if (propagateFailure) throw error
     } finally {
       if (isProjectSessionCurrent(projectSession)) setSaving(false)
     }
-  }, [filePath, isCharacterProjection, projectKey, tabId, refreshRecovery, text])
+  }, [filePath, isCharacterProjection, projectKey, tabId, refreshRecovery])
 
   useEffect(() => {
     if (isCharacterProjection) return
-    // EditorArea unmounts the inactive tab. The store removes this handler only
-    // when the tab itself closes, so an inactive dirty document can still save
-    // during application exit.
     registerEditorExitSaveHandler({
       tabId,
       type: 'arch-file',
@@ -361,7 +322,6 @@ function ArchFileViewerSession({
     })
   }, [handleSave, isCharacterProjection, projectKey, tabId])
 
-  /** 从 DB 重新加载（AI 生成后刷新用） */
   const handleReload = useCallback(async () => {
     if (recoveryRef.current) {
       try {
@@ -404,7 +364,6 @@ function ArchFileViewerSession({
           ? String(core[dbField as keyof typeof core] ?? '')
           : ''
       } else {
-        // 数据库存储后，架构文件不应再有物理路径。
         console.warn('[ArchFileViewer] 非预期的物理路径刷新:', filePath)
         const res = await ipc.invokeWithProjectSession(
           projectSession,
@@ -464,7 +423,6 @@ function ArchFileViewerSession({
     }
   }, [])
 
-  // 监听架构生成完成事件，自动刷新当前页面
   useEffect(() => {
     return globalEventBus.on('WORKFLOW_COMPLETE', (payload) => {
       const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
@@ -480,7 +438,6 @@ function ArchFileViewerSession({
     })
   }, [handleReload, loadCharacterRosterStatus, projectKey])
 
-  /** 确认后启动架构生成工作流 */
   const handleConfirm = async (
     selectedSteps: ArchStepKey[],
     stepGuidance: Record<string, string>,
@@ -489,7 +446,7 @@ function ArchFileViewerSession({
   ) => {
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
     if (!projectSession || !isProjectSessionPath(projectSession, projectKey) || !isProjectSessionCurrent(projectSession)) {
-      throw new Error(text('项目会话已切换，未启动架构生成', 'The project session changed, so architecture generation did not start.'))
+      throw authorError(currentInterfaceLocale(), { note: note('项目会话已切换，未启动架构生成', 'The project session changed, so architecture generation did not start.', 'プロジェクトのセッションが切り替わったため、構成の生成を開始しませんでした。') })
     }
     await launchCreativeWorkflow({
       workflow: 'generate_architecture',
@@ -514,19 +471,15 @@ function ArchFileViewerSession({
       )
       if (!isProjectSessionCurrent(projectSession)) return
       const source = archOutlineSource(core, currentProject?.novelConfig)
-      // 分批检查点只用来认出被打断的一批；读不到时与架构页一样按没有检查点判定。
-      // 名单视图的 hook 只在角色页启用，其他文档页要直接读库，否则就绪的名单会被当成新生成并默认勾选重写。
       const [checkpoint, roster] = await Promise.all([
         readArchCheckpoint(projectSession),
         ipc.invokeWithProjectSession(projectSession, 'db:character-roster-read', projectSession.projectPath),
       ])
       if (!isProjectSessionCurrent(projectSession)) return
-      // 有内容决定覆盖还是新生成，已确认决定默认勾选；两者与架构页共用 judgeArchCore。
       const judged = judgeArchCore(core, outlineProgress(source.synopsis, checkpoint, source.writingLanguage, source.totalChapters).kind)
       const rosterReady = roster.status === 'ready'
       const status: Record<string, boolean> = { ...judged.hasContent, characters: rosterReady }
       const confirmed: Record<string, boolean> = { ...judged.confirmed, characters: rosterReady }
-      // 当前文件在编辑器里有未保存的内容时，生成会覆盖它而不是新生成。是否已确认只影响默认勾选，而当前文件总是勾选的，不必按编辑器内容再判。
       if (archSectionHasContent(currentContentRef.current)) status[stepKey] = true
       setFullArchStatus(status)
       setFullArchConfirmed(confirmed)
@@ -549,7 +502,7 @@ function ArchFileViewerSession({
       const continuation = next?.planningContinuation
       const session = recoverySession.current
       if (!session || !isProjectSessionCurrent(session) || !continuation?.remainingRange
-        || !['ready', 'continued'].includes(continuation.state)) throw new Error(text('当前不能继续，请先保存完整章节或等待生成结束', 'Save completed chapters or wait for generation to finish before continuing.'))
+        || !['ready', 'continued'].includes(continuation.state)) throw authorError(currentInterfaceLocale(), { note: note('当前不能继续，请先保存完整章节或等待生成结束', 'Save completed chapters or wait for generation to finish before continuing.', '今は続行できません。完成した章を保存するか、生成の終了を待ってください。') })
       await useWorkflowStore.getState().startWorkflow(createArchitectureWorkflow({
         projectPath: projectKey, projectSession: session, selectedSteps: ['synopsis'],
         synopsisRange: continuation.remainingRange, targetUnits: continuation.targetUnits, restartFrom: continuation.sourceHandle,
@@ -566,8 +519,6 @@ function ArchFileViewerSession({
   const canRepairRoster = canExplicitlyRepairCharacterRoster(rosterPresentation)
   const discardCharacterProjectionDraft = useCallback(() => {
     if (!isCharacterProjection) return
-    // 旧版未保存 Markdown 草稿仍停留在只读编辑器中，作者可先复制。只有
-    // 明确点击后才放弃该草稿并接受当前确定性投影。
     const projection = rosterSnapshot?.renderedMarkdown ?? initialSavedContent
     savedContentRef.current = projection
     currentContentRef.current = projection
@@ -576,79 +527,127 @@ function ArchFileViewerSession({
     writeArchEditState(useEditorStore.getState(), tabId, projection, 'sync-saved')
   }, [initialSavedContent, isCharacterProjection, rosterSnapshot?.renderedMarkdown, tabId])
 
+  const editor = (
+    <CodeMirrorEditor
+      mode="document"
+      content={isCharacterProjection && rosterSnapshot?.status === 'ready' ? castTextForView(editorContent) : editorContent}
+      filePath={filePath}
+      editable={!isCharacterProjection}
+      onChange={isCharacterProjection ? undefined : handleChange}
+      onSave={isCharacterProjection ? undefined : handleSave}
+      onCharCountChange={setCharCount}
+      hideStatusBar
+      placeholder={text(
+        '尚未生成内容，点击右上角「AI 生成」或直接在此编辑...',
+        'No content yet. Click “AI Generate” in the top-right or start editing here...',
+        'まだ内容がありません。右上の「AIで生成」を選ぶか、ここに直接入力してください。',
+      )}
+    />
+  )
+
+  if (recovery) {
+    const view = outlineRecoveryView(recovery, recoveryTab?.planningSaveSnapshot?.status, interfaceLocale, text, planningTarget)
+    const editable = view.phase === 'editable' && projectMatches
+    return (
+      <PlanningRecoveryFrame
+        label={text('大纲恢复', 'Outline recovery', 'アウトラインの復元')}
+        eyebrow={text('架构 · 大纲恢复稿', 'Architecture · Outline recovery draft', '物語の構成 · アウトラインの復元稿')}
+        heading={text('补齐中断的大纲', 'Finish the interrupted outline', '中断したアウトラインを完成させる')}
+        busy={saving || continuing}
+        end={{ value: authorEnd, min: recovery.plotOutline?.range.from, max: recovery.plotOutline?.range.to, disabled: !editable, onChange: value => {
+          authorEndRef.current = value; setAuthorEnd(value)
+          useEditorStore.setState(state => ({ tabs: state.tabs.map(tab => tab.id === tabId ? { ...tab, planningSaveEnd: value } : tab) }))
+        } }}
+        proceed={{ disabled: continuing || saving || !projectMatches || !view.continuable, onClick: () => { void continuePlanning() } }}
+        save={{ label: text('保存恢复大纲', 'Save recovered outline', '復元したアウトラインを保存'), title: text('只写入本地，不调用模型', 'Saves locally. No model call.', 'ローカルにのみ保存します。モデルは使用しません。'), disabled: saving || !editable || !isDirty, onClick: () => { void handleSave(currentContentRef.current) } }}
+        primary={projectMatches ? view.primary : null}
+        tools={(
+          <Button variant="icon" aria-label={text('重新读取恢复状态', 'Reload recovery status', '復元状態を再読み込み')} title={text('重新读取恢复状态', 'Reload recovery status', '復元状態を再読み込み')} disabled={!projectMatches} onClick={() => { void handleReload() }}>
+            <RefreshCw size={15} aria-hidden />
+          </Button>
+        )}
+        notices={<>
+          {visibleBlockedMessage && <Notice tone="warn" title={visibleBlockedMessage} />}
+          <Notice tone={view.notice.tone} title={view.notice.title}>
+            {view.notice.lines.map(line => <p key={line}>{line}</p>)}
+          </Notice>
+        </>}
+        error={recoveryError}
+        original={recovery.plotOutlineRecovery?.rejectedReply ?? recoveryTab?.originalContent}
+      >
+        {editor}
+      </PlanningRecoveryFrame>
+    )
+  }
+
+  const reloadLabel = text('从磁盘重新加载（AI 生成完成后可点击刷新）', 'Reload from disk (refresh after AI generation completes)', 'ディスクから再読み込み（AI生成の完了後に更新できます）')
   return (
     <div className="h-full flex flex-col overflow-hidden">
-      {/* 工具栏（背景与编辑区一致，内嵌在内容区中而非独立标题栏） */}
       <div
         className="flex items-center justify-between gap-2 px-3 h-9 flex-shrink-0"
         style={{
-          borderBottom: '1px solid var(--color-border)',
-          backgroundColor: 'var(--color-editor-bg)',
+          borderBottom: '1px solid var(--rule-strong)',
+          backgroundColor: 'var(--paper)',
         }}
       >
-        {/* 左侧：Emoji + 标题 + 描述 */}
         <div className="flex items-center gap-1.5 min-w-0">
-          <span className="flex-shrink-0" style={{ color: 'var(--color-text-muted)', opacity: 0.6 }}>{meta ? renderIcon(meta.iconName, 14) : <FileText size={14} />}</span>
-          <span className="text-xs font-medium flex-shrink-0" style={{ color: 'var(--color-text-secondary)' }}>
-            {meta ? text(...meta.view) : text('架构文档', 'Architecture document')}
+          <span className="flex-shrink-0" style={{ color: 'var(--ink-3)', opacity: 0.6 }}>{meta ? renderIcon(meta.iconName, 14) : <FileText size={14} />}</span>
+          <span className="text-xs font-medium flex-shrink-0" style={{ color: 'var(--ink-2)' }}>
+            {meta ? text(...meta.view) : text('架构文档', 'Architecture document', '物語の構成文書')}
           </span>
           {meta && (
-            <span className="text-xs truncate hidden sm:inline" style={{ color: 'var(--color-text-muted)' }}>
-              — {text(meta.desc, meta.descEn)}
+            <span className="text-xs truncate hidden sm:inline" style={{ color: 'var(--ink-3)' }}>
+              — {text(meta.desc, meta.descEn, meta.descJa)}
             </span>
           )}
         </div>
 
-        {/* 右侧：字数 + 状态 + 操作按钮 */}
         <div className="flex items-center gap-2 flex-shrink-0">
           {isCharacterProjection && (
             <CharacterCardImportButton projectKey={projectKey} disabled={!projectMatches} />
           )}
 
-          {/* 字数 */}
           {charCount > 0 && (
-            <span className="text-xs tabular-nums" style={{ color: 'var(--color-text-muted)' }}>
-              {charCount.toLocaleString()} {text('字', 'characters')}
+            <span className="text-xs tabular-nums" style={{ color: 'var(--ink-3)' }}>
+              {draftUnits.amount(charCount)}
             </span>
           )}
 
-          {/* 保存状态 */}
           {saving && (
-            <span className="text-xs" style={{ color: 'var(--color-accent)' }}>{text('保存中...', 'Saving...')}</span>
+            <span className="text-xs" style={{ color: 'var(--accent)' }}>{text('保存中...', 'Saving...', '保存中…')}</span>
           )}
           {isDirty && !saving && (
-            <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: 'var(--color-warning)' }} title={text('有未保存的修改', 'Unsaved changes')} />
+            <span className="w-1.5 h-1.5 rounded-full flex-shrink-0" style={{ backgroundColor: 'var(--color-warning)' }} title={text('有未保存的修改', 'Unsaved changes', '未保存の変更があります')} />
           )}
           <SaveFeedback dirty={isDirty} saving={saving} outcome={saveOutcome} />
 
-          {/* 刷新按钮 */}
           <Button
-            variant="ghost"
-            size="icon"
+            variant="icon"
+            size="sm"
             onClick={handleReload}
-            title={text('从磁盘重新加载（AI 生成完成后可点击刷新）', 'Reload from disk (refresh after AI generation completes)')}
+            title={reloadLabel}
+            aria-label={reloadLabel}
             disabled={loading || !projectMatches}
           >
             <RefreshCw size={13} className={loading ? 'animate-spin' : ''} />
           </Button>
 
-          {/* 保存按钮（有修改时才显示） */}
           {!isCharacterProjection && isDirty && (
             <Button
-              variant="outline"
+              variant="secondary"
               size="sm"
               onClick={() => { void handleSave(currentContentRef.current) }}
-              disabled={saving || !projectMatches || recoveryTab?.planningSaveSnapshot?.status === 'saved' || Boolean(recovery && recovery.plotOutlineRecovery?.writeState.kind !== 'ready' && !(recovery.plotOutlineRecovery?.saved && recoveryTab?.planningSaveSnapshot?.status === 'pending'))}
-              title={text('保存（Cmd+S）', 'Save (Cmd+S)')}
+              disabled={saving || !projectMatches}
+              title={text('保存（Cmd+S）', 'Save (Cmd+S)', '保存（Cmd+S）')}
             >
               <Save size={12} />
-              {text('保存', 'Save')}
+              {text('保存', 'Save', '保存')}
             </Button>
           )}
 
-          {/* 旧项目只可显式安全修复；不再从 Markdown 标题/排版提取角色卡。 */}
           {stepKey === 'characters' && canRepairRoster && !isArchRunning && rosterPresentation?.actionLabel && (
             <Button
+              variant="primary"
               size="sm"
               disabled={extracting || !projectMatches}
               onClick={() => { void handleRepairCharacterRoster() }}
@@ -659,44 +658,26 @@ function ArchFileViewerSession({
                 ? <RefreshCw size={12} className="animate-spin opacity-90" />
                 : <AlertTriangle size={12} className="opacity-90" />
               }
-              {extracting ? text('处理中...', 'Working...') : rosterPresentation.actionLabel}
+              {extracting ? text('处理中...', 'Working...', '処理中…') : rosterPresentation.actionLabel}
             </Button>
           )}
 
-          {/* AI 生成按钮 */}
-          {stepKey && meta && !recovery && (
+          {stepKey && meta && (
             <Button
-              variant="ai"
+              variant="primary"
               size="sm"
               onClick={handleOpenDialog}
               disabled={checkingArch || !projectMatches}
               title={generated
-                ? text(`AI 重新生成「${ARCH_STEP_NAMES[stepKey][0]}」`, `AI Regenerate “${ARCH_STEP_NAMES[stepKey][1]}”`)
-                : text(`AI 生成「${ARCH_STEP_NAMES[stepKey][0]}」`, `AI Generate “${ARCH_STEP_NAMES[stepKey][1]}”`)}
+                ? text(`AI 重新生成「${ARCH_STEP_NAMES[stepKey][0]}」`, `AI Regenerate “${ARCH_STEP_NAMES[stepKey][1]}”`, `AIで「${ARCH_STEP_NAMES[stepKey][2]}」を再生成`)
+                : text(`AI 生成「${ARCH_STEP_NAMES[stepKey][0]}」`, `AI Generate “${ARCH_STEP_NAMES[stepKey][1]}”`, `AIで「${ARCH_STEP_NAMES[stepKey][2]}」を生成`)}
             >
               {checkingArch ? <Loader2 size={12} className="animate-spin" /> : <Sparkles size={12} />}
-              {generated ? text('AI 重新生成', 'AI Regenerate') : text('AI 生成', 'AI Generate')}
+              {generated ? text('AI 重新生成', 'AI Regenerate', 'AIで再生成') : text('AI 生成', 'AI Generate', 'AIで生成')}
             </Button>
           )}
         </div>
       </div>
-
-      {recovery && <div className="px-3 py-2 text-xs space-y-2" aria-label={text('大纲恢复', 'Outline recovery')}>
-        {recoveryTab?.planningSaveSnapshot?.status === 'saved' && <p>{text('本次恢复已保存，后续修改仅供复制。', 'This recovery is saved. Further edits can only be copied.')}</p>}
-        <p>{text('这是可编辑的恢复稿，保存只写入本地，不调用模型。章标题用“## 第1章：标题”，保留连续完整的章节。', 'Edit this recovery draft; saving is local and calls no model. Use headings such as “## Chapter 1: Title” and keep complete consecutive chapters.')}</p>
-        <label>{text('保存到第几章', 'Last complete chapter')} <input type="number" min={recovery.plotOutline?.range.from} max={recovery.plotOutline?.range.to} value={authorEnd} onChange={event => {
-          const value = event.target.value
-          authorEndRef.current = value; setAuthorEnd(value)
-          useEditorStore.setState(state => ({ tabs: state.tabs.map(tab => tab.id === tabId ? { ...tab, planningSaveEnd: value } : tab) }))
-        }} /></label>
-        <p>{recovery.planningContinuation?.remainingRange
-          ? planningRemainingText(recovery.planningContinuation.remainingRange, recovery.planningContinuation.targetUnits, planningTargetUnit, text)
-          : text('本次所选章节已保存。', 'The selected chapters are saved.')}</p>
-        {recovery.plotOutlineRecovery?.writeState.kind === 'blocked' && <p>{outlineSourceInvalidNote(recovery, locale) ?? outlineSourceChangedNote(recovery, locale) ?? text('生成尚在进行、来源已变化或本稿已保存时，不能覆盖正式内容。草稿仍可编辑和复制。', 'Active generation, changed sources or an already saved draft prevent replacing saved content. You can still edit and copy this draft.')}</p>}
-        <button type="button" className="btn-secondary" disabled={continuing || saving || !projectMatches || !recovery.planningContinuation?.remainingRange || !['ready', 'continued'].includes(recovery.planningContinuation.state)} onClick={() => { void continuePlanning() }}>{text('继续生成缺少的章节', 'Generate remaining chapters')}</button>
-        <details><summary>{text('原始候选', 'Original candidate')}</summary><pre className="whitespace-pre-wrap max-h-40 overflow-auto">{recoveryTab?.originalContent}</pre></details>
-        {recoveryError && <p role="alert">{recoveryError}</p>}
-      </div>}
 
       {projectMatches && stepKey === 'characters' && <LegacyRosterRecoveryPanel onRecover={handleRepairCharacterRoster} busy={extracting} />}
       {stepKey === 'characters' && rosterPresentation && (
@@ -705,10 +686,10 @@ function ArchFileViewerSession({
           className="flex items-start gap-2 px-3 py-2 text-xs"
           style={{
             color: rosterPresentation.kind === 'ready' || rosterPresentation.kind === 'empty'
-              ? 'var(--color-text-secondary)'
-              : 'var(--color-warning-text)',
-            backgroundColor: 'var(--color-editor-bg)',
-            borderBottom: '1px solid var(--color-border)',
+              ? 'var(--ink-2)'
+              : 'var(--warn)',
+            backgroundColor: 'var(--paper)',
+            borderBottom: '1px solid var(--rule-strong)',
           }}
         >
           {rosterPresentation.kind === 'ready' || rosterPresentation.kind === 'empty'
@@ -723,20 +704,20 @@ function ArchFileViewerSession({
           role="note"
           className="flex items-center justify-between gap-3 px-3 py-2 text-xs"
           style={{
-            color: 'var(--color-text-secondary)',
-            backgroundColor: 'var(--color-editor-bg)',
-            borderBottom: '1px solid var(--color-border)',
+            color: 'var(--ink-2)',
+            backgroundColor: 'var(--paper)',
+            borderBottom: '1px solid var(--rule-strong)',
           }}
         >
-          <span>{text('这是角色名单的只读全文，由名单自动生成。修改角色身份、档案和关系请到「角色名单」页。', 'This is the read-only text of the cast, generated from it. Edit identities, profiles and relationships on the Cast page.')}</span>
+          <span>{text('这是角色名单的只读全文，由名单自动生成。修改角色身份、档案和关系请到「角色名单」页。', 'This is the read-only text of the cast, generated from it. Edit identities, profiles and relationships on the Cast page.', '登場人物一覧のデータから自動生成した、読み取り専用の全文です。人物の素性、プロフィール、関係は「登場人物一覧」で編集してください。')}</span>
           {isDirty && (
             <Button
-              variant="outline"
+              variant="secondary"
               size="sm"
               onClick={discardCharacterProjectionDraft}
-              title={text('旧草稿可先复制；点击后明确放弃并加载当前的角色名单全文', 'Copy the legacy draft first; this explicitly discards it and loads the current cast text.')}
+              title={text('旧草稿可先复制；点击后明确放弃并加载当前的角色名单全文', 'Copy the legacy draft first; this explicitly discards it and loads the current cast text.', '古い草稿は先にコピーできます。続けると古い草稿を破棄し、現在の登場人物一覧の全文を読み込みます。')}
             >
-              {text('放弃旧草稿并加载投影', 'Discard draft and load projection')}
+              {text('放弃旧草稿并加载投影', 'Discard draft and load projection', '古い草稿を破棄して登場人物一覧の全文を読み込む')}
             </Button>
           )}
         </div>
@@ -747,9 +728,9 @@ function ArchFileViewerSession({
           role="status"
           className="flex items-center gap-2 px-3 py-2 text-xs"
           style={{
-            color: 'var(--color-warning-text)',
-            backgroundColor: 'var(--color-editor-bg)',
-            borderBottom: '1px solid var(--color-border)',
+            color: 'var(--warn)',
+            backgroundColor: 'var(--paper)',
+            borderBottom: '1px solid var(--rule-strong)',
           }}
         >
           <AlertTriangle size={13} className="flex-shrink-0" />
@@ -757,25 +738,8 @@ function ArchFileViewerSession({
         </div>
       )}
 
-      {/* CodeMirrorEditor document 模式，隐藏底部栏（信息已整合到上方工具栏） */}
-      <div className="flex-1 overflow-hidden">
-        <CodeMirrorEditor
-          mode="document"
-          content={isCharacterProjection && rosterSnapshot?.status === 'ready' ? castTextForView(editorContent) : editorContent}
-          filePath={filePath}
-          editable={!isCharacterProjection}
-          onChange={isCharacterProjection ? undefined : handleChange}
-          onSave={isCharacterProjection ? undefined : handleSave}
-          onCharCountChange={setCharCount}
-          hideStatusBar
-          placeholder={text(
-            '尚未生成内容，点击右上角「AI 生成」或直接在此编辑...',
-            'No content yet. Click “AI Generate” in the top-right or start editing here...',
-          )}
-        />
-      </div>
+      <div className="flex-1 overflow-hidden">{editor}</div>
 
-      {/* AI 生成确认弹窗 */}
       {stepKey && (
         <ArchitectureConfirmDialog
           isOpen={showDialog}

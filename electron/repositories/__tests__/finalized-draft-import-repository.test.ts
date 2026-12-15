@@ -8,10 +8,7 @@ import { closeProjectDatabase, getProjectDb } from '../../database'
 import { openCanonicalProjectFixture as initProjectDatabase } from '../../../test/helpers/canonical-project-fixture'
 import { DraftRepository } from '../draft-repository'
 import { FinalizedDraftImportRepository } from '../finalized-draft-import-repository'
-import {
-  countDraftUnits,
-  countLegacyDraftUnitsV1,
-} from '../../../src/shared/draft-units'
+import { countDraftUnits } from '../../../src/shared/draft-units'
 
 let projectRoot = ''
 
@@ -288,7 +285,7 @@ describe('FinalizedDraftImportRepository transaction seam', () => {
       .toEqual({ count: 1 })
   })
 
-  it('replays a pre-migration operation after cached word counts move to the Unicode metric', () => {
+  it('rejects a replay whose stored payload hash came from a pre-v1.0.0 word count algorithm', () => {
     const operationId = 'legacy-word-count-replay'
     const content = 'Café 𠀀'
     const request = {
@@ -305,20 +302,22 @@ describe('FinalizedDraftImportRepository transaction seam', () => {
       operationId,
       chapters: request.chapters.map(chapter => ({
         ...chapter,
-        wordCount: countLegacyDraftUnitsV1(chapter.content),
+        wordCount: chapter.content.length,
       })),
     })).digest('hex')
     const storedReceipt = { ...first, payloadHash: legacyPayloadHash }
-    getProjectDb()!.prepare(`
+    const db = getProjectDb()!
+    db.prepare(`
       UPDATE finalized_draft_import_operations
       SET payload_hash = ?, receipt_json = ?
       WHERE operation_id = ?
     `).run(legacyPayloadHash, JSON.stringify(storedReceipt), operationId)
 
-    expect(FinalizedDraftImportRepository.commit(projectRoot, request))
-      .toEqual({ ...storedReceipt, idempotent: true })
-    expect(getProjectDb()!.prepare('SELECT COUNT(*) AS count FROM drafts').get())
-      .toEqual({ count: 1 })
+    expect(() => FinalizedDraftImportRepository.commit(projectRoot, request))
+      .toThrow('FINALIZED_IMPORT_OPERATION_CONFLICT')
+    expect(db.prepare('SELECT COUNT(*) AS count FROM drafts').get()).toEqual({ count: 1 })
+    expect(db.prepare('SELECT payload_hash FROM finalized_draft_import_operations WHERE operation_id = ?').get(operationId))
+      .toEqual({ payload_hash: legacyPayloadHash })
   })
 
   it('replays an operation after its durable publication outbox was already published', () => {

@@ -1,6 +1,6 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo } from 'react'
+import { useStageStore, type MergeChoices } from '../../stores/navigation/stage-store'
 
-// ===== 类型定义 =====
 export interface Hunk {
   index: number
   originalLines: string[]
@@ -14,18 +14,11 @@ export interface DiffSegment {
 }
 
 
-// ===== 文本工具 =====
-
-/** 去除 YAML frontmatter */
 function stripFrontmatter(text: string): string {
   const m = text.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/)
   return m ? text.slice(m[0].length) : text
 }
 
-/**
- * 提取段落列表（非空文本块，空行是分隔符）
- * 返回格式：每个元素是一个段落的完整文本（可能包含多行）
- */
 function extractParagraphs(text: string): string[] {
   const lines = text.split('\n')
   const paras: string[] = []
@@ -41,7 +34,6 @@ function extractParagraphs(text: string): string[] {
   return paras
 }
 
-/** 字符频率 map */
 type CharFreq = Map<string, number>
 
 function buildCharFreq(text: string): CharFreq {
@@ -50,29 +42,22 @@ function buildCharFreq(text: string): CharFreq {
   return freq
 }
 
-/** 合并多个频率 map */
 function mergeFreqs(...maps: CharFreq[]): CharFreq {
   const merged: CharFreq = new Map()
   for (const m of maps) for (const [c, n] of m) merged.set(c, (merged.get(c) || 0) + n)
   return merged
 }
 
-/** 从预计算的频率 map 计算相似度（避免重复创建 Map） */
 function simFromFreqs(fa: CharFreq, lenA: number, fb: CharFreq, lenB: number): number {
   if (lenA === 0 && lenB === 0) return 1
   if (lenA === 0 || lenB === 0) return 0
-  // 长度比 >5 直接判定不相似（快速拒绝）
   if (lenA > lenB * 5 || lenB > lenA * 5) return 0
   let common = 0
-  // 遍历较小的 map 提高效率
   const [smaller, larger] = fa.size <= fb.size ? [fa, fb] : [fb, fa]
   for (const [c, n] of smaller) common += Math.min(n, larger.get(c) || 0)
   return (2 * common) / (lenA + lenB)
 }
 
-// ===== DP 段落对齐算法 =====
-
-/** 对齐操作类型 */
 const enum AlignOp {
   MATCH, DELETE, INSERT, SPLIT_1_2, SPLIT_1_3, MERGE_2_1, MERGE_3_1,
 }
@@ -82,21 +67,15 @@ interface AlignPair {
   modIdx: number[]
 }
 
-/**
- * 基于相似度的 DP 段落对齐（性能优化版）
- * 预计算所有频率 map，避免 DP 循环中重复创建
- */
 function alignParagraphs(origParas: string[], modParas: string[]): AlignPair[] {
   const n = origParas.length, m = modParas.length
   const SIM_THRESH = 0.15, GAP = -0.05
 
-  // ===== 预计算频率 map =====
   const oFreqs = origParas.map(buildCharFreq)
   const mFreqs = modParas.map(buildCharFreq)
   const oLens = origParas.map(p => p.length)
   const mLens = modParas.map(p => p.length)
 
-  // 预计算相邻 2/3 段落的合并频率（用于 split/merge）
   const mPairFreqs: CharFreq[] = new Array(m)
   const mPairLens: number[] = new Array(m)
   for (let j = 1; j < m; j++) {
@@ -122,7 +101,6 @@ function alignParagraphs(origParas: string[], modParas: string[]): AlignPair[] {
     oTriLens[i] = oLens[i - 2] + oLens[i - 1] + oLens[i]
   }
 
-  // ===== DP =====
   const dp: number[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(-1e9))
   const op: AlignOp[][] = Array.from({ length: n + 1 }, () => new Array(m + 1).fill(AlignOp.MATCH))
   dp[0][0] = 0
@@ -133,31 +111,25 @@ function alignParagraphs(origParas: string[], modParas: string[]): AlignPair[] {
     for (let j = 1; j <= m; j++) {
       let best = -1e9, bestOp = AlignOp.MATCH
 
-      // 1:1
       const s11 = simFromFreqs(oFreqs[i - 1], oLens[i - 1], mFreqs[j - 1], mLens[j - 1])
       const v11 = dp[i - 1][j - 1] + (s11 >= SIM_THRESH ? s11 : s11 - 0.5)
       if (v11 > best) { best = v11; bestOp = AlignOp.MATCH }
 
-      // 删除 / 插入
       if (dp[i - 1][j] + GAP > best) { best = dp[i - 1][j] + GAP; bestOp = AlignOp.DELETE }
       if (dp[i][j - 1] + GAP > best) { best = dp[i][j - 1] + GAP; bestOp = AlignOp.INSERT }
 
-      // 1:2 拆分
       if (j >= 2) {
         const s = simFromFreqs(oFreqs[i - 1], oLens[i - 1], mPairFreqs[j - 1], mPairLens[j - 1])
         if (s >= SIM_THRESH) { const v = dp[i - 1][j - 2] + s * 0.95; if (v > best) { best = v; bestOp = AlignOp.SPLIT_1_2 } }
       }
-      // 1:3 拆分
       if (j >= 3) {
         const s = simFromFreqs(oFreqs[i - 1], oLens[i - 1], mTriFreqs[j - 1], mTriLens[j - 1])
         if (s >= SIM_THRESH) { const v = dp[i - 1][j - 3] + s * 0.9; if (v > best) { best = v; bestOp = AlignOp.SPLIT_1_3 } }
       }
-      // 2:1 合并
       if (i >= 2) {
         const s = simFromFreqs(oPairFreqs[i - 1], oPairLens[i - 1], mFreqs[j - 1], mLens[j - 1])
         if (s >= SIM_THRESH) { const v = dp[i - 2][j - 1] + s * 0.95; if (v > best) { best = v; bestOp = AlignOp.MERGE_2_1 } }
       }
-      // 3:1 合并
       if (i >= 3) {
         const s = simFromFreqs(oTriFreqs[i - 1], oTriLens[i - 1], mFreqs[j - 1], mLens[j - 1])
         if (s >= SIM_THRESH) { const v = dp[i - 3][j - 1] + s * 0.9; if (v > best) { best = v; bestOp = AlignOp.MERGE_3_1 } }
@@ -167,7 +139,6 @@ function alignParagraphs(origParas: string[], modParas: string[]): AlignPair[] {
     }
   }
 
-  // 回溯构建对齐结果
   const pairs: AlignPair[] = []
   let ci = n, cj = m
   while (ci > 0 || cj > 0) {
@@ -193,20 +164,16 @@ function alignParagraphs(origParas: string[], modParas: string[]): AlignPair[] {
   return pairs
 }
 
-// ===== 从对齐结果生成 DiffSegment =====
-
 function buildSegments(origParas: string[], modParas: string[], pairs: AlignPair[]): DiffSegment[] {
   const segments: DiffSegment[] = []
   let hunkIdx = 0
 
-  /** 段落文本 → 行数组 */
   const paraToLines = (para: string) => para.split('\n')
 
-  /** 多个段落 → 行数组（段落间插入空行） */
   const parasToLines = (paras: string[], indices: number[]) => {
     const lines: string[] = []
     indices.forEach((idx, i) => {
-      if (i > 0) lines.push('') // 段落间空行
+      if (i > 0) lines.push('')
       lines.push(...paraToLines(paras[idx]))
     })
     return lines
@@ -217,7 +184,6 @@ function buildSegments(origParas: string[], modParas: string[], pairs: AlignPair
     const origLines = pair.origIdx.length > 0 ? parasToLines(origParas, pair.origIdx) : []
     const modLines = pair.modIdx.length > 0 ? parasToLines(modParas, pair.modIdx) : []
 
-    // 判断是否完全相同
     const isSame = origLines.length > 0 && modLines.length > 0 &&
       origLines.length === modLines.length &&
       origLines.every((l, i) => l === modLines[i])
@@ -231,7 +197,6 @@ function buildSegments(origParas: string[], modParas: string[], pairs: AlignPair
       })
     }
 
-    // 段落之间插入空行同步锚点（最后一组不加）
     if (p < pairs.length - 1) {
       segments.push({ type: 'same', lines: [''] })
     }
@@ -239,7 +204,6 @@ function buildSegments(origParas: string[], modParas: string[], pairs: AlignPair
   return segments
 }
 
-/** 入口：计算 diff segments */
 export function computeSegments(original: string, modified: string): DiffSegment[] {
   const cleanOrig = stripFrontmatter(original)
   const cleanMod = stripFrontmatter(modified)
@@ -249,25 +213,33 @@ export function computeSegments(original: string, modified: string): DiffSegment
   return buildSegments(origParas, modParas, pairs)
 }
 
-/** 一处改动用哪一版：原稿、修稿，或作者手动改过的文字。 */
 export type HunkPick = 'original' | 'revised' | 'edit'
 
-/**
- * 修稿合并的数据：段落对齐后的片段、每处改动的选择与每段的合并文字。
- * 单章视图的合并视图用它；合并结果就是各段文字按顺序以换行连接。
- */
-export function useMergeSegments(originalContent: string, modifiedContent: string) {
+export const mergeChoicesKey = (projectId: string, revisionId: number) => `${projectId}:${revisionId}`
+
+export function forgetMergeChoices(key: string) {
+  useStageStore.setState(state => {
+    const mergeChoices = { ...state.mergeChoices }
+    delete mergeChoices[key]
+    return { mergeChoices }
+  })
+}
+
+export function useMergeSegments(originalContent: string, modifiedContent: string, choicesKey: string) {
   const segments = useMemo(() => computeSegments(originalContent, modifiedContent), [originalContent, modifiedContent])
   const hunks = useMemo(() => segments.filter(s => s.type === 'hunk').map(s => s.hunk!), [segments])
-  const [picks, setPicks] = useState<Record<number, HunkPick>>({})
-  const [segTexts, setSegTexts] = useState<Record<number, string>>(() => {
-    const init: Record<number, string> = {}
+  const initial = useMemo<MergeChoices>(() => {
+    const segTexts: Record<number, string> = {}
     segments.forEach((s, i) => {
-      if (s.type === 'same') init[i] = (s.lines || []).join('\n')
-      else if (s.hunk) init[i] = s.hunk.originalLines.join('\n')
+      if (s.type === 'same') segTexts[i] = (s.lines || []).join('\n')
+      else if (s.hunk) segTexts[i] = s.hunk.originalLines.join('\n')
     })
-    return init
-  })
+    return { picks: {}, segTexts }
+  }, [segments])
+  const { picks, segTexts } = useStageStore(s => s.mergeChoices[choicesKey]) ?? initial
+  const update = useCallback((change: (prev: MergeChoices) => MergeChoices) => useStageStore.setState(state => ({
+    mergeChoices: { ...state.mergeChoices, [choicesKey]: change(state.mergeChoices[choicesKey] ?? initial) },
+  })), [choicesKey, initial])
 
   const hunkSegIdx = useMemo(() => {
     const m: Record<number, number> = {}
@@ -275,18 +247,20 @@ export function useMergeSegments(originalContent: string, modifiedContent: strin
     return m
   }, [segments])
 
-  /** 选原稿或修稿时这一段换成那一版的文字；选手动编辑时保留当前文字，等作者改。 */
   const choose = useCallback((hunkIndex: number, pick: HunkPick) => {
-    setPicks(prev => ({ ...prev, [hunkIndex]: pick }))
     const hunk = hunks.find(h => h.index === hunkIndex)
     const si = hunkSegIdx[hunkIndex]
-    if (!hunk || si === undefined || pick === 'edit') return
-    setSegTexts(p => ({ ...p, [si]: (pick === 'revised' ? hunk.modifiedLines : hunk.originalLines).join('\n') }))
-  }, [hunks, hunkSegIdx])
+    update(prev => ({
+      picks: { ...prev.picks, [hunkIndex]: pick },
+      segTexts: !hunk || si === undefined || pick === 'edit'
+        ? prev.segTexts
+        : { ...prev.segTexts, [si]: (pick === 'revised' ? hunk.modifiedLines : hunk.originalLines).join('\n') },
+    }))
+  }, [hunks, hunkSegIdx, update])
 
   const editSegment = useCallback((segIndex: number, value: string) => {
-    setSegTexts(p => ({ ...p, [segIndex]: value }))
-  }, [])
+    update(prev => ({ ...prev, segTexts: { ...prev.segTexts, [segIndex]: value } }))
+  }, [update])
 
   const chooseAll = useCallback((pick: 'original' | 'revised') => {
     const next: Record<number, HunkPick> = {}
@@ -295,9 +269,8 @@ export function useMergeSegments(originalContent: string, modifiedContent: strin
       next[h.index] = pick
       texts[hunkSegIdx[h.index]] = (pick === 'revised' ? h.modifiedLines : h.originalLines).join('\n')
     })
-    setPicks(next)
-    setSegTexts(p => ({ ...p, ...texts }))
-  }, [hunks, hunkSegIdx])
+    update(prev => ({ picks: next, segTexts: { ...prev.segTexts, ...texts } }))
+  }, [hunks, hunkSegIdx, update])
 
   const mergedText = useCallback(() => segments.map((_, i) => segTexts[i] ?? '').join('\n'), [segments, segTexts])
 

@@ -1,8 +1,10 @@
-import type { FinalizationResult } from '../../electron/services/finalization-service'
+import type { FinalizationIpcResult } from '../../electron/services/finalization-service'
+import { authorError, receivedIpcResult } from '../i18n/app-errors'
+import { note } from '../shared/failure'
 import { getActiveProjectSessionContext, sameProjectSessionContext } from '../shared/project-session-context'
 import type { ProjectSessionContext } from '../shared/ipc-channels'
 import type { FinalizationSnapshot } from './finalization-snapshot'
-import { useLocaleStore } from '../stores/locale-store'
+import { currentInterfaceLocale } from '../stores/locale-store'
 
 interface AiNovelInvokeApi {
   invoke(channel: string, ...args: unknown[]): Promise<unknown>
@@ -16,33 +18,31 @@ function getAiNovelApi(): AiNovelInvokeApi {
   return api
 }
 
-/** 只接受已冻结快照；调用处不能把任意正文/目标路径塞给 retry。 */
 export async function commitFinalizationSnapshot(
   snapshot: FinalizationSnapshot,
-): Promise<FinalizationResult> {
+): Promise<FinalizationIpcResult> {
   const currentSession = getActiveProjectSessionContext()
   if (!sameProjectSessionContext(snapshot.projectSession, currentSession)) {
-    throw new Error(useLocaleStore.getState().text('项目会话已变化，已拒绝提交旧定稿快照', 'The book session changed, so the earlier finalization was not submitted.'))
+    throw authorError(currentInterfaceLocale(), { note: note('项目会话已变化，已拒绝提交旧定稿快照', 'The book session changed, so the earlier finalization was not submitted.', 'プロジェクトのセッションが切り替わったため、以前の定稿データを送信しませんでした。') })
   }
-  return getAiNovelApi().invoke(
+  return receivedIpcResult(await getAiNovelApi().invoke(
     'finalization:commit',
     snapshot,
     snapshot.projectSession,
-  ) as Promise<FinalizationResult>
+  ) as FinalizationIpcResult)
 }
 
-/** 实体稿重试只带已提交的 finalizationId，正文和路径始终从 SQLite outbox 读取。 */
 export async function retryFinalizationPublication(
   finalizationId: string,
   projectSession: ProjectSessionContext,
-): Promise<FinalizationResult> {
+): Promise<FinalizationIpcResult> {
   const currentSession = getActiveProjectSessionContext()
   if (!sameProjectSessionContext(projectSession, currentSession)) {
-    throw new Error(useLocaleStore.getState().text('项目会话已变化，已拒绝实体稿重试', 'The book session changed, so the manuscript file was not written again.'))
+    throw authorError(currentInterfaceLocale(), { note: note('项目会话已变化，已拒绝实体稿重试', 'The book session changed, so the manuscript file was not written again.', 'プロジェクトのセッションが切り替わったため、原稿ファイルへの反映を再試行できませんでした。') })
   }
-  return getAiNovelApi().invoke(
+  return receivedIpcResult(await getAiNovelApi().invoke(
     'finalization:retry',
     finalizationId,
     projectSession,
-  ) as Promise<FinalizationResult>
+  ) as FinalizationIpcResult)
 }

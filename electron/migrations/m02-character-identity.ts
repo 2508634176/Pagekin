@@ -36,7 +36,6 @@ CREATE TABLE character_identity_meta (
 INSERT INTO character_identity_meta VALUES('main',0,0);
 `
 const hash = (value: string) => createHash('sha256').update(value).digest('hex')
-/** The central runner owns the transaction and user_version; this function never opens a DB. */
 export function applyM02CharacterIdentity(db: Database.Database): void {
   if (!db.inTransaction) throw new Error('CHARACTER_MIGRATION_TRANSACTION_REQUIRED')
   const ddl = (db.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='characters'").get() as { sql: string }).sql
@@ -62,7 +61,6 @@ export function applyM02CharacterIdentity(db: Database.Database): void {
       for (const [index, value] of values.entries()) {
         const target = value && typeof value === 'object' && 'target' in value ? (value as { target: unknown }).target : null
         const ids = assigned.filter(other => typeof target === 'string' && other.row.name === target).map(other => other.id)
-        // The old string has no source-bound target authority, even if a name is unique.
         db.prepare('INSERT INTO character_identity_proposals VALUES(?,?,?,?,?,?,NULL,NULL)').run(randomUUID(), id, `${sourceKey}:relationships:${index}`, hash(row.relationships), typeof value === 'string' ? value : JSON.stringify(value), JSON.stringify(ids))
       }
     }
@@ -77,8 +75,6 @@ export function applyM02CharacterIdentity(db: Database.Database): void {
       db.prepare('INSERT INTO character_identity_proposals VALUES(?,NULL,?,?,?,?,NULL,NULL)').run(randomUUID(), `legacy:blueprints:${blueprint.chapter_number}:characters:${index}`, hash(blueprint.characters), typeof name === 'string' ? name : JSON.stringify(name), JSON.stringify(ids))
     }
   }
-  // Check every old field while the migration still owns the transaction. Later
-  // verification must allow legitimate author edits, so immutable originals persist separately.
   for (const { row, id } of assigned) {
     const migrated = db.prepare('SELECT * FROM characters WHERE character_id=?').safeIntegers().get(id) as Record<string, unknown>
     if (columns.some(column => migrated[column] !== row[column])) throw new Error('CHARACTER_MIGRATION_VALUE_LOSS')
@@ -90,7 +86,6 @@ export function verifyM02CharacterIdentity(db: Database.Database): boolean {
   } catch { return false }
   return verifyM02CharacterRows(db)
 }
-/** 不跑 foreign_key_check；调用方须已做过全库外键检查（verifyOpenedSchema 经 probeSchema 做）。 */
 export function verifyM02CharacterRows(db: Database.Database): boolean {
   try {
     if (db.pragma('foreign_keys', { simple: true }) !== 1) return false

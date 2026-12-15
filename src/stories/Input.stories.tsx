@@ -1,10 +1,12 @@
 import type { Meta, StoryObj } from '@storybook/react' // eslint-disable-line storybook/no-renderer-packages
 import { Input } from '../components/ui/Input'
+import { paperInkFrame } from './paper-ink-frame'
 
 const meta = {
   title: 'AI Novel Writer UI/Input',
   component: Input,
   tags: ['autodocs'],
+  decorators: [paperInkFrame],
   argTypes: {
     type: {
       control: 'select',

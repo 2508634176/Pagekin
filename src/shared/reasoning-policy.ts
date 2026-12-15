@@ -12,10 +12,10 @@ import type {
 import { CREATIVE_STRATEGIES, isGeminiThinkingLevel, REASONING_EFFORTS } from './reasoning-types'
 
 const STAGE_REQUESTS: Readonly<Record<CreativeStrategy, Readonly<Record<GenerationReasoningStage, ReasoningEffort>>>> = {
-  auto: { drafting: 'low', planning: 'medium', review: 'high', general: 'low' },
-  'fluent-drafting': { drafting: 'off', planning: 'low', review: 'low', general: 'low' },
-  'consistency-first': { drafting: 'low', planning: 'high', review: 'high', general: 'medium' },
-  'deep-planning': { drafting: 'low', planning: 'max', review: 'high', general: 'medium' },
+  auto: { drafting: 'low', planning: 'medium', review: 'high', general: 'low', extraction: 'off' },
+  'fluent-drafting': { drafting: 'off', planning: 'low', review: 'low', general: 'low', extraction: 'off' },
+  'consistency-first': { drafting: 'low', planning: 'high', review: 'high', general: 'medium', extraction: 'off' },
+  'deep-planning': { drafting: 'low', planning: 'max', review: 'high', general: 'medium', extraction: 'off' },
 }
 
 const EFFORT_RANK: Readonly<Record<ReasoningEffort, number>> = {
@@ -77,7 +77,6 @@ function closestEffectiveEffort(
   const supported = [...mapping.supportedEfforts]
     .sort((left, right) => EFFORT_RANK[left] - EFFORT_RANK[right])
   if (supported.length === 0) return null
-  // Gemini 3 关不掉思考，也有型号拒收 minimal；不发参数会落到服务商的默认档（常是 medium 或 high），所以取最低档。
   if (requested === 'off') return mapping.adapter === 'gemini-thinking-level' ? { effective: supported[0], status: 'forced' } : null
 
   const lowerOrEqual = supported.filter(effort => EFFORT_RANK[effort] <= EFFORT_RANK[requested])
@@ -87,16 +86,18 @@ function closestEffectiveEffort(
   }
 }
 
-/**
- * The single reasoning-policy seam. Callers provide product intent; this
- * module owns profile precedence, verified capability lookup,
- * provider-level capping and the user-visible resolution receipt.
- */
 export function resolveReasoningPolicy(input: {
   model: ModelProfile
   creativeStrategy?: CreativeStrategy
   stage?: GenerationReasoningStage
 }): ReasoningPolicyResolution {
+  const resolution = resolveStageReasoning(input)
+  return input.stage === 'extraction' && (resolution.status === 'unsupported' || resolution.status === 'forced')
+    ? resolveStageReasoning({ ...input, stage: 'review' })
+    : resolution
+}
+
+function resolveStageReasoning(input: Parameters<typeof resolveReasoningPolicy>[0]): ReasoningPolicyResolution {
   const strategy = CREATIVE_STRATEGIES.includes(input.creativeStrategy as CreativeStrategy)
     ? input.creativeStrategy as CreativeStrategy
     : 'auto'
@@ -111,16 +112,17 @@ export function resolveReasoningPolicy(input: {
     : override
   const mapping = resolveModelProfileReasoningMapping(input.model)
   if (!mapping) return { requested, effective: null, status: 'unsupported', source }
-  // Only explicitly selected application budgets are defined for this Qwen integration.
   if (!input.model.reasoningMapping && input.model.modelName === 'Qwen/Qwen3.8-27B'
     && (source !== 'model-override' || requested !== 'medium' && requested !== 'off')) {
     return { requested, effective: null, status: 'unsupported', source }
   }
-  // Only explicit, documented SiliconFlow choices are supported. Preserve
-  // automatic requests and never force off/low/medium up to high.
-  if (!input.model.reasoningMapping && mapping.adapter === 'siliconflow-v4-thinking'
-    && (source !== 'model-override' || requested !== 'high' && requested !== 'max')) {
-    return { requested, effective: null, status: 'unsupported', source }
+  if (!input.model.reasoningMapping && mapping.adapter === 'siliconflow-v4-thinking') {
+    if (input.stage === 'extraction' && requested === 'off') {
+      return { requested, effective: 'off', status: 'mapped', source, providerDirective: { adapter: mapping.adapter, reasoningEffort: 'off' } }
+    }
+    if (source !== 'model-override' || requested !== 'high' && requested !== 'max') {
+      return { requested, effective: null, status: 'unsupported', source }
+    }
   }
 
   const resolved = closestEffectiveEffort(requested, mapping)

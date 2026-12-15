@@ -24,7 +24,7 @@ const formSelectOptions = page => page.locator('select').evaluateAll(selects =>
   selects.map(select => Array.from(select.options).map(option => option.value)))
 
 export const A573_SCENARIOS = {
-  'a573-anthropic-generation': { model: true, shell: 'stage', setup, run: async ({ page, fake, shoot }) => {
+  'a573-anthropic-generation': { model: true, setup, run: async ({ page, fake, shoot }) => {
     const model = anthropicModel(fake.port)
     await stage.openSettings(page)
     await page.getByRole('button', { name: `编辑「${model.name}」`, exact: true }).click()

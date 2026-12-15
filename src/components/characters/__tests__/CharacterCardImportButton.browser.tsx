@@ -9,9 +9,24 @@ import { useLocaleStore } from '../../../stores/locale-store'
 import { useLLMStore } from '../../../stores/llm-store'
 import { useWorkflowStore } from '../../../stores/workflow-store'
 import { setActiveProjectSessionContext } from '../../../shared/project-session-context'
+import { selectCopy } from '../../../i18n/core'
+import { SETTINGS_PAGES } from '../../stage/settings/settings-pages'
 import type { ProjectData } from '../../../shared/ipc-channels'
+import type { PlanningMaterial } from '../../../services/knowledge-service'
 
-const project = { id: 'paste', path: 'C:\\novels\\paste', sessionLease: 'lease-1' } as ProjectData
+const extractedMaterials = vi.hoisted(() => [] as PlanningMaterial[][])
+vi.mock('../../../services/workflows/planning-material-workflow', async importOriginal => {
+  const actual = await importOriginal<typeof import('../../../services/workflows/planning-material-workflow')>()
+  return {
+    ...actual,
+    createPlanningMaterialCharacterExtractionWorkflow: (...args: Parameters<typeof actual.createPlanningMaterialCharacterExtractionWorkflow>) => {
+      extractedMaterials.push([...args[0].materials])
+      return actual.createPlanningMaterialCharacterExtractionWorkflow(...args)
+    },
+  }
+})
+
+const project = { id: 'paste', path: 'C:\\novels\\paste', sessionLease: 'lease-1', novelConfig: { writingLanguage: 'zh-CN' } } as ProjectData
 const model = { id: 'model', name: 'Test model', modelName: 'test', baseUrl: 'https://example.invalid', purposes: ['generation'] } as ReturnType<typeof useLLMStore.getState>['models'][number]
 const planner = { id: 'planner', name: 'Planner', modelName: 'planner-1', baseUrl: 'https://planner.example.invalid', purposes: ['generation'] } as ReturnType<typeof useLLMStore.getState>['models'][number]
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -29,7 +44,6 @@ function button(label: string) {
 }
 async function click(label: string) {
   await act(async () => button(label).click())
-  // Existing confirmation dialogs resolve after their 200 ms exit animation.
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 250)) })
 }
 async function paste(value: string) {
@@ -38,6 +52,7 @@ async function paste(value: string) {
 
 beforeEach(async () => {
   vi.clearAllMocks()
+  extractedMaterials.length = 0
   project.sessionLease = `lease-${++testLease}`
   invoke = vi.fn().mockResolvedValue(null)
   Object.defineProperty(window, 'aiNovelAPI', { configurable: true, value: { invoke, on: vi.fn(() => () => {}), once: vi.fn(), send: vi.fn() } })
@@ -83,9 +98,23 @@ describe('角色卡导入入口', () => {
     expect(start).toHaveBeenCalledWith(expect.objectContaining({
       generationModelId: model.id,
       projectSession: { projectId: project.id, projectPath: project.path, leaseId: project.sessionLease },
-      steps: [expect.objectContaining({ name: '生成待确认角色卡' }), expect.objectContaining({ name: '确认并导入角色卡' })],
+      steps: [expect.objectContaining({ name: { key: 'planning.generate-character-candidates' } }), expect.objectContaining({ name: { key: 'planning.confirm-character-cards' } })],
     }), true)
     expect(document.querySelector('textarea')?.value).toBe('姓名：林舟')
+  })
+
+  it.each([
+    { uiLocale: 'en-US', writingLanguage: 'zh-CN', fileName: '粘贴的角色卡.txt', extract: 'Extract and preview with AI', send: 'Send and extract' },
+    { uiLocale: 'zh-CN', writingLanguage: 'en-US', fileName: 'Pasted character cards.txt', extract: 'AI 提取并预览', send: '发送并提取' },
+  ] as const)('界面 $uiLocale、作品 $writingLanguage：粘贴材料按作品写作语言命名后送去提取', async ({ uiLocale, writingLanguage, fileName, extract, send }) => {
+    await paste('姓名：林舟')
+    await act(async () => {
+      useLocaleStore.setState({ locale: uiLocale })
+      useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, writingLanguage } } })
+    })
+    await click(extract)
+    await click(send)
+    expect(extractedMaterials).toEqual([[{ fileName, text: '姓名：林舟' }]])
   })
 
   it('按规划环节指定的模型征求同意并发送', async () => {
@@ -102,9 +131,33 @@ describe('角色卡导入入口', () => {
     useLLMStore.setState({ models: [], defaultModelId: null })
     await paste('姓名：林舟')
     await click('AI 提取并预览')
-    expect(document.body.textContent).toContain('模型配置')
+    expect(document.body.textContent).toContain('设置 → AI 模型')
     expect(start).not.toHaveBeenCalled()
     expect(document.querySelector('textarea')?.value).toBe('姓名：林舟')
+  })
+
+  it.each([
+    { interfaceLocale: 'zh-CN', locale: 'zh-CN', extract: 'AI 提取并预览', path: (settings: string, models: string) => `${settings} → ${models}` },
+    { interfaceLocale: 'en-US', locale: 'en-US', extract: 'Extract and preview with AI', path: (settings: string, models: string) => `${settings} > ${models}` },
+    { interfaceLocale: 'ja-JP', locale: 'en-US', extract: 'AIで抽出・プレビュー', path: (settings: string, models: string) => `「${settings} → ${models}」` },
+  ] as const)('界面 $interfaceLocale 没有模型时，指引用设置里实际显示的入口名', async ({ interfaceLocale, locale, extract, path }) => {
+    const warning = vi.spyOn(toast, 'warning').mockImplementation(() => {})
+    useLLMStore.setState({ models: [], defaultModelId: null })
+    await paste('姓名：林舟')
+    await act(async () => useLocaleStore.setState({ interfaceLocale, locale }))
+    await click(extract)
+    const modelsPage = SETTINGS_PAGES.find(spec => spec.id === 'llm')!
+    expect(warning).toHaveBeenCalledWith(expect.stringContaining(path(selectCopy(interfaceLocale, '设置', 'Settings', '設定'), selectCopy(interfaceLocale, ...modelsPage.name))))
+    expect(start).not.toHaveBeenCalled()
+  })
+
+  it('有模型但没选默认时，也说清可以设为默认', async () => {
+    const warning = vi.spyOn(toast, 'warning').mockImplementation(() => {})
+    useLLMStore.setState({ models: [model], defaultModelId: null, stageModelIds: {} })
+    await paste('姓名：林舟')
+    await click('AI 提取并预览')
+    expect(warning).toHaveBeenCalledWith('没有可用模型，请到「设置 → AI 模型」添加或设为默认。')
+    expect(start).not.toHaveBeenCalled()
   })
 
   it('确认外发时导航离开，回来后仍恢复粘贴内容和已选文件', async () => {
@@ -204,5 +257,19 @@ describe('角色卡导入入口', () => {
     await act(async () => resolveRun('completed-run'))
     await vi.waitFor(() => expect(document.querySelector('textarea')?.value).toBe('姓名：新角色'))
     expect(document.body.textContent).toContain('新角色.txt')
+  })
+
+  it('日文界面从入口按钮打开导入弹窗并展示发送确认的模型与端点', async () => {
+    await click('暂不导入')
+    await act(async () => useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' }))
+    await click('貼り付け／インポート')
+    await act(async () => page.getByRole('textbox', { name: 'キャラクターカードの全文' }).fill('名前：林舟'))
+    await click('AIで抽出・プレビュー')
+    expect(document.body.textContent).toContain('AIでカードを抽出')
+    expect(document.body.textContent).toContain(model.name)
+    expect(document.body.textContent).toContain(model.baseUrl)
+    await click('戻る')
+    expect(start).not.toHaveBeenCalled()
+    expect(document.querySelector('textarea')?.value).toBe('名前：林舟')
   })
 })

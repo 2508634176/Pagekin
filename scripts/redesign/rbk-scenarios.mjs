@@ -19,18 +19,23 @@ const SECOND_DRAFT = `${STAGE_SAMPLE.drafts[3].text}\n\n林岚把纸条又读了
 const seedChapter3WithOlderDraft = context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
   const draft = await invoke(page, 'db:draft-create', { chapterNumber: 3, version: 2, source: 'write', content: SECOND_DRAFT,
     wordCount: countUnits(SECOND_DRAFT) }, path, session)
-  assert.equal(draft.success, true, draft.error)
+  assert.equal(draft.success, true, draft.failure?.code)
 } })
 
 const seedChapter3WithRevision = context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
   const draft = await invoke(page, 'db:draft-create', { chapterNumber: 3, version: 2, source: 'rewrite', content: SECOND_DRAFT,
     wordCount: countUnits(SECOND_DRAFT) }, path, session)
-  assert.equal(draft.success, true, draft.error)
+  assert.equal(draft.success, true, draft.failure?.code)
   const revised = await invoke(page, 'db:draft-update-status', draft.id, 'revised', undefined, path, session)
-  assert.equal(revised.success, true, revised.error)
+  assert.equal(revised.success, true, revised.failure?.code)
 } })
 
-/** 驱动打开作品会让界面的会话失效，界面不先回到书房就退不干净。 */
+async function openToRepairNotice(page) {
+  await stage.cover(page, STAGE_SAMPLE.name).waitFor({ state: 'visible', timeout: 60_000 })
+  await stage.cover(page, STAGE_SAMPLE.name).click()
+  await stage.overview(page, STAGE_SAMPLE.name).getByRole('button', { name: `打开《${STAGE_SAMPLE.name}》` }).click()
+}
+
 async function factsFromDriverOpen(context, projectPath) {
   await context.reload()
   const { page, invoke } = context
@@ -43,7 +48,7 @@ async function factsFromDriverOpen(context, projectPath) {
 }
 
 export const RBK_SCENARIOS = {
-  'rbk-rollback-refinalize': { model: true, shell: 'stage', setup: seedChapter3WithOlderDraft, run: async context => {
+  'rbk-rollback-refinalize': { model: true, setup: seedChapter3WithOlderDraft, run: async context => {
     const { page, shoot } = context
     const observed = {}
 
@@ -107,7 +112,7 @@ export const RBK_SCENARIOS = {
     assert.equal(observed.supersededHint, '已被替换的定稿，只读')
     return observed
   } },
-  'rbk-history-revised-name': { model: true, shell: 'stage', setup: seedChapter3WithRevision, run: async context => {
+  'rbk-history-revised-name': { model: true, setup: seedChapter3WithRevision, run: async context => {
     const { page } = context
     await refs.open(page, 'history')
     await refs.historyChapters(page).getByRole('button', { name: /雾钟/ }).click()
@@ -117,13 +122,13 @@ export const RBK_SCENARIOS = {
     assert.ok(names.some(name => name.startsWith('修稿已合并 v2')), `版本历史的修稿节点名与版本切换器一致。实际：${JSON.stringify(names)}`)
     return { names }
   } },
-  'rbk-legacy-duplicate-repair': { model: true, shell: 'stage', setup: seedStageSample, run: async context => {
+  'rbk-legacy-duplicate-repair': { model: true, setup: seedStageSample, run: async context => {
     const projectPath = context.samplePath
     const observed = {}
     const notice = () => context.page.getByRole('alertdialog').or(context.page.getByRole('dialog')).filter({ hasText: '已修复重复的定稿' })
 
     await context.restart({ beforeLaunch: () => { observed.injected = JSON.parse(injectDuplicateFinalization(projectPath, 2)) } })
-    await stage.openAfterRestart(context.page, STAGE_SAMPLE.name)
+    await openToRepairNotice(context.page)
     await notice().waitFor({ state: 'visible', timeout: 60_000 })
     observed.notice = await notice().innerText()
     await context.shoot('rbk-7-repair-notice')
@@ -147,7 +152,7 @@ export const RBK_SCENARIOS = {
     assert.deepEqual(observed.afterSecondOpen, observed.afterRepair, '修复幂等：再打开一次数据不变')
     return observed
   } },
-  'rbk-stale-notes-retry': { model: true, shell: 'stage', setup: seedStageSample, run: async context => {
+  'rbk-stale-notes-retry': { model: true, setup: seedStageSample, run: async context => {
     const { fake } = context
     const projectPath = context.samplePath
     const observed = {}
@@ -171,7 +176,7 @@ export const RBK_SCENARIOS = {
     await context.shoot('rbk-9-ch3-character-state-failed')
 
     await context.restart({ beforeLaunch: () => { observed.injected = JSON.parse(injectDuplicateFinalization(projectPath, 2)) } })
-    await stage.openAfterRestart(context.page, STAGE_SAMPLE.name)
+    await openToRepairNotice(context.page)
     await notice().waitFor({ state: 'visible', timeout: 60_000 })
     await notice().getByRole('button', { name: '知道了' }).click()
     observed.afterRepair = await chapter3ContinuityFacts(projectPath)
@@ -224,7 +229,6 @@ async function chapter3ContinuityFacts(projectPath) {
   } finally { db.close() }
 }
 
-/** 界面打开作品时第二层数据加载完成会打这条日志，重复定稿提示紧接着在同一条调用链里派发。 */
 async function waitForLayer2Loaded(diagnostics, from) {
   const deadline = Date.now() + 60_000
   while (!diagnostics.slice(from).some(line => line.includes('[ProjectService] 项目数据加载完成'))) {
@@ -237,6 +241,5 @@ function injectDuplicateFinalization(projectPath, chapter) {
   const electron = createRequire(import.meta.url)('electron')
   const script = fileURLToPath(new URL('./rbk-inject-duplicate.cjs', import.meta.url))
   return execFileSync(electron, [script, path.join(projectPath, '.ai-novel', 'project.db'), String(chapter)],
-    // better-sqlite3 是原生模块，必须用 Electron 自带的 Node 加载，ABI 才和应用一致。
     { env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' }, encoding: 'utf8', windowsHide: true, timeout: 60_000 })
 }

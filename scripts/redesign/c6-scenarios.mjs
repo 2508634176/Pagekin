@@ -35,7 +35,7 @@ async function seedKeeperInNextChapter(context) {
   const committed = await invoke(page, 'db:blueprint-commit-range', { mode: 'replace-range', operationId: randomUUID(), startChapter: 5, endChapter: 5, blueprints: [
     { chapterNumber: 5, title: STAGE_SAMPLE.titles[4], role: '发展', purpose: '推进灯塔与沉船的线索', keyEvents: '林岚在灯塔里找到新的线索', characters: ['林岚', '守塔人'],
       suspenseHook: '', userGuidance: '', notes: '', notesUpdatedAt: '', relationshipHints: [] }] }, projectPath, session)
-  assert.equal(committed.success, true, committed.error)
+  assert.equal(committed.success, true, committed.failure?.code)
 }
 
 function relationReply(prompt) {
@@ -57,7 +57,7 @@ async function readRelations(projectPath) {
 }
 
 export const C6_SCENARIOS = {
-  'c6-relation-suggestion': { model: true, shell: 'stage', setup: context => seedStageSample(context, { beforeReload: seedKeeperRelation }), run: async context => {
+  'c6-relation-suggestion': { model: true, setup: context => seedStageSample(context, { beforeReload: seedKeeperRelation }), run: async context => {
     const { page, fake, samplePath } = context
     fake.replyCharacterState(relationReply)
     await finalizeChapter(page, 3)
@@ -111,7 +111,7 @@ export const C6_SCENARIOS = {
     return measured
   } },
 
-  'c56-undecided-relation-warning': { model: true, shell: 'stage', setup: context => seedStageSample(context, { beforeReload: seedKeeperInNextChapter }), run: async context => {
+  'c56-undecided-relation-warning': { model: true, setup: context => seedStageSample(context, { beforeReload: seedKeeperInNextChapter }), run: async context => {
     const { page, fake, samplePath } = context
     fake.replyCharacterState(relationReply)
     await finalizeChapter(page, 3)
@@ -138,10 +138,9 @@ export const C6_SCENARIOS = {
     assert.deepEqual(measured.afterAdopt.current, [NEW_RELATION], '采用后当前关系换成新值')
 
     await blueprint.open(page)
-    const started = fake.requests.length
     await blueprint.writeNext(page)
-    for (let waited = 0; fake.requests.length === started && waited < 15_000; waited += 100) await page.waitForTimeout(100)
-    assert.ok(fake.requests.length > started, '没有警告时直接开写')
+    await page.locator('.stage-capsule').filter({ hasText: '第 5 章 · 写稿' }).waitFor({ state: 'visible', timeout: 30_000 })
+    assert.equal(await blueprint.preflight(page).count(), 0, '作者决定之后不再弹一致性预检')
     assert.equal(await page.getByText('还没决定用哪个').count(), 0, '作者决定之后警告消失')
     await context.shoot('c56-2-decided-no-warning')
     return measured

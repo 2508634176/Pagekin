@@ -20,7 +20,7 @@ export type RerankConfig =
 
 interface StoredProfile {
   id: string
-  purposes?: readonly string[]
+  purposes: readonly string[]
   modelName?: string
   baseUrl?: string
   apiKey?: string
@@ -39,7 +39,6 @@ export interface RerankConfigInput {
   autoReuseEmbedding?: boolean
 }
 
-// 参考评估没证明重排能提升写作质量（#632），暂不自动借检索档案重排；正式评估通过后再改为 true。
 const AUTO_REUSE_EMBEDDING = false
 
 const SILICONFLOW = BUILTIN_PRESETS.find(preset => preset.provider === 'siliconflow')!
@@ -53,8 +52,6 @@ function parseUrl(url: string): URL | null {
   }
 }
 
-// 只看 provider 不够：作者可能把硅基流动档案的地址改成了代理、http 或别的端口，Key 不能跟着去那里。
-// URL 会把 https 的 :443 规范成空端口。
 function isSiliconflowEndpoint(embedding: EmbeddingEndpoint): boolean {
   const url = parseUrl(embedding.baseUrl)
   return embedding.provider === SILICONFLOW.provider
@@ -63,12 +60,11 @@ function isSiliconflowEndpoint(embedding: EmbeddingEndpoint): boolean {
     && SILICONFLOW_HOSTS.has(url.hostname)
 }
 
-/** 显式选了重排档案就只用它；否则只有硅基流动检索档案可以把同一端点和 Key 借给重排。 */
 export function resolveRerankConfig({ defaultRerankModelId, models, embedding, autoReuseEmbedding = AUTO_REUSE_EMBEDDING }: RerankConfigInput): RerankConfig {
   if (typeof defaultRerankModelId === 'string' && defaultRerankModelId) {
     const profile = models.find(model => model.id === defaultRerankModelId)
     if (!profile) return { kind: 'none', reason: 'profile-missing' }
-    if (!profile.purposes?.includes('rerank')) return { kind: 'none', reason: 'profile-not-rerank' }
+    if (!profile.purposes.includes('rerank')) return { kind: 'none', reason: 'profile-not-rerank' }
     return {
       kind: 'explicit',
       profileId: profile.id,

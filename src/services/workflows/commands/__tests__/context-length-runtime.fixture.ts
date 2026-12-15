@@ -1,9 +1,11 @@
+import { fixtureArtifact } from '../../../../../test/helpers/generation-outcome'
 import { TerminalProviderFailureError, type GenerationAttemptReceipt, type GenerationTask } from '../../../generation/generation-harness'
 import type { GenerationRuntime } from '../../../generation/generation-runtime'
 import type { WorkflowGenerationRuntimeDependencies } from '../base-command'
 
 function rejectedReceipt(task: GenerationTask): GenerationAttemptReceipt {
   return {
+    visibleArtifact: fixtureArtifact(1, ''),
     ...(task.purpose ? { purpose: task.purpose } : {}),
     model: { id: 'model-1', configurationRevision: 'revision-1', endpointFingerprint: 'endpoint-1' },
     capabilities: {
@@ -32,7 +34,6 @@ function reject(task: GenerationTask): never {
   throw new TerminalProviderFailureError('GENERATION_CONTEXT_LENGTH_EXCEEDED', rejectedReceipt(task))
 }
 
-/** 服务商以上下文超长拒绝 rejects 命中的请求；其余请求交给 base。 */
 export function contextLengthRejectingDependencies(
   base: WorkflowGenerationRuntimeDependencies,
   rejects: (task: GenerationTask) => boolean = () => true,
@@ -42,7 +43,6 @@ export function contextLengthRejectingDependencies(
       const runtime = await base.createRuntime(options, main)
       return {
         execute: operation => runtime.execute(scope => operation({ ...scope, session: {
-          budget: scope.session.budget,
           complete: async (task, executionOptions) => rejects(task) ? reject(task) : scope.session.complete(task, executionOptions),
         } })),
         close: () => runtime.close(),

@@ -1,4 +1,3 @@
-// RD-6 架构阶段与角色名单的实机场景：对应计划 RD-6 的 live lane 1～10、perf 的 arch-timing 与评审视频。
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 
@@ -9,25 +8,12 @@ import * as stage from './pages/stage.mjs'
 import { FAKE_MODEL } from './fake-model.mjs'
 import { seedStageSample, untilGateHolds } from './scenarios.mjs'
 import { STAGE_SAMPLE, stageChapterTitle } from './stage-sample.mjs'
+import { trackOpenedSession, uiSession } from './opened-session.mjs'
 
 const root = page => stage.root(page)
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms))
 const sha = text => createHash('sha256').update(text ?? '').digest('hex').slice(0, 16)
 
-/** 记下界面最近一次打开作品拿到的会话（包一层主进程的 project:open），驱动读库时不必重开作品打断界面。 */
-async function trackOpenedSession(app) {
-  await app.evaluate(({ ipcMain }) => {
-    const handlers = ipcMain._invokeHandlers
-    const original = handlers.get('project:open')
-    handlers.set('project:open', async (event, projectPath, ...rest) => {
-      const result = await original(event, projectPath, ...rest)
-      if (result?.success) globalThis.__driveOpened = { projectId: result.project.id, projectPath, leaseId: result.project.sessionLease }
-      return result
-    })
-  })
-}
-
-/** 从此刻起按通道数主进程收到的 invoke，用来比较打开架构时两边各读了什么。 */
 async function countIpc(app) {
   await app.evaluate(({ ipcMain }) => {
     const counts = {}
@@ -36,12 +22,6 @@ async function countIpc(app) {
       ipcMain._invokeHandlers.set(channel, (...args) => { counts[channel] = (counts[channel] ?? 0) + 1; return handler(...args) })
     }
   })
-}
-
-async function uiSession(app) {
-  const session = await app.evaluate(() => globalThis.__driveOpened)
-  assert.ok(session?.leaseId, '记下了界面打开作品的会话')
-  return session
 }
 
 async function readCore({ app, page, invoke }) {
@@ -54,7 +34,6 @@ async function readRoster({ app, page, invoke }) {
   return invoke(page, 'db:character-roster-read', session.projectPath, session)
 }
 
-/** 在预置的林岚之外再加几位角色（名单提交要带当前修订号）。 */
 async function addCharacters({ page, invoke, path, session }, names) {
   const roster = await invoke(page, 'db:character-roster-read', path, session)
   const blank = { gender: '', age: '', appearance: '', personality: '', abilities: '', motivation: '', relationships: [], arc: '', notes: '' }
@@ -62,31 +41,23 @@ async function addCharacters({ page, invoke, path, session }, names) {
     background: `${name}在旧港住了很多年。` }))
   const committed = await invoke(page, 'db:character-roster-commit', { operationId: randomUUID(), expectedRevision: roster.revision,
     expectedIdentityRevision: roster.identityRevision, schemaVersion: 1, intent: 'manual_edit', entries: [...roster.entries, ...added] }, path, session)
-  assert.equal(committed.success, true, committed.error)
+  assert.equal(committed.success, true, committed.failure?.code)
 }
 
-/**
- * 示例作品「灯塔」，按 clear 清空架构的几节。清空过的作品不等落到第 3 章，等落点定下后从流程脊进架构：
- * 用户决定 B（#394 §6）之后有蓝图与正文的作品打开落在写作位置，之前的版本落在架构，两边都等得到落点。
- * 落在第 4 章时进架构后关掉第 4 章的标签，只剩架构一页，与落在架构的版本截图一致。
- * 会话追踪先挂上，界面重载后打开作品的那次会话就能拿来读库。
- */
-function seedArch({ clear = [], totalChapters, characters = [], core = {} } = {}) {
+export function seedArch({ clear = [], totalChapters, characters = [], core = {} } = {}) {
   return async context => {
     await trackOpenedSession(context.app)
     await seedStageSample(context, { totalChapters, landOnChapter3: clear.length === 0, beforeReload: async ({ page, invoke, path, session }) => {
       if (clear.length > 0 || Object.keys(core).length > 0) {
         const cleared = await invoke(page, 'db:project-core-update', { ...Object.fromEntries(clear.map(key => [key, ''])), ...core }, path, session)
-        assert.equal(cleared.success, true, cleared.error)
+        assert.equal(cleared.success, true, cleared.failure?.code)
       }
       if (characters.length > 0) await addCharacters({ page, invoke, path, session }, characters)
     } })
     if (clear.length === 0) return
     const { page } = context
-    if (await stage.root(page).count() > 0) {
-      await page.getByRole('navigation', { name: '位置' }).waitFor({ state: 'visible', timeout: 20_000 })
-      await stage.stageButton(page, '架构').click()
-    }
+    await page.getByRole('navigation', { name: '位置' }).waitFor({ state: 'visible', timeout: 20_000 })
+    await stage.stageButton(page, '架构').click()
     await architectureSurface(page).waitFor({ state: 'visible', timeout: 20_000 })
     const landingTab = stage.closeTabButton(page, `第 4 章 · ${stageChapterTitle(4)}`)
     if (await landingTab.count() > 0) {
@@ -96,7 +67,6 @@ function seedArch({ clear = [], totalChapters, characters = [], core = {} } = {}
   }
 }
 
-/** 架构页：head 是架构阶段，trunk 是旧的故事架构总览（trunk 架构没齐时打开作品仍落在这里）。 */
 const architectureSurface = page => page.locator('.arch-page').or(page.getByRole('button', { name: 'AI 生成架构' })).first()
 
 async function openArchitecture(page) {
@@ -104,10 +74,6 @@ async function openArchitecture(page) {
   else await arch.waitReady(page)
 }
 
-/**
- * #465：窗口 1024 与 1280 宽（后者另测开着运行侧页）、中英文界面下，角色名单页的导入按钮不超出名单栏，
- * 定位下拉框放得下每个选项，档案首行的输入框文字区至少放得下三个字。截图停在角色名单页，返回实测的宽度。
- */
 async function castFitAt({ page, invoke, reload }, locale, width, sheet) {
   await page.setViewportSize({ width, height: 768 })
   if (locale === 'en-US') {
@@ -136,7 +102,6 @@ async function castFitAt({ page, invoke, reload }, locale, width, sheet) {
       const box = button.getBoundingClientRect()
       return { label: button.textContent, left: Math.round(box.left), right: Math.round(box.right), height: Math.round(box.height) }
     })
-    // 原生下拉框的箭头画在内容区里：同样样式、只含这一个选项、按内容取宽的副本有多宽，选中它时就要多宽才放得下。
     const select = document.querySelector('.cast-select')
     const needed = Object.fromEntries([...select.options].map(option => {
       const probe = select.cloneNode(false)
@@ -168,7 +133,6 @@ async function castFitAt({ page, invoke, reload }, locale, width, sheet) {
   return measured
 }
 
-/** RD-4 的运行侧页在工作流开始后自动打开；trunk 的旧运行面板没有「进行中」分页，调用方改为轮询数据库里的结果。 */
 async function waitForRunDone(page, timeout = 120_000) {
   const opened = await runSheet.tab(page, '进行中').waitFor({ state: 'visible', timeout: 10_000 }).then(() => true, () => false)
   if (opened) await runSheet.waitForRunDone(page, timeout)
@@ -180,7 +144,6 @@ async function badges(page) {
   return result
 }
 
-/** 情节大纲里每一章的二级标题块，按章号取。 */
 function outlineChapters(synopsis) {
   const blocks = {}
   for (const match of synopsis.matchAll(/^## 第(\d+)章：[^\n]*\n[^\n#>]*/gmu)) {
@@ -191,10 +154,6 @@ function outlineChapters(synopsis) {
   return blocks
 }
 
-/**
- * 对比用的文字对比度：普通字号的文字（说明类也算）至少 4.5:1，底色沿祖先叠加求出。
- * 另核对分节卡片的底色来自纸墨令牌 --paper（计算值与令牌的计算值相同）。
- */
 async function archContrastFailures(page) {
   return page.evaluate(() => {
     const parse = value => {
@@ -238,15 +197,21 @@ async function archContrastFailures(page) {
   })
 }
 
-/** 作者写的短世界观（不足 50 字）与只有序章的大纲（#426、#417）。 */
 const SHORT_WORLD = '雾港的钟每晚早响一刻。'
 const PROLOGUE_ONLY = `# 情节大纲
 
 ## 第0章：序章
 ${'守塔人在风暴前夜听见第十三声钟，灯塔从那一夜起熄灭。'.repeat(3)}`
 const seedShortSections = seedArch({ clear: ['worldbuilding', 'synopsis'], totalChapters: 24, core: { worldbuilding: SHORT_WORLD, synopsis: PROLOGUE_ONLY } })
+const AUTHOR_APPENDED = ['## 第6章：作者手写的追兵\n林岚在码头甩开追兵，把账册藏进灯塔。', '## 第7章：作者手写的钟声\n第十三声钟响，守塔人交出钥匙。']
+const AUTHOR_APPENDED_OUTLINE = `# 情节大纲
 
-/** 两个改模型场景共用：生成 1–5 章，续写第 6–to 章时卡在假模型门上，改名保存夹具模型后放行；返回「上一次运行」卡片。 */
+${Array.from({ length: 5 }, (_, index) => `## 第${index + 1}章：旧港${index + 1}\n林岚追查第${index + 1}条线索。`).join('\n\n')}
+
+> 本大纲已覆盖至第 5 章（全书 24 章），其余章节将在后续批次继续生成。
+
+${AUTHOR_APPENDED.join('\n\n')}`
+
 async function stallOutlineBatchAndChangeModel(context, to) {
   const { page, invoke, fake } = context
   await openArchitecture(page)
@@ -266,9 +231,23 @@ async function stallOutlineBatchAndChangeModel(context, to) {
   return runSheet.anyCard(page).filter({ hasText: /^上一次运行/ })
 }
 
+async function openStoppedOutlineDraft({ page, fake }) {
+  fake.replyReview(prompt => prompt.includes('本次只写第 3 章') ? '# 全书情节大纲\n\n## 第一阶段：建置（第1–24章）\n林岚抵达旧港。\n\n## 第二阶段：对抗（第25–90章）\n档案断线。' : null)
+  await openArchitecture(page)
+  await arch.primary(page).click()
+  await arch.selectOnly(page, ['synopsis'])
+  await arch.startGenerate(page)
+  const edit = arch.section(page, 'synopsis').getByRole('button', { name: '编辑恢复稿' })
+  await edit.waitFor({ timeout: 90_000 })
+  if (await runSheet.sheet(page).count() > 0) await page.keyboard.press('Escape')
+  await edit.click()
+  const recovery = page.getByRole('region', { name: '大纲恢复' })
+  await recovery.getByText(/待完成第 3 至 5 章/).waitFor({ timeout: 20_000 })
+  return recovery
+}
+
 export const ARCH_SCENARIOS = {
-  /** 短世界观显示内容、徽标为不完整；只有序章的大纲徽标为待生成，页头只数已确认的两节。 */
-  'arch-short-sections': { model: false, shell: 'stage', setup: seedShortSections, run: async ({ page }) => {
+  'arch-short-sections': { model: false, setup: seedShortSections, run: async ({ page }) => {
     await openArchitecture(page)
     assert.equal(await arch.summary(page, 'worldbuilding').innerText(), SHORT_WORLD)
     assert.deepEqual(await badges(page), { premise: '已确认', characters: '已确认', worldbuilding: '不完整', synopsis: '待生成' })
@@ -276,23 +255,20 @@ export const ARCH_SCENARIOS = {
     assert.match(await arch.page(page).locator('.arch-eyebrow').innerText(), /2 \/ 4 已确认/, '页头只数已确认的节，短内容不算已确认')
     assert.equal(await arch.primary(page).innerText(), '继续生成架构')
   } },
-  /** 只有序章时生成对话框：默认接在序章之后写，起始章跳过第 1 章时说明要从第 1 章开始。 */
-  'arch-prologue-dialog': { model: false, shell: 'stage', setup: seedShortSections, run: async ({ page }) => {
+  'arch-prologue-dialog': { model: false, setup: seedShortSections, run: async ({ page }) => {
     await openArchitecture(page)
     await arch.primary(page).click()
     await arch.dialog(page).waitFor({ state: 'visible' })
-    // 默认勾选与范围在对话框打开后的 effect 里才设好，首帧大纲还显示「将覆盖」：等它变成「续写」再读。
     await arch.mark(page, 'synopsis').filter({ hasText: /^续写$/ }).waitFor()
     assert.equal(await arch.mark(page, 'worldbuilding').innerText(), '将覆盖')
     assert.equal(await arch.dialog(page).locator('.arch-range-effect').innerText(), '接在序章之后写第 1–5 章，序章不动。')
     await arch.dialog(page).getByRole('spinbutton', { name: '本次生成范围的起始章' }).fill('2')
-    assert.equal(await arch.dialog(page).locator('.arch-range-issue').innerText(), '已有大纲只有序章，不能跳到第 2 章开始。请从第 1 章起生成，序章会原样保留。')
+    assert.equal(await arch.dialog(page).locator('.arch-range-issue').innerText(), '大纲只有序章，请从第 1 章生成。序章会保留。')
   }, after: async ({ page }) => {
     await arch.dialog(page).getByRole('button', { name: '取消' }).click()
     await arch.dialog(page).waitFor({ state: 'hidden' })
   } },
-  /** lane 1：trunk 与 head 都从架构页用夹具模型生成前提、世界观与大纲（角色名单已预置），记下四份文档。 */
-  'arch-regression': { model: true, shell: 'stage', setup: seedArch({ clear: ['premise', 'worldbuilding', 'synopsis'] }), run: async context => {
+  'arch-regression': { model: true, setup: seedArch({ clear: ['premise', 'worldbuilding', 'synopsis'] }), run: async context => {
     const { page } = context
     const head = await page.locator('.arch-page').count() > 0
     if (head) {
@@ -319,8 +295,7 @@ export const ARCH_SCENARIOS = {
     return { surface: head ? 'head 架构阶段' : 'trunk 故事架构', hashes: Object.fromEntries(Object.entries(documents).map(([key, value]) => [key, sha(value)])), documents }
   } },
 
-  /** lane 2：两节已确认时主按钮是继续生成架构。 */
-  'arch-partial': { model: false, shell: 'stage', setup: seedArch({ clear: ['worldbuilding', 'synopsis'] }), run: async ({ page }) => {
+  'arch-partial': { model: false, setup: seedArch({ clear: ['worldbuilding', 'synopsis'] }), run: async ({ page }) => {
     await openArchitecture(page)
     assert.equal(await arch.primary(page).count(), 1, '架构页只有一个主按钮')
     assert.equal(await arch.primary(page).innerText(), '继续生成架构')
@@ -330,8 +305,7 @@ export const ARCH_SCENARIOS = {
     assert.equal(await arch.summary(page, 'characters').innerText(), '1 位角色：林岚')
   } },
 
-  /** lane 3：四节都已确认时主按钮是下一步章节蓝图；after 点它进入蓝图。 */
-  'arch-done': { model: false, shell: 'stage', setup: seedArch(), run: async ({ page }) => {
+  'arch-done': { model: false, setup: seedArch(), run: async ({ page }) => {
     await openArchitecture(page)
     assert.equal(await arch.primary(page).innerText(), '下一步：章节蓝图')
     assert.deepEqual(Object.values(await badges(page)), ['已确认', '已确认', '已确认', '已确认'])
@@ -340,8 +314,7 @@ export const ARCH_SCENARIOS = {
     await stage.tab(page, '蓝图').waitFor({ state: 'visible' })
   } },
 
-  /** lane 4：生成架构对话框里，已确认的节勾选为将覆盖、不勾为保留，没有内容的为新生成。 */
-  'arch-confirm': { model: false, shell: 'stage', setup: seedArch({ clear: ['worldbuilding', 'synopsis'] }), run: async ({ page }) => {
+  'arch-confirm': { model: false, setup: seedArch({ clear: ['worldbuilding', 'synopsis'] }), run: async ({ page }) => {
     await openArchitecture(page)
     await arch.primary(page).click()
     await arch.dialog(page).waitFor({ state: 'visible' })
@@ -355,8 +328,7 @@ export const ARCH_SCENARIOS = {
     await arch.dialog(page).waitFor({ state: 'hidden' })
   } },
 
-  /** lane 5：大纲先生成 1～10 章，再从提示条续写到 16 章；停在第 17～24 章的续写对话框，after 生成并核对只追加了缺少的章。 */
-  'arch-resume': { model: true, shell: 'stage', setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async context => {
+  'arch-resume': { model: true, setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async context => {
     const { page } = context
     await openArchitecture(page)
     await arch.primary(page).click()
@@ -378,8 +350,8 @@ export const ARCH_SCENARIOS = {
     assert.equal(await arch.next(page).isDisabled(), true, '下一步置灰')
     assert.match(await arch.page(page).locator('.arch-eyebrow').innerText(), /3 \/ 4 已确认/)
     assert.match(await stage.stageButton(page, '架构').innerText(), /3 \/ 4/, '流程脊与页头同为 3 / 4')
-    const drafts = await runSheet.recovery(page).getByRole('article').locator('.run-card-title').allInnerTexts()
-    assert.deepEqual(drafts.filter(title => title.startsWith('大纲恢复稿')).sort(), ['大纲恢复稿 · 第 11–16 章', '大纲恢复稿 · 第 1–10 章'], '两批恢复稿按范围区分')
+    const { planning } = await context.invoke(page, 'generation:list-recovery', await uiSession(context.app))
+    assert.deepEqual(planning.filter(entry => entry.plotOutlineRecovery), [], '两批都已原样写进正式大纲，运行侧页的可恢复列表不再列大纲恢复稿（#608）')
     context.before16 = (await readCore(context)).synopsis
     assert.deepEqual(Object.keys(outlineChapters(context.before16)).map(Number), Array.from({ length: 16 }, (_, index) => index + 1))
     await outline.getByRole('button', { name: '续写第 17 章起' }).click()
@@ -397,19 +369,32 @@ export const ARCH_SCENARIOS = {
     for (let number = 1; number <= 16; number++) assert.equal(after[number], before[number], `第 ${number} 章没有被改动`)
   } },
 
-  /**
-   * #441 #442：续写第 6–10 章时卡住第 6 章，在设置里把同一个模型条目改名保存（与用户现场相同），放行后第 7 章被拒。
-   * 上一次运行写明是模型设置变了、停在第 7 章、第 6 章在大纲恢复稿里、正式大纲未被改动，有「打开架构页」，界面不出现原始错误码；
-   * 诊断里的 AI 调用记录与真实请求一致（1–5 章与第 6 章）。after 点「打开架构页」，大纲提示只能查看或复制恢复稿，点「从第 6 章重新生成」打开第 6–10 章的对话框，用新模型重新生成到第 10 章。
-   */
-  'arch-model-change': { model: true, shell: 'stage', setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async context => {
+  'arch-author-appended': { model: true, setup: seedArch({ clear: ['synopsis'], totalChapters: 24, core: { synopsis: AUTHOR_APPENDED_OUTLINE } }), run: async context => {
+    const { page } = context
+    await openArchitecture(page)
+    await arch.badge(page, 'synopsis').filter({ hasText: '部分完成 · 7 / 24 章' }).waitFor({ timeout: 30_000 })
+    await arch.section(page, 'synopsis').getByRole('button', { name: '续写第 8 章起' }).click()
+    assert.equal(await arch.dialog(page).getByRole('spinbutton', { name: '本次生成范围的起始章' }).inputValue(), '8')
+    assert.equal(await arch.dialog(page).locator('.arch-range-effect').innerText(), '接在第 7 章之后写第 8–12 章，已有章节不动。')
+    assert.equal(await arch.dialog(page).locator('.arch-range-issue').count(), 0, '不报切开章节或说明对不上')
+    await arch.setRange(page, 8, 9)
+    await arch.startGenerate(page)
+    await waitForRunDone(page)
+    await arch.badge(page, 'synopsis').filter({ hasText: '部分完成 · 9 / 24 章' }).waitFor({ timeout: 30_000 })
+    const synopsis = (await readCore(context)).synopsis
+    for (const entry of AUTHOR_APPENDED) assert.ok(synopsis.includes(entry), '作者手写章逐字保留')
+    outlineChapters(synopsis)
+    assert.deepEqual([...synopsis.matchAll(/^## 第(\d+)章：/gmu)].map(match => Number(match[1])), Array.from({ length: 9 }, (_, index) => index + 1), '章节按正文顺序为 1～9')
+    assert.deepEqual(synopsis.split('\n').filter(line => line.startsWith('> 本大纲已覆盖至')), ['> 本大纲已覆盖至第 9 章（全书 24 章），其余章节将在后续批次继续生成。'])
+    return { coveredTo: 9 }
+  } },
+
+  'arch-model-change': { model: true, setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async context => {
     const { page } = context
     const last = await stallOutlineBatchAndChangeModel(context, 10)
     await last.getByRole('button', { name: '打开架构页' }).waitFor({ state: 'visible', timeout: 60_000 })
     const notice = await last.innerText()
-    assert.match(notice, /生成途中模型设置被修改，这批大纲已在第 7 章停止/)
-    assert.match(notice, /本批已生成的第 6 章保留在「大纲恢复稿」中，只能查看或复制，不能覆盖正式内容/)
-    assert.match(notice, /正式大纲未被改动。请到「架构」页重新生成情节大纲，从第 6 章开始/)
+    assert.match(notice, /模型改过，原大纲没变。写好的在恢复稿，请从第 6 章重来。/)
     assert.doesNotMatch(notice, /GENERATION_SOURCE_CHANGED|Error invoking remote method/, '界面不出现原始错误码')
     assert.equal(await last.getByRole('button', { name: '继续生成情节大纲' }).count(), 0, '不提供必然被拒的断点续写')
     await runSheet.tab(page, '诊断').click()
@@ -427,7 +412,7 @@ export const ARCH_SCENARIOS = {
     const restart = outline.getByRole('button', { name: '从第 6 章重新生成' })
     await restart.waitFor({ state: 'visible', timeout: 10_000 })
     const note = await outline.innerText()
-    assert.match(note, /只能查看或复制。请从第 6 章重新生成情节大纲/)
+    assert.match(note, /只能查看或复制。请从第 6 章重来/)
     assert.doesNotMatch(note, /续写从停下的地方|可编辑并本地保存/, '恢复稿不能写回时不承诺续写或本地保存')
     assert.equal(await outline.getByRole('button', { name: '编辑恢复稿' }).count(), 0)
     await context.shoot('arch-model-change-architecture')
@@ -442,11 +427,7 @@ export const ARCH_SCENARIOS = {
     assert.deepEqual(Object.keys(outlineChapters((await readCore(context)).synopsis)).map(Number), Array.from({ length: 10 }, (_, index) => index + 1))
   } },
 
-  /**
-   * #441 后续与 #453 的 CodeRabbit 意见：同 arch-model-change-last，第 6 章（范围 6–6）生成完、正式保存被拒。
-   * 从架构页点「查看恢复稿」打开的恢复稿与运行侧页的恢复卡，标题都写「第 6 章」，说明不说已经生成完毕，叫作者从第 6 章重新生成。
-   */
-  'rst-outline-last-note': { model: true, shell: 'stage', setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async context => {
+  'rst-outline-last-note': { model: true, setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async context => {
     const { page } = context
     const last = await stallOutlineBatchAndChangeModel(context, 6)
     await last.waitFor({ state: 'visible', timeout: 60_000 })
@@ -454,7 +435,7 @@ export const ARCH_SCENARIOS = {
     await card.waitFor({ state: 'visible', timeout: 10_000 })
     const cardText = await card.innerText()
     assert.match(cardText, /大纲恢复稿 · 第 6 章\n/, '运行侧页恢复卡标题不写「6–6」')
-    assert.match(cardText, /请从第 6 章重新生成情节大纲/)
+    assert.match(cardText, /请从第 6 章重来/)
     assert.doesNotMatch(cardText, /已经生成完毕/)
     const titles = await runSheet.recovery(page).getByRole('article').locator('h3').allInnerTexts()
     assert.deepEqual(titles.filter(title => /大纲恢复稿/.test(title)), ['大纲恢复稿 · 第 6 章'], '已原样写进正式大纲的第 1–5 章不列为可恢复（#464）')
@@ -464,27 +445,20 @@ export const ARCH_SCENARIOS = {
     const tab = stage.tab(page, '大纲恢复稿 · 第 6 章')
     await tab.waitFor({ state: 'visible', timeout: 10_000 })
     const content = stage.root(page).locator('.stage-content')
-    await content.getByText(/请从第 6 章重新生成情节大纲/).waitFor({ state: 'visible', timeout: 10_000 })
+    await content.getByText(/请从第 6 章重来/).waitFor({ state: 'visible', timeout: 10_000 })
     const viewer = await content.innerText()
     assert.doesNotMatch(viewer, /已经生成完毕/, '恢复稿页不说这批已生成完毕')
-    assert.match(viewer, /待完成第 6 章，每章目标/, '恢复稿页顶部的待完成范围只剩一章时写「第 6 章」')
-    assert.doesNotMatch(viewer, /第 6 至 6 章/)
+    assert.doesNotMatch(viewer, /待完成第/, '不能写回的恢复稿页只说从哪一章重新生成，不再列待完成范围')
     return { card: cardText.replace(/\s+/g, ' ').slice(0, 200), viewer: viewer.replace(/\s+/g, ' ').slice(0, 300) }
   } },
 
-  /**
-   * #441 双审计 P2：本批最后一章（第 6 章，范围 6–6）生成期间改模型，候选生成完、正式保存被来源检查拒绝。
-   * 上一次运行不出现原始错误码；架构页的大纲提示只能查看或复制并给「从第 6 章重新生成」，不再退回续写与「编辑恢复稿」。
-   */
-  'arch-model-change-last': { model: true, shell: 'stage', setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async context => {
+  'arch-model-change-last': { model: true, setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async context => {
     const { page } = context
     const last = await stallOutlineBatchAndChangeModel(context, 6)
     await last.waitFor({ state: 'visible', timeout: 60_000 })
     const notice = await last.innerText()
     assert.doesNotMatch(notice, /GENERATION_SOURCE_CHANGED|Error invoking remote method/, '界面不出现原始错误码')
-    assert.match(notice, /本批第 6 章大纲已生成完，但保存前[\s\S]*正式保存被拒绝/)
-    assert.match(notice, /这批大纲保留在「大纲恢复稿」中，只能查看或复制，不能覆盖正式内容/)
-    assert.match(notice, /请到「架构」页重新生成情节大纲，从第 6 章开始/)
+    assert.match(notice, /设定或模型改过，没保存。写好的在恢复稿，请从第 6 章重来。/)
     assert.equal(await last.getByRole('button', { name: '继续生成情节大纲' }).count(), 0, '不提供必然被拒的断点续写')
     await openArchitecture(page)
     await arch.waitReady(page)
@@ -492,7 +466,7 @@ export const ARCH_SCENARIOS = {
     const restart = outline.getByRole('button', { name: '从第 6 章重新生成' })
     await restart.waitFor({ state: 'visible', timeout: 10_000 })
     const note = await outline.innerText()
-    assert.match(note, /只能查看或复制。请从第 6 章重新生成情节大纲/)
+    assert.match(note, /只能查看或复制。请从第 6 章重来/)
     assert.doesNotMatch(note, /续写从停下的地方|可编辑并本地保存|已经生成完毕/, '正式保存被拒时不承诺续写，也不说这批已生成完毕')
     assert.equal(await outline.getByRole('button', { name: '编辑恢复稿' }).count(), 0)
     assert.deepEqual(Object.keys(outlineChapters((await readCore(context)).synopsis)).map(Number), [1, 2, 3, 4, 5], '正式大纲仍停在第 5 章')
@@ -509,11 +483,7 @@ export const ARCH_SCENARIOS = {
     assert.deepEqual(Object.keys(outlineChapters((await readCore(context)).synopsis)).map(Number), Array.from({ length: 6 }, (_, index) => index + 1))
   } },
 
-  /**
-   * 修复第 2 轮补的 lane：真实主进程下大纲分批写到 16 / 24 章后重写第 1–5 章，对话框标「将覆盖第 1–5 章」并能提交；
-   * after 生成并核对第 6 章起的正文逐字不变，大纲仍是部分完成 16 / 24，页头、流程脊同为 3 / 4。
-   */
-  'arch-rewrite': { model: true, shell: 'stage', setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async context => {
+  'arch-rewrite': { model: true, setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async context => {
     const { page } = context
     await openArchitecture(page)
     await arch.primary(page).click()
@@ -527,12 +497,11 @@ export const ARCH_SCENARIOS = {
     await arch.startGenerate(page)
     await waitForRunDone(page)
     await arch.badge(page, 'synopsis').filter({ hasText: '部分完成 · 16 / 24 章' }).waitFor({ timeout: 30_000 })
-    // 夹具模型每章的输出固定不变，先把第 1–5 章改成作者的旧稿，重写后才看得出被替换。
     const generated = (await readCore(context)).synopsis
     context.before = generated.replace(/^(## 第[1-5]章：[^\n]*\n[^\n]*)/gmu, '$1（作者旧稿）')
     const session = await uiSession(context.app)
     const saved = await context.invoke(page, 'db:project-core-update', { synopsis: context.before }, session.projectPath, session)
-    assert.equal(saved.success, true, saved.error)
+    assert.equal(saved.success, true, saved.failure?.code)
     await root(page).getByRole('button', { name: '架构的更多操作' }).click()
     await page.getByRole('menuitem', { name: '刷新状态' }).click()
     await arch.badge(page, 'synopsis').filter({ hasText: '部分完成 · 16 / 24 章' }).waitFor({ timeout: 30_000 })
@@ -570,30 +539,7 @@ export const ARCH_SCENARIOS = {
     assert.equal(await arch.primary(page).innerText(), '继续生成架构')
   } },
 
-  /** 旧外壳（发布默认外壳）侧栏：大纲分批写到 16 / 24 章仍算已生成，行内有清空按钮、右键可清空；名字与新外壳相同。 */
-  'arch-legacy-sidebar': { model: false, shell: 'writer', setup: context => seedStageSample(context, { totalChapters: 24, beforeReload: async ({ page, invoke, path, session }) => {
-    const body = Array.from({ length: 16 }, (_, index) => `## 第${index + 1}章：灯下第${index + 1}夜\n林岚在第${index + 1}夜核对雾钟与潮位。`).join('\n\n')
-    const synopsis = `# 情节大纲\n\n${body}\n\n> 本大纲已覆盖至第 16 章（全书 24 章），其余章节将在后续批次继续生成。`
-    const saved = await invoke(page, 'db:project-core-update', { synopsis }, path, session)
-    assert.equal(saved.success, true, saved.error)
-  } }), run: async ({ page }) => {
-    const tree = page.locator('.tree-item')
-    await tree.filter({ hasText: /^故事架构/ }).filter({ hasText: '4/4' }).waitFor({ timeout: 20_000 })
-    const outline = tree.filter({ hasText: /^情节大纲/ })
-    assert.doesNotMatch(await outline.innerText(), /待生成/, '分批大纲不显示待生成')
-    assert.equal(await outline.getByRole('button').count(), 1, '行内有清空按钮')
-    const names = await tree.allInnerTexts()
-    assert.ok(names.some(name => name.startsWith('角色名单')), '侧栏写角色名单')
-    assert.ok(!names.some(name => name.includes('角色图谱')), '侧栏没有角色图谱')
-    await outline.click({ button: 'right' })
-    const clear = page.getByRole('button', { name: '清空情节大纲' }).or(page.getByText('清空情节大纲', { exact: true })).first()
-    await clear.waitFor({ state: 'visible' })
-    assert.equal(await clear.isDisabled(), false, '右键清空可用')
-    return { sidebar: names.slice(0, 8) }
-  } },
-
-  /** 英文界面一次：四节名字、名单菜单、名单全文标签与视图头、横幅、名单底栏单复数都与中文同一套说法。 */
-  'arch-names-en': { model: false, shell: 'stage', setup: seedArch(), run: async ({ page, invoke, reload }) => {
+  'arch-names-en': { model: false, setup: seedArch(), run: async ({ page, invoke, reload }) => {
     assert.equal((await invoke(page, 'config:set', { locale: 'en-US' })).success, true)
     await reload()
     await stage.openFromLibraryEn(page, '灯塔')
@@ -615,10 +561,102 @@ export const ARCH_SCENARIOS = {
   } },
 
   ...Object.fromEntries(['zh-CN', 'en-US'].flatMap(locale => [[1024, false], [1280, false], [1280, true]].map(([width, sheet]) =>
-    [`cast-fit-${locale === 'en-US' ? 'en' : 'zh'}-${width}${sheet ? '-sheet' : ''}`, { model: false, shell: 'stage', setup: seedArch(), run: context => castFitAt(context, locale, width, sheet) }]))),
+    [`cast-fit-${locale === 'en-US' ? 'en' : 'zh'}-${width}${sheet ? '-sheet' : ''}`, { model: false, setup: seedArch(), run: context => castFitAt(context, locale, width, sheet) }]))),
 
-  /** lane 6：清空此节出现危险确认；after 取消，界面与数据库里的世界观都没变。 */
-  'arch-clear': { model: false, shell: 'stage', setup: seedArch(), run: async context => {
+  'orui-outline-recovery': { model: true, setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async context => {
+    const { page } = context
+    const recovery = await openStoppedOutlineDraft(context)
+    const stopped = await recovery.innerText()
+    assert.match(stopped, /第 1–2 章已写好，第 3 章没写成/)
+    assert.match(stopped, /保存后可继续生成。待完成第 3 至 5 章/)
+    assert.match(stopped, /第 3 章那次的回复在「原始候选」里/)
+    assert.doesNotMatch(stopped, /删掉/)
+    assert.doesNotMatch(await recovery.locator('.cm-content').innerText(), /全书情节大纲/, '第 3 章的回复不在正文里')
+    assert.equal(await recovery.getByLabel('保存到第几章').inputValue(), '2')
+    assert.deepEqual(await recovery.locator('.pi-btn--primary').allInnerTexts(), ['保存恢复大纲'])
+    assert.equal(await recovery.getByRole('button', { name: '继续生成缺少的章节' }).isEnabled(), false)
+    await context.shoot('orui-outline-recovery-stopped')
+    await runSheet.openFromPalette(page)
+    await context.shoot('orui-outline-recovery-sheet')
+    await page.keyboard.press('Escape')
+    await runSheet.sheet(page).waitFor({ state: 'hidden' })
+    await recovery.locator('summary').click()
+    assert.match(await recovery.locator('details pre').innerText(), /^# 全书情节大纲/, '原始候选里是第 3 章的回复')
+    await context.shoot('orui-outline-recovery-original')
+    await recovery.locator('summary').click()
+    await recovery.getByRole('button', { name: '保存恢复大纲' }).click()
+    await recovery.getByText('本次恢复已保存，后续修改仅供复制。').waitFor({ timeout: 20_000 })
+    assert.deepEqual(Object.keys(outlineChapters((await readCore(context)).synopsis)).map(Number), [1, 2], '正式大纲写进了第 1、2 章')
+    assert.equal(await recovery.getByRole('button', { name: '保存恢复大纲' }).isEnabled(), false)
+    assert.equal(await recovery.getByLabel('保存到第几章').isEnabled(), false)
+    assert.deepEqual(await recovery.locator('.pi-btn--primary').allInnerTexts(), ['继续生成缺少的章节'])
+    assert.match(await recovery.innerText(), /待完成第 3 至 5 章/)
+    await context.shoot('orui-outline-recovery-saved')
+  } },
+  'orui-outline-recovery-continue': { model: true, setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async context => {
+    const { page, fake } = context
+    const recovery = await openStoppedOutlineDraft(context)
+    await recovery.getByRole('button', { name: '保存恢复大纲' }).click()
+    await recovery.getByText('本次恢复已保存，后续修改仅供复制。').waitFor({ timeout: 20_000 })
+    fake.replyReview(null)
+    await recovery.getByRole('button', { name: '继续生成缺少的章节' }).click()
+    await waitForRunDone(page)
+    const chapters = Object.keys(outlineChapters((await readCore(context)).synopsis)).map(Number)
+    assert.deepEqual(chapters, [1, 2, 3, 4, 5], '正式大纲写满第 1–5 章')
+    if (await runSheet.sheet(page).count() > 0) await page.keyboard.press('Escape')
+    await openArchitecture(page)
+    await arch.waitReady(page)
+    await context.shoot('orui-outline-recovery-continue')
+    return { chapters }
+  } },
+  'orui-outline-recovery-save-rejected': { model: true, setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async context => {
+    const recovery = await openStoppedOutlineDraft(context)
+    await recovery.getByLabel('保存到第几章').fill('3')
+    await recovery.getByRole('button', { name: '保存恢复大纲' }).click()
+    await recovery.getByText('请选到最后写完的章', { exact: false }).waitFor({ timeout: 20_000 })
+    await context.shoot('orui-outline-recovery-save-rejected')
+  } },
+  'orui-outline-recovery-blocked': { model: true, setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async context => {
+    const { page, invoke } = context
+    const recovery = await openStoppedOutlineDraft(context)
+    assert.equal((await invoke(page, 'llm:save-model', { ...FAKE_MODEL, modelName: 'gpt-4.1-mini' })).success, true)
+    await recovery.getByRole('button', { name: '重新读取恢复状态' }).click()
+    await recovery.getByText('不能保存，也不能继续生成').waitFor({ timeout: 20_000 })
+    assert.match(await recovery.innerText(), /请从第 1 章重来/)
+    assert.equal(await recovery.getByRole('button', { name: '保存恢复大纲' }).isEnabled(), false)
+    assert.equal(await recovery.getByRole('button', { name: '继续生成缺少的章节' }).isEnabled(), false)
+    assert.equal(await recovery.locator('.pi-btn--primary').count(), 0)
+    await context.shoot('orui-outline-recovery-blocked-page')
+    await runSheet.openFromPalette(page)
+    const card = runSheet.recovery(page).getByRole('article').filter({ hasText: /大纲恢复稿 · 第 1–5 章/ })
+    await card.waitFor({ state: 'visible', timeout: 10_000 })
+    const cardText = await card.innerText()
+    assert.match(cardText, /请从第 1 章重来/)
+    assert.doesNotMatch(cardText, /缺第/, '恢复卡不再同时写「缺第 3–5 章」')
+    await context.shoot('orui-outline-recovery-blocked-sheet')
+    return { cardText }
+  } },
+  'orui-outline-recovery-en': { model: true, setup: seedArch({ clear: ['synopsis'], totalChapters: 24 }), run: async context => {
+    const { page } = context
+    await openStoppedOutlineDraft(context)
+    await runSheet.openFromPalette(page)
+    await stage.openSettings(page)
+    await stage.showSettingsPage(page, '外观')
+    await page.getByLabel('界面语言').selectOption('en-US')
+    await page.keyboard.press('Escape')
+    await page.getByRole('navigation', { name: 'Settings sections' }).waitFor({ state: 'detached' })
+    const recovery = page.getByRole('region', { name: 'Outline recovery' })
+    await recovery.getByText('Chapters 1–2 are written; chapter 3 is not').waitFor({ timeout: 20_000 })
+    assert.doesNotMatch(await recovery.locator('header').innerText() + await recovery.getByRole('status').innerText(), /\p{Script=Han}/u)
+    const overflow = await recovery.evaluate(element => element.scrollWidth - element.clientWidth)
+    assert.equal(overflow, 0, '侧页并排时恢复稿页不横向溢出')
+    await context.shoot('orui-outline-recovery-en-sheet')
+    await runSheet.sheet(page).getByRole('button', { name: 'Close run sheet' }).click()
+    await runSheet.sheet(page).waitFor({ state: 'hidden' })
+    await context.shoot('orui-outline-recovery-en')
+  } },
+
+  'arch-clear': { model: false, setup: seedArch(), run: async context => {
     const { page } = context
     await openArchitecture(page)
     context.worldSummary = await arch.summary(page, 'worldbuilding').innerText()
@@ -637,8 +675,7 @@ export const ARCH_SCENARIOS = {
     assert.equal((await readCore(context)).worldbuilding, STAGE_SAMPLE.core.worldbuilding, '取消后世界观没有写入')
   } },
 
-  /** lane 9 补充：导入角色卡对话框与外发确认都是纸墨对话框（同一个对话框的两步），底色来自令牌。停在外发确认一步。 */
-  'arch-import-dialog': { model: true, shell: 'stage', setup: seedArch(), run: async ({ page }) => {
+  'arch-import-dialog': { model: true, setup: seedArch(), run: async ({ page }) => {
     await openArchitecture(page)
     await arch.openCast(page)
     await page.getByRole('button', { name: '粘贴 / 导入角色卡' }).first().click()
@@ -665,8 +702,7 @@ export const ARCH_SCENARIOS = {
     await page.getByRole('dialog').waitFor({ state: 'hidden' })
   } },
 
-  /** lane 7：在角色名单里新建「守塔人」并按 Ctrl S 保存：名单、名单全文投影与架构页的角色名单一节同步。 */
-  'arch-cast-save': { model: false, shell: 'stage', setup: seedArch(), run: async context => {
+  'arch-cast-save': { model: false, setup: seedArch(), run: async context => {
     const { page } = context
     await openArchitecture(page)
     await arch.openCast(page)
@@ -692,8 +728,7 @@ export const ARCH_SCENARIOS = {
     await arch.castRoster(page).waitFor({ state: 'visible' })
   } },
 
-  /** lane 8：关系图谱可缩放、可拖拽，点节点打开档案。 */
-  'arch-graph': { model: false, shell: 'stage', setup: seedArch({ characters: ['守塔人', '沈砚', '何婆婆'] }), run: async context => {
+  'arch-graph': { model: false, setup: seedArch({ characters: ['守塔人', '沈砚', '何婆婆'] }), run: async context => {
     const { page } = context
     await openArchitecture(page)
     await arch.openCast(page)
@@ -725,8 +760,7 @@ export const ARCH_SCENARIOS = {
     assert.ok(['林岚', '守塔人', '沈砚', '何婆婆'].includes(await arch.profileName(page).innerText()), '点中心节点打开了档案')
   } },
 
-  /** lane 9：从角色名单导入两张角色卡，在运行侧页确认后守塔人出现在名单、林岚仍只有一个。 */
-  'arch-cards': { model: true, shell: 'stage', setup: seedArch(), run: async ({ page, fake }) => {
+  'arch-cards': { model: true, setup: seedArch(), run: async ({ page, fake }) => {
     fake.replyCharacterCards()
     await openArchitecture(page)
     await arch.openCast(page)
@@ -744,19 +778,14 @@ export const ARCH_SCENARIOS = {
     assert.equal(await arch.castRoster(page).locator('.cast-row-name').filter({ hasText: /^林岚$/ }).count(), 1, '林岚对应已有角色，没有多出一个')
   } },
 
-  /** lane 10：深色主题下的架构页（含一条大纲提示条）：文字对比度达标，卡片底色来自纸墨令牌。用 --theme dark 跑。 */
-  'arch-dark': { model: false, shell: 'stage', setup: seedArch({ clear: ['worldbuilding'] }), run: async ({ page }) => {
+  'arch-dark': { model: false, requires: { theme: 'dark' }, setup: seedArch({ clear: ['worldbuilding'] }), run: async ({ page }) => {
     assert.equal(await stage.root(page).getAttribute('data-theme'), 'dark', '用 --theme dark 跑；浅色下这条 lane 测不到深色')
     await openArchitecture(page)
     assert.deepEqual(await archContrastFailures(page), [], '对比度不足或底色不是令牌')
     return { theme: await stage.root(page).getAttribute('data-theme') }
   } },
 
-  /**
-   * perf：从点流程脊「架构」到四节可交互的毫秒数（trunk 是旧故事架构标签，head 是架构阶段）：openMs 按动画帧轮询，openDomMs 是 DOM 达到就绪的时刻，
-   * 以及 200 位角色时角色列表滚动的帧率（两边都是第 1 页 50 位）。两边都用新外壳跑。
-   */
-  'arch-timing': { model: false, shell: 'stage', setup: seedArch({ characters: Array.from({ length: 199 }, (_, index) => `角色${String(index + 2).padStart(3, '0')}`) }), run: async ({ page, app }) => {
+  'arch-timing': { model: false, setup: seedArch({ characters: Array.from({ length: 199 }, (_, index) => `角色${String(index + 2).padStart(3, '0')}`) }), run: async ({ page, app }) => {
     await countIpc(app)
     const target = stage.stageButton(page, '架构')
     const handle = await target.elementHandle()
@@ -772,7 +801,6 @@ export const ARCH_SCENARIOS = {
           return /4\/4\s*已生成/.test(content.textContent ?? '') && !content.querySelector('.animate-spin')
         }
         const mounted = () => Boolean(document.querySelector('.stage-content .arch-page') || /故事架构/.test(document.querySelector('.stage-content')?.textContent ?? ''))
-        // 屏幕外窗口被系统判为遮挡时 rAF 会被节流，没有画面变化就迟迟不出帧；另用 MutationObserver 记下 DOM 达到就绪的准确时刻。
         new MutationObserver(() => {
           if (clickedAt !== null && window.__driveArchDomMs === undefined && ready()) window.__driveArchDomMs = Math.round(performance.now() - clickedAt)
         }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true })
@@ -812,8 +840,7 @@ export const ARCH_SCENARIOS = {
     return { surface: await page.locator('.arch-page, .cast-page').count() > 0 ? 'head' : 'trunk', openMs, scrollFps: Math.round((frames.length - 1) / seconds * 10) / 10, rowsOnPage: rows, openDomMs, mountMs, ipcDuringOpen }
   } },
 
-  /** 评审视频：架构四节与主按钮、生成对话框的覆盖与保留、大纲提示条、清空此节的危险确认、角色名单保存与关系图谱。配 --video。 */
-  'arch-tour': { model: false, shell: 'stage', setup: seedArch({ clear: ['worldbuilding'], characters: ['守塔人', '沈砚'] }), run: async ({ page }) => {
+  'arch-tour': { model: false, setup: seedArch({ clear: ['worldbuilding'], characters: ['守塔人', '沈砚'] }), run: async ({ page }) => {
     await openArchitecture(page)
     await pause(7000)
     await arch.primary(page).click()

@@ -20,9 +20,11 @@ import {
 } from '../../shared/import-run'
 import type { StepCallbacks } from '../../stores/workflow-store'
 import type { FinalizedDraftImportDraftReceipt, FinalizedDraftImportReceipt } from '../../shared/finalized-draft-import'
-import { appErrorMessage, errorCodeOf, importGenerationStopMessage } from '../../i18n/app-errors'
+import { authorError, catalogNote, errorCodeOf, importFailureRecordOf, importStopFailure, reasonOf } from '../../i18n/app-errors'
 import { localize } from '../../i18n/core'
+import type { MessageKey } from '../../i18n/messages/en-US'
 import type { ErrorDisplayLocale } from '../../i18n/types'
+import { note, type AuthorError, type NoteParams, type WireFailure } from '../../shared/failure'
 import { isWorkflowCancellation, WorkflowCancelledError } from './workflow-cancellation'
 
 export const IMPORT_CHAPTER_PAGE_SIZE = 100
@@ -44,7 +46,6 @@ interface ImportRunExecutionState {
 export type ImportRunGeneratedEffectCommitter<T> = (payload: unknown) => Promise<T>
 
 export interface ImportRunOrchestratorDependencies {
-  /** 查报错目录用的界面语言，取自工作流上下文；运行记录里的语言仍是 run.locale。 */
   interfaceLocale: ErrorDisplayLocale
   getRun: (runId: string) => Promise<ImportRunSnapshot | null>
   startOrResume: (runId: string, owner: string) => Promise<ImportRunStartResult>
@@ -114,8 +115,7 @@ export interface ImportRunOrchestratorDependencies {
     draft: FinalizedDraftImportDraftReceipt,
     run: ImportRunSnapshot,
   ) => Promise<void>
-  /** 作者原稿蓝图补空：当前已有蓝图的章号。 */
-  listBlueprintChapterNumbers?: () => Promise<ReadonlySet<number>>
+  listBlueprintChapterNumbers: () => Promise<ReadonlySet<number>>
   isAuthorDraftReplaced: (draft: FinalizedDraftImportDraftReceipt) => Promise<boolean>
   refresh: (run: ImportRunSnapshot) => Promise<void>
   completeBatch: (
@@ -130,7 +130,7 @@ export interface ImportRunOrchestratorDependencies {
     nextStage: ImportRunStage,
     execution: ImportRunExecutionLease,
   ) => Promise<ImportRunSnapshot>
-  fail: (runId: string, stage: ImportRunStage, error: string, execution: ImportRunExecutionLease) => Promise<ImportRunSnapshot>
+  fail: (runId: string, stage: ImportRunStage, failure: WireFailure, execution: ImportRunExecutionLease) => Promise<ImportRunSnapshot>
   cancelAtBoundary: (runId: string, execution: ImportRunExecutionLease) => Promise<ImportRunSnapshot>
   complete: (runId: string, execution: ImportRunExecutionLease) => Promise<ImportRunSnapshot>
 }
@@ -146,9 +146,9 @@ function nextStage(run: ImportStagePlanRun, stage: ImportRunStage): ImportRunSta
   return importStagesFor(run)[stageIndex(run, stage) + 1]!
 }
 
-function requiredAuthorDependency<T>(value: T | undefined, name: string): T {
-  // i18n-exempt: 生产依赖（import-workflow.ts 的 productionDependencies）总会提供作者原稿的四个依赖，缺了是接线错误
-  if (!value) throw new Error(`Author-manuscript import dependency is unavailable: ${name}.`)
+function requiredDependency<T>(value: T | undefined, name: string): T {
+  // i18n-exempt: 生产依赖（import-workflow.ts 的 productionDependencies）总会提供这些可选依赖，缺了是接线错误
+  if (!value) throw new Error(`Import dependency is unavailable: ${name}.`)
   return value
 }
 
@@ -156,20 +156,17 @@ function cancellationRequested(context: ImportRunExecutionContext): boolean {
   return context.cancelled || context.cancelRequested === true
 }
 
-/** 取消在安全边界生效：这句进运行卡片的步骤详情与日志，按导入运行的语言写。 */
 function stopIfCancelled(context: ImportRunExecutionContext, locale: ImportRunLocale): void {
   if (cancellationRequested(context)) {
-    throw new WorkflowCancelledError(localize(locale, '导入已取消，停在了已保存的进度处。', 'Import cancelled at a safe boundary.'), true)
+    const notice = note('导入已取消，停在了已保存的进度处。', 'Import cancelled at a safe boundary.', 'インポートをキャンセルしました。保存済みの進捗は残っています。')
+    throw new WorkflowCancelledError(localize(locale, '导入已取消，停在了已保存的进度处。', 'Import cancelled at a safe boundary.'), notice)
   }
 }
 
-/** 收据或检查点与持久化记录对不上：作者照做不了什么，只能从导入对话框继续或重新导入，说明里留下是哪一项。 */
-export function importRecordError(locale: ImportRunLocale, zhCNText: string, enUSText: string): Error {
-  return new Error(localize(
-    locale,
-    `${zhCNText}请在导入对话框里继续这次导入；如果仍然出现，请重新导入并把这段说明反馈给我们。`,
-    `${enUSText} Resume the import from the import dialog; if this keeps happening, start the import again and send us this message.`,
-  ))
+export type ImportRecordKey = Extract<MessageKey, `error.importRecord${string}`>
+
+export function importRecordError(locale: ErrorDisplayLocale, key: ImportRecordKey, params?: NoteParams): AuthorError {
+  return authorError(locale, { note: catalogNote(key, params) })
 }
 
 function splitContiguousBatches(
@@ -216,8 +213,7 @@ export class ImportRunOrchestrator {
         try {
           const renewed = await this.dependencies.renewExecution(run.id, execution.current)
           if (renewed.owner !== initialAuthority.owner || renewed.epoch !== initialAuthority.epoch) {
-            // 续租拿回的执行身份变了，与主进程判定的执行代号过期是同一件事，用同一句说明。
-            throw new Error(appErrorMessage(this.dependencies.interfaceLocale, 'IMPORT_RUN_EXECUTION_STALE'))
+            throw authorError(this.dependencies.interfaceLocale, { code: 'IMPORT_RUN_EXECUTION_STALE' })
           }
           execution.current = renewed
           return execution.current
@@ -320,7 +316,6 @@ export class ImportRunOrchestrator {
       }
     } catch (error) {
       if (execution.lost) throw error
-      // 只有取消本身造成的中止才在边界记为取消；取消请求之后的真实错误照常记失败。
       if (cancellationRequested(context) && isWorkflowCancellation(error)) {
         await context.cancellationRequest?.catch(() => undefined)
         try {
@@ -335,20 +330,13 @@ export class ImportRunOrchestrator {
         }
         stopIfCancelled(context, run.locale)
       } else {
-        // 生成开始或发送前就被预算、阻断拒绝时报错只有裸码，在这里换成导入的说明，存进运行并抛出同一句；码只进诊断日志。
-        // 只改写生成阶段（global、style、blueprints）：非生成阶段抛出的码保留原报错。
         const code = IMPORT_GENERATION_STAGES.has(requestedStage) ? errorCodeOf(error instanceof Error ? error.message : error) : undefined
-        const stopped = code && importGenerationStopMessage(this.dependencies.interfaceLocale, code, false, run.purpose)
+        const stopped = code ? importStopFailure(code, false, run.purpose) : undefined
         if (stopped) callbacks.log(localize(run.locale, `导入停止原因：${code}`, `Import stop reason: ${code}`))
-        const failure = stopped ? new Error(stopped) : error
+        const failure = stopped ? authorError(this.dependencies.interfaceLocale, stopped) : error
         try {
           execution.current = await this.dependencies.renewExecution(runId, execution.current)
-          await this.dependencies.fail(
-            runId,
-            requestedStage,
-            failure instanceof Error ? failure.message : String(failure),
-            execution.current,
-          )
+          await this.dependencies.fail(runId, requestedStage, importFailureRecordOf(reasonOf(failure)), execution.current)
         } catch (leaseError) {
           execution.lost = leaseError
           throw failure
@@ -445,25 +433,30 @@ export class ImportRunOrchestrator {
       )
       return { run: committed.run, execution: execution.current }
     }
-    const keptAlive = await this.withLeaseHeartbeat(run, execution, lease => generate(async payload => {
-      execution.current = await lease.renew()
-      await this.dependencies.prepareEffectReceipt({
-        runId: run.id, stage, batchId, effectKey, kind, payload,
-      }, execution.current)
-      execution.current = await lease.renew()
-      const committed = await this.dependencies.commitEffectReceipt(
-        run.id, stage, batchId, execution.current,
-      )
-      run = committed.run
-      return committed.receipt.effectReceipt
-    }))
+    const keptAlive = await this.withLeaseHeartbeat(run, execution, lease => {
+      const commit: ImportRunGeneratedEffectCommitter<unknown> = async payload => {
+        execution.current = await lease.renew()
+        await this.dependencies.prepareEffectReceipt({
+          runId: run.id, stage, batchId, effectKey, kind, payload,
+        }, execution.current)
+        execution.current = await lease.renew()
+        const committed = await this.dependencies.commitEffectReceipt(
+          run.id, stage, batchId, execution.current,
+        )
+        run = committed.run
+        return committed.receipt.effectReceipt
+      }
+      return generate(commit).catch((error: unknown) => {
+        if (errorCodeOf(error) !== 'GENERATION_MODEL_MISSING') throw error
+        return generate(commit)
+      })
+    })
     execution.current = keptAlive.execution
     const committedReceipt = await this.dependencies.getEffectReceipt(run.id, stage, batchId)
     if (!committedReceipt || committedReceipt.state !== 'committed') {
       throw importRecordError(
-        run.locale,
-        '这一步生成的结果没有保存下来。',
-        'The result generated in this step was not saved.',
+        this.dependencies.interfaceLocale,
+        'error.importRecordStepUnsaved',
       )
     }
     return { run, execution: execution.current }
@@ -478,9 +471,8 @@ export class ImportRunOrchestrator {
     const existing = await this.dependencies.getEffectReceipt(run.id, stage, batchId)
     if (!existing) {
       throw importRecordError(
-        run.locale,
-        '已完成的导入批次缺少保存记录，无法按原结果恢复。',
-        'A completed import batch is missing its saved record, so its result cannot be restored.',
+        this.dependencies.interfaceLocale,
+        'error.importRecordBatchMissing',
       )
     }
     execution.current = await this.dependencies.renewExecution(run.id, execution.current)
@@ -534,20 +526,11 @@ export class ImportRunOrchestrator {
     await this.dependencies.advanceStage(run.id, 'style', nextStage(run, 'style'), execution.current)
   }
 
-  /** 作者原稿只为还没有蓝图的章反推；参考小说每章都反推。 */
-  private async blueprintChapterFilter(run: ImportRunSnapshot): Promise<(chapter: ImportRunChapterSnapshot) => boolean> {
-    if (run.purpose === 'reference') return () => true
-    const existing = await requiredAuthorDependency(
-      this.dependencies.listBlueprintChapterNumbers,
-      'listBlueprintChapterNumbers',
-    )()
+  private async blueprintChapterFilter(): Promise<(chapter: ImportRunChapterSnapshot) => boolean> {
+    const existing = await this.dependencies.listBlueprintChapterNumbers()
     return chapter => !existing.has(chapter.number)
   }
 
-  /**
-   * 续跑时先按原检查点重放已提交的批次，再对没被它们覆盖的章分批。
-   * 蓝图集合在两次运行之间可能变了，重新分批会和旧检查点重叠。
-   */
   private async executeBlueprints(run: ImportRunSnapshot, execution: ImportRunExecutionState, context: ImportRunExecutionContext, callbacks: StepCallbacks) {
     const committed = (run.completedBatches.blueprints ?? []).flatMap(checkpoint => {
       const range = parseImportRunChapterBatchCheckpointId(checkpoint)
@@ -562,7 +545,7 @@ export class ImportRunOrchestrator {
       callbacks.setProgress(Math.min(99, Math.round((visited / run.totalChapters) * 100)))
       stopIfCancelled(context, run.locale)
     }
-    const needsBlueprint = await this.blueprintChapterFilter(run)
+    const needsBlueprint = await this.blueprintChapterFilter()
     const uncommitted = (chapter: ImportRunChapterSnapshot) => !committed
       .some(({ range }) => range.startChapter <= chapter.number && chapter.number <= range.endChapter)
     let after = 0
@@ -603,7 +586,7 @@ export class ImportRunOrchestrator {
     let run = initialRun
     if (!run.completedBatches['author-commit']?.includes('done')) {
       stopIfCancelled(context, run.locale)
-      const commitAuthorManuscript = requiredAuthorDependency(
+      const commitAuthorManuscript = requiredDependency(
         this.dependencies.commitAuthorManuscript,
         'commitAuthorManuscript',
       )
@@ -634,19 +617,18 @@ export class ImportRunOrchestrator {
     stage: 'author-publish' | 'author-postprocess',
   ): Promise<void> {
     let run = initialRun
-    const getReceipt = requiredAuthorDependency(
+    const getReceipt = requiredDependency(
       this.dependencies.getAuthorCommitReceipt,
       'getAuthorCommitReceipt',
     )
     const projectChapter = stage === 'author-publish'
-      ? requiredAuthorDependency(this.dependencies.publishAuthorChapter, 'publishAuthorChapter')
-      : requiredAuthorDependency(this.dependencies.postprocessAuthorChapter, 'postprocessAuthorChapter')
+      ? requiredDependency(this.dependencies.publishAuthorChapter, 'publishAuthorChapter')
+      : requiredDependency(this.dependencies.postprocessAuthorChapter, 'postprocessAuthorChapter')
     const receipt = await getReceipt(run.id)
     if (!receipt) {
       throw importRecordError(
-        run.locale,
-        '读不到已保存的作者原稿记录。',
-        'The saved author-manuscript record could not be read.',
+        this.dependencies.interfaceLocale,
+        'error.importRecordAuthorUnreadable',
       )
     }
     const draftsByChapter = new Map(receipt.drafts.map(draft => [draft.chapterNumber, draft]))
@@ -661,9 +643,8 @@ export class ImportRunOrchestrator {
           const draft = draftsByChapter.get(chapter.number)
           if (!draft) {
             throw importRecordError(
-              run.locale,
-              `已保存的作者原稿记录里缺少第 ${chapter.number} 章。`,
-              `The saved author-manuscript record is missing Chapter ${chapter.number}.`,
+              this.dependencies.interfaceLocale,
+              'error.importRecordAuthorChapterMissing', { number: chapter.number },
             )
           }
           execution.current = await this.dependencies.renewExecution(run.id, execution.current)

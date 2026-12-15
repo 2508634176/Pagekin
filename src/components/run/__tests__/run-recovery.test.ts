@@ -132,9 +132,15 @@ describe('审稿与修稿中断', () => {
   })
 
   it('来源变化且未保存时只能复制', () => {
-    const entry = review({ sourceStatus: 'conflict' })
+    const entry = review({ sourceStatus: 'conflict', context: { version: 2, operation: 'review-chapter', source: { chapterNumber: 3 } } })
     expect(entry.canAct).toBe(false)
     expect(entry.notes).toEqual(['来源已变化；候选仍可复制，不能直接保存。'])
+  })
+
+  it('升级前开跑的旧版本运行说明来自旧版本，不说来源已变化', () => {
+    const v1 = { sourceStatus: 'conflict', canResume: false, context: { version: 1, operation: 'review-chapter', source: { chapterNumber: 3 } } }
+    expect(review(v1).notes).toEqual(['这次运行来自旧版本；候选仍可复制，不能直接保存。'])
+    expect(review(v1, { locale: 'en-US' }).notes).toEqual(['This run is from an older version; copy the candidate to preserve it. Direct saving is unavailable.'])
   })
 
   it('没有完整审稿报告时提示重新审稿会再调用模型', () => {
@@ -286,7 +292,7 @@ describe('列表', () => {
     const entries = buildRecoveryEntries(sources, 'en-US')
     expect(entries.map(entry => entry.kind)).toEqual(['planning', 'editor', 'batch', 'candidate'])
     expect(entries.map(entry => entry.title)).toEqual([
-      'Outline recovery draft', 'Editor selection suggestion', 'Batch drafts: 2 saved; next chapter 3', 'Original candidate · Chapter 2 北堤',
+      'Outline recovery draft', 'Editor selection suggestion', 'Batch drafts: 2 saved; next chapter 3', 'Recovery candidate · Chapter 2 北堤',
     ])
     expect(entries[1]).toMatchObject({ canContinue: false, conflictNote: 'Sources changed; the original suggestion can still be copied.' })
     expect(entries[3]).toMatchObject({ canContinue: false, staleNote: expect.stringContaining('source chapter changed') })
@@ -332,7 +338,7 @@ describe('规划恢复稿', () => {
     const en = buildRecoveryEntries({ ...EMPTY_RECOVERY_SOURCES, planning: [recovery] }, 'en-US')[0]
     expect(zh).toMatchObject({ kind: 'planning', actionLabel: '查看恢复稿' })
     expect(zh.kind === 'planning' && zh.note).toContain('只能查看或复制')
-    expect(zh.kind === 'planning' && zh.note).toContain('从第 6 章重新生成')
+    expect(zh.kind === 'planning' && zh.note).toContain('从第 6 章重来')
     expect(zh.kind === 'planning' && zh.note).not.toContain('可编辑并本地保存')
     expect(en).toMatchObject({ kind: 'planning', actionLabel: 'View recovery draft' })
     expect(en.kind === 'planning' && en.note).toContain('from chapter 6')
@@ -353,9 +359,34 @@ describe('规划恢复稿', () => {
     const zh = buildRecoveryEntries({ ...EMPTY_RECOVERY_SOURCES, planning: [recovery] }, 'zh-CN')[0]
     const en = buildRecoveryEntries({ ...EMPTY_RECOVERY_SOURCES, planning: [recovery] }, 'en-US')[0]
     expect(zh.kind === 'planning' && zh.note).not.toContain('已经生成完毕')
-    expect(zh.kind === 'planning' && zh.note).toContain('从第 6 章重新生成')
+    expect(zh.kind === 'planning' && zh.note).toContain('从第 6 章重来')
     expect(en.kind === 'planning' && en.note).toContain('from chapter 6')
-    expect(outlineSourceChangedNote(recovery, 'zh-CN')).toContain('从第 6 章重新生成')
+    expect(outlineSourceChangedNote(recovery, 'zh-CN')).toContain('从第 6 章重来')
+  })
+
+  it.each([11, 100])('从第 %i 章重来的说明不超过 30 字', from => {
+    const recovery = { handle, plotOutline: { range: { from, to: from + 4 } },
+      plotOutlineRecovery: { writeState: { kind: 'blocked', reason: 'source-changed' } } } as never
+    const note = outlineSourceChangedNote(recovery, 'zh-CN')!
+    expect(note).toContain(`从第 ${from} 章重来`)
+    expect([...note].length).toBeLessThanOrEqual(30)
+  })
+
+  it.each(['source-changed', 'source-invalid'] as const)('%s 的大纲恢复卡不列「缺第几章」，只按说明重新生成；能写回的照常列', reason => {
+    const outline = (writeState: object) => ({ handle, plotOutline: { range: { from: 1, to: 5 }, cursor: { kind: 'stopped', chapterNumber: 3, reason: 'attempts-exhausted' }, sourceExpected: { synopsis: '' } },
+      plotOutlineRecovery: { writeState, inFormalOutline: false }, planningContinuation: { state: reason, remainingRange: { from: 3, to: 5 } } }) as never
+    const [blocked] = buildRecoveryEntries({ ...EMPTY_RECOVERY_SOURCES, planning: [outline({ kind: 'blocked', reason })] }, 'zh-CN')
+    expect(blocked.kind === 'planning' && blocked.meta).not.toContain('缺第')
+    const [ready] = buildRecoveryEntries({ ...EMPTY_RECOVERY_SOURCES, planning: [outline({ kind: 'ready' })] }, 'zh-CN')
+    expect(ready.kind === 'planning' && ready.meta).toContain('缺第 3–5 章')
+  })
+
+  it('已经接着生成过的大纲恢复卡照常列「缺第几章」（主进程对它也报 source-changed）', () => {
+    const recovery = { handle, plotOutline: { range: { from: 1, to: 5 }, cursor: { kind: 'stopped', chapterNumber: 3, reason: 'attempts-exhausted' }, sourceExpected: { synopsis: '' } },
+      plotOutlineRecovery: { writeState: { kind: 'blocked', reason: 'source-changed' }, inFormalOutline: false },
+      planningContinuation: { state: 'continued', remainingRange: { from: 3, to: 5 } } } as never
+    const [entry] = buildRecoveryEntries({ ...EMPTY_RECOVERY_SOURCES, planning: [recovery] }, 'zh-CN')
+    expect(entry.kind === 'planning' && entry.meta).toContain('缺第 3–5 章')
   })
 
   it('只有一章的大纲恢复稿标题写「第 6 章」，不写成「第 6–6 章」', () => {
@@ -377,7 +408,7 @@ describe('选区建议', () => {
 describe('同一范围的几份规划恢复稿（#608）', () => {
   const at = (day: number, hour: number) => new Date(2026, 10, day, hour, 32).getTime()
   const blueprint = (runId: string, from: number, to: number, createdAtMs: number, extra: Record<string, unknown> = {}) => ({
-    handle: { ...handle, runId }, blueprintRecovery: {}, planningDraft: { requestedRange: { from, to }, createdAtMs, standing: 'open' },
+    handle: { ...handle, runId }, blueprintRecovery: { draft: '蓝图草稿' }, planningDraft: { requestedRange: { from, to }, createdAtMs, standing: 'open' },
     planningContinuation: { state: 'ready', remainingRange: { from: to, to } }, ...extra }) as never
 
   it('卡片写明生成时的章节范围、还缺的章和按作者时区的生成时间', () => {

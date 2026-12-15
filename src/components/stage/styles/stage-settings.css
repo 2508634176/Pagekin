@@ -1,16 +1,15 @@
-/* ================= 设置页 ================= */
-/* 结构见 prototype/settings*.html：左侧按常用、高级、其他分组，右侧一页；视觉用纸墨令牌。 */
 .stage-settings {
   flex: 1;
   min-width: 0;
   min-height: 0;
-  display: flex;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) / auto minmax(0, 1fr);
+  container: stage-settings / inline-size;
 }
 
-
 .stage-set-nav {
+  grid-row: 1 / -1;
   width: 232px;
-  flex: none;
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -69,7 +68,6 @@
   text-overflow: ellipsis;
 }
 
-/* 必需页的小签：平时是一枚淡墨签，没配好时换成提醒色，导航里一眼看出还差哪一步 */
 .stage-set-required {
   flex: none;
   display: inline-flex;
@@ -87,7 +85,6 @@
 .stage-set-required[data-missing] {
   background: var(--warn-soft);
   box-shadow: none;
-  /* 11px 小字压在提醒底色上，纯提醒色只有 4.4:1；掺一点墨色把对比拉过 4.5 */
   color: color-mix(in srgb, var(--warn) 80%, var(--ink));
 }
 
@@ -120,7 +117,7 @@
 }
 
 .stage-set-body {
-  flex: 1;
+  grid-row: 1 / -1;
   min-width: 0;
   overflow: auto;
 }
@@ -142,7 +139,6 @@
   gap: var(--s-4) var(--s-6);
 }
 
-/* 中文的最小内容宽度只有一个字：不给底线时，窄窗口下标题会被右侧按钮挤成一字一行；放不下就让按钮换到下一行 */
 .stage-set-head-text {
   flex: 1 1 16em;
   min-width: 0;
@@ -161,7 +157,6 @@
   color: var(--ink-2);
 }
 
-/* ---------- 设置行 ---------- */
 .stage-set-rows {
   display: flex;
   flex-direction: column;
@@ -323,7 +318,6 @@
   color: var(--ink);
 }
 
-/* ---------- 模型列表 ---------- */
 .stage-set-models {
   list-style: none;
   margin: 0;
@@ -377,9 +371,11 @@
 
 .stage-set-model-name > span:first-child {
   min-width: 0;
+  display: -webkit-box;
   overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
 }
 
 .stage-set-model-meta {
@@ -473,41 +469,6 @@
   color: var(--ink-3);
 }
 
-.stage-set-legacy {
-  min-width: 0;
-  color: var(--ink);
-}
-
-/*
- * 沿用旧组件的几页（提示词模板、写作 Skills、项目备份、模型编辑）向新页的骨架靠：卡片是纸面加细边、14px 圆角，
- * 输入框与下拉 40px 高、大圆角，聚焦用 --focus-ring。按钮外观由 RD-V 的统一视觉层处理，这里不动。
- */
-.stage-shell .stage-set-legacy {
-  --color-panel: var(--paper);
-  --color-border: var(--rule);
-}
-
-.stage-shell .stage-set-legacy .rounded-xl {
-  border-radius: var(--radius-panel);
-}
-
-.stage-shell .stage-set-legacy :is(input:not([type='checkbox'], [type='radio'], [type='range']), select, textarea) {
-  border-color: var(--rule-strong);
-  border-radius: var(--radius-lg);
-  background-color: var(--paper);
-  font-size: var(--fs-14);
-}
-
-.stage-shell .stage-set-legacy :is(input:not([type='checkbox'], [type='radio'], [type='range']), select) {
-  height: 40px;
-}
-
-.stage-shell .stage-set-legacy :is(input, select, textarea):focus-visible {
-  outline: none;
-  box-shadow: var(--focus-ring);
-}
-
-/* ---------- 网络代理 ---------- */
 .stage-set-form {
   display: grid;
   grid-template-columns: 160px minmax(0, 1fr) 120px;
@@ -547,7 +508,6 @@
   color: var(--ok);
 }
 
-/* ---------- 关于与更新 ---------- */
 .stage-set-about {
   display: flex;
   align-items: center;
@@ -613,7 +573,52 @@
   padding-bottom: 0;
 }
 
-.stage-shell .stage-set-legacy .relative:has(> input) > svg.absolute {
-  top: 50%;
-  transform: translateY(-50%);
+.stage-shell .stage-set-nav .stage-set-pages {
+  display: none;
+}
+
+@container stage-settings (width < 680px) {
+  .stage-set-nav {
+    grid-area: 1 / 1 / 2 / -1;
+    width: auto;
+    flex-flow: row wrap;
+    align-items: center;
+    gap: var(--s-2) var(--s-3);
+    padding: var(--s-3) var(--s-6);
+    border-right: 0;
+    border-bottom: 1px solid var(--rule);
+    overflow: visible;
+  }
+
+  .stage-shell .stage-set-back {
+    align-self: center;
+    margin: 0 0 0 -2px;
+  }
+
+  .stage-set-nav-title,
+  .stage-set-group {
+    display: none;
+  }
+
+  .stage-shell .stage-set-nav .stage-set-pages {
+    display: block;
+    flex: 1 1 16em;
+    max-width: 320px;
+  }
+
+  .stage-set-body {
+    grid-area: 2 / 1 / 3 / -1;
+  }
+
+  .stage-set-inner {
+    padding: var(--s-6) var(--s-6) var(--s-12);
+  }
+
+  .stage-set-row > div:first-child {
+    flex-basis: 14em;
+  }
+
+  .stage-set-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

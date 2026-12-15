@@ -1,3 +1,4 @@
+import type { LocalizedText } from '../../../i18n/core'
 import type { ProjectData, ProjectSessionContext } from '../../../shared/ipc-channels'
 import type { ChapterDeletionResult } from '../../../shared/chapter-deletion'
 import { globalEventBus } from '../../../shared/event-bus'
@@ -5,7 +6,7 @@ import { ipc } from '../../../services/ipc-client'
 import { useDraftStore } from '../../../stores/draft-store'
 import { useEditorStore } from '../../../stores/editor-store'
 import { currentInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
-import { displayedErrorMessage } from '../../../i18n/app-errors'
+import { failureText, resultFailure } from '../../../i18n/app-errors'
 import { confirm } from '../../ui/Confirm'
 import { toast } from '../../ui/Toast'
 import {
@@ -16,7 +17,6 @@ import {
 
 type SessionProject = Pick<ProjectData, 'id' | 'path' | 'sessionLease'>
 type DeletionSurface = 'draft' | 'manuscript'
-type Localize = (chinese: string, english: string) => string
 
 interface DeleteFinalizedChapterInput {
   project: SessionProject | null | undefined
@@ -32,7 +32,7 @@ interface DeletionSurfaceConfig {
   confirmation: string
   confirmationTitle: string
   success: string
-  partialFailure: (error: string) => string
+  partialFailure: string
   refreshDrafts: (
     projectPath: string,
     chapterNumber: number,
@@ -43,12 +43,8 @@ interface DeletionSurfaceConfig {
 function deletionSurfaceConfig(
   surface: DeletionSurface,
   displayName: string,
-  text: Localize,
+  text: LocalizedText,
 ): DeletionSurfaceConfig {
-  // 清理没做完时，在这一章的单章视图里提示重试。
-  const retryWhere = '在这一章的页面里'
-  const retryWhereEn = 'on this chapter’s page'
-  // 删除进回收站（ADR-0025）：不推连续性水位，所以不说要点会待更新，只说后面的章节可能依赖这一章的情节。
   const consequence = [
     '正文和全部版本会移到回收站，可以随时恢复。',
     '后面的章节如果用到了这一章的情节，可能要跟着改。',
@@ -59,21 +55,29 @@ function deletionSurfaceConfig(
     'Later chapters that use events from this one may need changes too.',
     'To edit only this chapter, cancel and choose “Reopen to edit” or “Open reopened draft”.',
   ].join('\n')
+  const consequenceJa = [
+    '本文とすべてのバージョンはゴミ箱に移り、いつでも復元できます。',
+    'この章の出来事を使っている後続の章は、修正が必要になる場合があります。',
+    '編集だけならキャンセルし、「開き直して編集」または「開き直した原稿を開く」を選んでください。',
+  ].join('\n')
   const movedToTrash = text(
     `已把「${displayName}」移到回收站，可以随时恢复。`,
     `Moved “${displayName}” to the trash. You can restore it any time.`,
+    `「${displayName}」をゴミ箱に移しました。いつでも復元できます。`,
   )
-  const partialFailure = (error: string) => text(
-    `这一章已移到回收站，但正文文件或知识库还没清理完：${error}。请${retryWhere}点「重试清理」。`,
-    `The chapter moved to the trash, but its manuscript file or knowledge base entry is not fully cleaned up: ${error}. Choose “Retry cleanup” ${retryWhereEn}.`,
+  const partialFailure = text(
+    `已进回收站，正文文件或知识库没清完。到这一章点「重试清理」。`,
+    `Moved to the trash, but the manuscript file or knowledge base is not fully cleaned up. Click “Retry cleanup” on this chapter’s page.`,
+    `ゴミ箱に移しましたが、本文ファイルかナレッジベースの片付けが終わっていません。この章のページで「片付けを再試行」をクリックしてください。`,
   )
   const configs: Record<DeletionSurface, DeletionSurfaceConfig> = {
     draft: {
       confirmation: text(
         `确认删除 "${displayName}"？\n${consequence}`,
         `Delete “${displayName}”?\n${consequenceEn}`,
+        `「${displayName}」を削除しますか？\n${consequenceJa}`,
       ),
-      confirmationTitle: text('删除这一稿', 'Delete draft'),
+      confirmationTitle: text('删除这一稿', 'Delete draft', 'この原稿を削除'),
       success: movedToTrash,
       partialFailure,
       refreshDrafts: (projectPath, chapterNumber, projectSession) => (
@@ -84,8 +88,9 @@ function deletionSurfaceConfig(
       confirmation: text(
         `确认删除正文「${displayName}」？\n${consequence}`,
         `Delete manuscript “${displayName}”?\n${consequenceEn}`,
+        `本文「${displayName}」を削除しますか？\n${consequenceJa}`,
       ),
-      confirmationTitle: text('删除正文', 'Delete manuscript'),
+      confirmationTitle: text('删除正文', 'Delete manuscript', '本文を削除'),
       success: movedToTrash,
       partialFailure,
       refreshDrafts: (projectPath, _chapterNumber, projectSession) => (
@@ -103,9 +108,9 @@ function emitDeletionStatusUpdated(
   globalEventBus.emit('CHAPTER_DELETION_UPDATED', { projectPath, projectSession })
 }
 
-function showUncommittedError(result: ChapterDeletionResult, text: Localize): void {
-  const reason = displayedErrorMessage(currentInterfaceLocale(), result.error)
-  toast.error(text(`删除失败\n\n${reason}`, `Delete failed\n\n${reason}`))
+function showUncommittedError(result: ChapterDeletionResult, text: LocalizedText): void {
+  const reason = failureText(currentInterfaceLocale(), resultFailure(result))
+  toast.error(text(`删除失败\n\n${reason}`, `Delete failed\n\n${reason}`, `削除できませんでした。\n\n${reason}`))
 }
 
 async function finishCommittedDeletion(
@@ -132,7 +137,7 @@ async function finishCommittedDeletion(
   if (result.success) {
     toast.success(config.success)
   } else {
-    toast.warning(config.partialFailure(displayedErrorMessage(currentInterfaceLocale(), result.error)), 8000)
+    toast.warning(config.partialFailure, 8000)
   }
   return result
 }
@@ -142,14 +147,15 @@ async function confirmLegacyKnowledgeAbsent(
   operationId: string,
   projectSession: ProjectSessionContext,
   config: DeletionSurfaceConfig,
-  text: Localize,
+  text: LocalizedText,
 ): Promise<ChapterDeletionResult | null> {
   const confirmed = await confirm(text(
     '这是旧版本定稿。书童认不出的知识库资料不会自动删除，请先到知识库手动清理，再点「我已人工核对/清理，继续删除」。',
     'This chapter was finalized by an older version. Knowledge base entries Pagekin can’t trace to it won’t be removed. Clean them up in the knowledge base first, then choose “I have checked; continue deletion”.',
+    '旧版の定稿のため、Pagekinが識別できない資料はナレッジベースに残ります。手動で片付けてから「手動で確認・片付け済み、削除を続行」を押してください。',
   ), {
-    title: text('先检查知识库', 'Check the knowledge base first'),
-    confirmText: text('我已人工核对/清理，继续删除', 'I have checked; continue deletion'),
+    title: text('先检查知识库', 'Check the knowledge base first', '先にナレッジベースを確認'),
+    confirmText: text('我已人工核对/清理，继续删除', 'I have checked; continue deletion', '手動で確認・片付け済み、削除を続行'),
     danger: true,
   })
   if (!confirmed || !isProjectSessionCurrent(projectSession)) return null
@@ -169,7 +175,6 @@ async function confirmLegacyKnowledgeAbsent(
   return finishCommittedDeletion(input, projectSession, result, config)
 }
 
-/** 删除已定稿的这一章：单章视图的章节操作直接调用，删除这一稿（draft-deletion）删到定稿时也走这里。 */
 export async function deleteFinalizedChapter(
   input: DeleteFinalizedChapterInput,
 ): Promise<ChapterDeletionResult | null> {
@@ -180,7 +185,7 @@ export async function deleteFinalizedChapter(
 
   const confirmed = await confirm(config.confirmation, {
     title: config.confirmationTitle,
-    confirmText: text('删除', 'Delete'),
+    confirmText: text('删除', 'Delete', '削除'),
     danger: true,
   })
   if (!confirmed || !isProjectSessionCurrent(projectSession)) return null
@@ -209,7 +214,6 @@ export async function deleteFinalizedChapter(
   return finishCommittedDeletion(input, projectSession, result, config)
 }
 
-/** Resume a persisted legacy-provenance receipt from the Manuscript status row. */
 export async function confirmLegacyKnowledgeAbsentAndContinue(
   input: DeleteFinalizedChapterInput,
   operationId: string,

@@ -108,17 +108,11 @@ describe('readable theme text contrast contract', () => {
       ['src/components/ui/Badge.tsx', "text-[var(--color-warning)]"],
       ['src/components/editor/ArchFileViewer.tsx', "? 'var(--color-text-secondary)'\n              : 'var(--color-warning)'"],
       ['src/components/editor/ArchFileViewer.tsx', "color: 'var(--color-warning)',\n            backgroundColor: 'var(--color-editor-bg)'"],
-      ['src/styles/agent-tools.css', ".confirm-card-header {\n  display: flex;"],
     ] as const
 
     for (const [file, forbidden] of informationalTextContracts) {
       const source = readFileSync(resolve(process.cwd(), file), 'utf8').replace(/\r\n?/g, '\n')
-      if (file.endsWith('agent-tools.css')) {
-        const headerBlock = source.match(/\.confirm-card-header \{[\s\S]*?\}/)?.[0] ?? ''
-        expect(headerBlock, file).not.toContain('color: var(--color-warning)')
-      } else {
-        expect(source, file).not.toContain(forbidden)
-      }
+      expect(source, file).not.toContain(forbidden)
     }
   })
 

@@ -1,26 +1,20 @@
+import type { LocalizedText } from '../../../i18n/core'
 import { RefreshCw } from 'lucide-react'
-import { getChapterFinalizeScope } from '../../../services/workflows/workflow-utils'
-import { describeFinalizationStepError, planFinalizationRetry } from '../../../shared/finalization-step-error'
-import { useLocaleStore } from '../../../stores/locale-store'
+import { finalizationStepErrorMessage, getChapterFinalizeScope } from '../../../services/workflows/workflow-utils'
+import { planFinalizationRetry } from '../../../shared/finalization-step-error'
+import { postProcessStepName } from '../../../shared/run-step-names'
+import type { ErrorDisplayLocale } from '../../../i18n/types'
+import { activeInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
 import { Button } from '../../ui/Button'
 import { usePostProcessStatus } from '../../ui/use-post-process-status'
 
-type Text = (zhCNText: string, enUSText: string) => string
-
-function stepDetail(presentation: 'success' | 'pending' | 'failed' | 'retired', error: string | undefined, text: Text): string {
-  if (presentation === 'success') return text('完成', 'Done')
-  if (presentation === 'retired') return text('这一步来自旧版本，现在的定稿流程已不再运行它，无需处理。', 'This step is from an earlier version and is no longer part of finalization. Nothing to do here.')
-  if (presentation === 'pending') return text('处理中', 'In progress')
-  return error ? describeFinalizationStepError(error, text) : text('失败', 'Failed')
+function stepDetail(presentation: 'success' | 'pending' | 'failed' | 'retired', error: string | undefined, text: LocalizedText, locale: ErrorDisplayLocale): string {
+  if (presentation === 'success') return text('完成', 'Done', '完了')
+  if (presentation === 'retired') return text('这一步来自旧版本，现在的定稿流程已不再运行它，无需处理。', 'This step is from an earlier version and is no longer part of finalization. Nothing to do here.', 'このステップは旧バージョンのもので、現在の定稿では実行されません。対応は不要です。')
+  if (presentation === 'pending') return text('处理中', 'In progress', '処理中')
+  return error ? finalizationStepErrorMessage(locale, error, text) : text('失败', 'Failed', '失敗')
 }
 
-/**
- * 定稿视图里的后处理（F-090、F-091）：正文文件与后处理流水线逐步列出完成、处理中或失败。
- * 重试有用的失败步骤各自可以重试，「重试失败步骤」只在至少有一步能重试时出现，重跑哪些由修复工作流按同一份安排选。
- * 正文文件写入失败时重试的是已提交的发布（F-089），不重新定稿。
- * 正文文件这一步只有本次打开期间定稿过才知道结果，否则不列出。
- * 旧版本跑批里留下、现在流程已没有的步骤照常列出，不论当时成败都说明它已不再运行，不摆重试，也不算进完成数。
- */
 export default function PostProcessSteps({ chapterNumber, publication, busy, onRetryStep, onRetryFailed, onRetryPublication }: {
   chapterNumber: number
   publication: 'pending' | 'published' | undefined
@@ -30,6 +24,7 @@ export default function PostProcessSteps({ chapterNumber, publication, busy, onR
   onRetryPublication: () => void
 }) {
   const text = useLocaleStore(s => s.text)
+  const locale = useLocaleStore(activeInterfaceLocale)
   const { status, loading, steps } = usePostProcessStatus(getChapterFinalizeScope(chapterNumber), busy)
   if (loading && !publication) return null
 
@@ -37,25 +32,25 @@ export default function PostProcessSteps({ chapterNumber, publication, busy, onR
   const rows = [
     ...(publication ? [{
       key: 'publication',
-      label: text('正文文件', 'Manuscript file'),
+      label: text('正文文件', 'Manuscript file', '本文ファイル'),
       presentation: publication === 'published' ? 'success' as const : 'failed' as const,
       detail: publication === 'published'
-        ? text('已写入项目目录', 'Written to the project folder')
-        : text('定稿已提交，正文文件还没写入', 'Finalization is committed; the manuscript file is not written yet'),
+        ? text('已写入项目目录', 'Written to the project folder', 'プロジェクトフォルダーに書き込みました。')
+        : text('定稿已提交，正文文件还没写入', 'Finalization is committed; the manuscript file is not written yet', '定稿は保存済みですが、本文ファイルはまだ書き込まれていません。'),
       retry: onRetryPublication,
       retryable: true,
-      retryLabel: text('重新写入正文', 'Write again'),
+      retryLabel: text('重新写入正文', 'Write again', '本文を再度書き込む'),
     }] : []),
     ...steps.map(({ key, step, presentation: shown }) => {
       const presentation = plan.retired.has(key) ? 'retired' as const : shown
       return {
         key,
-        label: step.label,
+        label: postProcessStepName(locale, key, step),
         presentation,
-        detail: stepDetail(presentation, step.error, text),
+        detail: stepDetail(presentation, step.error, text, locale),
         retry: () => onRetryStep(key),
         retryable: plan.rows.has(key),
-        retryLabel: text('重试', 'Retry'),
+        retryLabel: text('重试', 'Retry', '再試行'),
       }
     }),
   ]
@@ -65,15 +60,15 @@ export default function PostProcessSteps({ chapterNumber, publication, busy, onR
   const cardRetry = steps.some(row => row.presentation === 'failed' && plan.card.includes(row.key))
 
   return (
-    <section className="stage-ch-post" aria-label={text('定稿后处理', 'Post-finalization steps')}>
+    <section className="stage-ch-post" aria-label={text('定稿后处理', 'Post-finalization steps', '定稿後処理')}>
       <div className="stage-ch-post-head">
         <h2 className="stage-ch-post-title">
-          {text('定稿后处理', 'After finalization')}
-          <small>{text(`${done} / ${total} 完成`, `${done} / ${total} done`)}</small>
+          {text('定稿后处理', 'After finalization', '定稿後処理')}
+          <small>{text(`${done} / ${total} 完成`, `${done} / ${total} done`, `${done} / ${total} 完了`)}</small>
         </h2>
         {cardRetry && (
           <Button variant="secondary" size="sm" disabled={busy} onClick={onRetryFailed}>
-            <RefreshCw size={13} aria-hidden />{text('重试失败步骤', 'Retry failed steps')}
+            <RefreshCw size={13} aria-hidden />{text('重试失败步骤', 'Retry failed steps', '失敗したステップを再試行')}
           </Button>
         )}
       </div>

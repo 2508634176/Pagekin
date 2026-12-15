@@ -4,9 +4,10 @@ import { hashAuthorText } from '../../shared/source-ref'
 import { parseResourceUri } from '../../shared/project-paths'
 import { workflowResourceKey, type WorkflowContext, type WorkflowDefinition, type WorkflowStep, type StepCallbacks } from '../../stores/workflow-store'
 import { ipc } from '../ipc-client'
-import { guardChapterWriting } from '../workflow-guards'
+import { guardChapterWriting, guardStop } from '../workflow-guards'
 import type { ChapterInfo } from './chapter-workflow'
 import type { ChapterBlueprint } from './directory-workflow'
+import { filledBlueprintBridge } from '../../shared/blueprint-bridge-fields'
 import { GenerateDraftCommand } from './commands/generate-draft.command'
 import type { SelectedCandidateDraft } from './chapter-materials'
 import { FinalizeChapterCommand, RunFinalizePostProcessCommand } from './commands/finalize-chapter.command'
@@ -19,44 +20,34 @@ import { FINALIZATION_SHARED_WRITE_RESOURCE_KINDS } from '../../shared/workflow-
 import { requireWorkflowProjectSession, workflowMainProcessError } from './workflow-project-session'
 import { normalizeChapterWordsTarget } from './chapter-creation-parameters'
 import { WorkflowCancelledError } from './workflow-cancellation'
+import { authorError, titledFallback } from '../../i18n/app-errors'
+import { note } from '../../shared/failure'
+import { errorLocaleForRun } from '../../i18n/core'
+import { currentInterfaceLocale } from '../../stores/locale-store'
 
-/** 单次批量创作的安全上限，避免无边界调用模型；主进程准入（assertGenerationBatchIntent）同样执行。 */
 export { MAX_BATCH_CHAPTERS, MIN_BATCH_CHAPTERS }
 
 export type BatchChapterCompletionMode = 'draft_review' | 'auto_finalize'
 
 export interface BatchChapterWorkflowParams {
   projectPath: string
-  /** 点击开始时冻结的完整项目 lease，禁止工厂借用当前项目。 */
   projectSession: ProjectSessionContext
-  /** 从哪一章开始，通常是当前第一章未定稿的蓝图 */
   startChapterNumber: number
-  /** 本次连续创作章节数（强制限制为 1–10） */
   chapterCount: number
-  /** 任务面板中的章节名称跟随应用界面语言 */
   locale?: Locale
-  /** 由批量创作入口选择并冻结；批量任务禁止回退到运行时默认模型。 */
   generationModelId: string
-  /** 点击开始时从全局默认值初始化并由用户确认，本批次每章一致。 */
   chapterWordsTarget?: number
-  /** 点击开始时冻结；草稿待审与自动定稿在同一批次内不得混用。 */
   completionMode: BatchChapterCompletionMode
-  /** Exact main-issued batch identity selected for recovery. */
   resumeBatchId?: string
 }
 
 export interface BatchChapterWorkflowDefinition extends WorkflowDefinition {
-  /** 批量任务必须携带启动时冻结的非空生成模型。 */
   generationModelId: string
-  /** 随定义冻结的每章目标可见单位。 */
   chapterWordsTarget: number
-  /** 随定义冻结的批量完成模式，供启动收据与 UI 验证。 */
   completionMode: BatchChapterCompletionMode
-  /** Exact main-issued batch identity selected for recovery. */
   resumeBatchId?: string
 }
 
-/** 将 UI 或外部输入收敛到安全的 1–10 章范围。 */
 export function normalizeBatchChapterCount(value: number | string | null | undefined): number {
   const parsed = Math.trunc(Number(value))
   if (!Number.isFinite(parsed)) return MIN_BATCH_CHAPTERS
@@ -83,7 +74,7 @@ function toChapterInfo(
   return {
     projectPath,
     chapterNumber: blueprint.chapterNumber,
-    title: blueprint.title || `第${blueprint.chapterNumber}章`,
+    title: blueprint.title,
     role: blueprint.role ?? '发展',
     purpose: blueprint.purpose || '',
     characters: Array.isArray(blueprint.characters) ? blueprint.characters : [],
@@ -91,6 +82,7 @@ function toChapterInfo(
     suspenseHook: blueprint.suspenseHook || '',
     userGuidance: blueprint.userGuidance || '',
     wordsTarget: chapterWordsTarget,
+    ...filledBlueprintBridge(blueprint),
   }
 }
 
@@ -100,12 +92,6 @@ function throwIfCancelled(context: WorkflowContext, uiLocale: Locale) {
   }
 }
 
-/**
- * Bind the draft tab opened by GenerateDraftCommand to the same immutable
- * snapshot consumed by automatic finalization. Existing reconciliation then
- * marks an unchanged tab read-only and preserves any concurrent author edit as
- * a conflict instead of silently closing or overwriting it.
- */
 async function captureBatchFinalizationSnapshot(
   draftPath: string,
   draftContent: string,
@@ -115,7 +101,7 @@ async function captureBatchFinalizationSnapshot(
   projectSession: ProjectSessionContext,
 ): Promise<FinalizationSnapshot | undefined> {
   const resource = parseResourceUri(draftPath)
-  if (resource?.kind !== 'draft' || resource.legacy) return undefined
+  if (resource?.kind !== 'draft') return undefined
   const draftId = resource.id
 
   try {
@@ -152,8 +138,6 @@ async function captureBatchFinalizationSnapshot(
       contentRevision: finalizationContentRevision(contentRevision),
     })
   } catch {
-    // Editor binding is a renderer projection. Finalization can still use its
-    // database-backed fallback when the tab was not opened or already closed.
     return undefined
   }
 }
@@ -207,18 +191,12 @@ async function runOneBatchChapter(
     selectedCandidates.push({ chapterNumber: predecessor.chapterNumber, draftId: predecessor.draftId,
       version: predecessor.version, content: stored.content, required: true })
   }
-  // 草稿待审模式不会把本批次前一章变成定稿事实；首章仍遵守外部连续性门禁，
-  // 后续章只重复校验蓝图/角色等全局前置条件。
   const guardedChapterNumber = completionMode === 'draft_review' && chapterNumber > batchStartChapterNumber
     ? undefined
     : chapterNumber
-  const guard = await guardChapterWriting(guardedChapterNumber, projectPath, projectSession, uiLocale)
+  const guard = await guardChapterWriting(guardedChapterNumber, projectPath, projectSession)
   if (!guard.ok) {
-    throw new Error(guard.message || localeText(
-      uiLocale,
-      `第${chapterNumber}章不满足创作前置条件`,
-      `Chapter ${chapterNumber} does not meet the writing prerequisites.`,
-    ))
+    throw guardStop(errorLocaleForRun(uiLocale, currentInterfaceLocale()), guard, note('第{chapterNumber}章不满足创作前置条件', 'Chapter {chapterNumber} does not meet the writing prerequisites.', '第{chapterNumber}章の執筆に必要な条件が揃っていません。', { chapterNumber }))
   }
 
   const [blueprint, existingDraft] = await Promise.all([
@@ -226,18 +204,10 @@ async function runOneBatchChapter(
     ipc.invokeWithProjectSession(projectSession, 'db:draft-get-latest', chapterNumber, projectPath),
   ])
   if (!blueprint) {
-    throw new Error(localeText(
-      uiLocale,
-      `未找到第${chapterNumber}章蓝图，批量创作已停止`,
-      `No blueprint was found for Chapter ${chapterNumber}. Batch writing stopped.`,
-    ))
+    throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note(`未找到第{chapterNumber}章蓝图，批量创作已停止`, `No blueprint was found for Chapter {chapterNumber}. Batch writing stopped.`, `第{chapterNumber}章のブループリントが見つからなかったため、一括執筆を停止しました。`, { chapterNumber }) })
   }
   if (existingDraft && (!saved || existingDraft.id !== saved.draftId)) {
-    throw new Error(localeText(
-      uiLocale,
-      `第${chapterNumber}章已有草稿，批量创作不会覆盖既有内容`,
-      `Chapter ${chapterNumber} already has a draft. Batch writing will not overwrite it.`,
-    ))
+    throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note(`第{chapterNumber}章已有草稿，批量创作不会覆盖既有内容`, `Chapter {chapterNumber} already has a draft. Batch writing will not overwrite it.`, `第{chapterNumber}章にはすでに草稿があるため、一括執筆では上書きしません。`, { chapterNumber }) })
   }
 
   const chapterInfo = toChapterInfo(blueprint as ChapterBlueprint, projectPath, chapterWordsTarget)
@@ -271,11 +241,7 @@ async function runOneBatchChapter(
     const draftId = Number(context.data.draftId)
     const version = Number(context.data.draftVersion)
     if (!Number.isSafeInteger(draftId) || !Number.isSafeInteger(version)) {
-      throw new Error(localeText(
-        uiLocale,
-        `第${chapterNumber}章草稿已保存，但缺少可冻结的草稿身份，批量创作已停止`,
-        `Chapter ${chapterNumber} was saved, but its draft identity could not be frozen. Batch writing stopped.`,
-      ))
+      throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note(`第{chapterNumber}章草稿已保存，但没读到它的保存记录，批量创作已停止。`, `Chapter {chapterNumber} was saved, but its save record could not be read. Batch writing stopped.`, `第{chapterNumber}章の草稿は保存済みですが、保存記録を読み取れないため一括執筆を停止しました。`, { chapterNumber }) })
     }
     const committed = await ipc.invokeWithProjectSession(projectSession, 'generation:read-batch', { batchId: progress.batchId })
     if (!committed.completedChapters.some(item => item.chapterNumber === chapterNumber && item.draftId === draftId && item.version === version))
@@ -292,11 +258,7 @@ async function runOneBatchChapter(
 
   const draftPath = String(context.data.draftPath || '')
   if (!draftPath) {
-    throw new Error(localeText(
-      uiLocale,
-      `第${chapterNumber}章草稿已生成，但未取得草稿路径`,
-      `Chapter ${chapterNumber} was generated, but its draft path is unavailable.`,
-    ))
+    throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note(`第{chapterNumber}章草稿已生成，但未取得草稿路径`, `Chapter {chapterNumber} was generated, but its draft path is unavailable.`, `第{chapterNumber}章の草稿は生成されましたが、保存先のパスを取得できませんでした。`, { chapterNumber }) })
   }
 
   const existingFinalizationId = saved?.pendingFinalizationId ?? saved?.finalizationId
@@ -314,10 +276,9 @@ async function runOneBatchChapter(
     if (saved?.pendingFinalizationId) {
       const publication = await retryFinalizationPublication(existingFinalizationId, projectSession)
       if (!publication.success) {
-        // committed 为 false 时重试根本没执行（定稿记录已不在、会话不对），不能说定稿已提交。
         throw publication.committed
-          ? workflowMainProcessError(context.interfaceLocale, publication.error, '定稿已提交、实体稿待发布', 'Finalization was committed, but manuscript publication is still pending.')
-          : workflowMainProcessError(context.interfaceLocale, publication.error, '实体稿没有重新发布', 'The manuscript was not published again.')
+          ? workflowMainProcessError(context.interfaceLocale, publication.failure, '已定稿，正文文件待确认', 'Finalized, but the manuscript file is unconfirmed.', '定稿は保存済みですが、本文ファイルは未確認です。')
+          : authorError(context.interfaceLocale, titledFallback(note('正文文件没有重新写出', 'The manuscript file was not written again.', '本文ファイルを再出力できませんでした。'), publication.failure))
       }
     }
     if (!saved?.postProcessComplete) {
@@ -355,27 +316,17 @@ async function runOneBatchChapter(
   )
 }
 
-/**
- * 受控批量创作：每个步骤完整处理一章。
- *
- * 工作流层只会在章节边界推进；因此暂停/取消不会将一个正在进行的模型请求或后处理
- * 截断到不一致状态。后处理任一步骤最终失败会抛出错误，阻止后续章节启动。
- */
 export function createBatchChapterWorkflow(params: BatchChapterWorkflowParams): BatchChapterWorkflowDefinition {
   const uiLocale: Locale = params.locale === 'en-US' ? 'en-US' : 'zh-CN'
   if (!sameProjectPathKey(params.projectSession.projectPath, params.projectPath)) {
-    throw new Error(localeText(uiLocale, '批量创作项目会话与目标路径不匹配', 'The batch-writing project session does not match the target path.'))
+    throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('批量创作项目会话与目标路径不匹配', 'The batch-writing project session does not match the target path.', '一括執筆のプロジェクトのセッションと対象のパスが一致しません。') })
   }
   const projectPath = params.projectPath
   const startChapterNumber = Math.max(1, Math.trunc(Number(params.startChapterNumber) || 1))
   const chapterCount = normalizeBatchChapterCount(params.chapterCount)
   const generationModelId = normalizeGenerationModelId(params.generationModelId)
   if (!generationModelId) {
-    throw new Error(localeText(
-      uiLocale,
-      '批量创作必须冻结一项可用的生成模型。',
-      'Batch writing requires a frozen generation model.',
-    ))
+    throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('批量创作必须冻结一项可用的生成模型。', 'Batch writing requires a frozen generation model.', '一括執筆には、使用する生成モデルを 1 つ確定する必要があります。') })
   }
   const completionMode = normalizeCompletionMode(params.completionMode)
   const chapterWordsTarget = normalizeChapterWordsTarget(params.chapterWordsTarget)
@@ -413,28 +364,7 @@ export function createBatchChapterWorkflow(params: BatchChapterWorkflowParams): 
     steps: Array.from({ length: chapterCount }, (_, index) => {
       const chapterNumber = startChapterNumber + index
       return {
-        name: completionMode === 'draft_review'
-          ? localeText(
-            uiLocale,
-            `第 ${chapterNumber} 章 · 生成草稿待审`,
-            `Chapter ${chapterNumber} · Generate review draft`,
-          )
-          : localeText(
-            uiLocale,
-            `第 ${chapterNumber} 章 · 自动定稿与后处理`,
-            `Chapter ${chapterNumber} · Auto-finalize and post-process`,
-          ),
-        description: completionMode === 'draft_review'
-          ? localeText(
-            uiLocale,
-            '按蓝图生成可编辑草稿并保留待审；不定稿或运行后处理。',
-            'Generate an editable draft from the blueprint and keep it for review without finalizing or post-processing.',
-          )
-          : localeText(
-            uiLocale,
-            '按蓝图生成草稿并自动定稿；任一后处理失败立即停止。',
-            'Generate from the blueprint, finalize automatically, and stop immediately if post-processing fails.',
-          ),
+        name: { key: completionMode === 'draft_review' ? 'batch.review-draft' : 'batch.auto-finalize', params: { chapter: chapterNumber } } as const,
         executor: (step, context, callbacks) => runOneBatchChapter(
           projectPath,
           startChapterNumber,

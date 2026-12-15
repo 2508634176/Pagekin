@@ -12,7 +12,7 @@
 
 - `appId`（`com.ai-novel-writer.app`）。NSIS 的注册表键和卸载项键都由它派生。
 - `package.json` 的 `name`（`ai-novel-writer`）。Electron 用它决定设置目录，NSIS 用它决定默认安装目录和更新缓存目录。
-- 全局数据目录（由 `resolveGlobalDataRoots` 解析，见下文），以及更新使用的仓库地址。
+- 全局数据目录（由 `resolveGlobalDataRoots` 解析，见下文）。更新使用的仓库地址原先也在此列，2026-12-13 起改指现仓库，见「更新地址改指 EthanYoQ/Pagekin」。
 - 安装包文件名。它本来就由 `nsis.artifactName` 和 `mac.artifactName` 写死为 ASCII 名称，与 `productName` 无关。
 
 `electron/main.ts` 在没有 `--user-data-dir` 参数时，把 userData 显式设为 `<appData>/ai-novel-writer`。这个路径与现在的实际位置完全相同，作用是让设置目录今后不再随任何名字变化。
@@ -67,5 +67,54 @@ exe 和 `.app` 使用中文名已在 1.3.0 及更早版本中经过验证（`AI�
 - 已知影响：用户固定到任务栏的旧图标指向 `AI小说作家.exe`，升级后会失效，需要重新固定。NSIS 无法在不读取 `.lnk` 目标的情况下安全地改写它们。如果用 PowerShell 改写，安装过程会多出发布门禁监控的白名单之外的进程。本次不处理，记为后续事项。
 - 显式运行 `Uninstall 书童.exe --delete-app-data` 时，NSIS 删除 `$APPDATA\ai-novel-writer` 和 `$APPDATA\书童`。改名前删的是 `$APPDATA\ai-novel-writer` 和 `$APPDATA\AI小说作家`，后者本来就不存在，所以实际效果不变。`deleteAppDataOnUninstall` 为 false，普通卸载不删除数据。
 - macOS 默认菜单里的「关于」「退出」等菜单项使用 `app.name`，显示为 `ai-novel-writer`，改名前后都是这样。要让这些菜单项也显示书童，需要自定义应用菜单，不在本次范围内。
-- `linux.artifactName` 仍由 `${productName}` 生成，会变为 `书童-Linux-<版本>.AppImage`。项目目前不发布 Linux 版本。
+- Linux（2026-12-13，#1241）：只打 deb，文件名写死为 `ai-novel-writer-linux-x64-<版本>.deb`，包名和命令是 `ai-novel-writer`，程序装在 `/opt/书童`，应用列表里显示「书童 Pagekin」。`package.json` 没有 `desktopName`，Electron 用 `name` 作窗口标识，所以桌面入口的 `StartupWMClass` 写 `ai-novel-writer`；electron-builder 的默认值是产品名，对不上。
 - macOS 的 `.app` 名称、菜单栏标题和 Dock 名称都来自 `productName`，无法在本机构建或验证。下一次发布前，macOS 打包与 DMG 验收会覆盖这些项。
+
+## 更新地址改指 EthanYoQ/Pagekin（2026-12-13，#1250）
+
+2026-10-20 定下「更新使用的仓库地址保持不变」时，GitHub 仓库还叫 `AI-Novel-Writer`。仓库后来改名为 `Pagekin`，旧地址只靠 GitHub 的改名跳转才能用。维护者 2026-12-13 决定，所有发版都改到现在的仓库名。本节取代上面那一条。
+
+决定：
+
+- 打包配置（`electron-builder.json5` 的 `publish`）、macOS 新版提醒、发版校验脚本和应用内更新 e2e 都写 `EthanYoQ/Pagekin`。
+- `appId`、数据目录、安装目录、更新缓存目录 `ai-novel-writer-updater` 和安装包文件名不变。更新缓存目录名取自 `package.json` 的 `name`，与仓库名无关。
+
+已安装的 0.3.1 到 1.5.6 版写死了旧地址，仍靠跳转更新。这些版本都用 electron-updater 6.8.9。2026-12-13 用 1.5.5 版的更新代码和已安装版本里的 `app-update.yml` 实测：版本列表、`latest.yml`、blockmap 和安装包的旧地址都先由 GitHub 301 跳到 `EthanYoQ/Pagekin`，更新器能跟上，检查到 1.5.6 并开始下载安装包。1.5.5 版的 macOS 新版提醒也能从旧地址查到 1.5.6。
+
+约束：
+
+- 不要在 `EthanYoQ` 账号下新建名为 `AI-Novel-Writer` 的仓库，也不要把别的仓库改成或 fork 成这个名字。旧名一旦被占用，GitHub 就停止跳转，0.3.1 到 1.5.6 版的用户再也收不到更新。
+- `scripts/__tests__/release-repository-address.test.ts` 检查发版和更新用到的文件里没有旧仓库地址。User-Agent、临时目录归属标记和 0.2.5 便携包文件名里的旧名是身份标识或历史文件名，不是地址，保留。
+
+## 共享层口径（注释清理 #852 第 3 个 PR，src/shared）
+
+### `src/shared/__tests__/brand.test.ts`
+
+- `lastReleasedProductName`：v1.3.0 正式安装包里 exe 的 VersionInfo ProductName（ADR-0022 取证）；1.3.0 之后 productName 改为书童。
+
+### `src/shared/brand.ts`
+
+- `APP_BRAND`：产品显示名。只管界面上看到的名字；appId、数据目录、安装包文件名仍沿用旧名，换了会让老用户的数据与快捷方式对不上。
+- `APP_ID`：安装包的 appId（electron-builder.json5）。Windows 按它把系统通知归到安装时建的快捷方式名下。
+
+## 渲染端其余口径（注释清理 #852 第 4 个 PR，src 其余）
+
+### `src/services/prompt-templates.ts`
+
+- `saveCustomPrompt`：保存全局自定义 Prompt 到 ~/.vela/prompts/
+- `saveProjectCustomPrompt`：保存项目级自定义 Prompt 到 {projectPath}/.vela/prompts/
+
+### `src/stores/llm-store.ts`
+
+- `setDefaultModel`：设置默认生成模型（持久化到 ~/.vela/config.json）
+- `setDefaultEmbeddingModel`：设置默认向量模型（持久化到 ~/.vela/config.json）
+
+## 主进程口径（注释清理 #852 第 6 个 PR，electron）
+
+### `electron/main.ts`
+
+- 必须早于下面的单实例锁：锁按 userData 路径区分，新旧版本要锁同一处才会互斥。
+
+### `electron/services/app-data-locator.ts`
+
+- `resolveDefaultUserData`：设置目录（Electron userData）。打包版一直按 package.json 的 name 落在这里，与 productName 无关； 显式写死，免得以后改产品名或加 productName 时把老用户切到空目录（ADR-0022）。

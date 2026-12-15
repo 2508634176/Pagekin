@@ -3,11 +3,14 @@ import type {
   BlueprintCharacterSyncOperation,
 } from '../../../electron/repositories/blueprint-repository'
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
-import { copyLocale, localize } from '../../i18n/core'
+import { resultFailure, authorError } from '../../i18n/app-errors'
+import { copyLocale, errorLocaleForRun } from '../../i18n/core'
 import type { ErrorDisplayLocale } from '../../i18n/types'
 import { ipc } from '../ipc-client'
 import { syncBlueprintCharacterCandidates } from './blueprint-character-sync'
 import { workflowMainProcessError } from './workflow-project-session'
+import { note } from '../../shared/failure'
+import { currentInterfaceLocale } from '../../stores/locale-store'
 
 export type DirectoryCharacterSyncReceipt = BlueprintCharacterSyncCompletionReceipt
 
@@ -22,10 +25,6 @@ export async function listPendingDirectoryCharacterSyncs(
   )
 }
 
-/**
- * Replays one durable post-commit operation. The frozen input always comes
- * from SQLite, so a renderer/app restart cannot lose or silently alter it.
- */
 export async function retryDirectoryCharacterSync(
   operationId: string,
   expectedProjectPath: string,
@@ -40,11 +39,11 @@ export async function retryDirectoryCharacterSync(
     expectedProjectPath,
   )
   if (!operation) {
-    throw new Error(localize(uiLocale, '待重试的蓝图角色提议操作不存在', 'The pending blueprint character-proposal operation no longer exists.'))
+    throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('待重试的蓝图角色提议操作不存在', 'The pending blueprint character-proposal operation no longer exists.', '再試行するブループリントの人物提案が見つかりません。') })
   }
   if (operation.status === 'completed') {
     if (!operation.completionReceipt) {
-      throw new Error(localize(uiLocale, '蓝图角色提议完成操作缺少回执', 'The completed blueprint character-proposal operation has no receipt.'))
+      throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('蓝图角色提议完成操作缺少回执', 'The completed blueprint character-proposal operation has no receipt.', 'ブループリントの人物提案は処理済みですが、完了記録がありません。') })
     }
     return operation.completionReceipt
   }
@@ -55,8 +54,6 @@ export async function retryDirectoryCharacterSync(
     projectSession,
     operation.operationId,
   )
-  // Completion means the proposal has been durably staged, not adopted into the roster.
-  // Main derives the receipt from the operation and proposal ledger.
   const completed = await ipc.invokeWithProjectSession(
     projectSession,
     'db:blueprint-character-sync-complete',
@@ -64,15 +61,18 @@ export async function retryDirectoryCharacterSync(
     expectedProjectPath,
   )
   if (!completed.success || completed.operation?.status !== 'completed') {
+    const failure = resultFailure(completed)
+    const claimsRosterUnchanged = failure?.code === 'CHARACTER_ROSTER_WRITE_FAILED'
     throw workflowMainProcessError(
       interfaceLocale,
-      completed.error,
+      claimsRosterUnchanged ? undefined : failure,
       '蓝图角色提议已保存，但回执未能持久化',
       'The blueprint character proposals were saved, but their receipt could not be stored.',
+      'ブループリントの人物提案は保存済みですが、完了記録を保存できませんでした。',
     )
   }
   if (!completed.operation.completionReceipt) {
-    throw new Error(localize(uiLocale, '蓝图角色提议回执回读失败', 'Could not read back the blueprint character-proposal receipt.'))
+    throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('蓝图角色提议回执回读失败', 'Could not read back the blueprint character-proposal receipt.', 'ブループリントの人物提案の完了記録を読み込めませんでした。') })
   }
   return completed.operation.completionReceipt
 }

@@ -77,7 +77,7 @@ it('launcher既有卡模式被改变时拒绝改为模型流程', async () => {
   if (channel === 'fs:check-exists') return false
   throw new Error(channel)
  }); install(invoke)
- await expect(migrateLegacyCharacterRoster(session.projectPath)).rejects.toThrow('旧版角色名单发生了变化')
+ await expect(migrateLegacyCharacterRoster(session.projectPath)).rejects.toThrow('名单刚改过')
  expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('legacy-roster:begin')
 })
 
@@ -146,7 +146,6 @@ it('stage前置read期间取消不提交提议', async () => {
  const invoke = vi.fn(async (channel: string) => { if (channel === 'legacy-roster:read') { active = false; return stored } throw new Error(channel) })
  install(invoke)
  const client = createLegacyRosterGeneration(session, () => { if (!active) throw new Error('已取消') })
- // Open a known handle before enabling the cancellation race on the next read.
  invoke.mockImplementationOnce(async () => stored)
  await client.open({ handle })
  await expect(client.stage()).rejects.toThrow('已取消')
@@ -204,4 +203,24 @@ it('按规划环节开出的修复运行记下实际用的模型，改这个模�
  expect(invoke.mock.calls.map(([channel]) => channel)).toContain('legacy-roster:begin')
  expect(useWorkflowStore.getState().activeRuns[0]?.generationModelId).toBe('规划模型')
  useLLMStore.setState({ models: [], stageModelIds: {} })
+})
+
+it('取消请求失败时，等待生成期间只记一次取消失败', async () => {
+ const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+ const args = params()
+ const invoke = vi.fn(async (channel: string) => {
+  if (channel === 'legacy-roster:read-source') return source
+  if (channel === 'generation:list') return []
+  if (channel === 'legacy-roster:begin') return { ...stored, artifact: undefined, attemptCount: 0 }
+  if (channel === 'legacy-roster:read') return { ...stored, artifact: undefined, attemptCount: 0 }
+  if (channel === 'legacy-roster:cancel') throw new Error('取消请求发不出去')
+  if (channel === 'legacy-roster:execute') {
+   args.context.cancelled = true
+   await new Promise(resolve => setTimeout(resolve, 400))
+   throw new Error('生成已停止')
+  }
+  throw new Error(`Unexpected ${channel}`)
+ }); install(invoke)
+ await expect(new RepairLegacyCharacterRosterCommand({ expectedProjectPath: session.projectPath }).execute(args)).rejects.toThrow()
+ expect(warn.mock.calls.filter(([message]) => message === '[ignored] legacy roster repair cancellation failed')).toHaveLength(1)
 })

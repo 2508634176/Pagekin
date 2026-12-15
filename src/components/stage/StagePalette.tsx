@@ -59,10 +59,10 @@ function PaletteBody({ mode, items, onClose }: { mode: PaletteMode; items: reado
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={results.length > 0 ? optionId(current) : undefined}
-          aria-label={mode === 'chapters' ? text('查找章节', 'Find a chapter') : text('搜索与跳转', 'Search and jump')}
+          aria-label={mode === 'chapters' ? text('查找章节', 'Find a chapter', '章を検索') : text('搜索与跳转', 'Search and jump', '検索と移動')}
           placeholder={mode === 'chapters'
-            ? text('输入章号或标题，例如 3', 'Type a chapter number or title, e.g. 3')
-            : text('搜索章节、角色，或跳转到任意阶段', 'Search chapters and characters, or jump to any stage')}
+            ? text('输入章号或标题，例如 3', 'Type a chapter number or title, e.g. 3', '章番号またはタイトルを入力（例：3）')
+            : text('搜索章节、角色，或跳转到任意阶段', 'Search chapters and characters, or jump to any stage', '章や登場人物を検索、または工程に移動')}
           value={query}
           onChange={event => {
             setQuery(event.target.value)
@@ -74,8 +74,8 @@ function PaletteBody({ mode, items, onClose }: { mode: PaletteMode; items: reado
         />
         <kbd>{commandLabel(mode === 'chapters' ? 'p' : 'k')}</kbd>
       </div>
-      <div className="stage-palette-list" id={listId} role="listbox" aria-label={text('结果', 'Results')}>
-        {results.length === 0 && <p className="stage-palette-empty">{text('没有找到匹配的内容', 'No matches')}</p>}
+      <div className="stage-palette-list" id={listId} role="listbox" aria-label={text('结果', 'Results', '検索結果')}>
+        {results.length === 0 && <p className="stage-palette-empty">{text('没有找到匹配的内容', 'No matches', '一致する項目がありません。')}</p>}
         {groups.map(group => {
           const groupItems = results.filter(item => item.group === group)
           if (groupItems.length === 0) return null
@@ -105,9 +105,9 @@ function PaletteBody({ mode, items, onClose }: { mode: PaletteMode; items: reado
         })}
       </div>
       <div className="stage-palette-foot" aria-hidden="true">
-        <span><kbd><ArrowUpDown size={11} /></kbd>{text('选择', 'Move')}</span>
-        <span><kbd><CornerDownLeft size={11} /></kbd>{text('打开', 'Open')}</span>
-        <span><kbd>Esc</kbd>{text('关闭', 'Close')}</span>
+        <span><kbd><ArrowUpDown size={11} /></kbd>{text('选择', 'Move', '選択')}</span>
+        <span><kbd><CornerDownLeft size={11} /></kbd>{text('打开', 'Open', '開く')}</span>
+        <span><kbd>Esc</kbd>{text('关闭', 'Close', '閉じる')}</span>
       </div>
     </>
   )
@@ -121,7 +121,7 @@ export default function StagePalette({ mode, items, container, onClose }: StageP
         <DialogPrimitive.Overlay className="stage-palette-scrim" />
         <DialogPrimitive.Content className="stage-palette" aria-describedby={undefined} onPointerDownOutside={keepToastStackClickable}>
           <DialogPrimitive.Title className="stage-visually-hidden">
-            {mode === 'chapters' ? text('查找章节', 'Find a chapter') : text('搜索与跳转', 'Search and jump')}
+            {mode === 'chapters' ? text('查找章节', 'Find a chapter', '章を検索') : text('搜索与跳转', 'Search and jump', '検索と移動')}
           </DialogPrimitive.Title>
           {mode && <PaletteBody key={mode} mode={mode} items={items} onClose={onClose} />}
         </DialogPrimitive.Content>

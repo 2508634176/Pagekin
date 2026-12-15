@@ -1,7 +1,10 @@
+import type { LocalizedText } from '../../i18n/core'
 import type { NovelConfig } from '../../shared/ipc-channels'
 import { createConfigGenerationWorkflow } from '../../services/workflows/architecture-workflow'
 import { routeModelId } from '../../services/model-routing'
-import { useLocaleStore } from '../../stores/locale-store'
+import { activeInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
+import { draftUnitsText } from '../../shared/draft-units'
+import { resolveWritingLanguage } from '../../shared/writing-language'
 import { useProjectStore } from '../../stores/project-store'
 import { useWorkflowStore, workflowResourceConflictMessage } from '../../stores/workflow-store'
 import { toast } from '../ui/Toast'
@@ -9,27 +12,20 @@ import type { ProjectSessionContext } from '../../shared/ipc-channels'
 import { pluralEn } from '../../shared/plural-en'
 import { configText } from '../../shared/novel-config-ai-sources'
 
-type Text = (zh: string, en: string) => string
-
-/** 已有作者内容的长字段：AI 填充会保留原文并追加，开始前要让作者确认扩写。 */
-export function configFieldsToExpand(config: Partial<NovelConfig> | undefined, text: Text): string[] {
+export function configFieldsToExpand(config: Partial<NovelConfig> | undefined, text: LocalizedText): string[] {
   const labels: [unknown, string][] = [
-    [config?.coreOutline, text('核心大纲', 'Core outline')],
-    [config?.worldSetting, text('世界观设定', 'World setting')],
-    [config?.goldenFinger, text('金手指体系', 'Special advantage')],
-    [config?.protagonistProfile, text('主角人设', 'Protagonist profile')],
-    [config?.globalGuidance, text('全局写作要求', 'Global writing guidance')],
-    [config?.writingStyle, text('文风', 'Writing style')],
-    [config?.referenceWorks, text('参考作品', 'Reference works')],
-    [config?.subGenre, text('细分类型', 'Subgenre')],
+    [config?.coreOutline, text('核心大纲', 'Core outline', 'コアアウトライン')],
+    [config?.worldSetting, text('世界观设定', 'World setting', '世界観の設定')],
+    [config?.goldenFinger, text('金手指体系', 'Special advantage', '特殊能力の仕組み')],
+    [config?.protagonistProfile, text('主角人设', 'Protagonist profile', '主人公の設定')],
+    [config?.globalGuidance, text('全局写作要求', 'Global writing guidance', '作品全体の執筆指示')],
+    [config?.writingStyle, text('文风', 'Writing style', '文体')],
+    [config?.referenceWorks, text('参考作品', 'Reference works', '参考作品')],
+    [config?.subGenre, text('细分类型', 'Subgenre', 'サブジャンル')],
   ]
   return labels.filter(([value]) => configText(value).trim()).map(([, label]) => label)
 }
 
-/**
- * 按创作脑洞与当前规模在后台启动 AI 填充配置。规划环节没有可用模型、与正在运行的任务冲突时不启动，返回 false。
- * 设定页的 AI 补全与单项生成用它。
- */
 export function startConfigGeneration({ idea, projectSession, onGenerated }: {
   idea: string
   projectSession: ProjectSessionContext
@@ -38,12 +34,13 @@ export function startConfigGeneration({ idea, projectSession, onGenerated }: {
   const text = useLocaleStore.getState().text
   const { addLog, startWorkflow } = useWorkflowStore.getState()
   if (!routeModelId('generate-global-config')) {
-    addLog('error', text('请先在设置中配置 AI 模型', 'Configure an AI model in Settings first.'))
+    addLog('error', useLocaleStore.getState().t('error.generationModelMissing'))
     return false
   }
   const config = useProjectStore.getState().currentProject?.novelConfig
   const totalChapters = config?.totalChapters || 100
   const wordsPerChapter = config?.wordsPerChapter || 3000
+  const perChapter = draftUnitsText(wordsPerChapter, resolveWritingLanguage(config?.writingLanguage), activeInterfaceLocale(useLocaleStore.getState()))
   const workflow = createConfigGenerationWorkflow({
     projectPath: projectSession.projectPath,
     projectSession,
@@ -57,9 +54,8 @@ export function startConfigGeneration({ idea, projectSession, onGenerated }: {
     toast.warning(workflowResourceConflictMessage(useLocaleStore.getState().locale, conflict.title))
     return false
   }
-  toast.info(text('正在根据脑洞生成小说配置...', 'Generating novel configuration from your idea...'))
-  addLog('info', text(`正在根据创作脑洞生成小说配置（规模：${totalChapters} 章 / ${wordsPerChapter} 字/章）...`, `Generating novel configuration (${totalChapters} ${pluralEn(totalChapters, 'chapter')} / ${wordsPerChapter} ${pluralEn(wordsPerChapter, 'word')} per chapter)...`))
-  // 后台执行 LLM 调用，由 WorkflowEngine 接管并显示运行状态。
+  toast.info(text('正在根据脑洞生成小说配置...', 'Generating novel configuration from your idea...', 'アイデアをもとに作品設定を生成しています。'))
+  addLog('info', text(`正在根据创作脑洞生成小说配置（规模：${totalChapters} 章，每章 ${perChapter}）...`, `Generating novel configuration (${totalChapters} ${pluralEn(totalChapters, 'chapter')}, ${perChapter} per chapter)...`, `アイデアをもとに作品設定を生成しています（全${totalChapters}章、1章あたり${perChapter}）。`))
   void startWorkflow(workflow)
   return true
 }

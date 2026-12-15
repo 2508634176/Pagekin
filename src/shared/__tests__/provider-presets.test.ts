@@ -126,6 +126,29 @@ describe('provider catalog', () => {
     expect(resolveModelProfileBudgetCapabilities(legacy)).toEqual({ contextWindowTokens: 1_000_000, maxOutputTokens: 384_000 })
   })
 
+  it('gives a Responses profile on the official OpenAI endpoint the same documented limits for every URL form it can be saved with', () => {
+    const openai = { provider: 'openai', protocol: 'openai', baseUrl: 'https://api.openai.com/v1', modelName: 'gpt-4.1' }
+    const limits = resolveModelProfileBudgetCapabilities(openai)
+    expect(limits).toBeDefined()
+    for (const baseUrl of ['https://api.openai.com', 'https://api.openai.com/v1', 'https://api.openai.com/v1/responses', 'https://api.openai.com/v1/responses/']) {
+      expect(resolveModelProfileBudgetCapabilities({ ...openai, protocol: 'openai-responses', baseUrl })).toEqual(limits)
+    }
+  })
+
+  it('does not lend chat-only catalog facts to a Responses profile on another provider', () => {
+    const grok = { provider: 'xai', protocol: 'openai', baseUrl: 'https://api.x.ai/v1', modelName: 'grok-4.5' }
+    expect(resolveModelProfileCapabilities(grok)?.structuredOutput).toBeDefined()
+    expect(resolveModelProfileReasoningMapping(grok)?.adapter).toBe('openai-reasoning-effort')
+    expect(resolveModelProfileCapabilities({ ...grok, protocol: 'openai-responses' })).toBeUndefined()
+    expect(resolveModelProfileReasoningMapping({ ...grok, protocol: 'openai-responses' })).toBeUndefined()
+
+    const deepseek = { provider: 'deepseek', protocol: 'openai', baseUrl: 'https://api.deepseek.com', modelName: 'deepseek-v4-flash' }
+    expect(resolveModelProfileCapabilities(deepseek)?.structuredOutput).toBe(true)
+    expect(resolveModelProfileCapabilities({ ...deepseek, protocol: 'openai-responses' })).toBeUndefined()
+    expect(resolveModelProfileBudgetCapabilities({ ...deepseek, protocol: 'openai-responses' })).toBeUndefined()
+    expect(resolveModelProfileReasoningMapping({ ...deepseek, protocol: 'openai-responses' })).toBeUndefined()
+  })
+
   it('does not grant DeepSeek facts to other endpoints, protocols or models', () => {
     const profile = { provider: 'deepseek', protocol: 'openai', baseUrl: 'https://api.deepseek.com/v1', modelName: 'deepseek-v4-flash' }
     for (const overrides of [
@@ -147,7 +170,6 @@ describe('provider catalog', () => {
       .toEqual(['gemini-3.8-flash', 'gemini-3.5-flash-lite', 'gemini-3.1-pro-preview', 'gemini-3-flash-preview'])
     expect(gemini?.embeddingModels).toEqual(['gemini-embedding-001'])
 
-    // 思考等级取自 https://ai.google.dev/gemini-api/docs/generate-content/thinking 。
     const levels = { low: 'low', medium: 'medium', high: 'high' }
     const expected = {
       'gemini-3.8-flash': { supportedEfforts: ['low', 'medium', 'high'], providerValues: levels },
@@ -295,11 +317,17 @@ describe('provider catalog', () => {
       },
     })).toBeUndefined()
   })
-  it.each([
+  it.each<[Parameters<typeof isLocalModelEndpoint>[0], boolean]>([
     [{ provider: 'ollama', baseUrl: '' }, true],
     [{ provider: 'custom', baseUrl: 'http://localhost:11434/v1' }, true],
     [{ provider: 'custom', baseUrl: ' http://127.0.0.1:1234/v1 ' }, true],
     [{ provider: 'custom', baseUrl: 'http://[::1]:8080' }, true],
+    [{ provider: 'lmstudio', baseUrl: '' }, true],
+    ...['10.0.0.1', '10.255.255.255', '172.16.0.1', '172.31.255.255', '192.168.1.20', '0x0a.1', 'studio.local', 'STUDIO.LOCAL']
+      .map(host => [{ provider: 'custom', baseUrl: `http://${host}:8080/v1` }, true] as [{ provider: string, baseUrl: string }, boolean]),
+    ...['9.255.255.255', '11.0.0.1', '172.15.0.1', '172.32.0.1', '172.160.1.1', '192.169.1.1', '10.example.com',
+      '192.168.1.20.example.com', 'studio.localdomain', 'local']
+      .map(host => [{ provider: 'custom', baseUrl: `http://${host}:8080/v1` }, false] as [{ provider: string, baseUrl: string }, boolean]),
     [{ provider: 'custom', baseUrl: 'https://api.openai.com/v1' }, false],
     [{ provider: 'custom', baseUrl: 'localhost:1234' }, false],
     [{ provider: 'custom', baseUrl: 'file://localhost/models' }, false],

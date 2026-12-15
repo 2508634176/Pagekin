@@ -1,14 +1,8 @@
-/**
- * ReviewRepository — 审稿 (reviews 表 + contents 联动)
- *
- * 审稿是对某版草稿的评审反馈报告。
- */
 import { getProjectDb } from '../database'
 import { ContentRepository } from './content-repository'
 import type { ExpectedDraftSource } from '../../src/shared/ipc-channels'
 import { assertExpectedDraftSource, LIVE_PARENT, SourceDraftChangedError } from './draft-source-guard'
 
-/** 审稿元数据 */
 export interface ReviewMeta {
     id: number
     baseDraftId: number
@@ -17,7 +11,6 @@ export interface ReviewMeta {
     createdAt: string
 }
 
-/** 审稿完整数据（含报告正文） */
 export interface ReviewFull extends ReviewMeta {
     content: string
     sourceDraft: ExpectedDraftSource | null
@@ -50,7 +43,6 @@ function rowToMeta(row: Record<string, unknown>): ReviewMeta {
 }
 
 export class ReviewRepository {
-    /** 创建审稿（事务：先入内容池再建元数据） */
     static create(params: {
         baseDraftId: number
         reviewIndex?: number
@@ -59,7 +51,6 @@ export class ReviewRepository {
     }, db = getProjectDb()): { id: number; reviewIndex: number } {
         if (!db) throw new Error('PROJECT_NOT_OPEN')
 
-        // 事务内原子分配 review_index，避免 getNextIndex + create 竞态
         const tx = db.transaction(() => {
             if (!params.expectedSource) throw new SourceDraftChangedError()
             assertExpectedDraftSource(db, params.baseDraftId, params.expectedSource)
@@ -90,7 +81,6 @@ export class ReviewRepository {
         return tx()
     }
 
-    /** 列出某草稿的所有审稿 */
     static listByDraft(baseDraftId: number): ReviewMeta[] {
         const db = getProjectDb()
         if (!db) return []
@@ -104,7 +94,6 @@ export class ReviewRepository {
         return rows.map(rowToMeta)
     }
 
-    /** 获取某草稿的最新审稿 */
     static getLatestByDraft(baseDraftId: number): ReviewFull | null {
         const db = getProjectDb()
         if (!db) return null
@@ -121,7 +110,6 @@ export class ReviewRepository {
         return { ...meta, content: body ?? '', sourceDraft: rowToSourceDraft(row) }
     }
 
-    /** 获取审稿完整数据 */
     static getFull(id: number, db = getProjectDb()): ReviewFull | null {
         if (!db) return null
 
@@ -135,7 +123,6 @@ export class ReviewRepository {
         return { ...meta, content: body ?? '', sourceDraft: rowToSourceDraft(row) }
     }
 
-    /** 获取下一个审稿序号 */
     static getNextIndex(baseDraftId: number): number {
         const db = getProjectDb()
         if (!db) return 1

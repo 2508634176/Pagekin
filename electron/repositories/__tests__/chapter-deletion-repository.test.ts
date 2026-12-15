@@ -41,7 +41,6 @@ function factsPresent(operationId: string): { draft: boolean; receipt: boolean }
   }
 }
 
-/** 角色派生字段的改记把「删章记录已离开 authorization_required」当作「这次定稿的事实已经不在」的证明。 */
 describe('删章记录的状态与定稿事实', () => {
   it('停在 authorization_required 时稿件和定稿收据都还在；确认后离开该状态，两者同时不在', () => {
     const draftId = finalizedChapter(1)

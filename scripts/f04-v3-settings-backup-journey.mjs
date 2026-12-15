@@ -105,7 +105,6 @@ async function launch() {
   return { app, page }
 }
 
-/** 角色名单页：架构阶段的「角色名单」一节进入；名单里的行带 data-character-id。 */
 async function openRosterFromArchitecture(page) {
   await arch.open(page)
   await arch.openCast(page)
@@ -203,7 +202,6 @@ async function main() {
     picker('选择角色头像', avatarFile)
     await page.getByRole('button', { name: '取消头像更改', exact: true }).waitFor({ state: 'visible' })
     await saveCharacter(page)
-    // 第一次保存留下的「已保存」可能还在，等暂存的头像提交完（「取消头像更改」消失）再读数据库
     await page.getByRole('button', { name: '取消头像更改', exact: true }).waitFor({ state: 'detached', timeout: 20_000 })
     sourceSnapshot = avatarState(project.projectPath, characterId)
     assert.equal(sourceSnapshot.character.name, characterName)
@@ -240,12 +238,12 @@ async function main() {
     const restored = panel.getByRole('status').filter({ hasText: '已恢复新副本' })
     await restored.waitFor({ state: 'visible', timeout: 60_000 })
     const restoreMessage = await restored.innerText()
-    const restoredProjectId = restoreMessage.match(/已恢复新副本\s+([^：]+)：/)?.[1]
-    assert(restoredProjectId, `missing restored project ID in UI: ${restoreMessage}`)
-    assert.notEqual(restoredProjectId, project.projectId, 'restored copy reused source project ID')
     restoredPath = path.join(profile.restored, `${projectName}-恢复副本`)
     assert(restoreMessage.includes(restoredPath), 'UI restored another target path')
     assert(fs.existsSync(path.join(restoredPath, '.ai-novel', 'project.db')), 'UI did not publish restored DB')
+    const restoredProjectId = JSON.parse(fs.readFileSync(path.join(restoredPath, '.ai-novel', 'project.json'), 'utf8')).projectId
+    assert(restoredProjectId, 'missing restored project ID in copy manifest')
+    assert.notEqual(restoredProjectId, project.projectId, 'restored copy reused source project ID')
     const copySnapshot = avatarState(restoredPath, characterId)
     assert.deepEqual(copySnapshot.character, sourceSnapshot.character, 'restored character identity changed')
     assert.deepEqual(copySnapshot.avatar, sourceSnapshot.avatar, 'restored avatar row changed')
@@ -272,7 +270,6 @@ async function main() {
     await stage.dismissMigrationNotice(page)
     const reopenedRecent = await invoke(page, 'project:recent-list')
     assert.equal(path.resolve(reopenedRecent[0]?.path ?? ''), path.resolve(restoredPath), 'restored copy not persisted in recent projects')
-    // 原作品与恢复副本同名：书架按最近项目排，第一本是刚恢复的副本。
     await stage.showLibrary(page)
     await stage.openFromLibraryAt(page, projectName, 0)
     await stage.waitForWork(page, projectName)

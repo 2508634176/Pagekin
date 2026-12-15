@@ -183,7 +183,7 @@ describe('real SQLite schema probe and WAL staging backup', () => {
       schemaVersion: 0, fingerprint: '2504dde08865f758f654d38ae3d972420c28fa60d1f747e92898390455272de6',
     })
     const result = await backupProjectSqlite({ sourceDatabasePath: f.source, targetDatabasePath: f.target })
-    expect(result.schemaVersion).toBe(11)
+    expect(result.schemaVersion).toBe(13)
     expect(verifyProjectSqlite({ databasePath: f.target })).toEqual(result)
     const target = new Database(f.target, { readonly: true, fileMustExist: true }); handles.push(target)
     expect(target.prepare('SELECT rowid,project_name,genre,global_guidance,characters_arch FROM project_core').get())
@@ -221,7 +221,7 @@ describe('real SQLite schema probe and WAL staging backup', () => {
   it('copies qualified v1.0.0 old columns, rowids, and sequence into schema9 staging', async () => {
     const f = legacyV100Fixture(), before = bytes(f.root)
     const result = await backupProjectSqlite({ sourceDatabasePath: f.source, targetDatabasePath: f.target })
-    expect(result.schemaVersion).toBe(11)
+    expect(result.schemaVersion).toBe(13)
     expect(verifyProjectSqlite({ databasePath: f.target })).toEqual(result)
     const target = new Database(f.target, { readonly: true, fileMustExist: true }); handles.push(target)
     expect(target.prepare('SELECT rowid FROM project_core WHERE id=?').pluck().get('main')).toBe(7)
@@ -258,7 +258,7 @@ describe('real SQLite schema probe and WAL staging backup', () => {
       schemaVersion: 0, fingerprint: 'c536a35e30f51f681843a2a07a48592cc80e9840abeb7898fcd463297128ccf8',
     })
     const result = await backupProjectSqlite({ sourceDatabasePath: f.source, targetDatabasePath: f.target })
-    expect(result.schemaVersion).toBe(11)
+    expect(result.schemaVersion).toBe(13)
     expect(verifyProjectSqlite({ databasePath: f.target })).toEqual(result)
     const target = new Database(f.target, { fileMustExist: true }); handles.push(target)
     expect(target.prepare('SELECT rowid,core_outline,world_setting,protagonist_profile FROM project_core').get())
@@ -309,7 +309,7 @@ describe('real SQLite schema probe and WAL staging backup', () => {
     const before = bytes(f.root)
     expect(probeProjectSqlite({ databasePath: f.source })).toMatchObject({ schemaVersion: 0, fingerprint })
     const result = await backupProjectSqlite({ sourceDatabasePath: f.source, targetDatabasePath: f.target })
-    expect(result.schemaVersion).toBe(11)
+    expect(result.schemaVersion).toBe(13)
     expect(verifyProjectSqlite({ databasePath: f.target })).toEqual(result)
     const target = new Database(f.target, { readonly: true, fileMustExist: true }); handles.push(target)
     for (const [index, table] of preservedTables.entries()) {
@@ -352,7 +352,7 @@ describe('real SQLite schema probe and WAL staging backup', () => {
   it('copies qualified v1.1.0 rows and sequence through canonical staging to schema9 without writing the source', async () => {
     const f = legacyV110Fixture(), before = bytes(f.root)
     const result = await backupProjectSqlite({ sourceDatabasePath: f.source, targetDatabasePath: f.target })
-    expect(result.schemaVersion).toBe(11)
+    expect(result.schemaVersion).toBe(13)
     expect(verifyProjectSqlite({ databasePath: f.target })).toEqual(result)
     const target = new Database(f.target, { readonly: true, fileMustExist: true }); handles.push(target)
     expect(target.prepare('SELECT rowid FROM project_core WHERE id=?').pluck().get('main')).toBe(7)
@@ -424,9 +424,10 @@ it('upgrades a qualified schema 6 file to schema 9 without changing author conte
  const before=await backupProjectSqlite({sourceDatabasePath:f.source,targetDatabasePath:f.target,targetVersion:6})
  expect(before.schemaVersion).toBe(6)
  const upgraded=upgradeProjectSqlite({databasePath:f.target})
- expect(upgraded.schemaVersion).toBe(11)
- expect(upgraded.preRecycleDomain).toEqual(before.domain)
- expect(verifyProjectSqlite({databasePath:f.target})).toEqual(upgraded)
+ expect(upgraded.schemaVersion).toBe(13)
+ const verified=verifyProjectSqlite({databasePath:f.target})
+ expect(verified.preRecycleDomain).toEqual(before.domain)
+ expect(verified).toMatchObject(upgraded)
 })
 it.each([[6, 'preRecycleDomain'], [8, 'preContinuityDomain'], [9, 'preAnnotationDomain'], [10, 'preAiSourcesDomain']] as const)(
  'upgrades a schema %i file with character state to schema 9; only the M08 baseline and columns are new', async (version, field) => {
@@ -439,7 +440,7 @@ it.each([[6, 'preRecycleDomain'], [8, 'preContinuityDomain'], [9, 'preAnnotation
  } finally { db.close() }
  const before=verifyProjectSqlite({databasePath:f.target,targetVersion:version})
  const upgraded=upgradeProjectSqlite({databasePath:f.target})
- expect(upgraded[field]).toEqual(before.domain)
+ expect(verifyProjectSqlite({databasePath:f.target})[field]).toEqual(before.domain)
  expect(upgraded.domain.tableCounts.character_continuity_events ?? 0).toBe(version < 9 ? 1 : 0)
 })
 it('resolves a trusted system scratch junction before validating its private snapshot', () => {
@@ -452,7 +453,6 @@ it('resolves a trusted system scratch junction before validating its private sna
 })
 
 describe('打开作品不跑全书审修循环校验（#702）', () => {
-  /** fixture 已有第 1 章草稿，审修循环从第 2 章起造。 */
   async function projectWithReviewCycles(targetVersion?: number) {
     const f = fixture()
     await backupProjectSqlite({ sourceDatabasePath: f.source, targetDatabasePath: f.target, targetVersion })
@@ -462,8 +462,8 @@ describe('打开作品不跑全书审修循环校验（#702）', () => {
     return { ...f, db, book }
   }
 
-  it('打开时的校验对应 v11 的迁移校验去掉全书 M03；库版本升级时要重新核对 verifyOpenedSchema', () => {
-    expect(CURRENT_DESKTOP_SCHEMA_VERSION).toBe(11)
+  it('打开时的校验对应 v13 的迁移校验去掉全书 M03；库版本升级时要重新核对 verifyOpenedSchema', () => {
+    expect(CURRENT_DESKTOP_SCHEMA_VERSION).toBe(13)
   })
 
   it('有一条审修循环只过不了全书 M03 证明的作品照常打开，迁移通道的全书校验仍拒绝它', async () => {
@@ -501,19 +501,18 @@ describe('打开作品不跑全书审修循环校验（#702）', () => {
     const healthy = await projectWithReviewCycles(9)
     healthy.db.close()
     expect(() => openProjectSqlite({ databasePath: healthy.target })).not.toThrow()
-    expect(probeProjectSqlite({ databasePath: healthy.target }).schemaVersion).toBe(11)
+    expect(probeProjectSqlite({ databasePath: healthy.target }).schemaVersion).toBe(13)
 
     const broken = await projectWithReviewCycles(9)
     breakReviewProof(broken.db, broken.book[1]!)
     broken.db.close()
     expect(() => openProjectSqlite({ databasePath: broken.target })).not.toThrow()
-    expect(probeProjectSqlite({ databasePath: broken.target }).schemaVersion).toBe(11)
+    expect(probeProjectSqlite({ databasePath: broken.target }).schemaVersion).toBe(13)
     expect(() => verifyProjectSqlite({ databasePath: broken.target })).toThrow('MIGRATION_VERIFICATION_FAILED')
   })
 })
 
 describe('各调用方拿到的内容哈希（#702）', () => {
-  /** 时间戳列改成定值，内容哈希才能写成字面值。 */
   async function currentBook() {
     const f = fixture()
     await backupProjectSqlite({ sourceDatabasePath: f.source, targetDatabasePath: f.target })
@@ -533,8 +532,8 @@ describe('各调用方拿到的内容哈希（#702）', () => {
 
   const ones = (...tables: string[]) => Object.fromEntries(tables.map(table => [table, 1]))
   const CURRENT_BOOK = {
-    schemaVersion: 11,
-    fingerprint: 'd4cee8a1b61a50ea652efa3a0bcadd4ecfb9ede7f3dbfd90ff31e671fcb5e680',
+    schemaVersion: 13,
+    fingerprint: '6983f8a449b09cd5c629866eb9447a2523cee9e5226ce67bf66a85a28eff4793',
     domain: { authorContentHash: '7048c93ac46636ea4caddcd1aa4b6189f747f6b8930a05de61328cf886e7661f',
       tableCounts: ones('annotation_history', 'character_avatar_unresolved', 'character_identity_meta', 'character_roster_meta', 'consistency_exemptions', 'contents', 'continuity_projection_meta', 'drafts', 'project_core', 'text_metric_versions') },
     preIdentityDomain: { authorContentHash: '3576e040fc66e6de607720e5f1e5d27f0078e2f1fb650c9f518ff55573fca4b4',
@@ -547,10 +546,29 @@ describe('各调用方拿到的内容哈希（#702）', () => {
       tableCounts: ones('character_avatar_unresolved', 'character_identity_meta', 'character_roster_meta', 'consistency_exemptions', 'contents', 'continuity_projection_meta', 'drafts', 'project_core', 'text_metric_versions') },
     preAnnotationDomain: { authorContentHash: '3c729596304c2d698d43f1b1f06dd546c9d5e38637f323dc5772a7b06c83fbea',
       tableCounts: ones('character_avatar_unresolved', 'character_identity_meta', 'character_roster_meta', 'consistency_exemptions', 'contents', 'continuity_projection_meta', 'drafts', 'project_core', 'text_metric_versions') },
-    /** 加 ai_sources 列之前的哈希，等于 v10 时的 domain。 */
     preAiSourcesDomain: { authorContentHash: 'ac81cf1602c2844f4c6e5eb2c402444e9c16581888e3a6b90df1a431d425c2cb',
       tableCounts: ones('annotation_history', 'character_avatar_unresolved', 'character_identity_meta', 'character_roster_meta', 'consistency_exemptions', 'contents', 'continuity_projection_meta', 'drafts', 'project_core', 'text_metric_versions') },
+    preBlueprintBridgeDomain: { authorContentHash: '7048c93ac46636ea4caddcd1aa4b6189f747f6b8930a05de61328cf886e7661f',
+      tableCounts: ones('annotation_history', 'character_avatar_unresolved', 'character_identity_meta', 'character_roster_meta', 'consistency_exemptions', 'contents', 'continuity_projection_meta', 'drafts', 'project_core', 'text_metric_versions') },
   }
+
+  it.each(['start_state', 'end_state', 'must_avoid', 'pov_character'])('升级前的内容哈希不看新加的章节衔接列 %s，正式哈希看', async column => {
+    const f = await currentBook()
+    const write = (sql: string, ...values: string[]) => {
+      const db = new Database(f.target)
+      db.prepare(sql).run(...values)
+      db.close()
+    }
+    write("INSERT INTO blueprints(chapter_number,title,created_at,updated_at) VALUES(1,'第一章','2026-01-01 00:00:00','2026-01-01 00:00:00')")
+    const probeWith = (value: string) => {
+      write(`UPDATE blueprints SET ${column}=? WHERE chapter_number=1`, value)
+      return probeProjectSqlite({ databasePath: f.target })
+    }
+    const first = probeWith('第一次填的值'), second = probeWith('第二次填的值')
+    expect(second.preBlueprintBridgeDomain).toEqual(first.preBlueprintBridgeDomain)
+    expect(second.domain.authorContentHash).not.toBe(first.domain.authorContentHash)
+    expect(first.preBlueprintBridgeDomain?.tableCounts.blueprints).toBe(1)
+  })
 
   it('探测、校验、升级与备份当前版本的书，内容哈希与改前逐字相同', async () => {
     const f = await currentBook()
@@ -558,6 +576,36 @@ describe('各调用方拿到的内容哈希（#702）', () => {
     expect(verifyProjectSqlite({ databasePath: f.target })).toEqual(CURRENT_BOOK)
     expect(upgradeProjectSqlite({ databasePath: f.target })).toEqual(CURRENT_BOOK)
     expect(await backupProjectSqlite({ sourceDatabasePath: f.target, targetDatabasePath: path.join(f.root, 'copy.db') })).toEqual(CURRENT_BOOK)
+  })
+
+  function legacyAuthorContentHash(db: BetterSqlite3.Database): string {
+    const digest = createHash('sha256')
+    for (const name of db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").pluck().all() as string[]) {
+      const columns = (db.prepare(`PRAGMA table_info("${name}")`).all() as { name: string }[]).map(column => `"${column.name}"`)
+      const encoded = db.prepare(`SELECT ${columns.join(',')} FROM "${name}"`).safeIntegers().raw().all().map(row => JSON.stringify(row,
+        (_key, value: unknown) => typeof value === 'bigint' ? { integer: value.toString() } : value)).sort()
+      if (encoded.length) digest.update(JSON.stringify([logicalTableName(name), encoded]))
+    }
+    return digest.digest('hex')
+  }
+
+  it('多行表逐行算出的内容哈希与改前整表拼串的逐字节相同', async () => {
+    const f = await currentBook()
+    const db = new Database(f.target); handles.push(db)
+    db.pragma('foreign_keys = ON')
+    const tricky = '引号" 反斜杠\\ 换行\n 扩展区𠀀'
+    for (const id of ['root-b', 'root-a']) {
+      db.prepare("INSERT INTO generation_roots(root_action_id, idempotency_key, action_json, budget_json) VALUES (?, ?, ?, '{}')").run(id, id, JSON.stringify({ tricky }))
+    }
+    for (const id of ['run-2', 'run-1']) {
+      db.prepare("INSERT INTO generation_runs(run_id, root_action_id, binding_json, status, created_at_ms, open_key) VALUES (?, 'root-a', ?, 'paused', ?, ?)")
+        .run(id, JSON.stringify({ id, tricky }), 2n ** 60n, id)
+    }
+    const expected = legacyAuthorContentHash(db)
+    db.close()
+    const probed = probeProjectSqlite({ databasePath: f.target })
+    expect(probed.domain.tableCounts).toMatchObject({ generation_roots: 2, generation_runs: 2 })
+    expect(probed.domain.authorContentHash).toBe(expected)
   })
 
   it('旧版本的库只带它那一版有的内容哈希', async () => {

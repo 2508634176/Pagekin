@@ -7,6 +7,7 @@ import { countDraftUnits, draftTargetUnitRange } from '../../src/shared/draft-un
 import { isDraftVisibleTextVersion } from '../../src/shared/draft-visible-text'
 import { isReceiptedDraftStatus } from '../../src/shared/draft-status'
 import { GenerationRunRepository, textHash, type DurableGenerationRun } from '../repositories/generation-run-repository'
+import { candidateRunIds, runIndexOf } from '../repositories/generation-run-index'
 import { DraftRepository } from '../repositories/draft-repository'
 
 interface StoredDraftCommit extends GenerationDraftCommitReceipt {
@@ -37,13 +38,11 @@ function groupByBatch(rows: (AttemptRow & { batch_id: string })[]): ReadonlyMap<
   }
   return groups
 }
-/** Existing generation attempt receipts are the only draft/batch ledger. */
 export class GenerationDraftEffects {
   constructor(private readonly db: Database.Database, private readonly runs: GenerationRunRepository) {}
   private attempts(runId: string): AttemptRow[] {
     return this.db.prepare('SELECT attempt_id,run_id,usage_receipt_json FROM generation_attempts WHERE run_id=? ORDER BY rowid').all(runId) as AttemptRow[]
   }
-  /** 按批次号分组的草稿提交收据，按提交顺序；只取这一批时传 batchId。批次号由库里的 JSON 取出，不在这里逐行解析整份收据。 */
   batchCommits(batchId?: string): ReadonlyMap<string, AttemptRow[]> {
     const batchOf = "json_extract(usage_receipt_json,'$.draftCommit.batchId')"
     const rows = this.db.prepare(`SELECT attempt_id,run_id,usage_receipt_json,${batchOf} AS batch_id
@@ -51,33 +50,32 @@ export class GenerationDraftEffects {
       .all(...(batchId === undefined ? [] : [batchId])) as (AttemptRow & { batch_id: string })[]
     return groupByBatch(rows)
   }
-  /** settledChapter 这一章按已确认完（已发布、后处理关键步骤都完成）算进度，用于放回删除前已确认完的章：放回会把它重置为待发布、待重导。 */
-  /**
-   * 还能续写的批次（根运行 id）：active、paused、未阻断，且作者没点「不再恢复」。侧页列出与锁章共用这一条，免得两边判定又分开。
-   * 侧页列出只在 candidates（运行索引给的候选）里选；锁章不传，对全部运行按绑定选，漏选会漏锁章（ADR-0030「跨记录认运行」）。
-   */
-  resumableBatchIds(projectId: string, candidates?: string): string[] {
-    return this.db.prepare(`SELECT r.run_id FROM generation_runs r JOIN generation_roots g ON g.root_action_id=r.root_action_id
-      WHERE ${candidates === undefined ? '' : 'r.run_id IN (SELECT value FROM json_each(?)) AND '}json_extract(r.binding_json,'$.sourceManifest.batchIntent') IS NOT NULL
-      AND json_extract(r.binding_json,'$.projectId')=?
-      AND COALESCE(json_extract(g.action_json,'$.status'),'') NOT IN ('cancelled','sealed')
-      AND g.blocked_code IS NULL AND json_type(r.binding_json,'$."$recoveryAbandonment"') IS NULL ORDER BY r.created_at_ms DESC, r.rowid DESC`)
-      .pluck().all(...(candidates === undefined ? [] : [candidates]), projectId) as string[]
+  resumableBatchIds(projectId: string, unreadable?: () => void): string[] {
+    const ids = this.db.prepare(`SELECT r.run_id FROM generation_runs r JOIN generation_roots g ON g.root_action_id=r.root_action_id
+      WHERE r.run_id IN (SELECT value FROM json_each(?)) AND COALESCE(json_extract(g.action_json,'$.status'),'') NOT IN ('cancelled','sealed')
+      AND g.blocked_code IS NULL ORDER BY r.created_at_ms DESC, r.rowid DESC`)
+      .pluck().all(candidateRunIds(runIndexOf(this.db).lookup(click => click.projectId === projectId && click.operation === 'batch-chapters'), { unidentified: 'include' })) as string[]
+    return ids.filter(runId => {
+      const run = this.runs.runIdentity(runId)
+      if (!run) unreadable?.()
+      return run?.projectId === projectId && run.operation === 'batch-chapters' && run.batchRoot && !this.runs.recoveryAbandonment(runId)
+    })
   }
   unfinishedBatchChapters(projectId: string, settledChapter?: number): ReadonlySet<number> {
+    return new Set(this.unfinishedBatches(projectId, settledChapter).flatMap(batch => batch.completedChapters.map(chapter => chapter.chapterNumber)))
+  }
+  unfinishedBatches(projectId: string, settledChapter?: number): GenerationBatchHistory[] {
     const commits = this.batchCommits()
-    const chapters = new Set<number>()
-    for (const batchId of this.resumableBatchIds(projectId)) {
+    return this.resumableBatchIds(projectId).flatMap(batchId => {
       try {
         const history = this.readBatchHistory(batchId, projectId, commits, settledChapter)
-        if (history.sourceCurrent && history.nextChapterNumber !== null) for (const chapter of history.completedChapters) chapters.add(chapter.chapterNumber)
+        return history.sourceCurrent && history.nextChapterNumber !== null ? [history] : []
       } catch (error) {
         if (!(error instanceof Error && error.message.startsWith('GENERATION_'))) throw error
+        return []
       }
-    }
-    return chapters
+    })
   }
-  /** 这份定稿已发布、后处理关键步骤都完成。读 _all 表，回收站里的定稿也能查：删除不动 outbox 与后处理，它们仍是删除前的状态。 */
   finalizationSettled(finalizationId: string): boolean {
     return this.db.prepare("SELECT 1 FROM finalization_outbox_all WHERE finalization_id=? AND publication_status='published'").get(finalizationId) !== undefined
       && this.postProcessComplete(finalizationId)
@@ -165,8 +163,6 @@ export class GenerationDraftEffects {
       if (intent.mode === 'auto_finalize' && chapter.chapterNumber !== settledChapter && (!chapter.finalizationId || !chapter.postProcessComplete)) break
       nextChapterNumber = chapter.chapterNumber === intent.range.endChapter ? null : chapter.chapterNumber + 1
     }
-    // 审稿批次不替作者定稿；作者开始定稿其中一章即结束这一批，剩下的章另起一批（#568）。
-    // 按章查：作者定稿的可能是该章更旧的草稿。批次只能写还没定稿的章，所以这里查到的定稿都在批次之后。
     const chapterFinalized = this.db.prepare('SELECT 1 FROM finalization_outbox WHERE chapter_number=? LIMIT 1').pluck()
     if (intent.mode === 'draft_review' && nextChapterNumber !== null
       && completedChapters.some(chapter => chapterFinalized.get(chapter.chapterNumber))) sourceConflict ??= 'GENERATION_BATCH_FINALIZATION_CONFLICT'

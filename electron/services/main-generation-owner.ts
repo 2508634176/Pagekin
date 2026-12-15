@@ -1,6 +1,7 @@
 import type Database from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
+import { ignoreFailureSync } from '../../src/shared/ignore-failure'
 import type { BeginGenerationRequest, ExecuteGenerationRequest, BeginGenerationBatchRequest, GenerationDraftCommitRequest, GenerationRecoveryContext, MaterialAdmission, MaterialDecisionReceipt, VisibleCompositionAlgorithm, GenerationOwnerChannels, GenerationRecoveryList, ShortOutlineRetry, PlanningContinuation, PlanningDraftStanding } from '../../src/shared/generation-owner-contract'
 import { planningRecoverable } from '../../src/shared/planning-recovery'
 import { editorCanContinue, reviewCanResume } from '../../src/shared/recovery-actions'
@@ -9,22 +10,26 @@ import { generationOutputContract, tightenMaterialBudget, type GenerationAuthorI
 import type { MainGenerationExecuteReceipt, MainGenerationRunHandle, MainGenerationRunSummary, MainGenerationRunView, MainGenerationSnapshot } from '../../src/services/generation/generation-runtime'
 import type { ModelProfile, ModelExecutionLeaseReceipt, LLMFinishReason } from '../../src/shared/ipc-channels'
 import type { CreativeStrategy } from '../../src/shared/reasoning-types'
-import { TERMINAL_PROVIDER_FAILURE_CODES, rootBudgetExhausted, tokenLiability } from '../../src/shared/generation-contract'
+import { GENERATION_FAILURE_CODES, rootBudgetExhausted, tokenLiability, type GenerationFailureCode } from '../../src/shared/generation-contract'
+import type { ProviderFailureCode } from '../llm/provider-context-length'
 import { DRAFT_RECONCILE_PURPOSE, stripDraftReconciliationBlock, withoutDraftReconciliationArtifacts } from '../../src/shared/draft-reconciliation'
 import { DRAFT_SHORT_OUTLINE_PURPOSE, draftShortOutlineBlock, stripDraftShortOutlineBlock } from '../../src/shared/draft-short-outline'
-import { GenerationRunRepository, UNSEALED_ROOT, textHash, type DurableGenerationRun, type RunBinding, type GenerationExecutionReceipt } from '../repositories/generation-run-repository'
+import { GenerationRunRepository, textHash, type DurableGenerationRun, type RunBinding, type GenerationExecutionReceipt } from '../repositories/generation-run-repository'
 import { candidateRunIds, runIndexOf } from '../repositories/generation-run-index'
+import { isLedgerUnreadable } from '../repositories/generation-ledger-admission'
 import { getCurrentProjectPath } from '../database'
 import { ModelExecutionLeaseRegistry, createModelExecutionLeaseReceipt } from './model-execution-lease'
 import { createGenerationRunService, GENERATION_STOPPED, type GenerationRunServiceDependencies } from './generation-run-service'
 import { LLMHistoryRepository } from '../repositories/llm-repository'
 import { REVIEW_REVISION_OPERATIONS } from './review-revision-context'
-import { assertSemanticGenerationTask, buildMainGenerationPlan, MAIN_GENERATION_POLICY, newMainGenerationPolicy, planningGenerationScope, readMainGenerationPolicy, resolveMaterialBudget, type MainGenerationPlan, type MainGenerationPolicy } from './main-generation-plan'
+import { decodeCharacterIdentityManifest } from '../../src/shared/character-proposal-parser'
+import { assertSemanticGenerationTask, buildMainGenerationPlan, characterRosterBudget, MAIN_GENERATION_POLICY, newMainGenerationPolicy, planningGenerationScope, readMainGenerationPolicy, resolveMaterialBudget, type MainGenerationPlan, type MainGenerationPolicy } from './main-generation-plan'
 import { LLMFactory } from '../llm/llm-factory'
 import type { GenerationAttemptReceipt, GenerationTask } from '../../src/services/generation/generation-harness'
 import type { ProviderUsageEvidence } from '../llm/provider.interface'
 import { BlueprintRepository, type BlueprintRangeCommitReceipt, type BlueprintRangeCommitRequest } from '../repositories/blueprint-repository'
-import { decodeBlueprintAuthorPayload } from '../../src/shared/blueprint-semantic-contract'
+import { candidateBlueprintsByChapter, decodeBlueprintAuthorPayload } from '../../src/shared/blueprint-semantic-contract'
+import { recoveryBridgeOrigins } from '../../src/shared/blueprint-bridge-fields'
 import { GenerationDraftEffects, assertGenerationBatchIntent } from './generation-draft-effects'
 import { CharacterProposalService } from './character-proposal-service'
 import { proveCharacterProposal } from './generation-character-proposal-proof'
@@ -35,12 +40,11 @@ import { FinalizedCharacterGeneration } from './finalized-character-generation'
 import type { FinalizedCharacterGenerationCommit } from '../../src/shared/finalized-character-generation'
 import type { ReviewRevisionContext, PrepareReviewRevisionRequest, ReviewGenerationCommitRequest, RevisionGenerationCommitRequest } from '../../src/shared/review-revision-generation'
 import { ReviewRevisionGeneration, ReviewSourceDeletedError } from './review-revision-generation'
-import { AgentGeneration, type AgentBeginSelection } from './agent-generation'
+import { AgentGeneration } from './agent-generation'
 import { ImportGeneration, importSlotNonce } from './import-generation'
-import type { ImportGenerationSlot } from '../../src/shared/import-generation'
+import { IMPORT_SLOT_MAX_REQUESTS, type ImportGenerationSlot } from '../../src/shared/import-generation'
 import { importGenerationSlotKey } from './import-generation-source'
 import type { ApproveCharacterProposalRequest } from '../../src/shared/character-proposal'
-import type { AgentGenerationContext, AgentGenerationInput } from '../../src/shared/agent-generation'
 import type { EditorInlineInput, EditorInlineRecovery, EditorInlineGenerationChannels } from '../../src/shared/editor-inline-generation'
 import { validateEditorInlineInput, readEditorInlineContext, readEditorInlineTask } from './editor-inline-generation'
 import type { FinalizationGenerationChannels, FinalizationGenerationSlot, FinalizationGenerationRecovery } from '../../src/shared/finalization-generation'
@@ -62,10 +66,8 @@ import { buildLegacyRosterJsonRepairTask, buildLegacyRosterReplacementTask, pars
 import { graphGenerationOperations, validateGraphGenerationInput, readGraphGenerationContext } from './graph-generation-source'
 import { planningTargetInstruction, parsePlanningTargetUnits, renderPlotOutlineRange, plotOutlineRecoveryDraft, plotOutlineSourceInvalid, validPlotOutlineAuthorPrefix, type PlotOutlineSource, type PlotOutlineProgress, type PlotOutlineRecovery, type PlotOutlineAuthorEditReceipt } from '../../src/shared/plot-outline-contract'
 import { ProjectCoreRepository, type ProjectCoreSynopsisExpected, type ProjectCoreSynopsisCommitRequest } from '../repositories/project-core-repository'
-// 尝试 id 都由 randomUUID 生成；recoverFrom 还拼进 nonce，只收 UUID，免得拼出别的尝试的 nonce。
 const ATTEMPT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
 const graphOperations = graphGenerationOperations
-/** 可能出现在运行侧页「可恢复」区的运行，按操作类型归类。不在表里的从不列出：定稿后处理、图生成、导入，以及随聊天隐藏的助手任务（磁盘记录保留）。 */
 const RECOVERY_KIND: ReadonlyMap<string, 'planning' | 'review' | 'editor' | 'draft'> = new Map([
   ['generate-plot-outline', 'planning'], ['chapter-blueprint-directory', 'planning'],
   ['review-chapter', 'review'], ['refine-draft', 'review'], ['refine-from-review', 'review'],
@@ -91,13 +93,11 @@ export interface MainGenerationOwnerDependencies {
   leases: ModelExecutionLeaseRegistry
   loadModel: (id: string) => ModelProfile | null
   rememberContextWindow?: (model: ModelProfile, windowTokens: number) => void
-  buildBinding: (selection: BeginGenerationRequest & { knowledgeSnapshot?: GenerationKnowledgeSnapshot; finalizedCharacterContextHash?: string; reviewRevisionContext?: ReviewRevisionContext; agentInput?: AgentGenerationInput; agentSession?: { key: string; roundIndex: number }; editorInlineInput?: EditorInlineInput; finalizationGenerationSlot?: FinalizationGenerationSlot; graphGenerationInput?: GraphGenerationInput; graphGenerationKey?: string; legacyRosterKey?: string }, model: SafeGenerationModelReceipt, policy: MainGenerationPolicy) => RunBinding
+  buildBinding: (selection: BeginGenerationRequest & { knowledgeSnapshot?: GenerationKnowledgeSnapshot; finalizedCharacterContextHash?: string; reviewRevisionContext?: ReviewRevisionContext; editorInlineInput?: EditorInlineInput; editorInlineInputTokens?: number; finalizationGenerationSlot?: FinalizationGenerationSlot; graphGenerationInput?: GraphGenerationInput; graphGenerationKey?: string; legacyRosterKey?: string }, model: SafeGenerationModelReceipt, policy: MainGenerationPolicy) => RunBinding
   rebuildBinding: (previous: RunBinding, model: SafeGenerationModelReceipt) => RunBinding
-  beforeDispatch?: () => void
   onSnapshot?: (snapshot: MainGenerationSnapshot) => void
   onReasoning?: (event: { projectId: string; epoch: string; rootActionId: string; runId: string; attemptId: string; text: string }) => void
   dispatch?: GenerationRunServiceDependencies['dispatch']
-  /** Verified portable-transfer originProjectId (readPortableCurrentAuthority), read at commit time. */
   transferOrigin?: () => string | undefined
 }
 
@@ -107,13 +107,14 @@ export class ProviderContextLengthError extends Error {
   constructor(readonly windowTokens: number) { super('GENERATION_CONTEXT_LENGTH_EXCEEDED') }
 }
 
-/** 回执里交给渲染端的失败码：供应商与网络失败、上下文超长，以及阻断根的活动时长用完、写入失败。 */
-const RENDERER_SAFE_FAILURE_CODES = ['GENERATION_PROVIDER_FAILED', 'NETWORK_ERROR', ...TERMINAL_PROVIDER_FAILURE_CODES,
-  'ROOT_BUDGET_EXHAUSTED', 'GENERATION_STORAGE_FAILED'] as const satisfies readonly NonNullable<GenerationAttemptReceipt['failureCode']>[]
+const PROVIDER_FAILURE_GENERATION_CODES: Readonly<Record<ProviderFailureCode, GenerationFailureCode>> = {
+  LLM_CONTEXT_LENGTH_EXCEEDED: 'GENERATION_CONTEXT_LENGTH_EXCEEDED',
+  LLM_AUTH_FAILED: 'GENERATION_PROVIDER_AUTH_FAILED',
+  LLM_REQUEST_FAILED: 'GENERATION_PROVIDER_FAILED',
+}
 
-/** Provider 流式失败的分类：上下文超长单列；请求或读流被传输层拒绝、拿不到响应流、流在完成标记前断开与原生网络错误都算网络失败，其余算供应商失败。 */
-export function providerStreamFailureCode(error: string): 'NETWORK_ERROR' | 'GENERATION_PROVIDER_FAILED' | typeof TERMINAL_PROVIDER_FAILURE_CODES[number] {
-  if (error === 'LLM_CONTEXT_LENGTH_EXCEEDED') return 'GENERATION_CONTEXT_LENGTH_EXCEEDED'
+export function providerStreamFailureCode(error: string): GenerationFailureCode {
+  if (Object.hasOwn(PROVIDER_FAILURE_GENERATION_CODES, error)) return PROVIDER_FAILURE_GENERATION_CODES[error as ProviderFailureCode]
   return error === 'LLM_STREAM_NETWORK_FAILED' || error === 'LLM_STREAM_UNREADABLE' || error === 'LLM_STREAM_INCOMPLETE'
     || /fetch failed|failed to fetch|network|ECONNRESET|ETIMEDOUT/iu.test(error)
     ? 'NETWORK_ERROR' : 'GENERATION_PROVIDER_FAILED'
@@ -142,7 +143,6 @@ async function dispatchProvider(value: unknown, options: Parameters<GenerationRu
     trusted: plan.trustedUsage && usageEvidence.protocol === model.protocol } : null }
 }
 
-/** One owner per captured database/session. No renderer budget, lease or hash is authoritative. */
 export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies) {
   const runtimeFreeze = readPortableRuntimeFreeze(getCurrentProjectPath())
   const repository = new GenerationRunRepository(() => deps.database, Date.now, (table, recordId) => runtimeFreeze.isFrozen(table, recordId))
@@ -170,9 +170,23 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const runId = deps.database.prepare('SELECT run_id FROM generation_runs WHERE root_action_id=? ORDER BY rowid LIMIT 1').pluck().get(rootActionId)
     if (typeof runId !== 'string') throw new Error('GENERATION_ROOT_MISSING')
     const policy = readMainGenerationPolicy(repository.get(runId).binding.sourceManifest.policy)
-    if (policy.version !== MAIN_GENERATION_POLICY.version && !isDeepStrictEqual(policy.budget, repository.budget(rootActionId).policy))
+    if (policy.version !== MAIN_GENERATION_POLICY.version && !isDeepStrictEqual(policy.budget, repository.frozenBudget(rootActionId))
+      || repository.characterRosters(rootActionId).some(roster => !isDeepStrictEqual(roster.budget,
+        characterRosterBudget(policy, readMainGenerationPolicy(repository.get(roster.runId).binding.sourceManifest.policy), roster.characters))))
       throw new Error('GENERATION_POLICY_BUDGET_MISMATCH')
     return policy
+  }
+  const sizeCharacterDetails = (run: DurableGenerationRun) => {
+    if (repository.characterRosters(run.rootActionId).some(roster => roster.runId === run.runId)) return
+    const manifest = runAttempts(run.runId).filter(attempt => attempt.purpose === 'character-architecture-manifest')
+      .map(attempt => repository.receipt(attempt.attemptId))
+      .filter(receipt => ['settled', 'unknown'].includes(receipt.attempt.status) && receipt.result?.finishReason === 'stop').at(-1)?.artifact
+    if (!manifest) return
+    const policy = readMainGenerationPolicy(run.binding.sourceManifest.policy)
+    if (policy.planning?.kind !== 'architecture') return
+    let characters: number
+    try { characters = decodeCharacterIdentityManifest(manifest.text).length } catch { return }
+    repository.recordCharacterRoster(run.runId, { manifestArtifactId: manifest.artifactId, characters, budget: characterRosterBudget(rootPolicy(run.rootActionId), policy, characters) })
   }
   const requireRun = (handle: MainGenerationRunHandle, execution = false) => {
     assertCurrent()
@@ -238,7 +252,6 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     }
     return { kind: 'unavailable' }
   }
-  /** 最近一次完整结束（stop、无失败码）的对账原始输出。 */
   const completedReconciliationOutput = (runId: string): string | null => {
     for (const attempt of runAttempts(runId).filter(item => item.purpose === DRAFT_RECONCILE_PURPOSE).reverse()) {
       const receipt = volatileReceipts.get(attempt.attemptId) ?? repository.receipt(attempt.attemptId)
@@ -265,10 +278,10 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     if (!artifact) return null
     const terminal = ['settled', 'unknown', 'cancelled-before-dispatch'].includes(receipt.attempt.status)
     const status = !terminal ? 'running' : receipt.failureCode ? 'failed' : receipt.result?.finishReason === 'stop' ? 'completed'
-      : receipt.attempt.status === 'cancelled-before-dispatch' || receipt.budget.root.status === 'cancelled' ? 'cancelled'
+      : receipt.attempt.status === 'cancelled-before-dispatch' || receipt.run.status === 'cancelled' ? 'cancelled'
         : receipt.result?.finishReason ? 'failed' : 'unknown'
     const compositionEligible = ['settled', 'unknown'].includes(receipt.attempt.status) && !receipt.failureCode
-      && receipt.budget.root.status !== 'cancelled' && ['stop', 'length'].includes(receipt.result?.finishReason ?? '')
+      && receipt.run.status !== 'cancelled' && ['stop', 'length'].includes(receipt.result?.finishReason ?? '')
       && Boolean(artifact.text.trim()) && (visiblePurpose !== undefined || deps.database.prepare("SELECT 1 FROM generation_artifacts WHERE artifact_id=? AND status<>'discarded'").pluck().get(artifact.artifactId) === 1)
       && ![DRAFT_RECONCILE_PURPOSE, DRAFT_SHORT_OUTLINE_PURPOSE].includes((visiblePurpose?.purpose ?? attemptPurpose(receipt.attempt.attemptId)) as typeof DRAFT_RECONCILE_PURPOSE)
     return { ...handleOf(receipt.run), epoch: artifact.epoch, artifactId: artifact.artifactId, attemptId: artifact.attemptId,
@@ -282,15 +295,11 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     if (budget && [DRAFT_SHORT_OUTLINE_PURPOSE, 'chapter-draft'].includes(task.purpose)
       && tightenMaterialBudget(budget, windowTokens).inputTokens < budget.inputTokens) learnedWindows.set(runId, windowTokens)
   }
-  /** 还没结束的请求；关闭作品时在关库前把它们记成已取消。 */
   const unrecordedCalls = new Set<() => void>()
-  /** 每次真正发出的模型请求都记入运行侧页的 AI 调用记录，每次只记一行；记录只作诊断，写不进去也不改变生成结果。 */
   const recordedDispatch: GenerationRunServiceDependencies['dispatch'] = async (request, options) => {
     const { model, task } = request as ProviderRequest, startedAt = Date.now()
     const record = (success: boolean, usage: Awaited<ReturnType<typeof providerDispatch>>['usage'], errorMessage?: string) => {
       if (!unrecordedCalls.delete(recordCancelled)) return
-      // 调用记录的「输出」与 OpenAI 一致含思考消耗；思考分开计费的协议（Gemini）在这里加回来。
-      // 证据字段是供应商原样报的，不是非负整数就记为未知。
       const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
       const completion = usage === null ? null : count(usage.completionTokens)
       const reasoning = usage?.accounting !== 'separately-billed' || usage.reasoningTokens === null ? 0 : count(usage.reasoningTokens)
@@ -328,11 +337,19 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     },
   })
   service.recoverInterrupted()
+  const stopRootOf = (run: DurableGenerationRun, stop: (rootActionId: string) => void) => { if (run.status !== 'cancelled') stop(run.rootActionId) }
   function currentModelReceipt(binding: RunBinding): SafeGenerationModelReceipt {
     const model = deps.loadModel(modelReceipt(binding).modelId)
     if (!model) throw new Error('GENERATION_MODEL_MISSING')
     return withFrozenWindowEvidence(safeGenerationModelReceipt(createModelExecutionLeaseReceipt(model, { leaseId: 'read-only-evidence', createdAt: 0, expiresAt: 0 })), modelReceipt(binding))
   }
+  const modelRemoved = (run: DurableGenerationRun): boolean => !deps.loadModel(modelReceipt(run.binding).modelId)
+  const assertModelSettingsReadable = (run: DurableGenerationRun): void => { deps.loadModel(modelReceipt(run.binding).modelId) }
+  const replaceableModelRemoved = (run: DurableGenerationRun): boolean => modelRemoved(run) && (!!run.binding.sourceManifest.importSlot
+    || !!run.binding.sourceManifest.finalizationGenerationContextHash && repository.budget(run.rootActionId).root.operation !== 'batch-chapters')
+  const rebuildForFinishedResult = (run: DurableGenerationRun): RunBinding =>
+    deps.rebuildBinding(run.binding, replaceableModelRemoved(run) ? modelReceipt(run.binding) : currentModelReceipt(run.binding))
+  const finishedResultCurrent = (run: DurableGenerationRun): boolean => compareGenerationSourceBindings(run.binding, rebuildForFinishedResult(run))
   const viewOf = (run: DurableGenerationRun): MainGenerationRunView => {
     const { budget, plotOutline, attempts } = repository.readRunView(run.runId)
     const visibleIds = new Map(attempts.filter(item => item.candidate).map(item => [item.receipt.artifact!.artifactId, { purpose: item.usage.purpose ?? 'unknown' }]))
@@ -361,33 +378,32 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       nonReplayable: run.binding.epoch !== deps.epoch || run.status !== 'running' || !!budget.blockedCode
         || repository.isPrivatePlanningHistory(run.runId) || !!repository.readPlanningContinuation(run.runId)
         || !!(plotOutline && repository.readPlotOutlineAuthorEdit(run.runId)),
-      budget: { maxAttempts: budget.policy.maxPhysicalRequests, maxRequestedOutputTokens: budget.policy.maxTokenLiability,
-        maxRequestedOutputTokensPerAttempt: budget.policy.maxOutputPerRequest,
-        deadlineAt: Date.now() + Math.max(0, budget.policy.maxActiveElapsedMs - budget.activeElapsedMs) },
       ledger: { policy: budget.policy, tokenLiability: budget.attempts.reduce((sum, attempt) => sum + tokenLiability(attempt), 0),
         physicalRequests: budget.attempts.filter(attempt => attempt.status !== 'cancelled-before-dispatch').length,
         activeElapsedMs: budget.activeElapsedMs, blockedCode: budget.blockedCode }, artifacts, candidates,
       unsavedTails: service.readUnsavedTails().filter(tail => budget.attempts.some(attempt => attempt.attemptId === tail.attemptId)) }
   }
-  /** 这几种操作的运行，新的在前，略去 skip 里的；只从库里取身份、状态与操作类型，不解析整份冻结上下文。 */
-  const runSummaries = (operations: readonly string[], skip?: ReadonlySet<string>) => (deps.database.prepare(`SELECT run_id,root_action_id,status,
-      json_extract(binding_json,'$.projectId','$.epoch','$.sourceManifest.operation','$.sourceManifest.batchId','$.sourceManifest.batchIntent') AS identity
-      FROM generation_runs WHERE run_id IN (SELECT value FROM json_each(?)) AND root_action_id IN (SELECT root_action_id FROM generation_roots WHERE ${UNSEALED_ROOT})
-      ORDER BY created_at_ms DESC, rowid DESC`).all(candidateRunIds(runIndexOf(deps.database).lookup(click => operations.includes(click.operation)), skip)) as { run_id: string; root_action_id: string; status: MainGenerationRunView['status']; identity: string }[])
-    .map(row => {
-      const [projectId, epoch, operation, batchId, batchIntent] = JSON.parse(row.identity) as [string, string, string | null, string | null, unknown]
-      return { handle: { projectId, epoch, rootActionId: row.root_action_id, runId: row.run_id }, status: row.status, operation: operation ?? undefined,
-        batchId, batchRoot: Boolean(batchIntent) }
-    }).filter(run => run.handle.projectId === deps.projectId && operations.includes(run.operation ?? ''))
+  const newestFirst = (candidates: string) => deps.database.prepare('SELECT run_id FROM generation_runs WHERE run_id IN (SELECT value FROM json_each(?)) ORDER BY created_at_ms DESC, rowid DESC')
+    .pluck().all(candidates) as string[]
+  const runSummaries = (operations: readonly string[], skip?: ReadonlySet<string>, unreadable?: () => void) =>
+    newestFirst(candidateRunIds(runIndexOf(deps.database).lookup(click => operations.includes(click.operation)), { skip, unidentified: 'include' })).flatMap(runId => {
+      const run = repository.runIdentity(runId)
+      if (!run) { unreadable?.(); return [] }
+      const { projectId, epoch, operation } = run
+      if (projectId !== deps.projectId || epoch === undefined || operation === undefined || !operations.includes(operation)) return []
+      return { handle: { projectId, epoch, rootActionId: run.rootActionId, runId }, status: run.status as MainGenerationRunView['status'],
+        operation, batchId: run.batchId, batchRoot: run.batchRoot }
+    })
+  const sameClick = (uiActionNonce: string, operations: readonly string[]) => deps.database.prepare(`SELECT r.run_id FROM generation_runs r
+      JOIN generation_roots g ON g.root_action_id=r.root_action_id WHERE json_extract(g.action_json,'$.projectId')=?
+      AND json_extract(g.action_json,'$.uiActionNonce')=? AND json_extract(g.action_json,'$.operation') IN (SELECT value FROM json_each(?))`)
+    .pluck().all(deps.projectId, uiActionNonce, JSON.stringify(operations)) as string[]
   const list = (operations: readonly string[]): MainGenerationRunSummary[] => {
     assertCurrent()
     if (!Array.isArray(operations) || !operations.length || operations.length > 16 || operations.some(operation => typeof operation !== 'string' || !operation))
       throw new Error('GENERATION_LIST_OPERATIONS_INVALID')
     return runSummaries(operations).map(({ handle, status, operation }) => ({ handle, status, operation }))
   }
-  // S10B：'materialDecision'/'materialDecisionHash' 只在**取得准入之后**才可能出现在真正
-  // 运行的 manifest 上（prepare 阶段早于材料装配），因此与 selectedFinalizedDraftIds 同类，
-  // 不参与「准备期冻结源未变」的比对。指纹侧的 contextSnapshotHash 本就被排除。
   const preparationProjection = (binding: RunBinding, excludeKnowledge = false) => ({
     manifest: Object.fromEntries(Object.entries(binding.sourceManifest).filter(([key]) => !['selectedDraftIds', 'selectedFinalizedDraftIds', 'materialDecision', 'materialDecisionHash', ...(excludeKnowledge ? ['knowledgeSnapshot'] : [])].includes(key))),
     fingerprint: Object.fromEntries(Object.entries(binding.fingerprint).filter(([key]) => !['contextSnapshotHash', 'dependencyHash'].includes(key))),
@@ -445,13 +461,13 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     preparations.set(preparationId, { binding, knowledgeSnapshot: structuredClone(knowledgeSnapshot) })
     return { preparationId, knowledgeSnapshot: structuredClone(knowledgeSnapshot), selectedDrafts, materialBudget }
   }
-  const begin = (selection: (BeginGenerationRequest | AgentBeginSelection) & { editorInlineInput?: EditorInlineInput; finalizationGenerationSlot?: FinalizationGenerationSlot; graphGenerationInput?: GraphGenerationInput; graphGenerationKey?: string; legacyRosterKey?: string }, batchInitialization = false, agentInitialization = false, editorInitialization = false, finalizationInitialization = false, graphInitialization = false, legacyInitialization = false): MainGenerationRunView => {
+  const begin = (selection: BeginGenerationRequest & { editorInlineInput?: EditorInlineInput; finalizationGenerationSlot?: FinalizationGenerationSlot; graphGenerationInput?: GraphGenerationInput; graphGenerationKey?: string; legacyRosterKey?: string }, batchInitialization = false, editorInitialization = false, finalizationInitialization = false, graphInitialization = false, legacyInitialization = false): MainGenerationRunView => {
     assertCurrent()
     if (!selection || typeof selection.operation !== 'string' || !/^[a-z0-9][a-z0-9:_-]{0,127}$/u.test(selection.operation)
       || !Array.isArray(selection.promptKeys) || selection.promptKeys.length === 0
       || Object.hasOwn(selection, 'parentRootActionId') && (typeof selection.parentRootActionId !== 'string' || !selection.parentRootActionId.trim())
       || typeof selection.uiActionNonce !== 'string' || !selection.uiActionNonce.trim() || selection.uiActionNonce.length > 256
-      || Object.keys(selection).some(key => !['operation', 'uiActionNonce', 'modelId', 'chapterNumber', 'selectedDraftIds', 'selectedFinalizedDraftIds', 'selectedBlueprintChapterNumbers', 'promptKeys', 'skillStages', 'authorInputs', 'output', 'outputOverrides', 'parentRootActionId', 'continueDirectoryOperationId', 'batchId', 'batchIntent', 'preparationId', 'finalizedCharacterContextId', 'reviewRevisionContextId', 'agentWorkflowRegistrationId', 'materialDecision', 'importSlot', 'importExecution', ...(agentInitialization ? ['agentInput', 'agentSession'] : []), ...(editorInitialization ? ['editorInlineInput'] : []), ...(finalizationInitialization ? ['finalizationGenerationSlot'] : []), ...(graphInitialization ? ['graphGenerationInput', 'graphGenerationKey'] : []), ...(legacyInitialization ? ['legacyRosterKey'] : [])].includes(key))) throw new Error('GENERATION_BEGIN_INVALID')
+      || Object.keys(selection).some(key => !['operation', 'uiActionNonce', 'modelId', 'chapterNumber', 'selectedDraftIds', 'selectedFinalizedDraftIds', 'selectedBlueprintChapterNumbers', 'promptKeys', 'skillStages', 'authorInputs', 'output', 'outputOverrides', 'parentRootActionId', 'continueDirectoryOperationId', 'batchId', 'batchIntent', 'preparationId', 'finalizedCharacterContextId', 'reviewRevisionContextId', 'materialDecision', 'importSlot', 'importExecution', ...(editorInitialization ? ['editorInlineInput'] : []), ...(finalizationInitialization ? ['finalizationGenerationSlot'] : []), ...(graphInitialization ? ['graphGenerationInput', 'graphGenerationKey'] : []), ...(legacyInitialization ? ['legacyRosterKey'] : [])].includes(key))) throw new Error('GENERATION_BEGIN_INVALID')
     if (selection.operation === 'editor-inline' && !editorInitialization) throw new Error('GENERATION_EDITOR_ADMISSION_REQUIRED')
     if (['finalized-chapter-notes', 'finalized-character-state'].includes(selection.operation) && !finalizationInitialization) throw new Error('GENERATION_FINALIZATION_ADMISSION_REQUIRED')
     if (Object.values(graphOperations).includes(selection.operation as typeof graphOperations[keyof typeof graphOperations]) && !graphInitialization) throw new Error('GENERATION_GRAPH_ADMISSION_REQUIRED')
@@ -459,14 +475,12 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const importAdmission = imports.admit(selection)
     if (importAdmission?.existing) return viewOf(importAdmission.existing)
     if (importAdmission) selection = { ...selection, uiActionNonce: importSlotNonce(importGenerationSlotKey(selection.importSlot!), importAdmission.retryOf),
-      ...(importAdmission.parentRootActionId ? { parentRootActionId: importAdmission.parentRootActionId } : {}),
-      ...(importAdmission.modelId ? { modelId: importAdmission.modelId } : {}) }
-    if (selection.operation === 'agent-round' && !agentInitialization) throw new Error('GENERATION_AGENT_ADMISSION_REQUIRED')
-    const agentWorkflow = agentInitialization ? undefined : agents.admitWorkflow(selection)
+      parentRootActionId: importAdmission.parentRootActionId, ...(importAdmission.modelId ? { modelId: importAdmission.modelId } : {}) }
+    if (selection.operation === 'agent-round') throw new Error('GENERATION_AGENT_ADMISSION_REQUIRED')
+    if (selection.parentRootActionId && repository.budget(selection.parentRootActionId).root.operation === 'agent-round') throw new Error('GENERATION_AGENT_REGISTRATION_REQUIRED')
     if (selection.parentRootActionId && repository.budget(selection.parentRootActionId).root.operation === 'editor-inline') throw new Error('GENERATION_EDITOR_CHILD_FORBIDDEN')
     if (selection.parentRootActionId && Object.values(graphOperations).includes(repository.budget(selection.parentRootActionId).root.operation as typeof graphOperations[keyof typeof graphOperations])) throw new Error('GENERATION_GRAPH_CHILD_FORBIDDEN')
     if (selection.parentRootActionId && repository.budget(selection.parentRootActionId).root.operation === 'legacy-character-roster-repair') throw new Error('GENERATION_LEGACY_CHILD_FORBIDDEN')
-    if (agentWorkflow?.existing) return viewOf(repository.get(agentWorkflow.existing.runId))
     generationOutputContract(selection)
     const finalizedCharacterContextHash = finalizedCharacters.admit(selection)
     const reviewRevision = reviewRevisions.admit(selection)
@@ -488,8 +502,6 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       : repository.readDirectoryProgress(selection.continueDirectoryOperationId)
     if (selection.continueDirectoryOperationId !== undefined && (!continuation?.remainingRange || selection.parentRootActionId
       || selection.output !== 'structured-data'
-      // Selected rows also include preceding chapters consumed as source dependencies.
-      // The formal target is separately authorized by the durable remainingRange.
       || Array.from({ length: continuation.remainingRange.endChapter - continuation.remainingRange.startChapter + 1 }, (_, index) => continuation.remainingRange!.startChapter + index)
         .some(chapter => !selection.selectedBlueprintChapterNumbers?.includes(chapter)))) throw new Error('GENERATION_DIRECTORY_CONTINUATION_INVALID')
     if (continuation) {
@@ -514,9 +526,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         selection = { ...selection, authorInputs: [...(selection.authorInputs ?? []).filter(input => input.id !== 'planning:target-units'),
           { id: 'planning:target-units', text: String(targetUnits) }] }
       }
-      let policy = parentRootActionId ? rootPolicy(parentRootActionId) : newMainGenerationPolicy(selection, deps.leases.resolve(lease.leaseId), importAdmission?.chapterCount)
-      if (parentRootActionId && agentWorkflow && scope) policy = { ...policy, planning: scope }
-      else if (parentRootActionId && policy.planning) {
+      const policy = parentRootActionId ? rootPolicy(parentRootActionId) : newMainGenerationPolicy(selection, deps.leases.resolve(lease.leaseId), importAdmission?.chapterCount)
+      if (parentRootActionId && policy.planning) {
         if (continuation && policy.planning.kind === 'directory' && scope?.kind === 'directory') {
           if (!isDeepStrictEqual(continuation.remainingRange, { startChapter: scope.requestedRange.startChapter, endChapter: scope.requestedRange.endChapter }))
             throw new Error('GENERATION_DIRECTORY_CONTINUATION_RANGE_CHANGED')
@@ -532,7 +543,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         throw new Error('GENERATION_MATERIAL_DECISION_REQUIRED')
       const binding = deps.buildBinding({ ...selection, ...(prepared ? { knowledgeSnapshot: prepared.knowledgeSnapshot } : {}),
         ...(finalizedCharacterContextHash ? { finalizedCharacterContextHash } : {}),
-        ...(reviewRevision ? { reviewRevisionContext: reviewRevision.context } : {}) }, safeGenerationModelReceipt(lease), policy)
+        ...(reviewRevision ? { reviewRevisionContext: reviewRevision.context } : {}),
+        ...(selection.editorInlineInput ? { editorInlineInputTokens: resolveMaterialBudget(deps.leases.resolve(lease.leaseId), policy.budget.maxOutputPerRequest).inputTokens } : {}) }, safeGenerationModelReceipt(lease), policy)
       if (!isDeepStrictEqual(binding.sourceManifest.policy, policy)) throw new Error('GENERATION_POLICY_BINDING_MISMATCH')
       if (prepared && !preparationMatches(prepared.binding, binding)) throw new Error('GENERATION_DRAFT_PREPARATION_CHANGED')
       if (binding.projectId !== deps.projectId || binding.epoch !== deps.epoch) throw new Error('GENERATION_BINDING_INVALID')
@@ -547,15 +559,12 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         if (selection.parentRootActionId) repository.activateRootForCommittedStage(selection.parentRootActionId, binding)
       }
       if (batch) repository.activateRootForCommittedStage(batch.rootHandle.rootActionId, binding)
-      if (reviewRevision?.parentRootActionId) repository.activateRootForCommittedStage(reviewRevision.parentRootActionId, binding)
-      if (agentInitialization && selection.parentRootActionId) repository.activateRootForCommittedStage(selection.parentRootActionId, binding)
-      if (agentWorkflow) repository.activateRootForCommittedStage(agentWorkflow.parentRootActionId, binding)
       if (importAdmission?.parentRootActionId) repository.activateRootForCommittedStage(importAdmission.parentRootActionId, binding)
       if (continuation && !continuation.continuationHandle) repository.activateRootForCommittedStage(continuation.sourceHandle.rootActionId, binding)
-      const budget = parentRootActionId ? repository.budget(parentRootActionId).policy : policy.budget
+      const budget = parentRootActionId ? repository.frozenBudget(parentRootActionId) : policy.budget
       const next = service.open({ ...binding, operation: selection.operation, uiActionNonce: selection.uiActionNonce,
         frozenInputHash: textHash(JSON.stringify([binding.fingerprint, binding.contextSnapshotId, selection.output])),
-        budget, parentRootActionId })
+        budget, parentRootActionId, reopenParent: reviewRevision?.parentRootActionId !== undefined })
       if (parentRootActionId && repository.readPlotOutline(next.runId)) {
         const rows = deps.database.prepare('SELECT run_id FROM generation_runs WHERE root_action_id=?').all(parentRootActionId) as { run_id: string }[]
         if (rows.some(row => row.run_id !== next.runId && repository.readPlotOutline(row.run_id))) throw new Error('GENERATION_PLOT_OUTLINE_RECOVERY_REQUIRED')
@@ -563,7 +572,6 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       if (continuation?.continuationHandle && continuation.continuationHandle.runId !== next.runId) throw new Error('GENERATION_DIRECTORY_CONTINUATION_EXISTS')
       if (batch?.currentChapterRunHandle && batch.currentChapterRunHandle.runId !== next.runId) throw new Error('GENERATION_BATCH_RECOVERY_REQUIRED')
       if (continuation && !continuation.continuationHandle) repository.bindDirectoryContinuation(continuation.operationId, handleOf(next))
-      if (selection.agentWorkflowRegistrationId) agents.recordWorkflowChild(selection.agentWorkflowRegistrationId, handleOf(next))
       return next
       }).immediate()
       if (run.binding.epoch === deps.epoch && !runLeases.has(run.runId)) runLeases.set(run.runId, lease.leaseId)
@@ -573,17 +581,18 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   }
   const outcomeOf = (receipt: GenerationExecutionReceipt, task: Pick<GenerationTask, 'purpose'>): MainGenerationExecuteReceipt => {
     const frozenModel = modelReceipt(receipt.run.binding), budget = receipt.budget
+    const artifact = receipt.artifact!
     const stored = receipt.result?.finishReason
     const finishReason: LLMFinishReason = receipt.failureCode ? 'error'
       : ['stop', 'length', 'content_filter', 'error', 'unknown'].includes(stored ?? '') ? stored as LLMFinishReason : 'unknown'
     const evidence = frozenModel.capabilityEvidence
-    const safeFailureCode = RENDERER_SAFE_FAILURE_CODES.find(code => code === receipt.failureCode)
+    const safeFailureCode = GENERATION_FAILURE_CODES.find(code => code === receipt.failureCode)
     const details: GenerationAttemptReceipt = { purpose: task.purpose,
       ...(receipt.diagnostics ? { diagnostics: receipt.diagnostics } : {}),
       ...(safeFailureCode ? { failureCode: safeFailureCode } : {}),
       ...(safeFailureCode === 'GENERATION_CONTEXT_LENGTH_EXCEEDED' && learnedWindows.has(receipt.run.runId) ? { retryWithLearnedWindow: true as const } : {}),
-      ...(receipt.artifact ? { visibleArtifact: { artifactId: receipt.artifact.artifactId, attemptId: receipt.attempt.attemptId,
-        revision: receipt.artifact.revision, textHash: receipt.artifact.textHash } } : {}),
+      visibleArtifact: { artifactId: artifact.artifactId, attemptId: receipt.attempt.attemptId,
+        revision: artifact.revision, textHash: artifact.textHash },
       model: { id: frozenModel.modelId, configurationRevision: frozenModel.modelRevision, endpointFingerprint: frozenModel.endpointFingerprint },
       capabilities: { contextWindowTokens: evidence.contextWindowTokens, maxOutputTokens: evidence.maxOutputTokens,
         reasoning: evidence.reasoning, structuredOutput: evidence.structuredOutput, usage: evidence.usage, source: evidence.source },
@@ -592,13 +601,13 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         cumulativeRequestedOutputTokens: budget.attempts.reduce((sum, attempt) => sum + (attempt.status === 'cancelled-before-dispatch' ? 0 : attempt.requestedOutputTokens), 0),
         maxRequestedOutputTokens: budget.policy.maxTokenLiability, maxRequestedOutputTokensPerAttempt: budget.policy.maxOutputPerRequest,
         deadlineAt: Date.now() + Math.max(0, budget.policy.maxActiveElapsedMs - budget.activeElapsedMs) }, finishReason }
-    const content = receipt.artifact?.text ?? ''
+    const content = artifact.text
     return { outcome: finishReason === 'stop' ? { status: 'completed', content, finishReason, receipt: details }
       : { status: 'incomplete', content, finishReason, receipt: details }, run: viewOf(repository.get(receipt.run.runId)) }
   }
-  const execute = async (request: ExecuteGenerationRequest, agentExecution = false, importExecution = false, editorExecution = false, finalizationExecution = false, graphExecution = false, legacyExecution = false, shortOutlineRetryAttemptId?: string): Promise<MainGenerationExecuteReceipt> => {
+  const execute = async (request: ExecuteGenerationRequest, importExecution = false, editorExecution = false, finalizationExecution = false, graphExecution = false, legacyExecution = false, shortOutlineRetryAttemptId?: string): Promise<MainGenerationExecuteReceipt> => {
     const run = requireRun(request.handle, true)
-    if (run.binding.sourceManifest.operation === 'agent-round' && !agentExecution) throw new Error('GENERATION_AGENT_ADMISSION_REQUIRED')
+    if (run.binding.sourceManifest.operation === 'agent-round') throw new Error('GENERATION_AGENT_ADMISSION_REQUIRED')
     if (run.binding.sourceManifest.importSlot && !importExecution) throw new Error('GENERATION_IMPORT_ADMISSION_REQUIRED')
     if (run.binding.sourceManifest.operation === 'editor-inline' && !editorExecution) throw new Error('GENERATION_EDITOR_ADMISSION_REQUIRED')
     if (['finalized-chapter-notes', 'finalized-character-state'].includes(run.binding.sourceManifest.operation as string) && !finalizationExecution) throw new Error('GENERATION_FINALIZATION_ADMISSION_REQUIRED')
@@ -619,7 +628,6 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     if ((!materialDecision && ['review-chapter', 'refine-draft', 'refine-from-review'].includes(materialOperation))
       || !materialDecision && materialOperation === 'chapter-draft' && run.binding.sourceManifest.preparationId)
       throw new Error('GENERATION_MATERIAL_DECISION_REQUIRED')
-    // 批次的新文字写在子运行上，根上记的字数比不出来；新开或续上的下一章开写就算不再放弃。
     const batchId = run.binding.sourceManifest.batchId as string | undefined
     if (batchId && repository.recoveryAbandonment(batchId)) repository.clearRecoveryAbandonment(batchId)
     let reconciliationInjected = false
@@ -627,7 +635,6 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       const prior = runAttempts(run.runId).filter(attempt => attempt.status !== 'cancelled-before-dispatch')
       const userMessages = task.messages.filter(message => message.role === 'user')
       const userPrompt = userMessages.length === 1 ? userMessages[0]!.content : null
-      // 写稿首个物理请求可以是生成前定稿对账：只能有一次、只能最先，提示须与收据绑定的哈希一致。
       const reconciliationHash = materialOperation === 'chapter-draft' ? materialDecision.reconciliationPromptHash : undefined
       const onlyReconciled = !!reconciliationHash && prior.length > 0 && prior.every(attempt => attempt.purpose === DRAFT_RECONCILE_PURPOSE)
       if (materialDecision.shortOutlinePromptHash) {
@@ -655,7 +662,6 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         if (!reconciliationHash || prior.length && !replay || userPrompt === null || textHash(userPrompt) !== reconciliationHash)
           throw new Error('GENERATION_MATERIAL_PROMPT_MISMATCH')
       } else if (!prior.length || onlyReconciled) {
-        // 首稿提示：与收据的 promptHash 完全一致，或恰好多出由已完成对账输出重算的注入块。
         const reconciliationOutput = onlyReconciled ? completedReconciliationOutput(run.runId) : null
         const stripped = userPrompt !== null && reconciliationOutput !== null ? stripDraftReconciliationBlock(userPrompt, reconciliationOutput) : null
         if (task.purpose !== run.binding.sourceManifest.operation || userPrompt === null
@@ -689,10 +695,9 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     finalizations.assertMutable(run)
     graphs.assertMutable(run)
     legacyRosters.assertMutable(run)
+    if (run.binding.sourceManifest.operation === 'character-architecture') sizeCharacterDetails(run)
     const operation = (async () => {
     const current = deps.rebuildBinding(run.binding, currentModelReceipt(run.binding))
-    // 途中在设置里保存了模型是作者最常见的来源变化，单列一个码，界面才能说清是模型变了。
-    // 用冻结的模型凭据再重建一次：仍与原绑定一致才是只有模型变了；作品设定等也变了时报通用码。
     if (!isDeepStrictEqual(current, run.binding)) throw new Error(isDeepStrictEqual(deps.rebuildBinding(run.binding, modelReceipt(run.binding)), run.binding)
       ? 'GENERATION_SOURCE_CHANGED_MODEL' : 'GENERATION_SOURCE_CHANGED')
     const leaseId = runLeases.get(run.runId)
@@ -700,16 +705,15 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const model = deps.leases.resolve(leaseId)
     const creativeStrategy = deps.database.prepare("SELECT creative_strategy FROM project_core WHERE id='main'").pluck().get() as CreativeStrategy | undefined
     const plan = buildMainGenerationPlan(model, modelReceipt(run.binding), task, repository.budget(run.rootActionId), creativeStrategy)
-    deps.beforeDispatch?.()
     assertCurrent()
     const receipt = await service.execute({ runId: run.runId, invocationNonce: request.invocationNonce, requestHash,
       providerRequest: { runId: run.runId, model, task, plan, conversationId: run.rootActionId } satisfies ProviderRequest, reservedTokens: plan.reservedTokens,
       requestedOutputTokens: plan.requestedOutputTokens, inputUpperBoundTokens: plan.inputUpperBoundTokens,
       reasoningUpperBoundTokens: plan.reasoningUpperBoundTokens, usagePolicy: plan.usagePolicy, purpose: task.purpose,
+      reasoning: plan.options.reasoning ?? null,
       ...(plan.budgetDecision ? { budgetDecision: plan.budgetDecision } : {}),
       ...(run.binding.sourceManifest.importSlot || materialDecision?.shortOutlinePromptHash || repository.readPlotOutline(run.runId) ? { replayTask: task } : {}),
-      ...(reconciliationInjected ? { reconciliationInjected } : {}),
-      ...(agentExecution ? { agentToolNames: (run.binding.sourceManifest.agentContext as AgentGenerationContext).input.tools.map(tool => tool.name) } : {}) })
+      ...(reconciliationInjected ? { reconciliationInjected } : {}) })
     if (receipt.failureCode || receipt.unsavedTail) volatileReceipts.set(receipt.attempt.attemptId, receipt)
     assertCurrent()
     const snapshot = snapshotOf(receipt)
@@ -723,7 +727,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const run = requireRun(request.handle, true)
     const task = readFailedShortOutlineTask(run, request.failedAttemptId)
     return execute({ handle: request.handle, invocationNonce: `draft-short-outline-retry:${request.failedAttemptId}`, task },
-      false, false, false, false, false, false, request.failedAttemptId)
+      false, false, false, false, false, request.failedAttemptId)
   }
   const resume = async (handle: MainGenerationRunHandle) => {
     const run = requireRun(handle)
@@ -767,7 +771,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   }
   const assertSourcesCurrent = (handle: MainGenerationRunHandle, blueprintRange?: { startChapter: number; endChapter: number }) => {
       const run = requireRun(handle, true)
-      if (repository.budget(run.rootActionId).root.status === 'cancelled') throw new Error('GENERATION_ACTION_CANCELLED')
+      if (run.status === 'cancelled') throw new Error('GENERATION_ACTION_CANCELLED')
       if (blueprintRange) {
         const continued = repository.assertBlueprintRecoveryWritable(run.runId).predecessor
         if (continued && !isDeepStrictEqual(continued.remainingRange, blueprintRange)) throw new Error('GENERATION_DIRECTORY_CONTINUATION_RANGE_CHANGED')
@@ -817,7 +821,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     if (recovery && recovery.progress.length > 1) throw new Error('GENERATION_DIRECTORY_PROGRESS_INVALID')
     const blueprintSaved = recovery?.authorEdit
     const progress = recovery?.progress[0]
-    const remainingRange = outline ? saved ? saved.remainingRange : outline.range
+    const unsavedNext = outline ? outline.range.from + (outline.composition?.chapters?.length ?? 0) + (outline.cursor.kind === 'accept' ? 1 : 0) : 0
+    const remainingRange = outline ? saved ? saved.remainingRange : unsavedNext <= outline.range.to ? { from: unsavedNext, to: outline.range.to } : outline.range
       : blueprintSaved ? blueprintSaved.remainingRange : progress ? progress.remainingRange ? { from: progress.remainingRange.startChapter, to: progress.remainingRange.endChapter } : null
         : { from: scope!.startChapter, to: scope!.endChapter }
     const target = inputs?.find(input => input.id === 'planning:target-units')
@@ -856,11 +861,6 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   }
   const planningRunInFlight = (runId: string) => [...pending.keys()].some(key => (JSON.parse(key) as [string])[0] === runId) || !!deps.database.prepare(
     "SELECT 1 FROM generation_attempts WHERE run_id=? AND json_extract(attempt_json,'$.status') IN ('reserved','dispatch-marked') LIMIT 1").get(runId)
-  /**
-   * 拿不准就列出：多列的一份作者能自己放弃，误藏的一份作者根本不知道还在。
-   * 导入原稿的 fill-empty 提交会把原有行原样记账，所以还要求这一章开跑以后确实变过。
-   * 大纲只认这次运行的正式写入；升级前写入的没有这一笔，退而看这一批原文是否还在正式大纲里。
-   */
   const planningSuperseded = (run: DurableGenerationRun, outline: PlotOutlineProgress | null, remaining: PlanningContinuation['remainingRange']): boolean => {
     if (!remaining) return true
     if (outline) return repository.plotOutlineCommitted(run.runId) || plotOutlineBatchInFormalOutline(outline)
@@ -887,12 +887,10 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     for (const item of [...view.artifacts, ...view.candidates ?? [], ...view.unsavedTails ?? []]) shown[item.artifactId] = Math.max(shown[item.artifactId] ?? 0, item.text.length)
     return shown
   }
-  /** 作者点了「不再恢复」，之后也没写出新的文字（新输出或同一输出变长）。重启后未落盘尾段没了、内容变少不算。 */
   const recoveryAbandoned = (run: DurableGenerationRun): boolean => {
     const shown = repository.recoveryAbandonment(run.runId)
     return shown !== null && Object.entries(recoveryOutputs(run)).every(([id, length]) => length <= (shown[id] ?? 0))
   }
-  /** 只在运行上记一笔，不动生成记录、候选原文与正式内容。 */
   const setRecoveryAbandoned = ({ handle, abandoned }: { handle: MainGenerationRunHandle; abandoned: boolean }) => {
     const run = requireRun(handle)
     if (!abandoned) return repository.clearRecoveryAbandonment(run.runId)
@@ -905,9 +903,9 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const currentAttempts = new Set(cursor.kind === 'request' || cursor.kind === 'stopped'
       ? runAttempts(run.runId).filter(attempt => attempt.purpose?.startsWith(`plot-outline:chapter:${cursor.chapterNumber}:`)).map(attempt => attempt.attemptId) : [])
     const latest = [...(viewOf(run).candidates ?? [])].reverse().find(candidate => currentAttempts.has(candidate.attemptId))
-    let draft = plotOutlineRecoveryDraft(outline, latest?.text)
+    let draft = plotOutlineRecoveryDraft(outline)
     let writeState: PlotOutlineRecovery['writeState'] = { kind: 'blocked', reason: 'source-changed' }
-    try {
+    ignoreFailureSync(`Failed to check outline write access for run ${run.runId}, keeping frozen proposal read-only`, () => {
       if (plotOutlineSourceInvalid(outline)) writeState = { kind: 'blocked', reason: 'source-invalid' }
       else if (saved) {
         const current = ProjectCoreRepository.get(deps.database)?.synopsis
@@ -918,8 +916,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       } else if (!repository.readPlanningContinuation(run.runId) && compareGenerationSourceBindings(run.binding, deps.rebuildBinding(run.binding, currentModelReceipt(run.binding)))) {
         writeState = projectGenerationInFlight() ? { kind: 'blocked', reason: 'in-flight' } : { kind: 'ready' }
       }
-    } catch { /* Frozen proposals remain readable when current sources are unavailable. */ }
-    return { sourceHandle: handleOf(run), leaseEpoch: deps.epoch, draft, inFormalOutline: plotOutlineBatchInFormalOutline(outline),
+    })
+    return { sourceHandle: handleOf(run), leaseEpoch: deps.epoch, draft, rejectedReply: latest?.text.trim() || null, inFormalOutline: plotOutlineBatchInFormalOutline(outline),
       completeChapters: [...(outline.composition?.chapters?.map(chapter => chapter.chapterNumber) ?? []),
         ...(outline.cursor.kind === 'accept' ? [outline.cursor.chapterNumber] : [])],
       writeState, saved }
@@ -933,7 +931,6 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     if (!outline || !isDeepStrictEqual(request.expected, outline.sourceExpected)) throw new Error('GENERATION_PLOT_OUTLINE_AUTHOR_EDIT_INVALID')
     const receipt = repository.plotOutlineAuthorEditReceipt(run.runId, author.operationId, author.committedRange, textHash(request.synopsis))
     const saved = repository.readPlotOutlineAuthorEdit(run.runId)
-    // 回执与正文哈希都对上的重试，写的就是当时校验过、已落库的那份；升级前存下的编辑不再按现行规则重判。
     if (saved) {
       if (!isDeepStrictEqual(saved, receipt)) throw new Error('GENERATION_PLOT_OUTLINE_AUTHOR_RECEIPT_CONFLICT')
       if (!plotOutlineTargetCurrent(run, outline, request.synopsis)) throw new Error('GENERATION_SOURCE_CHANGED')
@@ -948,6 +945,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     repository.recordPlotOutlineAuthorEdit(receipt)
     return receipt
   }
+  const blueprintRecoveryDraft = (run: DurableGenerationRun) => viewOf(run).candidates?.at(-1)?.text ?? ''
   const commitBlueprintAuthorEdit = (request: BlueprintRangeCommitRequest): BlueprintRangeCommitReceipt => {
     if (!deps.database.inTransaction) throw new Error('GENERATION_DIRECTORY_TRANSACTION_REQUIRED')
     const author = request.authorRecovery
@@ -962,19 +960,21 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       || Buffer.byteLength(JSON.stringify(request.blueprints), 'utf8') > 8 * 1024 * 1024) throw new Error('GENERATION_BLUEPRINT_AUTHOR_EDIT_INVALID')
     const chapters = Array.from({ length: request.endChapter - request.startChapter + 1 }, (_, index) => request.startChapter + index)
     const blueprints = decodeBlueprintAuthorPayload(request.blueprints, chapters)
+    const modelByChapter = candidateBlueprintsByChapter(blueprintRecoveryDraft(run))
+    const bridgeOrigins = new Map(blueprints.map(item => [item.chapterNumber, recoveryBridgeOrigins(item, modelByChapter.get(item.chapterNumber))] as const))
     const saved = repository.readBlueprintAuthorEdit(run.runId)
     if (saved) {
       if (saved.operationId !== request.operationId || saved.committedRange.from !== request.startChapter || saved.committedRange.to !== request.endChapter)
         throw new Error('GENERATION_BLUEPRINT_AUTHOR_RECEIPT_CONFLICT')
       if (recovery.state === 'source-changed') throw new Error('GENERATION_SOURCE_CHANGED')
-      return { ...BlueprintRepository.commitRange({ ...request, blueprints }, undefined, deps.database), authorEdit: saved }
+      return { ...BlueprintRepository.commitRange({ ...request, blueprints }, undefined, deps.database, 'replace', bridgeOrigins), authorEdit: saved }
     }
     repository.assertPlotOutlineWritable(run.runId)
     if (recovery.state !== 'ready' || !recovery.remainingRange || request.startChapter !== recovery.remainingRange.from || request.endChapter > recovery.remainingRange.to)
       throw new Error(`GENERATION_BLUEPRINT_AUTHOR_${recovery.state.toUpperCase().replaceAll('-', '_')}`)
     const receipt = BlueprintRepository.commitRange({ ...request, blueprints }, () => {
       if (planningContinuation(run)?.state !== 'ready') throw new Error('GENERATION_SOURCE_CHANGED')
-    }, deps.database)
+    }, deps.database, 'replace', bridgeOrigins)
     const input = (run.binding.sourceManifest.authorInputs as GenerationAuthorInput[]).find(item => item.id === 'directory:requested-range')!
     const range = JSON.parse(input.text) as { startChapter: number; endChapter: number }
     const authorEdit = { kind: 'blueprint-author-edit' as const, operationId: request.operationId, sourceHandle: handleOf(run),
@@ -995,7 +995,6 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     assertSourcesCurrent(handle)
     return false
   }
-  /** 已绑收据的运行沿用收据；审修在选材之前才开运行，尚无收据时按运行冻结的模型现算。 */
   const materialAdmissionOf = (run: DurableGenerationRun): MaterialAdmission | undefined => {
     const manifest = run.binding.sourceManifest, decision = manifest.materialDecision as MaterialDecisionReceipt | undefined
     if (decision) return decision.budget ? { kind: 'budget', budget: decision.budget }
@@ -1031,12 +1030,11 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       ...(continuation ? { planningContinuation: continuation } : {}),
       ...(draft ? { planningDraft: draft } : {}),
       ...(blueprint && blueprint.kind !== 'available' ? { blueprintRecovery: {
-        sourceHandle: handleOf(run), leaseEpoch: deps.epoch, draft: viewOf(run).candidates?.at(-1)?.text ?? '',
+        sourceHandle: handleOf(run), leaseEpoch: deps.epoch, draft: blueprintRecoveryDraft(run),
         editRange: null, saved: null, writeState: 'unavailable' as const, diagnostic: blueprint.diagnostic,
       } } : manifest.operation === 'chapter-blueprint-directory' && continuation ? { blueprintRecovery: {
-        sourceHandle: handleOf(run), leaseEpoch: deps.epoch, draft: viewOf(run).candidates?.at(-1)?.text ?? '',
+        sourceHandle: handleOf(run), leaseEpoch: deps.epoch, draft: blueprintRecoveryDraft(run),
         editRange: continuation.remainingRange, saved: blueprintSaved,
-        // source-invalid 只出现在情节大纲任务上
         writeState: blueprintSaved ? 'author-saved' as const : continuation.state === 'save-prefix' ? 'ready' as const : continuation.state as Exclude<PlanningContinuation['state'], 'save-prefix' | 'source-invalid'>,
       } } : {}),
       authorInputs: structuredClone(manifest.authorInputs as GenerationAuthorInput[] ?? []),
@@ -1048,7 +1046,6 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       ...(rows.some(row => JSON.parse(row.usage_receipt_json).purpose === DRAFT_RECONCILE_PURPOSE) ? { draftReconciliation: {
         artifactIds: rows.filter(row => JSON.parse(row.usage_receipt_json).purpose === DRAFT_RECONCILE_PURPOSE)
           .flatMap(row => { const artifact = repository.receipt(row.attempt_id).artifact; return artifact ? [artifact.artifactId] : [] }),
-        // 首稿已发出时，只有首稿提示经复核确实带了注入块，续写/压缩才沿用；首稿尚未发出时沿用记录的对账结果。
         completedOutput: (() => {
           const firstDraft = rows.find(row => JSON.parse(row.usage_receipt_json).purpose === 'chapter-draft')
           return !firstDraft || JSON.parse(firstDraft.usage_receipt_json).reconciliationInjected === true ? completedReconciliationOutput(run.runId) : null
@@ -1065,7 +1062,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       const run = requireRun(handle)
       if (repository.budget(run.rootActionId).root.status === 'cancelled') throw new Error('CHARACTER_PROPOSAL_SOURCE_CHANGED')
       if (source.kind === 'finalized-generation' && run.binding.sourceManifest.finalizationGenerationContextHash) return
-      const current = deps.rebuildBinding(run.binding, currentModelReceipt(run.binding))
+      const current = rebuildForFinishedResult(run)
       const projection = (binding: RunBinding) => ({ sourceManifest: binding.sourceManifest,
         fingerprint: Object.fromEntries(Object.entries(binding.fingerprint).filter(([key]) => !['contextSnapshotHash', 'chapterBriefHash'].includes(key))),
         sources: binding.sourceRefs.filter(ref => !committedBlueprintChapters?.some(chapter => ref.sourceId === `blueprint:${chapter}`))
@@ -1074,13 +1071,11 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       if (!matches) throw new Error('CHARACTER_PROPOSAL_SOURCE_CHANGED')
     }, version)
   })
-  const imports = new ImportGeneration(deps.database, repository, deps.projectId)
+  const imports = new ImportGeneration(deps.database, repository, deps.projectId, finishedResultCurrent, modelRemoved)
   const legacyRosters = new LegacyRosterGeneration(deps.database, repository, deps.projectId, characters)
   const graphs = new GraphGeneration(deps.database, repository, deps.projectId)
   const finalizations = new FinalizationGeneration(deps.database, repository, deps.projectId, characters, deps.transferOrigin)
-  const agents = new AgentGeneration(deps.database, repository, { projectId: deps.projectId, epoch: deps.epoch }, assertCurrent, {
-    begin: selection => begin(selection, false, true), read: handle => viewOf(requireRun(handle)), resume,
-    execute: (handle, invocationNonce, task) => execute({ handle, invocationNonce, task }, true),
+  const agents = new AgentGeneration(deps.database, repository, deps.projectId, {
     current: (run, expected) => { try { return compareGenerationSourceBindings(expected ?? run.binding, deps.rebuildBinding(run.binding, currentModelReceipt(run.binding))) } catch { return false } },
     capture: run => deps.rebuildBinding(run.binding, currentModelReceipt(run.binding)),
   })
@@ -1097,18 +1092,14 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   const readEditorInlineRecovery = (handle: MainGenerationRunHandle): EditorInlineRecovery => {
     const run = requireEditorInlineRun(handle)
     const context = readEditorInlineContext(run)
-    let current = false
-    try { current = repository.budget(run.rootActionId).root.status !== 'cancelled' && compareGenerationSourceBindings(run.binding, deps.rebuildBinding(run.binding, currentModelReceipt(run.binding))) } catch { /* Original text remains readable after source or model changes. */ }
+    const current = ignoreFailureSync(`Failed to check inline generation sources for run ${run.runId}, keeping original text`, () =>
+      repository.budget(run.rootActionId).root.status !== 'cancelled'
+      && compareGenerationSourceBindings(run.binding, deps.rebuildBinding(run.binding, currentModelReceipt(run.binding)))) ?? false
     return { view: viewOf(run), modelId: modelReceipt(run.binding).modelId, context, sourceStatus: current ? 'current' : 'conflict' }
   }
   const readReviewRevisionRecovery = (handle: MainGenerationRunHandle) => reviewRevisions.readRecovery(handle,
     run => compareGenerationSourceBindings(run.binding, deps.rebuildBinding(run.binding, currentModelReceipt(run.binding))),
     run => viewOf(run).candidates?.at(-1))
-  /**
-   * 运行侧页「可恢复」区的数据。只读操作类型可能恢复的运行；一个运行读不出不挡其余运行，只标 partial。
-   * 只列作者还能从这里拿回或接着做的运行。这次打开里还留着没落盘文字的一律列出，那段文字只能从这里复制。
-   * 规划恢复稿是否列出按 planningRecoverable 判定，与蓝图页横幅、架构页大纲提示同一条。
-   */
   const listRecovery = (): GenerationRecoveryList => {
     assertCurrent()
     const list: GenerationRecoveryList = { planning: [], editors: [], reviews: [], batches: [], drafts: [], partial: false }
@@ -1146,11 +1137,10 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
           || view.unsavedTails?.some(hasText)) list.drafts.push({ view, recovery })
       },
     }
-    // 已保存的审修、写稿不再列出，也不再重证（ADR-0029 决定 1）；这次打开里还有没落盘尾段的照旧列出。
-    const candidates = candidateRunIds(runIndexOf(deps.database).lookup(click => RECOVERY_KIND.has(click.operation)))
+    const candidates = candidateRunIds(runIndexOf(deps.database).lookup(click => RECOVERY_KIND.has(click.operation)), { unidentified: 'include' })
     const saved = deps.database.prepare(`SELECT run_id FROM generation_attempts WHERE run_id IN (SELECT value FROM json_each(?))
       AND (json_type(usage_receipt_json,'$.reviewRevisionEffect')='object' OR json_type(usage_receipt_json,'$.draftCommit')='object')`).pluck().all(candidates) as string[]
-    for (const run of runSummaries([...RECOVERY_KIND.keys()], new Set(saved.filter(runId => !tailedRuns.has(runId))))) {
+    for (const run of runSummaries([...RECOVERY_KIND.keys()], new Set(saved.filter(runId => !tailedRuns.has(runId))), () => { list.partial = true })) {
       const kind = RECOVERY_KIND.get(run.operation ?? '')
       if (!kind || (kind === 'draft' && run.batchId)) continue
       try {
@@ -1159,9 +1149,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         if (!(error instanceof ReviewSourceDeletedError)) list.partial = true
       }
     }
-    // 封存的生成不列出，列表因此不全。
     if (repository.hasSealedRoot()) list.partial = true
-    const batchIds = draftEffects.resumableBatchIds(deps.projectId, candidateRunIds(runIndexOf(deps.database).lookup(click => click.operation === 'batch-chapters')))
+    const batchIds = draftEffects.resumableBatchIds(deps.projectId, () => { list.partial = true })
     if (!batchIds.length) return list
     const commits = draftEffects.batchCommits()
     for (const batchId of batchIds) {
@@ -1172,10 +1161,6 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     }
     return list
   }
-  /**
-   * 蓝图页挂载时要的那份：最新一个还没写完的章节蓝图恢复稿；只读章节蓝图运行，读不出的跳过，不挡更早的恢复稿。
-   * 判定同 planningRecoverable，不可恢复的跳过，找更早的。
-   */
   const findBlueprintRecovery = (): GenerationRecoveryContext | null => {
     assertCurrent()
     for (const run of runSummaries(['chapter-blueprint-directory'])) {
@@ -1188,8 +1173,9 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   const finalizationRecovery = (run: DurableGenerationRun): FinalizationGenerationRecovery => {
     assertCurrent()
     const context = readFinalizationGenerationContext(run), effect = finalizations.effectInForce(run)
-    let current = false
-    try { current = repository.budget(run.rootActionId).root.status !== 'cancelled' && compareGenerationSourceBindings(run.binding, deps.rebuildBinding(run.binding, currentModelReceipt(run.binding))) } catch { /* History remains readable without current source/model admission. */ }
+    if (!effect) assertModelSettingsReadable(run)
+    const current = ignoreFailureSync(`Failed to check finalization sources for run ${run.runId}, keeping history readable`, () =>
+      repository.budget(run.rootActionId).root.status !== 'cancelled' && finishedResultCurrent(run)) ?? false
     const attempts = runAttempts(run.runId), last = attempts.at(-1)
     const receipt = last && (volatileReceipts.get(last.attemptId) ?? repository.receipt(last.attemptId))
     return { view: viewOf(run), context, modelId: modelReceipt(run.binding).modelId, sourceStatus: current ? 'current' : 'conflict',
@@ -1200,16 +1186,14 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   const assertFinalizationSources = (run: DurableGenerationRun) => {
     assertCurrent()
     if (repository.budget(run.rootActionId).root.status === 'cancelled') throw new Error('GENERATION_ACTION_CANCELLED')
-    if (!compareGenerationSourceBindings(run.binding, deps.rebuildBinding(run.binding, currentModelReceipt(run.binding)))) throw new Error('GENERATION_SOURCE_CHANGED')
+    if (!finishedResultCurrent(run)) throw new Error('GENERATION_SOURCE_CHANGED')
   }
-  /** 角色状态回答不合合同（坏 JSON 或合同码）时返回那个错误，合格时返回 undefined；别的错误照抛。 */
   const characterContractFailure = (text: string, identity: FinalizedCharacterContext): Error | undefined => {
     try { parseFinalizedCharacterStateResponse(text, identity); return undefined } catch (error) {
       if (error instanceof SyntaxError || error instanceof Error && /^FINALIZED_CHARACTER_(UPDATES_INVALID|UPDATE_INVALID|EVIDENCE_MISSING|EVIDENCE_NOT_UNIQUE|EVIDENCE_INVALID|FIELD_INVALID|IDENTITY_REQUIRED|DUPLICATE_ID)$/.test(error.message)) return error
       throw error
     }
   }
-  /** 作者点重试时能否另开运行：本运行没有写入结果、没有在途请求，最后的候选也不能直接提交。能提交的候选沿用它，不重新计费。 */
   const finalizationRetriesWithNewRun = (run: DurableGenerationRun): boolean => {
     if (finalizations.effectInForce(run) || repository.budget(run.rootActionId).attempts.some(attempt => ['reserved', 'dispatch-marked'].includes(attempt.status))) return false
     const candidate = viewOf(run).candidates?.at(-1)
@@ -1227,35 +1211,42 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       const candidate = repository.receipt(attempts[0].attempt_id).artifact
       if (candidate) {
         const reference = { artifactId: candidate.artifactId, revision: candidate.revision, textHash: candidate.textHash }
-        try { result = graphs.result(run, reference); artifact = reference } catch { /* Unqualified raw output remains in the run view for copying. */ }
+        ignoreFailureSync(`Failed to read graph result for run ${run.runId}, keeping raw output`, () => {
+          result = graphs.result(run, reference)
+          artifact = reference
+        })
       }
     }
-    let current = false
-    try { assertFinalizationSources(run); current = true } catch { /* Historical context/result does not require current sources or model. */ }
+    const current = ignoreFailureSync(`Failed to check graph sources for run ${run.runId}, keeping historical result`, () => {
+      assertFinalizationSources(run)
+      return true
+    }) ?? false
     return { view: viewOf(run), modelId: modelReceipt(run.binding).modelId, context, effects, attemptCount: attempts.length,
       sourceStatus: current ? 'current' : 'conflict', ...(artifact && result ? { artifact, result } : {}) }
   }
   const legacyRosterRecovery = (run: DurableGenerationRun): LegacyRosterGenerationRecovery => {
     assertCurrent()
     const context = readLegacyRosterGenerationContext(run), proposal = legacyRosters.proposal(run), artifact = legacyRosters.artifactFor(run)
-    let current = false
-    try { assertFinalizationSources(run); current = true } catch { /* Preserve original candidate/proposal when author facts or model change. */ }
+    const current = ignoreFailureSync(`Failed to check legacy roster sources for run ${run.runId}, keeping candidate and proposal`, () => {
+      assertFinalizationSources(run)
+      return true
+    }) ?? false
     return { view: viewOf(run), modelId: modelReceipt(run.binding).modelId, context, sourceStatus: current ? 'current' : 'conflict',
       attemptCount: deps.database.prepare('SELECT COUNT(*) FROM generation_attempts WHERE run_id=?').pluck().get(run.runId) as number,
       ...(artifact ? {artifact} : {}), ...(proposal ? {proposal} : {}) }
   }
-  return { begin: (selection: BeginGenerationRequest) => begin(selection), bindMaterialDecision, execute: (request: ExecuteGenerationRequest) => execute(request), resume, list, assertSourcesCurrent, agents,
+  return { begin: (selection: BeginGenerationRequest) => begin(selection), bindMaterialDecision, execute: (request: ExecuteGenerationRequest) => execute(request), resume, list, assertSourcesCurrent,
     readLegacyRosterSource: () => { assertCurrent(); return readLegacyRosterSource(deps.database) },
     adoptLegacyCards: (request: LegacyRosterGenerationChannels['legacy-roster:adopt-existing']['args'][0]) => { assertCurrent(); return adoptLegacyCards(deps.database, request) },
     beginLegacyRosterGeneration: (request: LegacyRosterGenerationChannels['legacy-roster:begin']['args'][0]) => {
       assertCurrent()
       if (!request || Object.keys(request).some(key => !['modelId','uiActionNonce'].includes(key)) || typeof request.uiActionNonce !== 'string'
         || !request.uiActionNonce.trim() || request.uiActionNonce.length > 256) throw new Error('GENERATION_LEGACY_REQUEST_INVALID')
-      const rows = deps.database.prepare("SELECT r.run_id FROM generation_runs r JOIN generation_roots g ON g.root_action_id=r.root_action_id WHERE json_extract(g.action_json,'$.projectId')=? AND json_extract(g.action_json,'$.uiActionNonce')=? AND json_extract(r.binding_json,'$.sourceManifest.legacyRosterContext') IS NOT NULL").all(deps.projectId,request.uiActionNonce) as {run_id:string}[]
+      const rows = sameClick(request.uiActionNonce, ['legacy-character-roster-repair'])
       if (rows.length > 1) throw new Error('GENERATION_NONCE_CONFLICT')
-      if (rows[0]) return legacyRosterRecovery(repository.get(rows[0].run_id))
+      if (rows[0]) return legacyRosterRecovery(repository.get(rows[0]))
       const view = begin({operation:'legacy-character-roster-repair',uiActionNonce:request.uiActionNonce,modelId:request.modelId,
-        selectedDraftIds:[],selectedFinalizedDraftIds:[],promptKeys:['legacy-roster'],skillStages:[],output:'structured-data',legacyRosterKey:randomUUID()},false,false,false,false,false,true)
+        selectedDraftIds:[],selectedFinalizedDraftIds:[],promptKeys:['legacy-roster'],skillStages:[],output:'structured-data',legacyRosterKey:randomUUID()},false,false,false,false,true)
       return legacyRosterRecovery(repository.get(view.handle.runId))
     },
     readLegacyRosterGeneration: (request: LegacyRosterGenerationChannels['legacy-roster:read']['args'][0]) => {
@@ -1282,11 +1273,11 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
             legacyRosters.assertMutable(run)
             if (deps.database.prepare('SELECT COUNT(*) FROM generation_attempts WHERE run_id=?').pluck().get(run.runId) !== total) throw new Error('GENERATION_LEGACY_ATTEMPT_CONFLICT')
             const current = viewOf(run).nonReplayable ? await resume(handleOf(run)) : viewOf(run)
-            result = await execute({handle:current.handle,invocationNonce,task},false,false,false,false,false,true)
+            result = await execute({handle:current.handle,invocationNonce,task},false,false,false,false,true)
           }
           run = repository.get(run.runId)
           const reference = result.outcome.receipt.visibleArtifact
-          const candidate = (result.run.candidates ?? result.run.artifacts).find(item => item.artifactId === reference?.artifactId)
+          const candidate = (result.run.candidates ?? result.run.artifacts).find(item => item.artifactId === reference.artifactId)
           if (!candidate?.compositionEligible || repository.budget(run.rootActionId).root.status === 'cancelled') return result
           if (textHash(candidate.text) !== candidate.textHash) throw new Error('GENERATION_LEGACY_ARTIFACT_INVALID')
           if (result.outcome.finishReason === 'length') {
@@ -1320,16 +1311,16 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       if (!request || Object.keys(request).some(key => !['input', 'modelId', 'uiActionNonce'].includes(key))
         || typeof request.uiActionNonce !== 'string' || !request.uiActionNonce.trim() || request.uiActionNonce.length > 256) throw new Error('GENERATION_GRAPH_INPUT_INVALID')
       const input = validateGraphGenerationInput(request.input)
-      const rows = deps.database.prepare("SELECT r.run_id FROM generation_runs r JOIN generation_roots g ON g.root_action_id=r.root_action_id WHERE json_extract(g.action_json,'$.projectId')=? AND json_extract(g.action_json,'$.uiActionNonce')=? AND json_extract(r.binding_json,'$.sourceManifest.graphGenerationContext') IS NOT NULL").all(deps.projectId, request.uiActionNonce) as { run_id: string }[]
+      const rows = sameClick(request.uiActionNonce, Object.values(graphOperations))
       if (rows.length > 1) throw new Error('GENERATION_NONCE_CONFLICT')
       if (rows[0]) {
-        const run = repository.get(rows[0].run_id)
+        const run = repository.get(rows[0])
         if (!isDeepStrictEqual(readGraphGenerationContext(run).input, input)) throw new Error('GENERATION_NONCE_CONFLICT')
         return graphRecovery(run)
       }
       const view = begin({ operation: graphOperations[input.kind], uiActionNonce: request.uiActionNonce, modelId: request.modelId,
         selectedDraftIds: [], selectedFinalizedDraftIds: [], promptKeys: [`graph-${input.kind}`], skillStages: [], output: 'structured-data',
-        graphGenerationInput: input, graphGenerationKey: randomUUID() }, false, false, false, false, true)
+        graphGenerationInput: input, graphGenerationKey: randomUUID() }, false, false, false, true)
       return graphRecovery(repository.get(view.handle.runId))
     },
     readGraphGeneration: (request: GraphGenerationChannels['graph-generation:read']['args'][0]) => {
@@ -1339,7 +1330,6 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     },
     readLatestContinuityCheck: (): GraphGenerationRecovery | null => {
       assertCurrent()
-      // 打开页面时走这里：先只取 run_id，从新到旧找第一份读得出的结论，不一次解析全部 binding（#536）。
       const rows = deps.database.prepare(`SELECT r.run_id FROM generation_runs r JOIN generation_roots g ON g.root_action_id=r.root_action_id
         WHERE json_extract(g.action_json,'$.projectId')=? AND json_extract(g.action_json,'$.operation')=? ORDER BY r.created_at_ms DESC, r.rowid DESC`)
         .pluck().all(deps.projectId, graphOperations.continuity) as string[]
@@ -1350,17 +1340,17 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       }
       return null
     },
-    /** 读时把结果落进建议表，崩溃后重开也只会补齐同一份。 */
     listContinuitySuggestions: (request: GraphGenerationChannels['graph-generation:suggestions']['args'][0]): ContinuitySuggestionList | null => {
       assertCurrent()
       if (!request || Object.keys(request).some(key => key !== 'finalizationId') || typeof request.finalizationId !== 'string') throw new Error('GENERATION_GRAPH_REQUEST_INVALID')
-      const rows = deps.database.prepare(`SELECT r.run_id FROM generation_runs r JOIN generation_roots g ON g.root_action_id=r.root_action_id
-        WHERE json_extract(g.action_json,'$.projectId')=? AND json_extract(g.action_json,'$.operation')=?
-          AND json_extract(r.binding_json,'$.sourceManifest.graphGenerationInput.finalizationId')=? ORDER BY r.created_at_ms DESC, r.rowid DESC`)
-        .pluck().all(deps.projectId, graphOperations['continuity-suggest'], request.finalizationId) as string[]
+      const rows = newestFirst(candidateRunIds(runIndexOf(deps.database).lookup(click => click.projectId === deps.projectId && click.operation === graphOperations['continuity-suggest']), { unidentified: 'include' }))
       for (const runId of rows) {
         let recovery: GraphGenerationRecovery
-        try { recovery = graphRecovery(repository.get(runId)) } catch { continue }
+        try {
+          const run = repository.get(runId)
+          if ((run.binding.sourceManifest?.graphGenerationInput as { finalizationId?: unknown } | undefined)?.finalizationId !== request.finalizationId) continue
+          recovery = graphRecovery(run)
+        } catch { continue }
         const { context, result } = recovery
         if (context.kind !== 'continuity-suggest' || result?.kind !== 'continuity-suggest') continue
         const statuses = BlueprintSuggestionRepository.materialize(deps.database, request.finalizationId, runId, context.chapters, result)
@@ -1393,7 +1383,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       legacyRosters.assertMutable(run)
       if (deps.database.prepare('SELECT COUNT(*) FROM generation_attempts WHERE run_id=?').pluck().get(run.runId) !== 0) throw new Error('GENERATION_GRAPH_ATTEMPT_CONFLICT')
       const current = viewOf(run).nonReplayable ? await resume(handleOf(run)) : viewOf(run)
-      return execute({ handle: current.handle, invocationNonce, task }, false, false, false, false, true)
+      return execute({ handle: current.handle, invocationNonce, task }, false, false, false, true)
     },
     confirmGraphGeneration: (request: GraphGenerationChannels['graph-generation:confirm']['args'][0]) => {
       assertCurrent()
@@ -1417,15 +1407,14 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       assertCurrent()
       if (!request || Object.keys(request).some(key => !['slot', 'modelId', 'parentRootActionId', 'retryRunId'].includes(key))) throw new Error('GENERATION_FINALIZATION_SLOT_INVALID')
       const { slot } = request, prior = finalizations.find(slot)
-      // 作者重试没有可提交结果的运行：在同一 root 另开运行，用作者现在选的模型，修正次数与首跑相同。
       const explicitRetry = prior !== undefined && request.retryRunId === prior.runId
       const authorRetry = explicitRetry && finalizationRetriesWithNewRun(prior)
-      if (prior && !authorRetry && !finalizations.retryable(prior)) return finalizationRecovery(prior)
+      if (prior && !authorRetry && !finalizations.retryable(prior) && !(runAttempts(prior.runId).length === 0 && replaceableModelRemoved(prior))) return finalizationRecovery(prior)
       const sibling = finalizations.find({ source: slot.source, stepKey: slot.stepKey === 'chapter_notes' ? 'character_cards' : 'chapter_notes' })
       const predecessor = prior ?? sibling
+      const modelReplaced = request.parentRootActionId === undefined && !!predecessor && replaceableModelRemoved(predecessor)
       let parentRootActionId = predecessor && repository.budget(predecessor.rootActionId).root.status !== 'cancelled' ? predecessor.rootActionId : undefined
-      // 作者点重试而另开的运行（包括要点改过、root 被取消的情形）一律用作者现在选的模型。
-      let selectedModelId = predecessor && !explicitRetry ? modelReceipt(predecessor.binding).modelId : request.modelId
+      let selectedModelId = predecessor && !explicitRetry && !modelReplaced ? modelReceipt(predecessor.binding).modelId : request.modelId
       if (request.parentRootActionId !== undefined) {
         const root = repository.budget(request.parentRootActionId).root
         if (root.operation !== 'batch-chapters' || root.projectId !== deps.projectId || parentRootActionId && parentRootActionId !== request.parentRootActionId) throw new Error('GENERATION_FINALIZATION_PARENT_INVALID')
@@ -1435,10 +1424,11 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         if (!committed || committed.receipt?.contentHash !== slot.source.contentHash) throw new Error('GENERATION_FINALIZATION_PARENT_INVALID')
         parentRootActionId = root.rootActionId; selectedModelId = modelReceipt(committed.run.binding).modelId
       }
-      // 只查新运行要加入的根（已取消的根不会被加入）：它已阻断或预算用完时新运行也发不出请求，直接报原因，不留空运行。
-      const target = authorRetry && parentRootActionId ? repository.budget(parentRootActionId) : undefined
+      const target = (authorRetry || modelReplaced) && parentRootActionId ? repository.budget(parentRootActionId) : undefined
       const blockedCode = target && (target.blockedCode ?? (rootBudgetExhausted(target.policy, target.attempts, target.activeElapsedMs) ? 'ROOT_BUDGET_EXHAUSTED' : null))
       if (blockedCode) throw new Error(blockedCode)
+      if (modelReplaced) parentRootActionId = undefined
+      if (!selectedModelId) throw new Error('GENERATION_MODEL_REQUIRED')
       if (slot.stepKey === 'character_cards' && sibling && !finalizations.effectInForce(sibling)) throw new Error('GENERATION_FINALIZATION_PREDECESSOR_REQUIRED')
       const prepared = finalizedCharacters.readContext(slot.source.draftId)
       if (!isDeepStrictEqual(prepared.context.source, slot.source)) throw new Error('GENERATION_FINALIZATION_SOURCE_CHANGED')
@@ -1447,7 +1437,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         modelId: selectedModelId, chapterNumber: slot.source.chapterNumber, selectedDraftIds: [], selectedFinalizedDraftIds: [slot.source.draftId],
         promptKeys: [characterStep ? 'update_character_cards' : 'generate_chapter_notes'], skillStages: ['review'], output: characterStep ? 'structured-data' : 'visible-text',
         authorInputs: [{ id: 'finalized-character-context', text: JSON.stringify(prepared.context) }],
-        ...(characterStep ? { finalizedCharacterContextId: prepared.contextId } : {}), ...(parentRootActionId ? { parentRootActionId } : {}), finalizationGenerationSlot: slot }, false, false, false, true)
+        ...(characterStep ? { finalizedCharacterContextId: prepared.contextId } : {}), ...(parentRootActionId ? { parentRootActionId } : {}), finalizationGenerationSlot: slot }, false, false, true)
       return finalizationRecovery(repository.get(view.handle.runId))
     },
     executeFinalizationGeneration: async (request: FinalizationGenerationChannels['finalization-generation:execute']['args'][0]) => {
@@ -1459,14 +1449,21 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       const replay = (attempt: ReturnType<typeof runAttempts>[number]) => pending.get(JSON.stringify([run.runId, attempt.invocationNonce]))?.promise
         ?? outcomeOf(volatileReceipts.get(attempt.attemptId) ?? repository.receipt(attempt.attemptId), { purpose: attempt.purpose })
       const failureOf = (text: string) => characterContractFailure(text, context.identity)
+      const regenerateTask = (ordinal: number | string): GenerationTask => {
+        const note = context.writingLanguage === 'en-US'
+          ? '[Format problem in the previous response] The previous response was not valid JSON and could not be parsed. Regenerate the complete JSON object according to the requirements above, and do not reuse the previous wording.'
+          : '【上次回答的格式问题】上次返回的内容不是合法 JSON，程序无法解析。请按以上要求重新生成完整的 JSON 对象，不要沿用上次的写法。'
+        return { ...initialTask, purpose: `${initialTask.purpose}:repair:${ordinal}`,
+          messages: initialTask.messages.map((message, index, all) => index === all.length - 1 ? { ...message, content: `${message.content}\n\n${note}` } : message) }
+      }
       const repairTask = (invalidText: string | undefined, ordinal: number | string, error?: Error): GenerationTask => {
+        if (error instanceof SyntaxError) return regenerateTask(ordinal)
         const code = error?.message ?? ''
         const repairKind = code === 'FINALIZED_CHARACTER_EVIDENCE_MISSING' ? 'evidence-missing' : code.startsWith('FINALIZED_CHARACTER_EVIDENCE_') ? 'evidence-span' : 'generic'
         const detail = error instanceof FinalizedCharacterEvidenceError ? context.writingLanguage === 'en-US'
           ? ` updates[${error.updateIndex}].evidence.text: ${error.reason === 'no-exact-match' ? '0 exact matches' : error.reason === 'multiple-exact-matches' ? 'at least 2 exact matches' : error.reason === 'missing' ? 'evidence is missing' : 'start/end do not match the exact source span'}.`
           : `updates[${error.updateIndex}].evidence.text：${error.reason === 'no-exact-match' ? '精确匹配 0 次' : error.reason === 'multiple-exact-matches' ? '精确匹配至少 2 次' : error.reason === 'missing' ? '缺少 evidence' : 'start/end 与精确原文片段不符'}。` : ''
         const english = context.writingLanguage === 'en-US'
-        // Only our own error codes select fixed guidance; model text and error details never enter the message.
         const guidance = repairKind === 'generic' ? '' : repairKind === 'evidence-missing' ? english
           ? ' At least one update had no evidence object. Keep the supported updates from the preceding response instead of returning an empty list because evidence was missing. Give every update an evidence.text copied as one contiguous, verbatim span of the frozen chapter, and omit start/end so the program calculates them. For a person who has an existing character card, use that card\'s characterId rather than a name alone. Keep recentEvents in every update and only the other fields that actually changed, and remove newCharacters.'
           : '上一份回答的更新项缺少 evidence。请保留上一份回答中有正文支持的更新，不要因缺少 evidence 而返回空列表：每项都必须填写逐字复制的单一连续原文 evidence.text，省略 start/end，由程序计算；现有角色卡中的人物必须填写其 characterId，不能只写 name；每项保留 recentEvents，其余只保留实际变化的字段；删除 newCharacters。'
@@ -1480,14 +1477,12 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       }
       const assertRootIdle = () => {
         const budget = repository.budget(run.rootActionId)
-        // 根被阻断时先给出阻断原因（如超时后的 ROOT_BUDGET_EXHAUSTED、写入失败的 GENERATION_STORAGE_FAILED），再点重试也不会解除。
         if (budget.blockedCode) throw new Error(budget.blockedCode)
         if (service.readUnsavedTails().some(tail => repository.receipt(tail.attemptId).run.rootActionId === run.rootActionId)) throw new Error('GENERATION_FINALIZATION_ARTIFACT_INVALID')
         if (!['active', 'paused'].includes(budget.root.status)
           || budget.attempts.some(attempt => ['reserved', 'dispatch-marked'].includes(attempt.status))
           || [...pending.keys()].some(key => repository.get(JSON.parse(key)[0]).rootActionId === run.rootActionId)) throw new Error('GENERATION_DISPATCH_BLOCKED')
       }
-      // 显式请求按幂等 nonce 先回放；首次才在 resume 前后各校验一次可用性再发出。
       const explicitExecute = async (invocationNonce: string, assertAvailable: () => void, task: () => GenerationTask) => {
         if (viewOf(run).nonReplayable) {
           try { await resume(handleOf(run)) } catch (error) {
@@ -1500,9 +1495,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         const existing = runAttempts(run.runId).find(attempt => attempt.invocationNonce === invocationNonce)
         if (existing) return replay(existing)
         assertAvailable()
-        return execute({ handle: handleOf(run), invocationNonce, task: task() }, false, false, false, true)
+        return execute({ handle: handleOf(run), invocationNonce, task: task() }, false, false, true)
       }
-      // 角色状态结果 JSON 不合格时在同一运行里自动修正，连首个请求共 3 次；nonceOf 给出每一轮的幂等键，已有的轮次只回放。
       const generateWithRepairs = async (nonceOf: (ordinal: number) => string, first: () => Promise<MainGenerationExecuteReceipt>) => {
         let invalidText: string | undefined, failure: Error | undefined
         for (let ordinal = 0; ordinal < 3; ordinal++) {
@@ -1514,13 +1508,13 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
           else {
             if (runAttempts(run.runId).at(-1)?.invocationNonce !== nonceOf(ordinal - 1)) throw new Error('GENERATION_FINALIZATION_ATTEMPT_CONFLICT')
             const current = viewOf(run).nonReplayable ? await resume(handleOf(run)) : viewOf(run)
-            result = await execute({ handle: current.handle, invocationNonce, task: repairTask(invalidText, invocationNonce.slice('finalization:'.length), failure) }, false, false, false, true)
+            result = await execute({ handle: current.handle, invocationNonce, task: repairTask(invalidText, invocationNonce.slice('finalization:'.length), failure) }, false, false, true)
           }
           run = repository.get(run.runId)
           if (context.slot.stepKey !== 'character_cards' || result.outcome.status !== 'completed' || ordinal === 2
             || repository.budget(run.rootActionId).root.status === 'cancelled') return result
           const reference = result.outcome.receipt.visibleArtifact
-          const candidate = (result.run.candidates ?? result.run.artifacts).find(item => item.artifactId === reference?.artifactId)
+          const candidate = (result.run.candidates ?? result.run.artifacts).find(item => item.artifactId === reference.artifactId)
           if (!candidate?.compositionEligible) return result
           if (textHash(candidate.text) !== candidate.textHash) throw new Error('GENERATION_FINALIZATION_ARTIFACT_INVALID')
           failure = failureOf(result.outcome.content)
@@ -1531,14 +1525,12 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       }
       const failedAttemptId = request.recoverFrom
       const recoverNonce = (ordinal: number) => `finalization:recover:${failedAttemptId}${ordinal ? `:${ordinal}` : ''}`
-      // recoverFrom 只对本运行的尝试有效；属于同 root 的另一步骤或已被新运行取代时，按普通路径处理。
       if (failedAttemptId !== undefined && runAttempts(run.runId).some(attempt => attempt.attemptId === failedAttemptId || attempt.invocationNonce === recoverNonce(0))) {
         const assertAvailable = () => {
           finalizations.assertMutable(run)
           assertFinalizationSources(run)
           if (runAttempts(run.runId).at(-1)?.attemptId !== failedAttemptId) throw new Error('GENERATION_FINALIZATION_RECOVERY_UNAVAILABLE')
           const receipt = volatileReceipts.get(failedAttemptId) ?? repository.receipt(failedAttemptId)
-          // 只有未产出可用结果的尝试才可重发：可用的 stop 结果走提交或 retryOf 修正，不重复计费。
           if (['reserved', 'dispatch-marked'].includes(receipt.attempt.status)
             || !receipt.failureCode && !receipt.unsavedTail && receipt.result?.finishReason === 'stop' && !!receipt.artifact?.text.trim()) throw new Error('GENERATION_FINALIZATION_RECOVERY_UNAVAILABLE')
           assertRootIdle()
@@ -1566,13 +1558,12 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         if (!failure) return outcomeOf(proof.receipt, { purpose: attemptPurpose(proof.attemptId) })
         return explicitExecute(invocationNonce, assertAvailable, () => repairTask(proof.artifact.text, proof.attemptId, failure))
       }
-      // Dedicated requests own these nonces; old prompts need only their saved purpose and receipt for replay.
       const latestExplicit = runAttempts(run.runId).reverse().find(attempt => /^finalization:(retry|recover):/.test(attempt.invocationNonce))
       if (latestExplicit) return replay(latestExplicit)
       return generateWithRepairs(ordinal => `finalization:${ordinal}`, async () => {
         if (runAttempts(run.runId).length !== 0) throw new Error('GENERATION_FINALIZATION_ATTEMPT_CONFLICT')
         const current = viewOf(run).nonReplayable ? await resume(handleOf(run)) : viewOf(run)
-        return execute({ handle: current.handle, invocationNonce: 'finalization:0', task: initialTask }, false, false, false, true)
+        return execute({ handle: current.handle, invocationNonce: 'finalization:0', task: initialTask }, false, false, true)
       })
     },
     commitFinalizationGeneration: (request: FinalizationGenerationChannels['finalization-generation:commit']['args'][0]) => {
@@ -1606,7 +1597,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         return readEditorInlineRecovery(handleOf(prior))
       }
       const view = begin({ operation: 'editor-inline', uiActionNonce: request.uiActionNonce, modelId: request.modelId,
-        selectedDraftIds: [], selectedFinalizedDraftIds: [], promptKeys: ['edit_selected_text'], skillStages: [], output: 'visible-text', editorInlineInput: input }, false, false, true)
+        selectedDraftIds: [], selectedFinalizedDraftIds: [], promptKeys: ['edit_selected_text'], skillStages: [], output: 'visible-text', editorInlineInput: input }, false, true)
       return readEditorInlineRecovery(view.handle)
     },
     executeEditorInline: async (handle: MainGenerationRunHandle) => {
@@ -1621,7 +1612,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       if (deps.database.prepare('SELECT COUNT(*) FROM generation_attempts WHERE run_id=?').pluck().get(run.runId) !== 0) throw new Error('GENERATION_EDITOR_ATTEMPT_CONFLICT')
       const current = viewOf(run).nonReplayable ? await resume(handleOf(run)) : viewOf(run)
       repository.markEditorInlineAwaitingDelivery(run.runId)
-      return execute({ handle: current.handle, invocationNonce, task }, false, false, true)
+      return execute({ handle: current.handle, invocationNonce, task }, false, true)
     },
     acknowledgeEditorInline: (handle: MainGenerationRunHandle) => {
       repository.recordEditorInlineDelivery(requireEditorInlineRun(handle).runId)
@@ -1633,7 +1624,6 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     },
     assertImportGenerationSources: (handle: MainGenerationRunHandle, slot?: ImportGenerationSlot, allowLegacyStyle = false) => {
       const run = requireRun(handle)
-      // Historical standalone style runs predate the checkpoint seam.
       if (!run.binding.sourceManifest.importSlot) {
         if (!allowLegacyStyle || !slot || slot.stage !== 'style' || run.binding.sourceManifest.operation !== 'analyze-writing-style'
           || !repository.budget(run.rootActionId).attempts.some(attempt => { const receipt = repository.receipt(attempt.attemptId); return receipt.run.runId === run.runId && receipt.result?.finishReason === 'stop' }))
@@ -1641,22 +1631,21 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         assertSourcesCurrent(handle); return
       }
       if (!slot || !isDeepStrictEqual(imports.context(run).slot, slot)) throw new Error('GENERATION_IMPORT_EFFECT_SLOT_CHANGED')
-      const current = deps.rebuildBinding(run.binding, currentModelReceipt(run.binding))
-      if (repository.budget(run.rootActionId).root.status === 'cancelled' || !compareGenerationSourceBindings(run.binding, current)
+      if (imports.find(slot)?.runId !== run.runId || repository.importRetired(run.runId) || repository.budget(run.rootActionId).root.status === 'cancelled'
         || !imports.hasAttempts(run) || imports.rejected(run))
-        throw new Error('GENERATION_IMPORT_EFFECT_SOURCE_CHANGED')
+        throw new Error('GENERATION_IMPORT_EFFECT_STALE')
+      if (!finishedResultCurrent(run))
+        throw new Error(compareGenerationSourceBindings(run.binding, deps.rebuildBinding(run.binding, modelReceipt(run.binding))) ? 'GENERATION_IMPORT_EFFECT_MODEL_CHANGED' : 'GENERATION_IMPORT_EFFECT_SOURCE_CHANGED')
     },
     executeImportGeneration: async (request: import('../../src/shared/import-generation').ImportGenerationChannels['import-generation:execute']['args'][0]) => {
       const run = requireRun(request.handle)
-      if (!Number.isSafeInteger(request.ordinal) || request.ordinal < 0 || request.ordinal >= MAIN_GENERATION_POLICY.budget.maxPhysicalRequests) throw new Error('GENERATION_IMPORT_ORDINAL_INVALID')
+      if (!Number.isSafeInteger(request.ordinal) || request.ordinal < 0 || request.ordinal >= IMPORT_SLOT_MAX_REQUESTS) throw new Error('GENERATION_IMPORT_ORDINAL_INVALID')
       imports.context(run)
       const invocationNonce = `import:${request.ordinal}`
       const prior = deps.database.prepare('SELECT attempt_id,usage_receipt_json FROM generation_attempts WHERE run_id=? AND invocation_nonce=?').get(run.runId, invocationNonce) as { attempt_id: string; usage_receipt_json: string } | undefined
       if (prior) {
         const usage = JSON.parse(prior.usage_receipt_json) as { replayTask?: GenerationTask; requestHash?: string }
         if (!usage.replayTask || textHash(JSON.stringify([usage.replayTask, run.binding.fingerprint.modelLeaseRevision, run.binding.fingerprint.policyHash])) !== usage.requestHash) throw new Error('GENERATION_IMPORT_TASK_INVALID')
-        // Explicit ordinal replay reads the original request/receipt even when
-        // the caller rebuilt a template or changed its current model selection.
         const running = pending.get(JSON.stringify([run.runId, invocationNonce]))
         return running ? running.promise : outcomeOf(repository.receipt(prior.attempt_id), usage.replayTask)
       }
@@ -1666,9 +1655,9 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       imports.assertExecution(run, request.execution)
       const previous = repository.budget(run.rootActionId).attempts.map(attempt => repository.receipt(attempt.attemptId)).filter(receipt => receipt.run.runId === run.runId)
       if (previous.some(receipt => receipt.result?.finishReason !== 'stop')) throw new Error('GENERATION_IMPORT_PREVIOUS_ATTEMPT_INCOMPLETE')
-      imports.abandonIfRootStopped(run)
+      imports.abandonIfUnableToRequest(run)
       const current = viewOf(run).nonReplayable ? await resume(request.handle) : viewOf(run)
-      return execute({ handle: current.handle, invocationNonce, task: request.task }, false, true)
+      return execute({ handle: current.handle, invocationNonce, task: request.task }, true)
     },
     characterProposals: characters,
     approveCharacterProposal: (request: ApproveCharacterProposalRequest) => {
@@ -1708,7 +1697,13 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     listBatches: () => {
       assertCurrent()
       const commits = draftEffects.batchCommits()
-      return runSummaries(['batch-chapters']).filter(run => run.batchRoot).map(run => draftEffects.readBatchHistory(run.handle.runId, deps.projectId, commits))
+      return runSummaries(['batch-chapters']).filter(run => run.batchRoot).flatMap(run => {
+        try { return [draftEffects.readBatchHistory(run.handle.runId, deps.projectId, commits)] }
+        catch (error) {
+          if (isLedgerUnreadable(error)) return []
+          throw error
+        }
+      })
     },
     confirmBatchFinalization: (request: { batchId: string; chapterNumber: number; finalizationId: string }) => {
       const batch = readBatch(request.batchId)
@@ -1718,7 +1713,6 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     commitDraft: (request: GenerationDraftCommitRequest) => {
       requireRun(request.handle)
       return deps.database.transaction(() => {
-        // The effect owner still validates the exact target/hash on a saved ACK.
         if (draftEffects.readCommit(request.handle.runId)) return draftEffects.commit(request, () => { throw new Error('GENERATION_DRAFT_REPLAY_NOT_SAVED') })
         return agents.withChildEffect(request.handle, () => draftEffects.commit(request, () => assertSourcesCurrent(request.handle)))
       }).immediate()
@@ -1756,7 +1750,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       graphs.assertMutable(requireRun(handle))
       legacyRosters.assertMutable(requireRun(handle))
       const run = requireRun(handle, true)
-      if (repository.budget(run.rootActionId).root.status === 'cancelled') throw new Error('GENERATION_ACTION_CANCELLED')
+      if (run.status === 'cancelled') throw new Error('GENERATION_ACTION_CANCELLED')
       if (isDraftVisibleTextVersion(algorithm) && requireRun(handle).binding.sourceManifest.operation !== 'chapter-draft') throw new Error('GENERATION_COMPOSITION_ALGORITHM_INVALID')
       return repository.composeVisible(handle.runId, artifactIds, expectedTextHash, algorithm)
     },
@@ -1764,8 +1758,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       const run = requireRun(handle), composition = repository.readVisibleComposition(run.runId)
       return composition ? { ...composition, authorInputs: structuredClone(run.binding.sourceManifest.authorInputs as GenerationAuthorInput[] | undefined) } : null
     },
-    pause: (handle: MainGenerationRunHandle) => { const run = requireRun(handle, true); service.pause(run.rootActionId); return viewOf(repository.get(run.runId)) },
-    cancel: (handle: MainGenerationRunHandle) => { const run = requireRun(handle); service.cancel(run.rootActionId); return viewOf(repository.get(run.runId)) },
+    pause: (handle: MainGenerationRunHandle) => { const run = requireRun(handle, true); stopRootOf(run, service.pause); return viewOf(repository.get(run.runId)) },
+    cancel: (handle: MainGenerationRunHandle) => { const run = requireRun(handle); stopRootOf(run, service.cancel); return viewOf(repository.get(run.runId)) },
     restart: (handle: MainGenerationRunHandle, selection: BeginGenerationRequest) => {
       const old = requireRun(handle)
       repository.assertBlueprintRecoveryWritable(old.runId)
@@ -1793,16 +1787,15 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
           : scope?.kind === 'directory' ? { from: scope.requestedRange.startChapter, to: scope.requestedRange.endChapter } : null
         if (selection.operation !== old.binding.sourceManifest.operation || !isDeepStrictEqual(range, current.remainingRange)
           || scope?.kind === 'architecture' && scope.intent.priorSteps.length
-          || selection.continueDirectoryOperationId || selection.agentWorkflowRegistrationId)
+          || selection.continueDirectoryOperationId)
           throw new Error('GENERATION_PLANNING_CONTINUATION_RANGE_CHANGED')
         const next = begin(selection)
-        service.cancel(old.rootActionId)
+        stopRootOf(old, service.cancel)
         repository.recordPlanningContinuation({ kind: 'planning-continuation', sourceHandle: handleOf(old), nextHandle: next.handle, requestHash })
         return next
       }).immediate()
-      // Admit the replacement before cancelling; rejected sources must leave the original resumable.
       const next = begin(selection)
-      service.cancel(old.rootActionId)
+      stopRootOf(old, service.cancel)
       return next
     },
     discardCandidate: (handle: MainGenerationRunHandle, artifactId: string) => {

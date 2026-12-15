@@ -283,7 +283,6 @@ async function readEntry(
   }
 }
 
-/** Extracts only the textual EPUB reading order; images, CSS and reader layout are intentionally ignored. */
 export async function extractEpubChapters(
   archive: Buffer,
   overrides: Partial<EpubExtractionLimits> = {},

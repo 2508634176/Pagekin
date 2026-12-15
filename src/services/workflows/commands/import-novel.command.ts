@@ -1,15 +1,13 @@
-import { displayedErrorMessage, englishWithReason, importGenerationStopMessage } from '../../../i18n/app-errors'
+import { authorError, catalogNote, failureText, importStopFailure, resultFailure, titledFailure, titledFallback } from '../../../i18n/app-errors'
+import type { ErrorDisplayLocale } from '../../../i18n/types'
+import { AuthorError, codeOf, note, type Failure } from '../../../shared/failure'
+import { specificWriteFailure } from '../../specific-write-failure'
+import { IMPORT_SLOT_MAX_REQUESTS } from '../../../shared/import-generation'
+import { structuredContractDiagnostic } from '../../../shared/structured-contract-diagnostic'
 import type { NovelConfig } from '../../../shared/ipc-channels'
 import type { ImportGenerationContext, ImportGenerationSlot } from '../../../shared/import-generation'
 import type { BeginGenerationRequest } from '../../../shared/generation-owner-contract'
 import type { WorkflowContext } from '../../../stores/workflow-store'
-/**
- * 导入小说 — Command 集合
- *
- * 两个独立 Command 组成逆向推演生成阶段：
- * 1. InferGlobalSettingsCommand — 向量采样 + AI 推演全局配置/架构/角色
- * 2. InferBlueprintsPerChapterCommand — 按章逐一推演精准蓝图 + 蓝图入向量库 + 拼装轻量全局摘要
- */
 
 import {
   BaseWorkflowCommand,
@@ -28,9 +26,12 @@ import {
   requireWorkflowProjectSession,
   workflowUiText,
   workflowWritingLanguage,
-  workflowMainProcessError,
 } from '../workflow-project-session'
-import { promptLanguageText } from '../../prompt-language'
+import { promptChapterHeading, promptLanguageText } from '../../prompt-language'
+import { authorChapterTitle } from '../../chapter-retitle-rules'
+import type { WritingLanguage } from '../../../shared/writing-language'
+import { withoutBlueprintBridge } from '../../../shared/blueprint-bridge-fields'
+import { GenerationAttemptError, TerminalProviderFailureError } from '../../generation/generation-harness'
 import { createStructuredBatchExecutor, type StructuredBatchContract } from '../structured-batch-executor'
 import type { ChapterBlueprint } from '../directory-workflow'
 import { retryDirectoryCharacterSync } from '../directory-character-sync-recovery'
@@ -46,14 +47,14 @@ import {
 import {
   importInferenceJsonContract,
   type ImportInferenceResult,
-  decodeImportInferenceJson,
   decodeRecoveredImportInference,
   importEndpointRecoveryTargets,
+  importRecoveryBatches,
+  IMPORT_CARD_RECOVERY_PURPOSE,
+  type ImportRecoveryTarget,
   IMPORT_INFERENCE_ROUNDS,
-  MAX_IMPORT_INFERENCE_CHARACTER_CARDS,
   parseImportInferenceJsonObject,
 } from './import-inference-contract'
-import { StructuredContractDiagnostic } from '../../../shared/structured-contract-diagnostic'
 import type {
   ImportGlobalFactsReceipt,
   ImportGlobalFactsRequest,
@@ -64,7 +65,6 @@ import {
   preservesStructuredJsonEvidence,
 } from '../structured-syntax-repair'
 
-/** 拆分后的章节数据（从 context.data 中传递） */
 export interface ImportedChapter {
   number: number
   title: string
@@ -72,7 +72,14 @@ export interface ImportedChapter {
   wordCount: number
 }
 
-/** Import identity comes from the durable orchestrator, never the UI workflow ID. */
+function importedPromptTitle(chapter: ImportedChapter, context: WorkflowContext): string {
+  return authorChapterTitle(chapter, context.data.importTitlesRepeat === true) ? chapter.title : ''
+}
+
+export function importedChapterHeading(writingLanguage: WritingLanguage, chapter: ImportedChapter, context: WorkflowContext): string {
+  return promptChapterHeading(writingLanguage, chapter.number, importedPromptTitle(chapter, context))
+}
+
 export function importGenerationSelection(context: WorkflowContext, stage: ImportGenerationSlot['stage']) {
   const slot = context.data.importGenerationSlot as ImportGenerationSlot | undefined
   if (!slot) return undefined
@@ -80,7 +87,6 @@ export function importGenerationSelection(context: WorkflowContext, stage: Impor
   return { importSlot: slot, importExecution: context.data.importRunExecution as NonNullable<BeginGenerationRequest['importExecution']> }
 }
 
-/** 导入运行的用途：作者原稿反推停下时的说明与参考小说不同。 */
 function importRunPurpose(context: WorkflowContext): 'reference' | 'author-manuscript' {
   return context.data.importRunPurpose === 'author-manuscript' ? 'author-manuscript' : 'reference'
 }
@@ -94,7 +100,6 @@ export function frozenImportContext(context: WorkflowContext): ImportGenerationC
 }
 
 const SHA256_HEX = /^[a-f0-9]{64}$/u
-type UiText = (zhCNText: string, enUSText: string) => string
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -119,7 +124,7 @@ function deepJsonEqual(left: unknown, right: unknown): boolean {
 function requireImportGlobalFactsReceipt(
   candidate: ImportGlobalFactsReceipt | undefined,
   expected: ImportGlobalFactsRequest,
-  text: UiText,
+  locale: ErrorDisplayLocale,
 ): ImportGlobalFactsReceipt {
   const domainRequest = { ...expected }
   delete domainRequest.generationRunHandle
@@ -153,55 +158,39 @@ function requireImportGlobalFactsReceipt(
         || !candidate.roster?.snapshot
         || candidate.roster.snapshot.status !== 'ready'
         || expected.characterEntries.some(entry => !committedNames.has(entry.name.trim())))
-  ) throw new Error(text(
-    '导入全局事实提交收据无效或覆盖不完整',
-    'The imported global-facts commit receipt is invalid or incomplete.',
-  ))
+  ) throw authorError(locale, { note: catalogNote('error.importGlobalReceiptInvalid') })
   return candidate
 }
 
-export class ImportBlueprintPostCommitSyncError extends Error {
+export class ImportBlueprintPostCommitSyncError extends AuthorError {
   readonly retryOperationId: string
 
-  constructor(readonly commitReceipt: BlueprintRangeCommitReceipt, text: UiText) {
-    super(
-      text(
-        `导入蓝图已提交（第 ${commitReceipt.startChapter}–${commitReceipt.endChapter} 章），`
-          + '但角色候选同步失败；可使用同步操作回执安全重试，无需重新生成蓝图。',
-        `Imported blueprints for Chapters ${commitReceipt.startChapter}–${commitReceipt.endChapter} were committed, `
-          + 'but character-candidate synchronization failed. Retry with the synchronization receipt without regenerating the blueprints.',
-      ),
-    )
+  constructor(readonly commitReceipt: BlueprintRangeCommitReceipt, locale: ErrorDisplayLocale) {
+    const failure: Failure = { note: catalogNote('error.importBlueprintSyncFailed',
+      { start: commitReceipt.startChapter, end: commitReceipt.endChapter },
+    ) }
+    super(failure, failureText(locale, failure))
     this.name = 'ImportBlueprintPostCommitSyncError'
     this.retryOperationId = commitReceipt.characterSyncOperation.operationId
   }
 }
 
-/**
- * 导入的单次调用（global、style）在请求进行中用完活动时长或写入失败时，回执带 ROOT_BUDGET_EXHAUSTED 或 GENERATION_STORAGE_FAILED：
- * 换成对应说明，码只进诊断日志。
- */
 export function assertImportCompletionNotStopped(
   completion: Pick<LLMCompletion, 'receipt'>,
   callbacks: Pick<CommandExecuteParams['callbacks'], 'log'>,
   context: CommandExecuteParams['context'],
 ): void {
   const code = completion.receipt.failureCode
-  const stopped = code && importGenerationStopMessage(context.interfaceLocale, code, true, importRunPurpose(context))
+  const stopped = code ? importStopFailure(code, true, importRunPurpose(context)) : undefined
   if (!stopped) return
   callbacks.log(workflowUiText(context, `导入停止原因：${code}`, `Import stop reason: ${code}`))
-  throw new Error(stopped)
+  throw authorError(context.interfaceLocale, stopped)
 }
-
-// =================================================================
-// 1. 向量采样 + AI 推演全局配置/架构/角色
-// =================================================================
 
 export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
   constructor(
     generationDependencies?: WorkflowGenerationRuntimeDependencies,
     private readonly commitGlobalFacts?: (request: ImportGlobalFactsRequest) => Promise<ImportGlobalFactsReceipt>,
-    /** 作者原稿只从作者自己的正文取材，不混入项目里的参考小说。 */
     private readonly excludeReferenceCorpus = false,
   ) {
     super(generationDependencies)
@@ -213,32 +202,58 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
 
   private async decodeImportInferenceWithEndpointRecovery(
     rawResult: string,
+    budget: LLMCompletion['receipt']['budget'],
+    requests: number,
     callbacks: CommandExecuteParams['callbacks'],
     context: CommandExecuteParams['context'],
   ): Promise<ImportInferenceResult> {
     const text = (zhCNText: string, enUSText: string) => workflowUiText(context, zhCNText, enUSText)
-    const decoded = async <T>(decode: () => T): Promise<T> => {
-      try { return decode() } catch (error) { await this.discardRejectedImportOutput(callbacks); throw error }
-    }
+    let recoveryTargets: ImportRecoveryTarget[], names: string[]
     try {
-      return decodeImportInferenceJson(rawResult)
+      names = decodeRecoveredImportInference(rawResult, [], text).result.characterCards.map(card => card.name)
+      recoveryTargets = importEndpointRecoveryTargets(rawResult, text)
     } catch (error) {
-      if (!(error instanceof StructuredContractDiagnostic)
-        || error.code !== 'relationship_endpoint_not_in_characters') {
-        await this.discardRejectedImportOutput(callbacks)
+      await this.discardRejectedImportOutput(callbacks)
+      const diagnostic = structuredContractDiagnostic(error)
+      const where = diagnostic ? `code=${diagnostic.code} path=${diagnostic.path}` : 'characterCards'
+      callbacks.log(text(`AI 推演结果没通过校验：${where}`, `The AI inference failed validation: ${where}`))
+      throw authorError(context.interfaceLocale, { note: catalogNote(importRunPurpose(context) === 'author-manuscript'
+        ? 'error.authorInferenceOutputInvalid' : 'error.importInferenceOutputInvalid') })
+    }
+    names.push(...recoveryTargets.map(target => target.name))
+    const label = (target: ImportRecoveryTarget, open: string, close: string) =>
+      target.note !== undefined && names.filter(name => name === target.name).length > 1 ? `${target.name}${open}${target.note}${close}` : target.name
+    const deltas: string[] = []
+    let used = budget
+    for (const batch of importRecoveryBatches(recoveryTargets)) {
+      if (used.attempt >= used.maxAttempts || requests >= IMPORT_SLOT_MAX_REQUESTS) break
+      const sofar = decodeRecoveredImportInference(rawResult, deltas, text)
+      if (sofar.accepted < deltas.length) break
+      let correction: LLMCompletion
+      requests += 1
+      try {
+        correction = await this.requestImportEndpointCards(rawResult, sofar.result.characterCards, batch, callbacks, context)
+      } catch (error) {
+        if (error instanceof GenerationAttemptError || error instanceof TerminalProviderFailureError) break
         throw error
       }
+      if (correction.receipt.failureCode || correction.finishReason !== 'stop') break
+      used = correction.receipt.budget
+      deltas.push(correction.content)
     }
-
-    const recoveryTargets = await decoded(() => importEndpointRecoveryTargets(rawResult, text))
-    const delta = recoveryTargets.length === 0 ? null : await this.requestImportEndpointCards(rawResult, recoveryTargets, callbacks, context)
-    const { result, droppedRelationships } = await decoded(() => decodeRecoveredImportInference(rawResult, delta, text))
+    const { result, droppedRelationships, missing } = decodeRecoveredImportInference(rawResult, deltas, text)
+    if (missing.length > 0) {
+      callbacks.log(text(
+        `${missing.length} 位人物没有补出角色卡：${missing.map(target => label(target, '（', '）')).join('、')}。导入后可在「角色名单」用「新建角色」或「粘贴 / 导入角色卡」补上。`,
+        `${missing.length} ${missing.length === 1 ? 'person has' : 'people have'} no character card yet: ${missing.map(target => label(target, ' (', ')')).join(', ')}. After the import, add them on the Cast page with New character or Paste or import cards.`,
+      ))
+    }
     if (droppedRelationships.length > 0) {
       const dropped = droppedRelationships.map(item => `${item.source}→${item.target}（${item.relation}）`).join('、')
       const droppedEn = droppedRelationships.map(item => `${item.source}→${item.target} (${item.relation})`).join(', ')
       callbacks.log(text(
-        `已丢弃 ${droppedRelationships.length} 条关系（对象没有角色卡）：${dropped}。这是导入推演的上限（最多 ${MAX_IMPORT_INFERENCE_CHARACTER_CARDS} 张角色卡），不是你的设置；导入后可在「角色名单」手动补上。`,
-        `Dropped ${droppedRelationships.length} relationship(s) whose target has no character card: ${droppedEn}. This is an import-inference limit (at most ${MAX_IMPORT_INFERENCE_CHARACTER_CARDS} character cards), not one of your settings; you can add them on the Cast page after the import.`,
+        `已丢弃 ${droppedRelationships.length} 条关系（对象没有角色卡）：${dropped}。导入后可在「角色名单」手动补上。`,
+        `Dropped ${droppedRelationships.length} relationship(s) whose target has no character card: ${droppedEn}. You can add them on the Cast page after the import.`,
       ))
     }
     return result
@@ -246,27 +261,29 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
 
   private async requestImportEndpointCards(
     rawResult: string,
-    unresolvedTargets: string[],
+    existingCards: ImportInferenceResult['characterCards'],
+    unresolvedTargets: readonly ImportRecoveryTarget[],
     callbacks: CommandExecuteParams['callbacks'],
     context: CommandExecuteParams['context'],
-  ): Promise<string> {
+  ): Promise<LLMCompletion> {
     const frozen = frozenImportContext(context)
     const writingLanguage = frozen?.core.writingLanguage ?? workflowWritingLanguage(context)
     const text = (zhCNText: string, enUSText: string) => workflowUiText(context, zhCNText, enUSText)
-    const originalRoot = parseImportInferenceJsonObject(rawResult)
+    const originalRoot = { ...parseImportInferenceJsonObject(rawResult), characterCards: existingCards }
     callbacks.log(text(
-      `导入推演关系端点缺少 ${unresolvedTargets.length} 张角色卡，正在执行一次受限补卡校正`,
-      `${unresolvedTargets.length} relationship ${unresolvedTargets.length === 1 ? 'endpoint is' : 'endpoints are'} missing a character card; running one bounded correction`,
+      `正在补 ${unresolvedTargets.length} 张角色卡：${unresolvedTargets.map(target => target.name).join('、')}`,
+      `Adding ${unresolvedTargets.length} character ${unresolvedTargets.length === 1 ? 'card' : 'cards'}: ${unresolvedTargets.map(target => target.name).join(', ')}`,
     ))
     const correction = await this.callLLMResult(
       promptLanguageText(
         writingLanguage,
         [
           '【导入推演受限补卡校正】',
-          '上一轮完整 JSON 已可解析，但 characterCards.relationships.target 引用了 characterCards 中不存在的角色名。',
+          '上一轮完整 JSON 已可解析，但 otherCharacters 名单或 characterCards.relationships.target 里有人还没有角色卡。',
           '只输出一个完整 JSON 对象，不要 Markdown、解释或思考过程。',
           '只允许输出严格 delta，顶层必须且只能包含 characterCards。',
-          `characterCards 必须新增且只新增这些缺失角色 name：${JSON.stringify(unresolvedTargets)}`,
+          `characterCards 必须新增且只新增这些缺失角色，每人一张卡，name 照抄：${JSON.stringify(unresolvedTargets)}`,
+          'note 是这个人在原稿里的身份；和已有角色同名时也是另一个人，按 note 写他。',
           '不得回传 novelConfig、architectureFiles 或任何原有角色卡；不得删除、重排、改名或改写任何原角色。',
           '不得新增任意其他角色；delta 角色卡、currentState 与 relationships 内部不得包含合同外字段。',
           '应用端会把 delta 追加到上一轮本地原始 characterCards，再执行完整导入推演 JSON 合同校验和关系闭合校验。',
@@ -277,10 +294,11 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
         ].join('\n'),
         [
           '[Bounded import-inference endpoint-card correction]',
-          'The previous complete JSON is parseable, but characterCards.relationships.target references names absent from characterCards.',
+          'The previous complete JSON is parseable, but otherCharacters or characterCards.relationships.target names people who still have no character card.',
           'Output one complete JSON object only, with no Markdown, explanation, or reasoning.',
           'Return a strict delta whose only top-level field is characterCards.',
-          `Add exactly these missing character names and no others: ${JSON.stringify(unresolvedTargets)}`,
+          `Add one card for each of these missing people and no others, copying name exactly: ${JSON.stringify(unresolvedTargets)}`,
+          'note is who this person is in the manuscript. Someone who shares a name with an existing character is still another person; write them from note.',
           'Do not return novelConfig, architectureFiles, or any existing card. Do not remove, reorder, rename, or rewrite existing characters.',
           'Every delta card, currentState, and relationship must contain only contract fields.',
           '[Delta JSON contract]',
@@ -297,15 +315,13 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
       callbacks,
       {
         responseFormat: { type: 'json_object' },
-        purpose: 'import-inference:endpoint-card-recovery',
+        purpose: IMPORT_CARD_RECOVERY_PURPOSE,
         reasoningStage: 'planning',
         writingSkillStage: 'planning',
       },
       context,
     )
-    assertImportCompletionNotStopped(correction, callbacks, context)
-    if (correction.finishReason !== 'stop') throw this.createIncompleteCompletionError(correction.finishReason)
-    return correction.content
+    return correction
   }
 
   private async executeWithinGeneration({ context, callbacks }: CommandExecuteParams): Promise<void> {
@@ -317,7 +333,7 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
     if (!project || !sameProjectSessionContext(
       projectSession,
       projectSessionContextFromProject(project),
-    )) throw new Error(text('当前项目已切换，导入推演已停止', 'The project changed, so import inference stopped.'))
+    )) throw authorError(context.interfaceLocale, { note: catalogNote('error.importInferenceProjectChanged') })
     const projectSnapshot = Object.freeze({ ...project, novelConfig: Object.freeze({ ...project.novelConfig }) })
 
     const baseConfig: NovelConfig = frozen ? {
@@ -334,7 +350,7 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
       referenceWorks: frozen.core.referenceWorks,
     } : projectSnapshot.novelConfig
     const chapters = frozen?.chapters ?? context.data.chapters as ImportedChapter[]
-    if (!chapters || chapters.length === 0) throw new Error(text('无章节数据', 'No chapter data is available.'))
+    if (!chapters || chapters.length === 0) throw authorError(context.interfaceLocale, { note: catalogNote('error.importNoChapters') })
     const importRunTotalChapters = frozen?.totalChapters ?? context.data.importRunTotalChapters
     const totalChapters = typeof importRunTotalChapters === 'number'
       && Number.isSafeInteger(importRunTotalChapters)
@@ -348,7 +364,6 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
     ))
     callbacks.setProgress(5)
 
-    // ===== 向量检索采样 =====
     const searchTopics = [
       { key: 'worldview', query: promptLanguageText(writingLanguage, '世界观 力量体系 修炼等级 境界', 'world rules power system ranks institutions'), label: text('世界观与力量体系', 'world and power system') },
       { key: 'protagonist', query: promptLanguageText(writingLanguage, '主角 金手指 核心能力 天赋 系统', 'protagonist central advantage core ability talent system'), label: text('主角设定与金手指', 'protagonist and central advantage') },
@@ -394,12 +409,10 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
     }
     callbacks.setProgress(20)
 
-    // ===== 构建 Prompt =====
-    // 优先使用向量增强版 Prompt
     const template = frozen ? (frozen.prompts.infer_novel_config_with_vectors || frozen.prompts.infer_novel_config)
       : await resolvePromptTemplate('infer_novel_config_with_vectors', projectSession, writingLanguage)
         || await resolvePromptTemplate('infer_novel_config', projectSession, writingLanguage)
-    if (!template) throw new Error(text('未找到推演 Prompt 模板', 'The import-inference prompt template was not found.'))
+    if (!template) throw authorError(context.interfaceLocale, { note: catalogNote('error.importInferenceTemplateMissing') })
 
     const firstChapter = chapters[0]?.content?.slice(0, 3000)
       || promptLanguageText(writingLanguage, '（第一章内容不可用）', '(opening chapter unavailable)')
@@ -415,7 +428,6 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
       .withFirstChapter(firstChapter)
       .withLatestChapter(latestChapter)
       .withTotalChapters(totalChapters)
-      // 兼容旧版 Prompt 的 sample_content 变量
       .withSampleContent(promptLanguageText(
         writingLanguage,
         `【第1章片段】\n${firstChapter}\n\n【最新章节片段】\n${latestChapter}`,
@@ -431,7 +443,10 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
     callbacks.setProgress(25)
 
     let rawResult: string | undefined
+    let budget!: LLMCompletion['receipt']['budget']
+    let requests = 0
     for (let round = 0; round < IMPORT_INFERENCE_ROUNDS && rawResult === undefined; round += 1) {
+      requests += 1
       const initial = await this.callLLMResult(
         prompt,
         composePromptSystemRole({
@@ -447,7 +462,8 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
         context,
       )
       assertImportCompletionNotStopped(initial, callbacks, context)
-      if (initial.finishReason !== 'stop') throw this.createIncompleteCompletionError(initial.finishReason)
+      if (initial.finishReason !== 'stop') throw this.createIncompleteCompletionError(context, initial.finishReason, initial.receipt)
+      budget = initial.receipt.budget
       if (!isRepairableDirectJsonSyntaxFailure(initial.content)) {
         rawResult = initial.content
         continue
@@ -461,6 +477,7 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
         output: 'structured-data',
         messages: [],
       }, inferenceContract, initial.content, writingLanguage)
+      requests += 1
       const repair = await this.callLLMResult(
         repairTask.messages[1].content,
         repairTask.messages[0].content,
@@ -475,7 +492,8 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
         context,
       )
       assertImportCompletionNotStopped(repair, callbacks, context)
-      if (repair.finishReason !== 'stop') throw this.createIncompleteCompletionError(repair.finishReason)
+      if (repair.finishReason !== 'stop') throw this.createIncompleteCompletionError(context, repair.finishReason, repair.receipt)
+      budget = repair.receipt.budget
       if (preservesStructuredJsonEvidence(initial.content, repair.content)) rawResult = repair.content
       else callbacks.log(text(
         '语法修复改动了推演内容，这一轮作废',
@@ -484,10 +502,7 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
     }
     if (rawResult === undefined) {
       await this.discardRejectedImportOutput(callbacks)
-      throw new Error(text(
-        '已导入的内容都已保存，只是 AI 推演结果两次格式都不对，没有写入。在导入对话框里点「继续导入」重试。',
-        'Everything imported is saved, but the AI inference was malformed twice and was not written. Choose Continue import in the import dialog to try again.',
-      ))
+      throw authorError(context.interfaceLocale, { note: catalogNote('error.importInferenceMalformedTwice') })
     }
     this.assertNotCancelled(context)
 
@@ -497,11 +512,8 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
       'Parsing the AI response and committing it to the project...',
     ))
 
-    // ===== 解析 JSON 结果 =====
-    // Keep the exact visible candidate even when the legacy name-based contract
-    // rejects ambiguity. This is not a formal fact or an adoption authorization.
     context.data.importGlobalInferenceCandidate = rawResult
-    const inferResult = await this.decodeImportInferenceWithEndpointRecovery(rawResult, callbacks, context)
+    const inferResult = await this.decodeImportInferenceWithEndpointRecovery(rawResult, budget, requests, callbacks, context)
 
     const roster = await ipc.invokeWithProjectSession(
       projectSession,
@@ -509,10 +521,7 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
       context.projectPath,
     )
     if (roster.status !== 'ready' && roster.status !== 'empty') {
-      throw new Error(text(
-        '角色名单当前不可安全导入；请先完成旧项目修复或处理数据不一致状态',
-        'The character roster cannot be imported safely. Repair the legacy project or resolve its inconsistent state first.',
-      ))
+      throw authorError(context.interfaceLocale, { note: catalogNote('error.importRosterUnsafe') })
     }
 
     const novelConfig = {
@@ -529,10 +538,7 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
     if (!sameProjectSessionContext(
       projectSession,
       projectSessionContextFromProject(useProjectStore.getState().currentProject),
-    )) throw new Error(text(
-      '当前项目已切换，导入配置结果未应用',
-      'The project changed, so the imported configuration was not applied.',
-    ))
+    )) throw authorError(context.interfaceLocale, { note: catalogNote('error.importConfigProjectChanged') })
     this.assertNotCancelled(context)
 
     const operationId = `novel-import-global-${frozen?.slot.runId ?? context.runId}`
@@ -569,18 +575,13 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
         commitRequest,
         context.projectPath,
       )
-      if (!commitResult.success) throw workflowMainProcessError(
-        context.interfaceLocale,
-        commitResult.error,
-        '导入全局事实原子提交失败',
-        'The imported global facts could not be committed atomically.',
-      )
+      if (!commitResult.success) throw authorError(context.interfaceLocale, titledFallback(note('导入的设定没保存', 'The imported settings were not saved.', '取り込んだ設定は保存されていません。'), resultFailure(commitResult)))
       rawCommitReceipt = commitResult.receipt
     }
     const commitReceipt = requireImportGlobalFactsReceipt(
       rawCommitReceipt,
       commitRequest,
-      text,
+      context.interfaceLocale,
     )
     context.data.importGlobalFactsReceipt = commitReceipt
 
@@ -588,10 +589,7 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
     if (!sameProjectSessionContext(
       projectSession,
       projectSessionContextFromProject(useProjectStore.getState().currentProject),
-    )) throw new Error(text(
-      '当前项目已切换，导入配置结果未应用',
-      'The project changed, so the imported configuration was not applied.',
-    ))
+    )) throw authorError(context.interfaceLocale, { note: catalogNote('error.importConfigProjectChanged') })
     const savedFields = {
       genre: commitReceipt.core.genre,
       subGenre: commitReceipt.core.subGenre,
@@ -607,7 +605,6 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
       protagonistProfile: commitReceipt.core.protagonistProfile,
     }
     const authoritativeNovelConfig = { ...baseConfig, ...savedFields }
-    // 反推等待期间作者在设定页改过、还没保存的字段保持作者的值。
     useProjectStore.getState().publishSavedNovelConfig(savedFields, projectSession, 'unsaved-edits')
     const unknown = promptLanguageText(writingLanguage, '未知', 'Unknown')
     const none = promptLanguageText(writingLanguage, '（无）', '(none)')
@@ -650,10 +647,6 @@ export class InferGlobalSettingsCommand extends BaseWorkflowCommand<void> {
 }
 
 
-// =================================================================
-// 2. 按章逐一推演精准蓝图（限流并发）
-// =================================================================
-
 export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> {
   private static readonly MAX_CHAPTERS_PER_OPERATION = 50
   private static readonly MAX_ITEMS_PER_BATCH = 5
@@ -680,27 +673,21 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
     if (!project || !sameProjectSessionContext(
       projectSession,
       projectSessionContextFromProject(project),
-    )) throw new Error(text('当前项目已切换，蓝图推演已停止', 'The project changed, so blueprint inference stopped.'))
+    )) throw authorError(context.interfaceLocale, { note: catalogNote('error.importBlueprintProjectChanged') })
 
     const chapters = frozen?.chapters ?? context.data.chapters as ImportedChapter[]
     const configSummary = (frozen ? JSON.stringify(frozen.core) : context.data.novelConfigSummary as string)
       || promptLanguageText(writingLanguage, '（配置概要不可用）', '(configuration summary unavailable)')
-    if (!chapters || chapters.length === 0) throw new Error(text('无章节数据', 'No chapter data is available.'))
+    if (!chapters || chapters.length === 0) throw authorError(context.interfaceLocale, { note: catalogNote('error.importNoChapters') })
 
     const template = frozen ? frozen.prompts.infer_single_chapter_blueprint
       : await resolvePromptTemplate('infer_single_chapter_blueprint', projectSession, writingLanguage)
-    if (!template) throw new Error(text(
-      '未找到单章蓝图推演 Prompt 模板',
-      'The single-chapter blueprint inference prompt template was not found.',
-    ))
+    if (!template) throw authorError(context.interfaceLocale, { note: catalogNote('error.importBlueprintTemplateMissing') })
 
     if (chapters.length > InferBlueprintsPerChapterCommand.MAX_CHAPTERS_PER_OPERATION) {
-      throw new Error(text(
-        `本次导入需推演 ${chapters.length} 章蓝图，超过单次 ${InferBlueprintsPerChapterCommand.MAX_CHAPTERS_PER_OPERATION} 章的安全成本上限；`
-          + `请按连续章节分段，每段不超过 ${InferBlueprintsPerChapterCommand.MAX_CHAPTERS_PER_OPERATION} 章。`,
-        `This import requires ${chapters.length} chapter blueprints, exceeding the safe limit of ${InferBlueprintsPerChapterCommand.MAX_CHAPTERS_PER_OPERATION} per operation. `
-          + `Import contiguous ranges of at most ${InferBlueprintsPerChapterCommand.MAX_CHAPTERS_PER_OPERATION} chapters.`,
-      ))
+      throw authorError(context.interfaceLocale, { note: catalogNote('error.importBlueprintTooManyChapters',
+        { count: chapters.length, limit: InferBlueprintsPerChapterCommand.MAX_CHAPTERS_PER_OPERATION },
+      ) })
     }
     const orderedChapters = [...chapters].sort((left, right) => left.number - right.number)
     const startChapter = orderedChapters[0]?.number
@@ -710,10 +697,7 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
       || endChapter === undefined
       || orderedChapters.some((chapter, index) => chapter.number !== startChapter + index)
     ) {
-      throw new Error(text(
-        '导入蓝图只能按连续章节范围生成；请先补齐缺失章节或拆分为连续范围。',
-        'Imported blueprints can be inferred only for a contiguous chapter range. Fill missing chapters or split the import into contiguous ranges.',
-      ))
+      throw authorError(context.interfaceLocale, { note: catalogNote('error.importBlueprintRangeNotContiguous') })
     }
 
     const estimatedCalls = Math.ceil(chapters.length / InferBlueprintsPerChapterCommand.MAX_ITEMS_PER_BATCH)
@@ -729,20 +713,20 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
         activeChapterNumbers = items.map(item => item.number)
         const source = items.map(chapter => promptLanguageText(
           writingLanguage,
-          `【第${chapter.number}章 ${chapter.title || '无标题'}】\n${chapter.content.slice(0, 6000)}`,
-          `[Chapter ${chapter.number}: ${chapter.title || 'Untitled'}]\n${chapter.content.slice(0, 6000)}`,
+          `【${importedChapterHeading(writingLanguage, chapter, context)}】\n${chapter.content.slice(0, 6000)}`,
+          `[${importedChapterHeading(writingLanguage, chapter, context)}]\n${chapter.content.slice(0, 6000)}`,
         )).join('\n\n')
         const prior = validatedPrefix.slice(-10)
           .map(item => promptLanguageText(
             writingLanguage,
-            `第${item.chapterNumber}章 ${item.title}：${item.keyEvents}`,
-            `Chapter ${item.chapterNumber}: ${item.title} — ${item.keyEvents}`,
+            `${promptChapterHeading(writingLanguage, item.chapterNumber, item.title)}：${item.keyEvents}`,
+            `${promptChapterHeading(writingLanguage, item.chapterNumber, item.title)} — ${item.keyEvents}`,
           ))
           .join('\n') || promptLanguageText(writingLanguage, '（无）', '(none)')
         const prompt = new ImportPromptBuilder(template, writingLanguage)
           .withChapterContent(source)
           .withChapterNumber(items[0]?.number ?? 1)
-          .withChapterTitle(items.map(item => item.title).filter(Boolean).join(', '))
+          .withChapterTitle(items.map(chapter => importedPromptTitle(chapter, context)).filter(Boolean).join(', '))
           .withNovelConfigSummary(promptLanguageText(
             writingLanguage,
             `${configSummary}\n\n【已验证前缀】\n${prior}`,
@@ -783,7 +767,7 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
       outputKey: blueprint => blueprint.chapterNumber,
       decode: content => parseBlueprintSemanticResponseText(content, activeChapterNumbers)
         .map(blueprint => ({
-          ...blueprint,
+          ...withoutBlueprintBridge(blueprint),
           userGuidance: '',
           notes: '',
           notesUpdatedAt: '',
@@ -806,24 +790,28 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
     if (!batch.ok) {
       if (batch.failure.terminal) throw batch.failure.terminal
       if (batch.failure.code === 'invalid_output') await this.discardRejectedImportOutput(callbacks)
-      const { errorCode } = batch.failure
+      const errorCode = codeOf(batch.failure.failure)
       if (errorCode) callbacks.log(text(`蓝图推演停止原因：${errorCode}`, `Blueprint inference stop reason: ${errorCode}`))
-      const reason = (errorCode && importGenerationStopMessage(context.interfaceLocale, errorCode, batch.failure.code === 'deadline', importRunPurpose(context)))
-        || displayedErrorMessage(context.interfaceLocale, batch.failure.message)
-      throw new Error(text(
-        `蓝图推演失败：${reason}`,
-        englishWithReason(context.interfaceLocale, `Blueprint inference failed (${batch.failure.reason}).`, reason),
-      ))
+      if (batch.failure.detail) callbacks.log(text(`蓝图推演诊断：${batch.failure.detail}`, `Blueprint inference diagnostic: ${batch.failure.detail}`))
+      const reason = failureText(context.interfaceLocale, batch.failure.failure)
+      callbacks.log(text(`蓝图推演没完成：${reason}`, `Blueprint inference did not finish: ${reason}`))
+      const stopped = errorCode && importStopFailure(errorCode, batch.failure.code === 'deadline', importRunPurpose(context))
+      if (stopped) throw authorError(context.interfaceLocale, stopped)
+      if (errorCode) throw authorError(context.interfaceLocale, titledFailure(note('蓝图推演失败', 'Blueprint inference failed.', 'ブループリントの推定に失敗しました。'), batch.failure.failure))
+      throw authorError(context.interfaceLocale, { note: catalogNote(importRunPurpose(context) === 'author-manuscript'
+        ? 'error.authorBlueprintNotInferred' : 'error.importBlueprintNotInferred') })
     }
 
     this.assertNotCancelled(context)
+    const authorTitles = new Map(importRunPurpose(context) === 'author-manuscript'
+      ? orderedChapters.map(chapter => [chapter.number, authorChapterTitle(chapter, context.data.importTitlesRepeat === true)]) : [])
     const commitRequest: BlueprintRangeCommitRequest = {
         mode: 'replace-range',
         operationId: `import-blueprints-${frozen?.slot.runId ?? context.runId}-${startChapter}-${endChapter}`,
         ...(context.mainGenerationRunHandle ? { generationRunHandle: context.mainGenerationRunHandle } : {}),
         startChapter,
         endChapter,
-        blueprints: [...batch.items],
+        blueprints: batch.items.map(blueprint => ({ ...blueprint, title: authorTitles.get(blueprint.chapterNumber) || blueprint.title })),
       }
     let commitReceipt: BlueprintRangeCommitReceipt
     if (this.commitBlueprintRange) {
@@ -836,20 +824,12 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
         context.projectPath,
       )
       if (!commit.success || !commit.receipt) {
-        throw workflowMainProcessError(
-          context.interfaceLocale,
-          commit.error,
-          '导入蓝图未能作为完整范围一次提交并回读。',
-          'The imported blueprints could not be committed and read back as one complete range.',
-        )
+        throw authorError(context.interfaceLocale, titledFallback(note('导入的蓝图没保存', 'The imported blueprints were not saved.', '取り込んだブループリントは保存されていません。'), specificWriteFailure(commit)))
       }
       commitReceipt = commit.receipt
     }
     if (commitReceipt.snapshot.length !== orderedChapters.length) {
-      throw new Error(text(
-        '导入蓝图提交回执覆盖不完整。',
-        'The imported blueprint commit receipt is incomplete.',
-      ))
+      throw authorError(context.interfaceLocale, { note: catalogNote('error.importBlueprintReceiptIncomplete') })
     }
     context.data.blueprintCommitReceipt = commitReceipt
     try {
@@ -861,7 +841,7 @@ export class InferBlueprintsPerChapterCommand extends BaseWorkflowCommand<void> 
       )
       context.data.blueprintCharacterSyncReceipt = syncReceipt
     } catch {
-      throw new ImportBlueprintPostCommitSyncError(commitReceipt, text)
+      throw new ImportBlueprintPostCommitSyncError(commitReceipt, context.interfaceLocale)
     }
 
     const committedChapterCount = commitReceipt.snapshot.length

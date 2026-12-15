@@ -12,13 +12,11 @@ export interface ChapterGoalReviewItem {
   status: 'completed' | 'unmet' | 'unknown'
   description: string
   evidence: readonly ChapterGoalEvidence[]
-  /** 只出现在线索目标上，且只在模型给出有效结论时出现。 */
   threadOutcome?: ChapterThreadOutcome
 }
 export interface ChapterGoalReview {
   version: 1
   chapterNumber: number
-  /** Coverage describes the checklist, never permission to finalize a chapter. */
   coverage: 'complete' | 'unknown' | 'not_configured'
   items: readonly ChapterGoalReviewItem[]
 }
@@ -28,7 +26,6 @@ export interface FrozenChapterGoals {
   items: readonly Readonly<{ id: string; text: string }>[]
 }
 
-/** Only explicit current-chapter list boundaries are split; prose is not semantically rewritten. */
 export function freezeChapterGoals(chapterNumber: number, keyEvents: string | null | undefined,
   authorSources: readonly string[] = []): FrozenChapterGoals {
   const items: Array<Readonly<{ id: string; text: string }>> = (keyEvents ?? '').split(/\r?\n|[；;]/u).map(text => text.trim()).filter(Boolean)
@@ -53,6 +50,41 @@ export function chapterThreadGoalPlanId(id: string): number | null {
   return match ? Number(match[1]) : null
 }
 
+const AVOID_GOAL_ID = /^ch\d+:avoid:\d+$/u
+const AVOID_LABEL = { zhCN: '本章不要写：', enUS: 'Keep out of this chapter: ' }
+const AVOID_WRITTEN_LABEL = { zhCN: '写了不该写的：', enUS: 'Wrote what should stay out: ' }
+function isChapterAvoidGoalId(id: string): boolean { return AVOID_GOAL_ID.test(id) }
+
+export function chapterGoalEvidenceFits(id: string, status: unknown, evidenceCount: number): boolean {
+  if (!isChapterAvoidGoalId(id)) return status === 'unknown' || evidenceCount > 0
+  if (status === 'unmet') return evidenceCount > 0
+  return status !== 'completed' || evidenceCount === 0
+}
+
+export function withChapterAvoidGoals(goals: FrozenChapterGoals, mustAvoid: string | undefined,
+  language: WritingLanguage): FrozenChapterGoals {
+  const lines = (mustAvoid ?? '').split(/\r?\n|[；;]/u).map(line => line.trim()).filter(Boolean)
+  if (!lines.length) return goals
+  const label = writingLanguageText(language, AVOID_LABEL.zhCN, AVOID_LABEL.enUS)
+  const avoidItems = lines.map((line, index) => Object.freeze({ id: `ch${goals.chapterNumber}:avoid:${index + 1}`, text: `${label}${line}` }))
+  return Object.freeze({ ...goals, coverage: goals.coverage === 'not_configured' ? 'complete' : goals.coverage,
+    items: Object.freeze([...goals.items, ...avoidItems]) })
+}
+
+function avoidGoalReviewRules(language: WritingLanguage): string {
+  return writingLanguageText(language,
+    `
+标识含 :avoid: 的是作者写的「本章不要写」，判法与上面相反。上面第 1–4 条和「completed/unmet 都须当前正文逐字证据」都不适用于它，只有判 unmet 时附引文：
+- 正文写出了这条内容 → unmet，evidence 附当前正文逐字引文；
+- 正文没有写出这条内容 → completed，evidence 必须是 []，不要引用任何正文；
+- 只有暗示、无法确定是否算写出 → unknown，evidence 用 []。`,
+    `
+IDs containing :avoid: are the author's "keep out of this chapter" items. They are judged in reverse. Rules 1-4 above and "completed/unmet require verbatim current-draft evidence" do not apply to them; attach evidence only for unmet:
+- the draft contains this content → unmet, with verbatim current-draft evidence;
+- the draft does not contain this content → completed, and evidence must be []; do not quote any draft text;
+- only a hint, unclear whether it counts → unknown, with evidence:[].`)
+}
+
 function threadGoalScheduleNote(schedule: ChapterThreadTask['schedule']): { zhCN: string; enUS: string } {
   if (schedule.kind === 'overdue') return { zhCN: `已逾期 ${schedule.chaptersOverdue} 章`, enUS: `overdue by ${schedule.chaptersOverdue}` }
   return schedule.kind === 'assigned'
@@ -60,7 +92,6 @@ function threadGoalScheduleNote(schedule: ChapterThreadTask['schedule']): { zhCN
     : { zhCN: '本章到期', enUS: 'due this chapter' }
 }
 
-/** 写稿时冻结的线索任务追加成目标；覆盖率只描述作者配置的目标，不随它变化。 */
 export function withChapterThreadGoals(goals: FrozenChapterGoals, tasks: readonly ChapterThreadTask[],
   language: WritingLanguage): FrozenChapterGoals {
   if (!tasks.length) return goals
@@ -70,7 +101,15 @@ export function withChapterThreadGoals(goals: FrozenChapterGoals, tasks: readonl
       `本章推进或回收线索「${task.title}」（${threadGoalScheduleNote(task.schedule).zhCN}；作者意图：${task.authorIntent}）`,
       `Advance or resolve the thread "${task.title}" in this chapter (${threadGoalScheduleNote(task.schedule).enUS}; author intent: ${task.authorIntent})`),
   }))
-  return Object.freeze({ ...goals, items: Object.freeze([...goals.items, ...threadItems]) })
+  return Object.freeze({ ...goals, coverage: goals.coverage === 'not_configured' ? 'complete' : goals.coverage,
+    items: Object.freeze([...goals.items, ...threadItems]) })
+}
+
+const threadGoalsOnly = (goals: FrozenChapterGoals): boolean => goals.items.length > 0 && goals.items.every(goal => isChapterThreadGoalId(goal.id))
+
+export function withFrozenThreadCoverage(goals: FrozenChapterGoals, frozen: FrozenChapterGoals | undefined): FrozenChapterGoals {
+  return frozen?.coverage === 'not_configured' && threadGoalsOnly(frozen) && goals.coverage === 'complete' && threadGoalsOnly(goals)
+    ? Object.freeze({ ...goals, coverage: frozen.coverage }) : goals
 }
 
 function threadOutcomeLabel(outcome: ChapterThreadOutcome, language: WritingLanguage): string {
@@ -117,7 +156,7 @@ export function buildChapterGoalReviewPrompt(goals: FrozenChapterGoals, language
 最后汇总所有子动作：任一 unmet → unmet；否则任一 unknown → unknown；仅全部完成 → completed。不得用多数已完成掩盖一个延期或不明子动作。
 completed/unmet 都须当前正文逐字证据；unknown 可 evidence:[]。不拼接或改写引文，不引用计划证明行动；引文存在不证明推断成立。不检查字数或强求背景细节。
 目标原文与作者确认设定冲突时，无论正文是否写出该冲突内容，都判 unknown（不判 completed 或 unmet），并在 description 说明冲突，仍不得改写目标。
-${goals.items.some(goal => isChapterThreadGoalId(goal.id)) ? threadGoalReviewRules(language) : ''}
+${goals.items.some(goal => isChapterThreadGoalId(goal.id)) ? threadGoalReviewRules(language) : ''}${goals.items.some(goal => isChapterAvoidGoalId(goal.id)) ? avoidGoalReviewRules(language) : ''}
 冻结清单：${JSON.stringify(goals)}`,
     `[Current chapter goal checklist | software-frozen]
 Keep the existing summary/items review contract and add goalReviews to the same JSON root (not subject to the general items limit).
@@ -131,7 +170,7 @@ Then read the whole draft for all actions and actual consequences that could sat
 Aggregate last: any unmet → unmet; otherwise any unknown → unknown; only all completed → completed. A completed majority cannot hide one postponed or uncertain sub-action.
 completed/unmet require verbatim current-draft evidence; unknown may use evidence:[]. Do not combine/rewrite quotations or cite plans as proof. Locatable evidence does not prove an inference. Do not check length or demand background detail.
 If a goal's text conflicts with author-confirmed settings, judge it unknown (never completed or unmet) whether or not the draft contains the conflicting content, and explain the conflict in description. Still do not rewrite the goal.
-${goals.items.some(goal => isChapterThreadGoalId(goal.id)) ? threadGoalReviewRules(language) : ''}
+${goals.items.some(goal => isChapterThreadGoalId(goal.id)) ? threadGoalReviewRules(language) : ''}${goals.items.some(goal => isChapterAvoidGoalId(goal.id)) ? avoidGoalReviewRules(language) : ''}
 Frozen checklist: ${JSON.stringify(goals)}`)
 }
 
@@ -140,7 +179,6 @@ function record(value: unknown): Record<string, unknown> | null {
 }
 function nonempty(value: unknown): value is string { return typeof value === 'string' && Boolean(value.trim()) }
 
-/** Permit only an extra enclosing quotation pair, never punctuation or whitespace rewriting. */
 function locateGoalEvidence(quote: unknown, draft: string): ChapterGoalEvidence | null {
   if (!nonempty(quote)) return null
   let candidate = quote
@@ -156,7 +194,6 @@ function locateGoalEvidence(quote: unknown, draft: string): ChapterGoalEvidence 
   return { quote: draft.slice(start, end), start, end }
 }
 
-/** Mechanical coverage/evidence validation; the model still owns the semantic judgment. */
 export function normalizeChapterGoalReview(
   raw: unknown, goals: FrozenChapterGoals, draft: string, language: WritingLanguage,
 ): ChapterGoalReview {
@@ -170,7 +207,7 @@ export function normalizeChapterGoalReview(
     const outcome = threadGoal && candidate && Object.hasOwn(THREAD_OUTCOME_STATUS, String(candidate.status))
       ? candidate.status as ChapterThreadOutcome : undefined
     const status = threadGoal ? outcome && THREAD_OUTCOME_STATUS[outcome]
-      : ['completed', 'unmet', 'unknown'].includes(String(candidate?.status)) ? candidate!.status as ChapterGoalReviewItem['status'] : undefined
+      : typeof candidate?.status === 'string' && ['completed', 'unmet', 'unknown'].includes(candidate.status) ? candidate.status as ChapterGoalReviewItem['status'] : undefined
     const evidence: ChapterGoalEvidence[] = []
     let valid = Boolean(candidate && status && Object.keys(candidate).every(key => ['id', 'status', 'description', 'evidence'].includes(key))
       && nonempty(candidate.description) && Array.isArray(candidate.evidence))
@@ -181,7 +218,7 @@ export function normalizeChapterGoalReview(
         if (!entry || Object.keys(entry).some(key => key !== 'quote') || !located) valid = false
         else evidence.push(located)
       }
-      if (status !== 'unknown' && evidence.length === 0) valid = false
+      if (!chapterGoalEvidenceFits(goal.id, status, evidence.length)) valid = false
       if (outcome === 'unaddressed' && evidence.length > 0) valid = false
     }
     if (!valid && !threadGoal) invalidCoverage = true
@@ -193,10 +230,10 @@ export function normalizeChapterGoalReview(
       evidence, ...(outcome ? { threadOutcome: outcome } : {}),
     }
   })
+  if (goals.coverage === 'complete' && threadGoalsOnly(goals) && items.every(item => !item.threadOutcome)) invalidCoverage = true
   return { version: 1, chapterNumber: goals.chapterNumber, coverage: invalidCoverage ? 'unknown' : goals.coverage, items }
 }
 
-/** 存档的目标条目上线索结论是否成立；审稿记录和项目归档共用这一条规则。没有结论时成立。 */
 export function validThreadOutcome(item: Record<string, unknown>): boolean {
   if (item.threadOutcome === undefined) return true
   return typeof item.id === 'string' && isChapterThreadGoalId(item.id) && Object.hasOwn(THREAD_OUTCOME_STATUS, String(item.threadOutcome))
@@ -204,7 +241,6 @@ export function validThreadOutcome(item: Record<string, unknown>): boolean {
     && !(item.threadOutcome === 'unaddressed' && Array.isArray(item.evidence) && item.evidence.length > 0)
 }
 
-/** Read persisted canonical reports, including historical reports without this optional field. */
 export function parseChapterGoalReview(value: unknown): ChapterGoalReview | null {
   const parsed = record(value)
   if (!parsed || parsed.version !== 1 || !Number.isSafeInteger(parsed.chapterNumber) || Number(parsed.chapterNumber) < 1
@@ -213,9 +249,9 @@ export function parseChapterGoalReview(value: unknown): ChapterGoalReview | null
   for (const value of parsed.items) {
     const item = record(value)
     if (!item || !nonempty(item.id) || ids.has(item.id) || !nonempty(item.text) || !nonempty(item.description)
-      || !['completed', 'unmet', 'unknown'].includes(String(item.status)) || !Array.isArray(item.evidence)) return null
+      || typeof item.status !== 'string' || !['completed', 'unmet', 'unknown'].includes(item.status) || !Array.isArray(item.evidence)) return null
     ids.add(item.id)
-    if (item.status !== 'unknown' && item.evidence.length === 0) return null
+    if (!chapterGoalEvidenceFits(item.id, item.status, item.evidence.length)) return null
     if (!validThreadOutcome(item)) return null
     for (const value of item.evidence) {
       const evidence = record(value)
@@ -226,15 +262,21 @@ export function parseChapterGoalReview(value: unknown): ChapterGoalReview | null
   return parsed as unknown as ChapterGoalReview
 }
 
-/** A deterministic presentation projection, not another editable source of goal truth. */
 export function chapterGoalReviewItems(review: ChapterGoalReview, language: WritingLanguage): Array<Record<string, unknown>> {
   const category = writingLanguageText(language, '本章目标', 'Chapter goal')
-  const items: Array<Record<string, unknown>> = review.items.map(item => ({
-    category, goalId: item.id,
-    severity: item.status === 'completed' ? 'pass' : item.status === 'unmet' ? 'error' : 'unknown',
-    description: `${item.text}\n${item.description}`,
-    ...(item.evidence.length ? { quote: item.evidence.map(evidence => evidence.quote).join('\n') } : {}),
-  }))
+  const avoidLabel = writingLanguageText(language, AVOID_LABEL.zhCN, AVOID_LABEL.enUS)
+  const items: Array<Record<string, unknown>> = review.items.map(item => {
+    const avoid = isChapterAvoidGoalId(item.id)
+    const text = avoid && item.status === 'unmet' && item.text.startsWith(avoidLabel)
+      ? `${writingLanguageText(language, AVOID_WRITTEN_LABEL.zhCN, AVOID_WRITTEN_LABEL.enUS)}${item.text.slice(avoidLabel.length)}`
+      : item.text
+    return {
+      category: avoid ? writingLanguageText(language, '本章不要写', 'Keep out of this chapter') : category, goalId: item.id,
+      severity: item.status === 'completed' ? 'pass' : item.status === 'unmet' ? 'error' : 'unknown',
+      description: `${text}\n${item.description}`,
+      ...(item.evidence.length ? { quote: item.evidence.map(evidence => evidence.quote).join('\n') } : {}),
+    }
+  })
   if (review.coverage !== 'complete') items.push({
     category, severity: 'unknown',
     description: review.coverage === 'not_configured'

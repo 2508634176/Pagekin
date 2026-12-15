@@ -4,6 +4,7 @@ import type { NovelConfig } from '../../../../shared/ipc-channels'
 import { proposalRuntimeFixture, proposalBatchFixture } from './character-proposal-runtime.fixture'
 import { contextLengthRejectingDependencies } from './context-length-runtime.fixture'
 import type { CharacterProposalSource, CharacterProposalBatch } from '../../../../shared/character-proposal'
+import type { WorkflowGenerationRuntimeDependencies } from '../base-command'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useLLMStore } from '../../../../stores/llm-store'
@@ -25,9 +26,7 @@ import {
   type FakeGenerateStream,
 } from './workflow-generation-runtime.fixture'
 import {
-  clearProjectCustomPrompts,
   getBuiltinPromptTemplate,
-  loadProjectCustomPrompts,
   saveProjectCustomPrompt,
 } from '../../../prompt-templates'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
@@ -195,6 +194,7 @@ const readyRoster: CharacterRosterSnapshot = {
   factHash: 'fact-hash',
   nameOnlyFactHash: 'fact-hash',
 }
+let opened = 0
 const context: WorkflowContext = {
   runId: 'architecture-config-run',
   projectPath: projectAPath,
@@ -213,13 +213,15 @@ function project(path: string) {
     id: 'main',
     name: path,
     path,
-    sessionLease: `lease-${path === projectAPath ? 'main' : 'other'}`,
+    sessionLease: path === projectAPath ? context.projectSession.leaseId : 'lease-other',
     novelConfig: {},
   }
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
+  opened += 1
+  context.projectSession = { ...context.projectSession, leaseId: `lease-main-${opened}` }
   vi.stubGlobal('window', {
     aiNovelAPI: {
       invoke: vi.fn(async (channel: string, ...args: unknown[]) => {
@@ -248,7 +250,6 @@ afterEach(() => {
   useLLMStore.setState({ defaultModelId: originalDefaultModelId })
   useFakeModelStream.setState({ generateStream: originalGenerateStream })
   useProjectStore.setState({ currentProject: null })
-  clearProjectCustomPrompts()
 })
 
 describe('GenerateConfigCommand error boundaries', () => {
@@ -590,6 +591,11 @@ describe('GenerateConfigCommand error boundaries', () => {
   })
 })
 
+const invalidManifest = (detail: string | RegExp) => ({
+  message: '生成的角色名单无效，没有保存角色。请重新生成。',
+  cause: expect.objectContaining({ message: typeof detail === 'string' ? detail : expect.stringMatching(detail) }),
+})
+
 describe('GenerateCharactersCommand structured roster seam', () => {
   it('persists English architecture headings without rewriting mixed UTF-8 model output', async () => {
     const modelOutput = 'Night Café 夜航 — “déjà vu” remains unchanged.'
@@ -615,7 +621,6 @@ describe('GenerateCharactersCommand structured roster seam', () => {
       data: {},
     }
     const englishCallbacks = callbacks
-    // synopsis 批次契约：完成输出必须携带英文批次进度行（1–20/20）
     const enProgressMark = '[Outline batch progress: covered chapters 1-20 of 20]'
     const outlineOutput = `Chapters 1-20: Shared threshold\n${modelOutput}`
     let englishCallCount = 0
@@ -724,7 +729,7 @@ describe('GenerateCharactersCommand structured roster seam', () => {
     const snapshot = { expectedProjectPath: projectAPath, novelConfig } as never
     const makeContext = (): WorkflowContext => ({ ...context, writingLanguage: 'en-US', uiLocale: 'en-US', interfaceLocale: shown('en-US'), data: {} })
     await expect(new GenerateWorldBuildingCommand(snapshot, workflowRuntimeDependencies)
-      .execute({ step: {}, context: makeContext(), callbacks })).rejects.toThrow('The incomplete candidate was saved')
+      .execute({ step: {}, context: makeContext(), callbacks })).rejects.toThrow('The worldbuilding is unfinished')
     expect(generateStream).toHaveBeenCalledTimes(2)
     expect(partialFile.world_building_partial_result).toContain(initial)
     expect(partialFile.world_building_partial_result).toContain(second)
@@ -732,7 +737,7 @@ describe('GenerateCharactersCommand structured roster seam', () => {
 
     await expect(new GenerateWorldBuildingCommand(snapshot, workflowRuntimeDependencies, {
       resumeWorldBuilding: true,
-      resumeHandle: { projectId: 'main', epoch: 'lease-main', rootActionId: 'fixture-root', runId: 'fixture-run' },
+      resumeHandle: { projectId: 'main', epoch: context.projectSession.leaseId, rootActionId: 'fixture-root', runId: 'fixture-run' },
     }).execute({ step: {}, context: makeContext(), callbacks })).resolves.toContain(final)
 
     expect(generateStream).toHaveBeenCalledTimes(3)
@@ -1159,7 +1164,6 @@ describe('GenerateCharactersCommand structured roster seam', () => {
     vi.stubGlobal('window', {
       aiNovelAPI: { invoke, on: vi.fn(), once: vi.fn(), send: vi.fn(), setZoomLevel: vi.fn(), setZoomFactor: vi.fn(), getZoomLevel: vi.fn() },
     })
-    await loadProjectCustomPrompts(context.projectSession!)
     const characterTemplate = getBuiltinPromptTemplate('character_dynamics', 'zh-CN')!
     await expect(saveProjectCustomPrompt(context.projectSession!, {
       ...characterTemplate,
@@ -1245,6 +1249,82 @@ describe('GenerateCharactersCommand structured roster seam', () => {
     ]))
   })
 
+  it('proposes a card for each of the fourteen people the author named', async () => {
+    const names = ['沈砚秋', '沈伯钧', '沈墨林', '柳如棠', '柳承宗', '顾怀瑾', '顾青梧', '陆九', '阿蘅', '韩铁衣', '方鹤年', '苏晚晴', '赵德全', '许仲谋']
+    const entries: CharacterRosterEntry[] = names.map((name, index) => ({ ...rosterEntries[1], name,
+      role: index === 0 ? 'protagonist' : index === 5 ? 'antagonist' : 'supporting',
+      relationships: [{ target: names[(index + 1) % names.length], relation: '牵连' }] }))
+    const details = detailResponses(entries).map(response => (JSON.parse(response) as { entries: unknown[] }).entries[0])
+    const responses = [JSON.stringify(manifestFor(entries)),
+      ...Array.from({ length: Math.ceil(names.length / 3) }, (_, batch) => JSON.stringify({ entries: details.slice(batch * 3, batch * 3 + 3) }))]
+    const generateStream = createResponseStream(responses)
+    useLLMStore.setState({ defaultModelId: 'model-1' })
+    useFakeModelStream.setState({ generateStream })
+    vi.mocked(window.aiNovelAPI!.invoke).mockImplementation(async (channel: string, ...args: unknown[]) => {
+      if (channel === 'character-proposal:stage') return proposalBatchFixture((args[0] as { source: CharacterProposalSource }).source)
+      if (channel === 'prompt:load-global') return { templates: [], diagnostics: [] }
+      if (channel === 'fs:check-exists') return false
+      if (channel === 'db:project-core-get') return { premise: '清末淮扬盐商沈家与柳家的恩怨，十四位重要人物都要有角色卡，故事前提足够长，可以开始生成角色名单，沈砚秋必须在新盐引换发之前查清账目。' }
+      throw new Error(`Unexpected IPC channel: ${channel}`)
+    })
+    const runContext = { ...context, data: {}, cancelled: false }
+    const command = new GenerateCharactersCommand({ expectedProjectPath: projectAPath,
+      novelConfig: { genre: '历史', totalChapters: 120, wordsPerChapter: 3000, coreOutline: `重要人物共十四位，都要有角色卡：${names.join('、')}。` } as never })
+
+    await expect(command.execute({ step: {}, context: runContext, callbacks })).resolves.toMatch(/角色提议/u)
+
+    const proposals = (runContext.data as Record<string, unknown>).characterProposalBatch as CharacterProposalBatch
+    expect(proposals.items.map(item => item.fields.name)).toEqual(names)
+    expect(generateStream).toHaveBeenCalledTimes(1 + Math.ceil(names.length / 3))
+  })
+
+  it('tells the author the cast is longer than one model reply when every roster attempt is cut off', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {})
+    const generateStream = createResponseStream(['{"slots":[', '{"slots":[', '{"slots":['], ['length', 'length', 'length'])
+    useLLMStore.setState({ defaultModelId: 'model-1' })
+    useFakeModelStream.setState({ generateStream })
+    vi.mocked(window.aiNovelAPI!.invoke).mockImplementation(async (channel: string) => {
+      if (channel === 'prompt:load-global') return { templates: [], diagnostics: [] }
+      if (channel === 'fs:check-exists') return false
+      if (channel === 'db:project-core-get') return { premise: '清末淮扬盐商沈家与柳家的恩怨，四十位重要人物都要有角色卡，故事前提足够长，可以开始生成角色名单，沈砚秋必须在新盐引换发之前查清账目。' }
+      throw new Error(`Unexpected IPC channel: ${channel}`)
+    })
+    const command = new GenerateCharactersCommand({ expectedProjectPath: projectAPath,
+      novelConfig: { genre: '历史', totalChapters: 120, wordsPerChapter: 3000 } as never })
+
+    await expect(command.execute({ step: {}, context: { ...context, data: {}, cancelled: false }, callbacks }))
+      .rejects.toThrow('角色太多写不下，原角色没变。请到设置调大最大输出。')
+    expect(generateStream).toHaveBeenCalledTimes(3)
+  })
+
+  it('tells the author the cast used up this run when character details exhaust the request budget', async () => {
+    const names = ['沈砚秋', '沈伯钧', '沈墨林', '柳如棠', '柳承宗', '顾怀瑾']
+    const entries: CharacterRosterEntry[] = names.map((name, index) => ({ ...rosterEntries[1], name,
+      role: index === 0 ? 'protagonist' : 'supporting', relationships: [] }))
+    const details = detailResponses(entries).map(response => (JSON.parse(response) as { entries: unknown[] }).entries[0])
+    const generateStream = createResponseStream([JSON.stringify(manifestFor(entries)), JSON.stringify({ entries: details.slice(0, 3) })])
+    let requests = 0
+    const rootBudgetAfterTwo: WorkflowGenerationRuntimeDependencies = { createRuntime: async options => {
+      const runtime = await proposalRuntimeFixture().createRuntime(options)
+      return { ...runtime, execute: operation => runtime.execute(({ session }) => operation({ session: {
+        complete: (task, completeOptions) => (++requests > 2) ? Promise.reject(new Error('ROOT_BUDGET_EXHAUSTED')) : session.complete(task, completeOptions) } })) }
+    } }
+    useLLMStore.setState({ defaultModelId: 'model-1' })
+    useFakeModelStream.setState({ generateStream })
+    vi.mocked(window.aiNovelAPI!.invoke).mockImplementation(async (channel: string) => {
+      if (channel === 'prompt:load-global') return { templates: [], diagnostics: [] }
+      if (channel === 'fs:check-exists') return false
+      if (channel === 'db:project-core-get') return { premise: '清末淮扬盐商沈家与柳家的恩怨，六位重要人物都要有角色卡，故事前提足够长，可以开始生成角色名单，沈砚秋必须在新盐引换发之前查清账目。' }
+      throw new Error(`Unexpected IPC channel: ${channel}`)
+    })
+    const command = new RuntimeGenerateCharactersCommand({ expectedProjectPath: projectAPath,
+      novelConfig: { genre: '历史', totalChapters: 120, wordsPerChapter: 3000 } as never }, rootBudgetAfterTwo)
+
+    const failure = await command.execute({ step: {}, context: { ...context, data: {}, cancelled: false }, callbacks }).catch((error: Error) => error)
+    expect(failure).toBeInstanceOf(Error)
+    expect((failure as Error).message).toBe('角色太多没写完，原角色没变。请到角色名单粘贴角色卡。')
+  })
+
   it('rejects a manifest without a protagonist before generating details or committing', async () => {
     const manifest = manifestFor(rosterEntries)
     manifest.slots = manifest.slots.map(slot => ({
@@ -1273,7 +1353,7 @@ describe('GenerateCharactersCommand structured roster seam', () => {
     })
 
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('角色身份清单必须至少包含一个主角')
+      .rejects.toMatchObject(invalidManifest('角色身份清单必须至少包含一个主角'))
 
     expect(generateStream).toHaveBeenCalledOnce()
     expect(domainIpcChannels(invoke)).toEqual(['db:project-core-get'])
@@ -1303,7 +1383,7 @@ describe('GenerateCharactersCommand structured roster seam', () => {
       novelConfig: { genre: '玄幻', totalChapters: 100, wordsPerChapter: 3000 } as never,
     })
 
-    await expect(command.execute({ step: {}, context, callbacks })).rejects.toThrow('角色身份清单缺少 slots')
+    await expect(command.execute({ step: {}, context, callbacks })).rejects.toMatchObject(invalidManifest('角色身份清单缺少 slots'))
     expect(generateStream).toHaveBeenCalledOnce()
     expect(domainIpcChannels(invoke)).toEqual(['db:project-core-get'])
   })
@@ -1333,7 +1413,8 @@ describe('GenerateCharactersCommand structured roster seam', () => {
       novelConfig: { genre: '玄幻', totalChapters: 100, wordsPerChapter: 3000 } as never,
     })
 
-    await expect(command.execute({ step: {}, context, callbacks })).rejects.toThrow('角色详情 slotId=slot-1 字段 relationships 不得出现')
+    await expect(command.execute({ step: {}, context, callbacks })).rejects.toThrow(/^已有角色没有变动，角色详情没有生成出来：模型返回的内容格式不对$/u)
+    expect(vi.mocked(callbacks.log).mock.calls.map(([line]) => line)).toContainEqual(expect.stringContaining('角色详情 slotId=slot-1 字段 relationships 不得出现'))
     expect(domainIpcChannels(invoke)).toEqual(['db:project-core-get'])
   })
 
@@ -1635,8 +1716,9 @@ describe('GenerateCharactersCommand structured roster seam', () => {
       novelConfig: { genre: '玄幻', totalChapters: 100, wordsPerChapter: 3000 } as never,
     })
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow(/完整 JSON|截断/u)
+      .rejects.toMatchObject(invalidManifest(/完整 JSON|截断/u))
 
+    expect(generateStream).toHaveBeenCalledTimes(1)
     expect(domainIpcChannels(invoke)).not.toContain('db:character-roster-commit')
   })
 
@@ -2178,8 +2260,10 @@ describe('GenerateCharactersCommand structured roster seam', () => {
     }).then(() => null, error => error as Error)
 
     expect(failure?.message).not.toMatch(/[\u3400-\u9fff]/u)
-    expect(failure?.message).toContain('code=invalid_output reason=missing_item')
-    expect(failure?.message).toContain('purpose=character-architecture-details finishReason=stop')
+    expect(failure?.message).not.toContain('code=')
+    const receipt = vi.mocked(callbacks.log).mock.calls.map(([line]) => line).find(line => line.startsWith('Character details failure receipt:'))
+    expect(receipt).toContain('code=invalid_output reason=missing_item')
+    expect(receipt).toContain('purpose=character-architecture-details finishReason=stop')
     expect(generateStream).toHaveBeenCalledTimes(2)
     expect(domainIpcChannels(invoke)).toEqual(['db:project-core-get'])
   })
@@ -2289,7 +2373,8 @@ describe('GenerateCharactersCommand structured roster seam', () => {
       })
 
       await expect(command.execute({ step: {}, context, callbacks }))
-        .rejects.toThrow('角色详情 slotId=slot-1 字段 age 必须是非空文本')
+        .rejects.toThrow(/^已有角色没有变动，角色详情没有生成出来：模型返回的内容格式不对$/u)
+        expect(vi.mocked(callbacks.log).mock.calls.map(([line]) => line)).toContainEqual(expect.stringContaining('角色详情 slotId=slot-1 字段 age 必须是非空文本'))
       expect(domainIpcChannels(invoke)).toEqual(['db:project-core-get'])
     }
   })
@@ -2320,7 +2405,8 @@ describe('GenerateCharactersCommand structured roster seam', () => {
         })
 
         await expect(command.execute({ step: {}, context, callbacks }))
-          .rejects.toThrow(`角色详情 slotId=slot-1 字段 currentState.${field} 必须是非空文本`)
+          .rejects.toThrow(/^已有角色没有变动，角色详情没有生成出来：模型返回的内容格式不对$/u)
+          expect(vi.mocked(callbacks.log).mock.calls.map(([line]) => line)).toContainEqual(expect.stringContaining(`角色详情 slotId=slot-1 字段 currentState.${field} 必须是非空文本`))
         expect(domainIpcChannels(invoke)).toEqual(['db:project-core-get'])
       }
     }
@@ -2348,7 +2434,8 @@ describe('GenerateCharactersCommand structured roster seam', () => {
       novelConfig: { genre: '玄幻', totalChapters: 100, wordsPerChapter: 3000 } as never,
     })
 
-    await expect(command.execute({ step: {}, context, callbacks })).rejects.toThrow('角色详情 slotId=slot-1 字段 currentState 必填')
+    await expect(command.execute({ step: {}, context, callbacks })).rejects.toThrow(/^已有角色没有变动，角色详情没有生成出来：模型返回的内容格式不对$/u)
+    expect(vi.mocked(callbacks.log).mock.calls.map(([line]) => line)).toContainEqual(expect.stringContaining('角色详情 slotId=slot-1 字段 currentState 必填'))
     expect(domainIpcChannels(invoke)).toEqual(['db:project-core-get'])
   })
 
@@ -2410,7 +2497,9 @@ describe('GenerateCharactersCommand structured roster seam', () => {
       novelConfig: { genre: '玄幻', totalChapters: 100, wordsPerChapter: 3000 } as never,
     })
     await expect(command.execute({ step: {}, context, callbacks }))
-      .rejects.toThrow('结构化输出无法按合同解码；角色详情失败收据：code=invalid_output reason=invalid_item')
+      .rejects.toThrow(/^已有角色没有变动，角色详情没有生成出来：模型返回的内容读不出$/u)
+    expect(vi.mocked(callbacks.log).mock.calls.map(([line]) => line))
+      .toContainEqual(expect.stringContaining('code=invalid_output reason=invalid_item'))
 
     expect(generateStream).toHaveBeenCalledTimes(4)
     expect(generateStream.mock.calls[3]?.[0].find(message => message.role === 'user')?.content)

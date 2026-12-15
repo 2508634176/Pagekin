@@ -33,6 +33,11 @@ vi.mock('electron', () => ({
   },
 }))
 
+const holdSessionEnd = vi.hoisted(() => vi.fn())
+vi.mock('../../services/session-end-hold', () => ({ holdSessionEnd }))
+const settleUnsavedEditsOnClose = vi.hoisted(() => vi.fn())
+vi.mock('../../services/unsaved-edits-store', () => ({ settleUnsavedEditsOnClose, forgetUnsavedEditsClaims: vi.fn() }))
+
 import { app } from 'electron'
 import { installWindowCloseGuard, registerWindowController } from '../window-controller'
 
@@ -40,10 +45,13 @@ class FakeWindow {
   readonly id = 7
   destroyed = false
   readonly listeners = new Map<string, (event: { preventDefault: () => void }) => void>()
+  readonly contentsListeners = new Map<string, () => void>()
   readonly webContents = {
     isDestroyed: vi.fn(() => false),
+    isCrashed: vi.fn(() => false),
     isLoadingMainFrame: vi.fn(() => false),
     send: vi.fn(),
+    on: vi.fn((event: string, listener: () => void) => { this.contentsListeners.set(event, listener) }),
   }
   readonly minimize = vi.fn()
   readonly maximize = vi.fn()
@@ -180,6 +188,51 @@ describe('native window close guard', () => {
 
     await handler('window:resolve-close')({ sender: { owner: win } }, second, 'proceed')
     expect(win.destroyed).toBe(true)
+  })
+
+  it.each([['页面重载', 'did-navigate'], ['页面崩溃', 'render-process-gone']])('%s后撤回未保存提醒：之前的内容已经不在了', async (_name, event) => {
+    const win = new FakeWindow()
+    installWindowCloseGuard(win as never)
+    await handler('window:hold-session-end')({ sender: { owner: win } }, '有未保存的修改')
+    expect(holdSessionEnd).toHaveBeenLastCalledWith('有未保存的修改')
+
+    win.contentsListeners.get(event)?.()
+    expect(holdSessionEnd).toHaveBeenLastCalledWith(null)
+  })
+
+  it.each([
+    ['关窗', (win: FakeWindow) => win.close(), 0],
+    ['退出', () => app.quit(), 1],
+  ])('页面崩溃后%s不再等页面答复，也不删未保存内容的留存', (_name, leave, exits) => {
+    const win = new FakeWindow()
+    mocks.windows.push(win)
+    installWindowCloseGuard(win as never)
+    win.webContents.isCrashed.mockReturnValue(true)
+    win.contentsListeners.get('render-process-gone')?.()
+
+    leave(win)
+
+    expect(win.destroyed).toBe(true)
+    expect(mocks.appExits).toBe(exits)
+    expect(win.webContents.send).not.toHaveBeenCalled()
+    expect(settleUnsavedEditsOnClose).not.toHaveBeenCalled()
+  })
+
+  it('正在问要不要关时页面重载：旧的答复作废，再关会重新问，只关窗不退出', async () => {
+    const win = new FakeWindow()
+    mocks.windows.push(win)
+    installWindowCloseGuard(win as never)
+    app.quit()
+    const first = requestId(win)
+
+    win.contentsListeners.get('did-navigate')?.()
+    await expect(handler('window:resolve-close')({ sender: { owner: win } }, first, 'proceed')).resolves.toEqual({ success: false })
+    win.close()
+    expect(requestId(win)).not.toBe(first)
+    await handler('window:resolve-close')({ sender: { owner: win } }, requestId(win), 'proceed')
+
+    expect(win.destroyed).toBe(true)
+    expect(app.quit).toHaveBeenCalledTimes(1)
   })
 
   it('allows a clean pre-render window to close without waiting for unavailable renderer state', () => {

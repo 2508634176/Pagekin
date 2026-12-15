@@ -1,6 +1,3 @@
-// README 截图：中文与英文界面各走一遍书房、正文单章、蓝图写作选项、架构、角色名单、运行侧页，每一步拍一张。
-// 预置用公开 IPC，模型走本机假服务；作品内容按界面语言各写一份，英文界面配英文作品。
-// 重拍：node scripts/redesign/drive.mjs --scenario readme-<zh|en> | readme-hero-<zh|en> | readme-<timeline|check|annotate|trash>-<zh|en> [--theme dark] --out <目录>
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
@@ -169,7 +166,6 @@ const EN = {
     deleted: { 2: 'Halfway across, the fog was so thick that Zhou could not see the bow. He heard the hull scrape a rock, as if someone under the water had knocked once.\n\nAt last the passenger spoke. He asked whether the bell on the far shore would ring tonight. Zhou did not answer. He only gripped the oar harder.' } },
 }
 
-/** 章节定位按存储值写（界面按语言显示），12 章一一对应。 */
 const ROLES = ['建置', '铺垫', '发展', '冲突', '发展', '转折', '发展', '冲突', '高潮', '高潮', '转折', '收尾']
 
 async function createBook(context, language, book) {
@@ -191,11 +187,10 @@ async function createBook(context, language, book) {
   const imported = await invoke(page, 'db:draft-import-finalized-batch', { operationId: randomUUID(),
     chapters: Object.entries(book.finalized).map(([number, content]) => ({ chapterNumber: Number(number),
       title: book.titles[Number(number) - 1], content, wordCount: countUnits(content) })) }, path, session)
-  assert.equal(imported.success, true, imported.error)
+  assert.equal(imported.success, true, imported.failure?.code)
   return { path, session }
 }
 
-/** 先建书架上的第二本再建主作品，主作品最近打开才排在书架最前。beforeLocale 在切界面语言前执行。 */
 async function seed(context, sample, { afterShelf, beforeLocale } = {}) {
   const { page, invoke, reload } = context
   const shelf = await createBook(context, sample.locale, sample.shelfBook)
@@ -211,7 +206,7 @@ async function seed(context, sample, { afterShelf, beforeLocale } = {}) {
   path, session)).success, true)
   for (const [number, { status, text, review }] of Object.entries(sample.book.drafts)) {
     const draft = await invoke(page, 'db:draft-create', { chapterNumber: Number(number), version: 1, source: 'write', content: text, wordCount: countUnits(text) }, path, session)
-    assert.equal(draft.success, true, draft.error)
+    assert.equal(draft.success, true, draft.failure?.code)
     if (status !== 'draft') assert.equal((await invoke(page, 'db:draft-update-status', draft.id, status, undefined, path, session)).success, true)
     if (review) {
       const expectedSource = { id: draft.id, chapterNumber: Number(number), version: 1, status, content: text }
@@ -227,7 +222,6 @@ async function seed(context, sample, { afterShelf, beforeLocale } = {}) {
 const settle = page => page.waitForTimeout(600)
 const HERO_VIEWPORT = { width: 1440, height: 1080 }
 
-/** 关掉内容区里除 keep 以外的标签，截图里只剩要看的那一页。 */
 async function closeOtherTabs(page, keep) {
   const closers = page.getByRole('tablist').getByRole('button', { name: new RegExp(`^(关闭「|Close “)(?!${keep})`) })
   for (let open = await closers.count(); open > 0; open = await closers.count()) {
@@ -298,8 +292,7 @@ function walk(sample, { prefix, viewport }) {
   }
 }
 
-/** 截图后取消这次写作：夹具只回几句，写不满每章字数，等它跑完只会以失败收场。 */
-const scenario = (sample, options) => ({ model: true, shell: 'stage', setup: context => seed(context, sample), run: walk(sample, options),
+const scenario = (sample, options) => ({ model: true, setup: context => seed(context, sample), run: walk(sample, options),
   after: async ({ page }) => {
     await runSheet.sheet(page).getByRole('button', { name: /^(取消「|Cancel “)/ }).first().click()
     await runSheet.anyCard(page).filter({ hasText: /^(上一次运行|Last run)/ }).waitFor({ state: 'visible', timeout: 30_000 })
@@ -307,7 +300,6 @@ const scenario = (sample, options) => ({ model: true, shell: 'stage', setup: con
 
 const characterId = (prompt, name) => new RegExp(`"characterId": "([^"]+)",\\s*"name": "${name}"`, 'u').exec(prompt)?.[1]
 
-/** 证据必须是该章原句。 */
 function stateReply(sample) {
   const [hero, keeper] = sample.book.cast.map(([name]) => name)
   return prompt => {
@@ -319,7 +311,6 @@ function stateReply(sample) {
   }
 }
 
-/** 时间线节点来自定稿后处理，所以要在中文界面里真实定稿第 3、4 章。 */
 async function finalizeThreeAndFour(context, sample) {
   const { page, fake, reload } = context
   fake.replyCharacterState(stateReply(sample))
@@ -329,7 +320,7 @@ async function finalizeThreeAndFour(context, sample) {
   await stage.backToLibrary(page, sample.book.name)
 }
 
-const timeline = sample => ({ model: true, shell: 'stage', setup: context => seed(context, sample, { beforeLocale: context => finalizeThreeAndFour(context, sample) }),
+const timeline = sample => ({ model: true, setup: context => seed(context, sample, { beforeLocale: context => finalizeThreeAndFour(context, sample) }),
   run: async ({ page, shoot }) => {
     const { ui, book } = sample
     await openBook(page, ui, book.name)
@@ -368,7 +359,7 @@ function conflictReply(sample) {
   }
 }
 
-const check = sample => ({ model: true, shell: 'stage', setup: context => seed(context, sample, { beforeLocale: (context, main) => seedConflict(context, sample, main) }),
+const check = sample => ({ model: true, setup: context => seed(context, sample, { beforeLocale: (context, main) => seedConflict(context, sample, main) }),
   run: async ({ page, fake, shoot }) => {
     const { ui, book } = sample
     fake.replyReview(conflictReply(sample))
@@ -380,7 +371,7 @@ const check = sample => ({ model: true, shell: 'stage', setup: context => seed(c
     await shootBoth(page, shoot, sample, 'check')
   } })
 
-const annotate = sample => ({ model: true, shell: 'stage', setup: context => seed(context, sample),
+const annotate = sample => ({ model: true, setup: context => seed(context, sample),
   run: async ({ page, fake, shoot }) => {
     const { ui, book } = sample
     const { notes, revised } = sample.annotate
@@ -404,21 +395,20 @@ const annotate = sample => ({ model: true, shell: 'stage', setup: context => see
     await shootBoth(page, shoot, sample, 'annotate')
   } })
 
-/** 导入的定稿没走过知识库，删除时要作者确认知识库里没有这一章，所以先导入再删除。 */
 async function deleteShelfChapter({ page, invoke }, sample, { path, session }) {
   const [[number, content]] = Object.entries(sample.shelfBook.deleted)
   const chapterNumber = Number(number)
   const imported = await invoke(page, 'db:draft-import-finalized-batch', { operationId: randomUUID(),
     chapters: [{ chapterNumber, title: sample.shelfBook.titles[chapterNumber - 1], content, wordCount: countUnits(content) }] }, path, session)
-  assert.equal(imported.success, true, imported.error)
+  assert.equal(imported.success, true, imported.failure?.code)
   const draft = (await invoke(page, 'db:draft-list', chapterNumber, path, session)).find(item => item.status === 'finalized')
   const asked = await invoke(page, 'chapter:delete-finalized', { draftId: draft.id, chapterNumber }, path, session)
-  assert.equal(asked.error, 'CHAPTER_DELETE_LEGACY_KNOWLEDGE_CHECK_REQUIRED', JSON.stringify(asked))
+  assert.equal(asked.failure?.code, 'CHAPTER_DELETE_LEGACY_KNOWLEDGE_CHECK_REQUIRED', JSON.stringify(asked))
   const deleted = await invoke(page, 'chapter:confirm-legacy-knowledge-absent', asked.operation.operationId, path, session)
   assert.equal(deleted.success, true, JSON.stringify(deleted))
 }
 
-const trash = sample => ({ shell: 'stage', setup: context => seed(context, sample, { afterShelf: (context, shelf) => deleteShelfChapter(context, sample, shelf) }),
+const trash = sample => ({ setup: context => seed(context, sample, { afterShelf: (context, shelf) => deleteShelfChapter(context, sample, shelf) }),
   run: async ({ page, shoot }) => {
     const { ui } = sample
     await openBook(page, ui, sample.shelfBook.name)
@@ -429,7 +419,6 @@ const trash = sample => ({ shell: 'stage', setup: context => seed(context, sampl
 
 export const README_SCENARIOS = Object.fromEntries([ZH, EN].flatMap(sample => [
   [`readme-${sample.lang}`, scenario(sample, { prefix: `readme-${sample.lang}` })],
-  // README 顶部主图（docs/readme-visuals）要 4:3 的完整窗口截图。
   [`readme-hero-${sample.lang}`, scenario(sample, { prefix: `hero-${sample.lang}`, viewport: HERO_VIEWPORT })],
   [`readme-timeline-${sample.lang}`, timeline(sample)],
   [`readme-check-${sample.lang}`, check(sample)],

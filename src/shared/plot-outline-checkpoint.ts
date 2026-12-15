@@ -1,29 +1,21 @@
 import type { MainGenerationRunHandle } from '../services/generation/generation-runtime'
-import { PLOT_OUTLINE_PROTOCOL, plotOutlineCoverageNote, plotOutlineLastChapter, plotOutlineNextChapter } from './plot-outline-contract'
+import { PLOT_OUTLINE_PROTOCOL, plotOutlineCoverageNote, plotOutlineCoversBook, plotOutlineLastChapter, plotOutlineLastEntryText, plotOutlineNextChapter } from './plot-outline-contract'
 import type { WritingLanguage } from './writing-language'
+import { note, type AuthorNote } from './failure'
 
-/** partial_arch.json 里情节大纲的分批检查点字段。 */
 export interface SynopsisCheckpoint {
   synopsis_protocol?: typeof PLOT_OUTLINE_PROTOCOL
   synopsis_generation_handle?: MainGenerationRunHandle
-  /** 情节大纲：已确认覆盖至 synopsis_covered_to 的纯正文（不含批次进度行）。 */
   synopsis_result?: string
-  /** 上一次生成在本批范围内被中断；synopsis_result 为已完成部分。 */
   synopsis_incomplete?: boolean
-  /** 最近一次成功批次的结束章（== totalChapters 时全书大纲完成）。 */
   synopsis_covered_to?: number
-  /** 当前/上次生成批次的范围；断点续写恢复时沿用。 */
   synopsis_range?: { from: number; to: number }
-  /** 上次写入 DB 的大纲全文指纹；用于检测大纲是否被手动编辑（防续批覆盖用户修改）。 */
   synopsis_db_hash?: string
-  /** 与 synopsis_result 精确绑定；旧检查点缺失时由 DB 逐字等价校验兼容。 */
   synopsis_body_hash?: string
 }
 
-/** 少于该字符数视为无保存价值的零碎输出，不落盘、不提供续写。 */
 export const MIN_SYNOPSIS_PARTIAL_PERSIST_CHARS = 120
 
-/** 落库时追加在未完成大纲末尾的可见标记（帮助用户识别与编辑器提示）。 */
 const SYNOPSIS_INCOMPLETE_MARKER_ZH = [
   '',
   '> ⚠️ **本大纲未完成**：生成被输出长度中断，以上为已自动保存的已完成部分。',
@@ -38,7 +30,6 @@ const SYNOPSIS_INCOMPLETE_MARKER_EN = [
   '',
 ].join('\n')
 
-/** 轻量确定性指纹：绑定大纲赖以生成的源事实，防止旧检查点被续到新上下文。 */
 export function synopsisFactsFingerprint(facts: readonly string[]): string {
   const joined = facts.join('\u0001')
   let hash = 5381
@@ -66,17 +57,12 @@ export function renderSynopsisDbText(
   return `# ${heading}\n\n${visibleBody}`.trim()
 }
 
-/**
- * 续批/恢复前校验 DB 中的大纲是否仍是上次生成写入的内容。用户可能直接在
- * 编辑器手动修改大纲（保存只更新 DB）：此时若按检查点前缀拼接会覆盖用户的
- * 修改，必须 fail-closed 并引导显式重新生成。
- */
 export function assertCheckpointDbMirrorCurrent(
   partial: SynopsisCheckpoint,
   dbOutlineText: string,
   writingLanguage: WritingLanguage,
   totalChapters: number,
-  uiText: (zhCNText: string, enUSText: string) => string,
+  fail: (reason: AuthorNote) => Error,
 ): string {
   const range = partial.synopsis_range
   const coveredTo = partial.synopsis_covered_to ?? 0
@@ -87,43 +73,46 @@ export function assertCheckpointDbMirrorCurrent(
     || (partial.synopsis_incomplete !== true && coveredTo !== range.to)
     || (partial.synopsis_incomplete === true && coveredTo >= range.to)
   ) {
-    throw new Error(uiText(
-      '情节大纲检查点的章节范围或进度已损坏，无法安全续写。请从第 1 章重新生成。',
-      'The plot-outline checkpoint has a damaged range or progress value and cannot be continued safely. Regenerate from chapter 1.',
+    throw fail(note(
+      '大纲进度坏了，接不上。从第 1 章重来会盖掉，请先复制。',
+      'The outline progress is damaged, so the outline can’t be continued. Starting from chapter 1 replaces it, so copy it first.',
+      'アウトラインの進捗データが壊れているため、続きを書けません。第 1 章からやり直すと置き換わるので、先にコピーしてください。',
     ))
   }
   const checkpointBody = typeof partial.synopsis_result === 'string'
     ? partial.synopsis_result.trim()
     : ''
   if (!checkpointBody) {
-    throw new Error(uiText(
-      '情节大纲检查点缺少正文，无法安全续写。请从第 1 章重新生成。',
-      'The plot-outline checkpoint has no body and cannot be continued safely. Regenerate from chapter 1.',
+    throw fail(note(
+      '上次进度没有正文，接不上。从第 1 章重来会盖掉，请先复制。',
+      'The saved progress has no text, so the outline can’t be continued. Starting from chapter 1 replaces it, so copy it first.',
+      '前回の進捗に本文がないため、続きを書けません。第 1 章からやり直すと置き換わるので、先にコピーしてください。',
     ))
   }
   const dbOutlineHash = synopsisFactsFingerprint([dbOutlineText])
   const recordedHash = partial.synopsis_db_hash
   if (recordedHash === undefined) {
-    throw new Error(uiText(
-      '续批检查点没有数据库镜像指纹，无法确认大纲未被手动修改。请从「AI 生成故事架构」从第 1 章重新生成大纲。',
-      'The continuation checkpoint has no database-mirror fingerprint, so we cannot confirm the outline was not edited by hand. Regenerate the outline from chapter 1 in “Generate story architecture”.',
+    throw fail(note(
+      '大纲可能改过，不能接着写。从第 1 章重来会盖掉，请先复制。',
+      'The outline may have been edited, so it can’t be continued. Starting from chapter 1 replaces it, so copy it first.',
+      'アウトラインが変更された可能性があり、続きを書けません。第 1 章からやり直すと置き換わるので、先にコピーしてください。',
     ))
   }
   if (recordedHash !== dbOutlineHash) {
-    throw new Error(uiText(
-      '情节大纲正文在上次生成后已被手动修改，续批会覆盖这些修改，已拒绝。'
-        + '如需保留修改，请基于修改后的正文从第 1 章重新生成；若该修改有误，请先撤销后再续批。',
-      'The outline body was manually edited after the last generation; continuing would overwrite those edits, so it was rejected. '
-        + 'To keep the edits, regenerate from chapter 1 on top of them; if the edit was a mistake, revert it before continuing.',
+    throw fail(note(
+      '大纲手动改过，撤销才能接着写。从头重来会盖掉，请先复制。',
+      'The outline was edited by hand. If that was a mistake, undo it and continue. Starting from chapter 1 replaces your edits, so copy them first.',
+      'アウトラインが手動で変更されています。誤りなら元に戻すと続きを書けます。第 1 章からやり直すと置き換わるので、先にコピーしてください。',
     ))
   }
   if (renderSynopsisDbText(checkpointBody, writingLanguage, totalChapters, partial) !== dbOutlineText
     || (partial.synopsis_body_hash !== undefined
       && partial.synopsis_body_hash !== synopsisFactsFingerprint([checkpointBody]))
   ) {
-    throw new Error(uiText(
-      '情节大纲检查点正文与数据库原文不一致，无法安全续写。数据库正文未被覆盖。',
-      'The plot-outline checkpoint body does not exactly match the database source. The database outline was not overwritten.',
+    throw fail(note(
+      '现有情节大纲没有改动。它和保存的进度对不上，无法续写。',
+      'The current plot outline was not changed. It does not match the saved progress, so it cannot be resumed.',
+      '現在のプロットのアウトラインは変更していません。保存済みの進捗と一致しないため、続きを生成できません。',
     ))
   }
   return checkpointBody
@@ -155,7 +144,7 @@ export function isUsableSynopsisCheckpoint(
       dbOutlineText,
       writingLanguage,
       totalChapters,
-      (zhCNText) => zhCNText,
+      () => new Error('checkpoint mismatch'),
     ).length >= MIN_SYNOPSIS_PARTIAL_PERSIST_CHARS
   } catch {
     return false
@@ -172,27 +161,19 @@ export function isRecoverableSynopsisCheckpoint(
     && isUsableSynopsisCheckpoint(value, dbOutlineText, writingLanguage, totalChapters)
 }
 
-/**
- * 情节大纲写到了哪里：流程脊、架构页的徽标、页头计数与主按钮、生成对话框的默认勾选共用这一个判定。
- * 写到第几章按主进程开跑时的同一判定（plotOutlineNextChapter 内部即 plotOutlineConfirmedPrefix）：正式大纲能紧接第 k 章续写才算只写到第 k 章。
- * 不用检查点的 synopsis_covered_to：重写中间几章后它记的是本批终章，与正式大纲对不上。检查点只用来认出被打断或正在生成的一批。
- */
 export type OutlineProgress =
   | { kind: 'empty' }
-  /** 有一批被打断或正在生成；正式大纲还是开跑前的样子。 */
   | { kind: 'interrupted' }
-  /** 正式大纲写到第 coveredTo 章，全书 total 章。 */
   | { kind: 'partial'; coveredTo: number; total: number }
-  /** 正文末尾还带着分批说明，却不能从它接着写：检查点没了，或说明与正文对不上（比如末尾多了换行、手动改过）。 */
   | { kind: 'unresumable' }
   | { kind: 'complete' }
 
 export function outlineProgress(synopsis: string, checkpoint: unknown, writingLanguage: WritingLanguage, totalChapters: number): OutlineProgress {
   if (synopsis.length <= 50) return { kind: 'empty' }
   if (isRecoverableSynopsisCheckpoint(checkpoint, synopsis, writingLanguage, totalChapters)) return { kind: 'interrupted' }
-  // 只有第 0 章序章：正文再长也还没开始生成。
   if (plotOutlineLastChapter(synopsis) === 0) return { kind: 'empty' }
   const next = plotOutlineNextChapter({ synopsis, totalChapters, writingLanguage })
   if (next > 1) return { kind: 'partial', coveredTo: next - 1, total: totalChapters }
+  if (plotOutlineCoversBook({ synopsis, totalChapters }) && !hasVisibleIncompleteSynopsisMarker(plotOutlineLastEntryText(synopsis))) return { kind: 'complete' }
   return hasVisiblePartialSynopsisMarker(synopsis) ? { kind: 'unresumable' } : { kind: 'complete' }
 }

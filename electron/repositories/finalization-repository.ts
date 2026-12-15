@@ -28,7 +28,6 @@ export interface FinalizationRecord {
   draftId: number
   chapterNumber: number
   chapterTitle: string
-  /** outbox 内冻结的不可变正文；发布和重试绝不回读 contents.body。 */
   contentSnapshot: string
   contentHash: string
   contentRevision: number
@@ -206,12 +205,7 @@ function readAuthoritativeExportRows(): AuthoritativeFinalizedDraftExport[] {
   `).all() as FinalizedDraftExportRow[]))()
 }
 
-/**
- * 定稿的数据库事实源。正文、字数、定稿状态与发布 outbox 必须由同一个 SQLite
- * transaction 共同提交；任何一个 statement 失败都会回滚其余变化。
- */
 export class FinalizationRepository {
-  /** One transactionally frozen, highest-version finalized fact per chapter. */
   static listAuthoritativeForExport(): FinalizedDraftExportSnapshot[] {
     return readAuthoritativeExportRows().map(({ snapshot }) => snapshot)
   }
@@ -254,8 +248,6 @@ export class FinalizationRepository {
         SELECT * FROM finalization_outbox WHERE draft_id = ?
       `).get(input.draftId) as FinalizationRow | undefined
       if (existing) {
-        // renderer 可能在主进程已提交而响应丢失后重发同一冻结快照。此时新生成的
-        // finalizationId/碰撞候选文件名都不能破坏幂等性，必须返回原提交。
         if (hasSameFinalizationInput(existing, input)) {
           return rowToRecord(existing)
         }
@@ -450,10 +442,6 @@ export class FinalizationRepository {
     }).immediate()
   }
 
-  /**
-   * finalized 与 superseded 只由本模块写（ADR-0003、ADR-0025）。定稿或回收站里的行降为只读的被替换定稿；
-   * 回收站里的行同时清掉删除三列（M07 触发器要求它们与状态同进退）。
-   */
   static demoteToSuperseded(db: Db, draftIds: readonly number[]): void {
     const demote = db.prepare(`
       UPDATE drafts_all SET status = 'superseded', deletion_id = '', deleted_from_status = '', deleted_at = '',
@@ -465,11 +453,6 @@ export class FinalizationRepository {
     }
   }
 
-  /**
-   * 回收站里一次删除的各行回到 live，调用方持有事务。into-gap 按删前状态翻回，主定稿的实体稿置为待发布
-   * （删除时已移除，可换不撞名的目标）；as-history 一律降为被替换的旧定稿。知识文档在删除时已清掉，
-   * 未冻结的收据把知识文档 ID 置空，等 kb_import 回链。
-   */
   static reinstateDeleted(db: Db, deletion: { deletionId: string; chapterNumber: number } & (
     | { as: 'original'; republish: { finalizationId: string; targetFileName: string } }
     | { as: 'superseded' }
@@ -526,7 +509,6 @@ export class FinalizationRepository {
     return row ? rowToRecord(row) : null
   }
 
-  /** 定稿收进知识库的文档身份到章号；知识库凭它区分定稿章节与作者导入的资料（两者都写项目副本）。 */
   static knowledgeDocumentChapters(): Map<string, number> {
     const rows = requireDatabase().prepare(`
       SELECT knowledge_document_id, chapter_number FROM finalization_outbox WHERE knowledge_document_id != ''

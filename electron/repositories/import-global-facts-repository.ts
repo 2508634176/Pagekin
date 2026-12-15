@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto'
 
 import type {
   ImportGlobalFactsCore,
-  ImportGlobalFactsMode,
   ImportGlobalFactsReceipt,
   ImportGlobalFactsRequest,
 } from '../../src/shared/import-global-facts'
+import type { ImportCoreWriteMode } from '../../src/shared/import-run'
 import { IMPORT_FILL_FIELDS, planImportFill } from '../../src/shared/import-fill-empty'
 import { getProjectDb, getCurrentProjectPath } from '../database'
 import { CharacterRosterRepository } from './character-roster-repository'
@@ -127,9 +127,7 @@ function ensureLedger(): void {
   `)
 }
 
-/** Atomic import seam for config, non-character architecture and roster facts. */
 export class ImportGlobalFactsRepository {
-  /** Historical ACK only: proves the saved operation, not the current project facts. */
   static readHistoricalCommittedOperation(operationId: string): ImportGlobalFactsReceipt | null {
     if (!operationId.trim()) throw new Error('IMPORT_GLOBAL_FACTS_OPERATION_INVALID')
     const db = getProjectDb()
@@ -142,7 +140,6 @@ export class ImportGlobalFactsRepository {
     return row ? parseReceipt(row) : null
   }
 
-  /** Read-only authoritative evidence for a previously committed import operation. */
   static getCommittedOperation(operationId: string): ImportGlobalFactsReceipt | null {
     if (!operationId.trim()) throw new Error('IMPORT_GLOBAL_FACTS_OPERATION_INVALID')
     const db = getProjectDb()
@@ -158,7 +155,7 @@ export class ImportGlobalFactsRepository {
     return stored
   }
 
-  static commit(candidate: ImportGlobalFactsRequest, mode: ImportGlobalFactsMode = 'replace'): ImportGlobalFactsReceipt {
+  static commit(candidate: ImportGlobalFactsRequest, mode: ImportCoreWriteMode = 'replace'): ImportGlobalFactsReceipt {
     const db = getProjectDb()
     if (!db) throw new Error('PROJECT_NOT_OPEN')
     ensureLedger()

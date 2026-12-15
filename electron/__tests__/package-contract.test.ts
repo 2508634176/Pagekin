@@ -47,18 +47,23 @@ describe('release dependency contract', () => {
     expect(builder).toContain('node_modules/@lancedb/lancedb/**/*')
     expect(builder).toContain('node_modules/@lancedb/lancedb-darwin-*/**/*')
     expect(builder).toContain('node_modules/@lancedb/lancedb-win32-x64-msvc/**/*')
-    expect(builder).toContain('electron/security/windows-safe-file-system.ps1')
-    expect(builder).toContain('security/windows-safe-file-system.ps1')
+    expect(builder).toContain('electron/security/windows-safe-file-system.exe')
+    expect(builder).toContain('security/windows-safe-file-system.exe')
 
     const safeFileSystem = readFileSync('electron/security/windows-safe-file-system.ts', 'utf8')
-    const safeFileSystemHelper = readFileSync('electron/security/windows-safe-file-system.ps1', 'utf8')
     expect(safeFileSystem).toContain('electron.app.isPackaged === true')
-    expect(safeFileSystemHelper).toContain('public void Commit(bool mustAlreadyExist)')
-    expect(safeFileSystemHelper).toContain('private const int FileRenameInformationEx = 65;')
-    expect(safeFileSystemHelper).toContain('FILE_RENAME_REPLACE_IF_EXISTS | FILE_RENAME_POSIX_SEMANTICS')
-    expect(safeFileSystemHelper).toContain('FILE_SHARE_READ | FILE_SHARE_WRITE);')
-    expect(safeFileSystemHelper).toContain('RenameExistingIntoDirectory(temporaryFile.DangerousGetHandle()')
-    expect(safeFileSystemHelper).toContain('$session.Commit($mustAlreadyExist)')
+  })
+
+  it('builds the Linux package only as an x64 deb with an English file name and a noreply maintainer', () => {
+    const builder = readFileSync('electron-builder.json5', 'utf8')
+    const linux = builder.slice(builder.indexOf('"linux":'))
+    expect(linux).toContain('"target": [{ "target": "deb", "arch": ["x64"] }]')
+    expect(linux).toContain('"artifactName": "ai-novel-writer-linux-x64-${version}.${ext}"')
+    expect(linux.match(/[\w.+-]+@[\w.-]+/g)).toEqual(['257484394+EthanYoQ@users.noreply.github.com'])
+    expect(linux).toContain('"synopsis": "书童 Pagekin')
+    expect(linux).toContain('"fpm": ["--license=GPL-3.0"]')
+    expect(linux).not.toContain('AI Novel Writer')
+    expect(linux).toContain(`"StartupWMClass": "${(pkg as { name?: string }).name}"`)
   })
 
   it('makes the formal Windows updater build self-verifying and keeps portable ZIPs out of the release workflow', () => {
@@ -133,7 +138,7 @@ describe('release dependency contract', () => {
     const monitorStartDefinition = releaseGate.indexOf('async function startReleaseMonitor()')
     const monitorStartCall = releaseGate.lastIndexOf('await startReleaseMonitor()')
     const finalizationFlagSet = releaseGate.indexOf('releaseFinalizationRequired = true')
-    const monitorReadyWait = releaseGate.indexOf("await waitForMonitorState(['ready'], 10_000)")
+    const monitorReadyWait = releaseGate.indexOf("await waitForMonitorState(['ready'], 30_000)")
     const monitorSpawn = releaseGate.indexOf('monitor = spawn(', monitorStartDefinition)
     const monitorPidValidation = releaseGate.indexOf('!Number.isInteger(monitor.pid) || monitor.pid <= 0')
     const monitorMarkerPublish = releaseGate.indexOf(
@@ -192,11 +197,10 @@ describe('release dependency contract', () => {
 
     expect(
       createHash('sha256').update(releaseMonitor).digest('hex'),
-    ).toBe('e7445aa2595c51fc1c4c572d9722cd448f274bdd3a2823b36c8fad832071dbf8')
+    ).toBe('2d9679c00068f35548a290ce019e4f7d548fb6bd82fbf2ae7ad7d550475f773f')
   })
 
   it('blocks direct Windows artifact builds outside the release gate', () => {
-    // 使用最小环境，避免 Windows 对大小写不敏感的继承变量产生重复键并污染断言。
     const bypassEnv = {
       PATH: process.env.PATH,
       SystemRoot: process.env.SystemRoot,

@@ -1,4 +1,3 @@
-// #702 实机场景：作品里有读不出的生成记录，打开时提示一次（报封存的生成条数），再打开不提示。
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
@@ -12,11 +11,14 @@ const settle = page => page.waitForTimeout(400)
 
 const LOCALES = {
   zh: { config: 'zh-CN', title: '有 AI 生成记录读不出', unit: ' 条', confirm: '知道了', spine: '创作流程',
-    open: page => stage.openFromLibrary(page, STAGE_SAMPLE.name) },
+    open: async page => {
+      await stage.cover(page, STAGE_SAMPLE.name).click()
+      await stage.overview(page, STAGE_SAMPLE.name).getByRole('button', { name: `打开《${STAGE_SAMPLE.name}》` }).click()
+    } },
   en: { config: 'en-US', title: "Some AI generation records couldn't be read", unit: ' AI generation records', confirm: 'Got it', spine: 'Writing flow',
     open: page => stage.openFromLibraryEn(page, STAGE_SAMPLE.name) },
-  ja: { config: 'ja-JP', title: '読み取れない AI 生成記録があります', unit: ' 件', confirm: '了解', spine: 'Writing flow',
-    open: page => stage.openFromLibraryEn(page, STAGE_SAMPLE.name) },
+  ja: { config: 'ja-JP', title: '読み取れない AI 生成記録があります', unit: ' 件', confirm: '了解', spine: '執筆工程',
+    open: page => stage.openFromLibraryJa(page, STAGE_SAMPLE.name) },
 }
 
 const reportsCount = (text, locale, count) => new RegExp(`(?<!\\d)${count}${locale.unit}`, 'u').test(text)
@@ -34,13 +36,11 @@ const sealedCount = context => readDb(context, db =>
 
 const notice = (page, locale) => page.getByRole('dialog').filter({ hasText: locale.title })
 
-/** 驱动去掉了烟测打开的环境变量，渲染端也不恢复上次的作品，冷启动应当总停在书房。 */
 async function landing(page) {
   await stage.spine(page).or(page.locator('.stage-library')).first().waitFor({ state: 'visible', timeout: 30_000 })
   return await stage.spine(page).isVisible() ? 'work' : 'library'
 }
 
-/** 驱动的冷启动按中文书房判断就绪：先以中文重启，再写回目标语言并 reload。 */
 async function restartIn(context, locale, beforeLaunch) {
   assert.equal((await context.invoke(context.page, 'config:set', { locale: 'zh-CN' })).success, true)
   await context.restart({ beforeLaunch })
@@ -49,18 +49,25 @@ async function restartIn(context, locale, beforeLaunch) {
   if (locale.config === 'zh-CN') return landed
   assert.equal((await context.invoke(context.page, 'config:set', { locale: locale.config })).success, true)
   await context.reload()
-  await context.page.getByRole('list', { name: 'Recent books' }).waitFor({ state: 'visible' })
+  await context.page.getByRole('list', { name: /^(Recent books|最近の作品)$/u }).waitFor({ state: 'visible' })
   return landed
 }
 
-/** 下一次 fs:list-dir 失败一次，打开作品时就会弹「部分数据加载失败」。 */
-async function failNextFileTree(app) {
+async function failRecentListAfterNextOpen(app) {
   await app.evaluate(({ ipcMain }) => {
     const handlers = ipcMain._invokeHandlers
-    const original = handlers.get('fs:list-dir')
-    handlers.set('fs:list-dir', async () => {
-      handlers.set('fs:list-dir', original)
-      throw new Error('sealed702 合成：文件树读不出')
+    const open = handlers.get('project:open')
+    const recent = handlers.get('project:recent-list')
+    let opened = false
+    handlers.set('project:open', async (...args) => {
+      handlers.set('project:open', open)
+      opened = true
+      return open(...args)
+    })
+    handlers.set('project:recent-list', async (...args) => {
+      if (!opened) return recent(...args)
+      handlers.set('project:recent-list', recent)
+      throw new Error('sealed702 合成：最近作品读不出')
     })
   })
 }
@@ -73,7 +80,6 @@ const promptsRendered = page => page.waitForFunction(() => [...document.querySel
 const layerOf = dialog => dialog.evaluateHandle(element => element.closest('.pi-prompt-layer'))
 const detached = (page, layer) => page.waitForFunction(element => !element.isConnected, layer, { timeout: 30_000 })
 
-/** 报错框那层移走和下一个提示的挂载点挂上在同一个任务里，但对话框由 React 稍后渲染，所以还要等各层渲染完再数。 */
 async function acknowledgeLoadError(page, loadError) {
   const layer = await layerOf(loadError)
   await loadError.getByRole('button').click()
@@ -116,13 +122,12 @@ async function pickWithCtrlO(context, projectPath) {
   await context.page.keyboard.press('ControlOrMeta+O')
 }
 
-/** 提示框开着时外壳被标 aria-hidden，按角色找不到作品菜单，按 aria-label 找。 */
 const bookMenu = (page, name) => stage.root(page).locator(`[aria-label="《${name}》作品菜单"]`)
 const otherBookMenu = page => bookMenu(page, '雾岛')
 
 async function reopenFencedByLoadError(context, locale) {
   const { page } = context
-  await failNextFileTree(context.app)
+  await failRecentListAfterNextOpen(context.app)
   await locale.open(page)
   const loadError = page.getByRole('alertdialog')
   await loadError.waitFor({ state: 'visible', timeout: 30_000 })
@@ -132,7 +137,7 @@ async function reopenFencedByLoadError(context, locale) {
 
 function scenario(key) {
   const locale = LOCALES[key]
-  return { model: true, shell: 'stage', run: async context => {
+  return { model: true, run: async context => {
     await seedStageSample(context)
     const landings = [await restartIn(context, locale, () => damageTwoRoots(context))]
     let page = context.page
@@ -161,17 +166,19 @@ function scenario(key) {
   } }
 }
 
-const afterLoadError = { model: true, shell: 'stage', run: async context => {
+const afterLoadError = { model: true, run: async context => {
   await seedStageSample(context)
   const landed = await restartIn(context, LOCALES.zh, () => damageTwoRoots(context))
   const { page } = context
-  await failNextFileTree(context.app)
+  await failRecentListAfterNextOpen(context.app)
 
   await LOCALES.zh.open(page)
   const loadError = page.getByRole('alertdialog').filter({ hasText: '项目已打开，部分数据加载失败' })
   await loadError.waitFor({ state: 'visible', timeout: 30_000 })
   const measured = { landed, loadError: await loadError.innerText(), promptLayersWhileErrorOpen: await promptLayers(page) }
-  assert.match(measured.loadError, /文件树读不出/u)
+  assert.match(measured.loadError, /项目已打开，部分数据加载失败/u)
+  assert.match(measured.loadError, /出了意外问题，暂时说不清原因。请再试一次。/u)
+  assert.doesNotMatch(measured.loadError, /最近作品读不出/u)
   assert.equal(measured.promptLayersWhileErrorOpen, 1, '报错框开着时只有它一层，封存提示没挂上')
   await settle(page)
   await context.shoot('sealed702-order-1-load-error')
@@ -192,12 +199,12 @@ const afterLoadError = { model: true, shell: 'stage', run: async context => {
   return measured
 } }
 
-const switchBeforeAcknowledging = { model: true, shell: 'stage', run: async context => {
+const switchBeforeAcknowledging = { model: true, run: async context => {
   await seedStageSample(context)
   const otherPath = await createOtherBook(context)
   const landed = await restartIn(context, LOCALES.zh, () => damageTwoRoots(context))
   const { page } = context
-  await failNextFileTree(context.app)
+  await failRecentListAfterNextOpen(context.app)
 
   await LOCALES.zh.open(page)
   const loadError = page.getByRole('alertdialog').filter({ hasText: '项目已打开，部分数据加载失败' })
@@ -224,12 +231,12 @@ const switchBeforeAcknowledging = { model: true, shell: 'stage', run: async cont
   return measured
 } }
 
-const switchStillOpening = { model: true, shell: 'stage', run: async context => {
+const switchStillOpening = { model: true, run: async context => {
   await seedStageSample(context)
   const otherPath = await createOtherBook(context)
   const landed = await restartIn(context, LOCALES.zh, () => damageTwoRoots(context))
   const { page } = context
-  await failNextFileTree(context.app)
+  await failRecentListAfterNextOpen(context.app)
 
   await LOCALES.zh.open(page)
   const loadError = page.getByRole('alertdialog').filter({ hasText: '项目已打开，部分数据加载失败' })

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { setActiveProjectSessionContext } from '../../../shared/project-session-context'
 import { refreshChapterFacts } from '../chapter-facts'
-import type { DraftMeta } from '../../../services/draft-index'
+import type { DraftMeta } from '../../../../electron/repositories/draft-repository'
 import { chapterPhase, deriveChapters, deriveStages, focusChapter, landingStage, type ChapterFacts, type WorkFacts } from '../stage-progress'
 import { useStageStore } from '../stage-store'
 
@@ -13,7 +13,6 @@ const db = vi.hoisted(() => ({
   draft: { id: 7, chapterNumber: 3, version: 1, status: 'draft', content: '雨从傍晚开始就没有停过。' },
   revisions: [] as FakeRevision[],
   reviews: [] as FakeReview[],
-  /** 下一次读修稿列表先按当时的记录取好，等它放行才返回。 */
   hold: null as Promise<void> | null,
 }))
 
@@ -47,7 +46,6 @@ vi.mock('../../../services/ipc-client', () => ({
 
 const SESSION = { projectId: 'p', leaseId: 'lease', projectPath: 'C:\\novels\\p' }
 
-/** 按数据库里的记录读出这一稿的 facts，再按稿状态判断它走到哪一步，与流程脊、单章视图同一条路径。 */
 async function phaseOf(status: 'draft' | 'reviewed' | 'revised') {
   db.draft.status = status
   await refreshChapterFacts([{ id: db.draft.id }], SESSION)
@@ -141,8 +139,11 @@ describe('一稿走到哪一步（chapter-facts 读记录，chapterPhase 判断�
 })
 
 describe('打开作品的落点不等审稿与修稿记录：落到哪个阶段、哪一章、正文进度只看章是否待写或定稿', () => {
-  const draft = (id: number, chapterNumber: number, status: DraftMeta['status']): DraftMeta => ({ id, chapterNumber, version: 1, status,
-    createdAt: '2026-10-13 20:00:00', updatedAt: '2026-10-13 20:00:00', source: 'write', filePath: `ai-novel://draft/${id}`, fileName: 'draft_v1.md' })
+  const draft = (id: number, chapterNumber: number, status: DraftMeta['status']): DraftMeta => ({
+    id, chapterNumber, version: 1, status, contentId: id, wordCount: 1,
+    sourceDependencies: [], dependenciesStale: false, finalizationId: null,
+    createdAt: '2026-10-13 20:00:00', updatedAt: '2026-10-13 20:00:00', source: 'write',
+  })
   const reviewed: ChapterFacts = { mergeable: [], stale: [], latestReview: { createdAt: '2026-10-13 20:00:01', cycleStatus: 'not-generated' }, lastMergedAt: null }
   const merge: ChapterFacts = { ...reviewed, mergeable: [21] }
   const work = {
@@ -173,7 +174,21 @@ describe('打开作品的落点不等审稿与修稿记录：落到哪个阶段�
       return { landing: landingStage(stages), focus: focusChapter(chapters)?.number, manuscript: stages.at(-1)?.progress }
     }
     expect(open({ 1: emptyAfterFinal })).toEqual({ landing: 'manuscript', focus: 1, manuscript: { state: 'active', ratio: 0 } })
-    // 几章都在写时落在最后一章在写的：定稿后新建空草稿的章也算在写。
     expect(open({ 1: [draft(15, 1, 'draft')], 2: emptyAfterFinal.map(meta => ({ ...meta, chapterNumber: 2 })) }).focus).toBe(2)
+  })
+})
+
+describe('章列表的章名', () => {
+  const final: DraftMeta = {
+    id: 31, chapterNumber: 3, version: 1, status: 'finalized', contentId: 31, wordCount: 1,
+    sourceDependencies: [], dependenciesStale: false, finalizationId: 'f3', chapterTitle: '旧港',
+    createdAt: '2026-10-13 20:00:00', updatedAt: '2026-10-13 20:00:00', source: 'write',
+  }
+  it.each([
+    ['蓝图有章名，用蓝图的', [{ chapterNumber: 3, title: '雾钟' }], '雾钟'],
+    ['蓝图的章名清空了，不拿定稿时的旧名顶上', [{ chapterNumber: 3, title: '' }], ''],
+    ['没有蓝图，用定稿时的章名', [], '旧港'],
+  ])('%s', (_label, blueprints, title) => {
+    expect(deriveChapters({ blueprints, drafts: { 3: [final] }, runningChapters: new Set() })[0].title).toBe(title)
   })
 })

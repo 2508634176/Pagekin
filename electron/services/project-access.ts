@@ -1,3 +1,4 @@
+import { ignoreFailureSync } from '../../src/shared/ignore-failure'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import { probeProjectSqlite } from './sqlite-project-migration'
@@ -20,7 +21,6 @@ interface ProjectManifest {
   createdAt: string
 }
 
-/** 所选目录缺少有效项目清单或可信旧版指纹。 */
 export class ProjectRootRequiredError extends Error {
   readonly code = PROJECT_ROOT_REQUIRED
 
@@ -30,10 +30,6 @@ export class ProjectRootRequiredError extends Error {
   }
 }
 
-/**
- * 请求携带的会话已被换开或重开的作品取代；属于预期竞态，不是故障。
- * 租约不符、声称的项目根不符、主进程当前数据库不符分开记码，便于反馈定位；界面按同一种情况说明。
- */
 export type ProjectSessionStaleCode =
   | 'PROJECT_SESSION_STALE'
   | 'PROJECT_SESSION_ROOT_MISMATCH'
@@ -68,10 +64,6 @@ export interface ProjectSessionLease extends TrustedProject {
   leaseId: string
 }
 
-/**
- * Renderer-visible portion of a lease. #21 can pass this through additional
- * project-level IPC channels without exposing the canonical root as authority.
- */
 export interface ProjectSessionCredential {
   projectId: string
   leaseId: string
@@ -129,11 +121,8 @@ export class ProjectAccessService {
     const configuredHome = options.homePath ?? os.homedir()
     this.homePath = path.resolve(configuredHome)
     if (fs.existsSync(configuredHome)) {
-      try {
-        this.homePath = path.normalize(fs.realpathSync.native(configuredHome))
-      } catch {
-        // 受限运行环境可能不允许解析主目录；项目根 probe 仍必须 realpath。
-      }
+      this.homePath = ignoreFailureSync(`Failed to resolve home directory ${configuredHome}`, () =>
+        path.normalize(fs.realpathSync.native(configuredHome))) ?? this.homePath
     }
     this.newLeaseId = options.newLeaseId ?? randomUUID
     this.storagePreflightOptions = {
@@ -221,7 +210,6 @@ export class ProjectAccessService {
   }
 
   adoptLegacyProject(project: ProjectProbe): TrustedProject {
-    // Compatibility entry point: adoption no longer writes a manifest during open.
     const current = this.probeExistingProject(project.rootPath)
     if (current.kind === 'manifest' && current.storageFormat === 'canonical') return current
     throw new Error('PROJECT_MIGRATION_NOT_QUALIFIED')
@@ -236,11 +224,6 @@ export class ProjectAccessService {
     return lease
   }
 
-  /**
-   * Capture the main-process lease currently trusted for a rollback boundary.
-   * The caller receives a frozen copy so it cannot mutate the authority kept
-   * by this service; it must still call assertCurrentSession before using it.
-   */
   captureCurrentSession(): ProjectSessionLease | null {
     const active = this.activeSession
     return active ? Object.freeze({ ...active }) : null
@@ -267,10 +250,6 @@ export class ProjectAccessService {
     return active
   }
 
-  /**
-   * 验证 IPC 携带的完整项目会话上下文：租约、声称的项目根和主进程当前数据库
-   * 必须全部指向同一个 canonical root。路径从不单独构成授权。
-   */
   assertCurrentProjectContext(
     context: ProjectSessionContext | undefined,
     currentProjectPath: string | null,
@@ -339,7 +318,6 @@ export class ProjectAccessService {
     if (!fs.existsSync(databasePath) || !fs.statSync(databasePath).isFile()) return false
     try {
       if (!isContainedPath(rootPath, fs.realpathSync.native(databasePath))) return false
-      // The central probe opens an isolated physical copy, never the source WAL/SHM.
       probeProjectSqlite({ databasePath })
       return true
     } catch {
@@ -374,5 +352,4 @@ export class ProjectAccessService {
   }
 }
 
-/** 主进程唯一租约登记处；后续业务 IPC 通过 assertCurrentSession 逐步迁移。 */
 export const projectAccess = new ProjectAccessService()

@@ -164,7 +164,6 @@ describe('FinalizationRepository transaction seam', () => {
       content: 'Finalized snapshot shown to the user',
       contentHash: hash('Finalized snapshot shown to the user'),
       contentRevision: 8,
-      // 第二次调用在物理文件已经出现时可能计算出不同的碰撞候选；不能因此破坏幂等。
       targetFileName: '第1章 第一章 (retry).txt',
     })
 

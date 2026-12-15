@@ -9,7 +9,6 @@ function crc32(bytes: Buffer): number {
   return (crc ^ 0xffffffff) >>> 0
 }
 
-/** Builds a tiny standards-compliant stored ZIP without coupling tests to the production ZIP reader. */
 export function storedZip(files: Record<string, string | Buffer>): Buffer {
   const localParts: Buffer[] = []
   const centralParts: Buffer[] = []

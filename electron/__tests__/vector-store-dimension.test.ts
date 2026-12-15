@@ -2,21 +2,24 @@ import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-pro
 import fs from 'node:fs'
 import path from 'node:path'
 import { Field, FixedSizeList as ArrowFixedSizeList, Float32, Int32, Schema as ArrowSchema, Utf8 } from 'apache-arrow'
-import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, assert, beforeAll, describe, expect, it, vi } from 'vitest'
 import {
   addChunks,
   closeConnection,
-  getChunksForBackfill,
   getConnection,
   getDocumentIntegrity,
   getEmbeddingSpaces,
   listDocuments,
   getStats,
+  planEmbeddingRebuild,
+  rebuildPlannedEmbeddingSpace,
   removeDocument,
   search,
-  updateChunkVectors,
+  type KnownEmbeddingSpace,
 } from '../vector-store'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
+
+const TEST_SPACE = { modelFingerprint: 'test/embedding' }
 
 type VectorConnection = Awaited<ReturnType<typeof getConnection>>
 
@@ -24,6 +27,19 @@ beforeAll(() => { fs.mkdirSync(path.join(process.cwd(), '.runtime', '.cache'), {
 
 function embeddingTableNames(tableNames: readonly string[]): string[] {
   return tableNames.filter(tableName => tableName.startsWith('chunks__space_')).sort()
+}
+
+async function rebuildWithVector(projectPath: string, identity: KnownEmbeddingSpace, vector: number[]) {
+  const planned = await planEmbeddingRebuild(projectPath, identity, vector)
+  assert(planned.success)
+  const { plan } = planned
+  expect(plan.mode).toBe('rebuild')
+  const result = await rebuildPlannedEmbeddingSpace(
+    projectPath,
+    plan,
+    plan.chunks.map(chunk => ({ id: chunk.id, vector })),
+  )
+  return { plan, result }
 }
 
 function failCreateTableAfterSuccess(
@@ -86,7 +102,7 @@ describe('知识库向量维度', () => {
       'document-1',
       'chapter.txt',
       ['第一章正文'],
-      [Array.from({ length: 768 }, (_, index) => index / 768)],
+      { vectors: [Array.from({ length: 768 }, (_, index) => index / 768)], embeddingSpace: TEST_SPACE },
     )
 
     expect(result).toEqual({
@@ -105,7 +121,7 @@ describe('知识库向量维度', () => {
       'document-control',
       'control.txt',
       ['控制组正文'],
-      [Array.from({ length: 2048 }, (_, index) => index / 2048)],
+      { vectors: [Array.from({ length: 2048 }, (_, index) => index / 2048)], embeddingSpace: TEST_SPACE },
     )
 
     expect(result).toEqual({
@@ -126,12 +142,9 @@ describe('知识库向量维度', () => {
       `document-${dimension}`,
       `${dimension}.txt`,
       [`${dimension} 维正文`],
-      [vector],
-      undefined,
-      undefined,
-      space,
+      { vectors: [vector], embeddingSpace: space },
     )).toEqual({ success: true, chunkCount: 1 })
-    await expect(search(projectPath, `${dimension} 维`, vector, 5, space)).resolves.toEqual([
+    await expect(search(projectPath, `${dimension} 维`, { queryVector: vector, embeddingSpace: space }, 5)).resolves.toEqual([
       expect.objectContaining({ fileName: `${dimension}.txt` }),
     ])
     await expect(getEmbeddingSpaces(projectPath)).resolves.toMatchObject({
@@ -223,10 +236,7 @@ describe('知识库向量维度', () => {
       'seed-document',
       'seed.txt',
       ['seed'],
-      [vector],
-      undefined,
-      undefined,
-      space,
+      { vectors: [vector], embeddingSpace: space },
     )).resolves.toEqual({ success: true, chunkCount: 1 })
 
     const db = await getConnection(projectPath)
@@ -275,10 +285,7 @@ describe('知识库向量维度', () => {
       'indexed-document',
       'indexed.txt',
       ['first', 'second'],
-      [vector, vector],
-      undefined,
-      undefined,
-      space,
+      { vectors: [vector, vector], embeddingSpace: space },
     )).resolves.toEqual({ success: true, chunkCount: 2 })
 
     const db = await getConnection(projectPath)
@@ -315,10 +322,7 @@ describe('知识库向量维度', () => {
       'postcondition-document',
       'postcondition.txt',
       ['must be removed everywhere'],
-      [vector],
-      undefined,
-      undefined,
-      space,
+      { vectors: [vector], embeddingSpace: space },
     )).resolves.toEqual({ success: true, chunkCount: 1 })
 
     const db = await getConnection(projectPath)
@@ -359,17 +363,10 @@ describe('知识库向量维度', () => {
       'multi-generation-document',
       'multi-generation.txt',
       ['first', 'second'],
-      [oldVector, oldVector],
-      undefined,
-      undefined,
-      oldIdentity,
+      { vectors: [oldVector, oldVector], embeddingSpace: oldIdentity },
     )).resolves.toEqual({ success: true, chunkCount: 2 })
-    const candidates = await getChunksForBackfill(projectPath, 10, nextIdentity)
-    await expect(updateChunkVectors(
-      projectPath,
-      candidates.map(candidate => ({ id: candidate.id, vector: nextVector })),
-      nextIdentity,
-    )).resolves.toEqual({ success: true, count: 2 })
+    const { result } = await rebuildWithVector(projectPath, nextIdentity, nextVector)
+    expect(result).toEqual({ success: true, count: 2 })
 
     const db = await getConnection(projectPath)
     const registry = await getEmbeddingSpaces(projectPath)
@@ -445,7 +442,7 @@ describe('知识库向量维度', () => {
         status: 'active',
       })],
     })
-    await expect(search(projectPath, '旧知识库', legacyVector)).resolves.toEqual([
+    await expect(search(projectPath, '旧知识库')).resolves.toEqual([
       expect.objectContaining({ fileName: 'legacy.txt', text: '旧知识库正文' }),
     ])
     await expect(listDocuments(projectPath)).resolves.toEqual([
@@ -477,7 +474,7 @@ describe('知识库向量维度', () => {
       'invalid-document',
       'invalid.txt',
       ['第一块', '第二块'],
-      invalidVectors as unknown as number[][],
+      { vectors: invalidVectors as unknown as number[][], embeddingSpace: TEST_SPACE },
     )
 
     expect(invalid.success).toBe(false)
@@ -488,7 +485,7 @@ describe('知识库向量维度', () => {
       'valid-document',
       'valid.txt',
       ['合法向量'],
-      [Array.from({ length: 768 }, (_, index) => index / 768)],
+      { vectors: [Array.from({ length: 768 }, (_, index) => index / 768)], embeddingSpace: TEST_SPACE },
     )
 
     expect(valid).toEqual({ success: true, chunkCount: 1 })
@@ -508,10 +505,7 @@ describe('知识库向量维度', () => {
       'old-document',
       'old.txt',
       ['旧代际正文'],
-      [oldVector],
-      undefined,
-      undefined,
-      oldSpace,
+      { vectors: [oldVector], embeddingSpace: oldSpace },
     )).toEqual({ success: true, chunkCount: 1 })
 
     const beforeRegistry = await getEmbeddingSpaces(projectPath)
@@ -524,10 +518,7 @@ describe('知识库向量维度', () => {
       'new-document',
       'new.txt',
       ['新代际正文'],
-      [newVector],
-      undefined,
-      undefined,
-      newSpace,
+      { vectors: [newVector], embeddingSpace: newSpace },
     )
 
     expect(mismatch).toMatchObject({ success: false, chunkCount: 0, error: 'EMBEDDING_SPACE_REINDEX_REQUIRED' })
@@ -538,7 +529,7 @@ describe('知识库向量维度', () => {
     expect(await db.tableNames()).toEqual(beforeTableNames)
     expect(await (await db.openTable('chunks')).countRows()).toBe(beforeChunkCount)
 
-    await expect(search(projectPath, '旧代际', oldVector, 5, oldSpace)).resolves.toEqual([
+    await expect(search(projectPath, '旧代际', { queryVector: oldVector, embeddingSpace: oldSpace }, 5)).resolves.toEqual([
       expect.objectContaining({ fileName: 'old.txt' }),
     ])
   })
@@ -555,10 +546,7 @@ describe('知识库向量维度', () => {
       'model-a-document',
       'model-a.txt',
       ['模型 A 正文'],
-      [vector],
-      undefined,
-      undefined,
-      oldSpace,
+      { vectors: [vector], embeddingSpace: oldSpace },
     )).toEqual({ success: true, chunkCount: 1 })
     const before = await getEmbeddingSpaces(projectPath)
 
@@ -567,13 +555,10 @@ describe('知识库向量维度', () => {
       'model-b-document',
       'model-b.txt',
       ['模型 B 正文'],
-      [vector],
-      undefined,
-      undefined,
-      newSpace,
+      { vectors: [vector], embeddingSpace: newSpace },
     )).resolves.toMatchObject({ success: false, error: 'EMBEDDING_SPACE_REINDEX_REQUIRED' })
     expect(await getEmbeddingSpaces(projectPath)).toEqual(before)
-    await expect(search(projectPath, '模型 A', vector, 5, oldSpace)).resolves.toEqual([
+    await expect(search(projectPath, '模型 A', { queryVector: vector, embeddingSpace: oldSpace }, 5)).resolves.toEqual([
       expect.objectContaining({ fileName: 'model-a.txt' }),
     ])
   })
@@ -591,21 +576,14 @@ describe('知识库向量维度', () => {
       'document',
       'chapter.txt',
       ['第一块正文', '第二块正文'],
-      [oldVector, oldVector],
-      undefined,
-      undefined,
-      oldSpace,
+      { vectors: [oldVector, oldVector], embeddingSpace: oldSpace },
     )).toEqual({ success: true, chunkCount: 2 })
 
     const before = await getEmbeddingSpaces(projectPath)
-    const candidates = await getChunksForBackfill(projectPath, 10, rebuiltSpace)
-    expect(candidates).toHaveLength(2)
     const rebuiltVector = Array.from({ length: 1024 }, (_, index) => index / 1024)
-    expect(await updateChunkVectors(
-      projectPath,
-      candidates.map(candidate => ({ id: candidate.id, vector: rebuiltVector })),
-      rebuiltSpace,
-    )).toEqual({ success: true, count: 2 })
+    const { plan, result } = await rebuildWithVector(projectPath, rebuiltSpace, rebuiltVector)
+    expect(plan.chunks).toHaveLength(2)
+    expect(result).toEqual({ success: true, count: 2 })
 
     const after = await getEmbeddingSpaces(projectPath)
     const oldGeneration = after.spaces.find(space => space.generation === before.activeGeneration)!
@@ -616,7 +594,7 @@ describe('知识库向量维度', () => {
     expect(await (await getConnection(projectPath)).tableNames()).toEqual(expect.arrayContaining([
       'chunks', oldGeneration.tableName, activeGeneration.tableName,
     ]))
-    await expect(search(projectPath, '第一块', rebuiltVector, 5, rebuiltSpace)).resolves.toEqual(expect.arrayContaining([
+    await expect(search(projectPath, '第一块', { queryVector: rebuiltVector, embeddingSpace: rebuiltSpace }, 5)).resolves.toEqual(expect.arrayContaining([
       expect.objectContaining({ fileName: 'chapter.txt', text: '第一块正文' }),
     ]))
   })
@@ -634,10 +612,7 @@ describe('知识库向量维度', () => {
       'old-document',
       'old.txt',
       ['旧空间正文'],
-      [oldVector],
-      undefined,
-      undefined,
-      oldSpace,
+      { vectors: [oldVector], embeddingSpace: oldSpace },
     )).toEqual({ success: true, chunkCount: 1 })
 
     const db = await getConnection(projectPath)
@@ -686,9 +661,10 @@ describe('知识库向量维度', () => {
       spaces: [...before.spaces, candidate],
     }, null, 2)}\n`, 'utf8')
 
-    const canonicalId = (canonicalRows[0] as { id: string }).id
-    await expect(updateChunkVectors(projectPath, [{ id: canonicalId, vector: candidateVector }], candidateIdentity))
-      .resolves.toEqual({ success: true, count: 1 })
+    await expect(addChunks(projectPath, 'new-document', 'new.txt', ['新正文'], {
+      vectors: [candidateVector],
+      embeddingSpace: candidateIdentity,
+    })).resolves.toEqual({ success: true, chunkCount: 1 })
 
     const after = await getEmbeddingSpaces(projectPath)
     expect(after.activeGeneration).toBe(before.activeGeneration)
@@ -707,10 +683,7 @@ describe('知识库向量维度', () => {
       'old-document',
       'old.txt',
       ['旧正文'],
-      [vector],
-      undefined,
-      undefined,
-      space,
+      { vectors: [vector], embeddingSpace: space },
     )).toEqual({ success: true, chunkCount: 1 })
 
     const db = await getConnection(projectPath)
@@ -733,11 +706,8 @@ describe('知识库向量维度', () => {
       'new-document',
       'new.txt',
       ['不得遗留的新正文'],
-      [vector],
-      undefined,
-      undefined,
-      space,
-    )).resolves.toMatchObject({ success: false, chunkCount: 0, error: expect.stringContaining('injected catalog switch failure') })
+      { vectors: [vector], embeddingSpace: space },
+    )).resolves.toMatchObject({ success: false, chunkCount: 0, error: 'KNOWLEDGE_BASE_OPERATION_FAILED' })
     vi.restoreAllMocks()
 
     expect(await getEmbeddingSpaces(projectPath)).toEqual(beforeRegistry)
@@ -745,7 +715,7 @@ describe('知识库向量维度', () => {
     expect(await (await db.openTable('chunks')).countRows()).toBe(beforeCanonicalRows)
     expect(await (await db.openTable('documents')).countRows()).toBe(beforeDocumentRows)
     expect(await (await db.openTable(activeTable)).countRows()).toBe(beforeVectorRows)
-    await expect(search(projectPath, '旧正文', vector, 5, space)).resolves.toEqual([
+    await expect(search(projectPath, '旧正文', { queryVector: vector, embeddingSpace: space }, 5)).resolves.toEqual([
       expect.objectContaining({ fileName: 'old.txt', text: '旧正文' }),
     ])
   })
@@ -768,10 +738,7 @@ describe('知识库向量维度', () => {
       'failed-document',
       'failed.txt',
       ['不得残留的首次导入'],
-      [vector],
-      undefined,
-      undefined,
-      space,
+      { vectors: [vector], embeddingSpace: space },
     )).resolves.toMatchObject({ success: false, chunkCount: 0 })
     vi.restoreAllMocks()
 
@@ -790,10 +757,7 @@ describe('知识库向量维度', () => {
       'successful-document',
       'successful.txt',
       ['重试成功正文'],
-      [vector],
-      undefined,
-      undefined,
-      space,
+      { vectors: [vector], embeddingSpace: space },
     )).resolves.toEqual({ success: true, chunkCount: 1 })
     await expect(getEmbeddingSpaces(projectPath)).resolves.toMatchObject({
       activeGeneration: 1,
@@ -815,14 +779,11 @@ describe('知识库向量维度', () => {
       'failed-document',
       'failed.txt',
       ['不得留下孤儿代际'],
-      [vector],
-      undefined,
-      undefined,
-      space,
+      { vectors: [vector], embeddingSpace: space },
     )).resolves.toMatchObject({
       success: false,
       chunkCount: 0,
-      error: expect.stringContaining('createTable internal failure'),
+      error: 'KNOWLEDGE_BASE_OPERATION_FAILED',
     })
     vi.restoreAllMocks()
 
@@ -832,10 +793,7 @@ describe('知识库向量维度', () => {
       'successful-document',
       'successful.txt',
       ['重试成功正文'],
-      [vector],
-      undefined,
-      undefined,
-      space,
+      { vectors: [vector], embeddingSpace: space },
     )).resolves.toEqual({ success: true, chunkCount: 1 })
     expect((await getEmbeddingSpaces(projectPath)).spaces).toEqual([
       expect.objectContaining({ generation: 1, tableName: 'chunks__space_1', status: 'active' }),
@@ -855,10 +813,7 @@ describe('知识库向量维度', () => {
       'document',
       'document.txt',
       ['空孤儿目录后的成功正文'],
-      [vector],
-      undefined,
-      undefined,
-      { modelFingerprint: 'test/empty-orphan', distanceMetric: 'l2' },
+      { vectors: [vector], embeddingSpace: { modelFingerprint: 'test/empty-orphan', distanceMetric: 'l2' } },
     )).resolves.toEqual({ success: true, chunkCount: 1 })
 
     expect((await getEmbeddingSpaces(projectPath)).spaces).toEqual([
@@ -882,10 +837,7 @@ describe('知识库向量维度', () => {
         `document-${attempt}`,
         `document-${attempt}.txt`,
         [`不得覆盖的正文 ${attempt}`],
-        [vector],
-        undefined,
-        undefined,
-        { modelFingerprint: 'test/foreign-orphan', distanceMetric: 'l2' },
+        { vectors: [vector], embeddingSpace: { modelFingerprint: 'test/foreign-orphan', distanceMetric: 'l2' } },
       )).resolves.toMatchObject({
         success: false,
         chunkCount: 0,
@@ -894,9 +846,6 @@ describe('知识库向量维度', () => {
     }
 
     expect(fs.readFileSync(markerPath, 'utf8')).toBe('must-not-delete')
-    // LanceDB enumerates any `*.lance` directory as a table name even when it
-    // is not a valid table. The important invariant is that the foreign
-    // directory remains untouched and no new generation is allocated.
     expect(embeddingTableNames(await (await getConnection(projectPath)).tableNames())).toEqual(['chunks__space_1'])
     expect(fs.existsSync(path.join(projectPath, '.ai-novel', 'lancedb', 'chunks__space_2.lance'))).toBe(false)
   })
@@ -921,11 +870,8 @@ describe('知识库向量维度', () => {
         `failed-document-${attempt}`,
         `failed-${attempt}.txt`,
         [`失败正文 ${attempt}`],
-        [vector],
-        undefined,
-        undefined,
-        space,
-      )).resolves.toMatchObject({ success: false, chunkCount: 0, error: expect.stringContaining('registry persistence failure') })
+        { vectors: [vector], embeddingSpace: space },
+      )).resolves.toMatchObject({ success: false, chunkCount: 0, error: 'KNOWLEDGE_BASE_OPERATION_FAILED' })
       const tableNames = await db.tableNames()
       expect(embeddingTableNames(tableNames)).toEqual([])
       expect(await (await db.openTable('documents')).countRows()).toBe(0)
@@ -944,15 +890,12 @@ describe('知识库向量维度', () => {
       'successful-document',
       'successful.txt',
       ['最终重试正文'],
-      [vector],
-      undefined,
-      undefined,
-      space,
+      { vectors: [vector], embeddingSpace: space },
     )).resolves.toEqual({ success: true, chunkCount: 1 })
     expect((await getEmbeddingSpaces(projectPath)).activeGeneration).toBe(1)
   })
 
-  it('updateChunkVectors 新代际 registry 写入重复失败时删除新表并保留旧 active', async () => {
+  it('显式重建新代际 registry 写入重复失败时删除新表并保留旧 active', async () => {
     const projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), 'ai-novel-vector-orphan-update-registry-'))
     projects.push(projectPath)
     prepareCanonicalStorageFixture(projectPath)
@@ -965,10 +908,7 @@ describe('知识库向量维度', () => {
       'document',
       'document.txt',
       ['需要回填的正文'],
-      [oldVector],
-      undefined,
-      undefined,
-      oldSpace,
+      { vectors: [oldVector], embeddingSpace: oldSpace },
     )).toEqual({ success: true, chunkCount: 1 })
 
     const db = await getConnection(projectPath)
@@ -977,7 +917,6 @@ describe('知识库向量维度', () => {
     const oldActive = beforeRegistry.spaces.find(space => space.generation === beforeRegistry.activeGeneration)!
     const oldVectorRows = await (await db.openTable(oldActive.tableName)).countRows()
     const canonicalRows = await (await db.openTable('chunks')).query().toArray()
-    const canonicalId = (canonicalRows[0] as { id: string }).id
     const createTableSpy = vi.spyOn(db, 'createTable')
     const originalRename = fs.renameSync
     vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
@@ -986,8 +925,8 @@ describe('知识库向量维度', () => {
     })
 
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      await expect(updateChunkVectors(projectPath, [{ id: canonicalId, vector: newVector }], newSpace))
-        .resolves.toMatchObject({ success: false, count: 0, error: expect.stringContaining('update registry failure') })
+      const { result: failed } = await rebuildWithVector(projectPath, newSpace, newVector)
+      expect(failed).toMatchObject({ success: false, count: 0, error: 'KNOWLEDGE_BASE_OPERATION_FAILED' })
       expect((await db.tableNames()).slice().sort()).toEqual(beforeTables)
       expect(await getEmbeddingSpaces(projectPath)).toEqual(beforeRegistry)
       expect(await (await db.openTable(oldActive.tableName)).countRows()).toBe(oldVectorRows)
@@ -1000,8 +939,8 @@ describe('知识库向量维度', () => {
       .toEqual(['chunks__space_2', 'chunks__space_2'])
     vi.restoreAllMocks()
 
-    await expect(updateChunkVectors(projectPath, [{ id: canonicalId, vector: newVector }], newSpace))
-      .resolves.toEqual({ success: true, count: 1 })
+    const { result: recovered } = await rebuildWithVector(projectPath, newSpace, newVector)
+    expect(recovered).toEqual({ success: true, count: 1 })
     await expect(getEmbeddingSpaces(projectPath)).resolves.toMatchObject({
       activeGeneration: 2,
       spaces: expect.arrayContaining([
@@ -1011,7 +950,7 @@ describe('知识库向量维度', () => {
     })
   })
 
-  it('updateChunkVectors 最终验证失败时删除本次新表且重试仍使用同一 generation', async () => {
+  it('显式重建最终验证失败时删除本次新表且重试仍使用同一 generation', async () => {
     const projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), 'ai-novel-vector-orphan-update-verify-'))
     projects.push(projectPath)
     prepareCanonicalStorageFixture(projectPath)
@@ -1024,109 +963,22 @@ describe('知识库向量维度', () => {
       'document',
       'document.txt',
       ['验证失败正文'],
-      [oldVector],
-      undefined,
-      undefined,
-      oldSpace,
+      { vectors: [oldVector], embeddingSpace: oldSpace },
     )).toEqual({ success: true, chunkCount: 1 })
 
     const db = await getConnection(projectPath)
     const beforeRegistry = await getEmbeddingSpaces(projectPath)
     const beforeTables = (await db.tableNames()).slice().sort()
-    const canonicalId = ((await (await db.openTable('chunks')).query().select(['id']).toArray())[0] as { id: string }).id
     failNthTableOpen(db, 'chunks__space_2', 2, 'injected update final verification failure')
 
-    await expect(updateChunkVectors(projectPath, [{ id: canonicalId, vector: newVector }], newSpace))
-      .resolves.toMatchObject({ success: false, count: 0, error: expect.stringContaining('update final verification failure') })
+    const { result: failed } = await rebuildWithVector(projectPath, newSpace, newVector)
+    expect(failed).toMatchObject({ success: false, count: 0, error: 'KNOWLEDGE_BASE_OPERATION_FAILED' })
     vi.restoreAllMocks()
     expect((await db.tableNames()).slice().sort()).toEqual(beforeTables)
     expect(await getEmbeddingSpaces(projectPath)).toEqual(beforeRegistry)
 
-    await expect(updateChunkVectors(projectPath, [{ id: canonicalId, vector: newVector }], newSpace))
-      .resolves.toEqual({ success: true, count: 1 })
+    const { result: recovered } = await rebuildWithVector(projectPath, newSpace, newVector)
+    expect(recovered).toEqual({ success: true, count: 1 })
     expect((await getEmbeddingSpaces(projectPath)).activeGeneration).toBe(2)
-  })
-
-  it('updateChunkVectors 对预存 building 空间失败时只回滚本次行，不删除物理表或旧 active', async () => {
-    const projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), 'ai-novel-vector-orphan-update-existing-'))
-    projects.push(projectPath)
-    prepareCanonicalStorageFixture(projectPath)
-    const oldSpace = { modelFingerprint: 'test/orphan-existing-old', distanceMetric: 'l2' }
-    const candidateIdentity = { modelFingerprint: 'test/orphan-existing-candidate', distanceMetric: 'l2' }
-    const oldVector = Array.from({ length: 768 }, (_, index) => index / 768)
-    const candidateVector = Array.from({ length: 1024 }, (_, index) => index / 1024)
-    expect(await addChunks(
-      projectPath,
-      'document',
-      'document.txt',
-      ['第一块正文', '第二块正文'],
-      [oldVector, oldVector],
-      undefined,
-      undefined,
-      oldSpace,
-    )).toEqual({ success: true, chunkCount: 2 })
-
-    const db = await getConnection(projectPath)
-    const oldRegistry = await getEmbeddingSpaces(projectPath)
-    const canonicalRows = await (await db.openTable('chunks')).query().toArray()
-    const candidate = {
-      generation: 2,
-      tableName: 'chunks__space_2',
-      modelFingerprint: candidateIdentity.modelFingerprint,
-      vectorDimension: 1024,
-      distanceMetric: 'l2',
-      status: 'building' as const,
-      createdAt: new Date().toISOString(),
-    }
-    const candidateSchema = new ArrowSchema([
-      new Field('id', new Utf8()),
-      new Field('docId', new Utf8()),
-      new Field('fileName', new Utf8()),
-      new Field('chapterNumber', new Int32(), true),
-      new Field('chapterTitle', new Utf8(), true),
-      new Field('text', new Utf8()),
-      new Field('vector', new ArrowFixedSizeList(1024, new Field('item', new Float32())), false),
-      new Field('chunkIndex', new Int32()),
-      new Field('totalChunks', new Int32()),
-      new Field('importedAt', new Utf8()),
-      new Field('corpusKind', new Utf8()),
-    ])
-    await db.createTable(candidate.tableName, [{
-      ...(canonicalRows[0] as Record<string, unknown>),
-      vector: candidateVector,
-    }], { schema: candidateSchema })
-    const registryBeforeUpdate = {
-      ...oldRegistry,
-      spaces: [...oldRegistry.spaces, candidate],
-    }
-    fs.writeFileSync(
-      path.join(projectPath, '.ai-novel', 'embedding-spaces.json'),
-      `${JSON.stringify(registryBeforeUpdate, null, 2)}\n`,
-      'utf8',
-    )
-    const beforeTables = (await db.tableNames()).slice().sort()
-    const oldActive = oldRegistry.spaces.find(space => space.generation === oldRegistry.activeGeneration)!
-    const oldActiveRows = await (await db.openTable(oldActive.tableName)).countRows()
-    const missingId = (canonicalRows[1] as { id: string }).id
-    const originalRename = fs.renameSync
-    vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
-      if (String(to).endsWith('embedding-spaces.json')) throw new Error('injected existing-space registry failure')
-      return originalRename(from, to)
-    })
-
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      await expect(updateChunkVectors(projectPath, [{ id: missingId, vector: candidateVector }], candidateIdentity))
-        .resolves.toMatchObject({ success: false, count: 0, error: expect.stringContaining('existing-space registry failure') })
-      expect((await db.tableNames()).slice().sort()).toEqual(beforeTables)
-      expect(await (await db.openTable(candidate.tableName)).countRows()).toBe(1)
-      expect(await (await db.openTable(oldActive.tableName)).countRows()).toBe(oldActiveRows)
-      expect(await getEmbeddingSpaces(projectPath)).toEqual(registryBeforeUpdate)
-    }
-    vi.restoreAllMocks()
-
-    await expect(updateChunkVectors(projectPath, [{ id: missingId, vector: candidateVector }], candidateIdentity))
-      .resolves.toEqual({ success: true, count: 1 })
-    expect(await (await db.openTable(candidate.tableName)).countRows()).toBe(2)
-    expect((await getEmbeddingSpaces(projectPath)).activeGeneration).toBe(candidate.generation)
   })
 })

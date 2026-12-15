@@ -78,9 +78,9 @@ function writingLanguageSelect(): HTMLSelectElement {
 
 describe('project writing language', () => {
   it.each([
-    { interfaceLocale: 'en-US' },
-    { interfaceLocale: 'ja-JP' },
-  ] as const)('initializes a new project in English from the $interfaceLocale interface at creation time', async ({ interfaceLocale }) => {
+    { interfaceLocale: 'en-US', placeholder: 'e.g. The Night Train', choose: 'Choose', create: 'Create book' },
+    { interfaceLocale: 'ja-JP', placeholder: '例：雨の夜の列車', choose: '選択', create: '作品を作成' },
+  ] as const)('initializes a new project in English from the $interfaceLocale interface at creation time', async ({ interfaceLocale, placeholder, choose, create }) => {
     vi.spyOn(ipc, 'invoke').mockResolvedValueOnce({ grantId: 'parent-grant', displayName: 'novels' } as never)
     const createProject = vi.fn(async () => true)
     useLocaleStore.setState({ interfaceLocale, locale: 'en-US' })
@@ -89,9 +89,9 @@ describe('project writing language', () => {
     useLayoutStore.setState({ newProjectOpen: true })
     await mount(<NewWorkDialog />)
     await act(async () => {
-      await page.getByPlaceholder('e.g. The Night Train').fill('English novel')
-      await page.getByRole('button', { name: 'Choose', exact: true }).click()
-      await page.getByRole('button', { name: 'Create book' }).click()
+      await page.getByPlaceholder(placeholder).fill('English novel')
+      await page.getByRole('button', { name: choose, exact: true }).click()
+      await page.getByRole('button', { name: create }).click()
     })
 
     const expectedConfig: CreateProjectConfig = {

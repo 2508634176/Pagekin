@@ -1,11 +1,12 @@
 import { describe, expect, it, vi } from 'vitest'
 
+import { hashAuthorText } from '../../../shared/source-ref'
 import type { ModelProfile } from '../../../shared/ipc-channels'
 import {
   createGenerationHarness,
   type CompletionPort,
   type DefaultModelSnapshot,
-} from '../generation-harness'
+} from '../test-harness'
 
 function model(overrides: Partial<ModelProfile> = {}): ModelProfile {
   return {
@@ -286,7 +287,7 @@ describe('GenerationHarness', () => {
       maxRequestedOutputTokensPerAttempt: 4096,
     })
     expect(complete.mock.calls.map(([request]) => request.plan.maxOutputTokens)).toEqual([4096, 4096])
-    expect(session.budget.maxRequestedOutputTokensPerAttempt).toBe(4096)
+    expect(first.receipt.budget.maxRequestedOutputTokensPerAttempt).toBe(4096)
   })
 
   it('counts a known mixed-language sample as UTF-8 bytes and rejects it before a fake provider attempt', async () => {
@@ -656,6 +657,7 @@ describe('GenerationHarness', () => {
       code: 'PROVIDER_REQUEST_FAILED',
       receipt: {
         finishReason: 'error',
+        visibleArtifact: { artifactId: 'test-harness:1', attemptId: 'test-harness-attempt:1', revision: 0, textHash: await hashAuthorText('') },
         budget: {
           attempt: 1,
           requestedOutputTokens: 4096,
@@ -669,6 +671,9 @@ describe('GenerationHarness', () => {
     expect(String(failure)).not.toContain('test-only-key')
 
     const recovered = await session.complete(task())
+    expect(recovered.receipt.visibleArtifact).toEqual({
+      artifactId: 'test-harness:2', attemptId: 'test-harness-attempt:2', revision: 1, textHash: await hashAuthorText('complete'),
+    })
     expect(recovered.receipt.budget).toMatchObject({
       attempt: 2,
       requestedOutputTokens: 904,

@@ -7,27 +7,23 @@ import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
 import ExitGuardDialog from './ExitGuardDialog'
 
-/** 外壳渲染出错：已打开的页面与没保存的内容还在内存里，重试重新显示界面；关窗时退出确认照常问保存。 */
 function StageFallback({ retry }: { retry: () => void }) {
   const text = useLocaleStore(s => s.text)
   return (
     <main className="stage-fallback">
       <EmptyState
-        heading={text('创作流程界面出错了', 'The creative flow layout ran into a problem')}
+        heading={text('创作流程界面出错了', 'The creative flow layout ran into a problem', '執筆工程の画面でエラーが発生しました')}
         description={text(
           '已打开的页面和没保存的内容都还在。点重试重新显示界面；仍然出错就关闭窗口，关闭前会问你是否保存。',
           'Your open pages and unsaved changes are kept. Retry to show the layout again. If it keeps failing, close the window; you will be asked whether to save first.',
+          '開いていたページと未保存の内容は残っています。「再試行」で画面を開き直し、それでもエラーが出る場合はウィンドウを閉じてください（閉じる前に保存を確認します）。',
         )}
-        action={<Button variant="primary" onClick={retry}>{text('重试', 'Retry')}</Button>}
+        action={<Button variant="primary" onClick={retry}>{text('重试', 'Retry', '再試行')}</Button>}
       />
     </main>
   )
 }
 
-/**
- * 外壳的根：纸墨作用域、渲染出错兜底与退出确认。
- * 退出确认挂在外壳之外，外壳渲染出错后关窗仍能保存或放弃未保存的内容。
- */
 export default function StageRoot({ theme, exitGuard, children }: { theme: Theme; exitGuard: WindowCloseGuard; children: ReactNode }) {
   return (
     <div className="paper-ink stage-root" data-theme={theme}>

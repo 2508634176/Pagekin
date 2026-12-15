@@ -8,6 +8,7 @@ import '../../../../styles/paper-ink/index.css'
 import '../../stage.css'
 import { translate } from '../../../../i18n/core'
 import type { Locale } from '../../../../i18n/types'
+import { globalEventBus } from '../../../../shared/event-bus'
 import type { ProjectData } from '../../../../shared/ipc-channels'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import { saveDirtyEditorChangesForExit, useEditorStore } from '../../../../stores/editor-store'
@@ -43,7 +44,6 @@ const copies: Record<string, string> = {
   ch2: '林舟在抽屉底下翻出一张旧照片。',
 }
 
-// 应用切换界面语言时会改 <html lang>，按钮的字距跟着 :lang() 变；量宽度的用例要照样设，结束后还原。
 const PAGE_LANG = document.documentElement.lang
 let root: Root | undefined
 let host: HTMLDivElement | undefined
@@ -54,9 +54,7 @@ beforeEach(() => {
     if (channel === 'kb:list-documents') return [
       { id: 'station', fileName: '车站档案.md', importedAt: '', chunkCount: 3, filePath: 'knowledge-copy:station' },
       { id: 'people', fileName: '林舟人物小传.txt', importedAt: '', chunkCount: 2, filePath: 'knowledge-copy:people' },
-      // 定稿经 kb:import-text 收入，和导入资料一样有项目副本；只有定稿登记里的章号能把它认出来。
       { id: 'ch2', fileName: '第2章 母亲的旧照片.txt', importedAt: '', chunkCount: 4, filePath: 'knowledge-copy:ch2', finalizedChapter: 2 },
-      // 旧版导入、没有项目副本的资料。
       { id: 'legacy', fileName: '旧版地名表.txt', importedAt: '', chunkCount: 1, filePath: '' },
     ]
     if (channel === 'kb:stats') return { documentCount: 4, totalChunks: 9, vectorDimension: 0 }
@@ -136,14 +134,12 @@ async function renderPage() {
   await vi.waitFor(() => expect(button(/车站档案/)).toBeTruthy())
 }
 
-/** 页面上作者能读到的全部文字：正文、可访问名称、提示与占位。 */
 function visibleWords(): string {
   const attributes = [...document.querySelectorAll('[aria-label], [title], [placeholder]')]
     .flatMap(node => ['aria-label', 'title', 'placeholder'].map(name => node.getAttribute(name) ?? ''))
   return [document.body.textContent ?? '', ...attributes].join('\n')
 }
 
-/** 作者在页面与提示里读到的全部文字：每一步收一次页面，再加上弹过的提示。 */
 function wordCollector() {
   const toasts: string[] = []
   for (const kind of ['success', 'error', 'warning', 'info'] as const) {
@@ -210,7 +206,6 @@ describe('知识库', () => {
       expect(words.all()).not.toMatch(IMPLEMENTATION_TERMS)
     })
 
-    // 主进程只交错误码（#474 B3）：更新检索、保存副本与检查重建被拒时，提示按界面语言说明，不露码。
     const expectExplained = (message: string | undefined, zh: string, en: string) => {
       expect(message).toContain(say(zh, en))
       expect(message).not.toMatch(locale === 'en-US' ? /[A-Z]{3,}_|\p{Script=Han}/u : /[A-Z]{3,}_/u)
@@ -236,13 +231,12 @@ describe('知识库', () => {
       await type(await editorArea(), `${copies.station}站台已封闭。`)
       await click(say('保存副本', 'Save copy'))
       await vi.waitFor(() => expect(words.toasts).toHaveLength(2))
-      expectExplained(words.toasts[1], '请重新打开这份资料', 'Reopen the material')
+      expectExplained(words.toasts[1], '请重新打开再改', 'Reopen it, then edit.')
     })
 
     it.each([
-      [{ success: false, processed: 0, failed: 0, error: 'EMBEDDING_SPACE_REGISTRY_INVALID' }, '检索索引记录已损坏', 'search index records of this book are damaged'],
-      // 旧向量迁移阻断时主进程按系统语言写 error、码放在 errorCode：以界面语言为准。
-      [{ success: false, errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED', error: '旧版知识库数据需要先修复后才能继续。请修正项目中的 vectors.json，然后重试。' }, '旧版知识库数据需要先修复', 'Legacy knowledge-base data must be repaired'],
+      [{ success: false, processed: 0, failed: 0, error: 'EMBEDDING_SPACE_REGISTRY_INVALID' }, '检索索引坏了', 'The search index is damaged'],
+      [{ success: false, errorCode: 'LEGACY_VECTOR_MIGRATION_BLOCKED', error: '旧知识库数据要修复。请修好 vectors.json 再试。' }, '旧知识库数据要修复', 'The old knowledge base data must be repaired'],
     ])(`${locale} 下检查并重建被拒时按界面语言说明原因 %#`, async (result, zh, en) => {
       useLocaleStore.setState({ locale })
       const plain = invoke.getMockImplementation()!
@@ -255,7 +249,7 @@ describe('知识库', () => {
       expectExplained(words.toasts[0], zh, en)
     })
 
-    it(`${locale} 下没登记的码接在按界面语言写的说明后面，供反馈定位`, async () => {
+    it(`${locale} 下没登记的码不进提示，只给按界面语言写的说明（#787）`, async () => {
       useLocaleStore.setState({ locale })
       const plain = invoke.getMockImplementation()!
       invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'kb:backfill-vectors'
@@ -266,11 +260,11 @@ describe('知识库', () => {
       await vi.waitFor(() => expect(document.querySelector('section button')).toBeTruthy())
       await act(async () => document.querySelector<HTMLButtonElement>('section button')!.click())
       await vi.waitFor(() => expect(words.toasts).toHaveLength(1))
-      expect(words.toasts[0]).toBe(say('重建检索失败：EMBEDDING_SPACE_VERIFY_FAILED', 'Could not rebuild search. EMBEDDING_SPACE_VERIFY_FAILED'))
+      expect(words.toasts[0]).toBe(say('重建检索失败：出了意外问题，暂时说不清原因。请再试一次。', 'Could not rebuild search. Something unexpected went wrong. Try again.'))
     })
   }
 
-  it('ja-JP 下检查并重建被拒时，英文概述后接日文目录里的原因', async () => {
+  it('ja-JP 下检查并重建被拒时，日文概述后接日文目录里的原因', async () => {
     useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
     const plain = invoke.getMockImplementation()!
     invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'kb:backfill-vectors'
@@ -280,7 +274,26 @@ describe('知识库', () => {
     await vi.waitFor(() => expect(document.querySelector('section button')).toBeTruthy())
     await act(async () => document.querySelector<HTMLButtonElement>('section button')!.click())
     await vi.waitFor(() => expect(words.toasts).toHaveLength(1))
-    expect(words.toasts[0]).toBe(`Could not rebuild search. ${translate('ja-JP', 'error.knowledgeIndexDamaged')}`)
+    expect(words.toasts[0]).toBe(`検索を再構築できませんでした。${translate('ja-JP', 'error.knowledgeIndexDamaged')}`)
+  })
+
+  it('上一本书的重建还没返回就换了书，新书的重建按钮仍可点', async () => {
+    let finishBackfill!: () => void
+    const plain = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'kb:backfill-vectors'
+      ? new Promise(resolve => { finishBackfill = () => resolve({ success: true, processed: 4, failed: 0 }) })
+      : plain(channel, ...args))
+    await act(async () => root!.render(<KnowledgeIndexSection />))
+    await vi.waitFor(() => expect(button('检查并重建向量索引')).toBeTruthy())
+    await act(async () => button('检查并重建向量索引')!.click())
+    await vi.waitFor(() => expect(button('检查与重建中…')?.disabled).toBe(true))
+
+    const next = { projectId: '灯塔', projectPath: 'C:/novels/lighthouse', leaseId: '另一次打开' }
+    setActiveProjectSessionContext(next)
+    await act(async () => useProjectStore.setState({ currentProject: { id: next.projectId, path: next.projectPath, sessionLease: next.leaseId, name: '灯塔', novelConfig: {} } as unknown as ProjectData }))
+    await act(async () => finishBackfill())
+
+    await vi.waitFor(() => expect(button('检查并重建向量索引')?.disabled).toBe(false))
   })
 
   it('查找结果里标出查找词，定稿章节分开列出', async () => {
@@ -813,9 +826,9 @@ describe('知识库', () => {
   })
 
   it.each([
-    ['zh-CN', '清空知识库…', '清空知识库', '项目已切换或重新打开', '清空知识库失败'],
-    ['en-US', 'Clear knowledge base…', 'Clear knowledge base', 'The project was switched or reopened', 'Could not clear the knowledge base.'],
-  ] as const)('%s 界面：清空被主进程拒绝时，登记的码显示说明，未登记的原文保留，没有原因时用兜底', async (locale, open, confirmLabel, stale, fallback) => {
+    ['zh-CN', '清空知识库…', '清空知识库', '作品切换或重新打开过', '清空知识库失败：出了意外问题，暂时说不清原因。请再试一次。'],
+    ['en-US', 'Clear knowledge base…', 'Clear knowledge base', 'the book was switched', 'Could not clear the knowledge base. Something unexpected went wrong. Try again.'],
+  ] as const)('%s 界面：清空被主进程拒绝时，登记的码显示说明，未登记的码和没有原因时都用兜底', async (locale, open, confirmLabel, stale, fallback) => {
     useLocaleStore.setState({ locale })
     const error = vi.spyOn(toast, 'error').mockImplementation(() => undefined)
     const base = invoke.getMockImplementation()!
@@ -825,7 +838,7 @@ describe('知识库', () => {
     await vi.waitFor(() => expect(button(/车站档案/)).toBeTruthy())
     for (const [raw, shown] of [
       ['PROJECT_SESSION_STALE', expect.stringContaining(stale)],
-      ['SOMETHING_NEW_FROM_MAIN', expect.stringContaining('SOMETHING_NEW_FROM_MAIN')],
+      ['SOMETHING_NEW_FROM_MAIN', fallback],
       [undefined, fallback],
     ] as const) {
       reason = raw
@@ -852,6 +865,24 @@ describe('知识库', () => {
     await act(async () => document.querySelector<HTMLFormElement>('form[role="search"]')!.requestSubmit())
     await vi.waitFor(() => expect(toast.error).toHaveBeenCalled())
     expect(document.body.textContent).not.toContain('没有找到相关的资料。')
+  })
+
+  it('查到了才记一次知识库搜索，回报失败的不记', async () => {
+    vi.spyOn(toast, 'error').mockImplementation(() => undefined)
+    const marked = () => invoke.mock.calls.filter(([channel]) => channel === 'usage-stats:mark-used').map(([, feature]) => feature)
+    const base = invoke.getMockImplementation()!
+    let failing = true
+    invoke.mockImplementation(async (channel, ...args) => channel === 'kb:search' && failing
+      ? { success: false, failure: { code: 'KNOWLEDGE_SEARCH_FAILED' } } : base(channel, ...args))
+    await renderPage()
+    await type(document.querySelector<HTMLInputElement>('form[role="search"] input')!, '三号站台')
+    const submit = () => act(async () => document.querySelector<HTMLFormElement>('form[role="search"]')!.requestSubmit())
+    await submit()
+    await vi.waitFor(() => expect(toast.error).toHaveBeenCalled())
+    expect(marked()).toEqual([])
+    failing = false
+    await submit()
+    await vi.waitFor(() => expect(marked()).toEqual(['usedKnowledgeSearch']))
   })
 
   it('读资料的项目副本失败：提示后不停在正在读取，再点同一份会重读', async () => {
@@ -979,6 +1010,46 @@ describe('知识库', () => {
     await vi.waitFor(() => expect(statusReads()).toBe(2))
   })
 
+  it('写作用的模型配好、检索模型没配时，知识库页才提检索模型', async () => {
+    const base = invoke.getMockImplementation()!
+    let embeddingConfigured = false
+    invoke.mockImplementation(async (channel, ...args) => channel === 'kb:get-vector-rebuild-status'
+      ? { embeddingConfigured, canRebuild: false, totalChunks: 9, vectorlessCount: 4, activeVectorDimension: 0 } : base(channel, ...args))
+    const suggestion = '配置检索模型后，还能按意思查找。'
+    useLLMStore.setState({ loaded: true, models: [], defaultModelId: null, defaultEmbeddingModelId: null })
+    await renderPage()
+    expect(document.body.textContent).toContain('可以按字词查找。')
+    expect(document.body.textContent).not.toContain(suggestion)
+
+    await act(async () => useLLMStore.setState({ defaultModelId: 'm1' }))
+    await vi.waitFor(() => expect(document.body.textContent).toContain(suggestion))
+
+    embeddingConfigured = true
+    await act(async () => useLLMStore.setState({ defaultEmbeddingModelId: 'bge' }))
+    await vi.waitFor(() => expect(document.body.textContent).toContain('有 4 段资料还不能按意思查找'))
+    expect(document.body.textContent).not.toContain(suggestion)
+  })
+
+  it('建过索引后删掉检索模型：不再说能按意思查找，提醒去设置', async () => {
+    const base = invoke.getMockImplementation()!
+    let embeddingConfigured = true
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'kb:stats') return { documentCount: 4, totalChunks: 9, vectorDimension: 768 }
+      if (channel === 'kb:get-vector-rebuild-status') return { embeddingConfigured, canRebuild: embeddingConfigured, totalChunks: 9, vectorlessCount: 0, activeVectorDimension: 768 }
+      return base(channel, ...args)
+    })
+    useLLMStore.setState({ loaded: true, models: [], defaultModelId: 'm1', defaultEmbeddingModelId: 'bge' })
+    await renderPage()
+    await vi.waitFor(() => expect(document.body.textContent).toContain('可以按意思和字词查找。'))
+
+    embeddingConfigured = false
+    await act(async () => useLLMStore.setState({ models: [], defaultEmbeddingModelId: null }))
+    await vi.waitFor(() => expect(document.body.textContent).toContain('配置检索模型后，还能按意思查找。'))
+    expect(document.body.textContent).not.toContain('可以按意思和字词查找。')
+    await click('去设置')
+    expect(useLayoutStore.getState()).toMatchObject({ settingsOpen: true, settingsSection: 'embedding' })
+  })
+
   it('知识库页没有重建索引；它在设置的检索模型页里', async () => {
     await renderPage()
     expect(button(/重建/)).toBeUndefined()
@@ -990,5 +1061,28 @@ describe('知识库', () => {
     await vi.waitFor(() => expect(button(/检查并重建/)).toBeTruthy())
     await click(/检查并重建/)
     await vi.waitFor(() => expect(invoke.mock.calls.map(([channel]) => channel)).toContain('kb:backfill-vectors'))
+  })
+})
+
+describe('别处改了资料后知识库页重新读', () => {
+  it('收到本次打开的 fileTree 刷新请求就重读资料列表；上次打开的请求不理会', async () => {
+    const plain = invoke.getMockImplementation()!
+    let added = false
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+      const result = await plain(channel, ...args)
+      return channel === 'kb:list-documents' && added
+        ? [...(result as unknown[]), { id: 'keeper', fileName: '守塔人小传.txt', importedAt: '', chunkCount: 1, filePath: 'knowledge-copy:keeper' }]
+        : result
+    })
+    await renderPage()
+    added = true
+
+    const earlierOpen = { ...session, leaseId: '上次打开' }
+    await act(async () => globalEventBus.emit('REFRESH_RESOURCE', { resources: ['fileTree'], projectPath: session.projectPath, projectSession: earlierOpen }))
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
+    expect(button(/守塔人小传/)).toBeUndefined()
+
+    await act(async () => globalEventBus.emit('REFRESH_RESOURCE', { resources: ['fileTree'], projectPath: session.projectPath, projectSession: session }))
+    await vi.waitFor(() => expect(button(/守塔人小传/)).toBeTruthy())
   })
 })

@@ -4,6 +4,7 @@ import type { WorkflowContext } from '../../../stores/workflow-store'
 import { runPostProcessPipeline } from '../workflow-utils'
 import { POST_PROCESS_INTERRUPTED } from '../../../shared/finalization-step-error'
 import { shown } from '../../../i18n/__tests__/shown-locale'
+import { authorError, failureText } from '../../../i18n/app-errors'
 
 const projectSession = {
   projectId: 'project-1',
@@ -58,6 +59,30 @@ afterEach(() => {
 })
 
 describe('runPostProcessPipeline stopOnFailure', () => {
+  const stopReason = async (thrown: unknown) => {
+    stubIpcInvoke()
+    const stopped = await runPostProcessPipeline('C:/novel', 'chapter_2_finalize', 'Chapter 2 finalization', [
+      { key: 'first', label: 'First step', critical: true, executor: async () => { throw thrown } },
+    ], { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() },
+    { retryCount: 0, stopOnFailure: true, cancellation: englishContext(), projectSession }).then(() => undefined, (error: unknown) => error)
+    return stopped instanceof Error ? stopped.message : String(stopped)
+  }
+
+  it('渲染端余下的显示点不把原文交给作者：后处理步骤停下的原因', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const raw = "Unexpected token 'x', \"xx\" is not valid JSON"
+    const message = await stopReason(new SyntaxError(raw))
+    expect(message).toBe('Post-processing step failed: First step — Something unexpected went wrong. Try again.')
+    expect(message).not.toContain(raw)
+  })
+
+  it('原来能看到的具体说明逐字保留：后处理步骤停下的原因', async () => {
+    expect(await stopReason(authorError(shown('en-US'), { code: 'PROJECT_NOT_OPEN' })))
+      .toBe('Post-processing step failed: First step — ' + failureText(shown('en-US'), { code: 'PROJECT_NOT_OPEN' }))
+    expect(await stopReason(new Error('FINALIZATION_GENERATION_INCOMPLETE')))
+      .toBe('Post-processing step failed: First step — This step did not finish generating. Try again.')
+  })
+
   it('persists the failed step and stops before any later post-processing step runs', async () => {
     const invoke = stubIpcInvoke()
     const secondStep = vi.fn(async () => undefined)
@@ -73,7 +98,7 @@ describe('runPostProcessPipeline stopOnFailure', () => {
       ],
       callbacks,
       { retryCount: 1, stopOnFailure: true, cancellation: englishContext(), projectSession },
-    )).rejects.toThrow('Post-processing step failed: First step — provider timeout')
+    )).rejects.toThrow('Post-processing step failed: First step — Something unexpected went wrong. Try again.')
 
     const logs = vi.mocked(callbacks.log).mock.calls.flat().join('\n')
     expect(logs).toContain('First step failed on attempt 1; retrying')
@@ -83,7 +108,7 @@ describe('runPostProcessPipeline stopOnFailure', () => {
       'db:post-process-mark-step-failed',
       'run-1',
       'first',
-      'provider timeout',
+      'POST_PROCESS_STEP_FAILED',
       'C:/novel',
       projectSession,
     )
@@ -198,6 +223,20 @@ describe('runPostProcessPipeline stopOnFailure', () => {
     expect(logs).not.toMatch(/初始化后处理跑批|后处理汇总|成功|⚠️|✅|❌|⏭️|💡/u)
   })
 
+  it('正文与定稿线的英文说明不含中文原因或裸码', async () => {
+    const invoke = stubIpcInvoke()
+    const original = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel: string) => channel === 'db:post-process-create-run'
+      ? { success: false, failure: { code: 'POST_PROCESS_WRITE_FAILED' } }
+      : original(channel))
+    const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
+    const failure = await runPostProcessPipeline('C:/novel', 'chapter_2_finalize', 'Chapter 2 finalization', [
+      { key: 'first', label: 'First step', critical: true, executor: async () => undefined },
+    ], callbacks, { retryCount: 0, cancellation: englishContext(), projectSession }).then(() => undefined, (error: unknown) => error as Error)
+    expect(failure?.message).not.toMatch(/\p{Script=Han}|[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+/u)
+    expect(failure?.message).toBe('The finalized chapter text is saved. Post-processing progress could not be saved to the project. Try again.')
+  })
+
   it('fails closed before IPC when no frozen project session is supplied', async () => {
     const invoke = stubIpcInvoke()
 
@@ -211,5 +250,53 @@ describe('runPostProcessPipeline stopOnFailure', () => {
     )).rejects.toThrow('后处理缺少冻结项目会话')
 
     expect(invoke).not.toHaveBeenCalled()
+  })
+
+  it('#702 stop message explains a post-processing step code instead of showing it', async () => {
+    stubIpcInvoke()
+    const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
+
+    const failure = runPostProcessPipeline('C:/novel', 'chapter_2_finalize', 'Chapter 2 finalization', [
+      { key: 'chapter_notes', label: 'Chapter notes', critical: false, executor: async () => { throw new Error('FINALIZATION_GENERATION_INCOMPLETE') } },
+    ], callbacks, { retryCount: 1, stopOnFailure: true, cancellation: englishContext(), projectSession })
+
+    await expect(failure).rejects.toThrow('Post-processing step failed: Chapter notes — This step did not finish generating')
+    await expect(failure).rejects.not.toThrow(/FINALIZATION_/u)
+  })
+
+  it('#702 the automatic retry log neither shows the code nor gives Retry advice that contradicts the retry under way', async () => {
+    for (const code of ['FINALIZATION_GENERATION_INCOMPLETE', 'GENERATION_CONTEXT_LENGTH_EXCEEDED']) {
+      stubIpcInvoke()
+      const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
+
+      await expect(runPostProcessPipeline('C:/novel', 'chapter_2_finalize', 'Chapter 2 finalization', [
+        { key: 'chapter_notes', label: 'Chapter notes', critical: false, executor: async () => { throw new Error(code) } },
+      ], callbacks, { retryCount: 1, stopOnFailure: true, cancellation: englishContext(), projectSession })).rejects.toThrow()
+
+      const logs = vi.mocked(callbacks.log).mock.calls.flat().join('\n')
+      expect(logs).toContain('Chapter notes failed on attempt 1; retrying')
+      expect(logs).not.toMatch(/[A-Z]+_[A-Z_]+|Select Retry|[Rr]etrying gives the same result/u)
+    }
+  })
+
+  it('#702 summary log explains each failed step through the same reason as the step row', async () => {
+    const failed = { id: 1, runId: 'run-1', stepKey: 'chapter_notes', label: 'Chapter notes', critical: false, ok: false, errorMsg: 'FINALIZATION_GENERATION_INCOMPLETE', attemptCount: 1, completedAt: '', lastAttemptAt: '2026-11-21T00:00:00.000Z' }
+    const invoke = stubIpcInvoke()
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'db:post-process-get-latest-run') return null
+      if (channel === 'db:post-process-create-run') return { success: true, id: 'run-1' }
+      if (channel === 'db:post-process-get-steps') return [failed] as never
+      if (channel === 'db:post-process-mark-step-failed') return { success: true }
+      throw new Error(`Unexpected IPC channel: ${channel}`)
+    })
+    const callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }
+
+    await runPostProcessPipeline('C:/novel', 'chapter_2_finalize', 'Chapter 2 finalization', [
+      { key: 'chapter_notes', label: 'Chapter notes', critical: false, executor: async () => { throw new Error('FINALIZATION_GENERATION_INCOMPLETE') } },
+    ], callbacks, { retryCount: 0, cancellation: englishContext(), projectSession })
+
+    const logs = vi.mocked(callbacks.log).mock.calls.flat().join('\n')
+    expect(logs).toContain('Failed: Chapter plot notes — This step did not finish generating')
+    expect(logs).not.toMatch(/FINALIZATION_/u)
   })
 })

@@ -7,7 +7,10 @@ import type { UpdateState } from '../../../services/update-presentation'
 import { useEditorStore } from '../../../stores/editor-store'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { useWorkflowStore, type WorkflowStatus } from '../../../stores/workflow-store'
+import { usePromptLedger } from '../../star-prompt/prompt-ledger'
+import { resetPromptLedger } from '../../star-prompt/__tests__/ledger-fixture'
 import { LibraryUpdateCard, UpdateSettings } from '../StageUpdate'
+import AboutSection from '../settings/AboutSection'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -26,6 +29,7 @@ let root: Root | undefined
 let host: HTMLDivElement | undefined
 let state: UpdateState
 let homepageFails: boolean
+let surveyFails: boolean
 let invoke: ReturnType<typeof vi.fn<(channel: string, ...args: unknown[]) => Promise<unknown>>>
 
 async function mount(node: ReactNode = <LibraryUpdateCard />) {
@@ -50,13 +54,16 @@ async function click(element: HTMLElement | undefined) {
 }
 
 beforeEach(() => {
+  resetPromptLedger()
   state = DOWNLOADED
   homepageFails = false
+  surveyFails = false
   invoke = vi.fn(async (channel: string) => {
     if (channel === 'update:get-state') return state
     if (channel === 'update:quit-and-install' || channel === 'update:download' || channel === 'update:open-release') return { success: true, state }
     if (channel === 'update:defer-reminder') return { success: true, state: { ...state, isReminderDeferred: true } }
-    if (channel === 'official-homepage:open') return homepageFails ? { success: false, error: 'blocked' } : { success: true }
+    if (channel === 'user-survey:open') return surveyFails ? { success: false, failure: { code: 'USER_SURVEY_OPEN_FAILED' } } : { success: true }
+    if (channel === 'official-homepage:open') return homepageFails ? { success: false, failure: { code: 'OFFICIAL_HOMEPAGE_OPEN_FAILED' } } : { success: true }
     return undefined
   })
   win.aiNovelAPI = { invoke, on: () => () => undefined }
@@ -148,19 +155,91 @@ describe('书房的更新提示', () => {
     await vi.waitFor(() => expect(calls('update:open-release')).toHaveLength(1))
     expect(calls('update:download')).toHaveLength(0)
   })
+
+  it('英文界面：下载失败按原因说明，给出重试', async () => {
+    state = AVAILABLE
+    useLocaleStore.setState({ locale: 'en-US' })
+    invoke.mockImplementation(async (channel: string) => channel === 'update:get-state' ? state
+      : { success: false, state, failure: { code: 'DOWNLOAD_FAILED', note: { key: 'error.updateNetwork' } }, retryable: true })
+    await mount()
+    await click(button('Download update'))
+    await vi.waitFor(() => expect(host!.querySelector('[role="alert"] .stage-update-text')?.textContent)
+      .toBe('Could not reach the update service. Check your network connection and try again.'))
+    expect(button('Retry download')).toBeTruthy()
+  })
+
+  it('延后提醒的请求被拒时用固定说明，不给重试', async () => {
+    state = AVAILABLE
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'update:get-state') return state
+      throw new Error("Error invoking remote method 'update:defer-reminder': Error: IPC_HANDLER_FAILED")
+    })
+    await mount()
+    await click(button('稍后提醒'))
+    await click(menuItem('7 天后提醒'))
+    await vi.waitFor(() => expect(host!.querySelector('[role="alert"] .stage-update-text')?.textContent).toBe('当前没有可延后的更新提醒。'))
+    expect(host!.querySelector('[role="alert"] button')).toBeNull()
+  })
 })
 
 describe('设置里的关于与更新', () => {
-  it('官方主页在检查更新左边、同一行；点了只发不带参数的固定请求', async () => {
-    await mount(<UpdateSettings />)
-    const controls = host!.querySelector('.stage-set-row-ctl')!
-    const [homepage, check] = [...controls.querySelectorAll('button')]
-    expect([homepage.textContent, check.textContent]).toEqual(['官方主页', '检查更新'])
-    const [homeBox, checkBox] = [homepage.getBoundingClientRect(), check.getBoundingClientRect()]
-    expect(homeBox.right).toBeLessThanOrEqual(checkBox.left)
-    expect(Math.abs(homeBox.top - checkBox.top)).toBeLessThan(1)
-    await click(homepage)
-    await vi.waitFor(() => expect(calls('official-homepage:open')).toEqual([['official-homepage:open']]))
+  const strip = () => host!.querySelector<HTMLElement>('.star-strip')
+  const rowTitles = () => [...host!.querySelectorAll('.stage-set-row-title')].map(node => node.textContent)
+
+  it('Star 条在介绍和检查更新之间；点「去点 Star」只发不带参数的固定请求，横条保留', async () => {
+    await mount(<AboutSection />)
+    expect(host!.querySelector('.stage-set-about-text')!.nextElementSibling).toBe(strip())
+    expect(rowTitles()).not.toContain('在 GitHub 上支持书童')
+    expect(rowTitles().at(-1)).toBe('检查更新')
+    await click(button('去点 Star'))
+    expect(calls('official-homepage:open')).toEqual([['official-homepage:open']])
+    expect(localStorage.getItem('pagekin:starPrompt:clicked')).toBe('1')
+    expect(strip()).not.toBeNull()
+    expect(host!.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  it('点 × 后同一位置换回「在 GitHub 上支持书童」行，它照样能打开 GitHub，打不开时说明原因', async () => {
+    await mount(<AboutSection />)
+    await click(button('关闭'))
+    expect(strip()).toBeNull()
+    expect(host!.querySelector('.stage-set-about-text')!.nextElementSibling?.querySelector('.stage-set-row-title')?.textContent).toBe('在 GitHub 上支持书童')
+    await click(button('去 GitHub 点 Star'))
+    expect(calls('official-homepage:open')).toEqual([['official-homepage:open']])
+    expect(host!.querySelector('[role="alert"]')).toBeNull()
+    homepageFails = true
+    await click(button('去 GitHub 点 Star'))
+    expect(host!.querySelector('[role="alert"]')?.textContent).toBe('无法打开书童的 GitHub 页面，请稍后重试。')
+  })
+
+  it.each([
+    ['en-US', 'If Pagekin has helped you, please star us on GitHub — it means a lot to us', 'Star on GitHub', 'Close', 'Unable to open Pagekin on GitHub. Please try again later.'],
+    ['ja-JP', '書童がお役に立てたなら、GitHub でスターをお願いします。私たちにとって大きな励みになります', 'GitHub でスター', '閉じる', 'GitHub の Pagekin のページを開けませんでした。しばらくしてからもう一度お試しください。'],
+  ] as const)('%s 界面：文案、按钮、关闭名称和打不开的说明都用界面语言', async (locale, sentence, go, close, error) => {
+    useLocaleStore.setState({ interfaceLocale: locale, locale: 'en-US' })
+    homepageFails = true
+    await mount(<AboutSection />)
+    expect(strip()!.querySelector('.star-strip-text')!.textContent).toBe(sentence)
+    expect(button(close)).toBeTruthy()
+    await click(button(go))
+    expect(strip()!.querySelector('[role="alert"]')?.textContent).toBe(error)
+    expect(localStorage.getItem('pagekin:starPrompt:clicked')).toBeNull()
+  })
+
+  it('问卷行常驻在 Star 条和检查更新之间，没有关闭按钮；打不开时说明原因', async () => {
+    await mount(<AboutSection />)
+    expect(rowTitles()).toEqual(['说说你怎么用书童', '检查更新'])
+    const row = host!.querySelector<HTMLElement>('.stage-set-row')!
+    expect(row.previousElementSibling).toBe(strip())
+    expect(row.textContent).toContain('13 道题，大约 2 分钟，在腾讯问卷里填。')
+    expect([...row.querySelectorAll('button')].map(node => node.textContent)).toEqual(['去填问卷'])
+    surveyFails = true
+    await click(button('去填问卷'))
+    expect(row.querySelector('[role="alert"]')?.textContent).toBe('无法打开问卷，请稍后重试。')
+    surveyFails = false
+    await click(button('去填问卷'))
+    expect(calls('user-survey:open')).toEqual([['user-survey:open'], ['user-survey:open']])
+    expect(localStorage.getItem('pagekin:survey:opened')).toBe('1')
+    expect(rowTitles()).toEqual(['说说你怎么用书童', '检查更新'])
   })
 
   it('更新已下载待重启时不再提供检查更新', async () => {
@@ -169,11 +248,39 @@ describe('设置里的关于与更新', () => {
     expect(button('检查更新')?.disabled).toBe(true)
   })
 
-  it('英文界面：官方主页用英文，打不开时给出英文错误', async () => {
+  it.each([
+    ['zh-CN', 'Linux 版请到 GitHub 下载页下载新版，直接覆盖安装。'],
+    ['en-US', 'On Linux, download the new version from GitHub Releases and install it over this one.'],
+    ['ja-JP', 'Linux版は、GitHubのダウンロードページから新しい版を入手し、上書きインストールしてください。'],
+  ] as const)('Linux 安装版（%s）：说明到下载页手动更新', async (locale, copy) => {
+    useLocaleStore.setState({ interfaceLocale: locale, locale: locale === 'ja-JP' ? 'en-US' : locale })
+    state = { status: 'disabled', manualDownload: true, currentVersion: '1.5.6', isReminderDeferred: false }
+    await mount(<UpdateSettings />)
+    await vi.waitFor(() => expect(host!.querySelector('.stage-set-row-desc')?.textContent).toBe(copy))
+  })
+
+  it('未安装的开发版仍说明只有安装版能检查更新', async () => {
+    state = { status: 'disabled', currentVersion: '1.5.6', isReminderDeferred: false }
+    await mount(<UpdateSettings />)
+    await vi.waitFor(() => expect(invoke).toHaveBeenCalledWith('update:get-state'))
+    expect(host!.querySelector('.stage-set-row-desc')?.textContent).toBe('更新检查只在已安装的 Windows 或 macOS 应用中可用。')
+  })
+
+  it('英文界面：GitHub 入口用英文，打不开时给出英文错误', async () => {
     useLocaleStore.setState({ locale: 'en-US' })
     homepageFails = true
-    await mount(<UpdateSettings />)
-    await click(button('Official website'))
-    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('Unable to open the official homepage. Please try again later.'))
+    usePromptLedger.getState().dismissStar()
+    await mount(<AboutSection />)
+    await click(button('Star on GitHub'))
+    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('Unable to open Pagekin on GitHub. Please try again later.'))
+  })
+
+  it('日文界面：GitHub 入口打不开时给出日文错误', async () => {
+    useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
+    homepageFails = true
+    usePromptLedger.getState().dismissStar()
+    await mount(<AboutSection />)
+    await click(button('GitHubでStarする'))
+    await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('GitHub の Pagekin のページを開けませんでした。しばらくしてからもう一度お試しください。'))
   })
 })

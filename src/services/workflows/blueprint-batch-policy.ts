@@ -1,4 +1,3 @@
-/** Product-level maximum for one semantic blueprint batch. */
 export const MAX_BLUEPRINT_ITEMS_PER_BATCH = 5
 export const DEFAULT_BLUEPRINT_GENERATION_COUNT = MAX_BLUEPRINT_ITEMS_PER_BATCH
 
@@ -14,13 +13,10 @@ const DIRECTORY_DEADLINE_PER_ATTEMPT_MS = 2 * 60_000
 export interface BlueprintGenerationCostPlan {
   chapterCount: number
   semanticBatchCount: number
-  /** Baseline calls when every semantic batch completes without splitting. */
   expectedCalls: number
-  /** Legacy runtime allowance; new main-owned roots use recoveryCallBound. */
   maxCalls: number
   recoveryCallBound: number
   maxCompactSingleFallbacks: number
-  /** Legacy cost metadata, not an admission limit for main-owned roots. */
   exceedsHardLimit: boolean
   runtimeBudget: {
     maxAttempts: number
@@ -30,21 +26,12 @@ export interface BlueprintGenerationCostPlan {
   }
 }
 
-/**
- * Derive a task cost envelope from logical work only. This deliberately does
- * not inspect provider names, model IDs, or a model-specific token registry.
- */
 export function planBlueprintGenerationCost(chapterCount: number): BlueprintGenerationCostPlan {
   const normalizedChapterCount = Number.isFinite(chapterCount)
     ? Math.max(0, Math.floor(chapterCount))
     : 0
   const semanticBatchCount = Math.ceil(normalizedChapterCount / MAX_BLUEPRINT_ITEMS_PER_BATCH)
   const maxCompactSingleFallbacks = normalizedChapterCount
-  // For a semantic batch of n items, recursively splitting every non-single
-  // length result creates a full binary tree with 2n-1 physical calls. Across
-  // B initial batches this is 2N-B. The executor additionally permits one
-  // compact fallback per item key and one
-  // global syntax repair.
   const uncappedMaxCalls = normalizedChapterCount === 0
     ? 0
     : (2 * normalizedChapterCount)
@@ -80,10 +67,16 @@ export function planBlueprintGenerationCost(chapterCount: number): BlueprintGene
 }
 
 export function getBlueprintBatchAdvice(
-  locale: 'zh-CN' | 'en-US',
+  locale: 'zh-CN' | 'en-US' | 'ja-JP',
   chapterCount?: number,
 ): string {
   const plan = chapterCount === undefined ? null : planBlueprintGenerationCost(chapterCount)
+  if (locale === 'ja-JP') {
+    const estimate = plan === null
+      ? ''
+      : `モデルの呼び出しは最低${plan.expectedCalls}回、自動分割と復元を含めて最大${plan.recoveryCallBound}回の見込みです。`
+    return `1つのまとまりは最大5章です。${estimate}章数が多いほど時間と呼び出し回数が増え、出力上限に達すると自動でさらに分割します。`
+  }
   if (locale === 'en-US') {
     const estimate = plan === null
       ? ''
