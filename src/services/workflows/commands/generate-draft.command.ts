@@ -248,8 +248,8 @@ const DEFAULT_DEPENDENCIES: GenerateDraftCommandDependencies = {
 }
 
 function lanesInTurn(passages: readonly KnowledgePassage[]) {
-  const inTurn = [...passages].sort((left, right) => left.rank - right.rank)
-  return passages.map(passage => ({ ...passage, rank: inTurn.indexOf(passage) + 1, sourceId: knowledgeSourceId(passage) }))
+  return [...passages].sort((left, right) => left.rank - right.rank)
+    .map((passage, index) => ({ ...passage, rank: index + 1, sourceId: knowledgeSourceId(passage) }))
 }
 
 function knowledgeMaterials(snapshot: GenerationKnowledgeSnapshot | undefined, language: WritingLanguage): ChapterMaterialReference[] {
@@ -748,7 +748,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
         `  Added author search keywords: ${knowledgeQueryHint}`,
       ))
     }
-    if (knowledgeSnapshot?.version === 2 && knowledgeSnapshot.outcome.kind === 'unavailable') callbacks.setKnowledgeUse?.({ kind: 'unavailable' })
+    callbacks.setKnowledgeUse?.(knowledgeSnapshot?.version === 2 && knowledgeSnapshot.outcome.kind === 'unavailable' ? { kind: 'unavailable' } : undefined)
     const knowledgeReferences = knowledgeMaterials(knowledgeSnapshot, writingLanguage)
     const chapterLengthContract = chapterLengthContractText(writingLanguage, targetChars)
     const promptBuilder = new ChapterPromptBuilder(template, writingLanguage)

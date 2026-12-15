@@ -157,7 +157,7 @@ export interface StepCallbacks {
   setProgress: (progress: number) => void
   setActivityText?: (activityText: string | undefined) => void
   setPromptBudgetReport?: (report: PromptBudgetReport) => void
-  setKnowledgeUse?: (use: KnowledgeUse) => void
+  setKnowledgeUse?: (use: KnowledgeUse | undefined) => void
   setGenerationActivity?: (activity: NonNullable<WorkflowStep['generationActivity']>) => void
   appendText: (text: string) => void
   replaceText?: (text: string) => void

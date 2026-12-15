@@ -11,6 +11,7 @@ import { useProjectStore } from '../../../../stores/project-store'
 import { useLLMStore } from '../../../../stores/llm-store'
 import { useEditorStore } from '../../../../stores/editor-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
+import type { KnowledgeUse } from '../../../../shared/knowledge-use'
 import type { StepCallbacks, WorkflowContext } from '../../../../stores/workflow-store'
 import type {
   LLMFinishReason,
@@ -47,7 +48,7 @@ import {
   type GenerateDraftCommandDependencies,
 } from '../generate-draft.command'
 import { assembleChapterMaterials } from '../../chapter-materials'
-import { MATERIAL_DECISION_MAX_INPUT_UNITS, materialBudgetFrom, type BeginGenerationRequest, type MaterialBudget } from '../../../../shared/generation-owner-contract'
+import { MATERIAL_DECISION_MAX_INPUT_UNITS, materialBudgetFrom, type BeginGenerationRequest, type MaterialBudget, type PreparedDraftContext } from '../../../../shared/generation-owner-contract'
 import { WorkflowCancelledError } from '../../workflow-cancellation'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
 import { failureText } from '../../../../i18n/app-errors'
@@ -698,7 +699,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
       Object.assign(rejected.receipt, { failureCode: 'GENERATION_CONTEXT_LENGTH_EXCEEDED', ...(retryable ? { retryWithLearnedWindow: true } : {}) })
       return rejected
     }
-    function harness(options: { retryable?: boolean; rejections?: number; rejectAt?: string; onRestart?: (context: WorkflowContext) => void; onRetryPrepare?: (context: WorkflowContext) => void; uiLocale?: 'zh-CN' | 'en-US'; batchId?: string } = {}) {
+    function harness(options: { retryable?: boolean; rejections?: number; rejectAt?: string; onRestart?: (context: WorkflowContext) => void; onRetryPrepare?: (context: WorkflowContext) => void; knowledge?: readonly [GenerationKnowledgeSnapshotV2['outcome'], GenerationKnowledgeSnapshotV2['outcome']]; uiLocale?: 'zh-CN' | 'en-US'; batchId?: string } = {}) {
       const f = setup({ runtime: fakeOutcomes(), wordsTarget: 900, mainDefault: true, keyEvents: '必需的本章事件', materialBudget: wide, uiLocale: options.uiLocale, batchId: options.batchId,
         knowledgeResults: [{ fileName: '资料', score: 0.9, text: OPTIONAL_REFERENCE, documentId: 'doc', rank: 1 }] as never })
       f.context.generationModelId = '合成模型'
@@ -713,7 +714,9 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
           const request = args[0] as { contextWindowRetryOf?: MainGenerationRunHandle }
           budgets.push(request.contextWindowRetryOf ?? null)
           if (request.contextWindowRetryOf) options.onRetryPrepare?.(f.context)
-          const prepared = await original(channel, ...args) as object
+          const answered = await original(channel, ...args) as PreparedDraftContext
+          const found = options.knowledge?.[request.contextWindowRetryOf ? 1 : 0]
+          const prepared = found ? { ...answered, knowledgeSnapshot: { version: 2, purpose: 'chapter-draft', chapterNumber: 1, query: { version: 2, fields: [] }, outcome: found, lanes: [], passages: [] } satisfies GenerationKnowledgeSnapshotV2 } : answered
           return request.contextWindowRetryOf ? { ...prepared, materialBudget: tight } : prepared
         }
         if (channel === 'generation:begin') return viewOf(handleOf('首次'))
@@ -757,6 +760,16 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
       expect(request.materialDecision?.budget).toEqual(tight)
       expect(h.channels('generation:commit-draft')).toHaveLength(1)
       expect(h.logged().filter(line => line.includes('自动重试'))).toHaveLength(1)
+    })
+
+    const searched = { kind: 'searched' } as const, unavailable = { kind: 'unavailable', reason: 'busy' } as const
+    it.each([['先查不成、重试查成', [unavailable, searched], undefined], ['先查成、重试查不成', [searched, unavailable], { kind: 'unavailable' }]] as const)('%s：资料提示按写成正文的那次算', async (_name, knowledge, shown) => {
+      const h = harness({ knowledge })
+      let knowledgeUse: KnowledgeUse | undefined
+      h.f.callbacks.setKnowledgeUse = use => { knowledgeUse = use }
+      await expect(h.run()).resolves.toBe(prose)
+      expect(h.prompts.some(item => item.runId === '重试')).toBe(true)
+      expect(knowledgeUse).toEqual(shown)
     })
 
     it('英文界面的日志是英文', async () => {
@@ -1200,7 +1213,14 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
       { ...identity(2), lane: 'history', fileName: '钟楼.md', text: '钟楼每天倒走十三分钟。', rank: 1, score: 0.5, matchedBy: 'words' }))
     expect(current.materials).toBe(old.materials)
     expect(current.sourceIds).toEqual(expect.arrayContaining(['kb:档1:块1@1', 'kb:档2:块2@1']))
-    expect(current.knowledgeUse).toEqual([])
+    expect(current.knowledgeUse).toEqual([undefined])
+  })
+
+  it('两道交错后，提示词里的段落编号从 1 顺着排', async () => {
+    const passage = (index: number, lane: 'author' | 'history', rank: number) => ({ ...identity(index), lane, fileName: `资料${index}.md`, text: `第${index}条线索。`, rank, score: 0.5, matchedBy: 'words' as const })
+    const { materials } = await recoveredKnowledge('zh-CN', snapshot({ kind: 'searched' }, passage(1, 'author', 1), passage(2, 'author', 2), passage(3, 'author', 3), passage(4, 'history', 1), passage(5, 'history', 2)))
+    expect([...materials.matchAll(/^\[(\d+)\] \((资料\d)/gmu)].map(match => [match[1], match[2]]))
+      .toEqual([['1', '资料1'], ['2', '资料4'], ['3', '资料2'], ['4', '资料5'], ['5', '资料3']])
   })
 
   it('新快照的运行恢复后，资料段落与开跑时一字不差', async () => {
