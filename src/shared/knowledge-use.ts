@@ -48,11 +48,11 @@ export function knowledgeUseText(use: KnowledgeUse, text: LocalizedText, stopped
     case 'used': {
       const count = use.materials.reduce((sum, { openings }) => sum + openings.length, 0), { leftOut } = use
       return text(`用了 ${count} 段创作资料`, `Used ${count} ${pluralEn(count, 'passage')} of planning material`, `創作資料を${count}か所使いました`)
-        + (leftOut ? text(`，${leftOut} 段没放下`, `; ${leftOut} didn’t fit`, `。${leftOut}か所は入りきりませんでした`) : '')
+        + (leftOut ? text(`，另有 ${leftOut} 段太长，装不下`, `; ${leftOut} more ${pluralEn(leftOut, 'was', 'were')} too long to fit`, `。ほかの${leftOut}か所は長すぎて入りませんでした`) : '')
         + alsoStale(use.staleDocuments, text)
     }
     case 'left-out':
-      return text(`找到 ${use.found} 段创作资料，都没放下`, `Found ${use.found} ${pluralEn(use.found, 'passage')} of planning material; none fit`, `創作資料が${use.found}か所見つかりましたが、入りきりませんでした`)
+      return text(`找到 ${use.found} 段创作资料，太长，装不下`, `Found ${use.found} ${pluralEn(use.found, 'passage')} of planning material, too long to fit`, `創作資料が${use.found}か所見つかりましたが、長すぎて入りませんでした`)
         + alsoStale(use.staleDocuments, text)
     case 'stale':
       return text(`有 ${use.staleDocuments} 份创作资料没用上，请到知识库页更新检索`, `${use.staleDocuments} planning ${pluralEn(use.staleDocuments, 'document')} ${pluralEn(use.staleDocuments, 'wasn’t', 'weren’t')} used. Update search in Knowledge base`, `創作資料${use.staleDocuments}件を使えませんでした。ナレッジベースで検索インデックスを更新してください`)
@@ -67,5 +67,5 @@ export function knowledgeUseText(use: KnowledgeUse, text: LocalizedText, stopped
 }
 
 function alsoStale(count: number, text: LocalizedText): string {
-  return count ? text(`；另有 ${count} 份要先更新检索`, `. ${count} more ${pluralEn(count, 'document')} ${pluralEn(count, 'needs', 'need')} a search update`, `。ほかに${count}件は検索インデックスの更新が必要です`) : ''
+  return count ? text(`；还有 ${count} 份要先更新检索`, `. ${count} more ${pluralEn(count, 'document')} ${pluralEn(count, 'needs', 'need')} a search update`, `。また、${count}件は検索インデックスの更新が必要です`) : ''
 }

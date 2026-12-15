@@ -72,11 +72,11 @@ const cell = (name, options, expected) => ({ model: true, setup: seed({ chapter:
 export const KBNOTE_SCENARIOS = {
   'kbnote-used': cell('kbnote-used', { materials: [FERRY, BELL] }, /^用了 2 段创作资料$/u),
   'kbnote-many': cell('kbnote-many', { materials: [BELL, LORE, ...UNRELATED.slice(0, 6).map(([material]) => material)] }, /^用了 \d+ 段创作资料$/u),
-  'kbnote-partial': cell('kbnote-partial', { materials: [FERRY, LORE], prepare: smallWindow(10_500) }, /^用了 \d+ 段创作资料，\d+ 段没放下$/u),
-  'kbnote-left-out': cell('kbnote-left-out', { materials: [LORE], prepare: smallWindow(9_000) }, /^找到 \d+ 段创作资料，都没放下$/u),
+  'kbnote-partial': cell('kbnote-partial', { materials: [FERRY, LORE], prepare: smallWindow(10_500) }, /^用了 \d+ 段创作资料，另有 \d+ 段太长，装不下$/u),
+  'kbnote-left-out': cell('kbnote-left-out', { materials: [LORE], prepare: smallWindow(9_000) }, /^找到 \d+ 段创作资料，太长，装不下$/u),
   'kbnote-no-material': cell('kbnote-no-material', { materials: [] }, /^还没有创作资料，可到知识库页导入$/u),
   'kbnote-no-match': cell('kbnote-no-match', { materials: STREETS }, /^创作资料里没找到相关内容$/u),
   'kbnote-stale': cell('kbnote-stale', { materials: [FERRY], prepare: editWithoutUpdatingSearch(FERRY[0]) }, /^有 1 份创作资料没用上，请到知识库页更新检索$/u),
-  'kbnote-used-stale': cell('kbnote-used-stale', { materials: [FERRY, CULTIVATION], prepare: editWithoutUpdatingSearch(CULTIVATION[0]) }, /^用了 1 段创作资料；另有 1 份要先更新检索$/u),
+  'kbnote-used-stale': cell('kbnote-used-stale', { materials: [FERRY, CULTIVATION], prepare: editWithoutUpdatingSearch(CULTIVATION[0]) }, /^用了 1 段创作资料；还有 1 份要先更新检索$/u),
   'kbnote-in-chapters': cell('kbnote-in-chapters', { materials: [['旧稿.txt', STAGE_SAMPLE.drafts[4]?.text ?? crowdText(4)]] }, /^找到的创作资料，前文里已经有了$/u),
 }
