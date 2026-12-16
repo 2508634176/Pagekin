@@ -278,7 +278,7 @@ export const KBUSE_SCENARIOS = {
     await startWriting(context, 5)
     await finishWriting(context, before)
     const notes = {}
-    for (const [locale, expected] of [['zh-CN', '这次没查成资料，正文照常写'], ['en-US', 'Material lookup failed; writing continues'], ['ja-JP', '資料を検索できませんでしたが、執筆は続けます']]) {
+    for (const [locale, expected] of [['zh-CN', '这次没查成资料，照常继续'], ['en-US', 'Material lookup failed; continuing without it'], ['ja-JP', '資料を検索できませんでしたが、そのまま続けます']]) {
       if (locale !== 'zh-CN') await switchInterface(page, locale)
       else await runSheet.openFromPalette(page)
       notes[locale] = await runSheet.sheet(page).locator('.run-step-note').innerText()

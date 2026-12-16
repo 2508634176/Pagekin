@@ -257,7 +257,7 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
       if (!result.success) { toast.error(knowledgeFailureMessage(result, note('保存失败', 'Save failed.', '保存できませんでした。'))); return }
       if (readDraft() === saving) await openDocument(docId, true)
       clearResults()
-      toast.success(text('项目副本已保存；更新检索后，写作时才能查到新内容', 'Project copy saved. Update search so writing can find the new text.', 'プロジェクト内のコピーを保存しました。新しい内容を執筆時に検索するには、検索インデックスを更新してください。'))
+      toast.success(text('项目副本已保存；更新检索后，AI 才能查到新内容', 'Project copy saved. Update search so AI can find the new text.', 'プロジェクト内のコピーを保存しました。AIが新しい内容を参照できるように、検索インデックスを更新してください。'))
     } catch (error) {
       if (isProjectSessionCurrent(session)) toast.error(appErrorMessage(currentInterfaceLocale(), error))
     } finally {
@@ -279,7 +279,7 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
       await loadStatus()
       if (readDraft() === reindexing) await openDocument(result.docId, true)
       clearResults()
-      toast.success(text('检索已更新，写作时能查到新内容', 'Search updated. Writing can now find the new text.', '検索インデックスを更新しました。新しい内容を執筆時に検索できます。'))
+      toast.success(text('检索已更新，AI 能查到新内容了', 'Search updated. AI can now find the new text.', '検索インデックスを更新しました。AIが新しい内容を参照できます。'))
     } catch (error) {
       if (isProjectSessionCurrent(session)) toast.error(appErrorMessage(currentInterfaceLocale(), error))
     } finally {

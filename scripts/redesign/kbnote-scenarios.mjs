@@ -27,7 +27,7 @@ const editWithoutUpdatingSearch = fileName => async (projectPath, { page, invoke
   assert.equal(saved.success, true, saved.error)
 }
 
-async function readNote(page) {
+export async function readNote(page) {
   const sheet = runSheet.sheet(page)
   const toggle = sheet.getByRole('button', { name: TOGGLE })
   const note = await sheet.locator('.run-step-note').filter({ hasText: /\S/ }).innerText()
@@ -72,8 +72,8 @@ const cell = (name, options, expected) => ({ model: true, setup: seed({ chapter:
 export const KBNOTE_SCENARIOS = {
   'kbnote-used': cell('kbnote-used', { materials: [FERRY, BELL] }, /^用了 2 段创作资料$/u),
   'kbnote-many': cell('kbnote-many', { materials: [BELL, LORE, ...UNRELATED.slice(0, 6).map(([material]) => material)] }, /^用了 \d+ 段创作资料$/u),
-  'kbnote-partial': cell('kbnote-partial', { materials: [FERRY, LORE], prepare: smallWindow(10_500) }, /^用了 \d+ 段创作资料，另有 \d+ 段太长装不下$/u),
-  'kbnote-left-out': cell('kbnote-left-out', { materials: [LORE], prepare: smallWindow(9_000) }, /^找到 \d+ 段创作资料，太长装不下$/u),
+  'kbnote-partial': cell('kbnote-partial', { materials: [FERRY, LORE], prepare: smallWindow(10_500) }, /^用了 \d+ 段创作资料，另 \d+ 段因篇幅不够没用上$/u),
+  'kbnote-left-out': cell('kbnote-left-out', { materials: [LORE], prepare: smallWindow(9_000) }, /^找到 \d+ 段创作资料，因篇幅不够没用上$/u),
   'kbnote-no-material': cell('kbnote-no-material', { materials: [] }, /^还没有创作资料，可到知识库页导入$/u),
   'kbnote-no-match': cell('kbnote-no-match', { materials: STREETS }, /^创作资料里没找到相关内容$/u),
   'kbnote-stale': cell('kbnote-stale', { materials: [FERRY], prepare: editWithoutUpdatingSearch(FERRY[0]) }, /^有 1 份创作资料没用上，请到知识库页更新检索$/u),

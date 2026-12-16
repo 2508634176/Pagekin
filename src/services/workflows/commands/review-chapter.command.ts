@@ -113,7 +113,7 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
     let admission: ReviewRevisionMaterialAdmission
     try {
       admission = await selectFrozenReviewRevisionMaterials(frozen, { projectId: projectSession.projectId, epoch: projectSession.leaseId },
-        await this.materialAdmission(params), this.nonMaterialUnits(params, bare.reviewPrompt, bare.builder.getSystemRole()))
+        await this.materialAdmission(params), this.nonMaterialUnits(params, bare.reviewPrompt, bare.builder.getSystemRole()), 1, prepared.knowledgeSnapshot)
     } catch (error) {
       if (!(error instanceof ChapterMaterialCapacityError)) throw error
       const blocked = error.decision.decision === 'capacity-conflict'

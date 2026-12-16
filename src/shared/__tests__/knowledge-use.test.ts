@@ -70,15 +70,15 @@ describe('资料用量的说法', () => {
   it.each<[KnowledgeUse, string, string, string]>([
     [used([2, 1]), '用了 3 段创作资料', 'Used 3 passages of planning material', '創作資料を3か所使いました'],
     [used([1]), '用了 1 段创作资料', 'Used 1 passage of planning material', '創作資料を1か所使いました'],
-    [used([3], 2), '用了 3 段创作资料，另有 2 段太长装不下', 'Used 3 passages of planning material; 2 more were too long to fit', '創作資料を3か所使いました。ほかの2か所は長すぎて入りませんでした'],
-    [used([3], 2, 1), '用了 3 段创作资料，另有 2 段太长装不下；还有 1 份要先更新检索', 'Used 3 passages of planning material; 2 more were too long to fit. 1 more document needs a search update', '創作資料を3か所使いました。ほかの2か所は長すぎて入りませんでした。また、1件は検索インデックスの更新が必要です'],
-    [{ kind: 'left-out', found: 4, staleDocuments: 0 }, '找到 4 段创作资料，太长装不下', 'Found 4 passages of planning material, too long to fit', '創作資料が4か所見つかりましたが、長すぎて入りませんでした'],
+    [used([3], 2), '用了 3 段创作资料，另 2 段因篇幅不够没用上', 'Used 3 passages of planning material; no room for 2 more', '創作資料を3か所使いました。ほかの2か所は分量の上限で使えませんでした'],
+    [used([3], 2, 1), '用了 3 段创作资料，另 2 段因篇幅不够没用上；还有 1 份要先更新检索', 'Used 3 passages of planning material; no room for 2 more. 1 more document needs a search update', '創作資料を3か所使いました。ほかの2か所は分量の上限で使えませんでした。また、1件は検索インデックスの更新が必要です'],
+    [{ kind: 'left-out', found: 4, staleDocuments: 0 }, '找到 4 段创作资料，因篇幅不够没用上', 'Found 4 passages of planning material, but there was no room', '創作資料が4か所見つかりましたが、分量の上限で使えませんでした'],
     [{ kind: 'no-material' }, '还没有创作资料，可到知识库页导入', 'No planning material yet. Import some in Knowledge base', '創作資料がまだありません。ナレッジベースでインポートできます'],
     [{ kind: 'no-match' }, '创作资料里没找到相关内容', 'Nothing related in your planning material', '創作資料に関連する内容は見つかりませんでした'],
     [{ kind: 'stale', staleDocuments: 2 }, '有 2 份创作资料没用上，请到知识库页更新检索', '2 planning documents weren’t used. Update search in Knowledge base', '創作資料2件を使えませんでした。ナレッジベースで検索インデックスを更新してください'],
     [{ kind: 'in-chapters', staleDocuments: 0 }, '找到的创作资料，前文里已经有了', 'The planning material found is already in earlier chapters', '見つかった創作資料は、前の章にすでに書かれています'],
     [{ kind: 'in-chapters', staleDocuments: 1 }, '找到的创作资料，前文里已经有了；还有 1 份要先更新检索', 'The planning material found is already in earlier chapters. 1 more document needs a search update', '見つかった創作資料は、前の章にすでに書かれています。また、1件は検索インデックスの更新が必要です'],
-    [{ kind: 'unavailable' }, '这次没查成资料，正文照常写', 'Material lookup failed; writing continues', '資料を検索できませんでしたが、執筆は続けます'],
+    [{ kind: 'unavailable' }, '这次没查成资料，照常继续', 'Material lookup failed; continuing without it', '資料を検索できませんでしたが、そのまま続けます'],
     [{ kind: 'legacy', found: 3 }, '找到 3 段资料', 'Found 3 passages', '資料が3か所見つかりました'],
   ])('%j', (use, zh, en, ja) => {
     expect(knowledgeUseText(use, text => text)).toBe(zh)
