@@ -121,7 +121,6 @@ export class GeminiProvider implements ILLMProvider {
         'x-goog-api-key': model.apiKey,
       },
       body: JSON.stringify(body),
-      redirect: 'error',
       signal: opts.signal,
     })
 
@@ -182,7 +181,6 @@ export class GeminiProvider implements ILLMProvider {
           'x-goog-api-key': model.apiKey,
         },
         body: JSON.stringify(body),
-        redirect: 'error',
         signal: opts.signal,
       }))
 

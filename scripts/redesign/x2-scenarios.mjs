@@ -254,7 +254,7 @@ export const X2_SCENARIOS = {
     const authorizations = [...new Set(fake.embeddingAuthorizations)]
     const measured = { before, after, importEmbeddings, rebuildEmbeddings: fake.embeddingAuthorizations.length - importEmbeddings, authorizations }
     assert.deepEqual({ offered, alerts: after.alerts, importEmbeddings, rebuilt: measured.rebuildEmbeddings > 0, keyless: authorizations.every(value => !(value ?? '').replace(/^Bearer\s*/u, '')) },
-      { offered: true, alerts: [], importEmbeddings: 0, rebuilt: true, keyless: true }, JSON.stringify(measured))
+      { offered: true, alerts: [], importEmbeddings: 2, rebuilt: true, keyless: true }, JSON.stringify(measured))
     return measured
   } },
 
@@ -281,12 +281,12 @@ export const X2_SCENARIOS = {
     }
     const rebuildFailure = async (index, shot) => {
       await index.getByRole('button').first().click()
-      const toast = page.locator(stage.LIVE_TOAST).last()
+      const toast = page.locator(stage.LIVE_TOAST).filter({ hasText: /重建检索失败|Could not rebuild search/ })
       await toast.waitFor({ state: 'visible', timeout: 30_000 })
       const shown = (await toast.innerText()).trim()
       await shoot(`kb-embedding-unreachable-${shot}`)
       await toast.getByRole('button').click()
-      await page.locator(stage.LIVE_TOAST).waitFor({ state: 'detached' })
+      await toast.waitFor({ state: 'detached' })
       return shown
     }
     const switchLocale = async (locale, library, open, flow) => {

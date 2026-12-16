@@ -14,7 +14,9 @@ import {
   getConnection,
   getDocumentIntegrity,
   listDocuments,
+  openEmbeddingRebuild,
   removeDocument,
+  storeRebuiltVectors,
 } from '../vector-store'
 
 let projectPath = ''
@@ -378,6 +380,23 @@ describe('stable reference knowledge receipt', () => {
       complete: true,
       chunkCount: expectedChunks.length,
     })
+  })
+
+  it('同一个模型补建停在一半，再导入同一份参考资料不重写，已存的向量一段不少', async () => {
+    const space = { modelFingerprint: 'test/half-backfilled', distanceMetric: 'l2' }
+    const vector = [0.1, 0.2, 0.3, 0.4]
+    await addChunks(projectPath, 'indexed', 'indexed.txt', ['Already indexed.'], { vectors: [vector], embeddingSpace: space })
+    const reference = authorizedReference(`${'alpha '.repeat(500)}${'omega '.repeat(500)}`, 'source-half-backfilled:chapter-1')
+    const first = await reference.import('Chapter 1.txt')
+    const round = (await openEmbeddingRebuild(projectPath, space, vector.length))!
+    expect(round.missing.length).toBeGreaterThan(1)
+    expect(await storeRebuiltVectors(projectPath, round.space, [{ id: round.missing[0], vector }])).toBe(1)
+    const stored = async () => (await (await (await getConnection(projectPath)).openTable(round.space.tableName)).query().select(['id']).toArray()).map(({ id }) => id as string).sort()
+    const before = await stored()
+
+    expect(await reference.import('Chapter 1.txt')).toMatchObject({ success: true, idempotent: true, docId: first.docId })
+    expect(await stored()).toEqual(before)
+    expect(before).toContain(round.missing[0])
   })
 
   it('purges an embedding-only crash across reopen before replaying the stable reference', async () => {

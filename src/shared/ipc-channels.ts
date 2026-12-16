@@ -195,6 +195,28 @@ export interface KnowledgeTidyEvents {
   'kb:tidy-progress': KnowledgeTidyUpdate
 }
 
+export interface KnowledgeCopyView {
+  available: boolean
+  content?: string
+  contentHash?: string
+  edited?: boolean
+  indexStatus: 'current' | 'stale' | 'unavailable'
+}
+
+export interface KnowledgeRebuildProgress {
+  projectPath: string
+  done: number
+  total: number
+  waiting: boolean
+  remainingMs?: number
+}
+
+export type KnowledgeRebuildUpdate = KnowledgeRebuildProgress | { projectPath: string; ended: true }
+
+export interface KnowledgeRebuildEvents {
+  'kb:rebuild-progress': KnowledgeRebuildUpdate
+}
+
 export interface UserSurveyChannels {
   'user-survey:open': {
     args: []
@@ -1223,18 +1245,16 @@ export interface KnowledgeBaseChannels {
   'kb:search': { args: [query: string, topK: number | undefined, expectedProjectPath: string]; return: AppResult<KnowledgeSearchHit[]> }
   'kb:search-writing-context': { args: [query: string, topK: number | undefined, expectedProjectPath: string]; return: AppResult<Array<{ text: string; score: number; fileName: string }>> }
   'kb:list-documents': { args: [expectedProjectPath: string]; return: AppResult<Array<{ id: string; fileName: string; importedAt: string; chunkCount: number; filePath: string; role: KnowledgeDocumentRole; finalizedChapter?: number }>> }
+  'kb:list-stale-documents': { args: [expectedProjectPath: string]; return: AppResult<string[]> }
   'kb:read-document-copy': {
     args: [docId: string, expectedProjectPath: string]
-    return: AppResult<{ available: boolean; content?: string; contentHash?: string; edited?: boolean; indexStatus: 'current' | 'stale' | 'unavailable' }>
+    return: AppResult<KnowledgeCopyView>
   }
   'kb:save-document-copy': {
     args: [docId: string, content: string, expectedContentHash: string, expectedProjectPath: string]
-    return: AppResult<{ success: boolean; error?: string }>
+    return: AppResult<{ success: boolean; error?: string; copy?: KnowledgeCopyView; searchError?: string }>
   }
-  'kb:reindex-document-copy': {
-    args: [docId: string, expectedProjectPath: string]
-    return: AppResult<{ success: boolean; docId?: string; chunkCount?: number; error?: string }>
-  }
+  'kb:fill-document-vectors': { args: [docId: string, expectedProjectPath: string]; return: AppResult<{ success: boolean }> }
   'kb:clear-all': { args: [expectedProjectPath: string]; return: { success: boolean; error?: string } }
   'kb:stats': { args: [expectedProjectPath: string]; return: AppResult<{ documentCount: number; totalChunks: number; vectorDimension: number }> }
   'dialog:select-knowledge-files': { args: []; return: ExternalFileGrant[] | null }
@@ -1247,10 +1267,13 @@ export interface KnowledgeBaseChannels {
       totalChunks: number
       vectorlessCount: number
       activeVectorDimension: number
+      resumable?: true
+      rebuilding?: KnowledgeRebuildProgress
     }>
   }
+  'kb:rebuild-stop': { args: [expectedProjectPath: string]; return: { success: boolean } }
   'kb:tidy-stop': { args: [expectedProjectPath: string]; return: { success: boolean } }
-  'kb:backfill-vectors': { args: [expectedProjectPath: string]; return: { success: boolean; processed: number; failed: number; error?: string; errorCode?: AppErrorCode; failure?: Failure } }
+  'kb:backfill-vectors': { args: [expectedProjectPath: string]; return: { success: boolean; processed: number; failed: number; stopped?: true; error?: string; errorCode?: AppErrorCode; failure?: Failure } }
 }
 
 export interface ImportChannels {
@@ -1371,7 +1394,7 @@ export interface MCPChannels {
 }
 
 export type AllInvokeChannels = LegacyRosterGenerationChannels & CharacterAvatarChannels & CloudBackupChannels & GraphGenerationChannels & FinalizationGenerationChannels & EditorInlineGenerationChannels & ImportGenerationChannels & ReviewRevisionGenerationInvokeChannels & FinalizedCharacterGenerationChannels & CharacterProposalChannels & GenerationOwnerChannels & StartupChannels & WindowChannels & OfficialHomepageChannels & UserSurveyChannels & ModelProviderResourceChannels & ConfigChannels & UpdateChannels & ProjectChannels & FileChannels & AppDataChannels & LLMChannels & DatabaseChannels & KnowledgeBaseChannels & ChapterLifecycleChannels & ImportChannels & MCPChannels & WritingStatsChannels & UsageStatsChannels & UnsavedEditsChannels
-export type AllEventChannels = GenerationOwnerEvents & UpdateStateEvents & WindowEvents & PortableExportEvents & WritingStatsEvents & KnowledgeTidyEvents
+export type AllEventChannels = GenerationOwnerEvents & UpdateStateEvents & WindowEvents & PortableExportEvents & WritingStatsEvents & KnowledgeTidyEvents & KnowledgeRebuildEvents
 
 export type InvokeChannel = keyof AllInvokeChannels
 

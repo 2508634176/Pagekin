@@ -153,6 +153,13 @@ describe('还在写的生成', () => {
 })
 
 describe('审稿与修稿中断', () => {
+  it.each([['能恢复，显示会存下的文字', true, 'failed', '定'.repeat(400)], ['没通过保存校验，给原文全文', false, 'failed', `先写的一遍。${'定'.repeat(400)}`],
+    ['取消过，只能复制，给原文全文', true, 'cancelled', `先写的一遍。${'定'.repeat(400)}`]])('修稿里自己重写过：%s', (_why, canResume, status, shown) => {
+    const text = `先写的一遍。${'定'.repeat(400)}`
+    expect(review({ canResume, composition: { algorithm: 'visible-append-v1', artifactIds: ['甲'], text: '定'.repeat(400) } },
+      { operation: 'refine-draft', status, output: { artifacts: [{ ...artifact('甲', true), text, finalStart: 6 }] } }).artifacts.map(item => item.text)).toEqual([shown])
+  })
+
   it('已保存的结果总能打开，即使来源变了', () => {
     expect(review({ saved: { id: 1 }, sourceStatus: 'conflict' })).toMatchObject({ actionLabel: '打开已保存结果', canAct: true, notes: [] })
   })

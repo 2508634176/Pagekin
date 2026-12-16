@@ -32,6 +32,8 @@ import {
 import { projectAccess, ProjectSessionStaleError, type ProjectSessionLease } from '../services/project-access'
 import { assertExpectedProjectPath, assertRequiredExpectedProjectPath } from '../utils/project-context'
 import { sanitizeProjectName } from './project-path'
+import { stopKnowledgeFill } from '../services/knowledge-fill'
+import { stopKnowledgeRebuild } from '../services/knowledge-rebuild'
 import { stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { stopPortableExports } from '../services/portable-export-host'
 import { projectStoragePreflightFailure } from '../services/project-storage-preflight'
@@ -159,9 +161,11 @@ function yieldToPendingOpenRequests(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve))
 }
 
-async function stopExportsOfClosingProject(): Promise<void> {
+async function stopWorkOfClosingProject(): Promise<void> {
   const closing = getCurrentProjectPath()
-  if (closing) await stopPortableExports(closing)
+  if (!closing) return
+  await stopPortableExports(closing)
+  await Promise.all([stopKnowledgeFill(closing), stopKnowledgeRebuild(closing)])
 }
 
 interface ProjectDatabaseState {
@@ -497,7 +501,7 @@ export function registerProjectController(options: ProjectControllerOptions = {}
     latestProjectOpenRequestToken = requestToken
     return serializeProjectOpen(async () => {
       await yieldToPendingOpenRequests()
-      await stopExportsOfClosingProject()
+      await stopWorkOfClosingProject()
       const isLatestRequest = () => latestProjectOpenRequestToken === requestToken
       const rollbackBoundary = captureProjectRollbackBoundary()
       if (!isLatestRequest()) {
@@ -665,7 +669,7 @@ export function registerProjectController(options: ProjectControllerOptions = {}
               ? undefined
               : await verifyCanonicalProjectData(resolvedProjectPath)
             if (!isLatestRequest()) return staleBeforeSwitch()
-            await stopExportsOfClosingProject()
+            await stopWorkOfClosingProject()
             if (!isLatestRequest()) return staleBeforeSwitch()
             openStep = 'connect'
             currentProjectClosed = true
@@ -987,6 +991,7 @@ export function registerProjectController(options: ProjectControllerOptions = {}
 
       if (deletingCurrentProject) {
         await stopPortableExports(resolvedPath)
+        await Promise.all([stopKnowledgeFill(resolvedPath), stopKnowledgeRebuild(resolvedPath)])
         await stopKnowledgeTidy(resolvedPath)
         projectAccess.assertCurrentProjectContext(context, getCurrentProjectPath())
         const reauthorized = projectAccess.authorizeDeletion({

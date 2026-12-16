@@ -26,7 +26,8 @@ import type { WritingSkillStage } from '../../../shared/writing-skills'
 import { ipc } from '../../ipc-client'
 import { displayedErrorMessage, authorError } from '../../../i18n/app-errors'
 import type { VisibleCompositionReceipt } from '../../../shared/generation-owner-contract'
-import { composeVisibleContinuation } from '../../../shared/visible-continuation'
+import { composeVisibleContinuation, VISIBLE_CONTINUATION_VERSION } from '../../../shared/visible-continuation'
+import { splitDraftReply } from '../../../shared/draft-visible-text'
 import { createWorkflowMainGenerationRuntime, type WorkflowMainGenerationSelection, type WorkflowMainGenerationRequest, type WorkflowMainGenerationRuntime } from '../workflow-main-generation'
 import { isWorkflowCancellation, WorkflowCancelledError } from '../workflow-cancellation'
 import { note } from '../../../shared/failure'
@@ -335,6 +336,7 @@ export abstract class BaseWorkflowCommand<TResult = string> {
       sourceText?: string
       maxContinuations: number
       onPartialAvailable?: (mergedText: string) => void
+      onComposed?: (receipt: VisibleCompositionReceipt, finishReason: LLMFinishReason) => void
       taskLabel?: string
     },
   ): Promise<string> {
@@ -357,6 +359,7 @@ export abstract class BaseWorkflowCommand<TResult = string> {
       const receipt = await ipc.invokeWithProjectSession(options.context.projectSession, 'generation:compose-visible', handle, [...artifactIds, artifact.artifactId], hash)
       if (receipt.text !== next || receipt.textHash !== hash) throw new Error('GENERATION_COMPOSITION_RECEIPT_MISMATCH')
       artifactIds.push(artifact.artifactId); composedText = receipt.text
+      options.onComposed?.(receipt, completion.finishReason)
     }
     let continuationCount = 0
     let initial: { content: string; finishReason: LLMFinishReason }
@@ -453,7 +456,8 @@ export abstract class BaseWorkflowCommand<TResult = string> {
       const outcome = await execution.session.complete(injection.task, { signal: execution.signal })
       this.reportGenerationPromptBudget(callbacks, outcome.receipt)
       this.assertNotCancelled(context)
-      const content = this.stripThinkingTags(outcome.content)
+      const { kept } = splitDraftReply({ text: outcome.content, finalStart: outcome.receipt.visibleArtifact?.finalStart }, VISIBLE_CONTINUATION_VERSION)
+      const content = this.stripThinkingTags(kept)
       if (!execution.mainOwned) callbacks.appendText(content)
       if (options?.writingSkillStage !== 'review') callbacks.setProgress(90)
       return {

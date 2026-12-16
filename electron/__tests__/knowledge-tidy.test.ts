@@ -8,7 +8,7 @@ import { openCanonicalProjectFixture } from '../../test/helpers/canonical-projec
 import { matchedPassages, version1Snapshot, version2Snapshot } from '../../test/helpers/captured-knowledge'
 import type { KnowledgeTidyUpdate } from '../../src/shared/ipc-channels'
 import { closeProjectDatabase } from '../database'
-import { backfillVectors, importPlanningMaterial, searchKnowledge } from '../knowledge-base'
+import { backfillVectors, importPlanningMaterial, readDocumentCopy, saveDocumentCopy, searchKnowledge } from '../knowledge-base'
 import { verifyGenerationKnowledge } from '../services/generation-knowledge-source'
 import { knowledgeTidySettled, onKnowledgeTidyProgress, requestKnowledgeTidyStop, stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { withKnowledgeSourceGate } from '../services/knowledge-source-gate'
@@ -100,6 +100,58 @@ afterEach(async () => {
   closeProjectDatabase()
   closeConnection(projectPath)
   fs.rmSync(projectPath, { recursive: true, force: true })
+})
+
+describe('改完资料点保存', () => {
+  async function openMaterialInFragmentedLibrary() {
+    const { docId } = await importPlanningMaterial('海岬上有一座灯塔。', '地点.txt', projectPath, 'openai', MODEL, new Map(), []) as { docId: string }
+    const failing = vi.spyOn(Object.getPrototypeOf(table) as Table, 'optimize').mockRejectedValue(new Error('整理没做成'))
+    await write(1, LIMIT)
+    failing.mockRestore()
+    expect(Math.min(...Object.values(await fragments()))).toBeGreaterThanOrEqual(LIMIT)
+    const { contentHash } = await readDocumentCopy(docId, projectPath)
+    return () => saveDocumentCopy(docId, '渡口开着一家茶馆。', contentHash!, projectPath, MODEL)
+  }
+
+  it('整理还没做完，保存就返回；随后照常整理完', async () => {
+    const save = await openMaterialInFragmentedLibrary()
+    const held = holdOptimize(1)
+    expect(await save()).toMatchObject({ success: true, copy: { indexStatus: 'current' } })
+    await held.reached
+    expect(Math.max(...Object.values(await fragments()))).toBeGreaterThan(1)
+
+    held.release()
+    await withKnowledgeSourceGate(storage(), () => {})
+    await knowledgeTidySettled(projectPath)
+    expect(Math.max(...Object.values(await fragments()))).toBe(1)
+  })
+
+  it('保存后马上换作品：还没轮到的整理不再做', async () => {
+    const save = await openMaterialInFragmentedLibrary()
+    const optimize = vi.spyOn(Object.getPrototypeOf(table) as Table, 'optimize')
+    await withKnowledgeSourceGate(storage(), async () => {
+      expect(await save()).toMatchObject({ success: true })
+      requestKnowledgeTidyStop(projectPath)
+    })
+    await withKnowledgeSourceGate(storage(), () => {})
+    await knowledgeTidySettled(projectPath)
+
+    expect(optimize).not.toHaveBeenCalled()
+  })
+
+  it('保存后马上删作品：整理停下以后不再动这个库', async () => {
+    const save = await openMaterialInFragmentedLibrary()
+    const held = holdOptimize(1)
+    expect(await save()).toMatchObject({ success: true })
+    await held.reached
+    const stopping = stopKnowledgeTidy(projectPath)
+    held.release()
+    await stopping
+
+    const stopped = await revision()
+    await new Promise(resolve => setTimeout(resolve, 300))
+    expect(await revision()).toEqual(stopped)
+  })
 })
 
 describe('写满一定份数后自动整理知识库', () => {
@@ -328,6 +380,22 @@ describe('只补向量时', () => {
 
     expect((await fragments()).chunks__space_1).toBe(1)
     expect(await textRevision()).toEqual(before)
+    await verify(snapshots)
+  }, 60_000)
+
+  it('从没整理过的旧库换模型重建，文字表原样不动，升级前开出的运行照样能接着写', async () => {
+    const unavailable = vi.spyOn(Object.getPrototypeOf(table) as Table, 'optimize').mockRejectedValue(new Error('旧版没有整理'))
+    await write(1, LIMIT)
+    unavailable.mockRestore()
+    expect(await fragments()).toEqual({ chunks: LIMIT + 1, documents: LIMIT + 1, chunks__space_1: LIMIT + 1 })
+    const snapshots = await capture()
+    const before = await textRevision()
+
+    expect(await backfillVectors(projectPath, 'openai', { ...MODEL, modelName: 'model-new' })).toMatchObject({ success: true, processed: LIMIT + 1 })
+    await knowledgeTidySettled(projectPath)
+
+    expect(await textRevision()).toEqual(before)
+    expect((await fragments()).chunks__space_1).toBe(LIMIT + 1)
     await verify(snapshots)
   }, 60_000)
 })

@@ -122,8 +122,8 @@ describe('rebuilding search when the retrieval model cannot be reached', () => {
     expect(shown).toBe('重建检索失败：连不上检索模型，索引没变。请到「设置 → 检索模型」检查。')
   })
 
-  it.each([401, 403, 404])('keeps the request-failed advice for HTTP %i', async status => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('denied', { status })))
+  it('keeps the request-failed advice for an address that answers 404', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('denied', { status: 404 })))
 
     const shown = await rebuildFailureShown('zh-CN', 'http://127.0.0.1:9/v1')
 

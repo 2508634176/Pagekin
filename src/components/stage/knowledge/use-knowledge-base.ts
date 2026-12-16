@@ -13,12 +13,14 @@ import {
 } from '../../../services/workflows/planning-material-workflow'
 import { globalEventBus } from '../../../shared/event-bus'
 import type { ModelProfile, ProjectSessionContext } from '../../../shared/ipc-channels'
+import { ignoreFailure } from '../../../shared/ignore-failure'
 import { LatestRequestGate } from '../../../shared/latest-request-gate'
 import type { PlanningImportConflict, PlanningReplacement, SameNameChoice } from '../../../shared/planning-import'
 import { sameProjectPathKey, sameProjectSessionContext } from '../../../shared/project-session-context'
 import { knowledgeDraftDirty, type KnowledgeDraft } from '../../../stores/editor-store'
 import { useLLMStore } from '../../../stores/llm-store'
 import { routeModelId } from '../../../services/model-routing'
+import { showKnowledgeRebuild, useKnowledgeRebuild } from '../../../stores/knowledge-rebuild-store'
 import { currentInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
 import { navigate } from '../../../stores/navigation/navigation-intents'
 import { useProjectStore } from '../../../stores/project-store'
@@ -53,7 +55,9 @@ export function useKnowledgeIndex() {
     try {
       const result = await ipc.invokeWithProjectSession(projectSession, 'kb:get-vector-rebuild-status', projectSession.projectPath)
       if (!latest()) return
-      setStatus(unwrapKnowledgeValue(result))
+      const next = unwrapKnowledgeValue(result)
+      setStatus(next)
+      showKnowledgeRebuild(next.rebuilding ?? { projectPath: projectSession.projectPath, ended: true })
       setStatusError('')
     } catch (error) {
       if (latest()) setStatusError(appErrorMessage(currentInterfaceLocale(), error))
@@ -64,9 +68,11 @@ export function useKnowledgeIndex() {
   const sessionLease = useProjectStore(s => s.currentProject?.sessionLease)
   const models = useLLMStore(s => s.models)
   const embeddingModelId = useLLMStore(s => s.defaultEmbeddingModelId)
+  const rebuilding = useKnowledgeRebuild()
+  const rebuildRunning = rebuilding !== undefined
   useEffect(() => {
     Promise.resolve().then(() => loadStatus())
-  }, [loadStatus, projectPath, sessionLease, models, embeddingModelId])
+  }, [loadStatus, projectPath, sessionLease, models, embeddingModelId, rebuildRunning])
 
   const backfill = useCallback(async () => {
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
@@ -76,8 +82,8 @@ export function useKnowledgeIndex() {
     try {
       const result = await ipc.invokeWithProjectSession(projectSession, 'kb:backfill-vectors', expectedProjectPath)
       if (!isProjectSessionCurrent(projectSession)) return
-      if (result.success && result.failed > 0) {
-        toast.warning(text(`补了 ${result.processed} 段，还有 ${result.failed} 段没补上，请再检查一次。`, `${result.processed} ${pluralEn(result.processed, 'passage')} indexed, ${result.failed} still missing. Run the check again.`, `${result.processed}件を補いました。残り${result.failed}件は、もう一度確認してください。`))
+      if (result.stopped) {
+        toast.info(text('已停下，以后可以在检索模型设置里继续。', 'Stopped. Continue later in the retrieval model settings.', '停止しました。検索モデルの設定から続きを再開できます。'))
       } else if (result.success) {
         toast.success(result.processed === 0
           ? text('检查完成，当前检索模型不需要重建', 'Check complete. The current retrieval model needs no rebuild.', '確認が完了しました。現在の検索モデルではインデックスの再構築は不要です。')
@@ -102,7 +108,7 @@ export function useKnowledgeIndex() {
     setBackfilling(false)
   }, [])
 
-  return { status, statusError, backfilling, loadStatus, backfill, reset }
+  return { status, statusError, backfilling, rebuilding, loadStatus, backfill, reset }
 }
 
 export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
@@ -112,6 +118,8 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
   const index = useKnowledgeIndex()
   const { loadStatus, reset: resetIndex } = index
   const [documents, setDocuments] = useState<KBDocument[]>([])
+  const [staleDocIds, setStaleDocIds] = useState<readonly string[]>([])
+  const listReads = useRef(new LatestRequestGate())
   const [documentsLoaded, setDocumentsLoaded] = useState(false)
   const [stats, setStats] = useState<KBStatsData>(EMPTY_STATS)
   const [searchQuery, setSearchQuery] = useState('')
@@ -158,6 +166,7 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
     if (!projectSession) return
     const expectedProjectPath = projectSession.projectPath
+    const read = listReads.current.begin()
     try {
       const [documentsResult, statsResult] = await Promise.all([
         ipc.invokeWithProjectSession(projectSession, 'kb:list-documents', expectedProjectPath),
@@ -167,6 +176,10 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
       setDocuments(unwrapKnowledgeValue(documentsResult))
       setStats(unwrapKnowledgeValue(statsResult))
       setLoadError('')
+      void ignoreFailure('Could not read which materials search has not caught up with; the list shows no marks', async () => {
+        const stale = unwrapKnowledgeValue(await ipc.invokeWithProjectSession(projectSession, 'kb:list-stale-documents', expectedProjectPath))
+        if (listReads.current.isLatest(read) && isProjectSessionCurrent(projectSession)) setStaleDocIds(stale)
+      })
     } catch (error) {
       if (!isProjectSessionCurrent(projectSession)) return
       setLoadError(appErrorMessage(currentInterfaceLocale(), error))
@@ -202,6 +215,7 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
       if (!mounted) return
       if (switched) {
         setDocuments([])
+        setStaleDocIds([])
         setDocumentsLoaded(false)
         setStats(EMPTY_STATS)
         clearResults()
@@ -244,46 +258,46 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
   const dirty = knowledgeDraftDirty(draft)
   const setDraftContent = (content: string) => setDraft({ ...draft, content })
 
+  const fillDocumentVectors = async (session: ProjectSessionContext, docId: string) => {
+    await ignoreFailure('Saved material is searchable by words only; its passages stay counted as missing', () =>
+      ipc.invokeWithProjectSession(session, 'kb:fill-document-vectors', docId, session.projectPath))
+    if (isProjectSessionCurrent(session)) void loadStatus()
+  }
+
   const saveDocument = async () => {
     const session = captureProjectSession(useProjectStore.getState().currentProject)
     const current = readDraft()
-    const { docId, copy } = current
-    if (current.busy || !session || !docId || !copy?.available || !copy.contentHash) return
+    const { docId, copy, content } = current
+    if (current.busy || !session || !docId || !copy?.available || copy.contentHash === undefined) return
+    const edited = knowledgeDraftDirty(current)
+    if (!edited && copy.indexStatus === 'current') return
     const saving = { ...current, busy: true }
     setDraft(saving)
     try {
-      const result = unwrapKnowledgeValue(await ipc.invokeWithProjectSession(session, 'kb:save-document-copy', docId, current.content, copy.contentHash, session.projectPath))
+      const result = unwrapKnowledgeValue(await ipc.invokeWithProjectSession(session, 'kb:save-document-copy', docId, content, copy.contentHash, session.projectPath))
       if (!isProjectSessionCurrent(session)) return
-      if (!result.success) { toast.error(knowledgeFailureMessage(result, note('保存失败', 'Save failed.', '保存できませんでした。'))); return }
-      if (readDraft() === saving) await openDocument(docId, true)
+      if (!result.success || !result.copy) { toast.error(knowledgeFailureMessage(result, note('保存失败', 'Save failed.', '保存できませんでした。'))); return }
+      const { copy: saved } = result
+      replaceDraft(saving, { docId, copy: saved, content })
+      setStaleDocIds(ids => [...ids.filter(id => id !== docId), ...(saved.indexStatus === 'stale' ? [docId] : [])])
       clearResults()
-      toast.success(text('项目副本已保存；更新检索后，AI 才能查到新内容', 'Project copy saved. Update search so AI can find the new text.', 'プロジェクト内のコピーを保存しました。AIが新しい内容を参照できるように、検索インデックスを更新してください。'))
+      void loadData()
+      if (!content.trim()) {
+        toast.success(text('已保存', 'Saved.', '保存しました。'))
+        return
+      }
+      if (result.searchError) {
+        toast.warning(knowledgeFailureMessage({ error: result.searchError }, note('已保存，还查不到', 'Saved, but it can’t be found yet.', '保存しましたが、まだ検索できません。')))
+        return
+      }
+      toast.success(edited
+        ? text('已保存，现在能查到新内容', 'Saved. The new text can now be found.', '保存しました。新しい内容を検索できます。')
+        : text('现在能查到这份资料了', 'This material can now be found.', 'この資料を検索できるようになりました。'))
+      void fillDocumentVectors(session, docId)
     } catch (error) {
       if (isProjectSessionCurrent(session)) toast.error(appErrorMessage(currentInterfaceLocale(), error))
     } finally {
       replaceDraft(saving, current)
-    }
-  }
-
-  const reindexDocument = async () => {
-    const session = captureProjectSession(useProjectStore.getState().currentProject)
-    const current = readDraft()
-    if (current.busy || !session || !current.docId) return
-    const reindexing = { ...current, busy: true }
-    setDraft(reindexing)
-    try {
-      const result = unwrapKnowledgeValue(await ipc.invokeWithProjectSession(session, 'kb:reindex-document-copy', current.docId, session.projectPath))
-      if (!isProjectSessionCurrent(session)) return
-      if (!result.success || !result.docId) { toast.error(knowledgeFailureMessage(result, note('更新检索失败', 'Could not update search.', '検索を更新できませんでした。'))); return }
-      await loadData()
-      await loadStatus()
-      if (readDraft() === reindexing) await openDocument(result.docId, true)
-      clearResults()
-      toast.success(text('检索已更新，AI 能查到新内容了', 'Search updated. AI can now find the new text.', '検索インデックスを更新しました。AIが新しい内容を参照できます。'))
-    } catch (error) {
-      if (isProjectSessionCurrent(session)) toast.error(appErrorMessage(currentInterfaceLocale(), error))
-    } finally {
-      replaceDraft(reindexing, current)
     }
   }
 
@@ -425,9 +439,9 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
 
   return {
     index, reload,
-    documents, documentsLoaded, stats, loadError,
+    documents, staleDocIds, documentsLoaded, stats, loadError,
     selectedDocId, documentCopy, draftContent, setDraftContent, documentBusy, dirty,
-    openDocument, saveDocument, reindexDocument,
+    openDocument, saveDocument,
     searchQuery, setSearchQuery, topK, setTopK, changeLimit, searchResults, setSearchResults, searchedQuery, clearResults, searching, search,
     clearing, clearAll,
     importing, importPlanningMaterials,

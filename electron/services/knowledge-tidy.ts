@@ -86,13 +86,29 @@ function endJob(job: TidyJob): void {
   if (job.shown) publish({ projectPath: job.projectPath, ended: true })
 }
 
-export async function tidyKnowledgeTables(projectPath: string, connect: () => Promise<Connection>, tablesIn: (names: readonly string[]) => KnowledgeTables): Promise<void> {
+function registerJob(projectPath: string): TidyJob | undefined {
   const key = projectPathKey(projectPath)!
-  if (jobs.has(key)) return
+  if (jobs.has(key)) return undefined
   const job: TidyJob = { projectPath, steps: [], done: 0, shown: false, stopping: false, settled: Promise.resolve() }
   jobs.set(key, job)
+  return job
+}
+
+export async function tidyKnowledgeTables(projectPath: string, connect: () => Promise<Connection>, tablesIn: (names: readonly string[]) => KnowledgeTables): Promise<void> {
+  const job = registerJob(projectPath)
+  if (job) await startJob(job, connect, tablesIn)
+}
+
+export function queueKnowledgeTidy(projectPath: string, projectStorageRoot: string, connect: () => Promise<Connection>, tablesIn: (names: readonly string[]) => KnowledgeTables): void {
+  const job = registerJob(projectPath)
+  if (!job) return
+  job.settled = outsideKnowledgeSourceGate(() => withKnowledgeSourceGate(projectStorageRoot, () => startJob(job, connect, tablesIn)))
+}
+
+async function startJob(job: TidyJob, connect: () => Promise<Connection>, tablesIn: (names: readonly string[]) => KnowledgeTables): Promise<void> {
   let continuing = false
   try {
+    if (job.stopping) return
     const db = await connect()
     const tables = await tablesToTidy(db, tablesIn(await db.tableNames()))
     if (!tables) return
@@ -144,7 +160,12 @@ export async function stopKnowledgeTidy(projectPath: string): Promise<void> {
 }
 
 export async function knowledgeTidySettled(projectPath: string): Promise<void> {
-  await jobs.get(projectPathKey(projectPath) ?? '')?.settled
+  const job = jobs.get(projectPathKey(projectPath) ?? '')
+  let settled: Promise<void> | undefined
+  while (job && job.settled !== settled) {
+    settled = job.settled
+    await settled
+  }
 }
 
 export function onKnowledgeTidyProgress(listener: (update: KnowledgeTidyUpdate) => void): () => void {

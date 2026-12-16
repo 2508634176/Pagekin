@@ -740,11 +740,11 @@ export async function restorePortableProject(input: RestorePortableProjectInput)
   physicalDirectory(targetParent)
   const archiveSha256 = await hashPhysicalFile(input.archivePath)
   const extracted = await extractPortableProjectArchive({ archivePath: input.archivePath, stagingParentPath: targetParent })
-  if (await hashPhysicalFile(input.archivePath) !== archiveSha256) fail('PORTABLE_RESTORE_INVALID')
   let attempt: OwnedAttempt | undefined
   let heldJournalPath: string | undefined
   try {
     attempt = captureAttempt(extracted.stagingPath, extracted.manifest.entries.map(entry => entry.path))
+    if (await hashPhysicalFile(input.archivePath) !== archiveSha256) fail('PORTABLE_RESTORE_INVALID')
     input.__testHooks?.afterStagingCaptured?.(attempt.root)
     exactOwned(attempt.paths.get(attempt.root)!)
     cancelled(input.signal)

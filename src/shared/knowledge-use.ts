@@ -55,7 +55,7 @@ export function knowledgeUseText(use: KnowledgeUse, text: LocalizedText, stopped
       return text(`找到 ${use.found} 段创作资料，因篇幅不够没用上`, `Found ${use.found} ${pluralEn(use.found, 'passage')} of planning material, but there was no room`, `創作資料が${use.found}か所見つかりましたが、分量の上限で使えませんでした`)
         + alsoStale(use.staleDocuments, text)
     case 'stale':
-      return text(`有 ${use.staleDocuments} 份创作资料没用上，请到知识库页更新检索`, `${use.staleDocuments} planning ${pluralEn(use.staleDocuments, 'document')} ${pluralEn(use.staleDocuments, 'wasn’t', 'weren’t')} used. Update search in Knowledge base`, `創作資料${use.staleDocuments}件を使えませんでした。ナレッジベースで検索インデックスを更新してください`)
+      return text(`有 ${use.staleDocuments} 份创作资料还查不到，请到知识库页重试`, `${use.staleDocuments} planning ${pluralEn(use.staleDocuments, 'document')} can’t be found yet. Retry in Knowledge base`, `創作資料${use.staleDocuments}件はまだ検索できません。ナレッジベースで再試行してください`)
     case 'no-material': return text('还没有创作资料，可到知识库页导入', 'No planning material yet. Import some in Knowledge base', '創作資料がまだありません。ナレッジベースでインポートできます')
     case 'no-match': return text('创作资料里没找到相关内容', 'Nothing related in your planning material', '創作資料に関連する内容は見つかりませんでした')
     case 'in-chapters': return text('找到的创作资料，前文里已经有了', 'The planning material found is already in earlier chapters', '見つかった創作資料は、前の章にすでに書かれています') + alsoStale(use.staleDocuments, text)
@@ -67,5 +67,5 @@ export function knowledgeUseText(use: KnowledgeUse, text: LocalizedText, stopped
 }
 
 function alsoStale(count: number, text: LocalizedText): string {
-  return count ? text(`；还有 ${count} 份要先更新检索`, `. ${count} more ${pluralEn(count, 'document')} ${pluralEn(count, 'needs', 'need')} a search update`, `。また、${count}件は検索インデックスの更新が必要です`) : ''
+  return count ? text(`；有 ${count} 份还查不到，请到知识库页重试`, `. ${count} more can’t be found yet; retry in Knowledge base`, `。ほか${count}件はまだ検索できません。ナレッジベースで再試行してください`) : ''
 }

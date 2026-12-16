@@ -4,6 +4,7 @@ import { useThemeStore } from './stores/theme-store'
 import { useLayoutStore } from './stores/layout-store'
 import { navigate } from './stores/navigation/navigation-intents'
 import { useLLMStore } from './stores/llm-store'
+import { followKnowledgeRebuild } from './stores/knowledge-rebuild-store'
 import { followKnowledgeTidy } from './stores/knowledge-tidy-store'
 import { useProjectStore } from './stores/project-store'
 import { useWorkflowStore } from './stores/workflow-store'
@@ -40,6 +41,7 @@ export default function App() {
   const exitGuard = useWindowCloseGuard()
 
   useEffect(followKnowledgeTidy, [])
+  useEffect(followKnowledgeRebuild, [])
 
   useEffect(() => {
     initLocale()

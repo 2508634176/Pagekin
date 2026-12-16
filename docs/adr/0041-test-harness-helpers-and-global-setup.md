@@ -283,7 +283,7 @@
 - 定稿经 kb:import-text 收入，和导入资料一样有项目副本；属于哪个书架看 `role`（ADR-0063）。
 - `visibleWords`：页面上作者能读到的全部文字：正文、可访问名称、提示与占位。
 - `wordCollector`：作者在页面与提示里读到的全部文字：每一步收一次页面，再加上弹过的提示。
-- `expectExplained`：主进程只交错误码（#474 B3）：更新检索、保存副本与检查重建被拒时，提示按界面语言说明，不露码。
+- `expectExplained`：主进程只交错误码（#474 B3）：保存副本、没更新成检索与检查重建被拒时，提示按界面语言说明，不露码。
 - 旧向量迁移阻断时主进程按系统语言写 error、码放在 errorCode：以界面语言为准。
 
 ### `src/components/stage/library/__tests__/library.browser.tsx`

@@ -193,7 +193,7 @@
 ### `electron/controllers/project-controller.ts`
 
 - `FILES_BUSY_RETRY_MS`：SQLite 3.53 的 Windows 实现截断不了别的进程还映射着的 project.db-shm，报 SQLITE_IOERR_TRUNCATE。 强杀书童后旧进程先放开锁、过一会儿才拆映射，这段空档里打开就会撞上；失败的那次不改作品文件。
-- `stopExportsOfClosingProject`：换库前等当前这本书的在途导出停完：worker 还在读它时关库，会读到半关的库。
+- `stopWorkOfClosingProject`：换库前等当前这本书的在途导出和重建检索停完：worker 还在读它时关库，会读到半关的库；重建手上算好的一批要趁旧库还开着写下。
 - `TrustedProjectRollbackSnapshot`：回滚只使用变更前主进程核准的状态，渲染端记忆的路径仅供响应展示。（原文：A rollback boundary may only use authority observed and validated by the main process before this create/open operation changes the database. The renderer's remembered path is response metadata, never restoration input.）
 - `sameRecentProjectPath`：最近项目是导航元数据，删除后目录可能已经不存在，不能只依赖 realpath。 用主进程 canonical root 优先，失败时退回与渲染端一致的 Windows 词法路径键。
 - `assertRequiredProjectSession`：项目配置读写必须显式携带当前会话租约，路径本身不是授权。

@@ -270,7 +270,7 @@ function assertRegularSource(sourcePath: string): fs.BigIntStats {
 
 function sameFile(left: fs.BigIntStats, right: fs.BigIntStats): boolean {
   return left.dev === right.dev && left.ino === right.ino && left.size === right.size
-    && left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs
+    && left.mtimeNs === right.mtimeNs
 }
 
 function sameObject(left: fs.BigIntStats, right: fs.BigIntStats): boolean {

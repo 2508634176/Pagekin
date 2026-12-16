@@ -44,7 +44,7 @@
 
 ### `src/stores/editor-store.ts`
 
-- `busy`：保存或更新检索在途。放在标签上，页面切走再切回也认得出。
+- `busy`：保存在途（含更新检索）。放在标签上，页面切走再切回也认得出。
 - `savedContent`：架构文档已持久化的基准内容，用于跨 Tab/项目切换后恢复脏状态。
 - `narrativeThreadViewRequest`：重复打开同一叙事线 Tab 时递增，确保本次视图请求生效。
 - `chapterSelectRequest`：章节蓝图页按 chapterNumber 选中一章的请求次数；只有带章号打开时才递增，重复打开同一章也会重新选中。
@@ -94,7 +94,7 @@
 ### `src/components/editor/merge-segments.ts`
 
 - `mergeChoicesKey`：修稿记录 id 只在同一作品里唯一（自增不复用），所以键要带项目 id。
-- `useMergeSegments`：修稿合并的数据：段落对齐后的片段、每处改动的选择与每段的合并文字。 单章视图的合并视图用它；合并结果就是各段文字按顺序以换行连接。
+- `useMergeSegments`：修稿合并的数据：段落对齐后的片段、每处改动的选择与每段的合并文字。 单章视图的合并视图用它；合并结果是各段文字按顺序以一个空行连接，选出来是空的（含只有空白的）一处整处略过，作者写在文字里的空行原样保留。
 
 ### `src/components/project-delete-action.ts`
 

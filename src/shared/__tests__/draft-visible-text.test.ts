@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { countDraftUnits } from '../draft-units'
 import { DRAFT_VISIBLE_TEXT_VERSION, isDraftVisibleTextVersion, splitDraftReply } from '../draft-visible-text'
 import replies from './fixtures/draft-final-start.json'
+import revisions from './fixtures/revision-final-start.json'
 
 const PLANNING = /字数|需要扩展|重写|改写|让我|不足\s*\d|约\s*\d+\s*字/u
 const reply = (before: string, after: string) => ({ text: before + after, finalStart: before.length })
@@ -14,6 +15,10 @@ describe('一次回复里哪些文字算草稿', () => {
     expect(kept).toBe(after)
     expect(PLANNING.test(kept)).toBe(false)
     expect(replaced).toBe(before)
+  })
+  it.each(revisions.replies)('修稿 $id 同一条规则：只留标记后的一稿', ({ content }) => {
+    const [before, after] = content.split('</think>') as [string, string]
+    expect(splitDraftReply(reply(before, after), 'visible-append-v1')).toEqual({ kept: after, replaced: before.trim() })
   })
   it.each(replies.unmarked)('$id：没有标记，逐字不变', ({ content }) => {
     expect(splitDraftReply({ text: content })).toEqual({ kept: content })

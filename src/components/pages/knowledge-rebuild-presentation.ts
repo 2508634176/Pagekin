@@ -1,7 +1,7 @@
 import type { VectorRebuildStatus } from '../../services/knowledge-service'
 
 export interface VectorRebuildPresentation {
-  kind: 'missing-vectors' | 'check-current-model'
+  kind: 'resumable' | 'missing-vectors' | 'check-current-model'
   title: { zhCN: string; enUS: string; jaJP: string }
   action: { zhCN: string; enUS: string; jaJP: string }
 }
@@ -10,6 +10,13 @@ export function getVectorRebuildPresentation(
   status: VectorRebuildStatus | null,
 ): VectorRebuildPresentation | null {
   if (!status?.embeddingConfigured || !status.canRebuild) return null
+  if (status.resumable) {
+    return {
+      kind: 'resumable',
+      title: { zhCN: '检索还没重建完', enUS: 'Search rebuild is unfinished', jaJP: '検索の再構築が途中です' },
+      action: { zhCN: '继续重建', enUS: 'Continue rebuilding', jaJP: '再構築を続ける' },
+    }
+  }
   if (status.vectorlessCount > 0) {
     return {
       kind: 'missing-vectors',

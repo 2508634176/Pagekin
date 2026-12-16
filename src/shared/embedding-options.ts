@@ -30,3 +30,7 @@ export function normalizeEmbeddingOptions(options?: Partial<EmbeddingOptions> | 
 
   return { chunkSize, chunkOverlap, batchSize }
 }
+
+export function embeddingBatchSize(configured: number | undefined): number {
+  return normalizeEmbeddingOptions({ batchSize: configured }).batchSize
+}

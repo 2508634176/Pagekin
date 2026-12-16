@@ -102,6 +102,16 @@
   text-overflow: ellipsis;
 }
 
+.stage-kb-doc > .stage-kb-doc-stale {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--fs-11);
+  font-weight: 400;
+  color: var(--warn);
+}
+
 .stage-kb-doc:hover {
   background: var(--surface-2);
   color: var(--ink);
@@ -222,6 +232,10 @@
   color: var(--ink-3);
 }
 
+.pi-notice + .stage-kb-meta {
+  margin-top: 0;
+}
+
 .stage-kb-editor {
   flex: none;
   min-height: 360px;
@@ -333,6 +347,17 @@
   gap: 6px;
   font-size: var(--fs-11);
   color: var(--ink-3);
+}
+
+.stage-kb-result-source > svg,
+.stage-kb-result-shelf {
+  flex: none;
+}
+
+.stage-kb-result-source > span:not(.stage-kb-result-shelf) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .stage-kb-result p {

@@ -272,7 +272,7 @@ export function useMergeSegments(originalContent: string, modifiedContent: strin
     update(prev => ({ picks: next, segTexts: { ...prev.segTexts, ...texts } }))
   }, [hunks, hunkSegIdx, update])
 
-  const mergedText = useCallback(() => segments.map((_, i) => segTexts[i] ?? '').join('\n'), [segments, segTexts])
+  const mergedText = useCallback(() => segments.map((_, i) => segTexts[i] ?? '').filter(text => text.trim()).join('\n\n'), [segments, segTexts])
 
   return { segments, hunks, picks, segTexts, choose, editSegment, chooseAll, mergedText }
 }

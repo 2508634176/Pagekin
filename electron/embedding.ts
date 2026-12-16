@@ -1,8 +1,10 @@
-import { normalizeEmbeddingOptions } from '../src/shared/embedding-options'
+import { embeddingBatchSize } from '../src/shared/embedding-options'
 import { localHostOf } from '../src/shared/local-host'
 import { geminiModelUrl } from './llm/gemini-endpoint'
+import { connectionAdvice } from './llm/connection-advice'
 import { modelFetch } from './llm/model-fetch'
-import { EmbeddingResponseValidationError } from './services/embedding-response-error'
+import { EmbeddingRequestError, EmbeddingResponseValidationError, type EmbeddingRefusal } from './services/embedding-response-error'
+import type { MessageKey } from '../src/i18n/messages/en-US'
 
 const EMBEDDING_SILENCE_LIMIT_MS = 30 * 60_000
 const RELEASE_SMOKE_BASE_URL_PREFIX = 'vela-release-smoke://'
@@ -29,8 +31,19 @@ async function parseEmbeddingJsonResponse(
   }
 }
 
-function embeddingHttpError(provider: 'OpenAI' | 'Gemini', status: number): never {
-  throw Object.assign(new Error('EMBEDDING_REQUEST_FAILED'), { code: 'EMBEDDING_REQUEST_FAILED', provider, status })
+const REFUSALS: Partial<Record<MessageKey, EmbeddingRefusal>> = {
+  'error.connectionTestNoBalance': 'EMBEDDING_NO_BALANCE',
+  'error.connectionTestKeyRejected': 'EMBEDDING_KEY_REJECTED',
+  'error.connectionTestModelNotFound': 'EMBEDDING_MODEL_NOT_FOUND',
+  'error.connectionTestRateLimited': 'EMBEDDING_RATE_LIMITED',
+}
+
+async function embeddingHttpError(provider: 'OpenAI' | 'Gemini', response: Response): Promise<EmbeddingRequestError> {
+  const { status } = response
+  const body = await response.text().catch(() => '')
+  const retryAfterSeconds = Number.parseInt(response.headers.get('retry-after') ?? '', 10)
+  return new EmbeddingRequestError(provider, status, REFUSALS[connectionAdvice({ status, body })],
+    retryAfterSeconds > 0 ? retryAfterSeconds * 1000 : undefined)
 }
 
 function validateEmbeddingVectors(
@@ -246,7 +259,7 @@ export async function embedOpenAI(
   }, EMBEDDING_SILENCE_LIMIT_MS)
 
   if (!res.ok) {
-    embeddingHttpError('OpenAI', res.status)
+    throw await embeddingHttpError('OpenAI', res)
   }
 
   const data = await parseEmbeddingJsonResponse('OpenAI', res)
@@ -273,12 +286,11 @@ export async function embedGemini(
       'x-goog-api-key': model.apiKey,
     },
     body: JSON.stringify({ requests }),
-    redirect: 'error',
     signal,
   }, EMBEDDING_SILENCE_LIMIT_MS)
 
   if (!res.ok) {
-    embeddingHttpError('Gemini', res.status)
+    throw await embeddingHttpError('Gemini', res)
   }
 
   const data = await parseEmbeddingJsonResponse('Gemini', res)
@@ -297,9 +309,7 @@ export async function generateEmbeddings(
   const smokeEmbeddings = releaseSmokeEmbeddings(texts, model)
   if (smokeEmbeddings) return smokeEmbeddings
 
-  const batchSize = configuredBatchSize === undefined
-    ? (protocol === 'gemini' ? 100 : 50)
-    : normalizeEmbeddingOptions({ batchSize: configuredBatchSize }).batchSize
+  const batchSize = embeddingBatchSize(configuredBatchSize)
   const results: number[][] = []
 
   for (let i = 0; i < texts.length; i += batchSize) {

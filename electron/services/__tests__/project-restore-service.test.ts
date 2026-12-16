@@ -634,6 +634,58 @@ describe('portable project restore service', () => {
     expect(fs.readdirSync(f.base).filter(name => name.startsWith('.portable-project-attempt-'))).toEqual([])
   })
 
+  it('恢复途中存档被等长改写、修改时间又被改回：不恢复', async () => {
+    const f = await exportedFixture()
+    const pinned = new Date('2026-11-01T00:00:00.000Z')
+    fs.utimesSync(f.archive, pinned, pinned)
+    const before = fs.lstatSync(f.archive, { bigint: true })
+    const open = fs.promises.open
+    let rewritten = false
+    const opens = vi.spyOn(fs.promises, 'open').mockImplementation(async (...args: Parameters<typeof open>) => {
+      if (!rewritten && String(args[0]).includes('.portable-project-attempt-')) {
+        rewritten = true
+        const bytes = fs.readFileSync(f.archive)
+        bytes.write('restore-roundtrip-2', bytes.indexOf('restore-roundtrip-1'))
+        fs.writeFileSync(f.archive, bytes, { flag: 'r+' })
+        fs.utimesSync(f.archive, pinned, pinned)
+      }
+      return open(...args)
+    })
+    try {
+      await expect(restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot })).rejects.toThrow(/^PORTABLE_/u)
+    } finally { opens.mockRestore() }
+    expect(rewritten).toBe(true)
+    const after = fs.lstatSync(f.archive, { bigint: true })
+    expect({ size: after.size, mtimeNs: after.mtimeNs }).toEqual({ size: before.size, mtimeNs: before.mtimeNs })
+    expect(fs.existsSync(f.targetRoot)).toBe(false)
+    expect(fs.readdirSync(f.base).filter(name => name.startsWith('.portable-project-attempt-'))).toEqual([])
+  })
+
+  it('刚解包完存档就不见了：不恢复，也不留下解开的作品', async () => {
+    const f = await exportedFixture()
+    const open = fs.openSync
+    const close = fs.closeSync
+    let archiveDescriptor: number | undefined
+    const opens = vi.spyOn(fs, 'openSync').mockImplementation((...args: Parameters<typeof open>) => {
+      const descriptor = open(...args)
+      if (args[0] === f.archive) archiveDescriptor = descriptor
+      return descriptor
+    })
+    const closes = vi.spyOn(fs, 'closeSync').mockImplementation(descriptor => {
+      close(descriptor)
+      if (descriptor !== archiveDescriptor) return
+      archiveDescriptor = undefined
+      fs.renameSync(f.archive, `${f.archive}.moved`)
+    })
+    try {
+      await expect(restorePortableProject({ archivePath: f.archive, targetProjectRoot: f.targetRoot }))
+        .rejects.toMatchObject({ code: 'ENOENT' })
+    } finally { opens.mockRestore(); closes.mockRestore() }
+    expect(fs.existsSync(`${f.archive}.moved`)).toBe(true)
+    expect(fs.existsSync(f.targetRoot)).toBe(false)
+    expect(fs.readdirSync(f.base).filter(name => name.startsWith('.portable-project-attempt-'))).toEqual([])
+  })
+
   it('preserves a target created by a racing third party', async () => {
     const f = await exportedFixture()
     await expect(restorePortableProject({
