@@ -273,9 +273,8 @@ export function ModelForm({
       setRetrievalModelName(val as string)
       return
     }
-    const temperature = key === 'modelName' ? lastListedModels.find(({ value }) => value === val)?.capabilities?.temperature : undefined
     onChange(isGeneration && ['modelName', 'baseUrl', 'protocol', 'provider'].includes(key)
-      ? applyModelProfileSelection(model, { [key]: val }, temperature === undefined ? undefined : { temperature }) : { ...model, [key]: val })
+      ? applyModelProfileSelection(model, { [key]: val }) : { ...model, [key]: val })
   }
 
   const currentCapabilities: ModelCapabilities = {
@@ -382,6 +381,14 @@ export function ModelForm({
     ? settleWindow(readsLocalWindow(model), windowRead?.lookup === windowLookup ? windowRead.tokens : 'pending', listedWindow, lastListedModels.length > 0 && !listedModel)
     : 'pending'
   useEffect(() => { applySettledWindow(settledWindow) }, [windowLookup, settledWindow])
+
+  const listedTemperature = isGeneration ? listedModel?.capabilities?.temperature : undefined
+  const applyListedTemperature = useEffectEvent((temperature: boolean | undefined) => {
+    const current = latestModel.current
+    if (!current || temperature === undefined || current.capabilities?.temperature === temperature) return
+    applyChange({ ...applyModelProfileSelection(current, {}, { temperature }), maxTokens: current.maxTokens })
+  })
+  useEffect(() => { applyListedTemperature(listedTemperature) }, [model.modelName, listedTemperature])
 
   const handleModelSelect = ({ value, capabilities }: DiscoveredModel) => {
     if (!isGeneration) {

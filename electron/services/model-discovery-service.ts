@@ -152,7 +152,7 @@ function classifyHttpFailure(status: number): ModelDiscoveryResult {
   return { success: false, reason: 'unsupported' }
 }
 
-function parseOpenAIModels(payload: unknown, credential: string): DiscoveredModel[] | null {
+function parseOpenAIModels(payload: unknown, credential: string, onlyType?: string): { models: DiscoveredModel[], listed: number } | null {
   if (!payload || typeof payload !== 'object' || !Array.isArray((payload as { data?: unknown }).data)) {
     return null
   }
@@ -171,6 +171,7 @@ function parseOpenAIModels(payload: unknown, credential: string): DiscoveredMode
     if (seenValues.has(id)) continue
     seenValues.add(id)
     const raw = item as Record<string, unknown>
+    if (onlyType !== undefined && raw.type !== undefined && raw.type !== onlyType) continue
     const flags = raw.capabilities && typeof raw.capabilities === 'object'
       ? raw.capabilities as Record<string, unknown> : {}
     const capabilities: NonNullable<DiscoveredModel['capabilities']> = {}
@@ -184,15 +185,10 @@ function parseOpenAIModels(payload: unknown, credential: string): DiscoveredMode
     }
     models.push({ id, name, value: id, ...(Object.keys(capabilities).length ? { capabilities } : {}) })
   }
-  return models
+  return { models, listed: seenValues.size }
 }
 
 const OPENCODE_GO_TYPES: Record<DiscoveryPurpose, string> = { generation: 'chat', embedding: 'embedding' }
-
-function opencodeGoOtherModels(payload: unknown, purpose: DiscoveryPurpose): Set<unknown> {
-  return new Set(records((payload as { data?: unknown }).data)
-    .filter(({ type }) => type !== undefined && type !== OPENCODE_GO_TYPES[purpose]).map(({ id }) => id))
-}
 
 const GEMINI_NON_WRITING_MODEL = /(?:^|[-_.])(?:tts|image|live|transcribe|audio|lyria|nano-banana|computer-use|deep-research|antigravity|robotics)(?:$|[-_.])/iu
 const OPENAI_COMPATIBLE_EMBEDDING_MODEL = /embed|bge/iu
@@ -388,14 +384,11 @@ export class ModelDiscoveryService {
           ? { success: false, reason: 'network' }
           : { success: false, reason: 'invalid_response' }
       }
-      const models = parseOpenAIModels(payload, model.apiKey)
-      if (!models) return { success: false, reason: 'invalid_response' }
-      if (models.length === 0) return { success: false, reason: 'no_models' }
-      if (isOpencodeGoBaseUrl(model.baseUrl)) {
-        const otherModels = opencodeGoOtherModels(payload, purpose)
-        const suitable = models.filter(({ value }) => !otherModels.has(value))
-        return suitable.length ? { success: true, models: suitable } : { success: false, reason: 'no_suitable_models' }
-      }
+      const parsed = parseOpenAIModels(payload, model.apiKey, isOpencodeGoBaseUrl(model.baseUrl) ? OPENCODE_GO_TYPES[purpose] : undefined)
+      if (!parsed) return { success: false, reason: 'invalid_response' }
+      if (parsed.listed === 0) return { success: false, reason: 'no_models' }
+      if (parsed.models.length === 0) return { success: false, reason: 'no_suitable_models' }
+      const { models } = parsed
       const fitsPurpose = model.purposes?.includes('rerank') ? OPENAI_COMPATIBLE_RERANK_MODEL
         : purpose === 'embedding' ? OPENAI_COMPATIBLE_EMBEDDING_MODEL : null
       if (!fitsPurpose) return { success: true, models }

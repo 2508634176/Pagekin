@@ -23,7 +23,7 @@ const RULES: readonly AdviceRule[] = [
   { advice: 'error.modelRequestHttp', status: is(407) },
   { advice: 'error.connectionTestNoBalance', status: is(402) },
   { advice: 'error.connectionTestNoBalance', reply: NO_FUNDS },
-  { advice: 'error.connectionTestNotEnabled', status: notServerFault, reply: NOT_ENABLED },
+  { advice: 'error.connectionTestNotEnabled', status: is(403), reply: NOT_ENABLED },
   { advice: 'error.connectionTestModelNotFound', reply: NO_SUCH_MODEL },
   { advice: 'error.connectionTestNoBalance', status: is(429), reply: /insufficient/iu },
   { advice: 'error.connectionTestRateLimited', status: is(429) },

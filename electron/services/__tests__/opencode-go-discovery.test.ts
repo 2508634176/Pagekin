@@ -33,6 +33,11 @@ describe('OpenCode Go 的模型列表', () => {
     expect(models.map(({ value }) => value)).toEqual(['writer', 'fixed-sampler'])
   })
 
+  it('模型名前后带空白也照样按类型筛', async () => {
+    const { models } = await discover(profile(), { data: [entry('writer', 'chat'), entry(' judge ', 'decision')] })
+    expect(models.map(({ value }) => value)).toEqual(['writer'])
+  })
+
   it('检索只列向量模型', async () => {
     const { models } = await discover(profile({ purposes: ['embedding'] }))
     expect(models.map(({ value }) => value)).toEqual(['vector'])

@@ -1306,6 +1306,22 @@ describe('model discovery settings flow', () => {
       capabilities: expect.objectContaining({ contextWindowTokens: 64_000, temperature: false }) })))
   })
 
+  it('先填模型名、列表后到，也带上服务商声明的不收温度', async () => {
+    let arrive: (result: ModelDiscoveryResult) => void = () => undefined
+    const arrived = new Promise<ModelDiscoveryResult>(resolve => { arrive = resolve })
+    const { saveModel } = await renderSettings(savedProfile(), vi.fn(() => arrived), 'zh-CN', [], false)
+    await addOpenAIModel()
+    await typeInto(apiKeyInput(), 'sk-new-key')
+    await typeInto(modelNameInput(), 'fixed-sampler')
+    await act(async () => arrive({ success: true,
+      models: [{ id: 'fixed-sampler', name: 'Fixed', value: 'fixed-sampler', capabilities: { temperature: false } }] }))
+    await act(async () => { await page.getByRole('button', { name: '获取模型列表', exact: true }).click() })
+    await vi.waitFor(() => expect(statusText()).toBe('已获取 1 个模型。'))
+    await act(async () => { await page.getByRole('button', { name: '保存配置', exact: true }).click() })
+    await vi.waitFor(() => expect(saveModel).toHaveBeenCalledWith(expect.objectContaining({ modelName: 'fixed-sampler', maxTokens: 65_536,
+      capabilities: expect.objectContaining({ temperature: false }) })))
+  })
+
   it('drops the fetched list and fetches again with the new key after the key changes', async () => {
     const discoverModels = vi.fn(async ({ apiKey }: { apiKey: string }) => ({ success: true as const,
       models: endpointModels(apiKey === 'sk-second' ? 'second-key-model' : 'first-key-model') }))
