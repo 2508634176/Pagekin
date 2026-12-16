@@ -166,6 +166,7 @@ async function captureSelections(app) {
 
 async function selectionOf({ app, page, invoke }) {
   const decision = (await app.evaluate(() => globalThis.__kbuseDecisions)).at(-1)
+  assert.ok(decision, '写章时记下了材料收据')
   const session = await uiSession(app)
   const documents = new Map((await invoke(page, 'kb:list-documents', session.projectPath, session)).map(document => [document.id, document.fileName]))
   const { DatabaseSync } = await import('node:sqlite')
@@ -228,7 +229,7 @@ const realTightCell = name => ({ real: true, requires: { env: { [EDITOR_CONTEXT_
   await seedEvalBook(context, book, { withDraft: false, beforeReload: async session => {
     await importMaterial(context, BASEMENT, session)
     for (const [material] of UNRELATED) await importMaterial(context, material, session)
-    for (const [chapter, evidence] of REAL_TIGHT_EVIDENCE) assert.ok(book.chapters.find(item => item.n === chapter).text.includes(evidence), `第 ${chapter} 章有这句`)
+    for (const [chapter, evidence] of REAL_TIGHT_EVIDENCE) assert.ok(book.chapters.find(item => item.n === chapter)?.text.includes(evidence), `第 ${chapter} 章有这句`)
     await recordContinuity(session.projectPath, REAL_TIGHT_EVIDENCE)
     await context.installRealModels(undefined, smallWindow(REAL_TIGHT_WINDOW))
   } })

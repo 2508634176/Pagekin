@@ -105,12 +105,22 @@ describe('S10A selection properties', () => {
 
   it('a reserved author-knowledge share never changes whether usable required material is covered, nor the ceiling', () => {
     const tier = fc.constantFrom(undefined, 'selected-draft' as const, 'author-knowledge' as const)
+    const example = (text: string, over: object) => ({ category: 'author' as const, provenance: 'author' as const, required: false, text,
+      hashSeed: 0, locatorOnly: false, staleLocator: false, plotTree: false, idSeed: 0, revision: 0, recovered: [] as string[], ...over })
+    const sharedHash = { environment: { maxInputUnits: 4, specs: [example('LONGTEXT', { required: true }),
+      example('o', { idSeed: 1 }), example('xx', { hashSeed: 1 })] }, maxUnits: 40, share: 3,
+    tiers: [undefined, 'author-knowledge' as const, undefined, undefined, undefined, undefined] }
     const reserved = fc.record({ environment, tiers: fc.array(tier, { minLength: 6, maxLength: 6 }),
       maxUnits: fc.integer({ min: 0, max: 40 }), share: fc.integer({ min: 0, max: 40 }) })
     fc.assert(fc.property(reserved, ({ environment: { specs, maxInputUnits }, tiers, maxUnits, share }) => {
-      const candidates = build(specs, 's').map((candidate, index) => ({ ...candidate, tier: tiers[index],
-        ...(candidate.required ? { provenance: 'author' as const, locatorOnly: false, staleLocator: false,
-          ref: { ...candidate.ref, sourceId: `required:${index}` } } : {}) }))
+      const candidates = build(specs, 's').map((candidate, index) => {
+        const { text } = specs[specs[index]!.hashSeed % specs.length]!
+        const stale = candidate.staleLocator && !candidate.required
+        const ref = { ...candidate.ref, contentHash: JSON.stringify([text, stale ? candidate.recoveredProse ?? [] : null]) }
+        return { ...candidate, text, ref, tier: tiers[index],
+          ...(candidate.required ? { provenance: 'author' as const, locatorOnly: false, staleLocator: false,
+            ref: { ...ref, sourceId: `required:${index}` } } : {}) }
+      })
       const run = (items: typeof candidates, authorKnowledgeUnits?: number) => selectChapterSources({ current, relevanceTerms: [], candidates: items,
         capacity: { maxInputUnits, methodVersion: 'utf8-bytes-v1' }, optionalMaterial: { kind: 'ceiling', maxUnits, authorKnowledgeUnits } })
       const result = run(candidates, share), plain = run(candidates)
@@ -121,7 +131,7 @@ describe('S10A selection properties', () => {
       const total = (items: typeof result.included) => items.reduce((sum, item) => sum + unitOf(item.text), 0)
       const requiredUnits = total(result.included.filter(item => item.required))
       expect(total(result.included)).toBeLessThanOrEqual(Math.max(maxUnits, requiredUnits))
-    }), { numRuns: 400 })
+    }), { numRuns: 400, examples: [[sharedHash]] })
   })
 
   it('is deterministic under input permutation', () => {
