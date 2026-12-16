@@ -1349,6 +1349,21 @@ describe('修稿停下之后再点一次（#1300）', () => {
       expect(reports(run.callbacks)).toEqual([])
     })
 
+    it('写完了却没保存上，恢复后再存还是失败：两次都不说已用重写后的文字', async () => {
+      const s = await reviewed({ provider: true })
+      s.f.db.exec("CREATE TRIGGER refuse_revision BEFORE INSERT ON revisions BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+      const run = s.refine([answer(`${first}</think>${rewritten}`)])
+      expect(await run.done).toHaveProperty('error')
+      expect(reports(run.callbacks)).toEqual([])
+      const again = s.refine([], run.context.mainGenerationRunHandle)
+      expect(await again.done).toMatchObject({ error: expect.any(String), requests: 0 })
+      expect(reports(again.callbacks)).toEqual([])
+      s.f.db.exec('DROP TRIGGER refuse_revision')
+      const saved = s.refine([], run.context.mainGenerationRunHandle)
+      expect(await saved.done).toMatchObject({ text: rewritten, requests: 0 })
+      expect(reports(saved.callbacks)).toEqual([first.trim()])
+    })
+
     it('续写断开：已存进修稿的那份照旧能点开，恢复后接着写完', async () => {
       const s = await reviewed({ provider: true }), next = '她把门推开，海风灌进塔里。'.repeat(30)
       const run = s.revise([answer(`${first}</think>${rewritten}`, 'length'), crash])

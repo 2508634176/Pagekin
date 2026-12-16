@@ -146,6 +146,7 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
       this.recovery = await ipc.invokeWithProjectSession(session, 'review-revision:read-recovery', { handle: recoveryHandle })
       if (this.recovery.context.operation !== this.operation) throw new Error('GENERATION_REVIEW_REVISION_OPERATION_MISMATCH')
       this.replacedReplies = this.recovery.composition?.replacedReplies ?? []
+      this.writtenToEnd = this.recovery.lastCompositionFinishReason === 'stop'
       if (this.recovery.saved) return this.openReceipt(this.recovery.saved, this.recovery.context, params)
       if (this.recovery.sourceStatus !== 'current') throw new Error('SOURCE_DRAFT_CHANGED')
       if (!this.recovery.canResume) throw new Error('GENERATION_REVIEW_RECOVERY_COPY_ONLY')

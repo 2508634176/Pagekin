@@ -406,7 +406,7 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
     requestsReview && reviewCanResume(view, recovery)
       && t('尚无完整审稿报告。重新审稿会重新调用模型；原稿保留。', 'No complete review report is available. Reviewing again sends a new model request; the source draft is preserved.'),
   ].filter((note): note is string => Boolean(note))
-  const composed = recovery.canResume ? recovery.composition?.artifactIds : undefined
+  const composed = reviewCanResume(view, recovery) ? recovery.composition?.artifactIds : undefined
   const artifacts = (view.candidates ?? view.artifacts).filter(hasText).map(artifact => shown({ id: artifact.artifactId,
     text: composed?.includes(artifact.artifactId) ? splitDraftReply(artifact, VISIBLE_CONTINUATION_VERSION).kept : artifact.text }))
   const tails = texts(view.unsavedTails).map(shown)
