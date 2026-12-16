@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { createRequire } from 'node:module'
+import { pathToFileURL } from 'node:url'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { initializeLegacyBaselineSchema } from '../../migrations/baseline-schema'
 import { CURRENT_DESKTOP_SCHEMA_VERSION, getDesktopMigrationRegistry } from '../../migrations/desktop-registry'
@@ -309,23 +310,42 @@ describe('ProjectPeekService source-zero-write overview', () => {
     expect(drafts, '另一个连接在复制期间确实读过').toBe(1)
   })
 
-  it('预览正在复制作品库时，打开作品的可写连接照常能写入', () => {
+  it('预览正在复制作品库时，打开作品的可写连接照常能写入，书房显示读不到', async () => {
     const f = fixture({ journalMode: 'wal' })
     handles.splice(handles.indexOf(f.database), 1)
     f.database.close()
-    let written: unknown
-    const spies = afterFirstReadOf(f.databasePath, () => {
-      const writer = new Database(f.databasePath, { fileMustExist: true })
-      handles.push(writer)
-      writer.pragma('journal_mode = WAL')
-      writer.prepare("UPDATE project_core SET genre='科幻'").run()
-      written = writer.prepare('SELECT genre FROM project_core').pluck().get()
-    })
-    try {
-      expect(() => readPeekSnapshot({ databasePath: f.databasePath, projectId: f.projectId, manifestFingerprint: 'manifest', scratchRoot: f.scratch,
-        recognizedSchemas: getDesktopMigrationRegistry().recognizedSchemas })).toThrow('PROJECT_PEEK_SOURCE_CHANGED')
-    } finally { spies.restore() }
-    expect(written).toBe('科幻')
+    const workerScript = path.join(f.root, 'write-during-copy.mjs')
+    fs.writeFileSync(workerScript, `
+      import fs from 'node:fs'
+      import { createRequire } from 'node:module'
+      const file = ${JSON.stringify(f.databasePath)}
+      const Database = createRequire(${JSON.stringify(worker.workerScript)})('better-sqlite3')
+      const { openSync, readSync } = fs
+      let copying
+      fs.openSync = (...args) => {
+        const descriptor = openSync(...args)
+        if (args[0] === file) copying ??= descriptor
+        return descriptor
+      }
+      fs.readSync = (...args) => {
+        const count = readSync(...args)
+        if (args[0] === copying) {
+          copying = -1
+          const writer = new Database(file, { fileMustExist: true })
+          writer.pragma('journal_mode = WAL')
+          writer.prepare("UPDATE project_core SET genre='科幻'").run()
+          writer.close()
+        }
+        return count
+      }
+      await import(${JSON.stringify(pathToFileURL(worker.workerScript).href)})
+    `)
+    const service = new ProjectPeekService({ scratchRoot: f.scratch, worker: { ...worker, workerScript } })
+    expect(await service.peek(service.issueCapability(f.root)!.capabilityId)).toEqual({ state: 'unavailable' })
+    const reopened = new Database(f.databasePath, { readonly: true, fileMustExist: true })
+    handles.push(reopened)
+    expect(reopened.prepare('SELECT genre FROM project_core').pluck().get()).toBe('科幻')
+    expect(fs.readdirSync(f.scratch)).toEqual([])
   })
 
   it('reports conservative counts and never marks one chapter as a completed multi-chapter plan', async () => {
