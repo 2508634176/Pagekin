@@ -286,7 +286,6 @@ export async function embedGemini(
       'x-goog-api-key': model.apiKey,
     },
     body: JSON.stringify({ requests }),
-    redirect: 'error',
     signal,
   }, EMBEDDING_SILENCE_LIMIT_MS)
 
@@ -310,7 +309,7 @@ export async function generateEmbeddings(
   const smokeEmbeddings = releaseSmokeEmbeddings(texts, model)
   if (smokeEmbeddings) return smokeEmbeddings
 
-  const batchSize = embeddingBatchSize(protocol, configuredBatchSize)
+  const batchSize = embeddingBatchSize(configuredBatchSize)
   const results: number[][] = []
 
   for (let i = 0; i < texts.length; i += batchSize) {

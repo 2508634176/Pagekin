@@ -31,7 +31,6 @@ export function normalizeEmbeddingOptions(options?: Partial<EmbeddingOptions> | 
   return { chunkSize, chunkOverlap, batchSize }
 }
 
-export function embeddingBatchSize(protocol: 'openai' | 'gemini', configured: number | undefined): number {
-  if (configured === undefined) return protocol === 'gemini' ? 100 : DEFAULT_EMBEDDING_OPTIONS.batchSize
+export function embeddingBatchSize(configured: number | undefined): number {
   return normalizeEmbeddingOptions({ batchSize: configured }).batchSize
 }

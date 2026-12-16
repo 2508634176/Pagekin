@@ -45,4 +45,20 @@ describe('embedding request controls', () => {
     expect(JSON.parse(String(fetchMock.mock.calls[0][1].body)).input).toEqual(['一', '二'])
     expect(JSON.parse(String(fetchMock.mock.calls[2][1].body)).input).toEqual(['五'])
   })
+
+  it.each(['openai', 'gemini'] as const)('没存批量的 %s 旧配置每批 50 段，和设置页显示的一致', async protocol => {
+    const sent: number[] = []
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      const { input, requests } = JSON.parse(String(init.body)) as { input?: unknown[]; requests?: unknown[] }
+      const count = (input ?? requests)!.length
+      sent.push(count)
+      const vectors = Array.from({ length: count }, (_, index) => ({ index, embedding: [0.5], values: [0.5] }))
+      return new Response(JSON.stringify({ data: vectors, embeddings: vectors }))
+    }))
+
+    await generateEmbeddings(Array.from({ length: 120 }, (_, index) => `第${index + 1}段`), protocol,
+      { baseUrl: 'https://embedding.example/v1', apiKey: 'key', modelName: 'embedding' })
+
+    expect(sent).toEqual([50, 50, 20])
+  })
 })

@@ -157,7 +157,6 @@ export class OpenAIResponsesProvider implements ILLMProvider {
       headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${model.apiKey}` },
       body: JSON.stringify(this.buildRequestBody(model, messages, opts, stream, sendTemperature)),
       signal: opts.signal,
-      redirect: 'error',
     })
 
     const sentTemperature = opts.temperature !== undefined && !temperatureRejectedBy.has(endpointModel)
