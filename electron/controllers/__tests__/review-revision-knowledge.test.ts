@@ -53,6 +53,7 @@ const stubs: Record<string, unknown> = { 'prompt:load-global': { templates: [], 
 const sender = { isDestroyed: () => false, send: () => {} }
 let root: string, session: ProjectSessionContext, handle: MainGenerationRunHandle | undefined
 let replies: string[], requests: { messages: { role: string; content: string }[] }[], closeAt: string | undefined, appClosed: Promise<void>
+let beforeInvoke: (channel: string) => void
 let callbacks: StepCallbacks, knowledgeUse: KnowledgeUse | undefined, urls: string[], saveAgain: () => Promise<unknown>
 
 beforeAll(() => {
@@ -63,11 +64,12 @@ beforeAll(() => {
 function launchApp() {
   let closed = false, announceClosed = () => {}
   appClosed = new Promise(resolve => { announceClosed = resolve })
-  replies = []; requests = []; urls = []; closeAt = undefined; knowledgeUse = undefined
+  replies = []; requests = []; urls = []; closeAt = undefined; knowledgeUse = undefined; beforeInvoke = () => {}
   callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn(), replaceText: vi.fn(), setKnowledgeUse: use => { knowledgeUse = use } }
   vi.stubGlobal('window', { aiNovelAPI: { on: () => () => {}, invoke: async (channel: string, ...args: unknown[]) => {
     if (closed || closeAt === channel) { closed = true; announceClosed(); return new Promise(() => {}) }
     if (channel in stubs) return stubs[channel]
+    beforeInvoke(channel)
     if (channel.startsWith('review-revision:commit-')) saveAgain = () => mocks.handlers.get(channel)!({ sender }, ...args)
     const result = await mocks.handlers.get(channel)!({ sender }, ...args)
     if (channel === 'generation:begin' || channel === 'generation:bind-material-decision') handle = (result as { handle: MainGenerationRunHandle }).handle
@@ -236,6 +238,35 @@ describe.each(OPERATIONS)('%s 会查作者的创作资料（#1312）', operation
     await (await knowledgeBaseLoader.load()).removeDocument(documentId, session.projectPath)
 
     await expect(resume()).rejects.toThrow(/知识库资料有变动|GENERATION_KNOWLEDGE_SOURCE_STALE/u)
+    expect(savedCount()).toBe(before)
+  })
+
+  it('写完还没保存就停下，重开后直接保存，保存前侧页已说明用了哪份', async () => {
+    await importMaterial(FERRY)
+    await stopBeforeSaving()
+    reopenApp()
+    const before = savedCount()
+    let useAtSave: KnowledgeUse | undefined
+    beforeInvoke = channel => { if (channel === commit) useAtSave = knowledgeUse }
+    await resume()
+
+    expect(requests).toHaveLength(0)
+    expect(savedCount()).toBe(before + 1)
+    expect(useAtSave).toEqual({ kind: 'used', materials: [{ name: '渡口规矩', openings: [FERRY[1]] }], leftOut: 0, staleDocuments: 0 })
+    expect(callbacks.log).toHaveBeenCalledWith('  用了 1 段创作资料')
+  })
+
+  it('保存前原稿被改，资料没变，作者看到的是原稿变了', async () => {
+    await importMaterial(FERRY)
+    const command = await commandFor(operation), before = savedCount()
+    replies = [operation === 'review-chapter' ? REPORT : REVISED]
+    beforeInvoke = channel => {
+      if (channel === commit) getProjectDb()!.prepare('UPDATE contents SET body=? WHERE id=(SELECT content_id FROM drafts_all WHERE id=?)').run('作者刚改过的原稿', draftId())
+    }
+
+    await expect(command.execute({ step: {}, context: context(), callbacks })).rejects.toMatchObject({ code: 'SOURCE_DRAFT_CHANGED',
+      message: expect.stringMatching(/^源草稿在 AI (审稿|修稿)期间已变化/u) })
+    expect(sentPrompt()).toContain(FERRY[1])
     expect(savedCount()).toBe(before)
   })
 

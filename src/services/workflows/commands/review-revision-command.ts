@@ -18,7 +18,7 @@ import { throwIfSourceDraftChanged } from '../source-draft-changed'
 import { pluralEn } from '../../../shared/plural-en'
 import { authorError, errorCodeOf } from '../../../i18n/app-errors'
 import { note, type AuthorNote } from '../../../shared/failure'
-import { describeKnowledgeUse, knowledgeUseText } from '../../../shared/knowledge-use'
+import { describeKnowledgeUse, knowledgeUseText, type KnowledgeUse } from '../../../shared/knowledge-use'
 import type { GenerationKnowledgeSnapshotV2 } from '../../../shared/generation-knowledge'
 import { selectCopy } from '../../../i18n/core'
 import { ignoreFailure } from '../../../shared/ignore-failure'
@@ -192,7 +192,10 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
       handle,
       materialDecision: { ...decision, promptHash: await this.promptHash(params, prompt) },
     })
-    const use = describeKnowledgeUse(this.knowledgeSnapshot, decision)
+    this.reportKnowledgeUse(params, describeKnowledgeUse(this.knowledgeSnapshot, decision))
+  }
+
+  protected reportKnowledgeUse(params: CommandExecuteParams, use: KnowledgeUse | undefined): void {
     params.callbacks.setKnowledgeUse?.(use)
     if (use) params.callbacks.log(`  ${knowledgeUseText(use, (zh, en) => workflowUiText(params.context, zh, en))}`)
   }
@@ -249,7 +252,7 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
         maxContinuations: composition?.text ? remainingRequests : remainingRequests - 1,
       })
       composition = (await this.readMainVisibleComposition()) ?? undefined
-    }
+    } else this.reportKnowledgeUse(params, this.recovery.knowledgeUse)
     if (!composition) throw new Error('GENERATION_COMPOSITION_REQUIRED')
     assertMateriallyCompleteRevision(frozen.source.content, composition.text, frozen.config.wordsPerChapter, params.context.interfaceLocale)
     this.assertSession(params)

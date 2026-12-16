@@ -100,7 +100,7 @@ After each chapter is finalized, Pagekin imports the final text into the knowled
 
 ![Trash for "Fog Harbor": chapter 2 "Tide Voices" with its deletion time, word count, and version count, ready to restore or delete permanently](../assets/readme/screens/en/trash.webp)
 
-### Knowledge base and search: reference material while drafting
+### Knowledge base and search: find reference material while you work
 
 - Import reference material (.txt, .md). AI looks it up while drafting, reviewing, and revising. Final chapters go into the knowledge base during post-processing.
 - With an embedding model, search is semantic, and passages from imported material, final chapters, and reference novels, and search queries, are sent to the embedding model. If you select "Check and rebuild vector index", one passage is sent to it for the check. If the index needs a rebuild, every passage in the knowledge base follows. The embedding model is the one under Settings → Retrieval model. If none is set and the default model's profile is marked for embeddings, Pagekin uses the default model. Models you add on the AI models page are not marked. With neither, search is local full-text search, and Chinese queries are split into words so passages with only some of the words still match.

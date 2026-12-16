@@ -4,6 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { ignoreFailureSync, parseJsonOrUndefined } from '../../src/shared/ignore-failure'
 import type { MainGenerationRunHandle, MainGenerationSnapshot } from '../../src/services/generation/generation-runtime'
 import type { GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
+import { describeKnowledgeUse } from '../../src/shared/knowledge-use'
 import type { BeginGenerationRequest, MaterialDecisionReceipt } from '../../src/shared/generation-owner-contract'
 import type { PrepareReviewRevisionRequest, PreparedReviewRevisionContext, ReviewGenerationCommitRequest,
   RevisionGenerationCommitRequest, ReviewRevisionCommitReceipt, ReviewRevisionContext, ReviewRevisionMaterials, ReviewRevisionRecovery } from '../../src/shared/review-revision-generation'
@@ -331,10 +332,12 @@ export class ReviewRevisionGeneration {
       lastCompositionFinishReason, ...(latestArtifact ? { latestArtifact, latestArtifactFinishReason } : {}), attemptedPurposes,
       ...(materialDecision ? { boundPrompt: { hash: materialDecision.promptHash, dispatched: this.runs.hasNonCancelledAttempt(run.runId) } } : {}) }
   }
-  private resumable(run: DurableGenerationRun): Pick<ReviewRevisionRecovery, 'contextId' | 'materials' | 'knowledgeSnapshot'> {
-    const context = this.context(run), knowledgeSnapshot = run.binding.sourceManifest.knowledgeSnapshot as GenerationKnowledgeSnapshotV2 | undefined
+  private resumable(run: DurableGenerationRun): Pick<ReviewRevisionRecovery, 'contextId' | 'materials' | 'knowledgeSnapshot' | 'knowledgeUse'> {
+    const context = this.context(run), { knowledgeSnapshot, materialDecision } = run.binding.sourceManifest as {
+      knowledgeSnapshot?: GenerationKnowledgeSnapshotV2; materialDecision?: MaterialDecisionReceipt }
     const prepared = this.remember(context, this.recapture(context), { ...this.parent(context), ...(knowledgeSnapshot ? { knowledgeSnapshot: structuredClone(knowledgeSnapshot) } : {}) })
-    return { contextId: prepared.contextId, materials: prepared.materials, ...(knowledgeSnapshot ? { knowledgeSnapshot: prepared.knowledgeSnapshot } : {}) }
+    return { contextId: prepared.contextId, materials: prepared.materials, ...(knowledgeSnapshot ? { knowledgeSnapshot: prepared.knowledgeSnapshot } : {}),
+      ...(knowledgeSnapshot && materialDecision ? { knowledgeUse: describeKnowledgeUse(knowledgeSnapshot, materialDecision) } : {}) }
   }
   close(): void { this.contexts.clear() }
 }

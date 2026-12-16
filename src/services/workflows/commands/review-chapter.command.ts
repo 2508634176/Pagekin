@@ -45,7 +45,10 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
     this.tooSlowNote(receipt?.failureCode) ?? reviewTransportNote(receipt?.diagnostics)
 
   protected async generateAndCommit(prepared: PreparedReviewRevisionContext, params: CommandExecuteParams) {
-    if (canCommitRecoveredReview(this.recovery)) return this.commitReview(prepared, params)
+    if (canCommitRecoveredReview(this.recovery)) {
+      this.reportKnowledgeUse(params, this.recovery?.knowledgeUse)
+      return this.commitReview(prepared, params)
+    }
     const frozen = prepared.materials
     const language = frozen.writingLanguage
     const text = (zh: string, en: string) => workflowUiText(params.context, zh, en)

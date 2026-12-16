@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { switchInterface } from './err914-scenarios.mjs'
 import { readNote } from './kbnote-scenarios.mjs'
-import { UNRELATED } from './kbuse-scenarios.mjs'
+import { textOf, UNRELATED } from './kbuse-scenarios.mjs'
 import { trackOpenedSession, uiSession } from './opened-session.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
@@ -125,7 +125,6 @@ const realRevise = name => ({ real: true, setup: context => seedBook(context, { 
 
 const LOCALES = ['zh-CN', 'en-US', 'ja-JP']
 const PASSAGE_LABEL = /^【知识库创作资料｜(.+)】$/gmu
-const promptOf = chat => chat.messages.map(message => typeof message.content === 'string' ? message.content : JSON.stringify(message.content)).join('\n')
 const seedDraft = prepare => context => seedStageSample(context, { landOnChapter3: false, beforeReload: async ({ path: projectPath, session }) => {
   await trackOpenedSession(context.app)
   await prepare(context, projectPath, session)
@@ -149,7 +148,7 @@ async function promptFrom({ page, fake }, trigger, what) {
   await timed(page, trigger, what)
   const chats = fake.chats.slice(before)
   assert.equal(chats.length, 1, `${what}只发一次请求`)
-  return promptOf(chats[0])
+  return textOf(chats[0])
 }
 
 const startReview = page => chapterView.view(page).getByRole('button', { name: 'AI 审稿', exact: true }).click()

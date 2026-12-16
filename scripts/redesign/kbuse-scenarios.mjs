@@ -38,7 +38,7 @@ const MEANINGS = [/暗号|口令/u, /集市|铺子/u, /灯塔|沉船/u]
 const crowdText = chapter => `林岚在灯塔里翻看父亲的旧日志，沉船当晚码头有人点灯。第${chapter}次退潮时她沿北岸礁石搜寻，守塔人与她争执后结伴而行。`
 const textOf = chat => chat.messages.map(message => typeof message.content === 'string' ? message.content : JSON.stringify(message.content)).join('\n')
 
-export { BELL, CULTIVATION, crowdText, FERRY, finishWriting, measure, seed, SHORT_EVENTS, startWriting, STREETS, UNRELATED }
+export { BELL, CULTIVATION, crowdText, FERRY, finishWriting, measure, seed, SHORT_EVENTS, startWriting, STREETS, textOf, UNRELATED }
 
 function answerEmbeddingsByMeaning(fake) {
   const answer = async (request, response) => {

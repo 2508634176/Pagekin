@@ -10,6 +10,7 @@ import type { FinalizedContinuityProjection, FinalizedSourceIdentity } from './f
 import type { HumanConfirmedReviewSnapshot } from './human-confirmed-review'
 import type { ReviewCycleRecheckContext } from './review-cycle'
 import type { GenerationKnowledgeSnapshotV2 } from './generation-knowledge'
+import type { KnowledgeUse } from './knowledge-use'
 import { renderHumanConfirmedReviewBrief } from './human-confirmed-review'
 import { writingLanguageText } from './writing-language'
 
@@ -153,6 +154,7 @@ export interface ReviewRevisionRecovery {
   canResume: boolean
   contextId?: string
   knowledgeSnapshot?: GenerationKnowledgeSnapshotV2
+  knowledgeUse?: KnowledgeUse
   saved?: ReviewRevisionCommitReceipt
   composition?: VisibleCompositionReceipt
   lastCompositionFinishReason?: string | null

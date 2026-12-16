@@ -205,9 +205,11 @@ export function registerGenerationController(options: {
       }
     })
   }
-  const admitPrepared = <T>(owner: Owner, { preparationId, reviewRevisionContextId }: BeginGenerationRequest, admit: () => T) =>
-    guardKnowledge(owner, preparationId ? owner.preparedKnowledge(preparationId)
-      : reviewRevisionContextId ? owner.preparedReviewKnowledge(reviewRevisionContextId) : undefined, admit)
+  const admitPrepared = <T>(owner: Owner, { preparationId, reviewRevisionContextId }: BeginGenerationRequest, admit: () => T) => {
+    const draftKnowledge = preparationId ? owner.preparedKnowledge(preparationId) : undefined
+    const reviewKnowledge = reviewRevisionContextId ? owner.preparedReviewKnowledge(reviewRevisionContextId) : undefined
+    return guardKnowledge(owner, draftKnowledge ?? reviewKnowledge, admit)
+  }
   const captureKnowledge = (owner: Owner, purpose: KnowledgeRequest['purpose'], query: KnowledgeRequest['query']) =>
     captureGenerationKnowledge({ projectPath: ownerSessions.get(owner)!.projectPath, purpose, query,
       linkedChapters: FinalizationRepository.knowledgeDocumentChapters(), embedding: getEmbeddingConfig(), rerank: getRerankConfig() })
