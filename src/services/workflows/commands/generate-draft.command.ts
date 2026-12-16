@@ -960,7 +960,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           alreadySaved = true
           context.mainGenerationRunHandle = this.resumeHandle
           cleanDraftText = priorSave.draftSave.receipt.content
-          showReplaced(priorSave.composition?.replacedReplies ?? [])
+          acknowledgedReplaced = priorSave.composition?.replacedReplies ?? []
         } else {
         runtime = await this.dependencies.createRuntime({
           budget: DRAFT_GENERATION_BUDGET,
@@ -1224,6 +1224,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           const closing = runtime
           await ignoreFailure('draft generation runtime close failed', () => closing.close())
         }
+        showReplaced(acknowledgedReplaced)
       }
       this.assertNotCancelled(context)
       if (!alreadySaved) {

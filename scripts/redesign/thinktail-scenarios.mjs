@@ -28,7 +28,7 @@ const longChapters = async (projectPath, { page, invoke }, session) => {
   assert.equal(saved.success, true, saved.failure?.code)
 }
 
-function rewriteMidReply(fake) {
+function rewriteMidReply(fake, { breakAfterSwap = false } = {}) {
   const requests = [], stops = [Promise.withResolvers(), Promise.withResolvers()], reached = [Promise.withResolvers(), Promise.withResolvers()]
   const parts = [REWRITTEN, `</think>${FINAL.slice(0, 480)}`, FINAL.slice(480)]
   const kindOf = prompt => prompt.includes('只写短细纲') ? 'outline' : prompt.includes('请无缝续写') ? 'continuation' : prompt.includes('【待压缩正文】') ? 'condense' : 'draft'
@@ -43,6 +43,7 @@ function rewriteMidReply(fake) {
       if (!stops[index]) continue
       reached[index].resolve()
       await stops[index].promise
+      if (breakAfterSwap && index === 1) { response.destroy(); return }
     } else write(kind === 'outline' ? '林岚下到地下室门前，门推不开，门缝里有光。' : OPENING)
     response.write('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\n')
     response.write('data: {"choices":[],"usage":{"prompt_tokens":400,"completion_tokens":200,"total_tokens":600}}\n\n')
@@ -125,7 +126,34 @@ export const THINKTAIL_SCENARIOS = {
       assert.ok(await runSheet.sheet(page).evaluate(node => node.scrollWidth - node.clientWidth) <= 0, `${width} 宽时侧页没有横向溢出`)
       await shoot(`thinktail-open-${width}`)
     }
+    await page.setViewportSize({ width: 1440, height: 900 })
     return { notes, requests: reply.requests.map(item => item.kind), shownLengths, draftUnits: content.length }
+  } },
+  'thinktail-cut': { model: true, setup: seed({ chapter: CHAPTER, keyEvents: SHORT_EVENTS, materials: [], prepare: longChapters }), run: async context => {
+    const { page, fake, shoot } = context
+    const reply = rewriteMidReply(fake, { breakAfterSwap: true })
+    reply.resume(0)
+    await startWriting(context, CHAPTER)
+    await runSheet.openFromPalette(page)
+    await note(page).waitFor({ state: 'visible', timeout: 60_000 })
+    reply.resume(1)
+    await runSheet.lastRun(page).and(page.locator('[data-state="failed"]')).waitFor({ state: 'visible', timeout: 90_000 })
+    assert.equal(await note(page).count(), 0, '没合进草稿的那份不再说已用定稿')
+    const card = runSheet.recovery(page)
+    const recovered = async () => {
+      await card.waitFor({ state: 'visible' })
+      const text = await card.evaluate(node => node.textContent)
+      for (const line of [REWRITTEN.trim().split('\n')[0], PLANNING[0], FINAL.trim().split('\n')[0]]) assert.ok(text.includes(line.trim()), `恢复卡里有原文：${line}`)
+      await card.getByText(REWRITTEN.trim().split('\n')[0].slice(0, 12)).last().scrollIntoViewIfNeeded()
+    }
+    await recovered()
+    await shoot('thinktail-cut-card')
+    await context.reload()
+    await stage.openFromLibrary(page, STAGE_SAMPLE.name)
+    await runSheet.openFromPalette(page)
+    await recovered()
+    await shoot('thinktail-cut-reloaded')
+    return { requests: reply.requests.map(item => item.kind) }
   } },
   'thinktail-kept': { model: true, setup: seed({ chapter: CHAPTER, keyEvents: SHORT_EVENTS, materials: [], prepare: longChapters }), run: async context => {
     const { page, fake, shoot } = context

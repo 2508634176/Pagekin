@@ -447,9 +447,10 @@ function draftEntry({ view, recovery }: RecoverySources['drafts'][number], local
   const outlineOnly = !recovery.composition && recovery.attemptedPurposes.every(purpose => purpose === 'chapter-draft-short-outline')
     && Boolean(recovery.draftShortOutline?.completedOutput || recovery.draftShortOutline?.retry?.kind === 'available')
   const stored = recovery.composition?.algorithm, algorithm = isDraftVisibleTextVersion(stored) ? stored : DRAFT_VISIBLE_TEXT_VERSION
-  const artifacts = withoutDraftReconciliationArtifacts(unique, recovery).filter(hasText).map(artifact => ({
-    id: artifact.artifactId, text: splitDraftReply(artifact, algorithm).kept, selectable: !changed && artifact.compositionEligible === true,
-  }))
+  const artifacts = withoutDraftReconciliationArtifacts(unique, recovery).filter(hasText).map(artifact => {
+    const selectable = !changed && artifact.compositionEligible === true
+    return { id: artifact.artifactId, text: selectable ? splitDraftReply(artifact, algorithm).kept : artifact.text, selectable }
+  })
   const tails = texts(view.unsavedTails)
   return {
     kind: 'draft',

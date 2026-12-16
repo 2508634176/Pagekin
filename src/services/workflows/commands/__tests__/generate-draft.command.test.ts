@@ -1538,7 +1538,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     const [rewritten, final] = replies.marked.find(item => item.id === 'old#42')!.content.split('</think>') as [string, string]
     const planning = rewritten.split('\n').filter(line => /let me|word count|should/iu.test(line))
     const opening = `${'潮声一阵一阵地压过来。'.repeat(120)}`
-    type Reply = { before?: string; after: string; finish?: LLMFinishReason }
+    type Reply = { before?: string; after: string; finish?: LLMFinishReason; breaks?: () => Error }
     const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 
     function writing(answers: Reply[], options: { batchId?: string; algorithm?: DraftVisibleTextVersion; wordsTarget?: number } = {}) {
@@ -1565,13 +1565,17 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
         if (channel === 'generation:execute') {
           const { task } = args[0] as { task: GenerationTask }
           if (task.purpose === 'chapter-draft-short-outline') return { outcome: outcome('目标：读信。', 'stop'), run: view }
-          const { before, after, finish = 'stop' } = answers[requests.length]!
+          const { before, after, finish = 'stop', breaks } = answers[requests.length]!
           const artifactId = `片${requests.length}`, text = (before ?? '') + after, finalStart = before?.length
           requests.push(task)
           artifacts.set(artifactId, { text, finalStart, condense: task.purpose === 'chapter-draft-condense' })
           for (const [index, length] of [Math.ceil((finalStart ?? text.length) / 2), finalStart ?? text.length - 1, text.length].entries())
             for (const listener of listeners) listener({ ...handle, artifactId, attemptId: artifactId, revision: index + 1, durableRevision: index + 1, status: 'running',
               text: text.slice(0, length), textHash: hash(text.slice(0, length)), ...(finalStart !== undefined && length > finalStart ? { finalStart } : {}) })
+          if (breaks) {
+            await vi.waitFor(() => expect(replaced).toContain(before!.trim()))
+            throw breaks()
+          }
           const result = outcome(text, finish)
           result.receipt.visibleArtifact = { artifactId, attemptId: artifactId, revision: 3, textHash: hash(text), ...(finalStart !== undefined ? { finalStart } : {}) }
           return { outcome: result, run: view }
@@ -1627,6 +1631,20 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
       expect(f.requests.map(task => task.purpose)).toEqual(['chapter-draft', 'chapter-draft-continuation', 'chapter-draft-no-progress-recovery'])
       expect(f.shown.some(item => item.replaced.includes(rewritten.trim()))).toBe(true)
       expect(f.replaced()).toEqual(['先写的一遍。'])
+    })
+    it.each(['断开', '取消'])('定稿写过 300 字后%s：没合进草稿的那份不再说已用定稿，只留已确认的', async how => {
+      const breaks = (f: () => ReturnType<typeof writing>) => () => {
+        if (how === '取消') f().context.cancelled = true
+        return new Error('connection reset')
+      }
+      const first = writing([{ before: rewritten, after: final, breaks: breaks(() => first) }])
+      await expect(first.run()).rejects.toThrow()
+      expect(first.shown.some(item => item.replaced.includes(rewritten.trim()))).toBe(true)
+      expect(first.replaced()).toEqual([])
+      const second = writing([{ before: '先写的一遍。', after: opening }, { before: rewritten, after: final, breaks: breaks(() => second) }])
+      await expect(second.run()).rejects.toThrow()
+      expect(second.shown.some(item => item.replaced.includes(rewritten.trim()))).toBe(true)
+      expect(second.replaced()).toEqual(['先写的一遍。'])
     })
     it('没采用的压缩稿不列出；采用的压缩稿和前面的一起列出', async () => {
       const long = '他沿着堤岸往灯塔走去，雨没有停。'.repeat(220)
