@@ -340,13 +340,20 @@ export function ModelForm({
     return result.success ? result.models : unread
   })
 
-  const applySettledWindow = useEffectEvent((tokens: WindowRead) => {
+  const withSettledWindow = (current: ModelProfile, tokens: WindowRead): ModelProfile => {
+    if (tokens === 'pending') return current
+    if (tokens !== 'unavailable') return { ...applyModelProfileSelection(current, {}, { contextWindowTokens: tokens }), maxTokens: current.maxTokens }
+    return modelCapabilitySource(current, 'contextWindowTokens') === 'endpoint' ? clearContextWindowOverride(current) : current
+  }
+
+  const applyListedCapabilities = useEffectEvent((tokens: WindowRead, temperature: boolean | undefined) => {
     const current = latestModel.current
-    if (!current || tokens === 'pending') return
-    const next = tokens !== 'unavailable'
-      ? { ...applyModelProfileSelection(current, {}, { contextWindowTokens: tokens }), maxTokens: current.maxTokens }
-      : modelCapabilitySource(current, 'contextWindowTokens') === 'endpoint' ? clearContextWindowOverride(current) : current
-    if (next.capabilities?.contextWindowTokens === current.capabilities?.contextWindowTokens
+    if (!current) return
+    const settled = withSettledWindow(current, tokens)
+    const next = temperature === undefined ? settled
+      : { ...applyModelProfileSelection(settled, {}, { temperature }), maxTokens: current.maxTokens }
+    if (next.capabilities?.temperature === current.capabilities?.temperature
+      && next.capabilities?.contextWindowTokens === current.capabilities?.contextWindowTokens
       && modelCapabilitySource(next, 'contextWindowTokens') === modelCapabilitySource(current, 'contextWindowTokens')) return
     applyChange(next)
   })
@@ -380,15 +387,8 @@ export function ModelForm({
   const settledWindow = windowLookup.active
     ? settleWindow(readsLocalWindow(model), windowRead?.lookup === windowLookup ? windowRead.tokens : 'pending', listedWindow, lastListedModels.length > 0 && !listedModel)
     : 'pending'
-  useEffect(() => { applySettledWindow(settledWindow) }, [windowLookup, settledWindow])
-
   const listedTemperature = isGeneration ? listedModel?.capabilities?.temperature : undefined
-  const applyListedTemperature = useEffectEvent((temperature: boolean | undefined) => {
-    const current = latestModel.current
-    if (!current || temperature === undefined || current.capabilities?.temperature === temperature) return
-    applyChange({ ...applyModelProfileSelection(current, {}, { temperature }), maxTokens: current.maxTokens })
-  })
-  useEffect(() => { applyListedTemperature(listedTemperature) }, [model.modelName, listedTemperature])
+  useEffect(() => { applyListedCapabilities(settledWindow, listedTemperature) }, [windowLookup, settledWindow, listedTemperature])
 
   const handleModelSelect = ({ value, capabilities }: DiscoveredModel) => {
     if (!isGeneration) {

@@ -1294,7 +1294,7 @@ describe('model discovery settings flow', () => {
 
   it('手输列表里的模型名，也带上服务商声明的不收温度，改上下文窗口后仍保留', async () => {
     const discoverModels = vi.fn(async () => ({ success: true as const,
-      models: [{ id: 'fixed-sampler', name: 'Fixed', value: 'fixed-sampler', capabilities: { temperature: false } }] }))
+      models: [{ id: 'fixed-sampler', name: 'Fixed', value: 'fixed-sampler', capabilities: { contextWindowTokens: 262_144, temperature: false } }] }))
     const { saveModel } = await renderSettings(savedProfile(), discoverModels, 'zh-CN', [], false)
     await addOpenAIModel()
     await typeInto(apiKeyInput(), 'sk-new-key')
@@ -1314,12 +1314,12 @@ describe('model discovery settings flow', () => {
     await typeInto(apiKeyInput(), 'sk-new-key')
     await typeInto(modelNameInput(), 'fixed-sampler')
     await act(async () => arrive({ success: true,
-      models: [{ id: 'fixed-sampler', name: 'Fixed', value: 'fixed-sampler', capabilities: { temperature: false } }] }))
+      models: [{ id: 'fixed-sampler', name: 'Fixed', value: 'fixed-sampler', capabilities: { contextWindowTokens: 262_144, temperature: false } }] }))
     await act(async () => { await page.getByRole('button', { name: '获取模型列表', exact: true }).click() })
     await vi.waitFor(() => expect(statusText()).toBe('已获取 1 个模型。'))
     await act(async () => { await page.getByRole('button', { name: '保存配置', exact: true }).click() })
     await vi.waitFor(() => expect(saveModel).toHaveBeenCalledWith(expect.objectContaining({ modelName: 'fixed-sampler', maxTokens: 65_536,
-      capabilities: expect.objectContaining({ temperature: false }) })))
+      capabilities: expect.objectContaining({ contextWindowTokens: 262_144, temperature: false }) })))
   })
 
   it('drops the fetched list and fetches again with the new key after the key changes', async () => {
