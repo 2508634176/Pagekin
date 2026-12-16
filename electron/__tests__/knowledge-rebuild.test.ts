@@ -123,18 +123,12 @@ describe('重建途中断开，已算好的不白做', () => {
       const model = { ...NEW, baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1` }
       const script = path.join(projectPath, 'rebuild.cjs')
       await build({
-        stdin: { contents: "import { backfillVectors } from './electron/knowledge-base.ts'\nimport { activateCanonicalProjectData } from './electron/services/project-data-locator.ts'\nactivateCanonicalProjectData(process.argv[2])\nvoid backfillVectors(process.argv[2], 'openai', JSON.parse(process.argv[3]))", resolveDir: process.cwd(), loader: 'ts' },
+        stdin: { contents: "import { backfillVectors } from './electron/knowledge-base.ts'\nimport { activateCanonicalProjectData } from './electron/services/project-data-locator.ts'\nimport { onKnowledgeRebuildProgress } from './electron/services/knowledge-rebuild.ts'\nonKnowledgeRebuildProgress(update => { if (update.done > 0) process.send('stored') })\nactivateCanonicalProjectData(process.argv[2])\nvoid backfillVectors(process.argv[2], 'openai', JSON.parse(process.argv[3]))", resolveDir: process.cwd(), loader: 'ts' },
         outfile: script, bundle: true, platform: 'node', format: 'cjs', target: 'node22', packages: 'external', logLevel: 'error',
         define: { 'import.meta.url': JSON.stringify(pathToFileURL(path.resolve('electron/knowledge-base.ts')).href) },
       })
       child = fork(script, [projectPath, JSON.stringify(model)], { execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
-      const registry = path.join(projectPath, '.ai-novel', 'embedding-spaces.json')
-      const data = path.join(projectPath, '.ai-novel', 'lancedb', 'chunks__space_2.lance', 'data')
-      await vi.waitFor(() => {
-        expect(fs.readFileSync(registry, 'utf8')).toContain('"building"')
-        expect(fs.readdirSync(data)).not.toHaveLength(0)
-      }, { timeout: 45_000, interval: 100 })
-      await new Promise(resolve => { setTimeout(resolve, 300) })
+      await once(child, 'message')
       const exited = once(child, 'exit')
       child.kill('SIGKILL')
       await exited

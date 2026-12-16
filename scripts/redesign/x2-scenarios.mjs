@@ -281,12 +281,12 @@ export const X2_SCENARIOS = {
     }
     const rebuildFailure = async (index, shot) => {
       await index.getByRole('button').first().click()
-      const toast = page.locator(stage.LIVE_TOAST).last()
+      const toast = page.locator(stage.LIVE_TOAST).filter({ hasText: /重建检索失败|Could not rebuild search/ })
       await toast.waitFor({ state: 'visible', timeout: 30_000 })
       const shown = (await toast.innerText()).trim()
       await shoot(`kb-embedding-unreachable-${shot}`)
       await toast.getByRole('button').click()
-      await page.locator(stage.LIVE_TOAST).waitFor({ state: 'detached' })
+      await toast.waitFor({ state: 'detached' })
       return shown
     }
     const switchLocale = async (locale, library, open, flow) => {
