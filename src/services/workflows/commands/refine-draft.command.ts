@@ -69,7 +69,7 @@ export class RefineDraftCommand extends ReviewRevisionCommand {
       let admission: ReviewRevisionMaterialAdmission
       try {
         admission = await selectFrozenReviewRevisionMaterials(frozen, current, await this.materialAdmission(params),
-          this.nonMaterialUnits(params, bare.prompt, bare.systemRole), HISTORY_RENDERED_COPIES)
+          this.nonMaterialUnits(params, bare.prompt, bare.systemRole), HISTORY_RENDERED_COPIES, prepared.knowledgeSnapshot)
       } catch (error) {
         if (!(error instanceof ChapterMaterialCapacityError)) throw error
         const blocked = error.decision.decision === 'capacity-conflict'

@@ -71,7 +71,9 @@ const NOT_COMMITTED = ['没有定稿', 'The chapter was not finalized.', '定稿
 const PUBLICATION_PENDING = ['已定稿，正文文件待确认', 'Finalized, but the manuscript file is unconfirmed.', '定稿は保存済みですが、本文ファイルは未確認です。'] as const
 const NOT_REPUBLISHED = ['正文文件没有重新写出', 'The manuscript file was not written again.', '本文ファイルを再出力できませんでした。'] as const
 
-const ownerFails = (method: string, error: Error) => { mocks.owner[method] = vi.fn(() => { throw error }) }
+let failingMethod: string | undefined
+const ownerFails = (method: string, error: Error) => { failingMethod = method; mocks.owner[method] = vi.fn(() => { throw error }) }
+const expectFailureReached = () => { if (failingMethod) expect(mocks.owner[failingMethod]).toHaveBeenCalledOnce() }
 
 beforeAll(() => {
   registerGenerationController({ modelExecutionLeases: new ModelExecutionLeaseRegistry({ loadModel: () => null }), loadModel: () => null, rememberContextWindow: () => {} })
@@ -79,7 +81,8 @@ beforeAll(() => {
 })
 
 beforeEach(() => {
-  mocks.owner = { suspendForProjectClose: vi.fn(), characterProposals: {} }
+  mocks.owner = { suspendForProjectClose: vi.fn(), characterProposals: {}, isReviewRevisionSaved: () => false, knowledgeInPrompt: () => undefined }
+  failingMethod = undefined
   mocks.finalize = vi.fn()
   mocks.retry = vi.fn()
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
@@ -114,6 +117,7 @@ describe('角色、审稿修订与定稿通道失败时作者看不到主进程�
   it.each(AUTHOR_ACTIONS.flatMap(([name, shownText]) => (['zh-CN', 'en-US'] as const).map(locale => [name, locale, shownText] as const)))(
     '%s（%s）', async (_name, locale, shownText) => {
       const text = await shownText(locale)
+      expectFailureReached()
       expect(text).not.toMatch(RAW)
       expect(text.trim()).not.toBe('')
     },
@@ -148,5 +152,6 @@ const VERBATIM: ReadonlyArray<readonly [string, () => Promise<string>, string]> 
 describe('角色提议、定稿角色与审稿修订失败的说明与 master 逐字相同', () => {
   it.each(VERBATIM)('%s', async (_name, shownText, expected) => {
     expect(await shownText()).toBe(expected)
+    expectFailureReached()
   })
 })

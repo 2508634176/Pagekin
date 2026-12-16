@@ -95,7 +95,7 @@ export class RefineFromReviewCommand extends ReviewRevisionCommand {
     let admission: ReviewRevisionMaterialAdmission
     try {
       admission = await selectFrozenReviewRevisionMaterials(frozen, current, await this.materialAdmission(params),
-        this.nonMaterialUnits(params, bare.prompt, bare.systemRole))
+        this.nonMaterialUnits(params, bare.prompt, bare.systemRole), 1, prepared.knowledgeSnapshot)
     } catch (error) {
       if (!(error instanceof ChapterMaterialCapacityError)) throw error
       throw authorError(params.context.interfaceLocale, { note: note('内容太长，没有修稿。请少选几条意见，或精简设定、前一章。', 'Too long, so nothing was revised. Select fewer review notes, or shorten the settings or the previous chapter.', '長すぎて改稿できませんでした。選ぶ指摘を減らすか、設定か前の章を短くしてください。') })

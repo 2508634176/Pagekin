@@ -80,7 +80,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
       {
         role: 'author-material' as const, Icon: FileText, documents: of('author-material'),
         name: text('创作资料', 'Planning material', '創作資料'),
-        use: text('写作时会查这里', 'Looked up while drafting', '執筆時に参照します'),
+        use: text('写作、审稿、修稿时会查这里', 'Looked up while drafting, reviewing and revising', '執筆・レビュー・改稿時に参照します'),
         empty: text('还没有导入资料。', 'No material imported yet.', '資料はまだインポートされていません。'),
       },
       {
@@ -93,7 +93,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
       ...(references.length === 0 ? [] : [{
         role: 'reference' as const, Icon: Library, documents: references,
         name: text('拆书参考', 'Analyzed novels', '分析した小説'),
-        use: text('拆书得来的参考，写作时不会引用', 'From novel breakdowns, never used while drafting', '小説の分析で得た資料で、執筆時には使いません'),
+        use: text('拆书得来的参考，写作、审稿、修稿都不引用', 'From novel breakdowns, never used for drafting, reviewing or revising', '小説の分析で得た資料で、執筆・レビュー・改稿には使いません'),
       }]),
     ]
   }, [documents, text])
@@ -102,7 +102,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
   const editable = selected?.role === 'author-material'
   const readOnlyStaleHint = (role: KnowledgeDocumentRole, edited: boolean) => {
     if (role === 'reference') return text('更新检索后，这里才能查到它。', 'Update search to find it here.', '検索インデックスを更新すると、ここで検索できます。')
-    if (edited) return text('旧内容已不再用于写作。更新检索后才查得到新的。', 'The old text is no longer used for writing. Update search to make the new text available.', '古い内容はもう執筆に使われません。検索インデックスを更新すると、新しい内容を参照できます。')
+    if (edited) return text('旧内容已不再使用。更新检索后才查得到新的。', 'The old text is no longer used. Update search to make the new text available.', '古い内容はもう使われません。検索インデックスを更新すると、新しい内容を参照できます。')
     return text('更新检索后，写作时才能查到这一章。', 'Update search so writing can find this chapter.', '検索インデックスを更新すると、執筆時にこの章を参照できます。')
   }
   const pendingName = documents.find(document => document.id === pendingDocId)
@@ -143,7 +143,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
               <RefreshCw size={14} aria-hidden="true" />
             </Button>
           </div>
-          <p className="stage-kb-help">{text('写作时，AI 会查创作资料和定稿章节。', 'While drafting, AI looks up planning material and final chapters.', '執筆時に、AIが創作資料と定稿済みの章を参照します。')}</p>
+          <p className="stage-kb-help">{text('写作、审稿、修稿时，AI 会查创作资料；写作时还会查定稿章节。', 'AI looks up planning material while drafting, reviewing and revising, plus final chapters while drafting.', '執筆・レビュー・改稿時に、AIが創作資料を参照します。執筆時は定稿済みの章も参照します。')}</p>
           <Button variant="secondary" className="stage-kb-import" disabled={kb.importing} onClick={startImport}>
             <FileUp size={14} aria-hidden="true" />{kb.importing ? text('导入中…', 'Importing…', 'インポート中…') : text('导入创作资料', 'Import planning material', '創作資料をインポート')}
           </Button>
@@ -192,7 +192,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
               <EmptyState
                 icon={<BookOpen />}
                 heading={text('知识库里还没有资料', 'No material yet', 'ナレッジベースにはまだ資料がありません。')}
-                description={text('人物小传、设定笔记都能导入，写作时 AI 会查。', 'Import character or world notes. AI looks them up while drafting.', '人物の略歴や設定メモをインポートすると、執筆時にAIが参照します。')}
+                description={text('人物小传、设定笔记都能导入，写作、审稿、修稿时 AI 会查。', 'Import character or world notes. AI looks them up while drafting, reviewing and revising.', '人物の略歴や設定メモをインポートすると、執筆・レビュー・改稿時にAIが参照します。')}
                 action={<Button variant="primary" disabled={kb.importing} onClick={startImport}>{text('导入创作资料', 'Import planning material', '創作資料をインポート')}</Button>}
               />
             ) : <p className="stage-kb-help stage-kb-hint">{text('从左边选一份资料查看原文。', 'Pick a material on the left to read it.', '左側で資料を選ぶと、原文を読めます。')}</p>
@@ -254,10 +254,10 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                       actions={<Button variant="secondary" size="sm" disabled={documentBusy || dirty} onClick={() => void kb.reindexDocument()}>{text('更新检索', 'Update search', '検索インデックスを更新')}</Button>}
                     >
                       {documentCopy.edited
-                        ? text('旧内容已不再用于写作。更新检索后才查得到新的。', 'The old text is no longer used for writing. Update search to make the new text available.', '古い内容はもう執筆に使われません。検索インデックスを更新すると、新しい内容を参照できます。')
-                        : text('更新检索后，写作时才能查到这份资料。', 'Update search so writing can find this material.', '検索インデックスを更新すると、執筆時にこの資料を参照できます。')}
+                        ? text('旧内容已不再使用。更新检索后才查得到新的。', 'The old text is no longer used. Update search to make the new text available.', '古い内容はもう使われません。検索インデックスを更新すると、新しい内容を参照できます。')
+                        : text('更新检索后，AI 才能查到这份资料。', 'Update search so AI can find this material.', '検索インデックスを更新すると、AIがこの資料を参照できます。')}
                     </Notice>
-                  ) : <p className="stage-kb-help">{text('保存后需要更新检索，写作时才能查到新内容。', 'After saving, update search so writing can find the new text.', '新しい内容を執筆時に検索するには、保存後に検索インデックスを更新してください。')}</p>}
+                  ) : <p className="stage-kb-help">{text('保存后需要更新检索，AI 才能查到新内容。', 'After saving, update search so AI can find the new text.', 'AIが新しい内容を参照できるように、保存後に検索インデックスを更新してください。')}</p>}
                 </>}
             </>
           )}

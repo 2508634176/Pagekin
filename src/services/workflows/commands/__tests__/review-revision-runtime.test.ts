@@ -270,7 +270,8 @@ describe('review/revision consumers using the main contract (synthetic transport
       vi.restoreAllMocks()
     }
   })
-  it.each([[2, false, 'zh-CN'], [3, true, 'zh-CN'], [2, false, 'en-US'], [3, true, 'en-US']] as const)('冻结为第 %i 版的复验，提示词带「本章不要写」例外：%s，%s（升级前绑定的提示词哈希不变）', async (version, exempt, language) => {
+  it.each([[2, false, 'zh-CN', '02e51fb8b24af05393f2aa947bc49341374b3aa51512cc8bd9689c2b770034dd'], [3, true, 'zh-CN', '55a675d73264f23a25e49052a2463cc7a131adefef06a85de75a4d8ee3048184'],
+    [2, false, 'en-US', '8d4f0ca64e90507d33469a8ff3a73a7a3501593c3301e2b753fe276751d426dc'], [3, true, 'en-US', 'a9d2a559aca01e7f002aeb0e884a099f78def46ce8742c9103ffdecb9c8c042e']] as const)('冻结为第 %i 版的复验，提示词带「本章不要写」例外：%s，%s（升级前绑定的提示词哈希不变）', async (version, exempt, language, promptHash) => {
     const project = useProjectStore.getState().currentProject!
     useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, writingLanguage: language } } })
     const f = setup([{ content: review, finishReason: 'stop' }])
@@ -285,6 +286,7 @@ describe('review/revision consumers using the main contract (synthetic transport
     expect(prompt).toContain(zh ? '【需复核的原始证据锚点】' : '[Original evidence anchors to recheck]')
     expect(prompt.includes(zh ? '【「本章不要写」例外】' : '[Exception for "do not write" findings]')).toBe(exempt)
     expect(prompt.includes(zh ? '「本章不要写」finding 见下方例外' : 'see the exception below for "do not write" findings')).toBe(exempt)
+    expect(hash(prompt)).toBe(promptHash)
   })
   it('修稿把历史渲染成两份时，两份都算进额度', async () => {
     const f = setup([{ content: revised, finishReason: 'stop' }])

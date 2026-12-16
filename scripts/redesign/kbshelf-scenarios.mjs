@@ -12,11 +12,11 @@ import { STAGE_SAMPLE } from './stage-sample.mjs'
 const REFERENCE_CHAPTERS = [[1, '匿名信'], [2, '茶馆']]
 const WORDS = {
   'zh-CN': { shelves: '资料书架', labels: ['创作资料 2', '定稿章节 1', '拆书参考 2'],
-    uses: ['写作时会查这里', '定稿后自动收进来，写后面的章时会查', '拆书得来的参考，写作时不会引用'] },
+    uses: ['写作、审稿、修稿时会查这里', '定稿后自动收进来，写后面的章时会查', '拆书得来的参考，写作、审稿、修稿都不引用'] },
   'ja-JP': { shelves: '資料の本棚', labels: ['創作資料 2件', '定稿済みの章 1件', '分析した小説 2件'],
-    uses: ['執筆時に参照します', '定稿時に自動で追加され、後の章の執筆時に参照します', '小説の分析で得た資料で、執筆時には使いません'] },
+    uses: ['執筆・レビュー・改稿時に参照します', '定稿時に自動で追加され、後の章の執筆時に参照します', '小説の分析で得た資料で、執筆・レビュー・改稿には使いません'] },
   'en-US': { shelves: 'Material shelves', labels: ['Planning material 2', 'Final chapters 1', 'Analyzed novels 2'],
-    uses: ['Looked up while drafting', 'Added when finalized, looked up for later chapters', 'From novel breakdowns, never used while drafting'] },
+    uses: ['Looked up while drafting, reviewing and revising', 'Added when finalized, looked up for later chapters', 'From novel breakdowns, never used for drafting, reviewing or revising'] },
 }
 
 const shelvesIn = (page, locale) => page.getByRole('group', { name: WORDS[locale].shelves })

@@ -221,7 +221,8 @@ C07 要求开库顺序由单一 schema lane 掌握：未知的较高版本只读
 
 - `assertGenerationSourcesCurrent`：生成来源复核必须同步执行，并与正式效果位于同一 SQLite 事务。（原文：Called synchronously inside the same SQLite transaction as the formal effect.）
 - `laterFinalizedDocuments`：补写中间章时，本章及以后章节的定稿正文不能进取材，否则模型会提前写出或照抄后文。
-- `admitPreparedDraft`：定稿后处理先导入、再登记文档身份，登记走另一条 IPC，不经过知识库门闩。 准备之后才登记的后文章节要拦下，所以查登记和放行必须在同一个同步块里，中间不能有 await。 这里只查 version 1 快照；version 2 的道与章号由 `guardKnowledge` 按同样的方式查（ADR-0063）。
+- `admitPrepared`：定稿后处理先导入、再登记文档身份，登记走另一条 IPC，不经过知识库门闩。 准备之后才登记的后文章节要拦下，所以查登记和放行必须在同一个同步块里，中间不能有 await。 这里只查 version 1 快照；version 2 的道与章号由 `guardKnowledge` 按同样的方式查（ADR-0063）。审稿、修稿的开跑和重开也走这里，按审修准备 id 取快照。
+- `commitUnlessKnowledgeChanged`：审稿报告和修稿保存前也复核知识库快照。已经存好的直接返回原结果，不复核：资料后来变了，不影响已经存下的东西。
 - `started`：调度启动即释放知识库短锁，生成期间允许作者继续编辑。（原文：Release the short KB guard after dispatch starts; author edits during generation remain possible.）
 
 ### `electron/llm/provider.interface.ts`

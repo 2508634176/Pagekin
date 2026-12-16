@@ -1,5 +1,6 @@
 import { reviewRevisionAiBrief, reviewRevisionAuthorMaterial, type ReviewRevisionMaterials } from '../../../shared/review-revision-generation'
 import type { MaterialAdmission } from '../../../shared/generation-owner-contract'
+import { knowledgeSourceId, type GenerationKnowledgeSnapshotV2 } from '../../../shared/generation-knowledge'
 import { hashAuthorText } from '../../../shared/source-ref'
 import { promptLanguageText } from '../../prompt-language'
 import { selectReviewRevisionMaterials, unknownReviewMaterialIdentity, type ChapterMaterialIdentity, type ReviewRevisionMaterial } from '../chapter-materials'
@@ -21,8 +22,21 @@ export function reviewHistoryMaterials(frozen: ReviewRevisionMaterials, current:
   }))
 }
 
+async function authorKnowledgeMaterials(frozen: ReviewRevisionMaterials, current: ChapterMaterialIdentity,
+  snapshot: GenerationKnowledgeSnapshotV2 | undefined): Promise<ReviewRevisionMaterial[]> {
+  const passages = snapshot?.passages.filter(passage => passage.lane === 'author').sort((left, right) => left.rank - right.rank) ?? []
+  return Promise.all(passages.map(async passage => {
+    const name = passage.fileName.replace(/\.[^.]+$/u, '')
+    const text = `${promptLanguageText(frozen.writingLanguage, `【知识库创作资料｜${name}】`, `[Knowledge-base planning material | ${name}]`)}\n${passage.text}`
+    return { identity: { projectId: current.projectId, sourceId: knowledgeSourceId(passage), revision: 1,
+      contentHash: await hashAuthorText(text), provenance: 'author' as const },
+    category: 'reference' as const, required: false, text, tier: 'author-knowledge' as const, knowledgeRank: passage.rank }
+  }))
+}
+
 export async function selectFrozenReviewRevisionMaterials(frozen: ReviewRevisionMaterials, current: ChapterMaterialIdentity,
-  admission: MaterialAdmission, nonMaterialUnits: number, historyRenderedCopies = 1) {
+  admission: MaterialAdmission, nonMaterialUnits: number, historyRenderedCopies = 1,
+  knowledgeSnapshot?: GenerationKnowledgeSnapshotV2) {
   const author = reviewRevisionAuthorMaterial(frozen)
   const ai = reviewRevisionAiBrief(frozen)
   const materials: ReviewRevisionMaterial[] = [{ identity: { projectId: current.projectId,
@@ -32,6 +46,7 @@ export async function selectFrozenReviewRevisionMaterials(frozen: ReviewRevision
   if (ai) materials.push({ identity: { projectId: current.projectId,
     sourceId: `review:confirmed:${frozen.confirmation!.reviewSourceId}`, revision: frozen.confirmation!.reviewSourceId,
     contentHash: await hashAuthorText(ai), provenance: 'derived' }, category: 'future-plan', required: true, text: ai })
+  materials.push(...await authorKnowledgeMaterials(frozen, current, knowledgeSnapshot))
   const blueprint = frozen.blueprints.find(item => item.chapterNumber === frozen.source.chapterNumber)
   return selectReviewRevisionMaterials({ current, writingLanguage: frozen.writingLanguage, materials,
     admission, nonMaterialUnits,
