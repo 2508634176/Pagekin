@@ -122,7 +122,7 @@ async function bundleProduction(workDir) {
         "export { assembleChapterMaterials } from './src/services/workflows/chapter-materials.ts'",
         "export { DEFAULT_MATERIAL_ADMISSION, materialBudgetFrom } from './src/shared/generation-owner-contract.ts'",
         "export { resolveRerankConfig } from './src/shared/rerank-config.ts'",
-        "export { rankFullText } from './src/shared/full-text-search.ts'",
+        "export { rankFullText } from './test/helpers/row-by-row-word-ranking.ts'",
         "export { knowledgeQueryText, knowledgeTerms, writingKnowledgeQuery } from './src/shared/knowledge-query.ts'",
         "export { generateEmbeddings } from './electron/embedding.ts'",
         "export { captureKnowledgePassages } from './electron/services/generation-knowledge-source.ts'",
