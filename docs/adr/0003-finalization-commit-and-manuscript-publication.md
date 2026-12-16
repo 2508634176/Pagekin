@@ -10,6 +10,14 @@
 
 `finalized` 与 `superseded` 只由 `FinalizationRepository` 写。commit 替换、遗留重复定稿修复、从回收站作为旧版本放回，都经 `demoteToSuperseded`；从回收站放回原位经 `reinstateDeleted`，它在同一事务里检查本章至多一行 `finalized`，并把这份定稿的实体稿重新置为待发布。删除只把行标为 `deleted`，由 `ChapterDeletionRepository` 写。
 
+## 修订：实体稿的章头与文件名（2026-12-16，#1274）
+
+- 章头照写作者的章名，只把换行和控制字符换成空格。唯一的例外：章名就是本章章号时（「第3章」「第三章」「Chapter 3」等）不重复写，首行只写「第3章」；章号对不上的照写。文件名另外替换系统不许用的字符，并截短到放得下：整名不超过 255 字节，加上应用允许的最长作品路径不超过 259 个字符。
+- v1.5.6 及更早的版本用清洗过的章名写章头。`writtenManuscripts` 返回新、旧两种写法，是判断「这个文件是不是应用自己写的」的唯一依据；发布、恢复选目标、删章、清理被替换的定稿都用它。旧写法只用来识别，不要改，否则旧文件会被当成作者改过的文件。
+- 已有的旧写法文件不改写，再次发布时当作已经发布：改名替换挡不住作者恰好在这一刻保存。重新定稿、删章后恢复写的是新文件，用新写法。内容和两种写法都不同，就是作者的文件，报冲突，不动它。
+- 文件名以 `finalization_outbox` 里存的 `target_file_name` 为准，命名规则改变不影响已发布的文件。
+- v1.5.6 打开新写法的文件，会当成作者改过的文件：删章后文件留着，恢复或重新定稿会另起一份，重新定稿的清理步骤提示旧文件已保留；不会误删。新写法的文件已经写好、还没登记为已发布时换回 v1.5.6，重试发布会报文件内容不同；正文在库里，移走那个文件再重试就能发布，回到新版重试也会直接通过。
+
 ## 共享层口径（注释清理 #852 第 3 个 PR，src/shared）
 
 ### `src/shared/__tests__/finalization-step-error.test.ts`
@@ -185,7 +193,7 @@
 ### `electron/services/manuscript-publisher.ts`
 
 - `resolveManuscriptTarget`：生成仅属于受信项目根目录的实体稿路径。目标名称会在 SQLite outbox 中冻结， 重试绝不重新接受渲染进程提供的路径或标题。
-- `publishManuscript`：临时文件写入后在同一目录原位 rename。若重试时发现同内容目标已存在，视为 上次 rename 成功但状态回写中断，保持幂等；不同内容则永不覆盖。
+- `publishManuscript`：临时文件写入后在同一目录原位 rename。若重试时发现同内容目标已存在，视为 上次 rename 成功但状态回写中断，保持幂等；`writtenManuscripts` 的旧写法也算同内容；不同内容则永不覆盖。
 
 ## 工作流与组件余下口径（注释清理 #852 第 7 个 PR，src/services/workflows 与 src/components 余下文件）
 

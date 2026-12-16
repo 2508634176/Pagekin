@@ -15,7 +15,7 @@ import { FinalizationRepository } from '../../repositories/finalization-reposito
 import { PostProcessRepository } from '../../repositories/post-process-repository'
 import { ChapterDeletionService, removeDeletedManuscript, type ChapterDeletionProjectionCleaner } from '../chapter-deletion-service'
 import { FinalizationService } from '../finalization-service'
-import { serializeManuscript } from '../manuscript-publisher'
+import { writtenManuscripts } from '../manuscript-publisher'
 import * as portableFreeze from '../portable-runtime-freeze'
 
 let projectRoot = ''
@@ -218,7 +218,7 @@ describe('恢复', () => {
     const secondRecord = finalize(second, 'kb-2')
     expect(secondRecord.targetFileName).toBe(firstRecord.targetFileName)
     const shared = path.join(projectRoot, secondRecord.targetFileName)
-    fs.writeFileSync(shared, serializeManuscript({ chapterNumber: 2, chapterTitle: '沉船', content: body }), 'utf8')
+    fs.writeFileSync(shared, writtenManuscripts({ chapterNumber: 2, chapterTitle: '沉船', content: body })[0], 'utf8')
     const busy = new ChapterDeletionService({
       cleaner: { async removeManuscript() { throw new Error('EBUSY') }, async removeKnowledgeDocument() {} },
       createOperationId: () => 'delete-second',
@@ -355,7 +355,7 @@ describe('恢复', () => {
     const { service: s } = service()
     await s.delete(projectRoot, { draftId: current, chapterNumber: 2 })
     fs.writeFileSync(path.join(projectRoot, currentRecord.targetFileName),
-      serializeManuscript({ chapterNumber: 2, chapterTitle: '沉船', content: '第二章新稿：沉船在北堤下翻了个身。' }))
+      writtenManuscripts({ chapterNumber: 2, chapterTitle: '沉船', content: '第二章新稿：沉船在北堤下翻了个身。' })[0])
 
     await s.restore(projectRoot, 'project', { deletionId: 'delete-a', draftId: current, expectedMode: 'into-gap' })
 
@@ -548,7 +548,7 @@ describe('删除清理只删属于这份定稿的实体稿', () => {
 
     const resumed = new ChapterDeletionService({ cleaner: fileCleaner, finalizations: { retry: vi.fn() } })
     expect(await resumed.retry(projectRoot, 'delete-crashed')).toMatchObject({ success: true })
-    expect(fs.readFileSync(path.join(projectRoot, rewriteTarget), 'utf8')).toBe(serializeManuscript({ chapterNumber: 2, chapterTitle: '沉船', content: body }))
+    expect(fs.readFileSync(path.join(projectRoot, rewriteTarget), 'utf8')).toBe(writtenManuscripts({ chapterNumber: 2, chapterTitle: '沉船', content: body })[0])
   })
 })
 

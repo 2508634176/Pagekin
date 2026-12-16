@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { getProjectDb } from '../database'
 import { isWindowsFileBusyError } from '../utils/windows-file-busy-retry'
 import { knowledgeBaseLoader } from './knowledge-base-loader'
-import { removeManuscriptIfUnchanged, serializeManuscript } from './manuscript-publisher'
+import { removeManuscriptIfUnchanged, writtenManuscripts } from './manuscript-publisher'
 
 export interface ReplacedKnowledgeStore {
   readCopy(projectRoot: string, documentId: string): Promise<{ available: boolean; contentHash?: string; edited?: boolean }>
@@ -86,8 +86,8 @@ export async function removeReplacedManuscripts(projectRoot: string, draftId: nu
   const publishedByName = new Map<string, string[]>()
   for (const row of replaced) {
     if (!row.target_file_name || row.target_file_name === current.target_file_name) continue
-    const published = serializeManuscript({ chapterNumber: current.chapter_number, chapterTitle: row.chapter_title, content: row.content_snapshot })
-    publishedByName.set(row.target_file_name, [...publishedByName.get(row.target_file_name) ?? [], published])
+    const published = writtenManuscripts({ chapterNumber: current.chapter_number, chapterTitle: row.chapter_title, content: row.content_snapshot })
+    publishedByName.set(row.target_file_name, [...publishedByName.get(row.target_file_name) ?? [], ...published])
   }
   const kept: string[] = []
   const busy: string[] = []
