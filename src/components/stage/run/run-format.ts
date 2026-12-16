@@ -23,13 +23,13 @@ export function stepDuration(startedAt: string | undefined, completedAt: string 
 export function rebuildDone({ done, total }: Pick<KnowledgeRebuildProgress, 'done' | 'total'>, text: LocalizedText, locale: InterfaceLocale): string {
   if (total === 0) return text('正在准备', 'Getting ready', '準備中')
   const [finished, all] = [done.toLocaleString(locale), total.toLocaleString(locale)]
-  return text(`已完成 ${finished} / ${all} 段`, `${finished} of ${all} passages done`, `${all}件中${finished}件完了`)
+  return text(`已完成 ${finished} / ${all} 段`, `${finished} / ${all} done`, `${all}件中${finished}件完了`)
 }
 
 export function rebuildOutlook({ waiting, remainingMs }: KnowledgeRebuildProgress, text: LocalizedText, locale: InterfaceLocale): string {
-  if (waiting) return text('等限额恢复后接着做', 'waiting for the rate limit to reset', '利用上限の解除を待って再開')
+  if (waiting) return text('等限额恢复后接着做', 'waiting on the rate limit', '利用上限の解除待ち')
   if (remainingMs === undefined) return ''
-  if (remainingMs < 60_000) return text('不到 1 分钟', 'under 1 min left', '残り1分未満')
+  if (remainingMs < 60_000) return text('还要不到 1 分钟', 'under 1 min left', '残り1分未満')
   const minutes = Math.ceil(remainingMs / 60_000).toLocaleString(locale)
   return text(`约还要 ${minutes} 分钟`, `about ${minutes} min left`, `残り約${minutes}分`)
 }

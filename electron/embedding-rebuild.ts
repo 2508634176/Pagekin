@@ -37,7 +37,9 @@ function isHiccup(error: unknown): boolean {
 }
 
 async function untilAnswered<T>(job: KnowledgeRebuildJob, signal: AbortSignal, request: () => Promise<T>, beforePause: () => Promise<void>): Promise<T> {
-  for (let attempt = 0; ; attempt += 1) {
+  let limits = 0
+  let hiccups = 0
+  for (;;) {
     signal.throwIfAborted()
     try {
       return await job.ask(request)
@@ -46,10 +48,10 @@ async function untilAnswered<T>(job: KnowledgeRebuildJob, signal: AbortSignal, r
       const limited = error instanceof EmbeddingRequestError && error.refusal === 'EMBEDDING_RATE_LIMITED'
       if (limited && performance.now() - job.lastStoredAt < GIVE_UP_AFTER_MS) {
         await beforePause()
-        await job.waitForLimit(Math.min(LONGEST_PAUSE_MS, error.retryAfterMs ?? Math.min(LIMIT_PAUSE_MS, backoff(attempt))), signal)
-      } else if (job.stored > 0 && attempt < HICCUP_RETRIES && isHiccup(error)) {
+        await job.waitForLimit(Math.min(LONGEST_PAUSE_MS, error.retryAfterMs ?? Math.min(LIMIT_PAUSE_MS, backoff(limits++))), signal)
+      } else if (job.stored > 0 && hiccups < HICCUP_RETRIES && isHiccup(error)) {
         await beforePause()
-        await delay(backoff(attempt), undefined, { signal })
+        await delay(backoff(hiccups++), undefined, { signal })
       } else throw error
     }
   }

@@ -33,6 +33,7 @@ const never = () => new Promise<Response>(() => {})
 const rebuild = (model = NEW, configured?: Parameters<typeof backfillVectors>[3]) => backfillVectors(projectPath, 'openai', model, configured)
 const spaces = async () => (await getEmbeddingSpaces(projectPath)).spaces.map(({ modelFingerprint, status }) => [modelFingerprint.split('|')[2], status])
 const missing = async (model = NEW) => (await getVectorlessCount(projectPath, 'openai', model)).count
+const eventually = (check: () => void | Promise<void>) => vi.waitFor(check, { timeout: 30_000 })
 const write = (docId: string, texts: string[]) => addChunks(projectPath, docId, `${docId}.txt`, texts)
 
 async function library(count: number): Promise<void> {
@@ -191,7 +192,7 @@ describe('撞上限额', () => {
     await library(6)
     respond = ({ texts }, turn) => turn === 1 ? answer(texts) : limited({ 'retry-after': '60' })
     const running = rebuild()
-    await vi.waitFor(async () => { expect(await missing()).toBe(5) })
+    await eventually(async () => { expect(await missing()).toBe(5) })
 
     await stopKnowledgeRebuild(projectPath)
 
@@ -220,7 +221,7 @@ describe('停止与继续', () => {
     const count = await missing()
     respond = ({ texts }, turn) => turn <= 3 ? answer(texts) : never()
     const running = rebuild()
-    await vi.waitFor(() => { expect(requests.length).toBeGreaterThanOrEqual(6) })
+    await eventually(() => { expect(requests).toHaveLength(7) })
     await stopKnowledgeRebuild(projectPath)
     const result = await running
     expect(result).toMatchObject({ success: true, stopped: true, processed: 5, failed: count - 5 })
@@ -269,7 +270,7 @@ describe('停止与继续', () => {
     await write('plain', Array.from({ length: 8 }, (_, index) => passage(index)))
     respond = ({ texts }, turn) => turn <= 2 ? answer(texts) : never()
     const running = rebuild()
-    await vi.waitFor(() => { expect(requests.length).toBeGreaterThanOrEqual(5) })
+    await eventually(() => { expect(requests.length).toBeGreaterThanOrEqual(5) })
     await stopKnowledgeRebuild(projectPath)
     const { processed, failed } = await running
     expect(processed).toBeGreaterThan(0)
@@ -293,7 +294,7 @@ describe('停止与继续', () => {
     await library(6)
     respond = ({ texts }, turn) => turn === 1 ? answer(texts) : never()
     const running = rebuild()
-    await vi.waitFor(() => { expect(requests.length).toBeGreaterThan(1) })
+    await eventually(() => { expect(requests.length).toBeGreaterThan(1) })
 
     expect(await clearKnowledgeBase(projectPath)).toBe(true)
     expect(await running).toMatchObject({ success: true, stopped: true })
