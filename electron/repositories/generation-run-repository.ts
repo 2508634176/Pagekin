@@ -612,11 +612,11 @@ export class GenerationRunRepository {
             const draftAlgorithm = isDraftVisibleTextVersion(algorithm) ? algorithm : undefined;
             const condense = draftAlgorithm !== undefined && usage.purpose === DRAFT_CONDENSE_PURPOSE;
             if (condense && (!sources.length || index !== artifactIds.length - 1)) fail('GENERATION_COMPOSITION_SOURCE_INVALID');
-            const { kept, replaced } = draftAlgorithm ? splitDraftReply(artifact, draftAlgorithm) : { kept: artifact.text };
+            const { kept, replaced } = splitDraftReply(artifact, draftAlgorithm ?? VISIBLE_CONTINUATION_VERSION);
             if (replaced) replacedReplies.push(replaced);
             const next = condense ? sanitizeDraftText(kept, draftAlgorithm) : draftAlgorithm
                 ? sources.length ? composeDraftVisibleContinuation(text, kept, draftAlgorithm) : sanitizeDraftText(kept, draftAlgorithm)
-                : sources.length ? composeVisibleContinuation(text, artifact.text) : artifact.text.trim();
+                : sources.length ? composeVisibleContinuation(text, kept) : kept.trim();
             if (!next.trim()) fail('GENERATION_COMPOSITION_NO_PROGRESS');
             if (condense) {
                 const target = Number((run.binding.sourceManifest.authorInputs as { id: string; text: string }[] | undefined)

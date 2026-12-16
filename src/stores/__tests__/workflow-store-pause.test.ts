@@ -55,7 +55,7 @@ beforeEach(() => {
 })
 
 describe('workflow pause at a safe step boundary', () => {
-  it('取消途中迟到的快照不再新增「已用定稿」，已确认的那份留着，收尾能退回', async () => {
+  it('取消途中迟到的快照不再新增「已用重写后的文字」，已确认的那份留着，收尾能退回', async () => {
     const id = 'late-replaced'
     const step = () => useWorkflowStore.getState().activeRuns.find(run => run.id === id)!.steps[0]!
     let callbacks!: StepCallbacks

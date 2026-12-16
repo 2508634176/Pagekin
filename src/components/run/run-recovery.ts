@@ -5,6 +5,7 @@ import type { GenerationBudgetDiagnostic } from '../../services/generation/task-
 import { canCommitRecoveredReview } from '../../services/workflows/commands/review-chapter.command'
 import { withoutDraftReconciliationArtifacts } from '../../shared/draft-reconciliation'
 import { DRAFT_VISIBLE_TEXT_VERSION, isDraftVisibleTextVersion, splitDraftReply } from '../../shared/draft-visible-text'
+import { VISIBLE_CONTINUATION_VERSION } from '../../shared/visible-continuation'
 import type { EditorInlineRecovery } from '../../shared/editor-inline-generation'
 import type { GenerationBatchHistory, GenerationRecoveryContext, GenerationRecoveryList } from '../../shared/generation-owner-contract'
 import { plotOutlineSourceInvalidText } from '../../shared/plot-outline-contract'
@@ -405,7 +406,9 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
     requestsReview && reviewCanResume(view, recovery)
       && t('尚无完整审稿报告。重新审稿会重新调用模型；原稿保留。', 'No complete review report is available. Reviewing again sends a new model request; the source draft is preserved.'),
   ].filter((note): note is string => Boolean(note))
-  const artifacts = (view.candidates ?? view.artifacts).filter(hasText).map(artifact => shown({ id: artifact.artifactId, text: artifact.text }))
+  const composed = recovery.canResume ? recovery.composition?.artifactIds : undefined
+  const artifacts = (view.candidates ?? view.artifacts).filter(hasText).map(artifact => shown({ id: artifact.artifactId,
+    text: composed?.includes(artifact.artifactId) ? splitDraftReply(artifact, VISIBLE_CONTINUATION_VERSION).kept : artifact.text }))
   const tails = texts(view.unsavedTails).map(shown)
   return {
     kind: 'review',

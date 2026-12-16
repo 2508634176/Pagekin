@@ -207,7 +207,7 @@ it('资料名很长、段数很多时，清单自己滚动，不撑宽侧页', a
 })
 
 it.each<[InterfaceLocale, string, string, string, string[]]>([
-  ['zh-CN', 'AI 重写过这一段，已用定稿', '查看被换掉的文字', '被换掉的文字', ['第 1 段', '第 2 段']],
+  ['zh-CN', 'AI 重写过这一段，已用重写后的文字', '查看被换掉的文字', '被换掉的文字', ['第 1 段', '第 2 段']],
   ['en-US', 'AI rewrote this passage; the rewritten text was used', 'View the replaced text', 'Replaced text', ['Passage 1', 'Passage 2']],
   ['ja-JP', 'AIがこの部分を書き直したため、書き直した文章を使いました', '置き換えられた文章を表示', '置き換えられた文章', ['1か所目', '2か所目']],
 ])('换成定稿后步骤下面留一句，点开分段列出被换掉的文字，可以选中：%s', async (locale, summary, toggleName, listName, names) => {

@@ -1320,6 +1320,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
       expect(await run.done).toMatchObject({ text: after.trim() })
       expect(pending(s)).toEqual([after.trim()])
       expect(reports(run.callbacks)).toEqual([before.trim()])
+      expect(run.callbacks.replaceText.mock.calls.map(([text]) => text.trim())).not.toContain((before + after).trim())
       const handle = run.context.mainGenerationRunHandle!
       expect(s.owner.read(handle).artifacts[0]).toMatchObject({ text: before + after, finalStart: before.length })
       s.restart()
@@ -1338,9 +1339,30 @@ describe('修稿停下之后再点一次（#1300）', () => {
       expect(s.owner.readReviewRevisionRecovery(run.context.mainGenerationRunHandle!).saved?.content).toBe(`${rewritten}\n\n${next}`)
     })
 
+    const unlike = Array.from({ length: 12 }, (_, index) => `第${index + 1}级台阶上积着水，灯火照亮了石阶的边沿，她扶着墙慢慢往下走。`).join('')
+    it.each([['太短', unlike, '修稿比原稿短太多'], ['有大段重复', `${unlike}\n\n${unlike}\n\n${unlike}`, '明显重复段落']])('重写后的一稿%s、没存下来：不说已用重写后的文字', async (_why, second, message) => {
+      const s = await reviewed({ source: rewrites.sources['rd-long'], words: 2000, provider: true })
+      const run = s.refine([answer(`${first}</think>${second}`)])
+      expect(await run.done).toMatchObject({ error: expect.stringContaining(message) })
+      expect(pending(s)).toEqual([])
+      expect(run.callbacks.setReplacedReplies.mock.calls).toContainEqual([[first.trim()]])
+      expect(reports(run.callbacks)).toEqual([])
+    })
+
+    it('续写断开：已存进修稿的那份照旧能点开，恢复后接着写完', async () => {
+      const s = await reviewed({ provider: true }), next = '她把门推开，海风灌进塔里。'.repeat(30)
+      const run = s.revise([answer(`${first}</think>${rewritten}`, 'length'), crash])
+      expect(await run.done).toHaveProperty('error')
+      expect(reports(run.callbacks)).toEqual([first.trim()])
+      const rest = s.revise([answer(next)], 'synthetic', run.context.mainGenerationRunHandle)
+      expect(await rest.done).toMatchObject({ text: `${rewritten}\n\n${next}` })
+      expect(reports(rest.callbacks)).toEqual([first.trim()])
+    })
+
     it('升级前写到一半的修稿没有记下起点：旧的那段一字不变，升级后接着写，新的一段才只取重写后的', async () => {
       const s = await reviewed(), old = `${first}${rewritten}`.trim(), next = '她把门推开，海风灌进塔里。'.repeat(30)
       const half = s.revise([answer(old, 'length'), crash]); await half.done
+      expect(reports(half.callbacks)).toEqual([])
       const handle = half.context.mainGenerationRunHandle!
       s.restart()
       expect(s.owner.readVisibleComposition(handle)).toMatchObject({ algorithm: 'visible-append-v1', text: old })
