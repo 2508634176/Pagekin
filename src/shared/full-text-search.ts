@@ -1,36 +1,49 @@
 const K1 = 1.2
 const B = 0.75
 
-export function fullTextFilter(terms: readonly string[]): string {
-  return terms.length ? `(${terms.map(term => `text LIKE '%${term.replace(/'/g, "''")}%'`).join(' OR ')})` : "text LIKE '%%'"
+export function quoteText(text: string): string {
+  return `'${text.replace(/'/g, "''")}'`
+}
+
+export function containsTerm(term: string): string {
+  return `text LIKE ${quoteText(`%${term}%`)}`
 }
 
 function compare(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0
 }
 
-function occurrences(text: string, term: string): number {
+export function occurrences(text: string, term: string): number {
   let count = 0
   for (let index = text.indexOf(term); index >= 0; index = text.indexOf(term, index + term.length)) count++
   return count
 }
 
-export function rankFullText<T extends { text: string; fileName: string }>(rows: readonly T[], terms: readonly string[], totalRows: number): { row: T; score: number }[] {
-  const counted = rows.map(row => ({ row, length: Array.from(row.text).length, counts: terms.map(term => occurrences(row.text, term)) }))
-  const matched = counted.filter(item => item.counts.some(count => count > 0))
-  const averageLength = matched.reduce((sum, item) => sum + item.length, 0) / matched.length
-  const idf = terms.map((_, index) => {
-    const df = matched.filter(item => item.counts[index] > 0).length
-    return Math.log(1 + (totalRows - df + 0.5) / (df + 0.5))
-  })
-  return counted
-    .map(({ row, length, counts }) => ({
-      row,
-      score: counts.reduce((sum, count, index) => count
-        ? sum + idf[index] * count * (K1 + 1) / (count + K1 * (1 - B + B * length / averageLength))
-        : sum, 0),
-    }))
-    .sort((left, right) => right.score - left.score || compare(left.row.text, right.row.text) || compare(left.row.fileName, right.row.fileName))
+export interface WordStatistics {
+  readonly idf: readonly number[]
+  readonly averageLength: number
+}
+
+export function wordStatistics(rowsWithTerm: readonly number[], totalRows: number, averageLength: number): WordStatistics {
+  return { idf: rowsWithTerm.map(rows => Math.log(1 + (totalRows - rows + 0.5) / (rows + 0.5))), averageLength }
+}
+
+export function wordScore({ idf, averageLength }: WordStatistics, length: number, countOf: (term: number) => number): number {
+  let score = 0
+  for (let term = 0; term < idf.length; term++) {
+    const count = countOf(term)
+    if (count) score += idf[term]! * count * (K1 + 1) / (count + K1 * (1 - B + B * length / averageLength))
+  }
+  return score
+}
+
+export interface RankedText<T> {
+  row: T
+  score: number
+}
+
+export function byRank<T extends { text: string; fileName: string }>(left: RankedText<T>, right: RankedText<T>): number {
+  return right.score - left.score || compare(left.row.text, right.row.text) || compare(left.row.fileName, right.row.fileName)
 }
 
 export function firstOfEach<T>(items: readonly T[], key: (item: T) => string): T[] {

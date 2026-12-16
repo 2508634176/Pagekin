@@ -2,6 +2,7 @@ import { ignoreFailureSync } from '../src/shared/ignore-failure'
 import { assertKnowledgeSourceIdle, withKnowledgeSourceGate } from './services/knowledge-source-gate'
 import { knowledgeFailureCode } from './services/knowledge-base-failure'
 import { tidyKnowledgeTables } from './services/knowledge-tidy'
+import { searchWords } from './services/knowledge-word-search'
 import type * as lancedb from '@lancedb/lancedb'
 import { openLanceDatabase } from './lance-database'
 import { Field, FixedSizeList as ArrowFixedSizeList, Float32, Int32, Utf8, Schema as ArrowSchema } from 'apache-arrow'
@@ -11,7 +12,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { getProjectDataRoot } from './services/project-data-locator'
 import { isKnowledgeMaterialRole, type KnowledgeMaterialRole } from '../src/shared/knowledge-document-role'
 import { CANONICAL_PROJECT_DIRECTORY } from '../src/shared/project-format'
-import { firstOfEach, fullTextFilter, rankFullText } from '../src/shared/full-text-search'
+import { firstOfEach } from '../src/shared/full-text-search'
 import { textKnowledgeQuery, knowledgeTerms } from '../src/shared/knowledge-query'
 import { fuseRecall } from '../src/shared/knowledge-recall'
 
@@ -1542,15 +1543,11 @@ async function searchInternal(
     let canonicalTable: lancedb.Table | undefined
     try {
       canonicalTable = await db.openTable(TABLE_NAME)
-      const scope: string[] = []
       const corpusFilter = excludedCorpusFilter(excludedCorpusKinds)
-      if (corpusFilter && await tableSupportsField(canonicalTable, 'corpusKind')) {
-        scope.push(corpusFilter)
-      }
-      const results = await canonicalTable.query().filter([fullTextFilter(searchTerms), ...scope].join(' AND ')).toArray()
-      const ranked = rankFullText(results as Array<{ docId: string; text: string; fileName: string }>, searchTerms, await canonicalTable.countRows(scope.join(' AND ') || undefined))
+      const scope = corpusFilter && await tableSupportsField(canonicalTable, 'corpusKind') ? corpusFilter : ''
+      const [rankWords, totalRows] = await Promise.all([searchWords(canonicalTable, searchTerms, scope), canonicalTable.countRows(scope || undefined)])
       words = (await currentCopyHits(projectStorageRoot, documents, {
-        topK, ranked: async (count, stale) => ranked.filter(({ row }) => !stale.has(row.docId)).slice(0, count),
+        topK, ranked: rankWords({ totalRows }),
         documentId: ({ row }) => row.docId,
         distinct: hits => firstOfEach(hits, ({ row }) => JSON.stringify([row.fileName, row.text])),
       })).map(({ row }) => ({ text: row.text, score: 0.5, fileName: row.fileName }))
