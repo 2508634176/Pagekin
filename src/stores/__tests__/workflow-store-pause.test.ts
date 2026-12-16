@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest'
 
-import { useWorkflowStore, type WorkflowDefinition } from '../workflow-store'
+import { useWorkflowStore, type StepCallbacks, type WorkflowDefinition } from '../workflow-store'
 import { globalEventBus } from '../../shared/event-bus'
 import { useProjectStore } from '../project-store'
 import { useLocaleStore } from '../locale-store'
@@ -55,6 +55,54 @@ beforeEach(() => {
 })
 
 describe('workflow pause at a safe step boundary', () => {
+  it('取消途中迟到的快照不再新增「已用定稿」，已确认的那份留着，收尾能退回', async () => {
+    const id = 'late-replaced'
+    const step = () => useWorkflowStore.getState().activeRuns.find(run => run.id === id)!.steps[0]!
+    let callbacks!: StepCallbacks
+    let finish!: () => void
+    const pending = useWorkflowStore.getState().startWorkflow({
+      runId: id, type: 'chapter_creation', title: '写稿', projectPath, projectSession: frozenSession(),
+      steps: [{ name: { key: 'chapter.draft' }, executor: async (_step, _context, given) => {
+        callbacks = given
+        await new Promise<void>(resolve => { finish = resolve })
+        given.setReplacedReplies?.(['已确认的一份'])
+      } }],
+    })
+    await vi.waitFor(() => expect(callbacks).toBeDefined())
+    callbacks.replaceText?.('前一段')
+    callbacks.setReplacedReplies?.(['已确认的一份'])
+    useWorkflowStore.getState().cancelWorkflow(id)
+    expect(useWorkflowStore.getState().activeRuns.find(run => run.id === id)?.status).toBe('cancelling')
+    callbacks.setReplacedReplies?.(['已确认的一份', '迟到的一份'])
+    callbacks.replaceText?.('前一段迟到的定稿')
+    expect(step()).toMatchObject({ result: '前一段', replacedReplies: ['已确认的一份'] })
+    finish()
+    await pending
+    expect(useWorkflowStore.getState().history.find(run => run.id === id)?.steps[0]).toMatchObject({ status: 'cancelled', replacedReplies: ['已确认的一份'] })
+    callbacks.setReplacedReplies?.(['步骤结束后才到'])
+    expect(useWorkflowStore.getState().history.find(run => run.id === id)?.steps[0]?.replacedReplies).toEqual(['已确认的一份'])
+  })
+
+  it('取消前已显示、还没确认的那份，收尾时退回已确认的几份', async () => {
+    const id = 'revert-replaced'
+    let callbacks!: StepCallbacks
+    let finish!: () => void
+    const pending = useWorkflowStore.getState().startWorkflow({
+      runId: id, type: 'chapter_creation', title: '写稿', projectPath, projectSession: frozenSession(),
+      steps: [{ name: { key: 'chapter.draft' }, executor: async (_step, _context, given) => {
+        callbacks = given
+        await new Promise<void>(resolve => { finish = resolve })
+        given.setReplacedReplies?.(['已确认的一份'])
+      } }],
+    })
+    await vi.waitFor(() => expect(callbacks).toBeDefined())
+    callbacks.setReplacedReplies?.(['已确认的一份', '没合进草稿的一份'])
+    useWorkflowStore.getState().cancelWorkflow(id)
+    finish()
+    await pending
+    expect(useWorkflowStore.getState().history.find(run => run.id === id)?.steps[0]?.replacedReplies).toEqual(['已确认的一份'])
+  })
+
   it('自动模式也等待明确采用，重复确认不会重复执行', async () => {
     const executor = vi.fn(async () => '已采用')
     const pending = useWorkflowStore.getState().startWorkflow({

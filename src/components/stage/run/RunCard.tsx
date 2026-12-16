@@ -1,5 +1,5 @@
 import type { LocalizedText } from '../../../i18n/core'
-import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight, CircleCheck, CircleDashed, CircleMinus, CircleX, Pause, Play } from 'lucide-react'
 import { failureText } from '../../../i18n/app-errors'
 import { formatPromptBudgetFailure, PROMPT_BUDGET_FAILURE_CODE } from '../../../services/generation/prompt-budget-failure'
@@ -178,34 +178,59 @@ function stepMeta(step: WorkflowStep, text: LocalizedText): string {
   return ''
 }
 
-function StepMaterials({ step, text }: { step: WorkflowStep; text: LocalizedText }) {
+function StepNote({ note, toggleLabel, listLabel, items, text }: {
+  note: string
+  toggleLabel: string
+  listLabel: string
+  items: ReactNode[]
+  text: LocalizedText
+}) {
   const [open, setOpen] = useState(false)
   const listId = useId()
-  const { knowledgeUse } = step
-  const stopped = step.status === 'cancelled' || step.status === 'failed'
-  const materials: UsedMaterial[] = knowledgeUse?.kind === 'used' ? knowledgeUse.materials : []
   return (
     <>
       <div className="run-step-use">
-        <p className="run-step-note" role="status">{knowledgeUse ? knowledgeUseText(knowledgeUse, text, stopped) : ''}</p>
-        {materials.length > 0 && (
+        <p className="run-step-note" role="status">{note}</p>
+        {items.length > 0 && (
           <button type="button" className="run-step-use-toggle pi-focusable" aria-expanded={open} aria-controls={open ? listId : undefined}
-            aria-label={text('查看用到的创作资料', 'View the planning material used', '使った創作資料を表示')} onClick={() => setOpen(!open)}>
+            aria-label={toggleLabel} onClick={() => setOpen(!open)}>
             {text('查看', 'View', '表示')}<ChevronRight className="run-step-chevron" size={12} aria-hidden />
           </button>
         )}
       </div>
-      {open && materials.length > 0 && (
-        <ul id={listId} className="run-step-materials" aria-label={text('用到的创作资料', 'Planning material used', '使った創作資料')}>
-          {materials.map(({ name, openings }, index) => (
-            <li key={index}>
-              <p className="run-step-material-name">{name}</p>
-              {openings.map((opening, at) => <p key={at} className="run-step-material-opening">{opening}</p>)}
-            </li>
-          ))}
-        </ul>
-      )}
+      {open && items.length > 0 && <ul id={listId} className="run-step-materials" aria-label={listLabel}>{items}</ul>}
     </>
+  )
+}
+
+function StepMaterials({ step, text }: { step: WorkflowStep; text: LocalizedText }) {
+  const { knowledgeUse } = step
+  const stopped = step.status === 'cancelled' || step.status === 'failed'
+  const materials: UsedMaterial[] = knowledgeUse?.kind === 'used' ? knowledgeUse.materials : []
+  return (
+    <StepNote note={knowledgeUse ? knowledgeUseText(knowledgeUse, text, stopped) : ''} text={text}
+      toggleLabel={text('查看用到的创作资料', 'View the planning material used', '使った創作資料を表示')}
+      listLabel={text('用到的创作资料', 'Planning material used', '使った創作資料')}
+      items={materials.map(({ name, openings }, index) => (
+        <li key={index}>
+          <p className="run-step-material-name">{name}</p>
+          {openings.map((opening, at) => <p key={at} className="run-step-material-opening">{opening}</p>)}
+        </li>
+      ))} />
+  )
+}
+
+function StepReplacedReplies({ replies = [], text }: { replies?: readonly string[]; text: LocalizedText }) {
+  return (
+    <StepNote note={replies.length ? text('AI 重写过这一段，已用定稿', 'AI rewrote this passage; the rewritten text was used', 'AIがこの部分を書き直したため、書き直した文章を使いました') : ''} text={text}
+      toggleLabel={text('查看被换掉的文字', 'View the replaced text', '置き換えられた文章を表示')}
+      listLabel={text('被换掉的文字', 'Replaced text', '置き換えられた文章')}
+      items={replies.map((reply, index) => (
+        <li key={index}>
+          {replies.length > 1 && <p className="run-step-material-name">{text(`第 ${index + 1} 段`, `Passage ${index + 1}`, `${index + 1}か所目`)}</p>}
+          <p className="run-step-replaced-text">{reply}</p>
+        </li>
+      ))} />
   )
 }
 
@@ -243,6 +268,7 @@ function RunStep({ step, runStatus, runLocale, live, reasoning, open, onToggle, 
         ? <button type="button" className="run-step-row pi-focusable" aria-expanded={expanded} onClick={onToggle}>{row}</button>
         : <div className="run-step-row">{row}</div>}
       <StepMaterials step={step} text={text} />
+      <StepReplacedReplies replies={step.replacedReplies} text={text} />
       {live && (reviewing ? <ReviewWait step={step} runStatus={runStatus} text={text} /> : <StepWait step={step} runStatus={runStatus} text={text} />)}
       {expanded && (
         <div className="run-step-detail">

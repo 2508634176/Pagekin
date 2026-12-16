@@ -46,6 +46,7 @@ export interface MainGenerationSnapshot extends MainGenerationRunHandle {
   durableRevision: number
   text: string
   textHash: string
+  finalStart?: number
   status: 'running' | 'completed' | 'failed' | 'cancelled' | 'unknown'
   compositionEligible?: boolean
 }

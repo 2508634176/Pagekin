@@ -1,11 +1,22 @@
+import { countDraftUnits } from './draft-units'
+import type { VisibleArtifact } from './generation-contract'
 import { composeVisibleContinuation } from './visible-continuation'
 
-export const DRAFT_VISIBLE_TEXT_VERSION = 'draft-visible-v2' as const
-export type DraftVisibleTextVersion = 'draft-visible-v1' | typeof DRAFT_VISIBLE_TEXT_VERSION
+export const DRAFT_VISIBLE_TEXT_VERSION = 'draft-visible-v3' as const
+export type DraftVisibleTextVersion = 'draft-visible-v1' | 'draft-visible-v2' | typeof DRAFT_VISIBLE_TEXT_VERSION
 export function isDraftVisibleTextVersion(value: unknown): value is DraftVisibleTextVersion {
-  return value === 'draft-visible-v1' || value === DRAFT_VISIBLE_TEXT_VERSION
+  return value === 'draft-visible-v1' || value === 'draft-visible-v2' || value === DRAFT_VISIBLE_TEXT_VERSION
 }
 export const DRAFT_CONDENSE_PURPOSE = 'chapter-draft-condense' as const
+export const DRAFT_PROSE_PURPOSES: readonly string[] = ['chapter-draft', 'chapter-draft-continuation', 'chapter-draft-no-progress-recovery', DRAFT_CONDENSE_PURPOSE]
+
+const FINAL_MIN_UNITS = 300
+export function splitDraftReply({ text, finalStart }: Pick<VisibleArtifact, 'text' | 'finalStart'>,
+  version: DraftVisibleTextVersion = DRAFT_VISIBLE_TEXT_VERSION): { kept: string; replaced?: string } {
+  if (version !== 'draft-visible-v3' || finalStart === undefined) return { kept: text }
+  const replaced = text.slice(0, finalStart).trim(), kept = text.slice(finalStart)
+  return replaced && countDraftUnits(kept) >= FINAL_MIN_UNITS ? { kept, replaced } : { kept: text }
+}
 
 export function stripDraftThinkingTags(text: string): string {
   if (!text) return text

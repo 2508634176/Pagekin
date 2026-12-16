@@ -153,7 +153,7 @@ it('未保存候选沿主进程确认的前章内容恢复，不重新选择前�
   expect(invoke.mock.calls.map(([channel]) => channel)).toEqual(['generation:read-context'])
 })
 
-it.each(['draft-visible-v1', DRAFT_VISIBLE_TEXT_VERSION, null] as const)(
+it.each(['draft-visible-v1', 'draft-visible-v2', DRAFT_VISIBLE_TEXT_VERSION, null] as const)(
   '显式选择原始片段沿用已有算法，无组合时使用新算法：%s', async storedAlgorithm => {
     const recovery = recoveryFixture()
     const refrain = '海上的钟声穿过二十年前的雨夜，他重新读出刻在石碑上的誓言：无论谁来到门前，我们都将为他留下一盏灯。'

@@ -52,6 +52,7 @@ export interface GenerationRunServiceDependencies {
         signal: AbortSignal;
         onVisible: (event: VisibleGenerationEvent) => void;
         onReasoning?: (text: string) => void;
+        onFinalStart?: (offset: number) => void;
         onDiagnostics?: (diagnostics: GenerationTransportDiagnostics) => void;
     }) => Promise<GenerationDispatchResult>;
     onReasoning?: (event: { runId: string; rootActionId: string; attemptId: string; text: string }) => void;
@@ -135,6 +136,7 @@ export function createGenerationRunService(deps: GenerationRunServiceDependencie
                 return receipt;
             const attemptId = receipt.attempt.attemptId, controller = new AbortController();
             let text = receipt.artifact!.text, durable = text, revision = receipt.artifact!.revision, storageFailed = false, streamFailed = false, terminal = false, suspended = false;
+            let finalStart = receipt.artifact!.finalStart;
             let diagnostics: GenerationTransportDiagnostics | undefined;
             let diagnosticsAt = performance.now();
             const events = new Map<string, string>();
@@ -144,7 +146,7 @@ export function createGenerationRunService(deps: GenerationRunServiceDependencie
                 if (storageFailed || text === durable)
                     return;
                 try {
-                    const artifact = deps.repository.snapshot(attemptId, revision, text);
+                    const artifact = deps.repository.snapshot(attemptId, revision, text, finalStart);
                     revision = artifact.revision;
                     durable = artifact.text;
                 }
@@ -195,6 +197,9 @@ export function createGenerationRunService(deps: GenerationRunServiceDependencie
                         if (terminal || storageFailed || controller.signal.aborted || !chunk) return;
                         ignoreFailureSync(`Failed to notify reasoning listener for run ${run.runId}`, () =>
                             deps.onReasoning?.({ runId: run.runId, rootActionId: run.rootActionId, attemptId, text: chunk }));
+                    }, onFinalStart: offset => {
+                        if (terminal || storageFailed || controller.signal.aborted) return;
+                        finalStart ??= offset;
                     }, onVisible: event => {
                         if (terminal || storageFailed || controller.signal.aborted)
                             return;
