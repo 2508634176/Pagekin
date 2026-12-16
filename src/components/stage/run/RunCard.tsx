@@ -222,7 +222,7 @@ function StepMaterials({ step, text }: { step: WorkflowStep; text: LocalizedText
 
 function StepReplacedReplies({ replies = [], text }: { replies?: readonly string[]; text: LocalizedText }) {
   return (
-    <StepNote note={replies.length ? text('AI 重写过这一段，已用定稿', 'AI rewrote this passage; the rewritten text was used', 'AIがこの部分を書き直したため、書き直した文章を使いました') : ''} text={text}
+    <StepNote note={replies.length ? text('AI 重写过这一段，已用重写后的文字', 'AI rewrote this passage; the rewritten text was used', 'AIがこの部分を書き直したため、書き直した文章を使いました') : ''} text={text}
       toggleLabel={text('查看被换掉的文字', 'View the replaced text', '置き換えられた文章を表示')}
       listLabel={text('被换掉的文字', 'Replaced text', '置き換えられた文章')}
       items={replies.map((reply, index) => (

@@ -2181,14 +2181,14 @@ describe('修稿续写过一次的审修循环照样能导出（#702）', () => 
     coverage: { required: included.length, included: included.length, complete: true }, included, omitted: [],
   })
 
-  async function seedOwnerCycle(f: Fixture, segments: 1 | 2, failedFirst = false): Promise<{ attemptIds: string[]; revised: string }> {
+  async function seedOwnerCycle(f: Fixture, segments: 1 | 2, failedFirst = false, firstPass = ''): Promise<{ attemptIds: string[]; revised: string }> {
     initProjectDatabase(f.root)
     const db = getProjectDb()!
     db.prepare("INSERT INTO project_core(id,project_name,words_per_chapter) VALUES('main','北塔',100)").run()
     db.prepare("INSERT INTO blueprints(chapter_number,title) VALUES(1,'北塔')").run()
     db.prepare('INSERT INTO contents(id,body) VALUES(1,?)').run(prose)
     db.prepare("INSERT INTO drafts_all(id,chapter_number,version,status,content_id,word_count) VALUES(1,1,1,'draft',1,280)").run()
-    const revised = composeVisibleContinuation(prefixText, terminalText)
+    const revised = firstPass ? terminalText.repeat(3) : composeVisibleContinuation(prefixText, terminalText)
     const outputs: Array<readonly [string, 'stop' | 'length'] | 'fail'> = [[report, 'stop'], ...(failedFirst ? ['fail' as const] : []),
       ...(segments === 2 ? [[prefixText, 'length'], [terminalText, 'stop']] as const : [[revised, 'stop']] as const)]
     const model: ModelProfile = { id: 'synthetic', name: '合成模型', provider: 'openai', protocol: 'openai', modelName: 'gpt-4.1',
@@ -2202,6 +2202,7 @@ describe('修稿续写过一次的审修循环照样能导出（#702）', () => 
         const next = outputs.shift()!
         if (next === 'fail') throw new Error('NETWORK_ERROR')
         const [text, finishReason] = next
+        if (firstPass && text === revised) { options.onVisible({ kind: 'delta', text: firstPass }); options.onFinalStart!(firstPass.length) }
         options.onVisible({ kind: 'delta', text })
         return { finishReason, usage: null }
       },
@@ -2278,6 +2279,20 @@ describe('修稿续写过一次的审修循环照样能导出（#702）', () => 
       restored.pragma('foreign_keys = ON')
       expect(inspectM03ReviewCycles(restored)).toEqual({ structureOk: true, unprovable: [] })
       expect(restored.prepare('SELECT body FROM review_cycle_merges').pluck().get()).toBe(seeded.revised)
+    } finally { restored.close() }
+  })
+
+  it('模型自己重写过的修稿（#1327）：导出再恢复，循环仍验得过，保存的还是重写后的文字', async () => {
+    const f = fixture()
+    const { revised } = await seedOwnerCycle(f, 1, false, '先改的一遍。\n\n再写一遍。\n\n')
+    expect((await exportPortableProject(input(f))).omittedReviewCycles ?? []).toEqual([])
+    const targetRoot = path.join(f.base, 'restored-rewritten')
+    await restorePortableProject({ archivePath: f.target, targetProjectRoot: targetRoot })
+    const restored = new Database(path.join(targetRoot, '.ai-novel', 'project.db'), { readonly: true })
+    try {
+      restored.pragma('foreign_keys = ON')
+      expect(inspectM03ReviewCycles(restored)).toEqual({ structureOk: true, unprovable: [] })
+      expect(restored.prepare('SELECT body FROM review_cycle_merges').pluck().get()).toBe(revised)
     } finally { restored.close() }
   })
 
