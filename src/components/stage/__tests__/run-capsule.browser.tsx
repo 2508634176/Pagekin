@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { StoreApi } from 'zustand'
 
 import type { ProjectData } from '../../../shared/ipc-channels'
+import { showKnowledgeRebuild, useKnowledgeRebuildStore } from '../../../stores/knowledge-rebuild-store'
 import { showKnowledgeTidy, useKnowledgeTidyStore } from '../../../stores/knowledge-tidy-store'
 import { useProjectStore } from '../../../stores/project-store'
 import { useWorkflowStore, type WorkflowRun } from '../../../stores/workflow-store'
@@ -19,7 +20,7 @@ function snapshot<T>(store: StoreApi<T>): () => void {
   const state = store.getState()
   return () => store.setState(state, true)
 }
-const restores = [snapshot(useProjectStore), snapshot(useWorkflowStore), snapshot(useKnowledgeTidyStore)]
+const restores = [snapshot(useProjectStore), snapshot(useWorkflowStore), snapshot(useKnowledgeTidyStore), snapshot(useKnowledgeRebuildStore)]
 
 let root: Root | undefined
 let host: HTMLDivElement | undefined
@@ -77,6 +78,21 @@ describe('运行胶囊', () => {
 
     await act(async () => showKnowledgeTidy({ projectPath: HERE, ended: true }))
     await set({ activeRuns: [] })
+    expect(capsule()).toBeNull()
+  })
+
+  it('重建检索让位给整理和正在跑的写作，它们结束后再显示', async () => {
+    await act(async () => showKnowledgeRebuild({ projectPath: HERE, done: 3, total: 9, waiting: false }))
+    expect(capsule()).toBe('重建检索已完成 3 / 9 段')
+    await set({ activeRuns: [run('a', 'running')] })
+    expect(capsule()).toContain('运行 a')
+    await act(async () => showKnowledgeTidy({ projectPath: HERE, step: 2, total: 5, stopping: false }))
+    expect(capsule()).toContain('正在整理知识库')
+    await act(async () => showKnowledgeTidy({ projectPath: HERE, ended: true }))
+    expect(capsule()).toContain('运行 a')
+    await set({ activeRuns: [] })
+    expect(capsule()).toBe('重建检索已完成 3 / 9 段')
+    await act(async () => showKnowledgeRebuild({ projectPath: HERE, ended: true }))
     expect(capsule()).toBeNull()
   })
 

@@ -1,8 +1,10 @@
+import { once } from 'node:events'
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { runKnowledgeRebuild, stopKnowledgeRebuild } from '../../services/knowledge-rebuild'
 import { appErrorMessage, displayedErrorMessage, failureText, projectDeleteFailureMessage, projectOpenFailureMessage, receivedIpcResult, resultFailure } from '../../../src/i18n/app-errors'
 
 type IpcHandler = (...args: unknown[]) => Promise<unknown>
@@ -554,6 +556,29 @@ describe('project controller project identity', () => {
     stopped()
     await expect(opening).resolves.toMatchObject({ success: true, activeProjectPath: projectB })
     expect(mocks.initCalls).toEqual([projectB])
+  })
+
+  it.each([
+    ['project:open', () => handler('project:open')({ sender: { id: 17 } }, selectedProject(projectB), 'open-B-after-rebuild', projectA)],
+    ['project:create', () => handler('project:create')({ sender: { id: 17 } },
+      { name: 'C', parentGrantId: `selected:${path.resolve('C:/projects')}`, genre: 'fantasy', targetAudience: 'all' }, 'create-C-after-rebuild')],
+  ])('%s：当前这本书在重建检索，等它把算好的存完才换库', async (_channel, change) => {
+    let stored!: () => void
+    const storing = new Promise<void>(resolve => { stored = resolve })
+    const rebuilding = runKnowledgeRebuild(projectA, 'model', async job => {
+      await once(job.signal, 'abort')
+      await storing
+      return { success: true, stopped: true, processed: 0, failed: 0 }
+    })
+    const changing = change()
+    await new Promise(resolve => { setTimeout(resolve, 20) })
+    expect(mocks.initCalls).toEqual([])
+
+    void stopKnowledgeRebuild(projectA)
+    stored()
+    await expect(changing).resolves.toMatchObject({ success: true })
+    await rebuilding
+    expect(mocks.initCalls).not.toEqual([])
   })
 
   it('project:open：另一本书校验失败时，当前这本书原样开着，不关库重开', async () => {

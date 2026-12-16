@@ -437,7 +437,7 @@ export const jaJP = {
   'error.embeddingConnectionFailed': '検索モデルに接続できません。インデックスは元のままです。「設定 → 検索モデル」を確認してください。',
   'error.knowledgeIndexDamaged': '検索インデックスが破損していますが、資料はそのままです。作品をバックアップから復元するか、ナレッジベースを空にして取り込み直してください。',
   'error.knowledgeIndexBusy': '検索インデックスを構築しています。少し待ってから、もう一度お試しください。',
-  'error.knowledgeIndexChanged': '再構築されていませんが、元のインデックスはそのままです。ナレッジベースが変わりました。もう一度確認してから再構築してください。',
+  'error.knowledgeIndexChanged': '検索モデルが変わったため、再構築を停止しました。もう一度確認してから再構築してください。',
   'error.knowledgeIndexReindexRequired': '検索モデルが変わりました。「設定 → 検索モデル」でインデックスを再構築してください。',
   'error.knowledgeCopyUnavailable': 'この資料には全文がありません。検索はできますが、ここでは編集できません。',
   'error.knowledgeCopyChanged': '保存されていません。この資料は別の場所で変更されました。開き直して編集してください。',

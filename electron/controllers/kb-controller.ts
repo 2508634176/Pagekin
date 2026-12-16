@@ -4,7 +4,7 @@ import { showOpenDialogInLastDirectory } from '../utils/remembered-dialog'
 import type { IpcMainInvokeEvent } from 'electron'
 import { readJsonFile, GLOBAL_CONFIG_PATH, DEFAULT_GLOBAL_CONFIG, MODELS_CONFIG_PATH } from '../utils/config-utils'
 import { normalizeModelProfiles, type StoredModelProfile } from '../utils/model-profiles'
-import { GlobalConfig } from '../../src/shared/ipc-channels'
+import { GlobalConfig, type KnowledgeRebuildUpdate, type KnowledgeTidyUpdate } from '../../src/shared/ipc-channels'
 import { isProjectSessionContext } from '../../src/shared/project-session-context'
 import { hasRequiredApiKey } from '../../src/shared/provider-presets'
 import { modelProtocolTraits, type EmbeddingProtocol } from '../../src/shared/model-protocols'
@@ -20,6 +20,7 @@ import { knowledgeBaseLoader } from '../services/knowledge-base-loader'
 import { knowledgeFailureCode } from '../services/knowledge-base-failure'
 import { mainT, mainText } from '../i18n'
 import { getCurrentProjectPath, onProjectDatabaseBeforeClose } from '../database'
+import { knowledgeRebuildProgress, onKnowledgeRebuildProgress, stopKnowledgeRebuild } from '../services/knowledge-rebuild'
 import { onKnowledgeTidyProgress, requestKnowledgeTidyStop } from '../services/knowledge-tidy'
 import { projectAccess } from '../services/project-access'
 import { assertRequiredExpectedProjectPath } from '../utils/project-context'
@@ -177,6 +178,12 @@ function registerKnowledgeBaseHandler<Args extends unknown[]>(
       throw new Error(knowledgeFailureCode(error), { cause: error })
     }
   })
+}
+
+function sendToWindows(channel: 'kb:tidy-progress' | 'kb:rebuild-progress', update: KnowledgeTidyUpdate | KnowledgeRebuildUpdate): void {
+  for (const target of BrowserWindow.getAllWindows()) {
+    if (!target.isDestroyed() && !target.webContents.isDestroyed()) target.webContents.send(channel, update)
+  }
 }
 
 const planningImports = new Map<string, AbortController>()
@@ -376,16 +383,23 @@ export function registerKBController() {
         totalChunks: stats.totalChunks,
         vectorlessCount: vectorless.count,
         activeVectorDimension: stats.vectorDimension,
+        resumable: vectorless.resumable,
+        rebuilding: knowledgeRebuildProgress(projectPath),
       }
     })
   })
 
-  onKnowledgeTidyProgress(update => {
-    for (const target of BrowserWindow.getAllWindows()) {
-      if (!target.isDestroyed() && !target.webContents.isDestroyed()) target.webContents.send('kb:tidy-progress', update)
-    }
+  onKnowledgeTidyProgress(update => { sendToWindows('kb:tidy-progress', update) })
+  onKnowledgeRebuildProgress(update => { sendToWindows('kb:rebuild-progress', update) })
+  onProjectDatabaseBeforeClose(({ projectPath }) => {
+    void stopKnowledgeRebuild(projectPath)
+    requestKnowledgeTidyStop(projectPath)
   })
-  onProjectDatabaseBeforeClose(({ projectPath }) => { requestKnowledgeTidyStop(projectPath) })
+
+  registerKnowledgeBaseHandler('kb:rebuild-stop', async (_event, expectedProjectPath: string) => {
+    await stopKnowledgeRebuild(requireProjectPath(expectedProjectPath))
+    return { success: true }
+  })
 
   registerKnowledgeBaseHandler('kb:tidy-stop', (_event, expectedProjectPath: string) => {
     requestKnowledgeTidyStop(requireProjectPath(expectedProjectPath))
@@ -396,7 +410,7 @@ export function registerKBController() {
     const projectPath = requireProjectPath(expectedProjectPath)
     const embConfig = getEmbeddingConfig()
     if (!hasUsableEmbeddingConfig(embConfig)) return { success: false, processed: 0, failed: 0, errorCode: 'EMBEDDING_MODEL_NOT_CONFIGURED', failure: { code: 'EMBEDDING_MODEL_NOT_CONFIGURED' }, error: text('未配置 Embedding 模型', 'No embedding model is configured', 'Embeddingモデルが設定されていません。') }
-    return knowledgeBaseLoader.run((kb) => kb.backfillVectors(projectPath, embConfig.protocol, embConfig.model))
+    return knowledgeBaseLoader.run((kb) => kb.backfillVectors(projectPath, embConfig.protocol, embConfig.model, getEmbeddingConfig))
   })
 
   registerKnowledgeBaseHandler('dialog:select-knowledge-files', async (event) => {

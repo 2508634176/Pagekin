@@ -437,7 +437,7 @@ export const zhCN = {
   'error.embeddingConnectionFailed': '连不上检索模型，索引没变。请到「设置 → 检索模型」检查。',
   'error.knowledgeIndexDamaged': '检索索引坏了，资料没变。请从备份恢复，或清空知识库重新导入。',
   'error.knowledgeIndexBusy': '检索索引正在建立，请稍后再试。',
-  'error.knowledgeIndexChanged': '没有重建，原索引没变。知识库刚有变化，请重新检查再重建。',
+  'error.knowledgeIndexChanged': '检索模型换过了，重建已停下。请重新检查再重建。',
   'error.knowledgeIndexReindexRequired': '换过检索模型，请到「设置 → 检索模型」重建索引。',
   'error.knowledgeCopyUnavailable': '这份资料没有完整原文，只能用来查找，不能在这里修改。',
   'error.knowledgeCopyChanged': '没有保存，这份资料在别处改过。请重新打开再改。',

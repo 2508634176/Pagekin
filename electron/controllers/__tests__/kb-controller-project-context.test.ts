@@ -375,7 +375,7 @@ describe('knowledge-base controller project context guard', () => {
 
     await expect(handler('kb:get-vector-rebuild-status')({}, 'C:/projects/A')).resolves.toMatchObject({ embeddingConfigured: true, canRebuild: true })
     await expect(handler('kb:backfill-vectors')({}, 'C:/projects/A')).resolves.toEqual({ success: true, processed: 3, failed: 0 })
-    expect(backfillVectors).toHaveBeenCalledWith('C:/projects/A', 'openai', expect.objectContaining({ baseUrl, apiKey: '' }))
+    expect(backfillVectors).toHaveBeenCalledWith('C:/projects/A', 'openai', expect.objectContaining({ baseUrl, apiKey: '' }), expect.any(Function))
   })
 
   it.each([

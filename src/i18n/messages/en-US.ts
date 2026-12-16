@@ -435,7 +435,7 @@ export const enUS = {
   'error.embeddingConnectionFailed': 'Cannot reach the retrieval model. The index is unchanged. Check Settings > Retrieval model.',
   'error.knowledgeIndexDamaged': 'The search index is damaged; your files are unchanged. Restore the book from a backup, or clear the knowledge base and import again.',
   'error.knowledgeIndexBusy': 'The search index is being built. Try again in a moment.',
-  'error.knowledgeIndexChanged': 'Not rebuilt, and the existing index is unchanged. The knowledge base just changed. Check again, then rebuild.',
+  'error.knowledgeIndexChanged': 'The retrieval model changed, so the rebuild stopped. Check again, then rebuild.',
   'error.knowledgeIndexReindexRequired': 'The retrieval model changed. Rebuild the index in Settings > Retrieval model.',
   'error.knowledgeCopyUnavailable': 'This material has no full text. It can be searched but not edited here.',
   'error.knowledgeCopyChanged': 'Not saved: this entry was changed elsewhere. Reopen it, then edit.',

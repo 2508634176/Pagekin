@@ -15,7 +15,7 @@
 - 导入创作资料、定稿入库、拆书参考共用一份只读计划（`planIncrementalEmbedding`）：有 active 且模型身份一致，或知识库还是空的且没登记过任何向量代，才为这一份请求嵌入；否则只存文本，不联系服务商。身份里含服务地址，所以正文只发往建索引时用的那个地址。
 - 请求在知识来源门闩外发。写入时在同一次持锁里重新算一遍计划，身份或维度对不上就丢掉这批向量，只存文本。
 - 嵌入失败（连不上、报错、返回的不是合法向量）不让导入失败，这一份先按字词查，缺的向量由设置页补全。无效响应此前会让导入失败；界面导入原先不请求模型，从不碰上这个报错；现在也请求了，若沿用旧规则，服务商返回一次坏结果就会让资料存不进去。原先重新抛出（859727db7，2026-07-31）是为了不让坏向量写进 LanceDB；现在坏向量同样不写入。拆书参考的重试去重靠收据里的内容哈希和完整性核对，不依赖这个报错；只存了文本的参考再导入时认作同一份，不重新请求，向量由补全补上。这些段计入知识库页和设置页的缺失段数。
-- 补全分两种：active 身份一致且只是缺几段时，只为缺的段请求并追加（`append`）；换过模型、维度变了或代里有多余的行时，仍整库重建。没有任何路径在作者没触发时对整库嵌入。
+- 补全和重建是同一条路：缺几段补几段，见下面「重建分批存，能停能接着做」。没有任何路径在作者没触发时对整库嵌入。
 - 三个导入入口写入新资料前都在拿到写锁之后再查一次这次导入还算不算数（`withImportGate`），等待途中作品已经切走就不写入。
 - 只有导入创作资料能中途取消：取消会中止在途请求，等写锁、或拿到写锁后还在读已有资料时取消也不写入；已经开始写就写完，不在清理旧资料的半途停下，免得只换掉一部分。取消按导入编号认，同一部作品的另一次导入不受影响。定稿入库没有取消入口，要等服务商返回。
 - 拆书参考沿用自己的补偿：请求之前先清掉同一份不完整的旧副本；写入后发现这次拆书已经停下，就把刚写的删掉。
@@ -71,6 +71,41 @@
 - 向量里的非有限数不在读取时查，只在写入前拦：服务商返回、导入、补全、重建都按存成单精度以后的值检查，1e39 这种存进去会变成无穷大的也拦下。分代向量表和这项检查是同一个提交加的（349def747），更早的向量只在 `chunks` 表里，登记成 `legacy:unknown`，和任何真实模型都对不上，不会被当作可用。
 - 打不开的向量表跳过，不挡其余的表：建表失败会留下空的 `.lance` 目录，LanceDB 照样把它列成一张表。
 
+重建分批存，能停能接着做（#1312，2026-12-16 增加）。原来换检索模型后要把整部书一次算完才落盘，途中导入一份资料、撞一次限额或关掉软件，已经算好的全部作废。千万字的书要算十几到几十分钟，作者等不起第二遍。现在算好一批存一批，缺什么每次从库里现算。
+
+- 落盘的只有现成的两样：清单里一条 `building` 的代，和它那张表里的行。清单格式不变，旧版能打开，也会照旧忽略 `building`。缺哪些段 = 规范块表的编号减去向量表的编号，不另存进度。途中导入的自动算进来；改资料会换新编号，删资料会删所有向量表里的行，所以改掉、删掉的自动算出去。
+- 目标代按 active、building、inactive 的次序挑身份和维度都相同的一份，都没有才新建。接着用之前先对账：`building`、`inactive` 删掉不在规范块表里的行；有重复行、空向量或打不开就不用它，另建一份。active 有多余的行时不原地改，隔离新建，旧的照常查询。
+- `inactive` 的代接着补时记回 `building`。它以后若没建完、又有别的代建成启用，会一起清掉。
+- 先登记 `building` 再建空表。登记了却没有提交过的版本，说明建表途中被结束，下次读清单时删掉目录和登记。清单是作品里的文件，可能来自别人，里面的表名不能直接拿来删表。表名正好是这一代该有的名字、又没有别的登记在用，才算这一代自己的表；不是自己的 `building` 登记在读清单时就去掉，不动表，所以后面删目录、删表、对账删行碰到的 `building` 都是自己的。原来先建表后登记，被结束时留下的目录没有主人，编号也被占住。
+- 一段不缺才切换，核对和切换在同一次持锁里做；中间又进了新资料就接着补。没建完的代不参与查询。
+- 真的换了一代启用，才把其余 `building` 的表和登记清掉，不管是哪个模型：它们没建完，又已经用不上。只是检查或补全正在用的那一代时，只清同一个模型多出来的，别的模型的留着：作者换到新模型停了一半，换回原来的检查一次，再换过去还能接着做。建成过的 `inactive` 代照旧留着。
+- 请求服务商在知识来源门闩外，4 路同时发。写入在门闩里，攒够 500 段或 5 秒写一次；停止、等限额、出错之前先把手上的写掉。被强杀最多丢 5 秒内算好的；点停止后立刻关软件也一样，最后这一批可能来不及写。换作品、新建作品先等重建停完再换库，算好的都存下。实测多等：整理过的库不到 0.25 秒，一千万字没整理过的老库多数 0.2 到 0.7 秒、最久 1.1 秒，其间主线程停顿不超过 0.05 秒；等待超过 0.5 秒时界面照旧提示「正在打开作品」。建完只整理刚建好的那张向量表（片段满 50 份时才真的做），已停用的旧表不碰。
+- 重建不合并 `chunks`、`documents`，没整理过的老库也一样：重建开始时没有写入，合并会改版本号，带 version 1 取材快照的运行就恢复不了。
+- 缺的段一次扫出正文放在内存里，每取一批先比文字表的版本号，变了就重扫剩下的，所以途中删掉的资料不会再发给服务商。不按编号分批取：没整理过的一千万字库上，按编号取 2000 段要 3 秒，整表扫一遍 0.6 秒。
+- 2026-12-16 本机实测。重建途中每隔 0.4 秒做一次写章查资料，假服务每批 50 段、1.5 秒回一次。已整理过的库每 12 次查资料导入一份资料；没整理过的老库不导入，因为导入会触发整理。表里是毫秒：
+
+  | 库 | 查资料中位 | 95% 以内 | 最慢 | 主线程停顿最长 | 内存峰值 |
+  |---|---|---|---|---|---|
+  | 二百万字，重建 | 103 | 167 | 286 | 45 | 283 MB |
+  | 一千万字，重建（两次） | 190、191 | 289、276 | 446、375 | 99、88 | 420、467 MB |
+  | 一千万字，不重建（两次） | 241、272 | 400、506 | 421、575 | 32、119 | 352、278 MB |
+  | 二百万字老库，重建 | 463 | 535 | 717 | 56 | 400 MB |
+  | 二百万字老库，不重建 | 617 | 1008 | 1086 | 78 | 321 MB |
+  | 一千万字老库，重建 | 2846 | 3693 | 4035 | 553 | 1079 MB |
+  | 一千万字老库，不重建 | 2886 | 3539 | 3539 | 395 | 652 MB |
+
+  重建没有让查资料明显变慢。老库指升级后还没写入过资料、没整理过的库，一千万字的查资料本来就要近 3 秒，第一次写入整理之后降到 0.3 秒左右。
+  重建途中导入一份资料，最慢 483 毫秒（二百万字）和 837 毫秒（一千万字），95% 以内分别是 483 和 205 毫秒：导入要等手上那一批向量写完。
+- 一轮下来一段都没存进去、缺的段也没变，就报 `EMBEDDING_SPACE_VERIFY_FAILED` 停下，不无限请求。
+- 服务商出错分三种处理：限额（429，且不是余额用尽）自动等，重试发出后到有答复之前仍显示在等，免得界面来回闪，按 1、2、4 到 15 秒，有 Retry-After 就等够它说的时间；连续 10 分钟一段没进，或者要等的时间超过这 10 分钟剩下的，就停下说明；5xx 和断线，这次已经存进过一批就重试 3 次，一批都没成过就立刻停下，多半是地址或网络没配好；Key 不可用、余额不足、没有这个模型立刻停下说明。停下的都保留已经存好的。
+- 只由作者点按钮开始。停止、关软件、断网、被结束之后都不自动继续，设置页留「继续重建」按钮：接着做会花钱，重开软件不等于同意。
+- 正文和 Key 只发往作者当前设置的地址。每次发请求前（一批拆成几次发时，每一次之前）和切换前都重新读一遍设置，协议、地址或模型名变了就停下，不切换；同一个模型换了 Key，后面的请求用新 Key。
+- 一部作品同时只有一次重建。同一个模型再点一次，并进正在跑的那次；换了模型再点，先停旧的。切换作品、新建作品、清空知识库、删除作品都先停，等它停完再动手。
+- 进度靠主进程推送，读检索状态时再核对一次：状态说没有在重建，界面就去掉这部作品的进度。等限额或等答复时点停止、手上又没有要写的，结束不经过知识来源门闩，结束消息和迟到的状态谁先到没有保证。
+- 剩余时间按这一次的平均速度算，满 15 秒、存下过几段、又不在等限额时才给，算不准就不显示。
+- 顶栏胶囊只有一个位置，次序是：有运行等作者确认、整理、写作运行、重建。重建最长，排在最后才不会挡住写作进度。运行侧页里整理和重建各列一张卡，各有各的停止；设置页的检索索引栏也有停止。
+- 换了检索模型、还没建完时，查询用新模型算，和旧索引对不上，所以这段时间只按字词查，知识库页和设置页都写明。没有改成继续用旧模型查：那要把检索词发给作者已经换掉的服务商。
+
 ## 界面组件口径（注释清理 #852 第 5 个 PR，src/components）
 
 ### `src/components/pages/knowledge-rebuild-presentation.ts`
@@ -118,7 +153,7 @@
 - `captureKnowledge`：One initial retrieval; later generation guards re-read identities without another embedding request. 重排请求在门闩外发，最长 10 秒的网络等待不挡知识库写入；门内先只读候选，重排后只对选中的段落做完整性核对。
 - `reindexDocumentCopy`：显式重建全文索引只使用最新项目副本，不触发模型调用。（原文：Explicit local FTS rebuild from the latest project copy; no model request.）
 - 直接将文本字符串内容导入知识库 用于定稿后自动导入、按章推演等无文件场景
-- `backfillVectors`：补全向量。只缺几段时只为缺的段请求；否则单次全量加载、生成、写回，避免循环中的 schema 状态问题。探测优先用缺向量的段，不多请求一段。
+- `backfillVectors`：补全或重建。探测优先用缺向量的段，这一段的向量直接存下，不多请求一段。`configured` 取当前检索模型，每次发请求前和切换前都核对。
 - `probeVectors`：选择向量代须先用规范行的真实响应确认维数，指纹和距离度量不足以授权写表。（原文：Do not select a generation from fingerprint/metric alone. A real response for one canonical row establishes the only safe dimension for this operation before any table or registry write may happen.）
 - `searchKnowledgeFTS`：FTS-only 检索（不需要 Embedding 配置） 用于 IPC 层在无 Embedding 模型时直接调用
 
@@ -169,7 +204,7 @@
 - `VectorQuery`：查询向量只在生成它的嵌入空间里有意义，所以必须和那个空间的身份一起传。
 - `EmbeddingVectors`：写入的向量同样只属于生成它的嵌入空间。
 - `EmbeddingSpace`：一个可比较的向量集合及其物理表。
-- `EmbeddingRebuildMode`：先据真实响应确定维数再规划。`rebuild` 收到全部规范分块，写入隔离的新代；`append` 只收到缺向量的分块，追加到活动代。
+- `EmbeddingRebuildRound`：先据真实响应确定维数再定目标代；`missing` 是这一刻还缺向量的段，每一轮重新算。
 - `connectionExposure`：连接可派生出独立表句柄，关闭连接池并不能证明全部释放，迁移要求全新进程。（原文：Exposing a Connection also permits independently owned Tables. Closing the pool cannot prove those handles were released; migration requires a fresh process.）
 - `LINK_UNSUPPORTED_CODES`：能证明卷不支持硬链接的码。Windows 上 CreateHardLinkW 在 exFAT 报 ERROR_INVALID_FUNCTION，libuv 映射成 EISDIR， ERROR_NOT_SUPPORTED 映射成 ENOTSUP（win/error.c）；macOS 的 msdosfs 没有 link 操作，返回 ENOTSUP。 其余码（权限、磁盘满、句柄用尽等）与卷无关，原样报出，不引导作者搬书。
 - `knowledgeStoreSupportsCommits`：LanceDB 本地提交靠硬链接（object_store 的 LocalFileSystem），exFAT、FAT32 等卷建不了硬链接，每次提交都会失败（#571）。 探测文件放在 temp：备份导出不收它，删不掉留下来也不挡导出。
@@ -180,16 +215,11 @@
 - 用真实向量做一次最小查询，确保“可读行”不是只有 Arrow schema 表面成立。
 - 仅在表已写入、可重新打开且完整性已验证后切换 active 指针。
 - `getCanonicalChunksForEmbeddingRebuild`：取全部规范文本，不选向量代；只有评测脚本 `scripts/eval/knowledge-rerank.mjs` 在用。
-- `getEmbeddingProbe`：补全前取一段做真实服务商探测，优先取缺向量的段，同时给出缺失段数，供失败时如实上报。
+- `getEmbeddingProbe`：补全前取一段做真实服务商探测，优先取缺向量的段，同时给出总段数和缺失段数，供进度和失败时如实上报。
+- `openEmbeddingRebuild`：定目标代并对账，返回还缺的段；一段不缺就在同一次持锁里核对完整、能查，再切换 active。
+- `storeRebuiltVectors`：只写仍在规范表里、这一代还没有向量的段；目标代已被清掉或换掉就不写，报 `EMBEDDING_SPACE_CHANGED`。
 - 发服务商请求前只读校验已存元数据，不能顺带推断或登记历史空间。（原文：Validate persisted metadata before the caller makes any provider request. This is intentionally read-only and does not infer/register legacy state.）
-- `planEmbeddingRebuild`：重建规划必须基于实际响应维数，只读探测或规划失败不得改变任何注册表或向量表。（原文：Plan an explicit rebuild only after a real response established the actual vector dimension. This is read-only: invalid probes and failed planning leave the existing registry and every vector table untouched.）
-- `registry`：重建探测失败不得给旧表创建注册表，仅在验证后成功切换时才持久登记。（原文：Unlike ordinary reads, a failed probe/planning pass must not create a registry for a legacy table. A registry is persisted only with a verified, successful switch below.）
-- `append` 只用于身份与维度一致、且现有行都是规范块的活动代。有孤儿行、重复行、缺向量的行或维数冲突时不原地修补，隔离建新代，旧活动代可继续查询。
-- `appendPlannedEmbeddings`：持锁写入前重新核对活动代没换。计划里已删掉或改过的段跳过，不整批作废：请求回来的照样写入，并返回写完后还缺的段数，界面据此提示再检查一次，不说已经补全。
 - `planIncrementalEmbedding`：只读，不登记历史空间。知识库为空但留着别的模型的代时，也只存文本。
-- `activatePlannedEmbeddingSpace`：激活既有完整代前须重验其表并原子改指针，失败时保留原活动代。（原文：Atomically select a previously complete generation. It re-verifies the table before changing the registry, so a failed activation cannot demote an old active generation.）
-- `rebuildPlannedEmbeddingSpace`：从完整冻结分块重建，新表失败即清除，通过完整性及查询验证后才更新原注册表。（原文：Build a fresh generation from a full, frozen canonical snapshot. Every validation happens before creating the new table; after creation the table is removed on every unsuccessful path. The prior registry is only written after the new generation has passed completeness and query probes.）
-- `existing`：并发重建已完成时重新规划，未完成的代保持隔离，不能顺便追加或修改。（原文：A concurrent completed rebuild should be observed and replanned rather than appended to. An incomplete generation is intentionally left alone; this operation creates another isolated table instead of mutating it.）
 - 先追加。若后续 canonical/vector/catalog 任一步失败，要替换的旧文档仍然存在， 回滚也只会删除本次 docId。没有指明替换谁时，不动别的文档。
 - `chunkId`：以本次生成的 chunk id 精确删除，避免触碰同一 docId 的历史数据。
 - `addChunks`：写入文档块到 LanceDB。 文本先后均可独立检索；带向量时仅写入匹配的版本化嵌入空间。
@@ -203,7 +233,7 @@
 - `clearAll`：清空整个项目知识库。该函数是用户明确触发的清空操作，因而会删除所有代际。
 - `search`：统一检索入口 — 字词名次与向量名次融合；向量只来自当前 active 且身份匹配的空间，其他情况只有字词名次。
 - 文件名只是标签，不当路径校验；只拒绝绝对路径，免得带出本机目录。
-- `complete`：回填中的 building 代可有有限前缀，活动及非活动登记均代表完成，未登记行视为崩溃残留。（原文：A building generation is intentionally allowed to contain a bounded prefix while backfill is running. Active/inactive registry entries are durable completion markers; unregistered rows are crash residue.）
+- `complete`：登记过的代里，已有的行逐行对得上原文就算完整，不要求段数齐：分批重建停在一半时，一份资料在正用的代里只有几段，缺的由重建补，不能因此把资料删掉重写。回填中的 building 代不看，未登记行视为崩溃残留。（2026-12-16 前要求活动和非活动代段数齐全，原文：A building generation is intentionally allowed to contain a bounded prefix while backfill is running. Active/inactive registry entries are durable completion markers; unregistered rows are crash residue.）
 
 ## 工作流与组件余下口径（注释清理 #852 第 7 个 PR，src/services/workflows 与 src/components 余下文件）
 

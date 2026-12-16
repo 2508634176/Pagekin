@@ -5,13 +5,14 @@ import { runStepName } from '../../shared/run-step-names'
 import { activeInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import { navigate } from '../../stores/navigation/navigation-intents'
 import { useStageStore } from '../../stores/navigation/stage-store'
+import { useKnowledgeRebuild } from '../../stores/knowledge-rebuild-store'
 import { useKnowledgeTidy } from '../../stores/knowledge-tidy-store'
 import { useProjectStore } from '../../stores/project-store'
 import { useWorkflowStore, type WorkflowRun } from '../../stores/workflow-store'
 import { runProgress, stepWait } from '../../stores/navigation/stage-progress'
 import { useNow } from '../run/use-now'
 import { ProgressRing } from './ProgressRing'
-import { durationText } from './run/run-format'
+import { durationText, rebuildDone, rebuildOutlook } from './run/run-format'
 
 const DONE_VISIBLE_MS = 1800
 
@@ -22,6 +23,7 @@ export default function RunCapsule() {
   const allRuns = useWorkflowStore(s => s.activeRuns)
   const lastEnded = useWorkflowStore(s => projectPath ? s.history.find(run => sameProjectPathKey(run.projectPath, projectPath)) : undefined)
   const tidy = useKnowledgeTidy()
+  const rebuild = useKnowledgeRebuild()
   const sheetOpen = useStageStore(s => s.sheet?.kind === 'run')
   const runs = projectPath ? allRuns.filter(run => sameProjectPathKey(run.projectPath, projectPath)) : []
   const doneUntil = lastEnded?.status === 'completed' && lastEnded.completedAt ? Date.parse(lastEnded.completedAt) + DONE_VISIBLE_MS : 0
@@ -41,6 +43,19 @@ export default function RunCapsule() {
         <ProgressRing size={18} stroke={2} ratio={(tidy.step - 1) / tidy.total} />
         <span className="stage-capsule-label">{label}</span>
         <b className="stage-capsule-value">{text(`第 ${tidy.step}/${tidy.total} 步`, `${tidy.step}/${tidy.total}`, `${tidy.step}/${tidy.total}`)}</b>
+      </button>
+    )
+  }
+
+  if (rebuild && runs.length === 0) {
+    const label = text('重建检索', 'Rebuilding search', '検索を再構築中')
+    const outlook = rebuildOutlook(rebuild, text, interfaceLocale)
+    return (
+      <button type="button" className="stage-capsule" data-kind="rebuild" title={label} aria-expanded={sheetOpen} onClick={() => toggle()}>
+        <ProgressRing size={18} stroke={2} ratio={rebuild.total ? rebuild.done / rebuild.total : 0} />
+        <span className="stage-capsule-label">{label}</span>
+        <b className="stage-capsule-value">{rebuildDone(rebuild, text, interfaceLocale)}</b>
+        {outlook && <span className="stage-capsule-wait">{outlook}</span>}
       </button>
     )
   }

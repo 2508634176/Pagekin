@@ -25,6 +25,11 @@ describe('知识库向量重建入口', () => {
     })
   })
 
+  it('上次没做完时给出继续，不再说是待补全', () => {
+    expect(getVectorRebuildPresentation({ embeddingConfigured: true, canRebuild: true, totalChunks: 12, vectorlessCount: 7, activeVectorDimension: 768, resumable: true }))
+      .toMatchObject({ kind: 'resumable', action: { zhCN: '继续重建', enUS: 'Continue rebuilding', jaJP: '再構築を続ける' } })
+  })
+
   it('在满旧索引时仍展示中英文检查并重建入口，而不是仅依赖缺失向量数量', () => {
     expect(getVectorRebuildPresentation({
       embeddingConfigured: true,

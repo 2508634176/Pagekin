@@ -13,6 +13,7 @@ import { globalEventBus } from '../../../../shared/event-bus'
 import type { ProjectData } from '../../../../shared/ipc-channels'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import { saveDirtyEditorChangesForExit, useEditorStore } from '../../../../stores/editor-store'
+import { useKnowledgeRebuildStore } from '../../../../stores/knowledge-rebuild-store'
 import { useLayoutStore } from '../../../../stores/layout-store'
 import { useLLMStore } from '../../../../stores/llm-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
@@ -265,24 +266,6 @@ describe('知识库', () => {
       expect(words.toasts[0]).toBe(say('重建检索失败：出了意外问题，暂时说不清原因。请再试一次。', 'Could not rebuild search. Something unexpected went wrong. Try again.'))
     })
   }
-
-  it.each([
-    ['zh-CN', 'zh-CN', '补了 2 段，还有 1 段没补上，请再检查一次。', '补了 0 段，还有 1 段没补上，请再检查一次。'],
-    ['en-US', 'en-US', '2 passages indexed, 1 still missing. Run the check again.', '0 passages indexed, 1 still missing. Run the check again.'],
-    ['ja-JP', 'en-US', '2件を補いました。残り1件は、もう一度確認してください。', '0件を補いました。残り1件は、もう一度確認してください。'],
-  ] as const)('%s 下只补上一部分时说清还缺几段，不说已经好了', async (interfaceLocale, locale, partial, none) => {
-    useLocaleStore.setState({ interfaceLocale, locale })
-    const plain = invoke.getMockImplementation()!
-    for (const [processed, shown] of [[2, partial], [0, none]] as const) {
-      invoke.mockImplementation(async (channel: string, ...args: unknown[]) => channel === 'kb:backfill-vectors'
-        ? { success: true, processed, failed: 1 } : plain(channel, ...args))
-      const words = wordCollector()
-      await act(async () => root!.render(<KnowledgeIndexSection />))
-      await vi.waitFor(() => expect(document.querySelector<HTMLButtonElement>('section button')?.disabled).toBe(false))
-      await act(async () => document.querySelector<HTMLButtonElement>('section button')!.click())
-      await vi.waitFor(() => expect(words.toasts.at(-1)).toBe(shown))
-    }
-  })
 
   it('ja-JP 下检查并重建被拒时，日文概述后接日文目录里的原因', async () => {
     useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
@@ -1117,6 +1100,40 @@ describe('知识库', () => {
     await act(async () => useLLMStore.setState({ defaultEmbeddingModelId: 'bge' }))
     await vi.waitFor(() => expect(document.body.textContent).toContain('有 4 段资料还不能按意思查找'))
     expect(document.body.textContent).not.toContain(suggestion)
+  })
+
+  it.each([
+    ['换了检索模型还没重建', { vectorlessCount: 9 }],
+    ['重建到一半停下', { vectorlessCount: 4, resumable: true }],
+  ])('%s，不说能按意思查找', async (_name, unfinished) => {
+    const base = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'kb:stats') return { documentCount: 4, totalChunks: 9, vectorDimension: 768 }
+      if (channel === 'kb:get-vector-rebuild-status') return { embeddingConfigured: true, canRebuild: true, totalChunks: 9, activeVectorDimension: 768, ...unfinished }
+      return base(channel, ...args)
+    })
+    await renderPage()
+    await vi.waitFor(() => expect(document.body.textContent).toContain('段资料还不能按意思查找'))
+    expect(document.body.textContent).toContain('可以按字词查找。')
+    expect(document.body.textContent).not.toContain('可以按意思和字词查找。')
+  })
+
+  it('迟到的状态把已结束的重建写了回来，下一次读状态就去掉', async () => {
+    const base = invoke.getMockImplementation()!
+    let late: object | undefined = { projectPath: session.projectPath, done: 5, total: 9, waiting: false }
+    const shown: unknown[] = []
+    const off = useKnowledgeRebuildStore.subscribe(({ byProject }) => { shown.push([...byProject.values()]) })
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel !== 'kb:get-vector-rebuild-status') return base(channel, ...args)
+      const rebuilding = late
+      late = undefined
+      return { embeddingConfigured: true, canRebuild: true, totalChunks: 9, vectorlessCount: 0, activeVectorDimension: 768, rebuilding }
+    })
+    try {
+      await renderPage()
+      await vi.waitFor(() => expect(shown.at(-1)).toEqual([]))
+      expect(shown).toContainEqual([expect.objectContaining({ done: 5 })])
+    } finally { off(); useKnowledgeRebuildStore.setState({ byProject: new Map() }) }
   })
 
   it('建过索引后删掉检索模型：不再说能按意思查找，提醒去设置', async () => {

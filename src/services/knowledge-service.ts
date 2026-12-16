@@ -6,6 +6,7 @@ import { currentInterfaceLocale } from '../stores/locale-store'
 import type {
   AppFailure,
   ProjectSessionContext,
+  KnowledgeRebuildProgress,
 } from '../shared/ipc-channels'
 import type { KnowledgeDocumentRole } from '../shared/knowledge-document-role'
 import type { KnowledgeSearchHit } from '../shared/knowledge-ranking'
@@ -60,6 +61,8 @@ export interface VectorRebuildStatus {
   totalChunks: number
   vectorlessCount: number
   activeVectorDimension: number
+  resumable?: true
+  rebuilding?: KnowledgeRebuildProgress
 }
 
 export async function listDocuments(expectedProjectPath: string): Promise<KBDocument[]> {

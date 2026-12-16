@@ -164,14 +164,13 @@ export const KBIDX_SCENARIOS = {
     await importText('潮汐表', '初一十五是大潮。')
     fake.setScenarioRequestHandler(null)
     fake.gate.release()
-    const toast = stage.toastStack(page).locator(stage.LIVE_TOAST).filter({ hasText: '没补上' })
+    const toast = stage.toastStack(page).locator(stage.LIVE_TOAST).filter({ hasText: '检索已重建' })
     await toast.waitFor({ state: 'visible', timeout: 15_000 })
     const shown = (await toast.innerText()).trim()
-    await index.getByText('当前作品有 1 段资料').waitFor({ state: 'visible' })
     await shoot('kbidx-partial')
     const measured = { shown, ...await library(context) }
-    assert.equal(shown, '补了 2 段，还有 1 段没补上，请再检查一次。', JSON.stringify(measured))
-    assert.deepEqual([measured.activeVectorDimension, measured.vectorlessCount, measured.totalChunks], [3, 1, 5], JSON.stringify(measured))
+    assert.equal(shown, '检索已重建：处理了 3 段资料', JSON.stringify(measured))
+    assert.deepEqual([measured.activeVectorDimension, measured.vectorlessCount, measured.totalChunks], [3, 0, 5], JSON.stringify(measured))
     return measured
   } },
   'kbidx-cancel': { model: true, setup: context => seed(context), run: async context => {

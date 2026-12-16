@@ -330,4 +330,20 @@ describe('只补向量时', () => {
     expect(await textRevision()).toEqual(before)
     await verify(snapshots)
   }, 60_000)
+
+  it('从没整理过的旧库换模型重建，文字表原样不动，升级前开出的运行照样能接着写', async () => {
+    const unavailable = vi.spyOn(Object.getPrototypeOf(table) as Table, 'optimize').mockRejectedValue(new Error('旧版没有整理'))
+    await write(1, LIMIT)
+    unavailable.mockRestore()
+    expect(await fragments()).toEqual({ chunks: LIMIT + 1, documents: LIMIT + 1, chunks__space_1: LIMIT + 1 })
+    const snapshots = await capture()
+    const before = await textRevision()
+
+    expect(await backfillVectors(projectPath, 'openai', { ...MODEL, modelName: 'model-new' })).toMatchObject({ success: true, processed: LIMIT + 1 })
+    await knowledgeTidySettled(projectPath)
+
+    expect(await textRevision()).toEqual(before)
+    expect((await fragments()).chunks__space_1).toBe(LIMIT + 1)
+    await verify(snapshots)
+  }, 60_000)
 })

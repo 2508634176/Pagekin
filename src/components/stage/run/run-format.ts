@@ -1,5 +1,6 @@
 import type { LocalizedText } from '../../../i18n/core'
-import type { Locale } from '../../../i18n/types'
+import type { InterfaceLocale, Locale } from '../../../i18n/types'
+import type { KnowledgeRebuildProgress } from '../../../shared/ipc-channels'
 
 export function clockTime(at: string | Date | undefined, locale: Locale): string {
   if (!at) return ''
@@ -17,6 +18,27 @@ export function durationText(milliseconds: number, text: LocalizedText): string 
 export function stepDuration(startedAt: string | undefined, completedAt: string | undefined, text: LocalizedText): string {
   if (!startedAt || !completedAt) return ''
   return durationText(Date.parse(completedAt) - Date.parse(startedAt), text)
+}
+
+export const rebuildTitle = (text: LocalizedText): string =>
+  text('正在重建检索，可以照常写', 'Rebuilding search. You can keep writing', '検索を再構築しています。執筆は続けられます')
+
+export function rebuildDone({ done, total }: Pick<KnowledgeRebuildProgress, 'done' | 'total'>, text: LocalizedText, locale: InterfaceLocale): string {
+  if (total === 0) return text('正在准备', 'Getting ready', '準備中')
+  const [finished, all] = [done.toLocaleString(locale), total.toLocaleString(locale)]
+  return text(`已完成 ${finished} / ${all} 段`, `${finished} / ${all} done`, `${all}件中${finished}件完了`)
+}
+
+export function rebuildOutlook({ waiting, remainingMs }: KnowledgeRebuildProgress, text: LocalizedText, locale: InterfaceLocale): string {
+  if (waiting) return text('等限额恢复后接着做', 'waiting on the rate limit', '利用上限の解除待ち')
+  if (remainingMs === undefined) return ''
+  if (remainingMs < 60_000) return text('还要不到 1 分钟', 'under 1 min left', '残り1分未満')
+  const minutes = Math.ceil(remainingMs / 60_000).toLocaleString(locale)
+  return text(`约还要 ${minutes} 分钟`, `about ${minutes} min left`, `残り約${minutes}分`)
+}
+
+export function rebuildProgressText(progress: KnowledgeRebuildProgress, text: LocalizedText, locale: InterfaceLocale): string {
+  return [rebuildDone(progress, text, locale), rebuildOutlook(progress, text, locale)].filter(Boolean).join(text('，', ', ', '、'))
 }
 
 const PURPOSES: Record<string, [string, string, string]> = {

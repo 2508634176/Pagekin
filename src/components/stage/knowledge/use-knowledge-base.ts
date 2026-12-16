@@ -19,6 +19,7 @@ import { sameProjectPathKey, sameProjectSessionContext } from '../../../shared/p
 import { knowledgeDraftDirty, type KnowledgeDraft } from '../../../stores/editor-store'
 import { useLLMStore } from '../../../stores/llm-store'
 import { routeModelId } from '../../../services/model-routing'
+import { showKnowledgeRebuild, useKnowledgeRebuild } from '../../../stores/knowledge-rebuild-store'
 import { currentInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
 import { navigate } from '../../../stores/navigation/navigation-intents'
 import { useProjectStore } from '../../../stores/project-store'
@@ -53,7 +54,9 @@ export function useKnowledgeIndex() {
     try {
       const result = await ipc.invokeWithProjectSession(projectSession, 'kb:get-vector-rebuild-status', projectSession.projectPath)
       if (!latest()) return
-      setStatus(unwrapKnowledgeValue(result))
+      const next = unwrapKnowledgeValue(result)
+      setStatus(next)
+      showKnowledgeRebuild(next.rebuilding ?? { projectPath: projectSession.projectPath, ended: true })
       setStatusError('')
     } catch (error) {
       if (latest()) setStatusError(appErrorMessage(currentInterfaceLocale(), error))
@@ -64,9 +67,11 @@ export function useKnowledgeIndex() {
   const sessionLease = useProjectStore(s => s.currentProject?.sessionLease)
   const models = useLLMStore(s => s.models)
   const embeddingModelId = useLLMStore(s => s.defaultEmbeddingModelId)
+  const rebuilding = useKnowledgeRebuild()
+  const rebuildRunning = rebuilding !== undefined
   useEffect(() => {
     Promise.resolve().then(() => loadStatus())
-  }, [loadStatus, projectPath, sessionLease, models, embeddingModelId])
+  }, [loadStatus, projectPath, sessionLease, models, embeddingModelId, rebuildRunning])
 
   const backfill = useCallback(async () => {
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
@@ -76,8 +81,8 @@ export function useKnowledgeIndex() {
     try {
       const result = await ipc.invokeWithProjectSession(projectSession, 'kb:backfill-vectors', expectedProjectPath)
       if (!isProjectSessionCurrent(projectSession)) return
-      if (result.success && result.failed > 0) {
-        toast.warning(text(`补了 ${result.processed} 段，还有 ${result.failed} 段没补上，请再检查一次。`, `${result.processed} ${pluralEn(result.processed, 'passage')} indexed, ${result.failed} still missing. Run the check again.`, `${result.processed}件を補いました。残り${result.failed}件は、もう一度確認してください。`))
+      if (result.stopped) {
+        toast.info(text('已停下，以后可以在检索模型设置里继续。', 'Stopped. Continue later in the retrieval model settings.', '停止しました。検索モデルの設定から続きを再開できます。'))
       } else if (result.success) {
         toast.success(result.processed === 0
           ? text('检查完成，当前检索模型不需要重建', 'Check complete. The current retrieval model needs no rebuild.', '確認が完了しました。現在の検索モデルではインデックスの再構築は不要です。')
@@ -102,7 +107,7 @@ export function useKnowledgeIndex() {
     setBackfilling(false)
   }, [])
 
-  return { status, statusError, backfilling, loadStatus, backfill, reset }
+  return { status, statusError, backfilling, rebuilding, loadStatus, backfill, reset }
 }
 
 export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {

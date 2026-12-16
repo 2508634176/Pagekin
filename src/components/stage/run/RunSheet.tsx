@@ -7,10 +7,12 @@ import { useProjectStore } from '../../../stores/project-store'
 import { useWorkflowStore, type WorkflowRun } from '../../../stores/workflow-store'
 import { projectRuns } from '../../run/run-output'
 import { useRunRecovery, type RunRecovery } from '../../run/use-run-recovery'
+import { useKnowledgeRebuild } from '../../../stores/knowledge-rebuild-store'
 import { useKnowledgeTidy } from '../../../stores/knowledge-tidy-store'
 import { Button } from '../../ui/Button'
 import { EmptyState } from '../../ui/EmptyState'
 import { Sheet } from '../../ui/Sheet'
+import { KnowledgeRebuildCard } from './KnowledgeRebuildCard'
 import { KnowledgeTidyCard } from './KnowledgeTidyCard'
 import { RunCard, RunDetails } from './RunCard'
 import { RunDiagnostics } from './RunDiagnostics'
@@ -66,10 +68,11 @@ function ActiveRuns({ runs, last, recovery, focusRunId, hasHistory, text }: {
   text: LocalizedText
 }) {
   const tidy = useKnowledgeTidy()
+  const rebuild = useKnowledgeRebuild()
   const ordered = [...runs].sort((a, b) => (ATTENTION[a.status] ?? 9) - (ATTENTION[b.status] ?? 9))
   const showLast = ordered.length === 0 && last !== undefined
   const primaryId = ordered[0]?.status === 'waiting' ? ordered[0].id : undefined
-  const nothing = !tidy && ordered.length === 0 && !showLast && !recovery.entries.length && !recovery.generationError && !recovery.candidateError
+  const nothing = !tidy && !rebuild && ordered.length === 0 && !showLast && !recovery.entries.length && !recovery.generationError && !recovery.candidateError
   if (nothing) {
     return (
       <EmptyState
@@ -85,6 +88,7 @@ function ActiveRuns({ runs, last, recovery, focusRunId, hasHistory, text }: {
     <div className="run-list">
       {tidy && <KnowledgeTidyCard progress={tidy} />}
       {ordered.map(run => <RunCard key={run.id} run={run} focused={run.id === focusRunId} primary={run.id === primaryId} />)}
+      {rebuild && <KnowledgeRebuildCard progress={rebuild} />}
       {showLast && <RunCard run={last} caption={text('上一次运行', 'Last run', '前回の実行')} primary />}
       <RunRecoveryList recovery={recovery} liveRuns={runs} />
     </div>

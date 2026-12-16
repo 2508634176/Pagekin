@@ -96,13 +96,19 @@ describe('rebuilding search over a damaged index', () => {
     expect(console.error).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ message: expect.stringMatching(/lance/iu) }))
   })
 
-  it('keeps naming the retrieval model when its API rejects the request', async () => {
+  it.each([
+    [400, 'bad request', '检索模型报错，请到「设置 → 检索模型」测试连接。'],
+    [401, 'unauthorized', 'API Key 不可用，请检查或换一个。'],
+    [402, '', '余额或额度不足，请充值或换一个 API Key。'],
+    [429, '{"message":"insufficient balance"}', '余额或额度不足，请充值或换一个 API Key。'],
+    [400, '{"message":"Model does not exist"}', '没有这个模型，请换一个模型名称。'],
+  ])('names the reason when the API answers %i %s', async (status, body, reason) => {
     await importText('林岚核对潮位表。', '第1章 旧港.txt', projectPath, 'openai', model(), 'finalized-chapter')
-    vi.stubGlobal('fetch', vi.fn(async () => new Response('unauthorized', { status: 401 })))
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status })))
 
     const result = await backfillVectors(projectPath, 'openai', model())
 
-    expect(rebuildShown(result)).toBe('重建检索失败：检索模型报错，请到「设置 → 检索模型」测试连接。')
+    expect(rebuildShown(result)).toBe(`重建检索失败：${reason}`)
   })
 
   it('keeps pointing at the Ollama OpenAI-compatible address', async () => {
