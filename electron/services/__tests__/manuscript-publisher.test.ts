@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { listTemporaryDirectory } from '../../../test/helpers/temporary-directory'
 import { chapterTitleByteLimit, chapterTitleFitsFileName } from '../../../src/shared/chapter-title-limit'
-import { publishManuscript, removeManuscriptIfUnchanged, republishTarget, resolveManuscriptTarget, serializeManuscript } from '../manuscript-publisher'
+import { publishManuscript, removeManuscriptIfUnchanged, republishTarget, resolveManuscriptTarget, writtenManuscripts } from '../manuscript-publisher'
 
 const roots: string[] = []
 
@@ -23,9 +23,10 @@ afterEach(() => {
 })
 
 describe('章名长度上限', () => {
-  it.each([3, 1234])('第 %i 章：上限长度的章名在重名到最后一个后缀时仍能发布，临时文件名正好占满 255 字节', async chapterNumber => {
+  it.each([3, 1234])('第 %i 章：上限长度的章名在重名到最后一个后缀时仍能发布，旧版的临时文件名正好占满 255 字节', async chapterNumber => {
     const projectRoot = makeRoot()
-    const chapterTitle = 'a'.repeat(chapterTitleByteLimit(chapterNumber))
+    const limit = chapterTitleByteLimit(chapterNumber)
+    const chapterTitle = '长'.repeat(Math.floor(limit / 3)) + 'a'.repeat(limit % 3)
     const finalizationId = '0123456789ab-cdef'
     const plain = `第${chapterNumber}章 ${chapterTitle}`
     const taken = [plain, `${plain} (0123456789ab)`, ...Array.from({ length: 997 }, (_, index) => `${plain} (0123456789ab-${index + 2})`)]
@@ -137,7 +138,7 @@ describe('从回收站恢复时重新发布的目标', () => {
 
   it('原目标已是同一份正文就沿用，不另起一份', () => {
     const projectRoot = makeRoot()
-    fs.writeFileSync(path.join(projectRoot, stored), serializeManuscript(chapter), 'utf8')
+    fs.writeFileSync(path.join(projectRoot, stored), writtenManuscripts(chapter)[0], 'utf8')
     expect(republishTarget({ projectRoot, targetFileName: stored, ...chapter })).toBe(stored)
   })
 

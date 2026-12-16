@@ -24,6 +24,7 @@ Settings include presets for these providers:
 | OpenAI | OpenAI-compatible | Preset address `https://api.openai.com` |
 | xAI (Grok) | OpenAI-compatible | Preset address `https://api.x.ai/v1` |
 | Google Gemini | Native Gemini | Preset address `https://generativelanguage.googleapis.com` |
+| OpenCode Go | OpenAI-compatible | Preset address `https://opencode.ai/inference/go/openai/v1` |
 | Ollama (local) | OpenAI-compatible | The model runs on your own computer, no API key needed |
 | LM Studio (local) | OpenAI-compatible | Preset address `http://127.0.0.1:1234/v1`, no API key needed |
 | NovelAI | OpenAI-compatible | Minimal compatibility, not fully verified with a real account |
@@ -35,6 +36,18 @@ Settings include presets for these providers:
 - **Context window**: when you select a model, the context window fills in with its source (from provider, built-in data, default, set by you, or measured). When you write a single chapter and the provider rejects it as too long, Pagekin writes it again once if it can read the real window from the error. It saves that window and trims reference material first.
 - **Models by stage**: under Settings → Advanced → Models by stage, assign a model to planning, drafting, review, revision, and post-processing. Stages without one use the default model.
 - **Retrieval model**: semantic search in the knowledge base needs a model that supports embeddings. You can set one under "Retrieval model" in settings. Without one, a default model marked for embeddings is used instead. If there is none either, the knowledge base searches by words. You can still write, but details from earlier chapters of a long novel are easier to miss, so setting one up is recommended. A reranking model is optional.
+
+### Use an OpenCode Go subscription
+
+1. Create a personal API key in the [OpenCode console](https://opencode.ai/console).
+2. In Pagekin, go to Settings → AI models, click "Add model", and choose "OpenCode Go" as the provider.
+3. Paste the key, pick a model from the list, and save.
+
+You don't need to choose a protocol. If you already set up Go under "Custom", with either the old `zen/go` address or the new one, keep it as it is.
+
+- A model list does not prove the key can write, because an ended subscription still returns one. Go by the connection test.
+- If the test says the subscription has ended or the console does not allow the model, fix it in the OpenCode console. Some models need Global selected under Regions in Settings › Privacy there.
+- OpenCode says models with "Contributor" in the name use your requests for training. Don't enable them if you don't want your manuscript used that way.
 
 ### If you go online through a proxy app
 

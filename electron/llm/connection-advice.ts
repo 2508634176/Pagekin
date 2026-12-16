@@ -11,10 +11,11 @@ const NO_FUNDS = /(?<![a-z])balance(?![a-z])|insufficient[_ ](?:\w+[_ ])?(?:quot
 const MENTIONS_MODEL = /(?<!\/[^\s"]*)model/iu
 const NOT_CHINESE = String.raw`[^\p{Script=Han}，。；]{0,80}`
 const NO_SUCH_MODEL = new RegExp([
-  String.raw`${MENTIONS_MODEL.source}(?:[_ ]not[_ ](?:found|exist)|\b.{0,80}\bdoes not exist)`,
+  String.raw`${MENTIONS_MODEL.source}(?:[_ ]not[_ ](?:found|exist)|\b.{0,80}\b(?:does not exist|isn't included in))`,
   `模型(?:名称|代码)?${NOT_CHINESE}不存在`,
   `^(?![^]*(?:权限|无权))[^]*没有找到(?:这个|该|名为)?${NOT_CHINESE}的?模型`,
 ].join('|'), 'iu')
+const NOT_ENABLED = /subscription\b.{0,20}\b(?:ended|expired|required)\b|requires global regions/iu
 const notServerFault = (status: number) => status < 500
 const is = (...statuses: number[]) => (status: number) => statuses.includes(status)
 
@@ -22,9 +23,10 @@ const RULES: readonly AdviceRule[] = [
   { advice: 'error.modelRequestHttp', status: is(407) },
   { advice: 'error.connectionTestNoBalance', status: is(402) },
   { advice: 'error.connectionTestNoBalance', reply: NO_FUNDS },
-  { advice: 'error.connectionTestModelNotFound', reply: NO_SUCH_MODEL },
   { advice: 'error.connectionTestNoBalance', status: is(429), reply: /insufficient/iu },
   { advice: 'error.connectionTestRateLimited', status: is(429) },
+  { advice: 'error.connectionTestNotEnabled', status: is(403), reply: NOT_ENABLED },
+  { advice: 'error.connectionTestModelNotFound', reply: NO_SUCH_MODEL },
   { advice: 'error.connectionTestKeyRejected', status: is(401) },
   { advice: 'error.connectionTestWebPage', status: notServerFault, reply: 'web-page' },
   { advice: 'error.connectionTestKeyRejected', status: is(403) },

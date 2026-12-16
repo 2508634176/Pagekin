@@ -90,8 +90,8 @@ export function resolveGenerationParameters(
   const usesFixedKimiTemperature = isOfficialKimi
     && hasModelFamilyPrefix(model.modelName, KIMI_FIXED_TEMPERATURE_MODEL_PREFIXES)
 
-  const rejectsSampling = model.protocol === 'anthropic'
-    && hasModelFamilyPrefix(model.modelName, CLAUDE_NO_SAMPLING_MODEL_PREFIXES)
+  const rejectsSampling = model.capabilities?.temperature === false
+    || (model.protocol === 'anthropic' && hasModelFamilyPrefix(model.modelName, CLAUDE_NO_SAMPLING_MODEL_PREFIXES))
 
   if (isOfficialKimi && !usesFixedKimiTemperature) {
     validateKimiTemperature(model.temperature)

@@ -24,6 +24,7 @@
 | OpenAI | OpenAI 兼容 | 预设地址 `https://api.openai.com` |
 | xAI（Grok） | OpenAI 兼容 | 预设地址 `https://api.x.ai/v1` |
 | Google Gemini | Gemini 原生 | 预设地址 `https://generativelanguage.googleapis.com` |
+| OpenCode Go | OpenAI 兼容 | 预设地址 `https://opencode.ai/inference/go/openai/v1` |
 | Ollama（本地） | OpenAI 兼容 | 模型跑在你自己的电脑上，不用 API Key |
 | LM Studio（本地） | OpenAI 兼容 | 预设地址 `http://127.0.0.1:1234/v1`，不用 API Key |
 | NovelAI | OpenAI 兼容 | 最小兼容支持，未用真实账号完整验证 |
@@ -35,6 +36,18 @@
 - **上下文窗口**：选中模型后自动填上下文窗口，并标出来源（来自服务商、内置资料、默认值、你填的或实测）。写单章正文时，如果服务商以超长拒绝，且书童能从报错里读出真实窗口，就记下这个窗口，缩减参考材料后自动重写一次。
 - **分工模型**：在「设置 → 高级 → 分工模型」里，给规划、写稿、审稿、修稿、定稿后处理分别指定模型，没指定的跟随默认模型。
 - **检索模型**：知识库的语义检索需要一个支持向量的模型。可以在设置的「检索模型」里单独配置，没配时，标了向量用途的默认模型会顶替；都没有时，知识库按字词查找，照样能写，但长篇里容易漏掉前文细节，建议配上。重排模型可选。
+
+### 用 OpenCode Go 订阅
+
+1. 在 [OpenCode 控制台](https://opencode.ai/console)创建个人 API Key。
+2. 在书童里打开「设置 → AI 模型」，点「添加模型」，服务商选「OpenCode Go」。
+3. 粘贴 Key，从列表里选一个模型，保存。
+
+不用自己选协议。以前按「自定义」填过 Go 的，不管是旧的 `zen/go` 地址还是新地址，都不用改。
+
+- 能拉到模型列表，不代表这个 Key 能写作：订阅到期后列表照样拉得到。以连接测试的结果为准。
+- 测试提示订阅已到期，或控制台没放行这个模型时，到 OpenCode 控制台处理。部分模型要先在控制台的「Settings › Privacy」里把 Regions 选上 Global。
+- OpenCode 说明，名字带「Contributor」的模型会用你发去的内容做训练。不想稿子被这样用，就不要开通它们。
 
 ### 用代理软件上网
 

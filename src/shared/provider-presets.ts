@@ -33,6 +33,7 @@ export interface ModelCapabilities {
   reasoning: boolean
   structuredOutput: boolean
   usage: boolean
+  temperature?: boolean
 }
 
 export interface ModelCapabilityProfile {
@@ -422,6 +423,14 @@ export function createProviderCatalog(): ProviderPreset[] {
       },
     ],
     embeddingModels: ['gemini-embedding-001'],
+  },
+  {
+    provider: 'opencode-go',
+    displayName: 'OpenCode Go',
+    baseUrl: 'https://opencode.ai/inference/go/openai/v1',
+    protocol: 'openai',
+    models: [],
+    embeddingModels: [],
   },
   {
     provider: 'ollama',

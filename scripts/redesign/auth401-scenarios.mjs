@@ -7,7 +7,7 @@ import { FAKE_MODEL, FIXTURE_PROSE } from './fake-model.mjs'
 import { seedBook } from './real-scenarios.mjs'
 import { firstLine, seedStageSample } from './scenarios.mjs'
 
-const deleteChapter3Drafts = async ({ page, invoke, path: projectPath, session }) => {
+export const deleteChapter3Drafts = async ({ page, invoke, path: projectPath, session }) => {
   for (const draft of await invoke(page, 'db:draft-list', 3, projectPath, session)) {
     assert.equal((await invoke(page, 'db:draft-delete', draft.id, projectPath, session)).success, true)
   }

@@ -5,6 +5,7 @@ import { StreamTransportDiagnostics } from './transport-diagnostics'
 import { providerFailureCode } from './provider-context-length'
 import { readProviderJson } from './provider-http-failure'
 import { modelFetch } from './model-fetch'
+import { opencodeGoHeaders } from './opencode-go'
 import { geminiModelUrl } from './gemini-endpoint'
 
 function assertVisibleStreamPayload(value: unknown): void {
@@ -119,6 +120,7 @@ export class GeminiProvider implements ILLMProvider {
       headers: {
         'Content-Type': 'application/json',
         'x-goog-api-key': model.apiKey,
+        ...opencodeGoHeaders(model.baseUrl, opts.conversationId),
       },
       body: JSON.stringify(body),
       signal: opts.signal,
@@ -179,6 +181,7 @@ export class GeminiProvider implements ILLMProvider {
         headers: {
           'Content-Type': 'application/json',
           'x-goog-api-key': model.apiKey,
+          ...opencodeGoHeaders(model.baseUrl, opts.conversationId),
         },
         body: JSON.stringify(body),
         signal: opts.signal,

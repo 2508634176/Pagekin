@@ -22,7 +22,7 @@ import { PostProcessRepository } from '../repositories/post-process-repository'
 import { FinalizationService } from './finalization-service'
 import { GenerationDraftEffects } from './generation-draft-effects'
 import { knowledgeBaseLoader } from './knowledge-base-loader'
-import { removeManuscriptIfUnchanged, republishTarget, serializeManuscript } from './manuscript-publisher'
+import { removeManuscriptIfUnchanged, republishTarget, writtenManuscripts } from './manuscript-publisher'
 import { readPortableRuntimeFreeze } from './portable-runtime-freeze'
 
 export interface ChapterDeletionProjectionCleaner {
@@ -55,7 +55,7 @@ const defaultCleaner: ChapterDeletionProjectionCleaner = {
 
 function publishedManuscripts(operation: ChapterDeletionOperation): string[] {
   const snapshot = ChapterDeletionRepository.publishedSnapshot(operation.finalizationId)
-  return snapshot ? [serializeManuscript(snapshot)] : []
+  return snapshot ? writtenManuscripts(snapshot) : []
 }
 
 function operationFailure(operation: ChapterDeletionOperation): Failure | undefined {
