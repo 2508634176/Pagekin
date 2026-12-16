@@ -19,12 +19,12 @@ const LIST = [
 ]
 const COPY = {
   'zh-CN': { models: 'AI 模型', add: '添加模型', form: '新建模型配置', save: '保存配置', keyPage: '去 OpenCode Go 获取 API Key',
-    rejected: 'API Key 不可用，请检查或换一个。', expired: '订阅已到期，或没开通这个模型，请到服务商控制台处理。',
+    rejected: 'API Key 不可用，请检查或换一个。', expired: '订阅已到期，或服务商控制台没放行这个模型，请到控制台处理。',
     limited: '请求太频繁或额度用完，请等一分钟再试，或查看额度。' },
   'en-US': { models: 'AI models', add: 'Add model', form: 'New model configuration', save: 'Save configuration', keyPage: 'Get an API key from OpenCode Go',
-    expired: 'Your subscription has ended, or this model is not enabled. Fix it in the provider’s console.' },
+    expired: 'Your subscription has ended, or the provider’s console does not allow this model. Fix it there.' },
   'ja-JP': { models: 'AIモデル', add: 'モデルを追加', form: 'モデル設定を新規作成', save: '設定を保存', keyPage: 'OpenCode Go で API Key を取得',
-    expired: 'サブスクリプションが終了したか、このモデルが有効になっていません。プロバイダーの管理画面で確認してください。' },
+    expired: 'サブスクリプションが終了したか、プロバイダーの管理画面でこのモデルが許可されていません。管理画面で確認してください。' },
 }
 
 async function stubGateway(app, fakePort) {
@@ -40,9 +40,7 @@ async function stubGateway(app, fakePort) {
       const reply = (status, type, message) => Response.json({ error: { type, message } }, { status })
       const known = Object.values(keys).includes(key) && key !== keys.rejected
       if (url === `${base}/models`) return known ? Response.json({ object: 'list', data: list }) : reply(401, 'authentication_error', 'Invalid credential')
-      if (url !== `${base}/chat/completions`) return reply(404, 'not_found', 'Not found')
       globalThis.__opencodeGo.push({ session, agent: headers.get('user-agent'), model: JSON.parse(options.body).model })
-      if (!session) return reply(400, 'MissingSessionID', 'Missing x-opencode-session header')
       if (!known) return reply(401, 'authentication_error', 'Invalid credential')
       if (key === keys.expired) return reply(403, 'permission_error', 'Your OpenCode Go subscription has ended. Get it back at https://opencode.ai/console/org_fixture/go')
       if (key === keys.limited) return reply(429, 'GoUsageLimitError', 'Go usage limit exceeded')
@@ -95,7 +93,7 @@ const connect = locale => ({ model: true, setup: context => seedStageSample(cont
     await openForm(page, locale, copy)
     await keyField(page).fill(KEYS.expired)
     const options = await pickModel(page)
-    assert.equal(options.length, 2, `只列写作模型：${options.join('、')}`)
+    assert.deepEqual(options.map(option => option.split('\n')[0]), [MODEL, 'kimi-k3'], '只列写作模型')
     await shoot(`opencode-go-list${suffix}`)
     await modelOptions(page).filter({ hasText: MODEL }).click()
     await saveFails(page, copy, 'expired')
