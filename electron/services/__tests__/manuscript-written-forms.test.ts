@@ -134,6 +134,15 @@ describe('已发布的旧写法文件', () => {
     expect(writtenManuscripts({ chapterNumber: 3, chapterTitle, content: BODY })).toContain(earlier)
   })
 
+  it.skipIf(process.platform !== 'win32')('旧文件正被别的程序占着：放开后接着换，不报失败', async () => {
+    fs.writeFileSync(file(FILE), WRITTEN_EARLIER, 'utf8')
+    const rename = fs.renameSync.bind(fs)
+    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }) })
+      .mockImplementation(rename)
+    await publishManuscript({ projectRoot, targetFileName: FILE, ...chapter })
+    expect(manuscripts()).toEqual({ [FILE]: WRITTEN })
+  })
+
   it('换写法写到一半停下：旧文件还在，也不留临时文件', async () => {
     fs.writeFileSync(file(FILE), WRITTEN_EARLIER, 'utf8')
     vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }) })
