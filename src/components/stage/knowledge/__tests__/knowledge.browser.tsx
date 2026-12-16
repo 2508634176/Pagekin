@@ -77,6 +77,7 @@ beforeEach(() => {
     if (channel === 'kb:clear-all') return { success: true }
     if (channel === 'kb:save-document-copy') return savedCopy(args)
     if (channel === 'kb:fill-document-vectors') return { success: true }
+    if (channel === 'kb:list-stale-documents') return []
     if (channel === 'kb:backfill-vectors') return { success: true, processed: 4, failed: 0 }
     if (channel === 'db:blueprint-get-all') return []
     if (channel === 'dialog:select-knowledge-files') return [{ grantId: 'grant-1', displayName: '守塔人小传.txt' }]
@@ -784,7 +785,7 @@ describe('知识库', () => {
       let stale = false
       const plain = invoke.getMockImplementation()!
       invoke.mockImplementation(async (channel, ...args) => {
-        if (channel === 'kb:list-documents') return (await plain(channel, ...args) as Array<{ id: string }>).map(document => document.id === 'station' && stale ? { ...document, stale: true } : document)
+        if (channel === 'kb:list-stale-documents') return stale ? ['station'] : []
         if (channel !== 'kb:save-document-copy') return plain(channel, ...args)
         stale = !stale
         return stale ? { ...savedCopy(args, 'stale'), searchError: 'CATALOG_WRITE_FAILED' } : savedCopy(args)
@@ -806,6 +807,18 @@ describe('知识库', () => {
       await vi.waitFor(() => expect(button(/车站档案/)?.textContent).not.toContain('还查不到'))
       expect(saves()).toEqual([['station', text], ['station', text]])
       expect(button('重试')).toBeUndefined()
+    })
+
+    it('过期标记还没读完时，列表照样能用', async () => {
+      const plain = invoke.getMockImplementation()!
+      let finish!: (stale: string[]) => void
+      invoke.mockImplementation((channel, ...args) => channel === 'kb:list-stale-documents' ? new Promise(resolve => { finish = resolve }) : plain(channel, ...args))
+      await renderPage()
+      await click(/车站档案/)
+      await editorArea()
+      await act(async () => finish(['people']))
+      expect(button(/林舟人物小传/)?.textContent).toContain('还查不到')
+      expect(button(/车站档案/)?.textContent).not.toContain('还查不到')
     })
 
     it('存成空的：说明内容是空的，不给重试', async () => {

@@ -10,7 +10,7 @@ import { openCanonicalProjectFixture } from '../../test/helpers/canonical-projec
 import { matchedPassages } from '../../test/helpers/captured-knowledge'
 import { writingKnowledgeQuery } from '../../src/shared/knowledge-query'
 import { closeProjectDatabase } from '../database'
-import { backfillVectors, captureKnowledge, fillDocumentVectors, getVectorlessCount, importPlanningMaterial, importText, listDocuments, readDocumentCopy, removeDocument, saveDocumentCopy, searchKnowledge, searchKnowledgeFTS } from '../knowledge-base'
+import { backfillVectors, captureKnowledge, fillDocumentVectors, getVectorlessCount, importPlanningMaterial, importText, listDocuments, listStaleDocuments, readDocumentCopy, removeDocument, saveDocumentCopy, searchKnowledge, searchKnowledgeFTS } from '../knowledge-base'
 import { stopKnowledgeFill } from '../services/knowledge-fill'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
@@ -44,7 +44,10 @@ const save = async (docId: string, content: string, model: typeof NO_MODEL = MOD
 const byWords = async (query: string) => (await searchKnowledgeFTS(query, projectPath, 5)).map(({ text }) => text)
 const byMeaning = async (query: string) => (await searchKnowledge(query, projectPath, 'openai', MODEL, 1)).map(({ text }) => text)
 const missing = async () => (await getVectorlessCount(projectPath, 'openai', MODEL)).count
-const staleNames = async () => (await listDocuments(projectPath)).filter(({ stale }) => stale).map(({ fileName }) => fileName)
+const staleNames = async () => {
+  const stale = await listStaleDocuments(projectPath)
+  return (await listDocuments(projectPath)).filter(({ id }) => stale.includes(id)).map(({ fileName }) => fileName)
+}
 const writingFinds = async (keyEvents: string) => {
   const { outcome, passages } = await captureKnowledge({ projectPath, purpose: { kind: 'chapter-draft', chapterNumber: 9 }, query: writingKnowledgeQuery({ title: '', keyEvents, characters: [] }),
     linkedChapters: new Map(), embedding: { protocol: 'openai', model: MODEL }, rerank: { kind: 'none', reason: 'not-configured' } })

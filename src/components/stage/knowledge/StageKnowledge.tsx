@@ -175,7 +175,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                 >
                   <current.Icon size={14} aria-hidden="true" />
                   <span>{documentName(document)}</span>
-                  {document.stale && <span className="stage-kb-doc-stale"><TriangleAlert size={12} aria-hidden="true" />{text('还查不到', 'Not found yet', '未反映')}</span>}
+                  {kb.staleDocIds.includes(document.id) && <span className="stage-kb-doc-stale"><TriangleAlert size={12} aria-hidden="true" />{text('还查不到', 'Not found yet', '未反映')}</span>}
                 </button>
               </li>
             ))}

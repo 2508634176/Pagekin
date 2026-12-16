@@ -318,6 +318,11 @@ export function registerKBController() {
     }))
   })
 
+  registerKnowledgeBaseHandler('kb:list-stale-documents', async (_event, expectedProjectPath: string) => {
+    const projectPath = requireProjectPath(expectedProjectPath)
+    return knowledgeBaseLoader.run((kb) => kb.listStaleDocuments(projectPath))
+  })
+
   registerKnowledgeBaseHandler('kb:list-documents', async (_event, expectedProjectPath: string) => {
     const projectPath = requireProjectPath(expectedProjectPath)
     return knowledgeBaseLoader.run(async (kb) => {

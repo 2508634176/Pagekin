@@ -160,10 +160,9 @@ it('列表只标出还查不到的那一份；查找结果带所在书架', asyn
   ].sort())
 
   leaveCopyUnindexed(mocks.projectPath, first.docId, '港口改过')
-  const listed = await call<Array<{ fileName: string; stale?: true }>>('kb:list-documents', mocks.projectPath)
-  expect(listed.filter(({ stale }) => stale).map(({ fileName }) => fileName)).toEqual(['人物.txt'])
+  expect(await call('kb:list-stale-documents', mocks.projectPath)).toEqual([first.docId])
   await editCopy(first.docId, '港口又改过')
-  expect((await call<Array<{ stale?: true }>>('kb:list-documents', mocks.projectPath)).filter(({ stale }) => stale)).toEqual([])
+  expect(await call('kb:list-stale-documents', mocks.projectPath)).toEqual([])
 })
 
 it('只替换点名的那一份，新的沿用原名', async () => {

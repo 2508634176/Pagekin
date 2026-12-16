@@ -234,15 +234,23 @@ export async function searchKnowledge(
   )
 }
 
-export async function listDocuments(projectPath: string): Promise<Array<DocumentInfo & { stale?: true }>> {
+export async function listDocuments(projectPath: string): Promise<DocumentInfo[]> {
   await ensureMigration(projectPath)
-  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
-    const documents = await storeListDocuments(projectPath)
-    const stale = new Set(await staleCopyDocuments(getProjectDataRoot(projectPath), documents))
-    const importOrder = ({ importedAt, fileName }: DocumentInfo) => `${importedAt} ${fileName}`
-    return documents.map((document): DocumentInfo & { stale?: true } => stale.has(document) ? { ...document, stale: true } : document)
-      .sort((left, right) => importOrder(left) < importOrder(right) ? -1 : 1)
-  })
+  const importOrder = ({ importedAt, fileName }: DocumentInfo) => `${importedAt} ${fileName}`
+  return (await storeListDocuments(projectPath)).sort((left, right) => importOrder(left) < importOrder(right) ? -1 : 1)
+}
+
+const COPIES_PER_GATE = 200
+
+export async function listStaleDocuments(projectPath: string): Promise<string[]> {
+  const projectStorageRoot = getProjectDataRoot(projectPath)
+  const documents = await listDocuments(projectPath)
+  const stale: string[] = []
+  for (let start = 0; start < documents.length; start += COPIES_PER_GATE) {
+    const found = await withKnowledgeSourceGate(projectStorageRoot, () => staleCopyDocuments(projectStorageRoot, documents.slice(start, start + COPIES_PER_GATE)))
+    stale.push(...found.map(({ id }) => id))
+  }
+  return stale
 }
 
 const copyHash = (content: string) => createHash('sha256').update(content, 'utf8').digest('hex')

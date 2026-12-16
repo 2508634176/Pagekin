@@ -118,6 +118,8 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
   const index = useKnowledgeIndex()
   const { loadStatus, reset: resetIndex } = index
   const [documents, setDocuments] = useState<KBDocument[]>([])
+  const [staleDocIds, setStaleDocIds] = useState<readonly string[]>([])
+  const listReads = useRef(new LatestRequestGate())
   const [documentsLoaded, setDocumentsLoaded] = useState(false)
   const [stats, setStats] = useState<KBStatsData>(EMPTY_STATS)
   const [searchQuery, setSearchQuery] = useState('')
@@ -164,6 +166,7 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
     if (!projectSession) return
     const expectedProjectPath = projectSession.projectPath
+    const read = listReads.current.begin()
     try {
       const [documentsResult, statsResult] = await Promise.all([
         ipc.invokeWithProjectSession(projectSession, 'kb:list-documents', expectedProjectPath),
@@ -173,6 +176,10 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
       setDocuments(unwrapKnowledgeValue(documentsResult))
       setStats(unwrapKnowledgeValue(statsResult))
       setLoadError('')
+      void ignoreFailure('Materials stay usable without the marks on those search cannot find', async () => {
+        const stale = unwrapKnowledgeValue(await ipc.invokeWithProjectSession(projectSession, 'kb:list-stale-documents', expectedProjectPath))
+        if (listReads.current.isLatest(read) && isProjectSessionCurrent(projectSession)) setStaleDocIds(stale)
+      })
     } catch (error) {
       if (!isProjectSessionCurrent(projectSession)) return
       setLoadError(appErrorMessage(currentInterfaceLocale(), error))
@@ -425,7 +432,7 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
 
   return {
     index, reload,
-    documents, documentsLoaded, stats, loadError,
+    documents, staleDocIds, documentsLoaded, stats, loadError,
     selectedDocId, documentCopy, draftContent, setDraftContent, documentBusy, dirty,
     openDocument, saveDocument,
     searchQuery, setSearchQuery, topK, setTopK, changeLimit, searchResults, setSearchResults, searchedQuery, clearResults, searching, search,
