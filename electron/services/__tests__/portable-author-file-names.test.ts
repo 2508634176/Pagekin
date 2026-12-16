@@ -23,8 +23,8 @@ function sourceDb<T>(f: ProjectArchiveRoundtripFixture, write: (db: InstanceType
   try { return write(db) } finally { db.close() }
 }
 
-async function finalizeChapter20As(f: ProjectArchiveRoundtripFixture, title: string): Promise<{ manuscript: string; knowledge: string }> {
-  const manuscript = resolveManuscriptTarget({ projectRoot: f.sourceRoot, chapterNumber: 20, chapterTitle: title,
+async function finalizeChapter20As(f: ProjectArchiveRoundtripFixture, title: string, storedName?: string): Promise<{ manuscript: string; knowledge: string }> {
+  const manuscript = storedName ?? resolveManuscriptTarget({ projectRoot: f.sourceRoot, chapterNumber: 20, chapterTitle: title,
     finalizationId: f.chapter20FinalizationId, reserved: new Set() }).fileName
   sourceDb(f, db => db.prepare('UPDATE finalization_outbox_all SET chapter_title=?, target_file_name=? WHERE finalization_id=?')
     .run(title, manuscript, f.chapter20FinalizationId))
@@ -65,6 +65,21 @@ describe('作者标题里的标点不挡存档（#723）', () => {
       expect((await listDocuments(fixture.targetRoot)).map(document => document.fileName)).toContain(knowledge)
     })
   }
+
+  it.each([['截短的文件名', undefined], ['旧版存下的长文件名', `第20章 ${'a'.repeat(240)}.txt`]])('240 字的章名（%s）：能导出、能恢复，恢复后能重新发布', async (_name, storedName) => {
+    const title = 'a'.repeat(240)
+    fixture = await createProjectArchiveRoundtripFixture()
+    const { manuscript } = await finalizeChapter20As(fixture, title, storedName)
+
+    await fixture.exportAndRestore()
+
+    const restored = new Sqlite(fixture.targetDatabasePath, { readonly: true })
+    try {
+      expect(restored.prepare('SELECT chapter_title, target_file_name FROM finalization_outbox WHERE finalization_id=?')
+        .get(fixture.chapter20FinalizationId)).toEqual({ chapter_title: title, target_file_name: manuscript })
+    } finally { restored.close() }
+    expect(await refinalizeChapter20InRestoredBook(fixture, title)).toMatchObject({ success: true, publicationStatus: 'published' })
+  })
 
   it('删除收据没有稿件名（被取代的旧稿）：能导出、能恢复', async () => {
     fixture = await createProjectArchiveRoundtripFixture()

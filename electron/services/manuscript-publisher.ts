@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 
+import { titleIsOwnChapterNumber } from '../../src/shared/chapter-number-title'
+import { shortenTitleForFileName } from '../../src/shared/chapter-title-limit'
 import { retryWhileWindowsFileBusy } from '../utils/windows-file-busy-retry'
 
 const WINDOWS_ILLEGAL_FILE_NAME_CHARS = /[<>:"/\\|?*]/g
@@ -28,12 +30,15 @@ export interface ManuscriptTarget {
   absolutePath: string
 }
 
-export interface PublishManuscriptInput {
-  projectRoot: string
-  targetFileName: string
+export interface ManuscriptChapter {
   chapterNumber: number
   chapterTitle: string
   content: string
+}
+
+export interface PublishManuscriptInput extends ManuscriptChapter {
+  projectRoot: string
+  targetFileName: string
 }
 
 function sanitizeWindowsFileNamePart(value: string): string {
@@ -48,9 +53,20 @@ function sanitizeWindowsFileNamePart(value: string): string {
     : normalized
 }
 
+function headerTitle(chapterNumber: number, chapterTitle: string): string {
+  return titleIsOwnChapterNumber(chapterNumber, chapterTitle)
+    ? ''
+    : chapterTitle.replace(/[\p{Cc}\u2028\u2029]+/gu, ' ').trim()
+}
+
+function chapterHeading(chapterNumber: number, title: string): string {
+  return title ? `第${chapterNumber}章 ${title}` : `第${chapterNumber}章`
+}
+
 function manuscriptFileName(chapterNumber: number, chapterTitle: string): string {
-  const title = sanitizeWindowsFileNamePart(chapterTitle)
-  return title ? `第${chapterNumber}章 ${title}.txt` : `第${chapterNumber}章.txt`
+  const title = sanitizeWindowsFileNamePart(headerTitle(chapterNumber, chapterTitle))
+  const shortened = shortenTitleForFileName(chapterNumber, title).replace(/[. ]+$/u, '')
+  return `${chapterHeading(chapterNumber, shortened)}.txt`
 }
 
 function containedDirectChild(projectRoot: string, fileName: string): ManuscriptTarget {
@@ -96,34 +112,27 @@ export function republishTarget(input: PublishManuscriptInput & Pick<ManuscriptT
   if (input.reserved.has(stored.fileName.toLowerCase())) return resolveManuscriptTarget(input).fileName
   if (!fs.existsSync(stored.absolutePath)) return stored.fileName
   const matches = ignoreFailureSync(`Failed to read manuscript target ${stored.absolutePath}`, () =>
-    fs.statSync(stored.absolutePath).isFile() && fs.readFileSync(stored.absolutePath, 'utf8') === serializeManuscript(input))
+    fs.statSync(stored.absolutePath).isFile() && writtenManuscripts(input).includes(fs.readFileSync(stored.absolutePath, 'utf8')))
   if (matches) return stored.fileName
   return resolveManuscriptTarget(input).fileName
 }
 
-export function serializeManuscript(input: Omit<PublishManuscriptInput, 'projectRoot' | 'targetFileName'>): string {
-  const title = sanitizeWindowsFileNamePart(input.chapterTitle)
-  const header = title
-    ? `第${input.chapterNumber}章 ${title}\n\n`
-    : `第${input.chapterNumber}章\n\n`
-  return header + input.content.replace(/^#+ .*\r?\n*/, '')
+export function writtenManuscripts({ chapterNumber, chapterTitle, content }: ManuscriptChapter): [current: string, earlier: string] {
+  const written = (title: string) => `${chapterHeading(chapterNumber, title)}\n\n${content.replace(/^#+ .*\r?\n*/, '')}`
+  return [written(headerTitle(chapterNumber, chapterTitle)), written(sanitizeWindowsFileNamePart(chapterTitle))]
 }
 
 export async function publishManuscript(input: PublishManuscriptInput): Promise<void> {
   const target = resolveStoredManuscriptTarget(input.projectRoot, input.targetFileName)
-  const serialized = serializeManuscript(input)
+  const written = writtenManuscripts(input)
   if (fs.existsSync(target.absolutePath)) {
-    const current = fs.readFileSync(target.absolutePath, 'utf8')
-    if (current === serialized) return
+    if (written.includes(fs.readFileSync(target.absolutePath, 'utf8'))) return
     throw new Error('MANUSCRIPT_TARGET_CONFLICT')
   }
 
-  const temporary = containedDirectChild(
-    input.projectRoot,
-    `.${target.fileName}.${randomUUID()}.tmp`,
-  )
+  const temporary = containedDirectChild(input.projectRoot, `.manuscript-${randomUUID()}.tmp`)
   try {
-    fs.writeFileSync(temporary.absolutePath, serialized, { encoding: 'utf8', flag: 'wx' })
+    fs.writeFileSync(temporary.absolutePath, written[0], { encoding: 'utf8', flag: 'wx' })
     fs.renameSync(temporary.absolutePath, target.absolutePath)
   } finally {
     if (fs.existsSync(temporary.absolutePath)) {
