@@ -1362,7 +1362,7 @@ export async function replaceDocumentChunks(projectPath: string, docId: string, 
         await documents.update({ where: `id = '${docId.replace(/'/g, "''")}'`, values: { chunkCount: chunks.length } })
         writeKnowledgeCopy(projectStorageRoot, docId, { ...copy, indexedHash: contentHash(copy.content), indexDirty: false })
       })
-      queueKnowledgeTidy(projectPath, () => getConnection(projectPath), writtenTables)
+      queueKnowledgeTidy(projectPath, projectStorageRoot, () => getConnection(projectPath), writtenTables)
       return { success: true, chunkCount: chunks.length }
     } catch (error) {
       const registry = beforeRetiring

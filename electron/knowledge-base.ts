@@ -305,11 +305,11 @@ export async function fillDocumentVectors(
   const batchSize = embeddingBatchSize(protocol, model.embeddingOptions?.batchSize)
   await runKnowledgeFill(projectPath, async stopped => {
     const signal = guard.signal ? AbortSignal.any([stopped, guard.signal]) : stopped
-    const assertActive = () => {
+    const currentModel = () => {
       guard.assertActive?.()
-      if (guard.configured) stillConfigured(guard.configured, embeddingSpace)
+      return guard.configured ? stillConfigured(guard.configured, embeddingSpace) : model
     }
-    const active = { assertActive, signal }
+    const active = { assertActive: currentModel, signal }
     await knowledgeRebuildSettled(projectPath)
     const requested = new Set<string>()
     for (;;) {
@@ -318,7 +318,7 @@ export async function fillDocumentVectors(
       if (!missing || batch.length === 0) break
       for (const { id } of batch) requested.add(id)
       const texts = batch.map(({ text }) => text)
-      const vectors = usableVectors(texts, await generateEmbeddings(texts, protocol, model, batchSize, assertActive, signal), missing.space.vectorDimension)
+      const vectors = usableVectors(texts, await generateEmbeddings(texts, protocol, currentModel(), batchSize, currentModel, signal), missing.space.vectorDimension)
       await withImportGate(projectPath, active, () => storeRebuiltVectors(projectPath, missing.space, batch.map(({ id }, index) => ({ id, vector: vectors[index] }))))
       if (batch.length === missing.chunks.length) await withImportGate(projectPath, active, () => tidyRebuiltVectors(projectPath, missing.space.tableName))
     }
@@ -511,7 +511,8 @@ export async function importPlanningMaterial(
     })
     if (refreshed) {
       const queued = knowledgeRebuildRunning(projectPath) || knowledgeFillRunning(projectPath)
-      const filling = fillDocumentVectors(refreshed, projectPath, protocol, model, guard)
+      const docId = refreshed
+      const filling = ignoreFailure('资料已导入，有几段还没算好向量', () => fillDocumentVectors(docId, projectPath, protocol, model, guard))
       if (!queued) await filling
     }
     return result

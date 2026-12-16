@@ -13,7 +13,7 @@ import { closeProjectDatabase } from '../database'
 import { backfillVectors, captureKnowledge, fillDocumentVectors, getVectorlessCount, importPlanningMaterial, importText, listDocuments, listStaleDocuments, readDocumentCopy, removeDocument, saveDocumentCopy, searchKnowledge, searchKnowledgeFTS } from '../knowledge-base'
 import { stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { stopKnowledgeFill } from '../services/knowledge-fill'
-import { getProjectDataRoot } from '../services/project-data-locator'
+import { deactivateProjectData, getProjectDataRoot } from '../services/project-data-locator'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
 import { closeConnection, getConnection, getDocumentIntegrity, getEmbeddingSpaces, readKnowledgeCopy, writeKnowledgeCopy } from '../vector-store'
 
@@ -267,6 +267,17 @@ describe('排队等着补的时候情况变了', () => {
     expect(await missing()).toBe(1)
   })
 
+  it('同一个模型换了密钥，就用新的密钥', async () => {
+    const docId = await importMaterial('海岬上有一座灯塔。')
+    await store(docId, '渡口开着一家茶馆。')
+    requests = []
+
+    await fill(docId, MODEL, { configured: () => ({ protocol: 'openai', model: { ...MODEL, apiKey: 'rotated-fixture-key' } }) })
+
+    expect(requests.map(({ authorization }) => authorization)).toEqual(['Bearer rotated-fixture-key'])
+    expect(await missing()).toBe(0)
+  })
+
   it('作者又把文字清空，删掉的文字不再发出去', async () => {
     const docId = await importMaterial('海岬上有一座灯塔。')
     await store(docId, '渡口开着一家茶馆。')
@@ -396,6 +407,29 @@ describe('保存途中', () => {
     await filling
     expect((await getVectorlessCount(projectPath, 'openai', next)).count).toBe(0)
   })
+})
+
+it('保存途中换了作品，存住的照样说存住，后面的整理也不会卡住关作品', async () => {
+  const docId = await importMaterial('海岬上有一座灯塔。')
+  const db = await getConnection(projectPath)
+  const open = db.openTable.bind(db)
+  const closing = vi.spyOn(db, 'openTable').mockImplementation(async (...args) => {
+    const table = await open(...args)
+    if (args[0] === 'documents') {
+      const update = table.update.bind(table) as (options: unknown) => ReturnType<typeof table.update>
+      vi.spyOn(table, 'update').mockImplementation(async (options: unknown) => {
+        const updated = await update(options)
+        deactivateProjectData(projectPath)
+        return updated
+      })
+    }
+    return table
+  })
+
+  expect(await store(docId, '渡口开着一家茶馆。')).toMatchObject({ success: true, copy: { indexStatus: 'current' } })
+  closing.mockRestore()
+
+  expect(await Promise.race([stopKnowledgeTidy(projectPath).then(() => '停下了'), new Promise(resolve => setTimeout(resolve, 2_000, '还卡着'))])).toBe('停下了')
 })
 
 describe('向量表打不开', () => {

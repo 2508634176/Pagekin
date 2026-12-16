@@ -99,10 +99,10 @@ export async function tidyKnowledgeTables(projectPath: string, connect: () => Pr
   if (job) await startJob(job, connect, tablesIn)
 }
 
-export function queueKnowledgeTidy(projectPath: string, connect: () => Promise<Connection>, tablesIn: (names: readonly string[]) => KnowledgeTables): void {
+export function queueKnowledgeTidy(projectPath: string, projectStorageRoot: string, connect: () => Promise<Connection>, tablesIn: (names: readonly string[]) => KnowledgeTables): void {
   const job = registerJob(projectPath)
   if (!job) return
-  job.settled = outsideKnowledgeSourceGate(() => withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => startJob(job, connect, tablesIn)))
+  job.settled = outsideKnowledgeSourceGate(() => withKnowledgeSourceGate(projectStorageRoot, () => startJob(job, connect, tablesIn)))
 }
 
 async function startJob(job: TidyJob, connect: () => Promise<Connection>, tablesIn: (names: readonly string[]) => KnowledgeTables): Promise<void> {
