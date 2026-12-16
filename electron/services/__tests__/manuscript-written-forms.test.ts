@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { openCanonicalProjectFixture } from '../../../test/helpers/canonical-project-fixture'
 import { reopenWithContent } from '../../../test/helpers/reopened-draft'
+import { listTemporaryDirectory } from '../../../test/helpers/temporary-directory'
 import { countDraftUnits } from '../../../src/shared/draft-units'
 import { closeProjectDatabase } from '../../database'
 import { DraftRepository } from '../../repositories/draft-repository'
@@ -13,7 +14,7 @@ import { FinalizationRepository } from '../../repositories/finalization-reposito
 import { ChapterDeletionService, removeDeletedManuscript } from '../chapter-deletion-service'
 import { FinalizationService } from '../finalization-service'
 import { assertProjectStoragePathSupported } from '../project-storage-preflight'
-import { publishManuscript, republishTarget, resolveManuscriptTarget } from '../manuscript-publisher'
+import { publishManuscript, republishTarget, resolveManuscriptTarget, writtenManuscripts } from '../manuscript-publisher'
 import { removeReplacedManuscripts } from '../replaced-final-cleanup'
 
 const TITLE = 'Who? 3:00'
@@ -24,7 +25,7 @@ const BODY = '钟停在三点。'
 
 let projectRoot = ''
 const file = (name: string) => path.join(projectRoot, name)
-const manuscripts = () => Object.fromEntries(fs.readdirSync(projectRoot).filter(name => name.endsWith('.txt') || name.endsWith('.tmp')).sort()
+const manuscripts = () => Object.fromEntries(listTemporaryDirectory(projectRoot).map(entry => entry.name).filter(name => name.endsWith('.txt') || name.endsWith('.tmp')).sort()
   .map(name => [name, fs.readFileSync(file(name), 'utf8')]))
 
 beforeEach(() => { projectRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-novel-forms-')) })
@@ -90,7 +91,7 @@ describe('超长章名', () => {
       expect(others).toEqual([])
       expect(text).toBe(`第3章 ${title}\n\n钟停在三点。`)
       expect(name).toMatch(/^第3章 .+[^. ]\.txt$/u)
-      expect(name.isWellFormed()).toBe(true)
+      expect(Buffer.from(name, 'utf8').toString('utf8')).toBe(name)
       const withLongestSuffix = name.replace(/\.txt$/u, ` (${'f'.repeat(12)}-999).txt`)
       expect(Buffer.byteLength(`.${withLongestSuffix}.${'0'.repeat(36)}.tmp`)).toBeLessThanOrEqual(255)
       expect(longestRoot + 1 + withLongestSuffix.length).toBeLessThanOrEqual(259)
@@ -121,6 +122,16 @@ describe('已发布的旧写法文件', () => {
     await publishManuscript({ projectRoot, targetFileName: FILE, ...chapter })
     await publishManuscript({ projectRoot, targetFileName: FILE, ...chapter })
     expect(manuscripts()).toEqual({ [FILE]: WRITTEN })
+  })
+
+  it.each([
+    ['CON', '第3章 CON_\n\n钟停在三点。'],
+    ['To be continued...', '第3章 To be continued\n\n钟停在三点。'],
+    ['上半\n下半', '第3章 上半_下半\n\n钟停在三点。'],
+    ['第3章', '第3章 第3章\n\n钟停在三点。'],
+    ['aux.txt', '第3章 aux.txt_\n\n钟停在三点。'],
+  ])('v1.5.6 给 %j 写的章头都认得', async (chapterTitle, earlier) => {
+    expect(writtenManuscripts({ chapterNumber: 3, chapterTitle, content: BODY })).toContain(earlier)
   })
 
   it('换写法写到一半停下：旧文件还在，也不留临时文件', async () => {
@@ -182,7 +193,7 @@ describe('定稿、重新定稿、删章和恢复', () => {
   it.each(EARLIER)('删章删掉自己写的文件；恢复后按原名重发成新写法（%s）', async (_name, text, targetFileName, title, rewritten) => {
     const draftId = await finalizedEarlier(text, targetFileName, title)
     const service = deletions()
-    expect(await service.delete(projectRoot, { draftId, chapterNumber: 3 })).toMatchObject({ committed: true })
+    await service.delete(projectRoot, { draftId, chapterNumber: 3 })
     const [operation] = service.listIncomplete(projectRoot)
     if (operation) await service.confirmLegacyKnowledgeAbsent(projectRoot, operation.operationId)
     expect(manuscripts()).toEqual({})

@@ -110,9 +110,11 @@ export const MSHEAD_SCENARIOS = {
     assert.match(Object.keys(observed.long)[0], /^第5章 长{20,100}\.txt$/u, '文件名截短')
     assert.deepEqual(observed.numberOnly, { '第6章.txt': '第6章' })
     for (const draft of imported.receipt.drafts) {
-      const deleted = await call('chapter:delete-finalized', { draftId: draft.draftId, chapterNumber: draft.chapterNumber })
-      assert.equal(deleted.committed, true, JSON.stringify(deleted))
+      const pending = await call('chapter:delete-finalized', { draftId: draft.draftId, chapterNumber: draft.chapterNumber })
+      const deleted = await call('chapter:confirm-legacy-knowledge-absent', pending.operation.operationId)
+      assert.equal(deleted.success, true, JSON.stringify(deleted))
     }
+    assert.deepEqual([manuscripts(projectPath, 5), manuscripts(projectPath, 6)], [{}, {}], '删章后两章的文件都不在了')
     return observed
   } },
 }
