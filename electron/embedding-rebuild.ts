@@ -36,25 +36,27 @@ function isHiccup(error: unknown): boolean {
   return error instanceof EmbeddingRequestError ? error.status >= 500 : error instanceof TypeError && error.message === 'fetch failed'
 }
 
-async function untilAnswered<T>(job: KnowledgeRebuildJob, signal: AbortSignal, request: () => Promise<T>, beforePause: () => Promise<void>): Promise<T> {
-  let limits = 0
-  let hiccups = 0
-  for (;;) {
-    signal.throwIfAborted()
-    try {
-      return await job.ask(request)
-    } catch (error) {
+function untilAnswered<T>(job: KnowledgeRebuildJob, signal: AbortSignal, request: () => Promise<T>, beforePause: () => Promise<void>): Promise<T> {
+  return job.turn(async waitForLimit => {
+    let limits = 0
+    let hiccups = 0
+    for (;;) {
       signal.throwIfAborted()
-      const limited = error instanceof EmbeddingRequestError && error.refusal === 'EMBEDDING_RATE_LIMITED'
-      if (limited && performance.now() - job.lastStoredAt < GIVE_UP_AFTER_MS) {
-        await beforePause()
-        await job.waitForLimit(Math.min(LONGEST_PAUSE_MS, error.retryAfterMs ?? Math.min(LIMIT_PAUSE_MS, backoff(limits++))), signal)
-      } else if (job.stored > 0 && hiccups < HICCUP_RETRIES && isHiccup(error)) {
-        await beforePause()
-        await delay(backoff(hiccups++), undefined, { signal })
-      } else throw error
+      try {
+        return await request()
+      } catch (error) {
+        signal.throwIfAborted()
+        const limited = error instanceof EmbeddingRequestError && error.refusal === 'EMBEDDING_RATE_LIMITED'
+        if (limited && performance.now() - job.lastStoredAt < GIVE_UP_AFTER_MS) {
+          await beforePause()
+          await waitForLimit(Math.min(LONGEST_PAUSE_MS, error.retryAfterMs ?? Math.min(LIMIT_PAUSE_MS, backoff(limits++))), signal)
+        } else if (job.stored > 0 && hiccups < HICCUP_RETRIES && isHiccup(error)) {
+          await beforePause()
+          await delay(backoff(hiccups++), undefined, { signal })
+        } else throw error
+      }
     }
-  }
+  })
 }
 
 export async function rebuildEmbeddings(request: EmbeddingRebuildRequest, job: KnowledgeRebuildJob): Promise<void> {

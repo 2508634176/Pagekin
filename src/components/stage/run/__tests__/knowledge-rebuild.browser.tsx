@@ -113,7 +113,7 @@ it('停下后不报失败，按钮变成继续；再点接着做', async () => {
   await act(async () => finish({ success: true, stopped: true, processed: 1_200, failed: 16_800 }))
 
   await vi.waitFor(() => expect(button('继续重建')).toBeTruthy())
-  expect(section().textContent).toBe('检索还没重建完已完成 1,200 / 18,000 段，继续时只补剩下的。继续重建')
+  expect(section().textContent).toBe('检索还没重建完已完成 1,200 / 18,000 段，建完前只按字词查找。继续重建')
   expect(info.mock.calls).toEqual([['已停下，以后可以在检索模型设置里继续。']])
   expect(error).not.toHaveBeenCalled()
 

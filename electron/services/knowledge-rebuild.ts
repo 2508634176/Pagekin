@@ -21,18 +21,20 @@ const listeners = new Set<(update: KnowledgeRebuildUpdate) => void>()
 
 export class KnowledgeRebuildJob {
   readonly #cancellation = new AbortController()
-  readonly #startedAt = performance.now()
-  readonly #quiet: NodeJS.Timeout
+  readonly #turns = new Set<{ limited: boolean }>()
+  #startedAt = 0
+  #quiet?: NodeJS.Timeout
   #shown = false
   #done = 0
   #total = 0
-  #asking = 0
-  #waiting = false
   stored = 0
-  lastStoredAt = performance.now()
+  lastStoredAt = 0
   result!: Promise<KnowledgeRebuildResult>
 
-  constructor(readonly projectPath: string, readonly modelFingerprint: string) {
+  constructor(readonly projectPath: string, readonly modelFingerprint: string) {}
+
+  start(): void {
+    this.#startedAt = this.lastStoredAt = performance.now()
     this.#quiet = setTimeout(() => { this.#shown = true; this.#announce() }, QUIET_MS)
   }
 
@@ -55,18 +57,15 @@ export class KnowledgeRebuildJob {
     this.#announce()
   }
 
-  async ask<T>(request: () => Promise<T>): Promise<T> {
-    this.#asking += 1
+  async turn<T>(work: (waitForLimit: (ms: number, signal: AbortSignal) => Promise<void>) => Promise<T>): Promise<T> {
+    const turn = { limited: false }
+    this.#changeTurns(() => { this.#turns.add(turn) })
     try {
-      const answer = await request()
-      this.#setWaiting(false)
-      return answer
-    } finally { this.#asking -= 1 }
-  }
-
-  async waitForLimit(ms: number, signal: AbortSignal): Promise<void> {
-    if (this.#asking === 0) this.#setWaiting(true)
-    await delay(ms, undefined, { signal })
+      return await work(async (ms, signal) => {
+        this.#changeTurns(() => { turn.limited = true })
+        await delay(ms, undefined, { signal })
+      })
+    } finally { this.#changeTurns(() => { this.#turns.delete(turn) }) }
   }
 
   progress(): KnowledgeRebuildProgress | undefined {
@@ -87,10 +86,14 @@ export class KnowledgeRebuildJob {
     if (this.#shown) publish({ projectPath: this.projectPath, ended: true })
   }
 
-  #setWaiting(waiting: boolean): void {
-    if (this.#waiting === waiting) return
-    this.#waiting = waiting
-    this.#announce()
+  get #waiting(): boolean {
+    return this.#turns.size > 0 && [...this.#turns].every(({ limited }) => limited)
+  }
+
+  #changeTurns(change: () => void): void {
+    const before = this.#waiting
+    change()
+    if (this.#waiting !== before) this.#announce()
   }
 
   #announce(): void {
@@ -115,6 +118,7 @@ export function runKnowledgeRebuild(
   job.result = (async () => {
     try {
       await running?.result
+      job.start()
       return await run(job)
     } finally {
       if (jobs.get(key) === job) jobs.delete(key)

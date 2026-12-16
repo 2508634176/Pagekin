@@ -60,7 +60,7 @@ function indexDescription(opened: boolean, kind: VectorRebuildPresentation['kind
   const { totalChunks: total, vectorlessCount } = status
   if (kind === 'resumable') {
     const done = rebuildDone({ done: total - vectorlessCount, total }, text, locale)
-    return text(`${done}，继续时只补剩下的。`, `${done}. Continuing indexes only the rest.`, `${done}。続けると残りだけを補います。`)
+    return text(`${done}，建完前只按字词查找。`, `${done}. Until it finishes, search is by words only.`, `${done}。完了するまでは語句だけで検索します。`)
   }
   if (kind === 'missing-vectors') return text(`当前作品有 ${vectorlessCount} 段资料还没有按检索模型建立索引；检查后会安全补全或重建。`, `${vectorlessCount} ${pluralEn(vectorlessCount, 'passage')} of the current book ${pluralEn(vectorlessCount, 'is', 'are')} not indexed for the retrieval model yet. The check completes or rebuilds the index safely.`, `この作品の資料のうち${vectorlessCount}件には、検索モデルのインデックスがありません。確認後、不足分を補うか、安全に再構築します。`)
   return text('换了检索模型后，用一段本地资料确认它的索引是否需要重建；需要时先完整建好新索引再切换。', 'After changing the retrieval model, one local passage confirms whether the index must be rebuilt. If so, a complete new index is built before search switches.', '検索モデルを変更したら、ローカルの資料を1件使って再構築が必要か確認します。必要な場合は新しいインデックスが完成してから切り替えます。')

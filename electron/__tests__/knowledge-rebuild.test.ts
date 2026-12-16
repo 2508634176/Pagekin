@@ -12,7 +12,7 @@ import { openCanonicalProjectFixture } from '../../test/helpers/canonical-projec
 import type { KnowledgeRebuildUpdate } from '../../src/shared/ipc-channels'
 import { closeProjectDatabase } from '../database'
 import { backfillVectors, clearKnowledgeBase, getVectorlessCount, searchKnowledge } from '../knowledge-base'
-import { onKnowledgeRebuildProgress, stopKnowledgeRebuild } from '../services/knowledge-rebuild'
+import { onKnowledgeRebuildProgress, runKnowledgeRebuild, stopKnowledgeRebuild } from '../services/knowledge-rebuild'
 import { addChunks, closeConnection, getConnection, getEmbeddingSpaces, removeDocument } from '../vector-store'
 
 const OLD = { provider: 'openai', baseUrl: 'https://embedding.example/v1', apiKey: 'old-key', modelName: 'model-old', embeddingOptions: { chunkSize: 500, chunkOverlap: 50, batchSize: 2 } }
@@ -104,7 +104,10 @@ describe('重建途中断开，已算好的不白做', () => {
     expect(asked()).toHaveLength(stopped.failed)
   })
 
-  it('软件被强行结束后重新打开，只补没存下的', async () => {
+  it.each([
+    ['软件被强行结束', '', "process.send('stored')"],
+    ['点停止后立刻关软件', ", stopKnowledgeRebuild", "{ void stopKnowledgeRebuild(process.argv[2]); process.exit() }"],
+  ])('%s，重新打开后只补没存下的', async (_name, imported, onStored) => {
     const count = 40
     await library(count)
     closeConnection(projectPath)
@@ -123,14 +126,13 @@ describe('重建途中断开，已算好的不白做', () => {
       const model = { ...NEW, baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1` }
       const script = path.join(projectPath, 'rebuild.cjs')
       await build({
-        stdin: { contents: "import { backfillVectors } from './electron/knowledge-base.ts'\nimport { activateCanonicalProjectData } from './electron/services/project-data-locator.ts'\nimport { onKnowledgeRebuildProgress } from './electron/services/knowledge-rebuild.ts'\nonKnowledgeRebuildProgress(update => { if (update.done > 0) process.send('stored') })\nactivateCanonicalProjectData(process.argv[2])\nvoid backfillVectors(process.argv[2], 'openai', JSON.parse(process.argv[3]))", resolveDir: process.cwd(), loader: 'ts' },
+        stdin: { contents: `import { backfillVectors } from './electron/knowledge-base.ts'\nimport { activateCanonicalProjectData } from './electron/services/project-data-locator.ts'\nimport { onKnowledgeRebuildProgress${imported} } from './electron/services/knowledge-rebuild.ts'\nonKnowledgeRebuildProgress(update => { if (update.done > 0) ${onStored} })\nactivateCanonicalProjectData(process.argv[2])\nvoid backfillVectors(process.argv[2], 'openai', JSON.parse(process.argv[3]))`, resolveDir: process.cwd(), loader: 'ts' },
         outfile: script, bundle: true, platform: 'node', format: 'cjs', target: 'node22', packages: 'external', logLevel: 'error',
         define: { 'import.meta.url': JSON.stringify(pathToFileURL(path.resolve('electron/knowledge-base.ts')).href) },
       })
       child = fork(script, [projectPath, JSON.stringify(model)], { execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
-      await once(child, 'message')
       const exited = once(child, 'exit')
-      child.kill('SIGKILL')
+      child.once('message', () => { child!.kill('SIGKILL') })
       await exited
 
       const left = await missing(model)
@@ -180,6 +182,28 @@ describe('撞上限额', () => {
     expect(seen).toContainEqual({ projectPath, done: 1, total: 6, waiting: true })
     expect(seen.at(-2)).toMatchObject({ done: 6, total: 6, waiting: false })
     expect(seen.at(-1)).toEqual({ projectPath, ended: true })
+  })
+
+  it('最后一批先做完、其余还在等限额时，仍告诉作者在等', async () => {
+    await library(8)
+    const seen: KnowledgeRebuildUpdate[] = []
+    const off = onKnowledgeRebuildProgress(update => { seen.push(update) })
+    let finishLast!: () => void
+    const others = new Promise<void>(resolve => { finishLast = resolve })
+    let refused = 0
+    respond = async ({ texts }, turn) => {
+      if (turn === 1) return answer(texts)
+      if (turn === 2) { await others; return answer(texts) }
+      if (++refused === 3) setTimeout(finishLast, 1_500)
+      return limited({ 'retry-after': '60' })
+    }
+
+    const running = rebuild()
+    try {
+      await eventually(() => { expect(seen.at(-1)).toMatchObject({ done: 3, total: 8, waiting: true }) })
+    } finally { off() }
+    await stopKnowledgeRebuild(projectPath)
+    await running
   })
 
   it('等限额时点停止，立刻停下，已算好的留着', async () => {
@@ -300,6 +324,55 @@ describe('停止与继续', () => {
 
     expect(second).toEqual(first)
     expect(asked()).toHaveLength(6)
+  })
+
+  it('换了模型重来，旧的停完之后才显示新的进度', async () => {
+    const seen: KnowledgeRebuildUpdate[] = []
+    const off = onKnowledgeRebuildProgress(update => { seen.push(update) })
+    const done = { success: true, processed: 0, failed: 0 }
+    let finishOld!: () => void
+    const oldWork = new Promise<void>(resolve => { finishOld = resolve })
+    const work = async (job: { found: (total: number, missing: number) => void }, until: Promise<void>) => { job.found(9, 9); await until; return done }
+    try {
+      const old = runKnowledgeRebuild(projectPath, 'old', job => work(job, oldWork))
+      await eventually(() => { expect(seen).toHaveLength(1) })
+      const next = runKnowledgeRebuild(projectPath, 'new', job => work(job, new Promise(resolve => { setTimeout(resolve, 1_500) })))
+      await new Promise(resolve => setTimeout(resolve, 1_300))
+      finishOld()
+      await Promise.all([old, next])
+    } finally { off() }
+
+    const progress = { projectPath, done: 0, total: 9, waiting: false }
+    expect(seen).toEqual([progress, { projectPath, ended: true }, progress, { projectPath, ended: true }])
+  })
+
+  it('点停止后立刻换另一部作品，两部都能照常读写，回来还能接着做', async () => {
+    await library(12)
+    respond = ({ texts }, turn) => turn <= 3 ? answer(texts) : never()
+    const running = rebuild()
+    await eventually(() => { expect(requests).toHaveLength(7) })
+    const other = fs.mkdtempSync(path.resolve('.runtime/.cache/kb-rebuild-'))
+    try {
+      const stopping = stopKnowledgeRebuild(projectPath)
+      closeProjectDatabase()
+      openCanonicalProjectFixture(other)
+      expect(await addChunks(other, 'other', '另一部.txt', ['另一部作品的资料。'])).toMatchObject({ success: true })
+      await stopping
+      expect(await running).toMatchObject({ success: true, stopped: true })
+      expect((await getEmbeddingSpaces(other)).spaces).toEqual([])
+      closeProjectDatabase()
+      openCanonicalProjectFixture(projectPath)
+      respond = ({ texts }) => answer(texts)
+      requests = []
+      const left = await missing()
+      expect(await rebuild()).toEqual({ success: true, processed: left, failed: 0 })
+      expect(asked()).toHaveLength(left)
+      expect(await missing()).toBe(0)
+    } finally {
+      closeProjectDatabase()
+      closeConnection(other)
+      fs.rmSync(other, { recursive: true, force: true })
+    }
   })
 
   it('清空知识库时先停下，之后不再写入', async () => {

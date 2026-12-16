@@ -1101,6 +1101,22 @@ describe('知识库', () => {
     expect(document.body.textContent).not.toContain(suggestion)
   })
 
+  it.each([
+    ['换了检索模型还没重建', { vectorlessCount: 9 }],
+    ['重建到一半停下', { vectorlessCount: 4, resumable: true }],
+  ])('%s，不说能按意思查找', async (_name, unfinished) => {
+    const base = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'kb:stats') return { documentCount: 4, totalChunks: 9, vectorDimension: 768 }
+      if (channel === 'kb:get-vector-rebuild-status') return { embeddingConfigured: true, canRebuild: true, totalChunks: 9, activeVectorDimension: 768, ...unfinished }
+      return base(channel, ...args)
+    })
+    await renderPage()
+    await vi.waitFor(() => expect(document.body.textContent).toContain('段资料还不能按意思查找'))
+    expect(document.body.textContent).toContain('可以按字词查找。')
+    expect(document.body.textContent).not.toContain('可以按意思和字词查找。')
+  })
+
   it('建过索引后删掉检索模型：不再说能按意思查找，提醒去设置', async () => {
     const base = invoke.getMockImplementation()!
     let embeddingConfigured = true
