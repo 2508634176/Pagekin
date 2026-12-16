@@ -10,7 +10,7 @@ import { openCanonicalProjectFixture } from '../../test/helpers/canonical-projec
 import { matchedPassages } from '../../test/helpers/captured-knowledge'
 import { writingKnowledgeQuery } from '../../src/shared/knowledge-query'
 import { closeProjectDatabase } from '../database'
-import { backfillVectors, captureKnowledge, fillDocumentVectors, getVectorlessCount, importPlanningMaterial, importText, listDocuments, listStaleDocuments, readDocumentCopy, removeDocument, saveDocumentCopy, searchKnowledge, searchKnowledgeFTS } from '../knowledge-base'
+import { backfillVectors, captureKnowledge, clearKnowledgeBase, fillDocumentVectors, getVectorlessCount, importPlanningMaterial, importText, listDocuments, listStaleDocuments, readDocumentCopy, removeDocument, saveDocumentCopy, searchKnowledge, searchKnowledgeFTS } from '../knowledge-base'
 import { stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { stopKnowledgeFill } from '../services/knowledge-fill'
 import { deactivateProjectData, getProjectDataRoot } from '../services/project-data-locator'
@@ -150,6 +150,21 @@ describe('改完资料点保存', () => {
     expect(await byMeaning('歇脚饮水')).toEqual(['渡口开着一家茶馆。'])
   })
 
+  it('更新完之后副本一时读不出来，也照样回报存住了、查得到', async () => {
+    const docId = await importMaterial('海岬上有一座灯塔。')
+    const { contentHash } = await readDocumentCopy(docId, projectPath)
+    const read = fs.readFileSync
+    vi.spyOn(fs, 'readFileSync').mockImplementation(((...args: Parameters<typeof read>) => {
+      const content = read(...args)
+      if (String(args[0]).includes('knowledge-copies') && String(content).includes('茶馆')) throw new Error('EBUSY')
+      return content
+    }) as typeof read)
+
+    expect(await saveDocumentCopy(docId, '渡口开着一家茶馆。', contentHash!, projectPath, MODEL))
+      .toMatchObject({ success: true, copy: { content: '渡口开着一家茶馆。', edited: true, indexStatus: 'current' } })
+    expect(await byWords('茶馆')).toEqual(['渡口开着一家茶馆。'])
+  })
+
   it('旧作品带来的过期资料原样存一次就能查到，不算改过', async () => {
     const docId = await importMaterial('海岬上有一座灯塔。')
     const root = getProjectDataRoot(projectPath)
@@ -276,6 +291,39 @@ describe('排队等着补的时候情况变了', () => {
 
     expect(requests.map(({ authorization }) => authorization)).toEqual(['Bearer rotated-fixture-key'])
     expect(await missing()).toBe(0)
+  })
+
+  it('每批的段数改小了，就按新的段数发', async () => {
+    const docId = await importMaterial('海岬上有一座灯塔。')
+    await store(docId, Array.from({ length: 5 }, (_, index) => `第${index + 1}处：${'沿岸的石阶通向旧码头，'.repeat(40)}`).join('\n\n'))
+    requests = []
+
+    await fill(docId, MODEL, { configured: () => ({ protocol: 'openai', model: { ...MODEL, embeddingOptions: { chunkSize: 500, chunkOverlap: 50, batchSize: 2 } } }) })
+
+    expect(requests.length).toBeGreaterThan(2)
+    expect(Math.max(...requests.map(({ texts }) => texts.length))).toBe(2)
+    expect(await missing()).toBe(0)
+  })
+
+  it('Gemini 一批请求还没回来时作者清空了文字，剩下的文字不再发出去', async () => {
+    const gemini = { provider: 'gemini', baseUrl: 'https://gemini.example/v1beta', apiKey: 'fixture-key', modelName: 'gemini-embedding-001' }
+    const sent: number[] = []
+    let onRequest = async () => {}
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      const { requests: passages } = JSON.parse(String(init.body)) as { requests: unknown[] }
+      sent.push(passages.length)
+      await onRequest()
+      return new Response(JSON.stringify({ embeddings: passages.map(() => ({ values: [1, 0, 0, 0] })) }), { status: 200 })
+    }))
+    await clearKnowledgeBase(projectPath)
+    const docId = (await importPlanningMaterial('海岬上有一座灯塔。', '地点.txt', projectPath, 'gemini', gemini, new Map(), [])).docId!
+    await store(docId, Array.from({ length: 120 }, (_, index) => `第${index + 1}处：${'沿岸的石阶通向旧码头，'.repeat(40)}`).join('\n\n'), gemini)
+    sent.length = 0
+    onRequest = async () => { onRequest = async () => {}; await store(docId, '', gemini) }
+
+    await fillDocumentVectors(docId, projectPath, 'gemini', gemini)
+
+    expect(sent).toEqual([100])
   })
 
   it('作者又把文字清空，删掉的文字不再发出去', async () => {
@@ -457,6 +505,18 @@ describe('向量表打不开', () => {
     expect(asked()).toContain('渡口开着一家茶馆。')
     expect(await missing()).toBe(0)
     expect((await getEmbeddingSpaces(projectPath)).spaces).toHaveLength(1)
+  })
+
+  it('登记文件坏了但表都读得了时，字词照样更新', async () => {
+    const docId = await importMaterial('海岬上有一座灯塔。')
+    const { contentHash } = await readDocumentCopy(docId, projectPath)
+    fs.writeFileSync(path.join(getProjectDataRoot(projectPath), 'embedding-spaces.json'), '{')
+
+    const saved = await saveDocumentCopy(docId, '渡口开着一家茶馆。', contentHash!, projectPath, MODEL)
+
+    expect(saved).toMatchObject({ success: true, copy: { indexStatus: 'current' } })
+    expect(saved.searchError).toBeUndefined()
+    expect(await byWords('茶馆')).toEqual(['渡口开着一家茶馆。'])
   })
 
   it('后面的写入失败时，正在用的那一代恢复原样，没改的资料照样能按意思查', async () => {

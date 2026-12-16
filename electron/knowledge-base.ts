@@ -22,6 +22,7 @@ import {
 } from './services/knowledge-base-migration-error'
 import {
   addChunks,
+  documentChunksToFill,
   documentChunksWithoutVectors,
   replaceDocumentChunks,
   removeDocument as removeDocFromStore,
@@ -283,7 +284,7 @@ export async function saveDocumentCopy(docId: string, content: string, expectedC
     const saved = copy.content === content ? copy : { ...copy, content, edited: true, indexDirty: true }
     if (saved !== copy) writeKnowledgeCopy(projectStorageRoot, docId, saved)
     const { error: searchError } = knowledgeCopyIndexed(saved) ? {} : await indexDocumentCopy(docId, saved, projectPath, model)
-    return { success: true, copy: copyView(readKnowledgeCopy(projectStorageRoot, docId) ?? saved), ...(searchError ? { searchError } : {}) }
+    return { success: true, copy: { ...copyView(saved), indexStatus: searchError ? 'stale' : 'current' }, ...(searchError ? { searchError } : {}) }
   })
 }
 
@@ -302,7 +303,6 @@ export async function fillDocumentVectors(
   if (!hasRequiredApiKey(model) || !model.baseUrl.trim()) return
   await ensureMigration(projectPath)
   const embeddingSpace = embeddingSpaceFor(protocol, model)
-  const batchSize = embeddingBatchSize(protocol, model.embeddingOptions?.batchSize)
   await runKnowledgeFill(projectPath, async stopped => {
     const signal = guard.signal ? AbortSignal.any([stopped, guard.signal]) : stopped
     const currentModel = () => {
@@ -311,17 +311,19 @@ export async function fillDocumentVectors(
     }
     const active = { assertActive: currentModel, signal }
     await knowledgeRebuildSettled(projectPath)
-    const requested = new Set<string>()
-    for (;;) {
-      const missing = await withImportGate(projectPath, active, () => documentChunksWithoutVectors(projectPath, docId, embeddingSpace))
-      const batch = missing?.chunks.filter(({ id }) => !requested.has(id)).slice(0, batchSize) ?? []
-      if (!missing || batch.length === 0) break
-      for (const { id } of batch) requested.add(id)
+    const missing = await withImportGate(projectPath, active, () => documentChunksWithoutVectors(projectPath, docId, embeddingSpace))
+    if (!missing || missing.ids.length === 0) return
+    const { space, ids } = missing
+    while (ids.length > 0) {
+      const batch = await withImportGate(projectPath, active, () =>
+        documentChunksToFill(projectPath, docId, embeddingSpace, ids.splice(0, embeddingBatchSize(protocol, currentModel().embeddingOptions?.batchSize))))
+      if (batch.length === 0) return
       const texts = batch.map(({ text }) => text)
-      const vectors = usableVectors(texts, await generateEmbeddings(texts, protocol, currentModel(), batchSize, currentModel, signal), missing.space.vectorDimension)
-      await withImportGate(projectPath, active, () => storeRebuiltVectors(projectPath, missing.space, batch.map(({ id }, index) => ({ id, vector: vectors[index] }))))
-      if (batch.length === missing.chunks.length) await withImportGate(projectPath, active, () => tidyRebuiltVectors(projectPath, missing.space.tableName))
+      const current = currentModel()
+      const vectors = usableVectors(texts, await generateEmbeddings(texts, protocol, current, current.embeddingOptions?.batchSize, currentModel, signal), space.vectorDimension)
+      await withImportGate(projectPath, active, () => storeRebuiltVectors(projectPath, space, batch.map(({ id }, index) => ({ id, vector: vectors[index] }))))
     }
+    await withImportGate(projectPath, active, () => tidyRebuiltVectors(projectPath, space.tableName))
   })
 }
 

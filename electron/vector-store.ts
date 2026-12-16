@@ -1327,6 +1327,7 @@ async function documentVectors(db: lancedb.Connection, tableName: string, filter
 }
 
 function retireUnwritableSpace(projectPath: string, unwritable: readonly string[]): EmbeddingSpaceRegistry | undefined {
+  if (unwritable.length === 0) return undefined
   const registry = readRegistry(projectPath)
   const active = registry && activeSpace(registry)
   if (!registry || !active || !unwritable.includes(active.tableName)) return undefined
@@ -1372,23 +1373,33 @@ export async function replaceDocumentChunks(projectPath: string, docId: string, 
   })
 }
 
+function documentSpaceToFill(projectPath: string, docId: string, embeddingSpace: KnownEmbeddingSpace): EmbeddingSpace | undefined {
+  const registry = readRegistry(projectPath)
+  const space = registry && activeSpace(registry)
+  if (!space || space !== spaceForIdentity(registry, normalizedIdentity(embeddingSpace))) return undefined
+  const copy = readKnowledgeCopy(getProjectDataRoot(projectPath), docId)
+  return copy && !knowledgeCopyIndexed(copy) ? undefined : space
+}
+
 export async function documentChunksWithoutVectors(
   projectPath: string,
   docId: string,
   embeddingSpace: KnownEmbeddingSpace,
-): Promise<{ space: EmbeddingSpace; chunks: ChunkText[] } | undefined> {
+): Promise<{ space: EmbeddingSpace; ids: string[] } | undefined> {
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
-    const registry = readRegistry(projectPath)
-    const space = registry && activeSpace(registry)
-    if (!space || space !== spaceForIdentity(registry, normalizedIdentity(embeddingSpace))) return undefined
-    const copy = readKnowledgeCopy(getProjectDataRoot(projectPath), docId)
-    if (copy && !knowledgeCopyIndexed(copy)) return undefined
+    const space = documentSpaceToFill(projectPath, docId, embeddingSpace)
+    if (!space) return undefined
     const db = await getConnection(projectPath)
     const filter = `\`docId\` = '${docId.replace(/'/g, "''")}'`
-    const stored = new Set((await withTable(db, space.tableName, table => table.query().where(filter).select(['id']).toArray()) as Array<{ id: string }>).map(({ id }) => id))
-    const rows = await withTable(db, TABLE_NAME, table => table.query().where(filter).select(['id', 'text']).toArray()) as ChunkText[]
-    return { space, chunks: rows.filter(({ id }) => !stored.has(id)).map(({ id, text }) => ({ id, text })) }
+    const idsIn = async (name: string) => (await withTable(db, name, table => table.query().where(filter).select(['id']).toArray()) as Array<{ id: string }>).map(({ id }) => id)
+    const stored = new Set(await idsIn(space.tableName))
+    return { space, ids: (await idsIn(TABLE_NAME)).filter(id => !stored.has(id)) }
   })
+}
+
+export async function documentChunksToFill(projectPath: string, docId: string, embeddingSpace: KnownEmbeddingSpace, ids: readonly string[]): Promise<ChunkText[]> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () =>
+    documentSpaceToFill(projectPath, docId, embeddingSpace) ? canonicalChunkTexts(await getConnection(projectPath), ids) : [])
 }
 
 export async function removeDocument(projectPath: string, docId: string): Promise<boolean> {
