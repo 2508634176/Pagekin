@@ -35,6 +35,10 @@ export class AnalyzeWritingStyleCommand extends BaseWorkflowCommand<string> {
   }
 
   async execute(params: CommandExecuteParams): Promise<string> {
+    return this.showingReplacedReplies(params, 'analyze-writing-style', shown => this.analyze(shown))
+  }
+
+  private async analyze(params: CommandExecuteParams): Promise<string> {
     const selection = importGenerationSelection(params.context, 'style')
     if (selection) return this.executeWithGenerationRuntime('text', params, () => this.executeWithinGeneration(params, true), { operation: 'analyze-writing-style', promptKeys: ['analyze_writing_style'], skillStages: [], output: 'visible-text', ...selection })
     return this.executeWithinGeneration(params)

@@ -290,7 +290,7 @@ describe('大纲进度与写回的固定语料（#1151、#1152、#1154）', () =
     expect(saved).toBe(doc(ai(1, 2, 3), chapter, zhNote(4)))
     expect(validPlotOutlineAuthorPrefix(saved, { range, sourceExpected, confirmedPrefix: plotOutlineConfirmedPrefix(sourceExpected, range) }, range)).toBe(true)
     expect(derivePlotOutlineCursor(range, 0, [{ purpose: 'plot-outline:chapter:4:normal', status: 'settled', finishReason: 'stop',
-      artifact: { artifactId: 'normal-4', text: chapter, revision: 1, textHash: 'a'.repeat(64) } }])).toEqual({ kind: 'request', chapterNumber: 4, attempt: 'compact' })
+      artifact: { artifactId: 'normal-4', text: chapter } }])).toEqual({ kind: 'request', chapterNumber: 4, attempt: 'compact' })
   })
 
   it('#1161 末章末尾抄了更早章的说明：重写说明前一章再续写，末章逐字保留，文末只有新说明', () => {

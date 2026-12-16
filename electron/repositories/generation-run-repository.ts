@@ -558,11 +558,12 @@ export class GenerationRunRepository {
         const rows = this.db().prepare("SELECT attempt_id,json_extract(usage_receipt_json,'$.purpose') AS purpose FROM generation_attempts WHERE run_id=? AND json_extract(usage_receipt_json,'$.purpose') IN (?,?) ORDER BY rowid")
             .all(run.runId, ...(['normal', 'compact'] as const).map(part => plotOutlinePurpose(chapter, part))) as { attempt_id: string; purpose: string }[];
         const attempts = rows.filter(row => row.attempt_id !== omitAttemptId).map(row => {
-            const { receipt } = read.receipt(row.attempt_id);
+            const { receipt } = read.receipt(row.attempt_id), { artifact } = receipt;
             return { purpose: row.purpose, status: receipt.attempt.status,
                 finishReason: receipt.result?.finishReason ?? null,
-                artifact: receipt.artifact && read.artifacts.get(receipt.artifact.artifactId)?.artifact_status !== 'discarded'
-                    && !this.isFrozen('generation_attempts', row.attempt_id) ? receipt.artifact : null };
+                artifact: artifact && read.artifacts.get(artifact.artifactId)?.artifact_status !== 'discarded'
+                    && !this.isFrozen('generation_attempts', row.attempt_id)
+                    ? { artifactId: artifact.artifactId, text: splitDraftReply(artifact, row.purpose).kept } : null };
         });
         return { protocol: PLOT_OUTLINE_PROTOCOL, ...policy, sourceExpected, confirmedPrefix, composition,
             targetUnits: parsePlanningTargetUnits(Number((run.binding.sourceManifest.authorInputs as { id: string; text: string }[]).find(input => input.id === 'planning:target-units')?.text ?? DEFAULT_PLANNING_TARGET_UNITS)),
@@ -598,22 +599,22 @@ export class GenerationRunRepository {
                 fail('GENERATION_COMPOSITION_SOURCE_NOT_TERMINAL');
             if (!['stop', 'length'].includes(receipt.result?.finishReason ?? ''))
                 fail('GENERATION_COMPOSITION_SOURCE_UNTRUSTED');
+            const draftAlgorithm = isDraftVisibleTextVersion(algorithm) ? algorithm : undefined;
+            const { kept, replaced } = splitDraftReply(artifact, String(usage.purpose), draftAlgorithm);
+            if (replaced) replacedReplies.push(replaced);
             if (outline) {
                 const purpose = parsePlotOutlinePurpose(String(usage.purpose));
                 const chapter = outline.range.from + chapters.length;
                 if (!purpose || purpose.chapterNumber !== chapter || chapter > outline.range.to || receipt.result?.finishReason !== 'stop') fail('GENERATION_PLOT_OUTLINE_ENTRY_INVALID');
-                if (!validPlotOutlineEntry(artifact.text, chapter)) fail('GENERATION_PLOT_OUTLINE_ENTRY_INVALID');
-                chapters.push({ chapterNumber: chapter, artifactIds: [artifactId], textHash: textHash(artifact.text) });
-                text = joinPlotOutlineEntries(text, artifact.text);
+                if (!validPlotOutlineEntry(kept, chapter)) fail('GENERATION_PLOT_OUTLINE_ENTRY_INVALID');
+                chapters.push({ chapterNumber: chapter, artifactIds: [artifactId], textHash: textHash(kept) });
+                text = joinPlotOutlineEntries(text, kept);
                 previousOrdinal = row.ordinal;
                 sources.push({ artifactId, revision: artifact.revision, textHash: artifact.textHash });
                 continue;
             }
-            const draftAlgorithm = isDraftVisibleTextVersion(algorithm) ? algorithm : undefined;
             const condense = draftAlgorithm !== undefined && usage.purpose === DRAFT_CONDENSE_PURPOSE;
             if (condense && (!sources.length || index !== artifactIds.length - 1)) fail('GENERATION_COMPOSITION_SOURCE_INVALID');
-            const { kept, replaced } = splitDraftReply(artifact, draftAlgorithm ?? VISIBLE_CONTINUATION_VERSION);
-            if (replaced) replacedReplies.push(replaced);
             const next = condense ? sanitizeDraftText(kept, draftAlgorithm) : draftAlgorithm
                 ? sources.length ? composeDraftVisibleContinuation(text, kept, draftAlgorithm) : sanitizeDraftText(kept, draftAlgorithm)
                 : sources.length ? composeVisibleContinuation(text, kept) : kept.trim();

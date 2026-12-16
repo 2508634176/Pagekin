@@ -36,6 +36,7 @@ import { EN_US_BUILTIN_PROMPTS } from '../../../prompt-language'
 import { BUILTIN_PROMPTS } from '../../../prompt-templates'
 import { composeDraftVisibleContinuation, DRAFT_VISIBLE_TEXT_VERSION, splitDraftReply, type DraftVisibleTextVersion } from '../../../../shared/draft-visible-text'
 import replies from '../../../../shared/__tests__/fixtures/draft-final-start.json'
+import planningReplies from '../../../../shared/__tests__/fixtures/planning-final-start.json'
 import { stripDraftShortOutlineBlock } from '../../../../shared/draft-short-outline'
 import { parseDraftReconciliation, renderDraftReconciliationBlock } from '../../../../shared/draft-reconciliation'
 import { appendVisibleTextContinuation } from '../../bounded-completion'
@@ -1556,8 +1557,8 @@ ${heading}${sourced}`)
     type Reply = { before?: string; after: string; finish?: LLMFinishReason; breaks?: () => Error }
     const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 
-    function writing(answers: Reply[], options: { batchId?: string; algorithm?: DraftVisibleTextVersion; wordsTarget?: number } = {}) {
-      const { algorithm = DRAFT_VISIBLE_TEXT_VERSION, wordsTarget = 2000, batchId } = options
+    function writing(answers: Reply[], options: { batchId?: string; algorithm?: DraftVisibleTextVersion; wordsTarget?: number; shortOutline?: string } = {}) {
+      const { algorithm = DRAFT_VISIBLE_TEXT_VERSION, wordsTarget = 2000, batchId, shortOutline = '目标：读信。' } = options
       const f = setup({ runtime: fakeOutcomes(), mainDefault: true, wordsTarget, batchId })
       f.context.generationModelId = '合成模型'
       const shown: { text: string; replaced: readonly string[] }[] = []
@@ -1579,7 +1580,11 @@ ${heading}${sourced}`)
         if (channel === 'generation:begin' || channel === 'generation:read') return view
         if (channel === 'generation:execute') {
           const { task } = args[0] as { task: GenerationTask }
-          if (task.purpose === 'chapter-draft-short-outline') return { outcome: outcome('目标：读信。', 'stop'), run: view }
+          if (task.purpose === 'chapter-draft-short-outline') {
+            const planned = outcome(shortOutline.replace('</think>', ''), 'stop'), finalStart = shortOutline.indexOf('</think>')
+            if (finalStart > 0) planned.receipt.visibleArtifact = { ...planned.receipt.visibleArtifact!, finalStart }
+            return { outcome: planned, run: view }
+          }
           const { before, after, finish = 'stop', breaks } = answers[requests.length]!
           const artifactId = `片${requests.length}`, text = (before ?? '') + after, finalStart = before?.length
           requests.push(task)
@@ -1596,7 +1601,7 @@ ${heading}${sourced}`)
           return { outcome: result, run: view }
         }
         if (channel === 'generation:compose-visible') {
-          const ids = args[1] as string[], parts = ids.map(id => ({ ...splitDraftReply(artifacts.get(id)!, algorithm), condense: artifacts.get(id)!.condense }))
+          const ids = args[1] as string[], parts = ids.map(id => ({ ...splitDraftReply(artifacts.get(id)!, 'chapter-draft', algorithm), condense: artifacts.get(id)!.condense }))
           composed = parts.reduce((text, part) => part.condense ? sanitizeDraftText(part.kept) : composeDraftVisibleContinuation(text, part.kept, algorithm), '')
           expect(args.slice(2, 4)).toEqual([hash(composed), algorithm])
           const replacedReplies = parts.flatMap(part => part.replaced ?? [])
@@ -1609,6 +1614,15 @@ ${heading}${sourced}`)
       return { ...f, run, shown, requests, replaced: () => replaced }
     }
 
+    it('短细纲里自己重写了一遍：写正文的请求只带重写后的一遍', async () => {
+      const marked = planningReplies.marked['short-outline'], [first, final] = marked.split('</think>') as [string, string]
+      const f = writing([{ after: opening }], { wordsTarget: 1000, shortOutline: marked })
+      await f.run()
+      const prompt = f.requests[0]!.messages.at(-1)!.content
+      expect(prompt).toContain(final.trim())
+      expect(prompt).not.toContain(first.trim().slice(-200))
+      expect(f.replaced()).toEqual([])
+    })
     it.each([undefined, '批次一'])('续写里的自言自语和先写的一遍不进草稿、不进后面的请求，也不触发压缩；批次：%s', async batchId => {
       expect(planning.length).toBeGreaterThan(3)
       const f = writing([{ after: opening }, { before: rewritten, after: final }], { batchId })
@@ -1647,19 +1661,21 @@ ${heading}${sourced}`)
       expect(f.shown.some(item => item.replaced.includes(rewritten.trim()))).toBe(true)
       expect(f.replaced()).toEqual(['先写的一遍。'])
     })
-    it.each(['断开', '取消'])('定稿写过 300 字后%s：没合进草稿的那份不再说已用重写后的文字，只留已确认的', async how => {
-      const breaks = (f: () => ReturnType<typeof writing>) => () => {
+    it.each(['断开', '抛错', '取消'])('定稿写过 300 字后%s：卡片留着没写完的这份，也留着它换掉的文字', async how => {
+      const broken = (f: () => ReturnType<typeof writing>): Reply => ({ before: rewritten, after: final, ...(how === '断开' ? { finish: 'error' } : { breaks: () => {
         if (how === '取消') f().context.cancelled = true
         return new Error('connection reset')
-      }
-      const first = writing([{ before: rewritten, after: final, breaks: breaks(() => first) }])
+      } }) })
+      const first = writing([broken(() => first), { after: opening }])
       await expect(first.run()).rejects.toThrow()
-      expect(first.shown.some(item => item.replaced.includes(rewritten.trim()))).toBe(true)
-      expect(first.replaced()).toEqual([])
-      const second = writing([{ before: '先写的一遍。', after: opening }, { before: rewritten, after: final, breaks: breaks(() => second) }])
+      expect(first.shown.at(-1)!.text).toContain(final.slice(0, 100))
+      expect(first.replaced()).toEqual([rewritten.trim()])
+      expect(first.requests).toHaveLength(1)
+      const second = writing([{ before: '先写的一遍。', after: opening }, broken(() => second), { after: opening }])
       await expect(second.run()).rejects.toThrow()
-      expect(second.shown.some(item => item.replaced.includes(rewritten.trim()))).toBe(true)
-      expect(second.replaced()).toEqual(['先写的一遍。'])
+      expect(second.shown.at(-1)!.text).toContain(final.slice(0, 100))
+      expect(second.replaced()).toEqual(['先写的一遍。', rewritten.trim()])
+      expect(second.requests).toHaveLength(2)
     })
     it('没采用的压缩稿不列出；采用的压缩稿和前面的一起列出', async () => {
       const long = '他沿着堤岸往灯塔走去，雨没有停。'.repeat(220)

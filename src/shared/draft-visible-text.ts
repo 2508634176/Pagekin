@@ -1,5 +1,7 @@
 import { countDraftUnits } from './draft-units'
+import { DRAFT_SHORT_OUTLINE_PURPOSE } from './draft-short-outline'
 import type { VisibleArtifact } from './generation-contract'
+import { parsePlotOutlinePurpose } from './plot-outline-contract'
 import { composeVisibleContinuation, VISIBLE_CONTINUATION_VERSION } from './visible-continuation'
 
 export const DRAFT_VISIBLE_TEXT_VERSION = 'draft-visible-v3' as const
@@ -8,8 +10,20 @@ export function isDraftVisibleTextVersion(value: unknown): value is DraftVisible
   return value === 'draft-visible-v1' || value === 'draft-visible-v2' || value === DRAFT_VISIBLE_TEXT_VERSION
 }
 export const DRAFT_CONDENSE_PURPOSE = 'chapter-draft-condense' as const
-export const SPLIT_REPLY_PURPOSES: readonly string[] = ['chapter-draft', 'chapter-draft-continuation', 'chapter-draft-no-progress-recovery', DRAFT_CONDENSE_PURPOSE,
-  'refine-draft', 'refine-from-review']
+const MIN_FINAL_UNITS: Readonly<Record<string, number>> = {
+  'chapter-draft': 300, 'chapter-draft-continuation': 300, 'chapter-draft-no-progress-recovery': 300, [DRAFT_CONDENSE_PURPOSE]: 300,
+  'refine-draft': 300, 'refine-from-review': 300, 'generate-core-seed': 300, 'generate-world-building': 300,
+  'generate-field-core-outline': 100, 'generate-field-world-setting': 100, 'generate-field-golden-finger': 100,
+  'generate-field-protagonist-profile': 100, 'generate-field-writing-style': 100, 'analyze-writing-style': 100,
+  'generate-plot-outline': 100, [DRAFT_SHORT_OUTLINE_PURPOSE]: 100,
+  'generate-field-global-guidance': 40, 'generate-field-global-guidance-replacement': 40, 'generate-global-guidance-replacement': 40,
+}
+function minFinalUnits(purpose: string): number | undefined {
+  return MIN_FINAL_UNITS[parsePlotOutlinePurpose(purpose) ? 'generate-plot-outline' : purpose]
+}
+export function splitsReply(purpose: string): boolean {
+  return minFinalUnits(purpose) !== undefined
+}
 
 type SplitReplyVersion = DraftVisibleTextVersion | typeof VISIBLE_CONTINUATION_VERSION
 const SPLITS_REPLY = {
@@ -18,12 +32,12 @@ const SPLITS_REPLY = {
   'draft-visible-v3': true,
   'visible-append-v1': true,
 } satisfies Record<SplitReplyVersion, boolean>
-const FINAL_MIN_UNITS = 300
-export function splitDraftReply({ text, finalStart }: Pick<VisibleArtifact, 'text' | 'finalStart'>,
-  version: SplitReplyVersion = DRAFT_VISIBLE_TEXT_VERSION): { kept: string; replaced?: string } {
-  if (!SPLITS_REPLY[version] || finalStart === undefined) return { kept: text }
+export function splitDraftReply({ text, finalStart }: Pick<VisibleArtifact, 'text' | 'finalStart'>, purpose: string,
+  version: SplitReplyVersion = VISIBLE_CONTINUATION_VERSION): { kept: string; replaced?: string } {
+  const minimum = minFinalUnits(purpose)
+  if (!SPLITS_REPLY[version] || finalStart === undefined || minimum === undefined) return { kept: text }
   const replaced = text.slice(0, finalStart).trim(), kept = text.slice(finalStart)
-  return replaced && countDraftUnits(kept) >= FINAL_MIN_UNITS ? { kept, replaced } : { kept: text }
+  return replaced && countDraftUnits(kept) >= minimum ? { kept, replaced } : { kept: text }
 }
 
 export function stripDraftThinkingTags(text: string): string {
