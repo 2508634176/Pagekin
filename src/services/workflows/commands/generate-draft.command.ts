@@ -1026,7 +1026,12 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           acknowledgedPreview = recovery?.composition?.text ?? ''
           acknowledgedReplaced = recovery?.composition?.replacedReplies ?? []
           const acknowledge = async (outcome: GenerationOutcome, text: string) => {
-            if (!mainOwned || !text || !['stop', 'length'].includes(outcome.finishReason)) return
+            if (!mainOwned || !text) return
+            if (!['stop', 'length'].includes(outcome.finishReason)) {
+              const { replaced } = splitDraftReply({ text: outcome.content, finalStart: outcome.receipt.visibleArtifact.finalStart }, 'chapter-draft', compositionVersion)
+              if (replaced) acknowledgedReplaced = [...acknowledgedReplaced, replaced]
+              return
+            }
             const handle = context.mainGenerationRunHandle
             const artifact = outcome.receipt.visibleArtifact
             if (!handle) throw new Error('GENERATION_COMPOSITION_ARTIFACT_REQUIRED')

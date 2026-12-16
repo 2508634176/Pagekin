@@ -202,7 +202,7 @@ export const THINKTAIL_SCENARIOS = {
     await note(page).waitFor({ state: 'visible', timeout: 60_000 })
     reply.resume(1)
     await runSheet.lastRun(page).and(page.locator('[data-state="failed"]')).waitFor({ state: 'visible', timeout: 90_000 })
-    assert.equal(await note(page).count(), 0, '没合进草稿的那份不再说已用重写后的文字')
+    assert.equal(await note(page).count(), 1, '断开后卡片留着重写后的文字，那一行也留着')
     const card = runSheet.recovery(page)
     const recovered = async () => {
       await card.waitFor({ state: 'visible' })
