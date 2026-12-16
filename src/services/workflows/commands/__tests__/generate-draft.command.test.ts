@@ -1647,7 +1647,7 @@ ${heading}${sourced}`)
       expect(f.shown.some(item => item.replaced.includes(rewritten.trim()))).toBe(true)
       expect(f.replaced()).toEqual(['先写的一遍。'])
     })
-    it.each(['断开', '取消'])('定稿写过 300 字后%s：没合进草稿的那份不再说已用定稿，只留已确认的', async how => {
+    it.each(['断开', '取消'])('定稿写过 300 字后%s：没合进草稿的那份不再说已用重写后的文字，只留已确认的', async how => {
       const breaks = (f: () => ReturnType<typeof writing>) => () => {
         if (how === '取消') f().context.cancelled = true
         return new Error('connection reset')
