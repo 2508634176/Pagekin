@@ -194,6 +194,15 @@ describe('设定、架构、文风：模型在一次回复里自己重写了一�
     expect(resumed.replaced).toEqual([FIRST.trim()])
   })
 
+  it('世界观续跑又没写出来：说明行仍只列一份', async () => {
+    const p = project({ premise: PREMISE })
+    const first = await p.run(new GenerateWorldBuildingCommand(p.snapshot), { text: `${FIRST}</think>${LONG}`, finishReason: 'length' }, '')
+    p.restart()
+    const resumed = await p.run(new GenerateWorldBuildingCommand(p.snapshot, undefined, { resumeWorldBuilding: true, resumeHandle: first.context.mainGenerationRunHandle }), '')
+    expect(resumed.failure).toBeDefined()
+    expect(resumed.replaced).toEqual([FIRST.trim()])
+  })
+
   it('大纲各章都写完，保存时失败：重开后接着保存，不再请求，换掉的那一遍仍列出', async () => {
     const p = project({ premise: PREMISE, worldbuilding: LONG })
     p.failSynopsisSave(true)

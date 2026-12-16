@@ -59,7 +59,6 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
   private openedHandle?: MainGenerationRunHandle
   protected recovery?: ReviewRevisionRecovery
   private knowledgeSnapshot?: GenerationKnowledgeSnapshotV2
-  private writtenToEnd = false
 
   constructor(
     protected readonly operation: ReviewRevisionOperation,
@@ -71,11 +70,9 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
   ) { super(dependencies) }
 
   async execute(params: CommandExecuteParams): Promise<string> {
-    this.writtenToEnd = false
     try {
       return await (this.operation === 'review-chapter' ? this.executePrepared(params) : this.showingReplacedReplies(params, this.operation, shown => this.executePrepared(shown)))
     } catch (error) {
-      params.callbacks.setReplacedReplies?.(this.writtenToEnd ? [] : this.replacedReplies)
       if (error instanceof Error && (['SOURCE_DRAFT_CHANGED', 'GENERATION_SOURCE_CHANGED', 'GENERATION_REVIEW_SOURCE_CHANGED'].some(code => error.message.includes(code))
         || 'code' in error && ['SOURCE_DRAFT_CHANGED', 'GENERATION_SOURCE_CHANGED', 'GENERATION_REVIEW_SOURCE_CHANGED'].includes(String(error.code)))) {
         throwIfSourceDraftChanged({ errorCode: 'SOURCE_DRAFT_CHANGED' }, workflowUiLocale(params.context), this.operation === 'review-chapter' ? 'review' : 'refine')
@@ -127,9 +124,10 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
     if (recoveryHandle) {
       this.recovery = await ipc.invokeWithProjectSession(session, 'review-revision:read-recovery', { handle: recoveryHandle })
       if (this.recovery.context.operation !== this.operation) throw new Error('GENERATION_REVIEW_REVISION_OPERATION_MISMATCH')
-      this.replacedReplies = this.recovery.composition?.replacedReplies ?? []
-      this.writtenToEnd = this.recovery.lastCompositionFinishReason === 'stop'
-      if (this.recovery.saved) return this.openReceipt(this.recovery.saved, this.recovery.context, params)
+      if (this.recovery.saved) {
+        this.replacedReplies = this.recovery.composition?.replacedReplies ?? []
+        return this.openReceipt(this.recovery.saved, this.recovery.context, params)
+      }
       if (this.recovery.sourceStatus !== 'current') throw new Error('SOURCE_DRAFT_CHANGED')
       if (!this.recovery.canResume) throw new Error('GENERATION_REVIEW_RECOVERY_COPY_ONLY')
       if (!this.recovery.contextId || !this.recovery.materials) throw new Error('SOURCE_DRAFT_CHANGED')
@@ -247,6 +245,7 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
     taskPrompt: string, systemPrompt: string): Promise<ReviewRevisionCommitReceipt> {
     const frozen = prepared.materials
     let composition = this.recovery?.composition
+    this.replacedReplies = composition?.replacedReplies ?? []
     if (!composition || this.recovery?.lastCompositionFinishReason !== 'stop') {
       const priorAttempts = this.recovery?.attemptedPurposes.filter(purpose => purpose === this.operation || purpose.startsWith(`${this.operation}-`)).length ?? 0
       const remainingRequests = 4 - priorAttempts
@@ -257,10 +256,7 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
         llmOptions: { purpose: this.operation, reasoningStage: 'review', writingSkillStage: 'refinement' },
         seedText: composition?.text,
         maxContinuations: composition?.text ? remainingRequests : remainingRequests - 1,
-        onComposed: (receipt, finishReason) => {
-          this.replacedReplies = receipt.replacedReplies ?? []
-          this.writtenToEnd = finishReason === 'stop'
-        },
+        onComposed: receipt => { this.replacedReplies = receipt.replacedReplies ?? [] },
       })
       composition = (await this.readMainVisibleComposition()) ?? undefined
     } else this.reportKnowledgeUse(params, this.recovery.knowledgeUse)

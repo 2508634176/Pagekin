@@ -353,7 +353,7 @@ export abstract class BaseWorkflowCommand<TResult = string> {
       sourceText?: string
       maxContinuations: number
       onPartialAvailable?: (mergedText: string) => void
-      onComposed?: (receipt: VisibleCompositionReceipt, finishReason: LLMFinishReason) => void
+      onComposed?: (receipt: VisibleCompositionReceipt) => void
       taskLabel?: string
     },
   ): Promise<string> {
@@ -376,7 +376,7 @@ export abstract class BaseWorkflowCommand<TResult = string> {
       const receipt = await ipc.invokeWithProjectSession(options.context.projectSession, 'generation:compose-visible', handle, [...artifactIds, artifact.artifactId], hash)
       if (receipt.text !== next || receipt.textHash !== hash) throw new Error('GENERATION_COMPOSITION_RECEIPT_MISMATCH')
       artifactIds.push(artifact.artifactId); composedText = receipt.text
-      options.onComposed?.(receipt, completion.finishReason)
+      options.onComposed?.(receipt)
     }
     let continuationCount = 0
     let initial: { content: string; finishReason: LLMFinishReason }

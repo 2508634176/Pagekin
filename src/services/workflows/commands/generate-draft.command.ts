@@ -1228,8 +1228,8 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           const closing = runtime
           await ignoreFailure('draft generation runtime close failed', () => closing.close())
         }
-        showReplaced(acknowledgedReplaced)
       }
+      showReplaced(acknowledgedReplaced)
       this.assertNotCancelled(context)
       if (!alreadySaved) {
         const units = countDraftUnits(cleanDraftText)

@@ -1341,24 +1341,26 @@ describe('修稿停下之后再点一次（#1300）', () => {
     })
 
     const unlike = Array.from({ length: 12 }, (_, index) => `第${index + 1}级台阶上积着水，灯火照亮了石阶的边沿，她扶着墙慢慢往下走。`).join('')
-    it.each([['太短', unlike, '修稿比原稿短太多'], ['有大段重复', `${unlike}\n\n${unlike}\n\n${unlike}`, '明显重复段落']])('重写后的一稿%s、没存下来：不说已用重写后的文字', async (_why, second, message) => {
+    it.each([['太短', unlike, '修稿比原稿短太多'], ['有大段重复', `${unlike}\n\n${unlike}\n\n${unlike}`, '明显重复段落']])('重写后的一稿%s、没存下来：卡片留着这一稿，也留着被换掉的文字', async (_why, second, message) => {
       const s = await reviewed({ source: rewrites.sources['rd-long'], words: 2000, provider: true })
       const run = s.refine([answer(`${first}</think>${second}`)])
       expect(await run.done).toMatchObject({ error: expect.stringContaining(message) })
       expect(pending(s)).toEqual([])
-      expect(run.callbacks.setReplacedReplies.mock.calls).toContainEqual([[first.trim()]])
-      expect(reports(run.callbacks)).toEqual([])
+      expect(run.callbacks.replaceText.mock.lastCall![0].trim()).toBe(second)
+      expect(reports(run.callbacks)).toEqual([first.trim()])
     })
 
-    it('写完了却没保存上，恢复后再存还是失败：两次都不说已用重写后的文字', async () => {
+    it('写完了却没保存上，恢复后再存还是失败：两次卡片都留着重写后的文字和被换掉的文字', async () => {
       const s = await reviewed({ provider: true })
       s.f.db.exec("CREATE TRIGGER refuse_revision BEFORE INSERT ON revisions BEGIN SELECT RAISE(ABORT, 'disk full'); END")
       const run = s.refine([answer(`${first}</think>${rewritten}`)])
       expect(await run.done).toHaveProperty('error')
-      expect(reports(run.callbacks)).toEqual([])
+      expect(run.callbacks.replaceText.mock.lastCall![0].trim()).toBe(rewritten)
+      expect(reports(run.callbacks)).toEqual([first.trim()])
       const again = s.refine([], run.context.mainGenerationRunHandle)
       expect(await again.done).toMatchObject({ error: expect.any(String), requests: 0 })
-      expect(reports(again.callbacks)).toEqual([])
+      expect(again.callbacks.replaceText.mock.lastCall![0].trim()).toBe(rewritten)
+      expect(reports(again.callbacks)).toEqual([first.trim()])
       s.f.db.exec('DROP TRIGGER refuse_revision')
       const saved = s.refine([], run.context.mainGenerationRunHandle)
       expect(await saved.done).toMatchObject({ text: rewritten, requests: 0 })
@@ -1375,7 +1377,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
       expect(reports(rest.callbacks)).toEqual([first.trim()])
     })
 
-    it('续写又先写了一遍，断在重写后的一稿中途：作废的那份退掉，只留已存进修稿的', async () => {
+    it('续写又先写了一遍，断在重写后的一稿中途：卡片留着没写完的这一稿，两份被换掉的文字都留着', async () => {
       const s = await reviewed()
       const marked = (final: string, cut: boolean): Dispatch => async (_request, options) => {
         options.onVisible({ kind: 'delta', text: first }); options.onFinalStart!(first.length)
@@ -1386,14 +1388,14 @@ describe('修稿停下之后再点一次（#1300）', () => {
       const run = s.revise([marked(rewritten, false), marked(rewritten.repeat(15), true)])
       expect(await run.done).toHaveProperty('error')
       expect(new Set(run.callbacks.replaceText.mock.calls.map(([text]) => text)).size).toBeGreaterThan(3)
-      expect(run.callbacks.setReplacedReplies.mock.calls).toContainEqual([[first.trim(), first.trim()]])
-      expect(reports(run.callbacks)).toEqual([first.trim()])
+      expect(run.callbacks.replaceText.mock.lastCall![0]).toContain(rewritten.repeat(2))
+      expect(reports(run.callbacks)).toEqual([first.trim(), first.trim()])
     })
 
     it('升级前写到一半的修稿没有记下起点：旧的那段一字不变，升级后接着写，新的一段才只取重写后的', async () => {
       const s = await reviewed(), old = `${first}${rewritten}`.trim(), next = '她把门推开，海风灌进塔里。'.repeat(30)
       const half = s.revise([answer(old, 'length'), crash]); await half.done
-      expect(reports(half.callbacks)).toEqual([])
+      expect(reports(half.callbacks)).toBeUndefined()
       const handle = half.context.mainGenerationRunHandle!
       s.restart()
       expect(s.owner.readVisibleComposition(handle)).toMatchObject({ algorithm: 'visible-append-v1', text: old })
