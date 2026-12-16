@@ -110,7 +110,7 @@ export async function rebuildEmbeddings(request: EmbeddingRebuildRequest, job: K
 
     const embeddedIds = new Set(waiting.map(({ id }) => id))
     const todo = round.missing.filter(id => !embeddedIds.has(id))
-    const batchSize = embeddingBatchSize(protocol, currentModel().embeddingOptions?.batchSize)
+    const batchSize = embeddingBatchSize(currentModel().embeddingOptions?.batchSize)
     const nextBatch = chunkTextsInTurn(projectPath, todo, batchSize)
     const work = async () => {
       for (let chunks = await nextBatch(); chunks.length > 0; chunks = await nextBatch()) {

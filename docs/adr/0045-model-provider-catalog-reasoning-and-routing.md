@@ -31,6 +31,7 @@
 - `EmbeddingModel`：知识库调用检索模型所需的字段。provider 和 baseUrl 一起决定是否需要 Key，见 hasRequiredApiKey。
 - `LOW_VRAM_EMBEDDING_OPTIONS`：适合低显存本地 OpenAI 兼容 Embedding 服务的保守起点。
 - `normalizeEmbeddingOptions`：将历史配置和手动编辑收敛为 API 可安全执行的范围。
+- `embeddingBatchSize`：没存批量的旧配置一律每批 50 段，和设置页显示的一致。Gemini 原来按 100，是开源首个提交带来的，没有留下理由。
 
 ### `src/shared/ipc-channels.ts`
 
@@ -228,7 +229,7 @@
 - `anthropicTokenUsage`：输出栏已含思考块，总量按输入与输出之和回填。
 - `toAnthropicTurns`：Anthropic Messages 要求 user/assistant 交替出现；相邻同角色的消息按段落合并， system 消息抽出来走顶层 system 字段。空消息一律丢弃，端点不接受空 content。
 - 剥离网关在正文里内联输出的 <think> 段，与 OpenAI 兼容协议保持一致。
-- x-api-key 是 Anthropic Messages 的标准鉴权头；同时带 Bearer 以兼容 只认 Authorization 的 Anthropic 兼容网关，两者都取同一把 Key。 跨源重定向只剥掉 Authorization、不剥 x-api-key，所以两处请求都带 redirect: 'error'。
+- x-api-key 是 Anthropic Messages 的标准鉴权头；同时带 Bearer 以兼容 只认 Authorization 的 Anthropic 兼容网关，两者都取同一把 Key。
 - `max_tokens`：Anthropic 要求 max_tokens 必填，且不接受 0。
 - Anthropic Messages 没有 response_format 等价参数；JSON 输出依赖提示词约束。
 - `reasoningTokens`：Anthropic 不单列思考 token；output_tokens 已含思考块。
@@ -248,6 +249,11 @@
 - `CLAUDE_NO_SAMPLING_MODEL_PREFIXES`：这些模型对非默认 temperature/top_p/top_k 回 400（官方 Thinking 文档「Sampling parameters」一节）。
 - `resolveGenerationParameters`：只有模型档案能提供采样温度，工作流调用方只选功能和输出预算。（原文：Resolves the effective provider request parameters from one model profile. Model-profile temperature is the only user-visible sampling input; callers may select workflow features and output budget but cannot override it.）
 - Anthropic Messages 的 temperature 文档范围是 0–1，设置页允许到 2。
+
+### `electron/llm/model-fetch.ts`
+
+- `modelFetch`：生成和检索请求都不跟随跳转（#1340）。跳转后的主机作者没有确认过，正文、资料和 Key 都不能跟过去；跨源跳转只剥掉 Authorization，不剥 x-api-key 和正文。只在这里写一次 `redirect: 'error'`，参数类型不收 redirect，新接口漏不掉。重排（`electron/rerank.ts`）和取模型列表（`model-discovery-service.ts`）不经过它，各自带 `redirect: 'error'`。
+- 代价：同一主机内的 307、308 原来能用，现在要作者改成最终地址。
 
 ### `electron/llm/openai-provider.ts`
 

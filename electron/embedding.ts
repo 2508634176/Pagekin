@@ -309,7 +309,7 @@ export async function generateEmbeddings(
   const smokeEmbeddings = releaseSmokeEmbeddings(texts, model)
   if (smokeEmbeddings) return smokeEmbeddings
 
-  const batchSize = embeddingBatchSize(protocol, configuredBatchSize)
+  const batchSize = embeddingBatchSize(configuredBatchSize)
   const results: number[][] = []
 
   for (let i = 0; i < texts.length; i += batchSize) {

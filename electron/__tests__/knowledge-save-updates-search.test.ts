@@ -323,7 +323,7 @@ describe('排队等着补的时候情况变了', () => {
 
     await fillDocumentVectors(docId, projectPath, 'gemini', gemini)
 
-    expect(sent).toEqual([100])
+    expect(sent).toEqual([50])
   })
 
   it('作者又把文字清空，删掉的文字不再发出去', async () => {

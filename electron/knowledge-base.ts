@@ -316,7 +316,7 @@ export async function fillDocumentVectors(
     const { space, ids } = missing
     while (ids.length > 0) {
       const batch = await withImportGate(projectPath, active, () =>
-        documentChunksToFill(projectPath, docId, embeddingSpace, ids.splice(0, embeddingBatchSize(protocol, currentModel().embeddingOptions?.batchSize))))
+        documentChunksToFill(projectPath, docId, embeddingSpace, ids.splice(0, embeddingBatchSize(currentModel().embeddingOptions?.batchSize))))
       if (batch.length === 0) return
       const texts = batch.map(({ text }) => text)
       const current = currentModel()
