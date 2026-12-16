@@ -48,11 +48,12 @@ export default function RunCapsule() {
   }
 
   if (rebuild && runs.length === 0) {
+    const label = text('重建检索', 'Rebuilding search', '検索を再構築中')
     const outlook = rebuildOutlook(rebuild, text, interfaceLocale)
     return (
-      <button type="button" className="stage-capsule" data-kind="rebuild" aria-expanded={sheetOpen} onClick={() => toggle()}>
+      <button type="button" className="stage-capsule" data-kind="rebuild" title={label} aria-expanded={sheetOpen} onClick={() => toggle()}>
         <ProgressRing size={18} stroke={2} ratio={rebuild.total ? rebuild.done / rebuild.total : 0} />
-        <span className="stage-capsule-label">{text('重建检索', 'Rebuilding search', '検索を再構築中')}</span>
+        <span className="stage-capsule-label">{label}</span>
         <b className="stage-capsule-value">{rebuildDone(rebuild, text, interfaceLocale)}</b>
         {outlook && <span className="stage-capsule-wait">{outlook}</span>}
       </button>

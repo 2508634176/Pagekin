@@ -13,7 +13,13 @@ import type { KnowledgeRebuildUpdate } from '../../src/shared/ipc-channels'
 import { closeProjectDatabase } from '../database'
 import { backfillVectors, clearKnowledgeBase, getVectorlessCount, searchKnowledge } from '../knowledge-base'
 import { onKnowledgeRebuildProgress, runKnowledgeRebuild, stopKnowledgeRebuild } from '../services/knowledge-rebuild'
-import { addChunks, closeConnection, getConnection, getEmbeddingSpaces, removeDocument } from '../vector-store'
+import { addChunks, closeConnection, getConnection, getDocumentIntegrity, getEmbeddingSpaces, removeDocument } from '../vector-store'
+
+const pauses = vi.hoisted((): number[] => [])
+vi.mock('node:timers/promises', async original => {
+  const real = await original<typeof import('node:timers/promises')>()
+  return { ...real, setTimeout: (ms: number, value: unknown, options: object) => { pauses.push(ms); return real.setTimeout(ms > 60_000 ? 0 : ms, value, options) } }
+})
 
 const OLD = { provider: 'openai', baseUrl: 'https://embedding.example/v1', apiKey: 'old-key', modelName: 'model-old', embeddingOptions: { chunkSize: 500, chunkOverlap: 50, batchSize: 2 } }
 const NEW = { ...OLD, apiKey: 'new-key', modelName: 'model-new' }
@@ -47,6 +53,7 @@ beforeEach(() => {
   projectPath = fs.mkdtempSync(path.resolve('.runtime/.cache/kb-rebuild-'))
   openCanonicalProjectFixture(projectPath)
   requests = []
+  pauses.length = 0
   respond = ({ texts }) => answer(texts)
   vi.spyOn(console, 'error').mockImplementation(() => {})
   vi.spyOn(console, 'warn').mockImplementation(() => {})
@@ -148,15 +155,58 @@ describe('重建途中断开，已算好的不白做', () => {
     }
   }, 90_000)
 
+  const registryFile = () => path.join(projectPath, '.ai-novel', 'embedding-spaces.json')
+  const addUnborn = (...tables: Array<[generation: number, tableName: string]>) => {
+    const registry = JSON.parse(fs.readFileSync(registryFile(), 'utf8'))
+    const unborn = tables.map(([generation, tableName]) => ({ ...registry.spaces[0], modelFingerprint: 'openai|https://embedding.example/v1|model-new', generation, tableName, status: 'building' }))
+    fs.writeFileSync(registryFile(), JSON.stringify({ ...registry, spaces: [...registry.spaces, ...unborn] }))
+  }
+  const halfMadeTable = () => {
+    addUnborn([2, 'chunks__space_2'])
+    const directory = path.join(projectPath, '.ai-novel', 'lancedb', 'chunks__space_2.lance')
+    fs.mkdirSync(path.join(directory, '_versions'), { recursive: true })
+    return directory
+  }
+
   it('建表途中被结束，留下的空目录不挡住下一次', async () => {
     await library(2)
-    const file = path.join(projectPath, '.ai-novel', 'embedding-spaces.json')
-    const registry = JSON.parse(fs.readFileSync(file, 'utf8'))
-    fs.writeFileSync(file, JSON.stringify({ ...registry, spaces: [...registry.spaces, { ...registry.spaces[0], modelFingerprint: 'openai|https://embedding.example/v1|model-new', generation: 2, tableName: 'chunks__space_2', status: 'building' }] }))
-    fs.mkdirSync(path.join(projectPath, '.ai-novel', 'lancedb', 'chunks__space_2.lance', 'data'), { recursive: true })
+    const directory = halfMadeTable()
 
     expect(await missing()).toBe(2)
+    expect(fs.existsSync(directory)).toBe(false)
     expect(await rebuild()).toEqual({ success: true, processed: 2, failed: 0 })
+  })
+
+  it('建表途中被结束，重新打开后第一次就能删掉资料', async () => {
+    await library(2)
+    halfMadeTable()
+
+    expect(await removeDocument(projectPath, 'old')).toBe(true)
+  })
+
+  it('建表途中被结束，重新打开后仍能核对资料是否完整', async () => {
+    await library(2)
+    halfMadeTable()
+
+    expect(await getDocumentIntegrity(projectPath, 'old')).toMatchObject({ complete: true })
+  })
+
+  it('清单里的表名不是本软件起的，或还有别的登记在用，只去掉登记，不动磁盘', async () => {
+    await library(2)
+    const { spaces: [{ generation, tableName }] } = await getEmbeddingSpaces(projectPath)
+    const lancedb = path.join(projectPath, '.ai-novel', 'lancedb')
+    const strangers = ['稿件备份', '../稿件备份', 'chunks__space_7/../../稿件备份']
+    const kept = [...strangers.map(name => path.join(lancedb, `${name}.lance`, '原稿.txt')), path.join(lancedb, `${tableName}.lance`, '原稿.txt')]
+    for (const file of kept) {
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, '第一章')
+    }
+    fs.rmSync(path.join(lancedb, `${tableName}.lance`, '_versions'), { recursive: true })
+    closeConnection(projectPath)
+    addUnborn(...strangers.map((name, index): [number, string] => [index + 7, name]), [generation, tableName])
+
+    expect(await spaces()).toEqual([['model-old', 'active']])
+    for (const file of kept) expect(fs.readFileSync(file, 'utf8')).toBe('第一章')
   })
 })
 
@@ -217,6 +267,22 @@ describe('撞上限额', () => {
     expect(await running).toEqual({ success: true, stopped: true, processed: 1, failed: 5 })
   })
 
+  it('服务说要等两分钟，就等满两分钟再问', async () => {
+    await library(3)
+    respond = ({ texts }, turn) => turn === 2 ? limited({ 'retry-after': '120' }) : answer(texts)
+
+    expect(await rebuild()).toEqual({ success: true, processed: 3, failed: 0 })
+    expect(pauses).toEqual([120_000])
+  })
+
+  it('服务说要等的时间超过 10 分钟，立刻停下说明，不再去问', async () => {
+    await library(3)
+    respond = ({ texts }, turn) => turn === 1 ? answer(texts) : limited({ 'retry-after': '3600' })
+
+    expect(await rebuild()).toMatchObject({ success: false, processed: 1, failed: 2, error: 'EMBEDDING_RATE_LIMITED' })
+    expect(requests).toHaveLength(2)
+  })
+
   it('等了 10 分钟一段都没进，就停下说明', async () => {
     await library(4)
     const now = performance.now.bind(performance)
@@ -263,6 +329,30 @@ describe('停止与继续', () => {
     expect(await rebuild()).toEqual({ success: true, processed: left, failed: 0 })
     expect(asked()).toHaveLength(left)
     expect(await spaces()).toEqual([['model-old', 'inactive'], ['model-new', 'active']])
+  })
+
+  it('换回原来的模型检查一次，停下的那份照样留着，再换过去只补剩下的', async () => {
+    const left = await stoppedHalfway()
+
+    expect(await rebuild(OLD)).toEqual({ success: true, processed: 0, failed: 0 })
+    expect(await spaces()).toEqual([['model-old', 'active'], ['model-new', 'building']])
+    requests = []
+    expect(await rebuild()).toEqual({ success: true, processed: left, failed: 0 })
+    expect(asked()).toHaveLength(left)
+  })
+
+  it('用着的索引补到一半停下，资料仍算完整，再导入不会删掉重写', async () => {
+    await library(2)
+    await write('plain', Array.from({ length: 12 }, (_, index) => passage(index + 20)))
+    respond = ({ texts }, turn) => turn <= 3 ? answer(texts) : never()
+    const running = rebuild(OLD)
+    await eventually(() => { expect(requests).toHaveLength(7) })
+    await stopKnowledgeRebuild(projectPath)
+    expect(await running).toMatchObject({ stopped: true, processed: 5 })
+
+    const integrity = await getDocumentIntegrity(projectPath, 'plain')
+    expect(integrity?.embeddingGenerations).toMatchObject([{ status: 'active', chunkCount: 5, complete: true }])
+    expect(integrity?.complete).toBe(true)
   })
 
   it('停下期间删掉一份、改掉一份资料，继续时只补现在还在的段', async () => {
@@ -409,6 +499,20 @@ describe('途中又换了检索模型', () => {
     expect(await spaces()).toEqual([['model-old', 'inactive'], ['model-other', 'active']])
   })
 
+  it('调小每批段数后又换了地址，拆开的后半批也不再发给旧地址', async () => {
+    await library(20)
+    let current = NEW
+    let sentToOld: number | undefined
+    respond = ({ texts }, turn) => {
+      if (turn === 2) current = { ...NEW, embeddingOptions: { ...NEW.embeddingOptions, batchSize: 1 } }
+      if (turn === 5) { current = OTHER; sentToOld = requests.length }
+      return answer(texts)
+    }
+
+    expect(await rebuild(NEW, () => ({ protocol: 'openai', model: current }))).toMatchObject({ success: false, error: 'EMBEDDING_SPACE_CHANGED' })
+    expect(requests).toHaveLength(sentToOld!)
+  })
+
   it('同一个模型换了 Key，后面的请求用新 Key', async () => {
     await library(20)
     let apiKey = 'new-key'
@@ -437,6 +541,15 @@ it('短暂断线自动重试，一开始就连不上则立刻说明', async () =
     return answer(texts)
   }
   expect(await rebuild()).toEqual({ success: true, processed: 6, failed: 0 })
+})
+
+it('第一次请求就被拒，不给很早的旧库补写清单', async () => {
+  const db = await getConnection(projectPath)
+  await db.createTable('chunks', [{ id: 'legacy', docId: 'legacy', fileName: 'legacy.txt', text: passage(0), vector: vectorOf(passage(0)), chunkIndex: 0, totalChunks: 1, importedAt: '2026-01-01T00:00:00.000Z' }])
+  respond = () => new Response('{"message":"invalid api key"}', { status: 401 })
+
+  expect(await rebuild()).toMatchObject({ success: false, error: 'EMBEDDING_KEY_REJECTED' })
+  expect(fs.existsSync(path.join(projectPath, '.ai-novel', 'embedding-spaces.json'))).toBe(false)
 })
 
 it('满 15 秒并存下几段之后才给剩余时间', async () => {

@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { AppErrorCode, KnowledgeRebuildProgress, KnowledgeRebuildUpdate } from '../../src/shared/ipc-channels'
+import type { WireFailure } from '../../src/shared/failure'
 import { projectPathKey } from '../../src/shared/project-session-context'
 
 const QUIET_MS = 1_000
@@ -14,6 +15,7 @@ export interface KnowledgeRebuildResult {
   stopped?: true
   error?: string
   errorCode?: AppErrorCode
+  failure?: WireFailure
 }
 
 const jobs = new Map<string, KnowledgeRebuildJob>()

@@ -46,19 +46,18 @@ function seed(context, locale = 'zh-CN') {
 }
 
 function servePassages(fake, delayMs) {
-  const served = { delayMs, limited: false, passages: 0, refused: 0 }
+  const served = { delayMs, limited: false, passages: 0 }
   fake.setScenarioRequestHandler((request, response) => {
     if (request.url !== '/v1/embeddings') return false
     if (request.headers.authorization !== `Bearer ${FAKE_MODEL.apiKey}`) return false
     void (async () => {
       const { input } = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString('utf8'))
       if (served.limited) {
-        served.refused += 1
         response.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '2' }).end('{"message":"TPM limit reached"}')
         return
       }
-      await new Promise(resolve => setTimeout(resolve, served.delayMs))
       served.passages += input.length
+      await new Promise(resolve => setTimeout(resolve, served.delayMs))
       response.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ data: input.map((_, index) => ({ index, embedding: [0.3, 0.2, 0.1, 0.4] })) }))
     })()
     return true
@@ -144,7 +143,7 @@ const shown = locale => ({ model: true, setup: context => seed(context, locale),
   await index.getByRole('button', { name: copy.resume }).waitFor({ state: 'visible' })
   const unfinished = await index.innerText()
   await shoot(`${name}-resume`)
-  const done = Number(unfinished.match(copy.unfinished)[1])
+  const done = Number(unfinished.match(copy.unfinished)?.[1])
   Object.assign(served, { limited: false, delayMs: 0, passages: 0 })
   await index.getByRole('button', { name: copy.resume }).click()
   await index.getByRole('button', { name: copy.start }).waitFor({ state: 'visible', timeout: 30_000 })

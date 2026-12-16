@@ -348,7 +348,7 @@ describe('知识库向量维度', () => {
     await expect(getDocumentIntegrity(projectPath, 'postcondition-document')).resolves.toBeNull()
   })
 
-  it('任一非活跃 embedding generation 存在缺块时仍判定文档不完整', async () => {
+  it('非活跃代只补到一半时，已有的段对得上就算完整；对不上的仍判定不完整', async () => {
     const projectPath = fs.mkdtempSync(path.join(path.resolve('.runtime/.cache'), 'ai-novel-vector-all-generations-'))
     projects.push(projectPath)
     prepareCanonicalStorageFixture(projectPath)
@@ -373,6 +373,11 @@ describe('知识库向量维度', () => {
     const inactiveRows = await inactiveTable.query()
       .filter("`docId` = 'multi-generation-document'").toArray()
     await inactiveTable.delete(`id = '${String((inactiveRows[1] as { id: unknown }).id)}'`)
+    await expect(getDocumentIntegrity(projectPath, 'multi-generation-document')).resolves.toMatchObject({
+      complete: true,
+      embeddingGenerations: expect.arrayContaining([expect.objectContaining({ generation: inactive.generation, chunkCount: 1, complete: true })]),
+    })
+    await inactiveTable.update({ where: `id = '${String((inactiveRows[0] as { id: unknown }).id)}'`, values: { text: 'changed' } })
 
     await expect(getDocumentIntegrity(projectPath, 'multi-generation-document')).resolves.toMatchObject({
       complete: false,

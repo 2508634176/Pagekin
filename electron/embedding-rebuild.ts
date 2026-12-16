@@ -19,7 +19,6 @@ const REQUESTS_AT_ONCE = 4
 const WRITE_AT_CHUNKS = 500
 const WRITE_WITHIN_MS = 5_000
 const LIMIT_PAUSE_MS = 15_000
-const LONGEST_PAUSE_MS = 60_000
 const GIVE_UP_AFTER_MS = 10 * 60_000
 const HICCUP_RETRIES = 3
 
@@ -47,9 +46,11 @@ function untilAnswered<T>(job: KnowledgeRebuildJob, signal: AbortSignal, request
       } catch (error) {
         signal.throwIfAborted()
         const limited = error instanceof EmbeddingRequestError && error.refusal === 'EMBEDDING_RATE_LIMITED'
-        if (limited && performance.now() - job.lastStoredAt < GIVE_UP_AFTER_MS) {
+        if (limited) {
           await beforePause()
-          await waitForLimit(Math.min(LONGEST_PAUSE_MS, error.retryAfterMs ?? Math.min(LIMIT_PAUSE_MS, backoff(limits++))), signal)
+          const pause = error.retryAfterMs ?? Math.min(LIMIT_PAUSE_MS, backoff(limits++))
+          if (performance.now() - job.lastStoredAt + pause > GIVE_UP_AFTER_MS) throw error
+          await waitForLimit(pause, signal)
         } else if (job.stored > 0 && hiccups < HICCUP_RETRIES && isHiccup(error)) {
           await beforePause()
           await delay(backoff(hiccups++), undefined, { signal })
@@ -64,7 +65,7 @@ export async function rebuildEmbeddings(request: EmbeddingRebuildRequest, job: K
   const embed = async (texts: string[], signal: AbortSignal, beforePause: () => Promise<void>, dimension?: number) => {
     const vectors = await untilAnswered(job, signal, () => {
       const model = currentModel()
-      return generateEmbeddings(texts, protocol, model, model.embeddingOptions?.batchSize, undefined, signal)
+      return generateEmbeddings(texts, protocol, model, model.embeddingOptions?.batchSize, currentModel, signal)
     }, beforePause)
     return usableVectors(texts, vectors, dimension)
   }
