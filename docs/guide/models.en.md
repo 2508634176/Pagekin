@@ -46,7 +46,7 @@ Settings include presets for these providers:
 You don't need to choose a protocol. If you already set up Go under "Custom", with either the old `zen/go` address or the new one, keep it as it is.
 
 - A model list does not prove the key can write, because an ended subscription still returns one. Go by the connection test.
-- If the test says the subscription has ended or the model is not enabled, fix it in the OpenCode console.
+- If the test says the subscription has ended or the console does not allow the model, fix it in the OpenCode console. Some models need Global selected under Regions in Settings › Privacy there.
 - OpenCode says models with "Contributor" in the name use your requests for training. Don't enable them if you don't want your manuscript used that way.
 
 ### If you go online through a proxy app

@@ -255,12 +255,6 @@
 - `modelFetch`：生成和检索请求都不跟随跳转（#1340）。跳转后的主机作者没有确认过，正文、资料和 Key 都不能跟过去；跨源跳转只剥掉 Authorization，不剥 x-api-key 和正文。只在这里写一次 `redirect: 'error'`，参数类型不收 redirect，新接口漏不掉。重排（`electron/rerank.ts`）和取模型列表（`model-discovery-service.ts`）不经过它，各自带 `redirect: 'error'`。
 - 代价：同一主机内的 307、308 原来能用，现在要作者改成最终地址。
 
-### `electron/llm/opencode-go.ts`
-
-- 认 OpenCode Go 的地址只在这里写一次（#1275）：`https://opencode.ai` 下的 `/inference/go`（现用）和 `/zen/go`（旧址）。按地址认，不按服务商认，所以早先按「自定义」填好的配置不用改。
-- `opencodeGoHeaders`：对方的写作接口缺 `x-opencode-session` 就回 400，四种协议都带。值用这次创作的 conversationId，同一章的几次请求共用一个；测试连接没有会话，每次各给一个。对方还要求客户端报自己的 User-Agent。
-- 预设只用 Chat Completions：对方文档说每种接口都能调用每个文字模型，由它转换，所以不按模型选协议，也不存模型名单。2026-12-16 用无效 Key 核对过四种协议都能走到鉴权；转换之后的真实生成没有验证。
-
 ### `electron/llm/openai-provider.ts`
 
 - `OutputTokenField`：opencode Go 用会话标识做路由及缓存，缺失时每次请求独立，避免与创作运行共用。（原文：opencode Go requires a stable per-conversation session id for routing and prompt caching. The caller supplies that conversation scope; a missing scope degrades to a per-request id so one-off operations never share session affinity with creative runs.）
@@ -269,6 +263,12 @@
 - 禁用思考时省略数值字段，服务商可能拒绝零预算。（原文：A disabled request omits the numeric field: zero need not be a legal provider budget.）
 - OpenAI 流需显式请求尾部用量，NovelAI 沿用自身较窄的载荷。（原文：The OpenAI streaming API only sends the final usage chunk when this is explicitly requested. Keep NovelAI's narrower compatibility payload.）
 - `cancellation`：本地取消应立即释放任务，无须等待远端流收尾。（原文：Do not wait for a remote stream to settle before releasing the local task.）
+
+### `electron/llm/opencode-go.ts`
+
+- 认 OpenCode Go 的地址只在这里写一次（#1275）：`https://opencode.ai` 下的 `/inference/go`（现用）和 `/zen/go`（旧址）。按地址认，不按服务商认，所以早先按「自定义」填好的配置不用改。
+- `opencodeGoHeaders`：对方的写作接口缺 `x-opencode-session` 就回 400，四种协议都带。值用这次创作的 conversationId，同一章的几次请求共用一个；测试连接没有会话，每次各给一个。向量请求不用带。对方还要求客户端报自己的 User-Agent。
+- 预设只用 Chat Completions：对方文档说每种接口都能调用每个文字模型，由它转换，所以不按模型选协议，也不存模型名单。2026-12-16 用无效 Key 核对过四种协议都能走到鉴权；转换之后的真实生成没有验证。
 
 ### `electron/llm/provider.interface.ts`
 
