@@ -686,7 +686,7 @@ const EVAL_STATES = [
   [10, '林岚', { recentEvents: '当面质问周砚提前敲钟的事，两人彻底反目，周砚禁止她再进灯塔' }],
 ]
 
-async function seedEvalBook(context, book) {
+export async function seedEvalBook(context, book, { withDraft = true, beforeReload } = {}) {
   const { app, page, roots, invoke, reload } = context
   await trackOpenedSession(app)
   const created = await invoke(page, 'project:create', { parentGrantId: (await chooseProjectDirectoryGrant(app, page, roots.projects)).grantId,
@@ -728,11 +728,12 @@ async function seedEvalBook(context, book) {
       await call('db:narrative-thread-event-confirm', { planId: created.plan.id, draftId: draftOf(chapter), type, evidence, reason: '作者确认' })
   }
   const text = book.chapter13.join('\n\n')
-  await call('db:draft-create', { chapterNumber: 13, version: 1, source: 'write', content: text, wordCount: countUnits(text) })
+  if (withDraft) await call('db:draft-create', { chapterNumber: 13, version: 1, source: 'write', content: text, wordCount: countUnits(text) })
+  await beforeReload?.(session)
   await reload()
   await stage.openFromLibrary(page, '雾港')
   return text
 }
 
-const EDITOR_CONTEXT_BOOK = 'EDITOR_CONTEXT_BOOK'
+export const EDITOR_CONTEXT_BOOK = 'EDITOR_CONTEXT_BOOK'
 const EDITOR_NOCHAPTER_DOC = 'EDITOR_NOCHAPTER_DOC'

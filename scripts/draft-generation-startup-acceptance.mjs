@@ -98,8 +98,8 @@ export async function prepare(page, context, chapterNumber, selectedDraftIds = [
   assert.equal(prepared.selectedDrafts.length, selectedDraftIds.length)
   const materials = await assembleChapterMaterials({ identity: { projectId: context.projectId, epoch: context.leaseId },
     writingLanguage: 'zh-CN', authorProjectFacts: authorInputs.map(input => input.text), characterProfiles: '', futurePlans: '',
-    references: prepared.knowledgeSnapshot.passages.map(passage => ({ text: passage.text, rendered: `[${passage.fileName}]\n${passage.text}`, sourceId: `kb:${passage.documentId}:${passage.chunkId}` })),
-    finalized: [], candidates: prepared.selectedDrafts, relevanceTerms: ['灯塔', '沿岸调查'], admission: { kind: 'budget', budget: prepared.materialBudget }, nonMaterialUnits: 0 })
+    references: prepared.knowledgeSnapshot.passages.map(passage => ({ text: passage.text, rendered: `[${passage.fileName}]\n${passage.text}`, sourceId: `kb:${passage.documentId}:${passage.chunkId}`, ...(passage.lane === 'author' ? { tier: 'author-knowledge' } : {}) })),
+    finalized: [], candidates: prepared.selectedDrafts, relevanceTerms: ['灯塔', '沿岸调查'], admission: { kind: 'fresh', budget: prepared.materialBudget }, nonMaterialUnits: 0 })
   const sourcePrompt = `依据以下材料撰写第 ${chapterNumber} 章合成中文正文。\n\n${materials.text}`
   const outlineTask = { purpose: DRAFT_SHORT_OUTLINE_PURPOSE, output: 'visible-text', reasoningStage: 'planning',
     messages: [{ role: 'user', content: draftShortOutlinePrompt('zh-CN', sourcePrompt) }] }

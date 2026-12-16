@@ -48,7 +48,7 @@ import {
   type GenerateDraftCommandDependencies,
 } from '../generate-draft.command'
 import { assembleChapterMaterials } from '../../chapter-materials'
-import { MATERIAL_DECISION_MAX_INPUT_UNITS, materialBudgetFrom, type BeginGenerationRequest, type MaterialBudget, type PreparedDraftContext } from '../../../../shared/generation-owner-contract'
+import { MATERIAL_DECISION_MAX_INPUT_UNITS, materialBudgetFrom, type BeginGenerationRequest, type MaterialAdmission, type MaterialBudget, type PreparedDraftContext } from '../../../../shared/generation-owner-contract'
 import { WorkflowCancelledError } from '../../workflow-cancellation'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
 import { failureText } from '../../../../i18n/app-errors'
@@ -897,7 +897,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
 
     await expect(f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })).rejects.toThrow('STOP_AFTER_BEGIN')
 
-    expect(vi.mocked(assembleChapterMaterials).mock.calls.at(-1)?.[0].admission).toEqual({ kind: 'budget', budget: materialBudget })
+    expect(vi.mocked(assembleChapterMaterials).mock.calls.at(-1)?.[0].admission).toEqual({ kind: 'fresh', budget: materialBudget })
     expect(begun?.materialDecision?.budget).toEqual(materialBudget)
   })
 
@@ -1201,7 +1201,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     expect(f.invoke.mock.calls.some(([channel]) => ['generation:begin', 'generation:execute', 'generation:commit-draft', 'db:draft-create'].includes(channel))).toBe(false)
   })
 
-  async function recoveredKnowledge(writingLanguage: 'zh-CN' | 'en-US', knowledgeSnapshot: GenerationKnowledgeSnapshot) {
+  async function recoveredKnowledge(writingLanguage: 'zh-CN' | 'en-US', knowledgeSnapshot: GenerationKnowledgeSnapshot, materialAdmission?: MaterialAdmission) {
     const handle: MainGenerationRunHandle = { projectId: 'generation-runtime', epoch: 'lease-generation-runtime', rootActionId: '旧根', runId: '旧正文' }
     const hash = (text: string) => createHash('sha256').update(text).digest('hex')
     const prose = writingLanguage === 'zh-CN' ? `${'潮'.repeat(900)}。` : 'The tide rises over the old pier. '.repeat(130)
@@ -1218,7 +1218,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
           { id: 'draft:author-config', text: JSON.stringify(useProjectStore.getState().currentProject!.novelConfig) },
           { id: 'draft:target-units', text: '900' },
         ], selectedDraftIds: [], selectedFinalizedDraftIds: [], selectedBlueprintChapterNumbers: [1, 2, 3, 4, 5, 6],
-        knowledgeSnapshot,
+        knowledgeSnapshot, materialAdmission,
         composition: null, lastCompositionFinishReason: null, attemptedPurposes: ['chapter-draft-reconcile'],
         draftReconciliation: { artifactIds: ['对账片'], completedOutput: null } }
       if (channel === 'generation:execute') {
@@ -1287,7 +1287,34 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     await expect(f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })).rejects.toThrow()
     const started = await vi.mocked(assembleChapterMaterials).mock.results[0]!.value as Awaited<ReturnType<typeof assembleChapterMaterials>>
     expect(started.text).toContain('灯塔在北岸。')
-    expect((await recoveredKnowledge('zh-CN', frozen)).materials).toBe(started.text)
+    expect((await recoveredKnowledge('zh-CN', frozen, { kind: 'budget', budget: started.decision.budget! })).materials).toBe(started.text)
+  })
+
+  it.each([['author', true], ['history', false]] as const)('窗口刚好放得下线索时，%s 那一道的段落进提示词：%s', async (lane, expected) => {
+    const PASSAGE = '灯塔在北岸。'
+    const materials = async (inputTokens: number) => {
+      const f = setup({ runtime: fakeOutcomes(), mainDefault: true, wordsTarget: 900, narrativeThreads: [1, 2, 3].map(id => threadView(id, `青铜钥匙${id}`, 1, 3)),
+        materialBudget: materialBudgetFrom({ contextWindowTokens: inputTokens, contextWindowSource: 'manual', reservedOutputTokens: 0, safetyMarginTokens: 0 }) })
+      f.context.generationModelId = '合成模型'
+      const original = f.invoke.getMockImplementation()!
+      f.invoke.mockImplementation(async (channel, ...args) => {
+        if (channel === 'generation:begin') throw new Error('STOP_AFTER_BEGIN')
+        const result = await original(channel, ...args)
+        return channel === 'generation:prepare-draft-context' ? { ...result as object, knowledgeSnapshot: snapshot({ kind: 'searched' },
+          { ...identity(1), lane, fileName: '灯塔.md', text: PASSAGE, rank: 1, score: 0.5, matchedBy: 'words' }) } : result
+      })
+      await expect(f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })).rejects.toThrow('STOP_AFTER_BEGIN')
+      return (await vi.mocked(assembleChapterMaterials).mock.results.at(-1)!.value as Awaited<ReturnType<typeof assembleChapterMaterials>>).text
+    }
+    let [tooSmall, enough] = [1, 32_768]
+    while (enough - tooSmall > 1) {
+      const middle = Math.floor((tooSmall + enough) / 2)
+      if ((await materials(middle)).includes('青铜钥匙')) enough = middle
+      else tooSmall = middle
+    }
+    const text = await materials(enough)
+    expect(text).toContain('青铜钥匙')
+    expect(text.includes(PASSAGE)).toBe(expected)
   })
 
   it('没查成资料时照常写，并告诉作者', async () => {

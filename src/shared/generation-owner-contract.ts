@@ -73,6 +73,7 @@ export interface MaterialBudget {
   contextWindowSource: MaterialBudgetWindowSource
   reservedOutputTokens: number
   safetyMarginTokens: number
+  authorKnowledgeUnits?: number
 }
 export function materialBudgetFrom(input: Omit<MaterialBudget, 'inputTokens'>): MaterialBudget {
   return { ...input, inputTokens: Math.max(0, input.contextWindowTokens - input.reservedOutputTokens - input.safetyMarginTokens) }
@@ -85,6 +86,7 @@ export function estimateMaterialTokens(units: number): number {
   return Math.ceil(units / MATERIAL_BYTES_PER_TOKEN)
 }
 export type MaterialAdmission =
+  | { kind: 'fresh'; budget: MaterialBudget }
   | { kind: 'budget'; budget: MaterialBudget }
   | { kind: 'frozen'; optionalContentHashes: string[] }
 

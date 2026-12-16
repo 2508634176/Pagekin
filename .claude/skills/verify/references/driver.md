@@ -37,7 +37,7 @@ node scripts/redesign/drive.mjs --scenario <名称> ...
   - `PERF702_FIXTURE`（112 章夹具，当前构建造的也行）：`perf702-export`、`-export-phases`、`-export-close`、`-export-writing`、`-split-export`、`-reuse`、`-contention`。
   - `PERF702_FIXTURE`（库版本 10 的 112 章夹具，要在库版本 10 的旧构建上用 `--app-root` 造）：`bs702-upgrade-open`、`-upgrade-perf`，`real-bs702-112`。
   - `PERF702_FIXTURE`（审修循环造的库版本 10 夹具，批量造的书没有审修运行）：`bs702-seal`。
-  - `EDITOR_CONTEXT_BOOK`：`real-editor-context-ab`；`EDITOR_NOCHAPTER_DOC`：`real-editor-nochapter-ab`。
+  - `EDITOR_CONTEXT_BOOK`（本机的夹具书 JSON，12 章定稿）：`real-editor-context-ab`、`real-kbuse-tight`；`EDITOR_NOCHAPTER_DOC`：`real-editor-nochapter-ab`。
   - `--theme dark`：`arch-dark`。
   - `win32`（macOS 上替换被打开的文件会成功）：`perf702-export-held`。
 
