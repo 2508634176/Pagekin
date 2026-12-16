@@ -47,7 +47,7 @@ export function knowledgeUseText(use: KnowledgeUse, text: LocalizedText, stopped
   switch (use.kind) {
     case 'used': {
       const count = use.materials.reduce((sum, { openings }) => sum + openings.length, 0), { leftOut } = use
-      return text(`用了 ${count} 段创作资料`, `Used ${count} ${pluralEn(count, 'passage')} of planning material`, `創作資料を${count}か所使いました`)
+      return text(`用了 ${count} 段${leftOut ? '' : '创作'}资料`, `Used ${count} ${pluralEn(count, 'passage')} of planning material`, `創作資料を${count}か所使いました`)
         + (leftOut ? text(`，另 ${leftOut} 段因篇幅不够没用上`, `; no room for ${leftOut} more`, `。ほかの${leftOut}か所は分量の上限で使えませんでした`) : '')
         + alsoStale(use.staleDocuments, text)
     }

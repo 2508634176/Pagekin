@@ -72,7 +72,7 @@ const cell = (name, options, expected) => ({ model: true, setup: seed({ chapter:
 export const KBNOTE_SCENARIOS = {
   'kbnote-used': cell('kbnote-used', { materials: [FERRY, BELL] }, /^用了 2 段创作资料$/u),
   'kbnote-many': cell('kbnote-many', { materials: [BELL, LORE, ...UNRELATED.slice(0, 6).map(([material]) => material)] }, /^用了 \d+ 段创作资料$/u),
-  'kbnote-partial': cell('kbnote-partial', { materials: [FERRY, LORE], prepare: smallWindow(10_500) }, /^用了 \d+ 段创作资料，另 \d+ 段因篇幅不够没用上$/u),
+  'kbnote-partial': cell('kbnote-partial', { materials: [FERRY, LORE], prepare: smallWindow(10_500) }, /^用了 \d+ 段资料，另 \d+ 段因篇幅不够没用上$/u),
   'kbnote-left-out': cell('kbnote-left-out', { materials: [LORE], prepare: smallWindow(9_000) }, /^找到 \d+ 段创作资料，因篇幅不够没用上$/u),
   'kbnote-no-material': cell('kbnote-no-material', { materials: [] }, /^还没有创作资料，可到知识库页导入$/u),
   'kbnote-no-match': cell('kbnote-no-match', { materials: STREETS }, /^创作资料里没找到相关内容$/u),

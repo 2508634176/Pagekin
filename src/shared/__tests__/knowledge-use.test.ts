@@ -70,8 +70,8 @@ describe('资料用量的说法', () => {
   it.each<[KnowledgeUse, string, string, string]>([
     [used([2, 1]), '用了 3 段创作资料', 'Used 3 passages of planning material', '創作資料を3か所使いました'],
     [used([1]), '用了 1 段创作资料', 'Used 1 passage of planning material', '創作資料を1か所使いました'],
-    [used([3], 2), '用了 3 段创作资料，另 2 段因篇幅不够没用上', 'Used 3 passages of planning material; no room for 2 more', '創作資料を3か所使いました。ほかの2か所は分量の上限で使えませんでした'],
-    [used([3], 2, 1), '用了 3 段创作资料，另 2 段因篇幅不够没用上；还有 1 份要先更新检索', 'Used 3 passages of planning material; no room for 2 more. 1 more document needs a search update', '創作資料を3か所使いました。ほかの2か所は分量の上限で使えませんでした。また、1件は検索インデックスの更新が必要です'],
+    [used([3], 2), '用了 3 段资料，另 2 段因篇幅不够没用上', 'Used 3 passages of planning material; no room for 2 more', '創作資料を3か所使いました。ほかの2か所は分量の上限で使えませんでした'],
+    [used([3], 2, 1), '用了 3 段资料，另 2 段因篇幅不够没用上；还有 1 份要先更新检索', 'Used 3 passages of planning material; no room for 2 more. 1 more document needs a search update', '創作資料を3か所使いました。ほかの2か所は分量の上限で使えませんでした。また、1件は検索インデックスの更新が必要です'],
     [{ kind: 'left-out', found: 4, staleDocuments: 0 }, '找到 4 段创作资料，因篇幅不够没用上', 'Found 4 passages of planning material, but there was no room', '創作資料が4か所見つかりましたが、分量の上限で使えませんでした'],
     [{ kind: 'no-material' }, '还没有创作资料，可到知识库页导入', 'No planning material yet. Import some in Knowledge base', '創作資料がまだありません。ナレッジベースでインポートできます'],
     [{ kind: 'no-match' }, '创作资料里没找到相关内容', 'Nothing related in your planning material', '創作資料に関連する内容は見つかりませんでした'],

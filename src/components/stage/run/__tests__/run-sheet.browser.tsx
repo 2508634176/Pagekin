@@ -158,7 +158,7 @@ const FERRY_AND_BELL: KnowledgeUse = { kind: 'used', leftOut: 1, staleDocuments:
   { name: '雾隐渡设定', openings: ['雾隐渡：石碑背面刻着暗号。', '渡口每逢初七不开船。'] }, { name: '雾钟来历', openings: ['雾钟的钟舌是用船钉熔铸的。'] }] }
 
 it.each<[InterfaceLocale, string, string, string]>([
-  ['zh-CN', '用了 3 段创作资料，另 1 段因篇幅不够没用上', '查看用到的创作资料', '用到的创作资料'],
+  ['zh-CN', '用了 3 段资料，另 1 段因篇幅不够没用上', '查看用到的创作资料', '用到的创作资料'],
   ['en-US', 'Used 3 passages of planning material; no room for 1 more', 'View the planning material used', 'Planning material used'],
   ['ja-JP', '創作資料を3か所使いました。ほかの1か所は分量の上限で使えませんでした', '使った創作資料を表示', '使った創作資料'],
 ])('用了几段资料写在步骤下面，点开列出哪几份和每段开头，清单不在状态区里：%s', async (locale, summary, toggleName, listName) => {

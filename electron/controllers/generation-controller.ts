@@ -211,8 +211,8 @@ export function registerGenerationController(options: {
   const captureKnowledge = (owner: Owner, purpose: KnowledgeRequest['purpose'], query: KnowledgeRequest['query']) =>
     captureGenerationKnowledge({ projectPath: ownerSessions.get(owner)!.projectPath, purpose, query,
       linkedChapters: FinalizationRepository.knowledgeDocumentChapters(), embedding: getEmbeddingConfig(), rerank: getRerankConfig() })
-  const commitUnlessKnowledgeChanged = <T>(owner: Owner, handle: MainGenerationRunHandle, commit: () => T) =>
-    owner.isReviewRevisionSaved(handle) ? commit() : guardRunKnowledge(owner, handle, commit)
+  const commitUnlessKnowledgeChanged = <T>(owner: Owner, run: MainGenerationRunHandle, commit: () => T) =>
+    owner.isReviewRevisionSaved(run) ? commit() : guardRunKnowledge(owner, run, commit)
   register('generation:prepare-draft-context', 1, async (owner, request) => {
     const baseline = owner.draftPreparationBinding(request)
     const knowledge = await captureKnowledge(owner, { kind: 'chapter-draft', chapterNumber: request.chapterNumber }, request.query)
