@@ -286,7 +286,6 @@ export async function embedGemini(
       'x-goog-api-key': model.apiKey,
     },
     body: JSON.stringify({ requests }),
-    redirect: 'error',
     signal,
   }, EMBEDDING_SILENCE_LIMIT_MS)
 

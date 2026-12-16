@@ -7,8 +7,8 @@ const waitingUpTo = (silenceMs: number): Dispatcher => ({
 
 const NO_LIMIT = 0
 
-export async function modelFetch(url: string, init: RequestInit, silenceMs = NO_LIMIT): Promise<Response> {
+export async function modelFetch(url: string, init: Omit<RequestInit, 'redirect'>, silenceMs = NO_LIMIT): Promise<Response> {
   const { username, password } = parseModelUrl(url)
   if (username || password) throw new Error(MODEL_ENDPOINT_INVALID)
-  return fetch(url, { ...init, dispatcher: waitingUpTo(silenceMs) } as RequestInit)
+  return fetch(url, { ...init, redirect: 'error', dispatcher: waitingUpTo(silenceMs) } as RequestInit)
 }

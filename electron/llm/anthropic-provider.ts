@@ -149,7 +149,6 @@ export class AnthropicProvider implements ILLMProvider {
       headers: this.buildRequestHeaders(model),
       body: JSON.stringify(body),
       signal: opts.signal,
-      redirect: 'error',
     })
 
     const read = await readProviderJson(res, model)
@@ -214,7 +213,6 @@ export class AnthropicProvider implements ILLMProvider {
         headers: this.buildRequestHeaders(model),
         body: JSON.stringify(body),
         signal: opts.signal,
-        redirect: 'error',
       }))
 
       if (!res.ok) {
