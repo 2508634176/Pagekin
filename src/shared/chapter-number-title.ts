@@ -1,6 +1,6 @@
 const CHINESE_DIGITS = '零一二三四五六七八九'
-const CHINESE_UNITS = ['', '十', '百', '千']
-const ROMAN = [['c', 100], ['xc', 90], ['l', 50], ['xl', 40], ['x', 10], ['ix', 9], ['v', 5], ['iv', 4], ['i', 1]] as const
+const CHINESE_UNITS = ['', '十', '百', '千', '万']
+const ROMAN = [['m', 1000], ['cm', 900], ['d', 500], ['cd', 400], ['c', 100], ['xc', 90], ['l', 50], ['xl', 40], ['x', 10], ['ix', 9], ['v', 5], ['iv', 4], ['i', 1]] as const
 const ENGLISH = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten',
   'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen']
 const ENGLISH_TENS = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety']
@@ -20,9 +20,11 @@ function roman(value: number): string {
   }).join('')
 }
 
-function english(value: number): string | undefined {
+function english(value: number): string {
+  for (const [name, size] of [['thousand', 1000], ['hundred', 100]] as const) {
+    if (value >= size) return `${english(Math.floor(value / size))}-${name}${value % size ? `-${english(value % size)}` : ''}`
+  }
   if (value < 20) return ENGLISH[value]
-  if (value >= 100) return undefined
   return value % 10 === 0 ? ENGLISH_TENS[value / 10] : `${ENGLISH_TENS[Math.floor(value / 10)]}-${ENGLISH[value % 10]}`
 }
 
@@ -36,7 +38,7 @@ export function titleIsOwnChapterNumber(chapterNumber: number, title: string): b
   }
   const englishName = /^chapter\s+(.+)$/u.exec(plain)?.[1]
   if (englishName) {
-    return isNumber(englishName) || englishName === roman(chapterNumber) || englishName.replace(/\s+/gu, '-') === english(chapterNumber)
+    return isNumber(englishName) || englishName === roman(chapterNumber) || englishName.replace(/\s+(?:and\s+)?/gu, '-') === english(chapterNumber)
   }
   return isNumber(plain)
 }
