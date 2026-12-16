@@ -177,7 +177,7 @@ export class AnthropicProvider implements ILLMProvider {
   async generateStream(model: ModelProfile, messages: Array<{ role: string; content: string }>, opts: LLMStreamOptions): Promise<void> {
     const transport = new StreamTransportDiagnostics(opts.onDiagnostics)
     let fullText = ''
-    const visible = new VisibleStreamFilter()
+    const visible = new VisibleStreamFilter(opts.onFinalStart)
     const reasoning = (chunk: string) => { transport.output('reasoningEvents'); opts.onReasoning?.(chunk) }
     const inBandReasoning = new InBandReasoningStream(reasoning)
     let usage: TokenUsage | undefined

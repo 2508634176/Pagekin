@@ -758,7 +758,7 @@ function projectReviewUsage(value: unknown): Record<string, unknown> | null {
 
 function projectArtifact(value: unknown, reviewProof = false): Record<string, unknown> {
   const artifact = object(parseJson(value), [
-    'artifactId', 'attemptId', 'rootActionId', 'projectId', 'epoch', 'fingerprint', 'revision', 'text', 'textHash',
+    'artifactId', 'attemptId', 'rootActionId', 'projectId', 'epoch', 'fingerprint', 'revision', 'text', 'textHash', 'finalStart',
   ])
   return {
     artifactId: safeId(artifact.artifactId),
@@ -767,6 +767,7 @@ function projectArtifact(value: unknown, reviewProof = false): Record<string, un
     revision: safeInteger(artifact.revision),
     text: safeString(artifact.text),
     textHash: contentHash(artifact.textHash),
+    ...(artifact.finalStart !== undefined ? { finalStart: safeInteger(artifact.finalStart) } : {}),
     ...(reviewProof ? { projectId: safeId(artifact.projectId), epoch: safeId(artifact.epoch),
       fingerprint: projectReviewFingerprint(artifact.fingerprint) } : {}),
   }

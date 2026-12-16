@@ -231,6 +231,59 @@ describe('portable project archive', () => {
     expect(fs.existsSync(badTarget)).toBe(false)
   })
 
+  async function changeOnlyCtime(file: string): Promise<void> {
+    const before = fs.lstatSync(file, { bigint: true })
+    for (;;) {
+      fs.linkSync(file, `${file}.alias`)
+      fs.unlinkSync(`${file}.alias`)
+      const after = fs.lstatSync(file, { bigint: true })
+      expect({ size: after.size, mtimeNs: after.mtimeNs, ino: after.ino })
+        .toEqual({ size: before.size, mtimeNs: before.mtimeNs, ino: before.ino })
+      if (after.ctimeNs !== before.ctimeNs) return
+      await new Promise(resolve => setImmediate(resolve))
+    }
+  }
+
+  function changeCtimeWhenOpening(opened: (file: unknown) => boolean, changing: string): { times: number } {
+    const open = fs.promises.open
+    const changed = { times: 0 }
+    vi.spyOn(fs.promises, 'open').mockImplementation(async (...args: Parameters<typeof open>) => {
+      const handle = await open(...args)
+      if (opened(args[0])) {
+        await changeOnlyCtime(changing)
+        changed.times += 1
+      }
+      return handle
+    })
+    return changed
+  }
+
+  it('解包途中存档只有 ctime 变了、内容没变：照常解包', async () => {
+    const root = temporaryRoot()
+    const bytes = Buffer.from('正文')
+    const archivePath = writeArchive(root, archiveWith([{ name: 'a.txt', bytes }]))
+    const parent = stagingParent(root)
+    const changed = changeCtimeWhenOpening(file => path.basename(String(file)) === 'a.txt', archivePath)
+    const restored = await extractPortableProjectArchive({ archivePath, stagingParentPath: parent })
+    expect(changed.times).toBe(1)
+    expect(fs.readFileSync(path.join(restored.stagingPath, 'a.txt'))).toEqual(bytes)
+  })
+
+  it('打包途中源文件只有 ctime 变了、内容没变：照常打包', async () => {
+    const root = temporaryRoot()
+    const bytes = Buffer.from('头像')
+    const sourcePath = path.join(root, 'avatar.png')
+    fs.writeFileSync(sourcePath, bytes)
+    const definition = entry('avatar.png', bytes)
+    const targetPath = path.join(root, 'archive.zip')
+    const changed = changeCtimeWhenOpening(file => file === sourcePath, sourcePath)
+    await writePortableProjectArchive({ manifest: manifest([definition]), sources: [{ entry: definition, sourcePath }], targetPath })
+    expect(changed.times).toBe(1)
+    vi.restoreAllMocks()
+    const restored = await extractPortableProjectArchive({ archivePath: targetPath, stagingParentPath: stagingParent(root) })
+    expect(fs.readFileSync(path.join(restored.stagingPath, 'avatar.png'))).toEqual(bytes)
+  })
+
   it('拒绝payload hash或size损坏并清理本attempt staging', async () => {
     const root = temporaryRoot()
     const expected = Buffer.from('expected')

@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AnthropicProvider } from '../anthropic-provider'
 import { OpenAIProvider } from '../openai-provider'
 import { GeminiProvider } from '../gemini-provider'
 import { OpenAIResponsesProvider } from '../openai-responses-provider'
 import { VisibleStreamFilter } from '../visible-stream'
 import type { ModelProfile } from '../../../src/shared/ipc-channels'
+import replies from '../../../src/shared/__tests__/fixtures/draft-final-start.json'
 
 const model: ModelProfile = { id: 'fixture', name: 'fixture', modelName: 'fixture', provider: 'custom', protocol: 'openai',
   apiKey: 'synthetic-only', baseUrl: 'https://example.invalid', temperature: 0.7, maxTokens: 100, purposes: ['generation'] }
@@ -135,5 +137,46 @@ describe('durable owner visible-only provider boundary', () => {
     await new GeminiProvider().generateStream({ ...model, protocol: 'gemini' }, [], options)
     expect(options.onDone).not.toHaveBeenCalled()
     expect(options.onError).toHaveBeenCalledExactlyOnceWith('Error: synthetic disk full', '甲', undefined)
+  })
+})
+
+const chunksOf = (text: string, size: number) => size === Infinity ? [text]
+  : Array.from({ length: Math.ceil(text.length / size) }, (_, index) => text.slice(index * size, (index + 1) * size))
+function filtered(text: string, size: number) {
+  const starts: number[] = []
+  const filter = new VisibleStreamFilter(offset => starts.push(offset))
+  const emitted = chunksOf(text, size).map(chunk => filter.push(chunk)).join('')
+  return { starts, emitted, text: filter.text }
+}
+const SIZES = [1, 5, 7, 64, Infinity]
+
+describe('单独的 </think> 给出定稿起点', () => {
+  it.each(replies.marked)('$id：五种切分下起点都等于标记前的可见字数，发出的文字不变', ({ content }) => {
+    const [before, after] = content.split('</think>') as [string, string]
+    for (const size of SIZES) expect(filtered(content, size)).toEqual({ starts: [before.length], emitted: before + after, text: before + after })
+  })
+  it.each(replies.unmarked)('$id：没有标记就没有起点，文字不变', ({ content }) => {
+    for (const size of SIZES) expect(filtered(content, size)).toEqual({ starts: [], emitted: content, text: content })
+  })
+  it.each([
+    ['定稿里又出现一个', '初稿</think>定稿前半</think>定稿后半', [2]],
+    ['末尾又出现一个', '初稿</THINK>定稿</think>', [2]],
+    ['定稿后面跟一对', '初稿</think>定稿<think>想</think>尾巴', [2]],
+    ['前面出现过成对标记', '<think>想</think>正文</think>后文', []],
+    ['前面出现过没闭合的标记', '正文<think>想</think>后文</think>尾巴', []],
+  ])('%s：只认第一个，且之前没出现过 <think>', (_name, content, starts) => {
+    for (const size of SIZES) expect(filtered(content, size).starts).toEqual(starts)
+  })
+  it.each([
+    ['openai', () => new OpenAIProvider(), (text: string) => ({ choices: [{ delta: { content: text } }] }), { choices: [{ delta: {}, finish_reason: 'stop' }] }],
+    ['anthropic', () => new AnthropicProvider(), (text: string) => ({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text } }), null],
+    ['gemini', () => new GeminiProvider(), (text: string) => ({ candidates: [{ content: { parts: [{ text }] } }] }), { candidates: [{ content: { parts: [{ text: '' }] }, finishReason: 'STOP' }] }],
+    ['openai-responses', () => new OpenAIResponsesProvider(), (text: string) => ({ type: 'response.output_text.delta', item_id: 'm', output_index: 0, content_index: 0, delta: text }), null],
+  ] as const)('%s 协议把起点交给调用方，且先于同一块文字', async (protocol, provider, delta, ending) => {
+    stream([delta('初稿'), delta('</thi'), delta('nk>定稿'), ...(ending ? [ending] : [])].map(event => `data: ${JSON.stringify(event)}\n\n`))
+    const seen: (number | string)[] = []
+    await provider().generateStream({ ...model, protocol }, [], { ...callbacks(),
+      onFinalStart: offset => { seen.push(offset) }, onChunk: chunk => { seen.push(chunk) } })
+    expect(seen).toEqual(['初稿', 2, '定稿'])
   })
 })

@@ -3905,6 +3905,82 @@ describe('main draft persistence and batch lineage', () => {
     expect(f.owner.confirmBatchFinalization({ batchId: batch.batchId, chapterNumber: 1, finalizationId: 'finalization-one' }).nextChapterNumber).toBeNull()
   })
 
+  describe('一次回复里自己重写了一遍', () => {
+    const first = `先写的一遍。${'初'.repeat(60)}\n\n【字数不足，需要重写】\n\n`, final = `${'定'.repeat(400)}。`
+    const longTarget = [{ id: 'draft:target-units', text: '1000' }]
+    const replying = (...replies: { before?: string; after: string; finish?: 'stop' | 'length' }[]) =>
+      vi.fn<GenerationRunServiceDependencies['dispatch']>(async (_request, options) => {
+        const { before, after, finish = 'stop' } = replies.shift()!
+        if (before !== undefined) {
+          options.onVisible({ kind: 'delta', text: before })
+          options.onFinalStart!(before.length)
+        }
+        options.onVisible({ kind: 'delta', text: after })
+        return { finishReason: finish, usage: null }
+      })
+    const write = (f: ReturnType<typeof fixture>, handle: ReturnType<typeof f.owner.begin>['handle'], purpose: string) =>
+      f.owner.execute({ handle, invocationNonce: purpose, task: { ...task, purpose } })
+
+    it('合稿只取定稿，产物原文一个字不少，被换掉的文字随收据交出，重开后一样', async () => {
+      const f = fixture(replying({ before: first, after: final }))
+      const run = f.owner.begin({ ...f.begin, authorInputs: longTarget })
+      const { outcome, run: written } = await write(f, run.handle, 'chapter-draft')
+      expect(written.artifacts[0]).toMatchObject({ text: first + final, finalStart: first.length })
+      expect(outcome.receipt.visibleArtifact).toMatchObject({ finalStart: first.length })
+      const ids = [written.artifacts[0]!.artifactId]
+      const composed = f.owner.composeVisible(run.handle, ids, textHash(final), DRAFT_VISIBLE_TEXT_VERSION)
+      expect(composed).toMatchObject({ algorithm: 'draft-visible-v3', text: final, replacedReplies: [first.trim()] })
+      const reopened = f.reopen()
+      expect(reopened.readVisibleComposition(run.handle)).toMatchObject(composed)
+      expect(reopened.read(run.handle).candidates![0]).toMatchObject({ text: first + final, finalStart: first.length })
+      const stored = f.db.prepare('SELECT usage_receipt_json FROM generation_attempts WHERE run_id=?').pluck().get(run.handle.runId) as string
+      expect(stored).not.toContain('先写的一遍')
+    })
+    it('升级前按 v2 合的稿，重开后文本和哈希不变', async () => {
+      const f = fixture(replying({ before: first, after: final }))
+      const run = f.owner.begin({ ...f.begin, authorInputs: longTarget })
+      const { run: written } = await write(f, run.handle, 'chapter-draft')
+      const whole = sanitizeDraftText(first + final, 'draft-visible-v2')
+      const composed = f.owner.composeVisible(run.handle, [written.artifacts[0]!.artifactId], textHash(whole), 'draft-visible-v2')
+      expect(composed).toMatchObject({ algorithm: 'draft-visible-v2', text: whole })
+      expect(composed).not.toHaveProperty('replacedReplies')
+      expect(f.reopen().readContext(run.handle).composition).toMatchObject({ algorithm: 'draft-visible-v2', text: whole, textHash: textHash(whole) })
+    })
+    it('续写和压缩各自只取自己那次的定稿，前面的正文不动', async () => {
+      const opening = `${'正'.repeat(1200)}。`, condensed = `${'缩'.repeat(900)}。`
+      const f = fixture(replying({ after: opening }, { before: first, after: final }, { before: '先压一遍。', after: condensed }))
+      const run = f.owner.begin({ ...f.begin, authorInputs: longTarget })
+      const ids: string[] = []
+      const step = async (purpose: string, expected: string, replaced: string[]) => {
+        ids.push((await write(f, run.handle, purpose)).outcome.receipt.visibleArtifact.artifactId)
+        const composed = f.owner.composeVisible(run.handle, [...ids], textHash(expected), DRAFT_VISIBLE_TEXT_VERSION)
+        expect(composed.text).toBe(expected)
+        expect(composed.replacedReplies ?? []).toEqual(replaced)
+      }
+      await step('chapter-draft', opening, [])
+      await step('chapter-draft-continuation', `${opening}\n\n${final}`, [first.trim()])
+      await step('chapter-draft-condense', condensed, [first.trim(), '先压一遍。'])
+    })
+    it.each([[300, true], [299, false]] as const)('写到上限停下：定稿 %i 字时是否只取定稿 = %s', async (units, cut) => {
+      const after = '定'.repeat(units), f = fixture(replying({ before: first, after, finish: 'length' }))
+      const run = f.owner.begin({ ...f.begin, authorInputs: longTarget })
+      const { run: written } = await write(f, run.handle, 'chapter-draft')
+      const expected = cut ? after : sanitizeDraftText(first + after, 'draft-visible-v2')
+      expect(f.owner.composeVisible(run.handle, [written.artifacts[0]!.artifactId], textHash(expected), DRAFT_VISIBLE_TEXT_VERSION).text).toBe(expected)
+    })
+    it('真实服务回复走完整条路：写章记下起点，其他生成的产物不多一个字段', async () => {
+      vi.stubGlobal('fetch', vi.fn(async () => new Response([first, '</thi', `nk>${final}`].map(content => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`).join('')
+        + 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')))
+      const f = fixture()
+      const chapter = f.owner.begin({ ...f.begin, authorInputs: longTarget })
+      expect((await write(f, chapter.handle, 'chapter-draft')).run.artifacts[0]).toMatchObject({ text: first + final, finalStart: first.length })
+      const other = f.owner.begin(outlineSelection(f, 5))
+      const { outcome, run } = await f.owner.execute({ handle: other.handle, invocationNonce: 'outline', task: outlineTask(other.plotOutline!) })
+      expect(outcome.content).toBe(first + final)
+      expect(run.artifacts[0]).not.toHaveProperty('finalStart')
+      expect(outcome.receipt.visibleArtifact).not.toHaveProperty('finalStart')
+    })
+  })
   describe('运行侧页的可恢复列表由主进程一次算好（#536）', () => {
     const runIds = (items: readonly { view?: { handle: { runId: string } }; handle?: { runId: string }; batchId?: string }[]) =>
       items.map(item => item.batchId ?? item.view?.handle.runId ?? item.handle!.runId)
