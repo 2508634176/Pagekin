@@ -1253,6 +1253,14 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     expect({ materials: empty.materials, sourceIds: empty.sourceIds }).toMatchSnapshot('没查到')
   })
 
+  it.each(['zh-CN', 'en-US'] as const)('没有创作资料时，提示词一字不变：%s', async writingLanguage => {
+    const history = (index: number, rank: number) => ({ ...identity(index), lane: 'history' as const, fileName: `第${index}章 旧港.txt`, text: `第${index}天退潮。`, rank, score: 0.61, matchedBy: 'words' as const })
+    const found = await recoveredKnowledge(writingLanguage, snapshot({ kind: 'searched' }, history(1, 1), history(2, 2)))
+    const empty = await recoveredKnowledge(writingLanguage, snapshot({ kind: 'searched' }))
+    const unavailable = await recoveredKnowledge(writingLanguage, snapshot({ kind: 'unavailable', reason: 'read-failed' }))
+    expect({ 只有定稿章节: found.materials, 没查到: empty.materials, 没查成: unavailable.materials }).toMatchSnapshot()
+  })
+
   it('新快照的段落写法与旧快照一字不差，来源编号换成资料自己的', async () => {
     const old = await recoveredKnowledge('zh-CN', oldSnapshot(oldItem('灯塔.md', 0.8749, '灯塔在北岸。', 1), oldItem('钟楼.md', 0.5, '钟楼每天倒走十三分钟。', 2)))
     const current = await recoveredKnowledge('zh-CN', snapshot({ kind: 'searched' },
