@@ -16,13 +16,13 @@ let completed: string[]
 
 const data = { originalContent: ORIGINAL, modifiedContent: REVISED, revisionPath: 'ai-novel://revision/9', choicesKey: 'project-1:9', targetSnapshot: { content: ORIGINAL, contentRevision: 0 }, staleReason: null }
 
-async function mount(onLater = vi.fn()) {
+async function mount(onLater = vi.fn(), contents: Partial<typeof data> = {}) {
   host = document.createElement('div')
   host.className = 'paper-ink stage-shell'
   document.body.append(host)
   root = createRoot(host)
   await act(async () => root!.render(
-    <MergeView data={data} versionLabel="草稿 v1" recheck onComplete={async text => { completed.push(text); return true }} onLater={onLater} />,
+    <MergeView data={{ ...data, ...contents }} versionLabel="草稿 v1" recheck onComplete={async text => { completed.push(text); return true }} onLater={onLater} />,
   ))
 }
 
@@ -95,5 +95,72 @@ describe('修稿合并视图', () => {
     await mount(onLater)
     await click('稍后再合并')
     expect([onLater.mock.calls.length, completed]).toEqual([1, []])
+  })
+})
+
+const RAIN = '雨从傍晚开始就没有停过。'
+const TRAIN = '最后一班列车晚点了十七分钟。'
+const LETTER = '他第三次展开信纸。'
+const MOTHER = '母亲说这座站早该拆了？'
+const paragraphs = (...list: string[]) => list.join('\n\n')
+
+describe('合并后的段落之间只有一个空行', () => {
+  const removed = '（修稿删去了这一段）'
+  const added = '（修稿新增的段落）'
+  const placeholders = (label: string) => page.getByText(label, { exact: true }).elements().length
+
+  it.each([
+    ['开头', [TRAIN, LETTER], 1],
+    ['中间', [RAIN, LETTER], 1],
+    ['末尾', [RAIN, TRAIN], 1],
+    ['连续两处', [RAIN], 2],
+  ])('采用修稿，修稿删了%s的段落', async (_, kept, count) => {
+    await mount(undefined, { originalContent: paragraphs(RAIN, TRAIN, LETTER), modifiedContent: paragraphs(...kept) })
+    expect(placeholders(removed)).toBe(count)
+    await click('全部用修稿')
+    await click('完成合并')
+    expect(completed).toEqual([paragraphs(...kept)])
+  })
+
+  it.each([
+    ['开头', [TRAIN, LETTER], 1],
+    ['中间', [RAIN, LETTER], 1],
+    ['末尾', [RAIN, TRAIN], 1],
+    ['连续两处', [RAIN], 2],
+  ])('全部保留原稿，修稿在%s多出的段落不留空行', async (_, kept, count) => {
+    await mount(undefined, { originalContent: paragraphs(...kept), modifiedContent: paragraphs(RAIN, TRAIN, LETTER) })
+    expect(placeholders(added)).toBe(count)
+    await click('完成合并')
+    expect(completed).toEqual([paragraphs(...kept)])
+  })
+
+  it.each([['清空', ''], ['只剩空行', '\n\n']])('手动把一段%s，不留空行', async (_, value) => {
+    await mount()
+    await choose(2, '手动编辑')
+    await act(async () => page.getByRole('textbox', { name: '第 2 段的合并文字' }).fill(value))
+    await click('完成合并')
+    const [first, , third, fourth] = ORIGINAL.split('\n\n')
+    expect(completed).toEqual([paragraphs(first, third, fourth)])
+  })
+
+  it('手动编辑时写在文字前后和中间的空行原样保留', async () => {
+    await mount()
+    await choose(2, '手动编辑')
+    await act(async () => page.getByRole('textbox', { name: '第 2 段的合并文字' }).fill(`\n${TRAIN}\n\n\n${MOTHER}\n`))
+    await click('完成合并')
+    const [first, , third, fourth] = ORIGINAL.split('\n\n')
+    expect(completed).toEqual([`${first}\n\n\n${TRAIN}\n\n\n${MOTHER}\n\n\n${third}\n\n${fourth}`])
+  })
+
+  it('选了删段后离开再回来，选择还在，合并仍不留空行', async () => {
+    const contents = { originalContent: paragraphs(RAIN, TRAIN, LETTER), modifiedContent: paragraphs(RAIN, LETTER) }
+    await mount(undefined, contents)
+    await choose(2, '用修稿')
+    await act(async () => root?.unmount())
+    host?.remove()
+    await mount(undefined, contents)
+    await expect.element(page.getByRole('group', { name: '第 2 段用哪一版' }).getByRole('button', { name: '用修稿' })).toHaveAttribute('aria-pressed', 'true')
+    await click('完成合并')
+    expect(completed).toEqual([paragraphs(RAIN, LETTER)])
   })
 })
