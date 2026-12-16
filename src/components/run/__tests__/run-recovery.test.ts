@@ -153,6 +153,12 @@ describe('还在写的生成', () => {
 })
 
 describe('审稿与修稿中断', () => {
+  it.each([[true, '定'.repeat(400)], [false, `先写的一遍。${'定'.repeat(400)}`]])('修稿里自己重写过：能恢复时（%s）显示会存下的文字，不能时给原文全文', (canResume, shown) => {
+    const text = `先写的一遍。${'定'.repeat(400)}`
+    expect(review({ canResume, composition: { algorithm: 'visible-append-v1', artifactIds: ['甲'], text: '定'.repeat(400) } },
+      { operation: 'refine-draft', output: { artifacts: [{ ...artifact('甲', true), text, finalStart: 6 }] } }).artifacts.map(item => item.text)).toEqual([shown])
+  })
+
   it('已保存的结果总能打开，即使来源变了', () => {
     expect(review({ saved: { id: 1 }, sourceStatus: 'conflict' })).toMatchObject({ actionLabel: '打开已保存结果', canAct: true, notes: [] })
   })

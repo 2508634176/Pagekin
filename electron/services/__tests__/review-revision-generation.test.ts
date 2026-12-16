@@ -24,6 +24,7 @@ import type { PrepareReviewRevisionRequest } from '../../../src/shared/review-re
 import { verifyM03ReviewCycle } from '../../migrations/m03-review-cycle'
 import { countDraftUnits } from '../../../src/shared/draft-units'
 import { selectFrozenReviewRevisionMaterials } from '../../../src/services/workflows/commands/review-revision-materials'
+import { RefineDraftCommand } from '../../../src/services/workflows/commands/refine-draft.command'
 import { RefineFromReviewCommand } from '../../../src/services/workflows/commands/refine-from-review.command'
 import { ReviewChapterCommand } from '../../../src/services/workflows/commands/review-chapter.command'
 import { displayedErrorMessage, errorCodeOf } from '../../../src/i18n/app-errors'
@@ -34,6 +35,7 @@ import type { WorkflowContext } from '../../../src/stores/workflow-store'
 import * as reviewRevisionMaterials from '../../../src/shared/review-revision-generation'
 import { buildRecoveryEntries, EMPTY_RECOVERY_SOURCES, type ReviewEntry } from '../../../src/components/run/run-recovery'
 import { buildReviewCycleRecheckReport } from '../../../src/shared/review-cycle'
+import rewrites from '../../../src/shared/__tests__/fixtures/revision-final-start.json'
 import { shown } from '../../../src/i18n/__tests__/shown-locale'
 
 vi.mock('../../database', () => ({ getProjectDb: vi.fn(), getCurrentProjectPath: vi.fn(() => null) }))
@@ -67,7 +69,7 @@ const materialDecision = (prompt: string): NonNullable<BeginGenerationRequest['m
   capacity: { maxInputUnits: 18_000, methodVersion: 'utf8-bytes-v1', admittedUnits: 0 },
   coverage: { required: 0, included: 0, complete: true }, included: [], omitted: [],
 })
-function fixture(dispatch?: GenerationRunServiceDependencies['dispatch']) {
+function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'] | 'provider') {
   const base = path.resolve('.runtime/.cache/novel-quality-modernization/review-revision-tests')
   fs.mkdirSync(base, { recursive: true })
   const root = fs.mkdtempSync(path.join(base, 'owner-'))
@@ -82,9 +84,9 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch']) {
   let removed = false
   const loadModel = (id: string) => id === model.id ? removed ? null : model : id === 'revision-model'
     ? { ...model, id, modelName: 'gpt-4.1-mini', maxTokens: 1024 } : null
-  const spy = vi.fn<GenerationRunServiceDependencies['dispatch']>(dispatch ?? (async (_request, options) => { options.onVisible({ kind: 'delta', text: report }); return { finishReason: 'stop', usage: null } }))
+  const spy = vi.fn<GenerationRunServiceDependencies['dispatch']>(typeof dispatch === 'function' ? dispatch : (async (_request, options) => { options.onVisible({ kind: 'delta', text: report }); return { finishReason: 'stop', usage: null } }))
   const deps = { db, projectStorageRoot: root, globalDataRoot: root, readBuiltinPrompt: () => '冻结的合成提示词' }
-  const makeOwner = (epoch: string) => createMainGenerationOwner({ database: db, projectId: 'project', epoch, assertCurrent: () => {}, leases: new ModelExecutionLeaseRegistry({ loadModel }), loadModel, dispatch: spy,
+  const makeOwner = (epoch: string) => createMainGenerationOwner({ database: db, projectId: 'project', epoch, assertCurrent: () => {}, leases: new ModelExecutionLeaseRegistry({ loadModel }), loadModel, ...(dispatch === 'provider' ? {} : { dispatch: spy }),
     buildBinding: (selection, modelReceipt, policy) => buildGenerationSourceBinding(deps, { ...selection, projectId: 'project', epoch, modelReceipt, policy, outputContract: generationOutputContract(selection) }).binding,
     rebuildBinding: (previous, modelReceipt) => rebuildGenerationSourceBinding(deps, previous, epoch, modelReceipt, readMainGenerationPolicy(previous.sourceManifest.policy)).binding })
   const owner = makeOwner('epoch-1')
@@ -1212,9 +1214,15 @@ describe('修稿停下之后再点一次（#1300）', () => {
     items: [{ category: '表达', severity: 'pass', description: '其余表达可接受。' }],
     goalReviews: [{ id: 'ch1:keyEvents:1', evidence: [{ quote: '门闩上的裂纹仍在' }], description: '门闩裂纹尚未处理。', status: 'unmet' }] })
 
-  async function reviewed() {
+  async function reviewed({ source: chapter = source, words = 100, provider = false } = {}) {
     const replies: Dispatch[] = []
-    const f = fixture((request, options) => replies.shift()!(request, options))
+    const f = fixture(provider ? 'provider' : (request, options) => replies.shift()!(request, options))
+    if (provider) vi.stubGlobal('fetch', vi.fn(async () => {
+      const chunks: string[] = []
+      const { finishReason } = await replies.shift()!(undefined as never, { onVisible: ({ text }: { text: string }) => { chunks.push(text) } } as never)
+      const events = [...chunks.map(content => ({ choices: [{ delta: { content } }] })), { choices: [{ delta: {}, finish_reason: finishReason }] }]
+      return new Response([...events.map(event => JSON.stringify(event)), '[DONE]'].map(data => `data: ${data}\n\n`).join(''))
+    }))
     let owner = f.owner, epoch = 'epoch-1', clicks = 0
     const projectPath = f.deps.projectStorageRoot
     const openProject = () => useProjectStore.setState({ currentProject: { id: 'project', path: projectPath, name: '合成', sessionLease: epoch } as never })
@@ -1249,7 +1257,8 @@ describe('修稿停下之后再点一次（#1300）', () => {
       }
     }
     vi.stubGlobal('window', { aiNovelAPI: { invoke, on: () => () => {} } })
-    f.db.prepare('UPDATE contents SET body=? WHERE id=1').run(source)
+    f.db.prepare('UPDATE contents SET body=? WHERE id=1').run(chapter)
+    f.db.prepare('UPDATE project_core SET words_per_chapter=?').run(words)
     f.db.prepare('UPDATE blueprints SET key_events=? WHERE chapter_number=1').run('修复门闩上的裂纹')
     replies.push(answer(goalReport))
     const original = await f.run(), saved = f.owner.commitReview(original)
@@ -1266,18 +1275,20 @@ describe('修稿停下之后再点一次（#1300）', () => {
       const before = f.spy.mock.calls.length
       const context: WorkflowContext = { runId: `click-${++clicks}`, projectPath, projectSession: { projectId: 'project', projectPath, leaseId: epoch },
         ...(modelId ? { generationModelId: modelId } : {}), writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), data: {}, cancelled: false }
-      const callbacks = { log: vi.fn(), appendText: vi.fn(), replaceText: vi.fn(), setProgress: vi.fn() }
+      const callbacks = { log: vi.fn(), appendText: vi.fn(), replaceText: vi.fn(), setProgress: vi.fn(), setReplacedReplies: vi.fn() }
       const done = command.execute({ context, callbacks, step: {} }).then(text => ({ text }), (error: unknown) =>
         ({ error: displayedErrorMessage(shown('zh-CN'), error), code: errorCodeOf(error) }))
         .then(result => ({ ...result, requests: f.spy.mock.calls.length - before }))
       const cancel = async () => { context.cancelled = true; await context.requestMainGenerationCancellation?.() }
       const started = Promise.race([requested, done.then(result => { throw new Error(JSON.stringify(result)) })])
       started.catch(() => {})
-      return { context, done, requested: started, cancel }
+      return { context, callbacks, done, requested: started, cancel }
     }
     const revise = (dispatches: Dispatch[], modelId = 'synthetic', recoveryHandle?: typeof original.handle) => start(new RefineFromReviewCommand({ recoveryHandle, draftPath: 'ai-novel://draft/1',
-      draftContent: source, chapterNumber: 1, sourceDraft: { ...saved.source, contentRevision: 1 }, reviewSourceId: confirmation.id,
+      draftContent: chapter, chapterNumber: 1, sourceDraft: { ...saved.source, contentRevision: 1 }, reviewSourceId: confirmation.id,
       confirmedReviewContent: content, userRefinePrompt: '' }), dispatches, modelId)
+    const refine = (dispatches: Dispatch[], recoveryHandle?: typeof original.handle) => start(new RefineDraftCommand({ recoveryHandle, draftPath: 'ai-novel://draft/1',
+      draftContent: chapter, chapterNumber: 1, sourceDraft: { ...saved.source, contentRevision: 1 }, userRefinePrompt: '' }), dispatches, 'synthetic')
     const recheck = (dispatches: Dispatch[]) => {
       const cycle = f.db.prepare('SELECT cycle_id,merged_hash FROM review_cycles').get() as { cycle_id: string; merged_hash: string }
       return start(new ReviewChapterCommand({ draftPath: 'ai-novel://draft/1', draftContent: revised, chapterNumber: 1,
@@ -1291,10 +1302,57 @@ describe('修稿停下之后再点一次（#1300）', () => {
     }
     const restart = () => { epoch = 'epoch-2'; owner = f.makeOwner(epoch); openProject(); const next = owner; cleanup.unshift(() => next.suspendForProjectClose()) }
     const ledger = () => owner.read(original.handle).ledger!
-    return { f, get owner() { return owner }, original, revise, recheck, merge, restart, ledger,
+    return { f, get owner() { return owner }, original, revise, refine, recheck, merge, restart, ledger,
       spendBeforeRequest: (ms: number) => { elapsedBeforeRequest = ms }, loseLedgerOnRefusal: () => { ledgerLostOnRefusal = true } }
   }
   const hang: Dispatch = () => new Promise(() => {})
+
+  describe('模型在一次回复里自己重写了一遍（#1327）', () => {
+    const first = '先改的一遍。\n\n字数不够，再写一遍。\n\n', rewritten = '门闩上的裂纹已经抹平，灯火照亮了石阶。'.repeat(25)
+    const reports = (callbacks: { setReplacedReplies: { mock: { lastCall?: unknown[] } } }) => callbacks.setReplacedReplies.mock.lastCall?.[0]
+    const pending = (s: Awaited<ReturnType<typeof reviewed>>) =>
+      s.f.db.prepare("SELECT c.body FROM revisions r JOIN contents c ON c.id=r.content_id WHERE r.status='pending'").pluck().all()
+
+    it.each(rewrites.replies)('直接修稿 $id：待合并的修稿只有重写后的一稿，原文一个字不少，重开后一样', async ({ source: name, content }) => {
+      const [before, after] = content.split('</think>') as [string, string]
+      const s = await reviewed({ source: rewrites.sources[name as keyof typeof rewrites.sources], words: 2000, provider: true })
+      const run = s.refine([answer(content)])
+      expect(await run.done).toMatchObject({ text: after.trim() })
+      expect(pending(s)).toEqual([after.trim()])
+      expect(reports(run.callbacks)).toEqual([before.trim()])
+      const handle = run.context.mainGenerationRunHandle!
+      expect(s.owner.read(handle).artifacts[0]).toMatchObject({ text: before + after, finalStart: before.length })
+      s.restart()
+      const reopened = s.refine([], handle)
+      expect(await reopened.done).toMatchObject({ text: after.trim() })
+      expect(reports(reopened.callbacks)).toEqual([before.trim()])
+    })
+
+    it('按意见修稿写到上限再续写，两次都自己重写：各取重写后的文字，合并后审稿循环照样有效', async () => {
+      const s = await reviewed({ provider: true }), next = '她把门推开，海风灌进塔里。'.repeat(30)
+      const run = s.revise([answer(`${first}</think>${rewritten}`, 'length'), answer(`${first}</think>${next}`)])
+      expect(await run.done).toMatchObject({ text: `${rewritten}\n\n${next}` })
+      expect(reports(run.callbacks)).toEqual([first.trim(), first.trim()])
+      expect(verifyM03ReviewCycle(s.f.db)).toBe(true)
+      s.restart()
+      expect(s.owner.readReviewRevisionRecovery(run.context.mainGenerationRunHandle!).saved?.content).toBe(`${rewritten}\n\n${next}`)
+    })
+
+    it('升级前写到一半的修稿没有记下起点：旧的那段一字不变，升级后接着写，新的一段才只取重写后的', async () => {
+      const s = await reviewed(), old = `${first}${rewritten}`.trim(), next = '她把门推开，海风灌进塔里。'.repeat(30)
+      const half = s.revise([answer(old, 'length'), crash]); await half.done
+      const handle = half.context.mainGenerationRunHandle!
+      s.restart()
+      expect(s.owner.readVisibleComposition(handle)).toMatchObject({ algorithm: 'visible-append-v1', text: old })
+      const rest = s.revise([async (_request, options) => {
+        options.onVisible({ kind: 'delta', text: first }); options.onFinalStart!(first.length); options.onVisible({ kind: 'delta', text: next })
+        return { finishReason: 'stop', usage: null }
+      }], 'synthetic', handle)
+      expect(await rest.done).toEqual({ text: `${old}\n\n${next}`, requests: 1 })
+      expect(reports(rest.callbacks)).toEqual([first.trim()])
+      expect(verifyM03ReviewCycle(s.f.db)).toBe(true)
+    })
+  })
 
   it('取消过一次，再点就能修完，这份审稿的次数照常累计', async () => {
     const s = await reviewed()
