@@ -662,7 +662,13 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
           updateStepById(set, run.id, i, { knowledgeUse })
         },
         setReplacedReplies: (replacedReplies) => {
-          updateStepById(set, run.id, i, { replacedReplies })
+          const activeRun = get().activeRuns.find(r => r.id === run.id)
+          const step = activeRun?.steps[i]
+          if (!activeRun || activeRun.currentStepIndex !== i || step?.status !== 'running') return
+          const onlyWithdraws = (replacedReplies ?? []).every(reply => step.replacedReplies?.includes(reply))
+          if (activeRun.status === 'running' || activeRun.status === 'cancelling' && onlyWithdraws) {
+            updateStepById(set, run.id, i, { replacedReplies })
+          }
         },
         setPromptBudgetReport: (report) => {
           promptBudgetAttemptCount += 1
