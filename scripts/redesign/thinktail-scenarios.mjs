@@ -13,14 +13,16 @@ import * as chapterView from './pages/chapter-view.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
 import { EDITOR_CONTEXT_BOOK, seedEvalBook, writeChapter } from './real-scenarios.mjs'
-import { STAGE_SAMPLE } from './stage-sample.mjs'
+import { countUnits, STAGE_SAMPLE } from './stage-sample.mjs'
 
-const REPLIES = new URL('../../src/shared/__tests__/fixtures/draft-final-start.json', import.meta.url)
-const [REWRITTEN, FINAL] = JSON.parse(fs.readFileSync(REPLIES, 'utf8')).marked.find(item => item.id === 'old#42').content.split('</think>')
+const replies = name => JSON.parse(fs.readFileSync(new URL(`../../src/shared/__tests__/fixtures/${name}.json`, import.meta.url), 'utf8'))
+const [REWRITTEN, FINAL] = replies('draft-final-start').marked.find(item => item.id === 'old#42').content.split('</think>')
+const REVISION = replies('revision-final-start')
+const [REVISED_FIRST, REVISED] = REVISION.replies.find(item => item.id === 'rd-long#5').content.split('</think>')
 const PLANNING = REWRITTEN.split('\n').filter(line => /let me|word count/iu.test(line))
 const OPENING = Array.from({ length: 32 }, (_, index) =>
   `林岚走到第${index + 1}级台阶，手电照着墙上的水痕。楼里没有别人，雨声从后门那边传过来，一阵紧一阵慢。`).join('\n\n')
-const NOTE = { 'zh-CN': 'AI 重写过这一段，已用定稿', 'en-US': 'AI rewrote this passage; the rewritten text was used', 'ja-JP': 'AIがこの部分を書き直したため、書き直した文章を使いました' }
+const NOTE = { 'zh-CN': 'AI 重写过这一段，已用重写后的文字', 'en-US': 'AI rewrote this passage; the rewritten text was used', 'ja-JP': 'AIがこの部分を書き直したため、書き直した文章を使いました' }
 const TOGGLE = /^(查看被换掉的文字|View the replaced text|置き換えられた文章を表示)$/
 const CHAPTER = 5
 
@@ -29,9 +31,9 @@ const longChapters = async (projectPath, { page, invoke }, session) => {
   assert.equal(saved.success, true, saved.failure?.code)
 }
 
-function rewriteMidReply(fake, { breakAfterSwap = false } = {}) {
+function rewriteMidReply(fake, { breakAfterSwap = false, rewritten = REWRITTEN, final = FINAL, rewriting = 'continuation' } = {}) {
   const requests = [], stops = [Promise.withResolvers(), Promise.withResolvers()], reached = [Promise.withResolvers(), Promise.withResolvers()]
-  const parts = [REWRITTEN, `</think>${FINAL.slice(0, 480)}`, FINAL.slice(480)]
+  const parts = [rewritten, `</think>${final.slice(0, 480)}`, final.slice(480)]
   const kindOf = prompt => prompt.includes('只写短细纲') ? 'outline' : prompt.includes('请无缝续写') ? 'continuation' : prompt.includes('【待压缩正文】') ? 'condense' : 'draft'
   const answer = async (request, response) => {
     const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString('utf8'))
@@ -39,7 +41,7 @@ function rewriteMidReply(fake, { breakAfterSwap = false } = {}) {
     requests.push({ kind, prompt })
     const write = content => response.write(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: null }] })}\n\n`)
     response.writeHead(200, { 'Content-Type': 'text/event-stream' })
-    if (kind === 'continuation') for (const [index, part] of parts.entries()) {
+    if (kind === rewriting) for (const [index, part] of parts.entries()) {
       for (let at = 0; at < part.length; at += 7) write(part.slice(at, at + 7))
       if (!stops[index]) continue
       reached[index].resolve()
@@ -56,12 +58,12 @@ function rewriteMidReply(fake, { breakAfterSwap = false } = {}) {
     return true
   })
   const reach = index => Promise.race([reached[index].promise, delay(60_000, undefined, { ref: false }).then(() => {
-    throw new Error(`60 秒内续写没写到第 ${index + 1} 个停顿点，收到的请求：${requests.map(item => item.kind)}`)
+    throw new Error(`60 秒内回复没写到第 ${index + 1} 个停顿点，收到的请求：${requests.map(item => item.kind)}`)
   })])
   return { requests, reach, resume: index => stops[index].resolve() }
 }
 
-const note = page => runSheet.sheet(page).locator('.run-step-note').filter({ hasText: /定稿|rewritten|書き直した/u })
+const note = page => runSheet.sheet(page).locator('.run-step-note').filter({ hasText: /重写过|rewritten|書き直した/u })
 const outputText = page => runSheet.output(page).innerText()
 
 const NEXT_CHAPTERS = [
@@ -77,7 +79,65 @@ const repliesOf = (projectPath, since) => {
   } finally { db.close() }
 }
 
+const draftToRevise = async (projectPath, context, session) => {
+  await longChapters(projectPath, context, session)
+  const content = REVISION.sources['rd-long']
+  const created = await context.invoke(context.page, 'db:draft-create', { chapterNumber: CHAPTER, version: 1, source: 'write', content, wordCount: countUnits(content) }, projectPath, session)
+  assert.equal(created.success, true, created.error)
+}
+const revisionsOf = projectPath => {
+  const db = new DatabaseSync(path.join(projectPath, '.ai-novel', 'project.db'), { readOnly: true })
+  try { return db.prepare('SELECT r.status, c.body FROM revisions r JOIN contents c ON c.id=r.content_id').all().map(row => ({ ...row })) } finally { db.close() }
+}
+
 export const THINKTAIL_SCENARIOS = {
+  'thinktail-refine': { model: true, setup: seed({ chapter: CHAPTER, keyEvents: SHORT_EVENTS, materials: [], prepare: draftToRevise }), run: async context => {
+    const { page, fake, shoot } = context
+    const reply = rewriteMidReply(fake, { rewritten: REVISED_FIRST, final: REVISED, rewriting: 'draft' })
+    const { projectPath } = await uiSession(context.app)
+    const lastThought = REVISED_FIRST.trim().split('\n').at(-1)
+    await chapterView.open(page, CHAPTER)
+    await chapterView.more(page, '直接修稿…')
+    await page.getByRole('dialog', { name: '直接修稿' }).getByRole('button', { name: '开始修稿', exact: true }).click()
+    await runSheet.openFromPalette(page)
+    await reply.reach(0)
+    await runSheet.output(page).getByText(lastThought).first().waitFor({ state: 'visible', timeout: 30_000 })
+    assert.equal(await note(page).count(), 0, '还没换时没有那一行')
+    await shoot('thinktail-refine-first-pass')
+
+    reply.resume(0)
+    await reply.reach(1)
+    await note(page).waitFor({ state: 'visible', timeout: 30_000 })
+    assert.ok(!(await outputText(page)).includes(lastThought), '显示里没有先写的那一遍和盘算')
+    await shoot('thinktail-refine-switched')
+
+    reply.resume(1)
+    await chapterView.merge(page).waitFor({ state: 'visible', timeout: 60_000 })
+    await runSheet.openFromPalette(page)
+    await runSheet.waitForRunDone(page)
+    assert.deepEqual(revisionsOf(projectPath), [{ status: 'pending', body: REVISED.trim() }])
+    assert.deepEqual(reply.requests.map(item => item.kind), ['draft'])
+    const toggle = runSheet.sheet(page).getByRole('button', { name: TOGGLE })
+    await shoot('thinktail-refine-done')
+
+    await chapterView.merge(page).getByRole('button', { name: '全部用修稿' }).click()
+    await chapterView.merge(page).getByRole('button', { name: '完成合并' }).click()
+    await chapterView.merge(page).waitFor({ state: 'detached', timeout: 30_000 })
+    const { content } = await chapterView.savedDraft(context, await uiSession(context.app), CHAPTER)
+    assert.deepEqual(content.trim().split(/\n+/u), REVISED.trim().split(/\n+/u))
+    await shoot('thinktail-refine-merged')
+
+    const notes = {}
+    for (const [index, locale] of Object.keys(NOTE).entries()) {
+      if (index) await switchInterface(page, locale)
+      if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+      notes[locale] = await note(page).innerText()
+      assert.equal(notes[locale], NOTE[locale])
+      assert.equal(await runSheet.sheet(page).locator('.run-step-replaced-text').evaluate(node => node.textContent), REVISED_FIRST.trim())
+      await shoot(`thinktail-refine-open-${locale}`)
+    }
+    return { notes, requests: reply.requests.map(item => item.kind), revised: content.length }
+  } },
   'thinktail-rewrite': { model: true, setup: seed({ chapter: CHAPTER, keyEvents: SHORT_EVENTS, materials: [], prepare: longChapters }), run: async context => {
     const { page, fake, shoot } = context
     const reply = rewriteMidReply(fake)
@@ -142,7 +202,7 @@ export const THINKTAIL_SCENARIOS = {
     await note(page).waitFor({ state: 'visible', timeout: 60_000 })
     reply.resume(1)
     await runSheet.lastRun(page).and(page.locator('[data-state="failed"]')).waitFor({ state: 'visible', timeout: 90_000 })
-    assert.equal(await note(page).count(), 0, '没合进草稿的那份不再说已用定稿')
+    assert.equal(await note(page).count(), 0, '没合进草稿的那份不再说已用重写后的文字')
     const card = runSheet.recovery(page)
     const recovered = async () => {
       await card.waitFor({ state: 'visible' })

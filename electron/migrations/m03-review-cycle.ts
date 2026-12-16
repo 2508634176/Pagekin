@@ -7,6 +7,7 @@ import { buildReviewCycleRecheckReport, classifyFindingEvidenceChange, isReviewC
   type ReviewCycleRecheckContext, type ReviewCycleRecheckFinding } from '../../src/shared/review-cycle'
 import { parseHumanConfirmedReviewSnapshot, type HumanConfirmedReviewSnapshot } from '../../src/shared/human-confirmed-review'
 import { composeVisibleContinuation } from '../../src/shared/visible-continuation'
+import { splitDraftReply } from '../../src/shared/draft-visible-text'
 import type { ReviewRevisionContext } from '../../src/shared/review-revision-generation'
 import type { DamagedReviewCycle } from '../../src/shared/damaged-review-cycle'
 import { unverifiedReviewSource, readReviewProof } from '../../src/shared/review-proof'
@@ -266,12 +267,14 @@ function proveEffect(db: Database.Database, row: AttemptRow, expected: {
       const candidateIdentity = candidateUsage.artifactIdentity as Record<string, unknown> | undefined
       if (!['settled', 'unknown'].includes(String(physical.status)) || !['stop', 'length'].includes(String(candidateResult?.finishReason))
         || typeof visible.text !== 'string' || !visible.text.trim() || hash(visible.text) !== visible.textHash
+        || visible.finalStart !== undefined && !integer(visible.finalStart)
         || visible.artifactId !== artifactId || visible.attemptId !== candidate.attempt_id || visible.rootActionId !== row.root_action_id
         || visible.projectId !== binding.projectId || !nonempty(visible.epoch) || visible.revision !== candidate.revision
         || JSON.stringify(visible.fingerprint) !== JSON.stringify(binding.fingerprint)
         || candidateIdentity?.artifactId !== artifactId || candidateIdentity.epoch !== visible.epoch
         || JSON.stringify(candidateIdentity.fingerprint) !== JSON.stringify(visible.fingerprint)) return false
-      const next = rebuiltSources.length > 0 ? composeVisibleContinuation(composed, visible.text) : visible.text.trim()
+      const { kept } = splitDraftReply({ text: visible.text, finalStart: visible.finalStart }, 'visible-append-v1')
+      const next = rebuiltSources.length > 0 ? composeVisibleContinuation(composed, kept) : kept.trim()
       if (!next.trim() || (rebuiltSources.length > 0
         && (next.match(/[\p{L}\p{N}]/gu)?.length ?? 0) <= (composed.match(/[\p{L}\p{N}]/gu)?.length ?? 0))) return false
       composed = next; previousOrdinal = candidate.ordinal
