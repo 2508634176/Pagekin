@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import { setTimeout as delay } from 'node:timers/promises'
 
 import { switchInterface } from './err914-scenarios.mjs'
 import { exportAndRestore } from './f491-scenarios.mjs'
@@ -54,7 +55,10 @@ function rewriteMidReply(fake, { breakAfterSwap = false } = {}) {
     void answer(request, response)
     return true
   })
-  return { requests, reached: reached.map(item => item.promise), resume: index => stops[index].resolve() }
+  const reach = index => Promise.race([reached[index].promise, delay(60_000, undefined, { ref: false }).then(() => {
+    throw new Error(`60 秒内续写没写到第 ${index + 1} 个停顿点，收到的请求：${requests.map(item => item.kind)}`)
+  })])
+  return { requests, reach, resume: index => stops[index].resolve() }
 }
 
 const note = page => runSheet.sheet(page).locator('.run-step-note').filter({ hasText: /定稿|rewritten|書き直した/u })
@@ -79,7 +83,7 @@ export const THINKTAIL_SCENARIOS = {
     const reply = rewriteMidReply(fake)
     await startWriting(context, CHAPTER)
     await runSheet.openFromPalette(page)
-    await reply.reached[0]
+    await reply.reach(0)
     await runSheet.output(page).getByText(PLANNING.at(-1).slice(0, 40)).first().waitFor({ state: 'visible', timeout: 30_000 })
     assert.equal(await note(page).count(), 0, '还没换时没有那一行')
     await page.evaluate(() => {
@@ -90,7 +94,7 @@ export const THINKTAIL_SCENARIOS = {
     await shoot('thinktail-first-pass')
 
     reply.resume(0)
-    await reply.reached[1]
+    await reply.reach(1)
     await note(page).waitFor({ state: 'visible', timeout: 30_000 })
     assert.equal(await note(page).innerText(), NOTE['zh-CN'])
     const switched = await outputText(page)
