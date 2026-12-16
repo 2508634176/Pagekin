@@ -469,11 +469,7 @@ export async function assembleChapterMaterials(input: {
     '【有来源的历史与候选】\n以下定稿原文只证明原文直接写明的内容；索引、摘要和 currentState 都不是作者事实。候选正文尚未确认，不得冒充定稿。',
     '[Sourced history and candidates]\nFinalized excerpts establish only their exact text; indexes, summaries, and currentState are not author facts. Candidate prose is unconfirmed and is not finalized history.',
   )
-  const authorKnowledgeHeading = input.references.some(reference => reference.tier === 'author-knowledge') ? promptLanguageText(
-    writingLanguage,
-    '【作者放进知识库的创作资料】\n以下是作者自己写定的设定。本章写到其中的人、物、地点和规矩时，以这里为准，不改成常见写法；本章用不上的不必写。',
-    '[Author\'s planning material from the knowledge base]\nThe author wrote the settings below. When this chapter touches a person, object, place, or rule described here, follow this text and do not replace it with the usual version; leave out what this chapter does not need.',
-  ) : ''
+  const authorKnowledgeHeading = input.references.some(reference => reference.tier === 'author-knowledge') ? promptLanguageText(writingLanguage, '【作者放进知识库的创作资料】', '[Author\'s planning material from the knowledge base]') : ''
   const requiredCandidate = await push({ family: 'required', locatedEvidence: 0, passages: [] }, {
     sourceId: REQUIRED_SOURCE_ID, revision: 1, text: required,
     category: 'author', provenance: 'author', required: true,

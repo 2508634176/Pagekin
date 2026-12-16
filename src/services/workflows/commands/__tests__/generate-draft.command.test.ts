@@ -1262,7 +1262,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     expect({ 只有定稿章节: found.materials, 没查到: empty.materials, 没查成: unavailable.materials }).toMatchSnapshot()
   })
 
-  it('创作资料单独成段、写明以它为准，定稿章节的写法不变，来源编号换成资料自己的', async () => {
+  it('创作资料单独成段、写明是作者放进来的，定稿章节的写法不变，来源编号换成资料自己的', async () => {
     const old = await recoveredKnowledge('zh-CN', oldSnapshot(oldItem('灯塔.md', 0.8749, '灯塔在北岸。', 1), oldItem('钟楼.md', 0.5, '钟楼每天倒走十三分钟。', 2)))
     const current = await recoveredKnowledge('zh-CN', snapshot({ kind: 'searched' },
       { ...identity(1), lane: 'author', fileName: '灯塔.md', text: '灯塔在北岸。', rank: 1, score: 0.8749, matchedBy: 'meaning' },
@@ -1270,7 +1270,6 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     const heading = '【有来源的历史与候选】'
     const [before, sourced] = old.materials.replace('[1] (灯塔.md, 相关度 87%)\n灯塔在北岸。\n\n', '').split(heading)
     expect(current.materials).toBe(`${before}【作者放进知识库的创作资料】
-以下是作者自己写定的设定。本章写到其中的人、物、地点和规矩时，以这里为准，不改成常见写法；本章用不上的不必写。
 
 【知识库创作资料｜灯塔】
 灯塔在北岸。
