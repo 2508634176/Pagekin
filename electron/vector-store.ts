@@ -1,7 +1,7 @@
 import { ignoreFailureSync } from '../src/shared/ignore-failure'
-import { assertKnowledgeSourceIdle, outsideKnowledgeSourceGate, withKnowledgeSourceGate } from './services/knowledge-source-gate'
+import { assertKnowledgeSourceIdle, withKnowledgeSourceGate } from './services/knowledge-source-gate'
 import { knowledgeFailureCode } from './services/knowledge-base-failure'
-import { tidyKnowledgeTables } from './services/knowledge-tidy'
+import { queueKnowledgeTidy, tidyKnowledgeTables, type KnowledgeTables } from './services/knowledge-tidy'
 import { searchWords } from './services/knowledge-word-search'
 import type * as lancedb from '@lancedb/lancedb'
 import { openLanceDatabase } from './lance-database'
@@ -1166,11 +1166,11 @@ export async function addChunks(
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => addChunksInternal(projectPath, docId, fileName, chunks, embedding, filePath, metadata))
 }
 
-function tidyWrittenTables(projectPath: string): Promise<void> {
-  return tidyKnowledgeTables(projectPath, () => getConnection(projectPath), names => ({
+function writtenTables(names: readonly string[]): KnowledgeTables {
+  return {
     text: names.filter(name => name === TABLE_NAME || name === DOCS_TABLE_NAME),
     vectors: names.filter(name => name.startsWith(EMBEDDING_TABLE_PREFIX)),
-  }))
+  }
 }
 
 export async function tidyRebuiltVectors(projectPath: string, tableName: string): Promise<void> {
@@ -1285,7 +1285,7 @@ async function addChunksInternal(
         console.warn('[AI Novel VectorStore] 新文档已保存，旧文档清理未完成:', error)
       }
     }
-    await tidyWrittenTables(projectPath)
+    await tidyKnowledgeTables(projectPath, () => getConnection(projectPath), writtenTables)
     return { success: true, chunkCount: chunks.length, ...(removed ? { removed } : {}) }
   } catch (error) {
     if (rollbackRequired && db) {
@@ -1326,16 +1326,18 @@ async function documentVectors(db: lancedb.Connection, tableName: string, filter
   }
 }
 
-function retireUnwritableSpace(projectPath: string, unwritable: readonly string[]): void {
+function retireUnwritableSpace(projectPath: string, unwritable: readonly string[]): EmbeddingSpaceRegistry | undefined {
   const registry = readRegistry(projectPath)
   const active = registry && activeSpace(registry)
-  if (!registry || !active || !unwritable.includes(active.tableName)) return
+  if (!registry || !active || !unwritable.includes(active.tableName)) return undefined
   writeRegistry(projectPath, { ...registry, activeGeneration: null, spaces: registry.spaces.map(space => space === active ? { ...space, status: 'inactive' } : space) })
+  return registry
 }
 
 export async function replaceDocumentChunks(projectPath: string, docId: string, chunks: string[], copy: KnowledgeCopy): Promise<{ success: boolean; chunkCount: number; error?: string }> {
   const projectStorageRoot = getProjectDataRoot(projectPath)
   return withKnowledgeSourceGate(projectStorageRoot, async () => {
+    let beforeRetiring: EmbeddingSpaceRegistry | undefined
     try {
       const db = await getConnection(projectPath)
       const vectorTables = (await db.tableNames()).filter(name => name.startsWith(EMBEDDING_TABLE_PREFIX))
@@ -1349,7 +1351,7 @@ export async function replaceDocumentChunks(projectPath: string, docId: string, 
         const previous = await canonical.query().filter(filter).toArray()
         if (!previous.length || !validateChunks(chunks)) throw new Error('KNOWLEDGE_DOCUMENT_CHUNKS_MISSING')
         const records = chunks.map((text, chunkIndex) => ({ ...previous[0], id: randomUUID(), text, chunkIndex, totalChunks: chunks.length }))
-        retireUnwritableSpace(projectPath, vectorTables.filter(name => !known.has(name)))
+        beforeRetiring = retireUnwritableSpace(projectPath, vectorTables.filter(name => !known.has(name)))
         for (const [index, vectors] of [...known.values()].entries()) {
           await writable[index].delete(filter)
           await appendCompatibleRecords(writable[index], records.filter(({ text }) => vectors.has(text)).map(record => ({ ...record, vector: vectors.get(record.text) })))
@@ -1360,9 +1362,11 @@ export async function replaceDocumentChunks(projectPath: string, docId: string, 
         await documents.update({ where: `id = '${docId.replace(/'/g, "''")}'`, values: { chunkCount: chunks.length } })
         writeKnowledgeCopy(projectStorageRoot, docId, { ...copy, indexedHash: contentHash(copy.content), indexDirty: false })
       })
-      void outsideKnowledgeSourceGate(() => withKnowledgeSourceGate(projectStorageRoot, () => tidyWrittenTables(projectPath)))
+      queueKnowledgeTidy(projectPath, () => getConnection(projectPath), writtenTables)
       return { success: true, chunkCount: chunks.length }
     } catch (error) {
+      const registry = beforeRetiring
+      if (registry) ignoreFailureSync('没能恢复停用前的登记，查资料先只按字词', () => writeRegistry(projectPath, registry))
       return { success: false, chunkCount: 0, error: knowledgeFailureCode(error) }
     }
   })
@@ -1377,6 +1381,8 @@ export async function documentChunksWithoutVectors(
     const registry = readRegistry(projectPath)
     const space = registry && activeSpace(registry)
     if (!space || space !== spaceForIdentity(registry, normalizedIdentity(embeddingSpace))) return undefined
+    const copy = readKnowledgeCopy(getProjectDataRoot(projectPath), docId)
+    if (copy && !knowledgeCopyIndexed(copy)) return undefined
     const db = await getConnection(projectPath)
     const filter = `\`docId\` = '${docId.replace(/'/g, "''")}'`
     const stored = new Set((await withTable(db, space.tableName, table => table.query().where(filter).select(['id']).toArray()) as Array<{ id: string }>).map(({ id }) => id))

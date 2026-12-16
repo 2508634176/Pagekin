@@ -126,6 +126,19 @@ describe('改完资料点保存', () => {
     expect(Math.max(...Object.values(await fragments()))).toBe(1)
   })
 
+  it('保存后马上换作品：还没轮到的整理不再做', async () => {
+    const save = await openMaterialInFragmentedLibrary()
+    const optimize = vi.spyOn(Object.getPrototypeOf(table) as Table, 'optimize')
+    await withKnowledgeSourceGate(storage(), async () => {
+      expect(await save()).toMatchObject({ success: true })
+      requestKnowledgeTidyStop(projectPath)
+    })
+    await withKnowledgeSourceGate(storage(), () => {})
+    await knowledgeTidySettled(projectPath)
+
+    expect(optimize).not.toHaveBeenCalled()
+  })
+
   it('保存后马上删作品：整理停下以后不再动这个库', async () => {
     const save = await openMaterialInFragmentedLibrary()
     const held = holdOptimize(1)

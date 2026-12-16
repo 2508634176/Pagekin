@@ -9,8 +9,8 @@ import { knowledgeDocumentRole, type KnowledgeMaterialRole } from '../src/shared
 import type { PlanningImportConflict, PlanningReplacement } from '../src/shared/planning-import'
 import { rebuildEmbeddings } from './embedding-rebuild'
 import { EmbeddingRequestError, EmbeddingResponseValidationError } from './services/embedding-response-error'
-import { runKnowledgeFill } from './services/knowledge-fill'
-import { knowledgeRebuildSettled, runKnowledgeRebuild, stopKnowledgeRebuild, type KnowledgeRebuildResult } from './services/knowledge-rebuild'
+import { knowledgeFillRunning, runKnowledgeFill } from './services/knowledge-fill'
+import { knowledgeRebuildRunning, knowledgeRebuildSettled, runKnowledgeRebuild, stopKnowledgeRebuild, type KnowledgeRebuildResult } from './services/knowledge-rebuild'
 import type { KnowledgeCopyView } from '../src/shared/ipc-channels'
 import { hasRequiredApiKey } from '../src/shared/provider-presets'
 import { connectionFailureCode } from '../src/shared/connection-failure'
@@ -47,6 +47,7 @@ import {
   type DocumentInfo,
   type EmbeddingSpaceIdentity,
   type EmbeddingVectors,
+  type KnownEmbeddingSpace,
   type IncrementalEmbeddingPlan,
   type KnowledgeCorpusKind,
   type SearchResult,
@@ -99,9 +100,18 @@ function embeddingSpaceFor(
   }
 }
 
+type ConfiguredEmbedding = { protocol: 'openai' | 'gemini'; model: EmbeddingModel } | null
+
 export interface KnowledgeImportGuard {
   assertActive?: () => void
   signal?: AbortSignal
+  configured?: () => ConfiguredEmbedding
+}
+
+function stillConfigured(configured: () => ConfiguredEmbedding, { modelFingerprint }: KnownEmbeddingSpace): EmbeddingModel {
+  const now = configured()
+  if (!now || embeddingSpaceFor(now.protocol, now.model).modelFingerprint !== modelFingerprint) throw new Error('EMBEDDING_SPACE_CHANGED')
+  return now.model
 }
 
 function assertStillWanted({ assertActive, signal }: KnowledgeImportGuard): void {
@@ -295,7 +305,11 @@ export async function fillDocumentVectors(
   const batchSize = embeddingBatchSize(protocol, model.embeddingOptions?.batchSize)
   await runKnowledgeFill(projectPath, async stopped => {
     const signal = guard.signal ? AbortSignal.any([stopped, guard.signal]) : stopped
-    const active = { ...guard, signal }
+    const assertActive = () => {
+      guard.assertActive?.()
+      if (guard.configured) stillConfigured(guard.configured, embeddingSpace)
+    }
+    const active = { assertActive, signal }
     await knowledgeRebuildSettled(projectPath)
     const requested = new Set<string>()
     for (;;) {
@@ -304,7 +318,7 @@ export async function fillDocumentVectors(
       if (!missing || batch.length === 0) break
       for (const { id } of batch) requested.add(id)
       const texts = batch.map(({ text }) => text)
-      const vectors = usableVectors(texts, await generateEmbeddings(texts, protocol, model, batchSize, guard.assertActive, signal), missing.space.vectorDimension)
+      const vectors = usableVectors(texts, await generateEmbeddings(texts, protocol, model, batchSize, assertActive, signal), missing.space.vectorDimension)
       await withImportGate(projectPath, active, () => storeRebuiltVectors(projectPath, missing.space, batch.map(({ id }, index) => ({ id, vector: vectors[index] }))))
       if (batch.length === missing.chunks.length) await withImportGate(projectPath, active, () => tidyRebuiltVectors(projectPath, missing.space.tableName))
     }
@@ -495,7 +509,11 @@ export async function importPlanningMaterial(
       for (let number = 2; taken.has(freeName); number += 1) freeName = numberedFileName(fileName, number)
       return writeImportedText(text, freeName, projectPath, chunks, embedding, 'author-material', document => superseded.has(document.id))
     })
-    if (refreshed) await fillDocumentVectors(refreshed, projectPath, protocol, model, guard)
+    if (refreshed) {
+      const queued = knowledgeRebuildRunning(projectPath) || knowledgeFillRunning(projectPath)
+      const filling = fillDocumentVectors(refreshed, projectPath, protocol, model, guard)
+      if (!queued) await filling
+    }
     return result
   } catch (error) {
     return { success: false, ...knowledgeFailureDetails(error) }
@@ -780,17 +798,13 @@ export async function backfillVectors(
   projectPath: string,
   protocol: 'openai' | 'gemini',
   model: EmbeddingModel,
-  configured: () => { protocol: 'openai' | 'gemini'; model: EmbeddingModel } | null = () => ({ protocol, model }),
+  configured: () => ConfiguredEmbedding = () => ({ protocol, model }),
 ): Promise<KnowledgeRebuildResult> {
   if (!hasRequiredApiKey(model) || !model.baseUrl.trim()) {
     return { success: false, processed: 0, failed: 0, error: 'EMBEDDING_MODEL_NOT_CONFIGURED' }
   }
   const space = embeddingSpaceFor(protocol, model)
-  const currentModel = () => {
-    const now = configured()
-    if (!now || embeddingSpaceFor(now.protocol, now.model).modelFingerprint !== space.modelFingerprint) throw new Error('EMBEDDING_SPACE_CHANGED')
-    return now.model
-  }
+  const currentModel = () => stillConfigured(configured, space)
   return runKnowledgeRebuild(projectPath, space.modelFingerprint, async job => {
     try {
       await ensureMigration(projectPath)

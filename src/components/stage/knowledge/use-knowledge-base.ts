@@ -176,7 +176,7 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
       setDocuments(unwrapKnowledgeValue(documentsResult))
       setStats(unwrapKnowledgeValue(statsResult))
       setLoadError('')
-      void ignoreFailure('Materials stay usable without the marks on those search cannot find', async () => {
+      void ignoreFailure('Could not read which materials search has not caught up with; the list shows no marks', async () => {
         const stale = unwrapKnowledgeValue(await ipc.invokeWithProjectSession(projectSession, 'kb:list-stale-documents', expectedProjectPath))
         if (listReads.current.isLatest(read) && isProjectSessionCurrent(projectSession)) setStaleDocIds(stale)
       })
@@ -215,6 +215,7 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
       if (!mounted) return
       if (switched) {
         setDocuments([])
+        setStaleDocIds([])
         setDocumentsLoaded(false)
         setStats(EMPTY_STATS)
         clearResults()
@@ -276,7 +277,9 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
       const result = unwrapKnowledgeValue(await ipc.invokeWithProjectSession(session, 'kb:save-document-copy', docId, content, copy.contentHash, session.projectPath))
       if (!isProjectSessionCurrent(session)) return
       if (!result.success || !result.copy) { toast.error(knowledgeFailureMessage(result, note('保存失败', 'Save failed.', '保存できませんでした。'))); return }
-      replaceDraft(saving, { docId, copy: result.copy, content })
+      const { copy: saved } = result
+      replaceDraft(saving, { docId, copy: saved, content })
+      setStaleDocIds(ids => [...ids.filter(id => id !== docId), ...(saved.indexStatus === 'stale' ? [docId] : [])])
       clearResults()
       void loadData()
       if (!content.trim()) {

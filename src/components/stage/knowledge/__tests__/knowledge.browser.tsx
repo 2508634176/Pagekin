@@ -809,6 +809,31 @@ describe('知识库', () => {
       expect(button('重试')).toBeUndefined()
     })
 
+    it('重新读标记失败时，保存结果自己就能标上、去掉', async () => {
+      let stale = true
+      let reads = 0
+      const plain = invoke.getMockImplementation()!
+      invoke.mockImplementation(async (channel, ...args) => {
+        if (channel === 'kb:list-stale-documents') {
+          reads += 1
+          if (reads > 1) throw new Error('KNOWLEDGE_BASE_OPERATION_FAILED')
+          return []
+        }
+        if (channel !== 'kb:save-document-copy') return plain(channel, ...args)
+        const saved = stale ? { ...savedCopy(args, 'stale'), searchError: 'CATALOG_WRITE_FAILED' } : savedCopy(args)
+        stale = false
+        return saved
+      })
+      await renderPage()
+      await click(/车站档案/)
+      await type(await editorArea(), `${copies.station}站台已封闭。`)
+      await click('保存副本')
+      await vi.waitFor(() => expect(button(/车站档案/)?.textContent).toContain('还查不到'))
+
+      await click('重试')
+      await vi.waitFor(() => expect(button(/车站档案/)?.textContent).not.toContain('还查不到'))
+    })
+
     it('过期标记还没读完时，列表照样能用', async () => {
       const plain = invoke.getMockImplementation()!
       let finish!: (stale: string[]) => void

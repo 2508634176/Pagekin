@@ -25,6 +25,7 @@ const smallWindow = contextWindowTokens => async (_projectPath, { page, invoke }
 
 export const leaveSearchBehind = fileName => async (projectPath, { page, invoke }, session) => {
   const document = (await invoke(page, 'kb:list-documents', projectPath, session)).find(item => item.fileName === fileName)
+  assert.ok(document, `资料列表里没有 ${fileName}`)
   const file = path.join(projectPath, '.ai-novel', 'knowledge-copies', `${createHash('sha256').update(document.id, 'utf8').digest('hex')}.json`)
   const copy = JSON.parse(fs.readFileSync(file, 'utf8'))
   fs.writeFileSync(file, JSON.stringify({ ...copy, content: `${copy.content}\n\n补一句：渡口逢初七不开船。`, edited: true, indexDirty: true }))

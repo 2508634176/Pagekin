@@ -255,6 +255,30 @@ describe('保存花钱', () => {
   })
 })
 
+describe('排队等着补的时候情况变了', () => {
+  it('换到了别的检索模型，就不再发给原来的服务商', async () => {
+    const docId = await importMaterial('海岬上有一座灯塔。')
+    await store(docId, '渡口开着一家茶馆。')
+    requests = []
+
+    await fill(docId, MODEL, { configured: () => ({ protocol: 'openai', model: { ...MODEL, baseUrl: 'https://other.example/v1' } }) })
+
+    expect(requests).toEqual([])
+    expect(await missing()).toBe(1)
+  })
+
+  it('作者又把文字清空，删掉的文字不再发出去', async () => {
+    const docId = await importMaterial('海岬上有一座灯塔。')
+    await store(docId, '渡口开着一家茶馆。')
+    await store(docId, '')
+    requests = []
+
+    await fill(docId)
+
+    expect(requests).toEqual([])
+  })
+})
+
 describe('保存途中', () => {
   const hold = () => {
     let release!: () => void
@@ -348,6 +372,30 @@ describe('保存途中', () => {
     expect((await getVectorlessCount(projectPath, 'openai', next)).count).toBe(0)
     expect(asked().filter(text => text === '渡口开着一家茶馆。')).toHaveLength(1)
   })
+
+  it.each([
+    ['重建在跑', false],
+    ['前一份资料的补全在等重建', true],
+  ])('%s时重新导入还没更新成的资料，导入不等重建，新文字随后补上', async (_situation, saveFirst) => {
+    const docId = await importMaterial('海岬上有一座灯塔。')
+    const root = getProjectDataRoot(projectPath)
+    writeKnowledgeCopy(root, docId, { ...readKnowledgeCopy(root, docId)!, content: '渡口开着一家茶馆。', indexDirty: true })
+    const next = { ...MODEL, modelName: 'model-b' } as typeof MODEL
+    const { waiting, release } = hold()
+    const rebuilding = backfillVectors(projectPath, 'openai', next)
+    await waiting
+    const filling = saveFirst ? fill(docId, next) : Promise.resolve()
+
+    const importing = importPlanningMaterial('渡口开着一家茶馆。', '地点.txt', projectPath, 'openai', next, new Map(), [])
+    const first = await Promise.race([importing.then(() => '导入先返回'), new Promise(resolve => setTimeout(resolve, 5_000, '导入还在等'))])
+    release()
+
+    expect(first).toBe('导入先返回')
+    expect(await importing).toMatchObject({ success: true, docId })
+    expect(await rebuilding).toMatchObject({ success: true })
+    await filling
+    expect((await getVectorlessCount(projectPath, 'openai', next)).count).toBe(0)
+  })
 })
 
 describe('向量表打不开', () => {
@@ -375,6 +423,25 @@ describe('向量表打不开', () => {
     expect(asked()).toContain('渡口开着一家茶馆。')
     expect(await missing()).toBe(0)
     expect((await getEmbeddingSpaces(projectPath)).spaces).toHaveLength(1)
+  })
+
+  it('后面的写入失败时，正在用的那一代恢复原样，没改的资料照样能按意思查', async () => {
+    const docId = await importMaterial('海岬上有一座灯塔。')
+    const before = await getEmbeddingSpaces(projectPath)
+    const db = await getConnection(projectPath)
+    const open = db.openTable.bind(db)
+    const broken = vi.spyOn(db, 'openTable').mockImplementation(async (...args) => {
+      if (args[0].startsWith('chunks__space_')) throw new Error('lance error: file is locked')
+      const table = await open(...args)
+      if (args[0] === 'documents') vi.spyOn(table, 'update').mockRejectedValue(new Error('CATALOG_WRITE_FAILED'))
+      return table
+    })
+
+    expect(await save(docId, '渡口开着一家茶馆。')).toMatchObject({ success: true, searchError: 'CATALOG_WRITE_FAILED' })
+    broken.mockRestore()
+
+    expect(await getEmbeddingSpaces(projectPath)).toEqual(before)
+    expect(await byMeaning('铁匠')).toEqual(['第一章写到铁匠开炉。'])
   })
 
   it('表彻底坏了，也能从补全里重新建好', async () => {

@@ -27,6 +27,10 @@ export function runKnowledgeFill(projectPath: string, fill: (signal: AbortSignal
   return queue.settled
 }
 
+export function knowledgeFillRunning(projectPath: string): boolean {
+  return queues.has(keyOf(projectPath))
+}
+
 export async function stopKnowledgeFill(projectPath: string): Promise<void> {
   const queue = queues.get(keyOf(projectPath))
   queue?.cancellation.abort(new Error('KNOWLEDGE_FILL_STOPPED'))

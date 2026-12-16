@@ -12,16 +12,16 @@ const NAME = '雾隐渡设定'
 const EDITED = '雾隐渡：石碑背面刻着暗号「雪满五更」。'
 const MISSING = /有 \d+ 段资料还不能按意思查找/u
 const WORDS = {
-  'zh-CN': { mark: '还查不到', notice: '还查不到这份资料', retry: '重试', failed: '已保存，还查不到', done: '现在能查到这份资料了', search: '查找内容' },
-  'en-US': { mark: 'Not found yet', notice: 'This material can’t be found yet', retry: 'Retry', failed: 'Saved, but it can’t be found yet', done: 'This material can now be found', search: 'Search text' },
-  'ja-JP': { mark: '未反映', notice: 'この資料はまだ検索できません', retry: '再試行', failed: '保存しましたが、まだ検索できません', done: 'この資料を検索できるようになりました', search: '検索内容' },
+  'zh-CN': { mark: '还查不到', notice: '还查不到这份资料', retry: '重试', failed: '已保存，还查不到', done: '现在能查到这份资料了' },
+  'en-US': { mark: 'Not found yet', notice: 'This material can’t be found yet', retry: 'Retry', failed: 'Saved, but it can’t be found yet', done: 'This material can now be found' },
+  'ja-JP': { mark: '未反映', notice: 'この資料はまだ検索できません', retry: '再試行', failed: '保存しましたが、まだ検索できません', done: 'この資料を検索できるようになりました' },
 }
 const materials = page => page.locator('.stage-kb-list')
 const material = (page, name) => materials(page).getByRole('button', { name: new RegExp(`^${name}`, 'u') })
 const toast = (page, text) => stage.toastStack(page).locator(stage.LIVE_TOAST).filter({ hasText: text }).last()
 
 async function dismissToasts(page) {
-  await stage.toastStack(page).locator('button').evaluateAll(buttons => { for (const button of buttons) button.click() })
+  await stage.toastStack(page).locator('.pi-toast > button').evaluateAll(buttons => { for (const button of buttons) button.click() })
   await stage.toastStack(page).locator(stage.LIVE_TOAST).waitFor({ state: 'detached' })
 }
 
@@ -114,8 +114,9 @@ export const KBSAVE_SCENARIOS = {
       await shoot(`kbsave-retry-failed-${locale}`)
       await dismissToasts(page)
     }
-    await page.getByRole('button', { name: WORDS['ja-JP'].retry, exact: true }).click()
-    await toast(page, WORDS['ja-JP'].done).waitFor({ state: 'visible' })
+    const last = Object.values(WORDS).at(-1)
+    await page.getByRole('button', { name: last.retry, exact: true }).click()
+    await toast(page, last.done).waitFor({ state: 'visible' })
     await page.locator('.stage-kb-doc-stale').waitFor({ state: 'detached' })
     await shoot('kbsave-retry-done')
     return shown

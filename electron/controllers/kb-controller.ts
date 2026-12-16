@@ -232,7 +232,7 @@ export function registerKBController() {
       model,
       FinalizationRepository.knowledgeDocumentChapters(),
       replaces,
-      { assertActive: () => requireProjectPath(projectPath), signal },
+      { assertActive: () => requireProjectPath(projectPath), signal, configured: getEmbeddingConfig },
     )))
   })
 
@@ -351,7 +351,7 @@ export function registerKBController() {
     const embConfig = getEmbeddingConfig()
     if (!hasUsableEmbeddingConfig(embConfig)) return { success: true }
     return knowledgeBaseLoader.run(async (kb) => {
-      await kb.fillDocumentVectors(docId, projectPath, embConfig.protocol, embConfig.model, { assertActive: () => requireProjectPath(projectPath) })
+      await kb.fillDocumentVectors(docId, projectPath, embConfig.protocol, embConfig.model, { assertActive: () => requireProjectPath(projectPath), configured: getEmbeddingConfig })
       return { success: true }
     })
   })
