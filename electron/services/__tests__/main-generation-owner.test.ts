@@ -3986,14 +3986,14 @@ describe('main draft persistence and batch lineage', () => {
       const expected = cut ? after : sanitizeDraftText(first + after, 'draft-visible-v2')
       expect(f.owner.composeVisible(run.handle, [written.artifacts[0]!.artifactId], textHash(expected), DRAFT_VISIBLE_TEXT_VERSION).text).toBe(expected)
     })
-    it('真实服务回复走完整条路：写章记下起点，其他生成的产物不多一个字段', async () => {
+    it('真实服务回复走完整条路：写章记下起点，不拆的用途（开写前对账）产物不多一个字段', async () => {
       vi.stubGlobal('fetch', vi.fn(async () => new Response([first, '</thi', `nk>${final}`].map(content => `data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`).join('')
         + 'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')))
       const f = fixture()
       const chapter = f.owner.begin({ ...f.begin, authorInputs: longTarget })
       expect((await write(f, chapter.handle, 'chapter-draft')).run.artifacts[0]).toMatchObject({ text: first + final, finalStart: first.length })
-      const other = f.owner.begin(outlineSelection(f, 5))
-      const { outcome, run } = await f.owner.execute({ handle: other.handle, invocationNonce: 'outline', task: outlineTask(other.plotOutline!) })
+      const other = f.owner.begin({ ...f.begin, uiActionNonce: 'other', authorInputs: longTarget })
+      const { outcome, run } = await write(f, other.handle, DRAFT_RECONCILE_PURPOSE)
       expect(outcome.content).toBe(first + final)
       expect(run.artifacts[0]).not.toHaveProperty('finalStart')
       expect(outcome.receipt.visibleArtifact).not.toHaveProperty('finalStart')

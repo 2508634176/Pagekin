@@ -402,9 +402,12 @@ function logDraftAttempt(
   ))
 }
 
+function keptContent(outcome: GenerationOutcome, purpose: string, version?: DraftVisibleTextVersion): string {
+  return splitDraftReply({ text: outcome.content, finalStart: outcome.receipt.visibleArtifact.finalStart }, purpose, version).kept
+}
+
 function completionFromOutcome(outcome: GenerationOutcome, version: DraftVisibleTextVersion): LLMCompletion {
-  const { kept } = splitDraftReply({ text: outcome.content, finalStart: outcome.receipt.visibleArtifact.finalStart }, version)
-  return { content: kept, finishReason: outcome.finishReason, receipt: outcome.receipt }
+  return { content: keptContent(outcome, 'chapter-draft', version), finishReason: outcome.finishReason, receipt: outcome.receipt }
 }
 
 function workflowGenerationModelId(context: CommandExecuteParams['context']): string | undefined {
@@ -941,7 +944,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
         appendText: (text: string) => { if (!planning) callbacks.appendText(text) },
         ...(callbacks.replaceText ? { replaceText: (text: string, finalStart?: number) => {
           if (planning) return
-          const { kept, replaced } = splitDraftReply({ text, finalStart }, compositionVersion)
+          const { kept, replaced } = splitDraftReply({ text, finalStart }, 'chapter-draft', compositionVersion)
           showReplaced(replaced ? [...acknowledgedReplaced, replaced] : acknowledgedReplaced)
           callbacks.replaceText?.(replacingPreview ? kept : composeDraftVisibleContinuation(acknowledgedPreview, kept, compositionVersion))
         } } : {}),
@@ -1054,7 +1057,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
             outlined = await draftingSession.complete(draftShortOutlineTask(writingLanguage, outlinePrompt), { signal: cancellation.signal })
             logDraftAttempt(callbacks, context, { zhCN: '短细纲', enUS: 'Short outline' }, outlined.receipt)
             if (outlined.status === 'completed' && outlined.finishReason === 'stop' && outlined.content.trim()) {
-              shortOutline = outlined.content
+              shortOutline = keptContent(outlined, DRAFT_SHORT_OUTLINE_PURPOSE)
             } else if (mainOwned) {
               recovery = await ipc.invokeWithProjectSession(projectSession, 'generation:read-context', { handle: context.mainGenerationRunHandle! })
               if (recovery.draftSave.kind === 'changed') throw new Error('GENERATION_DRAFT_RECEIPT_INVALID')
@@ -1073,7 +1076,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
               recovery = await ipc.invokeWithProjectSession(projectSession, 'generation:read-context', { handle: context.mainGenerationRunHandle! })
               if (recovery.draftSave.kind === 'changed') throw new Error('GENERATION_DRAFT_RECEIPT_INVALID')
               shortOutline = recovery.draftShortOutline?.completedOutput ?? ''
-              if (shortOutline !== outlined.content
+              if (shortOutline !== keptContent(outlined, DRAFT_SHORT_OUTLINE_PURPOSE)
                 || !recovery.draftShortOutline?.artifactIds.includes(outlined.receipt.visibleArtifact.artifactId))
                 throw new Error('GENERATION_DRAFT_SHORT_OUTLINE_FAILED')
               reconciliationArtifactIds = new Set([...(recovery.draftReconciliation?.artifactIds ?? []), ...recovery.draftShortOutline.artifactIds])

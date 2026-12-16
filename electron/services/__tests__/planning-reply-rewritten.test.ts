@@ -11,8 +11,8 @@ import { GenerateFieldCommand, type GeneratableField } from '../../../src/servic
 import { shown } from '../../../src/i18n/__tests__/shown-locale'
 import { readBuiltinWritingSkill } from '../../../src/shared/builtin-writing-skills'
 import { generationOutputContract } from '../../../src/shared/generation-owner-contract'
-import type { ModelProfile } from '../../../src/shared/ipc-channels'
-import type { NovelConfig } from '../../../src/shared/project-types'
+import { plotOutlineRecoveryDraft } from '../../../src/shared/plot-outline-contract'
+import type { ModelProfile, NovelConfig } from '../../../src/shared/ipc-channels'
 import { useLLMStore } from '../../../src/stores/llm-store'
 import { useProjectStore } from '../../../src/stores/project-store'
 import type { WorkflowContext } from '../../../src/stores/workflow-store'
@@ -68,7 +68,7 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
       rebuildBinding: (previous, modelReceipt) => rebuildGenerationSourceBinding(deps, previous, opened, modelReceipt, readMainGenerationPolicy(previous.sourceManifest.policy)).binding })
   }
   let owner = open()
-  cleanups.push(() => { try { owner.suspendForProjectClose() } catch { } db.close(); fs.rmSync(root, { recursive: true, force: true }) })
+  cleanups.push(() => { owner.suspendForProjectClose(); db.close(); fs.rmSync(root, { recursive: true, force: true }) })
   const answers: Reply[] = []
   vi.stubGlobal('fetch', vi.fn(async () => {
     const answer = answers.shift()!, { text, finishReason } = typeof answer === 'string' ? { text: answer, finishReason: 'stop' } : answer
@@ -175,5 +175,37 @@ describe('设定、架构、文风：模型在一次回复里自己重写了一�
     expect(p.core().synopsis).not.toContain('本章约 600 字')
     expect(p.artifacts()).toHaveLength(1)
     expect(run.replaced).toEqual([OUTLINE_FIRST.trim()])
+  })
+
+  it('世界观写到一半关掉，重开后接着写：接在重写后的文字后面，前一次换掉的那一遍仍列出', async () => {
+    const p = project({ premise: PREMISE }), next = '她把潮汐表翻到那一夜，用右手抄下来。'.repeat(20)
+    const first = await p.run(new GenerateWorldBuildingCommand(p.snapshot), { text: `${FIRST}</think>${LONG}`, finishReason: 'length' }, '')
+    expect(first.failure).toBeDefined()
+    expect(first.replaced).toEqual([FIRST.trim()])
+    p.restart()
+    const resumed = await p.run(new GenerateWorldBuildingCommand(p.snapshot, undefined, { resumeWorldBuilding: true, resumeHandle: first.context.mainGenerationRunHandle }), next)
+    expect(resumed.failure).toBeUndefined()
+    expect(p.core().worldbuilding).toBe(`# 世界观\n\n${LONG}\n\n${next}`)
+    expect(resumed.replaced).toEqual([FIRST.trim()])
+  })
+
+  it('故事前提没写完就停了：不存，也不说用了重写后的文字', async () => {
+    const p = project()
+    const run = await p.run(new GenerateCoreSeedCommand(p.snapshot), { text: `${FIRST}</think>${LONG}`, finishReason: 'length' }, '')
+    expect(run.failure).toBeDefined()
+    expect(p.core().premise).not.toContain(LONG)
+    expect(run.callbacks.setReplacedReplies.mock.calls).toContainEqual([[FIRST.trim()]])
+    expect(run.replaced).toEqual([])
+  })
+
+  it('大纲写到第二章停下：重开后恢复稿里第一章是重写后的一遍', async () => {
+    const p = project({ premise: PREMISE, worldbuilding: LONG, totalChapters: 2 }, { totalChapters: 2 })
+    const first = await p.run(new GeneratePlotArchitectureCommand(['synopsis'], p.snapshot), MARKED_OUTLINE, '不是大纲', '不是大纲')
+    expect(first.failure).toBeDefined()
+    expect(first.replaced).toEqual([OUTLINE_FIRST.trim()])
+    p.restart()
+    const handle = first.context.mainGenerationRunHandle!
+    expect(plotOutlineRecoveryDraft(p.owner.read(handle).plotOutline!)).toContain(OUTLINE.trim())
+    expect(plotOutlineRecoveryDraft(p.owner.read(handle).plotOutline!)).not.toContain('本章约 600 字')
   })
 })

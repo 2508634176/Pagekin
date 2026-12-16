@@ -174,7 +174,7 @@ describe('chapter Markdown outline contract', () => {
     expect(validPlotOutlineEntry(text, 7)).toBe(true)
     expect(derivePlotOutlineCursor({ from: 1, to: 8 }, 6, [{
       purpose: 'plot-outline:chapter:7:normal', status: 'settled', finishReason: 'stop',
-      artifact: { artifactId: 'normal-7', text, revision: 1, textHash: 'a'.repeat(64) },
+      artifact: { artifactId: 'normal-7', text },
     }])).toEqual({ kind: 'accept', chapterNumber: 7, artifactIds: ['normal-7'], text })
   })
   it.each(ORDINAL_TIMES_PROSE)('#613: a 第N次 prose line that master took for another chapter is accepted: %s', line => {

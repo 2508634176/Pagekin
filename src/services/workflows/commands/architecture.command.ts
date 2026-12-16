@@ -4,7 +4,7 @@ import { decodeCharacterIdentityManifest, decodeCharacterDetails, validateCharac
 import type { CharacterProposalBatch } from '../../../shared/character-proposal'
 import { defaultCharacterProposalSelections, formatCharacterProposalPreview } from '../../../shared/character-proposal-preview'
 import type { MainGenerationRunHandle } from '../../generation/generation-runtime'
-import type { ArchitecturePlanningIntent, GenerationRecoveryContext } from '../../../shared/generation-owner-contract'
+import type { ArchitecturePlanningIntent, GenerationRecoveryContext, VisibleCompositionReceipt } from '../../../shared/generation-owner-contract'
 import { PLOT_OUTLINE_PROTOCOL, plotOutlinePurpose, plotOutlineRequestContract, plotOutlineSourceInvalidText, joinPlotOutlineEntries, renderPlotOutlineRange, type PlotOutlineProgress } from '../../../shared/plot-outline-contract'
 import { CANONICAL_PROJECT_DIRECTORY } from '../../../shared/project-format'
 import { assertCheckpointDbMirrorCurrent, MIN_SYNOPSIS_PARTIAL_PERSIST_CHARS, renderSynopsisDbText, synopsisFactsFingerprint, type SynopsisCheckpoint } from '../../../shared/plot-outline-checkpoint'
@@ -852,10 +852,10 @@ export class GenerateCoreSeedCommand extends BaseWorkflowCommand<string> {
 
   async execute(params: CommandExecuteParams): Promise<string> {
     assertArchitectureProjectSessionCurrent(requireWorkflowProjectSession(params.context), params.context)
-    return this.executeWithGenerationRuntime('text', params, () => this.executeWithinGeneration(params), {
+    return this.showingReplacedReplies(params, 'generate-core-seed', shown => this.executeWithGenerationRuntime('text', shown, () => this.executeWithinGeneration(shown), {
       authorInputs: stepAuthorInputs(params.context, 'premise', this.snapshot),
       operation: 'generate-core-seed', promptKeys: ['premise'], skillStages: ['planning'], output: 'visible-text',
-    })
+    }))
   }
 
   private async executeWithinGeneration({ context, callbacks }: CommandExecuteParams): Promise<string> {
@@ -1236,7 +1236,7 @@ export class GenerateWorldBuildingCommand extends BaseWorkflowCommand<string> {
   async execute(params: CommandExecuteParams): Promise<string> {
     assertArchitectureProjectSessionCurrent(requireWorkflowProjectSession(params.context), params.context)
     if (this.options.resumeWorldBuilding && !this.options.resumeHandle) throw authorError(params.context.interfaceLocale, { note: note('旧候选没有持久运行记录，仍可查看或复制；请明确重新开始生成。', 'This legacy candidate has no persistent run record. It remains available to view or copy; explicitly restart generation.', '以前の候補には保存済みの実行記録がありません。候補は閲覧・コピーできますが、生成するには最初からやり直してください。') })
-    return this.executeWithGenerationRuntime('text', params, () => this.executeWithinGeneration(params), {
+    return this.showingReplacedReplies(params, 'generate-world-building', shown => this.executeWithGenerationRuntime('text', shown, () => this.executeWithinGeneration(shown), {
       authorInputs: stepAuthorInputs(params.context, 'worldbuilding', this.snapshot, null, this.options.resumeWorldBuilding),
       operation: 'generate-world-building', promptKeys: ['world_building'], skillStages: ['planning'], output: 'visible-text',
       ...(this.options.resumeWorldBuilding ? { resumeHandle: this.options.resumeHandle } : {}),
@@ -1248,7 +1248,7 @@ export class GenerateWorldBuildingCommand extends BaseWorkflowCommand<string> {
           catalogNote('error.generationRunRecordSaveFailed'))
         params.context.data.partial = partial
       },
-    })
+    }))
   }
 
   private async executeWithinGeneration({ context, callbacks }: CommandExecuteParams): Promise<string> {
@@ -1284,9 +1284,9 @@ export class GenerateWorldBuildingCommand extends BaseWorkflowCommand<string> {
     let expectedDbHash = synopsisFactsFingerprint([core?.worldbuilding || ''])
 
     if (resumeRequested) {
-      seedText = this.requireGenerationExecution().mainOwned
-        ? (await this.readMainVisibleComposition())?.text ?? ''
-        : recoverableWorldBuildingCandidate(partial)
+      const composition = this.requireGenerationExecution().mainOwned ? await this.readMainVisibleComposition() : undefined
+      this.replacedReplies = composition?.replacedReplies ?? []
+      seedText = composition === undefined ? recoverableWorldBuildingCandidate(partial) : composition?.text ?? ''
       if (!seedText
         || partial.world_building_step_guidance === undefined
         || !partial.world_building_facts_fingerprint
@@ -1335,6 +1335,7 @@ export class GenerateWorldBuildingCommand extends BaseWorkflowCommand<string> {
       reasoningStage: 'planning' as const,
       writingSkillStage: 'planning' as const,
     }
+    const onComposed = (receipt: VisibleCompositionReceipt) => { this.replacedReplies = receipt.replacedReplies ?? [] }
     let result: string
     let persistedCandidate = seedText
     try {
@@ -1354,6 +1355,7 @@ export class GenerateWorldBuildingCommand extends BaseWorkflowCommand<string> {
           const candidateHash = await hashAuthorText(candidate)
           const composition = await ipc.invokeWithProjectSession(projectSession, 'generation:compose-visible', handle, [artifact.artifactId], candidateHash)
           if (composition.text !== candidate || composition.textHash !== candidateHash) throw new Error('GENERATION_COMPOSITION_RECEIPT_MISMATCH')
+          this.replacedReplies = composition.replacedReplies ?? []
         }
         if (initial.finishReason === 'stop') {
           result = candidate
@@ -1377,6 +1379,7 @@ export class GenerateWorldBuildingCommand extends BaseWorkflowCommand<string> {
             seedText: persistedCandidate,
             maxContinuations: 1,
             taskLabel: text('世界观', 'Worldbuilding'),
+            onComposed,
             onPartialAvailable: mergedText => { persistedCandidate = mergedText.trim() },
           })
         } else {
@@ -1392,6 +1395,7 @@ export class GenerateWorldBuildingCommand extends BaseWorkflowCommand<string> {
           seedText,
           maxContinuations: 1,
           taskLabel: text('世界观恢复', 'Worldbuilding recovery'),
+          onComposed,
           onPartialAvailable: mergedText => { persistedCandidate = mergedText.trim() },
         })
       }
@@ -1537,7 +1541,7 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
   async execute(params: CommandExecuteParams): Promise<string> {
     assertArchitectureProjectSessionCurrent(requireWorkflowProjectSession(params.context), params.context)
     if (this.options.resumeSynopsis && !this.options.resumeHandle) throw authorError(params.context.interfaceLocale, { note: note('旧候选没有持久运行记录，仍可查看或复制；请明确重新开始生成。', 'This legacy candidate has no persistent run record. It remains available to view or copy; explicitly restart generation.', '以前の候補には保存済みの実行記録がありません。候補は閲覧・コピーできますが、生成するには最初からやり直してください。') })
-    return this.executeWithGenerationRuntime('text', params, () => this.executeWithinGeneration(params), {
+    return this.showingReplacedReplies(params, 'generate-plot-outline', shown => this.executeWithGenerationRuntime('text', shown, () => this.executeWithinGeneration(shown), {
       authorInputs: stepAuthorInputs(params.context, 'synopsis', this.snapshot, this.options.synopsisRange, this.options.resumeSynopsis),
       operation: 'generate-plot-outline', promptKeys: ['synopsis'], skillStages: ['planning'], output: 'visible-text',
       ...(this.options.resumeSynopsis ? { resumeHandle: this.options.resumeHandle } : {}),
@@ -1550,7 +1554,7 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
           catalogNote('error.generationRunRecordSaveFailed'))
         params.context.data.partial = partial
       },
-    })
+    }))
   }
 
   private async executeWithinGeneration({ context, callbacks }: CommandExecuteParams): Promise<string> {
@@ -2083,6 +2087,7 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
       callbacks.setProgress(Math.min(99, Math.round(accepted * 100 / total)))
     }
     let outline = initial
+    this.replacedReplies = outline.composition?.replacedReplies ?? []
     if (outline.cursor.kind === 'stopped' && outline.cursor.reason === 'source-invalid') throw stopped(outline.cursor)
     await saveNavigation(outline)
     publishProgress(outline)
@@ -2093,8 +2098,10 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
       if (cursor.kind === 'stopped') throw stopped(cursor)
       if (cursor.kind === 'accept') {
         const next = joinPlotOutlineEntries(outline.composition?.text ?? '', cursor.text)
-        await ipc.invokeWithProjectSession(session, 'generation:compose-visible', handle,
+        const receipt = await ipc.invokeWithProjectSession(session, 'generation:compose-visible', handle,
           [...(outline.composition?.artifactIds ?? []), ...cursor.artifactIds], await hashAuthorText(next), PLOT_OUTLINE_PROTOCOL)
+        this.replacedReplies = receipt.replacedReplies ?? []
+        callbacks.setReplacedReplies?.(this.replacedReplies)
 
       } else {
         callbacks.log(text(`正在生成第 ${cursor.chapterNumber} 章大纲${cursor.attempt === 'compact' ? '，进行唯一一次原事实重建' : ''}。`,

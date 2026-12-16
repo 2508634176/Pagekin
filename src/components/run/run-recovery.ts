@@ -5,7 +5,6 @@ import type { GenerationBudgetDiagnostic } from '../../services/generation/task-
 import { canCommitRecoveredReview } from '../../services/workflows/commands/review-chapter.command'
 import { withoutDraftReconciliationArtifacts } from '../../shared/draft-reconciliation'
 import { DRAFT_VISIBLE_TEXT_VERSION, isDraftVisibleTextVersion, splitDraftReply } from '../../shared/draft-visible-text'
-import { VISIBLE_CONTINUATION_VERSION } from '../../shared/visible-continuation'
 import type { EditorInlineRecovery } from '../../shared/editor-inline-generation'
 import type { GenerationBatchHistory, GenerationRecoveryContext, GenerationRecoveryList } from '../../shared/generation-owner-contract'
 import { plotOutlineSourceInvalidText } from '../../shared/plot-outline-contract'
@@ -408,7 +407,7 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
   ].filter((note): note is string => Boolean(note))
   const composed = reviewCanResume(view, recovery) ? recovery.composition?.artifactIds : undefined
   const artifacts = (view.candidates ?? view.artifacts).filter(hasText).map(artifact => shown({ id: artifact.artifactId,
-    text: composed?.includes(artifact.artifactId) ? splitDraftReply(artifact, VISIBLE_CONTINUATION_VERSION).kept : artifact.text }))
+    text: composed?.includes(artifact.artifactId) ? splitDraftReply(artifact, recovery.context.operation).kept : artifact.text }))
   const tails = texts(view.unsavedTails).map(shown)
   return {
     kind: 'review',
@@ -452,7 +451,7 @@ function draftEntry({ view, recovery }: RecoverySources['drafts'][number], local
   const stored = recovery.composition?.algorithm, algorithm = isDraftVisibleTextVersion(stored) ? stored : DRAFT_VISIBLE_TEXT_VERSION
   const artifacts = withoutDraftReconciliationArtifacts(unique, recovery).filter(hasText).map(artifact => {
     const selectable = !changed && artifact.compositionEligible === true
-    return { id: artifact.artifactId, text: selectable ? splitDraftReply(artifact, algorithm).kept : artifact.text, selectable }
+    return { id: artifact.artifactId, text: selectable ? splitDraftReply(artifact, 'chapter-draft', algorithm).kept : artifact.text, selectable }
   })
   const tails = texts(view.unsavedTails)
   return {

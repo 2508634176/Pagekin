@@ -23,8 +23,6 @@ import type { GenerationKnowledgeSnapshotV2 } from '../../../shared/generation-k
 import { selectCopy } from '../../../i18n/core'
 import { ignoreFailure } from '../../../shared/ignore-failure'
 import type { BoundedCompletion } from '../bounded-completion'
-import { splitDraftReply } from '../../../shared/draft-visible-text'
-import { VISIBLE_CONTINUATION_VERSION } from '../../../shared/visible-continuation'
 
 const REVISION_TOO_SLOW = note(
   '模型太慢，满 1 小时没写完，没有保存。请换模型，再点修稿。',
@@ -61,7 +59,6 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
   private openedHandle?: MainGenerationRunHandle
   protected recovery?: ReviewRevisionRecovery
   private knowledgeSnapshot?: GenerationKnowledgeSnapshotV2
-  private replacedReplies: readonly string[] = []
   private writtenToEnd = false
 
   constructor(
@@ -74,32 +71,17 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
   ) { super(dependencies) }
 
   async execute(params: CommandExecuteParams): Promise<string> {
-    try { return await this.executePrepared(this.showingReplacedReplies(params)) } catch (error) {
-      params.callbacks.setReplacedReplies?.(this.writtenToEnd ? [] : this.replacedReplies)
+    this.writtenToEnd = false
+    try {
+      return await (this.operation === 'review-chapter' ? this.executePrepared(params) : this.showingReplacedReplies(params, this.operation, shown => this.executePrepared(shown)))
+    } catch (error) {
+      if (this.writtenToEnd) params.callbacks.setReplacedReplies?.([])
       if (error instanceof Error && (['SOURCE_DRAFT_CHANGED', 'GENERATION_SOURCE_CHANGED', 'GENERATION_REVIEW_SOURCE_CHANGED'].some(code => error.message.includes(code))
         || 'code' in error && ['SOURCE_DRAFT_CHANGED', 'GENERATION_SOURCE_CHANGED', 'GENERATION_REVIEW_SOURCE_CHANGED'].includes(String(error.code)))) {
         throwIfSourceDraftChanged({ errorCode: 'SOURCE_DRAFT_CHANGED' }, workflowUiLocale(params.context), this.operation === 'review-chapter' ? 'review' : 'refine')
       }
       throw await this.stoppedReviewError(error, params)
     }
-  }
-
-  private showingReplacedReplies(params: CommandExecuteParams): CommandExecuteParams {
-    const { callbacks } = params, replaceText = callbacks.replaceText
-    if (this.operation === 'review-chapter' || !replaceText) return params
-    let shown: readonly string[] = []
-    callbacks.setReplacedReplies?.(undefined)
-    this.replacedReplies = []
-    this.writtenToEnd = false
-    return { ...params, callbacks: { ...callbacks, replaceText: (text, finalStart) => {
-      const { kept, replaced } = splitDraftReply({ text, finalStart }, VISIBLE_CONTINUATION_VERSION)
-      const replies = replaced ? [...this.replacedReplies, replaced] : this.replacedReplies
-      if (replies.length !== shown.length || replies.some((reply, index) => reply !== shown[index])) {
-        shown = replies
-        callbacks.setReplacedReplies?.(replies)
-      }
-      replaceText(kept)
-    } } }
   }
 
   private get isRecheck(): boolean {

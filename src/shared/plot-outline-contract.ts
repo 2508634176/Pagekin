@@ -84,7 +84,7 @@ export interface PlotOutlineAttempt {
   purpose: string
   status: PhysicalAttempt['status']
   finishReason: string | null
-  artifact: { artifactId: string; text: string; revision: number; textHash: string } | null
+  artifact: { artifactId: string; text: string } | null
 }
 
 function record(value: unknown): value is Record<string, unknown> {

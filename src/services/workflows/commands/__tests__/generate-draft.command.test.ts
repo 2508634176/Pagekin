@@ -1601,7 +1601,7 @@ ${heading}${sourced}`)
           return { outcome: result, run: view }
         }
         if (channel === 'generation:compose-visible') {
-          const ids = args[1] as string[], parts = ids.map(id => ({ ...splitDraftReply(artifacts.get(id)!, algorithm), condense: artifacts.get(id)!.condense }))
+          const ids = args[1] as string[], parts = ids.map(id => ({ ...splitDraftReply(artifacts.get(id)!, 'chapter-draft', algorithm), condense: artifacts.get(id)!.condense }))
           composed = parts.reduce((text, part) => part.condense ? sanitizeDraftText(part.kept) : composeDraftVisibleContinuation(text, part.kept, algorithm), '')
           expect(args.slice(2, 4)).toEqual([hash(composed), algorithm])
           const replacedReplies = parts.flatMap(part => part.replaced ?? [])

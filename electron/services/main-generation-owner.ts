@@ -5,7 +5,7 @@ import { ignoreFailureSync } from '../../src/shared/ignore-failure'
 import type { BeginGenerationRequest, ExecuteGenerationRequest, BeginGenerationBatchRequest, GenerationDraftCommitRequest, GenerationRecoveryContext, MaterialAdmission, MaterialDecisionReceipt, VisibleCompositionAlgorithm, GenerationOwnerChannels, GenerationRecoveryList, ShortOutlineRetry, PlanningContinuation, PlanningDraftStanding } from '../../src/shared/generation-owner-contract'
 import { planningRecoverable } from '../../src/shared/planning-recovery'
 import { editorCanContinue, reviewCanResume } from '../../src/shared/recovery-actions'
-import { isDraftVisibleTextVersion, SPLIT_REPLY_PURPOSES } from '../../src/shared/draft-visible-text'
+import { isDraftVisibleTextVersion, splitDraftReply, splitsReply } from '../../src/shared/draft-visible-text'
 import { generationOutputContract, tightenMaterialBudget, type GenerationAuthorInput } from '../../src/shared/generation-owner-contract'
 import type { MainGenerationExecuteReceipt, MainGenerationRunHandle, MainGenerationRunSummary, MainGenerationRunView, MainGenerationSnapshot } from '../../src/services/generation/generation-runtime'
 import type { ModelProfile, ModelExecutionLeaseReceipt, LLMFinishReason } from '../../src/shared/ipc-channels'
@@ -130,7 +130,7 @@ async function dispatchProvider(value: unknown, options: Parameters<GenerationRu
     ...plan.options, conversationId, signal: options.signal, visibleOnly: true,
     onChunk: text => options.onVisible({ kind: 'delta', text }),
     onReasoning: options.onReasoning,
-    ...(SPLIT_REPLY_PURPOSES.includes(task.purpose) ? { onFinalStart: options.onFinalStart } : {}),
+    ...(splitsReply(task.purpose) ? { onFinalStart: options.onFinalStart } : {}),
     onDiagnostics: options.onDiagnostics,
     onUsageEvidence: value => { evidence = value },
     onContextWindow: tokens => { windowTokens = tokens },
@@ -272,7 +272,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const usage = firstDraft ? deps.database.prepare('SELECT usage_receipt_json FROM generation_attempts WHERE attempt_id=?').pluck().get(firstDraft.attemptId) as string : null
     const initialDraftTask = usage ? JSON.parse(usage).replayTask as GenerationTask | undefined : undefined
     return { artifactIds: receipts.flatMap(receipt => receipt.artifact ? [receipt.artifact.artifactId] : []),
-      completedOutput: completed?.artifact?.text ?? null, promptHash: decision.shortOutlinePromptHash, retry: shortOutlineRetry(run),
+      completedOutput: completed?.artifact ? splitDraftReply(completed.artifact, DRAFT_SHORT_OUTLINE_PURPOSE).kept : null, promptHash: decision.shortOutlinePromptHash, retry: shortOutlineRetry(run),
       ...(initialDraftTask ? { initialDraftTask } : {}) }
   }
   const snapshotOf = (receipt: GenerationExecutionReceipt, visiblePurpose?: { purpose: string }): MainGenerationSnapshot | null => {

@@ -273,7 +273,7 @@ function proveEffect(db: Database.Database, row: AttemptRow, expected: {
         || JSON.stringify(visible.fingerprint) !== JSON.stringify(binding.fingerprint)
         || candidateIdentity?.artifactId !== artifactId || candidateIdentity.epoch !== visible.epoch
         || JSON.stringify(candidateIdentity.fingerprint) !== JSON.stringify(visible.fingerprint)) return false
-      const { kept } = splitDraftReply({ text: visible.text, finalStart: visible.finalStart }, 'visible-append-v1')
+      const { kept } = splitDraftReply({ text: visible.text, finalStart: visible.finalStart }, String(candidateUsage.purpose))
       const next = rebuiltSources.length > 0 ? composeVisibleContinuation(composed, kept) : kept.trim()
       if (!next.trim() || (rebuiltSources.length > 0
         && (next.match(/[\p{L}\p{N}]/gu)?.length ?? 0) <= (composed.match(/[\p{L}\p{N}]/gu)?.length ?? 0))) return false
