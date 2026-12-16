@@ -160,9 +160,11 @@ function yieldToPendingOpenRequests(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve))
 }
 
-async function stopExportsOfClosingProject(): Promise<void> {
+async function stopWorkOfClosingProject(): Promise<void> {
   const closing = getCurrentProjectPath()
-  if (closing) await stopPortableExports(closing)
+  if (!closing) return
+  await stopPortableExports(closing)
+  await stopKnowledgeRebuild(closing)
 }
 
 interface ProjectDatabaseState {
@@ -498,7 +500,7 @@ export function registerProjectController(options: ProjectControllerOptions = {}
     latestProjectOpenRequestToken = requestToken
     return serializeProjectOpen(async () => {
       await yieldToPendingOpenRequests()
-      await stopExportsOfClosingProject()
+      await stopWorkOfClosingProject()
       const isLatestRequest = () => latestProjectOpenRequestToken === requestToken
       const rollbackBoundary = captureProjectRollbackBoundary()
       if (!isLatestRequest()) {
@@ -666,7 +668,7 @@ export function registerProjectController(options: ProjectControllerOptions = {}
               ? undefined
               : await verifyCanonicalProjectData(resolvedProjectPath)
             if (!isLatestRequest()) return staleBeforeSwitch()
-            await stopExportsOfClosingProject()
+            await stopWorkOfClosingProject()
             if (!isLatestRequest()) return staleBeforeSwitch()
             openStep = 'connect'
             currentProjectClosed = true

@@ -210,6 +210,27 @@ describe('重建途中断开，已算好的不白做', () => {
   })
 })
 
+describe('清单里没建完的登记指着别人的表', () => {
+  it.each([
+    ['换成新模型', NEW, 3],
+    ['只检查正在用的', OLD, 0],
+  ])('%s，正文和正在用的索引一段不少', async (_name, model, processed) => {
+    await library(3)
+    const [{ generation, tableName, ...active }] = (await getEmbeddingSpaces(projectPath)).spaces
+    const file = path.join(projectPath, '.ai-novel', 'embedding-spaces.json')
+    const strays = ['chunks', tableName].flatMap((name, index) => ['model-new', 'model-old'].map((modelName, offset) => (
+      { ...active, modelFingerprint: `openai|https://embedding.example/v1|${modelName}`, generation: 5 + index * 2 + offset, tableName: name, status: 'building' })))
+    fs.writeFileSync(file, JSON.stringify({ version: 1, activeGeneration: generation, spaces: [{ generation, tableName, ...active }, ...strays] }))
+    const rows = async (name: string) => (await (await getConnection(projectPath)).openTable(name)).countRows()
+
+    expect(await rebuild(model)).toEqual({ success: true, processed, failed: 0 })
+
+    expect([await rows('chunks'), await rows(tableName)]).toEqual([3, 3])
+    expect((await getEmbeddingSpaces(projectPath)).spaces.filter(({ status }) => status === 'building')).toEqual([])
+    expect(await missing(model)).toBe(0)
+  })
+})
+
 describe('撞上限额', () => {
   const limited = (headers = {}) => new Response('{"message":"TPM limit reached"}', { status: 429, headers })
 
@@ -341,7 +362,7 @@ describe('停止与继续', () => {
     expect(asked()).toHaveLength(left)
   })
 
-  it('用着的索引补到一半停下，资料仍算完整，再导入不会删掉重写', async () => {
+  it('用着的索引补到一半停下，资料仍算完整', async () => {
     await library(2)
     await write('plain', Array.from({ length: 12 }, (_, index) => passage(index + 20)))
     respond = ({ texts }, turn) => turn <= 3 ? answer(texts) : never()
@@ -436,27 +457,25 @@ describe('停止与继续', () => {
     expect(seen).toEqual([progress, { projectPath, ended: true }, progress, { projectPath, ended: true }])
   })
 
-  it('点停止后立刻换另一部作品，两部都能照常读写，回来还能接着做', async () => {
+  it('停完再换另一部作品，已算好的一段不丢，两部都能照常读写，回来只补剩下的', async () => {
     await library(12)
     respond = ({ texts }, turn) => turn <= 3 ? answer(texts) : never()
     const running = rebuild()
     await eventually(() => { expect(requests).toHaveLength(7) })
     const other = fs.mkdtempSync(path.resolve('.runtime/.cache/kb-rebuild-'))
     try {
-      const stopping = stopKnowledgeRebuild(projectPath)
+      await stopKnowledgeRebuild(projectPath)
       closeProjectDatabase()
       openCanonicalProjectFixture(other)
       expect(await addChunks(other, 'other', '另一部.txt', ['另一部作品的资料。'])).toMatchObject({ success: true })
-      await stopping
-      expect(await running).toMatchObject({ success: true, stopped: true })
+      expect(await running).toEqual({ success: true, stopped: true, processed: 5, failed: 7 })
       expect((await getEmbeddingSpaces(other)).spaces).toEqual([])
       closeProjectDatabase()
       openCanonicalProjectFixture(projectPath)
       respond = ({ texts }) => answer(texts)
       requests = []
-      const left = await missing()
-      expect(await rebuild()).toEqual({ success: true, processed: left, failed: 0 })
-      expect(asked()).toHaveLength(left)
+      expect(await rebuild()).toEqual({ success: true, processed: 7, failed: 0 })
+      expect(asked()).toHaveLength(7)
       expect(await missing()).toBe(0)
     } finally {
       closeProjectDatabase()

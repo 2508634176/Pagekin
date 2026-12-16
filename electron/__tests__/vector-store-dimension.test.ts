@@ -980,7 +980,12 @@ describe('知识库向量维度', () => {
 
     const db = await getConnection(projectPath)
     const beforeRegistry = await getEmbeddingSpaces(projectPath)
-    failNthTableOpen(db, 'chunks__space_2', 2, 'injected update final verification failure')
+    const openTable = db.openTable
+    vi.spyOn(db, 'openTable').mockImplementation(async (...args) => {
+      const table = await Reflect.apply(openTable, db, args)
+      if (String(args[0]) === 'chunks__space_2') vi.spyOn(table, 'search').mockImplementation(() => { throw new Error('injected update final verification failure') })
+      return table
+    })
 
     await expect(rebuildWithVector(projectPath, newSpace, newVector)).rejects.toThrow('injected update final verification failure')
     vi.restoreAllMocks()

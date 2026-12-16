@@ -56,7 +56,7 @@ export function useKnowledgeIndex() {
       if (!latest()) return
       const next = unwrapKnowledgeValue(result)
       setStatus(next)
-      if (next.rebuilding) showKnowledgeRebuild(next.rebuilding)
+      showKnowledgeRebuild(next.rebuilding ?? { projectPath: projectSession.projectPath, ended: true })
       setStatusError('')
     } catch (error) {
       if (latest()) setStatusError(appErrorMessage(currentInterfaceLocale(), error))

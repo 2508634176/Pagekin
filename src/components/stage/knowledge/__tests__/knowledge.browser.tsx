@@ -13,6 +13,7 @@ import { globalEventBus } from '../../../../shared/event-bus'
 import type { ProjectData } from '../../../../shared/ipc-channels'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import { saveDirtyEditorChangesForExit, useEditorStore } from '../../../../stores/editor-store'
+import { useKnowledgeRebuildStore } from '../../../../stores/knowledge-rebuild-store'
 import { useLayoutStore } from '../../../../stores/layout-store'
 import { useLLMStore } from '../../../../stores/llm-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
@@ -1115,6 +1116,24 @@ describe('知识库', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('段资料还不能按意思查找'))
     expect(document.body.textContent).toContain('可以按字词查找。')
     expect(document.body.textContent).not.toContain('可以按意思和字词查找。')
+  })
+
+  it('迟到的状态把已结束的重建写了回来，下一次读状态就去掉', async () => {
+    const base = invoke.getMockImplementation()!
+    let late: object | undefined = { projectPath: session.projectPath, done: 5, total: 9, waiting: false }
+    const shown: unknown[] = []
+    const off = useKnowledgeRebuildStore.subscribe(({ byProject }) => { shown.push([...byProject.values()]) })
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel !== 'kb:get-vector-rebuild-status') return base(channel, ...args)
+      const rebuilding = late
+      late = undefined
+      return { embeddingConfigured: true, canRebuild: true, totalChunks: 9, vectorlessCount: 0, activeVectorDimension: 768, rebuilding }
+    })
+    try {
+      await renderPage()
+      await vi.waitFor(() => expect(shown.at(-1)).toEqual([]))
+      expect(shown).toContainEqual([expect.objectContaining({ done: 5 })])
+    } finally { off(); useKnowledgeRebuildStore.setState({ byProject: new Map() }) }
   })
 
   it('建过索引后删掉检索模型：不再说能按意思查找，提醒去设置', async () => {

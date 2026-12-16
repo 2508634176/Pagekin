@@ -516,15 +516,16 @@ async function inferLegacyRegistry(
 
 function storedRegistry(projectPath: string, tableNames: readonly string[]): EmbeddingSpaceRegistry | undefined {
   const stored = readRegistry(projectPath)
-  const unborn = stored?.spaces.filter(space => space.status === 'building'
-    && !(tableNames.includes(space.tableName) && embeddingTableCommitted(projectPath, space.tableName)))
-  if (!stored || !unborn?.length) return stored
-  const spaces = stored.spaces.filter(space => !unborn.includes(space))
-  for (const { generation, tableName } of unborn) {
-    if (tableName !== embeddingTableName(generation) || spaces.some(space => space.tableName === tableName)) continue
+  if (!stored) return undefined
+  const ownsTable = ({ generation, tableName }: EmbeddingSpace) => tableName === embeddingTableName(generation)
+    && stored.spaces.filter(space => space.tableName === tableName).length === 1
+  const unusable = stored.spaces.filter(space => space.status === 'building'
+    && !(ownsTable(space) && tableNames.includes(space.tableName) && embeddingTableCommitted(projectPath, space.tableName)))
+  if (unusable.length === 0) return stored
+  for (const { tableName } of unusable.filter(ownsTable)) {
     fs.rmSync(embeddingTableDirectory(projectPath, tableName), { recursive: true, force: true })
   }
-  const pruned = { ...stored, spaces }
+  const pruned = { ...stored, spaces: stored.spaces.filter(space => !unusable.includes(space)) }
   try {
     writeRegistry(projectPath, pruned)
   } catch (error) {
