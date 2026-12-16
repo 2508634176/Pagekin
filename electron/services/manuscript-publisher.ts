@@ -125,20 +125,15 @@ export function writtenManuscripts({ chapterNumber, chapterTitle, content }: Man
 export async function publishManuscript(input: PublishManuscriptInput): Promise<void> {
   const target = resolveStoredManuscriptTarget(input.projectRoot, input.targetFileName)
   const written = writtenManuscripts(input)
-  const alreadyCurrent = () => {
-    if (!fs.existsSync(target.absolutePath)) return false
-    const existing = fs.readFileSync(target.absolutePath, 'utf8')
-    if (!written.includes(existing)) throw new Error('MANUSCRIPT_TARGET_CONFLICT')
-    return existing === written[0]
+  if (fs.existsSync(target.absolutePath)) {
+    if (written.includes(fs.readFileSync(target.absolutePath, 'utf8'))) return
+    throw new Error('MANUSCRIPT_TARGET_CONFLICT')
   }
-  if (alreadyCurrent()) return
 
   const temporary = containedDirectChild(input.projectRoot, `.manuscript-${randomUUID()}.tmp`)
   try {
     fs.writeFileSync(temporary.absolutePath, written[0], { encoding: 'utf8', flag: 'wx' })
-    retryWhileWindowsFileBusy(() => {
-      if (!alreadyCurrent()) fs.renameSync(temporary.absolutePath, target.absolutePath)
-    })
+    fs.renameSync(temporary.absolutePath, target.absolutePath)
   } finally {
     if (fs.existsSync(temporary.absolutePath)) {
       fs.unlinkSync(temporary.absolutePath)
