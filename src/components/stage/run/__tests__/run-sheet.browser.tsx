@@ -206,6 +206,53 @@ it('资料名很长、段数很多时，清单自己滚动，不撑宽侧页', a
   expect(list.getBoundingClientRect().right).toBeLessThanOrEqual(step.getBoundingClientRect().right)
 })
 
+it.each<[InterfaceLocale, string, string, string, string[]]>([
+  ['zh-CN', 'AI 重写过这一段，已用定稿', '查看被换掉的文字', '被换掉的文字', ['第 1 段', '第 2 段']],
+  ['en-US', 'AI rewrote this passage; the rewritten text was used', 'View the replaced text', 'Replaced text', ['Passage 1', 'Passage 2']],
+  ['ja-JP', 'AIがこの部分を書き直したため、書き直した文章を使いました', '置き換えられた文章を表示', '置き換えられた文章', ['1か所目', '2か所目']],
+])('换成定稿后步骤下面留一句，点开分段列出被换掉的文字，可以选中：%s', async (locale, summary, toggleName, listName, names) => {
+  useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) })
+  const written = run('5', 'completed')
+  Object.assign(written.steps[0]!, { knowledgeUse: FERRY_AND_BELL, replacedReplies: ['先写的一遍。\n\n字数不足，重写。', '先压的一遍。'] })
+  useWorkflowStore.setState({ history: [written] })
+  await render()
+  expect([...host!.querySelector('.run-step')!.querySelectorAll('.run-step-note[role="status"]')].at(-1)!.textContent).toBe(summary)
+  const toggle = page.getByRole('button', { name: toggleName, exact: true }), list = page.getByRole('list', { name: listName, exact: true })
+  await expect.element(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(list.elements()).toHaveLength(0)
+  await act(async () => { (toggle.element() as HTMLElement).focus(); await userEvent.keyboard('{Enter}') })
+  await expect.element(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect([...list.element().children].map(item => [...item.children].map(line => line.textContent))).toEqual([
+    [names[0], '先写的一遍。\n\n字数不足，重写。'], [names[1], '先压的一遍。']])
+  getSelection()!.selectAllChildren(list.element())
+  expect(getSelection()!.toString()).toContain('先写的一遍。\n\n字数不足，重写。')
+  await act(async () => toggle.click())
+  expect(list.elements()).toHaveLength(0)
+})
+
+it('只换了一段时不编号；文字很长时在框里滚动，不撑破侧页', async () => {
+  const written = run('5', 'completed')
+  written.steps[0]!.replacedReplies = [`${'她沿着走廊往里走，水没过鞋面。'.repeat(120)}\n\n${'UnbrokenPlanning'.repeat(60)}`]
+  useWorkflowStore.setState({ history: [written] })
+  await render()
+  await act(async () => page.getByRole('button', { name: '查看被换掉的文字' }).click())
+  const list = host!.querySelector<HTMLElement>('.run-step-materials')!, step = list.closest<HTMLElement>('.run-step')!
+  expect(list.children[0]!.children).toHaveLength(1)
+  expect(list.scrollWidth).toBe(list.clientWidth)
+  expect(list.scrollHeight).toBeGreaterThan(list.clientHeight)
+  expect(list.getBoundingClientRect().right).toBeLessThanOrEqual(step.getBoundingClientRect().right)
+})
+
+it('没换过时，步骤和现在一样高，也没有多出来的按钮', async () => {
+  const written = run('5', 'completed')
+  written.steps[0]!.replacedReplies = []
+  useWorkflowStore.setState({ history: [written] })
+  await render()
+  const step = host!.querySelector<HTMLElement>('.run-step')!
+  expect(step.getBoundingClientRect().height).toBe(step.querySelector('.run-step-row')!.getBoundingClientRect().height)
+  expect(page.getByRole('button', { name: '查看被换掉的文字' }).elements()).toHaveLength(0)
+})
+
 describe('运行侧页', () => {
   it.each([
     ['en-US', 'en-US', 'Continue plot outline'],

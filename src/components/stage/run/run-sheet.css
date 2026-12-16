@@ -342,6 +342,12 @@ button.run-step-row:hover {
   overflow-wrap: anywhere;
 }
 
+.run-step-replaced-text {
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .run-step-material-opening {
   overflow: hidden;
   color: var(--ink-3);
