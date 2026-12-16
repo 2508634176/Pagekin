@@ -34,7 +34,8 @@ import type {
 import { fakeLeaseModelId, fakeRuntimeDependencies } from './workflow-generation-runtime.fixture'
 import { EN_US_BUILTIN_PROMPTS } from '../../../prompt-language'
 import { BUILTIN_PROMPTS } from '../../../prompt-templates'
-import { composeDraftVisibleContinuation, DRAFT_VISIBLE_TEXT_VERSION } from '../../../../shared/draft-visible-text'
+import { composeDraftVisibleContinuation, DRAFT_VISIBLE_TEXT_VERSION, splitDraftReply, type DraftVisibleTextVersion } from '../../../../shared/draft-visible-text'
+import replies from '../../../../shared/__tests__/fixtures/draft-final-start.json'
 import { stripDraftShortOutlineBlock } from '../../../../shared/draft-short-outline'
 import { parseDraftReconciliation, renderDraftReconciliationBlock } from '../../../../shared/draft-reconciliation'
 import { appendVisibleTextContinuation } from '../../bounded-completion'
@@ -69,7 +70,7 @@ describe('generate draft command text cleanup', () => {
     const second = `${'林舟守在海港等待潮汐。'.repeat(8)}\n\n钟楼终于亮起灯。`
     const original = [first, second]
     const oldProjection = sanitizeDraftText(appendVisibleTextContinuation(sanitizeDraftText(first), sanitizeDraftText(second)))
-    expect(DRAFT_VISIBLE_TEXT_VERSION).toBe('draft-visible-v2')
+    expect(DRAFT_VISIBLE_TEXT_VERSION).toBe('draft-visible-v3')
     expect(composeDraftVisibleContinuation(first, second)).toBe(oldProjection)
     expect([first, second]).toEqual(original)
     expect(composeDraftVisibleContinuation(first, second)).not.toContain('内部推理')
@@ -1531,6 +1532,111 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     expect(purposes).toEqual(['chapter-draft', 'chapter-draft-continuation', 'chapter-draft-no-progress-recovery'])
     expect(f.invoke.mock.calls.filter(([channel]) => channel === 'generation:compose-visible')).toHaveLength(2)
     expect(f.invoke.mock.calls.filter(([channel]) => channel === 'generation:begin')).toHaveLength(1)
+  })
+
+  describe('一次回复里自己重写了一遍', () => {
+    const [rewritten, final] = replies.marked.find(item => item.id === 'old#42')!.content.split('</think>') as [string, string]
+    const planning = rewritten.split('\n').filter(line => /let me|word count|should/iu.test(line))
+    const opening = `${'潮声一阵一阵地压过来。'.repeat(120)}`
+    type Reply = { before?: string; after: string; finish?: LLMFinishReason }
+    const hash = (text: string) => createHash('sha256').update(text).digest('hex')
+
+    function writing(answers: Reply[], options: { batchId?: string; algorithm?: DraftVisibleTextVersion; wordsTarget?: number } = {}) {
+      const { algorithm = DRAFT_VISIBLE_TEXT_VERSION, wordsTarget = 2000, batchId } = options
+      const f = setup({ runtime: fakeOutcomes(), mainDefault: true, wordsTarget, batchId })
+      f.context.generationModelId = '合成模型'
+      const shown: { text: string; replaced: readonly string[] }[] = []
+      let replaced: readonly string[] = []
+      f.callbacks.setReplacedReplies = vi.fn(next => { replaced = next ?? [] })
+      f.callbacks.replaceText = vi.fn(text => { shown.push({ text, replaced }) })
+      const listeners = new Set<(snapshot: unknown) => void>()
+      vi.mocked(window.aiNovelAPI!.on).mockImplementation(((channel: string, listener: (snapshot: unknown) => void) => {
+        if (channel === 'generation:snapshot') listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      }) as never)
+      const handle: MainGenerationRunHandle = { projectId: f.context.projectSession.projectId, epoch: f.context.projectSession.leaseId, rootActionId: '根', runId: '正文运行' }
+      const view: MainGenerationRunView = { handle, status: 'running', nonReplayable: false, artifacts: [] }
+      const artifacts = new Map<string, { text: string; finalStart?: number; condense: boolean }>()
+      const requests: GenerationTask[] = []
+      let composed = ''
+      const original = f.invoke.getMockImplementation()!
+      f.invoke.mockImplementation(async (channel, ...args) => {
+        if (channel === 'generation:begin' || channel === 'generation:read') return view
+        if (channel === 'generation:execute') {
+          const { task } = args[0] as { task: GenerationTask }
+          if (task.purpose === 'chapter-draft-short-outline') return { outcome: outcome('目标：读信。', 'stop'), run: view }
+          const { before, after, finish = 'stop' } = answers[requests.length]!
+          const artifactId = `片${requests.length}`, text = (before ?? '') + after, finalStart = before?.length
+          requests.push(task)
+          artifacts.set(artifactId, { text, finalStart, condense: task.purpose === 'chapter-draft-condense' })
+          for (const [index, length] of [Math.ceil((finalStart ?? text.length) / 2), finalStart ?? text.length - 1, text.length].entries())
+            for (const listener of listeners) listener({ ...handle, artifactId, attemptId: artifactId, revision: index + 1, durableRevision: index + 1, status: 'running',
+              text: text.slice(0, length), textHash: hash(text.slice(0, length)), ...(finalStart !== undefined && length > finalStart ? { finalStart } : {}) })
+          const result = outcome(text, finish)
+          result.receipt.visibleArtifact = { artifactId, attemptId: artifactId, revision: 3, textHash: hash(text), ...(finalStart !== undefined ? { finalStart } : {}) }
+          return { outcome: result, run: view }
+        }
+        if (channel === 'generation:compose-visible') {
+          const ids = args[1] as string[], parts = ids.map(id => ({ ...splitDraftReply(artifacts.get(id)!, algorithm), condense: artifacts.get(id)!.condense }))
+          composed = parts.reduce((text, part) => part.condense ? sanitizeDraftText(part.kept) : composeDraftVisibleContinuation(text, part.kept, algorithm), '')
+          expect(args.slice(2, 4)).toEqual([hash(composed), algorithm])
+          const replacedReplies = parts.flatMap(part => part.replaced ?? [])
+          return { algorithm, artifactIds: ids, text: composed, textHash: hash(composed), sources: [], ...(replacedReplies.length ? { replacedReplies } : {}) }
+        }
+        if (channel === 'generation:commit-draft') return { success: true, id: 31, version: 1, content: composed, contentHash: hash(composed) }
+        return original(channel, ...args)
+      })
+      const run = () => f.command.execute({ step: {}, context: f.context, callbacks: f.callbacks })
+      return { ...f, run, shown, requests, replaced: () => replaced }
+    }
+
+    it.each([undefined, '批次一'])('续写里的自言自语和先写的一遍不进草稿、不进后面的请求，也不触发压缩；批次：%s', async batchId => {
+      expect(planning.length).toBeGreaterThan(3)
+      const f = writing([{ after: opening }, { before: rewritten, after: final }], { batchId })
+      const draft = await f.run()
+      expect(draft).toBe(composeDraftVisibleContinuation(opening, final))
+      for (const line of planning) expect(draft).not.toContain(line)
+      expect(f.requests.map(task => task.purpose)).toEqual(['chapter-draft', 'chapter-draft-continuation'])
+      expect(f.replaced()).toEqual([rewritten.trim()])
+    })
+    it('显示的文字从不为空，只在换成定稿时缩短一次；那一行同时出现', async () => {
+      const f = writing([{ after: opening }, { before: rewritten, after: final }])
+      await f.run()
+      const texts = f.shown.map(item => item.text)
+      expect(texts.every(text => text.trim())).toBe(true)
+      const shrinks = f.shown.flatMap((item, index) => index && item.text.length < texts[index - 1]!.length ? [index] : [])
+      expect(shrinks).toHaveLength(1)
+      const swap = f.shown.findIndex(item => item.replaced.length)
+      expect(swap).toBe(shrinks[0])
+      expect(f.shown[swap - 1]!.text).toContain(planning[0]!)
+      for (const item of f.shown.slice(swap)) {
+        expect(item.replaced).toEqual([rewritten.trim()])
+        for (const line of planning) expect(item.text).not.toContain(line)
+      }
+    })
+    it('没换过时，从头到尾不报', async () => {
+      const f = writing([{ after: opening }, { after: final }])
+      await f.run()
+      expect(vi.mocked(f.callbacks.setReplacedReplies!).mock.calls).toEqual([[undefined]])
+    })
+    it('写到上限又没写出多少新内容的那段续写被丢掉，它换掉的文字也不再列出', async () => {
+      const ending = String.fromCodePoint(...Array.from({ length: 200 }, (_, index) => 0x4e00 + index))
+      const f = writing([{ after: `${'潮'.repeat(700)}${ending}`, finish: 'length' }, { before: rewritten, after: `${ending}${'灯'.repeat(150)}`, finish: 'length' },
+        { before: '先写的一遍。', after: '钟'.repeat(700) }], { wordsTarget: 1500 })
+      await f.run()
+      expect(f.requests.map(task => task.purpose)).toEqual(['chapter-draft', 'chapter-draft-continuation', 'chapter-draft-no-progress-recovery'])
+      expect(f.shown.some(item => item.replaced.includes(rewritten.trim()))).toBe(true)
+      expect(f.replaced()).toEqual(['先写的一遍。'])
+    })
+    it('没采用的压缩稿不列出；采用的压缩稿和前面的一起列出', async () => {
+      const long = '他沿着堤岸往灯塔走去，雨没有停。'.repeat(220)
+      const rejected = writing([{ after: long }, { before: '先压一遍。', after: '灯'.repeat(400) }])
+      await rejected.run()
+      expect(rejected.replaced()).toEqual([])
+      const accepted = writing([{ before: rewritten, after: long }, { before: '先压一遍。', after: '灯'.repeat(1800) }])
+      expect(await accepted.run()).toBe('灯'.repeat(1800))
+      expect(accepted.replaced()).toEqual([rewritten.trim(), '先压一遍。'])
+    })
   })
 
   it('persists visible prose from an interrupted stream before returning the error', async () => {

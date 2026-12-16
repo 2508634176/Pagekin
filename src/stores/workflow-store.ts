@@ -77,6 +77,7 @@ export interface WorkflowStep {
   failureCode?: WorkflowFailureCode
   promptBudgetReport?: PromptBudgetReport
   knowledgeUse?: KnowledgeUse
+  replacedReplies?: readonly string[]
   generationActivity?: { operation: string; diagnostics?: GenerationTransportDiagnostics }
   startedAt?: string
   completedAt?: string
@@ -158,9 +159,10 @@ export interface StepCallbacks {
   setActivityText?: (activityText: string | undefined) => void
   setPromptBudgetReport?: (report: PromptBudgetReport) => void
   setKnowledgeUse?: (use: KnowledgeUse | undefined) => void
+  setReplacedReplies?: (replies: readonly string[] | undefined) => void
   setGenerationActivity?: (activity: NonNullable<WorkflowStep['generationActivity']>) => void
   appendText: (text: string) => void
-  replaceText?: (text: string) => void
+  replaceText?: (text: string, finalStart?: number) => void
 }
 
 export interface WorkflowCompleteAction {
@@ -658,6 +660,9 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
         },
         setKnowledgeUse: (knowledgeUse) => {
           updateStepById(set, run.id, i, { knowledgeUse })
+        },
+        setReplacedReplies: (replacedReplies) => {
+          updateStepById(set, run.id, i, { replacedReplies })
         },
         setPromptBudgetReport: (report) => {
           promptBudgetAttemptCount += 1

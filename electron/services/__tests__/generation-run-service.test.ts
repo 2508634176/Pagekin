@@ -390,4 +390,27 @@ describe('启动与关闭作品时的恢复只处理没静止的根（#702）', 
         f.repository.recoverInterrupted();
         expect(changes()).toBe(before);
     });
+    it('定稿起点随快照落盘，写过就不能改，也不能超过文字长度；旧记录没有这一项', () => {
+        const f = fixture(), run = f.repository.open(f.open);
+        const reserve = (nonce: string) => f.repository.reserve(run.runId, nonce, textHash(nonce), 200, 100).attempt.attemptId;
+        const a = reserve('a'), b = reserve('b');
+        expect(f.repository.snapshot(a, 0, '初稿定稿', 2)).toMatchObject({ text: '初稿定稿', finalStart: 2 });
+        expect(f.repository.snapshot(a, 0, '初稿定稿', 2).revision).toBe(1);
+        for (const changed of [undefined, 1, 3]) expect(() => f.repository.snapshot(a, 1, '初稿定稿。', changed)).toThrow('ARTIFACT_SNAPSHOT_CONFLICT');
+        expect(f.repository.snapshot(a, 1, '初稿定稿。', 2).finalStart).toBe(2);
+        for (const invalid of [5, -1, 1.5]) expect(() => f.repository.snapshot(b, 0, '初稿定稿', invalid)).toThrow('ARTIFACT_SNAPSHOT_CONFLICT');
+        expect(f.repository.snapshot(b, 0, '初稿')).not.toHaveProperty('finalStart');
+        expect(f.repository.receipt(a).artifact).toMatchObject({ text: '初稿定稿。', finalStart: 2 });
+        expect(f.repository.receipt(b).artifact).not.toHaveProperty('finalStart');
+    });
+    it('服务把起点和其后的文字存进同一次快照', async () => {
+        const f = fixture(), run = f.repository.open(f.open);
+        const service = createGenerationRunService({ repository: f.repository, dispatch: async (_request, options) => {
+            options.onVisible({ kind: 'delta', text: '初稿' });
+            options.onFinalStart!(2);
+            options.onVisible({ kind: 'delta', text: '定稿' });
+            return { usage, finishReason: 'stop' };
+        } });
+        expect((await service.execute(f.request(run.runId))).artifact).toMatchObject({ text: '初稿定稿', finalStart: 2 });
+    });
 });

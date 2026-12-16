@@ -55,6 +55,7 @@ export interface ProviderUsagePolicy {
 export interface VisibleArtifact extends ProjectEpoch {
   artifactId: string; attemptId: string; rootActionId: string
   revision: number; text: string; textHash: string; fingerprint: FrozenInputFingerprint
+  finalStart?: number
 }
 export function rootActionIdempotencyKey(action: RootAction): string {
   if (![action.projectId, action.epoch, action.operation, action.uiActionNonce, action.rootActionId].every(value => Boolean(value.trim()))

@@ -5,7 +5,7 @@ import type Database from 'better-sqlite3';
 import type { ProviderReasoningDirective } from '../../src/shared/reasoning-types';
 import type { VisibleCompositionReceipt, VisibleCompositionAlgorithm, DirectoryGenerationProgress, DirectoryGenerationCatalog, BlueprintRecoveryDiagnostic, PlanningContinuationReceipt, BlueprintAuthorEditReceipt, GenerationAuthorInput } from '../../src/shared/generation-owner-contract';
 import { composeVisibleContinuation, VISIBLE_CONTINUATION_VERSION } from '../../src/shared/visible-continuation';
-import { composeDraftVisibleContinuation, DRAFT_CONDENSE_PURPOSE, isDraftVisibleTextVersion, sanitizeDraftText } from '../../src/shared/draft-visible-text';
+import { composeDraftVisibleContinuation, DRAFT_CONDENSE_PURPOSE, isDraftVisibleTextVersion, sanitizeDraftText, splitDraftReply } from '../../src/shared/draft-visible-text';
 import { DRAFT_RECONCILE_PURPOSE } from '../../src/shared/draft-reconciliation';
 import { DRAFT_SHORT_OUTLINE_PURPOSE } from '../../src/shared/draft-short-outline';
 import { countDraftUnits, draftTargetUnitRange } from '../../src/shared/draft-units';
@@ -587,6 +587,7 @@ export class GenerationRunRepository {
         let text = '', previousOrdinal = -1;
         const sources: VisibleCompositionReceipt['sources'] = [];
         const chapters: NonNullable<VisibleCompositionReceipt['chapters']> = [];
+        const replacedReplies: string[] = [];
         for (const [index, artifactId] of artifactIds.entries()) {
             const row = read.artifacts.get(artifactId);
             if (!row || row.artifact_run_id !== run.runId || row.artifact_status === 'discarded' || row.ordinal <= previousOrdinal)
@@ -611,8 +612,10 @@ export class GenerationRunRepository {
             const draftAlgorithm = isDraftVisibleTextVersion(algorithm) ? algorithm : undefined;
             const condense = draftAlgorithm !== undefined && usage.purpose === DRAFT_CONDENSE_PURPOSE;
             if (condense && (!sources.length || index !== artifactIds.length - 1)) fail('GENERATION_COMPOSITION_SOURCE_INVALID');
-            const next = condense ? sanitizeDraftText(artifact.text, draftAlgorithm) : draftAlgorithm
-                ? sources.length ? composeDraftVisibleContinuation(text, artifact.text, draftAlgorithm) : sanitizeDraftText(artifact.text, draftAlgorithm)
+            const { kept, replaced } = draftAlgorithm ? splitDraftReply(artifact, draftAlgorithm) : { kept: artifact.text };
+            if (replaced) replacedReplies.push(replaced);
+            const next = condense ? sanitizeDraftText(kept, draftAlgorithm) : draftAlgorithm
+                ? sources.length ? composeDraftVisibleContinuation(text, kept, draftAlgorithm) : sanitizeDraftText(kept, draftAlgorithm)
                 : sources.length ? composeVisibleContinuation(text, artifact.text) : artifact.text.trim();
             if (!next.trim()) fail('GENERATION_COMPOSITION_NO_PROGRESS');
             if (condense) {
@@ -630,7 +633,7 @@ export class GenerationRunRepository {
             text = next; previousOrdinal = row.ordinal;
             sources.push({ artifactId, revision: artifact.revision, textHash: artifact.textHash });
         }
-        return { algorithm, text, textHash: textHash(text), artifactIds: [...artifactIds], sources, ...(outline ? { chapters } : {}) };
+        return { algorithm, text, textHash: textHash(text), artifactIds: [...artifactIds], sources, ...(outline ? { chapters } : {}), ...(replacedReplies.length ? { replacedReplies } : {}) };
     }
     private readDirectoryProgressProof(row: DirectoryProgressRow): DirectoryGenerationProgress {
         const usage = JSON.parse(row.usage_receipt_json);
@@ -876,8 +879,9 @@ export class GenerationRunRepository {
                     || !isDeepStrictEqual(next.artifactIds.slice(previous?.artifactIds.length ?? 0), outline.cursor.artifactIds)) fail('GENERATION_PLOT_OUTLINE_ACCEPT_CONFLICT');
             }
             const row = this.db().prepare('SELECT t.attempt_id,t.usage_receipt_json FROM generation_attempts t JOIN generation_artifacts a ON a.attempt_id=t.attempt_id WHERE a.artifact_id=?').get(artifactIds.at(-1)) as { attempt_id: string; usage_receipt_json: string };
-            const { text: visibleText, ...stored } = next;
+            const { text: visibleText, replacedReplies, ...stored } = next;
             void visibleText;
+            void replacedReplies;
             this.db().prepare('UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id=?').run(encode({ ...JSON.parse(row.usage_receipt_json), visibleComposition: stored }), row.attempt_id);
             return next;
         });
@@ -903,19 +907,22 @@ export class GenerationRunRepository {
         const elapsed = this.budget(rootId).activeElapsedMs;
         this.db().prepare('UPDATE generation_roots SET active_elapsed_ms=?,active_since_ms=NULL WHERE root_action_id=?').run(elapsed, rootId);
     }
-    snapshot(attemptId: string, expectedRevision: number, text: string): VisibleArtifact {
+    snapshot(attemptId: string, expectedRevision: number, text: string, finalStart?: number): VisibleArtifact {
         return this.transaction(() => {
             const current = this.receipt(attemptId), prior = current.artifact!;
             this.assertPlotOutlineWritable(current.run.runId);
             if (!sameProjectEpoch(prior, current.budget.root))
                 fail('GENERATION_EPOCH_STALE');
-            if (prior.revision === expectedRevision + 1 && prior.text === text)
+            if (prior.revision === expectedRevision + 1 && prior.text === text && prior.finalStart === finalStart)
                 return prior;
             if (['settled', 'unknown', 'cancelled-before-dispatch'].includes(current.attempt.status))
                 fail('ARTIFACT_ATTEMPT_TERMINAL');
             if (prior.revision !== expectedRevision || !text.startsWith(prior.text) || /<\/?think\b/iu.test(text))
                 fail('ARTIFACT_SNAPSHOT_CONFLICT');
-            const next = { ...prior, text, textHash: textHash(text), revision: expectedRevision + 1 };
+            if (prior.finalStart !== undefined && finalStart !== prior.finalStart
+                || finalStart !== undefined && (!Number.isSafeInteger(finalStart) || finalStart < 0 || finalStart > text.length))
+                fail('ARTIFACT_SNAPSHOT_CONFLICT');
+            const next = { ...prior, text, textHash: textHash(text), revision: expectedRevision + 1, ...(finalStart !== undefined ? { finalStart } : {}) };
             const result = this.db().prepare('UPDATE generation_artifacts SET artifact_json=?,revision=? WHERE attempt_id=? AND revision=?').run(encode(next), next.revision, attemptId, expectedRevision);
             if (result.changes !== 1)
                 fail('ARTIFACT_SNAPSHOT_CONFLICT');

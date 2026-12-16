@@ -5,7 +5,7 @@ import { ignoreFailureSync } from '../../src/shared/ignore-failure'
 import type { BeginGenerationRequest, ExecuteGenerationRequest, BeginGenerationBatchRequest, GenerationDraftCommitRequest, GenerationRecoveryContext, MaterialAdmission, MaterialDecisionReceipt, VisibleCompositionAlgorithm, GenerationOwnerChannels, GenerationRecoveryList, ShortOutlineRetry, PlanningContinuation, PlanningDraftStanding } from '../../src/shared/generation-owner-contract'
 import { planningRecoverable } from '../../src/shared/planning-recovery'
 import { editorCanContinue, reviewCanResume } from '../../src/shared/recovery-actions'
-import { isDraftVisibleTextVersion } from '../../src/shared/draft-visible-text'
+import { DRAFT_PROSE_PURPOSES, isDraftVisibleTextVersion } from '../../src/shared/draft-visible-text'
 import { generationOutputContract, tightenMaterialBudget, type GenerationAuthorInput } from '../../src/shared/generation-owner-contract'
 import type { MainGenerationExecuteReceipt, MainGenerationRunHandle, MainGenerationRunSummary, MainGenerationRunView, MainGenerationSnapshot } from '../../src/services/generation/generation-runtime'
 import type { ModelProfile, ModelExecutionLeaseReceipt, LLMFinishReason } from '../../src/shared/ipc-channels'
@@ -130,6 +130,7 @@ async function dispatchProvider(value: unknown, options: Parameters<GenerationRu
     ...plan.options, conversationId, signal: options.signal, visibleOnly: true,
     onChunk: text => options.onVisible({ kind: 'delta', text }),
     onReasoning: options.onReasoning,
+    ...(DRAFT_PROSE_PURPOSES.includes(task.purpose) ? { onFinalStart: options.onFinalStart } : {}),
     onDiagnostics: options.onDiagnostics,
     onUsageEvidence: value => { evidence = value },
     onContextWindow: tokens => { windowTokens = tokens },
@@ -287,7 +288,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       && ![DRAFT_RECONCILE_PURPOSE, DRAFT_SHORT_OUTLINE_PURPOSE].includes((visiblePurpose?.purpose ?? attemptPurpose(receipt.attempt.attemptId)) as typeof DRAFT_RECONCILE_PURPOSE)
     return { ...handleOf(receipt.run), epoch: artifact.epoch, artifactId: artifact.artifactId, attemptId: artifact.attemptId,
       ...(receipt.diagnostics ? { diagnostics: receipt.diagnostics } : {}),
-      revision: artifact.revision, durableRevision: artifact.revision, text: artifact.text, textHash: artifact.textHash, status, compositionEligible }
+      revision: artifact.revision, durableRevision: artifact.revision, text: artifact.text, textHash: artifact.textHash, status, compositionEligible,
+      ...(artifact.finalStart !== undefined ? { finalStart: artifact.finalStart } : {}) }
   }
   const providerDispatch = deps.dispatch ?? dispatchProvider
   const learnContextWindow = ({ runId, task, model }: ProviderRequest, windowTokens: number) => {
@@ -593,7 +595,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       ...(safeFailureCode ? { failureCode: safeFailureCode } : {}),
       ...(safeFailureCode === 'GENERATION_CONTEXT_LENGTH_EXCEEDED' && learnedWindows.has(receipt.run.runId) ? { retryWithLearnedWindow: true as const } : {}),
       visibleArtifact: { artifactId: artifact.artifactId, attemptId: receipt.attempt.attemptId,
-        revision: artifact.revision, textHash: artifact.textHash },
+        revision: artifact.revision, textHash: artifact.textHash, ...(artifact.finalStart !== undefined ? { finalStart: artifact.finalStart } : {}) },
       model: { id: frozenModel.modelId, configurationRevision: frozenModel.modelRevision, endpointFingerprint: frozenModel.endpointFingerprint },
       capabilities: { contextWindowTokens: evidence.contextWindowTokens, maxOutputTokens: evidence.maxOutputTokens,
         reasoning: evidence.reasoning, structuredOutput: evidence.structuredOutput, usage: evidence.usage, source: evidence.source },

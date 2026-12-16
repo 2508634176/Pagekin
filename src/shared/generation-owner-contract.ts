@@ -42,6 +42,7 @@ export interface VisibleCompositionReceipt {
   artifactIds: string[]
   sources: { artifactId: string; revision: number; textHash: string }[]
   chapters?: { chapterNumber: number; artifactIds: string[]; textHash: string }[]
+  replacedReplies?: string[]
   authorInputs?: GenerationAuthorInput[]
 }
 export type VisibleCompositionAlgorithm = 'visible-append-v1' | typeof import('./plot-outline-contract').PLOT_OUTLINE_PROTOCOL | import('./draft-visible-text').DraftVisibleTextVersion

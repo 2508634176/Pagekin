@@ -89,7 +89,7 @@ export interface FrozenGenerationModelIdentity {
 
 export interface GenerationAttemptReceipt {
   diagnostics?: import('../../shared/generation-contract').GenerationTransportDiagnostics
-  visibleArtifact: { artifactId: string; attemptId: string; revision: number; textHash: string }
+  visibleArtifact: { artifactId: string; attemptId: string; revision: number; textHash: string; finalStart?: number }
   purpose?: string
   model: FrozenGenerationModelIdentity
   capabilities: ResolvedCapabilityEvidence

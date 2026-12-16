@@ -4,6 +4,7 @@ import type { MainGenerationRunHandle, MainGenerationRunView } from '../../servi
 import type { GenerationBudgetDiagnostic } from '../../services/generation/task-budget-planner'
 import { canCommitRecoveredReview } from '../../services/workflows/commands/review-chapter.command'
 import { withoutDraftReconciliationArtifacts } from '../../shared/draft-reconciliation'
+import { DRAFT_VISIBLE_TEXT_VERSION, isDraftVisibleTextVersion, splitDraftReply } from '../../shared/draft-visible-text'
 import type { EditorInlineRecovery } from '../../shared/editor-inline-generation'
 import type { GenerationBatchHistory, GenerationRecoveryContext, GenerationRecoveryList } from '../../shared/generation-owner-contract'
 import { plotOutlineSourceInvalidText } from '../../shared/plot-outline-contract'
@@ -445,8 +446,9 @@ function draftEntry({ view, recovery }: RecoverySources['drafts'][number], local
   const changed = recovery.draftSave.kind === 'changed'
   const outlineOnly = !recovery.composition && recovery.attemptedPurposes.every(purpose => purpose === 'chapter-draft-short-outline')
     && Boolean(recovery.draftShortOutline?.completedOutput || recovery.draftShortOutline?.retry?.kind === 'available')
+  const stored = recovery.composition?.algorithm, algorithm = isDraftVisibleTextVersion(stored) ? stored : DRAFT_VISIBLE_TEXT_VERSION
   const artifacts = withoutDraftReconciliationArtifacts(unique, recovery).filter(hasText).map(artifact => ({
-    id: artifact.artifactId, text: artifact.text, selectable: !changed && artifact.compositionEligible === true,
+    id: artifact.artifactId, text: splitDraftReply(artifact, algorithm).kept, selectable: !changed && artifact.compositionEligible === true,
   }))
   const tails = texts(view.unsavedTails)
   return {

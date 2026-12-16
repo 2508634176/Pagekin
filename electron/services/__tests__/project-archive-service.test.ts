@@ -1237,6 +1237,18 @@ describe('portable project export service', () => {
     } finally { archived.close() }
   })
 
+  it('写章记录带定稿起点的作品照常导出，起点跟着走', async () => {
+    const f = fixture()
+    seedProject(f)
+    const db = new Database(f.databasePath)
+    db.prepare("UPDATE generation_artifacts SET artifact_json=json_set(artifact_json,'$.finalStart',2)").run()
+    db.close()
+    await exportPortableProject(input(f))
+    const archived = new Database(path.join((await extract(f)).stagingPath, 'project.db'), { readonly: true })
+    try { expect(JSON.parse(archived.prepare('SELECT artifact_json FROM generation_artifacts').pluck().get() as string)).toMatchObject({ finalStart: 2, revision: 1 }) }
+    finally { archived.close() }
+  })
+
   it('rejects an export whose combined frozen history cannot be read back', async () => {
     const f = fixture()
     seedProject(f)
