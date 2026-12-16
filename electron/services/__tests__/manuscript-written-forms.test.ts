@@ -66,6 +66,8 @@ describe('章名就是本章章号时不重复写', () => {
     [3, '第3章'], [3, '第三章'], [3, ' 第 3 章 '], [3, '第３章'], [3, '3'], [3, '003'], [3, '第3章：'], [3, '## 第3章'],
     [3, 'Chapter 3'], [3, 'chapter 3:'], [3, 'CHAPTER III'], [3, 'Chapter Three'], [42, 'Chapter Forty-Two'],
     [10, '第十章'], [12, '第十二章'], [12, '第一十二章'], [102, '第一百零二章'], [102, '第一百〇二章'], [200, '第两百章'], [49, 'Chapter XLIX'],
+    [100, 'Chapter One Hundred'], [105, 'Chapter One Hundred and Five'], [342, 'Chapter Three Hundred Forty-Two'], [1200, 'Chapter One Thousand Two Hundred'],
+    [400, 'Chapter CD'], [1994, 'Chapter MCMXCIV'], [1234, '第一千二百三十四章'], [10000, '第一万章'], [12005, '第一万二千零五章'],
   ])('第 %i 章叫 %j', async (chapterNumber, title) => {
     expect(await publishedAs(chapterNumber, title)).toEqual({ [`第${chapterNumber}章.txt`]: `第${chapterNumber}章\n\n钟停在三点。` })
   })
