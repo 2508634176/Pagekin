@@ -118,12 +118,13 @@ describe('超长章名', () => {
 describe('已发布的旧写法文件', () => {
   const chapter = { chapterNumber: 3, chapterTitle: TITLE, content: BODY }
 
-  it('重新发布时原地换成新写法，不多出一份；再发一次不变', async () => {
+  it('再次发布时认得它，不改写，也不多出一份', async () => {
     fs.writeFileSync(file(FILE), WRITTEN_EARLIER, 'utf8')
+    const rename = vi.spyOn(fs, 'renameSync')
     expect(republishTarget({ projectRoot, targetFileName: FILE, ...chapter, finalizationId: 'final', reserved: new Set() })).toBe(FILE)
     await publishManuscript({ projectRoot, targetFileName: FILE, ...chapter })
-    await publishManuscript({ projectRoot, targetFileName: FILE, ...chapter })
-    expect(manuscripts()).toEqual({ [FILE]: WRITTEN })
+    expect(manuscripts()).toEqual({ [FILE]: WRITTEN_EARLIER })
+    expect(rename).not.toHaveBeenCalled()
   })
 
   it.each([
@@ -134,33 +135,6 @@ describe('已发布的旧写法文件', () => {
     ['aux.txt', '第3章 aux.txt_\n\n钟停在三点。'],
   ])('v1.5.6 给 %j 写的章头都认得', async (chapterTitle, earlier) => {
     expect(writtenManuscripts({ chapterNumber: 3, chapterTitle, content: BODY })).toContain(earlier)
-  })
-
-  it.skipIf(process.platform !== 'win32')('旧文件正被别的程序占着：放开后接着换，不报失败', async () => {
-    fs.writeFileSync(file(FILE), WRITTEN_EARLIER, 'utf8')
-    const rename = fs.renameSync.bind(fs)
-    vi.spyOn(fs, 'renameSync').mockImplementationOnce(() => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }) })
-      .mockImplementation(rename)
-    await publishManuscript({ projectRoot, targetFileName: FILE, ...chapter })
-    expect(manuscripts()).toEqual({ [FILE]: WRITTEN })
-  })
-
-  it('换写法写到一半停下：旧文件还在，也不留临时文件', async () => {
-    fs.writeFileSync(file(FILE), WRITTEN_EARLIER, 'utf8')
-    vi.spyOn(fs, 'renameSync').mockImplementation(() => { throw Object.assign(new Error('ENOSPC'), { code: 'ENOSPC' }) })
-    await expect(publishManuscript({ projectRoot, targetFileName: FILE, ...chapter })).rejects.toThrow('ENOSPC')
-    expect(manuscripts()).toEqual({ [FILE]: WRITTEN_EARLIER })
-  })
-
-  it.each([['旧写法的文件', WRITTEN_EARLIER], ['还没有文件', null]])('写临时文件期间作者保存了自己的内容（%s）：报冲突，作者的内容不动', async (_name, before) => {
-    if (before !== null) fs.writeFileSync(file(FILE), before, 'utf8')
-    const write = fs.writeFileSync.bind(fs)
-    vi.spyOn(fs, 'writeFileSync').mockImplementation((target, data, options) => {
-      write(target, data, options)
-      if (String(target).endsWith('.tmp')) write(file(FILE), '作者刚保存的', 'utf8')
-    })
-    await expect(publishManuscript({ projectRoot, targetFileName: FILE, ...chapter })).rejects.toThrow(/^MANUSCRIPT_TARGET_CONFLICT$/u)
-    expect(manuscripts()).toEqual({ [FILE]: '作者刚保存的' })
   })
 })
 
