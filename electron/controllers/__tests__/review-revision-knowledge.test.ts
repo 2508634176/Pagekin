@@ -1,0 +1,187 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ModelProfile, ProjectSessionContext } from '../../../src/shared/ipc-channels'
+import type { MainGenerationRunHandle } from '../../../src/services/generation/generation-runtime'
+import type { MaterialDecisionReceipt } from '../../../src/shared/generation-owner-contract'
+import type { ReviewRevisionOperation } from '../../../src/shared/review-revision-generation'
+
+type Handler = (event: unknown, ...args: unknown[]) => Promise<unknown>
+const mocks = vi.hoisted(() => ({ handlers: new Map<string, Handler>(), globalRoot: '', beforeUpgrade: false }))
+vi.mock('electron', () => ({ ipcMain: { handle: (channel: string, handler: Handler) => mocks.handlers.set(channel, handler) } }))
+vi.mock('../../services/app-data-locator', async importOriginal => ({ ...await importOriginal<typeof import('../../services/app-data-locator')>(), getGlobalDataRoot: () => mocks.globalRoot }))
+vi.mock('../kb-controller', () => ({ getEmbeddingConfig: () => null, getRerankConfig: () => ({ kind: 'none', reason: 'not-configured' }) }))
+vi.mock('../../services/generation-knowledge-capture', async importOriginal => {
+  const original = await importOriginal<typeof import('../../services/generation-knowledge-capture')>()
+  return { ...original, captureGenerationKnowledge: (...args: Parameters<typeof original.captureGenerationKnowledge>) =>
+    mocks.beforeUpgrade ? Promise.resolve(undefined) : original.captureGenerationKnowledge(...args) }
+})
+import { registerGenerationController } from '../generation-controller'
+import { registerDatabaseController } from '../db-controller'
+import { ModelExecutionLeaseRegistry } from '../../services/model-execution-lease'
+import { knowledgeBaseLoader } from '../../services/knowledge-base-loader'
+import { projectAccess } from '../../services/project-access'
+import { closeProjectDatabase, createProjectDatabase, getProjectDb, initProjectDatabase } from '../../database'
+import { DraftRepository } from '../../repositories/draft-repository'
+import { FinalizationRepository } from '../../repositories/finalization-repository'
+import { ReviewRepository } from '../../repositories/review-repository'
+import { GenerationRunRepository, textHash } from '../../repositories/generation-run-repository'
+import { ReviewChapterCommand } from '../../../src/services/workflows/commands/review-chapter.command'
+import { RefineDraftCommand } from '../../../src/services/workflows/commands/refine-draft.command'
+import { RefineFromReviewCommand } from '../../../src/services/workflows/commands/refine-from-review.command'
+import { createReviewRevisionRecoveryWorkflow } from '../../../src/services/workflows/review-revision-recovery-workflow'
+import { createHumanConfirmedReviewSnapshot, serializeHumanConfirmedReviewSnapshot } from '../../../src/shared/human-confirmed-review'
+import { useProjectStore } from '../../../src/stores/project-store'
+import type { StepCallbacks, WorkflowContext } from '../../../src/stores/workflow-store'
+import { shown } from '../../../src/i18n/__tests__/shown-locale'
+
+const CHAPTER = 3
+const prose = (light: string) => Array.from({ length: 12 }, (_, index) => `林岚登上北塔第${index + 1}层，${light}照亮石阶，她记下墙上第${index + 1}道刻痕，又继续往上走。`).join('\n\n')
+const SOURCE = prose('灯火'), REVISED = prose('月光')
+const REPORT = JSON.stringify({ summary: '逐项核对', items: [{ category: '连贯性', severity: 'pass', description: '正文与计划相符。' }],
+  goalReviews: [{ id: 'ch3:keyEvents:1', status: 'met', description: '已经登塔。', evidence: [{ quote: '灯火照亮石阶，她记下墙上第1道刻痕' }] }] })
+const history = (chapter: number) => Array.from({ length: chapter === 1 ? 200 : 40 }, (_, index) => `第${chapter}章第${index + 1}段：陈伯守着南堤，把第${index + 1}根断绳收进木箱，天亮后交给渡口。`).join('\n\n')
+const FERRY = ['渡口规矩.txt', '北塔的灯火由守塔人看管，逢初七不点灯，塔里只许摸黑走。'] as const
+const model: ModelProfile = { id: 'fixture', name: '合成模型', provider: 'openai', protocol: 'openai', modelName: 'gpt-4.1',
+  baseUrl: 'https://api.openai.com/v1', apiKey: 'synthetic-only', maxTokens: 4096, temperature: 0.7, purposes: ['generation'],
+  capabilities: { contextWindowTokens: 13_000, maxOutputTokens: 4096, reasoning: false, structuredOutput: true, usage: true } }
+const OPERATIONS: ReviewRevisionOperation[] = ['review-chapter', 'refine-draft', 'refine-from-review']
+const stubs: Record<string, unknown> = { 'prompt:load-global': { templates: [], diagnostics: [] }, 'fs:check-exists': false, 'fs:list-dir': [] }
+const sender = { isDestroyed: () => false, send: () => {} }
+let root: string, session: ProjectSessionContext, handle: MainGenerationRunHandle | undefined
+let replies: string[], requests: { messages: { role: string; content: string }[] }[], closeAt: string | undefined, appClosed: Promise<void>
+let callbacks: StepCallbacks
+
+beforeAll(() => {
+  registerGenerationController({ modelExecutionLeases: new ModelExecutionLeaseRegistry({ loadModel: () => model }), loadModel: () => model, rememberContextWindow: () => {} })
+  registerDatabaseController()
+})
+
+function launchApp() {
+  let closed = false, announceClosed = () => {}
+  appClosed = new Promise(resolve => { announceClosed = resolve })
+  replies = []; requests = []; closeAt = undefined
+  callbacks = { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn(), replaceText: vi.fn() }
+  vi.stubGlobal('window', { aiNovelAPI: { on: () => () => {}, invoke: async (channel: string, ...args: unknown[]) => {
+    if (closed || closeAt === channel) { closed = true; announceClosed(); return new Promise(() => {}) }
+    if (channel in stubs) return stubs[channel]
+    const result = await mocks.handlers.get(channel)!({ sender }, ...args)
+    if (channel === 'generation:begin' || channel === 'generation:bind-material-decision') handle = (result as { handle: MainGenerationRunHandle }).handle
+    return result
+  } } })
+  vi.stubGlobal('fetch', async (_url: string, init: { body: string }) => {
+    requests.push(JSON.parse(init.body))
+    return { ok: true, body: new ReadableStream({ start(controller) {
+      controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ choices: [{ delta: { content: replies.shift()! }, finish_reason: 'stop' }] })}\n\ndata: [DONE]\n\n`))
+      controller.close()
+    } }) }
+  })
+}
+
+function openProject(project: { projectId: string; rootPath: string }) {
+  initProjectDatabase(project.rootPath)
+  const lease = projectAccess.beginSession(project as Parameters<typeof projectAccess.beginSession>[0])
+  session = { projectId: project.projectId, projectPath: project.rootPath, leaseId: lease.leaseId }
+  useProjectStore.setState({ currentProject: { id: session.projectId, path: session.projectPath, sessionLease: session.leaseId,
+    name: '合成小说', novelConfig: { writingLanguage: 'zh-CN', wordsPerChapter: 300 } } as never })
+}
+
+function reopenApp() {
+  closeProjectDatabase(); projectAccess.invalidateCurrentSession()
+  launchApp()
+  openProject(projectAccess.probeExistingProject(session.projectPath) as { projectId: string; rootPath: string })
+}
+
+const context = (): WorkflowContext => ({ runId: crypto.randomUUID(), projectPath: session.projectPath, projectSession: session,
+  writingLanguage: 'zh-CN', uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), generationModelId: model.id, cancelled: false, data: {} })
+const draftId = () => getProjectDb()!.prepare("SELECT id FROM drafts_all WHERE chapter_number=? AND status='draft'").pluck().get(CHAPTER) as number
+const manifest = () => new GenerationRunRepository().get(handle!.runId).binding.sourceManifest
+const decision = () => manifest().materialDecision as MaterialDecisionReceipt
+const sentPrompt = () => requests.at(-1)!.messages.find(message => message.role === 'user')!.content
+
+async function importMaterial([fileName, content]: readonly [string, string]) {
+  const kb = await knowledgeBaseLoader.load()
+  const imported = await kb.importText(content, fileName, session.projectPath, 'openai', { provider: '', baseUrl: '', apiKey: '' }, 'author-material')
+  expect(imported.success).toBe(true)
+  return imported.docId!
+}
+
+async function commandFor(operation: ReviewRevisionOperation) {
+  const id = draftId()
+  const params = { draftPath: `ai-novel://draft/${id}`, draftContent: SOURCE, chapterNumber: CHAPTER,
+    sourceDraft: { id, chapterNumber: CHAPTER, version: 1, status: 'draft' as const, contentRevision: 1 } }
+  if (operation === 'review-chapter') return new ReviewChapterCommand({ ...params, reviewFocus: '看灯火写得对不对' })
+  if (operation === 'refine-draft') return new RefineDraftCommand({ ...params, userRefinePrompt: '把登塔写得更紧凑' })
+  replies = [REPORT]
+  await new ReviewChapterCommand(params).execute({ step: {}, context: context(), callbacks })
+  const sourceReviewId = getProjectDb()!.prepare('SELECT max(id) FROM reviews').pluck().get() as number
+  const sourceDraft = { id, chapterNumber: CHAPTER, version: 1, status: 'draft' as const, content: SOURCE }
+  const confirmedReviewContent = serializeHumanConfirmedReviewSnapshot(createHumanConfirmedReviewSnapshot({ sourceReviewId, sourceDraft, summary: '', authorGuidance: '',
+    items: [{ category: '设定', severity: 'warning', description: '灯火和守塔人的规矩对不上', quote: '灯火照亮石阶，她记下墙上第1道刻痕', decision: 'apply', origin: 'ai' }] })!)
+  const { id: reviewSourceId } = ReviewRepository.create({ baseDraftId: id, content: confirmedReviewContent, expectedSource: sourceDraft }, getProjectDb()!)
+  return new RefineFromReviewCommand({ ...params, reviewSourceId, confirmedReviewContent })
+}
+
+async function stopAt(operation: ReviewRevisionOperation, channel: string) {
+  const command = await commandFor(operation)
+  closeAt = channel
+  await Promise.race([appClosed, command.execute({ step: {}, context: context(), callbacks }).then(() => { throw new Error('应当在中断点停下') })])
+}
+
+async function resume() {
+  const workflow = await createReviewRevisionRecoveryWorkflow(session, handle!)
+  replies = [workflow.backgroundNotice?.stage === 'review' ? REPORT : REVISED]
+  await workflow.steps[0]!.executor({} as never, context(), callbacks)
+}
+
+beforeEach(async () => {
+  const cache = path.resolve('.runtime/.cache/t1312')
+  fs.mkdirSync(cache, { recursive: true })
+  root = fs.mkdtempSync(path.join(cache, 'r-'))
+  mocks.globalRoot = path.join(root, 'global'); fs.mkdirSync(mocks.globalRoot)
+  mocks.beforeUpgrade = false
+  handle = undefined
+  launchApp()
+  const project = projectAccess.createProject(root, '合成小说')
+  createProjectDatabase(project.rootPath)
+  openProject(project)
+  const db = getProjectDb()!
+  db.exec(`INSERT INTO project_core(id,project_name,global_guidance,words_per_chapter,worldbuilding) VALUES('main','合成小说','保留作者事实',300,'北塔共十二层。');
+    INSERT INTO blueprints(chapter_number,title,role,purpose,key_events,characters) VALUES(1,'南堤','开端','起头','陈伯守堤','["陈伯"]'),(2,'渡口','发展','推进','断绳交给渡口','["陈伯"]'),
+      (3,'北塔','发展','推进','林岚登上北塔','["林岚"]')`)
+  for (const chapterNumber of [1, 2]) {
+    const content = history(chapterNumber), id = DraftRepository.create({ chapterNumber, source: 'write', content, wordCount: content.length })
+    FinalizationRepository.commit({ finalizationId: `定稿${chapterNumber}`, draftId: id, chapterNumber, chapterTitle: ['南堤', '渡口'][chapterNumber - 1]!, content,
+      contentHash: textHash(content), contentRevision: 1, targetFileName: `第${chapterNumber}章.txt` })
+  }
+  DraftRepository.create({ chapterNumber: CHAPTER, source: 'write', content: SOURCE, wordCount: SOURCE.length })
+})
+
+afterEach(() => {
+  closeProjectDatabase(); projectAccess.invalidateCurrentSession()
+  useProjectStore.setState({ currentProject: null })
+  vi.unstubAllGlobals(); vi.restoreAllMocks()
+  fs.rmSync(root, { recursive: true, force: true })
+})
+
+describe('升级前开出的审修运行，恢复后提示词一字不变（#1312）', () => {
+  const PROMPTS: Record<ReviewRevisionOperation, string> = {
+    'review-chapter': '1f96ace0e9145f716935658d5c13cbbcf6db02a2a394e563494494732a090814',
+    'refine-draft': 'c156e9ec7203b8e837437f3ea9be43c7dcf9ab21909c40c5c442a72c1f1a8f2b',
+    'refine-from-review': '4c729816b275331767f0a3918ba354674a86514054963526120b85c897047ecd',
+  }
+  it.each(OPERATIONS.flatMap(operation => [[operation, '还没绑材料收据', 'generation:bind-material-decision'], [operation, '绑了收据还没发出', 'generation:execute']] as const))('%s，%s', async (operation, _kind, channel) => {
+    await importMaterial(FERRY)
+    mocks.beforeUpgrade = true
+    await stopAt(operation, channel)
+    expect(manifest().knowledgeSnapshot).toBeUndefined()
+    expect(Boolean(manifest().materialDecision)).toBe(channel === 'generation:execute')
+
+    mocks.beforeUpgrade = false
+    reopenApp()
+    await resume()
+
+    expect(decision().omitted.map(item => [item.sourceId, item.reason])).toEqual([['finalized:1', 'budget']])
+    expect(textHash(sentPrompt())).toBe(PROMPTS[operation])
+  })
+})
