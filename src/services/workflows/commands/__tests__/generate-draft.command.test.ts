@@ -1254,23 +1254,38 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
     expect({ materials: empty.materials, sourceIds: empty.sourceIds }).toMatchSnapshot('没查到')
   })
 
-  it('新快照的段落写法与旧快照一字不差，来源编号换成资料自己的', async () => {
+  it.each(['zh-CN', 'en-US'] as const)('没有创作资料时，提示词一字不变：%s', async writingLanguage => {
+    const history = (index: number, rank: number) => ({ ...identity(index), lane: 'history' as const, fileName: `第${index}章 旧港.txt`, text: `第${index}天退潮。`, rank, score: 0.61, matchedBy: 'words' as const })
+    const found = await recoveredKnowledge(writingLanguage, snapshot({ kind: 'searched' }, history(1, 1), history(2, 2)))
+    const empty = await recoveredKnowledge(writingLanguage, snapshot({ kind: 'searched' }))
+    const unavailable = await recoveredKnowledge(writingLanguage, snapshot({ kind: 'unavailable', reason: 'read-failed' }))
+    expect({ 只有定稿章节: found.materials, 没查到: empty.materials, 没查成: unavailable.materials }).toMatchSnapshot()
+  })
+
+  it('创作资料单独成段、写明是作者放进来的，定稿章节的写法不变，来源编号换成资料自己的', async () => {
     const old = await recoveredKnowledge('zh-CN', oldSnapshot(oldItem('灯塔.md', 0.8749, '灯塔在北岸。', 1), oldItem('钟楼.md', 0.5, '钟楼每天倒走十三分钟。', 2)))
     const current = await recoveredKnowledge('zh-CN', snapshot({ kind: 'searched' },
       { ...identity(1), lane: 'author', fileName: '灯塔.md', text: '灯塔在北岸。', rank: 1, score: 0.8749, matchedBy: 'meaning' },
       { ...identity(2), lane: 'history', fileName: '钟楼.md', text: '钟楼每天倒走十三分钟。', rank: 1, score: 0.5, matchedBy: 'words' }))
-    expect(current.materials).toBe(old.materials)
+    const heading = '【有来源的历史与候选】'
+    const [before, sourced] = old.materials.replace('[1] (灯塔.md, 相关度 87%)\n灯塔在北岸。\n\n', '').split(heading)
+    expect(current.materials).toBe(`${before}【作者放进知识库的创作资料】
+
+【知识库创作资料｜灯塔】
+灯塔在北岸。
+
+${heading}${sourced}`)
     expect(current.sourceIds).toEqual(expect.arrayContaining(['kb:档1:块1@1', 'kb:档2:块2@1']))
     expect(current.knowledgeUse).toEqual({ kind: 'used', materials: [{ name: '灯塔', openings: ['灯塔在北岸。'] }], leftOut: 0, staleDocuments: 0 })
     expect(current.logged).toContain('  用了 1 段创作资料')
     expect(old.knowledgeUse).toEqual({ kind: 'legacy', found: 2 })
   })
 
-  it('两道交错后，提示词里的段落编号从 1 顺着排', async () => {
+  it('创作资料和定稿章节分开放，各自保持名次先后，定稿章节的编号仍是两道交错后的名次', async () => {
     const passage = (index: number, lane: 'author' | 'history', rank: number) => ({ ...identity(index), lane, fileName: `资料${index}.md`, text: `第${index}条线索。`, rank, score: 0.5, matchedBy: 'words' as const })
     const { materials } = await recoveredKnowledge('zh-CN', snapshot({ kind: 'searched' }, passage(1, 'author', 1), passage(2, 'author', 2), passage(3, 'author', 3), passage(4, 'history', 1), passage(5, 'history', 2)))
-    expect([...materials.matchAll(/^\[(\d+)\] \((资料\d)/gmu)].map(match => [match[1], match[2]]))
-      .toEqual([['1', '资料1'], ['2', '资料4'], ['3', '资料2'], ['4', '资料5'], ['5', '资料3']])
+    expect([...materials.matchAll(/^(?:【知识库创作资料｜|\[\d+\] \()资料\d/gmu)].map(([line]) => line))
+      .toEqual(['【知识库创作资料｜资料1', '【知识库创作资料｜资料2', '【知识库创作资料｜资料3', '[2] (资料4', '[4] (资料5'])
   })
 
   it('新快照的运行恢复后，资料段落与开跑时一字不差', async () => {
@@ -1632,7 +1647,7 @@ describe('GenerateDraftCommand generation runtime boundary', () => {
       expect(f.shown.some(item => item.replaced.includes(rewritten.trim()))).toBe(true)
       expect(f.replaced()).toEqual(['先写的一遍。'])
     })
-    it.each(['断开', '取消'])('定稿写过 300 字后%s：没合进草稿的那份不再说已用定稿，只留已确认的', async how => {
+    it.each(['断开', '取消'])('定稿写过 300 字后%s：没合进草稿的那份不再说已用重写后的文字，只留已确认的', async how => {
       const breaks = (f: () => ReturnType<typeof writing>) => () => {
         if (how === '取消') f().context.cancelled = true
         return new Error('connection reset')

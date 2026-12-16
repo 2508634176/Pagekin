@@ -3,7 +3,7 @@ import type { MaterialAdmission } from '../../../shared/generation-owner-contrac
 import { knowledgeSourceId, type GenerationKnowledgeSnapshotV2 } from '../../../shared/generation-knowledge'
 import { hashAuthorText } from '../../../shared/source-ref'
 import { promptLanguageText } from '../../prompt-language'
-import { selectReviewRevisionMaterials, unknownReviewMaterialIdentity, type ChapterMaterialIdentity, type ReviewRevisionMaterial } from '../chapter-materials'
+import { authorKnowledgeText, selectReviewRevisionMaterials, unknownReviewMaterialIdentity, type ChapterMaterialIdentity, type ReviewRevisionMaterial } from '../chapter-materials'
 
 export function reviewHistoryMaterials(frozen: ReviewRevisionMaterials, current: ChapterMaterialIdentity): ReviewRevisionMaterial[] {
   const text = (zh: string, en: string) => promptLanguageText(frozen.writingLanguage, zh, en)
@@ -26,8 +26,7 @@ async function authorKnowledgeMaterials(frozen: ReviewRevisionMaterials, current
   snapshot: GenerationKnowledgeSnapshotV2 | undefined): Promise<ReviewRevisionMaterial[]> {
   const passages = snapshot?.passages.filter(passage => passage.lane === 'author').sort((left, right) => left.rank - right.rank) ?? []
   return Promise.all(passages.map(async passage => {
-    const name = passage.fileName.replace(/\.[^.]+$/u, '')
-    const text = `${promptLanguageText(frozen.writingLanguage, `【知识库创作资料｜${name}】`, `[Knowledge-base planning material | ${name}]`)}\n${passage.text}`
+    const text = authorKnowledgeText(frozen.writingLanguage, passage)
     return { identity: { projectId: current.projectId, sourceId: knowledgeSourceId(passage), revision: 1,
       contentHash: await hashAuthorText(text), provenance: 'author' as const },
     category: 'reference' as const, required: false, text, tier: 'author-knowledge' as const, knowledgeRank: passage.rank }

@@ -103,12 +103,13 @@ async function finishWriting({ page, fake }, before) {
 }
 
 function measure(prompt, fileName) {
-  const passages = prompt.split('\n').filter(line => /^\[\d+\] \(.*相关度/u.test(line))
+  const lines = prompt.split('\n')
+  const names = lines.flatMap(line => /^【知识库创作资料｜(.+)】$/u.exec(line)?.[1] ?? [])
   return {
-    materialInPrompt: passages.some(line => line.includes(`(${fileName},`)),
-    materials: passages.filter(line => !/\(第\d+章/u.test(line)).length,
-    chapters: passages.filter(line => /\(第\d+章/u.test(line)).length,
-    passages,
+    materialInPrompt: names.includes(fileName.replace(/\.[^.]+$/u, '')),
+    materials: names.length,
+    chapters: lines.filter(line => /^\[\d+\] \(第\d+章.*相关度/u.test(line)).length,
+    names,
   }
 }
 
@@ -118,7 +119,7 @@ const cell = (name, options, fileName = FERRY[0]) => ({ model: true, setup: seed
   const measured = measure(await finishWriting(context, before), fileName)
   await runSheet.openFromPalette(context.page)
   await context.shoot(name)
-  assert.equal(measured.materialInPrompt, true, `创作资料进了提示词：${JSON.stringify(measured.passages)}`)
+  assert.equal(measured.materialInPrompt, true, `创作资料进了提示词：${JSON.stringify(measured.names)}`)
   return measured
 } })
 
@@ -215,7 +216,7 @@ const tightCell = (name, materials) => ({ model: true, setup: seed({ chapter: TI
   const selected = await selectionOf(context)
   await runSheet.openFromPalette(context.page)
   await context.shoot(name)
-  assert.ok(measured.materialInPrompt, `创作资料进了提示词：${JSON.stringify(measured.passages)}`)
+  assert.ok(measured.materialInPrompt, `创作资料进了提示词：${JSON.stringify(measured.names)}`)
   assert.ok(selected.included.some(item => item.label === `创作资料 ${BELL[0]}`), `收据记着这一段：${JSON.stringify(selected)}`)
   assert.ok(selected.omitted.some(item => item.reason === 'budget'), '这档窗口装不下全部材料')
   return selected

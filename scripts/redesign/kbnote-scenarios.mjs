@@ -11,7 +11,6 @@ import { STAGE_SAMPLE } from './stage-sample.mjs'
 
 const LOCALES = ['zh-CN', 'en-US', 'ja-JP']
 const TOGGLE = /^(查看用到的创作资料|View the planning material used|使った創作資料を表示)$/
-const stem = fileName => fileName.replace(/\.[^.]+$/, '')
 const LORE = ['雾隐渡地方志·渡口沿革与守塔人口述合编（第三次修订稿，含附录与历年批注）.txt', [['石碑', '碑背刻着暗号'], ['渡船', '逢初七不开船'], ['钟声', '起雾时敲三下'],
   ['灯塔', '灯油由渡口供给'], ['船工', '林岚的父亲排第二班'], ['盐田', '退潮后才许下田']].map(([topic, rule]) =>
   `${topic}：雾隐渡的旧规矩，${rule}。${Array.from({ length: 12 }, (_, index) => `第${index + 1}条讲${topic}在第${index + 3}年的变动，由守夜人记进册子。`).join('')}`).join('\n\n')]
@@ -54,8 +53,7 @@ const cell = (name, options, expected) => ({ model: true, setup: seed({ chapter:
     if (index) await switchInterface(page, locale)
     const shown = await readNote(page)
     notes[locale] = shown.note
-    const inPrompt = measured.passages.filter(line => !/\(第\d+章/u.test(line)).map(line => stem(/^\[\d+\] \((.*), 相关度/u.exec(line)[1]))
-    assert.deepEqual(shown.materials.flatMap(item => item.openings.map(() => item.name)).sort(), inPrompt.sort(), '清单里的每一段都在提示词里，提示词里的也都在清单里')
+    assert.deepEqual(shown.materials.flatMap(item => item.openings.map(() => item.name)).sort(), [...measured.names].sort(), '清单里的每一段都在提示词里，提示词里的也都在清单里')
     for (const opening of shown.materials.flatMap(item => item.openings)) {
       assert.ok(prompt.replace(/\s+/gu, ' ').includes(opening.replace(/…$/u, '')), `段首在提示词里：${opening}`)
     }
