@@ -94,7 +94,7 @@
 ### `src/components/editor/merge-segments.ts`
 
 - `mergeChoicesKey`：修稿记录 id 只在同一作品里唯一（自增不复用），所以键要带项目 id。
-- `useMergeSegments`：修稿合并的数据：段落对齐后的片段、每处改动的选择与每段的合并文字。 单章视图的合并视图用它；合并结果就是各段文字按顺序以换行连接。
+- `useMergeSegments`：修稿合并的数据：段落对齐后的片段、每处改动的选择与每段的合并文字。 单章视图的合并视图用它；合并结果是各段文字按顺序以一个空行连接，选出来是空的（含只有空白的）一处整处略过，作者写在文字里的空行原样保留。
 
 ### `src/components/project-delete-action.ts`
 
