@@ -60,7 +60,7 @@ export async function createWorkflowMainGenerationRuntime(request: WorkflowMainG
   const onSnapshot = (snapshot: MainGenerationSnapshot) => {
     if (closed) return
     if (snapshot.diagnostics) callbacks.setGenerationActivity?.({ operation, diagnostics: snapshot.diagnostics })
-    if (callbacks.replaceText) callbacks.replaceText(snapshot.text)
+    if (callbacks.replaceText) callbacks.replaceText(snapshot.text, snapshot.finalStart)
     else {
       const previous = displayed.get(snapshot.artifactId) ?? ''
       if (snapshot.text.startsWith(previous)) callbacks.appendText(snapshot.text.slice(previous.length))

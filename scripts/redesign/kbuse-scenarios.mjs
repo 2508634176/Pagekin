@@ -282,7 +282,7 @@ export const KBUSE_SCENARIOS = {
     for (const [locale, expected] of [['zh-CN', '这次没查成资料，照常继续'], ['en-US', 'Material lookup failed; continuing without it'], ['ja-JP', '資料を検索できませんでしたが、そのまま続けます']]) {
       if (locale !== 'zh-CN') await switchInterface(page, locale)
       else await runSheet.openFromPalette(page)
-      notes[locale] = await runSheet.sheet(page).locator('.run-step-note').innerText()
+      notes[locale] = await runSheet.sheet(page).locator('.run-step-note').filter({ hasText: /\S/ }).innerText()
       assert.equal(notes[locale], expected)
       await shoot(`kbuse-unavailable-${locale}`)
     }

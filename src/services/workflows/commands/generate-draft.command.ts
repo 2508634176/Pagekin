@@ -3,7 +3,7 @@ import { ignoreFailure } from '../../../shared/ignore-failure'
 import { authorError, displayedErrorMessage, resultFailure, titledFallback } from '../../../i18n/app-errors'
 import { selectCopy } from '../../../i18n/core'
 import { authorOwned, note } from '../../../shared/failure'
-import { sanitizeDraftText, composeDraftVisibleContinuation, DRAFT_CONDENSE_PURPOSE, DRAFT_VISIBLE_TEXT_VERSION, isDraftVisibleTextVersion, type DraftVisibleTextVersion } from '../../../shared/draft-visible-text'
+import { sanitizeDraftText, splitDraftReply, composeDraftVisibleContinuation, DRAFT_CONDENSE_PURPOSE, DRAFT_VISIBLE_TEXT_VERSION, isDraftVisibleTextVersion, type DraftVisibleTextVersion } from '../../../shared/draft-visible-text'
 import { DRAFT_RECONCILE_PURPOSE, draftReconciliationBlock } from '../../../shared/draft-reconciliation'
 import { DEFAULT_MATERIAL_ADMISSION } from '../../../shared/generation-owner-contract'
 import { DRAFT_SHORT_OUTLINE_PURPOSE, DRAFT_SHORT_OUTLINE_UNITS, draftShortOutlinePrompt, draftShortOutlineBlock, draftShortOutlineTask } from '../../../shared/draft-short-outline'
@@ -402,8 +402,9 @@ function logDraftAttempt(
   ))
 }
 
-function completionFromOutcome(outcome: GenerationOutcome): LLMCompletion {
-  return { content: outcome.content, finishReason: outcome.finishReason, receipt: outcome.receipt }
+function completionFromOutcome(outcome: GenerationOutcome, version: DraftVisibleTextVersion): LLMCompletion {
+  const { kept } = splitDraftReply({ text: outcome.content, finalStart: outcome.receipt.visibleArtifact.finalStart }, version)
+  return { content: kept, finishReason: outcome.finishReason, receipt: outcome.receipt }
 }
 
 function workflowGenerationModelId(context: CommandExecuteParams['context']): string | undefined {
@@ -598,6 +599,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
     const expectedProjectPath = this.chapterInfo.projectPath
     const projectSession = requireWorkflowProjectSession(context)
     callbacks.setKnowledgeUse?.(undefined)
+    callbacks.setReplacedReplies?.(undefined)
     const reportKnowledgeUse = (use: KnowledgeUse | undefined) => {
       callbacks.setKnowledgeUse?.(use)
       if (use) callbacks.log(`  ${knowledgeUseText(use, uiText)}`)
@@ -929,10 +931,25 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
       let acknowledgedPreview = ''
       let replacingPreview = false
       let compositionVersion: DraftVisibleTextVersion = DRAFT_VISIBLE_TEXT_VERSION
+      let acknowledgedReplaced: readonly string[] = [], shownReplaced: readonly string[] = []
+      const showReplaced = (replies: readonly string[]) => {
+        if (replies.length === shownReplaced.length && replies.every((reply, index) => reply === shownReplaced[index])) return
+        shownReplaced = replies
+        callbacks.setReplacedReplies?.(replies)
+      }
       const mainCallbacks = { ...callbacks,
         appendText: (text: string) => { if (!planning) callbacks.appendText(text) },
+        ...(callbacks.replaceText ? { replaceText: (text: string, finalStart?: number) => {
+          if (planning) return
+          const { kept, replaced } = splitDraftReply({ text, finalStart }, compositionVersion)
+          showReplaced(replaced ? [...acknowledgedReplaced, replaced] : acknowledgedReplaced)
+          callbacks.replaceText?.(replacingPreview ? kept : composeDraftVisibleContinuation(acknowledgedPreview, kept, compositionVersion))
+        } } : {}),
+      }
+      const draftCallbacks = { ...callbacks,
         ...(callbacks.replaceText ? { replaceText: (text: string) => {
-          if (!planning) callbacks.replaceText?.(replacingPreview ? text : composeDraftVisibleContinuation(acknowledgedPreview, text, compositionVersion))
+          showReplaced(acknowledgedReplaced)
+          callbacks.replaceText?.(text)
         } } : {}),
       }
       try {
@@ -944,6 +961,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           alreadySaved = true
           context.mainGenerationRunHandle = this.resumeHandle
           cleanDraftText = priorSave.draftSave.receipt.content
+          acknowledgedReplaced = priorSave.composition?.replacedReplies ?? []
         } else {
         runtime = await this.dependencies.createRuntime({
           budget: DRAFT_GENERATION_BUDGET,
@@ -1003,6 +1021,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
             throw new Error('GENERATION_DRAFT_RECOVERY_SOURCE_SELECTION_CHANGED')
           let acknowledgedIds: string[] = [...(recovery?.composition?.artifactIds ?? [])]
           acknowledgedPreview = recovery?.composition?.text ?? ''
+          acknowledgedReplaced = recovery?.composition?.replacedReplies ?? []
           const acknowledge = async (outcome: GenerationOutcome, text: string) => {
             if (!mainOwned || !text || !['stop', 'length'].includes(outcome.finishReason)) return
             const handle = context.mainGenerationRunHandle
@@ -1018,6 +1037,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
               throw new Error('GENERATION_COMPOSITION_RECEIPT_MISMATCH')
             acknowledgedIds = [...receipt.artifactIds]
             acknowledgedPreview = receipt.text
+            acknowledgedReplaced = receipt.replacedReplies ?? []
           }
           const draftingSession = injectWritingSkillIntoSession(keepReceiptFailuresOnCancel(session, context), context, 'drafting')
           if (context.writingSkills?.drafting) {
@@ -1121,7 +1141,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
             } finally {
               preview.stop()
             }
-            const initialCompletion = completionFromOutcome(initialOutcome)
+            const initialCompletion = completionFromOutcome(initialOutcome, compositionVersion)
             logDraftAttempt(
               callbacks,
               context,
@@ -1143,7 +1163,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
             `  初始生成可见单位：visibleUnits=${countDraftUnits(initialVisibleDraft)}`,
             `  Initial generation visible units: visibleUnits=${countDraftUnits(initialVisibleDraft)}`,
           ))
-          callbacks.replaceText?.(initialVisibleDraft)
+          draftCallbacks.replaceText?.(initialVisibleDraft)
           callbacks.setProgress(90)
           this.assertNotCancelled(context)
           const completedDraft = await this.extendDraftIfNeeded({
@@ -1158,7 +1178,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
             initialRounds: recovery?.attemptedPurposes.filter(purpose => purpose === 'chapter-draft-continuation' || purpose === 'chapter-draft-no-progress-recovery').length,
             noProgressRecoveryUsed: recovery?.attemptedPurposes.includes('chapter-draft-no-progress-recovery'),
             targetChars,
-            callbacks,
+            callbacks: draftCallbacks,
             context,
             systemRole,
             chapterInfo: writerChapterInfo,
@@ -1181,7 +1201,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
             candidate: completedDraft,
             alreadyAttempted: recovery?.attemptedPurposes.includes(DRAFT_CONDENSE_PURPOSE) === true,
             targetChars,
-            callbacks,
+            callbacks: draftCallbacks,
             context,
             systemRole,
             chapterInfo: writerChapterInfo,
@@ -1205,6 +1225,7 @@ export class GenerateDraftCommand extends BaseWorkflowCommand {
           const closing = runtime
           await ignoreFailure('draft generation runtime close failed', () => closing.close())
         }
+        showReplaced(acknowledgedReplaced)
       }
       this.assertNotCancelled(context)
       if (!alreadySaved) {
@@ -1563,7 +1584,7 @@ ${visibleDraft}`,
       } finally {
         preview.stop()
       }
-      const addition = completionFromOutcome(outcome)
+      const addition = completionFromOutcome(outcome, params.compositionVersion)
       lastReceipt = outcome.receipt
       logDraftAttempt(
         params.callbacks,
@@ -1739,7 +1760,7 @@ ${params.candidate.text}`,
     this.assertNotCancelled(params.context)
     if (outcome.finishReason === 'cancelled') throw this.createIncompleteCompletionError(params.context, 'cancelled')
     logDraftAttempt(params.callbacks, params.context, { zhCN: '压缩修订', enUS: 'Condense revision' }, outcome.receipt)
-    const condensed = sanitizeDraftText(this.stripThinkingTags(outcome.content), params.compositionVersion)
+    const condensed = sanitizeDraftText(this.stripThinkingTags(completionFromOutcome(outcome, params.compositionVersion).content), params.compositionVersion)
     const units = countDraftUnits(condensed)
     const accepted = outcome.finishReason === 'stop' && units >= range.minimum
     params.callbacks.log(uiText(

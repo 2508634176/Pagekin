@@ -27,6 +27,7 @@ export interface LLMStreamOptions extends LLMGenerateOptions {
   visibleOnly?: boolean
   onUsageEvidence?: (evidence: ProviderUsageEvidence) => void
   onReasoning?: (chunk: string) => void
+  onFinalStart?: (offset: number) => void
   onChunk: (chunk: string) => void
   onDone: (fullText: string, usage: TokenUsage | undefined, finishReason: LLMFinishReason) => void
   onError: (error: string, content?: string, usage?: TokenUsage) => void

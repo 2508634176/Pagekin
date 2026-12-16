@@ -105,6 +105,32 @@ describe('还在写的生成', () => {
     expect(isInFlight(entry, '会话', [{ type: 'chapter_creation', resourceKeys: ['chapter:4'] }])).toBe(true)
   })
 
+  it.each([
+    [undefined, '定'.repeat(400)],
+    ['draft-visible-v3', '定'.repeat(400)],
+    ['draft-visible-v2', `先写的一遍。${'定'.repeat(400)}`],
+  ])('候选正文显示勾选后会合出的文字，旧稿照旧：%s', (algorithm, shown) => {
+    const text = `先写的一遍。${'定'.repeat(400)}`
+    const [entry] = buildRecoveryEntries({ ...EMPTY_RECOVERY_SOURCES, drafts: [{
+      view: view('正文', { artifacts: [{ ...artifact('甲', true), text, finalStart: 6 }] }) as never,
+      recovery: { handle, operation: 'chapter-draft', chapterNumber: 4, attemptedPurposes: ['chapter-draft'], draftSave: { kind: 'absent' },
+        composition: algorithm ? { algorithm, artifactIds: ['甲'], text: shown } : null } as never,
+    }] }, 'zh-CN')
+    expect((entry as DraftEntry).artifacts.map(item => item.text)).toEqual([shown])
+  })
+
+  it.each([
+    ['定稿写到一半断开、不能续接的片段', false, 'absent'],
+    ['草稿已保存之后又改过', true, 'changed'],
+  ])('%s：给出原文全文，先写的那一遍也能复制', (_name, compositionEligible, kind) => {
+    const text = `先写的一遍。${'定'.repeat(400)}`
+    const [entry] = buildRecoveryEntries({ ...EMPTY_RECOVERY_SOURCES, drafts: [{
+      view: view('正文', { artifacts: [{ ...artifact('甲', compositionEligible), text, finalStart: 6 }] }) as never,
+      recovery: { handle, operation: 'chapter-draft', chapterNumber: 4, attemptedPurposes: ['chapter-draft'], draftSave: { kind }, composition: null } as never,
+    }] }, 'zh-CN')
+    expect((entry as DraftEntry).artifacts).toEqual([{ id: '甲', text, selectable: false }])
+  })
+
   it('审稿在这次打开里失败、持久状态仍是 running 时也算可恢复', () => {
     const entry = buildRecoveryEntries({ ...EMPTY_RECOVERY_SOURCES, reviews: [{
       view: view('审稿', { status: 'running' }) as never,

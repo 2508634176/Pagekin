@@ -2,6 +2,9 @@ export class VisibleStreamFilter {
   private pending = ''
   private depth = 0
   private visible = ''
+  private finalStartSettled = false
+
+  constructor(private readonly onFinalStart?: (offset: number) => void) {}
 
   push(text: string): string {
     const input = this.pending + text
@@ -18,6 +21,10 @@ export class VisibleStreamFilter {
       const tag = tail.startsWith('<think>') ? '<think>'
         : tail.startsWith('</think>') ? '</think>' : null
       if (tag) {
+        if (!this.finalStartSettled) {
+          this.finalStartSettled = true
+          if (tag === '</think>') this.onFinalStart?.(this.visible.length + parts.join('').length)
+        }
         this.depth = tag === '<think>' ? this.depth + 1 : Math.max(0, this.depth - 1)
         cursor += tag.length
         continue
