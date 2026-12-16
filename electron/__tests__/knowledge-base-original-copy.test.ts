@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-project-fixture'
+import { stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { addChunks, closeConnection, getConnection, getDocumentIntegrity, listDocuments, readPortableKnowledgeSnapshot, removeDocument, restorePortableKnowledgeSnapshot } from '../vector-store'
 import { clearKnowledgeBase, importPlanningMaterial, importText, readDocumentCopy, saveDocumentCopy, searchKnowledge, searchKnowledgeFTS } from '../knowledge-base'
@@ -25,6 +26,7 @@ function workspace() {
 afterEach(async () => {
   vi.restoreAllMocks()
   for (const root of roots.splice(0)) {
+    await stopKnowledgeTidy(root)
     closeConnection(root)
     await removeDirectoryWithWindowsRetry(root)
   }

@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { openCanonicalProjectFixture } from '../../test/helpers/canonical-project-fixture'
 import { closeProjectDatabase } from '../database'
 import { captureKnowledge, importText, listDocuments, readDocumentCopy, removeDocument, saveDocumentCopy } from '../knowledge-base'
+import { stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { verifyGenerationKnowledge } from '../services/generation-knowledge-source'
 import { version1Snapshot } from '../../test/helpers/captured-knowledge'
 import { textKnowledgeQuery } from '../../src/shared/knowledge-query'
@@ -34,10 +35,11 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', fetchMock)
 })
 
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   closeProjectDatabase()
+  await stopKnowledgeTidy(projectPath)
   closeConnection(projectPath)
   fs.rmSync(projectPath, { recursive: true, force: true })
 })

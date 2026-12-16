@@ -235,7 +235,7 @@ describe('知识库', () => {
       await vi.waitFor(() => expect((document.querySelector('textarea') as HTMLTextAreaElement | null)?.value).toBe(copies.station))
       await click(say('重试', 'Retry'))
       await vi.waitFor(() => expect(words.toasts).toHaveLength(1))
-      expectExplained(words.toasts[0], '文字已保存，还查不到新内容', 'Text saved, but the new text can’t be found yet')
+      expectExplained(words.toasts[0], '已保存，还查不到', 'Saved, but it can’t be found yet')
 
       await type(await editorArea(), `${copies.station}站台已封闭。`)
       await click(say('保存副本', 'Save copy'))
@@ -799,7 +799,7 @@ describe('知识库', () => {
 
       await vi.waitFor(() => expect(button(/车站档案/)?.textContent).toContain('还查不到'))
       expect(button(/林舟人物小传/)?.textContent).not.toContain('还查不到')
-      expect(words.toasts[0]).toContain('文字已保存，还查不到新内容')
+      expect(words.toasts[0]).toContain('已保存，还查不到')
       expect(document.body.textContent).not.toContain('有未保存的修改')
       expect(fills()).toEqual([])
 
@@ -828,9 +828,11 @@ describe('知识库', () => {
       await renderPage()
       await click(/车站档案/)
       await type(await editorArea(), '')
+      const words = wordCollector()
       await click('保存副本')
       await vi.waitFor(() => expect(document.querySelector('.stage-kb-reader .pi-notice')?.textContent).toContain('内容是空的'))
       expect(button('重试')).toBeUndefined()
+      expect(words.toasts).toEqual(['已保存'])
     })
 
     it('没有改动、也没过期时按 Ctrl S 不重复保存', async () => {

@@ -59,7 +59,7 @@ describe('三条已证伪路径的产生点（#844）', () => {
     for (const [zh, en, ja] of [
       ['重建检索失败', 'Could not rebuild search.', '検索を再構築できませんでした。'],
       ['保存失败', 'Save failed.', '保存できませんでした。'],
-      ['文字已保存，还查不到新内容', 'Text saved, but the new text can’t be found yet.', '文章は保存しましたが、新しい内容はまだ検索できません。'],
+      ['已保存，还查不到', 'Saved, but it can’t be found yet.', '保存しましたが、まだ検索できません。'],
       ['清空知识库失败', 'Could not clear the knowledge base.', 'ナレッジベースを消去できませんでした。'],
     ] as const) checkWorkflowError(zh, en, ja, reasons)
   })

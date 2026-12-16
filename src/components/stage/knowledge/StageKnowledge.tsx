@@ -223,6 +223,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                   {text('这里只能查看。要修改，在正文里重新打开这一章，改完再定稿，新的定稿会替换这一份。', 'You can only read it here. To change it, reopen the chapter in the manuscript, edit it and finalize it again. The new final replaces this entry.', 'ここでは閲覧のみできます。「本文」でこの章を開き直して編集し、再び定稿すると、新しい定稿に差し替わります。')}
                 </Notice>
               )}
+              {staleNotice}
               {!documentCopy ? <p className="stage-kb-help">{text('正在读取…', 'Loading…', '読み込み中…')}</p>
                 : !documentCopy.available ? (
                   <Notice title={text('完整原文不可用', 'The full text is unavailable', '原文を全文表示できません。')}>
@@ -232,7 +233,6 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                   <>
                     {documentCopy.edited && <p className="stage-kb-meta">{text('以前改过的项目副本', 'Previously edited project copy', '以前編集したプロジェクト内のコピー')}</p>}
                     <div className="stage-kb-editor stage-kb-original" role="document" aria-label={selected.role === 'reference' ? text('参考原文', 'Reference text', '参考資料の原文') : text('定稿原文', 'Finalized text', '定稿の原文')}>{documentCopy.content}</div>
-                    {staleNotice}
                   </>
                 ) : <>
                   <p className="stage-kb-meta">
@@ -247,7 +247,6 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                     disabled={documentBusy}
                     onChange={event => kb.setDraftContent(event.target.value)}
                   />
-                  {staleNotice}
                 </>}
             </>
           )}

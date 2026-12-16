@@ -11,6 +11,7 @@ import { matchedPassages } from '../../test/helpers/captured-knowledge'
 import { writingKnowledgeQuery } from '../../src/shared/knowledge-query'
 import { closeProjectDatabase } from '../database'
 import { backfillVectors, captureKnowledge, fillDocumentVectors, getVectorlessCount, importPlanningMaterial, importText, listDocuments, listStaleDocuments, readDocumentCopy, removeDocument, saveDocumentCopy, searchKnowledge, searchKnowledgeFTS } from '../knowledge-base'
+import { stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { stopKnowledgeFill } from '../services/knowledge-fill'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
@@ -75,6 +76,7 @@ afterEach(async () => {
   await stopKnowledgeFill(projectPath)
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
+  await stopKnowledgeTidy(projectPath)
   closeConnection(projectPath)
   closeProjectDatabase()
   await removeDirectoryWithWindowsRetry(projectPath)

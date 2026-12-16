@@ -63,6 +63,8 @@ export interface SearchResult {
   score: number
   fileName: string
   docId: string
+  corpusKind: KnowledgeCorpusKind
+  materialRole?: KnowledgeMaterialRole
 }
 
 export interface KBStats {
@@ -1494,6 +1496,9 @@ async function searchInternal(
     if (!tableNames.includes(TABLE_NAME)) return []
     documentsTable = tableNames.includes(DOCS_TABLE_NAME) ? await db.openTable(DOCS_TABLE_NAME) : undefined
     const documents = documentsTable ? await documentsTable.query().toArray() : []
+    const shelves = new Map(documents.map(row => [row.id, shelfOf(row)]))
+    const hit = (row: { docId: string; fileName: string; text: string }, score: number): SearchResult =>
+      ({ text: row.text, score, fileName: row.fileName, docId: row.docId, ...(shelves.get(row.docId) ?? { corpusKind: 'unknown' }) })
 
     let meaning: SearchResult[] = []
     if (vector && vectorIsUsable(vector.queryVector)) {
@@ -1513,12 +1518,7 @@ async function searchInternal(
             },
             documentId: row => row.docId,
           })
-          meaning = results.map(row => ({
-            text: row.text,
-            score: row._distance != null ? 1 / (1 + row._distance) : 0.5,
-            fileName: row.fileName,
-            docId: row.docId,
-          }))
+          meaning = results.map(row => hit(row, row._distance != null ? 1 / (1 + row._distance) : 0.5))
           } finally { vectorTable.close() }
         }
       } catch (error) {
@@ -1539,7 +1539,7 @@ async function searchInternal(
         topK, ranked: rankWords({ totalRows }),
         documentId: ({ row }) => row.docId,
         distinct: hits => firstOfEach(hits, ({ row }) => JSON.stringify([row.fileName, row.text])),
-      })).map(({ row }) => ({ text: row.text, score: 0.5, fileName: row.fileName, docId: row.docId }))
+      })).map(({ row }) => hit(row, 0.5))
     } catch (error) {
       console.warn('[AI Novel VectorStore] 纯文本检索失败:', error)
     } finally {
@@ -1784,6 +1784,10 @@ export async function verifyPortableKnowledgeSnapshot(projectStorageRoot: string
 
 interface DocumentRow { id: string; fileName: string; importedAt: string; chunkCount: number; filePath?: string; corpusKind?: KnowledgeCorpusKind; materialRole?: unknown }
 
+function shelfOf(row: Pick<DocumentRow, 'corpusKind' | 'materialRole'>): Pick<DocumentInfo, 'corpusKind' | 'materialRole'> {
+  return { corpusKind: row.corpusKind ?? 'unknown', ...(isKnowledgeMaterialRole(row.materialRole) ? { materialRole: row.materialRole } : {}) }
+}
+
 function documentFromRow(row: DocumentRow): DocumentInfo {
   return {
     id: row.id,
@@ -1791,8 +1795,7 @@ function documentFromRow(row: DocumentRow): DocumentInfo {
     importedAt: row.importedAt,
     chunkCount: row.chunkCount,
     filePath: row.filePath || '',
-    corpusKind: row.corpusKind ?? 'unknown',
-    ...(isKnowledgeMaterialRole(row.materialRole) ? { materialRole: row.materialRole } : {}),
+    ...shelfOf(row),
   }
 }
 

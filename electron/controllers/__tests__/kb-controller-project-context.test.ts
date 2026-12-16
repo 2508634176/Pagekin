@@ -651,7 +651,7 @@ describe('kb:search reranking', () => {
     id: 'embedding', name: 'Embedding', provider: 'siliconflow', protocol: 'openai', modelName: 'BAAI/bge-m3',
     apiKey: 'sk-fake-embedding', baseUrl: 'https://api.siliconflow.cn/v1', temperature: 0.7, maxTokens: 0, purposes: ['embedding'],
   }
-  const candidates = Array.from({ length: 40 }, (_, index) => ({ text: `段落${index}`, score: 1 - index / 100, fileName: `第${index}章.md` }))
+  const candidates = Array.from({ length: 40 }, (_, index) => ({ text: `段落${index}`, score: 1 - index / 100, fileName: `第${index}章.md`, docId: `doc-${index}`, corpusKind: 'reference', role: 'reference' }))
   const searchKnowledge = vi.fn()
   const searchKnowledgeFTS = vi.fn()
   const rerankProfile = {
@@ -670,7 +670,7 @@ describe('kb:search reranking', () => {
   beforeEach(() => {
     searchKnowledge.mockImplementation(async (_query: string, _path: string, _protocol: string, _model: unknown, topK: number) => candidates.slice(0, topK))
     searchKnowledgeFTS.mockImplementation(async (_query: string, _path: string, topK: number) => candidates.slice(0, topK))
-    mocks.run.mockImplementation(async (operation: (kb: unknown) => unknown) => operation({ searchKnowledge, searchKnowledgeFTS, searchHitRoles: async (hits: unknown[]) => hits.map(() => undefined) }))
+    mocks.run.mockImplementation(async (operation: (kb: unknown) => unknown) => operation({ searchKnowledge, searchKnowledgeFTS }))
     fetchMock.mockReset()
     fetchMock.mockImplementation(async () => new Response(JSON.stringify({
       results: [39, 7, 21].map((index, rank) => ({ index, relevance_score: 0.9 - rank / 10 })),

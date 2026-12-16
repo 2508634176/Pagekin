@@ -7,6 +7,7 @@ import { closeProjectDatabase } from '../database'
 import { importReferenceText, importText, readDocumentCopy, saveDocumentCopy, searchKnowledgeFTS } from '../knowledge-base'
 import { Index } from '../lance-database'
 import { ImportRunRepository } from '../repositories/import-run-repository'
+import { stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { addChunks, closeConnection, getConnection, readPortableKnowledgeSnapshot, restorePortableKnowledgeSnapshot, search } from '../vector-store'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
@@ -77,6 +78,7 @@ beforeEach(() => {
 afterEach(async () => {
   closeProjectDatabase()
   for (const root of roots.splice(0)) {
+    await stopKnowledgeTidy(root)
     closeConnection(root)
     await removeDirectoryWithWindowsRetry(root)
   }

@@ -232,6 +232,10 @@
   color: var(--ink-3);
 }
 
+.pi-notice + .stage-kb-meta {
+  margin-top: 0;
+}
+
 .stage-kb-editor {
   flex: none;
   min-height: 360px;

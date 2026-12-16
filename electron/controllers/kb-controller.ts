@@ -293,10 +293,8 @@ export function registerKBController() {
       return kb.searchKnowledgeFTS(query, projectPath, recall)
     }), true)
     if (!Array.isArray(hits)) return hits
-    return knowledgeBaseLoader.run(async (kb) => {
-      const roles = await kb.searchHitRoles(hits, projectPath, FinalizationRepository.knowledgeDocumentChapters())
-      return hits.map((hit, index) => ({ ...hit, role: roles[index] }))
-    })
+    const linkedChapters = FinalizationRepository.knowledgeDocumentChapters()
+    return hits.map(hit => ({ ...hit, role: knowledgeDocumentRole({ ...hit, id: hit.docId }, linkedChapters) }))
   })
 
   registerKnowledgeBaseHandler('kb:search-writing-context', async (_event, query: string, topK: number | undefined, expectedProjectPath: string) => {

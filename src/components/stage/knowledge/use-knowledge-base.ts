@@ -279,8 +279,12 @@ export function useKnowledgeBase(draftSlot?: KnowledgeDraftSlot) {
       replaceDraft(saving, { docId, copy: result.copy, content })
       clearResults()
       void loadData()
+      if (!content.trim()) {
+        toast.success(text('已保存', 'Saved.', '保存しました。'))
+        return
+      }
       if (result.searchError) {
-        toast.warning(knowledgeFailureMessage({ error: result.searchError }, note('文字已保存，还查不到新内容', 'Text saved, but the new text can’t be found yet.', '文章は保存しましたが、新しい内容はまだ検索できません。')))
+        toast.warning(knowledgeFailureMessage({ error: result.searchError }, note('已保存，还查不到', 'Saved, but it can’t be found yet.', '保存しましたが、まだ検索できません。')))
         return
       }
       toast.success(edited

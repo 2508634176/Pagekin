@@ -104,7 +104,7 @@ describe.each([['短书', 0], ['长书', 6_000]])('字词查找的名次和逐�
     const documentIds = Object.keys(chunksOf)
     for (const topK of [1, 5, 40, 400]) {
       const page = firstOf(await rowByRow(query), row => JSON.stringify([row.fileName, row.text])).slice(0, topK)
-      expect(await search(projectPath, query, undefined, topK, ['reference'])).toEqual(page.map(({ text, fileName, docId }) => ({ text, fileName, docId, score: 0.5 })))
+      expect(await search(projectPath, query, undefined, topK, ['reference'])).toEqual(page.map(({ text, fileName, docId }) => expect.objectContaining({ text, fileName, docId, score: 0.5 })))
 
       const [lane] = await recallKnowledgeCandidates({ ...textSearch({ projectStorageRoot: getProjectDataRoot(projectPath), query, topK }) })
       const expected = knowledgeTerms(textKnowledgeQuery(query)).length ? firstOf(await rowByRow(query, documentIds), row => JSON.stringify([row.docId, row.text])).slice(0, topK) : []
@@ -135,7 +135,7 @@ it.each(['渡口 灯塔 账本 旧船 盐引 雾钟', '渡口', '雾钟 渡口']
   const reference = await rowByRow(query)
   for (const topK of [1, 5, 60, 500]) {
     const page = firstOf(reference, row => JSON.stringify([row.fileName, row.text])).slice(0, topK)
-    expect(await search(projectPath, query, undefined, topK)).toEqual(page.map(({ text, fileName, docId }) => ({ text, fileName, docId, score: 0.5 })))
+    expect(await search(projectPath, query, undefined, topK)).toEqual(page.map(({ text, fileName, docId }) => expect.objectContaining({ text, fileName, docId, score: 0.5 })))
   }
   const [lane] = await recallKnowledgeCandidates(textSearch({ projectStorageRoot: getProjectDataRoot(projectPath), query, topK: 500 }))
   expect(lane!.candidates.map(({ chunkId }) => chunkId)).toEqual(firstOf(reference, row => JSON.stringify([row.docId, row.text])).slice(0, 500).map(({ id }) => id))
@@ -195,7 +195,7 @@ describe('分组扫描的几份结果行序不同', () => {
   it('打乱顺序时，名次仍和逐行查一样', async () => {
     const page = firstOf(await rowByRow(query), row => JSON.stringify([row.fileName, row.text])).slice(0, 40)
     rowsFor(length => Array.from({ length }, (_, row) => length - 1 - row))
-    expect(await search(projectPath, query, undefined, 40)).toEqual(page.map(({ text, fileName, docId }) => ({ text, fileName, docId, score: 0.5 })))
+    expect(await search(projectPath, query, undefined, 40)).toEqual(page.map(({ text, fileName, docId }) => expect.objectContaining({ text, fileName, docId, score: 0.5 })))
   }, 60_000)
 
   it.each<[string, (length: number) => number[]]>([

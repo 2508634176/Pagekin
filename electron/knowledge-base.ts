@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { chunkText, generateEmbeddings } from './embedding'
 import { embeddingBatchSize, normalizeEmbeddingOptions, type EmbeddingModel } from '../src/shared/embedding-options'
 import type { ImportRunExecutionAuthority } from '../src/shared/import-run'
-import { knowledgeDocumentRole, type KnowledgeDocumentRole, type KnowledgeMaterialRole } from '../src/shared/knowledge-document-role'
+import { knowledgeDocumentRole, type KnowledgeMaterialRole } from '../src/shared/knowledge-document-role'
 import type { PlanningImportConflict, PlanningReplacement } from '../src/shared/planning-import'
 import { rebuildEmbeddings } from './embedding-rebuild'
 import { EmbeddingRequestError, EmbeddingResponseValidationError } from './services/embedding-response-error'
@@ -193,18 +193,6 @@ export async function captureKnowledge({ projectPath, purpose, query, linkedChap
   const { items, ranking } = await rankPassages(queryText, recalled.flatMap(lane => lane.candidates), rerank, RERANK_CANDIDATE_COUNT)
   const frozen = await withKnowledgeSourceGate(projectStorageRoot, () => freezeKnowledgeCandidates(projectStorageRoot, recalled, items))
   return frozen ? snapshot(frozen, ranking) : original('source-changed')
-}
-
-export async function searchHitRoles(
-  hits: readonly { docId: string }[],
-  projectPath: string,
-  linkedChapters: ReadonlyMap<string, number>,
-): Promise<Array<KnowledgeDocumentRole | undefined>> {
-  const documents = new Map((await readDocuments(projectPath)).map(document => [document.id, document]))
-  return hits.map(({ docId }) => {
-    const document = documents.get(docId)
-    return document && knowledgeDocumentRole(document, linkedChapters)
-  })
 }
 
 export async function searchKnowledge(

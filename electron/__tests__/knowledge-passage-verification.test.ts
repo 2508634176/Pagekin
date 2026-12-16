@@ -7,6 +7,7 @@ import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-pro
 import { matchedPassages, textSearch, version1Snapshot, version2Snapshot } from '../../test/helpers/captured-knowledge'
 import { clearKnowledgeBase, importPlanningMaterial, importText, readDocumentCopy, removeDocument, saveDocumentCopy } from '../knowledge-base'
 import { freezeKnowledgeCandidates, recallKnowledgeCandidates, verifyGenerationKnowledge, type RecalledLane } from '../services/generation-knowledge-source'
+import { stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { leaveCopyUnindexed } from '../../test/helpers/unindexed-knowledge-copy'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
@@ -25,6 +26,7 @@ beforeEach(() => {
   prepareCanonicalStorageFixture(projectPath)
 })
 afterEach(async () => {
+  await stopKnowledgeTidy(projectPath)
   closeConnection(projectPath)
   await removeDirectoryWithWindowsRetry(projectPath)
 })

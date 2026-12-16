@@ -6,6 +6,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { openCanonicalProjectFixture } from '../../test/helpers/canonical-project-fixture'
 import { closeProjectDatabase } from '../database'
 import { backfillVectors, getVectorlessCount, importPlanningMaterial, importReferenceText, importText, readDocumentCopy, saveDocumentCopy, searchKnowledge, searchKnowledgeFTS } from '../knowledge-base'
+import { stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { ImportRunRepository } from '../repositories/import-run-repository'
 import { addChunks, closeConnection, getEmbeddingSpaces, listDocuments } from '../vector-store'
 
@@ -73,10 +74,11 @@ beforeEach(() => {
   }))
 })
 
-afterEach(() => {
+afterEach(async () => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   closeProjectDatabase()
+  await stopKnowledgeTidy(projectPath)
   closeConnection(projectPath)
   fs.rmSync(projectPath, { recursive: true, force: true })
 })

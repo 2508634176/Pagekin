@@ -34,6 +34,7 @@ vi.mock('../../repositories/finalization-repository', () => ({
 
 import { prepareCanonicalStorageFixture } from '../../../test/helpers/canonical-project-fixture'
 import { importText, readDocumentCopy } from '../../knowledge-base'
+import { stopKnowledgeTidy } from '../../services/knowledge-tidy'
 import { leaveCopyUnindexed } from '../../../test/helpers/unindexed-knowledge-copy'
 import { getProjectDataRoot } from '../../services/project-data-locator'
 import { removeDirectoryWithWindowsRetry } from '../../utils/remove-directory'
@@ -105,6 +106,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
   for (const root of roots.splice(0)) {
+    await stopKnowledgeTidy(root)
     closeConnection(root)
     await removeDirectoryWithWindowsRetry(root)
   }
