@@ -68,7 +68,8 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
     const { input } = JSON.parse(String(init.body)) as { input: string[] }
     embedded.push(...input)
-    return respond(input)
+    const aborted = new Promise<never>((_resolve, reject) => { init.signal?.addEventListener('abort', () => { reject(init.signal!.reason) }) })
+    return Promise.race([respond(input), aborted])
   }))
 })
 
@@ -266,7 +267,7 @@ describe('补全', () => {
     return { answered, held: () => vi.waitFor(() => expect(requests).toBe(2)) }
   }
 
-  it('补全途中资料被换掉，没了的段跳过，索引仍在用', async () => {
+  it('补全途中资料被换掉，没了的段跳过，新的接着补上，索引仍在用', async () => {
     const generation = await projectMissingTwo()
     const request = holdSecondRequest()
     const filling = backfillVectors(projectPath, 'openai', MODEL)
@@ -274,13 +275,13 @@ describe('补全', () => {
     await addChunks(projectPath, 'replacement', '资料.txt', ['新的资料。'], undefined, undefined, { supersedes: document => document.id === 'missing' })
     request.answered.resolve()
 
-    await expect(filling).resolves.toEqual({ success: true, processed: 0, failed: 1 })
+    await expect(filling).resolves.toEqual({ success: true, processed: 1, failed: 0 })
     expect(await activeGeneration()).toBe(generation)
-    expect(await missing()).toBe(1)
+    expect(await missing()).toBe(0)
     expect(await byMeaning('锻造兵刃')).toEqual(['第一章写到铁匠开炉。'])
   })
 
-  it('补全途中又存进一份没有向量的资料，请求回来的照样写入，并报出还缺几段', async () => {
+  it('补全途中又存进一份没有向量的资料，一并补上', async () => {
     await projectMissingTwo()
     const request = holdSecondRequest()
     const filling = backfillVectors(projectPath, 'openai', MODEL)
@@ -288,8 +289,8 @@ describe('补全', () => {
     await addChunks(projectPath, 'late', '新资料.txt', ['新的资料。'])
     request.answered.resolve()
 
-    await expect(filling).resolves.toEqual({ success: true, processed: 2, failed: 1 })
-    expect(await missing()).toBe(1)
+    await expect(filling).resolves.toEqual({ success: true, processed: 3, failed: 0 })
+    expect(await missing()).toBe(0)
     expect(await byMeaning('歇脚饮水')).toEqual(['渡口开着一家茶馆。'])
   })
 

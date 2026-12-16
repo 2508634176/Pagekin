@@ -105,20 +105,18 @@ export interface EmbeddingSpaceRegistry {
   spaces: EmbeddingSpace[]
 }
 
-export type EmbeddingRebuildMode = 'up-to-date' | 'activate' | 'append' | 'rebuild'
-
 export type IncrementalEmbeddingPlan = { mode: 'text-only' } | { mode: 'embed'; vectorDimension?: number }
 
-export interface EmbeddingRebuildPlan {
-  mode: EmbeddingRebuildMode
-  identity: Required<EmbeddingSpaceIdentity>
-  vectorDimension: number
-  chunks: Array<{ id: string; text: string }>
+export interface EmbeddingRebuildRound {
+  space: EmbeddingSpace
+  total: number
+  missing: string[]
 }
 
-export type EmbeddingRebuildPlanResult =
-  | { success: true; plan: EmbeddingRebuildPlan }
-  | { success: false; error: string }
+export interface EmbeddedChunk {
+  id: string
+  vector: number[]
+}
 
 const TABLE_NAME = 'chunks'
 const DOCS_TABLE_NAME = 'documents'
@@ -519,8 +517,11 @@ async function loadOrRegisterLegacyRegistry(
 ): Promise<EmbeddingSpaceRegistry> {
   const stored = readRegistry(projectPath)
   if (stored) {
-    const spaces = stored.spaces.filter(space => space.status !== 'building' || tableNames.includes(space.tableName))
-    if (spaces.length === stored.spaces.length) return stored
+    const unborn = stored.spaces.filter(space => space.status === 'building'
+      && !(tableNames.includes(space.tableName) && embeddingTableCommitted(projectPath, space.tableName)))
+    if (unborn.length === 0) return stored
+    for (const { tableName } of unborn) fs.rmSync(embeddingTableDirectory(projectPath, tableName), { recursive: true, force: true })
+    const spaces = stored.spaces.filter(space => !unborn.includes(space))
     const pruned = { ...stored, spaces }
     try {
       writeRegistry(projectPath, pruned)
@@ -552,21 +553,25 @@ async function getEmbeddingSpacesInternal(projectPath: string): Promise<Embeddin
 
 const SPACE_PREFERENCE: readonly EmbeddingSpaceStatus[] = ['active', 'building', 'inactive']
 
-function spaceForIdentity(
+function spacesForIdentity(
   registry: EmbeddingSpaceRegistry,
   identity: Required<EmbeddingSpaceIdentity>,
   dimension?: number,
-): EmbeddingSpace | undefined {
+): EmbeddingSpace[] {
   const candidates = registry.spaces.filter(space => (
     space.modelFingerprint === identity.modelFingerprint
     && space.distanceMetric === identity.distanceMetric
     && (dimension === undefined || space.vectorDimension === dimension)
   ))
-  for (const status of SPACE_PREFERENCE) {
-    const space = candidates.find(candidate => candidate.status === status)
-    if (space) return space
-  }
-  return undefined
+  return SPACE_PREFERENCE.flatMap(status => candidates.filter(candidate => candidate.status === status))
+}
+
+function spaceForIdentity(
+  registry: EmbeddingSpaceRegistry,
+  identity: Required<EmbeddingSpaceIdentity>,
+  dimension?: number,
+): EmbeddingSpace | undefined {
+  return spacesForIdentity(registry, identity, dimension)[0]
 }
 
 function nextSpace(registry: EmbeddingSpaceRegistry, identity: Required<EmbeddingSpaceIdentity>, dimension: number): EmbeddingSpace {
@@ -584,6 +589,11 @@ function nextSpace(registry: EmbeddingSpaceRegistry, identity: Required<Embeddin
 
 function embeddingTableDirectory(projectPath: string, tableName: string): string {
   return path.join(databasePath(projectPath), `${tableName}.lance`)
+}
+
+function embeddingTableCommitted(projectPath: string, tableName: string): boolean {
+  const versions = path.join(embeddingTableDirectory(projectPath, tableName), '_versions')
+  return fs.existsSync(versions) && fs.readdirSync(versions).length > 0
 }
 
 function removeEmptyUnregisteredTableDirectory(projectPath: string, tableName: string): void {
@@ -811,39 +821,52 @@ async function finaliseEmbeddingWrite(
   writeRegistry(projectPath, registry)
 }
 
-async function canonicalRecordsForEmbeddingRebuild(
-  db: lancedb.Connection,
-): Promise<ChunkRecord[]> {
-  const rows = await (await db.openTable(TABLE_NAME)).query().toArray()
-  return rows.map(row => ({ ...(row as Record<string, unknown>) })) as ChunkRecord[]
-}
-
-function canonicalReferences(records: readonly ChunkRecord[]): Array<{ id: string; text: string }> {
-  return records.map(record => ({ id: record.id, text: record.text }))
-}
-
 export async function getCanonicalChunksForEmbeddingRebuild(
   projectPath: string,
 ): Promise<Array<{ id: string; text: string }>> {
-  readRegistry(projectPath)
   const db = await getConnection(projectPath)
   if (!(await db.tableNames()).includes(TABLE_NAME)) return []
-  return canonicalReferences(await canonicalRecordsForEmbeddingRebuild(db))
+  const rows = await (await db.openTable(TABLE_NAME)).query().select(['id', 'text']).toArray() as Array<{ id: string; text: string }>
+  return rows.map(({ id, text }) => ({ id, text }))
+}
+
+const idFilter = (ids: readonly string[]) => `id IN (${ids.map(id => `'${id.replace(/'/g, "''")}'`).join(', ')})`
+
+async function withTable<T>(db: lancedb.Connection, name: string, action: (table: lancedb.Table) => Promise<T>): Promise<T> {
+  const table = await db.openTable(name)
+  try { return await action(table) } finally { table.close() }
+}
+
+async function canonicalChunkIds(db: lancedb.Connection): Promise<string[]> {
+  const rows = await withTable(db, TABLE_NAME, table => table.query().select(['id']).toArray()) as Array<{ id: string }>
+  return rows.map(({ id }) => id)
+}
+
+async function canonicalChunkTexts(db: lancedb.Connection, ids: readonly string[]): Promise<Array<{ id: string; text: string }>> {
+  const rows = await withTable(db, TABLE_NAME, table => table.query().where(idFilter(ids)).select(['id', 'text']).toArray()) as Array<{ id: string; text: string }>
+  return rows.map(({ id, text }) => ({ id, text }))
+}
+
+export async function readChunkTexts(projectPath: string, ids: readonly string[]): Promise<Array<{ id: string; text: string }>> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => canonicalChunkTexts(await getConnection(projectPath), ids))
 }
 
 export async function getEmbeddingProbe(
   projectPath: string,
   embeddingSpace: KnownEmbeddingSpace,
-): Promise<{ chunk: { id: string; text: string }; missing: number } | undefined> {
+): Promise<{ chunk: { id: string; text: string }; total: number; missing: number } | undefined> {
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
-    const registry = readRegistry(projectPath)
     const db = await getConnection(projectPath)
     const tableNames = await db.tableNames()
     if (!tableNames.includes(TABLE_NAME)) return undefined
-    const space = registry && indexedSpaceForIdentity(registry, embeddingSpace)
-    const missing = await missingCanonicalRows(db, space && tableNames.includes(space.tableName) ? space : undefined)
-    const chunk = missing[0] ?? canonicalReferences(await canonicalRecordsForEmbeddingRebuild(db))[0]
-    return chunk && { chunk, missing: missing.length }
+    const registry = await loadOrRegisterLegacyRegistry(projectPath, db, tableNames)
+    const ids = await canonicalChunkIds(db)
+    if (ids.length === 0) return undefined
+    const space = indexedSpaceForIdentity(registry, embeddingSpace)
+    const vectorised = await vectorisedIdsForSpace(db, space && tableNames.includes(space.tableName) ? space : undefined)
+    const missing = ids.filter(id => !vectorised.has(id))
+    const [chunk] = await canonicalChunkTexts(db, [missing[0] ?? ids[0]])
+    return { chunk, total: ids.length, missing: missing.length }
   })
 }
 
@@ -871,267 +894,148 @@ export async function planIncrementalEmbedding(
   })
 }
 
-export async function planEmbeddingRebuild(
+export function usableVectors(texts: readonly string[], vectors: unknown, dimension?: number): number[][] {
+  const validation = validateVectorsForChunks(texts, vectors)
+  if (!validation.vectors || (dimension !== undefined && validation.dimension !== dimension)) throw new Error('EMBEDDING_RESPONSE_INVALID')
+  return validation.vectors
+}
+
+export async function openEmbeddingRebuild(
   projectPath: string,
   embeddingSpace: KnownEmbeddingSpace,
-  probeVector: unknown,
-): Promise<EmbeddingRebuildPlanResult> {
-  const validation = validateVectorsForChunks(['canonical probe'], [probeVector])
-  if (validation.error || validation.dimension === undefined) {
-    return { success: false, error: validation.error ?? 'EMBEDDING_RESPONSE_INVALID' }
-  }
-
-  try {
+  vectorDimension: number,
+): Promise<EmbeddingRebuildRound | undefined> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
     const identity = normalizedIdentity(embeddingSpace)
     const db = await getConnection(projectPath)
     const tableNames = await db.tableNames()
-    if (!tableNames.includes(TABLE_NAME)) {
-      return {
-        success: true,
-        plan: { mode: 'up-to-date', identity, vectorDimension: validation.dimension, chunks: [] },
-      }
+    if (!tableNames.includes(TABLE_NAME)) return undefined
+    const ids = await canonicalChunkIds(db)
+    if (ids.length === 0) return undefined
+    const registry = await loadOrRegisterLegacyRegistry(projectPath, db, tableNames)
+    const { space, vectorised } = await resumableSpace(projectPath, db, registry, tableNames, identity, vectorDimension, new Set(ids))
+      ?? { space: await startSpace(projectPath, db, registry, identity, vectorDimension), vectorised: new Set<string>() }
+    const missing = ids.filter(id => !vectorised.has(id))
+    if (missing.length === 0) await activateRebuiltSpace(projectPath, db, registry, space)
+    else if (space.status === 'inactive') {
+      space.status = 'building'
+      writeRegistry(projectPath, registry)
     }
-
-    const registry = readRegistry(projectPath) ?? await inferLegacyRegistry(db, tableNames)
-    const canonical = await canonicalRecordsForEmbeddingRebuild(db)
-    const matching = spaceForIdentity(registry, identity, validation.dimension)
-    if (matching && tableNames.includes(matching.tableName)) {
-      const complete = await completeForCanonicalTable(db, matching)
-      const queryable = complete && await verifyQueryableEmbeddingSpace(db, matching)
-      if (queryable) {
-        return {
-          success: true,
-          plan: {
-            mode: registry.activeGeneration === matching.generation ? 'up-to-date' : 'activate',
-            identity,
-            vectorDimension: validation.dimension,
-            chunks: [],
-          },
-        }
-      }
-      if (registry.activeGeneration === matching.generation) {
-        const vectorised = await vectorisedIdsForAppend(db, matching, canonical)
-        const missing = vectorised && canonical.filter(record => !vectorised.has(record.id))
-        if (missing?.length) {
-          return {
-            success: true,
-            plan: { mode: 'append', identity, vectorDimension: validation.dimension, chunks: canonicalReferences(missing) },
-          }
-        }
-      }
-    }
-
-    return {
-      success: true,
-      plan: {
-        mode: 'rebuild',
-        identity,
-        vectorDimension: validation.dimension,
-        chunks: canonicalReferences(canonical),
-      },
-    }
-  } catch (error) {
-    return {
-      success: false,
-      error: knowledgeFailureCode(error),
-    }
-  }
-}
-
-async function vectorisedIdsForAppend(
-  db: lancedb.Connection,
-  space: EmbeddingSpace,
-  canonical: readonly ChunkRecord[],
-): Promise<Set<string> | undefined> {
-  const table = await db.openTable(space.tableName)
-  const canonicalIds = new Set(canonical.map(record => record.id))
-  const vectorised = await vectorisedIdsForSpace(db, space)
-  return vectorised.size === await table.countRows() && [...vectorised].every(id => canonicalIds.has(id)) ? vectorised : undefined
-}
-
-export async function appendPlannedEmbeddings(
-  projectPath: string,
-  plan: EmbeddingRebuildPlan,
-  updates: Array<{ id: string; vector: number[] }>,
-): Promise<{ success: boolean; count: number; stillMissing?: number; error?: string }> {
-  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
-    if (plan.mode !== 'append') return { success: false, count: 0, error: 'EMBEDDING_SPACE_PLAN_MODE_INVALID' }
-    const validation = validateVectorsForChunks(plan.chunks, updates.map(update => update.vector))
-    if (validation.error || validation.dimension !== plan.vectorDimension) return { success: false, count: 0, error: 'EMBEDDING_RESPONSE_INVALID' }
-    try {
-      const db = await getConnection(projectPath)
-      const tableNames = await db.tableNames()
-      const registry = readRegistry(projectPath)
-      const active = registry && activeSpace(registry)
-      if (!active || active !== spaceForIdentity(registry, plan.identity, plan.vectorDimension)
-        || !tableNames.includes(active.tableName) || !tableNames.includes(TABLE_NAME)) {
-        return { success: false, count: 0, error: 'EMBEDDING_SPACE_CHANGED' }
-      }
-      const plannedText = new Map(plan.chunks.map(chunk => [chunk.id, chunk.text]))
-      const vectors = new Map(updates.map((update, index) => [update.id, validation.vectors![index]]))
-      const vectorised = await vectorisedIdsForSpace(db, active)
-      const lacking = (await canonicalRecordsForEmbeddingRebuild(db)).filter(record => !vectorised.has(record.id))
-      const records = lacking
-        .filter(record => vectors.has(record.id) && plannedText.get(record.id) === record.text)
-        .map(record => ({ ...record, vector: vectors.get(record.id)! }))
-      await appendCompatibleRecords(await db.openTable(active.tableName), records)
-      await tidyTables(projectPath, 'vectors')
-      return { success: true, count: records.length, stillMissing: lacking.length - records.length }
-    } catch (error) {
-      return { success: false, count: 0, error: knowledgeFailureCode(error) }
-    }
+    return { space, total: ids.length, missing }
   })
 }
 
-export async function activatePlannedEmbeddingSpace(
+async function resumableSpace(
   projectPath: string,
-  plan: EmbeddingRebuildPlan,
-): Promise<{ success: boolean; error?: string }> {
-  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => activatePlannedEmbeddingSpaceInternal(projectPath, plan))
+  db: lancedb.Connection,
+  registry: EmbeddingSpaceRegistry,
+  tableNames: readonly string[],
+  identity: Required<EmbeddingSpaceIdentity>,
+  dimension: number,
+  canonicalIds: ReadonlySet<string>,
+): Promise<{ space: EmbeddingSpace; vectorised: Set<string> } | undefined> {
+  for (const space of spacesForIdentity(registry, identity, dimension)) {
+    if (!tableNames.includes(space.tableName)) continue
+    const vectorised = await reconciledVectorIds(db, space, canonicalIds)
+    if (vectorised && (vectorised.size < canonicalIds.size || await verifyQueryableEmbeddingSpace(db, space))) return { space, vectorised }
+    if (space.status === 'building') await discardSpaces(projectPath, db, registry, [space])
+  }
+  return undefined
 }
 
-async function activatePlannedEmbeddingSpaceInternal(
+async function reconciledVectorIds(
+  db: lancedb.Connection,
+  space: EmbeddingSpace,
+  canonicalIds: ReadonlySet<string>,
+): Promise<Set<string> | undefined> {
+  return withTable(db, space.tableName, async table => {
+    if (await vectorDimensionFromTable(table) !== space.vectorDimension) return undefined
+    const vectorised = await vectorisedIdsForSpace(db, space)
+    const orphans = [...vectorised].filter(id => !canonicalIds.has(id))
+    if (orphans.length > 0) {
+      if (space.status === 'active') return undefined
+      await table.delete(idFilter(orphans))
+      for (const id of orphans) vectorised.delete(id)
+    }
+    return await table.countRows() === vectorised.size ? vectorised : undefined
+  })
+}
+
+async function startSpace(
   projectPath: string,
-  plan: EmbeddingRebuildPlan,
-): Promise<{ success: boolean; error?: string }> {
-  if (plan.mode !== 'activate') {
-    return { success: false, error: 'EMBEDDING_SPACE_PLAN_MODE_INVALID' }
-  }
+  db: lancedb.Connection,
+  registry: EmbeddingSpaceRegistry,
+  identity: Required<EmbeddingSpaceIdentity>,
+  dimension: number,
+): Promise<EmbeddingSpace> {
+  const space = nextSpace(registry, identity, dimension)
+  removeEmptyUnregisteredTableDirectory(projectPath, space.tableName)
+  writeRegistry(projectPath, { ...registry, spaces: [...registry.spaces, space] })
   try {
+    await createOwnedEmbeddingTable(projectPath, db, space, [], embeddingChunkSchema(dimension))
+  } catch (error) {
+    writeRegistry(projectPath, registry)
+    await cleanupOwnedTableCreation(projectPath, db, space.tableName)
+    throw error
+  }
+  registry.spaces.push(space)
+  return space
+}
+
+async function activateRebuiltSpace(
+  projectPath: string,
+  db: lancedb.Connection,
+  registry: EmbeddingSpaceRegistry,
+  space: EmbeddingSpace,
+): Promise<void> {
+  const active = registryWithActiveGeneration(registry, space.generation)
+  if (registry.activeGeneration !== space.generation) writeRegistry(projectPath, active)
+  await discardSpaces(projectPath, db, active, active.spaces.filter(({ status }) => status === 'building'))
+}
+
+async function discardSpaces(
+  projectPath: string,
+  db: lancedb.Connection,
+  registry: EmbeddingSpaceRegistry,
+  unwanted: readonly EmbeddingSpace[],
+): Promise<void> {
+  const removed = new Set<EmbeddingSpace>()
+  for (const space of unwanted) {
+    try {
+      await db.dropTable(space.tableName)
+      removed.add(space)
+    } catch (error) {
+      console.warn('[AI Novel VectorStore] 删除没建完的嵌入表失败', space.tableName, error)
+    }
+  }
+  if (removed.size === 0) return
+  try {
+    writeRegistry(projectPath, { ...registry, spaces: registry.spaces.filter(space => !removed.has(space)) })
+    registry.spaces = registry.spaces.filter(space => !removed.has(space))
+  } catch (error) {
+    console.warn('[AI Novel VectorStore] 清理没建完的嵌入代际失败', error)
+  }
+}
+
+export async function storeRebuiltVectors(
+  projectPath: string,
+  space: EmbeddingSpace,
+  embedded: readonly EmbeddedChunk[],
+): Promise<number> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
     const db = await getConnection(projectPath)
-    const tableNames = await db.tableNames()
-    const registry = readRegistry(projectPath) ?? await inferLegacyRegistry(db, tableNames)
-    const matching = spaceForIdentity(registry, plan.identity, plan.vectorDimension)
-    if (!matching || !tableNames.includes(matching.tableName)) {
-      return { success: false, error: 'EMBEDDING_SPACE_CHANGED' }
-    }
-    if (!(await completeForCanonicalTable(db, matching)) || !(await verifyQueryableEmbeddingSpace(db, matching))) {
-      return { success: false, error: 'EMBEDDING_SPACE_CHANGED' }
-    }
-    writeRegistry(projectPath, registryWithActiveGeneration(registry, matching.generation))
-    return { success: true }
-  } catch (error) {
-    return { success: false, error: knowledgeFailureCode(error) }
-  }
-}
-
-export async function rebuildPlannedEmbeddingSpace(
-  projectPath: string,
-  plan: EmbeddingRebuildPlan,
-  updates: Array<{ id: string; vector: number[] }>,
-): Promise<{ success: boolean; count: number; error?: string }> {
-  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => rebuildPlannedEmbeddingSpaceInternal(projectPath, plan, updates))
-}
-
-async function rebuildPlannedEmbeddingSpaceInternal(
-  projectPath: string,
-  plan: EmbeddingRebuildPlan,
-  updates: Array<{ id: string; vector: number[] }>,
-): Promise<{ success: boolean; count: number; error?: string }> {
-  if (plan.mode !== 'rebuild') {
-    return { success: false, count: 0, error: 'EMBEDDING_SPACE_PLAN_MODE_INVALID' }
-  }
-  if (updates.length !== plan.chunks.length || new Set(updates.map(update => update.id)).size !== updates.length) {
-    return { success: false, count: 0, error: 'EMBEDDING_SPACE_REBUILD_VECTORS_MISMATCH' }
-  }
-  const validation = validateVectorsForChunks(plan.chunks.map(chunk => chunk.id), updates.map(update => update.vector))
-  if (validation.error || !validation.vectors || validation.dimension === undefined) {
-    return { success: false, count: 0, error: validation.error ?? 'EMBEDDING_RESPONSE_INVALID' }
-  }
-  if (validation.dimension !== plan.vectorDimension) {
-    return { success: false, count: 0, error: 'EMBEDDING_RESPONSE_INVALID' }
-  }
-
-  let db: lancedb.Connection | undefined
-  let newSpace: EmbeddingSpace | undefined
-  let tableCreated = false
-  try {
-    db = await getConnection(projectPath)
-    const tableNames = await db.tableNames()
-    if (!tableNames.includes(TABLE_NAME)) {
-      return { success: false, count: 0, error: 'EMBEDDING_SPACE_CHANGED' }
-    }
-    const registry = readRegistry(projectPath) ?? await inferLegacyRegistry(db, tableNames)
-    const canonical = await canonicalRecordsForEmbeddingRebuild(db)
-    const plannedById = new Map(plan.chunks.map(chunk => [chunk.id, chunk.text]))
-    if (
-      canonical.length !== plan.chunks.length
-      || plannedById.size !== plan.chunks.length
-      || canonical.some(record => plannedById.get(record.id) !== record.text)
-    ) {
-      return { success: false, count: 0, error: 'EMBEDDING_SPACE_CHANGED' }
-    }
-    const existing = spaceForIdentity(registry, plan.identity, plan.vectorDimension)
-    if (
-      existing
-      && tableNames.includes(existing.tableName)
-      && await completeForCanonicalTable(db, existing)
-      && await verifyQueryableEmbeddingSpace(db, existing)
-    ) {
-      return { success: false, count: 0, error: 'EMBEDDING_SPACE_CHANGED' }
-    }
-
-    const vectorsById = new Map(updates.map((update, index) => [update.id, validation.vectors![index]]))
-    if (vectorsById.size !== canonical.length || canonical.some(record => !vectorsById.has(record.id))) {
-      return { success: false, count: 0, error: 'EMBEDDING_SPACE_REBUILD_VECTORS_MISMATCH' }
-    }
-    newSpace = nextSpace(registry, plan.identity, plan.vectorDimension)
-    const records = canonical.map(record => ({ ...record, vector: vectorsById.get(record.id)! }))
-    await createOwnedEmbeddingTable(
-      projectPath,
-      db,
-      newSpace,
-      records,
-      embeddingChunkSchema(plan.vectorDimension),
-    )
-    tableCreated = true
-
-    if (!(await completeForCanonicalTable(db, newSpace)) || !(await verifyQueryableEmbeddingSpace(db, newSpace))) {
-      throw new Error('EMBEDDING_SPACE_VERIFY_FAILED')
-    }
-    const nextRegistry = registryWithActiveGeneration({
-      version: 1,
-      activeGeneration: registry.activeGeneration,
-      spaces: [...registry.spaces.map(space => ({ ...space })), newSpace],
-    }, newSpace.generation)
-    writeRegistry(projectPath, nextRegistry)
-    const staleSpaces = nextRegistry.spaces.filter(space =>
-      space.status === 'building'
-      && space.modelFingerprint === plan.identity.modelFingerprint
-      && space.distanceMetric === plan.identity.distanceMetric
-      && space.vectorDimension === plan.vectorDimension,
-    )
-    const removed = new Set<EmbeddingSpace>()
-    for (const space of staleSpaces) {
-      try {
-        if (tableNames.includes(space.tableName)) await db.dropTable(space.tableName)
-        removed.add(space)
-      } catch (error) {
-        console.warn('[AI Novel VectorStore] 删除旧嵌入表失败', space.tableName, error)
-      }
-    }
-    if (removed.size > 0) {
-      try {
-        writeRegistry(projectPath, { ...nextRegistry, spaces: nextRegistry.spaces.filter(space => !removed.has(space)) })
-      } catch (error) {
-        console.warn('[AI Novel VectorStore] 清理旧嵌入代际失败', error)
-      }
-    }
-    return { success: true, count: records.length }
-  } catch (error) {
-    if (tableCreated && db && newSpace) {
-      try {
-        await db.dropTable(newSpace.tableName)
-      } catch (cleanupError) {
-        console.warn('[AI Novel VectorStore] 清理失败的嵌入重建表失败:', cleanupError)
-      }
-    }
-    return {
-      success: false,
-      count: 0,
-      error: knowledgeFailureCode(error),
-    }
-  }
+    const current = readRegistry(projectPath)?.spaces.find(({ generation, createdAt }) => generation === space.generation && createdAt === space.createdAt)
+    if (!current || current.status === 'inactive') throw new Error('EMBEDDING_SPACE_CHANGED')
+    const vectors = new Map(embedded.map(({ id, vector }) => [id, vector]))
+    const filter = idFilter([...vectors.keys()])
+    return withTable(db, space.tableName, async table => {
+      const stored = new Set((await table.query().where(filter).select(['id']).toArray() as Array<{ id: string }>).map(({ id }) => id))
+      const rows = await withTable(db, TABLE_NAME, chunks => chunks.query().where(filter).toArray()) as ChunkRecord[]
+      const records = rows.filter(({ id }) => !stored.has(id)).map(row => ({ ...row, vector: vectors.get(row.id)! }))
+      await appendCompatibleRecords(table, records)
+      return records.length
+    })
+  })
 }
 
 async function writeDocumentInfo(
@@ -1225,11 +1129,15 @@ export async function addChunks(
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => addChunksInternal(projectPath, docId, fileName, chunks, embedding, filePath, metadata))
 }
 
-function tidyTables(projectPath: string, written: 'text-and-vectors' | 'vectors'): Promise<void> {
+function tidyTables(projectPath: string, written: 'text-and-vectors' | 'text' | 'vectors'): Promise<void> {
   return tidyKnowledgeTables(projectPath, () => getConnection(projectPath), names => ({
-    text: written === 'vectors' ? [] : [TABLE_NAME, DOCS_TABLE_NAME],
-    vectors: names.filter(name => name.startsWith(EMBEDDING_TABLE_PREFIX)),
+    text: written === 'vectors' ? [] : names.filter(name => name === TABLE_NAME || name === DOCS_TABLE_NAME),
+    vectors: written === 'text' ? [] : names.filter(name => name.startsWith(EMBEDDING_TABLE_PREFIX)),
   }))
+}
+
+export async function tidyForRebuild(projectPath: string, written: 'text' | 'vectors'): Promise<void> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => tidyTables(projectPath, written))
 }
 
 async function addChunksInternal(
@@ -1996,31 +1904,23 @@ async function vectorisedIdsForSpace(db: lancedb.Connection, space: EmbeddingSpa
   return new Set(await idsWithVectors(db, space) as string[])
 }
 
-async function missingCanonicalRows(
-  db: lancedb.Connection,
-  space: EmbeddingSpace | undefined,
-): Promise<Array<{ id: string; text: string }>> {
-  const rows = await (await db.openTable(TABLE_NAME)).query().select(['id', 'text']).toArray()
-  const vectorisedIds = await vectorisedIdsForSpace(db, space)
-  return rows
-    .map(row => ({ id: (row as { id: string }).id, text: (row as { text: string }).text }))
-    .filter(row => !vectorisedIds.has(row.id))
+export interface UnindexedChunks {
+  count: number
+  resumable?: true
 }
 
 export async function getChunksWithoutVectors(
   projectPath: string,
   embeddingSpace: KnownEmbeddingSpace,
-): Promise<{ count: number }> {
-  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => getChunksWithoutVectorsInternal(projectPath, embeddingSpace))
-}
-
-async function getChunksWithoutVectorsInternal(
-  projectPath: string,
-  embeddingSpace: KnownEmbeddingSpace,
-): Promise<{ count: number }> {
-  const db = await getConnection(projectPath)
-  const tableNames = await db.tableNames()
-  if (!tableNames.includes(TABLE_NAME)) return { count: 0 }
-  const registry = await loadOrRegisterLegacyRegistry(projectPath, db, tableNames)
-  return { count: (await missingCanonicalRows(db, indexedSpaceForIdentity(registry, embeddingSpace))).length }
+): Promise<UnindexedChunks> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
+    const db = await getConnection(projectPath)
+    const tableNames = await db.tableNames()
+    if (!tableNames.includes(TABLE_NAME)) return { count: 0 }
+    const registry = await loadOrRegisterLegacyRegistry(projectPath, db, tableNames)
+    const space = indexedSpaceForIdentity(registry, embeddingSpace)
+    const vectorised = await vectorisedIdsForSpace(db, space)
+    const count = (await canonicalChunkIds(db)).filter(id => !vectorised.has(id)).length
+    return { count, ...(space?.status === 'building' && vectorised.size > 0 ? { resumable: true } : {}) }
+  })
 }

@@ -7,7 +7,9 @@ import { normalizeEmbeddingOptions, type EmbeddingModel } from '../src/shared/em
 import type { ImportRunExecutionAuthority } from '../src/shared/import-run'
 import { knowledgeDocumentRole, type KnowledgeMaterialRole } from '../src/shared/knowledge-document-role'
 import type { PlanningImportConflict, PlanningReplacement } from '../src/shared/planning-import'
-import { EmbeddingResponseValidationError } from './services/embedding-response-error'
+import { rebuildEmbeddings } from './embedding-rebuild'
+import { EmbeddingRequestError, EmbeddingResponseValidationError } from './services/embedding-response-error'
+import { runKnowledgeRebuild, stopKnowledgeRebuild, type KnowledgeRebuildResult } from './services/knowledge-rebuild'
 import { hasRequiredApiKey } from '../src/shared/provider-presets'
 import { connectionFailureCode } from '../src/shared/connection-failure'
 import { proxyFailureCode } from './network-proxy'
@@ -25,14 +27,9 @@ import {
   listDocuments as storeListDocuments,
   getStats as storeGetStats,
   getChunksWithoutVectors as storeGetChunksWithoutVectors,
-  getEmbeddingProbe,
   getDocumentIntegrity,
   hashCanonicalChunkSet,
-  planEmbeddingRebuild,
   planIncrementalEmbedding,
-  appendPlannedEmbeddings,
-  activatePlannedEmbeddingSpace,
-  rebuildPlannedEmbeddingSpace,
   KNOWLEDGE_COPY_MARKER,
   knowledgeStoreSupportsCommits,
   readDocuments,
@@ -44,6 +41,7 @@ import {
   type EmbeddingVectors,
   type IncrementalEmbeddingPlan,
   type KnowledgeCorpusKind,
+  type UnindexedChunks,
 } from './vector-store'
 import { getCurrentProjectPath, getProjectDb } from './database'
 import { ImportRunRepository } from './repositories/import-run-repository'
@@ -78,6 +76,7 @@ function knowledgeFailureDetails(error: unknown): { error: string; errorCode?: t
   if (error instanceof TypeError && error.message === 'fetch failed') {
     return { error: proxyFailureCode(error) ?? connectionFailureCode(error) ?? 'EMBEDDING_CONNECTION_FAILED' }
   }
+  if (error instanceof EmbeddingRequestError && error.refusal) return { error: error.refusal }
   return { error: knowledgeFailureCode(error) }
 }
 
@@ -271,6 +270,7 @@ export async function removeDocument(docId: string, projectPath: string): Promis
 
 export async function clearKnowledgeBase(projectPath: string): Promise<boolean> {
   await ensureMigration(projectPath)
+  await stopKnowledgeRebuild(projectPath)
   return clearKnowledgeStore(projectPath)
 }
 
@@ -717,7 +717,7 @@ export async function getVectorlessCount(
   projectPath: string,
   protocol: 'openai' | 'gemini',
   model: EmbeddingModel,
-): Promise<{ count: number }> {
+): Promise<UnindexedChunks> {
   await ensureMigration(projectPath)
   return storeGetChunksWithoutVectors(projectPath, embeddingSpaceFor(protocol, model))
 }
@@ -726,84 +726,29 @@ export async function backfillVectors(
   projectPath: string,
   protocol: 'openai' | 'gemini',
   model: EmbeddingModel,
-): Promise<{
-  success: boolean
-  processed: number
-  failed: number
-  error?: string
-  errorCode?: typeof LEGACY_VECTOR_MIGRATION_BLOCKED
-}> {
-  let pending = 0
-  try {
-    await ensureMigration(projectPath)
-    if (!hasRequiredApiKey(model) || !model.baseUrl.trim()) {
-      return { success: false, processed: 0, failed: 0, error: 'EMBEDDING_MODEL_NOT_CONFIGURED' }
-    }
-    const space = embeddingSpaceFor(protocol, model)
-    const probe = await getEmbeddingProbe(projectPath, space)
-    if (!probe) return { success: true, processed: 0, failed: 0 }
-    pending = probe.missing
-
-    const probeVectors = await generateEmbeddings(
-      [probe.chunk.text],
-      protocol,
-      model,
-      model.embeddingOptions?.batchSize,
-    )
-    if (probeVectors.length !== 1) {
-      return { success: false, processed: 0, failed: pending, error: 'EMBEDDING_RESPONSE_INVALID' }
-    }
-    const planned = await planEmbeddingRebuild(projectPath, space, probeVectors[0])
-    if (!planned.success) {
-      return { success: false, processed: 0, failed: pending, error: planned.error }
-    }
-
-    const { plan } = planned
-    if (plan.mode === 'up-to-date') {
-      return { success: true, processed: 0, failed: 0 }
-    }
-    if (plan.mode === 'activate') {
-      const activated = await activatePlannedEmbeddingSpace(projectPath, plan)
-      return activated.success
-        ? { success: true, processed: 0, failed: 0 }
-        : { success: false, processed: 0, failed: 0, error: activated.error }
-    }
-
-    pending = plan.chunks.length
-    const vectorsById = new Map<string, number[]>()
-    const probeTarget = plan.chunks.find(chunk => chunk.id === probe.chunk.id)
-    if (probeTarget) vectorsById.set(probeTarget.id, probeVectors[0])
-    const remaining = plan.chunks.filter(chunk => !vectorsById.has(chunk.id))
-    if (remaining.length > 0) {
-      const vectors = await generateEmbeddings(
-        remaining.map(chunk => chunk.text),
-        protocol,
-        model,
-        model.embeddingOptions?.batchSize,
-      )
-      if (vectors.length !== remaining.length) {
-        return { success: false, processed: 0, failed: pending, error: 'EMBEDDING_RESPONSE_INVALID' }
-      }
-      for (const [index, vector] of vectors.entries()) vectorsById.set(remaining[index].id, vector)
-    }
-
-    const updates = plan.chunks.map(chunk => ({ id: chunk.id, vector: vectorsById.get(chunk.id)! }))
-    const result = plan.mode === 'append'
-      ? await appendPlannedEmbeddings(projectPath, plan, updates)
-      : { stillMissing: 0, ...await rebuildPlannedEmbeddingSpace(projectPath, plan, updates) }
-    if (!result.success) {
-      return { success: false, processed: 0, failed: pending, error: result.error }
-    }
-    return { success: true, processed: result.count, failed: result.stillMissing ?? 0 }
-  } catch (error) {
-    console.error('[AI Novel KB] 向量回填异常:', error)
-    return {
-      success: false,
-      processed: 0,
-      failed: pending,
-      ...knowledgeFailureDetails(error),
-    }
+  configured: () => { protocol: 'openai' | 'gemini'; model: EmbeddingModel } | null = () => ({ protocol, model }),
+): Promise<KnowledgeRebuildResult> {
+  if (!hasRequiredApiKey(model) || !model.baseUrl.trim()) {
+    return { success: false, processed: 0, failed: 0, error: 'EMBEDDING_MODEL_NOT_CONFIGURED' }
   }
+  const space = embeddingSpaceFor(protocol, model)
+  const currentModel = () => {
+    const now = configured()
+    if (!now || embeddingSpaceFor(now.protocol, now.model).modelFingerprint !== space.modelFingerprint) throw new Error('EMBEDDING_SPACE_CHANGED')
+    return now.model
+  }
+  return runKnowledgeRebuild(projectPath, space.modelFingerprint, async job => {
+    try {
+      await ensureMigration(projectPath)
+      await rebuildEmbeddings({ projectPath, space, protocol, currentModel }, job)
+      return { success: true, processed: job.stored, failed: 0 }
+    } catch (error) {
+      const kept = { processed: job.stored, failed: job.missing }
+      if (job.stopped) return { success: true, stopped: true, ...kept }
+      console.error('[AI Novel KB] 重建检索索引没有做完:', error)
+      return { success: false, ...kept, ...knowledgeFailureDetails(error) }
+    }
+  })
 }
 
 export async function searchKnowledgeFTS(

@@ -32,6 +32,7 @@ import {
 import { projectAccess, ProjectSessionStaleError, type ProjectSessionLease } from '../services/project-access'
 import { assertExpectedProjectPath, assertRequiredExpectedProjectPath } from '../utils/project-context'
 import { sanitizeProjectName } from './project-path'
+import { stopKnowledgeRebuild } from '../services/knowledge-rebuild'
 import { stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { stopPortableExports } from '../services/portable-export-host'
 import { projectStoragePreflightFailure } from '../services/project-storage-preflight'
@@ -987,6 +988,7 @@ export function registerProjectController(options: ProjectControllerOptions = {}
 
       if (deletingCurrentProject) {
         await stopPortableExports(resolvedPath)
+        await stopKnowledgeRebuild(resolvedPath)
         await stopKnowledgeTidy(resolvedPath)
         projectAccess.assertCurrentProjectContext(context, getCurrentProjectPath())
         const reauthorized = projectAccess.authorizeDeletion({

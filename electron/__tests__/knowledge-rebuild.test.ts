@@ -1,0 +1,375 @@
+import { fork, type ChildProcess } from 'node:child_process'
+import { once } from 'node:events'
+import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import path from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { build } from 'esbuild'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { openCanonicalProjectFixture } from '../../test/helpers/canonical-project-fixture'
+import type { KnowledgeRebuildUpdate } from '../../src/shared/ipc-channels'
+import { closeProjectDatabase } from '../database'
+import { backfillVectors, clearKnowledgeBase, getVectorlessCount, searchKnowledge } from '../knowledge-base'
+import { onKnowledgeRebuildProgress, stopKnowledgeRebuild } from '../services/knowledge-rebuild'
+import { addChunks, closeConnection, getConnection, getEmbeddingSpaces, removeDocument } from '../vector-store'
+
+const OLD = { provider: 'openai', baseUrl: 'https://embedding.example/v1', apiKey: 'old-key', modelName: 'model-old', embeddingOptions: { chunkSize: 500, chunkOverlap: 50, batchSize: 2 } }
+const NEW = { ...OLD, apiKey: 'new-key', modelName: 'model-new' }
+const OLD_SPACE = { modelFingerprint: 'openai|https://embedding.example/v1|model-old', distanceMetric: 'l2' }
+const passage = (index: number) => `第${index}处渡口有一座灯塔。`
+const vectorOf = (text: string) => [0, 1, 2, 3].map(axis => Math.fround(Math.cos([...text].reduce((sum, char) => sum + char.codePointAt(0)!, axis * 7))))
+const embeddings = (texts: string[]) => JSON.stringify({ data: texts.map((text, index) => ({ index, embedding: vectorOf(text) })) })
+const answer = (texts: string[]) => new Response(embeddings(texts), { status: 200 })
+
+type Request = { url: string; model: string; key: string; texts: string[] }
+let projectPath = ''
+let requests: Request[] = []
+let respond: (request: Request, turn: number) => Response | Promise<Response>
+
+const asked = () => requests.flatMap(({ texts }) => texts)
+const never = () => new Promise<Response>(() => {})
+const rebuild = (model = NEW, configured?: Parameters<typeof backfillVectors>[3]) => backfillVectors(projectPath, 'openai', model, configured)
+const spaces = async () => (await getEmbeddingSpaces(projectPath)).spaces.map(({ modelFingerprint, status }) => [modelFingerprint.split('|')[2], status])
+const missing = async (model = NEW) => (await getVectorlessCount(projectPath, 'openai', model)).count
+const write = (docId: string, texts: string[]) => addChunks(projectPath, docId, `${docId}.txt`, texts)
+
+async function library(count: number): Promise<void> {
+  const texts = Array.from({ length: count }, (_, index) => passage(index))
+  expect(await addChunks(projectPath, 'old', 'old.txt', texts, { vectors: texts.map(vectorOf), embeddingSpace: OLD_SPACE })).toMatchObject({ success: true })
+}
+
+beforeAll(() => { fs.mkdirSync(path.resolve('.runtime/.cache'), { recursive: true }) })
+
+beforeEach(() => {
+  projectPath = fs.mkdtempSync(path.resolve('.runtime/.cache/kb-rebuild-'))
+  openCanonicalProjectFixture(projectPath)
+  requests = []
+  respond = ({ texts }) => answer(texts)
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.stubGlobal('fetch', vi.fn((url: string, init: RequestInit) => {
+    const { model, input } = JSON.parse(String(init.body)) as { model: string; input: string[] }
+    const request = { url, model, key: new Headers(init.headers).get('authorization')!.replace('Bearer ', ''), texts: input }
+    requests.push(request)
+    const aborted = new Promise<never>((_resolve, reject) => { init.signal?.addEventListener('abort', () => { reject(init.signal!.reason) }) })
+    return Promise.race([respond(request, requests.length), aborted])
+  }))
+})
+
+afterEach(async () => {
+  await stopKnowledgeRebuild(projectPath)
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  closeProjectDatabase()
+  closeConnection(projectPath)
+  fs.rmSync(projectPath, { recursive: true, force: true })
+})
+
+describe('重建途中断开，已算好的不白做', () => {
+  it('途中导入资料，已算好的照样留下，新资料一并补上', async () => {
+    await library(12)
+    let imported: Promise<unknown> | undefined
+    respond = async ({ texts }, turn) => {
+      if (turn === 3) {
+        imported = write('late', ['新来的茶馆。'])
+        await imported
+      }
+      return answer(texts)
+    }
+
+    expect(await rebuild()).toEqual({ success: true, processed: 13, failed: 0 })
+
+    expect(imported).toBeDefined()
+    expect(asked().sort()).toEqual([...Array.from({ length: 12 }, (_, index) => passage(index)), '新来的茶馆。'].sort())
+    expect(await spaces()).toEqual([['model-old', 'inactive'], ['model-new', 'active']])
+  })
+
+  it('服务商中途不给用了，停下说明；再点一次只补剩下的', async () => {
+    await library(20)
+    respond = ({ texts }, turn) => turn <= 4 ? answer(texts) : new Response('{"message":"insufficient balance"}', { status: 403 })
+
+    const stopped = await rebuild()
+    expect(stopped).toMatchObject({ success: false, error: 'EMBEDDING_NO_BALANCE' })
+    expect(stopped.processed).toBeGreaterThanOrEqual(5)
+    expect(stopped.failed).toBe(20 - stopped.processed)
+    expect(await missing()).toBe(stopped.failed)
+
+    requests = []
+    respond = ({ texts }) => answer(texts)
+    expect(await rebuild()).toEqual({ success: true, processed: stopped.failed, failed: 0 })
+    expect(asked()).toHaveLength(stopped.failed)
+  })
+
+  it('软件被强行结束后重新打开，只补没存下的', async () => {
+    const count = 40
+    await library(count)
+    closeConnection(projectPath)
+    const received: string[][] = []
+    const server = http.createServer((request, response) => {
+      let body = ''
+      request.on('data', part => { body += part }).on('end', () => {
+        const { input } = JSON.parse(body) as { input: string[] }
+        received.push(input)
+        if (received.length <= 8) response.end(embeddings(input))
+      })
+    })
+    let child: ChildProcess | undefined
+    try {
+      await new Promise<void>(resolve => { server.listen(0, '127.0.0.1', resolve) })
+      const model = { ...NEW, baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1` }
+      const script = path.join(projectPath, 'rebuild.cjs')
+      await build({
+        stdin: { contents: "import { backfillVectors } from './electron/knowledge-base.ts'\nimport { activateCanonicalProjectData } from './electron/services/project-data-locator.ts'\nactivateCanonicalProjectData(process.argv[2])\nvoid backfillVectors(process.argv[2], 'openai', JSON.parse(process.argv[3]))", resolveDir: process.cwd(), loader: 'ts' },
+        outfile: script, bundle: true, platform: 'node', format: 'cjs', target: 'node22', packages: 'external', logLevel: 'error',
+        define: { 'import.meta.url': JSON.stringify(pathToFileURL(path.resolve('electron/knowledge-base.ts')).href) },
+      })
+      child = fork(script, [projectPath, JSON.stringify(model)], { execArgv: [], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] })
+      const registry = path.join(projectPath, '.ai-novel', 'embedding-spaces.json')
+      const data = path.join(projectPath, '.ai-novel', 'lancedb', 'chunks__space_2.lance', 'data')
+      await vi.waitFor(() => {
+        expect(fs.readFileSync(registry, 'utf8')).toContain('"building"')
+        expect(fs.readdirSync(data)).not.toHaveLength(0)
+      }, { timeout: 45_000, interval: 100 })
+      await new Promise(resolve => { setTimeout(resolve, 300) })
+      const exited = once(child, 'exit')
+      child.kill('SIGKILL')
+      await exited
+
+      const left = await missing(model)
+      expect(left).toBeLessThan(count)
+      expect(await spaces()).toEqual([['model-old', 'active'], ['model-new', 'building']])
+      expect(await rebuild(model)).toEqual({ success: true, processed: left, failed: 0 })
+      expect(asked()).toHaveLength(left)
+      expect(await missing(model)).toBe(0)
+    } finally {
+      child?.kill('SIGKILL')
+      server.closeAllConnections()
+      server.close()
+    }
+  }, 90_000)
+
+  it('建表途中被结束，留下的空目录不挡住下一次', async () => {
+    await library(2)
+    const file = path.join(projectPath, '.ai-novel', 'embedding-spaces.json')
+    const registry = JSON.parse(fs.readFileSync(file, 'utf8'))
+    fs.writeFileSync(file, JSON.stringify({ ...registry, spaces: [...registry.spaces, { ...registry.spaces[0], modelFingerprint: 'openai|https://embedding.example/v1|model-new', generation: 2, tableName: 'chunks__space_2', status: 'building' }] }))
+    fs.mkdirSync(path.join(projectPath, '.ai-novel', 'lancedb', 'chunks__space_2.lance', 'data'), { recursive: true })
+
+    expect(await missing()).toBe(2)
+    expect(await rebuild()).toEqual({ success: true, processed: 2, failed: 0 })
+  })
+})
+
+describe('撞上限额', () => {
+  const limited = (headers = {}) => new Response('{"message":"TPM limit reached"}', { status: 429, headers })
+
+  it('等一会儿自动接着做，不报失败，等待时告诉作者在等', async () => {
+    await library(6)
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const seen: KnowledgeRebuildUpdate[] = []
+    const off = onKnowledgeRebuildProgress(update => { seen.push(update) })
+    respond = ({ texts }, turn) => turn === 1 ? answer(texts) : turn <= 10 ? limited({ 'retry-after': '1' }) : answer(texts)
+
+    const running = rebuild()
+    const ticking = setInterval(() => { vi.advanceTimersByTime(500) }, 10)
+    try {
+      expect(await running).toEqual({ success: true, processed: 6, failed: 0 })
+    } finally {
+      clearInterval(ticking)
+      off()
+    }
+
+    expect(seen).toContainEqual({ projectPath, done: 1, total: 6, waiting: true })
+    expect(seen.at(-2)).toMatchObject({ done: 6, total: 6, waiting: false })
+    expect(seen.at(-1)).toEqual({ projectPath, ended: true })
+  })
+
+  it('等限额时点停止，立刻停下，已算好的留着', async () => {
+    await library(6)
+    respond = ({ texts }, turn) => turn === 1 ? answer(texts) : limited({ 'retry-after': '60' })
+    const running = rebuild()
+    await vi.waitFor(async () => { expect(await missing()).toBe(5) })
+
+    await stopKnowledgeRebuild(projectPath)
+
+    expect(await running).toEqual({ success: true, stopped: true, processed: 1, failed: 5 })
+  })
+
+  it('等了 10 分钟一段都没进，就停下说明', async () => {
+    await library(4)
+    const now = performance.now.bind(performance)
+    let skipped = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => now() + skipped)
+    respond = ({ texts }, turn) => {
+      if (turn === 1) return answer(texts)
+      if (turn > 5) skipped = 11 * 60_000
+      return limited()
+    }
+
+    expect(await rebuild()).toMatchObject({ success: false, processed: 1, failed: 3, error: 'EMBEDDING_RATE_LIMITED' })
+  })
+})
+
+describe('停止与继续', () => {
+  async function stoppedHalfway(prepare = async () => {}): Promise<number> {
+    await library(12)
+    await prepare()
+    const count = await missing()
+    respond = ({ texts }, turn) => turn <= 3 ? answer(texts) : never()
+    const running = rebuild()
+    await vi.waitFor(() => { expect(requests.length).toBeGreaterThanOrEqual(6) })
+    await stopKnowledgeRebuild(projectPath)
+    const result = await running
+    expect(result).toMatchObject({ success: true, stopped: true, processed: 5, failed: count - 5 })
+    requests = []
+    respond = ({ texts }) => answer(texts)
+    return result.failed
+  }
+
+  it('停下后没建完的索引不参与查询，原来的索引照用，能看出可以继续', async () => {
+    await stoppedHalfway()
+
+    expect(await spaces()).toEqual([['model-old', 'active'], ['model-new', 'building']])
+    expect((await searchKnowledge('灯塔', projectPath, 'openai', OLD, 3)).some(({ score }) => score > 0.5)).toBe(true)
+    expect((await searchKnowledge('灯塔', projectPath, 'openai', NEW, 3)).every(({ score }) => score === 0.5)).toBe(true)
+    expect(await getVectorlessCount(projectPath, 'openai', NEW)).toEqual({ count: 7, resumable: true })
+  })
+
+  it('继续时只补剩下的，补齐才切换', async () => {
+    const left = await stoppedHalfway()
+
+    expect(await rebuild()).toEqual({ success: true, processed: left, failed: 0 })
+    expect(asked()).toHaveLength(left)
+    expect(await spaces()).toEqual([['model-old', 'inactive'], ['model-new', 'active']])
+  })
+
+  it('停下期间删掉一份、改掉一份资料，继续时只补现在还在的段', async () => {
+    await stoppedHalfway(async () => {
+      await write('removed', ['要删掉的茶馆。'])
+      await write('edited', ['要换掉的铁匠铺。'])
+    })
+    expect(await removeDocument(projectPath, 'removed')).toBe(true)
+    expect(await removeDocument(projectPath, 'edited')).toBe(true)
+    await write('edited', ['换成了药铺。'])
+
+    expect(await rebuild()).toMatchObject({ success: true, failed: 0 })
+    expect(asked()).toContain('换成了药铺。')
+    expect(asked()).not.toContain('要删掉的茶馆。')
+    const { spaces: all, activeGeneration } = await getEmbeddingSpaces(projectPath)
+    const table = await (await getConnection(projectPath)).openTable(all.find(({ generation }) => generation === activeGeneration)!.tableName)
+    expect((await table.query().select(['text']).toArray()).map(({ text }) => text as string).sort())
+      .toEqual([...Array.from({ length: 12 }, (_, index) => passage(index)), '换成了药铺。'].sort())
+    table.close()
+  })
+
+  it('已退回字词检索、还没有索引的旧库，同样能停、能接着做', async () => {
+    await write('plain', Array.from({ length: 8 }, (_, index) => passage(index)))
+    respond = ({ texts }, turn) => turn <= 2 ? answer(texts) : never()
+    const running = rebuild()
+    await vi.waitFor(() => { expect(requests.length).toBeGreaterThanOrEqual(5) })
+    await stopKnowledgeRebuild(projectPath)
+    const { processed, failed } = await running
+    expect(processed).toBeGreaterThan(0)
+
+    requests = []
+    respond = ({ texts }) => answer(texts)
+    expect(await rebuild()).toEqual({ success: true, processed: failed, failed: 0 })
+    expect(asked()).toHaveLength(failed)
+    expect(await spaces()).toEqual([['model-new', 'active']])
+  })
+
+  it('同一个模型再点一次，并进正在跑的那次，不多花一次', async () => {
+    await library(6)
+    const [first, second] = await Promise.all([rebuild(), rebuild()])
+
+    expect(second).toEqual(first)
+    expect(asked()).toHaveLength(6)
+  })
+
+  it('清空知识库时先停下，之后不再写入', async () => {
+    await library(6)
+    respond = ({ texts }, turn) => turn === 1 ? answer(texts) : never()
+    const running = rebuild()
+    await vi.waitFor(() => { expect(requests.length).toBeGreaterThan(1) })
+
+    expect(await clearKnowledgeBase(projectPath)).toBe(true)
+    expect(await running).toMatchObject({ success: true, stopped: true })
+    expect(await getEmbeddingSpaces(projectPath)).toMatchObject({ activeGeneration: null, spaces: [] })
+  })
+})
+
+describe('途中又换了检索模型', () => {
+  const OTHER = { ...OLD, baseUrl: 'https://other.example/v1', apiKey: 'other-key', modelName: 'model-other' }
+
+  it('不再向旧地址发请求，不切换，凭据只发给各自的服务商', async () => {
+    await library(20)
+    let current = NEW
+    respond = ({ texts }, turn) => {
+      if (turn === 3) current = OTHER
+      return answer(texts)
+    }
+
+    expect(await rebuild(NEW, () => ({ protocol: 'openai', model: current }))).toMatchObject({ success: false, error: 'EMBEDDING_SPACE_CHANGED' })
+    const sentToOld = requests.length
+    expect(sentToOld).toBeLessThan(11)
+    expect(await spaces()).toEqual([['model-old', 'active'], ['model-new', 'building']])
+
+    expect(await rebuild(OTHER)).toMatchObject({ success: true, processed: 20 })
+    expect(new Set(requests.map(({ url, key }) => `${new URL(url).host} ${key}`))).toEqual(new Set(['embedding.example new-key', 'other.example other-key']))
+    expect(requests.filter(({ model }) => model === 'model-new')).toHaveLength(sentToOld)
+    expect(await spaces()).toEqual([['model-old', 'inactive'], ['model-other', 'active']])
+  })
+
+  it('同一个模型换了 Key，后面的请求用新 Key', async () => {
+    await library(20)
+    let apiKey = 'new-key'
+    respond = ({ texts }, turn) => {
+      if (turn === 2) apiKey = 'renewed-key'
+      return answer(texts)
+    }
+
+    expect(await rebuild(NEW, () => ({ protocol: 'openai', model: { ...NEW, apiKey } }))).toMatchObject({ success: true, processed: 20 })
+    expect(requests[0].key).toBe('new-key')
+    expect(requests.at(-1)!.key).toBe('renewed-key')
+  })
+})
+
+it('短暂断线自动重试，一开始就连不上则立刻说明', async () => {
+  await library(6)
+  respond = () => { throw new TypeError('fetch failed') }
+  expect(await rebuild()).toMatchObject({ success: false, processed: 0, failed: 6, error: 'EMBEDDING_CONNECTION_FAILED' })
+  expect(requests).toHaveLength(1)
+
+  requests = []
+  respond = ({ texts }, turn) => {
+    if (turn === 1) return answer(texts)
+    if (turn <= 4) return new Response('{"message":"TPM limit reached"}', { status: 429 })
+    if (turn === 5) throw new TypeError('fetch failed')
+    return answer(texts)
+  }
+  expect(await rebuild()).toEqual({ success: true, processed: 6, failed: 0 })
+})
+
+it('满 15 秒并存下几段之后才给剩余时间', async () => {
+  await library(6)
+  const now = performance.now.bind(performance)
+  let skipped = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => now() + skipped)
+  const seen: KnowledgeRebuildUpdate[] = []
+  const off = onKnowledgeRebuildProgress(update => { seen.push(update) })
+  respond = async ({ texts }, turn) => {
+    if (turn === 1) await new Promise(resolve => { setTimeout(resolve, 1_100) })
+    if (turn === 2) return new Response('{"message":"TPM limit reached"}', { status: 429, headers: { 'retry-after': '1' } })
+    if (turn === 4) skipped = 30_000
+    return answer(texts)
+  }
+  await rebuild()
+  off()
+
+  const shown = seen.filter(update => 'done' in update)
+  expect(shown[0]).not.toHaveProperty('remainingMs')
+  expect(shown.at(-1)).toMatchObject({ done: 6, remainingMs: 0 })
+})

@@ -195,6 +195,20 @@ export interface KnowledgeTidyEvents {
   'kb:tidy-progress': KnowledgeTidyUpdate
 }
 
+export interface KnowledgeRebuildProgress {
+  projectPath: string
+  done: number
+  total: number
+  waiting: boolean
+  remainingMs?: number
+}
+
+export type KnowledgeRebuildUpdate = KnowledgeRebuildProgress | { projectPath: string; ended: true }
+
+export interface KnowledgeRebuildEvents {
+  'kb:rebuild-progress': KnowledgeRebuildUpdate
+}
+
 export interface UserSurveyChannels {
   'user-survey:open': {
     args: []
@@ -1247,10 +1261,13 @@ export interface KnowledgeBaseChannels {
       totalChunks: number
       vectorlessCount: number
       activeVectorDimension: number
+      resumable?: true
+      rebuilding?: KnowledgeRebuildProgress
     }>
   }
+  'kb:rebuild-stop': { args: [expectedProjectPath: string]; return: { success: boolean } }
   'kb:tidy-stop': { args: [expectedProjectPath: string]; return: { success: boolean } }
-  'kb:backfill-vectors': { args: [expectedProjectPath: string]; return: { success: boolean; processed: number; failed: number; error?: string; errorCode?: AppErrorCode; failure?: Failure } }
+  'kb:backfill-vectors': { args: [expectedProjectPath: string]; return: { success: boolean; processed: number; failed: number; stopped?: true; error?: string; errorCode?: AppErrorCode; failure?: Failure } }
 }
 
 export interface ImportChannels {
@@ -1371,7 +1388,7 @@ export interface MCPChannels {
 }
 
 export type AllInvokeChannels = LegacyRosterGenerationChannels & CharacterAvatarChannels & CloudBackupChannels & GraphGenerationChannels & FinalizationGenerationChannels & EditorInlineGenerationChannels & ImportGenerationChannels & ReviewRevisionGenerationInvokeChannels & FinalizedCharacterGenerationChannels & CharacterProposalChannels & GenerationOwnerChannels & StartupChannels & WindowChannels & OfficialHomepageChannels & UserSurveyChannels & ModelProviderResourceChannels & ConfigChannels & UpdateChannels & ProjectChannels & FileChannels & AppDataChannels & LLMChannels & DatabaseChannels & KnowledgeBaseChannels & ChapterLifecycleChannels & ImportChannels & MCPChannels & WritingStatsChannels & UsageStatsChannels & UnsavedEditsChannels
-export type AllEventChannels = GenerationOwnerEvents & UpdateStateEvents & WindowEvents & PortableExportEvents & WritingStatsEvents & KnowledgeTidyEvents
+export type AllEventChannels = GenerationOwnerEvents & UpdateStateEvents & WindowEvents & PortableExportEvents & WritingStatsEvents & KnowledgeTidyEvents & KnowledgeRebuildEvents
 
 export type InvokeChannel = keyof AllInvokeChannels
 
