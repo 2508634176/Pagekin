@@ -385,7 +385,7 @@ describe('review and revision generation through the actual owner and SQLite', (
     const f = fixture(), prepared = f.prepare(), selection = f.selection(prepared)
     const view = f.owner.begin(selection)
     const frozenAdmission = f.owner.readContext(view.handle).materialAdmission!
-    expect(frozenAdmission).toMatchObject({ kind: 'budget', budget: { reservedOutputTokens: expect.any(Number) } })
+    expect(frozenAdmission).toMatchObject({ kind: 'fresh', budget: { reservedOutputTokens: expect.any(Number) } })
     const admission = await selectFrozenReviewRevisionMaterials(prepared.materials, { projectId: 'project', epoch: 'epoch-1' }, frozenAdmission, 0)
     const prompt = admission.admitted.map(material => material.text).join('\n\n')
     f.owner.bindMaterialDecision(view.handle, { ...admission.decision, promptHash: textHash(prompt) })

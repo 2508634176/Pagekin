@@ -47,12 +47,12 @@ export function knowledgeUseText(use: KnowledgeUse, text: LocalizedText, stopped
   switch (use.kind) {
     case 'used': {
       const count = use.materials.reduce((sum, { openings }) => sum + openings.length, 0), { leftOut } = use
-      return text(`用了 ${count} 段创作资料`, `Used ${count} ${pluralEn(count, 'passage')} of planning material`, `創作資料を${count}か所使いました`)
-        + (leftOut ? text(`，另有 ${leftOut} 段太长装不下`, `; ${leftOut} more ${pluralEn(leftOut, 'was', 'were')} too long to fit`, `。ほかの${leftOut}か所は長すぎて入りませんでした`) : '')
+      return text(`用了 ${count} 段${leftOut ? '' : '创作'}资料`, `Used ${count} ${pluralEn(count, 'passage')} of planning material`, `創作資料を${count}か所使いました`)
+        + (leftOut ? text(`，另 ${leftOut} 段因篇幅不够没用上`, `; no room for ${leftOut} more`, `。ほかの${leftOut}か所は分量の上限で使えませんでした`) : '')
         + alsoStale(use.staleDocuments, text)
     }
     case 'left-out':
-      return text(`找到 ${use.found} 段创作资料，太长装不下`, `Found ${use.found} ${pluralEn(use.found, 'passage')} of planning material, too long to fit`, `創作資料が${use.found}か所見つかりましたが、長すぎて入りませんでした`)
+      return text(`找到 ${use.found} 段创作资料，因篇幅不够没用上`, `Found ${use.found} ${pluralEn(use.found, 'passage')} of planning material, but there was no room`, `創作資料が${use.found}か所見つかりましたが、分量の上限で使えませんでした`)
         + alsoStale(use.staleDocuments, text)
     case 'stale':
       return text(`有 ${use.staleDocuments} 份创作资料没用上，请到知识库页更新检索`, `${use.staleDocuments} planning ${pluralEn(use.staleDocuments, 'document')} ${pluralEn(use.staleDocuments, 'wasn’t', 'weren’t')} used. Update search in Knowledge base`, `創作資料${use.staleDocuments}件を使えませんでした。ナレッジベースで検索インデックスを更新してください`)
@@ -61,7 +61,7 @@ export function knowledgeUseText(use: KnowledgeUse, text: LocalizedText, stopped
     case 'in-chapters': return text('找到的创作资料，前文里已经有了', 'The planning material found is already in earlier chapters', '見つかった創作資料は、前の章にすでに書かれています') + alsoStale(use.staleDocuments, text)
     case 'unavailable': return stopped
       ? text('这次没查成资料', 'Material lookup failed', '資料を検索できませんでした')
-      : text('这次没查成资料，正文照常写', 'Material lookup failed; writing continues', '資料を検索できませんでしたが、執筆は続けます')
+      : text('这次没查成资料，照常继续', 'Material lookup failed; continuing without it', '資料を検索できませんでしたが、そのまま続けます')
     case 'legacy': return text(`找到 ${use.found} 段资料`, `Found ${use.found} ${pluralEn(use.found, 'passage')}`, `資料が${use.found}か所見つかりました`)
   }
 }

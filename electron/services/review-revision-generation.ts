@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { ignoreFailureSync, parseJsonOrUndefined } from '../../src/shared/ignore-failure'
 import type { MainGenerationRunHandle, MainGenerationSnapshot } from '../../src/services/generation/generation-runtime'
+import type { GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
+import { describeKnowledgeUse } from '../../src/shared/knowledge-use'
 import type { BeginGenerationRequest, MaterialDecisionReceipt } from '../../src/shared/generation-owner-contract'
 import type { PrepareReviewRevisionRequest, PreparedReviewRevisionContext, ReviewGenerationCommitRequest,
   RevisionGenerationCommitRequest, ReviewRevisionCommitReceipt, ReviewRevisionContext, ReviewRevisionMaterials, ReviewRevisionRecovery } from '../../src/shared/review-revision-generation'
@@ -37,7 +39,7 @@ export class ReviewRevisionGeneration {
     private readonly scope: { projectId: string; epoch: string }, private readonly assertCurrent: () => void) {}
 
   private remember(context: ReviewRevisionContext, materials: ReviewRevisionMaterials,
-    lineage: { parentRootActionId?: string; modelId?: string } = {}): PreparedReviewRevisionContext {
+    lineage: Pick<PreparedReviewRevisionContext, 'parentRootActionId' | 'modelId' | 'knowledgeSnapshot'> = {}): PreparedReviewRevisionContext {
     const prepared = { contextId: randomUUID(), context: structuredClone(context), materials: structuredClone(materials), ...lineage }
     if (this.contexts.size >= 64) this.contexts.delete(this.contexts.keys().next().value!)
     this.contexts.set(prepared.contextId, prepared)
@@ -164,6 +166,19 @@ export class ReviewRevisionGeneration {
       const { frozen, materials } = captureReviewRevisionContext(this.db, request, this.scope.projectId)
       return this.remember(frozen, materials, this.parent(frozen))
     })()
+  }
+  attachKnowledge(contextId: string, knowledgeSnapshot: GenerationKnowledgeSnapshotV2): PreparedReviewRevisionContext {
+    this.assertCurrent()
+    const prepared = this.contexts.get(contextId)
+    if (!prepared) throw new Error('GENERATION_REVIEW_CONTEXT_REQUIRED')
+    prepared.knowledgeSnapshot = structuredClone(knowledgeSnapshot)
+    return structuredClone(prepared)
+  }
+  preparedKnowledge(contextId: string): GenerationKnowledgeSnapshotV2 | undefined {
+    return structuredClone(this.contexts.get(contextId)?.knowledgeSnapshot)
+  }
+  isSaved(handle: MainGenerationRunHandle): boolean {
+    return this.saved(this.requireRun(handle)) !== undefined
   }
   admit(selection: BeginGenerationRequest): PreparedReviewRevisionContext | undefined {
     this.assertCurrent()
@@ -313,13 +328,16 @@ export class ReviewRevisionGeneration {
     }
     return { handle: handleOf(run), context: structuredClone(context), modelId: (run.binding.sourceManifest.modelReceipt as { modelId: string }).modelId,
       sourceStatus: current ? 'current' : 'conflict', canResume, ...(saved ? { saved } : {}),
-      ...(canResume && !saved ? this.resumable(context) : {}), ...(composition ? { composition } : {}),
+      ...(canResume && !saved ? this.resumable(run) : {}), ...(composition ? { composition } : {}),
       lastCompositionFinishReason, ...(latestArtifact ? { latestArtifact, latestArtifactFinishReason } : {}), attemptedPurposes,
       ...(materialDecision ? { boundPrompt: { hash: materialDecision.promptHash, dispatched: this.runs.hasNonCancelledAttempt(run.runId) } } : {}) }
   }
-  private resumable(context: ReviewRevisionContext): Pick<ReviewRevisionRecovery, 'contextId' | 'materials'> {
-    const materials = this.recapture(context)
-    return { contextId: this.remember(context, materials, this.parent(context)).contextId, materials: structuredClone(materials) }
+  private resumable(run: DurableGenerationRun): Pick<ReviewRevisionRecovery, 'contextId' | 'materials' | 'knowledgeSnapshot' | 'knowledgeUse'> {
+    const context = this.context(run), { knowledgeSnapshot, materialDecision } = run.binding.sourceManifest as {
+      knowledgeSnapshot?: GenerationKnowledgeSnapshotV2; materialDecision?: MaterialDecisionReceipt }
+    const prepared = this.remember(context, this.recapture(context), { ...this.parent(context), ...(knowledgeSnapshot ? { knowledgeSnapshot: structuredClone(knowledgeSnapshot) } : {}) })
+    return { contextId: prepared.contextId, materials: prepared.materials, ...(knowledgeSnapshot ? { knowledgeSnapshot: prepared.knowledgeSnapshot } : {}),
+      ...(knowledgeSnapshot && materialDecision ? { knowledgeUse: describeKnowledgeUse(knowledgeSnapshot, materialDecision) } : {}) }
   }
   close(): void { this.contexts.clear() }
 }

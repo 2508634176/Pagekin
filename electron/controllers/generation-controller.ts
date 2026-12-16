@@ -1,6 +1,6 @@
 import type { IpcMainInvokeEvent, WebContents } from 'electron'
 import type Database from 'better-sqlite3'
-import type { GenerationOwnerChannels } from '../../src/shared/generation-owner-contract'
+import type { BeginGenerationRequest, GenerationOwnerChannels } from '../../src/shared/generation-owner-contract'
 import type { CharacterProposalChannels } from '../../src/shared/character-proposal'
 import type { FinalizedCharacterGenerationChannels } from '../../src/shared/finalized-character-generation'
 import type { ReviewRevisionGenerationInvokeChannels } from '../../src/shared/review-revision-generation'
@@ -29,6 +29,8 @@ import { FinalizationRepository } from '../repositories/finalization-repository'
 import type { MainGenerationRunHandle } from '../../src/services/generation/generation-runtime'
 import type { BlueprintRangeCommitReceipt } from '../repositories/blueprint-repository'
 import { knowledgeLanesCurrent, type GenerationKnowledgeSnapshot } from '../../src/shared/generation-knowledge'
+import { reviewKnowledgeQuery } from '../../src/shared/knowledge-query'
+import type { KnowledgeRequest } from '../knowledge-base'
 import { withKnowledgeSourceGate } from '../services/knowledge-source-gate'
 import { captureGenerationKnowledge } from '../services/generation-knowledge-capture'
 import { getEmbeddingConfig, getRerankConfig } from './kb-controller'
@@ -203,20 +205,26 @@ export function registerGenerationController(options: {
       }
     })
   }
-  const admitPreparedDraft = <T>(owner: Owner, preparationId: string | undefined, admit: () => T) =>
-    guardKnowledge(owner, preparationId ? owner.preparedKnowledge(preparationId) : undefined, admit)
+  const admitPrepared = <T>(owner: Owner, { preparationId, reviewRevisionContextId }: BeginGenerationRequest, admit: () => T) => {
+    const draftKnowledge = preparationId ? owner.preparedKnowledge(preparationId) : undefined
+    const reviewKnowledge = reviewRevisionContextId ? owner.preparedReviewKnowledge(reviewRevisionContextId) : undefined
+    return guardKnowledge(owner, draftKnowledge ?? reviewKnowledge, admit)
+  }
+  const captureKnowledge = (owner: Owner, purpose: KnowledgeRequest['purpose'], query: KnowledgeRequest['query']) =>
+    captureGenerationKnowledge({ projectPath: ownerSessions.get(owner)!.projectPath, purpose, query,
+      linkedChapters: FinalizationRepository.knowledgeDocumentChapters(), embedding: getEmbeddingConfig(), rerank: getRerankConfig() })
+  const commitUnlessKnowledgeChanged = <T>(owner: Owner, run: MainGenerationRunHandle, commit: () => T) =>
+    owner.isReviewRevisionSaved(run) ? commit() : guardRunKnowledge(owner, run, commit)
   register('generation:prepare-draft-context', 1, async (owner, request) => {
     const baseline = owner.draftPreparationBinding(request)
-    const session = ownerSessions.get(owner)!
-    const knowledge = await captureGenerationKnowledge({ projectPath: session.projectPath, purpose: { kind: 'chapter-draft', chapterNumber: request.chapterNumber }, query: request.query,
-      linkedChapters: FinalizationRepository.knowledgeDocumentChapters(), embedding: getEmbeddingConfig(), rerank: getRerankConfig() })
+    const knowledge = await captureKnowledge(owner, { kind: 'chapter-draft', chapterNumber: request.chapterNumber }, request.query)
     return guardKnowledge(owner, knowledge, () => owner.prepareDraftContext(request, knowledge, baseline))
   })
   register('generation:begin', 1, (owner, request) => {
     if (request.operation === 'chapter-draft' && !request.preparationId) throw new Error('GENERATION_DRAFT_PREPARATION_REQUIRED')
     if (request.operation === 'chapter-draft' && !request.materialDecision) throw new Error('GENERATION_MATERIAL_DECISION_REQUIRED')
     if (request.operation !== 'chapter-draft' && request.materialDecision) throw new Error('GENERATION_MATERIAL_DECISION_INVALID')
-    return admitPreparedDraft(owner, request.preparationId, () => owner.begin(request))
+    return admitPrepared(owner, request, () => owner.begin(request))
   })
   register('generation:bind-material-decision', 1, (owner, request) =>
     owner.bindMaterialDecision(request.handle, request.materialDecision))
@@ -257,9 +265,18 @@ export function registerGenerationController(options: {
   register('legacy-roster:execute', 1, (owner, request) => owner.executeLegacyRosterGeneration(request))
   register('legacy-roster:stage', 1, (owner, request) => owner.stageLegacyRosterGeneration(request))
   register('legacy-roster:cancel', 1, (owner, request) => owner.cancelLegacyRosterGeneration(request))
-  register('review-revision:prepare', 1, (owner, request) => owner.prepareReviewRevision(request))
-  register('review-revision:commit-review', 1, (owner, request) => owner.commitReview(request))
-  register('review-revision:commit-revision', 1, (owner, request) => owner.commitRevision(request))
+  register('review-revision:prepare', 1, async (owner, request) => {
+    const prepared = owner.prepareReviewRevision(request)
+    const query = reviewKnowledgeQuery(prepared.materials)
+    if (!query) return prepared
+    const knowledge = await captureKnowledge(owner, { kind: request.operation === 'review-chapter' ? 'review' : 'revision',
+      chapterNumber: prepared.context.source.chapterNumber }, query)
+    return guardKnowledge(owner, knowledge, () => owner.attachReviewKnowledge(prepared.contextId, knowledge))
+  })
+  register('review-revision:commit-review', 1, (owner, request) =>
+    commitUnlessKnowledgeChanged(owner, request.handle, () => owner.commitReview(request)))
+  register('review-revision:commit-revision', 1, (owner, request) =>
+    commitUnlessKnowledgeChanged(owner, request.handle, () => owner.commitRevision(request)))
   register('review-revision:read-recovery', 1, (owner, request) => owner.readReviewRevisionRecovery(request.handle))
   register('import-generation:read', 1, (owner, request) => owner.readImportGeneration(request.slot, typeof request.runId === 'string' ? request.runId : undefined))
   register('import-generation:execute', 1, (owner, request) => owner.executeImportGeneration(request))
@@ -308,7 +325,7 @@ export function registerGenerationController(options: {
     if (request.operation === 'chapter-draft' && !request.preparationId) throw new Error('GENERATION_DRAFT_PREPARATION_REQUIRED')
     if (request.operation === 'chapter-draft' && !request.materialDecision) throw new Error('GENERATION_MATERIAL_DECISION_REQUIRED')
     if (request.operation !== 'chapter-draft' && request.materialDecision) throw new Error('GENERATION_MATERIAL_DECISION_INVALID')
-    return admitPreparedDraft(owner, request.preparationId, () => owner.restart(handle, request))
+    return admitPrepared(owner, request, () => owner.restart(handle, request))
   })
   register('generation:discard-candidate', 2, (owner, handle, artifactId) => owner.discardCandidate(handle, artifactId))
 }

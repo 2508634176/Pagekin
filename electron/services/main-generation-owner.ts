@@ -542,7 +542,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       if (selection.preparationId && (!prepared || selection.operation !== 'chapter-draft')) throw new Error('GENERATION_DRAFT_PREPARATION_REQUIRED')
       if (selection.operation === 'chapter-draft' && selection.preparationId && !selection.materialDecision)
         throw new Error('GENERATION_MATERIAL_DECISION_REQUIRED')
-      const binding = deps.buildBinding({ ...selection, ...(prepared ? { knowledgeSnapshot: prepared.knowledgeSnapshot } : {}),
+      const frozenKnowledge = prepared?.knowledgeSnapshot ?? reviewRevision?.knowledgeSnapshot
+      const binding = deps.buildBinding({ ...selection, ...(frozenKnowledge ? { knowledgeSnapshot: frozenKnowledge } : {}),
         ...(finalizedCharacterContextHash ? { finalizedCharacterContextHash } : {}),
         ...(reviewRevision ? { reviewRevisionContext: reviewRevision.context } : {}),
         ...(selection.editorInlineInput ? { editorInlineInputTokens: resolveMaterialBudget(deps.leases.resolve(lease.leaseId), policy.budget.maxOutputPerRequest).inputTokens } : {}) }, safeGenerationModelReceipt(lease), policy)
@@ -1002,7 +1003,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       : { kind: 'frozen', optionalContentHashes: decision.included.filter(item => !item.required).map(item => item.contentHash) }
     if (!REVIEW_REVISION_OPERATIONS.includes(manifest.operation as ReviewRevisionContext['operation'])) return undefined
     const model = deps.loadModel(modelReceipt(run.binding).modelId)
-    return model ? { kind: 'budget', budget: resolveMaterialBudget(model, (manifest.policy as MainGenerationPolicy).budget.maxOutputPerRequest) } : undefined
+    return model ? { kind: 'fresh', budget: resolveMaterialBudget(model, (manifest.policy as MainGenerationPolicy).budget.maxOutputPerRequest) } : undefined
   }
   const readKnowledgeInPrompt = (handle: MainGenerationRunHandle): GenerationKnowledgeSnapshot | undefined => {
     const { knowledgeSnapshot, materialDecision } = requireRun(handle).binding.sourceManifest
@@ -1688,6 +1689,9 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     listPendingFinalizedRelationCandidates: () => finalizedCharacters.listPendingRelationCandidates(),
     decideFinalizedRelationCandidate: (request: import('../../src/shared/finalized-continuity').FinalizedRelationDecisionRequest) => finalizedCharacters.decideRelationCandidate(request),
     prepareReviewRevision: (request: PrepareReviewRevisionRequest) => reviewRevisions.prepare(request),
+    attachReviewKnowledge: (contextId: string, knowledgeSnapshot: GenerationKnowledgeSnapshotV2) => reviewRevisions.attachKnowledge(contextId, knowledgeSnapshot),
+    preparedReviewKnowledge: (contextId: string) => reviewRevisions.preparedKnowledge(contextId),
+    isReviewRevisionSaved: (handle: MainGenerationRunHandle) => reviewRevisions.isSaved(handle),
     commitReview: (request: ReviewGenerationCommitRequest) => reviewRevisions.commitReview(request, assertSourcesCurrent),
     commitRevision: (request: RevisionGenerationCommitRequest) => reviewRevisions.commitRevision(request, assertSourcesCurrent),
     readReviewRevisionRecovery, listRecovery, findBlueprintRecovery, setRecoveryAbandoned,

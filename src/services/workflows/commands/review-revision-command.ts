@@ -18,6 +18,9 @@ import { throwIfSourceDraftChanged } from '../source-draft-changed'
 import { pluralEn } from '../../../shared/plural-en'
 import { authorError, errorCodeOf } from '../../../i18n/app-errors'
 import { note, type AuthorNote } from '../../../shared/failure'
+import { describeKnowledgeUse, knowledgeUseText, type KnowledgeUse } from '../../../shared/knowledge-use'
+import type { GenerationKnowledgeSnapshotV2 } from '../../../shared/generation-knowledge'
+import { selectCopy } from '../../../i18n/core'
 import { ignoreFailure } from '../../../shared/ignore-failure'
 import type { BoundedCompletion } from '../bounded-completion'
 
@@ -55,6 +58,7 @@ export interface ReviewRevisionCommandSource {
 export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> {
   private openedHandle?: MainGenerationRunHandle
   protected recovery?: ReviewRevisionRecovery
+  private knowledgeSnapshot?: GenerationKnowledgeSnapshotV2
 
   constructor(
     protected readonly operation: ReviewRevisionOperation,
@@ -112,6 +116,7 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
     this.assertNotCancelled(params.context)
     this.assertSession(params)
     const session = requireWorkflowProjectSession(params.context)
+    params.callbacks.setKnowledgeUse?.(undefined)
     const recoveryHandle = this.openedHandle ?? this.sourceParams.recoveryHandle
     let prepared: PreparedReviewRevisionContext
     if (recoveryHandle) {
@@ -121,21 +126,24 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
       if (this.recovery.sourceStatus !== 'current') throw new Error('SOURCE_DRAFT_CHANGED')
       if (!this.recovery.canResume) throw new Error('GENERATION_REVIEW_RECOVERY_COPY_ONLY')
       if (!this.recovery.contextId || !this.recovery.materials) throw new Error('SOURCE_DRAFT_CHANGED')
-      prepared = { contextId: this.recovery.contextId, context: this.recovery.context, materials: this.recovery.materials, modelId: this.recovery.modelId }
+      prepared = { contextId: this.recovery.contextId, context: this.recovery.context, materials: this.recovery.materials, modelId: this.recovery.modelId,
+        knowledgeSnapshot: this.recovery.knowledgeSnapshot }
     } else {
       const source = this.sourceParams.sourceDraft ?? await this.readSelectedSource(params)
       if (source.chapterNumber !== this.sourceParams.chapterNumber || !this.sourceParams.draftContent) throw new Error('SOURCE_DRAFT_CHANGED')
+      const contentHash = await hashAuthorText(this.sourceParams.draftContent)
+      if (!this.isRecheck) params.callbacks.setActivityText?.(selectCopy(params.context.interfaceLocale, '正在查资料', 'Looking up reference material', '資料を調べています'))
       prepared = await ipc.invokeWithProjectSession(session, 'review-revision:prepare', {
         operation: this.operation,
         draftId: source.id,
-        expectedDraft: { chapterNumber: source.chapterNumber, version: source.version, status: source.status,
-          contentHash: await hashAuthorText(this.sourceParams.draftContent) },
+        expectedDraft: { chapterNumber: source.chapterNumber, version: source.version, status: source.status, contentHash },
         authorInputs: this.authorInputs,
         ...this.confirmation,
         uiLocale: workflowUiLocale(params.context),
-      })
+      }).finally(() => params.callbacks.setActivityText?.(undefined))
       if (prepared.context.source.content !== this.sourceParams.draftContent) throw new Error('SOURCE_DRAFT_CHANGED')
     }
+    this.knowledgeSnapshot = prepared.knowledgeSnapshot
     if (prepared.context.operation !== this.operation) throw new Error('GENERATION_REVIEW_REVISION_OPERATION_MISMATCH')
     this.assertSession(params)
     this.assertNotCancelled(params.context)
@@ -184,6 +192,12 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
       handle,
       materialDecision: { ...decision, promptHash: await this.promptHash(params, prompt) },
     })
+    this.reportKnowledgeUse(params, describeKnowledgeUse(this.knowledgeSnapshot, decision))
+  }
+
+  protected reportKnowledgeUse(params: CommandExecuteParams, use: KnowledgeUse | undefined): void {
+    params.callbacks.setKnowledgeUse?.(use)
+    if (use) params.callbacks.log(`  ${knowledgeUseText(use, (zh, en) => workflowUiText(params.context, zh, en))}`)
   }
 
   protected nonMaterialUnits(params: CommandExecuteParams, prompt: string, systemRole: string): number {
@@ -238,7 +252,7 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
         maxContinuations: composition?.text ? remainingRequests : remainingRequests - 1,
       })
       composition = (await this.readMainVisibleComposition()) ?? undefined
-    }
+    } else this.reportKnowledgeUse(params, this.recovery.knowledgeUse)
     if (!composition) throw new Error('GENERATION_COMPOSITION_REQUIRED')
     assertMateriallyCompleteRevision(frozen.source.content, composition.text, frozen.config.wordsPerChapter, params.context.interfaceLocale)
     this.assertSession(params)

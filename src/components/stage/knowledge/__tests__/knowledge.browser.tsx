@@ -525,6 +525,7 @@ describe('知识库', () => {
   describe('拆书得来的参考', () => {
     const novel = { id: 'novel', fileName: '雾港往事.txt', importedAt: '', chunkCount: 8, filePath: '', role: 'reference' }
     const shelfNames = () => [...host!.querySelectorAll('[aria-label="资料书架"] button')].map(option => option.textContent)
+    const shelfUse = () => [...host!.querySelectorAll('.stage-kb-help')].map(help => help.textContent)
     let referenceListed: boolean
 
     beforeEach(() => {
@@ -539,15 +540,14 @@ describe('知识库', () => {
       await renderPage()
       expect(shelfNames()).toEqual(['创作资料 3', '定稿章节 1', '拆书参考 1'])
       expect(button(/雾港往事/)).toBeUndefined()
-      expect(host!.textContent).toContain('写作时会查这里')
-      expect(host!.textContent).not.toContain('审稿')
+      expect(shelfUse()).toContain('写作、审稿、修稿时会查这里')
 
       await click(/定稿章节 1/)
-      expect(host!.textContent).toContain('写后面的章时会查')
+      expect(shelfUse()).toContain('定稿后自动收进来，写后面的章时会查')
 
       await click(/拆书参考 1/)
       expect(button(/车站档案/)).toBeUndefined()
-      expect(host!.textContent).toContain('写作时不会引用')
+      expect(host!.textContent).toContain('写作、审稿、修稿都不引用')
       await click(/雾港往事/)
       await vi.waitFor(() => expect(host!.textContent).toContain('完整原文不可用'))
       expect(host!.textContent).not.toContain('这一章由定稿自动收入')

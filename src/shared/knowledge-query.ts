@@ -1,3 +1,5 @@
+import type { ReviewRevisionMaterials } from './review-revision-generation'
+
 const KNOWLEDGE_QUERY_FIELD_KINDS = ['author-hint', 'names', 'title', 'events', 'author-request'] as const
 export type KnowledgeQueryFieldKind = (typeof KNOWLEDGE_QUERY_FIELD_KINDS)[number]
 
@@ -27,6 +29,19 @@ export function writingKnowledgeQuery(chapter: {
     { kind: 'names', text: chapter.characters.join(' ') },
   ]
   return { version: 2, fields: fields.filter(field => field.text) }
+}
+
+export function reviewKnowledgeQuery({ source, blueprints, authorInputs, operation, confirmation, recheck }:
+  Pick<ReviewRevisionMaterials, 'source' | 'blueprints' | 'authorInputs' | 'operation' | 'confirmation' | 'recheck'>): KnowledgeQuery | null {
+  if (recheck) return null
+  const blueprint = blueprints.find(item => item.chapterNumber === source.chapterNumber)
+  const request = [
+    ...(operation === 'refine-draft' ? authorInputs.map(input => input.text) : []),
+    ...(confirmation?.snapshot.items.filter(item => item.decision === 'apply').map(item => item.description) ?? []),
+    confirmation?.snapshot.authorGuidance ?? '',
+  ].map(text => text.trim()).filter(Boolean).join(' ')
+  const chapter = blueprint ? writingKnowledgeQuery(blueprint).fields : []
+  return { version: 2, fields: [...chapter, ...(request ? [{ kind: 'author-request' as const, text: request }] : [])] }
 }
 
 export function textKnowledgeQuery(text: string): KnowledgeQuery {
