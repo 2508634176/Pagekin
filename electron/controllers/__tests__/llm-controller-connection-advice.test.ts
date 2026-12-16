@@ -122,12 +122,37 @@ describe('连接测试失败时按原因说明（#1250 F1）', () => {
     ['OpenCode Go 要求有效订阅', 403, '{"error":{"type":"permission_error","message":"An active OpenCode Go subscription is required to use OpenCode Go models."}}', NOT_ENABLED],
     ['OpenCode Go 没开放模型所在地区（按公开 issue 重构）', 403, '{"error":{"type":"permission_error","message":"This Go model requires Global regions."}}', NOT_ENABLED],
     ['OpenCode Go 额度用完', 429, '{"type":"error","error":{"type":"GoUsageLimitError","message":"Go usage limit exceeded"},"metadata":{"limitName":"5 hour"}}', RATE_LIMITED],
-    ['429 提到订阅，仍是请求太频繁', 429, '{"error":{"message":"Slow down. A subscription is required for higher limits."}}', RATE_LIMITED],
     ['OpenCode Go 里没有这个模型', 400, '{"error":{"type":"server_error","message":"Model no-such-model isn\'t included in OpenCode Go. See the models it includes at https://opencode.ai/console/org_fixture/go"}}', MODEL_NOT_FOUND],
     ['400 说别的东西 does not exist', 400, '{"message":"Project does not exist"}', PROVIDER_ERROR],
   ])('%s', async (_label, status, body, expected) => {
     respondWith(status, body)
     expect((await testConnection(profile('openai'))).shown).toBe(expected)
+  })
+})
+
+describe('429 先按频率说，不看回复里还提了什么', () => {
+  it.each<[string, number, string, string]>([
+    ['订阅到期', 403, 'Your subscription has ended.', NOT_ENABLED],
+    ['要求订阅', 403, 'A subscription is required for higher limits.', NOT_ENABLED],
+    ['没放行地区', 403, 'This Go model requires Global regions.', NOT_ENABLED],
+    ['模型不在套餐里', 400, "Model writer isn't included in your burst tier.", MODEL_NOT_FOUND],
+    ['模型 not found', 400, 'model_not_found', MODEL_NOT_FOUND],
+    ['模型 does not exist', 400, 'The model `writer` does not exist', MODEL_NOT_FOUND],
+    ['模型不存在', 400, '模型 writer 不存在', MODEL_NOT_FOUND],
+    ['没有找到模型', 400, '没有找到名为 writer 的模型', MODEL_NOT_FOUND],
+    ['网页', 400, PAGE, WEB_PAGE],
+    ['quota', 400, 'Quota exceeded', NO_BALANCE],
+    ['只提到模型', 404, 'Unknown model', MODEL_NOT_FOUND],
+  ])('%s：平时命中自己的说明，429 时仍是请求太频繁', async (_label, status, reply, usual) => {
+    respondWith(status, reply)
+    expect((await testConnection(profile('openai'))).shown).toBe(usual)
+    respondWith(429, reply)
+    expect((await testConnection(profile('openai'))).shown).toBe(RATE_LIMITED)
+  })
+
+  it.each(['insufficient_quota', 'Your balance is too low', '余额不足'])('429 说 %s，仍是余额不足', async reply => {
+    respondWith(429, reply)
+    expect((await testConnection(profile('openai'))).shown).toBe(NO_BALANCE)
   })
 })
 
