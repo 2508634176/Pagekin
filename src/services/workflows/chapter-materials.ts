@@ -60,6 +60,11 @@ export interface ChapterMaterialReference {
   readonly tier?: 'author-knowledge'
 }
 
+export function authorKnowledgeText(language: WritingLanguage, passage: { fileName: string; text: string }): string {
+  const name = passage.fileName.replace(/\.[^.]+$/u, '')
+  return `${promptLanguageText(language, `【知识库创作资料｜${name}】`, `[Knowledge-base planning material | ${name}]`)}\n${passage.text}`
+}
+
 export interface ChapterMaterialBundle {
   text: string
   previousEnding: string
@@ -464,6 +469,11 @@ export async function assembleChapterMaterials(input: {
     '【有来源的历史与候选】\n以下定稿原文只证明原文直接写明的内容；索引、摘要和 currentState 都不是作者事实。候选正文尚未确认，不得冒充定稿。',
     '[Sourced history and candidates]\nFinalized excerpts establish only their exact text; indexes, summaries, and currentState are not author facts. Candidate prose is unconfirmed and is not finalized history.',
   )
+  const authorKnowledgeHeading = input.references.some(reference => reference.tier === 'author-knowledge') ? promptLanguageText(
+    writingLanguage,
+    '【作者放进知识库的创作资料】\n以下是作者自己写定的设定。本章写到其中的人、物、地点和规矩时，以这里为准，不改成常见写法；本章用不上的不必写。',
+    '[Author\'s planning material from the knowledge base]\nThe author wrote the settings below. When this chapter touches a person, object, place, or rule described here, follow this text and do not replace it with the usual version; leave out what this chapter does not need.',
+  ) : ''
   const requiredCandidate = await push({ family: 'required', locatedEvidence: 0, passages: [] }, {
     sourceId: REQUIRED_SOURCE_ID, revision: 1, text: required,
     category: 'author', provenance: 'author', required: true,
@@ -608,7 +618,7 @@ export async function assembleChapterMaterials(input: {
     maxInputUnits: MATERIAL_DECISION_MAX_INPUT_UNITS,
     methodVersion: MATERIAL_DECISION_UNIT_METHOD_VERSION,
   }
-  const { rule: optionalMaterial, budget } = materialAllowance(input.admission, candidates, input.nonMaterialUnits + new TextEncoder().encode(sourced).length
+  const { rule: optionalMaterial, budget } = materialAllowance(input.admission, candidates, input.nonMaterialUnits + new TextEncoder().encode(authorKnowledgeHeading + sourced).length
     + (candidates.length + omissions.length + 2) * RENDER_RESERVE_UNITS_PER_SOURCE)
 
   const select = () => {
@@ -671,8 +681,10 @@ export async function assembleChapterMaterials(input: {
   const requiredBlock = requiredCandidate
     ? selection.included.find(item => item.ref.contentHash === requiredCandidate.ref.contentHash)?.text ?? ''
     : ''
+  const authorKnowledgeIds = new Set(referenceCandidates.flatMap(({ candidate }) => candidate.tier === 'author-knowledge' ? [candidate.ref.sourceId] : []))
+  const authorKnowledge = selection.included.filter(item => authorKnowledgeIds.has(item.ref.sourceId))
   const sourcedBlocks = selection.included
-    .filter(item => item.ref.sourceId !== REQUIRED_SOURCE_ID)
+    .filter(item => item.ref.sourceId !== REQUIRED_SOURCE_ID && !authorKnowledgeIds.has(item.ref.sourceId))
     .map(item => item.text)
 
   const selectedOmissions = selection.omissions
@@ -699,7 +711,7 @@ export async function assembleChapterMaterials(input: {
   return {
     selection,
     decision: buildMaterialDecisionReceipt(selection, capacity, decisionOmissions, budget),
-    text: [requiredBlock, sourced, ...sourcedBlocks, gap].filter(Boolean).join('\n\n'),
+    text: [requiredBlock, ...(authorKnowledge.length ? [authorKnowledgeHeading, ...authorKnowledge.map(item => item.text)] : []), sourced, ...sourcedBlocks, gap].filter(Boolean).join('\n\n'),
     previousEnding: requiredPredecessor
       ? previousChapterEnding(requiredPredecessor.content)
       : previousChapterEnding(input.finalized.find(source => source.includeEnding)?.content ?? ''),

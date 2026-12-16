@@ -97,7 +97,7 @@ export const KBIDX_SCENARIOS = {
     await chapterView.view(page).getByRole('button', { name: '写作此章', exact: true }).click()
     await chapterView.prose(page).getByText(firstLine(FIXTURE_PROSE)).first().waitFor({ state: 'visible', timeout: 120_000 })
     const prompt = textOf(fake.chats.slice(chatsBefore).filter(chat => chat.kind === 'prose').at(-1))
-    const quoted = prompt.split('\n').filter(line => /^\[\d+\] \(.*相关度/u.test(line))
+    const quoted = prompt.split('\n').filter(line => /^【知识库创作资料｜|^\[\d+\] \(.*相关度/u.test(line))
     const measured = { imported, requests, foundByMeaning, quoted, materialInPrompt: prompt.includes('潮落三更') }
     assert.deepEqual(imported, { names: ALL_FILES, ...INDEXED, totalChunks: 3 }, `重建后再导入，索引还在用，新资料也在里面：${JSON.stringify(measured)}`)
     assert.equal(requests, 1, '只为新资料请求一次')

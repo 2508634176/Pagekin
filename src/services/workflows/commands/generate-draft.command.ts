@@ -66,6 +66,7 @@ import { BLUEPRINT_BRIDGE_FIELDS, filledBlueprintBridge, type BlueprintBridge } 
 import type { CharacterTimelinePromptLines } from '../../../shared/character-timeline-prompt'
 import {
   assembleChapterMaterials,
+  authorKnowledgeText,
   ChapterMaterialCapacityError,
   type ChapterMaterialAssembly,
   type ChapterMaterialReference,
@@ -266,7 +267,7 @@ function knowledgeMaterials(snapshot: GenerationKnowledgeSnapshot | undefined, l
   }
   return passages.map(({ text, fileName, score, rank, sourceId, lane }, index) => ({
     text,
-    rendered: promptLanguageText(
+    rendered: lane === 'author' ? authorKnowledgeText(language, { fileName, text }) : promptLanguageText(
       language,
       `[${index + 1}] (${fileName}, 相关度 ${(score * 100).toFixed(0)}%)\n${text}`,
       `[${index + 1}] (${fileName}, relevance ${(score * 100).toFixed(0)}%)\n${text}`,
