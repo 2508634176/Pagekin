@@ -1015,10 +1015,12 @@ async function activateRebuiltSpace(
   registry: EmbeddingSpaceRegistry,
   space: EmbeddingSpace,
 ): Promise<void> {
-  if (registry.activeGeneration === space.generation) return
-  const active = registryWithActiveGeneration(registry, space.generation)
-  writeRegistry(projectPath, active)
-  await discardSpaces(projectPath, db, active, active.spaces.filter(({ status }) => status === 'building'))
+  const switching = registry.activeGeneration !== space.generation
+  const active = switching ? registryWithActiveGeneration(registry, space.generation) : registry
+  if (switching) writeRegistry(projectPath, active)
+  await discardSpaces(projectPath, db, active, active.spaces.filter(({ status, modelFingerprint }) => (
+    status === 'building' && (switching || modelFingerprint === space.modelFingerprint)
+  )))
 }
 
 async function discardSpaces(
