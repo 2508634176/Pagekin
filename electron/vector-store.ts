@@ -113,6 +113,10 @@ export interface EmbeddingRebuildRound {
   missing: string[]
 }
 
+export interface ChunkText {
+  id: string
+  text: string
+}
 export interface EmbeddedChunk {
   id: string
   vector: number[]
@@ -823,10 +827,10 @@ async function finaliseEmbeddingWrite(
 
 export async function getCanonicalChunksForEmbeddingRebuild(
   projectPath: string,
-): Promise<Array<{ id: string; text: string }>> {
+): Promise<ChunkText[]> {
   const db = await getConnection(projectPath)
   if (!(await db.tableNames()).includes(TABLE_NAME)) return []
-  const rows = await (await db.openTable(TABLE_NAME)).query().select(['id', 'text']).toArray() as Array<{ id: string; text: string }>
+  const rows = await (await db.openTable(TABLE_NAME)).query().select(['id', 'text']).toArray() as ChunkText[]
   return rows.map(({ id, text }) => ({ id, text }))
 }
 
@@ -842,13 +846,28 @@ async function canonicalChunkIds(db: lancedb.Connection): Promise<string[]> {
   return rows.map(({ id }) => id)
 }
 
-async function canonicalChunkTexts(db: lancedb.Connection, ids: readonly string[]): Promise<Array<{ id: string; text: string }>> {
-  const rows = await withTable(db, TABLE_NAME, table => table.query().where(idFilter(ids)).select(['id', 'text']).toArray()) as Array<{ id: string; text: string }>
+async function canonicalChunkTexts(db: lancedb.Connection, ids: readonly string[]): Promise<ChunkText[]> {
+  const rows = await withTable(db, TABLE_NAME, table => table.query().where(idFilter(ids)).select(['id', 'text']).toArray()) as ChunkText[]
   return rows.map(({ id, text }) => ({ id, text }))
 }
 
-export async function readChunkTexts(projectPath: string, ids: readonly string[]): Promise<Array<{ id: string; text: string }>> {
-  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => canonicalChunkTexts(await getConnection(projectPath), ids))
+export function chunkTextsInTurn(projectPath: string, ids: readonly string[], batchSize: number): () => Promise<ChunkText[]> {
+  const unsent = new Set(ids)
+  let texts: ChunkText[] = []
+  let readAt: number | undefined
+  return () => withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => withTable(await getConnection(projectPath), TABLE_NAME, async table => {
+    const version = await table.version()
+    if (version !== readAt) {
+      texts = []
+      for await (const rows of table.query().select(['id', 'text'])) {
+        for (const { id, text } of rows as Iterable<ChunkText>) if (unsent.has(id)) texts.push({ id, text })
+      }
+      readAt = version
+    }
+    const batch = texts.splice(0, batchSize)
+    for (const { id } of batch) unsent.delete(id)
+    return batch
+  }))
 }
 
 export async function getEmbeddingProbe(
@@ -1129,15 +1148,16 @@ export async function addChunks(
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => addChunksInternal(projectPath, docId, fileName, chunks, embedding, filePath, metadata))
 }
 
-function tidyTables(projectPath: string, written: 'text-and-vectors' | 'text' | 'vectors'): Promise<void> {
+function tidyWrittenTables(projectPath: string): Promise<void> {
   return tidyKnowledgeTables(projectPath, () => getConnection(projectPath), names => ({
-    text: written === 'vectors' ? [] : names.filter(name => name === TABLE_NAME || name === DOCS_TABLE_NAME),
-    vectors: written === 'text' ? [] : names.filter(name => name.startsWith(EMBEDDING_TABLE_PREFIX)),
+    text: names.filter(name => name === TABLE_NAME || name === DOCS_TABLE_NAME),
+    vectors: names.filter(name => name.startsWith(EMBEDDING_TABLE_PREFIX)),
   }))
 }
 
-export async function tidyForRebuild(projectPath: string, written: 'text' | 'vectors'): Promise<void> {
-  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => tidyTables(projectPath, written))
+export async function tidyRebuiltVectors(projectPath: string, tableName: string): Promise<void> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () =>
+    tidyKnowledgeTables(projectPath, () => getConnection(projectPath), () => ({ text: [], vectors: [tableName] })))
 }
 
 async function addChunksInternal(
@@ -1247,7 +1267,7 @@ async function addChunksInternal(
         console.warn('[AI Novel VectorStore] 新文档已保存，旧文档清理未完成:', error)
       }
     }
-    await tidyTables(projectPath, 'text-and-vectors')
+    await tidyWrittenTables(projectPath)
     return { success: true, chunkCount: chunks.length, ...(removed ? { removed } : {}) }
   } catch (error) {
     if (rollbackRequired && db) {
@@ -1295,7 +1315,7 @@ export async function replaceDocumentChunks(projectPath: string, docId: string, 
         await documents.update({ where: `id = '${docId.replace(/'/g, "''")}'`, values: { chunkCount: chunks.length } })
         writeKnowledgeCopy(getProjectDataRoot(projectPath), docId, { ...copy, indexedHash: contentHash(copy.content), indexDirty: false })
       })
-      await tidyTables(projectPath, 'text-and-vectors')
+      await tidyWrittenTables(projectPath)
       return { success: true, chunkCount: chunks.length }
     } catch (error) {
       return { success: false, chunkCount: 0, error: knowledgeFailureCode(error) }

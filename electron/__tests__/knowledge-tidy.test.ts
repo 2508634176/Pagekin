@@ -343,6 +343,7 @@ describe('只补向量时', () => {
     await knowledgeTidySettled(projectPath)
 
     expect(await textRevision()).toEqual(before)
+    expect((await fragments()).chunks__space_1).toBe(LIMIT + 1)
     await verify(snapshots)
   }, 60_000)
 })

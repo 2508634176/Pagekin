@@ -260,6 +260,24 @@ describe('停止与继续', () => {
     table.close()
   })
 
+  it('途中删掉一份资料，还没发出的段不再发给服务商', async () => {
+    await library(8)
+    const removed = Array.from({ length: 40 }, (_, index) => `删掉的第${index}段写着旧账。`)
+    expect(await write('removed', removed)).toMatchObject({ success: true })
+    let sentBefore: number | undefined
+    respond = async ({ texts }, turn) => {
+      if (turn === 5) {
+        await removeDocument(projectPath, 'removed')
+        sentBefore = asked().length
+      }
+      while (turn > 1 && sentBefore === undefined) await new Promise(resolve => setTimeout(resolve, 5))
+      return answer(texts)
+    }
+
+    expect(await rebuild()).toMatchObject({ success: true, failed: 0 })
+    expect(asked().slice(sentBefore).filter(text => removed.includes(text))).toEqual([])
+  })
+
   it('已退回字词检索、还没有索引的旧库，同样能停、能接着做', async () => {
     await write('plain', Array.from({ length: 8 }, (_, index) => passage(index)))
     respond = ({ texts }, turn) => turn <= 2 ? answer(texts) : never()

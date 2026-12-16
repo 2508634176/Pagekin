@@ -5,10 +5,10 @@ import { EmbeddingRequestError } from './services/embedding-response-error'
 import type { KnowledgeRebuildJob } from './services/knowledge-rebuild'
 import {
   getEmbeddingProbe,
+  chunkTextsInTurn,
   openEmbeddingRebuild,
-  readChunkTexts,
   storeRebuiltVectors,
-  tidyForRebuild,
+  tidyRebuiltVectors,
   usableVectors,
   type EmbeddedChunk,
   type EmbeddingRebuildRound,
@@ -67,7 +67,6 @@ export async function rebuildEmbeddings(request: EmbeddingRebuildRequest, job: K
     return usableVectors(texts, vectors, dimension)
   }
 
-  await tidyForRebuild(projectPath, 'text')
   const probe = await getEmbeddingProbe(projectPath, space)
   if (!probe) return
   job.found(probe.total, probe.missing)
@@ -75,6 +74,7 @@ export async function rebuildEmbeddings(request: EmbeddingRebuildRequest, job: K
   const ready: EmbeddedChunk[] = [{ id: probe.chunk.id, vector }]
 
   let previous: EmbeddingRebuildRound | undefined
+  let built = ''
   let storedBefore = 0
   for (;;) {
     job.signal.throwIfAborted()
@@ -82,13 +82,14 @@ export async function rebuildEmbeddings(request: EmbeddingRebuildRequest, job: K
     const round = await openEmbeddingRebuild(projectPath, space, vector.length)
     if (!round) return
     job.found(round.total, round.missing.length)
+    built = round.space.tableName
     if (round.missing.length === 0) break
     if (previous && madeNoHeadway(previous, round, job.stored - storedBefore)) throw new Error('EMBEDDING_SPACE_VERIFY_FAILED')
     previous = round
     storedBefore = job.stored
     await fillRound(round, ready.splice(0).filter(({ id }) => round.missing.includes(id)))
   }
-  if (job.stored > 0) await tidyForRebuild(projectPath, 'vectors')
+  if (job.stored > 0) await tidyRebuiltVectors(projectPath, built)
 
   async function fillRound(round: EmbeddingRebuildRound, waiting: EmbeddedChunk[]): Promise<void> {
     const failed = new AbortController()
@@ -107,12 +108,10 @@ export async function rebuildEmbeddings(request: EmbeddingRebuildRequest, job: K
     const embeddedIds = new Set(waiting.map(({ id }) => id))
     const todo = round.missing.filter(id => !embeddedIds.has(id))
     const batchSize = embeddingBatchSize(protocol, currentModel().embeddingOptions?.batchSize)
-    let next = 0
+    const nextBatch = chunkTextsInTurn(projectPath, todo, batchSize)
     const work = async () => {
-      while (next < todo.length) {
+      for (let chunks = await nextBatch(); chunks.length > 0; chunks = await nextBatch()) {
         signal.throwIfAborted()
-        const chunks = await readChunkTexts(projectPath, todo.slice(next, next += batchSize))
-        if (chunks.length === 0) continue
         const vectors = await embed(chunks.map(({ text }) => text), signal, write, round.space.vectorDimension)
         waiting.push(...chunks.map(({ id }, index) => ({ id, vector: vectors[index] })))
         if (waiting.length >= WRITE_AT_CHUNKS) await write()
