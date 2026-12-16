@@ -5,8 +5,9 @@ import { isDeepStrictEqual } from 'node:util'
 import type { Connection, Table } from '@lancedb/lancedb'
 import type { EmbeddingSpaceIdentity, KnowledgeCorpusKind } from '../vector-store'
 import { staleCopyDocuments } from '../vector-store'
+import { searchWords } from './knowledge-word-search'
 
-import { firstOfEach, fullTextFilter, rankFullText } from '../../src/shared/full-text-search'
+import { quoteText } from '../../src/shared/full-text-search'
 import { fuseRecall } from '../../src/shared/knowledge-recall'
 import { knowledgeTerms, type KnowledgeQuery } from '../../src/shared/knowledge-query'
 import { KNOWLEDGE_LANE_LIMITS, knowledgeLaneOf } from '../../src/shared/generation-knowledge'
@@ -16,7 +17,6 @@ import { isKnowledgeMaterialRole, type KnowledgeMaterialRole, type KnowledgeRole
 type Row = Record<string, unknown>
 const fail = (code: string): never => { throw new Error(`GENERATION_KNOWLEDGE_${code}`) }
 const hash = (text: string) => createHash('sha256').update(text, 'utf8').digest('hex')
-const quote = (text: string) => `'${text.replace(/'/g, "''")}'`
 const string = (value: unknown): string => typeof value === 'string' && value.length > 0 ? value : fail('INVALID_ROW')
 const integer = (value: unknown): number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : fail('INVALID_ROW')
 const corpus = (value: unknown): KnowledgeCorpusKind => value === undefined ? 'unknown'
@@ -91,7 +91,7 @@ type SourceDocuments = (documentId: string) => Promise<SourceDocument | 'stale' 
 async function rowsBy(table: Table, column: 'id' | 'docId', values: readonly unknown[]): Promise<Map<string, Row[]>> {
   const found = new Map<string, Row[]>(values.filter(value => typeof value === 'string').map(value => [value, []]))
   if (found.size) {
-    for (const row of await table.query().where(`\`${column}\` IN (${[...found.keys()].map(quote).join(', ')})`).toArray()) found.get(row[column])!.push(row)
+    for (const row of await table.query().where(`\`${column}\` IN (${[...found.keys()].map(quoteText).join(', ')})`).toArray()) found.get(row[column])!.push(row)
   }
   return found
 }
@@ -157,7 +157,7 @@ function laneDocuments(documents: readonly Row[], { lanes, chapterNumber, linked
 function onlyDocuments(allowed: readonly string[], all: readonly string[]): string {
   const wanted = new Set(allowed), others = all.filter(id => !wanted.has(id))
   if (!others.length) return ''
-  return allowed.length <= others.length ? `\`docId\` IN (${allowed.map(quote).join(', ')})` : `\`docId\` NOT IN (${others.map(quote).join(', ')})`
+  return allowed.length <= others.length ? `\`docId\` IN (${allowed.map(quoteText).join(', ')})` : `\`docId\` NOT IN (${others.map(quoteText).join(', ')})`
 }
 type StaleAmong = (documentIds: readonly string[]) => Promise<string[]>
 function staleCopies(reader: Reader, documents: readonly Row[]): StaleAmong {
@@ -234,14 +234,12 @@ async function recallLanes(reader: Reader, input: KnowledgeSearch, reranked: boo
   const documents: Row[] = await reader.documents!.query().toArray()
   const all = documents.map(document => string(document.id)), lanes = laneDocuments(documents, input, reranked), staleAmong = staleCopies(reader, documents)
   const terms = knowledgeTerms(input.query), searched = onlyDocuments(lanes.flatMap(({ chunks }) => [...chunks.keys()]), all)
-  const scanned: Row[] = terms.length && lanes.some(({ total }) => total)
-    ? await reader.chunks.query().where([fullTextFilter(terms), searched].filter(Boolean).join(' AND ')).toArray() : []
+  const rankWords = terms.length && lanes.some(({ total }) => total) ? await searchWords(reader.chunks, terms, searched) : undefined
   const vectors = input.vector && await openVectors(reader, input.vector)
   const settled = await Promise.allSettled(lanes.map(async laneDocs => {
     const { lane, chunks, total, whole, recall, perDocument, pool } = laneDocs, stale = new Set<string>()
-    const ranked = rankFullText(scanned.filter(row => chunks.has(row.docId as string)).map(row => ({ row, text: string(row.text), fileName: string(row.fileName) })), terms, total)
-    const distinct = firstOfEach(ranked, ({ row }) => JSON.stringify([row.row.docId, row.text])).map(({ row }) => ({ row: row.row, score: WORDS_SCORE }))
-    const words = await currentHits(laneDocs, staleAmong, stale, async (limit, skip) => distinct.filter(({ row }) => !skip.has(row.docId as string)).slice(0, limit))
+    const ranked = rankWords?.({ totalRows: total, includes: id => chunks.has(id), identity: row => JSON.stringify([row.docId, row.text]) })
+    const words = ranked ? await currentHits(laneDocs, staleAmong, stale, async (limit, skip) => (await ranked(limit, skip)).map(({ row }) => ({ row, score: WORDS_SCORE }))) : []
     const meaning = vectors ? await canonicalHits(reader, await currentHits(laneDocs, staleAmong, stale, (limit, skip) =>
       vectors(onlyDocuments([...chunks.keys()].filter(id => !skip.has(id)), all), limit))) : []
     const wordIds = new Set(words.map(hit => hit.row.id)), scores = new Map(meaning.map(hit => [hit.row.id, hit.score]))

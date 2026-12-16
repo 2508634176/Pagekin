@@ -103,3 +103,12 @@ describe('isKnowledgeQuery', () => {
     expect(isKnowledgeQuery(value)).toBe(accepted)
   })
 })
+
+it('检索词只含字母、数字、汉字和连字符，LIKE 的通配符不会混进去', () => {
+  const text = String.raw`file_name 100% a_b %雾% C:\渡口 don't e-mail`
+  for (const kind of ['author-hint', 'author-request'] as const) {
+    const terms = knowledgeTerms({ version: 2, fields: [{ kind, text }] })
+    expect(terms).toContain('file')
+    expect(terms.filter(term => !/^[\p{L}\p{N}-]+$/u.test(term))).toEqual([])
+  }
+})
