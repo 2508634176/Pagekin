@@ -231,20 +231,15 @@ export abstract class BaseWorkflowCommand<TResult = string> {
     let shown: readonly string[] = []
     callbacks.setReplacedReplies?.(undefined)
     this.replacedReplies = []
-    try {
-      return await run({ ...params, callbacks: { ...callbacks, ...(replaceText ? { replaceText: (text: string, finalStart?: number) => {
-        const { kept, replaced } = splitDraftReply({ text, finalStart }, purpose)
-        const replies = replaced ? [...this.replacedReplies, replaced] : this.replacedReplies
-        if (replies.length !== shown.length || replies.some((reply, index) => reply !== shown[index])) {
-          shown = replies
-          callbacks.setReplacedReplies?.(replies)
-        }
-        replaceText(kept)
-      } } : {}) } })
-    } catch (error) {
-      callbacks.setReplacedReplies?.(this.replacedReplies)
-      throw error
-    }
+    return run({ ...params, callbacks: { ...callbacks, ...(replaceText ? { replaceText: (text: string, finalStart?: number) => {
+      const { kept, replaced } = splitDraftReply({ text, finalStart }, purpose)
+      const replies = replaced ? [...this.replacedReplies, replaced] : this.replacedReplies
+      if (replies.length !== shown.length || replies.some((reply, index) => reply !== shown[index])) {
+        shown = replies
+        callbacks.setReplacedReplies?.(replies)
+      }
+      replaceText(kept)
+    } } : {}) } })
   }
 
   protected requireGenerationExecution(): Readonly<ActiveGenerationExecution> {

@@ -61,10 +61,12 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
   ProjectCoreRepository.update({ ...fields, narrativePov: narrativePOV, ...core } as never, db)
   const deps = { db, projectStorageRoot: root, globalDataRoot: root, readBuiltinPrompt: (key: string, language: 'zh-CN' | 'en-US') => JSON.stringify(getBuiltinPromptTemplate(key, language)), readBuiltinSkill: readBuiltinWritingSkill }
   let epoch = 'epoch-1'
+  const listeners = new Map<string, (payload: unknown) => void>()
   const open = () => {
     const opened = epoch
     return createMainGenerationOwner({ database: db, projectId, epoch: opened, assertCurrent: () => {}, leases: new ModelExecutionLeaseRegistry({ loadModel: () => model }), loadModel: () => model,
       buildBinding: (selection, modelReceipt, policy) => buildGenerationSourceBinding(deps, { ...selection, projectId, epoch: opened, modelReceipt, policy, outputContract: generationOutputContract(selection) }).binding,
+      onSnapshot: snapshot => listeners.get('generation:snapshot')?.(snapshot),
       rebuildBinding: (previous, modelReceipt) => rebuildGenerationSourceBinding(deps, previous, opened, modelReceipt, readMainGenerationPolicy(previous.sourceManifest.policy)).binding })
   }
   let owner = open()
@@ -72,10 +74,10 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
   const answers: Reply[] = []
   vi.stubGlobal('fetch', vi.fn(async () => {
     const answer = answers.shift()!, { text, finishReason } = typeof answer === 'string' ? { text: answer, finishReason: 'stop' } : answer
-    const events = [{ choices: [{ delta: { content: text } }] }, { choices: [{ delta: {}, finish_reason: finishReason }] }]
+    const events = [...(text.match(/[^]{1,150}/gu) ?? ['']).map(content => ({ choices: [{ delta: { content } }] })), { choices: [{ delta: {}, finish_reason: finishReason }] }]
     return new Response([...events.map(event => JSON.stringify(event)), '[DONE]'].map(data => `data: ${data}\n\n`).join(''))
   }))
-  let partial: unknown = {}, synopsisSaveFails = false
+  let partial: unknown = {}, synopsisSaveFails = false, configSaveFails = false
   const invoke = async (channel: string, ...args: unknown[]): Promise<unknown> => {
     const input = args[0] as never
     switch (channel) {
@@ -85,7 +87,8 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
       case 'fs:write-json': partial = structuredClone(args[1]); return { success: true }
       case 'fs:write-file': return { success: true }
       case 'db:project-core-get': return ProjectCoreRepository.get(db)
-      case 'db:project-core-commit-generated': ProjectCoreRepository.update((args[0] as { data: object }).data, db); return { success: true }
+      case 'db:project-core-commit-generated': if (configSaveFails) return { success: false, error: '磁盘写不进去' }
+        ProjectCoreRepository.update((args[0] as { data: object }).data, db); return { success: true }
       case 'db:project-core-synopsis-commit': {
         const request = args[0] as never as { synopsis: string; expected: never; generationRunHandle: never }
         if (synopsisSaveFails) return { success: false, error: '磁盘写不进去' }
@@ -105,7 +108,7 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
       default: throw new Error(`Unexpected test IPC: ${channel}`)
     }
   }
-  vi.stubGlobal('window', { aiNovelAPI: { invoke, on: () => () => {} } })
+  vi.stubGlobal('window', { aiNovelAPI: { invoke, on: (channel: string, listener: (payload: unknown) => void) => { listeners.set(channel, listener); return () => listeners.delete(channel) } } })
   useLLMStore.setState({ models: [model], defaultModelId: model.id } as never)
   const openProject = () => useProjectStore.setState({ currentProject: { id: projectId, path: root, name: '雾港', sessionLease: epoch, novelConfig } as never })
   openProject()
@@ -118,7 +121,7 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
     return { context, callbacks, failure, replaced: callbacks.setReplacedReplies.mock.lastCall?.[0] as string[] | undefined }
   }
   const snapshot = { expectedProjectPath: root, novelConfig }
-  return { run, snapshot, failSynopsisSave: (fails: boolean) => { synopsisSaveFails = fails }, get owner() { return owner }, core: () => ProjectCoreRepository.get(db)!, partial: () => partial as Record<string, unknown>,
+  return { run, snapshot, failSynopsisSave: (fails: boolean) => { synopsisSaveFails = fails }, failConfigSave: () => { configSaveFails = true }, get owner() { return owner }, core: () => ProjectCoreRepository.get(db)!, partial: () => partial as Record<string, unknown>,
     artifacts: () => (db.prepare('SELECT artifact_json FROM generation_artifacts ORDER BY rowid').pluck().all() as string[]).map(json => JSON.parse(json) as { text: string; finalStart?: number }),
     restart: () => { owner.suspendForProjectClose(); epoch = 'epoch-2'; owner = open(); openProject() } }
 }
@@ -126,7 +129,8 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
 const FIRST = '先写的一遍。\n\n字数不够，再写一遍。\n\n'
 const MARKED_STYLE = replies.marked['field-writingStyle'], [, STYLE] = split(MARKED_STYLE)
 const MARKED_OUTLINE = replies.marked.outline, [OUTLINE_FIRST, OUTLINE] = split(MARKED_OUTLINE)
-const LONG = '雾港的钟声早七分钟，潮汐表就错七分钟。'.repeat(20)
+const LONG = '雾港的钟声早七分钟，潮汐表就错七分钟。'.repeat(20), STREAMED = LONG.repeat(15)
+const steps = (replaceText: { mock: { calls: unknown[][] } }) => new Set(replaceText.mock.calls.map(([text]) => text)).size
 
 describe('设定、架构、文风：模型在一次回复里自己重写了一遍（#1327）', () => {
   it('写作风格单项生成：存进设定的只有重写后的一遍，产物原文一个字不少', async () => {
@@ -205,13 +209,33 @@ describe('设定、架构、文风：模型在一次回复里自己重写了一�
     expect(resumed.replaced).toEqual([OUTLINE_FIRST.trim()])
   })
 
-  it('故事前提没写完就停了：不存，也不说用了重写后的文字', async () => {
+  it.each(['写到一半停了', '写完没存上'])('故事前提%s：卡片上留着重写后的文字，说明行也留着，只列一份', async why => {
     const p = project()
-    const run = await p.run(new GenerateCoreSeedCommand(p.snapshot), { text: `${FIRST}</think>${LONG}`, finishReason: 'length' }, '')
+    if (why === '写完没存上') p.failConfigSave()
+    const run = await p.run(new GenerateCoreSeedCommand(p.snapshot), { text: `${FIRST}</think>${STREAMED}`, finishReason: why === '写到一半停了' ? 'length' : 'stop' }, '')
     expect(run.failure).toBeDefined()
     expect(p.core().premise).not.toContain(LONG)
-    expect(run.callbacks.setReplacedReplies.mock.calls).toContainEqual([[FIRST.trim()]])
-    expect(run.replaced).toEqual([])
+    expect(steps(run.callbacks.replaceText)).toBeGreaterThan(2)
+    expect(run.callbacks.replaceText.mock.lastCall?.[0]).toBe(STREAMED)
+    expect(run.replaced).toEqual([FIRST.trim()])
+  })
+
+  it('文风分析写完没存上：卡片上留着重写后的文字，说明行也留着，只列一份', async () => {
+    const p = project()
+    const run = await p.run(new AnalyzeWritingStyleCommand({ sampleText: '雨夜，铜钥匙落在门前。' }, undefined, async () => { throw new Error('disk full') }), `${FIRST}</think>${STREAMED}`)
+    expect(run.failure).toBeDefined()
+    expect(steps(run.callbacks.replaceText)).toBeGreaterThan(2)
+    expect(run.callbacks.replaceText.mock.lastCall?.[0]).toBe(STREAMED)
+    expect(run.replaced).toEqual([FIRST.trim()])
+  })
+
+  it('大纲第二章先写一遍又断在中途：说明行列出第一章的和卡片上这一章的', async () => {
+    const p = project({ premise: PREMISE, worldbuilding: LONG, totalChapters: 2 }, { totalChapters: 2 })
+    const cut = { text: `${FIRST}</think>${LONG}`, finishReason: 'length' } as const
+    const run = await p.run(new GeneratePlotArchitectureCommand(['synopsis'], p.snapshot), MARKED_OUTLINE, cut, cut)
+    expect(run.failure).toBeDefined()
+    expect(run.callbacks.replaceText.mock.lastCall?.[0]).toBe(LONG)
+    expect(run.replaced).toEqual([OUTLINE_FIRST.trim(), FIRST.trim()])
   })
 
   it('大纲写到第二章停下：重开后恢复稿里第一章是重写后的一遍', async () => {

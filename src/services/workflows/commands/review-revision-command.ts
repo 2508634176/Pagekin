@@ -75,7 +75,7 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
     try {
       return await (this.operation === 'review-chapter' ? this.executePrepared(params) : this.showingReplacedReplies(params, this.operation, shown => this.executePrepared(shown)))
     } catch (error) {
-      if (this.writtenToEnd) params.callbacks.setReplacedReplies?.([])
+      params.callbacks.setReplacedReplies?.(this.writtenToEnd ? [] : this.replacedReplies)
       if (error instanceof Error && (['SOURCE_DRAFT_CHANGED', 'GENERATION_SOURCE_CHANGED', 'GENERATION_REVIEW_SOURCE_CHANGED'].some(code => error.message.includes(code))
         || 'code' in error && ['SOURCE_DRAFT_CHANGED', 'GENERATION_SOURCE_CHANGED', 'GENERATION_REVIEW_SOURCE_CHANGED'].includes(String(error.code)))) {
         throwIfSourceDraftChanged({ errorCode: 'SOURCE_DRAFT_CHANGED' }, workflowUiLocale(params.context), this.operation === 'review-chapter' ? 'review' : 'refine')

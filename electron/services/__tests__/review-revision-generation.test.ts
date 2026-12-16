@@ -86,7 +86,8 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'] | 'prov
     ? { ...model, id, modelName: 'gpt-4.1-mini', maxTokens: 1024 } : null
   const spy = vi.fn<GenerationRunServiceDependencies['dispatch']>(typeof dispatch === 'function' ? dispatch : (async (_request, options) => { options.onVisible({ kind: 'delta', text: report }); return { finishReason: 'stop', usage: null } }))
   const deps = { db, projectStorageRoot: root, globalDataRoot: root, readBuiltinPrompt: () => '冻结的合成提示词' }
-  const makeOwner = (epoch: string) => createMainGenerationOwner({ database: db, projectId: 'project', epoch, assertCurrent: () => {}, leases: new ModelExecutionLeaseRegistry({ loadModel }), loadModel, ...(dispatch === 'provider' ? {} : { dispatch: spy }),
+  const live: { listener?: (payload: unknown) => void } = {}
+  const makeOwner = (epoch: string) => createMainGenerationOwner({ database: db, projectId: 'project', epoch, assertCurrent: () => {}, leases: new ModelExecutionLeaseRegistry({ loadModel }), loadModel, ...(dispatch === 'provider' ? {} : { dispatch: spy }), onSnapshot: snapshot => live.listener?.(snapshot),
     buildBinding: (selection, modelReceipt, policy) => buildGenerationSourceBinding(deps, { ...selection, projectId: 'project', epoch, modelReceipt, policy, outputContract: generationOutputContract(selection) }).binding,
     rebuildBinding: (previous, modelReceipt) => rebuildGenerationSourceBinding(deps, previous, epoch, modelReceipt, readMainGenerationPolicy(previous.sourceManifest.policy)).binding })
   const owner = makeOwner('epoch-1')
@@ -102,7 +103,7 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'] | 'prov
     return { contextId: prepared.contextId, handle: view.handle, artifact: { artifactId: artifact.artifactId, revision: artifact.revision, textHash: artifact.textHash } }
   }
   const reopenStorage = () => { db.close(); db = new Database(path.join(root, 'project.db')); admitGenerationLedger(db); deps.db = db; vi.mocked(getProjectDb).mockReturnValue(db); return makeOwner('epoch-2') }
-  return { get db() { return db }, owner, makeOwner, reopenStorage, prepare, selection, run, spy, deps, removeModel: () => { removed = true } }
+  return { get db() { return db }, owner, live, makeOwner, reopenStorage, prepare, selection, run, spy, deps, removeModel: () => { removed = true } }
 }
 describe('review and revision generation through the actual owner and SQLite', () => {
   it.each(['review-chapter', 'refine-draft'] as const)('运行侧页的可恢复列表把中断的 %s 列为审修，不当作单章候选', async operation => {
@@ -1256,7 +1257,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
         default: throw new Error(`Unexpected test IPC: ${channel}`)
       }
     }
-    vi.stubGlobal('window', { aiNovelAPI: { invoke, on: () => () => {} } })
+    vi.stubGlobal('window', { aiNovelAPI: { invoke, on: (channel: string, listener: (payload: unknown) => void) => { if (channel === 'generation:snapshot') f.live.listener = listener; return () => {} } } })
     f.db.prepare('UPDATE contents SET body=? WHERE id=1').run(chapter)
     f.db.prepare('UPDATE project_core SET words_per_chapter=?').run(words)
     f.db.prepare('UPDATE blueprints SET key_events=? WHERE chapter_number=1').run('修复门闩上的裂纹')
@@ -1372,6 +1373,21 @@ describe('修稿停下之后再点一次（#1300）', () => {
       const rest = s.revise([answer(next)], 'synthetic', run.context.mainGenerationRunHandle)
       expect(await rest.done).toMatchObject({ text: `${rewritten}\n\n${next}` })
       expect(reports(rest.callbacks)).toEqual([first.trim()])
+    })
+
+    it('续写又先写了一遍，断在重写后的一稿中途：作废的那份退掉，只留已存进修稿的', async () => {
+      const s = await reviewed()
+      const marked = (final: string, cut: boolean): Dispatch => async (_request, options) => {
+        options.onVisible({ kind: 'delta', text: first }); options.onFinalStart!(first.length)
+        for (const text of final.match(/[^]{1,100}/gu)!) options.onVisible({ kind: 'delta', text })
+        if (cut) throw new Error('stream cut')
+        return { finishReason: 'length', usage: null }
+      }
+      const run = s.revise([marked(rewritten, false), marked(rewritten.repeat(15), true)])
+      expect(await run.done).toHaveProperty('error')
+      expect(new Set(run.callbacks.replaceText.mock.calls.map(([text]) => text)).size).toBeGreaterThan(3)
+      expect(run.callbacks.setReplacedReplies.mock.calls).toContainEqual([[first.trim(), first.trim()]])
+      expect(reports(run.callbacks)).toEqual([first.trim()])
     })
 
     it('升级前写到一半的修稿没有记下起点：旧的那段一字不变，升级后接着写，新的一段才只取重写后的', async () => {
