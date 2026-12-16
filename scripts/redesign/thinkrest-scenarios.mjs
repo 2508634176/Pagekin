@@ -31,10 +31,10 @@ const readCore = async ({ app, page, invoke }, session) => {
 const startsOf = projectPath => {
   const db = new DatabaseSync(path.join(projectPath, '.ai-novel', 'project.db'), { readOnly: true })
   try {
-    return Object.fromEntries(db.prepare(`SELECT json_extract(t.usage_receipt_json,'$.purpose') AS purpose, a.artifact_json AS artifact
+    return db.prepare(`SELECT json_extract(t.usage_receipt_json,'$.purpose') AS purpose, a.artifact_json AS artifact
       FROM generation_artifacts a JOIN generation_attempts t ON t.attempt_id=a.attempt_id ORDER BY a.rowid`).all()
       .map(({ purpose, artifact }) => [purpose, JSON.parse(artifact)]).filter(([, artifact]) => artifact.finalStart !== undefined)
-      .map(([purpose, artifact]) => [purpose, [artifact.text.slice(0, artifact.finalStart), artifact.text.slice(artifact.finalStart)]]))
+      .map(([purpose, artifact]) => [purpose, artifact.text.slice(0, artifact.finalStart), artifact.text.slice(artifact.finalStart)])
   } finally { db.close() }
 }
 
@@ -51,8 +51,8 @@ export const THINKREST_SCENARIOS = {
     const core = await readCore(context)
     assert.ok(core.premise.includes(PREMISE) && core.worldbuilding.includes(WORLD) && core.synopsis.includes(OUTLINE.trim()))
     for (const value of [core.premise, core.worldbuilding, core.synopsis]) assert.doesNotMatch(value, /再写一遍|本章约 600 字/u)
-    assert.deepEqual(startsOf((await uiSession(context.app)).projectPath), {
-      'generate-core-seed': [FIRST, PREMISE], 'generate-world-building': [FIRST, WORLD], 'plot-outline:chapter:1:normal': [OUTLINE_FIRST, OUTLINE] })
+    assert.deepEqual(startsOf((await uiSession(context.app)).projectPath), [
+      ['generate-core-seed', FIRST, PREMISE], ['generate-world-building', FIRST, WORLD], ['plot-outline:chapter:1:normal', OUTLINE_FIRST, OUTLINE]])
     assert.equal(await notes(page).count(), 3, '前提、世界观、大纲三步各有一行')
     await shoot('thinkrest-arch-done')
     const shown = {}
@@ -83,7 +83,7 @@ export const THINKREST_SCENARIOS = {
     const { writingStyle } = await readCore(context)
     assert.ok(writingStyle.endsWith(STYLE.trim()))
     assert.doesNotMatch(writingStyle, /That's about|No markdown/u)
-    assert.deepEqual(Object.keys(startsOf((await uiSession(context.app)).projectPath)), ['generate-field-writing-style'])
+    assert.deepEqual(startsOf((await uiSession(context.app)).projectPath).map(([purpose]) => purpose), ['generate-field-writing-style'])
     await generate.scrollIntoViewIfNeeded()
     await shoot('thinkrest-field')
     return { writingStyle }

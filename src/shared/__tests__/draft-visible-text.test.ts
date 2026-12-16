@@ -40,7 +40,7 @@ describe('一次回复里哪些文字算草稿', () => {
     expect(splitDraftReply(reply(before, after), purpose)).toEqual({ kept: after, replaced: before.trim() })
   })
   it.each([['generate-core-seed', 300], ['generate-world-building', 300], ['generate-field-golden-finger', 100], ['analyze-writing-style', 100],
-    ['plot-outline:chapter:12:compact', 100], ['generate-field-global-guidance', 40], ['generate-global-guidance-replacement', 40]] as const)('%s：少于 %i 字留全文，满了才换', (purpose, minimum) => {
+    ['plot-outline:chapter:12:compact', 100], ['generate-field-global-guidance', 40], ['generate-field-global-guidance-replacement', 40], ['generate-global-guidance-replacement', 40]] as const)('%s：少于 %i 字留全文，满了才换', (purpose, minimum) => {
     const short = reply('先写的一遍。', '定'.repeat(minimum - 1)), enough = reply('先写的一遍。', '定'.repeat(minimum))
     expect(splitDraftReply(short, purpose)).toEqual({ kept: short.text })
     expect(splitDraftReply(enough, purpose)).toEqual({ kept: '定'.repeat(minimum), replaced: '先写的一遍。' })
