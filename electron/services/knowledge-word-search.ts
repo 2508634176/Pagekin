@@ -48,6 +48,18 @@ async function fewRows(table: Table, terms: readonly string[], filter: string): 
   }
 }
 
+function alignedTo(rowIds: BigUint64Array, scan: ArrowTable): (column: string) => Int32Array {
+  const scannedIds: BigUint64Array = scan.getChild('_rowid')!.toArray()
+  const sameRows = scannedIds.length === rowIds.length
+  if (sameRows && scannedIds.every((id, row) => id === rowIds[row])) return column => scan.getChild(column)!.toArray()
+  const positions = new Map(Array.from(scannedIds, (id, position) => [id, position]))
+  if (!sameRows || !rowIds.every(id => positions.has(id))) throw new Error('KNOWLEDGE_WORD_SCANS_DIFFER')
+  return column => {
+    const values: Int32Array = scan.getChild(column)!.toArray()
+    return Int32Array.from(rowIds, id => values[positions.get(id)!]!)
+  }
+}
+
 async function scannedRows(table: Table, terms: readonly string[], filter: string): Promise<MatchedRows> {
   const counted = terms.length <= COUNTED_TERMS
   const where = allOf(counted ? anyTerm(terms) : '', filter)
@@ -62,13 +74,13 @@ async function scannedRows(table: Table, terms: readonly string[], filter: strin
   const scanned = scans[0]
   const rowIds: BigUint64Array = scanned.getChild('_rowid')!.toArray()
   const lengths: Int32Array = scanned.getChild('length')!.toArray()
+  const aligned = scans.map(scan => alignedTo(rowIds, scan))
   return {
     documentIds: [...scanned.getChild('documentId')!],
     lengths,
     mostCounts: terms.map((term, index) => {
       const characters = Array.from(term).length
-      const values: Int32Array = scans[Math.floor(index / perScan)]!.getChild(`term${index}`)!.toArray()
-      return values.map((value, row) => counted ? value / characters : value && Math.floor(lengths[row]! / characters))
+      return aligned[Math.floor(index / perScan)]!(`term${index}`).map((value, row) => counted ? value / characters : value && Math.floor(lengths[row]! / characters))
     }),
     read: async wanted => {
       const found = await table.takeRowIds(wanted.map(row => Number(rowIds[row]))).select(WORD_COLUMNS).withRowId().toArrow()

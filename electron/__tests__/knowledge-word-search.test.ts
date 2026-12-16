@@ -167,3 +167,43 @@ it('知识库页读正文途中来了写入和整理，查到的仍是查找开�
   expect(await fragments()).toBe(1)
   table.close()
 }, 60_000)
+
+describe('分组扫描的几份结果行序不同', () => {
+  const query = '守夜人在渡口的旧船里藏了账本，林岚和沈渡去灯塔找盐引'
+  const rowsFor = (change: (length: number) => number[]) => {
+    const prototype = Object.getPrototypeOf(scanned) as ReturnType<Table['query']>, { toArrow } = prototype
+    vi.spyOn(prototype, 'toArrow').mockImplementation(async function (this: typeof prototype, ...args) {
+      const rows = await toArrow.apply(this, args), names = rows.schema.fields.map(field => field.name)
+      if (!names.some(name => /^term\d+$/.test(name)) || names.includes('length')) return rows
+      const wanted = change(rows.numRows)
+      return { numRows: wanted.length, schema: rows.schema, getChild: (name: string) => {
+        const values = rows.getChild(name)!.toArray() as Int32Array | BigUint64Array
+        return { toArray: () => values instanceof BigUint64Array ? BigUint64Array.from(wanted, row => values[row]!) : Int32Array.from(wanted, row => values[row]!) }
+      } } as unknown as typeof rows
+    })
+  }
+  let scanned: ReturnType<Table['query']>
+
+  beforeEach(async () => {
+    const next = wordsFrom(17)
+    await write('长书', Array.from({ length: 4_000 }, () => Array.from({ length: 3 + Math.floor(next() * 40) }, () => WORDS[Math.floor(next() * WORDS.length)]).join('')))
+    const table = await db.openTable('chunks')
+    scanned = table.query()
+    table.close()
+  }, 60_000)
+
+  it('打乱顺序时，名次仍和逐行查一样', async () => {
+    const page = firstOf(await rowByRow(query), row => JSON.stringify([row.fileName, row.text])).slice(0, 40)
+    rowsFor(length => Array.from({ length }, (_, row) => length - 1 - row))
+    expect(await search(projectPath, query, undefined, 40)).toEqual(page.map(({ text, fileName }) => ({ text, fileName, score: 0.5 })))
+  }, 60_000)
+
+  it.each<[string, (length: number) => number[]]>([
+    ['少一行', length => Array.from({ length: length - 1 }, (_, row) => row)],
+    ['多一行', length => [...Array.from({ length }, (_, row) => row), 0]],
+    ['一行换成重复的另一行', length => Array.from({ length }, (_, row) => row || 1)],
+  ])('%s时报错，不猜名次', async (_name, change) => {
+    rowsFor(change)
+    await expect(recallKnowledgeCandidates(textSearch({ projectStorageRoot: getProjectDataRoot(projectPath), query, topK: 5 }))).rejects.toThrow('GENERATION_KNOWLEDGE_READ_FAILED')
+  }, 60_000)
+})
