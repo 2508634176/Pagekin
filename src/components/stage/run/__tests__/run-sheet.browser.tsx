@@ -117,7 +117,7 @@ afterEach(async () => {
   vi.restoreAllMocks()
 })
 
-it.each<[InterfaceLocale, string]>([['zh-CN', '这次没查成资料，正文照常写'], ['en-US', 'Material lookup failed; writing continues'], ['ja-JP', '資料を検索できませんでしたが、執筆は続けます']])('没查成资料的步骤不用展开就有一句说明：%s', async (locale, expected) => {
+it.each<[InterfaceLocale, string]>([['zh-CN', '这次没查成资料，照常继续'], ['en-US', 'Material lookup failed; continuing without it'], ['ja-JP', '資料を検索できませんでしたが、そのまま続けます']])('没查成资料的步骤不用展开就有一句说明：%s', async (locale, expected) => {
   useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) })
   const unavailable = run('5', 'completed')
   unavailable.steps[0]!.knowledgeUse = { kind: 'unavailable' }
@@ -128,7 +128,7 @@ it.each<[InterfaceLocale, string]>([['zh-CN', '这次没查成资料，正文照
   expect(host!.querySelector('.run-step-note')!.textContent).toBe('')
 })
 
-it.each(['cancelled', 'failed'] as const)('没查成资料的步骤停下后，不再说正文照常写：%s', async status => {
+it.each(['cancelled', 'failed'] as const)('没查成资料的步骤停下后，不再说照常继续：%s', async status => {
   for (const [locale, expected] of [['zh-CN', '这次没查成资料'], ['en-US', 'Material lookup failed'], ['ja-JP', '資料を検索できませんでした']] as const) {
     useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) })
     const stopped = run('5', status)
@@ -150,7 +150,7 @@ it('资料说明的位置一直在，只换文字；没有说明时不占高度'
   expect(quiet).toBe(step.querySelector('.run-step-row')!.getBoundingClientRect().height)
   await act(async () => useWorkflowStore.setState({ history: [{ ...running, steps: [{ ...running.steps[0]!, knowledgeUse: { kind: 'unavailable' } }, ...running.steps.slice(1)] }] }))
   expect(host!.querySelector('.run-step-note')).toBe(note)
-  expect(note.textContent).toBe('这次没查成资料，正文照常写')
+  expect(note.textContent).toBe('这次没查成资料，照常继续')
   expect(step.getBoundingClientRect().height).toBeGreaterThan(quiet)
 })
 
@@ -158,9 +158,9 @@ const FERRY_AND_BELL: KnowledgeUse = { kind: 'used', leftOut: 1, staleDocuments:
   { name: '雾隐渡设定', openings: ['雾隐渡：石碑背面刻着暗号。', '渡口每逢初七不开船。'] }, { name: '雾钟来历', openings: ['雾钟的钟舌是用船钉熔铸的。'] }] }
 
 it.each<[InterfaceLocale, string, string, string]>([
-  ['zh-CN', '用了 3 段创作资料，另有 1 段太长装不下', '查看用到的创作资料', '用到的创作资料'],
-  ['en-US', 'Used 3 passages of planning material; 1 more was too long to fit', 'View the planning material used', 'Planning material used'],
-  ['ja-JP', '創作資料を3か所使いました。ほかの1か所は長すぎて入りませんでした', '使った創作資料を表示', '使った創作資料'],
+  ['zh-CN', '用了 3 段资料，另 1 段因篇幅不够没用上', '查看用到的创作资料', '用到的创作资料'],
+  ['en-US', 'Used 3 passages of planning material; no room for 1 more', 'View the planning material used', 'Planning material used'],
+  ['ja-JP', '創作資料を3か所使いました。ほかの1か所は分量の上限で使えませんでした', '使った創作資料を表示', '使った創作資料'],
 ])('用了几段资料写在步骤下面，点开列出哪几份和每段开头，清单不在状态区里：%s', async (locale, summary, toggleName, listName) => {
   useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) })
   const written = run('5', 'completed')

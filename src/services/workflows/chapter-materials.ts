@@ -210,6 +210,8 @@ export interface ReviewRevisionMaterial {
   required: boolean
   text: string
   renderedCopies?: number
+  tier?: MaterialCandidate['tier']
+  knowledgeRank?: number
 }
 
 export interface ReviewRevisionMaterialAdmission {
@@ -241,6 +243,8 @@ export function selectReviewRevisionMaterials(input: {
     required: material.required,
     text: material.text,
     ...(material.renderedCopies === undefined ? {} : { renderedCopies: material.renderedCopies }),
+    ...(material.tier === undefined ? {} : { tier: material.tier }),
+    ...(material.knowledgeRank === undefined ? {} : { knowledgeRank: material.knowledgeRank }),
   }))
   const capacity = {
     maxInputUnits: MATERIAL_DECISION_MAX_INPUT_UNITS,

@@ -64,7 +64,7 @@ ADR-0023 取消了发送前按自估 token 拒绝，提示词放不放得下由�
 
 ## 兼容
 
-- 有 `budget` 但没有 `authorKnowledgeUnits` 的收据，恢复时按没有份额的顺序选材，选材结果和提示词哈希不变。新开的写章运行用 `MaterialAdmission` 的 `fresh`，照收据恢复的用 `budget`，只有 `fresh` 会算份额。审稿、修稿还没有创作资料，新开时也用 `budget`；接入创作资料时要改用 `fresh`，否则没有份额。
+- 有 `budget` 但没有 `authorKnowledgeUnits` 的收据，恢复时按没有份额的顺序选材，选材结果和提示词哈希不变。新开的写章运行用 `MaterialAdmission` 的 `fresh`，照收据恢复的用 `budget`，只有 `fresh` 会算份额。审稿、修稿在选材前才开运行，还没有收据时用 `fresh`，绑了收据用 `budget`。升级前开出、还没绑收据的审修运行里没有创作资料，`fresh` 和 `budget` 选出来的一样，提示词哈希不变。
 - 没有 `budget` 字段的旧收据不升版本。恢复时按收据记下的可选内容原样重现，也不按排名重排，代码里不留 8K 常量，收据也不会多出额度字段。
 - 便携导出会清空 `materialDecision`（#634），恢复出的副本按没有收据读取，不影响审稿目标。
 

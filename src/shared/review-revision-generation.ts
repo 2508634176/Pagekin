@@ -9,6 +9,8 @@ import type { BlueprintForPreflight, ConsistencyFinding } from './consistency-pr
 import type { FinalizedContinuityProjection, FinalizedSourceIdentity } from './finalized-continuity'
 import type { HumanConfirmedReviewSnapshot } from './human-confirmed-review'
 import type { ReviewCycleRecheckContext } from './review-cycle'
+import type { GenerationKnowledgeSnapshotV2 } from './generation-knowledge'
+import type { KnowledgeUse } from './knowledge-use'
 import { renderHumanConfirmedReviewBrief } from './human-confirmed-review'
 import { writingLanguageText } from './writing-language'
 
@@ -119,6 +121,7 @@ export interface PreparedReviewRevisionContext {
   materials: ReviewRevisionMaterials
   parentRootActionId?: string
   modelId?: string
+  knowledgeSnapshot?: GenerationKnowledgeSnapshotV2
 }
 export interface ReviewGenerationCommitRequest {
   contextId: string
@@ -150,6 +153,8 @@ export interface ReviewRevisionRecovery {
   sourceStatus: 'current' | 'conflict'
   canResume: boolean
   contextId?: string
+  knowledgeSnapshot?: GenerationKnowledgeSnapshotV2
+  knowledgeUse?: KnowledgeUse
   saved?: ReviewRevisionCommitReceipt
   composition?: VisibleCompositionReceipt
   lastCompositionFinishReason?: string | null
