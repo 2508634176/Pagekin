@@ -20,6 +20,9 @@ export function stepDuration(startedAt: string | undefined, completedAt: string 
   return durationText(Date.parse(completedAt) - Date.parse(startedAt), text)
 }
 
+export const rebuildTitle = (text: LocalizedText): string =>
+  text('正在重建检索，可以照常写', 'Rebuilding search. You can keep writing', '検索を再構築しています。執筆は続けられます')
+
 export function rebuildDone({ done, total }: Pick<KnowledgeRebuildProgress, 'done' | 'total'>, text: LocalizedText, locale: InterfaceLocale): string {
   if (total === 0) return text('正在准备', 'Getting ready', '準備中')
   const [finished, all] = [done.toLocaleString(locale), total.toLocaleString(locale)]

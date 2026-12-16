@@ -3,7 +3,7 @@ import { ipc } from '../../../services/ipc-client'
 import type { KnowledgeRebuildProgress } from '../../../shared/ipc-channels'
 import { activeInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
 import { Button } from '../../ui/Button'
-import { rebuildProgressText } from './run-format'
+import { rebuildProgressText, rebuildTitle } from './run-format'
 
 export function StopRebuildButton({ projectPath, variant = 'text' }: { projectPath: string; variant?: 'text' | 'secondary' }) {
   const text = useLocaleStore(s => s.text)
@@ -22,7 +22,7 @@ export function KnowledgeRebuildCard({ progress }: { progress: KnowledgeRebuildP
     <article className="run-card" aria-labelledby={titleId}>
       <header className="run-card-head">
         <div className="run-card-heading">
-          <h3 id={titleId} className="run-card-title">{text('正在重建检索，可以照常写', 'Rebuilding search. You can keep writing', '検索を再構築しています。執筆は続けられます')}</h3>
+          <h3 id={titleId} className="run-card-title">{rebuildTitle(text)}</h3>
           <p className="run-card-meta">{rebuildProgressText(progress, text, locale)}</p>
         </div>
         <div className="run-card-actions"><StopRebuildButton projectPath={progress.projectPath} /></div>

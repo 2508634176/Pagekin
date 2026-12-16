@@ -6,7 +6,7 @@ import type { VectorRebuildStatus } from '../../../services/knowledge-service'
 import { getVectorRebuildPresentation, type VectorRebuildPresentation } from '../../pages/knowledge-rebuild-presentation'
 import { Button } from '../../ui/Button'
 import { StopRebuildButton } from '../run/KnowledgeRebuildCard'
-import { rebuildDone, rebuildProgressText } from '../run/run-format'
+import { rebuildDone, rebuildProgressText, rebuildTitle } from '../run/run-format'
 import { useKnowledgeIndex } from './use-knowledge-base'
 import { pluralEn } from '../../../shared/plural-en'
 import type { ProjectData } from '../../../shared/ipc-channels'
@@ -24,7 +24,7 @@ function KnowledgeIndexSectionSession({ project }: { project: ProjectData | null
   const sectionTitle = text('当前作品的检索索引', 'Search index of the current book', 'この作品の検索インデックス')
   const { title, description } = rebuilding
     ? {
-        title: text('正在重建检索，可以照常写', 'Rebuilding search. You can keep writing', '検索を再構築しています。執筆は続けられます'),
+        title: rebuildTitle(text),
         description: rebuildProgressText(rebuilding, text, locale),
       }
     : {
