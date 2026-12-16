@@ -239,7 +239,9 @@ export async function listDocuments(projectPath: string): Promise<Array<Document
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
     const documents = await storeListDocuments(projectPath)
     const stale = new Set(await staleCopyDocuments(getProjectDataRoot(projectPath), documents))
-    return documents.map(document => stale.has(document) ? { ...document, stale: true } : document)
+    const importOrder = ({ importedAt, fileName }: DocumentInfo) => `${importedAt} ${fileName}`
+    return documents.map((document): DocumentInfo & { stale?: true } => stale.has(document) ? { ...document, stale: true } : document)
+      .sort((left, right) => importOrder(left) < importOrder(right) ? -1 : 1)
   })
 }
 

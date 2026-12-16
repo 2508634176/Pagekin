@@ -178,6 +178,17 @@ describe('改完资料点保存', () => {
   })
 })
 
+it('保存后这份资料在列表里还在原来的位置', async () => {
+  const first = await importMaterial('海岬上有一座灯塔。', '地点.txt')
+  await importMaterial('守塔人姓周。', '人物.txt')
+  const names = async () => (await listDocuments(projectPath)).map(({ fileName }) => fileName).slice(-2)
+  expect(await names()).toEqual(['地点.txt', '人物.txt'])
+
+  await save(first, '渡口开着一家茶馆。')
+
+  expect(await names()).toEqual(['地点.txt', '人物.txt'])
+})
+
 describe('保存花钱', () => {
   const places = Array.from({ length: 120 }, (_, index) => `第${index + 1}处：${'沿岸的石阶通向旧码头，'.repeat(1 + index * index % 11)}守塔人每天记潮汐。`)
 
