@@ -34,6 +34,7 @@ const KEY_PAGES: Partial<Record<ModelProfile['provider'], ModelProviderResourceI
   openai: 'openai-keys',
   gemini: 'gemini-keys',
   xai: 'xai-keys',
+  'opencode-go': 'opencode-go-keys',
 }
 
 type FixableField = 'baseUrl' | 'apiKey' | 'modelName'
@@ -46,6 +47,7 @@ const NEXT_STEP_BY_NOTE: Partial<Record<string, NextStep>> = {
   'error.connectionTestAddressNotFound': 'baseUrl',
   'error.connectionTestWebPage': 'baseUrl',
   'error.connectionTestNoBalance': 'retry',
+  'error.connectionTestNotEnabled': 'retry',
   'error.connectionTestRateLimited': 'retry',
   'error.connectionTestTimeout': 'retry',
   'error.rerankTestTimeout': 'retry',
@@ -101,6 +103,7 @@ const PROVIDER_OPTIONS: ReadonlyArray<{ provider: ModelProfile['provider'], labe
   { provider: 'gemini', label: ['Google Gemini', 'Google Gemini', 'Google Gemini'] },
   { provider: 'xai', label: ['xAI(Grok)', 'xAI(Grok)', 'xAI(Grok)'] },
   { provider: 'siliconflow', label: ['SiliconFlow', 'SiliconFlow', 'SiliconFlow'] },
+  { provider: 'opencode-go', label: ['OpenCode Go', 'OpenCode Go', 'OpenCode Go'] },
   { provider: 'ollama', label: ['Ollama（本地）', 'Ollama (local)', 'Ollama（ローカル）'] },
   { provider: 'lmstudio', label: ['LM Studio（本地）', 'LM Studio (local)', 'LM Studio（ローカル）'] },
   { provider: 'bigmodel', label: ['BigModel（智谱）', 'BigModel (Zhipu)', 'BigModel（智譜）'] },
@@ -280,6 +283,7 @@ export function ModelForm({
     reasoning: model.capabilities?.reasoning ?? false,
     structuredOutput: model.capabilities?.structuredOutput ?? false,
     usage: model.capabilities?.usage ?? false,
+    ...(model.capabilities?.temperature === undefined ? {} : { temperature: model.capabilities.temperature }),
   }
   const providerOutputLimit = resolveModelProfileBudgetCapabilities(model)?.maxOutputTokens
   const outputLimits = [model.maxTokens, currentCapabilities.maxOutputTokens, providerOutputLimit]
@@ -336,13 +340,20 @@ export function ModelForm({
     return result.success ? result.models : unread
   })
 
-  const applySettledWindow = useEffectEvent((tokens: WindowRead) => {
+  const withSettledWindow = (current: ModelProfile, tokens: WindowRead): ModelProfile => {
+    if (tokens === 'pending') return current
+    if (tokens !== 'unavailable') return { ...applyModelProfileSelection(current, {}, { contextWindowTokens: tokens }), maxTokens: current.maxTokens }
+    return modelCapabilitySource(current, 'contextWindowTokens') === 'endpoint' ? clearContextWindowOverride(current) : current
+  }
+
+  const applyListedCapabilities = useEffectEvent((tokens: WindowRead, temperature: boolean | undefined) => {
     const current = latestModel.current
-    if (!current || tokens === 'pending') return
-    const next = tokens !== 'unavailable'
-      ? { ...applyModelProfileSelection(current, {}, { contextWindowTokens: tokens }), maxTokens: current.maxTokens }
-      : modelCapabilitySource(current, 'contextWindowTokens') === 'endpoint' ? clearContextWindowOverride(current) : current
-    if (next.capabilities?.contextWindowTokens === current.capabilities?.contextWindowTokens
+    if (!current) return
+    const settled = withSettledWindow(current, tokens)
+    const next = temperature === undefined ? settled
+      : { ...applyModelProfileSelection(settled, {}, { temperature }), maxTokens: current.maxTokens }
+    if (next.capabilities?.temperature === current.capabilities?.temperature
+      && next.capabilities?.contextWindowTokens === current.capabilities?.contextWindowTokens
       && modelCapabilitySource(next, 'contextWindowTokens') === modelCapabilitySource(current, 'contextWindowTokens')) return
     applyChange(next)
   })
@@ -376,7 +387,8 @@ export function ModelForm({
   const settledWindow = windowLookup.active
     ? settleWindow(readsLocalWindow(model), windowRead?.lookup === windowLookup ? windowRead.tokens : 'pending', listedWindow, lastListedModels.length > 0 && !listedModel)
     : 'pending'
-  useEffect(() => { applySettledWindow(settledWindow) }, [windowLookup, settledWindow])
+  const listedTemperature = isGeneration ? listedModel?.capabilities?.temperature : undefined
+  useEffect(() => { applyListedCapabilities(settledWindow, listedTemperature) }, [windowLookup, settledWindow, listedTemperature])
 
   const handleModelSelect = ({ value, capabilities }: DiscoveredModel) => {
     if (!isGeneration) {

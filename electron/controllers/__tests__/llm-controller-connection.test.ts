@@ -288,11 +288,11 @@ describe('retrieval model connection test', () => {
   const retrievalModel: ModelProfile = { ...deepSeekModel, id: 'bge', modelName: 'bge-m3', baseUrl: 'https://embedding.example/v1', purposes: ['embedding'] }
 
   it.each([
-    ['en-US', 'The retrieval model returned an error (HTTP 401)'],
-    ['zh-CN', '检索模型报错（HTTP 401）'],
+    ['en-US', 'The retrieval model returned an error (HTTP 500)'],
+    ['zh-CN', '检索模型报错（HTTP 500）'],
   ])('explains an HTTP failure in %s', async (locale, expected) => {
     mocks.locale = locale
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('denied', { status: 401 })))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('denied', { status: 500 })))
     try {
       const result = await connectionHandler()({}, retrievalModel) as { success: boolean; error: string }
       expect(result.success).toBe(false)
@@ -526,10 +526,10 @@ describe('connection test failures when the language setting cannot be read', ()
   })
 
   it('keeps the HTTP status of a failed retrieval probe', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('denied', { status: 401 })))
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('denied', { status: 500 })))
     const result = await connectionHandler()({}, retrievalModel) as { success: boolean; error: string }
     expect(result.success).toBe(false)
-    expect(result.error).toContain('The retrieval model returned an error (HTTP 401)')
+    expect(result.error).toContain('The retrieval model returned an error (HTTP 500)')
   })
 
   it('keeps the suggested OpenAI-compatible Ollama address', async () => {

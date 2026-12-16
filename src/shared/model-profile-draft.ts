@@ -58,7 +58,7 @@ export function withLearnedContextWindow(model: ModelProfile, tokens: number): M
 
 export function clearContextWindowOverride(model: ModelProfile, discoveredTokens?: number): ModelProfile {
   const capabilitySources: NonNullable<ModelProfile['capabilitySources']> = {}
-  for (const key of ['maxOutputTokens', 'reasoning', 'structuredOutput', 'usage'] as const) capabilitySources[key] = modelCapabilitySource(model, key)
+  for (const key of ['maxOutputTokens', 'reasoning', 'structuredOutput', 'usage', 'temperature'] as const) capabilitySources[key] = modelCapabilitySource(model, key)
   capabilitySources.contextWindowTokens = 'unknown'
   const cleared = applyModelProfileSelection({ ...model, capabilitySources }, {},
     discoveredTokens === undefined ? {} : { contextWindowTokens: discoveredTokens })
@@ -82,7 +82,7 @@ export function applyModelProfileSelection(model: ModelProfile,
   let capabilities = { contextWindowTokens: null, maxOutputTokens: maxTokens,
     reasoning: false, structuredOutput: false, usage: false } as NonNullable<ModelProfile['capabilities']>
   const capabilitySources: NonNullable<ModelProfile['capabilitySources']> = {}
-  for (const key of ['contextWindowTokens', 'maxOutputTokens', 'reasoning', 'structuredOutput', 'usage'] as const) {
+  for (const key of ['contextWindowTokens', 'maxOutputTokens', 'reasoning', 'structuredOutput', 'usage', 'temperature'] as const) {
     const oldSource = modelCapabilitySource(model, key)
     const retainManual = sameIdentity && oldSource === 'manual' && (model.capabilities?.[key] ?? null) !== null
     const retainEndpoint = sameIdentity && oldSource === 'endpoint' && declared?.[key] === undefined
@@ -91,6 +91,7 @@ export function applyModelProfileSelection(model: ModelProfile,
       : preset[key] !== undefined ? 'preset' : 'unknown'
     if (value !== undefined) capabilities = { ...capabilities, [key]: value }
   }
+  if (capabilities.temperature === undefined) delete capabilitySources.temperature
   return { ...next, maxTokens, capabilitySources,
     reasoningOverride: sameIdentity ? model.reasoningOverride : 'auto',
     ...(!sameIdentity && model.reasoningMapping ? { reasoningMapping: undefined } : {}),

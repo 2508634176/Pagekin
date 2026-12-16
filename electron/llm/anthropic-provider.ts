@@ -6,6 +6,7 @@ import { StreamTransportDiagnostics } from './transport-diagnostics'
 import { providerFailureCode } from './provider-context-length'
 import { readProviderJson } from './provider-http-failure'
 import { modelFetch } from './model-fetch'
+import { opencodeGoHeaders } from './opencode-go'
 import { parseModelUrl } from '../../src/shared/model-url'
 
 const ANTHROPIC_VERSION = '2023-06-01'
@@ -107,12 +108,13 @@ export class AnthropicProvider implements ILLMProvider {
       .trim()
   }
 
-  private buildRequestHeaders(model: ModelProfile): Record<string, string> {
+  private buildRequestHeaders(model: ModelProfile, conversationId?: string): Record<string, string> {
     return {
       'Content-Type': 'application/json',
       'x-api-key': model.apiKey,
       'Authorization': `Bearer ${model.apiKey}`,
       'anthropic-version': ANTHROPIC_VERSION,
+      ...opencodeGoHeaders(model.baseUrl, conversationId),
     }
   }
 
@@ -146,7 +148,7 @@ export class AnthropicProvider implements ILLMProvider {
 
     const res = await modelFetch(url, {
       method: 'POST',
-      headers: this.buildRequestHeaders(model),
+      headers: this.buildRequestHeaders(model, opts.conversationId),
       body: JSON.stringify(body),
       signal: opts.signal,
     })
@@ -210,7 +212,7 @@ export class AnthropicProvider implements ILLMProvider {
 
       const res = await transport.response(modelFetch(url, {
         method: 'POST',
-        headers: this.buildRequestHeaders(model),
+        headers: this.buildRequestHeaders(model, opts.conversationId),
         body: JSON.stringify(body),
         signal: opts.signal,
       }))

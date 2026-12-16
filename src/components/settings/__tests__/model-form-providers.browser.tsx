@@ -18,7 +18,7 @@ const originalLocaleState = useLocaleStore.getState()
 let root: Root | undefined
 let container: HTMLDivElement | undefined
 
-const ALL_PROVIDERS = ['openai', 'novelai', 'deepseek', 'gemini', 'xai', 'siliconflow', 'ollama', 'lmstudio', 'bigmodel', 'bigmodel-anthropic', 'custom']
+const ALL_PROVIDERS = ['openai', 'novelai', 'deepseek', 'gemini', 'xai', 'siliconflow', 'opencode-go', 'ollama', 'lmstudio', 'bigmodel', 'bigmodel-anthropic', 'custom']
 
 async function renderForm(purposes: ModelProfile['purposes'], provider: ModelProfile['provider'] = 'openai', locale: InterfaceLocale = 'zh-CN') {
   useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) })
@@ -54,6 +54,14 @@ it('生成模型表单列出全部服务商，作者能选到 xAI', async () => 
   expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ provider: 'xai' }))
 })
 
+it('选 OpenCode Go 后地址和协议都填好', async () => {
+  const { onChange, providerSelect } = await renderForm(['generation'])
+  await act(async () => { await page.elementLocator(providerSelect).selectOptions('opencode-go') })
+  expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({
+    provider: 'opencode-go', protocol: 'openai', baseUrl: 'https://opencode.ai/inference/go/openai/v1', modelName: '', apiKey: '',
+  }))
+})
+
 it('向量模型表单除智谱 Anthropic 协议外列出全部服务商', async () => {
   const { values } = await renderForm(['embedding'])
   expect(values).toEqual(ALL_PROVIDERS.filter(provider => provider !== 'bigmodel-anthropic'))
@@ -67,6 +75,7 @@ it.each([
   ['openai', 'OpenAI', 'https://platform.openai.com/api-keys'],
   ['gemini', 'Google Gemini', 'https://aistudio.google.com/apikey'],
   ['xai', 'xAI(Grok)', 'https://console.x.ai/team/default/api-keys'],
+  ['opencode-go', 'OpenCode Go', 'https://opencode.ai/console'],
 ] as const)('%s：API Key 下面的链接打开它的 Key 页面', async (provider, name, url) => {
   const invoke = vi.fn<(channel: string, ...args: unknown[]) => Promise<unknown>>(async () => ({ success: true }))
   win.aiNovelAPI = { invoke, on: () => () => undefined }

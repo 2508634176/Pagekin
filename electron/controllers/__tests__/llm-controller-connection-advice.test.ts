@@ -36,6 +36,7 @@ const ADDRESS_NOT_FOUND = 'Base URL 不对。多数以 /v1 结尾，请照文档
 const RATE_LIMITED = '请求太频繁或额度用完，请等一分钟再试，或查看额度。'
 const WEB_PAGE = '这个 Base URL 打开的是网页，请照服务商的文档填写。'
 const EMPTY_REPLY = '模型没有回复，请换一个模型。'
+const NOT_ENABLED = '订阅已到期，或服务商控制台没放行这个模型，请到控制台处理。'
 const PROVIDER_ERROR = '服务商报错，请检查各栏，填对了就过几分钟再试。'
 
 const profile = (protocol: ModelProtocol, changes: Partial<ModelProfile> = {}): ModelProfile => ({
@@ -115,10 +116,59 @@ describe('连接测试失败时按原因说明（#1250 F1）', () => {
     ['403 说没有模型访问权限，仍是 Key', 403, '{"message":"没有模型访问权限"}', KEY_REJECTED],
     ['400 说模型服务的账号不存在，不算模型名', 400, '{"message":"模型服务账号不存在"}', PROVIDER_ERROR],
     ['400 说没有余额调用模型，算余额', 400, '{"message":"账户没有余额，不能调用模型"}', NO_BALANCE],
+    ['OpenCode Go 的 Key 不对', 401, '{"error":{"type":"authentication_error","message":"Invalid credential"}}', KEY_REJECTED],
+    ['OpenCode Go 订阅到期', 403, '{"error":{"type":"permission_error","message":"Your OpenCode Go subscription has ended. Get it back at https://opencode.ai/console/org_fixture/go"},"metadata":{"workspace":"org_fixture","reason":"ended","product":"go"}}', NOT_ENABLED],
+    ['OpenCode Go 没订阅', 403, '{"type":"error","error":{"type":"EntitlementError","message":"OpenCode Go subscription required."}}', NOT_ENABLED],
+    ['OpenCode Go 要求有效订阅', 403, '{"error":{"type":"permission_error","message":"An active OpenCode Go subscription is required to use OpenCode Go models."}}', NOT_ENABLED],
+    ['OpenCode Go 没开放模型所在地区（按公开 issue 重构）', 403, '{"error":{"type":"permission_error","message":"This Go model requires Global regions."}}', NOT_ENABLED],
+    ['OpenCode Go 额度用完', 429, '{"type":"error","error":{"type":"GoUsageLimitError","message":"Go usage limit exceeded"},"metadata":{"limitName":"5 hour"}}', RATE_LIMITED],
+    ['OpenCode Go 里没有这个模型', 400, '{"error":{"type":"server_error","message":"Model no-such-model isn\'t included in OpenCode Go. See the models it includes at https://opencode.ai/console/org_fixture/go"}}', MODEL_NOT_FOUND],
     ['400 说别的东西 does not exist', 400, '{"message":"Project does not exist"}', PROVIDER_ERROR],
   ])('%s', async (_label, status, body, expected) => {
     respondWith(status, body)
     expect((await testConnection(profile('openai'))).shown).toBe(expected)
+  })
+})
+
+describe('429 先按频率说，不看回复里还提了什么', () => {
+  it.each<[string, number, string, string]>([
+    ['订阅到期', 403, 'Your subscription has ended.', NOT_ENABLED],
+    ['要求订阅', 403, 'A subscription is required for higher limits.', NOT_ENABLED],
+    ['没放行地区', 403, 'This Go model requires Global regions.', NOT_ENABLED],
+    ['模型不在套餐里', 400, "Model writer isn't included in your burst tier.", MODEL_NOT_FOUND],
+    ['模型 not found', 400, 'model_not_found', MODEL_NOT_FOUND],
+    ['模型 does not exist', 400, 'The model `writer` does not exist', MODEL_NOT_FOUND],
+    ['模型不存在', 400, '模型 writer 不存在', MODEL_NOT_FOUND],
+    ['没有找到模型', 400, '没有找到名为 writer 的模型', MODEL_NOT_FOUND],
+    ['网页', 400, PAGE, WEB_PAGE],
+    ['quota', 400, 'Quota exceeded', NO_BALANCE],
+    ['只提到模型', 404, 'Unknown model', MODEL_NOT_FOUND],
+  ])('%s：平时命中自己的说明，429 时仍是请求太频繁', async (_label, status, reply, usual) => {
+    respondWith(status, reply)
+    expect((await testConnection(profile('openai'))).shown).toBe(usual)
+    respondWith(429, reply)
+    expect((await testConnection(profile('openai'))).shown).toBe(RATE_LIMITED)
+  })
+
+  it.each(['insufficient_quota', 'Your balance is too low', '余额不足'])('429 说 %s，仍是余额不足', async reply => {
+    respondWith(429, reply)
+    expect((await testConnection(profile('openai'))).shown).toBe(NO_BALANCE)
+  })
+})
+
+describe('检索模型的连接测试', () => {
+  it.each<[string, number, string, string]>([
+    ['Key 不对', 401, '{"error":{"message":"Invalid credential"}}', KEY_REJECTED],
+    ['余额不足', 402, '{"error":{"message":"Payment required"}}', NO_BALANCE],
+    ['订阅到期', 403, '{"error":{"message":"Your OpenCode Go subscription has ended."}}', NOT_ENABLED],
+    ['没有这个模型', 404, '{"message":"The model `embed` does not exist"}', MODEL_NOT_FOUND],
+    ['太频繁', 429, '', RATE_LIMITED],
+    ['说不清原因', 500, '', '检索模型报错（HTTP 500），请检查各栏或过几分钟再试。'],
+  ])('%s：说明和写作模型一致', async (_label, status, body, expected) => {
+    respondWith(status, body)
+    const { raw, shown } = await testConnection(profile('openai', { purposes: ['embedding'] }))
+    expect(shown).toBe(expected)
+    expect((raw as unknown as { failure: WireFailure }).failure.note?.params).toEqual({ status })
   })
 })
 

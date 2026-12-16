@@ -5,6 +5,7 @@ import type {
   ModelDiscoveryResult,
 } from '../../src/shared/ipc-channels'
 import { geminiModelsUrl } from '../llm/gemini-endpoint'
+import { isOpencodeGoBaseUrl } from '../llm/opencode-go'
 import { isLocalModelEndpoint } from '../../src/shared/provider-presets'
 import { modelProtocolTraits, responsesApiUrl } from '../../src/shared/model-protocols'
 import { proxyFailureCode } from '../network-proxy'
@@ -151,7 +152,7 @@ function classifyHttpFailure(status: number): ModelDiscoveryResult {
   return { success: false, reason: 'unsupported' }
 }
 
-function parseOpenAIModels(payload: unknown, credential: string): DiscoveredModel[] | null {
+function parseOpenAIModels(payload: unknown, credential: string, onlyType?: string): { models: DiscoveredModel[], listed: number } | null {
   if (!payload || typeof payload !== 'object' || !Array.isArray((payload as { data?: unknown }).data)) {
     return null
   }
@@ -170,20 +171,24 @@ function parseOpenAIModels(payload: unknown, credential: string): DiscoveredMode
     if (seenValues.has(id)) continue
     seenValues.add(id)
     const raw = item as Record<string, unknown>
+    if (onlyType !== undefined && raw.type !== undefined && raw.type !== onlyType) continue
     const flags = raw.capabilities && typeof raw.capabilities === 'object'
       ? raw.capabilities as Record<string, unknown> : {}
     const capabilities: NonNullable<DiscoveredModel['capabilities']> = {}
-    const context = windowTokens(raw.context_window ?? raw.context_length)
+    const limit = raw.limit && typeof raw.limit === 'object' ? raw.limit as Record<string, unknown> : {}
+    const context = windowTokens(raw.context_window ?? raw.context_length ?? limit.context)
     if (context !== undefined) capabilities.contextWindowTokens = context
-    const output = raw.max_output_tokens
-    if (typeof output === 'number' && Number.isSafeInteger(output) && output > 0) capabilities.maxOutputTokens = output
-    for (const key of ['reasoning', 'structuredOutput', 'usage'] as const) {
+    const output = windowTokens(raw.max_output_tokens ?? limit.output)
+    if (output !== undefined) capabilities.maxOutputTokens = output
+    for (const key of ['reasoning', 'structuredOutput', 'usage', 'temperature'] as const) {
       if (typeof flags[key] === 'boolean') capabilities[key] = flags[key]
     }
     models.push({ id, name, value: id, ...(Object.keys(capabilities).length ? { capabilities } : {}) })
   }
-  return models
+  return { models, listed: seenValues.size }
 }
+
+const OPENCODE_GO_TYPES: Record<DiscoveryPurpose, string> = { generation: 'chat', embedding: 'embedding' }
 
 const GEMINI_NON_WRITING_MODEL = /(?:^|[-_.])(?:tts|image|live|transcribe|audio|lyria|nano-banana|computer-use|deep-research|antigravity|robotics)(?:$|[-_.])/iu
 const OPENAI_COMPATIBLE_EMBEDDING_MODEL = /embed|bge/iu
@@ -379,9 +384,11 @@ export class ModelDiscoveryService {
           ? { success: false, reason: 'network' }
           : { success: false, reason: 'invalid_response' }
       }
-      const models = parseOpenAIModels(payload, model.apiKey)
-      if (!models) return { success: false, reason: 'invalid_response' }
-      if (models.length === 0) return { success: false, reason: 'no_models' }
+      const parsed = parseOpenAIModels(payload, model.apiKey, isOpencodeGoBaseUrl(model.baseUrl) ? OPENCODE_GO_TYPES[purpose] : undefined)
+      if (!parsed) return { success: false, reason: 'invalid_response' }
+      if (parsed.listed === 0) return { success: false, reason: 'no_models' }
+      if (parsed.models.length === 0) return { success: false, reason: 'no_suitable_models' }
+      const { models } = parsed
       const fitsPurpose = model.purposes?.includes('rerank') ? OPENAI_COMPATIBLE_RERANK_MODEL
         : purpose === 'embedding' ? OPENAI_COMPATIBLE_EMBEDDING_MODEL : null
       if (!fitsPurpose) return { success: true, models }

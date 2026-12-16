@@ -8,7 +8,7 @@ import {
 } from '../utils/config-utils'
 import { normalizeModelProfiles, type StoredModelProfile } from '../utils/model-profiles'
 import type { ConnectionTestRequest, GlobalConfig, LLMRequest, LLMResponse, LocalContextWindowRequest, ModelDiscoveryRequest, ModelProfile } from '../../src/shared/ipc-channels'
-import { IPC_HANDLER_FAILED, registeredErrorCode, wireNote } from '../../src/i18n/app-errors'
+import { failureKey, IPC_HANDLER_FAILED, registeredErrorCode, wireNote } from '../../src/i18n/app-errors'
 import type { MessageKey } from '../../src/i18n/messages/en-US'
 import { authorOwned, failureCode, type FailureCode, type WireFailure, type WireNote } from '../../src/shared/failure'
 import { isReasoningMapping, reasoningAdapterFitsProtocol } from '../../src/shared/reasoning-types'
@@ -22,6 +22,7 @@ import { assignStageModel, availableGenerationModelId, isModelStage, parseStageM
 import type { RerankFailure } from '../../src/shared/knowledge-ranking'
 import { RerankError, requestOrder } from '../rerank'
 import { LLMFactory } from '../llm/llm-factory'
+import type { EmbeddingRefusal } from '../services/embedding-response-error'
 import { connectionAdvice } from '../llm/connection-advice'
 import { shownRequestUrl } from '../llm/provider-http-failure'
 import { resolveGenerationParameters } from '../llm/generation-parameter-policy'
@@ -128,8 +129,11 @@ function rememberContextWindow(snapshot: ModelProfile, windowTokens: number): vo
 }
 
 function connectionTestFailure(failure: unknown) {
-  const detail = failure as { code?: unknown; status?: unknown; suggestedBaseUrl?: unknown } | null
-  if (detail?.code === 'EMBEDDING_REQUEST_FAILED') return testFailure(wireNote('error.connectionTestEmbeddingHttp', { status: Number(detail.status) }))
+  const detail = failure as { code?: unknown; status?: unknown; refusal?: EmbeddingRefusal; suggestedBaseUrl?: unknown } | null
+  if (detail?.code === 'EMBEDDING_REQUEST_FAILED') {
+    const refused = detail.refusal && failureKey({ code: detail.refusal })
+    return testFailure(wireNote(refused ?? 'error.connectionTestEmbeddingHttp', { status: Number(detail.status) }))
+  }
   if (detail?.code === 'EMBEDDING_OLLAMA_NATIVE_URL' && typeof detail.suggestedBaseUrl === 'string') {
     return testFailure(wireNote('error.connectionTestOllamaNativeUrl', { baseUrl: authorOwned(detail.suggestedBaseUrl) }))
   }

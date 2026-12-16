@@ -7,6 +7,7 @@ export const MODEL_PROVIDER_RESOURCE_URLS = {
   'bigmodel-keys': 'https://bigmodel.cn/usercenter/proj-mgmt/apikeys',
   'openai-keys': 'https://platform.openai.com/api-keys',
   'gemini-keys': 'https://aistudio.google.com/apikey',
+  'opencode-go-keys': 'https://opencode.ai/console',
   'xai-keys': 'https://console.x.ai/team/default/api-keys',
 } as const
 
