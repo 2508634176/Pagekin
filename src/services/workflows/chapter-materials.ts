@@ -195,10 +195,10 @@ function materialAllowance(admission: MaterialAdmission, candidates: readonly Ma
   nonMaterialUnits: number): { rule: OptionalMaterialRule; budget?: MaterialBudget } {
   if (admission.kind === 'frozen') return { rule: { kind: 'frozen', contentHashes: new Set(admission.optionalContentHashes) } }
   const maxUnits = Math.max(0, admission.budget.inputTokens * MATERIAL_BYTES_PER_TOKEN - nonMaterialUnits)
-  const requiredUnits = candidates.filter(item => item.required)
+  const requiredUnits = () => candidates.filter(item => item.required)
     .reduce((sum, item) => sum + new TextEncoder().encode(item.text).length * (item.renderedCopies ?? 1), 0)
   const budget = admission.kind === 'fresh' && candidates.some(item => item.tier === 'author-knowledge')
-    ? { ...admission.budget, authorKnowledgeUnits: authorKnowledgeUnits(maxUnits - requiredUnits) }
+    ? { ...admission.budget, authorKnowledgeUnits: authorKnowledgeUnits(maxUnits - requiredUnits()) }
     : admission.budget
   return { rule: { kind: 'ceiling', maxUnits, authorKnowledgeUnits: budget.authorKnowledgeUnits }, budget }
 }

@@ -174,12 +174,27 @@ describe('创作资料的保留份额', () => {
     expect(result.decision).toEqual((await assembleChapterMaterials({ ...history, ...withBudget(TIGHT) })).decision)
   })
 
-  it('窗口够大时，选进的材料和没有份额时一样', async () => {
+  it('窗口够大时，选进的材料和提示词都和没有份额时一样，恢复后也一样', async () => {
     const roomy = budget(128_000)
     const result = await assembleChapterMaterials({ ...CROWDED, ...fresh(roomy) })
+    const plain = await assembleChapterMaterials({ ...CROWDED, ...withBudget(roomy) })
+    const resumed = await assembleChapterMaterials({ ...CROWDED, ...withBudget(result.decision.budget!) })
 
-    expect(result.decision.included).toEqual((await assembleChapterMaterials({ ...CROWDED, ...withBudget(roomy) })).decision.included)
+    expect(result.selection.included).toEqual(plain.selection.included)
+    expect(result.text).toBe(plain.text)
+    expect(resumed.text).toBe(result.text)
     expect(result.decision.omitted).toEqual([])
+  })
+
+  it('第一名放不进份额、第二名放得进时，提示词里第一名仍在前面', async () => {
+    const share = bytes(passages[1]!.rendered)
+    const longer = { ...passages[0]!, text: cjk(900, 710), rendered: `[1] (设定1.md, 相关度 50%)\n${cjk(900, 710)}` }
+    const references = [CROWDED.references[0]!, longer, passages[1]!]
+    const result = await assembleChapterMaterials({ ...CROWDED, references,
+      ...withBudget({ ...budget(128_000), authorKnowledgeUnits: share }) })
+
+    expect(result.text).toContain('[1] (设定1.md')
+    expect(result.text.indexOf('[1] (设定1.md')).toBeLessThan(result.text.indexOf('[2] (设定2.md'))
   })
 
   it('必需材料已经超过窗口时照常发出，创作资料不放，也不报错', async () => {

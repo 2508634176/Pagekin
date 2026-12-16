@@ -163,7 +163,7 @@ export function selectChapterSources(input: SourceSelectionInput): SourceSelecti
     return compareCandidate(left, right)
   })
   const inOrder = input.optionalMaterial?.kind === 'frozen' ? relevanceFirst : keepKnowledgeRank(relevanceFirst)
-  const included: SelectedMaterial[] = []
+  const placed = new Map<MaterialCandidate, SelectedMaterial[]>()
   const coveredContent = new Set<string>()
   let remaining = input.capacity.maxInputUnits
   let repeatedUnits = 0
@@ -195,10 +195,8 @@ export function selectChapterSources(input: SourceSelectionInput): SourceSelecti
     }
     remaining -= cost
     repeatedUnits += repeatedCost
-    for (const piece of blocks) {
-      included.push({ ref: candidate.ref, category: candidate.category, text: piece.text,
-        required: candidate.required, reason: piece.reason })
-    }
+    placed.set(candidate, blocks.map(piece => ({ ref: candidate.ref, category: candidate.category, text: piece.text,
+      required: candidate.required, reason: piece.reason })))
     coveredContent.add(candidate.ref.contentHash)
     return true
   }
@@ -207,15 +205,17 @@ export function selectChapterSources(input: SourceSelectionInput): SourceSelecti
   if (reserved !== undefined) {
     for (const candidate of inOrder) if (candidate.required || candidate.tier === 'selected-draft') place(candidate)
     for (const candidate of inOrder) {
+      if (candidate.required || candidate.tier !== 'author-knowledge') continue
       const units = unitOf(candidate.text) * (candidate.renderedCopies ?? 1)
-      if (candidate.required || candidate.tier !== 'author-knowledge' || units > reserved) continue
-      if (place(candidate)) reserved -= units
+      if (units <= reserved && place(candidate)) reserved -= units
     }
   }
   for (const candidate of inOrder) if (!settled.has(candidate)) place(candidate)
 
   const coverage = coverageOf(requiredContent, coveredContent)
-  if (coverage.complete) return { decision: 'ready', included, omissions, coverage }
+  if (coverage.complete) {
+    return { decision: 'ready', included: inOrder.flatMap(candidate => placed.get(candidate) ?? []), omissions, coverage }
+  }
 
   const blocking = ordered.find(item => item.required && !coveredContent.has(item.ref.contentHash))!
   const reason = reasonByCandidate.get(blocking) ?? 'budget'
