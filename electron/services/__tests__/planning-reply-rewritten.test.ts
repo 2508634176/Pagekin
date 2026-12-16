@@ -75,7 +75,7 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
     const events = [{ choices: [{ delta: { content: text } }] }, { choices: [{ delta: {}, finish_reason: finishReason }] }]
     return new Response([...events.map(event => JSON.stringify(event)), '[DONE]'].map(data => `data: ${data}\n\n`).join(''))
   }))
-  let partial: unknown = {}
+  let partial: unknown = {}, synopsisSaveFails = false
   const invoke = async (channel: string, ...args: unknown[]): Promise<unknown> => {
     const input = args[0] as never
     switch (channel) {
@@ -88,6 +88,7 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
       case 'db:project-core-commit-generated': ProjectCoreRepository.update((args[0] as { data: object }).data, db); return { success: true }
       case 'db:project-core-synopsis-commit': {
         const request = args[0] as never as { synopsis: string; expected: never; generationRunHandle: never }
+        if (synopsisSaveFails) return { success: false, error: '磁盘写不进去' }
         owner.assertSynopsisCommit(request.generationRunHandle, request.synopsis, request.expected)
         ProjectCoreRepository.commitSynopsis(request, db)
         return { success: true }
@@ -117,7 +118,7 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
     return { context, callbacks, failure, replaced: callbacks.setReplacedReplies.mock.lastCall?.[0] as string[] | undefined }
   }
   const snapshot = { expectedProjectPath: root, novelConfig }
-  return { run, snapshot, get owner() { return owner }, core: () => ProjectCoreRepository.get(db)!, partial: () => partial as Record<string, unknown>,
+  return { run, snapshot, failSynopsisSave: (fails: boolean) => { synopsisSaveFails = fails }, get owner() { return owner }, core: () => ProjectCoreRepository.get(db)!, partial: () => partial as Record<string, unknown>,
     artifacts: () => (db.prepare('SELECT artifact_json FROM generation_artifacts ORDER BY rowid').pluck().all() as string[]).map(json => JSON.parse(json) as { text: string; finalStart?: number }),
     restart: () => { owner.suspendForProjectClose(); epoch = 'epoch-2'; owner = open(); openProject() } }
 }
@@ -187,6 +188,21 @@ describe('设定、架构、文风：模型在一次回复里自己重写了一�
     expect(resumed.failure).toBeUndefined()
     expect(p.core().worldbuilding).toBe(`# 世界观\n\n${LONG}\n\n${next}`)
     expect(resumed.replaced).toEqual([FIRST.trim()])
+  })
+
+  it('大纲各章都写完，保存时失败：重开后接着保存，不再请求，换掉的那一遍仍列出', async () => {
+    const p = project({ premise: PREMISE, worldbuilding: LONG })
+    p.failSynopsisSave(true)
+    const first = await p.run(new GeneratePlotArchitectureCommand(['synopsis'], p.snapshot), MARKED_OUTLINE)
+    expect(first.failure).toBeDefined()
+    expect(p.core().synopsis).not.toContain(OUTLINE.trim())
+    p.failSynopsisSave(false)
+    p.restart()
+    const resumed = await p.run(new GeneratePlotArchitectureCommand(['synopsis'], p.snapshot, undefined, { resumeSynopsis: true, resumeHandle: first.context.mainGenerationRunHandle }))
+    expect(resumed.failure).toBeUndefined()
+    expect(p.artifacts()).toHaveLength(1)
+    expect(p.core().synopsis).toContain(OUTLINE.trim())
+    expect(resumed.replaced).toEqual([OUTLINE_FIRST.trim()])
   })
 
   it('故事前提没写完就停了：不存，也不说用了重写后的文字', async () => {

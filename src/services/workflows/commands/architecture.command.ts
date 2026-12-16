@@ -2088,6 +2088,7 @@ export class GeneratePlotArchitectureCommand extends BaseWorkflowCommand<string>
     }
     let outline = initial
     this.replacedReplies = outline.composition?.replacedReplies ?? []
+    callbacks.setReplacedReplies?.(this.replacedReplies)
     if (outline.cursor.kind === 'stopped' && outline.cursor.reason === 'source-invalid') throw stopped(outline.cursor)
     await saveNavigation(outline)
     publishProgress(outline)
