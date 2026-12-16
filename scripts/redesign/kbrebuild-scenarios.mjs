@@ -76,7 +76,12 @@ async function openIndex(page, copy) {
 async function layouts({ app, page, shoot }, name) {
   const measured = {}
   const { projectPath } = await uiSession(app)
-  const report = update => app.evaluate(({ BrowserWindow }, value) => BrowserWindow.getAllWindows()[0].webContents.send('kb:rebuild-progress', value), { projectPath, ...update })
+  const report = update => app.evaluate(({ BrowserWindow, ipcMain }, value) => {
+    const channel = 'kb:get-vector-rebuild-status'
+    const status = globalThis.rebuildStatus ??= ipcMain._invokeHandlers.get(channel)
+    ipcMain._invokeHandlers.set(channel, value.ended ? status : async (...args) => ({ ...await status(...args), rebuilding: value }))
+    BrowserWindow.getAllWindows()[0].webContents.send('kb:rebuild-progress', value)
+  }, { projectPath, ...update })
   await report({ done: 12_345, total: 26_200, waiting: true })
   await capsule(page).waitFor({ state: 'visible' })
   await shoot(`${name}-1440`)

@@ -31,14 +31,17 @@ let root: Root
 let host: HTMLDivElement
 let report: (update: KnowledgeRebuildUpdate) => void
 let stopped: unknown[]
-let status: unknown
+let status: Record<string, unknown>
 let finish: (result: unknown) => void
 let unfollow: () => void
 
 const say = (interfaceLocale: InterfaceLocale) => useLocaleStore.setState({ interfaceLocale, locale: copyLocale(interfaceLocale) })
 const section = () => host.querySelector('.stage-set-rows')!
 const button = (name: string) => [...section().querySelectorAll('button')].find(item => item.textContent === name)
-const reported = (update: KnowledgeRebuildUpdate) => act(async () => report(update))
+const reported = (update: KnowledgeRebuildUpdate) => act(async () => {
+  status = { ...status, rebuilding: 'ended' in update ? undefined : update }
+  report(update)
+})
 
 beforeEach(() => {
   stopped = []
