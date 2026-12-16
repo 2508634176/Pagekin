@@ -37,6 +37,7 @@ import type { KnowledgeUse } from '../../../src/shared/knowledge-use'
 import { useProjectStore } from '../../../src/stores/project-store'
 import type { StepCallbacks, WorkflowContext } from '../../../src/stores/workflow-store'
 import { shown } from '../../../src/i18n/__tests__/shown-locale'
+import { displayedErrorMessage } from '../../../src/i18n/app-errors'
 
 const CHAPTER = 3
 const prose = (light: string) => Array.from({ length: 12 }, (_, index) => `林岚登上北塔第${index + 1}层，${light}照亮石阶，她记下墙上第${index + 1}道刻痕，又继续往上走。`).join('\n\n')
@@ -230,16 +231,19 @@ describe.each(OPERATIONS)('%s 会查作者的创作资料（#1312）', operation
   const commit = operation === 'review-chapter' ? 'review-revision:commit-review' : 'review-revision:commit-revision'
   const stopBeforeSaving = () => stopAt(operation, commit, [operation === 'review-chapter' ? REPORT : REVISED])
 
-  it('途中删掉被用到的资料，不保存结果', async () => {
-    const documentId = await importMaterial(FERRY)
-    await stopBeforeSaving()
-    reopenApp()
-    const before = savedCount()
-    await (await knowledgeBaseLoader.load()).removeDocument(documentId, session.projectPath)
+  it.each([['还没绑材料收据', 'generation:bind-material-decision'], ['绑了收据还没发出', 'generation:execute'], ['写完还没保存', commit]])(
+    '%s就停下，途中删掉被用到的资料，点继续时作者看到资料有变动，不保存结果', async (_kind, channel) => {
+      const documentId = await importMaterial(FERRY)
+      await stopAt(operation, channel, [operation === 'review-chapter' ? REPORT : REVISED])
+      reopenApp()
+      const before = savedCount()
+      await (await knowledgeBaseLoader.load()).removeDocument(documentId, session.projectPath)
 
-    await expect(resume()).rejects.toThrow(/知识库资料有变动|GENERATION_KNOWLEDGE_SOURCE_STALE/u)
-    expect(savedCount()).toBe(before)
-  })
+      const error = await resume().then(() => undefined, (caught: unknown) => caught)
+      expect(displayedErrorMessage(shown('zh-CN'), error)).toBe('没有保存，知识库资料有变动。请重新生成。')
+      expect(requests).toHaveLength(0)
+      expect(savedCount()).toBe(before)
+    })
 
   it('写完还没保存就停下，重开后直接保存，保存前侧页已说明用了哪份', async () => {
     await importMaterial(FERRY)
