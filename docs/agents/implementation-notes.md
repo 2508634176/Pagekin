@@ -279,6 +279,9 @@
 - `missingFileHelper`：只看文件在不在，每次询问都重查。只在打包好的 Windows 和 macOS 版里查，开发版和 Linux 版不查。安全文件层也是每次调用才找助手，文件恢复后不用重启。
 - `electron/repositories/generation-run-repository.ts` 的 `plotOutlineFrom`：来源无效时 `confirmedPrefix` 留空，照样读出进度，不让整次读取失败。
 - `electron/services/ipc-slow-call-log.ts`：日志写不出去，也不能改变这次 IPC 的结果。
+- `electron/services/portable-project-archive.ts` 的 `sameFile`（#1332）：判断文件有没有被改过，只比 dev、ino、大小和 mtime，不比 ctime。
+  - 导出和云端下载都先写临时名，再建硬链接到正式名，然后删临时名。别的程序这时还开着临时名，Windows 要等它关掉才移除这个名字，并更新 ctime。内容没变，比 ctime 就会误报「存档被改动」。
+  - 大小不变、mtime 又被改回的改写由哈希发现：打包时逐个文件比 SHA-256，恢复时比每个条目和整份存档。
 - `electron/services/webdav-backup-service.ts` 删临时文件失败时不抛：在 `finally` 里抛会盖掉原来的报错。
 - `electron/security/windows-safe-file-system.cs` 的 `Main` 里写回失败时的空 `catch (Exception)`：父进程先关了 stdout，写不回去。父进程自己会报告缺少响应，这里再报就是重复。
 - `electron/vector-store.ts` 的 `staleCopyDocuments`（#1307）：每次检索都要判断查到的资料里，原文副本和索引是否对得上。
