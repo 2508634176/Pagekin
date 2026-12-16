@@ -58,7 +58,7 @@
 - `looksLikeReasoning`：缺开标签只在前缀自证是推理、或后接结构化输出时才当隐藏推理，否则保留正文只删畸形标签（原文：A missing opening tag is only safe to treat as hidden reasoning when its prefix identifies itself as reasoning, or when it precedes structured output. Otherwise retain ordinary prose and remove only the malformed tag.）
 - `seen`：已有 v1 收据恢复时必须保持原投影与哈希（原文：Existing v1 receipts must retain their exact projection and hash on recovery.）
 - `composeDraftVisibleContinuation`：独立原始可见产物的纯投影，来源产物不变（原文：Pure projection of independent raw-visible artifacts; source artifacts stay unchanged.）
-- `splitDraftReply`（#1327）：一次回复里哪些文字算定稿，只在这里决定，写章、修稿、设定字段、架构、大纲、文风分析和短细纲都一样。主进程合稿、渲染端合稿、流式预览都调它，否则两边哈希对不上；恢复卡里能勾选续接的片段也用它，不能勾选的显示原文全文。来历与取值见 `docs/agents/implementation-notes.md`「模型在一次回复里自己重写」。
+- `splitDraftReply`（#1327）：一次回复里哪些文字算定稿，只在这里决定，写章、修稿、设定字段、架构、大纲、文风分析和短细纲都一样。主进程合稿、渲染端合稿、流式预览都调它，否则两边哈希对不上；恢复卡里能勾选续接的片段也用它，不能勾选的显示原文全文。不为旧版加兼容：带起点、写到一半的大纲，v1.5.6 的恢复列表里没有，升回新版能接着写；设定、大纲和已存草稿在旧版照常读。来历与取值见 `docs/agents/implementation-notes.md`「模型在一次回复里自己重写」。
 
 ### `src/shared/editor-inline-generation.ts`
 
