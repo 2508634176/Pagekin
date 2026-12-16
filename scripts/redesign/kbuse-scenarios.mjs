@@ -9,7 +9,7 @@ import { trackOpenedSession, uiSession } from './opened-session.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
-import { seedBook, writeChapter } from './real-scenarios.mjs'
+import { EDITOR_CONTEXT_BOOK, seedBook, seedEvalBook, writeChapter } from './real-scenarios.mjs'
 import { firstLine, seedStageSample, untilGateHolds } from './scenarios.mjs'
 import { countUnits, STAGE_SAMPLE, stageChapterTitle } from './stage-sample.mjs'
 
@@ -38,6 +38,8 @@ const MEANINGS = [/暗号|口令/u, /集市|铺子/u, /灯塔|沉船/u]
 const crowdText = chapter => `林岚在灯塔里翻看父亲的旧日志，沉船当晚码头有人点灯。第${chapter}次退潮时她沿北岸礁石搜寻，守塔人与她争执后结伴而行。`
 const textOf = chat => chat.messages.map(message => typeof message.content === 'string' ? message.content : JSON.stringify(message.content)).join('\n')
 
+export { BELL, CULTIVATION, crowdText, FERRY, finishWriting, measure, seed, SHORT_EVENTS, startWriting, STREETS, UNRELATED }
+
 function answerEmbeddingsByMeaning(fake) {
   const answer = async (request, response) => {
     const { input } = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString('utf8'))
@@ -63,12 +65,12 @@ async function importFinalizedChapter({ page, invoke }, number, session) {
   assert.equal((await invoke(page, 'db:finalization-link-knowledge-document', id, imported.docId, session.projectPath, session)).success, true)
 }
 
-const seed = ({ chapter, keyEvents, materials, embedding = false, prepare }) => context => seedStageSample(context, { landOnChapter3: false, totalChapters: 12,
+const seed = ({ chapter, keyEvents, materials, embedding = false, chapterText = crowdText, prepare }) => context => seedStageSample(context, { landOnChapter3: false, totalChapters: 12,
   beforeReload: async ({ page, invoke, path: projectPath, session }) => {
     await trackOpenedSession(context.app)
     const later = Array.from({ length: chapter - 3 }, (_, index) => index + 3)
     const finalized = await invoke(page, 'db:draft-import-finalized-batch', { operationId: randomUUID(), chapters: later.map(number => {
-      const content = STAGE_SAMPLE.drafts[number]?.text ?? crowdText(number)
+      const content = (chapterText === crowdText ? STAGE_SAMPLE.drafts[number]?.text : undefined) ?? chapterText(number)
       return { chapterNumber: number, title: stageChapterTitle(number), content, wordCount: countUnits(content) }
     }) }, projectPath, session)
     assert.equal(finalized.success, true, finalized.failure?.code)
@@ -85,7 +87,7 @@ const seed = ({ chapter, keyEvents, materials, embedding = false, prepare }) => 
       const rebuilt = await invoke(page, 'kb:backfill-vectors', projectPath, session)
       assert.equal(rebuilt.success, true, rebuilt.error)
     }
-    prepare?.(projectPath)
+    await prepare?.(projectPath, context, session)
   } })
 
 async function startWriting({ page }, chapter) {
@@ -136,7 +138,116 @@ const realCell = (name, materials, keyEvents) => ({ real: true, setup: context =
   return { ...written, leaked: UNRELATED.flatMap(([, marks]) => marks).filter(mark => content.includes(mark)), usedBell: /白鹭号|船钉/u.test(content), content }
 } })
 
+const smallWindow = tokens => ({ capabilities: { contextWindowTokens: tokens, maxOutputTokens: 4096, reasoning: false, structuredOutput: true, usage: true },
+  capabilitySources: { contextWindowTokens: 'manual', maxOutputTokens: 'manual', reasoning: 'preset', structuredOutput: 'preset', usage: 'preset' } })
+
+async function recordContinuity(projectPath, evidenceByChapter) {
+  const { DatabaseSync } = await import('node:sqlite')
+  const db = new DatabaseSync(path.join(projectPath, '.ai-novel', 'project.db'))
+  try {
+    const insert = db.prepare(`INSERT INTO summary_snapshots_all (draft_id, chapter_number, chapter_notes, continuity_facts, source_finalization_id, source_content_hash, projection_generation)
+      SELECT d.id, d.chapter_number, ?, ?, o.finalization_id, o.content_hash, m.generation
+      FROM drafts d JOIN finalization_outbox o ON o.draft_id = d.id JOIN continuity_projection_meta m ON m.id = 'main' WHERE d.chapter_number = ? AND d.status = 'finalized'`)
+    for (const [chapter, evidence] of evidenceByChapter) {
+      const facts = [{ category: 'character-state', entities: ['林岚'], statement: evidence, sourceChapter: chapter, evidence }]
+      assert.equal(insert.run(evidence, JSON.stringify(facts), chapter).changes, 1, `第 ${chapter} 章写进了定稿要点`)
+    }
+  } finally { db.close() }
+}
+
+async function captureSelections(app) {
+  await app.evaluate(({ ipcMain }) => {
+    const original = ipcMain._invokeHandlers.get('generation:begin')
+    globalThis.__kbuseDecisions = []
+    ipcMain._invokeHandlers.set('generation:begin', async (event, request, ...rest) => {
+      if (request.materialDecision) globalThis.__kbuseDecisions.push(request.materialDecision)
+      return original(event, request, ...rest)
+    })
+  })
+}
+
+async function selectionOf({ app, page, invoke }) {
+  const decision = (await app.evaluate(() => globalThis.__kbuseDecisions)).at(-1)
+  assert.ok(decision, '写章时记下了材料收据')
+  const session = await uiSession(app)
+  const documents = new Map((await invoke(page, 'kb:list-documents', session.projectPath, session)).map(document => [document.id, document.fileName]))
+  const { DatabaseSync } = await import('node:sqlite')
+  const db = new DatabaseSync(path.join(session.projectPath, '.ai-novel', 'project.db'), { readOnly: true })
+  const chapters = new Map(db.prepare('SELECT id, chapter_number AS chapter FROM drafts').all().map(row => [String(row.id), row.chapter]))
+  db.close()
+  const label = ({ sourceId }) => {
+    const [kind, id] = sourceId.split(':')
+    if (kind === 'kb') return `${/^第\d+章/u.test(documents.get(id)) ? '定稿库段' : '创作资料'} ${documents.get(id)}`
+    if (kind === 'finalized') return `定稿取证 第${chapters.get(id)}章`
+    return kind === 'reference' ? '线索' : '作者资料'
+  }
+  return {
+    budget: decision.budget,
+    included: decision.included.map(item => ({ label: label(item), units: item.units, required: item.required })),
+    omitted: decision.omitted.map(item => ({ label: label(item), reason: item.reason })),
+  }
+}
+
+const tightText = chapter => [
+  `第${chapter}天，雾比前一天更低。林岚沿着旧港的石阶往下走，鞋底沾满潮泥，岸边的铺子一间接一间关了门。`,
+  `她在第${chapter}根系缆桩旁停住，桩上的刻痕被新漆盖过，只剩下一道浅浅的凹线，指甲能摸得出来。`,
+  `守塔人说那是第${chapter}次有人来问同一件事。他把灯芯剪短，手指上全是油，眼睛始终没有离开海面。`,
+  '林岚把他的话写进本子，又把那一页撕下来折好，塞进外套里侧的口袋，没有再问。',
+  '夜里潮水退得很远，礁石露出来，像一排没有合上的牙。她站了很久，听见钟声比规定的时辰早了一刻。',
+].join('\n\n')
+const TIGHT_CHAPTER = 9
+const TIGHT_WINDOW = 9500
+const TIGHT_THREADS = ['提前的钟声', '撕掉的名录页', '父亲失踪那晚'].map(title => ({ title, type: '伏笔', targetStartChapter: 3, targetEndChapter: 11,
+  authorIntent: '这条线要慢慢收紧，本章只让林岚离答案近一步，不让任何人物把谜底说出来' }))
+const TIGHT_EVENTS = '守塔人终于提起林岚的父亲也曾问过雾钟的事。'
+
+const tightCell = (name, materials) => ({ model: true, setup: seed({ chapter: TIGHT_CHAPTER, keyEvents: TIGHT_EVENTS, materials, chapterText: tightText,
+  prepare: async (projectPath, { page, invoke }, session) => {
+    for (const thread of TIGHT_THREADS)
+      assert.equal((await invoke(page, 'db:narrative-thread-plan-create', thread, projectPath, session)).success, true)
+    await recordContinuity(projectPath, Array.from({ length: TIGHT_CHAPTER - 3 }, (_, index) => [index + 3, `守塔人说那是第${index + 3}次有人来问同一件事。`]))
+    assert.equal((await invoke(page, 'llm:save-model', { ...FAKE_MODEL, ...smallWindow(TIGHT_WINDOW) })).success, true)
+  } }), run: async context => {
+  await captureSelections(context.app)
+  const before = context.fake.chats.length
+  await startWriting(context, TIGHT_CHAPTER)
+  const measured = measure(await finishWriting(context, before), BELL[0])
+  const selected = await selectionOf(context)
+  await runSheet.openFromPalette(context.page)
+  await context.shoot(name)
+  assert.ok(measured.materialInPrompt, `创作资料进了提示词：${JSON.stringify(measured.passages)}`)
+  assert.ok(selected.included.some(item => item.label === `创作资料 ${BELL[0]}`), `收据记着这一段：${JSON.stringify(selected)}`)
+  assert.ok(selected.omitted.some(item => item.reason === 'budget'), '这档窗口装不下全部材料')
+  return selected
+} })
+
+const BASEMENT = ['旧楼地下室.txt', '港务局旧楼的地下档案室从不上锁，门是被水压住的：涨潮时地下水顶住门板，谁也推不开，只有退潮后半个时辰能推动。门楣上钉着一块白铅牌，刻着「潮退方入」四个字，铅面被人用指甲划过三道。']
+const REAL_TIGHT_EVIDENCE = [[4, '左臂撞上礁石'], [5, '那天下午就响了，早了整整两个钟头。'], [6, '最后一页被人撕掉了。'], [7, '把罗盘扔了出去。'], [8, '进港的海燕号避让不及'], [9, '夜间加巡。'], [10, '你父亲那晚来过塔下。'], [12, '十七，夜九时，旧楼后门。']]
+
+const REAL_TIGHT_WINDOW = 10_700
+
+const realTightCell = name => ({ real: true, requires: { env: { [EDITOR_CONTEXT_BOOK]: '指向本机的夹具书 JSON（batch11 用过 .audit/shutong-sweep/batch11/editor-context/book.json）' } }, setup: async context => {
+  const book = JSON.parse(fs.readFileSync(process.env[EDITOR_CONTEXT_BOOK], 'utf8'))
+  await seedEvalBook(context, book, { withDraft: false, beforeReload: async session => {
+    await importMaterial(context, BASEMENT, session)
+    for (const [material] of UNRELATED) await importMaterial(context, material, session)
+    for (const [chapter, evidence] of REAL_TIGHT_EVIDENCE) assert.ok(book.chapters.find(item => item.n === chapter)?.text.includes(evidence), `第 ${chapter} 章有这句`)
+    await recordContinuity(session.projectPath, REAL_TIGHT_EVIDENCE)
+    await context.installRealModels(undefined, smallWindow(REAL_TIGHT_WINDOW))
+  } })
+}, run: async context => {
+  await captureSelections(context.app)
+  const written = await writeChapter(context, 13, [])
+  const selected = await selectionOf(context)
+  const { content } = await chapterView.savedDraft(context, await uiSession(context.app), 13)
+  await context.shoot(name)
+  return { ...written, selected, leaked: UNRELATED.flatMap(([, marks]) => marks).filter(mark => content.includes(mark)), content }
+} })
+
 export const KBUSE_SCENARIOS = {
+  'kbuse-tight': tightCell('kbuse-tight', [BELL]),
+  'kbuse-tight-whole': tightCell('kbuse-tight-whole', [BELL, ...UNRELATED.map(([material]) => material)]),
+  'real-kbuse-tight': realTightCell('real-kbuse-tight'),
   'real-kbuse-whole': realCell('real-kbuse-whole', [BELL, ...UNRELATED.map(([material]) => material)]),
   'real-kbuse-origin': realCell('real-kbuse-origin', [BELL, ...UNRELATED.map(([material]) => material)], '守塔人带林岚登上钟楼看雾钟的钟舌，说出钟舌是用什么铸成的。'),
   'kbuse-a-short': cell('kbuse-a-short', { chapter: 5, keyEvents: SHORT_EVENTS, materials: [FERRY, CULTIVATION] }),

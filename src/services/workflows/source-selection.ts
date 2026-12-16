@@ -4,6 +4,8 @@ import { mayUseCandidate, sameProjectEpoch } from '../../shared/source-ref'
 export type MaterialCategory = 'author' | 'finalized-history' | 'future-plan' | 'derived-locator' | 'reference'
 export type MaterialProvenance = 'author' | 'finalized' | 'generated' | 'derived' | 'legacy' | 'unknown'
 
+export type OptionalMaterialTier = 'selected-draft' | 'author-knowledge'
+
 export interface MaterialCandidate {
   ref: SourceRef
   category: MaterialCategory
@@ -16,6 +18,7 @@ export interface MaterialCandidate {
   recoveredProse?: readonly string[]
   renderedCopies?: number
   knowledgeRank?: number
+  tier?: OptionalMaterialTier
   candidate?: { source: CandidateSource; admission: CandidateAdmission }
 }
 
@@ -57,7 +60,7 @@ export type SourceSelection =
       omissions: readonly SourceOmission[]; coverage: RequiredCoverage }
 
 export type OptionalMaterialRule =
-  | { kind: 'ceiling'; maxUnits: number }
+  | { kind: 'ceiling'; maxUnits: number; authorKnowledgeUnits?: number }
   | { kind: 'frozen'; contentHashes: ReadonlySet<string> }
 
 export interface SourceSelectionInput {
@@ -90,6 +93,7 @@ function canonicalCandidate(candidate: MaterialCandidate): string {
       draft.source.batchLineage, draft.admission.selectedCurrentDraftId ?? null,
       draft.admission.directPredecessorId ?? null] : null,
     candidate.knowledgeRank ?? null,
+    ...(candidate.tier ? [candidate.tier] : []),
   ])
 }
 
@@ -158,16 +162,18 @@ export function selectChapterSources(input: SourceSelectionInput): SourceSelecti
     }
     return compareCandidate(left, right)
   })
-  const requiredFirst = input.optionalMaterial?.kind === 'frozen' ? relevanceFirst : keepKnowledgeRank(relevanceFirst)
-  const included: SelectedMaterial[] = []
+  const inOrder = input.optionalMaterial?.kind === 'frozen' ? relevanceFirst : keepKnowledgeRank(relevanceFirst)
+  const placed = new Map<MaterialCandidate, SelectedMaterial[]>()
   const coveredContent = new Set<string>()
   let remaining = input.capacity.maxInputUnits
   let repeatedUnits = 0
 
-  for (const candidate of requiredFirst) {
+  const settled = new Set<MaterialCandidate>()
+  const place = (candidate: MaterialCandidate): boolean => {
+    settled.add(candidate)
     if (coveredContent.has(candidate.ref.contentHash)) {
       block(candidate, 'duplicate-content')
-      continue
+      return false
     }
     const blocks = candidate.staleLocator
       ? (candidate.recoveredProse ?? []).map(text => ({ text, reason: 'recovered immutable prose for a stale locator' }))
@@ -176,7 +182,7 @@ export function selectChapterSources(input: SourceSelectionInput): SourceSelecti
     if (blocks.length === 0) {
       if (candidate.staleLocator) markBlock(candidate, 'locator-statement-not-evidence')
       else block(candidate, 'locator-statement-not-evidence')
-      continue
+      return false
     }
     const cost = blocks.reduce((sum, piece) => sum + unitOf(piece.text), 0)
     const rule = candidate.required ? undefined : input.optionalMaterial
@@ -185,19 +191,31 @@ export function selectChapterSources(input: SourceSelectionInput): SourceSelecti
       ? !rule.contentHashes.has(candidate.ref.contentHash)
       : input.capacity.maxInputUnits - remaining + repeatedUnits + cost + repeatedCost > rule.maxUnits)) {
       block(candidate, 'budget')
-      continue
+      return false
     }
     remaining -= cost
     repeatedUnits += repeatedCost
-    for (const piece of blocks) {
-      included.push({ ref: candidate.ref, category: candidate.category, text: piece.text,
-        required: candidate.required, reason: piece.reason })
-    }
+    placed.set(candidate, blocks.map(piece => ({ ref: candidate.ref, category: candidate.category, text: piece.text,
+      required: candidate.required, reason: piece.reason })))
     coveredContent.add(candidate.ref.contentHash)
+    return true
   }
 
+  let reserved = input.optionalMaterial?.kind === 'ceiling' ? input.optionalMaterial.authorKnowledgeUnits : undefined
+  if (reserved !== undefined) {
+    for (const candidate of inOrder) if (candidate.required || candidate.tier === 'selected-draft') place(candidate)
+    for (const candidate of inOrder) {
+      if (candidate.required || candidate.tier !== 'author-knowledge') continue
+      const units = unitOf(candidate.text) * (candidate.renderedCopies ?? 1)
+      if (units <= reserved && place(candidate)) reserved -= units
+    }
+  }
+  for (const candidate of inOrder) if (!settled.has(candidate)) place(candidate)
+
   const coverage = coverageOf(requiredContent, coveredContent)
-  if (coverage.complete) return { decision: 'ready', included, omissions, coverage }
+  if (coverage.complete) {
+    return { decision: 'ready', included: inOrder.flatMap(candidate => placed.get(candidate) ?? []), omissions, coverage }
+  }
 
   const blocking = ordered.find(item => item.required && !coveredContent.has(item.ref.contentHash))!
   const reason = reasonByCandidate.get(blocking) ?? 'budget'

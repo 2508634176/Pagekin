@@ -685,6 +685,8 @@ describe('material decision receipt binding (S10B step 3)', () => {
         ['a budget with an unknown window source', { ...decision(), budget: { ...BUDGET, contextWindowSource: 'guess' } }],
         ['a budget with a negative input', { ...decision(), budget: { ...BUDGET, inputTokens: -1 } }],
         ['a budget carrying an extra field', { ...decision(), budget: { ...BUDGET, baseUrl: 'https://example.com' } }],
+        ['a budget with a negative author-knowledge share', { ...decision(), budget: { ...BUDGET, authorKnowledgeUnits: -1 } }],
+        ['a budget with a fractional author-knowledge share', { ...decision(), budget: { ...BUDGET, authorKnowledgeUnits: 1.5 } }],
         ['a null budget', { ...decision(), budget: null }],
     ])('fails closed on %s', (_name, value) => {
         const f = receiptFixture();
@@ -701,6 +703,12 @@ describe('material decision receipt binding (S10B step 3)', () => {
         const budgeted = f.build();
         expect(decisionOf(budgeted.binding)?.budget).toEqual(BUDGET);
         expect(budgeted.binding.sourceManifest.materialDecisionHash).not.toBe(legacy.binding.sourceManifest.materialDecisionHash);
+    });
+
+    it.each([0, 2_304])('freezes an author-knowledge share of %i units exactly as received', authorKnowledgeUnits => {
+        const f = receiptFixture();
+        f.input.materialDecision = { ...decision(), budget: { ...BUDGET, authorKnowledgeUnits } };
+        expect(decisionOf(f.build().binding)?.budget).toEqual({ ...BUDGET, authorKnowledgeUnits });
     });
 
     it('recomputes the frozen input allowance from the window, reserve and margin', () => {
