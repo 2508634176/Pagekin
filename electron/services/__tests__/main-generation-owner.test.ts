@@ -3,6 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createRequire } from 'node:module'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import planningReplies from '../../../src/shared/__tests__/fixtures/planning-final-start.json'
 import contextLengthSamples from '../../llm/__tests__/provider-context-length-samples.json'
 import { initializeLegacyBaselineSchema } from '../../migrations/baseline-schema'
 import { getDesktopMigrationRegistry, CURRENT_DESKTOP_SCHEMA_VERSION } from '../../migrations/desktop-registry'
@@ -1406,6 +1407,23 @@ describe('automatic short outline binding', () => {
     await expect(owner.execute({ handle: resumed.handle, invocationNonce: 'replan', task: outlineTask })).rejects.toThrow('GENERATION_DRAFT_SHORT_OUTLINE_ALREADY_ATTEMPTED')
     await expect(owner.execute({ handle: resumed.handle, invocationNonce: 'replace', task: draftTask(composed + '改目标') })).rejects.toThrow('GENERATION_MATERIAL_PROMPT_MISMATCH')
     expect(dispatch).toHaveBeenCalledTimes(2)
+  })
+  it('短细纲先写一遍又自己重写：交给正文的只有重写后的一遍，重开后仍是那一遍', async () => {
+    const marked = planningReplies.marked['short-outline'], final = marked.split('</think>')[1]!
+    let reply = marked
+    vi.stubGlobal('fetch', vi.fn(async () => new Response([{ choices: [{ delta: { content: reply } }] }, { choices: [{ delta: {}, finish_reason: 'stop' }] }]
+      .map(event => JSON.stringify(event)).concat('[DONE]').map(data => `data: ${data}\n\n`).join(''))))
+    const f = fixture()
+    const run = f.owner.begin({ ...f.begin, materialDecision: decision })
+    const planned = await f.owner.execute({ handle: run.handle, invocationNonce: 'outline', task: outlineTask })
+    expect(planned.run.artifacts[0]!.text).toBe(marked.replace('</think>', ''))
+    expect(f.owner.readContext(run.handle).draftShortOutline?.completedOutput).toBe(final)
+    const owner = f.reopen()
+    const resumed = await owner.resume(run.handle)
+    expect(owner.readContext(resumed.handle).draftShortOutline?.completedOutput).toBe(final)
+    reply = '正文。'
+    await expect(owner.execute({ handle: resumed.handle, invocationNonce: 'prose',
+      task: draftTask(`${base}\n\n${draftShortOutlineBlock('zh-CN', final)}`) })).resolves.toMatchObject({ outcome: { status: 'completed' } })
   })
   it.each(['length', 'error', 'empty'] as const)('never admits prose or resends a failed outline: %s', async failure => {
     const dispatch = vi.fn<GenerationRunServiceDependencies['dispatch']>(async (_request, options) => {
