@@ -1661,19 +1661,21 @@ ${heading}${sourced}`)
       expect(f.shown.some(item => item.replaced.includes(rewritten.trim()))).toBe(true)
       expect(f.replaced()).toEqual(['先写的一遍。'])
     })
-    it.each(['断开', '取消'])('定稿写过 300 字后%s：卡片留着没写完的这份，也留着它换掉的文字', async how => {
+    it.each(['断开', '抛错', '取消'])('定稿写过 300 字后%s：卡片留着没写完的这份，也留着它换掉的文字', async how => {
       const broken = (f: () => ReturnType<typeof writing>): Reply => ({ before: rewritten, after: final, ...(how === '断开' ? { finish: 'error' } : { breaks: () => {
-        f().context.cancelled = true
-        return new Error('aborted')
+        if (how === '取消') f().context.cancelled = true
+        return new Error('connection reset')
       } }) })
-      const first = writing([broken(() => first)])
+      const first = writing([broken(() => first), { after: opening }])
       await expect(first.run()).rejects.toThrow()
       expect(first.shown.at(-1)!.text).toContain(final.slice(0, 100))
       expect(first.replaced()).toEqual([rewritten.trim()])
-      const second = writing([{ before: '先写的一遍。', after: opening }, broken(() => second)])
+      expect(first.requests).toHaveLength(1)
+      const second = writing([{ before: '先写的一遍。', after: opening }, broken(() => second), { after: opening }])
       await expect(second.run()).rejects.toThrow()
       expect(second.shown.at(-1)!.text).toContain(final.slice(0, 100))
       expect(second.replaced()).toEqual(['先写的一遍。', rewritten.trim()])
+      expect(second.requests).toHaveLength(2)
     })
     it('没采用的压缩稿不列出；采用的压缩稿和前面的一起列出', async () => {
       const long = '他沿着堤岸往灯塔走去，雨没有停。'.repeat(220)

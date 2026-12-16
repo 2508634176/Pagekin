@@ -41,7 +41,7 @@ const PREMISE = '档案员林岚来雾港查父亲失踪的真相，却发现全
 const CONFIG = { writingLanguage: 'zh-CN', genre: '悬疑', subGenre: '海港旧案', targetAudience: '成年读者', totalChapters: 1, wordsPerChapter: 2000, plotStructure: 'three_act', narrativePOV: 'third_limited',
   coreOutline: '', worldSetting: '', goldenFinger: '', protagonistProfile: '', globalGuidance: '', writingStyle: '', referenceWorks: '' } as unknown as NovelConfig
 
-type Reply = string | { text: string; finishReason: 'stop' | 'length' }
+type Reply = string | { text: string; finishReason: 'stop' | 'length' | 'cut' }
 const split = (content: string) => content.split('</think>') as [string, string]
 
 function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0]> = {}, config: Partial<NovelConfig> = {}) {
@@ -74,10 +74,16 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
   const answers: Reply[] = []
   vi.stubGlobal('fetch', vi.fn(async () => {
     const answer = answers.shift()!, { text, finishReason } = typeof answer === 'string' ? { text: answer, finishReason: 'stop' } : answer
-    const events = [...(text.match(/[^]{1,150}/gu) ?? ['']).map(content => ({ choices: [{ delta: { content } }] })), { choices: [{ delta: {}, finish_reason: finishReason }] }]
+    const deltas = (text.match(/[^]{1,150}/gu) ?? ['']).map(content => ({ choices: [{ delta: { content } }] }))
+    if (finishReason === 'cut') return new Response(new ReadableStream({ async start(controller) {
+      for (const delta of deltas) controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(delta)}\n\n`))
+      await new Promise(resolve => setTimeout(resolve, 50))
+      controller.error(new TypeError('terminated'))
+    } }))
+    const events = [...deltas, { choices: [{ delta: {}, finish_reason: finishReason }] }]
     return new Response([...events.map(event => JSON.stringify(event)), '[DONE]'].map(data => `data: ${data}\n\n`).join(''))
   }))
-  let partial: unknown = {}, synopsisSaveFails = false, configSaveFails = false
+  let partial: unknown = {}, synopsisSaveFails = false, configSaveFails = false, executeThrows = false
   const invoke = async (channel: string, ...args: unknown[]): Promise<unknown> => {
     const input = args[0] as never
     switch (channel) {
@@ -102,7 +108,14 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
       case 'generation:resume': return owner.resume(input)
       case 'generation:cancel': return owner.cancel(input)
       case 'generation:pause': return owner.pause(input)
-      case 'generation:execute': return owner.execute(input)
+      case 'generation:execute': {
+        const receipt = await owner.execute(input)
+        if (executeThrows) {
+          await new Promise(resolve => setTimeout(resolve, 50))
+          throw new Error('GENERATION_STORAGE_FAILED')
+        }
+        return receipt
+      }
       case 'generation:read-visible-composition': return owner.readVisibleComposition(input)
       case 'generation:compose-visible': return owner.composeVisible(input, args[1] as string[], args[2] as string, typeof args[3] === 'string' ? args[3] as never : undefined)
       default: throw new Error(`Unexpected test IPC: ${channel}`)
@@ -121,7 +134,7 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
     return { context, callbacks, failure, replaced: callbacks.setReplacedReplies.mock.lastCall?.[0] as string[] | undefined }
   }
   const snapshot = { expectedProjectPath: root, novelConfig }
-  return { run, snapshot, failSynopsisSave: (fails: boolean) => { synopsisSaveFails = fails }, failConfigSave: () => { configSaveFails = true }, get owner() { return owner }, core: () => ProjectCoreRepository.get(db)!, partial: () => partial as Record<string, unknown>,
+  return { run, snapshot, failSynopsisSave: (fails: boolean) => { synopsisSaveFails = fails }, failConfigSave: () => { configSaveFails = true }, throwAfterExecute: () => { executeThrows = true }, get owner() { return owner }, core: () => ProjectCoreRepository.get(db)!, partial: () => partial as Record<string, unknown>,
     artifacts: () => (db.prepare('SELECT artifact_json FROM generation_artifacts ORDER BY rowid').pluck().all() as string[]).map(json => JSON.parse(json) as { text: string; finalStart?: number }),
     restart: () => { owner.suspendForProjectClose(); epoch = 'epoch-2'; owner = open(); openProject() } }
 }
@@ -227,6 +240,33 @@ describe('设定、架构、文风：模型在一次回复里自己重写了一�
     expect(steps(run.callbacks.replaceText)).toBeGreaterThan(2)
     expect(run.callbacks.replaceText.mock.lastCall?.[0]).toBe(STREAMED)
     expect(run.replaced).toEqual([FIRST.trim()])
+  })
+
+  describe.each([
+    ['故事前提', (p: ReturnType<typeof project>) => new GenerateCoreSeedCommand(p.snapshot)],
+    ['世界观', (p: ReturnType<typeof project>) => new GenerateWorldBuildingCommand(p.snapshot)],
+    ['大纲', (p: ReturnType<typeof project>) => new GeneratePlotArchitectureCommand(['synopsis'], p.snapshot)],
+    ['文风分析', () => new AnalyzeWritingStyleCommand({ sampleText: '雨夜，铜钥匙落在门前。' })],
+  ] as const)('%s写到重写后的文字', (_name, command) => {
+    it.each(['断开', '抛错'])('%s：卡片留着这份文字，说明行也留着，只列一份', async how => {
+      const p = project({ premise: PREMISE, worldbuilding: LONG })
+      if (how === '抛错') p.throwAfterExecute()
+      const broken: Reply = { text: `${FIRST}</think>${STREAMED}`, finishReason: how === '断开' ? 'cut' : 'stop' }
+      const run = await p.run(command(p), broken, broken)
+      expect(run.failure).toBeDefined()
+      expect(p.artifacts()).toHaveLength(1)
+      expect(steps(run.callbacks.replaceText)).toBeGreaterThan(2)
+      expect(STREAMED.startsWith(run.callbacks.replaceText.mock.lastCall?.[0] as string)).toBe(true)
+      expect(run.replaced).toEqual([FIRST.trim()])
+    })
+  })
+
+  it('大纲第一次写到上限没写完，自动重写又写成：只列存下的那份换掉的文字', async () => {
+    const p = project({ premise: PREMISE, worldbuilding: LONG })
+    const run = await p.run(new GeneratePlotArchitectureCommand(['synopsis'], p.snapshot), { text: `${FIRST}</think>${LONG}`, finishReason: 'length' }, MARKED_OUTLINE)
+    expect(run.failure).toBeUndefined()
+    expect(p.artifacts()).toHaveLength(2)
+    expect(run.replaced).toEqual([OUTLINE_FIRST.trim()])
   })
 
   it('文风分析写完没存上：卡片上留着重写后的文字，说明行也留着，只列一份', async () => {
