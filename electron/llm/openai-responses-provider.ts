@@ -8,6 +8,7 @@ import { readProviderJson, requestFailed } from './provider-http-failure'
 import { MAX_STREAM_EVENT_CHARS } from './anthropic-provider'
 import { responsesApiRoot, responsesApiUrl } from '../../src/shared/model-protocols'
 import { modelFetch } from './model-fetch'
+import { opencodeGoHeaders } from './opencode-go'
 
 const temperatureRejectedBy = new Set<string>()
 
@@ -152,9 +153,10 @@ export class OpenAIResponsesProvider implements ILLMProvider {
   ): Promise<Response> {
     const url = this.requestUrl(model)
     const endpointModel = `${url} ${model.modelName} ${opts.reasoning?.adapter === 'openai-reasoning-effort' ? opts.reasoning.reasoningEffort : ''}`
+    const headers = { 'Content-Type': 'application/json', 'Authorization': `Bearer ${model.apiKey}`, ...opencodeGoHeaders(model.baseUrl, opts.conversationId) }
     const post = (sendTemperature: boolean) => modelFetch(url, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${model.apiKey}` },
+      headers,
       body: JSON.stringify(this.buildRequestBody(model, messages, opts, stream, sendTemperature)),
       signal: opts.signal,
     })

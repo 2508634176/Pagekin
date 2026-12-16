@@ -34,6 +34,7 @@ const KEY_PAGES: Partial<Record<ModelProfile['provider'], ModelProviderResourceI
   openai: 'openai-keys',
   gemini: 'gemini-keys',
   xai: 'xai-keys',
+  'opencode-go': 'opencode-go-keys',
 }
 
 type FixableField = 'baseUrl' | 'apiKey' | 'modelName'
@@ -46,6 +47,7 @@ const NEXT_STEP_BY_NOTE: Partial<Record<string, NextStep>> = {
   'error.connectionTestAddressNotFound': 'baseUrl',
   'error.connectionTestWebPage': 'baseUrl',
   'error.connectionTestNoBalance': 'retry',
+  'error.connectionTestNotEnabled': 'retry',
   'error.connectionTestRateLimited': 'retry',
   'error.connectionTestTimeout': 'retry',
   'error.rerankTestTimeout': 'retry',
@@ -101,6 +103,7 @@ const PROVIDER_OPTIONS: ReadonlyArray<{ provider: ModelProfile['provider'], labe
   { provider: 'gemini', label: ['Google Gemini', 'Google Gemini', 'Google Gemini'] },
   { provider: 'xai', label: ['xAI(Grok)', 'xAI(Grok)', 'xAI(Grok)'] },
   { provider: 'siliconflow', label: ['SiliconFlow', 'SiliconFlow', 'SiliconFlow'] },
+  { provider: 'opencode-go', label: ['OpenCode Go', 'OpenCode Go', 'OpenCode Go'] },
   { provider: 'ollama', label: ['Ollama（本地）', 'Ollama (local)', 'Ollama（ローカル）'] },
   { provider: 'lmstudio', label: ['LM Studio（本地）', 'LM Studio (local)', 'LM Studio（ローカル）'] },
   { provider: 'bigmodel', label: ['BigModel（智谱）', 'BigModel (Zhipu)', 'BigModel（智譜）'] },
@@ -270,8 +273,9 @@ export function ModelForm({
       setRetrievalModelName(val as string)
       return
     }
+    const temperature = key === 'modelName' ? lastListedModels.find(({ value }) => value === val)?.capabilities?.temperature : undefined
     onChange(isGeneration && ['modelName', 'baseUrl', 'protocol', 'provider'].includes(key)
-      ? applyModelProfileSelection(model, { [key]: val }) : { ...model, [key]: val })
+      ? applyModelProfileSelection(model, { [key]: val }, temperature === undefined ? undefined : { temperature }) : { ...model, [key]: val })
   }
 
   const currentCapabilities: ModelCapabilities = {
@@ -280,6 +284,7 @@ export function ModelForm({
     reasoning: model.capabilities?.reasoning ?? false,
     structuredOutput: model.capabilities?.structuredOutput ?? false,
     usage: model.capabilities?.usage ?? false,
+    ...(model.capabilities?.temperature === undefined ? {} : { temperature: model.capabilities.temperature }),
   }
   const providerOutputLimit = resolveModelProfileBudgetCapabilities(model)?.maxOutputTokens
   const outputLimits = [model.maxTokens, currentCapabilities.maxOutputTokens, providerOutputLimit]

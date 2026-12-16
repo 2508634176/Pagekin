@@ -414,6 +414,7 @@ const ERROR_KEYS = {
   EMBEDDING_REQUEST_FAILED: 'error.embeddingRequestFailed',
   EMBEDDING_NO_BALANCE: 'error.connectionTestNoBalance',
   EMBEDDING_KEY_REJECTED: 'error.connectionTestKeyRejected',
+  EMBEDDING_NOT_ENABLED: 'error.connectionTestNotEnabled',
   EMBEDDING_MODEL_NOT_FOUND: 'error.connectionTestModelNotFound',
   EMBEDDING_RATE_LIMITED: 'error.connectionTestRateLimited',
   EMBEDDING_OLLAMA_NATIVE_URL: 'error.embeddingOllamaNativeUrl',

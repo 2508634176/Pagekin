@@ -4,25 +4,11 @@ import type { LLMFinishReason, ModelProfile, TokenUsage } from '../../src/shared
 import { resolveOpenAIChatCompletionsUrl } from './openai-compatible-endpoint'
 import { VisibleStreamFilter } from './visible-stream'
 import { resolveModelProfileReasoningMapping } from '../../src/shared/provider-presets'
-import { version as appVersion } from '../../package.json'
 import { StreamTransportDiagnostics } from './transport-diagnostics'
 import { providerFailureCode } from './provider-context-length'
 import { readProviderJson } from './provider-http-failure'
 import { modelFetch } from './model-fetch'
-
-const OPENCODE_GO_USER_AGENT = `ai-novel-writer/${appVersion}`
-
-function isOpencodeGoBaseUrl(baseUrl: string): boolean {
-  try {
-    const endpoint = new URL(baseUrl.trim())
-    const configuredPath = endpoint.pathname.replace(/\/+$/u, '')
-    return endpoint.protocol === 'https:'
-      && endpoint.hostname === 'opencode.ai'
-      && (configuredPath === '/zen/go' || configuredPath.startsWith('/zen/go/'))
-  } catch {
-    return false
-  }
-}
+import { opencodeGoHeaders } from './opencode-go'
 
 type OutputTokenField = 'max_tokens' | 'max_completion_tokens'
 
@@ -112,15 +98,11 @@ export class OpenAIProvider implements ILLMProvider {
   }
 
   private buildRequestHeaders(model: ModelProfile, conversationId?: string): Record<string, string> {
-    const headers: Record<string, string> = {
+    return {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${model.apiKey}`,
+      ...opencodeGoHeaders(model.baseUrl, conversationId),
     }
-    if (isOpencodeGoBaseUrl(model.baseUrl)) {
-      headers['x-opencode-session'] = conversationId || crypto.randomUUID()
-      headers['User-Agent'] = OPENCODE_GO_USER_AGENT
-    }
-    return headers
   }
 
   requestUrl(model: ModelProfile): string {
