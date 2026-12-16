@@ -3,9 +3,11 @@ import { createHash } from 'node:crypto'
 import path from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-project-fixture'
+import { stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { addChunks, closeConnection, getConnection, getDocumentIntegrity, listDocuments, readPortableKnowledgeSnapshot, removeDocument, restorePortableKnowledgeSnapshot } from '../vector-store'
-import { clearKnowledgeBase, importPlanningMaterial, importText, readDocumentCopy, reindexDocumentCopy, saveDocumentCopy, searchKnowledge, searchKnowledgeFTS } from '../knowledge-base'
+import { clearKnowledgeBase, importPlanningMaterial, importText, readDocumentCopy, saveDocumentCopy, searchKnowledge, searchKnowledgeFTS } from '../knowledge-base'
+import { leaveCopyUnindexed } from '../../test/helpers/unindexed-knowledge-copy'
 import { matchedPassages, version1Snapshot } from '../../test/helpers/captured-knowledge'
 import { verifyGenerationKnowledge } from '../services/generation-knowledge-source'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
@@ -24,19 +26,19 @@ function workspace() {
 afterEach(async () => {
   vi.restoreAllMocks()
   for (const root of roots.splice(0)) {
+    await stopKnowledgeTidy(root)
     closeConnection(root)
     await removeDirectoryWithWindowsRetry(root)
   }
 })
 
-it('keeps chapter identity and scoped metadata across reindex and exact deletion, preserving a same-name reference', async () => {
+it('keeps chapter identity and scoped metadata across an edit and exact deletion, preserving a same-name reference', async () => {
   const projectPath = workspace()
   const first = await importText('chapter before', '第1章.txt', projectPath, 'openai', { provider: 'openai', baseUrl: '', apiKey: '' }, 'finalized-chapter')
   await addChunks(projectPath, 'reference', '第1章.txt', ['reference survives'], undefined, undefined, { corpusKind: 'reference' })
   const before = await readDocumentCopy(first.docId!, projectPath)
-  await saveDocumentCopy(first.docId!, 'chapter after', before.contentHash!, projectPath)
   const remove = vi.spyOn(fs, 'rmSync').mockImplementation(() => { throw new Error('EBUSY') })
-  expect(await reindexDocumentCopy(first.docId!, projectPath)).toMatchObject({ success: true, docId: first.docId })
+  expect(await saveDocumentCopy(first.docId!, 'chapter after', before.contentHash!, projectPath, { provider: 'openai', baseUrl: '', apiKey: '' })).toMatchObject({ success: true, copy: { indexStatus: 'current' } })
   expect(remove).not.toHaveBeenCalled()
   remove.mockRestore()
   expect(await searchKnowledgeFTS('chapter after', projectPath, 5)).toEqual([expect.objectContaining({ text: 'chapter after' })])
@@ -45,13 +47,12 @@ it('keeps chapter identity and scoped metadata across reindex and exact deletion
   expect(await listDocuments(projectPath)).toEqual([expect.objectContaining({ id: 'reference' })])
 })
 
-it('restores native tables on reindex failure while a concurrent import waits for the same gate', async () => {
+it('restores native tables when updating search fails while a concurrent import waits for the same gate', async () => {
   const projectPath = workspace()
   generateEmbeddings.mockResolvedValue([[1, 0]])
   const first = await importText('chapter before', 'chapter.txt', projectPath, 'openai', { provider: 'openai', baseUrl: 'fixture', apiKey: 'fixture' }, 'author-material')
   const before = await readDocumentCopy(first.docId!, projectPath)
   const integrity = await getDocumentIntegrity(projectPath, first.docId!)
-  await saveDocumentCopy(first.docId!, 'chapter after', before.contentHash!, projectPath)
   const db = await getConnection(projectPath)
   const open = db.openTable.bind(db)
   let fail!: () => void
@@ -63,14 +64,14 @@ it('restores native tables on reindex failure while a concurrent import waits fo
     if (args[0] === 'documents') vi.spyOn(table, 'update').mockImplementation(() => { reached(); return failure })
     return table
   })
-  const rebuild = reindexDocumentCopy(first.docId!, projectPath)
+  const save = saveDocumentCopy(first.docId!, 'chapter after', before.contentHash!, projectPath, { provider: 'openai', baseUrl: 'fixture', apiKey: 'fixture' })
   await paused
   let imported = false
   const concurrent = addChunks(projectPath, 'unrelated', 'other.txt', ['unrelated retained']).then(result => { imported = true; return result })
   await Promise.resolve()
   expect(imported).toBe(false)
   fail()
-  expect(await rebuild).toMatchObject({ success: false, error: 'CATALOG_WRITE_FAILED' })
+  expect(await save).toMatchObject({ success: true, copy: { content: 'chapter after', indexStatus: 'stale' }, searchError: 'CATALOG_WRITE_FAILED' })
   expect(await concurrent).toMatchObject({ success: true })
   vi.restoreAllMocks()
   expect(await getDocumentIntegrity(projectPath, first.docId!)).toEqual(integrity)
@@ -81,7 +82,8 @@ it('restores native tables on reindex failure while a concurrent import waits fo
   const table = await open(vectorTableName)
   try { expect((await table.query().toArray()).map(row => row.text)).toEqual(['chapter before']) }
   finally { table.close() }
-  expect(await reindexDocumentCopy(first.docId!, projectPath)).toMatchObject({ success: true, docId: first.docId })
+  const { contentHash } = await readDocumentCopy(first.docId!, projectPath)
+  expect(await saveDocumentCopy(first.docId!, 'chapter after', contentHash!, projectPath, { provider: 'openai', baseUrl: 'fixture', apiKey: 'fixture' })).toMatchObject({ success: true, copy: { indexStatus: 'current' } })
   expect((await readPortableKnowledgeSnapshot(getProjectDataRoot(projectPath))).documents).toHaveLength(2)
 })
 
@@ -135,7 +137,7 @@ it('does not reconstruct a full original from legacy retrieval chunks', async ()
   prepareCanonicalStorageFixture(projectPath)
   expect((await addChunks(projectPath, 'legacy-doc', 'legacy.txt', ['only a search snippet'])).success).toBe(true)
   expect(await readDocumentCopy('legacy-doc', projectPath)).toEqual({ available: false, indexStatus: 'unavailable' })
-  expect(await saveDocumentCopy('legacy-doc', 'invented original', 'hash', projectPath)).toMatchObject({ success: false })
+  expect(await saveDocumentCopy('legacy-doc', 'invented original', 'hash', projectPath, { provider: 'openai', baseUrl: '', apiKey: '' })).toMatchObject({ success: false })
 })
 
 it('removes stale canonical and vector rows when a reimport replaces the named document before search or portable export', async () => {
@@ -148,9 +150,8 @@ it('removes stale canonical and vector rows when a reimport replaces the named d
   generateEmbeddings.mockResolvedValue([[1, 0]])
   const first = await importText('旧梦镇源句', '同名资料.txt', projectPath, 'openai', model, 'author-material')
   expect(first.success).toBe(true)
-  const before = await readDocumentCopy(first.docId!, projectPath)
   const oldSnapshot = await version1Snapshot({ projectStorageRoot: getProjectDataRoot(projectPath), query: '旧梦镇' })
-  expect(await saveDocumentCopy(first.docId!, '已编辑但未重建', before.contentHash!, projectPath)).toEqual({ success: true })
+  leaveCopyUnindexed(projectPath, first.docId!, '已编辑但未重建')
 
   const second = await importText('新雾城源句', '同名资料.txt', projectPath, 'openai', model, 'author-material', { supersedes: document => document.id === first.docId })
   expect(second.success).toBe(true)
@@ -165,7 +166,7 @@ it('removes stale canonical and vector rows when a reimport replaces the named d
     .toEqual([expect.objectContaining({ docId: second.docId, copy: expect.objectContaining({ content: '新雾城源句' }) })])
 })
 
-it('edits only the project copy and excludes stale text from search and generation until explicit local rebuild', async () => {
+it('edits only the project copy and excludes stale text from search and generation until it is saved again', async () => {
   const parent = path.resolve('.runtime/.cache')
   fs.mkdirSync(parent, { recursive: true })
   const projectPath = fs.mkdtempSync(path.join(parent, 'knowledge-copy-'))
@@ -188,7 +189,7 @@ it('edits only the project copy and excludes stale text from search and generati
     const vectorRequest = { projectStorageRoot: getProjectDataRoot(projectPath), query: '星图', queryVector: [1, 0], embeddingSpace: { modelFingerprint: 'openai|https://embedding.example/v1|fixture', distanceMetric: 'l2' } }
     expect(await matchedPassages(vectorRequest)).toHaveLength(1)
 
-    expect(await saveDocumentCopy(docId, edited, opened.contentHash!, projectPath)).toEqual({ success: true })
+    leaveCopyUnindexed(projectPath, docId, edited)
     expect(fs.readFileSync(external, 'utf8')).toBe(original)
     expect(await readDocumentCopy(docId, projectPath)).toMatchObject({ content: edited, edited: true, indexStatus: 'stale' })
     expect(await searchKnowledgeFTS('星图', projectPath)).toEqual([])
@@ -206,19 +207,18 @@ it('edits only the project copy and excludes stale text from search and generati
     expect(await searchKnowledgeFTS('星图', restoredStale)).toEqual([])
     expect(await matchedPassages({ projectStorageRoot: getProjectDataRoot(restoredStale), query: '星图' })).toEqual([])
 
-    const rebuilt = await reindexDocumentCopy(docId, projectPath)
-    expect(rebuilt.success).toBe(true)
-    expect(rebuilt.docId).toBe(docId)
-    expect(await listDocuments(projectPath)).toEqual([expect.objectContaining({ id: rebuilt.docId })])
+    const { contentHash } = await readDocumentCopy(docId, projectPath)
+    expect(await saveDocumentCopy(docId, edited, contentHash!, projectPath, model)).toMatchObject({ success: true, copy: { indexStatus: 'current' } })
+    expect(await listDocuments(projectPath)).toEqual([expect.objectContaining({ id: docId })])
     expect(fs.readdirSync(path.join(getProjectDataRoot(projectPath), 'knowledge-copies'))).toHaveLength(1)
-    expect(await readDocumentCopy(rebuilt.docId!, projectPath)).toMatchObject({ content: edited, edited: true, indexStatus: 'current' })
+    expect(await readDocumentCopy(docId, projectPath)).toMatchObject({ content: edited, edited: true, indexStatus: 'current' })
     expect(await searchKnowledgeFTS('新星图', projectPath)).toEqual([expect.objectContaining({ text: edited })])
     const currentPortable = await readPortableKnowledgeSnapshot(getProjectDataRoot(projectPath))
     const restoredCurrent = fs.mkdtempSync(path.join(parent, 'knowledge-restored-current-'))
     roots.push(restoredCurrent)
     prepareCanonicalStorageFixture(restoredCurrent)
     await restorePortableKnowledgeSnapshot(getProjectDataRoot(restoredCurrent), currentPortable)
-    expect(await readDocumentCopy(rebuilt.docId!, restoredCurrent)).toMatchObject({ content: edited, edited: true, indexStatus: 'current' })
+    expect(await readDocumentCopy(docId, restoredCurrent)).toMatchObject({ content: edited, edited: true, indexStatus: 'current' })
     expect(await searchKnowledgeFTS('新星图', restoredCurrent)).toEqual([expect.objectContaining({ text: edited })])
     expect(fs.readFileSync(external, 'utf8')).toBe(original)
     expect(await clearKnowledgeBase(projectPath)).toBe(true)
@@ -268,8 +268,7 @@ it('treats a copy edited in the app as stale even when the file system reports a
   })
   const generationDocs = async () => (await matchedPassages({ projectStorageRoot: storage, query: '星图' })).map(item => item.documentId)
   expect(await generationDocs()).toEqual([imported.docId])
-  const opened = await readDocumentCopy(imported.docId!, projectPath)
-  expect(await saveDocumentCopy(imported.docId!, '改过的星图', opened.contentHash!, projectPath)).toEqual({ success: true })
+  leaveCopyUnindexed(projectPath, imported.docId!, '改过的星图')
   expect(await generationDocs()).toEqual([])
 })
 

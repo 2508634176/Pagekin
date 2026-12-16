@@ -441,7 +441,7 @@ export const jaJP = {
   'error.knowledgeIndexReindexRequired': '検索モデルが変わりました。「設定 → 検索モデル」でインデックスを再構築してください。',
   'error.knowledgeCopyUnavailable': 'この資料には全文がありません。検索はできますが、ここでは編集できません。',
   'error.knowledgeCopyChanged': '保存されていません。この資料は別の場所で変更されました。開き直して編集してください。',
-  'error.knowledgeCopyEmpty': 'プロジェクトのコピーが空のため、検索を更新できません。先にテキストを追加して保存してください。',
+  'error.knowledgeCopyEmpty': '資料が空です。内容を入力して保存してください。',
   'error.knowledgeTextEmpty': '資料が空で、取り込むテキストがありません。',
   'error.knowledgeVolumeUnsupported': '取り込まれていません。このドライブには対応していません。アプリを終了し、作品を NTFS か APFS のドライブに移してから開き直してください。',
   'error.knowledgeDiskFull': 'ディスクの空き容量が足りず、ナレッジベースに書き込めませんでした。空き容量を確保してから、もう一度お試しください。',

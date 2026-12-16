@@ -4,6 +4,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { openCanonicalProjectFixture } from '../../test/helpers/canonical-project-fixture'
 import { closeProjectDatabase } from '../database'
 import { captureKnowledge, importText, listDocuments, readDocumentCopy, removeDocument, saveDocumentCopy } from '../knowledge-base'
+import { stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { verifyGenerationKnowledge } from '../services/generation-knowledge-source'
 import { version1Snapshot } from '../../test/helpers/captured-knowledge'
 import { textKnowledgeQuery } from '../../src/shared/knowledge-query'
@@ -34,10 +35,11 @@ beforeEach(async () => {
   vi.stubGlobal('fetch', fetchMock)
 })
 
-afterEach(() => {
+afterEach(async () => {
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
   closeProjectDatabase()
+  await stopKnowledgeTidy(projectPath)
   closeConnection(projectPath)
   fs.rmSync(projectPath, { recursive: true, force: true })
 })
@@ -142,7 +144,7 @@ describe('写章资料的重排', () => {
   })
 
   it.each<[string, (docId: string) => Promise<unknown>]>([
-    ['改了', async docId => saveDocumentCopy(docId, '第7段：潮位表被作者改写。', (await readDocumentCopy(docId, projectPath)).contentHash!, projectPath)],
+    ['改了', async docId => saveDocumentCopy(docId, '这一段被作者整个改写。', (await readDocumentCopy(docId, projectPath)).contentHash!, projectPath, MODEL)],
     ['删了', docId => removeDocument(docId, projectPath)],
   ])('重排期间用到的资料被%s，改按原顺序重新取', async (_name, change) => {
     const top = (await listDocuments(projectPath)).find(doc => doc.fileName === '第7章.md')!

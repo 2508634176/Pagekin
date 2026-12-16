@@ -229,6 +229,9 @@ describe('knowledge-base controller project context guard', () => {
     ['kb:cancel-planning-import', []],
     ['kb:search', ['query', 5]],
     ['kb:list-documents', []],
+    ['kb:list-stale-documents', []],
+    ['kb:save-document-copy', ['document', 'text', 'hash']],
+    ['kb:fill-document-vectors', ['document']],
     ['kb:clear-all', []],
     ['kb:stats', []],
     ['kb:get-vectorless-count', []],
@@ -648,7 +651,7 @@ describe('kb:search reranking', () => {
     id: 'embedding', name: 'Embedding', provider: 'siliconflow', protocol: 'openai', modelName: 'BAAI/bge-m3',
     apiKey: 'sk-fake-embedding', baseUrl: 'https://api.siliconflow.cn/v1', temperature: 0.7, maxTokens: 0, purposes: ['embedding'],
   }
-  const candidates = Array.from({ length: 40 }, (_, index) => ({ text: `段落${index}`, score: 1 - index / 100, fileName: `第${index}章.md` }))
+  const candidates = Array.from({ length: 40 }, (_, index) => ({ text: `段落${index}`, score: 1 - index / 100, fileName: `第${index}章.md`, docId: `doc-${index}`, corpusKind: 'reference', role: 'reference' }))
   const searchKnowledge = vi.fn()
   const searchKnowledgeFTS = vi.fn()
   const rerankProfile = {

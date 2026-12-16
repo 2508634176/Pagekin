@@ -16,10 +16,12 @@ import type { PlanningReplacement } from '../../src/shared/planning-import'
 import { isRerankFailure } from '../../src/shared/knowledge-ranking'
 import { rankPassages, rerankRecallCount } from '../rerank'
 import type { ImportRunExecutionAuthority } from '../../src/shared/import-run'
+import type { SearchResult } from '../vector-store'
 import { knowledgeBaseLoader } from '../services/knowledge-base-loader'
 import { knowledgeFailureCode } from '../services/knowledge-base-failure'
 import { mainT, mainText } from '../i18n'
 import { getCurrentProjectPath, onProjectDatabaseBeforeClose } from '../database'
+import { stopKnowledgeFill } from '../services/knowledge-fill'
 import { knowledgeRebuildProgress, onKnowledgeRebuildProgress, stopKnowledgeRebuild } from '../services/knowledge-rebuild'
 import { onKnowledgeTidyProgress, requestKnowledgeTidyStop } from '../services/knowledge-tidy'
 import { projectAccess } from '../services/project-access'
@@ -127,7 +129,7 @@ export function getRerankConfig(): RerankConfig {
 }
 
 async function searchRanked<Unavailable>(query: string, topK: number | undefined,
-  search: (recall: number) => Promise<Array<{ text: string; score: number; fileName: string }> | Unavailable>,
+  search: (recall: number) => Promise<SearchResult[] | Unavailable>,
   reportFailure = false) {
   const limit = topK ?? 5
   const rerank = getRerankConfig()
@@ -230,7 +232,7 @@ export function registerKBController() {
       model,
       FinalizationRepository.knowledgeDocumentChapters(),
       replaces,
-      { assertActive: () => requireProjectPath(projectPath), signal },
+      { assertActive: () => requireProjectPath(projectPath), signal, configured: getEmbeddingConfig },
     )))
   })
 
@@ -284,12 +286,15 @@ export function registerKBController() {
     const projectPath = requireProjectPath(expectedProjectPath)
     const embConfig = getEmbeddingConfig()
 
-    return searchRanked(query, topK, recall => knowledgeBaseLoader.run((kb) => {
+    const hits = await searchRanked(query, topK, recall => knowledgeBaseLoader.run((kb) => {
       if (embConfig) {
         return kb.searchKnowledge(query, projectPath, embConfig.protocol, embConfig.model, recall)
       }
       return kb.searchKnowledgeFTS(query, projectPath, recall)
     }), true)
+    if (!Array.isArray(hits)) return hits
+    const linkedChapters = FinalizationRepository.knowledgeDocumentChapters()
+    return hits.map(hit => ({ ...hit, role: knowledgeDocumentRole({ ...hit, id: hit.docId }, linkedChapters) }))
   })
 
   registerKnowledgeBaseHandler('kb:search-writing-context', async (_event, query: string, topK: number | undefined, expectedProjectPath: string) => {
@@ -309,6 +314,11 @@ export function registerKBController() {
       }
       return kb.searchKnowledgeFTS(query, projectPath, recall, ['reference'])
     }))
+  })
+
+  registerKnowledgeBaseHandler('kb:list-stale-documents', async (_event, expectedProjectPath: string) => {
+    const projectPath = requireProjectPath(expectedProjectPath)
+    return knowledgeBaseLoader.run((kb) => kb.listStaleDocuments(projectPath))
   })
 
   registerKnowledgeBaseHandler('kb:list-documents', async (_event, expectedProjectPath: string) => {
@@ -332,12 +342,18 @@ export function registerKBController() {
   registerKnowledgeBaseHandler('kb:save-document-copy', async (_event, docId: string, content: string,
     expectedContentHash: string, expectedProjectPath: string) => {
     const projectPath = requireProjectPath(expectedProjectPath)
-    return knowledgeBaseLoader.run((kb) => kb.saveDocumentCopy(docId, content, expectedContentHash, projectPath))
+    const model = getEmbeddingConfig()?.model ?? UNCONFIGURED_EMBEDDING_MODEL
+    return knowledgeBaseLoader.run((kb) => kb.saveDocumentCopy(docId, content, expectedContentHash, projectPath, model))
   })
 
-  registerKnowledgeBaseHandler('kb:reindex-document-copy', async (_event, docId: string, expectedProjectPath: string) => {
+  registerKnowledgeBaseHandler('kb:fill-document-vectors', async (_event, docId: string, expectedProjectPath: string) => {
     const projectPath = requireProjectPath(expectedProjectPath)
-    return knowledgeBaseLoader.run((kb) => kb.reindexDocumentCopy(docId, projectPath))
+    const embConfig = getEmbeddingConfig()
+    if (!hasUsableEmbeddingConfig(embConfig)) return { success: true }
+    return knowledgeBaseLoader.run(async (kb) => {
+      await kb.fillDocumentVectors(docId, projectPath, embConfig.protocol, embConfig.model, { assertActive: () => requireProjectPath(projectPath), configured: getEmbeddingConfig })
+      return { success: true }
+    })
   })
 
   registerKnowledgeBaseHandler('kb:clear-all', async (_event, expectedProjectPath: string) => {
@@ -392,6 +408,7 @@ export function registerKBController() {
   onKnowledgeTidyProgress(update => { sendToWindows('kb:tidy-progress', update) })
   onKnowledgeRebuildProgress(update => { sendToWindows('kb:rebuild-progress', update) })
   onProjectDatabaseBeforeClose(({ projectPath }) => {
+    void stopKnowledgeFill(projectPath)
     void stopKnowledgeRebuild(projectPath)
     requestKnowledgeTidyStop(projectPath)
   })

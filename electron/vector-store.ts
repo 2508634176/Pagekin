@@ -1,7 +1,7 @@
 import { ignoreFailureSync } from '../src/shared/ignore-failure'
 import { assertKnowledgeSourceIdle, withKnowledgeSourceGate } from './services/knowledge-source-gate'
 import { knowledgeFailureCode } from './services/knowledge-base-failure'
-import { tidyKnowledgeTables } from './services/knowledge-tidy'
+import { queueKnowledgeTidy, tidyKnowledgeTables, type KnowledgeTables } from './services/knowledge-tidy'
 import { searchWords } from './services/knowledge-word-search'
 import type * as lancedb from '@lancedb/lancedb'
 import { openLanceDatabase } from './lance-database'
@@ -62,6 +62,9 @@ export interface SearchResult {
   text: string
   score: number
   fileName: string
+  docId: string
+  corpusKind: KnowledgeCorpusKind
+  materialRole?: KnowledgeMaterialRole
 }
 
 export interface KBStats {
@@ -131,7 +134,7 @@ const LEGACY_COMPAT_MODEL_PREFIX = 'legacy:dimension:'
 const DEFAULT_DISTANCE_METRIC = 'l2'
 export const KNOWLEDGE_COPY_MARKER = 'knowledge-copy:'
 
-interface KnowledgeCopy { content: string; indexedHash: string; edited: boolean; indexDirty: boolean }
+export interface KnowledgeCopy { content: string; indexedHash: string; edited: boolean; indexDirty: boolean }
 const contentHash = (content: string) => createHash('sha256').update(content, 'utf8').digest('hex')
 const copyVerdicts = new Map<string, { mtimeMs: number; ctimeMs: number; size: number; ino: number; current: boolean }>()
 const COPY_READS_IN_FLIGHT = 8
@@ -964,7 +967,10 @@ async function resumableSpace(
 ): Promise<{ space: EmbeddingSpace; vectorised: Set<string> } | undefined> {
   for (const space of spacesForIdentity(registry, identity, dimension)) {
     if (!tableNames.includes(space.tableName)) continue
-    const vectorised = await reconciledVectorIds(db, space, canonicalIds)
+    const vectorised = await reconciledVectorIds(db, space, canonicalIds).catch((error: unknown) => {
+      console.warn(`[AI Novel VectorStore] 向量表 ${space.tableName} 读不了，重新建一份:`, error)
+      return undefined
+    })
     if (vectorised && (vectorised.size < canonicalIds.size || await verifyQueryableEmbeddingSpace(db, space))) return { space, vectorised }
     if (space.status === 'building') await discardSpaces(projectPath, db, registry, [space])
   }
@@ -1160,11 +1166,11 @@ export async function addChunks(
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), () => addChunksInternal(projectPath, docId, fileName, chunks, embedding, filePath, metadata))
 }
 
-function tidyWrittenTables(projectPath: string): Promise<void> {
-  return tidyKnowledgeTables(projectPath, () => getConnection(projectPath), names => ({
+function writtenTables(names: readonly string[]): KnowledgeTables {
+  return {
     text: names.filter(name => name === TABLE_NAME || name === DOCS_TABLE_NAME),
     vectors: names.filter(name => name.startsWith(EMBEDDING_TABLE_PREFIX)),
-  }))
+  }
 }
 
 export async function tidyRebuiltVectors(projectPath: string, tableName: string): Promise<void> {
@@ -1279,7 +1285,7 @@ async function addChunksInternal(
         console.warn('[AI Novel VectorStore] 新文档已保存，旧文档清理未完成:', error)
       }
     }
-    await tidyWrittenTables(projectPath)
+    await tidyKnowledgeTables(projectPath, () => getConnection(projectPath), writtenTables)
     return { success: true, chunkCount: chunks.length, ...(removed ? { removed } : {}) }
   } catch (error) {
     if (rollbackRequired && db) {
@@ -1310,29 +1316,90 @@ async function changeTablesOrRestore<T>(db: lancedb.Connection, names: Iterable<
   } finally { for (const { table } of opened) table.close() }
 }
 
+async function documentVectors(db: lancedb.Connection, tableName: string, filter: string): Promise<Map<string, number[]> | undefined> {
+  try {
+    const rows = await withTable(db, tableName, table => table.query().where(`${filter} AND vector IS NOT NULL`).select(['text', 'vector']).toArray()) as Array<{ text: string; vector: unknown }>
+    return new Map(rows.map(({ text, vector }) => [text, asNumberArray(vector)!]))
+  } catch (error) {
+    console.warn(`[AI Novel VectorStore] 向量表 ${tableName} 打不开，这次只更新字词:`, error)
+    return undefined
+  }
+}
+
+function retireUnwritableSpace(projectPath: string, unwritable: readonly string[]): EmbeddingSpaceRegistry | undefined {
+  if (unwritable.length === 0) return undefined
+  const registry = readRegistry(projectPath)
+  const active = registry && activeSpace(registry)
+  if (!registry || !active || !unwritable.includes(active.tableName)) return undefined
+  writeRegistry(projectPath, { ...registry, activeGeneration: null, spaces: registry.spaces.map(space => space === active ? { ...space, status: 'inactive' } : space) })
+  return registry
+}
+
 export async function replaceDocumentChunks(projectPath: string, docId: string, chunks: string[], copy: KnowledgeCopy): Promise<{ success: boolean; chunkCount: number; error?: string }> {
-  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
+  const projectStorageRoot = getProjectDataRoot(projectPath)
+  return withKnowledgeSourceGate(projectStorageRoot, async () => {
+    let beforeRetiring: EmbeddingSpaceRegistry | undefined
     try {
       const db = await getConnection(projectPath)
-      const names = await db.tableNames()
+      const vectorTables = (await db.tableNames()).filter(name => name.startsWith(EMBEDDING_TABLE_PREFIX))
       const filter = `\`docId\` = '${docId.replace(/'/g, "''")}'`
-      await changeTablesOrRestore(db, [TABLE_NAME, DOCS_TABLE_NAME, ...names.filter(name => name.startsWith(EMBEDDING_TABLE_PREFIX))], async ([canonical, documents, ...vectors]) => {
+      const known = new Map<string, Map<string, number[]>>()
+      for (const name of vectorTables) {
+        const vectors = await documentVectors(db, name, filter)
+        if (vectors) known.set(name, vectors)
+      }
+      await changeTablesOrRestore(db, [TABLE_NAME, DOCS_TABLE_NAME, ...known.keys()], async ([canonical, documents, ...writable]) => {
         const previous = await canonical.query().filter(filter).toArray()
         if (!previous.length || !validateChunks(chunks)) throw new Error('KNOWLEDGE_DOCUMENT_CHUNKS_MISSING')
         const records = chunks.map((text, chunkIndex) => ({ ...previous[0], id: randomUUID(), text, chunkIndex, totalChunks: chunks.length }))
-        for (const table of vectors) await table.delete(filter)
+        beforeRetiring = retireUnwritableSpace(projectPath, vectorTables.filter(name => !known.has(name)))
+        for (const [index, vectors] of [...known.values()].entries()) {
+          await writable[index].delete(filter)
+          await appendCompatibleRecords(writable[index], records.filter(({ text }) => vectors.has(text)).map(record => ({ ...record, vector: vectors.get(record.text) })))
+        }
         await canonical.mergeInsert('id').whenNotMatchedInsertAll()
           .whenNotMatchedBySourceDelete({ where: filter })
           .execute(recordsForSchema(records, await canonical.schema()))
         await documents.update({ where: `id = '${docId.replace(/'/g, "''")}'`, values: { chunkCount: chunks.length } })
-        writeKnowledgeCopy(getProjectDataRoot(projectPath), docId, { ...copy, indexedHash: contentHash(copy.content), indexDirty: false })
+        writeKnowledgeCopy(projectStorageRoot, docId, { ...copy, indexedHash: contentHash(copy.content), indexDirty: false })
       })
-      await tidyWrittenTables(projectPath)
+      queueKnowledgeTidy(projectPath, projectStorageRoot, () => getConnection(projectPath), writtenTables)
       return { success: true, chunkCount: chunks.length }
     } catch (error) {
+      const registry = beforeRetiring
+      if (registry) ignoreFailureSync('没能恢复停用前的登记，查资料先只按字词', () => writeRegistry(projectPath, registry))
       return { success: false, chunkCount: 0, error: knowledgeFailureCode(error) }
     }
   })
+}
+
+function documentSpaceToFill(projectPath: string, docId: string, embeddingSpace: KnownEmbeddingSpace): EmbeddingSpace | undefined {
+  const registry = readRegistry(projectPath)
+  const space = registry && activeSpace(registry)
+  if (!space || space !== spaceForIdentity(registry, normalizedIdentity(embeddingSpace))) return undefined
+  const copy = readKnowledgeCopy(getProjectDataRoot(projectPath), docId)
+  return copy && !knowledgeCopyIndexed(copy) ? undefined : space
+}
+
+export async function documentChunksWithoutVectors(
+  projectPath: string,
+  docId: string,
+  embeddingSpace: KnownEmbeddingSpace,
+): Promise<{ space: EmbeddingSpace; ids: string[] } | undefined> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
+    const space = documentSpaceToFill(projectPath, docId, embeddingSpace)
+    if (!space) return undefined
+    const db = await getConnection(projectPath)
+    const filter = `\`docId\` = '${docId.replace(/'/g, "''")}'`
+    const idsIn = async (name: string) => (await withTable(db, name, table => table.query().where(filter).select(['id']).toArray()) as Array<{ id: string }>).map(({ id }) => id)
+    const stored = new Set(await idsIn(space.tableName))
+    return { space, ids: (await idsIn(TABLE_NAME)).filter(id => !stored.has(id)) }
+  })
+}
+
+export async function documentChunksToFill(projectPath: string, docId: string, embeddingSpace: KnownEmbeddingSpace, ids: readonly string[]): Promise<ChunkText[]> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () =>
+    documentSpaceToFill(projectPath, docId, embeddingSpace) ? canonicalChunkTexts(await getConnection(projectPath), ids) : [])
 }
 
 export async function removeDocument(projectPath: string, docId: string): Promise<boolean> {
@@ -1446,6 +1513,9 @@ async function searchInternal(
     if (!tableNames.includes(TABLE_NAME)) return []
     documentsTable = tableNames.includes(DOCS_TABLE_NAME) ? await db.openTable(DOCS_TABLE_NAME) : undefined
     const documents = documentsTable ? await documentsTable.query().toArray() : []
+    const shelves = new Map(documents.map(row => [row.id, shelfOf(row)]))
+    const hit = (row: { docId: string; fileName: string; text: string }, score: number): SearchResult =>
+      ({ text: row.text, score, fileName: row.fileName, docId: row.docId, ...(shelves.get(row.docId) ?? { corpusKind: 'unknown' }) })
 
     let meaning: SearchResult[] = []
     if (vector && vectorIsUsable(vector.queryVector)) {
@@ -1465,11 +1535,7 @@ async function searchInternal(
             },
             documentId: row => row.docId,
           })
-          meaning = results.map(row => ({
-            text: row.text,
-            score: row._distance != null ? 1 / (1 + row._distance) : 0.5,
-            fileName: row.fileName,
-          }))
+          meaning = results.map(row => hit(row, row._distance != null ? 1 / (1 + row._distance) : 0.5))
           } finally { vectorTable.close() }
         }
       } catch (error) {
@@ -1490,7 +1556,7 @@ async function searchInternal(
         topK, ranked: rankWords({ totalRows }),
         documentId: ({ row }) => row.docId,
         distinct: hits => firstOfEach(hits, ({ row }) => JSON.stringify([row.fileName, row.text])),
-      })).map(({ row }) => ({ text: row.text, score: 0.5, fileName: row.fileName }))
+      })).map(({ row }) => hit(row, 0.5))
     } catch (error) {
       console.warn('[AI Novel VectorStore] 纯文本检索失败:', error)
     } finally {
@@ -1735,6 +1801,10 @@ export async function verifyPortableKnowledgeSnapshot(projectStorageRoot: string
 
 interface DocumentRow { id: string; fileName: string; importedAt: string; chunkCount: number; filePath?: string; corpusKind?: KnowledgeCorpusKind; materialRole?: unknown }
 
+function shelfOf(row: Pick<DocumentRow, 'corpusKind' | 'materialRole'>): Pick<DocumentInfo, 'corpusKind' | 'materialRole'> {
+  return { corpusKind: row.corpusKind ?? 'unknown', ...(isKnowledgeMaterialRole(row.materialRole) ? { materialRole: row.materialRole } : {}) }
+}
+
 function documentFromRow(row: DocumentRow): DocumentInfo {
   return {
     id: row.id,
@@ -1742,8 +1812,7 @@ function documentFromRow(row: DocumentRow): DocumentInfo {
     importedAt: row.importedAt,
     chunkCount: row.chunkCount,
     filePath: row.filePath || '',
-    corpusKind: row.corpusKind ?? 'unknown',
-    ...(isKnowledgeMaterialRole(row.materialRole) ? { materialRole: row.materialRole } : {}),
+    ...shelfOf(row),
   }
 }
 

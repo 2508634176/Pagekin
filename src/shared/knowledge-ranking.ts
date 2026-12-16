@@ -1,3 +1,4 @@
+import type { KnowledgeDocumentRole } from './knowledge-document-role'
 import type { RerankUnavailableReason } from './rerank-config'
 
 export const RERANK_CANDIDATE_COUNT = 40
@@ -24,5 +25,6 @@ export interface KnowledgeSearchHit {
   text: string
   score: number
   fileName: string
+  role?: KnowledgeDocumentRole
   rerankFallback?: RerankFailure
 }

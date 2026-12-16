@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import fs from 'node:fs'
+import path from 'node:path'
 
 import { switchInterface } from './err914-scenarios.mjs'
 import { FAKE_MODEL } from './fake-model.mjs'
@@ -20,11 +23,12 @@ const smallWindow = contextWindowTokens => async (_projectPath, { page, invoke }
   assert.equal(saved.success, true, JSON.stringify(saved))
 }
 
-const editWithoutUpdatingSearch = fileName => async (projectPath, { page, invoke }, session) => {
+export const leaveSearchBehind = fileName => async (projectPath, { page, invoke }, session) => {
   const document = (await invoke(page, 'kb:list-documents', projectPath, session)).find(item => item.fileName === fileName)
-  const copy = await invoke(page, 'kb:read-document-copy', document.id, projectPath, session)
-  const saved = await invoke(page, 'kb:save-document-copy', document.id, `${copy.content}\n\n补一句：渡口逢初七不开船。`, copy.contentHash, projectPath, session)
-  assert.equal(saved.success, true, saved.error)
+  assert.ok(document, `资料列表里没有 ${fileName}`)
+  const file = path.join(projectPath, '.ai-novel', 'knowledge-copies', `${createHash('sha256').update(document.id, 'utf8').digest('hex')}.json`)
+  const copy = JSON.parse(fs.readFileSync(file, 'utf8'))
+  fs.writeFileSync(file, JSON.stringify({ ...copy, content: `${copy.content}\n\n补一句：渡口逢初七不开船。`, edited: true, indexDirty: true }))
 }
 
 export async function readNote(page) {
@@ -76,7 +80,7 @@ export const KBNOTE_SCENARIOS = {
   'kbnote-left-out': cell('kbnote-left-out', { materials: [LORE], prepare: smallWindow(9_000) }, /^找到 \d+ 段创作资料，因篇幅不够没用上$/u),
   'kbnote-no-material': cell('kbnote-no-material', { materials: [] }, /^还没有创作资料，可到知识库页导入$/u),
   'kbnote-no-match': cell('kbnote-no-match', { materials: STREETS }, /^创作资料里没找到相关内容$/u),
-  'kbnote-stale': cell('kbnote-stale', { materials: [FERRY], prepare: editWithoutUpdatingSearch(FERRY[0]) }, /^有 1 份创作资料没用上，请到知识库页更新检索$/u),
-  'kbnote-used-stale': cell('kbnote-used-stale', { materials: [FERRY, CULTIVATION], prepare: editWithoutUpdatingSearch(CULTIVATION[0]) }, /^用了 1 段创作资料；还有 1 份要先更新检索$/u),
+  'kbnote-stale': cell('kbnote-stale', { materials: [FERRY], prepare: leaveSearchBehind(FERRY[0]) }, /^有 1 份创作资料还查不到，请到知识库页重试$/u),
+  'kbnote-used-stale': cell('kbnote-used-stale', { materials: [FERRY, CULTIVATION], prepare: leaveSearchBehind(CULTIVATION[0]) }, /^用了 1 段创作资料；有 1 份还查不到，请到知识库页重试$/u),
   'kbnote-in-chapters': cell('kbnote-in-chapters', { materials: [['旧稿.txt', STAGE_SAMPLE.drafts[4]?.text ?? crowdText(4)]] }, /^找到的创作资料，前文里已经有了$/u),
 }
