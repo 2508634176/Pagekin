@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 
 import { switchInterface } from './err914-scenarios.mjs'
+import { exportAndRestore } from './f491-scenarios.mjs'
 import { seed, SHORT_EVENTS, startWriting } from './kbuse-scenarios.mjs'
 import { uiSession } from './opened-session.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
@@ -145,7 +147,14 @@ export const THINKTAIL_SCENARIOS = {
     const reloaded = await uiSession(context.app)
     assert.equal((await chapterView.savedDraft(context, reloaded, CHAPTER)).content, `${OPENING}\n\n${FINAL.trim()}`)
     await shoot('thinktail-kept')
-    return { requests: reply.requests.map(item => item.kind) }
+    const restoredPath = await exportAndRestore(context, reloaded.projectPath, '导出再恢复')
+    const opened = await context.invoke(page, 'project:open', restoredPath, randomUUID(), null)
+    assert.equal(opened.success, true, opened.error)
+    const restored = { projectId: opened.project.id, projectPath: restoredPath, leaseId: opened.project.sessionLease }
+    assert.equal((await chapterView.savedDraft(context, restored, CHAPTER)).content, `${OPENING}\n\n${FINAL.trim()}`)
+    const starts = repliesOf(restoredPath, 0).filter(item => item.finalStart !== undefined)
+    assert.deepEqual(starts.map(item => item.text.slice(item.finalStart)), [FINAL], '备份恢复后起点还在，指着同一处')
+    return { requests: reply.requests.map(item => item.kind), finalStarts: starts.map(item => item.finalStart) }
   } },
   'real-thinktail': { real: true, requires: { env: { [EDITOR_CONTEXT_BOOK]: '指向本机的夹具书 JSON（batch11 用过 .audit/shutong-sweep/batch11/editor-context/book.json）' } },
     setup: context => seedEvalBook(context, JSON.parse(fs.readFileSync(process.env[EDITOR_CONTEXT_BOOK], 'utf8')), { withDraft: false, beforeReload: async session => {
