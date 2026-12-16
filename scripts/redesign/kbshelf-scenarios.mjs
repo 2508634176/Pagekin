@@ -22,7 +22,7 @@ const WORDS = {
 const shelvesIn = (page, locale) => page.getByRole('group', { name: WORDS[locale].shelves })
 const listed = page => page.locator('.stage-kb-doc').allInnerTexts()
 
-async function importReferenceNovel({ app, page, roots, fake }) {
+export async function importReferenceNovel({ app, page, roots, fake }) {
   fake.replyReview(inferenceReply)
   const file = manuscript(roots, REFERENCE_CHAPTERS)
   await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }) }, file)

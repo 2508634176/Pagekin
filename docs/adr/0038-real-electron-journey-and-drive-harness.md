@@ -227,7 +227,7 @@
 
 ### f05-u15-original-copy-journey.mjs
 
-- 纸墨外壳知识库页的文案：保存后的过期提示、只有片段的资料、显式更新检索。
+- 纸墨外壳知识库页的文案：保存后的提示、只有片段的资料。
 - This second isolated document models an old chunk-only project: its indexed snippets survive, but no full-text copy exists for the UI to reconstruct.
 
 ### f05-u15-plot-narrative-journey.mjs

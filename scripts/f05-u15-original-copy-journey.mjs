@@ -61,7 +61,7 @@ const pass = (stepId, assertion) => steps.push({ stepId, actionId: 'U15.A02', ou
 const invoke = (page, channel, ...args) => page.evaluate(
   ({ channel, args }) => window.aiNovelAPI.invoke(channel, ...args), { channel, args })
 const invokeProject = (page, session, channel, ...args) => invoke(page, channel, ...args, session)
-const STALE_NOTICE = '改动还没进入检索'
+const SAVED_TOAST = '已保存，现在能查到新内容'
 const SNIPPET_ONLY_NOTICE = '完整原文不可用'
 const materialName = source => source.name.replace(/\.[^.]+$/u, '')
 let app
@@ -197,27 +197,26 @@ async function main() {
     pass('U15.A02-full-original-and-import', 'V3 import kept complete source text and current FTS/writing-context results')
     await editor.fill(editedText)
     await page.getByRole('button', { name: '保存副本', exact: true }).click()
-    await page.getByText(STALE_NOTICE, { exact: true }).waitFor({ state: 'visible' })
+    await page.getByText(SAVED_TOAST, { exact: true }).waitFor({ state: 'visible' })
     assert.equal(await editor.inputValue(), editedText)
     await search(page, projectSession, oldToken, 0)
-    await search(page, projectSession, newToken, 0)
+    await search(page, projectSession, newToken, 1)
     assert.equal(fileHash(sources[0].path), sourceHashes[sources[0].name], 'External original changed after editing')
-    pass('U15.A02-save-stale', 'V3 save changed only the project copy; stale FTS and writing-context chunks were excluded')
-    await page.screenshot({ path: path.join(receiptDir, 'v3-stale-copy.png'), fullPage: true })
+    pass('U15.A02-save-updates-search', 'V3 save changed only the project copy; FTS and writing-context returned the new text and no old text')
+    await page.screenshot({ path: path.join(receiptDir, 'v3-saved-copy.png'), fullPage: true })
     await quit()
 
     const snippetCopy = path.join(projectPath, '.ai-novel', 'knowledge-copies', `${sha256(snippetDocId)}.json`)
     assert(fs.existsSync(snippetCopy), 'Snippet fixture did not first have a full-text copy')
     fs.rmSync(snippetCopy)
     snippetCopyRemoved = true
-    phase = 'writer-reopen-and-reindex'
+    phase = 'writer-reopen'
     page = await launch()
     projectSession = await openProject(page, projectPath)
     const originalsAfterReopen = refs.materials(page)
     await originalsAfterReopen.getByRole('button', { name: materialName(sources[0]) }).click()
     const editorAfterReopen = page.getByRole('textbox', { name: '项目副本内容' })
     assert.equal(await editorAfterReopen.inputValue(), editedText, 'Saved project copy was lost after process reopen')
-    await page.getByText(STALE_NOTICE, { exact: true }).waitFor({ state: 'visible' })
     await search(page, projectSession, oldToken, 0)
     await originalsAfterReopen.getByRole('button', { name: materialName(sources[1]) }).click()
     await page.getByText(SNIPPET_ONLY_NOTICE, { exact: true }).waitFor({ state: 'visible' })
@@ -225,14 +224,12 @@ async function main() {
     await page.screenshot({ path: path.join(receiptDir, 'v3-snippet-only.png'), fullPage: true })
     pass('U15.A02-reopen-and-snippet-only', 'Process reopen retained the edited copy; chunk-only fixture showed reimport guidance without a fabricated editor')
     await originalsAfterReopen.getByRole('button', { name: materialName(sources[0]) }).click()
-    await page.getByRole('button', { name: '更新检索', exact: true }).click()
-    await page.getByText(STALE_NOTICE, { exact: true }).waitFor({ state: 'hidden' })
     assert.equal(await editorAfterReopen.inputValue(), editedText)
     await search(page, projectSession, newToken, 1)
     await search(page, projectSession, oldToken, 0)
     for (const source of sources) assert.equal(fileHash(source.path), sourceHashes[source.name], `External file changed: ${source.name}`)
     await page.screenshot({ path: path.join(receiptDir, 'v3-current-copy.png'), fullPage: true })
-    pass('U15.A02-explicit-reindex', 'Explicit local rebuild indexed the latest copy; old text stayed absent and external source bytes stayed unchanged')
+    pass('U15.A02-search-after-reopen', 'Search after reopen returned the latest copy; old text stayed absent and external source bytes stayed unchanged')
     await quit()
   } catch (error) {
     failure = error
