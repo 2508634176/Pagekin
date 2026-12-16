@@ -9,10 +9,12 @@ import { fullTextFilter, rankFullText } from '../../test/helpers/row-by-row-word
 import { knowledgeTerms, textKnowledgeQuery } from '../../src/shared/knowledge-query'
 import { closeProjectDatabase } from '../database'
 import { recallKnowledgeCandidates } from '../services/generation-knowledge-source'
+import { outsideKnowledgeSourceGate } from '../services/knowledge-source-gate'
+import { knowledgeTidySettled } from '../services/knowledge-tidy'
 import { getProjectDataRoot } from '../services/project-data-locator'
 import { addChunks, closeConnection, getConnection, removeDocument, search } from '../vector-store'
 
-const WORDS = ['渡口', '灯塔', '账本', '旧船', '守夜人', '雾', '的', '林岚', '沈渡', '盐引', 'A3', '2049', 'Lantern', '，', '。', '\n', '、', '“', '”', '𠮷', '哈哈哈哈', '第12号仓']
+const WORDS = ['渡口', '灯塔', '账本', '旧船', '守夜人', '雾', '的', '林岚', '沈渡', '盐引', 'A3', '2049', 'Lantern', '，', '。', '\n', '、', '“', '”', '𠮷', '哈哈哈哈', '第12号仓', 'file_name', 'fileXname', '100%', '1000']
 const QUERIES: Record<string, string> = {
   单字: '雾',
   几乎每段都有的字: '的',
@@ -23,6 +25,7 @@ const QUERIES: Record<string, string> = {
   一句话: '守夜人在渡口的旧船里藏了账本，林岚和沈渡去灯塔找盐引',
   混英文数字: '林岚 A3 2049 Lantern 第12号仓',
   带标点: '“渡口”、灯塔。',
+  带下划线和百分号: 'file_name 100% a_b %雾% 渡口 灯塔 账本',
   只有标点: '，。',
   查不到: '骆驼 沙漠',
 }
@@ -136,4 +139,31 @@ it.each(['渡口 灯塔 账本 旧船 盐引 雾钟', '渡口', '雾钟 渡口']
   }
   const [lane] = await recallKnowledgeCandidates(textSearch({ projectStorageRoot: getProjectDataRoot(projectPath), query, topK: 500 }))
   expect(lane!.candidates.map(({ chunkId }) => chunkId)).toEqual(firstOf(reference, row => JSON.stringify([row.docId, row.text])).slice(0, 500).map(({ id }) => id))
+}, 60_000)
+
+it('知识库页读正文途中来了写入和整理，查到的仍是查找开始时的段落', async () => {
+  const next = wordsFrom(13), passage = () => Array.from({ length: 30 }, () => WORDS[Math.floor(next() * 11)]).join('')
+  for (let index = 0; index < 49; index++) await write(`资料${index}`, Array.from({ length: 100 }, passage))
+  const query = '守夜人在渡口的旧船里藏了账本，林岚和沈渡去灯塔找盐引', table = await db.openTable('chunks')
+  const undisturbed = await search(projectPath, query, undefined, 5), fragments = async () => (await table.stats()).fragmentStats.numFragments
+  expect(undisturbed).toHaveLength(5)
+  expect(await fragments()).toBe(49)
+
+  const order: string[] = [], takeRows = Object.getPrototypeOf(table.takeRowIds([0])) as ReturnType<Table['takeRowIds']>, { toArrow } = takeRows
+  let writing: Promise<unknown> | undefined
+  vi.spyOn(takeRows, 'toArrow').mockImplementation(async function (this: typeof takeRows, ...args) {
+    writing ??= outsideKnowledgeSourceGate(() => write('途中写入', [passage()]).then(() => order.push('写入')))
+    await new Promise(resolve => setTimeout(resolve, 500))
+    return toArrow.apply(this, args)
+  })
+  const found = await search(projectPath, query, undefined, 5)
+  order.push('查找')
+
+  expect(found).toEqual(undisturbed)
+  await writing
+  await knowledgeTidySettled(projectPath)
+  expect(order).toEqual(['查找', '写入'])
+  await table.checkoutLatest()
+  expect(await fragments()).toBe(1)
+  table.close()
 }, 60_000)
