@@ -11,9 +11,10 @@ import { firstLine, seedStageSample } from './scenarios.mjs'
 const BASE_URL = 'https://opencode.ai/inference/go/openai/v1'
 const KEYS = { rejected: 'oc-fixture-rejected', expired: 'oc-fixture-expired', limited: 'oc-fixture-limited', active: 'oc-fixture-active' }
 const MODEL = 'glm-5.3'
+const FIXED_SAMPLING_MODEL = 'kimi-k3'
 const LIST = [
   { id: MODEL, object: 'model', name: 'GLM-5.3', type: 'chat', limit: { context: 1_000_000, output: 131_072 }, capabilities: { temperature: true } },
-  { id: 'kimi-k3', object: 'model', name: 'Kimi K3', type: 'chat', limit: { context: 262_144, output: 65_536 }, capabilities: { temperature: false } },
+  { id: FIXED_SAMPLING_MODEL, object: 'model', name: 'Kimi K3', type: 'chat', limit: { context: 262_144, output: 65_536 }, capabilities: { temperature: false } },
   { id: 'fixture-judge', object: 'model', name: 'Fixture Judge', type: 'decision', limit: { context: 64_000 } },
   { id: 'fixture-vector', object: 'model', name: 'Fixture Vector', type: 'embedding', limit: { context: 8_192 } },
 ]
@@ -40,7 +41,7 @@ async function stubGateway(app, fakePort) {
       const reply = (status, type, message) => Response.json({ error: { type, message } }, { status })
       const known = Object.values(keys).includes(key) && key !== keys.rejected
       if (url === `${base}/models`) return known ? Response.json({ object: 'list', data: list }) : reply(401, 'authentication_error', 'Invalid credential')
-      globalThis.__opencodeGo.push({ session, agent: headers.get('user-agent'), model: JSON.parse(options.body).model })
+      globalThis.__opencodeGo.push({ session, agent: headers.get('user-agent'), model: JSON.parse(options.body).model, sendsTemperature: 'temperature' in JSON.parse(options.body) })
       if (!known) return reply(401, 'authentication_error', 'Invalid credential')
       if (key === keys.expired) return reply(403, 'permission_error', 'Your OpenCode Go subscription has ended. Get it back at https://opencode.ai/console/org_fixture/go')
       if (key === keys.limited) return reply(429, 'GoUsageLimitError', 'Go usage limit exceeded')
@@ -85,7 +86,34 @@ async function saveFails(page, copy, kind) {
   await alert.scrollIntoViewIfNeeded()
 }
 
-const connect = locale => ({ model: true, setup: context => seedStageSample(context, { landOnChapter3: false, beforeReload: deleteChapter3Drafts }),
+const writeWithFixedSampling = async ({ app, page, fake, invoke, shoot }) => {
+  const copy = COPY['zh-CN']
+  const requests = await stubGateway(app, fake.port)
+  await openForm(page, 'zh-CN', copy)
+  await modelField(page).fill(FIXED_SAMPLING_MODEL)
+  await keyField(page).fill(KEYS.active)
+  await page.getByText('已获取 2 个模型。', { exact: true }).waitFor({ state: 'visible', timeout: 30_000 })
+  await button(page, copy.save).click()
+  await stage.root(page).getByRole('heading', { name: copy.form, exact: true }).waitFor({ state: 'detached', timeout: 30_000 })
+  await button(page, `「${FIXED_SAMPLING_MODEL}」更多操作`).click()
+  await page.getByRole('menuitem', { name: '设为默认', exact: true }).click()
+  await page.locator('.stage-set-model').filter({ hasText: FIXED_SAMPLING_MODEL }).getByText('默认', { exact: true }).waitFor({ state: 'visible' })
+  const { capabilities } = (await invoke(page, 'llm:list-models')).find(model => model.provider === 'opencode-go')
+  assert.deepEqual([capabilities.temperature, capabilities.contextWindowTokens], [false, 262_144], '先填名、列表后到，两项都存下')
+  await stage.closeSettings(page)
+  await blueprint.open(page)
+  await blueprint.writeNext(page)
+  await runSheet.waitForRunDone(page)
+  await shoot('opencode-go-fixed-sampling')
+  const sent = await requests()
+  assert.ok(sent.length >= 3, '测试连接、细纲、正文都发了')
+  assert.ok(sent.every(({ model, sendsTemperature }) => model === FIXED_SAMPLING_MODEL && !sendsTemperature), '测试连接和写章都不带温度')
+  return { requests: sent.length }
+}
+
+const setup = context => seedStageSample(context, { landOnChapter3: false, beforeReload: deleteChapter3Drafts })
+
+const connect = locale => ({ model: true, setup,
   run: async ({ app, page, fake, invoke, shoot }) => {
     const copy = COPY[locale]
     const suffix = locale === 'zh-CN' ? '' : `-${locale}`
@@ -93,7 +121,7 @@ const connect = locale => ({ model: true, setup: context => seedStageSample(cont
     await openForm(page, locale, copy)
     await keyField(page).fill(KEYS.expired)
     const options = await pickModel(page)
-    assert.deepEqual(options.map(option => option.split('\n')[0]), [MODEL, 'kimi-k3'], '只列写作模型')
+    assert.deepEqual(options.map(option => option.split('\n')[0]), [MODEL, FIXED_SAMPLING_MODEL], '只列写作模型')
     await shoot(`opencode-go-list${suffix}`)
     await modelOptions(page).filter({ hasText: MODEL }).click()
     await saveFails(page, copy, 'expired')
@@ -128,6 +156,7 @@ const connect = locale => ({ model: true, setup: context => seedStageSample(cont
     assert.ok(chapter.length >= 2, '细纲和正文都走 OpenCode Go')
     assert.equal(new Set(chapter.map(({ session }) => session)).size, 1, '一章的几次请求用同一个会话标识')
     assert.ok(all.every(({ session, agent, model }) => session && /^ai-novel-writer\//u.test(agent) && model === MODEL))
+    assert.ok(all.every(({ sendsTemperature }) => sendsTemperature), '收温度的模型照发')
     return { options, tests: before, chapterRequests: chapter.length }
   } })
 
@@ -135,4 +164,5 @@ export const OPENCODE_GO_SCENARIOS = {
   'opencode-go': connect('zh-CN'),
   'opencode-go-en': connect('en-US'),
   'opencode-go-ja': connect('ja-JP'),
+  'opencode-go-fixed-sampling': { model: true, setup, run: writeWithFixedSampling },
 }
