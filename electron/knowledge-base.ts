@@ -3,13 +3,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { chunkText, generateEmbeddings } from './embedding'
-import { normalizeEmbeddingOptions, type EmbeddingModel } from '../src/shared/embedding-options'
+import { embeddingBatchSize, normalizeEmbeddingOptions, type EmbeddingModel } from '../src/shared/embedding-options'
 import type { ImportRunExecutionAuthority } from '../src/shared/import-run'
-import { knowledgeDocumentRole, type KnowledgeMaterialRole } from '../src/shared/knowledge-document-role'
+import { knowledgeDocumentRole, type KnowledgeDocumentRole, type KnowledgeMaterialRole } from '../src/shared/knowledge-document-role'
 import type { PlanningImportConflict, PlanningReplacement } from '../src/shared/planning-import'
 import { rebuildEmbeddings } from './embedding-rebuild'
 import { EmbeddingRequestError, EmbeddingResponseValidationError } from './services/embedding-response-error'
-import { runKnowledgeRebuild, stopKnowledgeRebuild, type KnowledgeRebuildResult } from './services/knowledge-rebuild'
+import { runKnowledgeFill } from './services/knowledge-fill'
+import { knowledgeRebuildSettled, runKnowledgeRebuild, stopKnowledgeRebuild, type KnowledgeRebuildResult } from './services/knowledge-rebuild'
+import type { KnowledgeCopyView } from '../src/shared/ipc-channels'
 import { hasRequiredApiKey } from '../src/shared/provider-presets'
 import { connectionFailureCode } from '../src/shared/connection-failure'
 import { proxyFailureCode } from './network-proxy'
@@ -20,6 +22,7 @@ import {
 } from './services/knowledge-base-migration-error'
 import {
   addChunks,
+  documentChunksWithoutVectors,
   replaceDocumentChunks,
   removeDocument as removeDocFromStore,
   clearAll as clearKnowledgeStore,
@@ -35,12 +38,18 @@ import {
   readDocuments,
   knowledgeCopyIndexed,
   readKnowledgeCopy,
+  staleCopyDocuments,
+  storeRebuiltVectors,
+  tidyRebuiltVectors,
+  usableVectors,
   writeKnowledgeCopy,
+  type KnowledgeCopy,
   type DocumentInfo,
   type EmbeddingSpaceIdentity,
   type EmbeddingVectors,
   type IncrementalEmbeddingPlan,
   type KnowledgeCorpusKind,
+  type SearchResult,
   type UnindexedChunks,
 } from './vector-store'
 import { getCurrentProjectPath, getProjectDb } from './database'
@@ -186,6 +195,18 @@ export async function captureKnowledge({ projectPath, purpose, query, linkedChap
   return frozen ? snapshot(frozen, ranking) : original('source-changed')
 }
 
+export async function searchHitRoles(
+  hits: readonly { docId: string }[],
+  projectPath: string,
+  linkedChapters: ReadonlyMap<string, number>,
+): Promise<Array<KnowledgeDocumentRole | undefined>> {
+  const documents = new Map((await readDocuments(projectPath)).map(document => [document.id, document]))
+  return hits.map(({ docId }) => {
+    const document = documents.get(docId)
+    return document && knowledgeDocumentRole(document, linkedChapters)
+  })
+}
+
 export async function searchKnowledge(
   query: string,
   projectPath: string,
@@ -193,7 +214,7 @@ export async function searchKnowledge(
   model: EmbeddingModel,
   topK: number = 5,
   excludedCorpusKinds: readonly KnowledgeCorpusKind[] = [],
-): Promise<Array<{ text: string; score: number; fileName: string }>> {
+): Promise<SearchResult[]> {
   await ensureMigration(projectPath)
 
   let queryVector: number[] | undefined
@@ -213,53 +234,82 @@ export async function searchKnowledge(
   )
 }
 
-export function listDocuments(projectPath: string) {
-  return ensureMigration(projectPath).then(() => storeListDocuments(projectPath))
+export async function listDocuments(projectPath: string): Promise<Array<DocumentInfo & { stale?: true }>> {
+  await ensureMigration(projectPath)
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
+    const documents = await storeListDocuments(projectPath)
+    const stale = new Set(await staleCopyDocuments(getProjectDataRoot(projectPath), documents))
+    return documents.map(document => stale.has(document) ? { ...document, stale: true } : document)
+  })
 }
 
 const copyHash = (content: string) => createHash('sha256').update(content, 'utf8').digest('hex')
 
-export async function readDocumentCopy(docId: string, projectPath: string): Promise<{
-  available: boolean; content?: string; contentHash?: string; edited?: boolean; indexStatus: 'current' | 'stale' | 'unavailable'
-}> {
+const copyView = (copy: KnowledgeCopy): KnowledgeCopyView => ({
+  available: true, content: copy.content, contentHash: copyHash(copy.content), edited: copy.edited,
+  indexStatus: knowledgeCopyIndexed(copy) ? 'current' : 'stale',
+})
+
+async function storedCopy(docId: string, projectPath: string): Promise<KnowledgeCopy | null> {
+  const doc = (await storeListDocuments(projectPath)).find(item => item.id === docId)
+  return doc?.filePath.startsWith(KNOWLEDGE_COPY_MARKER) ? readKnowledgeCopy(getProjectDataRoot(projectPath), docId) : null
+}
+
+export async function readDocumentCopy(docId: string, projectPath: string): Promise<KnowledgeCopyView> {
   await ensureMigration(projectPath)
   return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
-    const doc = (await storeListDocuments(projectPath)).find(item => item.id === docId)
-    if (!doc?.filePath.startsWith(KNOWLEDGE_COPY_MARKER)) return { available: false, indexStatus: 'unavailable' }
-    const copy = readKnowledgeCopy(getProjectDataRoot(projectPath), docId)
-    if (!copy) return { available: false, indexStatus: 'unavailable' }
-    return {
-      available: true, content: copy.content, contentHash: copyHash(copy.content), edited: copy.edited,
-      indexStatus: knowledgeCopyIndexed(copy) ? 'current' : 'stale',
-    }
+    const copy = await storedCopy(docId, projectPath)
+    return copy ? copyView(copy) : { available: false, indexStatus: 'unavailable' }
   })
 }
 
-export async function saveDocumentCopy(docId: string, content: string, expectedContentHash: string, projectPath: string): Promise<{ success: boolean; error?: string }> {
+export async function saveDocumentCopy(docId: string, content: string, expectedContentHash: string, projectPath: string, model: EmbeddingModel,
+): Promise<{ success: boolean; error?: string; copy?: KnowledgeCopyView; searchError?: string }> {
   if (typeof content !== 'string' || typeof expectedContentHash !== 'string') return { success: false, error: 'KNOWLEDGE_BASE_COPY_REQUEST_INVALID' }
   await ensureMigration(projectPath)
-  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
-    const doc = (await storeListDocuments(projectPath)).find(item => item.id === docId)
-    if (!doc?.filePath.startsWith(KNOWLEDGE_COPY_MARKER)) return { success: false, error: 'KNOWLEDGE_BASE_COPY_UNAVAILABLE' }
-    const copy = readKnowledgeCopy(getProjectDataRoot(projectPath), docId)
+  const projectStorageRoot = getProjectDataRoot(projectPath)
+  return withKnowledgeSourceGate(projectStorageRoot, async () => {
+    const copy = await storedCopy(docId, projectPath)
     if (!copy) return { success: false, error: 'KNOWLEDGE_BASE_COPY_UNAVAILABLE' }
     if (copyHash(copy.content) !== expectedContentHash) return { success: false, error: 'KNOWLEDGE_BASE_COPY_CHANGED' }
-    writeKnowledgeCopy(getProjectDataRoot(projectPath), docId, { ...copy, content, edited: true, indexDirty: true })
-    return { success: true }
+    const saved = copy.content === content ? copy : { ...copy, content, edited: true, indexDirty: true }
+    if (saved !== copy) writeKnowledgeCopy(projectStorageRoot, docId, saved)
+    const { error: searchError } = knowledgeCopyIndexed(saved) ? {} : await indexDocumentCopy(docId, saved, projectPath, model)
+    return { success: true, copy: copyView(readKnowledgeCopy(projectStorageRoot, docId) ?? saved), ...(searchError ? { searchError } : {}) }
   })
 }
 
-export async function reindexDocumentCopy(docId: string, projectPath: string): Promise<{ success: boolean; docId?: string; chunkCount?: number; error?: string }> {
+function indexDocumentCopy(docId: string, copy: KnowledgeCopy, projectPath: string, model: EmbeddingModel): ReturnType<typeof replaceDocumentChunks> {
+  if (!copy.content.trim()) return Promise.resolve({ success: false, chunkCount: 0, error: 'KNOWLEDGE_BASE_COPY_EMPTY' })
+  return replaceDocumentChunks(projectPath, docId, importedChunks(copy.content, model), copy)
+}
+
+export async function fillDocumentVectors(
+  docId: string,
+  projectPath: string,
+  protocol: 'openai' | 'gemini',
+  model: EmbeddingModel,
+  guard: KnowledgeImportGuard = {},
+): Promise<void> {
+  if (!hasRequiredApiKey(model) || !model.baseUrl.trim()) return
   await ensureMigration(projectPath)
-  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
-    const doc = (await storeListDocuments(projectPath)).find(item => item.id === docId)
-    if (!doc?.filePath.startsWith(KNOWLEDGE_COPY_MARKER)) return { success: false, error: 'KNOWLEDGE_BASE_COPY_UNAVAILABLE' }
-    const copy = readKnowledgeCopy(getProjectDataRoot(projectPath), docId)
-    if (!copy?.content.trim()) return { success: false, error: 'KNOWLEDGE_BASE_COPY_EMPTY' }
-    const chunks = chunkText(copy.content, normalizeEmbeddingOptions(undefined).chunkSize, normalizeEmbeddingOptions(undefined).chunkOverlap)
-    const result = await replaceDocumentChunks(projectPath, docId, chunks, copy)
-    if (!result.success) return { success: false, error: result.error }
-    return { success: true, docId, chunkCount: result.chunkCount }
+  const embeddingSpace = embeddingSpaceFor(protocol, model)
+  const batchSize = embeddingBatchSize(protocol, model.embeddingOptions?.batchSize)
+  await runKnowledgeFill(projectPath, async stopped => {
+    const signal = guard.signal ? AbortSignal.any([stopped, guard.signal]) : stopped
+    const active = { ...guard, signal }
+    await knowledgeRebuildSettled(projectPath)
+    const requested = new Set<string>()
+    for (;;) {
+      const missing = await withImportGate(projectPath, active, () => documentChunksWithoutVectors(projectPath, docId, embeddingSpace))
+      const batch = missing?.chunks.filter(({ id }) => !requested.has(id)).slice(0, batchSize) ?? []
+      if (!missing || batch.length === 0) break
+      for (const { id } of batch) requested.add(id)
+      const texts = batch.map(({ text }) => text)
+      const vectors = usableVectors(texts, await generateEmbeddings(texts, protocol, model, batchSize, guard.assertActive, signal), missing.space.vectorDimension)
+      await withImportGate(projectPath, active, () => storeRebuiltVectors(projectPath, missing.space, batch.map(({ id }, index) => ({ id, vector: vectors[index] }))))
+      if (batch.length === missing.chunks.length) await withImportGate(projectPath, active, () => tidyRebuiltVectors(projectPath, missing.space.tableName))
+    }
   })
 }
 
@@ -421,7 +471,8 @@ export async function importPlanningMaterial(
     const alreadyStored = await withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => (await planningMaterialShelf(projectPath, linkedChapters)).stored(fileName, text))
     const chunks = importedChunks(text, model)
     const embedding = alreadyStored ? undefined : await embedImportedChunks(projectPath, chunks, protocol, model, guard)
-    return await withImportGate(projectPath, guard, async () => {
+    let refreshed: string | undefined
+    const result = await withImportGate(projectPath, guard, async (): Promise<KnowledgeImportResult> => {
       const shelf = await planningMaterialShelf(projectPath, linkedChapters)
       const superseded = new Set(shelf.copies(document => replaces.some(({ id }) => id === document.id))
         .filter(({ document, readable, contentHash }) => readable && replaces.some(confirmed => confirmed.id === document.id && confirmed.contentHash === contentHash))
@@ -429,20 +480,25 @@ export async function importPlanningMaterial(
       const same = shelf.stored(fileName, text)
       assertStillWanted(guard)
       if (same) {
-        const { id, chunkCount } = same.document
-        const kept = same.copy && knowledgeCopyIndexed(same.copy)
-          ? { success: true, docId: id, chunkCount }
-          : await reindexDocumentCopy(id, projectPath)
-        if (!kept.success) return kept
+        const { document: { id, chunkCount }, copy } = same
+        let kept = chunkCount
+        if (copy && !knowledgeCopyIndexed(copy)) {
+          const indexed = await indexDocumentCopy(id, copy, projectPath, model)
+          if (!indexed.success) return { success: false, error: indexed.error }
+          kept = indexed.chunkCount
+          refreshed = id
+        }
         const replaced: string[] = []
         for (const old of superseded) if (old !== id && await removeDocFromStore(projectPath, old)) replaced.push(old)
-        return { ...kept, replaced }
+        return { success: true, docId: id, chunkCount: kept, replaced }
       }
       const taken = new Set(shelf.documents.filter(document => !superseded.has(document.id)).map(document => document.fileName))
       let freeName = fileName
       for (let number = 2; taken.has(freeName); number += 1) freeName = numberedFileName(fileName, number)
       return writeImportedText(text, freeName, projectPath, chunks, embedding, 'author-material', document => superseded.has(document.id))
     })
+    if (refreshed) await fillDocumentVectors(refreshed, projectPath, protocol, model, guard)
+    return result
   } catch (error) {
     return { success: false, ...knowledgeFailureDetails(error) }
   }
@@ -756,7 +812,7 @@ export async function searchKnowledgeFTS(
   projectPath: string,
   topK: number = 5,
   excludedCorpusKinds: readonly KnowledgeCorpusKind[] = [],
-): Promise<Array<{ text: string; score: number; fileName: string }>> {
+): Promise<SearchResult[]> {
   await ensureMigration(projectPath)
   return storeSearch(projectPath, query, undefined, topK, excludedCorpusKinds)
 }

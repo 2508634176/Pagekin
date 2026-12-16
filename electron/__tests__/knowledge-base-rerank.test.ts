@@ -142,7 +142,7 @@ describe('写章资料的重排', () => {
   })
 
   it.each<[string, (docId: string) => Promise<unknown>]>([
-    ['改了', async docId => saveDocumentCopy(docId, '第7段：潮位表被作者改写。', (await readDocumentCopy(docId, projectPath)).contentHash!, projectPath)],
+    ['改了', async docId => saveDocumentCopy(docId, '这一段被作者整个改写。', (await readDocumentCopy(docId, projectPath)).contentHash!, projectPath, MODEL)],
     ['删了', docId => removeDocument(docId, projectPath)],
   ])('重排期间用到的资料被%s，改按原顺序重新取', async (_name, change) => {
     const top = (await listDocuments(projectPath)).find(doc => doc.fileName === '第7章.md')!

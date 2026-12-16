@@ -5,7 +5,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 
 import { openCanonicalProjectFixture } from '../../test/helpers/canonical-project-fixture'
 import { closeProjectDatabase } from '../database'
-import { backfillVectors, getVectorlessCount, importPlanningMaterial, importReferenceText, importText, readDocumentCopy, reindexDocumentCopy, saveDocumentCopy, searchKnowledge, searchKnowledgeFTS } from '../knowledge-base'
+import { backfillVectors, getVectorlessCount, importPlanningMaterial, importReferenceText, importText, readDocumentCopy, saveDocumentCopy, searchKnowledge, searchKnowledgeFTS } from '../knowledge-base'
 import { ImportRunRepository } from '../repositories/import-run-repository'
 import { addChunks, closeConnection, getEmbeddingSpaces, listDocuments } from '../vector-store'
 
@@ -212,13 +212,11 @@ describe('索引和当前检索模型对不上时', () => {
   })
 })
 
-it('更新一份资料的检索后，索引仍在用，别的资料还能按意思查到', async () => {
+it('改一份资料并保存后，索引仍在用，别的资料还能按意思查到', async () => {
   const generation = await indexedProject()
   const material = await importMaterial('海岬上有一座灯塔。', '地点.txt')
   const { contentHash } = await readDocumentCopy(material.docId!, projectPath)
-  await saveDocumentCopy(material.docId!, '渡口开着一家茶馆。', contentHash!, projectPath)
-
-  expect(await reindexDocumentCopy(material.docId!, projectPath)).toMatchObject({ success: true })
+  expect(await saveDocumentCopy(material.docId!, '渡口开着一家茶馆。', contentHash!, projectPath, MODEL)).toMatchObject({ success: true, copy: { indexStatus: 'current' } })
 
   expect(await activeGeneration()).toBe(generation)
   expect(await byWords('茶馆')).toEqual(['渡口开着一家茶馆。'])

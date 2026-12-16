@@ -32,6 +32,7 @@ import {
 import { projectAccess, ProjectSessionStaleError, type ProjectSessionLease } from '../services/project-access'
 import { assertExpectedProjectPath, assertRequiredExpectedProjectPath } from '../utils/project-context'
 import { sanitizeProjectName } from './project-path'
+import { stopKnowledgeFill } from '../services/knowledge-fill'
 import { stopKnowledgeRebuild } from '../services/knowledge-rebuild'
 import { stopKnowledgeTidy } from '../services/knowledge-tidy'
 import { stopPortableExports } from '../services/portable-export-host'
@@ -164,7 +165,7 @@ async function stopWorkOfClosingProject(): Promise<void> {
   const closing = getCurrentProjectPath()
   if (!closing) return
   await stopPortableExports(closing)
-  await stopKnowledgeRebuild(closing)
+  await Promise.all([stopKnowledgeFill(closing), stopKnowledgeRebuild(closing)])
 }
 
 interface ProjectDatabaseState {
@@ -990,7 +991,7 @@ export function registerProjectController(options: ProjectControllerOptions = {}
 
       if (deletingCurrentProject) {
         await stopPortableExports(resolvedPath)
-        await stopKnowledgeRebuild(resolvedPath)
+        await Promise.all([stopKnowledgeFill(resolvedPath), stopKnowledgeRebuild(resolvedPath)])
         await stopKnowledgeTidy(resolvedPath)
         projectAccess.assertCurrentProjectContext(context, getCurrentProjectPath())
         const reauthorized = projectAccess.authorizeDeletion({

@@ -132,6 +132,10 @@ export function knowledgeRebuildProgress(projectPath: string): KnowledgeRebuildP
   return jobs.get(keyOf(projectPath))?.progress()
 }
 
+export async function knowledgeRebuildSettled(projectPath: string): Promise<void> {
+  await jobs.get(keyOf(projectPath))?.result
+}
+
 export async function stopKnowledgeRebuild(projectPath: string): Promise<void> {
   const job = jobs.get(keyOf(projectPath))
   job?.abort()

@@ -1,5 +1,5 @@
 import { ignoreFailureSync } from '../src/shared/ignore-failure'
-import { assertKnowledgeSourceIdle, withKnowledgeSourceGate } from './services/knowledge-source-gate'
+import { assertKnowledgeSourceIdle, outsideKnowledgeSourceGate, withKnowledgeSourceGate } from './services/knowledge-source-gate'
 import { knowledgeFailureCode } from './services/knowledge-base-failure'
 import { tidyKnowledgeTables } from './services/knowledge-tidy'
 import { searchWords } from './services/knowledge-word-search'
@@ -62,6 +62,7 @@ export interface SearchResult {
   text: string
   score: number
   fileName: string
+  docId: string
 }
 
 export interface KBStats {
@@ -131,7 +132,7 @@ const LEGACY_COMPAT_MODEL_PREFIX = 'legacy:dimension:'
 const DEFAULT_DISTANCE_METRIC = 'l2'
 export const KNOWLEDGE_COPY_MARKER = 'knowledge-copy:'
 
-interface KnowledgeCopy { content: string; indexedHash: string; edited: boolean; indexDirty: boolean }
+export interface KnowledgeCopy { content: string; indexedHash: string; edited: boolean; indexDirty: boolean }
 const contentHash = (content: string) => createHash('sha256').update(content, 'utf8').digest('hex')
 const copyVerdicts = new Map<string, { mtimeMs: number; ctimeMs: number; size: number; ino: number; current: boolean }>()
 const COPY_READS_IN_FLIGHT = 8
@@ -964,7 +965,10 @@ async function resumableSpace(
 ): Promise<{ space: EmbeddingSpace; vectorised: Set<string> } | undefined> {
   for (const space of spacesForIdentity(registry, identity, dimension)) {
     if (!tableNames.includes(space.tableName)) continue
-    const vectorised = await reconciledVectorIds(db, space, canonicalIds)
+    const vectorised = await reconciledVectorIds(db, space, canonicalIds).catch((error: unknown) => {
+      console.warn(`[AI Novel VectorStore] 向量表 ${space.tableName} 读不了，重新建一份:`, error)
+      return undefined
+    })
     if (vectorised && (vectorised.size < canonicalIds.size || await verifyQueryableEmbeddingSpace(db, space))) return { space, vectorised }
     if (space.status === 'building') await discardSpaces(projectPath, db, registry, [space])
   }
@@ -1310,28 +1314,72 @@ async function changeTablesOrRestore<T>(db: lancedb.Connection, names: Iterable<
   } finally { for (const { table } of opened) table.close() }
 }
 
+async function documentVectors(db: lancedb.Connection, tableName: string, filter: string): Promise<Map<string, number[]> | undefined> {
+  try {
+    const rows = await withTable(db, tableName, table => table.query().where(`${filter} AND vector IS NOT NULL`).select(['text', 'vector']).toArray()) as Array<{ text: string; vector: unknown }>
+    return new Map(rows.map(({ text, vector }) => [text, asNumberArray(vector)!]))
+  } catch (error) {
+    console.warn(`[AI Novel VectorStore] 向量表 ${tableName} 打不开，这次只更新字词:`, error)
+    return undefined
+  }
+}
+
+function retireUnwritableSpace(projectPath: string, unwritable: readonly string[]): void {
+  const registry = readRegistry(projectPath)
+  const active = registry && activeSpace(registry)
+  if (!registry || !active || !unwritable.includes(active.tableName)) return
+  writeRegistry(projectPath, { ...registry, activeGeneration: null, spaces: registry.spaces.map(space => space === active ? { ...space, status: 'inactive' } : space) })
+}
+
 export async function replaceDocumentChunks(projectPath: string, docId: string, chunks: string[], copy: KnowledgeCopy): Promise<{ success: boolean; chunkCount: number; error?: string }> {
-  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
+  const projectStorageRoot = getProjectDataRoot(projectPath)
+  return withKnowledgeSourceGate(projectStorageRoot, async () => {
     try {
       const db = await getConnection(projectPath)
-      const names = await db.tableNames()
+      const vectorTables = (await db.tableNames()).filter(name => name.startsWith(EMBEDDING_TABLE_PREFIX))
       const filter = `\`docId\` = '${docId.replace(/'/g, "''")}'`
-      await changeTablesOrRestore(db, [TABLE_NAME, DOCS_TABLE_NAME, ...names.filter(name => name.startsWith(EMBEDDING_TABLE_PREFIX))], async ([canonical, documents, ...vectors]) => {
+      const known = new Map<string, Map<string, number[]>>()
+      for (const name of vectorTables) {
+        const vectors = await documentVectors(db, name, filter)
+        if (vectors) known.set(name, vectors)
+      }
+      await changeTablesOrRestore(db, [TABLE_NAME, DOCS_TABLE_NAME, ...known.keys()], async ([canonical, documents, ...writable]) => {
         const previous = await canonical.query().filter(filter).toArray()
         if (!previous.length || !validateChunks(chunks)) throw new Error('KNOWLEDGE_DOCUMENT_CHUNKS_MISSING')
         const records = chunks.map((text, chunkIndex) => ({ ...previous[0], id: randomUUID(), text, chunkIndex, totalChunks: chunks.length }))
-        for (const table of vectors) await table.delete(filter)
+        retireUnwritableSpace(projectPath, vectorTables.filter(name => !known.has(name)))
+        for (const [index, vectors] of [...known.values()].entries()) {
+          await writable[index].delete(filter)
+          await appendCompatibleRecords(writable[index], records.filter(({ text }) => vectors.has(text)).map(record => ({ ...record, vector: vectors.get(record.text) })))
+        }
         await canonical.mergeInsert('id').whenNotMatchedInsertAll()
           .whenNotMatchedBySourceDelete({ where: filter })
           .execute(recordsForSchema(records, await canonical.schema()))
         await documents.update({ where: `id = '${docId.replace(/'/g, "''")}'`, values: { chunkCount: chunks.length } })
-        writeKnowledgeCopy(getProjectDataRoot(projectPath), docId, { ...copy, indexedHash: contentHash(copy.content), indexDirty: false })
+        writeKnowledgeCopy(projectStorageRoot, docId, { ...copy, indexedHash: contentHash(copy.content), indexDirty: false })
       })
-      await tidyWrittenTables(projectPath)
+      void outsideKnowledgeSourceGate(() => withKnowledgeSourceGate(projectStorageRoot, () => tidyWrittenTables(projectPath)))
       return { success: true, chunkCount: chunks.length }
     } catch (error) {
       return { success: false, chunkCount: 0, error: knowledgeFailureCode(error) }
     }
+  })
+}
+
+export async function documentChunksWithoutVectors(
+  projectPath: string,
+  docId: string,
+  embeddingSpace: KnownEmbeddingSpace,
+): Promise<{ space: EmbeddingSpace; chunks: ChunkText[] } | undefined> {
+  return withKnowledgeSourceGate(getProjectDataRoot(projectPath), async () => {
+    const registry = readRegistry(projectPath)
+    const space = registry && activeSpace(registry)
+    if (!space || space !== spaceForIdentity(registry, normalizedIdentity(embeddingSpace))) return undefined
+    const db = await getConnection(projectPath)
+    const filter = `\`docId\` = '${docId.replace(/'/g, "''")}'`
+    const stored = new Set((await withTable(db, space.tableName, table => table.query().where(filter).select(['id']).toArray()) as Array<{ id: string }>).map(({ id }) => id))
+    const rows = await withTable(db, TABLE_NAME, table => table.query().where(filter).select(['id', 'text']).toArray()) as ChunkText[]
+    return { space, chunks: rows.filter(({ id }) => !stored.has(id)).map(({ id, text }) => ({ id, text })) }
   })
 }
 
@@ -1469,6 +1517,7 @@ async function searchInternal(
             text: row.text,
             score: row._distance != null ? 1 / (1 + row._distance) : 0.5,
             fileName: row.fileName,
+            docId: row.docId,
           }))
           } finally { vectorTable.close() }
         }
@@ -1490,7 +1539,7 @@ async function searchInternal(
         topK, ranked: rankWords({ totalRows }),
         documentId: ({ row }) => row.docId,
         distinct: hits => firstOfEach(hits, ({ row }) => JSON.stringify([row.fileName, row.text])),
-      })).map(({ row }) => ({ text: row.text, score: 0.5, fileName: row.fileName }))
+      })).map(({ row }) => ({ text: row.text, score: 0.5, fileName: row.fileName, docId: row.docId }))
     } catch (error) {
       console.warn('[AI Novel VectorStore] 纯文本检索失败:', error)
     } finally {

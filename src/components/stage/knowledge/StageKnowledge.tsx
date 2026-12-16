@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { BookOpen, FileText, FileUp, Library, RefreshCw, Search, X } from 'lucide-react'
+import { BookOpen, FileText, FileUp, Library, RefreshCw, Search, TriangleAlert, X } from 'lucide-react'
 import type { KBDocument } from '../../../services/knowledge-service'
 import type { ModelProfile } from '../../../shared/ipc-channels'
 import type { PlanningImportConflict, SameNameChoice } from '../../../shared/planning-import'
@@ -100,11 +100,6 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
   const current = shelves.find(candidate => candidate.role === shelf) ?? shelves[0]
   const selected = documents.find(document => document.id === kb.selectedDocId) ?? null
   const editable = selected?.role === 'author-material'
-  const readOnlyStaleHint = (role: KnowledgeDocumentRole, edited: boolean) => {
-    if (role === 'reference') return text('更新检索后，这里才能查到它。', 'Update search to find it here.', '検索インデックスを更新すると、ここで検索できます。')
-    if (edited) return text('旧内容已不再使用。更新检索后才查得到新的。', 'The old text is no longer used. Update search to make the new text available.', '古い内容はもう使われません。検索インデックスを更新すると、新しい内容を参照できます。')
-    return text('更新检索后，写作时才能查到这一章。', 'Update search so writing can find this chapter.', '検索インデックスを更新すると、執筆時にこの章を参照できます。')
-  }
   const pendingName = documents.find(document => document.id === pendingDocId)
   const hasMeaningSearch = index.status?.embeddingConfigured === true && stats.vectorDimension > 0
     && !index.status.resumable && index.status.vectorlessCount < index.status.totalChunks
@@ -112,6 +107,17 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
   const vectorless = index.status?.embeddingConfigured ? index.status.vectorlessCount : 0
   const loadError = kb.loadError || index.statusError
   const documentsKnown = kb.documentsLoaded && !kb.loadError
+
+  const copyEmpty = documentCopy?.content?.trim() === ''
+  const staleNotice = documentCopy?.indexStatus === 'stale' && !dirty && (
+    <Notice
+      tone="warn"
+      title={text('还查不到这份资料', 'This material can’t be found yet', 'この資料はまだ検索できません')}
+      actions={!copyEmpty && <Button variant="secondary" size="sm" disabled={documentBusy} onClick={() => void kb.saveDocument()}>{text('重试', 'Retry', '再試行')}</Button>}
+    >
+      {copyEmpty && text('内容是空的，写好再保存。', 'It is empty. Add text and save.', '内容が空です。入力して保存してください。')}
+    </Notice>
+  )
 
   const pick = (docId: string) => {
     if (docId === kb.selectedDocId) return
@@ -169,6 +175,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                 >
                   <current.Icon size={14} aria-hidden="true" />
                   <span>{documentName(document)}</span>
+                  {document.stale && <span className="stage-kb-doc-stale"><TriangleAlert size={12} aria-hidden="true" />{text('还查不到', 'Not found yet', '未反映')}</span>}
                 </button>
               </li>
             ))}
@@ -225,15 +232,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                   <>
                     {documentCopy.edited && <p className="stage-kb-meta">{text('以前改过的项目副本', 'Previously edited project copy', '以前編集したプロジェクト内のコピー')}</p>}
                     <div className="stage-kb-editor stage-kb-original" role="document" aria-label={selected.role === 'reference' ? text('参考原文', 'Reference text', '参考資料の原文') : text('定稿原文', 'Finalized text', '定稿の原文')}>{documentCopy.content}</div>
-                    {documentCopy.indexStatus === 'stale' && (
-                      <Notice
-                        tone="warn"
-                        title={documentCopy.edited ? text('改动还没进入检索', 'Changes are not searchable yet', '変更が検索に未反映') : text('还没进入检索', 'Not searchable yet', '検索に未反映')}
-                        actions={<Button variant="secondary" size="sm" disabled={documentBusy} onClick={() => void kb.reindexDocument()}>{text('更新检索', 'Update search', '検索インデックスを更新')}</Button>}
-                      >
-                        {readOnlyStaleHint(selected.role, documentCopy.edited === true)}
-                      </Notice>
-                    )}
+                    {staleNotice}
                   </>
                 ) : <>
                   <p className="stage-kb-meta">
@@ -248,17 +247,7 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
                     disabled={documentBusy}
                     onChange={event => kb.setDraftContent(event.target.value)}
                   />
-                  {documentCopy.indexStatus === 'stale' ? (
-                    <Notice
-                      tone="warn"
-                      title={documentCopy.edited ? text('改动还没进入检索', 'Changes are not searchable yet', '変更が検索に未反映') : text('还没进入检索', 'Not searchable yet', '検索に未反映')}
-                      actions={<Button variant="secondary" size="sm" disabled={documentBusy || dirty} onClick={() => void kb.reindexDocument()}>{text('更新检索', 'Update search', '検索インデックスを更新')}</Button>}
-                    >
-                      {documentCopy.edited
-                        ? text('旧内容已不再使用。更新检索后才查得到新的。', 'The old text is no longer used. Update search to make the new text available.', '古い内容はもう使われません。検索インデックスを更新すると、新しい内容を参照できます。')
-                        : text('更新检索后，AI 才能查到这份资料。', 'Update search so AI can find this material.', '検索インデックスを更新すると、AIがこの資料を参照できます。')}
-                    </Notice>
-                  ) : <p className="stage-kb-help">{text('保存后需要更新检索，AI 才能查到新内容。', 'After saving, update search so AI can find the new text.', 'AIが新しい内容を参照できるように、保存後に検索インデックスを更新してください。')}</p>}
+                  {staleNotice}
                 </>}
             </>
           )}
@@ -313,12 +302,20 @@ export default function StageKnowledge({ tabId }: { tabId: string }) {
             <p className="stage-kb-help" role="status">{text('这次没能重排，结果按原顺序显示。', 'Reranking was unavailable this time, so results are in their original order.', '今回は検索結果を並べ替えられなかったため、元の順序で表示します。')}</p>
           )}
           <ol className="stage-kb-results" aria-label={text('查找结果', 'Search results', '検索結果')}>
-            {[...searchResults].reverse().map((result, position) => (
-              <li key={position} className="stage-kb-result">
-                <div className="stage-kb-result-source"><FileText size={12} aria-hidden="true" />{result.fileName.replace(/\.[^.]+$/, '')}</div>
-                <p>{highlight(result.text, kb.searchedQuery)}</p>
-              </li>
-            ))}
+            {[...searchResults].reverse().map((result, position) => {
+              const from = shelves.find(({ role }) => role === result.role)
+              const ShelfIcon = from?.Icon ?? FileText
+              return (
+                <li key={position} className="stage-kb-result">
+                  <div className="stage-kb-result-source">
+                    <ShelfIcon size={12} aria-hidden="true" />
+                    <span>{result.fileName.replace(/\.[^.]+$/, '')}</span>
+                    {from && <span className="stage-kb-result-shelf">{from.name}</span>}
+                  </div>
+                  <p>{highlight(result.text, kb.searchedQuery)}</p>
+                </li>
+              )
+            })}
           </ol>
         </aside>
 

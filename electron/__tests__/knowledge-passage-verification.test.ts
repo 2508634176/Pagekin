@@ -5,9 +5,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GenerationKnowledgeSnapshot, GenerationKnowledgeSnapshotV1, GenerationKnowledgeSnapshotV2 } from '../../src/shared/generation-knowledge'
 import { prepareCanonicalStorageFixture } from '../../test/helpers/canonical-project-fixture'
 import { matchedPassages, textSearch, version1Snapshot, version2Snapshot } from '../../test/helpers/captured-knowledge'
-import { clearKnowledgeBase, importPlanningMaterial, importText, readDocumentCopy, reindexDocumentCopy, removeDocument, saveDocumentCopy } from '../knowledge-base'
+import { clearKnowledgeBase, importPlanningMaterial, importText, readDocumentCopy, removeDocument, saveDocumentCopy } from '../knowledge-base'
 import { freezeKnowledgeCandidates, recallKnowledgeCandidates, verifyGenerationKnowledge, type RecalledLane } from '../services/generation-knowledge-source'
 import { getProjectDataRoot } from '../services/project-data-locator'
+import { leaveCopyUnindexed } from '../../test/helpers/unindexed-knowledge-copy'
 import { removeDirectoryWithWindowsRetry } from '../utils/remove-directory'
 import { addChunks, closeConnection } from '../vector-store'
 
@@ -33,13 +34,9 @@ const importMaterial = async (text: string, fileName: string) => {
   expect(imported.success).toBe(true)
   return imported.docId!
 }
-const editCopy = async (docId: string, text: string) => {
+const save = async (docId: string, text: string) => {
   const copy = await readDocumentCopy(docId, projectPath)
-  expect(await saveDocumentCopy(docId, text, copy.contentHash!, projectPath)).toEqual({ success: true })
-}
-const rebuild = async (docId: string, text: string) => {
-  await editCopy(docId, text)
-  expect(await reindexDocumentCopy(docId, projectPath)).toMatchObject({ success: true })
+  expect(await saveDocumentCopy(docId, text, copy.contentHash!, projectPath, NO_MODEL)).toMatchObject({ success: true, copy: { indexStatus: 'current' } })
 }
 const search = () => ({ projectStorageRoot: getProjectDataRoot(projectPath), query: '潮钟' })
 const verify = (snapshot: GenerationKnowledgeSnapshot) => verifyGenerationKnowledge({ projectStorageRoot: getProjectDataRoot(projectPath), snapshot })
@@ -57,7 +54,7 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
   it.each<[string, (other: string) => Promise<unknown>]>([
     ['importing another material', () => importMaterial('潮钟之外另有一口哑钟。', '哑钟.md')],
     ['importing a split reference book', () => addChunks(projectPath, 'reference', '参考小说.txt', ['潮钟响了'], undefined, undefined, { corpusKind: 'reference' })],
-    ['rebuilding another material', other => rebuild(other, '旧城地图重画了五座桥。')],
+    ['editing another material', other => save(other, '旧城地图重画了五座桥。')],
     ['deleting another material', other => removeDocument(other, projectPath)],
   ])('stays valid after %s', async (_name, write) => {
     const { other, snapshot } = await usedPassage()
@@ -67,9 +64,9 @@ describe('version 2 knowledge snapshots are verified passage by passage (#1312)'
 
   it.each<[string, (used: string) => Promise<unknown>]>([
     ['deleted', used => removeDocument(used, projectPath)],
-    ['edited without refreshing its search text', used => editCopy(used, '潮钟改为自鸣五声。')],
-    ['edited and refreshed', used => rebuild(used, '潮钟改为自鸣五声。\n\n守钟人姓沈。')],
-    ['extended around the unchanged passage', used => rebuild(used, `${USED_TEXT}\n\n钟楼后来塌了。`)],
+    ['edited while updating search failed', async used => leaveCopyUnindexed(projectPath, used, '潮钟改为自鸣五声。')],
+    ['edited and saved', used => save(used, '潮钟改为自鸣五声。\n\n守钟人姓沈。')],
+    ['extended around the unchanged passage', used => save(used, `${USED_TEXT}\n\n钟楼后来塌了。`)],
     ['replaced by a same-name import', used => importPlanningMaterial(`${USED_TEXT}改过。`, USED, projectPath, 'openai', NO_MODEL, new Map(), [{ id: used, contentHash: createHash('sha256').update(USED_TEXT, 'utf8').digest('hex') }])],
     ['cleared with the whole library', () => clearKnowledgeBase(projectPath)],
   ])('is rejected once the used material is %s', async (_name, write) => {

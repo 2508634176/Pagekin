@@ -45,6 +45,7 @@ export interface KBDocument {
   filePath: string
   role: KnowledgeDocumentRole
   finalizedChapter?: number
+  stale?: true
 }
 
 export type SearchResult = KnowledgeSearchHit

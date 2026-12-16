@@ -137,7 +137,7 @@ describe('向量检索必须带空间身份', () => {
     await expect(getStats(project)).resolves.toEqual({ documentCount: 1, totalChunks: 1, vectorDimension: 8 })
     await expect(search(project, NO_TEXT_MATCH, { queryVector, embeddingSpace: modelA }, 5)).resolves.toEqual([])
     await expect(search(project, '红帆船', { queryVector, embeddingSpace: modelA }, 5))
-      .resolves.toEqual([{ fileName: 'a.txt', text: '红帆船靠岸', score: 0.5 }])
+      .resolves.toEqual([{ docId: 'doc-a', fileName: 'a.txt', text: '红帆船靠岸', score: 0.5 }])
     await expect(getChunksWithoutVectors(project, legacySpace)).resolves.toEqual({ count: 0 })
     await expect(getChunksWithoutVectors(project, modelA)).resolves.toEqual({ count: 1 })
     await expect(openEmbeddingRebuild(project, modelA, queryVector.length)).resolves.toMatchObject({
@@ -152,6 +152,6 @@ describe('向量检索必须带空间身份', () => {
 
     // @ts-expect-error 缺空间身份的查询向量，类型上应写不出来。
     await expect(search(project, '红帆船', { queryVector }, 5))
-      .resolves.toEqual([{ fileName: 'a.txt', text: '红帆船靠岸', score: 0.5 }])
+      .resolves.toEqual([{ docId: 'doc-a', fileName: 'a.txt', text: '红帆船靠岸', score: 0.5 }])
   })
 })

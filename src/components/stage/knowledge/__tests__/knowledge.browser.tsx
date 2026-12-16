@@ -46,6 +46,11 @@ const copies: Record<string, string> = {
   ch2: '林舟在抽屉底下翻出一张旧照片。',
 }
 
+const savedCopy = (args: readonly unknown[], indexStatus = 'current') =>
+  ({ success: true, copy: { available: true, content: args[1], contentHash: `h-${args[0]}-saved`, edited: true, indexStatus } })
+const saves = () => invoke.mock.calls.filter(([channel]) => channel === 'kb:save-document-copy').map(([, id, content]) => [id, content])
+const fills = () => invoke.mock.calls.filter(([channel]) => channel === 'kb:fill-document-vectors').map(([, id]) => id)
+
 const PAGE_LANG = document.documentElement.lang
 let root: Root | undefined
 let host: HTMLDivElement | undefined
@@ -66,11 +71,12 @@ beforeEach(() => {
       return content ? { available: true, content, contentHash: `h-${args[0]}`, edited: false, indexStatus: 'current' } : { available: false, indexStatus: 'unavailable' }
     }
     if (channel === 'kb:search') return [
-      { text: '……最后一次被人看见，是在三号站台的候车长椅上，此后失踪。', score: 0.5, fileName: '失踪者名单.md' },
-      { text: '……北郊车站三号站台发生一起列车事故……', score: 0.5, fileName: '车站档案.md' },
+      { text: '……最后一次被人看见，是在三号站台的候车长椅上，此后失踪。', score: 0.5, fileName: '失踪者名单.md', role: 'finalized-chapter' },
+      { text: '……北郊车站三号站台发生一起列车事故……', score: 0.5, fileName: '车站档案.md', role: 'author-material' },
     ]
     if (channel === 'kb:clear-all') return { success: true }
-    if (channel === 'kb:save-document-copy') return { success: true }
+    if (channel === 'kb:save-document-copy') return savedCopy(args)
+    if (channel === 'kb:fill-document-vectors') return { success: true }
     if (channel === 'kb:backfill-vectors') return { success: true, processed: 4, failed: 0 }
     if (channel === 'db:blueprint-get-all') return []
     if (channel === 'dialog:select-knowledge-files') return [{ grantId: 'grant-1', displayName: '守塔人小传.txt' }]
@@ -214,22 +220,21 @@ describe('知识库', () => {
       expect(message).not.toMatch(locale === 'en-US' ? /[A-Z]{3,}_|\p{Script=Han}/u : /[A-Z]{3,}_/u)
     }
 
-    it(`${locale} 下更新检索与保存副本被拒时按界面语言说明原因`, async () => {
+    it(`${locale} 下没更新成检索与保存被拒时按界面语言说明原因`, async () => {
       useLocaleStore.setState({ locale })
       const plain = invoke.getMockImplementation()!
       invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
         if (channel === 'kb:read-document-copy' && args[0] === 'station') return { available: true, content: copies.station, contentHash: 'h-station', edited: false, indexStatus: 'stale' }
-        if (channel === 'kb:reindex-document-copy') return { success: false, error: 'KNOWLEDGE_BASE_COPY_EMPTY' }
-        if (channel === 'kb:save-document-copy') return { success: false, error: 'KNOWLEDGE_BASE_COPY_CHANGED' }
+        if (channel === 'kb:save-document-copy') return args[1] === copies.station ? { ...savedCopy(args, 'stale'), searchError: 'CATALOG_WRITE_FAILED' } : { success: false, error: 'KNOWLEDGE_BASE_COPY_CHANGED' }
         return plain(channel, ...args)
       })
       const words = wordCollector()
       await renderPage()
       await click(/车站档案/)
       await vi.waitFor(() => expect((document.querySelector('textarea') as HTMLTextAreaElement | null)?.value).toBe(copies.station))
-      await click(say('更新检索', 'Update search'))
+      await click(say('重试', 'Retry'))
       await vi.waitFor(() => expect(words.toasts).toHaveLength(1))
-      expectExplained(words.toasts[0], '项目副本是空的', 'The project copy is empty')
+      expectExplained(words.toasts[0], '文字已保存，还查不到新内容', 'Text saved, but the new text can’t be found yet')
 
       await type(await editorArea(), `${copies.station}站台已封闭。`)
       await click(say('保存副本', 'Save copy'))
@@ -299,13 +304,14 @@ describe('知识库', () => {
     await vi.waitFor(() => expect(button('检查并重建向量索引')?.disabled).toBe(false))
   })
 
-  it('查找结果里标出查找词，定稿章节分开列出', async () => {
+  it('查找结果里标出查找词和所在书架', async () => {
     await renderPage()
     await type(document.querySelector<HTMLInputElement>('form[role="search"] input')!, '三号站台 失踪')
     await act(async () => document.querySelector<HTMLFormElement>('form[role="search"]')!.requestSubmit())
     await vi.waitFor(() => expect(document.body.textContent).toContain('找到 2 条'))
     expect([...document.querySelectorAll('mark')].map(node => node.textContent)).toEqual(expect.arrayContaining(['三号站台', '失踪']))
     expect(invoke.mock.calls.find(([channel]) => channel === 'kb:search')?.slice(1, 3)).toEqual(['三号站台 失踪', 10])
+    expect([...document.querySelectorAll('.stage-kb-result-source')].map(node => [...node.querySelectorAll('span')].map(span => span.textContent))).toEqual([['车站档案', '创作资料'], ['失踪者名单', '定稿章节']])
 
   })
 
@@ -567,7 +573,7 @@ describe('知识库', () => {
       expect(reader.querySelector('textarea')).toBeNull()
       expect(reader.textContent).not.toContain('定稿')
       expect(reader.textContent).not.toContain('写作时')
-      expect(button('更新检索')?.disabled).toBe(false)
+      expect(button('重试')?.disabled).toBe(false)
     })
 
     it('参考没有了，这个书架就收起，回到「创作资料」', async () => {
@@ -596,12 +602,11 @@ describe('知识库', () => {
     expect(host!.querySelector('.stage-kb-reader textarea')).toBeNull()
   })
 
-  it('定稿章节只读显示原文；旧外壳改过副本还没更新检索时提示并能更新检索，说明里不说重新定稿会自动更新', async () => {
+  it('定稿章节只读显示原文；旧外壳改过副本还没更新检索时提示并能重试，说明里不说重新定稿会自动更新', async () => {
     const edited = `${copies.ch2}照片背面写着一个日期。`
     const plain = invoke.getMockImplementation()!
     invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
       if (channel === 'kb:read-document-copy' && args[0] === 'ch2') return { available: true, content: edited, contentHash: 'h-ch2-edited', edited: true, indexStatus: 'stale' }
-      if (channel === 'kb:reindex-document-copy') return { success: true, docId: 'ch2', chunkCount: 4 }
       return plain(channel, ...args)
     })
     await renderPage()
@@ -610,19 +615,19 @@ describe('知识库', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain(edited))
     expect(document.querySelector('textarea')).toBeNull()
     expect(document.body.textContent).toContain('这一章由定稿自动收入')
-    expect(document.body.textContent).toContain('改动还没进入检索')
+    expect(document.body.textContent).toContain('还查不到这份资料')
     expect(document.body.textContent).not.toContain('自动更新')
-    expect(button('更新检索')?.disabled).toBe(false)
+    expect(button('重试')?.disabled).toBe(false)
 
-    await click('更新检索')
-    expect(invoke.mock.calls.filter(([channel]) => channel === 'kb:reindex-document-copy').map(([, docId]) => docId)).toEqual(['ch2'])
+    await click('重试')
+    expect(saves()).toEqual([['ch2', edited]])
+    await vi.waitFor(() => expect(button('重试')).toBeUndefined())
   })
 
-  it('定稿章节没改过、检索却过时（比如上次更新检索没做完）：提示不说改过，照样能更新检索', async () => {
+  it('定稿章节没改过、检索却过时：提示不说改过，照样能重试', async () => {
     const plain = invoke.getMockImplementation()!
     invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
       if (channel === 'kb:read-document-copy' && args[0] === 'ch2') return { available: true, content: copies.ch2, contentHash: 'h-ch2', edited: false, indexStatus: 'stale' }
-      if (channel === 'kb:reindex-document-copy') return { success: true, docId: 'ch2', chunkCount: 4 }
       return plain(channel, ...args)
     })
     await renderPage()
@@ -630,36 +635,37 @@ describe('知识库', () => {
     await click(/母亲的旧照片/)
     await vi.waitFor(() => expect(document.body.textContent).toContain(copies.ch2))
     const notice = [...document.querySelectorAll('.stage-kb-reader .pi-notice')].map(node => node.textContent).join('\n')
-    expect(notice).toContain('还没进入检索')
+    expect(notice).toContain('还查不到这份资料')
     expect(notice).not.toMatch(/改过|改动/)
-    await click('更新检索')
-    expect(invoke.mock.calls.filter(([channel]) => channel === 'kb:reindex-document-copy').map(([, docId]) => docId)).toEqual(['ch2'])
+    await click('重试')
+    expect(saves()).toEqual([['ch2', copies.ch2]])
+    await vi.waitFor(() => expect(button('重试')).toBeUndefined())
   })
 
-  it('导入的资料没改过、检索却过时：提示不说改过，照样能更新检索', async () => {
+  it('导入的资料没改过、检索却过时：提示不说改过，照样能重试', async () => {
     const plain = invoke.getMockImplementation()!
     invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
       if (channel === 'kb:read-document-copy' && args[0] === 'station') return { available: true, content: copies.station, contentHash: 'h-station', edited: false, indexStatus: 'stale' }
-      if (channel === 'kb:reindex-document-copy') return { success: true, docId: 'station', chunkCount: 3 }
       return plain(channel, ...args)
     })
     await renderPage()
     await click(/车站档案/)
     await vi.waitFor(() => expect((document.querySelector('textarea') as HTMLTextAreaElement | null)?.value).toBe(copies.station))
     const notice = [...document.querySelectorAll('.stage-kb-reader .pi-notice')].map(node => node.textContent).join('\n')
-    expect(notice).toContain('还没进入检索')
+    expect(notice).toContain('还查不到这份资料')
     expect(notice).not.toMatch(/改过|改动|旧内容/)
-    await click('更新检索')
-    expect(invoke.mock.calls.filter(([channel]) => channel === 'kb:reindex-document-copy').map(([, docId]) => docId)).toEqual(['station'])
+    await click('重试')
+    expect(saves()).toEqual([['station', copies.station]])
+    await vi.waitFor(() => expect(button('重试')).toBeUndefined())
   })
 
-  it('定稿章节的副本已进入检索时只读显示原文，不提供更新检索', async () => {
+  it('定稿章节的副本已进入检索时只读显示原文，没有重试', async () => {
     await renderPage()
     await click(/定稿章节 1/)
     await click(/母亲的旧照片/)
     await vi.waitFor(() => expect(document.body.textContent).toContain(copies.ch2))
     expect(document.querySelector('textarea')).toBeNull()
-    expect(button('更新检索')).toBeUndefined()
+    expect(button('重试')).toBeUndefined()
     expect(document.body.textContent).not.toContain('自动更新')
   })
 
@@ -735,9 +741,97 @@ describe('知识库', () => {
     await type(await editorArea(), `${copies.station}站台已封闭。`)
     const ctrlS = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', ctrlKey: true, bubbles: true, cancelable: true }))
     await act(async () => { ctrlS(); ctrlS() })
-    await act(async () => finishSave({ success: true }))
+    await act(async () => finishSave(savedCopy(['station', `${copies.station}站台已封闭。`])))
     await vi.waitFor(() => expect(document.body.textContent).not.toContain('有未保存的修改'))
     expect(invoke.mock.calls.filter(([channel]) => channel === 'kb:save-document-copy')).toHaveLength(1)
+  })
+
+  describe('保存资料', () => {
+    it('保存后不用再点别的：提示能查到新内容，接着补能按意思查的部分，再刷新缺的段数', async () => {
+      await renderPage()
+      await click(/车站档案/)
+      const text = `${copies.station}站台已封闭。`
+      await type(await editorArea(), text)
+      const words = wordCollector()
+      const statusReads = () => invoke.mock.calls.filter(([channel]) => channel === 'kb:get-vector-rebuild-status').length
+      const before = statusReads()
+      await click('保存副本')
+
+      await vi.waitFor(() => expect(fills()).toEqual(['station']))
+      expect(saves()).toEqual([['station', text]])
+      expect(words.toasts).toEqual(['已保存，现在能查到新内容'])
+      await vi.waitFor(() => expect(statusReads()).toBeGreaterThan(before))
+      expect(button('重试')).toBeUndefined()
+      expect(document.body.textContent).not.toContain('更新检索')
+      expect(document.querySelector('textarea')?.value).toBe(text)
+    })
+
+    it('补能按意思查的部分还没回来，作者可以接着改', async () => {
+      const plain = invoke.getMockImplementation()!
+      invoke.mockImplementation((channel, ...args) => channel === 'kb:fill-document-vectors' ? new Promise(() => {}) : plain(channel, ...args))
+      await renderPage()
+      await click(/车站档案/)
+      await type(await editorArea(), `${copies.station}站台已封闭。`)
+      await click('保存副本')
+      await vi.waitFor(() => expect(fills()).toEqual(['station']))
+
+      expect(document.querySelector('textarea')?.disabled).toBe(false)
+      await type(await editorArea(), `${copies.station}站台重新开放。`)
+      expect(button('保存副本')?.disabled).toBe(false)
+    })
+
+    it('文字存住了但没更新成：列表标出这一份，点重试就好', async () => {
+      let stale = false
+      const plain = invoke.getMockImplementation()!
+      invoke.mockImplementation(async (channel, ...args) => {
+        if (channel === 'kb:list-documents') return (await plain(channel, ...args) as Array<{ id: string }>).map(document => document.id === 'station' && stale ? { ...document, stale: true } : document)
+        if (channel !== 'kb:save-document-copy') return plain(channel, ...args)
+        stale = !stale
+        return stale ? { ...savedCopy(args, 'stale'), searchError: 'CATALOG_WRITE_FAILED' } : savedCopy(args)
+      })
+      await renderPage()
+      await click(/车站档案/)
+      const text = `${copies.station}站台已封闭。`
+      await type(await editorArea(), text)
+      const words = wordCollector()
+      await click('保存副本')
+
+      await vi.waitFor(() => expect(button(/车站档案/)?.textContent).toContain('还查不到'))
+      expect(button(/林舟人物小传/)?.textContent).not.toContain('还查不到')
+      expect(words.toasts[0]).toContain('文字已保存，还查不到新内容')
+      expect(document.body.textContent).not.toContain('有未保存的修改')
+      expect(fills()).toEqual([])
+
+      await click('重试')
+      await vi.waitFor(() => expect(button(/车站档案/)?.textContent).not.toContain('还查不到'))
+      expect(saves()).toEqual([['station', text], ['station', text]])
+      expect(button('重试')).toBeUndefined()
+    })
+
+    it('存成空的：说明内容是空的，不给重试', async () => {
+      const plain = invoke.getMockImplementation()!
+      invoke.mockImplementation(async (channel, ...args) => channel === 'kb:save-document-copy'
+        ? { ...savedCopy(args, 'stale'), searchError: 'KNOWLEDGE_BASE_COPY_EMPTY' } : plain(channel, ...args))
+      await renderPage()
+      await click(/车站档案/)
+      await type(await editorArea(), '')
+      await click('保存副本')
+      await vi.waitFor(() => expect(document.querySelector('.stage-kb-reader .pi-notice')?.textContent).toContain('内容是空的'))
+      expect(button('重试')).toBeUndefined()
+    })
+
+    it('没有改动、也没过期时按 Ctrl S 不重复保存', async () => {
+      function WithShell() {
+        useStageShortcuts({ library: false, focus: false, mac: false })
+        return <StageKnowledge tabId={KB_TAB} />
+      }
+      await act(async () => root!.render(<WithShell />))
+      await vi.waitFor(() => expect(button(/车站档案/)).toBeTruthy())
+      await click(/车站档案/)
+      await editorArea()
+      await act(async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 's', code: 'KeyS', ctrlKey: true, bubbles: true, cancelable: true })) })
+      expect(saves()).toEqual([])
+    })
   })
 
   describe('新外壳里未保存的项目副本不会悄悄丢掉', () => {
@@ -821,39 +915,37 @@ describe('知识库', () => {
       await act(async () => useEditorStore.getState().setActiveTab(KB_TAB))
       await vi.waitFor(() => expect(document.querySelector('textarea')?.value).toBe(`${copies.station}站台已封闭。`))
       await act(async () => ctrlS())
-      await act(async () => finishSave({ success: true }))
+      await act(async () => finishSave(savedCopy(['station', `${copies.station}站台已封闭。`])))
       expect(invoke.mock.calls.filter(([channel]) => channel === 'kb:save-document-copy')).toHaveLength(1)
     })
 
-    it('更新检索还没返回时切走再切回，按钮仍禁用、不重复发起；返回后恢复', async () => {
-      let finishReindex: (value: unknown) => void = () => {}
-      let indexStatus = 'stale'
+    it('重试还没返回时切走再切回，按钮仍禁用、不重复发起；返回后恢复', async () => {
+      let finishRetry: (value: unknown) => void = () => {}
       const plain = invoke.getMockImplementation()!
       invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
-        if (channel === 'kb:reindex-document-copy') return new Promise(resolve => { finishReindex = resolve })
+        if (channel === 'kb:save-document-copy') return new Promise(resolve => { finishRetry = resolve })
         const result = await plain(channel, ...args)
-        return channel === 'kb:read-document-copy' ? { ...(result as object), indexStatus } : result
+        return channel === 'kb:read-document-copy' ? { ...(result as object), indexStatus: 'stale' } : result
       })
-      const reindexes = () => invoke.mock.calls.filter(([channel]) => channel === 'kb:reindex-document-copy')
+      const retries = () => invoke.mock.calls.filter(([channel]) => channel === 'kb:save-document-copy')
       await act(async () => root!.render(<StageWorkspace library={false} focus={false} />))
       await vi.waitFor(() => expect(button(/车站档案/)).toBeTruthy())
       await click(/车站档案/)
       await vi.waitFor(() => expect(document.querySelector('textarea')?.value).toBe(copies.station))
-      await click('更新检索')
+      await click('重试')
       await act(async () => useEditorStore.getState().setActiveTab(`version-history:${encodeURIComponent(session.projectPath)}`))
       await act(async () => useEditorStore.getState().setActiveTab(KB_TAB))
       await vi.waitFor(() => expect(document.querySelector('textarea')?.value).toBe(copies.station))
       await act(async () => new Promise(resolve => setTimeout(resolve, 50)))
-      expect(button('更新检索')?.disabled).toBe(true)
-      await act(async () => button('更新检索')!.click())
-      expect(reindexes()).toHaveLength(1)
-      indexStatus = 'current'
-      await act(async () => finishReindex({ success: true, docId: 'station', chunkCount: 3 }))
-      await vi.waitFor(() => expect(button('更新检索')).toBeUndefined())
+      expect(button('重试')?.disabled).toBe(true)
+      await act(async () => button('重试')!.click())
+      expect(retries()).toHaveLength(1)
+      await act(async () => finishRetry(savedCopy(['station', copies.station])))
+      await vi.waitFor(() => expect(button('重试')).toBeUndefined())
       expect(document.querySelector('textarea')?.disabled).toBe(false)
       expect(document.querySelector('[aria-current="true"]')?.textContent).toContain('车站档案')
       expect(document.querySelector('textarea')?.value).toBe(copies.station)
-      expect(reindexes()).toHaveLength(1)
+      expect(retries()).toHaveLength(1)
     })
 
     it('同一次打开里作品数据换成新对象（后台运行写回设定），修改还在', async () => {

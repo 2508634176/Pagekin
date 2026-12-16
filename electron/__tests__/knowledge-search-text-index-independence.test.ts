@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { openCanonicalProjectFixture, prepareCanonicalStorageFixture } from '../../test/helpers/canonical-project-fixture'
 import { closeProjectDatabase } from '../database'
-import { importReferenceText, importText, readDocumentCopy, reindexDocumentCopy, saveDocumentCopy, searchKnowledgeFTS } from '../knowledge-base'
+import { importReferenceText, importText, readDocumentCopy, saveDocumentCopy, searchKnowledgeFTS } from '../knowledge-base'
 import { Index } from '../lance-database'
 import { ImportRunRepository } from '../repositories/import-run-repository'
 import { getProjectDataRoot } from '../services/project-data-locator'
@@ -67,7 +67,7 @@ function authorizedReferenceImport(content: string) {
   return importReferenceText(content, '参考.txt', stableKey, chapterNumber, prepared.run.id, authority, projectPath, 'openai', model)
 }
 
-const hit = (text: string, fileName: string) => ({ text, score: 0.5, fileName })
+const hit = (text: string, fileName: string) => expect.objectContaining({ text, score: 0.5, fileName })
 
 beforeEach(() => {
   projectPath = newRoot('kb-text-index-')
@@ -101,12 +101,11 @@ describe('knowledge search does not depend on a full-text index', () => {
     expect(await searchKnowledgeFTS('潮汐表 灯塔', projectPath, 5, ['reference'])).toEqual([hit(LIGHTHOUSE, CHAPTER_1)])
   })
 
-  it('rebuilding a document from its edited copy on a table with a leftover text index replaces the searchable text', async () => {
+  it('saving an edited copy on a table with a leftover text index replaces the searchable text', async () => {
     const docId = await seedProjectWithLegacyTextIndex()
     const copy = await readDocumentCopy(docId, projectPath)
-    expect((await saveDocumentCopy(docId, BELL_TOWER, copy.contentHash!, projectPath)).success).toBe(true)
 
-    expect(await reindexDocumentCopy(docId, projectPath)).toMatchObject({ success: true, docId, chunkCount: 1 })
+    expect(await saveDocumentCopy(docId, BELL_TOWER, copy.contentHash!, projectPath, model)).toMatchObject({ success: true, copy: { indexStatus: 'current' } })
     expect(await searchKnowledgeFTS('钟楼', projectPath)).toEqual([hit(BELL_TOWER, CHAPTER_1)])
     expect(await searchKnowledgeFTS('灯塔', projectPath)).toEqual([])
   })

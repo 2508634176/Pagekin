@@ -34,6 +34,7 @@ vi.mock('../../repositories/finalization-repository', () => ({
 
 import { prepareCanonicalStorageFixture } from '../../../test/helpers/canonical-project-fixture'
 import { importText, readDocumentCopy } from '../../knowledge-base'
+import { leaveCopyUnindexed } from '../../../test/helpers/unindexed-knowledge-copy'
 import { getProjectDataRoot } from '../../services/project-data-locator'
 import { removeDirectoryWithWindowsRetry } from '../../utils/remove-directory'
 import { addChunks, closeConnection, getConnection, readKnowledgeCopy, removeDocument, writeKnowledgeCopy, readPortableKnowledgeSnapshot, restorePortableKnowledgeSnapshot } from '../../vector-store'
@@ -68,7 +69,7 @@ const conflicts = (...materials: Array<{ fileName: string; text: string }>) =>
 
 async function editCopy(docId: string, content: string): Promise<void> {
   const copy = await call<{ contentHash: string }>('kb:read-document-copy', docId, mocks.projectPath)
-  expect(await call('kb:save-document-copy', docId, content, copy.contentHash, mocks.projectPath)).toEqual({ success: true })
+  expect(await call('kb:save-document-copy', docId, content, copy.contentHash, mocks.projectPath)).toMatchObject({ success: true, copy: { content, indexStatus: 'current' } })
 }
 
 async function library(): Promise<Array<[string, string, string | undefined]>> {
@@ -140,11 +141,29 @@ it('内容相同的同名资料不重复存，编过号的那份也认得出', a
 
 it('改过还没更新检索的资料，再导入相同内容后就能查到', async () => {
   const first = await importMaterial('原文写着灯塔', '人物.txt')
-  await editCopy(first.docId, '改成了钟楼')
+  leaveCopyUnindexed(mocks.projectPath, first.docId, '改成了钟楼')
   expect(await call('kb:search', '钟楼', 5, mocks.projectPath)).toEqual([])
 
   expect(await importMaterial('改成了钟楼', '人物.txt')).toMatchObject({ success: true, docId: first.docId })
   expect(await call('kb:search', '钟楼', 5, mocks.projectPath)).toEqual([expect.objectContaining({ text: '改成了钟楼' })])
+})
+
+it('列表只标出还查不到的那一份；查找结果带所在书架', async () => {
+  const first = await importMaterial('灯塔下的港口', '人物.txt')
+  await importMaterial('灯塔旁的旧城', '地点.txt')
+  const chapter = await importChapter('灯塔熄了', '第1章 雾钟.txt')
+  mocks.chapters.set(chapter.docId, 1)
+  await addChunks(mocks.projectPath, 'novel', '参考.txt', ['灯塔的参考'], undefined, undefined, { corpusKind: 'reference' })
+
+  expect((await call<Array<{ fileName: string; role: string }>>('kb:search', '灯塔', 5, mocks.projectPath)).map(({ fileName, role }) => [fileName, role]).sort()).toEqual([
+    ['人物.txt', 'author-material'], ['参考.txt', 'reference'], ['地点.txt', 'author-material'], ['第1章 雾钟.txt', 'finalized-chapter'],
+  ].sort())
+
+  leaveCopyUnindexed(mocks.projectPath, first.docId, '港口改过')
+  const listed = await call<Array<{ fileName: string; stale?: true }>>('kb:list-documents', mocks.projectPath)
+  expect(listed.filter(({ stale }) => stale).map(({ fileName }) => fileName)).toEqual(['人物.txt'])
+  await editCopy(first.docId, '港口又改过')
+  expect((await call<Array<{ stale?: true }>>('kb:list-documents', mocks.projectPath)).filter(({ stale }) => stale)).toEqual([])
 })
 
 it('只替换点名的那一份，新的沿用原名', async () => {

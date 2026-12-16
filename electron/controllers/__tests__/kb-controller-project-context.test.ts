@@ -667,7 +667,7 @@ describe('kb:search reranking', () => {
   beforeEach(() => {
     searchKnowledge.mockImplementation(async (_query: string, _path: string, _protocol: string, _model: unknown, topK: number) => candidates.slice(0, topK))
     searchKnowledgeFTS.mockImplementation(async (_query: string, _path: string, topK: number) => candidates.slice(0, topK))
-    mocks.run.mockImplementation(async (operation: (kb: unknown) => unknown) => operation({ searchKnowledge, searchKnowledgeFTS }))
+    mocks.run.mockImplementation(async (operation: (kb: unknown) => unknown) => operation({ searchKnowledge, searchKnowledgeFTS, searchHitRoles: async (hits: unknown[]) => hits.map(() => undefined) }))
     fetchMock.mockReset()
     fetchMock.mockImplementation(async () => new Response(JSON.stringify({
       results: [39, 7, 21].map((index, rank) => ({ index, relevance_score: 0.9 - rank / 10 })),
