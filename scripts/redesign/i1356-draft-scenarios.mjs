@@ -96,6 +96,7 @@ export const I1356_DRAFT_SCENARIOS = {
   'i1356-draft-503-continue': continued('正文', '503'),
   'i1356-draft-503-restart-continue': continued('正文', '503', { restart: true }),
   'i1356-draft-401-continue': continued('正文', '401', { fix: newKey }),
+  'i1356-draft-401-restart-continue': continued('正文', '401', { fix: newKey, restart: true }),
   'i1356-outline-401-continue': continued('细纲', '401', { fix: newKey }),
   'i1356-draft-model-deleted': scenario({ kind: '正文', shape: 'stream' }, async (context, requests) => {
     took(requests)
@@ -117,7 +118,7 @@ export const I1356_DRAFT_SCENARIOS = {
     }
     await press(page, CONTINUE)
     assert.ok((await failure(page).innerText()).includes(LIMIT))
-    await shoot('i1356-draft-limit')
+    await shoot('i1356-draft-limit-told')
     await assign(page, 'drafting', YI.id)
     await runSheet.openFromPalette(page)
     await press(page, SWITCH)
