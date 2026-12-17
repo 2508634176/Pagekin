@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Plus, RotateCcw } from 'lucide-react'
+import { CornerUpLeft, Plus, RotateCcw } from 'lucide-react'
 import type { useReviewChecklist, EditableReviewItem } from '../../editor/review-checklist'
 import { includedCount, itemFinding, normalizeSeverity, severityCopy, shownFindingStatus } from '../../editor/review-checklist'
 import { pluralEn } from '../../../shared/plural-en'
@@ -9,8 +9,10 @@ import { Check } from '../../ui/Check'
 import { Notice } from '../../ui/Notice'
 import { Sheet } from '../../ui/Sheet'
 import { StatGrid } from '../../ui/StatGrid'
+import { toast } from '../../ui/Toast'
 
 type Checklist = ReturnType<typeof useReviewChecklist>
+type LocateQuote = (sentence: string) => boolean
 
 function FindingStatus({ item, checklist }: { item: EditableReviewItem; checklist: Checklist }) {
   const text = useLocaleStore(s => s.text)
@@ -24,9 +26,28 @@ function FindingStatus({ item, checklist }: { item: EditableReviewItem; checklis
   return label ? <span className="stage-ch-issue-status" data-status={status}>{label}</span> : null
 }
 
-function IssueCard({ item, checklist, onEdit }: {
+function IssueQuote({ quote, onLocate }: { quote: string; onLocate: LocateQuote | undefined }) {
+  const text = useLocaleStore(s => s.text)
+  const jump = onLocate && ((sentence: string) => {
+    if (!onLocate(sentence)) toast.info(text('正文里没找到这句，可能已经改过。', 'This sentence is not in the text. It may have been edited.', '本文にこの文が見つかりません。すでに変更された可能性があります。'))
+  })
+  return (
+    <q className="stage-ch-issue-quote">
+      {jump
+        ? quote.split('\n').map(line => line.trim()).filter(Boolean).map((sentence, index) => (
+          <button key={index} type="button" className="pi-focusable stage-ch-issue-jump" title={text('跳到正文这一句', 'Go to this sentence', '本文のこの文へ移動')} onClick={() => jump(sentence)}>
+            <span>{sentence}</span><CornerUpLeft size={12} aria-hidden />
+          </button>
+        ))
+        : quote}
+    </q>
+  )
+}
+
+function IssueCard({ item, checklist, onLocateQuote, onEdit }: {
   item: EditableReviewItem
   checklist: Checklist
+  onLocateQuote: LocateQuote | undefined
   onEdit: (patch: Partial<EditableReviewItem>) => void
 }) {
   const text = useLocaleStore(s => s.text)
@@ -35,6 +56,7 @@ function IssueCard({ item, checklist, onEdit }: {
   const isPass = item.severity === 'pass'
   const readOnly = isPass || checklist.cycle?.restoredHistory === true
   const showFields = editing && !readOnly
+  const quotesEarlierText = Boolean(item.stableFactKey)
   const finding = itemFinding(item, checklist.cycle)
   const canWaive = item.origin === 'ai' && Boolean(item.findingId ?? finding?.findingId) && finding?.status !== 'resolved'
   const tag = `${copy.label} · ${item.category}`
@@ -42,7 +64,6 @@ function IssueCard({ item, checklist, onEdit }: {
     <span className="stage-ch-issue-body">
       <span className="stage-ch-issue-tag" data-severity={item.severity}>{tag}</span>
       {!showFields && <span className="stage-ch-issue-text">{item.description || text('（未填写）', '(empty)', '（未記入）')}</span>}
-      {!showFields && item.quote && <q className="stage-ch-issue-quote">{item.quote}</q>}
       {item.sourceChapter && <span className="stage-ch-issue-meta">{text(`来源：第${item.sourceChapter}章`, `Source: Chapter ${item.sourceChapter}`, `出典：第${item.sourceChapter}章`)}</span>}
       <FindingStatus item={item} checklist={checklist} />
     </span>
@@ -52,6 +73,7 @@ function IssueCard({ item, checklist, onEdit }: {
       {isPass || readOnly && !checklist.confirmed
         ? <div className="stage-ch-issue-pass">{body}</div>
         : <Check checked={item.decision === 'apply'} disabled={readOnly} onChange={checked => onEdit({ decision: checked ? 'apply' : 'ignore' })} label={body} />}
+      {!showFields && item.quote && <IssueQuote quote={item.quote} onLocate={quotesEarlierText ? undefined : onLocateQuote} />}
       {showFields && (
         <div className="stage-ch-issue-fields">
           <div className="stage-ch-issue-row">
@@ -108,10 +130,11 @@ function IssueCard({ item, checklist, onEdit }: {
   )
 }
 
-export default function ReviewSheet({ checklist, subtitle, reportText, onClose }: {
+export default function ReviewSheet({ checklist, subtitle, reportText, onLocateQuote, onClose }: {
   checklist: Checklist
   subtitle: string
   reportText: string
+  onLocateQuote: LocateQuote | undefined
   onClose: () => void
 }) {
   const text = useLocaleStore(s => s.text)
@@ -187,7 +210,7 @@ export default function ReviewSheet({ checklist, subtitle, reportText, onClose }
         </p>
       )}
       <div className="stage-ch-issues">
-        {actionable.map(item => <IssueCard key={item.id} item={item} checklist={checklist} onEdit={patch => edit(item, patch)} />)}
+        {actionable.map(item => <IssueCard key={item.id} item={item} checklist={checklist} onLocateQuote={onLocateQuote} onEdit={patch => edit(item, patch)} />)}
       </div>
       {!readOnly && <Button variant="text" size="sm" className="stage-ch-add" onClick={() => { checklist.addAuthorItem(); checklist.setEditingChecklist(true) }}>
         <Plus size={14} aria-hidden />{text('添加我的意见', 'Add my note', '自分の指摘を追加')}
@@ -212,7 +235,7 @@ export default function ReviewSheet({ checklist, subtitle, reportText, onClose }
       {passed > 0 && (
         <details className="stage-ch-passed">
           <summary>{text(`检查通过 ${passed} 项`, `${passed} ${pluralEn(passed, 'check')} passed`, `チェック合格 ${passed}件`)}</summary>
-          {items.filter(item => item.severity === 'pass').map(item => <IssueCard key={item.id} item={item} checklist={checklist} onEdit={patch => edit(item, patch)} />)}
+          {items.filter(item => item.severity === 'pass').map(item => <IssueCard key={item.id} item={item} checklist={checklist} onLocateQuote={onLocateQuote} onEdit={patch => edit(item, patch)} />)}
         </details>
       )}
       <details className="stage-ch-passed">

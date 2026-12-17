@@ -1,5 +1,5 @@
 import { ignoreFailure } from '../../shared/ignore-failure'
-import { useState, useRef, useEffect, useEffectEvent, useCallback, useMemo, useLayoutEffect } from 'react'
+import { useState, useRef, useEffect, useEffectEvent, useCallback, useImperativeHandle, useMemo, useLayoutEffect, type Ref } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import CodeMirror, { ReactCodeMirrorRef, EditorView, ViewUpdate } from '@uiw/react-codemirror'
 import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
@@ -35,7 +35,10 @@ import { livePreview, paperHeadFacet, type PaperHead } from './live-preview'
 import InlineAnnotationReview from './InlineAnnotationReview'
 import { commandKeyLabel, isComposing } from '../stage/shortcut-keys'
 
+export type ProseLocator = { locate: (passage: string) => boolean }
+
 export type CodeMirrorEditorProps = {
+  ref?: Ref<ProseLocator>
   content: string
   filePath?: string
   chapterNumber?: number
@@ -66,6 +69,12 @@ export type AnnotationRevisionPhase = 'preview' | 'review'
 export type AnnotationRevision = { phase: AnnotationRevisionPhase; reveal?: () => void }
 
 type Label = readonly [string, string, string]
+
+function selectInCenter(view: EditorView, from: number, to: number) {
+  const range = EditorSelection.range(from, to)
+  view.dispatch({ selection: range, effects: EditorView.scrollIntoView(range, { y: 'center' }) })
+  view.focus()
+}
 
 function clampBubbleLeft(centerLeft: number, halfWidth: number): number {
   if (!halfWidth) return centerLeft
@@ -113,6 +122,7 @@ const annotationDecorationField = StateField.define<DecorationSet>({
 })
 
 export default function CodeMirrorEditor({
+  ref,
   content,
   filePath,
   chapterNumber,
@@ -701,11 +711,19 @@ export default function CodeMirrorEditor({
 
   const locateAnnotation = (annotation: EditorInlineAnnotation) => {
     const view = editorRef.current?.view
-    if (!view) return
-    const range = EditorSelection.range(annotation.from, annotation.to)
-    view.dispatch({ selection: range, effects: EditorView.scrollIntoView(range, { y: 'center' }) })
-    view.focus()
+    if (view) selectInCenter(view, annotation.from, annotation.to)
   }
+
+  useImperativeHandle(ref, () => ({
+    locate: passage => {
+      const view = editorRef.current?.view
+      const from = view ? view.state.doc.toString().indexOf(passage) : -1
+      if (!view || from < 0) return false
+      setNoteDraft(null)
+      selectInCenter(view, from, from + passage.length)
+      return true
+    },
+  }), [])
 
   const handleBatchRevision = () => {
     const view = editorRef.current?.view
