@@ -11,7 +11,7 @@ import type { MainGenerationExecuteReceipt, MainGenerationRunHandle, MainGenerat
 import type { ModelProfile, ModelExecutionLeaseReceipt, LLMFinishReason } from '../../src/shared/ipc-channels'
 import type { CreativeStrategy } from '../../src/shared/reasoning-types'
 import { GENERATION_FAILURE_CODES, rootBudgetExhausted, tokenLiability, type GenerationFailureCode } from '../../src/shared/generation-contract'
-import type { ProviderFailureCode } from '../llm/provider-context-length'
+import { PROVIDER_CONTENT_FILTERED, type ProviderFailureCode } from '../llm/provider-context-length'
 import { DRAFT_RECONCILE_PURPOSE, stripDraftReconciliationBlock, withoutDraftReconciliationArtifacts } from '../../src/shared/draft-reconciliation'
 import { DRAFT_SHORT_OUTLINE_PURPOSE, draftShortOutlineBlock, stripDraftShortOutlineBlock } from '../../src/shared/draft-short-outline'
 import { GenerationRunRepository, textHash, type DurableGenerationRun, type RunBinding, type GenerationExecutionReceipt } from '../repositories/generation-run-repository'
@@ -135,7 +135,10 @@ async function dispatchProvider(value: unknown, options: Parameters<GenerationRu
     onUsageEvidence: value => { evidence = value },
     onContextWindow: tokens => { windowTokens = tokens },
     onDone: (text, _usage, reason) => { options.onVisible({ kind: 'cumulative', text }); finishReason = reason },
-    onError: error => { failureCode = providerStreamFailureCode(error) },
+    onError: error => {
+      if (error === PROVIDER_CONTENT_FILTERED) finishReason = 'content_filter'
+      else failureCode = providerStreamFailureCode(error)
+    },
   })
   if (failureCode === 'GENERATION_CONTEXT_LENGTH_EXCEEDED' && windowTokens !== null) throw new ProviderContextLengthError(windowTokens)
   if (failureCode || finishReason === null) throw new Error(failureCode ?? 'GENERATION_PROVIDER_FAILED')

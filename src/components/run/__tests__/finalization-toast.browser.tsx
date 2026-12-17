@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act } from 'react'
 
 import '../../../styles/paper-ink/index.css'
@@ -27,6 +27,7 @@ const announce = async (run: WorkflowRun) => {
 }
 
 beforeEach(() => {
+  Object.assign(window, { aiNovelAPI: { invoke: vi.fn(async () => []), on: () => () => {}, once: () => {} } })
   useLocaleStore.setState({ locale: 'zh-CN' })
   useProjectStore.setState({ currentProject: project('toast', PATH) })
 })
@@ -35,6 +36,7 @@ afterEach(async () => {
   for (const chapterNumber of [1, 2]) await announce(finalized(chapterNumber, true))
   useStageStore.setState({ postProcessRequest: null })
   useProjectStore.setState(original, true)
+  Reflect.deleteProperty(window, 'aiNovelAPI')
 })
 
 it('角色没更新时弹警告，写明原因和「去重试」；重试成功后撤掉，只撤这一章的', async () => {

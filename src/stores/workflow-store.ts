@@ -40,7 +40,7 @@ import {
 } from '../shared/workflow-resource-claims'
 import type { FrozenWritingSkillSnapshot } from '../services/agent/writing-skill-bindings'
 import { freezeWritingSkillsSnapshot } from '../services/agent/writing-skill-bindings'
-import { stageNotice, type BackgroundNotice } from '../services/workflows/stage-notice'
+import { FINALIZE_POST_PROCESS_KEY, finalizationGap, stageNotice, type BackgroundNotice, type FinalizeOutcome } from '../services/workflows/stage-notice'
 import { ipc } from '../services/ipc-client'
 import type { WritingSkillStage } from '../shared/writing-skills'
 import { runStepName, type RunStepName } from '../shared/run-step-names'
@@ -115,6 +115,7 @@ export interface WorkflowRun {
   failureCode?: WorkflowFailureCode
   promptBudgetReport?: PromptBudgetReport
   pauseRequested?: boolean
+  finalizeOutcome?: FinalizeOutcome
 }
 
 export type WorkflowType =
@@ -298,7 +299,11 @@ function stoppedByCancellation(context: WorkflowContext, error: unknown): boolea
 }
 
 function prependRunHistory(history: WorkflowRun[], run: WorkflowRun): WorkflowRun[] {
-  return [run, ...history.filter(previous => previous.id !== run.id)].slice(0, 50)
+  const { finalizeOutcome } = run
+  const settled = finalizeOutcome ? history.map(previous =>
+    finalizationGap(previous)?.chapterNumber === finalizeOutcome.chapterNumber && sameProjectPathKey(previous.projectPath, run.projectPath)
+      ? { ...previous, finalizeOutcome } : previous) : history
+  return [run, ...settled.filter(previous => previous.id !== run.id)].slice(0, 50)
 }
 
 export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
@@ -761,6 +766,8 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
     }
 
     await cancellationRequestSettled()
+    const finalizeOutcome = context.data[FINALIZE_POST_PROCESS_KEY] as FinalizeOutcome | undefined
+    if (finalizeOutcome) updateRunById(set, run.id, { finalizeOutcome })
     let finalRun = get().activeRuns.find(r => r.id === run.id)
     if (finalRun?.status !== 'failed' && (finalRun?.status === 'cancelling' || context.cancelled)) {
       const finalizeCancellation = cancelBoundaryHooks.get(run.id)
@@ -830,7 +837,7 @@ export const useWorkflowStore = create<WorkflowState>()((set, get) => ({
     }
 
     const endedRun = get().activeRuns.find(r => r.id === run.id)
-    const notice = endedRun && definition.backgroundNotice && stageNotice(context.uiLocale, definition.backgroundNotice, endedRun, context.data)
+    const notice = endedRun && definition.backgroundNotice && stageNotice(context.uiLocale, definition.backgroundNotice, endedRun)
     if (notice) void ignoreFailure('stage notification failed', () => ipc.invoke('window:notify-stage', notice))
 
     set(s => {

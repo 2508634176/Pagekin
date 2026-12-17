@@ -1,6 +1,7 @@
 import type { LocalizedText } from '../../../i18n/core'
 import { useEffect, useRef, useState } from 'react'
-import { ChevronRight, CircleCheck, CircleMinus, CircleX } from 'lucide-react'
+import { ChevronRight, CircleCheck, CircleMinus, CircleX, TriangleAlert } from 'lucide-react'
+import { finalizationGap, finalizationGapLabel } from '../../../services/workflows/stage-notice'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { useStageStore, type RunSheetTab, type StageSheet } from '../../../stores/navigation/stage-store'
 import { useProjectStore } from '../../../stores/project-store'
@@ -95,7 +96,8 @@ function ActiveRuns({ runs, last, recovery, focusRunId, hasHistory, text }: {
   )
 }
 
-function HistoryIcon({ status }: { status: WorkflowRun['status'] }) {
+function HistoryIcon({ status, gap }: { status: WorkflowRun['status']; gap: boolean }) {
+  if (gap) return <TriangleAlert className="run-step-icon" data-tone="warn" size={16} aria-hidden />
   if (status === 'completed') return <CircleCheck className="run-step-icon" data-tone="ok" size={16} aria-hidden />
   if (status === 'cancelled') return <CircleMinus className="run-step-icon" data-tone="todo" size={16} aria-hidden />
   return <CircleX className="run-step-icon" data-tone="danger" size={16} aria-hidden />
@@ -130,14 +132,15 @@ function RunHistory({ runs, focusRunId, text }: { runs: WorkflowRun[]; focusRunI
       {runs.map(run => {
         const open = run.id === openId
         const done = run.steps.filter(step => step.status === 'completed').length
+        const gap = finalizationGap(run)
         return (
           <li key={run.id} ref={open ? focused : undefined} className="run-history-item" data-open={open || undefined}>
             <button type="button" className="run-history-row pi-focusable" aria-expanded={open} onClick={() => setOpenId(open ? undefined : run.id)}>
-              <HistoryIcon status={run.status} />
+              <HistoryIcon status={run.status} gap={gap !== null} />
               <span className="run-history-title">{run.title}</span>
               <span className="run-history-meta">
-                <span className="run-visually-hidden">{historyOutcome(run.status, text)}</span>
-                {done}/{run.steps.length} · {clockTime(run.createdAt, locale)}
+                {gap ? finalizationGapLabel(gap, text) : <><span className="run-visually-hidden">{historyOutcome(run.status, text)}</span>{done}/{run.steps.length}</>}
+                {' · '}{clockTime(run.createdAt, locale)}
               </span>
               <ChevronRight className="run-step-chevron" size={14} aria-hidden />
             </button>

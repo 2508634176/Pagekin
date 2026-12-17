@@ -123,7 +123,7 @@ describe('定稿结束时的系统通知按后处理步骤结果写', () => {
 
   it('后处理中途取消：记为已取消，不说完成也不说角色没更新', async () => {
     stubIpc(new Set())
-    const answer = invoke.getMockImplementation()!
+    const answer = invoke.getMockImplementation() as (...args: unknown[]) => Promise<unknown>
     invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
       if (channel === 'finalization-generation:read') useWorkflowStore.getState().cancelWorkflow(useWorkflowStore.getState().activeRuns[0].id)
       return answer(channel, ...args)

@@ -18,6 +18,7 @@ import { leaveSettingsThen, openProjectFolder } from './components/settings/unsa
 import StageRoot from './components/stage/StageRoot'
 import StageShell from './components/stage/StageShell'
 import UsageStatsNotice from './components/usage-stats/UsageStatsNotice'
+import { announceFinalization } from './components/run/finalization-toast'
 import { actionToast } from './components/ui/ActionToast'
 import { UpdateNotifier } from './components/updates/UpdateNotifier'
 import { globalEventBus } from './shared/event-bus'
@@ -62,7 +63,7 @@ export default function App() {
       const { activeRuns, history } = useWorkflowStore.getState()
       const completedRun = activeRuns.find(r => r.id === runId)
         ?? history.find(r => r.id === runId)
-      if (!completedRun) return
+      if (!completedRun || announceFinalization(completedRun)) return
       actionToast.workflowComplete(
         text(`「${completedRun.title}」已完成`, `“${completedRun.title}” completed`, `「${completedRun.title}」が完了しました。`),
         () => navigate({ kind: 'run', facet: 'output', runId }),

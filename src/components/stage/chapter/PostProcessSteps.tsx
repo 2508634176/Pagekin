@@ -1,10 +1,12 @@
 import type { LocalizedText } from '../../../i18n/core'
+import { useEffect, useRef } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { finalizationStepErrorMessage, getChapterFinalizeScope } from '../../../services/workflows/workflow-utils'
 import { planFinalizationRetry } from '../../../shared/finalization-step-error'
 import { postProcessStepName } from '../../../shared/run-step-names'
 import type { ErrorDisplayLocale } from '../../../i18n/types'
 import { activeInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
+import { useStageStore } from '../../../stores/navigation/stage-store'
 import { Button } from '../../ui/Button'
 import { usePostProcessStatus } from '../../ui/use-post-process-status'
 
@@ -26,6 +28,15 @@ export default function PostProcessSteps({ chapterNumber, publication, busy, onR
   const text = useLocaleStore(s => s.text)
   const locale = useLocaleStore(activeInterfaceLocale)
   const { status, loading, steps } = usePostProcessStatus(getChapterFinalizeScope(chapterNumber), busy)
+  const section = useRef<HTMLElement>(null)
+  const requested = useStageStore(s => s.postProcessRequest?.chapterNumber === chapterNumber)
+
+  useEffect(() => {
+    if (!requested || loading || !section.current) return
+    useStageStore.setState({ postProcessRequest: null })
+    section.current.scrollIntoView({ block: 'center' })
+  }, [requested, loading])
+
   if (loading && !publication) return null
 
   const plan = planFinalizationRetry(status?.steps ?? {})
@@ -60,7 +71,7 @@ export default function PostProcessSteps({ chapterNumber, publication, busy, onR
   const cardRetry = steps.some(row => row.presentation === 'failed' && plan.card.includes(row.key))
 
   return (
-    <section className="stage-ch-post" aria-label={text('定稿后处理', 'Post-finalization steps', '定稿後処理')}>
+    <section ref={section} className="stage-ch-post" aria-label={text('定稿后处理', 'Post-finalization steps', '定稿後処理')}>
       <div className="stage-ch-post-head">
         <h2 className="stage-ch-post-title">
           {text('定稿后处理', 'After finalization', '定稿後処理')}

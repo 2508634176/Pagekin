@@ -172,6 +172,11 @@
   stroke: var(--warn);
 }
 
+.stage-capsule[data-kind='gap'] {
+  padding-left: 10px;
+  color: var(--warn);
+}
+
 .stage-capsule-label {
   min-width: 0;
   overflow: hidden;

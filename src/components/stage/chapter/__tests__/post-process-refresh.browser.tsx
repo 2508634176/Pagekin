@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { page } from 'vitest/browser'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -65,16 +65,22 @@ it('#420 修复失败后不发 WORKFLOW_COMPLETE：本章由忙转闲时重读�
 
 it('从提示点「去重试」过来：滚到这一章的定稿后处理区；别的章的请求不理会', async () => {
   backend.state.postProcess = failedWith('FINALIZATION_GENERATION_CONTENT_FILTERED')
-  host!.style.cssText = 'height: 200px; overflow: auto; padding-top: 1200px;'
+  const scroller = document.createElement('div')
+  scroller.style.cssText = 'height: 200px; overflow: auto;'
+  const above = document.createElement('div')
+  above.style.height = '1200px'
+  host!.replaceWith(scroller)
+  scroller.append(above, host!)
+  onTestFinished(() => scroller.remove())
   await render(false)
   await expect.element(page.getByText('内容被模型服务拦截。请给「定稿后处理」换模型再重试。')).toBeInTheDocument()
 
   await act(async () => useStageStore.setState({ postProcessRequest: { session: SESSION, chapterNumber: 9 } }))
-  expect(host!.scrollTop).toBe(0)
+  expect(scroller.scrollTop).toBe(0)
   expect(useStageStore.getState().postProcessRequest).not.toBeNull()
 
   await act(async () => useStageStore.setState({ postProcessRequest: { session: SESSION, chapterNumber: 3 } }))
-  expect(host!.scrollTop).toBeGreaterThan(900)
+  expect(scroller.scrollTop).toBeGreaterThan(900)
   expect(useStageStore.getState().postProcessRequest).toBeNull()
 })
 

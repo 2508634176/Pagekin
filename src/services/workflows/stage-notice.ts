@@ -1,13 +1,72 @@
-import { localize, type Locale } from '../../i18n/core'
+import { localize, type Locale, type LocalizedText } from '../../i18n/core'
+import { planFinalizationRetry } from '../../shared/finalization-step-error'
 import type { StageNotice } from '../../shared/ipc-channels'
 import type { WorkflowRun } from '../../stores/workflow-store'
-import type { PostProcessStatus } from './workflow-utils'
+import type { ErrorDisplayLocale } from '../../i18n/types'
+import { postProcessStepName } from '../../shared/run-step-names'
+import { finalizationStepErrorMessage, type PostProcessStatus } from './workflow-utils'
 
 export type BackgroundNotice =
   | { stage: 'draft' | 'review' | 'revise' | 'finalize'; chapterNumber: number }
   | { stage: 'batch'; startChapter: number; endChapter: number }
 
 export const FINALIZE_POST_PROCESS_KEY = 'finalizePostProcess'
+
+export interface FinalizeOutcome {
+  chapterNumber: number
+  steps: Readonly<Record<string, Pick<PostProcessStatus['steps'][string], 'storedLabel' | 'ok' | 'error'>>>
+}
+
+export interface FinalizationGap {
+  chapterNumber: number
+  unfinished: { key: string; storedLabel: string; error?: string }[]
+  retryable: boolean
+}
+
+export function finalizationGap({ status, finalizeOutcome }: Pick<WorkflowRun, 'status' | 'finalizeOutcome'>): FinalizationGap | null {
+  if (status !== 'completed' || !finalizeOutcome) return null
+  const { chapterNumber, steps } = finalizeOutcome
+  const { card, retired } = planFinalizationRetry(steps)
+  const unfinished = Object.entries(steps).filter(([key, step]) => !step.ok && !retired.has(key))
+    .map(([key, { storedLabel, error }]) => ({ key, storedLabel, error }))
+  return unfinished.length > 0 ? { chapterNumber, unfinished, retryable: card.length > 0 } : null
+}
+
+const charactersMissed = (gap: FinalizationGap) => gap.unfinished.some(step => step.key === 'character_cards')
+
+export function finalizationGapLabel(gap: FinalizationGap, text: LocalizedText): string {
+  const count = gap.unfinished.length
+  return charactersMissed(gap)
+    ? text('角色没更新', 'Characters not updated', '人物は未更新')
+    : text(`有${count === 1 ? '一' : ` ${count} `}步没完成`, `${count} ${count === 1 ? 'step' : 'steps'} not finished`, `${count}ステップ未完了`)
+}
+
+export function finalizationGapAction(gap: FinalizationGap, text: LocalizedText): string {
+  return gap.retryable ? text('去重试', 'Go to retry', '再試行へ') : text('去查看', 'View', '確認する')
+}
+
+export function finalizationGapReasons(gap: FinalizationGap, locale: ErrorDisplayLocale, text: LocalizedText): string[] {
+  return gap.unfinished.map(step => {
+    const reason = finalizationStepErrorMessage(locale, step.error, text)
+    return gap.unfinished.length === 1 && charactersMissed(gap) ? reason : `${postProcessStepName(locale, step.key, step)}${text('：', ': ', '：')}${reason}`
+  })
+}
+
+export function finalizationGapTitle(gap: FinalizationGap, text: LocalizedText): string {
+  const { chapterNumber } = gap
+  const characters = charactersMissed(gap)
+  const rest = gap.unfinished.length - (characters ? 1 : 0)
+  const restZh = `有${rest === 1 ? '一' : ` ${rest} `}步没完成`
+  const restEn = `${rest} ${characters ? 'more ' : ''}${rest === 1 ? "step didn't" : "steps didn't"} finish`
+  if (!characters) {
+    return text(`第 ${chapterNumber} 章已定稿，${restZh}`, `Chapter ${chapterNumber} finalized, but ${restEn}`, `第${chapterNumber}章は定稿済みですが、${rest}ステップが完了していません`)
+  }
+  return text(
+    `第 ${chapterNumber} 章已定稿，角色没更新${rest > 0 ? `，另${restZh}` : ''}`,
+    `Chapter ${chapterNumber} finalized, but characters weren't updated${rest > 0 ? ` and ${restEn}` : ''}`,
+    `第${chapterNumber}章は定稿済みですが、人物の状態は未更新です${rest > 0 ? `（ほか${rest}ステップも未完了）` : ''}`,
+  )
+}
 
 const STAGE_NAME = {
   draft: ['写作', 'draft'],
@@ -19,8 +78,7 @@ const STAGE_NAME = {
 export function stageNotice(
   locale: Locale,
   notice: BackgroundNotice,
-  run: Pick<WorkflowRun, 'status' | 'steps'>,
-  data: Readonly<Record<string, unknown>>,
+  run: Pick<WorkflowRun, 'status' | 'steps' | 'finalizeOutcome'>,
 ): StageNotice | null {
   if (run.status !== 'completed' && run.status !== 'failed') return null
   const text = (zh: string, en: string) => localize(locale, zh, en)
@@ -53,15 +111,11 @@ export function stageNotice(
   if (run.status === 'failed') {
     return { title: text(`第 ${chapterNumber} 章${zh}没完成`, `Chapter ${chapterNumber} ${en} didn't finish`), body: why }
   }
-  const postProcess = notice.stage === 'finalize' ? data[FINALIZE_POST_PROCESS_KEY] as PostProcessStatus | undefined : undefined
-  const unfinished = postProcess ? Object.values(postProcess.steps).filter(step => !step.ok).length : 0
-  if (unfinished > 0) {
+  const gap = finalizationGap(run)
+  if (gap) {
     return {
-      title: text(
-        `第 ${chapterNumber} 章已定稿，有${unfinished === 1 ? '一' : ` ${unfinished} `}步没完成`,
-        `Chapter ${chapterNumber} finalized, but ${unfinished} ${unfinished === 1 ? "step didn't" : "steps didn't"} finish`,
-      ),
-      body: text('回到书童查看并重试。', 'Return to Pagekin to check and retry.'),
+      title: finalizationGapTitle(gap, text),
+      body: gap.retryable ? text('回到书童查看并重试。', 'Return to Pagekin to check and retry.') : why,
     }
   }
   return { title: text(`第 ${chapterNumber} 章${zh}完成`, `Chapter ${chapterNumber} ${en} finished`), body: done }
