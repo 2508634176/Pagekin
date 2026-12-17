@@ -609,6 +609,23 @@ describe('合并后的复查（#1351）', () => {
     expect(inspectM03ReviewCycles(db)).toEqual({ structureOk: true, unprovable: [] })
   })
 
+  it('审稿数据标出合并后的循环有没有复查过：没合并不标，合并后是还没复查，复查存下后是已复查', async () => {
+    const { owner, db } = ownerFor(projectRoot, 'epoch-1')
+    outputs = [firstReport, revised]
+    seedChapter(db)
+    await reviewAndConfirm(owner, db)
+    expect(ReviewCycleRepository.getByReviewId(1, db)).not.toHaveProperty('followUp')
+    const confirmed = await confirmReport(db, savedReview(db, 1), item => item.goalId !== undefined)
+    const saved = await reviseFromConfirmation(owner, confirmed)
+    merge(db, saved.id, source, revised)
+    expect(ReviewCycleRepository.getByReviewId(1, db)).toMatchObject({ revisionStatus: 'merge-committed', followUp: 'none' })
+    await runFollowUp(owner, latestCycle(db), revised, fixedReply, 'unsaved')
+    expect(ReviewCycleRepository.getByReviewId(1, db)!.followUp).toBe('none')
+    const followUp = owner.commitReview((await runFollowUp(owner, latestCycle(db), revised, fixedReply)).commit)
+    expect(ReviewCycleRepository.getByReviewId(1, db)!.followUp).toBe('done')
+    expect(ReviewCycleRepository.getByReviewId(followUp.id, db)).not.toHaveProperty('followUp')
+  })
+
   it('导出再恢复后，复查的报告和证明都在、仍验得过；恢复来的旧循环不能再发起复查', async () => {
     const { owner, db } = ownerFor(projectRoot, 'epoch-1'), cycleId = await mergedBook(owner, db)
     const saved = owner.commitReview((await runFollowUp(owner, cycleId, revised, fixedReply)).commit)

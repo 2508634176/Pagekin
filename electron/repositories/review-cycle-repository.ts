@@ -562,6 +562,8 @@ export class ReviewCycleRepository {
     if (cycle.revision_status === 'merge-committed') {
       if (cycle.merged_hash && isCurrentMergedCycle(cycle.cycle_id, cycle.merged_hash, db)) {
         projection.recheckDisposition = this.planRecheck(cycle.cycle_id, db).disposition
+        projection.followUp = db.prepare(`SELECT 1 FROM reviews r JOIN contents c ON c.id=r.content_id
+          WHERE ${LIVE_PARENT} AND json_valid(c.body) AND json_extract(c.body,'$.followUp.cycleId')=? LIMIT 1`).get(cycle.cycle_id) ? 'done' : 'none'
       }
     }
     return projection

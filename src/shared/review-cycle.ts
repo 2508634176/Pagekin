@@ -29,6 +29,7 @@ export interface ReviewCycleProjection {
   mergedHash?: string
   recheckCount: 0 | 1
   recheckDisposition?: 'required' | 'not-required' | 'completed'
+  followUp?: 'none' | 'done'
   restoredHistory?: true
   findings: ReviewCycleFindingProjection[]
 }
