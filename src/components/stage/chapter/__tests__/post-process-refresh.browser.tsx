@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import { useLocaleStore } from '../../../../stores/locale-store'
+import { useStageStore } from '../../../../stores/navigation/stage-store'
 import { useProjectStore } from '../../../../stores/project-store'
 import PostProcessSteps from '../PostProcessSteps'
 import { SESSION, chapterProject, createChapterBackend } from './chapter-fixture'
@@ -60,6 +61,21 @@ it('#420 修复失败后不发 WORKFLOW_COMPLETE：本章由忙转闲时重读�
 
   await expect.element(page.getByText(SESSION_STALE)).toBeVisible()
   expect(host!.textContent).not.toContain(KB_UNAVAILABLE)
+})
+
+it('从提示点「去重试」过来：滚到这一章的定稿后处理区；别的章的请求不理会', async () => {
+  backend.state.postProcess = failedWith('FINALIZATION_GENERATION_CONTENT_FILTERED')
+  host!.style.cssText = 'height: 200px; overflow: auto; padding-top: 1200px;'
+  await render(false)
+  await expect.element(page.getByText('内容被模型服务拦截。请给「定稿后处理」换模型再重试。')).toBeInTheDocument()
+
+  await act(async () => useStageStore.setState({ postProcessRequest: { session: SESSION, chapterNumber: 9 } }))
+  expect(host!.scrollTop).toBe(0)
+  expect(useStageStore.getState().postProcessRequest).not.toBeNull()
+
+  await act(async () => useStageStore.setState({ postProcessRequest: { session: SESSION, chapterNumber: 3 } }))
+  expect(host!.scrollTop).toBeGreaterThan(900)
+  expect(useStageStore.getState().postProcessRequest).toBeNull()
 })
 
 it('#702 步骤表外、已登记的码：落库的裸码和带 IPC 包装的码都显示报错目录文案，不露码名', async () => {

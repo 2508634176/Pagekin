@@ -105,6 +105,22 @@ describe('运行胶囊', () => {
     expect(capsule()).toBeNull()
   })
 
+  it('定稿后角色没更新：不说「运行已完成」，一直提示到下一次运行结束；重试成功后照常显示完成', async () => {
+    const steps = (ok: boolean) => ({ chapterNumber: 1, steps: { kb_import: { storedLabel: '导入', ok: true }, character_cards: { storedLabel: '角色', ok } } })
+    await set({ activeRuns: [], history: [{ ...run('a', 'completed'), finalizeOutcome: steps(false) }] })
+    expect(capsule()).toBe('角色没更新')
+    expect(host!.querySelector('.stage-capsule')?.getAttribute('data-tone')).toBe('warn')
+    await act(async () => vi.advanceTimersByTime(60_000))
+    expect(capsule()).toBe('角色没更新')
+
+    await set({ activeRuns: [run('b', 'running')] })
+    expect(capsule()).toContain('运行 b')
+    await set({ activeRuns: [], history: [{ ...run('b', 'completed'), finalizeOutcome: steps(true) }, { ...run('a', 'completed'), finalizeOutcome: steps(true) }] })
+    expect(capsule()).toBe('运行已完成')
+    await act(async () => vi.advanceTimersByTime(1900))
+    expect(capsule()).toBeNull()
+  })
+
   it('完成后 1.8 秒内又开始一次运行、这次失败了：不显示「运行已完成」，也不会一直卡着', async () => {
     await set({ activeRuns: [], history: [run('a', 'completed')] })
     expect(capsule()).toBe('运行已完成')
