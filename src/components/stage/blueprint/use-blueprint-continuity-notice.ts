@@ -16,7 +16,7 @@ import { isProjectSessionCurrent } from '../../project-session-gate'
 
 interface Exempted { session: ProjectSessionContext; chapterNumber: number; finding: PreflightFinding; scope: ExemptionScope }
 interface LatestCheck { session: ProjectSessionContext; blueprint: BlueprintForPreflight }
-interface Notices { session: ProjectSessionContext; byChapter: ReadonlyMap<number, { findings: PreflightFinding[] }> }
+interface Notices { session: ProjectSessionContext; byChapter: ReadonlyMap<number, { findings: PreflightFinding[]; statesUnread?: boolean }> }
 
 export function useBlueprintContinuityNotice() {
   const [notices, setNotices] = useState<Notices | null>(null)
@@ -33,13 +33,18 @@ export function useBlueprintContinuityNotice() {
     if (fresh.length === 0) return
     if (!result || result.statesUnread) {
       const { text } = useLocaleStore.getState()
-      toast.warning(text('人物状态没读到，这次没查完。', 'Character states could not be read, so this check is incomplete.', '人物の状態を読み込めず、確認は完了していません。'))
+      toast.warning(result
+        ? text('人物状态没读到，这次没查完。', 'Character states could not be read, so this check is incomplete.', '人物の状態を読み込めず、確認は完了していません。')
+        : text('前后矛盾没查成，下次保存会再查。', 'Couldn’t check for contradictions. The next save checks again.', '矛盾を確認できませんでした。次の保存時にもう一度確認します。'))
     }
+    if (!result) return
     setNotices(current => {
       const byChapter = new Map(current && sameProjectSessionContext(current.session, session) ? current.byChapter : [])
-      for (const { blueprint } of fresh) {
-        byChapter.set(blueprint.chapterNumber, {
-          findings: result?.findings.filter(finding => finding.chapterNumber === blueprint.chapterNumber) ?? [],
+      for (const { blueprint: { chapterNumber } } of fresh) {
+        const previous = byChapter.get(chapterNumber)
+        if (result.statesUnread && previous?.findings.length && !previous.statesUnread) continue
+        byChapter.set(chapterNumber, {
+          findings: result.findings.filter(finding => finding.chapterNumber === chapterNumber), statesUnread: result.statesUnread,
         })
       }
       return { session, byChapter }

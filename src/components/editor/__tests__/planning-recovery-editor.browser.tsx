@@ -144,7 +144,7 @@ describe('planning recovery editors', () => {
     const nextHandle = { ...handle, rootActionId: 'root-2', runId: 'run-2' }
     context.planningContinuation = { ...context.planningContinuation!, state: 'continued', nextHandle }
     const next = { ...context, handle: nextHandle, authorInputs: [{ id: 'directory:pacing-guidance', text: '' }] }
-    const base = invoke.getMockImplementation()!
+    const base = invoke.getMockImplementation() as (channel: string, ...args: unknown[]) => unknown
     invoke.mockImplementation(async (channel: string, ...args: unknown[]) =>
       channel === 'generation:read-context' && (args[0] as { handle: typeof handle }).handle.runId === 'run-2' ? next : base(channel, ...args))
     await render('blueprint')

@@ -1129,6 +1129,25 @@ describe('蓝图阶段', () => {
       await expect.element(conflict).not.toBeInTheDocument()
     })
 
+    it('人物状态一直读不出来：定稿写明的死亡照样提醒，作者改好后保存就收掉', async () => {
+      planned()
+      committedHints = {}
+      const death = { draftId: 1, chapterNumber: 1, chapterTitle: '旧港', chapterNotes: '',
+        source: { draftId: 1, finalizationId: 'finalization-1', chapterNumber: 1, contentHash: 'a'.repeat(64) }, sourceStatus: 'current',
+        facts: [{ category: 'character-state', entities: ['守塔人'], statement: '守塔人已经死亡。', sourceChapter: 1, evidence: '守塔人没有再回来。' }] }
+      const notice = page.getByText('守塔人第 1 章已死，这一章仍安排其出场。')
+      await renderPage()
+      await save()
+      await expect.element(notice).not.toBeInTheDocument()
+      nodesFail = true
+      projections = [death]
+      await save()
+      await expect.element(notice).toBeVisible()
+      projections = []
+      await save()
+      await expect.element(notice).not.toBeInTheDocument()
+    })
+
     it('英文界面的提示和按钮都是英文', async () => {
       planned()
       await renderPage()
