@@ -35,7 +35,7 @@ import { livePreview, paperHeadFacet, type PaperHead } from './live-preview'
 import InlineAnnotationReview from './InlineAnnotationReview'
 import { commandKeyLabel, isComposing } from '../stage/shortcut-keys'
 
-export type ProseLocator = { locate: (passage: string) => boolean }
+export type ProseLocator = { locate: (quote: string, lineStart: number) => boolean }
 
 export type CodeMirrorEditorProps = {
   ref?: Ref<ProseLocator>
@@ -715,13 +715,18 @@ export default function CodeMirrorEditor({
   }
 
   useImperativeHandle(ref, () => ({
-    locate: passage => {
+    locate: (quote, lineStart) => {
       const view = editorRef.current?.view
       if (!view) return false
       const body = view.state.doc.toString()
-      const sentence = passage.trim()
-      const verbatim = body.indexOf(passage)
-      const from = verbatim < 0 ? body.indexOf(sentence) : verbatim + passage.indexOf(sentence)
+      const find = (wanted: string) => {
+        const verbatim = body.indexOf(wanted)
+        return verbatim < 0 ? body.indexOf(wanted.trim()) : verbatim + wanted.search(/\S/)
+      }
+      const line = quote.slice(lineStart).split('\n', 1)[0]
+      const sentence = line.trim()
+      const passage = find(quote)
+      const from = passage < 0 ? find(line) : passage + lineStart + line.search(/\S/) - quote.search(/\S/)
       if (from < 0) return false
       setNoteDraft(null)
       selectInCenter(view, from, from + sentence.length)

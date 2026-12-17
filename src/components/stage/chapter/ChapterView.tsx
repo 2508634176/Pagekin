@@ -187,7 +187,7 @@ function DraftChapter({ tab, filePath, projectKey }: { tab: EditorTab; filePath:
               review={latest ? { report: latest.content, reviewId: latest.id, snapshot: review.snapshot, cycle: latest.cycle } : null}
               focus={focus}
               annotation={annotationRevision}
-              onLocateQuote={covered ? undefined : sentence => proseRef.current?.locate(sentence) ?? false}
+              onLocateQuote={covered ? undefined : (quote, lineStart) => proseRef.current?.locate(quote, lineStart) ?? false}
               switching={switching}
               whileSwitching={whileSwitching}
             />

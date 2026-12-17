@@ -29,9 +29,10 @@ const REPEATED = '站台上的灯又灭了一盏。'
 const PASSED = '老周把伞收了起来。'
 const INDENT = '\u3000\u3000'
 const SHORT = '别回头。'
+const WRAPPED = '他没有\n回头。'
 const ELSEWHERE = '母亲在他出生前就离开了。'
 const filler = (from: number, count: number) => Array.from({ length: count }, (_, i) => `第 ${from + i} 节车厢空着，窗外的雨把站名冲得一片模糊，他数着脚步往前走。`)
-const BODY = [NEAR, ...filler(1, 20), REPEATED, `信上写着：${SHORT}`, ...filler(21, 20), PASSED, FAR, ...filler(41, 20), REPEATED, `${INDENT}${SHORT}`].join('\n\n')
+const BODY = [NEAR, ...filler(1, 20), REPEATED, `信上写着：${SHORT}`, ...filler(21, 20), PASSED, FAR, '他没有离开。', ...filler(41, 20), WRAPPED, REPEATED, `${INDENT}${SHORT}`].join('\n\n')
 const MISSING = '这一句早就删掉了。'
 const REPORT = JSON.stringify({
   summary: '有一处前后矛盾。',
@@ -39,6 +40,7 @@ const REPORT = JSON.stringify({
     { category: '前后矛盾', severity: 'error', description: '第 2 章写明母亲在他出生前离开。', quote: FAR },
     { category: '重复', severity: 'warning', description: '两处写法重复。', quote: `  ${NEAR} \n\n${REPEATED}\n${INDENT}${SHORT}` },
     { category: '措辞', severity: 'warning', description: '这句不通顺。', quote: MISSING },
+    { category: '节奏', severity: 'warning', description: '这里断得太碎。', quote: `${WRAPPED} ` },
     { category: '确定性一致性预检', severity: 'warning', description: '蓝图与既成事实冲突。', quote: ELSEWHERE, stableFactKey: 'fact:mother', sourceChapter: 2 },
     { category: '动作', severity: 'pass', description: '动作自然。', quote: PASSED },
   ],
@@ -193,6 +195,14 @@ describe('点审稿引用跳到正文', () => {
     expect(selected()).toBe(SHORT)
     await act(async () => userEvent.keyboard('X'))
     expect(activeTab().content).toBe(BODY.replace(`${INDENT}${SHORT}`, `${INDENT}X`))
+  })
+
+  it('引用是带换行的一段原文时，每行都落在那一段里，不跳到前文里相同的字', async () => {
+    await openReviewed()
+    await jump('他没有')
+    expect(selected()).toBe('他没有')
+    await act(async () => userEvent.keyboard('X'))
+    expect(activeTab().content).toBe(BODY.replace(WRAPPED, 'X\n回头。'))
   })
 
   it('预检意见的引用出自前文时说明不在本章；作者改成本章原文后能跳', async () => {
