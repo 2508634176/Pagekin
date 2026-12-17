@@ -5,7 +5,7 @@ import { writingLanguageText, type WritingLanguage } from './writing-language'
 const MAX_ENTRIES_PER_CHARACTER = 8
 const MAX_CONTENT_CHARS = 80
 
-const STATE_LABELS: Readonly<Record<CharacterStateTextField, readonly [string, string]>> = Object.freeze({
+export const STATE_LABELS: Readonly<Record<CharacterStateTextField, readonly [string, string]>> = Object.freeze({
   location: ['位置', 'location'],
   powerLevel: ['实力', 'power level'],
   physicalState: ['身体状态', 'physical state'],
@@ -46,7 +46,7 @@ function promptEntry(node: ContinuityNode, language: WritingLanguage, targetName
   }
 }
 
-const withTimelessBaselineRelations = (nodes: readonly ContinuityNode[]): ContinuityNode[] =>
+export const withTimelessBaselineRelations = (nodes: readonly ContinuityNode[]): ContinuityNode[] =>
   nodes.map(node => node.aspect === 'relation' && node.provenance.kind === 'legacy' ? { ...node, effectiveChapter: 0 } : node)
 
 export function characterTimelinePromptLines(input: {

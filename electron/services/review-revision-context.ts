@@ -6,7 +6,8 @@ import { reviewRevisionContextV2, type PrepareReviewRevisionRequest, type Review
 import { parseHumanConfirmedReviewSnapshot, serializeHumanConfirmedReviewSnapshot } from '../../src/shared/human-confirmed-review'
 import { freezeChapterGoals, withChapterAvoidGoals, withChapterThreadGoals, withFrozenThreadCoverage } from '../../src/shared/chapter-goal-review'
 import { writtenChapterThreadTasks, type ChapterThreadTask } from '../../src/shared/narrative-thread'
-import { findBlueprintContinuityRisks } from '../../src/shared/consistency-preflight'
+import { findBlueprintContinuityRisks, frozenDeathFactFindings, type BlueprintForPreflight, type ConsistencyFinding } from '../../src/shared/consistency-preflight'
+import type { FinalizedContinuityProjection } from '../../src/shared/finalized-continuity'
 import { CHARACTER_STATE_TEXT_FIELDS } from '../../src/shared/character-roster'
 import { firstVisibleChapter, latestNodesBefore } from '../../src/shared/character-continuity'
 import { readCharacterStateNodes } from '../repositories/character-continuity-repository'
@@ -44,8 +45,18 @@ export function reviewRevisionRequest(context: Pick<ReviewRevisionMaterials, 'op
     ...(context.recheck ? { reviewCycleId: context.recheck.cycleId, expectedMergedHash: context.recheck.mergedHash } : {}) }
 }
 
+function reviewPreflightFindings(db: Database.Database, projections: readonly FinalizedContinuityProjection[], blueprint: BlueprintForPreflight,
+  persisted?: readonly ConsistencyFinding[]): ConsistencyFinding[] {
+  const exemptions = ConsistencyExemptionRepository.list(db)
+  const beforeUpgrade = persisted && frozenDeathFactFindings(projections, blueprint, exemptions)
+  if (beforeUpgrade && isDeepStrictEqual(persisted, beforeUpgrade)) return beforeUpgrade
+  return findBlueprintContinuityRisks(projections, blueprint, exemptions, SummaryRepository.readContinuityNodesForPreflight(db))
+    .map(({ stableFactKey, severity, sourceChapter, evidence, issue, suggestion }) => ({ stableFactKey, severity, sourceChapter, evidence,
+      issue: { zhCN: issue.zhCN, enUS: issue.enUS }, suggestion: { zhCN: suggestion.zhCN, enUS: suggestion.enUS } }))
+}
+
 export function captureReviewRevisionContext(db: Database.Database, request: PrepareReviewRevisionRequest,
-  projectId: string, persisted?: Pick<ReviewRevisionContext, 'frozenGoals' | 'recheck'>): { frozen: ReviewRevisionContextV2; materials: ReviewRevisionMaterials } {
+  projectId: string, persisted?: Pick<ReviewRevisionContext, 'frozenGoals' | 'recheck' | 'preflightFindings'>): { frozen: ReviewRevisionContextV2; materials: ReviewRevisionMaterials } {
   if (!request || Object.keys(request).some(key => !['operation', 'draftId', 'expectedDraft', 'reviewSourceId', 'confirmedReviewContent', 'reviewCycleId', 'expectedMergedHash', 'authorInputs', 'uiLocale'].includes(key))
     || !REVIEW_REVISION_OPERATIONS.includes(request.operation) || !Number.isSafeInteger(request.draftId) || request.draftId < 1
     || !['zh-CN', 'en-US'].includes(request.uiLocale) || !request.expectedDraft
@@ -155,7 +166,7 @@ export function captureReviewRevisionContext(db: Database.Database, request: Pre
       frozenGoals: withFrozenThreadCoverage(withChapterAvoidGoals(withChapterThreadGoals(freezeChapterGoals(source.chapterNumber, currentBlueprint?.keyEvents,
         [core.worldSetting, ...authorCards.map(card => card.notes)]), draftThreadTasks(db, source.id, source.chapterNumber), core.writingLanguage),
         currentBlueprint?.mustAvoid, core.writingLanguage), persisted?.frozenGoals),
-      preflightFindings: currentBlueprint ? findBlueprintContinuityRisks(history.flatMap(item => item.projection ? [item.projection] : []), currentBlueprint, ConsistencyExemptionRepository.list(db)) : [],
+      preflightFindings: currentBlueprint ? reviewPreflightFindings(db, history.flatMap(item => item.projection ? [item.projection] : []), currentBlueprint, persisted?.preflightFindings) : [],
       ...(confirmation ? { confirmation } : {}), ...(recheck ? { recheck } : {}) }
   })()
   return { frozen: reviewRevisionContextV2(materials, textHash(JSON.stringify(materials))), materials }

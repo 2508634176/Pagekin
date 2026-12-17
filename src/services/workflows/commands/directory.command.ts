@@ -46,6 +46,9 @@ import {
   planBlueprintGenerationCost,
 } from '../blueprint-batch-policy'
 import { readWritableChapters } from '../../authoritative-chapter-sequence'
+import { firstFinalizedChapter } from '../../../shared/chapter-sequence'
+import { BLUEPRINT_CHARACTER_STATES_INPUT_ID, blueprintCharacterStates, blueprintCharacterStatesFor, readBlueprintCharacterStates } from '../../../shared/blueprint-character-states'
+import { ipc } from '../../ipc-client'
 import { localizeNovelConfigFacts } from '../../../shared/novel-config-localization'
 import { normalizeChapterWordsTarget } from '../chapter-creation-parameters'
 import { draftTargetUnitRange } from '../../../shared/draft-units'
@@ -163,6 +166,7 @@ function buildCompactBlueprintTask(input: {
   bridgeContract: string
   titleRules: string
   creativeGuidance: string
+  characterStates: string
   diagnostic?: { code: string; path: string; field: string }
 }): GenerationTask {
   const facts = {
@@ -203,6 +207,7 @@ function buildCompactBlueprintTask(input: {
     promptLanguageText(input.writingLanguage, `必须且只能返回 chapterNumber=${input.chapterNumber} 的一项。`, `Return exactly one item whose chapterNumber is ${input.chapterNumber}.`),
 
     blueprintCapacityGenerationContract(input.writingLanguage, input.wordsPerChapter),
+    ...(input.characterStates ? [input.characterStates] : []),
   ].join('\n')
   const systemRole = composePromptSystemRole({
     systemRole: input.systemRole
@@ -253,7 +258,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
     const modelFacts = localizeNovelConfigFacts(novelConfig, writingLanguage)
     const totalChapters = novelConfig.totalChapters
     const wordsPerChapter = normalizeChapterWordsTarget(novelConfig.wordsPerChapter)
-    const { next: authoritativeNextChapter } = await readWritableChapters(projectSession, context.uiLocale)
+    const { next: authoritativeNextChapter, gaps } = await readWritableChapters(projectSession, context.uiLocale)
     let startChapter = 1
     if (!context.data.directoryResumeHandle && this.params.count !== undefined
       && (!Number.isSafeInteger(this.params.count) || this.params.count < 1)) throw new Error('GENERATION_PLANNING_RANGE_INVALID')
@@ -295,6 +300,18 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
     )
     const template = await resolvePromptTemplate('chapter_blueprint_chunk', projectSession, writingLanguage)
     if (!template) throw authorError(context.interfaceLocale, { note: note('缺蓝图提示词，原蓝图没变。请到设置的「提示词模板」恢复。', 'The blueprint prompt is missing; your blueprints are unchanged. Restore it in Settings > Prompt templates.', 'ブループリントのプロンプトがありません。ブループリントは元のままです。設定の「プロンプトテンプレート」で復元してください。') })
+
+    const frozenCharacterStates = context.data.directoryCharacterStates as string | undefined
+    const firstFinalized = firstFinalizedChapter({ nextChapterNumber: authoritativeNextChapter, gaps })
+    const characterStates = frozenCharacterStates !== undefined ? readBlueprintCharacterStates(frozenCharacterStates)
+      : firstFinalized === null || firstFinalized >= endChapter ? []
+        : blueprintCharacterStates({
+            nodes: await ipc.invokeWithProjectSession(projectSession, 'db:character-continuity-preflight-nodes', expectedProjectPath),
+            startChapter, endChapter, firstFinalizedChapter: firstFinalized, outline: architecture,
+            batchChapters: MAX_BLUEPRINT_ITEMS_PER_BATCH, language: writingLanguage,
+          })
+    const characterStatesText = characterStates.length ? JSON.stringify(characterStates) : ''
+    context.data.directoryCharacterStates = characterStatesText
 
     const titleRules = promptLanguageText(writingLanguage, CHAPTER_TITLE_RULES_ZH, CHAPTER_TITLE_RULES_EN)
     let activeRange = { startChapter, endChapter }
@@ -348,6 +365,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
           genre: modelFacts.genre,
           pacing_guidance: (context.data.pacingGuidance as string) || '',
         }, writingLanguage),
+        characterStates: blueprintCharacterStatesFor(characterStates, item),
         diagnostic,
       })
     )
@@ -367,6 +385,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         callbacks.setProgress(Math.round(
           ((batchStart - startChapter) / chapterNumbers.length) * 90,
         ))
+        const statesText = blueprintCharacterStatesFor(characterStates, batchStart)
         const prompt = new DirectoryPromptBuilder(template, writingLanguage)
           .withNovelArchitecture(architecture)
           .withChapterList(chapterListOf(validatedPrefix, 100))
@@ -380,6 +399,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
           + `\n\n${blueprintSemanticGenerationContract(writingLanguage)}`
           + `\n\n${bridgeContract(validatedPrefix, items)}`
           + `\n\n${blueprintCapacityGenerationContract(writingLanguage, wordsPerChapter)}`
+          + (statesText ? `\n\n${statesText}` : '')
 
         return {
           purpose: 'chapter-blueprint-directory',
@@ -541,7 +561,8 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
       restartHandle: this.params.restartFrom,
       selectedBlueprintChapterNumbers: [...new Set([...chapterNumbers, ...existingBlueprints.map(item => item.chapterNumber), ...[startChapter - 1, endChapter + 1].filter(chapter => chapter >= 1 && chapter <= totalChapters)])],
       operation: 'chapter-blueprint-directory', promptKeys: ['chapter_blueprint_chunk'], skillStages: ['planning'], output: 'structured-data',
-      authorInputs: [{ id: 'planning:target-units', text: String(targetUnits) }, { id: 'directory:pacing-guidance', text: typeof context.data.pacingGuidance === 'string' ? context.data.pacingGuidance : '' }, { id: 'directory:author-config', text: JSON.stringify(novelConfig) }, { id: 'directory:requested-range', text: JSON.stringify({ mode: this.params.mode, startChapter, endChapter }) }],
+      authorInputs: [{ id: 'planning:target-units', text: String(targetUnits) }, { id: 'directory:pacing-guidance', text: typeof context.data.pacingGuidance === 'string' ? context.data.pacingGuidance : '' }, { id: 'directory:author-config', text: JSON.stringify(novelConfig) }, { id: 'directory:requested-range', text: JSON.stringify({ mode: this.params.mode, startChapter, endChapter }) },
+        ...(characterStatesText ? [{ id: BLUEPRINT_CHARACTER_STATES_INPUT_ID, text: characterStatesText }] : [])],
     })
   }
 }

@@ -2,7 +2,7 @@ import type { LocalizedText } from '../i18n/core'
 import type { ProjectSessionContext } from '../shared/ipc-channels'
 import type { BlueprintForPreflight, ConsistencyExemption, ConsistencyFinding } from '../shared/consistency-preflight'
 import { pendingRelationFactKey } from '../shared/blueprint-relation-conflict'
-import { findBlueprintContinuityRisks } from '../shared/consistency-preflight'
+import { deathFindingKey, findBlueprintContinuityRisks } from '../shared/consistency-preflight'
 import type { PendingFinalizedRelationCandidate } from '../shared/finalized-continuity'
 import { ipc } from './ipc-client'
 
@@ -41,13 +41,11 @@ export async function readConsistencyPreflight(
   const hints = await ipc.invokeWithProjectSession(
     session, 'db:blueprint-relationship-hints', [...blueprints], session.projectPath,
   ).catch((): Record<number, unknown> => ({}))
-  const nodes = Object.keys(hints).length > 0
-    ? await ipc.invokeWithProjectSession(session, 'db:character-continuity-preflight-nodes', session.projectPath).catch(() => [])
-    : []
+  const nodes = await ipc.invokeWithProjectSession(session, 'db:character-continuity-preflight-nodes', session.projectPath)
   const pendingRelations = await ipc.invokeWithProjectSession(session, 'finalized-character:list-relation-candidates')
     .catch((): PendingFinalizedRelationCandidate[] => [])
   const subjects = new Map([
-    ...nodes.map(node => [`relation:${node.eventId}`, node.subjectId] as const),
+    ...nodes.flatMap(node => [[`relation:${node.eventId}`, node.subjectId], [deathFindingKey(node.subjectId), node.subjectId]] as const),
     ...pendingRelations.map(candidate => [pendingRelationFactKey(candidate.candidateKey), candidate.sourceId] as const),
   ])
   const findings = (await Promise.all(blueprints.map(async blueprint => {
