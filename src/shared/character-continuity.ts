@@ -45,6 +45,10 @@ export function firstVisibleChapter(node: ContinuityNode): number {
   return authorDecided(node.provenance) ? node.effectiveChapter : node.effectiveChapter + 1
 }
 
+export function withoutOutcomesAdoptedFrom(nodes: readonly ContinuityNode[], chapter: number): ContinuityNode[] {
+  return nodes.filter(({ provenance }) => provenance.kind !== 'adopted' || !provenance.source || provenance.source.chapterNumber < chapter)
+}
+
 export function supersedesNode(candidate: ContinuityNode, current: ContinuityNode): boolean {
   if (candidate.effectiveChapter !== current.effectiveChapter) return candidate.effectiveChapter > current.effectiveChapter
   const [left, right] = [authorDecided(candidate.provenance), authorDecided(current.provenance)]
@@ -58,11 +62,11 @@ const hasConflict = (lines: readonly CharacterRelationNode[]) => lines.some((lef
   && (left.subjectId === right.subjectId || left.provenance.kind === 'derived' || right.provenance.kind === 'derived')))
 
 const isDerivedRelation = (node: ContinuityNode): node is CharacterRelationNode => node.aspect === 'relation' && node.provenance.kind === 'derived'
-const pairKey = (node: CharacterRelationNode) => JSON.stringify([node.subjectId, node.targetId].sort())
-const withoutAuthorRepeats = (lines: readonly CharacterRelationNode[]) =>
+export const pairKey = (node: CharacterRelationNode) => JSON.stringify([node.subjectId, node.targetId].sort())
+export const withoutAuthorRepeats = (lines: readonly CharacterRelationNode[]) =>
   lines.filter(line => line.provenance.kind !== 'derived' || !lines.some(other => other.provenance.kind !== 'derived' && other.value === line.value))
 
-const sameStatement = (left: CharacterRelationNode, right: CharacterRelationNode) => left.value === right.value && left.subjectId === right.subjectId
+export const sameStatement = (left: CharacterRelationNode, right: CharacterRelationNode) => left.value === right.value && left.subjectId === right.subjectId
 
 export interface DerivedRelationRun {
   head: CharacterRelationNode

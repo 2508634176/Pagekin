@@ -6,6 +6,7 @@ import type { ContinuityNode, ContinuityProvenance } from '../character-continui
 const wuxia = (JSON.parse(readFileSync(new URL('./fixtures/finalized-death-books.json', import.meta.url), 'utf8')) as { wuxia: { nodes: ContinuityNode[] } }).wuxia
 const derived = (chapterNumber: number): ContinuityProvenance => ({ kind: 'derived', source: { draftId: chapterNumber, finalizationId: `f${chapterNumber}`, chapterNumber, contentHash: 'a'.repeat(64) } })
 const author: ContinuityProvenance = { kind: 'author', operationId: 'op' }
+const adoptedFrom = (chapterNumber: number): ContinuityProvenance => ({ kind: 'adopted', operationId: 'op', source: { draftId: chapterNumber, finalizationId: `f${chapterNumber}`, chapterNumber, contentHash: 'a'.repeat(64) } })
 let seq = 0
 const state = (subjectName: string, aspect: 'physicalState' | 'keyItems' | 'powerLevel' | 'location', value: string, effectiveChapter: number, provenance = derived(effectiveChapter)): ContinuityNode =>
   ({ eventId: `e${seq += 1}`, subjectId: subjectName, subjectName, aspect, value, effectiveChapter, provenance, draftId: null, seq, quote: null })
@@ -91,5 +92,119 @@ describe('蓝图提示词里的定稿后人物状态', () => {
     expect(text).toContain('[Character states after finalized chapters]')
     expect(text).toContain('- Wen Ruo: physical state (finalized chapter 3): Dead')
     expect(text).not.toMatch(/[一-鿿]/u)
+  })
+
+  it('从第 3 章定稿采纳的状态，重新生成第 3 章蓝图时还不知道，第 4 章起才写进提示词', () => {
+    const nodes = [state('温若', 'physicalState', '左肩旧伤', 1), state('温若', 'physicalState', '已死', 3, adoptedFrom(3))]
+    expect(textAt(nodes, 3)).toContain('左肩旧伤')
+    expect(textAt(nodes, 3)).not.toContain('已死（')
+    expect(textAt(nodes, 3)).not.toContain('身体状态（作者设定')
+    expect(textAt(nodes, 4)).toContain('- 温若：身体状态（作者设定，第3章起）：已死')
+  })
+
+  it('作者手填「从第 3 章起」的状态，以及采用生成结果得来的关系，第 3 章蓝图就知道', () => {
+    const text = textAt([state('温若', 'physicalState', '右臂中毒', 3, author), relation('温若', '陆昭', '盟友', 3, { kind: 'adopted', operationId: 'op' })], 3)
+    expect(text).toContain('身体状态（作者设定，第3章起）：右臂中毒')
+    expect(text).toContain('与陆昭的关系（作者设定，第3章起）：盟友')
+  })
+
+  describe('作者在一批中间清空了状态', () => {
+    const segmentsOf = (nodes: readonly ContinuityNode[], startChapter = 4, endChapter = 8) =>
+      JSON.parse(JSON.stringify(blueprintCharacterStates({ nodes, startChapter, endChapter, firstFinalizedChapter: 1, outline: '', batchChapters: 5, language: 'zh-CN' }))) as ReturnType<typeof blueprintCharacterStates>
+    const removal = (chapter: number) => `从第${chapter}章开头起，下列旧状态已经不成立`
+    const wounded = state('陆昭', 'physicalState', '右臂断了', 3)
+
+    it('清掉某人最后一项时，写明从哪一章起不再有', () => {
+      const text = blueprintCharacterStatesFor(segmentsOf([wounded, state('温若', 'keyItems', '残纸', 2), state('陆昭', 'physicalState', '', 6, author)]), [4, 5, 6, 7, 8], 'zh-CN')
+      const [before, after] = text.split(removal(6))
+      expect(before).toContain('右臂断了')
+      expect(after).toContain('- 陆昭：身体状态（原为：右臂断了）')
+      expect(after).not.toContain('温若')
+    })
+
+    it('全书只剩这一项也写明；清掉之后又有新状态时照新的写', () => {
+      const nodes = [wounded, state('陆昭', 'physicalState', '', 5, author)]
+      expect(blueprintCharacterStatesFor(segmentsOf(nodes), [4, 5, 6, 7, 8], 'zh-CN')).toContain(removal(5))
+      const again = blueprintCharacterStatesFor(segmentsOf([...nodes, state('陆昭', 'physicalState', '左腿中箭', 6)]), [4, 5, 6, 7, 8], 'zh-CN')
+      expect(again.split(removal(5))[1]).toContain('陆昭：身体状态（第6章定稿）：左腿中箭')
+    })
+
+    it('清空的那一章正好是一批的开头，也写明；之后的批不再重复', () => {
+      const segments = segmentsOf([wounded, state('陆昭', 'physicalState', '', 5, author)])
+      expect(blueprintCharacterStatesFor(segments, [5, 6], 'zh-CN')).toContain(removal(5))
+      expect(blueprintCharacterStatesFor(segments, [6, 7], 'zh-CN')).toBe('')
+    })
+
+    describe('关系按单独一条算', () => {
+      const bond = relation('陆昭', '裴远舟', '师兄妹', 2, author)
+      const ended = { ...bond, eventId: 'end', value: '', effectiveChapter: 6, seq: 900 }
+      const whole = '- 陆昭：与裴远舟的关系（原为：师兄妹）'
+      const onlyThisOne = '- 陆昭：与裴远舟的关系中「师兄妹」这一条（两人另有关系仍成立）'
+      const textOf = (nodes: readonly ContinuityNode[]) => blueprintCharacterStatesFor(segmentsOf(nodes), [4, 5, 6, 7], 'zh-CN')
+
+      it('两人之间全都解除时，写明关系不再成立', () => {
+        expect(textOf([bond, ended]).split(removal(6))[1]).toContain(whole)
+      })
+
+      it('两人之间两条不同的关系同时解除时，两条原来的写法都写出', () => {
+        const back = relation('裴远舟', '陆昭', '仰慕', 2, author)
+        const after = textOf([bond, back, ended, { ...back, eventId: 'end-back', value: '', effectiveChapter: 6, seq: 901 }]).split(removal(6))[1]
+        expect(after).toContain(whole)
+        expect(after).toContain('- 裴远舟：与陆昭的关系（原为：仰慕）')
+      })
+
+      it('甲对乙解除、乙对甲还在时，只说结束的是哪一条', () => {
+        const after = textOf([bond, relation('裴远舟', '陆昭', '仰慕', 2, author), ended]).split(removal(6))[1]
+        expect(after).toContain(onlyThisOne)
+        expect(after).not.toContain('仰慕')
+      })
+
+      it('两个方向写着同样的话，清掉其中一个方向也写明', () => {
+        expect(textOf([bond, relation('裴远舟', '陆昭', '师兄妹', 2, author), ended]).split(removal(6))[1]).toContain(onlyThisOne)
+      })
+
+      it('定稿那条被作者反方向的同一句话盖住，不算结束', () => {
+        expect(textOf([relation('裴远舟', '陆昭', '师兄妹', 3), { ...bond, effectiveChapter: 5 }])).not.toContain('已经不成立')
+      })
+
+      it('作者那一条解除、定稿的另一种说法还在时，同样只说作者那一条', () => {
+        expect(textOf([bond, relation('陆昭', '裴远舟', '已决裂', 3), ended]).split(removal(6))[1]).toContain(onlyThisOne)
+      })
+
+      it('作者写下与定稿相同的关系，定稿那条被盖住，不算结束；作者再去掉自己那条，定稿的仍在，也不算', () => {
+        const found = relation('陆昭', '裴远舟', '师兄妹', 3)
+        const same = { ...bond, effectiveChapter: 5 }
+        expect(textOf([found, same])).not.toContain('已经不成立')
+        expect(textOf([found, same, ended])).not.toContain('已经不成立')
+      })
+
+      it('作者把关系改成另一种时，旧的写明结束，新的照常列出', () => {
+        const text = textOf([bond, ended, { ...relation('陆昭', '裴远舟', '仇敌', 6, author), relationshipId: 'foe' } as ContinuityNode])
+        expect(text).toContain('与裴远舟的关系（作者设定，第6章起）：仇敌')
+        expect(text.split(removal(6))[1]).toContain(onlyThisOne)
+      })
+    })
+
+    it('一章里清掉很多项时只列一部分，大纲里写到的人物优先，并写明还有几项', () => {
+      const names = Array.from({ length: 50 }, (_, index) => `路人${String(index).padStart(2, '0')}`)
+      const nodes = names.flatMap(name => [state(name, 'physicalState', '左肩有伤', 3), state(name, 'physicalState', '', 5)])
+      const [, segment] = blueprintCharacterStates({ nodes, startChapter: 5, endChapter: 6, firstFinalizedChapter: 1, outline: '## 第6章\n路人49出城', batchChapters: 5, language: 'zh-CN' })
+      expect(segment!.removed).toHaveLength(41)
+      expect(segment!.removed![0]).toContain('路人49')
+      expect(segment!.removed!.at(-1)).toBe('（另有 10 项没有列出。）')
+    })
+
+    it('状态还在、只是因人数上限没列出的人，不说成没有', () => {
+      const crowd = [...Array.from({ length: 20 }, (_, index) => state(`甲${index}`, 'physicalState', '无伤', 1)), ...Array.from({ length: 20 }, (_, index) => state(`乙${index}`, 'physicalState', '轻伤', 5))]
+      expect(blueprintCharacterStatesFor(segmentsOf(crowd), [4, 5, 6, 7, 8], 'zh-CN')).not.toContain('已经不成立')
+    })
+
+    it('英文写作用英文说明', () => {
+      const nodes = [state('Lu Zhao', 'physicalState', 'Broken arm', 3), state('Lu Zhao', 'physicalState', '', 6, author)]
+      const text = blueprintCharacterStatesFor(blueprintCharacterStates({ nodes, startChapter: 4, endChapter: 8, firstFinalizedChapter: 1, outline: '', batchChapters: 5, language: 'en-US' }), [4, 5, 6, 7, 8], 'en-US')
+      expect(text).toContain('From the start of chapter 6, the old states below no longer hold')
+      expect(text).toContain('- Lu Zhao: physical state (was: Broken arm)')
+      expect(text).not.toMatch(/[一-鿿]/u)
+    })
   })
 })
