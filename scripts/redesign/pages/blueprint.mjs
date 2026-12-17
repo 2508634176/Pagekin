@@ -48,12 +48,13 @@ export async function openGenerate(page) {
   await generateDialog(page).getByRole('button', { name: '开始生成', disabled: false }).waitFor({ state: 'visible' })
 }
 
-export async function generateRange(page, from, to) {
+export async function generateRange(page, from, to, pacing) {
   if (await runSheet.sheet(page).isVisible()) throw new Error('generateRange 要求运行侧页先收起，否则分不出生成是否已开始')
   await openGenerate(page)
   const dialog = generateDialog(page)
   await dialog.getByLabel('蓝图起始章').fill(String(from))
   await dialog.getByLabel('蓝图结束章').fill(String(to))
+  if (pacing !== undefined) await dialog.getByLabel(/节奏与风格/).fill(pacing)
   await dialog.getByRole('button', { name: '开始生成' }).click()
   return continuePastArchitectureWarning(page)
 }

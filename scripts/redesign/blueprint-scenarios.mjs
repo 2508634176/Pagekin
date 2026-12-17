@@ -37,7 +37,7 @@ const withChapter4End = context => seedStageSample(context, { beforeReload: asyn
 const RELATION_PLAN = { role: '发展', purpose: '推进灯塔与沉船的线索', keyEvents: '林岚在灯塔里找到新的线索', characters: ['林岚', '守塔人'], suspenseHook: '', userGuidance: '', notes: '', notesUpdatedAt: '',
   relationshipHints: [{ from: '林岚', to: '守塔人', relation: '亲密同伴' }] }
 
-const withRelationConflict = context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
+export const withRelationConflict = context => seedStageSample(context, { beforeReload: async ({ page, invoke, path, session }) => {
   const roster = await invoke(page, 'db:character-roster-read', path, session)
   const heroine = roster.entries.find(entry => entry.name === '林岚')
   assert.equal((await invoke(page, 'db:character-roster-commit', { operationId: randomUUID(), expectedRevision: roster.revision, expectedIdentityRevision: roster.identityRevision,
@@ -147,10 +147,10 @@ async function rawBlueprintRow(projectPath, chapterNumber) {
 
 const chapterCard = (page, chapterNumber) => page.getByRole('region', { name: `第 ${chapterNumber} 章蓝图` })
 const nullChapterCard = page => chapterCard(page, NULL_CHAPTER)
-const RELATION_NOTICE = '第 5 章蓝图把 林岚 和 守塔人 写成「亲密同伴」，但第 3 章起两人是「决裂」。'
+export const RELATION_NOTICE = '第 5 章蓝图把 林岚 和 守塔人 写成「亲密同伴」，但第 3 章起两人是「决裂」。'
 const RELATION_BASIS = '依据：你的设定 · 决裂'
 
-async function saveChapter(page, chapterNumber) {
+export async function saveChapter(page, chapterNumber) {
   await blueprint.open(page)
   await blueprint.planItem(page, chapterNumber).click()
   await chapterCard(page, chapterNumber).waitFor({ state: 'visible' })

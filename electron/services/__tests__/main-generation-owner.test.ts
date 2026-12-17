@@ -489,6 +489,7 @@ describe('explicit planning recovery with real SQLite', () => {
     const next = f.owner.restart(run.handle, nextInput)
     expect(next.handle.rootActionId).not.toBe(run.handle.rootActionId)
     expect(f.owner.restart(run.handle, { ...nextInput, uiActionNonce: 'same-confirmation-again' }).handle).toEqual(next.handle)
+    expect(() => f.owner.restart(run.handle, { ...nextInput, uiActionNonce: 'other-guidance', authorInputs: [...nextInput.authorInputs ?? [], { id: 'architecture:step-guidance:synopsis', text: '换一种写法' }] })).toThrow('GENERATION_PLANNING_CONTINUATION_EXISTS')
     expect(f.db.prepare('SELECT COUNT(*) FROM generation_roots').pluck().get()).toBe(2)
     expect(f.db.prepare('SELECT * FROM generation_attempts').all()).toEqual(attempts)
     expect(ProjectCoreRepository.get(f.db)!.synopsis).toBe('')
