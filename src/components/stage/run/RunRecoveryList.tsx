@@ -1,12 +1,15 @@
 import type { LocalizedText } from '../../../i18n/core'
 import { ChevronRight, X } from 'lucide-react'
 import { useId, useRef, useState, type ReactNode } from 'react'
+import { planBatchResume } from '../../../shared/batch-resume-plan'
 import { countDraftUnits } from '../../../shared/draft-units'
+import { routeStageModel } from '../../../shared/model-stage-routing'
+import { useLLMStore } from '../../../stores/llm-store'
 import { useLocaleStore } from '../../../stores/locale-store'
 import GenerationBudgetDiagnostics from '../../panels/GenerationBudgetDiagnostics'
 import { useProjectStore } from '../../../stores/project-store'
 import type { WorkflowRun } from '../../../stores/workflow-store'
-import { abandonHandle, canResumeDraft, isInFlight, type CandidateEntry, type DraftEntry, type PlanningEntry, type RecoveryEntry } from '../../run/run-recovery'
+import { abandonHandle, canResumeDraft, isInFlight, type BatchEntry, type CandidateEntry, type DraftEntry, type PlanningEntry, type RecoveryEntry } from '../../run/run-recovery'
 import type { RunRecovery } from '../../run/use-run-recovery'
 import { Button } from '../../ui/Button'
 import { Check } from '../../ui/Check'
@@ -61,10 +64,7 @@ function RecoveryCard({ entry, recovery, text }: { entry: RecoveryEntry; recover
         </RecoveryShell>
       )
     case 'batch':
-      return (
-        <RecoveryShell title={entry.title} text={text} abandon={abandon}
-          actions={<Button variant="secondary" size="sm" disabled={busy} onClick={() => recovery.resumeBatch(entry)}>{entry.actionLabel}</Button>} />
-      )
+      return <BatchCard entry={entry} recovery={recovery} text={text} abandon={abandon} />
     case 'draft':
       return <DraftCard entry={entry} recovery={recovery} text={text} abandon={abandon} />
   }
@@ -127,6 +127,30 @@ function PlanningCard({ entry, recovery, text, abandon }: { entry: PlanningEntry
           </ul>
         </details>
       )} />
+  )
+}
+
+function BatchCard({ entry, recovery, text, abandon }: { entry: BatchEntry; recovery: RunRecovery; text: LocalizedText; abandon: ReactNode }) {
+  const models = useLLMStore(s => s.models)
+  const configuredModelId = useLLMStore(s => routeStageModel('finalization', s).modelId)
+  const plan = planBatchResume(entry.batch, configuredModelId)
+  const switchTo = plan.kind === 'switch' ? plan.to : plan.kind === 'continue' ? plan.alsoOffer : undefined
+  const model = switchTo && models.find(candidate => candidate.id === switchTo.modelId)
+  const name = model ? model.name || model.modelName : ''
+  return (
+    <RecoveryShell title={entry.title} text={text} abandon={abandon} actions={<>
+      {plan.kind !== 'switch' && (
+        <Button variant="secondary" size="sm" disabled={recovery.busy}
+          onClick={() => plan.kind === 'continue' ? recovery.resumeBatch(entry) : recovery.explainModelChange(plan.cause)}>
+          {text('继续此批次', 'Continue this batch', 'この一括執筆を続行')}
+        </Button>
+      )}
+      {switchTo && (
+        <Button variant="secondary" size="sm" disabled={recovery.busy} onClick={() => recovery.resumeBatch(entry, switchTo)}>
+          {text(`改用「${name}」继续`, `Continue with ${name}`, `「${name}」で続行`)}
+        </Button>
+      )}
+    </>} />
   )
 }
 

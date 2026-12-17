@@ -503,7 +503,7 @@ describe('运行侧页', () => {
       rootHandle: { projectId: session.projectId, epoch: '旧会话', rootActionId: '根', runId: '批量' } }]
     const assign = (finalization: string) => useLLMStore.setState({ stageModelIds: { finalization } })
     const labels = () => [...host!.querySelectorAll('.run-recovery .run-card-buttons button')].map(node => node.textContent)
-    const switches = () => invoke.mock.calls.filter(([channel]) => channel === 'generation:switch-batch-model').map(call => call.at(-1))
+    const switches = () => invoke.mock.calls.filter(([channel]) => channel === 'generation:switch-batch-model').map(call => call[1])
     const startWorkflow = vi.fn(async () => '')
     const before = useLLMStore.getState()
     beforeEach(() => {

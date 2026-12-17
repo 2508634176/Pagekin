@@ -3557,7 +3557,7 @@ describe('main draft persistence and batch lineage', () => {
     })
     it('这一批的额度用完：换了模型也不能重试；不再恢复之后才能重开这一章', async () => {
       const { f, batchId, parentRootActionId, failed, retry } = await stoppedAtNotes()
-      f.db.prepare("UPDATE generation_roots SET budget_json=json_set(budget_json,'$.maxPhysicalRequests',2) WHERE root_action_id=?").run(parentRootActionId)
+      f.db.prepare('UPDATE generation_roots SET active_elapsed_ms=? WHERE root_action_id=?').run(MAIN_GENERATION_POLICY.budget.maxActiveElapsedMs * 10, parentRootActionId)
       f.owner.switchBatchModel({ batchId, stage: 'finalization', modelId: 'model-b' })
       await expect(retry(f.owner, failed.runId)).rejects.toThrow('ROOT_BUDGET_EXHAUSTED')
       expect(() => reopenFinalizedChapter('project', { chapterNumber: 1 })).toThrow('CHAPTER_REOPEN_BATCH_UNFINISHED')
