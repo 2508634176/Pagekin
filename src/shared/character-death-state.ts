@@ -17,10 +17,11 @@ const ALIVE_CLAUSE = new RegExp([
   '^(?:现|仍|还|终于|侥幸|已经?|从假死中|假死后?|被)*(?:活着|复活|复生|救活|存活|幸存|生还|苏醒|醒)(?:了?过来|来|转)?(?:了?$|后)',
   '^(?:(?:is|was|has|been|still|now|already|again|barely|finally) )*(?:alive(?: and well)?|awake(?:ned)?|awoken?|revived|resurrected|survived)(?:$| (?:by|with|after|from|the)\\b)',
 ].join('|'), 'iu')
+const DENIED = /[不没未难无]|\b(?:not|never|no)\b|n't\b/iu
 const DYING = /[死亡逝]|\b(?:dead|deceased|died|dies)\b/iu
 
 export function isAliveState(value: string, ownName = ''): boolean {
   const own = withoutOwnName(value, ownName)
   if (DYING.test(own.replaceAll('假死', ''))) return false
-  return own.split(CLAUSE_BREAK).some(clause => ALIVE_CLAUSE.test(clause.trim()))
+  return own.split(CLAUSE_BREAK).some(clause => ALIVE_CLAUSE.test(clause.trim()) && !DENIED.test(clause))
 }
