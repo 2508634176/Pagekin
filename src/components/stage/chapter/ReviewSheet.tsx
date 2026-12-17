@@ -243,7 +243,7 @@ export default function ReviewSheet({ checklist, subtitle, reportText, onLocateQ
       {fromPreviousChapter.length > 0 && (
         <details className="stage-ch-passed">
           <summary>{text(`引自上一章 ${fromPreviousChapter.length} 条`, `${fromPreviousChapter.length} ${pluralEn(fromPreviousChapter.length, 'note')} from the previous chapter`, `前の章からの引用 ${fromPreviousChapter.length}件`)}</summary>
-          <p className="stage-ch-sheet-note">{text('引用的句子只在上一章，本章正文没有，不计入条数。', 'The quoted text is only in the previous chapter, so these are not counted.', '引用文は前の章にしかないため、件数に含めていません。')}</p>
+          <p className="stage-ch-sheet-note">{text('引用的句子只在上一章，本章正文没有，不计入条数。', 'Quoted only from the previous chapter, so not counted.', '引用文は前の章にしかないため、件数に含めていません。')}</p>
           {fromPreviousChapter.map(item => <IssueCard key={item.id} item={item} checklist={checklist} onLocateQuote={onLocateQuote} onEdit={patch => edit(item, patch)} />)}
         </details>
       )}
