@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 
 import * as chapterView from './pages/chapter-view.mjs'
 import * as stage from './pages/stage.mjs'
@@ -38,6 +39,19 @@ const reportFor = (prompt, judgments) => {
   return JSON.stringify({ summary: '线索清楚。', items: notes, goalReviews: ids.map((id, index) => ({ id, ...judgments[index] })) })
 }
 const STAYS_UNMET = { status: 'unmet', description: '正文没写她留下。', evidence: [{ quote: '她推开灯室的门' }, { quote: '她转身下了楼。' }] }
+
+const seedDeadCast = context => seedStageSample(context, { landOnChapter3: false, beforeReload: async ({ page, invoke, path, session }) => {
+  const draft = await invoke(page, 'db:draft-create', { chapterNumber: 3, version: 2, source: 'write', content: TEXT, wordCount: countUnits(TEXT) }, path, session)
+  assert.equal(draft.success, true, draft.failure?.code)
+  const roster = await invoke(page, 'db:character-roster-read', path, session)
+  const committed = await invoke(page, 'db:character-roster-commit', { operationId: randomUUID(), expectedRevision: roster.revision,
+    expectedIdentityRevision: roster.identityRevision, schemaVersion: 1, intent: 'manual_edit', entries: [...roster.entries, { characterId: `draft:${randomUUID()}`,
+      name: '守塔人', role: 'supporting', gender: '', age: '', appearance: '', personality: '', background: '', abilities: '', motivation: '', relationships: [], arc: '', notes: '',
+      currentState: { location: '', powerLevel: '', physicalState: '已死', mentalState: '', keyItems: '', recentEvents: '', updatedAtChapter: 2 } }] }, path, session)
+  assert.equal(committed.success, true, JSON.stringify(committed.failure))
+  const blueprint = await invoke(page, 'db:blueprint-get', 3, path, session)
+  assert.equal((await invoke(page, 'db:blueprint-upsert', { ...blueprint, keyEvents: EVENTS.slice(0, 2).join('\n'), characters: ['守塔人'] }, path, session)).success, true)
+} })
 
 const translated = (locale, { open, spine, chapter, report, folded, note }) => ({ model: true, setup: seed, run: async ({ page, invoke, reload, fake, shoot }) => {
   fake.replyReview(prompt => prompt.includes('goalReviews') ? reportFor(prompt, goalReviews) : null)
@@ -80,6 +94,22 @@ export const I1351_SCENARIOS = {
     await folded.scrollIntoViewIfNeeded()
     await shoot('i1351-folded')
     return { stats, tags }
+  } },
+
+  'i1351-preflight': { model: true, setup: seedDeadCast, run: async ({ page, fake, shoot }) => {
+    fake.replyReview(prompt => {
+      const ids = [...new Set(prompt.match(/ch3:keyEvents:\d+/gu) ?? [])]
+      return prompt.includes('goalReviews') ? JSON.stringify({ summary: '有一处措辞要改。', items: [notes[0]], goalReviews: ids.map((id, index) => ({ id, ...goalReviews[index] })) }) : null
+    })
+    await chapterView.open(page, 3)
+    await chapterView.review(page)
+    const sheet = chapterView.reviewSheet(page)
+    await sheet.locator('summary').filter({ hasText: /^引自上一章 1 条$/u }).waitFor({ state: 'visible', timeout: 60_000 })
+    const issues = await sheet.locator('.stage-ch-issues .stage-ch-issue-tag').allInnerTexts()
+    await shoot('i1351-preflight')
+    assert.deepEqual(issues, ['改进建议 · 确定性一致性预检'])
+    await sheet.getByText('有一致性提醒要核对。引自上一章的意见已折叠。', { exact: true }).waitFor({ state: 'visible' })
+    return { issues }
   } },
 
   'i1351-recheck': { model: true, setup: seed, run: async ({ page, fake, shoot }) => {
