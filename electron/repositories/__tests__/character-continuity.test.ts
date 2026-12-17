@@ -621,6 +621,8 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     f.db.prepare('DELETE FROM drafts_all WHERE id=3').run()
     expect(f.derive(2, { location: '北塔' })).toMatchObject({ applied: 0 })
     expect(f.now().states.map(node => node.value)).toEqual(['作者地点'])
+    f.save(entries => f.setState(entries, f.lin, { mentalState: '只改这一栏' }))
+    expect(f.now().states.map(node => node.value).sort()).toEqual(['作者地点', '只改这一栏'].sort())
   })
 
   it.each([['换了稿', 13], ['重试', 3]])('盖过作者的那一章重新定稿（%s）：照样更新，空值不清掉作者的值', (_label, draftId) => {
