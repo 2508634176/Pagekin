@@ -25,10 +25,12 @@ const ALIVE_CLAUSE = new RegExp([
   '^(?:(?:is|was|has|been|still|now|already|again|barely|finally) )*(?:(?:alive(?: and well)?|awake(?:ned)?|awoken?|revived|resurrected)(?:$| (?:by|with|after|from|the)\\b)|survived(?:$| (?:with|after|from|the)\\b))',
 ].join('|'), 'iu')
 const DENIED = /[不没未难无]|\b(?:not|never|no)\b|n't\b/iu
-const DYING = /[死亡逝]|去世|离世|牺牲|遇害|阵亡|气绝|\b(?:dead|deceased|died|dies)\b/iu
+const DEATH_WORDS = '[死亡逝]|去世|离世|牺牲|遇害|阵亡|气绝|丧命'
+const DYING = new RegExp(`${DEATH_WORDS}|\\b(?:dead|deceased|died|dies)\\b`, 'iu')
+const NEAR_DEATH = new RegExp(`(?:险些|差点|差一点|几乎)(?:被[^，。；、,;\\s]{0,3}?)?(?:${DEATH_WORDS})了?|牺牲了?[左右]?[手臂腿脚眼耳指]`, 'gu')
 
 export function isAliveState(value: string, ownName = ''): boolean {
   const own = withoutOwnName(value, ownName)
-  if (DYING.test(own.replaceAll('假死', '').replace(/(?:险些|差点|差一点|几乎)(?:被[^，。；、,;\s]{0,3}?)?(?:杀死|死了?|身亡|遇害|牺牲|阵亡|气绝|丧命)|牺牲了?[左右]?[手臂腿脚眼耳指]/gu, ''))) return false
+  if (DYING.test(own.replaceAll('假死', '').replace(NEAR_DEATH, ''))) return false
   return own.split(CLAUSE_BREAK).some(clause => ALIVE_CLAUSE.test(clause.trim()) && !DENIED.test(clause))
 }
