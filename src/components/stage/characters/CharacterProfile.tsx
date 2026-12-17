@@ -16,7 +16,7 @@ import { SegmentedControl } from '../../ui/SegmentedControl'
 import { pluralEn } from '../../../shared/plural-en'
 import FinalizedRelations from './FinalizedRelations'
 import CharacterTimeline, { StateChapterNote } from './CharacterTimeline'
-import { useCharacterTimeline } from './use-character-timeline'
+import { survivingState, useCharacterTimeline } from './use-character-timeline'
 
 type ProfileView = 'edit' | 'state' | 'graph'
 type TextField = Exclude<keyof CharacterCard, 'name' | 'characterId' | 'role' | 'currentState'>
@@ -166,7 +166,7 @@ export default function CharacterProfile({ projectKey }: { projectKey: string })
           <CharacterTimeline timeline={timeline} open={timelineOpen} onOpenChange={setTimelineOpen} />
           <div className="cast-grid">
             {CHARACTER_STATE_FIELDS.map(([field, zh, en, ja]) => {
-              const state = stateFieldView(card, field, currentDerivedFields)
+              const state = stateFieldView(card, field, currentDerivedFields, survivingState(timeline, field))
               const source = {
                 historical: text('历史派生（非当前）', 'Historical derived value (not current)', '過去の定稿に基づく値（現在は無効）'),
                 author: text('作者输入', 'Author input', '作者が入力'),

@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import type { PendingFinalizedCharacterStateCandidateSummary, PendingFinalizedRelationCandidate } from '../../../../shared/finalized-continuity'
 import type { ProjectSessionContext } from '../../../../shared/ipc-channels'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
-import { useCharacterStore } from '../../../../stores/character-store'
+import { EMPTY_CARD, useCharacterStore } from '../../../../stores/character-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { useProjectStore } from '../../../../stores/project-store'
 import CharacterSuggestions from '../CharacterSuggestions'
@@ -107,4 +107,38 @@ it('以后再说不发任何决定，建议还在列表', async () => {
   expect(decisions()).toEqual([])
   expect(host.querySelector('[data-kind="relation"]')?.textContent).toContain('林岚 → 沈砚')
   expect(button('采用')).toBeUndefined()
+})
+
+it.each([['这一位', 'lin'], ['对方', 'shen']])('%s的关系网有没保存的修改时不给采用，说明先保存；放弃修改后可以采用', async (_label, edited) => {
+  const cards = [{ ...EMPTY_CARD, characterId: 'lin', name: '林岚', role: 'protagonist' as const, relationships: [{ target: '沈砚', targetCharacterId: 'shen', relation: '师徒' }] },
+    { ...EMPTY_CARD, characterId: 'shen', name: '沈砚', relationships: [] }]
+  invoke.mockImplementation(async (channel: string) => {
+    if (channel === 'finalized-character:list-relation-candidates') return pending
+    if (channel === 'finalized-character:decide-relation-candidate') { pending = []; return { decision: 'accept' } }
+    if (channel === 'db:character-roster-read') return { revision: 3, identityRevision: 1, entries: cards }
+    return []
+  })
+  await act(async () => { await useCharacterStore.getState().load(session.projectPath, session) })
+  await settle()
+  await click('检查')
+  await act(async () => useCharacterStore.getState().updateField(edited, 'relationships', '没保存的关系'))
+  expect(button('采用')).toBeUndefined()
+  expect(host.querySelector('[data-kind="relation"]')?.textContent).toContain('先保存角色，再采用')
+  expect(button('保留原设定')!.disabled).toBe(false)
+
+  await act(async () => useCharacterStore.getState().updateField(edited, 'background', '没保存的背景'))
+  await act(async () => useCharacterStore.getState().discardDraft(session.projectPath, session))
+  await click('采用')
+  expect(decisions()).toMatchObject([{ decision: 'accept' }])
+})
+
+it('保存角色之后重新读状态建议，已经不能采用的不留在列表里', async () => {
+  stateSummaries = [{ draftId: 7, candidateKey: 'state-1', finalizationId: 'f-7', characterId: 'lin', characterName: '林岚', field: 'location' }]
+  await act(async () => { await useCharacterStore.getState().load(session.projectPath, session) })
+  await settle()
+  expect(host.querySelector('[data-kind="state"]')).not.toBeNull()
+  stateSummaries = []
+  await act(async () => useCharacterStore.setState(state => ({ rosterRevision: (state.rosterRevision ?? 0) + 1 })))
+  await settle()
+  expect(host.querySelector('[data-kind="state"]')).toBeNull()
 })

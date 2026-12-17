@@ -18,6 +18,7 @@ vi.mock('../../../project-session-gate', () => ({
   isProjectSessionPath: () => true,
 }))
 
+import { globalEventBus } from '../../../../shared/event-bus'
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { deleteFinalizedChapter } from '../finalized-chapter-deletion'
 
@@ -118,6 +119,14 @@ describe('删除定稿章前的确认说明（#564）', () => {
 })
 
 describe('删除定稿章成功后的说明（#564）', () => {
+  it('角色名单跟着重读：这一章整理出的状态已经作废', async () => {
+    const refreshed = vi.fn()
+    const off = globalEventBus.on('REFRESH_RESOURCE', refreshed)
+    mocks.invoke.mockResolvedValue({ committed: true, success: true, operation: { legacyKnowledgeAuthorization: 'not_required' } })
+    try { await deleteFinalizedChapter(input) } finally { off() }
+    expect(refreshed.mock.calls[0]?.[0].resources).toContain('characterCards')
+  })
+
   it.each([
     ['zh-CN', ['「第3章」', '移到回收站', '可以随时恢复']],
     ['en-US', ['“第3章”', 'to the trash', 'restore it']],

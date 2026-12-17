@@ -70,8 +70,13 @@
 
 .cast-suggestion-decide {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
   gap: var(--s-2);
+}
+
+.cast-suggestion-decide > span {
+  color: var(--ink-2);
 }
 
 .cast-suggestions > .cast-suggestion-error {
