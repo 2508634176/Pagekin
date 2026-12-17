@@ -170,7 +170,7 @@ function bodyStatesAtStartOf(nodes: readonly ContinuityNode[], chapter: number):
 
 function lifeOf({ value, subjectName, provenance }: CharacterStateNode): LifeRecord['life'] {
   if (isDeathState(value, subjectName)) return 'dead'
-  return isAliveState(value) || (provenance.kind === 'author' && value === '') ? 'alive' : 'unclear'
+  return isAliveState(value, subjectName) || (provenance.kind === 'author' && value === '') ? 'alive' : 'unclear'
 }
 
 function currentDeath(records: readonly LifeRecord[]): LifeRecord[] {
