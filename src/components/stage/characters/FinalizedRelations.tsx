@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import { appErrorMessage } from '../../../i18n/app-errors'
+import { failureOr, failureText, reasonOf } from '../../../i18n/app-errors'
+import { note } from '../../../shared/failure'
 import type { FinalizedRelationLine } from '../../../shared/finalized-continuity'
 import { useEditorStore } from '../../../stores/editor-store'
 import { currentInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
@@ -10,6 +11,8 @@ import { decideFinalizedRelation } from '../../characters/use-pending-relation-c
 import { captureProjectSession, isProjectSessionCurrent } from '../../project-session-gate'
 import { Button } from '../../ui/Button'
 import { unfinalizedNote, type CharacterTimelineView } from './use-character-timeline'
+
+const ADOPT_FAILED = note('没能采用这条关系，请再试一次。', 'Couldn’t adopt this relationship. Try again.', 'この関係を採用できませんでした。もう一度お試しください。')
 
 function hasUnsavedRelationships(projectKey: string, ids: readonly string[], ledgers: Record<string, string>): boolean {
   const draft = getProjectEditorDraft(readCharacterDraftLedger(projectKey, ledgers[CHARACTER_DRAFT_TAB.id]), projectKey)
@@ -42,7 +45,7 @@ export default function FinalizedRelations({ timeline, characterId, projectKey, 
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState('')
   if (timeline.status !== 'ready') return null
-  const note = unfinalizedNote(timeline, text)
+  const unfinalized = unfinalizedNote(timeline, text)
 
   const adopt = async (line: FinalizedRelationLine) => {
     const session = captureProjectSession(useProjectStore.getState().currentProject)
@@ -52,7 +55,7 @@ export default function FinalizedRelations({ timeline, characterId, projectKey, 
       await decideFinalizedRelation(session, line, 'accept')
     } catch (cause) {
       if (!isProjectSessionCurrent(session)) return
-      setFailure(appErrorMessage(currentInterfaceLocale(), cause))
+      setFailure(failureText(currentInterfaceLocale(), failureOr(ADOPT_FAILED, reasonOf(cause))))
       onStale()
     } finally {
       setBusy(false)
@@ -61,7 +64,7 @@ export default function FinalizedRelations({ timeline, characterId, projectKey, 
 
   return (
     <>
-      {note && <p className="cast-unfinalized-note">{note}</p>}
+      {unfinalized && <p className="cast-unfinalized-note">{unfinalized}</p>}
       {timeline.relations.length > 0 && (
         <ul className="cast-finalized-relations" aria-label={text('正文里的关系', 'Relationships in the manuscript', '本文での関係')}>
           {timeline.relations.map(line => <RelationLine key={line.candidateKey} line={line} characterId={characterId} projectKey={projectKey}

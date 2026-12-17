@@ -605,7 +605,7 @@ describe('关系网下写出正文里的最新关系', () => {
     timeline = { nodes: [], chapterRange: { next: 5, last: 20 }, relations: [{ ...wed, candidateKey: 'fcs-relation:new', value: '和离' }] }
     await act(async () => adopt()!.click())
     await vi.waitFor(() => expect(rows()).toEqual(['正文里：沈砚，和离（第 4 章）采用']))
-    expect(host!.querySelector('.cast-field [role="alert"]')!.textContent).not.toBe('')
+    expect(host!.querySelector('.cast-field [role="alert"]')!.textContent).toBe('这条建议已经不在了，请刷新看最新的。')
   })
 
   it.each([

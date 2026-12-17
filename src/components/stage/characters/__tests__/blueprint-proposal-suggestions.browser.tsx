@@ -113,9 +113,9 @@ it('列表里写明是第几章蓝图的新角色，计入待处理数', () => {
 })
 
 it.each([
-  ['一位写名字', ['灰棉袄女子'], '第 1 章的新人物：灰棉袄女子'],
-  ['多位写人数', ['灰棉袄女子', '守塔人', '船工'], '第 1 章的新人物（3 位）'],
-])('定稿里的新人物写明第几章和是谁，不露内部编号：%s', async (_label, characterNames, title) => {
+  ['一位写名字', ['灰棉袄女子'], '第 1 章待确认的人物：灰棉袄女子'],
+  ['多位写人数', ['灰棉袄女子', '守塔人', '船工'], '第 1 章待确认的人物（3 位）'],
+])('定稿里待确认的人物写明第几章和是谁，不露内部编号：%s', async (_label, characterNames, title) => {
   pending = [{ proposalBatchId: 'cpb:final', revision: 1, finalizationId: 'finalization:0a1b2c', chapterNumber: 1, characterNames }]
   await act(async () => root.render(<CharacterSuggestions key="final" />))
   await settle()

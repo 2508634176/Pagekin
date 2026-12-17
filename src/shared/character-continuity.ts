@@ -163,8 +163,8 @@ function foldAdoptedRelations(changes: readonly CharacterTimelineChange[]): Char
     const { node } = change
     if (node.aspect !== 'relation' || node.provenance.kind !== 'author' || change.removed) return change
     const { operationId } = node.provenance
-    const samePair = (other: CharacterTimelineChange) => other.node.aspect === 'relation' && pairKey(other.node) === pairKey(node)
-    const found = changes.find(other => samePair(other) && other.node.subjectId === node.subjectId && other.source === 'finalized' && other.value === change.value)
+    const samePair = (other: CharacterTimelineChange) => other.node.aspect === 'relation' && other.node.subjectId === node.subjectId && other.node.targetId === node.targetId
+    const found = changes.find(other => samePair(other) && other.source === 'finalized' && other.value === change.value)
     const replaced = changes.filter(other => samePair(other) && other.removed && other.node.provenance.kind === 'author' && other.node.provenance.operationId === operationId)
     if (!found || !replaced.length) return change
     for (const other of [found, ...replaced]) absorbed.add(other)

@@ -758,14 +758,16 @@ describe('采用后的时间线只留一行', () => {
     expect(changeCount()).toBe(2)
   })
 
-  it('作者设定在反向时，采用后新设定记在定稿说的那个方向，两人的时间线都只写旧设定换成新设定这一行', () => {
+  it('作者设定在反向时，采用后新设定记在定稿说的那个方向，两人的时间线都写明哪个方向解除、哪个方向是新设定', () => {
     openProject()
     authorRelation('素不相识', SHEN, LIN)
     commitModelOutput(finalizeNew(8, CHAPTER_EIGHT), { updates: [], relations: [relationChange('彼此信任', BREAK_UP)] })
     decide('accept')
 
     for (const page of [LIN, SHEN]) {
-      expect(chapterChanges(8, page).map(change => [change.node.subjectId, change.source, change.value, change.replaced])).toEqual([[LIN, 'author', '彼此信任', ['素不相识']]])
+      const rows = chapterChanges(8, page).map(change => [change.node.subjectId, change.source, change.removed, change.value])
+      expect(rows).toHaveLength(3)
+      expect(rows).toEqual(expect.arrayContaining([[SHEN, 'author', true, '素不相识'], [LIN, 'author', false, '彼此信任'], [LIN, 'finalized', false, '彼此信任']]))
     }
   })
 })
@@ -2053,6 +2055,20 @@ describe('角色页写出定稿里的最新关系', () => {
     expect(lines(LIN)).toEqual([open('夫妻', 4)])
     adopt(LIN, 'second')
     expect(settings()).toEqual([{ source: LIN, target: SHEN, relation: '夫妻' }])
+  })
+
+  it.each([['没有作者关系', false], ['作者关系不同', true]])('连续两章写同一种关系（%s）：写从哪一章变成这样；采用从那一章起，后一章不再留建议', (_label, authored) => {
+    openProject()
+    if (authored) authorRelation('师徒')
+    report(3, '第三章：沈砚与林岚拜堂成亲。', '夫妻', '沈砚与林岚拜堂成亲')
+    report(4, '第四章：夫妻二人回乡。', '夫妻', '夫妻二人回乡')
+
+    expect(lines(LIN)).toEqual([open('夫妻', 3)])
+    adopt(LIN)
+    expect(settings()).toEqual([{ source: LIN, target: SHEN, relation: '夫妻' }])
+    expect(readCharacterContinuityNodes(db()).filter(node => node.value === '夫妻' && node.provenance.kind === 'author').map(node => node.effectiveChapter)).toEqual([3])
+    expect(lines(LIN)).toEqual([])
+    expect(pending()).toEqual([])
   })
 
   it('角色改名后写现在的名字，停用后不再显示', () => {

@@ -24,9 +24,9 @@ function importTitle({ importPurpose, itemCount: count }: ImportSummary, text: L
   return text(`导入时反推的角色（${count} 位）`, `${characters} inferred during import`, `インポート時に推定した人物（${count}人）`)
 }
 
-function newcomerTitle(chapterNumber: number, names: string[], text: LocalizedText): string {
-  if (names.length === 1) return text(`第 ${chapterNumber} 章的新人物：${names[0]}`, `New character in Chapter ${chapterNumber}: ${names[0]}`, `第${chapterNumber}章の新しい人物：${names[0]}`)
-  return text(`第 ${chapterNumber} 章的新人物（${names.length} 位）`, `${names.length} new ${pluralEn(names.length, 'character')} in Chapter ${chapterNumber}`, `第${chapterNumber}章の新しい人物（${names.length}人）`)
+function finalizedTitle(chapterNumber: number, names: string[], text: LocalizedText): string {
+  if (names.length === 1) return text(`第 ${chapterNumber} 章待确认的人物：${names[0]}`, `Character to confirm in Chapter ${chapterNumber}: ${names[0]}`, `第${chapterNumber}章の確認待ちの人物：${names[0]}`)
+  return text(`第 ${chapterNumber} 章待确认的人物（${names.length} 位）`, `${names.length} ${pluralEn(names.length, 'character')} to confirm in Chapter ${chapterNumber}`, `第${chapterNumber}章の確認待ちの人物（${names.length}人）`)
 }
 
 function decisionLabels(summary: PendingFinalizedCharacterProposalSummary, text: LocalizedText) {
@@ -37,7 +37,7 @@ function decisionLabels(summary: PendingFinalizedCharacterProposalSummary, text:
       review: text('检查蓝图角色决策', 'Review blueprint character decision', 'ブループリントの人物案を確認') }
   }
   if (summary.importOperationId !== undefined) return { kind: text('导入角色', 'Imported', 'インポートした人物'), title: importTitle(summary, text), review: text('检查导入角色决策', 'Review imported character decision', 'インポートした人物案を確認') }
-  return { kind: text('定稿角色', 'Finalized', '定稿の人物'), title: newcomerTitle(summary.chapterNumber, summary.characterNames, text), review: text('检查定稿角色决策', 'Review finalized character decision', '定稿の人物案を確認') }
+  return { kind: text('定稿角色', 'Finalized', '定稿の人物'), title: finalizedTitle(summary.chapterNumber, summary.characterNames, text), review: text('检查定稿角色决策', 'Review finalized character decision', '定稿の人物案を確認') }
 }
 
 function relationTitle({ sourceName, targetName, source }: PendingFinalizedRelationCandidate, text: LocalizedText): string {
