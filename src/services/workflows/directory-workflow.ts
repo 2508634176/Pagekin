@@ -65,6 +65,9 @@ export function terminalDirectoryProgress(progress: DirectoryGenerationProgress,
   }
 }
 
+const frozenPacingGuidance = (authorInputs: DirectoryGenerationProgress['authorInputs']) =>
+  authorInputs?.find(item => item.id === 'directory:pacing-guidance')?.text
+
 const frozenCharacterStates = (authorInputs: DirectoryGenerationProgress['authorInputs']) =>
   authorInputs?.find(item => item.id === BLUEPRINT_CHARACTER_STATES_INPUT_ID)?.text ?? ''
 
@@ -72,21 +75,23 @@ export async function resolveDirectoryContinuation(params: DirectoryWorkflowPara
   if (!params.continueDirectoryOperationId) {
     if (!params.restartFrom) return params
     const source = await ipc.invokeWithProjectSession(session, 'generation:read-context', { handle: params.restartFrom })
-    return { ...params, characterStates: frozenCharacterStates(source?.authorInputs) }
+    const continued = source?.planningContinuation?.nextHandle
+    const { authorInputs } = (continued ? await ipc.invokeWithProjectSession(session, 'generation:read-context', { handle: continued }) : source) ?? {}
+    return { ...params, pacingGuidance: params.pacingGuidance ?? frozenPacingGuidance(authorInputs), characterStates: frozenCharacterStates(authorInputs) }
   }
   const { progress: all } = await ipc.invokeWithProjectSession(session, 'generation:list-directory-progress')
   const selected = all.find(item => item.operationId === params.continueDirectoryOperationId)
   if (!selected || selected.sourceHandle.projectId !== session.projectId) throw new Error('DIRECTORY_PROGRESS_NOT_FOUND')
   const terminal = terminalDirectoryProgress(selected, all)
   if (!terminal.remainingRange) throw new Error('DIRECTORY_PROGRESS_COMPLETE')
-  const pacing = terminal.authorInputs?.find(item => item.id === 'directory:pacing-guidance')
+  const pacingGuidance = frozenPacingGuidance(terminal.authorInputs)
   const config = terminal.authorInputs?.find(item => item.id === 'directory:author-config')
-  if (!pacing || !config) {
+  if (pacingGuidance === undefined || !config) {
     throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('旧的蓝图进度不能接着生成，已存的没变。请重新生成。', 'The old blueprint run can’t be continued; saved blueprints are unchanged. Generate again.', '以前のブループリント生成は続けられません。保存済みの内容は元のままです。もう一度生成してください。') })
   }
   const authorConfig: DirectoryWorkflowProjectSnapshot['novelConfig'] = JSON.parse(config.text)
   if (!authorConfig || !Number.isSafeInteger(authorConfig.totalChapters) || authorConfig.totalChapters < terminal.remainingRange.endChapter) throw new Error('DIRECTORY_FROZEN_CONFIG_INVALID')
-  return { ...params, targetUnits: Number(terminal.authorInputs?.find(item => item.id === 'planning:target-units')?.text ?? DEFAULT_PLANNING_TARGET_UNITS), pacingGuidance: pacing.text, authorConfig, characterStates: frozenCharacterStates(terminal.authorInputs), mode: 'append', startChapter: terminal.remainingRange.startChapter,
+  return { ...params, targetUnits: Number(terminal.authorInputs?.find(item => item.id === 'planning:target-units')?.text ?? DEFAULT_PLANNING_TARGET_UNITS), pacingGuidance, authorConfig, characterStates: frozenCharacterStates(terminal.authorInputs), mode: 'append', startChapter: terminal.remainingRange.startChapter,
     count: terminal.remainingRange.endChapter - terminal.remainingRange.startChapter + 1,
     continueDirectoryOperationId: terminal.continuationHandle ? undefined : terminal.operationId,
     ...(terminal.continuationHandle ? { resumeHandle: terminal.continuationHandle } : {}) }
@@ -354,7 +359,7 @@ export function createDirectoryWorkflow(
           const directoryCommand = await import('./commands/directory.command')
           const resolvedParams = await resolveDirectoryContinuation(params, projectSession, frozenUiLocale)
           context.data.directoryResumeHandle = resolvedParams.resumeHandle
-          if (params.continueDirectoryOperationId) context.data.pacingGuidance = resolvedParams.pacingGuidance
+          if (resolvedParams.pacingGuidance !== undefined) context.data.pacingGuidance = resolvedParams.pacingGuidance
           if (resolvedParams.characterStates !== undefined) context.data.directoryCharacterStates = resolvedParams.characterStates
           const cmd = new directoryCommand.GenerateDirectoryCommand(resolvedParams, resolvedParams.authorConfig ? { ...projectSnapshot, novelConfig: resolvedParams.authorConfig } : projectSnapshot)
           let blueprints: ChapterBlueprint[]
