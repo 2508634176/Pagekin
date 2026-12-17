@@ -58,9 +58,10 @@ export class FindPanelHandle implements Panel {
   }
 
   replaceNext() {
+    const { doc } = this.view.state
     const stuck = this.matches.length > 0 && !this.matches.some(match => match.precise)
     replaceNext(this.view)
-    if (stuck) this.publish({ ...this.state, replaced: 0 })
+    if (stuck && this.view.state.doc === doc) this.publish({ ...this.state, replaced: 0 })
   }
 
   replaceAll() {
