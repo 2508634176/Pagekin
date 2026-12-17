@@ -99,6 +99,7 @@ const UNDECIDED_RELATION = {
 }
 let pendingRelations: unknown[] = []
 let workingDraftChapters: number[] = []
+let draftListFails = false
 const COMPANION_HINTS = { 5: [{ from: '林舟', to: '老周', relation: '亲密同伴' }] }
 
 const BLUEPRINT: ChapterBlueprint = {
@@ -144,6 +145,7 @@ function installIpc() {
       await authorityRead
       return authority
     }
+    if (channel === 'db:draft-list' && draftListFails) throw new Error('读不出来')
     if (channel === 'db:draft-list') return workingDraftChapters.includes(Number(args[0])) ? [{ chapterNumber: Number(args[0]), status: 'draft' }] : []
     if (channel === 'db:blueprint-get-all') return [BLUEPRINT]
     if (channel === 'db:blueprint-get') return persistedBlueprint
@@ -234,6 +236,7 @@ beforeEach(async () => {
   useLocaleStore.setState({ locale: 'zh-CN' })
   pendingRelations = []
   workingDraftChapters = []
+  draftListFails = false
   useProjectStore.setState({ currentProject: project() })
   setActiveProjectSessionContext(SESSION)
   useLLMStore.setState({ models: [model('glm'), model('grok')], defaultModelId: 'grok', loaded: true })
@@ -1067,6 +1070,18 @@ describe('写作此章弹层', () => {
     await expect.element(alert).toHaveTextContent(copy)
     expect(alert.element().textContent).not.toContain('现在还不能写')
     expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
+  it('查不到前面那章的草稿：保留原来的说明，能写的章照常能写', async () => {
+    draftListFails = true
+    await render(<>
+      <WriteChapterPopover chapterNumber={7} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 7 章" />
+      <WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />
+    </>)
+    await act(async () => page.getByRole('button', { name: '写第 7 章' }).click())
+    await expect.element(page.getByRole('dialog', { name: '本次写作选项' }).getByRole('alert')).toHaveTextContent('第 7 章现在还不能写。现在可以写第 5 章')
+    await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
+    await vi.waitFor(() => expect(startWorkflow).toHaveBeenCalledOnce())
   })
 
   it('定稿后打开下一章等请求：挂着这一章按钮的弹层自己打开并清掉请求', async () => {

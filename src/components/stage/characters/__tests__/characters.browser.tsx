@@ -564,6 +564,11 @@ describe('关系网下写出正文里的最新关系', () => {
     expect(adopt()!.getAttribute('aria-label')).toBe('采用到沈砚的关系网：林舟，收徒')
   })
 
+  it('采用会换掉原来的设定：先写明现在写的是什么，设定写在对方那页也看得到', async () => {
+    await show({ authorRelations: ['朋友', '同乡'] })
+    expect(rows()).toEqual(['正文里：沈砚，夫妻（第 4 章）现在写的是：朋友、同乡采用'])
+  })
+
   it('已经写在对方的关系网里：照样显示，没有采用', async () => {
     await show({ sourceId: shenyan.characterId!, sourceName: '沈砚', targetId: linzhou.characterId!, targetName: '林舟', adoptable: false, recordedOn: [shenyan.characterId!] })
     expect(rows()).toEqual(['正文里：沈砚 → 林舟，夫妻（第 4 章）已写在沈砚的关系网'])

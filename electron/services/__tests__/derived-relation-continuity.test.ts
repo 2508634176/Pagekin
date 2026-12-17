@@ -2017,6 +2017,20 @@ describe('角色页写出定稿里的最新关系', () => {
     expect(lines(SHEN)).toEqual([])
   })
 
+  it('作者删掉和正文不同的旧设定：正文里的关系照样写出来，作者可以采用', () => {
+    openProject()
+    authorRelation('师徒')
+    report(4, WED, '夫妻', '沈砚与林岚拜堂成亲')
+    db().transaction(() => {
+      deleteCharacterRelationship(db(), { relationshipId: 'author-line', sourceId: LIN, sourceName: '林岚', targetId: SHEN, targetName: '沈砚' }, 'seed-approval')
+      refreshCharacterIdentityProjection(db())
+    })()
+
+    expect(lines(LIN)).toEqual([open('夫妻', 4)])
+    adopt(LIN)
+    expect(settings()).toEqual([{ source: LIN, target: SHEN, relation: '夫妻' }])
+  })
+
   it('保留原设定之后不再显示；作者在定稿之后改过设定也不再显示', () => {
     openProject()
     authorRelation('师徒')

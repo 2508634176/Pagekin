@@ -30,6 +30,7 @@ function RelationLine({ line, characterId, projectKey, busy, onAdopt }: { line: 
     <li className="cast-finalized-relation">
       <span className="cast-finalized-relation-text">{said}</span>
       {line.recordedOn.length > 0 && <span>{text(`已写在${line.sourceId === characterId ? line.targetName : line.sourceName}的关系网`, `Already in ${line.sourceId === characterId ? line.targetName : line.sourceName}’s relationships`, `${line.sourceId === characterId ? line.targetName : line.sourceName}の人間関係に記入済み`)}</span>}
+      {line.adoptable && line.authorRelations.length > 0 && <span>{text(`现在写的是：${line.authorRelations.join('、')}`, `Currently: ${line.authorRelations.join(', ')}`, `現在の設定：${line.authorRelations.join('、')}`)}</span>}
       {line.adoptable && (unsaved
         ? <span>{text('先保存角色，再采用', 'Save the character first, then adopt', '人物を保存してから採用してください')}</span>
         : <Button variant="text" size="sm" disabled={busy} onClick={onAdopt}

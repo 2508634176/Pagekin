@@ -4,6 +4,7 @@ import type { Locale } from '../i18n/types'
 import { isProjectSessionCurrent } from '../components/project-session-gate'
 import { useLLMStore } from '../stores/llm-store'
 import { currentInterfaceLocale, useLocaleStore } from '../stores/locale-store'
+import { ignoreFailure } from '../shared/ignore-failure'
 import { WORKING_DRAFT_STATUSES } from '../shared/draft-status'
 import { note } from '../shared/failure'
 import { failureOr, failureText, reasonOf } from '../i18n/app-errors'
@@ -121,10 +122,11 @@ export type ChapterWriteOutcome =
   | { kind: 'started' }
 
 async function readUnfinalizedBlocker(session: ProjectSessionContext, { next, gaps, writable }: WritableChapters, target: number): Promise<number | null> {
+  if (writable.includes(target)) return null
   const blocker = target > next ? next : gaps.find(gap => gap.from <= target && target <= gap.to)?.from
-  if (blocker === undefined || writable.includes(target)) return null
-  const drafts = await ipc.invokeWithProjectSession(session, 'db:draft-list', blocker, session.projectPath)
-  return drafts.some(draft => (WORKING_DRAFT_STATUSES as readonly string[]).includes(draft.status)) ? blocker : null
+  if (blocker === undefined) return null
+  const drafts = await ignoreFailure('drafts of the blocking chapter unavailable', () => ipc.invokeWithProjectSession(session, 'db:draft-list', blocker, session.projectPath))
+  return drafts?.some(draft => (WORKING_DRAFT_STATUSES as readonly string[]).includes(draft.status)) ? blocker : null
 }
 
 export async function launchChapterWrite({

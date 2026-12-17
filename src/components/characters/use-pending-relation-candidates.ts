@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ipc } from '../../services/ipc-client'
+import { ADOPT_RELATION_OPERATION } from '../../shared/character-continuity'
 import type { PendingFinalizedRelationCandidate } from '../../shared/finalized-continuity'
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
 import { useCharacterStore } from '../../stores/character-store'
@@ -12,7 +13,7 @@ const failureText = (cause: unknown) => appErrorMessage(currentInterfaceLocale()
 export async function decideFinalizedRelation(session: ProjectSessionContext, candidate: PendingFinalizedRelationCandidate, decision: 'accept' | 'decline'): Promise<void> {
   await ipc.invokeWithProjectSession(session, 'finalized-character:decide-relation-candidate', {
     draftId: candidate.source.draftId, candidateKey: candidate.candidateKey, expectedAuthorRelations: candidate.authorRelations,
-    operationId: `finalized-relation:${decision}:${candidate.candidateKey}`, decision,
+    operationId: `${decision === 'accept' ? ADOPT_RELATION_OPERATION : 'finalized-relation:decline:'}${candidate.candidateKey}`, decision,
   })
   if (decision === 'accept' && isProjectSessionCurrent(session)) await useCharacterStore.getState().load(session.projectPath, session)
 }
