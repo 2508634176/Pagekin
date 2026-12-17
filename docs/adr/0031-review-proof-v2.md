@@ -54,6 +54,19 @@
    - 哪几条引自上一章，在保存审稿时判定，把下标写进收据的 `previousChapterItems`。以后核对只读收据，上一章再改也不影响旧报告。
    - 不改库版本，不迁移，做法与版本 2 相同。旧版书童不认版本 3 的报告。实测退回 v1.5.6：作品和报告照常打开，折叠的意见并进「检查通过」；直接按这份报告修稿会失败，重新审稿一次就能接着修；导出本地存档时提示那一章有条审稿记录损坏、没放进存档，正文照常导出。含版本 3 报告的本地存档，v1.5.6 整包恢复不了，用新版能恢复。
 
+10. **合并后的复查是带 `followUp` 的审稿，有自己的循环（#1351，2026-12-18）。**
+   - 起因：合并后的定向复核只看目标类意见，也不看改动有没有带来新问题。作者只能整章重审，同一份正文重审的条数本来就会上下浮动，改好了也看不出来。
+   - 发起：请求带 `followUpCycleId`，指上一轮已合并的循环。主进程从那一轮取旧稿、确认清单和目标结果，算出范围，冻结进 v2 证明的 `followUp`。范围包括：要核对的意见 `asked`、没勾选的 `skipped`、上次的目标结果 `goals`、每处改动的前后文 `changes`。续跑时重算并比对，正文或确认清单变了就报来源已变。
+   - 没有改动时不开跑，不调用模型。循环不存在、没合并、不是这份稿，或是从存档恢复来的历史，也不开跑。
+   - **复查自己开根，不挂在上一轮循环的根下。** 实测 v1.5.6：带 `followUp` 的运行挂在旧循环根下时，整本导不出；自开根时只是那条审稿记录不进存档。
+   - 判定：`fixed` 要在现在的正文里找到引文；靠删除解决的，要原引文的每一行都不在了。「本章不要写」的目标只看原引文是否都不在了。其余目标必须有引文。漏答、重复答、证据不成立的一律是 `unsure`，不算改好。模型说没改好就算没改好，引文对不上时保留原引文。
+   - 结果写回 `goalReview`，供线索候选和下一轮使用。原来就待核实的目标判为没改好时，仍是待核实，不升成未完成。
+   - 没勾选的意见原样带进报告，标 `verdict: 'skipped'`；作者选了「不改」的不带。没勾选的目标如果证据被改掉，一并重新核对，结果不计入「上次勾选」。
+   - 新问题只收指向某处改动、引文在正文里的 error 和 warning，最多 10 条。摘要由程序按判定计数写成。
+   - 报告条目多三个键：`follows`（上一份确认清单的下标和原严重程度）、`verdict`、`change`（第几处改动）。报告根上多 `followUp: { cycleId, changes }`。报告规则仍是版本 3：有没有 `followUp` 已经能区分。M03、导出与保存共用同一个构建函数和形状校验。
+   - 整份回包不合格时重试一次，仍不行就不保存。
+   - 不加表，不升库版本，旧的定向复核和它的提示词不变。
+
 ## 后果
 
 - 证明体积（112 章夹具截取前文，待审章 3000 字，无预检命中）：
@@ -113,11 +126,11 @@
 - `problem`：来自原保存审稿的不可变人类可读问题陈述（原文：Immutable human-readable problem statement from the original saved review.）
 - `expected`：合并稿必须真正满足的可选原目标语义（原文：Optional original goal semantics that the merged draft must actually satisfy.）
 - `mustShow`：作者应用的显式目标，没有旧稿引文，原行保持未验证（原文：Author-applied explicit goal with no old-draft quote; the original row remains unverified.）
-- `version`：v1 在引文锚定后信任模型的肯定语义判断，v2 让它保持待作者核实（原文：v1 trusted a model's positive semantic judgment after quote anchoring; v2 keeps it pending author verification.）。v3 沿用 v2，另允许「本章不要写」（`chN:avoid:M`）判已解决时引文为空：删段后没有可引的新句子，这一条落待作者核实并保留模型理由，同一次复核的其他条目照常判定；v1、v2 仍要求每条都有引文（#1192 第 3 项）。各版规则在 `RECHECK_CONTRACTS` 一张表里。
+- `version`：v1 在引文锚定后信任模型的肯定语义判断，v2 让它保持待作者核实（原文：v1 trusted a model's positive semantic judgment after quote anchoring; v2 keeps it pending author verification.）。v3 沿用 v2，另允许「本章不要写」（`chN:avoid:M`）判已解决时引文为空：删段后没有可引的新句子，这一条落待作者核实并保留模型理由，同一次复核的其他条目照常判定；v1、v2 仍要求每条都有引文（#1192 第 3 项）。各版规则在 `RECHECK_CONTRACTS` 一张表里。改为合并后发起复查之后，新合并不再发起定向复核，这里只用于核对和续跑旧复核，见决定 10。
 - `sourceContent`：仅用于未展示的 mustShow 目标，拒绝原稿里已有的证据（原文：Present only for unshown mustShow goals, to reject evidence already in the original draft.）
 - `unshownMustShowRecheckFindings`：来自原保存目标与作者确认的窄投影，绝不伪造旧引文（原文：A narrow projection from the original saved goal and author confirmation, never a fabricated old quote.）
 - `classifyFindingEvidenceChange`：只做确定性准入：未改动或有歧义的证据绝不花模型请求（原文：Deterministic admission only: unchanged or ambiguous evidence never spends a model request.）
-- `recheckCommitPolicy`：新提交的复核一律按最新一版（现为第 3 版）判定，冻结在旧任务里的旧版本也不例外：模型判为已解决的仍待作者核实。M03 只认冻结版本不高于收据版本的配对。计划时冻结的版本决定提示词带不带「本章不要写」例外：升级前冻结为第 2 版的复核续跑时沿用第 2 版和旧提示词，已绑定的提示词哈希不变。 保存路径与恢复卡摘要共用这一口径，摘要才不会比保存结果更乐观。
+- `recheckCommitPolicy`：新提交的复核一律按最新一版（现为第 3 版）判定，冻结在旧任务里的旧版本也不例外：模型判为已解决的仍待作者核实。M03 只认冻结版本不高于收据版本的配对。计划时冻结的版本决定提示词带不带「本章不要写」例外：升级前冻结为第 2 版的复核续跑时沿用第 2 版和旧提示词，已绑定的提示词哈希不变。 保存路径与恢复卡摘要共用这一口径，摘要才不会比保存结果更乐观。只用于旧复核，见决定 10。
 - `buildReviewCycleRecheckReport`：按 reportVersion 保存解析，context.version 独立决定语义解决（原文：Preserves saved parsing by reportVersion; context.version independently governs semantic resolution.）
 
 ### `src/shared/review-generation-report.ts`
