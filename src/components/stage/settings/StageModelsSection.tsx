@@ -32,9 +32,9 @@ const STAGE_COPY: Record<ModelStage, { name: Pair; scope: Pair }> = {
   },
   finalization: {
     name: ['定稿后处理', 'After finalizing', '定稿後処理'],
-    scope: ['单章「定稿…」后的首次后处理；点「重试」或「重试失败步骤」重新生成的步骤，按这里当时的选择。批量写作的自动定稿跟写稿用同一个模型；停在后处理时，在这里换了再继续，就改用这里的。导入沿用原来的模型。',
-      'The first post-processing after you finalize a single chapter; steps you regenerate with Retry or Retry failed steps use the model selected here at that time. Batch auto-finalizing uses the drafting model; if it stops here, change the model and continue to use the new one. Imports keep their original model.',
-      '1章の「定稿…」後の初回処理と、「再試行」や「失敗したステップを再試行」でやり直すステップには、その時点で選択されているモデルを使います。一括執筆の自動定稿は執筆と同じモデルを使います。後処理で止まったときは、ここで変えてから続行すると、そのモデルを使います。インポートには元のモデルを使います。'],
+    scope: ['单章定稿后的处理和失败重试。批量写作先跟写稿用同一个模型，停下时可在这里换。导入沿用原来的模型。',
+      'Processing and retries after you finalize a chapter. Batch writing starts with the drafting model; if it stops, you can change it here. Imports keep their original model.',
+      '1章を定稿した後の処理と、失敗したときの再試行に使います。一括執筆は執筆と同じモデルで始まり、止まったときはここで変えられます。インポートには元のモデルを使います。'],
   },
 }
 

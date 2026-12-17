@@ -1127,7 +1127,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const finalizationId = saved?.finalizationId ?? saved?.pendingFinalizationId
     const run = !saved ? batch.currentChapterRunHandle && repository.get(batch.currentChapterRunHandle.runId)
       : finalizationId && finalizations.find({ source: { finalizationId, draftId: saved.draftId, chapterNumber, contentHash: saved.contentHash }, stepKey: 'chapter_notes' })
-    if (!run || saved && finalizations.effectInForce(run)) return undefined
+    if (!run || saved && (finalizations.effectInForce(run) || modelReceipt(run.binding).modelId !== batch.models.finalization)) return undefined
     const receipt = latestReceipt(run)
     const cause = receipt?.result?.finishReason === 'content_filter' ? 'content-blocked' : BATCH_STALL_CAUSE.get(receipt?.failureCode)
     return cause && { stage, chapterNumber, modelId: modelReceipt(run.binding).modelId, cause }
@@ -1443,7 +1443,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       const { slot } = request, prior = finalizations.find(slot)
       const explicitRetry = prior !== undefined && request.retryRunId === prior.runId
       const authorRetry = explicitRetry && finalizationRetriesWithNewRun(prior)
-      if (prior && !authorRetry && !finalizations.retryable(prior) && !(runAttempts(prior.runId).length === 0 && replaceableModelRemoved(prior))) return finalizationRecovery(prior)
+      const unsentModelRemoved = !!prior && runAttempts(prior.runId).length === 0 && modelRemoved(prior)
+      if (prior && !authorRetry && !finalizations.retryable(prior) && !unsentModelRemoved) return finalizationRecovery(prior)
       const sibling = finalizations.find({ source: slot.source, stepKey: slot.stepKey === 'chapter_notes' ? 'character_cards' : 'chapter_notes' })
       const predecessor = prior ?? sibling
       const modelReplaced = request.parentRootActionId === undefined && !!predecessor && replaceableModelRemoved(predecessor)
@@ -1459,7 +1460,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         if (!batchRoot || !committed || committed.contentHash !== slot.source.contentHash) throw new Error('GENERATION_FINALIZATION_PARENT_INVALID')
         parentRootActionId = root.rootActionId; selectedModelId = draftEffects.batchModels(batchRoot).finalization
       }
-      const target = (authorRetry || modelReplaced) && parentRootActionId ? repository.budget(parentRootActionId) : undefined
+      const target = (authorRetry || modelReplaced || unsentModelRemoved) && parentRootActionId ? repository.budget(parentRootActionId) : undefined
       const blockedCode = target && (target.blockedCode ?? (rootBudgetExhausted(target.policy, target.attempts, target.activeElapsedMs) ? 'ROOT_BUDGET_EXHAUSTED' : null))
       if (blockedCode) throw new Error(blockedCode)
       if (modelReplaced) parentRootActionId = undefined

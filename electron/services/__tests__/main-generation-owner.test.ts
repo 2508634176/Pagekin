@@ -3530,6 +3530,47 @@ describe('main draft persistence and batch lineage', () => {
       expect(commit(owner, await retry(owner, unsaved.handle.runId))).toMatchObject({ success: true })
       expect(sentTo(f)).toEqual(['model', 'model-b'])
     })
+    async function stoppedBeforeNotesRequest() {
+      const stopped = await stoppedAtNotes()
+      const { f, batchId, slot, parentRootActionId, failed } = stopped
+      const unsent = f.owner.beginFinalizationGeneration({ slot, modelId: 'model', parentRootActionId, retryRunId: failed.runId }).view.handle
+      f.modelSource.load = () => null
+      return { ...stopped, unsent, switched: { batchId, stage: 'finalization' as const, modelId: 'model-b' } }
+    }
+    it('后处理还没发过请求时模型被删：换过之后继续，用新模型新开一次', async () => {
+      const { f, unsent, switched, retry } = await stoppedBeforeNotesRequest()
+      const owner = f.reopen()
+      expect(stall(owner)).toMatchObject([{ cause: 'model-missing' }])
+      owner.switchBatchModel(switched)
+      const written = await retry(owner)
+      expect(written.handle.runId).not.toBe(unsent.runId)
+      expect(commit(owner, written)).toMatchObject({ success: true })
+      expect(sentTo(f)).toEqual(['model-b'])
+    })
+    it('后处理还没发过请求时模型被删，没换就继续：说模型不能用，不发请求', async () => {
+      const { f, retry } = await stoppedBeforeNotesRequest()
+      await expect(retry(f.reopen())).rejects.toThrow('GENERATION_MODEL_MISSING')
+      expect(f.dispatch).not.toHaveBeenCalled()
+    })
+    it('后处理还没发过请求时模型被删，这一批额度用完：换过也不能继续', async () => {
+      const { f, parentRootActionId, switched, retry } = await stoppedBeforeNotesRequest()
+      f.db.prepare('UPDATE generation_roots SET active_elapsed_ms=? WHERE root_action_id=?').run(MAIN_GENERATION_POLICY.budget.maxActiveElapsedMs * 10, parentRootActionId)
+      f.owner.switchBatchModel(switched)
+      const runs = f.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck()
+      const before = runs.get()
+      await expect(retry(f.owner)).rejects.toThrow('ROOT_BUDGET_EXHAUSTED')
+      expect(runs.get()).toBe(before)
+    })
+    it('换过但新模型还没发过请求：不再说旧模型的失败，继续时用新模型新开一次', async () => {
+      const { f, batchId, failed, retry } = await stoppedAtNotes()
+      f.owner.switchBatchModel({ batchId, stage: 'finalization', modelId: 'model-b' })
+      const owner = f.reopen()
+      expect(stall(owner)).toEqual([undefined])
+      const written = await retry(owner, failed.runId)
+      expect(written.handle.runId).not.toBe(failed.runId)
+      expect(commit(owner, written)).toMatchObject({ success: true })
+      expect(sentTo(f)).toEqual(['model-b'])
+    })
     it('模型设置读不到时，批次照样列出，不说模型没了', async () => {
       const { f } = await stoppedAtNotes()
       f.modelSource.load = () => { throw new Error('LLM_MODEL_CONFIG_CORRUPT') }

@@ -136,7 +136,8 @@ function BatchCard({ entry, recovery, text, abandon }: { entry: BatchEntry; reco
   const interfaceLocale = useLocaleStore(activeInterfaceLocale)
   const [explained, setExplained] = useState(false)
   const plan = planBatchResume(entry.batch, configuredModelId)
-  const switchTo = plan.kind === 'switch' ? plan.to : plan.kind === 'continue' ? plan.alsoOffer : undefined
+  const alsoOffer = plan.kind === 'continue' ? plan.alsoOffer : undefined
+  const switchTo = plan.kind === 'switch' ? plan.to : alsoOffer
   const model = switchTo && models.find(candidate => candidate.id === switchTo.modelId)
   const name = model ? model.name || model.modelName : ''
   return (

@@ -51,7 +51,10 @@ function serve(fake, { kind: refusedKind, shape }) {
       response.write(`data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: refused ? 'content_filter' : 'stop' }] })}\n\n`)
       response.write('data: {"choices":[],"usage":{"prompt_tokens":400,"completion_tokens":200,"total_tokens":600}}\n\n')
       response.end('data: [DONE]\n\n')
-    })()
+    })().catch(error => {
+      sent.push(`假服务出错：${error.message}`)
+      response.destroy()
+    })
     return true
   })
   return { take: () => sent.splice(0) }
@@ -121,7 +124,7 @@ async function deleteJia(page) {
   await stage.showSettingsPage(page, 'AI 模型')
   await stage.root(page).getByRole('button', { name: `「${YI.name}」更多操作` }).click()
   await page.getByRole('menuitem', { name: '设为默认', exact: true }).click()
-  await page.waitForTimeout(800)
+  await stage.root(page).locator('.stage-set-model[data-default]').filter({ hasText: YI.name }).waitFor()
   await stage.root(page).getByRole('button', { name: `「${JIA.name}」更多操作` }).click()
   await page.getByRole('menuitem', { name: '删除模型…' }).click()
   const dialog = page.getByRole('dialog').or(page.getByRole('alertdialog')).first()
