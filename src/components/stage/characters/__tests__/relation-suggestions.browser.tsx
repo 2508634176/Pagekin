@@ -131,3 +131,14 @@ it.each([['这一位', 'lin'], ['对方', 'shen']])('%s的关系网有没保存�
   await click('采用')
   expect(decisions()).toMatchObject([{ decision: 'accept' }])
 })
+
+it('保存角色之后重新读状态建议，已经不能采用的不留在列表里', async () => {
+  stateSummaries = [{ draftId: 7, candidateKey: 'state-1', finalizationId: 'f-7', characterId: 'lin', characterName: '林岚', field: 'location' }]
+  await act(async () => { await useCharacterStore.getState().load(session.projectPath, session) })
+  await settle()
+  expect(host.querySelector('[data-kind="state"]')).not.toBeNull()
+  stateSummaries = []
+  await act(async () => useCharacterStore.setState(state => ({ rosterRevision: (state.rosterRevision ?? 0) + 1 })))
+  await settle()
+  expect(host.querySelector('[data-kind="state"]')).toBeNull()
+})

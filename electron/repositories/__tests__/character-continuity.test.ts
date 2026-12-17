@@ -529,12 +529,14 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     f.assertFoldMatchesCurrent()
   })
 
-  it('章节自动更新之后，同一栏更早的建议不再列出', () => {
+  it('自动更新之后，同一栏更早的建议不再列出，作者再改也不冒出来', () => {
     const f = fixture()
     finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { location: '作者地点' }))
     finalize(f, 2); f.derive(2, { location: '北塔' })
     expect(suggestions(f)).toEqual([[2, 'location']])
     finalize(f, 3); f.derive(3, { location: '南港' })
+    expect(suggestions(f)).toEqual([])
+    f.save(entries => f.setState(entries, f.lin, { location: '作者改的地点' }))
     expect(suggestions(f)).toEqual([])
   })
 
