@@ -9,6 +9,7 @@ export interface PaletteItem {
   meta?: string
   chapter?: number
   keywords?: string
+  takesFocus?: boolean
   run: () => void
 }
 

@@ -84,11 +84,22 @@
 - `bottom`：选区末尾不在渲染范围内时一定在起点之下，按延伸到无穷远处理。
 - 初始化计算需要等待 CM 渲染映射完成，确保获取到正确的 DOM Range
 - `fontSize`：prose/document 都是写作场景，使用写作字体 其他模式（如代码等）继承父元素 UI 字体
-- 汉化 Search / UI 文本（涵盖官方大小写所有变种）
+- 查找框是自建面板，文案走三语；`FIND_PHRASES` 只翻译 CodeMirror 发给读屏软件的播报，键要与它的英文原文一致
 - 备料期间换了章、作品或又点了一次：这次的材料作废，什么都不发。
 - `cmBasicSetup`：固定 basicSetup 内存引用，防止 React 每次渲染生成新对象导致内部扩展被重载（搜索框消失的罪魁祸首） 正文不要补全：打字后补全请求还没结束时，它的键位表会先把 Esc 吞掉，「先 Esc 再 Tab」就移不出编辑区。
-- 全局捕获 Ctrl+F 实现搜索框 Toggle（解决搜索框内焦点时快捷键失效的问题）
+- 全局捕获 Ctrl+F 实现搜索框 Toggle（解决搜索框内焦点时快捷键失效的问题）；焦点在编辑器外的输入框（如批注意见）时不接管
 - `scrollParentOf`：最近的会纵向滚动的祖先；随内容长高的编辑器靠它判断选区是否滚出了可见范围。
+
+### `src/components/editor/find-panel.ts`
+
+- `FindPanelHandle`：查找框开着时才存在，命中数只在这时算；只移动选区不重算命中，只更新「第几处」。
+- `precise`：命中停在一个字符中间（如在「…」里找「.」）时 CodeMirror 不会替换它，计数也不算，「共几处」与「已替换几处」才一致。
+- `input.replace.all`：替换后的文字可能仍含查找词，所以「已替换 N 处」取替换前的命中数，到下次改动或移动选区为止。
+
+### `src/components/editor/FindPanel.tsx`
+
+- `main-field`：CodeMirror 靠这个属性找到要聚焦的输入框。
+- `isUndoKey`：焦点在面板按钮上时撤销正文，在输入框里时撤销框里的字。
 
 ### `src/components/editor/InlineAnnotationReview.tsx`
 

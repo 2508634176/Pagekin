@@ -206,6 +206,7 @@
 .pi-menu-item[data-tone="danger"] { color: var(--danger); }
 .pi-menu-item[data-tone="danger"]:hover, .pi-menu-item[data-tone="danger"]:focus-visible { background: var(--danger-soft); }
 .pi-menu-item:disabled, .pi-menu-item[data-tone="danger"]:disabled { color: var(--ink-3); cursor: not-allowed; background: none; }
+.pi-menu-shortcut { margin-left: auto; font-size: var(--fs-12); color: var(--ink-3); }
 .pi-menu-sep { height: 1px; margin: 6px 4px; background: var(--rule); }
 .pi-menu-label { padding: 6px 10px 4px; font-size: var(--fs-11); letter-spacing: .14em; color: var(--ink-3); }
 

@@ -17,7 +17,7 @@ import { useProjectStore } from '../../../../stores/project-store'
 import { useWorkflowStore } from '../../../../stores/workflow-store'
 import { openDraftTab } from '../../../../stores/open-draft-tab'
 import StageShell from '../../StageShell'
-import { BLUEPRINT, SESSION, chapterProject, createChapterBackend, generationModel } from './chapter-fixture'
+import { SESSION, chapterProject, createChapterBackend, generationModel } from './chapter-fixture'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -93,6 +93,7 @@ async function open(status: 'draft' | 'finalized' = 'draft', content = BODY) {
 const panel = () => host!.querySelector<HTMLElement>('.cm-search')
 const field = (name: 'search' | 'replace') => panel()?.querySelector<HTMLInputElement>(`input[name="${name}"]`) ?? null
 const tool = (name: string) => panel()!.querySelector<HTMLButtonElement>(`button[name="${name}"]`)!
+const option = (name: string) => [...panel()!.querySelectorAll('label')].find(label => label.textContent === name)!
 const status = () => panel()?.querySelector('[role="status"]')?.textContent
 const body = () => useEditorStore.getState().tabs.find(tab => tab.id === useEditorStore.getState().activeTabId)!.content!
 const count = (word: string) => body().split(word).length - 1
@@ -104,7 +105,7 @@ async function expectFindFocused() {
 }
 
 async function find(word: string) {
-  await userEvent.click(host!.querySelectorAll('.cm-line')[2])
+  await userEvent.click(host!.querySelector('.cm-line')!, { position: { x: 1, y: 10 } })
   await ctrl('f')
   await expectFindFocused()
   await userEvent.fill(field('search')!, word)
@@ -234,9 +235,9 @@ describe('知道找到几处、换了几处', () => {
     await expect.poll(status).toBe('第 1 处，共 3 处')
     await userEvent.keyboard('{Shift>}{Enter}{/Shift}')
     await expect.poll(status).toBe('第 3 处，共 3 处')
-    await userEvent.click(page.getByRole('checkbox', { name: '区分大小写' }))
+    await userEvent.click(option('区分大小写'))
     await expect.poll(status).toBe('第 2 处，共 2 处')
-    await userEvent.click(page.getByRole('checkbox', { name: '全词匹配' }))
+    await userEvent.click(option('全词匹配'))
     await expect.poll(status).toBe('共 1 处')
     await userEvent.fill(field('search')!, '雾钟')
     await expect.poll(status).toBe('没找到')
@@ -248,7 +249,7 @@ describe('知道找到几处、换了几处', () => {
     await open()
     await find('(')
     await expect.poll(status).toBe('没找到')
-    await userEvent.click(page.getByRole('checkbox', { name: '正则表达式' }))
+    await userEvent.click(option('正则表达式'))
     await expect.poll(status).toBe('正则写法有误')
   })
 
@@ -303,10 +304,8 @@ describe('定稿状态变化时查找框跟着变', () => {
   it('开着查找框定稿：替换那一行收起，查找词和处数还在，仍能逐处跳', async () => {
     const draft = await open()
     await find('林岚')
-    await userEvent.fill(field('replace')!, '阿澜')
     Object.assign(draft, { status: 'finalized' })
-    const { filePath } = useEditorStore.getState().tabs.find(tab => tab.id === useEditorStore.getState().activeTabId)!
-    await act(async () => useStageStore.setState({ chapterRequest: { session: SESSION, filePath: filePath! } }))
+    await act(async () => useEditorStore.setState(state => ({ tabs: state.tabs.map(tab => ({ ...tab, draftStatus: 'finalized' as const })) })))
     await expect.poll(() => field('replace')).toBeNull()
     expect(tool('replaceAll')).toBeNull()
     expect(field('search')!.value).toBe('林岚')
@@ -319,7 +318,7 @@ describe('定稿状态变化时查找框跟着变', () => {
 describe('三种语言', () => {
   it.each([
     ['ja-JP', 'en-US', ['検索', '置換'], ['大文字と小文字を区別', '正規表現', '単語全体'], ['置換', 'すべて置換'], ['全5件', '5件中1件目', '5件を置換しました', '見つかりません']],
-    ['en-US', 'en-US', ['Find', 'Replace'], ['Match case', 'Regular expression', 'Whole word'], ['Replace', 'Replace all'], ['5 matches', '1 of 5', 'Replaced 5', 'No matches']],
+    ['en-US', 'en-US', ['Find', 'Replace'], ['Match case', 'Regex', 'Whole word'], ['Replace', 'Replace all'], ['5 matches', '1 of 5', 'Replaced 5', 'No matches']],
     ['zh-CN', 'zh-CN', ['查找', '替换'], ['区分大小写', '正则表达式', '全词匹配'], ['替换', '全部替换'], ['共 5 处', '第 1 处，共 5 处', '已替换 5 处', '没找到']],
   ] as const)('%s：查找框的字都是这种语言，开着时换语言也跟着换', async (interfaceLocale, locale, fields, options, buttons, statuses) => {
     await open()
@@ -345,7 +344,7 @@ describe('查找框开着，润色浮动条也点得到', () => {
   const toolbar = () => document.querySelector<HTMLElement>('[role="toolbar"]')
   async function expectBothReachable() {
     await expect.poll(() => toolbar() !== null && [...toolbar()!.querySelectorAll('button')].every(hit)).toBe(true)
-    expect([...panel()!.querySelectorAll('button, input')].filter(element => !hit(element))).toEqual([])
+    expect([...panel()!.querySelectorAll('button, label, .pi-input')].filter(element => !hit(element))).toEqual([])
   }
 
   it('选中紧贴查找框的第一行', async () => {
