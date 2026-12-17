@@ -122,7 +122,7 @@ export function findPreviousChapterItems(content: string, sourceContent: string,
   const current = createQuoteLocator(sourceContent), previous = previousChapters.map(text => createQuoteLocator(text))
   return parseReviewGenerationResult(content).items.flatMap((item, index) => {
     const lines = (item.quote ?? '').split('\n').filter(line => line.trim())
-    return item.severity !== 'pass' && lines.length > 0 && lines.every(line => !current.includes(line) && previous.some(text => text.includes(line)))
+    return item.severity !== 'pass' && lines.length > 0 && !current.includes(item.quote!) && lines.every(line => !current.includes(line) && previous.some(text => text.includes(line)))
       ? [index] : []
   })
 }

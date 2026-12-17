@@ -871,11 +871,12 @@ export function reviewedDraftSelection(report) {
 export function aiReviewFinalManuscriptSelection({ rawContent, savedContent, context, baselineContract, effect }) {
   if (context?.operation !== 'review-chapter' || context.recheck || !context.source?.content)
     throw new Error('AI_REVIEW_CONTEXT_INVALID')
-  const raw = (baselineContract?.parseReviewResult ?? parseReviewGenerationResult)(stripDraftThinkingTags(rawContent))
+  const rule = effect ? { reportVersion: effect.reportVersion ?? 1, previousChapterItems: effect.previousChapterItems } : {}
+  const raw = (baselineContract?.parseReviewResult ?? parseReviewGenerationResult)(stripDraftThinkingTags(rawContent), rule.reportVersion)
   const build = (content, frozenGoals = context.frozenGoals) => (baselineContract?.buildReport ?? buildReviewGenerationReport)({ content: stripDraftThinkingTags(content),
     sourceContent: context.source.content, frozenGoals, writingLanguage: context.writingLanguage,
     uiLocale: context.uiLocale, preflightFindings: context.preflightFindings,
-    ...(effect ? { reportVersion: effect.reportVersion ?? 1, previousChapterItems: effect.previousChapterItems } : {}) })
+    ...rule })
   const report = build(rawContent)
   if (savedContent !== JSON.stringify(report, null, 2)) throw new Error('AI_REVIEW_SAVED_REPORT_MISMATCH')
   const eligibleGoals = new Set()

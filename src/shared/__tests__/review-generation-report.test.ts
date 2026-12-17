@@ -279,6 +279,8 @@ describe('「本章不要写」写进了正文', () => {
         item('他没有回答。\n两章都没有的话。'), item('他没有回答。', 'pass'),
       ])).toEqual([0, 1, 2])
       expect(indexes([item('他没有回答。')], [])).toEqual([])
+      expect(indexes([item('“她合上已经装订好的相册。\n两人约定周三再搬设备。”')],
+        ['他记下“她合上已经装订好的相册。后来两人约定周三再搬设备。”'])).toEqual([])
       expect(findPreviousChapterItems(JSON.stringify({ summary: '总结。', items: [item('他没有回答。')] }), `${source}他没有回答。`, [previous])).toEqual([])
     })
 

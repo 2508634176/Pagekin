@@ -263,6 +263,13 @@ test('AI final manuscript distinguishes raw goal discoveries from mechanical unk
     preflightFindings: context.preflightFindings, ...effect }), null, 2)
   assert.deepEqual(aiReviewFinalManuscriptSelection({ rawContent: JSON.stringify(folded), savedContent: foldedReport, context, effect })
     .selected.filter(item => !item.goalId), [general])
+
+  const long = { summary: '一处意见。', items: [{ ...general, description: '调整描述。'.repeat(60) }], goalReviews: unknown }
+  const legacyReport = buildReviewGenerationReport({ content: JSON.stringify(long), sourceContent: context.source.content,
+    frozenGoals: context.frozenGoals, writingLanguage: context.writingLanguage, uiLocale: context.uiLocale,
+    preflightFindings: context.preflightFindings, reportVersion: 1 })
+  assert.deepEqual(aiReviewFinalManuscriptSelection({ rawContent: JSON.stringify(long), savedContent: JSON.stringify(legacyReport, null, 2), context, effect: {} })
+    .selected.filter(item => !item.goalId), [legacyReport.items[0]])
   assert.throws(() => aiReviewFinalManuscriptSelection({ rawContent: discovered.rawContent,
     savedContent: discovered.savedContent.replace('柜台描述', '人工补题'), context }), /SAVED_REPORT_MISMATCH/)
 })
