@@ -635,6 +635,37 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     expect(f.now().states.map(node => node.value)).toEqual(['作者地点'])
   })
 
+  const rewriteFromThird = () => {
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { location: '作者地点' }))
+    for (const chapter of [2, 3, 4]) finalize(f, chapter)
+    finalize(f, 5); f.derive(5, { location: '南港' })
+    f.db.prepare('DELETE FROM drafts_all WHERE id IN (3,4,5)').run()
+    finalize(f, 3, 13)
+    expect(f.derive(13, { location: '重写三' })).toMatchObject({ applied: 0, candidates: [{ value: '重写三' }] })
+    expect(suggestions(f)).toEqual([[13, 'location']])
+    return f
+  }
+
+  it('自动更新过的后几章都删掉重写：第一章只给建议，采用后下一章恢复自动更新', () => {
+    const f = rewriteFromThird()
+    f.accept(13)
+    expect(f.column(f.lin, 'location')).toBe('重写三')
+    finalize(f, 4, 14)
+    expect(f.derive(14, { location: '重写四' })).toMatchObject({ applied: 1, candidates: [] })
+    expect(f.column(f.lin, 'location')).toBe('重写四')
+  })
+
+  it('自动更新过的后几章都删掉重写：一直不采用，写到原来更新过的那一章照常自动更新', () => {
+    const f = rewriteFromThird()
+    finalize(f, 4, 14)
+    expect(f.derive(14, { location: '重写四' })).toMatchObject({ applied: 0, candidates: [{ value: '重写四' }] })
+    finalize(f, 5, 15)
+    expect(f.derive(15, { location: '重写五' })).toMatchObject({ applied: 1, candidates: [] })
+    expect(f.column(f.lin, 'location')).toBe('重写五')
+    expect(suggestions(f)).toEqual([])
+  })
+
   it.each([['换了稿', 13], ['重试', 3]])('盖过作者的那一章重新定稿（%s）：照样更新，空值不清掉作者的值', (_label, draftId) => {
     const f = fixture()
     finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { location: '作者地点' }))

@@ -601,7 +601,6 @@ function adoptRelationCandidate(db: BetterSqlite3.Database, candidate: Finalized
   return { authorLinesBefore: before, authorLinesAfter: authorRelationsOfPair(db, sourceId, targetId).lines }
 }
 
-
 function stateDecisionPayloadHash(request: FinalizedCharacterStateDecisionRequest): string {
   return sha256(JSON.stringify([request.draftId, request.candidateKey, request.characterId, request.field,
     request.expectedFieldRevision, request.expectedFieldValueHash, request.operationId, request.decision]))
