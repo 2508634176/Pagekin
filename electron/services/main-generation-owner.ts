@@ -51,7 +51,7 @@ import type { EditorInlineInput, EditorInlineRecovery, EditorInlineGenerationCha
 import { validateEditorInlineInput, readEditorInlineContext, readEditorInlineTask } from './editor-inline-generation'
 import type { FinalizationGenerationChannels, FinalizationGenerationSlot, FinalizationGenerationRecovery } from '../../src/shared/finalization-generation'
 import { FinalizationGeneration } from './finalization-generation'
-import { finalizationSlotKey, readFinalizationGenerationContext } from './finalization-generation-source'
+import { finalizationGenerationTask, finalizationSlotKey, readFinalizationGenerationContext } from './finalization-generation-source'
 import { proveFinalizedCharacterGeneration } from './finalized-character-generation-proof'
 import { FinalizedCharacterEvidenceError, parseFinalizedCharacterStateResponse, type FinalizedCharacterContext } from '../../src/shared/finalized-continuity'
 import type { GraphGenerationChannels, GraphGenerationInput, GraphGenerationRecovery } from '../../src/shared/graph-generation'
@@ -1233,7 +1233,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const candidate = viewOf(run).candidates?.at(-1)
     if (candidate?.status !== 'completed' || !candidate.compositionEligible) return true
     const context = readFinalizationGenerationContext(run)
-    return context.slot.stepKey === 'character_cards' && !!characterContractFailure(candidate.text, context.identity)
+    return !isDeepStrictEqual(finalizationGenerationTask(context, deps.transferOrigin?.()), finalizations.task(run))
+      || context.slot.stepKey === 'character_cards' && !!characterContractFailure(candidate.text, context.identity)
   }
   const graphRecovery = (run: DurableGenerationRun): GraphGenerationRecovery => {
     assertCurrent()

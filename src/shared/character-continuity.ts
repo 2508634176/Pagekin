@@ -139,6 +139,7 @@ export interface CharacterContinuityTimeline {
   nodes: ContinuityNode[]
   chapterRange: StateChapterRange
   unfinalizedChapters: number[]
+  stateUpdatedChapter: number
 }
 export interface CharacterContinuityView extends CharacterContinuityTimeline {
   relations: FinalizedRelationLine[]

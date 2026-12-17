@@ -119,15 +119,13 @@ export interface FinalizedCharacterContext extends ProjectEpoch {
 }
 export interface FinalizedAuthorRelation { sourceId: string; targetId: string; targetName: string; relation: string }
 function fromReplacedFinal(context: FinalizedCharacterContext, characterId: string, field: CharacterFieldSnapshot, originProjectId?: string): boolean {
-  const previous = field.sourceOrder
   return field.characterId === characterId && field.provenance.kind === 'derived'
     && typeof field.provenance.source?.finalizationId === 'string' && isFinalizedSourceIdentity(field.provenance.source)
     && field.provenance.source.chapterNumber === context.source.chapterNumber
     && field.provenance.source.finalizationId !== context.source.finalizationId
-    && !!previous && previous.authoritativeFinalizationRevision < context.sourceOrder.authoritativeFinalizationRevision
     && decideDerivedPatch(field, { ...field, projectId: context.projectId, epoch: context.epoch,
       baseFieldRevision: field.revision, baseValueHash: field.valueHash, baseProvenance: field.provenance,
-      source: context.source, sourceOrder: context.sourceOrder }, { source: context.source, order: context.sourceOrder, originProjectId, laterOwnerAuthoritative: true }) === 'apply-derived'
+      source: context.source, sourceOrder: context.sourceOrder }, { source: context.source, order: context.sourceOrder, originProjectId, ownerAuthoritative: false }) === 'apply-derived'
 }
 export function finalizedCharacterPromptCards(context: FinalizedCharacterContext, originProjectId?: string) {
   return context.characters.map(character => {

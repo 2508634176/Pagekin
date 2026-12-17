@@ -1024,6 +1024,22 @@ it('#552 章节要点被作者改过后重试：另开的运行用作者现在�
  expect(retry.modelId).toBe('synthetic-b')
 })
 
+it('#1367 升级后提示词变了：作者重试没写入的角色状态，按现在的提示词另开运行并提交', async () => {
+ const f = await generated('character_cards')
+ const binding = JSON.parse(f.db.prepare('SELECT binding_json FROM generation_runs WHERE run_id=?').pluck().get(f.commitRequest.handle.runId) as string)
+ const task = binding.sourceManifest.finalizationGenerationTask
+ const current = task.messages[1].content
+ task.messages[1].content = '旧版提示词'
+ binding.sourceManifest.finalizationGenerationTaskHash = textHash(JSON.stringify(task))
+ f.db.prepare('UPDATE generation_runs SET binding_json=? WHERE run_id=?').run(JSON.stringify(binding), f.commitRequest.handle.runId)
+ const retry = f.owner.beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic', retryRunId: f.commitRequest.handle.runId })
+ expect(retry.sourceStatus).toBe('current')
+ expect(retry.view.handle.runId).not.toBe(f.commitRequest.handle.runId)
+ const receipt = await f.owner.executeFinalizationGeneration({ handle: retry.view.handle })
+ expect(JSON.stringify(f.dispatch.mock.calls.at(-1)![0])).toContain(JSON.stringify(current).slice(1, -1))
+ expect(f.owner.commitFinalizationGeneration({ handle: retry.view.handle, artifact: f.artifactOf(receipt) })).toMatchObject({ success: true, applied: 1 })
+})
+
 it('#552 retryRunId 不是当前运行时按普通恢复处理，不另开运行', async () => {
  const f = await splitEvidenceRun(undefined, [joined(false), joined(false), joined(false)])
  expect(f.owner.beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic', retryRunId: 'not-the-current-run' }).view.handle).toEqual(f.handle)

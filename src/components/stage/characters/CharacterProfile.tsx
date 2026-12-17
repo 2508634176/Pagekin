@@ -43,12 +43,13 @@ export default function CharacterProfile({ projectKey }: { projectKey: string })
   const [confirming, setConfirming] = useState<'selected' | 'all' | null>(null)
   const [timelineOpen, setTimelineOpen] = useState(false)
   const avatar = useCharacterAvatar(card?.characterId ?? null, dataReady && view === 'edit')
-  const { timeline, reload: reloadTimeline } = useCharacterTimeline(card?.characterId, dataReady && view !== 'graph')
+  const { timeline, reload: reloadTimeline } = useCharacterTimeline(card?.characterId, dataReady)
   const roleText = (role: unknown) => {
     const { zhCN, enUS, jaJP } = getCharacterRoleLabels(role)
     return text(zhCN, enUS, jaJP)
   }
   const name = card?.name || text('未命名', 'Untitled', '無題')
+  const updatedChapter = timeline.status === 'ready' ? timeline.stateUpdatedChapter : 0
   const chapterNoteShown = view === 'state' && profile.stateDirty && timeline.status === 'ready'
   const { setStateEffectiveChapter } = profile
   useEffect(() => {
@@ -103,8 +104,8 @@ export default function CharacterProfile({ projectKey }: { projectKey: string })
               <h1 className="cast-profile-name">{name}</h1>
               <span className="cast-role-badge">{roleText(card.role)}</span>
             </div>
-            {card.currentState && card.currentState.updatedAtChapter > 0 && (
-              <p className="cast-profile-sub">{text(`第 ${card.currentState.updatedAtChapter} 章更新了当前状态`, `Current state updated in chapter ${card.currentState.updatedAtChapter}`, `第${card.currentState.updatedAtChapter}章で現在の状態を更新しました。`)}</p>
+            {updatedChapter > 0 && (
+              <p className="cast-profile-sub">{text(`第 ${updatedChapter} 章更新了当前状态`, `Current state updated in chapter ${updatedChapter}`, `第${updatedChapter}章で現在の状態を更新しました。`)}</p>
             )}
             {view === 'edit' && <div className="cast-avatar-actions">
               <Button variant="text" size="sm" disabled={avatar.busy || !card.characterId || card.characterId.startsWith('draft:')} onClick={() => { void avatar.chooseAvatar() }}>
