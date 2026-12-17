@@ -63,10 +63,10 @@ const hasConflict = (lines: readonly CharacterRelationNode[]) => lines.some((lef
 
 const isDerivedRelation = (node: ContinuityNode): node is CharacterRelationNode => node.aspect === 'relation' && node.provenance.kind === 'derived'
 export const pairKey = (node: CharacterRelationNode) => JSON.stringify([node.subjectId, node.targetId].sort())
-const withoutAuthorRepeats = (lines: readonly CharacterRelationNode[]) =>
+export const withoutAuthorRepeats = (lines: readonly CharacterRelationNode[]) =>
   lines.filter(line => line.provenance.kind !== 'derived' || !lines.some(other => other.provenance.kind !== 'derived' && other.value === line.value))
 
-const sameStatement = (left: CharacterRelationNode, right: CharacterRelationNode) => left.value === right.value && left.subjectId === right.subjectId
+export const sameStatement = (left: CharacterRelationNode, right: CharacterRelationNode) => left.value === right.value && left.subjectId === right.subjectId
 
 export interface DerivedRelationRun {
   head: CharacterRelationNode

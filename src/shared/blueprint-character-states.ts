@@ -1,5 +1,5 @@
 import { STATE_LABELS, withTimelessBaselineRelations } from './character-timeline-prompt'
-import { latestNodesBefore, pairKey, withoutOutcomesAdoptedFrom, type CharacterRelationPair, type CharacterStateNode, type ContinuityNode, type LatestContinuityNodes } from './character-continuity'
+import { latestNodesBefore, pairKey, sameStatement, withoutAuthorRepeats, withoutOutcomesAdoptedFrom, type CharacterRelationPair, type CharacterStateNode, type ContinuityNode, type LatestContinuityNodes } from './character-continuity'
 import type { CharacterStateTextField } from './character-roster'
 import { plotOutlineEntriesText } from './plot-outline-contract'
 import { writingLanguageText, type WritingLanguage } from './writing-language'
@@ -55,16 +55,24 @@ const nodesAtStartOf = (nodes: readonly ContinuityNode[], chapter: number) =>
   latestNodesBefore(withTimelessBaselineRelations(withoutOutcomesAdoptedFrom(nodes, chapter)), chapter)
 
 function removedItems(before: LatestContinuityNodes, now: LatestContinuityNodes, language: WritingLanguage): string[] {
+  const item = (node: ContinuityNode, note: (zhAspect: string, enAspect: string, value: string) => [string, string]) => {
+    const [zhCN, enUS] = note(...aspectLabel(node), clipped(node.value))
+    return writingLanguageText(language, `- ${node.subjectName}：${zhCN}`, `- ${node.subjectName}: ${enUS}`)
+  }
+  const ended = (node: ContinuityNode) => item(node, (zhAspect, enAspect, value) => [`${zhAspect}（原为：${value}）`, `${enAspect} (was: ${value})`])
+  const endedLine = (node: ContinuityNode) => item(node, (zhAspect, enAspect, value) =>
+    [`${zhAspect}中「${value}」这一条（两人另有关系仍成立）`, `only the “${value}” part of the ${enAspect} (they still have another relationship)`])
   const stateKey = (node: CharacterStateNode) => JSON.stringify([node.subjectId, node.aspect])
-  const keptStates = new Set(now.states.map(stateKey)), keptPairs = new Set(now.relations.map(pair => pairKey(pair.lines[0]!)))
-  const removed = [
-    ...before.states.filter(node => FIELDS.includes(node.aspect) && hasKnownSource(node) && !keptStates.has(stateKey(node))),
-    ...before.relations.map(pair => pair.lines[0]!).filter(line => !keptPairs.has(pairKey(line))),
+  const keptStates = new Set(now.states.map(stateKey))
+  const keptLines = new Map(now.relations.map(({ lines }) => [pairKey(lines[0]!), lines]))
+  return [
+    ...before.states.filter(node => FIELDS.includes(node.aspect) && hasKnownSource(node) && !keptStates.has(stateKey(node))).map(ended),
+    ...before.relations.flatMap(({ lines }) => {
+      const kept = keptLines.get(pairKey(lines[0]!))
+      if (!kept) return lines.map(ended)
+      return lines.filter(line => !kept.some(other => other.relationshipId === line.relationshipId || sameStatement(line, other) || withoutAuthorRepeats([line, other]).length === 1)).map(endedLine)
+    }),
   ]
-  return removed.map(node => {
-    const [zhAspect, enAspect] = aspectLabel(node)
-    return writingLanguageText(language, `- ${node.subjectName}：${zhAspect}（原为：${clipped(node.value)}）`, `- ${node.subjectName}: ${enAspect} (was: ${clipped(node.value)})`)
-  })
 }
 
 function characterStatesAt({ states, relations }: LatestContinuityNodes, chapter: number, outline: string, language: WritingLanguage): BlueprintCharacterStatesSegment {

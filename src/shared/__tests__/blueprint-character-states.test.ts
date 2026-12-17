@@ -172,7 +172,7 @@ describe('蓝图提示词里的定稿后人物状态', () => {
       })
 
       it('作者把关系改成另一种时，旧的写明结束，新的照常列出', () => {
-        const text = textOf([bond, ended, { ...relation('陆昭', '裴远舟', '仇敌', 6, author), relationshipId: 'foe' }])
+        const text = textOf([bond, ended, { ...relation('陆昭', '裴远舟', '仇敌', 6, author), relationshipId: 'foe' } as ContinuityNode])
         expect(text).toContain('与裴远舟的关系（作者设定，第6章起）：仇敌')
         expect(text.split(removal(6))[1]).toContain(onlyThisOne)
       })

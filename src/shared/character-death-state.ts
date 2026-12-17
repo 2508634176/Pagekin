@@ -14,7 +14,7 @@ export function isDeathState(value: string, ownName = ''): boolean {
 }
 
 const ALIVE_CLAUSE = new RegExp([
-  '^(?:现|仍|还|终于|侥幸|已经?|从假死中|假死后?|被(?:[^被]{1,10}(?=救活))?)*(?:活着|复活|复生|救活|存活|幸存|生还|苏醒|醒)(?:了?过来|来|转)?(?:$|[了后并但且])',
+  '^(?:现|仍|还|终于|侥幸|已经?|从假死中|假死后?|被)*(?:活着|复活|复生|救活|存活|幸存|生还|苏醒|醒)(?:了?过来|来|转)?(?:$|[了后并但且])',
   '^(?:(?:is|was|has|been|still|now|already|again|barely|finally) )*(?:alive|awake(?:ned)?|awoken?|revived|resurrected|survived)(?:$| (?:by|with|after|from|and|but|the)\\b)',
 ].join('|'), 'iu')
 const DYING = /[死亡逝]|\b(?:dead|deceased|died|dies)\b/iu
