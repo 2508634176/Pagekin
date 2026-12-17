@@ -3,7 +3,7 @@ import type { GenerationOwnerChannels, GenerationOwnerEvents } from './generatio
 import type { AiSources } from './novel-config-ai-sources'
 import type { DamagedReviewCycle } from './damaged-review-cycle'
 import type { CharacterProposalChannels } from './character-proposal'
-import type { CharacterContinuityTimeline, ContinuityNode } from './character-continuity'
+import type { CharacterContinuityView, ContinuityNode } from './character-continuity'
 import type { FinalizedCharacterGenerationChannels } from './finalized-character-generation'
 import type { ReviewRevisionGenerationInvokeChannels } from './review-revision-generation'
 import type { ImportGenerationChannels } from './import-generation'
@@ -1047,7 +1047,7 @@ export interface DatabaseChannels {
     return: CharacterRosterSnapshot
   }
   'db:character-continuity-nodes': { args: [characterIds: string[], expectedProjectPath: string]; return: ContinuityNode[] }
-  'db:character-continuity-timeline': { args: [characterId: string, expectedProjectPath: string]; return: CharacterContinuityTimeline }
+  'db:character-continuity-timeline': { args: [characterId: string, expectedProjectPath: string]; return: CharacterContinuityView }
   'db:character-roster-commit': {
     args: [request: CharacterRosterCommitRequest, expectedProjectPath: string]
     return: { success: boolean; receipt?: CharacterRosterCommitReceipt; failure?: Failure }
