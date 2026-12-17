@@ -704,6 +704,7 @@
 }
 
 .stage-ch-issue-jump > svg {
+  display: inline;
   margin-left: 6px;
   vertical-align: -1px;
 }

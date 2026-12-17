@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { CornerUpLeft, Plus, RotateCcw } from 'lucide-react'
+import { LocateFixed, Plus, RotateCcw } from 'lucide-react'
 import type { useReviewChecklist, EditableReviewItem } from '../../editor/review-checklist'
 import { includedCount, itemFinding, normalizeSeverity, severityCopy, shownFindingStatus } from '../../editor/review-checklist'
 import { pluralEn } from '../../../shared/plural-en'
@@ -36,7 +36,7 @@ function IssueQuote({ quote, onLocate }: { quote: string; onLocate: LocateQuote 
       {jump
         ? quote.split('\n').map(line => line.trim()).filter(Boolean).map((sentence, index) => (
           <button key={index} type="button" className="pi-focusable stage-ch-issue-jump" title={text('跳到正文这一句', 'Go to this sentence', '本文のこの文へ移動')} onClick={() => jump(sentence)}>
-            <span>{sentence}</span><CornerUpLeft size={12} aria-hidden />
+            <span>{sentence}</span><LocateFixed size={12} aria-hidden />
           </button>
         ))
         : quote}
