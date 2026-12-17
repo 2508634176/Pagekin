@@ -3747,6 +3747,128 @@ describe('main draft persistence and batch lineage', () => {
       expect(f.owner.listRecovery().batches).toEqual([])
     })
   })
+  describe('批次停在写稿，作者换模型再继续（#1356）', () => {
+    const answers = (text: string, finishReason = 'stop'): GenerationRunServiceDependencies['dispatch'] => async (_request, options) => {
+      if (text) options.onVisible({ kind: 'delta', text })
+      return { finishReason, usage: null }
+    }
+    const refuses = (code: string): GenerationRunServiceDependencies['dispatch'] => async () => { throw new Error(code) }
+    const sent = (f: ReturnType<typeof drafting>) => f.dispatch.mock.calls.map(([request]) => (request as { model: ModelProfile }).model)
+    const runCount = (f: ReturnType<typeof drafting>) => f.fixture.db.prepare('SELECT COUNT(*) FROM generation_runs').pluck().get()
+    async function stoppedWhileDrafting(dispatch = answers('', 'content_filter'), mode: 'draft_review' | 'auto_finalize' = 'draft_review') {
+      const f = drafting()
+      f.db.exec("INSERT INTO blueprints(chapter_number,title) VALUES(2,'第二章')")
+      const batch = f.owner.beginBatch({ mode, range: { startChapter: 1, endChapter: 2 }, targetUnits: 20,
+        uiActionNonce: 'batch', modelId: f.model.id, authorInputs, promptKeys: f.begin.promptKeys, skillStages: [] })
+      const selection: BeginGenerationRequest = { ...f.begin, authorInputs, batchId: batch.batchId, parentRootActionId: batch.rootHandle.rootActionId }
+      f.dispatch.mockImplementation(dispatch)
+      const { handle: blocked } = f.owner.begin(selection)
+      await f.owner.execute({ handle: blocked, invocationNonce: 'draft:1', task })
+      f.dispatch.mockClear()
+      f.dispatch.mockImplementation(answers(draftText))
+      return { f, batchId: batch.batchId, selection, blocked,
+        replacing: { ...selection, uiActionNonce: 'again', replacesRunId: blocked.runId }, toB: { batchId: batch.batchId, stage: 'drafting' as const, modelId: 'model-b' } }
+    }
+
+    it.each([
+      ['内容拦截', answers('', 'content_filter')],
+      ['内容拦截前已写出半截', answers('林岚走向', 'content_filter')],
+      ['服务商报错', refuses('GENERATION_PROVIDER_FAILED')],
+    ])('换过之后，这一章和下一章都用新模型写，仍在原来的根下：%s', async (_name, dispatch) => {
+      const { f, batchId, replacing, blocked, toB } = await stoppedWhileDrafting(dispatch)
+      f.owner.switchBatchModel(toB)
+      const owner = f.reopen(), next = { ...f, owner }
+      expect(owner.readBatch(batchId)).toMatchObject({ modelId: 'model', models: { drafting: 'model-b', finalization: 'model-b' },
+        currentChapterRunHandle: { runId: blocked.runId }, currentChapterRun: { modelId: 'model', composed: false } })
+      const first = await generate(next, { ...replacing, modelId: 'model-b' })
+      expect(first.run.handle.rootActionId).toBe(blocked.rootActionId)
+      expect(owner.readBatch(batchId)).toMatchObject({ currentChapterRunHandle: { runId: first.run.handle.runId }, currentChapterRun: { modelId: 'model-b', composed: true } })
+      expect(owner.listRecovery()).toMatchObject({ partial: false, drafts: [], batches: [{ batchId, nextChapterNumber: 1 }] })
+      const saved = owner.commitDraft(first.request)
+      const second = await generate(next, { ...replacing, replacesRunId: undefined, chapterNumber: 2, uiActionNonce: 'second', modelId: 'model-b', selectedDraftIds: [saved.id] })
+      owner.commitDraft(second.request)
+      expect(sent(f).map(model => model.id)).toEqual(['model-b', 'model-b'])
+      expect(f.reopen().readBatch(batchId)).toMatchObject({ nextChapterNumber: null, completedChapters: [{ chapterNumber: 1 }, { chapterNumber: 2 }] })
+    })
+    it('没换模型也能重开这一章：细纲没写出来、断网时原来的运行续不了', async () => {
+      const { f, batchId, replacing, blocked } = await stoppedWhileDrafting(refuses('NETWORK_ERROR'))
+      const { handle } = f.owner.begin(replacing)
+      expect(handle.runId).not.toBe(blocked.runId)
+      expect(f.owner.readBatch(batchId).currentChapterRunHandle?.runId).toBe(handle.runId)
+    })
+    it('同一次点击的开运行请求重复到达：返回同一条运行，不再作废', async () => {
+      const { f, replacing } = await stoppedWhileDrafting()
+      const first = f.owner.begin(replacing), runs = runCount(f)
+      expect(f.owner.begin(replacing).handle).toEqual(first.handle)
+      expect(runCount(f)).toBe(runs)
+    })
+    it('不说明要作废哪一条，或说的不是当前这条，就拒绝，不多出运行', async () => {
+      const { f, batchId, selection, blocked } = await stoppedWhileDrafting(), runs = runCount(f)
+      for (const replacesRunId of [undefined, batchId])
+        expect(() => f.owner.begin({ ...selection, uiActionNonce: `bad-${replacesRunId}`, replacesRunId })).toThrow('GENERATION_BATCH_RECOVERY_REQUIRED')
+      expect(() => f.owner.begin({ ...f.begin, uiActionNonce: 'alone', replacesRunId: blocked.runId })).toThrow('GENERATION_BEGIN_INVALID')
+      expect(runCount(f)).toBe(runs)
+      expect(f.owner.readBatch(batchId).currentChapterRunHandle?.runId).toBe(blocked.runId)
+    })
+    it('这一章已有写好的正文：不作废，也不能换写稿的模型', async () => {
+      const { f, batchId, replacing, blocked, toB } = await stoppedWhileDrafting(answers(draftText)), runs = runCount(f)
+      const [raw] = f.owner.read(blocked).artifacts
+      f.owner.composeVisible(blocked, [raw!.artifactId], textHash(draftText), DRAFT_VISIBLE_TEXT_VERSION)
+      expect(() => f.owner.switchBatchModel(toB)).toThrow('GENERATION_BATCH_RECOVERY_REQUIRED')
+      expect(() => f.owner.begin(replacing)).toThrow('GENERATION_BATCH_RECOVERY_REQUIRED')
+      expect(runCount(f)).toBe(runs)
+      expect(f.owner.readBatch(batchId)).toMatchObject({ models: { drafting: 'model' }, currentChapterRunHandle: { runId: blocked.runId }, currentChapterRun: { composed: true } })
+    })
+    it('还有请求没结束：不作废', async () => {
+      const { f, batchId, replacing, blocked } = await stoppedWhileDrafting()
+      let finish!: () => void
+      f.dispatch.mockImplementation(async () => { await new Promise<void>(resolve => { finish = resolve }); return { finishReason: 'stop', usage: null } })
+      const work = f.owner.execute({ handle: blocked, invocationNonce: 'draft:2', task })
+      await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+      const runs = runCount(f)
+      expect(() => f.owner.begin(replacing)).toThrow('GENERATION_DIRECTORY_CONTINUATION_BLOCKED')
+      expect(runCount(f)).toBe(runs)
+      finish(); await work
+      expect(f.owner.readBatch(batchId).currentChapterRunHandle?.runId).toBe(blocked.runId)
+    })
+    it('这一批的额度用完：不作废，不留空运行', async () => {
+      const { f, batchId, replacing, blocked, toB } = await stoppedWhileDrafting()
+      f.owner.switchBatchModel(toB)
+      f.db.prepare('UPDATE generation_roots SET active_elapsed_ms=? WHERE root_action_id=?').run(MAIN_GENERATION_POLICY.budget.maxActiveElapsedMs * 10, blocked.rootActionId)
+      const runs = runCount(f)
+      expect(() => f.owner.begin({ ...replacing, modelId: 'model-b' })).toThrow('ROOT_BUDGET_EXHAUSTED')
+      expect(runCount(f)).toBe(runs)
+      expect(f.owner.readBatch(batchId).currentChapterRunHandle?.runId).toBe(blocked.runId)
+    })
+    it('开这一章时带来的不是批次现在的写稿模型：拒绝', async () => {
+      const { f, replacing } = await stoppedWhileDrafting(), runs = runCount(f)
+      expect(() => f.owner.begin({ ...replacing, modelId: 'model-b' })).toThrow('GENERATION_BATCH_PROGRESS_CONFLICT')
+      expect(runCount(f)).toBe(runs)
+    })
+    it('模型被删：换过之后用新模型重开；作废之后恢复列表不再说模型没了', async () => {
+      const { f, replacing, toB } = await stoppedWhileDrafting()
+      f.modelSource.load = () => null
+      const owner = f.reopen()
+      expect(owner.listRecovery().batches).toMatchObject([{ stalled: { stage: 'drafting', chapterNumber: 1, modelId: 'model', cause: 'model-missing' } }])
+      owner.switchBatchModel(toB)
+      await generate({ ...f, owner }, { ...replacing, modelId: 'model-b' })
+      expect(owner.listRecovery().batches[0]).not.toHaveProperty('stalled')
+      expect(sent(f).map(model => model.id)).toEqual(['model-b'])
+    })
+    it('换过写稿的模型，新模型还没写：不再说旧模型的失败', async () => {
+      const { f, toB } = await stoppedWhileDrafting()
+      f.owner.switchBatchModel(toB)
+      expect(f.owner.listRecovery().batches[0]).not.toHaveProperty('stalled')
+    })
+    it('鉴权失败后换了 Key：原来的运行仍发旧 Key，重开的运行发新 Key', async () => {
+      const { f, replacing, blocked } = await stoppedWhileDrafting(refuses('GENERATION_PROVIDER_AUTH_FAILED'))
+      f.model.apiKey = 'synthetic-new-key'
+      await f.owner.execute({ handle: blocked, invocationNonce: 'draft:2', task })
+      const { handle } = f.owner.begin(replacing)
+      await f.owner.execute({ handle, invocationNonce: 'draft:1', task })
+      expect(sent(f).map(model => model.apiKey)).toEqual(['synthetic-private-key', 'synthetic-new-key'])
+    })
+  })
   const everyRow = (db: InstanceType<typeof Database>) => Object.fromEntries((db.prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").pluck().all() as string[])
     .map(table => [table, db.prepare(`SELECT * FROM "${table}"`).all()]))
   it('refuses to restore a trashed chapter of an unfinished auto-finalize batch, leaving every row and the batch as they were', async () => {
