@@ -46,7 +46,7 @@ export function firstVisibleChapter(node: ContinuityNode): number {
 }
 
 export function withoutOutcomesAdoptedFrom(nodes: readonly ContinuityNode[], chapter: number): ContinuityNode[] {
-  return nodes.filter(({ provenance, effectiveChapter }) => provenance.kind !== 'adopted' || !provenance.source || effectiveChapter < chapter)
+  return nodes.filter(({ provenance }) => provenance.kind !== 'adopted' || !provenance.source || provenance.source.chapterNumber < chapter)
 }
 
 export function supersedesNode(candidate: ContinuityNode, current: ContinuityNode): boolean {

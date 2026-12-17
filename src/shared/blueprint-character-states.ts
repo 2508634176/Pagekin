@@ -10,6 +10,7 @@ const FIELDS: readonly CharacterStateTextField[] = ['physicalState', 'keyItems',
 const MAX_CHARACTERS = 20
 const MAX_RELATIONS_PER_CHARACTER = 5
 const MAX_VALUE_CHARS = 80
+const MAX_REMOVED = 40
 
 export interface BlueprintCharacterStatesSegment { fromChapter: number; lines: string[]; omitted: number; removed?: string[] }
 
@@ -54,10 +55,10 @@ function keptRelationPairs(pairs: readonly CharacterRelationPair[]): CharacterRe
 const nodesAtStartOf = (nodes: readonly ContinuityNode[], chapter: number) =>
   latestNodesBefore(withTimelessBaselineRelations(withoutOutcomesAdoptedFrom(nodes, chapter)), chapter)
 
-function removedItems(before: LatestContinuityNodes, now: LatestContinuityNodes, language: WritingLanguage): string[] {
+function removedItems(before: LatestContinuityNodes, now: LatestContinuityNodes, outline: string, language: WritingLanguage): string[] {
   const item = (node: ContinuityNode, note: (zhAspect: string, enAspect: string, value: string) => [string, string]) => {
     const [zhCN, enUS] = note(...aspectLabel(node), clipped(node.value))
-    return writingLanguageText(language, `- ${node.subjectName}：${zhCN}`, `- ${node.subjectName}: ${enUS}`)
+    return { planned: outline.includes(node.subjectName), text: writingLanguageText(language, `- ${node.subjectName}：${zhCN}`, `- ${node.subjectName}: ${enUS}`) }
   }
   const ended = (node: ContinuityNode) => item(node, (zhAspect, enAspect, value) => [`${zhAspect}（原为：${value}）`, `${enAspect} (was: ${value})`])
   const endedLine = (node: ContinuityNode) => item(node, (zhAspect, enAspect, value) =>
@@ -65,14 +66,16 @@ function removedItems(before: LatestContinuityNodes, now: LatestContinuityNodes,
   const stateKey = (node: CharacterStateNode) => JSON.stringify([node.subjectId, node.aspect])
   const keptStates = new Set(now.states.map(stateKey))
   const keptLines = new Map(now.relations.map(({ lines }) => [pairKey(lines[0]!), lines]))
-  return [
+  const items = [
     ...before.states.filter(node => FIELDS.includes(node.aspect) && hasKnownSource(node) && !keptStates.has(stateKey(node))).map(ended),
     ...before.relations.flatMap(({ lines }) => {
       const kept = keptLines.get(pairKey(lines[0]!))
       if (!kept) return lines.map(ended)
       return lines.filter(line => !kept.some(other => other.relationshipId === line.relationshipId || sameStatement(line, other) || withoutAuthorRepeats([line, other]).length === 1)).map(endedLine)
     }),
-  ]
+  ].sort((left, right) => Number(right.planned) - Number(left.planned)).map(({ text }) => text)
+  const omitted = items.length - MAX_REMOVED
+  return omitted > 0 ? [...items.slice(0, MAX_REMOVED), writingLanguageText(language, `（另有 ${omitted} 项没有列出。）`, `(${omitted} more are not listed.)`)] : items
 }
 
 function characterStatesAt({ states, relations }: LatestContinuityNodes, chapter: number, outline: string, language: WritingLanguage): BlueprintCharacterStatesSegment {
@@ -117,11 +120,14 @@ export function blueprintCharacterStates(input: {
 }): BlueprintCharacterStatesSegment[] {
   const segments: BlueprintCharacterStatesSegment[] = []
   if (input.firstFinalizedChapter === null) return segments
-  for (let chapter = Math.max(input.startChapter, input.firstFinalizedChapter + 1); chapter <= input.endChapter; chapter += 1) {
+  const firstChapter = Math.max(input.startChapter, input.firstFinalizedChapter + 1)
+  let before = nodesAtStartOf(input.nodes, firstChapter - 1)
+  for (let chapter = firstChapter; chapter <= input.endChapter; chapter += 1) {
     const outline = plotOutlineEntriesText(input.outline, chapter, Math.min(input.endChapter, chapter + input.batchChapters - 1))
     const now = nodesAtStartOf(input.nodes, chapter)
     const segment = characterStatesAt(now, chapter, outline, input.language)
-    const removed = removedItems(nodesAtStartOf(input.nodes, chapter - 1), now, input.language)
+    const removed = removedItems(before, now, outline, input.language)
+    before = now
     if (segment.lines.length || removed.length) segments.push({ ...segment, ...(removed.length ? { removed } : {}) })
   }
   return segments
