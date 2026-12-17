@@ -35,6 +35,7 @@ import { RevisionRepository } from '../../repositories/revision-repository'
 import { DraftRepository } from '../../repositories/draft-repository'
 import { RecoveryCandidateRepository } from '../../repositories/recovery-candidate-repository'
 import { reopenFinalizedChapter } from '../chapter-reopen-service'
+import { ChapterDeletionRepository } from '../../repositories/chapter-deletion-repository'
 import { setChapterTitle } from '../chapter-retitle-service'
 import { ChapterDeletionService } from '../chapter-deletion-service'
 import { GenerationDraftEffects } from '../generation-draft-effects'
@@ -3521,6 +3522,12 @@ describe('main draft persistence and batch lineage', () => {
       expect(pending(f.owner, batchId)).toEqual([])
       expect(f.owner.readBatch(batchId).nextChapterNumber).toBeNull()
       expect(f.owner.listRecovery().batches).toEqual([])
+    })
+    it('作者删掉了这一章：批次不再列为可恢复，没有章要补', async () => {
+      const { f, saved } = await stoppedAtCharacters()
+      ChapterDeletionRepository.begin({ operationId: 'delete-1', draftId: saved.id, chapterNumber: 1 })
+      const owner = f.reopen()
+      expect(owner.listRecovery()).toMatchObject({ batches: [], partial: false })
     })
     it('下一章已经开写：不再回头补，原来那次写稿能接着写', async () => {
       const { f, batchId, parentRootActionId, saved } = await stoppedAtCharacters()
