@@ -91,7 +91,7 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], silico
     baseUrl: silicon ? 'https://api.siliconflow.cn/v1' : 'https://api.openai.com/v1', temperature: 0.7, maxTokens: 2048, purposes: ['generation'],
     capabilities: { contextWindowTokens: 32768, maxOutputTokens: 2048, reasoning: false, structuredOutput: false, usage: true } }
   const modelSource: { load: () => ModelProfile | null } = { load: () => model }
-  const others: Record<string, ModelProfile | null> = { 'model-b': { ...model, id: 'model-b', name: '合成模型 B', modelName: 'gpt-4.1-mini' }, embedding: { ...model, id: 'embedding', purposes: ['embedding'] }, gone: null }
+  const others: Record<string, ModelProfile | null> = { 'model-b': { ...model, id: 'model-b', name: '合成模型 B', modelName: 'gpt-4.1-mini' }, 'model-c': { ...model, id: 'model-c', name: '合成模型 C', modelName: 'gpt-4.1-nano' }, embedding: { ...model, id: 'embedding', purposes: ['embedding'] }, gone: null }
   const makeOwner = () => {
     const capturedDb = db, capturedEpoch = epoch
     const sourceDeps = { db: capturedDb, projectStorageRoot, globalDataRoot,
@@ -3637,6 +3637,18 @@ describe('main draft persistence and batch lineage', () => {
       owner.switchBatchModel({ batchId, stage: 'finalization', modelId: 'model-b' })
       owner.switchBatchModel({ batchId, stage: 'drafting', modelId: 'model' })
       expect(owner.readBatch(batchId).models).toEqual({ drafting: 'model', finalization: 'model-b' })
+    })
+    it('后处理钉在原模型上，原模型后来被删：再换写稿时后处理跟着换，不再停', async () => {
+      const { f, batchId, slot, parentRootActionId, failed, retry } = await stoppedAtNotes()
+      f.owner.switchBatchModel({ batchId, stage: 'drafting', modelId: 'model-b' })
+      f.modelSource.load = () => null
+      const owner = f.reopen()
+      owner.switchBatchModel({ batchId, stage: 'drafting', modelId: 'model-c' })
+      expect(owner.readBatch(batchId).models).toEqual({ drafting: 'model-c', finalization: 'model-c' })
+      expect(stall(owner)).toEqual([{ stage: 'finalization', chapterNumber: 1, modelId: 'model-c', cause: 'other' }])
+      expect(commit(owner, await retry(owner, failed.runId))).toMatchObject({ success: true })
+      expect(sentTo(f)).toEqual(['model-c'])
+      expect(owner.beginFinalizationGeneration({ slot: { ...slot, stepKey: 'character_cards' }, modelId: 'model-c', parentRootActionId })).toMatchObject({ modelId: 'model-c' })
     })
     it('没换过就不换：渲染端带来别的模型，批次根下的重试仍用开批的模型', async () => {
       const { f, slot, parentRootActionId, failed } = await stoppedAtNotes()
