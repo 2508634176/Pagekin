@@ -2,7 +2,7 @@ import type { LocalizedText } from '../i18n/core'
 import type { ProjectSessionContext } from '../shared/ipc-channels'
 import type { BlueprintForPreflight, ConsistencyExemption, ConsistencyFinding } from '../shared/consistency-preflight'
 import { pendingRelationFactKey } from '../shared/blueprint-relation-conflict'
-import { findBlueprintContinuityRisks } from '../shared/consistency-preflight'
+import { deathFindingCharacterId, findBlueprintContinuityRisks } from '../shared/consistency-preflight'
 import type { PendingFinalizedRelationCandidate } from '../shared/finalized-continuity'
 import { ipc } from './ipc-client'
 
@@ -11,6 +11,7 @@ export type PreflightFinding = ConsistencyFinding & { chapterNumber: number; cha
 export interface ConsistencyPreflightResult {
   findings: PreflightFinding[]
   exemptions: ConsistencyExemption[]
+  statesUnread?: boolean
 }
 
 export type ExemptionScope = 'chapter' | 'book'
@@ -41,9 +42,9 @@ export async function readConsistencyPreflight(
   const hints = await ipc.invokeWithProjectSession(
     session, 'db:blueprint-relationship-hints', [...blueprints], session.projectPath,
   ).catch((): Record<number, unknown> => ({}))
-  const nodes = Object.keys(hints).length > 0
-    ? await ipc.invokeWithProjectSession(session, 'db:character-continuity-preflight-nodes', session.projectPath).catch(() => [])
-    : []
+  const storedNodes = await ipc.invokeWithProjectSession(session, 'db:character-continuity-preflight-nodes', session.projectPath)
+    .catch((): null => null)
+  const nodes = storedNodes ?? []
   const pendingRelations = await ipc.invokeWithProjectSession(session, 'finalized-character:list-relation-candidates')
     .catch((): PendingFinalizedRelationCandidate[] => [])
   const subjects = new Map([
@@ -55,7 +56,7 @@ export async function readConsistencyPreflight(
       session, 'db:continuity-list-before', blueprint.chapterNumber, session.projectPath,
     )
     return findBlueprintContinuityRisks(projections, { ...blueprint, relationshipHints: hints[blueprint.chapterNumber] }, exemptions, nodes, pendingRelations)
-      .map(finding => ({ ...finding, chapterNumber: blueprint.chapterNumber, characterId: subjects.get(finding.stableFactKey) }))
+      .map(finding => ({ ...finding, chapterNumber: blueprint.chapterNumber, characterId: deathFindingCharacterId(finding.stableFactKey) ?? subjects.get(finding.stableFactKey) }))
   }))).flat()
-  return { findings, exemptions }
+  return { findings, exemptions, statesUnread: storedNodes === null }
 }

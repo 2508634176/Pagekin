@@ -16,7 +16,6 @@ interface WritePreflightProps {
 
 export default function WritePreflight({ preflight, busy, onIgnoreOnce, onRerun, onExempt, onRevoke }: WritePreflightProps) {
   const text = useLocaleStore(s => s.text)
-  const locale = useLocaleStore(s => s.locale)
   const { findings } = preflight
   const saved = preflight.exemptions.filter(exemption => !exemption.revoked)
 
@@ -33,9 +32,9 @@ export default function WritePreflight({ preflight, busy, onIgnoreOnce, onRerun,
       )}
       {findings.map(finding => (
         <div key={`${finding.stableFactKey}:${finding.chapterNumber}`} className="stage-preflight-item">
-          <p>{locale === 'en-US' ? finding.issue.enUS : finding.issue.zhCN}</p>
+          <p>{text(finding.issue.zhCN, finding.issue.enUS, finding.issue.jaJP ?? finding.issue.enUS)}</p>
           <p><PreflightFindingSource finding={finding} className="stage-preflight-source" /></p>
-          <p>{locale === 'en-US' ? finding.suggestion.enUS : finding.suggestion.zhCN}</p>
+          <p>{text(finding.suggestion.zhCN, finding.suggestion.enUS, finding.suggestion.jaJP ?? finding.suggestion.enUS)}</p>
           <div className="stage-preflight-save">
             <PreflightExemptButtons busy={busy} onExempt={scope => onExempt(finding, scope)} />
           </div>

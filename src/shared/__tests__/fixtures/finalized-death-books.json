@@ -1,0 +1,1754 @@
+{
+ "wuxia": {
+  "nodes": [
+   {
+    "eventId": "derived:ac723119-fc7b-4427-b468-9aef6187fc59:06e7bc8f-4d49-433e-a7e5-149040497b14:location:1",
+    "subjectId": "06e7bc8f-4d49-433e-a7e5-149040497b14",
+    "subjectName": "裴远舟",
+    "value": "船上",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "ac723119-fc7b-4427-b468-9aef6187fc59",
+      "chapterNumber": 1,
+      "contentHash": "41d248449e72d784a29de60c4aeaff511e8eaddfd360c7c7fe9d620258ed6b73"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 746,
+     "end": 759,
+     "text": "裴远舟掌舵，陆昭立在船头。"
+    },
+    "aspect": "location"
+   },
+   {
+    "eventId": "derived:810a4ba2-9d1c-483c-a908-390103c9c9b7:06e7bc8f-4d49-433e-a7e5-149040497b14:location:2",
+    "subjectId": "06e7bc8f-4d49-433e-a7e5-149040497b14",
+    "subjectName": "裴远舟",
+    "value": "内河船上",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "810a4ba2-9d1c-483c-a908-390103c9c9b7",
+      "chapterNumber": 2,
+      "contentHash": "07c0c45c849248dd805273df1ff1726142452114259f5ea9b0283db39fdc2ab3"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 1324,
+     "end": 1358,
+     "text": "霍三娘按了个手印，收了自己那一份，忽地一挥手，快船上的篙就抽了回去。"
+    },
+    "aspect": "location"
+   },
+   {
+    "eventId": "derived:fef67afa-1248-49b6-92c6-321d9497af5f:06e7bc8f-4d49-433e-a7e5-149040497b14:location:3",
+    "subjectId": "06e7bc8f-4d49-433e-a7e5-149040497b14",
+    "subjectName": "裴远舟",
+    "value": "老漕渠船上",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "fef67afa-1248-49b6-92c6-321d9497af5f",
+      "chapterNumber": 3,
+      "contentHash": "83766201e658567553b4496547bbab7638a99831ee624624af535793022abde4"
+     }
+    },
+    "draftId": 3,
+    "seq": 3,
+    "quote": {
+     "start": 1523,
+     "end": 1545,
+     "text": "船撞上了拦船索，草绳绷直，船身在原地横过来。"
+    },
+    "aspect": "location"
+   },
+   {
+    "eventId": "derived:ac723119-fc7b-4427-b468-9aef6187fc59:06e7bc8f-4d49-433e-a7e5-149040497b14:mentalState:1",
+    "subjectId": "06e7bc8f-4d49-433e-a7e5-149040497b14",
+    "subjectName": "裴远舟",
+    "value": "以赶船买年货的口吻遮掩，对布边人起疑。",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "ac723119-fc7b-4427-b468-9aef6187fc59",
+      "chapterNumber": 1,
+      "contentHash": "41d248449e72d784a29de60c4aeaff511e8eaddfd360c7c7fe9d620258ed6b73"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 746,
+     "end": 759,
+     "text": "裴远舟掌舵，陆昭立在船头。"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:810a4ba2-9d1c-483c-a908-390103c9c9b7:06e7bc8f-4d49-433e-a7e5-149040497b14:mentalState:2",
+    "subjectId": "06e7bc8f-4d49-433e-a7e5-149040497b14",
+    "subjectName": "裴远舟",
+    "value": "惊险脱身后松口气，更信服陆昭立字据的手段。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "810a4ba2-9d1c-483c-a908-390103c9c9b7",
+      "chapterNumber": 2,
+      "contentHash": "07c0c45c849248dd805273df1ff1726142452114259f5ea9b0283db39fdc2ab3"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 1324,
+     "end": 1358,
+     "text": "霍三娘按了个手印，收了自己那一份，忽地一挥手，快船上的篙就抽了回去。"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:ac723119-fc7b-4427-b468-9aef6187fc59:06e7bc8f-4d49-433e-a7e5-149040497b14:recentEvents:1",
+    "subjectId": "06e7bc8f-4d49-433e-a7e5-149040497b14",
+    "subjectName": "裴远舟",
+    "value": "备船并掌舵，助陆昭过漕帮码头，察觉布边人站得太稳。",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "ac723119-fc7b-4427-b468-9aef6187fc59",
+      "chapterNumber": 1,
+      "contentHash": "41d248449e72d784a29de60c4aeaff511e8eaddfd360c7c7fe9d620258ed6b73"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 746,
+     "end": 759,
+     "text": "裴远舟掌舵，陆昭立在船头。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:810a4ba2-9d1c-483c-a908-390103c9c9b7:06e7bc8f-4d49-433e-a7e5-149040497b14:recentEvents:2",
+    "subjectId": "06e7bc8f-4d49-433e-a7e5-149040497b14",
+    "subjectName": "裴远舟",
+    "value": "驾船入内河，被清江舵两船夹住后与霍三娘周旋，最终脱身。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "810a4ba2-9d1c-483c-a908-390103c9c9b7",
+      "chapterNumber": 2,
+      "contentHash": "07c0c45c849248dd805273df1ff1726142452114259f5ea9b0283db39fdc2ab3"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 1324,
+     "end": 1358,
+     "text": "霍三娘按了个手印，收了自己那一份，忽地一挥手，快船上的篙就抽了回去。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:fef67afa-1248-49b6-92c6-321d9497af5f:06e7bc8f-4d49-433e-a7e5-149040497b14:recentEvents:3",
+    "subjectId": "06e7bc8f-4d49-433e-a7e5-149040497b14",
+    "subjectName": "裴远舟",
+    "value": "船行老漕渠遇木桩拦路，温若中箭身亡，他按颈确认断气，船又被拦船索横住，芦荡伏箭未停。",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "fef67afa-1248-49b6-92c6-321d9497af5f",
+      "chapterNumber": 3,
+      "contentHash": "83766201e658567553b4496547bbab7638a99831ee624624af535793022abde4"
+     }
+    },
+    "draftId": 3,
+    "seq": 3,
+    "quote": {
+     "start": 1523,
+     "end": 1545,
+     "text": "船撞上了拦船索，草绳绷直，船身在原地横过来。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:ac723119-fc7b-4427-b468-9aef6187fc59:311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90:keyItems:1",
+    "subjectId": "311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90",
+    "subjectName": "陆昭",
+    "value": "油布三层裹紧的引票旧账纸包，贴在心口；刀柄有旧缺口",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "ac723119-fc7b-4427-b468-9aef6187fc59",
+      "chapterNumber": 1,
+      "contentHash": "41d248449e72d784a29de60c4aeaff511e8eaddfd360c7c7fe9d620258ed6b73"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 1592,
+     "end": 1604,
+     "text": "船头破开雾气，往北去了。"
+    },
+    "aspect": "keyItems"
+   },
+   {
+    "eventId": "derived:810a4ba2-9d1c-483c-a908-390103c9c9b7:311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90:keyItems:2",
+    "subjectId": "311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90",
+    "subjectName": "陆昭",
+    "value": "油布三层裹紧的引票旧账纸包，贴在心口；刀柄有旧缺口；温若祖父的残纸",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "810a4ba2-9d1c-483c-a908-390103c9c9b7",
+      "chapterNumber": 2,
+      "contentHash": "07c0c45c849248dd805273df1ff1726142452114259f5ea9b0283db39fdc2ab3"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 1733,
+     "end": 1747,
+     "text": "她父亲的手上，也有一道旧伤。"
+    },
+    "aspect": "keyItems"
+   },
+   {
+    "eventId": "derived:fef67afa-1248-49b6-92c6-321d9497af5f:311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90:keyItems:3",
+    "subjectId": "311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90",
+    "subjectName": "陆昭",
+    "value": "油布裹紧的引票旧账纸包（背面有细划痕）；刀；温若祖父的残纸；温若祖父簿子缺一页",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "fef67afa-1248-49b6-92c6-321d9497af5f",
+      "chapterNumber": 3,
+      "contentHash": "83766201e658567553b4496547bbab7638a99831ee624624af535793022abde4"
+     }
+    },
+    "draftId": 3,
+    "seq": 3,
+    "quote": {
+     "start": 1057,
+     "end": 1069,
+     "text": "陆昭立在船头，篙一点一探"
+    },
+    "aspect": "keyItems"
+   },
+   {
+    "eventId": "derived:ac723119-fc7b-4427-b468-9aef6187fc59:311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90:location:1",
+    "subjectId": "311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90",
+    "subjectName": "陆昭",
+    "value": "船上，船头破雾北行",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "ac723119-fc7b-4427-b468-9aef6187fc59",
+      "chapterNumber": 1,
+      "contentHash": "41d248449e72d784a29de60c4aeaff511e8eaddfd360c7c7fe9d620258ed6b73"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 1592,
+     "end": 1604,
+     "text": "船头破开雾气，往北去了。"
+    },
+    "aspect": "location"
+   },
+   {
+    "eventId": "derived:810a4ba2-9d1c-483c-a908-390103c9c9b7:311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90:location:2",
+    "subjectId": "311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90",
+    "subjectName": "陆昭",
+    "value": "内河船上",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "810a4ba2-9d1c-483c-a908-390103c9c9b7",
+      "chapterNumber": 2,
+      "contentHash": "07c0c45c849248dd805273df1ff1726142452114259f5ea9b0283db39fdc2ab3"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 1733,
+     "end": 1747,
+     "text": "她父亲的手上，也有一道旧伤。"
+    },
+    "aspect": "location"
+   },
+   {
+    "eventId": "derived:fef67afa-1248-49b6-92c6-321d9497af5f:311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90:location:3",
+    "subjectId": "311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90",
+    "subjectName": "陆昭",
+    "value": "老漕渠船头",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "fef67afa-1248-49b6-92c6-321d9497af5f",
+      "chapterNumber": 3,
+      "contentHash": "83766201e658567553b4496547bbab7638a99831ee624624af535793022abde4"
+     }
+    },
+    "draftId": 3,
+    "seq": 3,
+    "quote": {
+     "start": 1057,
+     "end": 1069,
+     "text": "陆昭立在船头，篙一点一探"
+    },
+    "aspect": "location"
+   },
+   {
+    "eventId": "derived:ac723119-fc7b-4427-b468-9aef6187fc59:311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90:mentalState:1",
+    "subjectId": "311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90",
+    "subjectName": "陆昭",
+    "value": "因父亲在沉船一事中，决意查清旧账，对可疑布边人存疑。",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "ac723119-fc7b-4427-b468-9aef6187fc59",
+      "chapterNumber": 1,
+      "contentHash": "41d248449e72d784a29de60c4aeaff511e8eaddfd360c7c7fe9d620258ed6b73"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 1592,
+     "end": 1604,
+     "text": "船头破开雾气，往北去了。"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:810a4ba2-9d1c-483c-a908-390103c9c9b7:311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90:mentalState:2",
+    "subjectId": "311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90",
+    "subjectName": "陆昭",
+    "value": "惊觉巡盐司所求与霍三娘相同，又因父亲旧伤线索而沉重。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "810a4ba2-9d1c-483c-a908-390103c9c9b7",
+      "chapterNumber": 2,
+      "contentHash": "07c0c45c849248dd805273df1ff1726142452114259f5ea9b0283db39fdc2ab3"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 1733,
+     "end": 1747,
+     "text": "她父亲的手上，也有一道旧伤。"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:fef67afa-1248-49b6-92c6-321d9497af5f:311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90:mentalState:3",
+    "subjectId": "311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90",
+    "subjectName": "陆昭",
+    "value": "沉着戒备，判断伏击者仍藏芦荡，准备应对第二阵箭。",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "fef67afa-1248-49b6-92c6-321d9497af5f",
+      "chapterNumber": 3,
+      "contentHash": "83766201e658567553b4496547bbab7638a99831ee624624af535793022abde4"
+     }
+    },
+    "draftId": 3,
+    "seq": 3,
+    "quote": {
+     "start": 1057,
+     "end": 1069,
+     "text": "陆昭立在船头，篙一点一探"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:ac723119-fc7b-4427-b468-9aef6187fc59:311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90:recentEvents:1",
+    "subjectId": "311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90",
+    "subjectName": "陆昭",
+    "value": "接下师叔所托，携油布裹好的旧账乘船北上，途中过漕帮码头，记下可疑布边人。",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "ac723119-fc7b-4427-b468-9aef6187fc59",
+      "chapterNumber": 1,
+      "contentHash": "41d248449e72d784a29de60c4aeaff511e8eaddfd360c7c7fe9d620258ed6b73"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 1592,
+     "end": 1604,
+     "text": "船头破开雾气，往北去了。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:810a4ba2-9d1c-483c-a908-390103c9c9b7:311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90:recentEvents:2",
+    "subjectId": "311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90",
+    "subjectName": "陆昭",
+    "value": "以立字据逼退霍三娘，改走内河；读残纸见父亲手上也有旧伤，沉默。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "810a4ba2-9d1c-483c-a908-390103c9c9b7",
+      "chapterNumber": 2,
+      "contentHash": "07c0c45c849248dd805273df1ff1726142452114259f5ea9b0283db39fdc2ab3"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 1733,
+     "end": 1747,
+     "text": "她父亲的手上，也有一道旧伤。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:fef67afa-1248-49b6-92c6-321d9497af5f:311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90:recentEvents:3",
+    "subjectId": "311cbe4a-73b5-4b4b-8e8b-ef5923dc0f90",
+    "subjectName": "陆昭",
+    "value": "发现油布有划痕、温若簿子少一页，改走老漕渠探水；温若中箭身亡，她收走残纸，船被拦索横住，伏箭未停。",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "fef67afa-1248-49b6-92c6-321d9497af5f",
+      "chapterNumber": 3,
+      "contentHash": "83766201e658567553b4496547bbab7638a99831ee624624af535793022abde4"
+     }
+    },
+    "draftId": 3,
+    "seq": 3,
+    "quote": {
+     "start": 1057,
+     "end": 1069,
+     "text": "陆昭立在船头，篙一点一探"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:ac723119-fc7b-4427-b468-9aef6187fc59:36f15bea-b369-4999-8401-6504a2214df1:keyItems:1",
+    "subjectId": "36f15bea-b369-4999-8401-6504a2214df1",
+    "subjectName": "温若",
+    "value": "祖父留下的验尸簿子，压在箱底第三层",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "ac723119-fc7b-4427-b468-9aef6187fc59",
+      "chapterNumber": 1,
+      "contentHash": "41d248449e72d784a29de60c4aeaff511e8eaddfd360c7c7fe9d620258ed6b73"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 1268,
+     "end": 1283,
+     "text": "温若正蹲在铺上把包袱一角压平。"
+    },
+    "aspect": "keyItems"
+   },
+   {
+    "eventId": "derived:fef67afa-1248-49b6-92c6-321d9497af5f:36f15bea-b369-4999-8401-6504a2214df1:keyItems:2",
+    "subjectId": "36f15bea-b369-4999-8401-6504a2214df1",
+    "subjectName": "温若",
+    "value": "无（残纸已被陆昭取走）",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "fef67afa-1248-49b6-92c6-321d9497af5f",
+      "chapterNumber": 3,
+      "contentHash": "83766201e658567553b4496547bbab7638a99831ee624624af535793022abde4"
+     }
+    },
+    "draftId": 3,
+    "seq": 2,
+    "quote": {
+     "start": 1313,
+     "end": 1323,
+     "text": "第一支箭正中她心口。"
+    },
+    "aspect": "keyItems"
+   },
+   {
+    "eventId": "derived:ac723119-fc7b-4427-b468-9aef6187fc59:36f15bea-b369-4999-8401-6504a2214df1:location:1",
+    "subjectId": "36f15bea-b369-4999-8401-6504a2214df1",
+    "subjectName": "温若",
+    "value": "船上舱中",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "ac723119-fc7b-4427-b468-9aef6187fc59",
+      "chapterNumber": 1,
+      "contentHash": "41d248449e72d784a29de60c4aeaff511e8eaddfd360c7c7fe9d620258ed6b73"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 1268,
+     "end": 1283,
+     "text": "温若正蹲在铺上把包袱一角压平。"
+    },
+    "aspect": "location"
+   },
+   {
+    "eventId": "derived:810a4ba2-9d1c-483c-a908-390103c9c9b7:36f15bea-b369-4999-8401-6504a2214df1:location:2",
+    "subjectId": "36f15bea-b369-4999-8401-6504a2214df1",
+    "subjectName": "温若",
+    "value": "内河船上舱外",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "810a4ba2-9d1c-483c-a908-390103c9c9b7",
+      "chapterNumber": 2,
+      "contentHash": "07c0c45c849248dd805273df1ff1726142452114259f5ea9b0283db39fdc2ab3"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 1653,
+     "end": 1682,
+     "text": "温若的手指往下一挪，声音低下去：“舵工手上，有一道旧伤。”"
+    },
+    "aspect": "location"
+   },
+   {
+    "eventId": "derived:ac723119-fc7b-4427-b468-9aef6187fc59:36f15bea-b369-4999-8401-6504a2214df1:mentalState:1",
+    "subjectId": "36f15bea-b369-4999-8401-6504a2214df1",
+    "subjectName": "温若",
+    "value": "话少克制，似有话想说，最终只应一声。",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "ac723119-fc7b-4427-b468-9aef6187fc59",
+      "chapterNumber": 1,
+      "contentHash": "41d248449e72d784a29de60c4aeaff511e8eaddfd360c7c7fe9d620258ed6b73"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 1268,
+     "end": 1283,
+     "text": "温若正蹲在铺上把包袱一角压平。"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:810a4ba2-9d1c-483c-a908-390103c9c9b7:36f15bea-b369-4999-8401-6504a2214df1:mentalState:2",
+    "subjectId": "36f15bea-b369-4999-8401-6504a2214df1",
+    "subjectName": "温若",
+    "value": "压低声音念出旧事，似在试探陆昭。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "810a4ba2-9d1c-483c-a908-390103c9c9b7",
+      "chapterNumber": 2,
+      "contentHash": "07c0c45c849248dd805273df1ff1726142452114259f5ea9b0283db39fdc2ab3"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 1653,
+     "end": 1682,
+     "text": "温若的手指往下一挪，声音低下去：“舵工手上，有一道旧伤。”"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:fef67afa-1248-49b6-92c6-321d9497af5f:36f15bea-b369-4999-8401-6504a2214df1:physicalState:1",
+    "subjectId": "36f15bea-b369-4999-8401-6504a2214df1",
+    "subjectName": "温若",
+    "value": "已死，被油布盖住。",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "fef67afa-1248-49b6-92c6-321d9497af5f",
+      "chapterNumber": 3,
+      "contentHash": "83766201e658567553b4496547bbab7638a99831ee624624af535793022abde4"
+     }
+    },
+    "draftId": 3,
+    "seq": 1,
+    "quote": {
+     "start": 1313,
+     "end": 1323,
+     "text": "第一支箭正中她心口。"
+    },
+    "aspect": "physicalState"
+   },
+   {
+    "eventId": "derived:ac723119-fc7b-4427-b468-9aef6187fc59:36f15bea-b369-4999-8401-6504a2214df1:recentEvents:1",
+    "subjectId": "36f15bea-b369-4999-8401-6504a2214df1",
+    "subjectName": "温若",
+    "value": "在舱中整理包袱，确认祖父验尸簿子带在身上，压在箱底第三层。",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "ac723119-fc7b-4427-b468-9aef6187fc59",
+      "chapterNumber": 1,
+      "contentHash": "41d248449e72d784a29de60c4aeaff511e8eaddfd360c7c7fe9d620258ed6b73"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 1268,
+     "end": 1283,
+     "text": "温若正蹲在铺上把包袱一角压平。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:810a4ba2-9d1c-483c-a908-390103c9c9b7:36f15bea-b369-4999-8401-6504a2214df1:recentEvents:2",
+    "subjectId": "36f15bea-b369-4999-8401-6504a2214df1",
+    "subjectName": "温若",
+    "value": "照裴远舟吩咐挪药箱压船尾；天黑后取出祖父簿子残纸，念出盐引数目不对与舵工旧伤。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "810a4ba2-9d1c-483c-a908-390103c9c9b7",
+      "chapterNumber": 2,
+      "contentHash": "07c0c45c849248dd805273df1ff1726142452114259f5ea9b0283db39fdc2ab3"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 1653,
+     "end": 1682,
+     "text": "温若的手指往下一挪，声音低下去：“舵工手上，有一道旧伤。”"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:fef67afa-1248-49b6-92c6-321d9497af5f:36f15bea-b369-4999-8401-6504a2214df1:recentEvents:3",
+    "subjectId": "36f15bea-b369-4999-8401-6504a2214df1",
+    "subjectName": "温若",
+    "value": "在高邮发现药箱被翻、祖父簿子少一页；船行老漕渠时被弩箭射中心口，当场身亡，残纸被陆昭取走。",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "fef67afa-1248-49b6-92c6-321d9497af5f",
+      "chapterNumber": 3,
+      "contentHash": "83766201e658567553b4496547bbab7638a99831ee624624af535793022abde4"
+     }
+    },
+    "draftId": 3,
+    "seq": 3,
+    "quote": {
+     "start": 1313,
+     "end": 1323,
+     "text": "第一支箭正中她心口。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:810a4ba2-9d1c-483c-a908-390103c9c9b7:ebf3660f-72d8-4a48-a0aa-d63ca12b0c29:location:1",
+    "subjectId": "ebf3660f-72d8-4a48-a0aa-d63ca12b0c29",
+    "subjectName": "霍三娘",
+    "value": "清江岸边",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "810a4ba2-9d1c-483c-a908-390103c9c9b7",
+      "chapterNumber": 2,
+      "contentHash": "07c0c45c849248dd805273df1ff1726142452114259f5ea9b0283db39fdc2ab3"
+     }
+    },
+    "draftId": 2,
+    "seq": 1,
+    "quote": {
+     "start": 1503,
+     "end": 1519,
+     "text": "霍三娘还立在石边，不知在想什么。"
+    },
+    "aspect": "location"
+   },
+   {
+    "eventId": "derived:810a4ba2-9d1c-483c-a908-390103c9c9b7:ebf3660f-72d8-4a48-a0aa-d63ca12b0c29:mentalState:1",
+    "subjectId": "ebf3660f-72d8-4a48-a0aa-d63ca12b0c29",
+    "subjectName": "霍三娘",
+    "value": "对陆昭的刀柄缺口与身世起疑，神色微变后收手。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "810a4ba2-9d1c-483c-a908-390103c9c9b7",
+      "chapterNumber": 2,
+      "contentHash": "07c0c45c849248dd805273df1ff1726142452114259f5ea9b0283db39fdc2ab3"
+     }
+    },
+    "draftId": 2,
+    "seq": 1,
+    "quote": {
+     "start": 1503,
+     "end": 1519,
+     "text": "霍三娘还立在石边，不知在想什么。"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:810a4ba2-9d1c-483c-a908-390103c9c9b7:ebf3660f-72d8-4a48-a0aa-d63ca12b0c29:recentEvents:1",
+    "subjectId": "ebf3660f-72d8-4a48-a0aa-d63ca12b0c29",
+    "subjectName": "霍三娘",
+    "value": "在清江拦住陆昭的船，问出父亲沉船旧事，立字据后放行，叮嘱封河前别走大水路。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "810a4ba2-9d1c-483c-a908-390103c9c9b7",
+      "chapterNumber": 2,
+      "contentHash": "07c0c45c849248dd805273df1ff1726142452114259f5ea9b0283db39fdc2ab3"
+     }
+    },
+    "draftId": 2,
+    "seq": 1,
+    "quote": {
+     "start": 1503,
+     "end": 1519,
+     "text": "霍三娘还立在石边，不知在想什么。"
+    },
+    "aspect": "recentEvents"
+   }
+  ],
+  "blueprints": [
+   {
+    "chapterNumber": 4,
+    "title": "芦荡里的第二口气",
+    "role": "发展（小高潮）",
+    "purpose": "在芦荡伏击中保住名册与裴远舟，并辨明袭击是否出自霍三娘。",
+    "keyEvents": "温若的尸首盖着油布停在舱尾，陆昭没等芦荡里换第二口气。她用刀背敲舷三下，示意裴远舟偏船。拦船索擦右舷过去，两支弩箭钉进船头原位。陆昭贴舷前摸，第二阵箭来时翻刀背磕开一支，裴远舟把船硬撞进芦荡，篙尖挑出三条伏在浅水里的伏船。陆昭借船势跃上首船，刀背砸翻弩手，再横肘撞开另一人；裴远舟篙尖顶偏第二船弩机，弩箭朝天射空。第三船有人短刀偷袭裴远舟后腰，陆昭喊师兄，裴远舟侧身迟了半寸，腰侧中刀，篙也折断。陆昭回船逼退偷袭者，一脚踩住草绳追问。那人嘴硬，说清江舵行事，又盯着她刀上缺口说：“你爹当年也问过一样的话。”说完钻入芦苇。陆昭没追，先开温若留下的药箱，用针线替裴远舟止血缝合；裴远舟疼得抽气，还指出这条老漕渠连本地人都少走，袭击者却认得路。陆昭在伏船底摸到一块刻字竹牌，暗记是清江舵，系绳颜色却不对。她翻名册到最后一页，见“舵工：陆”，后面跟着自己的姓。她将温若暂厝芦荡废窑，压石为记。霍三娘乘快船现身，隔着水面举了举无血的刀，示意今夜不是她的人，又留下话：“今夜动手的，穿的是新鞋。”陆昭低头看自己靴底泥，想起被踹翻那人鞋面崭新，也想起茶馆里那截干净袖口。",
+    "characters": [
+     "陆昭",
+     "裴远舟",
+     "霍三娘"
+    ],
+    "suspenseHook": "袭击者认得老漕渠，竹牌暗记是清江舵而系绳颜色不对；霍三娘说动手的人穿新鞋。谁在借清江舵和巡盐司的干净袖口杀人，仍没见分晓。",
+    "userGuidance": "",
+    "notes": ""
+   },
+   {
+    "chapterNumber": 5,
+    "title": "荒渡一壶冷茶",
+    "role": "转折",
+    "purpose": "确认谢停云的价码与可信度，查清名册最后一页“舵工：陆”与官卷“姓赵”的出入。",
+    "keyEvents": "天亮时船泊进邵伯镇外岔港。陆昭一夜未松手，掌心被篙杆磨出血泡；裴远舟伤口发烫，她拆开线头验看，知他不能再撑篙，便说：“到京之前，这条船由我掌。”她把温若留下的半页残纸摊在膝上，想起温若说过缺的那一角是附图，图上标的正是伤处；那两行“盐引数目不对”“舵工手上有道旧伤”正与父亲左手虎口到腕子的旧伤对得上。午后巡盐司在邵伯码头挨船查问，陆昭把船藏进藕塘，自己翻堤探路。回来时荒渡口石阶上坐着灰袍人，手边一壶冷茶，腰牌挂在明处。他报名谢停云，承认镇江封码头的话是他递的，却否认“新鞋”私兵是他派的，反要查谁借他的腰牌。他开价：名册让他抄一份，到京由他递送，陆昭跟他走暗路。他不讳言要拿名册扳倒一个在册上、也压着十五年旧案的人，说：“你要的答案，我也要。”陆昭把刀放在两人之间的石阶上，缺口朝上，说：“我不认官牌，只认账。”名册不交，只让他看最后一页。谢停云见“舵工：陆”，久久没作声，说十五年前上报的卷宗上，舵工姓赵。裴远舟在舱里听见半句，撑着刀坐直。陆昭起身要走，谢停云提醒：严伯庸已知道清江舵立过字据，霍三娘昨夜被叫回总舵问话。他解缆时又回头说，你父亲当年也走过这条岔港。",
+    "characters": [
+     "陆昭",
+     "裴远舟",
+     "谢停云"
+    ],
+    "suspenseHook": "官卷上舵工姓赵，名册上却写“陆”，父亲当年还走过岔港。陆昭决定今夜起锚走岔港，但谢停云要的名册仍没到手，霍三娘被总舵问话后生死不明。",
+    "userGuidance": "",
+    "notes": ""
+   },
+   {
+    "chapterNumber": 6,
+    "title": "船底下的凿声",
+    "role": "发展（推进水路威胁升级，霍三娘阵营裂痕初显）",
+    "purpose": "在岔港识破凿船手段并抓出下手的人，问出背后指使；同时从霍三娘口中拿到名册最后一页被涂名字的来历。",
+    "keyEvents": "岔港水道窄得只容一船，陆昭按裴远舟在舱里，自己撑篙，温若在船头探水。走不到五里，船底传来铁器刮木的闷响，陆昭伏下去听，用备用竹篙顺船尾探，挑出一截麻绳和一把短凿。她猛插舵眼，水下一个赤膊人翻出，往芦苇里钻；陆昭不追，等他换气时篙头砸在手肘，揪发拖上船。那人只招：有人给三贯钱叫他凿洞，不必沉船，只叫船慢；给钱的人袖口干净、带北边口音，留话“慢一点就得死”。陆昭绑他在船尾，把凿子扔进水里。温若蹲下看见那人手肘内侧拉纤磨出的旧疤，说祖父簿子缺的那页图上画的就是这个位置；陆昭心里一沉，她父亲左虎口到腕子的旧伤与这道不同。天亮时船靠野渡，破茶棚下坐着换素衣的霍三娘，两边短刀只剩一把，空鞘给她看：总舵昨夜问话，严伯庸让人把她的手按在桌上，说清江舵不必再管北上船。她说凿船的不是清江舵的，但她知道是谁放进岔港的；又索看名册封皮，陆昭不给，她不恼，只说最后一页有个名字被墨涂了，是严伯庸年轻时在清江当账房的化名，涂字的人不是帮里人，是十五年前一个验尸的。陆昭把油布结又紧了一层。",
+    "characters": [
+     "陆昭",
+     "温若",
+     "霍三娘",
+     "裴远舟"
+    ],
+    "suspenseHook": "涂掉严伯庸化名的人竟是十五年前的验尸人——温若的祖父到底在替谁遮掩？而那个答话带北音、袖口干净的指使者仍在岔港外等着。",
+    "userGuidance": "",
+    "notes": ""
+   },
+   {
+    "chapterNumber": 7,
+    "title": "崩了口的短刀",
+    "role": "高潮（裴远舟战死，主角第一次真正失去同行者）",
+    "purpose": "在严伯庸“扣船留人”的截击中保命脱身，并亲眼面对师兄之死。",
+    "keyEvents": "天没亮，船进宝应码头外的死水湾。裴远舟伤口边缘起了黑线，温若拆线闻过，说弩箭淬了东西，伤口不收，得立刻换药。陆昭独自翻上堤岸去镇上敲药铺的门；柱上新贴告示，画着一条船和一个带刀女人，刀柄缺口描得清清楚楚，写“清江以北，扣船留人”。她压斗笠，药铺一开抓了药就走。回到船上，温若已站在船头，往码头方向一比：两条快船转出来，旗角多一道黑边，是总舵直调的人。领头的喊帮主有令扣船留人、不伤性命。陆昭让温若掌舵往岔道钻，自己横刀船尾。裴远舟从舱里爬出来，腰上崩线、血透裤腰，手里攥着备用短刀，说师妹你撑船我挡一下。跳板搭上，裴远舟第一个跳过去，短刀架住三把刀，腰上血一层层往外渗；领头的忽然掏弩，陆昭喊师兄，第一箭穿左肩，第二箭钉进胸口。陆昭猛插篙借劲跳上快船，一刀劈断弩臂，把领头的踹进河里；清江舵的人一愣，她拖着裴远舟跳回船，温若一点篙窜出三丈。裴远舟躺在甲板上，嘴角涌血，拽着她袖说册子别给他们；温若按着箭杆说伤到肺撑不过一个时辰。他笑说够跑到下一个码头，把崩了口的短刀塞进陆昭手里，说师父叫我护你到京，我没走到，剩下的路你自己走，别回头，手松了。陆昭抽刀，用师兄的断刀在自己刀柄上磕出一道新缺口，磕得深，见铁色，把短刀别进腰里，说换你掌舵，我撑篙。温若问你的手在抖，她插篙说抖着也能撑。温若边擦身边说，箭上不是致命的药，是叫伤口烂得慢、烂得久的药：严伯庸不想让他们死在宝应，想让他们烂在半道。陆昭说那就走快些；温若问谢停云怎么办，她说今晚去找他，我不信他，我信他也要那本册子。",
+    "characters": [
+     "陆昭",
+     "裴远舟",
+     "温若"
+    ],
+    "suspenseHook": "师兄的断刀别在陆昭腰里，而严伯庸要的不是速杀，是让他们烂在半路上；今晚她还要去见一个立场不明的巡盐司暗探。",
+    "userGuidance": "",
+    "notes": ""
+   },
+   {
+    "chapterNumber": 8,
+    "title": "灯下两只手",
+    "role": "转折（真相层第一次翻面，主角与谢停云结成脆弱的同盟）",
+    "purpose": "从谢停云手里的旧抄本与温若祖父簿子的残页里，对出验尸单被改、舵工被改姓的链条，并决定由温若带册子走旱路进京。",
+    "keyEvents": "邵伯镇后街盐栈，柜台后一盏豆油灯。谢停云关窗，摊出巡盐司抄本：十五年前上报卷宗写舵工姓赵，漕帮当年船工名册却没有姓赵的人；“舵工”一栏原文写的是陆，旁边一道朱笔叉，批注“可改”，批注人名下署的是严伯庸代账房时的化名。陆昭问父亲手上旧伤谁过问，他抽出一份验尸单抄本：死因原写“溺水”，旁边添了三个小字“刀创先”，添字人署随船医女，姓温；后来这一栏被人涂过，对着灯还认得出。谢停云说涂字的人是当年巡盐司查案主事，如今副使；他要名册就是为这位副使。他补一句：沉船那夜打捞上来的尸首只有一具，就是舵工，其余报失踪，失踪名单也被涂得看不清。陆昭问父亲为何上那条船，他摇头说卷宗里没有，又提到巡盐司当年去高邮坐的是漕帮的船，那天多带了一个闸口挑水工，姓赵，此后无人再提。陆昭回到废闸口，温若守在船头，说祖父簿子缺的那页图上画的是两只手：一只左手虎口到腕，另一只手掌心一道横。陆昭说从未见过父亲掌心有伤。她想起挑水工姓赵，问温若祖父有没有提过沉船后救起过什么人；温若翻簿子最后一叠废页，抖出一张更薄的纸，半行字：赵某，藏闸口，三日后失。陆昭把这张纸和名册最后一页并看，“舵工：陆”后面那个模糊小印只认得出“赵”字半边。橹声从河道那头来，温若说不是漕帮的船、桨声太齐。陆昭把名册从油布取出塞进温若怀里，让她在前头旱路岔口下船、往北走官道进京；温若问找不到人怎么办，陆昭说找巡盐司、找谢停云，他也要这本册子。温若用细麻绳把油布缠在腰上，背上祖父簿子下船，走进晨雾前说祖父的坟在高邮湖边。陆昭把船撑离闸口，摸出师兄的断刀插在船帮上，自己的刀横在膝头，缺口朝上。",
+    "characters": [
+     "陆昭",
+     "谢停云",
+     "温若"
+    ],
+    "suspenseHook": "名册已经离身，追船却仍隔着半里跟定她的船；陆昭接下来要让追她的人相信册子还在船上。",
+    "userGuidance": "",
+    "notes": ""
+   }
+  ]
+ },
+ "doom": {
+  "nodes": [
+   {
+    "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:250d3731-b229-4ede-924d-5eb60f60baa7:keyItems:1",
+    "subjectId": "250d3731-b229-4ede-924d-5eb60f60baa7",
+    "subjectName": "顾南",
+    "value": "医疗包",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+      "chapterNumber": 2,
+      "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+     }
+    },
+    "draftId": 2,
+    "seq": 1,
+    "quote": {
+     "start": 418,
+     "end": 451,
+     "text": "顾南把包带往肩上一提，没递过去：“你可以查。查完记得给我背回来。”"
+    },
+    "aspect": "keyItems"
+   },
+   {
+    "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:250d3731-b229-4ede-924d-5eb60f60baa7:mentalState:1",
+    "subjectId": "250d3731-b229-4ede-924d-5eb60f60baa7",
+    "subjectName": "顾南",
+    "value": "对秦霜保持戒备，对缆线断口起疑。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+      "chapterNumber": 2,
+      "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+     }
+    },
+    "draftId": 2,
+    "seq": 1,
+    "quote": {
+     "start": 418,
+     "end": 451,
+     "text": "顾南把包带往肩上一提，没递过去：“你可以查。查完记得给我背回来。”"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:250d3731-b229-4ede-924d-5eb60f60baa7:mentalState:2",
+    "subjectId": "250d3731-b229-4ede-924d-5eb60f60baa7",
+    "subjectName": "顾南",
+    "value": "看到旧记录上的签名后情绪波动，退到舱壁最远处，沉默回避。",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+      "chapterNumber": 3,
+      "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+     }
+    },
+    "draftId": 3,
+    "seq": 2,
+    "quote": {
+     "start": 931,
+     "end": 993,
+     "text": "她看见那名字的瞬间，嘴唇动了动，没出声，整个人直起了腰，退到舱壁最远的地方，背抵着那面满是霜的金属墙，眼睛盯着自己脚前的雪。"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:250d3731-b229-4ede-924d-5eb60f60baa7:recentEvents:1",
+    "subjectId": "250d3731-b229-4ede-924d-5eb60f60baa7",
+    "subjectName": "顾南",
+    "value": "在议政厅核对医疗包药剂清单，被选入取件队。",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+      "chapterNumber": 1,
+      "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 752,
+     "end": 788,
+     "text": "最远的窗边站着一个女人，低头翻医疗包，一支一支核对药剂清单，没往这边看。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:250d3731-b229-4ede-924d-5eb60f60baa7:recentEvents:2",
+    "subjectId": "250d3731-b229-4ede-924d-5eb60f60baa7",
+    "subjectName": "顾南",
+    "value": "拒绝交出医疗包给秦霜登记；查看缆线断口，判断切口不到三个月。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+      "chapterNumber": 2,
+      "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 418,
+     "end": 451,
+     "text": "顾南把包带往肩上一提，没递过去：“你可以查。查完记得给我背回来。”"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:250d3731-b229-4ede-924d-5eb60f60baa7:recentEvents:3",
+    "subjectId": "250d3731-b229-4ede-924d-5eb60f60baa7",
+    "subjectName": "顾南",
+    "value": "在旧终端看到八年前巡检签署栏的名字后明显失态，退到舱壁最远处。",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+      "chapterNumber": 3,
+      "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+     }
+    },
+    "draftId": 3,
+    "seq": 3,
+    "quote": {
+     "start": 931,
+     "end": 993,
+     "text": "她看见那名字的瞬间，嘴唇动了动，没出声，整个人直起了腰，退到舱壁最远的地方，背抵着那面满是霜的金属墙，眼睛盯着自己脚前的雪。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:4cdb2426-89cf-49a4-bec5-fa070fc2c49b:keyItems:1",
+    "subjectId": "4cdb2426-89cf-49a4-bec5-fa070fc2c49b",
+    "subjectName": "秦霜",
+    "value": "电击器",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+      "chapterNumber": 2,
+      "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+     }
+    },
+    "draftId": 2,
+    "seq": 1,
+    "quote": {
+     "start": 855,
+     "end": 876,
+     "text": "秦霜的手停了一拍，收了回去，退到队伍末尾。"
+    },
+    "aspect": "keyItems"
+   },
+   {
+    "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:4cdb2426-89cf-49a4-bec5-fa070fc2c49b:mentalState:1",
+    "subjectId": "4cdb2426-89cf-49a4-bec5-fa070fc2c49b",
+    "subjectName": "秦霜",
+    "value": "对哨兵一事显出不常有的不确定，仍坚持规程。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+      "chapterNumber": 2,
+      "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+     }
+    },
+    "draftId": 2,
+    "seq": 1,
+    "quote": {
+     "start": 855,
+     "end": 876,
+     "text": "秦霜的手停了一拍，收了回去，退到队伍末尾。"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:4cdb2426-89cf-49a4-bec5-fa070fc2c49b:recentEvents:1",
+    "subjectId": "4cdb2426-89cf-49a4-bec5-fa070fc2c49b",
+    "subjectName": "秦霜",
+    "value": "作为安保主管派来的监督员进入议政厅，被选入取件队。",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+      "chapterNumber": 1,
+      "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 824,
+     "end": 838,
+     "text": "秦霜，安保主管派来的监督员。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:4cdb2426-89cf-49a4-bec5-fa070fc2c49b:recentEvents:2",
+    "subjectId": "4cdb2426-89cf-49a4-bec5-fa070fc2c49b",
+    "subjectName": "秦霜",
+    "value": "要求登记医疗物资被拒；电击器顶住阿七后腰，被老魏喝止后收手退到队尾。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+      "chapterNumber": 2,
+      "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 855,
+     "end": 876,
+     "text": "秦霜的手停了一拍，收了回去，退到队伍末尾。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:4cdb2426-89cf-49a4-bec5-fa070fc2c49b:recentEvents:3",
+    "subjectId": "4cdb2426-89cf-49a4-bec5-fa070fc2c49b",
+    "subjectName": "秦霜",
+    "value": "以规程第二条反对读取旧终端数据，被沈砚压过；队伍减员后随队扎营。",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+      "chapterNumber": 3,
+      "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+     }
+    },
+    "draftId": 3,
+    "seq": 3,
+    "quote": {
+     "start": 535,
+     "end": 580,
+     "text": "“规程第二条，不得读取旧时代数据。”秦霜的声音从舱门边切进来，电击器没出套，人已经站直了。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:696b519b-3e15-45d4-bc47-6043aeb35980:keyItems:1",
+    "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+    "subjectName": "沈砚",
+    "value": "腕带（存有缆线断口坐标）、加热贴、工具包",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+      "chapterNumber": 2,
+      "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+     }
+    },
+    "draftId": 2,
+    "seq": 1,
+    "quote": {
+     "start": 1626,
+     "end": 1649,
+     "text": "八年前断的线，三个月前被人从冰原这一头切开的。"
+    },
+    "aspect": "keyItems"
+   },
+   {
+    "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:696b519b-3e15-45d4-bc47-6043aeb35980:keyItems:2",
+    "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+    "subjectName": "沈砚",
+    "value": "腕带（存有缆线断口坐标及旧日志记录）、加热贴、工具包",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+      "chapterNumber": 3,
+      "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+     }
+    },
+    "draftId": 3,
+    "seq": 2,
+    "quote": {
+     "start": 1012,
+     "end": 1046,
+     "text": "他把那行字码和前面的日志一起记进腕带，只说了一句：“收东西，扎营。”"
+    },
+    "aspect": "keyItems"
+   },
+   {
+    "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:696b519b-3e15-45d4-bc47-6043aeb35980:location:1",
+    "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+    "subjectName": "沈砚",
+    "value": "方舟宿舍",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+      "chapterNumber": 1,
+      "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 1436,
+     "end": 1447,
+     "text": "他把包扣上，搁在门边。"
+    },
+    "aspect": "location"
+   },
+   {
+    "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:696b519b-3e15-45d4-bc47-6043aeb35980:location:2",
+    "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+    "subjectName": "沈砚",
+    "value": "哨站背风面",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+      "chapterNumber": 3,
+      "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+     }
+    },
+    "draftId": 3,
+    "seq": 2,
+    "quote": {
+     "start": 1012,
+     "end": 1046,
+     "text": "他把那行字码和前面的日志一起记进腕带，只说了一句：“收东西，扎营。”"
+    },
+    "aspect": "location"
+   },
+   {
+    "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:696b519b-3e15-45d4-bc47-6043aeb35980:mentalState:1",
+    "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+    "subjectName": "沈砚",
+    "value": "为妹妹与方舟存续担忧，仍决定带队出发",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+      "chapterNumber": 1,
+      "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 1436,
+     "end": 1447,
+     "text": "他把包扣上，搁在门边。"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:696b519b-3e15-45d4-bc47-6043aeb35980:mentalState:2",
+    "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+    "subjectName": "沈砚",
+    "value": "对陈执的说法起疑，认定三个月前有人动过缆线。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+      "chapterNumber": 2,
+      "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 1626,
+     "end": 1649,
+     "text": "八年前断的线，三个月前被人从冰原这一头切开的。"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:696b519b-3e15-45d4-bc47-6043aeb35980:recentEvents:1",
+    "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+    "subjectName": "沈砚",
+    "value": "被推为取件队长，恢复旧档案听到警告，备好工具包待出发。",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+      "chapterNumber": 1,
+      "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 1436,
+     "end": 1447,
+     "text": "他把包扣上，搁在门边。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:696b519b-3e15-45d4-bc47-6043aeb35980:recentEvents:2",
+    "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+    "subjectName": "沈砚",
+    "value": "带队出闸，绕开六台哨兵，发现缆线断口是三个月前被切开的，存下坐标。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+      "chapterNumber": 2,
+      "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 1626,
+     "end": 1649,
+     "text": "八年前断的线，三个月前被人从冰原这一头切开的。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:696b519b-3e15-45d4-bc47-6043aeb35980:recentEvents:3",
+    "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+    "subjectName": "沈砚",
+    "value": "决定读取旧终端日志，得知十三周前补给被取走；阿七死后收殓，队伍只剩四人。",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+      "chapterNumber": 3,
+      "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+     }
+    },
+    "draftId": 3,
+    "seq": 3,
+    "quote": {
+     "start": 1012,
+     "end": 1046,
+     "text": "他把那行字码和前面的日志一起记进腕带，只说了一句：“收东西，扎营。”"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:906ed4ef-2e1d-40f4-9ee0-f1c8a54d3dff:recentEvents:1",
+    "subjectId": "906ed4ef-2e1d-40f4-9ee0-f1c8a54d3dff",
+    "subjectName": "陈执",
+    "value": "亲自主持动员，称第四号方舟失联只是通讯故障，视线始终避开老魏。",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+      "chapterNumber": 1,
+      "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 878,
+     "end": 889,
+     "text": "议长陈执亲自主持动员。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:c95e7d52-7152-4c0b-8aed-7089000c8bf1:keyItems:1",
+    "subjectId": "c95e7d52-7152-4c0b-8aed-7089000c8bf1",
+    "subjectName": "阿七",
+    "value": "多用刀",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+      "chapterNumber": 2,
+      "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+     }
+    },
+    "draftId": 2,
+    "seq": 1,
+    "quote": {
+     "start": 1355,
+     "end": 1363,
+     "text": "“我差点尿了。”"
+    },
+    "aspect": "keyItems"
+   },
+   {
+    "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:c95e7d52-7152-4c0b-8aed-7089000c8bf1:mentalState:1",
+    "subjectId": "c95e7d52-7152-4c0b-8aed-7089000c8bf1",
+    "subjectName": "阿七",
+    "value": "紧张，被老魏喝止两次后收敛。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+      "chapterNumber": 2,
+      "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+     }
+    },
+    "draftId": 2,
+    "seq": 1,
+    "quote": {
+     "start": 1355,
+     "end": 1363,
+     "text": "“我差点尿了。”"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:c95e7d52-7152-4c0b-8aed-7089000c8bf1:physicalState:1",
+    "subjectId": "c95e7d52-7152-4c0b-8aed-7089000c8bf1",
+    "subjectName": "阿七",
+    "value": "已死亡，胸口有焦黑破洞，被埋入浅坑",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+      "chapterNumber": 3,
+      "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+     }
+    },
+    "draftId": 3,
+    "seq": 1,
+    "quote": {
+     "start": 1465,
+     "end": 1511,
+     "text": "阿七仰面倒在帐篷三步外，雪被他的后背压出一个人形，胸口位置破了一个焦黑的洞，边缘还在冒细烟。"
+    },
+    "aspect": "physicalState"
+   },
+   {
+    "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:c95e7d52-7152-4c0b-8aed-7089000c8bf1:recentEvents:1",
+    "subjectId": "c95e7d52-7152-4c0b-8aed-7089000c8bf1",
+    "subjectName": "阿七",
+    "value": "在议政厅现身，被选入前往第四号方舟的取件队。",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+      "chapterNumber": 1,
+      "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 739,
+     "end": 752,
+     "text": "阿七，十九岁，缆线工学徒。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:c95e7d52-7152-4c0b-8aed-7089000c8bf1:recentEvents:2",
+    "subjectId": "c95e7d52-7152-4c0b-8aed-7089000c8bf1",
+    "subjectName": "阿七",
+    "value": "出闸时被老魏拽回；欲碰旧设备被秦霜电击器抵住；绕哨兵时憋气，事后险些失禁。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+      "chapterNumber": 2,
+      "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 1355,
+     "end": 1363,
+     "text": "“我差点尿了。”"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:c95e7d52-7152-4c0b-8aed-7089000c8bf1:recentEvents:3",
+    "subjectId": "c95e7d52-7152-4c0b-8aed-7089000c8bf1",
+    "subjectName": "阿七",
+    "value": "撬开旧终端读出日志，后半夜守夜时被扫描光击中胸口身亡，已就地掩埋。",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+      "chapterNumber": 3,
+      "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+     }
+    },
+    "draftId": 3,
+    "seq": 3,
+    "quote": {
+     "start": 1465,
+     "end": 1511,
+     "text": "阿七仰面倒在帐篷三步外，雪被他的后背压出一个人形，胸口位置破了一个焦黑的洞，边缘还在冒细烟。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:f06bd945-15e8-47ab-a0a6-1ecd834638dd:keyItems:1",
+    "subjectId": "f06bd945-15e8-47ab-a0a6-1ecd834638dd",
+    "subjectName": "老魏",
+    "value": "冰凿、腕带（显示温度与补给时限）",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+      "chapterNumber": 2,
+      "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+     }
+    },
+    "draftId": 2,
+    "seq": 1,
+    "quote": {
+     "start": 798,
+     "end": 853,
+     "text": "“哨兵靠信号灯认人。”老魏打断她，声音平得像在报配给量，“塔亮着，说明它们还活着。你现在动它，它们先杀我们。”"
+    },
+    "aspect": "keyItems"
+   },
+   {
+    "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:f06bd945-15e8-47ab-a0a6-1ecd834638dd:mentalState:1",
+    "subjectId": "f06bd945-15e8-47ab-a0a6-1ecd834638dd",
+    "subjectName": "老魏",
+    "value": "对旧设备保持警惕，认定哨兵还活着。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+      "chapterNumber": 2,
+      "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+     }
+    },
+    "draftId": 2,
+    "seq": 1,
+    "quote": {
+     "start": 798,
+     "end": 853,
+     "text": "“哨兵靠信号灯认人。”老魏打断她，声音平得像在报配给量，“塔亮着，说明它们还活着。你现在动它，它们先杀我们。”"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:f06bd945-15e8-47ab-a0a6-1ecd834638dd:mentalState:2",
+    "subjectId": "f06bd945-15e8-47ab-a0a6-1ecd834638dd",
+    "subjectName": "老魏",
+    "value": "对扫描光高度戒备，判断它们是在搜寻某物。",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+      "chapterNumber": 3,
+      "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+     }
+    },
+    "draftId": 3,
+    "seq": 2,
+    "quote": {
+     "start": 1764,
+     "end": 1803,
+     "text": "“它们不是巡逻，”老魏说，声音低得像从胸腔里挤出来的，“它们是在找什么东西。”"
+    },
+    "aspect": "mentalState"
+   },
+   {
+    "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:f06bd945-15e8-47ab-a0a6-1ecd834638dd:recentEvents:1",
+    "subjectId": "f06bd945-15e8-47ab-a0a6-1ecd834638dd",
+    "subjectName": "老魏",
+    "value": "散会后私下警告沈砚第四号方舟并非通讯故障，未答便先走。",
+    "effectiveChapter": 1,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 1,
+      "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+      "chapterNumber": 1,
+      "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+     }
+    },
+    "draftId": 1,
+    "seq": 1,
+    "quote": {
+     "start": 1075,
+     "end": 1097,
+     "text": "老魏没答，摇了摇头，把冰凿收回腰后，先走了。"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:f06bd945-15e8-47ab-a0a6-1ecd834638dd:recentEvents:2",
+    "subjectId": "f06bd945-15e8-47ab-a0a6-1ecd834638dd",
+    "subjectName": "老魏",
+    "value": "阻止阿七触碰旧设备，示警哨兵只认第四号方舟识别码；带队绕行并确认塔上信号灯仍亮。",
+    "effectiveChapter": 2,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 2,
+      "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+      "chapterNumber": 2,
+      "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+     }
+    },
+    "draftId": 2,
+    "seq": 2,
+    "quote": {
+     "start": 798,
+     "end": 853,
+     "text": "“哨兵靠信号灯认人。”老魏打断她，声音平得像在报配给量，“塔亮着，说明它们还活着。你现在动它，它们先杀我们。”"
+    },
+    "aspect": "recentEvents"
+   },
+   {
+    "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:f06bd945-15e8-47ab-a0a6-1ecd834638dd:recentEvents:3",
+    "subjectId": "f06bd945-15e8-47ab-a0a6-1ecd834638dd",
+    "subjectName": "老魏",
+    "value": "以第六条为读取旧终端背书；夜间警戒后判断扫描光是在搜寻某物，并报告气温仍在下降。",
+    "effectiveChapter": 3,
+    "provenance": {
+     "kind": "derived",
+     "source": {
+      "draftId": 3,
+      "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+      "chapterNumber": 3,
+      "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+     }
+    },
+    "draftId": 3,
+    "seq": 3,
+    "quote": {
+     "start": 1764,
+     "end": 1803,
+     "text": "“它们不是巡逻，”老魏说，声音低得像从胸腔里挤出来的，“它们是在找什么东西。”"
+    },
+    "aspect": "recentEvents"
+   }
+  ],
+  "blueprints": [
+   {
+    "chapterNumber": 4,
+    "title": "那块铁他揣了八年",
+    "role": "转折：危机处置中暴露队伍内部隐藏物，路线与信任同时改变",
+    "purpose": "在哨兵搜索升级的当夜，把全队带过第一道哨兵线",
+    "keyEvents": "夜雪不停，扫描光越扫越密。沈砚把队伍压在冰脊后，清点全队热源凑不出能骗过扫描的轮廓，摸出阿七死前没关掉的旧终端，后台还在记录：哨兵在做轮廓匹配，低于三十度忽略、高于三十度标记，只有热源里混着第四号方舟识别频段时才会停下。老魏沉默一阵，用指甲抠开冰凿柄端封蜡的凹槽，取出八年前离开四号方舟时安保发的识别码，说扔了前面那道线就过不去，有它哨兵至少停火十秒。秦霜手搭电击器质问，老魏说自己现在就能扔。沈砚定了分组：老魏举着冰凿走正面，自己跟在他侧后，顾南和秦霜绕侧翼盲区。老魏提醒核验时频段会被回传，四号方舟那边若有人就会知道有人来了；顾南第一次主动开口，说那就让它知道。凌晨四点动身，扫描光停在识别码上整整七秒后转向继续巡逻。",
+    "characters": [
+     "沈砚",
+     "老魏",
+     "顾南",
+     "秦霜"
+    ],
+    "suspenseHook": "沈砚回头，看见秦霜站在原地，手按着腰侧的电击器，没有跟上来。",
+    "userGuidance": "",
+    "notes": ""
+   },
+   {
+    "chapterNumber": 5,
+    "title": "天线贴着雪面",
+    "role": "发展：监督员身份公开化，方舟方向的动作留下第一条人为痕迹",
+    "purpose": "弄明白秦霜到底向方舟报了什么，并顺着线索判断前方是否有人正在清路",
+    "keyEvents": "秦霜退到冰脊后三米蹲下，把小型通讯终端的天线贴进雪面，在队频里像念清单一样报出外勤队已过第一哨兵线、识别码来源为队员老魏、持有八年未报备。老魏没回头，说自己确实没报备；沈砚攥紧冰凿，没有制止。翻过第二道冰脊，顾南在队尾拦住秦霜把话挑明：全队只有这一块识别码，收走它，队伍死在线外，方舟也活不过这九十天，秦霜的手从电击器上放开却没离开腰侧。上午十点到第二处锚点，货架空到底，霜比上一处更厚；沈砚撬开本地终端，日志同样写着十四周前未登记访客取走全部补给、附注回收有效。他趴在货架底层摸出一根被遗漏的细缆线，铜芯外露、断面崭新；老魏捏着断口转了半圈，判定是四号方舟那头往这边拉线做过剥皮拧接的维修，不是破坏。午后改走缆线沿线，沈砚把三个月前切缆、十三周前洗锚、八年前留哨兵排成一条线，问老魏四号方舟还剩多少人，老魏没答，只把冰凿握紧。傍晚雪面浮出五双人脚印，从四号方舟方向来，鞋底是方舟近年配发的制式外勤靴。",
+    "characters": [
+     "沈砚",
+     "老魏",
+     "顾南",
+     "秦霜"
+    ],
+    "suspenseHook": "脚印一路指向方舟方向，而秦霜的终端还在按固定间隔往方舟发回坐标。",
+    "userGuidance": "",
+    "notes": ""
+   },
+   {
+    "chapterNumber": 6,
+    "title": "折返的四双靴印",
+    "role": "发展兼揭示：把八年前的封存令与三个月前的回收动作接成一条线",
+    "purpose": "查清脚印折返处藏着什么，并给议会隐瞒一事找到第一件实证",
+    "keyEvents": "第三天黄昏脚印拐进冰裂谷，塌落的冰板旁只剩一双继续往前，另四双折返方舟。沈砚贴着雪面测出冰板下有比外界高十度的余温，有人停留过两天且刚走不久；他撬开冰板，下面是一间旧时代通信中继站，机柜贴着四号方舟编号标签，被刀刮花又被手指抹过，备用电池仍在放电。沈砚接电调出最后一条未发送记录：十三周前未登记访客在此接通缆线，报文只有两个字——回收，收件前缀经残存缓存还原，指向第七号方舟议会内部信道。秦霜没碰电击器，问老魏八年前这里谁守，老魏说四号方舟的人，四个一班；秦霜承认八年前在四号方舟实习时见过这四人，其中一个正是顾南的丈夫。顾南从机柜底下抽出一只磨旧的工作手套，食指内侧三道白线是她自己缝的针脚，按在胸口说他还往这边走。沈砚下令就地过夜，秦霜以监督员权限要求连夜追脚印，沈砚当面拆下电池接进加热服，说谁出门谁没有加热，秦霜退一步开始写第二份汇报。后半夜沈砚从被覆盖的文件里翻出议会封存令，签发人陈执，对第四号方舟物理隔绝、外勤回程必经核验，日期正是老魏回来前一周；老魏坦白八年前自己被扣在闸门外填了三天表，进来后再没被允许往北。",
+    "characters": [
+     "沈砚",
+     "老魏",
+     "顾南",
+     "秦霜"
+    ],
+    "suspenseHook": "天没亮队伍重新出发，沈砚决定放弃议会规定的路线，沿缆线走；秦霜把通讯终端收进内袋，这一次没有开天线。",
+    "userGuidance": "",
+    "notes": ""
+   },
+   {
+    "chapterNumber": 7,
+    "title": "把年轻人带回去",
+    "role": "高潮：老魏死在地表，老魏遗留的一切成为后续行动的凭据",
+    "purpose": "在哨兵搜索升级与风暴中保住队伍，并带着老魏交出的东西继续北上",
+    "keyEvents": "沿缆线走的第二天傍晚风暴压低能见度，老魏伏在冰脊后判断电磁嗡鸣来自至少八台交错扫测的哨兵，识别频段被回传之后那边的搜索参数被调高了。翻过一道冰坎时顾南脚下的雪壳塌开，一条暗裂缝咬住她半个身子；老魏把冰凿横插进缝里卡住冰壁，拽住她的兜帽往回拖，拖到一半冰沿连同凿子一起崩掉，他用肩膀把她顶上去，自己坠下去，右臂被断冰卡在缝里。沈砚与秦霜拉缆绳，顾南趴在冰口给那条手臂加压；人拉上来时从肘往下已经发紫发白，顾南查了三十秒，说暴露太久，保不住了。风暴重起，老魏不让队伍送他回去，说这条胳膊拖人；他把冰凿柄上的识别码抠下来塞进沈砚掌心，说八年前他最后一个离开四号方舟，码是发给他回来报信的，议会没给他报信的机会；再摸出防水袋裹的八年前泊位分配表，红笔圈着四号方舟还活着的岗位编号，包括顾南丈夫的名字，说别让他们白等；加热电池塞给顾南，自己只留一件外套。沈砚带走识别码与那张表，把老魏留在裂谷背风处；秦霜拆下电击器的电池放到他手边。走出不到三百米，频道里传来最后一句：把年轻人带回去。回头时冰脊已被风抹平。天黑后前方冰原上出现一盏人提的灯。",
+    "characters": [
+     "沈砚",
+     "老魏",
+     "顾南",
+     "秦霜"
+    ],
+    "suspenseHook": "顾南第一个停步，盯着那团比哨兵扫描光小得多的灯光，手指抓住医疗包的带子。",
+    "userGuidance": "",
+    "notes": ""
+   },
+   {
+    "chapterNumber": 8,
+    "title": "灯摇一下才亮",
+    "role": "转折：四号方舟的真相与另一支队伍的死线同时压上来",
+    "purpose": "弄清提灯人的来历与四号方舟的现状，决定继续北上还是按令回程",
+    "keyEvents": "提灯人摇一下灯亮十几秒，看见队伍既不跑也不举武器，只把灯举高行求见礼。他掀开结霜面罩，嘴角一道旧疤，先看沈砚胸前的识别码，再看顾南医疗包侧袋露出的手套，说那人让他来接她。他交代实情：四号方舟没死，还剩十一个人，供暖堆和他们一样撑了八年；议会八年前签封存令把他们改成失联，每年派人取东西不接人，取走的全算回收；沈砚要找的备件本来就在四号方舟库房；救他们要额外烧掉两成配给，账是议会算的。顾南问那人为什么留下，提灯人说他手里有封存令原始抄件和签发流转记录，要么带原件上去当众拆，要么谁都别上去，他自己算过还能撑三个月。秦霜上前说这人身上有议会编号，归她处置；沈砚挡在前面，说他是四号方舟的人，不是第七号方舟的财产，秦霜回他一句那你就是知情不报。沈砚拆开手摇灯座，从里面抖出一小卷蜡封纸，正是封存令抄件，签发人陈执，附注写着外勤回程一律不得放行、必要时中止；提灯人说原件还在方舟里，这是丈夫让他带出来的副本。沈砚决定继续北上进四号方舟，秦霜说这是违令，沈砚答你按规程报，我按人命走。走出几十步回头，秦霜已拔出电击器却没打开终端，跟上来走在队尾，距离远出十米。",
+    "characters": [
+     "沈砚",
+     "顾南",
+     "秦霜",
+     "提灯人"
+    ],
+    "suspenseHook": "夜里扎营，提灯人低声说出最后一件事：议会还有第二支队伍从东面走，比他们早出发四天，任务是进四号方舟销毁通信核心、把失联坐实成全灭，他们最多还有两天。",
+    "userGuidance": "",
+    "notes": ""
+   }
+  ]
+ }
+}

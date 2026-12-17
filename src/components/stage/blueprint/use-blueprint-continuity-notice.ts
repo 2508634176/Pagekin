@@ -27,21 +27,23 @@ export function useBlueprintContinuityNotice() {
   const check = useCallback(async (session: ProjectSessionContext, blueprints: readonly BlueprintForPreflight[]) => {
     const requests = blueprints.map((blueprint): LatestCheck => ({ session, blueprint }))
     for (const request of requests) latestChecks.current.set(request.blueprint.chapterNumber, request)
-    try {
-      const { findings } = await readConsistencyPreflight(session, blueprints)
-      if (!isProjectSessionCurrent(session)) return
-      const fresh = requests.filter(request => latestChecks.current.get(request.blueprint.chapterNumber) === request)
-      if (fresh.length === 0) return
-      setNotices(current => {
-        const byChapter = new Map(current && sameProjectSessionContext(current.session, session) ? current.byChapter : [])
-        for (const { blueprint } of fresh) {
-          byChapter.set(blueprint.chapterNumber, {
-            findings: findings.filter(finding => finding.chapterNumber === blueprint.chapterNumber),
-          })
-        }
-        return { session, byChapter }
-      })
-    } catch { return }
+    const result = await readConsistencyPreflight(session, blueprints).catch((): null => null)
+    if (!isProjectSessionCurrent(session)) return
+    const fresh = requests.filter(request => latestChecks.current.get(request.blueprint.chapterNumber) === request)
+    if (fresh.length === 0) return
+    if (!result || result.statesUnread) {
+      const { text } = useLocaleStore.getState()
+      toast.warning(text('人物状态没读到，这次没查完。', 'Character states could not be read, so this check is incomplete.', '人物の状態を読み込めず、確認は完了していません。'))
+    }
+    setNotices(current => {
+      const byChapter = new Map(current && sameProjectSessionContext(current.session, session) ? current.byChapter : [])
+      for (const { blueprint } of fresh) {
+        byChapter.set(blueprint.chapterNumber, {
+          findings: result?.findings.filter(finding => finding.chapterNumber === blueprint.chapterNumber) ?? [],
+        })
+      }
+      return { session, byChapter }
+    })
   }, [])
 
   const notice = (chapterNumber: number | undefined) => {

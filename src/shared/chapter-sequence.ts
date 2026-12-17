@@ -52,3 +52,8 @@ export function chapterSequenceFrom(
 export function writableChapterNumbers(sequence: Exclude<ChapterSequence, { status: 'invalid' }>): number[] {
   return [...sequence.gaps.map(gap => gap.from), sequence.nextChapterNumber]
 }
+
+export function firstFinalizedChapter({ nextChapterNumber, gaps }: { nextChapterNumber: number; gaps: readonly ChapterGap[] }): number | null {
+  const first = gaps[0]?.from === 1 ? gaps[0].to + 1 : 1
+  return first < nextChapterNumber ? first : null
+}
