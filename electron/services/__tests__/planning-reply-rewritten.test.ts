@@ -75,15 +75,16 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
   vi.stubGlobal('fetch', vi.fn(async () => {
     const answer = answers.shift()!, { text, finishReason } = typeof answer === 'string' ? { text: answer, finishReason: 'stop' } : answer
     const deltas = (text.match(/[^]{1,150}/gu) ?? ['']).map(content => ({ choices: [{ delta: { content } }] }))
-    if (finishReason === 'cut') return new Response(new ReadableStream({ async start(controller) {
-      for (const delta of deltas) controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(delta)}\n\n`))
-      await new Promise(resolve => setTimeout(resolve, 50))
-      controller.error(new TypeError('terminated'))
-    } }))
+    if (finishReason === 'cut') return new Response(new ReadableStream({ pull(controller) {
+      const delta = deltas.shift()
+      if (delta) controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(delta)}\n\n`))
+      else controller.error(new TypeError('terminated'))
+    } }, { highWaterMark: 0 }))
     const events = [...deltas, { choices: [{ delta: {}, finish_reason: finishReason }] }]
     return new Response([...events.map(event => JSON.stringify(event)), '[DONE]'].map(data => `data: ${data}\n\n`).join(''))
   }))
   let partial: unknown = {}, synopsisSaveFails = false, configSaveFails = false, executeThrows = false
+  let shownText = (): unknown => undefined
   const invoke = async (channel: string, ...args: unknown[]): Promise<unknown> => {
     const input = args[0] as never
     switch (channel) {
@@ -111,7 +112,7 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
       case 'generation:execute': {
         const receipt = await owner.execute(input)
         if (executeThrows) {
-          await new Promise(resolve => setTimeout(resolve, 50))
+          await vi.waitFor(() => expect(shownText()).toBe(STREAMED), { timeout: 10_000 })
           throw new Error('GENERATION_STORAGE_FAILED')
         }
         return receipt
@@ -130,6 +131,7 @@ function project(core: Partial<Parameters<typeof ProjectCoreRepository.update>[0
     const context: WorkflowContext = { runId: `click-${Math.random()}`, projectPath: root, projectSession: { projectId, projectPath: root, leaseId: epoch }, generationModelId: model.id,
       writingLanguage: novelConfig.writingLanguage!, uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN'), data: {}, cancelled: false }
     const callbacks = { log: vi.fn(), appendText: vi.fn(), replaceText: vi.fn(), setProgress: vi.fn(), setReplacedReplies: vi.fn() }
+    shownText = () => callbacks.replaceText.mock.lastCall?.[0]
     const failure = await command.execute({ context, callbacks, step: {} }).then(() => undefined, (error: unknown) => error)
     return { context, callbacks, failure, replaced: callbacks.setReplacedReplies.mock.lastCall?.[0] as string[] | undefined }
   }
@@ -256,7 +258,7 @@ describe('设定、架构、文风：模型在一次回复里自己重写了一�
       expect(run.failure).toBeDefined()
       expect(p.artifacts()).toHaveLength(1)
       expect(steps(run.callbacks.replaceText)).toBeGreaterThan(2)
-      expect(STREAMED.startsWith(run.callbacks.replaceText.mock.lastCall?.[0] as string)).toBe(true)
+      expect(run.callbacks.replaceText.mock.lastCall?.[0]).toBe(STREAMED)
       expect(run.replaced).toEqual([FIRST.trim()])
     })
   })

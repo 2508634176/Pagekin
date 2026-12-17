@@ -61,7 +61,7 @@ export function restoredMessage(result: Restored, text: LocalizedText): string {
 function refreshAfterTrashChange(session: ProjectSessionContext): void {
   announceTrashChanged(session)
   void settled(useDraftStore.getState().loadAllDrafts(session.projectPath, session))
-  globalEventBus.emit('REFRESH_RESOURCE', { resources: ['drafts', 'fileTree', 'blueprints'], projectPath: session.projectPath, projectSession: session })
+  globalEventBus.emit('REFRESH_RESOURCE', { resources: ['drafts', 'fileTree', 'blueprints', 'characterCards'], projectPath: session.projectPath, projectSession: session })
 }
 
 function currentSession(): ProjectSessionContext | null {

@@ -4,9 +4,11 @@ import type { PendingFinalizedCharacterStateCandidate, PendingFinalizedCharacter
 import type { CharacterStateTextField } from '../../shared/character-roster'
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
 import { useCharacterStore } from '../../stores/character-store'
+import { stateFieldView } from '../editor/character-state-fields'
 import { currentInterfaceLocale } from '../../stores/locale-store'
 import { appErrorMessage } from '../../i18n/app-errors'
 import { isProjectSessionCurrent } from '../project-session-gate'
+import { survivingState, useCharacterTimeline } from '../stage/characters/use-character-timeline'
 
 const failureText = (cause: unknown) => appErrorMessage(currentInterfaceLocale(), cause)
 
@@ -17,7 +19,9 @@ export const STATE_FIELD_LABELS: Record<CharacterStateTextField, [string, string
 
 export function usePendingStateCandidates(session: ProjectSessionContext) {
   const characters = useCharacterStore(state => state.characters)
+  const currentDerivedFields = useCharacterStore(state => state.currentDerivedFields)
   const rosterLoads = useCharacterStore(state => state.rosterLoads)
+  const rosterRevision = useCharacterStore(state => state.rosterRevision)
   const [summaries, setSummaries] = useState<PendingFinalizedCharacterStateCandidateSummary[]>([])
   const [candidate, setCandidate] = useState<PendingFinalizedCharacterStateCandidate | null>(null)
   const [busy, setBusy] = useState(false)
@@ -37,7 +41,7 @@ export function usePendingStateCandidates(session: ProjectSessionContext) {
   useEffect(() => {
     const timer = window.setTimeout(() => { void loadSummaries() }, 0)
     return () => window.clearTimeout(timer)
-  }, [loadSummaries, rosterLoads])
+  }, [loadSummaries, rosterLoads, rosterRevision])
 
   async function read(summary: PendingFinalizedCharacterStateCandidateSummary) {
     setBusy(true); setError(''); setCandidate(null)
@@ -76,6 +80,10 @@ export function usePendingStateCandidates(session: ProjectSessionContext) {
     }
   }
 
-  const current = candidate && characters.find(character => character.characterId === candidate.characterId)?.currentState?.[candidate.field]
-  return { summaries, candidate, current, busy, error, read, decide, reload: loadSummaries }
+  const open = candidate && (busy || summaries.some(summary => summary.candidateKey === candidate.candidateKey)) ? candidate : null
+  const { timeline } = useCharacterTimeline(open?.characterId, open !== null)
+  const card = open && characters.find(character => character.characterId === open.characterId)
+  const view = card && stateFieldView(card, open.field, currentDerivedFields, survivingState(timeline, open.field))
+  const current = view && (view.value || view.history)
+  return { summaries, candidate: open, current, busy, error, read, decide, reload: loadSummaries }
 }

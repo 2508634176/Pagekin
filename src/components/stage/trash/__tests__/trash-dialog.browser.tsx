@@ -170,6 +170,18 @@ describe('回收站对话框（#564）', () => {
     await expect.element(dialog()).toHaveAccessibleName('回收站（2）')
   })
 
+  it('恢复以后角色名单跟着重读：这一章整理出的状态又算数了', async () => {
+    const refreshed = vi.fn()
+    const off = globalEventBus.on('REFRESH_RESOURCE', refreshed)
+    try {
+      await render()
+      await expect.element(dialog()).toHaveAccessibleName('回收站（3）')
+      await act(async () => item('第 3 章').querySelector('button')!.click())
+      await vi.waitFor(() => expect(refreshed).toHaveBeenCalled())
+    } finally { off() }
+    expect(refreshed.mock.calls[0]?.[0].resources).toContain('characterCards')
+  })
+
   it('恢复被拒（批次没写完）：写明正文还在、为什么不能放回、去哪里结束批量，不露错误码', async () => {
     restoreResult = { success: false, failure: { code: 'CHAPTER_RESTORE_BATCH_UNFINISHED' } }
     await render()

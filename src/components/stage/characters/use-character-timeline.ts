@@ -1,7 +1,8 @@
 import { ignoreFailure } from '../../../shared/ignore-failure'
 import { useEffect, useState } from 'react'
 import type { LocalizedText } from '../../../i18n/core'
-import { characterTimeline, type CharacterContinuityView, type CharacterTimelineChapter, type StateChapterRange } from '../../../shared/character-continuity'
+import { characterTimeline, survivingAuthoredStates, type CharacterContinuityView, type CharacterStateNode, type CharacterTimelineChapter, type StateChapterRange } from '../../../shared/character-continuity'
+import type { CharacterStateTextField } from '../../../shared/character-roster'
 import type { FinalizedRelationLine } from '../../../shared/finalized-continuity'
 import { ipc } from '../../../services/ipc-client'
 import { useCharacterStore } from '../../../stores/character-store'
@@ -12,7 +13,7 @@ export type CharacterTimelineView =
   | { status: 'loading' }
   | { status: 'failed' }
   | { status: 'ready'; chapters: CharacterTimelineChapter[]; changeCount: number; chapterRange: StateChapterRange
-    relations: FinalizedRelationLine[]; unfinalizedChapters: number[]; hasFinalizedRecord: boolean }
+    relations: FinalizedRelationLine[]; unfinalizedChapters: number[]; hasFinalizedRecord: boolean; survivingStates: CharacterStateNode[] }
 
 export function useCharacterTimeline(characterId: string | undefined, enabled: boolean): { timeline: CharacterTimelineView; reload: () => void } {
   const rosterRevision = useCharacterStore(state => state.rosterRevision)
@@ -38,8 +39,13 @@ function timelineView(loaded: { characterId: string; timeline: CharacterContinui
   if (!loaded.timeline) return { status: 'failed' }
   const { nodes, chapterRange, relations, unfinalizedChapters } = loaded.timeline
   const chapters = characterTimeline(nodes)
-  return { status: 'ready', chapters, changeCount: chapters.reduce((sum, group) => sum + group.changes.length, 0), chapterRange, relations, unfinalizedChapters,
+  const survivingStates = survivingAuthoredStates(nodes)
+  return { status: 'ready', chapters, changeCount: chapters.reduce((sum, group) => sum + group.changes.length, 0), chapterRange, relations, unfinalizedChapters, survivingStates,
     hasFinalizedRecord: nodes.some(node => 'source' in node.provenance && !!node.provenance.source) }
+}
+
+export function survivingState(timeline: CharacterTimelineView, field: CharacterStateTextField): CharacterStateNode | undefined {
+  return timeline.status === 'ready' ? timeline.survivingStates.find(node => node.aspect === field) : undefined
 }
 
 export function unfinalizedNote(timeline: CharacterTimelineView, text: LocalizedText): string | null {
