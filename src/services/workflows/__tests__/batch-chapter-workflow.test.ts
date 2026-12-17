@@ -10,12 +10,13 @@ import {
   type BatchChapterWorkflowParams,
 } from '../batch-chapter-workflow'
 import { createBatchRecoveryWorkflow } from '../draft-recovery-workflow'
-import { useLocaleStore } from '../../../stores/locale-store'
+import { currentInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
 import { useProjectStore } from '../../../stores/project-store'
 import { useEditorStore } from '../../../stores/editor-store'
 import { useLLMStore } from '../../../stores/llm-store'
 import { useWorkflowStore, type WorkflowContext } from '../../../stores/workflow-store'
 import type { GenerationBatchProgress, BeginGenerationBatchRequest } from '../../../shared/generation-owner-contract'
+import { authorError } from '../../../i18n/app-errors'
 import { shownFailure } from '../../../stores/__tests__/run-failure-expect'
 
 const doubles = vi.hoisted(() => ({
@@ -98,6 +99,8 @@ vi.mock('../commands/finalize-chapter.command', () => ({
     execute = async (params: unknown) => {
       await doubles.repairPostProcess(params)
       const batch = doubles.batch!
+      const pending = batch.completedChapters.find(item => item.characterStatePending)
+      if (pending) return void delete pending.characterStatePending
       const item = batch.completedChapters.find(item => item.chapterNumber === batch.nextChapterNumber)!
       item.finalizationId = item.pendingFinalizationId
       item.pendingFinalizationId = undefined
@@ -655,6 +658,79 @@ describe('恢复中断的批量运行', () => {
     await useWorkflowStore.getState().startWorkflow(await createBatchRecoveryWorkflow(projectSession(), '中断批次'))
 
     expect(useWorkflowStore.getState().history[0]).toMatchObject({ uiLocale: 'en-US', title: 'Batch review drafts · Chapters 1–2' })
+  })
+
+  describe('上一章的角色状态没更新成（#1356）', () => {
+    const root = { projectId: 'test-project', epoch: 'lease-test-project', rootActionId: '原预算根', runId: '中断批次' }
+    const contentHash = createHash('sha256').update('generated draft').digest('hex')
+    beforeEach(() => {
+      doubles.repairParams.length = 0
+      doubles.batch = { batchId: '中断批次', modelId: '甲', models: { drafting: '甲', finalization: '甲' }, mode: 'auto_finalize', range: { startChapter: 1, endChapter: 3 }, targetUnits: 3000,
+        rootHandle: root, authorInputs: [], nextChapterNumber: 3, completedChapters: [1, 2].map(chapterNumber => ({ chapterNumber, draftId: 100 + chapterNumber, version: 1,
+          contentHash, sourceRunHandle: root, finalizationId: `定稿${chapterNumber}`, postProcessComplete: true, ...(chapterNumber === 2 ? { characterStatePending: true as const } : {}) })) }
+    })
+    const resume = async () => {
+      await useWorkflowStore.getState().startWorkflow(await createBatchRecoveryWorkflow(projectSession(), '中断批次'))
+      return useWorkflowStore.getState().history[0]
+    }
+
+    it('先在原来的批次根下补上一章，再写下一章', async () => {
+      const order: string[] = []
+      doubles.repairPostProcess.mockImplementation(async ({ context }: { context: WorkflowContext }) => {
+        expect(context).toMatchObject({ mainGenerationRootHandle: root, data: { generationBatchId: '中断批次' } })
+        order.push('补')
+      })
+      const draft = doubles.generateDraftExecute.getMockImplementation()!
+      doubles.generateDraftExecute.mockImplementation(async params => { order.push('写'); return draft(params) })
+      expect((await resume()).status).toBe('completed')
+      expect(order).toEqual(['补', '写'])
+      expect(doubles.repairParams).toEqual([expect.objectContaining({ chapterNumber: 2, draftId: 102, onlyFailed: true, retryInvalidResult: true, stopOnFailure: true,
+        finalizedSource: { draftId: 102, chapterNumber: 2, finalizationId: '定稿2', contentHash } })])
+      expect(doubles.generateDraftChapterInfos.map(item => item.chapterNumber)).toEqual([3])
+    })
+
+    it('补不成就停在上一章，说的是同一句，不写下一章', async () => {
+      doubles.repairPostProcess.mockRejectedValue(authorError(currentInterfaceLocale(), { note: note('后处理步骤失败：角色状态更新', 'Post-processing step failed', '後処理に失敗しました') }))
+      const run = await resume()
+      expect(run).toMatchObject({ status: 'failed', steps: [{ status: 'completed' }, { status: 'failed' }, { status: 'pending' }] })
+      expect(shownFailure(run, 'zh-CN')).toBe('后处理步骤失败：角色状态更新')
+      expect(doubles.generateDraftExecute).not.toHaveBeenCalled()
+    })
+
+    it('上一章的蓝图已经删掉：照样先补', async () => {
+      doubles.invokeWithProjectSession.mockImplementation(async (_session, channel, chapterNumber) => {
+        if (channel === 'db:blueprint-get') return chapterNumber === 2 ? null : { chapterNumber, title: '第三章' }
+        if (channel === 'db:draft-get-latest') return null
+        throw new Error(`Unexpected IPC: ${channel}`)
+      })
+      expect((await resume()).status).toBe('completed')
+      expect(doubles.repairParams).toEqual([expect.objectContaining({ chapterNumber: 2, chapterTitle: '', chapterEntities: [] })])
+    })
+
+    it.each([
+      ['角色没更新成，批次已经写完：记下结果，失败卡能给出去处', 'character_cards', { chapterNumber: 3, steps: { character_cards: { ok: false, error: 'FINALIZATION_GENERATION_CONTENT_FILTERED' } } }],
+      ['要点没做成，批次还能继续：不记', 'chapter_notes', undefined],
+    ])('停在末章。%s', async (_name, failedKey, outcome) => {
+      delete doubles.batch!.completedChapters[1].characterStatePending
+      doubles.finalizeChapterExecute.mockRejectedValue(new Error('后处理步骤失败'))
+      const read = doubles.invokeWithProjectSession.getMockImplementation()!
+      doubles.invokeWithProjectSession.mockImplementation(async (session, channel, ...args) => {
+        if (channel === 'db:post-process-get-latest-run') return args[1] === '3' ? { id: '后处理3', allCriticalPassed: failedKey === 'character_cards', sourceLabel: '', createdAt: '', updatedAt: '' } : null
+        if (channel === 'db:post-process-get-steps') return ['kb_import', 'chapter_notes', 'character_cards'].map(stepKey => ({ stepKey, label: stepKey, critical: stepKey !== 'character_cards',
+          ok: stepKey !== failedKey, errorMsg: stepKey === failedKey ? 'FINALIZATION_GENERATION_CONTENT_FILTERED' : '' }))
+        return read(session, channel, ...args)
+      })
+      const run = await resume()
+      expect(run.status).toBe('failed')
+      if (outcome) expect(run.finalizeOutcome).toMatchObject(outcome)
+      else expect(run.finalizeOutcome).toBeUndefined()
+    })
+
+    it('没有要补的就不动已写完的章', async () => {
+      delete doubles.batch!.completedChapters[1].characterStatePending
+      expect((await resume()).status).toBe('completed')
+      expect(doubles.repairParams).toEqual([])
+    })
   })
 
   describe('定稿后处理换模型（#1356）', () => {
