@@ -14,7 +14,7 @@ import type { ReviewMeta } from '../../../../electron/repositories/review-reposi
 import { ipc } from '../../../services/ipc-client'
 import type { ReviewCycleProjection } from '../../../shared/review-cycle'
 import { confirmationSourceReviewId, parseHumanConfirmedReviewSnapshot } from '../../../shared/human-confirmed-review'
-import CodeMirrorEditor, { type AnnotationRevision } from '../../editor/CodeMirrorEditor'
+import CodeMirrorEditor, { type AnnotationRevision, type ProseLocator } from '../../editor/CodeMirrorEditor'
 import { reviewSession } from '../../editor/review-checklist'
 import { useDraftActions } from '../../editor/use-draft-actions'
 import { sameProjectSessionContext } from '../../../shared/project-session-context'
@@ -125,6 +125,7 @@ function DraftChapter({ tab, filePath, projectKey }: { tab: EditorTab; filePath:
 
   const [annotationRevision, setAnnotationRevision] = useState<AnnotationRevision | null>(null)
   const covered = draft.mergeData !== null || annotationRevision?.phase === 'review'
+  const proseRef = useRef<ProseLocator>(null)
   const [switching, setSwitching] = useState(false)
   const whileSwitching = useCallback(async (run: () => Promise<void>) => {
     setSwitching(true)
@@ -186,6 +187,7 @@ function DraftChapter({ tab, filePath, projectKey }: { tab: EditorTab; filePath:
               review={latest ? { report: latest.content, reviewId: latest.id, snapshot: review.snapshot, cycle: latest.cycle } : null}
               focus={focus}
               annotation={annotationRevision}
+              onLocateQuote={covered ? undefined : (passage, line) => proseRef.current?.locate(passage, line) ?? false}
               switching={switching}
               whileSwitching={whileSwitching}
             />
@@ -201,6 +203,7 @@ function DraftChapter({ tab, filePath, projectKey }: { tab: EditorTab; filePath:
           {!draft.mergeData && (
             <div className="stage-ch-prose" data-readonly={!editable || undefined}>
               <CodeMirrorEditor
+                ref={proseRef}
                 mode="prose"
                 fitContent
                 stickyTopInset={stickyActionsHeight}

@@ -677,12 +677,46 @@
 }
 
 .stage-ch-issue-quote {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  margin: 6px 0 0 24px;
   padding-left: 10px;
   border-left: 2px solid var(--rule-strong);
   font-family: var(--font-prose);
   line-height: 1.7;
   color: var(--ink-3);
   quotes: none;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.stage-ch-issue-jump {
+  margin-left: -6px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.stage-ch-issue-jump > svg {
+  display: inline;
+  margin-left: 6px;
+  vertical-align: -1px;
+}
+
+.stage-ch-issue-jump:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+
+.stage-ch-issue-jump:active {
+  background: var(--wash-strong);
 }
 
 .stage-ch-issue-meta {
