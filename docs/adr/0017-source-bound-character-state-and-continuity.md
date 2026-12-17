@@ -81,7 +81,7 @@
 
 ### `src/shared/character-death-state.ts`
 
-- `isDeathState`：认首句整句就是死亡，或本人伤病之后一个分句整句是「死因加死」的写法，可以带本人名字；拿不准的都不算。真实值语料在 `src/shared/__tests__/fixtures/physical-state-values.json`。
+- `isDeathState`：认首句整句就是死亡，或本人伤病之后一个分句整句是「死因加死」的写法，可以带本人名字；拿不准的都不算。死亡提醒和定稿整理都用它：作者写明已死后，定稿整理出的不算死的值只给建议，算死的值照常写入，所以认法放宽也改了这两种的分界。真实值语料在 `src/shared/__tests__/fixtures/physical-state-values.json`。
 - `isAliveState`：只认写明活着、醒来或复活的小句，带否定的不算；整个值里又写到死亡的（「假死」除外）不算。原值语料在 `src/shared/__tests__/fixtures/after-death-states.json`。
 
 ### `src/shared/blueprint-character-states.ts`
