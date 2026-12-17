@@ -193,6 +193,41 @@ export const I1212_SCENARIOS = {
     return { visited }
   } },
 
+  'i1212-buttons': { model: false, setup: seed, run: async ({ page, shoot }) => {
+    await open(page)
+    const opensFrom = async button => {
+      await button.focus()
+      assert.equal(await button.evaluate(element => element === document.activeElement), true)
+      await openFind(page)
+      await settle(page)
+      assert.equal(await focusedField(page), 'search')
+    }
+    await line(page, FIRST).click({ clickCount: 3 })
+    await opensFrom(bubble(page).getByRole('button', { name: '润色' }))
+    await shoot('i1212-from-bubble')
+    await tool(page, 'close').click()
+    await annotate(page, '昨夜林岚没有听错', '语气再冷一些')
+    await opensFrom(page.getByRole('button', { name: '定位批注 1' }))
+    await shoot('i1212-from-annotation')
+  } },
+
+  'i1212-unreplaceable': { model: false, setup: seed, run: async ({ page, shoot }) => {
+    await open(page)
+    await line(page, FIRST).click()
+    await page.keyboard.press('End')
+    await page.keyboard.insertText('「が」')
+    await openFind(page)
+    await find(page, 'か', 'き')
+    assert.equal(await status(page), '共 1 处')
+    await tool(page, 'replace').click()
+    await settle(page)
+    const replaced = await status(page)
+    await shoot('i1212-unreplaceable')
+    assert.equal(replaced, '已替换 0 处')
+    assert.ok((await body(page)).includes('「が」'))
+    return { replaced }
+  } },
+
   'i1212-architecture': { model: false, setup: seed, run: async ({ page, shoot }) => {
     await page.setViewportSize({ width: 1280, height: 900 })
     await arch.open(page)

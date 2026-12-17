@@ -1,4 +1,4 @@
-import { getSearchQuery, replaceAll, type SearchQuery } from '@codemirror/search'
+import { getSearchQuery, replaceAll, replaceNext, type SearchQuery } from '@codemirror/search'
 import type { EditorState } from '@codemirror/state'
 import type { EditorView, Panel, ViewUpdate } from '@codemirror/view'
 
@@ -55,6 +55,13 @@ export class FindPanelHandle implements Panel {
     else if (docChanged || searchChanged || selectionSet) replaced = null
     if (docChanged || searchChanged) this.matches = matchesOf(query, state)
     this.publish(this.read(state, query, replaced))
+  }
+
+  replaceNext() {
+    const { doc } = this.view.state
+    const stuck = this.matches.length > 0 && !this.matches.some(match => match.precise)
+    replaceNext(this.view)
+    if (stuck && this.view.state.doc === doc) this.publish({ ...this.state, replaced: 0 })
   }
 
   replaceAll() {
