@@ -496,7 +496,7 @@ describe('运行侧页', () => {
   })
 
   describe('批次停在定稿后处理（#1356）', () => {
-    const CHANGE_FIRST = '内容被模型服务拦截。请给「定稿后处理」换模型再重试。'
+    const CHANGE_FIRST = '内容被模型服务拦截。请给「定稿后处理」换模型再继续。'
     const stopped = (cause: string) => [{ batchId: '批次', modelId: '甲', models: { drafting: '甲', finalization: '甲' }, mode: 'auto_finalize', targetUnits: 900,
       range: { startChapter: 3, endChapter: 5 }, completedChapters: [{ chapterNumber: 3 }], nextChapterNumber: 3, sourceCurrent: true,
       stalled: { stage: 'finalization', chapterNumber: 3, modelId: '甲', cause },

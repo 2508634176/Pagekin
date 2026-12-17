@@ -14,7 +14,7 @@ const YI = { ...FAKE_MODEL, id: 'i1356-yi', name: '模型乙', modelName: 'gpt-4
 const NAME = { [JIA.modelName]: '甲', [YI.modelName]: '乙' }
 const CONTINUE = '继续此批次'
 const SWITCH = `改用「${YI.name}」继续`
-const CHANGE_FIRST = '内容被模型服务拦截。请给「定稿后处理」换模型再重试。'
+const CHANGE_FIRST = '内容被模型服务拦截。请给「定稿后处理」换模型再继续。'
 const PASSAGES = [
   '林岚沿着旧港的石阶往下走，潮水刚退，青石上留着一层薄盐。她把父亲的地图摊在膝头，对照灯塔的位置一格一格数过去。守塔人在塔下朝她招手，却没有说话，只把一串生锈的钥匙放在栏杆上，转身回了屋。她拾起钥匙，数了数，一共七把，最小的那把还带着体温。',
   '第二天清早，港务局的档案室刚开门，林岚就把那把最小的钥匙插进了角落的铁柜。柜里没有账册，只有半张沉船的舱单，墨迹被水洇开，船名只剩下最后一个字。管理员端着茶走过来，看了一眼，忽然把门反锁，低声问她这东西是从哪里找到的。她没有回答。',
@@ -174,14 +174,14 @@ export const I1356_SCENARIOS = {
   'i1356-notes-400': blockedThenSwitched('400'),
   'i1356-notes-503': scenario({ kind: '要点', shape: '503' }, async (context, requests) => {
     const { page, shoot } = context
-    requests.take()
+    assert.deepEqual(requests.take(), ['细纲→甲', '正文→甲', '要点→甲'])
     assert.deepEqual(await buttonNames(page), [CONTINUE])
     await assign(page, 'finalization', YI.id)
     await runSheet.openFromPalette(page)
     assert.deepEqual(await buttonNames(page), [CONTINUE, SWITCH])
     await shoot('i1356-503-both')
     await press(page, CONTINUE)
-    assert.ok(requests.take().every(item => item === '要点→甲'), '点「继续此批次」只发给原来的模型')
+    assert.deepEqual(requests.take(), ['要点→甲'])
     await press(page, SWITCH)
     await finishedWithYi(context, requests)
   }),

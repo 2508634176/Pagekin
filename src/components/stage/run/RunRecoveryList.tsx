@@ -1,11 +1,9 @@
-import type { LocalizedText } from '../../../i18n/core'
+import { translate, type LocalizedText } from '../../../i18n/core'
 import { ChevronRight, X } from 'lucide-react'
 import { useId, useRef, useState, type ReactNode } from 'react'
 import { planBatchResume } from '../../../shared/batch-resume-plan'
 import { countDraftUnits } from '../../../shared/draft-units'
-import { FINALIZATION_CONTENT_FILTERED } from '../../../shared/finalization-step-error'
 import { routeStageModel } from '../../../shared/model-stage-routing'
-import { finalizationStepErrorMessage } from '../../../services/workflows/workflow-utils'
 import { useLLMStore } from '../../../stores/llm-store'
 import { activeInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
 import GenerationBudgetDiagnostics from '../../panels/GenerationBudgetDiagnostics'
@@ -157,7 +155,9 @@ function BatchCard({ entry, recovery, text, abandon }: { entry: BatchEntry; reco
     </>}>
       {explained && plan.kind === 'change-model-first' && (
         <p className="run-note" data-tone="danger" role="alert">
-          {finalizationStepErrorMessage(interfaceLocale, plan.cause === 'content-blocked' ? FINALIZATION_CONTENT_FILTERED : new Error('GENERATION_MODEL_REQUIRED'), text)}
+          {plan.cause === 'content-blocked'
+            ? text('内容被模型服务拦截。请给「定稿后处理」换模型再继续。', 'The model service blocked this content. Change the model for After finalizing, then continue.', 'モデルサービスが内容をブロックしました。「定稿後処理」のモデルを変えてから続行してください。')
+            : translate(interfaceLocale, 'error.generationModelMissing')}
         </p>
       )}
     </RecoveryShell>
