@@ -1,3 +1,4 @@
+import type { CharacterStateNode } from '../../shared/character-continuity'
 import type { CharacterStateTextField } from '../../shared/character-roster'
 import { EMPTY_STATE, type CharacterCard, type CharacterCurrentState } from '../../stores/character-store'
 
@@ -16,10 +17,12 @@ export function stateFieldView(
   card: CharacterCard,
   field: CharacterStateTextField,
   currentDerivedFields: Record<string, CharacterStateTextField[]>,
+  surviving?: CharacterStateNode,
 ): { value: string; history: string; source: StateFieldSource } {
   const provenance = card.currentState?.provenance?.[field]
   const historical = provenance?.kind === 'derived' && !currentDerivedFields[card.characterId ?? '']?.includes(field)
   const raw = card.currentState?.[field]?.toString() ?? ''
+  if (historical && surviving) return { value: surviving.value, history: '', source: surviving.provenance.kind === 'derived' ? 'derived' : 'author' }
   return {
     value: historical ? '' : raw,
     history: historical ? raw : '',

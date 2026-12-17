@@ -724,6 +724,66 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     expect(f.column(f.lin, 'physicalState')).toBe(applied ? value : '林岚已死')
   })
 
+  it('作者写「林岚已死」后把人改名：后一章看不出死活的值仍走建议', () => {
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '林岚已死' }))
+    f.save(entries => { entries.find(entry => entry.characterId === f.lin)!.name = '林舟' })
+    finalize(f, 2); finalize(f, 3)
+    expect(f.derive(3, { physicalState: '左肩有伤' })).toMatchObject({ applied: 0, candidates: [{ value: '左肩有伤' }] })
+    finalize(f, 4)
+    expect(f.derive(4, { physicalState: '林舟复活' })).toMatchObject({ applied: 1 })
+  })
+
+  it('作者设「已死」，后一章换个说法写死亡并自动更新：再后面的章照样不能用看不出死活的值或空值盖掉', () => {
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '已死' }))
+    finalize(f, 2); finalize(f, 3)
+    expect(f.derive(3, { physicalState: '已身亡' })).toMatchObject({ applied: 1 })
+    finalize(f, 4)
+    expect(f.derive(4, { physicalState: '左肩有伤' })).toMatchObject({ applied: 0, candidates: [{ value: '左肩有伤' }] })
+    finalize(f, 5)
+    expect(f.derive(5, { physicalState: ' ' })).toMatchObject({ applied: 0, unchanged: 1, candidates: [] })
+    expect(f.column(f.lin, 'physicalState')).toBe('已身亡')
+    finalize(f, 6)
+    expect(f.derive(6, { physicalState: '已复活' })).toMatchObject({ applied: 1 })
+    f.assertFoldMatchesCurrent()
+  })
+
+  it('从没有作者记录的角色：定稿写的死亡照原样被后一章更新', () => {
+    const f = fixture()
+    finalize(f, 1); f.derive(1, { physicalState: '已死' })
+    finalize(f, 2)
+    expect(f.derive(2, { physicalState: '左肩有伤' })).toMatchObject({ applied: 1, candidates: [] })
+    finalize(f, 3); f.derive(3, { physicalState: '已死' })
+    finalize(f, 4)
+    expect(f.derive(4, { physicalState: '' })).toMatchObject({ applied: 1 })
+  })
+
+  it('自动更新之后作者又改回原来那句话：更早的建议不冒出来，没改的栏记录原样', () => {
+    const f = fixture()
+    const provenance = () => JSON.parse(f.db.prepare('SELECT cs_provenance FROM characters WHERE character_id=?').pluck().get(f.lin) as string)
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { location: '作者地点' }))
+    finalize(f, 2); f.derive(2, { location: '北塔' })
+    finalize(f, 3); f.derive(3, { location: '南港', mentalState: '平静' })
+    const { location, mentalState } = provenance()
+    f.save(entries => f.setState(entries, f.lin, { location: '作者地点' }))
+    expect(suggestions(f)).toEqual([])
+    expect(provenance()).toMatchObject({ location: { kind: 'author', revision: location.revision + 1 } })
+    expect(provenance().mentalState).toEqual(mentalState)
+  })
+
+  it.each(['作者改的地点', '作者地点'])('定稿整理途中作者保存过这一栏（最后是「%s」）：这次整理按冲突停下', last => {
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { location: '作者地点' }))
+    finalize(f, 2); finalize(f, 3)
+    const captured = f.context(3)
+    f.save(entries => f.setState(entries, f.lin, { location: '途中改的地点' }))
+    f.save(entries => f.setState(entries, f.lin, { location: last }))
+    expect(() => SummaryRepository.commitFinalizedCharacterStates(captured, parseFinalizedCharacterStateResponse(
+      JSON.stringify({ updates: [{ characterId: f.lin, currentState: { location: '南港' }, evidence }] }), captured), f.db)).toThrow('FINALIZED_CHARACTER_FIELD_CONFLICT')
+    expect(f.column(f.lin, 'location')).toBe(last)
+  })
+
   it('作者的值和定稿说法一样时，仍算作者的', () => {
     const f = fixture()
     finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { location: '北塔' }))

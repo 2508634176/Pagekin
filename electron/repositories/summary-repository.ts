@@ -601,7 +601,6 @@ function adoptRelationCandidate(db: BetterSqlite3.Database, candidate: Finalized
   return { authorLinesBefore: before, authorLinesAfter: authorRelationsOfPair(db, sourceId, targetId).lines }
 }
 
-const hidesDeath = (current: string, next: string, name: string) => isDeathState(current, name) && !isDeathState(next, name) && !isAliveState(next, name)
 
 function stateDecisionPayloadHash(request: FinalizedCharacterStateDecisionRequest): string {
   return sha256(JSON.stringify([request.draftId, request.candidateKey, request.characterId, request.field,
@@ -695,12 +694,13 @@ export class SummaryRepository {
           if (decision === 'already-applied' || decision === 'later-source-owns') { receipt.unchanged++; continue }
           const authorFilled = decision === 'proposal-required' || actual.provenance.kind === 'author'
           const before = chapterStart.find(node => node.aspect === field)
-          const authorBefore = before && before.provenance.kind !== 'derived' ? before.value : ''
+          const authorBefore = before !== undefined && before.provenance.kind !== 'derived'
+          const guardedDeath = field === 'physicalState' && before !== undefined && (authorBefore || authorChapters.length > 0) && isDeathState(before.value, before.subjectName)
           const repeatsAuthor = authorFilled && actual.provenance.kind !== 'derived' && value === actual.value
-          const blanksAuthor = (authorFilled || authorBefore !== '') && !value.trim()
+          const blanksAuthor = (authorFilled || authorBefore || guardedDeath) && !value.trim()
           if (repeatsAuthor || blanksAuthor) { receipt.unchanged++; continue }
-          const hidesAuthorDeath = field === 'physicalState' && hidesDeath(authorBefore, value, captured.displayNameSnapshot)
-          if (decision === 'proposal-required' || hidesAuthorDeath) {
+          const hidesDeath = guardedDeath && !isDeathState(value, captured.displayNameSnapshot) && !isAliveState(value, captured.displayNameSnapshot)
+          if (decision === 'proposal-required' || hidesDeath) {
             receipt.candidates.push({ candidateKey: characterStateCandidateKey(context.source, update.characterId, field, value), source: structuredClone(context.source),
               expectedFieldRevision: actual.revision, expectedFieldValueHash: actual.valueHash,
               characterId: update.characterId, characterName: captured.displayNameSnapshot, displayName: captured.displayNameSnapshot,
