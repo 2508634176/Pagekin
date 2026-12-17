@@ -12,9 +12,17 @@ export interface FinalizationGap {
   retryable: boolean
 }
 
-export function finalizationGap({ status, finalizeOutcome }: { status: string; finalizeOutcome?: FinalizeOutcome }): FinalizationGap | null {
-  if (status !== 'completed' || !finalizeOutcome) return null
-  const { chapterNumber, steps } = finalizeOutcome
+interface FinalizedRun { type: string; status: string; finalizeOutcome?: FinalizeOutcome }
+
+export function finalizationGap({ status, finalizeOutcome }: Omit<FinalizedRun, 'type'>): FinalizationGap | null {
+  return status === 'completed' && finalizeOutcome ? gapOf(finalizeOutcome) : null
+}
+
+export function stoppedBatchGap({ type, status, finalizeOutcome }: FinalizedRun): FinalizationGap | null {
+  return type === 'batch_generate' && status === 'failed' && finalizeOutcome ? gapOf(finalizeOutcome) : null
+}
+
+function gapOf({ chapterNumber, steps }: FinalizeOutcome): FinalizationGap | null {
   const { card, retired } = planFinalizationRetry(steps)
   const unfinished = Object.entries(steps).filter(([key, step]) => !step.ok && !retired.has(key))
     .map(([key, { storedLabel, error }]) => ({ key, storedLabel, error }))

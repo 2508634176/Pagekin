@@ -1,7 +1,7 @@
 import type { LocalizedText } from '../../../i18n/core'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ChevronRight, CircleCheck, CircleDashed, CircleMinus, CircleX, Pause, Play, TriangleAlert } from 'lucide-react'
-import { finalizationGap, finalizationGapAction, finalizationGapLabel, finalizationGapTitle, type FinalizationGap } from '../../../shared/finalization-gap'
+import { finalizationGap, finalizationGapAction, finalizationGapLabel, finalizationGapTitle, stoppedBatchGap, type FinalizationGap } from '../../../shared/finalization-gap'
 import { failureText } from '../../../i18n/app-errors'
 import { formatPromptBudgetFailure, PROMPT_BUDGET_FAILURE_CODE } from '../../../services/generation/prompt-budget-failure'
 import { copyLocale, errorLocaleForRun, localize } from '../../../i18n/core'
@@ -214,7 +214,7 @@ function StepNote({ note, toggleLabel, listLabel, items, text }: {
 }
 
 function StepMaterials({ step, text }: { step: WorkflowStep; text: LocalizedText }) {
-  const { knowledgeUse } = step
+  const knowledgeUse = step.status === 'failed' && step.knowledgeUse?.kind === 'no-material' ? undefined : step.knowledgeUse
   const stopped = step.status === 'cancelled' || step.status === 'failed'
   const materials: UsedMaterial[] = knowledgeUse?.kind === 'used' ? knowledgeUse.materials : []
   return (
@@ -344,13 +344,15 @@ function StepOutput({ content, live, text }: { content: string; live: boolean; t
   )
 }
 
+const openFinalizedChapter = ({ chapterNumber }: FinalizationGap) => navigate({ kind: 'chapter', chapterNumber, postProcess: true })
+
 function FinalizationGapNotice({ gap, text }: { gap: FinalizationGap; text: LocalizedText }) {
   const locale = useLocaleStore(activeInterfaceLocale)
   return (
     <Notice tone="warn" title={finalizationGapTitle(gap, text)}>
       {finalizationGapReasons(gap, locale, text).map(reason => <p key={reason}>{reason}</p>)}
       <div className="run-notice-actions">
-        <Button variant="secondary" size="sm" onClick={() => navigate({ kind: 'chapter', chapterNumber: gap.chapterNumber, postProcess: true })}>
+        <Button variant="secondary" size="sm" onClick={() => openFinalizedChapter(gap)}>
           {finalizationGapAction(gap, text)}
         </Button>
       </div>
@@ -366,6 +368,8 @@ function RunFailureNotice({ run, primary }: { run: WorkflowRun; primary: boolean
   const current = useProjectStore(() => isCurrentSessionRun(run))
   const outline = useResumePlotOutline(run)
   const openConfig = presentation.action === 'open-novel-config' && presentation.actionLabel
+  const gap = stoppedBatchGap(run)
+  const hasActions = openConfig || canResumeOutline || canRestartOutline || gap
   return (
     <Notice tone="danger" title={presentation.heading}>
       <p>{presentation.reason}</p>
@@ -375,7 +379,7 @@ function RunFailureNotice({ run, primary }: { run: WorkflowRun; primary: boolean
         <p>{text('写好的部分已保存，可以接着写。',
           'The finished part is saved. You can continue from there.', '書き終えた部分は保存済みです。続きから書けます。')}</p>
       )}
-      {(openConfig || canResumeOutline || canRestartOutline) && (
+      {hasActions && (
         <div className="run-notice-actions">
           {canResumeOutline && (
             <Button variant={primary ? 'primary' : 'secondary'} size="sm" disabled={!current || outline.resuming} onClick={() => void outline.resume()}>
@@ -392,9 +396,14 @@ function RunFailureNotice({ run, primary }: { run: WorkflowRun; primary: boolean
               {presentation.actionLabel}
             </Button>
           )}
+          {gap && (
+            <Button variant="secondary" size="sm" disabled={!current} onClick={() => openFinalizedChapter(gap)}>
+              {finalizationGapAction(gap, text)}
+            </Button>
+          )}
         </div>
       )}
-      {(openConfig || canResumeOutline || canRestartOutline) && !current && (
+      {hasActions && !current && (
         <p className="run-note">{text('这次运行属于另一次打开的作品，回到那部作品后才能继续。', 'This run belongs to another open session of the book. Switch back to it to continue.', 'この実行は別のセッションに属しています。元の作品に戻って続けてください。')}</p>
       )}
     </Notice>
