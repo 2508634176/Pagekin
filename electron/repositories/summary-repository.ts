@@ -410,11 +410,11 @@ function pendingCharacterStateCandidate(db: BetterSqlite3.Database, row: Charact
     expectedFieldValueHash: current.valueHash } as PendingFinalizedCharacterStateCandidate
 }
 
-function overtakenByLaterChapter(db: BetterSqlite3.Database, candidate: PendingFinalizedCharacterStateCandidate): boolean {
-  const character = db.prepare('SELECT * FROM characters WHERE character_id=?').get(candidate.characterId) as Record<string, unknown>
+function fitsCurrentField(db: BetterSqlite3.Database, candidate: PendingFinalizedCharacterStateCandidate): boolean {
+  const character = db.prepare('SELECT * FROM characters WHERE character_id=? AND retired=0').get(candidate.characterId) as Record<string, unknown> | undefined
+  if (!character) return false
   const current = stateSnapshot(character, candidate.field, { projectId: 'candidate-decision', epoch: 'candidate-decision' })
-  return current.provenance.kind === 'derived'
-    && (current.revision !== candidate.expectedFieldRevision || current.valueHash !== candidate.expectedFieldValueHash)
+  return current.revision === candidate.expectedFieldRevision && current.valueHash === candidate.expectedFieldValueHash
 }
 
 interface AuthorRelationRow { relationshipId: string; relation: string; sourceId: string; sourceName: string; targetId: string; targetName: string }
@@ -731,7 +731,7 @@ export class SummaryRepository {
         const row = readCurrentCharacterStateCandidateRow(database, draftId)
         return parseCharacterStateCandidateStore(row.candidates).pending.flatMap(candidate => {
           const pending = pendingCharacterStateCandidate(database, row, candidate)
-          return pending && !overtakenByLaterChapter(database, pending) ? [{ draftId, candidateKey: pending.candidateKey, finalizationId: pending.source.finalizationId,
+          return pending && fitsCurrentField(database, pending) ? [{ draftId, candidateKey: pending.candidateKey, finalizationId: pending.source.finalizationId,
             characterId: pending.characterId, characterName: pending.characterName, field: pending.field }] : []
         })
       } catch {

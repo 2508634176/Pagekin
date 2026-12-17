@@ -18,6 +18,7 @@ export const STATE_FIELD_LABELS: Record<CharacterStateTextField, [string, string
 export function usePendingStateCandidates(session: ProjectSessionContext) {
   const characters = useCharacterStore(state => state.characters)
   const rosterLoads = useCharacterStore(state => state.rosterLoads)
+  const rosterRevision = useCharacterStore(state => state.rosterRevision)
   const [summaries, setSummaries] = useState<PendingFinalizedCharacterStateCandidateSummary[]>([])
   const [candidate, setCandidate] = useState<PendingFinalizedCharacterStateCandidate | null>(null)
   const [busy, setBusy] = useState(false)
@@ -37,7 +38,7 @@ export function usePendingStateCandidates(session: ProjectSessionContext) {
   useEffect(() => {
     const timer = window.setTimeout(() => { void loadSummaries() }, 0)
     return () => window.clearTimeout(timer)
-  }, [loadSummaries, rosterLoads])
+  }, [loadSummaries, rosterLoads, rosterRevision])
 
   async function read(summary: PendingFinalizedCharacterStateCandidateSummary) {
     setBusy(true); setError(''); setCandidate(null)
