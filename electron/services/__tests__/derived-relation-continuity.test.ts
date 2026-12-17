@@ -602,6 +602,31 @@ describe('定稿后自动记录人物关系变化', () => {
     expect(writeAt(9)).toContain('决裂')
   })
 
+  it('作者第 5 章写的关系，采用第 3 章定稿与它冲突的关系后，第 5 章起不再冒出来', () => {
+    openProject()
+    db().transaction(() => {
+      db().prepare("INSERT OR IGNORE INTO character_identity_approvals VALUES('seed-approval','hash','{}')").run()
+      insertCharacterRelationship(db(), { relationshipId: 'author-line', sourceId: LIN, sourceName: '林岚', targetId: SHEN, targetName: '沈砚',
+        relation: '同盟', provenanceJson: '{"kind":"author"}' }, { operationId: 'seed-approval', action: 'author-edit' }, 5)
+      refreshCharacterIdentityProjection(db())
+    })()
+    const draftId = finalizeNew(3, CHAPTER_EIGHT)
+    commitModelOutput(draftId, { updates: [], relations: [relationChange('决裂', BREAK_UP)] })
+    decide('accept')
+
+    const nodes = readCharacterContinuityNodes(db())
+    const promptAt = (chapter: number) => blueprintCharacterStatesFor(blueprintCharacterStates({ nodes, startChapter: chapter, endChapter: chapter, firstFinalizedChapter: 1,
+      outline: '', batchChapters: 5, language: 'zh-CN' }), [chapter], 'zh-CN')
+    const writeAt = (chapter: number) => JSON.stringify(characterTimelinePromptLines({ nodes, chapter, characterIds: [LIN], currentNames: new Map(), language: 'zh-CN' }))
+    for (const chapter of [4, 5, 6]) {
+      expect(promptAt(chapter)).toContain('决裂')
+      expect(writeAt(chapter)).toContain('决裂')
+      expect(writeAt(chapter), `第${chapter}章`).not.toContain('同盟')
+    }
+    expect(promptAt(5)).not.toMatch(/：同盟/u)
+    expect(promptAt(6)).not.toMatch(/：同盟/u)
+  })
+
   it('保留原设定后不再出现，重跑同一份定稿也不再提示', () => {
     openProject()
     authorRelation('师徒')
