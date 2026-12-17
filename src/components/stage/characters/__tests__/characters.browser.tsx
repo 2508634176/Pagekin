@@ -92,7 +92,7 @@ beforeEach(async () => {
   invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
     if (channel === 'db:character-continuity-timeline') {
       if (timeline instanceof Error) throw timeline
-      return { relations: [], unfinalizedChapters: [], ...timeline }
+      return { relations: [], unfinalizedChapters: [], stateUpdatedChapter: 0, ...timeline }
     }
     if (channel === 'finalized-character:list-relation-candidates') return []
     if (channel === 'character-proposal:list-pending-finalized') return Array.from({ length: pendingDecisions }, (_, index) =>
@@ -798,6 +798,26 @@ describe('角色时间线', () => {
       await act(async () => banner()!.querySelector<HTMLElement>('.cast-suggestion button')!.click())
       await vi.waitFor(() => expect(banner()?.textContent).toContain('当前：作者地点'))
     })
+  })
+
+  it('更新过当前状态的章删掉后，页头退回更早的章，没有就不写；在关系图谱里也一样', async () => {
+    const updated = () => [...host!.querySelectorAll('.cast-profile-sub')].map(line => line.textContent)
+    const person = { ...linzhou, currentState: { location: '旧站', powerLevel: '', physicalState: '', mentalState: '', keyItems: '', recentEvents: '', updatedAtChapter: 9 } }
+    useCharacterStore.setState({ characters: [person, { ...person, characterId: shenyan.characterId, name: shenyan.name }] })
+    timeline = { nodes: [], chapterRange: { next: 10, last: 20 }, stateUpdatedChapter: 9 }
+    await render()
+    await vi.waitFor(() => expect(updated()).toEqual(['第 9 章更新了当前状态']))
+
+    timeline = { nodes: [], chapterRange: { next: 9, last: 20 }, stateUpdatedChapter: 3 }
+    await act(async () => useCharacterStore.setState({ rosterLoads: useCharacterStore.getState().rosterLoads + 1 }))
+    await vi.waitFor(() => expect(updated()).toEqual(['第 3 章更新了当前状态']))
+    await click('关系图谱')
+    await act(async () => useCharacterStore.setState({ selectedId: shenyan.characterId }))
+    await vi.waitFor(() => expect(updated()).toEqual(['第 3 章更新了当前状态']))
+
+    timeline = { nodes: [], chapterRange: { next: 1, last: 20 }, stateUpdatedChapter: 0 }
+    await act(async () => useCharacterStore.setState({ rosterLoads: useCharacterStore.getState().rosterLoads + 1 }))
+    await vi.waitFor(() => expect(updated()).toEqual([]))
   })
 
   it('默认收起成一行摘要，展开后按章倒序，写明字段、值和来历', async () => {

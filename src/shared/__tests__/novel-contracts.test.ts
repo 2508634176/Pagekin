@@ -196,6 +196,14 @@ describe('S01共享契约（纯合成，不是生产持久化资格）', () => {
     const authoredSame = { ...authoredLater, provenance: { kind: 'author' as const, chapterNumber: 3 } }
     expect(decideDerivedPatch(authoredSame, { ...patch, baseProvenance: authoredSame.provenance }, authority)).toBe('proposal-required')
   })
+  it('同一章记着的稿号更大：那一稿还是定稿就拒绝，已经不在就按现在的定稿写入', () => {
+    const { current, patch, authority } = characterCase()
+    const thirdVersion = { ...patch.source, draftId: 2, finalizationId: '第三稿' }
+    const recorded: CharacterFieldSnapshot = { ...current, value: '旧城', provenance: { kind: 'derived', source: thirdVersion }, sourceOrder: { ...authority.order, authoritativeFinalizationRevision: 3 } }
+    const next = { ...patch, baseProvenance: recorded.provenance }
+    expect(decideDerivedPatch(recorded, next, { ...authority, laterOwnerAuthoritative: true })).toBe('source-conflict')
+    expect(decideDerivedPatch(recorded, next, { ...authority, laterOwnerAuthoritative: false })).toBe('apply-derived')
+  })
   it('恢复副本：仅经验证origin的旧epoch可被当前项目不小于其generation的epoch推进', () => {
     const { current, patch } = characterCase()
     const origin = '原项目', project = patch.projectId
