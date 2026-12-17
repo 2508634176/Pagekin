@@ -12,11 +12,25 @@ import {
 import type { WritingLanguage } from './writing-language'
 import { extractSingleCompleteJsonObject } from './character-proposal-parser'
 import { stripDraftThinkingTags } from './draft-visible-text'
+import { createQuoteLocator } from './quote-locator'
 
 const REVIEW_SUMMARY_MAX_CHARACTERS = 120
 const REVIEW_DESCRIPTION_MAX_CHARACTERS = 200
 const REVIEW_QUOTE_MAX_CHARACTERS = 160
-export type ReviewReportVersion = 1 | 2
+export type ReviewReportVersion = 1 | 2 | 3
+export const CURRENT_REVIEW_REPORT_VERSION = 3 satisfies ReviewReportVersion
+
+export interface StoredReviewReportRule { reportVersion?: 2 | 3; previousChapterItems?: number[] }
+
+export function readReviewReportRule(stored: Readonly<Record<string, unknown>>, recheck: boolean): StoredReviewReportRule | null {
+  const { kind, reportVersion, previousChapterItems } = stored
+  if ((reportVersion !== undefined && kind !== 'review') || (previousChapterItems !== undefined && recheck)) return null
+  if (reportVersion !== undefined && reportVersion !== 2 && reportVersion !== 3) return null
+  if (previousChapterItems === undefined) return reportVersion === undefined ? {} : { reportVersion }
+  if (reportVersion !== 3 || !Array.isArray(previousChapterItems) || previousChapterItems.length === 0
+    || previousChapterItems.some((item, index) => !Number.isSafeInteger(item) || item < 0 || index > 0 && item <= previousChapterItems[index - 1])) return null
+  return { reportVersion, previousChapterItems }
+}
 
 interface ReviewResultItem extends Record<string, unknown> {
   category: string
@@ -77,8 +91,8 @@ function isReviewResult(value: unknown): value is ReviewResult {
     ))
 }
 
-export function parseReviewGenerationResult(content: string, reportVersion: ReviewReportVersion = 2): ReviewResult {
-  if (reportVersion !== 1 && reportVersion !== 2) throw new Error('invalid review contract')
+export function parseReviewGenerationResult(content: string, reportVersion: ReviewReportVersion = CURRENT_REVIEW_REPORT_VERSION): ReviewResult {
+  if (![1, 2, 3].includes(reportVersion)) throw new Error('invalid review contract')
   const trimmed = stripDraftThinkingTags(content)
   const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/iu.exec(trimmed)
   let parsed: unknown
@@ -104,6 +118,15 @@ export function parseReviewGenerationResult(content: string, reportVersion: Revi
   return bounded
 }
 
+export function findPreviousChapterItems(content: string, sourceContent: string, previousChapters: readonly string[]): number[] {
+  const current = createQuoteLocator(sourceContent), previous = previousChapters.map(text => createQuoteLocator(text))
+  return parseReviewGenerationResult(content).items.flatMap((item, index) => {
+    const lines = (item.quote ?? '').split('\n').filter(line => line.trim())
+    return item.severity !== 'pass' && lines.length > 0 && !current.includes(item.quote!) && lines.every(line => !current.includes(line) && previous.some(text => text.includes(line)))
+      ? [index] : []
+  })
+}
+
 export function buildReviewGenerationReport(input: {
   content: string
   sourceContent: string
@@ -112,6 +135,7 @@ export function buildReviewGenerationReport(input: {
   uiLocale: Locale
   preflightFindings: readonly ConsistencyFinding[]
   reportVersion?: ReviewReportVersion
+  previousChapterItems?: readonly number[]
 }): ReviewLike & { items: Array<Record<string, unknown>> } {
   const parsedResult: ReviewLike = parseReviewGenerationResult(input.content, input.reportVersion)
   const goalReview = normalizeChapterGoalReview(
@@ -119,10 +143,14 @@ export function buildReviewGenerationReport(input: {
     input.frozenGoals,
     input.sourceContent,
     input.writingLanguage,
+    (input.reportVersion ?? CURRENT_REVIEW_REPORT_VERSION) >= 3 ? 'lenient' : 'verbatim',
   )
   delete parsedResult.goalReviews
   parsedResult.goalReview = goalReview
-  parsedResult.items = [...(parsedResult.items ?? []), ...chapterGoalReviewItems(goalReview, input.writingLanguage)]
+  const fromPreviousChapter = new Set(input.previousChapterItems)
+  parsedResult.items = [...(parsedResult.items ?? []).map((item, index) => fromPreviousChapter.has(index)
+    ? { ...item, severity: 'pass', sourceChapter: input.frozenGoals.chapterNumber - 1 } : item),
+  ...chapterGoalReviewItems(goalReview, input.writingLanguage)]
   if (parsedResult.items.some(item => item.severity === 'unknown')) {
     parsedResult.summary = input.uiLocale === 'en-US'
       ? 'The review contains unresolved items and is not an overall pass.'
@@ -131,6 +159,11 @@ export function buildReviewGenerationReport(input: {
     parsedResult.summary = input.uiLocale === 'en-US'
       ? 'Some chapter goals are unmet; check their evidence.'
       : '本章存在尚未完成的目标，请核对逐项证据。'
+  } else if (fromPreviousChapter.size > 0 && parsedResult.items.every(item => item.severity === 'pass')) {
+    const reminded = input.preflightFindings.length > 0
+    parsedResult.summary = input.uiLocale === 'en-US'
+      ? `${reminded ? 'Check the consistency warnings.' : 'Nothing to change.'} Notes quoting the previous chapter are folded.`
+      : `${reminded ? '有一致性提醒要核对。' : '没有要改的问题。'}引自上一章的意见已折叠。`
   }
   return mergeConsistencyFindingsIntoReview(parsedResult, input.preflightFindings, input.uiLocale)
 }

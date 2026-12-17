@@ -1748,7 +1748,7 @@ test('isolated production commands persist the selected phase operations', async
       assert.deepEqual(usage.reviewRevisionEffect, provenance.effect, 'SAVED_NATIVE_APPROVAL_EFFECT_DRIFT')
       assert.equal(usage.reviewRevisionEffect.id, approval.reviewId, 'SAVED_NATIVE_APPROVAL_EFFECT_MISMATCH')
       const selection = aiReviewFinalManuscriptSelection({ rawContent: raw.text, savedContent: stored.content,
-        context: frozenReviewContext(JSON.parse(row.binding_json).sourceManifest) })
+        context: frozenReviewContext(JSON.parse(row.binding_json).sourceManifest), effect: usage.reviewRevisionEffect })
       const report = JSON.parse(stored.content)
       const indexes = approval.findingIds.map(id => {
         const finding = cycle.findings.find(item => item.findingId === id)
@@ -2099,7 +2099,7 @@ test('isolated production commands persist the selected phase operations', async
             assert.deepEqual(usage.reviewRevisionEffect.artifact, { artifactId: raw.artifactId, revision: raw.revision, textHash: raw.textHash })
             assert.equal(physical?.visibleTextHash, sha(raw.text), 'AI_REVIEW_RAW_PHYSICAL_MISMATCH')
             assert.equal(sha(fs.readFileSync(physical.outputPath, 'utf8')), sha(raw.text), 'AI_REVIEW_RAW_OUTPUT_MISMATCH')
-            const selection = aiReviewFinalManuscriptSelection({ rawContent: raw.text, savedContent: stored.content, context })
+            const selection = aiReviewFinalManuscriptSelection({ rawContent: raw.text, savedContent: stored.content, context, effect: usage.reviewRevisionEffect })
             if (r3Run) {
               const ordinary = reviewedDraftSelection(JSON.parse(stored.content))
               assert.deepEqual(selection.selected, ordinary.selected, 'R3_NATIVE_AI_SELECTION_DRIFT')
