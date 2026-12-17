@@ -3,7 +3,6 @@ const DEATH_CLAUSE = /^(?:现?已经?)?(?:死亡|死去|死了|死|身亡|去世
 const DEATH_BY_CAUSE = /^(?:已经?)?(?:当场|夜里|当夜|昨夜|深夜|半夜|当晚|凌晨|清晨)?(?:失血|伤重|毒发|坠崖|溺水)?(?:气绝)?(?:身亡|离世|去世|气绝|溺亡)$/u
 const OWN_INJURY = /^(?:[左右]?(?:肋|胸|腹|肩|臂|腿)|心口|后心|后背|肺|喉|颈|口鼻|嘴角|指尖|七窍|伤口|中(?:毒|刀|箭|剑|枪)|身中|(?:[一两三]杯)?毒酒|高烧|[刀剑箭枪]透|透背|(?:身受)?重伤$|病重(?:不治)?$|毒发$|失血过多$|流血不止$)/u
 const OTHER_PERSON = /[着抱护扶替为见闻睹与和同把给让叫他她的]/u
-const NOT_DOUBT = /不治|未退|不退|不止/gu
 const UNCERTAIN = /[活生醒救假装诈疑误替似未没不非待但却?？]|传闻|据说|据传|谣传|\b(?:not|but|alive|reviv\w*|resurrect\w*|revers\w*|fak\w*|feign\w*|presum\w*|believ\w*|return\w*)\b/iu
 
 function withoutOwnName(value: string, ownName: string): string {
@@ -13,7 +12,7 @@ function withoutOwnName(value: string, ownName: string): string {
 
 export function isDeathState(value: string, ownName = ''): boolean {
   const own = withoutOwnName(value, ownName)
-  if (UNCERTAIN.test(own.replace(NOT_DOUBT, ''))) return false
+  if (UNCERTAIN.test(own.replace(/不治|未退|不退|不止/gu, ''))) return false
   const clauses = own.split(CLAUSE_BREAK).map(clause => clause.trim())
   if (DEATH_CLAUSE.test(clauses[0])) return true
   const death = clauses.findIndex(clause => DEATH_BY_CAUSE.test(clause))

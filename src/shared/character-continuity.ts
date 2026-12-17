@@ -69,7 +69,7 @@ export function knownBeforeWriting(nodes: readonly ContinuityNode[], chapter: nu
     && adopted.seq > node.seq && node.effectiveChapter > source && node.effectiveChapter <= adopted.effectiveChapter)
   return nodes.flatMap(node => {
     const source = sources.get(node)
-    if (source !== undefined && source >= chapter || overridden(node)) return []
+    if ((source !== undefined && source >= chapter) || overridden(node)) return []
     return source !== undefined && deferred.has(node) ? [{ ...node, effectiveChapter: source }] : [node]
   })
 }

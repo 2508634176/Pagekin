@@ -122,6 +122,7 @@ export const I1346_SCENARIOS = {
     await blueprint.generateRange(page, 4, 5)
     await runSheet.waitForRunDone(page)
     const prompt = fake.chats.find(chat => chat.kind === 'directory-blueprints').messages.at(-1).content
+    assert.ok(prompt.includes(HEADING), '蓝图请求带上了定稿后的人物状态')
     const section = prompt.slice(prompt.indexOf(HEADING))
     assert.ok(section.includes('- 守塔人：身体状态（第3章定稿）：左肋中刀，失血身亡'), section)
     await closeRuns(page)
