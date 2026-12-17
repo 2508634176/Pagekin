@@ -5,6 +5,7 @@ import { trackOpenedSession, uiSession } from './opened-session.mjs'
 import * as arch from './pages/architecture.mjs'
 import * as blueprint from './pages/blueprint.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
+import { runsStarted, untilRunEnds } from './real-scenarios.mjs'
 import { seedStageSample } from './scenarios.mjs'
 
 const GUIDANCE = '每章只写一个场景，章末必须落在钟声上。'
@@ -59,8 +60,10 @@ export const I1364_SCENARIOS = {
     assert.deepEqual([...new Set(chaptersOf(second))], [3, 4])
     assert.ok(second.every(prompt => prompt.includes(GUIDANCE)), '接着生成的请求也都带着那段指导')
 
+    const runs = await runsStarted(page)
     await recoveryDraft(page).getByRole('button', { name: CONTINUE }).click()
-    await recoveryDraft(page).getByText('第 4 章两次没写好', { exact: false }).waitFor({ timeout: 30_000 })
+    await untilRunEnds(page, runs, '同一份恢复稿再点一次')
+    await untilStoppedAt(page, 4)
     assert.equal(outlinePrompts(fake).length, first.length + second.length, '同一份恢复稿再点一次认得是同一次，不重发请求')
 
     fake.replyReview(null)
