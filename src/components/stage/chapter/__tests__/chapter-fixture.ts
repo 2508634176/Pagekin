@@ -230,13 +230,17 @@ export function createChapterBackend() {
   }
   function setCycle(draftId: number, revisionStatus: ReviewCycleProjection['revisionStatus']) {
     const review = state.reviews.find(candidate => candidate.baseDraftId === draftId && state.cycles.has(candidate.id))
-    if (review) state.cycles.set(review.id, { ...state.cycles.get(review.id)!, revisionStatus })
+    if (review) state.cycles.set(review.id, { ...state.cycles.get(review.id)!, revisionStatus, ...(revisionStatus === 'merge-committed' ? { followUp: 'none' as const } : {}) })
   }
   const addReview = (draft: Draft, content = AI_REVIEW): Review => {
     const review: Review = { id: ++state.nextId, baseDraftId: draft.id, reviewIndex: state.reviews.filter(candidate => candidate.baseDraftId === draft.id).length + 1, content, source: { ...draft }, createdAt: now() }
     state.reviews.push(review)
     state.cycles.set(review.id, { cycleId: `cycle-${review.id}`, reviewId: review.id, revisionStatus: 'not-generated', recheckCount: 0, findings: [] })
     return review
+  }
+  const addFollowUp = (draft: Draft, review: Review, content: string): Review => {
+    state.cycles.set(review.id, { ...state.cycles.get(review.id)!, followUp: 'done' })
+    return addReview(draft, content)
   }
   const addRecheck = (draft: Draft, review: Review, statuses: ReviewFindingStatus[]): Review => {
     state.cycles.set(review.id, { ...state.cycles.get(review.id)!, revisionStatus: 'merge-committed', recheckCount: 1, recheckDisposition: 'completed',
@@ -258,7 +262,7 @@ export function createChapterBackend() {
   }
   const writes = (channel: string) => state.calls.filter(call => call.channel === channel).map(call => call.args)
 
-  return { state, invoke, install, addDraft, addReview, addRecheck, addRevision, writes }
+  return { state, invoke, install, addDraft, addReview, addFollowUp, addRecheck, addRevision, writes }
 }
 
 export function reopenOf(final: { id: number; chapterNumber: number }): { sourceDependencies: DraftSourceDependency[]; dependenciesStale: false } {

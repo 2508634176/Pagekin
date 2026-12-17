@@ -3,7 +3,7 @@ import { CircleCheck, CircleHelp, Info, LocateFixed, Plus, RotateCcw, TriangleAl
 import type { useReviewChecklist, EditableReviewItem } from '../../editor/review-checklist'
 import { includedCount, itemFinding, normalizeSeverity, severityCopy, shownFindingStatus } from '../../editor/review-checklist'
 import { pluralEn } from '../../../shared/plural-en'
-import { useLocaleStore } from '../../../stores/locale-store'
+import { activeInterfaceLocale, useLocaleStore } from '../../../stores/locale-store'
 import { Button } from '../../ui/Button'
 import { Check } from '../../ui/Check'
 import { Notice } from '../../ui/Notice'
@@ -13,7 +13,7 @@ import { toast } from '../../ui/Toast'
 import type { ProseLocator } from '../../editor/CodeMirrorEditor'
 import { splitQuote, type QuoteLine } from '../../editor/quote-lines'
 import { navigate } from '../../../stores/navigation/navigation-intents'
-import { followUpRetryable, followUpStateCopy, useFollowUpState } from './use-follow-up-state'
+import { followUpRetryable, followUpStateCopy, useFollowUpFailureReason, useFollowUpState } from './use-follow-up-state'
 
 type Checklist = ReturnType<typeof useReviewChecklist>
 export type LocateQuote = ProseLocator['locate']
@@ -90,9 +90,6 @@ function IssueCard({ item, checklist, onLocateQuote, onEdit }: {
       {judged(item) ? <VerdictBadge verdict={item.verdict} /> : !checklist.followUp && <FindingStatus item={item} checklist={checklist} />}
     </span>
   )
-  const hint = item.verdict === 'unsure'
-    ? text('没找到能证明改好的句子，请自己看一眼。', 'No sentence shows this is fixed. Please check it yourself.', '直ったと示す文が見つかりません。ご自身で確認してください。')
-    : copy.actionLabel
   return (
     <div className="stage-ch-issue" data-on={!readOnly && item.decision === 'apply'} data-severity={item.severity}>
       {isPass || readOnly && !checklist.confirmed
@@ -100,6 +97,7 @@ function IssueCard({ item, checklist, onLocateQuote, onEdit }: {
         : <Check checked={item.decision === 'apply'} disabled={readOnly} onChange={checked => onEdit({ decision: checked ? 'apply' : 'ignore' })} label={body} />}
       {!showFields && item.quote && <IssueQuote quote={item.quote} fromElsewhere={Boolean(item.stableFactKey) || quotesPreviousChapter(item)} onLocate={onLocateQuote}
         label={item.verdict === 'fixed' ? text('改后', 'Now reads', '修正後') : undefined} />}
+      {!showFields && item.verdict === 'unsure' && <p className="stage-ch-issue-meta">{text('没找到能证明改好的句子，请自己看一眼。', 'No sentence shows this is fixed. Please check it yourself.', '直ったと示す文が見つかりません。ご自身で確認してください。')}</p>}
       {!showFields && item.verdict === 'fixed' && !item.quote && <p className="stage-ch-issue-meta stage-ch-issue-gone">{text('相关内容已删去。', 'The passage was removed.', '該当する箇所は削除されました。')}</p>}
       {readOnly && markable && <div className="stage-ch-issue-actions"><span className="stage-ch-issue-hint" />{markOpen}</div>}
       {showFields && (
@@ -140,7 +138,7 @@ function IssueCard({ item, checklist, onLocateQuote, onEdit }: {
       )}
       {!readOnly && (
         <div className="stage-ch-issue-actions">
-          <span className="stage-ch-issue-hint">{hint}</span>
+          <span className="stage-ch-issue-hint">{item.verdict === 'unsure' ? null : copy.actionLabel}</span>
           {markable && markOpen}
           {item.origin === 'ai' && (
             <Button variant="text" size="sm" onClick={() => setEditing(value => !value)}>{editing ? text('收起', 'Done', '折りたたむ') : text('编辑', 'Edit', '編集')}</Button>
@@ -169,6 +167,7 @@ export default function ReviewSheet({ checklist, subtitle, reportText, onLocateQ
   const text = useLocaleStore(s => s.text)
   const { items, cycle, followUp } = checklist
   const followUpState = useFollowUpState(cycle)
+  const failureReason = useFollowUpFailureReason(cycle, useLocaleStore(activeInterfaceLocale))
   const readOnly = cycle?.restoredHistory === true
   const actionable = items.filter(item => item.severity !== 'pass')
   const verdictOrder = { open: 0, unsure: 1, fixed: 2, skipped: 3 } as const
@@ -237,7 +236,7 @@ export default function ReviewSheet({ checklist, subtitle, reportText, onLocateQ
               </Button>
             </>
           )}
-        />
+        >{followUpState === 'failed' && failureReason}</Notice>
       )}
       {checklist.recheckMessage && (
         <p role={checklist.recheckMessage.kind === 'error' ? 'alert' : 'status'} className="stage-ch-sheet-message" data-tone={checklist.recheckMessage.kind}>

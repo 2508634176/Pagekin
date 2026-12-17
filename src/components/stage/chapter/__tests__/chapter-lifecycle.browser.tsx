@@ -21,6 +21,8 @@ import { useFollowUpRuns } from '../../../../services/workflows/review-follow-up
 import { draftAIResourceClaims } from '../../../../services/workflows/chapter-workflow'
 import { openDraftTab } from '../../../../stores/open-draft-tab'
 import { toast } from '../../../ui/Toast'
+import { catalogNote } from '../../../../i18n/app-errors'
+import { note } from '../../../../shared/failure'
 import { commandLabel, IS_MAC } from '../../shortcut-keys'
 import StageSpine from '../../StageSpine'
 import StageWorkspace from '../../StageWorkspace'
@@ -913,7 +915,7 @@ describe('合并后的复查结果（#1351）', () => {
   it.each([
     ['en-US', 'Follow-up review', 'Of 4 selected last time: 2 fixed, 1 not fixed, 1 unclear', '1 critical issue is still open', 'Revise checked notes'],
     ['ja-JP', '再確認の結果', '前回選んだ4件：直った2、直っていない1、判断できない1', '未解決の重大な問題が1件あります', '選んだ指摘で改稿'],
-  ] as const)('%s 界面：标题、小结、提示、主按钮都换成这种语言', async (interfaceLocale, title, summary, expectedHint, revise) => {
+  ] as const)('%s 界面：标题、小结、提示、主按钮都换成这种语言，1280 宽时提示不折行', async (interfaceLocale, title, summary, expectedHint, revise) => {
     useLocaleStore.setState({ interfaceLocale, locale: 'en-US' })
     const draft = backend.addDraft({ status: 'draft', content: REVISED })
     backend.addReview(draft, MIXED)
@@ -923,6 +925,9 @@ describe('合并后的复查结果（#1351）', () => {
     await expect.element(sheet.getByText(summary)).toBeVisible()
     await vi.waitFor(() => expect(hint()).toBe(expectedHint))
     await expect.element(page.getByRole('button', { name: revise })).toBeVisible()
+    const line = document.querySelector('.stage-ch-hint')!.getBoundingClientRect()
+    const button = document.querySelector('.stage-ch-actions .pi-btn--primary')!.getBoundingClientRect()
+    expect({ width: window.innerWidth, oneLine: line.height < 24, belowOrBeside: line.top >= button.top }).toEqual({ width: 1280, oneLine: true, belowOrBeside: true })
   })
 })
 
@@ -1392,7 +1397,7 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     expect([...seen].filter(label => label.includes('意见修稿'))).toEqual([])
   })
 
-  const followUpPending = { revisionStatus: 'merge-committed' as const, followUp: 'none' as const, mergedHash: 'b'.repeat(64) }
+  const followUpPending = { revisionStatus: 'merge-committed' as const, recheckDisposition: 'required' as const, followUp: 'none' as const, mergedHash: 'b'.repeat(64) }
   async function openFollowUpPending(restoredHistory: boolean) {
     const draft = backend.addDraft({ status: 'revised' })
     const review = restoredHistory ? restoredReview(draft, followUpPending) : backend.addReview(draft)
@@ -1437,14 +1442,39 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     expect(page.getByRole('button', { name: '重新复查' }).elements()).toEqual([])
   })
 
+  it('复查跑完存下：动作条不再写正在复查，侧页换成复查结果', async () => {
+    const draft = backend.addDraft({ status: 'revised' })
+    const review = backend.addReview(draft)
+    backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending })
+    useFollowUpRuns.getState().record(`cycle-${review.id}`, { runId: 'follow-up-run' })
+    followUpRunning('follow-up-run')
+    await mount()
+    await openDraft(draft.id)
+    await vi.waitFor(() => expect(chapterHint()).toBe('正在复查这次改动…'))
+    backend.addFollowUp(draft, review, JSON.stringify({ summary: '上次勾选 1 条：已改好 1，没改好 0，说不准 0。改动处新问题 0 条。', items: [
+      { category: '前后矛盾', severity: 'pass', description: '封关日期不对。', follows: { item: 0, severity: 'error' }, verdict: 'fixed' },
+    ], followUp: { cycleId: `cycle-${review.id}`, changes: 1 } }))
+    useWorkflowStore.setState({ activeRuns: [], history: [{ id: 'follow-up-run', status: 'completed' } as never] })
+    await act(async () => globalEventBus.emit('WORKFLOW_COMPLETE', { type: 'review', projectPath: SESSION.projectPath, projectSession: SESSION, runId: 'follow-up-run' }))
+    const sheet = page.getByRole('complementary', { name: '复查结果' })
+    await expect.element(sheet.getByText('上次勾选 1 条：已改好 1，没改好 0，说不准 0', { exact: true })).toBeVisible()
+    await vi.waitFor(() => expect(chapterHint()).toBe('没有未解决的严重问题，可以定稿'))
+  })
+
   describe('复查没成：动作条和审稿报告各说一句原因，能重新复查的才摆按钮', () => {
+    const proxy = '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。'
+    const slow = '模型太慢，1 小时没复查完。换个模型再点「重新复查」。'
     it.each([
-      ['没有原因', { status: 'failed' }, '复查没跑成，不影响定稿。', true],
-      ['Key 失效', { status: 'failed', failure: { code: 'GENERATION_PROVIDER_AUTH_FAILED' } }, 'API Key 不可用，复查没跑成。', true],
-      ['正文改过', { status: 'failed', failure: { code: 'SOURCE_DRAFT_CHANGED' } }, '正文改过，这次复查没保存。', true],
-      ['取消', { status: 'cancelled' }, '复查已取消。', true],
-      ['合并已失效', { status: 'failed', failure: { code: 'GENERATION_REVIEW_FOLLOW_UP_UNAVAILABLE' } }, '这次合并之后又合并过，不再复查它。', false],
-    ] as const)('%s', async (_name, run, expected, retry) => {
+      ['没有原因', { status: 'failed' }, '复查没跑成，不影响定稿。', true, ''],
+      ['已登记码：侧页另写原因', { status: 'failed', failure: { code: 'PROJECT_NOT_OPEN' } }, '复查没跑成，不影响定稿。', true, '请先打开项目。'],
+      ['码加说明：侧页写说明', { status: 'failed', failure: { code: 'NETWORK_ERROR', note: catalogNote('error.proxyUnreachable') } }, '复查没跑成，不影响定稿。', true, proxy],
+      ['满 1 小时：侧页写换模型', { status: 'failed', failure: { code: 'ROOT_WALL_CLOCK_EXHAUSTED', note: note('模型太慢，1 小时没复查完。换个模型再点「重新复查」。',
+        'The model ran for 1 hour without finishing the follow-up review. Change the model, then choose Retry follow-up review.', 'モデルが遅く、1 時間で再確認が終わりませんでした。') } }, '复查没跑成，不影响定稿。', true, slow],
+      ['Key 失效', { status: 'failed', failure: { code: 'GENERATION_PROVIDER_AUTH_FAILED' } }, 'API Key 不可用，复查没跑成。', true, ''],
+      ['正文改过', { status: 'failed', failure: { code: 'SOURCE_DRAFT_CHANGED' } }, '正文改过，这次复查没保存。', true, ''],
+      ['取消', { status: 'cancelled' }, '复查已取消。', true, ''],
+      ['合并已失效', { status: 'failed', failure: { code: 'GENERATION_REVIEW_FOLLOW_UP_UNAVAILABLE' } }, '这次合并之后又合并过，不再复查它。', false, ''],
+    ] as const)('%s', async (_name, run, expected, retry, reason) => {
       const draft = backend.addDraft({ status: 'revised' })
       const review = backend.addReview(draft)
       backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending })
@@ -1456,6 +1486,7 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
       await openReport()
       const sheet = page.getByRole('complementary', { name: /审稿/ })
       await expect.element(sheet.getByText(expected, { exact: true })).toBeVisible()
+      expect(sheet.element().querySelector('.pi-notice-text')?.textContent ?? '').toBe(reason)
       expect(sheet.getByRole('button', { name: '重新复查' }).elements()).toHaveLength(retry ? 1 : 0)
       expect(sheet.getByRole('button', { name: '去设置' }).elements()).toHaveLength('failure' in run && run.failure.code === 'GENERATION_PROVIDER_AUTH_FAILED' ? 1 : 0)
     })

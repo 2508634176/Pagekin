@@ -1364,6 +1364,11 @@ describe('修稿停下之后再点一次（#1300）', () => {
         sourceDraft: { ...saved.source, status: 'revised', contentRevision: 2 },
         reviewCycleId: cycle.cycle_id, expectedMergedHash: cycle.merged_hash }), dispatches, undefined)
     }
+    const followUp = (dispatches: Dispatch[]) => {
+      const cycle = f.db.prepare('SELECT cycle_id FROM review_cycles').pluck().get() as string
+      return start(new ReviewChapterCommand({ draftPath: 'ai-novel://draft/1', draftContent: revised, chapterNumber: 1,
+        sourceDraft: { ...saved.source, status: 'revised', contentRevision: 2 }, followUpCycleId: cycle }), dispatches, 'synthetic')
+    }
     const merge = () => {
       const id = f.db.prepare("SELECT id FROM revisions WHERE status='pending'").pluck().get() as number
       RevisionRepository.mergeIntoDraft({ revisionId: id, targetDraftId: 1, expectedDraftContent: source,
@@ -1371,7 +1376,7 @@ describe('修稿停下之后再点一次（#1300）', () => {
     }
     const restart = () => { epoch = 'epoch-2'; owner = f.makeOwner(epoch); openProject(); const next = owner; cleanup.unshift(() => next.suspendForProjectClose()) }
     const ledger = () => owner.read(original.handle).ledger!
-    return { f, get owner() { return owner }, original, revise, refine, recheck, merge, restart, ledger,
+    return { f, get owner() { return owner }, original, revise, refine, recheck, followUp, merge, restart, ledger,
       spendBeforeRequest: (ms: number) => { elapsedBeforeRequest = ms }, loseLedgerOnRefusal: () => { ledgerLostOnRefusal = true } }
   }
   const hang: Dispatch = () => new Promise(() => {})
@@ -1658,6 +1663,14 @@ describe('修稿停下之后再点一次（#1300）', () => {
     const first = s.revise([hang]); await first.requested; await first.cancel(); await first.done
     s.f.removeModel()
     expect(await s.revise([answer(revised)], 'revision-model').done).toEqual({ text: revised, requests: 1 })
+  })
+
+  it('合并后的复查满 1 小时：说模型太慢、换模型再点重新复查', async () => {
+    const s = await reviewed()
+    await s.revise([answer(revised)]).done
+    s.merge()
+    s.spendBeforeRequest(HOUR - 100)
+    expect(await s.followUp([hang]).done).toMatchObject({ error: '模型太慢，1 小时没复查完。换个模型再点「重新复查」。', requests: 1 })
   })
 
   it('合并后的复验取消过或满过 1 小时，重试都能做完，整条审修循环仍然有效', async () => {
