@@ -23,9 +23,9 @@ interface BlueprintCardProps {
   onDelete: () => void
 }
 
-const LATIN_WORD = /^\p{Script=Latin}[\p{Script=Latin}\p{M}\p{N}\p{P}]*$/u
+const LATIN_WORD = /^\p{Script=Latin}[\p{Script=Latin}\p{M}\p{N}.'’·-]*$/u
 
-const splitNames = (typed: string) => typed.split(/[,，、]/u).flatMap(part => {
+const splitNames = (typed: string) => typed.split(/[,，、;；]/u).flatMap(part => {
   const words = part.split(/\s+/u).filter(Boolean)
   return words.reduce<string[]>((names, word, index) => index > 0 && LATIN_WORD.test(words[index - 1]) && LATIN_WORD.test(word)
     ? [...names.slice(0, -1), `${names.at(-1)} ${word}`] : [...names, word], [])
@@ -49,7 +49,7 @@ export default function BlueprintCard({ blueprint, previous, row, saving, onFiel
 
   const onPersonKey = (event: KeyboardEvent<HTMLInputElement>) => {
     if (isComposing({ isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode })) return
-    if (event.key === 'Enter' || event.key === ',' || event.key === '，' || event.key === '、') {
+    if (['Enter', ',', '，', '、', ';', '；'].includes(event.key)) {
       event.preventDefault()
       addPeople()
     } else if (event.key === 'Backspace' && !person && blueprint.characters.length > 0) {
