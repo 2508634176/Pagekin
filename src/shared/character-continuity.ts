@@ -45,7 +45,7 @@ export function firstVisibleChapter(node: ContinuityNode): number {
   return authorDecided(node.provenance) ? node.effectiveChapter : node.effectiveChapter + 1
 }
 
-function newer(candidate: ContinuityNode, current: ContinuityNode): boolean {
+export function supersedesNode(candidate: ContinuityNode, current: ContinuityNode): boolean {
   if (candidate.effectiveChapter !== current.effectiveChapter) return candidate.effectiveChapter > current.effectiveChapter
   const [left, right] = [authorDecided(candidate.provenance), authorDecided(current.provenance)]
   return left !== right ? left : candidate.seq > current.seq
@@ -102,7 +102,7 @@ export function latestNodesBefore(nodes: readonly ContinuityNode[], chapter: num
   for (const node of nodes) {
     if (isDerivedRelation(node) || firstVisibleChapter(node) > chapter) continue
     const key = seriesKey(node), current = latest.get(key)
-    if (!current || newer(node, current)) latest.set(key, node)
+    if (!current || supersedesNode(node, current)) latest.set(key, node)
   }
   const settings = [...latest.values()], inForce = [...settings]
   for (const runs of derivedRelationRuns(nodes).values()) {
@@ -198,7 +198,7 @@ export function characterTimeline(nodes: readonly ContinuityNode[]): CharacterTi
   }
   const chapters = new Map<number, CharacterTimelineChange[]>()
   for (const line of series.values()) {
-    line.sort((left, right) => newer(left, right) ? 1 : newer(right, left) ? -1 : 0)
+    line.sort((left, right) => supersedesNode(left, right) ? 1 : supersedesNode(right, left) ? -1 : 0)
     let previous = ''
     line.forEach((node, index) => {
       const removed = node.value === ''

@@ -60,6 +60,7 @@ let heldHintReplies: Array<Promise<Record<number, unknown>>>
 let exemptionsFail: boolean
 let exemptionWritesFail: boolean
 let projections: unknown[]
+let continuityNodes: ContinuityNode[]
 
 const BROKEN_NODE: ContinuityNode = {
   eventId: 'relation:add:line', subjectId: 'a', subjectName: '林岚', targetId: 'b', targetName: '守塔人', relationshipId: 'line', aspect: 'relation',
@@ -110,7 +111,7 @@ function installIpc() {
     }
     if (channel === 'db:character-continuity-preflight-nodes') {
       if (nodesFail) throw new Error('nodes unavailable')
-      return [BROKEN_NODE]
+      return continuityNodes
     }
     if (channel === 'db:consistency-exemption-save') {
       if (exemptionWritesFail) throw new Error('SQLITE_BUSY')
@@ -193,6 +194,7 @@ beforeEach(async () => {
   exemptionsFail = false
   exemptionWritesFail = false
   projections = []
+  continuityNodes = [BROKEN_NODE]
   writableOverride.value = null
   useLocaleStore.setState({ locale: 'zh-CN' })
   useEditorStore.setState({ tabs: [], activeTabId: null, draftLedgers: {} })
@@ -728,6 +730,34 @@ describe('蓝图阶段', () => {
       await expect.element(page.getByText('依据：你的设定 · 决裂')).toBeVisible()
     })
 
+    it.each([
+      ['zh-CN', 'zh-CN', '守塔人第 1 章已死，这一章仍安排其出场。', '这是有意安排'],
+      ['en-US', 'en-US', '守塔人 died in chapter 1 but is still cast in this chapter.', 'This is intentional'],
+      ['ja-JP', 'en-US', '守塔人は第1章で死亡していますが、この章にまだ登場します。', '意図した設定です'],
+    ] as const)('%s 界面：已死的人物还在出场人物里，保存后提醒一条，确认有意安排后再保存不再出现', async (interfaceLocale, locale, sentence, confirmLabel) => {
+      planned()
+      committedHints = {}
+      continuityNodes = [{ eventId: 'state:1', subjectId: 'b', subjectName: '守塔人', aspect: 'physicalState', value: '已死，倒在灯室', effectiveChapter: 1, draftId: 1, seq: 1,
+        quote: { start: 0, end: 8, text: '守塔人没了呼吸。' }, provenance: { kind: 'derived', source: { draftId: 1, finalizationId: 'f1', chapterNumber: 1, contentHash: 'a'.repeat(64) } } }]
+      await renderPage()
+      await act(async () => useLocaleStore.setState({ interfaceLocale, locale }))
+      try {
+        const saveLabel = useLocaleStore.getState().text('保存此章', 'Save chapter', 'この章を保存')
+        await save(saveLabel)
+        await expect.element(page.getByText(sentence)).toBeVisible()
+        expect(page.getByText(sentence).elements()).toHaveLength(1)
+        await act(async () => page.getByRole('button', { name: confirmLabel }).click())
+        expect(exemptions).toMatchObject([{ stableFactKey: 'death:1:b', chapterNumber: 2, revoked: false }])
+        await expect.element(page.getByText(sentence)).not.toBeInTheDocument()
+        const checks = calls('db:continuity-list-before').length
+        await save(saveLabel)
+        await vi.waitFor(() => expect(calls('db:continuity-list-before').length).toBeGreaterThan(checks))
+        await expect.element(page.getByText(sentence)).not.toBeInTheDocument()
+      } finally {
+        useLocaleStore.setState({ interfaceLocale: 'zh-CN', locale: 'zh-CN' })
+      }
+    })
+
     it('全书豁免放在次级按钮，写入的章号为空', async () => {
       planned()
       await renderPage()
@@ -1060,6 +1090,8 @@ describe('蓝图阶段', () => {
     })
 
     it('蓝图列了已死的角色：保存成功，提示写明依据，不带去角色的按钮', async () => {
+      planned()
+      committedHints = {}
       projections = [{
         draftId: 1, chapterNumber: 1, chapterTitle: '旧港', chapterNotes: '',
         source: { draftId: 1, finalizationId: 'finalization-1', chapterNumber: 1, contentHash: 'a'.repeat(64) },
@@ -1069,19 +1101,22 @@ describe('蓝图阶段', () => {
       await renderPage()
       await save()
       expect(calls('db:blueprint-upsert')).toHaveLength(1)
-      await expect.element(page.getByText(/“守塔人”处于死亡终态/)).toBeVisible()
+      await expect.element(page.getByText('守塔人第 1 章已死，这一章仍安排其出场。')).toBeVisible()
       await expect.element(page.getByText('依据：第 1 章 · 守塔人没有再回来。')).toBeVisible()
       await expect.element(page.getByRole('button', { name: '这是有意安排' })).toBeVisible()
       await expect.element(page.getByRole('button', { name: '去看这个角色' })).not.toBeInTheDocument()
     })
 
-    it('读节点失败时保存照常，不提示也不报错', async () => {
+    it.each([['人物状态', () => { nodesFail = true }], ['整次检查', () => { exemptionsFail = true }]] as const)('%s读不出来时保存照常，收掉上一次的提示，并说明没查完', async (_name, fail) => {
       planned()
-      nodesFail = true
+      const conflict = (number: number) => page.getByText(new RegExp(`第 ${number} 章蓝图把 林岚 和 守塔人`))
       await renderPage()
       await save()
-      await vi.waitFor(() => expect(invoke.mock.calls.some(call => call[0] === 'db:character-continuity-preflight-nodes')).toBe(true))
-      await expect.element(page.getByText(/依据：/)).not.toBeInTheDocument()
+      await expect.element(conflict(2)).toBeVisible()
+      fail()
+      await save()
+      await expect.element(page.getByText('人物状态没读到，这次没查完。')).toBeVisible()
+      await expect.element(conflict(2)).not.toBeInTheDocument()
       await expect.element(page.getByRole('alert')).not.toBeInTheDocument()
     })
 

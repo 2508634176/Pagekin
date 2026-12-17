@@ -175,6 +175,11 @@ export async function launchChapterWrite({
   }
 
   if (!ignoreFindingsOnce) {
+    const logUnread = () => addLog('info', text(
+      '一致性证据暂时不可用；本次创作仍会继续。',
+      'Continuity evidence is temporarily unavailable; writing will continue.',
+      '整合性の確認に必要な情報を取得できませんでした。執筆を続けます。',
+    ))
     try {
       const persisted = await ipc.invokeWithProjectSession(session, 'db:blueprint-get', targetChapter, projectPath)
       const preflight = await readConsistencyPreflight(session, [{
@@ -190,14 +195,11 @@ export async function launchChapterWrite({
         ...filledBlueprintBridge(persisted ?? {}),
       }])
       if (gone()) return { kind: 'stale' }
+      if (preflight.statesUnread) logUnread()
       if (preflight.findings.length > 0) return { kind: 'preflight', preflight }
     } catch {
       if (gone()) return { kind: 'stale' }
-      addLog('info', text(
-        '一致性证据暂时不可用；本次创作仍会继续。',
-        'Continuity evidence is temporarily unavailable; writing will continue.',
-        '整合性の確認に必要な情報を取得できませんでした。執筆を続けます。',
-      ))
+      logUnread()
     }
   }
 

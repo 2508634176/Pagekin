@@ -1,6 +1,8 @@
 import type { BlueprintBridge } from './blueprint-bridge-fields'
 import { findRelationReversals, findUndecidedRelations } from './blueprint-relation-conflict'
-import { latestNodesBefore, type ContinuityNode, type LatestContinuityNodes } from './character-continuity'
+import { firstVisibleChapter, latestNodesBefore, supersedesNode, type CharacterStateNode, type ContinuityNode, type LatestContinuityNodes } from './character-continuity'
+import { isAliveState, isDeathState } from './character-death-state'
+import { characterRosterIdentityKey } from './character-roster'
 import type { FinalizedContinuityProjection, PendingFinalizedRelationCandidate } from './finalized-continuity'
 
 export interface ConsistencyExemption {
@@ -10,14 +12,16 @@ export interface ConsistencyExemption {
   chapterNumber: number | null
 }
 
+interface FindingText { zhCN: string; enUS: string; jaJP?: string }
+
 export interface ConsistencyFinding {
   stableFactKey: string
   severity: 'warning'
   sourceChapter: number
   authorSetting?: true
   evidence: string
-  issue: { zhCN: string; enUS: string }
-  suggestion: { zhCN: string; enUS: string }
+  issue: FindingText
+  suggestion: FindingText
 }
 
 export interface ReviewLike {
@@ -88,11 +92,15 @@ export function factHash(identity: string): string {
 interface BlueprintRuleContext {
   blueprint: BlueprintForPreflight
   projections: readonly FinalizedContinuityProjection[]
+  exempted: ReadonlySet<string>
+  nodes: readonly ContinuityNode[]
   continuity: LatestContinuityNodes
   pendingRelations: readonly PendingFinalizedRelationCandidate[]
 }
 
-function terminalCharacterScheduled({ blueprint, projections }: BlueprintRuleContext): ConsistencyFinding[] {
+interface DeathFact { subject: string; finding: ConsistencyFinding }
+
+function scheduledDeathFacts(projections: readonly FinalizedContinuityProjection[], blueprint: BlueprintForPreflight): DeathFact[] {
   const characters = new Set(blueprint.characters.map(normalizedKeyPart))
   return projections.flatMap(projection => (
     projection.sourceStatus === 'current' ? (projection.facts ?? []) : []
@@ -102,7 +110,7 @@ function terminalCharacterScheduled({ blueprint, projections }: BlueprintRuleCon
       .map(normalizedKeyPart)
       .find(entity => characters.has(entity) && isExplicitTerminalSubject(fact.statement, entity))
     if (!subject) return []
-    return [{
+    return [{ subject, finding: {
       stableFactKey: continuityStableFactKey(fact),
       severity: 'warning' as const,
       sourceChapter: fact.sourceChapter,
@@ -115,12 +123,98 @@ function terminalCharacterScheduled({ blueprint, projections }: BlueprintRuleCon
         zhCN: '调整蓝图，或说明这是回忆、幻象等刻意安排。',
         enUS: 'Adjust the blueprint, or record an intentional device such as a flashback or vision.',
       },
-    }]
+    } }]
   }))
 }
 
+export function frozenDeathFactFindings(projections: readonly FinalizedContinuityProjection[], blueprint: BlueprintForPreflight,
+  exemptions: readonly ConsistencyExemption[]): ConsistencyFinding[] {
+  const exempted = exemptedFactKeys(exemptions, blueprint.chapterNumber)
+  return scheduledDeathFacts(projections, blueprint).map(fact => fact.finding).filter(finding => !exempted.has(finding.stableFactKey))
+}
+
+export const deathFindingKey = (characterId: string, chapter: number) => `death:${chapter}:${characterId}`
+export const deathFindingCharacterId = (stableFactKey: string) => /^death:\d+:(.+)$/su.exec(stableFactKey)?.[1]
+
+function deathFinding(name: string, basis: Pick<ConsistencyFinding, 'stableFactKey' | 'sourceChapter' | 'authorSetting' | 'evidence'>): ConsistencyFinding {
+  const chapter = basis.authorSetting ? 0 : basis.sourceChapter
+  return {
+    ...basis,
+    severity: 'warning',
+    issue: {
+      zhCN: `${name}${chapter ? `第 ${chapter} 章` : ''}已死，这一章仍安排其出场。`,
+      enUS: `${name} ${chapter ? `died in chapter ${chapter}` : 'is already dead'} but is still cast in this chapter.`,
+      jaJP: `${name}は${chapter ? `第${chapter}章で` : 'すでに'}死亡していますが、この章にまだ登場します。`,
+    },
+    suggestion: {
+      zhCN: `从出场人物里去掉${name}；写的是回忆就点「这是有意安排」。`,
+      enUS: `Remove ${name} from the characters, or choose “This is intentional” for a flashback.`,
+      jaJP: `登場人物から${name}を外すか、回想なら「意図した設定です」を選んでください。`,
+    },
+  }
+}
+
+interface LifeRecord { chapter: number; rank: number; life: 'dead' | 'alive' | 'unclear'; node?: CharacterStateNode; fact?: DeathFact }
+
+function bodyStatesAtStartOf(nodes: readonly ContinuityNode[], chapter: number): CharacterStateNode[] {
+  const latest = new Map<string, CharacterStateNode>()
+  for (const node of nodes) {
+    if (node.aspect !== 'physicalState' || firstVisibleChapter(node) > chapter) continue
+    if (node.provenance.kind === 'adopted' && node.effectiveChapter >= chapter) continue
+    const key = JSON.stringify([node.subjectId, node.effectiveChapter])
+    const current = latest.get(key)
+    if (!current || supersedesNode(node, current)) latest.set(key, node)
+  }
+  return [...latest.values()]
+}
+
+function lifeOf({ value, subjectName, provenance }: CharacterStateNode): LifeRecord['life'] {
+  if (isDeathState(value, subjectName)) return 'dead'
+  return isAliveState(value) || (provenance.kind === 'author' && value === '') ? 'alive' : 'unclear'
+}
+
+function currentDeath(records: readonly LifeRecord[]): LifeRecord[] {
+  const known = records.filter(record => record.life !== 'unclear').sort((left, right) => left.chapter - right.chapter || left.rank - right.rank)
+  return known.slice(known.map(record => record.life).lastIndexOf('alive') + 1)
+}
+
+function deathBasis(death: readonly LifeRecord[], characterId: string | undefined): Parameters<typeof deathFinding>[1] {
+  const { chapter, node, fact } = death[0]!
+  if (!node) {
+    const { stableFactKey, sourceChapter, evidence } = fact!.finding
+    return { stableFactKey: characterId === undefined ? stableFactKey : deathFindingKey(characterId, chapter), sourceChapter, evidence }
+  }
+  const unknownChapter = node.provenance.kind === 'legacy' && node.provenance.authorChapter === undefined
+  return {
+    stableFactKey: deathFindingKey(node.subjectId, chapter), sourceChapter: unknownChapter ? 0 : chapter,
+    ...(node.provenance.kind === 'author' || (node.provenance.kind === 'legacy' && !unknownChapter) ? { authorSetting: true as const } : {}), evidence: node.quote?.text.trim() || node.value,
+  }
+}
+
+function deadCharacterScheduled({ blueprint, projections, exempted, nodes }: BlueprintRuleContext): ConsistencyFinding[] {
+  const cast = new Set(blueprint.characters.map(characterRosterIdentityKey))
+  const characters = new Map<string, { name: string; id?: string; records: LifeRecord[] }>()
+  const add = (name: string, record: LifeRecord) => {
+    const identity = characterRosterIdentityKey(name)
+    if (!cast.has(identity)) return
+    const character = characters.get(identity) ?? { name, records: [] }
+    character.id ??= record.node?.subjectId
+    character.records.push(record)
+    characters.set(identity, character)
+  }
+  for (const node of bodyStatesAtStartOf(nodes, blueprint.chapterNumber)) {
+    add(node.subjectName, { chapter: node.effectiveChapter, rank: node.provenance.kind === 'derived' ? 0 : 2, life: lifeOf(node), node })
+  }
+  for (const fact of scheduledDeathFacts(projections, blueprint)) add(fact.subject, { chapter: fact.finding.sourceChapter, rank: 1, life: 'dead', fact })
+  return [...characters.values()].flatMap(({ name, id, records }) => {
+    const death = currentDeath(records)
+    if (!death.length || death.some(({ fact }) => fact && exempted.has(fact.finding.stableFactKey))) return []
+    return [deathFinding(name, deathBasis(death, id))]
+  })
+}
+
 const BLUEPRINT_CONTINUITY_RULES: ReadonlyArray<(context: BlueprintRuleContext) => ConsistencyFinding[]> = [
-  terminalCharacterScheduled,
+  deadCharacterScheduled,
   ({ blueprint, continuity }) => findRelationReversals(blueprint, continuity),
   ({ blueprint, pendingRelations }) => findUndecidedRelations(blueprint, pendingRelations),
 ]
@@ -139,7 +233,7 @@ export function findBlueprintContinuityRisks(
   pendingRelations: readonly PendingFinalizedRelationCandidate[] = [],
 ): ConsistencyFinding[] {
   const exempted = exemptedFactKeys(exemptions, blueprint.chapterNumber)
-  const context = { blueprint, projections, continuity: latestNodesBefore(nodes, blueprint.chapterNumber), pendingRelations }
+  const context = { blueprint, projections, exempted, nodes, continuity: latestNodesBefore(nodes, blueprint.chapterNumber), pendingRelations }
   return BLUEPRINT_CONTINUITY_RULES.flatMap(rule => rule(context)).filter(finding => !exempted.has(finding.stableFactKey))
 }
 
