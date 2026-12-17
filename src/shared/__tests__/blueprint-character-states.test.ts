@@ -135,11 +135,47 @@ describe('蓝图提示词里的定稿后人物状态', () => {
       expect(blueprintCharacterStatesFor(segments, [6, 7], 'zh-CN')).toBe('')
     })
 
-    it('解除关系也写明；换成另一条关系不算没有', () => {
+    describe('关系按单独一条算', () => {
       const bond = relation('陆昭', '裴远舟', '师兄妹', 2, author)
       const ended = { ...bond, eventId: 'end', value: '', effectiveChapter: 6, seq: 900 }
-      expect(blueprintCharacterStatesFor(segmentsOf([bond, ended]), [4, 5, 6, 7], 'zh-CN').split(removal(6))[1]).toContain('- 陆昭：与裴远舟的关系（原为：师兄妹）')
-      expect(blueprintCharacterStatesFor(segmentsOf([bond, ended, relation('裴远舟', '陆昭', '仇敌', 6, author)]), [4, 5, 6, 7], 'zh-CN')).not.toContain('已经不成立')
+      const whole = '- 陆昭：与裴远舟的关系（原为：师兄妹）'
+      const onlyThisOne = '- 陆昭：与裴远舟的关系中「师兄妹」这一条（两人另有关系仍成立）'
+      const textOf = (nodes: readonly ContinuityNode[]) => blueprintCharacterStatesFor(segmentsOf(nodes), [4, 5, 6, 7], 'zh-CN')
+
+      it('两人之间全都解除时，写明关系不再成立', () => {
+        expect(textOf([bond, ended]).split(removal(6))[1]).toContain(whole)
+      })
+
+      it('甲对乙解除、乙对甲还在时，只说结束的是哪一条', () => {
+        const after = textOf([bond, relation('裴远舟', '陆昭', '仰慕', 2, author), ended]).split(removal(6))[1]
+        expect(after).toContain(onlyThisOne)
+        expect(after).not.toContain('仰慕')
+      })
+
+      it('两个方向写着同样的话，清掉其中一个方向也写明', () => {
+        expect(textOf([bond, relation('裴远舟', '陆昭', '师兄妹', 2, author), ended]).split(removal(6))[1]).toContain(onlyThisOne)
+      })
+
+      it('定稿那条被作者反方向的同一句话盖住，不算结束', () => {
+        expect(textOf([relation('裴远舟', '陆昭', '师兄妹', 3), { ...bond, effectiveChapter: 5 }])).not.toContain('已经不成立')
+      })
+
+      it('作者那一条解除、定稿的另一种说法还在时，同样只说作者那一条', () => {
+        expect(textOf([bond, relation('陆昭', '裴远舟', '已决裂', 3), ended]).split(removal(6))[1]).toContain(onlyThisOne)
+      })
+
+      it('作者写下与定稿相同的关系，定稿那条被盖住，不算结束；作者再去掉自己那条，定稿的仍在，也不算', () => {
+        const found = relation('陆昭', '裴远舟', '师兄妹', 3)
+        const same = { ...bond, effectiveChapter: 5 }
+        expect(textOf([found, same])).not.toContain('已经不成立')
+        expect(textOf([found, same, ended])).not.toContain('已经不成立')
+      })
+
+      it('作者把关系改成另一种时，旧的写明结束，新的照常列出', () => {
+        const text = textOf([bond, ended, { ...relation('陆昭', '裴远舟', '仇敌', 6, author), relationshipId: 'foe' }])
+        expect(text).toContain('与裴远舟的关系（作者设定，第6章起）：仇敌')
+        expect(text.split(removal(6))[1]).toContain(onlyThisOne)
+      })
     })
 
     it('状态还在、只是因人数上限没列出的人，不说成没有', () => {

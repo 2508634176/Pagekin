@@ -21,6 +21,10 @@ describe('第 3 章已死，第 5 章身体状态写到复活', () => {
     expect(stoppedReminding([...corpus.unrealized.zh[tone], ...corpus.unrealized.en[tone], ...corpus.japanese[tone]])).toEqual([])
   })
 
+  it('写了被谁救活的也看不出来：名字和「未能」「以为」这类字分不开，宁可多提醒一次', () => {
+    expect(stoppedReminding(corpus.saviorNamed)).toEqual([])
+  })
+
   it('日文写法一律看不出死活，沿用前面的死亡', () => {
     expect(stoppedReminding(corpus.japanese.realized)).toEqual([])
   })
