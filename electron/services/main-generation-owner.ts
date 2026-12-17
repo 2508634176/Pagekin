@@ -1765,8 +1765,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       const batch = readBatch(request.batchId), model = deps.loadModel(request.modelId)
       if (!model || !isGenerationModel(model)) throw new Error('GENERATION_MODEL_MISSING')
       if (request.stage === 'drafting' && batch.currentChapterRun?.composed) throw new Error('GENERATION_BATCH_RECOVERY_REQUIRED')
-      const models = { ...repository.batchModels(batch.batchId), finalization: batch.models.finalization }
-      if (request.stage === 'drafting' && !deps.loadModel(models.finalization)) delete models.finalization
+      const { finalization } = batch.models, models = request.stage === 'drafting' && !deps.loadModel(finalization)
+        ? { drafting: repository.batchModels(batch.batchId).drafting } : { ...repository.batchModels(batch.batchId), finalization }
       repository.recordBatchModels(batch.batchId, { ...models, [request.stage]: request.modelId })
     },
     confirmBatchFinalization: (request: { batchId: string; chapterNumber: number; finalizationId: string }) => {
