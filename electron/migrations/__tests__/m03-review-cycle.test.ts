@@ -31,7 +31,7 @@ function content(db: import('better-sqlite3').Database, body: string): number {
 function attempt(db: import('better-sqlite3').Database, root: string, id: string, input: {
   kind: 'review' | 'revision'; entityId: number; index: number; contentHash: string; source: string
   sourceId: number; sourceChapterNumber?: number; sourceVersion?: number; sourceStatus?: 'draft' | 'revised'
-  artifactText: string; confirmation?: object; recheck?: ReviewCycleRecheckContext; reviewCycleRecheck?: object; reportVersion?: 2
+  artifactText: string; confirmation?: object; recheck?: ReviewCycleRecheckContext; reviewCycleRecheck?: object; reportVersion?: 2 | 3
 }): void {
   const operation = input.kind === 'review' ? 'review-chapter' : 'refine-from-review'
   const context = { version: 1, operation, sourceHash: hash(input.source),
@@ -69,7 +69,7 @@ function attempt(db: import('better-sqlite3').Database, root: string, id: string
     .run(artifact.artifactId, id, `run-${id}`, JSON.stringify(artifact), artifact.revision, 'partial')
 }
 
-function seedValid(db: import('better-sqlite3').Database, options: { longReport?: boolean; reportVersion?: 2 } = {}) {
+function seedValid(db: import('better-sqlite3').Database, options: { longReport?: boolean; reportVersion?: 2 | 3 } = {}) {
   const source = '甲推开门，雨水顺着袖口落下。'
   const reviewArtifactText = JSON.stringify({ summary: options.longReport ? '核对连续性。'.repeat(30) + '保留限定。' : '发现一处连续性问题。',
     items: [{ category: 'continuity', severity: 'warning', description: options.longReport
@@ -129,14 +129,14 @@ function rewriteRevisionConfirmationProof(db: import('better-sqlite3').Database,
 }
 
 describe('M03 review cycle migration', () => {
-  it.each([1, 2] as const)('verifies long report version %i without reinterpreting retained bytes', version => {
+  it.each([1, 2, 3] as const)('verifies long report version %i without reinterpreting retained bytes', version => {
     const db = fixture()
     try {
       db.transaction(() => applyM03ReviewCycle(db))()
-      seedValid(db, { longReport: true, ...(version === 2 ? { reportVersion: 2 } : {}) })
+      seedValid(db, { longReport: true, ...(version === 1 ? {} : { reportVersion: version }) })
       expect(verifyM03ReviewCycle(db)).toBe(true)
       const raw = db.prepare("SELECT usage_receipt_json FROM generation_attempts WHERE attempt_id='attempt-review'").pluck().get() as string
-      for (const changedVersion of [version === 1 ? 2 : undefined, 3]) {
+      for (const changedVersion of [version === 1 ? 2 : undefined, 4]) {
         const usage = JSON.parse(raw)
         if (changedVersion === undefined) delete usage.reviewRevisionEffect.reportVersion
         else usage.reviewRevisionEffect.reportVersion = changedVersion
@@ -362,7 +362,7 @@ describe('M03 review cycle migration', () => {
     } finally { db.close() }
   })
 
-  it.each([1, 2] as const)('accepts one same-root recheck with report derivation v%i and bound evidence', reportVersion => {
+  it.each([1, 2, 3] as const)('accepts one same-root recheck with report derivation v%i and bound evidence', reportVersion => {
     const db = fixture()
     try {
       db.transaction(() => applyM03ReviewCycle(db))()
@@ -384,7 +384,7 @@ describe('M03 review cycle migration', () => {
       const output = JSON.stringify({ summary: '连续性问题已解决。',
         items: [{ findingId: 'finding-1', targetId: 'target-1', resolved: true, evidenceQuote: '再确认门闩完好',
           reason: '合并稿已明确门闩完好。' }] })
-      const recheckArtifactText = reportVersion === 2 ? `复核说明\n\`\`\`json\n${output}\n\`\`\`\n说明结束` : output
+      const recheckArtifactText = reportVersion !== 1 ? `复核说明\n\`\`\`json\n${output}\n\`\`\`\n说明结束` : output
       const built = buildReviewCycleRecheckReport(recheckArtifactText, merged, recheckContext, 'zh-CN', reportVersion)
       const recheckBody = JSON.stringify({ summary: built.summary, items: built.items }, null, 2)
       const reviewItem = (JSON.parse(recheckBody) as { items: unknown[] }).items[0]
@@ -400,7 +400,7 @@ describe('M03 review cycle migration', () => {
       attempt(db, seeded.root, 'attempt-recheck', { kind: 'review', entityId: recheckReviewId, index: 3,
         contentHash: hash(recheckBody), source: merged, sourceId: seeded.draftId,
         sourceStatus: 'revised', artifactText: recheckArtifactText, recheck: recheckContext, reviewCycleRecheck: recheck,
-        ...(reportVersion === 2 ? { reportVersion } : {}) })
+        ...(reportVersion === 1 ? {} : { reportVersion }) })
       db.prepare(`UPDATE review_cycles SET revision_status='merge-committed',merged_hash=?,recheck_count=1,recheck_attempt_id=?,finding_set_hash=? WHERE cycle_id='cycle-1'`)
         .run(hash(merged), 'attempt-recheck', findingSetHash)
       db.prepare(`UPDATE review_findings SET span_start=?,span_end=?,excerpt_hash=?,occurrence=1,problem_text=?,expected_text=?,
@@ -433,7 +433,7 @@ describe('M03 review cycle migration', () => {
       db.prepare("UPDATE review_findings SET evidence_hash=? WHERE cycle_id='cycle-1'").run(evidenceHash)
       expect(verifyM03ReviewCycle(db)).toBe(true)
       const originalReceipt = db.prepare("SELECT usage_receipt_json FROM generation_attempts WHERE attempt_id='attempt-recheck'").pluck().get() as string
-      if (reportVersion === 2) {
+      if (reportVersion !== 1) {
         const changed = JSON.parse(originalReceipt)
         delete changed.reviewRevisionEffect.reportVersion
         db.prepare("UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id='attempt-recheck'").run(JSON.stringify(changed))

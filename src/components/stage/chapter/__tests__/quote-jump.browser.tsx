@@ -84,9 +84,9 @@ afterEach(async () => {
   useWorkflowStore.setState(original.workflow, true)
 })
 
-async function openReviewed({ status = 'draft', restoredHistory = false, pendingRevision = false }: { status?: 'draft' | 'finalized'; restoredHistory?: boolean; pendingRevision?: boolean } = {}) {
+async function openReviewed({ status = 'draft', restoredHistory = false, pendingRevision = false, report = REPORT }: { status?: 'draft' | 'finalized'; restoredHistory?: boolean; pendingRevision?: boolean; report?: string } = {}) {
   const draft = backend.addDraft({ status, content: BODY })
-  const review = backend.addReview(draft, REPORT)
+  const review = backend.addReview(draft, report)
   if (restoredHistory) backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, restoredHistory: true })
   if (pendingRevision) backend.addRevision(draft)
   host = document.createElement('div')
@@ -235,6 +235,22 @@ describe('点审稿引用跳到正文', () => {
     await act(async () => page.elementLocator(card).getByRole('button', { name: '收起', exact: true }).click())
     await act(async () => page.elementLocator(card).getByRole('button', { name: PASSED, exact: true }).click())
     expect(selected()).toBe(PASSED)
+  })
+
+  it('引自上一章的意见单独折叠、写明原因，不算条数也不算检查通过', async () => {
+    const report = JSON.parse(REPORT) as { items: object[] }
+    report.items.push({ category: '措辞', severity: 'pass', description: '“就该”用词生硬。', quote: ELSEWHERE, sourceChapter: 2 })
+    await openReviewed({ report: JSON.stringify(report) })
+    await expect.element(sheet().getByText('7 / 7')).toBeVisible()
+    await expect.element(sheet().getByText('检查通过 1 项')).toBeVisible()
+    const folded = sheet().getByText('引自上一章 1 条').element().closest('details')!
+    expect(folded.open).toBe(false)
+    await act(async () => sheet().getByText('引自上一章 1 条').click())
+    await expect.element(sheet().getByText('引用的句子只在上一章，本章正文没有，不计入条数。')).toBeVisible()
+    expect(folded.querySelector('.stage-ch-issue')!.textContent).toBe(`措辞“就该”用词生硬。来源：第2章${ELSEWHERE}`)
+    expect(folded.querySelector('input')).toBeNull()
+    await act(async () => page.elementLocator(folded).getByRole('button', { name: ELSEWHERE, exact: true }).click())
+    await expect.element(page.getByText(NOT_HERE)).toBeVisible()
   })
 
   it.each([

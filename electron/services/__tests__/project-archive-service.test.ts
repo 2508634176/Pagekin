@@ -250,38 +250,40 @@ function seedProject(f: Fixture, secret = 'token-绝不外带'): { body: string;
 }
 
 function seedMergedCycle(f: Fixture, config: Record<string, unknown> = {}, recheckReceipt?: Record<string, unknown>,
-  reportOptions: { longReport?: boolean; reportVersion?: 2; recheckReportVersion?: 1 | 2; recheckReceiptVersion?: 3;
+  reportOptions: { longReport?: boolean; reportVersion?: 2 | 3; previousChapterItems?: number[]; recheckReportVersion?: 1 | 2 | 3; recheckReceiptVersion?: 3;
     diagnostics?: GenerationTransportDiagnostics } = {}): {
   cycleId: string; body: string; mergedHash: string; reviewBody: string; recheckBody?: string
 } {
   const db = new Database(f.databasePath)
   db.pragma('foreign_keys = ON')
   try {
+  const chapter = reportOptions.previousChapterItems ? 2 : 1
   const source = reportOptions.longReport ? '甲推开门，'.repeat(40) + '但这只是传闻。' : '甲推开门，雨水顺着袖口落下。'
   const body = '甲推开门，作者手工合并了新正文。'
   const reviewOutput = JSON.stringify({ summary: reportOptions.longReport ? '核对原文。'.repeat(30) + '保留限定。' : '检查完成', items: [{ category: 'continuity',
     severity: 'warning', description: reportOptions.longReport ? '门闩状态需确认。'.repeat(30) + '但这只是传闻。' : '门闩状态需确认。',
     quote: reportOptions.longReport ? source : '甲推开门' }] })
   const reviewBody = JSON.stringify(buildReviewGenerationReport({ content: reviewOutput, sourceContent: source,
-    frozenGoals: { chapterNumber: 1, coverage: 'not_configured', items: [] }, writingLanguage: 'zh-CN', uiLocale: 'zh-CN',
-    preflightFindings: [], reportVersion: reportOptions.reportVersion ?? 1 }), null, 2)
+    frozenGoals: { chapterNumber: chapter, coverage: 'not_configured', items: [] }, writingLanguage: 'zh-CN', uiLocale: 'zh-CN',
+    preflightFindings: [], reportVersion: reportOptions.reportVersion ?? 1,
+    previousChapterItems: reportOptions.previousChapterItems }), null, 2)
   const addContent = (value: string) => Number(db.prepare('INSERT INTO contents(body) VALUES(?)').run(value).lastInsertRowid)
-  const draftId = Number(db.prepare("INSERT INTO drafts_all(chapter_number,version,status,content_id) VALUES(1,1,'revised',?)")
-    .run(addContent(body)).lastInsertRowid)
+  const draftId = Number(db.prepare("INSERT INTO drafts_all(chapter_number,version,status,content_id) VALUES(?,1,'revised',?)")
+    .run(chapter, addContent(body)).lastInsertRowid)
   const reviewId = Number(db.prepare(`INSERT INTO reviews(base_draft_id,review_index,source_draft_chapter_number,
-    source_draft_version,source_draft_status,source_content,content_id) VALUES(?,1,1,1,'draft',?,?)`)
-    .run(draftId, source, addContent(reviewBody)).lastInsertRowid)
+    source_draft_version,source_draft_status,source_content,content_id) VALUES(?,1,?,1,'draft',?,?)`)
+    .run(draftId, chapter, source, addContent(reviewBody)).lastInsertRowid)
   const confirmationBody = JSON.stringify({ kind: 'human-confirmed-review', schemaVersion: 1, sourceReviewId: reviewId,
-    sourceDraft: { id: draftId, chapterNumber: 1, version: 1, status: 'draft', content: source },
+    sourceDraft: { id: draftId, chapterNumber: chapter, version: 1, status: 'draft', content: source },
     summary: '', authorGuidance: '', items: [] }, null, 2)
   const confirmationId = Number(db.prepare(`INSERT INTO reviews(base_draft_id,review_index,source_draft_chapter_number,
-    source_draft_version,source_draft_status,source_content,content_id) VALUES(?,2,1,1,'draft',?,?)`)
-    .run(draftId, source, addContent(confirmationBody)).lastInsertRowid)
+    source_draft_version,source_draft_status,source_content,content_id) VALUES(?,2,?,1,'draft',?,?)`)
+    .run(draftId, chapter, source, addContent(confirmationBody)).lastInsertRowid)
   const revisionBody = '甲推开门，先抖落袖口的雨水。'
   const revisionId = Number(db.prepare(`INSERT INTO revisions(base_draft_id,revision_index,revision_type,status,
     merged_to_draft_id,user_prompt,review_source_id,source_draft_chapter_number,source_draft_version,
-    source_draft_status,source_content,content_id) VALUES(?,1,'review-fix','merged',?,'',?,1,1,'draft',?,?)`)
-    .run(draftId, draftId, confirmationId, source, addContent(revisionBody)).lastInsertRowid)
+    source_draft_status,source_content,content_id) VALUES(?,1,'review-fix','merged',?,'',?,?,1,'draft',?,?)`)
+    .run(draftId, draftId, confirmationId, chapter, source, addContent(revisionBody)).lastInsertRowid)
   const root = 'root-merge'
   db.prepare('INSERT INTO generation_roots(root_action_id,idempotency_key,action_json,budget_json) VALUES(?,?,?,?)')
     .run(root, 'root-key', JSON.stringify({ projectId: f.projectId, epoch: 'epoch', operation: 'review-chapter',
@@ -294,10 +296,10 @@ function seedMergedCycle(f: Fixture, config: Record<string, unknown> = {}, reche
     const frozenSource = recheck ? body : source
     const operation = kind === 'review' ? 'review-chapter' : 'refine-from-review'
     const context = { version: 1, operation, sourceHash: hash(frozenSource),
-      source: { id: draftId, chapterNumber: 1, version: 1, status: recheck ? 'revised' : 'draft', content: frozenSource },
+      source: { id: draftId, chapterNumber: chapter, version: 1, status: recheck ? 'revised' : 'draft', content: frozenSource },
       config: { wordsPerChapter: 3000, ...config }, writingLanguage: 'zh-CN', uiLocale: 'zh-CN', authorInputs: [], characterStates: '（暂无）',
       worldbuilding: '', history: [], blueprints: [],
-      frozenGoals: { chapterNumber: 1, coverage: 'not_configured', items: [] }, preflightFindings: [],
+      frozenGoals: { chapterNumber: chapter, coverage: 'not_configured', items: [] }, preflightFindings: [],
       ...(confirmation ? { confirmation } : {}), ...(recheck ? { recheck } : {}) }
     const fingerprint = Object.fromEntries([
       'chapterBriefHash', 'authorGuidanceHash', 'dependencyHash', 'contextSnapshotHash', 'templateHash',
@@ -306,10 +308,11 @@ function seedMergedCycle(f: Fixture, config: Record<string, unknown> = {}, reche
     const artifact = { artifactId, attemptId, rootActionId: root, projectId: f.projectId, epoch: 'epoch',
       fingerprint, revision: 1, text: output, textHash: hash(output) }
     const artifactRef = { artifactId, revision: 1, textHash: hash(output) }
-    const reportVersion = recheck ? reportOptions.recheckReportVersion === 2 ? 2 : undefined : reportOptions.reportVersion
+    const reportVersion = recheck ? reportOptions.recheckReportVersion === 1 ? undefined : reportOptions.recheckReportVersion : reportOptions.reportVersion
     const effect = { kind, id, index, contentHash: hash(content), contextHash: hash(JSON.stringify(context)),
       artifact: artifactRef, ...(kind === 'revision' ? { compositionHash: hash(content) }
-        : reportVersion === undefined ? {} : { reportVersion }) }
+        : reportVersion === undefined ? {} : { reportVersion }),
+      ...(kind === 'review' && !recheck && reportOptions.previousChapterItems ? { previousChapterItems: reportOptions.previousChapterItems } : {}) }
     db.prepare('INSERT INTO generation_runs(run_id,root_action_id,binding_json,status,created_at_ms,open_key) VALUES(?,?,?,?,?,?)')
       .run(runId, root, JSON.stringify({ projectId: f.projectId, epoch: 'epoch', fingerprint,
         sourceManifest: { operation, secretRef: 'private-credential-sentinel',
@@ -345,8 +348,8 @@ function seedMergedCycle(f: Fixture, config: Record<string, unknown> = {}, reche
       const recheck: ReviewCycleRecheckContext = { version: 2, cycleId, comparisonVersion: 1,
         mergedHash: hash(body), findingSetHash: canonicalM03FindingSetHash([]), findings: [] }
       const output = `复核说明\n\`\`\`json\n${JSON.stringify({ summary: '保留完整复核说明。', items: [] })}\n\`\`\`\n说明结束`
-      recheckBody = JSON.stringify({ summary: reportOptions.recheckReportVersion === 2
-        ? '保留完整复核说明。' : '复核输出无效；受影响项目保持待核实。', items: [] }, null, 2)
+      recheckBody = JSON.stringify({ summary: reportOptions.recheckReportVersion === 1
+        ? '复核输出无效；受影响项目保持待核实。' : '保留完整复核说明。', items: [] }, null, 2)
       const recheckId = Number(db.prepare(`INSERT INTO reviews(base_draft_id,review_index,source_draft_chapter_number,
         source_draft_version,source_draft_status,source_content,content_id) VALUES(?,3,1,1,'revised',?,?)`)
         .run(draftId, body, addContent(recheckBody)).lastInsertRowid)
@@ -1308,7 +1311,7 @@ describe('portable project export service', () => {
     } finally { restored.close() }
   })
 
-  it.each([1, 2] as const)('roundtrips a wrapped recheck with report derivation v%i and unchanged saved ACK', async version => {
+  it.each([1, 2, 3] as const)('roundtrips a wrapped recheck with report derivation v%i and unchanged saved ACK', async version => {
     const f = fixture(), seeded = seedMergedCycle(f, {}, undefined, { recheckReportVersion: version })
     await exportPortableProject(input(f))
     const targetRoot = path.join(f.base, 'restored-recheck')
@@ -1317,7 +1320,7 @@ describe('portable project export service', () => {
     try {
       const usage = JSON.parse(restored.prepare("SELECT usage_receipt_json FROM generation_attempts WHERE attempt_id='attempt-recheck'")
         .pluck().get() as string)
-      expect(usage.reviewRevisionEffect.reportVersion).toBe(version === 2 ? 2 : undefined)
+      expect(usage.reviewRevisionEffect.reportVersion).toBe(version === 1 ? undefined : version)
       expect(usage.reviewCycleRecheck.version).toBe(2)
       expect(verifyM03ReviewCycle(restored)).toBe(true)
       const runs = new GenerationRunRepository(() => restored), run = runs.get('run-recheck')
@@ -1331,10 +1334,11 @@ describe('portable project export service', () => {
     } finally { restored.close() }
   })
 
-  it.each([1, 2] as const)('roundtrips an immutable v7 merged cycle and saved report version %i without local diagnostics', async version => {
+  it.each([1, 2, 3, '3，含引自上一章的意见'] as const)('roundtrips an immutable v7 merged cycle and saved report version %s without local diagnostics', async label => {
+    const version = typeof label === 'number' ? label : 3, previousChapterItems = typeof label === 'number' ? undefined : [0]
     const f = fixture()
     const secret = 'private-diagnostics-sentinel'
-    const seeded = seedMergedCycle(f, {}, undefined, { longReport: true, ...(version === 2 ? { reportVersion: 2 } : {}),
+    const seeded = seedMergedCycle(f, {}, undefined, { longReport: true, ...(version === 1 ? {} : { reportVersion: version }), ...(previousChapterItems ? { previousChapterItems } : {}),
       diagnostics: { startedAt: 1, elapsedMs: 2, firstResponseMs: 1, lastResponseMs: 2, lastOutputMs: 2,
         phase: 'complete', endReason: 'completed', visibleEvents: 1, reasoningEvents: 0, errorCode: secret } })
     const sourceBefore = fs.readFileSync(f.databasePath)
@@ -1366,7 +1370,8 @@ describe('portable project export service', () => {
       expect(restoredBinding).not.toContain('private-machine-sentinel')
       const usage = JSON.parse(restored.prepare("SELECT usage_receipt_json FROM generation_attempts WHERE attempt_id='attempt-review'")
         .pluck().get() as string)
-      expect(usage.reviewRevisionEffect.reportVersion).toBe(version === 2 ? 2 : undefined)
+      expect(usage.reviewRevisionEffect.reportVersion).toBe(version === 1 ? undefined : version)
+      expect(usage.reviewRevisionEffect.previousChapterItems).toEqual(previousChapterItems)
       expect(verifyM03ReviewCycle(restored)).toBe(true)
       const runs = new GenerationRunRepository(() => restored), run = runs.get('run-review')
       const scope = { projectId: run.binding.projectId, epoch: run.binding.epoch }

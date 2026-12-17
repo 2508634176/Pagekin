@@ -789,7 +789,8 @@
   color: var(--ink-2);
 }
 
-.stage-ch-passed[open] > summary {
+.stage-ch-passed[open] > summary,
+.stage-ch-passed > .stage-ch-sheet-note {
   margin-bottom: var(--s-2);
 }
 
