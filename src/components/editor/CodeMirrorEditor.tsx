@@ -34,7 +34,7 @@ import { networkFailureText } from '../../services/generation/prompt-budget-fail
 import { getActiveProjectSessionContext, sameProjectSessionContext } from '../../shared/project-session-context'
 import { livePreview, paperHeadFacet, type PaperHead } from './live-preview'
 import InlineAnnotationReview from './InlineAnnotationReview'
-import { commandKeyLabel, isCommand, isComposing, isTextEntry } from '../stage/shortcut-keys'
+import { commandKeyLabel, isComposing, isTextEntry } from '../stage/shortcut-keys'
 import { FindPanelHandle } from './find-panel'
 import FindPanel from './FindPanel'
 
@@ -104,6 +104,7 @@ function selectionBubbleTop(top: number, bottom: number, viewRect: DOMRect): num
   return anchor < viewRect.top + 45 ? Math.min(viewRect.top + 45, bottom - 10) : anchor
 }
 
+const NO_PHRASES: Record<string, string> = {}
 const FIND_PHRASES: Partial<Record<string, Record<string, string>>> = {
   'zh-CN': { 'current match': '当前匹配', 'on line': '所在行', 'replaced match on line $': '已替换，所在行 $', 'replaced $ matches': '已替换 $ 处' },
   'ja-JP': { 'current match': '現在の一致', 'on line': '行', 'replaced match on line $': '置換しました。行 $', 'replaced $ matches': '$件を置換しました' },
@@ -530,7 +531,7 @@ export default function CodeMirrorEditor({
       } }),
       EditorView.lineWrapping,
       ...(mode === 'prose' ? [proseTab] : []),
-      EditorState.phrases.of(FIND_PHRASES[findLocale] ?? {}),
+      EditorState.phrases.of(FIND_PHRASES[findLocale] ?? NO_PHRASES),
     ]
     if (mode === 'document' || mode === 'prose') {
       exts.push(markdown({
@@ -811,7 +812,7 @@ export default function CodeMirrorEditor({
       onCompositionEndCapture={handleCompositionEnd}
       onKeyDownCapture={(e) => {
         const view = editorRef.current?.view
-        if (!view || inlineReview || !isCommand(e.nativeEvent, 'f')) return
+        if (!view || inlineReview || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'f') return
         if (isTextEntry(e.target) && !view.dom.contains(e.target as Node)) return
         e.preventDefault()
         e.stopPropagation()

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 
+import * as arch from './pages/architecture.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
 import * as stage from './pages/stage.mjs'
 import { seedStageSample } from './scenarios.mjs'
@@ -190,5 +191,20 @@ export const I1212_SCENARIOS = {
     }
     await shoot('i1212-last-match')
     return { visited }
+  } },
+
+  'i1212-architecture': { model: false, setup: seed, run: async ({ page, shoot }) => {
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await arch.open(page)
+    await arch.section(page, 'worldbuilding').getByRole('button', { name: '编辑', exact: true }).click()
+    await stage.root(page).locator('.stage-content .cm-content').click()
+    await openFind(page)
+    await find(page, '雾')
+    await field(page, 'search').press('Enter')
+    await settle(page)
+    const shown = await status(page)
+    assert.match(shown, /^第 \d+ 处，共 \d+ 处$/)
+    await shoot('i1212-architecture-find')
+    return { shown }
   } },
 }

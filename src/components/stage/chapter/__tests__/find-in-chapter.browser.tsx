@@ -17,6 +17,7 @@ import { useProjectStore } from '../../../../stores/project-store'
 import { useWorkflowStore } from '../../../../stores/workflow-store'
 import { openDraftTab } from '../../../../stores/open-draft-tab'
 import StageShell from '../../StageShell'
+import { commandLabel, IS_MAC } from '../../shortcut-keys'
 import { SESSION, chapterProject, createChapterBackend, generationModel } from './chapter-fixture'
 
 ;(globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -97,7 +98,10 @@ const option = (name: string) => [...panel()!.querySelectorAll('label')].find(la
 const status = () => panel()?.querySelector('[role="status"]')?.textContent
 const body = () => useEditorStore.getState().tabs.find(tab => tab.id === useEditorStore.getState().activeTabId)!.content!
 const count = (word: string) => body().split(word).length - 1
-const ctrl = (key: string) => userEvent.keyboard(`{Control>}${key}{/Control}`)
+const MOD = IS_MAC ? 'Meta' : 'Control'
+const FIND_KEY = commandLabel('f')
+const ctrl = (key: string) => userEvent.keyboard(`{${MOD}>}${key}{/${MOD}}`)
+const redo = () => IS_MAC ? userEvent.keyboard('{Meta>}{Shift>}z{/Shift}{/Meta}') : ctrl('y')
 const press = (name: string) => userEvent.click(tool(name))
 
 async function expectFindFocused() {
@@ -129,7 +133,7 @@ const hit = (element: Element) => {
 describe('找得到查找入口', () => {
   it('草稿：「…」菜单有「查找和替换」并标快捷键，点了光标就在查找框里', async () => {
     await open()
-    expect(await menuItems()).toContain('查找和替换Ctrl F')
+    expect(await menuItems()).toContain(`查找和替换${FIND_KEY}`)
     await userEvent.click(page.getByRole('menuitem', { name: /查找和替换/ }))
     await expectFindFocused()
     expect(field('replace')).not.toBeNull()
@@ -139,7 +143,7 @@ describe('找得到查找入口', () => {
     await open(draftStatus)
     await ctrl('k')
     await userEvent.fill(page.getByRole('combobox'), '查找')
-    const option = page.getByRole('option', { name: `${label} Ctrl F`, exact: true })
+    const option = page.getByRole('option', { name: `${label} ${FIND_KEY}`, exact: true })
     await expect.element(option).toBeVisible()
     await userEvent.keyboard('{Enter}')
     await expect.poll(() => document.querySelector('.stage-palette')).toBeNull()
@@ -167,7 +171,7 @@ describe('Ctrl F 不用先点正文', () => {
 
   it('定稿章：没点、点过正文都能打开，只有查找没有替换，逐处跳得到', async () => {
     await open('finalized')
-    expect(await menuItems()).toContain('查找Ctrl F')
+    expect(await menuItems()).toContain(`查找${FIND_KEY}`)
     await userEvent.keyboard('{Escape}')
     await ctrl('f')
     await expectFindFocused()
@@ -273,7 +277,7 @@ describe('知道找到几处、换了几处', () => {
     expect(body()).toBe(BODY)
     await expect.poll(status).toBe('共 5 处')
     expect(field('search')!.value).toBe('林岚')
-    await ctrl('y')
+    await redo()
     expect(count('林岚岚')).toBe(5)
   })
 
