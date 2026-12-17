@@ -82,7 +82,7 @@ async function runsStarted(page) {
       new MutationObserver(records => {
         for (const record of records) {
           for (const node of record.addedNodes) {
-            if (node instanceof Element && node.matches('.stage-capsule:not([data-tone="ok"])')) window.__rdRunsStarted.count++
+            if (node instanceof Element && node.matches('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')) window.__rdRunsStarted.count++
           }
         }
       }).observe(document.body, { childList: true, subtree: true })
@@ -93,7 +93,7 @@ async function runsStarted(page) {
 
 async function waitRunDone(page, startedBefore) {
   if (await runSheet.sheet(page).isVisible()) return runSheet.waitForRunDone(page)
-  const running = '.stage-capsule:not([data-tone="ok"])'
+  const running = '.stage-capsule:not([data-tone="ok"], [data-kind="gap"])'
   if (startedBefore === undefined) return stage.root(page).locator(running).waitFor({ state: 'detached', timeout: 90_000 })
   await page.waitForFunction(({ before, selector }) => window.__rdRunsStarted.count > before && !document.querySelector(selector), { before: startedBefore, selector: running }, { timeout: 90_000 })
 }

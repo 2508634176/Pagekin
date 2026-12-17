@@ -272,7 +272,7 @@ export const THINKTAIL_SCENARIOS = {
         if (chapterNumber === 15) break
         await chapterView.finalize(page, chapterNumber)
         await page.waitForTimeout(2000)
-        await page.waitForFunction(() => !document.querySelector('.stage-capsule:not([data-tone="ok"])'), null, { timeout: 600_000, polling: 1000 })
+        await page.waitForFunction(() => !document.querySelector('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])'), null, { timeout: 600_000, polling: 1000 })
       }
       assert.deepEqual(chapters.flatMap(chapter => chapter.leaked), [], '草稿里没有盘算')
       return { chapters }

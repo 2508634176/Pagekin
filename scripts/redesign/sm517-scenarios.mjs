@@ -143,7 +143,7 @@ export const SM517_SCENARIOS = {
     const beforeReview = fake.chats.length
     await chapterView.view(page).getByRole('button', { name: '重新审稿', exact: true }).click()
     const review = await nextChat(fake, beforeReview, 'review')
-    await stage.root(page).locator('.stage-capsule:not([data-tone="ok"])').waitFor({ state: 'detached', timeout: 90_000 })
+    await stage.root(page).locator('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])').waitFor({ state: 'detached', timeout: 90_000 })
     await waitForCompletionToast(page)
     await dismissCompletionToasts(page)
     assert.equal(await chapterView.reviseButton(page).isEnabled(), true, '重新审稿写回后才能按意见修稿')

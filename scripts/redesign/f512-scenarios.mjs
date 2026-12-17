@@ -142,7 +142,7 @@ export const F512_SCENARIOS = {
     } finally {
       await app.evaluate(() => globalThis.__f512Commit.release())
     }
-    await page.waitForFunction(() => document.querySelectorAll('.stage-capsule:not([data-tone="ok"])').length === 0, null, { timeout: 90_000 })
+    await page.waitForFunction(() => document.querySelectorAll('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])').length === 0, null, { timeout: 90_000 })
 
     await openChapter(page, 3)
     const zh = await readCard(page, 'zh-CN', '角色状态更新')

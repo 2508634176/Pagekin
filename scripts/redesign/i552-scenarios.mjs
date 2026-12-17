@@ -19,7 +19,7 @@ const settled = page => page.waitForFunction(() => {
   const rows = [...document.querySelectorAll('[aria-label="定稿后处理"] li')]
   return rows.some(row => row.querySelector('b')?.textContent === '角色状态更新')
     && rows.every(row => ['success', 'failed', 'retired'].includes(row.dataset.state))
-    && !document.querySelector('.stage-capsule:not([data-tone="ok"])')
+    && !document.querySelector('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')
 }, null, { timeout: 120_000 })
 
 const castRow = page => chapterView.postProcess(page).locator('li').filter({ has: page.locator('b', { hasText: /^角色状态更新$/u }) })
@@ -41,7 +41,7 @@ async function waitChats(fake, count) {
   }
 }
 
-async function assignFinalization(page, modelId) {
+export async function assignFinalization(page, modelId) {
   await stage.openSettings(page)
   await stage.showSettingsPage(page, '分工模型')
   await page.locator('select[id$="-finalization"]').selectOption(modelId)

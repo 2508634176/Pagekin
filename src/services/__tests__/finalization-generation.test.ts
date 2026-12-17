@@ -61,6 +61,21 @@ it.each([false, true])('重新准入缺失或取消的 slot 后执行，历史�
  await expect(runFinalizationGeneration(setup(invoke))).resolves.toEqual(effect)
  expect(invoke.mock.calls.map(([channel]) => channel)).toEqual(['finalization-generation:read', 'finalization-generation:begin', 'finalization-generation:execute', 'finalization-generation:commit'])
 })
+it('内容被拦截后再次进入仍说明是拦截，不重新请求，也不换成「没拿到结果」', async () => {
+ let blocked = false
+ const invoke = vi.fn(async (channel: string) => {
+  if (channel === 'finalization-generation:read') return blocked ? { ...stored, view: { ...view, artifacts: [] }, latestAttempt: { attemptId: '甲', inFlight: false, finishReason: 'content_filter', failureCode: null } } : null
+  if (channel === 'finalization-generation:begin') return blocked
+   ? { ...stored, view: { ...view, artifacts: [{ ...candidate, text: '', status: 'incomplete', compositionEligible: false }] }, latestAttempt: { attemptId: '甲', inFlight: false, finishReason: 'content_filter', failureCode: null } }
+   : { ...stored, attemptCount: 0, view: { ...view, artifacts: [] } }
+  if (channel === 'finalization-generation:execute') { blocked = true; return { run: { ...view, artifacts: [] }, outcome: { status: 'incomplete', finishReason: 'content_filter', receipt: {} } } }
+  throw new Error(channel)
+ })
+ const options = setup(invoke)
+ await expect(runFinalizationGeneration(options)).rejects.toThrow('FINALIZATION_GENERATION_CONTENT_FILTERED')
+ await expect(runFinalizationGeneration(options)).rejects.toThrow('FINALIZATION_GENERATION_CONTENT_FILTERED')
+ expect(invoke.mock.calls.filter(([channel]) => channel === 'finalization-generation:execute')).toHaveLength(1)
+})
 it('取消晚到 begin 会取消原 main run，不执行', async () => {
  let cancelled = false
  const invoke = vi.fn(async (channel: string) => {

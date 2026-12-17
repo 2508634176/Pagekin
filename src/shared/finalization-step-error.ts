@@ -7,6 +7,8 @@ export const CHAPTER_RESTORED_REPROJECTION_PENDING = 'CHAPTER_RESTORED_REPROJECT
 export const POST_PROCESS_INTERRUPTED = 'POST_PROCESS_INTERRUPTED'
 export const POST_PROCESS_STEP_FAILED = 'POST_PROCESS_STEP_FAILED'
 
+export const FINALIZATION_CONTENT_FILTERED = 'FINALIZATION_GENERATION_CONTENT_FILTERED'
+
 const FINALIZATION_STEP_ERRORS: { code: RegExp; zh: string; en: string; ja: string; enMany?: string; retry: StepRetry }[] = [
   { code: /^FINALIZATION_GENERATION_INCOMPLETE$/, retry: 'prompt',
     zh: '这一步没生成完。', en: 'This step did not finish generating.',
@@ -17,6 +19,10 @@ const FINALIZATION_STEP_ERRORS: { code: RegExp; zh: string; en: string; ja: stri
   { code: /^FINALIZATION_GENERATION_RESULT_UNUSABLE$/, retry: 'prompt',
     zh: 'AI 返回的内容不能用。', en: 'The AI’s reply could not be used.',
     ja: 'AI の応答を使えませんでした。' },
+  { code: /^FINALIZATION_GENERATION_CONTENT_FILTERED$/, retry: 'described',
+    zh: '内容被模型服务拦截。请给「定稿后处理」换模型再重试。',
+    en: 'The model service blocked this content. Change the model for After finalizing, then retry.',
+    ja: 'モデルサービスが内容をブロックしました。「定稿後処理」のモデルを変えてから再試行してください。' },
   { code: /^GENERATION_FINALIZATION_RECOVERY_UNAVAILABLE$/, retry: 'prompt',
     zh: '旧记录不能用了，这一步没有生成。', en: 'The old record can’t be used, so this step did not run.',
     ja: '以前の記録を使えないため、このステップは生成していません。' },

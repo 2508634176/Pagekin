@@ -226,6 +226,7 @@ button.run-step-row:hover {
 }
 
 .run-step-icon[data-tone='ok'] { color: var(--ok); }
+.run-step-icon[data-tone='warn'] { color: var(--warn); }
 .run-step-icon[data-tone='danger'] { color: var(--danger); }
 
 .run-step-name {

@@ -21,7 +21,7 @@ async function failKnowledgeImport(app) {
 const postSettled = (page, label) => page.waitForFunction(label => {
   const rows = [...document.querySelectorAll(`[aria-label="${label}"] li`)]
   return rows.length > 0 && rows.every(row => ['success', 'failed', 'retired'].includes(row.dataset.state))
-    && !document.querySelector('.stage-capsule:not([data-tone="ok"])')
+    && !document.querySelector('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')
 }, label, { timeout: 90_000 })
 
 async function toJapanese(page) {

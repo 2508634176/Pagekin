@@ -14,12 +14,12 @@ async function runOnce(page, action) {
     window.__r702Runs = { count: 0 }
     new MutationObserver(records => {
       for (const record of records) for (const node of record.addedNodes) {
-        if (node instanceof Element && node.matches('.stage-capsule:not([data-tone="ok"])')) window.__r702Runs.count++
+        if (node instanceof Element && node.matches('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')) window.__r702Runs.count++
       }
     }).observe(document.body, { childList: true, subtree: true })
   })
   await action()
-  await page.waitForFunction(() => window.__r702Runs.count > 0 && !document.querySelector('.stage-capsule:not([data-tone="ok"])'), null, { timeout: 90_000 })
+  await page.waitForFunction(() => window.__r702Runs.count > 0 && !document.querySelector('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])'), null, { timeout: 90_000 })
 }
 
 const EDITED_PARAGRAPH = '你父亲也问过钟的事'
