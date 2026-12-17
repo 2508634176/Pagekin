@@ -467,6 +467,29 @@
   font-size: var(--fs-12);
 }
 
+.cast-unfinalized-note,
+.cast-finalized-relations {
+  margin: 0;
+  padding: 0;
+  color: var(--ink-3);
+  font-size: var(--fs-12);
+  list-style: none;
+}
+
+.cast-finalized-relation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s-2);
+  min-height: 28px;
+}
+
+.cast-finalized-relation-text {
+  min-width: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
 .cast-timeline,
 .cast-timeline-empty {
   flex: none;

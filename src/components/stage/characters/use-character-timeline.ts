@@ -1,6 +1,8 @@
 import { ignoreFailure } from '../../../shared/ignore-failure'
 import { useEffect, useState } from 'react'
-import { characterTimeline, type CharacterContinuityTimeline, type CharacterTimelineChapter, type StateChapterRange } from '../../../shared/character-continuity'
+import type { LocalizedText } from '../../../i18n/core'
+import { characterTimeline, type CharacterContinuityView, type CharacterTimelineChapter, type StateChapterRange } from '../../../shared/character-continuity'
+import type { FinalizedRelationLine } from '../../../shared/finalized-continuity'
 import { ipc } from '../../../services/ipc-client'
 import { useCharacterStore } from '../../../stores/character-store'
 import { useProjectStore } from '../../../stores/project-store'
@@ -9,12 +11,14 @@ import { captureProjectSession, isProjectSessionCurrent } from '../../project-se
 export type CharacterTimelineView =
   | { status: 'loading' }
   | { status: 'failed' }
-  | { status: 'ready'; chapters: CharacterTimelineChapter[]; changeCount: number; chapterRange: StateChapterRange }
+  | { status: 'ready'; chapters: CharacterTimelineChapter[]; changeCount: number; chapterRange: StateChapterRange
+    relations: FinalizedRelationLine[]; unfinalizedChapters: number[]; hasFinalizedRecord: boolean }
 
-export function useCharacterTimeline(characterId: string | undefined, enabled: boolean): CharacterTimelineView {
+export function useCharacterTimeline(characterId: string | undefined, enabled: boolean): { timeline: CharacterTimelineView; reload: () => void } {
   const rosterRevision = useCharacterStore(state => state.rosterRevision)
   const rosterLoads = useCharacterStore(state => state.rosterLoads)
-  const [loaded, setLoaded] = useState<{ characterId: string; timeline: CharacterContinuityTimeline | null } | null>(null)
+  const [reloads, setReloads] = useState(0)
+  const [loaded, setLoaded] = useState<{ characterId: string; timeline: CharacterContinuityView | null } | null>(null)
 
   useEffect(() => {
     const session = captureProjectSession(useProjectStore.getState().currentProject)
@@ -24,10 +28,30 @@ export function useCharacterTimeline(characterId: string | undefined, enabled: b
       ipc.invokeWithProjectSession(session, 'db:character-continuity-timeline', characterId, session.projectPath))
       .then(timeline => { if (latest && isProjectSessionCurrent(session)) setLoaded({ characterId, timeline: timeline ?? null }) })
     return () => { latest = false }
-  }, [enabled, characterId, rosterRevision, rosterLoads])
+  }, [enabled, characterId, rosterRevision, rosterLoads, reloads])
 
+  return { timeline: timelineView(loaded, characterId), reload: () => setReloads(count => count + 1) }
+}
+
+function timelineView(loaded: { characterId: string; timeline: CharacterContinuityView | null } | null, characterId: string | undefined): CharacterTimelineView {
   if (!loaded || loaded.characterId !== characterId) return { status: 'loading' }
   if (!loaded.timeline) return { status: 'failed' }
-  const chapters = characterTimeline(loaded.timeline.nodes)
-  return { status: 'ready', chapters, changeCount: chapters.reduce((sum, group) => sum + group.changes.length, 0), chapterRange: loaded.timeline.chapterRange }
+  const { nodes, chapterRange, relations, unfinalizedChapters } = loaded.timeline
+  const chapters = characterTimeline(nodes)
+  return { status: 'ready', chapters, changeCount: chapters.reduce((sum, group) => sum + group.changes.length, 0), chapterRange, relations, unfinalizedChapters,
+    hasFinalizedRecord: nodes.some(node => 'source' in node.provenance && !!node.provenance.source) }
+}
+
+export function unfinalizedNote(timeline: CharacterTimelineView, text: LocalizedText): string | null {
+  if (timeline.status !== 'ready' || timeline.hasFinalizedRecord || !timeline.unfinalizedChapters.length) return null
+  const runs: { from: number; to: number }[] = []
+  for (const chapter of timeline.unfinalizedChapters) {
+    const open = runs.at(-1)
+    if (open && open.to === chapter - 1) open.to = chapter
+    else runs.push({ from: chapter, to: chapter })
+  }
+  const list = (range: string, separator: string) => runs.map(({ from, to }) => from === to ? `${from}` : `${from}${range}${to}`).join(separator)
+  const one = timeline.unfinalizedChapters.length === 1
+  return text(`第 ${list(' 到 ', '、')} 章还没定稿，定稿后更新。`, `${one ? 'Chapter' : 'Chapters'} ${list('–', ', ')} ${one ? 'is' : 'are'} not finalized yet. This updates after you finalize.`,
+    `第${list('–', '、')}章は未定稿です。定稿後に更新されます。`)
 }

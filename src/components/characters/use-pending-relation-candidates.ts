@@ -9,6 +9,14 @@ import { isProjectSessionCurrent } from '../project-session-gate'
 
 const failureText = (cause: unknown) => appErrorMessage(currentInterfaceLocale(), cause)
 
+export async function decideFinalizedRelation(session: ProjectSessionContext, candidate: PendingFinalizedRelationCandidate, decision: 'accept' | 'decline'): Promise<void> {
+  await ipc.invokeWithProjectSession(session, 'finalized-character:decide-relation-candidate', {
+    draftId: candidate.source.draftId, candidateKey: candidate.candidateKey, expectedAuthorRelations: candidate.authorRelations,
+    operationId: `finalized-relation:${decision}:${candidate.candidateKey}`, decision,
+  })
+  if (decision === 'accept' && isProjectSessionCurrent(session)) await useCharacterStore.getState().load(session.projectPath, session)
+}
+
 export function usePendingRelationCandidates(session: ProjectSessionContext) {
   const rosterLoads = useCharacterStore(state => state.rosterLoads)
   const rosterRevision = useCharacterStore(state => state.rosterRevision)
@@ -39,12 +47,8 @@ export function usePendingRelationCandidates(session: ProjectSessionContext) {
     if (!open || busy) return
     setBusy(true); setError('')
     try {
-      await ipc.invokeWithProjectSession(session, 'finalized-character:decide-relation-candidate', {
-        draftId: open.source.draftId, candidateKey: open.candidateKey, expectedAuthorRelations: open.authorRelations,
-        operationId: `finalized-relation:${decision}:${open.candidateKey}`, decision,
-      })
+      await decideFinalizedRelation(session, open, decision)
       if (!isProjectSessionCurrent(session)) return
-      if (decision === 'accept') await useCharacterStore.getState().load(session.projectPath, session)
       setOpenKey(null)
       await reload()
     } catch (cause) {
