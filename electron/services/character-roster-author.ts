@@ -113,6 +113,7 @@ export function commitAuthorCharacterRoster(db: Database.Database, candidate: Ch
     const created = new Map(committed.created.map(item => [item.selectionKey, item.characterId]))
     const chapterRange = readStateChapterRange(db)
     const effectiveChapter = resolveStateEffectiveChapter(request.stateEffectiveChapter, chapterRange)
+    const lastFinalizedChapter = chapterRange.next - 1
     for (const entry of request.entries) {
       const id = created.get(entry.characterId) ?? entry.characterId, before = original.get(entry.characterId)
       const relationKeys = (relations: typeof entry.relationships) => relations.map(relation => JSON.stringify([relation.targetCharacterId, relation.relation])).sort().join('\n')
@@ -127,7 +128,7 @@ export function commitAuthorCharacterRoster(db: Database.Database, candidate: Ch
         if (changed.length || state.updatedAtChapter !== oldState?.updatedAtChapter) {
           const provenance = { ...oldState?.provenance }
           for (const field of changed) {
-            provenance[field] = { kind: 'author', chapterNumber: Math.max(state.updatedAtChapter, chapterRange.next - 1) }
+            provenance[field] = { kind: 'author', chapterNumber: Math.max(state.updatedAtChapter, lastFinalizedChapter) }
             writeCharacterStateField(db, { characterId: id, characterName: entry.name, field, value: state[field], origin: { kind: 'author', operationId: approvalId, effectiveChapter } })
           }
           db.prepare('UPDATE characters SET cs_updated_at_chapter=?,cs_provenance=? WHERE character_id=?').run(state.updatedAtChapter, JSON.stringify(provenance), id)

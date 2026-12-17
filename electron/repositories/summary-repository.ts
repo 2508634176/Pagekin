@@ -410,9 +410,10 @@ function pendingCharacterStateCandidate(db: BetterSqlite3.Database, row: Charact
     expectedFieldValueHash: current.valueHash } as PendingFinalizedCharacterStateCandidate
 }
 
-function fitsCurrentField(db: BetterSqlite3.Database, candidate: PendingFinalizedCharacterStateCandidate): boolean {
-  const character = db.prepare('SELECT * FROM characters WHERE character_id=? AND retired=0').get(candidate.characterId) as Record<string, unknown> | undefined
-  if (!character) return false
+const activeCharacterRow = (db: BetterSqlite3.Database, characterId: string) =>
+  db.prepare('SELECT * FROM characters WHERE character_id=? AND retired=0').get(characterId) as Record<string, unknown> | undefined
+
+function fitsCurrentField(character: Record<string, unknown>, candidate: PendingFinalizedCharacterStateCandidate): boolean {
   const current = stateSnapshot(character, candidate.field, { projectId: 'candidate-decision', epoch: 'candidate-decision' })
   return current.revision === candidate.expectedFieldRevision && current.valueHash === candidate.expectedFieldValueHash
 }
@@ -695,8 +696,9 @@ export class SummaryRepository {
           const authorFilled = decision === 'proposal-required' || actual.provenance.kind === 'author'
           const before = chapterStart.find(node => node.aspect === field)
           const authorBefore = before && before.provenance.kind !== 'derived' ? before.value : ''
-          if (authorFilled && value === actual.value && actual.provenance.kind !== 'derived'
-            || (authorFilled || authorBefore) && !value.trim()) { receipt.unchanged++; continue }
+          const repeatsAuthor = authorFilled && actual.provenance.kind !== 'derived' && value === actual.value
+          const blanksAuthor = (authorFilled || authorBefore !== '') && !value.trim()
+          if (repeatsAuthor || blanksAuthor) { receipt.unchanged++; continue }
           const hidesAuthorDeath = field === 'physicalState' && hidesDeath(authorBefore, value, captured.displayNameSnapshot)
           if (decision === 'proposal-required' || hidesAuthorDeath) {
             receipt.candidates.push({ candidateKey: characterStateCandidateKey(context.source, update.characterId, field, value), source: structuredClone(context.source),
@@ -731,7 +733,8 @@ export class SummaryRepository {
         const row = readCurrentCharacterStateCandidateRow(database, draftId)
         return parseCharacterStateCandidateStore(row.candidates).pending.flatMap(candidate => {
           const pending = pendingCharacterStateCandidate(database, row, candidate)
-          return pending && fitsCurrentField(database, pending) ? [{ draftId, candidateKey: pending.candidateKey, finalizationId: pending.source.finalizationId,
+          const character = pending && activeCharacterRow(database, pending.characterId)
+          return character && fitsCurrentField(character, pending) ? [{ draftId, candidateKey: pending.candidateKey, finalizationId: pending.source.finalizationId,
             characterId: pending.characterId, characterName: pending.characterName, field: pending.field }] : []
         })
       } catch {
@@ -829,14 +832,11 @@ export class SummaryRepository {
         throw new Error('FINALIZED_CHARACTER_STATE_CANDIDATE_NOT_FOUND')
       }
       if (request.decision === 'accept') {
-        const character = db.prepare('SELECT * FROM characters WHERE character_id=? AND retired=0').get(candidate.characterId) as Record<string, unknown> | undefined
+        const character = activeCharacterRow(db, candidate.characterId)
         if (!character) throw new Error('FINALIZED_CHARACTER_STATE_CANDIDATE_NOT_FOUND')
-        const current = stateSnapshot(character, candidate.field, { projectId: 'candidate-decision', epoch: 'candidate-decision' })
-        if (current.revision !== request.expectedFieldRevision || current.valueHash !== request.expectedFieldValueHash) {
-          throw new Error('FINALIZED_CHARACTER_STATE_FIELD_CONFLICT')
-        }
+        if (!fitsCurrentField(character, candidate)) throw new Error('FINALIZED_CHARACTER_STATE_FIELD_CONFLICT')
         const provenance = JSON.parse(String(character.cs_provenance || '{}')) as Record<string, unknown>
-        provenance[candidate.field] = { kind: 'author', chapterNumber: candidate.source.chapterNumber, revision: current.revision + 1 }
+        provenance[candidate.field] = { kind: 'author', chapterNumber: candidate.source.chapterNumber, revision: candidate.expectedFieldRevision + 1 }
         if (!writeCharacterStateField(db, { characterId: candidate.characterId, characterName: String(character.name), field: candidate.field, value: candidate.value,
           origin: { kind: 'adopted', operationId: request.operationId, source: candidate.source, quote: candidate.evidence } })) throw new Error('FINALIZED_CHARACTER_STATE_FIELD_CONFLICT')
         db.prepare(`UPDATE characters SET cs_provenance=?,cs_updated_at_chapter=MAX(COALESCE(cs_updated_at_chapter,0),?),updated_at=datetime('now')
