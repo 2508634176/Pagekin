@@ -1442,6 +1442,18 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     expect(page.getByRole('button', { name: '重新复查' }).elements()).toEqual([])
   })
 
+  it('合并后复查还没存下：审稿报告不挂旧的「复验：」标签，复验不会再跑', async () => {
+    const draft = backend.addDraft({ status: 'revised' })
+    const review = backend.addReview(draft)
+    backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending, findings: (['unverified', 'unresolved'] as const)
+      .map((status, index) => ({ findingId: `finding-${index}`, reviewItemIndex: index, category: '', kind: 'literary' as const, status })) })
+    await mount()
+    await openDraft(draft.id)
+    await openReport()
+    await expect.element(page.getByRole('complementary', { name: /审稿/ }).getByRole('button', { name: '重新复查' })).toBeVisible()
+    expect(page.getByText(/^复验：/).elements()).toEqual([])
+  })
+
   it('复查跑完存下：动作条不再写正在复查，侧页换成复查结果', async () => {
     const draft = backend.addDraft({ status: 'revised' })
     const review = backend.addReview(draft)

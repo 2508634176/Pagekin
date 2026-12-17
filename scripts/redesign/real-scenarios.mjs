@@ -229,9 +229,41 @@ export async function reviewReviseMerge(page, chapterNumber, confirmations, mode
   await chapterView.merge(page).getByRole('button', { name: '全部用修稿' }).click()
   const before = await runsStarted(page)
   await chapterView.merge(page).getByRole('button', { name: '完成合并' }).click()
-  await chapterView.view(page).getByRole('button', { name: '定稿', exact: true }).waitFor({ state: 'visible', timeout: MODEL_WAIT })
-  if (await page.evaluate(b => window.__realRunsStarted.count > b, before)) measured.followUpMs = await untilRunEnds(page, before, `第 ${chapterNumber} 章合并后复查`, confirmations)
+  measured.followUp = await followUpSettled(page, chapterNumber, before, confirmations)
   return measured
+}
+
+const FOLLOW_UP_ENDED = /合并没有改动正文|复查没跑成|没复查|没保存|已取消/u
+
+async function followUpSettled(page, chapterNumber, before, confirmations) {
+  const started = Date.now()
+  await chapterView.followUpSheet(page).or(chapterView.hint(page).filter({ hasText: FOLLOW_UP_ENDED })).first().waitFor({ state: 'visible', timeout: MODEL_WAIT })
+    .catch(async () => { throw new Error(`第 ${chapterNumber} 章合并后 ${MODEL_WAIT / 60_000} 分钟内复查没有结束\n${await runSheetText(page)}`) })
+  if (await page.evaluate(b => window.__realRunsStarted.count > b, before)) await untilRunEnds(page, before, `第 ${chapterNumber} 章合并后复查`, confirmations)
+  const ms = Date.now() - started
+  if (!await chapterView.followUpSheet(page).isVisible()) return { ms, hint: await chapterView.hint(page).innerText() }
+  const sheet = chapterView.followUpSheet(page)
+  return {
+    ms,
+    summary: await sheet.locator('.stage-ch-sheet-summary').innerText(),
+    stats: (await sheet.getByLabel('审稿统计').innerText()).split(/\s+/u),
+    verdicts: await sheet.locator('.stage-ch-verdict').allTextContents(),
+    sections: (await sheet.locator('.stage-ch-followup-head, details > summary').allInnerTexts()).filter(head => /^(上次|这次|另有)/u.test(head)),
+    hint: await chapterView.hint(page).innerText(),
+  }
+}
+
+async function reviseFollowUp(page, chapterNumber, round, confirmations) {
+  const sheet = chapterView.followUpSheet(page)
+  for (const note of await sheet.getByRole('checkbox').all()) await note.setChecked(true)
+  const revise = chapterView.reviseChecked(page)
+  if (await revise.count() === 0 || !await revise.isEnabled()) return null
+  const reviseMs = await runAndWait(page, () => revise.click(), `第 ${chapterNumber} 章第 ${round} 轮修稿`, confirmations, MODEL_WAIT)
+  await chapterView.merge(page).waitFor({ state: 'visible', timeout: 30_000 })
+  await chapterView.merge(page).getByRole('button', { name: '全部用修稿' }).click()
+  const before = await runsStarted(page)
+  await chapterView.merge(page).getByRole('button', { name: '完成合并' }).click()
+  return { reviseMs, followUp: await followUpSettled(page, chapterNumber, before, confirmations) }
 }
 
 async function assertAllVectors(context, what) {
@@ -347,6 +379,22 @@ export const REAL_SCENARIOS = {
     await openChapter(page, 3)
     await chapterView.postProcess(page).waitFor({ state: 'visible' })
     return { chapters, db, knowledge: { documents: documents.length, vectorless, searchHits: search.length, uiResults: resultCount }, confirmations }
+  } },
+
+  'real-followup': { real: true, setup: context => seedBook(context), run: async context => {
+    const { page, shoot } = context
+    const confirmations = []
+    const write = await writeChapter(context, 1, confirmations)
+    const rounds = [await reviewReviseMerge(page, 1, confirmations)]
+    await shoot('real-followup-round1')
+    for (const round of [2, 3]) {
+      const next = await reviseFollowUp(page, 1, round, confirmations)
+      if (!next) break
+      rounds.push(next)
+      await shoot(`real-followup-round${round}`)
+    }
+    assert.ok(rounds.every(round => round.followUp?.summary), JSON.stringify(rounds))
+    return { write, rounds, confirmations }
   } },
 
   'real-gap': { real: true, setup: context => seedBook(context, { finalized: [1, 2, 3] }), run: async context => {

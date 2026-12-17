@@ -20,7 +20,8 @@ export type LocateQuote = ProseLocator['locate']
 
 function FindingStatus({ item, checklist }: { item: EditableReviewItem; checklist: Checklist }) {
   const text = useLocaleStore(s => s.text)
-  const status = shownFindingStatus(item, itemFinding(item, checklist.cycle))
+  const shown = shownFindingStatus(item, itemFinding(item, checklist.cycle))
+  const status = shown === 'author-waived' || checklist.cycle?.recheckDisposition === 'completed' ? shown : undefined
   const label = status === 'resolved' ? text('复验：已解决', 'Recheck: resolved', '再検証：解決済み')
     : status === 'unresolved' ? text('复验：未解决', 'Recheck: unresolved', '再検証：未解決')
       : status === 'unknown' ? text('复验：待核实', 'Recheck: unknown', '再検証：要確認')
