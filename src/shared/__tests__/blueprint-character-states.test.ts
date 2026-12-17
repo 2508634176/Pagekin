@@ -111,14 +111,14 @@ describe('蓝图提示词里的定稿后人物状态', () => {
   describe('作者在一批中间清空了状态', () => {
     const segmentsOf = (nodes: readonly ContinuityNode[], startChapter = 4, endChapter = 8) =>
       JSON.parse(JSON.stringify(blueprintCharacterStates({ nodes, startChapter, endChapter, firstFinalizedChapter: 1, outline: '', batchChapters: 5, language: 'zh-CN' }))) as ReturnType<typeof blueprintCharacterStates>
-    const removal = (chapter: number) => `从第${chapter}章起，作者已去掉下列人物的这几项旧状态`
+    const removal = (chapter: number) => `从第${chapter}章开头起，下列旧状态已经不成立`
     const wounded = state('陆昭', 'physicalState', '右臂断了', 3)
 
     it('清掉某人最后一项时，写明从哪一章起不再有', () => {
       const text = blueprintCharacterStatesFor(segmentsOf([wounded, state('温若', 'keyItems', '残纸', 2), state('陆昭', 'physicalState', '', 6, author)]), [4, 5, 6, 7, 8], 'zh-CN')
       const [before, after] = text.split(removal(6))
       expect(before).toContain('右臂断了')
-      expect(after).toContain('- 陆昭：身体状态')
+      expect(after).toContain('- 陆昭：身体状态（原为：右臂断了）')
       expect(after).not.toContain('温若')
     })
 
@@ -138,20 +138,20 @@ describe('蓝图提示词里的定稿后人物状态', () => {
     it('解除关系也写明；换成另一条关系不算没有', () => {
       const bond = relation('陆昭', '裴远舟', '师兄妹', 2, author)
       const ended = { ...bond, eventId: 'end', value: '', effectiveChapter: 6, seq: 900 }
-      expect(blueprintCharacterStatesFor(segmentsOf([bond, ended]), [4, 5, 6, 7], 'zh-CN').split(removal(6))[1]).toContain('- 陆昭：与裴远舟的关系')
-      expect(blueprintCharacterStatesFor(segmentsOf([bond, ended, relation('裴远舟', '陆昭', '仇敌', 6, author)]), [4, 5, 6, 7], 'zh-CN')).not.toContain('已去掉')
+      expect(blueprintCharacterStatesFor(segmentsOf([bond, ended]), [4, 5, 6, 7], 'zh-CN').split(removal(6))[1]).toContain('- 陆昭：与裴远舟的关系（原为：师兄妹）')
+      expect(blueprintCharacterStatesFor(segmentsOf([bond, ended, relation('裴远舟', '陆昭', '仇敌', 6, author)]), [4, 5, 6, 7], 'zh-CN')).not.toContain('已经不成立')
     })
 
     it('状态还在、只是因人数上限没列出的人，不说成没有', () => {
       const crowd = [...Array.from({ length: 20 }, (_, index) => state(`甲${index}`, 'physicalState', '无伤', 1)), ...Array.from({ length: 20 }, (_, index) => state(`乙${index}`, 'physicalState', '轻伤', 5))]
-      expect(blueprintCharacterStatesFor(segmentsOf(crowd), [4, 5, 6, 7, 8], 'zh-CN')).not.toContain('已去掉')
+      expect(blueprintCharacterStatesFor(segmentsOf(crowd), [4, 5, 6, 7, 8], 'zh-CN')).not.toContain('已经不成立')
     })
 
     it('英文写作用英文说明', () => {
       const nodes = [state('Lu Zhao', 'physicalState', 'Broken arm', 3), state('Lu Zhao', 'physicalState', '', 6, author)]
       const text = blueprintCharacterStatesFor(blueprintCharacterStates({ nodes, startChapter: 4, endChapter: 8, firstFinalizedChapter: 1, outline: '', batchChapters: 5, language: 'en-US' }), [4, 5, 6, 7, 8], 'en-US')
-      expect(text).toContain('From chapter 6 on, the author has removed')
-      expect(text).toContain('- Lu Zhao: physical state')
+      expect(text).toContain('From the start of chapter 6, the old states below no longer hold')
+      expect(text).toContain('- Lu Zhao: physical state (was: Broken arm)')
       expect(text).not.toMatch(/[一-鿿]/u)
     })
   })

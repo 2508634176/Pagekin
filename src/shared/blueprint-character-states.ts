@@ -61,7 +61,10 @@ function removedItems(before: LatestContinuityNodes, now: LatestContinuityNodes,
     ...before.states.filter(node => FIELDS.includes(node.aspect) && hasKnownSource(node) && !keptStates.has(stateKey(node))),
     ...before.relations.map(pair => pair.lines[0]!).filter(line => !keptPairs.has(pairKey(line))),
   ]
-  return removed.map(node => `- ${node.subjectName}${writingLanguageText(language, '：', ': ')}${writingLanguageText(language, ...aspectLabel(node))}`)
+  return removed.map(node => {
+    const [zhAspect, enAspect] = aspectLabel(node)
+    return writingLanguageText(language, `- ${node.subjectName}：${zhAspect}（原为：${clipped(node.value)}）`, `- ${node.subjectName}: ${enAspect} (was: ${clipped(node.value)})`)
+  })
 }
 
 function characterStatesAt({ states, relations }: LatestContinuityNodes, chapter: number, outline: string, language: WritingLanguage): BlueprintCharacterStatesSegment {
@@ -141,8 +144,8 @@ export function blueprintCharacterStatesFor(segments: readonly BlueprintCharacte
       known = lines
     }
     if (removed) parts.push([
-      say(`从第${fromChapter}章起，作者已去掉下列人物的这几项旧状态，不要再照着写；更早的章不受影响。`,
-        `From chapter ${fromChapter} on, the author has removed these recorded states; do not write from them any more. Earlier chapters are not affected.`),
+      say(`从第${fromChapter}章开头起，下列旧状态已经不成立，不要再照着写；更早的章不受影响。`,
+        `From the start of chapter ${fromChapter}, the old states below no longer hold; do not write from them any more. Earlier chapters are not affected.`),
       ...removed].join('\n'))
   }
   return parts.join('\n\n')
