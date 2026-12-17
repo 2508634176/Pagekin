@@ -13,6 +13,8 @@ import { CharacterRosterRepository, commitCharacterIdentities, refreshCharacterI
 import { CHARACTER_STATE_COLUMNS, readCharacterContinuityNodes, readCharacterContinuityTimeline } from '../character-continuity-repository'
 import { commitAuthorCharacterRoster } from '../../services/character-roster-author'
 import { characterTimeline, latestNodesBefore } from '../../../src/shared/character-continuity'
+import { blueprintCharacterStates, blueprintCharacterStatesFor } from '../../../src/shared/blueprint-character-states'
+import { findBlueprintContinuityRisks } from '../../../src/shared/consistency-preflight'
 import { CHARACTER_STATE_TEXT_FIELDS, type CharacterRosterEntry, type CharacterRosterCharacterState } from '../../../src/shared/character-roster'
 import { parseFinalizedCharacterStateResponse } from '../../../src/shared/finalized-continuity'
 import { registerAsReopenDraft } from '../../../test/helpers/reopened-draft'
@@ -170,6 +172,41 @@ describe('角色状态写入追加时间线节点', () => {
     f.accept(1)
     expect(stateEvents(f).map(event => event.effective_chapter)).toEqual([2, 2])
     f.assertFoldMatchesCurrent()
+  })
+
+  describe('重新生成某章蓝图时，采纳的结果按它来自哪一章算', () => {
+    const setup = (adoptedFrom: number, authorFrom: number) => {
+      const f = fixture()
+      for (const chapter of [1, 2, 3, 4, 5]) { f.finalize(chapter, chapter); f.saveNotes(chapter, chapter) }
+      f.save(entries => f.setState(entries, f.lin, { physicalState: '左臂擦伤' }), authorFrom)
+      f.derive(adoptedFrom, { physicalState: '已死' })
+      f.accept(adoptedFrom)
+      const nodes = readCharacterContinuityNodes(f.db)
+      const promptAt = (chapter: number) => blueprintCharacterStatesFor(blueprintCharacterStates({ nodes, startChapter: chapter, endChapter: chapter, firstFinalizedChapter: 1,
+        outline: '', batchChapters: 5, language: 'zh-CN' }), [chapter], 'zh-CN')
+      const remindsAt = (chapterNumber: number) => findBlueprintContinuityRisks([], { chapterNumber, title: '', role: '', purpose: '', keyEvents: '', characters: ['林岚'],
+        suspenseHook: '', userGuidance: '', notes: '' }, [], nodes).length > 0
+      return { f, promptAt, remindsAt }
+    }
+
+    it('来自第 3 章、因作者写过第 5 章而存到第 5 章：重写第 5 章时用它，不退回作者的旧值', () => {
+      const { f, promptAt, remindsAt } = setup(3, 5)
+      expect(stateEvents(f).map(event => [event.value, event.effective_chapter])).toEqual([['左臂擦伤', 5], ['已死', 5]])
+      expect(promptAt(5)).toContain('章起）：已死')
+      expect(promptAt(5)).not.toContain('左臂擦伤')
+      expect(remindsAt(5)).toBe(true)
+      expect(promptAt(4)).toBe('')
+      expect(remindsAt(4)).toBe(false)
+    })
+
+    it('来自第 5 章：重写第 5 章时还没发生，第 6 章起才用', () => {
+      const { promptAt, remindsAt } = setup(5, 1)
+      expect(promptAt(5)).toContain('左臂擦伤')
+      expect(promptAt(5)).not.toContain('章起）：已死')
+      expect(remindsAt(5)).toBe(false)
+      expect(promptAt(6)).toContain('章起）：已死')
+      expect(remindsAt(6)).toBe(true)
+    })
   })
 })
 
