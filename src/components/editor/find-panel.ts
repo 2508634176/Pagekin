@@ -1,4 +1,4 @@
-import { getSearchQuery, type SearchQuery } from '@codemirror/search'
+import { getSearchQuery, replaceAll, type SearchQuery } from '@codemirror/search'
 import type { EditorState } from '@codemirror/state'
 import type { EditorView, Panel, ViewUpdate } from '@codemirror/view'
 
@@ -17,11 +17,13 @@ function matchesOf(query: SearchQuery, state: EditorState): Match[] {
   if (!query.valid) return matches
   const cursor = query.getCursor(state)
   for (let next = cursor.next(); !next.done; next = cursor.next()) {
-    const match: Match = next.value
-    if (match.precise !== false) matches.push(match)
+    matches.push(next.value)
   }
   return matches
 }
+
+const sameSearch = (a: SearchQuery, b: SearchQuery) =>
+  a.search === b.search && a.caseSensitive === b.caseSensitive && a.regexp === b.regexp && a.wholeWord === b.wholeWord
 
 export class FindPanelHandle implements Panel {
   readonly dom = document.createElement('div')
@@ -46,17 +48,26 @@ export class FindPanelHandle implements Panel {
 
   update({ state, startState, docChanged, selectionSet, transactions }: ViewUpdate) {
     const query = getSearchQuery(state)
-    const queryChanged = query !== this.state.query
-    if (!docChanged && !queryChanged && !selectionSet && state.readOnly === startState.readOnly) return
-    const replacing = transactions.some(transaction => transaction.isUserEvent('input.replace.all'))
-    const replaced = replacing ? this.matches.length : docChanged || queryChanged || selectionSet ? null : this.state.replaced
-    if (docChanged || queryChanged) this.matches = matchesOf(query, state)
-    this.state = this.read(state, query, replaced)
-    for (const listener of this.listeners) listener()
+    if (!docChanged && query === this.state.query && !selectionSet && state.readOnly === startState.readOnly) return
+    const searchChanged = !sameSearch(query, this.state.query)
+    let { replaced } = this.state
+    if (transactions.some(transaction => transaction.isUserEvent('input.replace.all'))) replaced = this.matches.filter(match => match.precise).length
+    else if (docChanged || searchChanged || selectionSet) replaced = null
+    if (docChanged || searchChanged) this.matches = matchesOf(query, state)
+    this.publish(this.read(state, query, replaced))
+  }
+
+  replaceAll() {
+    if (!replaceAll(this.view)) this.publish({ ...this.state, replaced: this.matches.length > 0 ? 0 : null })
   }
 
   destroy() {
     this.onDestroy(this)
+  }
+
+  private publish(state: FindState) {
+    this.state = state
+    for (const listener of this.listeners) listener()
   }
 
   private read(state: EditorState, query: SearchQuery, replaced: number | null): FindState {

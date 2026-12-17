@@ -93,12 +93,14 @@
 ### `src/components/editor/find-panel.ts`
 
 - `FindPanelHandle`：查找框开着时才存在，命中数只在这时算；只移动选区不重算命中，只更新「第几处」。
-- `precise`：命中停在一个字符中间（如在「…」里找「.」）时 CodeMirror 不会替换它，计数也不算，「共几处」与「已替换几处」才一致。
+- `precise`：查找会先把字拆开再比，所以找「か」也找到「が」，找「.」也找到「…」。这种命中只占半个字，CodeMirror 能跳过去但不会替换；「共几处」算它，「已替换几处」不算。
+- `replaceAll`：全是这种命中时 CodeMirror 什么都不发，由面板自己写「已替换 0 处」。
+- 重叠的命中（「哈哈哈」里找「哈哈」）按不重叠的算，与「全部替换」一致；往前跳停在重叠的那处时只写「共几处」。
 - `input.replace.all`：替换后的文字可能仍含查找词，所以「已替换 N 处」取替换前的命中数，到下次改动或移动选区为止。
 
 ### `src/components/editor/FindPanel.tsx`
 
-- `main-field`：CodeMirror 靠这个属性找到要聚焦的输入框。
+- `main-field`：面板已经开着时，CodeMirror 靠这个属性找到要重新聚焦、选中的输入框；刚打开时的聚焦由组件自己做。
 - `isUndoKey`：焦点在面板按钮上时撤销正文，在输入框里时撤销框里的字。
 
 ### `src/components/editor/InlineAnnotationReview.tsx`

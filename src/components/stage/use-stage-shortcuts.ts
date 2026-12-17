@@ -58,6 +58,7 @@ export function useStageShortcuts({ library, focus, mac = IS_MAC }: { library: b
         if (!useLayoutStore.getState().settingsOpen) saveActiveTab()
       } else if (!library && isCommand(event, 'f', mac)) {
         const { proseFind, palette } = useStageStore.getState()
+        if (event.target instanceof Element && event.target.closest('.pi-popover')) return
         if (!proseFind || palette || isModalOpen() || useLayoutStore.getState().settingsOpen || isTextEntry(event.target)) return
         event.preventDefault()
         proseFind.open()

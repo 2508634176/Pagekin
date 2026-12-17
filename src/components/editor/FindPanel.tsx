@@ -1,10 +1,11 @@
 import { useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'react'
-import { closeSearchPanel, findNext, findPrevious, replaceAll, replaceNext, SearchQuery, setSearchQuery } from '@codemirror/search'
+import { closeSearchPanel, findNext, findPrevious, replaceNext, SearchQuery, setSearchQuery } from '@codemirror/search'
 import { runScopeHandlers } from '@codemirror/view'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
 import type { LocalizedText } from '../../i18n/core'
 import { pluralEn } from '../../shared/plural-en'
 import { useLocaleStore } from '../../stores/locale-store'
+import { proseFindLabel } from '../stage/chapter/prose-find-label'
 import { isComposing, isTextEntry } from '../stage/shortcut-keys'
 import { Button } from '../ui/Button'
 import { Check } from '../ui/Check'
@@ -53,7 +54,7 @@ export default function FindPanel({ panel }: { panel: FindPanelHandle }) {
   const findLabel = text('查找', 'Find', '検索')
   const replaceLabel = text('替换', 'Replace', '置換')
   return (
-    <div role="search" className="cm-search" aria-label={readOnly ? findLabel : text('查找和替换', 'Find and replace', '検索と置換')} onKeyDown={onKeyDown}>
+    <div role="search" className="cm-search" aria-label={proseFindLabel({ replace: !readOnly }, text)} onKeyDown={onKeyDown}>
       <div className="cm-search-row">
         <input ref={searchRef} main-field="true" type="text" name="search" className="pi-input" aria-label={findLabel} placeholder={findLabel}
           autoComplete="off" spellCheck={false} value={query.search} onChange={event => change({ search: event.target.value })} />
@@ -71,7 +72,7 @@ export default function FindPanel({ panel }: { panel: FindPanelHandle }) {
           <input type="text" name="replace" className="pi-input" aria-label={replaceLabel} placeholder={replaceLabel}
             autoComplete="off" spellCheck={false} value={query.replace} onChange={event => change({ replace: event.target.value })} />
           <Button variant="text" size="sm" name="replace" onClick={() => replaceNext(view)}>{replaceLabel}</Button>
-          <Button variant="text" size="sm" name="replaceAll" onClick={() => replaceAll(view)}>{text('全部替换', 'Replace all', 'すべて置換')}</Button>
+          <Button variant="text" size="sm" name="replaceAll" onClick={() => panel.replaceAll()}>{text('全部替换', 'Replace all', 'すべて置換')}</Button>
         </div>
       )}
       <Button variant="icon" size="sm" name="close" className="cm-search-close" aria-label={text('关闭查找', 'Close find', '検索を閉じる')} onClick={() => closeSearchPanel(view)}><X aria-hidden="true" /></Button>

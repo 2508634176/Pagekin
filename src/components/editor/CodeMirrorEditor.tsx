@@ -90,6 +90,7 @@ function clampBubbleTop(bottom: number, height: number): number {
 
 const FIND_GAP = 8
 interface BubbleObstacle { top: number; bottom: number; panelBottom: number }
+interface BubblePosition { top: number; left: number; inView: boolean; beside?: BubbleObstacle }
 
 function bubbleTopBesideFind({ top, bottom, panelBottom }: BubbleObstacle, height: number): number {
   const above = top - 5
@@ -97,6 +98,11 @@ function bubbleTopBesideFind({ top, bottom, panelBottom }: BubbleObstacle, heigh
   const highest = panelBottom + FIND_GAP + height
   const below = Math.max(bottom + 5 + height, highest)
   return below <= window.innerHeight - FIND_GAP ? below : Math.min(highest, window.innerHeight - FIND_GAP)
+}
+
+function visibleBubbleTop({ top, inView, beside }: BubblePosition, height: number): number {
+  if (!inView) return top
+  return beside ? bubbleTopBesideFind(beside, height) : clampBubbleTop(top, height)
 }
 
 function selectionBubbleTop(top: number, bottom: number, viewRect: DOMRect): number {
@@ -229,7 +235,7 @@ export default function CodeMirrorEditor({
   }, [content, onCharCountChange])
 
   const [bubbleOpen, setBubbleOpen] = useState(false)
-  const [bubblePos, setBubblePos] = useState<{ top: number; left: number; inView: boolean; beside?: BubbleObstacle }>({ top: 0, left: 0, inView: false })
+  const [bubblePos, setBubblePos] = useState<BubblePosition>({ top: 0, left: 0, inView: false })
   const [aiResult, setAiResult] = useState<string | null>(null)
   const [aiError, setAiError] = useState<string | null>(null)
   const [copyFailedFor, setCopyFailedFor] = useState<string | null>(null)
@@ -245,8 +251,7 @@ export default function CodeMirrorEditor({
     return () => observer.disconnect()
   }, [])
   const bubbleLeft = clampBubbleLeft(bubblePos.left, bubbleSize.width / 2)
-  const bubbleTop = !bubblePos.inView ? bubblePos.top
-    : bubblePos.beside ? bubbleTopBesideFind(bubblePos.beside, bubbleSize.height) : clampBubbleTop(bubblePos.top, bubbleSize.height)
+  const bubbleTop = visibleBubbleTop(bubblePos, bubbleSize.height)
   const [loadingDots, setLoadingDots] = useState('.')
   const [selectionRange, setSelectionRange] = useState<{ from: number, to: number } | null>(null)
   const aiRequestSequenceRef = useRef(0)
