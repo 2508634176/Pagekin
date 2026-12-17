@@ -768,6 +768,14 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     expect(f.column(f.lin, 'physicalState')).toBe('左肋中刀，透背，伤重身亡')
   })
 
+  it('作者写明已死，后一章写成别人的死因加死只给建议', () => {
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '死亡' }))
+    finalize(f, 2); finalize(f, 3)
+    expect(f.derive(3, { physicalState: '左肋中刀的守卫，伤重身亡' })).toMatchObject({ applied: 0, candidates: [{ value: '左肋中刀的守卫，伤重身亡' }] })
+    expect(f.column(f.lin, 'physicalState')).toBe('死亡')
+  })
+
   it('作者写明已死，后一章写成死因加死照常更新', () => {
     const f = fixture()
     finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '死亡' }))
