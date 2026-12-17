@@ -9,7 +9,7 @@ export function planBatchResume({ models, stalled }: Pick<GenerationBatchHistory
   if (stalled?.stage !== 'finalization') return { kind: 'continue' }
   const switchUnless = (modelId: string): GenerationBatchModelSwitch | undefined =>
     configuredModelId && configuredModelId !== modelId ? { stage: 'finalization', modelId: configuredModelId } : undefined
-  if (stalled.cause === 'provider-failed' || stalled.cause === 'auth-failed') {
+  if (stalled.cause !== 'content-blocked' && stalled.cause !== 'model-missing') {
     const alsoOffer = switchUnless(models.finalization)
     return { kind: 'continue', ...(alsoOffer ? { alsoOffer } : {}) }
   }
