@@ -79,7 +79,7 @@ The Plot & threads page records where the main plot, subplots, and foreshadowing
 
 ### Manuscript: draft, review, revise, finalize
 
-The single-chapter view takes a chapter from unwritten to final. After AI writes a draft, you can edit it yourself or ask AI to review it. The review report lists each note. You check or ignore each one, and you can add your own. The revision comes back as a diff that you confirm paragraph by paragraph, so nothing is overwritten. When it reads right, finalize the chapter.
+The single-chapter view takes a chapter from unwritten to final. After AI writes a draft, you can edit it yourself or ask AI to review it. The review report lists each note. You check or ignore each one, and you can add your own. Click the passage quoted in a note to jump to it in the text with the passage selected, ready to edit. The revision comes back as a diff that you confirm paragraph by paragraph, so nothing is overwritten. When it reads right, finalize the chapter.
 
 ![Single-chapter view: the setup, architecture, blueprint, and manuscript steps on the left, chapter 3 prose in the middle, and the review report on the right](../assets/readme/screens/en/chapter.webp)
 

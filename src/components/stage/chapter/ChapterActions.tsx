@@ -44,7 +44,7 @@ import MergeView from './MergeView'
 import PostProcessSteps from './PostProcessSteps'
 import RetitleDialog from './RetitleDialog'
 import { ReplacementImpactPreview } from './ReplacementImpactNotices'
-import ReviewSheet from './ReviewSheet'
+import ReviewSheet, { type LocateQuote } from './ReviewSheet'
 import { useChapterRetitle } from './use-chapter-retitle'
 import { useHasRecoveryCandidate } from './use-recovery-candidate'
 import { useReplacementImpactPreview } from './use-replacement-impacts'
@@ -75,7 +75,7 @@ function recheckSummary(statuses: Array<ReviewFindingStatus | undefined>, text: 
   return text(`复验完成：${counts.join('，')}`, `Recheck: ${counts.join(', ')}`, `再検証：${counts.join('、')}`)
 }
 
-export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, title, blueprintTitle, draft, facts, review, focus, annotation, switching, whileSwitching }: {
+export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, title, blueprintTitle, draft, facts, review, focus, annotation, onLocateQuote, switching, whileSwitching }: {
   sheetSlot: HTMLDivElement | null
   tab: EditorTab
   stage: ChapterStage
@@ -87,6 +87,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
   review: LatestReview | null
   focus: boolean
   annotation: AnnotationRevision | null
+  onLocateQuote: LocateQuote | undefined
   switching: boolean
   whileSwitching: (run: () => Promise<void>) => Promise<void>
 }) {
@@ -517,6 +518,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
         <ReviewSheet
           checklist={checklist}
           reportText={review.report}
+          onLocateQuote={onLocateQuote}
           subtitle={text(`基于草稿 v${meta.version}`, `Based on draft v${meta.version}`, `草稿 v${meta.version}をもとに作成`)}
           onClose={() => setSheet(false)}
         />,
