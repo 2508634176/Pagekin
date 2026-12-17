@@ -64,8 +64,9 @@ function adoptedFromChapters(nodes: readonly ContinuityNode[]): Map<ContinuityNo
 
 export function knownBeforeWriting(nodes: readonly ContinuityNode[], chapter: number): ContinuityNode[] {
   const sources = adoptedFromChapters(nodes)
-  const deferred = new Map([...sources].filter(([node, source]) => source < Math.min(chapter, node.effectiveChapter)))
-  const overridden = (node: ContinuityNode) => [...deferred].some(([adopted, source]) => adopted !== node && seriesKey(adopted) === seriesKey(node)
+  const deferredPairs = [...sources].filter(([node, source]) => source < Math.min(chapter, node.effectiveChapter))
+  const deferred = new Map(deferredPairs)
+  const overridden = (node: ContinuityNode) => deferredPairs.some(([adopted, source]) => adopted !== node && seriesKey(adopted) === seriesKey(node)
     && adopted.seq > node.seq && node.effectiveChapter > source && node.effectiveChapter <= adopted.effectiveChapter)
   return nodes.flatMap(node => {
     const source = sources.get(node)
