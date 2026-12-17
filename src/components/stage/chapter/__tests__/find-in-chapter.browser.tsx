@@ -334,6 +334,19 @@ describe('知道找到几处、换了几处', () => {
     await expect.poll(status).toBe('已替换 0 处')
   })
 
+  it('选中「.…」里的「…」按 Ctrl F 再点「替换」，换成了就不写已替换 0 处', async () => {
+    await open('draft', '.…')
+    await userEvent.click(host!.querySelector('.cm-line')!)
+    await userEvent.keyboard('{End}{Shift>}{ArrowLeft}{/Shift}')
+    await ctrl('f')
+    await expectFindFocused()
+    expect(field('search')!.value).toBe('…')
+    await userEvent.fill(field('replace')!, '。')
+    await press('replace')
+    expect(body()).toBe('.。')
+    await expect.poll(status).toBe('没找到')
+  })
+
   it('全部替换后改「替换」框里的字，已替换几处还在；点关闭后可以接着打字', async () => {
     await open()
     await find('林岚')
