@@ -17,8 +17,8 @@ function took(requests) {
   return requests.take().map((sent, index) => `${chapters[index]}${sent}`)
 }
 
-const chapter = (number, model, mode = 'auto_finalize') =>
-  ['细纲', '正文', ...(mode === 'auto_finalize' ? ['要点', '角色'] : [])].map(kind => `${number}${kind}→${model}`)
+const chapter = (number, model, mode = 'auto_finalize', post = model) =>
+  [`${number}细纲→${model}`, `${number}正文→${model}`, ...(mode === 'auto_finalize' ? [`${number}要点→${post}`, `${number}角色→${post}`] : [])]
 
 async function finished(context, mode = 'auto_finalize') {
   assert.deepEqual(await batches(context), [{ next: null, saved: [[3, SAVED[mode]], [4, SAVED[mode]]] }])
@@ -44,7 +44,7 @@ const switched = (name, block, { mode = 'auto_finalize', restart = false } = {})
   await shoot(`${name}-switch`)
   assert.deepEqual(took(requests), [])
   await press(context.page, SWITCH)
-  assert.deepEqual(took(requests), [...chapter(3, '乙', mode), ...chapter(4, '乙', mode)])
+  assert.deepEqual(took(requests), [...chapter(3, '乙', mode, '甲'), ...chapter(4, '乙', mode, '甲')])
   await finished(context, mode)
   await shoot(`${name}-done`)
 }, mode)
