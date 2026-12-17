@@ -5,7 +5,7 @@ import { useWorkflowStore } from '../workflow-store'
 import { useProjectStore } from '../project-store'
 import { useLocaleStore } from '../locale-store'
 import { createFinalizeWorkflow, createRepairFinalizeWorkflow } from '../../services/workflows/chapter-workflow'
-import { finalizationGap } from '../../services/workflows/stage-notice'
+import { finalizationGap } from '../../shared/finalization-gap'
 
 const finalizationClient = vi.hoisted(() => ({ commitFinalizationSnapshot: vi.fn() }))
 vi.mock('../../services/finalization-client', () => finalizationClient)

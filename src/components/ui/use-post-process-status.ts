@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useProjectStore } from '../../stores/project-store'
+import { useWorkflowStore } from '../../stores/workflow-store'
 import { readPostProcessStatus, type PostProcessStatus } from '../../services/workflows/workflow-utils'
 import { globalEventBus } from '../../shared/event-bus'
 import { sameProjectSessionContext } from '../../shared/project-session-context'
@@ -61,6 +62,10 @@ export function usePostProcessStatus(scope: string, busy = false) {
     })
     return () => { unsub1(); unsub2() }
   }, [loadStatus, project])
+
+  useEffect(() => useWorkflowStore.subscribe(({ history }, previous) => {
+    if (history[0] !== previous.history[0]) void loadStatus()
+  }), [loadStatus])
 
   const wasBusy = useRef(busy)
   const [refreshing, setRefreshing] = useState(false)

@@ -177,6 +177,10 @@
   color: var(--warn);
 }
 
+.stage-capsule[data-kind='gap'] > svg {
+  flex: none;
+}
+
 .stage-capsule-label {
   min-width: 0;
   overflow: hidden;

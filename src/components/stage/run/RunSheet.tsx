@@ -1,7 +1,7 @@
 import type { LocalizedText } from '../../../i18n/core'
 import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, CircleCheck, CircleMinus, CircleX, TriangleAlert } from 'lucide-react'
-import { finalizationGap, finalizationGapLabel } from '../../../services/workflows/stage-notice'
+import { finalizationGap, finalizationGapLabel } from '../../../shared/finalization-gap'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { useStageStore, type RunSheetTab, type StageSheet } from '../../../stores/navigation/stage-store'
 import { useProjectStore } from '../../../stores/project-store'
