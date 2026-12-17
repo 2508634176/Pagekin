@@ -15,7 +15,7 @@ import { useProjectStore } from '../../../stores/project-store'
 import { useEditorStore } from '../../../stores/editor-store'
 import { useLLMStore } from '../../../stores/llm-store'
 import { useWorkflowStore, type WorkflowContext } from '../../../stores/workflow-store'
-import type { GenerationBatchProgress, BeginGenerationBatchRequest } from '../../../shared/generation-owner-contract'
+import type { GenerationBatchModelSwitch, GenerationBatchProgress, BeginGenerationBatchRequest } from '../../../shared/generation-owner-contract'
 import { authorError } from '../../../i18n/app-errors'
 import { shownFailure } from '../../../stores/__tests__/run-failure-expect'
 
@@ -32,7 +32,7 @@ const doubles = vi.hoisted(() => ({
   switches: [] as unknown[],
   finalizeChapterParams: [] as unknown[],
   generateDraftChapterInfos: [] as Array<{ chapterNumber: number; wordsTarget?: number }>,
-  generateDraftOptions: [] as Array<{ selectedCandidateDrafts?: Array<Record<string, unknown>> }>,
+  generateDraftOptions: [] as Array<{ selectedCandidateDrafts?: Array<Record<string, unknown>>; resumeHandle?: { runId: string }; replacesRunId?: string }>,
 }))
 
 vi.mock('../../workflow-guards', async importOriginal => ({
@@ -52,9 +52,9 @@ vi.mock('../../ipc-client', () => ({
         return structuredClone(doubles.batch)
       }
       if (channel === 'generation:switch-batch-model') {
-        const request = args[0] as { modelId: string }
+        const request = args[0] as GenerationBatchModelSwitch
         doubles.switches.push(request)
-        doubles.batch!.models.finalization = request.modelId
+        doubles.batch!.models[request.stage] = request.modelId
         return undefined
       }
       if (channel === 'generation:read-batch' || channel === 'generation:confirm-batch-finalization') return structuredClone(doubles.batch)
@@ -697,6 +697,19 @@ describe('恢复中断的批量运行', () => {
       expect(doubles.generateDraftExecute).not.toHaveBeenCalled()
     })
 
+    const castRemoved = () => authorError(currentInterfaceLocale(), { note: note('后处理步骤失败：角色状态更新，请重新定稿本章', 'Post-processing step failed', '後処理に失敗しました') }, { cause: 'FINALIZED_CHARACTER_ID_RETIRED' })
+    it('有角色被删，补不了：告诉作者再点一次就往下写', async () => {
+      doubles.repairPostProcess.mockRejectedValue(castRemoved())
+      expect(shownFailure(await resume(), 'zh-CN')).toBe('有角色被删了，这章的角色没更新。请再点「继续此批次」。')
+      expect(doubles.generateDraftExecute).not.toHaveBeenCalled()
+    })
+
+    it('有角色被删，停在末章：批次已写完，仍按原来的说法让作者重新定稿', async () => {
+      delete doubles.batch!.completedChapters[1].characterStatePending
+      doubles.finalizeChapterExecute.mockRejectedValue(castRemoved())
+      expect(shownFailure(await resume(), 'zh-CN')).toContain('请重新定稿本章')
+    })
+
     it('上一章的蓝图已经删掉：照样先补', async () => {
       doubles.invokeWithProjectSession.mockImplementation(async (_session, channel, chapterNumber) => {
         if (channel === 'db:blueprint-get') return chapterNumber === 2 ? null : { chapterNumber, title: '第三章' }
@@ -733,7 +746,7 @@ describe('恢复中断的批量运行', () => {
     })
   })
 
-  describe('定稿后处理换模型（#1356）', () => {
+  describe('换模型再继续（#1356）', () => {
     const route = (modelId: string) => useLLMStore.setState({ defaultModelId: '甲', stageModelIds: { finalization: modelId },
       models: ['甲', '乙', '丙'].map(id => ({ id, name: id, purposes: ['generation'] })) as never })
     beforeEach(() => {
@@ -748,6 +761,57 @@ describe('恢复中断的批量运行', () => {
       const definition = await createBatchRecoveryWorkflow(projectSession(), '中断批次', { stage: 'finalization', modelId: '乙' })
       expect(doubles.switches).toEqual([{ batchId: '中断批次', stage: 'finalization', modelId: '乙' }])
       expect(definition.generationModelId).toBe('甲')
+    })
+
+    describe('停在写稿', () => {
+      const blocked = { projectId: 'test-project', epoch: 'lease-test-project', rootActionId: '原预算根', runId: '被拦的运行' }
+      const runs = () => doubles.generateDraftOptions.map(({ resumeHandle, replacesRunId }) => resumeHandle ? `续${resumeHandle.runId}` : replacesRunId ? `重开${replacesRunId}` : '新开')
+      const stoppedWith = (currentChapterRun: GenerationBatchProgress['currentChapterRun'], failures: unknown[] = []) => {
+        Object.assign(doubles.batch!, { mode: 'draft_review', currentChapterRunHandle: blocked, currentChapterRun })
+        const write = doubles.generateDraftExecute.getMockImplementation()!
+        for (const failure of failures) doubles.generateDraftExecute.mockImplementationOnce(async () => { throw failure })
+        doubles.generateDraftExecute.mockImplementation(async params => {
+          delete doubles.batch!.currentChapterRunHandle
+          delete doubles.batch!.currentChapterRun
+          return write(params)
+        })
+      }
+      const resume = async (switchTo?: GenerationBatchModelSwitch) => {
+        await useWorkflowStore.getState().startWorkflow(await createBatchRecoveryWorkflow(projectSession(), '中断批次', switchTo))
+        return useWorkflowStore.getState().history[0]!
+      }
+      const unresumable = new Error("Error invoking remote method 'generation:execute': Error: GENERATION_DRAFT_RECOVERY_EVIDENCE_REQUIRED")
+
+      it('换了写稿的模型：不去续旧运行，直接重开这一章，后面的章照常新开，都用新模型', async () => {
+        stoppedWith({ modelId: '甲', composed: false })
+        const run = await resume({ stage: 'drafting', modelId: '乙' })
+        expect(run).toMatchObject({ status: 'completed', generationModelId: '乙' })
+        expect(runs()).toEqual(['重开被拦的运行', '新开'])
+      })
+
+      it('没换模型，旧运行还能续：只续，不重开', async () => {
+        stoppedWith({ modelId: '甲', composed: false })
+        expect((await resume()).status).toBe('completed')
+        expect(runs()).toEqual(['续被拦的运行', '新开'])
+      })
+
+      it('没换模型，旧运行续不了：重开这一章', async () => {
+        stoppedWith({ modelId: '甲', composed: false }, [unresumable])
+        expect((await resume()).status).toBe('completed')
+        expect(runs()).toEqual(['续被拦的运行', '重开被拦的运行', '新开'])
+      })
+
+      it('这一章已有写好的正文：续不了也不重开', async () => {
+        stoppedWith({ modelId: '甲', composed: true }, [unresumable])
+        expect((await resume()).status).toBe('failed')
+        expect(runs()).toEqual(['续被拦的运行'])
+      })
+
+      it('这一批的额度用完：说清楚要重新开批', async () => {
+        stoppedWith({ modelId: '甲', composed: false }, [new Error('ROOT_BUDGET_EXHAUSTED')])
+        expect(shownFailure(await resume(), 'zh-CN')).toBe('这一批的额度用完了。请点「不再恢复」，重新开批。')
+        expect(runs()).toEqual(['续被拦的运行'])
+      })
     })
 
     it('点「继续此批次」：设置换过也不换模型', async () => {

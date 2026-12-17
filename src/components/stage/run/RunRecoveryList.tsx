@@ -132,10 +132,11 @@ function PlanningCard({ entry, recovery, text, abandon }: { entry: PlanningEntry
 
 function BatchCard({ entry, recovery, text, abandon }: { entry: BatchEntry; recovery: RunRecovery; text: LocalizedText; abandon: ReactNode }) {
   const models = useLLMStore(s => s.models)
-  const configuredModelId = useLLMStore(s => routeStageModel('finalization', s).modelId)
+  const drafting = useLLMStore(s => routeStageModel('drafting', s).modelId)
+  const finalization = useLLMStore(s => routeStageModel('finalization', s).modelId)
   const interfaceLocale = useLocaleStore(activeInterfaceLocale)
   const [explained, setExplained] = useState(false)
-  const plan = planBatchResume(entry.batch, configuredModelId)
+  const plan = planBatchResume(entry.batch, { drafting, finalization })
   const alsoOffer = plan.kind === 'continue' ? plan.alsoOffer : undefined
   const switchTo = plan.kind === 'switch' ? plan.to : alsoOffer
   const model = switchTo && models.find(candidate => candidate.id === switchTo.modelId)
@@ -156,9 +157,11 @@ function BatchCard({ entry, recovery, text, abandon }: { entry: BatchEntry; reco
     </>}>
       {explained && plan.kind === 'change-model-first' && (
         <p className="run-note" data-tone="danger" role="alert">
-          {plan.cause === 'content-blocked'
-            ? text('内容被模型服务拦截。请给「定稿后处理」换模型再继续。', 'The model service blocked this content. Change the model for After finalizing, then continue.', 'モデルサービスが内容をブロックしました。「定稿後処理」のモデルを変えてから続行してください。')
-            : translate(interfaceLocale, 'error.generationModelMissing')}
+          {plan.cause !== 'content-blocked'
+            ? translate(interfaceLocale, 'error.generationModelMissing')
+            : plan.stage === 'drafting'
+              ? text('内容被模型服务拦截。请给「写稿」换模型再继续。', 'The model service blocked this content. Change the model for Drafting, then continue.', 'モデルサービスが内容をブロックしました。「執筆」のモデルを変えてから続行してください。')
+              : text('内容被模型服务拦截。请给「定稿后处理」换模型再继续。', 'The model service blocked this content. Change the model for After finalizing, then continue.', 'モデルサービスが内容をブロックしました。「定稿後処理」のモデルを変えてから続行してください。')}
         </p>
       )}
     </RecoveryShell>

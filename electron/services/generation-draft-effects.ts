@@ -21,6 +21,7 @@ type BatchSourceConflict = 'GENERATION_DRAFT_RECEIPT_INVALID' | 'GENERATION_BATC
 type VerifiedBatchSnapshot = { progress: GenerationBatchProgress; sourceConflict: BatchSourceConflict | null }
 const handleOf = (run: DurableGenerationRun): MainGenerationRunHandle => ({ projectId: run.binding.projectId,
   epoch: run.binding.epoch, rootActionId: run.rootActionId, runId: run.runId })
+const modelIdOf = (run: DurableGenerationRun) => (run.binding.sourceManifest.modelReceipt as { modelId: string }).modelId
 export function assertGenerationBatchIntent(intent: GenerationBatchIntent): void {
   if (!intent || !['draft_review', 'auto_finalize'].includes(intent.mode) || !intent.range
     || !Number.isSafeInteger(intent.range.startChapter) || !Number.isSafeInteger(intent.range.endChapter)
@@ -126,8 +127,8 @@ export class GenerationDraftEffects {
     return { kind: 'current', receipt: { success: true, id, version, content, contentHash } }
   }
   batchModels(root: DurableGenerationRun): GenerationBatchProgress['models'] {
-    const drafting = (root.binding.sourceManifest.modelReceipt as { modelId: string }).modelId
-    return { drafting, finalization: this.runs.batchModels(root.runId).finalization ?? drafting }
+    const { drafting = modelIdOf(root), finalization = drafting } = this.runs.batchModels(root.runId)
+    return { drafting, finalization }
   }
   readBatch(batchId: string, projectId: string): GenerationBatchProgress {
     const snapshot = this.readBatchSnapshot(batchId, projectId)
@@ -181,16 +182,16 @@ export class GenerationDraftEffects {
       && completedChapters.some(chapter => chapterFinalized.get(chapter.chapterNumber))) sourceConflict ??= 'GENERATION_BATCH_FINALIZATION_CONFLICT'
     const pending = (this.db.prepare('SELECT run_id FROM generation_runs WHERE root_action_id=?').all(root.rootActionId) as { run_id: string }[])
       .map(row => this.runs.get(row.run_id)).filter(run => run.binding.sourceManifest.batchId === batchId
-        && run.binding.sourceManifest.chapterNumber === nextChapterNumber && !this.readSaveState(run.runId))
+        && run.binding.sourceManifest.chapterNumber === nextChapterNumber && !this.readSaveState(run.runId) && !this.runs.batchChapterSuperseded(run.runId))
     if (pending.length > 1) throw new Error('GENERATION_BATCH_PROGRESS_INVALID')
     const previous = completedChapters.at(-1)
     if (intent.mode === 'auto_finalize' && !pending.length && previous?.finalizationId && previous.chapterNumber + 1 === nextChapterNumber) {
       const retrySteps = this.characterStateRetrySteps(previous.finalizationId)
       if (retrySteps) previous.characterStatePending = retrySteps
     }
-    const models = this.batchModels(root)
-    return { sourceConflict, progress: { ...structuredClone(intent), modelId: models.drafting, models, batchId, rootHandle: handleOf(root), completedChapters, nextChapterNumber,
-      ...(pending[0] ? { currentChapterRunHandle: handleOf(pending[0]) } : {}),
+    return { sourceConflict, progress: { ...structuredClone(intent), modelId: modelIdOf(root), models: this.batchModels(root), batchId, rootHandle: handleOf(root), completedChapters, nextChapterNumber,
+      ...(pending[0] ? { currentChapterRunHandle: handleOf(pending[0]),
+        currentChapterRun: { modelId: modelIdOf(pending[0]), composed: this.runs.readVisibleComposition(pending[0].runId) !== null } } : {}),
       authorInputs: structuredClone(root.binding.sourceManifest.authorInputs as GenerationBatchProgress['authorInputs'] ?? []) } }
   }
   commit(request: GenerationDraftCommitRequest, assertSources: () => void): GenerationDraftCommitReceipt {

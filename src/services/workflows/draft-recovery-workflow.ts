@@ -80,7 +80,7 @@ export async function createBatchRecoveryWorkflow(session: ProjectSessionContext
   const progress = await ipc.invokeWithProjectSession(captured, 'generation:read-batch', { batchId })
   if (progress.nextChapterNumber === null) throw new Error('GENERATION_BATCH_ALREADY_COMPLETED')
   return createBatchChapterWorkflow({ projectPath: captured.projectPath, projectSession: captured,
-    resumeBatchId: progress.batchId, generationModelId: progress.modelId, completionMode: progress.mode,
+    resumeBatchId: progress.batchId, generationModelId: progress.models.drafting, completionMode: progress.mode,
     chapterWordsTarget: progress.targetUnits, startChapterNumber: progress.range.startChapter,
     chapterCount: progress.range.endChapter - progress.range.startChapter + 1, locale })
 }

@@ -543,7 +543,7 @@ describe('运行侧页', () => {
     })
   })
 
-  describe('批次停在定稿后处理（#1356）', () => {
+  describe('批次停下后换模型（#1356）', () => {
     const CHANGE_FIRST = '内容被模型服务拦截。请给「定稿后处理」换模型再继续。'
     const stopped = (cause: string) => [{ batchId: '批次', modelId: '甲', models: { drafting: '甲', finalization: '甲' }, mode: 'auto_finalize', targetUnits: 900,
       range: { startChapter: 3, endChapter: 5 }, completedChapters: [{ chapterNumber: 3 }], nextChapterNumber: 3, sourceCurrent: true,
@@ -585,8 +585,31 @@ describe('运行侧页', () => {
       expect(switches()).toEqual([{ batchId: '批次', stage: 'finalization', modelId: '乙' }])
     })
 
-    it('服务商报错：两个按钮并排，点「继续此批次」不换模型', async () => {
-      batches = stopped('provider-failed')
+    it('停在写稿被拦：提示给「写稿」换模型；换了之后按钮写明新模型，点下去换的是写稿', async () => {
+      const [batch] = stopped('content-blocked')
+      batches = [{ ...batch, completedChapters: [], stalled: { ...batch!.stalled, stage: 'drafting' } }]
+      assign('乙')
+      await render()
+      await vi.waitFor(() => expect(labels()).toEqual(['继续此批次']))
+      await click('继续此批次')
+      await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe('内容被模型服务拦截。请给「写稿」换模型再继续。'))
+      await act(async () => useLLMStore.setState({ stageModelIds: { drafting: '乙' } }))
+      expect(labels()).toEqual(['改用「模型乙」继续'])
+      await click('改用「模型乙」继续')
+      await vi.waitFor(() => expect(startWorkflow).toHaveBeenCalledOnce())
+      expect(switches()).toEqual([{ batchId: '批次', stage: 'drafting', modelId: '乙' }])
+    })
+
+    it.each(['finalization', 'drafting'] as const)('设置里选的模型已经删掉：不给写着空名字的按钮（%s）', async stage => {
+      const [batch] = stopped('provider-failed')
+      batches = [{ ...batch, stalled: { ...batch!.stalled, stage } }]
+      useLLMStore.setState({ stageModelIds: { [stage]: '删掉的模型' } })
+      await render()
+      await vi.waitFor(() => expect(labels()).toEqual(['继续此批次']))
+    })
+
+    it.each(['provider-failed', 'other'])('%s：两个按钮并排，点「继续此批次」不换模型', async cause => {
+      batches = stopped(cause)
       assign('乙')
       await render()
       await vi.waitFor(() => expect(labels()).toEqual(['继续此批次', '改用「模型乙」继续']))
@@ -696,7 +719,7 @@ describe('运行侧页', () => {
         view: { handle: draft, status: 'failed', artifacts: [], unsavedTails: [{ attemptId: '尾请求', artifactId: '尾片', durableRevision: 0, text: '尚未保存的潮声', failureCode: 'STORAGE_FAILED' }] },
         recovery: { draftSave: { kind: 'absent' }, handle: draft, operation: 'chapter-draft', chapterNumber: 1, modelId: '原模型', authorInputs: [], attemptedPurposes: ['chapter-draft'] },
       }] }
-      if (channel === 'generation:read-batch') return { batchId: '批次', nextChapterNumber: 4, modelId: '原模型', mode: 'review', targetUnits: 900, range: { startChapter: 3, endChapter: 5 } }
+      if (channel === 'generation:read-batch') return { batchId: '批次', nextChapterNumber: 4, modelId: '原模型', models: { drafting: '原模型', finalization: '原模型' }, mode: 'review', targetUnits: 900, range: { startChapter: 3, endChapter: 5 } }
       return fallback(channel, ...args)
     })
     const startWorkflow = vi.fn(() => new Promise<string>(() => {}))

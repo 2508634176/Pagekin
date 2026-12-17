@@ -1450,6 +1450,10 @@ ${heading}${sourced}`)
   it.each([
     { state: 'failed empty batch', selectedBatch: 'batch-1', recoveryBatch: 'batch-1',
       finishReason: null, failureCode: 'GENERATION_PROVIDER_FAILED', visibleArtifact: false, allowed: true },
+    { state: 'failed empty batch after an app restart', selectedBatch: 'batch-1', recoveryBatch: 'batch-1', startedEpoch: '重启前的会话',
+      finishReason: null, failureCode: 'GENERATION_PROVIDER_FAILED', visibleArtifact: false, allowed: true },
+    { state: 'auth failed', selectedBatch: 'batch-1', recoveryBatch: 'batch-1',
+      finishReason: null, failureCode: 'GENERATION_PROVIDER_AUTH_FAILED', visibleArtifact: false, allowed: false },
     { state: 'successful but uncomposed', selectedBatch: 'batch-1', recoveryBatch: 'batch-1',
       finishReason: 'stop', failureCode: null, visibleArtifact: false, allowed: false },
     { state: 'non-batch', selectedBatch: undefined, recoveryBatch: undefined,
@@ -1463,7 +1467,9 @@ ${heading}${sourced}`)
   ])('retries only a failed empty batch chapter on its durable handle: $state', async scenario => {
     const handle: MainGenerationRunHandle = { projectId: 'generation-runtime', epoch: 'lease-generation-runtime',
       rootActionId: '批次根', runId: '失败的第1章' }
-    const f = setup({ runtime: fakeOutcomes(), mainDefault: true, resumeHandle: handle,
+    const started = { ...handle, epoch: scenario.startedEpoch ?? handle.epoch }
+    let storedEpoch = started.epoch
+    const f = setup({ runtime: fakeOutcomes(), mainDefault: true, resumeHandle: started,
       batchId: scenario.selectedBatch, wordsTarget: 100 })
     f.context.generationModelId = '合成模型'
     const text = '潮'.repeat(100)
@@ -1487,7 +1493,14 @@ ${heading}${sourced}`)
         knowledgeSnapshot: { version: 1, state: 'empty', storageState: 'absent', query: '第一章 开端', topK: 5,
           canonicalRevision: null, documentsRevision: null, items: [] },
         composition: null, lastCompositionFinishReason: scenario.finishReason, attemptedPurposes: ['chapter-draft'] }
-      if (channel === 'generation:read') return view
+      if (channel === 'generation:read') {
+        if ((args[0] as MainGenerationRunHandle).epoch !== storedEpoch) throw new Error('GENERATION_RUN_IDENTITY_MISMATCH')
+        return { ...view, handle: { ...handle, epoch: storedEpoch }, nonReplayable: storedEpoch !== handle.epoch }
+      }
+      if (channel === 'generation:resume') {
+        storedEpoch = handle.epoch
+        return view
+      }
       if (channel === 'generation:execute') {
         if ((args[0] as { task: GenerationTask }).task.purpose === 'chapter-draft-short-outline')
           return { outcome: outcome('目标：读信；前驱：信已送到；行动与结果：本章读完信；结尾：保留原约束。', 'stop'), run: view }
