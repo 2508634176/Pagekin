@@ -98,7 +98,7 @@ describe('一稿走到哪一步（chapter-facts 读记录，chapterPhase 判断�
     expect(await phaseOf('revised')).toMatchObject({ phase: 'revised', facts: { lastMergedAt: '2026-10-13 20:00:05' } })
   })
 
-  it('合并后再审稿：回到已审稿（待修稿）；这次的修稿也合并后再回到已修稿', async () => {
+  it('合并后再审稿或复查存下：回到已审稿；这次的修稿也合并后再回到已修稿', async () => {
     db.reviews = [
       { id: 1, reviewIndex: 1, createdAt: '2026-10-13 20:00:01', cycle: 'merge-committed' },
       { id: 2, reviewIndex: 2, createdAt: '2026-10-13 20:00:09', cycle: 'not-generated' },
@@ -130,7 +130,7 @@ describe('一稿走到哪一步（chapter-facts 读记录，chapterPhase 判断�
     expect(useStageStore.getState().chapterFacts?.byDraft[db.draft.id]).toMatchObject({ mergeable: [], lastMergedAt: '2026-10-13 20:00:02' })
   })
 
-  it('合并后的自动复验没有复验周期：不算重新审稿', async () => {
+  it('#1351 之前的合并后复验没有循环：不算重新审稿', async () => {
     db.reviews = [{ id: 1, reviewIndex: 1, createdAt: '2026-10-13 20:00:09', cycle: null }]
     db.revisions = [{ id: 9, status: 'merged', updatedAt: '2026-10-13 20:00:05', sourceContent: db.draft.content }]
     const facts: ChapterFacts | undefined = (await phaseOf('revised')).facts
