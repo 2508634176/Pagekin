@@ -48,7 +48,7 @@ describe('第 3 章已死，第 5 章身体状态写到复活', () => {
     expect(stillReminds(value)).toBe(false)
   })
 
-  it.each(['Survived by his daughter', 'Is survived by his wife', '复活后遇害', '醒来后去世', '苏醒后牺牲', '已复活，后失血身亡', '复活后坠崖身亡'])('死后留下亲人、活过来又死了的，不算活着：%s', value => {
+  it.each(['Survived by his daughter', 'Is survived by his wife', '复活后遇害', '醒来后去世', '苏醒后牺牲', '已复活，后失血身亡', '复活后坠崖身亡', '已复活，险些遇害但后来去世', '还活着，差点死了，夜里离世'])('死后留下亲人、活过来又死了的，不算活着：%s', value => {
     expect(isAliveState(value)).toBe(false)
     expect(stillReminds(value)).toBe(true)
   })
