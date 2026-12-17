@@ -186,6 +186,10 @@ export interface FinalizedRelationCandidate {
 export interface PendingFinalizedRelationCandidate extends FinalizedRelationCandidate {
   authorRelations: string[]
 }
+export interface FinalizedRelationLine extends PendingFinalizedRelationCandidate {
+  adoptable: boolean
+  recordedOn: string[]
+}
 export interface FinalizedRelationDecisionRequest {
   draftId: number
   candidateKey: string

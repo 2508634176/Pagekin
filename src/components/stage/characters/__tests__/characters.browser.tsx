@@ -7,12 +7,12 @@ import type { StoreApi } from 'zustand'
 import '../../../../index.css'
 import '../../../../styles/paper-ink/index.css'
 import '../../stage.css'
-import type { CharacterContinuityTimeline, ContinuityNode, ContinuityProvenance } from '../../../../shared/character-continuity'
-import type { PendingFinalizedCharacterStateCandidate } from '../../../../shared/finalized-continuity'
+import type { CharacterContinuityView, ContinuityNode, ContinuityProvenance } from '../../../../shared/character-continuity'
+import type { FinalizedRelationLine, PendingFinalizedCharacterStateCandidate } from '../../../../shared/finalized-continuity'
 import type { ProjectData } from '../../../../shared/ipc-channels'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import { EMPTY_CARD, useCharacterStore, type CharacterCard } from '../../../../stores/character-store'
-import { saveDirtyEditorChangesForExit, useEditorStore } from '../../../../stores/editor-store'
+import { editorSaveHandler, saveDirtyEditorChangesForExit, useEditorStore } from '../../../../stores/editor-store'
 import { useLLMStore } from '../../../../stores/llm-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { useStageStore } from '../../../../stores/navigation/stage-store'
@@ -40,6 +40,7 @@ function snapshot<T>(store: StoreApi<T>): () => void {
   return () => store.setState(state, true)
 }
 const realSaveAll = useCharacterStore.getState().saveAll
+const realLoad = useCharacterStore.getState().load
 const realDeleteCharacter = useCharacterStore.getState().deleteCharacter
 const restores = [useProjectStore, useWorkflowStore, useStageStore, useLocaleStore, useEditorStore, useCharacterStore, useLLMStore]
   .map(store => snapshot(store as StoreApi<unknown>))
@@ -49,7 +50,7 @@ let host: HTMLDivElement | undefined
 let invoke: ReturnType<typeof vi.fn<(channel: string, ...args: unknown[]) => Promise<unknown>>>
 let pendingStates: PendingFinalizedCharacterStateCandidate[]
 let pendingDecisions: number
-let timeline: CharacterContinuityTimeline | Error
+let timeline: Pick<CharacterContinuityView, 'nodes' | 'chapterRange'> & Partial<CharacterContinuityView> | Error
 let store: {
   saveAll: ReturnType<typeof vi.fn>
   deleteCharacter: ReturnType<typeof vi.fn>
@@ -91,11 +92,11 @@ beforeEach(async () => {
   invoke = vi.fn(async (channel: string, ...args: unknown[]) => {
     if (channel === 'db:character-continuity-timeline') {
       if (timeline instanceof Error) throw timeline
-      return timeline
+      return { relations: [], unfinalizedChapters: [], ...timeline }
     }
     if (channel === 'finalized-character:list-relation-candidates') return []
     if (channel === 'character-proposal:list-pending-finalized') return Array.from({ length: pendingDecisions }, (_, index) =>
-      ({ proposalBatchId: `cpb-${index}`, revision: 1, finalizationId: `final-${index}` }))
+      ({ proposalBatchId: `cpb-${index}`, revision: 1, finalizationId: `final-${index}`, chapterNumber: 1, characterNames: ['灰棉袄女子'] }))
     if (channel === 'finalized-character:list-state-candidates') return pendingStates.map(candidate => ({
       draftId: 7, candidateKey: candidate.candidateKey, finalizationId: 'final-7',
       characterId: candidate.characterId, characterName: candidate.characterName, field: candidate.field }))
@@ -532,6 +533,166 @@ describe('角色名单', () => {
   })
 })
 
+describe('关系网下写出正文里的最新关系', () => {
+  const wed: FinalizedRelationLine = {
+    candidateKey: 'fcs-relation:wed', source: { draftId: 4, finalizationId: 'final-4', chapterNumber: 4, contentHash: 'c'.repeat(64) },
+    sourceId: linzhou.characterId!, sourceName: '林舟', targetId: shenyan.characterId!, targetName: '沈砚', value: '夫妻',
+    evidence: { start: 0, end: 8, text: '林舟与沈砚拜堂。' }, authorRelations: [], adoptable: true, recordedOn: [],
+  }
+  const show = async (line: Partial<FinalizedRelationLine>) => {
+    timeline = { nodes: [], chapterRange: { next: 5, last: 20 }, relations: [{ ...wed, ...line }] }
+    await render()
+    await vi.waitFor(() => expect(rows()).toHaveLength(1))
+  }
+  const rows = () => [...host!.querySelectorAll('.cast-finalized-relation')].map(row => row.textContent)
+  const adopt = () => [...host!.querySelectorAll('button')].find(item => item.textContent === '采用')
+  const relationships = () => [...host!.querySelectorAll<HTMLElement>('.cast-field')].find(field => field.querySelector('label')?.textContent === '关系网')!.querySelector('textarea')!
+  const answer = (handlers: Record<string, (...args: never[]) => unknown>) => {
+    const passthrough = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel, ...args) => channel in handlers ? handlers[channel](...args as never[]) : passthrough(channel, ...args))
+  }
+
+  it('打开角色页就看得到，不用展开；作者设定原样', async () => {
+    await show({})
+    expect(rows()).toEqual(['正文里：沈砚，夫妻（第 4 章）采用'])
+    expect(relationships().value).toBe('')
+  })
+
+  it('正文的方向是对方指向这一位：写明方向，采用按钮说清写进谁的关系网', async () => {
+    await show({ sourceId: shenyan.characterId!, sourceName: '沈砚', targetId: linzhou.characterId!, targetName: '林舟', value: '收徒' })
+    expect(rows()).toEqual(['正文里：沈砚 → 林舟，收徒（第 4 章）采用'])
+    expect(adopt()!.getAttribute('aria-label')).toBe('采用到沈砚的关系网：林舟，收徒')
+  })
+
+  it('采用会换掉原来的设定：先写明现在写的是什么，设定写在对方那页也看得到', async () => {
+    await show({ authorRelations: ['朋友', '同乡'] })
+    expect(rows()).toEqual(['正文里：沈砚，夫妻（第 4 章）现在写的是：朋友、同乡采用'])
+  })
+
+  it('已经写在对方的关系网里：照样显示，没有采用', async () => {
+    await show({ sourceId: shenyan.characterId!, sourceName: '沈砚', targetId: linzhou.characterId!, targetName: '林舟', adoptable: false, recordedOn: [shenyan.characterId!] })
+    expect(rows()).toEqual(['正文里：沈砚 → 林舟，夫妻（第 4 章）已写在沈砚的关系网'])
+    expect(adopt()).toBeUndefined()
+  })
+
+  it('点采用才写进作者设定；作者正在改的背景还在', async () => {
+    useCharacterStore.setState({ load: realLoad } as never)
+    const requests: unknown[] = []
+    answer({
+      'finalized-character:decide-relation-candidate': (request: never) => { requests.push(request); return {} },
+      'db:character-roster-read': () => ({ revision: 2, identityRevision: 2, entries: [
+        { ...EMPTY_CARD, characterId: linzhou.characterId, name: '林舟', role: 'protagonist', relationships: [{ targetCharacterId: shenyan.characterId, target: '沈砚', relation: '夫妻' }] },
+        { ...EMPTY_CARD, characterId: shenyan.characterId, name: '沈砚', role: 'supporting', relationships: [] },
+      ] }),
+    })
+    await show({})
+    await act(async () => useCharacterStore.getState().updateField(linzhou.characterId!, 'background', '没保存的背景'))
+    expect(requests).toEqual([])
+    timeline = { nodes: [], chapterRange: { next: 5, last: 20 } }
+    await act(async () => adopt()!.click())
+
+    await vi.waitFor(() => expect(relationships().value).toBe('沈砚：夫妻'))
+    expect(requests).toEqual([{ draftId: 4, candidateKey: 'fcs-relation:wed', expectedAuthorRelations: [], operationId: 'finalized-relation:accept:fcs-relation:wed', decision: 'accept' }])
+    expect(useCharacterStore.getState().characters[0].background).toBe('没保存的背景')
+    expect(rows()).toEqual([])
+  })
+
+  it.each([['这一位', linzhou], ['对方', shenyan]])('%s的关系网有没保存的修改时不给采用，说明先保存', async (_label, edited) => {
+    await show({})
+    await act(async () => useCharacterStore.getState().updateField(edited.characterId!, 'relationships', '周伯：师父'))
+    expect(rows()).toEqual(['正文里：沈砚，夫妻（第 4 章）先保存角色，再采用'])
+    expect(adopt()).toBeUndefined()
+  })
+
+  it('采用还没完成：关系网只读、不能保存，完成后恢复', async () => {
+    let finish!: () => void
+    answer({ 'finalized-character:decide-relation-candidate': () => new Promise<void>(resolve => { finish = resolve }) })
+    await show({})
+    const field = () => host!.querySelector('.cast-finalized-relations')!.closest('.cast-field')!.querySelector('textarea')!
+    const save = () => [...host!.querySelectorAll('button')].find(button => button.textContent!.includes('保存角色'))!
+    expect([field().readOnly, save().disabled]).toEqual([false, false])
+    await act(async () => adopt()!.click())
+    expect([field().readOnly, save().disabled]).toEqual([true, true])
+    await act(async () => root!.unmount())
+    root = createRoot(host!)
+    await render()
+    await vi.waitFor(() => expect(rows()).toHaveLength(1))
+    expect([field().readOnly, save().disabled, adopt()!.disabled]).toEqual([true, true, true])
+    await act(async () => finish())
+    await vi.waitFor(() => expect([field().readOnly, save().disabled, adopt()!.disabled]).toEqual([false, false, false]))
+  })
+
+  it('采用失败后：关系网可以继续改，也能保存', async () => {
+    answer({ 'finalized-character:decide-relation-candidate': () => { throw new Error('FINALIZED_CHARACTER_STATE_CANDIDATE_NOT_FOUND') } })
+    await show({})
+    await act(async () => adopt()!.click())
+    await vi.waitFor(() => expect(host!.querySelector('.cast-field [role="alert"]')).not.toBeNull())
+    expect([relationships().readOnly, useCharacterStore.getState().identityBusy]).toEqual([false, false])
+  })
+
+  it('采用还没完成时按快捷键保存：等采用完成再存，采用的关系和改的背景都在', async () => {
+    useCharacterStore.setState({ load: realLoad, saveAll: realSaveAll } as never)
+    let finish!: () => void
+    const commits: { expectedRevision: number; entries: { name: string; background: string; relationships: { relation: string }[] }[] }[] = []
+    const entries = [
+      { ...EMPTY_CARD, characterId: linzhou.characterId, name: '林舟', role: 'protagonist', relationships: [{ targetCharacterId: shenyan.characterId, target: '沈砚', relation: '夫妻' }] },
+      { ...EMPTY_CARD, characterId: shenyan.characterId, name: '沈砚', role: 'supporting', relationships: [] },
+    ]
+    answer({
+      'finalized-character:decide-relation-candidate': () => new Promise<void>(resolve => { finish = resolve }),
+      'db:character-roster-read': () => ({ revision: 2, identityRevision: 2, entries }),
+      'db:character-roster-commit': (payload: never) => {
+        commits.push(payload)
+        return { success: true, receipt: { revision: 3, created: [], snapshot: { revision: 3, identityRevision: 3, entries: commits[0].entries } } }
+      },
+    })
+    await show({})
+    await act(async () => useCharacterStore.getState().updateField(linzhou.characterId!, 'background', '没保存的背景'))
+    await act(async () => adopt()!.click())
+    let saved!: Promise<void>
+    await act(async () => { saved = editorSaveHandler({ id: 'characters', type: 'character', projectKey: session.projectPath })!() })
+    expect(commits).toEqual([])
+    await act(async () => { finish(); await saved })
+
+    expect(commits).toHaveLength(1)
+    expect(commits[0].expectedRevision).toBe(2)
+    expect(commits[0].entries[0]).toMatchObject({ name: '林舟', background: '没保存的背景', relationships: [{ relation: '夫妻' }] })
+    expect(useCharacterStore.getState().identityBusy).toBe(false)
+  })
+
+  it('采用时来源已经变了：说明原因，重新读一遍', async () => {
+    answer({ 'finalized-character:decide-relation-candidate': () => { throw new Error('FINALIZED_CHARACTER_STATE_CANDIDATE_NOT_FOUND') } })
+    await show({})
+    timeline = { nodes: [], chapterRange: { next: 5, last: 20 }, relations: [{ ...wed, candidateKey: 'fcs-relation:new', value: '和离' }] }
+    await act(async () => adopt()!.click())
+    await vi.waitFor(() => expect(rows()).toEqual(['正文里：沈砚，和离（第 4 章）采用']))
+    expect(host!.querySelector('.cast-field [role="alert"]')!.textContent).toBe('这条建议已经不在了，请刷新看最新的。')
+  })
+
+  it.each([
+    ['连续', [1, 2, 3, 4], '第 1 到 4 章还没定稿，定稿后更新。'],
+    ['一章', [1], '第 1 章还没定稿，定稿后更新。'],
+    ['不连续', [1, 3, 5, 6], '第 1、3、5 到 6 章还没定稿，定稿后更新。'],
+  ])('有草稿没定稿（%s）：两个视图都写哪几章', async (_label, unfinalizedChapters, copy) => {
+    timeline = { nodes: [], chapterRange: { next: 1, last: 20 }, unfinalizedChapters }
+    await render()
+    await vi.waitFor(() => expect(host!.querySelector('.cast-unfinalized-note')!.textContent).toBe(copy))
+    await click('当前状态')
+    await vi.waitFor(() => expect(host!.querySelector('.cast-timeline-empty')!.textContent).toBe(copy))
+  })
+
+  it('刚新建、还没保存的角色：关系网下不写未定稿说明', async () => {
+    timeline = { nodes: [], chapterRange: { next: 1, last: 20 }, unfinalizedChapters: [1] }
+    await render()
+    await vi.waitFor(() => expect(host!.querySelector('.cast-unfinalized-note')).not.toBeNull())
+    await click('新建角色')
+    await click('当前状态')
+    await vi.waitFor(() => expect(host!.querySelector('.cast-timeline-empty')).not.toBeNull())
+    await click('基础设定')
+    expect(host!.querySelector('.cast-unfinalized-note')).toBeNull()
+  })
+})
+
 describe('角色时间线', () => {
   const author: ContinuityProvenance = { kind: 'author', operationId: '保存' }
   const derived: ContinuityProvenance = { kind: 'derived', source: { finalizationId: '定稿七', draftId: 7, chapterNumber: 7, contentHash: 'c'.repeat(64) } as never }
@@ -617,6 +778,17 @@ describe('角色时间线', () => {
     const quote = merged.querySelector<HTMLDetailsElement>('.cast-timeline-quote')!
     await act(async () => quote.querySelector('summary')!.click())
     expect(quote.textContent).toContain(found)
+  })
+
+  it('关系写明谁到谁，对方的页面也一样', async () => {
+    const quote = '林舟与沈砚拜堂。'
+    const wed = { ...relationNode('夫妻', 4, 'derived:x'), provenance: derived, quote: { start: 0, end: quote.length, text: quote } }
+    timeline = { nodes: [wed], chapterRange: { next: 5, last: 20 }, unfinalizedChapters: [5] }
+    useCharacterStore.setState({ selectedId: shenyan.characterId })
+    await openState()
+    await expand()
+    expect(rowText()[0]).toContain('林舟 → 沈砚：夫妻')
+    expect(host!.querySelector('.cast-timeline-empty')).toBeNull()
   })
 
   it('升级前已有的节点写明之前的变化没有记录，只写一次', async () => {

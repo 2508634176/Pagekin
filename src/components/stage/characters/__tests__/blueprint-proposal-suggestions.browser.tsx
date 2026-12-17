@@ -112,6 +112,17 @@ it('列表里写明是第几章蓝图的新角色，计入待处理数', () => {
   expect(host.querySelector('[data-kind="decision"]')?.textContent).toContain('第 13 章蓝图的新角色（1 位）')
 })
 
+it.each([
+  ['一位写名字', ['灰棉袄女子'], '第 1 章待确认的人物：灰棉袄女子'],
+  ['多位写人数', ['灰棉袄女子', '守塔人', '船工'], '第 1 章待确认的人物（3 位）'],
+])('定稿里待确认的人物写明第几章和是谁，不露内部编号：%s', async (_label, characterNames, title) => {
+  pending = [{ proposalBatchId: 'cpb:final', revision: 1, finalizationId: 'finalization:0a1b2c', chapterNumber: 1, characterNames }]
+  await act(async () => root.render(<CharacterSuggestions key="final" />))
+  await settle()
+  expect(host.querySelector('[data-kind="decision"] .cast-suggestion-text')!.textContent).toBe(title)
+  expect(host.textContent).not.toContain('finalization:')
+})
+
 it('名单里只有一个林岚：关系默认勾上，直接接受就带上目标角色', async () => {
   await click('检查蓝图角色决策')
   expect(host.querySelector('[data-kind="decision"]')?.textContent).toContain('雾灯人 · 配角第 13 章蓝图首次出场')
