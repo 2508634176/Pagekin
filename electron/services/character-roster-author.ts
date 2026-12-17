@@ -4,7 +4,7 @@ import type Database from 'better-sqlite3'
 import { isDeepStrictEqual } from 'node:util'
 import { CHARACTER_ROSTER_SCHEMA_VERSION, CHARACTER_STATE_TEXT_FIELDS,
   type CharacterRosterCommitRequest, type CharacterRosterCommitReceipt, type CharacterRosterEntry,
-  type CharacterRosterCharacterState } from '../../src/shared/character-roster'
+  type CharacterRosterCharacterState, type CharacterStateFieldProvenance } from '../../src/shared/character-roster'
 import { CharacterRosterRepository, commitCharacterIdentities, normalizeAuthorRosterEntry,
   refreshCharacterIdentityProjection, type CharacterIdentityCommitRequest } from '../repositories/character-roster-repository'
 import { hasCharacterIdentitySchema } from '../repositories/character-repository'
@@ -111,7 +111,10 @@ export function commitAuthorCharacterRoster(db: Database.Database, candidate: Ch
     }
     const committed = commitCharacterIdentities(db, identity, () => { assertCurrent(); return true })
     const created = new Map(committed.created.map(item => [item.selectionKey, item.characterId]))
-    const effectiveChapter = resolveStateEffectiveChapter(request.stateEffectiveChapter, readStateChapterRange(db))
+    const chapterRange = readStateChapterRange(db)
+    const effectiveChapter = resolveStateEffectiveChapter(request.stateEffectiveChapter, chapterRange)
+    const lastFinalizedChapter = chapterRange.next - 1
+    const storedProvenance = db.prepare('SELECT cs_provenance FROM characters WHERE character_id=?').pluck()
     for (const entry of request.entries) {
       const id = created.get(entry.characterId) ?? entry.characterId, before = original.get(entry.characterId)
       const relationKeys = (relations: typeof entry.relationships) => relations.map(relation => JSON.stringify([relation.targetCharacterId, relation.relation])).sort().join('\n')
@@ -122,12 +125,13 @@ export function commitAuthorCharacterRoster(db: Database.Database, candidate: Ch
         db.prepare('UPDATE characters SET relationships=? WHERE character_id=?').run(legacyNotes, id)
       if (entry.currentState) {
         const state = entry.currentState, oldState = before?.currentState
-        const changed = CHARACTER_STATE_TEXT_FIELDS.filter(field => !oldState || oldState[field] !== state[field])
+        const changed = CHARACTER_STATE_TEXT_FIELDS.filter(field => state[field] !== (oldState?.[field] ?? ''))
         if (changed.length || state.updatedAtChapter !== oldState?.updatedAtChapter) {
-          const provenance = { ...oldState?.provenance }
-          for (const field of changed) provenance[field] = { kind: 'author', chapterNumber: state.updatedAtChapter }
-          for (const field of changed) if (state[field] !== (oldState?.[field] ?? ''))
+          const provenance = JSON.parse(storedProvenance.get(id) as string | null || '{}') as Record<string, CharacterStateFieldProvenance & { revision?: number }>
+          for (const field of changed) {
+            provenance[field] = { kind: 'author', chapterNumber: Math.max(state.updatedAtChapter, lastFinalizedChapter), revision: (provenance[field]?.revision ?? 0) + 1 }
             writeCharacterStateField(db, { characterId: id, characterName: entry.name, field, value: state[field], origin: { kind: 'author', operationId: approvalId, effectiveChapter } })
+          }
           db.prepare('UPDATE characters SET cs_updated_at_chapter=?,cs_provenance=? WHERE character_id=?').run(state.updatedAtChapter, JSON.stringify(provenance), id)
         }
       }

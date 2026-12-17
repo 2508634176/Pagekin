@@ -129,7 +129,7 @@ async function finishCommittedDeletion(
   await config.refreshDrafts(input.projectPath, input.chapterNumber, projectSession)
   if (!isProjectSessionCurrent(projectSession)) return null
   globalEventBus.emit('REFRESH_RESOURCE', {
-    resources: ['drafts', 'fileTree'],
+    resources: ['drafts', 'fileTree', 'characterCards'],
     projectPath: input.projectPath,
     projectSession,
   })

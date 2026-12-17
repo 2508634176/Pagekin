@@ -664,7 +664,7 @@ describe('RunFinalizePostProcessCommand character-state persistence', () => {
       updates: [{
         name: 'Lin Lan',
         currentState: {
-          keyItems: '',
+          keyItems: 'tide ledger',
           updatedAtChapter: 2,
         },
       }],
@@ -695,7 +695,7 @@ describe('RunFinalizePostProcessCommand character-state persistence', () => {
       expect.objectContaining({
         characterName: 'Lin Lan',
         field: 'keyItems',
-        value: '',
+        value: 'tide ledger',
       }),
     ]))
     insertFinalizedDraft(8, 3, 'Chapter 3 ends with Lin Lan opening the tide ledger before dawn.')
@@ -1454,7 +1454,7 @@ describe('重复定稿修复让连续性记录过期之后，重试本章的后�
   beforeEach(() => {
     calls.notes = 0; calls.character = 0; characterStreamFails = false
     db().prepare("INSERT INTO blueprints (chapter_number, title, notes) VALUES (2, 'The Handoff', '')").run()
-    cardResponse = JSON.stringify({ updates: [{ name: 'Lin Lan', currentState: { keyItems: '' } }] })
+    cardResponse = JSON.stringify({ updates: [{ name: 'Lin Lan', currentState: { keyItems: 'tide ledger' } }] })
     useFakeModelStream.setState({ generateStream: vi.fn(async (messages, streamCallbacks) => {
       const system = messages.find((message: { role: string; content: string }) => message.role === 'system')?.content ?? ''
       if (system.includes('character records')) {
