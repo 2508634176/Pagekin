@@ -172,7 +172,7 @@ describe('定稿后已死的人物还排在出场人物里', () => {
     expect(findBlueprintContinuityRisks([], blueprint(8), [], [body('已死', 3), body('被救活，左肩有伤', 6)])).toEqual([])
     expect(findBlueprintContinuityRisks([], blueprint(8), [], [body('已死', 3), body('', 4, { kind: 'author', operationId: 'op' })])).toEqual([])
     expect(findBlueprintContinuityRisks([], blueprint(3), [], [body('已死', 3)])).toEqual([])
-    expect(findBlueprintContinuityRisks([], blueprint(8), [], [body('已死', 3), body('左肩有伤', 5)])).toEqual([])
+    expect(findBlueprintContinuityRisks([], blueprint(8), [], [body('已死', 3), body('左肩有伤', 5)])).toEqual([expect.objectContaining({ stableFactKey: 'death:3:wen' })])
     expect(findBlueprintContinuityRisks([], blueprint(4, ['陆昭']), [], [body('已死', 3)])).toEqual([])
   })
 
@@ -229,6 +229,40 @@ describe('定稿后已死的人物还排在出场人物里', () => {
 
   it('身体状态后来写明活着时，旧的死亡事实不再报', () => {
     expect(findBlueprintContinuityRisks(projection, blueprint(8), [], [body('被救活，左肩有伤', 6)])).toEqual([])
+  })
+
+  it('定稿写明已死时，同一章采纳、手写或整理出的状态没有写明活着，之后各章照样提醒', () => {
+    const author = { kind: 'author', operationId: 'op' } as const
+    for (const provenance of [{ kind: 'adopted', operationId: 'op' } as const, author, derived(3)]) {
+      expect(findBlueprintContinuityRisks(projection, blueprint(6), [], [body('心口中箭，当场身亡', 3, provenance)])).toEqual([
+        expect.objectContaining({ stableFactKey: 'death:3:wen', sourceChapter: 3 })])
+    }
+    expect(findBlueprintContinuityRisks([], blueprint(6), [], [body('已死', 3), body('心口中箭，当场身亡', 3, author)])).toHaveLength(1)
+    expect(findBlueprintContinuityRisks(projection, blueprint(6), [], [body('被救活，左肩有伤', 3, author)])).toEqual([])
+    expect(findBlueprintContinuityRisks([], blueprint(6), [], [body('已死', 3), body('左肋中刀，昏迷', 3)])).toEqual([])
+  })
+
+  it('真实模型整理的后事不取消死亡，假死醒来和复活会取消', () => {
+    const samples = JSON.parse(readFileSync(new URL('./fixtures/after-death-states.json', import.meta.url), 'utf8')) as { case: string; revived: boolean; death: string; after: string | null }[]
+    for (const { case: name, revived, death, after } of samples) {
+      const nodes = [body(death, 3), ...after === null ? [] : [body(after, 5)]]
+      expect(findBlueprintContinuityRisks(projection, blueprint(8), [], nodes), `${name} ${after}`).toHaveLength(revived ? 0 : 1)
+      if (revived) expect(findBlueprintContinuityRisks([], blueprint(8), [], nodes), `${name} ${after}`).toEqual([])
+    }
+  })
+
+  it('说没醒来、没救活，或醒来后又死去的，不算活着', () => {
+    for (const value of ['昏迷后再没醒来', '未能复活，尸身已凉', '短暂醒来，随后身亡', '被活活烧伤，面目难辨', 'never awoke', 'was not revived']) {
+      expect(findBlueprintContinuityRisks(projection, blueprint(8), [], [body(value, 5)]), value).toHaveLength(1)
+    }
+    for (const value of ['活着，右腿不便', 'Alive, left arm broken', 'Revived by the jade']) {
+      expect(findBlueprintContinuityRisks(projection, blueprint(8), [], [body(value, 5)]), value).toEqual([])
+    }
+  })
+
+  it('升级前作者手填的死亡也是作者设定，不写章号', () => {
+    const [finding] = findBlueprintContinuityRisks([], blueprint(8), [], [body('已死', 3, { kind: 'legacy', authorChapter: 3 })])
+    expect(finding).toMatchObject({ stableFactKey: 'death:3:wen', sourceChapter: 3, authorSetting: true, issue: { zhCN: '温若已死，这一章仍安排其出场。' } })
   })
 
   it('升级前对旧提醒点过「这是有意安排」的，按原来的章或全书范围继续不提示', () => {

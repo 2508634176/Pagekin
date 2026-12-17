@@ -7,3 +7,12 @@ export function isDeathState(value: string, ownName = ''): boolean {
   const [first = ''] = own.split(/[，。；、,;.!！：:（(\n]/u)
   return DEATH_CLAUSE.test(first.trim()) && !UNCERTAIN.test(own)
 }
+
+const ALIVE = /活着|复活|救活|存活|幸存|生还|复生|醒|\b(?:alive|awake\w*|awoke|reviv\w*|resurrect\w*|surviv\w*)\b/iu
+const DENIED = /[不没未难无]|\b(?:not|never|no)\b|n't\b/iu
+const DYING = /[死亡逝]|\b(?:dead|deceased|died|dies)\b/iu
+
+export function isAliveState(value: string): boolean {
+  if (DYING.test(value.replaceAll('假死', ''))) return false
+  return value.split(/[，。；、,;.!！：:（(\n]/u).some(clause => ALIVE.test(clause) && !DENIED.test(clause))
+}

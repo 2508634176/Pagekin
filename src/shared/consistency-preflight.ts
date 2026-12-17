@@ -1,7 +1,7 @@
 import type { BlueprintBridge } from './blueprint-bridge-fields'
 import { findRelationReversals, findUndecidedRelations } from './blueprint-relation-conflict'
 import { firstVisibleChapter, latestNodesBefore, supersedesNode, type CharacterStateNode, type ContinuityNode, type LatestContinuityNodes } from './character-continuity'
-import { isDeathState } from './character-death-state'
+import { isAliveState, isDeathState } from './character-death-state'
 import { characterRosterIdentityKey } from './character-roster'
 import type { FinalizedContinuityProjection, PendingFinalizedRelationCandidate } from './finalized-continuity'
 
@@ -154,23 +154,28 @@ function deathFinding(name: string, basis: Pick<ConsistencyFinding, 'stableFactK
   }
 }
 
-interface LifeRecord { chapter: number; rank: number; dead: boolean; node?: CharacterStateNode; fact?: DeathFact }
+interface LifeRecord { chapter: number; rank: number; life: 'dead' | 'alive' | 'unclear'; node?: CharacterStateNode; fact?: DeathFact }
 
 function bodyStatesAtStartOf(nodes: readonly ContinuityNode[], chapter: number): CharacterStateNode[] {
   const latest = new Map<string, CharacterStateNode>()
   for (const node of nodes) {
     if (node.aspect !== 'physicalState' || firstVisibleChapter(node) > chapter) continue
     if (node.provenance.kind === 'adopted' && node.effectiveChapter >= chapter) continue
-    const key = JSON.stringify([node.subjectId, node.effectiveChapter])
+    const key = JSON.stringify([node.subjectId, node.effectiveChapter, node.provenance.kind === 'derived'])
     const current = latest.get(key)
     if (!current || supersedesNode(node, current)) latest.set(key, node)
   }
   return [...latest.values()]
 }
 
+function lifeOf({ value, subjectName, provenance }: CharacterStateNode): LifeRecord['life'] {
+  if (isDeathState(value, subjectName)) return 'dead'
+  return isAliveState(value) || (provenance.kind === 'author' && value === '') ? 'alive' : 'unclear'
+}
+
 function currentDeath(records: readonly LifeRecord[]): LifeRecord[] {
-  const ordered = [...records].sort((left, right) => left.chapter - right.chapter || left.rank - right.rank)
-  return ordered.slice(ordered.map(record => record.dead).lastIndexOf(false) + 1)
+  const known = records.filter(record => record.life !== 'unclear').sort((left, right) => left.chapter - right.chapter || left.rank - right.rank)
+  return known.slice(known.map(record => record.life).lastIndexOf('alive') + 1)
 }
 
 function deathBasis(death: readonly LifeRecord[], characterId: string | undefined): Parameters<typeof deathFinding>[1] {
@@ -182,7 +187,7 @@ function deathBasis(death: readonly LifeRecord[], characterId: string | undefine
   const unknownChapter = node.provenance.kind === 'legacy' && node.provenance.authorChapter === undefined
   return {
     stableFactKey: deathFindingKey(node.subjectId, chapter), sourceChapter: unknownChapter ? 0 : chapter,
-    ...(node.provenance.kind === 'author' ? { authorSetting: true as const } : {}), evidence: node.quote?.text.trim() || node.value,
+    ...(node.provenance.kind === 'author' || (node.provenance.kind === 'legacy' && !unknownChapter) ? { authorSetting: true as const } : {}), evidence: node.quote?.text.trim() || node.value,
   }
 }
 
@@ -198,9 +203,9 @@ function deadCharacterScheduled({ blueprint, projections, exempted, nodes }: Blu
     characters.set(identity, character)
   }
   for (const node of bodyStatesAtStartOf(nodes, blueprint.chapterNumber)) {
-    add(node.subjectName, { chapter: node.effectiveChapter, rank: node.provenance.kind === 'derived' ? 0 : 2, dead: isDeathState(node.value, node.subjectName), node })
+    add(node.subjectName, { chapter: node.effectiveChapter, rank: node.provenance.kind === 'derived' ? 0 : 2, life: lifeOf(node), node })
   }
-  for (const fact of scheduledDeathFacts(projections, blueprint)) add(fact.subject, { chapter: fact.finding.sourceChapter, rank: 1, dead: true, fact })
+  for (const fact of scheduledDeathFacts(projections, blueprint)) add(fact.subject, { chapter: fact.finding.sourceChapter, rank: 1, life: 'dead', fact })
   return [...characters.values()].flatMap(({ name, id, records }) => {
     const death = currentDeath(records)
     if (!death.length || death.some(({ fact }) => fact && exempted.has(fact.finding.stableFactKey))) return []
