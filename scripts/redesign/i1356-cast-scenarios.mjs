@@ -14,11 +14,16 @@ const PLACE = { 3: '灯塔下的石阶', 4: '反锁的档案室' }
 const chapterOf = text => text.includes(PASSAGES[0]) ? 3 : text.includes(PASSAGES[1]) ? 4 : null
 const heroine = text => /"characterId": "([^"]+)",\s*"name": "林岚"/u.exec(text)?.[1]
 
-function cast(text) {
+function castWithoutHeroine(text) {
   const chapter = chapterOf(text)
   const characterId = heroine(text)
   return JSON.stringify({ updates: !characterId ? [] : [{ characterId, currentState: { location: PLACE[chapter], recentEvents: `第 ${chapter} 章的近况` },
     evidence: { text: `${PASSAGES[chapter - 3].split('。')[0]}。` } }], relations: [] })
+}
+
+function cast(text) {
+  assert.ok(heroine(text), '角色步骤的提示里没有林岚')
+  return castWithoutHeroine(text)
 }
 
 const FIRST = ['细纲→甲', '正文→甲', '要点→甲', '角色→甲']
@@ -67,7 +72,7 @@ async function roster({ app, page, invoke }) {
   return (await invoke(page, 'db:character-roster-read', session.projectPath, session)).entries
 }
 
-const afterAuthorChange = (change, script) => scenario({ kind: '角色', shape: 'stream', cast }, async (context, requests) => {
+const afterAuthorChange = (change, script, reply = cast) => scenario({ kind: '角色', shape: 'stream', cast: reply }, async (context, requests) => {
   const { app, page, invoke } = context
   await stoppedAfterChapter3(context, requests)
   const session = await uiSession(app), current = await invoke(page, 'db:character-roster-read', session.projectPath, session)
@@ -179,10 +184,10 @@ export const I1356_CAST_SCENARIOS = {
     await appendSentence(context.page, '潮声退远了。')
     await finalizeReopened(context.page, 3)
     const again = (await post.innerText()).replace(/\s+/gu, ' ')
-    assert.match(again, /6 \/ 6 完成/u, '批次写完后重新打开第 3 章定稿，角色也更新成')
+    assert.match(again, /6 \/ 6 完成/u, '批次写完后重新打开第 3 章定稿，后处理六步都完成')
     await context.shoot('i1356-cast-removed-refinalized')
     return { 停下时的提示: stopped, 第二次的请求: second, 第3章后处理: left }
-  }),
+  }, castWithoutHeroine),
   'i1356-cast-en': inLanguage('en-US', 'Continue this batch', 'Go to retry'),
   'i1356-cast-ja': inLanguage('ja-JP', 'この一括執筆を続行', '再試行へ'),
 }
