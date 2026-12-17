@@ -8,6 +8,7 @@ import { FAKE_MODEL } from './fake-model.mjs'
 import * as architecture from './pages/architecture.mjs'
 import * as blueprint from './pages/blueprint.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
+import { selectEveryNote } from './followup-scenarios.mjs'
 import * as refs from './pages/refs.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
@@ -466,6 +467,7 @@ export const X2_SCENARIOS = {
     await chapterView.open(page, 4)
     await chapterView.review(page)
     await waitRunDone(page)
+    await selectEveryNote(chapterView.reviewSheet(page))
     await chapterView.reviseButton(page).click()
     await chapterView.merge(page).waitFor({ state: 'visible', timeout: 60_000 })
     await waitRunDone(page)
@@ -482,7 +484,7 @@ export const X2_SCENARIOS = {
     await sheet.waitFor({ state: 'visible', timeout: 30_000 })
     await shoot('x2-followup-sheet')
     const summary = await sheet.locator('.stage-ch-sheet-summary').innerText()
-    const verdicts = await sheet.locator('.stage-ch-verdict').allInnerTexts()
+    const verdicts = await sheet.locator('.stage-ch-verdict').allTextContents()
     const measured = { hint: await chapterView.hint(page).innerText(), summary, verdicts }
     const [, ticked, ...tally] = summary.match(/^上次勾选 (\d+) 条：已改好 (\d+)，没改好 (\d+)，说不准 (\d+)$/u).map(Number)
     const shown = ['已改好', '没改好', '说不准'].map(label => verdicts.filter(verdict => verdict === label).length)

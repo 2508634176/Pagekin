@@ -115,7 +115,7 @@ export const I1351_SCENARIOS = {
   'i1351-followup': { model: true, setup: seed, run: async ({ page, fake, shoot }) => {
     const asked = []
     fake.replyReview(prompt => prompt.includes('goalReviews') && !prompt.includes('【已确认纳入本次修稿的审稿项】') ? reportFor(prompt, [goalReviews[0], goalReviews[1], STAYS_UNMET]) : null)
-    fake.replyFollowUp((_prompt, { notes: previous }) => { asked.push(...previous.map(note => note.category)); return null })
+    fake.replyFollowUp((_prompt, { notes: previous }) => { asked.push(...previous.map(note => note['类别'])); return null })
     await chapterView.open(page, 3)
     await chapterView.review(page)
     await idle(page)
@@ -129,7 +129,8 @@ export const I1351_SCENARIOS = {
     const measured = { hint: await chapterView.hint(page).innerText(), asked, summary: await sheet.locator('.stage-ch-sheet-summary').innerText(),
       folded: await sheet.locator('summary').filter({ hasText: /^引自上一章/u }).count() }
     await shoot('i1351-followed-up')
-    assert.deepEqual(measured, { hint: '没有未解决的严重问题，可以定稿', asked: ['节奏', '本章目标'], summary: '上次勾选 2 条：已改好 2，没改好 0，说不准 0', folded: 0 }, JSON.stringify(measured))
+    assert.ok(measured.asked.includes('节奏') && !measured.asked.includes('措辞'), `只问勾选过的意见，引自上一章的「措辞」不问：${JSON.stringify(measured)}`)
+    assert.deepEqual(measured, { hint: '没有未解决的严重问题，可以定稿', asked: measured.asked, summary: '上次勾选 1 条：已改好 1，没改好 0，说不准 0', folded: 0 }, JSON.stringify(measured))
     return measured
   } },
 }

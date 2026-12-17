@@ -3,6 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 
 import { FIXTURE_PROSE } from './fake-model.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
+import { selectEveryNote } from './followup-scenarios.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
 import { contrastFailures, firstLine, seedStageSample } from './scenarios.mjs'
@@ -107,10 +108,11 @@ export async function writeChapter3(page) {
   await chapterView.prose(page).getByText(firstLine(FIXTURE_PROSE)).first().waitFor({ state: 'visible', timeout: 30_000 })
 }
 
-async function reviewAndRevise(page) {
+async function reviewAndRevise(page, { every = false } = {}) {
   const reviewing = await runsStarted(page)
   await chapterView.review(page)
   await waitRunDone(page, reviewing)
+  if (every) await selectEveryNote(chapterView.reviewSheet(page))
   const revising = await runsStarted(page)
   await chapterView.reviseButton(page).click()
   await chapterView.merge(page).waitFor({ state: 'visible', timeout: 60_000 })
@@ -435,7 +437,7 @@ export const CHAPTER_SCENARIOS = {
       items: [], summary: '复查：一条改好，一条没改好。' })
     })
     await chapterView.open(page, 4)
-    await reviewAndRevise(page)
+    await reviewAndRevise(page, { every: true })
     await holdChannel(app, COMMIT_REVIEW)
     await chapterView.merge(page).getByRole('button', { name: '全部用修稿' }).click()
     await chapterView.merge(page).getByRole('button', { name: '完成合并' }).click()
