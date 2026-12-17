@@ -310,7 +310,8 @@ describe('finalized character identities and derived state in the M02 database',
       .run('作者并发修改', JSON.stringify({ location: { kind: 'author', chapterNumber: 1, revision: 1 } }), f.ids[0])
     expect(() => SummaryRepository.decideFinalizedCharacterStateCandidate(request, f.db))
       .toThrow('FINALIZED_CHARACTER_STATE_FIELD_CONFLICT')
-    expect(SummaryRepository.listPendingFinalizedCharacterStateCandidates(f.db)).toHaveLength(1)
+    expect(SummaryRepository.listPendingFinalizedCharacterStateCandidates(f.db)).toEqual([])
+    expect(SummaryRepository.readPendingFinalizedCharacterStateCandidate(1, candidate.candidateKey, f.db)).toEqual(candidate)
 
     f.db.prepare('UPDATE finalization_outbox_all SET content_hash=? WHERE draft_id=1').run('0'.repeat(64))
     expect(SummaryRepository.listPendingFinalizedCharacterStateCandidates(f.db)).toEqual([])

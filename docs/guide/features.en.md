@@ -46,7 +46,7 @@ The cast is edited alongside the architecture. Each character has a profile, a c
 
 ### Character timeline: characters as they are at chapter N
 
-Above a character's current state, the cast page shows "Timeline · N changes". Expand it to see each chapter's state and relationship changes with their source. For changes recorded from a final, you can read the quoted text. When you edit a state by hand, you can choose the chapter it takes effect from.
+Above a character's current state, the cast page shows "Timeline · N changes". Expand it to see each chapter's state and relationship changes with their source. For changes recorded from a final, you can read the quoted text. When you edit a state by hand, you can choose the chapter it takes effect from. When a chapter finalized after that one brings a new change, the cast page updates as usual, and your entry stays in the timeline. If you have set a character's physical state and it plainly says they are dead, later chapters only suggest a change. If the character really is alive again, accept the state suggestion once and automatic updates resume.
 
 - When you write or rewrite chapter N, the prompt uses character states and relationships from the timeline at chapter N, not the latest values. If you go back and fill in an earlier chapter, characters do not know what happens later.
 - Finalization records relationship changes in the same request, with no extra requests. When a change differs from your setting, a pending suggestion offers Adopt, Keep my setting, and Decide later.

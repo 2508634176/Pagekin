@@ -115,7 +115,7 @@ it('作者仅修改动态location时按字段标author，不能伪造其他字�
   const f = fixture(), request = f.request(), entry = request.entries.find(item => item.characterId === '甲ID')!
   entry.currentState!.location = '南港'; entry.currentState!.provenance = { mentalState: { kind: 'author', chapterNumber: 99 } }
   const saved = save(f, request).snapshot.entries.find(item => item.characterId === '甲ID')!
-  expect(saved.currentState!.provenance).toEqual({ location: { kind: 'author', chapterNumber: 1 } })
+  expect(saved.currentState!.provenance).toEqual({ location: { kind: 'author', chapterNumber: 1, revision: 1 } })
 })
 it.each(['missing-id', 'unknown-id', 'name-only-relation', 'stale-roster', 'stale-identity', 'duplicate-id'] as const)('拒绝%s且零写', mode => {
   const f = fixture(), request = f.request(), before = facts(f.db)

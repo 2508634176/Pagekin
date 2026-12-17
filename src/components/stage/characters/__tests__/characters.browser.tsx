@@ -273,6 +273,49 @@ describe('角色名单', () => {
     expect(banner()?.textContent).toContain('关键物品')
   })
 
+  it('打开着的状态建议已经不在清单里：刷新后收起；正在提交的那条等提交完', async () => {
+    const opened = stateCandidate('s-location', 'location', '北塔'), other = stateCandidate('s-items', 'keyItems', '第三封信')
+    const review = async () => {
+      const row = [...host!.querySelectorAll('.cast-suggestion[data-kind="state"]')].find(item => item.textContent?.includes('位置'))!
+      await act(async () => row.querySelector('button')!.click())
+      await vi.waitFor(() => expect(banner()?.textContent).toContain('建议：北塔'))
+    }
+    const refresh = async (revision: number) => {
+      const lists = () => invoke.mock.calls.filter(([channel]) => channel === 'finalized-character:list-state-candidates').length
+      const before = lists()
+      await act(async () => useCharacterStore.setState({ rosterRevision: revision }))
+      await vi.waitFor(() => expect(lists()).toBe(before + 1))
+      await act(async () => {})
+    }
+    pendingStates = [opened, other]
+    await render()
+    await vi.waitFor(() => expect(banner()?.textContent).toContain('2 项待处理的角色建议'))
+    await review()
+    await refresh(2)
+    expect(banner()?.textContent).toContain('建议：北塔')
+    pendingStates = [other]
+    await refresh(3)
+    expect(banner()?.textContent).not.toContain('建议：北塔')
+    expect(button('接受状态建议')).toBeUndefined()
+    expect(banner()?.textContent).toContain('关键物品')
+
+    pendingStates = [stateCandidate('s-location-next', 'location', '北塔'), other]
+    await refresh(4)
+    await review()
+    const answer = invoke.getMockImplementation()!
+    let finish = () => {}
+    invoke.mockImplementation(async (channel, ...args) => {
+      if (channel === 'finalized-character:decide-state-candidate') await new Promise<void>(resolve => { finish = resolve })
+      return answer(channel, ...args)
+    })
+    await click('接受状态建议')
+    pendingStates = [other]
+    await refresh(5)
+    expect(banner()?.textContent).toContain('建议：北塔')
+    await act(async () => finish())
+    await vi.waitFor(() => expect(banner()?.textContent).not.toContain('建议：北塔'))
+  })
+
   const ipcError = (channel: string) => new Error(`Error invoking remote method '${channel}': Error: 项目会话已失效`)
 
   it('两份待处理列表都读取失败：标题写读取失败，说明可以重新读取，不露原始报错', async () => {
@@ -713,6 +756,49 @@ describe('角色时间线', () => {
   }
   const chapters = () => [...host!.querySelectorAll('.cast-timeline-chapter')].map(group => group.querySelector('h3')!.textContent)
   const rowText = () => [...host!.querySelectorAll('.cast-timeline-row')].map(row => row.textContent)
+
+  describe('盖过作者的那一章作废以后', () => {
+    const source = { finalizationId: '定稿九', draftId: 9, chapterNumber: 9, contentHash: 'd'.repeat(64) }
+    const stale = { ...linzhou, currentState: { location: '作废的地点', powerLevel: '', physicalState: '', mentalState: '', keyItems: '', recentEvents: '', updatedAtChapter: 9,
+      provenance: { location: { kind: 'derived' as const, source } } } }
+    const location = () => [...host!.querySelectorAll<HTMLElement>('.cast-profile-body .cast-grid > *')].find(field => field.textContent?.includes('当前位置/阵营'))!
+    const value = () => location().querySelector('textarea')!.value
+
+    it.each([
+      ['作者的值', [stateNode('作者地点', 3)], '作者地点', '作者输入'],
+      ['作者之后另一章的定稿值', [stateNode('作者地点', 3), stateNode('旧站', 7, derived)], '旧站', '定稿派生'],
+    ])('角色卡显示时间线上的%s，不留空', async (_label, nodes, shown, label) => {
+      useCharacterStore.setState({ characters: [stale, shenyan] })
+      timeline = { nodes, chapterRange: { next: 9, last: 20 } }
+      await openState()
+      await vi.waitFor(() => expect(value()).toBe(shown))
+      expect(location().textContent).toContain(label)
+      expect(location().textContent).not.toContain('作废的地点')
+      expect(useCharacterStore.getState().characters[0]!.currentState).toBe(stale.currentState)
+    })
+
+    it.each([
+      ['从没有作者记录', [stateNode('旧站', 7, derived)]],
+      ['作者自己清空过', [stateNode('作者地点', 3), stateNode('', 4)]],
+    ])('%s：照原样留空并列出作废的旧值', async (_label, nodes) => {
+      useCharacterStore.setState({ characters: [stale, shenyan] })
+      timeline = { nodes, chapterRange: { next: 9, last: 20 } }
+      await openState()
+      await vi.waitFor(() => expect(section()).toBeTruthy())
+      expect(value()).toBe('')
+      expect(location().textContent).toContain('作废的地点')
+    })
+
+    it('状态建议里的「当前」也写作者的值', async () => {
+      useCharacterStore.setState({ characters: [stale, shenyan] })
+      timeline = { nodes: [stateNode('作者地点', 3)], chapterRange: { next: 9, last: 20 } }
+      pendingStates = [stateCandidate('s-location', 'location', '北塔')]
+      await render()
+      await vi.waitFor(() => expect(banner()?.textContent).toContain('1 项待处理的角色建议'))
+      await act(async () => banner()!.querySelector<HTMLElement>('.cast-suggestion button')!.click())
+      await vi.waitFor(() => expect(banner()?.textContent).toContain('当前：作者地点'))
+    })
+  })
 
   it('默认收起成一行摘要，展开后按章倒序，写明字段、值和来历', async () => {
     timeline = { nodes: [stateNode('北塔', 3), stateNode('旧站', 7, derived, '他走回旧站。')], chapterRange: { next: 8, last: 20 } }
