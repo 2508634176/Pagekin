@@ -355,7 +355,7 @@ export const BLUEPRINT_SCENARIOS = {
   'blueprint-death-notice': { model: false, setup: withKeeperInChapter3, run: async ({ app, page }) => {
     await injectDeadKeeper(app)
     await saveChapter(page, 3)
-    await page.getByText(/“守塔人”处于死亡终态/).waitFor({ state: 'visible' })
+    await page.getByText('守塔人第 1 章已死，这一章仍安排其出场。').waitFor({ state: 'visible' })
     await page.getByText('依据：第 1 章 · 守塔人在风暴里没有再回来。').waitFor({ state: 'visible' })
     await page.getByRole('button', { name: '这是有意安排' }).waitFor({ state: 'visible' })
     assert.equal(await page.getByRole('button', { name: '去看这个角色' }).count(), 0, '死亡提示不带去角色的按钮')
@@ -380,7 +380,7 @@ export const BLUEPRINT_SCENARIOS = {
     await blueprint.open(page)
     await blueprint.writeNext(page)
     await blueprint.preflight(page).waitFor({ state: 'visible' })
-    await blueprint.popover(page).getByText(/“守塔人”处于死亡终态/).waitFor({ state: 'visible' })
+    await blueprint.popover(page).getByText('守塔人第 1 章已死，这一章仍安排其出场。').waitFor({ state: 'visible' })
     assert.equal(fake.chats.length, 0, '有提醒时不开始写')
     for (const name of ['这是有意安排', '仅本次忽略', '改蓝图后重检']) await blueprint.preflight(page).getByRole('button', { name }).waitFor({ state: 'visible' })
   }, after: async ({ app, page, fake }) => {

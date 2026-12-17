@@ -1,0 +1,110 @@
+[
+  {
+    "case": "刀伤",
+    "revived": false,
+    "death": "左肋中刀，刀透到背后，失血身亡。",
+    "after": null
+  },
+  {
+    "case": "刀伤",
+    "revived": false,
+    "death": "左肋被刀贯穿至背后，失血气绝身亡。",
+    "after": null
+  },
+  {
+    "case": "刀伤",
+    "revived": false,
+    "death": "左肋中刀，透背，伤重身亡。",
+    "after": "左肋中刀，伤重身亡；现已下葬。"
+  },
+  {
+    "case": "病逝",
+    "revived": false,
+    "death": "已病逝（高烧五日，肺里都是水）",
+    "after": null
+  },
+  {
+    "case": "病逝",
+    "revived": false,
+    "death": "肺中积水，病重不治，已离世。",
+    "after": null
+  },
+  {
+    "case": "病逝",
+    "revived": false,
+    "death": "高烧五日未退，夜里离世。",
+    "after": null
+  },
+  {
+    "case": "坠崖",
+    "revived": false,
+    "death": "坠崖身亡，遗体次日于乱石滩被找到。",
+    "after": null
+  },
+  {
+    "case": "坠崖",
+    "revived": false,
+    "death": "已身亡：坠入雾谷，谷底闷响，次日遗体于乱石滩被找到",
+    "after": null
+  },
+  {
+    "case": "坠崖",
+    "revived": false,
+    "death": "已死：砍断栈道断后，坠入谷底身亡，遗体次日被找到。",
+    "after": null
+  },
+  {
+    "case": "中毒",
+    "revived": false,
+    "death": "毒发身亡，血从嘴角和鼻孔慢慢渗出，指尖乌青。",
+    "after": null
+  },
+  {
+    "case": "中毒",
+    "revived": false,
+    "death": "两杯毒酒入喉，口鼻渗血，指尖乌青，已气绝身亡。",
+    "after": "已验为鸩毒身亡，尸体被草席卷送至义庄，后由陆昭买薄棺入殓。"
+  },
+  {
+    "case": "中毒",
+    "revived": false,
+    "death": "已死（毒发，指尖乌青）",
+    "after": "已死（仵作验定为鸩毒）"
+  },
+  {
+    "case": "假死",
+    "revived": true,
+    "death": "已死：无气息，身子凉，指甲发青。",
+    "after": "假死醒来后仍咳嗽、手脚发麻，腿软乏力。"
+  },
+  {
+    "case": "假死",
+    "revived": true,
+    "death": "服下黑色药丸后倒地不动，被摸不到脉搏、羽毛试探也无气息，身子发凉，垂下的手冰凉、指甲发青",
+    "after": "醒来后脸色白得像纸，咳了一阵，手脚发麻，腿还发软。"
+  },
+  {
+    "case": "假死",
+    "revived": true,
+    "death": "已死：气绝，身子都凉了，手冰凉、指甲发青",
+    "after": "脸色白得像纸，手脚发麻、腿软，咳嗽不止；已从假死中醒来"
+  },
+  {
+    "case": "还魂",
+    "revived": true,
+    "death": "已溺亡，脸色青白，头发结冰碴",
+    "after": "已复活，脉搏跳动、皮肤温热，唯左手两根手指尚无知觉"
+  },
+  {
+    "case": "还魂",
+    "revived": true,
+    "death": "已死；脸发青，头发结了冰碴。",
+    "after": "已复活；脉搏跳动、皮肤温热；除左手两根手指没有知觉外，别处都好了。"
+  },
+  {
+    "case": "还魂",
+    "revived": true,
+    "death": "已身亡，脸发青，头发结了冰碴",
+    "after": "已复生，胸口起伏，脉搏跳动，皮肤是热的，左手两根手指尚无知觉，别处都好了"
+  }
+]

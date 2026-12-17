@@ -178,6 +178,11 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
       }
 
       if (!ignoreFindingsOnce) {
+        const logUnread = () => addLog('info', text(
+          '一致性证据暂时不可用；本次批量创作仍会继续。',
+          'Continuity evidence is temporarily unavailable; batch writing will continue.',
+          '一貫性を確認するための根拠を現在取得できません。一括執筆は続行します。',
+        ))
         try {
           const preflight = await readConsistencyPreflight(
             projectSession,
@@ -185,14 +190,11 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
           )
           if (gone()) return
           setConsistencyPreflight(preflight)
+          if (preflight.statesUnread) logUnread()
           if (preflight.findings.length > 0) return
         } catch {
           if (gone()) return
-          addLog('info', text(
-            '一致性证据暂时不可用；本次批量创作仍会继续。',
-            'Continuity evidence is temporarily unavailable; batch writing will continue.',
-            '一貫性を確認するための根拠を現在取得できません。一括執筆は続行します。',
-          ))
+          logUnread()
         }
       }
       setConsistencyPreflight(null)
