@@ -43,7 +43,7 @@ const REPORT = JSON.stringify({
     { category: '重复', severity: 'warning', description: '两处写法重复。', quote: `  ${NEAR} \n\n${REPEATED}\n${INDENT}${SHORT}` },
     { category: '措辞', severity: 'warning', description: '这句不通顺。', quote: MISSING },
     { category: '节奏', severity: 'warning', description: '这里断得太碎。', quote: `${WRAPPED} ` },
-    { category: '节奏', severity: 'warning', description: '换行写法不同。', quote: CRLF_WRAPPED.replace('\n', '\r\n') },
+    { category: '节奏', severity: 'warning', description: '换行写法不同。', quote: CRLF_WRAPPED.replaceAll('\n', '\r\n') },
     { category: '节奏', severity: 'warning', description: '行分隔符不是换行。', quote: ONE_LINE },
     { category: '确定性一致性预检', severity: 'warning', description: '蓝图与既成事实冲突。', quote: ELSEWHERE, stableFactKey: 'fact:mother', sourceChapter: 2 },
     { category: '动作', severity: 'pass', description: '动作自然。', quote: PASSED },
