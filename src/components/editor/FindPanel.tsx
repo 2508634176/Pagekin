@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useSyncExternalStore, type KeyboardEvent } from 'react'
-import { closeSearchPanel, findNext, findPrevious, replaceNext, SearchQuery, setSearchQuery } from '@codemirror/search'
+import { closeSearchPanel, findNext, findPrevious, SearchQuery, setSearchQuery } from '@codemirror/search'
 import { runScopeHandlers } from '@codemirror/view'
 import { ChevronDown, ChevronUp, X } from 'lucide-react'
 import type { LocalizedText } from '../../i18n/core'
@@ -46,7 +46,7 @@ export default function FindPanel({ panel }: { panel: FindPanelHandle }) {
     else if (!field && isUndoKey(event) && runScopeHandlers(view, event.nativeEvent, 'editor')) event.preventDefault()
     else if (field && event.key === 'Enter') {
       event.preventDefault()
-      if (field === 'replace') replaceNext(view)
+      if (field === 'replace') panel.replaceNext()
       else (event.shiftKey ? findPrevious : findNext)(view)
     }
   }
@@ -71,7 +71,7 @@ export default function FindPanel({ panel }: { panel: FindPanelHandle }) {
         <div className="cm-search-row">
           <input type="text" name="replace" className="pi-input" aria-label={replaceLabel} placeholder={replaceLabel}
             autoComplete="off" spellCheck={false} value={query.replace} onChange={event => change({ replace: event.target.value })} />
-          <Button variant="text" size="sm" name="replace" onClick={() => replaceNext(view)}>{replaceLabel}</Button>
+          <Button variant="text" size="sm" name="replace" onClick={() => panel.replaceNext()}>{replaceLabel}</Button>
           <Button variant="text" size="sm" name="replaceAll" onClick={() => panel.replaceAll()}>{text('全部替换', 'Replace all', 'すべて置換')}</Button>
         </div>
       )}
