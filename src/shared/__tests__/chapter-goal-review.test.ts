@@ -178,6 +178,14 @@ describe('本章目标审稿合同', () => {
     expect(result).toMatchObject({ coverage: 'complete', items: [{ status: 'unknown', description: '没写修了哪里。', evidence: [] }] })
   })
 
+  it('每个目标都核对了，多出一条不认识的判断不算没核对', () => {
+    const frozen = freezeChapterGoals(1, '修好钟楼')
+    const raw = [{ id: frozen.items[0]!.id, status: 'completed', description: '完成。', evidence: [{ quote: '钟楼修好了' }] },
+      { id: 'ch1:keyEvents:99', status: 'completed', description: '多出来的。', evidence: [] }]
+    expect(normalizeChapterGoalReview(raw, frozen, '钟楼修好了。', 'zh-CN')).toMatchObject({ coverage: 'complete', items: [{ status: 'completed' }] })
+    expect(normalizeChapterGoalReview(raw, frozen, '钟楼修好了。', 'zh-CN', 'verbatim').coverage).toBe('unknown')
+  })
+
   it('证据字段坏了仍算没核对', () => {
     const frozen = freezeChapterGoals(1, '修好钟楼')
     for (const evidence of ['钟楼修好了', undefined]) {
@@ -318,12 +326,19 @@ describe('只配线索目标的章的覆盖口径', () => {
   it.each([
     ['模型没给逐项判断', undefined],
     ['逐项判断是空数组', []],
-    ['每条线索判断都无效', allInvalid],
+    ['每条线索的结论都认不出', allInvalid.map(item => ({ ...item, status: 'finished' }))],
   ])('线索判断全部无效时覆盖为待核实：%s', (_case, raw) => {
     const review = normalizeChapterGoalReview(raw, threadOnly, prose, 'zh-CN')
     expect(review.items.map(item => item.status)).toEqual(['unknown', 'unknown'])
     expect(review.coverage).toBe('unknown')
     expect(goalNotes(review)).toEqual(['本章目标来源或逐项核对不完整，请人工核实。'])
+  })
+
+  it('线索判断了但引文对不上时只有那条待核实，不另说没核对', () => {
+    const review = normalizeChapterGoalReview(allInvalid, threadOnly, prose, 'zh-CN')
+    expect(review.items.map(item => item.status)).toEqual(['unknown', 'unknown'])
+    expect(review.coverage).toBe('complete')
+    expect(normalizeChapterGoalReview(allInvalid, threadOnly, prose, 'zh-CN', 'verbatim').coverage).toBe('unknown')
   })
 
   it('已存报告里写成数组的线索结论，重放时仍按原来的解析结果', () => {

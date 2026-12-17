@@ -187,7 +187,8 @@ export function normalizeChapterGoalReview(
   const locator = createQuoteLocator(draft, matching)
   const candidates = Array.isArray(raw) ? raw : []
   let invalidCoverage = !Array.isArray(raw) && goals.items.some(goal => !isChapterThreadGoalId(goal.id))
-  if (candidates.some(value => !record(value) || !goals.items.some(goal => goal.id === record(value)?.id))) invalidCoverage = true
+  let judgedCount = 0
+  if (!lenient && candidates.some(value => !record(value) || !goals.items.some(goal => goal.id === record(value)?.id))) invalidCoverage = true
   const items = goals.items.map((goal): ChapterGoalReviewItem => {
     const threadGoal = isChapterThreadGoalId(goal.id)
     const matches = candidates.filter(value => record(value)?.id === goal.id)
@@ -199,6 +200,7 @@ export function normalizeChapterGoalReview(
     const evidence: ChapterGoalEvidence[] = []
     const judged = Boolean(candidate && status && Object.keys(candidate).every(key => ['id', 'status', 'description', 'evidence'].includes(key))
       && nonempty(candidate.description) && Array.isArray(candidate.evidence))
+    if (judged) judgedCount++
     let valid = judged
     if (judged && candidate) {
       const quoted = candidate.evidence as unknown[]
@@ -220,7 +222,7 @@ export function normalizeChapterGoalReview(
       evidence, ...(outcome ? { threadOutcome: outcome } : {}),
     }
   })
-  if (goals.coverage === 'complete' && threadGoalsOnly(goals) && items.every(item => !item.threadOutcome)) invalidCoverage = true
+  if (goals.coverage === 'complete' && threadGoalsOnly(goals) && (lenient ? judgedCount === 0 : items.every(item => !item.threadOutcome))) invalidCoverage = true
   return { version: 1, chapterNumber: goals.chapterNumber, coverage: invalidCoverage ? 'unknown' : goals.coverage, items }
 }
 
