@@ -333,8 +333,8 @@
 
 ### 内容被模型服务拦截（#1349）
 
-- 流里的 `finish_reason` 和 HTTP 400 的拦截码都归成同一个 `content_filter` 结束原因，各功能沿用已有的拦截说明。
-- 400 只认服务商公开文档里写明的码，按 JSON 字段相等判断，不在正文里找关键词：Azure `error.code` 和 Kimi `error.type` 的 `content_filter`，阿里云百炼的 `data_inspection_failed` 与 `DataInspectionFailed`，智谱的 `1301`。智谱的是数字码，别家可能撞号，所以还要求说明里有「敏感内容」。
+- 定稿后处理把流里的 `finish_reason` 和 HTTP 400 的拦截码归成同一个 `content_filter` 结束原因。写稿等其他生成遇到 400 拦截仍记 `GENERATION_PROVIDER_FAILED`：批量写稿靠这个码判断停下的批次能不能接着写，改了就接不上。
+- 400 只认服务商公开文档里写明的码，按 JSON 字段相等判断，不在正文里找关键词：Azure `error.code` 和 Kimi `error.type` 的 `content_filter`，阿里云百炼的 `data_inspection_failed` 与 `DataInspectionFailed`（这三个码也认没有 `error` 包裹的顶层 `code`），智谱的 `1301`。智谱的是数字码，别家可能撞号，所以还要求说明里有「敏感内容」。
 - DeepSeek 的 `Content Exists Risk`、硅基流动的拦截没有公开的码，维持原来的失败说明。查到文档再加。
 - 定稿后处理遇到拦截不自动重做：同一个模型再发一次只会再花一次钱。第二次进入时读的是上次的记录，所以拦截要从记录里原样报出来，否则会变成「没拿到结果」。
 

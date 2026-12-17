@@ -7,10 +7,12 @@ import * as blueprint from './pages/blueprint.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
+import { reopen } from './reopen-scenarios.mjs'
 import { seedStageSample } from './scenarios.mjs'
 
 const FILTERED = '内容被模型服务拦截。请给「定稿后处理」换模型再重试。'
 const OTHER_MODEL = { ...FAKE_MODEL, id: 'finalnotice-other-model', name: '另一个模型', modelName: 'gpt-4.1-mini' }
+const BLOCKED_REPLY = { error: { message: 'Input data may contain inappropriate content.', type: 'data_inspection_failed', code: 'data_inspection_failed' } }
 const GOOD_STATE = '{"updates":[],"relations":[]}'
 
 const capsule = page => stage.root(page).locator('.stage-capsule')
@@ -58,6 +60,13 @@ async function finalizeChapter3(page) {
 const idle = page => page.waitForFunction(selector => !document.querySelector(selector), busy, { timeout: 90_000 })
 const toasts = page => page.evaluate(() => [...window.__toasts])
 
+async function waitUntil(ready, what) {
+  for (const deadline = Date.now() + 60_000; !ready();) {
+    assert.ok(Date.now() < deadline, `等了 60 秒：${what}`)
+    await new Promise(resolve => setTimeout(resolve, 100))
+  }
+}
+
 async function openHistory(page) {
   await runSheet.openFromPalette(page)
   await runSheet.tab(page, '历史').click()
@@ -71,13 +80,26 @@ const failing = (name, respond, reason, { switchModel = false } = {}) => ({ mode
   await finalizeChapter3(page)
   const card = toast(page).filter({ hasText: '角色没更新' })
   await card.waitFor({ state: 'visible', timeout: 90_000 })
+  await card.hover()
   await idle(page)
   const automatic = asked.length
+  if (reason === FILTERED) assert.equal(automatic, 1, '被拦截后不自动重做')
   const measured = { toast: (await card.innerText()).split('\n').map(line => line.trim()).filter(Boolean), capsule: await capsule(page).innerText(), automatic }
   assert.deepEqual(measured.toast, ['第 3 章已定稿，角色没更新', reason, '去重试'])
   assert.equal(measured.capsule, '角色没更新')
   assert.equal((await toasts(page)).some(line => line.includes('已完成')), false, '没有弹「已完成」')
   await shoot(`${name}-toast`)
+
+  await chapterView.view(page).evaluate(view => { for (let node = view; node; node = node.parentElement) node.scrollTop = node.scrollHeight })
+  await card.getByRole('button', { name: '去重试', exact: true }).click()
+  await runSheet.sheet(page).waitFor({ state: 'detached' })
+  const post = chapterView.postProcess(page)
+  await page.waitForFunction(() => {
+    const box = document.querySelector('.stage-ch-post')?.getBoundingClientRect()
+    return box && box.top >= 0 && box.bottom <= innerHeight
+  }, null, { timeout: 10_000 })
+  assert.ok((await post.innerText()).includes(reason))
+  await shoot(`${name}-retry-place`)
 
   await runSheet.openFromPalette(page)
   const run = runSheet.lastRun(page)
@@ -90,17 +112,15 @@ const failing = (name, respond, reason, { switchModel = false } = {}) => ({ mode
   assert.match(measured.historyFailed.join(' '), /角色没更新/u)
   await shoot(`${name}-history`)
 
-  await chapterView.view(page).evaluate(view => { for (let node = view; node; node = node.parentElement) node.scrollTop = node.scrollHeight })
-  await card.getByRole('button', { name: '去重试', exact: true }).click()
-  await runSheet.sheet(page).waitFor({ state: 'detached' })
-  const post = chapterView.postProcess(page)
-  await page.waitForTimeout(300)
-  measured.postInView = await post.evaluate(section => { const box = section.getBoundingClientRect(); return box.top >= 0 && box.bottom <= innerHeight })
-  assert.equal(measured.postInView, true, '「去重试」后看得到定稿后处理区')
-  assert.ok((await post.innerText()).includes(reason))
-  await shoot(`${name}-retry-place`)
-
-  if (switchModel) await assignFinalization(page, OTHER_MODEL.id)
+  if (switchModel) {
+    await post.getByRole('button', { name: '重试失败步骤' }).click()
+    await waitUntil(() => asked.length > automatic, '不换模型重试也会重新请求')
+    await idle(page)
+    await post.getByText(reason).waitFor({ state: 'visible', timeout: 10_000 })
+    measured.sameModel = { asked: asked.length - automatic, capsules: await capsule(page).allInnerTexts(), toasts: (await toasts(page)).length }
+    await shoot(`${name}-same-model`)
+    await assignFinalization(page, OTHER_MODEL.id)
+  }
   else answerCharacterState(fake, ({ stream }) => stream(GOOD_STATE, 'stop'))
   await post.getByRole('button', { name: '重试失败步骤' }).click()
   await post.getByText('4 / 4 完成').waitFor({ state: 'visible', timeout: 60_000 })
@@ -115,8 +135,24 @@ const failing = (name, respond, reason, { switchModel = false } = {}) => ({ mode
 } })
 
 export const FINALNOTICE_SCENARIOS = {
+  'finalnotice-reopened': { model: true, setup: seedStageSample, run: async ({ page, fake, shoot }) => {
+    answerCharacterState(fake, ({ stream }) => stream('抱歉，这段内容我无法处理。', 'stop'))
+    await finalizeChapter3(page)
+    await toast(page).filter({ hasText: '角色没更新' }).waitFor({ state: 'visible', timeout: 90_000 })
+    await idle(page)
+    await reopen(page, 3)
+    await runSheet.openFromPalette(page)
+    await runSheet.lastRun(page).getByRole('button', { name: '去重试', exact: true }).click()
+    const post = chapterView.postProcess(page)
+    await post.getByRole('button', { name: '重试失败步骤' }).waitFor({ state: 'visible', timeout: 10_000 })
+    await shoot('finalnotice-reopened')
+    answerCharacterState(fake, ({ stream }) => stream(GOOD_STATE, 'stop'))
+    await post.getByRole('button', { name: '重试失败步骤' }).click()
+    await post.getByText('3 / 3 完成').waitFor({ state: 'visible', timeout: 60_000 })
+    return { post: (await post.innerText()).replace(/\s+/gu, ' ') }
+  } },
   'finalnotice-filter': failing('finalnotice-filter', ({ stream }) => stream('', 'content_filter'), FILTERED, { switchModel: true }),
-  'finalnotice-blocked400': failing('finalnotice-blocked400', ({ reject }) => reject({ error: { message: 'Input data may contain inappropriate content.', type: 'data_inspection_failed', code: 'data_inspection_failed' } }), FILTERED, { switchModel: true }),
+  'finalnotice-blocked400': failing('finalnotice-blocked400', ({ reject }) => reject(BLOCKED_REPLY), FILTERED, { switchModel: true }),
   'finalnotice-unknown400': failing('finalnotice-unknown400', ({ reject }) => reject({ error: { message: 'Content Exists Risk', type: 'invalid_request_error', code: 'invalid_request_error' } }), '定稿已保存，这一步没拿到结果。请重试。'),
   'finalnotice-broken': failing('finalnotice-broken', ({ stream }) => stream('抱歉，这段内容我无法处理。', 'stop'), '定稿已保存，角色没更新。请重试，或给「定稿后处理」换模型。'),
   'finalnotice-success': { model: true, setup: seedStageSample, run: async ({ page, fake }) => {
@@ -130,10 +166,10 @@ export const FINALNOTICE_SCENARIOS = {
     return { shown }
   } },
   'finalnotice-cancel': { model: true, setup: seedStageSample, run: async ({ page, fake, shoot }) => {
-    answerCharacterState(fake, () => undefined)
+    const asked = answerCharacterState(fake, () => undefined)
     await finalizeChapter3(page)
     await runSheet.openFromPalette(page)
-    await page.waitForTimeout(2000)
+    await waitUntil(() => asked.length > 0, '角色更新的请求已发出')
     await runSheet.sheet(page).getByRole('button', { name: /^取消「/u }).click()
     await runSheet.lastRun(page).and(page.locator('[data-state="cancelled"]')).waitFor({ state: 'visible', timeout: 60_000 })
     const shown = await toasts(page)

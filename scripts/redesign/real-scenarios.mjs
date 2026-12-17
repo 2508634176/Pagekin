@@ -105,14 +105,14 @@ async function seedRelationBook(context) {
 export async function runsStarted(page) {
   return page.evaluate(() => {
     if (!window.__realRunsStarted) {
+      const running = () => document.querySelector('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])') !== null
+      let wasRunning = running()
       window.__realRunsStarted = { count: 0 }
-      new MutationObserver(records => {
-        for (const record of records) {
-          for (const node of record.addedNodes) {
-            if (node instanceof Element && node.matches('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')) window.__realRunsStarted.count++
-          }
-        }
-      }).observe(document.body, { childList: true, subtree: true })
+      new MutationObserver(() => {
+        const isRunning = running()
+        if (isRunning && !wasRunning) window.__realRunsStarted.count++
+        wasRunning = isRunning
+      }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-tone', 'data-kind'] })
     }
     return window.__realRunsStarted.count
   })

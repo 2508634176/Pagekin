@@ -22,32 +22,28 @@ export function getStepPresentation(step: PostProcessStatus['steps'][string]): S
 export function usePostProcessStatus(scope: string, busy = false) {
   const [status, setStatus] = useState<PostProcessStatus | null>(null)
   const [loading, setLoading] = useState(true)
+  const [refreshing, setRefreshing] = useState(false)
   const project = useProjectStore(s => s.currentProject)
+  const latestRead = useRef(0)
 
   const loadStatus = useCallback(async () => {
+    const read = ++latestRead.current
     const projectSession = captureProjectSession(project)
-    if (!projectSession) return
-    const s = await readPostProcessStatus(projectSession.projectPath, scope, projectSession)
-    if (!isProjectSessionCurrent(projectSession)) return
+    const s = projectSession && await readPostProcessStatus(projectSession.projectPath, scope, projectSession)
+    if (read !== latestRead.current) return
+    setRefreshing(false)
+    if (!projectSession || !isProjectSessionCurrent(projectSession)) return
     setStatus(s)
     setLoading(false)
   }, [project, scope])
 
   useEffect(() => {
-    let mounted = true
     const init = async () => {
-      const projectSession = captureProjectSession(project)
-      if (!projectSession) return
       setLoading(true)
-      const s = await readPostProcessStatus(projectSession.projectPath, scope, projectSession)
-      if (mounted && isProjectSessionCurrent(projectSession)) {
-        setStatus(s)
-        setLoading(false)
-      }
+      await loadStatus()
     }
-    init()
-    return () => { mounted = false }
-  }, [project, scope])
+    void init()
+  }, [loadStatus])
 
   useEffect(() => {
     const matchesCurrentProject = (eventSession: Parameters<typeof sameProjectSessionContext>[0]) => {
@@ -68,11 +64,10 @@ export function usePostProcessStatus(scope: string, busy = false) {
   }), [loadStatus])
 
   const wasBusy = useRef(busy)
-  const [refreshing, setRefreshing] = useState(false)
   useEffect(() => {
     if (wasBusy.current && !busy) {
       setRefreshing(true)
-      void loadStatus().finally(() => setRefreshing(false))
+      void loadStatus()
     }
     wasBusy.current = busy
   }, [busy, loadStatus])

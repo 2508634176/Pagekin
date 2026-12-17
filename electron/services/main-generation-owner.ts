@@ -136,7 +136,7 @@ async function dispatchProvider(value: unknown, options: Parameters<GenerationRu
     onContextWindow: tokens => { windowTokens = tokens },
     onDone: (text, _usage, reason) => { options.onVisible({ kind: 'cumulative', text }); finishReason = reason },
     onError: error => {
-      if (error === PROVIDER_CONTENT_FILTERED) finishReason = 'content_filter'
+      if (error === PROVIDER_CONTENT_FILTERED && task.purpose.startsWith('finalized-')) finishReason = 'content_filter'
       else failureCode = providerStreamFailureCode(error)
     },
   })

@@ -54,7 +54,7 @@ export function openChapterPlan(chapterNumber: number, title: string, session: P
   })
 }
 
-export async function openChapter(chapterNumber: number, stillIntended: () => boolean = () => true): Promise<boolean> {
+export async function openChapter(chapterNumber: number, stillIntended: () => boolean = () => true, version: 'current' | 'finalized' = 'current'): Promise<boolean> {
   const request = ++openChapterRequest
   const session = currentSession()
   if (!session) return false
@@ -70,7 +70,7 @@ export async function openChapter(chapterNumber: number, stillIntended: () => bo
       drafts: { [chapterNumber]: drafts },
       runningChapters: new Set(),
     })
-    const draft = row?.draft
+    const draft = version === 'finalized' && drafts.find(candidate => candidate.status === 'finalized') || row?.draft
     if (!draft) {
       openChapterPlan(chapterNumber, row?.title ?? '', session)
       return true
@@ -173,7 +173,7 @@ function arrive(intent: Exclude<NavigationIntent, { kind: 'settings' }>): void {
       const session = currentSession()
       if (intent.postProcess && session) useStageStore.setState({ sheet: null, postProcessRequest: { session, chapterNumber: intent.chapterNumber } })
       else useStageStore.setState({ postProcessRequest: null })
-      void openChapter(intent.chapterNumber)
+      void openChapter(intent.chapterNumber, undefined, intent.postProcess ? 'finalized' : 'current')
     }
   }
 }

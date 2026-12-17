@@ -100,10 +100,20 @@ it('几次重读乱序返回：先发的旧结果后到，界面仍是最新一�
   expect(host!.textContent).toContain(SESSION_STALE)
 })
 
-it('点「去重试」过来却没有后处理记录：请求用完即清，以后不会突然滚动', async () => {
+it('从提示点「去重试」过来时没读到状态：后来读到了再滚过去', async () => {
+  onTestFinished(() => useWorkflowStore.setState({ history: [] }))
+  const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView')
+  onTestFinished(() => scrolled.mockRestore())
   await render(false)
+  await vi.waitFor(() => expect(backend.state.calls.some(call => call.channel === 'db:post-process-get-latest-run')).toBe(true))
   await act(async () => useStageStore.setState({ postProcessRequest: { session: SESSION, chapterNumber: 3 } }))
-  await vi.waitFor(() => expect(useStageStore.getState().postProcessRequest).toBeNull())
+  expect(scrolled).not.toHaveBeenCalled()
+
+  backend.state.postProcess = failedWith('PROJECT_SESSION_STALE')
+  await act(async () => useWorkflowStore.setState({ history: [{ id: '后来', status: 'completed' } as unknown as WorkflowRun] }))
+  await expect.element(page.getByText(SESSION_STALE)).toBeVisible()
+  expect(scrolled).toHaveBeenCalledOnce()
+  expect(useStageStore.getState().postProcessRequest).toBeNull()
 })
 
 it('从提示点「去重试」过来：滚到这一章的定稿后处理区；别的章的请求不理会', async () => {

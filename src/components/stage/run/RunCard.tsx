@@ -143,6 +143,7 @@ function RunConfirmation({ confirmation, primary, text }: { confirmation: Workfl
 function RunSteps({ run, live, text }: { run: WorkflowRun; live: boolean; text: LocalizedText }) {
   const reasoning = useWorkflowReasoningStore(s => live ? s.entries[run.id]?.text ?? '' : '')
   const [open, setOpen] = useState<Record<string, boolean>>({})
+  const gap = finalizationGap(run) !== null
   return (
     <ol className="run-steps" aria-label={text('步骤', 'Steps', 'ステップ')}>
       {run.steps.map((step, index) => {
@@ -152,7 +153,7 @@ function RunSteps({ run, live, text }: { run: WorkflowRun; live: boolean; text: 
           <RunStep
             key={step.id}
             step={step}
-            gap={finalizationGap(run) !== null}
+            gap={gap}
             runStatus={run.status}
             runLocale={run.uiLocale}
             live={live && step.status === 'running'}

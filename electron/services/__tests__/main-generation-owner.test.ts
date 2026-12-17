@@ -1537,13 +1537,20 @@ describe('S07 durable task budget diagnostics', () => {
     ['Azure error.code', { error: { message: 'The response was filtered', type: null, param: 'prompt', code: 'content_filter', status: 400 } }],
     ['Kimi error.type', { error: { message: 'The request was rejected because it was considered high risk', type: 'content_filter' } }],
     ['智谱 1301', { error: { code: '1301', message: '系统检测到输入或生成内容可能包含不安全或敏感内容，请您避免输入易产生敏感内容的提示语，感谢您的配合。' } }],
-  ])('HTTP 400 带能确证的拦截码（%s）时按内容拦截收场', async (_name, body) => {
+  ])('HTTP 400 带能确证的拦截码（%s）时，定稿后处理按内容拦截收场', async (_name, body) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(body), { status: 400, headers: { 'Content-Type': 'application/json' } })))
     const f = fixture()
     const run = f.owner.begin(f.begin)
-    const saved = await f.owner.execute({ handle: run.handle, invocationNonce: 'content-filtered', task })
+    const saved = await f.owner.execute({ handle: run.handle, invocationNonce: 'content-filtered', task: { ...task, purpose: 'finalized-character-state' } })
     expect(saved.outcome).toMatchObject({ status: 'incomplete', content: '', finishReason: 'content_filter' })
     expect(saved.outcome.receipt).not.toHaveProperty('failureCode')
+  })
+  it('写稿遇到同样的拦截码仍按请求失败记录，停下的批次才能接着写', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: { code: 'data_inspection_failed' } }), { status: 400, headers: { 'Content-Type': 'application/json' } })))
+    const f = fixture()
+    const run = f.owner.begin(f.begin)
+    const saved = await f.owner.execute({ handle: run.handle, invocationNonce: 'draft-blocked', task })
+    expect(saved.outcome).toMatchObject({ status: 'incomplete', finishReason: 'error', receipt: { failureCode: 'GENERATION_PROVIDER_FAILED' } })
   })
   it.each([
     ['没有公开说明的英文句子', { error: { message: 'Content Exists Risk', type: 'invalid_request_error', param: null, code: 'invalid_request_error' } }],

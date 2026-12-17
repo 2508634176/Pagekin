@@ -30,12 +30,13 @@ export default function PostProcessSteps({ chapterNumber, publication, busy, onR
   const { status, loading, steps } = usePostProcessStatus(getChapterFinalizeScope(chapterNumber), busy)
   const section = useRef<HTMLElement>(null)
   const requested = useStageStore(s => s.postProcessRequest?.chapterNumber === chapterNumber)
+  const hasRows = publication !== undefined || steps.length > 0
 
   useEffect(() => {
-    if (!requested || loading || !section.current) return
+    if (!requested || loading || !hasRows) return
     useStageStore.setState({ postProcessRequest: null })
-    section.current.scrollIntoView({ block: 'center' })
-  }, [requested, loading])
+    section.current!.scrollIntoView({ block: 'center' })
+  }, [requested, loading, hasRows])
 
   if (loading && !publication) return null
 
@@ -65,7 +66,7 @@ export default function PostProcessSteps({ chapterNumber, publication, busy, onR
       }
     }),
   ]
-  if (rows.length === 0) return null
+  if (!hasRows) return null
   const done = rows.filter(row => row.presentation === 'success').length
   const total = rows.filter(row => row.presentation !== 'retired').length
   const cardRetry = steps.some(row => row.presentation === 'failed' && plan.card.includes(row.key))
