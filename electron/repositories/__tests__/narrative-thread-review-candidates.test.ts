@@ -11,6 +11,7 @@ import { countDraftUnits } from '../../../src/shared/draft-units'
 import { createHumanConfirmedReviewSnapshot, serializeHumanConfirmedReviewSnapshot } from '../../../src/shared/human-confirmed-review'
 import { chapterThreadTasks, type NarrativeThreadPlanRecord } from '../../../src/shared/narrative-thread'
 import { buildReviewGenerationReport } from '../../../src/shared/review-generation-report'
+import { buildFrozenReviewReport } from '../../../src/shared/review-follow-up'
 import type { ExpectedDraftSource } from '../../../src/shared/ipc-channels'
 import { DraftRepository } from '../draft-repository'
 import { FinalizationRepository } from '../finalization-repository'
@@ -224,6 +225,26 @@ describe('审稿判定已回收的线索变成待确认候选', () => {
     finalize(draftId)
 
     expect(NarrativeThreadRepository.listReviewCandidates()).toEqual([])
+  })
+
+  it('合并后的复查是最新一次审稿时，按复查带回的逐项核对照样出候选（#1351）', () => {
+    const thread = plan()
+    const draftId = write(5, CHAPTER)
+    const body = savedReport(draftId, thread, 'resolved', [QUOTE])
+    saveReview(draftId, body)
+    const original = JSON.parse(body) as { goalReview: { items: never[] } }
+    const followUp = JSON.stringify(buildFrozenReviewReport({
+      source: source(draftId), writingLanguage: 'zh-CN', uiLocale: 'zh-CN', preflightFindings: [],
+      frozenGoals: withChapterThreadGoals(freezeChapterGoals(5, null), [
+        { planId: thread.id, title: thread.title, authorIntent: thread.authorIntent, schedule: { kind: 'due' } },
+      ], 'zh-CN'),
+      followUp: { version: 1, cycleId: 'cycle-follow-up', goals: original.goalReview.items, changes: [{ before: '雾没散。', after: '雾散之后，' }], asked: [], skipped: [] },
+    }, JSON.stringify({ previous: [], checks: [{ change: 1, facts: '雾', against: '', ok: true }], items: [], summary: '' }), { reportVersion: 3 }))
+    expect(JSON.parse(followUp)).toHaveProperty('followUp.cycleId', 'cycle-follow-up')
+    saveReview(draftId, followUp)
+    finalize(draftId)
+
+    expect(NarrativeThreadRepository.listReviewCandidates()).toEqual([expect.objectContaining({ draftId, type: 'resolved', evidence: QUOTE })])
   })
 
   it('作者确认过的审稿清单也能给出候选', () => {
