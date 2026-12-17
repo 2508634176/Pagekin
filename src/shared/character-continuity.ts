@@ -52,11 +52,13 @@ function adoptedFromChapter(node: ContinuityNode): number | undefined {
 }
 
 export function knownBeforeWriting(nodes: readonly ContinuityNode[], chapter: number): ContinuityNode[] {
+  const deferred = nodes.filter(node => (adoptedFromChapter(node) ?? chapter) < Math.min(chapter, node.effectiveChapter))
+  const overridden = (node: ContinuityNode) => deferred.some(adopted => adopted !== node && seriesKey(adopted) === seriesKey(node) && adopted.seq > node.seq
+    && node.effectiveChapter > adoptedFromChapter(adopted)! && node.effectiveChapter <= adopted.effectiveChapter)
   return nodes.flatMap(node => {
     const source = adoptedFromChapter(node)
-    if (source === undefined) return [node]
-    if (source >= chapter) return []
-    return node.effectiveChapter > chapter ? [{ ...node, effectiveChapter: source }] : [node]
+    if (source !== undefined && source >= chapter || overridden(node)) return []
+    return deferred.includes(node) ? [{ ...node, effectiveChapter: source! }] : [node]
   })
 }
 
