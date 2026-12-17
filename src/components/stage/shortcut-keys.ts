@@ -24,6 +24,11 @@ export function isComposing(event: { isComposing?: boolean; keyCode: number }): 
   return Boolean(event.isComposing) || event.keyCode === 229
 }
 
+export function isTextEntry(target: EventTarget | null): boolean {
+  if (target instanceof HTMLInputElement) return !['checkbox', 'radio', 'button', 'range'].includes(target.type)
+  return target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || (target instanceof HTMLElement && target.isContentEditable)
+}
+
 const MODAL_SELECTOR = '[role="dialog"]:not(.pi-popover), [role="alertdialog"]'
 
 export function isModalOpen(): boolean {

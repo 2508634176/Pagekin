@@ -21,7 +21,7 @@ const EMBEDDING_MODEL = Object.freeze({ ...FAKE_MODEL, id: 'x2-embedding', name:
 
 async function waitRunDone(page) {
   if (await runSheet.sheet(page).isVisible()) return runSheet.waitForRunDone(page)
-  await stage.root(page).locator('.stage-capsule:not([data-tone="ok"])').waitFor({ state: 'detached', timeout: 90_000 })
+  await stage.root(page).locator('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])').waitFor({ state: 'detached', timeout: 90_000 })
 }
 
 const partialOutline = () => renderPlotOutlineSynopsis(
@@ -477,7 +477,7 @@ export const X2_SCENARIOS = {
       assert.ok(Date.now() < deadline, `60 秒内没有发出合并后的复验（对话请求 ${fake.chats.map(chat => chat.kind).join('、')}）`)
       await page.waitForTimeout(250)
     }
-    await stage.root(page).locator('.stage-capsule:not([data-tone="ok"])').waitFor({ state: 'detached', timeout: 90_000 })
+    await stage.root(page).locator('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])').waitFor({ state: 'detached', timeout: 90_000 })
     await page.waitForTimeout(3000)
     const hint = await chapterView.hint(page).innerText()
     await chapterView.more(page, '审稿报告')

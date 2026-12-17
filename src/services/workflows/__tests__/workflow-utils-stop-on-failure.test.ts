@@ -264,6 +264,17 @@ describe('runPostProcessPipeline stopOnFailure', () => {
     await expect(failure).rejects.not.toThrow(/FINALIZATION_/u)
   })
 
+  it('内容被拦截时这一步不自动重做，批量停下的原因写明是拦截并给出换模型', async () => {
+    stubIpcInvoke()
+    const executor = vi.fn(async () => { throw new Error('FINALIZATION_GENERATION_CONTENT_FILTERED') })
+
+    await expect(runPostProcessPipeline('C:/novel', 'chapter_2_finalize', '第2章定稿', [
+      { key: 'character_cards', label: '角色状态更新', critical: false, executor },
+    ], { log: vi.fn(), setProgress: vi.fn(), appendText: vi.fn() }, { stopOnFailure: true, cancellation: { ...englishContext(), uiLocale: 'zh-CN', interfaceLocale: shown('zh-CN') }, projectSession }))
+      .rejects.toThrow('后处理步骤失败：角色状态更新 — 内容被模型服务拦截。请给「定稿后处理」换模型再重试。')
+    expect(executor).toHaveBeenCalledOnce()
+  })
+
   it('#702 the automatic retry log neither shows the code nor gives Retry advice that contradicts the retry under way', async () => {
     for (const code of ['FINALIZATION_GENERATION_INCOMPLETE', 'GENERATION_CONTEXT_LENGTH_EXCEEDED']) {
       stubIpcInvoke()

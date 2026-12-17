@@ -14,7 +14,7 @@ export async function runsStarted(page) {
       window.__i686Runs = { count: 0 }
       new MutationObserver(records => {
         for (const record of records) for (const node of record.addedNodes)
-          if (node instanceof Element && node.matches('.stage-capsule:not([data-tone="ok"])')) window.__i686Runs.count++
+          if (node instanceof Element && node.matches('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')) window.__i686Runs.count++
       }).observe(document.body, { childList: true, subtree: true })
     }
     return window.__i686Runs.count
@@ -23,7 +23,7 @@ export async function runsStarted(page) {
 
 export async function waitRunDone(page, before) {
   await page.waitForFunction(({ before, selector }) => window.__i686Runs.count > before && !document.querySelector(selector),
-    { before, selector: '.stage-capsule:not([data-tone="ok"])' }, { timeout: 90_000 })
+    { before, selector: '.stage-capsule:not([data-tone="ok"], [data-kind="gap"])' }, { timeout: 90_000 })
 }
 
 export async function recoveryListed(app, page) {

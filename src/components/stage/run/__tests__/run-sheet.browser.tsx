@@ -311,6 +311,45 @@ describe('运行侧页', () => {
     expect(host!.textContent).not.toMatch(/token/i)
   })
 
+  it('定稿后角色没更新：历史和展开后都不写成完成，说明原因，「去重试」收起侧页并去到这一章', async () => {
+    const finalized = run('4', 'completed', { title: '第 4 章 · 定稿', finalizeOutcome: { chapterNumber: 4, steps: {
+      kb_import: { storedLabel: '导入知识库', ok: true },
+      character_cards: { storedLabel: '角色状态更新', ok: false, error: 'FINALIZATION_GENERATION_CONTENT_FILTERED' } } } })
+    useWorkflowStore.setState({ history: [finalized] })
+    await render()
+    expect(host!.querySelector('.run-card-meta')!.textContent).toMatch(/角色没更新$/u)
+    expect(host!.textContent).not.toContain('已完成')
+    const notice = host!.querySelector('.pi-notice')!
+    expect(notice.getAttribute('data-tone')).toBe('warn')
+    expect(notice.querySelector('.pi-notice-title')!.textContent).toBe('第 4 章已定稿，角色没更新')
+    expect(notice.textContent).toContain('内容被模型服务拦截。请给「定稿后处理」换模型再重试。')
+    expect(host!.querySelectorAll('.run-step-icon[data-tone="ok"]')).toHaveLength(0)
+
+    await click('历史')
+    const row = button(/第 4 章 · 定稿/)!
+    expect(row.textContent).toContain('角色没更新')
+    expect(row.textContent).not.toContain('1/1')
+    expect(row.querySelector('.run-step-icon')!.getAttribute('data-tone')).toBe('warn')
+    await act(async () => row.click())
+    await click('去重试')
+    expect(useStageStore.getState().sheet).toBeNull()
+    expect(useStageStore.getState().postProcessRequest).toMatchObject({ chapterNumber: 4 })
+  })
+
+  it('定稿后没完成的步骤重试没用时，按钮写「去查看」；英文、日文界面用对应语言', async () => {
+    const finalized = run('4', 'completed', { title: '第 4 章 · 定稿', finalizeOutcome: { chapterNumber: 4, steps: {
+      chapter_notes: { storedLabel: '章节剧情要点', ok: false, error: 'GENERATION_CONTEXT_LENGTH_EXCEEDED' } } } })
+    useWorkflowStore.setState({ history: [finalized] })
+    await render()
+    expect(host!.querySelector('.pi-notice-title')!.textContent).toBe('第 4 章已定稿，有一步没完成')
+    expect(button('去查看')).toBeTruthy()
+    expect(button('去重试')).toBeFalsy()
+    await act(async () => useLocaleStore.setState({ locale: 'en-US', interfaceLocale: 'en-US' }))
+    expect(host!.querySelector('.pi-notice-title')!.textContent).toBe("Chapter 4 finalized, but 1 step didn't finish")
+    await act(async () => useLocaleStore.setState({ locale: copyLocale('ja-JP'), interfaceLocale: 'ja-JP' }))
+    expect(host!.querySelector('.pi-notice-title')!.textContent).toBe('第4章は定稿済みですが、1ステップが完了していません')
+  })
+
   it('大纲保存被来源检查拒绝：失败卡说明原因并只给「打开架构页」，不露错误码', async () => {
     const reason = '设定或模型改过，没保存。写好的在恢复稿，请从第 6 章重来。'
     const failure: Failure = { code: 'GENERATION_SOURCE_CHANGED', note: note(reason, 'The source changed before saving.', '保存前に元のデータが変更されました。'), recovery: 'restart-plot-outline' }

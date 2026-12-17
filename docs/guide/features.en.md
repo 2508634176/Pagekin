@@ -86,7 +86,8 @@ The single-chapter view takes a chapter from unwritten to final. After AI writes
 While writing, AI receives this chapter's blueprint, the related characters, the worldbuilding, summaries of earlier chapters, the full previous chapter, the threads this chapter should handle, and related passages found in the knowledge base, not a chat transcript of the whole book.
 
 - **Revise all annotations**: select text and choose "Add annotation". After you annotate several passages, select "Revise all (N)" to send them to the model together. Removed text shows in red and added text in green. You can edit, regenerate, or accept each change, or choose "Accept all". The chapter page keeps the annotation history.
-- **Keyboard writing**: Tab inserts two full-width spaces as a paragraph indent, and a whole chapter can be written with the keyboard alone. Ctrl/⌘+F searches the chapter.
+- **Keyboard writing**: Tab inserts two full-width spaces as a paragraph indent, and a whole chapter can be written with the keyboard alone.
+- **Find and replace**: on a chapter page, press Ctrl/⌘+F, or choose "Find and replace" from the "…" menu or the command palette (Ctrl/⌘+K). The find bar shows how many matches there are and which one you are on. After "Replace all" it shows how many were replaced, and Ctrl/⌘+Z undoes it. It covers the current chapter only. A finalized chapter can be searched but not changed until you choose "Reopen to edit".
 
 ![Chapter 4 after revising two annotations at once: removed text in red, added text in green, with Cancel and Accept all at the bottom right](../assets/readme/screens/en/annotate.webp)
 

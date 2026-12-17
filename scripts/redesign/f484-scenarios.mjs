@@ -98,7 +98,7 @@ export const F484_SCENARIOS = {
     for (const text of [zh, en]) assert.doesNotMatch(text, /Error invoking|FINALIZED_CHARACTER/u, '不显示原始错误码')
     assert.doesNotMatch(en, /\p{Script=Han}/u, '英文说明不带汉字')
     assert.deepEqual({ zhButtons, enButtons }, { zhButtons: 0, enButtons: 0 }, '两种语言下都不摆「重试」和「重试失败步骤」')
-    await page.waitForFunction(() => document.querySelectorAll('.stage-capsule').length === 0, null, { timeout: 90_000 })
+    await page.waitForFunction(() => document.querySelectorAll('.stage-capsule:not([data-kind="gap"])').length === 0, null, { timeout: 90_000 })
     return { zh, en, requests: fake.requests }
   } },
   'f484-deleted-source-roundtrip': { model: true, setup: seedStageSample, run: async context => {

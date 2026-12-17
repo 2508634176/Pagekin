@@ -16,6 +16,7 @@ import { authorError } from '../../i18n/app-errors'
 import { authorOwned, note } from '../../shared/failure'
 import type { Locale } from '../../i18n/types'
 import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
+import type { FinalizeOutcome } from '../../shared/finalization-gap'
 import { FINALIZE_POST_PROCESS_KEY } from './stage-notice'
 import { postProcessStepName } from '../../shared/run-step-names'
 import type { BlueprintBridge } from '../../shared/blueprint-bridge-fields'
@@ -379,7 +380,8 @@ export function createFinalizeWorkflow(
             chapterInfo,
             snapshot: params.snapshot,
           })
-          context.data[FINALIZE_POST_PROCESS_KEY] = await cmd.execute({ step, context, callbacks })
+          const { steps } = await cmd.execute({ step, context, callbacks })
+          context.data[FINALIZE_POST_PROCESS_KEY] = { chapterNumber: params.chapterNumber, steps } satisfies FinalizeOutcome
         },
       },
     ],
@@ -488,6 +490,7 @@ export function createRepairFinalizeWorkflow(
             status = await run(afterThisRun)
             stepKeys = [...new Set([...stepKeys, ...afterThisRun])]
           }
+          context.data[FINALIZE_POST_PROCESS_KEY] = { chapterNumber, steps: status.steps } satisfies FinalizeOutcome
 
           const { globalEventBus } = await import('../../shared/event-bus')
           globalEventBus.emit('REFRESH_RESOURCE', {

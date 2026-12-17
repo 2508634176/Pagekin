@@ -89,7 +89,7 @@ export const TOPBAR_ZOOM_SCENARIOS = {
     fake.gate.release()
     await runSheet.openFromPalette(page)
     await runSheet.anyCard(page).filter({ hasText: '等你确认' }).getByRole('button', { name: '按当前选择确认' }).click()
-    await page.waitForFunction(() => !document.querySelector('.stage-capsule:not([data-tone="ok"])'), null, { timeout: 120_000 })
+    await page.waitForFunction(() => !document.querySelector('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])'), null, { timeout: 120_000 })
     await page.keyboard.press('Escape')
     await stage.openChapter(page, 4)
     await stage.saveProse(page)

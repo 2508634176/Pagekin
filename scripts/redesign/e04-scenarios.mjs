@@ -191,7 +191,7 @@ export const E04_SCENARIOS = {
     fake.gate.hold()
     await page.getByRole('button', { name: /^Write chapter \d+$/ }).click()
     await untilGateHolds(fake.gate, 60_000)
-    const capsule = page.locator('.stage-capsule:not([data-tone="ok"])')
+    const capsule = page.locator('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')
     await capsule.waitFor({ state: 'visible', timeout: 30_000 })
     await page.setViewportSize({ width: 1024, height: 768 })
     await page.getByRole('button', { name: label, exact: true }).waitFor({ state: 'visible' })

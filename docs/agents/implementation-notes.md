@@ -61,7 +61,7 @@
 
 - 自定义样式都放进 `@layer`，否则无层样式会盖过 Tailwind 工具类。
 - CodeMirror 搜索面板的覆盖故意不进层，要压过它自带的样式。面板可能在 `.cm-panels-top`，也可能在 `.cm-panels-bottom`，两处一起写。面板容器自带上边框，要去掉。
-- `.cm-search br` 当作 flex 换行符用，查找与替换才分成两行。
+- 查找框是自建面板（`src/components/editor/FindPanel.tsx`），外层类名是 `cm-find`，`cm-search` 放在里层：CodeMirror 给 `.cm-panel.cm-search` 自带了样式，两个类在同一元素上就会被它盖住。
 - `source(none)`：Tailwind 只扫 `src` 里列出的源码，测试与组件故事里的类名不进产物。
 - `--font-sans` 只是兜底，`theme-store` 的 `applyUiFont` 会内联覆盖它。
 - `--radius-*`：Tailwind 的 `rounded-sm` 到 `rounded-2xl` 读这些变量，改值会影响全部旧组件。
@@ -330,6 +330,18 @@
 - 恢复卡分两种：能勾选续接的片段显示合稿会用的文字，和勾选后的结果一致；不能勾选的（写到一半断开、草稿保存后又改过）显示原文全文，因为那时没有运行卡片那一行，作者只能从这里找回先写的一遍。
 - 「已用重写后的文字」那一行和显示的文字同进同退：失败或取消时卡片留着最后显示的文字，那一行也留着。点停止后两者一起冻结（`workflow-store.ts`），迟到的快照都不收。断流在应用里是返回一份没写完的结果，不是抛错，单测要按这个形状写。没通过检查或取消过的，恢复卡给原文全文；保存失败但还能恢复的，恢复卡只给重写后的文字，存成后在运行侧页能点开原文。
 - 收据的 `replacedReplies` 是读取时从原文算出来的，不落库，只给运行卡片显示。
+
+### 内容被模型服务拦截（#1349）
+
+- 定稿后处理把流里的 `finish_reason` 和 HTTP 400 的拦截码归成同一个 `content_filter` 结束原因。写稿等其他生成遇到 400 拦截仍记 `GENERATION_PROVIDER_FAILED`：批量写稿靠这个码判断停下的批次能不能接着写，改了就接不上。
+- 400 只认服务商公开文档里写明的码，按 JSON 字段相等判断，不在正文里找关键词：Azure `error.code` 和 Kimi `error.type` 的 `content_filter`，阿里云百炼的 `data_inspection_failed` 与 `DataInspectionFailed`（这三个码也认没有 `error` 包裹的顶层 `code`），智谱的 `1301`。智谱的是数字码，别家可能撞号，所以还要求说明里有「敏感内容」。
+- DeepSeek 的 `Content Exists Risk`、硅基流动的拦截没有公开的码，维持原来的失败说明。查到文档再加。
+- 定稿后处理遇到拦截不自动重做：同一个模型再发一次只会再花一次钱。第二次进入时读的是上次的记录，所以拦截要从记录里原样报出来，否则会变成「没拿到结果」。
+
+### 定稿后没完成的步骤（#1349）
+
+- 判断只在 `src/shared/finalization-gap.ts` 的 `finalizationGap`。系统通知、完成提示、右上角和运行侧页都用它。
+- 结果记在 `WorkflowRun.finalizeOutcome`。同一章修复后处理之后，原来有缺口的那条历史也换成最新结果，免得一直挂着警告。
 
 ### 连接测试的失败说明（#1250 F1）
 

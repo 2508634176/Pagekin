@@ -28,7 +28,7 @@ export const PRH1_SCENARIOS = {
     const { app, page, fake, shoot } = context
     fake.replyReview(prompt => prompt.includes('【已确认纳入本次修稿的审稿项】') ? REVISED : null)
     await chapterView.open(page, 4)
-    const running = stage.root(page).locator('.stage-capsule:not([data-tone="ok"])')
+    const running = stage.root(page).locator('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')
     await chapterView.review(page)
     await running.waitFor({ state: 'detached', timeout: 90_000 })
     await chapterView.reviseButton(page).click()

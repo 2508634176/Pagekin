@@ -317,7 +317,7 @@ async function timeOnce(context, finalized, round, suffix = '') {
   return { open, blueprints, manuscript, finalChapter }
 }
 
-export const RUNNING = '.stage-capsule:not([data-tone="ok"])'
+export const RUNNING = '.stage-capsule:not([data-tone="ok"], [data-kind="gap"])'
 
 async function timeModelAction(context, label, click, done) {
   const { fake } = context

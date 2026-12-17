@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Check } from 'lucide-react'
+import { Check, TriangleAlert } from 'lucide-react'
+import { finalizationGap, finalizationGapLabel } from '../../shared/finalization-gap'
 import { sameProjectPathKey } from '../../shared/project-session-context'
 import { runStepName } from '../../shared/run-step-names'
 import { activeInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
@@ -61,6 +62,16 @@ export default function RunCapsule() {
   }
 
   if (runs.length === 0) {
+    const gap = lastEnded && finalizationGap(lastEnded)
+    if (gap) {
+      const label = finalizationGapLabel(gap, text)
+      return (
+        <button type="button" className="stage-capsule" data-kind="gap" data-tone="warn" title={label} aria-expanded={sheetOpen} onClick={() => toggle()}>
+          <TriangleAlert size={14} aria-hidden="true" />
+          <span className="stage-capsule-label">{label}</span>
+        </button>
+      )
+    }
     return doneUntil ? <DoneCapsule key={doneUntil} until={doneUntil} expanded={sheetOpen} onToggle={() => toggle()} /> : null
   }
 

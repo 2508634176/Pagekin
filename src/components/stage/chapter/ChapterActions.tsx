@@ -39,6 +39,7 @@ import SplitAction from '../write/SplitAction'
 import { useAnchoredLayer } from '../../ui/use-anchored-layer'
 import { useStageView } from '../use-stage-work'
 import { openDraftInChapterView, swapChapterTab } from './chapter-tab-routing'
+import { proseFindLabel } from './prose-find-label'
 import type { ChapterStage } from './chapter-lifecycle'
 import MergeView from './MergeView'
 import PostProcessSteps from './PostProcessSteps'
@@ -300,6 +301,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
     if (!useEditorStore.getState().tabs.some(candidate => candidate.id === tab.id)) navigate({ kind: 'chapter', chapterNumber })
   }
 
+  const proseFind = useStageStore(s => s.proseFind)
   const deleteLabel = reopening ? text('放弃修改…', 'Discard changes…', '変更を破棄…') : text('删除这一稿…', 'Delete this draft…', 'この原稿を削除…')
   const moreGroups: MenuGroupSpec[] = [
     { id: 'chapter', items: [
@@ -307,6 +309,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
       ...(editable && stage !== 'revised' && !(stage === 'reviewed' && nothingToRevise && !restored) ? [{ id: 'finalize', label: text('定稿…', 'Finalize…', '定稿…'), disabled: finalizeLocked, onSelect: askFinalize }] : []),
       ...(canRetitle ? [{ id: 'retitle', label: text('改章名…', 'Rename chapter…', '章タイトルを変更…'), disabled: retitleLocked, onSelect: () => openRetitle(false) }] : []),
       ...(review && !sheetOpen && !focus ? [{ id: 'report', label: text('审稿报告', 'Review report', 'レビューレポート'), onSelect: () => setSheet(true) }] : []),
+      ...(proseFind ? [{ id: 'find', label: proseFindLabel(proseFind, text), shortcut: commandLabel('f'), onSelect: proseFind.open }] : []),
       { id: 'history', label: text('版本历史', 'Version history', 'バージョン履歴'), onSelect: () => navigate({ kind: 'resource', page: 'history' }) },
       { id: 'copy', label: text('复制本章正文', 'Copy chapter text', 'この章の本文をコピー'), onSelect: copyBody },
     ] },

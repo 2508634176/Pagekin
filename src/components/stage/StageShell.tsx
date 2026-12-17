@@ -21,10 +21,12 @@ import { paletteItem, type PaletteItem } from './palette-filter'
 import StageSpine from './StageSpine'
 import StageTopBar from './StageTopBar'
 import StageWorkspace from './StageWorkspace'
+import { proseFindLabel } from './chapter/prose-find-label'
 import TrashDialog from './trash/TrashDialog'
 import { useChapterTrash } from './trash/use-chapter-trash'
 import { CHAPTER_PHASE_TEXT, CHAPTER_RUNNING_TEXT, RESOURCE_NAMES, STAGE_NAMES, stageTabName } from './stage-text'
 import { refreshStageWork, useLandingPage, useStageView, useStageWorkRefresh, type StageView } from './use-stage-work'
+import { commandLabel } from './shortcut-keys'
 import { useStageShortcuts } from './use-stage-shortcuts'
 
 const backToLibrary = () => leaveSettingsThen(() => useLayoutStore.getState().setSidebarView('home'))
@@ -81,6 +83,7 @@ export default function StageShell({ theme }: { theme: Theme }) {
 
   const settingsOpen = useLayoutStore(s => s.settingsOpen)
   const settingsSection = useLayoutStore(s => s.settingsSection)
+  const proseFind = useStageStore(s => s.proseFind)
   const toggleFocus = useCallback(() => useStageStore.setState(state => ({ focus: !state.focus, palette: null })), [])
 
   const workMenu = useMemo<MenuGroupSpec[]>(() => [
@@ -132,11 +135,14 @@ export default function StageShell({ theme }: { theme: Theme }) {
         paletteItem('action', { id: 'export', label: text('导出', 'Export', '書き出し'), run: () => useLayoutStore.getState().openExport() }),
         paletteItem('action', { id: 'backup', label: text('项目备份', 'Project backup', 'プロジェクトのバックアップ'), run: () => navigate({ kind: 'settings', section: 'backup' }) }),
       ] : []),
+      ...(proseFind && !library && !settingsOpen ? [paletteItem('action', {
+        id: 'find', label: proseFindLabel(proseFind, text), meta: commandLabel('f'), keywords: '查找 替换 搜索 find replace search 検索 置換', takesFocus: true, run: proseFind.open,
+      })] : []),
       ...(hasProject && !library ? [paletteItem('action', { id: 'focus', label: text('沉浸写作', 'Focus mode', '集中モード'), run: toggleFocus })] : []),
       paletteItem('action', { id: 'settings', label: text('设置', 'Settings', '設定'), run: () => navigate({ kind: 'settings', section: 'llm' }) }),
     ]
     return [...go, ...chapters, ...references, ...actions, ...(library ? books : [])]
-  }, [view.stages, view.chapters, hasProject, library, text, toggleFocus, recentProjects])
+  }, [view.stages, view.chapters, hasProject, library, text, toggleFocus, recentProjects, proseFind, settingsOpen])
 
   const settingsName = SETTINGS_PAGES.find(page => page.id === settingsSection)?.name
   const crumbs = settingsOpen && settingsName ? [text('设置', 'Settings', '設定'), text(...settingsName)] : crumbsFor(view, library, activeName, text)
