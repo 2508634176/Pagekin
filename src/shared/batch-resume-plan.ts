@@ -7,7 +7,7 @@ export type BatchResumePlan =
 
 export function planBatchResume({ models, stalled, currentChapterRun }: Pick<GenerationBatchHistory, 'models' | 'stalled' | 'currentChapterRun'>,
   configured: Record<GenerationBatchStage, string | null>): BatchResumePlan {
-  if (!stalled || stalled.stage === 'drafting' && currentChapterRun?.composed) return { kind: 'continue' }
+  if (!stalled || (stalled.stage === 'drafting' && currentChapterRun?.composed)) return { kind: 'continue' }
   const { stage } = stalled, configuredModelId = configured[stage]
   const switchUnless = (modelId: string): GenerationBatchModelSwitch | undefined =>
     configuredModelId && configuredModelId !== modelId ? { stage, modelId: configuredModelId } : undefined

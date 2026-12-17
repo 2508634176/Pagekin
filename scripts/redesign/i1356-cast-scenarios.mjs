@@ -2,11 +2,12 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 
 import { switchInterface } from './err914-scenarios.mjs'
-import { actions, assign, batches, buttonNames, CHANGE_FIRST, CONTINUE, PASSAGES, press, recovery, scenario, SWITCH, YI } from './i1356-scenarios.mjs'
-import { trackOpenedSession, uiSession } from './opened-session.mjs'
+import { actions, assign, batches, buttonNames, CHANGE_FIRST, CONTINUE, PASSAGES, press, recovery, restartToBatch, scenario, SWITCH, YI } from './i1356-scenarios.mjs'
+import { uiSession } from './opened-session.mjs'
 import * as chapterView from './pages/chapter-view.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
+import { appendSentence, finalizeReopened, reopen } from './reopen-scenarios.mjs'
 import { STAGE_SAMPLE } from './stage-sample.mjs'
 
 const PLACE = { 3: '灯塔下的石阶', 4: '反锁的档案室' }
@@ -15,7 +16,8 @@ const heroine = text => /"characterId": "([^"]+)",\s*"name": "林岚"/u.exec(tex
 
 function cast(text) {
   const chapter = chapterOf(text)
-  return JSON.stringify({ updates: [{ characterId: heroine(text), currentState: { location: PLACE[chapter], recentEvents: `第 ${chapter} 章的近况` },
+  const characterId = heroine(text)
+  return JSON.stringify({ updates: !characterId ? [] : [{ characterId, currentState: { location: PLACE[chapter], recentEvents: `第 ${chapter} 章的近况` },
     evidence: { text: `${PASSAGES[chapter - 3].split('。')[0]}。` } }], relations: [] })
 }
 
@@ -116,11 +118,7 @@ export const I1356_CAST_SCENARIOS = {
   'i1356-cast-restart': scenario({ kind: '角色', shape: 'stream', cast }, async (context, requests) => {
     await stoppedAfterChapter3(context, requests)
     await assign(context.page, 'finalization', YI.id)
-    await context.restart()
-    await trackOpenedSession(context.app)
-    await stage.openAfterRestart(context.page, STAGE_SAMPLE.name)
-    await runSheet.openFromPalette(context.page)
-    await actions(context.page).waitFor({ state: 'visible' })
+    await restartToBatch(context)
     assert.deepEqual(await buttonNames(context.page), [SWITCH])
     await press(context.page, SWITCH)
     await finished(context, requests)
@@ -177,6 +175,12 @@ export const I1356_CAST_SCENARIOS = {
     const left = (await post.innerText()).replace(/\s+/gu, ' ')
     assert.match(left, /3 \/ 4 完成.*角色状态更新 .*有角色被删了/u, '放行之后，第 3 章仍标着角色没更新和原因')
     await context.shoot('i1356-cast-removed-chapter3')
+    await reopen(context.page, 3)
+    await appendSentence(context.page, '潮声退远了。')
+    await finalizeReopened(context.page, 3)
+    const again = (await post.innerText()).replace(/\s+/gu, ' ')
+    assert.match(again, /6 \/ 6 完成/u, '批次写完后重新打开第 3 章定稿，角色也更新成')
+    await context.shoot('i1356-cast-removed-refinalized')
     return { 停下时的提示: stopped, 第二次的请求: second, 第3章后处理: left }
   }),
   'i1356-cast-en': inLanguage('en-US', 'Continue this batch', 'Go to retry'),

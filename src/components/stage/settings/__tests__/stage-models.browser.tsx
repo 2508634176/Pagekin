@@ -98,7 +98,7 @@ describe('分工模型设置页', () => {
 
   it('「写稿」只列实际按分工选模型的入口，不提写作助手', async () => {
     await mount()
-    expect(row('drafting').textContent).toContain('批量写作中途停下，在这里换了再继续，就改用这里的。')
+    expect(row('drafting').textContent).toContain('批量写作停在写稿时，在这里换了再继续，就改用这里的。')
     expect(row('drafting').textContent).not.toContain('助手')
     await act(async () => root?.unmount())
     host?.remove()

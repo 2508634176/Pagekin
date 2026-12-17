@@ -3,7 +3,6 @@ import { MAX_BATCH_CHAPTERS, MIN_BATCH_CHAPTERS, type GenerationBatchProgress } 
 import { hashAuthorText } from '../../shared/source-ref'
 import { parseResourceUri } from '../../shared/project-paths'
 import { workflowResourceKey, type WorkflowContext, type WorkflowDefinition, type WorkflowStep, type StepCallbacks } from '../../stores/workflow-store'
-import { TerminalProviderFailureError } from '../generation/generation-harness'
 import { ipc } from '../ipc-client'
 import { guardChapterWriting, guardStop } from '../workflow-guards'
 import type { ChapterInfo } from './chapter-workflow'
@@ -264,7 +263,7 @@ async function runOneBatchChapter(
     batchId: progress.batchId, selectedCandidateDrafts: selectedCandidates, ...run,
   }).execute({ step, context, callbacks })
   const draftContent = savedDraft?.content ?? await writeBatchDraft(progress, writeDraft).catch((error: unknown) => {
-    if (error instanceof TerminalProviderFailureError || errorCodeOf(error) !== 'ROOT_BUDGET_EXHAUSTED') throw error
+    if (errorCodeOf(error) !== 'ROOT_BUDGET_EXHAUSTED') throw error
     throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('这一批的额度用完了。请点「不再恢复」，重新开批。', 'This batch has reached its limit. Choose Dismiss, then start a new batch.', 'この一括執筆は上限に達しました。「復元を見送る」を選び、新しく開始してください。') })
   })
   if (saved) {
