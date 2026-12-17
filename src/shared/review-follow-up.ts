@@ -168,7 +168,7 @@ function judgedGoal(goal: ChapterGoalReviewItem, judged: Judged, locator: QuoteL
     return { id: goal.id, text: goal.text, status: 'completed', evidence: isChapterAvoidGoalId(goal.id) ? [] : [judged.quote!],
       description: `${threadOutcome ? threadOutcomeLabel(threadOutcome, language) : ''}${description}`, ...(threadOutcome ? { threadOutcome } : {}) }
   }
-  if (judged.verdict === 'unsure') return unjudged
+  if (judged.verdict === 'unsure') return judged.answer?.status === 'unsure' ? { ...unjudged, description } : unjudged
   if (thread) return { ...unjudged, description: `${threadOutcomeLabel('unaddressed', language)}${description}`, threadOutcome: 'unaddressed' }
   const evidence = judged.quote ? [judged.quote] : goal.status === 'unmet' ? located(goal, locator) : []
   return { ...unjudged, description, ...(evidence.length && goal.status !== 'unknown' ? { status: 'unmet' as const, evidence } : {}) }
@@ -198,7 +198,10 @@ export function buildFollowUpReport(input: {
     const previous = followUp.goals.find(candidate => candidate.id === goal.id)
     if (!previous) return unjudgedChapterGoal(goal, writingLanguage)
     const answer = judged.find(({ ask }) => ask.goalId === goal.id)
-    if (!answer) return { ...previous, evidence: located(previous, locator) }
+    if (!answer) {
+      incomplete ||= !isChapterThreadGoalId(goal.id) && previous.description === unjudgedChapterGoal(goal, writingLanguage).description
+      return { ...previous, evidence: located(previous, locator) }
+    }
     const next = judgedGoal(previous, answer, locator, writingLanguage)
     incomplete ||= leftUnjudged(previous, answer, next)
     return next

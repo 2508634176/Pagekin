@@ -620,6 +620,25 @@ describe('合并后的复查（#1351）', () => {
     expect(() => prepareFollowUp(restored.owner, cycleId, revised)).toThrow('GENERATION_REVIEW_RESTORED_HISTORY')
   })
 
+  it('本章没配目标、上次全部通过，复查没有要核对的意见也没发现问题：照样存得下，导出再恢复仍验得过', async () => {
+    const { owner, db } = ownerFor(projectRoot, 'epoch-1')
+    outputs = [JSON.stringify({ summary: '都好。', items: [{ category: '表达', severity: 'pass', description: '没有问题。' }], goalReviews: [] }), revised]
+    seedChapter(db)
+    db.exec("UPDATE blueprints SET key_events=''")
+    await reviewAndConfirm(owner, db)
+    const confirmed = await confirmReport(db, savedReview(db, 1), item => item.severity === 'unknown')
+    expect(confirmed.snapshot.items.map(item => [item.severity, item.decision])).toEqual([['pass', 'ignore'], ['unknown', 'apply']])
+    const revision = await reviseFromConfirmation(owner, confirmed)
+    merge(db, revision.id, source, revised)
+    const followUp = await runFollowUp(owner, latestCycle(db), revised, reply([]))
+    expect(followUp.prepared.context.followUp).toMatchObject({ asked: [], skipped: [], goals: [] })
+    const saved = owner.commitReview(followUp.commit)
+    expect(JSON.parse(saved.content).items).toEqual([expect.objectContaining({ description: '本章未配置可核对的关键事件，未完成目标验收。' })])
+    const restored = ownerFor(await exportAndRestore(), 'epoch-restored')
+    expect(ReviewRepository.getFull(saved.id, restored.db)!.content).toBe(saved.content)
+    expect(inspectM03ReviewCycles(restored.db)).toEqual({ structureOk: true, unprovable: [] })
+  })
+
   it('跑完没来得及保存，重开后能接着存；正文或上一轮确认清单变了就报来源已变，不落库', async () => {
     const original = ownerFor(projectRoot, 'epoch-1'), cycleId = await mergedBook(original.owner, original.db)
     const pending = await runFollowUp(original.owner, cycleId, revised, fixedReply)
@@ -674,13 +693,14 @@ describe('合并后的复查（#1351）', () => {
     expect(rows()).toEqual(before)
   })
 
-  it('证明里的复查范围被改过：这条循环验不过', async () => {
+  it.each([['问过的意见改了级别', { asked: [{ item: 0, kind: 'applied', category: '本章目标', severity: 'warning', description: '门闩', goalId: 'ch1:keyEvents:1' }] }],
+    ['多出不认识的字段', { extra: 1 }]])('证明里的复查范围被改过（%s）：这条循环验不过', async (_name, patch) => {
     const { owner, db } = ownerFor(projectRoot, 'epoch-1'), cycleId = await mergedBook(owner, db)
     const { commit } = await runFollowUp(owner, cycleId, revised, fixedReply)
     owner.commitReview(commit)
     const binding = JSON.parse(db.prepare('SELECT binding_json FROM generation_runs WHERE run_id=?').pluck().get(commit.handle.runId) as string)
     const context = binding.sourceManifest.reviewRevisionContext
-    context.followUp.asked[0].severity = 'warning'
+    Object.assign(context.followUp, patch)
     const text = JSON.stringify(context)
     Object.assign(binding.sourceManifest, { reviewRevisionContextHash: textHash(text), authorInputs: [{ id: 'review-revision-context', text }] })
     db.prepare('UPDATE generation_runs SET binding_json=? WHERE run_id=?').run(JSON.stringify(binding), commit.handle.runId)

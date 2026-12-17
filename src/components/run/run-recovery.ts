@@ -406,6 +406,8 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
   const digest = (item: RecoveryText) => followUp ? followUpDigest(item.text, recovery.context, locale) : recheck ? recheckDigest(recheckItems(item, recovery, recheck, locale), locale) : reviewDigest(item.text, locale)
   const shown = (item: RecoveryText): ReviewText => ({ ...item, display: review ? digest(item) : item.text })
   const requestsReview = review && !recovery.saved && !canCommitRecoveredReview(recovery)
+  const exhausted = requestsReview && recovery.attemptedPurposes.filter(purpose => purpose === 'review-chapter-rebuild').length >= 2
+  const canResume = reviewCanResume(view, recovery) && !exhausted
   const current = recovery.sourceStatus === 'current'
   const live = view.status !== 'cancelled'
   const notes = [
@@ -414,9 +416,9 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
       : t('来源已变化；候选仍可复制，不能直接保存。', 'Sources changed; copy the candidate to preserve it. Direct saving is unavailable.')),
     current && !recovery.saved && !recovery.canResume && !review
       && t('候选未通过保存校验；可复制保留，请从原稿重新发起任务。', 'The candidate failed save validation. Copy it if needed, then start a new action from the source draft.'),
-    current && live && !recovery.saved && !recovery.canResume && review
+    current && live && !recovery.saved && (!recovery.canResume || exhausted) && review
       && t('当前任务的审稿请求次数已用尽。原稿保留，可从原稿发起新的审稿任务。', 'This task has used all review attempts. The source draft is preserved. Start a new review task from the source draft.'),
-    requestsReview && reviewCanResume(view, recovery)
+    requestsReview && canResume
       && (followUp ? t('尚无完整复查结果。重新复查会重新调用模型；原稿保留。', 'No complete follow-up result is available. Trying again sends a new model request; the source draft is preserved.')
         : t('尚无完整审稿报告。重新审稿会重新调用模型；原稿保留。', 'No complete review report is available. Reviewing again sends a new model request; the source draft is preserved.')),
   ].filter((note): note is string => Boolean(note))
@@ -436,7 +438,7 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
     tails,
     actionLabel: recovery.saved ? t('打开已保存结果', 'Open saved result')
       : requestsReview ? followUp ? t('重新复查', 'Check again') : t('重新审稿', 'Review again') : t('恢复此审修任务', 'Recover this review or revision'),
-    canAct: Boolean(recovery.saved) || reviewCanResume(view, recovery),
+    canAct: Boolean(recovery.saved) || canResume,
     saved: Boolean(recovery.saved),
     labels: { copy: t('复制', 'Copy'), copyTail: t('复制未保存文字', 'Copy unsaved text') },
     view,

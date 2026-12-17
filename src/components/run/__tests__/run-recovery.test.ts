@@ -277,6 +277,17 @@ describe('审稿候选的片段', () => {
     expect(entry.actionLabel).toBe('重新复查')
   })
 
+  it.each([['复查', FOLLOW_UP, FOLLOW_UP_REPLY], ['审稿', {}, REPORT]] as const)('%s重来两次都没拿到能用的结果：按钮不可点，说次数用完，候选照样能复制', (_name, context, good) => {
+    const used = (times: number) => ({ ...context, attemptedPurposes: ['review-chapter', ...Array(times).fill('review-chapter-rebuild')] })
+    const broken = output('{"summary": 没写完'), exhausted = review(used(2), broken)
+    expect(exhausted.canAct).toBe(false)
+    expect(exhausted.notes).toEqual(['当前任务的审稿请求次数已用尽。原稿保留，可从原稿发起新的审稿任务。'])
+    expect(exhausted.artifacts[0].text).toBe('{"summary": 没写完')
+    expect(review(used(1), broken)).toMatchObject({ canAct: true, notes: [expect.stringContaining('重新调用模型')] })
+    expect(review({ ...used(2), latestArtifact: { artifactId: '报告', text: good }, latestArtifactFinishReason: 'stop' }, output(good)))
+      .toMatchObject({ canAct: true, actionLabel: '恢复此审修任务', notes: [] })
+  })
+
   it('英文界面的复核摘要用英文写条数与状态；第 1 版旧复核在新版本里也按待核实保存，摘要同样写待核实', () => {
     const [item] = review(recheck(1), { ...output(RECHECK), locale: 'en-US' }).artifacts
     const lines = item.display.split('\n')
