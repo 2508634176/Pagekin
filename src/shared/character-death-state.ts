@@ -28,6 +28,6 @@ const DYING = /[死亡逝]|去世|离世|牺牲|遇害|阵亡|气绝|\b(?:dead|d
 
 export function isAliveState(value: string, ownName = ''): boolean {
   const own = withoutOwnName(value, ownName)
-  if (DYING.test(own.replaceAll('假死', ''))) return false
+  if (DYING.test(own.replaceAll('假死', '').replace(/(?:险些|差点|差一点|几乎)[^，。；、,;.!！：:\n]*|牺牲了?[左右]?[手臂腿脚眼耳指]/gu, ''))) return false
   return own.split(CLAUSE_BREAK).some(clause => ALIVE_CLAUSE.test(clause.trim()) && !DENIED.test(clause))
 }
