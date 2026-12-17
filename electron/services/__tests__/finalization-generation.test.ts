@@ -54,9 +54,10 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], option
   const dispatchSpy = vi.fn<GenerationRunServiceDependencies['dispatch']>(dispatch ?? (async (_request, options) => {
     options.onVisible({ kind: 'delta', text: response() }); return { finishReason: 'stop', usage: null }
   }))
+  let promptNote = ''
   const deps = { db, projectStorageRoot: root, globalDataRoot: root, readBuiltinPrompt: (key: string) => JSON.stringify(options.builtinPrompts
     ? getBuiltinPromptTemplate(key, options.writingLanguage ?? 'zh-CN')
-    : {key,systemRole:'合成定稿编辑',content:'正文：{{chapter_content}} 角色：{{existing_cards_json}}'}) }
+    : {key,systemRole:'合成定稿编辑',content:`正文：{{chapter_content}} 角色：{{existing_cards_json}}${promptNote}`}) }
   const removedModels = new Set<string>()
   let modelSettingsReadable = true
   const byId = (id: string): ModelProfile | null => {
@@ -89,7 +90,7 @@ function fixture(dispatch?: GenerationRunServiceDependencies['dispatch'], option
     const receipt = await owner.execute({ handle: view.handle, invocationNonce: 'extract-1', task })
     return { handle: view.handle, artifact: artifactOf(receipt), contextId: prepared.contextId }
   }
-  return { owner, get db(){return db}, reopen, selection, prepared, characterId, dispatch: dispatchSpy, response, run, task, artifactOf, removeModel: (id: string) => { removedModels.add(id) }, restoreModel: (id: string) => { removedModels.delete(id) }, setModelSettingsReadable: (readable: boolean) => { modelSettingsReadable = readable }, invalidate: () => { current = false } }
+  return { owner, get db(){return db}, reopen, selection, prepared, characterId, dispatch: dispatchSpy, response, run, task, artifactOf, changePrompt: (note: string) => { promptNote = note }, removeModel: (id: string) => { removedModels.add(id) }, restoreModel: (id: string) => { removedModels.delete(id) }, setModelSettingsReadable: (readable: boolean) => { modelSettingsReadable = readable }, invalidate: () => { current = false } }
 }
 
 it('准备fixture：实际outbox和冻结角色来源，不调用模型',()=>{
@@ -1038,6 +1039,27 @@ it('#1367 升级后提示词变了：作者重试没写入的角色状态，按�
  const receipt = await f.owner.executeFinalizationGeneration({ handle: retry.view.handle })
  expect(JSON.stringify(f.dispatch.mock.calls.at(-1)![0])).toContain(JSON.stringify(current).slice(1, -1))
  expect(f.owner.commitFinalizationGeneration({ handle: retry.view.handle, artifact: f.artifactOf(receipt) })).toMatchObject({ success: true, applied: 1 })
+})
+
+it.each(['character_cards', 'chapter_notes'] as const)('#1367 模板改过后作者重试没写入的结果，按现在的模板另开运行并提交：%s', async stepKey => {
+ const f = await generated(stepKey)
+ f.changePrompt(' 新版要求')
+ expect(f.owner.beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic' })).toMatchObject({ sourceStatus: 'conflict', view: { handle: f.commitRequest.handle } })
+ const retry = f.owner.beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic', retryRunId: f.commitRequest.handle.runId })
+ expect(retry.sourceStatus).toBe('current')
+ expect(retry.view.handle.runId).not.toBe(f.commitRequest.handle.runId)
+ const receipt = await f.owner.executeFinalizationGeneration({ handle: retry.view.handle })
+ expect(lastUserMessage(f.dispatch.mock.calls.at(-1)![0])).toContain('新版要求')
+ expect(f.owner.commitFinalizationGeneration({ handle: retry.view.handle, artifact: f.artifactOf(receipt) })).toMatchObject({ success: true })
+})
+
+it.each(['模板没变', '只换了模型', '换了写作语言', '定稿角色已删除'] as const)('#1367 %s时作者重试有结果的运行：沿用原运行，不另发请求', async kind => {
+ const f = await generated('character_cards')
+ if (kind === '换了写作语言') { f.changePrompt(' English'); f.db.exec("UPDATE project_core SET writing_language='en-US'") }
+ if (kind === '定稿角色已删除') { f.changePrompt(' 新版要求'); f.db.exec('UPDATE characters SET retired=1') }
+ const retry = f.owner.beginFinalizationGeneration({ slot: f.slot, modelId: kind === '只换了模型' ? 'synthetic-b' : 'synthetic', retryRunId: f.commitRequest.handle.runId })
+ expect(retry.view.handle).toEqual(f.commitRequest.handle)
+ expect(f.dispatch).toHaveBeenCalledTimes(1)
 })
 
 it('#552 retryRunId 不是当前运行时按普通恢复处理，不另开运行', async () => {
