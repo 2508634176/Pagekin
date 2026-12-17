@@ -88,7 +88,7 @@ export function decideDerivedPatch(current: CharacterFieldSnapshot, patch: Deriv
   if (current.revision !== patch.baseFieldRevision || current.valueHash !== patch.baseValueHash
     || !sameProvenance(current.provenance, patch.baseProvenance)) return 'field-conflict'
   if (effective === undefined) return current.provenance.kind !== 'derived' && current.value !== '' ? 'proposal-required' : 'apply-derived'
-  return order.chapterNumber > Math.max(effective, enteredAfter, laterChapter ? previous.chapterNumber : 0) ? 'apply-derived' : 'proposal-required'
+  return !laterChapter && order.chapterNumber > Math.max(effective, enteredAfter) ? 'apply-derived' : 'proposal-required'
 }
 export function rejectedCharacterProposalKey(patch: DerivedCharacterPatch): string {
   return JSON.stringify([patch.projectId, patch.characterId, patch.field, patch.source.contentHash, patch.valueHash])

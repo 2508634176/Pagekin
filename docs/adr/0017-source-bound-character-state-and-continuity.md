@@ -153,7 +153,7 @@
 
 ### `src/components/editor/character-state-fields.ts`
 
-- `stateFieldView`：当前状态档案的一个字段：定稿派生、但已不在当前派生集合里的值是历史记录，编辑框留空，原值只作参考显示。
+- `stateFieldView`：当前状态档案的一个字段：定稿派生、但已不在当前派生集合里的值是历史记录。时间线上还有算数的那条就显示那条；没有才把编辑框留空，原值只作参考显示。
 - `rosterStateChanged`：口径与保存时判定要写节点的字段相同。
 - `authorStateEdit`：作者手改一个状态字段：记为作者输入，章节号沿用最后更新的那一章。
 
