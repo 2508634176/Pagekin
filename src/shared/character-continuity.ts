@@ -45,20 +45,32 @@ export function firstVisibleChapter(node: ContinuityNode): number {
   return authorDecided(node.provenance) ? node.effectiveChapter : node.effectiveChapter + 1
 }
 
-function adoptedFromChapter(node: ContinuityNode): number | undefined {
-  const { provenance } = node
-  if (provenance.kind === 'adopted') return provenance.source?.chapterNumber
-  return node.aspect === 'relation' && provenance.kind === 'author' && provenance.operationId.startsWith(ADOPT_RELATION_OPERATION) ? node.effectiveChapter : undefined
+function adoptedRelationOperation({ aspect, provenance }: ContinuityNode): string | undefined {
+  return aspect === 'relation' && provenance.kind === 'author' && provenance.operationId.startsWith(ADOPT_RELATION_OPERATION) ? provenance.operationId : undefined
+}
+
+function adoptedFromChapters(nodes: readonly ContinuityNode[]): Map<ContinuityNode, number> {
+  const operations = new Map<string, number>()
+  for (const node of nodes) {
+    const operation = adoptedRelationOperation(node)
+    if (operation) operations.set(operation, Math.min(operations.get(operation) ?? node.effectiveChapter, node.effectiveChapter))
+  }
+  return new Map(nodes.flatMap((node): [ContinuityNode, number][] => {
+    const operation = adoptedRelationOperation(node)
+    if (operation) return [[node, operations.get(operation)!]]
+    return node.provenance.kind === 'adopted' && node.provenance.source ? [[node, node.provenance.source.chapterNumber]] : []
+  }))
 }
 
 export function knownBeforeWriting(nodes: readonly ContinuityNode[], chapter: number): ContinuityNode[] {
-  const deferred = nodes.filter(node => (adoptedFromChapter(node) ?? chapter) < Math.min(chapter, node.effectiveChapter))
-  const overridden = (node: ContinuityNode) => deferred.some(adopted => adopted !== node && seriesKey(adopted) === seriesKey(node) && adopted.seq > node.seq
-    && node.effectiveChapter > adoptedFromChapter(adopted)! && node.effectiveChapter <= adopted.effectiveChapter)
+  const sources = adoptedFromChapters(nodes)
+  const deferred = new Map([...sources].filter(([node, source]) => source < Math.min(chapter, node.effectiveChapter)))
+  const overridden = (node: ContinuityNode) => [...deferred].some(([adopted, source]) => adopted !== node && seriesKey(adopted) === seriesKey(node)
+    && adopted.seq > node.seq && node.effectiveChapter > source && node.effectiveChapter <= adopted.effectiveChapter)
   return nodes.flatMap(node => {
-    const source = adoptedFromChapter(node)
+    const source = sources.get(node)
     if (source !== undefined && source >= chapter || overridden(node)) return []
-    return deferred.includes(node) ? [{ ...node, effectiveChapter: source! }] : [node]
+    return source !== undefined && deferred.has(node) ? [{ ...node, effectiveChapter: source }] : [node]
   })
 }
 
