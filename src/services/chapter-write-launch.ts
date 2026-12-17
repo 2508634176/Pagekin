@@ -159,12 +159,8 @@ export async function launchChapterWrite({
     return { kind: 'blocked', message: failureText(currentInterfaceLocale(), { note: guard.note ?? note('前置条件未满足', 'Prerequisites are not met.', '執筆を開始する条件が揃っていません。') }) }
   }
 
+  let evidenceUnread = false
   if (!ignoreFindingsOnce) {
-    const logUnread = () => addLog('info', text(
-      '一致性证据暂时不可用；本次创作仍会继续。',
-      'Continuity evidence is temporarily unavailable; writing will continue.',
-      '整合性の確認に必要な情報を取得できませんでした。執筆を続けます。',
-    ))
     try {
       const persisted = await ipc.invokeWithProjectSession(session, 'db:blueprint-get', targetChapter, projectPath)
       const preflight = await readConsistencyPreflight(session, [{
@@ -180,11 +176,11 @@ export async function launchChapterWrite({
         ...filledBlueprintBridge(persisted ?? {}),
       }])
       if (gone()) return { kind: 'stale' }
-      if (preflight.statesUnread) logUnread()
       if (preflight.findings.length > 0) return { kind: 'preflight', preflight }
+      evidenceUnread = preflight.statesUnread === true
     } catch {
       if (gone()) return { kind: 'stale' }
-      logUnread()
+      evidenceUnread = true
     }
   }
 
@@ -205,6 +201,11 @@ export async function launchChapterWrite({
   if (resourceConflict) {
     return { kind: 'blocked', message: workflowResourceConflictMessage(locale, resourceConflict.title) }
   }
+  if (evidenceUnread) addLog('info', text(
+    '一致性证据暂时不可用；本次创作仍会继续。',
+    'Continuity evidence is temporarily unavailable; writing will continue.',
+    '整合性の確認に必要な情報を取得できませんでした。執筆を続けます。',
+  ))
   void useWorkflowStore.getState().startWorkflow(workflow, false)
   return { kind: 'started' }
 }

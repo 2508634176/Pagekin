@@ -1,5 +1,5 @@
 import { STATE_LABELS, withTimelessBaselineRelations } from './character-timeline-prompt'
-import { latestNodesBefore, type CharacterRelationPair, type CharacterStateNode, type ContinuityNode } from './character-continuity'
+import { latestNodesBefore, pairKey, withoutOutcomesAdoptedFrom, type CharacterRelationPair, type CharacterStateNode, type ContinuityNode, type LatestContinuityNodes } from './character-continuity'
 import type { CharacterStateTextField } from './character-roster'
 import { plotOutlineEntriesText } from './plot-outline-contract'
 import { writingLanguageText, type WritingLanguage } from './writing-language'
@@ -11,7 +11,7 @@ const MAX_CHARACTERS = 20
 const MAX_RELATIONS_PER_CHARACTER = 5
 const MAX_VALUE_CHARS = 80
 
-export interface BlueprintCharacterStatesSegment { fromChapter: number; lines: string[]; omitted: number }
+export interface BlueprintCharacterStatesSegment { fromChapter: number; lines: string[]; omitted: number; removed?: string[] }
 
 const isAuthored = ({ provenance }: ContinuityNode) => provenance.kind === 'author' || provenance.kind === 'adopted' || provenance.kind === 'legacy'
 const hasKnownSource = (node: CharacterStateNode) => node.provenance.kind !== 'legacy' || node.provenance.authorChapter !== undefined
@@ -23,10 +23,12 @@ function clipped(text: string): string {
 
 const undecided = ({ lines, conflict }: CharacterRelationPair) => conflict && lines.filter(isAuthored).length !== 1
 
+const aspectLabel = (node: ContinuityNode): readonly [string, string] => node.aspect === 'relation'
+  ? [`与${node.targetName}的关系`, `relationship with ${node.targetName}`] : STATE_LABELS[node.aspect]
+
 function entryText(node: ContinuityNode, language: WritingLanguage, conflict = false): string {
   const say = (zhCN: string, enUS: string) => writingLanguageText(language, zhCN, enUS)
-  const [zhAspect, enAspect] = node.aspect === 'relation'
-    ? [`与${node.targetName}的关系`, `relationship with ${node.targetName}`] : STATE_LABELS[node.aspect]
+  const [zhAspect, enAspect] = aspectLabel(node)
   const chapter = node.provenance.kind === 'legacy' ? node.provenance.authorChapter ?? 0 : node.effectiveChapter
   const authorSource = chapter > 0 ? say(`作者设定，第${chapter}章起`, `author-set, from chapter ${chapter}`) : say('作者设定', 'author-set')
   const source = isAuthored(node) ? authorSource : say(`第${chapter}章定稿`, `finalized chapter ${chapter}`)
@@ -49,8 +51,20 @@ function keptRelationPairs(pairs: readonly CharacterRelationPair[]): CharacterRe
   })
 }
 
-function characterStatesAt(nodes: readonly ContinuityNode[], chapter: number, outline: string, language: WritingLanguage): BlueprintCharacterStatesSegment | null {
-  const { states, relations } = latestNodesBefore(withTimelessBaselineRelations(nodes), chapter)
+const nodesAtStartOf = (nodes: readonly ContinuityNode[], chapter: number) =>
+  latestNodesBefore(withTimelessBaselineRelations(withoutOutcomesAdoptedFrom(nodes, chapter)), chapter)
+
+function removedItems(before: LatestContinuityNodes, now: LatestContinuityNodes, language: WritingLanguage): string[] {
+  const stateKey = (node: CharacterStateNode) => JSON.stringify([node.subjectId, node.aspect])
+  const keptStates = new Set(now.states.map(stateKey)), keptPairs = new Set(now.relations.map(pair => pairKey(pair.lines[0]!)))
+  const removed = [
+    ...before.states.filter(node => FIELDS.includes(node.aspect) && hasKnownSource(node) && !keptStates.has(stateKey(node))),
+    ...before.relations.map(pair => pair.lines[0]!).filter(line => !keptPairs.has(pairKey(line))),
+  ]
+  return removed.map(node => `- ${node.subjectName}${writingLanguageText(language, '：', ': ')}${writingLanguageText(language, ...aspectLabel(node))}`)
+}
+
+function characterStatesAt({ states, relations }: LatestContinuityNodes, chapter: number, outline: string, language: WritingLanguage): BlueprintCharacterStatesSegment {
   const characters = new Map<string, { name: string; latest: number; entries: string[] }>()
   const add = (node: ContinuityNode, text: string) => {
     const character = characters.get(node.subjectId) ?? { name: node.subjectName, latest: 0, entries: [] }
@@ -62,7 +76,6 @@ function characterStatesAt(nodes: readonly ContinuityNode[], chapter: number, ou
   const lines = keptRelationPairs(relations).flatMap(pair => pair.lines.map(node => ({ node, conflict: undecided(pair) })))
     .sort((left, right) => right.node.effectiveChapter - left.node.effectiveChapter)
   for (const { node, conflict } of lines) add(node, entryText(node, language, conflict))
-  if (!characters.size) return null
   const planned = (name: string) => outline.includes(name) ? 1 : 0
   const ordered = [...characters.values()].sort((left, right) => planned(right.name) - planned(left.name) || right.latest - left.latest || (left.name < right.name ? -1 : 1))
   return {
@@ -95,8 +108,10 @@ export function blueprintCharacterStates(input: {
   if (input.firstFinalizedChapter === null) return segments
   for (let chapter = Math.max(input.startChapter, input.firstFinalizedChapter + 1); chapter <= input.endChapter; chapter += 1) {
     const outline = plotOutlineEntriesText(input.outline, chapter, Math.min(input.endChapter, chapter + input.batchChapters - 1))
-    const segment = characterStatesAt(input.nodes, chapter, outline, input.language)
-    if (segment) segments.push(segment)
+    const now = nodesAtStartOf(input.nodes, chapter)
+    const segment = characterStatesAt(now, chapter, outline, input.language)
+    const removed = removedItems(nodesAtStartOf(input.nodes, chapter - 1), now, input.language)
+    if (segment.lines.length || removed.length) segments.push({ ...segment, ...(removed.length ? { removed } : {}) })
   }
   return segments
 }
@@ -106,21 +121,29 @@ export function readBlueprintCharacterStates(frozen: string | undefined): Bluepr
 }
 
 export function blueprintCharacterStatesFor(segments: readonly BlueprintCharacterStatesSegment[], chapters: readonly number[], language: WritingLanguage): string {
-  const [first, ...later] = segments.filter(segment => chapters.includes(segment.fromChapter))
-  if (!first) return ''
   const say = (zhCN: string, enUS: string) => writingLanguageText(language, zhCN, enUS)
-  const parts = [statesText(first, language)]
-  if (first.fromChapter > chapters[0]!) {
-    parts.push(say(`以上状态从第${first.fromChapter}章起才成立，更早的章里还没有发生。`, `The states above hold only from chapter ${first.fromChapter}; they have not happened yet in earlier chapters.`))
-  }
-  let known = first.lines
-  for (const { fromChapter, lines } of later) {
-    const changed = lines.filter(line => !known.includes(line))
-    known = lines
-    if (changed.length) parts.push([
-      say(`【第${fromChapter}章开始之前又有变化】\n下列人物改用这里的状态，只用于第${fromChapter}章及以后，更早的章里还没有发生。`,
-        `[Changes before chapter ${fromChapter} begins]\nFor these characters use the states here instead, only from chapter ${fromChapter} on; they have not happened yet in earlier chapters.`),
-      ...changed].join('\n'))
+  const parts: string[] = []
+  let known: string[] | undefined
+  for (const segment of segments.filter(({ fromChapter }) => chapters.includes(fromChapter))) {
+    const { fromChapter, lines, removed } = segment
+    if (known) {
+      const changed = lines.filter(line => !known!.includes(line))
+      if (changed.length) parts.push([
+        say(`【第${fromChapter}章开始之前又有变化】\n下列人物改用这里的状态，只用于第${fromChapter}章及以后，更早的章里还没有发生。`,
+          `[Changes before chapter ${fromChapter} begins]\nFor these characters use the states here instead, only from chapter ${fromChapter} on; they have not happened yet in earlier chapters.`),
+        ...changed].join('\n'))
+      known = lines
+    } else if (lines.length) {
+      parts.push(statesText(segment, language))
+      if (fromChapter > chapters[0]!) {
+        parts.push(say(`以上状态从第${fromChapter}章起才成立，更早的章里还没有发生。`, `The states above hold only from chapter ${fromChapter}; they have not happened yet in earlier chapters.`))
+      }
+      known = lines
+    }
+    if (removed) parts.push([
+      say(`从第${fromChapter}章起，作者已去掉下列人物的这几项旧状态，不要再照着写；更早的章不受影响。`,
+        `From chapter ${fromChapter} on, the author has removed these recorded states; do not write from them any more. Earlier chapters are not affected.`),
+      ...removed].join('\n'))
   }
   return parts.join('\n\n')
 }

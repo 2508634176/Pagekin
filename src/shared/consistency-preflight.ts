@@ -1,6 +1,6 @@
 import type { BlueprintBridge } from './blueprint-bridge-fields'
 import { findRelationReversals, findUndecidedRelations } from './blueprint-relation-conflict'
-import { firstVisibleChapter, latestNodesBefore, supersedesNode, type CharacterStateNode, type ContinuityNode, type LatestContinuityNodes } from './character-continuity'
+import { firstVisibleChapter, latestNodesBefore, supersedesNode, withoutOutcomesAdoptedFrom, type CharacterStateNode, type ContinuityNode, type LatestContinuityNodes } from './character-continuity'
 import { isAliveState, isDeathState } from './character-death-state'
 import { characterRosterIdentityKey } from './character-roster'
 import type { FinalizedContinuityProjection, PendingFinalizedRelationCandidate } from './finalized-continuity'
@@ -158,9 +158,8 @@ interface LifeRecord { chapter: number; rank: number; life: 'dead' | 'alive' | '
 
 function bodyStatesAtStartOf(nodes: readonly ContinuityNode[], chapter: number): CharacterStateNode[] {
   const latest = new Map<string, CharacterStateNode>()
-  for (const node of nodes) {
+  for (const node of withoutOutcomesAdoptedFrom(nodes, chapter)) {
     if (node.aspect !== 'physicalState' || firstVisibleChapter(node) > chapter) continue
-    if (node.provenance.kind === 'adopted' && node.effectiveChapter >= chapter) continue
     const key = JSON.stringify([node.subjectId, node.effectiveChapter])
     const current = latest.get(key)
     if (!current || supersedesNode(node, current)) latest.set(key, node)
