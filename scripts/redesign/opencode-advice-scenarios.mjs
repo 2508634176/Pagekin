@@ -12,7 +12,7 @@ const REPLIES = {
 }
 const COPY = {
   'zh-CN': { models: 'AI 模型', edit: name => `编辑「${name}」`, save: '保存配置', retry: '再试一次', fix: '改一下再试',
-    training: '订阅已到期，或服务商控制台没放行这个模型，请到控制台处理。', free: '免费模型只能在 OpenCode 里用，请换付费模型，或改用 OpenCode Go。' },
+    training: '订阅已到期，或服务商控制台没放行这个模型，请到控制台处理。', free: '免费模型只能在 OpenCode 用，请换付费模型或 Go。' },
   'en-US': { models: 'AI models', edit: name => `Edit “${name}”`, save: 'Save configuration', retry: 'Try again', fix: 'Edit and try again',
     training: 'Your subscription has ended, or the provider’s console does not allow this model. Fix it there.', free: 'Free models only work in OpenCode. Use a paid model or switch to OpenCode Go.' },
   'ja-JP': { models: 'AIモデル', edit: name => `「${name}」を編集`, save: '設定を保存', retry: 'もう一度試す', fix: '修正して再試行',

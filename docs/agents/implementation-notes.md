@@ -269,7 +269,7 @@
 - 列表请求和连接测试因同一个原因失败时，只显示测试那一处（`SAME_CAUSE_IN_TEST`）；测试失败之后又取了一次列表，新的失败照样显示。比的是说明的键，没有说明时比错误码；列表那句只是看不见，读屏在模型名称输入框上照样读得到。
 - 检索模型标「必需」只是标签，不拦写作。没配时，默认模型标了向量用途就顶替，否则知识库按字词查找（`kb-controller.ts` 的 `getEmbeddingConfig`）。
 - 加一个服务商的 Key 页面要改两处：`src/shared/model-provider-resources.ts` 加地址，照官方文档里的链接写；`ModelForm.tsx` 的 `KEY_PAGES` 把服务商对上。NovelAI、Ollama、LM Studio、自定义没有入口，不显示链接。
-- 「改一下再试」按失败说明的键决定光标去哪（`ModelForm.tsx` 的 `NEXT_STEP_BY_NOTE` 和 `nextStep`）。说明的键优先于状态码：服务商用 503 说没有这个模型，光标仍去模型名称。键没对上时，402、407、429 和 5xx 当作表单没填错，改给「再试一次」，直接重测；余额不足和请求太频繁的说明也给「再试一次」。失败说明有两个来源：`connection-advice.ts` 按服务商的回应给，`electron/controllers/llm-controller.ts` 给空回复、超时、Ollama 地址和检索、重排模型的说明。在哪边加了新说明，这里都要看一遍该不该对上，没对上的按状态码猜。检索和重排模型的结果不带请求信息，状态码从说明的 `status` 参数里取。重排模型报 HTTP 错误时也走 `connection-advice.ts`，没有专门说明的状态码才用 `error.rerankTestHttpError`。
+- 「改一下再试」按失败说明的键决定光标去哪（`ModelForm.tsx` 的 `NEXT_STEP_BY_NOTE` 和 `nextStep`）。说明的键优先于状态码：服务商用 503 说没有这个模型，光标仍去模型名称。键没对上时，402、407、429 和 5xx 当作表单没填错，改给「再试一次」，直接重测；余额不足、没放行和请求太频繁的说明也给「再试一次」；免费模型只能在 OpenCode 里用时，光标去模型名称。失败说明有两个来源：`connection-advice.ts` 按服务商的回应给，`electron/controllers/llm-controller.ts` 给空回复、超时、Ollama 地址和检索、重排模型的说明。在哪边加了新说明，这里都要看一遍该不该对上，没对上的按状态码猜。检索和重排模型的结果不带请求信息，状态码从说明的 `status` 参数里取。重排模型报 HTTP 错误时也走 `connection-advice.ts`，没有专门说明的状态码才用 `error.rerankTestHttpError`。
 
 ## 主进程
 
@@ -336,6 +336,8 @@
 - `electron/llm/connection-advice.ts` 的 `RULES` 从上到下取第一条命中的，顺序有意义：
   - 明说没钱、明说没有这个模型的返回体排在状态码前面。有的服务商用 403 报余额不足，用 400 报模型不存在，按状态码会让人去查 Key。
   - 429 只含 quota 算太频繁，含 insufficient、balance、余额才算余额。
+  - 429 里只有 OpenCode 那句「Free models work in OpenCode」排在太频繁前面：等多久都没用，要换模型。按这句话认，不按 `FreeUsageLimitError` 认，只说额度用完的仍算太频繁。重建索引遇到它立刻停下，不当限额等。
+  - OpenCode Go 用 400 说模型被控制台的训练设置挡住，归到「没放行」。
   - 429 以外，只含 `insufficient` 不算余额。它也出现在 `insufficient permissions`（权限）和 `insufficient capacity`（服务商容量）里。
   - 返回体是网页时不看文字规则，网页样式里常有 `text-wrap: balance`。5xx 的网页是网关报错页，不说「填成了官网首页」。
   - 407 排最前，一律用通用说明。代理的认证页也是网页，跟 Base URL 无关。

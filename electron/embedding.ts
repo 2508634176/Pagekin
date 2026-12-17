@@ -35,6 +35,7 @@ const REFUSALS: Partial<Record<MessageKey, EmbeddingRefusal>> = {
   'error.connectionTestNoBalance': 'EMBEDDING_NO_BALANCE',
   'error.connectionTestKeyRejected': 'EMBEDDING_KEY_REJECTED',
   'error.connectionTestNotEnabled': 'EMBEDDING_NOT_ENABLED',
+  'error.connectionTestFreeModelOpenCodeOnly': 'EMBEDDING_FREE_MODEL_OPENCODE_ONLY',
   'error.connectionTestModelNotFound': 'EMBEDDING_MODEL_NOT_FOUND',
   'error.connectionTestRateLimited': 'EMBEDDING_RATE_LIMITED',
 }

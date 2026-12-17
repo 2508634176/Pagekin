@@ -16,6 +16,8 @@ const NO_SUCH_MODEL = new RegExp([
   `^(?![^]*(?:权限|无权))[^]*没有找到(?:这个|该|名为)?${NOT_CHINESE}的?模型`,
 ].join('|'), 'iu')
 const NOT_ENABLED = /subscription\b.{0,20}\b(?:ended|expired|required)\b|requires global regions/iu
+const TRAINING_NOT_ALLOWED = /allow paid endpoints that train on request data/iu
+const FREE_MODEL_ONLY_IN_OPENCODE = /free models work in opencode\b/iu
 const notServerFault = (status: number) => status < 500
 const is = (...statuses: number[]) => (status: number) => statuses.includes(status)
 
@@ -24,8 +26,10 @@ const RULES: readonly AdviceRule[] = [
   { advice: 'error.connectionTestNoBalance', status: is(402) },
   { advice: 'error.connectionTestNoBalance', reply: NO_FUNDS },
   { advice: 'error.connectionTestNoBalance', status: is(429), reply: /insufficient/iu },
+  { advice: 'error.connectionTestFreeModelOpenCodeOnly', status: is(429), reply: FREE_MODEL_ONLY_IN_OPENCODE },
   { advice: 'error.connectionTestRateLimited', status: is(429) },
   { advice: 'error.connectionTestNotEnabled', status: is(403), reply: NOT_ENABLED },
+  { advice: 'error.connectionTestNotEnabled', status: is(400), reply: TRAINING_NOT_ALLOWED },
   { advice: 'error.connectionTestModelNotFound', reply: NO_SUCH_MODEL },
   { advice: 'error.connectionTestKeyRejected', status: is(401) },
   { advice: 'error.connectionTestWebPage', status: notServerFault, reply: 'web-page' },

@@ -420,6 +420,7 @@ export const enUS = {
   'error.modelRequestHttp': 'The provider returned an error. Check each field. If they are right, try again in a few minutes.',
   'error.connectionTestKeyRejected': 'This API key does not work. Check it or use another one.',
   'error.connectionTestNotEnabled': 'Your subscription has ended, or the provider’s console does not allow this model. Fix it there.',
+  'error.connectionTestFreeModelOpenCodeOnly': 'Free models only work in OpenCode. Use a paid model or switch to OpenCode Go.',
   'error.connectionTestNoBalance': 'Not enough balance or quota. Top up or use another API key.',
   'error.connectionTestModelNotFound': 'This model does not exist. Choose another model name.',
   'error.connectionTestAddressNotFound': 'The Base URL is wrong. Most end in /v1. Check the provider’s docs.',

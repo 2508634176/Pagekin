@@ -422,6 +422,7 @@ export const jaJP = {
   'error.modelRequestHttp': 'プロバイダーがエラーを返しました。各欄を確認し、正しければ数分後にもう一度お試しください。',
   'error.connectionTestKeyRejected': 'この API Key は使えません。確認するか、別のものを入力してください。',
   'error.connectionTestNotEnabled': 'サブスクリプションが終了したか、プロバイダーの管理画面でこのモデルが許可されていません。管理画面で確認してください。',
+  'error.connectionTestFreeModelOpenCodeOnly': '無料モデルは OpenCode でしか使えません。有料モデルか OpenCode Go を使ってください。',
   'error.connectionTestNoBalance': '残高または利用枠が足りません。チャージするか、別の API Key を使ってください。',
   'error.connectionTestModelNotFound': 'このモデルは見つかりません。別のモデル名にしてください。',
   'error.connectionTestAddressNotFound': 'Base URL が違います。多くは /v1 で終わります。プロバイダーのドキュメントを確認してください。',

@@ -38,7 +38,7 @@ const WEB_PAGE = '这个 Base URL 打开的是网页，请照服务商的文档�
 const EMPTY_REPLY = '模型没有回复，请换一个模型。'
 const NOT_ENABLED = '订阅已到期，或服务商控制台没放行这个模型，请到控制台处理。'
 const PROVIDER_ERROR = '服务商报错，请检查各栏，填对了就过几分钟再试。'
-const FREE_MODEL = '免费模型只能在 OpenCode 里用，请换付费模型，或改用 OpenCode Go。'
+const FREE_MODEL = '免费模型只能在 OpenCode 用，请换付费模型或 Go。'
 
 const TRAINING_BLOCKED = String.raw`{"error":{"type":"invalid_request_error","message":"Every provider serving this model trains on request data. An owner or admin can turn on \"Allow paid endpoints that train on request data\" at https://opencode.ai/console/org_fixture/settings/privacy#training to use it."}}`
 const FREE_MODEL_REFUSED = '{"type":"error","error":{"type":"FreeUsageLimitError","message":"Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going: https://opencode.ai/go?utm_source=gateway&utm_medium=refusal&utm_campaign=free-limit"}}'
