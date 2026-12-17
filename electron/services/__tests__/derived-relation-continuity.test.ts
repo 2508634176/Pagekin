@@ -14,7 +14,7 @@ import { captureFinalizationGenerationContext, finalizationGenerationTask } from
 import { captureReviewRevisionContext } from '../review-revision-context'
 import { projectAccess } from '../project-access'
 import { getBuiltinPromptTemplate } from '../../../src/services/builtin-prompt-templates'
-import { characterTimeline, latestNodesBefore, type CharacterRelationNode, type ContinuityNode } from '../../../src/shared/character-continuity'
+import { ADOPT_RELATION_OPERATION, characterTimeline, latestNodesBefore, type CharacterRelationNode, type ContinuityNode } from '../../../src/shared/character-continuity'
 import { characterTimelinePromptLines } from '../../../src/shared/character-timeline-prompt'
 import { findBlueprintContinuityRisks, type BlueprintForPreflight } from '../../../src/shared/consistency-preflight'
 import { parseFinalizedCharacterStateResponse, type FinalizedCharacterContext } from '../../../src/shared/finalized-continuity'
@@ -157,7 +157,7 @@ function frozenSubmission(draftId: number, output: Record<string, unknown>) {
 function decide(decision: 'accept' | 'decline') {
   const [candidate] = pending()
   return SummaryRepository.decideFinalizedRelationCandidate({ draftId: candidate.source.draftId, candidateKey: candidate.candidateKey,
-    expectedAuthorRelations: candidate.authorRelations, operationId: `relation-${decision}-${candidate.candidateKey}`, decision }, scope, db())
+    expectedAuthorRelations: candidate.authorRelations, operationId: `${decision === 'accept' ? ADOPT_RELATION_OPERATION : 'finalized-relation:decline:'}${candidate.candidateKey}`, decision }, scope, db())
 }
 
 describe('定稿后自动记录人物关系变化', () => {
@@ -766,8 +766,8 @@ describe('采用后的时间线只留一行', () => {
 
     for (const page of [LIN, SHEN]) {
       const rows = chapterChanges(8, page).map(change => [change.node.subjectId, change.source, change.removed, change.value])
-      expect(rows).toHaveLength(3)
-      expect(rows).toEqual(expect.arrayContaining([[SHEN, 'author', true, '素不相识'], [LIN, 'author', false, '彼此信任'], [LIN, 'finalized', false, '彼此信任']]))
+      expect(rows).toHaveLength(2)
+      expect(rows).toEqual(expect.arrayContaining([[SHEN, 'author', true, '素不相识'], [LIN, 'author', false, '彼此信任']]))
     }
   })
 })

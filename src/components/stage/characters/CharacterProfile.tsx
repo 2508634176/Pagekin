@@ -222,7 +222,7 @@ export default function CharacterProfile({ projectKey }: { projectKey: string })
                   onChange={event => profile.updateCurrentField(selectedId!, 'relationships', relationshipStorageFromEditor(event.target.value, {
                     identities: characters, selfCharacterId: card.characterId, selfName: card.name, previousStorage: card.relationships,
                   }))} />
-                {card.characterId && <FinalizedRelations key={card.characterId} timeline={timeline} characterId={card.characterId} projectKey={projectKey} disabled={identityBusy || profile.saving} onStale={reloadTimeline} />}
+                {card.characterId && !card.characterId.startsWith('draft:') && <FinalizedRelations key={card.characterId} timeline={timeline} characterId={card.characterId} projectKey={projectKey} disabled={identityBusy || profile.saving} onStale={reloadTimeline} />}
                 </>
               )}
             </Field>

@@ -154,6 +154,13 @@ describe('finalized proposal immutable evidence and live write authority', () =>
       finalizationId: f.prepared.context.source.finalizationId, chapterNumber: 1, characterNames: ['林岚'] }])
     expect(reopened.readPendingFinalized(batch.proposalBatchId)).toEqual(batch)
   })
+  it('章节进了回收站：来自这一章的建议不再列出', async () => {
+    const f = await occurrence()
+    f.characters.stage(f.source())
+    expect(f.characters.listPendingFinalized()).toHaveLength(1)
+    f.db.exec("UPDATE drafts_all SET status='deleted',deletion_id='trash',deleted_from_status='finalized',deleted_at='2026-12-17'")
+    expect(f.characters.listPendingFinalized()).toEqual([])
+  })
 
   it('keeps same-name finalized occurrences unresolved until the author maps an explicit character ID', async () => {
     const f = await occurrence(), batch = f.characters.stage(f.source())

@@ -624,6 +624,17 @@ describe('关系网下写出正文里的最新关系', () => {
     await click('当前状态')
     await vi.waitFor(() => expect(host!.querySelector('.cast-timeline-empty')!.textContent).toBe(copy))
   })
+
+  it('刚新建、还没保存的角色：关系网下不写未定稿说明', async () => {
+    timeline = { nodes: [], chapterRange: { next: 1, last: 20 }, unfinalizedChapters: [1] }
+    await render()
+    await vi.waitFor(() => expect(host!.querySelector('.cast-unfinalized-note')).not.toBeNull())
+    await click('新建角色')
+    await click('当前状态')
+    await vi.waitFor(() => expect(host!.querySelector('.cast-timeline-empty')).not.toBeNull())
+    await click('基础设定')
+    expect(host!.querySelector('.cast-unfinalized-note')).toBeNull()
+  })
 })
 
 describe('角色时间线', () => {

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { failureOr, failureText, reasonOf } from '../../../i18n/app-errors'
 import { note } from '../../../shared/failure'
 import type { FinalizedRelationLine } from '../../../shared/finalized-continuity'
@@ -14,15 +14,13 @@ import { unfinalizedNote, type CharacterTimelineView } from './use-character-tim
 
 const ADOPT_FAILED = note('没能采用这条关系，请再试一次。', 'Couldn’t adopt this relationship. Try again.', 'この関係を採用できませんでした。もう一度お試しください。')
 
-function hasUnsavedRelationships(projectKey: string, ids: readonly string[], ledgers: Record<string, string>): boolean {
-  const draft = getProjectEditorDraft(readCharacterDraftLedger(projectKey, ledgers[CHARACTER_DRAFT_TAB.id]), projectKey)
+function hasUnsavedRelationships(draft: ReturnType<typeof getProjectEditorDraft<CharacterCard[]>>, ids: readonly string[]): boolean {
   const relationshipsOf = (cards: readonly CharacterCard[], id: string) => cards.find(card => card.characterId === id)?.relationships ?? ''
   return !!draft && ids.some(id => relationshipsOf(draft.baseValue, id) !== relationshipsOf(draft.draftValue, id))
 }
 
-function RelationLine({ line, characterId, projectKey, busy, onAdopt }: { line: FinalizedRelationLine; characterId: string; projectKey: string; busy: boolean; onAdopt: () => void }) {
+function RelationLine({ line, characterId, unsaved, busy, onAdopt }: { line: FinalizedRelationLine; characterId: string; unsaved: boolean; busy: boolean; onAdopt: () => void }) {
   const text = useLocaleStore(state => state.text)
-  const unsaved = useEditorStore(state => hasUnsavedRelationships(projectKey, [line.sourceId, line.targetId], state.draftLedgers))
   const who = line.sourceId === characterId ? line.targetName : `${line.sourceName} → ${line.targetName}`
   const chapter = line.source.chapterNumber
   const said = text(`正文里：${who}，${line.value}（第 ${chapter} 章）`, `In the manuscript: ${who}, ${line.value} (Chapter ${chapter})`, `本文：${who}、${line.value}（第${chapter}章）`)
@@ -45,6 +43,8 @@ export default function FinalizedRelations({ timeline, characterId, projectKey, 
   const text = useLocaleStore(state => state.text)
   const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState('')
+  const ledger = useEditorStore(state => state.draftLedgers[CHARACTER_DRAFT_TAB.id])
+  const draft = useMemo(() => getProjectEditorDraft(readCharacterDraftLedger(projectKey, ledger), projectKey), [projectKey, ledger])
   if (timeline.status !== 'ready') return null
   const unfinalized = unfinalizedNote(timeline, text)
 
@@ -68,7 +68,7 @@ export default function FinalizedRelations({ timeline, characterId, projectKey, 
       {unfinalized && <p className="cast-unfinalized-note">{unfinalized}</p>}
       {timeline.relations.length > 0 && (
         <ul className="cast-finalized-relations" aria-label={text('正文里的关系', 'Relationships in the manuscript', '本文での関係')}>
-          {timeline.relations.map(line => <RelationLine key={line.candidateKey} line={line} characterId={characterId} projectKey={projectKey}
+          {timeline.relations.map(line => <RelationLine key={line.candidateKey} line={line} characterId={characterId} unsaved={hasUnsavedRelationships(draft, [line.sourceId, line.targetId])}
             busy={busy || disabled} onAdopt={() => { void adopt(line) }} />)}
         </ul>
       )}
