@@ -11,6 +11,7 @@ import { CharacterProposalSelectionPanel } from '../../characters/CharacterPropo
 import { usePendingCharacterProposals } from '../../characters/use-pending-character-proposals'
 import { usePendingRelationCandidates } from '../../characters/use-pending-relation-candidates'
 import { STATE_FIELD_LABELS, usePendingStateCandidates } from '../../characters/use-pending-state-candidates'
+import { SAVE_BEFORE_ADOPT, useUnsavedRelationships } from '../../characters/use-unsaved-relationships'
 import { captureProjectSession } from '../../project-session-gate'
 import { Button } from '../../ui/Button'
 import { Notice } from '../../ui/Notice'
@@ -55,6 +56,7 @@ function SessionSuggestions({ session }: { session: ProjectSessionContext }) {
   const proposals = usePendingCharacterProposals(session)
   const states = usePendingStateCandidates(session)
   const relations = usePendingRelationCandidates(session)
+  const hasUnsavedRelationships = useUnsavedRelationships(session.projectPath)
   const [collapsed, setCollapsed] = useState(false)
   const count = proposals.summaries.length + states.summaries.length + relations.candidates.length
   const busy = proposals.busy || states.busy || relations.busy
@@ -152,7 +154,9 @@ function SessionSuggestions({ session }: { session: ProjectSessionContext }) {
               <div className="cast-suggestion-decide">
                 <Button variant="text" size="sm" disabled={busy} onClick={relations.later}>{text('以后再说', 'Decide later', '後で決める')}</Button>
                 <Button variant="text" size="sm" disabled={busy} onClick={() => { void relations.decide('decline') }}>{text('保留原设定', 'Keep my setting', '元の設定を残す')}</Button>
-                <Button variant="secondary" size="sm" disabled={busy} onClick={() => { void relations.decide('accept') }}>{text('采用', 'Adopt', '採用')}</Button>
+                {hasUnsavedRelationships(relations.open)
+                  ? <span>{text(...SAVE_BEFORE_ADOPT)}</span>
+                  : <Button variant="secondary" size="sm" disabled={busy} onClick={() => { void relations.decide('accept') }}>{text('采用', 'Adopt', '採用')}</Button>}
               </div>
             </li>
           )}
