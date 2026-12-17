@@ -1,0 +1,26 @@
+{
+  "alive": {
+    "zh": ["活着", "活着，右腿不便", "仍活着", "还活着，昏迷", "被救活，左肩有伤", "已被救活", "被复活", "已复活", "已经复活，记忆残缺", "现已复活", "复活，左肩有伤", "复活了", "已复生，胸口起伏", "假死醒来后仍咳嗽、手脚发麻，腿软乏力。", "醒来后脸色白得像纸，咳了一阵，手脚发麻，腿还发软。", "脸色白得像纸，手脚发麻、腿软，咳嗽不止；已从假死中醒来", "从假死中醒来", "已苏醒，体虚", "终于醒了过来", "已醒，无法起身", "侥幸生还，断了两根肋骨", "幸存，双目失明", "存活，重伤", "短暂昏迷，已醒来", "温若已复活", "温若：活着，右腿不便", "复活后左臂发麻", "复活了，但没人相信"],
+    "en": ["Alive", "Alive, left arm broken", "Alive, but weak", "Still alive", "Now alive and well", "Barely alive", "Revived", "Revived by the jade", "Has been revived; weak", "Was resurrected by Wen Ruo", "Resurrected, memory gone", "Awake, dizzy", "Awoke from feigned sleep, coughing", "Survived the fall, two broken ribs", "Pale; already awake"]
+  },
+  "unrealized": {
+    "zh": {
+      "denied": ["未能复活", "没有复活", "无法复活", "复活失败", "复活无望", "不再醒来", "昏迷后再没醒来", "复活未成，尸身已凉", "尚未苏醒", "没能救活", "无人生还", "被敌人未能救活", "被大夫未能救活", "被众人没有救活", "未能被救活", "被大夫抢救无效", "复活并未成功", "复活但未成功", "复活了但没人相信", "复活后发现自己并未复活", "醒来后不久断气", "复活后又没了气息"],
+      "guessed": ["可能复活", "或许已复活", "也许还活着", "疑似复活", "疑似生还", "似乎醒了", "据传已复活", "传闻还活着", "被认为已复活", "已复活？", "有望复活", "有复活的可能", "生还几率渺茫", "大概率会复活", "能否复活尚不清楚", "应该还活着", "生还可能极低", "被众人以为救活", "被传救活", "被大夫差点救活"],
+      "wished": ["等待复活", "等待被救活", "等待满月时复活", "希望复活", "希望他醒来", "盼着她醒来", "期待复活", "渴望复活", "有人想复活他", "试图复活", "尝试复活中", "准备复活", "即将复活", "将在满月复活", "需要玉佩才能复活", "若得玉佩则可复活", "复活仪式进行中", "复活在即", "复活的希望尚存", "醒来无望", "复活倒计时三日", "待复活", "被期待复活", "等着醒来", "被大夫试图救活", "被大夫想法救活"]
+    },
+    "en": {
+      "denied": ["Never awoke", "Was not revived", "Cannot be revived", "Could not be resurrected", "No longer alive", "Failed to revive", "Alive but not confirmed", "Revived and then lost again", "Revived by no one", "Awoke from the coma but never recovered"],
+      "guessed": ["May be revived", "Possibly alive", "Presumed alive", "Believed to be alive", "Perhaps revived", "Rumored to have survived", "Might have survived", "Revival is possible", "Reportedly resurrected"],
+      "wished": ["Awaiting resurrection", "Waiting to be revived", "To be resurrected", "Hoping to be revived", "Resurrection pending", "Resurrection ritual under way", "Will be revived at the full moon", "Could be revived by the jade", "Revived only if the jade is found", "Wants to be alive again", "About to be revived"]
+    }
+  },
+  "saviorNamed": ["被大夫救活", "被陆青禾救活", "被谢停云以内力救活，左肩有伤"],
+  "joined": ["已复活并归队", "Alive but wounded"],
+  "japanese": {
+    "realized": ["生きている", "復活した", "すでに復活した", "生き返った", "蘇生した", "目を覚ました"],
+    "denied": ["復活していない", "生き返らなかった", "復活に失敗した", "まだ目を覚まさない"],
+    "guessed": ["復活するかもしれない", "生きている可能性がある", "生き返ったと噂される", "おそらく生還"],
+    "wished": ["復活を待っている", "蘇生を願う", "復活させたい", "復活待ち", "覚醒を待つ"]
+  }
+}
