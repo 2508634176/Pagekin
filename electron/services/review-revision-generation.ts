@@ -107,9 +107,8 @@ export class ReviewRevisionGeneration {
     if (!rows[0]) return undefined
     const effect = JSON.parse(rows[0].usage_receipt_json).reviewRevisionEffect as Effect
     const { context, contextHash } = this.proof(run), proof = this.proveArtifact(run, effect.artifact)
-    const rule = readReviewReportRule({ ...effect })
-    if (!rule || rule.reportVersion !== undefined && effect.kind !== 'review' || rule.previousChapterItems && context.recheck)
-      throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
+    const rule = readReviewReportRule({ ...effect }, Boolean(context.recheck))
+    if (!rule) throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
     if (proof.row.attempt_id !== rows[0].attempt_id || effect.contextHash !== contextHash
       || effect.kind !== (context.operation === 'review-chapter' ? 'review' : 'revision')) throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
     const row = effect.kind === 'review' ? ReviewRepository.getFull(effect.id, this.db) : RevisionRepository.getFull(effect.id, this.db)

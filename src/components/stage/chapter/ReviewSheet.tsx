@@ -149,7 +149,7 @@ export default function ReviewSheet({ checklist, subtitle, reportText, onLocateQ
   const readOnly = cycle?.restoredHistory === true
   const actionable = items.filter(item => item.severity !== 'pass')
   const fromPreviousChapter = items.filter(quotesPreviousChapter)
-  const passed = items.filter(item => item.severity === 'pass' && !quotesPreviousChapter(item))
+  const passedItems = items.filter(item => item.severity === 'pass' && !quotesPreviousChapter(item))
   const count = (severity: EditableReviewItem['severity']) => items.filter(item => item.severity === severity).length
   const edit = (item: EditableReviewItem, patch: Partial<EditableReviewItem>) => {
     checklist.updateItem(item.id, patch)
@@ -247,10 +247,10 @@ export default function ReviewSheet({ checklist, subtitle, reportText, onLocateQ
           {fromPreviousChapter.map(item => <IssueCard key={item.id} item={item} checklist={checklist} onLocateQuote={onLocateQuote} onEdit={patch => edit(item, patch)} />)}
         </details>
       )}
-      {passed.length > 0 && (
+      {passedItems.length > 0 && (
         <details className="stage-ch-passed">
-          <summary>{text(`检查通过 ${passed.length} 项`, `${passed.length} ${pluralEn(passed.length, 'check')} passed`, `チェック合格 ${passed.length}件`)}</summary>
-          {passed.map(item => <IssueCard key={item.id} item={item} checklist={checklist} onLocateQuote={onLocateQuote} onEdit={patch => edit(item, patch)} />)}
+          <summary>{text(`检查通过 ${passedItems.length} 项`, `${passedItems.length} ${pluralEn(passedItems.length, 'check')} passed`, `チェック合格 ${passedItems.length}件`)}</summary>
+          {passedItems.map(item => <IssueCard key={item.id} item={item} checklist={checklist} onLocateQuote={onLocateQuote} onEdit={patch => edit(item, patch)} />)}
         </details>
       )}
       <details className="stage-ch-passed">

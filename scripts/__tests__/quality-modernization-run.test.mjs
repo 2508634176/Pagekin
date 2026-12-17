@@ -246,11 +246,23 @@ test('AI final manuscript distinguishes raw goal discoveries from mechanical unk
   assert.equal(discovered.softwareItems[0].stableFactKey, 'native-preflight')
   for (const goals of [undefined, [], [...unknown, unknown[0]], [{ ...unknown[0], id: 'invented' }],
     [{ ...unknown[0], description: '' }], [{ ...unknown[0], status: 'completed' }], [{ ...unknown[0], status: 'unmet' }],
-    [{ ...unknown[0], evidence: [{ quote: '不在原稿' }] }], [{ ...unknown[0], status: 'invented' }]]) {
+    [{ ...unknown[0], status: 'completed', evidence: [{ quote: '不在原稿' }] }],
+    [{ ...unknown[0], status: 'unmet', evidence: [{ quote: '不在原稿' }] }], [{ ...unknown[0], status: 'invented' }]]) {
     const result = select(goals)
     assert.equal(result.selected.some(item => item.goalId === 'ch1:keyEvents:1'), false)
     assert.deepEqual(result.selected.filter(item => !item.goalId), [general])
   }
+  const unlocated = select([{ ...unknown[0], evidence: [{ quote: '不在原稿' }] }])
+  assert.deepEqual(unlocated.selected.filter(item => item.goalId), [{ category: '本章目标', severity: 'unknown',
+    description: `${context.frozenGoals.items[0].text}\n${unknown[0].description}`, goalId: 'ch1:keyEvents:1' }])
+
+  const folded = { summary: '有一处矛盾。', items: [general, { ...general, quote: '上一章的句子' }], goalReviews: unknown }
+  const effect = { reportVersion: 3, previousChapterItems: [1] }
+  const foldedReport = JSON.stringify(buildReviewGenerationReport({ content: JSON.stringify(folded), sourceContent: context.source.content,
+    frozenGoals: context.frozenGoals, writingLanguage: context.writingLanguage, uiLocale: context.uiLocale,
+    preflightFindings: context.preflightFindings, ...effect }), null, 2)
+  assert.deepEqual(aiReviewFinalManuscriptSelection({ rawContent: JSON.stringify(folded), savedContent: foldedReport, context, effect })
+    .selected.filter(item => !item.goalId), [general])
   assert.throws(() => aiReviewFinalManuscriptSelection({ rawContent: discovered.rawContent,
     savedContent: discovered.savedContent.replace('柜台描述', '人工补题'), context }), /SAVED_REPORT_MISMATCH/)
 })

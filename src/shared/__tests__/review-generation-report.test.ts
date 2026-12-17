@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { freezeChapterGoals, parseChapterGoalReview, withChapterAvoidGoals } from '../chapter-goal-review'
 import type { ConsistencyFinding } from '../consistency-preflight'
-import { buildReviewGenerationReport, parseReviewGenerationResult, findPreviousChapterItems } from '../review-generation-report'
+import { buildReviewGenerationReport, parseReviewGenerationResult, findPreviousChapterItems, readReviewReportRule } from '../review-generation-report'
 import { createHumanConfirmedReviewSnapshot, renderHumanConfirmedReviewBrief } from '../human-confirmed-review'
 
 const passingItem = { category: '剧情连贯性', severity: 'pass', description: '未发现矛盾。' }
@@ -290,6 +290,30 @@ describe('「本章不要写」写进了正文', () => {
       expect(report.summary).toBe('有两处问题。')
       const only = build({ content: JSON.stringify({ summary: '有一处矛盾。', items: [items[1]], goalReviews: answers }), previousChapterItems: [0] })
       expect(only.summary).toBe('没有要改的问题。引自上一章的意见已折叠。')
+    })
+
+    it('收据里的规则：修稿不带版本，复验不带折叠序号', () => {
+      const folded = { kind: 'review', reportVersion: 3, previousChapterItems: [0] }
+      expect(readReviewReportRule(folded, false)).toEqual({ reportVersion: 3, previousChapterItems: [0] })
+      expect(readReviewReportRule({ kind: 'review', reportVersion: 3 }, true)).toEqual({ reportVersion: 3 })
+      expect(readReviewReportRule({ kind: 'revision' }, false)).toEqual({})
+      for (const [stored, recheck] of [[folded, true], [{ kind: 'revision', reportVersion: 3 }, false],
+        [{ ...folded, reportVersion: 2 }, false], [{ ...folded, previousChapterItems: [1, 1] }, false]] as const) {
+        expect(readReviewReportRule(stored, recheck)).toBeNull()
+      }
+    })
+
+    it.each([
+      ['zh-CN', '有一致性提醒要核对。引自上一章的意见已折叠。'],
+      ['en-US', 'Check the consistency warnings. Notes quoting the previous chapter are folded.'],
+    ] as const)('只剩一致性提醒时，%s 总评不说没有问题，也不照抄在说已折叠意见的原话', (uiLocale, summary) => {
+      const finding: ConsistencyFinding = { stableFactKey: 'death:1:han', severity: 'warning', sourceChapter: 1, evidence: '韩峥已死。',
+        issue: { zhCN: '韩峥第 1 章已死，这一章仍安排其出场。', enUS: 'Han died in chapter 1 but is still cast in this chapter.' },
+        suggestion: { zhCN: '从出场人物里去掉韩峥。', enUS: 'Remove Han.' } }
+      const report = build({ uiLocale, preflightFindings: [finding], previousChapterItems: [0],
+        content: JSON.stringify({ summary: '有一处矛盾。', items: [item('他没有回答。')], goalReviews: answers }) })
+      expect(report.items.map(entry => entry.severity)).toEqual(['pass', 'pass', 'pass', 'warning'])
+      expect(report.summary).toBe(summary)
     })
   })
 

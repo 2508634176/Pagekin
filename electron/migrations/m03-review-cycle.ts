@@ -176,8 +176,8 @@ function proveEffect(db: Database.Database, row: AttemptRow, expected: {
   const stored = effect(row)
   if (!stored || stored.kind !== expected.kind || stored.id !== expected.id || stored.index !== expected.index
     || stored.contentHash !== expected.contentHash || !HASH.test(String(stored.contextHash))) return false
-  const rule = readReviewReportRule(stored)
-  if (!rule || rule.reportVersion !== undefined && expected.kind !== 'review' || rule.previousChapterItems && expected.recheck) return false
+  const rule = readReviewReportRule(stored, Boolean(expected.recheck))
+  if (!rule) return false
   const allowed = expected.kind === 'revision'
     ? ['artifact', 'compositionHash', 'contentHash', 'contextHash', 'id', 'index', 'kind']
     : ['artifact', 'contentHash', 'contextHash', 'id', 'index', 'kind', ...Object.keys(rule).sort()]

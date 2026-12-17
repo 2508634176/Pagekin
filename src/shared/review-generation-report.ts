@@ -22,8 +22,9 @@ export const CURRENT_REVIEW_REPORT_VERSION = 3 satisfies ReviewReportVersion
 
 export interface StoredReviewReportRule { reportVersion?: 2 | 3; previousChapterItems?: number[] }
 
-export function readReviewReportRule(stored: Readonly<Record<string, unknown>>): StoredReviewReportRule | null {
-  const { reportVersion, previousChapterItems } = stored
+export function readReviewReportRule(stored: Readonly<Record<string, unknown>>, recheck: boolean): StoredReviewReportRule | null {
+  const { kind, reportVersion, previousChapterItems } = stored
+  if ((reportVersion !== undefined && kind !== 'review') || (previousChapterItems !== undefined && recheck)) return null
   if (reportVersion !== undefined && reportVersion !== 2 && reportVersion !== 3) return null
   if (previousChapterItems === undefined) return reportVersion === undefined ? {} : { reportVersion }
   if (reportVersion !== 3 || !Array.isArray(previousChapterItems) || previousChapterItems.length === 0
@@ -159,9 +160,10 @@ export function buildReviewGenerationReport(input: {
       ? 'Some chapter goals are unmet; check their evidence.'
       : '本章存在尚未完成的目标，请核对逐项证据。'
   } else if (fromPreviousChapter.size > 0 && parsedResult.items.every(item => item.severity === 'pass')) {
+    const reminded = input.preflightFindings.length > 0
     parsedResult.summary = input.uiLocale === 'en-US'
-      ? 'Nothing to change. Notes quoting the previous chapter are folded.'
-      : '没有要改的问题。引自上一章的意见已折叠。'
+      ? `${reminded ? 'Check the consistency warnings.' : 'Nothing to change.'} Notes quoting the previous chapter are folded.`
+      : `${reminded ? '有一致性提醒要核对。' : '没有要改的问题。'}引自上一章的意见已折叠。`
   }
   return mergeConsistencyFindingsIntoReview(parsedResult, input.preflightFindings, input.uiLocale)
 }

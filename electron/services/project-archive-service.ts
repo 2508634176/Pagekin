@@ -734,8 +734,8 @@ function projectReviewUsage(value: unknown): Record<string, unknown> | null {
     'kind', 'id', 'index', 'contentHash', 'contextHash', 'artifact', 'compositionHash', 'reportVersion', 'previousChapterItems',
   ])
   if (effect.kind !== 'review' && effect.kind !== 'revision') fail('PORTABLE_UNSAFE_PROJECTION')
-  const rule = readReviewReportRule(effect)
-  if (!rule || rule.reportVersion !== undefined && effect.kind !== 'review') fail('PORTABLE_UNSAFE_PROJECTION')
+  const rule = readReviewReportRule(effect, usage.reviewCycleRecheck !== undefined)
+  if (!rule) fail('PORTABLE_UNSAFE_PROJECTION')
   const projected: Record<string, unknown> = {
     ...segment,
     reviewRevisionEffect: { kind: effect.kind, id: safeInteger(effect.id, 1), index: safeInteger(effect.index, 1),
