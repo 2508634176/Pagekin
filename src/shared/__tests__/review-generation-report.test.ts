@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { freezeChapterGoals, parseChapterGoalReview, withChapterAvoidGoals } from '../chapter-goal-review'
 import type { ConsistencyFinding } from '../consistency-preflight'
-import { buildReviewGenerationReport, parseReviewGenerationResult } from '../review-generation-report'
+import { buildReviewGenerationReport, parseReviewGenerationResult, findPreviousChapterItems } from '../review-generation-report'
 import { createHumanConfirmedReviewSnapshot, renderHumanConfirmedReviewBrief } from '../human-confirmed-review'
 
 const passingItem = { category: '剧情连贯性', severity: 'pass', description: '未发现矛盾。' }
@@ -253,6 +253,46 @@ describe('buildReviewGenerationReport', () => {
 })
 
 describe('「本章不要写」写进了正文', () => {
+  it('第 1、2 版报告里对不上的引文仍整项待核实，第 3 版按新规则', () => {
+    const content = JSON.stringify({ ...passing, goalReviews: [
+      { ...answers[0], evidence: [{ quote: '已经 装订好的相册' }, { quote: '正文没有的话' }] }, answers[1]] })
+    for (const reportVersion of [1, 2] as const) {
+      const report = build({ content, reportVersion })
+      expect(report.summary).toBe('审稿包含待核实项目，不能视为全部通过。')
+      expect(report.goalReview).toMatchObject({ coverage: 'unknown', items: [{ status: 'unknown', evidence: [] }, { status: 'completed' }] })
+    }
+    const report = build({ content })
+    expect(report).toEqual(build({ content, reportVersion: 3 }))
+    expect(report.summary).toBe('原始总结。')
+    expect(report.items.every(item => item.severity === 'pass')).toBe(true)
+  })
+
+  describe('引自上一章的意见', () => {
+    const previous = '钟停了。\n\n“你怕不怕？”她问。他没有回答。'
+    const item = (quote: string, severity = 'error') => ({ category: '时间', severity, description: '前后矛盾。', quote })
+    const indexes = (items: unknown[], previousChapters = [previous]) => findPreviousChapterItems(JSON.stringify({ summary: '总结。', items }), source, previousChapters)
+
+    it('引文只在上一章才算；本章有、两章都没有、或只要一行在本章，都照常', () => {
+      expect(indexes([
+        item('他没有回答。'), item('"你怕不怕？"她问。'), item('钟停了。\n他没有回答。', 'warning'),
+        item('她合上已经装订好的相册。'), item('两章都没有的话。'), item('他没有回答。\n两人约定周三再搬设备。'),
+        item('他没有回答。\n两章都没有的话。'), item('他没有回答。', 'pass'),
+      ])).toEqual([0, 1, 2])
+      expect(indexes([item('他没有回答。')], [])).toEqual([])
+      expect(findPreviousChapterItems(JSON.stringify({ summary: '总结。', items: [item('他没有回答。')] }), `${source}他没有回答。`, [previous])).toEqual([])
+    })
+
+    it('收进报告时不算问题，原文和说明都留着，并记下来自哪一章', () => {
+      const items = [item('她合上已经装订好的相册。', 'warning'), item('他没有回答。')]
+      const content = JSON.stringify({ summary: '有两处问题。', items, goalReviews: answers })
+      const report = build({ content, previousChapterItems: [1] })
+      expect(report.items.slice(0, 2)).toEqual([items[0], { ...items[1], severity: 'pass', sourceChapter: 2 }])
+      expect(report.summary).toBe('有两处问题。')
+      const only = build({ content: JSON.stringify({ summary: '有一处矛盾。', items: [items[1]], goalReviews: answers }), previousChapterItems: [0] })
+      expect(only.summary).toBe('没有要改的问题。引自上一章的意见已折叠。')
+    })
+  })
+
   it('作者把这一项纳入修稿时，修稿提示词写明写了不该写的内容并附上原文', () => {
     const prose = '苏晚摘下面纱，林舟这才认出她是失踪多年的公主。渡口风大。'
     const frozenGoals = withChapterAvoidGoals(freezeChapterGoals(5, ''), '不要揭示苏晚的真实身份', 'zh-CN')

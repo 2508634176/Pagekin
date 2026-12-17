@@ -47,8 +47,6 @@ describe('本章目标审稿合同', () => {
     ['重复项', [answer[0], answer[0], answer[1]]],
     ['改写目标', [{ ...answer[0], text: '准备相册' }, answer[1]]],
     ['未知状态', [{ ...answer[0], status: 'pass' }, answer[1]]],
-    ['非逐字引文', [{ ...answer[0], evidence: [{ quote: '她装订完了相册。' }] }, answer[1]]],
-    ['完成但无证据', [{ ...answer[0], evidence: [] }, answer[1]]],
     ['错误id', [{ ...answer[0], id: '别的目标' }, answer[1]]],
     ['缺少结果', undefined],
   ])('%s 不得变成全部通过', (_name, raw) => {
@@ -57,6 +55,17 @@ describe('本章目标审稿合同', () => {
     expect(result.items.map(item => item.text)).toEqual(goals.items.map(item => item.text))
     expect(result.items.some(item => item.status === 'unknown')).toBe(true)
     expect(chapterGoalReviewItems(result, 'zh-CN').some(item => item.severity === 'unknown')).toBe(true)
+  })
+
+  it.each([
+    ['引文改写了正文', [{ quote: '她装订完了相册。' }]],
+    ['没有引文', []],
+  ])('%s：只有这一项待核实，不再另说核对不完整', (_name, evidence) => {
+    const raw = [{ ...answer[0], evidence }, answer[1]]
+    const result = normalizeChapterGoalReview(raw, goals, draft, 'zh-CN')
+    expect(result.items.map(item => item.status)).toEqual(['unknown', 'completed'])
+    expect(chapterGoalReviewItems(result, 'zh-CN').filter(item => item.severity === 'unknown').map(item => item.goalId)).toEqual([goals.items[0]!.id])
+    expect(normalizeChapterGoalReview(raw, goals, draft, 'zh-CN', 'verbatim').coverage).toBe('unknown')
   })
 
   it('区分有延期证据的未完成和没有充分证据的未知，不额外请求模型', () => {
@@ -113,8 +122,32 @@ describe('本章目标审稿合同', () => {
   })
 
   it.each([
+    ['弯引号写成直引号', '"你怕不怕？"她问。', '风停了。“你怕不怕？”她问。', '“你怕不怕？”她问。'],
+    ['弯引号写成直角引号', '「你怕不怕？」她问。', '风停了。“你怕不怕？”她问。', '“你怕不怕？”她问。'],
+    ['直角引号写成弯引号', '“信上写着‘别来’。”', '他念：「信上写着『别来』。」', '「信上写着『别来』。」'],
+    ['外包直角引号', '「钟楼已经修好。」', '钟楼已经修好。', '钟楼已经修好。'],
+    ['引文里多了半角空格', '“钟楼 已经修好。”', '钟楼已经修好。', '钟楼已经修好。'],
+    ['正文有全角空格', '钟楼已经修好。', '雨停。钟楼\u3000已经修好。', '钟楼\u3000已经修好。'],
+    ['引文丢了换段', '门开了。她走进去。', '门开了。\n\n\u3000\u3000她走进去。', '门开了。\n\n\u3000\u3000她走进去。'],
+    ['英文弯撇号写成直撇号', "It's over, he said.", 'Rain. It’s over, he said.', 'It’s over, he said.'],
+    ['英文空格写成换行', 'the old bell', 'He rang the old\nbell.', 'the old\nbell'],
+  ])('%s：照样对上，返回正文原句和位置', (_case, quote, source, expected) => {
+    const frozen = freezeChapterGoals(1, '修好钟楼')
+    const raw = [{ id: frozen.items[0]!.id, status: 'completed', description: '已完成。', evidence: [{ quote }] }]
+    const start = source.indexOf(expected)
+    expect(normalizeChapterGoalReview(raw, frozen, source, 'zh-CN').items[0]).toMatchObject({
+      status: 'completed', description: '已完成。', evidence: [{ quote: expected, start, end: start + expected.length }] })
+    expect(normalizeChapterGoalReview(raw, frozen, source, 'zh-CN', 'verbatim').items[0]?.status).toBe('unknown')
+  })
+
+  it.each([
     ['只多一个引号', '钟楼已经修好。”', '钟楼已经修好。'],
-    ['空白变化', '“钟楼 已经修好。”', '钟楼已经修好。'],
+    ['改了一个字', '两个人一前一后下到一楼', '两个人前一后下到一楼'],
+    ['漏了一个字', '叩了两下门。', '叩了两下门板。'],
+    ['忽略差异后有两处', '"修好了"', '“修好了”他说。她答：「修好了」'],
+    ['英文撇号在词内', 'The dog wagged its tail', 'The dog wagged it’s tail'],
+    ['英文撇号改了词', 'Well see', 'We’ll see'],
+    ['英文单词连写', 'a way out', 'away out'],
     ['标点变化', '“钟楼已经修好！”', '钟楼已经修好。'],
     ['跳句拼接', '“钟楼已经修好。工匠离开。”', '钟楼已经修好。他锁好大门。工匠离开。'],
     ['外围剥离后重复', '“修好了”', '修好了。他又说修好了。'],
@@ -127,12 +160,30 @@ describe('本章目标审稿合同', () => {
     expect(result.items[0]?.evidence).toEqual([])
   })
 
-  it('不能丢弃一条坏证据后仅靠其他有效引文通过', () => {
+  it.each(['completed', 'unmet'] as const)('多条引文里有一条对得上，就保留 %s 的判断，丢掉对不上的', status => {
     const frozen = freezeChapterGoals(1, '修好钟楼')
-    const result = normalizeChapterGoalReview([{ id: frozen.items[0]!.id, status: 'completed', description: '声称完成。',
-      evidence: [{ quote: '钟楼修好了' }, { quote: '“工匠不在正文中的回答”' }] }], frozen, '钟楼修好了。', 'zh-CN')
-    expect(result.items[0]?.status).toBe('unknown')
-    expect(result.items[0]?.evidence).toEqual([])
+    const raw = [{ id: frozen.items[0]!.id, status, description: '模型的判断。',
+      evidence: [{ quote: '“工匠不在正文中的回答”' }, { quote: '钟楼修好了' }] }]
+    const result = normalizeChapterGoalReview(raw, frozen, '钟楼修好了。', 'zh-CN')
+    expect(result).toMatchObject({ coverage: 'complete',
+      items: [{ status, description: '模型的判断。', evidence: [{ quote: '钟楼修好了', start: 0, end: 5 }] }] })
+    expect(parseChapterGoalReview(result)).toEqual(result)
+    expect(normalizeChapterGoalReview(raw, frozen, '钟楼修好了。', 'zh-CN', 'verbatim')).toMatchObject({ coverage: 'unknown', items: [{ status: 'unknown', evidence: [] }] })
+  })
+
+  it('模型自己说待核实时，对不上的引文丢掉，说明照留', () => {
+    const frozen = freezeChapterGoals(1, '修好钟楼')
+    const result = normalizeChapterGoalReview([{ id: frozen.items[0]!.id, status: 'unknown', description: '没写修了哪里。',
+      evidence: [{ quote: '正文没有的话' }] }], frozen, '钟楼修好了。', 'zh-CN')
+    expect(result).toMatchObject({ coverage: 'complete', items: [{ status: 'unknown', description: '没写修了哪里。', evidence: [] }] })
+  })
+
+  it('证据字段坏了仍算没核对', () => {
+    const frozen = freezeChapterGoals(1, '修好钟楼')
+    for (const evidence of ['钟楼修好了', undefined]) {
+      expect(normalizeChapterGoalReview([{ id: frozen.items[0]!.id, status: 'completed', description: '完成。', evidence }],
+        frozen, '钟楼修好了。', 'zh-CN')).toMatchObject({ coverage: 'unknown', items: [{ status: 'unknown' }] })
+    }
   })
 
   it('完全逐字命中的重复引文保留原有首个偏移行为', () => {
@@ -398,6 +449,15 @@ describe('「本章不要写」的审稿目标', () => {
     expect(parseChapterGoalReview(withItem({ status: 'completed', evidence: [quoted] }))).toBeNull()
     expect(parseChapterGoalReview(withItem({ status: ['unknown'] }))).toBeNull()
     expect(parseChapterGoalReview(withItem({ status: 'completed', evidence: [] }))).not.toBeNull()
+  })
+
+  it('说没写却附了引文的，引文在正文里找不到也不能算数', () => {
+    const review = normalizeChapterGoalReview([
+      { id: 'ch5:keyEvents:1', status: 'unknown', description: '没写到会合。', evidence: [] },
+      { id: 'ch5:avoid:1', status: 'completed', description: '没有揭示身份。', evidence: [{ quote: '正文没有的话' }] },
+      { id: 'ch5:avoid:2', status: 'unmet', description: '反派出现了。', evidence: [{ quote: '正文没有的话' }] },
+    ], frozen, prose, 'zh-CN')
+    expect(review.items.slice(1).map(item => [item.status, item.evidence])).toEqual([['unknown', []], ['unknown', []]])
   })
 
   it('作者照占位示例用分号把几条写在一行时，每条仍各出一项', () => {
