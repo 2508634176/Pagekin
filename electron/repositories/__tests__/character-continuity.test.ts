@@ -184,16 +184,19 @@ describe('角色状态写入追加时间线节点', () => {
       f.derive(adoptedFrom, { physicalState: '已死' })
       f.accept(adoptedFrom)
       const nodes = readCharacterContinuityNodes(f.db)
-      const promptAt = (chapter: number) => blueprintCharacterStatesFor(blueprintCharacterStates({ nodes, startChapter: chapter, endChapter: chapter, firstFinalizedChapter: 1,
-        outline: '', batchChapters: 5, language: 'zh-CN' }), [chapter], 'zh-CN')
+      const batch = (from: number, to: number) => blueprintCharacterStatesFor(blueprintCharacterStates({ nodes, startChapter: from, endChapter: to, firstFinalizedChapter: 1,
+        outline: '', batchChapters: 5, language: 'zh-CN' }), Array.from({ length: to - from + 1 }, (_, index) => from + index), 'zh-CN')
+      const promptAt = (chapter: number) => batch(chapter, chapter)
       const remindsAt = (chapterNumber: number) => findBlueprintContinuityRisks([], { chapterNumber, title: '', role: '', purpose: '', keyEvents: '', characters: ['林岚'],
         suspenseHook: '', userGuidance: '', notes: '' }, [], nodes).length > 0
       const writeAt = (chapter: number) => JSON.stringify(characterTimelinePromptLines({ nodes, chapter, characterIds: [f.lin], currentNames: new Map(), language: 'zh-CN' }))
-      return { f, promptAt, remindsAt, writeAt }
+      const deathKeyAt = (chapterNumber: number) => findBlueprintContinuityRisks([], { chapterNumber, title: '', role: '', purpose: '', keyEvents: '', characters: ['林岚'],
+        suspenseHook: '', userGuidance: '', notes: '' }, [], nodes).map(finding => finding.stableFactKey)
+      return { f, promptAt, remindsAt, writeAt, batch, deathKeyAt }
     }
 
     it('来自第 3 章、因作者写过第 5 章而存到第 5 章：重写第 5 章时用它，不退回作者的旧值', () => {
-      const { f, promptAt, remindsAt, writeAt } = setup(3, 5)
+      const { f, promptAt, remindsAt, writeAt, batch, deathKeyAt } = setup(3, 5)
       expect(stateEvents(f).map(event => [event.value, event.effective_chapter])).toEqual([['左臂擦伤', 5], ['已死', 5]])
       expect(promptAt(5)).toContain('章起）：已死')
       expect(promptAt(5)).not.toContain('左臂擦伤')
@@ -204,6 +207,8 @@ describe('角色状态写入追加时间线节点', () => {
       expect(remindsAt(3)).toBe(false)
       expect(writeAt(4)).toContain('已死')
       expect(writeAt(3)).not.toContain('已死')
+      expect(batch(4, 6)).not.toContain('又有变化')
+      expect(deathKeyAt(4)).toEqual(deathKeyAt(6))
     })
 
     it('来自第 5 章：重写第 5 章时还没发生，第 6 章起才用', () => {
