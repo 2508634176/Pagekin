@@ -201,6 +201,7 @@ describe('保存前先测连接（#1250 F2）', () => {
   it.each([
     ['模型名不对', failed('error.connectionTestModelNotFound', 404), modelNameInput],
     ['服务商用 503 说没有这个模型', failed('error.connectionTestModelNotFound', 503), modelNameInput],
+    ['免费模型只能在 OpenCode 里用 429', failed('error.connectionTestFreeModelOpenCodeOnly', 429), modelNameInput],
     ['地址不对', failed('error.connectionTestAddressNotFound', 404), baseUrlInput],
     ['没连上', { success: false } as ConnectionTestResult, baseUrlInput],
   ])('%s时，「改一下再试」把光标放进对应的输入框', async (_name, result, field) => {
@@ -214,6 +215,7 @@ describe('保存前先测连接（#1250 F2）', () => {
   it.each([
     ['余额不足 402', failed('error.connectionTestNoBalance', 402)],
     ['余额不足 403', failed('error.connectionTestNoBalance', 403)],
+    ['控制台没放行 400', failed('error.connectionTestNotEnabled', 400)],
     ['代理要登录 407', failed('error.modelRequestHttp', 407)],
     ['请求太频繁 429', failed('error.connectionTestRateLimited', 429)],
     ['服务商出错 500', failed('error.modelRequestHttp', 500)],

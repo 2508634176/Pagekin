@@ -38,6 +38,10 @@ const WEB_PAGE = '这个 Base URL 打开的是网页，请照服务商的文档�
 const EMPTY_REPLY = '模型没有回复，请换一个模型。'
 const NOT_ENABLED = '订阅已到期，或服务商控制台没放行这个模型，请到控制台处理。'
 const PROVIDER_ERROR = '服务商报错，请检查各栏，填对了就过几分钟再试。'
+const FREE_MODEL = '免费模型只能在 OpenCode 里用，请换付费模型，或改用 OpenCode Go。'
+
+const TRAINING_BLOCKED = String.raw`{"error":{"type":"invalid_request_error","message":"Every provider serving this model trains on request data. An owner or admin can turn on \"Allow paid endpoints that train on request data\" at https://opencode.ai/console/org_fixture/settings/privacy#training to use it."}}`
+const FREE_MODEL_REFUSED = '{"type":"error","error":{"type":"FreeUsageLimitError","message":"Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going: https://opencode.ai/go?utm_source=gateway&utm_medium=refusal&utm_campaign=free-limit"}}'
 
 const profile = (protocol: ModelProtocol, changes: Partial<ModelProfile> = {}): ModelProfile => ({
   id: `m-${protocol}`, name: protocol, provider: 'custom', protocol, modelName: 'relay-model', apiKey: PROFILE_KEY,
@@ -123,6 +127,7 @@ describe('连接测试失败时按原因说明（#1250 F1）', () => {
     ['OpenCode Go 没开放模型所在地区（按公开 issue 重构）', 403, '{"error":{"type":"permission_error","message":"This Go model requires Global regions."}}', NOT_ENABLED],
     ['OpenCode Go 额度用完', 429, '{"type":"error","error":{"type":"GoUsageLimitError","message":"Go usage limit exceeded"},"metadata":{"limitName":"5 hour"}}', RATE_LIMITED],
     ['OpenCode Go 里没有这个模型', 400, '{"error":{"type":"server_error","message":"Model no-such-model isn\'t included in OpenCode Go. See the models it includes at https://opencode.ai/console/org_fixture/go"}}', MODEL_NOT_FOUND],
+    ['免费模型只说额度用完，没说只能在 OpenCode 里用', 429, '{"type":"error","error":{"type":"FreeUsageLimitError","message":"Free usage limit reached."}}', RATE_LIMITED],
     ['400 说别的东西 does not exist', 400, '{"message":"Project does not exist"}', PROVIDER_ERROR],
   ])('%s', async (_label, status, body, expected) => {
     respondWith(status, body)
@@ -153,6 +158,17 @@ describe('429 先按频率说，不看回复里还提了什么', () => {
   it.each(['insufficient_quota', 'Your balance is too low', '余额不足'])('429 说 %s，仍是余额不足', async reply => {
     respondWith(429, reply)
     expect((await testConnection(profile('openai'))).shown).toBe(NO_BALANCE)
+  })
+})
+
+describe('OpenCode 的两种拒绝：写作、检索、重排说的一样（#1275）', () => {
+  it.each<[string, ModelProfile['purposes'][number]]>([['写作', 'generation'], ['检索', 'embedding'], ['重排', 'rerank']])('%s模型', async (_label, purpose) => {
+    for (const [status, body, expected] of [[400, TRAINING_BLOCKED, NOT_ENABLED], [429, FREE_MODEL_REFUSED, FREE_MODEL]] as const) {
+      respondWith(status, body)
+      const { raw, shown } = await testConnection(profile('openai', { purposes: [purpose] }))
+      expect(shown).toBe(expected)
+      expect((raw as unknown as { failure: WireFailure }).failure.note?.params).toEqual({ status })
+    }
   })
 })
 
