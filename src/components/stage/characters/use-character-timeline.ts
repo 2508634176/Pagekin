@@ -13,7 +13,7 @@ export type CharacterTimelineView =
   | { status: 'loading' }
   | { status: 'failed' }
   | { status: 'ready'; chapters: CharacterTimelineChapter[]; changeCount: number; chapterRange: StateChapterRange
-    relations: FinalizedRelationLine[]; unfinalizedChapters: number[]; hasFinalizedRecord: boolean; survivingStates: CharacterStateNode[] }
+    relations: FinalizedRelationLine[]; unfinalizedChapters: number[]; hasFinalizedRecord: boolean; survivingStates: CharacterStateNode[]; stateUpdatedChapter: number }
 
 export function useCharacterTimeline(characterId: string | undefined, enabled: boolean): { timeline: CharacterTimelineView; reload: () => void } {
   const rosterRevision = useCharacterStore(state => state.rosterRevision)
@@ -37,10 +37,10 @@ export function useCharacterTimeline(characterId: string | undefined, enabled: b
 function timelineView(loaded: { characterId: string; timeline: CharacterContinuityView | null } | null, characterId: string | undefined): CharacterTimelineView {
   if (!loaded || loaded.characterId !== characterId) return { status: 'loading' }
   if (!loaded.timeline) return { status: 'failed' }
-  const { nodes, chapterRange, relations, unfinalizedChapters } = loaded.timeline
+  const { nodes, chapterRange, relations, unfinalizedChapters, stateUpdatedChapter } = loaded.timeline
   const chapters = characterTimeline(nodes)
   const survivingStates = survivingAuthoredStates(nodes)
-  return { status: 'ready', chapters, changeCount: chapters.reduce((sum, group) => sum + group.changes.length, 0), chapterRange, relations, unfinalizedChapters, survivingStates,
+  return { status: 'ready', chapters, changeCount: chapters.reduce((sum, group) => sum + group.changes.length, 0), chapterRange, relations, unfinalizedChapters, survivingStates, stateUpdatedChapter,
     hasFinalizedRecord: nodes.some(node => 'source' in node.provenance && !!node.provenance.source) }
 }
 

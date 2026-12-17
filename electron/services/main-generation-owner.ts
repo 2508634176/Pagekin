@@ -51,7 +51,7 @@ import type { EditorInlineInput, EditorInlineRecovery, EditorInlineGenerationCha
 import { validateEditorInlineInput, readEditorInlineContext, readEditorInlineTask } from './editor-inline-generation'
 import type { FinalizationGenerationChannels, FinalizationGenerationSlot, FinalizationGenerationRecovery } from '../../src/shared/finalization-generation'
 import { FinalizationGeneration } from './finalization-generation'
-import { finalizationSlotKey, readFinalizationGenerationContext } from './finalization-generation-source'
+import { finalizationGenerationTask, finalizationSlotKey, readFinalizationGenerationContext } from './finalization-generation-source'
 import { proveFinalizedCharacterGeneration } from './finalized-character-generation-proof'
 import { FinalizedCharacterEvidenceError, parseFinalizedCharacterStateResponse, type FinalizedCharacterContext } from '../../src/shared/finalized-continuity'
 import type { GraphGenerationChannels, GraphGenerationInput, GraphGenerationRecovery } from '../../src/shared/graph-generation'
@@ -1231,8 +1231,17 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       throw error
     }
   }
+  const finalizationOpen = (run: DurableGenerationRun): boolean => !finalizations.effectInForce(run)
+    && !repository.budget(run.rootActionId).attempts.some(attempt => ['reserved', 'dispatch-marked'].includes(attempt.status))
+  const finalizationPromptOutdated = (run: DurableGenerationRun): boolean =>
+    ignoreFailureSync(`Failed to check the finalization prompt for run ${run.runId}, keeping the saved result`, () => {
+      const context = readFinalizationGenerationContext(run)
+      const latest = readFinalizationGenerationContext({ ...run, binding: deps.rebuildBinding(run.binding, modelReceipt(run.binding)) })
+      const template = latest.writingLanguage === context.writingLanguage ? latest.template : context.template
+      return !isDeepStrictEqual(finalizationGenerationTask({ ...context, template }, deps.transferOrigin?.()), finalizations.task(run))
+    }) ?? false
   const finalizationRetriesWithNewRun = (run: DurableGenerationRun): boolean => {
-    if (finalizations.effectInForce(run) || repository.budget(run.rootActionId).attempts.some(attempt => ['reserved', 'dispatch-marked'].includes(attempt.status))) return false
+    if (!finalizationOpen(run)) return false
     if (repository.budget(run.rootActionId).root.operation === 'batch-chapters' && modelRemoved(run)) return true
     const candidate = viewOf(run).candidates?.at(-1)
     if (candidate?.status !== 'completed' || !candidate.compositionEligible) return true
@@ -1446,7 +1455,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       if (!request || Object.keys(request).some(key => !['slot', 'modelId', 'parentRootActionId', 'retryRunId'].includes(key))) throw new Error('GENERATION_FINALIZATION_SLOT_INVALID')
       const { slot } = request, prior = finalizations.find(slot)
       const explicitRetry = prior !== undefined && request.retryRunId === prior.runId
-      const authorRetry = explicitRetry && finalizationRetriesWithNewRun(prior)
+      const authorRetry = explicitRetry && (finalizationRetriesWithNewRun(prior) || finalizationOpen(prior) && finalizationPromptOutdated(prior))
       const unsentModelRemoved = !!prior && runAttempts(prior.runId).length === 0 && modelRemoved(prior)
       if (prior && !authorRetry && !finalizations.retryable(prior) && !unsentModelRemoved) return finalizationRecovery(prior)
       const sibling = finalizations.find({ source: slot.source, stepKey: slot.stepKey === 'chapter_notes' ? 'character_cards' : 'chapter_notes' })

@@ -188,7 +188,16 @@ function readUnfinalizedChapters(db: BetterSqlite3.Database): number[] {
     AND chapter_number NOT IN (SELECT chapter_number FROM drafts WHERE status='finalized') ORDER BY chapter_number`).pluck().all() as number[]
 }
 
+function readStateUpdatedChapter(db: BetterSqlite3.Database, characterId: string): number {
+  return db.prepare(`WITH sources(draft_id) AS (
+      SELECT json_extract(provenance_json,'$.source.draftId') FROM character_continuity_events WHERE subject_id=@id AND aspect<>'relation'
+      UNION SELECT json_extract(field.value,'$.source.draftId') FROM characters c,json_each(CASE WHEN json_valid(c.cs_provenance) THEN c.cs_provenance ELSE '{}' END) field WHERE c.character_id=@id
+    ) SELECT COALESCE(MAX(d.chapter_number),0) FROM drafts d WHERE d.status='finalized' AND (d.id IN (SELECT draft_id FROM sources WHERE draft_id IS NOT NULL)
+      OR d.chapter_number=(SELECT cs_updated_at_chapter FROM characters WHERE character_id=@id) AND NOT EXISTS (SELECT 1 FROM sources WHERE draft_id IS NOT NULL))`)
+    .pluck().get({ id: characterId }) as number
+}
+
 export function readCharacterContinuityTimeline(db: BetterSqlite3.Database, characterId: string): CharacterContinuityTimeline {
   return { nodes: withoutRelationRestatements(readContinuityNodesWithCurrentNames(db, [characterId])), chapterRange: readStateChapterRange(db),
-    unfinalizedChapters: readUnfinalizedChapters(db) }
+    unfinalizedChapters: readUnfinalizedChapters(db), stateUpdatedChapter: readStateUpdatedChapter(db, characterId) }
 }
