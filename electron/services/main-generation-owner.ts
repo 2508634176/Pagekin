@@ -1120,16 +1120,20 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const last = runAttempts(run.runId).at(-1)
     return last && (volatileReceipts.get(last.attemptId) ?? repository.receipt(last.attemptId))
   }
-  const batchStall = (batch: GenerationBatchHistory, chapterNumber: number): GenerationBatchStall | undefined => {
-    const saved = batch.completedChapters.find(chapter => chapter.chapterNumber === chapterNumber)
+  const batchStall = (batch: GenerationBatchHistory): GenerationBatchStall | undefined => {
+    const pendingCharacters = batch.completedChapters.find(chapter => chapter.characterStatePending)
+    const chapterNumber = pendingCharacters?.chapterNumber ?? batch.nextChapterNumber!
+    const saved = pendingCharacters ?? batch.completedChapters.find(chapter => chapter.chapterNumber === chapterNumber)
     const stage = saved ? 'finalization' : 'drafting'
     if (!deps.loadModel(batch.models[stage])) return { stage, chapterNumber, modelId: batch.models[stage], cause: 'model-missing' }
     const finalizationId = saved?.finalizationId ?? saved?.pendingFinalizationId
     const run = !saved ? batch.currentChapterRunHandle && repository.get(batch.currentChapterRunHandle.runId)
-      : finalizationId && finalizations.find({ source: { finalizationId, draftId: saved.draftId, chapterNumber, contentHash: saved.contentHash }, stepKey: 'chapter_notes' })
+      : finalizationId && finalizations.find({ source: { finalizationId, draftId: saved.draftId, chapterNumber, contentHash: saved.contentHash }, stepKey: pendingCharacters ? 'character_cards' : 'chapter_notes' })
     if (!run || saved && (finalizations.effectInForce(run) || modelReceipt(run.binding).modelId !== batch.models.finalization)) return undefined
     const receipt = latestReceipt(run)
-    const cause = receipt?.result?.finishReason === 'content_filter' ? 'content-blocked' : BATCH_STALL_CAUSE.get(receipt?.failureCode)
+    const finishReason = receipt?.result?.finishReason
+    const unusable = saved && (finishReason === 'stop' || finishReason === 'length') && finalizationRetriesWithNewRun(run)
+    const cause = finishReason === 'content_filter' ? 'content-blocked' : BATCH_STALL_CAUSE.get(receipt?.failureCode) ?? (unusable ? 'reply-unusable' : undefined)
     return cause && { stage, chapterNumber, modelId: modelReceipt(run.binding).modelId, cause }
   }
   const listRecovery = (): GenerationRecoveryList => {
@@ -1189,7 +1193,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       try {
         const batch = draftEffects.readBatchHistory(batchId, deps.projectId, commits)
         if (!batch.sourceCurrent || batch.nextChapterNumber === null) continue
-        const stalled = ignoreFailureSync(`Failed to read why batch ${batchId} stopped, offering a plain resume`, () => batchStall(batch, batch.nextChapterNumber!))
+        const stalled = ignoreFailureSync(`Failed to read why batch ${batchId} stopped, offering a plain resume`, () => batchStall(batch))
         list.batches.push({ ...batch, ...(stalled ? { stalled } : {}) })
       } catch { list.partial = true }
     }

@@ -495,6 +495,54 @@ describe('运行侧页', () => {
     expect(host!.textContent).toContain('批量正文：已保存 1 章，下一章 4')
   })
 
+  describe('批次停在末章的角色状态（#1356）', () => {
+    const stoppedAtLast = (error = 'FINALIZATION_GENERATION_CONTENT_FILTERED', ok = false) => ({ chapterNumber: 4, steps: {
+      chapter_notes: { storedLabel: '章节剧情要点', ok: true }, character_cards: { storedLabel: '角色状态更新', ok, ...(ok ? {} : { error }) } } })
+    const batchRun = (patch: Partial<WorkflowRun> = {}) => run('4', 'failed', { type: 'batch_generate', title: '批量自动定稿 · 第 3 至 4 章', finalizeOutcome: stoppedAtLast(), ...patch })
+    const notices = () => [...host!.querySelectorAll('.pi-notice')].map(node => node.getAttribute('data-tone'))
+
+    it.each<[InterfaceLocale, string]>([['zh-CN', '去重试'], ['en-US', 'Go to retry'], ['ja-JP', '再試行へ']])('失败卡给出去处，点了打开那一章的后处理：%s', async (locale, name) => {
+      useLocaleStore.setState({ interfaceLocale: locale, locale: copyLocale(locale) })
+      useWorkflowStore.setState({ history: [batchRun({ uiLocale: copyLocale(locale) })] })
+      await render()
+      expect(notices()).toEqual(['danger'])
+      expect(host!.querySelectorAll('.run-step-icon[data-tone="warn"]')).toHaveLength(0)
+      await click(name)
+      expect(useStageStore.getState().sheet).toBeNull()
+      expect(useStageStore.getState().postProcessRequest).toMatchObject({ chapterNumber: 4 })
+    })
+
+    it('重试没用的写「去查看」；没有要补的、不是批次的失败都不给', async () => {
+      useWorkflowStore.setState({ history: [batchRun({ finalizeOutcome: stoppedAtLast('GENERATION_CONTEXT_LENGTH_EXCEEDED') })] })
+      await render()
+      expect(button('去查看')).toBeTruthy()
+      for (const other of [batchRun({ finalizeOutcome: undefined }), batchRun({ finalizeOutcome: stoppedAtLast('', true) }), batchRun({ type: 'chapter_creation' })]) {
+        await act(async () => useWorkflowStore.setState({ history: [other] }))
+        expect(host!.querySelectorAll('.pi-notice button')).toHaveLength(0)
+      }
+    })
+
+    it('作者在那一章补好之后，旧的失败卡不再给「去重试」', async () => {
+      useWorkflowStore.setState({ history: [batchRun()] })
+      await render()
+      expect(button('去重试')).toBeTruthy()
+      await act(async () => { await useWorkflowStore.getState().startWorkflow({ type: 'post_process', projectPath: session.projectPath, projectSession: session, title: '第 4 章 · 修复后处理', onComplete: { mode: 'silent' },
+        steps: [{ name: { key: 'chapter.rebuild-post-process' }, executor: async (_step, context) => { context.data.finalizePostProcess = stoppedAtLast('', true) } }] }) })
+      await click('历史')
+      await act(async () => button(/批量自动定稿/)!.click())
+      expect(host!.querySelector('.pi-notice[data-tone="danger"]')).toBeTruthy()
+      expect(button('去重试')).toBeFalsy()
+    })
+
+    it('失败的章不提没有创作资料，写完的章照旧说', async () => {
+      const failed = batchRun()
+      const step = { ...failed.steps[0]!, knowledgeUse: { kind: 'no-material' } as KnowledgeUse }
+      useWorkflowStore.setState({ history: [{ ...failed, steps: [{ ...step, id: 'a', status: 'completed' }, { ...step, id: 'b', status: 'failed' }] }] })
+      await render()
+      expect([...host!.querySelectorAll('.run-step')].map(node => node.textContent!.includes('还没有创作资料'))).toEqual([true, false])
+    })
+  })
+
   describe('批次停在定稿后处理（#1356）', () => {
     const CHANGE_FIRST = '内容被模型服务拦截。请给「定稿后处理」换模型再继续。'
     const stopped = (cause: string) => [{ batchId: '批次', modelId: '甲', models: { drafting: '甲', finalization: '甲' }, mode: 'auto_finalize', targetUnits: 900,

@@ -40,7 +40,7 @@ import {
 } from '../shared/workflow-resource-claims'
 import type { FrozenWritingSkillSnapshot } from '../services/agent/writing-skill-bindings'
 import { freezeWritingSkillsSnapshot } from '../services/agent/writing-skill-bindings'
-import { finalizationGap, type FinalizeOutcome } from '../shared/finalization-gap'
+import { finalizationGap, stoppedBatchGap, type FinalizeOutcome } from '../shared/finalization-gap'
 import { FINALIZE_POST_PROCESS_KEY, stageNotice, type BackgroundNotice } from '../services/workflows/stage-notice'
 import { ipc } from '../services/ipc-client'
 import type { WritingSkillStage } from '../shared/writing-skills'
@@ -302,7 +302,7 @@ function stoppedByCancellation(context: WorkflowContext, error: unknown): boolea
 function prependRunHistory(history: WorkflowRun[], run: WorkflowRun): WorkflowRun[] {
   const { finalizeOutcome } = run
   const settled = finalizeOutcome ? history.map(previous =>
-    finalizationGap(previous)?.chapterNumber === finalizeOutcome.chapterNumber && sameProjectPathKey(previous.projectPath, run.projectPath)
+    (finalizationGap(previous) ?? stoppedBatchGap(previous))?.chapterNumber === finalizeOutcome.chapterNumber && sameProjectPathKey(previous.projectPath, run.projectPath)
       ? { ...previous, finalizeOutcome } : previous) : history
   return [run, ...settled.filter(previous => previous.id !== run.id)].slice(0, 50)
 }
