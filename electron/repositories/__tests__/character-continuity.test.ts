@@ -760,6 +760,22 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     expect(f.column(f.lin, 'physicalState')).toBe('死亡')
   })
 
+  it('作者写的是死因加死，后一章写成受伤只给建议', () => {
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '左肋中刀，透背，伤重身亡' }))
+    finalize(f, 2); finalize(f, 3)
+    expect(f.derive(3, { physicalState: '左肩有伤' })).toMatchObject({ applied: 0, candidates: [{ value: '左肩有伤' }] })
+    expect(f.column(f.lin, 'physicalState')).toBe('左肋中刀，透背，伤重身亡')
+  })
+
+  it('作者写明已死，后一章写成死因加死照常更新', () => {
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '死亡' }))
+    finalize(f, 2); finalize(f, 3)
+    expect(f.derive(3, { physicalState: '左肋中刀，失血身亡' })).toMatchObject({ applied: 1, candidates: [] })
+    expect(f.column(f.lin, 'physicalState')).toBe('左肋中刀，失血身亡')
+  })
+
   it('盖过作者的那一章删掉后，写章材料用时间线上还算数的值，名单里的派生判定不变', () => {
     const f = fixture()
     const material = () => currentCharacterProjection(f.db, scope.projectId).find(row => row.character_id === f.lin)!
