@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 
 import { finalizeChapter } from './f491-scenarios.mjs'
 import * as blueprint from './pages/blueprint.mjs'
-import * as chapterView from './pages/chapter-view.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
 import { afterIpc, seedStageSample } from './scenarios.mjs'
 import { countUnits, STAGE_SAMPLE } from './stage-sample.mjs'
@@ -31,12 +30,11 @@ const withKeeperDyingInChapter3 = context => seedStageSample(context, { landOnCh
   for (let chapterNumber = 4; chapterNumber <= STAGE_SAMPLE.titles.length; chapterNumber += 1) await done('db:blueprint-delete', chapterNumber)
 } })
 
-const keeperState = physicalState => prompt => {
+function keeperDies(prompt) {
   const id = /"characterId": "([^"]+)",\s*"name": "守塔人"/u.exec(prompt)?.[1]
   if (!id || !prompt.includes(DEATH)) return '{"updates":[]}'
-  return JSON.stringify({ updates: [{ characterId: id, currentState: { physicalState, keyItems: '灯室钥匙留在身上' }, evidence: { text: DEATH } }] })
+  return JSON.stringify({ updates: [{ characterId: id, currentState: { physicalState: '已死，倒在灯室的钟绳旁', keyItems: '灯室钥匙留在身上' }, evidence: { text: DEATH } }] })
 }
-const keeperDies = keeperState('已死，倒在灯室的钟绳旁')
 const UNREAD = '人物状态没读到，这次没查完。'
 
 async function failStateReads(app) {
@@ -109,48 +107,6 @@ export const I1346_SCENARIOS = {
     assert.equal(await page.getByText(NOTICE).count(), 0, '确认有意安排后再保存不再提醒')
     await shoot('i1346-after-confirm')
     return { section }
-  } },
-
-  'i1346-cause-of-death': { model: true, setup: withKeeperDyingInChapter3, run: async context => {
-    const { page, fake, shoot } = context
-    fake.replyCharacterState(keeperState('左肋中刀，失血身亡'))
-    fake.replyDirectoryBlueprints()
-    await finalizeChapter(page, 3)
-    await closeRuns(page)
-
-    await blueprint.open(page)
-    await blueprint.generateRange(page, 4, 5)
-    await runSheet.waitForRunDone(page)
-    const prompt = fake.chats.find(chat => chat.kind === 'directory-blueprints').messages.at(-1).content
-    assert.ok(prompt.includes(HEADING), '蓝图请求带上了定稿后的人物状态')
-    const section = prompt.slice(prompt.indexOf(HEADING))
-    assert.ok(section.includes('- 守塔人：身体状态（第3章定稿）：左肋中刀，失血身亡'), section)
-    await closeRuns(page)
-
-    await blueprint.planItem(page, 4).click()
-    await card(page).waitFor({ state: 'visible' })
-    await card(page).getByRole('textbox', { name: '出场人物' }).fill('守塔人')
-    await page.keyboard.press('Enter')
-    await save(page)
-    await page.getByText(NOTICE).waitFor({ state: 'visible' })
-    await page.getByText(NOTICE).scrollIntoViewIfNeeded()
-    await shoot('cause-after-save')
-
-    await blueprint.writeNext(page)
-    await blueprint.preflight(page).getByText(NOTICE).waitFor({ state: 'visible' })
-    await shoot('cause-before-write')
-    await blueprint.preflight(page).getByRole('button', { name: '仅本次忽略' }).click()
-    await runSheet.waitUntilOpen(page)
-    await runSheet.waitForRunDone(page)
-    await closeRuns(page)
-
-    await chapterView.open(page, 4)
-    await chapterView.review(page)
-    const sheet = chapterView.reviewSheet(page)
-    await sheet.getByText(NOTICE).first().waitFor({ state: 'visible', timeout: 60_000 })
-    await sheet.getByText(NOTICE).last().scrollIntoViewIfNeeded()
-    await shoot('cause-review')
-    return { section, review: await sheet.innerText() }
   } },
 
   'i1346-states-unread': { model: true, setup: withKeeperDyingInChapter3, run: async context => {

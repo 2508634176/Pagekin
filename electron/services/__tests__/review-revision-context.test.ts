@@ -424,14 +424,6 @@ describe('审稿的死亡提醒读人物状态', () => {
     expect(captureReviewRevisionContext(f.db, f.request, PROJECT_ID, legacy).frozen).toEqual(legacy)
   })
 
-  it('开跑时还认不出「失血身亡」这种写法、当时没有提醒的审稿，升级后续跑不会多出新提醒', () => {
-    const f = cast()
-    authorSave(f.db, '失血', { physicalState: '左肋中刀，失血身亡' }, 1)
-    expect(f.capture().preflightFindings.map(item => item.stableFactKey)).toEqual(['death:1:lin'])
-    const legacy = frozenBefore(f, [])
-    expect(captureReviewRevisionContext(f.db, f.request, PROJECT_ID, legacy).frozen).toEqual(legacy)
-  })
-
   it('升级后开跑的审稿续跑仍与原上下文相等', () => {
     const f = cast('林岚已经死亡。')
     const { frozen } = captureReviewRevisionContext(f.db, f.request, PROJECT_ID)

@@ -190,25 +190,21 @@ describe('角色状态写入追加时间线节点', () => {
       const remindsAt = (chapterNumber: number) => findBlueprintContinuityRisks([], { chapterNumber, title: '', role: '', purpose: '', keyEvents: '', characters: ['林岚'],
         suspenseHook: '', userGuidance: '', notes: '' }, [], nodes).length > 0
       const writeAt = (chapter: number) => JSON.stringify(characterTimelinePromptLines({ nodes, chapter, characterIds: [f.lin], currentNames: new Map(), language: 'zh-CN' }))
-      const deathKeyAt = (chapterNumber: number) => findBlueprintContinuityRisks([], { chapterNumber, title: '', role: '', purpose: '', keyEvents: '', characters: ['林岚'],
-        suspenseHook: '', userGuidance: '', notes: '' }, [], nodes).map(finding => finding.stableFactKey)
-      return { f, promptAt, remindsAt, writeAt, batch, deathKeyAt }
+      return { f, promptAt, remindsAt, writeAt, batch }
     }
 
     it('来自第 3 章、因作者写过第 5 章而存到第 5 章：重写第 5 章时用它，不退回作者的旧值', () => {
-      const { f, promptAt, remindsAt, writeAt, batch, deathKeyAt } = setup(3, 5)
+      const { f, promptAt, remindsAt, writeAt, batch } = setup(3, 5)
       expect(stateEvents(f).map(event => [event.value, event.effective_chapter])).toEqual([['左臂擦伤', 5], ['已死', 5]])
       expect(promptAt(5)).toContain('章起）：已死')
       expect(promptAt(5)).not.toContain('左臂擦伤')
       expect(remindsAt(5)).toBe(true)
       expect(promptAt(4)).toContain('已死')
-      expect(remindsAt(4)).toBe(true)
+      expect(remindsAt(4)).toBe(false)
       expect(promptAt(3)).toBe('')
-      expect(remindsAt(3)).toBe(false)
       expect(writeAt(4)).toContain('已死')
       expect(writeAt(3)).not.toContain('已死')
       expect(batch(4, 6)).not.toContain('又有变化')
-      expect(deathKeyAt(4)).toEqual(deathKeyAt(6))
     })
 
     it('来自第 5 章：重写第 5 章时还没发生，第 6 章起才用', () => {
@@ -760,28 +756,12 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     expect(f.column(f.lin, 'physicalState')).toBe('死亡')
   })
 
-  it('作者写的是死因加死，后一章写成受伤只给建议', () => {
+  it('作者写「已死，据说凶手姓李」，后一章写成受伤只给建议', () => {
     const f = fixture()
-    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '左肋中刀，透背，伤重身亡' }))
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '已死，据说凶手姓李' }))
     finalize(f, 2); finalize(f, 3)
     expect(f.derive(3, { physicalState: '左肩有伤' })).toMatchObject({ applied: 0, candidates: [{ value: '左肩有伤' }] })
-    expect(f.column(f.lin, 'physicalState')).toBe('左肋中刀，透背，伤重身亡')
-  })
-
-  it.each(['左肋中刀的守卫，伤重身亡', '左肋中刀者李四，失血身亡', '中箭侍卫，身亡', '左肋中刀，失血身亡'])('作者写明已死，后一章整理出首句不是直写死亡的「%s」只给建议', value => {
-    const f = fixture()
-    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '死亡' }))
-    finalize(f, 2); finalize(f, 3)
-    expect(f.derive(3, { physicalState: value })).toMatchObject({ applied: 0, candidates: [{ value }] })
-    expect(f.column(f.lin, 'physicalState')).toBe('死亡')
-  })
-
-  it('作者写明已死，后一章整理出首句直写的死亡照常更新', () => {
-    const f = fixture()
-    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '死亡' }))
-    finalize(f, 2); finalize(f, 3)
-    expect(f.derive(3, { physicalState: '已死，葬在灯塔下' })).toMatchObject({ applied: 1, candidates: [] })
-    expect(f.column(f.lin, 'physicalState')).toBe('已死，葬在灯塔下')
+    expect(f.column(f.lin, 'physicalState')).toBe('已死，据说凶手姓李')
   })
 
   it('盖过作者的那一章删掉后，写章材料用时间线上还算数的值，名单里的派生判定不变', () => {
