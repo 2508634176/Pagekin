@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type Database from 'better-sqlite3'
-import { buildReviewGenerationReport } from '../../src/shared/review-generation-report'
+import { buildReviewGenerationReport, readReviewReportRule } from '../../src/shared/review-generation-report'
 import { buildReviewCycleRecheckReport, classifyFindingEvidenceChange, isReviewCycleRecheckVersion,
   recheckAuthorVerifiesResolved, unshownMustShowRecheckFindings,
   type ReviewCycleRecheckContext, type ReviewCycleRecheckFinding } from '../../src/shared/review-cycle'
@@ -176,10 +176,11 @@ function proveEffect(db: Database.Database, row: AttemptRow, expected: {
   const stored = effect(row)
   if (!stored || stored.kind !== expected.kind || stored.id !== expected.id || stored.index !== expected.index
     || stored.contentHash !== expected.contentHash || !HASH.test(String(stored.contextHash))) return false
-  if (stored.reportVersion !== undefined && (stored.reportVersion !== 2 || expected.kind !== 'review')) return false
+  const rule = readReviewReportRule(stored, Boolean(expected.recheck))
+  if (!rule) return false
   const allowed = expected.kind === 'revision'
     ? ['artifact', 'compositionHash', 'contentHash', 'contextHash', 'id', 'index', 'kind']
-    : ['artifact', 'contentHash', 'contextHash', 'id', 'index', 'kind', ...(stored.reportVersion === 2 ? ['reportVersion'] : [])]
+    : ['artifact', 'contentHash', 'contextHash', 'id', 'index', 'kind', ...Object.keys(rule).sort()]
   if (Object.keys(stored).sort().join() !== allowed.join()) return false
   const binding = JSON.parse(row.binding_json) as Record<string, unknown>
   const proof = readReviewProof(binding.sourceManifest, hash)
@@ -236,11 +237,12 @@ function proveEffect(db: Database.Database, row: AttemptRow, expected: {
     const frozen = context as unknown as ReviewRevisionContext
     const rebuilt = JSON.stringify(expected.recheck
       ? (() => { const report = buildReviewCycleRecheckReport(artifact.text as string, frozen.source.content, expected.recheck!, frozen.uiLocale,
-        stored.reportVersion === 2 ? 2 : 1)
+        rule.reportVersion ?? 1)
         return { summary: report.summary, items: report.items } })()
       : buildReviewGenerationReport({ content: artifact.text as string,
         sourceContent: frozen.source.content, frozenGoals: frozen.frozenGoals, writingLanguage: frozen.writingLanguage,
-        uiLocale: frozen.uiLocale, preflightFindings: frozen.preflightFindings, reportVersion: stored.reportVersion === 2 ? 2 : 1 }), null, 2)
+        uiLocale: frozen.uiLocale, preflightFindings: frozen.preflightFindings, reportVersion: rule.reportVersion ?? 1,
+        previousChapterItems: rule.previousChapterItems }), null, 2)
     if (hash(rebuilt) !== expected.contentHash) return false
   }
   if (expected.kind === 'revision') {

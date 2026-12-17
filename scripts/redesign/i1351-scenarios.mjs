@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+
+import * as chapterView from './pages/chapter-view.mjs'
+import * as stage from './pages/stage.mjs'
+import { seedStageSample } from './scenarios.mjs'
+import { idle } from './recheck-hint-scenarios.mjs'
+import { countUnits, STAGE_SAMPLE } from './stage-sample.mjs'
+
+const TEXT = [
+  '雾钟又早响了一刻。林岚放下铅笔，问守塔人：“你昨夜上过灯室吗？”',
+  '守塔人摇头：“没有。钥匙一直在你父亲那里。”',
+  '她推开灯室的门，钟绳末端系着一张纸条，上面写着：别在涨潮时敲钟。',
+].join('\n\n')
+const EVENTS = ['守塔人说出钥匙在父亲那里', '林岚找到钟绳上的纸条', '林岚决定当夜留下']
+const EARLIER = '海风把她的围巾吹向内陆，像是有人在身后轻轻拽了一下。'
+assert.ok(STAGE_SAMPLE.finalized[2].includes(EARLIER) && !TEXT.includes(EARLIER))
+
+const seed = context => seedStageSample(context, { landOnChapter3: false, beforeReload: async ({ page, invoke, path, session }) => {
+  const draft = await invoke(page, 'db:draft-create', { chapterNumber: 3, version: 2, source: 'write', content: TEXT, wordCount: countUnits(TEXT) }, path, session)
+  assert.equal(draft.success, true, draft.failure?.code)
+  const blueprint = await invoke(page, 'db:blueprint-get', 3, path, session)
+  assert.equal((await invoke(page, 'db:blueprint-upsert', { ...blueprint, keyEvents: EVENTS.join('\n') }, path, session)).success, true)
+} })
+
+const goalReviews = [
+  { status: 'completed', description: '守塔人说了钥匙的下落。', evidence: [{ quote: '守塔人摇头："没有。钥匙一直在你父亲那里。"' }] },
+  { status: 'completed', description: '林岚看到了纸条。', evidence: [{ quote: '钟绳末端系着一张纸条，上面写着：别在涨潮时敲钟。' }, { quote: '她拆开纸条读了两遍。' }] },
+  { status: 'completed', description: '林岚留了下来。', evidence: [{ quote: '林岚决定今夜不走了。' }] },
+]
+
+const notes = [
+  { category: '措辞', severity: 'warning', description: '“像是有人”写得太虚，改成具体动作。', quote: EARLIER },
+  { category: '节奏', severity: 'warning', description: '开头一句可以再短些。', quote: '雾钟又早响了一刻。' },
+]
+const reportFor = (prompt, judgments) => {
+  const ids = [...new Set(prompt.match(/ch3:keyEvents:\d+/gu) ?? [])]
+  assert.equal(ids.length, EVENTS.length, `三件事各有一个目标（实际 ${ids.join('、')}）`)
+  return JSON.stringify({ summary: '线索清楚。', items: notes, goalReviews: ids.map((id, index) => ({ id, ...judgments[index] })) })
+}
+const STAYS_UNMET = { status: 'unmet', description: '正文没写她留下。', evidence: [{ quote: '她推开灯室的门' }, { quote: '她转身下了楼。' }] }
+
+const seedDeadCast = context => seedStageSample(context, { landOnChapter3: false, beforeReload: async ({ page, invoke, path, session }) => {
+  const draft = await invoke(page, 'db:draft-create', { chapterNumber: 3, version: 2, source: 'write', content: TEXT, wordCount: countUnits(TEXT) }, path, session)
+  assert.equal(draft.success, true, draft.failure?.code)
+  const roster = await invoke(page, 'db:character-roster-read', path, session)
+  const committed = await invoke(page, 'db:character-roster-commit', { operationId: randomUUID(), expectedRevision: roster.revision,
+    expectedIdentityRevision: roster.identityRevision, schemaVersion: 1, intent: 'manual_edit', entries: [...roster.entries, { characterId: `draft:${randomUUID()}`,
+      name: '守塔人', role: 'supporting', gender: '', age: '', appearance: '', personality: '', background: '', abilities: '', motivation: '', relationships: [], arc: '', notes: '',
+      currentState: { location: '', powerLevel: '', physicalState: '已死', mentalState: '', keyItems: '', recentEvents: '', updatedAtChapter: 2 } }] }, path, session)
+  assert.equal(committed.success, true, JSON.stringify(committed.failure))
+  const blueprint = await invoke(page, 'db:blueprint-get', 3, path, session)
+  assert.equal((await invoke(page, 'db:blueprint-upsert', { ...blueprint, keyEvents: EVENTS.slice(0, 2).join('\n'), characters: ['守塔人'] }, path, session)).success, true)
+} })
+
+const translated = (locale, { open, spine, chapter, report, folded, note }) => ({ model: true, setup: seed, run: async ({ page, invoke, reload, fake, shoot }) => {
+  fake.replyReview(prompt => prompt.includes('goalReviews') ? reportFor(prompt, goalReviews) : null)
+  await chapterView.open(page, 3)
+  await chapterView.review(page)
+  await idle(page)
+  assert.equal((await invoke(page, 'config:set', { locale })).success, true)
+  await reload()
+  await open(page, STAGE_SAMPLE.name)
+  await page.getByRole('navigation', { name: spine }).getByRole('button', { name: chapter }).click()
+  const details = page.getByRole('complementary', { name: report }).locator('details').filter({ hasText: folded })
+  await details.locator('summary').click()
+  await details.getByText(note).waitFor({ state: 'visible' })
+  await details.scrollIntoViewIfNeeded()
+  await shoot(`i1351-folded-${locale.slice(0, 2)}`)
+  return { summary: await details.locator('summary').innerText() }
+} })
+
+export const I1351_SCENARIOS = {
+  'i1351-en': translated('en-US', { open: stage.openFromLibraryEn, spine: 'Writing flow', chapter: /^3\D/, report: 'Review report',
+    folded: '1 note from the previous chapter', note: 'Quoted only from the previous chapter, so not counted.' }),
+  'i1351-ja': translated('ja-JP', { open: stage.openFromLibraryJa, spine: '執筆工程', chapter: /^3\D/, report: 'レビューレポート',
+    folded: '前の章からの引用 1件', note: '引用文は前の章にしかないため、件数に含めていません。' }),
+
+  'i1351-review': { model: true, setup: seed, run: async ({ page, fake, shoot }) => {
+    fake.replyReview(prompt => prompt.includes('goalReviews') ? reportFor(prompt, goalReviews) : null)
+    await chapterView.open(page, 3)
+    await chapterView.review(page)
+    const sheet = chapterView.reviewSheet(page)
+    const folded = sheet.locator('details').filter({ hasText: '引自上一章 1 条' })
+    await folded.waitFor({ state: 'visible', timeout: 60_000 })
+    const stats = (await sheet.getByLabel('审稿统计').innerText()).split(/\s+/u)
+    const tags = await sheet.locator('.stage-ch-issues .stage-ch-issue-tag').allInnerTexts()
+    assert.deepEqual(stats, ['严重', '0', '建议', '1', '待核实', '1'])
+    assert.deepEqual(tags, ['改进建议 · 节奏', '待核实 · 本章目标'])
+    await shoot('i1351-report')
+    await folded.locator('summary').click()
+    await folded.getByText('引用的句子只在上一章，本章正文没有，不计入条数。').waitFor({ state: 'visible' })
+    await sheet.locator('summary').filter({ hasText: /^检查通过 2 项$/u }).click()
+    await folded.scrollIntoViewIfNeeded()
+    await shoot('i1351-folded')
+    return { stats, tags }
+  } },
+
+  'i1351-preflight': { model: true, setup: seedDeadCast, run: async ({ page, fake, shoot }) => {
+    fake.replyReview(prompt => {
+      const ids = [...new Set(prompt.match(/ch3:keyEvents:\d+/gu) ?? [])]
+      return prompt.includes('goalReviews') ? JSON.stringify({ summary: '有一处措辞要改。', items: [notes[0]], goalReviews: ids.map((id, index) => ({ id, ...goalReviews[index] })) }) : null
+    })
+    await chapterView.open(page, 3)
+    await chapterView.review(page)
+    const sheet = chapterView.reviewSheet(page)
+    await sheet.locator('summary').filter({ hasText: /^引自上一章 1 条$/u }).waitFor({ state: 'visible', timeout: 60_000 })
+    const issues = await sheet.locator('.stage-ch-issues .stage-ch-issue-tag').allInnerTexts()
+    await shoot('i1351-preflight')
+    assert.deepEqual(issues, ['改进建议 · 确定性一致性预检'])
+    await sheet.getByText('有一致性提醒要核对。引自上一章的意见已折叠。', { exact: true }).waitFor({ state: 'visible' })
+    return { issues }
+  } },
+
+  'i1351-recheck': { model: true, setup: seed, run: async ({ page, fake, shoot }) => {
+    const rechecked = []
+    fake.replyReview(prompt => {
+      const anchors = prompt.split('【需复核的原始证据锚点】')[1]
+      if (!anchors) return prompt.includes('goalReviews') && !prompt.includes('【已确认纳入本次修稿的审稿项】') ? reportFor(prompt, [goalReviews[0], goalReviews[1], STAYS_UNMET]) : null
+      const findings = JSON.parse(anchors.slice(anchors.indexOf('['), anchors.indexOf(']\n\n') + 1))
+      rechecked.push(...findings.map(finding => finding.targetId))
+      return JSON.stringify({ summary: '复验已核对。', items: findings.map(({ findingId, targetId }) => ({ findingId, targetId,
+        resolved: true, evidenceQuote: '又核对了一遍潮位表', reason: '已对照合并后的正文。' })) })
+    })
+    await chapterView.open(page, 3)
+    await chapterView.review(page)
+    await idle(page)
+    await chapterView.reviseButton(page).click()
+    await chapterView.merge(page).waitFor({ state: 'visible', timeout: 60_000 })
+    await idle(page)
+    await chapterView.merge(page).getByRole('button', { name: '全部用修稿' }).click()
+    await chapterView.merge(page).getByRole('button', { name: '完成合并' }).click()
+    await chapterView.hint(page).filter({ hasText: /^复验完成/ }).waitFor({ state: 'visible', timeout: 90_000 })
+    await idle(page)
+    const hint = await chapterView.hint(page).textContent()
+    await chapterView.more(page, '审稿报告')
+    const sheet = chapterView.reviewSheet(page)
+    await sheet.locator('summary').filter({ hasText: /^引自上一章 1 条$/u }).waitFor({ state: 'visible' })
+    const measured = { hint, rechecked, stats: (await sheet.getByLabel('审稿统计').innerText()).split(/\s+/u) }
+    await shoot('i1351-rechecked')
+    assert.deepEqual(rechecked, ['ch3:keyEvents:3'], JSON.stringify(measured))
+    return measured
+  } },
+}

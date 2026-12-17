@@ -220,7 +220,7 @@ function parseSavedReport(body: string): SavedReport {
       || (item.goalId !== undefined && item.stableFactKey !== undefined)
       || (item.stableFactKey !== undefined && (item.severity !== 'warning' || !nonempty(item.quote)
         || !integer(item.sourceChapter, 1)))
-      || (item.sourceChapter !== undefined && (item.stableFactKey === undefined || !integer(item.sourceChapter, 1)))) invalid()
+      || (item.sourceChapter !== undefined && (item.stableFactKey === undefined && item.severity !== 'pass' || !integer(item.sourceChapter, 1)))) invalid()
     return { index, category: item.category, severity: item.severity as SavedItem['severity'], description: item.description,
       ...(item.quote === undefined ? {} : { quote: item.quote }),
       ...(item.goalId === undefined ? {} : { goalId: item.goalId }),
