@@ -11,6 +11,12 @@ function withoutOwnName(value: string, ownName: string): string {
   return ownName && text.startsWith(ownName) ? text.slice(ownName.length).replace(/^[\s：:，,]+/u, '') : text
 }
 
+export function statesDeathOutright(value: string, ownName = ''): boolean {
+  const own = withoutOwnName(value, ownName)
+  const [first = ''] = own.split(CLAUSE_BREAK)
+  return DEATH_CLAUSE.test(first.trim()) && !UNCERTAIN.test(own)
+}
+
 export function isDeathState(value: string, ownName = ''): boolean {
   const own = withoutOwnName(value, ownName)
   if (UNCERTAIN.test(own.split(NOT_DOUBT).join(''))) return false

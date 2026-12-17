@@ -75,6 +75,16 @@ export function knownBeforeWriting(nodes: readonly ContinuityNode[], chapter: nu
   })
 }
 
+export function lifeHistoryBefore(nodes: readonly ContinuityNode[], chapter: number): ContinuityNode[] {
+  const sources = adoptedFromChapters(nodes)
+  return nodes.flatMap(node => {
+    const source = sources.get(node)
+    if (source === undefined) return [node]
+    if (source >= chapter) return []
+    return source < node.effectiveChapter ? [{ ...node, effectiveChapter: source }, node] : [node]
+  })
+}
+
 export function supersedesNode(candidate: ContinuityNode, current: ContinuityNode): boolean {
   if (candidate.effectiveChapter !== current.effectiveChapter) return candidate.effectiveChapter > current.effectiveChapter
   const [left, right] = [authorDecided(candidate.provenance), authorDecided(current.provenance)]
