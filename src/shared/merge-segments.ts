@@ -10,11 +10,6 @@ export interface DiffSegment {
   hunk?: Hunk
 }
 
-function stripFrontmatter(text: string): string {
-  const m = text.match(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/)
-  return m ? text.slice(m[0].length) : text
-}
-
 function extractParagraphs(text: string): string[] {
   const lines = text.split('\n')
   const paras: string[] = []
@@ -201,10 +196,8 @@ function buildSegments(origParas: string[], modParas: string[], pairs: AlignPair
 }
 
 export function computeSegments(original: string, modified: string): DiffSegment[] {
-  const cleanOrig = stripFrontmatter(original)
-  const cleanMod = stripFrontmatter(modified)
-  const origParas = extractParagraphs(cleanOrig)
-  const modParas = extractParagraphs(cleanMod)
+  const origParas = extractParagraphs(original)
+  const modParas = extractParagraphs(modified)
   const pairs = alignParagraphs(origParas, modParas)
   return buildSegments(origParas, modParas, pairs)
 }

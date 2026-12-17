@@ -14,8 +14,9 @@ const note = (patch: Partial<HumanConfirmedReviewItem> = {}): HumanConfirmedRevi
   ({ category: '数量', severity: 'error', description: '罐头数目前后不一。', quote: '他拿着三个罐头进了门。', decision: 'apply', origin: 'ai', findingId: 'finding:1', ...patch })
 const plan = (confirmed: HumanConfirmedReviewItem[], goals: ChapterGoalReviewItem[] = [goal('ch3:keyEvents:1', 'completed', '钥匙在你父亲那里')], after = AFTER, frozenGoals = frozen(goals)) =>
   planReviewFollowUp({ cycleId: 'cycle:1', confirmed, previousGoals: goals, frozenGoals, writingLanguage: 'zh-CN', before: BEFORE, after })
-const build = (followUp: ReviewFollowUp, answer: unknown, sourceContent = AFTER, frozenGoals = frozen(followUp.goals)) => buildFollowUpReport({
-  content: typeof answer === 'string' ? answer : JSON.stringify(answer), sourceContent, frozenGoals, writingLanguage: 'zh-CN', uiLocale: 'zh-CN', preflightFindings: [], followUp })
+const build = (followUp: ReviewFollowUp, answer: string | object, sourceContent = AFTER, frozenGoals = frozen(followUp.goals)) => buildFollowUpReport({
+  content: typeof answer === 'string' ? answer : JSON.stringify({ checks, ...answer }), sourceContent, frozenGoals, writingLanguage: 'zh-CN', uiLocale: 'zh-CN', preflightFindings: [], followUp })
+const checks = [{ change: 1, facts: '罐头改成两个', against: '', ok: true }]
 const answer = (patch: Record<string, unknown>) => ({ id: 1, status: 'fixed', quote: '', removed: false, description: '依据', ...patch })
 
 describe('复查：逐条判定', () => {
@@ -44,12 +45,39 @@ describe('复查：逐条判定', () => {
     expect(build(followUp, { previous: [answer({ removed: true })], items: [] }).items[0]).toMatchObject({ verdict: 'unsure', severity: 'unknown' })
   })
 
-  it.each(['不是 JSON', '{"previous":[]}', '{"items":[]}', '[]'])('整份回包不合格时抛错，不产出报告：%s', content => {
+  it.each(['不是 JSON', '{"previous":[],"checks":[{"change":1}]}', '{"items":[],"checks":[{"change":1}]}', '[]',
+    '{"previous":[],"items":[]}', '{"previous":[],"items":[],"checks":[]}', '{"previous":[],"items":[],"checks":"都看过了"}'])('整份回包不合格时抛错，不产出报告：%s', content => {
     expect(() => build(plan([note()])!, content)).toThrow()
   })
 
   it('没有要核对的意见时，回包可以不带 previous', () => {
-    expect(parseFollowUpResult('{"items":[]}', plan([])!)).toMatchObject({ items: [] })
+    expect(parseFollowUpResult('{"items":[],"checks":[{"change":1}]}', plan([])!)).toMatchObject({ items: [] })
+  })
+})
+
+describe('复查：本章不要写的内容', () => {
+  const avoid = goal('ch3:avoid:1', 'completed'), followUp = plan([], [avoid])!
+  const judged = (patch: Record<string, unknown>) => build(followUp, { previous: [answer(patch)], items: [] })
+
+  it('上次没写，正文改过就要重新核对；提示词说明怎么答，不说原句有变动', () => {
+    expect(followUp.asked).toMatchObject([{ kind: 'goal-evidence-changed', goalId: 'ch3:avoid:1', severity: 'error' }])
+    for (const [language, told] of [['zh-CN', '仍没有写判 fixed'], ['en-US', 'fixed if it is still absent']] as const) {
+      const prompt = followUpPrompt(followUp, frozen([avoid]), language)
+      expect(prompt).toContain(told)
+      expect(prompt).not.toMatch(/原来依据的原句有变动|relied on changed/)
+    }
+  })
+
+  it('改稿把它写了进来：记成没做到，引出那一句', () => {
+    const report = judged({ status: 'open', quote: '林岚把船票收进口袋，决定留下。', description: '写了她决定留下。' })
+    expect(report.goalReview).toMatchObject({ items: [{ status: 'unmet', evidence: [at(AFTER, '林岚把船票收进口袋，决定留下。')] }] })
+    expect(report.items).toMatchObject([{ goalId: 'ch3:avoid:1', severity: 'error', quote: '林岚把船票收进口袋，决定留下。' }])
+  })
+
+  it('仍没有写：没有句子可引也算做到；漏答或说不准不沿用上次的结果', () => {
+    expect(judged({}).goalReview).toMatchObject({ items: [{ status: 'completed', evidence: [] }] })
+    expect(judged({ status: 'unsure' }).goalReview).toMatchObject({ items: [{ status: 'unknown' }] })
+    expect(build(followUp, { previous: [], items: [] }).goalReview).toMatchObject({ coverage: 'unknown', items: [{ status: 'unknown' }] })
   })
 })
 
@@ -136,6 +164,31 @@ describe('复查：本章目标', () => {
     const resolved = goal('ch3:thread:4', 'completed', '林岚把船票撕掉了', { threadOutcome: 'resolved' })
     expect(ask(resolved, { quote: '决定留下' }, { severity: 'pass', decision: 'ignore' }).goal).toMatchObject({ status: 'completed', threadOutcome: 'resolved' })
   })
+  it('线索目标说已收束：记已回收；引文对不上就不算；提示词问了这个结论', () => {
+    const thread = goal('ch3:thread:4', 'unknown', undefined, { threadOutcome: 'unaddressed' }), ticked = { severity: 'unknown' as const }
+    expect(ask(thread, { quote: '守塔人说', outcome: 'resolved' }, ticked).goal).toMatchObject({ status: 'completed', threadOutcome: 'resolved', description: '结论：已回收。依据' })
+    expect(ask(thread, { quote: '守塔人说', outcome: 'advanced' }, ticked).goal).toMatchObject({ threadOutcome: 'advanced' })
+    expect(ask(thread, { quote: '没有这句', outcome: 'resolved' }, ticked).goal).not.toHaveProperty('threadOutcome')
+    const resolved = goal('ch3:thread:4', 'completed', '林岚把船票撕掉了', { threadOutcome: 'resolved' })
+    expect(ask(resolved, { quote: '决定留下', outcome: 'advanced' }, { severity: 'pass', decision: 'ignore' }).goal).toMatchObject({ threadOutcome: 'advanced' })
+    for (const language of ['zh-CN', 'en-US'] as const) {
+      expect(followUpPrompt(plan([projected(thread, ticked)], [thread])!, frozen([thread]), language)).toMatch(/outcome.*resolved.*advanced/)
+      expect(followUpPrompt(plan([projected(unmet)], [unmet])!, frozen([unmet]), language)).not.toContain('outcome')
+    }
+  })
+  it.each([
+    ['漏答', unmet, undefined, 'unknown'],
+    ['认不出的状态', unmet, { status: 'done' }, 'unknown'],
+    ['说做到了却引不出正文', unmet, { quote: '没有这句' }, 'unknown'],
+    ['说没做到，新旧引文都没有', unmet, { status: 'open', quote: '没有这句' }, 'unknown'],
+    ['明确说判断不了', unmet, { status: 'unsure' }, 'complete'],
+    ['原来就待核实，这次说没做到', goal('ch3:keyEvents:2', 'unknown'), { status: 'open' }, 'complete'],
+    ['做到了且有引文', unmet, { quote: '决定留下' }, 'complete'],
+    ['只有线索目标，漏答', goal('ch3:thread:4', 'unknown', undefined, { threadOutcome: 'unaddressed' }), undefined, 'unknown'],
+  ] as const)('目标没判出来，就不写每个目标都查过：%s', (_name, target, patch, coverage) => {
+    const followUp = plan([projected(target, { severity: 'error' })], [target])!
+    expect(build(followUp, { previous: patch ? [answer(patch)] : [], items: [] }).goalReview).toMatchObject({ coverage })
+  })
   it('没改到的目标原样带过去，证据在现稿里重新定位，不去问模型', () => {
     const completed = goal('ch3:keyEvents:1', 'completed', '雨一直没停')
     const followUp = plan([projected(completed, { severity: 'pass', decision: 'ignore' })], [completed])!
@@ -162,6 +215,14 @@ describe('复查：本章目标', () => {
     expect(followUp.asked).toEqual([expect.not.objectContaining({ goalId: expect.anything() })])
     const report = build(followUp, { previous: [answer({ quote: '雨一直没停。' })], items: [] }, AFTER, frozen(changed))
     expect(report.goalReview).toMatchObject({ coverage: 'unknown', items: [{ text: '换了一个目标', status: 'unknown' }] })
+  })
+})
+
+describe('复查：找改动', () => {
+  it('章首夹在两行 --- 之间的文字也是正文，改了就算改动', () => {
+    const chapter = (door: string) => `---\n\n${door}\n\n---\n\n屋里很暗。`
+    expect(planReviewFollowUp({ cycleId: 'cycle:1', confirmed: [], previousGoals: [], frozenGoals: frozen([]), writingLanguage: 'zh-CN',
+      before: chapter('门开着。'), after: chapter('门关着。') })!.changes).toEqual([{ before: '门开着。', after: '门关着。' }])
   })
 })
 

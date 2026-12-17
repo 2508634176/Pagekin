@@ -13,7 +13,7 @@ import { editorCanContinue, reviewCanResume } from '../../shared/recovery-action
 import type { RecoveryCandidate } from '../../shared/recovery-candidate'
 import { buildReviewCycleRecheckReport, recheckCommitPolicy, type ReviewCycleRecheckContext } from '../../shared/review-cycle'
 import { buildFrozenReviewReport } from '../../shared/review-follow-up'
-import { parseReviewGenerationResult } from '../../shared/review-generation-report'
+import { CURRENT_REVIEW_REPORT_VERSION, parseReviewGenerationResult } from '../../shared/review-generation-report'
 import type { ReviewRevisionRecovery } from '../../shared/review-revision-generation'
 import { workflowResourceKey, type WorkflowRun } from '../../stores/workflow-store'
 import type { NoticeTone } from '../ui/Notice'
@@ -366,7 +366,7 @@ function reviewDigest(text: string, locale: Locale): string {
 function followUpDigest(text: string, context: ReviewRevisionRecovery['context'], locale: Locale): string {
   const t = lang(locale)
   try {
-    const report = buildFrozenReviewReport({ ...context, uiLocale: locale }, text, { reportVersion: 3 })
+    const report = buildFrozenReviewReport({ ...context, uiLocale: locale }, text, { reportVersion: CURRENT_REVIEW_REPORT_VERSION })
     const label: Record<string, string> = { error: t('问题', 'Issue'), warning: t('建议', 'Suggestion'), unknown: t('待核实', 'Needs verification') }
     const points = (report.items as RecheckItems).filter(item => item.severity !== 'pass' && item.verdict !== 'skipped' && (item.verdict ?? item.change ?? item.goalId) !== undefined).slice(0, 2)
       .map(item => t(`${label[String(item.severity)]} · ${item.category}：${item.description}`, `${label[String(item.severity)]} · ${item.category}: ${item.description}`))

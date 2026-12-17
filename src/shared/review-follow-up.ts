@@ -78,8 +78,17 @@ export function isFollowUpItem(item: Readonly<Record<string, unknown>>, changes:
 
 const located = (goal: ChapterGoalReviewItem, locator: QuoteLocator): ChapterGoalEvidence[] =>
   goal.evidence.flatMap(evidence => locator.locate(evidence.quote) ?? [])
-const evidenceLost = (goal: ChapterGoalReviewItem, locator: QuoteLocator): boolean =>
-  goal.status !== 'unknown' && located(goal, locator).length < goal.evidence.length
+const needsRecheck = (goal: ChapterGoalReviewItem, locator: QuoteLocator): boolean => goal.status !== 'unknown'
+  && (located(goal, locator).length < goal.evidence.length || goal.status === 'completed' && isChapterAvoidGoalId(goal.id))
+
+let lastChanges: { before: string; after: string; changes: ReviewFollowUp['changes'] } | undefined
+
+function changesBetween(before: string, after: string): ReviewFollowUp['changes'] {
+  if (before === after) return []
+  if (lastChanges?.before !== before || lastChanges.after !== after) lastChanges = { before, after, changes: computeSegments(before, after).flatMap(({ hunk }) => hunk
+    ? [{ before: hunk.originalLines.join('\n'), after: hunk.modifiedLines.join('\n') }] : []) }
+  return structuredClone(lastChanges.changes)
+}
 
 export function planReviewFollowUp(input: {
   cycleId: string
@@ -90,8 +99,7 @@ export function planReviewFollowUp(input: {
   before: string
   after: string
 }): ReviewFollowUp | null {
-  const changes = computeSegments(input.before, input.after).flatMap(({ hunk }) => hunk
-    ? [{ before: hunk.originalLines.join('\n'), after: hunk.modifiedLines.join('\n') }] : [])
+  const changes = changesBetween(input.before, input.after)
   if (!changes.length) return null
   const locator = createQuoteLocator(input.after)
   const goals = input.frozenGoals.items.flatMap(goal => input.previousGoals.find(previous => previous.id === goal.id && previous.text === goal.text) ?? [])
@@ -104,10 +112,10 @@ export function planReviewFollowUp(input: {
     const note: FollowUpNote = { item, category: confirmed.category, severity: isSeverity(confirmed.severity) ? confirmed.severity : 'warning',
       description: confirmed.description, ...(confirmed.quote?.trim() ? { quote: confirmed.quote } : {}), ...(goal ? { goalId: goal.id } : {}) }
     if (confirmed.decision === 'apply') asked.push({ ...note, kind: 'applied', ...(confirmed.findingId ? { findingId: confirmed.findingId } : {}) })
-    else if (!goal || !evidenceLost(goal, locator)) skipped.push(note)
+    else if (!goal || !needsRecheck(goal, locator)) skipped.push(note)
   }
   for (const goal of goals) {
-    if (!evidenceLost(goal, locator) || asked.some(ask => ask.goalId === goal.id)) continue
+    if (!needsRecheck(goal, locator) || asked.some(ask => ask.goalId === goal.id)) continue
     const item = input.confirmed.findIndex(candidate => candidate.goalId === goal.id && candidate.decision === 'ignore' && candidate.severity !== 'pass')
     const [projected] = chapterGoalReviewItems({ version: 1, chapterNumber: input.frozenGoals.chapterNumber, coverage: 'complete', items: [goal] }, input.writingLanguage)
     asked.push({ ...(item < 0 ? {} : { item }), kind: 'goal-evidence-changed', category: String(projected!.category), severity: 'error',
@@ -116,7 +124,7 @@ export function planReviewFollowUp(input: {
   return { version: 1, cycleId: input.cycleId, asked, skipped, goals, changes }
 }
 
-interface FollowUpAnswer { status: unknown; quote: string; removed: boolean; reason: string }
+interface FollowUpAnswer { status: unknown; quote: string; removed: boolean; reason: string; outcome: unknown }
 export interface FollowUpResult {
   previous: ReadonlyMap<number, FollowUpAnswer>
   items: readonly Record<string, unknown>[]
@@ -124,7 +132,7 @@ export interface FollowUpResult {
 
 export function parseFollowUpResult(content: string, followUp: ReviewFollowUp): FollowUpResult {
   const parsed = record(parseReviewJson(content))
-  if (!parsed || !Array.isArray(parsed.items) || !(Array.isArray(parsed.previous) || parsed.previous === undefined && !followUp.asked.length))
+  if (!parsed || !Array.isArray(parsed.items) || !Array.isArray(parsed.checks) || !parsed.checks.length || !(Array.isArray(parsed.previous) || parsed.previous === undefined && !followUp.asked.length))
     throw new Error('invalid follow-up contract')
   const previous = new Map<number, FollowUpAnswer>(), repeated = new Set<number>()
   for (const value of Array.isArray(parsed.previous) ? parsed.previous : []) {
@@ -132,29 +140,31 @@ export function parseFollowUpResult(content: string, followUp: ReviewFollowUp): 
     if (!answer || !Number.isSafeInteger(id)) continue
     if (previous.has(id)) repeated.add(id)
     previous.set(id, { status: answer.status, quote: typeof answer.quote === 'string' ? answer.quote : '',
-      removed: answer.removed === true, reason: typeof answer.description === 'string' ? answer.description.trim() : '' })
+      removed: answer.removed === true, reason: typeof answer.description === 'string' ? answer.description.trim() : '', outcome: answer.outcome })
   }
   for (const id of repeated) previous.delete(id)
   return { previous, items: parsed.items.map(record).filter(item => item !== null) }
 }
 
-interface Judged { verdict: Exclude<FollowUpVerdict, 'skipped'>; quote: LocatedQuote | null; reason: string }
+interface Judged { verdict: Exclude<FollowUpVerdict, 'skipped'>; quote: LocatedQuote | null; reason: string; answer?: FollowUpAnswer }
 
 function judge(ask: FollowUpAsk, answer: FollowUpAnswer | undefined, locator: QuoteLocator): Judged {
   const quote = answer ? locator.locate(answer.quote) : null, reason = answer?.reason ?? ''
-  if (answer?.status === 'open') return { verdict: 'open', quote, reason }
+  if (answer?.status === 'open') return { verdict: 'open', quote, reason, answer }
   const lines = ask.quote?.split('\n').filter(line => line.trim()) ?? []
-  const originalGone = lines.length > 0 && lines.every(line => !locator.includes(line))
+  const originalGone = lines.every(line => !locator.includes(line))
   const proven = ask.goalId && isChapterAvoidGoalId(ask.goalId) ? originalGone
-    : quote !== null || !ask.goalId && answer?.removed === true && !answer.quote.trim() && originalGone
-  return { verdict: answer?.status === 'fixed' && proven ? 'fixed' : 'unsure', quote, reason }
+    : quote !== null || !ask.goalId && answer?.removed === true && !answer.quote.trim() && lines.length > 0 && originalGone
+  return { verdict: answer?.status === 'fixed' && proven ? 'fixed' : 'unsure', quote, reason, answer }
 }
 
 function judgedGoal(goal: ChapterGoalReviewItem, judged: Judged, locator: QuoteLocator, language: WritingLanguage): ChapterGoalReviewItem {
   const unjudged = unjudgedChapterGoal(goal, language), thread = isChapterThreadGoalId(goal.id)
   const description = judged.reason || unjudged.description
   if (judged.verdict === 'fixed') {
-    const threadOutcome = thread ? goal.threadOutcome === 'resolved' ? 'resolved' as const : 'advanced' as const : undefined
+    const stated = judged.answer?.outcome
+    const threadOutcome = !thread ? undefined : stated === 'resolved' || stated === 'advanced' ? stated
+      : goal.threadOutcome === 'resolved' ? 'resolved' as const : 'advanced' as const
     return { id: goal.id, text: goal.text, status: 'completed', evidence: isChapterAvoidGoalId(goal.id) ? [] : [judged.quote!],
       description: `${threadOutcome ? threadOutcomeLabel(threadOutcome, language) : ''}${description}`, ...(threadOutcome ? { threadOutcome } : {}) }
   }
@@ -163,6 +173,10 @@ function judgedGoal(goal: ChapterGoalReviewItem, judged: Judged, locator: QuoteL
   const evidence = judged.quote ? [judged.quote] : goal.status === 'unmet' ? located(goal, locator) : []
   return { ...unjudged, description, ...(evidence.length && goal.status !== 'unknown' ? { status: 'unmet' as const, evidence } : {}) }
 }
+
+const leftUnjudged = (goal: ChapterGoalReviewItem, judged: Judged, result: ChapterGoalReviewItem): boolean =>
+  result.status === 'unknown' && !isChapterThreadGoalId(goal.id) && judged.answer?.status !== 'unsure'
+    && !(judged.verdict === 'open' && goal.status === 'unknown')
 
 export function buildFollowUpReport(input: {
   content: string
@@ -179,14 +193,19 @@ export function buildFollowUpReport(input: {
   const severityOf = (verdict: Judged['verdict'], original: FollowUpSeverity) =>
     verdict === 'fixed' ? 'pass' : verdict === 'open' ? original : 'unknown'
 
+  let incomplete = input.frozenGoals.items.length > followUp.goals.length
   const goals = input.frozenGoals.items.map((goal): ChapterGoalReviewItem => {
     const previous = followUp.goals.find(candidate => candidate.id === goal.id)
     if (!previous) return unjudgedChapterGoal(goal, writingLanguage)
     const answer = judged.find(({ ask }) => ask.goalId === goal.id)
-    return answer ? judgedGoal(previous, answer, locator, writingLanguage) : { ...previous, evidence: located(previous, locator) }
+    if (!answer) return { ...previous, evidence: located(previous, locator) }
+    const next = judgedGoal(previous, answer, locator, writingLanguage)
+    incomplete ||= leftUnjudged(previous, answer, next)
+    return next
   })
+  incomplete ||= input.frozenGoals.coverage === 'complete' && goals.length > 0 && goals.every(goal => isChapterThreadGoalId(goal.id) && !goal.threadOutcome)
   const goalReview: ChapterGoalReview = { version: 1, chapterNumber: input.frozenGoals.chapterNumber, items: goals,
-    coverage: goals.length > followUp.goals.length ? 'unknown' : input.frozenGoals.coverage }
+    coverage: incomplete ? 'unknown' : input.frozenGoals.coverage }
   const goalItems = chapterGoalReviewItems(goalReview, writingLanguage).map(item => {
     const answer = judged.find(({ ask }) => ask.goalId !== undefined && ask.goalId === item.goalId)
     const skipped = followUp.skipped.find(note => note.goalId !== undefined && note.goalId === item.goalId)
@@ -231,11 +250,17 @@ export function buildFrozenReviewReport(context: Pick<ReviewRevisionMaterials, '
 export function followUpPrompt(followUp: ReviewFollowUp, goals: FrozenChapterGoals, language: WritingLanguage): string {
   const text = (zh: string, en: string) => writingLanguageText(language, zh, en)
   const notes = followUp.asked.map((ask, index) => {
-    const note = ask.kind === 'applied' ? ask.description : text(
+    const kept = followUp.goals.find(goal => goal.id === ask.goalId && goal.status === 'completed' && isChapterAvoidGoalId(goal.id))
+    const note = ask.kind === 'applied' ? ask.description : kept ? text(
+      `上次核对时，正文没有写这件事。改稿可能把它写了进来，请通读现在的正文：仍没有写判 fixed，quote 写空字符串；写了判 open，quote 取写了它的那一句。目标：${kept.text}`,
+      `The chapter did not contain this at the last check. The revision may have added it, so read the whole current text: fixed if it is still absent, with an empty quote; open if it is there, quoting the sentence that contains it. Goal: ${kept.text}`) : text(
       `改稿后，这个目标原来依据的原句有变动，请按现在的正文重新核对。已做到判 fixed，没做到判 open。目标和上次的判断：${ask.description}`,
       `The sentences this goal relied on changed. Check the goal against the current text: fixed if it is met, open if it is not. Goal and last judgment: ${ask.description}`)
-    return language === 'en-US' ? { id: index + 1, category: ask.category, note, original_quote: ask.quote ?? '' }
-      : { id: index + 1, 类别: ask.category, 意见: note, 原引文: ask.quote ?? '' }
+    const outcome = ask.goalId && isChapterThreadGoalId(ask.goalId) ? text(
+      '（这是线索目标：判 fixed 时另加 "outcome"，正文明确交代了结果、真相或收束填 resolved，只是有实质新进展填 advanced。）',
+      ' (This is a thread goal: for fixed, also add "outcome": resolved if the text explicitly settles its outcome, truth or closure; advanced if it only gives a substantive new development.)') : ''
+    return language === 'en-US' ? { id: index + 1, category: ask.category, note: note + outcome, original_quote: ask.quote ?? '' }
+      : { id: index + 1, 类别: ask.category, 意见: note + outcome, 原引文: ask.quote ?? '' }
   })
   const changes = followUp.changes.map(({ before, after }, index) => text(
     `改动${index + 1}\n原文：${before || '（新增段落）'}\n现在：${after || '（已删除）'}`,

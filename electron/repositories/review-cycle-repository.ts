@@ -453,15 +453,14 @@ function verifyCycles(db: Database.Database, cycleIds: readonly string[]): boole
   return cycleIds.every(cycleId => verifyM03ReviewCycleById(db, cycleId))
 }
 
+const LATEST_MERGE = `v.revision_index=(SELECT MAX(newer.revision_index) FROM revisions newer
+  WHERE newer.base_draft_id=v.base_draft_id AND newer.status='merged')`
+
 function isCurrentMergedCycle(cycleId: string, mergedHash: string, db: Database.Database): boolean {
-  const current = db.prepare(`SELECT c.body,v.revision_index,
-      (SELECT MAX(newer.revision_index) FROM revisions newer
-        WHERE newer.base_draft_id=v.base_draft_id AND newer.status='merged') AS latest_merged_index
-    FROM review_cycles rc JOIN revisions v ON v.id=rc.revision_id
-    JOIN drafts d ON d.id=v.base_draft_id JOIN contents c ON c.id=d.content_id WHERE rc.cycle_id=?`)
-    .get(cycleId) as { body: string; revision_index: number; latest_merged_index: number | null } | undefined
-  return Boolean(current && current.revision_index === current.latest_merged_index
-    && hash(current.body) === mergedHash)
+  const body = db.prepare(`SELECT c.body FROM review_cycles rc JOIN revisions v ON v.id=rc.revision_id
+    JOIN drafts d ON d.id=v.base_draft_id JOIN contents c ON c.id=d.content_id WHERE rc.cycle_id=? AND ${LATEST_MERGE}`)
+    .pluck().get(cycleId) as string | undefined
+  return body !== undefined && hash(body) === mergedHash
 }
 
 function readRecheckCycle(cycleId: string, db: Database.Database): RecheckCycleRow {
@@ -744,7 +743,7 @@ export class ReviewCycleRepository {
     const row = db.prepare(`SELECT rc.root_action_id,r.base_draft_id,r.source_content,c.body AS report,k.body AS confirmation
       FROM review_cycles rc JOIN reviews r ON r.id=rc.review_id JOIN contents c ON c.id=r.content_id
       JOIN reviews q ON q.id=rc.confirmation_review_id JOIN contents k ON k.id=q.content_id
-      WHERE rc.cycle_id=? AND rc.revision_status='merge-committed'`).get(cycleId) as { root_action_id: string; base_draft_id: number;
+      JOIN revisions v ON v.id=rc.revision_id WHERE rc.cycle_id=? AND rc.revision_status='merge-committed' AND ${LATEST_MERGE}`).get(cycleId) as { root_action_id: string; base_draft_id: number;
         source_content: string | null; report: string; confirmation: string } | undefined
     if (!row || row.source_content === null) return null
     if (!verifyM03ReviewCycleById(db, cycleId)) conflict()

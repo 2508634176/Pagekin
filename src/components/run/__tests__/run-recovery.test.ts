@@ -259,7 +259,7 @@ describe('审稿候选的片段', () => {
     frozenGoals: { chapterNumber: 3, coverage: 'not_configured', items: [] }, followUp: { version: 1, cycleId: '周期', goals: [], changes: [{ before: '旧', after: '新' }],
       asked: [{ item: 0, kind: 'applied', category: '连续性', severity: 'error', description: '钟声提前一刻。', quote: '钟声提前响起' }, { item: 1, kind: 'applied', category: '节奏', severity: 'warning', description: '铺垫偏长。' }],
       skipped: [{ item: 2, category: '用词', severity: 'warning', description: '用词重复。' }] } } }
-  const FOLLOW_UP_REPLY = JSON.stringify({ previous: [{ id: 1, status: 'fixed', quote: '钟声在正点响起', description: '已改。' }, { id: 2, status: 'open', quote: '铺垫照旧', description: '还在。' }], checks: [], items: [], summary: '模型的话' })
+  const FOLLOW_UP_REPLY = JSON.stringify({ previous: [{ id: 1, status: 'fixed', quote: '钟声在正点响起', description: '已改。' }, { id: 2, status: 'open', quote: '铺垫照旧', description: '还在。' }], checks: [{ change: 1, facts: '钟声时间', against: '', ok: true }], items: [], summary: '模型的话' })
 
   it('复查和审稿分开显示：标题写复查，摘要按勾选逐条计数，先列没改好的，不列没勾选的；复制拿到原文', () => {
     const entry = review(FOLLOW_UP, output(FOLLOW_UP_REPLY)), [item] = entry.artifacts

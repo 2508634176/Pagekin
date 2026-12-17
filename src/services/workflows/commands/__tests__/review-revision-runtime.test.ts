@@ -755,7 +755,7 @@ describe('review/revision consumers using the main contract (synthetic transport
     expect(f.writes()).toBe(1)
   })
 
-  const followUpReply = JSON.stringify({ previous: [{ id: 1, status: 'fixed', quote: '', removed: true, description: '删掉了。' }], checks: [], items: [], summary: '好了。' })
+  const followUpReply = JSON.stringify({ previous: [{ id: 1, status: 'fixed', quote: '', removed: true, description: '删掉了。' }], checks: [{ change: 1, facts: '删了一句', against: '', ok: true }], items: [], summary: '好了。' })
   const runFollowUp = (f: ReturnType<typeof setup>) => {
     const selected = { draftPath: 'ai-novel://draft/1', draftContent: source.content, chapterNumber: 1,
       sourceDraft: { id: 1, chapterNumber: 1, version: 1, status: 'draft' as const, contentRevision: 1 } }

@@ -533,7 +533,7 @@ describe('合并后的复查（#1351）', () => {
   const firstReport = JSON.stringify({ summary: '发现两处。',
     items: [{ category: '节奏', severity: 'warning', description: '开头重复太多。', quote: '门闩上的裂纹仍在' }, { category: '表达', severity: 'pass', description: '其余表达可接受。' }],
     goalReviews: [{ id: 'ch1:keyEvents:1', evidence: [{ quote: '门闩上的裂纹仍在' }], description: '门闩裂纹尚未处理。', status: 'unmet' }] })
-  const reply = (previous: unknown[], items: unknown[] = []) => JSON.stringify({ previous, checks: [], items, summary: '已核对。' })
+  const reply = (previous: unknown[], items: unknown[] = []) => JSON.stringify({ previous, checks: [{ change: 1, facts: '门闩', against: '', ok: true }], items, summary: '已核对。' })
   const fixedReply = reply([{ id: 1, status: 'fixed', quote: '门闩上的裂纹已用石蜡封住', removed: false, description: '裂纹封住了。' }],
     [{ change: 1, category: '设定', quote: '门闩上的裂纹已用石蜡封住', description: '石蜡从哪来没交代。', severity: 'warning' }])
   const latestCycle = (db: Database.Database) => db.prepare('SELECT cycle_id FROM review_cycles ORDER BY review_id DESC LIMIT 1').pluck().get() as string
@@ -600,6 +600,7 @@ describe('合并后的复查（#1351）', () => {
     const next = await confirmReport(db, savedReview(db, saved.id), item => item.change !== undefined)
     const revision = await reviseFromConfirmation(owner, next, reinforced)
     merge(db, revision.id, revised, reinforced)
+    expect(() => prepareFollowUp(owner, cycleId, reinforced)).toThrow('GENERATION_REVIEW_FOLLOW_UP_UNAVAILABLE')
     const second = await runFollowUp(owner, latestCycle(db), reinforced, reply([{ id: 1, status: 'open', quote: '门闩上的裂纹已用铁箍加固', description: '还是没交代。' },
       { id: 2, status: 'fixed', quote: '门闩上的裂纹已用铁箍加固', description: '加固了。' }]), 'follow-up-2')
     expect(second.prepared.context.followUp!.asked.map(ask => ask.kind)).toEqual(['applied', 'goal-evidence-changed'])
@@ -639,6 +640,18 @@ describe('合并后的复查（#1351）', () => {
     expect(effects(db)).toBe(before)
     const resumed = await owner.resume(handle), contextId = owner.readReviewRevisionRecovery(resumed.handle).contextId!
     expect(JSON.parse(owner.commitReview({ ...pending.commit, handle: resumed.handle, contextId }).content).followUp).toEqual({ cycleId, changes: 1 })
+  })
+
+  it('合并后又手改过：照样能复查，手改的也算改动', async () => {
+    const { owner, db } = ownerFor(projectRoot, 'epoch-1'), cycleId = await mergedBook(owner, db), edited = `${revised}又起雾了。`
+    db.prepare('UPDATE contents SET body=? WHERE id=(SELECT content_id FROM drafts WHERE id=1)').run(edited)
+    expect(prepareFollowUp(owner, cycleId, edited).context.followUp!.changes.map(change => change.after).join('')).toContain('又起雾了。')
+  })
+
+  it('准备之后这次合并不再有效：不开始，说明不能复查', async () => {
+    const { owner, db } = ownerFor(projectRoot, 'epoch-1'), prepared = prepareFollowUp(owner, await mergedBook(owner, db), revised)
+    db.exec("UPDATE revisions SET status='discarded'")
+    expect(() => owner.begin(selection(prepared, 'stale'))).toThrow('GENERATION_REVIEW_FOLLOW_UP_UNAVAILABLE')
   })
 
   it('合并没有改动正文、没合并、循环不存在：都不开始，不调用模型', async () => {

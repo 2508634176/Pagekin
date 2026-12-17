@@ -146,7 +146,11 @@ export class ReviewRevisionGeneration {
       return { parentRootActionId: plan.rootActionId,
         modelId: (parentRun.binding.sourceManifest.modelReceipt as { modelId: string }).modelId }
     }
-    if (context.followUp) this.assertNotRestoredHistory(ReviewCycleRepository.mergedCycle(context.followUp.cycleId, this.db)!.rootActionId)
+    if (context.followUp) {
+      const merged = ReviewCycleRepository.mergedCycle(context.followUp.cycleId, this.db)
+      if (!merged) throw new Error('GENERATION_REVIEW_FOLLOW_UP_UNAVAILABLE')
+      this.assertNotRestoredHistory(merged.rootActionId)
+    }
     if (!context.confirmation) return {}
     const matching = this.attempts().filter(row => {
       const effect = JSON.parse(row.usage_receipt_json)?.reviewRevisionEffect as Effect | undefined
