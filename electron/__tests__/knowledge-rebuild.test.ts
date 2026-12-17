@@ -304,6 +304,15 @@ describe('撞上限额', () => {
     expect(requests).toHaveLength(2)
   })
 
+  it('服务说免费模型只能在 OpenCode 里用，等也没用，立刻停下说明', async () => {
+    await library(3)
+    const refusal = '{"error":{"type":"FreeUsageLimitError","message":"Free usage limit reached. Free models work in OpenCode (https://opencode.ai); subscribe to OpenCode Go to keep going."}}'
+    respond = () => new Response(refusal, { status: 429, headers: { 'retry-after': '1' } })
+
+    expect(await rebuild()).toMatchObject({ success: false, processed: 0, error: 'EMBEDDING_FREE_MODEL_OPENCODE_ONLY' })
+    expect(pauses).toEqual([])
+  })
+
   it('等了 10 分钟一段都没进，就停下说明', async () => {
     await library(4)
     const now = performance.now.bind(performance)

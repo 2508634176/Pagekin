@@ -43,6 +43,7 @@ type NextStep = FixableField | 'retry'
 
 const NEXT_STEP_BY_NOTE: Partial<Record<string, NextStep>> = {
   'error.connectionTestModelNotFound': 'modelName',
+  'error.connectionTestFreeModelOpenCodeOnly': 'modelName',
   'error.connectionTestEmptyReply': 'modelName',
   'error.connectionTestAddressNotFound': 'baseUrl',
   'error.connectionTestWebPage': 'baseUrl',

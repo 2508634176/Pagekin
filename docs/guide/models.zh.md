@@ -47,7 +47,10 @@
 
 - 能拉到模型列表，不代表这个 Key 能写作：订阅到期后列表照样拉得到。以连接测试的结果为准。
 - 测试提示订阅已到期，或控制台没放行这个模型时，到 OpenCode 控制台处理。部分模型要先在控制台的「Settings › Privacy」里把 Regions 选上 Global。
+- 提示没放行，除了地区，也可能是被同一页的训练设置「Allow paid endpoints that train on request data」挡住。打开它，服务商就可以用你发去的稿子做训练；不愿意就换别的模型。
 - OpenCode 说明，名字带「Contributor」的模型会用你发去的内容做训练。不想稿子被这样用，就不要开通它们。
+- 普通入口（`https://opencode.ai/inference/openai/v1`）的免费模型只能在 OpenCode 里用，在书童里要用付费模型或 Go。
+- 官方说 Go 面向 OpenCode 和同类编程工具，要求发送这类工具常见的请求，并会监测滥用；没写明能否用于写作，订阅前请先看[官方说明](https://opencode.ai/docs/go/)。
 
 ### 用代理软件上网
 

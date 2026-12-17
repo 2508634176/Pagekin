@@ -422,6 +422,7 @@ export const zhCN = {
   'error.modelRequestHttp': '服务商报错，请检查各栏，填对了就过几分钟再试。',
   'error.connectionTestKeyRejected': 'API Key 不可用，请检查或换一个。',
   'error.connectionTestNotEnabled': '订阅已到期，或服务商控制台没放行这个模型，请到控制台处理。',
+  'error.connectionTestFreeModelOpenCodeOnly': '免费模型只能在 OpenCode 用，请换付费模型或 Go。',
   'error.connectionTestNoBalance': '余额或额度不足，请充值或换一个 API Key。',
   'error.connectionTestModelNotFound': '没有这个模型，请换一个模型名称。',
   'error.connectionTestAddressNotFound': 'Base URL 不对。多数以 /v1 结尾，请照文档改。',
