@@ -2,7 +2,8 @@ import type Database from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { ignoreFailureSync } from '../../src/shared/ignore-failure'
-import type { BeginGenerationRequest, ExecuteGenerationRequest, BeginGenerationBatchRequest, GenerationDraftCommitRequest, GenerationRecoveryContext, MaterialAdmission, MaterialDecisionReceipt, VisibleCompositionAlgorithm, GenerationOwnerChannels, GenerationRecoveryList, ShortOutlineRetry, PlanningContinuation, PlanningDraftStanding } from '../../src/shared/generation-owner-contract'
+import type { BeginGenerationRequest, ExecuteGenerationRequest, BeginGenerationBatchRequest, GenerationDraftCommitRequest, GenerationRecoveryContext, MaterialAdmission, MaterialDecisionReceipt, VisibleCompositionAlgorithm, GenerationBatchHistory, GenerationBatchModelSwitch, GenerationBatchStall, GenerationOwnerChannels, GenerationRecoveryList, ShortOutlineRetry, PlanningContinuation, PlanningDraftStanding } from '../../src/shared/generation-owner-contract'
+import { isGenerationModel } from '../../src/shared/model-stage-routing'
 import { planningRecoverable } from '../../src/shared/planning-recovery'
 import { editorCanContinue, reviewCanResume } from '../../src/shared/recovery-actions'
 import { isDraftVisibleTextVersion, splitDraftReply, splitsReply } from '../../src/shared/draft-visible-text'
@@ -73,6 +74,10 @@ const RECOVERY_KIND: ReadonlyMap<string, 'planning' | 'review' | 'editor' | 'dra
   ['generate-plot-outline', 'planning'], ['chapter-blueprint-directory', 'planning'],
   ['review-chapter', 'review'], ['refine-draft', 'review'], ['refine-from-review', 'review'],
   ['editor-inline', 'editor'], ['chapter-draft', 'draft'],
+] as const)
+
+const BATCH_STALL_CAUSE: ReadonlyMap<string | undefined, GenerationBatchStall['cause']> = new Map([
+  ['GENERATION_PROVIDER_FAILED', 'provider-failed'], ['GENERATION_PROVIDER_AUTH_FAILED', 'auth-failed'],
 ] as const)
 
 export type SafeGenerationModelReceipt = Omit<ModelExecutionLeaseReceipt, 'leaseId' | 'createdAt' | 'expiresAt'>
@@ -1111,6 +1116,22 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   const readReviewRevisionRecovery = (handle: MainGenerationRunHandle) => reviewRevisions.readRecovery(handle,
     run => compareGenerationSourceBindings(run.binding, deps.rebuildBinding(run.binding, currentModelReceipt(run.binding))),
     run => viewOf(run).candidates?.at(-1))
+  const latestReceipt = (run: DurableGenerationRun) => {
+    const last = runAttempts(run.runId).at(-1)
+    return last && (volatileReceipts.get(last.attemptId) ?? repository.receipt(last.attemptId))
+  }
+  const batchStall = (batch: GenerationBatchHistory, chapterNumber: number): GenerationBatchStall | undefined => {
+    const saved = batch.completedChapters.find(chapter => chapter.chapterNumber === chapterNumber)
+    const stage = saved ? 'finalization' : 'drafting'
+    if (!deps.loadModel(batch.models[stage])) return { stage, chapterNumber, modelId: batch.models[stage], cause: 'model-missing' }
+    const finalizationId = saved?.finalizationId ?? saved?.pendingFinalizationId
+    const run = !saved ? batch.currentChapterRunHandle && repository.get(batch.currentChapterRunHandle.runId)
+      : finalizationId && finalizations.find({ source: { finalizationId, draftId: saved.draftId, chapterNumber, contentHash: saved.contentHash }, stepKey: 'chapter_notes' })
+    if (!run || saved && (finalizations.effectInForce(run) || modelReceipt(run.binding).modelId !== batch.models.finalization)) return undefined
+    const receipt = latestReceipt(run)
+    const cause = receipt?.result?.finishReason === 'content_filter' ? 'content-blocked' : BATCH_STALL_CAUSE.get(receipt?.failureCode)
+    return cause && { stage, chapterNumber, modelId: modelReceipt(run.binding).modelId, cause }
+  }
   const listRecovery = (): GenerationRecoveryList => {
     assertCurrent()
     const list: GenerationRecoveryList = { planning: [], editors: [], reviews: [], batches: [], drafts: [], partial: false }
@@ -1167,7 +1188,9 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     for (const batchId of batchIds) {
       try {
         const batch = draftEffects.readBatchHistory(batchId, deps.projectId, commits)
-        if (batch.sourceCurrent && batch.nextChapterNumber !== null) list.batches.push(batch)
+        if (!batch.sourceCurrent || batch.nextChapterNumber === null) continue
+        const stalled = ignoreFailureSync(`Failed to read why batch ${batchId} stopped, offering a plain resume`, () => batchStall(batch, batch.nextChapterNumber!))
+        list.batches.push({ ...batch, ...(stalled ? { stalled } : {}) })
       } catch { list.partial = true }
     }
     return list
@@ -1187,10 +1210,9 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     if (!effect) assertModelSettingsReadable(run)
     const current = ignoreFailureSync(`Failed to check finalization sources for run ${run.runId}, keeping history readable`, () =>
       repository.budget(run.rootActionId).root.status !== 'cancelled' && finishedResultCurrent(run)) ?? false
-    const attempts = runAttempts(run.runId), last = attempts.at(-1)
-    const receipt = last && (volatileReceipts.get(last.attemptId) ?? repository.receipt(last.attemptId))
+    const receipt = latestReceipt(run)
     return { view: viewOf(run), context, modelId: modelReceipt(run.binding).modelId, sourceStatus: current ? 'current' : 'conflict',
-      attemptCount: attempts.length, ...(effect ? { effect } : {}),
+      attemptCount: runAttempts(run.runId).length, ...(effect ? { effect } : {}),
       ...(receipt ? { latestAttempt: { attemptId: receipt.attempt.attemptId, inFlight: ['reserved', 'dispatch-marked'].includes(receipt.attempt.status),
         finishReason: receipt.result?.finishReason ?? null, failureCode: receipt.failureCode ?? null } } : {}) }
   }
@@ -1207,6 +1229,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   }
   const finalizationRetriesWithNewRun = (run: DurableGenerationRun): boolean => {
     if (finalizations.effectInForce(run) || repository.budget(run.rootActionId).attempts.some(attempt => ['reserved', 'dispatch-marked'].includes(attempt.status))) return false
+    if (repository.budget(run.rootActionId).root.operation === 'batch-chapters' && modelRemoved(run)) return true
     const candidate = viewOf(run).candidates?.at(-1)
     if (candidate?.status !== 'completed' || !candidate.compositionEligible) return true
     const context = readFinalizationGenerationContext(run)
@@ -1420,7 +1443,8 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       const { slot } = request, prior = finalizations.find(slot)
       const explicitRetry = prior !== undefined && request.retryRunId === prior.runId
       const authorRetry = explicitRetry && finalizationRetriesWithNewRun(prior)
-      if (prior && !authorRetry && !finalizations.retryable(prior) && !(runAttempts(prior.runId).length === 0 && replaceableModelRemoved(prior))) return finalizationRecovery(prior)
+      const unsentModelRemoved = !!prior && runAttempts(prior.runId).length === 0 && modelRemoved(prior)
+      if (prior && !authorRetry && !finalizations.retryable(prior) && !unsentModelRemoved) return finalizationRecovery(prior)
       const sibling = finalizations.find({ source: slot.source, stepKey: slot.stepKey === 'chapter_notes' ? 'character_cards' : 'chapter_notes' })
       const predecessor = prior ?? sibling
       const modelReplaced = request.parentRootActionId === undefined && !!predecessor && replaceableModelRemoved(predecessor)
@@ -1430,12 +1454,13 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
         const root = repository.budget(request.parentRootActionId).root
         if (root.operation !== 'batch-chapters' || root.projectId !== deps.projectId || parentRootActionId && parentRootActionId !== request.parentRootActionId) throw new Error('GENERATION_FINALIZATION_PARENT_INVALID')
         const rows = deps.database.prepare('SELECT run_id FROM generation_runs WHERE root_action_id=? ORDER BY rowid').all(root.rootActionId) as { run_id: string }[]
-        const committed = rows.map(row => repository.get(row.run_id)).filter(run => run.binding.sourceManifest.operation === 'chapter-draft')
-          .map(run => ({ run, receipt: draftEffects.readCommit(run.runId) })).find(item => item.receipt?.id === slot.source.draftId)
-        if (!committed || committed.receipt?.contentHash !== slot.source.contentHash) throw new Error('GENERATION_FINALIZATION_PARENT_INVALID')
-        parentRootActionId = root.rootActionId; selectedModelId = modelReceipt(committed.run.binding).modelId
+        const runs = rows.map(row => repository.get(row.run_id)), batchRoot = runs.find(run => run.binding.sourceManifest.operation === 'batch-chapters')
+        const committed = runs.filter(run => run.binding.sourceManifest.operation === 'chapter-draft')
+          .map(run => draftEffects.readCommit(run.runId)).find(receipt => receipt?.id === slot.source.draftId)
+        if (!batchRoot || !committed || committed.contentHash !== slot.source.contentHash) throw new Error('GENERATION_FINALIZATION_PARENT_INVALID')
+        parentRootActionId = root.rootActionId; selectedModelId = draftEffects.batchModels(batchRoot).finalization
       }
-      const target = (authorRetry || modelReplaced) && parentRootActionId ? repository.budget(parentRootActionId) : undefined
+      const target = (authorRetry || modelReplaced || unsentModelRemoved) && parentRootActionId ? repository.budget(parentRootActionId) : undefined
       const blockedCode = target && (target.blockedCode ?? (rootBudgetExhausted(target.policy, target.attempts, target.activeElapsedMs) ? 'ROOT_BUDGET_EXHAUSTED' : null))
       if (blockedCode) throw new Error(blockedCode)
       if (modelReplaced) parentRootActionId = undefined
@@ -1718,6 +1743,12 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
           throw error
         }
       })
+    },
+    switchBatchModel: (request: { batchId: string } & GenerationBatchModelSwitch) => {
+      if (!request || Object.keys(request).some(key => !['batchId', 'stage', 'modelId'].includes(key)) || request.stage !== 'finalization') throw new Error('GENERATION_BATCH_INTENT_INVALID')
+      const batch = readBatch(request.batchId), model = deps.loadModel(request.modelId)
+      if (!model || !isGenerationModel(model)) throw new Error('GENERATION_MODEL_MISSING')
+      repository.recordBatchModels(batch.batchId, { ...repository.batchModels(batch.batchId), [request.stage]: request.modelId })
     },
     confirmBatchFinalization: (request: { batchId: string; chapterNumber: number; finalizationId: string }) => {
       const batch = readBatch(request.batchId)

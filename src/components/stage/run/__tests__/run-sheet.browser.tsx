@@ -14,6 +14,7 @@ import { setActiveProjectSessionContext } from '../../../../shared/project-sessi
 import type { RecoveryCandidate } from '../../../../shared/recovery-candidate'
 import { useEditorStore } from '../../../../stores/editor-store'
 import { useLayoutStore } from '../../../../stores/layout-store'
+import { useLLMStore } from '../../../../stores/llm-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { useStageStore, type StageSheet } from '../../../../stores/navigation/stage-store'
 import { useProjectStore } from '../../../../stores/project-store'
@@ -492,6 +493,88 @@ describe('运行侧页', () => {
     await act(async () => useWorkflowStore.setState({ activeRuns: [], history: [{ ...paused, status: 'failed' }] }))
     await vi.waitFor(() => expect(button('继续此批次')).toBeTruthy())
     expect(host!.textContent).toContain('批量正文：已保存 1 章，下一章 4')
+  })
+
+  describe('批次停在定稿后处理（#1356）', () => {
+    const CHANGE_FIRST = '内容被模型服务拦截。请给「定稿后处理」换模型再继续。'
+    const stopped = (cause: string) => [{ batchId: '批次', modelId: '甲', models: { drafting: '甲', finalization: '甲' }, mode: 'auto_finalize', targetUnits: 900,
+      range: { startChapter: 3, endChapter: 5 }, completedChapters: [{ chapterNumber: 3 }], nextChapterNumber: 3, sourceCurrent: true,
+      stalled: { stage: 'finalization', chapterNumber: 3, modelId: '甲', cause },
+      rootHandle: { projectId: session.projectId, epoch: '旧会话', rootActionId: '根', runId: '批量' } }]
+    const assign = (finalization: string) => useLLMStore.setState({ stageModelIds: { finalization } })
+    const labels = () => [...host!.querySelectorAll('.run-recovery .run-card-buttons button')].map(node => node.textContent)
+    const switches = () => invoke.mock.calls.filter(([channel]) => channel === 'generation:switch-batch-model').map(call => call[1])
+    const startWorkflow = vi.fn(async () => '')
+    const before = useLLMStore.getState()
+    beforeEach(() => {
+      startWorkflow.mockClear()
+      useWorkflowStore.setState({ startWorkflow })
+      useLLMStore.setState({ defaultModelId: '甲', stageModelIds: {}, models: ['甲', '乙', '丙'].map(id => ({ id, name: `模型${id}`, purposes: ['generation'] })) as never })
+      const fallback = invoke.getMockImplementation()!
+      invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
+        if (channel === 'generation:switch-batch-model') return undefined
+        if (channel === 'generation:read-batch') return batches[0]
+        return fallback(channel, ...args)
+      })
+    })
+    afterEach(() => useLLMStore.setState(before, true))
+
+    it('被拦后设置没变：点继续不发请求，提示先换模型；换了之后按钮写明新模型', async () => {
+      batches = stopped('content-blocked')
+      await render()
+      await vi.waitFor(() => expect(labels()).toEqual(['继续此批次']))
+      await click('继续此批次')
+      await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toBe(CHANGE_FIRST))
+      expect(startWorkflow).not.toHaveBeenCalled()
+
+      await act(async () => assign('乙'))
+      expect(labels()).toEqual(['改用「模型乙」继续'])
+      expect(host!.querySelector('[role="alert"]')).toBeNull()
+      expect(switches()).toEqual([])
+      await click('改用「模型乙」继续')
+      await act(async () => assign('丙'))
+      await vi.waitFor(() => expect(startWorkflow).toHaveBeenCalledOnce())
+      expect(switches()).toEqual([{ batchId: '批次', stage: 'finalization', modelId: '乙' }])
+    })
+
+    it('服务商报错：两个按钮并排，点「继续此批次」不换模型', async () => {
+      batches = stopped('provider-failed')
+      assign('乙')
+      await render()
+      await vi.waitFor(() => expect(labels()).toEqual(['继续此批次', '改用「模型乙」继续']))
+      await click('继续此批次')
+      await vi.waitFor(() => expect(startWorkflow).toHaveBeenCalledOnce())
+      expect(switches()).toEqual([])
+    })
+
+    it('模型没了又没有别的可用：提示去设置里添加', async () => {
+      batches = stopped('model-missing')
+      useLLMStore.setState({ models: [], defaultModelId: null })
+      await render()
+      await vi.waitFor(() => expect(labels()).toEqual(['继续此批次']))
+      await click('继续此批次')
+      await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toContain('设置 → AI 模型'))
+      expect(startWorkflow).not.toHaveBeenCalled()
+    })
+
+    it('模型名很长时按钮换行，不超出卡片', async () => {
+      batches = stopped('content-blocked')
+      useLLMStore.setState({ models: [{ id: '乙', name: 'DeepSeek-V4.1-Flash-Preview-Long-Context-Edition-For-Finalization-Only', purposes: ['generation'] }] as never, stageModelIds: { finalization: '乙' } })
+      host!.style.width = '360px'
+      await render()
+      await vi.waitFor(() => expect(labels()).toHaveLength(1))
+      const switchButton = host!.querySelector<HTMLElement>('.run-recovery .run-card-buttons button')!
+      expect(switchButton.getBoundingClientRect().right).toBeLessThanOrEqual(switchButton.parentElement!.getBoundingClientRect().right)
+      expect(switchButton.scrollWidth).toBeLessThanOrEqual(switchButton.clientWidth)
+    })
+
+    it.each([['en-US', 'Continue with 模型乙'], ['ja-JP', '「模型乙」で続行']] as const)('按钮文字（%s）', async (interfaceLocale, label) => {
+      useLocaleStore.setState({ interfaceLocale, locale: copyLocale(interfaceLocale) })
+      batches = stopped('content-blocked')
+      assign('乙')
+      await render()
+      await vi.waitFor(() => expect(labels()).toEqual([label]))
+    })
   })
 
   it('等你确认：显示下一步，确认后工作流继续到完成', async () => {

@@ -81,18 +81,18 @@ describe('分工模型设置页', () => {
     expect(host!.querySelector('h1')?.textContent).toBe('分工模型')
     expect([...host!.querySelectorAll('[data-stage] .stage-set-row-title')].map(title => title.textContent)).toEqual(['规划', '写稿', '审稿', '修稿', '定稿后处理'])
     expect(optionLabels('review')).toEqual(['跟随默认（DeepSeek V4 Flash）', 'DeepSeek V4 Flash', 'GLM 审稿'])
-    expect(row('finalization').textContent).toContain('批量写作的自动定稿')
+    expect(row('finalization').textContent).toContain('批量写作先跟写稿用同一个模型，停下时可在这里换')
   })
 
-  it('#552「定稿后处理」说明：用卡片上真实的按钮名，重试按这里当时的选择重新生成，不再说沿用原来的模型', async () => {
+  it('#552「定稿后处理」说明：重试用这里的模型，不再说沿用原来的模型', async () => {
     await mount()
-    expect(row('finalization').textContent).toContain('点「重试」或「重试失败步骤」重新生成的步骤，按这里当时的选择')
+    expect(row('finalization').textContent).toContain('单章定稿后的处理和失败重试')
     expect(row('finalization').textContent).not.toContain('修复和重试，沿用原来的模型')
     await act(async () => root?.unmount())
     host?.remove()
     useLocaleStore.setState({ locale: 'en-US' })
     await mount()
-    expect(row('finalization').textContent).toContain('steps you regenerate with Retry or Retry failed steps use the model selected here at that time')
+    expect(row('finalization').textContent).toContain('Processing and retries after you finalize a chapter')
     expect(row('finalization').textContent).not.toMatch(/repairs or retries of steps that already ran keep their original model/u)
   })
 

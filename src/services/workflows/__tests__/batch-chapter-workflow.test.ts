@@ -27,6 +27,8 @@ const doubles = vi.hoisted(() => ({
   finalizeChapterExecute: vi.fn(),
   retryPublication: vi.fn(),
   repairPostProcess: vi.fn(),
+  repairParams: [] as unknown[],
+  switches: [] as unknown[],
   finalizeChapterParams: [] as unknown[],
   generateDraftChapterInfos: [] as Array<{ chapterNumber: number; wordsTarget?: number }>,
   generateDraftOptions: [] as Array<{ selectedCandidateDrafts?: Array<Record<string, unknown>> }>,
@@ -44,9 +46,15 @@ vi.mock('../../ipc-client', () => ({
       if (channel === 'fs:check-exists') return false
       if (channel === 'generation:begin-batch') {
         const input = args[0] as BeginGenerationBatchRequest
-        doubles.batch = { ...input, batchId: '合成批次', rootHandle: { projectId: 'test-project', epoch: 'lease-test-project', rootActionId: '合成根', runId: '合成批次' },
+        doubles.batch = { ...input, models: { drafting: input.modelId, finalization: input.modelId }, batchId: '合成批次', rootHandle: { projectId: 'test-project', epoch: 'lease-test-project', rootActionId: '合成根', runId: '合成批次' },
           completedChapters: [], nextChapterNumber: input.range.startChapter }
         return structuredClone(doubles.batch)
+      }
+      if (channel === 'generation:switch-batch-model') {
+        const request = args[0] as { modelId: string }
+        doubles.switches.push(request)
+        doubles.batch!.models.finalization = request.modelId
+        return undefined
       }
       if (channel === 'generation:read-batch' || channel === 'generation:confirm-batch-finalization') return structuredClone(doubles.batch)
       if (channel === 'db:draft-get-full') {
@@ -85,6 +93,8 @@ vi.mock('../commands/generate-draft.command', () => ({
 
 vi.mock('../commands/finalize-chapter.command', () => ({
   RunFinalizePostProcessCommand: class {
+    constructor(params: unknown) { doubles.repairParams.push(params) }
+
     execute = async (params: unknown) => {
       await doubles.repairPostProcess(params)
       const batch = doubles.batch!
@@ -487,7 +497,7 @@ describe('batch chapter workflow completion mode', () => {
 
   it('定稿已提交但发布失败时只重试原outbox和后处理，不再生成或再次定稿', async () => {
     const root = { projectId: 'test-project', epoch: '原会话', rootActionId: '原预算根', runId: '原批次' }
-    doubles.batch = { batchId: '原批次', modelId: '原模型', rootHandle: root, mode: 'auto_finalize', range: { startChapter: 1, endChapter: 1 },
+    doubles.batch = { batchId: '原批次', modelId: '原模型', models: { drafting: '原模型', finalization: '原模型' }, rootHandle: root, mode: 'auto_finalize', range: { startChapter: 1, endChapter: 1 },
       targetUnits: 2000, authorInputs: [], nextChapterNumber: 1,
       completedChapters: [{ chapterNumber: 1, draftId: 101, version: 1,
         contentHash: createHash('sha256').update('generated draft').digest('hex'), sourceRunHandle: root,
@@ -500,6 +510,7 @@ describe('batch chapter workflow completion mode', () => {
     expect(doubles.finalizeChapterExecute).not.toHaveBeenCalled()
     expect(doubles.retryPublication).toHaveBeenCalledExactlyOnceWith('原定稿', projectSession())
     expect(doubles.repairPostProcess).toHaveBeenCalledOnce()
+    expect(doubles.repairParams).toEqual([expect.objectContaining({ onlyFailed: true, retryInvalidResult: true, stopOnFailure: true })])
   })
 
   it.each([
@@ -507,7 +518,7 @@ describe('batch chapter workflow completion mode', () => {
     ['en-US', "Finalized, but the manuscript file is unconfirmed. Not overwritten: a different file with this name already exists in the manuscript folder. Move it and try again."],
   ] as const)('重试发布仍失败时按界面语言说明主进程的错误码（%s，#474）', async (locale, error) => {
     const root = { projectId: 'test-project', epoch: '原会话', rootActionId: '原预算根', runId: '原批次' }
-    doubles.batch = { batchId: '原批次', modelId: '原模型', rootHandle: root, mode: 'auto_finalize', range: { startChapter: 1, endChapter: 1 },
+    doubles.batch = { batchId: '原批次', modelId: '原模型', models: { drafting: '原模型', finalization: '原模型' }, rootHandle: root, mode: 'auto_finalize', range: { startChapter: 1, endChapter: 1 },
       targetUnits: 2000, authorInputs: [], nextChapterNumber: 1,
       completedChapters: [{ chapterNumber: 1, draftId: 101, version: 1,
         contentHash: createHash('sha256').update('generated draft').digest('hex'), sourceRunHandle: root,
@@ -525,7 +536,7 @@ describe('batch chapter workflow completion mode', () => {
     ['en-US', 'This chapter’s finalization record is gone and may have been deleted. Refresh to check.'],
   ] as const)('重试发布时定稿记录已不在，不说定稿已提交（%s，#474）', async (locale, error) => {
     const root = { projectId: 'test-project', epoch: '原会话', rootActionId: '原预算根', runId: '原批次' }
-    doubles.batch = { batchId: '原批次', modelId: '原模型', rootHandle: root, mode: 'auto_finalize', range: { startChapter: 1, endChapter: 1 },
+    doubles.batch = { batchId: '原批次', modelId: '原模型', models: { drafting: '原模型', finalization: '原模型' }, rootHandle: root, mode: 'auto_finalize', range: { startChapter: 1, endChapter: 1 },
       targetUnits: 2000, authorInputs: [], nextChapterNumber: 1,
       completedChapters: [{ chapterNumber: 1, draftId: 101, version: 1,
         contentHash: createHash('sha256').update('generated draft').digest('hex'), sourceRunHandle: root,
@@ -637,12 +648,36 @@ describe('恢复中断的批量运行', () => {
 
   it('日文界面下恢复，运行沿用英文文案，不回落成中文', async () => {
     useLocaleStore.setState({ interfaceLocale: 'ja-JP', locale: 'en-US' })
-    doubles.batch = { batchId: '中断批次', modelId: '原模型', mode: 'draft_review', range: { startChapter: 1, endChapter: 2 }, targetUnits: 3000,
+    doubles.batch = { batchId: '中断批次', modelId: '原模型', models: { drafting: '原模型', finalization: '原模型' }, mode: 'draft_review', range: { startChapter: 1, endChapter: 2 }, targetUnits: 3000,
       rootHandle: { projectId: 'test-project', epoch: 'lease-test-project', rootActionId: '原预算根', runId: '中断批次' },
       completedChapters: [], nextChapterNumber: 1, authorInputs: [] }
 
     await useWorkflowStore.getState().startWorkflow(await createBatchRecoveryWorkflow(projectSession(), '中断批次'))
 
     expect(useWorkflowStore.getState().history[0]).toMatchObject({ uiLocale: 'en-US', title: 'Batch review drafts · Chapters 1–2' })
+  })
+
+  describe('定稿后处理换模型（#1356）', () => {
+    const route = (modelId: string) => useLLMStore.setState({ defaultModelId: '甲', stageModelIds: { finalization: modelId },
+      models: ['甲', '乙', '丙'].map(id => ({ id, name: id, purposes: ['generation'] })) as never })
+    beforeEach(() => {
+      doubles.switches.length = 0
+      doubles.batch = { batchId: '中断批次', modelId: '甲', models: { drafting: '甲', finalization: '甲' }, mode: 'auto_finalize', range: { startChapter: 1, endChapter: 2 }, targetUnits: 3000,
+        rootHandle: { projectId: 'test-project', epoch: 'lease-test-project', rootActionId: '原预算根', runId: '中断批次' },
+        completedChapters: [], nextChapterNumber: 1, authorInputs: [] }
+    })
+
+    it('按钮画出来之后设置又变了：换成按钮上写的那个，写稿仍用原来的模型', async () => {
+      route('丙')
+      const definition = await createBatchRecoveryWorkflow(projectSession(), '中断批次', { stage: 'finalization', modelId: '乙' })
+      expect(doubles.switches).toEqual([{ batchId: '中断批次', stage: 'finalization', modelId: '乙' }])
+      expect(definition.generationModelId).toBe('甲')
+    })
+
+    it('点「继续此批次」：设置换过也不换模型', async () => {
+      route('乙')
+      await createBatchRecoveryWorkflow(projectSession(), '中断批次')
+      expect(doubles.switches).toEqual([])
+    })
   })
 })

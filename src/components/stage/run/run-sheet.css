@@ -91,6 +91,17 @@
   gap: 6px;
 }
 
+.run-card-buttons > .run-batch-switch {
+  max-width: 100%;
+  height: auto;
+  min-height: 28px;
+  padding-block: 4px;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: start;
+}
+
 .run-card-buttons > .pi-inline-confirm {
   flex: 1 1 100%;
 }
