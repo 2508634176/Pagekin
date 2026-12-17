@@ -35,7 +35,7 @@ const settled = (page, locale) => page.waitForFunction(({ label, name }) => {
   const rows = [...document.querySelectorAll(`[aria-label="${name}"] li`)]
   return rows.some(row => row.querySelector('b')?.textContent === label)
     && rows.every(row => ['success', 'failed', 'retired'].includes(row.dataset.state))
-    && !document.querySelector('.stage-capsule:not([data-tone="ok"])')
+    && !document.querySelector('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')
 }, { label: kbImportName(locale), name: locale === 'en-US' ? 'Post-finalization steps' : '定稿后处理' }, { timeout: 90_000 })
 
 async function readCard(page, locale) {

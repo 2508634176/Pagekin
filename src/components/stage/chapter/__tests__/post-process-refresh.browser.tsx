@@ -1,11 +1,13 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { page } from 'vitest/browser'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import { useLocaleStore } from '../../../../stores/locale-store'
+import { useStageStore } from '../../../../stores/navigation/stage-store'
 import { useProjectStore } from '../../../../stores/project-store'
+import { useWorkflowStore, type WorkflowRun } from '../../../../stores/workflow-store'
 import PostProcessSteps from '../PostProcessSteps'
 import { SESSION, chapterProject, createChapterBackend } from './chapter-fixture'
 
@@ -60,6 +62,79 @@ it('#420 修复失败后不发 WORKFLOW_COMPLETE：本章由忙转闲时重读�
 
   await expect.element(page.getByText(SESSION_STALE)).toBeVisible()
   expect(host!.textContent).not.toContain(KB_UNAVAILABLE)
+})
+
+it('批量自动定稿停在后处理：这一批结束时重读，写出哪一步没完成并能重试', async () => {
+  onTestFinished(() => useWorkflowStore.setState({ history: [] }))
+  await render(false)
+  await vi.waitFor(() => expect(backend.state.calls.some(call => call.channel === 'db:post-process-get-latest-run')).toBe(true))
+  expect(host!.textContent).not.toContain('角色状态更新')
+
+  backend.state.postProcess = failedWith('FINALIZED_CHARACTER_UPDATES_INVALID')
+  await act(async () => useWorkflowStore.setState({ history: [{ id: '批量', status: 'failed' } as unknown as WorkflowRun] }))
+  await expect.element(page.getByText('定稿已保存，角色没更新。请重试，或给「定稿后处理」换模型。')).toBeVisible()
+  await expect.element(page.getByRole('button', { name: '重试失败步骤' })).toBeVisible()
+})
+
+it('几次重读乱序返回：先发的旧结果后到，界面仍是最新一次的结果', async () => {
+  onTestFinished(() => useWorkflowStore.setState({ history: [] }))
+  const api = (window as unknown as { aiNovelAPI: { invoke: (...args: unknown[]) => Promise<unknown> } }).aiNovelAPI
+  const invoke = api.invoke
+  const held: (() => void)[] = []
+  api.invoke = async (...args) => {
+    const reply = await invoke(...args)
+    if (args.some(arg => arg === 'db:post-process-get-latest-run')) await new Promise<void>(resolve => held.push(resolve))
+    return reply
+  }
+  const ended = (id: string) => act(async () => useWorkflowStore.setState({ history: [{ id, status: 'failed' } as unknown as WorkflowRun] }))
+  await render(false)
+  await vi.waitFor(() => expect(held).toHaveLength(1))
+  backend.state.postProcess = failedWith('PROJECT_SESSION_STALE')
+  await ended('先')
+  await vi.waitFor(() => expect(held).toHaveLength(2))
+
+  await act(async () => held[1]())
+  await expect.element(page.getByText(SESSION_STALE)).toBeVisible()
+  await act(async () => held[0]())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 50)))
+  expect(host!.textContent).toContain(SESSION_STALE)
+})
+
+it('从提示点「去重试」过来时没读到状态：后来读到了再滚过去', async () => {
+  onTestFinished(() => useWorkflowStore.setState({ history: [] }))
+  const scrolled = vi.spyOn(Element.prototype, 'scrollIntoView')
+  onTestFinished(() => scrolled.mockRestore())
+  await render(false)
+  await vi.waitFor(() => expect(backend.state.calls.some(call => call.channel === 'db:post-process-get-latest-run')).toBe(true))
+  await act(async () => useStageStore.setState({ postProcessRequest: { session: SESSION, chapterNumber: 3 } }))
+  expect(scrolled).not.toHaveBeenCalled()
+
+  backend.state.postProcess = failedWith('PROJECT_SESSION_STALE')
+  await act(async () => useWorkflowStore.setState({ history: [{ id: '后来', status: 'completed' } as unknown as WorkflowRun] }))
+  await expect.element(page.getByText(SESSION_STALE)).toBeVisible()
+  expect(scrolled).toHaveBeenCalledOnce()
+  expect(useStageStore.getState().postProcessRequest).toBeNull()
+})
+
+it('从提示点「去重试」过来：滚到这一章的定稿后处理区；别的章的请求不理会', async () => {
+  backend.state.postProcess = failedWith('FINALIZATION_GENERATION_CONTENT_FILTERED')
+  const scroller = document.createElement('div')
+  scroller.style.cssText = 'height: 200px; overflow: auto;'
+  const above = document.createElement('div')
+  above.style.height = '1200px'
+  host!.replaceWith(scroller)
+  scroller.append(above, host!)
+  onTestFinished(() => scroller.remove())
+  await render(false)
+  await expect.element(page.getByText('内容被模型服务拦截。请给「定稿后处理」换模型再重试。')).toBeInTheDocument()
+
+  await act(async () => useStageStore.setState({ postProcessRequest: { session: SESSION, chapterNumber: 9 } }))
+  expect(scroller.scrollTop).toBe(0)
+  expect(useStageStore.getState().postProcessRequest).not.toBeNull()
+
+  await act(async () => useStageStore.setState({ postProcessRequest: { session: SESSION, chapterNumber: 3 } }))
+  expect(scroller.scrollTop).toBeGreaterThan(900)
+  expect(useStageStore.getState().postProcessRequest).toBeNull()
 })
 
 it('#702 步骤表外、已登记的码：落库的裸码和带 IPC 包装的码都显示报错目录文案，不露码名', async () => {

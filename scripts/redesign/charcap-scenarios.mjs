@@ -17,7 +17,7 @@ import { trackOpenedSession } from './opened-session.mjs'
 const Database = createRequire(import.meta.url)('better-sqlite3')
 const OUT = process.env.CHARCAP_OUT || path.resolve('.runtime', 'charcap')
 const WAIT = 40 * 60_000
-const RUNNING = '.stage-capsule:not([data-tone="ok"])'
+const RUNNING = '.stage-capsule:not([data-tone="ok"], [data-kind="gap"])'
 
 export const CAST = ['沈砚秋', '沈伯钧', '沈墨林', '柳如棠', '柳承宗', '顾怀瑾', '顾青梧', '陆九', '阿蘅', '韩铁衣', '方鹤年', '苏晚晴', '赵德全', '许仲谋']
 const CORE_OUTLINE = '清末淮扬盐商沈家与柳家的恩怨。重要人物共十四位，都要有角色卡：'

@@ -92,7 +92,7 @@ export const RBK_SCENARIOS = {
     await openChapter(page, 5)
     await chapterView.view(page).getByRole('button', { name: '写作此章', exact: true }).click()
     const message = blueprint.popover(page).getByText(/权威|定稿/u).first()
-    const started = page.locator('.stage-capsule:not([data-tone="ok"])')
+    const started = page.locator('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')
     await message.or(started).first().waitFor({ state: 'visible', timeout: 30_000 })
     observed.writeChapter5 = await blueprint.popover(page).isVisible() ? await blueprint.popover(page).innerText() : 'started'
     await shoot('rbk-6-write-ch5')
@@ -161,7 +161,7 @@ export const RBK_SCENARIOS = {
       const rows = [...document.querySelectorAll('[aria-label="定稿后处理"] li')]
       return rows.some(row => row.querySelector('b')?.textContent === '角色状态更新')
         && rows.every(row => row.dataset.state === 'success' || row.dataset.state === 'failed')
-        && !document.querySelector('.stage-capsule:not([data-tone="ok"])')
+        && !document.querySelector('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')
     }, null, { timeout: 120_000 })
     const requests = () => ({
       notes: fake.chats.filter(chat => chat.messages.some(message => String(message.content).includes('【结构化章节要点】'))).length,

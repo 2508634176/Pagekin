@@ -7,7 +7,7 @@ import { authorOwned, note, type Failure } from '../../shared/failure'
 import type { ErrorDisplayLocale, InterfaceLocale } from '../../i18n/types'
 import { currentInterfaceLocale } from '../../stores/locale-store'
 import { isWorkflowCancellation, WorkflowCancelledError } from './workflow-cancellation'
-import { describeFinalizationStepError, finalizationStepErrorCode, POST_PROCESS_INTERRUPTED, POST_PROCESS_STEP_FAILED } from '../../shared/finalization-step-error'
+import { describeFinalizationStepError, FINALIZATION_CONTENT_FILTERED, finalizationStepErrorCode, POST_PROCESS_INTERRUPTED, POST_PROCESS_STEP_FAILED } from '../../shared/finalization-step-error'
 import { postProcessStepName } from '../../shared/run-step-names'
 
 export function finalizationStepErrorMessage(
@@ -33,6 +33,8 @@ function invokeForProjectSession<C extends InvokeChannel>(
 
 export { stripDraftThinkingTags as stripThinkingTags } from '../../shared/draft-visible-text'
 
+const NO_AUTOMATIC_RETRY: ReadonlySet<string | undefined> = new Set(['GENERATION_PROVIDER_AUTH_FAILED', FINALIZATION_CONTENT_FILTERED])
+
 export async function withRetry(
   fn: () => Promise<void>,
   maxRetries: number,
@@ -53,7 +55,7 @@ export async function withRetry(
       if (cancelled && isWorkflowCancellation(err)) throw new WorkflowCancelledError(text('工作流已取消', 'Workflow was cancelled.'))
       const errMsg = err instanceof Error ? err.message : String(err)
       const code = finalizationStepErrorCode(errMsg) ?? errorCodeOf(err)
-      if (attempt < maxRetries && !cancelled && code !== 'GENERATION_PROVIDER_AUTH_FAILED') {
+      if (attempt < maxRetries && !cancelled && !NO_AUTOMATIC_RETRY.has(code)) {
         const reason = finalizationStepErrorCode(errMsg) ? '' : displayedErrorMessage(interfaceLocale, err)
         callbacks.log(text(
           `  ${label} 第${attempt + 1}次失败，正在重试...${reason && `（${reason}）`}`,

@@ -16,7 +16,7 @@ export const seed = context => seedStageSample(context, { beforeReload: async ({
   assert.equal(saved.success, true, saved.failure?.code)
 } })
 
-export const idle = page => stage.root(page).locator('.stage-capsule:not([data-tone="ok"])').waitFor({ state: 'detached', timeout: 90_000 })
+export const idle = page => stage.root(page).locator('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])').waitFor({ state: 'detached', timeout: 90_000 })
 
 export function replyReviewAndRecheck(fake, { unmet, resolved, items }) {
   const review = JSON.stringify({ summary: '本章目标还没落地。', items, goalReviews: GOALS.map(({ text, quote }, index) => ({

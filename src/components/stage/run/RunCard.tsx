@@ -1,6 +1,7 @@
 import type { LocalizedText } from '../../../i18n/core'
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ChevronRight, CircleCheck, CircleDashed, CircleMinus, CircleX, Pause, Play } from 'lucide-react'
+import { ChevronRight, CircleCheck, CircleDashed, CircleMinus, CircleX, Pause, Play, TriangleAlert } from 'lucide-react'
+import { finalizationGap, finalizationGapAction, finalizationGapLabel, finalizationGapTitle, type FinalizationGap } from '../../../shared/finalization-gap'
 import { failureText } from '../../../i18n/app-errors'
 import { formatPromptBudgetFailure, PROMPT_BUDGET_FAILURE_CODE } from '../../../services/generation/prompt-budget-failure'
 import { copyLocale, errorLocaleForRun, localize } from '../../../i18n/core'
@@ -12,8 +13,10 @@ import { activeInterfaceLocale, useLocaleStore } from '../../../stores/locale-st
 import { useProjectStore } from '../../../stores/project-store'
 import { useWorkflowReasoningStore } from '../../../stores/workflow-reasoning-store'
 import { useWorkflowStore, type WorkflowRun, type WorkflowStep } from '../../../stores/workflow-store'
+import { navigate } from '../../../stores/navigation/navigation-intents'
 import { runProgress, stepWait, type StepWait } from '../../../stores/navigation/stage-progress'
 import { CharacterProposalSelectionPanel } from '../../characters/CharacterProposalSelectionPanel'
+import { finalizationGapReasons } from '../../run/finalization-gap-reasons'
 import { isCurrentSessionRun, openArchitectureFor, openNovelConfigurationFor, runFailure, useResumePlotOutline } from '../../run/run-failure'
 import { ACTIVE_RUN_STATUSES, splitThinking } from '../../run/run-output'
 import { useNow } from '../../run/use-now'
@@ -40,7 +43,9 @@ const STATUS_TEXT: Record<WorkflowRun['status'], [string, string, string]> = {
 function runMeta(run: WorkflowRun, model: string | undefined, text: LocalizedText, locale: Parameters<typeof clockTime>[1]): string {
   const started = text(`${clockTime(run.createdAt, locale)} 开始`, `Started ${clockTime(run.createdAt, locale)}`, `${clockTime(run.createdAt, locale)}開始`)
   const percent = `${Math.round(runProgress(run) * 100)}%`
-  const status = run.status === 'running' && run.pauseRequested ? text('本章写完后暂停', 'Pausing after this chapter', 'この章の執筆後に一時停止')
+  const gap = finalizationGap(run)
+  const status = gap ? finalizationGapLabel(gap, text)
+    : run.status === 'running' && run.pauseRequested ? text('本章写完后暂停', 'Pausing after this chapter', 'この章の執筆後に一時停止')
     : run.status === 'running' || run.status === 'waiting' ? percent
       : text(...STATUS_TEXT[run.status])
   return [started, model, status].filter(Boolean).join(' · ')
@@ -101,11 +106,13 @@ export function RunCard({ run, caption, focused, primary = false }: { run: Workf
 
 export function RunDetails({ run, primary = true }: { run: WorkflowRun; primary?: boolean }) {
   const text = useLocaleStore(s => s.text)
+  const gap = finalizationGap(run)
   return (
     <>
       <RunSteps run={run} live={ACTIVE_RUN_STATUSES.has(run.status)} text={text} />
       {run.type === 'novel_import' && run.status === 'completed' && <ImportSuggestions run={run} />}
       {run.status === 'failed' && <RunFailureNotice run={run} primary={primary} />}
+      {gap && <FinalizationGapNotice gap={gap} text={text} />}
     </>
   )
 }
@@ -136,6 +143,7 @@ function RunConfirmation({ confirmation, primary, text }: { confirmation: Workfl
 function RunSteps({ run, live, text }: { run: WorkflowRun; live: boolean; text: LocalizedText }) {
   const reasoning = useWorkflowReasoningStore(s => live ? s.entries[run.id]?.text ?? '' : '')
   const [open, setOpen] = useState<Record<string, boolean>>({})
+  const gap = finalizationGap(run) !== null
   return (
     <ol className="run-steps" aria-label={text('步骤', 'Steps', 'ステップ')}>
       {run.steps.map((step, index) => {
@@ -145,6 +153,7 @@ function RunSteps({ run, live, text }: { run: WorkflowRun; live: boolean; text: 
           <RunStep
             key={step.id}
             step={step}
+            gap={gap}
             runStatus={run.status}
             runLocale={run.uiLocale}
             live={live && step.status === 'running'}
@@ -159,7 +168,8 @@ function RunSteps({ run, live, text }: { run: WorkflowRun; live: boolean; text: 
   )
 }
 
-function StepIcon({ step }: { step: WorkflowStep }) {
+function StepIcon({ step, gap }: { step: WorkflowStep; gap: boolean }) {
+  if (gap) return <TriangleAlert className="run-step-icon" data-tone="warn" size={16} aria-hidden />
   switch (step.status) {
     case 'completed': return <CircleCheck className="run-step-icon" data-tone="ok" size={16} aria-hidden />
     case 'failed': return <CircleX className="run-step-icon" data-tone="danger" size={16} aria-hidden />
@@ -234,8 +244,9 @@ function StepReplacedReplies({ replies = [], text }: { replies?: readonly string
   )
 }
 
-function RunStep({ step, runStatus, runLocale, live, reasoning, open, onToggle, text }: {
+function RunStep({ step, gap, runStatus, runLocale, live, reasoning, open, onToggle, text }: {
   step: WorkflowStep
+  gap: boolean
   runStatus: WorkflowRun['status']
   runLocale: WorkflowRun['uiLocale']
   live: boolean
@@ -256,7 +267,7 @@ function RunStep({ step, runStatus, runLocale, live, reasoning, open, onToggle, 
   const reviewing = runStatus === 'running' && step.generationActivity?.operation === 'review-chapter'
   const row = (
     <>
-      <StepIcon step={step} />
+      <StepIcon step={step} gap={gap} />
       <span className="run-step-name">{runStepName(interfaceLocale, step.name)}</span>
       <span className="run-step-meta">{stepMeta(step, text)}</span>
       {hasDetail && <ChevronRight className="run-step-chevron" size={14} aria-hidden />}
@@ -330,6 +341,20 @@ function StepOutput({ content, live, text }: { content: string; live: boolean; t
         <MarkdownContent content={content} streaming={live} />
       </div>
     </div>
+  )
+}
+
+function FinalizationGapNotice({ gap, text }: { gap: FinalizationGap; text: LocalizedText }) {
+  const locale = useLocaleStore(activeInterfaceLocale)
+  return (
+    <Notice tone="warn" title={finalizationGapTitle(gap, text)}>
+      {finalizationGapReasons(gap, locale, text).map(reason => <p key={reason}>{reason}</p>)}
+      <div className="run-notice-actions">
+        <Button variant="secondary" size="sm" onClick={() => navigate({ kind: 'chapter', chapterNumber: gap.chapterNumber, postProcess: true })}>
+          {finalizationGapAction(gap, text)}
+        </Button>
+      </div>
+    </Notice>
   )
 }
 

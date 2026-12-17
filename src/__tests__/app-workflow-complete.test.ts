@@ -19,6 +19,7 @@ it('preserves complete workflow titles in Chinese and English completion notific
   expect(handler).toBeDefined()
   const workflowComplete = vi.fn()
   const completedRun = { id: 'run-1', title: '' }
+  let announced = false
   let english = false
   const notify = runInNewContext(`(${handler!.getText(source)})`, {
     sameProjectSessionContext: () => true,
@@ -27,6 +28,7 @@ it('preserves complete workflow titles in Chinese and English completion notific
     useWorkflowStore: { getState: () => ({ activeRuns: [], history: [completedRun] }) },
     useLocaleStore: { getState: () => ({ text: (zh: string, en: string) => english ? en : zh }) },
     actionToast: { workflowComplete },
+    announceFinalization: () => announced,
   })
 
   for (const title of [
@@ -45,4 +47,9 @@ it('preserves complete workflow titles in Chinese and English completion notific
       )
     }
   }
+
+  workflowComplete.mockClear()
+  announced = true
+  notify({ projectSession: {}, runId: completedRun.id })
+  expect(workflowComplete).not.toHaveBeenCalled()
 })

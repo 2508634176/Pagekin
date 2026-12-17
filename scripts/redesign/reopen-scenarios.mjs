@@ -16,7 +16,7 @@ const REVISED_LINE = '林岚把那道刻痕的高度记进了测绘本。'
 const directRevision = prompt => prompt.includes('以具体、克制的修改') && prompt.includes(FIRST_EDIT)
   ? `${STAGE_SAMPLE.finalized[2]}${FIRST_EDIT}\n\n${REVISED_LINE}` : null
 const SECOND_EDIT = '回到旧港时，她在地图背面记下了那道刻痕的高度。'
-const running = page => stage.root(page).locator('.stage-capsule:not([data-tone="ok"])')
+const running = page => stage.root(page).locator('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')
 const ownNotice = (page, chapterNumber) => chapterView.view(page).locator('.pi-notice').filter({ hasText: `第 ${chapterNumber} 章已修改` })
 
 async function trackImpactLoads(app) {
@@ -60,7 +60,7 @@ const postProcessSettled = page => page.waitForFunction(() => {
   const rows = [...document.querySelectorAll('[aria-label="定稿后处理"] li')]
   return rows.some(row => row.querySelector('b')?.textContent === '角色状态更新')
     && rows.every(row => row.dataset.state === 'success' || row.dataset.state === 'failed')
-    && !document.querySelector('.stage-capsule:not([data-tone="ok"])')
+    && !document.querySelector('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')
 }, null, { timeout: 90_000 })
 
 const manuscripts = (projectPath, chapterNumber) => fs.readdirSync(projectPath).filter(name => name.startsWith(`第${chapterNumber}章`)).sort()

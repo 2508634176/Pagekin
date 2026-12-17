@@ -7,6 +7,7 @@ export interface MenuItemSpec {
   label: string
   onSelect: () => void
   disabled?: boolean
+  shortcut?: string
 }
 
 export interface MenuGroupSpec {
@@ -111,6 +112,7 @@ export function Menu({ label, icon, trigger, groups, align = 'start' }: MenuProp
                     onClick={() => select(item)}
                   >
                     {item.label}
+                    {item.shortcut && <span className="pi-menu-shortcut">{item.shortcut}</span>}
                   </button>
                 ))}
               </div>
