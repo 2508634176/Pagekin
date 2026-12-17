@@ -159,9 +159,9 @@ describe('定稿后已死的人物还排在出场人物里', () => {
     expect(hits(books.doom)).toEqual([])
   })
 
-  it('三种界面语言各有一句，键按人物固定，之后的身体状态再更新也不换键', () => {
-    const [finding] = findBlueprintContinuityRisks([], blueprint(8), [], [body('已死', 3), body('遗体已下葬', 5)])
-    expect(finding).toMatchObject({ stableFactKey: 'death:wen', sourceChapter: 3, evidence: '原文句子', issue: {
+  it('三种界面语言各有一句，键按人物和死在哪章固定，之后的身体状态再更新也不换键', () => {
+    const [finding] = findBlueprintContinuityRisks([], blueprint(8), [], [body('已死', 3), body('已死，葬在湖边', 5)])
+    expect(finding).toMatchObject({ stableFactKey: 'death:3:wen', sourceChapter: 3, evidence: '原文句子', issue: {
       zhCN: '温若第 3 章已死，这一章仍安排其出场。',
       enUS: '温若 died in chapter 3 but is still cast in this chapter.',
       jaJP: '温若は第3章で死亡していますが、この章にまだ登場します。',
@@ -172,8 +172,34 @@ describe('定稿后已死的人物还排在出场人物里', () => {
     expect(findBlueprintContinuityRisks([], blueprint(8), [], [body('已死', 3), body('被救活，左肩有伤', 6)])).toEqual([])
     expect(findBlueprintContinuityRisks([], blueprint(8), [], [body('已死', 3), body('', 4, { kind: 'author', operationId: 'op' })])).toEqual([])
     expect(findBlueprintContinuityRisks([], blueprint(3), [], [body('已死', 3)])).toEqual([])
-    expect(findBlueprintContinuityRisks([], blueprint(3), [], [body('已死', 3, { kind: 'author', operationId: 'op' })])).toEqual([])
+    expect(findBlueprintContinuityRisks([], blueprint(8), [], [body('已死', 3), body('左肩有伤', 5)])).toEqual([])
     expect(findBlueprintContinuityRisks([], blueprint(4, ['陆昭']), [], [body('已死', 3)])).toEqual([])
+  })
+
+  it('作者手写的状态从生效章起算数：当章才死的不提醒，从本章起改回活着的也不提醒', () => {
+    const author = { kind: 'author', operationId: 'op' } as const
+    expect(findBlueprintContinuityRisks([], blueprint(4), [], [body('左肩有伤', 3), body('已死', 4, author)])).toEqual([])
+    expect(findBlueprintContinuityRisks([], blueprint(5), [], [body('左肩有伤', 3), body('已死', 4, author)])).toEqual([expect.objectContaining({ sourceChapter: 4, authorSetting: true })])
+    expect(findBlueprintContinuityRisks([], blueprint(4), [], [body('已死', 3), body('已死', 4, author)])).toEqual([expect.objectContaining({ sourceChapter: 3 })])
+    expect(findBlueprintContinuityRisks([], blueprint(4), [], [body('已死', 2), body('活着', 4, author)])).toEqual([])
+  })
+
+  it('身体状态停在更早的章时，之后定稿写明的死亡照样提醒', () => {
+    expect(findBlueprintContinuityRisks(projection, blueprint(6), [], [body('左臂擦伤', 1)])).toEqual([
+      expect.objectContaining({ stableFactKey: 'death:3:wen', sourceChapter: 3 })])
+  })
+
+  it('对旧死亡点过有意安排，人物复活后再次死亡时仍提醒', () => {
+    const exemptions = [{ stableFactKey: continuityStableFactKey(oldFact), reason: '作者确认是有意安排', revoked: false, chapterNumber: null }]
+    expect(findBlueprintContinuityRisks(projection, blueprint(8), exemptions, [body('已死', 3), body('被救活，左肩有伤', 5), body('已死', 7)])).toEqual([
+      expect.objectContaining({ stableFactKey: 'death:7:wen', sourceChapter: 7 })])
+  })
+
+  it('同场有名字互相包含的人物时，按完整名字认本人', () => {
+    const named = (subjectId: string, subjectName: string, value: string) => ({ ...body(value, 3), subjectId, subjectName })
+    const cast = blueprint(6, ['王', '王明'])
+    expect(findBlueprintContinuityRisks([], cast, [], [named('ming', '王明', '王明已死'), named('wang', '王', '左肩有伤')]).map(item => item.stableFactKey)).toEqual(['death:3:ming'])
+    expect(findBlueprintContinuityRisks([], cast, [], [named('ming', '王明', '左肩有伤'), named('wang', '王', '王明已死，悲痛')])).toEqual([])
   })
 
   it('作者自己写的死亡注明是作者设定；升级前不知道哪一章的不编章号', () => {
@@ -203,7 +229,7 @@ describe('定稿后已死的人物还排在出场人物里', () => {
 
   it('新提醒点过「这是有意安排」后不再出现', () => {
     const nodes = [body('已死', 3)]
-    const exemptions = [{ stableFactKey: 'death:wen', reason: '作者确认是有意安排', revoked: false, chapterNumber: 6 }]
+    const exemptions = [{ stableFactKey: 'death:3:wen', reason: '作者确认是有意安排', revoked: false, chapterNumber: 6 }]
     expect(findBlueprintContinuityRisks([], blueprint(6), exemptions, nodes)).toEqual([])
     expect(findBlueprintContinuityRisks([], blueprint(7), exemptions, nodes)).toHaveLength(1)
   })

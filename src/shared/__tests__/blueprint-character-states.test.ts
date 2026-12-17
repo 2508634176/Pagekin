@@ -12,7 +12,7 @@ const state = (subjectName: string, aspect: 'physicalState' | 'keyItems' | 'powe
 const relation = (from: string, to: string, value: string, effectiveChapter: number, provenance = derived(effectiveChapter)): ContinuityNode =>
   ({ eventId: `e${seq += 1}`, subjectId: from, subjectName: from, targetId: to, targetName: to, relationshipId: `${from}-${to}-${provenance.kind}`, aspect: 'relation', value, effectiveChapter, provenance, draftId: null, seq, quote: null })
 const textAt = (nodes: readonly ContinuityNode[], chapter: number, options: Partial<Parameters<typeof blueprintCharacterStates>[0]> = {}) =>
-  blueprintCharacterStatesFor(blueprintCharacterStates({ nodes, startChapter: chapter, endChapter: chapter, firstFinalizedChapter: 1, outline: '', batchChapters: 5, language: 'zh-CN', ...options }), chapter)
+  blueprintCharacterStatesFor(blueprintCharacterStates({ nodes, startChapter: chapter, endChapter: chapter, firstFinalizedChapter: 1, outline: '', batchChapters: 5, language: 'zh-CN', ...options }), [chapter], options.language ?? 'zh-CN')
 
 describe('蓝图提示词里的定稿后人物状态', () => {
   it('真实武侠样本：第 6 章的蓝图拿到温若已死、残纸易手，并写明来自第几章定稿', () => {
@@ -30,8 +30,20 @@ describe('蓝图提示词里的定稿后人物状态', () => {
   it('同一次生成里，每章开始的批次各取自己之前的值', () => {
     const segments = blueprintCharacterStates({ nodes: wuxia.nodes, startChapter: 2, endChapter: 8, firstFinalizedChapter: 1, outline: '', batchChapters: 5, language: 'zh-CN' })
     expect(segments.map(item => item.fromChapter)).toEqual([2, 3, 4, 5, 6, 7, 8])
-    expect(blueprintCharacterStatesFor(segments, 2)).not.toContain('已死，被油布盖住')
-    expect(blueprintCharacterStatesFor(segments, 4)).toContain('已死，被油布盖住')
+    expect(blueprintCharacterStatesFor(segments, [2, 3], 'zh-CN')).not.toContain('已死，被油布盖住')
+    expect(blueprintCharacterStatesFor(segments, [4], 'zh-CN')).toContain('已死，被油布盖住')
+  })
+
+  it('一批里中途又有变化时，变化单列在后面，写明从第几章起；批里没有变化时不加这一段', () => {
+    const segments = blueprintCharacterStates({ nodes: wuxia.nodes, startChapter: 1, endChapter: 8, firstFinalizedChapter: 1, outline: '', batchChapters: 5, language: 'zh-CN' })
+    const text = blueprintCharacterStatesFor(segments, [1, 2, 3, 4, 5], 'zh-CN')
+    const [before, after] = text.split('第4章开始之前又有变化')
+    expect(before).toContain('第2章开始之前')
+    expect(before).toContain('从第2章起才成立')
+    expect(before).not.toContain('已死，被油布盖住')
+    expect(after).toContain('只用于第4章及以后')
+    expect(after).toContain('- 温若：身体状态（第3章定稿）：已死，被油布盖住')
+    expect(blueprintCharacterStatesFor(segments, [4, 5], 'zh-CN')).not.toContain('又有变化')
   })
 
   it('目标章之前没有定稿章，或没有任何状态时，什么都不加', () => {
@@ -52,6 +64,12 @@ describe('蓝图提示词里的定稿后人物状态', () => {
     expect(text).toContain('与裴远舟的关系（作者设定，第1章起）：师兄妹，互相信任')
     expect(text).toContain('与谢停云的关系（第2章定稿，几种说法并存，未裁定）：盟友')
     expect(text).toContain('同一项既有「作者设定」又有「定稿」记录时，以「作者设定」为准')
+  })
+
+  it('一个人物的关系太多时，先保住作者设定的关系', () => {
+    const text = textAt([relation('陆昭', '裴远舟', '师兄妹', 1, author), ...Array.from({ length: 6 }, (_, index) => relation('陆昭', `路人${index}`, '仇敌', 3))], 6)
+    expect(text).toContain('与裴远舟的关系（作者设定，第1章起）：师兄妹')
+    expect(text.match(/的关系/gu)).toHaveLength(5)
   })
 
   it('来历不明的升级前状态不当成定稿记录给模型', () => {

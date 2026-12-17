@@ -1834,13 +1834,15 @@ describe('定稿后的人物状态进蓝图提示词', () => {
     expect(single.prompts[1]).toContain('- 温若：身体状态（第3章定稿）：已死，被油布盖住')
   })
 
-  it('重新生成中间的章时，每一批只拿到自己之前的状态', async () => {
+  it('一批跨过已定稿的章时，后面才有的变化单列并写明从第几章起', async () => {
     finalizedThrough(9)
     continuityNodes = [wound('温若', '左臂中箭', 1), wound('温若', '已死，被油布盖住', 4)]
     const { prompts } = await generate(2, 7)
     expect(prompts).toHaveLength(2)
-    expect(prompts[0]).toContain('左臂中箭')
-    expect(prompts[0]).not.toContain('已死，被油布盖住')
+    const [before, after] = prompts[0]!.split('第5章开始之前又有变化')
+    expect(before).toContain('左臂中箭')
+    expect(before).not.toContain('已死，被油布盖住')
+    expect(after).toContain('已死，被油布盖住')
     expect(prompts[1]).toContain('已死，被油布盖住')
   })
 

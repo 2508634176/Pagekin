@@ -303,13 +303,14 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
 
     const frozenCharacterStates = context.data.directoryCharacterStates as string | undefined
     const firstFinalized = firstFinalizedChapter({ nextChapterNumber: authoritativeNextChapter, gaps })
-    const characterStates = frozenCharacterStates !== undefined ? readBlueprintCharacterStates(frozenCharacterStates)
-      : firstFinalized === null || firstFinalized >= endChapter ? []
-        : blueprintCharacterStates({
-            nodes: await ipc.invokeWithProjectSession(projectSession, 'db:character-continuity-preflight-nodes', expectedProjectPath),
-            startChapter, endChapter, firstFinalizedChapter: firstFinalized, outline: architecture,
-            batchChapters: MAX_BLUEPRINT_ITEMS_PER_BATCH, language: writingLanguage,
-          })
+    let characterStates = readBlueprintCharacterStates(frozenCharacterStates)
+    if (frozenCharacterStates === undefined && firstFinalized !== null && firstFinalized < endChapter) {
+      characterStates = blueprintCharacterStates({
+        nodes: await ipc.invokeWithProjectSession(projectSession, 'db:character-continuity-preflight-nodes', expectedProjectPath),
+        startChapter, endChapter, firstFinalizedChapter: firstFinalized, outline: architecture,
+        batchChapters: MAX_BLUEPRINT_ITEMS_PER_BATCH, language: writingLanguage,
+      })
+    }
     const characterStatesText = characterStates.length ? JSON.stringify(characterStates) : ''
     context.data.directoryCharacterStates = characterStatesText
 
@@ -365,7 +366,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
           genre: modelFacts.genre,
           pacing_guidance: (context.data.pacingGuidance as string) || '',
         }, writingLanguage),
-        characterStates: blueprintCharacterStatesFor(characterStates, item),
+        characterStates: blueprintCharacterStatesFor(characterStates, [item], writingLanguage),
         diagnostic,
       })
     )
@@ -385,7 +386,7 @@ export class GenerateDirectoryCommand extends BaseWorkflowCommand<ChapterBluepri
         callbacks.setProgress(Math.round(
           ((batchStart - startChapter) / chapterNumbers.length) * 90,
         ))
-        const statesText = blueprintCharacterStatesFor(characterStates, batchStart)
+        const statesText = blueprintCharacterStatesFor(characterStates, items, writingLanguage)
         const prompt = new DirectoryPromptBuilder(template, writingLanguage)
           .withNovelArchitecture(architecture)
           .withChapterList(chapterListOf(validatedPrefix, 100))

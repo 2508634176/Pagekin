@@ -48,7 +48,7 @@ describe('一致性预检的判定不变', () => {
       provenance: { kind: 'derived', source: { draftId: 1, finalizationId: 'f1', chapterNumber: 1, contentHash: 'a'.repeat(64) } } }]
     answer(undefined, new Error('unused'))
     const { findings } = await readConsistencyPreflight(session, [BLUEPRINT])
-    expect(findings).toContainEqual(expect.objectContaining({ stableFactKey: 'death:lin', chapterNumber: 2, characterId: 'lin', evidence: '已死' }))
+    expect(findings).toContainEqual(expect.objectContaining({ stableFactKey: 'death:1:lin', chapterNumber: 2, characterId: 'lin', evidence: '已死' }))
   })
 
   it.each(REJECTIONS)('关系提示与待定关系读不出来时只少这一类提示（%s）', async (_name, rejection) => {
@@ -60,8 +60,15 @@ describe('一致性预检的判定不变', () => {
     }
   })
 
-  it.each(REJECTIONS)('豁免、连续性记录与人物状态读不出来时预检照实失败（%s）', async (_name, rejection) => {
-    for (const failing of ['db:consistency-exemption-list', 'db:continuity-list-before', 'db:character-continuity-preflight-nodes']) {
+  it.each(REJECTIONS)('人物状态读不出来时仍按定稿事实提醒，并标明状态没读到（%s）', async (_name, rejection) => {
+    answer('db:character-continuity-preflight-nodes', rejection)
+    const result = await readConsistencyPreflight(session, [BLUEPRINT])
+    expect(result.findings).toEqual([expect.objectContaining({ chapterNumber: 2, sourceChapter: 1 })])
+    expect(result.statesUnread).toBe(true)
+  })
+
+  it.each(REJECTIONS)('豁免与连续性记录读不出来时预检照实失败（%s）', async (_name, rejection) => {
+    for (const failing of ['db:consistency-exemption-list', 'db:continuity-list-before']) {
       answer(failing, rejection)
       await expect(readConsistencyPreflight(session, [BLUEPRINT]), failing).rejects.toBe(rejection)
     }

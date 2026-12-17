@@ -747,7 +747,7 @@ describe('蓝图阶段', () => {
         await expect.element(page.getByText(sentence)).toBeVisible()
         expect(page.getByText(sentence).elements()).toHaveLength(1)
         await act(async () => page.getByRole('button', { name: confirmLabel }).click())
-        expect(exemptions).toMatchObject([{ stableFactKey: 'death:b', chapterNumber: 2, revoked: false }])
+        expect(exemptions).toMatchObject([{ stableFactKey: 'death:1:b', chapterNumber: 2, revoked: false }])
         await expect.element(page.getByText(sentence)).not.toBeInTheDocument()
         const checks = calls('db:continuity-list-before').length
         await save(saveLabel)
@@ -1090,6 +1090,8 @@ describe('蓝图阶段', () => {
     })
 
     it('蓝图列了已死的角色：保存成功，提示写明依据，不带去角色的按钮', async () => {
+      planned()
+      committedHints = {}
       projections = [{
         draftId: 1, chapterNumber: 1, chapterTitle: '旧港', chapterNotes: '',
         source: { draftId: 1, finalizationId: 'finalization-1', chapterNumber: 1, contentHash: 'a'.repeat(64) },
@@ -1105,13 +1107,16 @@ describe('蓝图阶段', () => {
       await expect.element(page.getByRole('button', { name: '去看这个角色' })).not.toBeInTheDocument()
     })
 
-    it('读节点失败时保存照常，不提示也不报错', async () => {
+    it.each([['人物状态', () => { nodesFail = true }], ['整次检查', () => { exemptionsFail = true }]] as const)('%s读不出来时保存照常，收掉上一次的提示，并说明没查完', async (_name, fail) => {
       planned()
-      nodesFail = true
+      const conflict = (number: number) => page.getByText(new RegExp(`第 ${number} 章蓝图把 林岚 和 守塔人`))
       await renderPage()
       await save()
-      await vi.waitFor(() => expect(invoke.mock.calls.some(call => call[0] === 'db:character-continuity-preflight-nodes')).toBe(true))
-      await expect.element(page.getByText(/依据：/)).not.toBeInTheDocument()
+      await expect.element(conflict(2)).toBeVisible()
+      fail()
+      await save()
+      await expect.element(page.getByText('人物状态没读到，这次没查完。')).toBeVisible()
+      await expect.element(conflict(2)).not.toBeInTheDocument()
       await expect.element(page.getByRole('alert')).not.toBeInTheDocument()
     })
 

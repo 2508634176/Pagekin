@@ -1,19 +1,17 @@
 import { describe, expect, it } from 'vitest'
+import corpus from './fixtures/physical-state-values.json'
 import { isDeathState } from '../character-death-state'
 
 describe('身体状态写的是不是本人已死', () => {
+  it('真实作品库里的全部身体状态：死亡全认出，其余一条都不误认', () => {
+    expect(corpus.dead.filter(value => !isDeathState(value))).toEqual([])
+    expect(corpus.notDead.filter(value => isDeathState(value))).toEqual([])
+    expect(corpus.notDead.length).toBeGreaterThan(160)
+  })
+
   it.each([
-    '已死，被油布盖住。',
-    '已死亡，胸口有焦黑破洞，被埋入浅坑',
-    '死亡', '已死', '死了', '已故', '身亡', '已身亡',
-    '心口中箭，当场身亡', '中箭而死', '死于箭伤', '坠崖身亡', '被毒死', '被陆昭杀死', '被杀害',
-    '失血过多死亡', '因失血过多死亡', '不治身亡', '不幸去世', '抢救无效，宣告死亡', '流血不止身亡',
-    '为保护妹妹牺牲', '替师父挡箭身亡', '战死', '病逝', '已断气', '没了气息', '已病故',
-    '失去知觉后死亡', '死亡三日', '死去多时', '身亡后被就地掩埋', '未能救回，已死亡',
-    '遗体停在废窑', '尸首暂厝芦荡废窑，压石为记', '已下葬', '已安葬在湖边',
-    '中子弹身亡', '脖子中箭身亡', '逃亡途中身亡', '躲避不及，被箭射死', '误食毒药身亡', '探险途中遇难', '被将军杀死', '求援途中被杀害', '未及救治身亡',
-    'Dead', 'deceased', 'Died of blood loss', 'Shot in the heart and killed', 'stabbed to death',
-    'Killed by a drone strike', 'Already dead; buried in a shallow grave', 'His corpse lies in the kiln',
+    '死亡', '已死', '死了', '已故', '身亡', '已身亡', '已经去世', '已死，尸首暂厝废窑', '已去世。葬在湖边',
+    'Dead', 'deceased', 'Died of blood loss', 'Already dead; buried in a shallow grave',
   ])('算已死：%s', value => expect(isDeathState(value)).toBe(true))
 
   it.each([
@@ -27,10 +25,18 @@ describe('身体状态写的是不是本人已死', () => {
     'Not dead', 'nearly died', 'half-dead with fatigue', 'playing dead', 'feigned death and was presumed dead', 'near death',
     'Saw Wen Ruo die', 'His father died', 'dead tired', 'killed a guard, exhausted', 'buried alive, dug out', 'revived after being declared dead',
     'missing, presumed dead', 'body aches',
+    'Remains healthy', 'Remains unconscious',
   ])('不算已死：%s', value => expect(isDeathState(value)).toBe(false))
 
-  it('写的是别的人物死了，不算本人已死；被别的人物杀死仍算', () => {
-    expect(isDeathState('温若身亡，右手脱力', ['温若', '裴远舟'])).toBe(false)
-    expect(isDeathState('被裴远舟失手杀死', ['温若', '裴远舟'])).toBe(true)
+  it.each([
+    '心口中箭，当场身亡', '被裴远舟失手杀死', '遗体停在废窑', '已下葬', 'stabbed to death',
+    '复活后再次被杀死', '已死，未能复活', '已死后复活', '已死，后被救回', '已死（其实是假死）', '已死？', 'Dead, but later revived',
+  ])('拿不准或没直写的不提醒：%s', value => expect(isDeathState(value)).toBe(false))
+
+  it('带本人名字的算本人；别人的死不算', () => {
+    expect(isDeathState('王明已死', '王明')).toBe(true)
+    expect(isDeathState('王明：已死', '王明')).toBe(true)
+    expect(isDeathState('王明已死', '王')).toBe(false)
+    expect(isDeathState('温若身亡，右手脱力', '裴远舟')).toBe(false)
   })
 })

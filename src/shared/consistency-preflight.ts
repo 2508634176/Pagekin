@@ -133,7 +133,8 @@ export function frozenDeathFactFindings(projections: readonly FinalizedContinuit
   return scheduledDeathFacts(projections, blueprint).map(fact => fact.finding).filter(finding => !exempted.has(finding.stableFactKey))
 }
 
-export const deathFindingKey = (characterId: string) => `death:${characterId}`
+export const deathFindingKey = (characterId: string, chapter: number) => `death:${chapter}:${characterId}`
+export const deathFindingCharacterId = (stableFactKey: string) => /^death:\d+:(.+)$/su.exec(stableFactKey)?.[1]
 
 function deathFinding(name: string, basis: Pick<ConsistencyFinding, 'stableFactKey' | 'sourceChapter' | 'authorSetting' | 'evidence'>): ConsistencyFinding {
   const chapter = basis.sourceChapter
@@ -153,48 +154,58 @@ function deathFinding(name: string, basis: Pick<ConsistencyFinding, 'stableFactK
   }
 }
 
-function bodyStatesBefore(nodes: readonly ContinuityNode[], chapter: number): Map<string, CharacterStateNode[]> {
-  const byCharacter = new Map<string, Map<number, CharacterStateNode>>()
+interface LifeRecord { chapter: number; rank: number; dead: boolean; node?: CharacterStateNode; fact?: DeathFact }
+
+function bodyStatesVisibleAt(nodes: readonly ContinuityNode[], chapter: number): CharacterStateNode[] {
+  const latest = new Map<string, CharacterStateNode>()
   for (const node of nodes) {
-    if (node.aspect !== 'physicalState' || node.effectiveChapter >= chapter || firstVisibleChapter(node) > chapter) continue
-    const states = byCharacter.get(node.subjectId) ?? new Map<number, CharacterStateNode>()
-    const current = states.get(node.effectiveChapter)
-    if (!current || supersedesNode(node, current)) states.set(node.effectiveChapter, node)
-    byCharacter.set(node.subjectId, states)
+    if (node.aspect !== 'physicalState' || firstVisibleChapter(node) > chapter) continue
+    const key = JSON.stringify([node.subjectId, node.effectiveChapter])
+    const current = latest.get(key)
+    if (!current || supersedesNode(node, current)) latest.set(key, node)
   }
-  return new Map([...byCharacter].map(([id, states]) => [id, [...states.values()].sort((left, right) => right.effectiveChapter - left.effectiveChapter)]))
+  return [...latest.values()]
+}
+
+function currentDeath(records: readonly LifeRecord[], chapter: number): LifeRecord[] {
+  const ordered = [...records].sort((left, right) => left.chapter - right.chapter || left.rank - right.rank)
+  const death = ordered.slice(ordered.map(record => record.dead).lastIndexOf(false) + 1)
+  return death.length && death[0]!.chapter < chapter ? death : []
+}
+
+function deathBasis(death: readonly LifeRecord[], characterId: string | undefined): Parameters<typeof deathFinding>[1] {
+  const { chapter, node, fact } = death[0]!
+  if (!node) {
+    const { stableFactKey, sourceChapter, evidence } = fact!.finding
+    return { stableFactKey: characterId === undefined ? stableFactKey : deathFindingKey(characterId, chapter), sourceChapter, evidence }
+  }
+  const unknownChapter = node.provenance.kind === 'legacy' && node.provenance.authorChapter === undefined
+  return {
+    stableFactKey: deathFindingKey(node.subjectId, chapter), sourceChapter: unknownChapter ? 0 : chapter,
+    ...(node.provenance.kind === 'author' ? { authorSetting: true as const } : {}), evidence: node.quote?.text.trim() || node.value,
+  }
 }
 
 function deadCharacterScheduled({ blueprint, projections, exempted, nodes }: BlueprintRuleContext): ConsistencyFinding[] {
   const cast = new Set(blueprint.characters.map(characterRosterIdentityKey))
-  const facts = new Map<string, DeathFact[]>()
-  for (const fact of scheduledDeathFacts(projections, blueprint)) {
-    const identity = characterRosterIdentityKey(fact.subject)
-    facts.set(identity, [...facts.get(identity) ?? [], fact])
+  const characters = new Map<string, { name: string; id?: string; records: LifeRecord[] }>()
+  const add = (name: string, record: LifeRecord) => {
+    const identity = characterRosterIdentityKey(name)
+    if (!cast.has(identity)) return
+    const character = characters.get(identity) ?? { name, records: [] }
+    character.id ??= record.node?.subjectId
+    character.records.push(record)
+    characters.set(identity, character)
   }
-  const names = [...new Set([...nodes.map(node => node.subjectName), ...blueprint.characters])]
-  const findings: ConsistencyFinding[] = []
-  for (const [characterId, states] of bodyStatesBefore(nodes, blueprint.chapterNumber)) {
-    const name = states[0]!.subjectName, identity = characterRosterIdentityKey(name)
-    if (!cast.has(identity)) continue
-    const sameFacts = facts.get(identity) ?? []
-    facts.delete(identity)
-    const others = names.filter(other => characterRosterIdentityKey(other) !== identity)
-    const firstAlive = states.findIndex(state => !isDeathState(state.value, others))
-    const death = states.slice(0, firstAlive === -1 ? undefined : firstAlive).at(-1)
-    if (!death || sameFacts.some(fact => exempted.has(fact.finding.stableFactKey))) continue
-    const unknownChapter = death.provenance.kind === 'legacy' && death.provenance.authorChapter === undefined
-    findings.push(deathFinding(name, {
-      stableFactKey: deathFindingKey(characterId), sourceChapter: unknownChapter ? 0 : death.effectiveChapter,
-      ...(death.provenance.kind === 'author' ? { authorSetting: true as const } : {}), evidence: death.quote?.text.trim() || death.value,
-    }))
+  for (const node of bodyStatesVisibleAt(nodes, blueprint.chapterNumber)) {
+    add(node.subjectName, { chapter: node.effectiveChapter, rank: node.provenance.kind === 'derived' ? 0 : 2, dead: isDeathState(node.value, node.subjectName), node })
   }
-  for (const sameFacts of facts.values()) {
-    if (sameFacts.some(fact => exempted.has(fact.finding.stableFactKey))) continue
-    const { subject, finding: { stableFactKey, sourceChapter, evidence } } = sameFacts[0]!
-    findings.push(deathFinding(subject, { stableFactKey, sourceChapter, evidence }))
-  }
-  return findings
+  for (const fact of scheduledDeathFacts(projections, blueprint)) add(fact.subject, { chapter: fact.finding.sourceChapter, rank: 1, dead: true, fact })
+  return [...characters.values()].flatMap(({ name, id, records }) => {
+    const death = currentDeath(records, blueprint.chapterNumber)
+    if (!death.length || death.some(({ fact }) => fact && exempted.has(fact.finding.stableFactKey))) return []
+    return [deathFinding(name, deathBasis(death, id))]
+  })
 }
 
 const BLUEPRINT_CONTINUITY_RULES: ReadonlyArray<(context: BlueprintRuleContext) => ConsistencyFinding[]> = [
