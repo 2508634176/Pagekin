@@ -325,7 +325,6 @@ function command(draftContent: string, overrides: { onlyFailed?: boolean; stepKe
     project: { path: projectPath },
     chapterNumber,
     chapterTitle: 'The Handoff',
-    draftContent,
     draftId,
     finalizedSource: {
       draftId,

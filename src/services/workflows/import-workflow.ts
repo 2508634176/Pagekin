@@ -351,7 +351,6 @@ function productionDependencies(
         project: current,
         chapterNumber: chapter.number,
         chapterTitle: chapter.title,
-        draftContent: chapter.content,
         draftId: draft.draftId,
         finalizedSource: {
           draftId: draft.draftId,

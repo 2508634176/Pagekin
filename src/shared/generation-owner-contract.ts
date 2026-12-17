@@ -251,7 +251,7 @@ export interface GenerationBatchStall {
   stage: GenerationBatchStage
   chapterNumber: number
   modelId: string
-  cause: 'content-blocked' | 'provider-failed' | 'auth-failed' | 'model-missing'
+  cause: 'content-blocked' | 'provider-failed' | 'auth-failed' | 'model-missing' | 'reply-unusable'
 }
 export interface GenerationBatchProgress extends GenerationBatchIntent {
   modelId: string
@@ -259,7 +259,7 @@ export interface GenerationBatchProgress extends GenerationBatchIntent {
   batchId: string
   rootHandle: MainGenerationRunHandle
   completedChapters: { chapterNumber: number; draftId: number; version: number; contentHash: string;
-    sourceRunHandle: MainGenerationRunHandle; finalizationId?: string; pendingFinalizationId?: string; postProcessComplete?: boolean }[]
+    sourceRunHandle: MainGenerationRunHandle; finalizationId?: string; pendingFinalizationId?: string; postProcessComplete?: boolean; characterStatePending?: true }[]
   currentChapterRunHandle?: MainGenerationRunHandle
   nextChapterNumber: number | null
   authorInputs: GenerationAuthorInput[]

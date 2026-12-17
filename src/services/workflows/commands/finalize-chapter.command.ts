@@ -324,7 +324,6 @@ export interface RunFinalizePostProcessParams {
   project: { path: string }
   chapterNumber: number
   chapterTitle: string
-  draftContent: string
   draftId: number
   sourceLabel: string
   finalizedSource: FinalizedSourceIdentity
@@ -539,7 +538,6 @@ export class FinalizeChapterCommand extends BaseWorkflowCommand<PostProcessStatu
       project,
       chapterNumber: snapshot.chapterNumber,
       chapterTitle: snapshot.chapterTitle,
-      draftContent: refinedDraftText,
       draftId: commit.draftId,
       finalizedSource: {
         draftId: commit.draftId,
