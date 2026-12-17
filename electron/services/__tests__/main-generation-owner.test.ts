@@ -3628,6 +3628,16 @@ describe('main draft persistence and batch lineage', () => {
       expect(owner.beginFinalizationGeneration({ slot: { ...slot, stepKey: 'character_cards' }, modelId: 'model', parentRootActionId })).toMatchObject({ modelId: 'model-b' })
       expect(sentTo(f)).toEqual(['model-b'])
     })
+    it('只换写稿的模型：定稿后处理仍用开批的模型，之前换过的也不动', async () => {
+      const { f, batchId, slot, parentRootActionId, failed } = await stoppedAtNotes()
+      f.owner.switchBatchModel({ batchId, stage: 'drafting', modelId: 'model-b' })
+      const owner = f.reopen()
+      expect(owner.readBatch(batchId).models).toEqual({ drafting: 'model-b', finalization: 'model' })
+      expect(owner.beginFinalizationGeneration({ slot, modelId: 'model-b', parentRootActionId, retryRunId: failed.runId }).modelId).toBe('model')
+      owner.switchBatchModel({ batchId, stage: 'finalization', modelId: 'model-b' })
+      owner.switchBatchModel({ batchId, stage: 'drafting', modelId: 'model' })
+      expect(owner.readBatch(batchId).models).toEqual({ drafting: 'model', finalization: 'model-b' })
+    })
     it('没换过就不换：渲染端带来别的模型，批次根下的重试仍用开批的模型', async () => {
       const { f, slot, parentRootActionId, failed } = await stoppedAtNotes()
       expect(f.owner.beginFinalizationGeneration({ slot, modelId: 'model-b', parentRootActionId, retryRunId: failed.runId }).modelId).toBe('model')
@@ -3793,7 +3803,7 @@ describe('main draft persistence and batch lineage', () => {
       const { f, batchId, replacing, blocked, toB } = await stoppedWhileDrafting(dispatch)
       f.owner.switchBatchModel(toB)
       const owner = f.reopen(), next = { ...f, owner }
-      expect(owner.readBatch(batchId)).toMatchObject({ modelId: 'model', models: { drafting: 'model-b', finalization: 'model-b' },
+      expect(owner.readBatch(batchId)).toMatchObject({ modelId: 'model', models: { drafting: 'model-b', finalization: 'model' },
         currentChapterRunHandle: { runId: blocked.runId }, currentChapterRun: { modelId: 'model', composed: false } })
       const first = await generate(next, { ...replacing, modelId: 'model-b' })
       expect(first.run.handle.rootActionId).toBe(blocked.rootActionId)
@@ -3889,6 +3899,7 @@ describe('main draft persistence and batch lineage', () => {
       const owner = f.reopen()
       expect(owner.listRecovery().batches).toMatchObject([{ stalled: { stage: 'drafting', chapterNumber: 1, modelId: 'model', cause: 'model-missing' } }])
       owner.switchBatchModel(toB)
+      expect(owner.readBatch(toB.batchId).models).toEqual({ drafting: 'model-b', finalization: 'model-b' })
       await generate({ ...f, owner }, { ...replacing, modelId: 'model-b' })
       expect(owner.listRecovery().batches[0]).toMatchObject({ stalled: { modelId: 'model-b', cause: 'other' } })
       expect(sent(f).map(model => model.id)).toEqual(['model-b'])
