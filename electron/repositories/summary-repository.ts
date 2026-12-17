@@ -601,7 +601,7 @@ function adoptRelationCandidate(db: BetterSqlite3.Database, candidate: Finalized
   return { authorLinesBefore: before, authorLinesAfter: authorRelationsOfPair(db, sourceId, targetId).lines }
 }
 
-const hidesDeath = (current: string, next: string, name: string) => isDeathState(current, name) && !isDeathState(next, name) && !isAliveState(next)
+const hidesDeath = (current: string, next: string, name: string) => isDeathState(current, name) && !isDeathState(next, name) && !isAliveState(next, name)
 
 function stateDecisionPayloadHash(request: FinalizedCharacterStateDecisionRequest): string {
   return sha256(JSON.stringify([request.draftId, request.candidateKey, request.characterId, request.field,

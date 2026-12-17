@@ -80,15 +80,14 @@ export function decideDerivedPatch(current: CharacterFieldSnapshot, patch: Deriv
     && !(current.provenance.kind === 'derived' && advancesProjectContinuity(patch.projectId, previous.continuityEpoch, order.continuityEpoch, authority.originProjectId))
     || laterChapter && current.provenance.kind !== 'derived'
     || previous.chapterNumber === order.chapterNumber && previous.authoritativeFinalizationRevision > order.authoritativeFinalizationRevision)) return 'source-conflict'
-  if (laterChapter && authority.laterOwnerAuthoritative
-    || current.provenance.kind === 'author' && current.provenance.chapterNumber > order.chapterNumber) return 'later-source-owns'
+  const { authorEffectiveChapter: effective } = authority
+  const enteredAfter = current.provenance.kind === 'author' ? current.provenance.chapterNumber : 0
+  if (laterChapter && authority.laterOwnerAuthoritative || effective === undefined && enteredAfter > order.chapterNumber) return 'later-source-owns'
   if (current.provenance.kind === 'derived' && sameSource(current.provenance.source, patch.source)
     && current.valueHash === patch.valueHash) return 'already-applied'
   if (current.revision !== patch.baseFieldRevision || current.valueHash !== patch.baseValueHash
     || !sameProvenance(current.provenance, patch.baseProvenance)) return 'field-conflict'
-  const { authorEffectiveChapter: effective } = authority
   if (effective === undefined) return current.provenance.kind !== 'derived' && current.value !== '' ? 'proposal-required' : 'apply-derived'
-  const enteredAfter = current.provenance.kind === 'author' ? current.provenance.chapterNumber : 0
   return order.chapterNumber > Math.max(effective, enteredAfter) ? 'apply-derived' : 'proposal-required'
 }
 export function rejectedCharacterProposalKey(patch: DerivedCharacterPatch): string {

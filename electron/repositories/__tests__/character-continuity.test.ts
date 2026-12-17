@@ -606,7 +606,7 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     f.save(entries => f.setState(entries, f.lin, { location: '作者地点' }), chosen)
     for (const chapter of [3, 4]) {
       finalize(f, chapter, chapter + 10, 2)
-      expect(f.derive(chapter + 10, { location: '旧章地点' })).toMatchObject({ applied: 0 })
+      expect(f.derive(chapter + 10, { location: '旧章地点' })).toMatchObject({ applied: 0, candidates: [{ value: '旧章地点' }] })
       expect(f.column(f.lin, 'location')).toBe('作者地点')
     }
     finalize(f, 5); finalize(f, 6)
@@ -712,6 +712,14 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     finalize(f, 4)
     expect(f.derive(4, { physicalState: '已复活，左肩有伤' })).toMatchObject({ applied: 1 })
     f.assertFoldMatchesCurrent()
+  })
+
+  it.each([['林岚复活', 1], ['林岚复活，左肩有伤', 1], ['周研复活', 0], ['林岚醒来后不久断气', 0]])('作者设「已死」，后一章写「%s」：只认本人活过来', (value, applied) => {
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '林岚已死' }))
+    finalize(f, 2); finalize(f, 3)
+    expect(f.derive(3, { physicalState: value })).toMatchObject({ applied })
+    expect(f.column(f.lin, 'physicalState')).toBe(applied ? value : '林岚已死')
   })
 
   it('作者的值和定稿说法一样时，仍算作者的', () => {
