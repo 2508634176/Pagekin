@@ -7,6 +7,7 @@ import { setActiveProjectSessionContext } from '../../../../shared/project-sessi
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { useStageStore } from '../../../../stores/navigation/stage-store'
 import { useProjectStore } from '../../../../stores/project-store'
+import { useWorkflowStore, type WorkflowRun } from '../../../../stores/workflow-store'
 import PostProcessSteps from '../PostProcessSteps'
 import { SESSION, chapterProject, createChapterBackend } from './chapter-fixture'
 
@@ -61,6 +62,18 @@ it('#420 修复失败后不发 WORKFLOW_COMPLETE：本章由忙转闲时重读�
 
   await expect.element(page.getByText(SESSION_STALE)).toBeVisible()
   expect(host!.textContent).not.toContain(KB_UNAVAILABLE)
+})
+
+it('批量自动定稿停在后处理：这一批结束时重读，写出哪一步没完成并能重试', async () => {
+  onTestFinished(() => useWorkflowStore.setState({ history: [] }))
+  await render(false)
+  await vi.waitFor(() => expect(backend.state.calls.some(call => call.channel === 'db:post-process-get-latest-run')).toBe(true))
+  expect(host!.textContent).not.toContain('角色状态更新')
+
+  backend.state.postProcess = failedWith('FINALIZED_CHARACTER_UPDATES_INVALID')
+  await act(async () => useWorkflowStore.setState({ history: [{ id: '批量', status: 'failed' } as unknown as WorkflowRun] }))
+  await expect.element(page.getByText('定稿已保存，角色没更新。请重试，或给「定稿后处理」换模型。')).toBeVisible()
+  await expect.element(page.getByRole('button', { name: '重试失败步骤' })).toBeVisible()
 })
 
 it('从提示点「去重试」过来：滚到这一章的定稿后处理区；别的章的请求不理会', async () => {

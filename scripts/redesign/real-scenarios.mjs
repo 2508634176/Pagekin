@@ -32,7 +32,7 @@ const KEY_EVENTS = [
   '风暴前夜，林岚决定在涨潮时守在雾钟旁。',
 ]
 const FINALIZED_TEXT = { 1: STAGE_SAMPLE.finalized[1], 2: STAGE_SAMPLE.finalized[2], 3: STAGE_SAMPLE.drafts[3].text }
-const RUNNING = '.stage-capsule:not([data-tone="ok"])'
+const RUNNING = '.stage-capsule:not([data-tone="ok"], [data-kind="gap"])'
 const AUTHOR_NOTE = '潮水与灯光的细节再具体一些，加一处林岚对照地图的动作。'
 const KEEPER_RELATION = '盟友'
 const RELATION_CHAPTERS = {
@@ -109,7 +109,7 @@ export async function runsStarted(page) {
       new MutationObserver(records => {
         for (const record of records) {
           for (const node of record.addedNodes) {
-            if (node instanceof Element && node.matches('.stage-capsule:not([data-tone="ok"])')) window.__realRunsStarted.count++
+            if (node instanceof Element && node.matches('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')) window.__realRunsStarted.count++
           }
         }
       }).observe(document.body, { childList: true, subtree: true })
@@ -181,7 +181,7 @@ async function postProcessSettled(page, chapterNumber) {
   await page.waitForFunction(() => {
     const rows = [...document.querySelectorAll('[aria-label="定稿后处理"] li')]
     return rows.length > 0 && rows.every(row => row.dataset.state === 'success' || row.dataset.state === 'failed')
-      && !document.querySelector('.stage-capsule:not([data-tone="ok"])')
+      && !document.querySelector('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')
   }, null, { timeout: MODEL_WAIT, polling: 1000 }).catch(async () => {
     throw new Error(`第 ${chapterNumber} 章定稿后处理 ${MODEL_WAIT / 60_000} 分钟内没有结束：${JSON.stringify(await chapterView.postProcessSteps(page))}\n${await runSheetText(page)}`)
   })

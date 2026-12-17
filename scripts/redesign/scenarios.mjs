@@ -69,7 +69,7 @@ async function openChapter(page, chapterNumber) {
 const seedWithDraft = context => seedSample(context, { withDraft: true })
 const seedWithoutDraft = context => seedSample(context, { withDraft: false })
 
-const runsSettled = page => stage.root(page).locator('.stage-capsule:not([data-tone="ok"])').waitFor({ state: 'detached', timeout: 90_000 })
+const runsSettled = page => stage.root(page).locator('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])').waitFor({ state: 'detached', timeout: 90_000 })
 
 async function writeChapter({ page }) {
   await blueprint.open(page)
