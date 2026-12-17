@@ -833,6 +833,13 @@ describe('durable directory continuation selection', () => {
     stubIpcInvoke({ authorInputs: [] })
     await expect(resolveDirectoryContinuation({ mode: 'append', startChapter: 6, restartFrom: handle }, session, 'zh-CN')).resolves.toMatchObject({ characterStates: '' })
   })
+  it('从恢复稿接着生成剩余章时，沿用来源运行的节奏与风格指导；这次重新填过的以新填的为准', async () => {
+    useProjectStore.setState({ currentProject: { ...project(session.projectPath), id: session.projectId, sessionLease: session.leaseId } })
+    stubIpcInvoke({ authorInputs: [{ id: 'directory:pacing-guidance', text: '  缓慢递进。\r\n' }] })
+    const params = { mode: 'append', startChapter: 6, count: 3, restartFrom: handle } as const
+    await expect(resolveDirectoryContinuation(params, session, 'zh-CN')).resolves.toMatchObject({ pacingGuidance: '  缓慢递进。\r\n' })
+    await expect(resolveDirectoryContinuation({ ...params, pacingGuidance: '这几章加快' }, session, 'zh-CN')).resolves.toMatchObject({ pacingGuidance: '这几章加快' })
+  })
   it('全新生成不带冻结的人物状态，由生成命令现取', async () => {
     expect(await resolveDirectoryContinuation({ mode: 'append', startChapter: 6, count: 3 }, session, 'zh-CN')).not.toHaveProperty('characterStates')
   })

@@ -1107,17 +1107,45 @@ describe('蓝图阶段', () => {
       await expect.element(page.getByRole('button', { name: '去看这个角色' })).not.toBeInTheDocument()
     })
 
-    it.each([['人物状态', () => { nodesFail = true }], ['整次检查', () => { exemptionsFail = true }]] as const)('%s读不出来时保存照常，收掉上一次的提示，并说明没查完', async (_name, fail) => {
+    it.each([
+      ['人物状态', () => { nodesFail = true }, '人物状态没读到，这次没查完。'],
+      ['整次检查', () => { exemptionsFail = true }, '前后矛盾没查成，下次保存会再查。'],
+    ] as const)('%s读不出来时保存照常，上一次的提示留着并说明没查完；改好后再查成功才收掉', async (_name, fail, notice) => {
       planned()
-      const conflict = (number: number) => page.getByText(new RegExp(`第 ${number} 章蓝图把 林岚 和 守塔人`))
+      const conflict = page.getByText('第 2 章蓝图把 林岚 和 守塔人 写成「亲密同伴」，但第 1 章起两人是「决裂」。')
       await renderPage()
       await save()
-      await expect.element(conflict(2)).toBeVisible()
+      await expect.element(conflict).toBeVisible()
       fail()
       await save()
-      await expect.element(page.getByText('人物状态没读到，这次没查完。')).toBeVisible()
-      await expect.element(conflict(2)).not.toBeInTheDocument()
+      expect(calls('db:blueprint-upsert')).toHaveLength(2)
+      await expect.element(page.getByText(notice)).toBeVisible()
+      await expect.element(conflict).toBeVisible()
       await expect.element(page.getByRole('alert')).not.toBeInTheDocument()
+      nodesFail = false
+      exemptionsFail = false
+      committedHints = {}
+      await save()
+      await expect.element(conflict).not.toBeInTheDocument()
+    })
+
+    it('人物状态一直读不出来：定稿写明的死亡照样提醒，作者改好后保存就收掉', async () => {
+      planned()
+      committedHints = {}
+      const death = { draftId: 1, chapterNumber: 1, chapterTitle: '旧港', chapterNotes: '',
+        source: { draftId: 1, finalizationId: 'finalization-1', chapterNumber: 1, contentHash: 'a'.repeat(64) }, sourceStatus: 'current',
+        facts: [{ category: 'character-state', entities: ['守塔人'], statement: '守塔人已经死亡。', sourceChapter: 1, evidence: '守塔人没有再回来。' }] }
+      const notice = page.getByText('守塔人第 1 章已死，这一章仍安排其出场。')
+      await renderPage()
+      await save()
+      await expect.element(notice).not.toBeInTheDocument()
+      nodesFail = true
+      projections = [death]
+      await save()
+      await expect.element(notice).toBeVisible()
+      projections = []
+      await save()
+      await expect.element(notice).not.toBeInTheDocument()
     })
 
     it('英文界面的提示和按钮都是英文', async () => {
