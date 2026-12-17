@@ -12,7 +12,7 @@ import type { FinalizedRelationLine, PendingFinalizedCharacterStateCandidate } f
 import type { ProjectData } from '../../../../shared/ipc-channels'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import { EMPTY_CARD, useCharacterStore, type CharacterCard } from '../../../../stores/character-store'
-import { saveDirtyEditorChangesForExit, useEditorStore } from '../../../../stores/editor-store'
+import { editorSaveHandler, saveDirtyEditorChangesForExit, useEditorStore } from '../../../../stores/editor-store'
 import { useLLMStore } from '../../../../stores/llm-store'
 import { useLocaleStore } from '../../../../stores/locale-store'
 import { useStageStore } from '../../../../stores/navigation/stage-store'
@@ -613,8 +613,51 @@ describe('关系网下写出正文里的最新关系', () => {
     expect([field().readOnly, save().disabled]).toEqual([false, false])
     await act(async () => adopt()!.click())
     expect([field().readOnly, save().disabled]).toEqual([true, true])
+    await act(async () => root!.unmount())
+    root = createRoot(host!)
+    await render()
+    await vi.waitFor(() => expect(rows()).toHaveLength(1))
+    expect([field().readOnly, save().disabled, adopt()!.disabled]).toEqual([true, true, true])
     await act(async () => finish())
-    await vi.waitFor(() => expect([field().readOnly, save().disabled]).toEqual([false, false]))
+    await vi.waitFor(() => expect([field().readOnly, save().disabled, adopt()!.disabled]).toEqual([false, false, false]))
+  })
+
+  it('采用失败后：关系网可以继续改，也能保存', async () => {
+    answer({ 'finalized-character:decide-relation-candidate': () => { throw new Error('FINALIZED_CHARACTER_STATE_CANDIDATE_NOT_FOUND') } })
+    await show({})
+    await act(async () => adopt()!.click())
+    await vi.waitFor(() => expect(host!.querySelector('.cast-field [role="alert"]')).not.toBeNull())
+    expect([relationships().readOnly, useCharacterStore.getState().identityBusy]).toEqual([false, false])
+  })
+
+  it('采用还没完成时按快捷键保存：等采用完成再存，采用的关系和改的背景都在', async () => {
+    useCharacterStore.setState({ load: realLoad, saveAll: realSaveAll } as never)
+    let finish!: () => void
+    const commits: { expectedRevision: number; entries: { name: string; background: string; relationships: { relation: string }[] }[] }[] = []
+    const entries = [
+      { ...EMPTY_CARD, characterId: linzhou.characterId, name: '林舟', role: 'protagonist', relationships: [{ targetCharacterId: shenyan.characterId, target: '沈砚', relation: '夫妻' }] },
+      { ...EMPTY_CARD, characterId: shenyan.characterId, name: '沈砚', role: 'supporting', relationships: [] },
+    ]
+    answer({
+      'finalized-character:decide-relation-candidate': () => new Promise<void>(resolve => { finish = resolve }),
+      'db:character-roster-read': () => ({ revision: 2, identityRevision: 2, entries }),
+      'db:character-roster-commit': (payload: never) => {
+        commits.push(payload)
+        return { success: true, receipt: { revision: 3, created: [], snapshot: { revision: 3, identityRevision: 3, entries: commits[0].entries } } }
+      },
+    })
+    await show({})
+    await act(async () => useCharacterStore.getState().updateField(linzhou.characterId!, 'background', '没保存的背景'))
+    await act(async () => adopt()!.click())
+    let saved!: Promise<void>
+    await act(async () => { saved = editorSaveHandler({ id: 'characters', type: 'character', projectKey: session.projectPath })!() })
+    expect(commits).toEqual([])
+    await act(async () => { finish(); await saved })
+
+    expect(commits).toHaveLength(1)
+    expect(commits[0].expectedRevision).toBe(2)
+    expect(commits[0].entries[0]).toMatchObject({ name: '林舟', background: '没保存的背景', relationships: [{ relation: '夫妻' }] })
+    expect(useCharacterStore.getState().identityBusy).toBe(false)
   })
 
   it('采用时来源已经变了：说明原因，重新读一遍', async () => {

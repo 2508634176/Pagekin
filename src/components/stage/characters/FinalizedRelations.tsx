@@ -39,7 +39,7 @@ function RelationLine({ line, characterId, unsaved, busy, onAdopt }: { line: Fin
   )
 }
 
-export default function FinalizedRelations({ timeline, characterId, projectKey, disabled, onBusy, onStale }: { timeline: CharacterTimelineView; characterId: string; projectKey: string; disabled: boolean; onBusy: (busy: boolean) => void; onStale: () => void }) {
+export default function FinalizedRelations({ timeline, characterId, projectKey, disabled, onStale }: { timeline: CharacterTimelineView; characterId: string; projectKey: string; disabled: boolean; onStale: () => void }) {
   const text = useLocaleStore(state => state.text)
   const [failure, setFailure] = useState('')
   const ledger = useEditorStore(state => state.draftLedgers[CHARACTER_DRAFT_TAB.id])
@@ -50,15 +50,13 @@ export default function FinalizedRelations({ timeline, characterId, projectKey, 
   const adopt = async (line: FinalizedRelationLine) => {
     const session = captureProjectSession(useProjectStore.getState().currentProject)
     if (!session || disabled) return
-    onBusy(true); setFailure('')
+    setFailure('')
     try {
       await decideFinalizedRelation(session, line, 'accept')
     } catch (cause) {
       if (!isProjectSessionCurrent(session)) return
       setFailure(failureText(currentInterfaceLocale(), failureOr(ADOPT_FAILED, reasonOf(cause))))
       onStale()
-    } finally {
-      onBusy(false)
     }
   }
 

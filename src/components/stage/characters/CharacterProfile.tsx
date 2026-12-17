@@ -42,7 +42,6 @@ export default function CharacterProfile({ projectKey }: { projectKey: string })
   const [view, setView] = useState<ProfileView>('edit')
   const [confirming, setConfirming] = useState<'selected' | 'all' | null>(null)
   const [timelineOpen, setTimelineOpen] = useState(false)
-  const [adopting, setAdopting] = useState(false)
   const avatar = useCharacterAvatar(card?.characterId ?? null, dataReady && view === 'edit')
   const { timeline, reload: reloadTimeline } = useCharacterTimeline(card?.characterId, dataReady && view !== 'graph')
   const roleText = (role: unknown) => {
@@ -124,7 +123,7 @@ export default function CharacterProfile({ projectKey }: { projectKey: string })
               {profile.saving ? text('保存中…', 'Saving…', '保存中…') : profile.saveOutcome === 'failed' ? text('保存失败', 'Save failed', '保存に失敗しました。') : profile.dirty ? text('未保存', 'Unsaved', '未保存') : profile.saveOutcome === 'saved' ? text('已保存', 'Saved', '保存済み') : ''}
             </span>
             {menu}
-            <Button variant="primary" disabled={identityBusy || !dataReady || profile.saving || adopting} onClick={() => { void profile.handleSave() }}>
+            <Button variant="primary" disabled={identityBusy || !dataReady || profile.saving} onClick={() => { void profile.handleSave() }}>
               <Save size={14} aria-hidden />{text('保存角色', 'Save character', '人物を保存')}
             </Button>
           </div>
@@ -218,12 +217,12 @@ export default function CharacterProfile({ projectKey }: { projectKey: string })
             <Field label={text('关系网', 'Relationships', '人間関係')} hint={text('每行一位', 'One per line', '1行に1人')}>
               {id => (
                 <>
-                <textarea id={id} className="pi-input cast-input cast-textarea" rows={3} value={profile.relationshipEditorText} readOnly={adopting}
+                <textarea id={id} className="pi-input cast-input cast-textarea" rows={3} value={profile.relationshipEditorText} readOnly={identityBusy && !profile.saving}
                   placeholder={text('例如：陆云飞：竞争对手（权力斗争）', 'For example: Lu Yunfei: rival (power struggle)', '例：陸雲飛：ライバル（権力争い）')}
                   onChange={event => profile.updateCurrentField(selectedId!, 'relationships', relationshipStorageFromEditor(event.target.value, {
                     identities: characters, selfCharacterId: card.characterId, selfName: card.name, previousStorage: card.relationships,
                   }))} />
-                {card.characterId && !card.characterId.startsWith('draft:') && <FinalizedRelations key={card.characterId} timeline={timeline} characterId={card.characterId} projectKey={projectKey} disabled={identityBusy || profile.saving || adopting} onBusy={setAdopting} onStale={reloadTimeline} />}
+                {card.characterId && !card.characterId.startsWith('draft:') && <FinalizedRelations key={card.characterId} timeline={timeline} characterId={card.characterId} projectKey={projectKey} disabled={identityBusy || profile.saving} onStale={reloadTimeline} />}
                 </>
               )}
             </Field>

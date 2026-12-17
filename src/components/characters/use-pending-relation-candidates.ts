@@ -11,11 +11,13 @@ import { isProjectSessionCurrent } from '../project-session-gate'
 const failureText = (cause: unknown) => appErrorMessage(currentInterfaceLocale(), cause)
 
 export async function decideFinalizedRelation(session: ProjectSessionContext, candidate: PendingFinalizedRelationCandidate, decision: 'accept' | 'decline'): Promise<void> {
-  await ipc.invokeWithProjectSession(session, 'finalized-character:decide-relation-candidate', {
-    draftId: candidate.source.draftId, candidateKey: candidate.candidateKey, expectedAuthorRelations: candidate.authorRelations,
-    operationId: `${decision === 'accept' ? ADOPT_RELATION_OPERATION : 'finalized-relation:decline:'}${candidate.candidateKey}`, decision,
-  })
-  if (decision === 'accept' && isProjectSessionCurrent(session)) await useCharacterStore.getState().load(session.projectPath, session)
+  const commit = async () => {
+    await ipc.invokeWithProjectSession(session, 'finalized-character:decide-relation-candidate', {
+      draftId: candidate.source.draftId, candidateKey: candidate.candidateKey, expectedAuthorRelations: candidate.authorRelations,
+      operationId: `${decision === 'accept' ? ADOPT_RELATION_OPERATION : 'finalized-relation:decline:'}${candidate.candidateKey}`, decision,
+    })
+  }
+  await (decision === 'accept' ? useCharacterStore.getState().adoptRelation(commit, session) : commit())
 }
 
 export function usePendingRelationCandidates(session: ProjectSessionContext) {
