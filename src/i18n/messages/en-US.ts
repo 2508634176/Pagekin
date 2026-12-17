@@ -192,6 +192,7 @@ export const enUS = {
   'error.generationDraftNotCurrent': 'Not saved: this draft is final, or a newer one exists. Open the current draft.',
   'error.generationReviewLineageUnproven': 'This review can’t be used for revision. Run the review again.',
   'error.generationReviewRestoredHistory': 'This review was made before the backup was restored. Review again before revising.',
+  'error.generationReviewFollowUpUnchanged': 'The merge did not change the text, so nothing was rechecked.',
   'error.generationReviewSourceDeleted': 'This chapter is in the trash. Restore it to see this record.',
   'error.generationDraftDependencyStale': 'The chapter was not saved: earlier chapters changed. Finalize or rewrite the previous chapter first.',
   'error.generationDraftDependencyInvalid': 'The chapter was not saved: its record of earlier chapters has a problem. Write it again; if it keeps happening, please report this to us.',

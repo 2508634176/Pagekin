@@ -3,7 +3,8 @@ import type Database from 'better-sqlite3'
 import { LIVE_PARENT } from './draft-source-guard'
 import { canonicalM03FindingSetHash, verifyM03ReviewCycleById, type M03FindingDescriptor } from '../migrations/m03-review-cycle'
 import { parseHumanConfirmedReviewSnapshot, type HumanConfirmedReviewSnapshot } from '../../src/shared/human-confirmed-review'
-import { chapterGoalEvidenceFits, parseChapterGoalReview } from '../../src/shared/chapter-goal-review'
+import { chapterGoalEvidenceFits, parseChapterGoalReview, type ChapterGoalReviewItem } from '../../src/shared/chapter-goal-review'
+import { isFollowUpItem } from '../../src/shared/review-follow-up'
 import { classifyFindingEvidenceChange, isReviewCycleRecheckVersion, unshownMustShowRecheckFindings, type ReviewCycleRecheckContext,
   type ReviewCycleRecheckFinding, type ReviewCycleProjection } from '../../src/shared/review-cycle'
 
@@ -181,7 +182,9 @@ function parseSavedReport(body: string): SavedReport {
   let raw: unknown
   try { raw = JSON.parse(body) } catch { invalid() }
   const report = record(raw)
-  if (!report || !exactKeys(report, ['summary', 'items', 'goalReview'])
+  const followUp = record(report?.followUp)
+  if (!report || !exactKeys(report, ['summary', 'items', 'goalReview', ...(followUp ? ['followUp'] : [])])
+    || followUp && (!exactKeys(followUp, ['cycleId', 'changes']) || !nonempty(followUp.cycleId) || !integer(followUp.changes, 1))
     || !nonempty(report.summary) || !Array.isArray(report.items) || report.items.length === 0) invalid()
   const goalReview = record(report.goalReview)
   if (!goalReview || !exactKeys(goalReview, ['version', 'chapterNumber', 'coverage', 'items'])
@@ -212,7 +215,8 @@ function parseSavedReport(body: string): SavedReport {
     const item = record(value)
     if (!item || Object.keys(item).some(key => ![
       'category', 'severity', 'description', 'quote', 'goalId', 'stableFactKey', 'sourceChapter',
-    ].includes(key)) || !nonempty(item.category) || !nonempty(item.description)
+      ...(followUp ? ['follows', 'verdict', 'change'] : []),
+    ].includes(key)) || followUp && !isFollowUpItem(item, Number(followUp.changes)) || !nonempty(item.category) || !nonempty(item.description)
       || !['error', 'warning', 'pass', 'unknown'].includes(String(item.severity))
       || (item.quote !== undefined && !nonempty(item.quote))
       || (item.goalId !== undefined && (!nonempty(item.goalId) || !goalIds.has(item.goalId)))
@@ -732,6 +736,22 @@ export class ReviewCycleRepository {
       return { revisionId: input.revisionId, bound: true, cycleId: cycle.cycle_id,
         revisionStatus: 'merge-committed', idempotent: false }
     })()
+  }
+
+  static mergedCycle(cycleId: string, db: Database.Database): { rootActionId: string; draftId: number; sourceContent: string;
+    confirmation: HumanConfirmedReviewSnapshot; goals: readonly ChapterGoalReviewItem[] } | null {
+    if (!nonempty(cycleId)) invalid()
+    const row = db.prepare(`SELECT rc.root_action_id,r.base_draft_id,r.source_content,c.body AS report,k.body AS confirmation
+      FROM review_cycles rc JOIN reviews r ON r.id=rc.review_id JOIN contents c ON c.id=r.content_id
+      JOIN reviews q ON q.id=rc.confirmation_review_id JOIN contents k ON k.id=q.content_id
+      WHERE rc.cycle_id=? AND rc.revision_status='merge-committed'`).get(cycleId) as { root_action_id: string; base_draft_id: number;
+        source_content: string | null; report: string; confirmation: string } | undefined
+    if (!row || row.source_content === null) return null
+    if (!verifyM03ReviewCycleById(db, cycleId)) conflict()
+    const confirmation = parseHumanConfirmedReviewSnapshot(row.confirmation)
+    const goalReview = parseChapterGoalReview((JSON.parse(row.report) as { goalReview?: unknown }).goalReview)
+    if (!confirmation || !goalReview) conflict()
+    return { rootActionId: row.root_action_id, draftId: row.base_draft_id, sourceContent: row.source_content, confirmation, goals: goalReview.items }
   }
 
   static planRecheck(cycleId: string, db: Database.Database): ReviewCycleRecheckPlan {

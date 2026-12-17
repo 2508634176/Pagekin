@@ -82,6 +82,7 @@ export interface ReviewOnlyParams {
   reviewFocus?: string
   reviewCycleId?: string
   expectedMergedHash?: string
+  followUpCycleId?: string
 }
 
 export interface FinalizeOnlyParams {
@@ -334,6 +335,7 @@ export function createReviewOnlyWorkflow(
             reviewFocus: frozenParams.reviewFocus,
             reviewCycleId: frozenParams.reviewCycleId,
             expectedMergedHash: frozenParams.expectedMergedHash,
+            followUpCycleId: frozenParams.followUpCycleId,
           })
           return cmd.execute({ step, context, callbacks })
         },

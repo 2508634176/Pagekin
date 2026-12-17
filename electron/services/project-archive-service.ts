@@ -49,6 +49,7 @@ import type { DamagedReviewCycle } from '../../src/shared/damaged-review-cycle'
 import { readReviewProof, reviewProofFields, sealReviewContext } from '../../src/shared/review-proof'
 import { isReviewCycleRecheckVersion } from '../../src/shared/review-cycle'
 import { readReviewReportRule } from '../../src/shared/review-generation-report'
+import { isReviewFollowUp } from '../../src/shared/review-follow-up'
 import { BLUEPRINT_BRIDGE_FIELDS } from '../../src/shared/blueprint-bridge-fields'
 import {
   PORTABLE_TRANSFER_AUTHORITY_PATH,
@@ -142,7 +143,7 @@ const REVIEW_CONTEXT_FIELDS = [
 ] as const
 const REVIEW_CONTEXT_V2_FIELDS = [
   'version', 'operation', 'source', 'sourceHash', 'writingLanguage', 'uiLocale', 'authorInputs',
-  'frozenGoals', 'preflightFindings', 'wordsPerChapter', 'confirmation', 'recheck', 'inputHash', 'rewrittenFrom',
+  'frozenGoals', 'preflightFindings', 'wordsPerChapter', 'confirmation', 'recheck', 'followUp', 'inputHash', 'rewrittenFrom',
 ] as const
 const HISTORY_ID_COLUMNS: Readonly<Record<string, readonly string[]>> = Object.freeze({
   blueprint_character_sync_operations: ['operation_id'],
@@ -663,6 +664,7 @@ function assertReviewContext(value: unknown): Record<string, unknown> {
     }
   }
   if (context.recheck !== undefined) reviewRecheck(context.recheck)
+  if (context.followUp !== undefined && !isReviewFollowUp(context.followUp)) fail('PORTABLE_UNSAFE_PROJECTION')
   return context
 }
 

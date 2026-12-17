@@ -9,7 +9,8 @@ import type { BeginGenerationRequest, MaterialDecisionReceipt } from '../../src/
 import type { PrepareReviewRevisionRequest, PreparedReviewRevisionContext, ReviewGenerationCommitRequest,
   RevisionGenerationCommitRequest, ReviewRevisionCommitReceipt, ReviewRevisionContext, ReviewRevisionMaterials, ReviewRevisionRecovery } from '../../src/shared/review-revision-generation'
 import { reviewWordsPerChapter } from '../../src/shared/review-revision-generation'
-import { CURRENT_REVIEW_REPORT_VERSION, buildReviewGenerationReport, findPreviousChapterItems, readReviewReportRule, type StoredReviewReportRule } from '../../src/shared/review-generation-report'
+import { CURRENT_REVIEW_REPORT_VERSION, findPreviousChapterItems, readReviewReportRule, type StoredReviewReportRule } from '../../src/shared/review-generation-report'
+import { buildFrozenReviewReport } from '../../src/shared/review-follow-up'
 import { readReviewProof } from '../../src/shared/review-proof'
 import { buildReviewCycleRecheckReport, isNoopRevision, isReviewCycleRecheckVersion, recheckCommitPolicy } from '../../src/shared/review-cycle'
 import { countDraftUnits } from '../../src/shared/draft-units'
@@ -97,9 +98,7 @@ export class ReviewRevisionGeneration {
       const built = buildReviewCycleRecheckReport(artifact.text, context.source.content, policy, context.uiLocale, reportVersion)
       return JSON.stringify({ summary: built.summary, items: built.items }, null, 2)
     }
-    return JSON.stringify(buildReviewGenerationReport({ content: artifact.text, sourceContent: context.source.content,
-      frozenGoals: context.frozenGoals, writingLanguage: context.writingLanguage, uiLocale: context.uiLocale,
-      preflightFindings: context.preflightFindings, reportVersion, previousChapterItems: rule.previousChapterItems }), null, 2)
+    return JSON.stringify(buildFrozenReviewReport(context, artifact.text, rule), null, 2)
   }
   private saved(run: DurableGenerationRun): { effect: Effect; receipt: ReviewRevisionCommitReceipt } | undefined {
     const rows = this.attempts(run.runId).filter(row => JSON.parse(row.usage_receipt_json)?.reviewRevisionEffect)
@@ -107,7 +106,7 @@ export class ReviewRevisionGeneration {
     if (!rows[0]) return undefined
     const effect = JSON.parse(rows[0].usage_receipt_json).reviewRevisionEffect as Effect
     const { context, contextHash } = this.proof(run), proof = this.proveArtifact(run, effect.artifact)
-    const rule = readReviewReportRule({ ...effect }, Boolean(context.recheck))
+    const rule = readReviewReportRule({ ...effect }, Boolean(context.recheck ?? context.followUp))
     if (!rule) throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
     if (proof.row.attempt_id !== rows[0].attempt_id || effect.contextHash !== contextHash
       || effect.kind !== (context.operation === 'review-chapter' ? 'review' : 'revision')) throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
@@ -127,8 +126,8 @@ export class ReviewRevisionGeneration {
       ...(context.recheck ? { reviewCycle: { cycleId: context.recheck.cycleId, revisionStatus: 'merge-committed',
         recheckCount: cycle?.disposition === 'completed' ? 1 : 0, disposition: cycle?.disposition ?? 'required' } } : {}) } }
   }
-  private assertNotRestoredHistory(run: DurableGenerationRun): void {
-    if (ReviewCycleRepository.isRestoredHistory(run.rootActionId, this.scope.projectId, this.db)) throw new Error('GENERATION_REVIEW_RESTORED_HISTORY')
+  private assertNotRestoredHistory(rootActionId: string): void {
+    if (ReviewCycleRepository.isRestoredHistory(rootActionId, this.scope.projectId, this.db)) throw new Error('GENERATION_REVIEW_RESTORED_HISTORY')
   }
   private parent(context: ReviewRevisionContext): { parentRootActionId?: string; modelId?: string } {
     if (context.recheck) {
@@ -142,11 +141,12 @@ export class ReviewRevisionGeneration {
       })
       if (matching.length !== 1) throw new Error('GENERATION_REVIEW_LINEAGE_UNPROVEN')
       const parentRun = this.runs.get(matching[0]!.run_id)
-      this.assertNotRestoredHistory(parentRun)
+      this.assertNotRestoredHistory(parentRun.rootActionId)
       if (parentRun.rootActionId !== plan.rootActionId) throw new Error('GENERATION_REVIEW_LINEAGE_UNPROVEN')
       return { parentRootActionId: plan.rootActionId,
         modelId: (parentRun.binding.sourceManifest.modelReceipt as { modelId: string }).modelId }
     }
+    if (context.followUp) this.assertNotRestoredHistory(ReviewCycleRepository.mergedCycle(context.followUp.cycleId, this.db)!.rootActionId)
     if (!context.confirmation) return {}
     const matching = this.attempts().filter(row => {
       const effect = JSON.parse(row.usage_receipt_json)?.reviewRevisionEffect as Effect | undefined
@@ -154,7 +154,7 @@ export class ReviewRevisionGeneration {
     })
     if (matching.length !== 1) throw new Error('GENERATION_REVIEW_LINEAGE_UNPROVEN')
     const run = this.runs.get(matching[0]!.run_id)
-    this.assertNotRestoredHistory(run)
+    this.assertNotRestoredHistory(run.rootActionId)
     const saved = this.saved(run)
     if (!saved || saved.receipt.kind !== 'review'
       || saved.receipt.contentHash !== context.confirmation.originalReviewContentHash
@@ -232,7 +232,7 @@ export class ReviewRevisionGeneration {
       }
       this.assertPrepared(request.contextId, run); assertSources(request.handle)
       const proof = this.proveArtifact(run, request.artifact)
-      const previousChapterItems = context.recheck ? [] : findPreviousChapterItems(proof.artifact.text, context.source.content,
+      const previousChapterItems = context.recheck ?? context.followUp ? [] : findPreviousChapterItems(proof.artifact.text, context.source.content,
         this.previousChapters(request.contextId))
       const rule: StoredReviewReportRule = { reportVersion: CURRENT_REVIEW_REPORT_VERSION, ...(previousChapterItems.length ? { previousChapterItems } : {}) }
       const content = this.reviewBody(run, request.artifact, rule)

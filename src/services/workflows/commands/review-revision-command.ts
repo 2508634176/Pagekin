@@ -65,7 +65,7 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
     protected readonly sourceParams: ReviewRevisionCommandSource,
     private readonly authorInputs: GenerationAuthorInput[],
     private readonly confirmation: { reviewSourceId?: number; confirmedReviewContent?: string;
-      reviewCycleId?: string; expectedMergedHash?: string },
+      reviewCycleId?: string; expectedMergedHash?: string; followUpCycleId?: string },
     dependencies?: WorkflowGenerationRuntimeDependencies,
   ) { super(dependencies) }
 

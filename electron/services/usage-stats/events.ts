@@ -57,7 +57,7 @@ const RULES: Rules = {
   'generation:begin-batch': () => [using('usedBatchWriting')],
   'editor-inline:begin': ([{ input }]) => [using(input.action === 'batch-instruct' ? 'usedAnnotationRewrite' : 'usedSelectionAi')],
   'review-revision:prepare': ([{ operation }], prepared) =>
-    operation !== 'review-chapter' ? [using('usedRevision')] : prepared.context.recheck ? [] : [using('usedReview')],
+    operation !== 'review-chapter' ? [using('usedRevision')] : prepared.context.recheck ?? prepared.context.followUp ? [] : [using('usedReview')],
   'kb:import-planning-text': (_args, result) => result.success ? [using('usedKnowledgeImport')] : [],
   'graph-generation:begin': ([{ input }]) => input.kind === 'plot' ? [using('usedPlotTree')] : [],
   'chapter:reopen': (_args, result) => result.success ? [using('usedReopenFinalized')] : [],

@@ -4,7 +4,9 @@ import type { ExpectedDraftSource, NovelConfig } from '../../src/shared/ipc-chan
 import { reviewRevisionContextV2, type PrepareReviewRevisionRequest, type ReviewMaterialIdentity, type ReviewRevisionContextV2,
   type ReviewRevisionContext, type ReviewRevisionMaterials } from '../../src/shared/review-revision-generation'
 import { parseHumanConfirmedReviewSnapshot, serializeHumanConfirmedReviewSnapshot } from '../../src/shared/human-confirmed-review'
-import { freezeChapterGoals, withChapterAvoidGoals, withChapterThreadGoals, withFrozenThreadCoverage } from '../../src/shared/chapter-goal-review'
+import { freezeChapterGoals, withChapterAvoidGoals, withChapterThreadGoals, withFrozenThreadCoverage, type FrozenChapterGoals } from '../../src/shared/chapter-goal-review'
+import { planReviewFollowUp, type ReviewFollowUp } from '../../src/shared/review-follow-up'
+import type { WritingLanguage } from '../../src/shared/writing-language'
 import { writtenChapterThreadTasks, type ChapterThreadTask } from '../../src/shared/narrative-thread'
 import { findBlueprintContinuityRisks, frozenDeathFactFindings, type BlueprintForPreflight, type ConsistencyFinding } from '../../src/shared/consistency-preflight'
 import type { FinalizedContinuityProjection } from '../../src/shared/finalized-continuity'
@@ -36,13 +38,14 @@ function draftThreadTasks(db: Database.Database, draftId: number, chapterNumber:
 }
 
 export function reviewRevisionRequest(context: Pick<ReviewRevisionMaterials, 'operation' | 'source' | 'sourceHash' | 'authorInputs'
-  | 'uiLocale' | 'confirmation' | 'recheck'>): PrepareReviewRevisionRequest {
+  | 'uiLocale' | 'confirmation' | 'recheck' | 'followUp'>): PrepareReviewRevisionRequest {
   return { operation: context.operation, draftId: context.source.id,
     expectedDraft: { chapterNumber: context.source.chapterNumber, version: context.source.version,
       status: context.source.status, contentHash: context.sourceHash },
     authorInputs: structuredClone(context.authorInputs), uiLocale: context.uiLocale,
     ...(context.confirmation ? { reviewSourceId: context.confirmation.reviewSourceId, confirmedReviewContent: context.confirmation.content } : {}),
-    ...(context.recheck ? { reviewCycleId: context.recheck.cycleId, expectedMergedHash: context.recheck.mergedHash } : {}) }
+    ...(context.recheck ? { reviewCycleId: context.recheck.cycleId, expectedMergedHash: context.recheck.mergedHash } : {}),
+    ...(context.followUp ? { followUpCycleId: context.followUp.cycleId } : {}) }
 }
 
 function reviewPreflightFindings(db: Database.Database, projections: readonly FinalizedContinuityProjection[], blueprint: BlueprintForPreflight,
@@ -57,9 +60,19 @@ function reviewPreflightFindings(db: Database.Database, projections: readonly Fi
       issue: { zhCN: issue.zhCN, enUS: issue.enUS }, suggestion: { zhCN: suggestion.zhCN, enUS: suggestion.enUS } }))
 }
 
+function followUpOf(db: Database.Database, cycleId: string, source: ExpectedDraftSource, frozenGoals: FrozenChapterGoals,
+  writingLanguage: WritingLanguage): ReviewFollowUp {
+  const previous = ReviewCycleRepository.mergedCycle(cycleId, db)
+  if (!previous || previous.draftId !== source.id) throw new Error('GENERATION_REVIEW_FOLLOW_UP_UNAVAILABLE')
+  const followUp = planReviewFollowUp({ cycleId, confirmed: previous.confirmation.items, previousGoals: previous.goals,
+    frozenGoals, writingLanguage, before: previous.sourceContent, after: source.content })
+  if (!followUp) throw new Error('GENERATION_REVIEW_FOLLOW_UP_UNCHANGED')
+  return followUp
+}
+
 export function captureReviewRevisionContext(db: Database.Database, request: PrepareReviewRevisionRequest,
   projectId: string, persisted?: Pick<ReviewRevisionContext, 'frozenGoals' | 'recheck' | 'preflightFindings'>): { frozen: ReviewRevisionContextV2; materials: ReviewRevisionMaterials } {
-  if (!request || Object.keys(request).some(key => !['operation', 'draftId', 'expectedDraft', 'reviewSourceId', 'confirmedReviewContent', 'reviewCycleId', 'expectedMergedHash', 'authorInputs', 'uiLocale'].includes(key))
+  if (!request || Object.keys(request).some(key => !['operation', 'draftId', 'expectedDraft', 'reviewSourceId', 'confirmedReviewContent', 'reviewCycleId', 'expectedMergedHash', 'followUpCycleId', 'authorInputs', 'uiLocale'].includes(key))
     || !REVIEW_REVISION_OPERATIONS.includes(request.operation) || !Number.isSafeInteger(request.draftId) || request.draftId < 1
     || !['zh-CN', 'en-US'].includes(request.uiLocale) || !request.expectedDraft
     || Object.keys(request.expectedDraft).some(key => !['chapterNumber', 'version', 'status', 'contentHash'].includes(key))
@@ -72,6 +85,8 @@ export function captureReviewRevisionContext(db: Database.Database, request: Pre
   const recheckRequested = request.reviewCycleId !== undefined || request.expectedMergedHash !== undefined
   if (recheckRequested && (request.operation !== 'review-chapter' || typeof request.reviewCycleId !== 'string'
     || !request.reviewCycleId.trim() || typeof request.expectedMergedHash !== 'string')) fail()
+  if (request.followUpCycleId !== undefined && (request.operation !== 'review-chapter' || recheckRequested
+    || typeof request.followUpCycleId !== 'string' || !request.followUpCycleId.trim())) fail()
   const materials = db.transaction((): ReviewRevisionMaterials => {
     const source = db.prepare('SELECT d.id,d.chapter_number AS chapterNumber,d.version,d.status,c.body AS content FROM drafts d JOIN contents c ON c.id=d.content_id WHERE d.id=?')
       .get(request.draftId) as ExpectedDraftSource | undefined
@@ -161,15 +176,18 @@ export function captureReviewRevisionContext(db: Database.Database, request: Pre
         ? `${card.name} (${card.role || 'unknown'}) author state (time-bound to the annotated chapter, not permanent): ${JSON.stringify(fields)}`
         : `${card.name}（${card.role || '未知'}）作者状态（按标注章节理解，非永久约束）: ${JSON.stringify(fields)}`]
     })
+    const frozenGoals = withFrozenThreadCoverage(withChapterAvoidGoals(withChapterThreadGoals(freezeChapterGoals(source.chapterNumber, currentBlueprint?.keyEvents,
+      [core.worldSetting, ...authorCards.map(card => card.notes)]), draftThreadTasks(db, source.id, source.chapterNumber), core.writingLanguage),
+      currentBlueprint?.mustAvoid, core.writingLanguage), persisted?.frozenGoals)
+    const followUp = request.followUpCycleId === undefined ? undefined
+      : followUpOf(db, request.followUpCycleId, source, frozenGoals, core.writingLanguage)
     return { operation: request.operation, source, sourceHash: textHash(source.content), config,
       writingLanguage: core.writingLanguage, uiLocale: request.uiLocale, authorInputs: structuredClone(request.authorInputs),
       characterStates: stateLines.join('\n') || (core.writingLanguage === 'en-US' ? '(none)' : '（暂无）'),
       worldbuilding: core.worldbuilding, history, blueprints, ...(predecessor ? { predecessor } : {}),
-      frozenGoals: withFrozenThreadCoverage(withChapterAvoidGoals(withChapterThreadGoals(freezeChapterGoals(source.chapterNumber, currentBlueprint?.keyEvents,
-        [core.worldSetting, ...authorCards.map(card => card.notes)]), draftThreadTasks(db, source.id, source.chapterNumber), core.writingLanguage),
-        currentBlueprint?.mustAvoid, core.writingLanguage), persisted?.frozenGoals),
+      frozenGoals,
       preflightFindings: currentBlueprint ? reviewPreflightFindings(db, history.flatMap(item => item.projection ? [item.projection] : []), currentBlueprint, persisted?.preflightFindings) : [],
-      ...(confirmation ? { confirmation } : {}), ...(recheck ? { recheck } : {}) }
+      ...(confirmation ? { confirmation } : {}), ...(recheck ? { recheck } : {}), ...(followUp ? { followUp } : {}) }
   })()
   return { frozen: reviewRevisionContextV2(materials, textHash(JSON.stringify(materials))), materials }
 }

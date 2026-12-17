@@ -528,3 +528,150 @@ describe('审稿数据随审稿一并标出恢复前的审修循环（#702）', 
 })
 
 vi.setConfig({ testTimeout: 60_000 })
+
+describe('合并后的复查（#1351）', () => {
+  const firstReport = JSON.stringify({ summary: '发现两处。',
+    items: [{ category: '节奏', severity: 'warning', description: '开头重复太多。', quote: '门闩上的裂纹仍在' }, { category: '表达', severity: 'pass', description: '其余表达可接受。' }],
+    goalReviews: [{ id: 'ch1:keyEvents:1', evidence: [{ quote: '门闩上的裂纹仍在' }], description: '门闩裂纹尚未处理。', status: 'unmet' }] })
+  const reply = (previous: unknown[], items: unknown[] = []) => JSON.stringify({ previous, checks: [], items, summary: '已核对。' })
+  const fixedReply = reply([{ id: 1, status: 'fixed', quote: '门闩上的裂纹已用石蜡封住', removed: false, description: '裂纹封住了。' }],
+    [{ change: 1, category: '设定', quote: '门闩上的裂纹已用石蜡封住', description: '石蜡从哪来没交代。', severity: 'warning' }])
+  const latestCycle = (db: Database.Database) => db.prepare('SELECT cycle_id FROM review_cycles ORDER BY review_id DESC LIMIT 1').pluck().get() as string
+  const effects = (db: Database.Database) => db.prepare("SELECT COUNT(*) FROM generation_attempts WHERE json_extract(usage_receipt_json,'$.reviewRevisionEffect') IS NOT NULL").pluck().get()
+
+  async function confirmReport(db: Database.Database, saved: { id: number; content: string; source: DraftState & { id: number; chapterNumber: number; version: number } },
+    ticked: (item: Record<string, unknown>) => boolean): Promise<Confirmed> {
+    const cycle = ReviewCycleRepository.getByReviewId(saved.id, db)!
+    const items = (JSON.parse(saved.content) as { items: Array<Record<string, unknown>> }).items.map((item, index) => ({
+      category: String(item.category), severity: String(item.severity), description: String(item.description),
+      ...(item.quote ? { quote: String(item.quote) } : {}), ...(item.goalId ? { goalId: String(item.goalId) } : {}),
+      findingId: cycle.findings.find(finding => finding.reviewItemIndex === index)?.findingId,
+      decision: ticked(item) ? 'apply' as const : 'ignore' as const, origin: 'ai' as const }))
+    const snapshot = createHumanConfirmedReviewSnapshot({ sourceReviewId: saved.id, sourceDraft: saved.source, cycleId: cycle.cycleId, summary: '作者确认', authorGuidance: '', items })!
+    const content = serializeHumanConfirmedReviewSnapshot(snapshot)
+    const confirmation = ReviewRepository.create({ baseDraftId: 1, content, expectedSource: saved.source }, db)
+    return { reviewRoot: '', snapshot, content, confirmationId: confirmation.id, draft: { status: saved.source.status, content: saved.source.content, quote: '' } }
+  }
+  const savedReview = (db: Database.Database, id: number) => {
+    const row = ReviewRepository.getFull(id, db)!
+    return { id, content: row.content, source: row.sourceDraft as DraftState & { id: number; chapterNumber: number; version: number } }
+  }
+  async function mergedBook(owner: Owner, db: Database.Database, mergedText = revised) {
+    outputs = [firstReport, revised]
+    seedChapter(db)
+    await reviewAndConfirm(owner, db)
+    const confirmed = await confirmReport(db, savedReview(db, 1), item => item.goalId !== undefined)
+    const saved = await reviseFromConfirmation(owner, confirmed)
+    merge(db, saved.id, source, mergedText)
+    return latestCycle(db)
+  }
+  const prepareFollowUp = (owner: Owner, followUpCycleId: string, content: string) => owner.prepareReviewRevision({ operation: 'review-chapter', draftId: 1,
+    expectedDraft: { chapterNumber: 1, version: 1, status: 'revised', contentHash: textHash(content) }, followUpCycleId, authorInputs: [], uiLocale: 'zh-CN' })
+  async function runFollowUp(owner: Owner, cycleId: string, content: string, output: string, nonce = 'follow-up') {
+    outputs = [output]
+    const prepared = prepareFollowUp(owner, cycleId, content), view = owner.begin(selection(prepared, nonce))
+    owner.bindMaterialDecision(view.handle, materialDecision('复查改动'))
+    const run = await owner.execute({ handle: view.handle, invocationNonce: nonce,
+      task: { purpose: 'review-chapter', output: 'structured-data', messages: [{ role: 'user', content: '复查改动' }] } })
+    const artifact = run.run.artifacts.at(-1)!
+    return { prepared, commit: { contextId: prepared.contextId, handle: view.handle,
+      artifact: { artifactId: artifact.artifactId, revision: artifact.revision, textHash: artifact.textHash } } }
+  }
+
+  it('存成自己开根的普通审稿：逐条结果、目标写回、新问题都在；接着勾选、修稿、合并、再复查能走完', async () => {
+    const { owner, db } = ownerFor(projectRoot, 'epoch-1'), cycleId = await mergedBook(owner, db)
+    const first = await runFollowUp(owner, cycleId, revised, fixedReply)
+    expect(first.prepared).not.toHaveProperty('parentRootActionId')
+    expect(first.prepared.context.followUp).toMatchObject({ version: 1, cycleId, asked: [{ kind: 'applied', goalId: 'ch1:keyEvents:1', severity: 'error' }],
+      skipped: [{ category: '节奏', severity: 'warning' }], changes: [{ after: expect.stringContaining('石蜡') }] })
+    const saved = owner.commitReview(first.commit), report = JSON.parse(saved.content)
+    expect(saved).not.toHaveProperty('reviewCycle')
+    expect(report).toMatchObject({ followUp: { cycleId, changes: 1 }, goalReview: { coverage: 'complete', items: [{ status: 'completed', evidence: [{ quote: '门闩上的裂纹已用石蜡封住' }] }] } })
+    expect(report.items.map((item: Record<string, unknown>) => [item.severity, item.verdict, item.change])).toEqual([
+      ['warning', undefined, 1], ['warning', 'skipped', undefined], ['pass', 'fixed', undefined]])
+    expect(owner.commitReview(first.commit)).toEqual(saved)
+    const roots = db.prepare('SELECT DISTINCT root_action_id FROM review_cycles').pluck().all()
+    expect(roots).toHaveLength(2)
+    expect(roots).toContain(first.commit.handle.rootActionId)
+    expect(db.prepare("SELECT DISTINCT root_action_id FROM generation_runs WHERE binding_json LIKE '%\"followUp\"%'").pluck().all()).toEqual([first.commit.handle.rootActionId])
+    expect(inspectM03ReviewCycles(db)).toEqual({ structureOk: true, unprovable: [] })
+
+    outputs = [reinforced]
+    const next = await confirmReport(db, savedReview(db, saved.id), item => item.change !== undefined)
+    const revision = await reviseFromConfirmation(owner, next, reinforced)
+    merge(db, revision.id, revised, reinforced)
+    const second = await runFollowUp(owner, latestCycle(db), reinforced, reply([{ id: 1, status: 'open', quote: '门闩上的裂纹已用铁箍加固', description: '还是没交代。' },
+      { id: 2, status: 'fixed', quote: '门闩上的裂纹已用铁箍加固', description: '加固了。' }]), 'follow-up-2')
+    expect(second.prepared.context.followUp!.asked.map(ask => ask.kind)).toEqual(['applied', 'goal-evidence-changed'])
+    expect(JSON.parse(owner.commitReview(second.commit).content)).toMatchObject({ goalReview: { items: [{ status: 'completed' }] },
+      items: [{ verdict: 'open', severity: 'warning', description: '石蜡从哪来没交代。' }, { verdict: 'skipped' }, { goalId: 'ch1:keyEvents:1', severity: 'pass' }] })
+    expect(inspectM03ReviewCycles(db)).toEqual({ structureOk: true, unprovable: [] })
+  })
+
+  it('导出再恢复后，复查的报告和证明都在、仍验得过；恢复来的旧循环不能再发起复查', async () => {
+    const { owner, db } = ownerFor(projectRoot, 'epoch-1'), cycleId = await mergedBook(owner, db)
+    const saved = owner.commitReview((await runFollowUp(owner, cycleId, revised, fixedReply)).commit)
+    await runFollowUp(owner, cycleId, revised, fixedReply, 'unsaved')
+    const restoredRoot = await exportAndRestore(), restored = ownerFor(restoredRoot, 'epoch-restored')
+    expect(ReviewRepository.getFull(saved.id, restored.db)!.content).toBe(saved.content)
+    expect(restored.db.prepare('SELECT COUNT(*) FROM review_cycles').pluck().get()).toBe(2)
+    expect(inspectM03ReviewCycles(restored.db)).toEqual({ structureOk: true, unprovable: [] })
+    expect(() => prepareFollowUp(restored.owner, cycleId, revised)).toThrow('GENERATION_REVIEW_RESTORED_HISTORY')
+  })
+
+  it('跑完没来得及保存，重开后能接着存；正文或上一轮确认清单变了就报来源已变，不落库', async () => {
+    const original = ownerFor(projectRoot, 'epoch-1'), cycleId = await mergedBook(original.owner, original.db)
+    const pending = await runFollowUp(original.owner, cycleId, revised, fixedReply)
+    original.owner.suspendForProjectClose()
+    const { owner, db } = ownerFor(projectRoot, 'epoch-2')
+    const before = effects(db)
+    const change = (sql: string) => { const undo = db.prepare('SELECT id,body FROM contents').all() as { id: number; body: string }[]; db.exec(sql)
+      return () => { for (const row of undo) db.prepare('UPDATE contents SET body=? WHERE id=?').run(row.body, row.id) } }
+    const handle = { ...pending.commit.handle }
+    for (const sql of ["UPDATE contents SET body=body||'又起雾了。' WHERE id=(SELECT content_id FROM drafts WHERE id=1)",
+      "UPDATE contents SET body=replace(body,'作者确认','改过的确认') WHERE id=(SELECT content_id FROM reviews WHERE id=(SELECT confirmation_review_id FROM review_cycles LIMIT 1))"]) {
+      const undo = change(sql)
+      expect(owner.readReviewRevisionRecovery(handle)).toMatchObject({ sourceStatus: 'conflict', canResume: false })
+      undo()
+    }
+    const recovery = owner.readReviewRevisionRecovery(handle)
+    expect(recovery).toMatchObject({ sourceStatus: 'current', canResume: true, context: pending.prepared.context })
+    expect(effects(db)).toBe(before)
+    const resumed = await owner.resume(handle), contextId = owner.readReviewRevisionRecovery(resumed.handle).contextId!
+    expect(JSON.parse(owner.commitReview({ ...pending.commit, handle: resumed.handle, contextId }).content).followUp).toEqual({ cycleId, changes: 1 })
+  })
+
+  it('合并没有改动正文、没合并、循环不存在：都不开始，不调用模型', async () => {
+    const { owner, db } = ownerFor(projectRoot, 'epoch-1'), cycleId = await mergedBook(owner, db, source)
+    const runs = db.prepare('SELECT COUNT(*) FROM generation_runs').pluck().get()
+    expect(() => prepareFollowUp(owner, cycleId, source)).toThrow('GENERATION_REVIEW_FOLLOW_UP_UNCHANGED')
+    expect(() => prepareFollowUp(owner, 'cycle:missing', source)).toThrow('GENERATION_REVIEW_FOLLOW_UP_UNAVAILABLE')
+    outputs = [reportQuoting('门闩上的裂纹仍在')]
+    await reviewAndConfirm(owner, db, { ...unrevised, status: 'revised' }, 'unmerged')
+    expect(() => prepareFollowUp(owner, latestCycle(db), source)).toThrow('GENERATION_REVIEW_FOLLOW_UP_UNAVAILABLE')
+    expect(db.prepare('SELECT COUNT(*) FROM generation_runs').pluck().get()).toBe(Number(runs) + 1)
+  })
+
+  it('整份回包不合格：不保存，库里不多出审稿和循环', async () => {
+    const { owner, db } = ownerFor(projectRoot, 'epoch-1'), cycleId = await mergedBook(owner, db)
+    const pending = await runFollowUp(owner, cycleId, revised, report)
+    const rows = () => db.prepare('SELECT (SELECT COUNT(*) FROM reviews),(SELECT COUNT(*) FROM review_cycles)').raw().get()
+    const before = rows()
+    expect(() => owner.commitReview(pending.commit)).toThrow()
+    expect(rows()).toEqual(before)
+  })
+
+  it('证明里的复查范围被改过：这条循环验不过', async () => {
+    const { owner, db } = ownerFor(projectRoot, 'epoch-1'), cycleId = await mergedBook(owner, db)
+    const { commit } = await runFollowUp(owner, cycleId, revised, fixedReply)
+    owner.commitReview(commit)
+    const binding = JSON.parse(db.prepare('SELECT binding_json FROM generation_runs WHERE run_id=?').pluck().get(commit.handle.runId) as string)
+    const context = binding.sourceManifest.reviewRevisionContext
+    context.followUp.asked[0].severity = 'warning'
+    const text = JSON.stringify(context)
+    Object.assign(binding.sourceManifest, { reviewRevisionContextHash: textHash(text), authorInputs: [{ id: 'review-revision-context', text }] })
+    db.prepare('UPDATE generation_runs SET binding_json=? WHERE run_id=?').run(JSON.stringify(binding), commit.handle.runId)
+    db.prepare("UPDATE generation_attempts SET usage_receipt_json=json_set(usage_receipt_json,'$.reviewRevisionEffect.contextHash',?) WHERE run_id=?").run(textHash(text), commit.handle.runId)
+    expect(inspectM03ReviewCycles(db).unprovable).toHaveLength(1)
+  })
+})
