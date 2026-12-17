@@ -4,7 +4,7 @@ import { editorSaveHandler, useEditorStore } from '../../stores/editor-store'
 import { useLayoutStore } from '../../stores/layout-store'
 import { leaveSettings } from '../settings/unsaved-settings'
 import { useStageStore } from '../../stores/navigation/stage-store'
-import { IS_MAC, isCommand, isComposing, isModalOpen } from './shortcut-keys'
+import { IS_MAC, isCommand, isComposing, isModalOpen, isTextEntry } from './shortcut-keys'
 import { requestCloseTab } from './tab-close'
 
 function saveActiveTab(): void {
@@ -56,6 +56,12 @@ export function useStageShortcuts({ library, focus, mac = IS_MAC }: { library: b
       } else if (!library && isCommand(event, 's', mac) && !isModalOpen()) {
         event.preventDefault()
         if (!useLayoutStore.getState().settingsOpen) saveActiveTab()
+      } else if (!library && isCommand(event, 'f', mac)) {
+        const { proseFind, palette } = useStageStore.getState()
+        if (event.target instanceof Element && event.target.closest('.pi-popover')) return
+        if (!proseFind || palette || isModalOpen() || useLayoutStore.getState().settingsOpen || isTextEntry(event.target)) return
+        event.preventDefault()
+        proseFind.open()
       }
     }
     window.addEventListener('keydown', onCommand, true)

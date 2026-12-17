@@ -6,7 +6,7 @@ import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { languages } from '@codemirror/language-data'
 import { EditorSelection, EditorState, RangeSetBuilder, StateEffect, StateField, type Extension } from '@codemirror/state'
 import { Decoration, type DecorationSet } from '@codemirror/view'
-import { openSearchPanel, closeSearchPanel, search } from '@codemirror/search'
+import { openSearchPanel, closeSearchPanel, search, searchPanelOpen } from '@codemirror/search'
 import { Sparkles, Bold, Check, MessageSquareText, Trash2, X } from 'lucide-react'
 import { clsx } from 'clsx'
 import { Button } from '../ui/Button'
@@ -26,7 +26,7 @@ import type { NovelConfig } from '../../shared/ipc-channels'
 import { editorCanContinue } from '../../shared/recovery-actions'
 import { routeModelId } from '../../services/model-routing'
 import { countDraftUnits } from '../../shared/draft-units'
-import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
+import { activeInterfaceLocale, currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import { useLayoutStore } from '../../stores/layout-store'
 import { displayedErrorMessage } from '../../i18n/app-errors'
 import { isTerminalProviderFailure } from '../../services/generation/generation-harness'
@@ -34,9 +34,11 @@ import { networkFailureText } from '../../services/generation/prompt-budget-fail
 import { getActiveProjectSessionContext, sameProjectSessionContext } from '../../shared/project-session-context'
 import { livePreview, paperHeadFacet, type PaperHead } from './live-preview'
 import InlineAnnotationReview from './InlineAnnotationReview'
-import { commandKeyLabel, isComposing } from '../stage/shortcut-keys'
+import { commandKeyLabel, isComposing, isTextEntry } from '../stage/shortcut-keys'
+import { FindPanelHandle } from './find-panel'
+import FindPanel from './FindPanel'
 
-export type ProseLocator = { locate: (passage: string, line: QuoteLine) => boolean }
+export type ProseLocator = { locate: (passage: string, line: QuoteLine) => boolean; openFind: () => void }
 
 export type CodeMirrorEditorProps = {
   ref?: Ref<ProseLocator>
@@ -86,9 +88,32 @@ function clampBubbleTop(bottom: number, height: number): number {
   return Math.max(bottom, height + 8)
 }
 
+const FIND_GAP = 8
+interface BubbleObstacle { top: number; bottom: number; panelBottom: number }
+interface BubblePosition { top: number; left: number; inView: boolean; beside?: BubbleObstacle }
+
+function bubbleTopBesideFind({ top, bottom, panelBottom }: BubbleObstacle, height: number): number {
+  const above = top - 5
+  if (above - height >= panelBottom) return above
+  const highest = panelBottom + FIND_GAP + height
+  const below = Math.max(bottom + 5 + height, highest)
+  return below <= window.innerHeight - FIND_GAP ? below : Math.min(highest, window.innerHeight - FIND_GAP)
+}
+
+function visibleBubbleTop({ top, inView, beside }: BubblePosition, height: number): number {
+  if (!inView) return top
+  return beside ? bubbleTopBesideFind(beside, height) : clampBubbleTop(top, height)
+}
+
 function selectionBubbleTop(top: number, bottom: number, viewRect: DOMRect): number {
   const anchor = top - 5
   return anchor < viewRect.top + 45 ? Math.min(viewRect.top + 45, bottom - 10) : anchor
+}
+
+const NO_PHRASES: Record<string, string> = {}
+const FIND_PHRASES: Partial<Record<string, Record<string, string>>> = {
+  'zh-CN': { 'current match': '当前匹配', 'on line': '所在行', 'replaced match on line $': '已替换，所在行 $', 'replaced $ matches': '已替换 $ 处' },
+  'ja-JP': { 'current match': '現在の一致', 'on line': '行', 'replaced match on line $': '置換しました。行 $', 'replaced $ matches': '$件を置換しました' },
 }
 
 const AI_ACTIONS: readonly { key: EditorInlineFixedAction; label: Label }[] = [
@@ -150,7 +175,8 @@ export default function CodeMirrorEditor({
 }: CodeMirrorEditorProps) {
   const inkThemeName = useThemeStore(s => s.resolvedTheme)
   const uiText = useLocaleStore(s => s.text)
-  const uiLocale = useLocaleStore(s => s.locale)
+  const findLocale = useLocaleStore(activeInterfaceLocale)
+  const [findPanel, setFindPanel] = useState<FindPanelHandle | null>(null)
   const editorRef = useRef<ReactCodeMirrorRef>(null)
 
   const lastEmittedContentRef = useRef(content)
@@ -209,7 +235,7 @@ export default function CodeMirrorEditor({
   }, [content, onCharCountChange])
 
   const [bubbleOpen, setBubbleOpen] = useState(false)
-  const [bubblePos, setBubblePos] = useState({ top: 0, left: 0, inView: false })
+  const [bubblePos, setBubblePos] = useState<BubblePosition>({ top: 0, left: 0, inView: false })
   const [aiResult, setAiResult] = useState<string | null>(null)
   const [aiError, setAiError] = useState<string | null>(null)
   const [copyFailedFor, setCopyFailedFor] = useState<string | null>(null)
@@ -225,7 +251,7 @@ export default function CodeMirrorEditor({
     return () => observer.disconnect()
   }, [])
   const bubbleLeft = clampBubbleLeft(bubblePos.left, bubbleSize.width / 2)
-  const bubbleTop = bubblePos.inView ? clampBubbleTop(bubblePos.top, bubbleSize.height) : bubblePos.top
+  const bubbleTop = visibleBubbleTop(bubblePos, bubbleSize.height)
   const [loadingDots, setLoadingDots] = useState('.')
   const [selectionRange, setSelectionRange] = useState<{ from: number, to: number } | null>(null)
   const aiRequestSequenceRef = useRef(0)
@@ -388,6 +414,8 @@ export default function CodeMirrorEditor({
 
     let rafId: number;
 
+    const besideFind = (top: number, bottom: number) => findPanel ? { top, bottom, panelBottom: findPanel.dom.getBoundingClientRect().bottom } : undefined
+
     const updatePosition = () => {
       const sel = window.getSelection()
       if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
@@ -399,7 +427,7 @@ export default function CodeMirrorEditor({
         const viewRect = scrollDOM.getBoundingClientRect()
         const bottom = view.coordsAtPos(selectionRange.to, -1)?.bottom ?? Infinity
         const inView = bottom >= viewRect.top && start.top <= viewRect.bottom
-        setBubblePos({ top: inView ? selectionBubbleTop(start.top, bottom, viewRect) : start.top, left: start.left, inView })
+        setBubblePos({ top: inView ? selectionBubbleTop(start.top, bottom, viewRect) : start.top, left: start.left, inView, beside: besideFind(start.top, bottom) })
         return
       }
 
@@ -412,7 +440,7 @@ export default function CodeMirrorEditor({
         return
       }
 
-      setBubblePos({ top: selectionBubbleTop(rect.top, rect.bottom, viewRect), left: rect.left + rect.width / 2, inView: true })
+      setBubblePos({ top: selectionBubbleTop(rect.top, rect.bottom, viewRect), left: rect.left + rect.width / 2, inView: true, beside: besideFind(rect.top, rect.bottom) })
     }
 
     const onScrollOrResize = () => {
@@ -430,7 +458,7 @@ export default function CodeMirrorEditor({
       window.removeEventListener('resize', onScrollOrResize)
       if (rafId) cancelAnimationFrame(rafId)
     }
-  }, [bubbleOpen, selectionRange, fitContent])
+  }, [bubbleOpen, selectionRange, fitContent, findPanel])
 
   const cmTheme = useMemo(() => EditorView.theme({
     "&": {
@@ -501,31 +529,14 @@ export default function CodeMirrorEditor({
 
   const extensions = useMemo(() => {
     const exts: Extension[] = [
-      search({ top: true }),
+      search({ top: true, createPanel: view => {
+        const panel = new FindPanelHandle(view, closed => setFindPanel(current => current === closed ? null : current))
+        setFindPanel(panel)
+        return panel
+      } }),
       EditorView.lineWrapping,
       ...(mode === 'prose' ? [proseTab] : []),
-      EditorState.phrases.of(uiLocale === 'zh-CN' ? {
-        "Find": "查找",
-        "find": "查找",
-        "Replace": "替换",
-        "replace": "替换",
-        "Replace all": "全部替换",
-        "replace all": "全部替换",
-        "Next": "下一个",
-        "next": "下一个",
-        "Previous": "上一个",
-        "previous": "上一个",
-        "All": "全部选中",
-        "all": "全部选中",
-        "Match case": "区分大小写",
-        "match case": "区分大小写",
-        "Regexp": "正则表达式",
-        "regexp": "正则表达式",
-        "by word": "全词匹配",
-        "By word": "全词匹配",
-        "Close": "关闭",
-        "close": "关闭"
-      } : {})
+      EditorState.phrases.of(FIND_PHRASES[findLocale] ?? NO_PHRASES),
     ]
     if (mode === 'document' || mode === 'prose') {
       exts.push(markdown({
@@ -548,7 +559,7 @@ export default function CodeMirrorEditor({
     if (stickyTopInset) exts.push(EditorView.scrollMargins.of(view => ({ top: stickyTopInset(view.dom) })))
     exts.push(paperHeadFacet.of(stablePaperHead))
     return exts
-  }, [mode, stablePaperHead, uiLocale, indentParagraphs, stickyTopInset])
+  }, [mode, stablePaperHead, findLocale, indentParagraphs, stickyTopInset])
 
   const handleAIAction = async (request: EditorInlineRequest, targetRange = selectionRange) => {
     let requestSequence: number | null = null
@@ -732,6 +743,10 @@ export default function CodeMirrorEditor({
       selectInCenter(view, from, from + sentence.length)
       return true
     },
+    openFind: () => {
+      const view = editorRef.current?.view
+      if (view) openSearchPanel(view)
+    },
   }), [])
 
   const handleBatchRevision = () => {
@@ -801,19 +816,16 @@ export default function CodeMirrorEditor({
       onCompositionStartCapture={handleCompositionStart}
       onCompositionEndCapture={handleCompositionEnd}
       onKeyDownCapture={(e) => {
-        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'f') {
-          e.preventDefault()
-          e.stopPropagation()
-          const view = editorRef.current?.view
-          if (view) {
-            const searchPanel = view.dom.querySelector('.cm-search')
-            if (searchPanel) {
-              closeSearchPanel(view)
-              view.focus()
-            } else {
-              openSearchPanel(view)
-            }
-          }
+        const view = editorRef.current?.view
+        if (!view || inlineReview || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== 'f') return
+        if (isTextEntry(e.target) && !view.dom.contains(e.target as Node)) return
+        e.preventDefault()
+        e.stopPropagation()
+        if (searchPanelOpen(view.state)) {
+          closeSearchPanel(view)
+          view.focus()
+        } else {
+          openSearchPanel(view)
         }
       }}
       onKeyDown={(e) => {
@@ -840,6 +852,8 @@ export default function CodeMirrorEditor({
           />
         </div>
       </div>
+
+      {findPanel && createPortal(<FindPanel panel={findPanel} />, findPanel.dom)}
 
       {inlineReview && onCommitAnnotations && <InlineAnnotationReview before={inlineReview.before} after={inlineReview.after} annotations={inlineReview.annotations}
         onCancel={() => setInlineReview(null)} onCommit={async after => {

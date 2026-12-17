@@ -61,7 +61,7 @@
 
 - 自定义样式都放进 `@layer`，否则无层样式会盖过 Tailwind 工具类。
 - CodeMirror 搜索面板的覆盖故意不进层，要压过它自带的样式。面板可能在 `.cm-panels-top`，也可能在 `.cm-panels-bottom`，两处一起写。面板容器自带上边框，要去掉。
-- `.cm-search br` 当作 flex 换行符用，查找与替换才分成两行。
+- 查找框是自建面板（`src/components/editor/FindPanel.tsx`），外层类名是 `cm-find`，`cm-search` 放在里层：CodeMirror 给 `.cm-panel.cm-search` 自带了样式，两个类在同一元素上就会被它盖住。
 - `source(none)`：Tailwind 只扫 `src` 里列出的源码，测试与组件故事里的类名不进产物。
 - `--font-sans` 只是兜底，`theme-store` 的 `applyUiFont` 会内联覆盖它。
 - `--radius-*`：Tailwind 的 `rounded-sm` 到 `rounded-2xl` 读这些变量，改值会影响全部旧组件。

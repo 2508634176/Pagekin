@@ -156,6 +156,12 @@ function DraftChapter({ tab, filePath, projectKey }: { tab: EditorTab; filePath:
     : stage === 'final' ? text(`定稿 · ${units}`, `Final · ${units}`, `定稿 · ${units}`)
       : text(`${labelZh} v${draft.meta.version} · ${units}`, `${labelEn} v${draft.meta.version} · ${units}`, `${labelJa} v${draft.meta.version} · ${units}`)
   const editable = !draft.isReadonly && !draft.isChapterBusy
+  const proseEditable = editable && !switching
+  useEffect(() => {
+    if (covered) return
+    useStageStore.setState({ proseFind: { replace: proseEditable, open: () => proseRef.current?.openFind() } })
+    return () => useStageStore.setState({ proseFind: null })
+  }, [covered, proseEditable])
 
   return (
     <div className="stage-ch" data-focus={focus || undefined}>
@@ -213,7 +219,7 @@ function DraftChapter({ tab, filePath, projectKey }: { tab: EditorTab; filePath:
                 chapterNumber={chapterNumber}
                 recoveryHandle={recovery?.handle}
                 recoveryNonce={recovery?.nonce}
-                editable={editable && !switching}
+                editable={proseEditable}
                 draftReadonly={draft.isReadonly}
                 hideStatusBar
                 onCharCountChange={setCharCount}

@@ -131,7 +131,7 @@ describe('CodeMirror editor AI generation boundary', () => {
 
     await expect.element(page.getByText('Refine preview')).toBeVisible()
     await expect.element(page.getByRole('button', { name: 'Cancel' })).toBeVisible()
-    await expect.element(page.getByRole('button', { name: 'Replace', exact: true })).toBeDisabled()
+    await expect.element(page.getByRole('toolbar').getByRole('button', { name: 'Replace', exact: true })).toBeDisabled()
   })
 
   it('keeps a length-limited main result non-applicable without a renderer model lease', async () => {
