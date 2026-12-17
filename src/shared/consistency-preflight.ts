@@ -137,7 +137,7 @@ export const deathFindingKey = (characterId: string, chapter: number) => `death:
 export const deathFindingCharacterId = (stableFactKey: string) => /^death:\d+:(.+)$/su.exec(stableFactKey)?.[1]
 
 function deathFinding(name: string, basis: Pick<ConsistencyFinding, 'stableFactKey' | 'sourceChapter' | 'authorSetting' | 'evidence'>): ConsistencyFinding {
-  const chapter = basis.sourceChapter
+  const chapter = basis.authorSetting ? 0 : basis.sourceChapter
   return {
     ...basis,
     severity: 'warning',
@@ -156,10 +156,11 @@ function deathFinding(name: string, basis: Pick<ConsistencyFinding, 'stableFactK
 
 interface LifeRecord { chapter: number; rank: number; dead: boolean; node?: CharacterStateNode; fact?: DeathFact }
 
-function bodyStatesVisibleAt(nodes: readonly ContinuityNode[], chapter: number): CharacterStateNode[] {
+function bodyStatesAtStartOf(nodes: readonly ContinuityNode[], chapter: number): CharacterStateNode[] {
   const latest = new Map<string, CharacterStateNode>()
   for (const node of nodes) {
     if (node.aspect !== 'physicalState' || firstVisibleChapter(node) > chapter) continue
+    if (node.provenance.kind === 'adopted' && node.effectiveChapter >= chapter) continue
     const key = JSON.stringify([node.subjectId, node.effectiveChapter])
     const current = latest.get(key)
     if (!current || supersedesNode(node, current)) latest.set(key, node)
@@ -167,10 +168,9 @@ function bodyStatesVisibleAt(nodes: readonly ContinuityNode[], chapter: number):
   return [...latest.values()]
 }
 
-function currentDeath(records: readonly LifeRecord[], chapter: number): LifeRecord[] {
+function currentDeath(records: readonly LifeRecord[]): LifeRecord[] {
   const ordered = [...records].sort((left, right) => left.chapter - right.chapter || left.rank - right.rank)
-  const death = ordered.slice(ordered.map(record => record.dead).lastIndexOf(false) + 1)
-  return death.length && death[0]!.chapter < chapter ? death : []
+  return ordered.slice(ordered.map(record => record.dead).lastIndexOf(false) + 1)
 }
 
 function deathBasis(death: readonly LifeRecord[], characterId: string | undefined): Parameters<typeof deathFinding>[1] {
@@ -197,12 +197,12 @@ function deadCharacterScheduled({ blueprint, projections, exempted, nodes }: Blu
     character.records.push(record)
     characters.set(identity, character)
   }
-  for (const node of bodyStatesVisibleAt(nodes, blueprint.chapterNumber)) {
+  for (const node of bodyStatesAtStartOf(nodes, blueprint.chapterNumber)) {
     add(node.subjectName, { chapter: node.effectiveChapter, rank: node.provenance.kind === 'derived' ? 0 : 2, dead: isDeathState(node.value, node.subjectName), node })
   }
   for (const fact of scheduledDeathFacts(projections, blueprint)) add(fact.subject, { chapter: fact.finding.sourceChapter, rank: 1, dead: true, fact })
   return [...characters.values()].flatMap(({ name, id, records }) => {
-    const death = currentDeath(records, blueprint.chapterNumber)
+    const death = currentDeath(records)
     if (!death.length || death.some(({ fact }) => fact && exempted.has(fact.finding.stableFactKey))) return []
     return [deathFinding(name, deathBasis(death, id))]
   })

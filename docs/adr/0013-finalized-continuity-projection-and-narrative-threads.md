@@ -51,7 +51,7 @@
 - `relationshipHints`：未校验的 JSON，形状和 BlueprintData 的同名字段一致，由规则解析。
 - `BlueprintRuleContext`：规则只产出 ConsistencyFinding，豁免在规则表外统一处理。
 - `deadCharacterScheduled`：故意收窄：只有已死的人还列在出场人物里才提醒，按时间线里最新的身体状态判（2026-12-17 起，#1346，原名 `terminalCharacterScheduled`，只看定稿事实；见 [ADR-0017](0017-source-bound-character-state-and-continuity.md)）。
-- `findBlueprintContinuityRisks`：审稿入口只传身体状态节点，不传关系节点和 pendingRelations，所以审稿只会多出死亡提醒，不会多出关系提示（2026-12-17 起，#1346）。结果冻结在审稿上下文里，恢复时要逐字段相等；冻结的提醒与升级前算法的结果相同，就沿用那份。
+- `findBlueprintContinuityRisks`：审稿入口只读、只传人物状态节点，不读关系节点，也不传 pendingRelations，所以审稿只会多出死亡提醒，不会多出关系提示（2026-12-17 起，#1346）。结果冻结在审稿上下文里，恢复时要逐字段相等；冻结的提醒与升级前算法的结果相同，就沿用那份。
 
 ## 渲染端其余口径（注释清理 #852 第 4 个 PR，src 其余）
 

@@ -50,8 +50,9 @@ function reviewPreflightFindings(db: Database.Database, projections: readonly Fi
   const exemptions = ConsistencyExemptionRepository.list(db)
   const beforeUpgrade = persisted && frozenDeathFactFindings(projections, blueprint, exemptions)
   if (beforeUpgrade && isDeepStrictEqual(persisted, beforeUpgrade)) return beforeUpgrade
-  const bodyStates = SummaryRepository.readContinuityNodesForPreflight(db).filter(node => node.aspect === 'physicalState')
-  return findBlueprintContinuityRisks(projections, blueprint, exemptions, bodyStates)
+  const names = new Map((db.prepare('SELECT character_id,name FROM characters WHERE retired=0').all() as { character_id: string; name: string }[]).map(row => [row.character_id, row.name]))
+  const states = readCharacterStateNodes(db, [...names.keys()]).map(node => ({ ...node, subjectName: names.get(node.subjectId)! }))
+  return findBlueprintContinuityRisks(projections, blueprint, exemptions, states)
     .map(({ stableFactKey, severity, sourceChapter, evidence, issue, suggestion }) => ({ stableFactKey, severity, sourceChapter, evidence,
       issue: { zhCN: issue.zhCN, enUS: issue.enUS }, suggestion: { zhCN: suggestion.zhCN, enUS: suggestion.enUS } }))
 }

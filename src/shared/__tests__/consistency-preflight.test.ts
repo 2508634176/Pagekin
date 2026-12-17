@@ -176,12 +176,25 @@ describe('定稿后已死的人物还排在出场人物里', () => {
     expect(findBlueprintContinuityRisks([], blueprint(4, ['陆昭']), [], [body('已死', 3)])).toEqual([])
   })
 
-  it('作者手写的状态从生效章起算数：当章才死的不提醒，从本章起改回活着的也不提醒', () => {
+  it('作者手写的状态从生效章开头就算数：第 3 章写死、AI 没提取到，手改已死从第 4 章起，第 4 章就提醒；从本章起改回活着的不提醒', () => {
     const author = { kind: 'author', operationId: 'op' } as const
-    expect(findBlueprintContinuityRisks([], blueprint(4), [], [body('左肩有伤', 3), body('已死', 4, author)])).toEqual([])
-    expect(findBlueprintContinuityRisks([], blueprint(5), [], [body('左肩有伤', 3), body('已死', 4, author)])).toEqual([expect.objectContaining({ sourceChapter: 4, authorSetting: true })])
+    const missed = [body('左肩有伤', 3), body('已死', 4, author)]
+    const issue = { zhCN: '温若已死，这一章仍安排其出场。', enUS: '温若 is already dead but is still cast in this chapter.', jaJP: '温若はすでに死亡していますが、この章にまだ登場します。' }
+    for (const chapter of [4, 5]) {
+      const findings = findBlueprintContinuityRisks([], blueprint(chapter), [], missed)
+      expect(findings).toEqual([expect.objectContaining({ stableFactKey: 'death:4:wen', sourceChapter: 4, authorSetting: true, issue })])
+      const exemptions = [{ stableFactKey: findings[0]!.stableFactKey, reason: '作者确认是有意安排', revoked: false, chapterNumber: chapter }]
+      expect(findBlueprintContinuityRisks([], blueprint(chapter), exemptions, missed)).toEqual([])
+    }
+    expect(findBlueprintContinuityRisks([], blueprint(3), [], missed)).toEqual([])
     expect(findBlueprintContinuityRisks([], blueprint(4), [], [body('已死', 3), body('已死', 4, author)])).toEqual([expect.objectContaining({ sourceChapter: 3 })])
     expect(findBlueprintContinuityRisks([], blueprint(4), [], [body('已死', 2), body('活着', 4, author)])).toEqual([])
+  })
+
+  it('从第 3 章定稿采纳的死亡，重写第 3 章时不提醒，第 4 章起提醒', () => {
+    const adopted = [body('已死', 3, { kind: 'adopted', operationId: 'op' })]
+    expect(findBlueprintContinuityRisks([], blueprint(3), [], adopted)).toEqual([])
+    expect(findBlueprintContinuityRisks([], blueprint(4), [], adopted)).toEqual([expect.objectContaining({ sourceChapter: 3 })])
   })
 
   it('身体状态停在更早的章时，之后定稿写明的死亡照样提醒', () => {

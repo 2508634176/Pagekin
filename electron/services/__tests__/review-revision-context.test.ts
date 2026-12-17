@@ -16,7 +16,7 @@ import { commitAuthorCharacterRoster } from '../character-roster-author'
 import { CharacterRosterRepository, refreshCharacterIdentityProjection } from '../../repositories/character-roster-repository'
 import { readCharacterContinuityNodes, readCharacterContinuityTimeline } from '../../repositories/character-continuity-repository'
 import { characterTimelinePromptLines } from '../../../src/shared/character-timeline-prompt'
-import { continuityStableFactKey, type ConsistencyFinding } from '../../../src/shared/consistency-preflight'
+import { continuityStableFactKey, findBlueprintContinuityRisks, type ConsistencyFinding } from '../../../src/shared/consistency-preflight'
 import { characterTimeline } from '../../../src/shared/character-continuity'
 import { insertContinuityBaseline } from '../../migrations/m08-continuity-foundation'
 vi.mock('../../database', () => ({ getProjectDb: vi.fn() }))
@@ -394,10 +394,21 @@ describe('审稿的死亡提醒读人物状态', () => {
   it('第 1 章后已死的人物排在第 2 章时，审稿冻结一条提醒，只含归档认得的字段', () => {
     const [finding, ...rest] = cast().capture().preflightFindings
     expect(rest).toEqual([])
-    expect(finding!.issue.zhCN).toBe('林岚第 1 章已死，这一章仍安排其出场。')
+    expect(finding!.issue.zhCN).toBe('林岚已死，这一章仍安排其出场。')
     expect(Object.keys(finding!).sort()).toEqual(['evidence', 'issue', 'severity', 'sourceChapter', 'stableFactKey', 'suggestion'])
     expect(Object.keys(finding!.issue).sort()).toEqual(['enUS', 'zhCN'])
     expect(Object.keys(finding!.suggestion).sort()).toEqual(['enUS', 'zhCN'])
+  })
+
+  it('时间线里有与蓝图相反的关系时，审稿仍只有死亡提醒', () => {
+    const f = cast()
+    f.db.prepare(`INSERT INTO character_continuity_events(event_id,subject_id,subject_name,target_id,target_name,aspect,value,effective_chapter,provenance_json,evidence_json)
+      VALUES('rel','lin','林岚','zhou','顾舟','relation','势不两立的死敌',1,?,?)`).run(JSON.stringify({ kind: 'author', operationId: '反目' }), JSON.stringify({ relationshipId: 'lin-zhou' }))
+    f.db.prepare('UPDATE blueprints SET key_events=? WHERE chapter_number=2').run('林岚和顾舟是亲密同伴')
+    const nodes = SummaryRepository.readContinuityNodesForPreflight(f.db)
+    const planned = { chapterNumber: 2, title: '', role: '', purpose: '', keyEvents: '', characters: ['林岚'], suspenseHook: '', userGuidance: '', notes: '', relationshipHints: [{ from: '林岚', to: '顾舟', relation: '亲密同伴' }] }
+    expect(findBlueprintContinuityRisks([], planned, [], nodes).map(item => item.stableFactKey)).toEqual(['death:1:lin', 'relation:rel'])
+    expect(f.capture().preflightFindings.map(item => item.stableFactKey)).toEqual(['death:1:lin'])
   })
 
   it('升级前开跑、冻结着旧文案提醒的审稿，续跑重新捕获仍与原上下文相等', () => {
