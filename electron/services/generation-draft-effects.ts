@@ -116,6 +116,10 @@ export class GenerationDraftEffects {
     const { id, version, content, contentHash } = saved.receipt
     return { kind: 'current', receipt: { success: true, id, version, content, contentHash } }
   }
+  batchModels(root: DurableGenerationRun): GenerationBatchProgress['models'] {
+    const drafting = (root.binding.sourceManifest.modelReceipt as { modelId: string }).modelId
+    return { drafting, finalization: this.runs.batchModels(root.runId).finalization ?? drafting }
+  }
   readBatch(batchId: string, projectId: string): GenerationBatchProgress {
     const snapshot = this.readBatchSnapshot(batchId, projectId)
     if (snapshot.sourceConflict) throw new Error(snapshot.sourceConflict)
@@ -170,7 +174,8 @@ export class GenerationDraftEffects {
       .map(row => this.runs.get(row.run_id)).filter(run => run.binding.sourceManifest.batchId === batchId
         && run.binding.sourceManifest.chapterNumber === nextChapterNumber && !this.readSaveState(run.runId))
     if (pending.length > 1) throw new Error('GENERATION_BATCH_PROGRESS_INVALID')
-    return { sourceConflict, progress: { ...structuredClone(intent), modelId: (root.binding.sourceManifest.modelReceipt as { modelId: string }).modelId, batchId, rootHandle: handleOf(root), completedChapters, nextChapterNumber,
+    const models = this.batchModels(root)
+    return { sourceConflict, progress: { ...structuredClone(intent), modelId: models.drafting, models, batchId, rootHandle: handleOf(root), completedChapters, nextChapterNumber,
       ...(pending[0] ? { currentChapterRunHandle: handleOf(pending[0]) } : {}),
       authorInputs: structuredClone(root.binding.sourceManifest.authorInputs as GenerationBatchProgress['authorInputs'] ?? []) } }
   }

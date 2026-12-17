@@ -1,3 +1,4 @@
+import type { GenerationBatchModelSwitch } from '../../shared/generation-owner-contract'
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
 import type { MainGenerationRunHandle } from '../generation/generation-runtime'
 import type { WorkflowDefinition } from '../../stores/workflow-store'
@@ -72,9 +73,10 @@ export async function createDraftRecoveryWorkflow(
   }
 }
 
-export async function createBatchRecoveryWorkflow(session: ProjectSessionContext, batchId: string): Promise<WorkflowDefinition> {
+export async function createBatchRecoveryWorkflow(session: ProjectSessionContext, batchId: string, switchTo?: GenerationBatchModelSwitch): Promise<WorkflowDefinition> {
   const captured = Object.freeze({ ...session })
   const locale = useLocaleStore.getState().locale
+  if (switchTo) await ipc.invokeWithProjectSession(captured, 'generation:switch-batch-model', { batchId, ...switchTo })
   const progress = await ipc.invokeWithProjectSession(captured, 'generation:read-batch', { batchId })
   if (progress.nextChapterNumber === null) throw new Error('GENERATION_BATCH_ALREADY_COMPLETED')
   return createBatchChapterWorkflow({ projectPath: captured.projectPath, projectSession: captured,

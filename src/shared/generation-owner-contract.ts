@@ -241,8 +241,21 @@ export interface BeginGenerationBatchRequest extends GenerationBatchIntent {
   promptKeys: string[]
   skillStages: WritingSkillStage[]
 }
+export type GenerationBatchStage = 'drafting' | 'finalization'
+export type GenerationBatchModelOverrides = Partial<Record<'finalization', string>>
+export interface GenerationBatchModelSwitch {
+  stage: keyof GenerationBatchModelOverrides
+  modelId: string
+}
+export interface GenerationBatchStall {
+  stage: GenerationBatchStage
+  chapterNumber: number
+  modelId: string
+  cause: 'content-blocked' | 'provider-failed' | 'auth-failed' | 'model-missing'
+}
 export interface GenerationBatchProgress extends GenerationBatchIntent {
   modelId: string
+  models: Record<GenerationBatchStage, string>
   batchId: string
   rootHandle: MainGenerationRunHandle
   completedChapters: { chapterNumber: number; draftId: number; version: number; contentHash: string;
@@ -253,6 +266,7 @@ export interface GenerationBatchProgress extends GenerationBatchIntent {
 }
 export interface GenerationBatchHistory extends GenerationBatchProgress {
   sourceCurrent: boolean
+  stalled?: GenerationBatchStall
 }
 export interface GenerationRecoveryList {
   planning: GenerationRecoveryContext[]
@@ -303,6 +317,7 @@ export interface GenerationOwnerChannels {
   'generation:list-recovery': { args: []; return: GenerationRecoveryList }
   'generation:find-blueprint-recovery': { args: []; return: GenerationRecoveryContext | null }
   'generation:set-recovery-abandoned': { args: [{ handle: MainGenerationRunHandle; abandoned: boolean }]; return: void }
+  'generation:switch-batch-model': { args: [{ batchId: string } & GenerationBatchModelSwitch]; return: void }
   'generation:confirm-batch-finalization': { args: [{ batchId: string; chapterNumber: number; finalizationId: string }]; return: GenerationBatchProgress }
   'generation:list-directory-progress': { args: []; return: DirectoryGenerationCatalog }
   'generation:compose-visible': { args: [MainGenerationRunHandle, string[], string | undefined, VisibleCompositionAlgorithm?]; return: VisibleCompositionReceipt }
