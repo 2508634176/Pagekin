@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import corpus from './fixtures/revival-states.json'
 import afterDeath from './fixtures/after-death-states.json'
+import { isAliveState } from '../character-death-state'
 import { findBlueprintContinuityRisks, type BlueprintForPreflight } from '../consistency-preflight'
 import type { ContinuityNode } from '../character-continuity'
 
@@ -23,6 +24,15 @@ describe('第 3 章已死，第 5 章身体状态写到复活', () => {
 
   it('写了被谁救活的也看不出来：名字和「未能」「以为」这类字分不开，宁可多提醒一次', () => {
     expect(stoppedReminding(corpus.saviorNamed)).toEqual([])
+  })
+
+  it('同一分句里用「并」「但」接后文的看不出来：接的是归队还是没成功，分不开', () => {
+    expect(stoppedReminding(corpus.joined)).toEqual([])
+  })
+
+  it('人物名字里带「死」，写明复活后照样不再提醒', () => {
+    expect(isAliveState('不死已复活', '不死')).toBe(true)
+    expect(isAliveState('不死已死', '不死')).toBe(false)
   })
 
   it('日文写法一律看不出死活，沿用前面的死亡', () => {

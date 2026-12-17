@@ -146,6 +146,13 @@ describe('蓝图提示词里的定稿后人物状态', () => {
         expect(textOf([bond, ended]).split(removal(6))[1]).toContain(whole)
       })
 
+      it('两人之间两条不同的关系同时解除时，两条原来的写法都写出', () => {
+        const back = relation('裴远舟', '陆昭', '仰慕', 2, author)
+        const after = textOf([bond, back, ended, { ...back, eventId: 'end-back', value: '', effectiveChapter: 6, seq: 901 }]).split(removal(6))[1]
+        expect(after).toContain(whole)
+        expect(after).toContain('- 裴远舟：与陆昭的关系（原为：仰慕）')
+      })
+
       it('甲对乙解除、乙对甲还在时，只说结束的是哪一条', () => {
         const after = textOf([bond, relation('裴远舟', '陆昭', '仰慕', 2, author), ended]).split(removal(6))[1]
         expect(after).toContain(onlyThisOne)
@@ -176,6 +183,15 @@ describe('蓝图提示词里的定稿后人物状态', () => {
         expect(text).toContain('与裴远舟的关系（作者设定，第6章起）：仇敌')
         expect(text.split(removal(6))[1]).toContain(onlyThisOne)
       })
+    })
+
+    it('一章里清掉很多项时只列一部分，大纲里写到的人物优先，并写明还有几项', () => {
+      const names = Array.from({ length: 50 }, (_, index) => `路人${String(index).padStart(2, '0')}`)
+      const nodes = names.flatMap(name => [state(name, 'physicalState', '左肩有伤', 3), state(name, 'physicalState', '', 5)])
+      const [, segment] = blueprintCharacterStates({ nodes, startChapter: 5, endChapter: 6, firstFinalizedChapter: 1, outline: '## 第6章\n路人49出城', batchChapters: 5, language: 'zh-CN' })
+      expect(segment!.removed).toHaveLength(41)
+      expect(segment!.removed![0]).toContain('路人49')
+      expect(segment!.removed!.at(-1)).toBe('（另有 10 项没有列出。）')
     })
 
     it('状态还在、只是因人数上限没列出的人，不说成没有', () => {
