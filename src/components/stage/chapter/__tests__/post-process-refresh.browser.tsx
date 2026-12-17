@@ -76,6 +76,36 @@ it('批量自动定稿停在后处理：这一批结束时重读，写出哪一�
   await expect.element(page.getByRole('button', { name: '重试失败步骤' })).toBeVisible()
 })
 
+it('几次重读乱序返回：先发的旧结果后到，界面仍是最新一次的结果', async () => {
+  onTestFinished(() => useWorkflowStore.setState({ history: [] }))
+  const api = (window as unknown as { aiNovelAPI: { invoke: (...args: unknown[]) => Promise<unknown> } }).aiNovelAPI
+  const invoke = api.invoke
+  const held: (() => void)[] = []
+  api.invoke = async (...args) => {
+    const reply = await invoke(...args)
+    if (args.some(arg => arg === 'db:post-process-get-latest-run')) await new Promise<void>(resolve => held.push(resolve))
+    return reply
+  }
+  const ended = (id: string) => act(async () => useWorkflowStore.setState({ history: [{ id, status: 'failed' } as unknown as WorkflowRun] }))
+  await render(false)
+  await vi.waitFor(() => expect(held).toHaveLength(1))
+  backend.state.postProcess = failedWith('PROJECT_SESSION_STALE')
+  await ended('先')
+  await vi.waitFor(() => expect(held).toHaveLength(2))
+
+  await act(async () => held[1]())
+  await expect.element(page.getByText(SESSION_STALE)).toBeVisible()
+  await act(async () => held[0]())
+  await act(async () => new Promise(resolve => setTimeout(resolve, 50)))
+  expect(host!.textContent).toContain(SESSION_STALE)
+})
+
+it('点「去重试」过来却没有后处理记录：请求用完即清，以后不会突然滚动', async () => {
+  await render(false)
+  await act(async () => useStageStore.setState({ postProcessRequest: { session: SESSION, chapterNumber: 3 } }))
+  await vi.waitFor(() => expect(useStageStore.getState().postProcessRequest).toBeNull())
+})
+
 it('从提示点「去重试」过来：滚到这一章的定稿后处理区；别的章的请求不理会', async () => {
   backend.state.postProcess = failedWith('FINALIZATION_GENERATION_CONTENT_FILTERED')
   const scroller = document.createElement('div')
