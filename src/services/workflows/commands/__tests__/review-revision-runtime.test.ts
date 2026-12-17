@@ -755,6 +755,36 @@ describe('review/revision consumers using the main contract (synthetic transport
     expect(f.writes()).toBe(1)
   })
 
+  const followUpReply = JSON.stringify({ previous: [{ id: 1, status: 'fixed', quote: '', removed: true, description: '删掉了。' }], checks: [{ change: 1, facts: '删了一句', against: '', ok: true }], items: [], summary: '好了。' })
+  const runFollowUp = (f: ReturnType<typeof setup>) => {
+    const selected = { draftPath: 'ai-novel://draft/1', draftContent: source.content, chapterNumber: 1,
+      sourceDraft: { id: 1, chapterNumber: 1, version: 1, status: 'draft' as const, contentRevision: 1 } }
+    f.fixture.selected = selected
+    return new ReviewChapterCommand({ ...selected, followUpCycleId: 'cycle-1' }, f.dependencies).execute(f.args)
+  }
+  it.each(['zh-CN', 'en-US'] as const)('复查：提示词带逐条意见和改动，不带整章目标核对；另开根（%s）', async language => {
+    const project = useProjectStore.getState().currentProject!
+    useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, writingLanguage: language } } })
+    const f = setup([{ content: followUpReply, finishReason: 'stop' }])
+    f.args.context.writingLanguage = language
+    const saved = JSON.parse(await runFollowUp(f))
+    expect(saved).toMatchObject({ followUp: { cycleId: 'cycle-1', changes: 1 }, items: [{ verdict: 'fixed', severity: 'pass' }, {}] })
+    expect(f.fixture.selections[0]).not.toHaveProperty('parentRootActionId')
+    const prompt = f.provider.mock.calls[0]![0].find(message => message.role === 'user')!.content, zh = language === 'zh-CN'
+    for (const part of zh ? ['【待审章节到此结束】', '【上一轮意见】', '门闩仍然敞开', '改动1\n原文：被删掉的一段。\n现在：（已删除）']
+      : ['[End of the chapter under review]', '[Previous notes]', '门闩仍然敞开', 'Change 1\nBefore: 被删掉的一段。\nNow: (deleted)']) expect(prompt).toContain(part)
+    expect(prompt).not.toContain(zh ? '【本章目标逐项核对｜软件冻结清单】' : '[Current chapter goal checklist | software-frozen]')
+  })
+  it('复查：第一次回包不合格，重来一次并说明复查的格式；两次都不行就不保存', async () => {
+    const f = setup([{ content: review, finishReason: 'stop' }, { content: followUpReply, finishReason: 'stop' }])
+    expect(JSON.parse(await runFollowUp(f))).toMatchObject({ followUp: { cycleId: 'cycle-1' } })
+    expect(f.fixture.recovery!.attemptedPurposes).toEqual(['review-chapter', 'review-chapter-rebuild'])
+    expect(JSON.stringify(f.provider.mock.calls[1]?.[0])).toContain('根字段为 previous、checks、items、summary')
+    const failed = setup([{ content: review, finishReason: 'stop' }, { content: review, finishReason: 'stop' }])
+    await expect(runFollowUp(failed)).rejects.toThrow('都不能用，没有保存')
+    expect(failed.writes()).toBe(0)
+  })
+
   it('persists malformed one-time recheck output as unknown without a replacement model call', async () => {
     const historySentinel = 'RECHECK_FROZEN_PREDECESSOR_EVIDENCE'
     const f = setup([{ content: 'not-json', finishReason: 'stop' }], [{

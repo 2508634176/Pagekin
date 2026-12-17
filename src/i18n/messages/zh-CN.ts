@@ -194,6 +194,7 @@ export const zhCN = {
   'error.generationDraftNotCurrent': '没有保存。这一稿已定稿，或有更新的稿。请打开当前稿。',
   'error.generationReviewLineageUnproven': '这份审稿不能直接用来修稿，请重新审稿。',
   'error.generationReviewRestoredHistory': '这份审稿是恢复备份前做的，修稿前请重新审稿。',
+  'error.generationReviewFollowUpUnchanged': '合并没有改动正文，没有复查。',
   'error.generationReviewSourceDeleted': '这一章在回收站里。恢复它，就能再看这次记录。',
   'error.generationDraftDependencyStale': '正文没有保存，前文改过了。请先定稿或重写前一章。',
   'error.generationDraftDependencyInvalid': '正文没有保存，前文记录有问题。请重写这一章，不行请反馈。',

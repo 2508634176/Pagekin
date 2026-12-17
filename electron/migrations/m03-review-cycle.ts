@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import type Database from 'better-sqlite3'
-import { buildReviewGenerationReport, readReviewReportRule } from '../../src/shared/review-generation-report'
+import { buildFrozenReviewReport, isReviewFollowUp } from '../../src/shared/review-follow-up'
+import { readReviewReportRule } from '../../src/shared/review-generation-report'
 import { buildReviewCycleRecheckReport, classifyFindingEvidenceChange, isReviewCycleRecheckVersion,
   recheckAuthorVerifiesResolved, unshownMustShowRecheckFindings,
   type ReviewCycleRecheckContext, type ReviewCycleRecheckFinding } from '../../src/shared/review-cycle'
@@ -202,6 +203,8 @@ function proveEffect(db: Database.Database, row: AttemptRow, expected: {
     || !['zh-CN', 'en-US'].includes(String(context.uiLocale)) || !Array.isArray(context.authorInputs)
     || !versionedProofFieldsOk(context)
     || !context.frozenGoals || !Array.isArray(context.preflightFindings)
+    || context.followUp !== undefined && (expected.kind !== 'review' || recheck !== undefined || rule.reportVersion !== 3
+      || rule.previousChapterItems !== undefined || !isReviewFollowUp(context.followUp))
     || (expected.kind === 'review' && (confirmation !== undefined
       || !validRecheckVersionPair || !isDeepStrictEqual(recheck, frozenRecheck)))
     || (expected.kind === 'revision' && (!expected.confirmation || !confirmation
@@ -239,10 +242,7 @@ function proveEffect(db: Database.Database, row: AttemptRow, expected: {
       ? (() => { const report = buildReviewCycleRecheckReport(artifact.text as string, frozen.source.content, expected.recheck!, frozen.uiLocale,
         rule.reportVersion ?? 1)
         return { summary: report.summary, items: report.items } })()
-      : buildReviewGenerationReport({ content: artifact.text as string,
-        sourceContent: frozen.source.content, frozenGoals: frozen.frozenGoals, writingLanguage: frozen.writingLanguage,
-        uiLocale: frozen.uiLocale, preflightFindings: frozen.preflightFindings, reportVersion: rule.reportVersion ?? 1,
-        previousChapterItems: rule.previousChapterItems }), null, 2)
+      : buildFrozenReviewReport(frozen, artifact.text as string, rule), null, 2)
     if (hash(rebuilt) !== expected.contentHash) return false
   }
   if (expected.kind === 'revision') {

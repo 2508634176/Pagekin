@@ -91,16 +91,19 @@ function isReviewResult(value: unknown): value is ReviewResult {
     ))
 }
 
-export function parseReviewGenerationResult(content: string, reportVersion: ReviewReportVersion = CURRENT_REVIEW_REPORT_VERSION): ReviewResult {
-  if (![1, 2, 3].includes(reportVersion)) throw new Error('invalid review contract')
+export function parseReviewJson(content: string): unknown {
   const trimmed = stripDraftThinkingTags(content)
   const fenced = /^```(?:json)?[ \t]*\r?\n([\s\S]*?)\r?\n```$/iu.exec(trimmed)
-  let parsed: unknown
   try {
-    parsed = JSON.parse(fenced?.[1]?.trim() ?? trimmed)
+    return JSON.parse(fenced?.[1]?.trim() ?? trimmed)
   } catch {
-    parsed = JSON.parse(extractSingleCompleteJsonObject(trimmed, true))
+    return JSON.parse(extractSingleCompleteJsonObject(trimmed, true))
   }
+}
+
+export function parseReviewGenerationResult(content: string, reportVersion: ReviewReportVersion = CURRENT_REVIEW_REPORT_VERSION): ReviewResult {
+  if (![1, 2, 3].includes(reportVersion)) throw new Error('invalid review contract')
+  const parsed = parseReviewJson(content)
   if (!isReviewShape(parsed)) throw new Error('invalid review contract')
   const bounded: ReviewResult = {
     ...(parsed.goalReviews === undefined ? {} : { goalReviews: parsed.goalReviews }),

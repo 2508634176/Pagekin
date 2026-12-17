@@ -54,7 +54,7 @@ export function chapterThreadGoalPlanId(id: string): number | null {
 const AVOID_GOAL_ID = /^ch\d+:avoid:\d+$/u
 const AVOID_LABEL = { zhCN: '本章不要写：', enUS: 'Keep out of this chapter: ' }
 const AVOID_WRITTEN_LABEL = { zhCN: '写了不该写的：', enUS: 'Wrote what should stay out: ' }
-function isChapterAvoidGoalId(id: string): boolean { return AVOID_GOAL_ID.test(id) }
+export function isChapterAvoidGoalId(id: string): boolean { return AVOID_GOAL_ID.test(id) }
 
 export function chapterGoalEvidenceFits(id: string, status: unknown, evidenceCount: number): boolean {
   if (!isChapterAvoidGoalId(id)) return status === 'unknown' || evidenceCount > 0
@@ -113,7 +113,7 @@ export function withFrozenThreadCoverage(goals: FrozenChapterGoals, frozen: Froz
     ? Object.freeze({ ...goals, coverage: frozen.coverage }) : goals
 }
 
-function threadOutcomeLabel(outcome: ChapterThreadOutcome, language: WritingLanguage): string {
+export function threadOutcomeLabel(outcome: ChapterThreadOutcome, language: WritingLanguage): string {
   return {
     resolved: writingLanguageText(language, '结论：已回收。', 'Outcome: resolved. '),
     advanced: writingLanguageText(language, '结论：有推进，未收束。', 'Outcome: advanced, not resolved. '),
@@ -180,6 +180,11 @@ function record(value: unknown): Record<string, unknown> | null {
 }
 function nonempty(value: unknown): value is string { return typeof value === 'string' && Boolean(value.trim()) }
 
+export function unjudgedChapterGoal(goal: Readonly<{ id: string; text: string }>, language: WritingLanguage): ChapterGoalReviewItem {
+  return { id: goal.id, text: goal.text, status: 'unknown', description: writingLanguageText(language,
+    '该目标缺少有效的逐项判断或正文证据，请人工核实。', 'This goal lacks a valid judgment or draft evidence; verify it manually.'), evidence: [] }
+}
+
 export function normalizeChapterGoalReview(
   raw: unknown, goals: FrozenChapterGoals, draft: string, language: WritingLanguage, matching: QuoteMatching = 'lenient',
 ): ChapterGoalReview {
@@ -214,8 +219,7 @@ export function normalizeChapterGoalReview(
       if (mustStayUnquoted ? quoted.length > 0 : !chapterGoalEvidenceFits(goal.id, status, evidence.length)) valid = false
     }
     if (!(lenient ? judged : valid) && !threadGoal) invalidCoverage = true
-    if (!valid) return { ...goal, status: 'unknown', description: writingLanguageText(language,
-      '该目标缺少有效的逐项判断或正文证据，请人工核实。', 'This goal lacks a valid judgment or draft evidence; verify it manually.'), evidence: [] }
+    if (!valid) return unjudgedChapterGoal(goal, language)
     return {
       ...goal, status: status!,
       description: `${outcome ? threadOutcomeLabel(outcome, language) : ''}${candidate!.description as string}`,
@@ -254,6 +258,13 @@ export function parseChapterGoalReview(value: unknown): ChapterGoalReview | null
   return parsed as unknown as ChapterGoalReview
 }
 
+const COVERAGE_NOTES = {
+  not_configured: { zhCN: '本章未配置可核对的关键事件，未完成目标验收。', enUS: 'No chapter key events are configured; goal acceptance was not performed.' },
+  unknown: { zhCN: '本章目标来源或逐项核对不完整，请人工核实。', enUS: 'Chapter goal sources or checklist coverage are incomplete; verify manually.' },
+}
+export const isChapterGoalCoverageNote = (description: string): boolean =>
+  Object.values(COVERAGE_NOTES).some(note => note.zhCN === description || note.enUS === description)
+
 export function chapterGoalReviewItems(review: ChapterGoalReview, language: WritingLanguage): Array<Record<string, unknown>> {
   const category = writingLanguageText(language, '本章目标', 'Chapter goal')
   const avoidLabel = writingLanguageText(language, AVOID_LABEL.zhCN, AVOID_LABEL.enUS)
@@ -271,9 +282,7 @@ export function chapterGoalReviewItems(review: ChapterGoalReview, language: Writ
   })
   if (review.coverage !== 'complete') items.push({
     category, severity: 'unknown',
-    description: review.coverage === 'not_configured'
-      ? writingLanguageText(language, '本章未配置可核对的关键事件，未完成目标验收。', 'No chapter key events are configured; goal acceptance was not performed.')
-      : writingLanguageText(language, '本章目标来源或逐项核对不完整，请人工核实。', 'Chapter goal sources or checklist coverage are incomplete; verify manually.'),
+    description: writingLanguageText(language, COVERAGE_NOTES[review.coverage].zhCN, COVERAGE_NOTES[review.coverage].enUS),
   })
   return items
 }
