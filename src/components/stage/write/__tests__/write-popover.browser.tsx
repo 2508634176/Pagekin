@@ -100,6 +100,7 @@ const UNDECIDED_RELATION = {
 let pendingRelations: unknown[] = []
 let workingDraftChapters: number[] = []
 let draftListFails = false
+let preflightNodesFail = false
 const COMPANION_HINTS = { 5: [{ from: '林舟', to: '老周', relation: '亲密同伴' }] }
 
 const BLUEPRINT: ChapterBlueprint = {
@@ -150,7 +151,10 @@ function installIpc() {
     if (channel === 'db:blueprint-get-all') return [BLUEPRINT]
     if (channel === 'db:blueprint-get') return persistedBlueprint
     if (channel === 'db:blueprint-relationship-hints') return committedHints
-    if (channel === 'db:character-continuity-preflight-nodes') return [BROKEN_WITH_KEEPER]
+    if (channel === 'db:character-continuity-preflight-nodes') {
+      if (preflightNodesFail) throw new Error('读不出来')
+      return [BROKEN_WITH_KEEPER]
+    }
     if (channel === 'finalized-character:list-relation-candidates') return pendingRelations
     if (channel === 'db:character-get-all') return [{ id: 1 }]
     if (channel === 'db:draft-get-finalized') return { chapterNumber: Number(args[0]) }
@@ -237,6 +241,7 @@ beforeEach(async () => {
   pendingRelations = []
   workingDraftChapters = []
   draftListFails = false
+  preflightNodesFail = false
   useProjectStore.setState({ currentProject: project() })
   setActiveProjectSessionContext(SESSION)
   useLLMStore.setState({ models: [model('glm'), model('grok')], defaultModelId: 'grok', loaded: true })
@@ -720,6 +725,30 @@ describe('写作此章弹层', () => {
     await act(async () => popover.getByRole('button', { name: '仅本次忽略' }).click())
     await vi.waitFor(() => expect(startWorkflow).toHaveBeenCalledOnce())
     expect(exemptions).toEqual([])
+  })
+
+  it('有提醒、人物状态却没读到：弹层里写明这次没查完', async () => {
+    continuityProjections = DEAD_KEEPER
+    preflightNodesFail = true
+    await render(<WriteChapterPopover chapterNumber={5} blueprint={blueprintWritePrefill(BLUEPRINT)} label="写第 5 章" />)
+    await act(async () => page.getByRole('button', { name: '写第 5 章' }).click())
+    const region = page.getByRole('dialog', { name: '本次写作选项' }).getByRole('region', { name: '一致性预检' })
+    await expect.element(region.getByText(/一致性预检 · 1 条线索提醒/)).toBeVisible()
+    await expect.element(region.getByText('人物状态没读到，这次没查完。')).toBeVisible()
+    expect(startWorkflow).not.toHaveBeenCalled()
+  })
+
+  it('批量创作有提醒、人物状态却没读到：对话框里写明没查完，日志不说会继续写', async () => {
+    continuityProjections = DEAD_KEEPER
+    preflightNodesFail = true
+    const addLog = vi.fn()
+    useWorkflowStore.setState({ addLog })
+    await render(<BatchWriteDialog isOpen startChapterNumber={5} onClose={vi.fn()} />)
+    const dialog = page.getByRole('dialog', { name: '批量创作' })
+    await act(async () => dialog.getByRole('button', { name: '开始写 1 章' }).click())
+    await expect.element(dialog.getByText('人物状态没读到，这次没查完。')).toBeVisible()
+    expect(startWorkflow).not.toHaveBeenCalled()
+    expect(addLog).not.toHaveBeenCalled()
   })
 
   it('一键确认有意安排后重检并开始写，只豁免这一章；已保存的安排可以在弹层里撤销', async () => {

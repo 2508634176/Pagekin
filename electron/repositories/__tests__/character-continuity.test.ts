@@ -15,6 +15,7 @@ import { currentCharacterProjection, currentDerivedCharacterFields } from '../..
 import { commitAuthorCharacterRoster } from '../../services/character-roster-author'
 import { characterTimeline, latestNodesBefore } from '../../../src/shared/character-continuity'
 import { blueprintCharacterStates, blueprintCharacterStatesFor } from '../../../src/shared/blueprint-character-states'
+import { characterTimelinePromptLines } from '../../../src/shared/character-timeline-prompt'
 import { findBlueprintContinuityRisks } from '../../../src/shared/consistency-preflight'
 import { CHARACTER_STATE_TEXT_FIELDS, type CharacterRosterEntry, type CharacterRosterCharacterState } from '../../../src/shared/character-roster'
 import { parseFinalizedCharacterStateResponse } from '../../../src/shared/finalized-continuity'
@@ -187,11 +188,12 @@ describe('角色状态写入追加时间线节点', () => {
         outline: '', batchChapters: 5, language: 'zh-CN' }), [chapter], 'zh-CN')
       const remindsAt = (chapterNumber: number) => findBlueprintContinuityRisks([], { chapterNumber, title: '', role: '', purpose: '', keyEvents: '', characters: ['林岚'],
         suspenseHook: '', userGuidance: '', notes: '' }, [], nodes).length > 0
-      return { f, promptAt, remindsAt }
+      const writeAt = (chapter: number) => JSON.stringify(characterTimelinePromptLines({ nodes, chapter, characterIds: [f.lin], currentNames: new Map(), language: 'zh-CN' }))
+      return { f, promptAt, remindsAt, writeAt }
     }
 
     it('来自第 3 章、因作者写过第 5 章而存到第 5 章：重写第 5 章时用它，不退回作者的旧值', () => {
-      const { f, promptAt, remindsAt } = setup(3, 5)
+      const { f, promptAt, remindsAt, writeAt } = setup(3, 5)
       expect(stateEvents(f).map(event => [event.value, event.effective_chapter])).toEqual([['左臂擦伤', 5], ['已死', 5]])
       expect(promptAt(5)).toContain('章起）：已死')
       expect(promptAt(5)).not.toContain('左臂擦伤')
@@ -200,15 +202,19 @@ describe('角色状态写入追加时间线节点', () => {
       expect(remindsAt(4)).toBe(true)
       expect(promptAt(3)).toBe('')
       expect(remindsAt(3)).toBe(false)
+      expect(writeAt(4)).toContain('已死')
+      expect(writeAt(3)).not.toContain('已死')
     })
 
     it('来自第 5 章：重写第 5 章时还没发生，第 6 章起才用', () => {
-      const { promptAt, remindsAt } = setup(5, 1)
+      const { promptAt, remindsAt, writeAt } = setup(5, 1)
       expect(promptAt(5)).toContain('左臂擦伤')
       expect(promptAt(5)).not.toContain('章起）：已死')
       expect(remindsAt(5)).toBe(false)
       expect(promptAt(6)).toContain('章起）：已死')
       expect(remindsAt(6)).toBe(true)
+      expect(writeAt(5)).not.toContain('已死')
+      expect(writeAt(6)).toContain('已死')
     })
   })
 })

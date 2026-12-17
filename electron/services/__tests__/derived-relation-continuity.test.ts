@@ -594,8 +594,12 @@ describe('定稿后自动记录人物关系变化', () => {
     expect(promptAt(8)).not.toContain('决裂')
     expect(reversalAt(8, '同盟')).toBe(false)
     expect(promptAt(9)).toContain('决裂')
-    expect(promptAt(9)).not.toContain('同盟')
+    expect(promptAt(9)).toContain('「同盟」这一条')
     expect(reversalAt(9, '同盟')).toBe(true)
+    const writeAt = (chapter: number) => JSON.stringify(characterTimelinePromptLines({ nodes, chapter, characterIds: [LIN], currentNames: new Map(), language: 'zh-CN' }))
+    expect(writeAt(8)).toContain('同盟')
+    expect(writeAt(8)).not.toContain('决裂')
+    expect(writeAt(9)).toContain('决裂')
   })
 
   it('保留原设定后不再出现，重跑同一份定稿也不再提示', () => {
