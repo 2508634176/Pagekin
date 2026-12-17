@@ -1,0 +1,31 @@
+import { describe, expect, it } from 'vitest'
+import corpus from './fixtures/revival-states.json'
+import afterDeath from './fixtures/after-death-states.json'
+import { findBlueprintContinuityRisks, type BlueprintForPreflight } from '../consistency-preflight'
+import type { ContinuityNode } from '../character-continuity'
+
+const blueprint: BlueprintForPreflight = { chapterNumber: 8, title: '', role: '', purpose: '', keyEvents: '', characters: ['温若'], suspenseHook: '', userGuidance: '', notes: '' }
+const body = (value: string, effectiveChapter: number): ContinuityNode => ({ eventId: `e${effectiveChapter}`, subjectId: 'wen', subjectName: '温若', aspect: 'physicalState', value, effectiveChapter,
+  provenance: { kind: 'derived', source: { draftId: effectiveChapter, finalizationId: `f${effectiveChapter}`, chapterNumber: effectiveChapter, contentHash: 'a'.repeat(64) } }, draftId: null, seq: effectiveChapter, quote: null })
+const stillReminds = (after: string) => findBlueprintContinuityRisks([], blueprint, [], [body('已死', 3), body(after, 5)]).length > 0
+const keptReminding = (values: readonly string[]) => values.filter(stillReminds)
+const stoppedReminding = (values: readonly string[]) => values.filter(value => !stillReminds(value))
+
+describe('第 3 章已死，第 5 章身体状态写到复活', () => {
+  it('写明已经活过来的，不再提醒', () => {
+    expect(keptReminding([...corpus.alive.zh, ...corpus.alive.en])).toEqual([])
+    expect(keptReminding(afterDeath.flatMap(({ revived, after }) => revived && after ? [after] : []))).toEqual([])
+  })
+
+  it.each(['denied', 'guessed', 'wished'] as const)('没说成的复活（%s）仍提醒', tone => {
+    expect(stoppedReminding([...corpus.unrealized.zh[tone], ...corpus.unrealized.en[tone], ...corpus.japanese[tone]])).toEqual([])
+  })
+
+  it('日文写法一律看不出死活，沿用前面的死亡', () => {
+    expect(stoppedReminding(corpus.japanese.realized)).toEqual([])
+  })
+
+  it('别人活过来不算本人活着', () => {
+    expect(stoppedReminding(['裴远舟已复活', '得知裴远舟还活着'])).toEqual([])
+  })
+})
