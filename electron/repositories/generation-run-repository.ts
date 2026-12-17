@@ -773,7 +773,6 @@ export class GenerationRunRepository {
         return this.bindingAt(runId, '$."$batchChapterSuperseded"')?.type != null;
     }
     supersedeBatchChapterWithinTransaction(runId: string): void {
-        if (!this.db().inTransaction) fail('GENERATION_BATCH_TRANSACTION_REQUIRED');
         const { rootActionId } = this.get(runId), { policy, attempts, activeElapsedMs } = this.budget(rootActionId);
         if (this.readVisibleComposition(runId)) fail('GENERATION_BATCH_RECOVERY_REQUIRED');
         if (rootBudgetExhausted(policy, attempts, activeElapsedMs)) fail('ROOT_BUDGET_EXHAUSTED');
