@@ -806,6 +806,8 @@
 
 .stage-ch-issue-actions {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: var(--s-1);
   margin-top: 6px;

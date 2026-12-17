@@ -820,7 +820,7 @@ const spineRow = () => page.getByRole('list', { name: '章节' }).getByRole('but
 describe('合并后的复查结果（#1351）', () => {
   const NOW = '最后一班列车晚点了十七分钟，广播里的道歉一遍遍落进空站台。'
   const item = (fields: Record<string, unknown>) => ({ category: '前后矛盾', severity: 'error', description: '封关日期不对。', ...fields })
-  const report = (items: Record<string, unknown>[]) => JSON.stringify({ summary: '上次勾选的已核对。', items, followUp: { cycleId: 'cycle-9', changes: 2 } })
+  const report = (items: Record<string, unknown>[]) => JSON.stringify({ summary: '上次勾选的已核对。', items: items.map((entry, index) => ({ findingId: `finding-${index}`, ...entry })), followUp: { cycleId: 'cycle-9', changes: 2 } })
   const MIXED = report([
     item({ quote: '他想起旧报纸上说过，这座车站在三十年前就该拆了。', follows: { item: 0, severity: 'error' }, verdict: 'open' }),
     item({ category: '节奏', severity: 'unknown', description: '晚点与道歉两句信息重叠。', follows: { item: 1, severity: 'warning' }, verdict: 'unsure' }),
@@ -928,6 +928,11 @@ describe('合并后的复查结果（#1351）', () => {
     const line = document.querySelector('.stage-ch-hint')!.getBoundingClientRect()
     const button = document.querySelector('.stage-ch-actions .pi-btn--primary')!.getBoundingClientRect()
     expect({ width: window.innerWidth, oneLine: line.height < 24, belowOrBeside: line.top >= button.top }).toEqual({ width: 1280, oneLine: true, belowOrBeside: true })
+    const clipped = [...document.querySelectorAll('.stage-ch-issue')].flatMap(card => {
+      const box = card.getBoundingClientRect()
+      return [...card.querySelectorAll('.stage-ch-issue-actions button')].filter(action => action.getBoundingClientRect().right > box.right + 0.5).map(action => action.textContent)
+    })
+    expect(clipped).toEqual([])
   })
 })
 
