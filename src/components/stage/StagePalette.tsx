@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type KeyboardEvent } from 'react'
+import { useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { ArrowUpDown, CornerDownLeft, Search } from 'lucide-react'
 import { useLocaleStore } from '../../stores/locale-store'
@@ -14,7 +14,7 @@ interface StagePaletteProps {
   onClose: () => void
 }
 
-function PaletteBody({ mode, items, onClose }: { mode: PaletteMode; items: readonly PaletteItem[]; onClose: () => void }) {
+function PaletteBody({ mode, items, onChoose }: { mode: PaletteMode; items: readonly PaletteItem[]; onChoose: (item: PaletteItem) => void }) {
   const text = useLocaleStore(s => s.text)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
@@ -22,12 +22,6 @@ function PaletteBody({ mode, items, onClose }: { mode: PaletteMode; items: reado
   const results = useMemo(() => filterPalette(items, query, mode), [items, query, mode])
   const optionId = (index: number) => `${listId}-option-${index}`
   const current = Math.min(active, Math.max(0, results.length - 1))
-
-  const choose = (item: PaletteItem | undefined) => {
-    if (!item) return
-    onClose()
-    item.run()
-  }
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (isComposing({ isComposing: event.nativeEvent.isComposing, keyCode: event.keyCode })) return
@@ -43,7 +37,7 @@ function PaletteBody({ mode, items, onClose }: { mode: PaletteMode; items: reado
       document.getElementById(optionId(next))?.scrollIntoView({ block: 'nearest' })
     } else if (event.key === 'Enter') {
       event.preventDefault()
-      choose(results[current])
+      if (results[current]) onChoose(results[current])
     }
   }
 
@@ -92,7 +86,7 @@ function PaletteBody({ mode, items, onClose }: { mode: PaletteMode; items: reado
                     aria-selected={position === current}
                     className="stage-palette-option"
                     onPointerMove={() => setActive(position)}
-                    onClick={() => choose(item)}
+                    onClick={() => onChoose(item)}
                   >
                     <span className="stage-palette-no" aria-hidden={item.chapter === undefined}>{item.chapter ?? ''}</span>
                     <span className="stage-palette-label">{item.label}</span>
@@ -115,15 +109,28 @@ function PaletteBody({ mode, items, onClose }: { mode: PaletteMode; items: reado
 
 export default function StagePalette({ mode, items, container, onClose }: StagePaletteProps) {
   const text = useLocaleStore(s => s.text)
+  const runAfterClose = useRef<(() => void) | null>(null)
+  const choose = (item: PaletteItem) => {
+    if (item.takesFocus) runAfterClose.current = item.run
+    onClose()
+    if (!item.takesFocus) item.run()
+  }
+  const onCloseAutoFocus = (event: Event) => {
+    const run = runAfterClose.current
+    if (!run) return
+    runAfterClose.current = null
+    event.preventDefault()
+    run()
+  }
   return (
     <DialogPrimitive.Root open={mode !== null} onOpenChange={open => { if (!open) onClose() }}>
       <DialogPrimitive.Portal container={container}>
         <DialogPrimitive.Overlay className="stage-palette-scrim" />
-        <DialogPrimitive.Content className="stage-palette" aria-describedby={undefined} onPointerDownOutside={keepToastStackClickable}>
+        <DialogPrimitive.Content className="stage-palette" aria-describedby={undefined} onPointerDownOutside={keepToastStackClickable} onCloseAutoFocus={onCloseAutoFocus}>
           <DialogPrimitive.Title className="stage-visually-hidden">
             {mode === 'chapters' ? text('查找章节', 'Find a chapter', '章を検索') : text('搜索与跳转', 'Search and jump', '検索と移動')}
           </DialogPrimitive.Title>
-          {mode && <PaletteBody key={mode} mode={mode} items={items} onClose={onClose} />}
+          {mode && <PaletteBody key={mode} mode={mode} items={items} onChoose={choose} />}
         </DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     </DialogPrimitive.Root>

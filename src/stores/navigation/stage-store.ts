@@ -27,6 +27,7 @@ interface StageState {
   postProcessRequest: { session: ProjectSessionContext; chapterNumber: number } | null
   selectionRequest: { session: ProjectSessionContext; filePath: string; handle: MainGenerationRunHandle; nonce: number } | null
   coveredProseFile: string | null
+  proseFind: { replace: boolean; open: () => void } | null
   chapterFacts: { session: ProjectSessionContext; byDraft: Readonly<Record<number, ChapterFacts>> } | null
   spineFacts: ProjectSessionContext | null
   mergeChoices: Readonly<Record<string, MergeChoices>>
@@ -48,6 +49,7 @@ export const useStageStore = create<StageState>()(() => ({
   postProcessRequest: null,
   selectionRequest: null,
   coveredProseFile: null,
+  proseFind: null,
   chapterFacts: null,
   spineFacts: null,
   mergeChoices: {},
