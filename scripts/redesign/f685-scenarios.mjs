@@ -90,7 +90,7 @@ export const F685_SCENARIOS = {
     await page.waitForFunction(() => {
       const rows = [...document.querySelectorAll('[aria-label="定稿后处理"] li')]
       return rows.length > 0 && rows.every(row => ['success', 'failed', 'retired'].includes(row.dataset.state))
-        && !document.querySelector('.stage-capsule:not([data-tone="ok"])')
+        && !document.querySelector('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')
     }, null, { timeout: 90_000 })
     for (const deadline = Date.now() + 10_000; (await recorded(app)).length === 0 && Date.now() < deadline;) await page.waitForTimeout(100)
     const notices = await recorded(app)

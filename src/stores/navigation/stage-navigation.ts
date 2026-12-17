@@ -54,7 +54,7 @@ export function openChapterPlan(chapterNumber: number, title: string, session: P
   })
 }
 
-export async function openChapter(chapterNumber: number, stillIntended: () => boolean = () => true): Promise<boolean> {
+export async function openChapter(chapterNumber: number, stillIntended: () => boolean = () => true, version: 'current' | 'finalized' = 'current'): Promise<boolean> {
   const request = ++openChapterRequest
   const session = currentSession()
   if (!session) return false
@@ -70,7 +70,7 @@ export async function openChapter(chapterNumber: number, stillIntended: () => bo
       drafts: { [chapterNumber]: drafts },
       runningChapters: new Set(),
     })
-    const draft = row?.draft
+    const draft = version === 'finalized' && drafts.find(candidate => candidate.status === 'finalized') || row?.draft
     if (!draft) {
       openChapterPlan(chapterNumber, row?.title ?? '', session)
       return true
@@ -94,9 +94,10 @@ export async function openChapter(chapterNumber: number, stillIntended: () => bo
 
 useProjectStore.subscribe(({ currentProject }, previous) => {
   const session = projectSessionContextFromProject(currentProject)
-  const { writeRequest, chapterRequest, selectionRequest, sheet } = useStageStore.getState()
+  const { writeRequest, chapterRequest, postProcessRequest, selectionRequest, sheet } = useStageStore.getState()
   if (writeRequest && !sameProjectSessionContext(writeRequest.session, session)) useStageStore.setState({ writeRequest: null })
   if (chapterRequest && !sameProjectSessionContext(chapterRequest.session, session)) useStageStore.setState({ chapterRequest: null })
+  if (postProcessRequest && !sameProjectSessionContext(postProcessRequest.session, session)) useStageStore.setState({ postProcessRequest: null })
   if (selectionRequest && !sameProjectSessionContext(selectionRequest.session, session)) useStageStore.setState({ selectionRequest: null })
   if (sheet?.kind === 'review' && !sameProjectSessionContext(projectSessionContextFromProject(previous.currentProject), session)) useStageStore.setState({ sheet: null })
 })
@@ -168,7 +169,11 @@ function arrive(intent: Exclude<NavigationIntent, { kind: 'settings' }>): void {
     case 'run':
       useStageStore.setState({ sheet: { kind: 'run', tab: intent.facet === 'log' || intent.facet === 'models' ? 'diagnostics' : 'active', runId: intent.runId } })
       return
-    case 'chapter':
-      void openChapter(intent.chapterNumber)
+    case 'chapter': {
+      const session = currentSession()
+      if (intent.postProcess && session) useStageStore.setState({ sheet: null, postProcessRequest: { session, chapterNumber: intent.chapterNumber } })
+      else useStageStore.setState({ postProcessRequest: null })
+      void openChapter(intent.chapterNumber, undefined, intent.postProcess ? 'finalized' : 'current')
+    }
   }
 }

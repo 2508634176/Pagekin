@@ -12,7 +12,7 @@ export type NavigationIntent =
   | { kind: 'resource'; page: ResourcePage }
   | { kind: 'run'; facet: RunPaneFacet; runId?: string }
   | { kind: 'settings'; section: SettingsSection; addModel?: boolean }
-  | { kind: 'chapter'; chapterNumber: number; write?: ChapterWritePrefill }
+  | { kind: 'chapter'; chapterNumber: number; write?: ChapterWritePrefill; postProcess?: true }
 
 export function navigate(intent: NavigationIntent): void {
   stageNavigate(intent)

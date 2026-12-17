@@ -34,7 +34,7 @@ const settled = page => page.waitForFunction(() => {
   const rows = [...document.querySelectorAll('[aria-label="定稿后处理"] li')]
   return rows.some(row => row.querySelector('b')?.textContent === '角色状态更新')
     && rows.every(row => row.dataset.state === 'success' || row.dataset.state === 'failed')
-    && !document.querySelector('.stage-capsule:not([data-tone="ok"])')
+    && !document.querySelector('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')
 }, null, { timeout: 90_000 })
 
 const watchCastStep = page => page.evaluate(() => {

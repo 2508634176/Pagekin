@@ -79,6 +79,16 @@ describe('在新外壳里打开一章', () => {
     expect(useEditorStore.getState().tabs.map(tab => tab.type)).toEqual([type])
   })
 
+  it('定稿后又重开修改的章：「去重试」打开仍生效的定稿版，普通打开仍是正在改的稿子', async () => {
+    installDrafts({})
+    const version = (id: number, number: number, status: string, createdAt: string) => ({ id, chapterNumber: 4, version: number, status, wordCount: 100, createdAt, finalizedAt: null, source: 'write' })
+    useDraftStore.setState({ draftsByChapter: { 4: [version(41, 1, 'finalized', '2026-10-12 00:00:00'), version(42, 2, 'draft', '2026-10-13 00:00:00')] } as never, dataProjectSession: SESSION, loading: false })
+    navigate({ kind: 'chapter', chapterNumber: 4 })
+    await vi.waitFor(() => expect(activeTab()?.draftId).toBe(42))
+    navigate({ kind: 'chapter', chapterNumber: 4, postProcess: true })
+    await vi.waitFor(() => expect(activeTab()).toMatchObject({ draftId: 41, draftStatus: 'finalized' }))
+  })
+
   it('点「正文」时几章都在写：打开最后一章在写的，只有空稿的章不算', async () => {
     installDrafts({})
     const draft = (chapterNumber: number, wordCount: number) => [{ id: chapterNumber * 10 + 1, chapterNumber, version: 1, status: 'draft', wordCount,

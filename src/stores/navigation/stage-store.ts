@@ -24,6 +24,7 @@ interface StageState {
   closingTabId: string | null
   writeRequest: { session: ProjectSessionContext; chapterNumber: number } | null
   chapterRequest: { session: ProjectSessionContext; filePath: string } | null
+  postProcessRequest: { session: ProjectSessionContext; chapterNumber: number } | null
   selectionRequest: { session: ProjectSessionContext; filePath: string; handle: MainGenerationRunHandle; nonce: number } | null
   coveredProseFile: string | null
   proseFind: { replace: boolean; open: () => void } | null
@@ -45,6 +46,7 @@ export const useStageStore = create<StageState>()(() => ({
   closingTabId: null,
   writeRequest: null,
   chapterRequest: null,
+  postProcessRequest: null,
   selectionRequest: null,
   coveredProseFile: null,
   proseFind: null,
