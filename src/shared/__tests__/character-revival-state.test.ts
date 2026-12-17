@@ -42,4 +42,16 @@ describe('第 3 章已死，第 5 章身体状态写到复活', () => {
   it('别人活过来不算本人活着', () => {
     expect(stoppedReminding(['裴远舟已复活', '得知裴远舟还活着'])).toEqual([])
   })
+
+  it.each(['仍然活着', '依然活着，右腿不便', '依旧活着', 'Survived the fall, two broken ribs'])('写明还活着的说法都认：%s', value => {
+    expect(isAliveState(value)).toBe(true)
+    expect(stillReminds(value)).toBe(false)
+  })
+
+  it.each(['Survived by his daughter', 'Is survived by his wife', '复活后遇害', '醒来后去世', '苏醒后牺牲', '已复活，后失血身亡', '复活后坠崖身亡'])('死后留下亲人、活过来又死了的，不算活着：%s', value => {
+    expect(isAliveState(value)).toBe(false)
+    expect(stillReminds(value)).toBe(true)
+  })
+
+  it.each(['尚未复活', '还没复活'])('没复活的仍提醒：%s', value => expect(stillReminds(value)).toBe(true))
 })

@@ -235,10 +235,10 @@ describe('定稿后已死的人物还排在出场人物里', () => {
   it('定稿写明已死时，同一章采纳、手写或整理出的状态没有写明活着，之后各章照样提醒', () => {
     const author = { kind: 'author', operationId: 'op' } as const
     for (const provenance of [adoptedFrom(3), author, derived(3)]) {
-      expect(findBlueprintContinuityRisks(projection, blueprint(6), [], [body('心口中箭，当场身亡', 3, provenance)])).toEqual([
+      expect(findBlueprintContinuityRisks(projection, blueprint(6), [], [body('心口中箭，倒地不起', 3, provenance)])).toEqual([
         expect.objectContaining({ stableFactKey: 'death:3:wen', sourceChapter: 3 })])
     }
-    expect(findBlueprintContinuityRisks([], blueprint(6), [], [body('已死', 3), body('心口中箭，当场身亡', 3, author)])).toEqual([])
+    expect(findBlueprintContinuityRisks([], blueprint(6), [], [body('已死', 3), body('心口中箭，倒地不起', 3, author)])).toEqual([])
     const corrected = [body('已死', 3), body('左肋中刀，昏迷', 3, author)]
     expect(findBlueprintContinuityRisks([], blueprint(6), [], corrected)).toEqual([])
     expect(findBlueprintContinuityRisks(projection, blueprint(6), [], corrected)).toEqual([expect.objectContaining({ stableFactKey: 'death:3:wen' })])

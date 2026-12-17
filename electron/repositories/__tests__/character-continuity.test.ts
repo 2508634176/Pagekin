@@ -196,8 +196,10 @@ describe('角色状态写入追加时间线节点', () => {
       expect(promptAt(5)).toContain('章起）：已死')
       expect(promptAt(5)).not.toContain('左臂擦伤')
       expect(remindsAt(5)).toBe(true)
-      expect(promptAt(4)).toBe('')
-      expect(remindsAt(4)).toBe(false)
+      expect(promptAt(4)).toContain('已死')
+      expect(remindsAt(4)).toBe(true)
+      expect(promptAt(3)).toBe('')
+      expect(remindsAt(3)).toBe(false)
     })
 
     it('来自第 5 章：重写第 5 章时还没发生，第 6 章起才用', () => {

@@ -18,6 +18,7 @@ import { ADOPT_RELATION_OPERATION, characterTimeline, latestNodesBefore, type Ch
 import { characterTimelinePromptLines } from '../../../src/shared/character-timeline-prompt'
 import { findBlueprintContinuityRisks, type BlueprintForPreflight } from '../../../src/shared/consistency-preflight'
 import { parseFinalizedCharacterStateResponse, type FinalizedCharacterContext } from '../../../src/shared/finalized-continuity'
+import { blueprintCharacterStates, blueprintCharacterStatesFor } from '../../../src/shared/blueprint-character-states'
 import { removeDirectoryWithWindowsRetry } from '../../utils/remove-directory'
 import { buildProjectTemplate, createProjectFromTemplate, removeProjectTemplate } from './project-template-fixture'
 
@@ -575,6 +576,26 @@ describe('定稿后自动记录人物关系变化', () => {
     expect(authored(8)).toEqual(['恩断义绝'])
     expect(authored(7)).toEqual(['师徒'])
     expect(latestNodesBefore(relationNodes(), 9).relations[0].conflict).toBe(false)
+  })
+
+  it('采用第 8 章定稿的关系后重新生成第 8 章蓝图：提示词和预检都还按作者原来的设定，第 9 章起才用新关系', () => {
+    openProject()
+    authorRelation('同盟')
+    const draftId = finalizeNew(8, CHAPTER_EIGHT)
+    commitModelOutput(draftId, { updates: [], relations: [relationChange('决裂', BREAK_UP)] })
+    decide('accept')
+
+    const nodes = readCharacterContinuityNodes(db())
+    const promptAt = (chapter: number) => blueprintCharacterStatesFor(blueprintCharacterStates({ nodes, startChapter: chapter, endChapter: chapter, firstFinalizedChapter: 1,
+      outline: '', batchChapters: 5, language: 'zh-CN' }), [chapter], 'zh-CN')
+    const reversalAt = (chapter: number, relation: string) => findBlueprintContinuityRisks([], { chapterNumber: chapter, title: '', role: '', purpose: '', keyEvents: '',
+      characters: ['林岚', '沈砚'], suspenseHook: '', userGuidance: '', notes: '', relationshipHints: [{ from: '林岚', to: '沈砚', relation }] }, [], nodes, pending()).length > 0
+    expect(promptAt(8)).toContain('同盟')
+    expect(promptAt(8)).not.toContain('决裂')
+    expect(reversalAt(8, '同盟')).toBe(false)
+    expect(promptAt(9)).toContain('决裂')
+    expect(promptAt(9)).not.toContain('同盟')
+    expect(reversalAt(9, '同盟')).toBe(true)
   })
 
   it('保留原设定后不再出现，重跑同一份定稿也不再提示', () => {
