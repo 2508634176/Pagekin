@@ -6,7 +6,7 @@ import { reviewRevisionContextV2, type PrepareReviewRevisionRequest, type Prepar
 import type { MainGenerationSnapshot } from '../../../generation/generation-runtime'
 import type { GenerationAttemptReceipt } from '../../../generation/generation-harness'
 import { freezeChapterGoals } from '../../../../shared/chapter-goal-review'
-import { buildReviewGenerationReport } from '../../../../shared/review-generation-report'
+import { buildFrozenReviewReport, planReviewFollowUp } from '../../../../shared/review-follow-up'
 import { findBlueprintContinuityRisks } from '../../../../shared/consistency-preflight'
 import { parseHumanConfirmedReviewSnapshot, serializeHumanConfirmedReviewSnapshot, hasIncludedReviewItems } from '../../../../shared/human-confirmed-review'
 import { composeVisibleContinuation } from '../../../../shared/visible-continuation'
@@ -108,6 +108,11 @@ export class ReviewRevisionRuntimeFixture {
             sourceSpan: { start: 0, end: 4, unit: 'utf16-code-unit' }, occurrence: 1,
             sourceExcerpt: source.content.slice(0, 4) }] }
       }
+      if (request.followUpCycleId) {
+        frozen.followUp = planReviewFollowUp({ cycleId: request.followUpCycleId, previousGoals: [], frozenGoals: frozen.frozenGoals, writingLanguage: frozen.writingLanguage,
+          before: `${source.content}\n\n被删掉的一段。`, after: source.content, confirmed: [{ category: '连续性', severity: 'error', description: '门闩仍然敞开',
+            quote: '被删掉的一段。', decision: 'apply', origin: 'ai' }] })!
+      }
       this.prepared = { contextId: 'fixture-context', context: reviewRevisionContextV2(frozen, digest(JSON.stringify(frozen))), materials: structuredClone(frozen),
         ...(request.operation === 'refine-from-review' || frozen.recheck
           ? { parentRootActionId: this.parentRootActionId, modelId: this.parentModelId } : {}) }
@@ -144,9 +149,7 @@ export class ReviewRevisionRuntimeFixture {
       const content = channel === 'review-revision:commit-review'
         ? JSON.stringify(frozen.recheck ? (() => { const report = buildReviewCycleRecheckReport(recovery.latestArtifact!.text,
           frozen.source.content, recheckCommitPolicy(frozen.recheck!), frozen.uiLocale); return { summary: report.summary, items: report.items } })()
-          : buildReviewGenerationReport({ content: recovery.latestArtifact!.text, sourceContent: frozen.source.content,
-            frozenGoals: frozen.frozenGoals, writingLanguage: frozen.writingLanguage, uiLocale: frozen.uiLocale,
-            preflightFindings: frozen.preflightFindings }), null, 2)
+          : buildFrozenReviewReport(frozen, recovery.latestArtifact!.text, { reportVersion: 3 }), null, 2)
         : recovery.composition!.text
       const review = channel === 'review-revision:commit-review'
       const result = await this.backend(review ? 'db:review-create' : 'RevisionRepository.replacePending', {
