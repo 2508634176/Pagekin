@@ -608,8 +608,8 @@ describe('运行侧页', () => {
       await vi.waitFor(() => expect(labels()).toEqual(['继续此批次']))
     })
 
-    it('服务商报错：两个按钮并排，点「继续此批次」不换模型', async () => {
-      batches = stopped('provider-failed')
+    it.each(['provider-failed', 'other'])('%s：两个按钮并排，点「继续此批次」不换模型', async cause => {
+      batches = stopped(cause)
       assign('乙')
       await render()
       await vi.waitFor(() => expect(labels()).toEqual(['继续此批次', '改用「模型乙」继续']))

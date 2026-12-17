@@ -15,7 +15,7 @@ describe.each(['drafting', 'finalization'] as const)('停在 %s', stage => {
     expect(plan(cause, null)).toEqual({ kind: 'change-model-first', stage, cause })
   })
 
-  it.each(['provider-failed', 'auth-failed', 'reply-unusable'] as const)('%s：换过设置就两个都给，没换过只给继续', cause => {
+  it.each(['provider-failed', 'auth-failed', 'reply-unusable', 'other'] as const)('%s：换过设置就两个都给，没换过只给继续', cause => {
     expect(plan(cause, '乙')).toEqual({ kind: 'continue', alsoOffer: toYi })
     expect(plan(cause, '甲')).toEqual({ kind: 'continue' })
     expect(plan(cause, null)).toEqual({ kind: 'continue' })
@@ -27,9 +27,10 @@ describe.each(['drafting', 'finalization'] as const)('停在 %s', stage => {
 
   it('这一章已有写好的正文：停在写稿时不给换模型', () => {
     expect(plan('content-blocked', '乙', { composed: true })).toEqual(stage === 'drafting' ? { kind: 'continue' } : { kind: 'switch', to: toYi })
+    expect(plan('other', '乙', { composed: true })).toEqual(stage === 'drafting' ? { kind: 'continue' } : { kind: 'continue', alsoOffer: toYi })
   })
 })
 
-it('停下的原因和模型无关：只给继续', () => {
+it('读不出停在哪个环节：只给继续', () => {
   expect(planBatchResume({ models: { drafting: '甲', finalization: '甲' } }, { drafting: '乙', finalization: '乙' })).toEqual({ kind: 'continue' })
 })
