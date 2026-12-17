@@ -1131,8 +1131,9 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       : finalizationId && finalizations.find({ source: { finalizationId, draftId: saved.draftId, chapterNumber, contentHash: saved.contentHash }, stepKey: pendingCharacters ? 'character_cards' : 'chapter_notes' })
     if (!run || saved && (finalizations.effectInForce(run) || modelReceipt(run.binding).modelId !== batch.models.finalization)) return undefined
     const receipt = latestReceipt(run)
-    const cause = receipt?.result?.finishReason === 'content_filter' ? 'content-blocked'
-      : BATCH_STALL_CAUSE.get(receipt?.failureCode) ?? (saved && ['stop', 'length'].includes(receipt?.result?.finishReason ?? '') && finalizationRetriesWithNewRun(run) ? 'reply-unusable' : undefined)
+    const finishReason = receipt?.result?.finishReason
+    const unusable = saved && (finishReason === 'stop' || finishReason === 'length') && finalizationRetriesWithNewRun(run)
+    const cause = finishReason === 'content_filter' ? 'content-blocked' : BATCH_STALL_CAUSE.get(receipt?.failureCode) ?? (unusable ? 'reply-unusable' : undefined)
     return cause && { stage, chapterNumber, modelId: modelReceipt(run.binding).modelId, cause }
   }
   const listRecovery = (): GenerationRecoveryList => {

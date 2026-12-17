@@ -667,7 +667,7 @@ describe('恢复中断的批量运行', () => {
       doubles.repairParams.length = 0
       doubles.batch = { batchId: '中断批次', modelId: '甲', models: { drafting: '甲', finalization: '甲' }, mode: 'auto_finalize', range: { startChapter: 1, endChapter: 3 }, targetUnits: 3000,
         rootHandle: root, authorInputs: [], nextChapterNumber: 3, completedChapters: [1, 2].map(chapterNumber => ({ chapterNumber, draftId: 100 + chapterNumber, version: 1,
-          contentHash, sourceRunHandle: root, finalizationId: `定稿${chapterNumber}`, postProcessComplete: true, ...(chapterNumber === 2 ? { characterStatePending: true as const } : {}) })) }
+          contentHash, sourceRunHandle: root, finalizationId: `定稿${chapterNumber}`, postProcessComplete: true, ...(chapterNumber === 2 ? { characterStatePending: ['character_cards'] } : {}) })) }
     })
     const resume = async () => {
       await useWorkflowStore.getState().startWorkflow(await createBatchRecoveryWorkflow(projectSession(), '中断批次'))
@@ -684,7 +684,7 @@ describe('恢复中断的批量运行', () => {
       doubles.generateDraftExecute.mockImplementation(async params => { order.push('写'); return draft(params) })
       expect((await resume()).status).toBe('completed')
       expect(order).toEqual(['补', '写'])
-      expect(doubles.repairParams).toEqual([expect.objectContaining({ chapterNumber: 2, draftId: 102, onlyFailed: true, retryInvalidResult: true, stopOnFailure: true,
+      expect(doubles.repairParams).toEqual([expect.objectContaining({ chapterNumber: 2, draftId: 102, onlyFailed: true, retryInvalidResult: true, stopOnFailure: true, stepKeys: ['character_cards'],
         finalizedSource: { draftId: 102, chapterNumber: 2, finalizationId: '定稿2', contentHash } })])
       expect(doubles.generateDraftChapterInfos.map(item => item.chapterNumber)).toEqual([3])
     })

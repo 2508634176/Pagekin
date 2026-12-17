@@ -86,9 +86,9 @@ export class GenerationDraftEffects {
     const steps = postProcess ? this.db.prepare('SELECT step_key,critical,ok,error_msg FROM post_process_steps WHERE run_id=?').all(postProcess.id) as { step_key: string; critical: number; ok: number; error_msg: string | null }[] : []
     return { postProcess, steps }
   }
-  private characterStateRetryable(finalizationId: string): boolean {
+  private characterStateRetrySteps(finalizationId: string): readonly string[] | undefined {
     const { steps } = this.latestPostProcess(finalizationId)
-    return planFinalizationRetry(Object.fromEntries(steps.map(step => [step.step_key, { ok: step.ok === 1, error: step.error_msg ?? '' }]))).rows.has('character_cards')
+    return planFinalizationRetry(Object.fromEntries(steps.map(step => [step.step_key, { ok: step.ok === 1, error: step.error_msg ?? '' }]))).rows.get('character_cards')
   }
   private postProcessComplete(finalizationId: string): boolean {
     const { postProcess, steps } = this.latestPostProcess(finalizationId)
@@ -184,8 +184,10 @@ export class GenerationDraftEffects {
         && run.binding.sourceManifest.chapterNumber === nextChapterNumber && !this.readSaveState(run.runId))
     if (pending.length > 1) throw new Error('GENERATION_BATCH_PROGRESS_INVALID')
     const previous = completedChapters.at(-1)
-    if (intent.mode === 'auto_finalize' && !pending.length && previous?.finalizationId && previous.chapterNumber + 1 === nextChapterNumber
-      && this.characterStateRetryable(previous.finalizationId)) previous.characterStatePending = true
+    if (intent.mode === 'auto_finalize' && !pending.length && previous?.finalizationId && previous.chapterNumber + 1 === nextChapterNumber) {
+      const retrySteps = this.characterStateRetrySteps(previous.finalizationId)
+      if (retrySteps) previous.characterStatePending = retrySteps
+    }
     const models = this.batchModels(root)
     return { sourceConflict, progress: { ...structuredClone(intent), modelId: models.drafting, models, batchId, rootHandle: handleOf(root), completedChapters, nextChapterNumber,
       ...(pending[0] ? { currentChapterRunHandle: handleOf(pending[0]) } : {}),

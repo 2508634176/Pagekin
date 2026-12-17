@@ -182,7 +182,7 @@ async function runOneBatchChapter(
   context.data.generationBatchId = progress.batchId
   const saved = progress.completedChapters.find(item => item.chapterNumber === chapterNumber)
   const finishPostProcess = async (chapter: GenerationBatchProgress['completedChapters'][number], finalizationId: string,
-    { title, characters }: Pick<ChapterInfo, 'title' | 'characters'>, stepKeys?: string[]) => {
+    { title, characters }: Pick<ChapterInfo, 'title' | 'characters'>, stepKeys?: readonly string[]) => {
     const project = useProjectStore.getState().currentProject
     if (!project) throw new Error('GENERATION_BATCH_PROJECT_REQUIRED')
     await new RunFinalizePostProcessCommand({
@@ -195,7 +195,7 @@ async function runOneBatchChapter(
   if (saved?.finalizationId && saved.characterStatePending) {
     const blueprint = await ipc.invokeWithProjectSession(projectSession, 'db:blueprint-get', chapterNumber, projectPath)
     const { title, characters } = blueprint ? toChapterInfo(blueprint as ChapterBlueprint, projectPath, chapterWordsTarget) : { title: '', characters: [] }
-    await finishPostProcess(saved, saved.finalizationId, { title, characters }, ['chapter_notes', 'character_cards'])
+    await finishPostProcess(saved, saved.finalizationId, { title, characters }, saved.characterStatePending)
     return localeText(uiLocale, `第${chapterNumber}章的角色状态已补上。`, `Character states for Chapter ${chapterNumber} are now updated.`)
   }
   if (saved && (progress.nextChapterNumber === null || progress.nextChapterNumber > chapterNumber))

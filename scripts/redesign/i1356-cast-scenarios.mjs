@@ -46,9 +46,8 @@ const blocked = shape => scenario({ kind: '角色', shape, cast }, async (contex
   const failed = await stoppedAfterChapter3(context, requests)
   assert.deepEqual(await buttonNames(page), [CONTINUE])
   await actions(page).getByRole('button', { name: CONTINUE, exact: true }).click()
-  await page.waitForTimeout(1500)
-  assert.deepEqual(requests.take(), [], '模型没换，点继续不发请求')
   await recovery(page).getByRole('alert').filter({ hasText: CHANGE_FIRST }).waitFor({ state: 'visible' })
+  assert.deepEqual(requests.take(), [], '模型没换，点继续不发请求')
   await shoot(`i1356-cast-${shape}-same-model`)
   await assign(page, 'finalization', YI.id)
   await runSheet.openFromPalette(page)
@@ -167,7 +166,14 @@ export const I1356_CAST_SCENARIOS = {
     await context.shoot('i1356-cast-removed-first')
     if (first.批次[0].next === 4) await press(context.page, (await buttonNames(context.page))[0])
     assert.deepEqual((await batches(context)).map(batch => batch.next), [null], '角色删掉后最多再点一次就能写完')
-    return { first, 第二次的请求: requests.take() }
+    const second = requests.take()
+    await stage.openChapter(context.page, 3)
+    const post = chapterView.postProcess(context.page)
+    await post.waitFor({ state: 'visible' })
+    const left = (await post.innerText()).replace(/\s+/gu, ' ')
+    assert.match(left, /3 \/ 4 完成.*角色状态更新 .*有角色被删了/u, '放行之后，第 3 章仍标着角色没更新和原因')
+    await context.shoot('i1356-cast-removed-chapter3')
+    return { first, 第二次的请求: second, 第3章后处理: left }
   }),
   'i1356-cast-en': inLanguage('en-US', 'Continue this batch', 'Go to retry'),
   'i1356-cast-ja': inLanguage('ja-JP', 'この一括執筆を続行', '再試行へ'),

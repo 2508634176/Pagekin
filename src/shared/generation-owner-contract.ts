@@ -259,7 +259,7 @@ export interface GenerationBatchProgress extends GenerationBatchIntent {
   batchId: string
   rootHandle: MainGenerationRunHandle
   completedChapters: { chapterNumber: number; draftId: number; version: number; contentHash: string;
-    sourceRunHandle: MainGenerationRunHandle; finalizationId?: string; pendingFinalizationId?: string; postProcessComplete?: boolean; characterStatePending?: true }[]
+    sourceRunHandle: MainGenerationRunHandle; finalizationId?: string; pendingFinalizationId?: string; postProcessComplete?: boolean; characterStatePending?: readonly string[] }[]
   currentChapterRunHandle?: MainGenerationRunHandle
   nextChapterNumber: number | null
   authorInputs: GenerationAuthorInput[]

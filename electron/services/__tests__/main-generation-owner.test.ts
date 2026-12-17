@@ -3505,6 +3505,8 @@ describe('main draft persistence and batch lineage', () => {
       expect(pending(f.owner, batchId)).toEqual([1])
       const owner = f.reopen()
       expect(pending(owner, batchId)).toEqual([1])
+      expect(owner.readBatch(batchId).completedChapters[0]!.characterStatePending).toEqual(
+        error === 'GENERATION_FINALIZATION_PREDECESSOR_REQUIRED' ? ['chapter_notes', 'character_cards'] : ['character_cards'])
       expect(owner.readBatch(batchId)).toMatchObject({ nextChapterNumber: 2, completedChapters: [{ chapterNumber: 1, postProcessComplete: true }] })
       expect(() => reopenFinalizedChapter('project', { chapterNumber: 1 })).toThrow('CHAPTER_REOPEN_BATCH_UNFINISHED')
     })
