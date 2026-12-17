@@ -33,6 +33,27 @@ describe('human-confirmed review snapshot contract', () => {
     expect(parseHumanConfirmedReviewSnapshot(JSON.stringify({ ...input, kind: 'human-confirmed-review', schemaVersion: 1 }))).toBeNull()
   })
 
+  it('复查结果确认后仍记得每条对应上次哪一条、判成什么、来自第几处改动', () => {
+    const snapshot = createHumanConfirmedReviewSnapshot({ sourceReviewId: 42, sourceDraft, cycleId: 'cycle-2', summary: '', authorGuidance: '',
+      items: [
+        { category: '连续性', severity: 'error', description: '封关日期不对。', follows: { item: 0, severity: 'error' }, verdict: 'open', decision: 'apply', origin: 'ai' },
+        { category: '角色', severity: 'warning', description: '老莫又出场。', follows: { item: 2, severity: 'warning' }, verdict: 'open', decision: 'apply', origin: 'ai' },
+        { category: '节奏', severity: 'warning', description: '改动处重复。', change: 1, decision: 'apply', origin: 'ai' },
+        { category: '措辞', severity: 'warning', description: '上次没勾。', follows: { item: 3, severity: 'warning' }, verdict: 'skipped', decision: 'ignore', origin: 'ai' },
+      ] })!
+    const reread = parseHumanConfirmedReviewSnapshot(serializeHumanConfirmedReviewSnapshot(snapshot))!
+    expect(reread.items.map(({ follows, verdict, change }) => ({ follows, verdict, change }))).toEqual([
+      { follows: { item: 0, severity: 'error' }, verdict: 'open', change: undefined },
+      { follows: { item: 2, severity: 'warning' }, verdict: 'open', change: undefined },
+      { follows: undefined, verdict: undefined, change: 1},
+      { follows: { item: 3, severity: 'warning' }, verdict: 'skipped', change: undefined },
+    ])
+    const item = { category: '连续性', severity: 'error', description: '封关日期不对。', decision: 'apply', origin: 'ai' }
+    for (const bad of [{ verdict: 'maybe' }, { follows: { item: -1, severity: 'error' } }, { change: 0 }]) {
+      expect(parseHumanConfirmedReviewSnapshot(JSON.stringify({ ...snapshot, items: [{ ...item, ...bad }] }))).toBeNull()
+    }
+  })
+
   it('keeps v1 ignore distinct from an explicit v2 finding waiver', () => {
     const legacy = createHumanConfirmedReviewSnapshot({
       sourceReviewId: 42,

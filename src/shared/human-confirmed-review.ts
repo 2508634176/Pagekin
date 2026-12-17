@@ -9,6 +9,8 @@ export const HUMAN_CONFIRMED_REVIEW_SCHEMA_VERSION_V2 = 2 as const
 
 export type HumanConfirmedReviewDecision = 'apply' | 'ignore' | 'waive'
 export type HumanConfirmedReviewOrigin = 'ai' | 'author'
+const FOLLOW_UP_VERDICTS = ['fixed', 'open', 'unsure', 'skipped'] as const
+export type FollowUpItemVerdict = typeof FOLLOW_UP_VERDICTS[number]
 
 export interface HumanConfirmedReviewItem {
   category: string
@@ -19,6 +21,9 @@ export interface HumanConfirmedReviewItem {
   sourceChapter?: number
   goalId?: string
   findingId?: string
+  follows?: { item: number; severity: string }
+  verdict?: FollowUpItemVerdict
+  change?: number
   decision: HumanConfirmedReviewDecision
   origin: HumanConfirmedReviewOrigin
 }
@@ -88,6 +93,9 @@ function parseItem(value: unknown, schemaVersion: 1 | 2): HumanConfirmedReviewIt
   const sourceChapter = record.sourceChapter
   const goalId = record.goalId === undefined ? undefined : nonEmptyString(record.goalId)
   const findingId = record.findingId === undefined ? undefined : nonEmptyString(record.findingId)
+  const follows = record.follows === undefined ? undefined : parseFollows(record.follows)
+  const verdict = record.verdict
+  const change = record.change
   const decision = record.decision
   const origin = record.origin
 
@@ -103,6 +111,8 @@ function parseItem(value: unknown, schemaVersion: 1 | 2): HumanConfirmedReviewIt
   if (goalId === null) return null
   if (findingId === null) return null
   if (sourceChapter !== undefined && !positiveSafeInteger(sourceChapter)) return null
+  if (follows === null || change !== undefined && !positiveSafeInteger(change)
+    || verdict !== undefined && !FOLLOW_UP_VERDICTS.includes(verdict as FollowUpItemVerdict)) return null
   if (schemaVersion === 1 && (findingId !== undefined || decision === 'waive')) return null
   if (decision === 'waive' && (schemaVersion !== 2 || origin !== 'ai' || findingId === undefined)) return null
 
@@ -115,9 +125,19 @@ function parseItem(value: unknown, schemaVersion: 1 | 2): HumanConfirmedReviewIt
     ...(sourceChapter === undefined ? {} : { sourceChapter }),
     ...(goalId === undefined ? {} : { goalId }),
     ...(findingId === undefined ? {} : { findingId }),
+    ...(follows === undefined ? {} : { follows }),
+    ...(verdict === undefined ? {} : { verdict: verdict as FollowUpItemVerdict }),
+    ...(change === undefined ? {} : { change: change as number }),
     decision,
     origin,
   })
+}
+
+function parseFollows(value: unknown): { item: number; severity: string } | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const { item, severity } = value as Record<string, unknown>
+  const label = nonEmptyString(severity)
+  return Number.isSafeInteger(item) && Number(item) >= 0 && label ? Object.freeze({ item: Number(item), severity: label }) : null
 }
 
 export function validateHumanConfirmedReviewSnapshot(
