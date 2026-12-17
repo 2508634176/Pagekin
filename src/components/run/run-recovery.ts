@@ -90,8 +90,8 @@ export interface BatchEntry {
   kind: 'batch'
   key: string
   title: string
-  actionLabel: string
   batchId: string
+  batch: Pick<GenerationBatchHistory, 'models' | 'stalled'>
   range: { startChapter: number; endChapter: number }
   handle: MainGenerationRunHandle
 }
@@ -435,8 +435,8 @@ function batchEntry(batch: GenerationBatchHistory, locale: Locale): BatchEntry {
     key: batch.batchId,
     title: t(`批量正文：已保存 ${batch.completedChapters.length} 章，下一章 ${batch.nextChapterNumber}`,
       `Batch drafts: ${batch.completedChapters.length} saved; next chapter ${batch.nextChapterNumber}`),
-    actionLabel: t('继续此批次', 'Continue this batch'),
     batchId: batch.batchId,
+    batch,
     range: batch.range,
     handle: batch.rootHandle,
   }

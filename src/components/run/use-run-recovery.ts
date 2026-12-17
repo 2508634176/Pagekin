@@ -22,7 +22,7 @@ import { actionToast } from '../ui/ActionToast'
 import { toast } from '../ui/Toast'
 import type { MainGenerationRunHandle } from '../../services/generation/generation-runtime'
 import { projectRuns } from './run-output'
-import type { GenerationRecoveryList } from '../../shared/generation-owner-contract'
+import type { GenerationBatchModelSwitch, GenerationRecoveryList } from '../../shared/generation-owner-contract'
 import { throwIfTerminalProviderFailure } from '../../services/generation/generation-harness'
 
 function workflowWriting(projectPath: string | undefined, runs = useWorkflowStore.getState().activeRuns): boolean {
@@ -61,7 +61,7 @@ export interface RunRecovery {
   openPlanning: (entry: PlanningEntry) => void
   continueEditor: (entry: EditorEntry) => void
   resumeReview: (entry: ReviewEntry) => void
-  resumeBatch: (entry: BatchEntry) => void
+  resumeBatch: (entry: BatchEntry, switchTo?: GenerationBatchModelSwitch) => void
   resumeDraft: (entry: DraftEntry) => void
   abandon: (entry: RecoveryEntry) => void
 }
@@ -279,7 +279,7 @@ export function useRunRecovery(sheet: Extract<StageSheet, { kind: 'run' }>): Run
       })
     },
     resumeReview: entry => startRecovery(current => createReviewRevisionRecoveryWorkflow(current, entry.view.handle)),
-    resumeBatch: entry => startRecovery(current => createBatchRecoveryWorkflow(current, entry.batchId)),
+    resumeBatch: (entry, switchTo) => startRecovery(current => createBatchRecoveryWorkflow(current, entry.batchId, switchTo)),
     resumeDraft: entry => {
       const picked = selection[entry.key] ?? []
       startRecovery(current => createDraftRecoveryWorkflow(current, entry.view.handle, picked.length ? [...picked] : undefined))

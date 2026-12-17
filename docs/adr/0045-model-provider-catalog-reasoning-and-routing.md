@@ -374,8 +374,8 @@
 
 ### `src/services/workflows/batch-chapter-workflow.ts`
 
-- `generationModelId`：由批量创作入口选择并冻结；批量任务禁止回退到运行时默认模型。
-- `generationModelId`：批量任务必须携带启动时冻结的非空生成模型。
+- `generationModelId`：由批量创作入口选择，开批时必须非空；批量任务禁止回退到运行时默认模型。
+- 冻结的单位是运行，不是整个批次。批次停在定稿后处理时，作者点写着新模型名的按钮，才把这一环节换成那个模型（ADR-0029「批量写作换模型」）。已开出的运行仍用各自冻结的模型；写稿仍用开批时选的模型。
 
 ### `src/services/workflows/chapter-workflow.ts`
 
