@@ -14,7 +14,7 @@ import { captureFinalizationGenerationContext, finalizationGenerationTask } from
 import { captureReviewRevisionContext } from '../review-revision-context'
 import { projectAccess } from '../project-access'
 import { getBuiltinPromptTemplate } from '../../../src/services/builtin-prompt-templates'
-import { characterTimeline, latestNodesBefore, type CharacterRelationNode, type ContinuityNode } from '../../../src/shared/character-continuity'
+import { ADOPT_RELATION_OPERATION, characterTimeline, latestNodesBefore, type CharacterRelationNode, type ContinuityNode } from '../../../src/shared/character-continuity'
 import { characterTimelinePromptLines } from '../../../src/shared/character-timeline-prompt'
 import { findBlueprintContinuityRisks, type BlueprintForPreflight } from '../../../src/shared/consistency-preflight'
 import { parseFinalizedCharacterStateResponse, type FinalizedCharacterContext } from '../../../src/shared/finalized-continuity'
@@ -157,7 +157,7 @@ function frozenSubmission(draftId: number, output: Record<string, unknown>) {
 function decide(decision: 'accept' | 'decline') {
   const [candidate] = pending()
   return SummaryRepository.decideFinalizedRelationCandidate({ draftId: candidate.source.draftId, candidateKey: candidate.candidateKey,
-    expectedAuthorRelations: candidate.authorRelations, operationId: `relation-${decision}-${candidate.candidateKey}`, decision }, scope, db())
+    expectedAuthorRelations: candidate.authorRelations, operationId: `${decision === 'accept' ? ADOPT_RELATION_OPERATION : 'finalized-relation:decline:'}${candidate.candidateKey}`, decision }, scope, db())
 }
 
 describe('定稿后自动记录人物关系变化', () => {
@@ -758,14 +758,17 @@ describe('采用后的时间线只留一行', () => {
     expect(changeCount()).toBe(2)
   })
 
-  it('作者设定在反向时，采用后新设定记在定稿说的那个方向，作者原来那一边记解除', () => {
+  it('作者设定在反向时，采用后新设定记在定稿说的那个方向，两人的时间线都写明哪个方向解除、哪个方向是新设定', () => {
     openProject()
     authorRelation('素不相识', SHEN, LIN)
     commitModelOutput(finalizeNew(8, CHAPTER_EIGHT), { updates: [], relations: [relationChange('彼此信任', BREAK_UP)] })
     decide('accept')
 
-    expect(chapterChanges(8, SHEN).map(change => [change.source, change.removed, change.value])).toEqual([['author', true, '素不相识']])
-    expect(chapterChanges(8, LIN).map(change => [change.node.subjectId, change.source, change.value])).toContainEqual([LIN, 'author', '彼此信任'])
+    for (const page of [LIN, SHEN]) {
+      const rows = chapterChanges(8, page).map(change => [change.node.subjectId, change.source, change.removed, change.value])
+      expect(rows).toHaveLength(2)
+      expect(rows).toEqual(expect.arrayContaining([[SHEN, 'author', true, '素不相识'], [LIN, 'author', false, '彼此信任']]))
+    }
   })
 })
 
@@ -1751,24 +1754,25 @@ describe('派生关系的系列是这对人物，方向和说法照定稿原样'
     expect(linesInForce(9)).toEqual([[SHEN, LIN, '形同陌路']])
   })
 
-  it('林岚→沈砚「拜师」之后模型报沈砚→林岚「收徒」：时间线是沈砚对林岚「收徒」', () => {
+  it('林岚→沈砚「拜师」之后模型报沈砚→林岚「收徒」：两人的时间线都有这两条，方向各照定稿', () => {
     openProject()
     commitModelOutput(finalizeNew(3, APPRENTICE), { updates: [], relations: [relationChange('拜师', '向沈砚拜师')] })
     commitModelOutput(finalizeNew(7, MASTER), { updates: [], relations: [relationChange('收徒', '收林岚为徒', SHEN, LIN)] })
 
-    expect(timelineRows(SHEN)).toEqual([[SHEN, LIN, '收徒']])
-    expect(timelineRows(LIN)).toEqual([[LIN, SHEN, '拜师']])
+    const both = [[SHEN, LIN, '收徒'], [LIN, SHEN, '拜师']]
+    expect(timelineRows(SHEN)).toEqual(both)
+    expect(timelineRows(LIN)).toEqual(both)
     expect(linesInForce(8)).toEqual([[SHEN, LIN, '收徒']])
   })
 
-  it('第 3 章林岚→沈砚「暗恋」，第 7 章沈砚→林岚「暗恋」：说法一样、方向换了也是变化，第 7 章进沈砚的时间线，写第 8 章用新方向', async () => {
+  it('第 3 章林岚→沈砚「暗恋」，第 7 章沈砚→林岚「暗恋」：说法一样、方向换了也是变化，两人的时间线都记下第 3、7 章，写第 8 章用新方向', async () => {
     openProject()
     commitModelOutput(finalizeNew(3, '第三章：林岚暗恋沈砚。'), { updates: [], relations: [relationChange('暗恋', '林岚暗恋沈砚')] })
     commitModelOutput(finalizeNew(7, '第七章：沈砚暗恋林岚。'), { updates: [], relations: [relationChange('暗恋', '沈砚暗恋林岚', SHEN, LIN)] })
 
     const chapters = (characterId: string) => characterTimeline(readCharacterContinuityTimeline(db(), characterId).nodes).map(group => group.chapter)
-    expect(chapters(SHEN)).toEqual([7])
-    expect(chapters(LIN)).toEqual([3])
+    expect(chapters(SHEN)).toEqual([7, 3])
+    expect(chapters(LIN)).toEqual([7, 3])
     expect(linesInForce(4)).toEqual([[LIN, SHEN, '暗恋']])
     expect(linesInForce(8)).toEqual([[SHEN, LIN, '暗恋']])
     const nodes = await continuityNodesHandler()({}, [SHEN], getCurrentProjectPath()) as ContinuityNode[]
@@ -1793,25 +1797,26 @@ describe('时间线算不算变化，看这对人物两个方向的记录', () =
   const relationRows = (characterId: string) => characterTimeline(readCharacterContinuityTimeline(db(), characterId).nodes)
     .flatMap(group => group.changes.map(change => [group.chapter, change.source, change.value]))
 
-  it('第 3 章林岚→沈砚盟友，第 5 章沈砚→林岚仇敌，第 7 章林岚→沈砚盟友：林岚的时间线有第 3 章和第 7 章', () => {
+  it('第 3 章林岚→沈砚盟友，第 5 章沈砚→林岚仇敌，第 7 章林岚→沈砚盟友：两人的时间线都有这三章', () => {
     openProject()
     commitModelOutput(finalizeNew(3, '第三章：林岚与沈砚结为盟友。'), { updates: [], relations: [relationChange('盟友', '结为盟友')] })
     commitModelOutput(finalizeNew(5, '第五章：沈砚视林岚为仇敌。'), { updates: [], relations: [relationChange('仇敌', '视林岚为仇敌', SHEN, LIN)] })
     commitModelOutput(finalizeNew(7, '第七章：两人重新结为盟友。'), { updates: [], relations: [relationChange('盟友', '重新结为盟友')] })
 
-    expect(relationRows(LIN)).toEqual([[7, 'finalized', '盟友'], [3, 'finalized', '盟友']])
-    expect(relationRows(SHEN)).toEqual([[5, 'finalized', '仇敌']])
+    const all = [[7, 'finalized', '盟友'], [5, 'finalized', '仇敌'], [3, 'finalized', '盟友']]
+    expect(relationRows(LIN)).toEqual(all)
+    expect(relationRows(SHEN)).toEqual(all)
   })
 
-  it('作者设定写在沈砚那边，替换掉中间那章之后林岚这边只剩对作者设定的重述：林岚的时间线不记', () => {
+  it('作者设定写在沈砚那边，替换掉中间那章之后林岚这边只剩对作者设定的重述：两人的时间线都只剩作者设定', () => {
     openProject()
     authorRelation('师徒', SHEN, LIN)
     commitModelOutput(finalizeNew(5, '第五章：林岚视沈砚为仇敌。'), { updates: [], relations: [relationChange('仇敌', '视沈砚为仇敌')] })
     commitModelOutput(finalizeNew(8, CHAPTER_EIGHT), { updates: [], relations: [relationChange('师徒', BREAK_UP)] })
-    expect(relationRows(LIN)).toEqual([[8, 'finalized', '师徒'], [5, 'finalized', '仇敌']])
+    expect(relationRows(LIN)).toEqual([[8, 'finalized', '师徒'], [5, 'finalized', '仇敌'], [1, 'author', '师徒']])
 
     replaceFinal(5, '第五章改：林岚独自下山。')
-    expect(relationRows(LIN)).toEqual([])
+    expect(relationRows(LIN)).toEqual([[1, 'author', '师徒']])
     expect(relationRows(SHEN)).toEqual([[1, 'author', '师徒']])
   })
 })
@@ -1831,7 +1836,7 @@ describe('一次抽取对一对人物只记一条说法，方向也算说法的�
 
     expect(linesInForce(9)).toEqual([[SHEN, LIN, '崇拜']])
     expect(timelineRows(SHEN)).toEqual([[8, '崇拜']])
-    expect(timelineRows(LIN)).toEqual([])
+    expect(timelineRows(LIN)).toEqual([[8, '崇拜']])
   })
 
   it('和作者设定不同的建议在重跑时改了方向：建议卡跟着换方向，采用后关系表是改后的方向', () => {
@@ -1906,7 +1911,7 @@ describe('一次抽取对一对人物只记一条说法，方向也算说法的�
     commitModelOutput(draftId, output)
     expect(eventCount()).toBe(before)
     expect(linesInForce(9)).toEqual([[SHEN, LIN, '收徒']])
-    expect(timelineRows(LIN)).toEqual([])
+    expect(timelineRows(LIN)).toEqual([[8, '收徒']])
   })
 })
 
@@ -1914,9 +1919,9 @@ describe('后续章重述同样的关系，之后再定稿更早的章', () => {
   const inForce = (chapter: number) => latestNodesBefore(readCharacterContinuityNodes(db()), chapter).relations.flatMap(pair => pair.lines.map(line => line.value)).sort()
 
   it.each([
-    ['同向重述', LIN, SHEN, [7, 5, 3]],
-    ['反向重述', SHEN, LIN, [5, 3]],
-  ])('第 3 章盟友、第 7 章%s盟友，之后定稿第 5 章仇敌：第 8 章仍是盟友；同向重述时林岚的时间线记下第 7 章变回盟友，反向重述记在沈砚那边', (_label, source, target, linChapters) => {
+    ['同向重述', LIN, SHEN],
+    ['反向重述', SHEN, LIN],
+  ])('第 3 章盟友、第 7 章%s盟友，之后定稿第 5 章仇敌：第 8 章仍是盟友；林岚的时间线记下第 7 章变回盟友', (_label, source, target) => {
     openProject()
     commitModelOutput(finalizeNew(3, '第三章：林岚与沈砚结为盟友。'), { updates: [], relations: [relationChange('盟友', '结为盟友')] })
     commitModelOutput(finalizeNew(7, '第七章：两人仍是盟友。'), { updates: [], relations: [relationChange('盟友', '仍是盟友', source, target)] })
@@ -1924,6 +1929,187 @@ describe('后续章重述同样的关系，之后再定稿更早的章', () => {
 
     expect(inForce(6)).toEqual(['仇敌'])
     expect(inForce(8)).toEqual(['盟友'])
-    expect(characterTimeline(readCharacterContinuityTimeline(db(), LIN).nodes).map(group => group.chapter)).toEqual(linChapters)
+    expect(characterTimeline(readCharacterContinuityTimeline(db(), LIN).nodes).map(group => group.chapter)).toEqual([7, 5, 3])
+  })
+})
+
+describe('角色页写出定稿里的最新关系', () => {
+  const STRANGERS = '第二章：两人素不相识。', ALLIED = '第三章：两人结为盟友。', WED = '第四章：沈砚与林岚拜堂成亲。', DIVORCED = '第四章改：沈砚与林岚和离。'
+  const report = (chapter: number, body: string, relation: string, quote: string, source = LIN, target = SHEN) => {
+    const draftId = finalizeNew(chapter, body)
+    commitModelOutput(draftId, { updates: [], relations: [relationChange(relation, quote, source, target)] })
+    return draftId
+  }
+  const lines = (characterId: string) => SummaryRepository.listFinalizedRelations(characterId, db())
+    .map(line => ({ from: line.sourceName, to: line.targetName, value: line.value, chapter: line.source.chapterNumber, adoptable: line.adoptable, recordedOn: line.recordedOn }))
+  const open = (value: string, chapter: number, from = '林岚', to = '沈砚') => ({ from, to, value, chapter, adoptable: true, recordedOn: [] })
+  const adopt = (characterId: string, operationId = 'adopt-line') => {
+    const [line] = SummaryRepository.listFinalizedRelations(characterId, db())
+    return SummaryRepository.decideFinalizedRelationCandidate({ draftId: line.source.draftId, candidateKey: line.candidateKey,
+      expectedAuthorRelations: line.authorRelations, operationId, decision: 'accept' }, scope, db())
+  }
+  const settings = () => db().prepare('SELECT source_character_id AS source,target_character_id AS target,relation FROM character_relationships').all()
+
+  it('没有作者关系：两人的页面都只写最新一条，不进建议、不改作者设定', () => {
+    openProject()
+    report(2, STRANGERS, '素不相识', '两人素不相识')
+    report(3, ALLIED, '盟友', '两人结为盟友')
+    report(4, WED, '夫妻', '沈砚与林岚拜堂成亲', SHEN, LIN)
+
+    expect(lines(LIN)).toEqual([open('夫妻', 4, '沈砚', '林岚')])
+    expect(lines(SHEN)).toEqual([open('夫妻', 4, '沈砚', '林岚')])
+    expect(pending()).toEqual([])
+    expect(settings()).toEqual([])
+  })
+
+  it('没有作者关系也能采用：照定稿的方向写进作者设定，同一次操作重放不重复写', () => {
+    openProject()
+    report(4, WED, '夫妻', '沈砚与林岚拜堂成亲', SHEN, LIN)
+
+    expect(adopt(LIN)).toMatchObject({ decision: 'accept', idempotent: false })
+    expect(settings()).toEqual([{ source: SHEN, target: LIN, relation: '夫妻' }])
+    expect(lines(SHEN)).toEqual([])
+    expect(lines(LIN)).toEqual([{ ...open('夫妻', 4, '沈砚', '林岚'), adoptable: false, recordedOn: [SHEN] }])
+  })
+
+  it('同一次采用重放：不重复写', () => {
+    openProject()
+    const draftId = report(4, WED, '夫妻', '沈砚与林岚拜堂成亲')
+    const [line] = SummaryRepository.listFinalizedRelations(LIN, db())
+    const request = { draftId, candidateKey: line.candidateKey, expectedAuthorRelations: line.authorRelations, operationId: 'same', decision: 'accept' as const }
+    SummaryRepository.decideFinalizedRelationCandidate(request, scope, db())
+    expect(SummaryRepository.decideFinalizedRelationCandidate(request, scope, db())).toMatchObject({ idempotent: true })
+    expect(settings()).toHaveLength(1)
+  })
+
+  it('作者关系不同：写出正文里的新关系，采用走原有的建议，换掉旧设定', () => {
+    openProject()
+    authorRelation('师徒')
+    report(4, WED, '夫妻', '沈砚与林岚拜堂成亲')
+
+    expect(lines(LIN)).toEqual([open('夫妻', 4)])
+    expect(SummaryRepository.listFinalizedRelations(LIN, db())[0].candidateKey).toBe(pending()[0].candidateKey)
+    adopt(SHEN)
+    expect(settings()).toEqual([{ source: LIN, target: SHEN, relation: '夫妻' }])
+    expect(pending()).toEqual([])
+  })
+
+  it('作者关系相同：写着这条设定的那页不重复显示', () => {
+    openProject()
+    authorRelation('夫妻')
+    report(4, WED, '夫妻', '沈砚与林岚拜堂成亲')
+
+    expect(lines(LIN)).toEqual([])
+    expect(lines(SHEN)).toEqual([{ ...open('夫妻', 4), adoptable: false, recordedOn: [LIN] }])
+  })
+
+  it('采用之后作者又删掉这条关系：作者已经表态，不再显示', () => {
+    openProject()
+    report(4, WED, '夫妻', '沈砚与林岚拜堂成亲')
+    adopt(LIN)
+    db().transaction(() => {
+      const row = db().prepare('SELECT relationship_id AS id FROM character_relationships').get() as { id: string }
+      deleteCharacterRelationship(db(), { relationshipId: row.id, sourceId: LIN, sourceName: '林岚', targetId: SHEN, targetName: '沈砚' }, 'seed-approval')
+      refreshCharacterIdentityProjection(db())
+    })()
+
+    expect(lines(LIN)).toEqual([])
+    expect(lines(SHEN)).toEqual([])
+  })
+
+  it('作者删掉和正文不同的旧设定：正文里的关系照样写出来，作者可以采用', () => {
+    openProject()
+    authorRelation('师徒')
+    report(4, WED, '夫妻', '沈砚与林岚拜堂成亲')
+    db().transaction(() => {
+      deleteCharacterRelationship(db(), { relationshipId: 'author-line', sourceId: LIN, sourceName: '林岚', targetId: SHEN, targetName: '沈砚' }, 'seed-approval')
+      refreshCharacterIdentityProjection(db())
+    })()
+
+    expect(lines(LIN)).toEqual([open('夫妻', 4)])
+    adopt(LIN)
+    expect(settings()).toEqual([{ source: LIN, target: SHEN, relation: '夫妻' }])
+  })
+
+  it('保留原设定之后不再显示；作者在定稿之后改过设定也不再显示', () => {
+    openProject()
+    authorRelation('师徒')
+    report(4, WED, '夫妻', '沈砚与林岚拜堂成亲')
+    decide('decline')
+    expect(lines(LIN)).toEqual([])
+
+    closeProjectDatabase()
+    openProject()
+    authorRelation('师徒')
+    report(4, WED, '夫妻', '沈砚与林岚拜堂成亲')
+    reviseAuthorRelation('宿敌')
+    expect(lines(LIN)).toEqual([])
+  })
+
+  it('重新定稿后关系又变：写新定稿的说法，旧定稿的那张不能再采用', () => {
+    openProject()
+    report(4, WED, '夫妻', '沈砚与林岚拜堂成亲')
+    const [old] = SummaryRepository.listFinalizedRelations(LIN, db())
+    const replacement = replaceFinal(4, DIVORCED)
+    expect(lines(LIN)).toEqual([])
+    commitModelOutput(replacement, { updates: [], relations: [relationChange('和离', '沈砚与林岚和离')] })
+
+    expect(lines(LIN)).toEqual([open('和离', 4)])
+    expect(() => SummaryRepository.decideFinalizedRelationCandidate({ draftId: old.source.draftId, candidateKey: old.candidateKey, expectedAuthorRelations: [],
+      operationId: 'late', decision: 'accept' }, scope, db())).toThrow('FINALIZED_CHARACTER_STATE')
+    expect(settings()).toEqual([])
+  })
+
+  it('采用之后后面的章关系又变：重新写出新关系，可以再采用', () => {
+    openProject()
+    report(3, ALLIED, '盟友', '两人结为盟友')
+    adopt(LIN, 'first')
+    report(4, WED, '夫妻', '沈砚与林岚拜堂成亲')
+
+    expect(lines(LIN)).toEqual([open('夫妻', 4)])
+    adopt(LIN, 'second')
+    expect(settings()).toEqual([{ source: LIN, target: SHEN, relation: '夫妻' }])
+  })
+
+  it.each([['没有作者关系', false], ['作者关系不同', true]])('连续两章写同一种关系（%s）：写从哪一章变成这样；采用从那一章起，后一章不再留建议', (_label, authored) => {
+    openProject()
+    if (authored) authorRelation('师徒')
+    report(3, '第三章：沈砚与林岚拜堂成亲。', '夫妻', '沈砚与林岚拜堂成亲')
+    report(4, '第四章：夫妻二人回乡。', '夫妻', '夫妻二人回乡')
+
+    expect(lines(LIN)).toEqual([open('夫妻', 3)])
+    adopt(LIN)
+    expect(settings()).toEqual([{ source: LIN, target: SHEN, relation: '夫妻' }])
+    expect(readCharacterContinuityNodes(db()).filter(node => node.value === '夫妻' && node.provenance.kind === 'author').map(node => node.effectiveChapter)).toEqual([3])
+    expect(lines(LIN)).toEqual([])
+    expect(pending()).toEqual([])
+  })
+
+  it('角色改名后写现在的名字，停用后不再显示', () => {
+    openProject()
+    report(4, WED, '夫妻', '沈砚与林岚拜堂成亲')
+    db().prepare("UPDATE characters SET name='沈镖头' WHERE character_id=?").run(SHEN)
+    expect(lines(LIN)).toEqual([open('夫妻', 4, '林岚', '沈镖头')])
+    expect(readCharacterContinuityTimeline(db(), LIN).nodes.map(node => node.aspect === 'relation' && node.targetName)).toEqual(['沈镖头'])
+
+    db().prepare('UPDATE characters SET retired=1 WHERE character_id=?').run(SHEN)
+    expect(lines(LIN)).toEqual([])
+  })
+
+  it('章节要点作废、收据没处落时只写出来，不给采用', () => {
+    openProject()
+    report(4, WED, '夫妻', '沈砚与林岚拜堂成亲')
+    db().transaction(() => invalidateContinuityProjectionFrom(db(), 1))()
+    expect(lines(LIN)).toEqual([{ ...open('夫妻', 4), adoptable: false }])
+  })
+})
+
+describe('角色页读到哪几章还没定稿', () => {
+  it('只列有草稿没定稿的章，定稿过的章重开不算', () => {
+    openProject()
+    finalizeNew(1, '第一章。')
+    for (const chapterNumber of [2, 3, 5]) DraftRepository.create({ chapterNumber, source: 'write', content: '草稿', wordCount: 2 })
+    FinalizationRepository.reopen({ chapterNumber: 1 })
+    expect(readCharacterContinuityTimeline(db(), LIN).unfinalizedChapters).toEqual([2, 3, 5])
   })
 })

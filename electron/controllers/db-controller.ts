@@ -669,7 +669,7 @@ export function registerDatabaseController() {
     assertRequiredExpectedProjectPath(getCurrentProjectPath(), expectedProjectPath)
     const database = getProjectDb()
     if (!database) throw new Error('DB_NOT_OPEN')
-    return readCharacterContinuityTimeline(database, characterId)
+    return { ...readCharacterContinuityTimeline(database, characterId), relations: SummaryRepository.listFinalizedRelations(characterId, database) }
   })
 
   continuity.handle('db:blueprint-relationship-hints', async (_event, blueprints: BlueprintForPreflight[], expectedProjectPath: string) => {

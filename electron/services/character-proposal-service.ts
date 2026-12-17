@@ -148,8 +148,10 @@ export class CharacterProposalService {
           return [{ proposalBatchId: proposal_id, revision: envelope.batch.revision,
             blueprintChapters: { from: Math.min(...chapters), to: Math.max(...chapters) }, itemCount: envelope.batch.items.length }]
         }
-        return envelope.batch.source.kind === 'finalized-generation'
-          ? [{ proposalBatchId: proposal_id, revision: envelope.batch.revision, finalizationId: source.sourceId }] : []
+        if (envelope.batch.source.kind !== 'finalized-generation') return []
+        const chapterNumber = this.db.prepare('SELECT d.chapter_number FROM finalization_outbox f JOIN drafts d ON d.id=f.draft_id WHERE f.finalization_id=?').pluck().get(source.sourceId) as number
+        return [{ proposalBatchId: proposal_id, revision: envelope.batch.revision, finalizationId: source.sourceId, chapterNumber,
+          characterNames: envelope.batch.items.map(item => item.fields.name) }]
       } catch { return [] }
     })
   }

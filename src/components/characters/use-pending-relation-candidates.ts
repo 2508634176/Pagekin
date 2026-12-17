@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { ipc } from '../../services/ipc-client'
+import { ADOPT_RELATION_OPERATION } from '../../shared/character-continuity'
 import type { PendingFinalizedRelationCandidate } from '../../shared/finalized-continuity'
 import type { ProjectSessionContext } from '../../shared/ipc-channels'
 import { useCharacterStore } from '../../stores/character-store'
@@ -8,6 +9,16 @@ import { appErrorMessage } from '../../i18n/app-errors'
 import { isProjectSessionCurrent } from '../project-session-gate'
 
 const failureText = (cause: unknown) => appErrorMessage(currentInterfaceLocale(), cause)
+
+export async function decideFinalizedRelation(session: ProjectSessionContext, candidate: PendingFinalizedRelationCandidate, decision: 'accept' | 'decline'): Promise<void> {
+  const commit = async () => {
+    await ipc.invokeWithProjectSession(session, 'finalized-character:decide-relation-candidate', {
+      draftId: candidate.source.draftId, candidateKey: candidate.candidateKey, expectedAuthorRelations: candidate.authorRelations,
+      operationId: `${decision === 'accept' ? ADOPT_RELATION_OPERATION : 'finalized-relation:decline:'}${candidate.candidateKey}`, decision,
+    })
+  }
+  await (decision === 'accept' ? useCharacterStore.getState().adoptRelation(commit, session) : commit())
+}
 
 export function usePendingRelationCandidates(session: ProjectSessionContext) {
   const rosterLoads = useCharacterStore(state => state.rosterLoads)
@@ -39,12 +50,8 @@ export function usePendingRelationCandidates(session: ProjectSessionContext) {
     if (!open || busy) return
     setBusy(true); setError('')
     try {
-      await ipc.invokeWithProjectSession(session, 'finalized-character:decide-relation-candidate', {
-        draftId: open.source.draftId, candidateKey: open.candidateKey, expectedAuthorRelations: open.authorRelations,
-        operationId: `finalized-relation:${decision}:${open.candidateKey}`, decision,
-      })
+      await decideFinalizedRelation(session, open, decision)
       if (!isProjectSessionCurrent(session)) return
-      if (decision === 'accept') await useCharacterStore.getState().load(session.projectPath, session)
       setOpenKey(null)
       await reload()
     } catch (cause) {

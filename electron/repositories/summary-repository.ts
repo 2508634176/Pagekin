@@ -17,6 +17,7 @@ import type {
   FinalizedRelationCandidate,
   FinalizedRelationChange,
   FinalizedRelationDecisionRequest,
+  FinalizedRelationLine,
   PendingFinalizedRelationCandidate,
   FinalizedContinuityProjection,
   FinalizedSourceIdentity,
@@ -555,6 +556,28 @@ function onlyEarlierAdoptionsWroteSinceSnapshot(db: BetterSqlite3.Database, cand
   return isDeepStrictEqual(lines, snapshot)
 }
 
+function finalizedRelationLines(db: BetterSqlite3.Database, characterId: string | null = null): FinalizedRelationLine[] {
+  const pending = new Map(pendingRelationCandidates(db).map(candidate => [candidate.candidateKey, candidate]))
+  const decided = new Set(candidateReceipts(db).map(receipt => receipt.candidateKey))
+  const statementOf = (node: CharacterRelationNode): RelationStatement => ({ sourceId: node.subjectId, targetId: node.targetId, relation: node.value })
+  return [...derivedRelationRuns(markDeclinedRelations(db, readContinuityNodesWithCurrentNames(db, characterId === null ? null : [characterId]))).values()].flatMap((runs): FinalizedRelationLine[] => {
+    const { head, observations, declined } = runs.at(-1)!
+    if (declined || head.provenance.kind !== 'derived' || !head.quote) return []
+    const keyOf = (node: CharacterRelationNode) => node.provenance.kind === 'derived' ? candidateKeysInEitherDirection(node.provenance.source, statementOf(node)) : []
+    const suggested = observations.flatMap(node => pending.get(keyOf(node)[0]) ?? []).at(0)
+    if (suggested) return [{ ...suggested, adoptable: true, recordedOn: [] }]
+    const { source } = head.provenance
+    const { rows } = authorRelationsOfPair(db, head.subjectId, head.targetId)
+    const settings = [...authorRelationRows(db, head.subjectId, head.targetId), ...authorRelationRows(db, head.targetId, head.subjectId)]
+    const recordedOn = [...new Set(settings.filter(row => row.relation === head.value).map(row => row.sourceId))]
+    const line = { candidateKey: keyOf(head)[0], source: structuredClone(source), sourceId: head.subjectId, sourceName: head.subjectName, targetId: head.targetId, targetName: head.targetName,
+      value: head.value, evidence: head.quote, authorRelations: rows.map(row => row.relation), recordedOn }
+    if (recordedOn.length) return [{ ...line, adoptable: false }]
+    const authorSpoke = rows.length > 0 || !!head.matchedAuthor || observations.some(node => keyOf(node).some(key => decided.has(key)))
+    return authorSpoke ? [] : [{ ...line, adoptable: !!currentCharacterStateCandidateRow(db, source.draftId) }]
+  })
+}
+
 function adoptRelationCandidate(db: BetterSqlite3.Database, candidate: FinalizedRelationCandidate, operationId: string, scope: ProjectEpoch): Pick<StoredCharacterStateDecision, 'authorLinesBefore' | 'authorLinesAfter'> {
   const chapter = candidate.source.chapterNumber
   const { sourceId, targetId } = candidate
@@ -702,6 +725,10 @@ export class SummaryRepository {
     return database ? pendingRelationCandidates(database) : []
   }
 
+  static listFinalizedRelations(characterId: string, db: BetterSqlite3.Database): FinalizedRelationLine[] {
+    return finalizedRelationLines(db, characterId).filter(line => !line.recordedOn.includes(characterId))
+  }
+
   static readContinuityNodesForWriting(characterIds: readonly string[], db: BetterSqlite3.Database): ContinuityNode[] {
     return markDeclinedRelations(db, readCharacterContinuityNodes(db, characterIds))
   }
@@ -723,10 +750,10 @@ export class SummaryRepository {
       }
       const row = readCurrentCharacterStateCandidateRow(db, request.draftId)
       const store = parseCharacterStateCandidateStore(row.candidates)
-      const candidate = store.relationPending.find(item => item.candidateKey === request.candidateKey)
-      const current = pendingRelationCandidates(db).find(item => item.candidateKey === request.candidateKey)
-      if (!candidate || !current) throw new Error('FINALIZED_CHARACTER_STATE_CANDIDATE_NOT_FOUND')
-      if (!isDeepStrictEqual(current.authorRelations, request.expectedAuthorRelations)) throw new Error('FINALIZED_CHARACTER_STATE_FIELD_CONFLICT')
+      const candidate = pendingRelationCandidates(db).find(item => item.candidateKey === request.candidateKey)
+        ?? finalizedRelationLines(db).find(item => item.adoptable && item.candidateKey === request.candidateKey)
+      if (!candidate || candidate.source.draftId !== request.draftId) throw new Error('FINALIZED_CHARACTER_STATE_CANDIDATE_NOT_FOUND')
+      if (!isDeepStrictEqual(candidate.authorRelations, request.expectedAuthorRelations)) throw new Error('FINALIZED_CHARACTER_STATE_FIELD_CONFLICT')
       const adoption = request.decision === 'accept' ? adoptRelationCandidate(db, candidate, request.operationId, scope) : {}
       const receipt: StoredCharacterStateDecision = { candidateKey: candidate.candidateKey, operationId: request.operationId, payloadHash, decision: request.decision, source: structuredClone(candidate.source), ...adoption }
       store.relationPending = store.relationPending.filter(item => item.candidateKey !== candidate.candidateKey)
