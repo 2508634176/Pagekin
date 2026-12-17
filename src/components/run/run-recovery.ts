@@ -14,7 +14,7 @@ import type { RecoveryCandidate } from '../../shared/recovery-candidate'
 import { buildReviewCycleRecheckReport, recheckCommitPolicy, type ReviewCycleRecheckContext } from '../../shared/review-cycle'
 import { buildFrozenReviewReport } from '../../shared/review-follow-up'
 import { CURRENT_REVIEW_REPORT_VERSION, parseReviewGenerationResult } from '../../shared/review-generation-report'
-import type { ReviewRevisionRecovery } from '../../shared/review-revision-generation'
+import { REVIEW_REQUESTS_PER_PURPOSE, type ReviewRevisionRecovery } from '../../shared/review-revision-generation'
 import { workflowResourceKey, type WorkflowRun } from '../../stores/workflow-store'
 import type { NoticeTone } from '../ui/Notice'
 
@@ -363,12 +363,15 @@ function reviewDigest(text: string, locale: Locale): string {
   return [`${report.summary}${countLabel}`, ...points].join('\n')
 }
 
+const FOLLOW_UP_ORDER: Record<string, number> = { error: 0, warning: 1, unknown: 2 }
+
 function followUpDigest(text: string, context: ReviewRevisionRecovery['context'], locale: Locale): string {
   const t = lang(locale)
   try {
     const report = buildFrozenReviewReport({ ...context, uiLocale: locale }, text, { reportVersion: CURRENT_REVIEW_REPORT_VERSION })
     const label: Record<string, string> = { error: t('问题', 'Issue'), warning: t('建议', 'Suggestion'), unknown: t('待核实', 'Needs verification') }
-    const points = (report.items as RecheckItems).filter(item => item.severity !== 'pass' && item.verdict !== 'skipped' && (item.verdict ?? item.change ?? item.goalId) !== undefined).slice(0, 2)
+    const points = (report.items as RecheckItems).filter(item => item.severity !== 'pass' && item.verdict !== 'skipped' && (item.verdict ?? item.change ?? item.goalId) !== undefined)
+      .sort((a, b) => FOLLOW_UP_ORDER[String(a.severity)]! - FOLLOW_UP_ORDER[String(b.severity)]!).slice(0, 2)
       .map(item => t(`${label[String(item.severity)]} · ${item.category}：${item.description}`, `${label[String(item.severity)]} · ${item.category}: ${item.description}`))
     return [report.summary, ...points].join('\n')
   } catch {
@@ -406,7 +409,8 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
   const digest = (item: RecoveryText) => followUp ? followUpDigest(item.text, recovery.context, locale) : recheck ? recheckDigest(recheckItems(item, recovery, recheck, locale), locale) : reviewDigest(item.text, locale)
   const shown = (item: RecoveryText): ReviewText => ({ ...item, display: review ? digest(item) : item.text })
   const requestsReview = review && !recovery.saved && !canCommitRecoveredReview(recovery)
-  const exhausted = requestsReview && recovery.attemptedPurposes.filter(purpose => purpose === 'review-chapter-rebuild').length >= 2
+  const nextPurpose = recovery.attemptedPurposes.includes('review-chapter-rebuild') ? 'review-chapter-rebuild' : 'review-chapter'
+  const exhausted = requestsReview && recovery.attemptedPurposes.filter(purpose => purpose === nextPurpose).length >= REVIEW_REQUESTS_PER_PURPOSE
   const canResume = reviewCanResume(view, recovery) && !exhausted
   const current = recovery.sourceStatus === 'current'
   const live = view.status !== 'cancelled'

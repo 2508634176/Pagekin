@@ -68,6 +68,8 @@ export type ReviewRevisionContextV2 = { version: 2 } & Pick<ReviewRevisionMateri
   | 'writingLanguage' | 'uiLocale' | 'authorInputs' | 'frozenGoals' | 'preflightFindings' | 'confirmation' | 'recheck' | 'followUp'>
   & { wordsPerChapter: number; inputHash: string }
 export type ReviewRevisionContext = ReviewRevisionContextV1 | ReviewRevisionContextV2
+export const REVIEW_REQUESTS_PER_PURPOSE = 2
+
 export const reviewWordsPerChapter = (context: ReviewRevisionContext): number =>
   context.version === 1 ? context.config.wordsPerChapter : context.wordsPerChapter
 export function reviewRevisionContextV2(materials: ReviewRevisionMaterials, inputHash: string): ReviewRevisionContextV2 {

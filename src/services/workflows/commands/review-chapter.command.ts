@@ -2,7 +2,7 @@ import { redactVisibleCompletionText, type BoundedCompletion } from '../bounded-
 import { reviewTransportNote } from '../../generation/prompt-budget-failure'
 import { reviewTimeContinuity } from '../../../shared/chapter-time-continuity'
 import type { CommandExecuteParams, WorkflowGenerationRuntimeDependencies } from './base-command'
-import type { PreparedReviewRevisionContext, ReviewRevisionMaterials, ReviewRevisionRecovery } from '../../../shared/review-revision-generation'
+import { REVIEW_REQUESTS_PER_PURPOSE, type PreparedReviewRevisionContext, type ReviewRevisionMaterials, type ReviewRevisionRecovery } from '../../../shared/review-revision-generation'
 import { ReviewRevisionCommand, type ReviewRevisionCommandSource } from './review-revision-command'
 import { parseReviewGenerationResult } from '../../../shared/review-generation-report'
 import { followUpContract, followUpPrompt, parseFollowUpResult } from '../../../shared/review-follow-up'
@@ -149,9 +149,9 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
     }
     const generate = async (purpose: 'review-chapter' | 'review-chapter-rebuild', prompt: string) => {
       const used = attempts.filter(item => item === purpose).length
-      if (used >= 2) throw new Error('GENERATION_REVIEW_REPLACEMENT_LIMIT')
+      if (used >= REVIEW_REQUESTS_PER_PURPOSE) throw new Error('GENERATION_REVIEW_REPLACEMENT_LIMIT')
       return this.callLLMWithBoundedCompletion(prompt, builder.getSystemRole(), params.callbacks,
-        { mode: 'replace-structured-output', maxContinuations: 1 - used },
+        { mode: 'replace-structured-output', maxContinuations: REVIEW_REQUESTS_PER_PURPOSE - 1 - used },
         { responseFormat: { type: 'json_object' }, purpose, reasoningStage: 'review', writingSkillStage: 'review' }, params.context)
     }
     if (frozen.recheck) {

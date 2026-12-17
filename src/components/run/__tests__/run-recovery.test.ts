@@ -271,6 +271,18 @@ describe('审稿候选的片段', () => {
     expect(english.artifacts[0].display.split('\n')[0]).toBe('Of 2 selected: 1 fixed, 1 not fixed, 0 unclear. New issues in the changes: 0.')
   })
 
+  it('复查摘要先列严重的：改动处新发现的问题排在说不准的前面', () => {
+    const reply = JSON.stringify({ previous: [{ id: 1, status: 'unsure', quote: '', description: '说不清。' }, { id: 2, status: 'open', quote: '铺垫照旧', description: '还在。' }],
+      checks: [{ change: 1, facts: '钟声时间', against: '', ok: false }], items: [{ change: 1, category: '设定', quote: '钟声在正点响起', description: '钟声改了时间却没交代。', severity: 'error' }], summary: '模型的话' })
+    const changed = { context: { ...FOLLOW_UP.context, followUp: { ...FOLLOW_UP.context.followUp, changes: [{ before: '钟声提前响起。', after: '钟声在正点响起。' }] } } }
+    expect(review(changed, output(reply)).artifacts[0].display.split('\n').slice(1)).toEqual(['问题 · 设定：钟声改了时间却没交代。', '建议 · 节奏：铺垫偏长。'])
+  })
+
+  it('还没重建过、首次请求已用满两次：按钮同样不可点，说次数用完', () => {
+    const exhausted = review({ ...FOLLOW_UP, attemptedPurposes: ['review-chapter', 'review-chapter'] }, output('{"summary": 没写完'))
+    expect(exhausted).toMatchObject({ canAct: false, notes: ['当前任务的审稿请求次数已用尽。原稿保留，可从原稿发起新的审稿任务。'] })
+  })
+
   it('复查没拿到能用的结果：退回说明，按钮写重新复查', () => {
     const entry = review(FOLLOW_UP, output('{"summary": 没写完'))
     expect(entry.artifacts[0].display).toBe('这是复查的结构化结果，未能整理成摘要；复制可得到原文。')
