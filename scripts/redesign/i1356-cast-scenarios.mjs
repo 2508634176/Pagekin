@@ -162,18 +162,22 @@ export const I1356_CAST_SCENARIOS = {
   'i1356-cast-removed': afterAuthorChange(() => [{ characterId: `draft:${randomUUID()}`, name: '守塔人', role: 'supporting', gender: '', age: '', appearance: '', personality: '',
     background: '', abilities: '', motivation: '', relationships: [], arc: '', notes: '' }], async (context, requests) => {
     await press(context.page, SWITCH)
-    const first = { 请求: requests.take(), 批次: await batches(context), 提示: await failure(context.page).allInnerTexts() }
+    assert.deepEqual(requests.take(), [], '第一次点：角色补不了，也不写第 4 章')
+    assert.deepEqual(await batches(context), [{ next: 4, saved: [[3, true]] }])
+    const stopped = await failure(context.page).innerText()
+    assert.match(stopped, /角色状态更新.*有角色被删了/u)
     await context.shoot('i1356-cast-removed-first')
-    if (first.批次[0].next === 4) await press(context.page, (await buttonNames(context.page))[0])
-    assert.deepEqual((await batches(context)).map(batch => batch.next), [null], '角色删掉后最多再点一次就能写完')
+    await press(context.page, (await buttonNames(context.page))[0])
     const second = requests.take()
+    assert.deepEqual(second.slice(0, REST.length), REST, '第二次点：直接写第 4 章')
+    assert.deepEqual(await batches(context), [{ next: null, saved: [[3, true], [4, true]] }])
     await stage.openChapter(context.page, 3)
     const post = chapterView.postProcess(context.page)
     await post.waitFor({ state: 'visible' })
     const left = (await post.innerText()).replace(/\s+/gu, ' ')
     assert.match(left, /3 \/ 4 完成.*角色状态更新 .*有角色被删了/u, '放行之后，第 3 章仍标着角色没更新和原因')
     await context.shoot('i1356-cast-removed-chapter3')
-    return { first, 第二次的请求: second, 第3章后处理: left }
+    return { 停下时的提示: stopped, 第二次的请求: second, 第3章后处理: left }
   }),
   'i1356-cast-en': inLanguage('en-US', 'Continue this batch', 'Go to retry'),
   'i1356-cast-ja': inLanguage('ja-JP', 'この一括執筆を続行', '再試行へ'),
