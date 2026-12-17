@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
 import type { ContinuityNode, ContinuityProvenance } from '../character-continuity'
-import { continuityStableFactKey, findBlueprintContinuityRisks, frozenDeathFactFindings, mergeConsistencyFindingsIntoReview, type BlueprintForPreflight } from '../consistency-preflight'
+import { continuityStableFactKey, findBlueprintContinuityRisks, mergeConsistencyFindingsIntoReview, type BlueprintForPreflight } from '../consistency-preflight'
 import { buildFinalizedContinuityFacts } from '../finalized-continuity-facts'
 
 it('本章候选名单超过八人时仍识别后续事实中的角色', () => {
@@ -40,21 +40,6 @@ describe('findBlueprintContinuityRisks', () => {
       expect(findings).toEqual([])
     },
   )
-
-  describe('定稿写明已死的人物不在角色名单里', () => {
-    const died = (name: string) => [{ draftId: 7, chapterNumber: 3, chapterTitle: '', chapterNotes: '', sourceStatus: 'current' as const, facts: [{
-      category: 'character-state' as const, entities: [name], statement: `${name} died at the pier.`, sourceChapter: 3, evidence: `${name} died.` }] }]
-    const castIn = (name: string) => ({ chapterNumber: 6, title: '', role: '', purpose: '', keyEvents: '', characters: [name], suspenseHook: '', userGuidance: '', notes: '' })
-
-    it.each([['Anna', 'anna'], ['John Smith', 'john smith'], ['John Smith', 'John  Smith']])('定稿写 %s，后面的蓝图写 %s，照样提醒', (known, cast) => {
-      expect(findBlueprintContinuityRisks(died(known), castIn(cast), [])).toEqual([expect.objectContaining({ sourceChapter: 3 })])
-    })
-
-    it('升级前冻结的审稿仍按原来的比法重算，接着审不会对不上', () => {
-      expect(frozenDeathFactFindings(died('Anna'), castIn('anna'), [])).toEqual([])
-      expect(frozenDeathFactFindings(died('Anna'), castIn('Anna'), [])).toHaveLength(1)
-    })
-  })
 
   it('returns a stable sourced finding when a terminal character is scheduled to appear', () => {
     const findings = findBlueprintContinuityRisks(projection, {

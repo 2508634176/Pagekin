@@ -47,10 +47,6 @@ function normalizedKeyPart(value: string): string {
   return value.trim().replace(/\s+/gu, ' ')
 }
 
-function characterNameKey(name: string): string {
-  return characterRosterIdentityKey(normalizedKeyPart(name))
-}
-
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
 }
@@ -104,15 +100,15 @@ interface BlueprintRuleContext {
 
 interface DeathFact { subject: string; finding: ConsistencyFinding }
 
-function scheduledDeathFacts(projections: readonly FinalizedContinuityProjection[], blueprint: BlueprintForPreflight, nameKey: (name: string) => string): DeathFact[] {
-  const characters = new Set(blueprint.characters.map(nameKey))
+function scheduledDeathFacts(projections: readonly FinalizedContinuityProjection[], blueprint: BlueprintForPreflight): DeathFact[] {
+  const characters = new Set(blueprint.characters.map(normalizedKeyPart))
   return projections.flatMap(projection => (
     projection.sourceStatus === 'current' ? (projection.facts ?? []) : []
   ).flatMap((fact) => {
     if (fact.category !== 'character-state') return []
     const subject = fact.entities
       .map(normalizedKeyPart)
-      .find(entity => characters.has(nameKey(entity)) && isExplicitTerminalSubject(fact.statement, entity))
+      .find(entity => characters.has(entity) && isExplicitTerminalSubject(fact.statement, entity))
     if (!subject) return []
     return [{ subject, finding: {
       stableFactKey: continuityStableFactKey(fact),
@@ -134,7 +130,7 @@ function scheduledDeathFacts(projections: readonly FinalizedContinuityProjection
 export function frozenDeathFactFindings(projections: readonly FinalizedContinuityProjection[], blueprint: BlueprintForPreflight,
   exemptions: readonly ConsistencyExemption[]): ConsistencyFinding[] {
   const exempted = exemptedFactKeys(exemptions, blueprint.chapterNumber)
-  return scheduledDeathFacts(projections, blueprint, normalizedKeyPart).map(fact => fact.finding).filter(finding => !exempted.has(finding.stableFactKey))
+  return scheduledDeathFacts(projections, blueprint).map(fact => fact.finding).filter(finding => !exempted.has(finding.stableFactKey))
 }
 
 export const deathFindingKey = (characterId: string, chapter: number) => `death:${chapter}:${characterId}`
@@ -195,10 +191,10 @@ function deathBasis(death: readonly LifeRecord[], characterId: string | undefine
 }
 
 function deadCharacterScheduled({ blueprint, projections, exempted, nodes }: BlueprintRuleContext): ConsistencyFinding[] {
-  const cast = new Set(blueprint.characters.map(characterNameKey))
+  const cast = new Set(blueprint.characters.map(characterRosterIdentityKey))
   const characters = new Map<string, { name: string; id?: string; records: LifeRecord[] }>()
   const add = (name: string, record: LifeRecord) => {
-    const identity = characterNameKey(name)
+    const identity = characterRosterIdentityKey(name)
     if (!cast.has(identity)) return
     const character = characters.get(identity) ?? { name, records: [] }
     character.id ??= record.node?.subjectId
@@ -208,7 +204,7 @@ function deadCharacterScheduled({ blueprint, projections, exempted, nodes }: Blu
   for (const node of bodyStatesAtStartOf(nodes, blueprint.chapterNumber)) {
     add(node.subjectName, { chapter: node.effectiveChapter, rank: node.provenance.kind === 'derived' ? 0 : 2, life: lifeOf(node), node })
   }
-  for (const fact of scheduledDeathFacts(projections, blueprint, characterNameKey)) add(fact.subject, { chapter: fact.finding.sourceChapter, rank: 1, life: 'dead', fact })
+  for (const fact of scheduledDeathFacts(projections, blueprint)) add(fact.subject, { chapter: fact.finding.sourceChapter, rank: 1, life: 'dead', fact })
   return [...characters.values()].flatMap(({ name, id, records }) => {
     const death = currentDeath(records)
     if (!death.length || death.some(({ fact }) => fact && exempted.has(fact.finding.stableFactKey))) return []
