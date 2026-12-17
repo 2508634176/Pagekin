@@ -814,6 +814,28 @@ describe('durable directory continuation selection', () => {
     arrange([parent, { ...child, remainingRange: null }])
     await expect(resolveDirectoryContinuation({ mode: 'full', continueDirectoryOperationId: parent.operationId }, session, 'zh-CN')).rejects.toThrow('DIRECTORY_PROGRESS_COMPLETE')
   })
+  it('接着生成时沿用原运行冻结的人物状态；升级前的旧进度没有这一项，接着生成也不加', async () => {
+    const states = JSON.stringify([{ fromChapter: 161, text: '【定稿后的人物状态】温若已死' }])
+    arrange([{ ...base, authorInputs: [...base.authorInputs!, { id: 'directory:character-states', text: states }] }])
+    await expect(resolveDirectoryContinuation({ mode: 'full', continueDirectoryOperationId: base.operationId }, session, 'zh-CN'))
+      .resolves.toMatchObject({ characterStates: states })
+    arrange([base])
+    await expect(resolveDirectoryContinuation({ mode: 'full', continueDirectoryOperationId: base.operationId }, session, 'zh-CN'))
+      .resolves.toMatchObject({ characterStates: '' })
+  })
+  it('从恢复稿接着生成剩余章时，沿用来源运行冻结的人物状态', async () => {
+    const states = JSON.stringify([{ fromChapter: 6, text: '【定稿后的人物状态】温若已死' }])
+    useProjectStore.setState({ currentProject: { ...project(session.projectPath), id: session.projectId, sessionLease: session.leaseId } })
+    const invoke = stubIpcInvoke({ authorInputs: [{ id: 'directory:character-states', text: states }] })
+    await expect(resolveDirectoryContinuation({ mode: 'append', startChapter: 6, count: 3, restartFrom: handle }, session, 'zh-CN'))
+      .resolves.toMatchObject({ startChapter: 6, count: 3, restartFrom: handle, characterStates: states })
+    expect(invoke).toHaveBeenCalledWith('generation:read-context', { handle }, session)
+    stubIpcInvoke({ authorInputs: [] })
+    await expect(resolveDirectoryContinuation({ mode: 'append', startChapter: 6, restartFrom: handle }, session, 'zh-CN')).resolves.toMatchObject({ characterStates: '' })
+  })
+  it('全新生成不带冻结的人物状态，由生成命令现取', async () => {
+    expect(await resolveDirectoryContinuation({ mode: 'append', startChapter: 6, count: 3 }, session, 'zh-CN')).not.toHaveProperty('characterStates')
+  })
   it('英文界面下旧进度缺少冻结作者输入：说明是英文（#471）', async () => {
     arrange([{ ...base, authorInputs: [] }])
     await expect(resolveDirectoryContinuation({ mode: 'full', continueDirectoryOperationId: base.operationId }, session, 'en-US'))

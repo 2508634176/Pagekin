@@ -15,7 +15,6 @@ function openCharacter(characterId: string, name: string) {
 
 export default function BlueprintContinuityNotices({ chapterNumber, notice, ai }: { chapterNumber: number; notice: BlueprintContinuityNotice; ai: BlueprintAiCheck }) {
   const text = useLocaleStore(s => s.text)
-  const locale = useLocaleStore(s => s.locale)
   const exempted = notice.exempted(chapterNumber)
   return (
     <>
@@ -23,7 +22,7 @@ export default function BlueprintContinuityNotices({ chapterNumber, notice, ai }
         <Notice
           key={finding.stableFactKey}
           tone="warn"
-          title={locale === 'en-US' ? finding.issue.enUS : finding.issue.zhCN}
+          title={text(finding.issue.zhCN, finding.issue.enUS, finding.issue.jaJP ?? finding.issue.enUS)}
           actions={(
             <>
               <PreflightExemptButtons busy={notice.busy} onExempt={scope => void notice.exempt(chapterNumber, finding, scope)} />
@@ -36,7 +35,7 @@ export default function BlueprintContinuityNotices({ chapterNumber, notice, ai }
           )}
         >
           <p><PreflightFindingSource finding={finding} /></p>
-          <p>{locale === 'en-US' ? finding.suggestion.enUS : finding.suggestion.zhCN}</p>
+          <p>{text(finding.suggestion.zhCN, finding.suggestion.enUS, finding.suggestion.jaJP ?? finding.suggestion.enUS)}</p>
         </Notice>
       ))}
       {exempted && (

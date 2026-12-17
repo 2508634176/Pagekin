@@ -1,5 +1,5 @@
 import { CHARACTER_STATE_TEXT_FIELDS, type CharacterStateTextField } from './character-roster'
-import type { FinalizedCharacterEvidence, FinalizedSourceIdentity } from './finalized-continuity'
+import type { FinalizedCharacterEvidence, FinalizedRelationLine, FinalizedSourceIdentity } from './finalized-continuity'
 
 export type ContinuityProvenance =
   | { kind: 'author'; operationId: string }
@@ -45,7 +45,7 @@ export function firstVisibleChapter(node: ContinuityNode): number {
   return authorDecided(node.provenance) ? node.effectiveChapter : node.effectiveChapter + 1
 }
 
-function newer(candidate: ContinuityNode, current: ContinuityNode): boolean {
+export function supersedesNode(candidate: ContinuityNode, current: ContinuityNode): boolean {
   if (candidate.effectiveChapter !== current.effectiveChapter) return candidate.effectiveChapter > current.effectiveChapter
   const [left, right] = [authorDecided(candidate.provenance), authorDecided(current.provenance)]
   return left !== right ? left : candidate.seq > current.seq
@@ -102,7 +102,7 @@ export function latestNodesBefore(nodes: readonly ContinuityNode[], chapter: num
   for (const node of nodes) {
     if (isDerivedRelation(node) || firstVisibleChapter(node) > chapter) continue
     const key = seriesKey(node), current = latest.get(key)
-    if (!current || newer(node, current)) latest.set(key, node)
+    if (!current || supersedesNode(node, current)) latest.set(key, node)
   }
   const settings = [...latest.values()], inForce = [...settings]
   for (const runs of derivedRelationRuns(nodes).values()) {
@@ -128,6 +128,10 @@ export interface StateChapterRange { next: number; last: number }
 export interface CharacterContinuityTimeline {
   nodes: ContinuityNode[]
   chapterRange: StateChapterRange
+  unfinalizedChapters: number[]
+}
+export interface CharacterContinuityView extends CharacterContinuityTimeline {
+  relations: FinalizedRelationLine[]
 }
 
 export function resolveStateEffectiveChapter(requested: unknown, range: StateChapterRange): number {
@@ -153,6 +157,8 @@ export interface CharacterTimelineChapter { chapter: number; changes: CharacterT
 const aspectRank = (node: ContinuityNode) => node.aspect === 'relation' ? CHARACTER_STATE_TEXT_FIELDS.length : CHARACTER_STATE_TEXT_FIELDS.indexOf(node.aspect)
 const targetOf = (node: ContinuityNode) => node.aspect === 'relation' ? node.targetName : ''
 
+export const ADOPT_RELATION_OPERATION = 'finalized-relation:accept:'
+
 function foldAdoptedRelations(changes: readonly CharacterTimelineChange[]): CharacterTimelineChange[] {
   const absorbed = new Set<CharacterTimelineChange>()
   const folded = changes.map(change => {
@@ -162,9 +168,9 @@ function foldAdoptedRelations(changes: readonly CharacterTimelineChange[]): Char
     const samePair = (other: CharacterTimelineChange) => other.node.aspect === 'relation' && other.node.subjectId === node.subjectId && other.node.targetId === node.targetId
     const found = changes.find(other => samePair(other) && other.source === 'finalized' && other.value === change.value)
     const replaced = changes.filter(other => samePair(other) && other.removed && other.node.provenance.kind === 'author' && other.node.provenance.operationId === operationId)
-    if (!found || !replaced.length) return change
+    if (!found || (!replaced.length && !operationId.startsWith(ADOPT_RELATION_OPERATION))) return change
     for (const other of [found, ...replaced]) absorbed.add(other)
-    return { ...change, node: { ...node, quote: found.node.quote }, replaced: replaced.map(other => other.value) }
+    return { ...change, node: { ...node, quote: found.node.quote }, ...(replaced.length && { replaced: replaced.map(other => other.value) }) }
   })
   return folded.filter(change => !absorbed.has(change))
 }
@@ -192,7 +198,7 @@ export function characterTimeline(nodes: readonly ContinuityNode[]): CharacterTi
   }
   const chapters = new Map<number, CharacterTimelineChange[]>()
   for (const line of series.values()) {
-    line.sort((left, right) => newer(left, right) ? 1 : newer(right, left) ? -1 : 0)
+    line.sort((left, right) => supersedesNode(left, right) ? 1 : supersedesNode(right, left) ? -1 : 0)
     let previous = ''
     line.forEach((node, index) => {
       const removed = node.value === ''

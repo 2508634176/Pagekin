@@ -14,6 +14,7 @@ import { EmptyState } from '../../ui/EmptyState'
 import { Menu } from '../../ui/Menu'
 import { SegmentedControl } from '../../ui/SegmentedControl'
 import { pluralEn } from '../../../shared/plural-en'
+import FinalizedRelations from './FinalizedRelations'
 import CharacterTimeline, { StateChapterNote } from './CharacterTimeline'
 import { useCharacterTimeline } from './use-character-timeline'
 
@@ -42,7 +43,7 @@ export default function CharacterProfile({ projectKey }: { projectKey: string })
   const [confirming, setConfirming] = useState<'selected' | 'all' | null>(null)
   const [timelineOpen, setTimelineOpen] = useState(false)
   const avatar = useCharacterAvatar(card?.characterId ?? null, dataReady && view === 'edit')
-  const timeline = useCharacterTimeline(card?.characterId, dataReady && view === 'state')
+  const { timeline, reload: reloadTimeline } = useCharacterTimeline(card?.characterId, dataReady && view !== 'graph')
   const roleText = (role: unknown) => {
     const { zhCN, enUS, jaJP } = getCharacterRoleLabels(role)
     return text(zhCN, enUS, jaJP)
@@ -215,11 +216,14 @@ export default function CharacterProfile({ projectKey }: { projectKey: string })
             {textArea('abilities', text('能力', 'Abilities', '能力'), 3)}
             <Field label={text('关系网', 'Relationships', '人間関係')} hint={text('每行一位', 'One per line', '1行に1人')}>
               {id => (
-                <textarea id={id} className="pi-input cast-input cast-textarea" rows={3} value={profile.relationshipEditorText}
+                <>
+                <textarea id={id} className="pi-input cast-input cast-textarea" rows={3} value={profile.relationshipEditorText} readOnly={identityBusy && !profile.saving}
                   placeholder={text('例如：陆云飞：竞争对手（权力斗争）', 'For example: Lu Yunfei: rival (power struggle)', '例：陸雲飛：ライバル（権力争い）')}
                   onChange={event => profile.updateCurrentField(selectedId!, 'relationships', relationshipStorageFromEditor(event.target.value, {
                     identities: characters, selfCharacterId: card.characterId, selfName: card.name, previousStorage: card.relationships,
                   }))} />
+                {card.characterId && !card.characterId.startsWith('draft:') && <FinalizedRelations key={card.characterId} timeline={timeline} characterId={card.characterId} projectKey={projectKey} disabled={identityBusy || profile.saving} onStale={reloadTimeline} />}
+                </>
               )}
             </Field>
             {textArea('arc', text('成长轨迹', 'Character arc', '成長の軌跡'), 3)}

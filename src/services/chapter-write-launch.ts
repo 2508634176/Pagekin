@@ -4,6 +4,8 @@ import type { Locale } from '../i18n/types'
 import { isProjectSessionCurrent } from '../components/project-session-gate'
 import { useLLMStore } from '../stores/llm-store'
 import { currentInterfaceLocale, useLocaleStore } from '../stores/locale-store'
+import { ignoreFailure } from '../shared/ignore-failure'
+import { WORKING_DRAFT_STATUSES } from '../shared/draft-status'
 import { note } from '../shared/failure'
 import { failureOr, failureText, reasonOf } from '../i18n/app-errors'
 import { useWorkflowStore, workflowResourceConflictMessage } from '../stores/workflow-store'
@@ -119,6 +121,14 @@ export type ChapterWriteOutcome =
   | { kind: 'preflight'; preflight: ConsistencyPreflightResult }
   | { kind: 'started' }
 
+async function readUnfinalizedBlocker(session: ProjectSessionContext, { next, gaps, writable }: WritableChapters, target: number): Promise<number | null> {
+  if (writable.includes(target)) return null
+  const blocker = target > next ? next : gaps.find(gap => gap.from <= target && target <= gap.to)?.from
+  if (blocker === undefined) return null
+  const drafts = await ignoreFailure('drafts of the blocking chapter unavailable', () => ipc.invokeWithProjectSession(session, 'db:draft-list', blocker, session.projectPath))
+  return drafts?.some(draft => (WORKING_DRAFT_STATUSES as readonly string[]).includes(draft.status)) ? blocker : null
+}
+
 export async function launchChapterWrite({
   session, form, generationModelId, wordsPerChapter, ignoreFindingsOnce, locale, signal,
 }: ChapterWriteLaunch): Promise<ChapterWriteOutcome> {
@@ -135,13 +145,18 @@ export async function launchChapterWrite({
 
   const targetChapter = Number(form.chapterNumber) || 1
   let chapters: WritableChapters
+  let unfinalizedBlocker: number | null
   try {
     chapters = await readWritableChapters(session, locale)
+    unfinalizedBlocker = await readUnfinalizedBlocker(session, chapters, targetChapter)
   } catch (error) {
     if (gone()) return { kind: 'stale' }
     return { kind: 'authority-error', message: failureText(currentInterfaceLocale(), failureOr(READ_FAILED, reasonOf(error))) }
   }
   if (gone()) return { kind: 'stale' }
+  if (unfinalizedBlocker !== null) {
+    return { kind: 'blocked', message: text(`请先定稿第 ${unfinalizedBlocker} 章。`, `Finalize Chapter ${unfinalizedBlocker} first.`, `先に第${unfinalizedBlocker}章を定稿してください。`) }
+  }
   if (!chapters.writable.includes(targetChapter)) {
     return { kind: 'blocked', message: text(
       `第 ${targetChapter} 章现在还不能写。现在可以写第 ${chapters.writable.join('、')} 章，从蓝图进入。`,
@@ -160,6 +175,11 @@ export async function launchChapterWrite({
   }
 
   if (!ignoreFindingsOnce) {
+    const logUnread = () => addLog('info', text(
+      '一致性证据暂时不可用；本次创作仍会继续。',
+      'Continuity evidence is temporarily unavailable; writing will continue.',
+      '整合性の確認に必要な情報を取得できませんでした。執筆を続けます。',
+    ))
     try {
       const persisted = await ipc.invokeWithProjectSession(session, 'db:blueprint-get', targetChapter, projectPath)
       const preflight = await readConsistencyPreflight(session, [{
@@ -175,14 +195,11 @@ export async function launchChapterWrite({
         ...filledBlueprintBridge(persisted ?? {}),
       }])
       if (gone()) return { kind: 'stale' }
+      if (preflight.statesUnread) logUnread()
       if (preflight.findings.length > 0) return { kind: 'preflight', preflight }
     } catch {
       if (gone()) return { kind: 'stale' }
-      addLog('info', text(
-        '一致性证据暂时不可用；本次创作仍会继续。',
-        'Continuity evidence is temporarily unavailable; writing will continue.',
-        '整合性の確認に必要な情報を取得できませんでした。執筆を続けます。',
-      ))
+      logUnread()
     }
   }
 

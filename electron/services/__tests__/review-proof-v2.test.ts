@@ -116,11 +116,11 @@ describe('新写入的审修证明不随前文章数增长（#702 PR 2）', () =
     expect(Math.abs(bytes(48) - bytes(3))).toBeLessThanOrEqual(64)
   })
 
-  it('预检命中每条不超过 0.7 KB', () => {
+  it('同一人物的死亡提醒只冻结一条，不超过 0.7 KB，不随前文章数增长', () => {
     for (const chapters of [3, 48]) {
       const { preflightFindings } = deadCharacterContext(chapters)
-      expect(preflightFindings).toHaveLength(chapters)
-      expect(Buffer.byteLength(JSON.stringify(preflightFindings))).toBeLessThanOrEqual(700 * chapters)
+      expect(preflightFindings).toHaveLength(1)
+      expect(Buffer.byteLength(JSON.stringify(preflightFindings))).toBeLessThanOrEqual(700)
     }
   })
 })

@@ -5,7 +5,7 @@ import { pluralEn } from '../../../shared/plural-en'
 import { useLocaleStore, type LocaleState } from '../../../stores/locale-store'
 import { CHARACTER_STATE_FIELDS } from '../../editor/character-state-fields'
 import { Button } from '../../ui/Button'
-import type { CharacterTimelineView } from './use-character-timeline'
+import { unfinalizedNote, type CharacterTimelineView } from './use-character-timeline'
 
 type Text = LocaleState['text']
 
@@ -16,7 +16,7 @@ const SOURCE_LABELS: Readonly<Record<CharacterTimelineSource, readonly [string, 
 }
 
 function fieldLabel({ node }: CharacterTimelineChange, text: Text): string {
-  if (node.aspect === 'relation') return text(`与${node.targetName}的关系`, `With ${node.targetName}`, `${node.targetName}との関係`)
+  if (node.aspect === 'relation') return text(`${node.subjectName} → ${node.targetName}：`, `${node.subjectName} → ${node.targetName}:`, `${node.subjectName} → ${node.targetName}：`)
   const [, zh, en, ja] = CHARACTER_STATE_FIELDS.find(([field]) => field === node.aspect)!
   return text(zh, en, ja)
 }
@@ -50,8 +50,11 @@ export default function CharacterTimeline({ timeline, open, onOpenChange }: { ti
   const text = useLocaleStore(state => state.text)
   if (timeline.status === 'loading') return null
   if (timeline.status === 'failed') return <p className="cast-timeline-empty">{text('时间线暂时读不出来', 'The timeline could not be read', 'タイムラインを読み込めませんでした。')}</p>
-  if (timeline.changeCount === 0) return <p className="cast-timeline-empty">{text('时间线 · 还没有逐章记录', 'Timeline · nothing recorded yet', 'タイムライン · 章ごとの記録はまだありません')}</p>
+  const note = unfinalizedNote(timeline, text)
+  if (timeline.changeCount === 0) return <p className="cast-timeline-empty">{note ?? text('时间线 · 还没有逐章记录', 'Timeline · nothing recorded yet', 'タイムライン · 章ごとの記録はまだありません')}</p>
   return (
+    <>
+    {note && <p className="cast-timeline-empty">{note}</p>}
     <details className="cast-timeline" open={open} onToggle={event => onOpenChange(event.currentTarget.open)}>
       <summary className="cast-timeline-summary pi-focusable">
         <ChevronRight className="cast-timeline-chevron" size={14} aria-hidden />
@@ -69,6 +72,7 @@ export default function CharacterTimeline({ timeline, open, onOpenChange }: { ti
         ))}
       </ol>
     </details>
+    </>
   )
 }
 

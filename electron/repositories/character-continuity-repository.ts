@@ -3,6 +3,7 @@ import type BetterSqlite3 from 'better-sqlite3'
 import type { CharacterApproval } from '../../src/shared/character-identity'
 import { withoutRelationRestatements, type CharacterContinuityTimeline, type CharacterStateNode, type ContinuityNode, type ContinuityProvenance, type StateChapterRange } from '../../src/shared/character-continuity'
 import { CHARACTER_STATE_TEXT_FIELDS, type CharacterStateTextField } from '../../src/shared/character-roster'
+import { WORKING_DRAFT_STATUS_SQL } from '../../src/shared/draft-status'
 import type { FinalizedCharacterEvidence, FinalizedSourceIdentity } from '../../src/shared/finalized-continuity'
 
 export const CHARACTER_STATE_COLUMNS: Readonly<Record<CharacterStateTextField, string>> = Object.freeze({
@@ -172,17 +173,22 @@ export function readCharacterStateNodes(db: BetterSqlite3.Database, activeCharac
     .all(JSON.stringify(activeCharacterIds), JSON.stringify(CHARACTER_STATE_TEXT_FIELDS)) as NodeRow[]).map(parseNode) as CharacterStateNode[]
 }
 
-export function readContinuityNodesWithCurrentNames(db: BetterSqlite3.Database): ContinuityNode[] {
+export function readContinuityNodesWithCurrentNames(db: BetterSqlite3.Database, characterIds: readonly string[] | null = null): ContinuityNode[] {
   const names = new Map((db.prepare('SELECT character_id,name FROM characters').all() as { character_id: string; name: string }[])
     .map(row => [row.character_id, row.name]))
-  return readCharacterContinuityNodes(db).map(node => ({
+  return readCharacterContinuityNodes(db, characterIds).map(node => ({
     ...node,
     subjectName: names.get(node.subjectId) ?? node.subjectName,
     ...(node.aspect === 'relation' ? { targetName: names.get(node.targetId) ?? node.targetName } : {}),
   }))
 }
 
+function readUnfinalizedChapters(db: BetterSqlite3.Database): number[] {
+  return db.prepare(`SELECT DISTINCT chapter_number FROM drafts WHERE status IN (${WORKING_DRAFT_STATUS_SQL})
+    AND chapter_number NOT IN (SELECT chapter_number FROM drafts WHERE status='finalized') ORDER BY chapter_number`).pluck().all() as number[]
+}
+
 export function readCharacterContinuityTimeline(db: BetterSqlite3.Database, characterId: string): CharacterContinuityTimeline {
-  const nodes = withoutRelationRestatements(readCharacterContinuityNodes(db, [characterId])).filter(node => node.subjectId === characterId)
-  return { nodes, chapterRange: readStateChapterRange(db) }
+  return { nodes: withoutRelationRestatements(readContinuityNodesWithCurrentNames(db, [characterId])), chapterRange: readStateChapterRange(db),
+    unfinalizedChapters: readUnfinalizedChapters(db) }
 }

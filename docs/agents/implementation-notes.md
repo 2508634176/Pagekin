@@ -215,6 +215,7 @@
 - `src/services/prompt-catalog.ts`：`FILE_READ_CODES` 是单个文件读不出的码，和内容损坏一样列进文件名。只有对所有文件都成立的原因（会话已换、租约过期）才单独说明。
 - `src/services/update-presentation.ts`、`src/shared/ipc-channels.ts` 的 `UpdateIpcResult`：能否重试由主进程判定，用 `retryable` 单独带，不从码推断。
 - `src/services/consistency-preflight.ts`：回执和关系节点读不出来时只少一类提示，不挡其他提示，也不挡写作。
+- `summary-repository.ts` 的 `finalizedRelationLines`：角色页「正文里」那几行在读取时推导，旧书不用重新定稿就看得到。没有作者设定的不放进关系建议列表，因为写作前的一致性检查也读那份列表。作者采用过又删掉的不再列出：同一条采用的操作编号固定，再点只会重放收据，什么也不写。
 - `use-blueprint-continuity-notice.ts`：自动预检失败不出声。提示读不出来时，保存已经成功了，报错会让作者以为没存上。
 - `ChapterView.tsx`：审稿报告原文读不出时按空报告处理，动作条照常出现，作者可以重新审稿。
 - `src/stores/editor-unsaved.ts`：账本损坏时保留一个阻断项。当成「没有未保存内容」会放行更新，丢稿。

@@ -1,5 +1,6 @@
 import { ignoreFailure } from '../../shared/ignore-failure'
 import type { DirectoryGenerationProgress } from '../../shared/generation-owner-contract'
+import { BLUEPRINT_CHARACTER_STATES_INPUT_ID } from '../../shared/blueprint-character-states'
 import { DEFAULT_PLANNING_TARGET_UNITS } from '../../shared/plot-outline-contract'
 import type { MainGenerationRunHandle } from '../generation/generation-runtime'
 import { workflowResourceKey, type WorkflowContext, type WorkflowDefinition } from '../../stores/workflow-store'
@@ -64,8 +65,15 @@ export function terminalDirectoryProgress(progress: DirectoryGenerationProgress,
   }
 }
 
-export async function resolveDirectoryContinuation(params: DirectoryWorkflowParams, session: ProjectSessionContext, uiLocale: Locale): Promise<DirectoryWorkflowParams & { resumeHandle?: MainGenerationRunHandle; authorConfig?: DirectoryWorkflowProjectSnapshot['novelConfig'] }> {
-  if (!params.continueDirectoryOperationId) return params
+const frozenCharacterStates = (authorInputs: DirectoryGenerationProgress['authorInputs']) =>
+  authorInputs?.find(item => item.id === BLUEPRINT_CHARACTER_STATES_INPUT_ID)?.text ?? ''
+
+export async function resolveDirectoryContinuation(params: DirectoryWorkflowParams, session: ProjectSessionContext, uiLocale: Locale): Promise<DirectoryWorkflowParams & { resumeHandle?: MainGenerationRunHandle; authorConfig?: DirectoryWorkflowProjectSnapshot['novelConfig']; characterStates?: string }> {
+  if (!params.continueDirectoryOperationId) {
+    if (!params.restartFrom) return params
+    const source = await ipc.invokeWithProjectSession(session, 'generation:read-context', { handle: params.restartFrom })
+    return { ...params, characterStates: frozenCharacterStates(source?.authorInputs) }
+  }
   const { progress: all } = await ipc.invokeWithProjectSession(session, 'generation:list-directory-progress')
   const selected = all.find(item => item.operationId === params.continueDirectoryOperationId)
   if (!selected || selected.sourceHandle.projectId !== session.projectId) throw new Error('DIRECTORY_PROGRESS_NOT_FOUND')
@@ -78,7 +86,7 @@ export async function resolveDirectoryContinuation(params: DirectoryWorkflowPara
   }
   const authorConfig: DirectoryWorkflowProjectSnapshot['novelConfig'] = JSON.parse(config.text)
   if (!authorConfig || !Number.isSafeInteger(authorConfig.totalChapters) || authorConfig.totalChapters < terminal.remainingRange.endChapter) throw new Error('DIRECTORY_FROZEN_CONFIG_INVALID')
-  return { ...params, targetUnits: Number(terminal.authorInputs?.find(item => item.id === 'planning:target-units')?.text ?? DEFAULT_PLANNING_TARGET_UNITS), pacingGuidance: pacing.text, authorConfig, mode: 'append', startChapter: terminal.remainingRange.startChapter,
+  return { ...params, targetUnits: Number(terminal.authorInputs?.find(item => item.id === 'planning:target-units')?.text ?? DEFAULT_PLANNING_TARGET_UNITS), pacingGuidance: pacing.text, authorConfig, characterStates: frozenCharacterStates(terminal.authorInputs), mode: 'append', startChapter: terminal.remainingRange.startChapter,
     count: terminal.remainingRange.endChapter - terminal.remainingRange.startChapter + 1,
     continueDirectoryOperationId: terminal.continuationHandle ? undefined : terminal.operationId,
     ...(terminal.continuationHandle ? { resumeHandle: terminal.continuationHandle } : {}) }
@@ -347,6 +355,7 @@ export function createDirectoryWorkflow(
           const resolvedParams = await resolveDirectoryContinuation(params, projectSession, frozenUiLocale)
           context.data.directoryResumeHandle = resolvedParams.resumeHandle
           if (params.continueDirectoryOperationId) context.data.pacingGuidance = resolvedParams.pacingGuidance
+          if (resolvedParams.characterStates !== undefined) context.data.directoryCharacterStates = resolvedParams.characterStates
           const cmd = new directoryCommand.GenerateDirectoryCommand(resolvedParams, resolvedParams.authorConfig ? { ...projectSnapshot, novelConfig: resolvedParams.authorConfig } : projectSnapshot)
           let blueprints: ChapterBlueprint[]
           try {

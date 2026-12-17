@@ -507,3 +507,8 @@ export function plotOutlineRequestContract(progress: PlotOutlineProgress, chapte
       + `本次只写第 ${chapter} 章，所选范围为第 ${progress.range.from}–${progress.range.to} 章。只用一个二级 Markdown 章标题“## 第${chapter}章：标题”，章号使用阿拉伯数字，标题下一行写非空正文。不得输出章组、列表标题、其他章、开场说明、进度行或后续概览。${planningTargetInstruction('outline', progress.targetUnits, progress.sourceExpected.writingLanguage)}保留作者硬事实、明确事件和尾部要求，不改写已接受前缀。`
       + (attempt === 'compact' ? '\n本次从原始冻结事实和已接受前缀重新构建此章。失败候选不是来源。输出一份完整简洁的替代大纲，不得续接失败候选或截取其片段。' : '')
 }
+
+export function plotOutlineEntriesText(outline: string, from: number, to: number): string {
+  const entries = headings(outline)
+  return entries.map((entry, index) => entry.from <= to && entry.to >= from ? outline.slice(entry.index, entries[index + 1]?.index) : '').join('')
+}
