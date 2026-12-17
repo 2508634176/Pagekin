@@ -1227,14 +1227,17 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       throw error
     }
   }
+  const finalizationOpen = (run: DurableGenerationRun): boolean => !finalizations.effectInForce(run)
+    && !repository.budget(run.rootActionId).attempts.some(attempt => ['reserved', 'dispatch-marked'].includes(attempt.status))
+  const finalizationPromptOutdated = (run: DurableGenerationRun): boolean =>
+    !isDeepStrictEqual(finalizationGenerationTask(readFinalizationGenerationContext(run), deps.transferOrigin?.()), finalizations.task(run))
   const finalizationRetriesWithNewRun = (run: DurableGenerationRun): boolean => {
-    if (finalizations.effectInForce(run) || repository.budget(run.rootActionId).attempts.some(attempt => ['reserved', 'dispatch-marked'].includes(attempt.status))) return false
+    if (!finalizationOpen(run)) return false
     if (repository.budget(run.rootActionId).root.operation === 'batch-chapters' && modelRemoved(run)) return true
     const candidate = viewOf(run).candidates?.at(-1)
     if (candidate?.status !== 'completed' || !candidate.compositionEligible) return true
     const context = readFinalizationGenerationContext(run)
-    return !isDeepStrictEqual(finalizationGenerationTask(context, deps.transferOrigin?.()), finalizations.task(run))
-      || context.slot.stepKey === 'character_cards' && !!characterContractFailure(candidate.text, context.identity)
+    return context.slot.stepKey === 'character_cards' && !!characterContractFailure(candidate.text, context.identity)
   }
   const graphRecovery = (run: DurableGenerationRun): GraphGenerationRecovery => {
     assertCurrent()
@@ -1443,7 +1446,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       if (!request || Object.keys(request).some(key => !['slot', 'modelId', 'parentRootActionId', 'retryRunId'].includes(key))) throw new Error('GENERATION_FINALIZATION_SLOT_INVALID')
       const { slot } = request, prior = finalizations.find(slot)
       const explicitRetry = prior !== undefined && request.retryRunId === prior.runId
-      const authorRetry = explicitRetry && finalizationRetriesWithNewRun(prior)
+      const authorRetry = explicitRetry && (finalizationRetriesWithNewRun(prior) || finalizationOpen(prior) && finalizationPromptOutdated(prior))
       const unsentModelRemoved = !!prior && runAttempts(prior.runId).length === 0 && modelRemoved(prior)
       if (prior && !authorRetry && !finalizations.retryable(prior) && !unsentModelRemoved) return finalizationRecovery(prior)
       const sibling = finalizations.find({ source: slot.source, stepKey: slot.stepKey === 'chapter_notes' ? 'character_cards' : 'chapter_notes' })

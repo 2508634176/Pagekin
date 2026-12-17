@@ -626,11 +626,21 @@ describe('最近哪一章更新了当前状态', () => {
     expect(updatedChapter(f)).toBe(0)
   })
 
-  it('升级前的作品照旧按记下的章显示，那一章删掉就不显示', () => {
+  it.each([
+    { kind: '作者手填或导入的', write: (f: ReturnType<typeof fixture>) => f.save(entries => f.setState(entries, f.lin, { location: '旧站', updatedAtChapter: 2 })) },
+    { kind: '升级前没有来历的', write: (f: ReturnType<typeof fixture>) => {
+      f.db.prepare("UPDATE characters SET cs_location='旧站',cs_updated_at_chapter=2 WHERE character_id=?").run(f.lin)
+      insertContinuityBaseline(f.db)
+    } },
+    { kind: '升级前整理出来的', write: (f: ReturnType<typeof fixture>) => {
+      f.derive(2, { location: '旧站' })
+      f.db.exec('DELETE FROM character_continuity_events')
+      insertContinuityBaseline(f.db)
+    } },
+  ])('$kind状态，没有逐章记录也照记下的章显示，那一章删掉就不显示', ({ write }) => {
     const f = fixture()
     finalize(f, 1); finalize(f, 2)
-    f.db.prepare("UPDATE characters SET cs_location='旧站',cs_updated_at_chapter=2 WHERE character_id=?").run(f.lin)
-    insertContinuityBaseline(f.db)
+    write(f)
     expect(updatedChapter(f)).toBe(2)
     f.db.prepare('DELETE FROM drafts_all WHERE id=2').run()
     expect(updatedChapter(f)).toBe(0)
