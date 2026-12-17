@@ -1,6 +1,6 @@
 import type { BlueprintBridge } from './blueprint-bridge-fields'
 import { findRelationReversals, findUndecidedRelations } from './blueprint-relation-conflict'
-import { firstVisibleChapter, latestNodesBefore, supersedesNode, withoutOutcomesAdoptedFrom, type CharacterStateNode, type ContinuityNode, type LatestContinuityNodes } from './character-continuity'
+import { firstVisibleChapter, latestNodesBefore, supersedesNode, knownBeforeWriting, type CharacterStateNode, type ContinuityNode, type LatestContinuityNodes } from './character-continuity'
 import { isAliveState, isDeathState } from './character-death-state'
 import { characterRosterIdentityKey } from './character-roster'
 import type { FinalizedContinuityProjection, PendingFinalizedRelationCandidate } from './finalized-continuity'
@@ -158,7 +158,7 @@ interface LifeRecord { chapter: number; rank: number; life: 'dead' | 'alive' | '
 
 function bodyStatesAtStartOf(nodes: readonly ContinuityNode[], chapter: number): CharacterStateNode[] {
   const latest = new Map<string, CharacterStateNode>()
-  for (const node of withoutOutcomesAdoptedFrom(nodes, chapter)) {
+  for (const node of knownBeforeWriting(nodes, chapter)) {
     if (node.aspect !== 'physicalState' || firstVisibleChapter(node) > chapter) continue
     const key = JSON.stringify([node.subjectId, node.effectiveChapter])
     const current = latest.get(key)
@@ -232,7 +232,7 @@ export function findBlueprintContinuityRisks(
   pendingRelations: readonly PendingFinalizedRelationCandidate[] = [],
 ): ConsistencyFinding[] {
   const exempted = exemptedFactKeys(exemptions, blueprint.chapterNumber)
-  const context = { blueprint, projections, exempted, nodes, continuity: latestNodesBefore(nodes, blueprint.chapterNumber), pendingRelations }
+  const context = { blueprint, projections, exempted, nodes, continuity: latestNodesBefore(knownBeforeWriting(nodes, blueprint.chapterNumber), blueprint.chapterNumber), pendingRelations }
   return BLUEPRINT_CONTINUITY_RULES.flatMap(rule => rule(context)).filter(finding => !exempted.has(finding.stableFactKey))
 }
 

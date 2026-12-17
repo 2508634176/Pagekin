@@ -45,8 +45,19 @@ export function firstVisibleChapter(node: ContinuityNode): number {
   return authorDecided(node.provenance) ? node.effectiveChapter : node.effectiveChapter + 1
 }
 
-export function withoutOutcomesAdoptedFrom(nodes: readonly ContinuityNode[], chapter: number): ContinuityNode[] {
-  return nodes.filter(({ provenance }) => provenance.kind !== 'adopted' || !provenance.source || provenance.source.chapterNumber < chapter)
+function adoptedFromChapter(node: ContinuityNode): number | undefined {
+  const { provenance } = node
+  if (provenance.kind === 'adopted') return provenance.source?.chapterNumber
+  return node.aspect === 'relation' && provenance.kind === 'author' && provenance.operationId.startsWith(ADOPT_RELATION_OPERATION) ? node.effectiveChapter : undefined
+}
+
+export function knownBeforeWriting(nodes: readonly ContinuityNode[], chapter: number): ContinuityNode[] {
+  return nodes.flatMap(node => {
+    const source = adoptedFromChapter(node)
+    if (source === undefined) return [node]
+    if (source >= chapter) return []
+    return node.effectiveChapter > chapter ? [{ ...node, effectiveChapter: source }] : [node]
+  })
 }
 
 export function supersedesNode(candidate: ContinuityNode, current: ContinuityNode): boolean {

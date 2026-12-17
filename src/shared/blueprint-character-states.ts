@@ -1,5 +1,5 @@
 import { STATE_LABELS, withTimelessBaselineRelations } from './character-timeline-prompt'
-import { latestNodesBefore, pairKey, sameStatement, withoutAuthorRepeats, withoutOutcomesAdoptedFrom, type CharacterRelationPair, type CharacterStateNode, type ContinuityNode, type LatestContinuityNodes } from './character-continuity'
+import { latestNodesBefore, pairKey, sameStatement, withoutAuthorRepeats, knownBeforeWriting, type CharacterRelationPair, type CharacterStateNode, type ContinuityNode, type LatestContinuityNodes } from './character-continuity'
 import type { CharacterStateTextField } from './character-roster'
 import { plotOutlineEntriesText } from './plot-outline-contract'
 import { writingLanguageText, type WritingLanguage } from './writing-language'
@@ -53,7 +53,7 @@ function keptRelationPairs(pairs: readonly CharacterRelationPair[]): CharacterRe
 }
 
 const nodesAtStartOf = (nodes: readonly ContinuityNode[], chapter: number) =>
-  latestNodesBefore(withTimelessBaselineRelations(withoutOutcomesAdoptedFrom(nodes, chapter)), chapter)
+  latestNodesBefore(withTimelessBaselineRelations(knownBeforeWriting(nodes, chapter)), chapter)
 
 function removedItems(before: LatestContinuityNodes, now: LatestContinuityNodes, outline: string, language: WritingLanguage): string[] {
   const item = (node: ContinuityNode, note: (zhAspect: string, enAspect: string, value: string) => [string, string]) => {
