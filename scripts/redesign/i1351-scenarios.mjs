@@ -129,8 +129,7 @@ export const I1351_SCENARIOS = {
     const measured = { hint: await chapterView.hint(page).innerText(), asked, summary: await sheet.locator('.stage-ch-sheet-summary').innerText(),
       folded: await sheet.locator('summary').filter({ hasText: /^引自上一章/u }).count() }
     await shoot('i1351-followed-up')
-    assert.ok(measured.asked.includes('节奏') && !measured.asked.includes('措辞'), `只问勾选过的意见，引自上一章的「措辞」不问：${JSON.stringify(measured)}`)
-    assert.deepEqual(measured, { hint: '没有未解决的严重问题，可以定稿', asked: measured.asked, summary: '上次勾选 1 条：已改好 1，没改好 0，说不准 0', folded: 0 }, JSON.stringify(measured))
+    assert.deepEqual(measured, { hint: '没有未解决的严重问题，可以定稿', asked: ['节奏', '本章目标', '本章目标', '本章目标'], summary: '上次勾选 1 条：已改好 1，没改好 0，说不准 0', folded: 0 }, JSON.stringify(measured))
     return measured
   } },
 }
