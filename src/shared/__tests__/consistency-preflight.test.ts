@@ -145,6 +145,7 @@ describe('定稿后已死的人物还排在出场人物里', () => {
   type Book = { nodes: ContinuityNode[]; blueprints: BlueprintForPreflight[] }
   const books = JSON.parse(readFileSync(new URL('./fixtures/finalized-death-books.json', import.meta.url), 'utf8')) as Record<'wuxia' | 'doom', Book>
   const hits = ({ nodes, blueprints }: Book) => blueprints.flatMap(item => findBlueprintContinuityRisks([], item, [], nodes).map(finding => [item.chapterNumber, finding.issue.zhCN]))
+  const adoptedFrom = (chapterNumber: number): ContinuityProvenance => ({ kind: 'adopted', operationId: 'op', source: { draftId: chapterNumber, finalizationId: `f${chapterNumber}`, chapterNumber, contentHash: 'a'.repeat(64) } })
   const derived = (chapterNumber: number): ContinuityProvenance => ({ kind: 'derived', source: { draftId: chapterNumber, finalizationId: `f${chapterNumber}`, chapterNumber, contentHash: 'a'.repeat(64) } })
   let seq = 0
   const body = (value: string, effectiveChapter: number, provenance = derived(effectiveChapter)): ContinuityNode => ({ eventId: `e${seq += 1}`, subjectId: 'wen', subjectName: '温若',
@@ -192,7 +193,7 @@ describe('定稿后已死的人物还排在出场人物里', () => {
   })
 
   it('从第 3 章定稿采纳的死亡，重写第 3 章时不提醒，第 4 章起提醒', () => {
-    const adopted = [body('已死', 3, { kind: 'adopted', operationId: 'op' })]
+    const adopted = [body('已死', 3, adoptedFrom(3))]
     expect(findBlueprintContinuityRisks([], blueprint(3), [], adopted)).toEqual([])
     expect(findBlueprintContinuityRisks([], blueprint(4), [], adopted)).toEqual([expect.objectContaining({ sourceChapter: 3 })])
   })
@@ -233,7 +234,7 @@ describe('定稿后已死的人物还排在出场人物里', () => {
 
   it('定稿写明已死时，同一章采纳、手写或整理出的状态没有写明活着，之后各章照样提醒', () => {
     const author = { kind: 'author', operationId: 'op' } as const
-    for (const provenance of [{ kind: 'adopted', operationId: 'op' } as const, author, derived(3)]) {
+    for (const provenance of [adoptedFrom(3), author, derived(3)]) {
       expect(findBlueprintContinuityRisks(projection, blueprint(6), [], [body('心口中箭，当场身亡', 3, provenance)])).toEqual([
         expect.objectContaining({ stableFactKey: 'death:3:wen', sourceChapter: 3 })])
     }

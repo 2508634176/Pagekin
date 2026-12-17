@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useLLMStore } from '../../../stores/llm-store'
 import { useProjectStore } from '../../../stores/project-store'
 import { useWorkflowStore } from '../../../stores/workflow-store'
@@ -56,17 +56,40 @@ it('从写章弹层开写时，衔接字段随章节信息进入写章工作流'
   expect(startWorkflow).toHaveBeenCalledTimes(2)
 })
 
-it('人物状态读不出来时，定稿事实的死亡提醒照常拦一次，并在日志里说明', async () => {
-  invoke.mockImplementation(async (channel: string) => {
-    if (channel === 'db:character-continuity-preflight-nodes') throw new Error('IPC_HANDLER_FAILED')
-    if (channel === 'db:continuity-list-before') return [{ draftId: 1, chapterNumber: 1, chapterTitle: '', chapterNotes: '', sourceStatus: 'current',
-      facts: [{ category: 'character-state', entities: ['林舟'], statement: '林舟已经死亡。', sourceChapter: 1, evidence: '林舟倒下了。' }] }]
-    return []
+describe('人物状态读不出来', () => {
+  const launch = async (facts: unknown[]) => {
+    invoke.mockImplementation(async (channel: string) => {
+      if (channel === 'db:character-continuity-preflight-nodes') throw new Error('IPC_HANDLER_FAILED')
+      if (channel === 'db:continuity-list-before') return [{ draftId: 1, chapterNumber: 1, chapterTitle: '', chapterNotes: '', sourceStatus: 'current', facts }]
+      return []
+    })
+    const addLog = vi.fn(), startWorkflow = vi.fn(async () => 'run')
+    useWorkflowStore.setState({ addLog, startWorkflow })
+    const outcome = await launchChapterWrite({ session, form: chapterWriteFormFromPrefill({ chapterNumber: 2, title: '雨夜', characters: '林舟' }, 2000), generationModelId: 'writer',
+      wordsPerChapter: 2000, ignoreFindingsOnce: false, locale: 'zh-CN' })
+    return { outcome, logged: addLog.mock.calls.map(([, message]) => message), startWorkflow }
+  }
+  const CONTINUES = '一致性证据暂时不可用；本次创作仍会继续。'
+
+  it('又查出死亡提醒时照常拦下，日志里不说会继续写', async () => {
+    const { outcome, logged, startWorkflow } = await launch([{ category: 'character-state', entities: ['林舟'], statement: '林舟已经死亡。', sourceChapter: 1, evidence: '林舟倒下了。' }])
+    expect(outcome).toMatchObject({ kind: 'preflight', preflight: { statesUnread: true, findings: [{ chapterNumber: 2, sourceChapter: 1 }] } })
+    expect(startWorkflow).not.toHaveBeenCalled()
+    expect(logged).toEqual([])
   })
-  const addLog = vi.fn()
-  useWorkflowStore.setState({ addLog })
-  const outcome = await launchChapterWrite({ session, form: chapterWriteFormFromPrefill({ chapterNumber: 2, title: '雨夜', characters: '林舟' }, 2000), generationModelId: 'writer',
-    wordsPerChapter: 2000, ignoreFindingsOnce: false, locale: 'zh-CN' })
-  expect(outcome).toMatchObject({ kind: 'preflight', preflight: { findings: [{ chapterNumber: 2, sourceChapter: 1 }] } })
-  expect(addLog).toHaveBeenCalledWith('info', '一致性证据暂时不可用；本次创作仍会继续。')
+
+  it('没有提醒时开始写，日志说明这次没查完', async () => {
+    const { outcome, logged, startWorkflow } = await launch([])
+    expect(outcome).toEqual({ kind: 'started' })
+    expect(startWorkflow).toHaveBeenCalledTimes(1)
+    expect(logged).toEqual([CONTINUES])
+  })
+
+  it('没有提醒、但因别的任务占用没能开始时，也不说会继续写', async () => {
+    const conflict = vi.spyOn(useWorkflowStore.getState(), 'getResourceConflict').mockReturnValue({ title: '另一个任务' } as never)
+    const { outcome, logged } = await launch([])
+    conflict.mockRestore()
+    expect(outcome).toMatchObject({ kind: 'blocked' })
+    expect(logged).toEqual([])
+  })
 })
