@@ -311,6 +311,7 @@ export function registerGenerationController(options: {
   register('generation:list-recovery', 0, owner => owner.listRecovery())
   register('generation:find-blueprint-recovery', 0, owner => owner.findBlueprintRecovery())
   register('generation:set-recovery-abandoned', 1, (owner, request) => owner.setRecoveryAbandoned(request))
+  register('generation:switch-batch-model', 1, (owner, request) => owner.switchBatchModel(request))
   register('generation:confirm-batch-finalization', 1, (owner, request) => owner.confirmBatchFinalization(request))
   register('generation:read-visible-composition', 1, (owner, handle) => owner.readVisibleComposition(handle))
   register('generation:list', 1, (owner, operations) => owner.list(operations))

@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { ProviderReasoningDirective } from '../../src/shared/reasoning-types';
 import type { VisibleCompositionReceipt, VisibleCompositionAlgorithm, DirectoryGenerationProgress, DirectoryGenerationCatalog, BlueprintRecoveryDiagnostic, PlanningContinuationReceipt, BlueprintAuthorEditReceipt, GenerationAuthorInput } from '../../src/shared/generation-owner-contract';
+import type { GenerationBatchModelOverrides } from '../../src/shared/generation-owner-contract';
 import { composeVisibleContinuation, VISIBLE_CONTINUATION_VERSION } from '../../src/shared/visible-continuation';
 import { composeDraftVisibleContinuation, DRAFT_CONDENSE_PURPOSE, isDraftVisibleTextVersion, sanitizeDraftText, splitDraftReply } from '../../src/shared/draft-visible-text';
 import { DRAFT_RECONCILE_PURPOSE } from '../../src/shared/draft-reconciliation';
@@ -759,6 +760,14 @@ export class GenerationRunRepository {
     clearRecoveryAbandonment(runId: string): void {
         if (this.portableFrozenRoot(this.get(runId).rootActionId)) fail('GENERATION_PLANNING_HISTORY_READ_ONLY');
         this.db().prepare(`UPDATE generation_runs SET binding_json=json_remove(binding_json,'$."$recoveryAbandonment"') WHERE run_id=?`).run(runId);
+    }
+    batchModels(batchId: string): GenerationBatchModelOverrides {
+        const recorded = this.bindingAt(batchId, '$."$batchModels"')?.value as string | null | undefined;
+        return recorded == null ? {} : JSON.parse(recorded) as GenerationBatchModelOverrides;
+    }
+    recordBatchModels(batchId: string, models: GenerationBatchModelOverrides): void {
+        if (this.portableFrozenRoot(this.get(batchId).rootActionId)) fail('GENERATION_PLANNING_HISTORY_READ_ONLY');
+        this.db().prepare(`UPDATE generation_runs SET binding_json=json_set(binding_json,'$."$batchModels"',json(?)) WHERE run_id=?`).run(JSON.stringify(models), batchId);
     }
     editorInlineAwaitingDelivery(runId: string): boolean {
         return this.bindingAt(runId, '$."$editorInlineAwaitingDelivery"')?.type != null;

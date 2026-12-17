@@ -288,7 +288,7 @@ async function runOneBatchChapter(
         project, chapterNumber, chapterTitle: chapterInfo.title, draftContent, draftId: saved!.draftId,
         finalizedSource: { draftId: saved!.draftId, chapterNumber, finalizationId: existingFinalizationId, contentHash: saved!.contentHash },
         sourceLabel: localeText(uiLocale, `第${chapterNumber}章定稿`, `Chapter ${chapterNumber} finalization`),
-        stopOnFailure: true, chapterEntities: chapterInfo.characters,
+        stopOnFailure: true, onlyFailed: true, retryInvalidResult: true, chapterEntities: chapterInfo.characters,
       }).execute({ step, context, callbacks })
     }
   } else await new FinalizeChapterCommand({
