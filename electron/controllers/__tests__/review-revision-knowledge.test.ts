@@ -174,7 +174,7 @@ afterEach(() => {
 })
 
 const PROMPTS: Record<ReviewRevisionOperation, string> = {
-  'review-chapter': '1f96ace0e9145f716935658d5c13cbbcf6db02a2a394e563494494732a090814',
+  'review-chapter': '10882cc8d946416c7fcc53a287e5ffac12c7f8e2dd2a310534563b827c807825',
   'refine-draft': 'c156e9ec7203b8e837437f3ea9be43c7dcf9ab21909c40c5c442a72c1f1a8f2b',
   'refine-from-review': '4c729816b275331767f0a3918ba354674a86514054963526120b85c897047ecd',
 }

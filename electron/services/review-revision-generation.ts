@@ -9,7 +9,7 @@ import type { BeginGenerationRequest, MaterialDecisionReceipt } from '../../src/
 import type { PrepareReviewRevisionRequest, PreparedReviewRevisionContext, ReviewGenerationCommitRequest,
   RevisionGenerationCommitRequest, ReviewRevisionCommitReceipt, ReviewRevisionContext, ReviewRevisionMaterials, ReviewRevisionRecovery } from '../../src/shared/review-revision-generation'
 import { reviewWordsPerChapter } from '../../src/shared/review-revision-generation'
-import { buildReviewGenerationReport, type ReviewReportVersion } from '../../src/shared/review-generation-report'
+import { CURRENT_REVIEW_REPORT_VERSION, buildReviewGenerationReport, findPreviousChapterItems, readReviewReportRule, type StoredReviewReportRule } from '../../src/shared/review-generation-report'
 import { readReviewProof } from '../../src/shared/review-proof'
 import { buildReviewCycleRecheckReport, isNoopRevision, isReviewCycleRecheckVersion, recheckCommitPolicy } from '../../src/shared/review-cycle'
 import { countDraftUnits } from '../../src/shared/draft-units'
@@ -21,9 +21,9 @@ import { ReviewCycleRepository } from '../repositories/review-cycle-repository'
 import { captureReviewRevisionContext, reviewRevisionRequest, REVIEW_REVISION_OPERATIONS } from './review-revision-context'
 
 type ArtifactRef = ReviewGenerationCommitRequest['artifact']
-interface Effect {
+interface Effect extends StoredReviewReportRule {
   kind: 'review' | 'revision'; id: number; index: number; contentHash: string; contextHash: string
-  artifact: ArtifactRef; compositionHash?: string; reportVersion?: 2
+  artifact: ArtifactRef; compositionHash?: string
 }
 interface AttemptRow { attempt_id: string; run_id: string; usage_receipt_json: string }
 const handleOf = (run: DurableGenerationRun): MainGenerationRunHandle => ({ projectId: run.binding.projectId,
@@ -85,7 +85,8 @@ export class ReviewRevisionGeneration {
       || !['settled', 'unknown'].includes(receipt.attempt.status)) throw new Error('GENERATION_REVIEW_ARTIFACT_INVALID')
     return { row, receipt, artifact }
   }
-  private reviewBody(run: DurableGenerationRun, reference: ArtifactRef, reportVersion: ReviewReportVersion = 2): string {
+  private reviewBody(run: DurableGenerationRun, reference: ArtifactRef, rule: StoredReviewReportRule): string {
+    const reportVersion = rule.reportVersion ?? 1
     const context = this.context(run), { row, artifact } = this.proveArtifact(run, reference)
     if (context.recheck) {
       const attempt = this.attempts(run.runId).find(candidate => candidate.attempt_id === row.attempt_id)
@@ -98,7 +99,7 @@ export class ReviewRevisionGeneration {
     }
     return JSON.stringify(buildReviewGenerationReport({ content: artifact.text, sourceContent: context.source.content,
       frozenGoals: context.frozenGoals, writingLanguage: context.writingLanguage, uiLocale: context.uiLocale,
-      preflightFindings: context.preflightFindings, reportVersion }), null, 2)
+      preflightFindings: context.preflightFindings, reportVersion, previousChapterItems: rule.previousChapterItems }), null, 2)
   }
   private saved(run: DurableGenerationRun): { effect: Effect; receipt: ReviewRevisionCommitReceipt } | undefined {
     const rows = this.attempts(run.runId).filter(row => JSON.parse(row.usage_receipt_json)?.reviewRevisionEffect)
@@ -106,14 +107,15 @@ export class ReviewRevisionGeneration {
     if (!rows[0]) return undefined
     const effect = JSON.parse(rows[0].usage_receipt_json).reviewRevisionEffect as Effect
     const { context, contextHash } = this.proof(run), proof = this.proveArtifact(run, effect.artifact)
-    if (effect.reportVersion !== undefined && (effect.reportVersion !== 2 || effect.kind !== 'review'))
+    const rule = readReviewReportRule({ ...effect })
+    if (!rule || rule.reportVersion !== undefined && effect.kind !== 'review' || rule.previousChapterItems && context.recheck)
       throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
     if (proof.row.attempt_id !== rows[0].attempt_id || effect.contextHash !== contextHash
       || effect.kind !== (context.operation === 'review-chapter' ? 'review' : 'revision')) throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
     const row = effect.kind === 'review' ? ReviewRepository.getFull(effect.id, this.db) : RevisionRepository.getFull(effect.id, this.db)
     const index = row && ('reviewIndex' in row ? row.reviewIndex : row.revisionIndex)
     const composition = effect.kind === 'revision' ? this.runs.readVisibleComposition(run.runId) : undefined
-    const body = effect.kind === 'review' ? this.reviewBody(run, effect.artifact, effect.reportVersion ?? 1) : composition?.text.trim()
+    const body = effect.kind === 'review' ? this.reviewBody(run, effect.artifact, rule) : composition?.text.trim()
     if (!row || row.baseDraftId !== context.source.id || index !== effect.index || !isDeepStrictEqual(row.sourceDraft, context.source)
       || effect.contentHash !== textHash(row.content) || row.content !== body
       || effect.kind === 'revision' && (composition?.algorithm !== 'visible-append-v1' || composition.textHash !== effect.compositionHash
@@ -208,6 +210,11 @@ export class ReviewRevisionGeneration {
   private assertPrepared(contextId: string, run: DurableGenerationRun): void {
     if (!isDeepStrictEqual(this.contexts.get(contextId)?.context, this.context(run))) throw new Error('GENERATION_REVIEW_CONTEXT_REQUIRED')
   }
+  private previousChapters(contextId: string): string[] {
+    const { source, history, predecessor } = this.contexts.get(contextId)!.materials
+    return [...history, ...(predecessor ? [predecessor] : [])]
+      .filter(item => item.chapterNumber === source.chapterNumber - 1).map(item => item.content)
+  }
   private record(run: DurableGenerationRun, artifact: ArtifactRef, effect: Omit<Effect, 'artifact' | 'contextHash'>): ReviewRevisionCommitReceipt {
     const proof = this.proveArtifact(run, artifact), row = this.attempts(run.runId).find(row => row.attempt_id === proof.row.attempt_id)!
     const usage = JSON.parse(row.usage_receipt_json)
@@ -226,11 +233,13 @@ export class ReviewRevisionGeneration {
       }
       this.assertPrepared(request.contextId, run); assertSources(request.handle)
       const proof = this.proveArtifact(run, request.artifact)
-      const content = this.reviewBody(run, request.artifact)
+      const previousChapterItems = context.recheck ? [] : findPreviousChapterItems(proof.artifact.text, context.source.content,
+        this.previousChapters(request.contextId))
+      const rule: StoredReviewReportRule = { reportVersion: CURRENT_REVIEW_REPORT_VERSION, ...(previousChapterItems.length ? { previousChapterItems } : {}) }
+      const content = this.reviewBody(run, request.artifact, rule)
       const result = ReviewRepository.create({ baseDraftId: context.source.id, content, expectedSource: context.source }, this.db)
       const contentHash = textHash(content)
-      const receipt = this.record(run, request.artifact, { kind: 'review', id: result.id, index: result.reviewIndex, contentHash,
-        reportVersion: 2 })
+      const receipt = this.record(run, request.artifact, { kind: 'review', id: result.id, index: result.reviewIndex, contentHash, ...rule })
       if (context.recheck) {
         const policy = recheckCommitPolicy(context.recheck)
         const built = buildReviewCycleRecheckReport(proof.artifact.text, context.source.content, policy, context.uiLocale)

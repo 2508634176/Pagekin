@@ -431,7 +431,7 @@ describe('「本章不要写」的审稿目标', () => {
       { id: 'ch5:avoid:2', status: 'completed', description: '反派没有出现。', evidence: [] },
     ], frozen, prose, 'zh-CN')
     expect(review.items[1]).toMatchObject({ status: 'unknown', evidence: [] })
-    expect(review.coverage).toBe('unknown')
+    expect(review.coverage).toBe('complete')
     const stored = { ...review, items: review.items.map((item, index) => index === 1 ? { ...item, status: 'unmet' } : item) }
     expect(parseChapterGoalReview(stored)).toBeNull()
   })

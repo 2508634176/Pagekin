@@ -1197,7 +1197,7 @@ describe('ReviewCycleRepository recheck state', () => {
       db.transaction(() => ReviewCycleRepository.commitRecheck(item.cycle.cycleId, attempt.attemptId, db))()
       expect(db.prepare('SELECT status,evidence_hash FROM review_findings WHERE cycle_id=? ORDER BY finding_id')
         .all(item.cycle.cycleId)).toEqual([
-        { status: 'unverified', evidence_hash: null }, { status: 'unverified', evidence_hash: null },
+        { status: 'unverified', evidence_hash: null },
         { status: 'unresolved', evidence_hash: expect.stringMatching(/^[a-f0-9]{64}$/u) },
         { status: 'unresolved', evidence_hash: expect.stringMatching(/^[a-f0-9]{64}$/u) },
       ])

@@ -2,7 +2,7 @@ import { isContentHash, type SourceRef } from './source-ref'
 import { parseChapterGoalReview } from './chapter-goal-review'
 import type { HumanConfirmedReviewSnapshot } from './human-confirmed-review'
 import { extractSingleCompleteJsonObject } from './character-proposal-parser'
-import type { ReviewReportVersion } from './review-generation-report'
+import { CURRENT_REVIEW_REPORT_VERSION, type ReviewReportVersion } from './review-generation-report'
 
 export type ReviewFindingStatus = 'unverified' | 'unresolved' | 'unknown' | 'resolved' | 'author-waived'
 export interface ReviewFinding {
@@ -189,7 +189,7 @@ export function recheckCommitPolicy(context: ReviewCycleRecheckContext): ReviewC
 }
 
 export function buildReviewCycleRecheckReport(content: string, merged: string,
-  context: ReviewCycleRecheckContext, uiLocale: 'zh-CN' | 'en-US', reportVersion: ReviewReportVersion = 2): ReviewCycleRecheckReport {
+  context: ReviewCycleRecheckContext, uiLocale: 'zh-CN' | 'en-US', reportVersion: ReviewReportVersion = CURRENT_REVIEW_REPORT_VERSION): ReviewCycleRecheckReport {
   const parsed = parseRecheckItems(content, reportVersion, context)
   const counts = new Map<string, number>()
   for (const item of parsed?.items ?? []) counts.set(item.findingId, (counts.get(item.findingId) ?? 0) + 1)

@@ -48,6 +48,7 @@ import { admitWholeLedgerOfOpenProject } from '../database'
 import type { DamagedReviewCycle } from '../../src/shared/damaged-review-cycle'
 import { readReviewProof, reviewProofFields, sealReviewContext } from '../../src/shared/review-proof'
 import { isReviewCycleRecheckVersion } from '../../src/shared/review-cycle'
+import { readReviewReportRule } from '../../src/shared/review-generation-report'
 import { BLUEPRINT_BRIDGE_FIELDS } from '../../src/shared/blueprint-bridge-fields'
 import {
   PORTABLE_TRANSFER_AUTHORITY_PATH,
@@ -730,16 +731,17 @@ function projectReviewUsage(value: unknown): Record<string, unknown> | null {
   }
   const segment = projectReviewSegment(usage)
   const effect = object(usage.reviewRevisionEffect, [
-    'kind', 'id', 'index', 'contentHash', 'contextHash', 'artifact', 'compositionHash', 'reportVersion',
+    'kind', 'id', 'index', 'contentHash', 'contextHash', 'artifact', 'compositionHash', 'reportVersion', 'previousChapterItems',
   ])
   if (effect.kind !== 'review' && effect.kind !== 'revision') fail('PORTABLE_UNSAFE_PROJECTION')
-  if (effect.reportVersion !== undefined && (effect.reportVersion !== 2 || effect.kind !== 'review')) fail('PORTABLE_UNSAFE_PROJECTION')
+  const rule = readReviewReportRule(effect)
+  if (!rule || rule.reportVersion !== undefined && effect.kind !== 'review') fail('PORTABLE_UNSAFE_PROJECTION')
   const projected: Record<string, unknown> = {
     ...segment,
     reviewRevisionEffect: { kind: effect.kind, id: safeInteger(effect.id, 1), index: safeInteger(effect.index, 1),
       contentHash: contentHash(effect.contentHash), contextHash: contentHash(effect.contextHash),
       artifact: projectReviewArtifactRef(effect.artifact),
-      ...(effect.reportVersion === 2 ? { reportVersion: 2 } : {}),
+      ...rule,
       ...(effect.kind === 'revision' ? { compositionHash: contentHash(effect.compositionHash) } : {}) },
   }
   if (usage.visibleComposition !== undefined) {

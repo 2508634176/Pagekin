@@ -1,7 +1,8 @@
 import { WRITING_LANGUAGES, writingLanguageText, type WritingLanguage } from './writing-language'
 import type { ChapterThreadTask } from './narrative-thread'
+import { createQuoteLocator, type LocatedQuote, type QuoteMatching } from './quote-locator'
 
-export interface ChapterGoalEvidence { quote: string; start: number; end: number }
+export type ChapterGoalEvidence = LocatedQuote
 export type ChapterThreadOutcome = 'resolved' | 'advanced' | 'unaddressed'
 const THREAD_OUTCOME_STATUS: Record<ChapterThreadOutcome, ChapterGoalReviewItem['status']> = {
   resolved: 'completed', advanced: 'completed', unaddressed: 'unknown',
@@ -179,24 +180,11 @@ function record(value: unknown): Record<string, unknown> | null {
 }
 function nonempty(value: unknown): value is string { return typeof value === 'string' && Boolean(value.trim()) }
 
-function locateGoalEvidence(quote: unknown, draft: string): ChapterGoalEvidence | null {
-  if (!nonempty(quote)) return null
-  let candidate = quote
-  let start = draft.indexOf(candidate)
-  if (start < 0) {
-    if (!((quote.startsWith('“') && quote.endsWith('”')) || (quote.startsWith('"') && quote.endsWith('"')))) return null
-    candidate = quote.slice(1, -1)
-    if (!nonempty(candidate)) return null
-    start = draft.indexOf(candidate)
-    if (start < 0 || draft.indexOf(candidate, start + 1) >= 0) return null
-  }
-  const end = start + candidate.length
-  return { quote: draft.slice(start, end), start, end }
-}
-
 export function normalizeChapterGoalReview(
-  raw: unknown, goals: FrozenChapterGoals, draft: string, language: WritingLanguage,
+  raw: unknown, goals: FrozenChapterGoals, draft: string, language: WritingLanguage, matching: QuoteMatching = 'lenient',
 ): ChapterGoalReview {
+  const lenient = matching === 'lenient'
+  const locator = createQuoteLocator(draft, matching)
   const candidates = Array.isArray(raw) ? raw : []
   let invalidCoverage = !Array.isArray(raw) && goals.items.some(goal => !isChapterThreadGoalId(goal.id))
   if (candidates.some(value => !record(value) || !goals.items.some(goal => goal.id === record(value)?.id))) invalidCoverage = true
@@ -209,19 +197,21 @@ export function normalizeChapterGoalReview(
     const status = threadGoal ? outcome && THREAD_OUTCOME_STATUS[outcome]
       : typeof candidate?.status === 'string' && ['completed', 'unmet', 'unknown'].includes(candidate.status) ? candidate.status as ChapterGoalReviewItem['status'] : undefined
     const evidence: ChapterGoalEvidence[] = []
-    let valid = Boolean(candidate && status && Object.keys(candidate).every(key => ['id', 'status', 'description', 'evidence'].includes(key))
+    const judged = Boolean(candidate && status && Object.keys(candidate).every(key => ['id', 'status', 'description', 'evidence'].includes(key))
       && nonempty(candidate.description) && Array.isArray(candidate.evidence))
-    if (valid && candidate) {
-      for (const value of candidate.evidence as unknown[]) {
+    let valid = judged
+    if (judged && candidate) {
+      const quoted = candidate.evidence as unknown[]
+      for (const value of quoted) {
         const entry = record(value)
-        const located = locateGoalEvidence(entry?.quote, draft)
-        if (!entry || Object.keys(entry).some(key => key !== 'quote') || !located) valid = false
-        else evidence.push(located)
+        const located = nonempty(entry?.quote) ? locator.locate(entry.quote) : null
+        if (entry && Object.keys(entry).every(key => key === 'quote') && located) evidence.push(located)
+        else if (!lenient) valid = false
       }
-      if (!chapterGoalEvidenceFits(goal.id, status, evidence.length)) valid = false
-      if (outcome === 'unaddressed' && evidence.length > 0) valid = false
+      const mustStayUnquoted = outcome === 'unaddressed' || !chapterGoalEvidenceFits(goal.id, status, 1)
+      if (mustStayUnquoted ? quoted.length > 0 : !chapterGoalEvidenceFits(goal.id, status, evidence.length)) valid = false
     }
-    if (!valid && !threadGoal) invalidCoverage = true
+    if (!(lenient ? judged : valid) && !threadGoal) invalidCoverage = true
     if (!valid) return { ...goal, status: 'unknown', description: writingLanguageText(language,
       '该目标缺少有效的逐项判断或正文证据，请人工核实。', 'This goal lacks a valid judgment or draft evidence; verify it manually.'), evidence: [] }
     return {

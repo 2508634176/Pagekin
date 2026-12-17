@@ -28,12 +28,14 @@ function FindingStatus({ item, checklist }: { item: EditableReviewItem; checklis
   return label ? <span className="stage-ch-issue-status" data-status={status}>{label}</span> : null
 }
 
-function IssueQuote({ quote, fromPreflight, onLocate }: { quote: string; fromPreflight: boolean; onLocate: LocateQuote | undefined }) {
+const quotesPreviousChapter = (item: EditableReviewItem) => item.severity === 'pass' && item.sourceChapter !== undefined && !item.stableFactKey
+
+function IssueQuote({ quote, fromElsewhere, onLocate }: { quote: string; fromElsewhere: boolean; onLocate: LocateQuote | undefined }) {
   const text = useLocaleStore(s => s.text)
   const { passage, lines } = splitQuote(quote)
   const jump = onLocate && ((line: QuoteLine) => {
     if (onLocate(passage, line)) return
-    toast.info(fromPreflight
+    toast.info(fromElsewhere
       ? text('本章正文里没有这句，可能出自前文或设定。', 'This sentence is not in this chapter. It may come from an earlier chapter or your settings.', 'この章の本文にこの文はありません。前の章か設定から引用された可能性があります。')
       : text('正文里没找到这句，可能已经改过。', 'This sentence is not in the text. It may have been edited.', '本文にこの文が見つかりません。すでに変更された可能性があります。'))
   })
@@ -64,10 +66,10 @@ function IssueCard({ item, checklist, onLocateQuote, onEdit }: {
   const showFields = editing && !readOnly
   const finding = itemFinding(item, checklist.cycle)
   const canWaive = item.origin === 'ai' && Boolean(item.findingId ?? finding?.findingId) && finding?.status !== 'resolved'
-  const tag = `${copy.label} · ${item.category}`
+  const tag = quotesPreviousChapter(item) ? item.category : `${copy.label} · ${item.category}`
   const body = (
     <span className="stage-ch-issue-body">
-      <span className="stage-ch-issue-tag" data-severity={item.severity}>{tag}</span>
+      <span className="stage-ch-issue-tag" data-severity={quotesPreviousChapter(item) ? undefined : item.severity}>{tag}</span>
       {!showFields && <span className="stage-ch-issue-text">{item.description || text('（未填写）', '(empty)', '（未記入）')}</span>}
       {item.sourceChapter && <span className="stage-ch-issue-meta">{text(`来源：第${item.sourceChapter}章`, `Source: Chapter ${item.sourceChapter}`, `出典：第${item.sourceChapter}章`)}</span>}
       <FindingStatus item={item} checklist={checklist} />
@@ -78,7 +80,7 @@ function IssueCard({ item, checklist, onLocateQuote, onEdit }: {
       {isPass || readOnly && !checklist.confirmed
         ? <div className="stage-ch-issue-pass">{body}</div>
         : <Check checked={item.decision === 'apply'} disabled={readOnly} onChange={checked => onEdit({ decision: checked ? 'apply' : 'ignore' })} label={body} />}
-      {!showFields && item.quote && <IssueQuote quote={item.quote} fromPreflight={Boolean(item.stableFactKey)} onLocate={onLocateQuote} />}
+      {!showFields && item.quote && <IssueQuote quote={item.quote} fromElsewhere={Boolean(item.stableFactKey) || quotesPreviousChapter(item)} onLocate={onLocateQuote} />}
       {showFields && (
         <div className="stage-ch-issue-fields">
           <div className="stage-ch-issue-row">
@@ -146,7 +148,8 @@ export default function ReviewSheet({ checklist, subtitle, reportText, onLocateQ
   const { items, cycle } = checklist
   const readOnly = cycle?.restoredHistory === true
   const actionable = items.filter(item => item.severity !== 'pass')
-  const passed = items.length - actionable.length
+  const fromPreviousChapter = items.filter(quotesPreviousChapter)
+  const passed = items.filter(item => item.severity === 'pass' && !quotesPreviousChapter(item))
   const count = (severity: EditableReviewItem['severity']) => items.filter(item => item.severity === severity).length
   const edit = (item: EditableReviewItem, patch: Partial<EditableReviewItem>) => {
     checklist.updateItem(item.id, patch)
@@ -237,10 +240,17 @@ export default function ReviewSheet({ checklist, subtitle, reportText, onLocateQ
         <p className="stage-ch-sheet-note" role="status">{text('清单已确认，保存为新的不可变快照；原始 AI 审稿没有被修改。', 'The checklist is confirmed as a new immutable snapshot; the original AI review is unchanged.', '確定したリストを編集できない新しい記録として保存しました。AIレビューの原文はそのままです。')}</p>
       )}
       {checklist.checklistError && <p role="alert" className="stage-ch-sheet-message" data-tone="error">{checklist.checklistError}</p>}
-      {passed > 0 && (
+      {fromPreviousChapter.length > 0 && (
         <details className="stage-ch-passed">
-          <summary>{text(`检查通过 ${passed} 项`, `${passed} ${pluralEn(passed, 'check')} passed`, `チェック合格 ${passed}件`)}</summary>
-          {items.filter(item => item.severity === 'pass').map(item => <IssueCard key={item.id} item={item} checklist={checklist} onLocateQuote={onLocateQuote} onEdit={patch => edit(item, patch)} />)}
+          <summary>{text(`引自上一章 ${fromPreviousChapter.length} 条`, `${fromPreviousChapter.length} ${pluralEn(fromPreviousChapter.length, 'note')} from the previous chapter`, `前の章からの引用 ${fromPreviousChapter.length}件`)}</summary>
+          <p className="stage-ch-sheet-note">{text('引用的句子只在上一章，本章正文没有，不计入条数。', 'The quoted text is only in the previous chapter, so these are not counted.', '引用文は前の章にしかないため、件数に含めていません。')}</p>
+          {fromPreviousChapter.map(item => <IssueCard key={item.id} item={item} checklist={checklist} onLocateQuote={onLocateQuote} onEdit={patch => edit(item, patch)} />)}
+        </details>
+      )}
+      {passed.length > 0 && (
+        <details className="stage-ch-passed">
+          <summary>{text(`检查通过 ${passed.length} 项`, `${passed.length} ${pluralEn(passed.length, 'check')} passed`, `チェック合格 ${passed.length}件`)}</summary>
+          {passed.map(item => <IssueCard key={item.id} item={item} checklist={checklist} onLocateQuote={onLocateQuote} onEdit={patch => edit(item, patch)} />)}
         </details>
       )}
       <details className="stage-ch-passed">
