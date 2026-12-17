@@ -70,7 +70,7 @@ export const SM517_SCENARIOS = {
 
     await openChapter(page, 3)
     const beforeReview = fake.chats.length
-    await chapterView.view(page).getByRole('button', { name: /^(AI 审稿|重新审稿)$/u }).click()
+    await chapterView.view(page).getByRole('button', { name: /^(AI 审稿|整章重审)$/u }).click()
     const review = await nextChat(fake, beforeReview, 'review')
 
     await reloadAndOpen(context)
@@ -141,7 +141,7 @@ export const SM517_SCENARIOS = {
 
     await openChapter(page, 3)
     const beforeReview = fake.chats.length
-    await chapterView.view(page).getByRole('button', { name: '重新审稿', exact: true }).click()
+    await chapterView.view(page).getByRole('button', { name: '整章重审', exact: true }).click()
     const review = await nextChat(fake, beforeReview, 'review')
     await stage.root(page).locator('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])').waitFor({ state: 'detached', timeout: 90_000 })
     await waitForCompletionToast(page)

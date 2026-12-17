@@ -6,11 +6,11 @@ import * as runSheet from './pages/run-sheet.mjs'
 import * as stage from './pages/stage.mjs'
 import { exportOnce, ZH } from './cch-scenarios.mjs'
 import { readDb, writeDb } from './f537-scenarios.mjs'
-import { idle, replyReviewAndRecheck, seed, selectEveryNote } from './recheck-hint-scenarios.mjs'
+import { idle, replyReview, seed, selectEveryNote } from './followup-scenarios.mjs'
 import { untilGateHolds } from './scenarios.mjs'
 import { STAGE_SAMPLE } from './stage-sample.mjs'
 
-const REVIEW = { unmet: 1, resolved: ['ch4:keyEvents:1'], items: [{ category: '措辞', severity: 'pass', description: '语言自然。' }] }
+const REVIEW = { unmet: 1, items: [{ category: '措辞', severity: 'pass', description: '语言自然。' }] }
 const REVISE_EN = /^Revise with \d+ notes?$/u
 
 const reviewRoot = database => database.prepare(`SELECT root.root_action_id AS id, json_extract(root.action_json,'$.status') AS status,
@@ -32,7 +32,7 @@ const useUpRequests = context => writeDb(context, database => {
 })
 
 async function reviewChapter({ page, fake }) {
-  replyReviewAndRecheck(fake, REVIEW)
+  replyReview(fake, REVIEW)
   await page.setViewportSize({ width: 1280, height: 900 })
   await chapterView.open(page, 4)
   await chapterView.review(page)
@@ -104,11 +104,13 @@ export const I1300_SCENARIOS = {
     })
     await closeSheet(page)
     if (!await chapterView.reviewSheet(page).isVisible()) await chapterView.more(page, '审稿报告')
-    await chapterView.reviewSheet(page).getByRole('button', { name: '重试合并后复验' }).click()
-    await chapterView.hint(page).filter({ hasText: /^复验完成/ }).waitFor({ state: 'visible', timeout: 90_000 })
+    await chapterView.reviewSheet(page).getByText('复查已取消。', { exact: true }).waitFor({ state: 'visible', timeout: 30_000 })
+    await chapterView.reviewSheet(page).getByRole('button', { name: '重新复查' }).click()
+    await chapterView.followUpSheet(page).waitFor({ state: 'visible', timeout: 90_000 })
+    await chapterView.hint(page).filter({ hasText: '没有未解决的严重问题，可以定稿' }).waitFor({ state: 'visible', timeout: 30_000 })
     await idle(page)
     const hint = await chapterView.hint(page).innerText()
-    await shoot('i1300-rechecked')
+    await shoot('i1300-followed-up')
 
     await context.restart()
     await stage.openAfterRestart(context.page, STAGE_SAMPLE.name)
@@ -122,7 +124,7 @@ export const I1300_SCENARIOS = {
     return { afterCancel, afterRevise, hint, exported }
   } },
 
-  'i1300-recheck-slow': { model: true, setup: seed, run: async context => {
+  'i1300-followup-slow': { model: true, setup: seed, run: async context => {
     const { page, fake, shoot } = context
     await reviewChapter(context)
     await chapterView.reviseButton(page).click()
@@ -134,20 +136,22 @@ export const I1300_SCENARIOS = {
     await chapterView.merge(page).getByRole('button', { name: '完成合并' }).click()
     await runSheet.openFromPalette(page)
     const slow = await shownError(page)
-    assert.equal(slow, '模型太慢，1 小时没复验完。换模型后点正文上方「重新审稿」。')
+    assert.equal(slow, '模型太慢，1 小时没复查完。换个模型再点「重新复查」。')
     fake.gate.release()
     await idle(page)
-    const reviewAgain = chapterView.view(page).getByRole('button', { name: '重新审稿', exact: true })
-    await reviewAgain.waitFor({ state: 'visible', timeout: 30_000 })
+    await closeSheet(page)
+    await chapterView.hint(page).filter({ hasText: '复查没跑成，不影响定稿。' }).waitFor({ state: 'visible', timeout: 30_000 })
+    if (!await chapterView.reviewSheet(page).isVisible()) await chapterView.more(page, '审稿报告')
+    assert.equal(await chapterView.reviewSheet(page).locator('.pi-notice-text').innerText(), slow)
+    const reviewAgain = chapterView.view(page).getByRole('button', { name: '整章重审', exact: true })
     assert.equal(await reviewAgain.isEnabled(), true)
-    await shoot('i1300-recheck-too-slow')
+    await shoot('i1300-followup-too-slow')
     const before = readDb(context, reviewRoot)
     writeDb(context, database => database.exec('DROP TRIGGER i1300_slow'))
-    await closeSheet(page)
     await reviewAgain.click()
     let after = before
     for (const deadline = Date.now() + 60_000; after.id === before.id; after = readDb(context, reviewRoot)) {
-      assert.ok(Date.now() < deadline, '重新审稿没有存下新的审稿')
+      assert.ok(Date.now() < deadline, '整章重审没有存下新的审稿')
       await page.waitForTimeout(100)
     }
     await idle(page)
@@ -183,8 +187,8 @@ export const I1300_SCENARIOS = {
     const measured = { slow, usedUp, usedUpEn, requests: fake.chats.length - before }
     assert.deepEqual(measured, {
       slow: '模型太慢，满 1 小时没写完，没有保存。请换模型，再点修稿。',
-      usedUp: '这份审稿用满次数了。请点正文上方「重新审稿」。',
-      usedUpEn: 'This review has used all its AI requests. Choose Review again above the text.',
+      usedUp: '这份审稿用满次数了。请点正文上方「整章重审」。',
+      usedUpEn: 'This review has used all its AI requests. Choose Full review above the text.',
       requests: 0,
     }, JSON.stringify(measured))
     return measured

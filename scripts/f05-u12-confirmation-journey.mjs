@@ -588,7 +588,7 @@ async function main() {
     await blueprintPage.card(page).getByRole('button', { name: '保存此章', exact: true }).click()
     await waitForRows(liveProjectPath, state => state.blueprintKeyEvents === forbiddenReturn)
     await stage.openChapter(page, 1)
-    await stage.root(page).getByRole('button', { name: '重新审稿', exact: true }).click()
+    await stage.root(page).getByRole('button', { name: '整章重审', exact: true }).click()
     const objectiveReviewed = await waitForRows(liveProjectPath, state => state.reviews.length === 3
       && state.cycles.length === 2)
     assert.equal(fixture.objectiveBound, true, 'the changed blueprint was not frozen in the production review request')

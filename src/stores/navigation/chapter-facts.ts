@@ -23,6 +23,10 @@ export function isRevisionSourceCurrent(source: ExpectedDraftSource | null | und
     && source.content === draft.content
 }
 
+function isFollowUpReport(content: string | undefined): boolean {
+  try { return Boolean((JSON.parse(content ?? '') as { followUp?: unknown } | null)?.followUp) } catch { return false }
+}
+
 async function readLatestReview(reviews: readonly { id: number; reviewIndex: number; createdAt: string }[], session: ProjectSessionContext) {
   const latest = [...reviews].sort((a, b) => a.reviewIndex - b.reviewIndex).at(-1)
   if (!latest) return null
@@ -30,7 +34,7 @@ async function readLatestReview(reviews: readonly { id: number; reviewIndex: num
   const cycleReviewId = confirmationSourceReviewId(parseHumanConfirmedReviewSnapshot(full?.content ?? ''), latest.id)
   const cycle = await ignoreFailure('review cycle unavailable', () =>
     ipc.invokeWithProjectSession(session, 'db:review-cycle-get', cycleReviewId, session.projectPath))
-  return { createdAt: latest.createdAt, cycleStatus: cycle?.revisionStatus ?? null }
+  return { createdAt: latest.createdAt, cycleStatus: cycle?.revisionStatus ?? null, ...(isFollowUpReport(full?.content) ? { followUp: true as const } : {}) }
 }
 
 async function readChapterFacts(draftId: number, session: ProjectSessionContext): Promise<ChapterFacts> {

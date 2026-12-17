@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import * as chapterView from './pages/chapter-view.mjs'
 import * as stage from './pages/stage.mjs'
 import { seedStageSample } from './scenarios.mjs'
-import { idle } from './recheck-hint-scenarios.mjs'
+import { idle, mergeAll } from './followup-scenarios.mjs'
 import { countUnits, STAGE_SAMPLE } from './stage-sample.mjs'
 
 const TEXT = [
@@ -112,33 +112,24 @@ export const I1351_SCENARIOS = {
     return { issues }
   } },
 
-  'i1351-recheck': { model: true, setup: seed, run: async ({ page, fake, shoot }) => {
-    const rechecked = []
-    fake.replyReview(prompt => {
-      const anchors = prompt.split('【需复核的原始证据锚点】')[1]
-      if (!anchors) return prompt.includes('goalReviews') && !prompt.includes('【已确认纳入本次修稿的审稿项】') ? reportFor(prompt, [goalReviews[0], goalReviews[1], STAYS_UNMET]) : null
-      const findings = JSON.parse(anchors.slice(anchors.indexOf('['), anchors.indexOf(']\n\n') + 1))
-      rechecked.push(...findings.map(finding => finding.targetId))
-      return JSON.stringify({ summary: '复验已核对。', items: findings.map(({ findingId, targetId }) => ({ findingId, targetId,
-        resolved: true, evidenceQuote: '又核对了一遍潮位表', reason: '已对照合并后的正文。' })) })
-    })
+  'i1351-followup': { model: true, setup: seed, run: async ({ page, fake, shoot }) => {
+    const asked = []
+    fake.replyReview(prompt => prompt.includes('goalReviews') && !prompt.includes('【已确认纳入本次修稿的审稿项】') ? reportFor(prompt, [goalReviews[0], goalReviews[1], STAYS_UNMET]) : null)
+    fake.replyFollowUp((_prompt, { notes: previous }) => { asked.push(...previous.map(note => note.category)); return null })
     await chapterView.open(page, 3)
     await chapterView.review(page)
     await idle(page)
     await chapterView.reviseButton(page).click()
     await chapterView.merge(page).waitFor({ state: 'visible', timeout: 60_000 })
     await idle(page)
-    await chapterView.merge(page).getByRole('button', { name: '全部用修稿' }).click()
-    await chapterView.merge(page).getByRole('button', { name: '完成合并' }).click()
-    await chapterView.hint(page).filter({ hasText: /^复验完成/ }).waitFor({ state: 'visible', timeout: 90_000 })
+    await mergeAll(page)
+    const sheet = chapterView.followUpSheet(page)
+    await sheet.waitFor({ state: 'visible', timeout: 90_000 })
     await idle(page)
-    const hint = await chapterView.hint(page).textContent()
-    await chapterView.more(page, '审稿报告')
-    const sheet = chapterView.reviewSheet(page)
-    await sheet.locator('summary').filter({ hasText: /^引自上一章 1 条$/u }).waitFor({ state: 'visible' })
-    const measured = { hint, rechecked, stats: (await sheet.getByLabel('审稿统计').innerText()).split(/\s+/u) }
-    await shoot('i1351-rechecked')
-    assert.deepEqual(rechecked, ['ch3:keyEvents:3'], JSON.stringify(measured))
+    const measured = { hint: await chapterView.hint(page).innerText(), asked, summary: await sheet.locator('.stage-ch-sheet-summary').innerText(),
+      folded: await sheet.locator('summary').filter({ hasText: /^引自上一章/u }).count() }
+    await shoot('i1351-followed-up')
+    assert.deepEqual(measured, { hint: '没有未解决的严重问题，可以定稿', asked: ['节奏', '本章目标'], summary: '上次勾选 2 条：已改好 2，没改好 0，说不准 0', folded: 0 }, JSON.stringify(measured))
     return measured
   } },
 }

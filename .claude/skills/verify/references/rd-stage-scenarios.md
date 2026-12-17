@@ -162,7 +162,7 @@ node scripts/redesign/drive.mjs --scenario blueprint-timing --out <目录>
 
 | 名称 | 检查 | 截图停在 | 对应计划 |
 |---|---|---|---|
-| `chapter-regression` | 删掉 3、4 章草稿后写第 3 章，走完审稿、按意见修稿、全部用修稿合并、等复验、定稿；`measured` 是定稿正文的 sha256 与后处理各步成败（从数据库读）。trunk（`--app-root`）与 head 两边相同即通过。读库要回书房重开作品，之后再打开第 3 章 | 定稿视图 | lane 1 |
+| `chapter-regression` | 删掉 3、4 章草稿后写第 3 章，走完审稿、按意见修稿、全部用修稿合并、等复查、定稿；`measured` 是定稿正文的 sha256 与后处理各步成败（从数据库读）。trunk（`--app-root`）与 head 两边相同即通过。读库要回书房重开作品，之后再打开第 3 章 | 定稿视图 | lane 1 |
 | `chapter-draft` | 第 4 章草稿：主按钮 AI 审稿，生命周期停在审稿，版本切换器「草稿 v1 · N 字」 | 草稿 | lane 2 |
 | `chapter-review` | 第 4 章 AI 审稿后侧页展开；取消、再勾一条意见时主按钮「按 N 项意见修稿」与侧页底部「N / 总数」同步；报告内容超出侧页时顶部统计格高度大于 0，三个数字和标签都在格内，侧页能滚到底（`measured` 是格高、各数字与标签高度（fieldHeights），#1072 修复前格高 0） | 审稿侧页 | lane 3 #1072 |
 | `chapter-manual` | 添加我的意见后修稿，假模型收到的修稿请求里有这条意见 | 合并视图 | lane 4 |
@@ -171,7 +171,7 @@ node scripts/redesign/drive.mjs --scenario blueprint-timing --out <目录>
 | `chapter-write-after-edited-chain` | 预置第 4 章 v2 以第 3 章候选稿为前驱，再改第 3 章正文；3、4 章逐章定稿后写第 5 章：假模型收到 1 次正文请求，正文保存，运行侧页没有原始 IPC 错误 | 第 5 章与运行侧页 | #438 |
 | `chapter-rereview-legacy` | 第 3 章（旧版本留下的 reviewed 稿）点「重新审稿」：假模型收到 1 次审稿请求、写回审稿报告，运行侧页没有原始 IPC 错误。再重新审稿一次，审稿写回卡在主进程里后重载（#686 起已保存的候选不列为可恢复），恢复卡里这条没保存的审稿候选显示「1 条意见」摘要，不显示原始 JSON | 第 3 章与运行侧页 | #411、#455 |
 | `chapter-rereview-legacy-en` | 同上留下一条没保存的审稿候选，切到英文界面重开作品，从 Ctrl K「Run sheet」打开运行侧页：审稿候选显示「(1 note)」摘要，不显示原始 JSON | 英文运行侧页 | #455 |
-| `chapter-recheck-digest` | 第 4 章审稿（带正文证据的本章目标意见）、按意见修稿、全部用修稿合并，`fake.replyReview` 传函数让合并后的复验回一份合法复核 JSON，复验写回卡在主进程里后重载（留下没保存的复验候选）：运行侧页的复验候选显示结论、条数与「待核实」要点，不显示原始 JSON；切到英文重开后显示「1 item」与「Needs verification」；中途拍 `chapter-recheck-digest-zh` | 英文的复验摘要 | #484 |
+| `chapter-followup-digest` | 第 4 章审稿（一个未完成的目标加一条建议）、按意见修稿、全部用修稿合并，`fake.replyFollowUp` 让合并后的复查判一条改好、一条没改好，复查写回卡在主进程里后重载（留下没保存的复查候选）：运行侧页的「第4章复查候选」写「上次勾选 2 条：已改好 1，没改好 1，说不准 0。改动处新问题 0 条。」，不显示原始 JSON 和模型自己的小结；切到英文重开后写英文同一句；截 `chapter-followup-digest-zh`、`chapter-followup-digest-en` | 英文的复查摘要 | #484、#1351 |
 | `run-usage-en` | 同 `chapter-rereview-legacy-en` 留下没保存的审稿候选后切到英文重开：只请求一次的审稿候选写「1 request used」，不写成复数 | 英文运行侧页 | #484 |
 | `chapter-finalize-gone-en` | 切到英文界面后定稿第 3 章，主进程的 `finalization:commit` 先卡住，期间按卡住的请求里的稿 id 与会话删掉这一稿再放行：定稿仓储只交 `DRAFT_NOT_FOUND`，运行卡片的失败说明是英文、不带汉字 | 英文运行卡片的失败说明 | #474 |
 | `chapter-retry` | 角色状态更新失败后点「重试失败步骤」：之后假模型只收到角色状态请求，后处理回到 4 / 4 | 重试后的定稿视图 | lane 7 |

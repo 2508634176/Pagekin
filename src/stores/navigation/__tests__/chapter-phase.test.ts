@@ -7,7 +7,7 @@ import { chapterPhase, deriveChapters, deriveStages, focusChapter, landingStage,
 import { useStageStore } from '../stage-store'
 
 interface FakeRevision { id: number; status: 'pending' | 'merged' | 'discarded'; updatedAt: string; sourceContent: string | null }
-interface FakeReview { id: number; reviewIndex: number; createdAt: string; cycle: string | null }
+interface FakeReview { id: number; reviewIndex: number; createdAt: string; cycle: string | null; followUp?: true }
 
 const db = vi.hoisted(() => ({
   draft: { id: 7, chapterNumber: 3, version: 1, status: 'draft', content: '雨从傍晚开始就没有停过。' },
@@ -28,7 +28,8 @@ vi.mock('../../../services/ipc-client', () => ({
           return listed
         }
         case 'db:review-list': return db.reviews.map(({ id, reviewIndex, createdAt }) => ({ id, reviewIndex, createdAt }))
-        case 'db:review-get-full': return { id, content: '{"summary":"","items":[]}' }
+        case 'db:review-get-full': return { id, content: db.reviews.find(review => review.id === id)?.followUp
+          ? '{"summary":"","items":[],"followUp":{"cycleId":"c","changes":1}}' : '{"summary":"","items":[]}' }
         case 'db:review-cycle-get': {
           const cycle = db.reviews.find(review => review.id === id)?.cycle
           return cycle ? { revisionStatus: cycle } : null
@@ -115,6 +116,15 @@ describe('一稿走到哪一步（chapter-facts 读记录，chapterPhase 判断�
     db.reviews = [{ id: 1, reviewIndex: 1, createdAt: '2026-10-13 20:00:05', cycle: 'not-generated' }]
     db.revisions = [{ id: 9, status: 'merged', updatedAt: '2026-10-13 20:00:05', sourceContent: db.draft.content }]
     expect((await phaseOf('revised')).phase).toBe('revised')
+  })
+
+  it('合并后的复查和合并落在同一秒：复查一定在合并之后，回到已审稿（#1351）', async () => {
+    db.reviews = [
+      { id: 1, reviewIndex: 1, createdAt: '2026-10-13 20:00:01', cycle: 'merge-committed' },
+      { id: 2, reviewIndex: 2, createdAt: '2026-10-13 20:00:05', cycle: 'not-generated', followUp: true },
+    ]
+    db.revisions = [{ id: 9, status: 'merged', updatedAt: '2026-10-13 20:00:05', sourceContent: db.draft.content }]
+    expect((await phaseOf('revised')).phase).toBe('reviewed')
   })
 
   it('同一稿先发的读取晚回来：不盖掉后发读取的结果', async () => {

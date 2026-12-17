@@ -85,7 +85,7 @@ async function reviewRepeatedly(context, chapter) {
   await openChapter(page, chapter)
   const view = chapterView.view(page)
   const { bodies, ...measured } = await repeatUntilSaved(context, 'reviews',
-    saved => view.getByRole('button', { name: saved ? '重新审稿' : 'AI 审稿', exact: true }).click())
+    saved => view.getByRole('button', { name: saved ? '整章重审' : 'AI 审稿', exact: true }).click())
   return { ...measured, reports: bodies.map(body => JSON.parse(body)).map(({ summary, items }) => ({ summary, items })) }
 }
 

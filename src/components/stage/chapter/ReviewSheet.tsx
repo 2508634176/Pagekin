@@ -97,8 +97,8 @@ function IssueCard({ item, checklist, onLocateQuote, onEdit }: {
         : <Check checked={item.decision === 'apply'} disabled={readOnly} onChange={checked => onEdit({ decision: checked ? 'apply' : 'ignore' })} label={body} />}
       {!showFields && item.quote && <IssueQuote quote={item.quote} fromElsewhere={Boolean(item.stableFactKey) || quotesPreviousChapter(item)} onLocate={onLocateQuote}
         label={item.verdict === 'fixed' ? text('改后', 'Now reads', '修正後') : undefined} />}
-      {!showFields && item.verdict === 'unsure' && <p className="stage-ch-issue-meta">{text('没找到能证明改好的句子，请自己看一眼。', 'No sentence shows this is fixed. Please check it yourself.', '直ったと示す文が見つかりません。ご自身で確認してください。')}</p>}
-      {!showFields && item.verdict === 'fixed' && !item.quote && <p className="stage-ch-issue-meta stage-ch-issue-gone">{text('相关内容已删去。', 'The passage was removed.', '該当する箇所は削除されました。')}</p>}
+      {!showFields && item.verdict === 'unsure' && <p className="stage-ch-issue-meta stage-ch-issue-aside">{text('没找到能证明改好的句子，请自己看一眼。', 'No sentence shows this is fixed. Please check it yourself.', '直ったと示す文が見つかりません。ご自身で確認してください。')}</p>}
+      {!showFields && item.verdict === 'fixed' && !item.quote && <p className="stage-ch-issue-meta stage-ch-issue-aside">{text('相关内容已删去。', 'The passage was removed.', '該当する箇所は削除されました。')}</p>}
       {readOnly && markable && <div className="stage-ch-issue-actions"><span className="stage-ch-issue-hint" />{markOpen}</div>}
       {showFields && (
         <div className="stage-ch-issue-fields">
