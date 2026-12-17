@@ -30,9 +30,11 @@ const PASSED = '老周把伞收了起来。'
 const INDENT = '\u3000\u3000'
 const SHORT = '别回头。'
 const WRAPPED = '他没有\n回头。'
+const CRLF_WRAPPED = '她笑了\n一下。'
+const ONE_LINE = '风停了\u2028雨没停。'
 const ELSEWHERE = '母亲在他出生前就离开了。'
 const filler = (from: number, count: number) => Array.from({ length: count }, (_, i) => `第 ${from + i} 节车厢空着，窗外的雨把站名冲得一片模糊，他数着脚步往前走。`)
-const BODY = [NEAR, ...filler(1, 20), REPEATED, `信上写着：${SHORT}`, ...filler(21, 20), PASSED, FAR, '他没有离开。', ...filler(41, 20), WRAPPED, REPEATED, `${INDENT}${SHORT}`].join('\n\n')
+const BODY = [NEAR, ...filler(1, 20), REPEATED, `信上写着：${SHORT}`, ...filler(21, 20), PASSED, FAR, '他没有离开。', '她笑了很久。', ...filler(41, 20), WRAPPED, CRLF_WRAPPED, ONE_LINE, REPEATED, `${INDENT}${SHORT}`].join('\n\n')
 const MISSING = '这一句早就删掉了。'
 const REPORT = JSON.stringify({
   summary: '有一处前后矛盾。',
@@ -41,6 +43,8 @@ const REPORT = JSON.stringify({
     { category: '重复', severity: 'warning', description: '两处写法重复。', quote: `  ${NEAR} \n\n${REPEATED}\n${INDENT}${SHORT}` },
     { category: '措辞', severity: 'warning', description: '这句不通顺。', quote: MISSING },
     { category: '节奏', severity: 'warning', description: '这里断得太碎。', quote: `${WRAPPED} ` },
+    { category: '节奏', severity: 'warning', description: '换行写法不同。', quote: CRLF_WRAPPED.replace('\n', '\r\n') },
+    { category: '节奏', severity: 'warning', description: '行分隔符不是换行。', quote: ONE_LINE },
     { category: '确定性一致性预检', severity: 'warning', description: '蓝图与既成事实冲突。', quote: ELSEWHERE, stableFactKey: 'fact:mother', sourceChapter: 2 },
     { category: '动作', severity: 'pass', description: '动作自然。', quote: PASSED },
   ],
@@ -203,6 +207,22 @@ describe('点审稿引用跳到正文', () => {
     expect(selected()).toBe('他没有')
     await act(async () => userEvent.keyboard('X'))
     expect(activeTab().content).toBe(BODY.replace(WRAPPED, 'X\n回头。'))
+  })
+
+  it('引用的换行是 CRLF 时，仍落在那一段里', async () => {
+    await openReviewed()
+    await jump('她笑了')
+    await act(async () => userEvent.keyboard('X'))
+    expect(activeTab().content).toBe(BODY.replace(CRLF_WRAPPED, 'X\n一下。'))
+  })
+
+  it('引用里的 U+2028 不是换行，整句是一个按钮，选中整句', async () => {
+    await openReviewed()
+    const card = [...sheet().element().querySelectorAll<HTMLElement>('.stage-ch-issue')].find(issue => issue.textContent!.includes('行分隔符不是换行。'))!
+    expect(card.querySelectorAll('.stage-ch-issue-jump')).toHaveLength(1)
+    await act(async () => page.elementLocator(card.querySelector('.stage-ch-issue-jump')!).click())
+    await act(async () => userEvent.keyboard('X'))
+    expect(activeTab().content).toBe(BODY.replace(ONE_LINE, 'X'))
   })
 
   it('预检意见的引用出自前文时说明不在本章；作者改成本章原文后能跳', async () => {

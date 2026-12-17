@@ -11,6 +11,7 @@ import { Sheet } from '../../ui/Sheet'
 import { StatGrid } from '../../ui/StatGrid'
 import { toast } from '../../ui/Toast'
 import type { ProseLocator } from '../../editor/CodeMirrorEditor'
+import { splitQuote, type QuoteLine } from '../../editor/quote-lines'
 
 type Checklist = ReturnType<typeof useReviewChecklist>
 export type LocateQuote = ProseLocator['locate']
@@ -29,8 +30,9 @@ function FindingStatus({ item, checklist }: { item: EditableReviewItem; checklis
 
 function IssueQuote({ quote, fromPreflight, onLocate }: { quote: string; fromPreflight: boolean; onLocate: LocateQuote | undefined }) {
   const text = useLocaleStore(s => s.text)
-  const jump = onLocate && ((lineStart: number) => {
-    if (onLocate(quote, lineStart)) return
+  const { passage, lines } = splitQuote(quote)
+  const jump = onLocate && ((line: QuoteLine) => {
+    if (onLocate(passage, line)) return
     toast.info(fromPreflight
       ? text('本章正文里没有这句，可能出自前文或设定。', 'This sentence is not in this chapter. It may come from an earlier chapter or your settings.', 'この章の本文にこの文はありません。前の章か設定から引用された可能性があります。')
       : text('正文里没找到这句，可能已经改过。', 'This sentence is not in the text. It may have been edited.', '本文にこの文が見つかりません。すでに変更された可能性があります。'))
@@ -38,9 +40,9 @@ function IssueQuote({ quote, fromPreflight, onLocate }: { quote: string; fromPre
   return (
     <q className="stage-ch-issue-quote">
       {jump
-        ? [...quote.matchAll(/.*\S.*/g)].map(({ 0: line, index }) => (
-          <button key={index} type="button" className="pi-focusable stage-ch-issue-jump" title={text('跳到正文这一句', 'Go to this sentence', '本文のこの文へ移動')} onClick={() => jump(index)}>
-            <span>{line.trim()}</span><LocateFixed size={12} aria-hidden />
+        ? lines.map(line => (
+          <button key={line.start} type="button" className="pi-focusable stage-ch-issue-jump" title={text('跳到正文这一句', 'Go to this sentence', '本文のこの文へ移動')} onClick={() => jump(line)}>
+            <span>{line.text.trim()}</span><LocateFixed size={12} aria-hidden />
           </button>
         ))
         : quote}

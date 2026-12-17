@@ -12,6 +12,7 @@ import { clsx } from 'clsx'
 import { Button } from '../ui/Button'
 import { paragraphIndent } from './paragraph-indent'
 import { proseTab } from './prose-tab'
+import type { QuoteLine } from './quote-lines'
 import { useThemeStore } from '../../stores/theme-store'
 import type { MainGenerationRunHandle } from '../../services/generation/generation-runtime'
 import { createEditorInlineGeneration } from '../../services/editor-inline-generation'
@@ -35,7 +36,7 @@ import { livePreview, paperHeadFacet, type PaperHead } from './live-preview'
 import InlineAnnotationReview from './InlineAnnotationReview'
 import { commandKeyLabel, isComposing } from '../stage/shortcut-keys'
 
-export type ProseLocator = { locate: (quote: string, lineStart: number) => boolean }
+export type ProseLocator = { locate: (passage: string, line: QuoteLine) => boolean }
 
 export type CodeMirrorEditorProps = {
   ref?: Ref<ProseLocator>
@@ -715,7 +716,7 @@ export default function CodeMirrorEditor({
   }
 
   useImperativeHandle(ref, () => ({
-    locate: (quote, lineStart) => {
+    locate: (passage, line) => {
       const view = editorRef.current?.view
       if (!view) return false
       const body = view.state.doc.toString()
@@ -723,10 +724,9 @@ export default function CodeMirrorEditor({
         const verbatim = body.indexOf(wanted)
         return verbatim < 0 ? body.indexOf(wanted.trim()) : verbatim + wanted.search(/\S/)
       }
-      const line = quote.slice(lineStart).split('\n', 1)[0]
-      const sentence = line.trim()
-      const passage = find(quote)
-      const from = passage < 0 ? find(line) : passage + lineStart + line.search(/\S/) - quote.search(/\S/)
+      const sentence = line.text.trim()
+      const found = find(passage)
+      const from = found < 0 ? find(line.text) : found + line.start + line.text.search(/\S/) - passage.search(/\S/)
       if (from < 0) return false
       setNoteDraft(null)
       selectInCenter(view, from, from + sentence.length)
