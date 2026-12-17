@@ -769,6 +769,16 @@ export class GenerationRunRepository {
         if (this.portableFrozenRoot(this.get(batchId).rootActionId)) fail('GENERATION_PLANNING_HISTORY_READ_ONLY');
         this.db().prepare(`UPDATE generation_runs SET binding_json=json_set(binding_json,'$."$batchModels"',json(?)) WHERE run_id=?`).run(JSON.stringify(models), batchId);
     }
+    batchChapterSuperseded(runId: string): boolean {
+        return this.bindingAt(runId, '$."$batchChapterSuperseded"')?.type != null;
+    }
+    supersedeBatchChapterWithinTransaction(runId: string): void {
+        if (!this.db().inTransaction) fail('GENERATION_BATCH_TRANSACTION_REQUIRED');
+        const { rootActionId } = this.get(runId), { policy, attempts, activeElapsedMs } = this.budget(rootActionId);
+        if (this.readVisibleComposition(runId)) fail('GENERATION_BATCH_RECOVERY_REQUIRED');
+        if (rootBudgetExhausted(policy, attempts, activeElapsedMs)) fail('ROOT_BUDGET_EXHAUSTED');
+        this.db().prepare(`UPDATE generation_runs SET binding_json=json_set(binding_json,'$."$batchChapterSuperseded"',json('true')) WHERE run_id=?`).run(runId);
+    }
     editorInlineAwaitingDelivery(runId: string): boolean {
         return this.bindingAt(runId, '$."$editorInlineAwaitingDelivery"')?.type != null;
     }

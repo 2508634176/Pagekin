@@ -3,12 +3,13 @@ import { MAX_BATCH_CHAPTERS, MIN_BATCH_CHAPTERS, type GenerationBatchProgress } 
 import { hashAuthorText } from '../../shared/source-ref'
 import { parseResourceUri } from '../../shared/project-paths'
 import { workflowResourceKey, type WorkflowContext, type WorkflowDefinition, type WorkflowStep, type StepCallbacks } from '../../stores/workflow-store'
+import { TerminalProviderFailureError } from '../generation/generation-harness'
 import { ipc } from '../ipc-client'
 import { guardChapterWriting, guardStop } from '../workflow-guards'
 import type { ChapterInfo } from './chapter-workflow'
 import type { ChapterBlueprint } from './directory-workflow'
 import { filledBlueprintBridge } from '../../shared/blueprint-bridge-fields'
-import { GenerateDraftCommand } from './commands/generate-draft.command'
+import { GenerateDraftCommand, type GenerateDraftCommandOptions } from './commands/generate-draft.command'
 import type { SelectedCandidateDraft } from './chapter-materials'
 import { FinalizeChapterCommand, RunFinalizePostProcessCommand } from './commands/finalize-chapter.command'
 import { retryFinalizationPublication } from '../finalization-client'
@@ -23,8 +24,8 @@ import { getChapterFinalizeScope, readPostProcessStatus } from './workflow-utils
 import type { FinalizeOutcome } from '../../shared/finalization-gap'
 import { normalizeChapterWordsTarget } from './chapter-creation-parameters'
 import { WorkflowCancelledError } from './workflow-cancellation'
-import { authorError, titledFallback } from '../../i18n/app-errors'
-import { note } from '../../shared/failure'
+import { authorError, errorCodeOf, titledFallback } from '../../i18n/app-errors'
+import { AuthorError, note } from '../../shared/failure'
 import { errorLocaleForRun } from '../../i18n/core'
 import { currentInterfaceLocale } from '../../stores/locale-store'
 
@@ -145,6 +146,18 @@ async function captureBatchFinalizationSnapshot(
   }
 }
 
+function writeBatchDraft({ currentChapterRunHandle: started, currentChapterRun, models }: GenerationBatchProgress,
+  write: (run: Pick<GenerateDraftCommandOptions, 'resumeHandle' | 'replacesRunId'>) => Promise<string>): Promise<string> {
+  if (!started) return write({})
+  const rewrite = () => write({ replacesRunId: started.runId })
+  if (currentChapterRun?.composed) return write({ resumeHandle: started })
+  if (currentChapterRun?.modelId !== models.drafting) return rewrite()
+  return write({ resumeHandle: started }).catch((error: unknown) => {
+    if (errorCodeOf(error) !== 'GENERATION_DRAFT_RECOVERY_EVIDENCE_REQUIRED') throw error
+    return rewrite()
+  })
+}
+
 async function runOneBatchChapter(
   projectPath: string,
   batchStartChapterNumber: number,
@@ -247,10 +260,13 @@ async function runOneBatchChapter(
   const savedDraft = saved ? await ipc.invokeWithProjectSession(projectSession, 'db:draft-get-full', saved.draftId, projectPath) : null
   if (saved && (!savedDraft || savedDraft.version !== saved.version || await hashAuthorText(savedDraft.content) !== saved.contentHash))
     throw new Error('GENERATION_BATCH_SAVED_DRAFT_CHANGED')
-  const draftContent = savedDraft?.content ?? await new GenerateDraftCommand(chapterInfo, {
-    batchId: progress.batchId, selectedCandidateDrafts: selectedCandidates,
-    ...(progress.currentChapterRunHandle ? { resumeHandle: progress.currentChapterRunHandle } : {}),
+  const writeDraft = (run: Pick<GenerateDraftCommandOptions, 'resumeHandle' | 'replacesRunId'>) => new GenerateDraftCommand(chapterInfo, {
+    batchId: progress.batchId, selectedCandidateDrafts: selectedCandidates, ...run,
   }).execute({ step, context, callbacks })
+  const draftContent = savedDraft?.content ?? await writeBatchDraft(progress, writeDraft).catch((error: unknown) => {
+    if (error instanceof TerminalProviderFailureError || errorCodeOf(error) !== 'ROOT_BUDGET_EXHAUSTED') throw error
+    throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('这一批的额度用完了。请点「不再恢复」，重新开批。', 'This batch has reached its limit. Choose Dismiss, then start a new batch.', 'この一括執筆は上限に達しました。「復元を見送る」を選び、新しく開始してください。') })
+  })
   if (saved) {
     context.data.draftId = saved.draftId
     context.data.draftVersion = saved.version
@@ -394,6 +410,8 @@ export function createBatchChapterWorkflow(params: BatchChapterWorkflowParams): 
           batchState,
         ).catch(async (error: unknown) => {
           if (chapterNumber === endChapterNumber) await recordFinishedChapter(chapterNumber, projectPath, context)
+          else if (error instanceof AuthorError && error.cause === 'FINALIZED_CHARACTER_ID_RETIRED')
+            throw authorError(errorLocaleForRun(uiLocale, currentInterfaceLocale()), { note: note('有角色被删了，这章的角色没更新。请再点「继续此批次」。', 'A character was deleted, so this chapter’s character states were not updated. Choose Continue this batch again.', '登場人物が削除されたため、この章の人物の状態は未更新です。もう一度「この一括執筆を続行」を選んでください。') })
           throw error
         }),
       }

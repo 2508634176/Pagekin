@@ -3717,7 +3717,7 @@ describe('main draft persistence and batch lineage', () => {
     it.each([
       ['模型不存在', { modelId: 'gone' }, 'GENERATION_MODEL_MISSING'],
       ['模型不能用于生成', { modelId: 'embedding' }, 'GENERATION_MODEL_MISSING'],
-      ['写稿环节', { stage: 'drafting' }, 'GENERATION_BATCH_INTENT_INVALID'],
+      ['不认识的环节', { stage: 'planning' }, 'GENERATION_BATCH_INTENT_INVALID'],
       ['批次不存在', { batchId: 'gone' }, 'GENERATION_RUN_MISSING'],
     ])('换模型的请求不成立就拒绝，什么都不记：%s', async (_name, change, code) => {
       const { f, batchId } = await stoppedAtNotes()

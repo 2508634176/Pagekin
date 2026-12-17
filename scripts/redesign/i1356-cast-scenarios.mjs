@@ -165,7 +165,7 @@ export const I1356_CAST_SCENARIOS = {
     assert.deepEqual(requests.take(), [], '第一次点：角色补不了，也不写第 4 章')
     assert.deepEqual(await batches(context), [{ next: 4, saved: [[3, true]] }])
     const stopped = await failure(context.page).innerText()
-    assert.match(stopped, /角色状态更新.*有角色被删了/u)
+    assert.match(stopped, /有角色被删了，这章的角色没更新。请再点「继续此批次」。/u)
     await context.shoot('i1356-cast-removed-first')
     await press(context.page, (await buttonNames(context.page))[0])
     const second = requests.take()

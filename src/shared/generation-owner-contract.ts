@@ -242,9 +242,9 @@ export interface BeginGenerationBatchRequest extends GenerationBatchIntent {
   skillStages: WritingSkillStage[]
 }
 export type GenerationBatchStage = 'drafting' | 'finalization'
-export type GenerationBatchModelOverrides = Partial<Record<'finalization', string>>
+export type GenerationBatchModelOverrides = Partial<Record<GenerationBatchStage, string>>
 export interface GenerationBatchModelSwitch {
-  stage: keyof GenerationBatchModelOverrides
+  stage: GenerationBatchStage
   modelId: string
 }
 export interface GenerationBatchStall {
@@ -261,6 +261,7 @@ export interface GenerationBatchProgress extends GenerationBatchIntent {
   completedChapters: { chapterNumber: number; draftId: number; version: number; contentHash: string;
     sourceRunHandle: MainGenerationRunHandle; finalizationId?: string; pendingFinalizationId?: string; postProcessComplete?: boolean; characterStatePending?: readonly string[] }[]
   currentChapterRunHandle?: MainGenerationRunHandle
+  currentChapterRun?: { modelId: string; composed: boolean }
   nextChapterNumber: number | null
   authorInputs: GenerationAuthorInput[]
 }
@@ -296,6 +297,7 @@ export interface BeginGenerationRequest {
   continueDirectoryOperationId?: string
   batchId?: string
   batchIntent?: GenerationBatchIntent
+  replacesRunId?: string
   preparationId?: string
   finalizedCharacterContextId?: string
   reviewRevisionContextId?: string
