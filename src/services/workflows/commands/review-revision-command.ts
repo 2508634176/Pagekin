@@ -30,20 +30,37 @@ const REVISION_TOO_SLOW = note(
   'モデルが遅く、1 時間で書き終わらず保存していません。モデルを替えて、もう一度改稿してください。',
 )
 const RECHECK_TOO_SLOW = note(
-  '模型太慢，1 小时没复验完。换模型后点正文上方「重新审稿」。',
-  'The model ran for 1 hour without finishing the recheck. Change the model, then choose Review again above the text.',
-  'モデルが遅く、1 時間で再確認が終わりませんでした。モデルを替えて本文の上の「もう一度レビュー」を押してください。',
+  '模型太慢，1 小时没复验完。换模型后点正文上方「整章重审」。',
+  'The model ran for 1 hour without finishing the recheck. Change the model, then choose Full review above the text.',
+  'モデルが遅く、1 時間で再確認が終わりませんでした。モデルを替えて本文の上の「章全体をレビュー」を押してください。',
 )
-const REVIEW_BLOCKED = {
+const FOLLOW_UP_TOO_SLOW = note(
+  '模型太慢，1 小时没复查完。换个模型再点「重新复查」。',
+  'The model ran for 1 hour without finishing the follow-up review. Change the model, then choose Retry follow-up review.',
+  'モデルが遅く、1 時間で再確認が終わりませんでした。モデルを替えて「もう一度再確認」を押してください。',
+)
+const FOLLOW_UP_BLOCKED = {
   GENERATION_STORAGE_FAILED: note(
-    '没存下来。查磁盘空间、文件夹权限，再点正文上方「重新审稿」。',
-    'The text was not saved. Check disk space and folder permissions, then choose Review again above the text.',
-    '内容を保存できませんでした。ディスクの空きとフォルダーの権限を確認し、本文の上の「もう一度レビュー」を押してください。',
+    '复查没存下来。查磁盘空间和文件夹权限，再点「重新复查」。',
+    'The follow-up review was not saved. Check disk space and folder permissions, then choose Retry follow-up review.',
+    '再確認を保存できませんでした。ディスクの空きとフォルダーの権限を確認し、「もう一度再確認」を押してください。',
   ),
   GENERATION_LEDGER_UNREADABLE: note(
-    '正文没受影响，但审稿记录坏了。请点正文上方「重新审稿」。',
-    'Your manuscript is unaffected, but this review record is damaged. Choose Review again above the text.',
-    '本文は影響を受けていませんが、このレビューの記録が破損しています。本文の上の「もう一度レビュー」を押してください。',
+    '正文没受影响，但复查记录坏了。请点「重新复查」。',
+    'Your manuscript is unaffected, but this follow-up record is damaged. Choose Retry follow-up review.',
+    '本文は影響を受けていませんが、再確認の記録が破損しています。「もう一度再確認」を押してください。',
+  ),
+}
+const REVIEW_BLOCKED = {
+  GENERATION_STORAGE_FAILED: note(
+    '没存下来。查磁盘空间、文件夹权限，再点正文上方「整章重审」。',
+    'The text was not saved. Check disk space and folder permissions, then choose Full review above the text.',
+    '内容を保存できませんでした。ディスクの空きとフォルダーの権限を確認し、本文の上の「章全体をレビュー」を押してください。',
+  ),
+  GENERATION_LEDGER_UNREADABLE: note(
+    '正文没受影响，但审稿记录坏了。请点正文上方「整章重审」。',
+    'Your manuscript is unaffected, but this review record is damaged. Choose Full review above the text.',
+    '本文は影響を受けていませんが、このレビューの記録が破損しています。本文の上の「章全体をレビュー」を押してください。',
   ),
 }
 
@@ -75,10 +92,15 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
     } catch (error) {
       if (error instanceof Error && (['SOURCE_DRAFT_CHANGED', 'GENERATION_SOURCE_CHANGED', 'GENERATION_REVIEW_SOURCE_CHANGED'].some(code => error.message.includes(code))
         || 'code' in error && ['SOURCE_DRAFT_CHANGED', 'GENERATION_SOURCE_CHANGED', 'GENERATION_REVIEW_SOURCE_CHANGED'].includes(String(error.code)))) {
-        throwIfSourceDraftChanged({ errorCode: 'SOURCE_DRAFT_CHANGED' }, workflowUiLocale(params.context), this.operation === 'review-chapter' ? 'review' : 'refine')
+        throwIfSourceDraftChanged({ errorCode: 'SOURCE_DRAFT_CHANGED' }, workflowUiLocale(params.context),
+          this.operation !== 'review-chapter' ? 'refine' : this.isFollowUp ? 'follow-up' : 'review')
       }
       throw await this.stoppedReviewError(error, params)
     }
+  }
+
+  private get isFollowUp(): boolean {
+    return this.confirmation.followUpCycleId !== undefined || Boolean(this.recovery?.context.followUp)
   }
 
   private get isRecheck(): boolean {
@@ -87,17 +109,18 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
 
   protected tooSlowNote(code: string | null | undefined): AuthorNote | undefined {
     if (code !== 'ROOT_BUDGET_EXHAUSTED') return undefined
-    if (this.operation === 'review-chapter') return this.isRecheck ? RECHECK_TOO_SLOW : undefined
+    if (this.operation === 'review-chapter') return this.isFollowUp ? FOLLOW_UP_TOO_SLOW : this.isRecheck ? RECHECK_TOO_SLOW : undefined
     return REVISION_TOO_SLOW
   }
 
   protected override readonly receiptFailureNote = (receipt: BoundedCompletion['receipt']) => this.tooSlowNote(receipt?.failureCode)
 
   private async stoppedReviewError(error: unknown, params: CommandExecuteParams): Promise<unknown> {
-    if (this.operation !== 'refine-from-review' && !this.isRecheck) return error
+    if (this.operation !== 'refine-from-review' && !this.isRecheck && !this.isFollowUp) return error
     const code = errorCodeOf(error), locale = params.context.interfaceLocale
+    const blocked = this.isFollowUp ? FOLLOW_UP_BLOCKED : REVIEW_BLOCKED
     if (code === 'GENERATION_STORAGE_FAILED' || code === 'GENERATION_LEDGER_UNREADABLE') {
-      return authorError(locale, { code, note: REVIEW_BLOCKED[code] }, { cause: error })
+      return authorError(locale, { code, note: blocked[code] }, { cause: error })
     }
     const handle = this.openedHandle ?? this.sourceParams.recoveryHandle
     if (!handle || code !== 'ROOT_BUDGET_EXHAUSTED' && code !== 'GENERATION_RESUME_REFUSED') return error
@@ -105,7 +128,7 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
       ipc.invokeWithProjectSession(requireWorkflowProjectSession(params.context), 'generation:read', handle)))?.ledger
     if (!ledger) return error
     if (ledger.blockedCode === 'GENERATION_STORAGE_FAILED') {
-      return authorError(locale, { code: ledger.blockedCode, note: REVIEW_BLOCKED[ledger.blockedCode] }, { cause: error })
+      return authorError(locale, { code: ledger.blockedCode, note: blocked[ledger.blockedCode] }, { cause: error })
     }
     if (ledger.physicalRequests >= ledger.policy.maxPhysicalRequests) {
       return authorError(locale, { code: 'GENERATION_REVIEW_REQUESTS_EXHAUSTED' }, { cause: error })

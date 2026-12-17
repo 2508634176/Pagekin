@@ -13,7 +13,7 @@ export const STAGE_NAMES: Record<WorkStage, [string, string, string]> = {
 export const CHAPTER_PHASE_TEXT: Record<ChapterPhase, [string, string, string]> = {
   todo: ['待写', 'To write', '執筆待ち'],
   draft: ['待审稿', 'To review', 'レビュー待ち'],
-  reviewed: ['待修稿', 'To revise', '改稿待ち'],
+  reviewed: ['已审稿', 'Reviewed', 'レビュー済み'],
   merge: ['待合并', 'To merge', 'マージ待ち'],
   revised: ['待定稿', 'To finalize', '定稿待ち'],
   final: ['定稿', 'Final', '定稿'],

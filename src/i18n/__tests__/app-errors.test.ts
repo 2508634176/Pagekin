@@ -65,7 +65,7 @@ describe('generation error codes from the main process', () => {
   it.each([
     ["Error invoking remote method 'generation:commit-draft': Error: GENERATION_DRAFT_DEPENDENCY_STALE", '前一章'],
     ["Error invoking remote method 'generation:begin': Error: GENERATION_DRAFT_NOT_CURRENT", '当前稿'],
-    ["Error invoking remote method 'review-revision:prepare': Error: GENERATION_REVIEW_LINEAGE_UNPROVEN", '重新审稿'],
+    ["Error invoking remote method 'review-revision:prepare': Error: GENERATION_REVIEW_LINEAGE_UNPROVEN", '整章重审'],
     ["Error invoking remote method 'character-proposal:list-pending-finalized': Error: GENERATION_PROJECT_SESSION_STALE", '当前作品里重做'],
     ['Error: GENERATION_REQUEST_FAILED', '请再试'],
     ["Error invoking remote method 'finalization-generation:commit': Error: FINALIZED_CHARACTER_SOURCE_CONFLICT", '定稿已保存，角色状态没更新。请重试，不行就到角色名单改。'],
@@ -80,10 +80,10 @@ describe('generation error codes from the main process', () => {
     }
   })
 
-  it('tells the author a pre-restore review cannot drive a revision or recheck, and names the Review again button (#702)', () => {
+  it('tells the author a pre-restore review cannot drive a revision or recheck, and names the full review button (#702)', () => {
     const error = new Error("Error invoking remote method 'review-revision:prepare': Error: GENERATION_REVIEW_RESTORED_HISTORY")
     const generic = new Error('GENERATION_REVIEW_LINEAGE_UNPROVEN')
-    for (const [locale, restored, button] of [['zh-CN', '恢复', '重新审稿'], ['en-US', 'restore', 'Review again'], ['ja-JP', '復元', 'もう一度レビュー']] as const) {
+    for (const [locale, restored, button] of [['zh-CN', '恢复', '整章重审'], ['en-US', 'restore', 'full review'], ['ja-JP', '復元', '章全体をレビュー']] as const) {
       const message = knownAppErrorMessage(shown(locale), error)
       expect(message).toContain(restored)
       expect(message).toContain(button)

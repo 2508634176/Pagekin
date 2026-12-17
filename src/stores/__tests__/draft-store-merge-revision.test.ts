@@ -56,7 +56,7 @@ vi.mock('../editor-store', () => ({
 }))
 
 vi.mock('../workflow-store', () => ({
-  useWorkflowStore: { getState: () => ({ startWorkflow, history: workflowHistory }) },
+  useWorkflowStore: { getState: () => ({ startWorkflow, history: workflowHistory, getResourceConflict: () => null }) },
   workflowResourceKey: (...parts: unknown[]) => parts.join(':'),
 }))
 

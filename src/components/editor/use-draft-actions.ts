@@ -445,7 +445,7 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
     useWorkflowStore.getState().cancelWorkflow(runId)
     const deadline = Date.now() + 30_000
     while (useWorkflowStore.getState().activeRuns.some(run => run.id === runId)) {
-      if (Date.now() >= deadline) throw authorError(currentInterfaceLocale(), { note: note('复查没能及时停下，请稍后再定稿。', 'The follow-up review did not stop in time. Try finalizing again shortly.', '再チェックが止まりませんでした。少し待ってから定稿してください。') })
+      if (Date.now() >= deadline) throw authorError(currentInterfaceLocale(), { note: note('复查没能及时停下，请稍后再定稿。', 'The follow-up review did not stop in time. Try finalizing again shortly.', '再確認が止まりませんでした。少し待ってから定稿してください。') })
       await new Promise<void>(resolve => setTimeout(resolve, 50))
     }
   }
@@ -676,9 +676,9 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
         }))
         toast.success(text('合并完成，草稿已更新', 'Merge complete. The draft is updated.', 'マージが完了し、草稿を更新しました。'))
         if (result.postCommitError) toast.warning(text(
-          '合并已持久化，但自动复验未启动；请从审稿报告重试。',
-          'The merge is durable, but the automatic recheck did not start. Retry it from the review report.',
-          'マージは保存されましたが、自動の再検証を開始できませんでした。レビューレポートから再試行してください。',
+          '合并已保存，复查没启动，可在审稿报告里重试。',
+          'The merge is saved, but the follow-up review did not start. Retry it from the review report.',
+          'マージは保存しましたが、再確認を開始できませんでした。レビューレポートから再試行してください。',
         ))
         reload()
         return true

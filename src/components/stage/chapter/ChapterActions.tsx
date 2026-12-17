@@ -46,6 +46,7 @@ import PostProcessSteps from './PostProcessSteps'
 import RetitleDialog from './RetitleDialog'
 import { ReplacementImpactPreview } from './ReplacementImpactNotices'
 import ReviewSheet, { type LocateQuote } from './ReviewSheet'
+import { followUpStateCopy, useFollowUpState } from './use-follow-up-state'
 import { useChapterRetitle } from './use-chapter-retitle'
 import { useHasRecoveryCandidate } from './use-recovery-candidate'
 import { useReplacementImpactPreview } from './use-replacement-impacts'
@@ -223,8 +224,15 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
 
   const waived = checklist.items.some(item => item.decision === 'waive')
   const confirmWaived = included === 0 && waived && (checklist.editingChecklist || !checklist.confirmed)
-  const nothingToRevise = checklist.reportRead && included === 0 && !waived && !checklist.items.some(item => item.severity === 'error' || item.severity === 'warning')
+  const followUp = checklist.followUp
+  const nothingToRevise = checklist.reportRead && included === 0 && !waived && (followUp || !checklist.items.some(item => item.severity === 'error' || item.severity === 'warning'))
   const toVerify = checklist.items.filter(item => item.severity === 'unknown').length
+  const critical = checklist.items.filter(item => item.severity === 'error').length
+  const followUpHint = critical > 0
+    ? text(`还有 ${critical} 条严重问题没解决`, `${critical} critical ${critical === 1 ? 'issue is' : 'issues are'} still open`, `未解決の重大な問題が${critical}件あります`)
+    : toVerify > 0
+      ? text(`有 ${toVerify} 条说不准，看过再定稿`, `${toVerify} ${toVerify === 1 ? 'note is' : 'notes are'} unclear. Check before finalizing.`, `判断できない指摘が${toVerify}件あります。確認してから定稿してください。`)
+      : text('没有未解决的严重问题，可以定稿', 'No critical issues remain. You can finalize.', '未解決の重大な問題はありません。定稿できます。')
   const nothingToReviseHint = toVerify > 0
     ? text(`这次审稿没有需要修改的意见，有 ${toVerify} 项待你核实，看过再定稿`, `This review found nothing to revise. ${toVerify} ${toVerify === 1 ? 'item needs' : 'items need'} your check before you finalize.`, `今回のレビューに修正の指摘はありません。要確認の${toVerify}件を確認してから定稿してください。`)
     : text('这次审稿没有需要修改的意见，可以直接定稿', 'This review found nothing to revise. You can finalize now.', '今回のレビューに修正の指摘はありません。そのまま定稿できます。')
@@ -306,7 +314,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
   const moreGroups: MenuGroupSpec[] = [
     { id: 'chapter', items: [
       ...(editable ? [{ id: 'refine', label: text('直接修稿…', 'Revise directly…', '直接改稿…'), disabled: reviseLocked, onSelect: () => { setRefinePrompt(''); setAsk('refine') } }] : []),
-      ...(editable && stage !== 'revised' && !(stage === 'reviewed' && nothingToRevise && !restored) ? [{ id: 'finalize', label: text('定稿…', 'Finalize…', '定稿…'), disabled: finalizeLocked, onSelect: askFinalize }] : []),
+      ...(editable && stage !== 'revised' && !(stage === 'reviewed' && (nothingToRevise || followUp) && !restored) ? [{ id: 'finalize', label: text('定稿…', 'Finalize…', '定稿…'), disabled: finalizeLocked, onSelect: askFinalize }] : []),
       ...(canRetitle ? [{ id: 'retitle', label: text('改章名…', 'Rename chapter…', '章タイトルを変更…'), disabled: retitleLocked, onSelect: () => openRetitle(false) }] : []),
       ...(review && !sheetOpen && !focus ? [{ id: 'report', label: text('审稿报告', 'Review report', 'レビューレポート'), onSelect: () => setSheet(true) }] : []),
       ...(proseFind ? [{ id: 'find', label: proseFindLabel(proseFind, text), shortcut: commandLabel('f'), onSelect: proseFind.open }] : []),
@@ -318,15 +326,16 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
       : [{ id: 'delete', label: deleteLabel, disabled: busy, onSelect: () => setAsk('delete') }] }]),
   ]
   const more = <Menu label={text('更多操作', 'More actions', 'その他の操作')} icon={<MoreHorizontal size={16} aria-hidden />} groups={moreGroups} />
-  const reviewAgain = <Button variant="secondary" disabled={busy} onClick={startReview}>{text('重新审稿', 'Review again', 'もう一度レビュー')}</Button>
+  const reviewAgain = <Button variant="text" disabled={busy} onClick={startReview}>{text('整章重审', 'Full review', '章全体をレビュー')}</Button>
+  const followUpState = useFollowUpState(checklist.cycle)
   const nextRow = chapters.find(row => row.number > chapterNumber)
 
   const recheck = checklist.cycle?.revisionStatus === 'merge-committed' ? checklist.cycle : null
   const revisedHint = recheck?.recheckDisposition === 'completed'
     ? recheckSummary(recheck.findings.map(finding => shownFindingStatus(checklist.items.find(item => itemFinding(item, recheck) === finding), finding)), text)
-    : recheck?.recheckDisposition === 'required'
-      ? restored ? restoredHint : text('合并后复验还没完成，可在审稿报告里重试', 'The post-merge recheck is incomplete; retry it in the review report', 'マージ後の再検証は未完了です。「レビューレポート」で再試行できます。')
-      : text('修稿已合并，可以定稿', 'The revision is merged and ready to finalize', '改稿をマージしました。定稿できます。')
+    : restored && recheck ? restoredHint
+      : followUpState ? followUpStateCopy(followUpState, text)
+        : text('修稿已合并，可以定稿', 'The revision is merged and ready to finalize', '改稿をマージしました。定稿できます。')
 
   const bar = (() => {
     switch (stage) {
@@ -347,7 +356,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
       case 'reviewed':
         if (restored) return (
           <>
-            <Button variant="primary" disabled={busy} onClick={startReview}><Search size={15} aria-hidden />{text('重新审稿', 'Review again', 'もう一度レビュー')}</Button>
+            <Button variant="primary" disabled={busy} onClick={startReview}><Search size={15} aria-hidden />{text('整章重审', 'Full review', '章全体をレビュー')}</Button>
             {more}
             <span className="stage-ch-hint">{lockHint ?? restoredHint}</span>
           </>
@@ -365,7 +374,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
             ) : <SplitAction
               layer={reviseOptions}
               popoverClassName="stage-ch-options"
-              label={text(`按 ${included} 项意见修稿`, `Revise with ${included} ${included === 1 ? 'note' : 'notes'}`, `${included}件の指摘をもとに改稿`)}
+              label={followUp ? text('按勾选修稿', 'Revise checked notes', '選んだ指摘で改稿') : text(`按 ${included} 项意见修稿`, `Revise with ${included} ${included === 1 ? 'note' : 'notes'}`, `${included}件の指摘をもとに改稿`)}
               icon={<Sparkles size={15} aria-hidden />}
               disabled={reviseLocked || included === 0 || checklist.confirming || checklist.processing}
               onRun={() => void revise()}
@@ -380,10 +389,15 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
               </label>
               <p className="stage-ch-options-foot">{text('只把勾选的意见和总体指导交给修稿，原始审稿不会成为模型指令。', 'Only checked notes and your guidance go to the revision; the raw review is not a model instruction.', '改稿には選んだ指摘と全体の改稿方針だけを使います。元のレビューはモデルへの指示に含めません。')}</p>
             </SplitAction>}
+            {followUp && !nothingToRevise && !confirmWaived && (
+              <Button variant="secondary" disabled={finalizeLocked} onClick={askFinalize}>{text('定稿', 'Finalize', '定稿')}</Button>
+            )}
             {reviewAgain}
             {more}
-            <span className="stage-ch-hint">{lockHint ?? (confirmWaived
+            <span className="stage-ch-hint" data-tone={followUp && !lockHint && critical === 0 && toVerify === 0 ? 'ok' : undefined}>{lockHint ?? (confirmWaived
               ? text('这些意见都不修改，确认后记进审稿记录', 'None of these notes will be revised; confirm to record that in the review', 'これらの指摘はすべて修正せず、確定するとレビュー記録に残ります。')
+              : followUp
+                ? finalizeHint ?? followUpHint
               : nothingToRevise
                 ? finalizeHint ?? nothingToReviseHint
               : included > 0
@@ -522,7 +536,9 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
           checklist={checklist}
           reportText={review.report}
           onLocateQuote={onLocateQuote}
-          subtitle={text(`基于草稿 v${meta.version}`, `Based on draft v${meta.version}`, `草稿 v${meta.version}をもとに作成`)}
+          subtitle={checklist.followUp
+            ? text(`第 ${chapterNumber} 章 · 合并后自动复查`, `Chapter ${chapterNumber} · Automatic follow-up after merge`, `第${chapterNumber}章 · マージ後の自動再確認`)
+            : text(`基于草稿 v${meta.version}`, `Based on draft v${meta.version}`, `草稿 v${meta.version}をもとに作成`)}
           onClose={() => setSheet(false)}
         />,
         sheetSlot,

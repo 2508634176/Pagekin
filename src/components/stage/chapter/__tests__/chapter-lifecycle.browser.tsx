@@ -21,7 +21,6 @@ import { useFollowUpRuns } from '../../../../services/workflows/review-follow-up
 import { draftAIResourceClaims } from '../../../../services/workflows/chapter-workflow'
 import { openDraftTab } from '../../../../stores/open-draft-tab'
 import { toast } from '../../../ui/Toast'
-import { catalogNote } from '../../../../i18n/app-errors'
 import { commandLabel, IS_MAC } from '../../shortcut-keys'
 import StageSpine from '../../StageSpine'
 import StageWorkspace from '../../StageWorkspace'
@@ -87,6 +86,7 @@ beforeEach(async () => {
   useStageStore.setState({ work: { session: SESSION, architecture: {}, blueprints: [{ chapterNumber: 3, title: BLUEPRINT.title }] }, spineFacts: SESSION, chapterRequest: null, writeRequest: null, sheet: null })
   useLLMStore.setState({ models: [generationModel('glm'), generationModel('grok')], defaultModelId: 'grok', loaded: true })
   useWorkflowStore.setState({ activeRuns: [], history: [], startWorkflow: startWorkflow as never, addLog: vi.fn() as never, getResourceConflict: (() => null) as never })
+  useFollowUpRuns.setState({ byCycle: {} })
 })
 
 afterEach(async () => {
@@ -212,9 +212,9 @@ describe('单章视图的主按钮随五种状态变化', () => {
   })
 
   it.each([
-    ['zh-CN', '重新审稿', /^按 2 项意见修稿/, '「重新审稿」'],
-    ['en-US', 'Review again', /^Revise with 2 notes/, '“Review again”'],
-    ['ja-JP', 'もう一度レビュー', /^2件の指摘をもとに改稿/, '「もう一度レビュー」'],
+    ['zh-CN', '整章重审', /^按 2 项意见修稿/, '「整章重审」'],
+    ['en-US', 'Full review', /^Revise with 2 notes/, '“Full review”'],
+    ['ja-JP', '章全体をレビュー', /^2件の指摘をもとに改稿/, '「章全体をレビュー」'],
   ] as const)('%s 界面：草稿变了，确认清单或修稿被拒的三处提示都写同屏那个按钮的名字', async (interfaceLocale, reviewAgain, revise, quoted) => {
     const alert = () => host!.querySelector('[role="alert"]')?.textContent ?? document.querySelector('[role="alert"]')?.textContent ?? ''
     const reply = backend.invoke.getMockImplementation()!
@@ -376,7 +376,7 @@ describe('单章视图的主按钮随五种状态变化', () => {
     await expect.element(page.getByRole('button', { name: '按 1 项意见修稿' })).toBeVisible()
   })
 
-  it('有待合并修稿：直接摆出合并视图，完成合并提交选择的正文并启动合并后复验', async () => {
+  it('有待合并修稿：直接摆出合并视图，完成合并提交选择的正文并启动合并后复查', async () => {
     const draft = backend.addDraft({ status: 'draft' })
     backend.addReview(draft)
     const revision = backend.addRevision(draft)
@@ -388,9 +388,10 @@ describe('单章视图的主按钮随五种状态变化', () => {
     await vi.waitFor(() => expect(workflows.createReviewOnlyWorkflow).toHaveBeenCalledOnce())
     const [merge] = backend.writes('db:revision-merge')
     expect(merge[0]).toMatchObject({ revisionId: revision.id, targetDraftId: draft.id, expectedDraftContent: ORIGINAL, mergedContent: REVISED })
-    const [recheck] = workflows.createReviewOnlyWorkflow.mock.calls[0]
-    expect({ cycle: recheck.reviewCycleId, hash: recheck.expectedMergedHash, content: recheck.draftContent })
-      .toEqual({ cycle: 'cycle-1', hash: 'b'.repeat(64), content: REVISED })
+    const [followUp] = workflows.createReviewOnlyWorkflow.mock.calls[0]
+    expect({ followUp: followUp.followUpCycleId, recheck: followUp.reviewCycleId, content: followUp.draftContent })
+      .toEqual({ followUp: 'cycle-1', recheck: undefined, content: REVISED })
+    expect(started()).toEqual([{ type: 'chapter_creation', title: '第 3 章 · 复查' }])
     await expect.element(page.getByRole('button', { name: '定稿', exact: true })).toBeVisible()
     expect(activeTab()?.content).toBe(REVISED)
   })
@@ -814,14 +815,125 @@ async function mountWithSpine() {
 
 const spineRow = () => page.getByRole('list', { name: '章节' }).getByRole('button', { name: /雨夜车站/ })
 
+describe('合并后的复查结果（#1351）', () => {
+  const NOW = '最后一班列车晚点了十七分钟，广播里的道歉一遍遍落进空站台。'
+  const item = (fields: Record<string, unknown>) => ({ category: '前后矛盾', severity: 'error', description: '封关日期不对。', ...fields })
+  const report = (items: Record<string, unknown>[]) => JSON.stringify({ summary: '上次勾选的已核对。', items, followUp: { cycleId: 'cycle-9', changes: 2 } })
+  const MIXED = report([
+    item({ quote: '他想起旧报纸上说过，这座车站在三十年前就该拆了。', follows: { item: 0, severity: 'error' }, verdict: 'open' }),
+    item({ category: '节奏', severity: 'unknown', description: '晚点与道歉两句信息重叠。', follows: { item: 1, severity: 'warning' }, verdict: 'unsure' }),
+    item({ category: '措辞', severity: 'pass', description: '广播那句太生硬。', quote: NOW, follows: { item: 2, severity: 'warning' }, verdict: 'fixed' }),
+    item({ category: '人物', severity: 'pass', description: '老周出场突兀。', follows: { item: 3, severity: 'warning' }, verdict: 'fixed' }),
+    item({ category: '连续性', severity: 'warning', description: '改成空站台，前文说站台挤满了人。', quote: NOW, change: 1 }),
+    item({ category: '措辞', severity: 'warning', description: '雨的描写重复。', quote: '雨从傍晚开始就没有停过。', follows: { item: 4, severity: 'warning' }, verdict: 'skipped' }),
+  ])
+  const openFollowUp = async (content: string) => {
+    const draft = backend.addDraft({ status: 'draft', content: REVISED })
+    const review = backend.addReview(draft, content)
+    await mount()
+    await openDraft(draft.id)
+    const sheet = page.getByRole('complementary', { name: '复查结果' })
+    await expect.element(sheet).toBeVisible()
+    return { draft, review, sheet }
+  }
+  const hint = () => document.querySelector('.stage-ch-hint')?.textContent
+
+  it('三种结果分开标，顶部数字按严重、建议、待核实数，已改好不计；没勾的折叠、默认不勾', async () => {
+    const { sheet } = await openFollowUp(MIXED)
+    await expect.element(sheet.getByText('第 3 章 · 合并后自动复查')).toBeVisible()
+    await expect.element(sheet.getByText('上次勾选 4 条：已改好 2，没改好 1，说不准 1')).toBeVisible()
+    expect(sheet.getByLabelText('审稿统计').element().textContent).toBe('严重1建议2待核实1')
+    const badges = [...sheet.element().querySelectorAll('.stage-ch-verdict')].map(node => `${node.getAttribute('data-verdict')}:${node.textContent}`)
+    expect(badges).toEqual(['open:没改好', 'unsure:说不准', 'fixed:已改好', 'fixed:已改好'])
+    await expect.element(sheet.getByText('没找到能证明改好的句子，请自己看一眼。')).toBeVisible()
+    await expect.element(sheet.getByText('改后')).toBeVisible()
+    expect(sheet.getByText('另有 1 条已改好').elements()).toHaveLength(1)
+    expect(sheet.getByText('相关内容已删去。').element().closest('details')).not.toBeNull()
+    await expect.element(sheet.getByRole('heading', { name: '这次修改带来的问题' })).toBeVisible()
+    const skipped = sheet.getByText('上次没勾选的 1 条').element().closest('details')!
+    expect(skipped.open).toBe(false)
+    expect((skipped.querySelector('input[type="checkbox"]') as HTMLInputElement).checked).toBe(false)
+    await expect.element(sheet.getByText('没改动的段落这次没有重审。')).toBeVisible()
+    expect(sheet.element().textContent).not.toMatch(/复验/)
+    await expect.element(sheet.getByText('2 / 4')).toBeVisible()
+  })
+
+  it('有勾选：主按钮按勾选修稿，定稿是次按钮可点，提示还有几条严重；整章重审只在动作条上一处', async () => {
+    await openFollowUp(MIXED)
+    await expect.element(page.getByRole('button', { name: '按勾选修稿' })).toBeVisible()
+    await expect.element(page.getByRole('button', { name: '定稿', exact: true })).toBeEnabled()
+    expect(document.querySelector('.stage-ch-actions .pi-btn--primary')?.textContent).toBe('按勾选修稿')
+    await vi.waitFor(() => expect(hint()).toBe('还有 1 条严重问题没解决'))
+    expect(page.getByText('整章重审', { exact: true }).elements()).toHaveLength(1)
+    expect(page.getByRole('button', { name: '整章重审' }).element().closest('.stage-ch-actions')).not.toBeNull()
+    expect(page.getByText(/按 \d+ 项意见修稿/).elements()).toEqual([])
+  })
+
+  it('标为没改好：变回原来的严重度并勾上，数字当场跟着变；确认清单时存进快照', async () => {
+    const { sheet } = await openFollowUp(MIXED)
+    const fixedCard = sheet.getByText('广播那句太生硬。', { exact: true }).element().closest('.stage-ch-issue') as HTMLElement
+    const markOpen = [...fixedCard.querySelectorAll('button')].find(button => button.textContent === '标为没改好')!
+    await act(async () => markOpen.click())
+    await expect.element(sheet.getByText('上次勾选 4 条：已改好 1，没改好 2，说不准 1')).toBeVisible()
+    expect(sheet.getByLabelText('审稿统计').element().textContent).toBe('严重1建议3待核实1')
+    await expect.element(sheet.getByText('3 / 5')).toBeVisible()
+    await click('按勾选修稿')
+    await vi.waitFor(() => expect(workflows.createRefineFromReviewWorkflow).toHaveBeenCalledOnce())
+    const [created] = backend.writes('db:review-create')
+    const snapshot = parseHumanConfirmedReviewSnapshot((created[0] as { content: string }).content)!
+    expect(snapshot.items.map(({ description, severity, verdict, follows, change, decision }) => ({ description, severity, verdict, follows, change, decision }))).toEqual([
+      { description: '封关日期不对。', severity: 'error', verdict: 'open', follows: { item: 0, severity: 'error' }, change: undefined, decision: 'apply' },
+      { description: '晚点与道歉两句信息重叠。', severity: 'unknown', verdict: 'unsure', follows: { item: 1, severity: 'warning' }, change: undefined, decision: 'ignore' },
+      { description: '广播那句太生硬。', severity: 'warning', verdict: 'open', follows: { item: 2, severity: 'warning' }, change: undefined, decision: 'apply' },
+      { description: '老周出场突兀。', severity: 'pass', verdict: 'fixed', follows: { item: 3, severity: 'warning' }, change: undefined, decision: 'ignore' },
+      { description: '改成空站台，前文说站台挤满了人。', severity: 'warning', verdict: undefined, follows: undefined, change: 1, decision: 'apply' },
+      { description: '雨的描写重复。', severity: 'warning', verdict: 'skipped', follows: { item: 4, severity: 'warning' }, change: undefined, decision: 'ignore' },
+    ])
+  })
+
+  it('全部已改好、没有新问题：主按钮是定稿，提示可以定稿', async () => {
+    await openFollowUp(report([
+      item({ severity: 'pass', quote: NOW, follows: { item: 0, severity: 'error' }, verdict: 'fixed' }),
+      item({ category: '措辞', severity: 'pass', description: '广播那句太生硬。', quote: NOW, follows: { item: 1, severity: 'warning' }, verdict: 'fixed' }),
+    ]))
+    await vi.waitFor(() => expect(hint()).toBe('没有未解决的严重问题，可以定稿'))
+    expect(document.querySelector('.stage-ch-actions .pi-btn--primary')?.textContent).toBe('定稿')
+    expect(page.getByRole('button', { name: '按勾选修稿' }).elements()).toEqual([])
+  })
+
+  it('只剩说不准：主按钮是定稿，提示看过再定稿', async () => {
+    await openFollowUp(report([
+      item({ severity: 'unknown', follows: { item: 0, severity: 'error' }, verdict: 'unsure' }),
+      item({ category: '措辞', severity: 'pass', description: '广播那句太生硬。', quote: NOW, follows: { item: 1, severity: 'warning' }, verdict: 'fixed' }),
+    ]))
+    await vi.waitFor(() => expect(hint()).toBe('有 1 条说不准，看过再定稿'))
+    expect(document.querySelector('.stage-ch-actions .pi-btn--primary')?.textContent).toBe('定稿')
+  })
+
+  it.each([
+    ['en-US', 'Follow-up review', 'Of 4 selected last time: 2 fixed, 1 not fixed, 1 unclear', '1 critical issue is still open', 'Revise checked notes'],
+    ['ja-JP', '再確認の結果', '前回選んだ4件：直った2、直っていない1、判断できない1', '未解決の重大な問題が1件あります', '選んだ指摘で改稿'],
+  ] as const)('%s 界面：标题、小结、提示、主按钮都换成这种语言', async (interfaceLocale, title, summary, expectedHint, revise) => {
+    useLocaleStore.setState({ interfaceLocale, locale: 'en-US' })
+    const draft = backend.addDraft({ status: 'draft', content: REVISED })
+    backend.addReview(draft, MIXED)
+    await mount()
+    await openDraft(draft.id)
+    const sheet = page.getByRole('complementary', { name: title })
+    await expect.element(sheet.getByText(summary)).toBeVisible()
+    await vi.waitFor(() => expect(hint()).toBe(expectedHint))
+    await expect.element(page.getByRole('button', { name: revise })).toBeVisible()
+  })
+})
+
 describe('流程脊与单章视图同一个阶段', () => {
-  it('草稿上有审稿：流程脊写待修稿，单章视图的主按钮是按意见修稿', async () => {
+  it('草稿上有审稿：流程脊写已审稿，单章视图的主按钮是按意见修稿', async () => {
     const draft = backend.addDraft({ status: 'draft' })
     backend.addReview(draft)
     await mountWithSpine()
     await openDraft(draft.id)
     await expect.element(page.getByRole('button', { name: '按 2 项意见修稿' })).toBeVisible()
-    await expect.element(spineRow()).toHaveTextContent('待修稿')
+    await expect.element(spineRow()).toHaveTextContent('已审稿')
   })
 
   it('审稿后直接修稿并合并：两边都到定稿这一步，不再要求按旧意见修稿', async () => {
@@ -845,9 +957,9 @@ describe('流程脊与单章视图同一个阶段', () => {
     await mountWithSpine()
     await openDraft(draft.id)
     await expect.element(page.getByRole('button', { name: '按 2 项意见修稿' })).toBeVisible()
-    await expect.element(page.getByRole('button', { name: '重新审稿' })).toBeVisible()
+    await expect.element(page.getByRole('button', { name: '整章重审' })).toBeVisible()
     await expect.element(page.getByRole('button', { name: '完成合并' })).not.toBeInTheDocument()
-    await expect.element(spineRow()).toHaveTextContent('待修稿')
+    await expect.element(spineRow()).toHaveTextContent('已审稿')
     await expect.element(page.getByText('有 1 份修稿不能再合并')).toBeVisible()
     await expect.element(page.getByText('修稿生成之后正文又改过，合并会覆盖这些修改。可以查看修稿手动摘取，或丢弃后重新修稿。')).toBeVisible()
     await click('丢弃…')
@@ -1185,7 +1297,7 @@ describe('长章节读到底，章节动作条仍在眼前', () => {
 })
 
 describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => {
-  const RESTORED = '这份审稿是恢复备份前做的，修稿前请重新审稿。'
+  const RESTORED = '这份审稿是恢复备份前做的，修稿前请整章重审。'
   const restoredReview = (draft: ReturnType<typeof backend.addDraft>, patch: Partial<ReviewCycleProjection> = {}) => {
     const review = backend.addReview(draft)
     backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, restoredHistory: true, ...patch })
@@ -1197,13 +1309,13 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     restoredReview(draft)
     await mount()
     await openDraft(draft.id)
-    await expect.element(page.getByRole('button', { name: '重新审稿', exact: true })).toBeVisible()
+    await expect.element(page.getByRole('button', { name: '整章重审', exact: true })).toBeVisible()
     await expect.element(page.getByText(RESTORED)).toBeVisible()
-    expect(page.getByRole('button', { name: '重新审稿', exact: true }).elements()).toHaveLength(1)
+    expect(page.getByRole('button', { name: '整章重审', exact: true }).elements()).toHaveLength(1)
     expect(page.getByRole('button', { name: /项意见修稿$|^确认不修改$|^修稿选项$/ }).elements()).toEqual([])
     await expect.element(page.getByRole('complementary', { name: /审稿/ }).getByText('前后矛盾').first()).toBeVisible()
 
-    await click('重新审稿')
+    await click('整章重审')
     await vi.waitFor(() => expect(workflows.createReviewOnlyWorkflow).toHaveBeenCalledOnce())
     expect(workflows.createReviewOnlyWorkflow.mock.calls[0][0]).not.toHaveProperty('reviewCycleId')
     expect(started()).toHaveLength(1)
@@ -1275,120 +1387,89 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     const observer = new MutationObserver(() => host!.querySelectorAll('.stage-ch-actions .pi-btn').forEach(button => seen.add(button.textContent ?? '')))
     observer.observe(host!, { subtree: true, childList: true, characterData: true })
     await openDraft(draft.id)
-    await expect.element(page.getByRole('button', { name: '重新审稿', exact: true })).toBeVisible()
+    await expect.element(page.getByRole('button', { name: '整章重审', exact: true })).toBeVisible()
     observer.disconnect()
     expect([...seen].filter(label => label.includes('意见修稿'))).toEqual([])
   })
 
-  const recheckPending = { revisionStatus: 'merge-committed' as const, recheckDisposition: 'required' as const, mergedHash: 'b'.repeat(64) }
-  async function openRecheckPending(restoredHistory: boolean) {
+  const followUpPending = { revisionStatus: 'merge-committed' as const, followUp: 'none' as const, mergedHash: 'b'.repeat(64) }
+  async function openFollowUpPending(restoredHistory: boolean) {
     const draft = backend.addDraft({ status: 'revised' })
-    if (restoredHistory) restoredReview(draft, recheckPending)
-    else {
-      const review = backend.addReview(draft)
-      backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...recheckPending })
-    }
+    const review = restoredHistory ? restoredReview(draft, followUpPending) : backend.addReview(draft)
+    if (!restoredHistory) backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending })
     await mount()
     await openDraft(draft.id)
     await expect.element(page.getByRole('button', { name: '定稿', exact: true })).toBeVisible()
+    return { draft, review }
   }
   const openReport = async () => {
     await click('更多操作')
     await act(async () => page.getByRole('menuitem', { name: '审稿报告' }).click())
     await expect.element(page.getByRole('complementary', { name: /审稿/ }).getByText('前后矛盾').first()).toBeVisible()
   }
+  const chapterHint = () => document.querySelector('.stage-ch-hint')?.textContent
+  const followUpRunning = (runId: string) => useWorkflowStore.setState({ activeRuns: [{ id: runId, type: 'chapter_creation', status: 'running', title: '第 3 章 · 复查',
+    projectPath: SESSION.projectPath, resourceKeys: draftAIResourceClaims(3).resourceKeys, steps: [], logs: [], currentStepIndex: 0 }] as never })
 
-  it('合并过、复验没完成：提示指向重新审稿，审稿报告里没有「重试合并后复验」', async () => {
-    await openRecheckPending(true)
+  it('恢复前的循环合并过、没复查：提示指向整章重审，审稿报告里没有「重新复查」', async () => {
+    await openFollowUpPending(true)
     await expect.element(page.getByText(RESTORED)).toBeVisible()
-    await expect.element(page.getByRole('button', { name: '重新审稿', exact: true })).toBeVisible()
+    await expect.element(page.getByRole('button', { name: '整章重审', exact: true })).toBeVisible()
     await openReport()
-    expect(page.getByRole('button', { name: '重试合并后复验' }).elements()).toEqual([])
+    expect(page.getByRole('button', { name: '重新复查' }).elements()).toEqual([])
   })
 
-  it('没导出过的书，合并过、复验没完成：照常提示并在审稿报告里摆「重试合并后复验」', async () => {
-    await openRecheckPending(false)
-    await expect.element(page.getByText('合并后复验还没完成，可在审稿报告里重试')).toBeVisible()
+  it('合并过、重开作品后还没复查：动作条写还没复查，审稿报告里摆「重新复查」，点它按这条循环发起复查', async () => {
+    const { review } = await openFollowUpPending(false)
+    await expect.element(page.getByText('还没复查。', { exact: true }).first()).toBeVisible()
     await openReport()
-    await expect.element(page.getByRole('button', { name: '重试合并后复验' })).toBeVisible()
-  })
-
-  it('重试复验期间换成了新审稿、新审稿的循环读失败：旧审稿迟到的重读不把动作条收走', async () => {
-    const draft = backend.addDraft({ status: 'revised' })
-    const old = backend.addReview(draft)
-    backend.state.cycles.set(old.id, { ...backend.state.cycles.get(old.id)!, ...recheckPending })
-    await mount()
-    await openDraft(draft.id)
-    await openReport()
-    const answer = backend.invoke.getMockImplementation()!
-    const oldReads = vi.fn()
-    const freshFailures = vi.fn()
-    let fresh = 0
-    let recheckReturned = false
-    backend.invoke.mockImplementation(async (channel: string, ...args: unknown[]) => {
-      if (channel === 'db:review-cycle-get' && args[0] === fresh) {
-        freshFailures()
-        throw new Error('PROJECT_DATABASE_BUSY')
-      }
-      if (channel === 'db:review-cycle-get' && args[0] === old.id && recheckReturned) oldReads()
-      return answer(channel, ...args)
+    startWorkflow.mockImplementation(async (definition: { runId: string }) => {
+      followUpRunning(definition.runId)
+      return new Promise(() => {})
     })
-    startWorkflow.mockImplementation(async () => {
-      fresh = backend.addReview(draft).id
-      await act(async () => globalEventBus.emit('WORKFLOW_COMPLETE', { type: 'review', projectPath: SESSION.projectPath, projectSession: SESSION, runId: 'other-review' }))
-      await expect.element(page.getByRole('complementary', { name: /审稿/ }).getByText('前后矛盾').first()).toBeVisible()
-      await vi.waitFor(() => expect(freshFailures).toHaveBeenCalled())
-      await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
-      expect(host!.querySelector('.stage-ch-actions .pi-btn')).not.toBeNull()
-      backend.state.cycles.set(old.id, { ...backend.state.cycles.get(old.id)!, recheckDisposition: 'completed', recheckCount: 1 })
-      useWorkflowStore.setState({ history: [{ id: 'recheck-run', status: 'completed' } as never] })
-      recheckReturned = true
-      return 'recheck-run'
-    })
-    await click('重试合并后复验')
-    await vi.waitFor(() => expect(startWorkflow).toHaveBeenCalledOnce())
-    await vi.waitFor(() => expect(oldReads).toHaveBeenCalled())
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)) })
-    expect(host!.querySelector('.stage-ch-actions .pi-btn')).not.toBeNull()
+    await click('重新复查')
+    await vi.waitFor(() => expect(workflows.createReviewOnlyWorkflow).toHaveBeenCalledOnce())
+    const [params] = workflows.createReviewOnlyWorkflow.mock.calls[0]
+    expect({ followUp: params.followUpCycleId, recheck: params.reviewCycleId, content: params.draftContent })
+      .toEqual({ followUp: `cycle-${review.id}`, recheck: undefined, content: ORIGINAL })
+    await expect.element(page.getByText('正在复查这次改动…', { exact: true }).first()).toBeVisible()
+    await expect.element(page.getByRole('button', { name: '定稿', exact: true })).toBeEnabled()
+    expect(page.getByRole('button', { name: '重新复查' }).elements()).toEqual([])
   })
 
-  it('重试合并后复验跑完：动作条显示复验完成', async () => {
-    const draft = backend.addDraft({ status: 'revised' })
-    const review = backend.addReview(draft)
-    backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...recheckPending })
-    await mount()
-    await openDraft(draft.id)
-    await openReport()
-    startWorkflow.mockImplementation(async () => {
-      backend.addRecheck(draft, review, ['resolved', 'unresolved'])
-      useWorkflowStore.setState({ history: [{ id: 'recheck-run', status: 'completed' } as never] })
-      await act(async () => globalEventBus.emit('WORKFLOW_COMPLETE', { type: 'review', projectPath: SESSION.projectPath, projectSession: SESSION, runId: 'recheck-run' }))
-      return 'recheck-run'
-    })
-    await click('重试合并后复验')
-    await expect.element(page.getByText('复验完成：1 项已解决，1 项未解决')).toBeVisible()
-    expect(page.getByText('合并后复验还没完成，可在审稿报告里重试').elements()).toEqual([])
-  })
-
-  describe('复验失败的提示不变', () => {
-    const proxy = '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。'
+  describe('复查没成：动作条和审稿报告各说一句原因，能重新复查的才摆按钮', () => {
     it.each([
-      ['没有原因', {}, '复验任务未完成；可在修复模型或资源问题后再次重试。'],
-      ['已登记码', { failure: { code: 'PROJECT_NOT_OPEN' } }, '请先打开项目。'],
-      ['码加说明', { failure: { code: 'NETWORK_ERROR', note: catalogNote('error.proxyUnreachable') } }, proxy],
-    ] as const)('%s', async (_name, run, expected) => {
+      ['没有原因', { status: 'failed' }, '复查没跑成，不影响定稿。', true],
+      ['Key 失效', { status: 'failed', failure: { code: 'GENERATION_PROVIDER_AUTH_FAILED' } }, 'API Key 不可用，复查没跑成。', true],
+      ['正文改过', { status: 'failed', failure: { code: 'SOURCE_DRAFT_CHANGED' } }, '正文改过，这次复查没保存。', true],
+      ['取消', { status: 'cancelled' }, '复查已取消。', true],
+      ['合并已失效', { status: 'failed', failure: { code: 'GENERATION_REVIEW_FOLLOW_UP_UNAVAILABLE' } }, '这次合并之后又合并过，不再复查它。', false],
+    ] as const)('%s', async (_name, run, expected, retry) => {
       const draft = backend.addDraft({ status: 'revised' })
       const review = backend.addReview(draft)
-      backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...recheckPending })
+      backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending })
+      useFollowUpRuns.getState().record(`cycle-${review.id}`, { runId: `follow-up-${review.id}` })
+      useWorkflowStore.setState({ history: [{ id: `follow-up-${review.id}`, ...run } as never] })
       await mount()
       await openDraft(draft.id)
+      await vi.waitFor(() => expect(chapterHint()).toBe(expected))
       await openReport()
-      startWorkflow.mockImplementation(async () => {
-        useWorkflowStore.setState({ history: [{ id: 'recheck-run', status: 'failed', ...run } as never] })
-        return 'recheck-run'
-      })
-      await click('重试合并后复验')
-      await expect.element(page.getByText(expected, { exact: true })).toBeVisible()
+      const sheet = page.getByRole('complementary', { name: /审稿/ })
+      await expect.element(sheet.getByText(expected, { exact: true })).toBeVisible()
+      expect(sheet.getByRole('button', { name: '重新复查' }).elements()).toHaveLength(retry ? 1 : 0)
+      expect(sheet.getByRole('button', { name: '去设置' }).elements()).toHaveLength('failure' in run && run.failure.code === 'GENERATION_PROVIDER_AUTH_FAILED' ? 1 : 0)
+    })
+
+    it('合并没有改动正文：说没有复查，不摆按钮', async () => {
+      const draft = backend.addDraft({ status: 'revised' })
+      const review = backend.addReview(draft)
+      backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending })
+      useFollowUpRuns.getState().record(`cycle-${review.id}`, { unchanged: true })
+      await mount()
+      await openDraft(draft.id)
+      await vi.waitFor(() => expect(chapterHint()).toBe('合并没有改动正文，没有复查。'))
+      await openReport()
+      expect(page.getByRole('button', { name: '重新复查' }).elements()).toEqual([])
     })
   })
 
@@ -1404,43 +1485,43 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     expect(page.getByText(RESTORED).elements()).toEqual([])
   })
 
-  it('恢复前的待合并修稿：合并视图不说合并后会复验', async () => {
+  it('恢复前的待合并修稿：合并视图不说合并后会复查', async () => {
     const draft = backend.addDraft({ status: 'draft' })
     restoredReview(draft)
     Object.assign(backend.addRevision(draft), { restoredHistory: true })
     await mount()
     await openDraft(draft.id)
     await expect.element(page.getByRole('button', { name: '完成合并' })).toBeVisible()
-    expect(page.getByText(/合并后会自动复验/).elements()).toEqual([])
+    expect(page.getByText(/合并后会自动复查/).elements()).toEqual([])
   })
 
-  it('恢复后重新审过稿、正文又改回去，恢复前的修稿能合并了：合并视图按这份修稿认循环，不说会复验', async () => {
+  it('恢复后重新审过稿、正文又改回去，恢复前的修稿能合并了：合并视图按这份修稿认循环，不说会复查', async () => {
     const draft = backend.addDraft({ status: 'draft' })
     backend.addReview(draft)
     Object.assign(backend.addRevision(draft), { restoredHistory: true })
     await mount()
     await openDraft(draft.id)
     await expect.element(page.getByRole('button', { name: '完成合并' })).toBeVisible()
-    expect(page.getByText(/合并后会自动复验/).elements()).toEqual([])
+    expect(page.getByText(/合并后会自动复查/).elements()).toEqual([])
   })
 
-  it('待合并修稿的循环在存档里读坏被省略：显示的是当前作品的审稿，合并视图也不说会复验', async () => {
+  it('待合并修稿的循环在存档里读坏被省略：显示的是当前作品的审稿，合并视图也不说会复查', async () => {
     const draft = backend.addDraft({ status: 'draft' })
     backend.addReview(draft)
     Object.assign(backend.addRevision(draft), { unbound: true })
     await mount()
     await openDraft(draft.id)
     await expect.element(page.getByRole('button', { name: '完成合并' })).toBeVisible()
-    expect(page.getByText(/合并后会自动复验/).elements()).toEqual([])
+    expect(page.getByText(/合并后会自动复查/).elements()).toEqual([])
   })
 
-  it('没导出过的书：按审稿修出的待合并修稿，合并视图照常说会复验', async () => {
+  it('没导出过的书：按审稿修出的待合并修稿，合并视图照常说会复查', async () => {
     const draft = backend.addDraft({ status: 'draft' })
     backend.addReview(draft)
     backend.addRevision(draft)
     await mount()
     await openDraft(draft.id)
-    await expect.element(page.getByText(/合并后会自动复验/)).toBeVisible()
+    await expect.element(page.getByText('合并后会自动复查这次改动')).toBeVisible()
   })
 
   function failCycleReads(only?: number) {
@@ -1468,7 +1549,7 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     await vi.waitFor(() => expect(rereads.count).toBeGreaterThan(0))
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
     await expect.element(page.getByText(RESTORED)).toBeVisible()
-    expect(page.getByRole('button', { name: '重新审稿', exact: true }).elements()).toHaveLength(1)
+    expect(page.getByRole('button', { name: '整章重审', exact: true }).elements()).toHaveLength(1)
     expect(page.getByRole('button', { name: /项意见修稿$|^确认不修改$|^修稿选项$/ }).elements()).toEqual([])
     const sheet = page.getByRole('complementary', { name: /审稿/ })
     await expect.element(sheet.getByText('前后矛盾').first()).toBeVisible()
@@ -1527,20 +1608,20 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     expect(page.getByRole('button', { name: /项意见修稿$/ }).elements()).toEqual([])
   })
 
-  it('复验完成那次刷新读原审稿的循环失败：留着先前显示的原审稿，不换成复验那份', async () => {
+  it('另存的审稿到了、那次刷新读原审稿的循环失败：留着先前显示的原审稿，不换成新的那份', async () => {
     const draft = backend.addDraft({ status: 'revised' })
     const review = backend.addReview(draft)
-    backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...recheckPending })
+    backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending })
     await mount()
     await openDraft(draft.id)
-    await expect.element(page.getByText('合并后复验还没完成，可在审稿报告里重试')).toBeVisible()
+    await expect.element(page.getByText('还没复查。', { exact: true }).first()).toBeVisible()
 
     const rereads = failCycleReads(review.id)
     backend.addRecheck(draft, review, ['resolved', 'unresolved'])
     await refreshChapter('recheck')
     await vi.waitFor(() => expect(rereads.count).toBeGreaterThan(0))
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)) })
-    await expect.element(page.getByText('合并后复验还没完成，可在审稿报告里重试')).toBeVisible()
+    await expect.element(page.getByText('还没复查。', { exact: true }).first()).toBeVisible()
     await openReport()
   })
 

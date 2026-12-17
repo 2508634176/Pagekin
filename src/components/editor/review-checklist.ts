@@ -5,7 +5,7 @@ import { captureProjectSession, isProjectSessionCurrent, isProjectSessionPath } 
 import { useProjectStore } from '../../stores/project-store'
 import { currentInterfaceLocale, useLocaleStore } from '../../stores/locale-store'
 import { authorError, caughtFailure, displayedErrorMessage, failureText, resultFailure, titledFailure, titledFallback } from '../../i18n/app-errors'
-import { authorOwned, note } from '../../shared/failure'
+import { note } from '../../shared/failure'
 import { useLLMStore } from '../../stores/llm-store'
 import { ipc } from '../../services/ipc-client'
 import { requireIpcSuccess } from '../../services/ipc-result'
@@ -19,6 +19,7 @@ import {
   hasIncludedReviewItems,
   parseHumanConfirmedReviewSnapshot,
   serializeHumanConfirmedReviewSnapshot,
+  type FollowUpItemVerdict,
   type HumanConfirmedReviewItem,
   type HumanConfirmedReviewSnapshot,
 } from '../../shared/human-confirmed-review'
@@ -32,6 +33,9 @@ export interface ReviewIssue {
   stableFactKey?: string
   sourceChapter?: number
   findingId?: string
+  follows?: { item: number; severity: string }
+  verdict?: FollowUpItemVerdict
+  change?: number
 }
 
 interface ReviewJSON {
@@ -45,8 +49,12 @@ interface ReviewJSON {
     stableFactKey?: string
     sourceChapter?: number
     findingId?: string
+    follows?: unknown
+    verdict?: unknown
+    change?: unknown
   }>
   summary: string
+  followUp?: unknown
 }
 
 export interface EditableReviewItem extends HumanConfirmedReviewItem {
@@ -86,7 +94,17 @@ function extractJSON(text: string): string | null {
   return null
 }
 
-function parseReport(text: string, fallbackCategory: string): { issues: ReviewIssue[]; summary: string; goalReview?: ChapterGoalReview; structured: boolean } {
+function followUpKeys(item: { follows?: unknown; verdict?: unknown; change?: unknown }): Pick<ReviewIssue, 'follows' | 'verdict' | 'change'> {
+  const follows = item.follows as { item?: unknown; severity?: unknown } | undefined
+  return {
+    ...(follows && Number.isSafeInteger(follows.item) && typeof follows.severity === 'string'
+      ? { follows: { item: Number(follows.item), severity: follows.severity } } : {}),
+    ...(['fixed', 'open', 'unsure', 'skipped'].includes(item.verdict as string) ? { verdict: item.verdict as FollowUpItemVerdict } : {}),
+    ...(Number.isSafeInteger(item.change) && Number(item.change) > 0 ? { change: Number(item.change) } : {}),
+  }
+}
+
+function parseReport(text: string, fallbackCategory: string): { issues: ReviewIssue[]; summary: string; goalReview?: ChapterGoalReview; structured: boolean; followUp?: boolean } {
   const jsonStr = extractJSON(text)
   if (jsonStr) {
     const report = ignoreFailureSync('review report JSON unreadable', () => {
@@ -103,8 +121,9 @@ function parseReport(text: string, fallbackCategory: string): { issues: ReviewIs
             ? item.sourceChapter
             : undefined,
           findingId: typeof item.findingId === 'string' ? item.findingId : undefined,
+          ...followUpKeys(item),
         }))
-        return { issues, summary: data.summary || '', goalReview: parseChapterGoalReview(data.goalReview) ?? undefined, structured: true }
+        return { issues, summary: data.summary || '', goalReview: parseChapterGoalReview(data.goalReview) ?? undefined, structured: true, followUp: data.followUp !== undefined }
       }
     })
     if (report) return report
@@ -197,13 +216,24 @@ function editableItemsFromReview(
       ...(issue.sourceChapter ? { sourceChapter: issue.sourceChapter } : {}),
       ...(issue.goalId ? { goalId: issue.goalId } : {}),
       ...(issue.findingId || finding?.findingId ? { findingId: issue.findingId ?? finding?.findingId } : {}),
+      ...(issue.follows ? { follows: issue.follows } : {}),
+      ...(issue.verdict ? { verdict: issue.verdict } : {}),
+      ...(issue.change ? { change: issue.change } : {}),
       findingStatus: finding?.status,
-      decision: finding?.status === 'author-waived'
-        ? 'waive'
-        : !issue.goalId && (issue.severity === 'error' || issue.severity === 'warning') ? 'apply' : 'ignore',
+      decision: finding?.status === 'author-waived' ? 'waive' : defaultDecision(issue),
       origin: 'ai' as const,
     }
   })
+}
+
+function defaultDecision(issue: ReviewIssue): HumanConfirmedReviewItem['decision'] {
+  const actionable = issue.severity === 'error' || issue.severity === 'warning'
+  if (issue.verdict) return issue.verdict === 'open' && actionable ? 'apply' : 'ignore'
+  return actionable && !issue.goalId ? 'apply' : 'ignore'
+}
+
+export function isFollowUpItem(item: Pick<EditableReviewItem, 'verdict' | 'change'>): boolean {
+  return item.verdict !== undefined || item.change !== undefined
 }
 
 function matchesReviewSource(
@@ -273,6 +303,7 @@ export function useReviewChecklist({
   const summary = initialSnapshot?.summary ?? parsedReport.summary
   const goalReview = confirmed?.snapshot.goalReview ?? initialSnapshot?.goalReview ?? parsedReport.goalReview
   const reportRead = parsedReport.structured || items.length > 0
+  const followUp = parsedReport.followUp === true || items.some(isFollowUpItem)
   const canManageChecklist = Boolean(draftPath && chapterDir)
 
   useEffect(() => {
@@ -324,6 +355,13 @@ export function useReviewChecklist({
     setChecklistError(null)
   }
 
+  const markOpen = (itemId: string) => {
+    setItems(current => current.map(item => item.id === itemId && item.follows
+      ? { ...item, severity: normalizeSeverity(item.follows.severity), verdict: 'open', decision: 'apply' }
+      : item))
+    setEditingChecklist(true)
+  }
+
   const removeItem = (itemId: string) => {
     setItems(current => current.filter(candidate => candidate.id !== itemId))
   }
@@ -357,9 +395,9 @@ export function useReviewChecklist({
     }
     if (!isReviewId(sourceReviewId)) {
       setChecklistError(text(
-        '这份审稿缺原始记录，确认不了。请点「重新审稿」。',
-        'This review has no source record, so it can’t be confirmed. Choose “Review again”.',
-        'このレビューには元の記録がなく、確認できません。「もう一度レビュー」を選んでください。',
+        '这份审稿缺原始记录，确认不了。请点「整章重审」。',
+        'This review has no source record, so it can’t be confirmed. Choose “Full review”.',
+        'このレビューには元の記録がなく、確認できません。「章全体をレビュー」を選んでください。',
       ))
       return null
     }
@@ -420,9 +458,9 @@ export function useReviewChecklist({
         || !matchesReviewSource(sourceReview.sourceDraft, draftMeta, currentDraftContent)
       ) {
         setChecklistError(text(
-          '源草稿已变化，无法确认这份旧审稿；请点「重新审稿」。',
-          'The source draft changed, so this stale review cannot be confirmed. Choose “Review again”.',
-          '元の草稿が変わったため、このレビューは確定できません。「もう一度レビュー」を選んでください。',
+          '源草稿已变化，无法确认这份旧审稿；请点「整章重审」。',
+          'The source draft changed, so this stale review cannot be confirmed. Choose “Full review”.',
+          '元の草稿が変わったため、このレビューは確定できません。「章全体をレビュー」を選んでください。',
         ))
         return null
       }
@@ -449,6 +487,9 @@ export function useReviewChecklist({
             ...(item.sourceChapter ? { sourceChapter: item.sourceChapter } : {}),
             ...(item.goalId ? { goalId: item.goalId } : {}),
             ...(findingId ? { findingId } : {}),
+            ...(item.follows ? { follows: item.follows } : {}),
+            ...(item.verdict ? { verdict: item.verdict } : {}),
+            ...(item.change ? { change: item.change } : {}),
             decision: item.decision,
             origin: item.origin,
           }
@@ -479,7 +520,7 @@ export function useReviewChecklist({
           ...(cycle?.cycleId ? { reviewCycleId: cycle.cycleId } : {}),
         }, projectSession.projectPath)
       if (resultFailure(createResponse)?.code === 'SOURCE_DRAFT_CHANGED') {
-        throw authorError(currentInterfaceLocale(), { note: note('确认期间源草稿已变化，清单未保存；请点「重新审稿」。', 'The source draft changed during confirmation, so the checklist was not saved. Choose “Review again”.', '確認中に元の草稿が変わったため、チェックリストは保存されませんでした。「もう一度レビュー」を選んでください。') })
+        throw authorError(currentInterfaceLocale(), { note: note('确认期间源草稿已变化，清单未保存；请点「整章重审」。', 'The source draft changed during confirmation, so the checklist was not saved. Choose “Full review”.', '確認中に元の草稿が変わったため、チェックリストは保存されませんでした。「章全体をレビュー」を選んでください。') })
       }
       const createResult = requireIpcSuccess(
         createResponse,
@@ -585,9 +626,9 @@ export function useReviewChecklist({
         || !matchesReviewSource(checklist.snapshot.sourceDraft, draftMeta, draftContent)
       ) {
         return text(
-          '源草稿已变化，未启动修稿；请点「重新审稿」，再确认清单。',
-          'The source draft changed, so revision was not started. Choose “Review again”, then confirm the checklist.',
-          '元の草稿が変わったため、改稿を開始できませんでした。「もう一度レビュー」を選び、チェックリストを確定してください。',
+          '源草稿已变化，未启动修稿；请点「整章重审」，再确认清单。',
+          'The source draft changed, so revision was not started. Choose “Full review”, then confirm the checklist.',
+          '元の草稿が変わったため、改稿を開始できませんでした。「章全体をレビュー」を選び、チェックリストを確定してください。',
         )
       }
 
@@ -628,26 +669,25 @@ export function useReviewChecklist({
     }
   }
 
-  const retryRequiredRecheck = async () => {
-    if (!cycle || cycle.revisionStatus !== 'merge-committed' || cycle.recheckDisposition !== 'required'
-      || !cycle.mergedHash || !draftPath || !isReviewId(sourceReviewId)) return
+  const retryFollowUp = async () => {
+    if (!cycle || cycle.revisionStatus !== 'merge-committed' || cycle.followUp !== 'none' || cycle.restoredHistory || !draftPath) return
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
     if (!projectSession || !isProjectSessionPath(projectSession, projectKey)) {
       setRecheckMessage({ kind: 'error', text: text(
-        '当前项目会话已失效，请重新打开项目后重试复验。',
-        'The project session is no longer active. Reopen the project and retry the recheck.',
-        'プロジェクトのセッションが切れました。プロジェクトを開き直して再検証してください。',
+        '项目会话已失效，请重新打开项目再复查。',
+        'The project session is no longer active. Reopen the project, then retry the follow-up review.',
+        'プロジェクトのセッションが切れました。開き直してから再確認してください。',
       ) })
       return
     }
     setRechecking(true)
     setRecheckMessage(null)
     try {
-      const [{ createReviewOnlyWorkflow, parseDraftMeta }, { readResourceContent }, { useWorkflowStore }, { useEditorStore }] = await Promise.all([
+      const [{ parseDraftMeta }, { readResourceContent }, { useEditorStore }, { startFollowUp }] = await Promise.all([
         import('../../services/workflows/chapter-workflow'),
         import('../../services/resource-protocol'),
-        import('../../stores/workflow-store'),
         import('../../stores/editor-store'),
+        import('../../services/workflows/review-follow-up-run'),
       ])
       if (!isProjectSessionCurrent(projectSession)) return
       const [draftMeta, draftContent] = await Promise.all([
@@ -655,42 +695,21 @@ export function useReviewChecklist({
         readResourceContent(draftPath, projectSession),
       ])
       if (!isProjectSessionCurrent(projectSession)) return
-      if (!draftMeta || !draftContent) throw authorError(currentInterfaceLocale(), { note: note('关联的合并稿不可读，无法启动复验。', 'The merged draft cannot be read, so the recheck was not started.', 'マージ後の草稿を読み込めないため、再検証を開始できません。') })
-      const draftTab = useEditorStore.getState().tabs.find(tab => (
-        tab.projectKey === projectSession.projectPath && tab.filePath === draftPath
-      ))
-      const workflow = createReviewOnlyWorkflow({
+      if (!draftMeta || !draftContent) throw authorError(currentInterfaceLocale(), { note: note('读不到合并后的正文，没能复查。', 'The merged text could not be read, so the follow-up review did not start.', 'マージ後の本文を読み込めず、再確認できませんでした。') })
+      const draftTab = useEditorStore.getState().tabs.find(tab => tab.projectKey === projectSession.projectPath && tab.filePath === draftPath)
+      await startFollowUp({
         projectPath: projectSession.projectPath,
         chapterNumber: draftMeta.chapterNumber,
         draftPath,
         draftContent,
         sourceDraft: { id: draftMeta.id, chapterNumber: draftMeta.chapterNumber, version: draftMeta.version,
           status: draftMeta.status, contentRevision: draftTab?.contentRevision ?? 0 },
-        reviewCycleId: cycle.cycleId,
-        expectedMergedHash: cycle.mergedHash,
+        cycleId: cycle.cycleId,
       }, projectSession)
-      const workflowStore = useWorkflowStore.getState()
-      const conflict = workflowStore.getResourceConflict(workflow)
-      if (conflict) throw authorError(currentInterfaceLocale(), { note: note('复验暂未启动：任务“{title}”正在占用本章。', 'The recheck was not started because “{title}” is using this chapter.', '「{title}」がこの章を使用中のため、再検証はまだ開始していません。', { title: authorOwned(conflict.title) }) })
-      const runId = await workflowStore.startWorkflow(workflow, false)
-      if (!isProjectSessionCurrent(projectSession)) return
-      const run = useWorkflowStore.getState().history.find(candidate => candidate.id === runId)
-      if (!run || run.status !== 'completed') {
-        throw authorError(currentInterfaceLocale(), run?.failure ?? { note: note(
-          '复验任务未完成；可在修复模型或资源问题后再次重试。',
-          'The recheck did not complete. Fix the model or resource issue and retry.',
-          '再検証は完了しませんでした。モデルまたはリソースの問題を直してから、もう一度お試しください。',
-        ) })
-      }
-      const refreshed = await ipc.invokeWithProjectSession(projectSession, 'db:review-cycle-get', sourceReviewId, projectSession.projectPath)
-      if (!isProjectSessionCurrent(projectSession)) return
-      if (refreshed?.recheckDisposition !== 'completed') throw authorError(currentInterfaceLocale(), { note: note('复验已运行，但持久化状态仍未完成，请重试。', 'The recheck ran, but its persisted state is still incomplete. Retry it.', '再検証は実行されましたが、保存された状態が未完了です。もう一度お試しください。') })
-      setRecheckMessage({ kind: 'success', text: text('合并后复验已完成。', 'The post-merge recheck is complete.', 'マージ後の再検証が完了しました。') })
     } catch (error) {
       if (isProjectSessionCurrent(projectSession)) {
         const locale = currentInterfaceLocale()
-        const title = note('启动合并后复验时发生错误。', 'An error occurred while starting the post-merge recheck.', 'マージ後の再検証を開始できませんでした。')
-        setRecheckMessage({ kind: 'error', text: displayedErrorMessage(locale, error, failureText(locale, titledFailure(title, undefined))) })
+        setRecheckMessage({ kind: 'error', text: displayedErrorMessage(locale, error, failureText(locale, titledFailure(note('复查没有启动。', 'The follow-up review did not start.', '再確認を開始できませんでした。'), undefined))) })
       }
     } finally {
       if (isProjectSessionCurrent(projectSession)) setRechecking(false)
@@ -700,8 +719,8 @@ export function useReviewChecklist({
   return {
     items, authorGuidance, setAuthorGuidance, confirmed, editingChecklist, setEditingChecklist,
     checklistError, setChecklistError, confirming, processing, rechecking, recheckMessage,
-    summary, goalReview, reportRead, canManageChecklist, cycle,
-    updateItem, removeItem, addAuthorItem, confirmChecklist, startConfirmedRevision, retryRequiredRecheck,
+    summary, goalReview, reportRead, canManageChecklist, cycle, followUp,
+    updateItem, markOpen, removeItem, addAuthorItem, confirmChecklist, startConfirmedRevision, retryFollowUp,
   }
 }
 

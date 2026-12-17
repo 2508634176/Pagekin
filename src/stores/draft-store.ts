@@ -14,11 +14,9 @@ import { useProjectStore } from './project-store'
 import { requireIpcSuccess } from '../services/ipc-result'
 import { countDraftUnits } from '../shared/draft-units'
 import { useEditorStore } from './editor-store'
-import { useFollowUpRuns } from '../services/workflows/review-follow-up-run'
-import { randomUUID } from '../utils/id'
-import { currentInterfaceLocale } from './locale-store'
-import { authorError, catalogNote, caughtFailure } from '../i18n/app-errors'
-import { note, type Failure } from '../shared/failure'
+import { startFollowUp, useFollowUpRuns } from '../services/workflows/review-follow-up-run'
+import { catalogNote, caughtFailure } from '../i18n/app-errors'
+import type { Failure } from '../shared/failure'
 
 let loadAllDraftsRequestSequence = 0
 
@@ -321,30 +319,16 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
       if (cycle && mergedText === expectedDraftContent) {
         useFollowUpRuns.getState().record(cycle.cycleId, { unchanged: true })
       } else if (receipt && cycle) {
-        const { createReviewOnlyWorkflow } = await import('../services/workflows/chapter-workflow')
-        const { useWorkflowStore } = await import('./workflow-store')
-        if (!isDraftProjectSessionCurrent(projectSession)) {
-          return { success: true, receipt: committedReceipt, postCommitError: staleProjectError().error }
-        }
         const mergedTab = useEditorStore.getState().tabs.find(tab => tab.projectKey === expectedProjectPath && tab.filePath === filePath)
-        let started: (() => void) | undefined
-        const admission = new Promise<void>(resolve => { started = resolve })
-        const definition = createReviewOnlyWorkflow({
+        await startFollowUp({
           projectPath: expectedProjectPath,
           chapterNumber: receipt.chapterNumber,
           draftPath: filePath,
           draftContent: mergedText,
           sourceDraft: { id: receipt.targetDraftId, chapterNumber: receipt.chapterNumber,
             version: receipt.version, status: 'revised', contentRevision: mergedTab?.contentRevision ?? 0 },
-          followUpCycleId: cycle.cycleId,
+          cycleId: cycle.cycleId,
         }, projectSession)
-        definition.runId = randomUUID()
-        definition.onStarted = started
-        useFollowUpRuns.getState().record(cycle.cycleId, { runId: definition.runId })
-        await Promise.race([admission, useWorkflowStore.getState().startWorkflow(definition, false).then(runId => {
-          const run = useWorkflowStore.getState().history.find(item => item.id === runId)
-          if (run?.status === 'failed') throw authorError(currentInterfaceLocale(), run.failure ?? { note: note('合并后的复查没有启动。', 'The follow-up review did not start after the merge.', 'マージ後の再チェックを開始できませんでした。') })
-        })])
       }
 
       return { success: true, receipt: committedReceipt }
