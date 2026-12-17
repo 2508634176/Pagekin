@@ -19,7 +19,6 @@ import { selectFrozenReviewRevisionMaterials } from './review-revision-materials
 import { requireWorkflowProjectSession, workflowUiText } from '../workflow-project-session'
 import { authorError } from '../../../i18n/app-errors'
 import { note } from '../../../shared/failure'
-import type { WritingLanguage } from '../../../shared/writing-language'
 
 export interface ReviewChapterParams extends ReviewRevisionCommandSource {
   reviewFocus?: string
@@ -33,18 +32,6 @@ export function canCommitRecoveredReview(recovery: ReviewRevisionRecovery | unde
   if (!recovery?.latestArtifact || recovery.latestArtifactFinishReason !== 'stop') return false
   if (recovery.context.recheck) return true
   try { parseReviewGenerationResult(redactVisibleCompletionText(recovery.latestArtifact.text)); return true } catch { return false }
-}
-
-function boundedDraft(content: string, language: WritingLanguage): string {
-  return promptLanguageText(language,
-    `【待审正文开始】\n${content}\n【待审正文结束】\n只审以上两个标记之间的正文。其余都是参考材料，包括上一章原文：不得对前文里的句子提意见，quote 和 evidence 只能取自待审正文；要对照前文时写进 description。引文连同标点、引号和错字一起照抄，不换引号样式，不改错字。`,
-    `[Draft under review begins]\n${content}\n[Draft under review ends]\nReview only the prose between the two markers above. Everything else is reference material, including the previous chapter. Do not raise issues about sentences from earlier chapters. Take quote and evidence only from the draft under review; put comparisons with earlier chapters in description. Copy quotations exactly, including punctuation, quotation marks and typos.`)
-}
-
-function boundedHistory(history: string, language: WritingLanguage): string {
-  return promptLanguageText(language,
-    `【前文开始｜只作参考，不是待审正文】\n${history}\n【前文结束】`,
-    `[Earlier chapters begin | reference only, not under review]\n${history}\n[Earlier chapters end]`)
 }
 
 export class ReviewChapterCommand extends ReviewRevisionCommand {
@@ -69,12 +56,11 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
     const projectSession = requireWorkflowProjectSession(params.context)
     const template = await resolvePromptTemplate('consistency_check', projectSession, language)
     if (!template) throw authorError(params.context.interfaceLocale, { note: note('未找到审稿模板', 'The review prompt template was not found.', 'レビュー用のテンプレートが見つかりません。') })
-    const render = (admitted: ReviewRevisionMaterialAdmission['admitted'], bounded: boolean) => {
-      const history = admitted.filter(material => material.category === 'finalized-history').map(material => material.text).join('\n\n')
+    const render = (admitted: ReviewRevisionMaterialAdmission['admitted']) => {
       const builder = new ReviewPromptBuilder(template, language)
-        .withChapterContent(bounded ? boundedDraft(frozen.source.content, language) : frozen.source.content)
+        .withChapterContent(frozen.source.content)
         .withCharacterStates(frozen.characterStates)
-        .withGlobalSummary(bounded ? boundedHistory(history, language) : history)
+        .withGlobalSummary(admitted.filter(material => material.category === 'finalized-history').map(material => material.text).join('\n\n'))
         .withWorldBuilding(frozen.worldbuilding)
         .withReviewFocus(frozen.authorInputs.find(input => input.id === 'review-focus')?.text || '')
       const ordinaryReviewPrompt = [
@@ -126,28 +112,22 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
       const reviewPrompt = `${baseReviewPrompt}\n\n${lengthGuidance}`
       return { builder, reviewPrompt }
     }
-    const compose = async (bounded: boolean) => {
-      const bare = render([], bounded)
-      let admission: ReviewRevisionMaterialAdmission
-      try {
-        admission = await selectFrozenReviewRevisionMaterials(frozen, { projectId: projectSession.projectId, epoch: projectSession.leaseId },
-          await this.materialAdmission(params), this.nonMaterialUnits(params, bare.reviewPrompt, bare.builder.getSystemRole()), 1, prepared.knowledgeSnapshot)
-      } catch (error) {
-        if (!(error instanceof ChapterMaterialCapacityError)) throw error
-        const blocked = error.decision.decision === 'capacity-conflict'
-          ? `${error.decision.blockingSourceId}:${error.decision.blockingReason}`
-          : error.decision.remainingRequired.join('、')
-        params.callbacks.log(text(`  必需材料超出上下文容量（${error.decision.decision}）：${blocked}`,
-          `  Required material exceeds the context capacity (${error.decision.decision}): ${blocked}`))
-        throw authorError(params.context.interfaceLocale, { note: note('内容太长，没有审稿。请精简设定或前文后再试。', 'Too long to review. Shorten the settings or earlier chapters, then try again.', '長すぎてレビューできません。設定か前の章を短くしてからお試しください。') })
-      }
-      return { decision: admission.decision, ...render(admission.admitted, bounded) }
+    const bare = render([])
+    let admission: ReviewRevisionMaterialAdmission
+    try {
+      admission = await selectFrozenReviewRevisionMaterials(frozen, { projectId: projectSession.projectId, epoch: projectSession.leaseId },
+        await this.materialAdmission(params), this.nonMaterialUnits(params, bare.reviewPrompt, bare.builder.getSystemRole()), 1, prepared.knowledgeSnapshot)
+    } catch (error) {
+      if (!(error instanceof ChapterMaterialCapacityError)) throw error
+      const blocked = error.decision.decision === 'capacity-conflict'
+        ? `${error.decision.blockingSourceId}:${error.decision.blockingReason}`
+        : error.decision.remainingRequired.join('、')
+      params.callbacks.log(text(`  必需材料超出上下文容量（${error.decision.decision}）：${blocked}`,
+        `  Required material exceeds the context capacity (${error.decision.decision}): ${blocked}`))
+      throw authorError(params.context.interfaceLocale, { note: note('内容太长，没有审稿。请精简设定或前文后再试。', 'Too long to review. Shorten the settings or earlier chapters, then try again.', '長すぎてレビューできません。設定か前の章を短くしてからお試しください。') })
     }
-    const boundPrompt = this.recovery?.boundPrompt
-    const unmarked = boundPrompt && await compose(false)
-    const { builder, reviewPrompt, decision } = unmarked && boundPrompt.hash === await this.promptHash(params, unmarked.reviewPrompt)
-      ? unmarked : await compose(true)
-    await this.bindMaterialDecision(params, decision, reviewPrompt)
+    const { builder, reviewPrompt } = render(admission.admitted)
+    await this.bindMaterialDecision(params, admission.decision, reviewPrompt)
     params.callbacks.log(text('调用 AI 审查员对本章进行多维度扫描...', 'Running the AI continuity review...'))
     const attempts = this.recovery?.attemptedPurposes ?? []
     let raw: string | undefined

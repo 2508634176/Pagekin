@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 
 import * as chapterView from './pages/chapter-view.mjs'
+import * as stage from './pages/stage.mjs'
 import { seedStageSample } from './scenarios.mjs'
 import { idle } from './recheck-hint-scenarios.mjs'
 import { countUnits, STAGE_SAMPLE } from './stage-sample.mjs'
@@ -38,14 +39,33 @@ const reportFor = (prompt, judgments) => {
 }
 const STAYS_UNMET = { status: 'unmet', description: '正文没写她留下。', evidence: [{ quote: '她推开灯室的门' }, { quote: '她转身下了楼。' }] }
 
+const translated = (locale, { open, spine, chapter, more, report, folded, note }) => ({ model: true, setup: seed, run: async ({ page, invoke, reload, fake, shoot }) => {
+  fake.replyReview(prompt => prompt.includes('goalReviews') ? reportFor(prompt, goalReviews) : null)
+  await chapterView.open(page, 3)
+  await chapterView.review(page)
+  await idle(page)
+  assert.equal((await invoke(page, 'config:set', { locale })).success, true)
+  await reload()
+  await open(page, STAGE_SAMPLE.name)
+  await page.getByRole('navigation', { name: spine }).getByRole('button', { name: chapter }).click()
+  await chapterView.view(page).getByRole('button', { name: more }).click()
+  await page.getByRole('menuitem', { name: report }).click()
+  const details = page.getByRole('complementary', { name: report }).locator('details').filter({ hasText: folded })
+  await details.locator('summary').click()
+  await details.getByText(note).waitFor({ state: 'visible' })
+  await details.scrollIntoViewIfNeeded()
+  await shoot(`i1351-folded-${locale.slice(0, 2)}`)
+  return { summary: await details.locator('summary').innerText() }
+} })
+
 export const I1351_SCENARIOS = {
+  'i1351-en': translated('en-US', { open: stage.openFromLibraryEn, spine: 'Writing flow', chapter: /^3\D/, more: 'More actions', report: 'Review report',
+    folded: '1 note from the previous chapter', note: 'The quoted text is only in the previous chapter, so these are not counted.' }),
+  'i1351-ja': translated('ja-JP', { open: stage.openFromLibraryJa, spine: '執筆工程', chapter: /^3\D/, more: 'その他の操作', report: 'レビューレポート',
+    folded: '前の章からの引用 1件', note: '引用文は前の章にしかないため、件数に含めていません。' }),
+
   'i1351-review': { model: true, setup: seed, run: async ({ page, fake, shoot }) => {
-    const prompts = []
-    fake.replyReview(prompt => {
-      if (!prompt.includes('goalReviews')) return null
-      prompts.push(prompt)
-      return reportFor(prompt, goalReviews)
-    })
+    fake.replyReview(prompt => prompt.includes('goalReviews') ? reportFor(prompt, goalReviews) : null)
     await chapterView.open(page, 3)
     await chapterView.review(page)
     const sheet = chapterView.reviewSheet(page)
@@ -55,8 +75,6 @@ export const I1351_SCENARIOS = {
     const tags = await sheet.locator('.stage-ch-issues .stage-ch-issue-tag').allInnerTexts()
     assert.deepEqual(stats, ['严重', '0', '建议', '1', '待核实', '1'])
     assert.deepEqual(tags, ['改进建议 · 节奏', '待核实 · 本章目标'])
-    assert.equal(prompts.length, 1)
-    assert.ok(prompts[0].indexOf(EARLIER) < prompts[0].indexOf('【待审正文开始】') || prompts[0].indexOf(EARLIER) > prompts[0].indexOf('【待审正文结束】'), '上一章的句子在待审正文的范围外')
     await shoot('i1351-report')
     await folded.locator('summary').click()
     await folded.getByText('引用的句子只在上一章，本章正文没有，不计入条数。').waitFor({ state: 'visible' })
