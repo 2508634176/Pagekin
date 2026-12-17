@@ -1127,17 +1127,17 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const pendingCharacters = batch.completedChapters.find(chapter => chapter.characterStatePending)
     const chapterNumber = pendingCharacters?.chapterNumber ?? batch.nextChapterNumber!
     const saved = pendingCharacters ?? batch.completedChapters.find(chapter => chapter.chapterNumber === chapterNumber)
-    const stage = saved ? 'finalization' : 'drafting'
-    if (!deps.loadModel(batch.models[stage])) return { stage, chapterNumber, modelId: batch.models[stage], cause: 'model-missing' }
+    const stage = saved ? 'finalization' : 'drafting', modelId = batch.models[stage]
+    if (!deps.loadModel(modelId)) return { stage, chapterNumber, modelId, cause: 'model-missing' }
     const finalizationId = saved?.finalizationId ?? saved?.pendingFinalizationId
     const run = !saved ? batch.currentChapterRunHandle && repository.get(batch.currentChapterRunHandle.runId)
       : finalizationId && finalizations.find({ source: { finalizationId, draftId: saved.draftId, chapterNumber, contentHash: saved.contentHash }, stepKey: pendingCharacters ? 'character_cards' : 'chapter_notes' })
-    if (!run || modelReceipt(run.binding).modelId !== batch.models[stage] || saved && finalizations.effectInForce(run)) return undefined
+    if (!run || modelReceipt(run.binding).modelId !== modelId || saved && finalizations.effectInForce(run)) return { stage, chapterNumber, modelId, cause: 'other' }
     const receipt = latestReceipt(run)
     const finishReason = receipt?.result?.finishReason
     const unusable = saved && (finishReason === 'stop' || finishReason === 'length') && finalizationRetriesWithNewRun(run)
     const cause = finishReason === 'content_filter' ? 'content-blocked' : BATCH_STALL_CAUSE.get(receipt?.failureCode) ?? (unusable ? 'reply-unusable' : undefined)
-    return cause && { stage, chapterNumber, modelId: modelReceipt(run.binding).modelId, cause }
+    return { stage, chapterNumber, modelId, cause: cause ?? 'other' }
   }
   const listRecovery = (): GenerationRecoveryList => {
     assertCurrent()

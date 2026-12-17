@@ -251,7 +251,7 @@ export interface GenerationBatchStall {
   stage: GenerationBatchStage
   chapterNumber: number
   modelId: string
-  cause: 'content-blocked' | 'provider-failed' | 'auth-failed' | 'model-missing' | 'reply-unusable'
+  cause: 'content-blocked' | 'provider-failed' | 'auth-failed' | 'model-missing' | 'reply-unusable' | 'other'
 }
 export interface GenerationBatchProgress extends GenerationBatchIntent {
   modelId: string

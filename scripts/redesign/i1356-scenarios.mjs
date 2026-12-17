@@ -44,6 +44,7 @@ function serve(fake, block) {
         && (block.shape !== '401' || request.headers.authorization === `Bearer ${JIA.apiKey}`)
       texts.push({ kind, text })
       sent.push(`${kind}→${NAME[body.model]}`)
+      if (refused && block.shape === 'offline') return request.socket.destroy()
       if (refused && REFUSALS[block.shape]) {
         const [status, error] = REFUSALS[block.shape]
         return response.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(error))
@@ -180,6 +181,14 @@ const blockedThenSwitched = shape => scenario({ kind: '要点', shape }, async (
   await finishedWithYi(context, requests)
 })
 
+export async function restartToBatch(context) {
+  await context.restart()
+  await trackOpenedSession(context.app)
+  await stage.openAfterRestart(context.page, STAGE_SAMPLE.name)
+  await runSheet.openFromPalette(context.page)
+  await actions(context.page).waitFor({ state: 'visible' })
+}
+
 export const I1356_SCENARIOS = {
   'i1356-notes-stream': blockedThenSwitched('stream'),
   'i1356-notes-400': blockedThenSwitched('400'),
@@ -199,11 +208,7 @@ export const I1356_SCENARIOS = {
   'i1356-restart': scenario({ kind: '要点', shape: 'stream' }, async (context, requests) => {
     requests.take()
     await assign(context.page, 'finalization', YI.id)
-    await context.restart()
-    await trackOpenedSession(context.app)
-    await stage.openAfterRestart(context.page, STAGE_SAMPLE.name)
-    await runSheet.openFromPalette(context.page)
-    await actions(context.page).waitFor({ state: 'visible' })
+    await restartToBatch(context)
     assert.deepEqual(await buttonNames(context.page), [SWITCH])
     assert.deepEqual(requests.take(), [])
     await press(context.page, SWITCH)

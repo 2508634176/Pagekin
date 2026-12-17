@@ -1,11 +1,8 @@
 import assert from 'node:assert/strict'
 
 import { switchInterface } from './err914-scenarios.mjs'
-import { actions, assign, batches, buttonNames, CONTINUE, deleteJia, JIA, PASSAGES, press, recovery, scenario, startBatch, SWITCH, untilRunEnds, YI } from './i1356-scenarios.mjs'
-import { trackOpenedSession } from './opened-session.mjs'
+import { actions, assign, batches, buttonNames, CONTINUE, deleteJia, JIA, PASSAGES, press, recovery, restartToBatch, scenario, startBatch, SWITCH, untilRunEnds, YI } from './i1356-scenarios.mjs'
 import * as runSheet from './pages/run-sheet.mjs'
-import * as stage from './pages/stage.mjs'
-import { STAGE_SAMPLE } from './stage-sample.mjs'
 
 const CHANGE_FIRST = '内容被模型服务拦截。请给「写稿」换模型再继续。'
 const LIMIT = '这一批的额度用完了。请点「不再恢复」，重新开批。'
@@ -28,14 +25,6 @@ async function finished(context, mode = 'auto_finalize') {
   assert.equal(await recovery(context.page).count(), 0)
 }
 
-async function reopen(context) {
-  await context.restart()
-  await trackOpenedSession(context.app)
-  await stage.openAfterRestart(context.page, STAGE_SAMPLE.name)
-  await runSheet.openFromPalette(context.page)
-  await actions(context.page).waitFor({ state: 'visible' })
-}
-
 const stopped = kind => kind === '细纲' ? ['3细纲→甲'] : ['3细纲→甲', '3正文→甲']
 
 const switched = (name, block, { mode = 'auto_finalize', restart = false } = {}) => scenario(block, async (context, requests) => {
@@ -49,7 +38,7 @@ const switched = (name, block, { mode = 'auto_finalize', restart = false } = {})
     await shoot(`${name}-same-model`)
   }
   await assign(context.page, 'drafting', YI.id, name === 'i1356-draft-stream' ? () => shoot(`${name}-settings`) : undefined)
-  if (restart) await reopen(context)
+  if (restart) await restartToBatch(context)
   else await runSheet.openFromPalette(context.page)
   assert.deepEqual(await buttonNames(context.page), onlySwitch ? [SWITCH] : [CONTINUE, SWITCH])
   await shoot(`${name}-switch`)
@@ -71,7 +60,7 @@ const continued = (kind, shape, { restart = false, fix } = {}) => {
     assert.deepEqual(await buttonNames(context.page), [CONTINUE])
     if (fix) await fix(context)
     else block.kind = null
-    if (restart) await reopen(context)
+    if (restart) await restartToBatch(context)
     await press(context.page, CONTINUE)
     assert.deepEqual(took(requests), [...again, ...chapter(3, '甲').slice(kind === '细纲' ? 1 : 2), ...chapter(4, '甲')])
     await finished(context)
@@ -89,6 +78,8 @@ export const I1356_DRAFT_SCENARIOS = {
   'i1356-outline-400': switched('i1356-outline-400', { kind: '细纲', shape: '400' }),
   'i1356-draft-503': switched('i1356-draft-503', { kind: '正文', shape: '503' }),
   'i1356-draft-401': switched('i1356-draft-401', { kind: '正文', shape: '401' }),
+  'i1356-outline-offline': switched('i1356-outline-offline', { kind: '细纲', shape: 'offline' }),
+  'i1356-draft-offline-restart': switched('i1356-draft-offline-restart', { kind: '正文', shape: 'offline' }, { restart: true }),
   'i1356-draft-review': switched('i1356-draft-review', { kind: '正文', shape: 'stream' }, { mode: 'draft_review' }),
   'i1356-draft-restart': switched('i1356-draft-restart', { kind: '正文', shape: 'stream' }, { restart: true }),
   'i1356-draft-400-continue': continued('正文', '400'),
@@ -126,8 +117,6 @@ export const I1356_DRAFT_SCENARIOS = {
     assert.deepEqual(took(requests), [], '额度用完后不再发请求')
     assert.deepEqual(await batches(context), [{ next: 3, saved: [] }])
     await recovery(page).getByRole('button', { name: '不再恢复' }).click()
-    const confirm = page.getByRole('alertdialog').or(page.getByRole('dialog', { name: /不再恢复/u }))
-    if (await confirm.count()) await confirm.getByRole('button', { name: /不再恢复/u }).click()
     await recovery(page).waitFor({ state: 'detached' })
     requests.block.kind = null
     await untilRunEnds(page, () => startBatch(page, 'auto_finalize'))
