@@ -318,10 +318,9 @@ export function createReviewOnlyWorkflow(
     uiLocale,
     ...draftAIResourceClaims(params.chapterNumber),
     backgroundNotice: { stage: 'review', chapterNumber: params.chapterNumber },
-    title: localize(uiLocale,
-      `第 ${params.chapterNumber} 章 · 审稿`,
-      `Chapter ${params.chapterNumber} · Review`,
-    ),
+    title: params.followUpCycleId
+      ? localize(uiLocale, `第 ${params.chapterNumber} 章 · 复查`, `Chapter ${params.chapterNumber} · Follow-up review`, `第 ${params.chapterNumber} 章 · 再チェック`)
+      : localize(uiLocale, `第 ${params.chapterNumber} 章 · 审稿`, `Chapter ${params.chapterNumber} · Review`),
     steps: [
       {
         name: { key: 'chapter.review' },

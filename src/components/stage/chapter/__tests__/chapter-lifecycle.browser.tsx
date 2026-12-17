@@ -17,6 +17,8 @@ import { useStageStore } from '../../../../stores/navigation/stage-store'
 import { openChapterPlan } from '../../../../stores/navigation/stage-navigation'
 import { useProjectStore } from '../../../../stores/project-store'
 import { useWorkflowStore } from '../../../../stores/workflow-store'
+import { useFollowUpRuns } from '../../../../services/workflows/review-follow-up-run'
+import { draftAIResourceClaims } from '../../../../services/workflows/chapter-workflow'
 import { openDraftTab } from '../../../../stores/open-draft-tab'
 import { toast } from '../../../ui/Toast'
 import { catalogNote } from '../../../../i18n/app-errors'
@@ -524,6 +526,34 @@ describe('单章视图的主按钮随五种状态变化', () => {
     const [params] = workflows.createFinalizeWorkflow.mock.calls[0]
     expect({ content: params.draftContent, snapshot: params.snapshot.content, draftId: params.snapshot.draftId })
       .toEqual({ content: `${ORIGINAL}\n\n他回头了。`, snapshot: `${ORIGINAL}\n\n他回头了。`, draftId: draft.id })
+  })
+
+  it('合并后的复查还在跑：定稿照样能点，确认后先停下复查，等它退出再定稿', async () => {
+    const draft = backend.addDraft({ status: 'revised' })
+    useFollowUpRuns.getState().record('cycle-1', { runId: 'follow-up-run' })
+    const followUp = { id: 'follow-up-run', type: 'chapter_creation', status: 'running', title: '第 3 章 · 复查', projectPath: SESSION.projectPath,
+      resourceKeys: draftAIResourceClaims(3).resourceKeys, steps: [], logs: [], startedAt: 0, currentStepIndex: 0 }
+    const order: string[] = []
+    const cancelWorkflow = vi.fn((runId: string) => {
+      order.push(`cancel:${runId}`)
+      useWorkflowStore.setState(state => ({ activeRuns: state.activeRuns.map(run => run.id === runId ? { ...run, status: 'cancelling' as const } : run) }))
+      setTimeout(() => useWorkflowStore.setState({ activeRuns: [] }), 120)
+    })
+    useWorkflowStore.setState({ activeRuns: [followUp] as never, cancelWorkflow: cancelWorkflow as never, getResourceConflict: original.workflow.getResourceConflict })
+    workflows.createFinalizeWorkflow.mockImplementationOnce((...args: Parameters<typeof workflows.createFinalizeWorkflow>) => {
+      order.push(`finalize:${useWorkflowStore.getState().activeRuns.length}`)
+      return workflows.createFinalizeWorkflow.getMockImplementation()!(...args)
+    })
+    await mount()
+    await openDraft(draft.id)
+    await expect.element(page.getByRole('button', { name: '定稿', exact: true })).toBeEnabled()
+    await click('定稿')
+    await expect.element(page.getByRole('dialog', { name: '定稿第 3 章？' })).toBeVisible()
+    await expect.element(page.getByRole('button', { name: '确认定稿' })).toBeEnabled()
+    await click('确认定稿')
+    await vi.waitFor(() => expect(startWorkflow).toHaveBeenCalledOnce())
+    expect(order).toEqual(['cancel:follow-up-run', 'finalize:0'])
+    expect(started()).toEqual([{ type: 'chapter_creation', title: expect.stringContaining('定稿') }])
   })
 
   it('被替换的旧定稿：标「已被替换的定稿」、正文只读，没有编辑与删除入口，可回到当前稿', async () => {

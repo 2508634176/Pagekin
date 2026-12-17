@@ -14,6 +14,8 @@ import { useProjectStore } from './project-store'
 import { requireIpcSuccess } from '../services/ipc-result'
 import { countDraftUnits } from '../shared/draft-units'
 import { useEditorStore } from './editor-store'
+import { useFollowUpRuns } from '../services/workflows/review-follow-up-run'
+import { randomUUID } from '../utils/id'
 import { currentInterfaceLocale } from './locale-store'
 import { authorError, catalogNote, caughtFailure } from '../i18n/app-errors'
 import { note, type Failure } from '../shared/failure'
@@ -314,7 +316,11 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
         return { success: true, receipt: committedReceipt, postCommitError: staleProjectError().error }
       }
 
-      if (merged.receipt?.reviewCycle?.disposition === 'required') {
+      const receipt = merged.receipt
+      const cycle = receipt?.reviewCycle
+      if (cycle && mergedText === expectedDraftContent) {
+        useFollowUpRuns.getState().record(cycle.cycleId, { unchanged: true })
+      } else if (receipt && cycle) {
         const { createReviewOnlyWorkflow } = await import('../services/workflows/chapter-workflow')
         const { useWorkflowStore } = await import('./workflow-store')
         if (!isDraftProjectSessionCurrent(projectSession)) {
@@ -325,18 +331,19 @@ export const useDraftStore = create<DraftState>()((set, get) => ({
         const admission = new Promise<void>(resolve => { started = resolve })
         const definition = createReviewOnlyWorkflow({
           projectPath: expectedProjectPath,
-          chapterNumber: merged.receipt.chapterNumber,
+          chapterNumber: receipt.chapterNumber,
           draftPath: filePath,
           draftContent: mergedText,
-          sourceDraft: { id: merged.receipt.targetDraftId, chapterNumber: merged.receipt.chapterNumber,
-            version: merged.receipt.version, status: 'revised', contentRevision: mergedTab?.contentRevision ?? 0 },
-          reviewCycleId: merged.receipt.reviewCycle.cycleId,
-          expectedMergedHash: merged.receipt.reviewCycle.mergedHash,
+          sourceDraft: { id: receipt.targetDraftId, chapterNumber: receipt.chapterNumber,
+            version: receipt.version, status: 'revised', contentRevision: mergedTab?.contentRevision ?? 0 },
+          followUpCycleId: cycle.cycleId,
         }, projectSession)
+        definition.runId = randomUUID()
         definition.onStarted = started
+        useFollowUpRuns.getState().record(cycle.cycleId, { runId: definition.runId })
         await Promise.race([admission, useWorkflowStore.getState().startWorkflow(definition, false).then(runId => {
           const run = useWorkflowStore.getState().history.find(item => item.id === runId)
-          if (run?.status === 'failed') throw authorError(currentInterfaceLocale(), run.failure ?? { note: note('合并后复验没有启动。', 'The post-merge recheck did not start.', 'マージ後の再検証を開始できませんでした。') })
+          if (run?.status === 'failed') throw authorError(currentInterfaceLocale(), run.failure ?? { note: note('合并后的复查没有启动。', 'The follow-up review did not start after the merge.', 'マージ後の再チェックを開始できませんでした。') })
         })])
       }
 

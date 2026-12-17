@@ -37,6 +37,7 @@ import { forgetMergeChoices, mergeChoicesKey } from './merge-segments'
 import type { EditorInlineAnnotation } from '../../shared/editor-inline-generation'
 import { guardRepairPostProcess } from '../../services/workflow-guards'
 import { LatestRequestGate } from '../../shared/latest-request-gate'
+import { useFollowUpRuns } from '../../services/workflows/review-follow-up-run'
 import {
   captureProjectSession,
   isProjectSessionCurrent,
@@ -213,6 +214,9 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
     && r.resourceKeys?.includes(workflowResourceKey('chapter', meta.chapterNumber))
   )
   const isChapterBusy = !!activeChapterRun
+  const followUpRuns = useFollowUpRuns(state => state.byCycle)
+  const followUpRunId = activeChapterRun && Object.values(followUpRuns).some(launch => 'runId' in launch && launch.runId === activeChapterRun.id)
+    ? activeChapterRun.id : undefined
   const isDirty = editorTab?.dirty ?? false
   const restoredKey = meta && currentProject?.sessionLease ? restoredPublicationKey(currentProject.sessionLease, meta.id) : null
   const restored = useRestoredPublicationStore(state => (restoredKey ? state[restoredKey] : undefined))
@@ -430,11 +434,20 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
     }
   }
 
-  const canFinalize = Boolean(projectMatches && currentProject && meta && !isChapterBusy && !finalizationConflict && !finalizationPending)
+  const canFinalize = Boolean(projectMatches && currentProject && meta && (!isChapterBusy || followUpRunId) && !finalizationConflict && !finalizationPending)
 
   const requestFinalize = (openConfirm: () => void) => {
-    if (meta && explainIfOccupied({ projectPath: projectKey, ...finalizeResourceClaims(meta.chapterNumber) }, 'finalize')) return
+    if (meta && !followUpRunId && explainIfOccupied({ projectPath: projectKey, ...finalizeResourceClaims(meta.chapterNumber) }, 'finalize')) return
     openConfirm()
+  }
+
+  const stopFollowUp = async (runId: string) => {
+    useWorkflowStore.getState().cancelWorkflow(runId)
+    const deadline = Date.now() + 30_000
+    while (useWorkflowStore.getState().activeRuns.some(run => run.id === runId)) {
+      if (Date.now() >= deadline) throw authorError(currentInterfaceLocale(), { note: note('复查没能及时停下，请稍后再定稿。', 'The follow-up review did not stop in time. Try finalizing again shortly.', '再チェックが止まりませんでした。少し待ってから定稿してください。') })
+      await new Promise<void>(resolve => setTimeout(resolve, 50))
+    }
   }
 
   const finalize = async (confirmedTitle: string): Promise<string | undefined> => {
@@ -464,6 +477,8 @@ export function useDraftActions({ tabId, filePath, content, projectKey }: DraftT
         projectSession,
         chapterTitle,
       })
+      if (!isProjectSessionCurrent(projectSession)) return
+      if (followUpRunId) await stopFollowUp(followUpRunId)
       if (!isProjectSessionCurrent(projectSession)) return
       const definition = createFinalizeWorkflow({
         projectPath: projectSession.projectPath,
