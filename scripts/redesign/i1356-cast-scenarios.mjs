@@ -131,7 +131,7 @@ export const I1356_CAST_SCENARIOS = {
     assert.deepEqual(requests.take(), [...FIRST, ...FIRST])
     assert.deepEqual(await batches(context), [{ next: null, saved: [[3, true], [4, true]] }])
     assert.equal(await recovery(page).count(), 0)
-    await shoot('i1356-cast-last')
+    await shoot('i1356-cast-last-card')
     assert.equal(await runSheet.lastRun(page).getByText('还没有创作资料').count(), 1, '只有写完的第 3 章还说没有创作资料')
     await toRetry(page).click()
     const post = chapterView.postProcess(page)

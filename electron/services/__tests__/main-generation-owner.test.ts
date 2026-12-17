@@ -3465,7 +3465,8 @@ describe('main draft persistence and batch lineage', () => {
     const sentTo = (f: ReturnType<typeof drafting>) => f.dispatch.mock.calls.map(([request]) => (request as { model: ModelProfile }).model.id)
     async function stoppedAtCharacters({ dispatch = answers('', 'content_filter'), error = 'FINALIZATION_GENERATION_CONTENT_FILTERED', endChapter = 2 } = {}) {
       const f = drafting()
-      f.db.exec("INSERT INTO blueprints(chapter_number,title) VALUES(2,'第二章')")
+      f.db.exec("INSERT INTO blueprints(chapter_number,title) VALUES(2,'第二章'); INSERT INTO characters(name,character_id,cs_provenance) VALUES('林岚','character-lan','{}')")
+      f.db.transaction(() => refreshCharacterIdentityProjection(f.db))()
       const { batch, saved, post } = await autoFinalizedFirstChapter(f, endChapter, false)
       const source = { finalizationId: 'batch-final', draftId: saved.id, chapterNumber: 1, contentHash: saved.contentHash }
       const parentRootActionId = batch.rootHandle.rootActionId
@@ -3529,12 +3530,26 @@ describe('main draft persistence and batch lineage', () => {
       const owner = f.reopen()
       expect(owner.listRecovery()).toMatchObject({ batches: [], partial: false })
     })
-    it('下一章已经开写：不再回头补，原来那次写稿能接着写', async () => {
-      const { f, batchId, parentRootActionId, saved } = await stoppedAtCharacters()
-      const next = f.owner.begin({ ...f.begin, chapterNumber: 2, uiActionNonce: 'chapter2', selectedFinalizedDraftIds: [saved.id], authorInputs, batchId, parentRootActionId })
-      const owner = f.reopen()
-      expect(pending(owner, batchId)).toEqual([])
-      expect(owner.readBatch(batchId).currentChapterRunHandle?.runId).toBe(next.handle.runId)
+    describe('下一章已经开写', () => {
+      async function nextStarted() {
+        const stopped = await stoppedAtCharacters(), { f, batchId, parentRootActionId, saved } = stopped
+        const { handle } = f.owner.begin({ ...f.begin, chapterNumber: 2, uiActionNonce: 'chapter2', selectedFinalizedDraftIds: [saved.id], authorInputs, batchId, parentRootActionId })
+        return { ...stopped, handle, write: () => f.owner.execute({ handle, invocationNonce: 'draft:2', task }) }
+      }
+      it('不再回头补，原来那次写稿能接着写', async () => {
+        const { f, batchId, handle, write } = await nextStarted()
+        expect(pending(f.owner, batchId)).toEqual([])
+        expect(f.owner.readBatch(batchId).currentChapterRunHandle?.runId).toBe(handle.runId)
+        f.dispatch.mockImplementation(answers(draftText))
+        await expect(write()).resolves.toMatchObject({ run: { artifacts: [{ status: 'completed' }] } })
+      })
+      it('这时补上角色，那次写稿就因来源变了续不上', async () => {
+        const { f, saved, failed, run, commit, write } = await nextStarted()
+        f.dispatch.mockImplementation(answers(JSON.stringify({ updates: [{ characterId: 'character-lan', currentState: { location: '城门' }, evidence: { text: saved.content } }], relations: [] })))
+        expect(commit(f.owner, await run(f.owner, 'character_cards', failed.runId))).toMatchObject({ success: true })
+        expect(f.db.prepare('SELECT cs_location FROM characters').pluck().get()).toBe('城门')
+        await expect(write()).rejects.toThrow('GENERATION_SOURCE_CHANGED')
+      })
     })
     it.each([
       ['内容拦截', answers('', 'content_filter'), 'content-blocked'],
@@ -3625,6 +3640,7 @@ describe('main draft persistence and batch lineage', () => {
       ['服务商报错', refuses('GENERATION_PROVIDER_FAILED'), 'provider-failed'],
       ['鉴权失败', refuses('GENERATION_PROVIDER_AUTH_FAILED'), 'auth-failed'],
       ['断网', refuses('NETWORK_ERROR'), undefined],
+      ['回答没写完', answers('林岚走向', 'length'), 'reply-unusable'],
     ])('恢复列表说明停在后处理的原因：%s', async (_name, dispatch, cause) => {
       const { f } = await stoppedAtNotes(dispatch)
       const expected = [cause && { stage: 'finalization', chapterNumber: 1, modelId: 'model', cause }]
