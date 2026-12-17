@@ -15,6 +15,7 @@ import {
   sameProjectSessionContext,
 } from '../../shared/project-session-context'
 import { randomUUID } from '../../utils/id'
+import { readContinuationAuthorInputs } from './planning-continuation-inputs'
 import { requireWorkflowProjectSession } from './workflow-project-session'
 import type { ArchitectureProjectSnapshot } from './commands/architecture.command'
 import { errorLocaleForRun, localize } from '../../i18n/core'
@@ -156,7 +157,10 @@ export function createArchitectureWorkflow(
       name: { key: 'architecture.synopsis' } as const,
       key: 'synopsis',
       executor: async (step: unknown, context: WorkflowContext, callbacks: StepCallbacks) => {
-        context.data.stepGuidance = guidance
+        const synopsisGuidance = guidance.synopsis ?? (params.restartFrom
+          ? (await readContinuationAuthorInputs(requireWorkflowProjectSession(context), params.restartFrom))?.find(input => input.id === 'architecture:step-guidance:synopsis')?.text
+          : undefined)
+        context.data.stepGuidance = { ...guidance, synopsis: synopsisGuidance }
         const { GeneratePlotArchitectureCommand } = await import('./commands/architecture.command')
         return new GeneratePlotArchitectureCommand(sel, projectSnapshot, undefined, {
           resumeSynopsis: params.resumeSynopsis,
