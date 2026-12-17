@@ -50,7 +50,7 @@
 - `authorSetting`：依据是作者自己写的设定：sourceChapter 只是生效章，不是出处。
 - `relationshipHints`：未校验的 JSON，形状和 BlueprintData 的同名字段一致，由规则解析。
 - `BlueprintRuleContext`：规则只产出 ConsistencyFinding，豁免在规则表外统一处理。
-- `terminalCharacterScheduled`：故意收窄：只有结构化的死亡终态才和「本章出场」冲突。
+- `deadCharacterScheduled`：故意收窄：只有已死的人还列在出场人物里才提醒，按时间线里最新的身体状态判（2026-12-17 起，#1346，原名 `terminalCharacterScheduled`，只看定稿事实；见 [ADR-0017](0017-source-bound-character-state-and-continuity.md)）。
 - `findBlueprintContinuityRisks`：审稿入口不传 nodes 和 pendingRelations：它的结果冻结在审稿上下文里，恢复时要逐字段相等，升级后不能多出关系提示。
 
 ## 渲染端其余口径（注释清理 #852 第 4 个 PR，src 其余）
