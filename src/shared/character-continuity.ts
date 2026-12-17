@@ -127,6 +127,12 @@ export function latestNodesBefore(nodes: readonly ContinuityNode[], chapter: num
   return { states, relations }
 }
 
+export function survivingAuthoredStates(nodes: readonly ContinuityNode[]): CharacterStateNode[] {
+  const key = (node: ContinuityNode) => JSON.stringify([node.subjectId, node.aspect])
+  const authored = new Set(nodes.filter(node => node.provenance.kind === 'author' || node.provenance.kind === 'adopted').map(key))
+  return latestNodesBefore(nodes, Number.POSITIVE_INFINITY).states.filter(node => authored.has(key(node)))
+}
+
 export interface StateChapterRange { next: number; last: number }
 
 export interface CharacterContinuityTimeline {

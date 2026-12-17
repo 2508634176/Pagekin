@@ -11,6 +11,7 @@ import { FinalizationRepository } from '../finalization-repository'
 import { SummaryRepository } from '../summary-repository'
 import { CharacterRosterRepository, commitCharacterIdentities, refreshCharacterIdentityProjection, type CharacterIdentityCommitRequest } from '../character-roster-repository'
 import { CHARACTER_STATE_COLUMNS, readCharacterContinuityNodes, readCharacterContinuityTimeline } from '../character-continuity-repository'
+import { currentCharacterProjection, currentDerivedCharacterFields } from '../../services/current-character-projection'
 import { commitAuthorCharacterRoster } from '../../services/character-roster-author'
 import { characterTimeline, latestNodesBefore } from '../../../src/shared/character-continuity'
 import { blueprintCharacterStates, blueprintCharacterStatesFor } from '../../../src/shared/blueprint-character-states'
@@ -633,6 +634,33 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     f.db.prepare('DELETE FROM drafts_all WHERE id=5').run()
     expect(f.derive(3, { location: '旧章地点' })).toMatchObject({ applied: 0, candidates: [{ value: '旧章地点' }] })
     expect(f.now().states.map(node => node.value)).toEqual(['作者地点'])
+  })
+
+  it.each(['李四重伤，被救活', '由李四照看，终于复活', '李四守在床边；后来苏醒了'])('作者写明已死，后一章首句没写本人活了（%s）：只给建议', value => {
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '死亡' }))
+    finalize(f, 2); finalize(f, 3)
+    expect(f.derive(3, { physicalState: value })).toMatchObject({ applied: 0, candidates: [{ value }] })
+    expect(f.column(f.lin, 'physicalState')).toBe('死亡')
+  })
+
+  it('盖过作者的那一章删掉后，写章材料用时间线上还算数的值，名单里的派生判定不变', () => {
+    const f = fixture()
+    const material = () => currentCharacterProjection(f.db, scope.projectId).find(row => row.character_id === f.lin)!
+    const derivedFields = () => currentDerivedCharacterFields(f.db, scope.projectId)[f.lin]
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { location: '作者地点' }))
+    finalize(f, 2); finalize(f, 3); f.derive(3, { location: '南港', mentalState: '平静' })
+    finalize(f, 4); f.derive(4, { location: '北塔' })
+    expect(material()).toMatchObject({ cs_location: '北塔', cs_mental_state: '平静' })
+    expect(derivedFields()).toEqual(['location', 'mentalState'])
+    f.db.prepare('DELETE FROM drafts_all WHERE id=4').run()
+    expect(material().cs_location).toBe('南港')
+    expect(derivedFields()).toEqual(['mentalState'])
+    f.db.prepare('DELETE FROM drafts_all WHERE id=3').run()
+    expect(material().cs_location).toBe('作者地点')
+    expect(JSON.parse(material().cs_provenance as string).location).toEqual({ kind: 'author', chapterNumber: 2 })
+    expect(material()).not.toHaveProperty('cs_mental_state')
+    expect(derivedFields()).toEqual([])
   })
 
   const rewriteFromThird = () => {

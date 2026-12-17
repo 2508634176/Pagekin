@@ -1,7 +1,7 @@
 import { ignoreFailure } from '../../../shared/ignore-failure'
 import { useEffect, useState } from 'react'
 import type { LocalizedText } from '../../../i18n/core'
-import { characterTimeline, latestNodesBefore, type CharacterContinuityView, type CharacterStateNode, type CharacterTimelineChapter, type StateChapterRange } from '../../../shared/character-continuity'
+import { characterTimeline, survivingAuthoredStates, type CharacterContinuityView, type CharacterStateNode, type CharacterTimelineChapter, type StateChapterRange } from '../../../shared/character-continuity'
 import type { CharacterStateTextField } from '../../../shared/character-roster'
 import type { FinalizedRelationLine } from '../../../shared/finalized-continuity'
 import { ipc } from '../../../services/ipc-client'
@@ -39,8 +39,7 @@ function timelineView(loaded: { characterId: string; timeline: CharacterContinui
   if (!loaded.timeline) return { status: 'failed' }
   const { nodes, chapterRange, relations, unfinalizedChapters } = loaded.timeline
   const chapters = characterTimeline(nodes)
-  const authorFields = new Set(nodes.filter(node => node.provenance.kind === 'author' || node.provenance.kind === 'adopted').map(node => node.aspect))
-  const survivingStates = latestNodesBefore(nodes, Number.POSITIVE_INFINITY).states.filter(node => authorFields.has(node.aspect))
+  const survivingStates = survivingAuthoredStates(nodes)
   return { status: 'ready', chapters, changeCount: chapters.reduce((sum, group) => sum + group.changes.length, 0), chapterRange, relations, unfinalizedChapters, survivingStates,
     hasFinalizedRecord: nodes.some(node => 'source' in node.provenance && !!node.provenance.source) }
 }

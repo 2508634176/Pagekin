@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto'
 import type Database from 'better-sqlite3'
 import { isFinalizedSourceIdentity } from '../../src/shared/source-ref'
 import { CHARACTER_STATE_TEXT_FIELDS, type CharacterStateTextField } from '../../src/shared/character-roster'
+import { survivingAuthoredStates } from '../../src/shared/character-continuity'
+import { readCharacterContinuityNodes } from '../repositories/character-continuity-repository'
 import type { FinalizedSourceIdentity } from '../../src/shared/finalized-continuity'
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
@@ -13,7 +15,7 @@ const characterStateColumns: Record<CharacterStateTextField, string> = {
     location: 'cs_location', powerLevel: 'cs_power_level', physicalState: 'cs_physical_state',
     mentalState: 'cs_mental_state', keyItems: 'cs_key_items', recentEvents: 'cs_recent_events',
 };
-export function currentCharacterProjection(db: Database.Database, projectId: string, originProjectId?: string): Record<string, unknown>[] {
+function trustedCharacterProjection(db: Database.Database, projectId: string, originProjectId?: string): Record<string, unknown>[] {
     const watermark = db.prepare("SELECT generation,stale_from_chapter AS staleFromChapter FROM continuity_projection_meta WHERE id='main'").get() as {
         generation: number; staleFromChapter: number | null;
     };
@@ -90,8 +92,20 @@ export function currentCharacterProjection(db: Database.Database, projectId: str
     });
 }
 
+export function currentCharacterProjection(db: Database.Database, projectId: string, originProjectId?: string): Record<string, unknown>[] {
+    const rows = trustedCharacterProjection(db, projectId, originProjectId);
+    const surviving = survivingAuthoredStates(readCharacterContinuityNodes(db));
+    return rows.map(row => {
+        const missing = surviving.filter(node => node.subjectId === row.character_id && !Object.hasOwn(row, characterStateColumns[node.aspect]));
+        if (!missing.length) return row;
+        const provenance = JSON.parse(String(row.cs_provenance || '{}')) as Record<string, unknown>;
+        for (const node of missing) provenance[node.aspect] = { kind: node.provenance.kind, chapterNumber: node.effectiveChapter };
+        return { ...row, ...Object.fromEntries(missing.map(node => [characterStateColumns[node.aspect], node.value])), cs_provenance: JSON.stringify(provenance) };
+    });
+}
+
 export function currentDerivedCharacterFields(db: Database.Database, projectId: string, originProjectId?: string): Record<string, CharacterStateTextField[]> {
-    return Object.fromEntries(currentCharacterProjection(db, projectId, originProjectId).map(row => {
+    return Object.fromEntries(trustedCharacterProjection(db, projectId, originProjectId).map(row => {
         const provenance = JSON.parse(String(row.cs_provenance || '{}')) as Record<string, { kind?: string }>;
         return [String(row.character_id), CHARACTER_STATE_TEXT_FIELDS.filter(field => provenance[field]?.kind === 'derived')];
     }));
