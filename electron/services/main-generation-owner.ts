@@ -51,7 +51,7 @@ import type { EditorInlineInput, EditorInlineRecovery, EditorInlineGenerationCha
 import { validateEditorInlineInput, readEditorInlineContext, readEditorInlineTask } from './editor-inline-generation'
 import type { FinalizationGenerationChannels, FinalizationGenerationSlot, FinalizationGenerationRecovery } from '../../src/shared/finalization-generation'
 import { FinalizationGeneration } from './finalization-generation'
-import { finalizationSlotKey, readFinalizationGenerationContext } from './finalization-generation-source'
+import { finalizationGenerationTask, finalizationSlotKey, readFinalizationGenerationContext } from './finalization-generation-source'
 import { proveFinalizedCharacterGeneration } from './finalized-character-generation-proof'
 import { FinalizedCharacterEvidenceError, parseFinalizedCharacterStateResponse, type FinalizedCharacterContext } from '../../src/shared/finalized-continuity'
 import type { GraphGenerationChannels, GraphGenerationInput, GraphGenerationRecovery } from '../../src/shared/graph-generation'
@@ -1120,16 +1120,20 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     const last = runAttempts(run.runId).at(-1)
     return last && (volatileReceipts.get(last.attemptId) ?? repository.receipt(last.attemptId))
   }
-  const batchStall = (batch: GenerationBatchHistory, chapterNumber: number): GenerationBatchStall | undefined => {
-    const saved = batch.completedChapters.find(chapter => chapter.chapterNumber === chapterNumber)
+  const batchStall = (batch: GenerationBatchHistory): GenerationBatchStall | undefined => {
+    const pendingCharacters = batch.completedChapters.find(chapter => chapter.characterStatePending)
+    const chapterNumber = pendingCharacters?.chapterNumber ?? batch.nextChapterNumber!
+    const saved = pendingCharacters ?? batch.completedChapters.find(chapter => chapter.chapterNumber === chapterNumber)
     const stage = saved ? 'finalization' : 'drafting'
     if (!deps.loadModel(batch.models[stage])) return { stage, chapterNumber, modelId: batch.models[stage], cause: 'model-missing' }
     const finalizationId = saved?.finalizationId ?? saved?.pendingFinalizationId
     const run = !saved ? batch.currentChapterRunHandle && repository.get(batch.currentChapterRunHandle.runId)
-      : finalizationId && finalizations.find({ source: { finalizationId, draftId: saved.draftId, chapterNumber, contentHash: saved.contentHash }, stepKey: 'chapter_notes' })
+      : finalizationId && finalizations.find({ source: { finalizationId, draftId: saved.draftId, chapterNumber, contentHash: saved.contentHash }, stepKey: pendingCharacters ? 'character_cards' : 'chapter_notes' })
     if (!run || saved && (finalizations.effectInForce(run) || modelReceipt(run.binding).modelId !== batch.models.finalization)) return undefined
     const receipt = latestReceipt(run)
-    const cause = receipt?.result?.finishReason === 'content_filter' ? 'content-blocked' : BATCH_STALL_CAUSE.get(receipt?.failureCode)
+    const finishReason = receipt?.result?.finishReason
+    const unusable = saved && (finishReason === 'stop' || finishReason === 'length') && finalizationRetriesWithNewRun(run)
+    const cause = finishReason === 'content_filter' ? 'content-blocked' : BATCH_STALL_CAUSE.get(receipt?.failureCode) ?? (unusable ? 'reply-unusable' : undefined)
     return cause && { stage, chapterNumber, modelId: modelReceipt(run.binding).modelId, cause }
   }
   const listRecovery = (): GenerationRecoveryList => {
@@ -1189,7 +1193,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       try {
         const batch = draftEffects.readBatchHistory(batchId, deps.projectId, commits)
         if (!batch.sourceCurrent || batch.nextChapterNumber === null) continue
-        const stalled = ignoreFailureSync(`Failed to read why batch ${batchId} stopped, offering a plain resume`, () => batchStall(batch, batch.nextChapterNumber!))
+        const stalled = ignoreFailureSync(`Failed to read why batch ${batchId} stopped, offering a plain resume`, () => batchStall(batch))
         list.batches.push({ ...batch, ...(stalled ? { stalled } : {}) })
       } catch { list.partial = true }
     }
@@ -1227,8 +1231,17 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       throw error
     }
   }
+  const finalizationOpen = (run: DurableGenerationRun): boolean => !finalizations.effectInForce(run)
+    && !repository.budget(run.rootActionId).attempts.some(attempt => ['reserved', 'dispatch-marked'].includes(attempt.status))
+  const finalizationPromptOutdated = (run: DurableGenerationRun): boolean =>
+    ignoreFailureSync(`Failed to check the finalization prompt for run ${run.runId}, keeping the saved result`, () => {
+      const context = readFinalizationGenerationContext(run)
+      const latest = readFinalizationGenerationContext({ ...run, binding: deps.rebuildBinding(run.binding, modelReceipt(run.binding)) })
+      const template = latest.writingLanguage === context.writingLanguage ? latest.template : context.template
+      return !isDeepStrictEqual(finalizationGenerationTask({ ...context, template }, deps.transferOrigin?.()), finalizations.task(run))
+    }) ?? false
   const finalizationRetriesWithNewRun = (run: DurableGenerationRun): boolean => {
-    if (finalizations.effectInForce(run) || repository.budget(run.rootActionId).attempts.some(attempt => ['reserved', 'dispatch-marked'].includes(attempt.status))) return false
+    if (!finalizationOpen(run)) return false
     if (repository.budget(run.rootActionId).root.operation === 'batch-chapters' && modelRemoved(run)) return true
     const candidate = viewOf(run).candidates?.at(-1)
     if (candidate?.status !== 'completed' || !candidate.compositionEligible) return true
@@ -1442,7 +1455,7 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
       if (!request || Object.keys(request).some(key => !['slot', 'modelId', 'parentRootActionId', 'retryRunId'].includes(key))) throw new Error('GENERATION_FINALIZATION_SLOT_INVALID')
       const { slot } = request, prior = finalizations.find(slot)
       const explicitRetry = prior !== undefined && request.retryRunId === prior.runId
-      const authorRetry = explicitRetry && finalizationRetriesWithNewRun(prior)
+      const authorRetry = explicitRetry && (finalizationRetriesWithNewRun(prior) || finalizationOpen(prior) && finalizationPromptOutdated(prior))
       const unsentModelRemoved = !!prior && runAttempts(prior.runId).length === 0 && modelRemoved(prior)
       if (prior && !authorRetry && !finalizations.retryable(prior) && !unsentModelRemoved) return finalizationRecovery(prior)
       const sibling = finalizations.find({ source: slot.source, stepKey: slot.stepKey === 'chapter_notes' ? 'character_cards' : 'chapter_notes' })

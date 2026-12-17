@@ -18,6 +18,9 @@ import { sameProjectPathKey } from '../../shared/project-session-context'
 import { finalizationContentRevision, type FinalizationSnapshot } from '../finalization-snapshot'
 import { FINALIZATION_SHARED_WRITE_RESOURCE_KINDS } from '../../shared/workflow-resource-claims'
 import { requireWorkflowProjectSession, workflowMainProcessError } from './workflow-project-session'
+import { FINALIZE_POST_PROCESS_KEY } from './stage-notice'
+import { getChapterFinalizeScope, readPostProcessStatus } from './workflow-utils'
+import type { FinalizeOutcome } from '../../shared/finalization-gap'
 import { normalizeChapterWordsTarget } from './chapter-creation-parameters'
 import { WorkflowCancelledError } from './workflow-cancellation'
 import { authorError, titledFallback } from '../../i18n/app-errors'
@@ -178,6 +181,23 @@ async function runOneBatchChapter(
   context.mainGenerationRootHandle = Object.freeze({ ...progress.rootHandle })
   context.data.generationBatchId = progress.batchId
   const saved = progress.completedChapters.find(item => item.chapterNumber === chapterNumber)
+  const finishPostProcess = async (chapter: GenerationBatchProgress['completedChapters'][number], finalizationId: string,
+    { title, characters }: Pick<ChapterInfo, 'title' | 'characters'>, stepKeys?: readonly string[]) => {
+    const project = useProjectStore.getState().currentProject
+    if (!project) throw new Error('GENERATION_BATCH_PROJECT_REQUIRED')
+    await new RunFinalizePostProcessCommand({
+      project, chapterNumber, chapterTitle: title, draftId: chapter.draftId,
+      finalizedSource: { draftId: chapter.draftId, chapterNumber, finalizationId, contentHash: chapter.contentHash },
+      sourceLabel: localeText(uiLocale, `第${chapterNumber}章定稿`, `Chapter ${chapterNumber} finalization`),
+      stopOnFailure: true, onlyFailed: true, retryInvalidResult: true, chapterEntities: characters, stepKeys,
+    }).execute({ step, context, callbacks })
+  }
+  if (saved?.finalizationId && saved.characterStatePending) {
+    const blueprint = await ipc.invokeWithProjectSession(projectSession, 'db:blueprint-get', chapterNumber, projectPath)
+    const { title, characters } = blueprint ? toChapterInfo(blueprint as ChapterBlueprint, projectPath, chapterWordsTarget) : { title: '', characters: [] }
+    await finishPostProcess(saved, saved.finalizationId, { title, characters }, saved.characterStatePending)
+    return localeText(uiLocale, `第${chapterNumber}章的角色状态已补上。`, `Character states for Chapter ${chapterNumber} are now updated.`)
+  }
   if (saved && (progress.nextChapterNumber === null || progress.nextChapterNumber > chapterNumber))
     return localeText(uiLocale, `第${chapterNumber}章已保存，未重复生成。`, `Chapter ${chapterNumber} was already saved and was not generated again.`)
   if (progress.nextChapterNumber !== chapterNumber) throw new Error('GENERATION_BATCH_CHAPTER_ORDER_MISMATCH')
@@ -281,16 +301,7 @@ async function runOneBatchChapter(
           : authorError(context.interfaceLocale, titledFallback(note('正文文件没有重新写出', 'The manuscript file was not written again.', '本文ファイルを再出力できませんでした。'), publication.failure))
       }
     }
-    if (!saved?.postProcessComplete) {
-      const project = useProjectStore.getState().currentProject
-      if (!project) throw new Error('GENERATION_BATCH_PROJECT_REQUIRED')
-      await new RunFinalizePostProcessCommand({
-        project, chapterNumber, chapterTitle: chapterInfo.title, draftContent, draftId: saved!.draftId,
-        finalizedSource: { draftId: saved!.draftId, chapterNumber, finalizationId: existingFinalizationId, contentHash: saved!.contentHash },
-        sourceLabel: localeText(uiLocale, `第${chapterNumber}章定稿`, `Chapter ${chapterNumber} finalization`),
-        stopOnFailure: true, onlyFailed: true, retryInvalidResult: true, chapterEntities: chapterInfo.characters,
-      }).execute({ step, context, callbacks })
-    }
+    if (!saved!.postProcessComplete) await finishPostProcess(saved!, existingFinalizationId, chapterInfo)
   } else await new FinalizeChapterCommand({
     draftPath,
     draftContent,
@@ -314,6 +325,11 @@ async function runOneBatchChapter(
     `第${chapterNumber}章已定稿，后处理全部通过。`,
     `Chapter ${chapterNumber} was finalized and all post-processing passed.`,
   )
+}
+
+async function recordFinishedChapter(chapterNumber: number, projectPath: string, context: WorkflowContext): Promise<void> {
+  const status = await readPostProcessStatus(projectPath, getChapterFinalizeScope(chapterNumber), requireWorkflowProjectSession(context))
+  if (status?.allCriticalPassed) context.data[FINALIZE_POST_PROCESS_KEY] = { chapterNumber, steps: status.steps } satisfies FinalizeOutcome
 }
 
 export function createBatchChapterWorkflow(params: BatchChapterWorkflowParams): BatchChapterWorkflowDefinition {
@@ -376,7 +392,10 @@ export function createBatchChapterWorkflow(params: BatchChapterWorkflowParams): 
           context,
           callbacks,
           batchState,
-        ),
+        ).catch(async (error: unknown) => {
+          if (chapterNumber === endChapterNumber) await recordFinishedChapter(chapterNumber, projectPath, context)
+          throw error
+        }),
       }
     }),
     onComplete: { mode: 'silent' },

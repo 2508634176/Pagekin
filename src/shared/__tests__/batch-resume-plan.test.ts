@@ -12,7 +12,7 @@ it.each(['content-blocked', 'model-missing'] as const)('%s：换过设置就只�
   expect(plan(cause, null)).toEqual({ kind: 'change-model-first', cause })
 })
 
-it.each(['provider-failed', 'auth-failed'] as const)('%s：换过设置就两个都给，没换过只给继续', cause => {
+it.each(['provider-failed', 'auth-failed', 'reply-unusable'] as const)('%s：换过设置就两个都给，没换过只给继续', cause => {
   expect(plan(cause, '乙')).toEqual({ kind: 'continue', alsoOffer: toYi })
   expect(plan(cause, '甲')).toEqual({ kind: 'continue' })
   expect(plan(cause, null)).toEqual({ kind: 'continue' })

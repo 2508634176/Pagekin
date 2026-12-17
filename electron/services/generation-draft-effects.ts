@@ -6,6 +6,7 @@ import type { DraftSourceDependency } from '../../src/shared/draft-source-depend
 import { countDraftUnits, draftTargetUnitRange } from '../../src/shared/draft-units'
 import { isDraftVisibleTextVersion } from '../../src/shared/draft-visible-text'
 import { isReceiptedDraftStatus } from '../../src/shared/draft-status'
+import { planFinalizationRetry } from '../../src/shared/finalization-step-error'
 import { GenerationRunRepository, textHash, type DurableGenerationRun } from '../repositories/generation-run-repository'
 import { candidateRunIds, runIndexOf } from '../repositories/generation-run-index'
 import { DraftRepository } from '../repositories/draft-repository'
@@ -80,9 +81,17 @@ export class GenerationDraftEffects {
     return this.db.prepare("SELECT 1 FROM finalization_outbox_all WHERE finalization_id=? AND publication_status='published'").get(finalizationId) !== undefined
       && this.postProcessComplete(finalizationId)
   }
-  private postProcessComplete(finalizationId: string): boolean {
+  private latestPostProcess(finalizationId: string) {
     const postProcess = this.db.prepare("SELECT id,all_critical_passed FROM post_process_runs WHERE trigger_source_type='chapter_finalize' AND trigger_source_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1").get(`finalization:${finalizationId}`) as { id: string; all_critical_passed: number } | undefined
-    const steps = postProcess ? this.db.prepare('SELECT step_key,critical,ok FROM post_process_steps WHERE run_id=?').all(postProcess.id) as { step_key: string; critical: number; ok: number }[] : []
+    const steps = postProcess ? this.db.prepare('SELECT step_key,critical,ok,error_msg FROM post_process_steps WHERE run_id=?').all(postProcess.id) as { step_key: string; critical: number; ok: number; error_msg: string | null }[] : []
+    return { postProcess, steps }
+  }
+  private characterStateRetrySteps(finalizationId: string): readonly string[] | undefined {
+    const { steps } = this.latestPostProcess(finalizationId)
+    return planFinalizationRetry(Object.fromEntries(steps.map(step => [step.step_key, { ok: step.ok === 1, error: step.error_msg ?? '' }]))).rows.get('character_cards')
+  }
+  private postProcessComplete(finalizationId: string): boolean {
+    const { postProcess, steps } = this.latestPostProcess(finalizationId)
     return postProcess?.all_critical_passed === 1 && ['kb_import', 'chapter_notes'].every(key => steps.some(step => step.step_key === key && step.critical === 1 && step.ok === 1))
       && steps.filter(step => step.critical === 1).every(step => step.ok === 1)
   }
@@ -174,6 +183,11 @@ export class GenerationDraftEffects {
       .map(row => this.runs.get(row.run_id)).filter(run => run.binding.sourceManifest.batchId === batchId
         && run.binding.sourceManifest.chapterNumber === nextChapterNumber && !this.readSaveState(run.runId))
     if (pending.length > 1) throw new Error('GENERATION_BATCH_PROGRESS_INVALID')
+    const previous = completedChapters.at(-1)
+    if (intent.mode === 'auto_finalize' && !pending.length && previous?.finalizationId && previous.chapterNumber + 1 === nextChapterNumber) {
+      const retrySteps = this.characterStateRetrySteps(previous.finalizationId)
+      if (retrySteps) previous.characterStatePending = retrySteps
+    }
     const models = this.batchModels(root)
     return { sourceConflict, progress: { ...structuredClone(intent), modelId: models.drafting, models, batchId, rootHandle: handleOf(root), completedChapters, nextChapterNumber,
       ...(pending[0] ? { currentChapterRunHandle: handleOf(pending[0]) } : {}),

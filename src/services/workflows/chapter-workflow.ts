@@ -473,7 +473,6 @@ export function createRepairFinalizeWorkflow(
             project,
             chapterNumber,
             chapterTitle: chapterTitleOf(bp, finalizedSource.snapshot.chapterTitle),
-            draftContent: full.content,
             draftId: draftMeta.id,
             finalizedSource: finalizedSource.snapshot.source,
             sourceLabel: text(

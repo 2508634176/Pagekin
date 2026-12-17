@@ -686,7 +686,7 @@ export class SummaryRepository {
           const decision = decideDerivedPatch(actual, { projectId: context.projectId, epoch: context.epoch, characterId: update.characterId, field, value, valueHash: sha256(value),
             baseFieldRevision: base.revision, baseValueHash: base.valueHash, baseProvenance: base.provenance,
             source: context.source, sourceOrder: context.sourceOrder }, { source: current.source, order: current.sourceOrder, originProjectId,
-            laterOwnerAuthoritative: actual.provenance.kind === 'derived' && isAuthoritativeSource(db, actual.provenance.source),
+            ownerAuthoritative: actual.provenance.kind === 'derived' && isAuthoritativeSource(db, actual.provenance.source),
             ...(authorChapters.length && { authorEffectiveChapter: Math.max(...authorChapters) }) })
           if (decision === 'source-conflict') throw new Error('FINALIZED_CHARACTER_SOURCE_CONFLICT')
           if (decision === 'field-conflict') throw new Error('FINALIZED_CHARACTER_FIELD_CONFLICT')

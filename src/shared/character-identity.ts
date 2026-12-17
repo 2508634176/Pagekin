@@ -59,7 +59,7 @@ function advancesProjectContinuity(projectId: string, previous: string, current:
 }
 export type DerivedPatchDecision = 'apply-derived' | 'already-applied' | 'proposal-required' | 'later-source-owns' | 'source-conflict' | 'field-conflict'
 export function decideDerivedPatch(current: CharacterFieldSnapshot, patch: DerivedCharacterPatch,
-  authority: { source: FinalizedSourceIdentity; order: DerivedSourceOrder; originProjectId?: string; laterOwnerAuthoritative: boolean; authorEffectiveChapter?: number }): DerivedPatchDecision {
+  authority: { source: FinalizedSourceIdentity; order: DerivedSourceOrder; originProjectId?: string; ownerAuthoritative: boolean; authorEffectiveChapter?: number }): DerivedPatchDecision {
   const order = patch.sourceOrder
   if (!sameProjectEpoch(current, patch) || !isFinalizedSourceIdentity(patch.source) || !isFinalizedSourceIdentity(authority.source) || !sameSource(patch.source, authority.source)
     || !isContentHash(patch.source.contentHash) || !order.continuityEpoch
@@ -79,10 +79,10 @@ export function decideDerivedPatch(current: CharacterFieldSnapshot, patch: Deriv
   if (previous && (previous.continuityEpoch !== order.continuityEpoch
     && !(current.provenance.kind === 'derived' && advancesProjectContinuity(patch.projectId, previous.continuityEpoch, order.continuityEpoch, authority.originProjectId))
     || laterChapter && current.provenance.kind !== 'derived'
-    || previous.chapterNumber === order.chapterNumber && previous.authoritativeFinalizationRevision > order.authoritativeFinalizationRevision)) return 'source-conflict'
+    || authority.ownerAuthoritative && previous.chapterNumber === order.chapterNumber && previous.authoritativeFinalizationRevision > order.authoritativeFinalizationRevision)) return 'source-conflict'
   const { authorEffectiveChapter: effective } = authority
   const enteredAfter = current.provenance.kind === 'author' ? current.provenance.chapterNumber : 0
-  if (laterChapter && authority.laterOwnerAuthoritative || effective === undefined && enteredAfter > order.chapterNumber) return 'later-source-owns'
+  if (laterChapter && authority.ownerAuthoritative || effective === undefined && enteredAfter > order.chapterNumber) return 'later-source-owns'
   if (current.provenance.kind === 'derived' && sameSource(current.provenance.source, patch.source)
     && current.valueHash === patch.valueHash) return 'already-applied'
   if (current.revision !== patch.baseFieldRevision || current.valueHash !== patch.baseValueHash
