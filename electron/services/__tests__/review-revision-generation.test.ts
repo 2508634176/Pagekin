@@ -227,10 +227,10 @@ describe('review and revision generation through the actual owner and SQLite', (
     },
   )
 
-  it.each([1, 2] as const)('reopens long saved reports with report version %i and refuses a changed version', async version => {
+  it.each([1, 2, 3] as const)('reopens long saved reports with report version %i and refuses a changed version', async version => {
     const output = { summary: '🌙'.repeat(121) + '保留结论', items: [{ category: '表达', severity: 'pass',
       description: '已经核对的原文。'.repeat(30) + '但这只是猜测，不应修改。', quote: prose }],
-      goalReviews: [{ id: 'ch1:keyEvents:1', status: 'completed', description: '进入北塔。', evidence: [{ quote: prose }] }] }
+      goalReviews: [{ id: 'ch1:keyEvents:1', status: 'completed', description: '进入北塔。', evidence: [{ quote: prose }, { quote: '正文没有的话' }] }] }
     const f = fixture(async (_request, options) => {
       options.onVisible({ kind: 'delta', text: JSON.stringify(output) }); return { finishReason: 'stop', usage: null }
     })
@@ -239,18 +239,27 @@ describe('review and revision generation through the actual owner and SQLite', (
     const parsed = JSON.parse(saved.content)
     expect(parsed.summary).toBe(output.summary)
     expect(parsed.items[0]).toEqual(output.items[0])
+    expect(parsed.goalReview.items[0].status).toBe('completed')
     const row = f.db.prepare('SELECT attempt_id,usage_receipt_json FROM generation_attempts').get() as {
       attempt_id: string; usage_receipt_json: string }
     const usage = JSON.parse(row.usage_receipt_json)
-    expect(usage.reviewRevisionEffect.reportVersion).toBe(2)
+    expect(usage.reviewRevisionEffect.reportVersion).toBe(3)
     let expected = saved
-    if (version === 1) {
+    if (version !== 3) {
       const legacy = JSON.parse(saved.content)
-      legacy.summary = Array.from(output.summary).slice(0, 120).join('')
-      legacy.items[0].description = Array.from(output.items[0]!.description).slice(0, 200).join('')
-      legacy.items[0].quote = Array.from(prose).slice(0, 160).join('')
+      const unproven = '该目标缺少有效的逐项判断或正文证据，请人工核实。'
+      legacy.summary = '审稿包含待核实项目，不能视为全部通过。'
+      legacy.goalReview.coverage = 'unknown'
+      legacy.goalReview.items[0] = { ...legacy.goalReview.items[0], status: 'unknown', description: unproven, evidence: [] }
+      legacy.items = [legacy.items[0], { category: '本章目标', goalId: 'ch1:keyEvents:1', severity: 'unknown', description: `林岚走进北塔\n${unproven}` },
+        { category: '本章目标', severity: 'unknown', description: '本章目标来源或逐项核对不完整，请人工核实。' }]
+      if (version === 1) {
+        legacy.items[0].description = Array.from(output.items[0]!.description).slice(0, 200).join('')
+        legacy.items[0].quote = Array.from(prose).slice(0, 160).join('')
+      }
       const content = JSON.stringify(legacy, null, 2), contentHash = textHash(content)
-      delete usage.reviewRevisionEffect.reportVersion
+      if (version === 1) delete usage.reviewRevisionEffect.reportVersion
+      else usage.reviewRevisionEffect.reportVersion = version
       usage.reviewRevisionEffect.contentHash = contentHash
       f.db.prepare('UPDATE contents SET body=? WHERE id=(SELECT content_id FROM reviews WHERE id=?)').run(content, saved.id)
       f.db.prepare('UPDATE review_cycles SET review_content_hash=? WHERE review_id=?').run(contentHash, saved.id)
@@ -264,7 +273,7 @@ describe('review and revision generation through the actual owner and SQLite', (
       expect(reopened.commitReview(request)).toEqual(expected)
       expect(verifyM03ReviewCycle(f.db)).toBe(true)
       expect(f.spy).toHaveBeenCalledTimes(1)
-      for (const changedVersion of [version === 1 ? 2 : undefined, 3]) {
+      for (const changedVersion of [version === 1 ? 2 : undefined, version === 3 ? 2 : 3, 4]) {
         const changed = structuredClone(usage)
         if (changedVersion === undefined) delete changed.reviewRevisionEffect.reportVersion
         else changed.reviewRevisionEffect.reportVersion = changedVersion
@@ -273,6 +282,65 @@ describe('review and revision generation through the actual owner and SQLite', (
         expect(verifyM03ReviewCycle(f.db)).toBe(false)
       }
     } finally { reopened.suspendForProjectClose() }
+  })
+
+  describe('引自上一章的意见', () => {
+    const previous = '钟停了。“你怕不怕？”她问。'
+    const stray = { category: '时间', severity: 'error', description: '和开头的时间对不上。', quote: '"你怕不怕？"她问。' }
+    const own = { category: '表达', severity: 'warning', description: '补充动作细节', quote: '林岚走进北塔' }
+    async function reviewed(origin: 'finalized' | 'candidate') {
+      const f = fixture(async (_request, options) => {
+        options.onVisible({ kind: 'delta', text: JSON.stringify({ summary: '有两处问题。', items: [own, stray] }) }); return { finishReason: 'stop', usage: null }
+      })
+      f.db.exec("UPDATE blueprints SET chapter_number=2 WHERE chapter_number=1; UPDATE drafts_all SET chapter_number=2 WHERE id=1")
+      f.db.prepare('INSERT INTO contents(id,body) VALUES(2,?)').run(previous)
+      f.db.prepare("INSERT INTO drafts_all(id,chapter_number,version,status,content_id,word_count) VALUES(2,1,1,?,2,10)").run(origin === 'finalized' ? 'finalized' : 'draft')
+      if (origin === 'candidate') f.db.prepare('UPDATE drafts_all SET source_dependencies=? WHERE id=1')
+        .run(JSON.stringify([{ kind: 'candidate', draftId: 2, contentHash: textHash(previous) }]))
+      const prepared = f.owner.prepareReviewRevision({ operation: 'review-chapter', draftId: 1,
+        expectedDraft: { chapterNumber: 2, version: 1, status: 'draft', contentHash: textHash(prose) }, authorInputs: [], uiLocale: 'zh-CN' })
+      const view = f.owner.begin({ ...f.selection(prepared), chapterNumber: 2 })
+      f.owner.bindMaterialDecision(view.handle, materialDecision('检查冻结正文'))
+      const result = await f.owner.execute({ handle: view.handle, invocationNonce: 'request', task: { purpose: 'review-chapter', output: 'structured-data', messages: [{ role: 'user', content: '检查冻结正文' }] } })
+      const artifact = result.run.artifacts.at(-1)!
+      return { f, handle: view.handle, request: { contextId: prepared.contextId, handle: view.handle,
+        artifact: { artifactId: artifact.artifactId, revision: artifact.revision, textHash: artifact.textHash } } }
+    }
+
+    it.each(['finalized', 'candidate'] as const)('保存时不算问题也不进待处理清单，原句和来源章留着：上一章是 %s', async origin => {
+      const { f, request } = await reviewed(origin)
+      const saved = f.owner.commitReview(request)
+      expect(JSON.parse(saved.content).items.slice(0, 2)).toEqual([own, { ...stray, severity: 'pass', sourceChapter: 1 }])
+      expect(f.db.prepare('SELECT problem_text FROM review_findings').pluck().all()).not.toContain(stray.description)
+      expect(f.db.prepare('SELECT problem_text FROM review_findings').pluck().all()).toContain(own.description)
+      expect(verifyM03ReviewCycle(f.db)).toBe(true)
+    })
+
+    it('中断后续跑再保存，也照样认出来', async () => {
+      const { f, request } = await reviewed('finalized')
+      f.owner.suspendForProjectClose()
+      const reopened = f.reopenStorage()
+      try {
+        const resumed = await reopened.resume(request.handle)
+        const saved = reopened.commitReview({ contextId: reopened.readReviewRevisionRecovery(resumed.handle).contextId!, handle: resumed.handle, artifact: request.artifact })
+        expect(JSON.parse(saved.content).items[1]).toMatchObject({ severity: 'pass', sourceChapter: 1 })
+      } finally { reopened.suspendForProjectClose() }
+    })
+
+    it('上一章后来改了，已存的报告照旧读得出；收据里的记录被改就不认', async () => {
+      const { f, request } = await reviewed('finalized')
+      const saved = f.owner.commitReview(request)
+      f.db.prepare('UPDATE contents SET body=? WHERE id=2').run('上一章整章重写了。')
+      expect(f.owner.readReviewRevisionRecovery(request.handle).saved).toEqual(saved)
+      const row = f.db.prepare('SELECT attempt_id,usage_receipt_json FROM generation_attempts').get() as { attempt_id: string; usage_receipt_json: string }
+      for (const change of [undefined, [], [0], [0, 1], [1, 1], ['1'], 1]) {
+        const usage = JSON.parse(row.usage_receipt_json)
+        usage.reviewRevisionEffect.previousChapterItems = change
+        f.db.prepare('UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id=?').run(JSON.stringify(usage), row.attempt_id)
+        expect(() => f.owner.readReviewRevisionRecovery(request.handle)).toThrow('GENERATION_REVIEW_RECEIPT_INVALID')
+        expect(verifyM03ReviewCycle(f.db)).toBe(false)
+      }
+    })
   })
 
   it('explicitly refuses recovery of the old combined blueprint material hash while retaining its artifact', async () => {
@@ -960,7 +1028,7 @@ describe('review and revision generation through the actual owner and SQLite', (
         .toThrow('GENERATION_REVIEW_RECHECK_NOT_REQUIRED')
       const usage = JSON.parse(f.db.prepare('SELECT usage_receipt_json FROM generation_attempts WHERE attempt_id=?')
         .pluck().get(recheckArtifact.attemptId) as string)
-      expect(usage.reviewRevisionEffect.reportVersion).toBe(2)
+      expect(usage.reviewRevisionEffect.reportVersion).toBe(3)
       let expectedSaved = savedRecheck
       if (reportVersion === 1) {
         const content = JSON.stringify({ summary: '复核输出无效；受影响项目保持待核实。', items: [{
@@ -983,7 +1051,7 @@ describe('review and revision generation through the actual owner and SQLite', (
         expect(verifyM03ReviewCycle(f.db)).toBe(true)
         expect(JSON.parse(f.db.prepare('SELECT artifact_json FROM generation_artifacts WHERE artifact_id=?')
           .pluck().get(recheckArtifact.artifactId) as string).text).toBe(recheckOutput)
-        for (const version of [3, reportVersion === 1 ? 2 : undefined]) {
+        for (const version of [4, reportVersion === 1 ? 2 : undefined]) {
           const changed = structuredClone(usage)
           if (version === undefined) delete changed.reviewRevisionEffect.reportVersion
           else changed.reviewRevisionEffect.reportVersion = version

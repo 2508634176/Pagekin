@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { createRequire } from 'node:module'
 import type BetterSqlite3 from 'better-sqlite3'
-import { buildReviewGenerationReport } from '../../src/shared/review-generation-report'
+import { buildReviewGenerationReport, CURRENT_REVIEW_REPORT_VERSION } from '../../src/shared/review-generation-report'
 import type { FrozenChapterGoals } from '../../src/shared/chapter-goal-review'
 import type { ConsistencyFinding } from '../../src/shared/consistency-preflight'
 import type { ReviewFinalizedMaterial } from '../../src/shared/review-revision-generation'
@@ -111,7 +111,8 @@ export function seed(db: Database, options: SeedOptions = {}): {
     const artifactRef = { artifactId, revision: 1, textHash: artifact.textHash }
     const usage = { artifactIdentity: { artifactId, epoch: 'epoch', fingerprint }, result: { usage: null, finishReason: 'stop' },
       reviewRevisionEffect: { kind: 'review', id: reviewId, index: reviewIndex,
-        contentHash: options.effect === 'wrong-effect' ? hash('wrong') : hash(body), contextHash, artifact: artifactRef } }
+        contentHash: options.effect === 'wrong-effect' ? hash('wrong') : hash(body), contextHash, artifact: artifactRef,
+        reportVersion: CURRENT_REVIEW_REPORT_VERSION } }
     db.prepare(`INSERT INTO generation_attempts(attempt_id,reservation_id,run_id,root_action_id,attempt_json,
       usage_receipt_json,invocation_nonce) VALUES(?,?,?,?,?,?,?)`).run(attemptId, `reservation-${key}`, runId, rootActionId,
       JSON.stringify({ attemptId, reservationId: `reservation-${key}`, rootActionId, status: 'settled', reservedTokens: 100,

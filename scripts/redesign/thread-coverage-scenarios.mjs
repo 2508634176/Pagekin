@@ -63,6 +63,6 @@ export const THREAD_COVERAGE_SCENARIOS = {
     id, status: 'advanced', description: '林岚对照父亲的地图，推进了旧信这条线。', evidence: [{ quote: '她把父亲留下的地图摊在膝头' }],
   }), COMPLETE) },
   'thread-coverage-invalid': { model: true, setup: seed, run: reviewThreadOnly('thread-coverage-invalid', id => ({
-    id, status: 'resolved', description: '说回收了却没有引文。', evidence: [],
+    id, status: 'done', description: '结论写法认不出来。', evidence: [],
   }), INCOMPLETE) },
 }
