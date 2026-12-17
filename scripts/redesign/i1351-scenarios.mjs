@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 
 import * as chapterView from './pages/chapter-view.mjs'
 import { seedStageSample } from './scenarios.mjs'
+import { idle } from './recheck-hint-scenarios.mjs'
 import { countUnits, STAGE_SAMPLE } from './stage-sample.mjs'
 
 const TEXT = [
@@ -26,18 +27,24 @@ const goalReviews = [
   { status: 'completed', description: '林岚留了下来。', evidence: [{ quote: '林岚决定今夜不走了。' }] },
 ]
 
+const notes = [
+  { category: '措辞', severity: 'warning', description: '“像是有人”写得太虚，改成具体动作。', quote: EARLIER },
+  { category: '节奏', severity: 'warning', description: '开头一句可以再短些。', quote: '雾钟又早响了一刻。' },
+]
+const reportFor = (prompt, judgments) => {
+  const ids = [...new Set(prompt.match(/ch3:keyEvents:\d+/gu) ?? [])]
+  assert.equal(ids.length, EVENTS.length, `三件事各有一个目标（实际 ${ids.join('、')}）`)
+  return JSON.stringify({ summary: '线索清楚。', items: notes, goalReviews: ids.map((id, index) => ({ id, ...judgments[index] })) })
+}
+const STAYS_UNMET = { status: 'unmet', description: '正文没写她留下。', evidence: [{ quote: '她推开灯室的门' }, { quote: '她转身下了楼。' }] }
+
 export const I1351_SCENARIOS = {
   'i1351-review': { model: true, setup: seed, run: async ({ page, fake, shoot }) => {
     const prompts = []
     fake.replyReview(prompt => {
       if (!prompt.includes('goalReviews')) return null
       prompts.push(prompt)
-      const ids = [...new Set(prompt.match(/ch3:keyEvents:\d+/gu) ?? [])]
-      assert.equal(ids.length, EVENTS.length, `三件事各有一个目标（实际 ${ids.join('、')}）`)
-      return JSON.stringify({ summary: '线索清楚。', items: [
-        { category: '措辞', severity: 'warning', description: '“像是有人”写得太虚，改成具体动作。', quote: EARLIER },
-        { category: '节奏', severity: 'warning', description: '开头一句可以再短些。', quote: '雾钟又早响了一刻。' },
-      ], goalReviews: ids.map((id, index) => ({ id, ...goalReviews[index] })) })
+      return reportFor(prompt, goalReviews)
     })
     await chapterView.open(page, 3)
     await chapterView.review(page)
@@ -45,9 +52,9 @@ export const I1351_SCENARIOS = {
     const folded = sheet.locator('details').filter({ hasText: '引自上一章 1 条' })
     await folded.waitFor({ state: 'visible', timeout: 60_000 })
     const stats = (await sheet.getByLabel('审稿统计').innerText()).split(/\s+/u)
-    const notes = await sheet.locator('.stage-ch-issues .stage-ch-issue-tag').allInnerTexts()
+    const tags = await sheet.locator('.stage-ch-issues .stage-ch-issue-tag').allInnerTexts()
     assert.deepEqual(stats, ['严重', '0', '建议', '1', '待核实', '1'])
-    assert.deepEqual(notes, ['改进建议 · 节奏', '待核实 · 本章目标'])
+    assert.deepEqual(tags, ['改进建议 · 节奏', '待核实 · 本章目标'])
     assert.equal(prompts.length, 1)
     assert.ok(prompts[0].indexOf(EARLIER) < prompts[0].indexOf('【待审正文开始】') || prompts[0].indexOf(EARLIER) > prompts[0].indexOf('【待审正文结束】'), '上一章的句子在待审正文的范围外')
     await shoot('i1351-report')
@@ -56,6 +63,36 @@ export const I1351_SCENARIOS = {
     await sheet.locator('summary').filter({ hasText: /^检查通过 2 项$/u }).click()
     await folded.scrollIntoViewIfNeeded()
     await shoot('i1351-folded')
-    return { stats, notes }
+    return { stats, tags }
+  } },
+
+  'i1351-recheck': { model: true, setup: seed, run: async ({ page, fake, shoot }) => {
+    const rechecked = []
+    fake.replyReview(prompt => {
+      const anchors = prompt.split('【需复核的原始证据锚点】')[1]
+      if (!anchors) return prompt.includes('goalReviews') && !prompt.includes('【已确认纳入本次修稿的审稿项】') ? reportFor(prompt, [goalReviews[0], goalReviews[1], STAYS_UNMET]) : null
+      const findings = JSON.parse(anchors.slice(anchors.indexOf('['), anchors.indexOf(']\n\n') + 1))
+      rechecked.push(...findings.map(finding => finding.targetId))
+      return JSON.stringify({ summary: '复验已核对。', items: findings.map(({ findingId, targetId }) => ({ findingId, targetId,
+        resolved: true, evidenceQuote: '又核对了一遍潮位表', reason: '已对照合并后的正文。' })) })
+    })
+    await chapterView.open(page, 3)
+    await chapterView.review(page)
+    await idle(page)
+    await chapterView.reviseButton(page).click()
+    await chapterView.merge(page).waitFor({ state: 'visible', timeout: 60_000 })
+    await idle(page)
+    await chapterView.merge(page).getByRole('button', { name: '全部用修稿' }).click()
+    await chapterView.merge(page).getByRole('button', { name: '完成合并' }).click()
+    await chapterView.hint(page).filter({ hasText: /^复验完成/ }).waitFor({ state: 'visible', timeout: 90_000 })
+    await idle(page)
+    const hint = await chapterView.hint(page).textContent()
+    await chapterView.more(page, '审稿报告')
+    const sheet = chapterView.reviewSheet(page)
+    await sheet.locator('summary').filter({ hasText: /^引自上一章 1 条$/u }).waitFor({ state: 'visible' })
+    const measured = { hint, rechecked, stats: (await sheet.getByLabel('审稿统计').innerText()).split(/\s+/u) }
+    await shoot('i1351-rechecked')
+    assert.deepEqual(rechecked, ['ch3:keyEvents:3'], JSON.stringify(measured))
+    return measured
   } },
 }
