@@ -33,7 +33,7 @@ import {
   type CharacterStateFieldProvenance,
 } from '../../src/shared/character-roster'
 import { decideDerivedPatch, type CharacterFieldSnapshot, type DerivedSourceOrder } from '../../src/shared/character-identity'
-import { opensWithAlive, isDeathState } from '../../src/shared/character-death-state'
+import { isDeathState } from '../../src/shared/character-death-state'
 import { derivedRelationRuns, latestNodesBefore, type CharacterRelationNode, type ContinuityNode, type DerivedRelationRun } from '../../src/shared/character-continuity'
 import { parseFinalizedCharacterStateResponse } from '../../src/shared/finalized-continuity'
 import { hasCharacterIdentitySchema } from './character-repository'
@@ -698,7 +698,7 @@ export class SummaryRepository {
           const repeatsAuthor = authorFilled && actual.provenance.kind !== 'derived' && value === actual.value
           const blanksAuthor = (authorFilled || authorBefore || guardedDeath) && !value.trim()
           if (repeatsAuthor || blanksAuthor) { receipt.unchanged++; continue }
-          const hidesDeath = guardedDeath && !isDeathState(value, captured.displayNameSnapshot) && !opensWithAlive(value, captured.displayNameSnapshot)
+          const hidesDeath = guardedDeath && !isDeathState(value, captured.displayNameSnapshot)
           if (decision === 'proposal-required' || hidesDeath) {
             receipt.candidates.push({ candidateKey: characterStateCandidateKey(context.source, update.characterId, field, value), source: structuredClone(context.source),
               expectedFieldRevision: actual.revision, expectedFieldValueHash: actual.valueHash,

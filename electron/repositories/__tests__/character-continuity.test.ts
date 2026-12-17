@@ -636,7 +636,7 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     expect(f.now().states.map(node => node.value)).toEqual(['作者地点'])
   })
 
-  it.each(['李四重伤，被救活', '由李四照看，终于复活', '李四守在床边；后来苏醒了'])('作者写明已死，后一章首句没写本人活了（%s）：只给建议', value => {
+  it.each(['李四重伤，被救活', '由李四照看，终于复活', '复活后才能离开冰棺', '醒来后才发现是梦', '死而复生，伤势未愈', '林岚复活', '林岚醒来后不久断气'])('作者写明已死，后一章写「%s」：只给建议', value => {
     const f = fixture()
     finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '死亡' }))
     finalize(f, 2); finalize(f, 3)
@@ -706,15 +706,6 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     expect(f.now().states.map(node => node.value)).toEqual(['南港'])
   })
 
-  it('作者设「已死」，写明复活的那一章重新定稿后又看不出死活：仍是已死', () => {
-    const f = fixture()
-    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '已死' }))
-    finalize(f, 2); finalize(f, 3); f.derive(3, { physicalState: '已复活' })
-    finalize(f, 3, 13, 2)
-    expect(f.derive(13, { physicalState: '左肩有伤' })).toMatchObject({ applied: 0, candidates: [{ value: '左肩有伤' }] })
-    expect(f.now(4).states.map(node => node.value)).toEqual(['已死'])
-  })
-
   it('自动整理出来的栏遇到空值，行为不变', () => {
     const f = fixture()
     finalize(f, 1); f.derive(1, { keyItems: '断剑' })
@@ -774,33 +765,27 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     f.assertFoldMatchesCurrent()
   })
 
-  it('作者设「已死」：后一章看不出死活的值走建议，写明复活才直接生效', () => {
+  it('作者设「已死」：后一章写了别的都走建议，采用复活后下一章恢复自动更新', () => {
     const f = fixture()
     finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '已死' }))
     finalize(f, 2); finalize(f, 3)
     expect(f.derive(3, { physicalState: '左肩有伤' })).toMatchObject({ applied: 0, candidates: [{ value: '左肩有伤' }] })
     expect(f.now(4).states.map(node => node.value)).toEqual(['已死'])
     finalize(f, 4)
-    expect(f.derive(4, { physicalState: '已复活，左肩有伤' })).toMatchObject({ applied: 1 })
+    expect(f.derive(4, { physicalState: '已复活，左肩有伤' })).toMatchObject({ applied: 0, candidates: [{ value: '已复活，左肩有伤' }] })
+    f.accept(4)
+    expect(f.column(f.lin, 'physicalState')).toBe('已复活，左肩有伤')
+    finalize(f, 5)
+    expect(f.derive(5, { physicalState: '左肩结痂' })).toMatchObject({ applied: 1, candidates: [] })
     f.assertFoldMatchesCurrent()
   })
 
-  it.each([['林岚复活', 1], ['林岚复活，左肩有伤', 1], ['周研复活', 0], ['林岚醒来后不久断气', 0]])('作者设「已死」，后一章写「%s」：只认本人活过来', (value, applied) => {
-    const f = fixture()
-    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '林岚已死' }))
-    finalize(f, 2); finalize(f, 3)
-    expect(f.derive(3, { physicalState: value })).toMatchObject({ applied })
-    expect(f.column(f.lin, 'physicalState')).toBe(applied ? value : '林岚已死')
-  })
-
-  it('作者写「林岚已死」后把人改名：后一章看不出死活的值仍走建议', () => {
+  it('作者写「林岚已死」后把人改名：后一章别的写法仍走建议', () => {
     const f = fixture()
     finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '林岚已死' }))
     f.save(entries => { entries.find(entry => entry.characterId === f.lin)!.name = '林舟' })
     finalize(f, 2); finalize(f, 3)
     expect(f.derive(3, { physicalState: '左肩有伤' })).toMatchObject({ applied: 0, candidates: [{ value: '左肩有伤' }] })
-    finalize(f, 4)
-    expect(f.derive(4, { physicalState: '林舟复活' })).toMatchObject({ applied: 1 })
   })
 
   it('作者设「已死」，后一章换个说法写死亡并自动更新：再后面的章照样不能用看不出死活的值或空值盖掉', () => {
@@ -814,7 +799,7 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     expect(f.derive(5, { physicalState: ' ' })).toMatchObject({ applied: 0, unchanged: 1, candidates: [] })
     expect(f.column(f.lin, 'physicalState')).toBe('已身亡')
     finalize(f, 6)
-    expect(f.derive(6, { physicalState: '已复活' })).toMatchObject({ applied: 1 })
+    expect(f.derive(6, { physicalState: '已复活' })).toMatchObject({ applied: 0, candidates: [{ value: '已复活' }] })
     f.assertFoldMatchesCurrent()
   })
 

@@ -9,10 +9,9 @@ function withoutOwnName(value: string, ownName: string): string {
 
 export function isDeathState(value: string, ownName = ''): boolean {
   const own = withoutOwnName(value, ownName)
-  return DEATH_CLAUSE.test(firstClause(own).trim()) && !UNCERTAIN.test(own)
+  const [first = ''] = own.split(CLAUSE_BREAK)
+  return DEATH_CLAUSE.test(first.trim()) && !UNCERTAIN.test(own)
 }
-
-const firstClause = (text: string) => text.split(CLAUSE_BREAK)[0] ?? ''
 
 const ALIVE_CLAUSE = new RegExp([
   '^(?:现|仍|还|终于|侥幸|已经?|从假死中|假死后?|被)*(?:活着|复活|复生|救活|存活|幸存|生还|苏醒|醒)(?:了?过来|来|转)?(?:了?$|后)',
@@ -25,8 +24,4 @@ export function isAliveState(value: string, ownName = ''): boolean {
   const own = withoutOwnName(value, ownName)
   if (DYING.test(own.replaceAll('假死', ''))) return false
   return own.split(CLAUSE_BREAK).some(clause => ALIVE_CLAUSE.test(clause.trim()) && !DENIED.test(clause))
-}
-
-export function opensWithAlive(value: string, ownName = ''): boolean {
-  return isAliveState(firstClause(withoutOwnName(value, ownName))) && isAliveState(value, ownName)
 }
