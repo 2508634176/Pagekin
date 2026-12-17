@@ -40,7 +40,7 @@ export function chapterPhase(status: Exclude<DraftMeta['status'], 'archived' | '
   if (mergeable.length > 0) return 'merge'
   if (status !== 'revised') return review ? 'reviewed' : 'draft'
   if (!review?.cycleStatus || review.cycleStatus === 'merge-committed') return 'revised'
-  return lastMergedAt === null || review.followUp || review.createdAt > lastMergedAt ? 'reviewed' : 'revised'
+  return lastMergedAt === null || review.createdAt > lastMergedAt || (review.followUp && review.createdAt === lastMergedAt) ? 'reviewed' : 'revised'
 }
 
 export interface ChapterRow {

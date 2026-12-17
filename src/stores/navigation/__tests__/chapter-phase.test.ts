@@ -127,6 +127,15 @@ describe('一稿走到哪一步（chapter-facts 读记录，chapterPhase 判断�
     expect((await phaseOf('revised')).phase).toBe('reviewed')
   })
 
+  it('复查之后又合并了一份修稿：按已修稿，复查不顶替后来的合并', async () => {
+    db.reviews = [
+      { id: 1, reviewIndex: 1, createdAt: '2026-10-13 20:00:01', cycle: 'merge-committed' },
+      { id: 2, reviewIndex: 2, createdAt: '2026-10-13 20:00:05', cycle: 'not-generated', followUp: true },
+    ]
+    db.revisions = [{ id: 9, status: 'merged', updatedAt: '2026-10-13 20:03:00', sourceContent: db.draft.content }]
+    expect((await phaseOf('revised')).phase).toBe('revised')
+  })
+
   it('同一稿先发的读取晚回来：不盖掉后发读取的结果', async () => {
     db.revisions = [{ id: 9, status: 'pending', updatedAt: '2026-10-13 20:00:02', sourceContent: db.draft.content }]
     let release = () => {}
