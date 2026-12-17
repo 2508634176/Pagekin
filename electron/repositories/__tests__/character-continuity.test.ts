@@ -625,6 +625,16 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     expect(f.now().states.map(node => node.value).sort()).toEqual(['作者地点', '只改这一栏'].sort())
   })
 
+  it('作者选了较早的生效章、盖过它的章又删掉：重新整理填写之前的旧章只给建议', () => {
+    const f = fixture()
+    for (const chapter of [1, 2, 3, 4]) finalize(f, chapter)
+    f.save(entries => f.setState(entries, f.lin, { location: '作者地点' }), 2)
+    finalize(f, 5); f.derive(5, { location: '南港' })
+    f.db.prepare('DELETE FROM drafts_all WHERE id=5').run()
+    expect(f.derive(3, { location: '旧章地点' })).toMatchObject({ applied: 0, candidates: [{ value: '旧章地点' }] })
+    expect(f.now().states.map(node => node.value)).toEqual(['作者地点'])
+  })
+
   it.each([['换了稿', 13], ['重试', 3]])('盖过作者的那一章重新定稿（%s）：照样更新，空值不清掉作者的值', (_label, draftId) => {
     const f = fixture()
     finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { location: '作者地点' }))
