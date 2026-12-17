@@ -161,7 +161,7 @@ function bodyStatesAtStartOf(nodes: readonly ContinuityNode[], chapter: number):
   for (const node of nodes) {
     if (node.aspect !== 'physicalState' || firstVisibleChapter(node) > chapter) continue
     if (node.provenance.kind === 'adopted' && node.effectiveChapter >= chapter) continue
-    const key = JSON.stringify([node.subjectId, node.effectiveChapter, node.provenance.kind === 'derived'])
+    const key = JSON.stringify([node.subjectId, node.effectiveChapter])
     const current = latest.get(key)
     if (!current || supersedesNode(node, current)) latest.set(key, node)
   }
