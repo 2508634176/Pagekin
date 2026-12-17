@@ -186,6 +186,14 @@ describe('本章目标审稿合同', () => {
     expect(normalizeChapterGoalReview(raw, frozen, '钟楼修好了。', 'zh-CN', 'verbatim').coverage).toBe('unknown')
   })
 
+  it('引文条目里多带了说明字段，引文照样算数', () => {
+    const frozen = freezeChapterGoals(1, '修好钟楼')
+    const raw = [{ id: frozen.items[0]!.id, status: 'completed', description: '完成。', evidence: [{ quote: '钟楼修好了', description: '' }] }]
+    expect(normalizeChapterGoalReview(raw, frozen, '钟楼修好了。', 'zh-CN')).toMatchObject({ coverage: 'complete',
+      items: [{ status: 'completed', evidence: [{ quote: '钟楼修好了', start: 0, end: 5 }] }] })
+    expect(normalizeChapterGoalReview(raw, frozen, '钟楼修好了。', 'zh-CN', 'verbatim')).toMatchObject({ coverage: 'unknown', items: [{ status: 'unknown' }] })
+  })
+
   it('证据字段坏了仍算没核对', () => {
     const frozen = freezeChapterGoals(1, '修好钟楼')
     for (const evidence of ['钟楼修好了', undefined]) {

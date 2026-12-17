@@ -207,7 +207,7 @@ export function normalizeChapterGoalReview(
       for (const value of quoted) {
         const entry = record(value)
         const located = nonempty(entry?.quote) ? locator.locate(entry.quote) : null
-        if (entry && Object.keys(entry).every(key => key === 'quote') && located) evidence.push(located)
+        if (located && (lenient || Object.keys(entry!).every(key => key === 'quote'))) evidence.push(located)
         else if (!lenient) valid = false
       }
       const mustStayUnquoted = outcome === 'unaddressed' || !chapterGoalEvidenceFits(goal.id, status, 1)
