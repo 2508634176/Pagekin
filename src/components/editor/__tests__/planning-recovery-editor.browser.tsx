@@ -125,9 +125,32 @@ async function setEnd(value: string) {
     input.dispatchEvent(new Event('input', { bubbles: true }))
   })
 }
+function restartInputs() {
+  return (invoke.mock.calls.find(([channel]) => channel === 'generation:restart')?.[2] as { authorInputs: unknown[] } | undefined)?.authorInputs
+}
 function noModel() { expect(invoke.mock.calls.some(([channel]) => channel === 'generation:execute' || channel === 'generation:begin' || channel === 'generation:restart')).toBe(false) }
 
 describe('planning recovery editors', () => {
+  it('从蓝图恢复稿继续生成：发出的请求带着作者当初填的节奏与风格指导', async () => {
+    context = fixture('blueprint')
+    context.authorInputs = [{ id: 'directory:pacing-guidance', text: '前缓后急，少用对白。' }]
+    await render('blueprint')
+    await act(async () => button('继续生成缺少的章节').click())
+    await vi.waitFor(() => expect(restartInputs()).toContainEqual({ id: 'directory:pacing-guidance', text: '前缓后急，少用对白。' }))
+  })
+  it('已经接着生成过的蓝图恢复稿再点一次：沿用那一次的节奏与风格指导，主进程才认得是同一次', async () => {
+    context = fixture('blueprint')
+    context.authorInputs = [{ id: 'directory:pacing-guidance', text: '前缓后急，少用对白。' }]
+    const nextHandle = { ...handle, rootActionId: 'root-2', runId: 'run-2' }
+    context.planningContinuation = { ...context.planningContinuation!, state: 'continued', nextHandle }
+    const next = { ...context, handle: nextHandle, authorInputs: [{ id: 'directory:pacing-guidance', text: '' }] }
+    const base = invoke.getMockImplementation()!
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) =>
+      channel === 'generation:read-context' && (args[0] as { handle: typeof handle }).handle.runId === 'run-2' ? next : base(channel, ...args))
+    await render('blueprint')
+    await act(async () => button('继续生成缺少的章节').click())
+    await vi.waitFor(() => expect(restartInputs()).toContainEqual({ id: 'directory:pacing-guidance', text: '' }))
+  })
   it('日文界面保存恢复大纲失败时写明「復元したアウトラインの保存」', async () => {
     const original = useLocaleStore.getState()
     onTestFinished(() => useLocaleStore.setState(original))
