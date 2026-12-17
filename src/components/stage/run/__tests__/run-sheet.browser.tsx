@@ -529,6 +529,7 @@ describe('运行侧页', () => {
 
       await act(async () => assign('乙'))
       expect(labels()).toEqual(['改用「模型乙」继续'])
+      expect(host!.querySelector('[role="alert"]')).toBeNull()
       expect(switches()).toEqual([])
       await click('改用「模型乙」继续')
       await act(async () => assign('丙'))
@@ -554,6 +555,17 @@ describe('运行侧页', () => {
       await click('继续此批次')
       await vi.waitFor(() => expect(host!.querySelector('[role="alert"]')?.textContent).toContain('设置 → AI 模型'))
       expect(startWorkflow).not.toHaveBeenCalled()
+    })
+
+    it('模型名很长时按钮换行，不超出卡片', async () => {
+      batches = stopped('content-blocked')
+      useLLMStore.setState({ models: [{ id: '乙', name: 'DeepSeek-V4.1-Flash-Preview-Long-Context-Edition-For-Finalization-Only', purposes: ['generation'] }] as never, stageModelIds: { finalization: '乙' } })
+      host!.style.width = '360px'
+      await render()
+      await vi.waitFor(() => expect(labels()).toHaveLength(1))
+      const switchButton = host!.querySelector<HTMLElement>('.run-recovery .run-card-buttons button')!
+      expect(switchButton.getBoundingClientRect().right).toBeLessThanOrEqual(switchButton.parentElement!.getBoundingClientRect().right)
+      expect(switchButton.scrollWidth).toBeLessThanOrEqual(switchButton.clientWidth)
     })
 
     it.each([['en-US', 'Continue with 模型乙'], ['ja-JP', '「模型乙」で続行']] as const)('按钮文字（%s）', async (interfaceLocale, label) => {

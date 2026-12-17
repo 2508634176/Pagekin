@@ -22,10 +22,7 @@ import { actionToast } from '../ui/ActionToast'
 import { toast } from '../ui/Toast'
 import type { MainGenerationRunHandle } from '../../services/generation/generation-runtime'
 import { projectRuns } from './run-output'
-import type { BatchModelCause } from '../../shared/batch-resume-plan'
 import type { GenerationBatchModelSwitch, GenerationRecoveryList } from '../../shared/generation-owner-contract'
-import { FINALIZATION_CONTENT_FILTERED } from '../../shared/finalization-step-error'
-import { finalizationStepErrorMessage } from '../../services/workflows/workflow-utils'
 import { throwIfTerminalProviderFailure } from '../../services/generation/generation-harness'
 
 function workflowWriting(projectPath: string | undefined, runs = useWorkflowStore.getState().activeRuns): boolean {
@@ -65,7 +62,6 @@ export interface RunRecovery {
   continueEditor: (entry: EditorEntry) => void
   resumeReview: (entry: ReviewEntry) => void
   resumeBatch: (entry: BatchEntry, switchTo?: GenerationBatchModelSwitch) => void
-  explainModelChange: (cause: BatchModelCause) => void
   resumeDraft: (entry: DraftEntry) => void
   abandon: (entry: RecoveryEntry) => void
 }
@@ -284,8 +280,6 @@ export function useRunRecovery(sheet: Extract<StageSheet, { kind: 'run' }>): Run
     },
     resumeReview: entry => startRecovery(current => createReviewRevisionRecoveryWorkflow(current, entry.view.handle)),
     resumeBatch: (entry, switchTo) => startRecovery(current => createBatchRecoveryWorkflow(current, entry.batchId, switchTo)),
-    explainModelChange: cause => setActionError({ session, message: finalizationStepErrorMessage(currentInterfaceLocale(),
-      cause === 'content-blocked' ? FINALIZATION_CONTENT_FILTERED : new Error('GENERATION_MODEL_REQUIRED'), useLocaleStore.getState().text) }),
     resumeDraft: entry => {
       const picked = selection[entry.key] ?? []
       startRecovery(current => createDraftRecoveryWorkflow(current, entry.view.handle, picked.length ? [...picked] : undefined))

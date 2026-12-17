@@ -162,6 +162,7 @@ const blockedThenSwitched = shape => scenario({ kind: '要点', shape }, async (
   await assign(page, 'finalization', YI.id)
   await runSheet.openFromPalette(page)
   assert.deepEqual(await buttonNames(page), [SWITCH])
+  assert.equal(await recovery(page).getByRole('alert').count(), 0)
   await shoot(`i1356-${shape}-switch`)
   assert.deepEqual(requests.take(), [])
   await press(page, SWITCH)
