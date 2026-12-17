@@ -64,7 +64,7 @@ export interface CancelCharacterProposalRequest {
 export type PendingFinalizedCharacterProposalSummary = {
   proposalBatchId: string
   revision: number
-} & ({ finalizationId: string; importOperationId?: never; blueprintChapters?: never }
+} & ({ finalizationId: string; chapterNumber: number; characterNames: string[]; importOperationId?: never; blueprintChapters?: never }
   | { importOperationId: string; importPurpose?: ImportPurpose; itemCount: number; finalizationId?: never; blueprintChapters?: never }
   | { blueprintChapters: { from: number; to: number }; itemCount: number; finalizationId?: never; importOperationId?: never })
 export interface CharacterIdentitySnapshot {

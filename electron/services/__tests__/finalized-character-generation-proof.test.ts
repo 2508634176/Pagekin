@@ -151,7 +151,7 @@ describe('finalized proposal immutable evidence and live write authority', () =>
 
     const reopened = new CharacterProposalService(f.db, 'project', source => source.kind === 'import' ? otherProof : f.prove(source, false))
     expect(reopened.listPendingFinalized()).toEqual([{ proposalBatchId: batch.proposalBatchId, revision: batch.revision,
-      finalizationId: f.prepared.context.source.finalizationId }])
+      finalizationId: f.prepared.context.source.finalizationId, chapterNumber: 1, characterNames: ['林岚'] }])
     expect(reopened.readPendingFinalized(batch.proposalBatchId)).toEqual(batch)
   })
 
