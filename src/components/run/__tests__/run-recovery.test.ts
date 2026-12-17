@@ -278,9 +278,11 @@ describe('审稿候选的片段', () => {
     expect(review(changed, output(reply)).artifacts[0].display.split('\n').slice(1)).toEqual(['问题 · 设定：钟声改了时间却没交代。', '建议 · 节奏：铺垫偏长。'])
   })
 
-  it('还没重建过、首次请求已用满两次：按钮同样不可点，说次数用完', () => {
-    const exhausted = review({ ...FOLLOW_UP, attemptedPurposes: ['review-chapter', 'review-chapter'] }, output('{"summary": 没写完'))
-    expect(exhausted).toMatchObject({ canAct: false, notes: ['当前任务的审稿请求次数已用尽。原稿保留，可从原稿发起新的审稿任务。'] })
+  it('还没重建过、首次请求已用满两次又没拿到结果：按钮不可点，说次数用完；拿到了不能用的结果，下一次是重建，仍可点', () => {
+    const twice = { ...FOLLOW_UP, attemptedPurposes: ['review-chapter', 'review-chapter'] }
+    expect(review(twice, output('{"summary": 没写完'))).toMatchObject({ canAct: false, notes: ['当前任务的审稿请求次数已用尽。原稿保留，可从原稿发起新的审稿任务。'] })
+    const unusable = { ...twice, latestArtifact: { artifactId: '报告', text: '{"summary": 没写完' }, latestArtifactFinishReason: 'stop' }
+    expect(review(unusable, output('{"summary": 没写完'))).toMatchObject({ canAct: true })
   })
 
   it('复查没拿到能用的结果：退回说明，按钮写重新复查', () => {

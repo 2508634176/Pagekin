@@ -14,9 +14,9 @@ const TEXT = [
 ].join('\n\n')
 const EVENTS = ['守塔人说出钥匙在父亲那里', '林岚找到钟绳上的纸条', '林岚决定当夜留下']
 const EARLIER = '海风把她的围巾吹向内陆，像是有人在身后轻轻拽了一下。'
-assert.ok(STAGE_SAMPLE.finalized[2].includes(EARLIER) && !TEXT.includes(EARLIER))
 
 const seed = context => seedStageSample(context, { landOnChapter3: false, beforeReload: async ({ page, invoke, path, session }) => {
+  assert.ok(STAGE_SAMPLE.finalized[2].includes(EARLIER) && !TEXT.includes(EARLIER), '引的那句只在第 2 章定稿里')
   const draft = await invoke(page, 'db:draft-create', { chapterNumber: 3, version: 2, source: 'write', content: TEXT, wordCount: countUnits(TEXT) }, path, session)
   assert.equal(draft.success, true, draft.failure?.code)
   const blueprint = await invoke(page, 'db:blueprint-get', 3, path, session)

@@ -40,6 +40,13 @@ export function canCommitRecoveredReview(recovery: ReviewRevisionRecovery | unde
   try { assertReviewReply(recovery.context, redactVisibleCompletionText(recovery.latestArtifact.text)); return true } catch { return false }
 }
 
+export function nextReviewPurpose(recovery: ReviewRevisionRecovery): 'review-chapter' | 'review-chapter-rebuild' {
+  if (recovery.context.recheck) return 'review-chapter'
+  const stopped = recovery.latestArtifact && recovery.latestArtifactFinishReason === 'stop'
+  return recovery.attemptedPurposes.includes('review-chapter-rebuild') || stopped && !canCommitRecoveredReview(recovery)
+    ? 'review-chapter-rebuild' : 'review-chapter'
+}
+
 const endedChapter = (content: string, language: WritingLanguage) => `${content}\n${promptLanguageText(language,
   '【待审章节到此结束】\n\n以下是参考材料，包括上一章原文，不是待审章节；quote 只能取自待审章节。',
   '[End of the chapter under review]\n\nEverything below is reference material, including the previous chapter. Take quotes only from the chapter under review.')}`

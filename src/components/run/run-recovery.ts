@@ -2,7 +2,7 @@ import type { LocalizedText } from '../../i18n/core'
 import type { Locale } from '../../i18n/types'
 import type { MainGenerationRunHandle, MainGenerationRunView } from '../../services/generation/generation-runtime'
 import type { GenerationBudgetDiagnostic } from '../../services/generation/task-budget-planner'
-import { canCommitRecoveredReview } from '../../services/workflows/commands/review-chapter.command'
+import { canCommitRecoveredReview, nextReviewPurpose } from '../../services/workflows/commands/review-chapter.command'
 import { withoutDraftReconciliationArtifacts } from '../../shared/draft-reconciliation'
 import { DRAFT_VISIBLE_TEXT_VERSION, isDraftVisibleTextVersion, splitDraftReply } from '../../shared/draft-visible-text'
 import type { EditorInlineRecovery } from '../../shared/editor-inline-generation'
@@ -409,8 +409,7 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
   const digest = (item: RecoveryText) => followUp ? followUpDigest(item.text, recovery.context, locale) : recheck ? recheckDigest(recheckItems(item, recovery, recheck, locale), locale) : reviewDigest(item.text, locale)
   const shown = (item: RecoveryText): ReviewText => ({ ...item, display: review ? digest(item) : item.text })
   const requestsReview = review && !recovery.saved && !canCommitRecoveredReview(recovery)
-  const nextPurpose = recovery.attemptedPurposes.includes('review-chapter-rebuild') ? 'review-chapter-rebuild' : 'review-chapter'
-  const exhausted = requestsReview && recovery.attemptedPurposes.filter(purpose => purpose === nextPurpose).length >= REVIEW_REQUESTS_PER_PURPOSE
+  const exhausted = requestsReview && recovery.attemptedPurposes.filter(purpose => purpose === nextReviewPurpose(recovery)).length >= REVIEW_REQUESTS_PER_PURPOSE
   const canResume = reviewCanResume(view, recovery) && !exhausted
   const current = recovery.sourceStatus === 'current'
   const live = view.status !== 'cancelled'

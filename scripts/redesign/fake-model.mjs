@@ -95,7 +95,31 @@ function directoryReply(prompt, newcomerChapter) {
     suspenseHook: '雾钟又在深夜响起' })) }) }
 }
 
-function responseFor(prompt, { extraction, plotTree, review, characterState, importInference, directoryBlueprints }) {
+export function followUpAsked(prompt) {
+  const zh = prompt.split('【上一轮意见】\n')[1], en = prompt.split('[Previous notes]\n')[1]
+  const notes = (zh ?? en)?.split(zh ? '\n\n【本轮改动】' : '\n\n[Changes]')[0]
+  const now = [...prompt.matchAll(zh ? /^现在：(.*)$/gmu : /^Now: (.*)$/gmu)].map(match => match[1])
+  return notes ? { notes: JSON.parse(notes), now } : null
+}
+
+export const lastSentence = paragraph => paragraph.match(/[^。！？!?]+[。！？!?]?$/u)?.[0] ?? paragraph
+
+function followUpReply(prompt, followUp) {
+  const asked = followUpAsked(prompt)
+  if (!asked) return null
+  const custom = followUp?.(prompt, asked)
+  if (custom !== null && custom !== undefined && typeof custom !== 'string') throw new Error('replyFollowUp 的函数只能返回文本或空值')
+  if (custom) return { kind: 'follow-up', content: custom }
+  const quote = lastSentence(asked.now.find(text => text && text !== '（已删除）' && text !== '(deleted)') ?? '')
+  return { kind: 'follow-up', content: JSON.stringify({
+    previous: asked.notes.map(note => ({ id: note.id, status: 'fixed', quote, removed: false, description: '改后的句子交代清楚了。' })),
+    checks: asked.now.map((_, index) => ({ change: index + 1, facts: '改了措辞', against: '前后文', ok: true })),
+    items: [], summary: '已核对。' }) }
+}
+
+function responseFor(prompt, { extraction, plotTree, review, followUp, characterState, importInference, directoryBlueprints }) {
+  const followed = followUpReply(prompt, followUp)
+  if (followed) return followed
   const imported = importInference ? importReply(prompt) : null
   if (imported) return imported
   const directory = directoryBlueprints ? directoryReply(prompt, directoryBlueprints) : null
@@ -142,6 +166,7 @@ export async function startFakeModel(diagnostics) {
   let plotTree = false
   let failedProse = false
   let review = null
+  let followUp = null
   let cutAtLength = null
   let characterState = null
   let keylessEmbeddings = false
@@ -172,6 +197,7 @@ export async function startFakeModel(diagnostics) {
   const replyPlotTree = () => { plotTree = true }
   const failProse = (failed = true) => { failedProse = failed }
   const replyReview = content => { review = content }
+  const replyFollowUp = build => { followUp = build }
   const stopAtLength = predicate => { cutAtLength = predicate }
   const replyCharacterState = build => { characterState = build }
   const acceptKeylessEmbeddings = (accepted = true) => { keylessEmbeddings = accepted }
@@ -277,7 +303,7 @@ export async function startFakeModel(diagnostics) {
       return
     }
     const prompt = (body.messages ?? []).map(message => typeof message.content === 'string' ? message.content : JSON.stringify(message.content)).join('\n')
-    const reply = responseFor(prompt, { extraction, plotTree, review, characterState, importInference, directoryBlueprints })
+    const reply = responseFor(prompt, { extraction, plotTree, review, followUp, characterState, importInference, directoryBlueprints })
     const { kind } = reply
     const content = kind === 'character-state' && brokenCharacterState ? '角色状态暂时无法整理。' : reply.content
     chats.push({ kind, model: body.model, messages: body.messages, maxTokens: body.max_tokens ?? body.max_completion_tokens })
@@ -310,6 +336,6 @@ export async function startFakeModel(diagnostics) {
   })
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
   server.unref()
-  return { port: server.address().port, setScenarioRequestHandler, requests, chats, gate, streamProse, streamLog, replyCharacterCards, breakCharacterState, dropCharacterState, replyPlotTree, failProse, replyReview, stopAtLength, replyCharacterState, acceptKeylessEmbeddings, failRerank, replyImport, replyDirectoryBlueprints, rejectContextLength, embeddingAuthorizations,
+  return { port: server.address().port, setScenarioRequestHandler, requests, chats, gate, streamProse, streamLog, replyCharacterCards, breakCharacterState, dropCharacterState, replyPlotTree, failProse, replyReview, replyFollowUp, stopAtLength, replyCharacterState, acceptKeylessEmbeddings, failRerank, replyImport, replyDirectoryBlueprints, rejectContextLength, embeddingAuthorizations,
     close: () => new Promise(resolve => { server.closeAllConnections(); server.close(() => resolve()) }) }
 }
