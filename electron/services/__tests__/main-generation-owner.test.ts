@@ -3632,6 +3632,21 @@ describe('main draft persistence and batch lineage', () => {
       const { f, slot, parentRootActionId, failed } = await stoppedAtNotes()
       expect(f.owner.beginFinalizationGeneration({ slot, modelId: 'model-b', parentRootActionId, retryRunId: failed.runId }).modelId).toBe('model')
     })
+    it.each([
+      ['批次续写用批次记的模型', true, 'model'],
+      ['章节页重试用作者现在指定的模型', false, 'model-b'],
+    ])('要点已生成没写入、提示词变了，都在原来的根下另起一次：%s', async (_name, fromBatch, modelId) => {
+      const { f, slot, parentRootActionId, failed, retry } = await stoppedAtNotes()
+      const { runId } = (await retry(f.owner, failed.runId)).handle
+      const binding = JSON.parse(f.db.prepare('SELECT binding_json FROM generation_runs WHERE run_id=?').pluck().get(runId) as string)
+      binding.sourceManifest.finalizationGenerationTask.messages[1].content = '旧版提示词'
+      binding.sourceManifest.finalizationGenerationTaskHash = textHash(JSON.stringify(binding.sourceManifest.finalizationGenerationTask))
+      f.db.prepare('UPDATE generation_runs SET binding_json=? WHERE run_id=?').run(JSON.stringify(binding), runId)
+      const next = f.owner.beginFinalizationGeneration({ slot, modelId: 'model-b', retryRunId: runId, ...(fromBatch ? { parentRootActionId } : {}) })
+      expect(next.view.handle.runId).not.toBe(runId)
+      expect(next.view.handle.rootActionId).toBe(parentRootActionId)
+      expect(next.modelId).toBe(modelId)
+    })
     it('换了模型但作者没重试：原样返回旧运行，不发请求', async () => {
       const { f, batchId, slot, parentRootActionId, failed } = await stoppedAtNotes()
       f.owner.switchBatchModel({ batchId, stage: 'finalization', modelId: 'model-b' })

@@ -9,6 +9,7 @@ import type { BlueprintForPreflight, ConsistencyFinding } from './consistency-pr
 import type { FinalizedContinuityProjection, FinalizedSourceIdentity } from './finalized-continuity'
 import type { HumanConfirmedReviewSnapshot } from './human-confirmed-review'
 import type { ReviewCycleRecheckContext } from './review-cycle'
+import type { ReviewFollowUp } from './review-follow-up'
 import type { GenerationKnowledgeSnapshotV2 } from './generation-knowledge'
 import type { KnowledgeUse } from './knowledge-use'
 import { renderHumanConfirmedReviewBrief } from './human-confirmed-review'
@@ -23,6 +24,7 @@ export interface PrepareReviewRevisionRequest {
   confirmedReviewContent?: string
   reviewCycleId?: string
   expectedMergedHash?: string
+  followUpCycleId?: string
   authorInputs: GenerationAuthorInput[]
   uiLocale: Locale
 }
@@ -59,18 +61,19 @@ export interface ReviewRevisionMaterials {
   preflightFindings: ConsistencyFinding[]
   confirmation?: { reviewSourceId: number; content: string; originalReviewContentHash: string; snapshot: HumanConfirmedReviewSnapshot }
   recheck?: ReviewCycleRecheckContext
+  followUp?: ReviewFollowUp
 }
 export type ReviewRevisionContextV1 = { version: 1 } & ReviewRevisionMaterials
 export type ReviewRevisionContextV2 = { version: 2 } & Pick<ReviewRevisionMaterials, 'operation' | 'source' | 'sourceHash'
-  | 'writingLanguage' | 'uiLocale' | 'authorInputs' | 'frozenGoals' | 'preflightFindings' | 'confirmation' | 'recheck'>
+  | 'writingLanguage' | 'uiLocale' | 'authorInputs' | 'frozenGoals' | 'preflightFindings' | 'confirmation' | 'recheck' | 'followUp'>
   & { wordsPerChapter: number; inputHash: string }
 export type ReviewRevisionContext = ReviewRevisionContextV1 | ReviewRevisionContextV2
 export const reviewWordsPerChapter = (context: ReviewRevisionContext): number =>
   context.version === 1 ? context.config.wordsPerChapter : context.wordsPerChapter
 export function reviewRevisionContextV2(materials: ReviewRevisionMaterials, inputHash: string): ReviewRevisionContextV2 {
-  const { operation, source, sourceHash, writingLanguage, uiLocale, authorInputs, frozenGoals, preflightFindings, confirmation, recheck } = materials
+  const { operation, source, sourceHash, writingLanguage, uiLocale, authorInputs, frozenGoals, preflightFindings, confirmation, recheck, followUp } = materials
   return { version: 2, operation, source, sourceHash, writingLanguage, uiLocale, authorInputs, frozenGoals, preflightFindings,
-    wordsPerChapter: materials.config.wordsPerChapter, ...(confirmation ? { confirmation } : {}), ...(recheck ? { recheck } : {}), inputHash }
+    wordsPerChapter: materials.config.wordsPerChapter, ...(confirmation ? { confirmation } : {}), ...(recheck ? { recheck } : {}), ...(followUp ? { followUp } : {}), inputHash }
 }
 
 export function reviewRevisionAiBrief(context: Pick<ReviewRevisionMaterials, 'confirmation' | 'writingLanguage'>): string {

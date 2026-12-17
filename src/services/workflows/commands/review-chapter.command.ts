@@ -2,13 +2,15 @@ import { redactVisibleCompletionText, type BoundedCompletion } from '../bounded-
 import { reviewTransportNote } from '../../generation/prompt-budget-failure'
 import { reviewTimeContinuity } from '../../../shared/chapter-time-continuity'
 import type { CommandExecuteParams, WorkflowGenerationRuntimeDependencies } from './base-command'
-import type { PreparedReviewRevisionContext, ReviewRevisionRecovery } from '../../../shared/review-revision-generation'
+import type { PreparedReviewRevisionContext, ReviewRevisionMaterials, ReviewRevisionRecovery } from '../../../shared/review-revision-generation'
 import { ReviewRevisionCommand, type ReviewRevisionCommandSource } from './review-revision-command'
 import { parseReviewGenerationResult } from '../../../shared/review-generation-report'
+import { followUpContract, followUpPrompt, parseFollowUpResult } from '../../../shared/review-follow-up'
 import { recheckResolvedAvoidMayOmitQuote } from '../../../shared/review-cycle'
 import { buildChapterGoalReviewPrompt } from '../../../shared/chapter-goal-review'
 import { resolvePromptTemplate } from '../../prompt-templates'
 import { ReviewPromptBuilder } from '../../prompts/prompt-builder'
+import type { WritingLanguage } from '../../../shared/writing-language'
 import { promptLanguageText } from '../../prompt-language'
 import {
   ChapterMaterialCapacityError,
@@ -24,20 +26,28 @@ export interface ReviewChapterParams extends ReviewRevisionCommandSource {
   reviewFocus?: string
   reviewCycleId?: string
   expectedMergedHash?: string
+  followUpCycleId?: string
 }
 
 export { reviewHistoryMaterials } from './review-revision-materials'
 
+const assertReviewReply = (context: Pick<ReviewRevisionMaterials, 'followUp'>, text: string) =>
+  context.followUp ? parseFollowUpResult(text, context.followUp) : parseReviewGenerationResult(text)
+
 export function canCommitRecoveredReview(recovery: ReviewRevisionRecovery | undefined): boolean {
   if (!recovery?.latestArtifact || recovery.latestArtifactFinishReason !== 'stop') return false
   if (recovery.context.recheck) return true
-  try { parseReviewGenerationResult(redactVisibleCompletionText(recovery.latestArtifact.text)); return true } catch { return false }
+  try { assertReviewReply(recovery.context, redactVisibleCompletionText(recovery.latestArtifact.text)); return true } catch { return false }
 }
+
+const endedChapter = (content: string, language: WritingLanguage) => `${content}\n${promptLanguageText(language,
+  '【待审章节到此结束】\n\n以下是参考材料，包括上一章原文，不是待审章节；quote 只能取自待审章节。',
+  '[End of the chapter under review]\n\nEverything below is reference material, including the previous chapter. Take quotes only from the chapter under review.')}`
 
 export class ReviewChapterCommand extends ReviewRevisionCommand {
   constructor(params: ReviewChapterParams, dependencies?: WorkflowGenerationRuntimeDependencies) {
     super('review-chapter', params, params.reviewFocus ? [{ id: 'review-focus', text: params.reviewFocus }] : [], {
-      reviewCycleId: params.reviewCycleId, expectedMergedHash: params.expectedMergedHash,
+      reviewCycleId: params.reviewCycleId, expectedMergedHash: params.expectedMergedHash, followUpCycleId: params.followUpCycleId,
     }, dependencies)
   }
 
@@ -58,7 +68,7 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
     if (!template) throw authorError(params.context.interfaceLocale, { note: note('未找到审稿模板', 'The review prompt template was not found.', 'レビュー用のテンプレートが見つかりません。') })
     const render = (admitted: ReviewRevisionMaterialAdmission['admitted']) => {
       const builder = new ReviewPromptBuilder(template, language)
-        .withChapterContent(frozen.source.content)
+        .withChapterContent(frozen.followUp ? endedChapter(frozen.source.content, language) : frozen.source.content)
         .withCharacterStates(frozen.characterStates)
         .withGlobalSummary(admitted.filter(material => material.category === 'finalized-history').map(material => material.text).join('\n\n'))
         .withWorldBuilding(frozen.worldbuilding)
@@ -78,7 +88,7 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
         promptLanguageText(language,
           '【pass 依据】pass 简述实际核对的对象、来源与对照结果即可，不必逐项展开无问题内容的历史时点；不得照抄格式示例或用无依据套话替代核对。',
           '[Pass evidence] Briefly state the actual subject, source checked and comparison result for a pass; do not expand the historical timing of each problem-free detail. Never copy the format example or substitute unsupported stock conclusions for checking.'),
-        buildChapterGoalReviewPrompt(frozen.frozenGoals, language),
+        ...frozen.followUp ? [] : [buildChapterGoalReviewPrompt(frozen.frozenGoals, language)],
       ].join('\n\n')
       const avoidExempt = Boolean(frozen.recheck && recheckResolvedAvoidMayOmitQuote(frozen.recheck.version))
       const baseReviewPrompt = frozen.recheck ? [
@@ -109,7 +119,7 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
       const lengthGuidance = promptLanguageText(language,
         '【篇幅提示】单纯超出约定字数只作非阻断提示，不属于必须修复的内容缺陷，不得仅因此要求修稿或记为 error/warning。完整性和作者事实优先；真实冗余复述、事实冲突和缺失事件仍须按原规则举证并报告。',
         '[Length guidance] Exceeding the agreed length alone is a nonblocking notice, not a mandatory content defect. Do not demand revision or mark error/warning solely for length. Completeness and author facts take priority; still provide evidence and report genuine redundancy, factual conflicts and missing events under the existing rules.')
-      const reviewPrompt = `${baseReviewPrompt}\n\n${lengthGuidance}`
+      const reviewPrompt = [baseReviewPrompt, lengthGuidance, ...frozen.followUp ? [followUpPrompt(frozen.followUp, frozen.frozenGoals, language)] : []].join('\n\n')
       return { builder, reviewPrompt }
     }
     const bare = render([])
@@ -135,7 +145,7 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
     let needsRebuild = attempts.includes('review-chapter-rebuild')
     if (this.recovery?.latestArtifact && this.recovery.latestArtifactFinishReason === 'stop') {
       raw = this.stripThinkingTags(this.recovery.latestArtifact.text)
-      try { parseReviewGenerationResult(raw) } catch (error) { parseFailure = error; raw = undefined; needsRebuild = true }
+      try { assertReviewReply(frozen, raw) } catch (error) { parseFailure = error; raw = undefined; needsRebuild = true }
     }
     const generate = async (purpose: 'review-chapter' | 'review-chapter-rebuild', prompt: string) => {
       const used = attempts.filter(item => item === purpose).length
@@ -151,7 +161,7 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
     }
     if (raw === undefined && !needsRebuild) {
       raw = await generate('review-chapter', reviewPrompt)
-      try { parseReviewGenerationResult(raw) } catch (error) { parseFailure = error; raw = undefined; needsRebuild = true }
+      try { assertReviewReply(frozen, raw) } catch (error) { parseFailure = error; raw = undefined; needsRebuild = true }
     }
     if (raw === undefined && needsRebuild) {
       const detail = parseFailure instanceof SyntaxError
@@ -162,12 +172,12 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
       const instruction = promptLanguageText(language,
         '上一轮审稿输出未通过合同校验，已被丢弃，不得引用或续接。请重新完成原始审稿任务。',
         'The previous review output failed contract validation and was discarded. Do not quote or continue it; complete the original review task again.')
-      const contract = promptLanguageText(language,
+      const contract = frozen.followUp ? followUpContract(language) : promptLanguageText(language,
         '【硬性要求】只重新输出一个完整审稿 JSON，根字段为 summary、items、goalReviews：summary 不超过 120 字符；items 为 1–10 条，每条按 category、quote、description、severity(error|warning|pass) 顺序输出，先举证说明判断依据，最后确定 severity；description 不超过 200 字符，quote 仅 pass 可省略，error/warning 必须提供且不超过 160 字符。description 必须说明当前正文的具体客观缺陷才可标为 error/warning；若结论为合理、符合要求或未发现问题，该项应为 pass 或省略。全文未发现具体问题时，保留一条 pass；确有客观问题仍须按严重程度报告 error/warning。goalReviews 按上方最初冻结清单逐项返回 id、status、description、evidence，不受 items 条数限制；只用原始待审正文核对。不得输出这些约定以外的字段、Markdown、解释或思考过程。',
         '[Hard requirement] Output one complete review JSON with root fields summary, items and goalReviews: summary within 120 characters; items 1–10 entries in category, quote, description, severity order (error|warning|pass), with evidence and explanation before severity; description within 200 characters; quote is optional only for pass and required (≤160 characters) for error/warning. Use error/warning only when description identifies a specific objective defect in the current draft. If the conclusion is reasonable, meets requirements, or no issue found, use pass or omit the item. If the whole draft has no specific issue, keep one pass item. Still report genuine objective problems as error/warning according to their severity. goalReviews must cover the original frozen checklist above with id, status, description and evidence, without the general items count limit; use only the original draft for evidence. No fields outside these contracts, Markdown, explanation, or reasoning.')
       raw = await generate('review-chapter-rebuild', [instruction,
         promptLanguageText(language, '【原始审稿任务】', '[Original review task]'), reviewPrompt, contract].join('\n\n'))
-      try { parseReviewGenerationResult(raw) } catch {
+      try { assertReviewReply(frozen, raw) } catch {
         throw authorError(params.context.interfaceLocale, { note: note('AI 两次给的审稿结果都不能用，没有保存。请重试。', 'Both AI review results were unusable, so no report was saved. Try again.', 'AI のレビュー結果が 2 回とも使えず、保存していません。もう一度お試しください。') })
       }
     }
@@ -180,7 +190,7 @@ export class ReviewChapterCommand extends ReviewRevisionCommand {
     const artifact = recovery.latestArtifact
     const handle = params.context.mainGenerationRunHandle
     if (!artifact || !handle || recovery.latestArtifactFinishReason !== 'stop') throw new Error('GENERATION_REVIEW_ARTIFACT_REQUIRED')
-    if (!prepared.context.recheck) parseReviewGenerationResult(this.stripThinkingTags(artifact.text))
+    if (!prepared.context.recheck) assertReviewReply(prepared.context, this.stripThinkingTags(artifact.text))
     return ipc.invokeWithProjectSession(requireWorkflowProjectSession(params.context), 'review-revision:commit-review', {
       contextId: prepared.contextId, handle,
       artifact: { artifactId: artifact.artifactId, revision: artifact.revision, textHash: artifact.textHash },

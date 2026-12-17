@@ -850,7 +850,7 @@ describe('workflow mutation failure boundaries', () => {
       const before = structuredClone(frozen)
       await step.executor(callbacks(), context())
       const [builder, , , prepared] = characterStates.mock.calls[0] as unknown as Parameters<NonNullable<FinalizePostProcessGeneration['characterStates']>>
-      expect(builder.build().includes('旧事件基线标记')).toBe(!['same-project', 'authorized-origin'].includes(kind))
+      expect(builder.build().includes('旧事件基线标记')).toBe(!['same-project', 'authorized-origin', 'equal-revision', 'future-revision'].includes(kind))
       expect(builder.build()).toContain('保留地点标记')
       expect(builder.build()).toContain(frozen.content)
       expect(prepared.context).toEqual(before)

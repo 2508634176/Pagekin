@@ -30,6 +30,7 @@ import type {
   BlueprintRangeCommitReceipt,
 } from '../../../electron/repositories/blueprint-repository'
 import { stripThinkingTags } from './workflow-utils'
+import { readContinuationAuthorInputs } from './planning-continuation-inputs'
 import { requireWorkflowProjectSession } from './workflow-project-session'
 import { specificWriteFailure } from '../specific-write-failure'
 import { authorError, authorErrorOr, catalogNote, caughtFailure, errorCodeOf, failureText, resultFailure, titledFallback } from '../../i18n/app-errors'
@@ -74,9 +75,7 @@ const frozenCharacterStates = (authorInputs: DirectoryGenerationProgress['author
 export async function resolveDirectoryContinuation(params: DirectoryWorkflowParams, session: ProjectSessionContext, uiLocale: Locale): Promise<DirectoryWorkflowParams & { resumeHandle?: MainGenerationRunHandle; authorConfig?: DirectoryWorkflowProjectSnapshot['novelConfig']; characterStates?: string }> {
   if (!params.continueDirectoryOperationId) {
     if (!params.restartFrom) return params
-    const source = await ipc.invokeWithProjectSession(session, 'generation:read-context', { handle: params.restartFrom })
-    const continued = source?.planningContinuation?.nextHandle
-    const { authorInputs } = (continued ? await ipc.invokeWithProjectSession(session, 'generation:read-context', { handle: continued }) : source) ?? {}
+    const authorInputs = await readContinuationAuthorInputs(session, params.restartFrom)
     return { ...params, pacingGuidance: params.pacingGuidance ?? frozenPacingGuidance(authorInputs), characterStates: frozenCharacterStates(authorInputs) }
   }
   const { progress: all } = await ipc.invokeWithProjectSession(session, 'generation:list-directory-progress')

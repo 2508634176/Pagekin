@@ -12,7 +12,8 @@ import { pluralEn } from '../../shared/plural-en'
 import { editorCanContinue, reviewCanResume } from '../../shared/recovery-actions'
 import type { RecoveryCandidate } from '../../shared/recovery-candidate'
 import { buildReviewCycleRecheckReport, recheckCommitPolicy, type ReviewCycleRecheckContext } from '../../shared/review-cycle'
-import { parseReviewGenerationResult } from '../../shared/review-generation-report'
+import { buildFrozenReviewReport } from '../../shared/review-follow-up'
+import { CURRENT_REVIEW_REPORT_VERSION, parseReviewGenerationResult } from '../../shared/review-generation-report'
 import type { ReviewRevisionRecovery } from '../../shared/review-revision-generation'
 import { workflowResourceKey, type WorkflowRun } from '../../stores/workflow-store'
 import type { NoticeTone } from '../ui/Notice'
@@ -362,6 +363,19 @@ function reviewDigest(text: string, locale: Locale): string {
   return [`${report.summary}${countLabel}`, ...points].join('\n')
 }
 
+function followUpDigest(text: string, context: ReviewRevisionRecovery['context'], locale: Locale): string {
+  const t = lang(locale)
+  try {
+    const report = buildFrozenReviewReport({ ...context, uiLocale: locale }, text, { reportVersion: CURRENT_REVIEW_REPORT_VERSION })
+    const label: Record<string, string> = { error: t('问题', 'Issue'), warning: t('建议', 'Suggestion'), unknown: t('待核实', 'Needs verification') }
+    const points = (report.items as RecheckItems).filter(item => item.severity !== 'pass' && item.verdict !== 'skipped' && (item.verdict ?? item.change ?? item.goalId) !== undefined).slice(0, 2)
+      .map(item => t(`${label[String(item.severity)]} · ${item.category}：${item.description}`, `${label[String(item.severity)]} · ${item.category}: ${item.description}`))
+    return [report.summary, ...points].join('\n')
+  } catch {
+    return t('这是复查的结构化结果，未能整理成摘要；复制可得到原文。', 'This is a structured follow-up result that could not be summarized. Copy it to get the original text.')
+  }
+}
+
 type RecheckItems = readonly Record<string, unknown>[]
 
 function recheckItems(item: RecoveryText, recovery: ReviewRevisionRecovery, recheck: ReviewCycleRecheckContext, locale: Locale): RecheckItems | null {
@@ -388,10 +402,12 @@ function recheckDigest(items: RecheckItems | null, locale: Locale): string {
 function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], locale: Locale): ReviewEntry {
   const t = lang(locale)
   const review = recovery.context.operation === 'review-chapter'
-  const recheck = recovery.context.recheck
-  const digest = (item: RecoveryText) => recheck ? recheckDigest(recheckItems(item, recovery, recheck, locale), locale) : reviewDigest(item.text, locale)
+  const { recheck, followUp } = recovery.context
+  const digest = (item: RecoveryText) => followUp ? followUpDigest(item.text, recovery.context, locale) : recheck ? recheckDigest(recheckItems(item, recovery, recheck, locale), locale) : reviewDigest(item.text, locale)
   const shown = (item: RecoveryText): ReviewText => ({ ...item, display: review ? digest(item) : item.text })
   const requestsReview = review && !recovery.saved && !canCommitRecoveredReview(recovery)
+  const exhausted = requestsReview && recovery.attemptedPurposes.filter(purpose => purpose === 'review-chapter-rebuild').length >= 2
+  const canResume = reviewCanResume(view, recovery) && !exhausted
   const current = recovery.sourceStatus === 'current'
   const live = view.status !== 'cancelled'
   const notes = [
@@ -400,10 +416,11 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
       : t('来源已变化；候选仍可复制，不能直接保存。', 'Sources changed; copy the candidate to preserve it. Direct saving is unavailable.')),
     current && !recovery.saved && !recovery.canResume && !review
       && t('候选未通过保存校验；可复制保留，请从原稿重新发起任务。', 'The candidate failed save validation. Copy it if needed, then start a new action from the source draft.'),
-    current && live && !recovery.saved && !recovery.canResume && review
+    current && live && !recovery.saved && (!recovery.canResume || exhausted) && review
       && t('当前任务的审稿请求次数已用尽。原稿保留，可从原稿发起新的审稿任务。', 'This task has used all review attempts. The source draft is preserved. Start a new review task from the source draft.'),
-    requestsReview && reviewCanResume(view, recovery)
-      && t('尚无完整审稿报告。重新审稿会重新调用模型；原稿保留。', 'No complete review report is available. Reviewing again sends a new model request; the source draft is preserved.'),
+    requestsReview && canResume
+      && (followUp ? t('尚无完整复查结果。重新复查会重新调用模型；原稿保留。', 'No complete follow-up result is available. Trying again sends a new model request; the source draft is preserved.')
+        : t('尚无完整审稿报告。重新审稿会重新调用模型；原稿保留。', 'No complete review report is available. Reviewing again sends a new model request; the source draft is preserved.')),
   ].filter((note): note is string => Boolean(note))
   const composed = reviewCanResume(view, recovery) ? recovery.composition?.artifactIds : undefined
   const artifacts = (view.candidates ?? view.artifacts).filter(hasText).map(artifact => shown({ id: artifact.artifactId,
@@ -413,15 +430,15 @@ function reviewEntry({ view, recovery }: RecoverySources['reviews'][number], loc
     kind: 'review',
     key: view.handle.runId,
     chapterNumber: recovery.context.source.chapterNumber,
-    title: t(`第${recovery.context.source.chapterNumber}章${review ? '审稿' : '修稿'}候选`,
-      `Chapter ${recovery.context.source.chapterNumber} ${review ? 'review' : 'revision'} candidate`),
+    title: t(`第${recovery.context.source.chapterNumber}章${followUp ? '复查' : review ? '审稿' : '修稿'}候选`,
+      `Chapter ${recovery.context.source.chapterNumber} ${followUp ? 'follow-up' : review ? 'review' : 'revision'} candidate`),
     ...usageOf(view, locale),
     notes,
     artifacts,
     tails,
     actionLabel: recovery.saved ? t('打开已保存结果', 'Open saved result')
-      : requestsReview ? t('重新审稿', 'Review again') : t('恢复此审修任务', 'Recover this review or revision'),
-    canAct: Boolean(recovery.saved) || reviewCanResume(view, recovery),
+      : requestsReview ? followUp ? t('重新复查', 'Check again') : t('重新审稿', 'Review again') : t('恢复此审修任务', 'Recover this review or revision'),
+    canAct: Boolean(recovery.saved) || canResume,
     saved: Boolean(recovery.saved),
     labels: { copy: t('复制', 'Copy'), copyTail: t('复制未保存文字', 'Copy unsaved text') },
     view,

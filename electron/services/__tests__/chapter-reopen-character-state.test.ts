@@ -163,4 +163,21 @@ describe('替换中间一章后的派生角色状态（维护者问题 12）', (
     derive(replacement, { location: '西城客栈' }, '住进西城客栈')
     expect(characterPrompt(replacement)).not.toContain('【本章替换了旧定稿')
   })
+
+  it.each([
+    { recorded: '第 1 稿', rederived: false },
+    { recorded: '第 2 稿', rederived: true },
+  ])('这一章彻底删除后重写，原来记的是$recorded：旧近况不进提示，旧字段要求重新给出', ({ rederived }) => {
+    const { three, replacement } = replaceMiddleChapter()
+    getProjectDb()!.prepare('DELETE FROM drafts_all WHERE id=?').run(three)
+    if (rederived) derive(replacement, { location: '西城客栈', recentEvents: '旧稿里的近况' }, '住进西城客栈')
+    getProjectDb()!.prepare('DELETE FROM drafts_all WHERE chapter_number=2').run()
+    const rewritten = finalizeNew(2, '第二章：林岚留在北塔过夜。')
+
+    const prompt = characterPrompt(rewritten)
+    const restatement = prompt.slice(prompt.indexOf('【本章替换了旧定稿'))
+    expect(restatement).toContain(`林岚（characterId：${CHARACTER_ID}）：location`)
+    expect(prompt).not.toContain('旧稿里的近况')
+    expect(derive(rewritten, { location: '北塔' }, '林岚留在北塔过夜')).toMatchObject({ applied: 1 })
+  })
 })

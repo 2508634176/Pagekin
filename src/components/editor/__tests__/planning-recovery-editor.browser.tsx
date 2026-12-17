@@ -151,6 +151,30 @@ describe('planning recovery editors', () => {
     await act(async () => button('继续生成缺少的章节').click())
     await vi.waitFor(() => expect(restartInputs()).toContainEqual({ id: 'directory:pacing-guidance', text: '' }))
   })
+  it('从大纲恢复稿继续生成：发出的请求带着作者当初填的步骤指导', async () => {
+    context = fixture('outline')
+    context.authorInputs = [{ id: 'architecture:step-guidance:synopsis', text: '每章只写一个场景。' }]
+    await render('outline')
+    await act(async () => button('继续生成缺少的章节').click())
+    await vi.waitFor(() => expect(restartInputs()).toContainEqual({ id: 'architecture:step-guidance:synopsis', text: '每章只写一个场景。' }))
+  })
+  it.each([
+    ['填了另一段', [{ id: 'architecture:step-guidance:synopsis', text: '章末落在钟声上。' }]],
+    ['没有带指导', []],
+  ])('已经接着生成过的大纲恢复稿再点一次：那一次%s，就照那一次的，主进程才认得是同一次', async (_label, continuedInputs) => {
+    context = fixture('outline')
+    context.authorInputs = [{ id: 'architecture:step-guidance:synopsis', text: '每章只写一个场景。' }]
+    const nextHandle = { ...handle, rootActionId: 'root-2', runId: 'run-2' }
+    context.planningContinuation = { ...context.planningContinuation!, state: 'continued', nextHandle }
+    const next = { ...context, handle: nextHandle, authorInputs: continuedInputs }
+    const base = invoke.getMockImplementation() as (channel: string, ...args: unknown[]) => unknown
+    invoke.mockImplementation(async (channel: string, ...args: unknown[]) =>
+      channel === 'generation:read-context' && (args[0] as { handle: typeof handle }).handle.runId === 'run-2' ? next : base(channel, ...args))
+    await render('outline')
+    await act(async () => button('继续生成缺少的章节').click())
+    await vi.waitFor(() => expect(restartInputs()).toBeDefined())
+    expect((restartInputs() as { id: string }[]).filter(input => input.id.startsWith('architecture:step-guidance:'))).toEqual(continuedInputs)
+  })
   it('日文界面保存恢复大纲失败时写明「復元したアウトラインの保存」', async () => {
     const original = useLocaleStore.getState()
     onTestFinished(() => useLocaleStore.setState(original))

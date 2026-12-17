@@ -194,6 +194,7 @@ export const jaJP = {
   'error.generationDraftNotCurrent': '保存されていません。この稿は定稿済みか、新しい稿があります。現在の稿を開いてください。',
   'error.generationReviewLineageUnproven': 'このレビューは改稿に使えません。もう一度レビューしてください。',
   'error.generationReviewRestoredHistory': 'このレビューはバックアップの復元前のものです。改稿の前にもう一度レビューしてください。',
+  'error.generationReviewFollowUpUnchanged': 'マージで本文は変わっていないため、再確認していません。',
   'error.generationReviewSourceDeleted': 'この章はゴミ箱にあります。復元するとこの記録を確認できます。',
   'error.generationDraftDependencyStale': '本文は保存されていません。前の内容が変わりました。先に前の章を定稿するか、書き直してください。',
   'error.generationDraftDependencyInvalid': '本文は保存されていません。前の章の記録に問題があります。この章を書き直し、直らなければご報告ください。',

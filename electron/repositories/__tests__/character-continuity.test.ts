@@ -544,6 +544,109 @@ describe('角色时间线的读取', () => {
   })
 })
 
+describe('一章彻底删除后重写', () => {
+  const finalize = (f: ReturnType<typeof fixture>, draftId: number, chapter: number, version = 1) => {
+    f.finalize(draftId, chapter, `${prose}第${draftId}稿。`, version)
+    f.saveNotes(draftId, chapter)
+  }
+  const purge = (f: ReturnType<typeof fixture>, chapter: number) => f.db.prepare('DELETE FROM drafts_all WHERE chapter_number=?').run(chapter)
+  const threeVersions = (f: ReturnType<typeof fixture>, state: Record<string, string>) => {
+    for (const version of [1, 2, 3]) { finalize(f, 30 + version, 3, version); f.derive(30 + version, state) }
+  }
+
+  it('稿号从 1 重新算起，定稿照常更新角色状态', () => {
+    const f = fixture()
+    threeVersions(f, { location: '北塔' })
+    purge(f, 3); finalize(f, 40, 3)
+    expect(f.derive(40, { location: '南港' })).toMatchObject({ applied: 1, candidates: [] })
+    expect(f.column(f.lin, 'location')).toBe('南港')
+    f.assertFoldMatchesCurrent()
+  })
+
+  it('作者后填的值不被重写稿盖掉，只给建议', () => {
+    const f = fixture()
+    threeVersions(f, { location: '北塔' })
+    f.save(entries => f.setState(entries, f.lin, { location: '作者地点' }))
+    purge(f, 3); finalize(f, 40, 3)
+    expect(f.derive(40, { location: '南港' })).toMatchObject({ applied: 0, candidates: [{ value: '南港' }] })
+    expect(f.column(f.lin, 'location')).toBe('作者地点')
+  })
+
+  it('作者写明已死，重写稿写成受伤只给建议', () => {
+    const f = fixture()
+    finalize(f, 1, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '已死' }))
+    finalize(f, 2, 2); threeVersions(f, { physicalState: '已身亡' })
+    purge(f, 3); finalize(f, 40, 3)
+    expect(f.derive(40, { physicalState: '左肩有伤' })).toMatchObject({ applied: 0, candidates: [{ value: '左肩有伤' }] })
+    expect(f.now().states.map(node => node.value)).toEqual(['已死'])
+  })
+
+  it('新稿已经定稿时，旧稿的整理结果写不进来', () => {
+    const f = fixture()
+    finalize(f, 31, 3)
+    const captured = f.context(31)
+    const late = parseFinalizedCharacterStateResponse(JSON.stringify({ updates: [{ characterId: f.lin, currentState: { location: '旧稿地点' }, evidence }] }), captured)
+    finalize(f, 32, 3, 2); f.derive(32, { location: '北塔' })
+    expect(() => SummaryRepository.commitFinalizedCharacterStates(captured, late, f.db)).toThrow('FINALIZED_CHARACTER_SOURCE_CHANGED')
+    expect(f.column(f.lin, 'location')).toBe('北塔')
+  })
+})
+
+describe('最近哪一章更新了当前状态', () => {
+  const updatedChapter = (f: ReturnType<typeof fixture>) => readCharacterContinuityTimeline(f.db, f.lin).stateUpdatedChapter
+  const finalize = (f: ReturnType<typeof fixture>, chapter: number) => { f.finalize(chapter, chapter); f.saveNotes(chapter, chapter) }
+
+  it('删掉较晚的章就退回较早的章，都删掉就没有', () => {
+    const f = fixture()
+    expect(updatedChapter(f)).toBe(0)
+    finalize(f, 1); f.derive(1, { location: '北塔' })
+    finalize(f, 2); f.derive(2, { location: '南港' })
+    expect(updatedChapter(f)).toBe(2)
+    f.db.prepare('DELETE FROM drafts_all WHERE id=2').run()
+    expect(updatedChapter(f)).toBe(1)
+    f.db.prepare('DELETE FROM drafts_all WHERE id=1').run()
+    expect(updatedChapter(f)).toBe(0)
+  })
+
+  it('采用过建议的章算更新过，那一章删掉后不算，采用的内容还在', () => {
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { location: '作者地点' }))
+    finalize(f, 2); f.derive(2, { location: '北塔' }); f.accept(2)
+    expect(updatedChapter(f)).toBe(2)
+    f.db.prepare('DELETE FROM drafts_all WHERE id=2').run()
+    expect(updatedChapter(f)).toBe(0)
+    expect(f.now().states.map(node => node.value)).toEqual(['北塔'])
+  })
+
+  it('重写后还没整理出变化，不算更新过', () => {
+    const f = fixture()
+    finalize(f, 1); f.derive(1, { location: '北塔' })
+    f.db.prepare('DELETE FROM drafts_all WHERE id=1').run()
+    f.finalize(9, 1); f.saveNotes(9, 1)
+    expect(updatedChapter(f)).toBe(0)
+  })
+
+  it.each([
+    { kind: '作者手填或导入的', write: (f: ReturnType<typeof fixture>) => f.save(entries => f.setState(entries, f.lin, { location: '旧站', updatedAtChapter: 2 })) },
+    { kind: '升级前没有来历的', write: (f: ReturnType<typeof fixture>) => {
+      f.db.prepare("UPDATE characters SET cs_location='旧站',cs_updated_at_chapter=2 WHERE character_id=?").run(f.lin)
+      insertContinuityBaseline(f.db)
+    } },
+    { kind: '升级前整理出来的', write: (f: ReturnType<typeof fixture>) => {
+      f.derive(2, { location: '旧站' })
+      f.db.exec('DELETE FROM character_continuity_events')
+      insertContinuityBaseline(f.db)
+    } },
+  ])('$kind状态，没有逐章记录也照记下的章显示，那一章删掉就不显示', ({ write }) => {
+    const f = fixture()
+    finalize(f, 1); finalize(f, 2)
+    write(f)
+    expect(updatedChapter(f)).toBe(2)
+    f.db.prepare('DELETE FROM drafts_all WHERE id=2').run()
+    expect(updatedChapter(f)).toBe(0)
+  })
+})
+
 describe('作者填过的状态从生效章起算，之后定稿的章照常更新', () => {
   const finalize = (f: ReturnType<typeof fixture>, chapter: number, draftId = chapter, version = 1) => {
     f.finalize(draftId, chapter, version === 1 ? prose : `${prose}第${version}稿。`, version)
