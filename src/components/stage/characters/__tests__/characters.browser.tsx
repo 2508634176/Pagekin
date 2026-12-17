@@ -604,6 +604,19 @@ describe('关系网下写出正文里的最新关系', () => {
     expect(adopt()).toBeUndefined()
   })
 
+  it('采用还没完成：关系网只读、不能保存，完成后恢复', async () => {
+    let finish!: () => void
+    answer({ 'finalized-character:decide-relation-candidate': () => new Promise<void>(resolve => { finish = resolve }) })
+    await show({})
+    const field = () => host!.querySelector('.cast-finalized-relations')!.closest('.cast-field')!.querySelector('textarea')!
+    const save = () => [...host!.querySelectorAll('button')].find(button => button.textContent!.includes('保存角色'))!
+    expect([field().readOnly, save().disabled]).toEqual([false, false])
+    await act(async () => adopt()!.click())
+    expect([field().readOnly, save().disabled]).toEqual([true, true])
+    await act(async () => finish())
+    await vi.waitFor(() => expect([field().readOnly, save().disabled]).toEqual([false, false]))
+  })
+
   it('采用时来源已经变了：说明原因，重新读一遍', async () => {
     answer({ 'finalized-character:decide-relation-candidate': () => { throw new Error('FINALIZED_CHARACTER_STATE_CANDIDATE_NOT_FOUND') } })
     await show({})

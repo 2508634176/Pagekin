@@ -39,9 +39,8 @@ function RelationLine({ line, characterId, unsaved, busy, onAdopt }: { line: Fin
   )
 }
 
-export default function FinalizedRelations({ timeline, characterId, projectKey, disabled, onStale }: { timeline: CharacterTimelineView; characterId: string; projectKey: string; disabled: boolean; onStale: () => void }) {
+export default function FinalizedRelations({ timeline, characterId, projectKey, disabled, onBusy, onStale }: { timeline: CharacterTimelineView; characterId: string; projectKey: string; disabled: boolean; onBusy: (busy: boolean) => void; onStale: () => void }) {
   const text = useLocaleStore(state => state.text)
-  const [busy, setBusy] = useState(false)
   const [failure, setFailure] = useState('')
   const ledger = useEditorStore(state => state.draftLedgers[CHARACTER_DRAFT_TAB.id])
   const draft = useMemo(() => getProjectEditorDraft(readCharacterDraftLedger(projectKey, ledger), projectKey), [projectKey, ledger])
@@ -50,8 +49,8 @@ export default function FinalizedRelations({ timeline, characterId, projectKey, 
 
   const adopt = async (line: FinalizedRelationLine) => {
     const session = captureProjectSession(useProjectStore.getState().currentProject)
-    if (!session || busy) return
-    setBusy(true); setFailure('')
+    if (!session || disabled) return
+    onBusy(true); setFailure('')
     try {
       await decideFinalizedRelation(session, line, 'accept')
     } catch (cause) {
@@ -59,7 +58,7 @@ export default function FinalizedRelations({ timeline, characterId, projectKey, 
       setFailure(failureText(currentInterfaceLocale(), failureOr(ADOPT_FAILED, reasonOf(cause))))
       onStale()
     } finally {
-      setBusy(false)
+      onBusy(false)
     }
   }
 
@@ -69,7 +68,7 @@ export default function FinalizedRelations({ timeline, characterId, projectKey, 
       {timeline.relations.length > 0 && (
         <ul className="cast-finalized-relations" aria-label={text('正文里的关系', 'Relationships in the manuscript', '本文での関係')}>
           {timeline.relations.map(line => <RelationLine key={line.candidateKey} line={line} characterId={characterId} unsaved={hasUnsavedRelationships(draft, [line.sourceId, line.targetId])}
-            busy={busy || disabled} onAdopt={() => { void adopt(line) }} />)}
+            busy={disabled} onAdopt={() => { void adopt(line) }} />)}
         </ul>
       )}
       {failure && <p className="cast-profile-error" role="alert">{failure}</p>}
