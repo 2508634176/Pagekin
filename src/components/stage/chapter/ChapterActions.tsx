@@ -46,7 +46,7 @@ import PostProcessSteps from './PostProcessSteps'
 import RetitleDialog from './RetitleDialog'
 import { ReplacementImpactPreview } from './ReplacementImpactNotices'
 import ReviewSheet, { type LocateQuote } from './ReviewSheet'
-import { followUpStateCopy, useFollowUpState } from './use-follow-up-state'
+import { cancelFollowUp, followUpStateCopy, useFollowUpState } from './use-follow-up-state'
 import { useChapterRetitle } from './use-chapter-retitle'
 import { useHasRecoveryCandidate } from './use-recovery-candidate'
 import { useReplacementImpactPreview } from './use-replacement-impacts'
@@ -423,7 +423,9 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
             <Button variant="primary" disabled={finalizeLocked} onClick={askFinalize}>
               <BadgeCheck size={15} aria-hidden />{text('定稿', 'Finalize', '定稿')}
             </Button>
-            {reviewAgain}
+            {followUpState === 'running'
+              ? <Button variant="text" onClick={() => cancelFollowUp(checklist.cycle)}>{text('取消复查', 'Cancel follow-up', '再確認を取り消す')}</Button>
+              : reviewAgain}
             {more}
             <span className="stage-ch-hint" data-tone={!lockHint && !finalizeHint && recheck?.recheckDisposition === 'completed' ? 'ok' : undefined}>{lockHint ?? finalizeHint ?? revisedHint}</span>
           </>

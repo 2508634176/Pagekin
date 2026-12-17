@@ -111,7 +111,8 @@ export const FOLLOWUP_SCENARIOS = {
     await chapterView.hint(page).filter({ hasText: '正在复查这次改动…' }).waitFor({ state: 'visible', timeout: 60_000 })
     const running = { hint: await chapterView.hint(page).innerText(),
       finalizeEnabled: await chapterView.view(page).getByRole('button', { name: '定稿', exact: true }).isEnabled(),
-      reviewAgainEnabled: await chapterView.view(page).getByRole('button', { name: '整章重审', exact: true }).isEnabled() }
+      reviewAgain: await chapterView.view(page).getByRole('button', { name: '整章重审', exact: true }).count(),
+      cancel: await chapterView.view(page).getByRole('button', { name: '取消复查', exact: true }).isEnabled() }
     await shoot('followup-running')
     fake.gate.release()
     const result = await readResult(page)
@@ -121,7 +122,7 @@ export const FOLLOWUP_SCENARIOS = {
     await sheet.getByText('没改动的段落这次没有重审。').scrollIntoViewIfNeeded()
     await shoot('followup-result-bottom')
     const measured = { running, result, asked: replies, saved: followUpReports(context) }
-    assert.deepEqual(measured, { running: { hint: '正在复查这次改动…', finalizeEnabled: true, reviewAgainEnabled: false }, result: MIXED_EXPECTED, asked: [3], saved: 1 }, JSON.stringify(measured))
+    assert.deepEqual(measured, { running: { hint: '正在复查这次改动…', finalizeEnabled: true, reviewAgain: 0, cancel: true }, result: MIXED_EXPECTED, asked: [3], saved: 1 }, JSON.stringify(measured))
     return measured
   } },
 

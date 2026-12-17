@@ -31,6 +31,11 @@ export function useFollowUpState(cycle: ReviewCycleProjection | null | undefined
   return FAILURE_STATES[ended.failure?.code ?? ''] ?? 'failed'
 }
 
+export function cancelFollowUp(cycle: ReviewCycleProjection | null | undefined): void {
+  const launch = cycle ? useFollowUpRuns.getState().byCycle[cycle.cycleId] : undefined
+  if (launch && 'runId' in launch) useWorkflowStore.getState().cancelWorkflow(launch.runId)
+}
+
 export function useFollowUpFailureReason(cycle: ReviewCycleProjection | null | undefined, locale: ErrorDisplayLocale): string | null {
   const launch = useFollowUpRuns(state => (cycle ? state.byCycle[cycle.cycleId] : undefined))
   const runId = launch && 'runId' in launch ? launch.runId : undefined

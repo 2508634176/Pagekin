@@ -1461,6 +1461,22 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
     await vi.waitFor(() => expect(chapterHint()).toBe('没有未解决的严重问题，可以定稿'))
   })
 
+  it('复查进行中：正文只读，提示旁是「取消复查」顶替整章重审，点了取消这次复查', async () => {
+    const draft = backend.addDraft({ status: 'revised' })
+    const review = backend.addReview(draft)
+    backend.state.cycles.set(review.id, { ...backend.state.cycles.get(review.id)!, ...followUpPending })
+    useFollowUpRuns.getState().record(`cycle-${review.id}`, { runId: 'follow-up-run' })
+    followUpRunning('follow-up-run')
+    const cancel = vi.spyOn(useWorkflowStore.getState(), 'cancelWorkflow').mockImplementation(() => {})
+    await mount()
+    await openDraft(draft.id)
+    await vi.waitFor(() => expect(chapterHint()).toBe('正在复查这次改动…'))
+    expect(document.querySelector('.cm-content')?.getAttribute('contenteditable')).toBe('false')
+    expect(page.getByRole('button', { name: '整章重审', exact: true }).elements()).toEqual([])
+    await click('取消复查')
+    expect(cancel).toHaveBeenCalledWith('follow-up-run')
+  })
+
   describe('复查没成：动作条和审稿报告各说一句原因，能重新复查的才摆按钮', () => {
     const proxy = '连不上代理，请打开代理软件，或到「设置 → 网络代理」关掉。'
     const slow = '模型太慢，1 小时没复查完。换个模型再点「重新复查」。'
