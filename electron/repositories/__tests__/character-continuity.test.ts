@@ -570,8 +570,8 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
       expect(f.derive(chapter + 10, { location: '旧章地点' })).toMatchObject({ applied: 0 })
       expect(f.column(f.lin, 'location')).toBe('作者地点')
     }
-    finalize(f, 5)
-    expect(f.derive(5, { location: '东海' })).toMatchObject({ applied: 1 })
+    finalize(f, 5); finalize(f, 6)
+    expect(f.derive(6, { location: '东海' })).toMatchObject({ applied: 1 })
     f.assertFoldMatchesCurrent()
   })
 
@@ -582,6 +582,35 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     f.db.prepare('DELETE FROM drafts_all WHERE id=3').run()
     expect(f.derive(2, { location: '北塔' })).toMatchObject({ applied: 0 })
     expect(f.now().states.map(node => node.value)).toEqual(['作者地点'])
+  })
+
+  it.each([['换了稿', 13], ['重试', 3]])('盖过作者的那一章重新定稿（%s）：照样更新，空值不清掉作者的值', (_label, draftId) => {
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { location: '作者地点' }))
+    finalize(f, 2); finalize(f, 3); f.derive(3, { location: '南港' })
+    if (draftId === 13) finalize(f, 3, 13, 2)
+    expect(f.derive(draftId, { location: '' })).toMatchObject({ applied: 0, candidates: [] })
+    expect(f.now().states.map(node => node.value)).toEqual([draftId === 13 ? '作者地点' : '南港'])
+    f.derive(draftId, { location: '南港' })
+    f.assertFoldMatchesCurrent()
+    expect(f.now().states.map(node => node.value)).toEqual(['南港'])
+  })
+
+  it('作者设「已死」，写明复活的那一章重新定稿后又看不出死活：仍是已死', () => {
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: '已死' }))
+    finalize(f, 2); finalize(f, 3); f.derive(3, { physicalState: '已复活' })
+    finalize(f, 3, 13, 2)
+    expect(f.derive(13, { physicalState: '左肩有伤' })).toMatchObject({ applied: 0, candidates: [{ value: '左肩有伤' }] })
+    expect(f.now(4).states.map(node => node.value)).toEqual(['已死'])
+  })
+
+  it('自动整理出来的栏遇到空值，行为不变', () => {
+    const f = fixture()
+    finalize(f, 1); f.derive(1, { keyItems: '断剑' })
+    finalize(f, 2)
+    expect(f.derive(2, { keyItems: '' })).toMatchObject({ applied: 1 })
+    f.assertFoldMatchesCurrent()
   })
 
   it('作者选了更晚的生效章：到那一章为止都以作者为准', () => {
