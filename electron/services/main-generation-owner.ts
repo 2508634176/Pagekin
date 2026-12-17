@@ -1230,7 +1230,12 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
   const finalizationOpen = (run: DurableGenerationRun): boolean => !finalizations.effectInForce(run)
     && !repository.budget(run.rootActionId).attempts.some(attempt => ['reserved', 'dispatch-marked'].includes(attempt.status))
   const finalizationPromptOutdated = (run: DurableGenerationRun): boolean =>
-    !isDeepStrictEqual(finalizationGenerationTask(readFinalizationGenerationContext(run), deps.transferOrigin?.()), finalizations.task(run))
+    ignoreFailureSync(`Failed to check the finalization prompt for run ${run.runId}, keeping the saved result`, () => {
+      const context = readFinalizationGenerationContext(run)
+      const latest = readFinalizationGenerationContext({ ...run, binding: deps.rebuildBinding(run.binding, modelReceipt(run.binding)) })
+      const template = latest.writingLanguage === context.writingLanguage ? latest.template : context.template
+      return !isDeepStrictEqual(finalizationGenerationTask({ ...context, template }, deps.transferOrigin?.()), finalizations.task(run))
+    }) ?? false
   const finalizationRetriesWithNewRun = (run: DurableGenerationRun): boolean => {
     if (!finalizationOpen(run)) return false
     if (repository.budget(run.rootActionId).root.operation === 'batch-chapters' && modelRemoved(run)) return true
