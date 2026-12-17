@@ -186,7 +186,7 @@ function removeCharacterById(
 interface SessionOperation<T> {
   projectSession: ProjectSessionContext
   promise: Promise<T>
-  kind: 'save' | 'rename' | 'delete'
+  kind: 'save' | 'rename' | 'delete' | 'adopt'
 }
 
 let characterSaveInFlight: SessionOperation<void> | null = null
@@ -236,6 +236,7 @@ interface CharacterState {
     key: K,
     value: CharacterCard[K],
   ) => void
+  adoptRelation: (commit: () => Promise<void>, projectSession: ProjectSessionContext) => Promise<void>
   saveAll: (
     projectPath?: string,
     expectedProjectSession?: ProjectSessionContext,
@@ -319,6 +320,7 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
     const pendingIdentityMutation = characterIdentityMutationInFlight
     if (
       pendingIdentityMutation
+      && pendingIdentityMutation.kind !== 'adopt'
       && sameProjectSessionContext(pendingIdentityMutation.projectSession, projectSession)
     ) {
       await Promise.allSettled([pendingIdentityMutation.promise])
@@ -637,8 +639,29 @@ export const useCharacterStore = create<CharacterState>()((set, get) => ({
     ))
   },
 
+  adoptRelation: async (commit, projectSession) => {
+    while (characterIdentityMutationInFlight && sameProjectSessionContext(characterIdentityMutationInFlight.projectSession, projectSession)) {
+      await Promise.allSettled([characterIdentityMutationInFlight.promise])
+    }
+    const adopt = async () => {
+      await commit()
+      if (isCharacterProjectSessionCurrent(projectSession)) await get().load(projectSession.projectPath, projectSession)
+    }
+    if (isCharacterProjectSessionCurrent(projectSession)) set({ identityBusy: true })
+    const promise = adopt().finally(() => {
+      if (characterIdentityMutationInFlight?.promise === promise) characterIdentityMutationInFlight = null
+      if (isCharacterProjectSessionCurrent(projectSession)) set({ identityBusy: false })
+    })
+    characterIdentityMutationInFlight = { projectSession, promise, kind: 'adopt' }
+    return promise
+  },
+
   saveAll: (projectPath, expectedProjectSession, operationKind) => {
     const projectSession = currentCharacterProjectSession(projectPath, expectedProjectSession)
+    const adoption = characterIdentityMutationInFlight
+    if (projectSession && adoption?.kind === 'adopt' && sameProjectSessionContext(adoption.projectSession, projectSession)) {
+      return Promise.allSettled([adoption.promise]).then(() => get().saveAll(projectSession.projectPath, projectSession, operationKind))
+    }
     const projectKey = projectSession?.projectPath
     if (
       !projectSession

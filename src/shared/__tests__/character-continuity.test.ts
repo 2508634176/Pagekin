@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { characterTimeline, latestNodesBefore, resolveStateEffectiveChapter, type CharacterRelationNode, type CharacterStateNode, type ContinuityProvenance } from '../character-continuity'
+import { ADOPT_RELATION_OPERATION, characterTimeline, latestNodesBefore, resolveStateEffectiveChapter, type CharacterRelationNode, type CharacterStateNode, type ContinuityProvenance } from '../character-continuity'
 
 const author: ContinuityProvenance = { kind: 'author', operationId: '作者保存' }
 const adopted: ContinuityProvenance = { kind: 'adopted', operationId: '接受候选' }
@@ -43,6 +43,13 @@ describe('characterTimeline 采用定稿关系后的合并', () => {
   it('作者只是新增了同值的关系，没有换掉旧值：不合并', () => {
     const nodes = [relation('new', '彼此信任', 4), { ...relation('derived:x', '彼此信任', 4, derived), quote }]
     expect(chapterFour(nodes)).toHaveLength(2)
+  })
+
+  it('没有旧设定时点采用：合成一行，带原文，不写旧值', () => {
+    const adopted: ContinuityProvenance = { kind: 'author', operationId: `${ADOPT_RELATION_OPERATION}fcs-relation:1` }
+    const changes = chapterFour([relation('new', '彼此信任', 4, adopted), { ...relation('derived:x', '彼此信任', 4, derived), quote }])
+    expect(changes).toMatchObject([{ source: 'author', value: '彼此信任', node: { quote } }])
+    expect(changes[0].replaced).toBeUndefined()
   })
 
   it('对象不同的关系不互相合并', () => {

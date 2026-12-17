@@ -1,5 +1,5 @@
 import { CHARACTER_STATE_TEXT_FIELDS, type CharacterStateTextField } from './character-roster'
-import type { FinalizedCharacterEvidence, FinalizedSourceIdentity } from './finalized-continuity'
+import type { FinalizedCharacterEvidence, FinalizedRelationLine, FinalizedSourceIdentity } from './finalized-continuity'
 
 export type ContinuityProvenance =
   | { kind: 'author'; operationId: string }
@@ -128,6 +128,10 @@ export interface StateChapterRange { next: number; last: number }
 export interface CharacterContinuityTimeline {
   nodes: ContinuityNode[]
   chapterRange: StateChapterRange
+  unfinalizedChapters: number[]
+}
+export interface CharacterContinuityView extends CharacterContinuityTimeline {
+  relations: FinalizedRelationLine[]
 }
 
 export function resolveStateEffectiveChapter(requested: unknown, range: StateChapterRange): number {
@@ -153,6 +157,8 @@ export interface CharacterTimelineChapter { chapter: number; changes: CharacterT
 const aspectRank = (node: ContinuityNode) => node.aspect === 'relation' ? CHARACTER_STATE_TEXT_FIELDS.length : CHARACTER_STATE_TEXT_FIELDS.indexOf(node.aspect)
 const targetOf = (node: ContinuityNode) => node.aspect === 'relation' ? node.targetName : ''
 
+export const ADOPT_RELATION_OPERATION = 'finalized-relation:accept:'
+
 function foldAdoptedRelations(changes: readonly CharacterTimelineChange[]): CharacterTimelineChange[] {
   const absorbed = new Set<CharacterTimelineChange>()
   const folded = changes.map(change => {
@@ -162,9 +168,9 @@ function foldAdoptedRelations(changes: readonly CharacterTimelineChange[]): Char
     const samePair = (other: CharacterTimelineChange) => other.node.aspect === 'relation' && other.node.subjectId === node.subjectId && other.node.targetId === node.targetId
     const found = changes.find(other => samePair(other) && other.source === 'finalized' && other.value === change.value)
     const replaced = changes.filter(other => samePair(other) && other.removed && other.node.provenance.kind === 'author' && other.node.provenance.operationId === operationId)
-    if (!found || !replaced.length) return change
+    if (!found || (!replaced.length && !operationId.startsWith(ADOPT_RELATION_OPERATION))) return change
     for (const other of [found, ...replaced]) absorbed.add(other)
-    return { ...change, node: { ...node, quote: found.node.quote }, replaced: replaced.map(other => other.value) }
+    return { ...change, node: { ...node, quote: found.node.quote }, ...(replaced.length && { replaced: replaced.map(other => other.value) }) }
   })
   return folded.filter(change => !absorbed.has(change))
 }

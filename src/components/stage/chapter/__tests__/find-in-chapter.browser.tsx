@@ -226,6 +226,24 @@ describe('Ctrl F 不用先点正文', () => {
     expect(panel()).toBeNull()
   })
 
+  it('焦点在浮动条、批注栏的按钮上也能打开', async () => {
+    await open()
+    const opensFrom = async (name: string) => {
+      const button = page.getByRole('button', { name, exact: true })
+      await expect.element(button).toBeVisible()
+      ;(button.element() as HTMLElement).focus()
+      await ctrl('f')
+      await expectFindFocused()
+      await press('close')
+    }
+    await selectLine(FIRST)
+    await opensFrom('润色')
+    await userEvent.click(page.getByRole('button', { name: '添加批注' }))
+    await userEvent.fill(page.getByRole('textbox', { name: '批注意见' }), '语气再冷一些')
+    await userEvent.click(page.getByRole('button', { name: '添加批注' }))
+    await opensFrom('定位批注 1')
+  })
+
   it('勾选框不是输入文字的地方，焦点在上面也能打开', async () => {
     await open()
     const box = document.createElement('input')
@@ -292,6 +310,41 @@ describe('知道找到几处、换了几处', () => {
     await press('replaceAll')
     await expect.poll(status).toBe('已替换 0 处')
     expect(body()).toBe('「が」と「き」。')
+  })
+
+  it.each([['点「替换」', () => press('replace')], ['在「替换」框里按回车', () => userEvent.type(field('replace')!, '{Enter}')]] as const)('只剩换不了的「が」时%s，写已替换 0 处', async (_, replace) => {
+    await open('draft', '「が」。')
+    await find('か')
+    await userEvent.fill(field('replace')!, 'き')
+    await expect.poll(status).toBe('共 1 处')
+    await replace()
+    await expect.poll(status).toBe('已替换 0 处')
+    expect(body()).toBe('「が」。')
+  })
+
+  it('换掉最后一处能换的，接着停在换不了的那处；再点「替换」才写已替换 0 处', async () => {
+    await open('draft', '「か」と「が」。')
+    await find('か')
+    await userEvent.keyboard('{Enter}')
+    await userEvent.fill(field('replace')!, 'き')
+    await press('replace')
+    await expect.poll(status).toBe('第 1 处，共 1 处')
+    expect(body()).toBe('「き」と「が」。')
+    await press('replace')
+    await expect.poll(status).toBe('已替换 0 处')
+  })
+
+  it('选中「.…」里的「…」按 Ctrl F 再点「替换」，换成了就不写已替换 0 处', async () => {
+    await open('draft', '.…')
+    await userEvent.click(host!.querySelector('.cm-line')!)
+    await userEvent.keyboard('{End}{Shift>}{ArrowLeft}{/Shift}')
+    await ctrl('f')
+    await expectFindFocused()
+    expect(field('search')!.value).toBe('…')
+    await userEvent.fill(field('replace')!, '。')
+    await press('replace')
+    expect(body()).toBe('.。')
+    await expect.poll(status).toBe('没找到')
   })
 
   it('全部替换后改「替换」框里的字，已替换几处还在；点关闭后可以接着打字', async () => {

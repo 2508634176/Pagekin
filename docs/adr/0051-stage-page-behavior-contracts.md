@@ -327,6 +327,7 @@
 - `isLetter`：拉丁布局按 key 判断（Dvorak 等布局字母位置不同），非拉丁布局（俄文、希腊文等）按物理键位 code 判断。
 - `isCommand`：平台的命令键加一个字母：macOS 只认 ⌘，其余平台只认 Ctrl，带 Alt 或 Shift 的组合不算。 macOS 上 Ctrl K、Ctrl P 是编辑器的行内命令（删到行尾、上一行），不能被外壳抢走。
 - `isComposing`：输入法正在组字时，回车、方向键与 Esc 属于输入法（例如拼音选词），快捷键与列表都不接管。
+- `isTextEntry`：Ctrl F 要不要让给输入框。它与 `StageWorkspace` 的 `isEditable`、`StageSettings` 的 `isTyping` 不合并，三处结果不同：下拉框在设置页照常让 Esc 关页，在另外两处算输入；复选框、单选框只有 `isEditable` 算输入，侧页浮起时，焦点在角色建议的关系复选框上按 Esc 不收侧页。
 - `isModalOpen`：界面上有模态层：旧的全局对话框（开关记在 layout-store）或页面上任何对话框、确认框、提示框。 设置是页面而不是弹窗，不算模态层。 模态层开着时外壳快捷键不在它下面再开层，否则新开的层被盖住，Radix 又抢走焦点，界面像冻住了一样。
 
 ### `src/components/stage/stage-text.ts`
@@ -347,6 +348,8 @@
 - `useStageShortcuts`：外壳的全局快捷键（macOS 用 ⌘，其余平台用 Ctrl）：K 搜索与跳转，P 查找章节，W 关闭当前标签（设置页开着时关设置页），S 保存当前页；Esc 退出沉浸写作（设置页开着时先关设置页）。 W 一律拦下（包括输入法组字时）：应用菜单的「关闭」绑了 CommandOrControl+W，页面不拦就会关窗。 Esc 与 S 在冒泡阶段处理并尊重 defaultPrevented：编辑器的搜索框、补全与 Radix 对话框先用掉 Esc，CodeMirror 自己保存时 S 已被拦下。
 - 设置页盖在沉浸写作上面时 Esc 归设置页（它的监听注册在后，跳过已处理的事件），这里不拦。
 - 设置页盖在标签上面，作者看不到当前标签，Ctrl S 不替它保存。
+- F 打开正文的查找框，一次按键只归一处处理。焦点在编辑器里（正文、查找框、浮动条、批注栏，批注栏挂到侧页时也算）归 `CodeMirrorEditor`：它在捕获阶段处理并停止传播，外壳收不到，所以不会打开又被关上。焦点在别处归外壳，只有章节页登记了 `proseFind` 时才打开。焦点在别的输入框（含批注意见）、弹层、对话框里，或设置页、命令面板开着时都不打开。
+- 查找框已经开着时，归编辑器的再按一次就关上；归外壳的不关，把光标放回查找框。
 
 ### `src/components/stage/write/SplitAction.tsx`
 
