@@ -24,6 +24,7 @@ import {
   retryDirectoryCharacterSync,
 } from '../directory.command'
 import { listPendingDirectoryCharacterSyncs } from '../../directory-character-sync-recovery'
+import type { ContinuityNode } from '../../../../shared/character-continuity'
 import { shown } from '../../../../i18n/__tests__/shown-locale'
 import { expectEndedWith } from '../../../../stores/__tests__/run-failure-expect'
 
@@ -56,6 +57,7 @@ const projectSnapshot = {
 }
 
 let authoritySequenceResult: Record<string, unknown>
+let continuityNodes: ContinuityNode[] = []
 
 function workflowContext(): WorkflowContext {
   return {
@@ -196,6 +198,7 @@ function stubIpcInvoke(handler: (channel: string, ...args: unknown[]) => unknown
     channel === 'prompt:load-global' ? { templates: [], diagnostics: [] }
       : channel === 'fs:check-exists' && String(args[0]).endsWith('/.ai-novel/prompts') ? false
         : channel === 'db:draft-authority-sequence' ? authoritySequenceResult
+        : channel === 'db:character-continuity-preflight-nodes' ? continuityNodes
         : handler(channel, ...args),
   ))
   vi.stubGlobal('window', {
@@ -296,6 +299,7 @@ function successfulCommitHandler(overrides: {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  continuityNodes = []
   authoritySequenceResult = {
     status: 'empty',
     lastChapterNumber: 0,
@@ -1783,6 +1787,92 @@ describe('GenerateDirectoryCommand', () => {
     expect(failure).toBeInstanceOf(DirectoryPostCommitCancellationError)
     expect(failure).toMatchObject({ commitReceipt: { chapterNumbers: [1] } })
     expect((failure as Error).message).toContain('蓝图已提交')
+  })
+})
+
+describe('定稿后的人物状态进蓝图提示词', () => {
+  const wound = (subjectName: string, value: string, chapter: number): ContinuityNode => ({ eventId: `${subjectName}-${chapter}`, subjectId: subjectName, subjectName, aspect: 'physicalState',
+    value, effectiveChapter: chapter, draftId: chapter, seq: 1, quote: null, provenance: { kind: 'derived', source: { draftId: chapter, finalizationId: `f${chapter}`, chapterNumber: chapter, contentHash: 'a'.repeat(64) } } })
+  const finalizedThrough = (last: number) => { authoritySequenceResult = { ...authoritySequenceResult, status: 'continuous', lastChapterNumber: last, nextChapterNumber: last + 1 } }
+  const STATES_HEADING = '【定稿后的人物状态】'
+
+  async function generate(startChapter: number, count: number, options: { data?: Record<string, unknown>; replies?: ('syntax' | 'length')[]; handler?: (channel: string, ...args: unknown[]) => unknown } = {}) {
+    const invoke = stubIpcInvoke(options.handler ?? successfulCommitHandler())
+    const tasks: GenerationTask[] = [], replies = [...options.replies ?? []], base = workflowContext()
+    const context = { ...base, data: { ...base.data, ...options.data } }
+    const session = generationSession(async task => {
+      tasks.push(task)
+      const reply = replies.shift()
+      const [from, to] = task.purpose.endsWith('structured-syntax-repair') ? [startChapter, startChapter + count - 1] : taskRange(task)
+      const json = blueprintJson(Array.from({ length: to - from + 1 }, (_, index) => from + index))
+      return directoryOutcome(reply === 'length' ? '{"blueprints":[' : reply === 'syntax' ? json.slice(0, -2) : json, tasks.length, reply === 'length' ? 'length' : 'stop', task.purpose)
+    })
+    const selections: { authorInputs: { id: string; text: string }[] }[] = []
+    const createRuntime = async (_options: unknown, binding: { selection: typeof selections[number] }) => { selections.push(binding.selection); return testRuntime(session) }
+    await new GenerateDirectoryCommand({ mode: 'append', startChapter, count }, { ...projectSnapshot, novelConfig: { ...projectSnapshot.novelConfig, totalChapters: 20 } },
+      { createRuntime: createRuntime as never }).execute({ step: {}, context, callbacks: stepCallbacks() })
+    return { invoke, context, tasks, prompts: tasks.map(task => task.messages.at(-1)!.content), authorInputs: selections[0]!.authorInputs }
+  }
+
+  it('前面没有定稿章时不读人物状态，提示词和冻结输入都不变', async () => {
+    continuityNodes = [wound('温若', '已死', 3)]
+    const { invoke, prompts, authorInputs } = await generate(1, 2)
+    expect(invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:character-continuity-preflight-nodes')
+    expect(prompts.join()).not.toContain(STATES_HEADING)
+    expect(authorInputs.map(item => item.id)).toEqual(['planning:target-units', 'directory:pacing-guidance', 'directory:author-config', 'directory:requested-range'])
+  })
+
+  it('定稿三章后生成第 4 章起的蓝图：成批、单章兜底都带上状态，语法修复不带', async () => {
+    finalizedThrough(3)
+    continuityNodes = [wound('温若', '已死，被油布盖住', 3)]
+    const batch = await generate(4, 2, { replies: ['syntax'] })
+    expect(batch.prompts[0]).toContain('- 温若：身体状态（第3章定稿）：已死，被油布盖住')
+    expect(batch.tasks[1]!.purpose).toBe('chapter-blueprint-directory:structured-syntax-repair')
+    expect(batch.prompts[1]).not.toContain(STATES_HEADING)
+    const single = await generate(4, 1, { replies: ['length'] })
+    expect(single.tasks[1]!.purpose).toBe('chapter-blueprint-directory:compact-single:chapter-4')
+    expect(single.prompts[1]).toContain('- 温若：身体状态（第3章定稿）：已死，被油布盖住')
+  })
+
+  it('重新生成中间的章时，每一批只拿到自己之前的状态', async () => {
+    finalizedThrough(9)
+    continuityNodes = [wound('温若', '左臂中箭', 1), wound('温若', '已死，被油布盖住', 4)]
+    const { prompts } = await generate(2, 7)
+    expect(prompts).toHaveLength(2)
+    expect(prompts[0]).toContain('左臂中箭')
+    expect(prompts[0]).not.toContain('已死，被油布盖住')
+    expect(prompts[1]).toContain('已死，被油布盖住')
+  })
+
+  it('本次用的状态随运行冻结；同一次运行重试时作者已改状态，仍用冻结的那份', async () => {
+    finalizedThrough(3)
+    continuityNodes = [wound('温若', '已死，被油布盖住', 3)]
+    const first = await generate(4, 2)
+    const frozen = first.authorInputs.find(item => item.id === 'directory:character-states')!.text
+    expect(first.context.data.directoryCharacterStates).toBe(frozen)
+    continuityNodes = [wound('温若', '已痊愈', 3)]
+    const retried = await generate(4, 2, { data: { directoryCharacterStates: frozen } })
+    expect(retried.prompts).toEqual(first.prompts)
+    expect(retried.authorInputs).toEqual(first.authorInputs)
+    expect(retried.invoke.mock.calls.map(([channel]) => channel)).not.toContain('db:character-continuity-preflight-nodes')
+  })
+
+  it('升级前没做完的运行没有冻结状态，接着生成时提示词不加这一段', async () => {
+    finalizedThrough(3)
+    continuityNodes = [wound('温若', '已死', 3)]
+    const { prompts, authorInputs } = await generate(4, 2, { data: { directoryCharacterStates: '' } })
+    expect(prompts.join()).not.toContain(STATES_HEADING)
+    expect(authorInputs.map(item => item.id)).not.toContain('directory:character-states')
+  })
+
+  it('人物状态读不出来时在调用模型之前就失败，不悄悄按旧状态生成', async () => {
+    finalizedThrough(3)
+    const invoke = stubIpcInvoke(successfulCommitHandler()), original = invoke.getMockImplementation()!
+    invoke.mockImplementation((channel: string, ...args: unknown[]) => channel === 'db:character-continuity-preflight-nodes' ? Promise.reject(new Error('读取失败')) : original(channel, ...args))
+    const createRuntime = vi.fn()
+    await expect(new GenerateDirectoryCommand({ mode: 'append', startChapter: 4, count: 1 }, projectSnapshot, { createRuntime })
+      .execute({ step: {}, context: workflowContext(), callbacks: stepCallbacks() })).rejects.toThrow('读取失败')
+    expect(createRuntime).not.toHaveBeenCalled()
   })
 })
 

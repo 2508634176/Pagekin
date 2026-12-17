@@ -16,6 +16,7 @@ import { commitAuthorCharacterRoster } from '../character-roster-author'
 import { CharacterRosterRepository, refreshCharacterIdentityProjection } from '../../repositories/character-roster-repository'
 import { readCharacterContinuityNodes, readCharacterContinuityTimeline } from '../../repositories/character-continuity-repository'
 import { characterTimelinePromptLines } from '../../../src/shared/character-timeline-prompt'
+import { continuityStableFactKey, type ConsistencyFinding } from '../../../src/shared/consistency-preflight'
 import { characterTimeline } from '../../../src/shared/character-continuity'
 import { insertContinuityBaseline } from '../../migrations/m08-continuity-foundation'
 vi.mock('../../database', () => ({ getProjectDb: vi.fn() }))
@@ -275,17 +276,18 @@ describe('写稿时冻结的线索任务进本章审稿目标', () => {
   })
 })
 
+const emptyState = { location: '', powerLevel: '', physicalState: '', mentalState: '', keyItems: '', recentEvents: '', updatedAtChapter: 0 }
+function authorSave(db: import('better-sqlite3').Database, operationId: string, state: Partial<typeof emptyState>, stateEffectiveChapter?: number) {
+  const read = CharacterRosterRepository.read(db)
+  const entries = structuredClone(read.entries)
+  const entry = entries.find(item => item.characterId === 'lin')!
+  entry.currentState = { ...emptyState, ...entry.currentState, ...state }
+  commitAuthorCharacterRoster(db, { operationId, schemaVersion: 1, intent: 'manual_edit', expectedRevision: read.revision,
+    expectedIdentityRevision: read.identityRevision, entries, ...(stateEffectiveChapter === undefined ? {} : { stateEffectiveChapter }) },
+  { projectId: PROJECT_ID, epoch: '会话' }, () => {})
+}
+
 describe('作者给人物状态选了生效章，审修按被审章节取状态', () => {
-  const emptyState = { location: '', powerLevel: '', physicalState: '', mentalState: '', keyItems: '', recentEvents: '', updatedAtChapter: 0 }
-  function authorSave(db: import('better-sqlite3').Database, operationId: string, state: Partial<typeof emptyState>, stateEffectiveChapter?: number) {
-    const read = CharacterRosterRepository.read(db)
-    const entries = structuredClone(read.entries)
-    const entry = entries.find(item => item.characterId === 'lin')!
-    entry.currentState = { ...emptyState, ...entry.currentState, ...state }
-    commitAuthorCharacterRoster(db, { operationId, schemaVersion: 1, intent: 'manual_edit', expectedRevision: read.revision,
-      expectedIdentityRevision: read.identityRevision, entries, ...(stateEffectiveChapter === undefined ? {} : { stateEffectiveChapter }) },
-    { projectId: PROJECT_ID, epoch: '会话' }, () => {})
-  }
   function reviewing(chapter: number) {
     const f = fixture()
     for (let planned = 1; planned <= 12; planned++) f.db.prepare('INSERT INTO blueprints(chapter_number,title,key_events) VALUES(?,?,?)').run(planned, '合成章节', '')
@@ -360,5 +362,60 @@ describe('作者给人物状态选了生效章，审修按被审章节取状态'
     expect(frozen()).toEqual(before)
     authorSave(f.db, '受伤', { physicalState: '左臂负伤' }, 5)
     expect(frozen()).not.toEqual(before)
+  })
+})
+
+describe('审稿的死亡提醒读人物状态', () => {
+  const OLD_FINDING_TEXT = {
+    issue: {
+      zhCN: '定稿正文绑定的派生索引提示“林岚”处于死亡终态，但当前蓝图仍将其列为出场角色。请对照原文确认语义。',
+      enUS: 'A derived index bound to finalized prose marks “林岚” as dead, but the current blueprint still schedules the character to appear. Confirm the meaning against the prose.',
+    },
+    suggestion: { zhCN: '调整蓝图，或说明这是回忆、幻象等刻意安排。', enUS: 'Adjust the blueprint, or record an intentional device such as a flashback or vision.' },
+  }
+  function cast(factStatement?: string) {
+    const f = fixture(), prose = '林岚已经死亡。'
+    f.db.exec("INSERT INTO characters(character_id,name) VALUES('lin','林岚'); INSERT INTO contents(id,body) VALUES(2,'待定稿'); INSERT INTO drafts_all(id,chapter_number,version,status,content_id) VALUES(2,1,1,'draft',2)")
+    f.db.prepare('INSERT INTO blueprints(chapter_number,title,characters,key_events) VALUES(2,?,?,?)').run('归来', JSON.stringify(['林岚']), '林岚归来')
+    FinalizationRepository.commit({ finalizationId: 'context-final', draftId: 2, chapterNumber: 1, chapterTitle: '告别', content: prose, contentHash: textHash(prose), contentRevision: 1, targetFileName: '1.txt' })
+    const source = { draftId: 2, chapterNumber: 1, finalizationId: 'context-final', contentHash: textHash(prose) }
+    SummaryRepository.saveFinalizedContinuity({ draftId: 2, chapterNumber: 1, chapterNotes: '告别', source,
+      projectionGeneration: f.db.prepare("SELECT generation FROM continuity_projection_meta WHERE id='main'").pluck().get() as number,
+      facts: factStatement ? [{ category: 'character-state', entities: ['林岚'], statement: factStatement, evidence: prose, sourceChapter: 1, characterRefs: [{ characterId: 'lin', displayNameSnapshot: '林岚' }] }] : [] })
+    f.db.transaction(() => refreshCharacterIdentityProjection(f.db))()
+    authorSave(f.db, '已死', { physicalState: '已死' }, 1)
+    return f
+  }
+  function frozenBefore(f: ReturnType<typeof fixture>, preflightFindings: ConsistencyFinding[]) {
+    const materials = { ...f.capture(), preflightFindings }
+    return reviewRevisionContextV2(materials, textHash(JSON.stringify(materials)))
+  }
+
+  it('第 1 章后已死的人物排在第 2 章时，审稿冻结一条提醒，只含归档认得的字段', () => {
+    const [finding, ...rest] = cast().capture().preflightFindings
+    expect(rest).toEqual([])
+    expect(finding!.issue.zhCN).toBe('林岚第 1 章已死，这一章仍安排其出场。')
+    expect(Object.keys(finding!).sort()).toEqual(['evidence', 'issue', 'severity', 'sourceChapter', 'stableFactKey', 'suggestion'])
+    expect(Object.keys(finding!.issue).sort()).toEqual(['enUS', 'zhCN'])
+    expect(Object.keys(finding!.suggestion).sort()).toEqual(['enUS', 'zhCN'])
+  })
+
+  it('升级前开跑、冻结着旧文案提醒的审稿，续跑重新捕获仍与原上下文相等', () => {
+    const f = cast('林岚已经死亡。')
+    const legacy = frozenBefore(f, [{ stableFactKey: continuityStableFactKey({ category: 'character-state', sourceChapter: 1, entities: ['林岚'], statement: '林岚已经死亡。' }),
+      severity: 'warning', sourceChapter: 1, evidence: '林岚已经死亡。', ...OLD_FINDING_TEXT }])
+    expect(captureReviewRevisionContext(f.db, f.request, PROJECT_ID, legacy).frozen).toEqual(legacy)
+  })
+
+  it('升级前开跑、当时没有提醒的审稿，续跑不会多出新提醒', () => {
+    const f = cast()
+    const legacy = frozenBefore(f, [])
+    expect(captureReviewRevisionContext(f.db, f.request, PROJECT_ID, legacy).frozen).toEqual(legacy)
+  })
+
+  it('升级后开跑的审稿续跑仍与原上下文相等', () => {
+    const f = cast('林岚已经死亡。')
+    const { frozen } = captureReviewRevisionContext(f.db, f.request, PROJECT_ID)
+    expect(captureReviewRevisionContext(f.db, f.request, PROJECT_ID, frozen).frozen).toEqual(frozen)
   })
 })

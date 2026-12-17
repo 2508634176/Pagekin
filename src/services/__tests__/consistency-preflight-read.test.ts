@@ -24,15 +24,16 @@ function answer(failing: string | undefined, rejection: Error) {
   invoke.mockImplementation(async (_session: unknown, channel: string) => {
     if (channel === failing) throw rejection
     if (channel === 'db:consistency-exemption-list') return []
-    if (channel === 'db:blueprint-relationship-hints') return { 2: [{ characterId: 'c-1' }] }
-    if (channel === 'db:character-continuity-preflight-nodes') return []
+    if (channel === 'db:blueprint-relationship-hints') return hints
+    if (channel === 'db:character-continuity-preflight-nodes') return nodes
     if (channel === 'finalized-character:list-relation-candidates') return []
     if (channel === 'db:continuity-list-before') return PROJECTION
     throw new Error(`unexpected ${channel}`)
   })
 }
 
-beforeEach(() => { invoke.mockReset() })
+let nodes: unknown[] = [], hints: Record<number, unknown> = {}
+beforeEach(() => { invoke.mockReset(); nodes = []; hints = { 2: [{ characterId: 'c-1' }] } })
 
 describe('一致性预检的判定不变', () => {
   it('读得到数据时按数据给出结论', async () => {
@@ -41,17 +42,26 @@ describe('一致性预检的判定不变', () => {
     expect(result.findings).toEqual([expect.objectContaining({ chapterNumber: 2, sourceChapter: 1, severity: 'warning' })])
   })
 
-  it.each(REJECTIONS)('关系提示与关系节点读不出来时只少这一类提示（%s）', async (_name, rejection) => {
+  it('蓝图没有关系提示时也读人物状态，死亡提醒带上人物编号供「去看这个角色」使用', async () => {
+    hints = {}
+    nodes = [{ eventId: 'e1', subjectId: 'lin', subjectName: '林岚', aspect: 'physicalState', value: '已死', effectiveChapter: 1, seq: 1, draftId: 1, quote: null,
+      provenance: { kind: 'derived', source: { draftId: 1, finalizationId: 'f1', chapterNumber: 1, contentHash: 'a'.repeat(64) } } }]
+    answer(undefined, new Error('unused'))
+    const { findings } = await readConsistencyPreflight(session, [BLUEPRINT])
+    expect(findings).toContainEqual(expect.objectContaining({ stableFactKey: 'death:lin', chapterNumber: 2, characterId: 'lin', evidence: '已死' }))
+  })
+
+  it.each(REJECTIONS)('关系提示与待定关系读不出来时只少这一类提示（%s）', async (_name, rejection) => {
     answer(undefined, rejection)
     const expected = await readConsistencyPreflight(session, [BLUEPRINT])
-    for (const failing of ['db:blueprint-relationship-hints', 'db:character-continuity-preflight-nodes', 'finalized-character:list-relation-candidates']) {
+    for (const failing of ['db:blueprint-relationship-hints', 'finalized-character:list-relation-candidates']) {
       answer(failing, rejection)
       expect(await readConsistencyPreflight(session, [BLUEPRINT]), failing).toEqual(expected)
     }
   })
 
-  it.each(REJECTIONS)('豁免与连续性记录读不出来时预检照旧失败（%s）', async (_name, rejection) => {
-    for (const failing of ['db:consistency-exemption-list', 'db:continuity-list-before']) {
+  it.each(REJECTIONS)('豁免、连续性记录与人物状态读不出来时预检照实失败（%s）', async (_name, rejection) => {
+    for (const failing of ['db:consistency-exemption-list', 'db:continuity-list-before', 'db:character-continuity-preflight-nodes']) {
       answer(failing, rejection)
       await expect(readConsistencyPreflight(session, [BLUEPRINT]), failing).rejects.toBe(rejection)
     }

@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 
-import { findBlueprintContinuityRisks, mergeConsistencyFindingsIntoReview } from '../consistency-preflight'
+import type { ContinuityNode, ContinuityProvenance } from '../character-continuity'
+import { continuityStableFactKey, findBlueprintContinuityRisks, mergeConsistencyFindingsIntoReview, type BlueprintForPreflight } from '../consistency-preflight'
 import { buildFinalizedContinuityFacts } from '../finalized-continuity-facts'
 
 it('本章候选名单超过八人时仍识别后续事实中的角色', () => {
@@ -136,5 +138,73 @@ describe('findBlueprintContinuityRisks', () => {
       quote: '表盖内侧刻着一组陌生坐标。',
     })])
     expect(review.items[0]?.description).toContain('顾舟')
+  })
+})
+
+describe('定稿后已死的人物还排在出场人物里', () => {
+  type Book = { nodes: ContinuityNode[]; blueprints: BlueprintForPreflight[] }
+  const books = JSON.parse(readFileSync(new URL('./fixtures/finalized-death-books.json', import.meta.url), 'utf8')) as Record<'wuxia' | 'doom', Book>
+  const hits = ({ nodes, blueprints }: Book) => blueprints.flatMap(item => findBlueprintContinuityRisks([], item, [], nodes).map(finding => [item.chapterNumber, finding.issue.zhCN]))
+  const derived = (chapterNumber: number): ContinuityProvenance => ({ kind: 'derived', source: { draftId: chapterNumber, finalizationId: `f${chapterNumber}`, chapterNumber, contentHash: 'a'.repeat(64) } })
+  let seq = 0
+  const body = (value: string, effectiveChapter: number, provenance = derived(effectiveChapter)): ContinuityNode => ({ eventId: `e${seq += 1}`, subjectId: 'wen', subjectName: '温若',
+    aspect: 'physicalState', value, effectiveChapter, provenance, draftId: null, seq, quote: { start: 0, end: 4, text: '原文句子' } })
+  const blueprint = (chapterNumber: number, characters = ['陆昭', '温若']): BlueprintForPreflight => ({ chapterNumber, title: '', role: '', purpose: '', keyEvents: '', characters, suspenseHook: '', userGuidance: '', notes: '' })
+  const oldFact = { category: 'character-state' as const, entities: ['温若'], statement: '温若已经死亡。', sourceChapter: 3, evidence: '温若倒下了。' }
+  const projection = [{ draftId: 3, chapterNumber: 3, chapterTitle: '', chapterNotes: '', sourceStatus: 'current' as const, facts: [oldFact, { ...oldFact, statement: '温若死亡，残纸被取走' }] }]
+
+  it('真实武侠书第 6、7、8 章各报一条，第 4、5 章不报；末日书全书不报', () => {
+    const sentence = '温若第 3 章已死，这一章仍安排其出场。'
+    expect(hits(books.wuxia)).toEqual([[6, sentence], [7, sentence], [8, sentence]])
+    expect(hits(books.doom)).toEqual([])
+  })
+
+  it('三种界面语言各有一句，键按人物固定，之后的身体状态再更新也不换键', () => {
+    const [finding] = findBlueprintContinuityRisks([], blueprint(8), [], [body('已死', 3), body('遗体已下葬', 5)])
+    expect(finding).toMatchObject({ stableFactKey: 'death:wen', sourceChapter: 3, evidence: '原文句子', issue: {
+      zhCN: '温若第 3 章已死，这一章仍安排其出场。',
+      enUS: '温若 died in chapter 3 but is still cast in this chapter.',
+      jaJP: '温若は第3章で死亡していますが、この章にまだ登場します。',
+    } })
+  })
+
+  it('最新一条身体状态说了算：后来复活、作者清掉或改回就不报，死在本章也不报', () => {
+    expect(findBlueprintContinuityRisks([], blueprint(8), [], [body('已死', 3), body('被救活，左肩有伤', 6)])).toEqual([])
+    expect(findBlueprintContinuityRisks([], blueprint(8), [], [body('已死', 3), body('', 4, { kind: 'author', operationId: 'op' })])).toEqual([])
+    expect(findBlueprintContinuityRisks([], blueprint(3), [], [body('已死', 3)])).toEqual([])
+    expect(findBlueprintContinuityRisks([], blueprint(3), [], [body('已死', 3, { kind: 'author', operationId: 'op' })])).toEqual([])
+    expect(findBlueprintContinuityRisks([], blueprint(4, ['陆昭']), [], [body('已死', 3)])).toEqual([])
+  })
+
+  it('作者自己写的死亡注明是作者设定；升级前不知道哪一章的不编章号', () => {
+    expect(findBlueprintContinuityRisks([], blueprint(8), [], [body('已死', 3, { kind: 'author', operationId: 'op' })])[0]).toMatchObject({ sourceChapter: 3, authorSetting: true })
+    const [finding] = findBlueprintContinuityRisks([], blueprint(8), [], [body('已死', 3, { kind: 'legacy' })])
+    expect(finding).toMatchObject({ sourceChapter: 0, issue: { zhCN: '温若已死，这一章仍安排其出场。' } })
+  })
+
+  it('同一人物同时有身体状态和定稿事实时只报一条；只有定稿事实时也只报一条，用新文案', () => {
+    expect(findBlueprintContinuityRisks(projection, blueprint(6), [], [body('已死', 3)])).toHaveLength(1)
+    const findings = findBlueprintContinuityRisks(projection, blueprint(6), [])
+    expect(findings).toEqual([expect.objectContaining({ stableFactKey: continuityStableFactKey(oldFact), issue: expect.objectContaining({ zhCN: '温若第 3 章已死，这一章仍安排其出场。' }) })])
+  })
+
+  it('身体状态后来写明活着时，旧的死亡事实不再报', () => {
+    expect(findBlueprintContinuityRisks(projection, blueprint(8), [], [body('被救活，左肩有伤', 6)])).toEqual([])
+  })
+
+  it('升级前对旧提醒点过「这是有意安排」的，按原来的章或全书范围继续不提示', () => {
+    const exemption = (chapterNumber: number | null) => [{ stableFactKey: continuityStableFactKey(oldFact), reason: '作者确认是有意安排', revoked: false, chapterNumber }]
+    const nodes = [body('已死', 3)]
+    expect(findBlueprintContinuityRisks(projection, blueprint(6), exemption(6), nodes)).toEqual([])
+    expect(findBlueprintContinuityRisks(projection, blueprint(7), exemption(6), nodes)).toHaveLength(1)
+    expect(findBlueprintContinuityRisks(projection, blueprint(7), exemption(null), nodes)).toEqual([])
+    expect(findBlueprintContinuityRisks(projection, blueprint(6), exemption(6))).toEqual([])
+  })
+
+  it('新提醒点过「这是有意安排」后不再出现', () => {
+    const nodes = [body('已死', 3)]
+    const exemptions = [{ stableFactKey: 'death:wen', reason: '作者确认是有意安排', revoked: false, chapterNumber: 6 }]
+    expect(findBlueprintContinuityRisks([], blueprint(6), exemptions, nodes)).toEqual([])
+    expect(findBlueprintContinuityRisks([], blueprint(7), exemptions, nodes)).toHaveLength(1)
   })
 })
