@@ -56,7 +56,7 @@ export const I1364_SCENARIOS = {
     await recoveryDraft(page).getByRole('button', { name: CONTINUE }).click()
     await untilStoppedAt(page, 4)
     const second = outlinePrompts(fake).slice(first.length)
-    await shoot('i1364-outline-guidance')
+    await shoot('i1364-outline-guidance-stopped')
     assert.deepEqual([...new Set(chaptersOf(second))], [3, 4])
     assert.ok(second.every(prompt => prompt.includes(GUIDANCE)), '接着生成的请求也都带着那段指导')
 

@@ -1277,6 +1277,13 @@ describe('蓝图阶段', () => {
     ['John  Smith', ['John Smith']],
     ['J. K. Rowling、Conan O’Brien', ['J. K. Rowling', 'Conan O’Brien']],
     ['John Smith, Jane Doe', ['John Smith', 'Jane Doe']],
+    ['John; Jane', ['John', 'Jane']],
+    ['John；Jane', ['John', 'Jane']],
+    ['沈砚；何婆婆', ['沈砚', '何婆婆']],
+    ['J. R. R. Tolkien', ['J. R. R. Tolkien']],
+    ['O\'Brien', ['O\'Brien']],
+    ['Jean-Luc Picard', ['Jean-Luc Picard']],
+    ['John! Jane', ['John!', 'Jane']],
     ['沈砚 何婆婆', ['沈砚', '何婆婆']],
     ['沈砚\u3000何婆婆', ['沈砚', '何婆婆']],
     ['沈砚 John Smith 何婆婆', ['沈砚', 'John Smith', '何婆婆']],
@@ -1287,6 +1294,14 @@ describe('蓝图阶段', () => {
     await act(async () => page.getByLabelText('出场人物').fill(typed))
     await act(async () => page.getByLabelText('出场人物').element().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
     expect([...container!.querySelectorAll('button[aria-label^="移除 "]')].map(button => button.getAttribute('aria-label')!.slice(3))).toEqual(names)
+  })
+
+  it.each([',', '，', '、', ';', '；'])('出场人物输入时按「%s」就把前面的名字加进来', async key => {
+    stored = [{ ...blueprint(1, '旧港'), characters: [] }, blueprint(2, '北堤')]
+    await renderPage()
+    await act(async () => page.getByLabelText('出场人物').fill('John'))
+    await act(async () => page.getByLabelText('出场人物').element().dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })))
+    expect([...container!.querySelectorAll('button[aria-label^="移除 "]')].map(button => button.getAttribute('aria-label'))).toEqual(['移除 John'])
   })
 
   it('输入法组字时按回车是选词，不把拼音当人物加进来', async () => {
