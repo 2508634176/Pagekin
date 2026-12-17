@@ -44,7 +44,7 @@ import MergeView from './MergeView'
 import PostProcessSteps from './PostProcessSteps'
 import RetitleDialog from './RetitleDialog'
 import { ReplacementImpactPreview } from './ReplacementImpactNotices'
-import ReviewSheet from './ReviewSheet'
+import ReviewSheet, { type LocateQuote } from './ReviewSheet'
 import { useChapterRetitle } from './use-chapter-retitle'
 import { useHasRecoveryCandidate } from './use-recovery-candidate'
 import { useReplacementImpactPreview } from './use-replacement-impacts'
@@ -87,7 +87,7 @@ export default function ChapterActions({ sheetSlot, tab, stage, chapterNumber, t
   review: LatestReview | null
   focus: boolean
   annotation: AnnotationRevision | null
-  onLocateQuote: ((sentence: string) => boolean) | undefined
+  onLocateQuote: LocateQuote | undefined
   switching: boolean
   whileSwitching: (run: () => Promise<void>) => Promise<void>
 }) {

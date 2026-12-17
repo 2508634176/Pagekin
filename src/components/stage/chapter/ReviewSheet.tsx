@@ -12,7 +12,7 @@ import { StatGrid } from '../../ui/StatGrid'
 import { toast } from '../../ui/Toast'
 
 type Checklist = ReturnType<typeof useReviewChecklist>
-type LocateQuote = (sentence: string) => boolean
+export type LocateQuote = (sentence: string) => boolean
 
 function FindingStatus({ item, checklist }: { item: EditableReviewItem; checklist: Checklist }) {
   const text = useLocaleStore(s => s.text)
@@ -26,17 +26,20 @@ function FindingStatus({ item, checklist }: { item: EditableReviewItem; checklis
   return label ? <span className="stage-ch-issue-status" data-status={status}>{label}</span> : null
 }
 
-function IssueQuote({ quote, onLocate }: { quote: string; onLocate: LocateQuote | undefined }) {
+function IssueQuote({ quote, fromPreflight, onLocate }: { quote: string; fromPreflight: boolean; onLocate: LocateQuote | undefined }) {
   const text = useLocaleStore(s => s.text)
   const jump = onLocate && ((sentence: string) => {
-    if (!onLocate(sentence)) toast.info(text('正文里没找到这句，可能已经改过。', 'This sentence is not in the text. It may have been edited.', '本文にこの文が見つかりません。すでに変更された可能性があります。'))
+    if (onLocate(sentence)) return
+    toast.info(fromPreflight
+      ? text('本章正文里没有这句，可能出自前文或设定。', 'This sentence is not in this chapter. It may come from an earlier chapter or your settings.', 'この章の本文にこの文はありません。前の章か設定から引用された可能性があります。')
+      : text('正文里没找到这句，可能已经改过。', 'This sentence is not in the text. It may have been edited.', '本文にこの文が見つかりません。すでに変更された可能性があります。'))
   })
   return (
     <q className="stage-ch-issue-quote">
       {jump
-        ? quote.split('\n').map(line => line.trim()).filter(Boolean).map((sentence, index) => (
+        ? quote.split('\n').filter(line => line.trim()).map((sentence, index) => (
           <button key={index} type="button" className="pi-focusable stage-ch-issue-jump" title={text('跳到正文这一句', 'Go to this sentence', '本文のこの文へ移動')} onClick={() => jump(sentence)}>
-            <span>{sentence}</span><LocateFixed size={12} aria-hidden />
+            <span>{sentence.trim()}</span><LocateFixed size={12} aria-hidden />
           </button>
         ))
         : quote}
@@ -56,7 +59,6 @@ function IssueCard({ item, checklist, onLocateQuote, onEdit }: {
   const isPass = item.severity === 'pass'
   const readOnly = isPass || checklist.cycle?.restoredHistory === true
   const showFields = editing && !readOnly
-  const quotesEarlierText = Boolean(item.stableFactKey)
   const finding = itemFinding(item, checklist.cycle)
   const canWaive = item.origin === 'ai' && Boolean(item.findingId ?? finding?.findingId) && finding?.status !== 'resolved'
   const tag = `${copy.label} · ${item.category}`
@@ -73,7 +75,7 @@ function IssueCard({ item, checklist, onLocateQuote, onEdit }: {
       {isPass || readOnly && !checklist.confirmed
         ? <div className="stage-ch-issue-pass">{body}</div>
         : <Check checked={item.decision === 'apply'} disabled={readOnly} onChange={checked => onEdit({ decision: checked ? 'apply' : 'ignore' })} label={body} />}
-      {!showFields && item.quote && <IssueQuote quote={item.quote} onLocate={quotesEarlierText ? undefined : onLocateQuote} />}
+      {!showFields && item.quote && <IssueQuote quote={item.quote} fromPreflight={Boolean(item.stableFactKey)} onLocate={onLocateQuote} />}
       {showFields && (
         <div className="stage-ch-issue-fields">
           <div className="stage-ch-issue-row">

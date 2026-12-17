@@ -717,10 +717,14 @@ export default function CodeMirrorEditor({
   useImperativeHandle(ref, () => ({
     locate: passage => {
       const view = editorRef.current?.view
-      const from = view ? view.state.doc.toString().indexOf(passage) : -1
-      if (!view || from < 0) return false
+      if (!view) return false
+      const body = view.state.doc.toString()
+      const sentence = passage.trim()
+      const verbatim = body.indexOf(passage)
+      const from = verbatim < 0 ? body.indexOf(sentence) : verbatim + passage.indexOf(sentence)
+      if (from < 0) return false
       setNoteDraft(null)
-      selectInCenter(view, from, from + passage.length)
+      selectInCenter(view, from, from + sentence.length)
       return true
     },
   }), [])

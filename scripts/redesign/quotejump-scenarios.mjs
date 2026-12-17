@@ -9,6 +9,7 @@ const FAR = '守塔人提起灯，等着林岚把最后一格潮汐画完。'
 const FIRST = '清晨的旧港很静，雾钟只响了一声。'
 const LONG = '林岚把铅笔别在耳后，数着浪头的间隔，又把昨夜那一格重新描了一遍，直到纸面起了毛，她才发现自己数错了整整一轮，而雾钟始终没有再响。'
 const MISSING = '她把船票撕成了两半。'
+const EARLIER = '守塔人昨夜已经离开旧港。'
 const PASSED = '天亮以后，海鸥已经飞远了。'
 const tide = (from, count) => Array.from({ length: count }, (_, i) => `第 ${from + i} 次涨潮时，窗外的航标灯一盏接一盏地亮起来，潮水在堤脚退了又涨。`)
 const TEXT = [FIRST, ...tide(1, 15), `${LONG}风向变了。`, ...tide(16, 15), `雾从外海慢慢推进来。${FAR}堤上没有人说话。`, ...tide(31, 8), PASSED].join('\n\n')
@@ -18,6 +19,7 @@ const REPORT = JSON.stringify({
     { category: '连续性', severity: 'error', description: '前文写灯已经送回灯室，这里又提在手里。', quote: FAR },
     { category: '措辞', severity: 'warning', description: '两处都在写雾钟，可以合并。', quote: `${FIRST}\n${LONG}` },
     { category: '动机', severity: 'warning', description: '撕船票的动机没有交代。', quote: MISSING },
+    { category: '确定性一致性预检', severity: 'warning', description: '蓝图与前文的定稿冲突，请对照原文。', quote: EARLIER, stableFactKey: 'fact:keeper', sourceChapter: 2 },
     { category: '收尾', severity: 'pass', description: '收尾干净。', quote: PASSED },
   ],
 })
@@ -101,6 +103,9 @@ export const QUOTEJUMP_SCENARIOS = {
     const missing = await facts(page, LONG)
     assert.deepEqual([missing.selection, missing.scroll], [LONG, long.scroll], '没找到时选区和位置不变')
     await shoot('quotejump-missing')
+    await quote(page, EARLIER).click()
+    await page.getByText('本章正文里没有这句，可能出自前文或设定。').waitFor({ state: 'visible' })
+    await shoot('quotejump-earlier')
     const first = await jump(page, FIRST)
     assert.equal(first.selection, FIRST)
     assert.equal(first.bar?.hidesSentence ?? false, false, '章首一句：浮动条不挡那一句')

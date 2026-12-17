@@ -681,7 +681,7 @@
   flex-direction: column;
   align-items: flex-start;
   margin: 6px 0 0 24px;
-  padding-left: var(--s-1);
+  padding-left: 10px;
   border-left: 2px solid var(--rule-strong);
   font-family: var(--font-prose);
   line-height: 1.7;
@@ -692,6 +692,7 @@
 }
 
 .stage-ch-issue-jump {
+  margin-left: -6px;
   padding: 1px 6px;
   border: 0;
   border-radius: var(--radius-sm);

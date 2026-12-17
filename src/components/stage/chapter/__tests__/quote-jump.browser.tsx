@@ -27,21 +27,24 @@ const FAR = '他想起母亲说过，这座车站在三十年前就该拆了。'
 const NEAR = '雨从傍晚开始就没有停过。'
 const REPEATED = '站台上的灯又灭了一盏。'
 const PASSED = '老周把伞收了起来。'
+const INDENT = '\u3000\u3000'
+const SHORT = '别回头。'
 const ELSEWHERE = '母亲在他出生前就离开了。'
 const filler = (from: number, count: number) => Array.from({ length: count }, (_, i) => `第 ${from + i} 节车厢空着，窗外的雨把站名冲得一片模糊，他数着脚步往前走。`)
-const BODY = [NEAR, ...filler(1, 20), REPEATED, ...filler(21, 20), PASSED, FAR, ...filler(41, 20), REPEATED].join('\n\n')
+const BODY = [NEAR, ...filler(1, 20), REPEATED, `信上写着：${SHORT}`, ...filler(21, 20), PASSED, FAR, ...filler(41, 20), REPEATED, `${INDENT}${SHORT}`].join('\n\n')
 const MISSING = '这一句早就删掉了。'
 const REPORT = JSON.stringify({
   summary: '有一处前后矛盾。',
   items: [
     { category: '前后矛盾', severity: 'error', description: '第 2 章写明母亲在他出生前离开。', quote: FAR },
-    { category: '重复', severity: 'warning', description: '两处写法重复。', quote: `${NEAR}\n\n${REPEATED}` },
+    { category: '重复', severity: 'warning', description: '两处写法重复。', quote: `  ${NEAR} \n\n${REPEATED}\n${INDENT}${SHORT}` },
     { category: '措辞', severity: 'warning', description: '这句不通顺。', quote: MISSING },
     { category: '确定性一致性预检', severity: 'warning', description: '蓝图与既成事实冲突。', quote: ELSEWHERE, stableFactKey: 'fact:mother', sourceChapter: 2 },
     { category: '动作', severity: 'pass', description: '动作自然。', quote: PASSED },
   ],
 })
 const NOT_FOUND = '正文里没找到这句，可能已经改过。'
+const NOT_HERE = '本章正文里没有这句，可能出自前文或设定。'
 
 let root: Root | undefined
 let host: HTMLDivElement | undefined
@@ -101,6 +104,13 @@ const jump = (text: string) => act(async () => quote(text).click())
 const scroller = () => host!.querySelector<HTMLElement>('.stage-ch-scroll')!
 const checks = () => [...sheet().element().querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].map(box => box.checked)
 const selected = () => String(window.getSelection())
+
+function quoteTextInset() {
+  const quoted = sheet().element().querySelector('.stage-ch-issue-quote')!
+  const range = document.createRange()
+  range.selectNodeContents(document.createTreeWalker(quoted, NodeFilter.SHOW_TEXT).nextNode()!)
+  return Math.round(range.getBoundingClientRect().left - quoted.getBoundingClientRect().left)
+}
 
 function sentenceBox(text: string) {
   const line = [...host!.querySelectorAll<HTMLElement>('.stage-ch-prose .cm-line')].find(candidate => candidate.textContent === text)
@@ -177,10 +187,24 @@ describe('点审稿引用跳到正文', () => {
     expect(selected()).toBe(PASSED)
   })
 
-  it('引用取自前面章节的预检意见只显示原文，不给跳转', async () => {
+  it('引用带段首缩进时跳到带缩进的那一处，不跳到前文里相同的字，缩进不算进选区', async () => {
     await openReviewed()
-    await expect.element(sheet().getByText(ELSEWHERE, { exact: true })).toBeVisible()
-    expect(quote(ELSEWHERE).elements()).toEqual([])
+    await jump(SHORT)
+    expect(selected()).toBe(SHORT)
+    await act(async () => userEvent.keyboard('X'))
+    expect(activeTab().content).toBe(BODY.replace(`${INDENT}${SHORT}`, `${INDENT}X`))
+  })
+
+  it('预检意见的引用出自前文时说明不在本章；作者改成本章原文后能跳', async () => {
+    await openReviewed()
+    await jump(ELSEWHERE)
+    await expect.element(page.getByText(NOT_HERE)).toBeVisible()
+    const card = [...sheet().element().querySelectorAll<HTMLElement>('.stage-ch-issue')].find(issue => issue.textContent!.includes('确定性一致性预检'))!
+    await act(async () => page.elementLocator(card).getByRole('button', { name: '编辑', exact: true }).click())
+    await act(async () => page.elementLocator(card).getByRole('textbox', { name: '相关原文（可选）' }).fill(PASSED))
+    await act(async () => page.elementLocator(card).getByRole('button', { name: '收起', exact: true }).click())
+    await act(async () => page.elementLocator(card).getByRole('button', { name: PASSED, exact: true }).click())
+    expect(selected()).toBe(PASSED)
   })
 
   it.each([
@@ -194,10 +218,14 @@ describe('点审稿引用跳到正文', () => {
     expect(activeTab().content).toBe(BODY)
   })
 
-  it('正文被修稿合并视图盖住时，引用只显示，不误报没找到', async () => {
+  it('正文被修稿合并视图盖住时，引用只显示；稍后再合并后又能点，文字位置不变', async () => {
     await openReviewed({ pendingRevision: true })
     await expect.element(page.getByRole('region', { name: '修稿合并' })).toBeVisible()
     await expect.element(sheet().getByText(FAR, { exact: true })).toBeVisible()
     expect(quote(FAR).elements()).toEqual([])
+    const covered = quoteTextInset()
+    await act(async () => page.getByRole('button', { name: '稍后再合并' }).click())
+    await expect.element(quote(FAR)).toBeVisible()
+    expect(quoteTextInset()).toBe(covered)
   })
 })
