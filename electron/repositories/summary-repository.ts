@@ -33,7 +33,7 @@ import {
   type CharacterStateFieldProvenance,
 } from '../../src/shared/character-roster'
 import { decideDerivedPatch, type CharacterFieldSnapshot, type DerivedSourceOrder } from '../../src/shared/character-identity'
-import { isDeathState } from '../../src/shared/character-death-state'
+import { isDeathState, writesCausedDeath } from '../../src/shared/character-death-state'
 import { derivedRelationRuns, latestNodesBefore, type CharacterRelationNode, type ContinuityNode, type DerivedRelationRun } from '../../src/shared/character-continuity'
 import { parseFinalizedCharacterStateResponse } from '../../src/shared/finalized-continuity'
 import { hasCharacterIdentitySchema } from './character-repository'
@@ -694,7 +694,8 @@ export class SummaryRepository {
           const authorFilled = decision === 'proposal-required' || actual.provenance.kind === 'author'
           const before = chapterStart.find(node => node.aspect === field)
           const authorBefore = before !== undefined && before.provenance.kind !== 'derived'
-          const guardedDeath = field === 'physicalState' && before !== undefined && (authorBefore || authorChapters.length > 0) && isDeathState(before.value, before.subjectName)
+          const guardedDeath = field === 'physicalState' && before !== undefined && (authorBefore || authorChapters.length > 0)
+            && (isDeathState(before.value, before.subjectName) || (authorBefore && writesCausedDeath(before.value, before.subjectName)))
           const repeatsAuthor = authorFilled && actual.provenance.kind !== 'derived' && value === actual.value
           const blanksAuthor = (authorFilled || authorBefore || guardedDeath) && !value.trim()
           if (repeatsAuthor || blanksAuthor) { receipt.unchanged++; continue }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import corpus from './fixtures/physical-state-values.json'
-import { isDeathState } from '../character-death-state'
+import afterDeath from './fixtures/after-death-states.json'
+import { isDeathState, writesCausedDeath } from '../character-death-state'
 
 describe('身体状态写的是不是本人已死', () => {
   it('真实作品库里的全部身体状态：死亡全认出，其余一条都不误认', () => {
@@ -38,5 +39,64 @@ describe('身体状态写的是不是本人已死', () => {
     expect(isDeathState('王明：已死', '王明')).toBe(true)
     expect(isDeathState('王明已死', '王')).toBe(false)
     expect(isDeathState('温若身亡，右手脱力', '裴远舟')).toBe(false)
+  })
+})
+
+describe('写入保护认作者写的死因加死', () => {
+  it('真实模型写的死法只漏没写死字的那条；真实身体状态里不是死亡的、复活后的一条都不认', () => {
+    const named = afterDeath.filter(item => item.death !== null)
+    expect(named.length).toBeGreaterThan(12)
+    expect(named.filter(item => !isDeathState(item.death!) && !writesCausedDeath(item.death!)).map(item => item.death)).toEqual(
+      ['服下黑色药丸后倒地不动，被摸不到脉搏、羽毛试探也无气息，身子发凉，垂下的手冰凉、指甲发青'])
+    expect(corpus.notDead.filter(value => writesCausedDeath(value))).toEqual([])
+    expect(afterDeath.flatMap(item => item.revived && item.after ? [item.after] : []).filter(value => writesCausedDeath(value))).toEqual([])
+  })
+
+  it.each([
+    '左肋中刀，失血身亡', '左肋中刀，已经失血身亡', '左肋中刀，透背，伤重身亡', '心口中箭，当场身亡', '心口中箭、当场身亡',
+    '肺中积水，病重不治，已离世。', '高烧五日未退，夜里离世。', '重伤，三日后因失血身亡', '流血不止，失血身亡', '逃跑时坠崖身亡',
+    '伤重不治身亡', '将军中箭身亡', '要害中箭身亡', '伤重不治而身亡', '因伤重不治当场身亡', '因伤重不治而失血身亡', '一剑穿心，不治身亡',
+    '全身八成烧伤，感染身亡',
+    '左肋中刀，失血身亡，遗体三日内下葬', '左肋中刀，失血身亡，遗体即将下葬', '左肋中刀，失血身亡、遗体三日内下葬',
+  ])('认：%s', value =>
+    expect(writesCausedDeath(value)).toBe(true))
+
+  it.each([
+    '险些失血身亡', '几乎伤重身亡', '坠崖身亡（传闻）', '伤重身亡？', '左肋中刀，失血身亡后被救活', '十二年前被认定溺水身亡（真相待确认）',
+    '左肋中刀，或许已经失血身亡', '左肋中刀，也许已经失血身亡', '左肋中刀，看样子已经失血身亡', '左肋中刀，八成已经失血身亡',
+    '左肋中刀，八成伤重身亡', '左肋中刀，八成内脏破裂身亡',
+    '中毒，若无解药，三日后毒发身亡', '中毒，如无解药，三日后毒发身亡', '中毒，三日内毒发身亡', '中毒，若不治疗会身亡', '中毒，即将身亡',
+    '失血过多，面临死亡', '伤口仍在流血，再不止血就会失血身亡', '中毒，再不治，就会身亡', '及时止血，避免了失血身亡', '及时止血，避免失血过多、失血身亡',
+    '中毒，随时会死亡', '重伤，幸免于死亡', '重伤，恐将毙命', '重伤，逃过死亡', '重伤，走向死亡',
+    '中毒，将于三日后毒发身亡', '中毒，将因失血身亡', '中毒，恐在三日后毒发身亡', '中毒，要在今夜身亡',
+    '高烧若不退，三日后身亡', '若不治身亡', '中毒，不治疗身亡', '（若中毒）毒发身亡', '中毒：若发作，三日后毒发身亡', '中毒，如高烧不退，三日后身亡', '重伤，老不治将身亡',
+    '中毒，预计三日后毒发身亡', '重伤，处于临床死亡，现已恢复心跳', '已复活，左肩有伤', '左肩有伤',
+  ])('不认：%s', value =>
+    expect(writesCausedDeath(value)).toBe(false))
+
+  it('先去掉本人名字再判死因加死', () => {
+    expect(writesCausedDeath('陆长生：心口中箭，当场身亡', '陆长生')).toBe(true)
+    expect(writesCausedDeath('张不凡心口中箭身亡', '张不凡')).toBe(true)
+    expect(writesCausedDeath('若兰心口中箭，当场身亡', '若兰')).toBe(true)
+    expect(writesCausedDeath('若兰：心口中箭，当场身亡', '若兰')).toBe(true)
+    expect(writesCausedDeath('陈康复仇时中箭身亡', '陈康')).toBe(true)
+    expect(writesCausedDeath('温若无外伤，毒发身亡', '温若')).toBe(true)
+    expect(writesCausedDeath('可：心口中箭，当场身亡', '可')).toBe(true)
+    expect(writesCausedDeath('张心口中箭身亡', '张')).toBe(true)
+    expect(writesCausedDeath('温若：心口中箭，当场身亡', '裴远舟')).toBe(true)
+    expect(writesCausedDeath('可能中毒身亡', '可')).toBe(false)
+    expect(writesCausedDeath('若中毒身亡', '若')).toBe(false)
+    expect(writesCausedDeath('未曾身亡', '未')).toBe(false)
+    expect(writesCausedDeath('不曾身亡', '不')).toBe(false)
+    expect(writesCausedDeath('避免失血身亡', '避')).toBe(false)
+    expect(writesCausedDeath('将于三日后毒发身亡', '将')).toBe(false)
+  })
+
+  it('超长数字串与顿号并列串正常返回结果', () => {
+    const digits = '1'.repeat(20_000)
+    expect(writesCausedDeath(`${digits}身亡`)).toBe(true)
+    expect(writesCausedDeath(`高烧${digits}身亡`)).toBe(true)
+    expect(writesCausedDeath(`${'避免死亡、'.repeat(8_000)}失血身亡`)).toBe(false)
+    expect(writesCausedDeath(`${'左肋中刀、'.repeat(8_000)}失血身亡`)).toBe(true)
   })
 })
