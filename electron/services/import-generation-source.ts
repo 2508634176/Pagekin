@@ -4,6 +4,7 @@ import { countDraftUnits } from '../../src/shared/draft-units'
 import { createImportRunChapterBatchCheckpointId, parseImportRunChapterBatchCheckpointId } from '../../src/shared/import-run'
 import { buildManuscriptCastIndex, type ManuscriptCastIndex, type ManuscriptCastIndexBlueprint, type ManuscriptCastIndexChapterNote } from '../../src/shared/import-cast-index'
 import type { ImportGenerationContext, ImportGenerationSlot } from '../../src/shared/import-generation'
+import { BlueprintRepository } from '../repositories/blueprint-repository'
 import { ProjectCoreRepository } from '../repositories/project-core-repository'
 import { inNonceChain, type GenerationClick } from '../repositories/generation-run-index'
 
@@ -59,7 +60,7 @@ export function captureImportGenerationContext(db: Database.Database, slot: Impo
 }
 
 function tableExists(db: Database.Database, name: string): boolean {
-  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(name))
+  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type IN ('table', 'view') AND name=?").get(name))
 }
 
 function captureGlobalCastIndex(
@@ -68,70 +69,79 @@ function captureGlobalCastIndex(
 ): ManuscriptCastIndex | undefined {
   if (!rows.length) return undefined
   const chapterNumbers = new Set(rows.map(row => row.chapter_number))
-  const relationHintsByChapter = new Map<number, Array<{ from: string; to: string; relation: string }>>()
-  if (tableExists(db, 'blueprint_commit_operations')) {
-    const ops = db.prepare('SELECT character_sync_input FROM blueprint_commit_operations ORDER BY rowid').all() as Array<{ character_sync_input: string }>
-    for (const op of ops) {
-      let items: unknown
-      try { items = JSON.parse(op.character_sync_input) } catch { continue }
-      if (!Array.isArray(items)) continue
-      for (const item of items) {
-        if (!item || typeof item !== 'object') continue
-        const chapterNumber = (item as { chapterNumber?: unknown }).chapterNumber
-        const hints = (item as { relationshipHints?: unknown }).relationshipHints
-        if (typeof chapterNumber !== 'number' || !chapterNumbers.has(chapterNumber) || !Array.isArray(hints)) continue
-        const valid = hints.flatMap(hint => {
+  const persistedBlueprints = tableExists(db, 'blueprints')
+    ? BlueprintRepository.getAll(db).filter(blueprint => chapterNumbers.has(blueprint.chapterNumber))
+    : []
+  const committedHints = persistedBlueprints.length > 0 && tableExists(db, 'blueprint_commit_operations')
+    ? BlueprintRepository.committedRelationshipHints(persistedBlueprints, db)
+    : {}
+
+  const blueprints: ManuscriptCastIndexBlueprint[] = persistedBlueprints.map(blueprint => {
+    const rawHints = committedHints[blueprint.chapterNumber]
+    const validHints = Array.isArray(rawHints)
+      ? rawHints.flatMap(hint => {
           if (!hint || typeof hint !== 'object') return []
           const { from, to, relation } = hint as { from?: unknown; to?: unknown; relation?: unknown }
           if (typeof from !== 'string' || typeof to !== 'string' || typeof relation !== 'string') return []
           return [{ from, to, relation }]
         })
-        if (valid.length > 0) relationHintsByChapter.set(chapterNumber, valid)
-      }
+      : []
+    return {
+      chapterNumber: blueprint.chapterNumber,
+      title: blueprint.title,
+      keyEvents: blueprint.keyEvents,
+      characters: blueprint.characters,
+      ...(validHints.length > 0 ? { relationshipHints: validHints } : {}),
     }
-  }
-
-  const blueprints: ManuscriptCastIndexBlueprint[] = []
-  if (tableExists(db, 'blueprints')) {
-    const blueprintRows = db.prepare('SELECT chapter_number,title,key_events,characters FROM blueprints ORDER BY chapter_number').all() as Array<{
-      chapter_number: number; title: string; key_events: string; characters: string
-    }>
-    for (const row of blueprintRows) {
-      if (!chapterNumbers.has(row.chapter_number)) continue
-      let characters: string[] = []
-      try {
-        const parsed = JSON.parse(row.characters) as unknown
-        if (Array.isArray(parsed)) characters = parsed.filter((name): name is string => typeof name === 'string')
-      } catch { characters = [] }
-      blueprints.push({
-        chapterNumber: row.chapter_number,
-        title: row.title,
-        keyEvents: row.key_events,
-        characters,
-        ...(relationHintsByChapter.has(row.chapter_number) ? { relationshipHints: relationHintsByChapter.get(row.chapter_number) } : {}),
-      })
-    }
-  }
+  })
 
   const chapterNotes: ManuscriptCastIndexChapterNote[] = []
   if (tableExists(db, 'summary_snapshots')) {
     const unresolvedByChapter = new Map<number, Set<string>>()
-    if (tableExists(db, 'character_identity_proposals') && tableExists(db, 'finalization_outbox')) {
-      const finalizationChapters = new Map((db.prepare('SELECT finalization_id,chapter_number FROM finalization_outbox').all() as Array<{
-        finalization_id: string; chapter_number: number
-      }>).map(row => [row.finalization_id, row.chapter_number]))
+    if (tableExists(db, 'character_identity_proposals') && tableExists(db, 'finalization_outbox') && tableExists(db, 'drafts')) {
+      const authoritativeFinalizations = new Map(
+        (db.prepare(`SELECT o.finalization_id, d.chapter_number, o.content_hash, d.version
+          FROM drafts d
+          JOIN finalization_outbox o ON o.draft_id = d.id
+          WHERE d.status = 'finalized'
+            AND NOT EXISTS (
+              SELECT 1 FROM drafts newer
+              WHERE newer.chapter_number = d.chapter_number
+                AND newer.status = 'finalized'
+                AND (newer.version > d.version OR (newer.version = d.version AND newer.id > d.id))
+            )`).all() as Array<{
+          finalization_id: string
+          chapter_number: number
+          content_hash: string
+          version: number
+        }>).map(row => [row.finalization_id, row]),
+      )
       const proposals = db.prepare("SELECT raw_value FROM character_identity_proposals WHERE source_key LIKE 'character-proposal-v1:%' ORDER BY proposal_id").all() as Array<{ raw_value: string }>
       for (const proposal of proposals) {
-        let envelope: { batch?: { source?: { kind?: string }; items?: Array<{ fields?: { name?: unknown } }> }; proof?: { provenance?: { source?: { sourceId?: string } } } }
+        let envelope: {
+          batch?: {
+            status?: unknown
+            source?: { kind?: string }
+            items?: Array<{ fields?: { name?: unknown } }>
+          }
+          proof?: {
+            provenance?: {
+              source?: { sourceId?: string; contentHash?: string; revision?: number }
+            }
+          }
+        }
         try { envelope = JSON.parse(proposal.raw_value) } catch { continue }
         if (envelope.batch?.source?.kind !== 'finalized-generation') continue
-        const sourceId = envelope.proof?.provenance?.source?.sourceId
-        const chapterNumber = sourceId ? finalizationChapters.get(sourceId) : undefined
-        if (chapterNumber === undefined || !chapterNumbers.has(chapterNumber)) continue
-        let names = unresolvedByChapter.get(chapterNumber)
+        if (envelope.batch?.status !== 'pending-approval') continue
+        const provenanceSource = envelope.proof?.provenance?.source
+        const authoritative = provenanceSource?.sourceId ? authoritativeFinalizations.get(provenanceSource.sourceId) : undefined
+        if (!authoritative || !chapterNumbers.has(authoritative.chapter_number)) continue
+        if (typeof provenanceSource?.contentHash === 'string' && provenanceSource.contentHash !== authoritative.content_hash) continue
+        if (typeof provenanceSource?.revision === 'number' && provenanceSource.revision !== authoritative.version) continue
+        let names = unresolvedByChapter.get(authoritative.chapter_number)
         if (!names) {
           names = new Set()
-          unresolvedByChapter.set(chapterNumber, names)
+          unresolvedByChapter.set(authoritative.chapter_number, names)
         }
         for (const item of envelope.batch.items ?? []) {
           if (typeof item.fields?.name === 'string' && item.fields.name.trim()) names.add(item.fields.name.trim())

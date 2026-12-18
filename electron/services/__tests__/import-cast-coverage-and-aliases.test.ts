@@ -345,4 +345,77 @@ describe('#1370 Form 2A stage order, CastIndex, aliases persistence, and rename 
 
     expect(proposalService(project.projectId).identitySnapshot().characters.find(item => item.characterId === chenId)?.retired).toBe(true)
   })
+
+  it('ignores obsolete blueprint relationship hints, cancelled proposals, and superseded finalized proposals when capturing castIndex', () => {
+    const db = getProjectDb()!
+    const project = projectAccess.probeExistingProject(root)
+    if (project.kind !== 'manifest') throw new Error('expected manifest')
+    const chapters = [makeChapter(1, '第一章陆沉来到码头。')]
+    ImportRunRepository.prepare({
+      runId: 'cast-clean-run',
+      purpose: 'reference',
+      sourceFingerprint: 'e'.repeat(64),
+      sourceDisplay: [{ displayName: 'clean.txt', mediaType: 'text/plain', size: 100 }],
+      locale: 'zh-CN',
+      chapters,
+    })
+    BlueprintRepository.commitRange({
+      operationId: 'bp-old-hints',
+      mode: 'replace-range',
+      startChapter: 1,
+      endChapter: 1,
+      blueprints: [{
+        ...makeBlueprint(1, ['陆沉'], '旧蓝图事件'),
+        relationshipHints: [{ from: '陆沉', to: '已删旧角色', relation: '旧关系' }],
+      }],
+    })
+    BlueprintRepository.commitRange({
+      operationId: 'bp-new-clean',
+      mode: 'replace-range',
+      startChapter: 1,
+      endChapter: 1,
+      blueprints: [makeBlueprint(1, ['陆沉'], '新蓝图事件')],
+    })
+
+    const contentV1Id = Number(db.prepare('INSERT INTO contents(body) VALUES(?)').run('旧版正文').lastInsertRowid)
+    const contentV2Id = Number(db.prepare('INSERT INTO contents(body) VALUES(?)').run('新版正文').lastInsertRowid)
+    const draftV1Id = Number(db.prepare("INSERT INTO drafts_all(chapter_number,version,content_id,status,word_count) VALUES(1,1,?,'finalized',4)").run(contentV1Id).lastInsertRowid)
+    const draftV2Id = Number(db.prepare("INSERT INTO drafts_all(chapter_number,version,content_id,status,word_count) VALUES(1,2,?,'finalized',4)").run(contentV2Id).lastInsertRowid)
+    const hashV1 = sha256('旧版正文')
+    const hashV2 = sha256('新版正文')
+    db.prepare(`INSERT INTO finalization_outbox_all(finalization_id,draft_id,chapter_number,chapter_title,content_hash,content_revision,content_snapshot,target_file_name,publication_status)
+      VALUES(?,?,?,?,?,1,?,'ch1-v1.md','published')`).run('fin-v1', draftV1Id, 1, '第1章', hashV1, '旧版正文')
+    db.prepare(`INSERT INTO finalization_outbox_all(finalization_id,draft_id,chapter_number,chapter_title,content_hash,content_revision,content_snapshot,target_file_name,publication_status)
+      VALUES(?,?,?,?,?,2,?,'ch1-v2.md','published')`).run('fin-v2', draftV2Id, 1, '第1章', hashV2, '新版正文')
+    db.prepare(`INSERT INTO summary_snapshots_all(chapter_number,draft_id,chapter_notes) VALUES(1,?,'陆沉查案笔记')`).run(draftV2Id)
+
+    const insertProposal = (id: string, status: string, sourceId: string, contentHash: string, revision: number, name: string) => {
+      const raw = JSON.stringify({
+        batch: {
+          proposalBatchId: id,
+          status,
+          source: { kind: 'finalized-generation' },
+          items: [{ fields: { name } }],
+        },
+        proof: {
+          provenance: {
+            source: { sourceId, contentHash, revision },
+          },
+        },
+      })
+      db.prepare('INSERT INTO character_identity_proposals(proposal_id,owner_character_id,source_key,source_hash,raw_value,candidate_ids_json) VALUES(?,NULL,?,?,?,?)')
+        .run(id, `character-proposal-v1:${project.projectId}`, sha256(raw), raw, '[]')
+    }
+    insertProposal('cpb:superseded', 'pending-approval', 'fin-v1', hashV1, 1, '旧版废稿角色')
+    insertProposal('cpb:cancelled', 'cancelled', 'fin-v2', hashV2, 2, '已取消角色')
+    insertProposal('cpb:current', 'pending-approval', 'fin-v2', hashV2, 2, '当前未决新角色')
+
+    const ctx = captureImportGenerationContext(db, { runId: 'cast-clean-run', stage: 'global', batchId: 'done' })
+    const rawNames = ctx.castIndex?.candidates.map(item => item.rawName) ?? []
+    expect(rawNames).toContain('陆沉')
+    expect(rawNames).toContain('当前未决新角色')
+    expect(rawNames).not.toContain('已删旧角色')
+    expect(rawNames).not.toContain('旧版废稿角色')
+    expect(rawNames).not.toContain('已取消角色')
+  })
 })

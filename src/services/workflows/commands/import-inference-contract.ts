@@ -449,6 +449,7 @@ function uniqueAliasOwnerMap(entries: readonly { name?: string; aliases?: readon
 }
 
 export const IMPORT_CARD_BATCH_SIZE = 5
+export const IMPORT_LEGACY_CARD_BATCH_SIZE = 3
 export const IMPORT_CARD_RECOVERY_PURPOSE = 'import-inference:endpoint-card-recovery'
 
 export interface ImportRecoveryTarget {
@@ -456,6 +457,19 @@ export interface ImportRecoveryTarget {
   note?: string
   aliases?: string[]
   evidenceChapters?: number[]
+}
+
+function excludedCastKeys(root: Record<string, unknown>): Set<string> {
+  const excluded = new Set<string>()
+  if (!Array.isArray(root.excludedCandidates)) return excluded
+  for (const item of root.excludedCandidates) {
+    if (!isRecord(item)) continue
+    const rawName = decodedLabel(item.rawName)
+    if (!rawName) continue
+    const key = aliasLookupKey(rawName)
+    if (key) excluded.add(key)
+  }
+  return excluded
 }
 
 export function importEndpointRecoveryTargets(
@@ -506,14 +520,44 @@ export function importEndpointRecoveryTargets(
     }
   }
   const dangling = [...references.keys()].sort((a, b) => references.get(b)! - references.get(a)!)
-  return [...listed, ...dangling.map(name => ({ name }))]
+  const unaccounted: ImportRecoveryTarget[] = []
+  if (castIndex?.candidates.length) {
+    const accountedKeys = new Set<string>()
+    for (const name of known) accountedKeys.add(aliasLookupKey(name))
+    for (const name of dangling) accountedKeys.add(aliasLookupKey(name))
+    for (const card of cards) {
+      const name = decodedLabel(card.name)
+      for (const alias of (name ? normalizeCharacterAliases(card.aliases, name) : undefined) ?? []) {
+        accountedKeys.add(aliasLookupKey(alias))
+      }
+    }
+    for (const target of listed) {
+      for (const alias of target.aliases ?? []) accountedKeys.add(aliasLookupKey(alias))
+    }
+    for (const excluded of excludedCastKeys(root)) accountedKeys.add(excluded)
+    for (const candidate of castIndex.candidates) {
+      const key = aliasLookupKey(candidate.rawName)
+      if (!key || accountedKeys.has(key)) continue
+      accountedKeys.add(key)
+      unaccounted.push({
+        name: candidate.rawName,
+        ...(candidate.sampleEvents[0] ? { note: candidate.sampleEvents[0] } : {}),
+        ...(candidate.chapters.length ? { evidenceChapters: candidate.chapters.slice(0, 6) } : {}),
+      })
+    }
+  }
+  return [...listed, ...dangling.map(name => ({ name })), ...unaccounted]
 }
 
-export function importRecoveryBatches(targets: readonly ImportRecoveryTarget[]): ImportRecoveryTarget[][] {
+export function importRecoveryBatches(
+  targets: readonly ImportRecoveryTarget[],
+  batchSize = IMPORT_CARD_BATCH_SIZE,
+): ImportRecoveryTarget[][] {
+  const limit = Math.max(1, batchSize)
   const batches: ImportRecoveryTarget[][] = []
   for (const target of targets) {
     const batch = batches.at(-1)
-    if (batch && batch.length < IMPORT_CARD_BATCH_SIZE && !batch.some(other => other.name === target.name)) batch.push(target)
+    if (batch && batch.length < limit && !batch.some(other => other.name === target.name)) batch.push(target)
     else batches.push([target])
   }
   return batches
@@ -644,11 +688,14 @@ export function decodeRecoveredImportInference(
   deltas: readonly string[],
   text: UiText,
   castIndex?: ManuscriptCastIndex,
+  batchSize = IMPORT_CARD_BATCH_SIZE,
 ): RecoveredImportInference {
   const root = parseImportInferenceJsonObject(original)
   let cards = importInferenceCards(root, text)
   const targets = importEndpointRecoveryTargets(original, text, castIndex)
-  const batches = Array.isArray(root.otherCharacters) ? importRecoveryBatches(targets) : undefined
+  const batches = Array.isArray(root.otherCharacters) || Boolean(castIndex)
+    ? importRecoveryBatches(targets, batchSize)
+    : undefined
   const filled = new Set<ImportRecoveryTarget>()
   let accepted = 0
   for (const [index, delta] of deltas.entries()) {

@@ -12,7 +12,13 @@ import type { ImportGenerationContext } from '../../src/shared/import-generation
 import type { ManuscriptCastIndex } from '../../src/shared/import-cast-index'
 import { proveFinalizedCharacterGeneration } from './finalized-character-generation-proof'
 import { readLegacyRosterGenerationProof } from './legacy-roster-generation-proof'
-import { decodeRecoveredImportInference, IMPORT_CARD_RECOVERY_PURPOSE, IMPORT_INFERENCE_ROUNDS } from '../../src/services/workflows/commands/import-inference-contract'
+import {
+  decodeRecoveredImportInference,
+  IMPORT_CARD_BATCH_SIZE,
+  IMPORT_CARD_RECOVERY_PURPOSE,
+  IMPORT_INFERENCE_ROUNDS,
+  IMPORT_LEGACY_CARD_BATCH_SIZE,
+} from '../../src/services/workflows/commands/import-inference-contract'
 import { preservesStructuredJsonEvidence } from '../../src/services/workflows/structured-syntax-repair'
 
 function importCharacterEntriesFromArtifacts(
@@ -49,7 +55,13 @@ function importCharacterEntriesFromArtifacts(
   const original = accepted.at(-1)
   if (!original) return null
   try {
-    return decodeRecoveredImportInference(original, endpoint.map(output), (_zh, en) => en, castIndex).result.characterCards
+    const deltas = endpoint.map(output)
+    const primary = decodeRecoveredImportInference(original, deltas, (_zh, en) => en, castIndex, IMPORT_CARD_BATCH_SIZE)
+    if (deltas.length > 0 && primary.accepted < deltas.length) {
+      const legacy = decodeRecoveredImportInference(original, deltas, (_zh, en) => en, undefined, IMPORT_LEGACY_CARD_BATCH_SIZE)
+      if (legacy.accepted > primary.accepted) return legacy.result.characterCards
+    }
+    return primary.result.characterCards
   } catch { return null }
 }
 

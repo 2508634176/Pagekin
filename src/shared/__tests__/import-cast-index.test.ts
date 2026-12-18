@@ -114,4 +114,54 @@ describe('import-cast-index', () => {
     expect(evidence).toContain('sealed box')
     expect(evidence).not.toMatch(/[\u3400-\u9FFF]/u)
   })
+
+  it('keeps every raw candidate name in global prompt even when verbose evidence exceeds the budget', () => {
+    const blueprints = Array.from({ length: 85 }, (_, index) => {
+      const chapterNumber = index + 1
+      const name = `角色${chapterNumber}`
+      return {
+        chapterNumber,
+        title: `第${chapterNumber}章`,
+        keyEvents: `${name}在旧港码头追查沉船线索并遭遇埋伏，${'详细冲突记录'.repeat(30)}`,
+        characters: [name],
+        relationshipHints: [{ from: name, to: '林岚', relation: '合作调查旧港走私案' }],
+      }
+    })
+    const index = buildManuscriptCastIndex({ blueprints, chapters: [] })
+    const prompt = formatCastIndexForGlobalPrompt(index, 'zh-CN')
+
+    expect(index.candidates.length).toBeGreaterThanOrEqual(85)
+    for (let i = 1; i <= 85; i += 1) {
+      expect(prompt).toContain(`角色${i}`)
+    }
+  })
+
+  it('retains the latest appearance excerpt and event across canonical name and aliases', () => {
+    const index = buildManuscriptCastIndex({
+      blueprints: [
+        { chapterNumber: 1, title: '第一章', keyEvents: '陈九在码头接人', characters: ['陈九'] },
+        { chapterNumber: 2, title: '第二章', keyEvents: '陈九在当铺核账', characters: ['陈九'] },
+        { chapterNumber: 3, title: '第三章', keyEvents: '陈九赴茶楼赴约', characters: ['陈九'] },
+        { chapterNumber: 20, title: '第二十章', keyEvents: '老陈负伤藏身南湾密室', characters: ['老陈'] },
+      ],
+      chapters: [
+        { number: 1, title: '第一章', content: '陈九站在码头油灯下等候来客。' },
+        { number: 2, title: '第二章', content: '陈九翻开当铺柜台里的账本。' },
+        { number: 3, title: '第三章', content: '陈九在茶楼二层低声交代计划。' },
+        { number: 20, title: '第二十章', content: '夜雨里老陈捂着右肩伤口退入南湾密室。' },
+      ],
+    })
+
+    const evidence = buildGroundedBatchEvidence(
+      [{ name: '陈九', aliases: ['老陈'], evidenceChapters: [1, 2, 3, 20] }],
+      index,
+      [],
+      'zh-CN',
+    )
+
+    expect(evidence).toContain('末见第20章')
+    expect(evidence).toContain('原文片段（第20章）')
+    expect(evidence).toContain('南湾密室')
+    expect(evidence).toContain('Ch20: 老陈负伤藏身南湾密室')
+  })
 })

@@ -639,4 +639,64 @@ describe('InferGlobalSettingsCommand relationship endpoint recovery', () => {
     expect(entries.find(entry => entry.name === '陆舟')?.relationships).toEqual([{ target: '陈九', relation: '线人' }])
     expect(entries.find(entry => entry.name === '韩烁')?.aliases).toEqual(['韩管事'])
   })
+
+  it('recovers indexed cast candidates omitted from characterCards, otherCharacters, and excludedCandidates while skipping explicit exclusions', async () => {
+    const invoke = stubSuccessfulImportIpc()
+    const initial = {
+      ...validInference(),
+      otherCharacters: [],
+      excludedCandidates: [
+        { rawName: '书灵系统', reason: 'system-ui' },
+        { rawName: '车夫', reason: 'incidental' },
+      ],
+    }
+    const generateStream = respondWith([initial, { characterCards: [card('赵老三', 'supporting')] }])
+    const context = createContext('author-manuscript')
+    context.data.importCastIndex = {
+      candidates: [
+        {
+          rawName: '陆舟',
+          chapters: [1, 2],
+          firstChapter: 1,
+          lastChapter: 2,
+          sampleEvents: ['Ch1: 陆舟返港'],
+          relationHints: [],
+          excerpts: [],
+        },
+        {
+          rawName: '赵老三',
+          chapters: [2],
+          firstChapter: 2,
+          lastChapter: 2,
+          sampleEvents: ['Ch2: 赵老三在码头交出密信'],
+          relationHints: [],
+          excerpts: [{ chapterNumber: 2, text: '赵老三压低帽檐，把密信塞进陆舟衣袋。' }],
+        },
+        {
+          rawName: '书灵系统',
+          chapters: [1],
+          firstChapter: 1,
+          lastChapter: 1,
+          sampleEvents: ['Ch1: 提示音'],
+          relationHints: [],
+          excerpts: [],
+        },
+        {
+          rawName: '车夫',
+          chapters: [1],
+          firstChapter: 1,
+          lastChapter: 1,
+          sampleEvents: ['Ch1: 路过'],
+          relationHints: [],
+          excerpts: [],
+        },
+      ],
+      chapterSummaries: [{ chapterNumber: 2, title: '码头密信', keyEvents: '赵老三交出密信', characters: ['陆舟', '赵老三'] }],
+    }
+
+    await new InferGlobalSettingsCommand().execute({ step: {}, context, callbacks })
+
+    expect(generateStream).toHaveBeenCalledTimes(2)
+    expect(committedEntries(invoke).map(entry => entry.name)).toEqual(['陆舟', '苏绾', '顾岩', '赵老三'])
+  })
 })

@@ -304,30 +304,55 @@ export function formatCastIndexForGlobalPrompt(
       : `【全书出场人物原始名录（共 ${index.candidates.length} 个名字，按出场章数降序）】\n请对下面每个名字明确归宿（放入 characterCards、otherCharacters 或 excludedCandidates，合并同人别名/笔名/称呼，排除无独立人格系统界面与无名龙套）：`
     const lines = [header]
     usedChars += header.length
-    const candidateBudget = Math.floor(MAX_GLOBAL_PROMPT_CHARS * 0.65)
-    for (const candidate of index.candidates) {
+    const prepared = index.candidates.map(candidate => {
       const range = candidate.firstChapter === candidate.lastChapter
         ? (english ? `ch ${candidate.firstChapter}` : `第${candidate.firstChapter}章`)
         : (english ? `ch ${candidate.firstChapter}-${candidate.lastChapter}` : `第${candidate.firstChapter}-${candidate.lastChapter}章`)
-      const parts = [
-        english
-          ? `- ${candidate.rawName} (${candidate.chapters.length} ${candidate.chapters.length === 1 ? 'ch' : 'chs'}, ${range})`
-          : `- ${candidate.rawName}（出场 ${candidate.chapters.length} 章，${range}）`,
-      ]
+      const compact = english
+        ? `- ${candidate.rawName} (${candidate.chapters.length} ${candidate.chapters.length === 1 ? 'ch' : 'chs'}, ${range})`
+        : `- ${candidate.rawName}（出场 ${candidate.chapters.length} 章，${range}）`
+      const extraParts: string[] = []
       if (candidate.relationHints.length > 0) {
-        parts.push(english
+        extraParts.push(english
           ? `relations: ${candidate.relationHints.slice(0, 3).join('; ')}`
           : `关系线索：${candidate.relationHints.slice(0, 3).join('；')}`)
       }
       if (candidate.sampleEvents.length > 0) {
-        parts.push(english
+        extraParts.push(english
           ? `events: ${candidate.sampleEvents.slice(0, 2).join(' | ')}`
           : `事件：${candidate.sampleEvents.slice(0, 2).join(' | ')}`)
       }
-      const line = parts.join(' | ')
-      if (usedChars + line.length + 1 > candidateBudget) break
-      lines.push(line)
-      usedChars += line.length + 1
+      return {
+        rawName: candidate.rawName,
+        compact,
+        extra: extraParts.length > 0 ? ` | ${extraParts.join(' | ')}` : '',
+      }
+    })
+    const totalCompactChars = prepared.reduce((sum, item) => sum + item.compact.length + 1, 0)
+    const minCandidateBudget = Math.floor(MAX_GLOBAL_PROMPT_CHARS * 0.65)
+    const maxCandidateBudget = Math.floor(MAX_GLOBAL_PROMPT_CHARS * 0.85)
+    const candidateBudget = Math.min(maxCandidateBudget, Math.max(minCandidateBudget, header.length + totalCompactChars))
+    let remainingEnrichment = Math.max(0, candidateBudget - header.length - totalCompactChars)
+    const overflowNames: string[] = []
+    for (const item of prepared) {
+      let line = item.compact
+      if (item.extra && item.extra.length <= remainingEnrichment) {
+        line += item.extra
+        remainingEnrichment -= item.extra.length
+      }
+      if (usedChars + line.length + 1 <= candidateBudget) {
+        lines.push(line)
+        usedChars += line.length + 1
+      } else {
+        overflowNames.push(item.rawName)
+      }
+    }
+    if (overflowNames.length > 0) {
+      const overflowLine = english
+        ? `- Remaining cast names: ${overflowNames.join(', ')}`
+        : `- 其余出场名录：${overflowNames.join('、')}`
+      lines.push(overflowLine)
+      usedChars += overflowLine.length + 1
     }
     sections.push(lines.join('\n'))
   }
@@ -403,7 +428,22 @@ export function buildGroundedBatchEvidence(
       lines.push(english ? `  Relations: ${relations.join('; ')}` : `  关系线索：${relations.join('；')}`)
     }
 
-    const events = [...new Set(matchedCandidates.flatMap(candidate => candidate.sampleEvents))].slice(0, 3)
+    const allEvents = [...new Set(matchedCandidates.flatMap(candidate => candidate.sampleEvents))]
+    const events: string[] = []
+    if (allEvents.length <= 3) {
+      events.push(...allEvents)
+    } else {
+      events.push(allEvents[0]!, allEvents[Math.floor(allEvents.length / 2)]!, allEvents[allEvents.length - 1]!)
+    }
+    if (lastChapter !== undefined) {
+      const latestSummary = summaryByChapter.get(lastChapter)
+      const latestTag = `Ch${lastChapter}:`
+      if (latestSummary?.keyEvents && !events.some(item => item.includes(latestTag) || item.includes(latestSummary.keyEvents))) {
+        const latestEvent = `${latestTag} ${latestSummary.keyEvents}`
+        if (events.length >= 3) events[events.length - 1] = latestEvent
+        else events.push(latestEvent)
+      }
+    }
     if (events.length === 0 && chapters.length > 0) {
       for (const chapterNumber of representativeChapters(chapters)) {
         const summary = summaryByChapter.get(chapterNumber)
@@ -414,28 +454,35 @@ export function buildGroundedBatchEvidence(
       lines.push(english ? `  Events: ${events.join(' | ')}` : `  情节摘要：${events.join(' | ')}`)
     }
 
+    const byChapterExcerpt = new Map<number, CastChapterExcerpt>()
+    for (const candidate of matchedCandidates) {
+      for (const excerpt of candidate.excerpts) {
+        if (!byChapterExcerpt.has(excerpt.chapterNumber)) byChapterExcerpt.set(excerpt.chapterNumber, excerpt)
+      }
+    }
+    const uniqueExcerpts = [...byChapterExcerpt.values()].sort((left, right) => left.chapterNumber - right.chapterNumber)
     const excerpts: CastChapterExcerpt[] = []
-    const seenExcerptChapters = new Set<number>()
-    const preferredChapters = new Set(target.evidenceChapters ?? [])
-    const allCandidateExcerpts = matchedCandidates
-      .flatMap(candidate => candidate.excerpts)
-      .sort((left, right) => {
+    if (uniqueExcerpts.length <= 3) {
+      excerpts.push(...uniqueExcerpts)
+    } else {
+      const latestExcerpt = uniqueExcerpts[uniqueExcerpts.length - 1]!
+      const preferredChapters = new Set(target.evidenceChapters ?? [])
+      const earlier = uniqueExcerpts.slice(0, -1).sort((left, right) => {
         const leftPreferred = preferredChapters.has(left.chapterNumber) ? 0 : 1
         const rightPreferred = preferredChapters.has(right.chapterNumber) ? 0 : 1
         return leftPreferred - rightPreferred || left.chapterNumber - right.chapterNumber
       })
-    for (const excerpt of allCandidateExcerpts) {
-      if (excerpts.length >= 3) break
-      if (seenExcerptChapters.has(excerpt.chapterNumber)) continue
-      seenExcerptChapters.add(excerpt.chapterNumber)
-      excerpts.push(excerpt)
+      excerpts.push(...earlier.slice(0, 2), latestExcerpt)
+      excerpts.sort((left, right) => left.chapterNumber - right.chapterNumber)
     }
     if (excerpts.length === 0) {
+      const fallbackMatches: CastChapterExcerpt[] = []
       for (const chapter of fallbackChapters) {
-        if (excerpts.length >= 2) break
         const found = extractMentionExcerpt(chapter.content, searchNames)
-        if (found) excerpts.push({ chapterNumber: chapter.number, text: found })
+        if (found) fallbackMatches.push({ chapterNumber: chapter.number, text: found })
       }
+      if (fallbackMatches.length <= 2) excerpts.push(...fallbackMatches)
+      else excerpts.push(fallbackMatches[0]!, fallbackMatches[fallbackMatches.length - 1]!)
     }
     for (const excerpt of excerpts) {
       lines.push(english
