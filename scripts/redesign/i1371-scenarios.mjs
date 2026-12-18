@@ -42,6 +42,8 @@ export const I1371_SCENARIOS = {
       await select.waitFor({ state: 'visible' })
       const defaultAction = await select.inputValue()
       assert.equal(defaultAction, 'keep-unresolved', '无资料定稿候选默认暂不采用')
+      const acceptButton = card.getByRole('button', { name: '接受这些决策' })
+      assert.equal(await acceptButton.isDisabled(), true, '全项暂不采用时不能提交批准')
       const previewText = (await card.innerText()).replace(/\s+/gu, ' ').trim()
       assert.match(previewText, /来自第 3 章定稿/u)
       assert.match(previewText, /已有同名角色：林岚/u)

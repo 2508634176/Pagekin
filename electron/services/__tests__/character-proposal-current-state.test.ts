@@ -690,4 +690,83 @@ describe('character proposal approval currentState preservation (#1371)', () => 
     expect(row.cs_location).toBe('新地点')
     expect(row.cs_key_items).toBe('旧版手记')
   })
+
+  it('ignores blank fields in finalized-generation proposals so existing derived state is not silently cleared', async () => {
+    const f = createFixture({
+      chapters: [
+        { chapterNumber: 1, title: '第一章', prose: '林岚抵达旧港码头。', withSummarySnapshot: true },
+        { chapterNumber: 2, title: '第二章', prose: '林岚夜探石桥。', withSummarySnapshot: true },
+      ],
+      initialCharacters: [{ name: '林岚', role: 'protagonist' }],
+    })
+    const linId = f.seededIds.get('林岚')!
+    const r1 = await f.runFinalizedExtraction(f.chapters[0]!, {
+      updates: [{ name: '林岚', currentState: { location: '旧港码头', recentEvents: '抵达码头' }, evidence: { text: '林岚抵达旧港码头。' } }],
+    })
+    const b1 = f.owner.characterProposals.read(r1.proposalBatchId!)
+    f.owner.characterProposals.approve({
+      proposalBatchId: b1.proposalBatchId,
+      expectedRevision: b1.revision,
+      operationId: 'approve-ch1-derived-loc',
+      selections: [{ selectionKey: b1.items[0]!.selectionKey, action: 'map', characterId: linId }],
+    })
+
+    const r2 = await f.runFinalizedExtraction(f.chapters[1]!, {
+      updates: [{ name: '林岚', currentState: { location: '   ', recentEvents: '夜探石桥' }, evidence: { text: '林岚夜探石桥。' } }],
+    })
+    const b2 = f.owner.characterProposals.read(r2.proposalBatchId!)
+    f.owner.characterProposals.approve({
+      proposalBatchId: b2.proposalBatchId,
+      expectedRevision: b2.revision,
+      operationId: 'approve-ch2-blank-loc',
+      selections: [{ selectionKey: b2.items[0]!.selectionKey, action: 'map', characterId: linId }],
+    })
+
+    const projected = currentCharacterProjection(f.db, 'project').find(row => row.character_id === linId)!
+    expect(projected.cs_location).toBe('旧港码头')
+    expect(projected.cs_recent_events).toBe('夜探石桥')
+  })
+
+  it('merges same-character finalized-generation patches in proposal item order regardless of request.selections order', async () => {
+    const f = createFixture({
+      chapters: [{ chapterNumber: 1, title: '第一章', prose: '老周走进码头。周明转入仓库。', withSummarySnapshot: true }],
+      initialCharacters: [{ name: '周明', role: 'supporting' }],
+    })
+    const zhouId = f.seededIds.get('周明')!
+    const r1 = await f.runFinalizedExtraction(f.chapters[0]!, {
+      updates: [
+        { name: '老周', currentState: { location: '码头', mentalState: '警惕' }, evidence: { text: '老周走进码头。' } },
+        { name: '周明', currentState: { location: '仓库', keyItems: '铁钥匙' }, evidence: { text: '周明转入仓库。' } },
+      ],
+    })
+    const batch = f.owner.characterProposals.read(r1.proposalBatchId!)
+    f.owner.characterProposals.approve({
+      proposalBatchId: batch.proposalBatchId,
+      expectedRevision: batch.revision,
+      operationId: 'approve-reversed-selections',
+      selections: [...batch.items].reverse().map(item => ({ selectionKey: item.selectionKey, action: 'map' as const, characterId: zhouId })),
+    })
+
+    const projected = currentCharacterProjection(f.db, 'project').find(row => row.character_id === zhouId)!
+    expect(projected.cs_location).toBe('仓库')
+    expect(projected.cs_mental_state).toBe('警惕')
+    expect(projected.cs_key_items).toBe('铁钥匙')
+  })
+
+  it('rejects all-keep-unresolved approval on finalized-generation and leaves the proposal pending', async () => {
+    const f = createFixture({
+      chapters: [{ chapterNumber: 1, title: '第一章', prose: '林岚站在北塔下。', withSummarySnapshot: true }],
+    })
+    const r1 = await f.runFinalizedExtraction(f.chapters[0]!, {
+      updates: [{ name: '林岚', currentState: { location: '北塔' }, evidence: { text: '林岚站在北塔下。' } }],
+    })
+    const batch = f.owner.characterProposals.read(r1.proposalBatchId!)
+    expect(() => f.owner.characterProposals.approve({
+      proposalBatchId: batch.proposalBatchId,
+      expectedRevision: batch.revision,
+      operationId: 'approve-all-deferred',
+      selections: batch.items.map(item => ({ selectionKey: item.selectionKey, action: 'keep-unresolved' as const })),
+    })).toThrow('CHARACTER_APPROVAL_SELECTION_REQUIRED')
+    expect(f.owner.characterProposals.listPendingFinalized()).toHaveLength(1)
+  })
 })

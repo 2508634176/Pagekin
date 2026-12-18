@@ -51,8 +51,8 @@ function extractFinalizedOccurrencePatch(rawValue: unknown, content: string): {
   for (const field of CHARACTER_STATE_TEXT_FIELDS) {
     if (!Object.hasOwn(rawValue.currentState, field)) continue
     const value = rawValue.currentState[field]
-    if (typeof value !== 'string') continue
-    currentState[field] = value
+    if (typeof value !== 'string' || !value.trim()) continue
+    currentState[field] = value.trim()
   }
   if (!Object.keys(currentState).length) return null
   return {
@@ -253,15 +253,15 @@ export class CharacterProposalService {
   }
   private applyImportCurrentStates(
     request: ApproveCharacterProposalRequest,
-    byKey: ReadonlyMap<string, CharacterProposalItem>,
+    items: readonly CharacterProposalItem[],
     created: readonly { selectionKey: string; characterId: string }[],
   ): void {
     const maxFinalized = this.db.prepare("SELECT COALESCE(MAX(chapter_number),0) FROM drafts WHERE status='finalized'").pluck().get() as number
+    const selectionByKey = new Map(request.selections.map(selection => [selection.selectionKey, selection]))
     const written = new Set<string>()
-    for (const selection of request.selections) {
-      if (selection.action === 'keep-unresolved') continue
-      const item = byKey.get(selection.selectionKey)
-      if (!item) continue
+    for (const item of items) {
+      const selection = selectionByKey.get(item.selectionKey)
+      if (!selection || selection.action === 'keep-unresolved') continue
       const characterId = selection.action === 'map'
         ? selection.characterId
         : created.find(entry => entry.selectionKey === selection.selectionKey)?.characterId
@@ -299,15 +299,15 @@ export class CharacterProposalService {
   }
   private applyFinalizedCurrentStates(
     request: ApproveCharacterProposalRequest,
-    byKey: ReadonlyMap<string, CharacterProposalItem>,
+    items: readonly CharacterProposalItem[],
     created: readonly { selectionKey: string; characterId: string }[],
     context: FinalizedCharacterContext,
   ): void {
+    const selectionByKey = new Map(request.selections.map(selection => [selection.selectionKey, selection]))
     const patchesByCharacter = new Map<string, FinalizedProposalCharacterPatch>()
-    for (const selection of request.selections) {
-      if (selection.action === 'keep-unresolved') continue
-      const item = byKey.get(selection.selectionKey)
-      if (!item) continue
+    for (const item of items) {
+      const selection = selectionByKey.get(item.selectionKey)
+      if (!selection || selection.action === 'keep-unresolved') continue
       const characterId = selection.action === 'map'
         ? selection.characterId
         : created.find(entry => entry.selectionKey === selection.selectionKey)?.characterId
@@ -374,7 +374,8 @@ export class CharacterProposalService {
       if (request.selections.length !== byKey.size || new Set(request.selections.map(item => item.selectionKey)).size !== byKey.size) throw new Error('CHARACTER_APPROVAL_SELECTION_INVALID')
       if (edits?.some(edit => !request.selections.some(selection => selection.selectionKey === edit.selectionKey && selection.action !== 'keep-unresolved')))
         throw new Error('CHARACTER_PROPOSAL_EDIT_INVALID')
-      if (batch.source.kind === 'legacy-roster-generation' && !request.selections.some(item => item.action === 'create' || item.action === 'map'))
+      if ((batch.source.kind === 'legacy-roster-generation' || batch.source.kind === 'finalized-generation')
+        && !request.selections.some(item => item.action === 'create' || item.action === 'map'))
         throw new Error('CHARACTER_APPROVAL_SELECTION_REQUIRED')
       const identityRequest: CharacterIdentityCommitRequest = { approval: { operationId: request.operationId, expectedRevision: request.expectedRevision,
         source: proof.provenance, action: batch.source.kind === 'legacy-roster-generation' || batch.source.kind === 'generation' && batch.source.inputKind === 'architecture' ? 'adopt-generated' : 'adopt-import' },
@@ -440,10 +441,10 @@ export class CharacterProposalService {
           .get(authorRequest.approval.operationId) as { payload_hash: string; receipt_json: string }
         envelope.authorEditProof = { payloadHash: authorReceipt.payload_hash, receiptHash: textHash(authorReceipt.receipt_json) }
       }
-      if (batch.source.kind === 'import') this.applyImportCurrentStates(request, byKey, receipt.created)
+      if (batch.source.kind === 'import') this.applyImportCurrentStates(request, batch.items, receipt.created)
       if (batch.source.kind === 'finalized-generation') {
         const finalizedContext = this.assertFinalizedSourceCurrent(envelope)
-        if (finalizedContext) this.applyFinalizedCurrentStates(request, byKey, receipt.created, finalizedContext)
+        if (finalizedContext) this.applyFinalizedCurrentStates(request, batch.items, receipt.created, finalizedContext)
       }
       refreshCharacterIdentityProjection(this.db)
       envelope.batch = { ...batch, status: 'approved', revision: finalRevision, approvalOperationId: request.operationId }

@@ -80,5 +80,9 @@ export function usePendingCharacterProposals(session: ProjectSessionContext) {
     }
   }
 
-  return { summaries, batch, choices, sourceChapter, setChoices, busy, error, read, decide, reload: loadSummaries }
+  function later() {
+    setBatch(null); setChoices(null); setSourceChapter(undefined)
+  }
+
+  return { summaries, batch, choices, sourceChapter, setChoices, busy, error, read, decide, later, reload: loadSummaries }
 }

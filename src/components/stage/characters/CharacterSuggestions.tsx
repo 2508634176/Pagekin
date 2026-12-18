@@ -99,8 +99,12 @@ function SessionSuggestions({ session }: { session: ProjectSessionContext }) {
               <CharacterProposalSelectionPanel batch={proposals.batch} choices={proposals.choices}
                 sourceChapter={proposals.sourceChapter} onChange={proposals.setChoices} disabled={busy} />
               <div className="cast-suggestion-decide">
+                <Button variant="text" size="sm" disabled={busy} onClick={proposals.later}>{text('以后再说', 'Decide later', '後で決める')}</Button>
                 <Button variant="text" size="sm" disabled={busy} onClick={() => { void proposals.decide('cancel') }}>{text('拒绝这些决策', 'Reject decisions', 'これらの案を拒否')}</Button>
-                <Button variant="secondary" size="sm" disabled={busy} onClick={() => { void proposals.decide('approve') }}>{text('接受这些决策', 'Accept decisions', 'これらの案を採用')}</Button>
+                <Button variant="secondary" size="sm"
+                  disabled={busy || (proposals.batch.source.kind === 'finalized-generation'
+                    && !proposals.choices.selections.some(choice => choice.action !== 'keep-unresolved'))}
+                  onClick={() => { void proposals.decide('approve') }}>{text('接受这些决策', 'Accept decisions', 'これらの案を採用')}</Button>
               </div>
             </li>
           )}
