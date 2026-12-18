@@ -1559,3 +1559,39 @@ describe('审稿数据标出恢复前的审修循环（#702）', () => {
     } finally { db.close() }
   })
 })
+
+describe('合并后人工改稿与无改动合并的复查投影（#1374）', () => {
+  it('合并后人工修改正文：不再自动复核，但仍标 followUp 为 none 直到保存复查报告', () => {
+    const db = fixture()
+    try {
+      const merged = mergedFindingCycle(db, 'manual-edit', '开场时门闩已修好，主角继续前进。')
+      const contentId = Number(db.prepare('SELECT content_id FROM drafts WHERE id=?').pluck().get(merged.seeded.draftId))
+      db.prepare('UPDATE contents SET body=? WHERE id=?').run('开场时门闩已修好，主角又推开木门。', contentId)
+
+      const before = ReviewCycleRepository.getByReviewId(merged.seeded.reviewId, db)
+      expect(before?.recheckDisposition).toBeUndefined()
+      expect(before?.followUp).toBe('none')
+
+      const followUpBody = JSON.stringify({ summary: '已复查。', items: [], followUp: { cycleId: merged.cycle.cycleId, changes: 1 } })
+      const followUpContentId = Number(db.prepare('INSERT INTO contents(body) VALUES(?)').run(followUpBody).lastInsertRowid)
+      const nextIndex = Number(db.prepare('SELECT COALESCE(MAX(review_index),0)+1 FROM reviews WHERE base_draft_id=?')
+        .pluck().get(merged.seeded.draftId))
+      db.prepare(`INSERT INTO reviews(base_draft_id,review_index,source_draft_chapter_number,
+        source_draft_version,source_draft_status,source_content,content_id) VALUES(?, ?, 1, 1, 'revised', ?, ?)`)
+        .run(merged.seeded.draftId, nextIndex, '开场时门闩已修好，主角又推开木门。', followUpContentId)
+
+      const after = ReviewCycleRepository.getByReviewId(merged.seeded.reviewId, db)
+      expect(after?.recheckDisposition).toBeUndefined()
+      expect(after?.followUp).toBe('done')
+    } finally { db.close() }
+  })
+
+  it('合并没有改动正文：重启后仍识别 followUp 为 unchanged', () => {
+    const db = fixture()
+    try {
+      const merged = mergedFindingCycle(db, 'unchanged-merge', '开场时门闩松动，主角立即停步。')
+      const projection = ReviewCycleRepository.getByReviewId(merged.seeded.reviewId, db)
+      expect(projection?.followUp).toBe('unchanged')
+    } finally { db.close() }
+  })
+})

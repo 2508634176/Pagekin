@@ -1562,6 +1562,21 @@ describe('恢复前的审稿：主按钮直接是重新审稿（#702）', () => 
       await openReport()
       expect(page.getByRole('button', { name: '重新复查' }).elements()).toEqual([])
     })
+
+    it('合并没有改动正文且重启后内存记录清空：仍说没有复查，不摆按钮', async () => {
+      const draft = backend.addDraft({ status: 'revised' })
+      const review = backend.addReview(draft)
+      backend.state.cycles.set(review.id, {
+        ...backend.state.cycles.get(review.id)!,
+        ...followUpPending,
+        followUp: 'unchanged' as never,
+      })
+      await mount()
+      await openDraft(draft.id)
+      await vi.waitFor(() => expect(chapterHint()).toBe('合并没有改动正文，没有复查。'))
+      await openReport()
+      expect(page.getByRole('button', { name: '重新复查' }).elements()).toEqual([])
+    })
   })
 
   it('最新审稿的循环读失败、更早的审稿有循环：仍显示最新一份，不退回更早的', async () => {

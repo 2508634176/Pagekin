@@ -7,6 +7,7 @@ import { createReviewOnlyWorkflow, createChapterWorkflow, createRepairFinalizeWo
 import { createBatchChapterWorkflow } from '../../services/workflows/batch-chapter-workflow'
 import { createDraftRecoveryWorkflow } from '../../services/workflows/draft-recovery-workflow'
 import { createReviewRevisionRecoveryWorkflow } from '../../services/workflows/review-revision-recovery-workflow'
+import { useFollowUpRuns } from '../../services/workflows/review-follow-up-run'
 
 const projectPath = 'C:\\test-project'
 const session = { projectId: 'test-project', leaseId: 'lease-test-project', projectPath }
@@ -35,6 +36,7 @@ beforeEach(() => {
   })
   vi.stubGlobal('window', { aiNovelAPI: { invoke, on: vi.fn(() => () => {}), once: vi.fn() } })
   useWorkflowStore.setState({ activeRuns: [], history: [], globalLogs: [], waitingRuns: {} })
+  useFollowUpRuns.setState({ byCycle: {} })
   useProjectStore.setState({ currentProject: { id: 'test-project', name: 'Test', path: projectPath, sessionLease: 'lease-test-project', novelConfig: {} } as never })
   useLocaleStore.setState({ locale: 'zh-CN', initialized: true })
 })
@@ -144,5 +146,24 @@ describe('从运行侧页继续的单章运行同样通知', () => {
   it('恢复修稿完成时发「修稿完成」', async () => {
     await useWorkflowStore.getState().startWorkflow(withStep(await recoveredAction('refine-draft'), async () => 'ok'))
     expect(notices()).toEqual([{ title: '第 6 章修稿完成', body: '回到书童查看结果。' }])
+  })
+
+  it('恢复带 followUp 的复查时分配 runId 并写入 useFollowUpRuns，普通审稿恢复不写入', async () => {
+    reviewRecovery = {
+      handle, saved: false, sourceStatus: 'current', canResume: true, modelId: 'model',
+      context: {
+        operation: 'review-chapter', uiLocale: 'zh-CN', blueprints: [],
+        source: { id: 9, chapterNumber: 6, content: '正文' },
+        followUp: { version: 1, cycleId: 'cycle-9', asked: [], skipped: [], goals: [], changes: [{ before: '旧', after: '新' }] },
+      },
+    }
+    const followUpDef = await createReviewRevisionRecoveryWorkflow(session, handle)
+    expect(followUpDef.runId).toBeTruthy()
+    await useWorkflowStore.getState().startWorkflow(withStep(followUpDef, async () => 'ok'))
+    expect(useFollowUpRuns.getState().byCycle).toEqual({ 'cycle-9': { runId: followUpDef.runId } })
+
+    useFollowUpRuns.setState({ byCycle: {} })
+    await useWorkflowStore.getState().startWorkflow(withStep(await recoveredAction('review-chapter'), async () => 'ok'))
+    expect(useFollowUpRuns.getState().byCycle).toEqual({})
   })
 })
