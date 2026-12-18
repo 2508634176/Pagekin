@@ -7,15 +7,17 @@ import type { DerivedSourceOrder } from '../../src/shared/character-identity'
 import type { FinalizedCharacterContext, FinalizedCharacterEvidence, FinalizedCharacterStateCandidate } from '../../src/shared/finalized-continuity'
 import { currentCharacterProjection } from '../services/current-character-projection'
 import { CHARACTER_STATE_COLUMNS, readCharacterStateNodes, updateCharacterStateMeta, writeCharacterStateField } from './character-continuity-repository'
+import { filterCurrentContinuityNodes } from './derived-continuity-trust'
 import {
   activeCharacterRow,
-  characterStateCandidateKey,
+  buildFinalizedCharacterStateCandidate,
   evaluateFinalizedFieldPatch,
+  hasUniqueFrozenDisplayName,
   readFinalizedNotesStatus,
   readFrozenCharacterSnapshot,
   stateSnapshot,
-  SummaryRepository,
-} from './summary-repository'
+} from './finalized-character-state-helpers'
+import { SummaryRepository } from './summary-repository'
 
 const IMPORT_BASELINE_CHAPTER = 0
 
@@ -24,14 +26,30 @@ interface CreatedSelection {
   characterId: string
 }
 
-function resolveSelectedCharacterId(
-  selection: CharacterProposalDecision,
+interface AdoptedProposalEntry {
+  item: CharacterProposalItem
+  action: 'create' | 'map'
+  characterId: string
+}
+
+function resolveAdoptedProposalEntries(
+  items: readonly CharacterProposalItem[],
+  selections: readonly CharacterProposalDecision[],
   created: readonly CreatedSelection[],
-): string | undefined {
-  if (selection.action === 'keep-unresolved') return undefined
-  return selection.action === 'map'
-    ? selection.characterId
-    : created.find(entry => entry.selectionKey === selection.selectionKey)?.characterId
+): AdoptedProposalEntry[] {
+  const selectionByKey = new Map(selections.map(selection => [selection.selectionKey, selection]))
+  const createdByKey = new Map(created.map(entry => [entry.selectionKey, entry.characterId]))
+  const resolved: AdoptedProposalEntry[] = []
+  for (const item of items) {
+    const selection = selectionByKey.get(item.selectionKey)
+    if (!selection || selection.action === 'keep-unresolved') continue
+    const characterId = selection.action === 'map'
+      ? selection.characterId
+      : createdByKey.get(selection.selectionKey)
+    if (!characterId) continue
+    resolved.push({ item, action: selection.action, characterId })
+  }
+  return resolved
 }
 
 export interface ApplyImportProposalStatesInput {
@@ -48,20 +66,15 @@ export function applyImportProposalCharacterStates(
   input: ApplyImportProposalStatesInput,
 ): void {
   const { projectId, originProjectId, operationId, items, selections, created } = input
-  const selectionByKey = new Map(selections.map(selection => [selection.selectionKey, selection]))
   const updatesByCharacter = new Map<string, {
     action: 'create' | 'map'
     fields: Partial<Record<CharacterStateTextField, string>>
   }>()
 
-  for (const item of items) {
-    const selection = selectionByKey.get(item.selectionKey)
-    if (!selection || selection.action === 'keep-unresolved') continue
-    const characterId = resolveSelectedCharacterId(selection, created)
-    if (!characterId) continue
+  for (const { item, action, characterId } of resolveAdoptedProposalEntries(items, selections, created)) {
     const extracted = extractImportProposalCurrentState(item.rawValue)
     if (!Object.keys(extracted).length) continue
-    const existing = updatesByCharacter.get(characterId) ?? { action: selection.action, fields: {} }
+    const existing = updatesByCharacter.get(characterId) ?? { action, fields: {} }
     for (const field of CHARACTER_STATE_TEXT_FIELDS) {
       if (!Object.hasOwn(extracted, field) || Object.hasOwn(existing.fields, field)) continue
       existing.fields[field] = extracted[field]!
@@ -136,17 +149,12 @@ export function applyFinalizedProposalCharacterStates(
   const notesStatus = readFinalizedNotesStatus(db, source.draftId, proposalGeneration)
   if (notesStatus.kind === 'stale') throw new Error('CHARACTER_PROPOSAL_SOURCE_CHANGED')
 
-  const selectionByKey = new Map(selections.map(selection => [selection.selectionKey, selection]))
   const patchesByCharacter = new Map<string, Partial<Record<CharacterStateTextField, {
     value: string
     evidence: FinalizedCharacterEvidence
   }>>>()
 
-  for (const item of items) {
-    const selection = selectionByKey.get(item.selectionKey)
-    if (!selection || selection.action === 'keep-unresolved') continue
-    const characterId = resolveSelectedCharacterId(selection, created)
-    if (!characterId) continue
+  for (const { item, characterId } of resolveAdoptedProposalEntries(items, selections, created)) {
     const extracted = extractFinalizedProposalStateForApproval(item.rawValue, content)
     if (!extracted) continue
     const patch = patchesByCharacter.get(characterId) ?? {}
@@ -173,11 +181,9 @@ export function applyFinalizedProposalCharacterStates(
     if (!characterRow) continue
     const characterName = String(characterRow.name)
     const provenance = JSON.parse(String(characterRow.cs_provenance || '{}')) as Record<string, unknown>
-    const nodes = readCharacterStateNodes(db, [characterId])
+    const nodes = filterCurrentContinuityNodes(db, readCharacterStateNodes(db, [characterId]))
     const chapterStart = latestNodesBefore(nodes, source.chapterNumber).states
-    const frozenCharacter = frozen?.characters.find(item => item.characterId === characterId)
-    const canStageCandidate = Boolean(notesRow && frozen && frozenCharacter
-      && frozen.characters.filter(item => item.displayNameSnapshot === frozenCharacter.displayNameSnapshot).length === 1)
+    const uniqueFrozenCharacter = notesRow && frozen ? hasUniqueFrozenDisplayName(frozen, characterId) : null
     let changed = false
 
     for (const field of CHARACTER_STATE_TEXT_FIELDS) {
@@ -198,26 +204,18 @@ export function applyFinalizedProposalCharacterStates(
       if (outcome.kind === 'field-conflict') throw new Error('FINALIZED_CHARACTER_FIELD_CONFLICT')
       if (outcome.kind === 'unchanged' || outcome.kind === 'source-conflict') { skipped++; continue }
       if (outcome.kind === 'candidate') {
-        if (canStageCandidate && frozenCharacter) {
-          candidates.push({
-            candidateKey: characterStateCandidateKey(source, characterId, field, entry.value),
-            source: structuredClone(source),
-            expectedFieldRevision: actual.revision,
-            expectedFieldValueHash: actual.valueHash,
+        if (uniqueFrozenCharacter) {
+          candidates.push(buildFinalizedCharacterStateCandidate({
+            source,
             characterId,
-            characterName: frozenCharacter.displayNameSnapshot,
-            displayName: frozenCharacter.displayNameSnapshot,
-            selectionKey: `state:${characterId}:${field}`,
+            displayName: uniqueFrozenCharacter.displayNameSnapshot,
             field,
             value: entry.value,
             evidence: entry.evidence,
-            rawValue: {
-              characterId,
-              currentState: { [field]: entry.value },
-              evidence: structuredClone(entry.evidence),
-            },
+            actual,
+            rawValue: { characterId, currentState: { [field]: entry.value }, evidence: entry.evidence },
             reason: outcome.reason,
-          })
+          }))
         }
         skipped++
         continue
@@ -228,7 +226,13 @@ export function applyFinalizedProposalCharacterStates(
           characterName,
           field,
           value: entry.value,
-          origin: { kind: 'derived', source, quote: entry.evidence, fieldRevision: actual.revision + 1 },
+          origin: {
+            kind: 'derived',
+            source,
+            quote: entry.evidence,
+            fieldRevision: actual.revision + 1,
+            projectionGeneration: notesRow.projectionGeneration,
+          },
         })
         provenance[field] = {
           kind: 'derived',

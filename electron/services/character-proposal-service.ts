@@ -7,6 +7,7 @@ import { CHARACTER_ROLES } from '../../src/shared/character-role'
 import { hasAdoptedCharacterProposalSelection } from '../../src/shared/character-proposal-state'
 import type { FinalizedCharacterContext } from '../../src/shared/finalized-continuity'
 import { applyFinalizedProposalCharacterStates, applyImportProposalCharacterStates } from '../repositories/character-proposal-state-repository'
+import { readFinalizedNotesStatus } from '../repositories/finalized-character-state-helpers'
 import { CharacterRosterRepository, commitCharacterIdentities, refreshCharacterIdentityProjection, type CharacterIdentityCommitRequest } from '../repositories/character-roster-repository'
 import { GenerationRunRepository, textHash } from '../repositories/generation-run-repository'
 import { SummaryRepository } from '../repositories/summary-repository'
@@ -176,8 +177,12 @@ export class CharacterProposalService {
             blueprintChapters: { from: Math.min(...chapters), to: Math.max(...chapters) }, itemCount: envelope.batch.items.length }]
         }
         if (envelope.batch.source.kind !== 'finalized-generation') return []
-        const chapterNumber = this.db.prepare('SELECT d.chapter_number FROM finalization_outbox f JOIN drafts d ON d.id=f.draft_id WHERE f.finalization_id=?').pluck().get(source.sourceId) as number
-        return [{ proposalBatchId: proposal_id, revision: envelope.batch.revision, finalizationId: source.sourceId, chapterNumber,
+        const finalized = this.db.prepare('SELECT f.draft_id AS draftId, d.chapter_number AS chapterNumber FROM finalization_outbox f JOIN drafts d ON d.id=f.draft_id WHERE f.finalization_id=?')
+          .get(source.sourceId) as { draftId: number; chapterNumber: number } | undefined
+        if (!finalized) return []
+        const proposalGeneration = this.readFinalizedProposalGeneration(envelope.batch.source)
+        if (readFinalizedNotesStatus(this.db, finalized.draftId, proposalGeneration).kind === 'stale') return []
+        return [{ proposalBatchId: proposal_id, revision: envelope.batch.revision, finalizationId: source.sourceId, chapterNumber: finalized.chapterNumber,
           characterNames: envelope.batch.items.map(item => item.fields.name) }]
       } catch { return [] }
     })

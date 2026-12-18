@@ -5,6 +5,7 @@ import { withoutRelationRestatements, type CharacterContinuityTimeline, type Cha
 import { CHARACTER_STATE_TEXT_FIELDS, type CharacterStateTextField } from '../../src/shared/character-roster'
 import { WORKING_DRAFT_STATUS_SQL } from '../../src/shared/draft-status'
 import type { FinalizedCharacterEvidence, FinalizedSourceIdentity } from '../../src/shared/finalized-continuity'
+import { isDerivedContinuityNodeCurrent, readContinuityTrustContext } from './derived-continuity-trust'
 
 export const CHARACTER_STATE_COLUMNS: Readonly<Record<CharacterStateTextField, string>> = Object.freeze({
   location: 'cs_location', powerLevel: 'cs_power_level', physicalState: 'cs_physical_state',
@@ -15,7 +16,7 @@ export type StateWriteOrigin =
   | { kind: 'author'; operationId: string; effectiveChapter: number }
   | { kind: 'adopted'; operationId: string; source: FinalizedSourceIdentity; quote?: FinalizedCharacterEvidence; effectiveChapter?: never }
   | { kind: 'adopted'; operationId: string; effectiveChapter: number; source?: never; quote?: never }
-  | { kind: 'derived'; source: FinalizedSourceIdentity; quote: FinalizedCharacterEvidence; fieldRevision: number }
+  | { kind: 'derived'; source: FinalizedSourceIdentity; quote: FinalizedCharacterEvidence; fieldRevision: number; projectionGeneration?: number }
 
 export interface CharacterStateWrite {
   characterId: string
@@ -66,7 +67,11 @@ function appendNode(db: BetterSqlite3.Database, node: NodeWrite): void {
     ? db.prepare(`${series} WHERE e.subject_id IN (?,?) AND e.aspect='relation' AND json_extract(e.evidence_json,'$.relationshipId')=?`)
       .all(node.subjectId, node.target.id, node.evidence.relationshipId)
     : db.prepare(`${series} WHERE e.subject_id=? AND e.aspect=? AND e.target_id IS NULL`).all(node.subjectId, node.aspect)) as (NodeRow & { valid: number })[]
-  const existing = rows.map(row => ({ node: parseNode(row), valid: row.valid === 1 }))
+  const trust = readContinuityTrustContext(db)
+  const existing = rows.map(row => {
+    const parsed = parseNode(row)
+    return { node: parsed, valid: row.valid === 1 && isDerivedContinuityNodeCurrent(parsed, trust) }
+  })
   const chapter = Math.max(0, ...existing.filter(item => item.valid).map(item => item.node.effectiveChapter))
   const seq = Math.max(0, ...existing.map(item => item.node.seq))
   const preserveChapter = (node.provenance.kind === 'derived' && node.target)
@@ -92,7 +97,8 @@ function stateNodePlacement(write: CharacterStateWrite): Pick<NodeWrite, 'eventI
             provenance: { kind: 'adopted', operationId: origin.operationId }, draftId: null, evidence: {} }
     case 'derived':
       return { eventId: `derived:${origin.source.finalizationId}:${characterId}:${field}:${origin.fieldRevision}`, effectiveChapter: origin.source.chapterNumber,
-        provenance: { kind: 'derived', source: origin.source }, draftId: origin.source.draftId, evidence: { quote: origin.quote } }
+        provenance: { kind: 'derived', source: origin.source, ...(origin.projectionGeneration !== undefined ? { projectionGeneration: origin.projectionGeneration } : {}) },
+        draftId: origin.source.draftId, evidence: { quote: origin.quote } }
   }
 }
 
@@ -150,13 +156,15 @@ export interface DerivedRelationWrite {
   source: FinalizedSourceIdentity
   quote: FinalizedCharacterEvidence
   matchedAuthor: boolean
+  projectionGeneration?: number
 }
 
 export function appendDerivedRelationNode(db: BetterSqlite3.Database, write: DerivedRelationWrite): void {
   requireTransaction(db)
   appendNode(db, { eventId: `derived:${write.source.finalizationId}:relation:${randomUUID()}`, subjectId: write.sourceId, subjectName: write.sourceName,
     target: { id: write.targetId, name: write.targetName }, aspect: 'relation', value: write.relation, effectiveChapter: write.source.chapterNumber,
-    provenance: { kind: 'derived', source: write.source }, draftId: write.source.draftId,
+    provenance: { kind: 'derived', source: write.source, ...(write.projectionGeneration !== undefined ? { projectionGeneration: write.projectionGeneration } : {}) },
+    draftId: write.source.draftId,
     evidence: { quote: write.quote, relationshipId: derivedRelationSeries(write.sourceId, write.targetId), ...(write.matchedAuthor && { matchedAuthor: true as const }) } })
 }
 

@@ -7,6 +7,7 @@ import type { GenerationTask } from '../../src/services/generation/generation-ha
 import { GenerationRunRepository, textHash, type DurableGenerationRun } from '../repositories/generation-run-repository'
 import { runIndexOf } from '../repositories/generation-run-index'
 import { finalizationSlotClick, finalizationSlotKey, readFinalizationGenerationContext, finalizationNotesBaseline } from './finalization-generation-source'
+import { readFinalizedNotesStatus } from '../repositories/finalized-character-state-helpers'
 import { SummaryRepository } from '../repositories/summary-repository'
 import { BlueprintRepository } from '../repositories/blueprint-repository'
 import { parseDependencies } from '../repositories/draft-repository'
@@ -79,8 +80,20 @@ export class FinalizationGeneration {
   }
   effectInForce(run: DurableGenerationRun): FinalizationGenerationEffect | undefined {
     const sealed = this.sealedEffect(run), context = readFinalizationGenerationContext(run)
-    return sealed?.stepKey === 'chapter_notes'
-      && SummaryRepository.currentNotesGeneration(context.slot.source.draftId, this.db) !== context.identity.projectionGeneration ? undefined : sealed
+    if (!sealed) return undefined
+    if (sealed.stepKey === 'chapter_notes') {
+      return SummaryRepository.currentNotesGeneration(context.slot.source.draftId, this.db) !== context.identity.projectionGeneration
+        ? undefined
+        : sealed
+    }
+    if (sealed.stepKey === 'character_cards' && sealed.proposalBatchId) {
+      const batch = this.characters.read(sealed.proposalBatchId)
+      if (batch.status === 'pending-approval'
+        && readFinalizedNotesStatus(this.db, context.slot.source.draftId, context.identity.projectionGeneration).kind === 'stale') {
+        return undefined
+      }
+    }
+    return sealed
   }
   private sealedEffect(run: DurableGenerationRun): FinalizationGenerationEffect | undefined {
     const context = readFinalizationGenerationContext(run)
