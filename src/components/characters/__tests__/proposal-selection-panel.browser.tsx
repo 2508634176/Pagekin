@@ -198,7 +198,7 @@ it('定稿提议默认暂不采用并展示来源章号、状态摘要与过滤�
           mentalState: '(unknown)',
           keyItems: '',
           recentEvents: '',
-          updatedAtChapter: 0,
+          updatedAtChapter: 999,
         },
       },
       resolution: { status: 'unresolved', candidateIds: [] },
@@ -213,4 +213,5 @@ it('定稿提议默认暂不采用并展示来源章号、状态摘要与过滤�
   expect(host.textContent).toContain('身体状态：疲惫')
   expect(host.textContent).not.toContain('（待确认）')
   expect(host.textContent).not.toContain('(unknown)')
+  expect(host.textContent).not.toContain('第 999 章')
 })

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ChevronDown, ChevronUp, Eye } from 'lucide-react'
 import type { LocalizedText } from '../../../i18n/core'
 import type { PendingFinalizedCharacterProposalSummary } from '../../../shared/character-proposal'
+import { hasAdoptedCharacterProposalSelection } from '../../../shared/character-proposal-state'
 import type { PendingFinalizedRelationCandidate } from '../../../shared/finalized-continuity'
 import type { ProjectSessionContext } from '../../../shared/ipc-channels'
 import { pluralEn } from '../../../shared/plural-en'
@@ -82,7 +83,7 @@ function SessionSuggestions({ session }: { session: ProjectSessionContext }) {
       </Notice>
       {count > 0 && !collapsed && (
         <ul className="cast-suggestion-list">
-          {!proposals.batch && proposals.summaries.map(summary => {
+          {!proposals.open && proposals.summaries.map(summary => {
             const labels = decisionLabels(summary, text)
             return (
               <li key={summary.proposalBatchId} className="cast-suggestion" data-kind="decision">
@@ -94,16 +95,16 @@ function SessionSuggestions({ session }: { session: ProjectSessionContext }) {
               </li>
             )
           })}
-          {proposals.batch && proposals.choices && (
+          {proposals.open && (
             <li className="cast-suggestion cast-suggestion-open" data-kind="decision">
-              <CharacterProposalSelectionPanel batch={proposals.batch} choices={proposals.choices}
-                sourceChapter={proposals.sourceChapter} onChange={proposals.setChoices} disabled={busy} />
+              <CharacterProposalSelectionPanel batch={proposals.open.batch} choices={proposals.open.choices}
+                sourceChapter={proposals.open.sourceChapter} onChange={proposals.setChoices} disabled={busy} />
               <div className="cast-suggestion-decide">
                 <Button variant="text" size="sm" disabled={busy} onClick={proposals.later}>{text('以后再说', 'Decide later', '後で決める')}</Button>
                 <Button variant="text" size="sm" disabled={busy} onClick={() => { void proposals.decide('cancel') }}>{text('拒绝这些决策', 'Reject decisions', 'これらの案を拒否')}</Button>
                 <Button variant="secondary" size="sm"
-                  disabled={busy || (proposals.batch.source.kind === 'finalized-generation'
-                    && !proposals.choices.selections.some(choice => choice.action !== 'keep-unresolved'))}
+                  disabled={busy || (proposals.open.batch.source.kind === 'finalized-generation'
+                    && !hasAdoptedCharacterProposalSelection(proposals.open.choices.selections))}
                   onClick={() => { void proposals.decide('approve') }}>{text('接受这些决策', 'Accept decisions', 'これらの案を採用')}</Button>
               </div>
             </li>

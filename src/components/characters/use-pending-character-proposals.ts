@@ -10,12 +10,16 @@ import { isProjectSessionCurrent } from '../project-session-gate'
 
 const failureText = (cause: unknown) => appErrorMessage(currentInterfaceLocale(), cause)
 
+export interface OpenCharacterProposal {
+  batch: CharacterProposalBatch
+  choices: CharacterProposalChoices
+  sourceChapter?: number
+}
+
 export function usePendingCharacterProposals(session: ProjectSessionContext) {
   const rosterRevision = useCharacterStore(state => state.rosterRevision)
   const [summaries, setSummaries] = useState<PendingFinalizedCharacterProposalSummary[]>([])
-  const [batch, setBatch] = useState<CharacterProposalBatch | null>(null)
-  const [choices, setChoices] = useState<CharacterProposalChoices | null>(null)
-  const [sourceChapter, setSourceChapter] = useState<number | undefined>(undefined)
+  const [open, setOpen] = useState<OpenCharacterProposal | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
@@ -37,7 +41,7 @@ export function usePendingCharacterProposals(session: ProjectSessionContext) {
   }, [loadSummaries, rosterRevision])
 
   async function read(summary: PendingFinalizedCharacterProposalSummary) {
-    setBusy(true); setError(''); setBatch(null); setChoices(null); setSourceChapter(undefined)
+    setBusy(true); setError(''); setOpen(null)
     try {
       const [next, snapshot] = await Promise.all([
         ipc.invokeWithProjectSession(session, 'character-proposal:read-pending-finalized', { proposalBatchId: summary.proposalBatchId }),
@@ -46,8 +50,11 @@ export function usePendingCharacterProposals(session: ProjectSessionContext) {
       if (!isProjectSessionCurrent(session)) return
       const saved = snapshot.characters.filter(character => !character.retired)
         .map(character => ({ characterId: character.characterId, name: character.fields.name, role: character.fields.role }))
-      setBatch(next); setChoices(createCharacterProposalChoices(next, saved))
-      setSourceChapter(summary.finalizationId !== undefined ? summary.chapterNumber : undefined)
+      setOpen({
+        batch: next,
+        choices: createCharacterProposalChoices(next, saved),
+        sourceChapter: summary.finalizationId !== undefined ? summary.chapterNumber : undefined,
+      })
     } catch (cause) {
       if (isProjectSessionCurrent(session)) setError(failureText(cause))
     } finally {
@@ -55,8 +62,13 @@ export function usePendingCharacterProposals(session: ProjectSessionContext) {
     }
   }
 
+  function setChoices(choices: CharacterProposalChoices) {
+    setOpen(current => current ? { ...current, choices } : null)
+  }
+
   async function decide(action: 'approve' | 'cancel') {
-    if (!batch || !choices || busy) return
+    if (!open || busy) return
+    const { batch, choices } = open
     setBusy(true); setError('')
     try {
       if (action === 'approve') await ipc.invokeWithProjectSession(session, 'character-proposal:approve', {
@@ -69,11 +81,11 @@ export function usePendingCharacterProposals(session: ProjectSessionContext) {
       })
       if (!isProjectSessionCurrent(session)) return
       if (action === 'approve') await useCharacterStore.getState().load(session.projectPath, session)
-      setBatch(null); setChoices(null); setSourceChapter(undefined)
+      setOpen(null)
       await loadSummaries()
     } catch (cause) {
       if (!isProjectSessionCurrent(session)) return
-      setBatch(null); setChoices(null); setSourceChapter(undefined)
+      setOpen(null)
       await loadSummaries(failureText(cause))
     } finally {
       if (isProjectSessionCurrent(session)) setBusy(false)
@@ -81,8 +93,8 @@ export function usePendingCharacterProposals(session: ProjectSessionContext) {
   }
 
   function later() {
-    setBatch(null); setChoices(null); setSourceChapter(undefined)
+    setOpen(null)
   }
 
-  return { summaries, batch, choices, sourceChapter, setChoices, busy, error, read, decide, later, reload: loadSummaries }
+  return { summaries, open, setChoices, busy, error, read, decide, later, reload: loadSummaries }
 }
