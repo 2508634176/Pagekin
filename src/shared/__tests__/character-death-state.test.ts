@@ -91,7 +91,7 @@ describe('写入保护认作者写的死因加死', () => {
     expect(writesCausedDeath('将于三日后毒发身亡', '将')).toBe(false)
   })
 
-  it('超长数字串保持线性耗时', () => {
+  it('超长数字串与顿号并列串保持线性耗时', () => {
     const digits = '1'.repeat(20_000)
     const startDigits = performance.now()
     expect(writesCausedDeath(`${digits}身亡`)).toBe(true)
@@ -99,5 +99,11 @@ describe('写入保护认作者写的死因加死', () => {
     const startFever = performance.now()
     expect(writesCausedDeath(`高烧${digits}身亡`)).toBe(true)
     expect(performance.now() - startFever).toBeLessThan(100)
+    const startAvoidList = performance.now()
+    expect(writesCausedDeath(`${'避免死亡、'.repeat(8_000)}失血身亡`)).toBe(false)
+    expect(performance.now() - startAvoidList).toBeLessThan(50)
+    const startInjuryList = performance.now()
+    expect(writesCausedDeath(`${'左肋中刀、'.repeat(8_000)}失血身亡`)).toBe(true)
+    expect(performance.now() - startInjuryList).toBeLessThan(50)
   })
 })
