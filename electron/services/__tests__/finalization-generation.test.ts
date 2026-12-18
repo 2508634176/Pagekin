@@ -1455,10 +1455,14 @@ it('#1293 读不到模型设置：没写入的要点报模型设置坏了，不�
 })
 
 it('#1371 过期待审角色建议拒绝 cancel/readPendingFinalized，不堵死同槽位重试', async () => {
- const f = await generated('character_cards', JSON.stringify({
-  updates: [{ name: '周明', currentState: { location: '北塔' }, evidence: { text: prose } }],
- }))
- const first = f.owner.commitFinalizationGeneration(f.commitRequest)
+ const f = fixture(async (_req, opts) => {
+  opts.onVisible({ kind: 'delta', text: JSON.stringify({ updates: [{ name: '周明', currentState: { location: '北塔' }, evidence: { text: prose } }] }) })
+  return { finishReason: 'stop', usage: null }
+ })
+ const slot = { source: f.prepared.context.source, stepKey: 'character_cards' as const }
+ const opened = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' })
+ const firstExecuted = await f.owner.executeFinalizationGeneration({ handle: opened.view.handle })
+ const first = f.owner.commitFinalizationGeneration({ handle: opened.view.handle, artifact: f.artifactOf(firstExecuted) })
  if (first.stepKey !== 'character_cards' || !first.proposalBatchId) throw new Error('expected staged proposal')
  const staleBatch = f.owner.characterProposals.read(first.proposalBatchId)
 
@@ -1470,8 +1474,8 @@ it('#1371 过期待审角色建议拒绝 cancel/readPendingFinalized，不堵死
  })).toThrow('CHARACTER_PROPOSAL_SOURCE_CHANGED')
  expect(f.owner.characterProposals.read(staleBatch.proposalBatchId).status).toBe('pending-approval')
 
- const retry = f.owner.beginFinalizationGeneration({ slot: f.slot, modelId: 'synthetic' })
- expect(retry.view.handle.runId).not.toBe(f.commitRequest.handle.runId)
+ const retry = f.owner.beginFinalizationGeneration({ slot, modelId: 'synthetic' })
+ expect(retry.view.handle.runId).not.toBe(opened.view.handle.runId)
  const executed = await f.owner.executeFinalizationGeneration({ handle: retry.view.handle })
  const second = f.owner.commitFinalizationGeneration({ handle: retry.view.handle, artifact: f.artifactOf(executed) })
  if (second.stepKey !== 'character_cards' || !second.proposalBatchId) throw new Error('expected fresh staged proposal')
