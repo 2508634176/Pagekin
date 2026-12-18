@@ -117,7 +117,7 @@ function followUpReply(prompt, followUp) {
 }
 
 function revisionPatchReply(prompt, revision) {
-  if (!prompt.includes('【已确认纳入本次修稿的审稿项】') && !prompt.includes('[Confirmed review notes for this revision]')) return null
+  if (!prompt.includes('【已确认纳入本次修稿的审稿项】') && !prompt.includes('[Confirmed review items included in this revision]')) return null
   if (typeof revision === 'function') {
     const custom = revision(prompt)
     if (custom !== null && custom !== undefined && typeof custom !== 'string') throw new Error('replyRevision 的函数只能返回文本或空值')
@@ -126,7 +126,7 @@ function revisionPatchReply(prompt, revision) {
   const firstParagraphMatch = /^\[1\]\s+(.+)$/mu.exec(prompt)
   const firstParagraph = firstParagraphMatch ? firstParagraphMatch[1].trim() : FIXTURE_PROSE
   const hasNumberedNote = /(?:^|\n)1\.\s/u.test(
-    (prompt.split('【已确认纳入本次修稿的审稿项】')[1] ?? prompt.split('[Confirmed review notes for this revision]')[1] ?? '').split('【待修稿内容】')[0] ?? '',
+    (prompt.split('【已确认纳入本次修稿的审稿项】')[1] ?? prompt.split('[Confirmed review items included in this revision]')[1] ?? '').split('【待修稿内容】')[0] ?? '',
   )
   const edit = {
     p: 1,

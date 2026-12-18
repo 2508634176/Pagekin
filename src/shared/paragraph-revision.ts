@@ -16,6 +16,7 @@ export type ParagraphRevisionErrorCode =
   | 'CONFLICTING_EDITS'
   | 'INVALID_FOR'
   | 'INVALID_SKIPPED'
+  | 'AUTHOR_NOTE_SKIPPED'
   | 'CONTRADICTORY_SKIP'
   | 'EMPTY_RESULT'
   | 'NOOP_UNCOVERED'
@@ -361,12 +362,21 @@ export function buildParagraphRevision(input: {
   source: string
   rawOutput: string
   appliedNotesCount: number
+  appliedNotes?: readonly Pick<AppliedReviewNote, 'id' | 'origin'>[]
   authorGuidance?: string
   wordsPerChapter: number
   uiLocale: InterfaceLocale
 }): ParagraphRevisionResult {
   const doc = indexParagraphs(input.source)
   const patch = parseParagraphRevisionPatch(input.rawOutput, doc, input.appliedNotesCount)
+  const authorNoteIds = new Set(
+    (input.appliedNotes ?? []).filter(item => item.origin === 'author').map(item => item.id),
+  )
+  for (const skip of patch.skipped) {
+    if (authorNoteIds.has(skip.id)) {
+      throw new ParagraphRevisionError('AUTHOR_NOTE_SKIPPED', `Author note ${skip.id} cannot be placed in skipped`)
+    }
+  }
 
   const slots = doc.paragraphs.map(paragraph => ({
     text: paragraph.raw,
@@ -484,6 +494,7 @@ export function formatParagraphPatchDigest(input: {
       source: input.source,
       rawOutput: input.rawOutput,
       appliedNotesCount: notes.length,
+      appliedNotes: notes,
       authorGuidance: input.snapshot?.authorGuidance,
       wordsPerChapter: input.wordsPerChapter,
       uiLocale: input.locale,

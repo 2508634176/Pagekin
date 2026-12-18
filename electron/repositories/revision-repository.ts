@@ -57,6 +57,7 @@ export function readRevisionSkippedNotes(
             source: proof.context.source.content,
             rawOutput: proofSource.rawOutput,
             appliedNotesCount: notes.length,
+            appliedNotes: notes,
             authorGuidance: snapshot.authorGuidance,
             wordsPerChapter: reviewWordsPerChapter(proof.context),
             uiLocale: proof.context.uiLocale,

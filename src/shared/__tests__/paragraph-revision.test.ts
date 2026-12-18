@@ -264,6 +264,36 @@ describe('buildParagraphRevision', () => {
     })).toThrow(ParagraphRevisionError)
   })
 
+  it('rejects placing an explicit author-written request into skipped', () => {
+    const allSkipped = JSON.stringify({
+      edits: [],
+      skipped: [{ id: 1, reason: '认为不必改动。' }],
+    })
+    expect(() => buildParagraphRevision({
+      source: SOURCE_LF,
+      rawOutput: allSkipped,
+      appliedNotesCount: 1,
+      appliedNotes: [{ id: 1, origin: 'author' }],
+      authorGuidance: '',
+      wordsPerChapter: 800,
+      uiLocale: 'zh-CN',
+    })).toThrow(/Author note 1 cannot be placed in skipped/)
+
+    const mixedSkippedAuthor = JSON.stringify({
+      edits: [{ p: 1, op: 'replace', text: '林岚推开北塔第一层的门，月光照亮石阶，她记下第1道刻痕。', for: [1] }],
+      skipped: [{ id: 2, reason: '跳过作者亲写要求。' }],
+    })
+    expect(() => buildParagraphRevision({
+      source: SOURCE_LF,
+      rawOutput: mixedSkippedAuthor,
+      appliedNotesCount: 2,
+      appliedNotes: [{ id: 1, origin: 'ai' }, { id: 2, origin: 'author' }],
+      authorGuidance: '',
+      wordsPerChapter: 800,
+      uiLocale: 'zh-CN',
+    })).toThrow(/Author note 2 cannot be placed in skipped/)
+  })
+
   it.each([
     ['invalid JSON', 'not json at all', 'INVALID_JSON'],
     ['extra root key', JSON.stringify({ edits: [], extra: true }), 'INVALID_SHAPE'],

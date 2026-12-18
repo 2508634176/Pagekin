@@ -124,10 +124,12 @@ export class ReviewRevisionGeneration {
       const snapshot = context.confirmation?.snapshot
       if (context.operation !== 'refine-from-review' || !snapshot) throw new Error('GENERATION_REVIEW_RECEIPT_INVALID')
       try {
+        const notes = appliedReviewNotes(snapshot)
         const built = buildParagraphRevision({
           source: context.source.content,
           rawOutput: proof.artifact.text,
-          appliedNotesCount: appliedReviewNotes(snapshot).length,
+          appliedNotesCount: notes.length,
+          appliedNotes: notes,
           authorGuidance: snapshot.authorGuidance,
           wordsPerChapter: reviewWordsPerChapter(context),
           uiLocale: context.uiLocale,
@@ -316,10 +318,12 @@ export class ReviewRevisionGeneration {
         const proof = this.proveArtifact(run, request.artifact)
         const snapshot = context.confirmation?.snapshot
         if (!snapshot) throw new Error('GENERATION_REVIEW_COMMIT_INVALID')
+        const notes = appliedReviewNotes(snapshot)
         const built = buildParagraphRevision({
           source: context.source.content,
           rawOutput: proof.artifact.text,
-          appliedNotesCount: appliedReviewNotes(snapshot).length,
+          appliedNotesCount: notes.length,
+          appliedNotes: notes,
           authorGuidance: snapshot.authorGuidance,
           wordsPerChapter: reviewWordsPerChapter(context),
           uiLocale: context.uiLocale,
@@ -428,10 +432,12 @@ export class ReviewRevisionGeneration {
           canResume = false
         } else {
           try {
+            const notes = appliedReviewNotes(snapshot)
             const built = buildParagraphRevision({
               source: context.source.content,
               rawOutput: latestArtifact.text,
-              appliedNotesCount: appliedReviewNotes(snapshot).length,
+              appliedNotesCount: notes.length,
+              appliedNotes: notes,
               authorGuidance: snapshot.authorGuidance,
               wordsPerChapter: reviewWordsPerChapter(context),
               uiLocale: context.uiLocale,

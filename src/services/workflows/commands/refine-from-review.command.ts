@@ -38,8 +38,6 @@ import { promptLanguageText } from '../../prompt-language'
 import { reviewTimeContinuity } from '../../../shared/chapter-time-continuity'
 import { authorError } from '../../../i18n/app-errors'
 import { AuthorError, note } from '../../../shared/failure'
-import { selectCopy } from '../../../i18n/core'
-import { ignoreFailure } from '../../../shared/ignore-failure'
 import { redactVisibleCompletionText } from '../bounded-completion'
 import { ipc } from '../../ipc-client'
 
@@ -93,8 +91,8 @@ The draft above is numbered by paragraph [1]..[${paragraphCount}].
 - Reconcile any linked contradiction in other paragraphs of this chapter and mark those linked edits with "linked": true.
 - Operations: "replace" (p: 1..${paragraphCount}, full revised text of that paragraph without echoing the [p] prefix; separate split paragraphs with a blank line), "insert_after" (p: 0..${paragraphCount}, p=0 inserts before paragraph 1), "delete" (p: 1..${paragraphCount}, omit text). Do not emit conflicting edits for the same paragraph or put the same note id in both an edit's "for" and "skipped".
 
-Return one complete JSON object only, without Markdown, preface, explanation, or reasoning:
-{"edits":[{"p":1,"op":"replace|insert_after|delete","text":"full revised paragraph text (omit for delete)","for":[1],"linked":false}],"skipped":[{"id":1,"reason":"basis from settings or manuscript"}]}
+Return one complete JSON object only, without Markdown, preface, explanation, or reasoning (set "op" to "replace", "insert_after", or "delete"; keep note IDs in "for" and "skipped" disjoint, or leave "skipped": [] when nothing is skipped):
+{"edits":[{"p":1,"op":"replace","text":"full revised paragraph text","for":[1],"linked":false}],"skipped":[{"id":2,"reason":"basis from settings or manuscript"}]}
 
 [Selected notes (unique IDs 1..${notes.length}; use these IDs in edits[].for and skipped[].id)]
 ${noteList}${guidanceBlock}`
@@ -111,8 +109,8 @@ ${noteList}${guidanceBlock}`
 - 改动引起的连带矛盾（本章其他段落提到同一事实）必须一并改，并在该条编辑中标明 "linked": true。
 - 操作类型："replace"（p 为 1..${paragraphCount}，text 为该段改后的完整文字，不要回抄 [p] 编号前缀；拆成多段时在 text 内用空行分隔）、"insert_after"（p 为 0..${paragraphCount}，0 表示插在第 1 段之前）、"delete"（p 为 1..${paragraphCount}，省略 text）。同一段不可出现冲突操作，同一意见序号不可同时出现在有效编辑的 for 与 skipped 中。
 
-最终只返回一个完整 JSON 对象，不得包含 Markdown、开场白、解释或思考过程：
-{"edits":[{"p":1,"op":"replace|insert_after|delete","text":"这一段改后的完整文字（delete 省略）","for":[1],"linked":false}],"skipped":[{"id":1,"reason":"核对原稿/设定/前章后的不改依据"}]}
+最终只返回一个完整 JSON 对象，不得包含 Markdown、开场白、解释或思考过程（op 取 "replace"、"insert_after" 或 "delete" 之一，edits[].for 与 skipped[].id 必须互斥，没有跳过项时 skipped 填 []）：
+{"edits":[{"p":1,"op":"replace","text":"这一段改后的完整文字","for":[1],"linked":false}],"skipped":[{"id":2,"reason":"核对原稿/设定/前章后的不改依据"}]}
 
 【所选意见唯一编号清单（1..${notes.length}，edits[].for 与 skipped[].id 只能取自此清单）】
 ${noteList}${guidanceBlock}`
@@ -131,6 +129,8 @@ function paragraphPatchFailureDetail(error: unknown, text: (zh: string, en: stri
         return text('段落编号越界或无效', 'paragraph index is invalid or out of range')
       case 'CONFLICTING_EDITS':
         return text('同一段落存在互相冲突的编辑操作', 'conflicting edits target the same paragraph')
+      case 'AUTHOR_NOTE_SKIPPED':
+        return text('作者亲写的要求被放入了未修改清单', 'an author-written request was placed in skipped')
       case 'CONTRADICTORY_SKIP':
         return text('同一意见同时出现在已修改与未修改清单中', 'the same note appears in both applied edits and skipped')
       case 'NOOP_UNCOVERED':
@@ -149,10 +149,12 @@ function validatePatchOutput(
   wordsPerChapter: number,
   uiLocale: 'zh-CN' | 'en-US',
 ) {
+  const notes = appliedReviewNotes(snapshot)
   return buildParagraphRevision({
     source,
     rawOutput,
-    appliedNotesCount: appliedReviewNotes(snapshot).length,
+    appliedNotesCount: notes.length,
+    appliedNotes: notes,
     authorGuidance: snapshot.authorGuidance,
     wordsPerChapter,
     uiLocale,
@@ -360,22 +362,6 @@ export class RefineFromReviewCommand extends ReviewRevisionCommand {
     if (result!.kind === 'all-skipped') {
       const skippedNotes = resolveSkippedNotes(notes, result!.skipped)
       const summary = formatAllSkippedSummary(skippedNotes, params.context.interfaceLocale)
-      const handle = params.context.mainGenerationRunHandle
-      if (handle) {
-        await ignoreFailure('failed to acknowledge all-skipped revision run', () =>
-          ipc.invokeWithProjectSession(projectSession, 'review-revision:acknowledge-noop', { handle }))
-      }
-      if (typeof document !== 'undefined') {
-        await ignoreFailure('failed to show all-skipped info toast', async () => {
-          const { toast } = await import('../../../components/ui/Toast')
-          toast.info(selectCopy(
-            params.context.interfaceLocale,
-            '核对后未修改正文，已列出不改理由。',
-            'No changes were needed after verification. Reasons are listed.',
-            '確認の結果、本文は修正していません。理由を一覧に示しました。',
-          ))
-        })
-      }
       params.callbacks.log(text('核对后未修改正文，已列出不改理由。', 'No changes were needed after verification; skip reasons are listed.'))
       return { kind: 'all-skipped', summary }
     }

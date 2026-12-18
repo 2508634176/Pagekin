@@ -182,7 +182,7 @@ afterEach(() => {
 const PROMPTS: Record<ReviewRevisionOperation, string> = {
   'review-chapter': '1f96ace0e9145f716935658d5c13cbbcf6db02a2a394e563494494732a090814',
   'refine-draft': 'c156e9ec7203b8e837437f3ea9be43c7dcf9ab21909c40c5c442a72c1f1a8f2b',
-  'refine-from-review': '4ed0c7dc59b9deddecf05f843b3272ce553b5d10969883aafe0ce6ae700f75ee',
+  'refine-from-review': 'd73cba34e9cbdf87a6ee1751fcf23aa72545db481c44cdd66d05a6bcd90681fb',
 }
 
 describe('升级前开出的审修运行，恢复后提示词一字不变（#1312）', () => {

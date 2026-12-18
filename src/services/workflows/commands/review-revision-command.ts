@@ -217,6 +217,22 @@ export abstract class ReviewRevisionCommand extends BaseWorkflowCommand<string> 
         const outcome = await this.generateAndCommit(prepared, runtimeParams)
         if ('kind' in outcome && outcome.kind === 'all-skipped') {
           effectiveParams.callbacks.replaceText?.(outcome.summary)
+          if (typeof document !== 'undefined') {
+            await ignoreFailure('failed to show all-skipped info toast', async () => {
+              const { toast } = await import('../../../components/ui/Toast')
+              toast.info(selectCopy(
+                effectiveParams.context.interfaceLocale,
+                '核对后未修改正文，已列出不改理由。',
+                'No changes were needed after verification. Reasons are listed.',
+                '確認の結果、本文は修正していません。理由を一覧に示しました。',
+              ))
+            })
+          }
+          const handle = effectiveParams.context.mainGenerationRunHandle
+          if (handle) {
+            await ignoreFailure('failed to acknowledge all-skipped revision run', () =>
+              ipc.invokeWithProjectSession(session, 'review-revision:acknowledge-noop', { handle }))
+          }
           return outcome.summary
         }
         return this.openReceipt(outcome, prepared.context, effectiveParams)

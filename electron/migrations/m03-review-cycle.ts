@@ -256,10 +256,12 @@ function proveEffect(db: Database.Database, row: AttemptRow, expected: {
       const confirmationSnapshot = frozen.confirmation?.snapshot
       if (!confirmationSnapshot) return false
       try {
+        const notes = appliedReviewNotes(confirmationSnapshot)
         const built = buildParagraphRevision({
           source: frozen.source.content,
           rawOutput: artifact.text as string,
-          appliedNotesCount: appliedReviewNotes(confirmationSnapshot).length,
+          appliedNotesCount: notes.length,
+          appliedNotes: notes,
           authorGuidance: confirmationSnapshot.authorGuidance,
           wordsPerChapter: reviewWordsPerChapter(frozen),
           uiLocale: frozen.uiLocale,

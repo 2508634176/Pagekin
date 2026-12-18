@@ -160,10 +160,12 @@ export class ReviewRevisionRuntimeFixture {
         : request && 'artifact' in request
           ? (() => {
               const snapshot = frozen.confirmation!.snapshot
+              const notes = appliedReviewNotes(snapshot)
               const built = buildParagraphRevision({
                 source: frozen.source.content,
                 rawOutput: this.artifacts.get(request.artifact.artifactId)?.text ?? recovery.latestArtifact!.text,
-                appliedNotesCount: appliedReviewNotes(snapshot).length,
+                appliedNotesCount: notes.length,
+                appliedNotes: notes,
                 authorGuidance: snapshot.authorGuidance,
                 wordsPerChapter: reviewWordsPerChapter(frozen),
                 uiLocale: frozen.uiLocale,
