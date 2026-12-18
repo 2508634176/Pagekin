@@ -6,7 +6,7 @@ import '../../../../index.css'
 
 import type { ProjectData } from '../../../../shared/ipc-channels'
 import type { ReviewCycleProjection } from '../../../../shared/review-cycle'
-import { createHumanConfirmedReviewSnapshot, parseHumanConfirmedReviewSnapshot, serializeHumanConfirmedReviewSnapshot } from '../../../../shared/human-confirmed-review'
+import { createHumanConfirmedReviewSnapshot, parseHumanConfirmedReviewSnapshot, renderHumanConfirmedReviewBrief, serializeHumanConfirmedReviewSnapshot } from '../../../../shared/human-confirmed-review'
 import { globalEventBus } from '../../../../shared/event-bus'
 import { setActiveProjectSessionContext } from '../../../../shared/project-session-context'
 import { useDraftStore } from '../../../../stores/draft-store'
@@ -910,6 +910,47 @@ describe('合并后的复查结果（#1351）', () => {
       { description: '改成空站台，前文说站台挤满了人。', severity: 'warning', verdict: undefined, follows: undefined, change: 1, decision: 'apply' },
       { description: '雨的描写重复。', severity: 'warning', verdict: 'skipped', follows: { item: 4, severity: 'warning' }, change: undefined, decision: 'ignore' },
     ])
+    expect(renderHumanConfirmedReviewBrief(snapshot, 'zh-CN')).toContain('作者标为没改好')
+  })
+
+  it('已改好的本章目标被标为没改好：去掉复查的正面完成说明，修稿简报明确写明作者判未解决', async () => {
+    const goalReport = JSON.stringify({
+      summary: '上次勾选的已核对。',
+      goalReview: {
+        version: 1,
+        chapterNumber: 3,
+        coverage: 'complete',
+        items: [{
+          id: 'ch3:keyEvents:1',
+          text: '林岚找到钟绳上的纸条',
+          status: 'completed',
+          description: '正文已写出她找到纸条的过程。',
+          evidence: [{ quote: NOW, start: REVISED.indexOf(NOW), end: REVISED.indexOf(NOW) + NOW.length }],
+        }],
+      },
+      items: [item({
+        category: '本章目标',
+        goalId: 'ch3:keyEvents:1',
+        severity: 'pass',
+        description: '林岚找到钟绳上的纸条\n正文已写出她找到纸条的过程。',
+        quote: NOW,
+        follows: { item: 0, severity: 'error' },
+        verdict: 'fixed',
+      })],
+      followUp: { cycleId: 'cycle-9', changes: 1 },
+    })
+    const { sheet } = await openFollowUp(goalReport)
+    const fixedCard = sheet.getByText('林岚找到钟绳上的纸条', { exact: false }).first().element().closest('.stage-ch-issue') as HTMLElement
+    const markOpen = [...fixedCard.querySelectorAll('button')].find(button => button.textContent === '标为没改好')!
+    await act(async () => markOpen.click())
+    await click('按勾选修稿')
+    await vi.waitFor(() => expect(workflows.createRefineFromReviewWorkflow).toHaveBeenCalledOnce())
+    const [created] = backend.writes('db:review-create')
+    const snapshot = parseHumanConfirmedReviewSnapshot((created[0] as { content: string }).content)!
+    const brief = renderHumanConfirmedReviewBrief(snapshot, 'zh-CN')
+    expect(brief).toContain('林岚找到钟绳上的纸条')
+    expect(brief).toContain('作者标为没改好')
+    expect(brief).not.toContain('正文已写出她找到纸条的过程。')
   })
 
   it('全部已改好、没有新问题：主按钮是定稿，提示可以定稿', async () => {
