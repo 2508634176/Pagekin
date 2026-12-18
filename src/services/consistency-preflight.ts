@@ -1,5 +1,11 @@
 import type { LocalizedText } from '../i18n/core'
-import { continuityCheckChapter, continuityCheckNode, isChapterAsChecked, type ContinuityCheckNode } from '../shared/blueprint-continuity-check'
+import {
+  continuityCheckChapter,
+  continuityCheckNode,
+  isChapterAsChecked,
+  type ContinuityCheckBlueprint,
+  type ContinuityCheckNode,
+} from '../shared/blueprint-continuity-check'
 import { pendingRelationFactKey } from '../shared/blueprint-relation-conflict'
 import {
   filterStateFindingsForPreflight,
@@ -10,7 +16,13 @@ import {
 } from '../shared/blueprint-state-check'
 import type { ContinuityNode } from '../shared/character-continuity'
 import { deathFindingCharacterId, exemptedFactKeys, findBlueprintContinuityRisks } from '../shared/consistency-preflight'
-import type { BlueprintForPreflight, ConsistencyExemption, ConsistencyFinding } from '../shared/consistency-preflight'
+import type {
+  BlueprintForPreflight,
+  ConsistencyExemption,
+  ConsistencyExemptionRevokeInput,
+  ConsistencyExemptionSaveInput,
+  ConsistencyFinding,
+} from '../shared/consistency-preflight'
 import type { PendingFinalizedRelationCandidate } from '../shared/finalized-continuity'
 import type { ProjectSessionContext } from '../shared/ipc-channels'
 import { readBlueprintStateFindings } from './blueprint-state-check'
@@ -31,8 +43,6 @@ export interface StateFindingExemptionTarget {
 export interface PreflightStateCheckDetail {
   issue: string
   eventIds: string[]
-  subjects: StateFindingSubject[]
-  stableFactKeys: string[]
   basis: StateFindingBasisItem[]
   targets: StateFindingExemptionTarget[]
 }
@@ -43,10 +53,19 @@ export type PreflightFinding = ConsistencyFinding & {
   stateCheck?: PreflightStateCheckDetail
 }
 
+export type PreflightStateFinding = PreflightFinding & {
+  stateCheck: PreflightStateCheckDetail
+}
+
 export interface ConsistencyPreflightResult {
   findings: PreflightFinding[]
   exemptions: ConsistencyExemption[]
   statesUnread?: boolean
+}
+
+export interface ReadConsistencyPreflightOptions {
+  includeStateFindings?: boolean
+  persistedBlueprints?: ReadonlyMap<number, ContinuityCheckBlueprint | null>
 }
 
 export type ExemptionScope = 'chapter' | 'book'
@@ -66,7 +85,7 @@ export function stateExemptionReason(target: StateFindingExemptionTarget, text: 
   return `${subjectName} · ${text('关系', 'relationship', '関係')}`
 }
 
-export function toPreflightStateFinding(finding: StateFinding, nodes: readonly ContinuityNode[]): PreflightFinding {
+export function toPreflightStateFinding(finding: StateFinding, nodes: readonly ContinuityNode[]): PreflightStateFinding {
   const byEventId = new Map(nodes.map(node => [node.eventId, node]))
   const nameById = new Map<string, string>()
   for (const node of nodes) {
@@ -85,9 +104,8 @@ export function toPreflightStateFinding(finding: StateFinding, nodes: readonly C
     subjectName: nameById.get(subject.subjectId) ?? subject.subjectId,
     ...(subject.aspect === 'relation' ? { targetName: nameById.get(subject.targetId) ?? subject.targetId } : {}),
   }))
-  const stableFactKeys = targets.map(target => target.stableFactKey)
   return {
-    stableFactKey: stableFactKeys.join('|'),
+    stableFactKey: targets.map(target => target.stableFactKey).join('|'),
     severity: 'warning',
     sourceChapter: finding.sourceChapter,
     evidence: basis.map(item => item.quote || item.node.value).filter(Boolean).join('；'),
@@ -97,8 +115,6 @@ export function toPreflightStateFinding(finding: StateFinding, nodes: readonly C
     stateCheck: {
       issue: finding.issue,
       eventIds: finding.eventIds,
-      subjects: finding.subjects,
-      stableFactKeys,
       basis,
       targets,
     },
@@ -129,8 +145,10 @@ export async function saveFindingExemption(
   if (finding.stateCheck && finding.stateCheck.targets.length > 0) {
     const covered = alreadyExemptForScope(existingExemptions, finding.chapterNumber, scope)
     const missing = finding.stateCheck.targets.filter(target => !covered.has(target.stableFactKey))
-    if (missing.length === 0) return { success: true, savedKeys: [] as string[] }
-    const entries = missing.map(target => ({
+    if (missing.length === 0) {
+      return { success: true, savedKeys: [] as string[], savedExemptions: [] as ConsistencyExemption[] }
+    }
+    const entries: ConsistencyExemptionSaveInput[] = missing.map(target => ({
       stableFactKey: target.stableFactKey,
       reason: stateExemptionReason(target, text),
       chapterNumber: chapter,
@@ -138,13 +156,19 @@ export async function saveFindingExemption(
     const result = entries.length === 1
       ? await ipc.invokeWithProjectSession(session, 'db:consistency-exemption-save', entries[0]!.stableFactKey, entries[0]!.reason, chapter, session.projectPath)
       : await ipc.invokeWithProjectSession(session, 'db:consistency-exemption-save-many', entries, session.projectPath)
-    return { ...result, savedKeys: result.success ? entries.map(entry => entry.stableFactKey) : [] }
+    const savedExemptions: ConsistencyExemption[] = result.success
+      ? entries.map(entry => ({ ...entry, revoked: false }))
+      : []
+    return { ...result, savedKeys: savedExemptions.map(entry => entry.stableFactKey), savedExemptions }
   }
   const reason = scope === 'book'
     ? text('作者确认全书都是有意安排', 'The author confirmed this is intentional throughout the book.', '作品全体で意図した設定であると作者が確認しました。')
     : text('作者确认是有意安排', 'The author confirmed this is intentional.', '意図した設定であると作者が確認しました。')
   const result = await ipc.invokeWithProjectSession(session, 'db:consistency-exemption-save', finding.stableFactKey, reason, chapter, session.projectPath)
-  return { ...result, savedKeys: result.success ? [finding.stableFactKey] : [] }
+  const savedExemptions: ConsistencyExemption[] = result.success
+    ? [{ stableFactKey: finding.stableFactKey, reason, revoked: false, chapterNumber: chapter }]
+    : []
+  return { ...result, savedKeys: savedExemptions.map(entry => entry.stableFactKey), savedExemptions }
 }
 
 export async function revokeFindingExemption(
@@ -156,60 +180,76 @@ export async function revokeFindingExemption(
   const chapter = exemptionChapter(finding, scope)
   const keys = keysToRevoke
     ? [...keysToRevoke]
-    : finding.stateCheck && finding.stateCheck.stableFactKeys.length > 0
-      ? finding.stateCheck.stableFactKeys
+    : finding.stateCheck && finding.stateCheck.targets.length > 0
+      ? finding.stateCheck.targets.map(target => target.stableFactKey)
       : [finding.stableFactKey]
   if (keys.length === 0) return { success: true }
   if (keys.length === 1) {
     return ipc.invokeWithProjectSession(session, 'db:consistency-exemption-revoke', keys[0]!, chapter, session.projectPath)
   }
-  return ipc.invokeWithProjectSession(
-    session,
-    'db:consistency-exemption-revoke-many',
-    keys.map(stableFactKey => ({ stableFactKey, chapterNumber: chapter })),
-    session.projectPath,
-  )
+  const entries: ConsistencyExemptionRevokeInput[] = keys.map(stableFactKey => ({ stableFactKey, chapterNumber: chapter }))
+  return ipc.invokeWithProjectSession(session, 'db:consistency-exemption-revoke-many', entries, session.projectPath)
 }
 
 export async function readConsistencyPreflight(
   session: ProjectSessionContext,
   blueprints: readonly BlueprintForPreflight[],
+  options: ReadConsistencyPreflightOptions = {},
 ): Promise<ConsistencyPreflightResult> {
-  const exemptions = await ipc.invokeWithProjectSession(
-    session, 'db:consistency-exemption-list', session.projectPath,
-  )
-  const hints = await ipc.invokeWithProjectSession(
-    session, 'db:blueprint-relationship-hints', [...blueprints], session.projectPath,
-  ).catch((): Record<number, unknown> => ({}))
-  const storedNodes = await ipc.invokeWithProjectSession(session, 'db:character-continuity-preflight-nodes', session.projectPath)
-    .catch((): null => null)
+  const includeStateFindings = options.includeStateFindings ?? true
+  const [exemptions, hints, storedNodes, pendingRelations, rawStateFindings] = await Promise.all([
+    ipc.invokeWithProjectSession(session, 'db:consistency-exemption-list', session.projectPath),
+    ipc.invokeWithProjectSession(session, 'db:blueprint-relationship-hints', [...blueprints], session.projectPath)
+      .catch((): Record<number, unknown> => ({})),
+    ipc.invokeWithProjectSession(session, 'db:character-continuity-preflight-nodes', session.projectPath)
+      .catch((): null => null),
+    ipc.invokeWithProjectSession(session, 'finalized-character:list-relation-candidates')
+      .catch((): PendingFinalizedRelationCandidate[] => []),
+    includeStateFindings
+      ? readBlueprintStateFindings(session).catch((): StateFinding[] => [])
+      : Promise.resolve<StateFinding[]>([]),
+  ])
   const nodes = storedNodes ?? []
-  const pendingRelations = await ipc.invokeWithProjectSession(session, 'finalized-character:list-relation-candidates')
-    .catch((): PendingFinalizedRelationCandidate[] => [])
-  const rawStateFindings = await readBlueprintStateFindings(session).catch((): StateFinding[] => [])
   const subjects = new Map([
     ...nodes.map(node => [`relation:${node.eventId}`, node.subjectId] as const),
     ...pendingRelations.map(candidate => [pendingRelationFactKey(candidate.candidateKey), candidate.sourceId] as const),
   ])
-  const fixedFindings = (await Promise.all(blueprints.map(async blueprint => {
+  const fixedGroups = await Promise.all(blueprints.map(async blueprint => {
     const projections = await ipc.invokeWithProjectSession(
       session, 'db:continuity-list-before', blueprint.chapterNumber, session.projectPath,
     )
-    return findBlueprintContinuityRisks(projections, { ...blueprint, relationshipHints: hints[blueprint.chapterNumber] }, exemptions, nodes, pendingRelations)
-      .map(finding => ({ ...finding, chapterNumber: blueprint.chapterNumber, characterId: deathFindingCharacterId(finding.stableFactKey) ?? subjects.get(finding.stableFactKey) }))
-  }))).flat()
+    const blueprintWithHints = { ...blueprint, relationshipHints: hints[blueprint.chapterNumber] }
+    const decorate = (finding: ConsistencyFinding): PreflightFinding => ({
+      ...finding,
+      chapterNumber: blueprint.chapterNumber,
+      characterId: deathFindingCharacterId(finding.stableFactKey) ?? subjects.get(finding.stableFactKey),
+    })
+    const visible = findBlueprintContinuityRisks(projections, blueprintWithHints, exemptions, nodes, pendingRelations).map(decorate)
+    const raw = rawStateFindings.length > 0
+      ? findBlueprintContinuityRisks(projections, blueprintWithHints, [], nodes, pendingRelations).map(decorate)
+      : visible
+    return { visible, raw }
+  }))
+  const fixedFindings = fixedGroups.flatMap(group => group.visible)
+  const rawFixedFindings = fixedGroups.flatMap(group => group.raw)
   const stateChapters = new Set(rawStateFindings.map(finding => finding.chapterNumber))
   const eligibleChapters = new Set<number>()
-  await Promise.all(blueprints.map(async blueprint => {
-    if (!stateChapters.has(blueprint.chapterNumber)) return
-    const persisted = await ipc.invokeWithProjectSession(session, 'db:blueprint-get', blueprint.chapterNumber, session.projectPath)
-      .catch(() => undefined)
-    if (persisted === undefined || (persisted !== null && isChapterAsChecked(continuityCheckChapter(persisted), { ...blueprint, notesUpdatedAt: persisted.notesUpdatedAt }))) {
-      eligibleChapters.add(blueprint.chapterNumber)
-    }
-  }))
-  const stateFindings = filterStateFindingsForPreflight(rawStateFindings, fixedFindings, exemptions, eligibleChapters)
-    .map(finding => toPreflightStateFinding(finding, nodes))
+  if (stateChapters.size > 0) {
+    await Promise.all(blueprints.map(async blueprint => {
+      if (!stateChapters.has(blueprint.chapterNumber)) return
+      const persisted = options.persistedBlueprints?.has(blueprint.chapterNumber)
+        ? options.persistedBlueprints.get(blueprint.chapterNumber) ?? null
+        : await ipc.invokeWithProjectSession(session, 'db:blueprint-get', blueprint.chapterNumber, session.projectPath)
+          .catch(() => null)
+      if (persisted !== null && isChapterAsChecked(continuityCheckChapter(persisted), blueprint)) {
+        eligibleChapters.add(blueprint.chapterNumber)
+      }
+    }))
+  }
+  const stateFindings = filterStateFindingsForPreflight(rawStateFindings, rawFixedFindings, exemptions, {
+    chapters: eligibleChapters,
+    nodes,
+  }).map(finding => toPreflightStateFinding(finding, nodes))
   const findings = [...fixedFindings, ...stateFindings].sort((left, right) => left.chapterNumber - right.chapterNumber)
   return { findings, exemptions, statesUnread: storedNodes === null }
 }

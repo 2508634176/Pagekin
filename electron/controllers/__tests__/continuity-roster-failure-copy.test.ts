@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({
   projectPath: 'C:/projects/A',
   accessError: undefined as Error | undefined,
   db: {},
-  exemptions: { list: vi.fn(), save: vi.fn(), revoke: vi.fn() },
+  exemptions: { list: vi.fn(), save: vi.fn(), saveMany: vi.fn(), revoke: vi.fn(), revokeMany: vi.fn() },
   summaries: { listFinalizedContinuityBefore: vi.fn(), readFinalizedSource: vi.fn(), readContinuityNodesForWriting: vi.fn(), readContinuityNodesForPreflight: vi.fn() },
   blueprints: { committedRelationshipHints: vi.fn(), listPendingCharacterSyncOperations: vi.fn(), getCharacterSyncOperation: vi.fn(), completeCharacterSyncOperation: vi.fn() },
   characters: { getAll: vi.fn() },
@@ -58,7 +58,9 @@ const ROSTER_REQUEST = { operationId: 'op-1', schemaVersion: 1, intent: 'manual_
 
 const EXEMPTION_WRITES = [
   ['db:consistency-exemption-save', ['relation:a', '作者确认是有意安排', null, PATH], mocks.exemptions.save],
+  ['db:consistency-exemption-save-many', [[{ stableFactKey: 'state:a:keyItems', reason: '温若 · 关键物品', chapterNumber: 2 }], PATH], mocks.exemptions.saveMany],
   ['db:consistency-exemption-revoke', ['relation:a', null, PATH], mocks.exemptions.revoke],
+  ['db:consistency-exemption-revoke-many', [[{ stableFactKey: 'state:a:keyItems', chapterNumber: 2 }], PATH], mocks.exemptions.revokeMany],
 ] as const
 
 const ROSTER_WRITES = [

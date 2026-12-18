@@ -96,4 +96,16 @@ describe('ConsistencyExemptionRepository', () => {
     ])
     expect(ConsistencyExemptionRepository.list().every(item => item.revoked)).toBe(true)
   })
+
+  it('边界输入为非对象或非字符串字段时抛出域错误码而非 TypeError', () => {
+    expect(() => ConsistencyExemptionRepository.saveMany([null as never])).toThrow(/^CONSISTENCY_EXEMPTION_KEY_INVALID$/u)
+    expect(() => ConsistencyExemptionRepository.saveMany([[] as never])).toThrow(/^CONSISTENCY_EXEMPTION_KEY_INVALID$/u)
+    expect(() => ConsistencyExemptionRepository.saveMany([{ stableFactKey: 123 as never, reason: 'ok', chapterNumber: 2 }])).toThrow(/^CONSISTENCY_EXEMPTION_KEY_INVALID$/u)
+    expect(() => ConsistencyExemptionRepository.saveMany([{ stableFactKey: 'state:a:keyItems', reason: 123 as never, chapterNumber: 2 }])).toThrow(/^CONSISTENCY_EXEMPTION_REASON_INVALID$/u)
+    expect(() => ConsistencyExemptionRepository.saveMany([{ stableFactKey: 'state:a:keyItems', reason: 'ok', chapterNumber: '2' as never }])).toThrow(/^CONSISTENCY_EXEMPTION_KEY_INVALID$/u)
+    expect(() => ConsistencyExemptionRepository.revokeMany([null as never])).toThrow(/^CONSISTENCY_EXEMPTION_KEY_INVALID$/u)
+    expect(() => ConsistencyExemptionRepository.revokeMany([{ stableFactKey: 123 as never, chapterNumber: 2 }])).toThrow(/^CONSISTENCY_EXEMPTION_KEY_INVALID$/u)
+    expect(() => ConsistencyExemptionRepository.save(null as never, 'ok', 2)).toThrow(/^CONSISTENCY_EXEMPTION_KEY_INVALID$/u)
+    expect(ConsistencyExemptionRepository.list()).toEqual([])
+  })
 })

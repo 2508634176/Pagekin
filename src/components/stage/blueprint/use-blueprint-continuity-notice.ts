@@ -5,10 +5,10 @@ import {
   readConsistencyPreflight,
   revokeFindingExemption,
   saveFindingExemption,
-  stateExemptionReason,
   toPreflightStateFinding,
   type ExemptionScope,
   type PreflightFinding,
+  type PreflightStateFinding,
 } from '../../../services/consistency-preflight'
 import { ipc } from '../../../services/ipc-client'
 import { filterStateFindingsForPreflight, type StateFinding } from '../../../shared/blueprint-state-check'
@@ -33,9 +33,24 @@ interface StateStore {
   nodes: ContinuityNode[]
 }
 
+export interface BlueprintStateCoverage {
+  coveredByChapter: ReadonlyMap<number, readonly StateFinding[]>
+  visibleByChapter: ReadonlyMap<number, readonly StateFinding[]>
+}
+
 function sessionFor(projectKey: string) {
   const session = captureProjectSession(useProjectStore.getState().currentProject)
   return session && isProjectSessionPath(session, projectKey) ? session : null
+}
+
+function groupByChapter<T extends { chapterNumber: number }>(items: readonly T[]): Map<number, T[]> {
+  const byChapter = new Map<number, T[]>()
+  for (const item of items) {
+    const list = byChapter.get(item.chapterNumber)
+    if (list) list.push(item)
+    else byChapter.set(item.chapterNumber, [item])
+  }
+  return byChapter
 }
 
 export function useBlueprintContinuityNotice(projectKey: string) {
@@ -90,7 +105,7 @@ export function useBlueprintContinuityNotice(projectKey: string) {
   const check = useCallback(async (session: ProjectSessionContext, blueprints: readonly BlueprintForPreflight[]) => {
     const requests = blueprints.map((blueprint): LatestCheck => ({ session, blueprint }))
     for (const request of requests) latestChecks.current.set(request.blueprint.chapterNumber, request)
-    const result = await readConsistencyPreflight(session, blueprints).catch((): null => null)
+    const result = await readConsistencyPreflight(session, blueprints, { includeStateFindings: false }).catch((): null => null)
     if (!isProjectSessionCurrent(session)) return
     const fresh = requests.filter(request => latestChecks.current.get(request.blueprint.chapterNumber) === request)
     if (fresh.length === 0) return
@@ -107,7 +122,7 @@ export function useBlueprintContinuityNotice(projectKey: string) {
         const previous = byChapter.get(chapterNumber)
         if (result.statesUnread && previous?.findings.length && !previous.statesUnread) continue
         byChapter.set(chapterNumber, {
-          findings: result.findings.filter(finding => finding.chapterNumber === chapterNumber && !finding.stateCheck),
+          findings: result.findings.filter(finding => finding.chapterNumber === chapterNumber),
           statesUnread: result.statesUnread,
         })
       }
@@ -120,34 +135,28 @@ export function useBlueprintContinuityNotice(projectKey: string) {
     return notices.byChapter.get(chapterNumber) ?? null
   }, [notices])
 
-  const visibleStateByChapter = useMemo(() => {
-    const byChapter = new Map<number, PreflightFinding[]>()
-    if (!stateStore || stateStore.rawFindings.length === 0 || !isProjectSessionCurrent(stateStore.session)) return byChapter
+  const stateNotices = useMemo(() => {
+    const empty = {
+      preflightByChapter: new Map<number, PreflightStateFinding[]>(),
+      coverage: {
+        coveredByChapter: new Map<number, readonly StateFinding[]>(),
+        visibleByChapter: new Map<number, readonly StateFinding[]>(),
+      } satisfies BlueprintStateCoverage,
+    }
+    if (!stateStore || stateStore.rawFindings.length === 0 || !isProjectSessionCurrent(stateStore.session)) return empty
     const fixedFindings = notices && sameProjectSessionContext(notices.session, stateStore.session)
       ? [...notices.byChapter.values()].flatMap(entry => entry.findings)
       : []
-    const visible = filterStateFindingsForPreflight(stateStore.rawFindings, fixedFindings, stateStore.exemptions)
-    for (const finding of visible) {
-      const converted = toPreflightStateFinding(finding, stateStore.nodes)
-      const list = byChapter.get(finding.chapterNumber)
-      if (list) list.push(converted)
-      else byChapter.set(finding.chapterNumber, [converted])
+    const visible = filterStateFindingsForPreflight(stateStore.rawFindings, fixedFindings, stateStore.exemptions, {
+      nodes: stateStore.nodes,
+    })
+    return {
+      preflightByChapter: groupByChapter(visible.map(finding => toPreflightStateFinding(finding, stateStore.nodes))),
+      coverage: {
+        coveredByChapter: groupByChapter(stateStore.rawFindings),
+        visibleByChapter: groupByChapter(visible),
+      } satisfies BlueprintStateCoverage,
     }
-    return byChapter
-  }, [stateStore, notices])
-
-  const visibleStateEventIds = useMemo(() => {
-    const byChapter = new Map<number, StateFinding[]>()
-    if (!stateStore || stateStore.rawFindings.length === 0 || !isProjectSessionCurrent(stateStore.session)) return byChapter
-    const fixedFindings = notices && sameProjectSessionContext(notices.session, stateStore.session)
-      ? [...notices.byChapter.values()].flatMap(entry => entry.findings)
-      : []
-    for (const finding of filterStateFindingsForPreflight(stateStore.rawFindings, fixedFindings, stateStore.exemptions)) {
-      const list = byChapter.get(finding.chapterNumber)
-      if (list) list.push(finding)
-      else byChapter.set(finding.chapterNumber, [finding])
-    }
-    return byChapter
   }, [stateStore, notices])
 
   const exempt = async (chapterNumber: number, finding: PreflightFinding, scope: ExemptionScope) => {
@@ -164,26 +173,17 @@ export function useBlueprintContinuityNotice(projectKey: string) {
         toast.error(text('没记下，提示还在。再点一次试试。', 'Not saved. The reminder stays. Try again.', '記録できず、引き続き表示されます。もう一度お試しください。'))
         return
       }
-      if (finding.stateCheck) {
-        const chapter = exemptionChapter(finding, scope)
-        const savedSet = new Set(saved.savedKeys)
-        const added: ConsistencyExemption[] = finding.stateCheck.targets
-          .filter(target => savedSet.has(target.stableFactKey))
-          .map(target => ({
-            stableFactKey: target.stableFactKey,
-            reason: stateExemptionReason(target, text),
-            revoked: false,
-            chapterNumber: chapter,
-          }))
-        setExempted({ session, chapterNumber, finding, scope, savedKeys: saved.savedKeys })
+      stateReads.current.begin()
+      setExempted({ session, chapterNumber, finding, scope, savedKeys: saved.savedKeys })
+      if (saved.savedExemptions.length > 0) {
         setStateStore(current => current && sameProjectSessionContext(current.session, session)
-          ? { ...current, exemptions: [...current.exemptions, ...added] }
+          ? { ...current, exemptions: [...current.exemptions, ...saved.savedExemptions] }
           : current)
-      } else {
+      }
+      if (!finding.stateCheck) {
         for (const [number, entry] of latestChecks.current) {
           if (scope === 'book' || number === chapterNumber) latestChecks.current.set(number, { ...entry })
         }
-        setExempted({ session, chapterNumber, finding, scope, savedKeys: saved.savedKeys })
         setNotices(current => current && { ...current, byChapter: new Map([...current.byChapter].map(([number, entry]) => [number,
           scope === 'book' || number === chapterNumber
             ? { ...entry, findings: entry.findings.filter(item => item.stableFactKey !== finding.stableFactKey) }
@@ -206,17 +206,18 @@ export function useBlueprintContinuityNotice(projectKey: string) {
         return
       }
       setExempted(null)
+      const chapter = exemptionChapter(finding, scope)
+      const revokedKeys = new Set(savedKeys)
+      stateReads.current.begin()
+      setStateStore(current => current && sameProjectSessionContext(current.session, session)
+        ? {
+          ...current,
+          exemptions: current.exemptions.map(item => (
+            revokedKeys.has(item.stableFactKey) && item.chapterNumber === chapter ? { ...item, revoked: true } : item
+          )),
+        }
+        : current)
       if (finding.stateCheck) {
-        const chapter = exemptionChapter(finding, scope)
-        const revokedKeys = new Set(savedKeys)
-        setStateStore(current => current && sameProjectSessionContext(current.session, session)
-          ? {
-            ...current,
-            exemptions: current.exemptions.map(item => (
-              revokedKeys.has(item.stableFactKey) && item.chapterNumber === chapter ? { ...item, revoked: true } : item
-            )),
-          }
-          : current)
         await loadStateFindings(session)
       } else {
         const latest = [...latestChecks.current.values()].filter(entry => sameProjectSessionContext(entry.session, session))
@@ -236,8 +237,9 @@ export function useBlueprintContinuityNotice(projectKey: string) {
     clear,
     clearExempted,
     findings: (chapterNumber: number | undefined) => notice(chapterNumber)?.findings ?? [],
-    stateFindings: (chapterNumber: number | undefined) => (chapterNumber === undefined ? [] : visibleStateByChapter.get(chapterNumber) ?? []),
-    visibleStateByChapter: visibleStateEventIds,
+    stateFindings: (chapterNumber: number | undefined): readonly PreflightStateFinding[] =>
+      chapterNumber === undefined ? [] : stateNotices.preflightByChapter.get(chapterNumber) ?? [],
+    stateCoverage: stateNotices.coverage,
     exempted: (chapterNumber: number | undefined) => exempted && exempted.chapterNumber === chapterNumber && isProjectSessionCurrent(exempted.session) ? exempted : null,
     exempt,
     undo,

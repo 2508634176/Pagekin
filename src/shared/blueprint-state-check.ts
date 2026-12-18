@@ -8,7 +8,7 @@ import {
   type CharacterRelationNode, type CharacterStateNode, type ContinuityNode,
 } from './character-continuity'
 import { characterRosterIdentityKey } from './character-roster'
-import { deathFindingCharacterId, exemptedFactKeys, type ConsistencyExemption } from './consistency-preflight'
+import { deathFindingCharacterId, deathFindingKey, exemptedFactKeys, type ConsistencyExemption } from './consistency-preflight'
 import { estimateMaterialTokens } from './generation-owner-contract'
 import type { DatabaseChannels } from './ipc-channels'
 import { writingLanguageText, type WritingLanguage } from './writing-language'
@@ -312,12 +312,61 @@ export function stateFindingTitle(sourceChapter: number): { zhCN: string; enUS: 
   }
 }
 
+export interface FilterStateFindingsOptions {
+  chapters?: ReadonlySet<number>
+  nodes?: readonly ContinuityNode[]
+}
+
+function coveredByFixedRules(
+  finding: StateFinding,
+  fixedDeadSubjects: ReadonlySet<string> | undefined,
+  fixedRelationEvents: ReadonlySet<string> | undefined,
+  exempted: ReadonlySet<string>,
+  nodeById: ReadonlyMap<string, ContinuityNode> | undefined,
+): boolean {
+  if (finding.subjects.length === 0) return false
+  const relationEvents = new Set(fixedRelationEvents)
+  const exemptedDeathSubjects = new Set<string>()
+  for (const key of exempted) {
+    const deadSubject = deathFindingCharacterId(key)
+    if (deadSubject) exemptedDeathSubjects.add(deadSubject)
+    else if (key.startsWith('relation:')) relationEvents.add(key.slice('relation:'.length))
+  }
+  const hasRelation = finding.subjects.some(subject => subject.aspect === 'relation')
+  if (hasRelation) {
+    const relationIds = nodeById
+      ? finding.eventIds.filter(id => nodeById.get(id)?.aspect === 'relation')
+      : finding.subjects.every(subject => subject.aspect === 'relation') ? finding.eventIds : []
+    if (relationIds.length === 0 || !relationIds.every(id => relationEvents.has(id))) return false
+  }
+  return finding.subjects.every(subject => {
+    if (subject.aspect === 'relation') return true
+    if (subject.aspect !== 'physicalState') return false
+    if (fixedDeadSubjects?.has(subject.subjectId)) return true
+    if (nodeById) {
+      const physicalNodes = finding.eventIds
+        .map(id => nodeById.get(id))
+        .filter((node): node is CharacterStateNode => node !== undefined && node.aspect === 'physicalState' && node.subjectId === subject.subjectId)
+      if (physicalNodes.length > 0) {
+        return physicalNodes.every(node => {
+          const basis = continuityBasis(node)
+          const chapter = basis ? basis.sourceChapter : node.effectiveChapter
+          return exempted.has(deathFindingKey(node.subjectId, chapter)) || exempted.has(deathFindingKey(node.subjectId, node.effectiveChapter))
+        })
+      }
+    }
+    return exempted.has(deathFindingKey(subject.subjectId, finding.sourceChapter)) || exemptedDeathSubjects.has(subject.subjectId)
+  })
+}
+
 export function filterStateFindingsForPreflight(
   findings: readonly StateFinding[],
   fixedFindings: readonly { chapterNumber: number; stableFactKey: string }[],
   exemptions: readonly ConsistencyExemption[],
-  chapters?: ReadonlySet<number>,
+  options?: FilterStateFindingsOptions,
 ): StateFinding[] {
+  const chapters = options?.chapters
+  const nodeById = options?.nodes ? new Map(options.nodes.map(node => [node.eventId, node])) : undefined
   const fixedDeathByChapter = new Map<number, Set<string>>()
   const fixedRelationByChapter = new Map<number, Set<string>>()
   for (const fixed of fixedFindings) {
@@ -338,16 +387,19 @@ export function filterStateFindingsForPreflight(
   const kept: StateFinding[] = []
   for (const finding of findings) {
     if (chapters && !chapters.has(finding.chapterNumber)) continue
-    const deadSubjects = fixedDeathByChapter.get(finding.chapterNumber)
-    if (deadSubjects && finding.subjects.some(subject => subject.aspect === 'physicalState' && deadSubjects.has(subject.subjectId))) continue
-    const relationEvents = fixedRelationByChapter.get(finding.chapterNumber)
-    if (relationEvents && finding.eventIds.some(eventId => relationEvents.has(eventId))) continue
+    const exempted = exemptedFactKeys(exemptions, finding.chapterNumber)
+    if (coveredByFixedRules(
+      finding,
+      fixedDeathByChapter.get(finding.chapterNumber),
+      fixedRelationByChapter.get(finding.chapterNumber),
+      exempted,
+      nodeById,
+    )) continue
+    if (finding.stableFactKeys.length > 0 && finding.stableFactKeys.every(key => exempted.has(key))) continue
     let seen = seenKeysByChapter.get(finding.chapterNumber)
     if (!seen) seenKeysByChapter.set(finding.chapterNumber, seen = new Set())
     if (finding.stableFactKeys.length > 0 && finding.stableFactKeys.every(key => seen.has(key))) continue
     for (const key of finding.stableFactKeys) seen.add(key)
-    const exempted = exemptedFactKeys(exemptions, finding.chapterNumber)
-    if (finding.stableFactKeys.length > 0 && finding.stableFactKeys.every(key => exempted.has(key))) continue
     kept.push(finding)
   }
   return kept

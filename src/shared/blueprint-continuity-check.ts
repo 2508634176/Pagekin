@@ -1,11 +1,8 @@
 import { continuityBasis } from './blueprint-relation-conflict'
 import { firstVisibleChapter, latestNodesBefore, type ContinuityNode } from './character-continuity'
 import { estimateMaterialTokens } from './generation-owner-contract'
-import type { DatabaseChannels } from './ipc-channels'
 import { factHash } from './consistency-preflight'
 import { writingLanguageText, type WritingLanguage } from './writing-language'
-
-type BlueprintData = DatabaseChannels['db:blueprint-get-all']['return'][number]
 
 export interface ContinuityCheckChapter {
   chapterNumber: number
@@ -47,7 +44,11 @@ export interface ContinuityCheckResult {
   droppedFindings: number
 }
 
-export function continuityCheckChapter(blueprint: BlueprintData): ContinuityCheckChapter {
+export type ContinuityCheckBlueprint = ContinuityCheckChapter & {
+  notesUpdatedAt?: string
+}
+
+export function continuityCheckChapter(blueprint: ContinuityCheckBlueprint): ContinuityCheckChapter {
   return {
     chapterNumber: blueprint.chapterNumber,
     title: blueprint.title ?? '',
@@ -87,7 +88,7 @@ export function sameCheckedChapter(left: ContinuityCheckChapter, right: Continui
     && left.characters.every((name, index) => name === right.characters[index])
 }
 
-export function isChapterAsChecked(checked: ContinuityCheckChapter, current: BlueprintData | undefined): boolean {
+export function isChapterAsChecked(checked: ContinuityCheckChapter, current: ContinuityCheckBlueprint | undefined): boolean {
   return current !== undefined && sameCheckedChapter(checked, continuityCheckChapter(current))
 }
 
@@ -111,7 +112,7 @@ export function continuityCheckNode(node: ContinuityNode): ContinuityCheckNode {
 const utf8Bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
 const PROMPT_OVERHEAD_TOKENS = 1024
 
-export function selectContinuityCheckScope(blueprints: readonly BlueprintData[], nodes: readonly ContinuityNode[], inputTokens: number) {
+export function selectContinuityCheckScope(blueprints: readonly ContinuityCheckBlueprint[], nodes: readonly ContinuityNode[], inputTokens: number) {
   const chapters: ContinuityCheckChapter[] = []
   const kept = new Map<string, ContinuityCheckNode>()
   const inForce: { chapterNumber: number; ids: Set<string> }[] = []

@@ -1,11 +1,9 @@
-import { Fragment } from 'react'
 import { RotateCcw, ShieldAlert } from 'lucide-react'
 import type { ConsistencyPreflightResult, ExemptionScope, PreflightFinding } from '../../../services/consistency-preflight'
 import type { ConsistencyExemption } from '../../../shared/consistency-preflight'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { Button } from '../../ui/Button'
-import { basisLine } from '../blueprint/basis-line'
-import { PreflightExemptButtons, PreflightFindingSource } from './PreflightFindingParts'
+import { PreflightExemptButtons, PreflightFindingSource, StateCheckFindingDetail } from './PreflightFindingParts'
 
 interface WritePreflightProps {
   preflight: ConsistencyPreflightResult
@@ -38,25 +36,10 @@ export default function WritePreflight({ preflight, busy, onIgnoreOnce, onRerun,
       {findings.map(finding => {
         const stateCheck = finding.stateCheck
         return (
-          <div key={`${finding.stableFactKey}:${finding.chapterNumber}`} className={stateCheck ? 'stage-preflight-item stage-preflight-state-item' : 'stage-preflight-item'}>
+          <div key={`${finding.stableFactKey}:${finding.chapterNumber}`} className="stage-preflight-item">
             <p className={stateCheck ? 'stage-preflight-state-title' : undefined}>{text(finding.issue.zhCN, finding.issue.enUS, finding.issue.jaJP ?? finding.issue.enUS)}</p>
             {stateCheck ? (
-              <>
-                <p className="stage-preflight-state-issue">{stateCheck.issue}</p>
-                {stateCheck.basis.length > 0 && (
-                  <details className="stage-preflight-details">
-                    <summary>{text('查看依据与原文', 'View basis & quote', '根拠と原文を見る')}</summary>
-                    <div className="stage-preflight-basis">
-                      {stateCheck.basis.map(item => (
-                        <Fragment key={item.node.eventId}>
-                          <p className="stage-preflight-source">{text('依据：', 'Basis: ', '根拠：')}{basisLine(item.node, text)}</p>
-                          {item.quote && <p className="stage-preflight-quote">{text(`原文：「${item.quote}」`, `Quote: “${item.quote}”`, `原文：「${item.quote}」`)}</p>}
-                        </Fragment>
-                      ))}
-                    </div>
-                  </details>
-                )}
-              </>
+              <StateCheckFindingDetail detail={stateCheck} />
             ) : (
               <>
                 <p><PreflightFindingSource finding={finding} className="stage-preflight-source" /></p>

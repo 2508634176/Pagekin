@@ -467,6 +467,7 @@ describe('状态提醒去重、豁免与重定稿保留', () => {
       if (channel === 'finalized-character:list-relation-candidates') return []
       if (channel === 'db:continuity-list-before') return []
       if (channel === 'graph-generation:state-findings') return [deadStateFinding, itemStateFinding, relationStateFinding]
+      if (channel === 'db:blueprint-get') return BLUEPRINT_CH2
       throw new Error(`unexpected ${channel}`)
     })
 
@@ -479,6 +480,90 @@ describe('状态提醒去重、豁免与重定稿保留', () => {
     expect(keys).not.toContain('state:linlan:relation:keeper')
   })
 
+  it('固定规则死亡或关系反转被豁免后，重复的状态检查提醒继续保持隐藏，不二次弹出', async () => {
+    const fixedExemptions = [
+      { stableFactKey: 'death:1:wenruo', reason: '作者确认是有意安排', revoked: false, chapterNumber: 2 },
+      { stableFactKey: 'relation:ev-rel-1', reason: '作者确认是有意安排', revoked: false, chapterNumber: 2 },
+    ]
+    invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
+      if (channel === 'db:consistency-exemption-list') return fixedExemptions
+      if (channel === 'db:blueprint-relationship-hints') return { 2: [{ from: '林岚', to: '守塔人', relation: '亲密同伴' }] }
+      if (channel === 'db:character-continuity-preflight-nodes') return [DEAD_NODE, ITEM_NODE, RELATION_NODE]
+      if (channel === 'finalized-character:list-relation-candidates') return []
+      if (channel === 'db:continuity-list-before') return []
+      if (channel === 'graph-generation:state-findings') return [deadStateFinding, itemStateFinding, relationStateFinding]
+      if (channel === 'db:blueprint-get') return BLUEPRINT_CH2
+      throw new Error(`unexpected ${channel}`)
+    })
+
+    const result = await readConsistencyPreflight(SESSION, [BLUEPRINT_CH2])
+    expect(result.findings.map(finding => finding.stableFactKey)).toEqual(['state:wenruo:keyItems'])
+
+    expect(filterStateFindingsForPreflight(
+      [deadStateFinding, relationStateFinding, itemStateFinding],
+      [],
+      fixedExemptions,
+      { nodes: [DEAD_NODE, ITEM_NODE, RELATION_NODE] },
+    )).toEqual([itemStateFinding])
+  })
+
+  it('复合状态提醒包含固定规则未覆盖的栏目时不被误去重；已豁免的旧键不污染后续未豁免复合提醒', () => {
+    const mixedDeathAndItem: StateFinding = {
+      chapterNumber: 2,
+      eventIds: ['ev-dead-1', 'ev-item-1'],
+      subjects: [
+        { subjectId: 'wenruo', aspect: 'physicalState' },
+        { subjectId: 'wenruo', aspect: 'keyItems' },
+      ],
+      sourceChapter: 1,
+      issue: '温若既已身亡又失去残纸。',
+      stableFactKeys: ['state:wenruo:keyItems', 'state:wenruo:physicalState'],
+    }
+    const mixedRelationAndItem: StateFinding = {
+      chapterNumber: 2,
+      eventIds: ['ev-rel-1', 'ev-item-1'],
+      subjects: [
+        { subjectId: 'linlan', aspect: 'relation', targetId: 'keeper' },
+        { subjectId: 'wenruo', aspect: 'keyItems' },
+      ],
+      sourceChapter: 1,
+      issue: '既决裂又无残纸。',
+      stableFactKeys: ['state:linlan:relation:keeper', 'state:wenruo:keyItems'],
+    }
+    const fixed = [
+      { chapterNumber: 2, stableFactKey: 'death:1:wenruo' },
+      { chapterNumber: 2, stableFactKey: 'relation:ev-rel-1' },
+    ]
+    expect(filterStateFindingsForPreflight(
+      [mixedDeathAndItem, mixedRelationAndItem],
+      fixed,
+      [],
+      { nodes: [DEAD_NODE, ITEM_NODE, RELATION_NODE] },
+    )).toEqual([mixedDeathAndItem, mixedRelationAndItem])
+
+    const exemptedSingle: StateFinding = {
+      chapterNumber: 2,
+      eventIds: ['ev-dead-1'],
+      subjects: [{ subjectId: 'wenruo', aspect: 'physicalState' }],
+      sourceChapter: 1,
+      issue: '身体状态提醒。',
+      stableFactKeys: ['state:wenruo:physicalState'],
+    }
+    const keptSingle: StateFinding = {
+      chapterNumber: 2,
+      eventIds: ['ev-item-1'],
+      subjects: [{ subjectId: 'wenruo', aspect: 'keyItems' }],
+      sourceChapter: 1,
+      issue: '物品提醒。',
+      stableFactKeys: ['state:wenruo:keyItems'],
+    }
+    const exemptions = [
+      { stableFactKey: 'state:wenruo:physicalState', reason: '温若 · 身体状态', revoked: false, chapterNumber: 2 },
+    ]
+    expect(filterStateFindingsForPreflight([exemptedSingle, mixedDeathAndItem], [], exemptions)).toEqual([mixedDeathAndItem])
+    expect(filterStateFindingsForPreflight([exemptedSingle, keptSingle, mixedDeathAndItem], [], exemptions)).toEqual([keptSingle, mixedDeathAndItem])
+  })
+
   it('同一章同一人物同一栏目只留最新一条运行里的发现', () => {
     const newer: StateFinding = { ...itemStateFinding, issue: '新版提醒' }
     const older: StateFinding = { ...itemStateFinding, eventIds: ['ev-item-old'], issue: '旧版提醒' }
@@ -488,11 +573,11 @@ describe('状态提醒去重、豁免与重定稿保留', () => {
 
   it('豁免键按人物加栏目保存三语说明，重新定稿换了节点编号后豁免仍然有效', async () => {
     const preflightFinding = toPreflightStateFinding(itemStateFinding, [ITEM_NODE])
-    expect(stateExemptionReason(preflightFinding.stateCheck!.targets[0]!, (zh, en, ja) => localize('zh-CN', zh, en, ja))).toBe('温若 · 关键物品')
-    expect(stateExemptionReason(preflightFinding.stateCheck!.targets[0]!, (zh, en, ja) => localize('en-US', zh, en, ja))).toBe('温若 · key items')
-    expect(stateExemptionReason(preflightFinding.stateCheck!.targets[0]!, (zh, en, ja) => localize('ja-JP', zh, en, ja))).toBe('温若 · 重要な持ち物')
+    expect(stateExemptionReason(preflightFinding.stateCheck.targets[0]!, (zh, en, ja) => localize('zh-CN', zh, en, ja))).toBe('温若 · 关键物品')
+    expect(stateExemptionReason(preflightFinding.stateCheck.targets[0]!, (zh, en, ja) => localize('en-US', zh, en, ja))).toBe('温若 · key items')
+    expect(stateExemptionReason(preflightFinding.stateCheck.targets[0]!, (zh, en, ja) => localize('ja-JP', zh, en, ja))).toBe('温若 · 重要な持ち物')
 
-    const physicalTarget = toPreflightStateFinding(deadStateFinding, [DEAD_NODE]).stateCheck!.targets[0]!
+    const physicalTarget = toPreflightStateFinding(deadStateFinding, [DEAD_NODE]).stateCheck.targets[0]!
     expect(stateExemptionReason(physicalTarget, (zh, en, ja) => localize('zh-CN', zh, en, ja))).toBe('温若 · 身体状态')
     expect(stateExemptionReason(physicalTarget, (zh, en, ja) => localize('en-US', zh, en, ja))).toBe('温若 · physical state')
     expect(stateExemptionReason(physicalTarget, (zh, en, ja) => localize('ja-JP', zh, en, ja))).toBe('温若 · 身体の状態')
@@ -554,7 +639,7 @@ describe('状态提醒去重、豁免与重定稿保留', () => {
     expect(isAiFindingCoveredByStateFindings(['ev-dead-1'], [])).toBe(false)
   })
 
-  it('读取状态提醒失败时静默降级，不报错也不标 statesUnread', async () => {
+  it('读取状态提醒失败时静默降级，不报错也不标 statesUnread；传入 includeStateFindings:false 时不查状态提醒', async () => {
     invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
       if (channel === 'db:consistency-exemption-list') return []
       if (channel === 'db:blueprint-relationship-hints') return {}
@@ -567,9 +652,14 @@ describe('状态提醒去重、豁免与重定稿保留', () => {
     const result = await readConsistencyPreflight(SESSION, [BLUEPRINT_CH2])
     expect(result.findings).toEqual([])
     expect(result.statesUnread).toBe(false)
+
+    invokeWithProjectSession.mockClear()
+    const withoutState = await readConsistencyPreflight(SESSION, [BLUEPRINT_CH2], { includeStateFindings: false })
+    expect(withoutState.findings).toEqual([])
+    expect(invokeWithProjectSession).not.toHaveBeenCalledWith(SESSION, 'graph-generation:state-findings', expect.anything())
   })
 
-  it('写作表单已改动、与库中蓝图不再一致时，不把旧状态提醒带进写章预检', async () => {
+  it('写作表单已改动、或核对已存蓝图失败时均不带出旧状态提醒；传入 persistedBlueprints 时不再重复查库', async () => {
     invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
       if (channel === 'db:consistency-exemption-list') return []
       if (channel === 'db:blueprint-relationship-hints') return {}
@@ -581,11 +671,29 @@ describe('状态提醒去重、豁免与重定稿保留', () => {
       throw new Error(`unexpected ${channel}`)
     })
     const edited = { ...BLUEPRINT_CH2, keyEvents: '温若徒手查看船头水线，没有拿残纸。' }
-    const result = await readConsistencyPreflight(SESSION, [edited])
-    expect(result.findings).toEqual([])
+    expect((await readConsistencyPreflight(SESSION, [edited])).findings).toEqual([])
+
+    invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string) => {
+      if (channel === 'db:consistency-exemption-list') return []
+      if (channel === 'db:blueprint-relationship-hints') return {}
+      if (channel === 'db:character-continuity-preflight-nodes') return [ITEM_NODE]
+      if (channel === 'finalized-character:list-relation-candidates') return []
+      if (channel === 'db:continuity-list-before') return []
+      if (channel === 'graph-generation:state-findings') return [itemStateFinding]
+      if (channel === 'db:blueprint-get') throw new Error('DB_READ_FAILED')
+      throw new Error(`unexpected ${channel}`)
+    })
+    expect((await readConsistencyPreflight(SESSION, [BLUEPRINT_CH2])).findings).toEqual([])
+
+    invokeWithProjectSession.mockClear()
+    const reused = await readConsistencyPreflight(SESSION, [BLUEPRINT_CH2], {
+      persistedBlueprints: new Map([[2, BLUEPRINT_CH2]]),
+    })
+    expect(reused.findings.map(finding => finding.stableFactKey)).toEqual(['state:wenruo:keyItems'])
+    expect(invokeWithProjectSession).not.toHaveBeenCalledWith(SESSION, 'db:blueprint-get', expect.anything(), expect.anything())
   })
 
-  it('多依据提醒在已有部分豁免时只保存缺失键，撤销时也只撤销本次新增的键；多缺失键走原子批量通道', async () => {
+  it('多依据提醒在已有部分豁免时只补写缺失键，撤销时保留原有豁免；全量豁免与撤销后均反映在最终可见性上', async () => {
     const multi: StateFinding = {
       chapterNumber: 2,
       eventIds: ['ev-dead-1', 'ev-item-1'],
@@ -598,54 +706,58 @@ describe('状态提醒去重、豁免与重定稿保留', () => {
       stableFactKeys: ['state:wenruo:keyItems', 'state:wenruo:physicalState'],
     }
     const preflightFinding = toPreflightStateFinding(multi, [DEAD_NODE, ITEM_NODE])
-    const existing = [{ stableFactKey: 'state:wenruo:physicalState', reason: '温若 · 身体状态', revoked: false, chapterNumber: 2 }]
-    invokeWithProjectSession.mockResolvedValue({ success: true })
+    const store: Array<{ stableFactKey: string; reason: string; revoked: boolean; chapterNumber: number | null }> = [
+      { stableFactKey: 'state:wenruo:physicalState', reason: '温若 · 身体状态', revoked: false, chapterNumber: 2 },
+    ]
+    const upsert = (entry: { stableFactKey: string; reason: string; chapterNumber: number | null }) => {
+      const existing = store.find(item => item.stableFactKey === entry.stableFactKey && item.chapterNumber === entry.chapterNumber)
+      if (existing) { existing.reason = entry.reason; existing.revoked = false }
+      else store.push({ ...entry, revoked: false })
+    }
+    const markRevoked = (entry: { stableFactKey: string; chapterNumber: number | null }) => {
+      for (const item of store) {
+        if (item.stableFactKey === entry.stableFactKey && item.chapterNumber === entry.chapterNumber) item.revoked = true
+      }
+    }
+    invokeWithProjectSession.mockImplementation(async (_session: unknown, channel: string, ...args: unknown[]) => {
+      if (channel === 'db:consistency-exemption-save') {
+        upsert({ stableFactKey: String(args[0]), reason: String(args[1]), chapterNumber: args[2] as number | null })
+        return { success: true }
+      }
+      if (channel === 'db:consistency-exemption-save-many') {
+        for (const entry of args[0] as Array<{ stableFactKey: string; reason: string; chapterNumber: number | null }>) upsert(entry)
+        return { success: true }
+      }
+      if (channel === 'db:consistency-exemption-revoke') {
+        markRevoked({ stableFactKey: String(args[0]), chapterNumber: args[1] as number | null })
+        return { success: true }
+      }
+      if (channel === 'db:consistency-exemption-revoke-many') {
+        for (const entry of args[0] as Array<{ stableFactKey: string; chapterNumber: number | null }>) markRevoked(entry)
+        return { success: true }
+      }
+      throw new Error(`unexpected ${channel}`)
+    })
 
-    const partial = await saveFindingExemption(SESSION, preflightFinding, 'chapter', (zh, en, ja) => localize('zh-CN', zh, en, ja), existing)
-    expect(partial).toEqual({ success: true, savedKeys: ['state:wenruo:keyItems'] })
-    expect(invokeWithProjectSession).toHaveBeenCalledWith(
-      SESSION,
-      'db:consistency-exemption-save',
-      'state:wenruo:keyItems',
-      '温若 · 关键物品',
-      2,
-      SESSION.projectPath,
-    )
+    const partial = await saveFindingExemption(SESSION, preflightFinding, 'chapter', (zh, en, ja) => localize('zh-CN', zh, en, ja), [...store])
+    expect(partial.success).toBe(true)
+    expect(partial.savedExemptions).toEqual([{ stableFactKey: 'state:wenruo:keyItems', reason: '温若 · 关键物品', revoked: false, chapterNumber: 2 }])
+    expect(filterStateFindingsForPreflight([multi], [], store)).toEqual([])
 
-    invokeWithProjectSession.mockClear()
     await revokeFindingExemption(SESSION, preflightFinding, 'chapter', partial.savedKeys)
-    expect(invokeWithProjectSession).toHaveBeenCalledTimes(1)
-    expect(invokeWithProjectSession).toHaveBeenCalledWith(
-      SESSION,
-      'db:consistency-exemption-revoke',
-      'state:wenruo:keyItems',
-      2,
-      SESSION.projectPath,
-    )
+    expect(store).toEqual([
+      { stableFactKey: 'state:wenruo:physicalState', reason: '温若 · 身体状态', revoked: false, chapterNumber: 2 },
+      { stableFactKey: 'state:wenruo:keyItems', reason: '温若 · 关键物品', revoked: true, chapterNumber: 2 },
+    ])
+    expect(filterStateFindingsForPreflight([multi], [], store)).toEqual([multi])
 
-    invokeWithProjectSession.mockClear()
+    store.length = 0
     const batchSave = await saveFindingExemption(SESSION, preflightFinding, 'chapter', (zh, en, ja) => localize('zh-CN', zh, en, ja), [])
-    expect(batchSave).toEqual({ success: true, savedKeys: ['state:wenruo:physicalState', 'state:wenruo:keyItems'] })
-    expect(invokeWithProjectSession).toHaveBeenCalledWith(
-      SESSION,
-      'db:consistency-exemption-save-many',
-      [
-        { stableFactKey: 'state:wenruo:physicalState', reason: '温若 · 身体状态', chapterNumber: 2 },
-        { stableFactKey: 'state:wenruo:keyItems', reason: '温若 · 关键物品', chapterNumber: 2 },
-      ],
-      SESSION.projectPath,
-    )
+    expect(batchSave.savedExemptions).toHaveLength(2)
+    expect(filterStateFindingsForPreflight([multi], [], store)).toEqual([])
 
-    invokeWithProjectSession.mockClear()
     await revokeFindingExemption(SESSION, preflightFinding, 'chapter', batchSave.savedKeys)
-    expect(invokeWithProjectSession).toHaveBeenCalledWith(
-      SESSION,
-      'db:consistency-exemption-revoke-many',
-      [
-        { stableFactKey: 'state:wenruo:physicalState', chapterNumber: 2 },
-        { stableFactKey: 'state:wenruo:keyItems', chapterNumber: 2 },
-      ],
-      SESSION.projectPath,
-    )
+    expect(store.every(item => item.revoked)).toBe(true)
+    expect(filterStateFindingsForPreflight([multi], [], store)).toEqual([multi])
   })
 })

@@ -190,7 +190,13 @@
   color: var(--ink);
 }
 
-.stage-preflight-state-issue {
+.stage-state-check-detail {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+}
+
+.stage-state-check-issue {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -198,32 +204,35 @@
   color: var(--ink);
 }
 
-.stage-preflight-state-item:has(.stage-preflight-details[open]) .stage-preflight-state-issue {
+.stage-state-check-detail:has(.stage-state-check-details[open]) .stage-state-check-issue {
   display: block;
   -webkit-line-clamp: unset;
   overflow: visible;
 }
 
-.stage-preflight-details > summary {
+.stage-state-check-details > summary {
   width: fit-content;
   border-radius: var(--radius-sm);
   color: var(--ink-2);
+  font-size: var(--fs-12);
   cursor: pointer;
 }
 
-.stage-preflight-details > summary:focus-visible {
+.stage-state-check-details > summary:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
 
-.stage-preflight-basis {
+.stage-state-check-basis {
   display: flex;
   flex-direction: column;
   gap: var(--s-1);
   margin-top: var(--s-1);
+  color: var(--ink-2);
+  font-size: var(--fs-12);
 }
 
-.stage-preflight-quote {
+.stage-state-check-quote {
   padding-left: var(--s-2);
   border-left: 2px solid var(--rule-strong);
   color: var(--ink-3);

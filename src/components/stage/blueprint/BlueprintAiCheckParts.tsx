@@ -57,6 +57,23 @@ export function BlueprintAiSummary({ ai, onSelectChapter }: { ai: BlueprintAiChe
   if (quiet && dropped === 0) return <Notice tone="ok" title={text(`没发现和时间线矛盾的地方。检查到第 ${through} 章。`, `No conflicts with the timeline. Checked through chapter ${through}.`, `第${through}章までチェックしました。タイムラインとの矛盾は見つかりませんでした。`)} />
   if (quiet) return <Notice tone="warn" title={text(`蓝图没改动。${dropped} 条结论没依据，未显示。请再点“AI 检查”。`, `Your blueprints are unchanged. ${dropped} ${pluralEn(dropped, 'finding')} had no valid basis and stayed hidden. Choose AI check again.`, `ブループリントは元のままです。根拠のない指摘が${dropped}件あり、表示していません。もう一度「AIチェック」を選んでください。`)} />
   const chapters = [...new Set(ai.findings.map(finding => finding.chapterNumber))]
+  if (chapters.length === 0 && ai.coveredChapters.length > 0) {
+    return (
+      <Notice
+        tone="info"
+        title={text(
+          `AI 检查到第 ${through} 章，未发现新的时间线矛盾；已有矛盾已在对应章的状态提醒里显示。`,
+          `AI check reached chapter ${through}. No new timeline conflicts were found; existing conflicts are already shown in chapter state notices.`,
+          `第${through}章までAIチェックを行い、新たな矛盾は見つかりませんでした。既存の矛盾は各章の状態通知に表示されています。`,
+        )}
+        actions={ai.coveredChapters.map(chapter => (
+          <Button key={chapter} variant="secondary" size="sm" onClick={() => onSelectChapter(chapter)}>{text(`第 ${chapter} 章`, `Chapter ${chapter}`, `第${chapter}章`)}</Button>
+        ))}
+      >
+        {dropped > 0 && text(`另有 ${dropped} 条结论的依据不成立，没有显示。`, `${dropped} more ${pluralEn(dropped, 'finding')} cited an invalid basis and stayed hidden.`, `ほかに根拠が無効な指摘${dropped}件は表示していません。`)}
+      </Notice>
+    )
+  }
   if (chapters.length === 0) return null
   return (
     <Notice

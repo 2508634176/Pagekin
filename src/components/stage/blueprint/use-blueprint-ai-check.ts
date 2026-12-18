@@ -11,7 +11,8 @@ import type { ChapterBlueprint } from '../../../services/workflows/directory-wor
 import {
   continuityFindingKey, isChapterAsChecked, selectContinuityCheckScope, type ContinuityCheckNode, type ContinuityCheckPoint,
 } from '../../../shared/blueprint-continuity-check'
-import { isAiFindingCoveredByStateFindings, type StateFinding } from '../../../shared/blueprint-state-check'
+import { isAiFindingCoveredByStateFindings } from '../../../shared/blueprint-state-check'
+import type { BlueprintStateCoverage } from './use-blueprint-continuity-notice'
 import type { ContinuityNode } from '../../../shared/character-continuity'
 import { exemptedFactKeys, type ConsistencyExemption } from '../../../shared/consistency-preflight'
 import { LatestRequestGate } from '../../../shared/latest-request-gate'
@@ -45,7 +46,7 @@ function sessionFor(projectKey: string) {
 export function useBlueprintAiCheck(
   projectKey: string,
   blueprints: readonly ChapterBlueprint[],
-  visibleStateByChapter?: ReadonlyMap<number, readonly StateFinding[]>,
+  stateCoverage?: BlueprintStateCoverage,
 ) {
   const sessionLease = useProjectStore(s => s.currentProject?.sessionLease)
   const [status, setStatus] = useState<CheckStatus>(() => {
@@ -174,19 +175,28 @@ export function useBlueprintAiCheck(
     return report.sourceStatus === 'conflict' && (timelineUnchanged === null || [...report.chapters.keys()].every(unchanged))
   }, [report, timeline, unchanged])
 
-  const findings = useMemo<AiFinding[]>(() => {
-    if (!report || stale) return []
-    return report.result.findings.flatMap(finding => {
+  const { findings, coveredChapters } = useMemo(() => {
+    if (!report || stale) return { findings: [] as AiFinding[], coveredChapters: [] as number[] }
+    const shown: AiFinding[] = []
+    const covered = new Set<number>()
+    for (const finding of report.result.findings) {
       const stableFactKey = continuityFindingKey(finding.eventIds)
-      if (
-        !unchanged(finding.chapterNumber)
-        || exemptedFactKeys(exemptions, finding.chapterNumber).has(stableFactKey)
-        || isAiFindingCoveredByStateFindings(finding.eventIds, visibleStateByChapter?.get(finding.chapterNumber) ?? [])
-      ) return []
-      return [{ stableFactKey, chapterNumber: finding.chapterNumber, points: finding.points,
-        basis: finding.eventIds.map(id => report.nodes.get(id)!) }]
-    })
-  }, [report, stale, unchanged, exemptions, visibleStateByChapter])
+      if (!unchanged(finding.chapterNumber) || exemptedFactKeys(exemptions, finding.chapterNumber).has(stableFactKey)) continue
+      const chapterCovered = stateCoverage?.coveredByChapter.get(finding.chapterNumber) ?? []
+      if (isAiFindingCoveredByStateFindings(finding.eventIds, chapterCovered)) {
+        const chapterVisible = stateCoverage?.visibleByChapter.get(finding.chapterNumber) ?? []
+        if (isAiFindingCoveredByStateFindings(finding.eventIds, chapterVisible)) covered.add(finding.chapterNumber)
+        continue
+      }
+      shown.push({
+        stableFactKey,
+        chapterNumber: finding.chapterNumber,
+        points: finding.points,
+        basis: finding.eventIds.map(id => report.nodes.get(id)!),
+      })
+    }
+    return { findings: shown, coveredChapters: [...covered].sort((left, right) => left - right) }
+  }, [report, stale, unchanged, exemptions, stateCoverage])
 
   const exempt = async (finding: AiFinding, scope: ExemptionScope) => {
     const session = currentSession()
@@ -218,11 +228,10 @@ export function useBlueprintAiCheck(
   }
 
   const chapterFindings = (chapterNumber: number) => findings.filter(finding => finding.chapterNumber === chapterNumber)
-  const quiet = status.kind === 'done' && report !== null && !stale && [...report.chapters.keys()].every(unchanged) && report.result.findings.every(finding =>
-    exemptedFactKeys(exemptions, finding.chapterNumber).has(continuityFindingKey(finding.eventIds)))
+  const quiet = status.kind === 'done' && report !== null && !stale && [...report.chapters.keys()].every(unchanged) && findings.length === 0 && coveredChapters.length === 0
 
   return {
-    status, hasTimeline, busy, findings, chapterFindings, exempt, undo,
+    status, hasTimeline, busy, findings, coveredChapters, chapterFindings, exempt, undo,
     checkedThroughChapter: report?.result.checkedThroughChapter ?? null,
     quiet,
     droppedFindings: report && !stale ? report.result.droppedFindings : 0,

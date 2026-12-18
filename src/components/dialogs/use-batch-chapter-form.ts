@@ -184,9 +184,11 @@ export function useBatchChapterForm({ isOpen, startChapterNumber, onClose }: Bat
           '一貫性を確認するための根拠を現在取得できません。一括執筆は続行します。',
         ))
         try {
+          const presentBlueprints = blueprints.filter((blueprint): blueprint is NonNullable<typeof blueprint> => !!blueprint)
           const preflight = await readConsistencyPreflight(
             projectSession,
-            blueprints.filter((blueprint): blueprint is NonNullable<typeof blueprint> => !!blueprint),
+            presentBlueprints,
+            { persistedBlueprints: new Map(presentBlueprints.map(blueprint => [blueprint.chapterNumber, blueprint])) },
           )
           if (gone()) return
           setConsistencyPreflight(preflight)

@@ -137,6 +137,10 @@ function installIpc() {
     if (channel === 'db:post-process-get-steps') return []
     if (channel === 'generation:find-blueprint-recovery') return null
     if (channel === 'graph-generation:latest-continuity') return latestContinuity
+    if (channel === 'graph-generation:begin' || channel === 'graph-generation:read') return latestContinuity
+    if (channel === 'graph-generation:execute') {
+      return { run: (latestContinuity as { view: unknown }).view }
+    }
     if (channel === 'graph-generation:state-findings') return stateFindings
     if (channel === 'db:consistency-exemption-list') return exemptions
     if (channel === 'db:consistency-exemption-save') {
@@ -253,12 +257,22 @@ describe('定稿后自动状态检查的蓝图与写章前界面', () => {
       chapterNumber: null,
     }])
     await expect.element(page.getByText('已记下，全书不再提示。')).toBeVisible()
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
+
+    await act(async () => page.getByRole('button', { name: '撤销' }).click())
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).toBeVisible()
+    expect(exemptions[0]?.revoked).toBe(true)
+
+    await act(async () => page.getByRole('button', { name: '全书都不再提示' }).click())
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
 
     await act(async () => page.getByRole('button', { name: /^3\D/ }).click())
     await expect.element(page.getByText(ITEM_FINDING_CH3.issue)).not.toBeInTheDocument()
 
-    await act(async () => page.getByRole('button', { name: /^2\D/ }).click())
-    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
+    await act(async () => page.getByRole('button', { name: '本次写作选项' }).click())
+    await act(async () => page.getByText('已保存安排（1）').click())
+    await act(async () => page.getByRole('button', { name: '撤销' }).click())
+    await expect.element(page.getByText(ITEM_FINDING_CH3.issue)).toBeVisible()
   })
 
   it('改蓝图并保存后，该章的状态提醒自动消失', async () => {
@@ -270,7 +284,42 @@ describe('定稿后自动状态检查的蓝图与写章前界面', () => {
     await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
   })
 
-  it('蓝图页上已被状态提醒覆盖的手动 AI 检查发现自动隐藏，未覆盖的保留', async () => {
+  it('豁免固定规则死亡提醒后，对应状态检查提醒不会反手弹出', async () => {
+    const deadNode: ContinuityNode = {
+      eventId: 'ev-dead-1',
+      subjectId: 'wenruo',
+      subjectName: '温若',
+      aspect: 'physicalState',
+      value: '已死',
+      effectiveChapter: 1,
+      provenance: { kind: 'derived', source: { draftId: 1, finalizationId: 'fin-1', chapterNumber: 1, contentHash: 'a'.repeat(64) } },
+      draftId: 1,
+      seq: 3,
+      quote: { start: 0, end: 8, text: '温若坠入寒潭身亡。' },
+    }
+    const deadStateFinding: StateFinding = {
+      chapterNumber: 2,
+      eventIds: ['ev-dead-1'],
+      subjects: [{ subjectId: 'wenruo', aspect: 'physicalState' }],
+      sourceChapter: 1,
+      issue: '温若在第 1 章已身亡，第 2 章蓝图仍安排她现身渡口。',
+      stableFactKeys: ['state:wenruo:physicalState'],
+    }
+    continuityNodes = [deadNode]
+    stateFindings = [deadStateFinding]
+
+    await renderBlueprint(2)
+    await act(async () => page.getByRole('button', { name: '写第 2 章' }).click())
+    const preflight = page.getByRole('region', { name: '一致性预检' })
+    await expect.element(preflight.getByText('温若第 1 章已死，这一章仍安排其出场。')).toBeVisible()
+    await expect.element(preflight.getByText(deadStateFinding.issue)).not.toBeInTheDocument()
+
+    await act(async () => preflight.getByRole('button', { name: '这是有意安排' }).click())
+    await vi.waitFor(() => expect(exemptions.some(item => item.stableFactKey === 'death:1:wenruo' && !item.revoked)).toBe(true))
+    await expect.element(page.getByText(deadStateFinding.issue)).not.toBeInTheDocument()
+  })
+
+  it('蓝图页上已被状态提醒覆盖的手动 AI 检查发现自动隐藏，豁免状态提醒后不回弹；全被覆盖时 AI 检查仍有明确汇总', async () => {
     latestContinuity = {
       view: { handle: { projectId: SESSION.projectId, epoch: SESSION.leaseId, rootActionId: 'r', runId: 'ai-1' }, status: 'completed', budgetDiagnostics: [], artifacts: [], candidates: [] },
       modelId: 'm1',
@@ -298,6 +347,40 @@ describe('定稿后自动状态检查的蓝图与写章前界面', () => {
     await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).toBeVisible()
     await expect.element(page.getByText('手动查到的陆昭内力矛盾。')).toBeVisible()
     await expect.element(page.getByText('手动查到的重复残纸矛盾。')).not.toBeInTheDocument()
+
+    await act(async () => page.getByRole('button', { name: '这是有意安排' }).first().click())
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).not.toBeInTheDocument()
+    await expect.element(page.getByText('手动查到的重复残纸矛盾。')).not.toBeInTheDocument()
+  })
+
+  it('手动 AI 检查的结果全部已被状态提醒覆盖时，点击 AI 检查仍给出明确汇总而非空白', async () => {
+    latestContinuity = {
+      view: { handle: { projectId: SESSION.projectId, epoch: SESSION.leaseId, rootActionId: 'r-manual', runId: 'ai-manual-1' }, status: 'completed', budgetDiagnostics: [], artifacts: [], candidates: [] },
+      modelId: 'm1',
+      attemptCount: 1,
+      effects: [],
+      sourceStatus: 'current',
+      context: {
+        projectId: SESSION.projectId,
+        kind: 'continuity',
+        input: { kind: 'continuity' },
+        chapters: stored.slice(1).map(continuityCheckChapter),
+        nodes: [continuityCheckNode(ITEM_NODE), continuityCheckNode(OTHER_NODE)],
+      },
+      result: {
+        kind: 'continuity',
+        checkedThroughChapter: 3,
+        droppedFindings: 0,
+        findings: [
+          { chapterNumber: 2, eventIds: ['ev-item-1'], points: [{ issue: '手动查到的重复残纸矛盾。', suggestion: '删掉残纸。' }] },
+        ],
+      },
+    }
+    await renderBlueprint(2)
+    await expect.element(page.getByText(ITEM_FINDING_CH2.issue)).toBeVisible()
+
+    await act(async () => page.getByRole('button', { name: 'AI 检查' }).click())
+    await expect.element(page.getByText('AI 检查到第 3 章，未发现新的时间线矛盾；已有矛盾已在对应章的状态提醒里显示。')).toBeVisible()
   })
 
   it('写章前弹层并入状态提醒，展示三按钮、可记为有意安排并在已保存安排里撤销', async () => {

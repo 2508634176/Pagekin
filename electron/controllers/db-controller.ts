@@ -31,7 +31,11 @@ import { readCharacterContinuityTimeline } from '../repositories/character-conti
 import { CharacterRosterRepository } from '../repositories/character-roster-repository'
 import type { CharacterRosterCommitRequest } from '../../src/shared/character-roster'
 import type { AiSources } from '../../src/shared/novel-config-ai-sources'
-import type { BlueprintForPreflight } from '../../src/shared/consistency-preflight'
+import type {
+  BlueprintForPreflight,
+  ConsistencyExemptionRevokeInput,
+  ConsistencyExemptionSaveInput,
+} from '../../src/shared/consistency-preflight'
 import { DraftRepository } from '../repositories/draft-repository'
 import { validateEditorInlineInput } from '../services/editor-inline-generation'
 import { readRevisionSkippedNotes } from '../services/revision-skipped-notes'
@@ -822,7 +826,7 @@ export function registerDatabaseController() {
     return { success: true }
   })
 
-  continuity.handle('db:consistency-exemption-save-many', async (_event, entries: Array<{ stableFactKey: string; reason: string; chapterNumber: number | null }>, expectedProjectPath: string) => {
+  continuity.handle('db:consistency-exemption-save-many', async (_event, entries: ConsistencyExemptionSaveInput[], expectedProjectPath: string) => {
     assertRequiredExpectedProjectPath(getCurrentProjectPath(), expectedProjectPath)
     ConsistencyExemptionRepository.saveMany(entries)
     return { success: true }
@@ -834,7 +838,7 @@ export function registerDatabaseController() {
     return { success: true }
   })
 
-  continuity.handle('db:consistency-exemption-revoke-many', async (_event, entries: Array<{ stableFactKey: string; chapterNumber: number | null }>, expectedProjectPath: string) => {
+  continuity.handle('db:consistency-exemption-revoke-many', async (_event, entries: ConsistencyExemptionRevokeInput[], expectedProjectPath: string) => {
     assertRequiredExpectedProjectPath(getCurrentProjectPath(), expectedProjectPath)
     ConsistencyExemptionRepository.revokeMany(entries)
     return { success: true }

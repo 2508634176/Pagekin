@@ -227,6 +227,42 @@ async function waitForRealStateCheckAttempt(projectPath, page, timeoutMs = 240_0
   throw new Error('等待真实模型 blueprint-state-check 完成超时')
 }
 
+async function runRealStateCheck(context, { expectNotice = false } = {}) {
+  const { page, samplePath } = context
+  await finalizeChapter(page, 3)
+  const finalizedAt = Date.now()
+  await closeRuns(page)
+
+  const diag = await waitForRealStateCheckAttempt(samplePath, page)
+  await blueprint.open(page)
+  await blueprint.planItem(page, 4).click()
+  if (expectNotice) {
+    await page.getByText(NOTICE_TITLE).waitFor({ state: 'visible', timeout: 30_000 })
+    const visibleAt = Date.now()
+    const issueText = await page.locator('.stage-state-check-issue').first().innerText()
+    const alerts = await page.locator('[role="alert"]').count()
+    return {
+      latencyFromFinalizeToVisibleMs: visibleAt - finalizedAt,
+      issueText,
+      alerts,
+      attempt: diag.attempts[0],
+      llmCall: diag.calls[0],
+    }
+  }
+  await page.waitForTimeout(1000)
+  const alerts = await page.locator('[role="alert"]').count()
+  const toasts = await page.locator('.pi-toast:not([data-exiting])').allInnerTexts()
+  const noticeCount = await page.getByText(NOTICE_TITLE).count()
+  return {
+    elapsedMs: Date.now() - finalizedAt,
+    alerts,
+    toasts,
+    noticeCount,
+    attempt: diag.attempts[0],
+    llmCall: diag.calls[0],
+  }
+}
+
 export const STCHKB_SCENARIOS = {
   'stchkb-state-check': {
     model: true,
@@ -290,27 +326,7 @@ export const STCHKB_SCENARIOS = {
   'real-stchkb-check': {
     real: true,
     setup: context => seedRealStateCheckBook(context),
-    run: async context => {
-      const { page, samplePath } = context
-      await finalizeChapter(page, 3)
-      const finalizedAt = Date.now()
-      await closeRuns(page)
-
-      const diag = await waitForRealStateCheckAttempt(samplePath, page)
-      await blueprint.open(page)
-      await blueprint.planItem(page, 4).click()
-      await page.getByText(NOTICE_TITLE).waitFor({ state: 'visible', timeout: 30_000 })
-      const visibleAt = Date.now()
-      const issueText = await page.locator('.stage-bp-state-issue').first().innerText()
-      const alerts = await page.locator('[role="alert"]').count()
-      return {
-        latencyFromFinalizeToVisibleMs: visibleAt - finalizedAt,
-        issueText,
-        alerts,
-        attempt: diag.attempts[0],
-        llmCall: diag.calls[0],
-      }
-    },
+    run: context => runRealStateCheck(context, { expectNotice: true }),
   },
 
   'real-stchkb-trunc': {
@@ -320,28 +336,7 @@ export const STCHKB_SCENARIOS = {
       reasoningOverride: 'on',
       capabilities: { contextWindowTokens: 131072, maxOutputTokens: 4096, reasoning: true, structuredOutput: true, usage: true },
     }),
-    run: async context => {
-      const { page, samplePath } = context
-      await finalizeChapter(page, 3)
-      const finalizedAt = Date.now()
-      await closeRuns(page)
-
-      const diag = await waitForRealStateCheckAttempt(samplePath, page)
-      await blueprint.open(page)
-      await blueprint.planItem(page, 4).click()
-      await page.waitForTimeout(1000)
-      const alerts = await page.locator('[role="alert"]').count()
-      const toasts = await page.locator('.pi-toast:not([data-exiting])').allInnerTexts()
-      const noticeCount = await page.getByText(NOTICE_TITLE).count()
-      return {
-        elapsedMs: Date.now() - finalizedAt,
-        alerts,
-        toasts,
-        noticeCount,
-        attempt: diag.attempts[0],
-        llmCall: diag.calls[0],
-      }
-    },
+    run: context => runRealStateCheck(context),
   },
 
   'real-stchkb-length': {
@@ -365,27 +360,6 @@ export const STCHKB_SCENARIOS = {
       await context.reload()
       await stage.openFromLibrary(page, STAGE_SAMPLE.name)
     },
-    run: async context => {
-      const { page, samplePath } = context
-      await finalizeChapter(page, 3)
-      const finalizedAt = Date.now()
-      await closeRuns(page)
-
-      const diag = await waitForRealStateCheckAttempt(samplePath, page)
-      await blueprint.open(page)
-      await blueprint.planItem(page, 4).click()
-      await page.waitForTimeout(1000)
-      const alerts = await page.locator('[role="alert"]').count()
-      const toasts = await page.locator('.pi-toast:not([data-exiting])').allInnerTexts()
-      const noticeCount = await page.getByText(NOTICE_TITLE).count()
-      return {
-        elapsedMs: Date.now() - finalizedAt,
-        alerts,
-        toasts,
-        noticeCount,
-        attempt: diag.attempts[0],
-        llmCall: diag.calls[0],
-      }
-    },
+    run: context => runRealStateCheck(context),
   },
 }
