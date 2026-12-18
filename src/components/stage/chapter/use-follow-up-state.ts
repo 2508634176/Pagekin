@@ -1,5 +1,5 @@
 import type { LocalizedText } from '../../../i18n/core'
-import { appErrorMessage, authorError } from '../../../i18n/app-errors'
+import { failureText } from '../../../i18n/app-errors'
 import type { ErrorDisplayLocale } from '../../../i18n/types'
 import { useFollowUpRuns } from '../../../services/workflows/review-follow-up-run'
 import type { ReviewCycleProjection } from '../../../shared/review-cycle'
@@ -40,7 +40,7 @@ export function useFollowUpFailureReason(cycle: ReviewCycleProjection | null | u
   const launch = useFollowUpRuns(state => (cycle ? state.byCycle[cycle.cycleId] : undefined))
   const runId = launch && 'runId' in launch ? launch.runId : undefined
   const failure = useWorkflowStore(state => (runId ? state.history.find(run => run.id === runId && run.status === 'failed')?.failure : undefined))
-  return failure && !FAILURE_STATES[failure.code ?? ''] ? appErrorMessage(locale, authorError(locale, failure)) : null
+  return failure && !FAILURE_STATES[failure.code ?? ''] ? failureText(locale, failure) : null
 }
 
 export function followUpStateCopy(state: FollowUpState, text: LocalizedText): string {
