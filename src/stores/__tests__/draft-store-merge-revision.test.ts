@@ -325,7 +325,7 @@ describe('draft-store merged revision persistence', () => {
         'ai-novel://draft/11', 'ai-novel://revision/1', '合并正文', '原稿', projectPath, projectSession)
       expect(result.postCommitError).toBeUndefined()
       const runId = 'follow-up-run'
-      workflowHistory.push({ id: runId, status: 'failed', followUpCycleId: 'cycle-1' })
+      workflowHistory.push({ id: runId, status: 'failed' })
       finish(runId)
       await new Promise(resolve => setTimeout(resolve, 20))
       expect(unhandled).toEqual([])
