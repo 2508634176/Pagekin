@@ -31,7 +31,7 @@ import type { FinalizationGenerationContext, FinalizationGenerationSlot } from '
 import { captureFinalizationGenerationContext, finalizationSlotKey, finalizationGenerationTask } from './finalization-generation-source';
 import type { GraphGenerationContext, GraphGenerationInput } from '../../src/shared/graph-generation';
 import { captureGraphGenerationContext, graphGenerationOperations, graphGenerationTask, validateGraphGenerationInput } from './graph-generation-source';
-import { provenGraphOwnEventIds } from './graph-generation';
+import { provenGraphOwnEventIds, readStateCheckRuns } from './graph-generation';
 import type { LegacyRosterGenerationContext } from '../../src/shared/legacy-roster-generation';
 import { captureLegacyRosterGenerationContext, legacyRosterGenerationTask } from './legacy-roster-generation-context';
 import { readPortableCurrentAuthority } from './portable-current-authority';
@@ -399,7 +399,8 @@ export function buildGenerationSourceBinding(deps: GenerationSourceBindingDepend
         }
         if (graphInput) {
             graphContext = captureGraphGenerationContext(deps.db, graphInput, input, input.graphGenerationKey!, input.graphGenerationContext,
-                input.graphGenerationContext ? provenGraphOwnEventIds(deps.db, input.graphGenerationContext) : [], continuityInputTokens(input.modelReceipt));
+                input.graphGenerationContext ? provenGraphOwnEventIds(deps.db, input.graphGenerationContext) : [], continuityInputTokens(input.modelReceipt),
+                graphInput.kind === 'state-check' && !input.graphGenerationContext ? readStateCheckRuns(deps.db, input.projectId) : []);
             add('graph-generation-context', 0, JSON.stringify(graphContext), 'author-constraint', 'main captured graph sources and original target baseline');
         }
         if (agentInput) {

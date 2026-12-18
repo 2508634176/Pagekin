@@ -55,7 +55,9 @@ import { finalizationGenerationTask, finalizationSlotKey, readFinalizationGenera
 import { proveFinalizedCharacterGeneration } from './finalized-character-generation-proof'
 import { FinalizedCharacterEvidenceError, parseFinalizedCharacterStateResponse, type FinalizedCharacterContext } from '../../src/shared/finalized-continuity'
 import type { GraphGenerationChannels, GraphGenerationInput, GraphGenerationRecovery } from '../../src/shared/graph-generation'
-import { GraphGeneration } from './graph-generation'
+import { GraphGeneration, readStateCheckRuns } from './graph-generation'
+import { SummaryRepository } from '../repositories/summary-repository'
+import { STATE_CHECK_FINDING_RUNS, stateFindings, type StateFinding } from '../../src/shared/blueprint-state-check'
 import { BlueprintSuggestionRepository, patchedFields } from '../repositories/blueprint-suggestion-repository'
 import type { ContinuitySuggestionList } from '../../src/shared/blueprint-continuity-suggest'
 import type { LegacyRosterGenerationChannels, LegacyRosterGenerationRecovery } from '../../src/shared/legacy-roster-generation'
@@ -65,7 +67,7 @@ import { readLegacyRosterGenerationContext } from './legacy-roster-generation-co
 import { readPortableRuntimeFreeze } from './portable-runtime-freeze'
 import { readLegacyRosterSource, adoptLegacyCards } from './legacy-roster-source'
 import { buildLegacyRosterJsonRepairTask, buildLegacyRosterReplacementTask, parseLegacyRosterJson } from '../../src/shared/legacy-roster-generation-pure'
-import { graphGenerationOperations, validateGraphGenerationInput, readGraphGenerationContext } from './graph-generation-source'
+import { finalizedChapters, graphGenerationOperations, validateGraphGenerationInput, readGraphGenerationContext } from './graph-generation-source'
 import { planningTargetInstruction, parsePlanningTargetUnits, renderPlotOutlineRange, plotOutlineRecoveryDraft, plotOutlineSourceInvalid, validPlotOutlineAuthorPrefix, type PlotOutlineSource, type PlotOutlineProgress, type PlotOutlineRecovery, type PlotOutlineAuthorEditReceipt } from '../../src/shared/plot-outline-contract'
 import { ProjectCoreRepository, type ProjectCoreSynopsisExpected, type ProjectCoreSynopsisCommitRequest } from '../repositories/project-core-repository'
 const ATTEMPT_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu
@@ -820,8 +822,9 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     if (outline?.cursor.kind !== 'complete' || !outline.composition) return false
     return plotOutlineTargetCurrent(run, outline, renderPlotOutlineRange(outline.composition.text, outline.range, outline.sourceExpected))
   }
-  const projectGenerationInFlight = () => pending.size > 0 || !!deps.database.prepare(
-    "SELECT 1 FROM generation_attempts WHERE json_extract(attempt_json,'$.status') IN ('reserved','dispatch-marked') LIMIT 1").get()
+  const projectGenerationInFlight = () => [...pending.keys()].some(key => repository.get(JSON.parse(key)[0]).binding.sourceManifest.operation !== graphOperations['state-check'])
+    || !!deps.database.prepare(`SELECT 1 FROM generation_attempts a JOIN generation_runs r ON r.run_id=a.run_id JOIN generation_roots g ON g.root_action_id=r.root_action_id
+      WHERE json_extract(a.attempt_json,'$.status') IN ('reserved','dispatch-marked') AND json_extract(g.action_json,'$.operation') IS NOT ? LIMIT 1`).get(graphOperations['state-check'])
   const planningContinuation = (run: DurableGenerationRun): PlanningContinuation | undefined => {
     if (repository.isPrivatePlanningHistory(run.runId)) return undefined
     const outline = repository.readPlotOutline(run.runId)
@@ -1415,6 +1418,13 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
           }) }
       }
       return null
+    },
+    listStateFindings: (): StateFinding[] => {
+      assertCurrent()
+      const runs = readStateCheckRuns(deps.database, deps.projectId, STATE_CHECK_FINDING_RUNS)
+      if (!runs.some(run => run.result.findings.length > 0)) return []
+      return stateFindings(runs, { blueprints: BlueprintRepository.getAll(deps.database), finalized: finalizedChapters(deps.database),
+        nodes: SummaryRepository.readContinuityNodesForPreflight(deps.database) })
     },
     decideContinuitySuggestion: (request: GraphGenerationChannels['graph-generation:decide-suggestion']['args'][0]) => {
       assertCurrent()

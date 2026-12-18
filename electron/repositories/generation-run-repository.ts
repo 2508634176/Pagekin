@@ -483,7 +483,13 @@ export class GenerationRunRepository {
         const run = this.get(row.run_id), usage: ReceiptUsage = JSON.parse(row.usage_receipt_json);
         return this.hydrateReceipt(row, run, usage, budget?.root.rootActionId === run.rootActionId ? budget : this.budget(run.rootActionId));
     }
-    private hydrateReceipt(row: ReceiptRow, run: DurableGenerationRun, usage: ReceiptUsage, budget: GenerationBudgetReceipt): GenerationExecutionReceipt {
+    provenAttempt(run: DurableGenerationRun, attemptId: string): Omit<GenerationExecutionReceipt, 'budget'> {
+        const row = this.db().prepare(`${receiptSelect} WHERE t.attempt_id=?`).get(attemptId) as ReceiptRow | undefined;
+        if (!row || row.run_id !== run.runId) fail('GENERATION_ATTEMPT_MISSING');
+        this.assertUnsealed(run.rootActionId);
+        return this.hydrateAttempt(row, run, JSON.parse(row.usage_receipt_json) as ReceiptUsage);
+    }
+    private hydrateAttempt(row: ReceiptRow, run: DurableGenerationRun, usage: ReceiptUsage): Omit<GenerationExecutionReceipt, 'budget'> {
         const visible: VisibleArtifact | null = row.artifact_json === null ? null : JSON.parse(row.artifact_json);
         const identity = usage.artifactIdentity;
         if (visible && (visible.attemptId !== row.attempt_id || visible.rootActionId !== run.rootActionId
@@ -493,10 +499,13 @@ export class GenerationRunRepository {
             || visible.projectId !== run.binding.projectId || visible.revision !== row.revision
             || textHash(visible.text) !== visible.textHash)) fail('ARTIFACT_INTEGRITY_FAILED');
         return { run, attempt: JSON.parse(row.attempt_json), artifact: visible,
-            budget, result: usage.result ?? null,
+            result: usage.result ?? null,
             ...(usage.result?.diagnostics ? { diagnostics: usage.result.diagnostics } : {}),
             ...(usage.result?.failureCode ? { failureCode: usage.result.failureCode } : {}),
             ...(usage.budgetDecision ? { budgetDecision: usage.budgetDecision } : {}) };
+    }
+    private hydrateReceipt(row: ReceiptRow, run: DurableGenerationRun, usage: ReceiptUsage, budget: GenerationBudgetReceipt): GenerationExecutionReceipt {
+        return { ...this.hydrateAttempt(row, run, usage), budget };
     }
     private readState(run: DurableGenerationRun): GenerationRead {
         const budget = this.budget(run.rootActionId);

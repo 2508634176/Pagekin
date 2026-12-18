@@ -201,6 +201,7 @@ export const enUS = {
   'error.laterBlueprintCheckPostprocessPending': 'This chapter’s final processing is not done yet. Check after it finishes.',
   'error.laterBlueprintCheckFinalizationChanged': 'Your blueprints are unchanged. This chapter’s finalized text changed again, so this check no longer applies.',
   'error.blueprintCheckTimelineNotInForce': 'No character timeline applies to these chapters yet, so there is nothing to check against.',
+  'error.stateCheckNothingNew': 'The character states in the next chapters have all been checked already, so there is nothing new to check.',
   'error.generationSourceChanged': 'Not saved: the setup, blueprint, or earlier text changed meanwhile. Generate again.',
   'error.generationAgentSourceChanged': 'Not saved: the blueprint or setup has changed. Copy anything you need first.',
   'error.generationRecoveryUnauthorized': 'Can’t continue; nothing was added to the book. The blueprint, setup, or similar has changed. Copy anything you need first.',

@@ -21,6 +21,7 @@ export const MODEL_STAGE_BY_OPERATION = {
   'narrative-thread-event-candidate': 'planning',
   'blueprint-continuity-check': 'planning',
   'blueprint-continuity-suggest': 'planning',
+  'blueprint-state-check': 'planning',
   'chapter-draft': 'drafting',
   'batch-chapters': 'drafting',
   'editor-inline': 'drafting',

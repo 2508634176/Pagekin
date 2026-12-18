@@ -7,6 +7,7 @@ import { derivePlotTreeSnapshot } from '../../src/shared/plot-tree-generation-pu
 import { parseNarrativeThreadPlanCandidates, parseNarrativeThreadEventCandidates } from '../../src/shared/narrative-thread-generation-pure'
 import { parseBlueprintContinuityCheck } from '../../src/shared/blueprint-continuity-check'
 import { parseBlueprintContinuitySuggest } from '../../src/shared/blueprint-continuity-suggest'
+import type { StateCheckRun } from '../../src/shared/blueprint-state-check'
 import { GenerationRunRepository, textHash, type DurableGenerationRun } from '../repositories/generation-run-repository'
 import { graphGenerationOperations, readGraphGenerationContext } from './graph-generation-source'
 import { PlotTreeRepository } from '../repositories/plot-tree-repository'
@@ -19,6 +20,7 @@ export function deriveGraphGenerationResult(context: GraphGenerationContext, tex
     return { kind: 'plot', snapshot: result.snapshot, derivation: result.kind }
   }
   if (context.kind === 'continuity') return { kind: 'continuity', ...parseBlueprintContinuityCheck(text, context.chapters, context.nodes) }
+  if (context.kind === 'state-check') return { kind: 'state-check', ...parseBlueprintContinuityCheck(text, context.chapters, context.nodes) }
   if (context.kind === 'continuity-suggest') return { kind: 'continuity-suggest', ...parseBlueprintContinuitySuggest(text, context.chapters, context.nodes) }
   return context.kind === 'plan'
     ? { kind: 'plan', candidates: parseNarrativeThreadPlanCandidates(text, context.totalChapters, legacyStoredEffect) }
@@ -43,7 +45,7 @@ export class GraphGeneration {
     if (!reference || Object.keys(reference).some(key => !['artifactId', 'revision', 'textHash'].includes(key))) throw new Error('GENERATION_GRAPH_ARTIFACT_INVALID')
     const row = this.db.prepare('SELECT run_id,attempt_id,status FROM generation_artifacts WHERE artifact_id=?').get(reference.artifactId) as { run_id: string; attempt_id: string; status: string } | undefined
     if (!row || row.run_id !== run.runId || row.status === 'discarded') throw new Error('GENERATION_GRAPH_ARTIFACT_INVALID')
-    const receipt = this.runs.receipt(row.attempt_id), artifact = receipt.artifact
+    const receipt = this.runs.provenAttempt(run, row.attempt_id), artifact = receipt.artifact
     if (!artifact || artifact.revision !== reference.revision || artifact.textHash !== reference.textHash || textHash(artifact.text) !== reference.textHash || !artifact.text.trim()
       || receipt.failureCode || !['settled', 'unknown'].includes(receipt.attempt.status) || receipt.result?.finishReason !== 'stop') throw new Error('GENERATION_GRAPH_ARTIFACT_INVALID')
     const context = readGraphGenerationContext(run)
@@ -87,6 +89,10 @@ export class GraphGeneration {
     if (run.binding.sourceManifest.graphGenerationContext && this.effects(run).length) throw new Error('GENERATION_GRAPH_EFFECT_SEALED')
   }
   result(run: DurableGenerationRun, reference: GraphGenerationArtifact): GraphGenerationResult { return this.proof(run, reference).result }
+  proven(run: DurableGenerationRun, reference: GraphGenerationArtifact): { context: GraphGenerationContext; result: GraphGenerationResult } {
+    const { context, result } = this.proof(run, reference)
+    return { context, result }
+  }
   ownEventIds(run: DurableGenerationRun): number[] {
     return this.effects(run).flatMap(effect => {
       if (effect.kind !== 'event') return []
@@ -146,4 +152,24 @@ export function provenGraphOwnEventIds(db: Database.Database, context: GraphGene
   if (!run) return []
   if (run.binding.projectId !== context.projectId || !isDeepStrictEqual(readGraphGenerationContext(run), context)) throw new Error('GENERATION_GRAPH_CONTEXT_INVALID')
   return new GraphGeneration(db, runs, context.projectId).ownEventIds(run)
+}
+
+export function readStateCheckRuns(db: Database.Database, projectId: string, limit = Infinity): StateCheckRun[] {
+  const runs = new GenerationRunRepository(() => db), graphs = new GraphGeneration(db, runs, projectId)
+  const ids = runs.runsOfOperation(graphGenerationOperations['state-check'], projectId).reverse()
+  const readArtifact = db.prepare("SELECT artifact_id AS artifactId,revision,json_extract(artifact_json,'$.textHash') AS textHash FROM generation_artifacts WHERE run_id=? AND status!='discarded' ORDER BY revision DESC, rowid DESC LIMIT 1")
+  const countAttempts = db.prepare('SELECT COUNT(*) FROM generation_attempts WHERE run_id=?').pluck()
+  const found: StateCheckRun[] = []
+  for (const runId of ids) {
+    if (found.length >= limit) break
+    try {
+      const artifact = readArtifact.get(runId) as GraphGenerationArtifact | undefined
+      if (!artifact || countAttempts.get(runId) !== 1) continue
+      const run = runs.get(runId)
+      if (run.binding.projectId !== projectId) continue
+      const { context, result } = graphs.proven(run, artifact)
+      if (context.kind === 'state-check' && result.kind === 'state-check') found.push({ chapters: context.chapters, nodes: context.nodes, result })
+    } catch { continue }
+  }
+  return found
 }
