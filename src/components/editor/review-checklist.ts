@@ -686,7 +686,7 @@ export function useReviewChecklist({
   }
 
   const retryFollowUp = async () => {
-    if (!cycle || cycle.revisionStatus !== 'merge-committed' || cycle.followUp !== 'none' || cycle.restoredHistory || !draftPath) return
+    if (!cycle || cycle.revisionStatus !== 'merge-committed' || cycle.recheckCount > 0 || cycle.followUp !== 'none' || cycle.restoredHistory || !draftPath) return
     const projectSession = captureProjectSession(useProjectStore.getState().currentProject)
     if (!projectSession || !isProjectSessionPath(projectSession, projectKey)) {
       setRecheckMessage({ kind: 'error', text: text(

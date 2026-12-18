@@ -14,7 +14,8 @@ const FAILURE_STATES: Record<string, FollowUpState> = {
 }
 
 export function useFollowUpState(cycle: ReviewCycleProjection | null | undefined): FollowUpState | null {
-  const due = cycle?.revisionStatus === 'merge-committed' && !cycle.restoredHistory && cycle.recheckDisposition !== 'completed'
+  const due = cycle?.revisionStatus === 'merge-committed' && !cycle.restoredHistory
+    && cycle.recheckCount === 0 && cycle.recheckDisposition !== 'completed'
     && (cycle.followUp === 'none' || cycle.followUp === 'unchanged')
   const cycleId = due && cycle.followUp === 'none' ? cycle.cycleId : undefined
   const active = useWorkflowStore(state => Boolean(cycleId && state.activeRuns.some(run => run.followUpCycleId === cycleId)))

@@ -568,7 +568,7 @@ export class ReviewCycleRepository {
       if (cycle.merged_hash && mergedBody !== undefined && hash(mergedBody) === cycle.merged_hash) {
         projection.recheckDisposition = this.planRecheck(cycle.cycle_id, db).disposition
       }
-      if (mergedBody !== undefined) {
+      if (mergedBody !== undefined && cycle.recheck_count === 0) {
         const done = Boolean(db.prepare(`SELECT 1 FROM reviews r JOIN contents c ON c.id=r.content_id
           WHERE r.base_draft_id=(SELECT base_draft_id FROM reviews WHERE id=?) AND ${LIVE_PARENT}
           AND CASE WHEN json_valid(c.body) THEN json_extract(c.body,'$.followUp.cycleId') END=? LIMIT 1`).get(cycle.review_id, cycle.cycle_id))
