@@ -3,7 +3,9 @@ defer | Vary the repeated word shook | Keep the rhythm for this pass
 verify | Mark the chapter goal complete | Blueprint acceptance conditions are unspecified</textarea><div class="controls"><button type="submit">Run exercise</button><small>Your text stays in this browser tab.</small></div></form><h2>Result</h2><pre aria-live="polite" id="result"></pre><button id="download" disabled>Download result as TXT</button></section><section><h2>Read the example</h2><p>Use the apply section for this pass. Keep verify separate until the blueprint supplies evidence. In the published Grayglass review the author chose a single continuity note.</p><p><a href="https://www.orz.md/en/ai-novel-writer/chapter-continuity/#review">See the original review and selected note</a></p></section><p><a href="https://www.orz.md/en/ai-novel-writer/workbench/revision-brief/">Open the online edition</a></p><p><a href="https://www.orz.md/en/ai-novel-writer/">Pagekin desktop app</a></p></main><script>/* These are local editorial exercises. They do not call a model or upload text. */
 const lines = value => value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 const rows = value => lines(value).map(line => line.split("|").map(cell => cell.trim()));
-const chapterPattern = /^(?:chapter\s+\d+\b|第[零〇一二三四五六七八九十百千两\d]+[章节回])/i;
+/* Mirrors Pagekin's import rules (electron/controllers/import-controller.ts):
+   a line starting with 第…章, "Chapter" + digits, or a #–### Markdown heading holding either. */
+const chapterPattern = /^(?:#{1,3}\s+)?(?:第[一二三四五六七八九十百千零\d]+章|chapter\s+\d+)/i;
 function numberedSections(text, en) {
   let count = 0;
   return text.split(/\r?\n/).map(line => {

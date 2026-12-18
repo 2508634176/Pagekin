@@ -9,7 +9,9 @@
 两人核对右下角的红号。</textarea><div class="controls"><button type="submit">运行练习</button><small>输入内容只在当前浏览器页中处理。</small></div></form><h2>结果</h2><pre aria-live="polite" id="result"></pre><button id="download" disabled>下载 TXT 结果</button></section><section><h2>怎样理解示例结果</h2><p>本例只应变更纸套的交出者。交班时间和红号都应保留。对照结果供作者决定，不会自动合并或修改桌面项目。</p><p><a href="https://www.orz.md/en/ai-novel-writer/chapter-continuity/#revise">对照原稿与修订稿（英文）</a></p></section><p><a href="https://www.orz.md/ai-novel-writer/workbench/revision-comparison/">打开官网版本</a></p><p><a href="https://www.orz.md/ai-novel-writer/">书童 Pagekin 桌面版</a></p></main><script>/* These are local editorial exercises. They do not call a model or upload text. */
 const lines = value => value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 const rows = value => lines(value).map(line => line.split("|").map(cell => cell.trim()));
-const chapterPattern = /^(?:chapter\s+\d+\b|第[零〇一二三四五六七八九十百千两\d]+[章节回])/i;
+/* Mirrors Pagekin's import rules (electron/controllers/import-controller.ts):
+   a line starting with 第…章, "Chapter" + digits, or a #–### Markdown heading holding either. */
+const chapterPattern = /^(?:#{1,3}\s+)?(?:第[一二三四五六七八九十百千零\d]+章|chapter\s+\d+)/i;
 function numberedSections(text, en) {
   let count = 0;
   return text.split(/\r?\n/).map(line => {

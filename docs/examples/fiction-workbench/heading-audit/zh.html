@@ -5,7 +5,9 @@
 小周把第二卷录音取了下来。</textarea><div class="controls"><button type="submit">运行练习</button><small>输入内容只在当前浏览器页中处理。</small></div></form><h2>结果</h2><pre aria-live="polite" id="result"></pre><button id="download" disabled>下载 TXT 结果</button></section><section><h2>怎样理解示例结果</h2><p>示例只剩下两个标题，没有显式编号。可以把它们改成“第一章 夜班簿”“第二章 交班”再查。此工具只识别常见编号，不代替桌面版的完整导入预览。</p><p><a href="https://github.com/EthanYoQ/Pagekin/tree/8394d9a0de3128076b958a092f97440a9d17e721/docs/examples/grayglass-import">Word 与 TXT 原样稿</a></p></section><p><a href="https://www.orz.md/ai-novel-writer/workbench/heading-audit/">打开官网版本</a></p><p><a href="https://www.orz.md/ai-novel-writer/">书童 Pagekin 桌面版</a></p></main><script>/* These are local editorial exercises. They do not call a model or upload text. */
 const lines = value => value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 const rows = value => lines(value).map(line => line.split("|").map(cell => cell.trim()));
-const chapterPattern = /^(?:chapter\s+\d+\b|第[零〇一二三四五六七八九十百千两\d]+[章节回])/i;
+/* Mirrors Pagekin's import rules (electron/controllers/import-controller.ts):
+   a line starting with 第…章, "Chapter" + digits, or a #–### Markdown heading holding either. */
+const chapterPattern = /^(?:#{1,3}\s+)?(?:第[一二三四五六七八九十百千零\d]+章|chapter\s+\d+)/i;
 function numberedSections(text, en) {
   let count = 0;
   return text.split(/\r?\n/).map(line => {

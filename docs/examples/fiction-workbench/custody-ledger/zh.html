@@ -2,7 +2,9 @@
 早班 | 旧纸套 | 小周 | 接班员</textarea><div class="controls"><button type="submit">运行练习</button><small>输入内容只在当前浏览器页中处理。</small></div></form><h2>结果</h2><pre aria-live="polite" id="result"></pre><button id="download" disabled>下载 TXT 结果</button></section><section><h2>怎样理解示例结果</h2><p>第一行只支持程予持有旧纸套。第二行却让小周交出它。请在正文找到两人交接的位置，或把早班场景的交出者改对。</p><p><a href="https://www.orz.md/en/ai-novel-writer/chapter-continuity/#finalize">核对第一章的钥匙原文（英文）</a></p></section><p><a href="https://www.orz.md/ai-novel-writer/workbench/custody-ledger/">打开官网版本</a></p><p><a href="https://www.orz.md/ai-novel-writer/">书童 Pagekin 桌面版</a></p></main><script>/* These are local editorial exercises. They do not call a model or upload text. */
 const lines = value => value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 const rows = value => lines(value).map(line => line.split("|").map(cell => cell.trim()));
-const chapterPattern = /^(?:chapter\s+\d+\b|第[零〇一二三四五六七八九十百千两\d]+[章节回])/i;
+/* Mirrors Pagekin's import rules (electron/controllers/import-controller.ts):
+   a line starting with 第…章, "Chapter" + digits, or a #–### Markdown heading holding either. */
+const chapterPattern = /^(?:#{1,3}\s+)?(?:第[一二三四五六七八九十百千零\d]+章|chapter\s+\d+)/i;
 function numberedSections(text, en) {
   let count = 0;
   return text.split(/\r?\n/).map(line => {

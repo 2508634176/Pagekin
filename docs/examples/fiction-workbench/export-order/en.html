@@ -4,7 +4,9 @@ The Ferry Receipt
 Reader’s note</textarea><div class="controls"><button type="submit">Run exercise</button><small>Your text stays in this browser tab.</small></div></form><h2>Result</h2><pre aria-live="polite" id="result"></pre><button id="download" disabled>Download result as TXT</button></section><section><h2>Read the example</h2><p>Both chapters are present but reversed. Decide whether the reader’s note belongs in the contents. Then compare paragraph breaks in the reader; matching titles alone does not prove a complete export.</p><p><a href="https://ethanyq-pagekin-fiction-continuity-lab.static.hf.space/grayglass-reading-copy.epub">Download the two-chapter Grayglass EPUB</a></p></section><p><a href="https://www.orz.md/en/ai-novel-writer/workbench/export-order/">Open the online edition</a></p><p><a href="https://www.orz.md/en/ai-novel-writer/">Pagekin desktop app</a></p></main><script>/* These are local editorial exercises. They do not call a model or upload text. */
 const lines = value => value.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
 const rows = value => lines(value).map(line => line.split("|").map(cell => cell.trim()));
-const chapterPattern = /^(?:chapter\s+\d+\b|第[零〇一二三四五六七八九十百千两\d]+[章节回])/i;
+/* Mirrors Pagekin's import rules (electron/controllers/import-controller.ts):
+   a line starting with 第…章, "Chapter" + digits, or a #–### Markdown heading holding either. */
+const chapterPattern = /^(?:#{1,3}\s+)?(?:第[一二三四五六七八九十百千零\d]+章|chapter\s+\d+)/i;
 function numberedSections(text, en) {
   let count = 0;
   return text.split(/\r?\n/).map(line => {
