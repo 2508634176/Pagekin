@@ -648,7 +648,9 @@ export interface FieldPatchEvaluationInput {
 
 export function evaluateFinalizedFieldPatch(db: BetterSqlite3.Database, input: FieldPatchEvaluationInput): FieldPatchOutcome {
   const { displayName, value, actual, base, source, sourceOrder, originProjectId, nodes, chapterStart } = input
-  const authorChapters = nodes.filter(node => node.aspect === actual.field && (node.provenance.kind === 'author' || node.provenance.kind === 'adopted')).map(node => node.effectiveChapter)
+  const authorNodes = nodes.filter(node => node.aspect === actual.field
+    && (node.provenance.kind === 'author' || node.provenance.kind === 'adopted'))
+  const authorChapters = authorNodes.map(node => node.effectiveChapter)
   const decision = decideDerivedPatch(actual, {
     projectId: actual.projectId,
     epoch: actual.epoch,
@@ -676,10 +678,15 @@ export function evaluateFinalizedFieldPatch(db: BetterSqlite3.Database, input: F
   const authorBefore = before !== undefined && before.provenance.kind !== 'derived'
   const guardedDeath = actual.field === 'physicalState' && before !== undefined && (authorBefore || authorChapters.length > 0)
     && (isDeathState(before.value, before.subjectName) || (authorBefore && writesCausedDeath(before.value, before.subjectName)))
-  const isChapterZeroBaseline = actual.provenance.kind === 'author'
-    && actual.provenance.chapterNumber === 0
-    && (authorChapters.length === 0 || Math.max(...authorChapters) === 0)
-  const repeatsAuthor = authorFilled && actual.provenance.kind !== 'derived' && !isChapterZeroBaseline && value === actual.value
+  const highestAuthorChapter = authorChapters.length
+    ? Math.max(...authorChapters)
+    : actual.provenance.kind === 'author' ? actual.provenance.chapterNumber : 0
+  const highestAuthorNodes = authorNodes.filter(node => node.effectiveChapter === highestAuthorChapter)
+  const ownedByUpgradeableAdoption = actual.provenance.kind === 'author'
+    && highestAuthorChapter < source.chapterNumber
+    && (highestAuthorChapter === 0
+      || (highestAuthorNodes.length > 0 && highestAuthorNodes.every(node => node.provenance.kind === 'adopted' && Boolean(node.provenance.source))))
+  const repeatsAuthor = authorFilled && actual.provenance.kind !== 'derived' && !ownedByUpgradeableAdoption && value === actual.value
   const blanksAuthor = (authorFilled || authorBefore || guardedDeath) && !value.trim()
   if (repeatsAuthor || blanksAuthor) return { kind: 'unchanged' }
   const hidesDeath = guardedDeath && !isDeathState(value, displayName)
@@ -705,6 +712,24 @@ export function invalidateContinuityProjectionFrom(
         END
     WHERE id = 'main'
   `).run(chapterNumber, chapterNumber)
+}
+
+function excludeInvalidatedDerivedNodes(db: BetterSqlite3.Database, nodes: ContinuityNode[]): ContinuityNode[] {
+  const watermark = db.prepare("SELECT generation,stale_from_chapter AS staleFromChapter FROM continuity_projection_meta WHERE id='main'").get() as {
+    generation: number; staleFromChapter: number | null
+  } | undefined
+  if (!watermark || watermark.staleFromChapter === null) return nodes
+  const currentDraftGenerations = new Map(
+    (db.prepare('SELECT draft_id AS draftId, projection_generation AS projectionGeneration FROM summary_snapshots').all() as {
+      draftId: number; projectionGeneration: number
+    }[]).map(row => [row.draftId, row.projectionGeneration]),
+  )
+  return nodes.filter(node => {
+    if (node.provenance.kind !== 'derived') return true
+    if (node.provenance.source.chapterNumber < watermark.staleFromChapter!) return true
+    const generation = currentDraftGenerations.get(node.provenance.source.draftId)
+    return generation !== undefined && generation >= watermark.generation
+  })
 }
 
 export class SummaryRepository {
@@ -830,11 +855,11 @@ export class SummaryRepository {
   }
 
   static readContinuityNodesForWriting(characterIds: readonly string[], db: BetterSqlite3.Database): ContinuityNode[] {
-    return markDeclinedRelations(db, readCharacterContinuityNodes(db, characterIds))
+    return markDeclinedRelations(db, excludeInvalidatedDerivedNodes(db, readCharacterContinuityNodes(db, characterIds)))
   }
 
   static readContinuityNodesForPreflight(db: BetterSqlite3.Database): ContinuityNode[] {
-    return markDeclinedRelations(db, readContinuityNodesWithCurrentNames(db))
+    return markDeclinedRelations(db, excludeInvalidatedDerivedNodes(db, readContinuityNodesWithCurrentNames(db)))
   }
 
   static decideFinalizedRelationCandidate(request: FinalizedRelationDecisionRequest, scope: ProjectEpoch, database = getProjectDb()): FinalizedCharacterStateDecisionReceipt {

@@ -80,6 +80,9 @@ export function applyImportProposalCharacterStates(
     if (!row) continue
     const provenance = JSON.parse(String(row.cs_provenance || '{}')) as Record<string, { kind?: string; revision?: number; [key: string]: unknown }>
     const projectedRow = action === 'map' ? projectedById?.get(characterId) : undefined
+    const projectedProvenance = projectedRow
+      ? JSON.parse(String(projectedRow.cs_provenance || '{}')) as Record<string, { kind?: string }>
+      : {}
     const nodes = action === 'map' ? readCharacterStateNodes(db, [characterId]) : []
     let changed = false
 
@@ -88,12 +91,13 @@ export function applyImportProposalCharacterStates(
       if (action === 'map') {
         const column = CHARACTER_STATE_COLUMNS[field]
         const projectedValue = typeof projectedRow?.[column] === 'string' ? projectedRow[column] : ''
+        const hasTrustedDerived = projectedProvenance[field]?.kind === 'derived'
         const rawEntry = provenance[field]
         const isLegacyRaw = (!rawEntry || rawEntry.kind === 'legacy') && String(row[column] ?? '').trim().length > 0
         const hasAuthorCleared = nodes.some(node => node.aspect === field
           && (node.provenance.kind === 'author' || node.provenance.kind === 'adopted')
           && node.effectiveChapter > 0)
-        if (projectedValue.trim().length > 0 || isLegacyRaw || hasAuthorCleared) continue
+        if (projectedValue.trim().length > 0 || hasTrustedDerived || isLegacyRaw || hasAuthorCleared) continue
       }
       const prevRevision = Number.isSafeInteger(provenance[field]?.revision) ? Number(provenance[field]!.revision) : 0
       if (!writeCharacterStateField(db, {

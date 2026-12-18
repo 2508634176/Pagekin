@@ -1042,6 +1042,11 @@ describe('character proposal approval currentState preservation (#1371)', () => 
     const adoptedNode = timeline.nodes.find(node => node.aspect === 'location' && node.provenance.kind === 'adopted')
     expect(adoptedNode?.effectiveChapter).toBe(0)
     expect(adoptedNode?.value).toBe('导入基线地点')
+    const writingNodes = SummaryRepository.readContinuityNodesForWriting([linId], f.db)
+    const preflightNodes = SummaryRepository.readContinuityNodesForPreflight(f.db)
+    expect(writingNodes.some(node => node.aspect === 'location' && node.value === '雾岛灯塔')).toBe(false)
+    expect(preflightNodes.some(node => node.aspect === 'location' && node.value === '雾岛灯塔')).toBe(false)
+    expect(writingNodes.some(node => node.aspect === 'location' && node.value === '导入基线地点')).toBe(true)
 
     const generation = f.db.prepare("SELECT generation FROM continuity_projection_meta WHERE id='main'").pluck().get() as number
     SummaryRepository.saveFinalizedContinuity({
@@ -1066,5 +1071,94 @@ describe('character proposal approval currentState preservation (#1371)', () => 
     const projected = currentCharacterProjection(f.db, 'project').find(row => row.character_id === linId)!
     expect(projected.cs_location).toBe('旧港诊所')
     expect(currentDerivedCharacterFields(f.db, 'project')[linId]).toEqual(['location'])
+  })
+
+  it('preserves valid derived field clears during import mapping', async () => {
+    const f = createFixture({
+      chapters: [{ chapterNumber: 1, title: '第一章', prose: '林岚把铜钥匙丢进了海里。', withSummarySnapshot: true }],
+      initialCharacters: [{ name: '林岚', role: 'protagonist' }],
+    })
+    const linId = f.seededIds.get('林岚')!
+    const ch1 = f.chapters[0]!
+    const ch1Source = { draftId: ch1.draftId, finalizationId: ch1.finalizationId, chapterNumber: 1, contentHash: textHash(ch1.prose) }
+    f.db.transaction(() => {
+      writeCharacterStateField(f.db, {
+        characterId: linId,
+        characterName: '林岚',
+        field: 'keyItems',
+        value: '',
+        origin: { kind: 'derived', source: ch1Source, quote: { start: 0, end: 12, text: '林岚把铜钥匙丢进了海里。' }, fieldRevision: 1 },
+      })
+      f.db.prepare('UPDATE characters SET cs_provenance=?, cs_updated_at_chapter=1 WHERE character_id=?').run(
+        JSON.stringify({
+          keyItems: {
+            kind: 'derived',
+            revision: 1,
+            source: ch1Source,
+            sourceOrder: { chapterNumber: 1, authoritativeFinalizationRevision: 1, continuityEpoch: 'project:0' },
+          },
+        }),
+        linId,
+      )
+      refreshCharacterIdentityProjection(f.db)
+    })()
+
+    const { service, batch } = f.stageImportProposal('import-respect-derived-clear', [
+      importEntry('林岚', {
+        location: '旧港',
+        powerLevel: '',
+        physicalState: '',
+        mentalState: '',
+        keyItems: '青铜钥匙',
+        recentEvents: '',
+        updatedAtChapter: 0,
+      }),
+    ])
+    service.approve({
+      proposalBatchId: batch.proposalBatchId,
+      expectedRevision: batch.revision,
+      operationId: 'approve-import-respect-derived-clear',
+      selections: [{ selectionKey: batch.items[0]!.selectionKey, action: 'map', characterId: linId }],
+    })
+
+    const projected = currentCharacterProjection(f.db, 'project').find(row => row.character_id === linId)!
+    expect(projected.cs_location).toBe('旧港')
+    expect(projected.cs_key_items).toBe('')
+    expect(currentDerivedCharacterFields(f.db, 'project')[linId]).toEqual(['keyItems'])
+  })
+
+  it('advances chapter ownership when a later no-notes fallback repeats an earlier fallback value', async () => {
+    const f = createFixture({
+      chapters: [
+        { chapterNumber: 1, title: '第一章', prose: '林岚守在北塔。', withSummarySnapshot: false },
+        { chapterNumber: 2, title: '第二章', prose: '林岚暂避南码头。', withSummarySnapshot: false },
+        { chapterNumber: 3, title: '第三章', prose: '林岚再度守在北塔。', withSummarySnapshot: false },
+      ],
+      initialCharacters: [{ name: '林岚', role: 'protagonist' }],
+    })
+    const linId = f.seededIds.get('林岚')!
+    const r1 = await f.runFinalizedExtraction(f.chapters[0]!, {
+      updates: [{ name: '林岚', currentState: { location: '北塔' }, evidence: { text: '林岚守在北塔。' } }],
+    })
+    const r2 = await f.runFinalizedExtraction(f.chapters[1]!, {
+      updates: [{ name: '林岚', currentState: { location: '南码头' }, evidence: { text: '林岚暂避南码头。' } }],
+    })
+    const r3 = await f.runFinalizedExtraction(f.chapters[2]!, {
+      updates: [{ name: '林岚', currentState: { location: '北塔' }, evidence: { text: '林岚再度守在北塔。' } }],
+    })
+
+    for (const [label, batchId] of [['ch1', r1.proposalBatchId!], ['ch3', r3.proposalBatchId!], ['ch2', r2.proposalBatchId!]] as const) {
+      const batch = f.owner.characterProposals.read(batchId)
+      f.owner.characterProposals.approve({
+        proposalBatchId: batch.proposalBatchId,
+        expectedRevision: batch.revision,
+        operationId: `approve-fallback-order-${label}`,
+        selections: [{ selectionKey: batch.items[0]!.selectionKey, action: 'map', characterId: linId }],
+      })
+    }
+
+    const projected = currentCharacterProjection(f.db, 'project').find(row => row.character_id === linId)!
+    expect(projected.cs_location).toBe('北塔')
+    expect(JSON.parse(String(projected.cs_provenance)).location).toMatchObject({ kind: 'author', chapterNumber: 3 })
   })
 })
