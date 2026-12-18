@@ -7,7 +7,7 @@ import { derivePlotTreeSnapshot } from '../../src/shared/plot-tree-generation-pu
 import { parseNarrativeThreadPlanCandidates, parseNarrativeThreadEventCandidates } from '../../src/shared/narrative-thread-generation-pure'
 import { parseBlueprintContinuityCheck, type ContinuityCheckChapter } from '../../src/shared/blueprint-continuity-check'
 import { parseBlueprintContinuitySuggest } from '../../src/shared/blueprint-continuity-suggest'
-import type { StateCheckRun } from '../../src/shared/blueprint-state-check'
+import { sameCheckedChapter, type StateCheckRun } from '../../src/shared/blueprint-state-check'
 import { GenerationRunRepository, textHash, type DurableGenerationRun } from '../repositories/generation-run-repository'
 import { graphGenerationOperations, readGraphGenerationContext } from './graph-generation-source'
 import { PlotTreeRepository } from '../repositories/plot-tree-repository'
@@ -156,39 +156,34 @@ export function provenGraphOwnEventIds(db: Database.Database, context: GraphGene
 
 export interface ReadStateCheckRunsOptions {
   matchingChapters?: ReadonlyMap<number, ContinuityCheckChapter>
-  limit?: number
+  runIds?: readonly string[]
 }
 
-function matchesFrozenChapter(run: DurableGenerationRun, snapshots: ReadonlyMap<number, string>): boolean {
-  const raw = run.binding.sourceManifest.graphGenerationContext as { kind?: unknown; chapters?: unknown } | undefined
-  if (raw?.kind !== 'state-check' || !Array.isArray(raw.chapters)) return false
-  return raw.chapters.some(chapter => {
-    const number = (chapter as { chapterNumber?: unknown } | null)?.chapterNumber
-    if (typeof number !== 'number') return false
-    const expected = snapshots.get(number)
-    return expected !== undefined && JSON.stringify(chapter) === expected
+function overlapsMatchingChapter(frozen: readonly ContinuityCheckChapter[], matchingChapters: ReadonlyMap<number, ContinuityCheckChapter>): boolean {
+  return frozen.some(chapter => {
+    const live = matchingChapters.get(chapter.chapterNumber)
+    return live !== undefined && sameCheckedChapter(chapter, live)
   })
 }
 
 export function readStateCheckRuns(db: Database.Database, projectId: string, options: ReadStateCheckRunsOptions = {}): StateCheckRun[] {
-  const limit = options.limit ?? Infinity
-  const snapshots = options.matchingChapters
-    ? new Map([...options.matchingChapters].map(([chapterNumber, chapter]) => [chapterNumber, JSON.stringify(chapter)]))
-    : null
-  if (snapshots && snapshots.size === 0) return []
+  const { matchingChapters } = options
+  if (matchingChapters && matchingChapters.size === 0) return []
   const runs = new GenerationRunRepository(() => db), graphs = new GraphGeneration(db, runs, projectId)
-  const ids = runs.runsOfOperation(graphGenerationOperations['state-check'], projectId).reverse()
+  const ids = (options.runIds ? [...options.runIds] : runs.runsOfOperation(graphGenerationOperations['state-check'], projectId)).reverse()
   const readArtifact = db.prepare("SELECT artifact_id AS artifactId,revision,json_extract(artifact_json,'$.textHash') AS textHash FROM generation_artifacts WHERE run_id=? AND status!='discarded' ORDER BY revision DESC, rowid DESC LIMIT 1")
   const countAttempts = db.prepare('SELECT COUNT(*) FROM generation_attempts WHERE run_id=?').pluck()
   const found: StateCheckRun[] = []
   for (const runId of ids) {
-    if (found.length >= limit) break
     try {
+      if (matchingChapters) {
+        const frozen = runs.stateCheckChapters(runId)
+        if (!frozen || !overlapsMatchingChapter(frozen, matchingChapters)) continue
+      }
       const artifact = readArtifact.get(runId) as GraphGenerationArtifact | undefined
       if (!artifact || countAttempts.get(runId) !== 1) continue
       const run = runs.get(runId)
       if (run.binding.projectId !== projectId) continue
-      if (snapshots && !matchesFrozenChapter(run, snapshots)) continue
       const { context, result } = graphs.proven(run, artifact)
       if (context.kind === 'state-check' && result.kind === 'state-check') found.push({ chapters: context.chapters, nodes: context.nodes, result })
     } catch { continue }

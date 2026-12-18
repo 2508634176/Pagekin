@@ -100,13 +100,25 @@ function material(
 const comparedWith = (node: ContinuityCheckNode, chapter: number) =>
   node.fromChapter <= chapter && (node.untilChapter === undefined || chapter < node.untilChapter)
 
+export function sameCheckedChapter(left: ContinuityCheckChapter, right: ContinuityCheckChapter): boolean {
+  return left.chapterNumber === right.chapterNumber
+    && left.keyEvents === right.keyEvents
+    && left.title === right.title
+    && left.role === right.role
+    && left.purpose === right.purpose
+    && left.suspenseHook === right.suspenseHook
+    && left.userGuidance === right.userGuidance
+    && left.notes === right.notes
+    && left.characters.length === right.characters.length
+    && left.characters.every((name, index) => name === right.characters[index])
+}
+
 function checkedFor(chapter: ContinuityCheckChapter, history: readonly StateCheckRun[]): Set<string> {
   const ids = new Set<string>()
-  const snapshot = JSON.stringify(chapter)
   for (const run of history) {
     if (run.result.droppedFindings > 0) continue
     const frozen = run.chapters.find(item => item.chapterNumber === chapter.chapterNumber)
-    if (!frozen || JSON.stringify(frozen) !== snapshot) continue
+    if (!frozen || !sameCheckedChapter(frozen, chapter)) continue
     for (const node of run.nodes) if (comparedWith(node, chapter.chapterNumber)) ids.add(node.eventId)
   }
   return ids
@@ -122,6 +134,20 @@ export function stateCheckWindow(blueprints: readonly BlueprintData[], after: nu
 
 const utf8Bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
 const PROMPT_OVERHEAD_TOKENS = 1024
+
+function hadGapBefore(wanted: readonly ChapterInForce[], id: string): boolean {
+  let seenActive = false
+  let seenGap = false
+  for (const entry of wanted) {
+    if (entry.ids.has(id)) {
+      if (seenGap) return true
+      seenActive = true
+    } else if (seenActive) {
+      seenGap = true
+    }
+  }
+  return seenGap
+}
 
 export function stateCheckScope(input: {
   after: number
@@ -142,6 +168,9 @@ export function stateCheckScope(input: {
     const checked = checkedFor(chapter, input.history)
     const fresh = inForce.filter(node => !checked.has(node.eventId) && appears(chapter, node))
     if (fresh.length === 0) continue
+    const ids = new Set(inForce.map(node => node.eventId))
+    if (wanted.length > 0 && ([...seenNodes].some(id => ids.has(id) && hadGapBefore(wanted, id))
+      || fresh.some(node => hadGapBefore(wanted, node.eventId)))) break
     const addedNodes = fresh.filter(node => !seenNodes.has(node.eventId))
     const addedBytes = Number.isFinite(inputTokens)
       ? utf8Bytes(chapter) + addedNodes.reduce((sum, node) => sum + utf8Bytes(continuityCheckNode(node)), 0)
@@ -150,7 +179,7 @@ export function stateCheckScope(input: {
     bytes += addedBytes
     for (const node of addedNodes) seenNodes.add(node.eventId)
     picked.set(chapter.chapterNumber, fresh)
-    wanted.push({ chapter, inForce, ids: new Set(inForce.map(node => node.eventId)) })
+    wanted.push({ chapter, inForce, ids })
   }
   return material(wanted, chapter => picked.get(chapter.chapterNumber)!)
 }

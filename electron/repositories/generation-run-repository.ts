@@ -128,6 +128,11 @@ function splitStoredBinding(json: unknown): { frozen: RunBinding; records: Recor
     return { frozen: Object.fromEntries(entries.filter(([key]) => !key.startsWith('$'))) as unknown as RunBinding,
         records: Object.fromEntries(entries.filter(([key]) => key.startsWith('$'))) };
 }
+import type { ContinuityCheckChapter } from '../../src/shared/blueprint-continuity-check';
+const stateCheckChapterCache = new WeakMap<Database.Database, {
+    chapters: Map<string, readonly ContinuityCheckChapter[]>;
+    stmt: Database.Statement<[string], unknown>;
+}>();
 export class GenerationRunRepository {
     private readonly database: Database.Database | null;
     constructor(getDb: () => Database.Database | null = getProjectDb, private readonly now: () => number = Date.now,
@@ -184,6 +189,34 @@ export class GenerationRunRepository {
             return binding?.sourceManifest?.operation === operation && (projectId === undefined || binding.projectId === projectId);
         });
         return [...hits.filter(entry => !entry.sealed), ...recognized].sort(byOrder).map(entry => entry.runId);
+    }
+    stateCheckChapters(runId: string): readonly ContinuityCheckChapter[] | null {
+        const database = this.db();
+        let entry = stateCheckChapterCache.get(database);
+        if (!entry) {
+            entry = {
+                chapters: new Map(),
+                stmt: database.prepare("SELECT json_extract(binding_json,'$.sourceManifest.graphGenerationContext.chapters') FROM generation_runs WHERE run_id=?").pluck() as Database.Statement<[string], unknown>,
+            };
+            stateCheckChapterCache.set(database, entry);
+        }
+        const hit = entry.chapters.get(runId);
+        if (hit !== undefined) return hit;
+        try {
+            const raw = entry.stmt.get(runId);
+            if (typeof raw !== 'string') return null;
+            const parsed: unknown = JSON.parse(raw);
+            if (!Array.isArray(parsed)) return null;
+            for (const chapter of parsed) {
+                if (!chapter || typeof chapter !== 'object' || typeof (chapter as { chapterNumber?: unknown }).chapterNumber !== 'number'
+                    || !Array.isArray((chapter as { characters?: unknown }).characters)) return null;
+            }
+            const chapters = parsed as ContinuityCheckChapter[];
+            if (!database.inTransaction) entry.chapters.set(runId, chapters);
+            return chapters;
+        } catch {
+            return null;
+        }
     }
     private bindingAt(runId: string, path: string): { type: string | null; value: unknown } | undefined {
         const row = this.db().prepare(`SELECT ${readableLedgerJson('binding_json')} AS ok, json_type(CASE WHEN ${readableLedgerJson('binding_json')} THEN binding_json END,?) AS type,

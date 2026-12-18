@@ -1422,13 +1422,14 @@ export function createMainGenerationOwner(deps: MainGenerationOwnerDependencies)
     },
     listStateFindings: (): StateFinding[] => {
       assertCurrent()
-      if (repository.runsOfOperation(graphOperations['state-check'], deps.projectId).length === 0) return []
+      const runIds = repository.runsOfOperation(graphOperations['state-check'], deps.projectId)
+      if (runIds.length === 0) return []
       const finalized = finalizedChapters(deps.database)
       const blueprints = BlueprintRepository.getAll(deps.database)
       const matchingChapters = new Map(blueprints.filter(row => !finalized.has(row.chapterNumber))
         .map(row => [row.chapterNumber, continuityCheckChapter(row)]))
       if (matchingChapters.size === 0) return []
-      const runs = readStateCheckRuns(deps.database, deps.projectId, { matchingChapters })
+      const runs = readStateCheckRuns(deps.database, deps.projectId, { matchingChapters, runIds })
       if (!runs.some(run => run.result.findings.length > 0)) return []
       return stateFindings(runs, { blueprints, finalized, nodes: SummaryRepository.readContinuityNodesForPreflight(deps.database) })
     },

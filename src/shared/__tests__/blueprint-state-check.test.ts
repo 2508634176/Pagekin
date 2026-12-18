@@ -132,6 +132,31 @@ describe('stateCheckScope', () => {
     expect(frozenUntil.untilChapter).toBe(6)
   })
 
+  it('派生关系先在第 3 章生效、第 4 章被同值作者关系隐藏、第 5 章作者清空后重新生效时，在第 5 章前切分窗口并在下一轮补查', () => {
+    const derivedRel = relation('顾南', '秦霜', '死敌', 2)
+    const authorSame: CharacterRelationNode = { ...relation('顾南', '秦霜', '死敌', 4), relationshipId: 'author:1',
+      provenance: { kind: 'author', operationId: '作者1' }, draftId: null }
+    const authorCleared: CharacterRelationNode = { ...relation('顾南', '秦霜', '', 5), relationshipId: 'author:1',
+      provenance: { kind: 'author', operationId: '作者2' }, draftId: null }
+    const nodes = [derivedRel, authorSame, authorCleared]
+    const rows = [3, 4, 5].map(chapter => blueprint(chapter, '顾南与秦霜同行'))
+    const first = scope(nodes, rows, [], 2, [1, 2])
+    expect(chapters(first)).toEqual([3, 4])
+    expect(first.nodes.find(node => node.eventId === derivedRel.eventId)).toMatchObject({ fromChapter: 3, untilChapter: 4 })
+    const second = scope(nodes, rows, [checked(first)], 2, [1, 2])
+    expect(chapters(second)).toEqual([5])
+    const reactivated = second.nodes.find(node => node.eventId === derivedRel.eventId)!
+    expect(reactivated.fromChapter).toBe(3)
+    expect(reactivated.untilChapter).toBeUndefined()
+    const parsed = parseBlueprintContinuityCheck(
+      JSON.stringify({ findings: [{ chapterNumber: 5, eventIds: ['e1'], issue: '仍是死敌却同行。', suggestion: '改蓝图。' }] }),
+      second.chapters, second.nodes,
+    )
+    expect(parsed.droppedFindings).toBe(0)
+    expect(parsed.findings).toHaveLength(1)
+    expect(scope(nodes, rows, [checked(first), checked(second)], 2, [1, 2])).toEqual({ chapters: [], nodes: [] })
+  })
+
   it('新滑进窗口的那一章没和旧状态比过，仍然要查', () => {
     const rows = [4, 5, 6, 7, 8, 9].map(chapter => blueprint(chapter, '温若探水'))
     const first = scope([dead], rows)
