@@ -695,7 +695,7 @@ export class SummaryRepository {
           const before = chapterStart.find(node => node.aspect === field)
           const authorBefore = before !== undefined && before.provenance.kind !== 'derived'
           const guardedDeath = field === 'physicalState' && before !== undefined && (authorBefore || authorChapters.length > 0)
-            && (isDeathState(before.value, before.subjectName) || (authorBefore && writesCausedDeath(before.value)))
+            && (isDeathState(before.value, before.subjectName) || (authorBefore && writesCausedDeath(before.value, before.subjectName)))
           const repeatsAuthor = authorFilled && actual.provenance.kind !== 'derived' && value === actual.value
           const blanksAuthor = (authorFilled || authorBefore || guardedDeath) && !value.trim()
           if (repeatsAuthor || blanksAuthor) { receipt.unchanged++; continue }

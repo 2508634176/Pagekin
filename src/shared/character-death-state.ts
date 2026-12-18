@@ -29,10 +29,10 @@ export function isAliveState(value: string, ownName = ''): boolean {
 }
 
 const CAUSED_DEATH_END = /(?:身亡|毙命|气绝|丧命|殒命|离世|去世|病逝|溺亡|死亡)$/u
-const DOUBTED_DEATH = /险些|差点|差一点|几乎|濒|传闻|据说|据传|谣传|认定|可能|或许/u
+const DOUBTED_DEATH = /险些|差点|差一点|几乎|濒|传闻|据说|据传|谣传|认定|可能|或许|若无|若是|若非|如若|倘若|如果|假如|万一|一旦|除非|(?:[一二三四五六七八九十百千万两\d]+|数)[日天月年][后内]|将会|将要|恐/u
 const CAUSE_WORDS = /不治|未退|不退|不止/gu
 
-export function writesCausedDeath(value: string): boolean {
-  const text = value.replace(CAUSE_WORDS, '')
+export function writesCausedDeath(value: string, ownName = ''): boolean {
+  const text = withoutOwnName(value, ownName).replace(CAUSE_WORDS, '')
   return !UNCERTAIN.test(text) && !DOUBTED_DEATH.test(text) && text.split(CLAUSE_BREAK).some(clause => CAUSED_DEATH_END.test(clause.trim()))
 }
