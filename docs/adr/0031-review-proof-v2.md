@@ -79,7 +79,7 @@
     - 全跳过（`all-skipped`）：当模型核对设定与原文后给出 `edits: []` 且 `skipped` 覆盖全部 `1..K` 所选意见、同时 `authorGuidance` 为空时，不调用 `commitRevision`、不建 0 改动 `revisions` 行；命令把不改理由整理成可读文本写入步骤输出并弹 `toast.info`，通过 `binding_json.$revisionNoopAcknowledged`（同 `$editorInlineAwaitingDelivery` 记账区）向恢复列表确认已展示；若展示前崩溃，仍列在恢复卡供作者查阅并可点「不再恢复」收起。
     - 证明与导出：不加表、不升库版本（维持 13）。原始 JSON 补丁存于现有 `generation_artifacts.artifact_json.text`，装配后的纯正文存于 `revisions`，收据记 `patchVersion: 1` 且与 `compositionHash` / `visibleComposition` 互斥。`ReviewRevisionGeneration.saved`、M03 `proveEffect` 与 `project-archive-service` 共用 `buildParagraphRevision` 重算正文哈希。升级前开跑的旧 `visible-text` `refine-from-review` 运行通过 `ReviewRevisionRecovery.outputContract` 区分，继续按 `visible-append-v1` 续跑与提交。
     - 与合并和复查衔接：`db:revision-get-full` 按 `review_cycles.revision_id` 唯一索引 O(1) 读出 `skippedNotes` 透传给 `MergeView`；合并后复查（`#1374`）在 `FollowUpAsk` 上增加可选字段 `skipReason?: string`（`isReviewFollowUp` 兼容旧数据），由 `followUpOf` 透传上一轮修稿的未改理由，提示复查模型独立核对原文与作者设定。
-    - 退回 v1.5.6：库版本仍为 13，`revisions` 存完整纯正文，作品、待合并修稿打开与合并照常；在 v1.5.6 导出本地存档时仅省略含 `patchVersion: 1` 的审修循环并完整保留正文；含 `patchVersion: 1` 的新版存档在 v1.5.6 恢复被拒，切回新版后全部循环校验通过（见实测记录 `batch15/parafix-v156.md`）。
+    - 实测退回 v1.5.6（`a9cc37d93`，2026-12-19）：库版本仍为 13，作品、已合并正文、待合并按段修稿均正常打开与读取；若在 v1.5.6 尝试合并新版未合并的 `patchVersion: 1` 修稿，因旧版 `ReviewCycleRepository.commitMergedRevision` 调旧 `verifyM03ReviewCycleById` 不认 `patchVersion: 1`，事务以 `REVIEW_CYCLE_CONFLICT` 干净回滚（原稿与待合并正文均不损坏，作者可复制或切回新版合并）；在 v1.5.6 导出本地存档时仅省略含 `patchVersion: 1` 的审修循环并完整保留已合并正文与待合并修稿正文；含 `patchVersion: 1` 的新版存档在 v1.5.6 恢复按预期报 `MIGRATION_VERIFICATION_FAILED` 被拒；切回新版重开后 `skippedNotes` 保留、待合并修稿正常合并、全部 M03 循环校验通过。
 
 ## 后果
 
