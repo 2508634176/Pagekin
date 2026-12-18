@@ -17,6 +17,7 @@ import {
   confirmationSourceReviewId,
   createHumanConfirmedReviewSnapshot,
   hasIncludedReviewItems,
+  isFollowUpVerdict,
   parseHumanConfirmedReviewSnapshot,
   serializeHumanConfirmedReviewSnapshot,
   type FollowUpItemVerdict,
@@ -99,7 +100,7 @@ function followUpKeys(item: { follows?: unknown; verdict?: unknown; change?: unk
   return {
     ...(follows && Number.isSafeInteger(follows.item) && typeof follows.severity === 'string'
       ? { follows: { item: Number(follows.item), severity: follows.severity } } : {}),
-    ...(['fixed', 'open', 'unsure', 'skipped'].includes(item.verdict as string) ? { verdict: item.verdict as FollowUpItemVerdict } : {}),
+    ...(isFollowUpVerdict(item.verdict) ? { verdict: item.verdict } : {}),
     ...(Number.isSafeInteger(item.change) && Number(item.change) > 0 ? { change: Number(item.change) } : {}),
   }
 }

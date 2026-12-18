@@ -52,7 +52,7 @@ export function followUpStateCopy(state: FollowUpState, text: LocalizedText): st
     case 'unchanged': return text('合并没有改动正文，没有复查。', 'The merge did not change the text, so nothing was rechecked.', 'マージで本文は変わっていないため、再確認していません。')
     case 'unavailable': return text('这次合并之后又合并过，不再复查它。', 'A later merge replaced this one, so it is no longer rechecked.', 'この後に別のマージがあったため、このマージは再確認しません。')
     case 'missing': return text('还没复查。', 'Not rechecked yet.', 'まだ再確認していません。')
-    default: return text('复查没跑成，不影响定稿。', 'The follow-up review did not run. You can still finalize.', '再確認できませんでしたが、定稿はできます。')
+    case 'failed': return text('复查没跑成，不影响定稿。', 'The follow-up review did not run. You can still finalize.', '再確認できませんでしたが、定稿はできます。')
   }
 }
 
