@@ -1,0 +1,971 @@
+{
+ "finalizedThrough": 3,
+ "nodes": [
+  {
+   "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:250d3731-b229-4ede-924d-5eb60f60baa7:keyItems:1",
+   "subjectId": "250d3731-b229-4ede-924d-5eb60f60baa7",
+   "subjectName": "顾南",
+   "value": "医疗包",
+   "effectiveChapter": 2,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 2,
+     "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+     "chapterNumber": 2,
+     "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+    }
+   },
+   "draftId": 2,
+   "seq": 1,
+   "quote": {
+    "start": 418,
+    "end": 451,
+    "text": "顾南把包带往肩上一提，没递过去：“你可以查。查完记得给我背回来。”"
+   },
+   "aspect": "keyItems"
+  },
+  {
+   "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:250d3731-b229-4ede-924d-5eb60f60baa7:mentalState:1",
+   "subjectId": "250d3731-b229-4ede-924d-5eb60f60baa7",
+   "subjectName": "顾南",
+   "value": "对秦霜保持戒备，对缆线断口起疑。",
+   "effectiveChapter": 2,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 2,
+     "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+     "chapterNumber": 2,
+     "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+    }
+   },
+   "draftId": 2,
+   "seq": 1,
+   "quote": {
+    "start": 418,
+    "end": 451,
+    "text": "顾南把包带往肩上一提，没递过去：“你可以查。查完记得给我背回来。”"
+   },
+   "aspect": "mentalState"
+  },
+  {
+   "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:250d3731-b229-4ede-924d-5eb60f60baa7:mentalState:2",
+   "subjectId": "250d3731-b229-4ede-924d-5eb60f60baa7",
+   "subjectName": "顾南",
+   "value": "看到旧记录上的签名后情绪波动，退到舱壁最远处，沉默回避。",
+   "effectiveChapter": 3,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 3,
+     "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+     "chapterNumber": 3,
+     "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+    }
+   },
+   "draftId": 3,
+   "seq": 2,
+   "quote": {
+    "start": 931,
+    "end": 993,
+    "text": "她看见那名字的瞬间，嘴唇动了动，没出声，整个人直起了腰，退到舱壁最远的地方，背抵着那面满是霜的金属墙，眼睛盯着自己脚前的雪。"
+   },
+   "aspect": "mentalState"
+  },
+  {
+   "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:250d3731-b229-4ede-924d-5eb60f60baa7:recentEvents:1",
+   "subjectId": "250d3731-b229-4ede-924d-5eb60f60baa7",
+   "subjectName": "顾南",
+   "value": "在议政厅核对医疗包药剂清单，被选入取件队。",
+   "effectiveChapter": 1,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 1,
+     "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+     "chapterNumber": 1,
+     "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+    }
+   },
+   "draftId": 1,
+   "seq": 1,
+   "quote": {
+    "start": 752,
+    "end": 788,
+    "text": "最远的窗边站着一个女人，低头翻医疗包，一支一支核对药剂清单，没往这边看。"
+   },
+   "aspect": "recentEvents"
+  },
+  {
+   "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:250d3731-b229-4ede-924d-5eb60f60baa7:recentEvents:2",
+   "subjectId": "250d3731-b229-4ede-924d-5eb60f60baa7",
+   "subjectName": "顾南",
+   "value": "拒绝交出医疗包给秦霜登记；查看缆线断口，判断切口不到三个月。",
+   "effectiveChapter": 2,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 2,
+     "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+     "chapterNumber": 2,
+     "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+    }
+   },
+   "draftId": 2,
+   "seq": 2,
+   "quote": {
+    "start": 418,
+    "end": 451,
+    "text": "顾南把包带往肩上一提，没递过去：“你可以查。查完记得给我背回来。”"
+   },
+   "aspect": "recentEvents"
+  },
+  {
+   "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:250d3731-b229-4ede-924d-5eb60f60baa7:recentEvents:3",
+   "subjectId": "250d3731-b229-4ede-924d-5eb60f60baa7",
+   "subjectName": "顾南",
+   "value": "在旧终端看到八年前巡检签署栏的名字后明显失态，退到舱壁最远处。",
+   "effectiveChapter": 3,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 3,
+     "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+     "chapterNumber": 3,
+     "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+    }
+   },
+   "draftId": 3,
+   "seq": 3,
+   "quote": {
+    "start": 931,
+    "end": 993,
+    "text": "她看见那名字的瞬间，嘴唇动了动，没出声，整个人直起了腰，退到舱壁最远的地方，背抵着那面满是霜的金属墙，眼睛盯着自己脚前的雪。"
+   },
+   "aspect": "recentEvents"
+  },
+  {
+   "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:4cdb2426-89cf-49a4-bec5-fa070fc2c49b:keyItems:1",
+   "subjectId": "4cdb2426-89cf-49a4-bec5-fa070fc2c49b",
+   "subjectName": "秦霜",
+   "value": "电击器",
+   "effectiveChapter": 2,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 2,
+     "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+     "chapterNumber": 2,
+     "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+    }
+   },
+   "draftId": 2,
+   "seq": 1,
+   "quote": {
+    "start": 855,
+    "end": 876,
+    "text": "秦霜的手停了一拍，收了回去，退到队伍末尾。"
+   },
+   "aspect": "keyItems"
+  },
+  {
+   "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:4cdb2426-89cf-49a4-bec5-fa070fc2c49b:mentalState:1",
+   "subjectId": "4cdb2426-89cf-49a4-bec5-fa070fc2c49b",
+   "subjectName": "秦霜",
+   "value": "对哨兵一事显出不常有的不确定，仍坚持规程。",
+   "effectiveChapter": 2,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 2,
+     "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+     "chapterNumber": 2,
+     "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+    }
+   },
+   "draftId": 2,
+   "seq": 1,
+   "quote": {
+    "start": 855,
+    "end": 876,
+    "text": "秦霜的手停了一拍，收了回去，退到队伍末尾。"
+   },
+   "aspect": "mentalState"
+  },
+  {
+   "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:4cdb2426-89cf-49a4-bec5-fa070fc2c49b:recentEvents:1",
+   "subjectId": "4cdb2426-89cf-49a4-bec5-fa070fc2c49b",
+   "subjectName": "秦霜",
+   "value": "作为安保主管派来的监督员进入议政厅，被选入取件队。",
+   "effectiveChapter": 1,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 1,
+     "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+     "chapterNumber": 1,
+     "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+    }
+   },
+   "draftId": 1,
+   "seq": 1,
+   "quote": {
+    "start": 824,
+    "end": 838,
+    "text": "秦霜，安保主管派来的监督员。"
+   },
+   "aspect": "recentEvents"
+  },
+  {
+   "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:4cdb2426-89cf-49a4-bec5-fa070fc2c49b:recentEvents:2",
+   "subjectId": "4cdb2426-89cf-49a4-bec5-fa070fc2c49b",
+   "subjectName": "秦霜",
+   "value": "要求登记医疗物资被拒；电击器顶住阿七后腰，被老魏喝止后收手退到队尾。",
+   "effectiveChapter": 2,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 2,
+     "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+     "chapterNumber": 2,
+     "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+    }
+   },
+   "draftId": 2,
+   "seq": 2,
+   "quote": {
+    "start": 855,
+    "end": 876,
+    "text": "秦霜的手停了一拍，收了回去，退到队伍末尾。"
+   },
+   "aspect": "recentEvents"
+  },
+  {
+   "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:4cdb2426-89cf-49a4-bec5-fa070fc2c49b:recentEvents:3",
+   "subjectId": "4cdb2426-89cf-49a4-bec5-fa070fc2c49b",
+   "subjectName": "秦霜",
+   "value": "以规程第二条反对读取旧终端数据，被沈砚压过；队伍减员后随队扎营。",
+   "effectiveChapter": 3,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 3,
+     "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+     "chapterNumber": 3,
+     "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+    }
+   },
+   "draftId": 3,
+   "seq": 3,
+   "quote": {
+    "start": 535,
+    "end": 580,
+    "text": "“规程第二条，不得读取旧时代数据。”秦霜的声音从舱门边切进来，电击器没出套，人已经站直了。"
+   },
+   "aspect": "recentEvents"
+  },
+  {
+   "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:696b519b-3e15-45d4-bc47-6043aeb35980:keyItems:1",
+   "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+   "subjectName": "沈砚",
+   "value": "腕带（存有缆线断口坐标）、加热贴、工具包",
+   "effectiveChapter": 2,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 2,
+     "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+     "chapterNumber": 2,
+     "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+    }
+   },
+   "draftId": 2,
+   "seq": 1,
+   "quote": {
+    "start": 1626,
+    "end": 1649,
+    "text": "八年前断的线，三个月前被人从冰原这一头切开的。"
+   },
+   "aspect": "keyItems"
+  },
+  {
+   "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:696b519b-3e15-45d4-bc47-6043aeb35980:keyItems:2",
+   "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+   "subjectName": "沈砚",
+   "value": "腕带（存有缆线断口坐标及旧日志记录）、加热贴、工具包",
+   "effectiveChapter": 3,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 3,
+     "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+     "chapterNumber": 3,
+     "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+    }
+   },
+   "draftId": 3,
+   "seq": 2,
+   "quote": {
+    "start": 1012,
+    "end": 1046,
+    "text": "他把那行字码和前面的日志一起记进腕带，只说了一句：“收东西，扎营。”"
+   },
+   "aspect": "keyItems"
+  },
+  {
+   "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:696b519b-3e15-45d4-bc47-6043aeb35980:location:1",
+   "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+   "subjectName": "沈砚",
+   "value": "方舟宿舍",
+   "effectiveChapter": 1,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 1,
+     "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+     "chapterNumber": 1,
+     "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+    }
+   },
+   "draftId": 1,
+   "seq": 1,
+   "quote": {
+    "start": 1436,
+    "end": 1447,
+    "text": "他把包扣上，搁在门边。"
+   },
+   "aspect": "location"
+  },
+  {
+   "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:696b519b-3e15-45d4-bc47-6043aeb35980:location:2",
+   "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+   "subjectName": "沈砚",
+   "value": "哨站背风面",
+   "effectiveChapter": 3,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 3,
+     "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+     "chapterNumber": 3,
+     "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+    }
+   },
+   "draftId": 3,
+   "seq": 2,
+   "quote": {
+    "start": 1012,
+    "end": 1046,
+    "text": "他把那行字码和前面的日志一起记进腕带，只说了一句：“收东西，扎营。”"
+   },
+   "aspect": "location"
+  },
+  {
+   "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:696b519b-3e15-45d4-bc47-6043aeb35980:mentalState:1",
+   "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+   "subjectName": "沈砚",
+   "value": "为妹妹与方舟存续担忧，仍决定带队出发",
+   "effectiveChapter": 1,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 1,
+     "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+     "chapterNumber": 1,
+     "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+    }
+   },
+   "draftId": 1,
+   "seq": 1,
+   "quote": {
+    "start": 1436,
+    "end": 1447,
+    "text": "他把包扣上，搁在门边。"
+   },
+   "aspect": "mentalState"
+  },
+  {
+   "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:696b519b-3e15-45d4-bc47-6043aeb35980:mentalState:2",
+   "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+   "subjectName": "沈砚",
+   "value": "对陈执的说法起疑，认定三个月前有人动过缆线。",
+   "effectiveChapter": 2,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 2,
+     "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+     "chapterNumber": 2,
+     "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+    }
+   },
+   "draftId": 2,
+   "seq": 2,
+   "quote": {
+    "start": 1626,
+    "end": 1649,
+    "text": "八年前断的线，三个月前被人从冰原这一头切开的。"
+   },
+   "aspect": "mentalState"
+  },
+  {
+   "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:696b519b-3e15-45d4-bc47-6043aeb35980:recentEvents:1",
+   "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+   "subjectName": "沈砚",
+   "value": "被推为取件队长，恢复旧档案听到警告，备好工具包待出发。",
+   "effectiveChapter": 1,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 1,
+     "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+     "chapterNumber": 1,
+     "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+    }
+   },
+   "draftId": 1,
+   "seq": 1,
+   "quote": {
+    "start": 1436,
+    "end": 1447,
+    "text": "他把包扣上，搁在门边。"
+   },
+   "aspect": "recentEvents"
+  },
+  {
+   "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:696b519b-3e15-45d4-bc47-6043aeb35980:recentEvents:2",
+   "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+   "subjectName": "沈砚",
+   "value": "带队出闸，绕开六台哨兵，发现缆线断口是三个月前被切开的，存下坐标。",
+   "effectiveChapter": 2,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 2,
+     "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+     "chapterNumber": 2,
+     "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+    }
+   },
+   "draftId": 2,
+   "seq": 2,
+   "quote": {
+    "start": 1626,
+    "end": 1649,
+    "text": "八年前断的线，三个月前被人从冰原这一头切开的。"
+   },
+   "aspect": "recentEvents"
+  },
+  {
+   "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:696b519b-3e15-45d4-bc47-6043aeb35980:recentEvents:3",
+   "subjectId": "696b519b-3e15-45d4-bc47-6043aeb35980",
+   "subjectName": "沈砚",
+   "value": "决定读取旧终端日志，得知十三周前补给被取走；阿七死后收殓，队伍只剩四人。",
+   "effectiveChapter": 3,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 3,
+     "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+     "chapterNumber": 3,
+     "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+    }
+   },
+   "draftId": 3,
+   "seq": 3,
+   "quote": {
+    "start": 1012,
+    "end": 1046,
+    "text": "他把那行字码和前面的日志一起记进腕带，只说了一句：“收东西，扎营。”"
+   },
+   "aspect": "recentEvents"
+  },
+  {
+   "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:906ed4ef-2e1d-40f4-9ee0-f1c8a54d3dff:recentEvents:1",
+   "subjectId": "906ed4ef-2e1d-40f4-9ee0-f1c8a54d3dff",
+   "subjectName": "陈执",
+   "value": "亲自主持动员，称第四号方舟失联只是通讯故障，视线始终避开老魏。",
+   "effectiveChapter": 1,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 1,
+     "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+     "chapterNumber": 1,
+     "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+    }
+   },
+   "draftId": 1,
+   "seq": 1,
+   "quote": {
+    "start": 878,
+    "end": 889,
+    "text": "议长陈执亲自主持动员。"
+   },
+   "aspect": "recentEvents"
+  },
+  {
+   "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:c95e7d52-7152-4c0b-8aed-7089000c8bf1:keyItems:1",
+   "subjectId": "c95e7d52-7152-4c0b-8aed-7089000c8bf1",
+   "subjectName": "阿七",
+   "value": "多用刀",
+   "effectiveChapter": 2,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 2,
+     "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+     "chapterNumber": 2,
+     "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+    }
+   },
+   "draftId": 2,
+   "seq": 1,
+   "quote": {
+    "start": 1355,
+    "end": 1363,
+    "text": "“我差点尿了。”"
+   },
+   "aspect": "keyItems"
+  },
+  {
+   "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:c95e7d52-7152-4c0b-8aed-7089000c8bf1:mentalState:1",
+   "subjectId": "c95e7d52-7152-4c0b-8aed-7089000c8bf1",
+   "subjectName": "阿七",
+   "value": "紧张，被老魏喝止两次后收敛。",
+   "effectiveChapter": 2,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 2,
+     "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+     "chapterNumber": 2,
+     "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+    }
+   },
+   "draftId": 2,
+   "seq": 1,
+   "quote": {
+    "start": 1355,
+    "end": 1363,
+    "text": "“我差点尿了。”"
+   },
+   "aspect": "mentalState"
+  },
+  {
+   "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:c95e7d52-7152-4c0b-8aed-7089000c8bf1:physicalState:1",
+   "subjectId": "c95e7d52-7152-4c0b-8aed-7089000c8bf1",
+   "subjectName": "阿七",
+   "value": "已死亡，胸口有焦黑破洞，被埋入浅坑",
+   "effectiveChapter": 3,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 3,
+     "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+     "chapterNumber": 3,
+     "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+    }
+   },
+   "draftId": 3,
+   "seq": 1,
+   "quote": {
+    "start": 1465,
+    "end": 1511,
+    "text": "阿七仰面倒在帐篷三步外，雪被他的后背压出一个人形，胸口位置破了一个焦黑的洞，边缘还在冒细烟。"
+   },
+   "aspect": "physicalState"
+  },
+  {
+   "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:c95e7d52-7152-4c0b-8aed-7089000c8bf1:recentEvents:1",
+   "subjectId": "c95e7d52-7152-4c0b-8aed-7089000c8bf1",
+   "subjectName": "阿七",
+   "value": "在议政厅现身，被选入前往第四号方舟的取件队。",
+   "effectiveChapter": 1,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 1,
+     "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+     "chapterNumber": 1,
+     "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+    }
+   },
+   "draftId": 1,
+   "seq": 1,
+   "quote": {
+    "start": 739,
+    "end": 752,
+    "text": "阿七，十九岁，缆线工学徒。"
+   },
+   "aspect": "recentEvents"
+  },
+  {
+   "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:c95e7d52-7152-4c0b-8aed-7089000c8bf1:recentEvents:2",
+   "subjectId": "c95e7d52-7152-4c0b-8aed-7089000c8bf1",
+   "subjectName": "阿七",
+   "value": "出闸时被老魏拽回；欲碰旧设备被秦霜电击器抵住；绕哨兵时憋气，事后险些失禁。",
+   "effectiveChapter": 2,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 2,
+     "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+     "chapterNumber": 2,
+     "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+    }
+   },
+   "draftId": 2,
+   "seq": 2,
+   "quote": {
+    "start": 1355,
+    "end": 1363,
+    "text": "“我差点尿了。”"
+   },
+   "aspect": "recentEvents"
+  },
+  {
+   "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:c95e7d52-7152-4c0b-8aed-7089000c8bf1:recentEvents:3",
+   "subjectId": "c95e7d52-7152-4c0b-8aed-7089000c8bf1",
+   "subjectName": "阿七",
+   "value": "撬开旧终端读出日志，后半夜守夜时被扫描光击中胸口身亡，已就地掩埋。",
+   "effectiveChapter": 3,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 3,
+     "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+     "chapterNumber": 3,
+     "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+    }
+   },
+   "draftId": 3,
+   "seq": 3,
+   "quote": {
+    "start": 1465,
+    "end": 1511,
+    "text": "阿七仰面倒在帐篷三步外，雪被他的后背压出一个人形，胸口位置破了一个焦黑的洞，边缘还在冒细烟。"
+   },
+   "aspect": "recentEvents"
+  },
+  {
+   "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:f06bd945-15e8-47ab-a0a6-1ecd834638dd:keyItems:1",
+   "subjectId": "f06bd945-15e8-47ab-a0a6-1ecd834638dd",
+   "subjectName": "老魏",
+   "value": "冰凿、腕带（显示温度与补给时限）",
+   "effectiveChapter": 2,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 2,
+     "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+     "chapterNumber": 2,
+     "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+    }
+   },
+   "draftId": 2,
+   "seq": 1,
+   "quote": {
+    "start": 798,
+    "end": 853,
+    "text": "“哨兵靠信号灯认人。”老魏打断她，声音平得像在报配给量，“塔亮着，说明它们还活着。你现在动它，它们先杀我们。”"
+   },
+   "aspect": "keyItems"
+  },
+  {
+   "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:f06bd945-15e8-47ab-a0a6-1ecd834638dd:mentalState:1",
+   "subjectId": "f06bd945-15e8-47ab-a0a6-1ecd834638dd",
+   "subjectName": "老魏",
+   "value": "对旧设备保持警惕，认定哨兵还活着。",
+   "effectiveChapter": 2,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 2,
+     "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+     "chapterNumber": 2,
+     "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+    }
+   },
+   "draftId": 2,
+   "seq": 1,
+   "quote": {
+    "start": 798,
+    "end": 853,
+    "text": "“哨兵靠信号灯认人。”老魏打断她，声音平得像在报配给量，“塔亮着，说明它们还活着。你现在动它，它们先杀我们。”"
+   },
+   "aspect": "mentalState"
+  },
+  {
+   "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:f06bd945-15e8-47ab-a0a6-1ecd834638dd:mentalState:2",
+   "subjectId": "f06bd945-15e8-47ab-a0a6-1ecd834638dd",
+   "subjectName": "老魏",
+   "value": "对扫描光高度戒备，判断它们是在搜寻某物。",
+   "effectiveChapter": 3,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 3,
+     "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+     "chapterNumber": 3,
+     "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+    }
+   },
+   "draftId": 3,
+   "seq": 2,
+   "quote": {
+    "start": 1764,
+    "end": 1803,
+    "text": "“它们不是巡逻，”老魏说，声音低得像从胸腔里挤出来的，“它们是在找什么东西。”"
+   },
+   "aspect": "mentalState"
+  },
+  {
+   "eventId": "derived:30274a14-0af7-4d46-9e45-ca25dc4615e1:f06bd945-15e8-47ab-a0a6-1ecd834638dd:recentEvents:1",
+   "subjectId": "f06bd945-15e8-47ab-a0a6-1ecd834638dd",
+   "subjectName": "老魏",
+   "value": "散会后私下警告沈砚第四号方舟并非通讯故障，未答便先走。",
+   "effectiveChapter": 1,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 1,
+     "finalizationId": "30274a14-0af7-4d46-9e45-ca25dc4615e1",
+     "chapterNumber": 1,
+     "contentHash": "939c4e2a6a555e822aaece8db0de49f1d56b50649898706844f67a93f8d71925"
+    }
+   },
+   "draftId": 1,
+   "seq": 1,
+   "quote": {
+    "start": 1075,
+    "end": 1097,
+    "text": "老魏没答，摇了摇头，把冰凿收回腰后，先走了。"
+   },
+   "aspect": "recentEvents"
+  },
+  {
+   "eventId": "derived:07f53128-1f9d-4d4b-8c26-52bb434e73bd:f06bd945-15e8-47ab-a0a6-1ecd834638dd:recentEvents:2",
+   "subjectId": "f06bd945-15e8-47ab-a0a6-1ecd834638dd",
+   "subjectName": "老魏",
+   "value": "阻止阿七触碰旧设备，示警哨兵只认第四号方舟识别码；带队绕行并确认塔上信号灯仍亮。",
+   "effectiveChapter": 2,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 2,
+     "finalizationId": "07f53128-1f9d-4d4b-8c26-52bb434e73bd",
+     "chapterNumber": 2,
+     "contentHash": "3df027256ef94906524d2ac70d9e82c7a588fb3ceaefb1ef82134ce1f310bc37"
+    }
+   },
+   "draftId": 2,
+   "seq": 2,
+   "quote": {
+    "start": 798,
+    "end": 853,
+    "text": "“哨兵靠信号灯认人。”老魏打断她，声音平得像在报配给量，“塔亮着，说明它们还活着。你现在动它，它们先杀我们。”"
+   },
+   "aspect": "recentEvents"
+  },
+  {
+   "eventId": "derived:ce8a0d3d-90d8-499f-aa26-dc702073dfde:f06bd945-15e8-47ab-a0a6-1ecd834638dd:recentEvents:3",
+   "subjectId": "f06bd945-15e8-47ab-a0a6-1ecd834638dd",
+   "subjectName": "老魏",
+   "value": "以第六条为读取旧终端背书；夜间警戒后判断扫描光是在搜寻某物，并报告气温仍在下降。",
+   "effectiveChapter": 3,
+   "provenance": {
+    "kind": "derived",
+    "source": {
+     "draftId": 3,
+     "finalizationId": "ce8a0d3d-90d8-499f-aa26-dc702073dfde",
+     "chapterNumber": 3,
+     "contentHash": "447676ff9b32f500749967f87cb186399c07446a5f7614455fbdb590379b7410"
+    }
+   },
+   "draftId": 3,
+   "seq": 3,
+   "quote": {
+    "start": 1764,
+    "end": 1803,
+    "text": "“它们不是巡逻，”老魏说，声音低得像从胸腔里挤出来的，“它们是在找什么东西。”"
+   },
+   "aspect": "recentEvents"
+  }
+ ],
+ "blueprints": [
+  {
+   "chapterNumber": 1,
+   "title": "九十天的雪",
+   "role": "建置",
+   "purpose": "确认供暖堆真实剩余寿命，并在议政厅接下外勤队长之职、看清全队构成。",
+   "keyEvents": "沈砚在检修口换烧蚀探头，发现三号机组读数比标准低两度，这是燃料棒衰变，并非一次故障；他经过公告屏时看见配给下调，又绕去丙等区确认妹妹门禁灯亮绿。凌晨议会联络员告知燃料循环只剩九十天，备件远在八年前失联的第四号方舟，因此推举沈砚为队长，并以其妹妹作“留任担保”。议政厅里，老魏磨冰凿，阿七嚼能量棒，顾南核对药剂，秦霜带制式电击器入列。陈执的主持温和，却始终避开老魏的眼睛。会后，老魏在走廊通风口低声说：第四号方舟已经不能算方舟了。",
+   "characters": [
+    "沈砚",
+    "老魏",
+    "阿七",
+    "顾南",
+    "秦霜",
+    "陈执"
+   ],
+   "suspenseHook": "回宿舍后，沈砚用阿七教的方法恢复旧档案中一段被强制覆盖的音频，里面传来一个女人的声音：“别派人来。来的人没有一个回去过。”",
+   "userGuidance": "",
+   "startState": "供暖堆三号机组第七次异常震颤，方舟内部配给因出力下降开始缩减。",
+   "endState": "沈砚接下队长之职，明天带队走三百公里冰原；一段警告音频横在他和任务之间。",
+   "mustAvoid": "不得让沈砚或任何队员此时知道第四号方舟已完全覆灭的真相；不得让秦霜的监督身份当场暴露敌意。",
+   "povCharacter": "沈砚",
+   "notes": "# 第1章 要点\n\n## 剧情节点\n- [触发] 沈砚在检修供暖堆三号机组时，拧下烧蚀探头并换上备用件，但控制台读数仍比标准值低两度。他据此判断不是探头问题，而是燃料棒衰变、堆芯老化，燃料循环正在走下坡路，且找不到替换的东西。\n- [触发] 公告屏滚动配给调整：因供暖堆出力下降百分之四，本周所有等级配给相应削减。\n- [触发] 议会联络员到宿舍通知沈砚：供暖堆燃料循环只剩九十天寿命，此消息在方舟内部是绝密；唯一备件在三百公里外冰原上的第四号方舟，八年前失联；议会决定派人去取，推沈砚做队长；其妹留在丙等区，配给按队长家属的规矩来。\n- [转折] 议长陈执主持动员，称第四号方舟失联只是通讯故障，但讲话时视线始终没有落到老魏那边。\n- [转折] 散会后老魏在走廊拐角拉住沈砚，压低声音说第四号方舟不是通讯故障，他八年前回来时那地方已经不能叫方舟了；沈砚追问那叫什么，老魏没答，摇头先走。\n- [转折] 沈砚用阿七之前提过的恢复法子，从第四号方舟旧档案中被强制覆盖的编码里恢复出一段残存音频：一个女人平静地说“别派人来。来的人没有一个回去过。”\n- [结果] 出发前一晚沈砚去看妹妹后回宿舍，点检工具包并多塞了两片加热贴，把包扣上搁在门边。\n\n## 角色动态\n| 角色 | 本章变化/状态 |\n|------|-------------|\n| 沈砚 | 检修工，在方舟里没有分量；发现供暖堆燃料循环老化；被议会推为取备件任务的队长；从老魏处得知第四号方舟并非通讯故障；从旧档案恢复出劝阻派人前往的残存音频；出发前夜已收拾好工具包 |\n| 老魏 | 六十一岁，方舟里唯一去过第四号方舟还回来的人；在议政厅角落磨冰凿；会后私下告知沈砚第四号方舟不是通讯故障，但未说明那地方叫什么 |\n| 阿七 | 十九岁，缆线工学徒；此前在检修间随口提过恢复被覆盖编码的法子 |\n| 顾南 | 在议政厅窗边核对医疗包里的药剂清单 |\n| 秦霜 | 安保主管派来的监督员，腰间别制式电击器；进门后逐一扫视在场人员 |\n| 陈执 | 议长，亲自主持动员；称第四号方舟失联只是通讯故障，讲话时视线未落到老魏那边 |\n| 沈砚的妹妹 | 在丙等区隔离舱侧躺，靠呼吸机给气；配给灯亮绿；配给按队长家属的规矩来 |\n\n## 新增设定\n- 方舟供暖堆的燃料循环有寿命限制；燃料棒衰变、堆芯老化会导致出力下降，进而削减各等级配给。\n- 方舟内部分甲等区、乙等以下、丙等区等配给等级；检修工在方舟里没有分量。\n- 丙等区隔离舱设门禁配给灯，绿灯表示配给到账。\n- 第四号方舟位于三百公里外的冰原上，八年前失联。\n- 方舟外壳观察窗外是零下七十度的夜。\n- 第四号方舟八年前之后的旧档案记录全标为“数据损坏”，其中存在被强制覆盖的编码，可用特定恢复法子恢复出残存音频。\n\n## 伏笔与钩子\n- [埋] 音频中女人说“别派人来。来的人没有一个回去过。”——说话者身份未明。\n- [埋] 老魏说第四号方舟“已经不能叫方舟了”，但拒绝回答那叫什么。\n- [埋] 陈执称失联只是通讯故障，而老魏否认；陈执讲话时视线始终未落到老魏那边。\n- [钩] 九十天期限：九十天后要么把备件带回来，要么丙等区那盏绿灯会跟方舟里所有灯一起，一个接一个灭掉。\n- [钩] 任务尚未出发；沈砚的工具包已搁在门边。",
+   "notesUpdatedAt": "2026-12-17 07:02:39"
+  },
+  {
+   "chapterNumber": 2,
+   "title": "冰面下的断口",
+   "role": "发展",
+   "purpose": "用最短路径抵达第一个补给锚点，同时试探队伍的服从边界与旧时代哨兵的威胁规模。",
+   "keyEvents": "闸门开启用了七分钟，三道气密锁逐次退开，门缝外的风卷进来，温度降到零下七十二度。老魏把阿七拽回门框，告诫他别张嘴；随后判断九十毫升（实际应为分钟级）到下一个锚点，超一分钟就危险。秦霜率先出闸，在检查医疗包时与顾南发生规程上的对峙。老魏在雪里发现一根被冰压扁的黑色缆线，指向第四号方舟，他说八年前他们只查到这儿。前方半埋的铁塔顶端信号灯以心跳般的节奏慢闪；阿七想碰，秦霜以电击器顶腰制止，老魏解释哨兵靠信号灯认人。队伍行出四十分钟，阿七先发现冰丘后雪雾中有动静；老魏以冰凿三击发出信号，得到回应，确认一队六台哨兵、外壳陶瓷、只认第四号方舟识别码。沈砚决定绕行，让阿七分发备用加热贴贴在电池仓混淆热源，全队在冰脊下伏等二十分钟，让蓝色扫描光扫过。随后沈砚查看缆线断面，发现它规整而新，像是被人用刀切开的；顾南估出切割发生不到三个月。",
+   "characters": [
+    "沈砚",
+    "老魏",
+    "阿七",
+    "顾南",
+    "秦霜"
+   ],
+   "suspenseHook": "八年前断掉的缆线，最近三个月被人从冰原这一侧切开；沈砚把这个坐标记进腕带，压住没告诉任何人。",
+   "userGuidance": "",
+   "startState": "队伍完成编队，即将从第七号方舟闸门出发。",
+   "endState": "队尾还留在冰脊这一侧，沈砚手里多了一个没对任何人解释的切口坐标。",
+   "mustAvoid": "不得让哨兵与队伍发生正面交火；不得让老魏此时就说出八年前回程被拦的细节。",
+   "povCharacter": "沈砚",
+   "notes": "# 第2章 要点\n\n## 剧情节点\n- [触发] 闸门开启耗时七分钟，三道气密锁逐道退开；门外为冰面反射的白色环境，老魏亮出腕带读数：零下七十二度，距下一个补给锚点九十分钟。\n- [触发] 秦霜依据外勤规程第七条要求顾南在出闸前交出医疗包登记，顾南拒绝，称“你可以查。查完记得给我背回来”，双方对峙后未完成登记。\n- [触发] 老魏在雪地中抠出一根被冰压扁的缆线，确认其为八年前断线，方向正对第四号方舟；他自述当年只查到此处，再往北没敢走。\n- [触发] 阿七持多用刀欲接触铁塔设备，被秦霜以电击器顶住后腰；老魏说明哨兵靠信号灯认人，塔亮着说明哨兵还活着，动它会导致哨兵先杀人，秦霜收手退到队尾。\n- [转折] 队伍沿缆线北行四十分钟后，阿七发现冰丘后有动静；老魏以冰凿敲击三下，对方回三下，确认是一队六台外壳陶瓷的哨兵，只认第四号方舟识别码，队伍没有该识别码。\n- [转折] 沈砚下令绕行，让阿七拆备用加热贴每人两片贴在电池仓外壳上以打散温度；队伍缩进冰脊背风面趴了二十分钟，蓝色扫描光扫过，一台哨兵在冰面停转后继续东行，队伍未被发现。\n- [结果] 沈砚在队尾翻出缆线断口，发现断面平整、有工具修整痕，顾南刮切口后判断不到三个月；沈砚将切口坐标存入腕带坐标栏。\n- [结果] 沈砚确认切口坐标后带队继续前进，队尾脚印被雪填了一半。\n\n## 角色动态\n| 角色 | 本章变化/状态 |\n|------|-------------|\n| 沈砚 | 带队出闸；对秦霜与顾南的医疗包对峙未介入；下令绕行并安排加热贴分散热源；发现缆线断口异常，将切口坐标存入腕带；确认坐标后继续带队前进。 |\n| 老魏 | 提供温度与补给时限读数；发现八年前断线并说明当年只查到此处；阻止阿七接触设备，说明哨兵靠信号灯认人；以敲击确认哨兵一队六台及识别码条件。 |\n| 秦霜 | 第一个跨出闸门；依规要求顾南交出医疗包登记未果；以电击器制止阿七接触旧设备，被老魏劝阻后收手退到队尾；在哨兵出现时显出不确定。 |\n| 顾南 | 拒绝在出闸前交出医疗包登记；判断缆线切口不到三个月。 |\n| 阿七 | 出闸时因张嘴被老魏拽回；持多用刀欲接触铁塔设备被秦霜制止；最先发现冰丘后动静；绕行时拆开备用加热贴分发。 |\n\n## 新增设定\n- 外勤规程第七条：所有医疗物资出闸前由监督员登记。\n- 闸门外环境为零下七十二度，从出闸到下一个补给锚点限时九十分钟。\n- 哨兵靠信号灯认人，塔亮着说明哨兵还活着。\n- 哨兵靠热源认轮廓；将加热贴贴在电池仓外壳上可打散温度。\n- 哨兵只认第四号方舟识别码；本章队伍没有该识别码。\n- 老魏以冰凿敲击三下与对方回三下的方式确认哨兵存在。\n\n## 伏笔与钩子\n- [埋] 缆线八年前断开，但断口平整、有工具修整痕，顾南判断切口不到三个月；沈砚已存下切口坐标。\n- [埋] 缆线方向正对第四号方舟；老魏当年只查到此处，再往北没敢走。\n- [埋] 雪雾中半埋的铁塔信号灯以很慢的节奏亮灭；老魏称塔亮着说明哨兵还活着。\n- [埋] 陈执说四号方舟只是通讯故障；老魏说那边已经不叫方舟了；中间又出现一个三个月前动过刀的人。\n- [钩] 哨兵一队六台外壳陶瓷、只认第四号方舟识别码，队伍没有识别码，绕行后其扫描光仍在东行。\n- [钩] 医疗包出闸前未完成登记，秦霜与顾南的对峙未解决。",
+   "notesUpdatedAt": "2026-12-17 07:03:14"
+  },
+  {
+   "chapterNumber": 3,
+   "title": "空了的货架",
+   "role": "发展",
+   "purpose": "进入第一个补给锚点取补，查出补给去向，并在夜营中完成对老魏的第一次追问。",
+   "keyEvents": "锚点比预计早到二十分钟，只剩圆形舱顶露在外面，加热环暗红未熄，说明有人维持过这里。货架上该放加热贴和压缩口粮的格子全空，只剩灰尘印痕，霜是后结的；顾南判断翻动发生在三个月前。阿七撬开旧终端读本地日志，秦霜援引规程第二条阻止，老魏援引第六条临机处置权，沈砚说读。日志只有一行有效记录：十三周前一名未登记访客取走全部补给，附注为“回收有效”。阿七翻到八年前的巡检记录，签署栏里有一个名字，顾南认出来后嘴唇动了一下却没出声，退到远墙。夜里沈砚问老魏八年前回程时缆线是断是通，老魏说“好的”，第四号方舟还留了守线的哨兵，可他第二年再往北走就不被允许，是谁不让他走，他没说。后半夜阿七守夜时忽然喊了一声，随后没了声音；沈砚冲出帐篷，西南冰脊上蓝色扫描光以远快于白天的速度亮起，阿七仰面倒在雪里，胸口被射线打穿，顾南摸颈脉后确认人已经死了。",
+   "characters": [
+    "沈砚",
+    "老魏",
+    "阿七",
+    "顾南",
+    "秦霜"
+   ],
+   "suspenseHook": "阿七当场死亡，队伍只剩四人；老魏把腕带按在沈砚手上，零下七十六度还在降，他说：“它们不是巡逻，它们是在找什么东西。”",
+   "userGuidance": "",
+   "startState": "队伍在冰脊这一侧清点行装，准备下探第一个补给锚点。",
+   "endState": "阿七当夜死亡，队伍缩到四人；哨兵搜索模式升级，温度数据压到零下七十六度。",
+   "mustAvoid": "不得让阿七在第三章之后继续活着；不得让沈砚立刻识破哨兵真正的搜索目标；不得在这次夜营直接回收识别码。",
+   "povCharacter": "沈砚",
+   "notes": "# 第3章 要点\n\n## 剧情节点\n- [触发] 队伍抵达第一个锚点补给舱（比预计早二十分钟），发现舱门加热环仍亮着暗红、表面温热，老魏与沈砚判断有人维持过供电，并非余温。\n- [触发] 舱内三排货架全空，灰尘留下方框印痕；口粮格子印痕最深，加热贴一排边缘有拖拽划痕。顾南判断为“三个月”，并称“跟缆线一样”。\n- [转折] 阿七欲读取旧终端本地日志，秦霜以规程第二条（不得读取旧时代数据）阻止；老魏援引规程第六条（补给不足时外勤队长有临机处置权），沈砚下令“读”。\n- [结果] 日志显示：十三周前，编号未登记的访客取走全部补给，附注“回收有效”。阿七另翻出八年前巡检记录，签署栏有一名字（字迹被潮气洇过），顾南看见后嘴唇动而未出声，退到舱壁最远处背抵金属墙、盯自己脚前的雪；沈砚未问，只把字码与日志记入腕带并下令收东西扎营。\n- [结果] 夜营中沈砚问老魏八年前回来时缆线状态，老魏答“好的”“接得死死的”，并称第四号方舟留了守线的哨兵；沈砚再问第二年往这边走，老魏打断称“不让”“再往北一步都不让”，未问出谁不让。\n- [结果] 后半夜阿七守夜时遇袭，仰面倒在帐篷三步外，胸口有焦黑破洞、边缘冒细烟；顾南按颈侧十秒后宣布“死了”。队伍用冰凿和手刨在哨站背风面挖浅坑掩埋，堆到半人高；队伍只剩四人。\n- [结果] 老魏看过沈砚腕带读数后称“零下七十六度。还在降”；西南方冰脊上蓝色扫描光换方向、拉长，老魏判断“它们不是巡逻”“是在找什么东西”。\n\n## 角色动态\n| 角色 | 本章变化/状态 |\n|------|-------------|\n| 沈砚 | 带队下探并划出走向；下令读取旧终端日志，将字码与日志记入腕带；下令收东西扎营；夜营中向老魏追问八年前缆线与北行受阻之事，未再追；阿七死后合上其眼睛；确认腕带读数“零下七十六度。还在降”。 |\n| 老魏 | 最先察觉舱门加热环被续过电；下舱并卡死舱门半开；援引规程第六条支持沈砚处置；夜营中答缆线“好的”“接得死死的”、第四号方舟留了守线哨兵，称再往北“不让”但未问出是谁；阿七死后拔出冰凿横在身前盯西南方；判断扫描光“是在找什么东西”。 |\n| 秦霜 | 核对坐标确认第一个锚点；以规程第二条阻止读取旧时代数据，电击器未出套；沈砚下令“读”后未再阻止。 |\n| 顾南 | 判断货架搬空为“三个月”，并称“跟缆线一样”；看见八年前巡检记录签署栏名字后未出声、退到舱壁最远处；阿七遇袭后跪地按颈侧十秒，宣布“死了”。 |\n| 阿七 | 撬开旧终端后板接线读取本地日志，念出十三周前未登记访客取走全部补给及“回收有效”附注，翻出八年前巡检记录；后半夜守夜时遇袭身亡，已被掩埋。 |\n\n## 新增设定\n- 外勤规程第二条：不得读取旧时代数据。\n- 外勤规程第六条：补给不足时，外勤队长有临机处置权。\n- 旧终端未联网，但存有本地日志。\n- 第四号方舟曾留守线的哨兵；八年前缆线为接好的状态，再往北被阻止。\n\n## 伏笔与钩子\n- [埋] 舱门加热环被续过电、保持温热，说明有人维持供电。\n- [埋] 十三周前编号未登记的访客取走全部补给，附注“回收有效”。\n- [埋] 八年前第四号方舟巡检记录签署栏的名字，顾南认出后有明显反应但未出声。\n- [埋] 老魏称八年前缆线“接得死死的”、第四号方舟留了守线哨兵，且再往北“不让”，但未问出是谁不让。\n- [钩] 阿七被西南方冰脊上的蓝色扫描光所害，扫描光仍在换方向搜索；老魏判断“它们是在找什么东西”。\n- [钩] 温度零下七十六度且仍在下降，队伍只剩四人。",
+   "notesUpdatedAt": "2026-12-17 07:06:40"
+  },
+  {
+   "chapterNumber": 4,
+   "title": "那块铁他揣了八年",
+   "role": "转折：危机处置中暴露队伍内部隐藏物，路线与信任同时改变",
+   "purpose": "在哨兵搜索升级的当夜，把全队带过第一道哨兵线",
+   "keyEvents": "夜雪不停，扫描光越扫越密。沈砚把队伍压在冰脊后，清点全队热源凑不出能骗过扫描的轮廓，摸出阿七死前没关掉的旧终端，后台还在记录：哨兵在做轮廓匹配，低于三十度忽略、高于三十度标记，只有热源里混着第四号方舟识别频段时才会停下。老魏沉默一阵，用指甲抠开冰凿柄端封蜡的凹槽，取出八年前离开四号方舟时安保发的识别码，说扔了前面那道线就过不去，有它哨兵至少停火十秒。秦霜手搭电击器质问，老魏说自己现在就能扔。沈砚定了分组：老魏举着冰凿走正面，自己跟在他侧后，顾南和秦霜绕侧翼盲区。老魏提醒核验时频段会被回传，四号方舟那边若有人就会知道有人来了；顾南第一次主动开口，说那就让它知道。凌晨四点动身，扫描光停在识别码上整整七秒后转向继续巡逻。",
+   "characters": [
+    "沈砚",
+    "老魏",
+    "顾南",
+    "秦霜"
+   ],
+   "suspenseHook": "沈砚回头，看见秦霜站在原地，手按着腰侧的电击器，没有跟上来。",
+   "userGuidance": "",
+   "startState": "阿七当夜死亡，队伍缩到四人，哨兵搜索模式升级，温度压到零下七十六度。",
+   "endState": "队伍越过第一道哨兵线，识别码已被核验并回传；秦霜落在后面没有跟上。",
+   "mustAvoid": "不得让阿七再出场或开口\n不得让秦霜当场夺走识别码",
+   "povCharacter": "沈砚",
+   "notes": "",
+   "notesUpdatedAt": ""
+  },
+  {
+   "chapterNumber": 5,
+   "title": "天线贴着雪面",
+   "role": "发展：监督员身份公开化，方舟方向的动作留下第一条人为痕迹",
+   "purpose": "弄明白秦霜到底向方舟报了什么，并顺着线索判断前方是否有人正在清路",
+   "keyEvents": "秦霜退到冰脊后三米蹲下，把小型通讯终端的天线贴进雪面，在队频里像念清单一样报出外勤队已过第一哨兵线、识别码来源为队员老魏、持有八年未报备。老魏没回头，说自己确实没报备；沈砚攥紧冰凿，没有制止。翻过第二道冰脊，顾南在队尾拦住秦霜把话挑明：全队只有这一块识别码，收走它，队伍死在线外，方舟也活不过这九十天，秦霜的手从电击器上放开却没离开腰侧。上午十点到第二处锚点，货架空到底，霜比上一处更厚；沈砚撬开本地终端，日志同样写着十四周前未登记访客取走全部补给、附注回收有效。他趴在货架底层摸出一根被遗漏的细缆线，铜芯外露、断面崭新；老魏捏着断口转了半圈，判定是四号方舟那头往这边拉线做过剥皮拧接的维修，不是破坏。午后改走缆线沿线，沈砚把三个月前切缆、十三周前洗锚、八年前留哨兵排成一条线，问老魏四号方舟还剩多少人，老魏没答，只把冰凿握紧。傍晚雪面浮出五双人脚印，从四号方舟方向来，鞋底是方舟近年配发的制式外勤靴。",
+   "characters": [
+    "沈砚",
+    "老魏",
+    "顾南",
+    "秦霜"
+   ],
+   "suspenseHook": "脚印一路指向方舟方向，而秦霜的终端还在按固定间隔往方舟发回坐标。",
+   "userGuidance": "",
+   "startState": "队伍越过哨兵线，秦霜落在队尾未跟上，识别码已暴露给第四号方舟。",
+   "endState": "确认有人在从四号方舟一侧逐段修路、洗空锚点；雪面出现五人制式靴印，秦霜的汇报仍在继续。",
+   "mustAvoid": "不得让阿七出场、回忆式对话或留在终端里说话\n不得让秦霜立刻倒向沈砚",
+   "povCharacter": "沈砚",
+   "notes": "",
+   "notesUpdatedAt": ""
+  },
+  {
+   "chapterNumber": 6,
+   "title": "折返的四双靴印",
+   "role": "发展兼揭示：把八年前的封存令与三个月前的回收动作接成一条线",
+   "purpose": "查清脚印折返处藏着什么，并给议会隐瞒一事找到第一件实证",
+   "keyEvents": "第三天黄昏脚印拐进冰裂谷，塌落的冰板旁只剩一双继续往前，另四双折返方舟。沈砚贴着雪面测出冰板下有比外界高十度的余温，有人停留过两天且刚走不久；他撬开冰板，下面是一间旧时代通信中继站，机柜贴着四号方舟编号标签，被刀刮花又被手指抹过，备用电池仍在放电。沈砚接电调出最后一条未发送记录：十三周前未登记访客在此接通缆线，报文只有两个字——回收，收件前缀经残存缓存还原，指向第七号方舟议会内部信道。秦霜没碰电击器，问老魏八年前这里谁守，老魏说四号方舟的人，四个一班；秦霜承认八年前在四号方舟实习时见过这四人，其中一个正是顾南的丈夫。顾南从机柜底下抽出一只磨旧的工作手套，食指内侧三道白线是她自己缝的针脚，按在胸口说他还往这边走。沈砚下令就地过夜，秦霜以监督员权限要求连夜追脚印，沈砚当面拆下电池接进加热服，说谁出门谁没有加热，秦霜退一步开始写第二份汇报。后半夜沈砚从被覆盖的文件里翻出议会封存令，签发人陈执，对第四号方舟物理隔绝、外勤回程必经核验，日期正是老魏回来前一周；老魏坦白八年前自己被扣在闸门外填了三天表，进来后再没被允许往北。",
+   "characters": [
+    "沈砚",
+    "老魏",
+    "顾南",
+    "秦霜"
+   ],
+   "suspenseHook": "天没亮队伍重新出发，沈砚决定放弃议会规定的路线，沿缆线走；秦霜把通讯终端收进内袋，这一次没有开天线。",
+   "userGuidance": "",
+   "startState": "五双靴印被追踪到冰裂谷，队伍进入废弃中继站。",
+   "endState": "拿到回收报文与封存令两份实证；秦霜未开天线随队改走缆线，方向与议会的安排相反。",
+   "mustAvoid": "不得让阿七复活或承担技术操作\n不得把封存令原件提前写成已在队中",
+   "povCharacter": "沈砚",
+   "notes": "",
+   "notesUpdatedAt": ""
+  },
+  {
+   "chapterNumber": 7,
+   "title": "把年轻人带回去",
+   "role": "高潮：老魏死在地表，老魏遗留的一切成为后续行动的凭据",
+   "purpose": "在哨兵搜索升级与风暴中保住队伍，并带着老魏交出的东西继续北上",
+   "keyEvents": "沿缆线走的第二天傍晚风暴压低能见度，老魏伏在冰脊后判断电磁嗡鸣来自至少八台交错扫测的哨兵，识别频段被回传之后那边的搜索参数被调高了。翻过一道冰坎时顾南脚下的雪壳塌开，一条暗裂缝咬住她半个身子；老魏把冰凿横插进缝里卡住冰壁，拽住她的兜帽往回拖，拖到一半冰沿连同凿子一起崩掉，他用肩膀把她顶上去，自己坠下去，右臂被断冰卡在缝里。沈砚与秦霜拉缆绳，顾南趴在冰口给那条手臂加压；人拉上来时从肘往下已经发紫发白，顾南查了三十秒，说暴露太久，保不住了。风暴重起，老魏不让队伍送他回去，说这条胳膊拖人；他把冰凿柄上的识别码抠下来塞进沈砚掌心，说八年前他最后一个离开四号方舟，码是发给他回来报信的，议会没给他报信的机会；再摸出防水袋裹的八年前泊位分配表，红笔圈着四号方舟还活着的岗位编号，包括顾南丈夫的名字，说别让他们白等；加热电池塞给顾南，自己只留一件外套。沈砚带走识别码与那张表，把老魏留在裂谷背风处；秦霜拆下电击器的电池放到他手边。走出不到三百米，频道里传来最后一句：把年轻人带回去。回头时冰脊已被风抹平。天黑后前方冰原上出现一盏人提的灯。",
+   "characters": [
+    "沈砚",
+    "老魏",
+    "顾南",
+    "秦霜"
+   ],
+   "suspenseHook": "顾南第一个停步，盯着那团比哨兵扫描光小得多的灯光，手指抓住医疗包的带子。",
+   "userGuidance": "",
+   "startState": "队伍在风暴与八台哨兵交错扫测下沿缆线推进。",
+   "endState": "老魏冻死在冰裂谷，队伍剩三人，手里有识别码、泊位分配表和两名离世队友留下的空位；前方出现人提的灯光。",
+   "mustAvoid": "不得让老魏临死留下关于议会的新情报\n不得写队伍在裂谷反复停留拖延时间",
+   "povCharacter": "沈砚",
+   "notes": "",
+   "notesUpdatedAt": ""
+  },
+  {
+   "chapterNumber": 8,
+   "title": "灯摇一下才亮",
+   "role": "转折：四号方舟的真相与另一支队伍的死线同时压上来",
+   "purpose": "弄清提灯人的来历与四号方舟的现状，决定继续北上还是按令回程",
+   "keyEvents": "提灯人摇一下灯亮十几秒，看见队伍既不跑也不举武器，只把灯举高行求见礼。他掀开结霜面罩，嘴角一道旧疤，先看沈砚胸前的识别码，再看顾南医疗包侧袋露出的手套，说那人让他来接她。他交代实情：四号方舟没死，还剩十一个人，供暖堆和他们一样撑了八年；议会八年前签封存令把他们改成失联，每年派人取东西不接人，取走的全算回收；沈砚要找的备件本来就在四号方舟库房；救他们要额外烧掉两成配给，账是议会算的。顾南问那人为什么留下，提灯人说他手里有封存令原始抄件和签发流转记录，要么带原件上去当众拆，要么谁都别上去，他自己算过还能撑三个月。秦霜上前说这人身上有议会编号，归她处置；沈砚挡在前面，说他是四号方舟的人，不是第七号方舟的财产，秦霜回他一句那你就是知情不报。沈砚拆开手摇灯座，从里面抖出一小卷蜡封纸，正是封存令抄件，签发人陈执，附注写着外勤回程一律不得放行、必要时中止；提灯人说原件还在方舟里，这是丈夫让他带出来的副本。沈砚决定继续北上进四号方舟，秦霜说这是违令，沈砚答你按规程报，我按人命走。走出几十步回头，秦霜已拔出电击器却没打开终端，跟上来走在队尾，距离远出十米。",
+   "characters": [
+    "沈砚",
+    "顾南",
+    "秦霜",
+    "提灯人"
+   ],
+   "suspenseHook": "夜里扎营，提灯人低声说出最后一件事：议会还有第二支队伍从东面走，比他们早出发四天，任务是进四号方舟销毁通信核心、把失联坐实成全灭，他们最多还有两天。",
+   "userGuidance": "",
+   "startState": "老魏死在冰裂谷，三人队伍在夜里看见一盏人提的灯。",
+   "endState": "确认四号方舟还有十一人、备件就在其库房；拿到封存令抄件；秦霜归队但未上报；东面第二支队的两天期限压上。",
+   "mustAvoid": "不得点出四号方舟留下那人的姓名\n不得让秦霜在本章公开站到沈砚一边",
+   "povCharacter": "沈砚",
+   "notes": "",
+   "notesUpdatedAt": ""
+  }
+ ]
+}

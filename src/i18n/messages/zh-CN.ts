@@ -203,6 +203,7 @@ export const zhCN = {
   'error.laterBlueprintCheckPostprocessPending': '这一章的定稿后处理还没做完，做完再检查。',
   'error.laterBlueprintCheckFinalizationChanged': '蓝图没有改动。这一章的定稿又换过，这次检查不再适用。',
   'error.blueprintCheckTimelineNotInForce': '待检查的章还没有适用的人物时间线，暂时没法对照。',
+  'error.stateCheckNothingNew': '后面几章蓝图提到的人物状态都对过了，这次不用再查。',
   'error.generationSourceChanged': '没有保存，期间设定、蓝图或前文改过。请重新生成。',
   'error.generationAgentSourceChanged': '没有保存，蓝图或设定改过了。要用的内容请先复制。',
   'error.generationRecoveryUnauthorized': '不能继续，没有写进作品。蓝图或设定等改过，内容请先复制。',
