@@ -1603,7 +1603,7 @@ describe('按审稿意见修稿实时视图不展示原始 JSON 补丁（#1351�
       generationActivity: { operation: 'refine-from-review', phase: 'completed' },
       result: '未改动正文（审稿意见均已跳过）\n- #1 设定：原文已符合设定',
     })
-    useWorkflowStore.setState({ activeRuns: [], history: [finished] })
+    await act(async () => useWorkflowStore.setState({ activeRuns: [], history: [finished] }))
     await render({ kind: 'run', tab: 'active' })
     await act(async () => host!.querySelector<HTMLButtonElement>('.run-step-row')?.click())
     expect(host!.querySelector('.run-output')?.textContent).toContain('未改动正文（审稿意见均已跳过）')

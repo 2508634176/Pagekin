@@ -9,11 +9,18 @@ import { STAGE_SAMPLE } from './stage-sample.mjs'
 
 const toasts = page => page.locator('#ai-novel-ink-toasts')
 const flow = page => page.getByRole('navigation', { name: 'Writing flow' })
-const REVISED = [
+const REVISED_PARAS = [
   '守塔人的屋子在灯塔背风的一侧，窗玻璃上积着三十年的盐。他给林岚倒了一杯很淡的茶，自己却只是捧着杯子，盯着炉火出神。',
   '「你父亲也问过钟的事，」他顿了顿，「问得比你还急。」说完这句话，他就再也没有开口。',
   '炉火噼啪一声，林岚注意到墙上挂着一张褪色的航海图，图上的北堤被人用红笔圈了三次。',
-].join('\n\n')
+]
+const REVISED_PATCH = JSON.stringify({
+  edits: [
+    { p: 1, op: 'replace', text: REVISED_PARAS[0], for: [1] },
+    { p: 2, op: 'replace', text: REVISED_PARAS[1], linked: true },
+    { p: 2, op: 'insert_after', text: REVISED_PARAS[2], linked: true },
+  ],
+})
 const RAW_PARSER = /Unexpected end of JSON|SyntaxError|JSON\.parse/u
 
 async function switchToEnglish(context) {
@@ -26,7 +33,7 @@ async function switchToEnglish(context) {
 export const PRH1_SCENARIOS = {
   'prh1-merge-failure-en': { model: true, setup: seedStageSample, run: async context => {
     const { app, page, fake, shoot } = context
-    fake.replyReview(prompt => prompt.includes('【已确认纳入本次修稿的审稿项】') ? REVISED : null)
+    fake.replyRevision(() => REVISED_PATCH)
     await chapterView.open(page, 4)
     const running = stage.root(page).locator('.stage-capsule:not([data-tone="ok"], [data-kind="gap"])')
     await chapterView.review(page)

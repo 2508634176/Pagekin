@@ -495,11 +495,34 @@
   font-size: var(--fs-13);
   font-weight: 500;
   color: var(--ink);
+  cursor: pointer;
+  list-style: none;
+}
+
+.stage-ch-merge-skipped > summary::-webkit-details-marker {
+  display: none;
+}
+
+.stage-ch-merge-skipped[open] > summary {
+  margin-bottom: var(--s-2);
+}
+
+.stage-ch-merge-skipped-title {
+  flex: 1;
+  min-width: 0;
 }
 
 .stage-ch-merge-skipped > summary svg {
   flex: none;
   color: var(--ink-2);
+}
+
+.stage-ch-merge-skipped-chevron {
+  transition: transform var(--t-fast) var(--ease);
+}
+
+.stage-ch-merge-skipped[open] .stage-ch-merge-skipped-chevron {
+  transform: rotate(90deg);
 }
 
 .stage-ch-merge-skipped-list {

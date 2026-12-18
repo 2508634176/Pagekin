@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Check, Info } from 'lucide-react'
+import { Check, ChevronRight, Info } from 'lucide-react'
 import { pluralEn } from '../../../shared/plural-en'
 import { useLocaleStore } from '../../../stores/locale-store'
 import { useMergeSegments, type HunkPick } from '../../editor/merge-segments'
@@ -58,14 +58,17 @@ export default function MergeView({ data, versionLabel, recheck, onComplete, onL
       </div>
       {data.staleReason && <Notice tone="warn" title={text('这份修稿不能合并', 'This revision cannot be merged', 'この改稿はマージできません。')}>{data.staleReason}</Notice>}
       {data.skippedNotes && data.skippedNotes.length > 0 && (
-        <details className="stage-ch-passed stage-ch-merge-skipped" open={data.skippedNotes.length <= 2}>
+        <details className="stage-ch-merge-skipped" open={data.skippedNotes.length <= 2}>
           <summary>
             <Info size={13} aria-hidden />
-            {text(
-              `有 ${data.skippedNotes.length} 条意见这次没改`,
-              `${data.skippedNotes.length} ${pluralEn(data.skippedNotes.length, 'note')} not revised`,
-              `今回修正しなかった指摘 ${data.skippedNotes.length} 件`,
-            )}
+            <span className="stage-ch-merge-skipped-title">
+              {text(
+                `有 ${data.skippedNotes.length} 条意见这次没改`,
+                `${data.skippedNotes.length} ${pluralEn(data.skippedNotes.length, 'note')} not revised`,
+                `今回修正しなかった指摘 ${data.skippedNotes.length} 件`,
+              )}
+            </span>
+            <ChevronRight className="stage-ch-merge-skipped-chevron" size={13} aria-hidden />
           </summary>
           <ul className="stage-ch-merge-skipped-list">
             {data.skippedNotes.map(item => (

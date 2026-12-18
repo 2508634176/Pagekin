@@ -821,7 +821,13 @@ const mergeHint = page => chapterView.merge(page).locator('.stage-ch-hint')
 const mergePickScenario = away => ({ model: true, setup: seed(), run: async context => {
   const { page, fake, invoke, projectPath, shoot } = context
   const flat = text => text.replace(/\s+/g, '')
-  fake.replyReview(prompt => prompt.includes('【已确认纳入本次修稿的审稿项】') ? [MERGE_PICK.p1r, MERGE_PICK.p2r, MERGE_PICK.p3r].join('\n\n') : null)
+  fake.replyRevision(() => JSON.stringify({
+    edits: [
+      { p: 1, op: 'replace', text: MERGE_PICK.p1r, for: [1] },
+      { p: 2, op: 'replace', text: MERGE_PICK.p2r, linked: true },
+      { p: 2, op: 'insert_after', text: MERGE_PICK.p3r, linked: true },
+    ],
+  }))
   await chapterView.open(page, 4)
   const reviewing = await runsStarted(page)
   await chapterView.review(page)
