@@ -60,7 +60,7 @@ const RE_CN_CHAPTER_PREFIX = /^第[一二三四五六七八九十百千零\d]+�
 
 const RE_EN_CHAPTER_HEADING = /^Chapter\s+\d+(?!\d)(?!\s*[,;])/i
 
-const RE_CN_HEADING_TAIL = /^(?:$|。+$|[\s：:·—–、.．_-])/
+const RE_CN_HEADING_TAIL = /^(?:$|。+$|[\s：:·—–、.．_\p{Ps}-])/u
 
 const RE_CN_PROSE_TAIL = /^[，；。]|。[\p{Pe}\p{Pf}"']*$/u
 
