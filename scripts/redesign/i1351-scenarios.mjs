@@ -115,6 +115,13 @@ export const I1351_SCENARIOS = {
   'i1351-followup': { model: true, setup: seed, run: async ({ page, fake, shoot }) => {
     const asked = []
     fake.replyReview(prompt => prompt.includes('goalReviews') && !prompt.includes('【已确认纳入本次修稿的审稿项】') ? reportFor(prompt, [goalReviews[0], goalReviews[1], STAYS_UNMET]) : null)
+    fake.replyRevision(() => JSON.stringify({
+      edits: [
+        { p: 1, op: 'replace', text: '雾钟又早响了一刻。林岚停下笔，问守塔人：“你昨夜上过灯室吗？”', for: [1] },
+        { p: 2, op: 'replace', text: '守塔人低声摇头：“没有。钥匙一直在你父亲那里。”', linked: true },
+        { p: 3, op: 'replace', text: '她轻手推开灯室的门，钟绳末端系着一张泛黄纸条，上面写着：别在涨潮时敲钟。林岚决定当夜留下。', linked: true },
+      ],
+    }))
     fake.replyFollowUp((_prompt, { notes: previous }) => { asked.push(...previous.map(note => note['类别'])); return null })
     await chapterView.open(page, 3)
     await chapterView.review(page)
@@ -131,5 +138,84 @@ export const I1351_SCENARIOS = {
     await shoot('i1351-followed-up')
     assert.deepEqual(measured, { hint: '没有未解决的严重问题，可以定稿', asked: ['节奏', '本章目标', '本章目标', '本章目标'], summary: '上次勾选 1 条：已改好 1，没改好 0，说不准 0', folded: 0 }, JSON.stringify(measured))
     return measured
+  } },
+
+  'i1351-parafix-merge': { model: true, setup: seed, run: async ({ page, fake, shoot }) => {
+    const parafixItems = [
+      { category: '节奏', severity: 'warning', description: '开头一句可以补足动作细节，直接落到林岚问话。', quote: '雾钟又早响了一刻。' },
+      { category: '设定', severity: 'warning', description: '确认守塔人钥匙交接与前文是否一致。', quote: '守塔人摇头：“没有。钥匙一直在你父亲那里。”' },
+      { category: '连续性', severity: 'warning', description: '核对纸条上的涨潮时间是否与潮位表冲突。', quote: '别在涨潮时敲钟。' },
+    ]
+    fake.replyReview(prompt => {
+      if (!prompt.includes('goalReviews') || prompt.includes('【已确认纳入本次修稿的审稿项】')) return null
+      const ids = [...new Set(prompt.match(/ch3:keyEvents:\d+/gu) ?? [])]
+      return JSON.stringify({
+        summary: '有三处待核对意见。',
+        items: parafixItems,
+        goalReviews: ids.map((id, index) => ({ id, ...goalReviews[index] })),
+      })
+    })
+    fake.replyRevision(() => JSON.stringify({
+      edits: [{ p: 1, op: 'replace', text: '雾钟又早响了一刻。林岚停下手中铅笔，抬头问守塔人：“你昨夜上过灯室吗？”', for: [1] }],
+      skipped: [
+        { id: 2, reason: '核对前文设定，钥匙确实一直由林岚父亲保管，无需改动。' },
+        { id: 3, reason: '前文潮位表未限定涨潮敲钟禁令，纸条内容无矛盾。' },
+      ],
+    }))
+    await chapterView.open(page, 3)
+    await chapterView.review(page)
+    await idle(page)
+    const sheet = chapterView.reviewSheet(page)
+    for (const box of await sheet.getByRole('checkbox').all()) await box.setChecked(true)
+    await chapterView.reviseButton(page).click()
+    const merge = chapterView.merge(page)
+    await merge.waitFor({ state: 'visible', timeout: 60_000 })
+    await idle(page)
+    const skipped = merge.locator('.stage-ch-merge-skipped')
+    await skipped.waitFor({ state: 'visible', timeout: 15_000 })
+    const summaryText = await skipped.locator('summary').innerText()
+    const isOpen = await skipped.evaluate(el => el.hasAttribute('open'))
+    const bodyText = await skipped.innerText()
+    assert.equal(isOpen, true, '1-2 条未改动意见默认展开')
+    assert.match(summaryText, /有 2 条意见这次没改/u)
+    assert.match(bodyText, /核对前文设定，钥匙确实一直由林岚父亲保管/u)
+    await shoot('i1351-parafix-merge')
+    return { summaryText, isOpen }
+  } },
+
+  'i1351-parafix-narrow': { model: true, setup: seed, run: async ({ page, fake, shoot }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    const parafixItems = [
+      { category: '节奏', severity: 'warning', description: '开头一句可以补足动作细节，直接落到林岚问话。', quote: '雾钟又早响了一刻。' },
+      { category: '设定', severity: 'warning', description: '确认守塔人钥匙交接与前文是否一致。', quote: '守塔人摇头：“没有。钥匙一直在你父亲那里。”' },
+    ]
+    fake.replyReview(prompt => {
+      if (!prompt.includes('goalReviews') || prompt.includes('【已确认纳入本次修稿的审稿项】')) return null
+      const ids = [...new Set(prompt.match(/ch3:keyEvents:\d+/gu) ?? [])]
+      return JSON.stringify({
+        summary: '有两处待核对意见。',
+        items: parafixItems,
+        goalReviews: ids.map((id, index) => ({ id, ...goalReviews[index] })),
+      })
+    })
+    fake.replyRevision(() => JSON.stringify({
+      edits: [{ p: 1, op: 'replace', text: '雾钟又早响了一刻。林岚停下手中铅笔，抬头问守塔人：“你昨夜上过灯室吗？”', for: [1] }],
+      skipped: [{ id: 2, reason: '核对前文设定，钥匙确实一直由林岚父亲保管，无需改动。' }],
+    }))
+    await chapterView.open(page, 3)
+    await chapterView.review(page)
+    await idle(page)
+    const sheet = chapterView.reviewSheet(page)
+    for (const box of await sheet.getByRole('checkbox').all()) await box.setChecked(true)
+    await chapterView.reviseButton(page).click()
+    const merge = chapterView.merge(page)
+    await merge.waitFor({ state: 'visible', timeout: 60_000 })
+    await idle(page)
+    const skipped = merge.locator('.stage-ch-merge-skipped')
+    await skipped.waitFor({ state: 'visible', timeout: 15_000 })
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth)
+    assert.equal(overflow, false, '窄屏 1280px 下合并页与未改动说明无横向溢出')
+    await shoot('i1351-parafix-narrow')
+    return { overflow }
   } },
 }

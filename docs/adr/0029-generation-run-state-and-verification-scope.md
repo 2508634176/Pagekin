@@ -158,6 +158,11 @@ C07 要求开库顺序由单一 schema lane 掌握：未知的较高版本只读
 
 - `splitThinking`：步骤输出里最后一段 `<think>` 是思考过程，`</think>` 之后才是正文；思考还没结束时没有正文。 有的命令把数组或对象当结果返回，统一转成文字。
 
+### `src/components/run/run-recovery.ts` 与 `MergeView`（#1351 按段修稿）
+
+- `ReviewText`：对 `outputContract === 'structured-data'` 的 `refine-from-review` 候选，`display` 渲染可读补丁摘要或全部未改理由，`text`（复制按钮）在补丁可解析时给出装配后的完整正文，解析失败时退回原输出并提示；`all-skipped` 运行在命令正常展示并记入 `binding_json.$revisionNoopAcknowledged` 后不再列入 `listRecovery`，展示前崩溃则保留在恢复卡供查阅并可点「不再恢复」收起。
+- `MergeView`：通过 `db:revision-get-full` 按 `review_cycles.revision_id` O(1) 读出 `skippedNotes`（不扫全表），仅在存在未改意见时展示纸墨折叠块 `.stage-ch-merge-skipped`（1–2 条默认展开，3 条及以上默认折叠）。
+
 ### `src/components/run/run-recovery.ts`
 
 - `RecoveryEntry`：运行中断后可以接着做的事。运行侧页从这里取标题、提示、可复制的文字与动作是否可用， 自己只负责排版；数据由 use-run-recovery 读取，动作也由它执行。

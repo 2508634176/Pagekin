@@ -825,6 +825,13 @@ export class GenerationRunRepository {
     recordEditorInlineDelivery(runId: string): void {
         this.db().prepare(`UPDATE generation_runs SET binding_json=json_remove(binding_json,'$."$editorInlineAwaitingDelivery"') WHERE run_id=?`).run(runId);
     }
+    revisionNoopAcknowledged(runId: string): boolean {
+        return this.bindingAt(runId, '$."$revisionNoopAcknowledged"')?.type != null;
+    }
+    recordRevisionNoopAcknowledged(runId: string): void {
+        if (this.portableFrozenRoot(this.get(runId).rootActionId)) fail('GENERATION_PLANNING_HISTORY_READ_ONLY');
+        this.db().prepare(`UPDATE generation_runs SET binding_json=json_set(binding_json,'$."$revisionNoopAcknowledged"','acknowledged') WHERE run_id=?`).run(runId);
+    }
     plotOutlineCommitted(runId: string): boolean {
         return this.bindingAt(runId, '$."$plotOutlineCommitted"')?.type != null;
     }
@@ -1081,4 +1088,39 @@ export class GenerationRunRepository {
         if (runId) this.assertPlotOutlineWritable(runId);
         this.db().prepare("UPDATE generation_artifacts SET status='discarded' WHERE artifact_id=?").run(artifactId);
     }
+}
+
+export function readPatchRevisionProofSource(
+    db: Database.Database,
+    rootActionId: string,
+    revisionId: number,
+): { sourceManifest: unknown; rawOutput: string } | undefined {
+    const attempts = db.prepare('SELECT attempt_id, run_id, usage_receipt_json FROM generation_attempts WHERE root_action_id = ? ORDER BY rowid')
+        .all(rootActionId) as Array<{ attempt_id: string; run_id: string; usage_receipt_json: string | null }>;
+    for (const row of attempts) {
+        if (!row.usage_receipt_json) continue;
+        let usage: { reviewRevisionEffect?: { kind?: unknown; id?: unknown; patchVersion?: unknown; artifact?: { artifactId?: unknown } } };
+        try {
+            usage = JSON.parse(row.usage_receipt_json) as typeof usage;
+        } catch {
+            continue;
+        }
+        const effect = usage.reviewRevisionEffect;
+        if (!effect || effect.kind !== 'revision' || effect.id !== revisionId || effect.patchVersion !== 1) continue;
+        const artifactId = effect.artifact?.artifactId;
+        if (typeof artifactId !== 'string' || !artifactId) return undefined;
+        const bindingRaw = db.prepare('SELECT binding_json FROM generation_runs WHERE run_id = ?').pluck().get(row.run_id) as string | undefined;
+        const artifactRaw = db.prepare("SELECT artifact_json FROM generation_artifacts WHERE artifact_id = ? AND attempt_id = ? AND run_id = ? AND status <> 'discarded'")
+            .pluck().get(artifactId, row.attempt_id, row.run_id) as string | undefined;
+        if (!bindingRaw || !artifactRaw) return undefined;
+        try {
+            const binding = JSON.parse(bindingRaw) as { sourceManifest?: unknown };
+            const artifact = JSON.parse(artifactRaw) as { text?: unknown };
+            if (typeof artifact.text !== 'string') return undefined;
+            return { sourceManifest: binding.sourceManifest, rawOutput: artifact.text };
+        } catch {
+            return undefined;
+        }
+    }
+    return undefined;
 }

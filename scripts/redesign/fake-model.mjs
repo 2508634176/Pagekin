@@ -13,7 +13,6 @@ export const FIXTURE_ENDPOINT_MODELS = Object.freeze(['gpt-5.5-mini', 'gpt-4.1',
 export const FIXTURE_ENDPOINT_CONTEXT_WINDOW = Object.freeze(['gateway/novel-writer-pro', 128_000])
 
 export const FIXTURE_PROSE = '林岚沿着旧港的石阶往下走，潮水刚退，青石上还留着一层薄薄的盐霜。她把父亲留下的地图摊在膝头，对照远处灯塔的位置，一格一格数过去。守塔人站在塔下朝她招手，说昨夜的钟声比往常早了一刻。'
-const FIXTURE_REVISED = `${FIXTURE_PROSE}林岚把这句话记进日志，又核对了一遍潮位表。`
 const REVIEW = JSON.stringify({ summary: '时间线需要核对。', items: [
   { category: '连续性', severity: 'warning', description: '核对钟声提前一刻与潮位的关系。', quote: '昨夜的钟声比往常早了一刻' },
 ], goalReviews: [] })
@@ -117,7 +116,28 @@ function followUpReply(prompt, followUp) {
     items: [], summary: '已核对。' }) }
 }
 
-function responseFor(prompt, { extraction, plotTree, review, followUp, characterState, importInference, directoryBlueprints }) {
+function revisionPatchReply(prompt, revision) {
+  if (!prompt.includes('【已确认纳入本次修稿的审稿项】') && !prompt.includes('[Confirmed review items included in this revision]')) return null
+  if (typeof revision === 'function') {
+    const custom = revision(prompt)
+    if (custom !== null && custom !== undefined && typeof custom !== 'string') throw new Error('replyRevision 的函数只能返回文本或空值')
+    if (custom) return { kind: 'revision', content: custom }
+  }
+  const firstParagraphMatch = /^\[1\]\s+(.+)$/mu.exec(prompt)
+  const firstParagraph = firstParagraphMatch ? firstParagraphMatch[1].trim() : FIXTURE_PROSE
+  const hasNumberedNote = /(?:^|\n)1\.\s/u.test(
+    (prompt.split('【已确认纳入本次修稿的审稿项】')[1] ?? prompt.split('[Confirmed review items included in this revision]')[1] ?? '').split('【待修稿内容】')[0] ?? '',
+  )
+  const edit = {
+    p: 1,
+    op: 'replace',
+    text: `${firstParagraph}林岚把这句话记进日志，又核对了一遍潮位表。`,
+    ...(hasNumberedNote ? { for: [1] } : {}),
+  }
+  return { kind: 'revision', content: JSON.stringify({ edits: [edit] }) }
+}
+
+function responseFor(prompt, { extraction, plotTree, review, revision, followUp, characterState, importInference, directoryBlueprints }) {
   const followed = followUpReply(prompt, followUp)
   if (followed) return followed
   const imported = importInference ? importReply(prompt) : null
@@ -136,7 +156,8 @@ function responseFor(prompt, { extraction, plotTree, review, followUp, character
   }
   const outline = prompt.match(/本次只写第 (\d+) 章/)
   if (outline) return { kind: 'outline-chapter', content: outlineChapter(Number(outline[1])) }
-  if (prompt.includes('【已确认纳入本次修稿的审稿项】')) return { kind: 'revision', content: FIXTURE_REVISED }
+  const patched = revisionPatchReply(prompt, revision)
+  if (patched) return patched
   if (prompt.includes('goalReviews')) return { kind: 'review', content: typeof review === 'string' ? review : REVIEW }
   if (prompt.includes('{"updates"')) return { kind: 'character-state', content: characterState?.(prompt) ?? '{"updates":[]}' }
   if (extraction && prompt.includes('【资料 ')) return { kind: 'character-extraction', content: characterExtraction(prompt, extraction) }
@@ -166,6 +187,7 @@ export async function startFakeModel(diagnostics) {
   let plotTree = false
   let failedProse = false
   let review = null
+  let revision = null
   let followUp = null
   let cutAtLength = null
   let characterState = null
@@ -197,6 +219,7 @@ export async function startFakeModel(diagnostics) {
   const replyPlotTree = () => { plotTree = true }
   const failProse = (failed = true) => { failedProse = failed }
   const replyReview = content => { review = content }
+  const replyRevision = build => { revision = build }
   const replyFollowUp = build => { followUp = build }
   const stopAtLength = predicate => { cutAtLength = predicate }
   const replyCharacterState = build => { characterState = build }
@@ -230,7 +253,7 @@ export async function startFakeModel(diagnostics) {
       const body = JSON.parse(Buffer.concat(await Array.fromAsync(request)).toString('utf8'))
       await pass()
       const prompt = [body.system ?? '', ...(body.messages ?? []).map(message => message.content)].join('\n')
-      const { kind, content } = responseFor(prompt, { extraction, plotTree, review, followUp, characterState, importInference, directoryBlueprints })
+      const { kind, content } = responseFor(prompt, { extraction, plotTree, review, revision, followUp, characterState, importInference, directoryBlueprints })
       chats.push({ kind, model: body.model, messages: body.messages, protocol: 'anthropic',
         anthropicVersion: request.headers['anthropic-version'] ?? null, system: body.system ?? null, maxTokens: body.max_tokens, stream: body.stream === true })
       record(kind, `anthropic ${prompt.slice(0, 100).replace(/\s+/g, ' ')}`)
@@ -275,7 +298,7 @@ export async function startFakeModel(diagnostics) {
     if (request.url === '/v1/responses') {
       await pass()
       const prompt = [body.instructions ?? '', ...(body.input ?? []).map(message => message.content)].join('\n')
-      const { kind, content } = responseFor(prompt, { extraction, plotTree, review, followUp, characterState, importInference, directoryBlueprints })
+      const { kind, content } = responseFor(prompt, { extraction, plotTree, review, revision, followUp, characterState, importInference, directoryBlueprints })
       chats.push({ kind, model: body.model, messages: body.input, protocol: 'openai-responses', instructions: body.instructions ?? null,
         store: body.store, maxTokens: body.max_output_tokens, stream: body.stream === true })
       record(kind, `responses ${prompt.slice(0, 100).replace(/\s+/g, ' ')}`)
@@ -303,7 +326,7 @@ export async function startFakeModel(diagnostics) {
       return
     }
     const prompt = (body.messages ?? []).map(message => typeof message.content === 'string' ? message.content : JSON.stringify(message.content)).join('\n')
-    const reply = responseFor(prompt, { extraction, plotTree, review, followUp, characterState, importInference, directoryBlueprints })
+    const reply = responseFor(prompt, { extraction, plotTree, review, revision, followUp, characterState, importInference, directoryBlueprints })
     const { kind } = reply
     const content = kind === 'character-state' && brokenCharacterState ? '角色状态暂时无法整理。' : reply.content
     chats.push({ kind, model: body.model, messages: body.messages, maxTokens: body.max_tokens ?? body.max_completion_tokens })
@@ -336,6 +359,6 @@ export async function startFakeModel(diagnostics) {
   })
   await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve) })
   server.unref()
-  return { port: server.address().port, setScenarioRequestHandler, requests, chats, gate, streamProse, streamLog, replyCharacterCards, breakCharacterState, dropCharacterState, replyPlotTree, failProse, replyReview, replyFollowUp, stopAtLength, replyCharacterState, acceptKeylessEmbeddings, failRerank, replyImport, replyDirectoryBlueprints, rejectContextLength, embeddingAuthorizations,
+  return { port: server.address().port, setScenarioRequestHandler, requests, chats, gate, streamProse, streamLog, replyCharacterCards, breakCharacterState, dropCharacterState, replyPlotTree, failProse, replyReview, replyRevision, replyFollowUp, stopAtLength, replyCharacterState, acceptKeylessEmbeddings, failRerank, replyImport, replyDirectoryBlueprints, rejectContextLength, embeddingAuthorizations,
     close: () => new Promise(resolve => { server.closeAllConnections(); server.close(() => resolve()) }) }
 }

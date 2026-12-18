@@ -576,4 +576,44 @@ describe('M06 immutable merged cycle snapshots', () => {
         .toBe(hash('unrecoverable historical merge'))
     } finally { db.close() }
   })
+
+  it('patchVersion: 1 的按段修稿循环：M03 重算装配正文通过，篡改正文、补丁或附带 visibleComposition 全部拒收（#1351）', () => {
+    const db = fixture()
+    try {
+      db.transaction(() => applyM03ReviewCycle(db))()
+      const seeded = seedValid(db)
+      const revisionText = '甲推开门，先抖落袖口上的雨水。'
+      const patchText = JSON.stringify({ edits: [{ p: 1, op: 'replace', text: revisionText, for: [1] }] })
+      const artifactRow = JSON.parse(db.prepare("SELECT artifact_json FROM generation_artifacts WHERE artifact_id='artifact-attempt-revision'").pluck().get() as string) as Record<string, unknown>
+      artifactRow.text = patchText
+      artifactRow.textHash = hash(patchText)
+      db.prepare("UPDATE generation_artifacts SET artifact_json=? WHERE artifact_id='artifact-attempt-revision'").run(JSON.stringify(artifactRow))
+      const usageRow = JSON.parse(db.prepare("SELECT usage_receipt_json FROM generation_attempts WHERE attempt_id='attempt-revision'").pluck().get() as string) as Record<string, unknown>
+      delete usageRow.visibleComposition
+      const effectObj = usageRow.reviewRevisionEffect as Record<string, unknown>
+      delete effectObj.compositionHash
+      effectObj.patchVersion = 1
+      effectObj.artifact = { artifactId: 'artifact-attempt-revision', revision: 1, textHash: hash(patchText) }
+      effectObj.contentHash = hash(revisionText)
+      db.prepare("UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id='attempt-revision'").run(JSON.stringify(usageRow))
+      db.prepare('UPDATE contents SET body=? WHERE id=(SELECT content_id FROM revisions WHERE id=?)').run(revisionText, seeded.revisionId)
+      expect(verifyM03ReviewCycle(db)).toBe(true)
+
+      db.prepare('UPDATE contents SET body=? WHERE id=(SELECT content_id FROM revisions WHERE id=?)').run(`${revisionText}篡改`, seeded.revisionId)
+      expect(verifyM03ReviewCycle(db)).toBe(false)
+      db.prepare('UPDATE contents SET body=? WHERE id=(SELECT content_id FROM revisions WHERE id=?)').run(revisionText, seeded.revisionId)
+      expect(verifyM03ReviewCycle(db)).toBe(true)
+
+      const withVisible = { ...usageRow, visibleComposition: { algorithm: 'visible-append-v1', textHash: hash(revisionText), artifactIds: ['artifact-attempt-revision'], sources: [] } }
+      db.prepare("UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id='attempt-revision'").run(JSON.stringify(withVisible))
+      expect(verifyM03ReviewCycle(db)).toBe(false)
+      db.prepare("UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id='attempt-revision'").run(JSON.stringify(usageRow))
+      expect(verifyM03ReviewCycle(db)).toBe(true)
+
+      const wrongPatchVersion = structuredClone(usageRow) as { reviewRevisionEffect: { patchVersion: number } }
+      wrongPatchVersion.reviewRevisionEffect.patchVersion = 2
+      db.prepare("UPDATE generation_attempts SET usage_receipt_json=? WHERE attempt_id='attempt-revision'").run(JSON.stringify(wrongPatchVersion))
+      expect(verifyM03ReviewCycle(db)).toBe(false)
+    } finally { db.close() }
+  })
 })

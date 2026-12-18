@@ -669,7 +669,7 @@ describe('RefineFromReviewCommand bounded visible completion', () => {
     const source = 'Original reviewed chapter. '.repeat(100)
     const revision = 'Corrected reviewed chapter. '.repeat(100)
     const completeWithLease = vi.fn<CompletionPort['complete']>()
-      .mockResolvedValue({ content: revision, finishReason: 'stop' })
+      .mockResolvedValue({ content: JSON.stringify({ edits: [{ p: 1, op: 'replace', text: revision, for: [1] }] }), finishReason: 'stop' })
     const persistedConfirmation = confirmedReviewContent({
       sourceDraft: { ...CONFIRMED_SOURCE_DRAFT, content: source },
     })
@@ -735,7 +735,7 @@ describe('RefineFromReviewCommand bounded visible completion', () => {
     const source = 'Original reviewed chapter. '.repeat(100)
     const revision = 'Corrected reviewed chapter. '.repeat(100)
     const completeWithLease = vi.fn<CompletionPort['complete']>()
-      .mockResolvedValue({ content: revision, finishReason: 'stop' })
+      .mockResolvedValue({ content: JSON.stringify({ edits: [{ p: 1, op: 'replace', text: revision, for: [1] }] }), finishReason: 'stop' })
     stubIpc(successfulRevisionIpc({ reviewContent: persistedConfirmation, currentDraftContent: source }))
 
     await reviewCommand(completeWithLease, source, {
@@ -781,7 +781,7 @@ describe('RefineFromReviewCommand bounded visible completion', () => {
     const sourceDraft = '原稿正文。'.repeat(250)
     const revision = '修订正文。'.repeat(250)
     const completeWithLease = vi.fn<CompletionPort['complete']>()
-      .mockResolvedValue({ content: revision, finishReason: 'stop' })
+      .mockResolvedValue({ content: JSON.stringify({ edits: [{ p: 1, op: 'replace', text: revision, for: [1] }] }), finishReason: 'stop' })
     const invoke = successfulRevisionIpc({ reviewContent: persistedConfirmation })
     stubIpc(invoke)
 
@@ -818,10 +818,7 @@ describe('RefineFromReviewCommand bounded visible completion', () => {
     expect(prompt).toContain('若成立的问题或作者明确要求当章发生动作或结果')
     expect(prompt).toContain('新增动作或结果本身必须满足该要求的目标语义')
     expect(prompt).toContain('已经失去、消耗或承受的具体后果')
-    expect(prompt).toContain('签字、认责或声称以后负责仍只是承诺')
-    expect(prompt).toContain('不得保留与新增事件相反的状态')
-    expect(prompt).toContain('简单否定翻转')
-    expect(prompt).toContain('决定、计划、承诺、保证，均不算完成')
+    expect(prompt).toContain('签字、认责、计划、承诺或简单否定翻转均不算完成')
 
     const pendingRevision = invoke.mock.calls.find(([channel]) => channel === 'RevisionRepository.replacePending')?.[1]
     expect(pendingRevision).toMatchObject({
@@ -908,7 +905,7 @@ describe('RefineFromReviewCommand bounded visible completion', () => {
   it('does not persist or open a review fix when the source changes during generation', async () => {
     const revision = '修订正文。'.repeat(250)
     const completeWithLease = vi.fn<CompletionPort['complete']>()
-      .mockResolvedValue({ content: revision, finishReason: 'stop' })
+      .mockResolvedValue({ content: JSON.stringify({ edits: [{ p: 1, op: 'replace', text: revision, for: [1] }] }), finishReason: 'stop' })
     const invoke = successfulRevisionIpc({
       revisionResult: {
         success: false,
@@ -1011,17 +1008,17 @@ describe('RefineFromReviewCommand bounded visible completion', () => {
     expect(invoke.mock.calls.some(([channel]) => channel === 'RevisionRepository.replacePending')).toBe(false)
   })
 
-  it('continues a length-limited public workflow and logs only bounded terminal evidence', async () => {
+  it('replaces a length-limited structured patch and logs only bounded terminal evidence', async () => {
     const source = '原稿正文。'
     const persistedConfirmation = confirmedReviewContent({
       sourceDraft: { ...CONFIRMED_SOURCE_DRAFT, content: source },
     })
-    const overlap = '审稿修复衔接句'.repeat(8)
-    const first = `前半修复正文。${overlap}`
-    const second = `${overlap}后半修复正文。`
+    const truncated = '{"edits":[{"p":1,"op":"replace","text":"截断'
+    const repairedText = '完整修复后的单段正文。'
+    const completePatch = JSON.stringify({ edits: [{ p: 1, op: 'replace', text: repairedText, for: [1] }] })
     const completeWithLease = vi.fn<CompletionPort['complete']>()
-      .mockResolvedValueOnce({ content: first, finishReason: 'length' })
-      .mockResolvedValueOnce({ content: second, finishReason: 'stop' })
+      .mockResolvedValueOnce({ content: truncated, finishReason: 'length' })
+      .mockResolvedValueOnce({ content: completePatch, finishReason: 'stop' })
     const invoke = successfulRevisionIpc({ reviewContent: persistedConfirmation, currentDraftContent: source })
     stubIpc(invoke)
     const stepCallbacks = callbacks()
@@ -1030,22 +1027,21 @@ describe('RefineFromReviewCommand bounded visible completion', () => {
       step: {},
       context: workflowContext(),
       callbacks: stepCallbacks,
-    })).resolves.toBe(`${first}\n\n后半修复正文。`)
+    })).resolves.toBe(repairedText)
 
     expect(completeWithLease).toHaveBeenCalledTimes(2)
     expect(completeWithLease.mock.calls.map(([request]) => request.reasoningStage))
       .toEqual(['review', 'review'])
-    expect(stepCallbacks.log).toHaveBeenCalledWith('  初始响应：finishReason=length')
-    expect(stepCallbacks.log).toHaveBeenCalledWith('  自动续写第 1 轮响应：finishReason=stop')
-    expect(stepCallbacks.log).not.toHaveBeenCalledWith(expect.stringContaining(first))
+    expect(stepCallbacks.log).toHaveBeenCalledWith('  有界生成初始响应：finishReason=length')
+    expect(stepCallbacks.log).not.toHaveBeenCalledWith(expect.stringContaining(truncated))
     expect(invoke.mock.calls.filter(([channel]) => channel === 'RevisionRepository.replacePending')).toHaveLength(1)
   })
 
-  it('keeps revision storage untouched when a stop continuation only repeats the partial revision', async () => {
+  it('keeps revision storage untouched when both primary and rebuild patch outputs fail validation', async () => {
     const partial = '审稿修复正文。'.repeat(100)
     const completeWithLease = vi.fn<CompletionPort['complete']>()
-      .mockResolvedValueOnce({ content: partial, finishReason: 'length' })
-      .mockResolvedValueOnce({ content: partial, finishReason: 'stop' })
+      .mockResolvedValueOnce({ content: '{"edits":[]}', finishReason: 'stop' })
+      .mockResolvedValueOnce({ content: '{"edits":[]}', finishReason: 'stop' })
     const persistedConfirmation = confirmedReviewContent({
       sourceDraft: { ...CONFIRMED_SOURCE_DRAFT, content: partial },
     })
@@ -1056,7 +1052,7 @@ describe('RefineFromReviewCommand bounded visible completion', () => {
       step: {},
       context: workflowContext(),
       callbacks: callbacks(),
-    })).rejects.toThrow('续写没有写出新内容')
+    })).rejects.toThrow('AI 两次给的修稿结果都不能用，没有保存。请重试。')
 
     expect(completeWithLease).toHaveBeenCalledTimes(2)
     expect(invoke.mock.calls.filter(([channel]) => channel === 'RevisionRepository.replacePending')).toHaveLength(0)

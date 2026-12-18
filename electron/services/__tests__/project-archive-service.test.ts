@@ -53,6 +53,7 @@ import { readMainGenerationPolicy } from '../main-generation-plan'
 import { buildGenerationSourceBinding, rebuildGenerationSourceBinding } from '../generation-source-binding'
 import { ReviewRepository } from '../../repositories/review-repository'
 import { RevisionRepository } from '../../repositories/revision-repository'
+import { readRevisionSkippedNotes } from '../revision-skipped-notes'
 import { createHumanConfirmedReviewSnapshot, renderHumanConfirmedReviewBrief, serializeHumanConfirmedReviewSnapshot } from '../../../src/shared/human-confirmed-review'
 import { generationOutputContract, type BeginGenerationRequest } from '../../../src/shared/generation-owner-contract'
 import type { ModelProfile } from '../../../src/shared/ipc-channels'
@@ -2264,7 +2265,7 @@ describe('修稿续写过一次的审修循环照样能导出（#702）', () => 
       const review = prepared.context.operation === 'review-chapter'
       return owner.begin({ operation: prepared.context.operation, uiActionNonce: nonce, modelId: model.id, chapterNumber: 1,
         selectedDraftIds: [1], selectedFinalizedDraftIds: [], promptKeys: [review ? 'consistency_check' : 'refine_from_review'],
-        skillStages: [review ? 'review' : 'refinement'], output: review ? 'structured-data' : 'visible-text',
+        skillStages: [review ? 'review' : 'refinement'], output: 'structured-data',
         reviewRevisionContextId: prepared.contextId, authorInputs: [{ id: 'review-revision-context', text: JSON.stringify(prepared.context) }],
         ...(prepared.parentRootActionId ? { parentRootActionId: prepared.parentRootActionId } : {}) })
     }
@@ -2284,6 +2285,10 @@ describe('修稿续写过一次的审修循环照样能导出（#702）', () => 
       const prepared = owner.prepareReviewRevision({ operation: 'refine-from-review', draftId: 1, expectedDraft, authorInputs: [],
         uiLocale: 'zh-CN', reviewSourceId: confirmation.id, confirmedReviewContent: confirmationContent })
       const view = begin(prepared, 'revision')
+      const storedBinding = JSON.parse(db.prepare('SELECT binding_json FROM generation_runs WHERE run_id=?').pluck().get(view.handle.runId) as string)
+      storedBinding.sourceManifest.outputContract = 'visible-text'
+      const legacyBinding = rebuildGenerationSourceBinding(deps, storedBinding, 'epoch-1', undefined, undefined, 'visible-text').binding
+      db.prepare('UPDATE generation_runs SET binding_json=? WHERE run_id=?').run(JSON.stringify(legacyBinding), view.handle.runId)
       const brief = renderHumanConfirmedReviewBrief(snapshot, prepared.context.writingLanguage)
       owner.bindMaterialDecision(view.handle, materialDecision('按确认修改', [{ sourceId: `review:confirmed:${confirmation.id}`,
         revision: confirmation.id, contentHash: textHash(brief), category: 'author', required: true, units: Buffer.byteLength(brief) }]))
@@ -2382,6 +2387,96 @@ describe('修稿续写过一次的审修循环照样能导出（#702）', () => 
       expect(projected).not.toBeNull()
       expect(JSON.parse(projected!)).toEqual({ artifactIdentity: original.artifactIdentity, result: { finishReason: 'length' } })
     } finally { portable.close() }
+  })
+
+  it('按段修稿（patchVersion: 1）的循环导出与恢复往返通过严格 M03 并保留 skippedNotes（#1351）', async () => {
+    const f = fixture()
+    initProjectDatabase(f.root)
+    const db = getProjectDb()!
+    const multiSource = ['第一段：林岚站在北塔门前，手里的铜灯还在发烫。', '第二段：门闩上有一道旧裂纹，冷风顺着缝隙钻进来。', '第三段：石阶湿滑，她一步步往塔顶走去。'].join('\n\n')
+    const patchedPara2 = '第二段：门闩上的裂纹已被石蜡封牢，冷风不再钻进来。'
+    const assembled = ['第一段：林岚站在北塔门前，手里的铜灯还在发烫。', patchedPara2, '第三段：石阶湿滑，她一步步往塔顶走去。'].join('\n\n')
+    const patchJson = JSON.stringify({
+      edits: [{ p: 2, op: 'replace', text: patchedPara2, for: [1] }],
+      skipped: [{ id: 2, reason: '核对前章设定，铜灯本来就应保持温热。' }],
+    })
+    db.prepare("INSERT INTO project_core(id,project_name,words_per_chapter) VALUES('main','北塔',100)").run()
+    db.prepare("INSERT INTO blueprints(chapter_number,title) VALUES(1,'北塔')").run()
+    db.prepare('INSERT INTO contents(id,body) VALUES(1,?)').run(multiSource)
+    db.prepare("INSERT INTO drafts_all(id,chapter_number,version,status,content_id,word_count) VALUES(1,1,1,'draft',1,90)").run()
+    const model: ModelProfile = { id: 'synthetic', name: '合成模型', provider: 'openai', protocol: 'openai', modelName: 'gpt-4.1',
+      apiKey: 'synthetic-key', baseUrl: 'https://api.openai.com/v1', temperature: 0.7, maxTokens: 2048, purposes: ['generation'],
+      capabilities: { contextWindowTokens: 32768, maxOutputTokens: 2048, reasoning: false, structuredOutput: true, usage: true } }
+    const loadModel = (id: string) => id === model.id ? model : null
+    const deps = { db, projectStorageRoot: f.storage, globalDataRoot: f.base, readBuiltinPrompt: () => '冻结的合成提示词' }
+    const outputs = [report, patchJson]
+    const owner = createMainGenerationOwner({ database: db, projectId: f.projectId, epoch: 'epoch-1', assertCurrent: () => {},
+      leases: new ModelExecutionLeaseRegistry({ loadModel }), loadModel,
+      dispatch: async (_request, options) => { options.onVisible({ kind: 'delta', text: outputs.shift()! }); return { finishReason: 'stop', usage: null } },
+      buildBinding: (selection, modelReceipt, policy) => buildGenerationSourceBinding(deps, { ...selection, projectId: f.projectId,
+        epoch: 'epoch-1', modelReceipt, policy, outputContract: generationOutputContract(selection) }).binding,
+      rebuildBinding: (previous, modelReceipt) => rebuildGenerationSourceBinding(deps, previous, 'epoch-1', modelReceipt,
+        readMainGenerationPolicy(previous.sourceManifest.policy)).binding })
+    const expectedDraft = { chapterNumber: 1, version: 1, status: 'draft' as const, contentHash: textHash(multiSource) }
+    try {
+      const reviewPrepared = owner.prepareReviewRevision({ operation: 'review-chapter', draftId: 1, expectedDraft, authorInputs: [], uiLocale: 'zh-CN' })
+      const reviewView = owner.begin({ operation: 'review-chapter', uiActionNonce: 'patch-rev', modelId: model.id, chapterNumber: 1,
+        selectedDraftIds: [1], selectedFinalizedDraftIds: [], promptKeys: ['consistency_check'], skillStages: ['review'],
+        output: 'structured-data', reviewRevisionContextId: reviewPrepared.contextId,
+        authorInputs: [{ id: 'review-revision-context', text: JSON.stringify(reviewPrepared.context) }] })
+      owner.bindMaterialDecision(reviewView.handle, materialDecision('审稿'))
+      const reviewRun = await owner.execute({ handle: reviewView.handle, invocationNonce: 'patch-rev-1',
+        task: { purpose: 'review-chapter', output: 'structured-data', messages: [{ role: 'user', content: '审稿' }] } })
+      const reviewArtifact = reviewRun.run.artifacts.at(-1)!
+      const savedReview = owner.commitReview({ contextId: reviewPrepared.contextId, handle: reviewView.handle,
+        artifact: { artifactId: reviewArtifact.artifactId, revision: reviewArtifact.revision, textHash: reviewArtifact.textHash } })
+      const snapshot = createHumanConfirmedReviewSnapshot({ sourceReviewId: savedReview.id, sourceDraft: savedReview.source,
+        summary: '作者确认', authorGuidance: '', items: [
+          { category: '连续性', severity: 'error', description: '修补门闩裂纹', quote: '门闩上有一道旧裂纹', decision: 'apply', origin: 'ai' },
+          { category: '道具', severity: 'warning', description: '铜灯不应发烫', quote: '手里的铜灯还在发烫', decision: 'apply', origin: 'ai' },
+        ] })!
+      const confirmationContent = serializeHumanConfirmedReviewSnapshot(snapshot)
+      const confirmation = ReviewRepository.create({ baseDraftId: 1, content: confirmationContent, expectedSource: savedReview.source }, db)
+      const prepared = owner.prepareReviewRevision({ operation: 'refine-from-review', draftId: 1, expectedDraft, authorInputs: [],
+        uiLocale: 'zh-CN', reviewSourceId: confirmation.id, confirmedReviewContent: confirmationContent })
+      const view = owner.begin({ operation: 'refine-from-review', uiActionNonce: 'patch-fix', modelId: model.id, chapterNumber: 1,
+        selectedDraftIds: [1], selectedFinalizedDraftIds: [], promptKeys: ['refine_from_review'], skillStages: ['refinement'],
+        output: 'structured-data', reviewRevisionContextId: prepared.contextId,
+        authorInputs: [{ id: 'review-revision-context', text: JSON.stringify(prepared.context) }],
+        parentRootActionId: prepared.parentRootActionId })
+      const brief = renderHumanConfirmedReviewBrief(snapshot, prepared.context.writingLanguage)
+      owner.bindMaterialDecision(view.handle, materialDecision('按段修稿', [{ sourceId: `review:confirmed:${confirmation.id}`,
+        revision: confirmation.id, contentHash: textHash(brief), category: 'author', required: true, units: Buffer.byteLength(brief) }]))
+      const patchRun = await owner.execute({ handle: view.handle, invocationNonce: 'patch-fix-1',
+        task: { purpose: 'refine-from-review', output: 'structured-data', messages: [{ role: 'user', content: '按段修稿' }] } })
+      const patchArtifact = patchRun.run.artifacts.at(-1)!
+      const savedRevision = owner.commitRevision({ contextId: prepared.contextId, handle: view.handle,
+        artifact: { artifactId: patchArtifact.artifactId, revision: patchArtifact.revision, textHash: patchArtifact.textHash } })
+      expect(savedRevision.content).toBe(assembled)
+      expect(RevisionRepository.getFull(savedRevision.id, db)?.skippedNotes).toBeUndefined()
+      expect(readRevisionSkippedNotes(db, savedRevision.id)).toEqual([{
+        id: 2, itemIndex: 1, category: '道具', description: '铜灯不应发烫', quote: '手里的铜灯还在发烫',
+        reason: '核对前章设定，铜灯本来就应保持温热。',
+      }])
+      expect(inspectM03ReviewCycles(db)).toEqual({ structureOk: true, unprovable: [] })
+    } finally {
+      owner.suspendForProjectClose()
+      closeProjectDatabase()
+    }
+    const receipt = await exportPortableProject(input(f))
+    expect(receipt.omittedReviewCycles ?? []).toEqual([])
+    const targetRoot = path.join(f.base, 'restored-patch-revision')
+    await restorePortableProject({ archivePath: f.target, targetProjectRoot: targetRoot })
+    const restored = new Database(path.join(targetRoot, '.ai-novel', 'project.db'), { readonly: true })
+    try {
+      restored.pragma('foreign_keys = ON')
+      expect(inspectM03ReviewCycles(restored)).toEqual({ structureOk: true, unprovable: [] })
+      const revId = restored.prepare('SELECT revision_id FROM review_cycles').pluck().get() as number
+      expect(readRevisionSkippedNotes(restored, revId)).toEqual([{
+        id: 2, itemIndex: 1, category: '道具', description: '铜灯不应发烫', quote: '手里的铜灯还在发烫',
+        reason: '核对前章设定，铜灯本来就应保持温热。',
+      }])
+    } finally { restored.close() }
   })
 })
 

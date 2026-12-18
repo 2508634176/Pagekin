@@ -25,6 +25,7 @@ export interface FollowUpNote {
 export interface FollowUpAsk extends Omit<FollowUpNote, 'item'> {
   item?: number
   findingId?: string
+  skipReason?: string
   kind: 'applied' | 'goal-evidence-changed'
 }
 export interface ReviewFollowUp {
@@ -54,9 +55,10 @@ export function isReviewFollowUp(value: unknown): value is ReviewFollowUp {
   const followUp = record(value)
   return !!followUp && onlyKeys(followUp, ['version', 'cycleId', 'asked', 'skipped', 'goals', 'changes']) && followUp.version === 1
     && nonempty(followUp.cycleId) && Array.isArray(followUp.asked) && Array.isArray(followUp.skipped) && Array.isArray(followUp.changes)
-    && followUp.asked.every(ask => isNote(ask, ['kind', 'findingId']) && (ask.item === undefined || count(ask.item))
+    && followUp.asked.every(ask => isNote(ask, ['kind', 'findingId', 'skipReason']) && (ask.item === undefined || count(ask.item))
       && ['applied', 'goal-evidence-changed'].includes(ask.kind) && (ask.kind !== 'applied' || count(ask.item))
-      && (ask.findingId === undefined || nonempty(ask.findingId)))
+      && (ask.findingId === undefined || nonempty(ask.findingId))
+      && (ask.skipReason === undefined || nonempty(ask.skipReason)))
     && followUp.skipped.every(note => isNote(note) && count(note.item))
     && followUp.changes.length > 0 && followUp.changes.every(change => record(change) && onlyKeys(change, ['before', 'after'])
       && typeof change.before === 'string' && typeof change.after === 'string')
@@ -101,6 +103,7 @@ export function planReviewFollowUp(input: {
   writingLanguage: WritingLanguage
   before: string
   after: string
+  skippedByItemIndex?: ReadonlyMap<number, string>
 }): ReviewFollowUp | null {
   const changes = changesBetween(input.before, input.after)
   if (!changes.length) return null
@@ -114,8 +117,10 @@ export function planReviewFollowUp(input: {
       || passed && confirmed.decision === 'ignore') continue
     const note: FollowUpNote = { item, category: confirmed.category, severity: isSeverity(confirmed.severity) ? confirmed.severity : 'warning',
       description: confirmed.description, ...(confirmed.quote?.trim() ? { quote: confirmed.quote } : {}), ...(goal ? { goalId: goal.id } : {}) }
-    if (confirmed.decision === 'apply') asked.push({ ...note, kind: 'applied', ...(confirmed.findingId ? { findingId: confirmed.findingId } : {}) })
-    else if (!goal || !needsRecheck(goal, locator)) skipped.push(note)
+    if (confirmed.decision === 'apply') {
+      const skipReason = input.skippedByItemIndex?.get(item)?.trim()
+      asked.push({ ...note, kind: 'applied', ...(confirmed.findingId ? { findingId: confirmed.findingId } : {}), ...(skipReason ? { skipReason } : {}) })
+    } else if (!goal || !needsRecheck(goal, locator)) skipped.push(note)
   }
   for (const goal of goals) {
     if (!needsRecheck(goal, locator) || asked.some(ask => ask.goalId === goal.id)) continue
@@ -265,8 +270,14 @@ export function followUpPrompt(followUp: ReviewFollowUp, goals: FrozenChapterGoa
     const outcome = ask.goalId && isChapterThreadGoalId(ask.goalId) ? text(
       '（这是线索目标：判 fixed 时另加 "outcome"，正文明确交代了结果、真相或收束填 resolved，只是有实质新进展填 advanced。）',
       ' (This is a thread goal: for fixed, also add "outcome": resolved if the text explicitly settles its outcome, truth or closure; advanced if it only gives a substantive new development.)') : ''
-    return language === 'en-US' ? { id: index + 1, category: ask.category, note: note + outcome, original_quote: ask.quote ?? '' }
-      : { id: index + 1, 类别: ask.category, 意见: note + outcome, 原引文: ask.quote ?? '' }
+    const skipNote = ask.skipReason
+      ? text(
+          `\n修稿未改理由：${ask.skipReason}（请独立对照原文与作者设定核实后再判 open / unsure / fixed。）`,
+          `\nRevision skip reason: ${ask.skipReason} (Verify independently against the manuscript and author settings before deciding open / unsure / fixed.)`,
+        )
+      : ''
+    return language === 'en-US' ? { id: index + 1, category: ask.category, note: note + outcome + skipNote, original_quote: ask.quote ?? '' }
+      : { id: index + 1, 类别: ask.category, 意见: note + outcome + skipNote, 原引文: ask.quote ?? '' }
   })
   const changes = followUp.changes.map(({ before, after }, index) => text(
     `改动${index + 1}\n原文：${before || '（新增段落）'}\n现在：${after || '（已删除）'}`,

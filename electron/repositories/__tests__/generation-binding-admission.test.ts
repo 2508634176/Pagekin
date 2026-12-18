@@ -86,6 +86,7 @@ describe('静止树的绑定读不出（#702 S2，ADR-0030 决定 7）', () => {
       ['assertPlotOutlineWritable', () => repository.assertPlotOutlineWritable(quiet.runId)],
       ['plotOutlineCommitted', () => repository.plotOutlineCommitted(quiet.runId)],
       ['editorInlineAwaitingDelivery', () => repository.editorInlineAwaitingDelivery(quiet.runId)],
+      ['revisionNoopAcknowledged', () => repository.revisionNoopAcknowledged(quiet.runId)],
     ]
     expect(touchingIt.flatMap(([name, read]) => {
       try { read(); return [`${name}: 没报错`] } catch (error) { return (error as Error).message === GENERATION_LEDGER_UNREADABLE ? [] : [`${name}: ${(error as Error).message}`] }

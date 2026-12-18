@@ -266,4 +266,24 @@ describe('复查：冻结的范围与报告条目的形状', () => {
     expect(prompt).toContain('改动2\n原文：林岚把船票撕掉了。\n现在：林岚把船票收进口袋，决定留下。')
     expect(followUpPrompt(followUp, frozen(followUp.goals), 'en-US')).toContain('"original_quote":"他拿着三个罐头进了门。"')
   })
+  it('支持可选 skipReason：校验放行、旧数据兼容、提示词附带修稿未改理由', () => {
+    const withoutSkipReason = plan([note()])!
+    expect(isReviewFollowUp(JSON.parse(JSON.stringify(withoutSkipReason)))).toBe(true)
+    const withSkipReason = planReviewFollowUp({
+      cycleId: 'cycle:1',
+      confirmed: [note()],
+      previousGoals: [goal('ch3:keyEvents:1', 'completed', '钥匙在你父亲那里')],
+      frozenGoals: frozen([{ id: 'ch3:keyEvents:1', text: '目标ch3:keyEvents:1' }]),
+      writingLanguage: 'zh-CN',
+      before: BEFORE,
+      after: AFTER,
+      skippedByItemIndex: new Map([[0, '核对设定后原文罐头数量无误。']]),
+    })!
+    expect(withSkipReason.asked[0]?.skipReason).toBe('核对设定后原文罐头数量无误。')
+    expect(isReviewFollowUp(JSON.parse(JSON.stringify(withSkipReason)))).toBe(true)
+    expect(isReviewFollowUp({ ...withSkipReason, asked: [{ ...withSkipReason.asked[0], skipReason: '   ' }] })).toBe(false)
+    expect(followUpPrompt(withSkipReason, frozen(withSkipReason.goals), 'zh-CN')).toContain('修稿未改理由')
+    expect(followUpPrompt(withSkipReason, frozen(withSkipReason.goals), 'zh-CN')).toContain('核对设定后原文罐头数量无误。')
+    expect(followUpPrompt(withSkipReason, frozen(withSkipReason.goals), 'en-US')).toContain('Revision skip reason')
+  })
 })

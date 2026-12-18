@@ -24,6 +24,11 @@ let opened = 0
 let session = { projectId: 'review-runtime', projectPath, leaseId: 'review-epoch' }
 const source = { id: 1, chapterNumber: 1, version: 1, status: 'draft' as const, content: '原稿正文。'.repeat(60) }
 const revised = '修订正文。'.repeat(60)
+const patchOf = (text: string, skipped: Array<{ id: number; reason: string }> = []) => JSON.stringify({
+  edits: [{ p: 1, op: 'replace', text, for: [1] }],
+  ...(skipped.length ? { skipped } : {}),
+})
+const patchRevised = patchOf(revised)
 const review = JSON.stringify({ summary: '模型总结', items: [{ category: '连续性', severity: 'pass', description: '逐项核对完成。' }] })
 const hash = (text: string) => createHash('sha256').update(text).digest('hex')
 type Response = { content: string; finishReason: LLMFinishReason } | Error
@@ -113,7 +118,8 @@ describe('review/revision consumers using the main contract (synthetic transport
       const project = useProjectStore.getState().currentProject!
       useProjectStore.setState({ currentProject: { ...project, novelConfig: { ...project.novelConfig, wordsPerChapter: targetUnits } } })
       const content = `${'修'.repeat(1400)}。`
-      const f = setup([{ content, finishReason: 'stop' }], [], { ...source, content: `${'原'.repeat(sourceUnits)}。` })
+      const reply = operation === 'refine-from-review' ? patchOf(content) : content
+      const f = setup([{ content: reply, finishReason: 'stop' }], [], { ...source, content: `${'原'.repeat(sourceUnits)}。` })
       await expect(f.command(operation).execute(f.args)).resolves.toBe(content)
       expect(f.writes()).toBe(1)
       expect(f.fixture.recovery!.saved).toMatchObject({ content, contentHash: hash(content) })
@@ -218,7 +224,7 @@ describe('review/revision consumers using the main contract (synthetic transport
       opened += 1
       session = { ...session, leaseId: `review-epoch-${opened}` }
       useProjectStore.setState({ currentProject: { ...useProjectStore.getState().currentProject!, sessionLease: session.leaseId } })
-      const f = setup([{ content: operation === 'refine-from-review' ? revised : review, finishReason: 'stop' }])
+      const f = setup([{ content: operation === 'refine-from-review' ? patchRevised : review, finishReason: 'stop' }])
       f.args.context.writingLanguage = language
       const original = f.fixture.invoke.bind(f.fixture)
       vi.spyOn(f.fixture, 'invoke').mockImplementation(async (channel, ...args) => {
@@ -315,7 +321,7 @@ describe('review/revision consumers using the main contract (synthetic transport
   })
 
   it.each(['review-chapter', 'refine-draft', 'refine-from-review'] as const)('passes the complete required set beyond 24k to the actual %s request', async operation => {
-    const f = setup([{ content: operation === 'review-chapter' ? review : revised, finishReason: 'stop' }])
+    const f = setup([{ content: operation === 'review-chapter' ? review : operation === 'refine-from-review' ? patchRevised : revised, finishReason: 'stop' }])
     const setting = '独有作者事实。'.repeat(900)
     const predecessor = '前驱独有原文。'.repeat(320)
     let frozenBytes = ''
@@ -350,7 +356,7 @@ describe('review/revision consumers using the main contract (synthetic transport
 
   it.each(['review-chapter', 'refine-draft', 'refine-from-review'] as const)(
     'admits long author text once without changing the frozen %s sources', async operation => {
-      const f = setup([{ content: operation === 'review-chapter' ? review : revised, finishReason: 'stop' }])
+      const f = setup([{ content: operation === 'review-chapter' ? review : operation === 'refine-from-review' ? patchRevised : revised, finishReason: 'stop' }])
       const prefix = '登记日期仅为核查线索。'.repeat(100)
       const setting = prefix + '仓库独有作者规定。'.repeat(400)
       const invoke = f.fixture.invoke.bind(f.fixture)
@@ -383,7 +389,7 @@ describe('review/revision consumers using the main contract (synthetic transport
 
   it.each(['review-chapter', 'refine-draft', 'refine-from-review'] as const)(
     'sends frozen author facts, goals and predecessor in the actual %s request', async operation => {
-      const f = setup([{ content: operation === 'review-chapter' ? review : revised, finishReason: 'stop' }], [{
+      const f = setup([{ content: operation === 'review-chapter' ? review : operation === 'refine-from-review' ? patchRevised : revised, finishReason: 'stop' }], [{
         draftId: 7, chapterNumber: 0, chapterTitle: '历史章', chapterNotes: '前驱已交出钥匙。', sourceStatus: 'current', facts: [],
       }])
       const invoke = f.fixture.invoke.bind(f.fixture)
@@ -427,7 +433,7 @@ describe('review/revision consumers using the main contract (synthetic transport
   it.each(['zh-CN', 'en-US'] as const)('uses one default revision task contract with intact source partitions in %s', async writingLanguage => {
     const predecessor = '前驱原文：双方已交还印章。'
     const authorRequest = '作者明确要求：保留城门场景。'
-    const f = setup([{ content: revised, finishReason: 'stop' }], [{
+    const f = setup([{ content: patchRevised, finishReason: 'stop' }], [{
       draftId: 7, chapterNumber: 0, chapterTitle: '前章', chapterNotes: predecessor, sourceStatus: 'current', facts: [],
     }])
     useProjectStore.setState(state => ({ currentProject: { ...state.currentProject!,
@@ -464,19 +470,18 @@ describe('review/revision consumers using the main contract (synthetic transport
     expect(report.trim()).toBe(ai)
     const messages = f.provider.mock.calls[0]![0].map(message => message.content).join('\n')
     expect(messages).not.toMatch(/精准修复|一条一条逐项解决|改得越少越好|Revise the chapter using only the confirmed|Resolve every confirmed item one by one|Prefer the smallest complete change/)
-    const contractHeading = writingLanguage === 'zh-CN' ? '【完整修稿任务合同】' : '[Complete revision task contract]'
+    const contractHeading = writingLanguage === 'zh-CN' ? '【按段修稿任务合同】' : '[Paragraph-scoped revision contract]'
     expect(prompt.split(contractHeading)).toHaveLength(2)
     const contract = prompt.split(contractHeading)[1]!
-    expect(contract).toContain(writingLanguage === 'zh-CN' ? '解决经来源核实后成立的问题' : 'Resolve the selected issues established by the sources')
-    expect(contract).toContain('70%-130%')
-    expect(contract).toContain(writingLanguage === 'zh-CN' ? '纯文本' : 'plain prose')
-    expect(contract).toContain(writingLanguage === 'zh-CN' ? '段落之间保留一个空行' : 'one blank line between paragraphs')
+    expect(contract).toContain(writingLanguage === 'zh-CN' ? '只解决经来源核实后成立的问题' : 'Resolve the selected issues established by the sources')
+    expect(contract).toContain('"edits"')
+    expect(contract).toContain('"skipped"')
     expect(prompt).toContain(writingLanguage === 'zh-CN'
       ? '确认 AI 意见只确定处理范围，不确认其事实判断或替换方案'
       : 'Confirming an AI finding selects the scope, not its factual claims or proposed replacement')
     expect(prompt).toContain(writingLanguage === 'zh-CN'
-      ? '作者亲写的明确要求仍按作者指导执行'
-      : 'Explicit author-written requests remain author guidance')
+      ? '作者亲写的明确要求与总体修稿指导必须按作者指导执行'
+      : 'Explicit author-written requests and overall author guidance must be followed')
     expect(f.fixture.materialDecisions[0]).toMatchObject({ promptHash: hash(prompt), coverage: { complete: true },
       included: [expect.objectContaining({ sourceId: 'author:required', contentHash: hash(author) }),
         expect.objectContaining({ sourceId: 'finalized:7', contentHash: hash(predecessor) }),
@@ -485,7 +490,7 @@ describe('review/revision consumers using the main contract (synthetic transport
   })
 
   it('resolves and consumes the project custom review-revision template and guidance', async () => {
-    const f = setup([{ content: revised, finishReason: 'stop' }])
+    const f = setup([{ content: patchRevised, finishReason: 'stop' }])
     const template = { ...getBuiltinPromptTemplate('refine_from_review', 'zh-CN')!,
       systemRole: 'CUSTOM_REVIEW_ROLE', taskGuidance: 'CUSTOM_AUTHOR_GUIDANCE',
       content: 'CUSTOM_REVIEW_TASK\n{{review_report}}\n{{draft_content}}\n{{global_guidance}}' }
@@ -498,10 +503,10 @@ describe('review/revision consumers using the main contract (synthetic transport
     const prompt = messages.find(message => message.role === 'user')!.content
     expect(prompt).toContain('CUSTOM_REVIEW_TASK')
     expect(prompt).toContain('CUSTOM_AUTHOR_GUIDANCE')
-    expect(prompt).toContain(source.content)
+    expect(prompt).toContain(`[1] ${source.content}`)
     expect(prompt).toContain(reviewRevisionAiBrief(f.fixture.prepared!.materials))
     expect(prompt).toContain(reviewRevisionAuthorMaterial(f.fixture.prepared!.materials))
-    expect(prompt).toContain('【完整修稿任务合同】')
+    expect(prompt).toContain('【按段修稿任务合同】')
     expect(f.fixture.materialDecisions[0]?.promptHash).toBe(hash(prompt))
     expect(f.fixture.selections[0]).toMatchObject({ parentRootActionId: 'fixture-review-root' })
     expect(f.provider).toHaveBeenCalledOnce()
@@ -525,7 +530,7 @@ describe('review/revision consumers using the main contract (synthetic transport
   it.each(['review-chapter', 'refine-draft', 'refine-from-review'] as const)(
     'binds %s admission to the exact initial user message before the first provider request',
     async operation => {
-      const f = setup([{ content: operation === 'review-chapter' ? review : revised, finishReason: 'stop' }])
+      const f = setup([{ content: operation === 'review-chapter' ? review : operation === 'refine-from-review' ? patchRevised : revised, finishReason: 'stop' }])
       const stage = operation === 'review-chapter' ? 'review' : 'refinement'
       f.args.context.writingSkills = { [stage]: { stage, skillId: 'user:causality', source: 'user',
         name: 'Causality', content: 'FROZEN_SKILL_SENTINEL', writingLanguage: 'zh-CN', utf8Bytes: 21 } }
@@ -609,38 +614,36 @@ describe('review/revision consumers using the main contract (synthetic transport
   })
 
   it('defaults to the main-proved review model and forwards its root and only confirmed decisions', async () => {
-    const f = setup([{ content: revised, finishReason: 'stop' }])
+    const f = setup([{ content: patchRevised, finishReason: 'stop' }])
     await f.command('refine-from-review').execute(f.args)
-    expect(f.fixture.selections[0]).toMatchObject({ parentRootActionId: 'fixture-review-root' })
+    expect(f.fixture.selections[0]).toMatchObject({ parentRootActionId: 'fixture-review-root', output: 'structured-data' })
     expect(f.dependencies.createRuntime.mock.calls[0]![0]).toMatchObject({ modelId: 'model-a' })
     const prompt = f.provider.mock.calls[0]![0].find(message => message.role === 'user')!.content
     expect(prompt).toContain('已选择的意见')
     expect(prompt).toContain('作者确认的额外指导')
     expect(prompt).not.toContain('已忽略的意见')
     expect(prompt).not.toContain('未确认的临时指导')
-    expect(prompt).toContain('冻结源稿共 240 个正文单位')
-    expect(prompt).toContain('168-312 个正文单位（源稿的 70%-130%），其中上限仅作指导')
-    expect(prompt).toContain('所有未受影响的段落或行必须完整保留')
-    expect(prompt).toContain('不得摘要、节选、合并重复段落或使用占位符')
+    expect(prompt).toContain('【按段修稿任务合同】')
+    expect(prompt).toContain(`[1] ${source.content}`)
     expect(f.fixture.materialDecisions[0]?.promptHash).toBe(hash(prompt))
   })
 
-  it('renders the complete-revision contract in English and rejects a zero-unit source before dispatch', async () => {
+  it('renders the paragraph-revision contract in English and rejects a zero-unit source before dispatch', async () => {
     useProjectStore.setState({ currentProject: { id: session.projectId, path: projectPath, name: 'Synthetic', sessionLease: session.leaseId,
       novelConfig: { wordsPerChapter: 300, globalGuidance: 'frozen guidance', writingLanguage: 'en-US' } } as never })
-    const english = setup([{ content: revised, finishReason: 'stop' }], [], {
-      ...source, content: 'The courier crossed the bridge. '.repeat(183) + 'He delivered the parcel.',
+    const englishSource = 'The courier crossed the bridge. '.repeat(183) + 'He delivered the parcel.'
+    const englishRevised = 'The courier crossed the stone bridge. '.repeat(183) + 'He handed over the parcel.'
+    const english = setup([{ content: patchOf(englishRevised), finishReason: 'stop' }], [], {
+      ...source, content: englishSource,
     })
     english.args.context.writingLanguage = 'en-US'
     english.args.context.uiLocale = 'en-US'
     english.args.context.interfaceLocale = shown('en-US')
     await english.command('refine-from-review').execute(english.args)
     const prompt = english.provider.mock.calls[0]![0].find(message => message.role === 'user')!.content
-    expect(prompt).toContain('[Complete revision task contract]')
-    expect(prompt).toContain('The frozen source contains 919 prose units')
-    expect(prompt).toContain('Aim for 643-1195 prose units (70%-130% of the source)')
-    expect(prompt).toContain('Preserve every unaffected paragraph or line in full')
-    expect(prompt).toContain('Do not summarize, excerpt, collapse repeated passages, or use placeholders')
+    expect(prompt).toContain('[Paragraph-scoped revision contract]')
+    expect(prompt).toContain(`[1] ${englishSource}`)
+    expect(prompt).toContain('Return edits ONLY for paragraphs that must change')
     expect(english.fixture.materialDecisions[0]?.promptHash).toBe(hash(prompt))
 
     useProjectStore.setState({ currentProject: { id: session.projectId, path: projectPath, name: 'Synthetic', sessionLease: session.leaseId,
@@ -653,8 +656,8 @@ describe('review/revision consumers using the main contract (synthetic transport
   })
 
   it('treats a terminal invalid stop candidate as copy-only without reopening the runtime', async () => {
-    const f = setup([{ content: '太短', finishReason: 'stop' }])
-    await expect(f.command('refine-from-review').execute(f.args)).rejects.toThrow('修稿比原稿短太多')
+    const f = setup([{ content: patchOf('太短'), finishReason: 'stop' }, { content: patchOf('仍然太短'), finishReason: 'stop' }])
+    await expect(f.command('refine-from-review').execute(f.args)).rejects.toThrow('AI 两次给的修稿结果都不能用，没有保存。请重试。')
     const handle = f.fixture.recovery!.handle
     f.fixture.recovery!.canResume = false
     delete f.fixture.recovery!.contextId
@@ -665,6 +668,65 @@ describe('review/revision consumers using the main contract (synthetic transport
       .rejects.toThrow('GENERATION_REVIEW_RECOVERY_COPY_ONLY')
     expect(f.dependencies.createRuntime).not.toHaveBeenCalled()
     expect(f.provider).not.toHaveBeenCalled()
+  })
+
+  it('rebuilds once after an invalid patch and commits when the rebuild passes', async () => {
+    const f = setup([
+      { content: JSON.stringify({ edits: [{ p: 99, op: 'replace', text: revised }] }), finishReason: 'stop' },
+      { content: patchRevised, finishReason: 'stop' },
+    ])
+    const saved = await f.command('refine-from-review').execute(f.args)
+    expect(saved).toBe(revised)
+    expect(f.provider).toHaveBeenCalledTimes(2)
+    expect(f.fixture.recovery?.attemptedPurposes).toEqual(['refine-from-review', 'refine-from-review-rebuild'])
+    expect(f.writes()).toBe(1)
+  })
+
+  it('handles all-skipped without calling commit-revision and acknowledges noop', async () => {
+    const f = setup([{ content: JSON.stringify({ edits: [], skipped: [{ id: 1, reason: '对照作者设定原文无误。' }] }), finishReason: 'stop' }])
+    const invoke = f.fixture.invoke.bind(f.fixture)
+    vi.spyOn(f.fixture, 'invoke').mockImplementation(async (channel, ...args) => {
+      const result = await invoke(channel, ...args)
+      if (channel === 'review-revision:prepare') {
+        const prepared = result as NonNullable<typeof f.fixture.prepared>
+        prepared.context.confirmation!.snapshot.authorGuidance = ''
+        prepared.materials.confirmation!.snapshot.authorGuidance = ''
+        f.fixture.prepared = structuredClone(prepared)
+      }
+      return result
+    })
+    const output = await f.command('refine-from-review').execute(f.args)
+    expect(output).toContain('对照作者设定原文无误。')
+    expect(f.writes()).toBe(0)
+    expect(f.fixture.calls.filter(call => call.channel === 'review-revision:commit-revision')).toHaveLength(0)
+    expect(f.fixture.noopAcknowledged).toBe(true)
+    expect(f.args.callbacks.replaceText).toHaveBeenLastCalledWith(output)
+  })
+
+  it('continues a pre-upgrade visible-text refine-from-review run via visible-append-v1', async () => {
+    const f = setup([])
+    f.command('refine-from-review')
+    const handle = { projectId: session.projectId, epoch: session.leaseId, runId: 'legacy-run', rootActionId: 'fixture-review-root' }
+    const prepared = await f.fixture.invoke('review-revision:prepare', {
+      operation: 'refine-from-review', draftId: 1,
+      expectedDraft: { chapterNumber: 1, version: 1, status: 'draft', contentHash: hash(source.content) },
+      authorInputs: [], reviewSourceId: 10,
+      confirmedReviewContent: (await f.backend('db:review-get-full') as { content: string }).content,
+      uiLocale: 'zh-CN',
+    }) as NonNullable<typeof f.fixture.prepared>
+    f.fixture.recovery = {
+      handle, context: prepared.context, materials: prepared.materials, contextId: prepared.contextId,
+      modelId: 'model-a', sourceStatus: 'current', canResume: true, outputContract: 'visible-text',
+      composition: { algorithm: 'visible-append-v1', text: revised, textHash: hash(revised), artifactIds: ['a1'],
+        sources: [{ artifactId: 'a1', revision: 1, textHash: hash(revised) }] },
+      lastCompositionFinishReason: 'stop', attemptedPurposes: ['refine-from-review'],
+    }
+    const saved = await f.command('refine-from-review', { recoveryHandle: handle }).execute(f.args)
+    expect(saved).toBe(revised)
+    expect(f.provider).not.toHaveBeenCalled()
+    expect(f.fixture.calls.find(call => call.channel === 'review-revision:commit-revision')?.args[0]).toEqual({
+      contextId: prepared.contextId, handle, expectedCompositionHash: hash(revised),
+    })
   })
 
   it('keeps an unknown review unsaved, then uses one explicit request to review again and zero requests to reopen', async () => {
@@ -686,7 +748,7 @@ describe('review/revision consumers using the main contract (synthetic transport
   })
 
   it.each(['review-chapter', 'refine-draft', 'refine-from-review'] as const)('retries %s storage using the original artifact without loading a new template or requesting again', async operation => {
-    const f = setup([{ content: operation === 'review-chapter' ? review : revised, finishReason: 'stop' }])
+    const f = setup([{ content: operation === 'review-chapter' ? review : operation === 'refine-from-review' ? patchRevised : revised, finishReason: 'stop' }])
     const command = f.command(operation)
     f.failSaves(1)
     await expect(command.execute(f.args)).rejects.toThrow('synthetic storage failed')
@@ -847,25 +909,23 @@ describe('review/revision consumers using the main contract (synthetic transport
     expect(f.writes()).toBe(0)
   })
 
-  it.each(['refine-draft', 'refine-from-review'] as const)(
-    'does not turn the first-run integrity rejection of a stop revision into a saved revision when %s resumes', async operation => {
-      const paragraph = '修订后的长段落逐字重复。'.repeat(12)
-      const duplicated = `${paragraph}\n\n${paragraph}`
-      const f = setup([{ content: duplicated, finishReason: 'stop' }])
-      await expect(f.command(operation).execute(f.args)).rejects.toThrow('明显重复段落')
-      expect(f.fixture.recovery!.composition!.text).toBe(duplicated)
-      expect(f.fixture.recovery!.lastCompositionFinishReason).toBe('stop')
-      const handle = f.fixture.recovery!.handle
-      f.provider.mockClear()
+  it('does not turn the first-run integrity rejection of a stop revision into a saved revision when refine-draft resumes', async () => {
+    const paragraph = '修订后的长段落逐字重复。'.repeat(12)
+    const duplicated = `${paragraph}\n\n${paragraph}`
+    const f = setup([{ content: duplicated, finishReason: 'stop' }])
+    await expect(f.command('refine-draft').execute(f.args)).rejects.toThrow('明显重复段落')
+    expect(f.fixture.recovery!.composition!.text).toBe(duplicated)
+    expect(f.fixture.recovery!.lastCompositionFinishReason).toBe('stop')
+    const handle = f.fixture.recovery!.handle
+    f.provider.mockClear()
 
-      await expect(f.command(operation, { recoveryHandle: handle }).execute(f.args)).rejects.toThrow('明显重复段落')
+    await expect(f.command('refine-draft', { recoveryHandle: handle }).execute(f.args)).rejects.toThrow('明显重复段落')
 
-      expect(f.provider).not.toHaveBeenCalled()
-      expect(f.fixture.calls.filter(call => call.channel === 'review-revision:commit-revision')).toHaveLength(0)
-      expect(f.fixture.recovery!.saved).toBeUndefined()
-      expect(f.writes()).toBe(0)
-    },
-  )
+    expect(f.provider).not.toHaveBeenCalled()
+    expect(f.fixture.calls.filter(call => call.channel === 'review-revision:commit-revision')).toHaveLength(0)
+    expect(f.fixture.recovery!.saved).toBeUndefined()
+    expect(f.writes()).toBe(0)
+  })
 
   it('still saves a resumed stop composition that passes the same integrity check', async () => {
     const f = setup([{ content: revised, finishReason: 'stop' }])
