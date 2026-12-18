@@ -20,6 +20,9 @@ import { findBlueprintContinuityRisks } from '../../../src/shared/consistency-pr
 import { CHARACTER_STATE_TEXT_FIELDS, type CharacterRosterEntry, type CharacterRosterCharacterState } from '../../../src/shared/character-roster'
 import { parseFinalizedCharacterStateResponse } from '../../../src/shared/finalized-continuity'
 import { registerAsReopenDraft } from '../../../test/helpers/reopened-draft'
+import { isDeathState } from '../../../src/shared/character-death-state'
+import physicalStateCorpus from '../../../src/shared/__tests__/fixtures/physical-state-values.json'
+import authorDeathCorpus from './fixtures/author-death-corpus.json'
 
 vi.mock('../../database', () => ({ getProjectDb: vi.fn() }))
 const Database = createRequire(import.meta.url)('better-sqlite3') as typeof import('better-sqlite3')
@@ -762,6 +765,28 @@ describe('作者填过的状态从生效章起算，之后定稿的章照常更�
     finalize(f, 2); finalize(f, 3)
     expect(f.derive(3, { physicalState: '左肩有伤' })).toMatchObject({ applied: 0, candidates: [{ value: '左肩有伤' }] })
     expect(f.column(f.lin, 'physicalState')).toBe('已死，据说凶手姓李')
+  })
+
+  it.each(['左肋中刀，失血身亡', '左肋中刀，透背，伤重身亡', '心口中箭，当场身亡'])('作者写「%s」，后一章写成受伤只给建议', value => {
+    const f = fixture()
+    finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: value }))
+    finalize(f, 2); finalize(f, 3)
+    expect(f.derive(3, { physicalState: '左肩有伤' })).toMatchObject({ applied: 0, candidates: [{ value: '左肩有伤' }] })
+    finalize(f, 4)
+    expect(f.derive(4, { physicalState: ' ' })).toMatchObject({ applied: 0, unchanged: 1, candidates: [] })
+    expect(f.column(f.lin, 'physicalState')).toBe(value)
+  })
+
+  it('作者写的身体状态，master 会护住的这里全都护住', () => {
+    const guarded = (value: string) => {
+      const f = fixture()
+      finalize(f, 1); f.save(entries => f.setState(entries, f.lin, { physicalState: value }))
+      finalize(f, 2); finalize(f, 3)
+      return f.derive(3, { physicalState: '左肩有伤' }).candidates.length > 0
+    }
+    const values = [...new Set([...authorDeathCorpus, ...physicalStateCorpus.dead, ...physicalStateCorpus.notDead])]
+    expect(values.length).toBeGreaterThan(330)
+    expect(values.filter(value => isDeathState(value, '林岚') && !guarded(value))).toEqual([])
   })
 
   it('盖过作者的那一章删掉后，写章材料用时间线上还算数的值，名单里的派生判定不变', () => {
